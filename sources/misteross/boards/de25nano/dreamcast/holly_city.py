@@ -188,13 +188,13 @@ MVC2_SOURCES = {
 }
 MVC2_POLYGON_READ_SOURCES = {
     **MVC2_SOURCES,
-    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
+    BOARD + "build.py": "18da6f2a4a4496f6ae0dcc44b82d6d6449e262f3620382628f01dc3744a60389",
 }
 # Only the lean diagnostic wires the MVC trace and polygon compatibility
 # path in this generator. Older fitted source bindings remain separate.
 MVC2_LOADER_SCOPE_SOURCES = {
     **MVC2_POLYGON_READ_SOURCES,
-    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
+    BOARD + "build.py": "5529b788c8ac8a753867a19d74b46dbc22dc7ec94d08be1064047dc5e6c37cf1",
 }
 # The current generator still emits that wrapper. fes_sh7091.sv gained the
 # serial-stub branch and fes_sh4.sv gained the user-break branch; each
@@ -202,13 +202,13 @@ MVC2_LOADER_SCOPE_SOURCES = {
 # this file's digest; the wrapper bytes stay on the same variant.
 MVC2_SCOPED_WRAPPER_PRIOR_SOURCES = {
     **MVC2_LOADER_SCOPE_SOURCES,
-    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
+    BOARD + "build.py": "ae86628c1526a20f5e004926233641a17c0e4cc557b7448b4f74871afbf10abe",
     "cores/fes-common/rtl/sh4/fes_sh4.sv": "1d3b9038f43d85f2e593e682648287be18d177cbda617e3db99c82efd32b2e49",
     "cores/fes-common/rtl/sh4/fes_sh7091.sv": "18a9d76fcb7df7db7a58a3b6622399a86c956af84f1f5ef6f269a8ce83dc97ab",
 }
 MVC2_SCOPED_WRAPPER_SOURCES = {
     **MVC2_SCOPED_WRAPPER_PRIOR_SOURCES,
-    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
+    BOARD + "build.py": "50dc51cdd032e09a0da4c11fda4efeba634bfdc8e4fe5e918261df66d0ce47d7",
 }
 
 SOUL_COMBAT_ROUTE_KEY = "dreamcast_soul_combat_routability"
@@ -265,7 +265,7 @@ SOUL_SCENE_SNOOP_SCOPED_WRAPPER_SOURCES = {
 
 SOUL_ISP_PACK_SOURCES = {
     **SOUL_SCENE_SNOOP_SCOPED_WRAPPER_SOURCES,
-    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
+    BOARD + "build.py": "3562a16e7a2a2908d9fda88c4a03ed8a729c76e103b5373cb88430b983200631",
     BOARD + "fes_dreamcast_vram_axi.sv": "8e190c1aa6e0481e1e9b14c5e1634e2d4c1ddf70aff39c03e3fdfb8d55487f59",
     HOLLY + "fes_holly_frame.sv": "ec5ecb490026c21a3617686a77f2bb5b945815417db5e720021bcd4ab33d6d6c",
     HOLLY + "fes_holly_bin.sv": "7a9ae8c021c4d3bbf8d73c2ebe8ae130cee939e5d42c0e9b4c1fc615160017e0",
@@ -294,7 +294,7 @@ SOUL_REGION_SERVICE_SOURCES = {
     HOLLY + "fes_holly_gouraud_shared.sv": "0c88d87f311cb136fb01c925bfa492e6cbf89a42dd6de23d3e7a728f9d6be935",
     HOLLY + "holly_depth_raster.sv": "797fd43fd355d0db062cbde40d7cd12e8092f6e0b3a4c6884a3837c239c3811e",
     HOLLY + "fes_holly_texture_cache.sv": "8989d83ca006b62b1aae181ba3298b77bfa776681c9b89b5c421062860ebd17b",
-    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
+    BOARD + "build.py": "21a09aebd458ed76ba2d49d7fa9c587812dfc3f07a50d3eccae792a65bd5012f",
     SOUL_COMBAT_GDROM: "e9658ae8114f6235bbaa8956994d1f86b6ec1e494decef48d018181215e99124",
     BOARD + "fes_aica_wave_lookahead.sv": "cf37acd1d54f716d48e7633ca9e99b91b7747eac1fcfd87f409bf62281409a22",
     BOARD + "fes_dreamcast_aica_wave_service.sv": "5746e76af05aa4e59cc3f9fdc6ce8af70f2b156194cd7fcbcf057f1ee6daf29d",
@@ -315,7 +315,7 @@ SOUL_MMU_PROTOTYPE_RTL = {
 SOUL_MMU_PROTOTYPE_SOURCES = {
     **SOUL_LEAN_AICA_SOURCES,
     **SOUL_MMU_PROTOTYPE_RTL,
-    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
+    BOARD + "build.py": "fd245336fa2370d3d8c0f9b5790c0a46df819de8637e6595046ad3863728d706",
 }
 
 
@@ -329,7 +329,7 @@ MMU_SERIAL_COMPARISON_SOURCES = {
     **SOUL_MMU_PROTOTYPE_SOURCES,
     **MMU_SERIAL_COMPARISON_RTL,
     HOLLY + "fes_holly_modifier_roster.sv": "1e8dfbf15538e4e46e95a330246c3295f2a14cac29f442980ea2d9aa0057180a",
-    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
+    BOARD + "build.py": "dcf1f6b229515a35be7e6437a17a70efa09fc64eccd79168f42cb35d780f5651",
 }
 CPU_HDMI_TIMING_SOURCES = {
     **MMU_SERIAL_COMPARISON_SOURCES,
@@ -339,7 +339,7 @@ CPU_HDMI_TIMING_SOURCES = {
 MAIN_CPU_HDMI_SOURCES = {
     **CPU_HDMI_TIMING_SOURCES,
     BOARD + SAMPLER_PATCH: SAMPLER_PATCH_SHA256,
-    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
+    BOARD + "build.py": "a6e6751d8e59e492b60e2d19ab6b044d210f86d87307c792f9f496338aab64d7",
     SH4 + "fes_sh4.sv": "18d729930aed9153332fd768745eea75dc3e6f8f197faedfa3ca85228a34822e",
 }
 PREVIOUS_BURST_RTL = {
@@ -397,7 +397,7 @@ BURST_PRIOR_CPU_HDMI_SOURCES = {
     HOLLY + "fes_holly_region.sv": "40cc99438e160b099619dfda984ae7cbdbdd82d38b37752a7c090e99fc61992e",
     HOLLY + "fes_holly_ta.sv": "ac46d378ca8c990652b0c5e8182b32b00f3b597ae4568b66e22ea642fb512eca",
     BOARD + SAMPLER_PATCH: PREVIOUS_BURST_SAMPLER_PATCH_SHA256,
-    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
+    BOARD + "build.py": "202ce25ad401d837f7f6c6d78790304b14a461b96c41a3cac89904839c743bce",
 }
 BURST_SPRITE_CPU_HDMI_SOURCES = {
     **BURST_PRIOR_CPU_HDMI_SOURCES,
