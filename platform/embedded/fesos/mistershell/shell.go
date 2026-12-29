@@ -321,6 +321,9 @@ func (d *Driver) LoadCartridge(ctx context.Context, cartridge Cartridge, extensi
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	deadline := d.opDeadline(ctx, defaultMediaTimeout)
+	if strings.EqualFold(d.coreName, "NEOGEO") {
+		return d.loadNeoGeo(ctx, cartridge, resolve, deadline)
+	}
 
 	hideMask, err := d.menuMask(ctx, deadline)
 	if err != nil {
@@ -346,6 +349,12 @@ func (d *Driver) LoadCartridge(ctx context.Context, cartridge Cartridge, extensi
 
 // A boot ROM has a fixed index and no extension command.
 func (d *Driver) sendFile(ctx context.Context, entry FileEntry, data []byte, deadline time.Time) error {
+	return d.download(ctx, entry, len(data), deadline, func(start, end int) []byte { return data[start:end] })
+}
+
+// download keeps each slot selected across its data blocks. The reader can
+// transform one block at a time without allocating another ROM-sized buffer.
+func (d *Driver) download(ctx context.Context, entry FileEntry, size int, deadline time.Time, block func(int, int) []byte) error {
 	if _, err := d.exchange(ctx, targetFileIO, []uint16{0x55, uint16(entry.Slot)}, deadline); err != nil {
 		return err
 	}
@@ -375,17 +384,13 @@ func (d *Driver) sendFile(ctx context.Context, entry FileEntry, data []byte, dea
 		chunkWordsCap = 1 + (mediaChunkBytes+1)/2
 	}
 	words := make([]uint16, 0, chunkWordsCap)
-	for offset := 0; sendErr == nil && offset < len(data); {
-		end := offset + mediaChunkBytes
-		if end > len(data) {
-			end = len(data)
-		}
-		words = words[:0]
-		words = append(words, 0x54)
-		for offset < end {
+	for start := 0; sendErr == nil && start < size; start += mediaChunkBytes {
+		data := block(start, min(start+mediaChunkBytes, size))
+		words = append(words[:0], 0x54)
+		for offset := 0; offset < len(data); {
 			w := uint16(data[offset])
 			offset++
-			if d.wide && offset < end {
+			if d.wide && offset < len(data) {
 				w |= uint16(data[offset]) << 8
 				offset++
 			}

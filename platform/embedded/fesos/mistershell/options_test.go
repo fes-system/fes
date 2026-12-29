@@ -202,7 +202,11 @@ func TestProtectedClockAcrossFileIO(t *testing.T) {
 			resolve := func(s coreoptions.Schema) map[string]uint16 {
 				return map[string]uint16{s.Options[0].Key: 2}
 			}
-			if err := driver.LoadCartridge(ctx, Cartridge{game: []byte{1, 2}}, "rom", resolve); err != nil {
+			cart := Cartridge{game: []byte{1, 2}}
+			if tc.core == "NEOGEO" {
+				cart.game = neoFixture()
+			}
+			if err := driver.LoadCartridge(ctx, cart, "rom", resolve); err != nil {
 				t.Fatal(err)
 			}
 			if err := driver.ConfigureOptions(ctx, func(s coreoptions.Schema) map[string]uint16 {
@@ -215,7 +219,7 @@ func TestProtectedClockAcrossFileIO(t *testing.T) {
 			}
 			io.fileCmds = nil
 			reset := func(coreoptions.Schema) map[string]uint16 { return nil }
-			if err := driver.LoadCartridge(ctx, Cartridge{game: []byte{3}}, "rom", reset); !errors.Is(err, computer.ErrArgument) || len(io.fileCmds) != 0 {
+			if err := driver.LoadCartridge(ctx, cart, "rom", reset); !errors.Is(err, computer.ErrArgument) || len(io.fileCmds) != 0 {
 				t.Fatalf("accepted unsafe cartridge replacement: %v", err)
 			}
 		})

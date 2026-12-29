@@ -155,3 +155,17 @@ HOST_GO` to derive content-bound ROM receipts and export `FIRMWARE.BIN`,
 | Input & USB | [input](input/README.md), [usb](usb/README.md), [usbcontrol](usbcontrol/README.md), [dwc2](dwc2/README.md), [cmd/usbcheck](cmd/usbcheck/README.md) |
 | Networking | [network](network/README.md), [xgmac](xgmac/README.md), [maccontrol](maccontrol/README.md) |
 | Board & core services | [board](board/README.md), [board/arm64map](board/arm64map/README.md), [gic](gic/README.md), [dmaops](dmaops/README.md), [display](display/README.md), [i2c](i2c/README.md), [adv7513](adv7513/README.md), [psci](psci/README.md), [rtc](rtc/README.md), [wdt](wdt/README.md) |
+
+### DE25 MiSTer cartridges
+
+Tenfoot reads the live cartridge flag from the current shell session. A
+completed FileIO transfer sets it. An empty core launch leaves it clear.
+The Mega Drive, Nintendo 64 and Neo Geo AES surrounds use this flag for
+the cartridge icon. The artwork does not select a BIOS.
+
+The N64 package declares `fes.gamepad.analog` 1.0. Its left stick uses
+the N64 octagon, and its right stick follows the core's joystick labels.
+Neo Geo takes the host's `FESNEO1` container. The shell checks its BIOS,
+section sizes and SDRAM capacity before starting the indexed downloads.
+The container selects AES or MVS. Large transfers service the watchdog
+after each completed chunk and keep a separate overall deadline.

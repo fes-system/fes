@@ -289,6 +289,10 @@ func (d *Driver) configureOptions(ctx context.Context, resolve OptionResolver, b
 			}
 		}
 	}
+	// System type is owned by the loaded Neo Geo BIOS, not an OSD choice.
+	if d.fileSent && strings.EqualFold(d.coreName, "NEOGEO") {
+		words[0] = words[0]&^2 | d.statusWords[0]&2
+	}
 	if words == d.statusWords {
 		return nil
 	}
