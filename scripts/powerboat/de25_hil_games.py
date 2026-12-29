@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import sys
 import tomllib
@@ -25,6 +26,7 @@ import zipfile
 
 SPEC = Path(__file__).resolve().parents[2] / "config" / "de25-hil-games.toml"
 KEYS = {"system", "files", "mra", "firmware", "mister", "needs"}
+ARCADE_FIXTURES = runpy.run_path(str(Path(__file__).with_name("de25_arcade_fixtures.py")))
 
 
 class GameError(ValueError):
@@ -97,6 +99,14 @@ def unpack_one(source: Path, dest: Path, size: int | None = None, name: str | No
 def stage(spec: dict, cores: list[str], out: Path, games: Path, bios: Path) -> dict:
     config = {"firmware": {}, "mister": {}, "libraries": []}
     for core in cores:
+        if core in ARCADE_FIXTURES["TITLES"]:
+            library = out / core
+            library.mkdir(parents=True)
+            title = ARCADE_FIXTURES["TITLES"][core]
+            (library / (title + ".mra")).write_text(ARCADE_FIXTURES["diagnostic"](core), encoding="utf-8")
+            config["libraries"].append({"id": "smoke-" + core.split(".")[1],
+                                        "system": "arcade", "root": str(library)})
+            continue
         entry = spec["cores"].get(core)
         if entry is None:
             continue
