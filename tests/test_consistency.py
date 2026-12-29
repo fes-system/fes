@@ -121,7 +121,6 @@ class ConsistencyTest(unittest.TestCase):
             'packages/fabric/fes_fabric_de25_computer.yaml',
             'packages/fabric/fes_fabric_de25_ramtest.yaml',
             'packages/fabric/fes_fabric_de25_pr_control.yaml',
-            'packages/fabric/fes_fabric_video_native_pixels.yaml',
             'packages/fabric/fes_fabric_video_raster_rgb888.yaml',
             'packages/fabric/fes_fabric_atari_st_bus.yaml',
             'packages/fabric/fes_fabric_pcxt_isa.yaml',
@@ -252,7 +251,7 @@ class ConsistencyTest(unittest.TestCase):
             'rootfs.sha256', 'kernel.sha256', 'splash.sha256', 'idle.sha256',
             '/media/fat/fogcast/agent.toml',
             'installed rootfs, agent, runtime, kernel, splash, idle artifact',
-            'core-packages', 'fes.pong', 'fes.zx81', 'fes.coleco',
+            'core-packages', 'fes.pong', 'fes.zx81',
         )
         for needle in required:
             self.assertIn(needle, guide, needle)

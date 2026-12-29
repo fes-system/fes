@@ -35,9 +35,9 @@ class VideoPartReadObserverTests(unittest.TestCase):
         (self.root / 'src').mkdir()
         (self.root / 'src' / 'input.v').write_text('module test; endmodule\n')
         (self.root / 'src' / 'notes.md').write_text('metadata\n')
-        self.script = self.root / 'scripts' / 'build_video_part.py'
+        self.script = self.root / 'scripts' / 'build_example_video_part.py'
 
-    def run_observer(self, *arguments, output=None, producer='coleco'):
+    def run_observer(self, *arguments, output=None, producer='example'):
         output = output or self.base / 'observations'
         result = subprocess.run(
             [sys.executable, '-B', str(OBSERVER), '--producer', producer,
@@ -176,25 +176,6 @@ source_input_closure(root, ['inputs'], policy=POLICY)
         self.assertIn({'event': 'read', 'path': 'inputs/actual.v'}, events)
         self.assertNotIn({'event': 'read', 'path': 'inputs/enumeration-only.v'}, events)
 
-    def test_real_producer_help_runs_through_unchanged_entrypoints(self):
-        for producer, script in (('coleco', 'build_video_part.py'),):
-            with self.subTest(producer=producer):
-                output = self.base / (producer + '-actual')
-                result = subprocess.run(
-                    [sys.executable, '-B', str(OBSERVER), '--producer', producer,
-                     '--root', str(ROOT), '--output', str(output), '--', '--help'],
-                    text=True, capture_output=True, check=False,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('--variant', result.stdout)
-                receipt = json.loads((output / 'result.json').read_text())
-                self.assertEqual(receipt['status'], 'completed')
-                self.assertEqual(receipt['producer_sha256'],
-                                 hashlib.sha256((ROOT / 'scripts' / script).read_bytes()).hexdigest())
-                records = [json.loads(line) for line in (output / 'python-reads.jsonl').read_text().splitlines()]
-                self.assertTrue(any(row.get('event') == 'read' and row.get('path') == 'scripts/' + script
-                                    for row in records), records)
-
     def test_escaping_alias_is_visible_and_does_not_prevent_the_read(self):
         outside = self.base / 'external.v'
         outside.write_text('external\n')
@@ -223,21 +204,16 @@ source_input_closure(root, ['inputs'], policy=POLICY)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(sentinel.read_text(), 'unchanged')
 
-    def test_real_entrypoints_reject_every_root_abbreviation(self):
-        for producer in ('coleco',):
-            for spelling in ('--r', '--ro', '--roo', '--root'):
-                for joined in (False, True):
-                    with self.subTest(producer=producer, spelling=spelling, joined=joined):
-                        output = self.base / (producer + spelling + str(joined))
-                        override = [spelling + '=/elsewhere'] if joined else [spelling, '/elsewhere']
-                        result = subprocess.run(
-                            [sys.executable, '-B', str(OBSERVER), '--producer', producer,
-                             '--root', str(ROOT), '--output', str(output), '--', *override, '--help'],
-                            text=True, capture_output=True, check=False,
-                        )
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertIn('source root only', result.stderr)
-                        self.assertFalse(output.exists())
+    def test_every_root_abbreviation_is_refused(self):
+        for spelling in ('--r', '--ro', '--roo', '--root'):
+            for joined in (False, True):
+                with self.subTest(spelling=spelling, joined=joined):
+                    output = self.base / (spelling + str(joined))
+                    override = [spelling + '=/elsewhere'] if joined else [spelling, '/elsewhere']
+                    result, _ = self.run_observer(*override, '--help', output=output)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('source root only', result.stderr)
+                    self.assertFalse(output.exists())
 
     def test_refuses_inherited_source_audit_bypass_modes(self):
         self.script.write_text('')
@@ -270,12 +246,10 @@ audited_run([sys.executable, '-I', '-B', '-c', program, str(root / 'src' / 'inpu
         self.assertIn({'event': 'list', 'path': 'src'}, events)
 
     def test_tool_and_test_files_do_not_enter_broad_video_source_roots(self):
-        from scripts import build_video_part
-
-        for inputs in (build_video_part.INPUTS, build_video_part.NATIVE_INPUTS):
-            roots = source_roots_for_inputs(inputs)
-            self.assertFalse(covered('tools/audit_video_part_reads.py', roots), roots)
-            self.assertFalse(covered('tests/test_audit_video_part_reads.py', roots), roots)
+        roots = source_roots_for_inputs(['cores/fes-common/rtl/fes_video_part_cart.v',
+                                         'scripts/coleco_expansion.py'])
+        self.assertFalse(covered('tools/audit_video_part_reads.py', roots), roots)
+        self.assertFalse(covered('tests/test_audit_video_part_reads.py', roots), roots)
         git = ['git', '-C', str(self.root), '-c', 'user.name=Fixture',
                '-c', 'user.email=fixture@example.invalid']
         (self.root / 'cores' / 'fes-common').mkdir(parents=True)

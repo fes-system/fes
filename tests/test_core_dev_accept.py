@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import tarfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -190,11 +191,33 @@ class PreparedAcceptanceTest(unittest.TestCase):
     def test_forwards_prepared_exact_shell_video_inventory_and_rejects_changed_part(self):
         from test_package_acceptance import _write_video_parts
         self.make_v2()
-        self.data["core_id"] = "fes.coleco"
-        selection = self.selection.replace('"fes.pong"', '"fes.coleco"').encode()
+        # The Atari ST's recipe lives in its family repository; only its video profiles matter here.
+        recipe = patch("recipes.recipe_for", return_value=SimpleNamespace(video_profiles=("direct", "scanlines")))
+        recipe.start(); self.addCleanup(recipe.stop)
+        self.data["core_id"] = "fes.atari-st"
+        selection = self.selection.replace('"fes.pong"', '"fes.atari-st"').encode()
         selected = self.file("fes-pong.package-selection.toml", selection)
         self.data["selection"]["sha256"] = selected["sha256"]
-        manifest = b'format = 2\n[core]\nid = "fes.coleco"\n[abi]\nid = "fes.application"\nmajor = 1\nminor = 0\n[[interfaces]]\nid = "fes.fabric.video.native-pixels"\nmajor = 1\nminor = 0\nrequired = false\n'
+        manifest = b'''format = 3
+[core]
+id = "fes.atari-st"
+[abi]
+id = "fes.computer"
+major = 1
+minor = 0
+[rom]
+role = "firmware"
+[[interfaces]]
+id = "fes.expansion.atari-st-bus"
+major = 1
+minor = 0
+required = false
+[[interfaces]]
+id = "fes.fabric.video.raster-rgb888"
+major = 1
+minor = 0
+required = false
+'''
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w") as stream:
             member = tarfile.TarInfo("manifest.toml"); member.size = len(manifest)

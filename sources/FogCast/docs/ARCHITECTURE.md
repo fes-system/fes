@@ -941,7 +941,15 @@ another model (`fogcast/amiga_kickstart.go`). The host takes such an image also
 from a zip, from a zip of the machine's two ROM chips, and from a file that
 holds a 256 KiB image twice. A CD32's firmware is two files, its Kickstart and
 its extended ROM, which the host joins; they may lie in the CD32 folder's `BIOS`
-or in the Amiga folder's. Firmware chosen for such an entry, there or in
+or in the Amiga folder's. An Amiga with a hard disk and Kickstart 2.0 or
+newer also starts WHDLoad packages from its games folder: a `.lha`, a zip with
+one, or a zip of the game's files (one with a `.slave` in it). For these the
+host makes a small bootable hard disk image with the game, WHDLoad and the one
+Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
+WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
+BIOS folder, loose or in their archives (`WHDLoad_usr.lha`, `skick346.lha`). The
+same files always give the same image, so a game keeps its entry and its saves;
+another WHDLoad version makes a new one. Firmware chosen for such an entry, there or in
 the launch box, keeps it the kit host's (`SelectCoreEntryFirmware`), so the
 game's next start reuses it instead of making a second entry. The menu sees
 the same files: `GET /api/v1/library/hardware` sends `bios_sizes` (each

@@ -146,11 +146,11 @@ VIDEO_FILES = frozenset({
     'tests/test_factory_video_publication.py',
 })
 # misteross is narrowed to the producer software, toolchain pins and the core
-# trees the Coleco video-part recipes hash; its tests, docs, Makefile,
+# trees the video-part recipes hash; its tests, docs, Makefile,
 # experiments and unrelated cores stay routine. Scheduled runs remain full.
 VIDEO_ROOTS = ('sources/misteross/scripts', 'sources/misteross/expansion',
                'sources/misteross/toolchain.lock', 'sources/misteross/toolchains',
-               'sources/misteross/cores/fes-common', 'sources/misteross/cores/fes-coleco',
+               'sources/misteross/cores/fes-common',
                'sources/misteross/cores/fes-ramtest',
                'sources/FogCast/corepackage', 'sources/FogCast/corecatalog')
 # Host consumers of package/video admission; their *_test.go files stay routine.
@@ -253,7 +253,7 @@ def _classify(path):
 def video_producer_input(path):
     """A video-mode input that the Python video-part producers can read.
 
-    The producer evidence suites build Coleco parts from misteross and parent
+    The producer evidence suites build video parts from misteross and parent
     scripts only. FogCast paths select video mode for the publication suites,
     which build a FogCast consumer, not for the producer evidence.
     """

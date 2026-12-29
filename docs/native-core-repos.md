@@ -327,6 +327,11 @@ The shared 68000 and the YM2149 stay in `cores/fes-common`. Host code stays in
 fes: the floppy geometry, blank-disk and firmware support, the catalog rows and
 the runtime descriptors.
 
+Its `tests/test_atari_st_video_parts.py` still imports `video_boundary_fixture`
+and `add_boundary_route_throughs` from fes's `tests/test_video_parts_build.py`,
+which left with our own ColecoVision core. Copy the two helpers into the family
+repository in the change that moves its `fes_ref` past that removal.
+
 ## The ZX81
 
 The ZX81 family (ZX81, ZX80, TS1000 and TS1500) followed into

@@ -95,7 +95,7 @@ class SelectTestModesTests(unittest.TestCase):
                      'scripts/artifact_cache.py', 'config/core-recipes.toml',
                      'tests/test_factory_video_parts.py',
                      'tests/test_factory_video_publication.py',
-                     'sources/misteross/cores/fes-coleco/rtl/machine.sv',
+                     'sources/misteross/cores/fes-common/rtl/fes_video_part_cart.v',
                      'sources/misteross/expansion/rbf.go',
                      'sources/FogCast/corepackage/install.go',
                      'sources/FogCast/corecatalog/entries.go',
@@ -114,7 +114,7 @@ class SelectTestModesTests(unittest.TestCase):
         for path in ('sources/misteross/scripts/new_helper.py',
                      'sources/misteross/toolchain.lock',
                      'sources/misteross/cores/fes-common/rtl/fes_video_part_direct.v',
-                     'sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'):
+                     'sources/misteross/cores/fes-common/rtl/fes_video_part_scanlines.v'):
             with self.subTest(path=path):
                 self.assertTrue(test_policy.select_test_modes([path])['video'])
 
@@ -461,7 +461,7 @@ def _synthetic(module, name, heavy=False):
 def _synthetic_suite():
     suite = unittest.TestSuite()
     loader = unittest.defaultTestLoader
-    for cls in (_synthetic('test_factory_video_parts', 'RealProducerEvidenceTests', True),
+    for cls in (_synthetic('test_factory_video_parts', 'FixtureProducerEvidenceTests', True),
                 _synthetic('test_factory_video_parts', 'VideoIndexTests'),
                 _synthetic('test_factory_video_publication', 'FactoryVideoPublicationTests', True),
                 _synthetic('test_media_image', 'ContainerImageTests', True),
@@ -606,15 +606,12 @@ class ParentFilterTests(unittest.TestCase):
              .relative_to(ROOT).as_posix() for helper in helpers])
         loader = unittest.defaultTestLoader
         suite = unittest.TestSuite()
-        for cls in (publication.FactoryVideoPublicationTests,
-                    publication.RasterFactoryVideoPublicationTests):
+        for cls in (publication.FactoryVideoPublicationTests,):
             suite.addTests(loader.loadTestsFromTestCase(cls))
         filtered, selected, omitted = parent_tests.filter_suite(
             suite, video=modes['video'], media=modes['media'])
         self.assertEqual(omitted, [])
-        for name in ('FactoryVideoPublicationTests',
-                     'RasterFactoryVideoPublicationTests'):
-            self.assertTrue(any(name in i for i in selected), name)
+        self.assertTrue(any('FactoryVideoPublicationTests' in i for i in selected))
         # With the modes off every publication test stays omitted; the real
         # classes are loaded but never reach setUpClass here.
         _, selected, omitted = parent_tests.filter_suite(

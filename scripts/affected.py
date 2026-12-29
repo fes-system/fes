@@ -364,7 +364,7 @@ def fesos_input(path):
             fesos_fogcast_input(path))
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
-CORES = ('application', 'pong', 'coleco', 'menu', 'z80', '6502', 'm68000', 'ramtest', 'pcxt',
+CORES = ('application', 'pong', 'menu', 'z80', '6502', 'm68000', 'ramtest', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
          'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi')
 # Simulations with runtime inputs: a runtime change selects them without the
@@ -558,8 +558,7 @@ FPGA_SOFTWARE_TESTS = ('test_*.py',)
 FPGA_PRODUCER_HELPERS = {
     'bootstrap.sh', 'audit_fes_pcxt_cdc.py', 'quartus_fes_pcxt.py', 'build_fes_pcxt_quartus.py', 'pcxt_quartus_mailbox.py', 'pcxt_quartus_audio.py',
     'audit_fes_pcxt_hps_i2c.py', 'characterize_fes_pcxt_hps_i2c.py', 'screen_fes_pcxt_uncertainty.py',
-    'synth_fes_native_video.py', 'synth_fes_pcxt.py', 'build_fes_pcxt.py', 'build_fes_coleco_socket_v2.py',
-    'build_video_part.py', 'video_parts.py', 'native_video_parts.py', 'native_video_clock.py',
+    'synth_fes_pcxt.py', 'build_fes_pcxt.py', 'coleco_expansion.py',
     'rom_map.py', 'rom_map_oracle.py',
     'fes_build_common.py', 'fes_de10nano_evidence.py', 'compiler_read_audit.py',
     'source_repository.py', 'source_provenance.py', 'functional_execution.py',
@@ -569,7 +568,6 @@ FPGA_PRODUCER_HELPERS = {
 }
 CORE_DIRECTORIES = {
     'fes-pong': ('pong',), 'pong': ('pong',),
-    'fes-coleco': ('coleco',),
     'fes-menu': ('menu',),
     'fes-ramtest': ('ramtest',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
     'fes-pc286': ('pc286',), 'fes-pcp5': ('pcp5',), 'fes-cdi': ('cdi',),
@@ -581,31 +579,21 @@ MENU_SESSION_INPUTS = frozenset({
     'sim/ddr_model.v',
 })
 SHARED_RTL = {
-    'coleco_native_video.v': ('coleco',),
-    'fes_native_cdc.v': ('coleco',),
-    'fes_native_video.v': ('coleco',),
-    'fes_native_video_cart.v': ('coleco',),
-    'coleco_vdp.sv': ('coleco',),
-    'coleco_dpram.v': ('coleco',),
-    'coleco_video_dpram.v': ('coleco', 'pcxt'),
-    'coleco_video_720p.v': ('coleco',),
-    'fes_computer_gp.v': ('coleco',),
-    'fes_application_gp.v': ('application', 'coleco', 'menu', 'ramtest'),
+    'coleco_video_dpram.v': ('pcxt',),
+    'fes_application_gp.v': ('application', 'menu', 'ramtest'),
     'fes_video_720p.v': ('pong', 'ramtest'),
-    'fes_audio_i2s.v': ('application', 'menu', 'coleco', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_i2s.v': ('application', 'menu', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_pll.v': ('menu', 'pcxt', 'pc286'),
-    'fes_audio_output.v': ('application', 'menu', 'coleco', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_output.v': ('application', 'menu', 'pc286', 'pc386', 'pcxt'),
     'fes_audio_capture_fifo.v': ('application',),
     'fes_menu_audio_fifo.v': ('application', 'menu'),
-    'fes_sn76489.sv': ('coleco',),
-    'fes_z80_ce.sv': ('coleco',),
     'fes_machine_model.sv': ('application', 'pc386'),
     'fes_computer_mailbox.v': ('application', 'pc286', 'pc386', 'pcp5', 'pcxt'),
-    'fes_video_part_direct.v': ('coleco', 'pcxt'),
-    'fes_video_part_scanlines.v': ('coleco', 'pcxt'),
-    'fes_display_plane.v': ('application', 'coleco', 'pc286', 'pc386', 'pcp5'),
+    'fes_video_part_direct.v': ('application', 'pcxt'),
+    'fes_video_part_scanlines.v': ('application', 'pcxt'),
+    'fes_display_plane.v': ('application', 'pc286', 'pc386', 'pcp5'),
     'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
-    'fes_display_cdc.v': ('application', 'coleco', 'pc286', 'pc386', 'pcp5', 'cdi'),
+    'fes_display_cdc.v': ('application', 'pc286', 'pc386', 'pcp5', 'cdi'),
 }
 # These i386 audit, oracle, corpus, RTL-check and timing helpers use the
 # existing FPGA software classification. The pc386 CPU profile reporter is
@@ -748,7 +736,7 @@ def fpga_cores(path):
     if relative.as_posix() == 'cores/fes-common/generated/fes_pcxt_isa.vh':
         return ('pcxt',), 'PC/XT ISA fabric consumer'
     if relative.as_posix() == 'cores/fes-common/generated/fes_display_plane.vh':
-        return ('application', 'menu', 'coleco', 'pc286', 'pc386', 'pcp5'), 'display-plane fabric consumers'
+        return ('application', 'menu', 'pc286', 'pc386', 'pcp5'), 'display-plane fabric consumers'
     if relative.as_posix() in ('cores/fes-common/sim/cpu6502_arithmetic_tb.cpp',
                                 'cores/fes-common/sim/cpu6502_vectors.py',
                                 'cores/fes-common/sim/cpu6502_vectors_tb.cpp',
@@ -781,17 +769,13 @@ def fpga_cores(path):
                 'generated/exchanges.json', 'generated/controller-exchanges.json'):
             return ('application',), 'shared application and audio simulation inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
-                'sim/native_video_top.v', 'sim/native_video_tb.cpp',
-                'sim/native_socket_top.v', 'sim/native_socket_tb.cpp',
-                'generated/fes_native_video.vh'):
-            return ('coleco',), 'native video consumers'
-        if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
-                'sim/display_plane_top.v', 'sim/display_plane_tb.cpp'):
-            return ('application',), 'shared session-display plane bench'
+                'sim/display_plane_top.v', 'sim/display_plane_tb.cpp',
+                'sim/video_part_top.v', 'sim/video_part_tb.cpp', 'sim/audio_output_tb.cpp'):
+            return ('application',), 'shared session-display plane, video part and audio output benches'
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'z80'):
             if parts[2] == 'rtl':
-                return ('z80', 'coleco'), 'shared original Z80 RTL consumers'
+                return ('z80',), 'shared original Z80 RTL consumers'
             return ('z80',), 'standalone Z80 simulation fixtures'
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'm68000'):
@@ -841,7 +825,7 @@ def fpga_cores(path):
         if parts[1] == 'fes-menu' and '/'.join(parts[2:]) in MENU_SESSION_INPUTS:
             # AT machines use the plane's RTL with their own DDR model.
             at = ('pc286', 'pc386', 'pcp5') if parts[2] == 'rtl' else ()
-            return ('application', 'menu', 'coleco', *at), 'idle and running-session display consumers'
+            return ('application', 'menu', *at), 'idle and running-session display consumers'
         if parts[1:] == ('fes-pcxt', 'firmware', 'freedos-1.4-xt-360.img'):
             return ('pcxt', 'pc286'), 'PC/XT DOS disk and PC286 real-mode bootstrap fixture'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
@@ -879,9 +863,6 @@ def fpga_cores(path):
         if parts[1] in ('verilator_jobs.py', 'verilator_tools.py',
                         'verilator_make_shell', 'verilator_make_shell.py'):
             return (), 'Verilator host dispatch; no RTL consumer'
-        if parts[1] in ('sim_fes_native_video.py', 'sim_fes_coleco_native.py', 'sim_fes_native_socket.py',
-                        'sim_fes_coleco_session.py'):
-            return ('coleco',), 'native pixel/frame and Coleco source simulation recipes'
         producer = any(parts[1] == f'build_fes_{core.replace("-", "_")}{suffix}.py'
                        for core in CORES if core not in SIMULATION_ONLY_CORES
                        for suffix in ('', '_oss'))

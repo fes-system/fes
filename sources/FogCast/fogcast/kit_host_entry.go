@@ -17,6 +17,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romsource"
 )
 
 // maxLocalCartridgeBytes bounds source and prepared cartridge bytes when the
@@ -86,6 +87,9 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			for _, medium := range protocol.FolderMedia(pkg.Descriptor) {
 				limit = max(limit, medium.MaxBytes)
 			}
+			if startsWHDLoad(pkg.Descriptor) {
+				limit = max(limit, protocol.MaxContentBytes)
+			}
 			if limit == 0 {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 			}
@@ -113,23 +117,20 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		if prepared.Content.Size < 1 || prepared.Content.Size > limit {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
-		reader, err := prepared.Open()
+		packaged := !cartridge && startsWHDLoad(pkg.Descriptor) && isWHDLoadPackage(prepared.Content.Extension)
+		var media catalog.CoreMedia
+		if packaged {
+			media, err = s.importWHDLoadGame(ctx, prepared, game.System, pkg.Descriptor)
+		} else {
+			media, err = s.importPrepared(ctx, prepared)
+		}
 		if err != nil {
 			return catalog.CoreEntry{}, err
-		}
-		media, _, err := s.ImportCoreMedia(ctx, prepared.Content.Size, reader)
-		closeErr := reader.Close()
-		if err != nil {
-			return catalog.CoreEntry{}, err
-		}
-		if closeErr != nil {
-			return catalog.CoreEntry{}, closeErr
-		}
-		if media.MediaID != prepared.Content.SHA256 {
-			return catalog.CoreEntry{}, canonicalError(protocol.CodeInternal, nil)
 		}
 		title, mediaID, system = game.Title, media.MediaID, game.System
-		if !cartridge {
+		if packaged {
+			role, unit = protocol.HardDiskRole, protocol.AtaDiskUnit
+		} else if !cartridge {
 			// A tape goes in the package's tape unit and a disk in its first
 			// disk drive, under its file name, which picks the model that
 			// loads it (a ZX80 .o).
@@ -289,6 +290,22 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		return entry, s.kitHostFolderFirmware(ctx, entry, pkg.Descriptor, system)
 	}
 	return catalog.CoreEntry{}, canonicalError(protocol.CodeStaleRevision, nil)
+}
+
+// importPrepared stores a prepared file as core media.
+func (s *Service) importPrepared(ctx context.Context, prepared *romsource.Prepared) (catalog.CoreMedia, error) {
+	reader, err := prepared.Open()
+	if err != nil {
+		return catalog.CoreMedia{}, err
+	}
+	media, _, err := s.ImportCoreMedia(ctx, prepared.Content.Size, reader)
+	if err := errors.Join(err, reader.Close()); err != nil {
+		return catalog.CoreMedia{}, err
+	}
+	if media.MediaID != prepared.Content.SHA256 {
+		return catalog.CoreMedia{}, canonicalError(protocol.CodeInternal, nil)
+	}
+	return media, nil
 }
 
 // kitHostFolderFirmware gives a folder game's entry the package's firmware

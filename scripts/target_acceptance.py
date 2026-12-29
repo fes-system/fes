@@ -29,13 +29,12 @@ from typing import Any
 
 
 CORE_ORDER = (
-    "fes.pong", "fes.zx81", "fes.coleco",
+    "fes.pong", "fes.zx81",
     "fes.c64", "fes.spectrum",
 )
 SELECTION_NAMES = {
     "fes.pong": "fes-pong.package-selection.toml",
     "fes.zx81": "fes-zx81.package-selection.toml",
-    "fes.coleco": "fes-coleco.package-selection.toml",
     "fes.c64": "fes-c64.package-selection.toml",
     "fes.spectrum": "fes-spectrum.package-selection.toml",
 }
@@ -207,15 +206,6 @@ CORE_SPECS = (
             event(0, 0, 0, 275),
             event(0, 0, 1, 257),
             event(0, 0, 0, 257),
-        ),
-    ),
-    CoreSpec(
-        "fes.coleco",
-        (
-            event(1, 1, 1, 104),
-            event(1, 1, 0, 104),
-            event(1, 1, 1, 100),
-            event(1, 1, 0, 100),
         ),
     ),
     CoreSpec("fes.c64", (event(0, 0, 1, 275), event(0, 0, 0, 275))),
@@ -567,7 +557,6 @@ class Runner:
         labels = {
             "fes.pong": "Pong",
             "fes.zx81": "ZX81",
-            "fes.coleco": "Coleco",
             "fes.c64": "C64",
             "fes.spectrum": "Spectrum",
         }
