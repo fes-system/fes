@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts import verilator_tools  # noqa: E402
+from boards.de25nano.voodoo import build as machine  # noqa: E402
 
 RTL = ("fes_sst1_pkg.sv", "fes_sst1_fifo.sv", "fes_sst1_plane.sv",
        "fes_sst1_texture.sv", "fes_sst1_raster.sv", "fes_sst1.sv", "fes_sst1_de25.sv")
@@ -40,10 +41,27 @@ def verify(path, expected):
         raise ValueError(f"{path}: expected SHA-256 {expected}, got {actual}")
 
 
+def cartridge(rom):
+    """Expand a checked replay ROM into little-endian SST-1 BAR records."""
+    words = rom.read_text(encoding="ascii").splitlines()
+    if not 1 <= len(words) <= 8192:
+        raise ValueError("cartridge requires 1..8192 writes")
+    data = bytearray()
+    for word in words:
+        if len(word) != 14 or any(c not in "0123456789abcdefABCDEF" for c in word):
+            raise ValueError("invalid replay ROM word")
+        addr = int(word[:6], 16)
+        if addr & 3:
+            raise ValueError("unaligned replay write")
+        data.extend(struct.pack("<II", addr, int(word[6:], 16)))
+    return bytes(data)
+
+
 def replay_rom(exe, src, dest, image=None):
     subprocess.run([exe, "--trace", src, "--rom-out", dest], check=True, timeout=120)
     options = ["--image", image] if image else []
     subprocess.run([exe, "--trace", src, "--rom-in", dest, *options], check=True, timeout=120)
+    dest.with_suffix(".sst").write_bytes(cartridge(dest))
 
 
 def write_capture(src, commands):
@@ -61,11 +79,11 @@ def expect_rejection(exe, reason, *args):
 def offline_rom(exe, out):
     # A full 8192-word ROM from a small RLE input. A clear blocks dequeue
     # long enough to fill the FIFO. The final swap must wait for retrace.
-    commands = [(0x110, 0x4201, 1), (0x118, 320, 1), (0x11c, 240, 1),
+    commands = [(0x110, 0x4201, 1), (0x118, 640, 1), (0x11c, 480, 1),
                 (0x148, 0x1e90ff, 1), (0x124, 0, 1), (0x120, 0, 8186), (0x128, 1, 1)]
     src = out / "clear.bin"
     write_capture(src, commands)
-    replay_rom(exe, src, out / "clear.hex")
+    replay_rom(exe, src, out / "clear.hex", out / "clear.ppm")
 
     # A self-contained, fixed-point first frame. Coordinates are in 1/16
     # pixels, colours and per-pixel derivatives are in units of 1/4096.
@@ -89,6 +107,36 @@ def offline_rom(exe, out):
     expect_rejection(exe, "at most 8192", "--trace", overflow, "--rom-out", out / "oversized.hex")
 
 
+def compile_sim(cmd, log):
+    with log.open("w") as f:
+        result = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=300)
+    if result.returncode:
+        print("\n".join(log.read_text().splitlines()[-40:]), file=sys.stderr)
+        raise ValueError(f"Verilator failed, see {log}")
+
+
+def board_sim(verilator, out):
+    # Stage the same component files the board recipe hands to Qsys.
+    staged = out / "board"
+    if not staged.exists():
+        staged.mkdir()
+        (staged / "OWNER").write_text("owner: FES / DE25 Voodoo simulation / run.py\n"
+                                      "purpose: managed component simulation\n"
+                                      "when: simulation results no longer needed\n")
+    files, _, _ = machine.board.component_files(machine, machine.board.capture(machine))
+    for name, data in files.items():
+        path = staged / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    other = sorted(name for name in files if name.endswith((".v", ".sv")) and name not in machine.CARD)
+    cmd = [verilator, "--assert", "--cc", "--exe", "--build", "-j", "2",
+           "--Mdir", str(staged), "--top-module", machine.COMPONENT, "-CFLAGS", "-std=c++17 -O2",
+           "-I" + str(staged), "-I" + str(staged / "generated"),
+           *[staged / name for name in (*machine.CARD, *other)], HERE / "sim" / "board.cpp"]
+    compile_sim(cmd, staged / "build.log")
+    return staged / ("V" + machine.COMPONENT)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verilator", default=os.environ.get("VERILATOR", "verilator"))
@@ -107,15 +155,13 @@ def main():
            "--Mdir", str(out), "--top-module", TOP, "-CFLAGS", "-std=c++17 -O2",
            *[HERE / name for name in RTL + PLAYER], HERE / "sim" / (TOP + ".sv"),
            *[HERE / "sim" / name for name in ("replay.cpp", "reference.cpp", "tests.cpp")]]
-    log = out / "build.log"
-    with log.open("w") as f:
-        result = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=300)
-    if result.returncode:
-        print("\n".join(log.read_text().splitlines()[-40:]), file=sys.stderr)
-        raise ValueError(f"Verilator failed, see {log}")
+    compile_sim(cmd, out / "build.log")
     exe = out / ("V" + TOP)
     subprocess.run([exe], check=True, timeout=120)
     offline_rom(exe, out)
+    board = board_sim(args.verilator, out)
+    for name, mode in (("triangle", "built-in"), ("clear", out / "clear.sst"), ("triangle", "faults")):
+        subprocess.run([board, out / (name + ".ppm"), mode], check=True, timeout=180)
     if args.captures:
         for name, (prefix, digest, image_digest) in CAPTURES.items():
             src = args.captures / (name + ".bin")
@@ -126,6 +172,7 @@ def main():
                 subprocess.run([exe, "--trace", src, *options], check=True, timeout=120)
             replay_rom(exe, src, out / (name + ".hex"), image)
             verify(image, image_digest)
+            subprocess.run([board, image, out / (name + ".sst")], check=True, timeout=180)
 
 
 if __name__ == "__main__":

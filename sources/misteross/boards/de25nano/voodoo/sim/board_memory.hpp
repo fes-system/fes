@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Models the two memory ports visible outside the actual Qsys component.
+// Independent AW and W stalls, ordered B, variable read latency and pauses
+// between beats. No DUT internals or test-only frame buffer access.
+#pragma once
+#include "Vfes_de25_voodoo.h"
+#include "trace.hpp"
+#include <algorithm>
+#include <deque>
+#include <fstream>
+
+using Dut = Vfes_de25_voodoo;
+using Bytes = std::vector<uint8_t>;
+
+inline Bytes load_file(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    check(in.good(), "cannot read " + path);
+    return Bytes(std::istreambuf_iterator<char>(in), {});
+}
+
+struct Frame {
+    Bytes rgb;
+    explicit Frame(const std::string& ppm) : rgb(load_file(ppm)) {
+        const std::string header = "P6\n640 480\n255\n";
+        check(rgb.size() == header.size() + 640*480*3 &&
+              std::equal(header.begin(), header.end(), rgb.begin()), "expected 640x480 P6 frame");
+        rgb.erase(rgb.begin(), rgb.begin() + header.size());
+    }
+
+    uint32_t colour(unsigned x, unsigned y) const {
+        auto p = &rgb[(y*640 + x)*3];
+        return (uint32_t(p[0]) << 16) | (p[1] << 8) | p[2];
+    }
+
+    void compare(const char* plane, unsigned x, unsigned y, uint32_t actual, uint32_t expected) const {
+        if (actual == expected) return;
+        throw std::runtime_error(std::string(plane) + " mismatch at " + std::to_string(x) + "," +
+                                 std::to_string(y) + " got " + std::to_string(actual) +
+                                 " expected " + std::to_string(expected));
+    }
+};
+
+struct Lpddr {
+    struct WriteBeat {
+        unsigned addr = 0, mask = 0, due = 0;
+        std::array<uint32_t, 8> data{};
+    } pending;
+    Bytes bytes = Bytes(8 << 20, 0x5a);
+    std::deque<WriteBeat> writes;
+    bool aw = false, w = false;
+    bool stop_aw = false, stop_ar = false, stop_r = false;
+    bool bad_r = false, short_r = false, bad_b = false;
+    unsigned cycle = 0, seed = 0x3df12345, address = 0, remaining = 0, due = 0;
+    unsigned bursts = 0, rendered = 0, returned = 0, first = 0;
+    bool ar_held = false, aw_held = false, w_held = false;
+    unsigned old_ar = 0, old_len = 0, old_aw = 0, old_mask = 0;
+    std::array<uint32_t, 8> old_data{};
+    Lpddr() { std::fill(bytes.begin() + (4 << 20), bytes.end(), 0xa5); }
+
+    bool idle() const { return !aw && !w && !remaining && writes.empty(); }
+
+    void drive(Dut& d) {
+        seed = seed * 1664525u + 1013904223u;
+        d.fpga_ddr_awready = !stop_aw && (seed & 0x300u);
+        d.fpga_ddr_wready = (seed & 0xc00u) != 0;
+        d.fpga_ddr_arready = !stop_ar && (seed & 0x3000u);
+        d.fpga_ddr_bvalid = !writes.empty() && writes.front().due <= cycle;
+        d.fpga_ddr_bresp = bad_b ? 2 : 0;
+        d.fpga_ddr_rvalid = remaining && due <= cycle && !stop_r;
+        d.fpga_ddr_rlast = remaining == 1 || short_r;
+        d.fpga_ddr_rresp = bad_r ? 2 : 0;
+        if (d.fpga_ddr_rvalid)
+            for (unsigned i = 0; i < 8; ++i)
+                d.fpga_ddr_rdata[i] = le32(&bytes[address + i*4]);
+    }
+
+    void sample(const Dut& d) {
+        ++cycle;
+        if (aw_held) check(d.fpga_ddr_awvalid && d.fpga_ddr_awaddr == old_aw, "dropped AW");
+        if (ar_held) check(d.fpga_ddr_arvalid && d.fpga_ddr_araddr == old_ar &&
+                           d.fpga_ddr_arlen == old_len, "changed AR");
+        if (w_held) check(d.fpga_ddr_wvalid && d.fpga_ddr_wstrb == old_mask &&
+                          std::equal(old_data.begin(), old_data.end(), &d.fpga_ddr_wdata[0]), "changed W");
+        aw_held = d.fpga_ddr_awvalid && !d.fpga_ddr_awready;
+        ar_held = d.fpga_ddr_arvalid && !d.fpga_ddr_arready;
+        w_held = d.fpga_ddr_wvalid && !d.fpga_ddr_wready;
+        old_aw = d.fpga_ddr_awaddr;
+        old_ar = d.fpga_ddr_araddr;
+        old_len = d.fpga_ddr_arlen;
+        old_mask = d.fpga_ddr_wstrb;
+        if (w_held) std::copy_n(&d.fpga_ddr_wdata[0], 8, old_data.begin());
+
+        if (d.fpga_ddr_bvalid && d.fpga_ddr_bready) {
+            auto& beat = writes.front();
+            if (!d.fpga_ddr_bresp)
+                for (unsigned i = 0; i < 32; ++i)
+                    if ((beat.mask >> i) & 1)
+                        bytes.at(beat.addr + i) = beat.data[i/4] >> (8*(i%4));
+            writes.pop_front();
+            ++rendered;
+        }
+        if (d.fpga_ddr_awvalid && d.fpga_ddr_awready) {
+            check(!aw && !remaining && !d.fpga_ddr_awlen && !(old_aw & 31) && old_aw < bytes.size(),
+                  "invalid or overlapping AW");
+            pending.addr = old_aw;
+            aw = true;
+        }
+        if (d.fpga_ddr_wvalid && d.fpga_ddr_wready) {
+            check(!w && !remaining && d.fpga_ddr_wlast && old_mask, "invalid or overlapping W");
+            std::copy_n(&d.fpga_ddr_wdata[0], 8, pending.data.begin());
+            pending.mask = old_mask;
+            w = true;
+        }
+        if (aw && w) {
+            pending.due = cycle + 2 + (seed >> 28);
+            writes.push_back(pending);
+            aw = w = false;
+            check(writes.size() <= 8, "too many outstanding writes");
+        }
+        if (d.fpga_ddr_arvalid && d.fpga_ddr_arready) {
+            check(idle() && (old_len == 0 || old_len == 7) && !(old_ar & 31) &&
+                  (old_ar & 4095) + 32*(old_len+1) <= 4096 && old_ar < bytes.size(),
+                  "invalid AR or read overtook a write");
+            if (old_len == 7) {
+                if (bursts % 2400 == 0) first = old_ar;
+                check((first == 0 || first == 614400) && old_ar == first + (bursts%2400)*256,
+                      "wrong display surface or row address");
+                ++bursts;
+            }
+            address = old_ar;
+            remaining = old_len + 1;
+            due = cycle + 3 + (seed >> 27);
+        }
+        if (d.fpga_ddr_rvalid && d.fpga_ddr_rready) {
+            check(remaining, "unexpected read response");
+            ++returned;
+            remaining = d.fpga_ddr_rlast ? 0 : remaining-1;
+            address += 32;
+            due = cycle + (seed >> 30);
+        }
+    }
+};
+
+struct Window {
+    static constexpr unsigned grant = 0x30000000, base = grant + 0xa00000, slot = 0x200000;
+    Bytes memory = Bytes(3*slot, 0xe7);
+    unsigned offset = 0, left = 0, frames = 0;
+    std::deque<unsigned> replies;
+
+    void drive(Dut& d, const Lpddr& ram) {
+        d.win_waitrequest = (ram.seed >> 29) == 1;
+        d.win_writeresponsevalid = !replies.empty() && replies.front() <= ram.cycle;
+    }
+
+    void sample(const Dut& d, unsigned cycle, const Frame& frame) {
+        if (d.win_writeresponsevalid) replies.pop_front();
+        check(!d.win_read, "raw capture tried to read from the grant");
+        if (!d.win_write || d.win_waitrequest) return;
+        if (!left) {
+            left = d.win_burstcount;
+            offset = d.win_address - base;
+            check(left && !(offset & 15) && offset < memory.size() &&
+                  (offset & 4095) + 16*left <= 4096, "out-of-range capture burst");
+        }
+        for (unsigned i = 0; i < 16; ++i)
+            if ((d.win_byteenable >> i) & 1)
+                memory.at(offset+i) = d.win_writedata[i/4] >> (8*(i%4));
+        if ((offset % slot) == slot-64 && le32(&memory[offset])) {
+            auto p = &memory[offset];
+            check(le32(p+4) == (480u<<16 | 640u) && le32(p+16) == 0x36355646 && le32(p+24) == le32(p),
+                  "invalid FV56 commit, format or sequence");
+            auto data = &memory[offset - (slot-64)];
+            for (unsigned y = 0; y < 480; ++y)
+                for (unsigned x = 0; x < 640; ++x) {
+                    unsigned idx = 1600*y + 2*x;
+                    auto c = frame.colour(x, y);
+                    frame.compare("FV56", x, y, data[idx] | data[idx+1] << 8,
+                                  (c>>8 & 0xf800) | (c>>5 & 0x7e0) | (c>>3 & 31));
+                }
+            ++frames;
+        }
+        offset += 16;
+        if (!--left) replies.push_back(cycle + 7);
+    }
+};

@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Drive the packaged Qsys component through its real Avalon-MM registers.
+// Compare both external outputs with the independent standalone render.
+#include "board_memory.hpp"
+#include <iostream>
+
+struct Display {
+    unsigned h = 0, v = 0, frames = 0, lines = 0;
+    bool last_vs = false, aligned = false, checking = false, fifty = false;
+    bool amber = false, red = false;
+    unsigned skipped = 0;
+
+    void sample(const Dut& d, const Lpddr& ram, const Frame& frame) {
+        if (last_vs && !d.video_vs) {
+            aligned = true;
+            h = 0;
+            v = 730;
+        }
+        last_vs = d.video_vs;
+        if (!aligned) return;
+        if (!v && !h) checking = ram.bursts > skipped && !ram.stop_r;
+        if (d.video_de && h >= 160 && h < 1120 && v < 720) {
+            amber |= d.video_rgb == 0x904000;
+            red |= d.video_rgb == 0x900000;
+        }
+        if (checking) {
+            const unsigned hs = fifty ? 1720 : 1390;
+            check(bool(d.video_de) == (h < 1280 && v < 720) &&
+                  bool(d.video_hs) == (h >= hs && h < hs + 40) &&
+                  bool(d.video_vs) == (v >= 725 && v < 730), "HDMI DE or sync timing");
+            bool active = h >= 160 && h < 1120 && v < 720;
+            uint32_t expected = active ? frame.colour(2*(h-160)/3, 2*v/3) : 0;
+            frame.compare("HDMI", h, v, d.video_rgb, expected);
+            if (h == 1279 && v < 720) ++lines;
+            if (h == 0 && v == 725) {
+                check(lines == 720, "incomplete display frame");
+                ++frames;
+                lines = 0;
+                checking = false;
+            }
+        }
+        if (++h == (fifty ? 1980u : 1650u)) {
+            h = 0;
+            v = (v+1)%750;
+        }
+    }
+};
+
+enum class Port { Core, Window, Scanout };
+struct Board {
+    Dut d;
+    Lpddr ram;
+    Window capture;
+    Display display;
+    const Frame frame;
+    unsigned machine_phase = 0, pixel_phase = 0;
+    bool toggle = false;
+    explicit Board(const std::string& path) : frame(path) {}
+
+    // One half-cycle of clk_sys. Preserve the 52.222...:74.25 clock ratio
+    // including coincident edges. Drive bus responses on falling edges.
+    void tick() {
+        bool m = (machine_phase += 1880) >= 3600;
+        bool p = (pixel_phase += 2673) >= 3600;
+        if (m) {
+            machine_phase -= 3600;
+            if (d.machine_clk) {
+                ram.drive(d);
+                capture.drive(d, ram);
+            } else if (d.machine_reset_n) {
+                ram.sample(d);
+                capture.sample(d, ram.cycle, frame);
+            }
+            d.machine_clk ^= 1;
+        }
+        if (p) {
+            pixel_phase -= 3600;
+            d.pixel_clk ^= 1;
+        }
+        d.clk_sys ^= 1;
+        d.eval();
+        if (p && d.pixel_clk && d.pixel_reset_n) display.sample(d, ram, frame);
+    }
+    void step(unsigned n) { while (n--) tick(); }
+
+    template<class Predicate>
+    void until(Predicate condition, std::string reason, unsigned limit = 18000000) {
+        while (!condition() && limit) { tick(); --limit; }
+        check(condition(), reason + " after " + std::to_string(ram.cycle) + " cycles, " +
+              std::to_string(ram.rendered) + " B, " + std::to_string(ram.bursts) + " display AR, " +
+              std::to_string(capture.frames) + " FV56, " + std::to_string(display.frames) + " HDMI");
+    }
+
+    uint32_t access(Port port, unsigned address, bool write = false, uint32_t data = 0) {
+        while (d.clk_sys) tick();
+#define MMIO(field) (port == Port::Core ? d.computer_##field : \
+                    (port == Port::Window ? d.window_##field : d.scanout_##field))
+        MMIO(address) = address;
+        MMIO(byteenable) = 15;
+        MMIO(writedata) = data;
+        MMIO(write) = write;
+        MMIO(read) = !write;
+        d.eval();
+        bool accepted = false;
+        for (unsigned i = 0; i < 80; ++i) {
+            accepted |= !MMIO(waitrequest);
+            tick();
+            bool valid = write ? MMIO(writeresponsevalid) : MMIO(readdatavalid);
+            uint32_t result = MMIO(readdata);
+            if (valid) check(accepted && !MMIO(response), "MMIO request rejected");
+            tick();
+            if (accepted) MMIO(write) = MMIO(read) = 0;
+            if (valid) return result;
+        }
+#undef MMIO
+        throw std::runtime_error("MMIO timed out");
+    }
+
+    uint16_t command(unsigned op, unsigned index = 0, uint16_t arg = 0, unsigned error = 0) {
+        toggle = !toggle;
+        access(Port::Core, 12, true, (uint32_t(toggle)<<31) | (op<<24) | (index<<16) | arg);
+        for (int i = 0; i < 300; ++i) {
+            step(6);
+            uint32_t reply = access(Port::Core, 16);
+            check((reply>>24) == 0xf5, "lost mailbox signature");
+            if (((reply>>23)&1) != toggle) continue;
+            uint16_t value = uint16_t(reply);
+            check(bool(reply & 0x400000) == bool(error) && (!error || value == error),
+                  "mailbox op " + std::to_string(op) + " index " + std::to_string(index) +
+                  " returned " + std::to_string(value));
+            return value;
+        }
+        throw std::runtime_error("mailbox command timed out");
+    }
+
+    void reset(bool fifty = false) {
+        d.reset_n = d.pixel_reset_n = d.machine_reset_n = d.scanout_reset_n = 0;
+        d.video_ready = d.stream_ready = 1;
+        d.fpga_ddr_controller_ready = d.fpga_ddr_calibrated = 0;
+        step(160);
+        d.reset_n = d.pixel_reset_n = d.machine_reset_n = d.scanout_reset_n = 1;
+        step(350);
+        check(access(Port::Core, 0) == 0x44325a58 && access(Port::Window, 0) == 0x44325748,
+              "transport/window identity");
+        check(d.exec_reset && access(Port::Window, 8) == 6, "not held and drained");
+        check(command(1) == 0x4546 && command(3) == 1280 && command(3, 1) == 720 &&
+              command(0x12) == 1280 && command(0x20, 5) == 1, "identity, overlay or media");
+        access(Port::Window, 16, true, Window::grant);
+        access(Port::Window, 20, true, 0);
+        access(Port::Window, 24, true, 0x10000000);
+        access(Port::Window, 28, true, 7);
+        access(Port::Window, 32, true, 0);
+        access(Port::Window, 12, true, 1);
+        step(160);
+        check(access(Port::Window, 8) == 7, "grant failed");
+        if (fifty) access(Port::Scanout, 12, true, 32);
+        display.fifty = fifty;
+    }
+
+    void upload(const Bytes& data) {
+        uint32_t crc = 0xffffffffu;
+        for (uint8_t b : data) {
+            crc ^= b;
+            for (int i = 0; i < 8; ++i)
+                crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0u);
+        }
+        crc = ~crc;
+        command(0x21, 0, data.size());
+        command(0x21, 1, data.size() >> 16);
+        command(0x21, 2, crc);
+        command(0x21, 3, crc >> 16);
+        for (unsigned pos = 0; pos < data.size(); pos += 512) {
+            unsigned n = std::min<unsigned>(512, data.size() - pos);
+            command(0x22, 0, pos);
+            command(0x22, 1, pos >> 16);
+            command(0x22, 2, n);
+            for (unsigned i = 0; i < n; i += 2)
+                command(0x23, i/2, data[pos+i] | (i+1 < n ? data[pos+i+1] << 8 : 0));
+        }
+        command(0x24);
+        check(command(0x20, 5) == 3, "unit 0 not ready");
+    }
+
+    void start() {
+        command(2, 0, 1);
+        step(200);
+        check(!d.exec_reset, "execution did not start");
+        command(0x21, 0, 8, 4); // live ROM change must fail
+        d.fpga_ddr_controller_ready = 1;
+        step(1000);
+        check(ram.idle() && !ram.rendered && !ram.bursts, "access before LPDDR4 calibration");
+        d.fpga_ddr_calibrated = 1;
+    }
+    void finish() {
+        until([&]{return display.frames && capture.frames;}, "no complete frame");
+        check(ram.bursts == 2400 && ram.rendered && !d.display_faulted, "wrong scan length or display fault");
+        command(2, 0, 0);
+        until([&]{return access(Port::Window, 8) == 7;}, "window did not drain", 1000);
+        access(Port::Window, 12, true, 2);
+        step(128);
+        check(access(Port::Window, 8) == 6 && ram.idle(), "unclean window release");
+        std::cout << "PASS board " << (display.fifty ? 50 : 60) << " Hz, " << ram.rendered
+                  << " writes, " << ram.bursts << " scan bursts, 307200 raw and 921600 HDMI pixels\n";
+    }
+};
+
+static void interrupted(const std::string& image) {
+    Board board(image);
+    auto& ram = board.ram;
+    board.reset();
+    ram.stop_aw = true;
+    board.start();
+    board.until([&]{return ram.aw_held && ram.w;}, "no split write", 50000);
+    board.command(4, 0, 0x10);  // A restarts the fixed scene
+    board.step(200);
+    check(ram.aw_held && ram.w && board.d.audio_sample, "restart abandoned AW");
+    ram.stop_aw = false;
+    board.until([&]{return ram.idle();}, "write did not drain", 10000);
+    board.step(200);
+    check(ram.rendered == 1, "more writes during restart");
+    ram.stop_ar = true;
+    board.command(4);
+    board.until([&]{return ram.ar_held;}, "no stalled scanout AR");
+    board.command(4, 0, 0x10);
+    ram.stop_ar = false;
+    board.until([&]{return ram.idle() && ram.bursts;}, "read did not drain", 1000);
+    check(ram.returned == 8 && !board.capture.frames, "partial burst or spurious frame");
+    ram.bursts = 0;
+    ram.stop_r = true;
+    board.command(4);
+    board.until([&]{return board.display.amber;}, "no underrun indication");
+    check(!board.capture.frames, "underrun published a partial frame");
+    ram.stop_r = false;
+    board.until([&]{return ram.idle() && ram.bursts == 5;}, "stalled row did not drain", 5000);
+    ram.bursts = 0;
+    board.finish();
+}
+
+static void failure(const std::string& image, const std::string& mode) {
+    Board board(image);
+    board.reset();
+    auto& ram = board.ram;
+    if (mode == "partial") board.upload(Bytes(11, 0));
+    if (mode == "padding") board.upload(Bytes{0x20,1,0,1,0,0,0,0});
+    ram.bad_b = mode == "write-error";
+    ram.bad_r = mode == "read-error";
+    ram.short_r = mode == "short-read";
+    board.start();
+    board.display.skipped = ~0u;
+    board.until([&]{return board.display.red;}, "no fault indication");
+    check(!board.capture.frames && ram.idle(), "fault published a frame or failed to drain");
+    if (ram.bad_r || ram.short_r)
+        check(ram.bursts == 1 && ram.returned == (ram.short_r ? 1u : 8u), "bad R fault handling");
+    else if (!ram.bad_b) check(!ram.rendered && !ram.bursts, "malformed ROM ran");
+    else check(ram.rendered && !ram.bursts, "scanout after B error");
+    std::cout << "PASS board " << mode << '\n';
+}
+
+int main(int argc, char** argv) try {
+    check(argc == 3, "usage: board FRAME.ppm [built-in|faults|FILE.sst]");
+    std::string image = argv[1], mode = argv[2];
+    if (mode == "faults") {
+        interrupted(image);
+        for (auto test : {"partial", "padding", "write-error", "read-error", "short-read"})
+            failure(image, test);
+    } else {
+        Board board(image);
+        board.reset(mode != "built-in");
+        if (mode != "built-in") board.upload(load_file(mode));
+        board.start();
+        board.finish();
+    }
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << "SST-1 board: " << e.what() << '\n';
+    return 1;
+}
