@@ -111,7 +111,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         if (issue_s && sq_last) pc <= sq_npc;
         if (sq_put) begin step <= {1'b0, sq_step}; eat <= sq_eat; given <= 1'b1; end
         if (early && !flush) pc <= d_tgt_q;
-        if ((bogus && can) || word_kill || (cut && can)) begin
+        if ((bogus && can) || word_kill || (cut && can && !sq_busy)) begin
             kill <= 1'b1; kill_pc <= word_kill ? words_at : pc + 31'(cut ? cut_at : mark_at); kill_quiet <= word_kill;
         end
         if (slow_go) begin step <= 2'd0; end

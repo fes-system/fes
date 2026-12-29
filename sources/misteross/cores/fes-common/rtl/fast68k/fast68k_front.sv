@@ -124,12 +124,12 @@ module fast68k_front import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1) (
     assign len = forced ? flen : {q[hp][18:17], q[hp][16] || q[hp][18:16] == 0};
     wire take = cnt != 0 && cnt >= 5'(len) && (!win_v || drop) && !redo && !hold;
     assign word_v = cnt != 0 && hold && !win_v; assign word = q[hp][15:0]; assign word_mark = q[hp][20];
-    logic dry, dry_q, cut_q;
+    logic dry, dry_q;
     assign dry = refused && !win_v && !c.v && !b.v && (cnt == 0 || (!hold && cnt < 5'(len)));
-    assign starved = dry && dry_q; assign cut = starved && cut_q;
-    always_ff @(posedge clk) begin
-        dry_q <= dry; cut_q <= 1'b0;
-        for (int k = 5; k >= 0; k--) if (q[hp + 4'(k)][20] && 5'(k) < cnt) begin cut_q <= 1'b1; cut_at <= 3'(k); end
+    assign starved = dry && dry_q;
+    always_ff @(posedge clk) begin                                   // cut comes with starved, from a register
+        dry_q <= dry; cut <= 1'b0;
+        for (int k = 5; k >= 0; k--) if (q[hp + 4'(k)][20] && 5'(k) < cnt) begin cut <= dry && !redirect && !rst; cut_at <= 3'(k); end
     end
     always_ff @(posedge clk) begin
         for (int i = 0; i < 16; i++) begin

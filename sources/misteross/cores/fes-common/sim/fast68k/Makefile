@@ -28,10 +28,10 @@ IMAGES := $(BUILD)/images
 .PHONY: test random dense program mmu paging fresh images FORCE
 test: random dense program mmu paging
 
-# Registers without a reset start with random values.
+# Registers without a reset start with random values.  A loop of logic is an error.
 $(SIM): $(SRCS) bench.cpp
 	@mkdir -p $(BUILD)
-	$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --x-assign unique --x-initial unique --no-timing -Wno-fatal -Wno-lint -Wno-style \
+	$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --x-assign unique --x-initial unique --no-timing -Wno-fatal -Wno-lint -Wno-style -Werror-UNOPTFLAT \
 		--public-flat-rw --top-module fast68k -CFLAGS "-O2 -std=c++17" --Mdir $(BUILD)/sim $(SRCS) $(abspath bench.cpp) \
 		> $(BUILD)/sim.log || { tail -40 $(BUILD)/sim.log; exit 1; }
 
