@@ -183,6 +183,11 @@ var table = []Row{
 		Extensions: []string{".d64", ".tap"}, Capability: CapabilityCatalog,
 	},
 	{
+		PlatformID: "amiga", Label: "Amiga",
+		Tags:       []string{"cpu:m68k", "class:computer"},
+		Extensions: []string{".adf"}, Capability: CapabilityCatalog,
+	},
+	{
 		PlatformID: "pcxt", Label: "PC/XT",
 		Tags:       []string{"cpu:8088", "class:computer"},
 		Extensions: []string{".img", ".ima"}, Capability: CapabilityCatalog,
