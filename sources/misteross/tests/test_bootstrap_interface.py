@@ -193,9 +193,9 @@ class BootstrapInterfaceTests(unittest.TestCase):
             shutil.copy2(BOOTSTRAP, scripts / "bootstrap.sh")
             for name in ("bootstrap-build.sh", "bootstrap-build.py", "lockfile.py", "toolchain_cache.py"):
                 shutil.copy2(ROOT / "scripts" / name, scripts / name)
-            lock_path = root / "coleco.lock"
+            lock_path = root / "example.lock"
             shutil.copy2(ROOT / "toolchain.lock", lock_path)
-            toolchain_root = root / "coleco-toolchain"
+            toolchain_root = root / "example-toolchain"
             environment = os.environ.copy()
             environment.update(
                 {

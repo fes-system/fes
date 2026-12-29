@@ -54,6 +54,9 @@ func TestPlanFolderSortsByFolderNameThenFileType(t *testing.T) {
 	if plan.Unplaced != 3 {
 		t.Fatalf("unplaced = %d", plan.Unplaced)
 	}
+	if plan.Unknown != 0 || !slices.Equal(plan.LeftTypes, []string{".nes", ".bin"}) {
+		t.Fatalf("unknown = %d, left types %v", plan.Unknown, plan.LeftTypes)
+	}
 	if got := PlanFolder(t.Context(), filepath.Join(root, "missing"), planOrder, planExts, 100, nil); len(got.Systems) != 0 || got.Unplaced != 0 {
 		t.Fatalf("missing root planned %+v", got)
 	}
@@ -199,5 +202,36 @@ func TestPlanFolderHasNoLimitWhileListingsCome(t *testing.T) {
 	}
 	if !slices.IsSorted(counts) || counts[len(counts)-1] != 4 {
 		t.Fatalf("counts = %v", counts)
+	}
+}
+
+// A folder of games for a system FES doesn't know says what it held: the
+// zips it can't place, the types nothing reads, and not the papers.
+func TestPlanFolderSaysWhatItCouldNotUse(t *testing.T) {
+	root := planTree(t, "Amiga/a.zip", "Amiga/b.ZIP", "Amiga/c.zip", "Amiga/d.adf", "Amiga/set/e.adf", "Amiga/f.adz",
+		"Amiga/readme.txt", "Amiga/cover.jpg", "Amiga/.hidden.adf", "Amiga/BIOS/kick.rom", "NES/mario.nes", "NES/map.xyz")
+	plan := PlanFolder(t.Context(), filepath.Join(root, "Amiga"), planOrder, planExts, 100, nil)
+	if len(plan.Systems) != 0 || plan.Unplaced != 3 || plan.Unknown != 3 || !slices.Equal(plan.LeftTypes, []string{".zip", ".adf", ".adz"}) {
+		t.Fatalf("Amiga plan = %+v", plan)
+	}
+	// The counts are of all the files, past the limit on a system's count.
+	plan = PlanFolder(t.Context(), root, planOrder, planExts, 1, nil)
+	if len(plan.Systems) != 1 || plan.Unplaced != 3 || plan.Unknown != 3 {
+		t.Fatalf("root plan = %+v", plan)
+	}
+}
+
+func TestFileSorterTellsWhatFESCanSort(t *testing.T) {
+	sorter := NewFileSorter(planOrder, planExts)
+	for _, c := range []struct {
+		dir, name string
+		want      bool
+	}{
+		{"/s/Amiga", "a.adf", false}, {"/s/Amiga", "a.zip", false}, {"/s/Amiga", "a.NES", true}, {"/s/Amiga", "a.bin", true},
+		{"/s/NES", "a.zip", true}, {"/s/nes/A-F", "a.ZIP", true}, {"/s/NES", "a.7z", false}, {"/s/NES", "a.txt", false},
+	} {
+		if got := sorter.Usable(c.dir)(c.name); got != c.want {
+			t.Errorf("%s in %s: usable = %v", c.name, c.dir, got)
+		}
 	}
 }

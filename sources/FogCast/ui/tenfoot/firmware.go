@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -82,15 +83,24 @@ func firmwarePickerRoots(home string, libraries []hostclient.LibraryRoot) []Firm
 		})
 	}
 	addRoot("Home", home)
+	// One folder can hold the games of several systems (a parent folder
+	// sorted by system): it is listed once, named for all of them rather
+	// than for whichever system came first.
+	systemsAt := map[string][]string{}
 	for _, lib := range libraries {
-		label := strings.TrimSpace(lib.System)
-		if label == "" {
-			label = strings.TrimSpace(lib.ID)
+		path := filepath.Clean(strings.TrimSpace(lib.Root))
+		if system := strings.TrimSpace(lib.System); system != "" && !slices.Contains(systemsAt[path], system) {
+			systemsAt[path] = append(systemsAt[path], system)
 		}
-		if label == "" {
-			label = "Library"
-		} else {
-			label = "Library · " + label
+	}
+	for _, lib := range libraries {
+		label := "Library"
+		switch at := systemsAt[filepath.Clean(strings.TrimSpace(lib.Root))]; len(at) {
+		case 0:
+		case 1:
+			label = "Library · " + systemLabel(at[0])
+		default:
+			label = "Library · Games folder"
 		}
 		addRoot(label, lib.Root)
 	}

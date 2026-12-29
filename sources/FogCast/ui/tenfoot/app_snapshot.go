@@ -336,7 +336,9 @@ func (a *App) detailPlayLocked() rooms.Destination {
 	case a.room != nil && strings.TrimSpace(a.roomDetail.ID) != "":
 		// Details for one chosen edition describes that edition.
 		game = a.roomDetail
-		d := a.gamePlayDestinationLocked(game)
+		// A folder game the kit host starts through an entry of its own is
+		// browse-only to the host; Details says what Confirm will do.
+		d := a.applyKitHostCartridgeLocked(a.gamePlayDestinationLocked(game))
 		if a.canSetUpNDSLocked() && !a.pairedKitStatusUnavailableLocked() && !a.foreignKitLeaseLocked() {
 			d.Availability = rooms.AvailNeedsChoice
 			d.Status = "Set up Nintendo DS"

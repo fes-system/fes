@@ -19,7 +19,12 @@ class FlashTable(unittest.TestCase):
         self.assertEqual([[row['block'] for row in part['blocks']] for part in manifest['parts']], [[1024, 1025], [0]])
         self.assertEqual(manifest['parts'][1]['blocks'][0]['factory_sha256'], table.digest(b'a' * 4096))
         text = table.header(manifest, bytes(self.target))
-        self.assertLess(text.index('{ 0, '), text.index('{ 1024, '))
+        self.assertEqual([(part['first'], part['end']) for part in manifest['parts']], [(1024, 1040), (0, 128)])
+        # Every block has a row, in order. One that doesn't differ has the same contents twice.
+        rows = [line for line in text.splitlines() if line.endswith('*/') and line.startswith('\t')]
+        self.assertEqual([int(line.split()[-2]) for line in rows], list(range(4096)))
+        blank = '0x' + table.digest(b'\xff' * 4096)[:2]
+        self.assertEqual(text.count('{' + blank + ','), 2 * (4096 - 3) + 2)
         first = table.digest(b'b' * 4096)
         self.assertIn(','.join('0x' + first[i:i + 2] for i in range(0, 64, 2)), text)
 
@@ -31,8 +36,7 @@ class FlashTable(unittest.TestCase):
         self.assertEqual([row['block'] for row in manifest['parts'][1]['blocks']], [2, 0])
         text = table.header(manifest, bytes(self.target))
         self.assertEqual(text.count(', true }'), 1)
-        self.assertLess(text.index('{ 0, '), text.index(', true }'))
-        self.assertLess(text.index(', true }'), text.index('{ 2, '))
+        self.assertIn(', true }, /* 0 */', text)
         with self.assertRaisesRegex(ValueError, 'names no range'):
             table.make(bytes(self.factory), bytes(self.target), ranges, [4096])
 

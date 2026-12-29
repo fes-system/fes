@@ -63,7 +63,6 @@ DE10-Nano rows (`fcore/de10_nano/…`):
 | `fes.pcxt-dos` | PC/XT | v2 | experimental |
 | `fes.pc386` | PC 386 | v2 | experimental |
 | `fes.pong` | Pong | held-back | supported |
-| `fes.coleco` | ColecoVision | held-back | supported |
 | `fes.ramtest` | RAM Tester | held-back | supported |
 | `fes.pc286` | PC 286 | held-back | experimental |
 

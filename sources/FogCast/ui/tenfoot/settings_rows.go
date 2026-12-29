@@ -742,6 +742,10 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return "Left/Right system  " + backWord(kind) + " " + leave
 		case choice == settingsFolderChange:
 			return settingsActionHint(kind, "pick a folder", "", leave)
+		case choice == settingsFolderScan && a.settingsLibrariesDirty:
+			return backWord(kind) + " " + leave
+		case choice == settingsFolderScan:
+			return settingsActionHint(kind, "scan this folder", "", leave)
 		default:
 			return settingsActionHint(kind, "remove", "", leave)
 		}

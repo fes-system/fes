@@ -18,8 +18,14 @@ type FolderPlan struct {
 	Systems []PlannedFolder
 	// Unplaced counts game files whose type more than one system reads,
 	// outside every folder a system's name matched (a .bin or .zip at the
-	// top, say). Capped like the counts.
+	// top, say).
 	Unplaced int
+	// Unknown counts the files outside every matched folder whose type no
+	// system reads, papers and pictures that come with games left out.
+	// LeftTypes lists the types of the unplaced and unknown files, the
+	// commonest first, at most leftTypesLimit.
+	Unknown   int
+	LeftTypes []string
 	// TimedOut is set when a folder stopped answering, or ctx ended, before
 	// every folder was listed: the plan holds what was read by then.
 	TimedOut bool
@@ -39,6 +45,16 @@ type PlannedFolder struct {
 // archiveExt are file types that hold another file; the type says nothing
 // about the system.
 var archiveExt = map[string]bool{".zip": true, ".7z": true}
+
+// leftTypesLimit is how many file types FolderPlan.LeftTypes names.
+const leftTypesLimit = 3
+
+// companionExt are papers, pictures and lists kept beside games: never a
+// game FES left out.
+var companionExt = map[string]bool{
+	"": true, ".txt": true, ".nfo": true, ".diz": true, ".pdf": true, ".htm": true, ".html": true, ".xml": true, ".dat": true,
+	".json": true, ".url": true, ".ini": true, ".db": true, ".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".bmp": true,
+}
 
 // planWalkLimit bounds the entries PlanFolder reads in each matched folder
 // and in the rest of the tree, so a huge share answers quickly; counts stop
@@ -170,7 +186,8 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 	}
 	inFolder := map[protocol.System]int{}
 	loose := map[protocol.System]int{}
-	unplaced := 0
+	unplaced, unknown := 0, 0
+	left := map[string]int{}
 	for _, f := range files {
 		if f.ignored {
 			continue
@@ -184,8 +201,12 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 			// A zip may hold any system's game, and a shared type names
 			// no system: only a folder name places them.
 			unplaced++
+			left[f.ext]++
 		case len(systems) == 1:
 			loose[systems[0]]++
+		case !companionExt[f.ext]:
+			unknown++
+			left[f.ext]++
 		}
 	}
 	// A system's loose games are added by adding the whole root for it.
@@ -219,6 +240,11 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		}
 		if !safeRoot(sys) {
 			unplaced += n
+			for _, f := range files {
+				if f.folder == "" && !f.ignored && len(owners[f.ext]) == 1 && owners[f.ext][0] == sys && !archiveExt[f.ext] {
+					left[f.ext]++
+				}
+			}
 			continue
 		}
 		whole := PlannedFolder{System: sys, Path: root, GameCount: min(n+inFolder[sys], maxCount), Loose: true}
@@ -235,9 +261,55 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		}
 	}
 	plan.Systems = kept
-	plan.Unplaced = min(unplaced, maxCount)
+	plan.Unplaced, plan.Unknown = unplaced, unknown
+	for ext := range left {
+		plan.LeftTypes = append(plan.LeftTypes, ext)
+	}
+	sort.Slice(plan.LeftTypes, func(i, j int) bool {
+		a, b := plan.LeftTypes[i], plan.LeftTypes[j]
+		if left[a] != left[b] {
+			return left[a] > left[b]
+		}
+		return a < b
+	})
+	plan.LeftTypes = plan.LeftTypes[:min(len(plan.LeftTypes), leftTypesLimit)]
 	sort.SliceStable(plan.Systems, func(i, j int) bool { return plan.Systems[i].GameCount > plan.Systems[j].GameCount })
 	return plan
+}
+
+// A FileSorter tells whether FES could use a file from its name and folder
+// alone, as PlanFolder sorts it.
+type FileSorter struct {
+	order  []protocol.System
+	owners map[string]bool
+}
+
+// NewFileSorter sorts for the systems in order, with each one's file types.
+func NewFileSorter(order []protocol.System, extensions map[protocol.System][]string) FileSorter {
+	s := FileSorter{order: order, owners: map[string]bool{}}
+	for _, sys := range order {
+		for ext := range normalizeExtensions(extensions[sys]) {
+			s.owners[ext] = true
+		}
+	}
+	return s
+}
+
+// Usable returns a test for the names of the files in dir: true when a
+// system reads the file's type, or for a zip when dir or a folder above it
+// is named for a system (a zip's own name says nothing about its system).
+func (s FileSorter) Usable(dir string) func(name string) bool {
+	named := false
+	for d := filepath.Clean(dir); !named && d != filepath.Dir(d); d = filepath.Dir(d) {
+		_, named = folderNameSystem(filepath.Base(d), s.order)
+	}
+	return func(name string) bool {
+		ext := strings.ToLower(filepath.Ext(name))
+		if archiveExt[ext] {
+			return named && ext == ".zip"
+		}
+		return s.owners[ext]
+	}
 }
 
 // folderNameSystem is the first system in order with name as one of its

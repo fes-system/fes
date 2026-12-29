@@ -52,6 +52,8 @@ type GamesFolder struct {
 	Path    string `json:"path"`
 	Folders int    `json:"folders"`
 	Files   int    `json:"files"`
+	// Usable is how many of Files are of a kind FES can sort into a system.
+	Usable int `json:"usable"`
 	// Uncounted: the host ran out of time to count this folder.
 	Uncounted bool `json:"uncounted,omitempty"`
 }
@@ -61,6 +63,7 @@ type GamesFolderListing struct {
 	Path    string        `json:"path"`
 	Folders []GamesFolder `json:"folders"`
 	Files   int           `json:"files"`
+	Usable  int           `json:"usable"`
 }
 
 // BrowseGamesFolder loads GET /api/v1/library/browse for one folder on a

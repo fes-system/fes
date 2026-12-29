@@ -136,6 +136,16 @@ local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = 
 -- lists: set only for a kit core that boots one cartridge image. Its games
 -- are the library's rows of those systems (the folders the kit scans), not
 -- core entries, and they start through session.launch_cartridge.
+-- firmware_in_bios is true when a BIOS folder of a system this model plays
+-- holds a file of its package's firmware size: the host starts with it.
+lst.firmware_in_bios = function(k)
+  local size = k and k.firmware_size
+  if not size or not lst.bios_sizes then return false end
+  for _, system in ipairs(spec().systems or {}) do
+    if (lst.bios_sizes[system] or {})[size] then return true end
+  end
+  return false
+end
 lst.cart_systems = function()
   if not (lst.carts and lst.carts[selected_core]) then return nil end
   local played = spec().systems
@@ -431,12 +441,13 @@ lst.slot_noun = function(slot)
 end
 -- media_kind is the kind of medium the system's catalog row names ("Cassette"
 -- from "Cassette .p", "Hard disk" from "Hard disk .img", "Tape" from "Tape or
--- snapshot"), or nil.
+-- snapshot" or "Tape, snapshot or disk"), or nil.
 lst.media_kind = function()
   local media = spec().media or ""
   local kind = (media:match("^([%a ]-)%s*%.") or ""):gsub("%s+$", "")
-  -- "Tape or snapshot" names two media with no file type: the first leads.
-  if kind == "" then kind = media:match("^(%a+) or ") or "" end
+  -- "Tape or snapshot" and "Tape, snapshot or disk" name several media with no
+  -- file type: the first leads.
+  if kind == "" then kind = media:match("^(%a+),") or media:match("^(%a+) or ") or "" end
   return kind ~= "" and kind or nil
 end
 lst.slot_lead = function(slot)
@@ -631,6 +642,7 @@ local function read_hardware()
     lst.built_in = nil
     if value and not err then
       lst.built_in = value.built_in_firmware or {}
+      lst.bios_sizes = value.bios_sizes or {}
       live = value.session
       hardware_unavailable = false
       packages = value.packages or {}
@@ -705,7 +717,7 @@ local function readiness()
   end
   if c or game then return "Ready", "" end
   local installed = lst.kit_cores and lst.kit_cores[selected_core]
-  if installed and installed.needs == "firmware" and not (lst.built_in or {})[selected_core] then
+  if installed and installed.needs == "firmware" and not (lst.built_in or {})[selected_core] and not lst.firmware_in_bios(installed) then
     return "Unavailable", "Needs its firmware files before it can start."
   end
   -- A cartridge console needs no set-up: only games in its folder.
@@ -716,6 +728,7 @@ end
 
 local function choose_core(core_id)
   if core_id == selected_core or not in_view(core_id) then return end
+  lst.start_pending = nil
   remember()
   selected_core = core_id
   chosen = (core_choices[core_id] or {}).game_id or ""
@@ -736,7 +749,20 @@ local function step_model(d)
   end
 end
 local function launch(game)
-  if not game then return end
+  if not game then
+    -- The list is being read again (back from Get More, a rescan): the row
+    -- under the cursor arrives in a moment. Start it then, rather than
+    -- dropping the press.
+    -- The game it was meant for is kept with the press: the sought game's
+    -- id while the list looks for it, so a row that takes its place (a
+    -- rescan removed it) is never started instead.
+    if not library_loaded or lst.seek then
+      local was = (lst.prev_games or {})[game_i]
+      lst.start_pending = {i = game_i, id = lst.seek and lst.seek.id or (was and was.id)}
+    end
+    return
+  end
+  lst.start_pending = nil
   if hardware_unavailable then
     message = "Can't check this computer right now."
   elseif live and live.state == "active" and live.game_id == game.id then
@@ -1633,7 +1659,28 @@ read_window = function(p)
       games[base + k], lst.row_at[g.id] = g, base + k
     end
     if lst.seek then lst.seek_step(p) end
+    if not lst.seek then lst.prev_games = nil end
     if game_i > game_count() then game_i = math.max(1, machine_count() + math.min(1, lst.title_total)) end
+    if lst.start_pending and not lst.seek then
+      -- Only the game that was under the cursor; a move cancels it (on_input).
+      -- The game is found by id, wherever a rescan moved its row; the
+      -- cursor goes with it. The start waits for the window that held its
+      -- row: once that is in without the game, a rescan removed it.
+      local pending = lst.start_pending
+      local m = machine_count()
+      local wp = math.floor((pending.i - m - 1) / lst.PAGE)
+      local settled = pending.i <= m or type(lst.pages[wp]) == "number" or wp * lst.PAGE >= (lst.title_total or 0)
+      local at = pending.id and lst.row_at[pending.id]
+      if at and games[at] then
+        lst.start_pending = nil
+        game_i = at
+        scroll_pending = true
+        launch(games[at])
+      elseif settled then
+        lst.start_pending = nil
+        if not pending.id and pending.i == game_i and focused() then launch(focused()) end
+      end
+    end
     if game_count() == 0 and (focus == "game" or focus == "drive" or focus == "next_disk") then focus = "start" end
     rev = rev + 1
   end)
@@ -1690,6 +1737,8 @@ end
 -- place) or at a game asked for by id (find).
 open_list = function(choice, find)
   lst.generation = lst.generation + 1
+  -- The rows before the reread name the game a start pressed meanwhile is for.
+  lst.prev_games = games
   games, lst.row_at, lst.pages, lst.letters, lst.title_total = {}, {}, {}, {}, nil
   library_loaded = false
   local m = machine_count()
@@ -1835,6 +1884,7 @@ local function pointer(id)
     return "game", function()
       if i <= game_count() and i ~= game_i then
         game_i = i
+        lst.start_pending, lst.seek = nil, nil
         rev = rev + 1
       end
     end
@@ -1981,6 +2031,10 @@ function on_input(cmd)
     return true
   end
   if cmd == "select" then return activate(focus) end
+  -- Any other press moves away from a start that waits for the list, and
+  -- Up or Down takes the cursor from the saved place being looked for.
+  lst.start_pending = nil
+  if cmd == "up" or cmd == "down" then lst.seek = nil end
   if cmd == "sort" then return lst.jump_letter() end
   if cmd ~= "left" and cmd ~= "right" and cmd ~= "up" and cmd ~= "down" and cmd ~= "tab" and cmd ~= "tab_prev" then
     return false

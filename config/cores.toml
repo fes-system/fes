@@ -169,7 +169,7 @@ release_scope = "v2"
 core_id = "mister.megacd"
 origin = "mister-port"
 repo = "https://github.com/fes-system/MegaCD_MiSTer"
-commit = "2b75f20524ee515dd23ccb6dc0dbb4c4f554e808"
+commit = "67709f2354c556f0a72f0b374277c9e2016541b7"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -179,7 +179,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/ColecoVision_MiSTer"
 commit = "805009d019a93e5b06693a5ccb8fe60b49f1f7ae"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.jtcps1"
