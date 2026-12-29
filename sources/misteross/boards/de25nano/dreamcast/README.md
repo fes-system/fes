@@ -32,7 +32,7 @@ for a file-based license.
 make -C sources/misteross/boards/de25nano/dreamcast synth-playable
 ```
 
-The target enters the Quartus Pro queue for seed 4. It records
+The target enters the Quartus Pro queue for seed 5. It records
 `dreamcast_playable=de25-cpu-hdmi-gdi-v1` before generating the embedded
 build ID. The profile fixes CPU HDMI, HPS-only boot, read-only GDI,
 the City renderer with TA reset, the direct-address SH-4, full serial
@@ -1272,7 +1272,7 @@ Use `make test-frame-export` to exercise the shared reader and writer,
 including hold and resume with outstanding reads. The CPU HDMI profile
 connects the Avalon window, response and grant controls in the board shell.
 
-The seed-4 CPU HDMI producer accepts `--cpu-hdmi` for project and
+The CPU HDMI producer (seed 4, or seed 5 with `--playable`) accepts `--cpu-hdmi` for project and
 synthesis measurements and selects MMU-off automatically. This profile
 replaces guest FPGA pixel scanout with the
 fixed-slot writer and feeds the same shared HDMI output plane from the CPU.

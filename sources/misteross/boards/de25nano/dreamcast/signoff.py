@@ -28,6 +28,8 @@ PLAYABLE_KEY = 'dreamcast_playable'
 PLAYABLE_PROFILE = 'de25-cpu-hdmi-gdi-v1'
 WET_OPTIMIZATION_TECHNIQUE = 'AREA'
 WET_WIP_SEED = 4
+# The playable build misses timing with seed 4 and meets it with seed 5.
+PLAYABLE_SEED = 5
 LOADER_HOST_KEY = build.LOADER_HOST_KEY
 LOADER_HOST_HPS_ONLY = build.LOADER_HOST_HPS_ONLY
 GUEST = 'dreamcast_guest|'
@@ -1531,7 +1533,7 @@ def record_wet_profile(record, *, diagnostic_only=False):
         require(not city_keys.intersection(p), 'City Escape requires the fixed wet WIP profile')
         return False
     selected = {
-        WET_WIP_KEY: WET_WIP_PROFILE, 'seed': WET_WIP_SEED, 'cpu_clock_hz': 200_000_000,
+        WET_WIP_KEY: WET_WIP_PROFILE, 'seed': PLAYABLE_SEED if playable else WET_WIP_SEED, 'cpu_clock_hz': 200_000_000,
         'dreamcast_hps_io_compatibility': wet_hps_compat.POLICY,
         'holly_clock_hz': 100_000_000, 'dreamcast_aica_wet_dsp': 'experimental-g2-wet-v1',
         'dreamcast_aica_wave_service': 'experimental-open-dma-v1',

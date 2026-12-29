@@ -81,7 +81,7 @@ class CpuHdmiProfileTests(unittest.TestCase):
     def test_playable_target_is_fixed_and_requires_independent_admission(self):
         flags = [*OPTS, *WET, "--holly-city", "--lean-telemetry", "--no-jtag-loader", "--playable"]
         for action, extra in (("build", []), ("build", ["--package"]), ("synth", ["--stub-serial"]),
-                              ("synth", ["--no-user-break"]), ("synth", ["--seed", "5"]),
+                              ("synth", ["--no-user-break"]), ("synth", ["--seed", "4"]),
                               ("synth", ["--gapc-diagnostic"]), ("synth", ["--package"])):
             with self.subTest(action=action, extra=extra), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 managed.parse_args([action, *flags, "--cpu-hdmi", "--city-preserve-ta-reset", *extra])
@@ -118,7 +118,7 @@ class CpuHdmiProfileTests(unittest.TestCase):
                            (cpu_capture.WRITE_FIFO_KEY, "registers"), ("dreamcast_hps_read_fifo", "ram"),
                            ("minimal_scanout", False), ("holly_clock_hz", 90_000_000),
                            (managed.LOADER_HOST_KEY, "JTAG"), (managed.holly_city.BURST_KEY, "unknown"),
-                           ("dreamcast_audio", "unknown"), ("seed", 3)):
+                           ("dreamcast_audio", "unknown"), ("seed", 4)):
             with self.subTest(key=key):
                 changed = json.loads(raw)
                 changed["parameters"][key] = value
@@ -126,7 +126,7 @@ class CpuHdmiProfileTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     signoff.record_playable_profile(changed)
 
-    def test_cpu_hdmi_make_targets_select_the_same_checked_seed4_profile(self):
+    def test_cpu_hdmi_make_targets_select_the_same_checked_profile(self):
         for action, target in product(("project", "synth"), ("cpu-hdmi", "playable")):
             with self.subTest(action=action, target=target):
                 command = subprocess.check_output(
@@ -138,7 +138,7 @@ class CpuHdmiProfileTests(unittest.TestCase):
                 self.assertEqual(argv.count("managed.py"), 1)
                 args = managed.parse_args(argv[argv.index("managed.py") + 1:])
                 self.assertEqual(args.action, action)
-                self.assertEqual(args.seed, 4)
+                self.assertEqual(args.seed, 5 if target == "playable" else 4)
                 self.assertEqual(args.wet_wip_profile, managed.WET_WIP_PROFILE)
                 self.assertTrue(args.cpu_hdmi and args.mmu_off and args.lean_telemetry and
                                 args.holly_city and args.city_preserve_ta_reset and args.no_jtag_loader)

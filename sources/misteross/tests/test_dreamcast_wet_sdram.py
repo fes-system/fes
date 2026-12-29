@@ -23,7 +23,7 @@ class WetSDRAMTests(unittest.TestCase):
         self.sdc=b'exact registered SDC fixture'
         h=hashlib.sha256(self.sdc).hexdigest()
         self.payload={'revision':'1'*40,'identities':{'design':'2'*64},
-                      'parameters':dict(wet.PROFILE_FIELDS),'source_inputs':{wet.SDC_KEY:h}}
+                      'parameters':dict(wet.PROFILE_FIELDS,seed=wet.SEED),'source_inputs':{wet.SDC_KEY:h}}
         self.record.write_text(json.dumps(self.payload))
         self.binding={'project_sha256':'3'*64,'sdram_constraints_sha256':h}
         self.make_reports()
@@ -34,6 +34,17 @@ class WetSDRAMTests(unittest.TestCase):
             sdc.parent.mkdir(parents=True)
             sdc.write_bytes(self.sdc)
             shutil.copyfile(self.record,directory.parent/'build-inputs.json')
+
+    def test_each_profile_has_its_own_seed(self):
+        for extra,seed,accepted in (({},4,True),({},5,False),({'dreamcast_playable':'x'},5,True),
+                                    ({'dreamcast_playable':'x'},4,False)):
+            with self.subTest(extra=extra,seed=seed):
+                record=dict(self.payload,parameters=dict(wet.PROFILE_FIELDS,seed=seed,**extra))
+                if accepted:
+                    wet.profile_identity(record)
+                else:
+                    with self.assertRaisesRegex(ValueError,'not the fixed wet wave profile'):
+                        wet.profile_identity(record)
 
     def emit(self,name,rows):
         (self.reports/name).write_text(''.join('\t'.join(map(str,row))+'\n' for row in rows))
