@@ -75,7 +75,7 @@ type shareBIOSCache struct {
 func (s *Service) biosPlaces() (near, far biosPlaces) {
 	addTop := func(dir string) {
 		places := &near
-		if onNetworkShare(dir) {
+		if catalog.OnNetworkShare(dir) {
 			places = &far
 		}
 		if dir = filepath.Clean(dir); !slices.Contains(places.tops, dir) {
@@ -87,7 +87,7 @@ func (s *Service) biosPlaces() (near, far biosPlaces) {
 			continue
 		}
 		places := &near
-		if onNetworkShare(root.Path) {
+		if catalog.OnNetworkShare(root.Path) {
 			places = &far
 		}
 		places.roots = append(places.roots, root)
@@ -193,7 +193,7 @@ func (p biosPlaces) read(sizes bool) biosIndex {
 // inside the files the choice of a BIOS may ask about (biosImageOf keeps what
 // it saw).
 func keepShareListing(dir string) {
-	if !onNetworkShare(dir) {
+	if !catalog.OnNetworkShare(dir) {
 		return
 	}
 	files := readBIOSDir(dir)
@@ -222,7 +222,7 @@ var shareBIOSListings sync.Map // string to []biosFile
 
 // listBIOSDir lists dir's files by name.
 func listBIOSDir(dir string) []biosFile {
-	if onNetworkShare(dir) {
+	if catalog.OnNetworkShare(dir) {
 		files, _ := shareBIOSListings.Load(dir)
 		list, _ := files.([]biosFile)
 		return list
@@ -250,7 +250,7 @@ func readBIOSDir(dir string) []biosFile {
 
 // statBIOSFile looks up one file. A share ignores the case of its name.
 func statBIOSFile(path string) (biosFile, bool) {
-	if dir := filepath.Dir(path); onNetworkShare(dir) {
+	if dir := filepath.Dir(path); catalog.OnNetworkShare(dir) {
 		files := listBIOSDir(dir)
 		i := slices.IndexFunc(files, func(f biosFile) bool { return strings.EqualFold(f.path, path) })
 		if i < 0 {

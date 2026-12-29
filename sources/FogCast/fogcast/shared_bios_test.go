@@ -196,7 +196,7 @@ func TestShareBIOSFoldersAreReadAgainWhenOld(t *testing.T) {
 
 // Choosing a BIOS on a share reads nothing there but the background's listing.
 func TestABIOSOnAShareIsChosenFromItsListing(t *testing.T) {
-	dir := kitNetworkShareMountDir + "/listing-test/BIOS/Neo Geo"
+	dir := catalog.NetworkShareMountDir + "/listing-test/BIOS/Neo Geo"
 	shareBIOSListings.Store(dir, []biosFile{{path: dir + "/SP-S2.SP1", size: 128 << 10}, {path: dir + "/notes.txt", size: 5}})
 	t.Cleanup(func() { shareBIOSListings.Delete(dir) })
 	spec, _ := protocol.SystemBIOSFor(protocol.NeoGeoPlatform)
