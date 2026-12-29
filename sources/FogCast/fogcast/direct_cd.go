@@ -41,7 +41,8 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	case protocol.MegaCDPlatform:
 		core, profile, name, bios = protocol.MisterMegaCDCore, protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOSFile()
 	case protocol.Sega32XPlatform:
-		core, profile, name, bios, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", s.sega32xBootROMs(), "cartridge"
+		// The launch names any of its boot ROMs that is missing.
+		core, profile, name, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", "cartridge"
 	case protocol.NeoGeoPlatform:
 		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOSDir(), "cartridge"
 	case protocol.N64Platform:
@@ -53,7 +54,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	case protocol.PsxPlatform:
 		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOSFile()
 	}
-	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform {
+	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform && game.System != protocol.Sega32XPlatform {
 		if _, ok := protocol.SystemBIOSFor(game.System); ok {
 			return directCDSelection{}, MissingSystemBIOS(game.System)
 		}
@@ -263,7 +264,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 			return nil, "", directCDPackageError("select a PC Engine CD package")
 		}
 	case protocol.MegaCDPlatform:
-		open, bios = catalog.OpenMegaCD, s.megaCDBIOSFile()
+		open, bios = catalog.OpenMegaCD, s.discBIOSFile(game.System, s.megaCDBIOS, root.Path, game.RelativePath)
 	case protocol.Sega32XPlatform:
 		if !towerCartridgePort(core) {
 			return nil, "", directCDPackageError("the installed Mega-CD package cannot load 32X cartridges")

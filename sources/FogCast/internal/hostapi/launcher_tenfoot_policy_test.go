@@ -47,6 +47,7 @@ func TestTenfootKitRequestPathsMatchLauncherPolicy(t *testing.T) {
 		{"POST", "/api/v1/library/usb-drives/abc", false},
 		{"DELETE", "/api/v1/library/usb-drives/abc", false},
 		{"GET", "/api/v1/library/browse", false},
+		{"GET", "/api/v1/library/bios-folders", false},
 		{"GET", "/api/v1/library/edition-preferences", false},
 		{"GET", "/api/v1/library/disk-shelves/fes.atari-st", true},
 		{"POST", "/api/v1/library/disk-shelves/fes.atari-st", true},

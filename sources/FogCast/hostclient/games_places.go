@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // USBGameDrive is a plugged-in USB drive or one the kit uses for games.
@@ -82,4 +84,14 @@ func (c *Client) BrowseGamesFolder(ctx context.Context, path string) (GamesFolde
 		result.Folders = []GamesFolder{}
 	}
 	return result, nil
+}
+
+// BIOSFolders loads GET /api/v1/library/bios-folders: the folders on the
+// host's disks and shares that hold system's BIOS files.
+func (c *Client) BIOSFolders(ctx context.Context, system protocol.System) ([]string, error) {
+	var result struct {
+		Folders []string `json:"folders"`
+	}
+	err := c.getJSON(ctx, "/api/v1/library/bios-folders?system="+url.QueryEscape(string(system)), &result)
+	return result.Folders, err
 }
