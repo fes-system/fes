@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"fmt"
+	"errors"
 	"io"
 	"os"
 	"slices"
@@ -78,37 +78,44 @@ func snesChipPrefix(descriptor corepackage.Descriptor, files map[string]string, 
 		return nil, whole, nil
 	}
 	if id == "snes_st011" {
-		return nil, nil, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "prepare",
-			Message: "this game has an ST011 chip, which the SNES core does not support"}
+		return nil, nil, snesChipError(protocol.CodeUnsupportedOperation, "this game has an ST011 chip, which the SNES core does not support")
 	}
 	chip, _ := snesChipByID(id)
-	var wanted *corepackage.FirmwareSlotDescriptor
+	var names []string
 	for _, name := range []string{chip.id, chip.instead} {
 		for _, slot := range declaredMisterBootSlots(descriptor) {
 			if name == "" || slot.ID != name || slot.Delivery != snesChipDelivery {
 				continue
 			}
-			if wanted == nil {
-				wanted = &slot
-			}
+			names = append(names, strings.TrimPrefix(name, "snes_")+".rom")
 			path := files[slot.ID]
 			if path == "" {
 				continue
 			}
 			found, _ := snesChipByID(slot.ID)
 			image, err := readSNESChip(path, found)
+			var refused *protocol.APIError
+			if errors.As(err, &refused) {
+				return nil, nil, err
+			}
 			if err != nil {
 				return nil, nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare", Message: err.Error(), Cause: err}
 			}
 			return encodeMisterBootPrefix([]resolvedBootFile{{index: uint32(slot.Files[0].TargetIndex), data: image}}), whole, nil
 		}
 	}
-	if wanted == nil {
+	if len(names) == 0 {
 		return nil, whole, nil
 	}
-	return nil, nil, protocol.FirmwareAdmissionError("this game needs your own copy of its " + chip.label + " chip: put " +
-		strings.Join(wanted.Files[0].Candidates, " or ") +
+	return nil, nil, snesChipError(protocol.CodeBadRequest, "this game needs your own copy of its "+chip.label+" chip: put "+
+		strings.Join(names, " or ")+
 		" in the BIOS folder of your SNES games folder (the games page can upload it)")
+}
+
+// snesChipError refuses a launch in words the user gets to read, so message is
+// made of fixed text only.
+func snesChipError(code protocol.ErrorCode, message string) error {
+	return &protocol.APIError{Code: code, Phase: "admission", Message: message, ForUser: true}
 }
 
 func readSNESChip(path string, chip snesChip) ([]byte, error) {
@@ -124,7 +131,7 @@ func readSNESChip(path string, chip snesChip) ([]byte, error) {
 	if image := snesChipImage(data, chip); image != nil {
 		return image, nil
 	}
-	return nil, fmt.Errorf("%s is not a %s chip ROM", path, chip.label)
+	return nil, snesChipError(protocol.CodeBadRequest, "your "+chip.label+" file is not a "+chip.label+" chip ROM: replace it in the BIOS folder of your SNES games folder")
 }
 
 // snesChipImage is a dump in the layout the core takes: 2048 program words in

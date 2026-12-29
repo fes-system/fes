@@ -891,7 +891,12 @@ Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream is
 the file alone and the core keeps its built-in firmware. A `mister-snes-chip`
 slot is one of the SNES's NEC DSP chips: `fogcast/snes_chip.go` reads the
 cartridge's header, sends the file only with a game that has the chip, and
-refuses that game without it. Boot ROM overhead is
+refuses that game without it. The user reads why: the refusal is made of the
+host's own fixed text and marked `APIError.ForUser`, so `SafeTargetDiagnostic`
+(launch) and `writeCoreLibraryError` (library) pass it instead of the general
+wording, and `fogcastcli` prints an admission refusal's message as the host
+sent it. The mark is left out of the JSON in both directions, so an error
+decoded from a target never has it and its text stays hidden. Boot ROM overhead is
 budgeted separately from the 32 MiB game stream limit
 (`MaxMisterBootOverheadBytes`, 4 MiB, mirrored by `kMisterBootOverheadBytes` in
 `libmister-runtime`), so a 32 MiB cartridge such as GBA launches alongside its

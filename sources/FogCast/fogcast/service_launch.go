@@ -660,7 +660,9 @@ func corePackageRequestFailure(err error) error {
 	var apiErr *protocol.APIError
 	if errors.As(err, &apiErr) {
 		copy := *apiErr
-		copy.Phase = "request"
+		if !apiErr.ForUser { // the user reads a refusal as the admission it is
+			copy.Phase = "request"
+		}
 		return &copy
 	}
 	return &protocol.APIError{Code: protocol.CodeInternal, Message: "core package request failed before dispatch", Phase: "request"}
