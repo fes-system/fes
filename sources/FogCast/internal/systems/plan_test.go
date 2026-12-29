@@ -309,3 +309,11 @@ func TestSameFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanFolderLeavesHiddenFoldersAlone(t *testing.T) {
+	root := planTree(t, "NES/zelda.nes", ".NES/mario.nes", ".Games/NES/kirby.nes")
+	plan := PlanFolder(t.Context(), root, planOrder, planExts, 100, nil)
+	if len(plan.Systems) != 1 || plan.Systems[0].Path != filepath.Join(root, "NES") || plan.Systems[0].GameCount != 1 {
+		t.Fatalf("plan = %+v", plan)
+	}
+}
