@@ -4,18 +4,21 @@
 // b is the destination operand. The latch keeps a third operand, which an earlier micro-operation has put there.
 module fast68k_slow import fast68k_pkg::*; (
     input  logic clk, rst, start, input alu_t op, input logic [1:0] sz, input logic [31:0] a, b, imm, input logic xi, zi,
-    output logic done, output logic [31:0] r, output logic n, z, v, c, xo, trap
+    output logic done, output logic [31:0] res, output logic n, z, v, c, xo, trap
 );
-    logic [31:0] pa, pb, lat, k; logic [1:0] ps; alu_t po; logic [7:0] t; logic px, pz, live, nov;
+    logic [31:0] pa, pb, lat, k, r; logic [1:0] ps; alu_t po; logic [7:0] t; logic px, pz, live, nov;
     logic zs, zov, zval;                                             // Z only ever cleared; Z known already
     wire [31:0] rz = ps == 2'd0 ? {24'd0, r[7:0]} : ps == 2'd1 ? {16'd0, r[15:0]} : r;
-    assign z = zov ? zval : rz == 0 && (!zs || pz);
-    assign n = zov && po != A_CMP2 ? nov : ps == 2'd0 ? r[7] : ps == 2'd1 ? r[15] : r[31];
+    logic signed [32:0] ma, mb; logic signed [65:0] p1; logic [31:0] ph; logic hz, h1, lz;
+    logic product, vr;
+    assign res = product ? p1[31:0] : r;
+    assign v = product ? (po == A_MULL ? !hz : po == A_MULLS && !(p1[31] ? h1 : hz)) : vr;
+    assign z = product ? lz && (hz || po inside {A_MULU, A_MULS, A_MULL, A_MULLS}) : zov ? zval : rz == 0 && (!zs || pz);
+    assign n = product ? (po inside {A_MULQ, A_MULQS} ? p1[63] : p1[31]) : zov && po != A_CMP2 ? nov : ps == 2'd0 ? r[7] : ps == 2'd1 ? r[15] : r[31];
     function automatic logic top(input logic [31:0] i, input logic [1:0] s); top = s == 2'd0 ? i[7] : s == 2'd1 ? i[15] : i[31]; endfunction
     function automatic logic [31:0] high(input logic [31:0] i, input logic [1:0] s); high = s == 2'd0 ? {i[7:0], 24'd0} : s == 2'd1 ? {i[15:0], 16'd0} : i; endfunction
 
     // Multiply: operands, two product registers.
-    logic signed [32:0] ma, mb; logic signed [65:0] p1; logic [31:0] ph; logic hz, h1, lz;
     always_ff @(posedge clk) begin
         case (op)
             A_MULU: begin ma <= {17'd0, a[15:0]}; mb <= {17'd0, b[15:0]}; end
@@ -96,29 +99,28 @@ module fast68k_slow import fast68k_pkg::*; (
     // Bounds
     logic [31:0] cr, cl, ch, d1, d2; logic eq;
     always_ff @(posedge clk) begin
-        t <= start ? 8'd1 : {t[6:0], 1'b0}; done <= 1'b0;
+        t <= start ? 8'd1 : {t[6:0], 1'b0}; done <= 1'b0; product <= 1'b0;
         if (start) begin pa <= a; pb <= b; k <= imm; ps <= sz; po <= op; px <= xi; pz <= zi; zs <= 1'b0; zov <= 1'b0; trap <= 1'b0; live <= 1'b1; end
         bph <= po == A_NBCD ? 4'd0 : pb[7:4]; bqh <= po == A_NBCD ? pb[7:4] : pa[7:4]; lo_q <= lo;
         if (live) case (po)
             A_MULU, A_MULS, A_MULL, A_MULLS, A_MULQ, A_MULQS: begin
-                v <= 1'b0; c <= 1'b0;
-                if (t[1]) begin r <= p1[31:0]; done <= 1'b1; zov <= 1'b1; zval <= lz && (hz || po inside {A_MULU, A_MULS, A_MULL, A_MULLS});
-                    nov <= po inside {A_MULQ, A_MULQS} ? p1[63] : p1[31]; v <= po == A_MULL ? !hz : po == A_MULLS ? !(p1[31] ? h1 : hz) : 1'b0; end
+                c <= 1'b0;
+                if (t[0]) begin done <= 1'b1; product <= 1'b1; end   // straight from the multiplier's output register
             end
             A_MULHI: if (t[0]) begin r <= ph; done <= 1'b1; end
             A_LATCH: if (t[0]) begin lat <= pa; r <= pa; done <= 1'b1; end
             A_DIVUW, A_DIVSW, A_DIVUL, A_DIVSL, A_DIVUQ, A_DIVSQ: begin
-                c <= 1'b0; v <= ovf;
-                if (t[2] && dv == 0) begin trap <= 1'b1; done <= 1'b1; r <= pb; v <= 1'b0; live <= 1'b0; end
+                c <= 1'b0; vr <= ovf;
+                if (t[2] && dv == 0) begin trap <= 1'b1; done <= 1'b1; r <= pb; vr <= 1'b0; live <= 1'b0; end
                 if (fix_q) begin done <= 1'b1; r <= ovf ? pb : w16 ? {dr[15:0], dq[15:0]} : dq; zov <= 1'b1; zval <= w16 ? dq[15:0] == 0 : dq == 0; nov <= w16 ? dq[15] : dq[31]; end
             end
             A_REM: if (t[0]) begin r <= ovf ? pb : dr; done <= 1'b1; end
             A_ADDX, A_SUBX, A_NEGX: if (t[0]) begin
                 r <= ps == 0 ? {24'd0, s[31:24]} : ps == 1 ? {16'd0, s[31:16]} : s[31:0]; c <= s[32]; xo <= s[32]; zs <= 1'b1; done <= 1'b1;
-                v <= as ? (p[31] ^ q[31]) && (p[31] ^ s[31]) : !(p[31] ^ q[31]) && (p[31] ^ s[31]);
+                vr <= as ? (p[31] ^ q[31]) && (p[31] ^ s[31]) : !(p[31] ^ q[31]) && (p[31] ^ s[31]);
             end
             A_ABCD, A_SBCD, A_NBCD: begin
-                zs <= 1'b1; v <= 1'b0;
+                zs <= 1'b1; vr <= 1'b0;
                 if (t[1]) begin
                     done <= 1'b1; r[31:8] <= '0;
                     if (po == A_ABCD) begin c <= hi > 5'd9; xo <= hi > 5'd9; r[7:0] <= {hi[3:0] + (hi > 5'd9 ? 4'd6 : 4'd0), lo_q[3:0] + (lo_q > 5'd9 ? 4'd6 : 4'd0)}; end
@@ -126,18 +128,18 @@ module fast68k_slow import fast68k_pkg::*; (
                 end
             end
             A_ROXL, A_ROXR: begin
-                v <= 1'b0; if (t[0]) k[5:0] <= m;
+                vr <= 1'b0; if (t[0]) k[5:0] <= m;
                 if (t[1]) begin r <= rout[31:0]; c <= ps == 0 ? rout[8] : ps == 1 ? rout[16] : rout[32]; xo <= ps == 0 ? rout[8] : ps == 1 ? rout[16] : rout[32]; done <= 1'b1; end
             end
-            A_TAS: if (t[0]) begin r <= {24'd0, 1'b1, pb[6:0]}; v <= 1'b0; c <= 1'b0; zov <= 1'b1; zval <= pb[7:0] == 0; nov <= pb[7]; done <= 1'b1; end
+            A_TAS: if (t[0]) begin r <= {24'd0, 1'b1, pb[6:0]}; vr <= 1'b0; c <= 1'b0; zov <= 1'b1; zval <= pb[7:0] == 0; nov <= pb[7]; done <= 1'b1; end
             A_PACK: if (t[0]) begin r <= {24'd0, sum16[11:8], sum16[3:0]}; done <= 1'b1; end
             A_UNPK: if (t[0]) begin r <= {16'd0, sum16}; done <= 1'b1; end
             A_CHK: if (t[0]) begin
-                r <= pb; v <= 1'b0; c <= 1'b0; zov <= 1'b1; zval <= high(pb, ps) == 0; nov <= top(pb, ps); done <= 1'b1;
+                r <= pb; vr <= 1'b0; c <= 1'b0; zov <= 1'b1; zval <= high(pb, ps) == 0; nov <= top(pb, ps); done <= 1'b1;
                 trap <= top(pb, ps) || $signed(high(pb, ps)) > $signed(high(pa, ps));
             end
             A_CMP2: begin
-                v <= 1'b0; zov <= 1'b1;
+                vr <= 1'b0; zov <= 1'b1;
                 if (t[0]) begin
                     cr <= k[0] ? lat : high(lat, ps); cl <= k[0] ? (ps == 0 ? 32'(signed'(pa[7:0])) : ps == 1 ? 32'(signed'(pa[15:0])) : pa) : high(pa, ps);
                     ch <= k[0] ? (ps == 0 ? 32'(signed'(pb[7:0])) : ps == 1 ? 32'(signed'(pb[15:0])) : pb) : high(pb, ps);
@@ -146,7 +148,7 @@ module fast68k_slow import fast68k_pkg::*; (
                 if (t[2]) begin r <= '0; zval <= eq; c <= d1 > d2; trap <= k[1] && d1 > d2; done <= 1'b1; end
             end
             A_BF: begin
-                v <= 1'b0; c <= 1'b0;
+                vr <= 1'b0; c <= 1'b0;
                 if (t[0]) begin f <= 32'(({f40, bn == 0 ? pa[23:0] : 24'd0} << bo) >> 32); fm <= bw[5] ? '1 : ~(32'hFFFFFFFF >> bw[4:0]); fi <= bw[5] ? lat : lat << (6'd32 - bw); end
                 if (t[1]) begin fi <= bop == 3'd2 ? f ^ fm : bop == 3'd4 ? f & ~fm : bop == 3'd6 ? f | fm : bop == 3'd7 ? (fi & fm) | (f & ~fm) : f;
                     f <= bop == 3'd7 ? fi & fm : f & fm; end

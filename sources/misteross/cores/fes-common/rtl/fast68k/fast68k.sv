@@ -259,7 +259,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     end
     fast68k_alu alu (.op(x.u.op), .sz(x_sz), .a(x_a), .b(x_b), .cond, .r(alu_r), .n(fn), .v(fv_), .c(fc), .z_other(fzo), .z_only(fzu), .x_we(fxw));
     fast68k_slow md (.clk, .rst, .start(x.v && md_go && !md_busy), .op(x.u.op), .sz(x.u.sz), .a(x_a), .b(x_b), .imm(x.u.imm), .xi(cX), .zi(z),
-        .done(md_done), .r(md_r), .n(md_n), .z(md_z), .v(md_v), .c(md_c), .xo(md_x), .trap(md_t));
+        .done(md_done), .res(md_r), .n(md_n), .z(md_z), .v(md_v), .c(md_c), .xo(md_x), .trap(md_t));
     assign xhold = (x.v && md_go && !((md_done && md_busy) || md_kept)) || w_wait;
     wire [31:0] raw = md_go ? md_r : alu_r;
     assign x_res = x.u.call && x.u.br == B_IND ? x.u.imm : x_sz == 2'd2 || x.u.st ? raw : x_sz == 2'd1 ? {x_b[31:16], raw[15:0]} : {x_b[31:8], raw[7:0]};
@@ -344,5 +344,5 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     end
 `endif
 `endif
-    always_ff @(posedge clk) events <= {4'd0, mhold, rrstall && !hold_a, flush, mconf};
+    always_ff @(posedge clk) events <= {1'b0, xhold, sq_busy && !hold_d && !flush, can && !win_v && !sq_busy, mhold, rrstall && !hold_a, flush, mconf};
 endmodule

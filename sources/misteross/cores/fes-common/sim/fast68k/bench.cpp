@@ -36,7 +36,7 @@ int main(int c, char **v) {
         if (tv[i] && tag[i] == line) { if (we) td[i] = 1; return cyc + l2lat; }
         l2miss++; u64 r = cyc + l2lat; if (!we) { r = dram(cyc + l2lat / 2); gap = beat; } if (tv[i] && td[i]) dram(cyc); tv[i] = 1; td[i] = we; tag[i] = line; return r;
     };
-    Vfast68k t; struct R { u64 at, d; }; std::deque<R> iq, dq; u64 ret = 0, idle = 0, st[16] = {}, sr[16] = {}, ev[4] = {}, se[16][4] = {}, unext = 0; int result = -1; bool pend = 0; unsigned npc = 0, spare = 0, late = 0;
+    Vfast68k t; struct R { u64 at, d; }; std::deque<R> iq, dq; u64 ret = 0, idle = 0, st[16] = {}, sr[16] = {}, ev[7] = {}, se[16][7] = {}, unext = 0; int result = -1; bool pend = 0; unsigned npc = 0, spare = 0, late = 0;
     t.rst = 1; t.ipl = 0;
     for (;; cyc++) {
         if (cyc == 20) t.rst = 0;
@@ -54,7 +54,7 @@ int main(int c, char **v) {
                     unsigned d = t.u_wdata; for (unsigned i = 0; i < n; i++) mem[(a + i) & MASK] = d >> 8 * (n - 1 - i);
                     if (base && a == 0xBFE000) {
                         int i = d & 15; if (d >> 8 == 1) { st[i] = cyc; sr[i] = ret; memcpy(se[i], ev, sizeof ev); }
-                        else { double q = ret - sr[i]; printf("%d clocks %8llu instr %7.0f CPI %.2f | confl %.2f flush %.4f rr %.2f miss %.2f\n", i, cyc - st[i], q, (cyc - st[i]) / q, (ev[0] - se[i][0]) / q, (ev[1] - se[i][1]) / q, (ev[2] - se[i][2]) / q, (ev[3] - se[i][3]) / q); }
+                        else { double q = ret - sr[i]; printf("%d clocks %8llu instr %7.0f CPI %.2f | confl %.2f flush %.4f rr %.2f miss %.2f empty %.2f seq %.2f slow %.2f\n", i, cyc - st[i], q, (cyc - st[i]) / q, (ev[0] - se[i][0]) / q, (ev[1] - se[i][1]) / q, (ev[2] - se[i][2]) / q, (ev[3] - se[i][3]) / q, (ev[4] - se[i][4]) / q, (ev[5] - se[i][5]) / q, (ev[6] - se[i][6]) / q); }
                     } else if (base && a == 0xBFE004) printf("sum %08x\n", d);
                     else if (base && a == 0xBFE008) { printf("end %llu, %llu instructions, CPI %.3f\n", cyc, ret, double(cyc) / ret); if (l2kb) printf("L2 %llu of %llu missed\n", l2miss, l2ref); return 0; }
                     else if (!base && a == 0xFFFFF0) { if (result < 0) { result = d; t.ipl = 7; if (out.empty()) break; } }           // the handler of level 7 empties the cache
@@ -83,7 +83,7 @@ int main(int c, char **v) {
                 else for (int k = 0; k < 4; k++) dq.push_back({a + k * g, rd64(t.d_addr * 32 + k * 8)});
             }
             if (t.retired) { ret++; idle = 0; pend = 1; npc = t.rootp->fast68k__DOT__sim_npc; } else if (++idle > 20000) { printf("stuck at clock %llu after %llu instructions, next pc %x\n", cyc, ret, npc); return 1; }
-            for (int k = 0; k < 4; k++) ev[k] += t.events >> k & 1;
+            for (int k = 0; k < 7; k++) ev[k] += t.events >> k & 1;
             if (t.halted) { printf("halted at clock %llu after %llu instructions, next pc %x\n", cyc, ret, npc); return 1; }
         }
         t.clk = 1; t.eval();

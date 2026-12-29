@@ -53,7 +53,7 @@ module fast68k_seq import fast68k_pkg::*; (
     wire idx = em[5:3] == 3'd6 || em == 6'o73;
     wire ind = idx && xw[8] && xw[2:0] != 0;
     // Bit fields, MOVEM
-    logic [31:0] bo; logic [5:0] bw; logic [15:0] mask; logic [3:0] mreg; logic [6:0] mdisp; logic mlast;
+    logic [31:0] bo; logic [5:0] bw; logic [15:0] mask; logic [3:0] mreg; logic [31:0] mad; logic mlast, copied;
     wire [2:0] bn = 3'((7'(bo[2:0]) + 7'(bw) + 7'd7) >> 3);
     wire [2:0] bop = op[10:8]; wire bmem = op[5:3] != 0; wire bmod = bop == 3'd2 || bop == 3'd4 || bop == 3'd6 || bop == 3'd7; wire btwo = bn == 3'd3 || bn == 3'd5;
     wire [1:0] bsz = bn == 3'd1 ? 2'd0 : bn <= 3'd3 ? 2'd1 : 2'd2;
@@ -95,7 +95,9 @@ module fast68k_seq import fast68k_pkg::*; (
         u.op = A_MOVE; u.sz = sz; u.a = S_IMM; u.imm = d; u.st = 1'b1; u.bv = 1'b1; u.base = 3'd7; u.ua = 3'd7; u.upd = 1'b1; u.disp = sz == 2'd2 ? -32'd4 : -32'd2;
     endtask
     task automatic jump(input src_t a, input logic [4:0] ra, input logic [31:0] d); u.op = A_MOVE; u.sz = 2'd2; u.a = a; u.ra = ra; u.imm = d; u.br = B_IND; u.dumb = 1'b1; endtask
-    logic predec; assign predec = op[5:3] == 3'd4;
+    wire predec = op[5:3] == 3'd4, post = op[5:3] == 3'd3;
+    wire near = op[5:3] inside {3'd2, 3'd3, 3'd4, 3'd5};             // MOVEM: addresses that need no EAT
+    task automatic m_at(input logic [31:0] d); u.bv = 1'b1; u.bt = !near || copied; u.base = op[2:0]; u.disp = d; endtask
     logic m16_src, m16_dst; logic [2:0] m16_ay;                          // MOVE16: which side is a register
     assign m16_src = op[5] || !op[3]; assign m16_dst = op[5] || op[3]; assign m16_ay = op[5] ? sx[0][14:12] : op[2:0];
     wire [31:0] abs16 = {sx[0], sx[1][15:4], 4'd0};
@@ -199,26 +201,22 @@ module fast68k_seq import fast68k_pkg::*; (
                         default: begin u.upd = 1'b1; u.ua = 3'd7; u.disp = {sx[0], sx[1]}; fin = 1'b1; end
                     endcase
                 end
-                K_MOVEM: case (ph)                                   // EAT has the address, for -(An) that of the end
-                    5'd0: begin                                        // are both ends of what is read allowed?
-                        if (op[10] && mmu.e && w_mask != 0) begin uv = 1'b1; ea_at('0); u.probe = 1'b1; end else go = 1'b1;
-                        nph = op[10] && mmu.e && w_mask != 0 ? 5'd1 : 5'd2;
-                    end
-                    5'd1: begin uv = 1'b1; ea_at(32'(total) - 32'd1); u.probe = 1'b1; end
-                    5'd2: begin                                        // -(An) stores An one step down
-                        if (predec) begin uv = 1'b1; an(op[2:0], op[6] ? -32'd4 : -32'd2); move(S_AG, 5'd0, T5); end else go = 1'b1;
-                        nph = w_mask == 0 ? 5'd4 : 5'd3;
-                    end
-                    5'd3: begin
-                        uv = 1'b1; ea_at(predec ? -32'(mdisp) - (op[6] ? 32'd4 : 32'd2) : 32'(mdisp)); nph = mlast ? 5'd4 : 5'd3;
-                        if (op[10]) begin load(op[6] ? 2'd2 : 2'd1, op[5:3] == 3'd3 && mreg == {1'b1, op[2:0]} ? TMP : {1'b0, mreg}); u.asx = 1'b1; end
-                        else store(op[6] ? 2'd2 : 2'd1, predec ? (~mreg == {1'b1, op[2:0]} ? T5 : {1'b0, ~mreg}) : {1'b0, mreg});
-                        fin = mlast && !(op[5:3] == 3'd3 || predec);
-                    end
-                    default: begin
-                        uv = 1'b1; fin = 1'b1;
-                        if (op[5:3] == 3'd3 || predec) begin ea_at(predec ? -32'(total) : 32'(total)); u.upd = 1'b1; u.ua = op[2:0]; end
-                    end
+                K_MOVEM: case (ph)                                   // from An itself if the address is simple, else from EAT
+                    5'd1: begin uv = 1'b1; m_at(mad + 32'(total) - 32'd1); u.probe = 1'b1; nph = 5'd3; end       // is all that is read allowed?
+                    5'd4: begin uv = 1'b1; fin = 1'b1; an(op[2:0], predec ? -32'(total) : 32'(total)); u.upd = post || predec; u.ua = op[2:0]; end
+                    default:
+                        if (w_mask == 0) begin uv = 1'b1; fin = 1'b1; end
+                        else if (ph == 0 && op[10] && near && !post && !copied && w_mask[{1'b1, op[2:0]}]) begin      // An is overwritten on the way
+                            uv = 1'b1; an(op[2:0], 32'd0); move(S_AG, 5'd0, EAT); nph = 5'd0;
+                        end else if (ph == 0 && op[10] && mmu.e) begin go = 1'b1; nph = 5'd1; end
+                        else if (ph == 0 && predec && w_mask[4'd7 - 4'(op[2:0])]) begin                          // -(An) stores An one step down
+                            uv = 1'b1; an(op[2:0], op[6] ? -32'd4 : -32'd2); move(S_AG, 5'd0, T5); nph = 5'd3;
+                        end else begin
+                            uv = 1'b1; m_at(mad); nph = !mlast ? 5'd3 : 5'd4;
+                            if (op[10]) begin load(op[6] ? 2'd2 : 2'd1, post && mreg == {1'b1, op[2:0]} ? TMP : {1'b0, mreg}); u.asx = 1'b1; end
+                            else store(op[6] ? 2'd2 : 2'd1, predec ? (~mreg == {1'b1, op[2:0]} ? T5 : {1'b0, ~mreg}) : {1'b0, mreg});
+                            fin = mlast && !(post || predec);
+                        end
                 endcase
                 K_USP: case (ph)
                     5'd0: begin
@@ -381,7 +379,7 @@ module fast68k_seq import fast68k_pkg::*; (
                     end
                 end
             S_OP: begin
-                k <= kd; ph <= '0; mask <= '0; mdisp <= '0; mdst <= 1'b0; mmem <= 1'b0; s <= S_RUN;
+                k <= kd; ph <= '0; mask <= '0; mad <= op[5:3] != 3'd4 ? 32'd0 : op[6] ? -32'd4 : -32'd2; mdst <= 1'b0; mmem <= 1'b0; copied <= 1'b0; s <= S_RUN;
                 if (!sup && (kd inside {K_MOVES, K_TOSR, K_IMMSR, K_FROMSR, K_USP, K_RESET, K_STOP, K_RTE, K_MOVEC, K_MMU, K_CACHE} || (kd == K_LINEF && op[8:7] == 2'b10 && op[11:9] != 0)) &&
                     !(kd == K_TOSR && !op[9]) && !(kd == K_IMMSR && !op[6]) && !(kd == K_FROMSR && op[9])) except(8'd8, 4'd0, pc);
                 else case (kd)
@@ -406,14 +404,15 @@ module fast68k_seq import fast68k_pkg::*; (
                     K_FROMSR: words(2'd0, !dn, op[5:0], 2'd1, S_RUN);
                     K_TOSR: words(2'(imm), !dn && !imm, op[5:0], 2'd1, S_RUN);
                     K_LINKL: words(2'd2, 1'b0, op[5:0], 2'd2, S_RUN);
-                    K_MOVEM: words(2'd1, 1'b1, op[5:3] == 3'd3 || op[5:3] == 3'd4 ? {3'd2, op[2:0]} : op[5:0], 2'd2, S_RUN);
+                    K_MOVEM: words(op[5:3] == 3'd5 ? 2'd2 : 2'd1, !near, op[5:0], 2'd2, S_RUN);
                     K_TRAPCC: words(op[15:12] == 4'h4 || op[2:0] == 3'd4 ? 2'd0 : op[2:0] == 3'd2 ? 2'd1 : 2'd2, 1'b0, op[5:0], 2'd2, S_RUN);
                     K_BF: words(2'd1, !dn, op[5:0], 2'd2, S_RUN);
                     K_MOVE16: words(op[5] ? 2'd1 : 2'd2, 1'b0, op[5:0], 2'd2, S_RUN);
                     default: ;
                 endcase
             end
-            S_PRE: if (pop) begin sx[pi] <= word; pi <= pi + 2'd1; if (pi + 2'd1 == npre) s <= want_ea ? S_EA : er; end
+            S_PRE: if (pop) begin
+                sx[pi] <= word; if (pi == 0) mask <= word; else mad <= 32'(signed'(word)); pi <= pi + 2'd1; if (pi + 2'd1 == npre) s <= want_ea ? S_EA : er; end
             // An address into EAT; then to er.
             S_EA: begin
                 xpc <= wpc; od <= '0; bd <= 32'(signed'(word)); xw <= word;
@@ -452,9 +451,9 @@ module fast68k_seq import fast68k_pkg::*; (
                 case (k)
                     K_IMMSR: if (go) begin if (op[6]) new_sr(sr_imm); ccr_we <= 1'b1; ccr_d <= sr_imm[4:0]; end
                     K_TOSR: if (go) begin if (op[9]) new_sr(t0[15:0]); ccr_we <= 1'b1; ccr_d <= t0[4:0]; end
-                    K_MOVEM: begin
-                        if (ph == 5'd0) begin mask <= w_mask; mdisp <= '0; end
-                        if (ph == 5'd3 && uack) begin mask <= mask & (mask - 16'd1); mdisp <= mdisp + (op[6] ? 7'd4 : 7'd2); end
+                    K_MOVEM: if (uack && u.a == S_AG && ph == 0 && op[10]) copied <= 1'b1;
+                    else if (uack && !u.probe && ph != 5'd4 && !(u.a == S_AG)) begin
+                        mask <= mask & (mask - 16'd1); mad <= predec ? mad - (op[6] ? 32'd4 : 32'd2) : mad + (op[6] ? 32'd4 : 32'd2);
                     end
                     K_USP: if (go) usp <= t0;
                     K_RESET: if (go) begin
