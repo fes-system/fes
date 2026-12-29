@@ -4307,7 +4307,10 @@ that core's package. If tenfoot does not know that core yet (it was installed
 after tenfoot last read its inventory), that Start reads the inventory again
 and then starts the game; a refusal shows in the view's footer. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
-read) makes tenfoot read the inventory again and asks for Play again. Tape,
+read, as after a Get More update) makes tenfoot read the kit inventory and
+prepare the entry once more, in the same press, with the package that core
+has selected now. Only when that read fails or names no new package does it
+reread the inventory in the background and ask for Play again. Tape,
 disk and format-4 (BIOS plus cartridge list) packages are not prepared this
 way. The host refuses
 a package that takes no cartridge (no `cartridge` ROM role and no required
