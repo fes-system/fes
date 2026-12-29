@@ -213,7 +213,7 @@ def board_script(script):
     return script
 
 
-def board_top(top, reference=False, ports=CONDUIT):
+def board_top(top, reference=False, ports=CONDUIT, *, control50="CLOCK1_50"):
     """The board top with the memory, its pins and its calibration status reader."""
     top = replace_once(top, "//`define ENABLE_LPDDR4B", "`define ENABLE_LPDDR4B")
     wires = "".join(f"wire {f'[{width - 1}:0] ' if width > 1 else ''}fpga_ddr_{name};\n" for name, _, width in ports)
@@ -222,7 +222,9 @@ def board_top(top, reference=False, ports=CONDUIT):
         (f".fes_scanout_fpga_ddr_{REFERENCE_CONDUIT[0]}({REFERENCE_PIN}),\n" if reference else ""))
     if top.count("endmodule") != 1:
         raise ValueError("FPGA DDR patch anchor changed: endmodule")
-    connections = [".clock50(CLOCK1_50)", ".ninit_done(ninit_done)", ".ddram_clk(fpga_ddr_clk)"]
+    if control50 not in ("CLOCK0_50", "CLOCK1_50"):
+        raise ValueError("the EMIF control port requires a 50 MHz board clock")
+    connections = [f".clock50({control50})", ".ninit_done(ninit_done)", ".ddram_clk(fpga_ddr_clk)"]
     connections += [f".{name}(fpga_ddr_{name})" for name, _, _ in ports[1:]]
     connections += [f".LPDDR4B_{pin}(LPDDR4B_{pin})" for pin in PINS]
     return top.replace("endmodule", "fes_mister_lpddr_board fpga_ddr (\n  " + ",\n  ".join(connections) + "\n);\nendmodule")
@@ -278,7 +280,8 @@ def integrate(spec, sources, archive, output, *, ramtest, hps, sha, staged_sourc
     script_path, top_path, qsf_path = (project / name for name in
                                        ("integrate-mailbox.tcl", "golden_top.v", "golden_top.qsf"))
     script_path.write_text(board_script(script_path.read_text()))
-    top_path.write_text(board_top(top_path.read_text(), spec.FPGA_DDR_REFERENCE, ports))
+    top_path.write_text(board_top(top_path.read_text(), spec.FPGA_DDR_REFERENCE, ports,
+                                  control50=getattr(spec, "FPGA_DDR_CONTROL50", "CLOCK1_50")))
     qsf = qsf_path.read_text()
     if not all(re.search(rf"(?m)^\s*set_location_assignment\s+\S+\s+-to\s+LPDDR4B_{pin}(?:\[0\])?\s*$", qsf)
                for pin in PINS):

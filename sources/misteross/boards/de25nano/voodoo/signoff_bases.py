@@ -11,9 +11,9 @@ SOURCES = {
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',
     window.TABLE: '2540a9d0d4c868ef7df0372fe5bb212918ae0ae8423fe01a13a83c37ea3cbd24',
     'boards/de25nano/voodoo/fes_sst1_scanout.sv':
-        'a546fd6ced623e719ea1b3847d251470e55a797cdf5870b3abb728edd4e00384',
+        '77d4aa22c4289f943536f7b2fe34e34d1cd0b8c3e41c2cd43b46446a0b1afe56',
     'boards/de25nano/mister_shell/fpga_ddr.py':
-        'ed9f212098d1731a6906f374e51987a0587de3e6ebb10e4c7ecc32d633e2b256',
+        '4f767c4e0602a5df30b99cf2ec31cb68ed80a0c7bf89f45dad1f573d13f42453',
 }
 TOGGLE_ASSIGNMENT = ()
 DISPLAY = E + re.escape('replay|display|')

@@ -37,7 +37,7 @@ swaps and faults. It needs no external ROM, network or guest OS.
 
 The test generates a **23-write triangle** in `build/sim/de25-voodoo/`.
 Inspect `triangle.bin` for the v1 capture, `triangle.hex` for the synthesized
-player's input and `triangle.ppm` for the actual simulated RGB565 frame
+player's input, `triangle.sst` for ROM upload and `triangle.ppm` for the simulated frame
 after the swap. [The command list](run.py) sets the clip, clears the back
 buffer, supplies the vertices and colour gradients, then draws and swaps.
 A second seven-record input expands to 8,192 writes to exercise a full ROM.
@@ -66,6 +66,24 @@ the expanded writes as `.hex`, drives the same card from that ROM and checks
 the resulting displayed P6 image against a regression hash. Outputs live in
 `build/sim/de25-voodoo/` by default. Use `--build-dir` to choose another
 working directory.
+
+To turn a single local v1 trace into board media, use a local lease on the
+machine that holds the input. This names each output after the input SHA-256.
+
+```sh
+python3 scripts/verilator_jobs.py run --stay --jobs 2 --label sst1-local -- \
+    python3 boards/de25nano/voodoo/run.py --trace /path/to/trace.bin
+```
+
+The [board bench](sim/board.cpp) loads the cartridge through the actual
+Avalon-MM mailbox, releases execution and delays LPDDR4 calibration. It
+models separate read and write stalls, supplies a guarded capture window
+and checks its committed FV56 frame plus every active HDMI pixel. The
+standalone and managed benches initialise unused memory differently. Use
+a self-contained trace that initialises its resources and draws the whole
+displayed surface. Only a successful comparison publishes the `.sst`.
+The offline suite also checks both 720p refresh modes, a restart between
+write channels, an interrupted read, underrun recovery and error screens.
 
 Every draw runs once without stalls and once with a fixed seed for memory
 backpressure and response delays. Host runs also introduce random gaps.
@@ -185,6 +203,10 @@ machine accepts 1 to 8,192 records in order. Unsupported requests and
 malformed records give a red error screen. An amber screen reports a
 missed scanline deadline.
 
+Hold controller 1 button A to restart the replay on release. The board
+outputs a quiet square wave while A is down. It is silent during playback.
+Use Stop before changing the cartridge.
+
 The machine clock (52.22 MHz) drives both the card and the FPGA LPDDR4 B
 AXI port. The reader takes the port after replay and all responses complete.
 It fetches five bursts of eight 256-bit beats per row, returning the same
@@ -201,6 +223,22 @@ python3 scripts/quartus_jobs.py remote --host auto --edition pro --needs-vendor 
     --cap-minutes 180 --label sst1-board -- \
     python3 boards/de25nano/producers/build_voodoo_package.py --package-output '{run}/package'
 ```
+
+With the timing-admitted package on a [claimed DE25 kit](../../../../../docs/de25-kit-hil.md),
+use a [private FogCast host](../../../../../docs/run-a-core.md). A core entry
+with no media runs the built-in triangle. For a trace, import the `.sst` with
+`core-media-install` and bind its media ID to unit 0, role `cartridge`.
+Compare direct capture to the matching output of `run.py` with FFmpeg
+installed. This checks all 307,200 native RGB565 values without resizing.
+
+```sh
+curl -fsS "$API/api/v1/session/frame?source=raw&format=png" -o frame.png
+python3 boards/de25nano/voodoo/compare.py build/sim/de25-voodoo/triangle.ppm frame.png
+```
+
+Record the active package and session around the capture and verify the
+serial-bound baseline and menu after Stop. A simulated frame comparison
+alone cannot confirm physical memory calibration or HDMI output.
 
 ## Standalone DE25 fit
 

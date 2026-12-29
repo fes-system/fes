@@ -48,7 +48,7 @@ foreach {label source expected head second} {
     set_false_path -from $launches -to $first_d
 }
 
-# LPDDR4 B calibration runs on CLOCK1_50. The controller's ready output
+# LPDDR4 B calibration runs on CLOCK0_50. The controller's ready output
 # and the AXI bus itself are synchronous to the machine clock.
 set cal [get_registers {fpga_ddr|calibration|calibrated}]
 set cal_d [get_pins -compatibility_mode -nocase "${base}|replay|calibrated_sync\[0\]|d"]

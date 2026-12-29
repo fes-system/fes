@@ -63,6 +63,7 @@ module fes_sst1_scanout #(
             state <= IDLE;
             ack <= request_sync[1];
             fault <= 0;
+            araddr <= 0;
             line_y <= 0;
             line_beat <= 0;
         end else case (state)
@@ -149,7 +150,8 @@ module fes_sst1_scanout #(
             end
             if (h == 1649) begin
                 h <= 0;
-                v <= v == 749 ? 0 : v + 1'b1;
+                if (v == 749) v <= 0;
+                else v <= v + 1'b1;
                 x <= 0;
                 x_phase <= 0;
                 if (v >= 719) begin
@@ -157,7 +159,8 @@ module fes_sst1_scanout #(
                     y_phase <= 0;
                 end else begin
                     if (y_phase != 0) y <= y + 1'b1;
-                    y_phase <= y_phase == 2 ? 0 : y_phase + 1'b1;
+                    if (y_phase == 2) y_phase <= 0;
+                    else y_phase <= y_phase + 1'b1;
                 end
             end else begin
                 // Pause in blanking for the variable front porch.
@@ -165,7 +168,8 @@ module fes_sst1_scanout #(
                 else if (h != 1280) h <= h + 1'b1;
                 if (prefetch) begin
                     if (x_phase != 0) x <= x + 1'b1;
-                    x_phase <= x_phase == 2 ? 0 : x_phase + 1'b1;
+                    if (x_phase == 2) x_phase <= 0;
+                    else x_phase <= x_phase + 1'b1;
                 end
             end
         end

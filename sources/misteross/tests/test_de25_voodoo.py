@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from boards.de25nano.producers import build_machine_package as common, build_voodoo_package as producer
-from boards.de25nano.voodoo import build, fit, run
+from boards.de25nano.voodoo import build, compare, fit, run
 
 
 class ReplayFitTests(unittest.TestCase):
@@ -63,6 +63,23 @@ class ReplayFitTests(unittest.TestCase):
         self.rom.write_bytes(b"00000000000000\n" * 8192)
         self.assertEqual(len(run.cartridge(self.rom)), 65536)
 
+    def test_native_rgb565_comparison(self):
+        ppm = self.root / "frame.ppm"
+        image = b"\xf8\xfc\x00" * (640 * 480)
+        ppm.write_bytes(compare.HEADER + image)
+        # Both zero extension and bit replication preserve the original 565.
+        match = compare.compare(ppm, b"\xff\xff\x00" * (640 * 480))
+        self.assertEqual(match["mismatches"], 0)
+        changed = bytearray(image)
+        changed[3 * (80 * 640 + 23) + 2] = 8
+        mismatch = compare.compare(ppm, changed)
+        self.assertEqual(mismatch["mismatches"], 1)
+        self.assertEqual(mismatch["first"], {"x": 23, "y": 80, "expected": "ffe0", "actual": "ffe1"})
+        with self.assertRaises(ValueError):
+            compare.compare(ppm, image[:-3])
+        with self.assertRaises(ValueError):
+            compare.unpack_png(ppm)
+
     def test_full_component_and_native_axi_conduit(self):
         selected = build.board.capture(build)
         files, _, _ = build.board.component_files(build, selected)
@@ -72,6 +89,8 @@ class ReplayFitTests(unittest.TestCase):
         self.assertIn(b".reset_reset_n(port_reset_n)", wrapper)
         self.assertIn(b".fabric100_clk(ddram_clk)", wrapper)
         self.assertIn(b".control50_clk(clock50)", wrapper)
+        self.assertLess(wrapper.index(b"wire [1:0] cal_rresp;"), wrapper.index(b".rdata_calibrated("))
+        self.assertIn(b"cal_rdata[0] && cal_rresp == 2'b00", wrapper)
         tcl = files[build.COMPONENT + "_hw.tcl"].decode()
         for name in build.CARD:
             self.assertIn(name, files)
@@ -82,6 +101,12 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(len(ports), len(build.memory.CONDUIT) + 3)
         self.assertIn(("port_reset_n", "Output", 1), ports)
         self.assertIn(("cal_reset_n", "Output", 1), build.memory.CONDUIT)
+        top = "//`define ENABLE_LPDDR4B\nqsys_top soc_inst (\n);\nendmodule\n"
+        machine = build.memory.board_top(top, ports=ports, control50=build.FPGA_DDR_CONTROL50)
+        self.assertIn(".clock50(CLOCK0_50)", machine)
+        self.assertIn(".clock50(CLOCK1_50)", build.memory.board_top(top))
+        with self.assertRaises(ValueError):
+            build.memory.board_top(top, control50="machine_clk")
 
     def test_triangle_rom_matches_the_offline_scene(self):
         with mock.patch.object(run, "replay_rom"), mock.patch.object(run, "verify"), \
