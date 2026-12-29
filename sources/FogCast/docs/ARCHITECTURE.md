@@ -930,7 +930,9 @@ name, which also picks the model that loads it (a ZX80 `.o`). A package whose ma
 folder of the game's system (the first plain file of the firmware's exact size,
 where the games page puts it). Most Amiga Kickstarts have one size, so there a
 known image goes by its SHA-1 to the model it starts, and is never taken for
-another model (`fogcast/amiga_kickstart.go`). Firmware chosen for such an entry, there or in
+another model (`fogcast/amiga_kickstart.go`). The host takes such an image also
+from a zip, from a zip of the machine's two ROM chips, and from a file that
+holds a 256 KiB image twice. Firmware chosen for such an entry, there or in
 the launch box, keeps it the kit host's (`SelectCoreEntryFirmware`), so the
 game's next start reuses it instead of making a second entry. The menu sees
 the same files: `GET /api/v1/library/hardware` sends `bios_sizes` (each

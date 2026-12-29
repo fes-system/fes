@@ -443,8 +443,7 @@ def release_hold(n):
         gate(f"#{n} HIL hold released (targeted hold fields only)")
         return True
 
-SEAL_PRODUCERS = (("coleco", "build_fes_coleco_oss.py"),
-                  ("pcxt", "build_fes_pcxt_quartus.py"), ("pc386", PC386_PRODUCER), ("i386", PC386_PRODUCER))
+SEAL_PRODUCERS = (("pcxt", "build_fes_pcxt_quartus.py"), ("pc386", PC386_PRODUCER), ("i386", PC386_PRODUCER))
 # A DE25 selection may seal several packages (one per registered recipe and model);
 # each producer is capped inside de25-seal-auto.sh and the whole seal by de25-seal-remote.sh.
 DE25_SEAL_CAP = 28800

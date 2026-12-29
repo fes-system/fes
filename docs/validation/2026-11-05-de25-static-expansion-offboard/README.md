@@ -406,7 +406,7 @@ No new board run, scaler change or SD swap was needed for this correction.
 
 ## Live PCM loss and relock simulation
 
-The [receiver test](../../../sources/misteross/cores/fes-coleco/sim/audio_output_tb.cpp)
+The [receiver test](../../../sources/misteross/cores/fes-common/sim/audio_output_tb.cpp)
 now decodes the full shared PCM/I2S implementation through three clock ratios
 and four phase offsets. It covers 36 lock losses/relocks, stopping the audio
 clock across one relock and the sample-source clock across another, plus mute
