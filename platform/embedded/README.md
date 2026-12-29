@@ -1,7 +1,8 @@
 # Embedded FES base
 
-**The intended primary DE25 OS, not released yet**
-([ADR 0004](../../docs/adr/0004-de25-fesos-primary-linux-backup.md)). Native
+**Co-equal DE25 OS alongside DE25 Linux, not released yet**
+([ADR 0018](../../docs/adr/0018-de25-dual-os-parity.md), superseding
+[ADR 0004](../../docs/adr/0004-de25-fesos-primary-linux-backup.md)). Native
 Go, CPU entry, BL31, SPL/U-Boot, and image builds run directly with no
 experimental opt-in. Building this does not change the ordinary Linux DE10/DE25
 image, release or board defaults.

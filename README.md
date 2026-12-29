@@ -16,9 +16,9 @@ every core and port, what each catalog has, and what is still in development.
 In short:
 
 - **DE25-Nano is the primary board** and the one for the bigger machines.
-  Bare-metal FesOS is its intended OS
-  ([ADR 0004](docs/adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
-  is what published images run until FesOS passes its exit gate.
+  Bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes
+  ([ADR 0018](docs/adr/0018-de25-dual-os-parity.md), superseding
+  [ADR 0004](docs/adr/0004-de25-fesos-primary-linux-backup.md)).
 - **DE10-Nano is the lite option.** It stays supported, the nightly builds and
   kit-tests its cores, and `make` still builds its image by default.
 - **Cores are native or MiSTer ports.** Native cores (`fes.*`) are moving to
