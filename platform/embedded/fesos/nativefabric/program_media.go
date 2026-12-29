@@ -26,6 +26,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/pc386net"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -692,10 +693,37 @@ func (p *programService) setupStandardCore(
 		}
 		p.mpu401Server = mpuSvc
 	}
+	if p.launchOptions != nil && p.launchOptions.Net != nil && p.launchOptions.Net.Mode != "off" {
+		stopMpu := func() {
+			if p.mpu401Server != nil {
+				p.mpu401Server.Stop()
+				p.mpu401Server = nil
+			}
+		}
+		if p.window == nil {
+			stopMpu()
+			return errors.New("native program service: pc386-net requires an open HPS window")
+		}
+		host := p.currentPC386NetHost()
+		if host == nil {
+			stopMpu()
+			return errors.New("native program service: pc386-net requires an active host network")
+		}
+		netSvc, netErr := pc386net.OpenFromWindow(p.window, *p.launchOptions.Net, host)
+		if netErr != nil {
+			stopMpu()
+			return netErr
+		}
+		p.pc386NetServer = netSvc
+	}
 
 	if sample != nil {
 		var held computer.FetchActivity
 		if err := sample(&held); err != nil {
+			if p.pc386NetServer != nil {
+				p.pc386NetServer.Stop()
+				p.pc386NetServer = nil
+			}
 			if p.mpu401Server != nil {
 				p.mpu401Server.Stop()
 				p.mpu401Server = nil
@@ -703,6 +731,10 @@ func (p *programService) setupStandardCore(
 			return err
 		}
 		if held != o.Held {
+			if p.pc386NetServer != nil {
+				p.pc386NetServer.Stop()
+				p.pc386NetServer = nil
+			}
 			if p.mpu401Server != nil {
 				p.mpu401Server.Stop()
 				p.mpu401Server = nil
