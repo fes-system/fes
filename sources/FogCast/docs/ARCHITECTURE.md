@@ -6441,8 +6441,16 @@ precedence over the catalog family for these cases. Amiga and PC share a
 floppy interface. The Amiga shows two 3½-inch drives as DF0: and DF1:,
 while the PC shows A: and B: with 3½-inch and 5¼-inch media respectively.
 The XT has one 5¼-inch drive. An inserted PC CD-ROM has its own icon.
-The CD32 shows a CD on its ATAPI drive. Dreamcast shows a GD-ROM only
-when FesOS has bound GDI tracks at launch. Its VMU is case artwork and
+CD-i and CD32 each show their own disc on a ready ATAPI drive.
+PlayStation and Mega-CD use the active library game's system prefix
+(`psx-` or `segacd-`) retained by the host for direct disc launches.
+When another host launches the game, the kit agent sends the system of
+the successful media stream to Tenfoot over the local display socket.
+The hint applies only to that package and load generation.
+The shared Sega core also runs 32X cartridges, which keep the generic
+cabinet. A bare core launch has no disc badge.
+Dreamcast shows a GD-ROM only when FesOS has bound GDI tracks at launch.
+Its VMU is case artwork and
 does not indicate save status or offer a media operation.
 Empty drives lose their surround icons and keep their picker illustrations.
 These cases do not enable a guest keyboard or Programming mode.

@@ -215,6 +215,9 @@ func (a *App) prepareExternalSessionDisplay(ctx context.Context, request session
 			}
 			return nil
 		}
+		media := sessiondisplayipc.DirectMedia{PackageID: request.PackageID, Generation: request.Generation, System: request.MediaSystem}
+		mediaChanged := media.System != a.directMedia.For(request.PackageID, request.Generation)
+		a.directMedia = media
 		a.sessionDisplay = request.Display
 		if request.Display.Focus == protocol.SessionFocusMachine {
 			visible := request.Display.Visible
@@ -245,7 +248,7 @@ func (a *App) prepareExternalSessionDisplay(ctx context.Context, request session
 		a.displayFrameRequest++
 		frameRequest := a.displayFrameRequest
 		a.displayFrameSeq = 0
-		alreadyRendered := from == request.Display && (request.Display != protocol.SessionDisplayFocused || roomAlreadyOpen) && display.ReadinessDiagnostic().Ready
+		alreadyRendered := !mediaChanged && from == request.Display && (request.Display != protocol.SessionDisplayFocused || roomAlreadyOpen) && display.ReadinessDiagnostic().Ready
 		// Keep Stop and competing transitions fenced until the required frame
 		// actually presents. Room opening above requires the busy bit clear.
 		a.nativePadFenceMappingLocked()
