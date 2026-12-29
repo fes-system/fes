@@ -120,6 +120,7 @@ func newDevMux(
 		mux.Handle("POST /v1/library/media/records", h.authenticate(http.HandlerFunc(h.handleInspectMediaRecords)))
 		mux.Handle("POST /v1/library/media/record/export", h.authenticate(http.HandlerFunc(h.handleExportMediaRecord)))
 		mux.Handle("POST /v1/library/disk-images/probe", h.authenticate(http.HandlerFunc(h.handleDiskImageProbe)))
+		mux.Handle("POST /v1/library/soundfonts/probe", h.authenticate(http.HandlerFunc(h.handleSoundFontProbe)))
 		if !readOnly {
 			mux.Handle("POST /v1/development/core", h.authenticate(http.HandlerFunc(h.handleLoadCore)))
 			mux.Handle("POST /v1/development/core/parts", h.authenticate(http.HandlerFunc(h.handleLoadPartsCore)))
@@ -127,6 +128,7 @@ func newDevMux(
 			mux.Handle("POST /v1/library/core/parts", h.authenticate(http.HandlerFunc(h.handleLoadLibraryPartsCore)))
 			mux.Handle("POST /v1/library/core/settings", h.authenticate(http.HandlerFunc(h.handleUpdateCoreSettings)))
 			mux.Handle("POST /v1/library/disk-images", h.authenticate(http.HandlerFunc(h.handleDiskImageStage)))
+			mux.Handle("POST /v1/library/soundfonts", h.authenticate(http.HandlerFunc(h.handleSoundFontStage)))
 			mux.Handle("POST /v1/library/media/insert", h.authenticate(http.HandlerFunc(h.handleInsertLibraryMedia)))
 			mux.Handle("POST /v1/library/media/save", h.authenticate(http.HandlerFunc(h.handleSaveMedia)))
 			mux.Handle("POST /v1/library/media/record/discard", h.authenticate(http.HandlerFunc(h.handleDiscardMediaRecord)))

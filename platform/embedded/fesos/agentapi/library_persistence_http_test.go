@@ -39,6 +39,7 @@ type stubLibraryPersistenceController struct {
 	lastMachine    protocol.LibraryMachineBinding
 
 	diskImages   map[string][]byte
+	soundFonts   map[string][]byte
 	mediaRecords map[protocol.MediaRecordIdentity][]byte
 	floppyRev    string
 	zx81Pending  []byte
