@@ -609,7 +609,9 @@ func (s *sessionCoordinator) nameStartedMedia(ctx context.Context, id string, st
 	} else if resolver, ok := s.service.(interface{ SessionTarget() (string, string) }); ok {
 		target, targetID = resolver.SessionTarget()
 	}
-	b := protocol.DevelopmentMediaBinding{GameID: id, PackageID: status.CorePackage.PackageID,
+	// The same binding a live insert or eject carries (no game id), so a later
+	// change to one drive keeps the names of the others.
+	b := protocol.DevelopmentMediaBinding{PackageID: status.CorePackage.PackageID,
 		Generation: status.CorePackage.Generation, Target: target, TargetID: targetID}
 	s.mu.Lock()
 	defer s.mu.Unlock()
