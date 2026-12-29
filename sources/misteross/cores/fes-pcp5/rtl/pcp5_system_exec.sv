@@ -187,8 +187,10 @@ module pcp5_system_exec (
     // directly from the raw head/ahead lines in one byte-rotate each. Decode
     // says last whether it paired, so flat_pair only picks one at the head regs.
     wire [127:0] tap0_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset});
-    (* keep *) wire [127:0] single_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + {1'b0, step_one});
-    (* keep *) wire [127:0] pair_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + step_two);
+    // The second length is the last to arrive, so it is the last added.
+    wire [4:0] single_offset = {1'b0, arriving_offset} + {1'b0, step_one};
+    (* keep *) wire [127:0] single_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, single_offset);
+    (* keep *) wire [127:0] pair_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, single_offset + {1'b0, second_step});
     // The first bytes after a pair again, for its predecode: a second step of
     // at most eleven leaves them within the bytes cut after the first.
     wire [39:0] pair_head_tap = 40'(single_head_bytes >> {second_step, 3'b000});

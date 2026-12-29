@@ -31,12 +31,15 @@ module scalar_fetch_tb;
         if (&line[27:12]) return {16'h000f,line[11:0]};
         return {line[27:17],line[16] && !a20m,line[15:0]};
     endfunction
+    wire [27:0] head_line = translate(pc[31:4]);
+    wire [27:0] ahead_line = translate(pc[31:4]+28'd1);
     pcp5_fetch_window fetch (
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
         .target_valid(1'b0),.target(8'd0),
-        .clk,.reset,.pc,.head(translate(pc[31:4])),.ahead(translate(pc[31:4]+28'd1)),.head_valid(1'b1),.ahead_valid(1'b1),
+        .clk,.reset,.pc,.head(head_line),.ahead(ahead_line),.head_valid(1'b1),.ahead_valid(1'b1),
+        .page_choice({ahead_line[27:8],head_line[27:8]}),.head_first(1'b1),.ahead_first(1'b0),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(mem_fetch_hold),.data_ready(mem_ready && mem_valid),
         .if_valid,.requested_line(requested),.lookup_line(),.if_ready,.if_data,.if_early_data(if_data),.if_early_exact(1'b1),.insn_bytes(bytes),.insn_count(count),.insn_head_line,.insn_ahead_line,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,

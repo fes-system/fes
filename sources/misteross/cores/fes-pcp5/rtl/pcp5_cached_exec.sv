@@ -33,8 +33,10 @@ module pcp5_cached_exec (
     // data port, which decodes its own store from those bytes as it is
     // acknowledged. Every store waits a clock first, so it is locked by then.
     wire [4:0] issue_count = store_pulse && !window_locked ? 5'd0 : window_count;
+    wire [27:0] ahead_line = pc[31:4]+28'd1;
     pcp5_fetch_window fetch (
-        .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
+        .clk,.reset,.pc,.head(pc[31:4]),.ahead(ahead_line),.head_valid(1'b1),.ahead_valid(1'b1),
+        .page_choice({ahead_line[27:8],pc[31:12]}),.head_first(1'b1),.ahead_first(1'b0),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(data_valid && fp_owner),.data_ready,
         .target_valid(1'b0),.target(8'd0),
         .if_valid,.requested_line,.lookup_line,.if_ready,.if_data,.if_early_data(if_data),.if_early_exact(1'b1),
@@ -86,6 +88,10 @@ module pcp5_fetch_window #(
     input logic [31:0] pc,
     input logic [27:0] head, ahead,
     input logic head_valid, ahead_valid,
+    // The pages head and ahead can be in, known before which of them each
+    // is: the first if head_first or ahead_first, otherwise the second.
+    input logic [1:0][19:0] page_choice,
+    input logic head_first, ahead_first,
     input logic snoop, store_pulse, data_valid, data_ready,
     input logic [27:0] snoop_line, store_line,
     // Decode will leave pc for this line of its page. With the head held,
@@ -133,8 +139,17 @@ module pcp5_fetch_window #(
     assign held_lines = {line_tag[1],line_tag[0]};
     wire bank = pc[4];
     wire ahead_bank = !bank;
-    wire have_head = head_valid && line_valid[bank] && line_tag[bank] == head && !(snoop && snoop_line == head);
-    wire have_ahead = ahead_valid && line_valid[!bank] && line_tag[!bank] == ahead && !(snoop && snoop_line == ahead);
+    // Which page a line is in is known late, and it is one of two registered
+    // ones. Compare the held tags with both and choose the answer.
+    logic [1:0][1:0] tag_in_page;
+    always_comb for (int n = 0; n < 2; n++) for (int p = 0; p < 2; p++)
+        tag_in_page[n][p] = line_tag[n][27:8] == page_choice[p];
+    wire head_tag_match = line_tag[bank][7:0] == head[7:0] &&
+                          (head_first ? tag_in_page[bank][0] : tag_in_page[bank][1]);
+    wire ahead_tag_match = line_tag[!bank][7:0] == ahead[7:0] &&
+                           (ahead_first ? tag_in_page[!bank][0] : tag_in_page[!bank][1]);
+    wire have_head = head_valid && line_valid[bank] && head_tag_match && !(snoop && snoop_line == head);
+    wire have_ahead = ahead_valid && line_valid[!bank] && ahead_tag_match && !(snoop && snoop_line == ahead);
     wire fetch_bank = have_head ? ahead_bank : bank;
     assign requested_line = have_head ? ahead : head;
     assign if_valid = have_head ? ahead_valid && !have_ahead : head_valid;
@@ -220,6 +235,8 @@ module pcp5_fetch_window #(
         end
 `ifndef SYNTHESIS
         assert (reset || !arriving || if_early_data == if_data);
+        assert (reset || !head_valid || head[27:8] == page_choice[head_first ? 0 : 1]);
+        assert (reset || !ahead_valid || ahead[27:8] == page_choice[ahead_first ? 0 : 1]);
 `endif
     end
 
