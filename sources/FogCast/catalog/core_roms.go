@@ -35,6 +35,18 @@ func (s *Store) CoreEntryROM(ctx context.Context, gameID, romID string) (CoreEnt
 // SelectCoreEntryROM binds an existing immutable binary to an exact package and
 // named requirement. The expected digest prevents overwriting concurrent edits.
 func (s *Store) SelectCoreEntryROM(ctx context.Context, gameID, packageID, romID string, sourceSize int64, expected, mediaID string) (CoreEntryROM, error) {
+	return s.selectCoreEntryROM(ctx, gameID, packageID, romID, sourceSize, expected, mediaID, false)
+}
+
+// SelectCoreEntryFirmware is SelectCoreEntryROM for a machine's firmware.
+// Firmware completes an entry the kit host made for a folder game rather
+// than editing it, so the entry stays the kit host's: the game's next start
+// finds it, with its firmware and saves, instead of making a new one.
+func (s *Store) SelectCoreEntryFirmware(ctx context.Context, gameID, packageID, romID string, sourceSize int64, expected, mediaID string) (CoreEntryROM, error) {
+	return s.selectCoreEntryROM(ctx, gameID, packageID, romID, sourceSize, expected, mediaID, true)
+}
+
+func (s *Store) selectCoreEntryROM(ctx context.Context, gameID, packageID, romID string, sourceSize int64, expected, mediaID string, firmware bool) (CoreEntryROM, error) {
 	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(packageID) != nil || strings.TrimSpace(romID) == "" || sourceSize < 1 || sourceSize > MaxCoreMediaBytes || (expected != "" && protocol.ValidateDigest(expected) != nil) || (mediaID != "" && protocol.ValidateDigest(mediaID) != nil) {
 		return CoreEntryROM{}, ErrInvalidCoreROM
 	}
@@ -62,6 +74,13 @@ func (s *Store) SelectCoreEntryROM(ctx context.Context, gameID, packageID, romID
 	if current != expected {
 		return CoreEntryROM{}, ErrCoreEntryConflict
 	}
+	identity, source := "", ""
+	if firmware {
+		err = tx.QueryRowContext(ctx, `SELECT identity, source_game_id FROM kit_host_entries WHERE game_id=?`, gameID).Scan(&identity, &source)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return CoreEntryROM{}, err
+		}
+	}
 	result := CoreEntryROM{GameID: gameID}
 	if mediaID == "" {
 		_, err = tx.ExecContext(ctx, `DELETE FROM core_entry_roms WHERE game_id=? AND rom_id=?`, gameID, romID)
@@ -78,6 +97,12 @@ func (s *Store) SelectCoreEntryROM(ctx context.Context, gameID, packageID, romID
 	}
 	if err != nil {
 		return CoreEntryROM{}, err
+	}
+	if identity != "" {
+		// The write's trigger took the mapping away, as for a user's edit.
+		if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO kit_host_entries(identity,game_id,source_game_id) VALUES (?,?,?)`, identity, gameID, source); err != nil {
+			return CoreEntryROM{}, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return CoreEntryROM{}, err

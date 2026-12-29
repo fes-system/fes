@@ -76,9 +76,12 @@ def menu_screen(ocr):
             and 'get more' in text and 'a open' in text and 'lb/rb tab' in text):
         return 'home'
     # The Games tab of Home has no Home label. On an empty kit the
-    # highlighted FES and GAMES text can disappear from the transcript.
-    # Require both empty states and the surrounding launcher controls.
-    if ('play something and it appears here.' in text and 'no games here yet.' in text
+    # highlighted FES and GAMES text can disappear from the transcript,
+    # and OCR can drop the trailing period on "No games here yet.".
+    # Accept either the idle empty banner or the unfinished-setup banner.
+    if (('play something and it appears here.' in text
+         or 'finish setup to tell fes where your games are' in text)
+            and 'no games here yet' in text
             and {'systems', 'settings', 'search', 'favourites', 'recent'} <= words):
         return 'home'
     return None

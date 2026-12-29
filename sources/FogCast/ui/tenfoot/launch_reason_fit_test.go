@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -86,5 +87,33 @@ func TestWrapLabelFitsTheLabelFace(t *testing.T) {
 	}
 	if got := strings.Join(lines, " "); got != strings.TrimSpace(text) {
 		t.Fatalf("lines lose words: %q", got)
+	}
+}
+
+// A Play that first changes the game's core package and is refused there
+// shows the host's words too, not "host API 400 BAD_REQUEST:" in front.
+// Seen on PlayStation with no BIOS, whose Play picks the package first.
+func TestRefusedPackageSelectionShowsTheHostsWords(t *testing.T) {
+	var api *protocol.APIError
+	if err := fogcast.MissingSystemBIOS(protocol.PsxPlatform); !errors.As(err, &api) {
+		t.Fatalf("missing BIOS error %v", err)
+	}
+	body, err := json.Marshal(map[string]any{"error": map[string]string{"code": "BAD_REQUEST", "message": api.Message}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newRoomHost(t)
+	h.mu.Lock()
+	h.selectRefusal = string(body)
+	h.mu.Unlock()
+	app := newRoomApp(t, h, rooms.NewIndex([]rooms.Pack{testRoomPack(t, "overworld", destRoomScript)}))
+	openOverworldRoom(t, app)
+	app.mu.Lock()
+	app.startLaunchGameWithPackageLocked(hostclient.Game{ID: "snes-mario", Title: "Mario", System: "snes", Launchable: true, State: "available", RootOnline: true},
+		strings.Repeat("ab", 32), strings.Repeat("cd", 32))
+	app.mu.Unlock()
+	snap := waitFor(t, app, "launch failed", func(s Snapshot) bool { return launchOverlayCopy(s).Failed })
+	if got := launchOverlayCopy(snap).Reason; got != api.Message {
+		t.Fatalf("reason %q, want the host's words %q", got, api.Message)
 	}
 }

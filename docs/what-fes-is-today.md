@@ -42,7 +42,7 @@ from two places:
 | `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
 | [fes-pce](https://github.com/fes-system/fes-pce) | Original GPL-2.0-or-later PC Engine components and a DE25 port on the `fes` branch |
-| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1, CPS-1.5 and CPS-2 ports |
+| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for Capcom CPS-1, CPS-1.5, CPS-2 and Sega System 16B |
 | [website](https://github.com/fes-system/website) | fes-system.org |
 
 The move out of fes is under way, not finished:
@@ -82,12 +82,12 @@ There are three operating-system images:
 | Image | State |
 | --- | --- |
 | DE10-Nano Linux | Published on nightly |
-| DE25-Nano Linux | Published on nightly. The backup path once FesOS is ready, and what the published DE25 image runs until then |
-| DE25-Nano FesOS | FES's own bare-metal OS, and the primary one ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Nightly Contract 5 HIL qualifies `de25-nano.fesos` on Powerboat |
+| DE25-Nano Linux | Published on nightly. Co-equal first-class DE25 OS alongside FesOS ([ADR 0018](adr/0018-de25-dual-os-parity.md)) |
+| DE25-Nano FesOS | FES's own bare-metal OS, co-equal first-class DE25 OS alongside DE25 Linux ([ADR 0018](adr/0018-de25-dual-os-parity.md), superseding [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Nightly Contract 5 HIL qualifies `de25-nano.fesos` on Powerboat |
 
-FesOS takes over when it passes the OS contract and automated kit tests
-([forward plan](plans/forward-plan.md#contract-5-the-os-contract)). Do not say
-that it has already replaced Linux.
+Both DE25 OSes are maintained at parity under [ADR 0018](adr/0018-de25-dual-os-parity.md)
+(new DE25 features land on both, and existing gaps are tracked in the
+[dual-OS parity plan](plans/forward-plan.md)). Neither replaces the other.
 
 There is no public SD card image yet. A new card means a
 [source build](bootable-media.md).
@@ -176,6 +176,11 @@ Linux the catalog lists CPS-1, CPS-1.5 and CPS-2 by default once they qualify.
 Each has its own package and uses matching JTCPS1,
 JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
 CPS-2 also need the QSound data named by the MRA.
+
+DE25 Linux can also load a JTS16B MRA and its matching arcade set for the
+experimental Sega System 16B port. The kit test uses Golden Axe (set 6, US).
+[FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
+tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |

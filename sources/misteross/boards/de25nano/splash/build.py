@@ -156,9 +156,6 @@ fes_de25_splash_board fes_video_inst (
 
 
 def configure_splash_qsys(project: Path, hps, dma) -> None:
-    original = hps.module_parameters(project / HPS_IP)
-    if any(original.get(name) != values["before"] for name, values in SPLASH_HPS_PARAMETERS.items()):
-        raise ValueError("DE25 splash vendor HPS parameters differ")
     child = hps.tcl_word(project / "hps_subsys/hps_subsys.qsys")
     prefix = "load_system " + child + "\nload_component agilex_hps\n"
     for name, values in SPLASH_HPS_PARAMETERS.items():
@@ -510,6 +507,7 @@ def generate(output: Path, hps, display, tool: Path, version: str) -> dict:
     if not qsys.is_file() or not os.access(qsys, os.X_OK):
         raise ValueError("configured Quartus installation has no qsys/bin/qsys-script")
     (directory / "quartus-version.txt").write_text(version + "\n")
+    hps.create_systems(project, qsys)
     hps.run_logged(
         [
             qsys,
@@ -538,7 +536,7 @@ def generate(output: Path, hps, display, tool: Path, version: str) -> dict:
 
     inputs = json.loads((directory / "inputs.json").read_text())
     changes = {}
-    for name, expected in inputs["vendor_hps_emif_parameters"].items():
+    for name, expected in hps.created_hps_parameters(directory).items():
         actual = hps.module_parameters(project / name)
         delta = {
             key: {"before": value, "after": actual.get(key)}

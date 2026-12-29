@@ -63,6 +63,14 @@ func TestADiscIsPreparedWhileTheMenuStillDraws(t *testing.T) {
 			wait("no error", func() bool {
 				return app.launch.Phase == "error" && strings.Contains(app.launch.Message, "the card is full") && !app.hostPresentsPaused
 			})
+			// The box shows the host's words, without "host API 400 CODE: ",
+			// as a PlayStation without its BIOS does.
+			app.mu.Lock()
+			reason := app.launch.ErrorMessage
+			app.mu.Unlock()
+			if reason != "the card is full" {
+				t.Fatalf("reason %q, want the host's words", reason)
+			}
 		} else {
 			wait("no launch", func() bool { return app.hostPresentsPaused && app.hostLaunchPending != nil })
 		}

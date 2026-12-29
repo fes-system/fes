@@ -82,9 +82,10 @@ class GamesTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "expected exactly one"):
                 namespace["choose"]()
 
-    def test_cps_stages_pinned_jtbin_descriptions_with_local_sets(self):
+    def test_jtframe_stages_pinned_jtbin_descriptions_with_local_sets(self):
         spec = hil_games.load()
         cores = {
+            "mister.jts16b": ("goldnaxe",),
             "mister.jtcps1": ("ffight",),
             "mister.jtcps15": ("dino", "qsound"),
             "mister.jtcps2": ("progear", "qsound"),

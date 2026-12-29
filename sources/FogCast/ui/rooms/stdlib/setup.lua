@@ -74,10 +74,16 @@ function M.chrome(g, title, legend)
     retro.text(g, string.upper(title or ""), 44, 6, { title = true, color = t.secondary, on = "header_bar" })
   else
     retro.text(g, "SETUP", 44, 6, { title = true, color = t.secondary, on = "header_bar" })
+    -- Every tab is named when they all fit. Otherwise the open tab keeps
+    -- its name and the others show only their number, so the step on screen
+    -- is always named (6 READY, not a bare 6, on a narrow screen).
+    local function width(label) return retro.measure(g, label, 8, t.title_face) + 12 end
+    local total = 0
+    for i, name in ipairs(TABS) do total = total + width(i .. " " .. name) + 6 end
+    local named = x + total - 6 <= g.w - 4
     for i, name in ipairs(TABS) do
-      local label = i .. " " .. name
-      local w = retro.measure(g, label, 8, t.title_face) + 12
-      if x + w > g.w - 4 then label = tostring(i); w = retro.measure(g, label, 8, t.title_face) + 12 end
+      local label = (named or i == open) and (i .. " " .. name) or tostring(i)
+      local w = width(label)
       if i == open then
         retro.select_bar(g, x - 6, 3, w, 14)
         retro.text(g, label, x, 6, { title = true, color = t.on_accent, on = "highlight" })
@@ -104,6 +110,9 @@ function M.panel(g, x, y, w, h, heading)
   retro.bevel(g, x, y, w, h)
   if not heading or heading == "" then return y + 6 end
   retro.rect(g, x + 2, y + 2, w - 4, 12, t.label_bar)
+  -- A heading wider than its bar ends in "..." rather than running past
+  -- the panel's edge.
+  heading = retro.fit(g, heading, w - 12, t.title_face or "bold")
   retro.text(g, heading, x + 6, y + 4, { title = true, color = t.secondary, on = "label_bar" })
   return y + 18
 end

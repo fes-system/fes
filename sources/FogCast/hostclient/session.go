@@ -390,7 +390,9 @@ func validSessionState(state string) bool {
 type HTTPStatusError struct {
 	StatusCode int
 	Code       string
-	text       string
+	// Message is the host's own words, without "host API 400 CODE: ".
+	Message string
+	text    string
 }
 
 func (e *HTTPStatusError) Error() string { return e.text }
@@ -407,6 +409,7 @@ func APIStatusError(status int, body []byte) error {
 		return &HTTPStatusError{
 			StatusCode: status,
 			Code:       wire.Error.Code,
+			Message:    wire.Error.Message,
 			text:       fmt.Sprintf("host API %d %s: %s", status, wire.Error.Code, wire.Error.Message),
 		}
 	}
