@@ -341,17 +341,17 @@ class DreamcastStubSerialTests(unittest.TestCase):
                     self.assertEqual(prior.count(new), 1)
                     prior = prior.replace(new, previous)
                 self.assertEqual(sha256(prior).hexdigest(),
-                                 "304262238d086ed91e8f58a982302b335beebd8071d865e31594ab9cb59c5e84")
+                                 "541caba7244a5ed8548214cb97917e288cca0346788185c78838503f6f9562f1")
                 self.assertEqual(sha256(prior.replace(waits, b"")).hexdigest(),
-                                 "9fed47cb55a767bff788b1db0f42fe91d830516202d5fdf2dd3ef3c2d346f5c8")
+                                 "825d27fa43f403d7700e42ca36e8010d3c23f17665c15a5d14469b65cdeaf7e6")
                 with self.assertRaisesRegex(ValueError, "wave SDRAM timing changed"):
                     wrapper.write_bytes(original.replace(b".T_RP_PS(22500)", b".T_RP_PS(18000)"))
                     managed.verify_wet_wip_inputs(project, sealed_fields if project == sealed else fields)
                 wrapper.write_bytes(original)
                 signoff.verify_reviewed_source(project, "golden_top.v",
                                                "e2a99e3e6664d6f22450f74503fea93834572d76d32fb2a4abc92bc8ac993123")
-                signoff.verify_reviewed_source(project, "dreamcast/av_pll.ip",
-                                               signoff.AICA_AUDIO_WRAPPERS["dreamcast/av_pll.ip"])
+                # Quartus makes the audio PLL's file after staging.
+                self.assertFalse((project / "dreamcast/av_pll.ip").exists())
             receipt = json.loads((stub.parent / "inputs.json").read_text())["dreamcast"]
             sealed_receipt = json.loads((sealed.parent / "inputs.json").read_text())["dreamcast"]
             for data, stock in ((receipt, sealed_receipt), (receipt["board_inputs"], sealed_receipt["board_inputs"])):
