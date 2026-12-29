@@ -136,6 +136,16 @@ local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = 
 -- lists: set only for a kit core that boots one cartridge image. Its games
 -- are the library's rows of those systems (the folders the kit scans), not
 -- core entries, and they start through session.launch_cartridge.
+-- firmware_in_bios is true when a BIOS folder of a system this model plays
+-- holds a file of its package's firmware size: the host starts with it.
+lst.firmware_in_bios = function(k)
+  local size = k and k.firmware_size
+  if not size or not lst.bios_sizes then return false end
+  for _, system in ipairs(spec().systems or {}) do
+    if (lst.bios_sizes[system] or {})[size] then return true end
+  end
+  return false
+end
 lst.cart_systems = function()
   if not (lst.carts and lst.carts[selected_core]) then return nil end
   local played = spec().systems
@@ -631,6 +641,7 @@ local function read_hardware()
     lst.built_in = nil
     if value and not err then
       lst.built_in = value.built_in_firmware or {}
+      lst.bios_sizes = value.bios_sizes or {}
       live = value.session
       hardware_unavailable = false
       packages = value.packages or {}
@@ -705,7 +716,7 @@ local function readiness()
   end
   if c or game then return "Ready", "" end
   local installed = lst.kit_cores and lst.kit_cores[selected_core]
-  if installed and installed.needs == "firmware" and not (lst.built_in or {})[selected_core] then
+  if installed and installed.needs == "firmware" and not (lst.built_in or {})[selected_core] and not lst.firmware_in_bios(installed) then
     return "Unavailable", "Needs its firmware files before it can start."
   end
   -- A cartridge console needs no set-up: only games in its folder.

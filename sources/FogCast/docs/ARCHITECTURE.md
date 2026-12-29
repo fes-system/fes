@@ -930,7 +930,11 @@ name, which also picks the model that loads it (a ZX80 `.o`). A package whose ma
 folder of the game's system (the first plain file of the firmware's exact size,
 where the games page puts it). Firmware chosen for such an entry, there or in
 the launch box, keeps it the kit host's (`SelectCoreEntryFirmware`), so the
-game's next start reuses it instead of making a second entry. Tenfoot records the name when a file is picked, and the
+game's next start reuses it instead of making a second entry. The menu sees
+the same files: `GET /api/v1/library/hardware` sends `bios_sizes` (each
+system's BIOS folder file sizes, `SystemBIOSFileSizes`) and the kit inventory
+each package's `firmware_size`, so a system page and Y Menu › Firmware say the
+firmware comes from the BIOS folder instead of asking for it. Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first
