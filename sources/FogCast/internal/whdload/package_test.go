@@ -67,9 +67,6 @@ func TestImageStartsTheGame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if game.Name != "Turrican" {
-		t.Errorf("name = %q", game.Name)
-	}
 	image, err := game.Image([]SystemFile{{"C/WHDLoad", []byte("loader")}, {"Devs/Kickstarts/kick34005.A500", []byte("rom")}})
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +101,7 @@ func TestOpenPackages(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		if game.Name != "Fixture" || len(game.options) != 0 {
+		if !strings.EqualFold(game.slave, "Fixture.slave") || len(game.options) != 0 {
 			t.Errorf("%s: %s", name, game.startup())
 		}
 	}

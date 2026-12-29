@@ -13,7 +13,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"path"
 	"slices"
@@ -47,8 +46,6 @@ type SystemFile struct {
 
 // Game is a WHDLoad game ready to be put on an image.
 type Game struct {
-	// Name is the name of the slave, without its ending.
-	Name    string
 	slave   string
 	options []string
 	files   []diskFile
@@ -190,7 +187,6 @@ func findGame(files []diskFile) (*Game, error) {
 		best = at
 		game.slave, game.options = path.Base(slaves[at]), options
 	}
-	game.Name = strings.TrimSuffix(game.slave, path.Ext(game.slave))
 	for _, f := range files {
 		inside := f.path
 		if folder != "." {
@@ -333,5 +329,3 @@ func iconToolTypes(icon []byte) []string {
 	}
 	return out
 }
-
-func (g *Game) String() string { return fmt.Sprintf("%s %s", g.slave, strings.Join(g.options, " ")) }
