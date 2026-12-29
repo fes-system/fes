@@ -58,6 +58,7 @@ BUILD_LOCK = HOME / "fes-hil/locks/fes-image-build.lock"
 FARM = "fes-build-3090"
 REPO = "fes-system/fes"
 OWNER = "de10-image-update"
+WORK_OWNER = f"owner: {OWNER} (scripts/powerboat/de10_image_update.py)"
 ISSUE_TITLE = "DE10 test kits: the image update is failing"
 KITS = {"A": {"target": "dev", "video": "/dev/v4l/by-id/fes-shadowcast-hil"},
         "B": {"target": "kit2", "video": "/dev/v4l/by-id/fes-4kpro-hil"}}
@@ -181,7 +182,16 @@ def wanted(farm: dict) -> dict:
     other = max((item["at"] for item in farm["requests"] if item["package"] != package), default=0)
     since = min((item["at"] for item in farm["requests"] if item["package"] == package and item["at"] > other),
                 default=farm["now"])
+    # Each nightly writes the request file anew, so its time alone would restart the wait every night.
+    seen = ROOT / "wanted.json"
+    first = read_json(seen) if seen.is_file() else {}
+    if first.get("package") == package and first["since"] > other:
+        since = min(since, first["since"])
     return {"package": package, "prepared": newest["prepared"], "since": since}
+
+
+def remember(want: dict) -> None:
+    write_json(ROOT / "wanted.json", {name: want[name] for name in ("package", "since")})
 
 
 def ready(farm: dict, current: dict, stable_hours: float) -> dict:
@@ -361,6 +371,8 @@ def make_release(want: dict, current: dict, stamp: str) -> Path:
     work, logs = ROOT / "work", ROOT / "runs" / f"{stamp}-build-{package[:8]}"
     drop_work(work)
     work.mkdir()
+    (work / "OWNER").write_text(f"{WORK_OWNER}\npurpose: one image build, logs in {logs}\n"
+                                f"created: {now()[:10]}\nwhen: the pass that made it, or the next one, deletes it\n")
     logs.mkdir(parents=True)
     log(f"building MENU {package[:12]} on main {current['runtime_revision'][:12]}; logs in {logs}")
     try:
@@ -382,9 +394,17 @@ def make_release(want: dict, current: dict, stamp: str) -> Path:
 
 
 def drop_work(work: Path) -> None:
-    """Delete the build tree. Some of its folders are read-only."""
+    """Delete this job's own build tree. Some of its folders are read-only. The caller holds the job's lock."""
     if work.exists():
+        owner = work / "OWNER"
+        if work.is_symlink() or not owner.is_file() or owner.read_text().splitlines()[:1] != [WORK_OWNER]:
+            raise Failed(f"{work} is not this job's own folder; nothing was deleted")
         call(["chmod", "-R", "u+w", work], timeout=600)
+        for path in work.iterdir():  # OWNER goes last, so that an interrupted deletion can be finished
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            elif path != owner:
+                path.unlink()
         shutil.rmtree(work)
     git("worktree", "prune")
 
@@ -586,7 +606,7 @@ def keep_image(image: str, rootfs: Path, manifest: Path, why: str) -> Path:
         for name in ("rootfs.img", "release.json"):
             (partial / name).chmod(0o444)
         (partial / "OWNER").write_text(
-            f"owner: {OWNER} (scripts/powerboat/de10_image_update.py)\npurpose: {why}\n"
+            f"{WORK_OWNER}\npurpose: {why}\n"
             f"created: {now()[:10]}\nwhen: {OWNER} deletes it once no baseline record and no kit names it\n")
         partial.rename(kept)
     if sha256(kept / "rootfs.img") != image or read_json(kept / "release.json")["image_sha256"] != image:
@@ -776,6 +796,7 @@ def prune(current: dict) -> None:
 
 def one_pass(build_only: bool, stable_hours: float) -> None:
     current, farm = read_json(CURRENT), read_farm()
+    remember(wanted(farm))
     want = ready(farm, current, stable_hours)
     names = listed_kits()
     git("fetch", "--quiet", "origin", "main")

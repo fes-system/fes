@@ -524,6 +524,7 @@ It works in `~/fes-hil/de10-image-update` on Powerboat (`DE10_IMAGE_UPDATE_DIR`)
 | `fes/` | Its own clone of this repository. |
 | `releases/<package>-on-<image>/` | Checked images, for the image that the kits have now. |
 | `runs/` | Logs of the last 30 days, and older ones that a record or a status file names. |
+| `wanted.json` | The package that the nightly waits for, and since when. |
 | `failed-package` | The package that failed on a kit. It is not tried again. To try it again, delete this file. |
 
 - An update may delete a kit's previous image from the card. Before that, the

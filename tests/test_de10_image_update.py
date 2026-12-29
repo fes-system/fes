@@ -206,6 +206,20 @@ class WantedTest(Base):
         with self.assertRaisesRegex(update.NotNow, "1.0 h"):
             self.ready(farm)
 
+    def test_a_nightly_that_asks_again_does_not_restart_the_wait(self) -> None:
+        farm = self.farm()
+        farm["requests"] = farm["requests"][2:]
+        with self.assertRaisesRegex(update.NotNow, "1.0 h"):
+            self.ready(farm)
+        update.remember(update.wanted(farm))
+        farm["now"] += 24 * 3600
+        farm["requests"][0]["at"] += 24 * 3600
+        self.assertEqual(self.ready(farm)["since"], 1_000_000.0 - 3600)
+        # Another package was wanted in between, so the wait starts again.
+        farm["requests"].append({**farm["requests"][0], "package": OTHER_MENU, "at": farm["now"] - 2 * 3600})
+        with self.assertRaisesRegex(update.NotNow, "1.0 h"):
+            self.ready(farm)
+
     def test_reasons_to_do_nothing(self) -> None:
         for farm, menu, reason in (
                 (self.farm(cell=None), OLD_MENU, "does not wait"),
@@ -451,6 +465,7 @@ class ReleaseTest(Base):
 class PassTest(Base):
     def one(self, build_only: bool = False, **patches) -> int:
         defaults = {"read_farm": lambda: {}, "ready": lambda *_: {"package": MENU, "since": time.time()},
+                    "wanted": lambda *_: {"package": MENU, "since": 0},
                     "git": lambda *_: "", "make_release": lambda *_: self.root / "job/releases/new"}
         with patch.multiple(update, **{**defaults, **patches}), \
                 patch.object(update, "install") as self.installed, patch.object(update, "report") as self.reported:
@@ -475,6 +490,20 @@ class PassTest(Base):
         self.reported.assert_called_once_with(None)
         self.assertEqual(self.one(ready=stop(update.Failed("broken"))), 1)
         self.reported.assert_called_once_with("broken")
+
+    def test_only_its_own_build_folder_is_deleted(self) -> None:
+        work = self.root / "job/work"
+        with patch.object(update, "git"):
+            for owner in (None, "owner: someone else\n", f"note\n{update.WORK_OWNER}\n"):
+                work.mkdir(exist_ok=True)
+                if owner:
+                    (work / "OWNER").write_text(owner)
+                with self.subTest(owner), self.assertRaisesRegex(update.Failed, "not this job's own"):
+                    update.drop_work(work)
+                self.assertTrue(work.is_dir())
+            (work / "OWNER").write_text(f"{update.WORK_OWNER}\n")
+            update.drop_work(work)
+            self.assertFalse(work.exists())
 
     def test_a_second_pass_leaves_the_first_alone(self) -> None:
         with (self.root / "job/lock").open("a") as lock:
