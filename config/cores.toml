@@ -81,7 +81,7 @@ release_scope = "v2"
 core_id = "mister.neogeo"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NeoGeo_MiSTer"
-commit = "1f05f410539447a3ed276b7df0ec5e00c5d0aba6"
+commit = "bd67d50f903254e9b7f0be7a38d596cfb282cb72"
 boards = ["de25-nano"]
 release_scope = "v2"
 
