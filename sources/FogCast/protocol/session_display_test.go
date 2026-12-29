@@ -322,3 +322,35 @@ func TestModel3SessionDisplayWithoutRemovableMedia(t *testing.T) {
 		t.Error("stale generation admitted")
 	}
 }
+
+func TestSessionDisplayCDOnlyComputer(t *testing.T) {
+	b := DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 5}
+	cd := AtapiCdInterface()
+	p := &CorePackageStatus{CoreID: "fes.cdi", PackageID: b.PackageID, Generation: b.Generation,
+		ABI:              RuntimeContract{ID: "fes.computer", Major: 1, Minor: 1},
+		ActiveInterfaces: []RuntimeInterface{{ID: "fes.video.session-display", Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: cd.ID, Major: cd.Major}},
+		MediaUnits:       []MediaUnitStatus{{Unit: AtapiCdUnit, Interface: cd, MinBytes: uint32(AtapiCdMinBytes), MaxBytes: uint32(AtapiCdMaxBytes), ChunkBytes: AtapiCdSectorBytes}},
+	}
+	s := Status{State: StateActive, Development: true, CorePackage: p}
+	for _, state := range []string{MediaUnitEmpty, MediaUnitLoading, MediaUnitReady} {
+		p.MediaUnits[0].State = state
+		if !b.MatchesSessionDisplay(s) {
+			t.Fatalf("CD-only display rejected with drive %s", state)
+		}
+	}
+	for name, change := range map[string]func(*CorePackageStatus){
+		"stale generation":        func(q *CorePackageStatus) { q.Generation++ },
+		"wrong limits":            func(q *CorePackageStatus) { q.MediaUnits[0].MaxBytes-- },
+		"inactive drive":          func(q *CorePackageStatus) { q.ActiveInterfaces = q.ActiveInterfaces[:2] },
+		"wrong ABI":               func(q *CorePackageStatus) { q.ABI.Minor = 0 },
+		"invalid companion drive": func(q *CorePackageStatus) { q.MediaUnits = append(q.MediaUnits, MediaUnitStatus{}) },
+	} {
+		q := *p
+		q.MediaUnits = append([]MediaUnitStatus(nil), p.MediaUnits...)
+		change(&q)
+		s.CorePackage = &q
+		if b.MatchesSessionDisplay(s) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
