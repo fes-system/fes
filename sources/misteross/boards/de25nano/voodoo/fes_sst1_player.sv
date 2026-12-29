@@ -17,7 +17,9 @@ module fes_sst1_player #(
     // Quartus sizes the initialization file to the entire address space.
     // Use that physical depth even for odd captures. Only length words play.
     (* ramstyle = "M20K" *) logic [55:0] rom [1 << INDEX_BITS];
-    if (DEPTH < 1 || DEPTH > 8192) initial $fatal(1, "invalid SST-1 ROM depth");
+    if (DEPTH < 1 || DEPTH > 8192) begin : g_invalid_depth
+        initial $fatal(1, "invalid SST-1 ROM depth");
+    end
     if (ROM_FILE != "") begin : g_static
         initial $readmemh(ROM_FILE,rom);
     end
