@@ -109,3 +109,33 @@ func TestFromRecordsIsReadOnlyAndAnswersFromRecords(t *testing.T) {
 		t.Fatal("Put on a records store succeeded")
 	}
 }
+
+func TestListedFollowsReleaseScopeAndThePlayersChoice(t *testing.T) {
+	s := New(t.TempDir())
+	for id, scope := range map[string]corecatalog.ReleaseScope{"fes.zx81": corecatalog.ReleaseV1, "fes.pong": corecatalog.ReleaseHeldBack, "fes.amiga-1200": corecatalog.ReleaseHeldBack} {
+		if err := s.Put(Entry{Chosen: id == "fes.amiga-1200", Core: corecatalog.CoreV2{CoreID: id, ReleaseScope: scope}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A restart reads the choice back from disk.
+	s = New(s.dir)
+	if !s.Listed("fes.zx81") || s.Listed("fes.pong") || !s.Listed("fes.amiga-1200") || s.Listed("fes.unrecorded") {
+		t.Fatal("listed cores do not follow scope and choice")
+	}
+	if s.Released("fes.amiga-1200") {
+		t.Fatal("choosing a core changed its release scope")
+	}
+	if err := s.Unchoose("fes.amiga-1200"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Unchoose("fes.unrecorded"); err != nil {
+		t.Fatal(err)
+	}
+	if New(s.dir).Listed("fes.amiga-1200") || !s.Listed("fes.zx81") {
+		t.Fatal("removal did not take the choice back")
+	}
+	var none *Store
+	if none.Listed("fes.zx81") {
+		t.Fatal("a nil store listed a core")
+	}
+}

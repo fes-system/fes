@@ -434,7 +434,8 @@ func (m *Manager) sourceByID(sourceID string) (corecatalog.Source, bool) {
 }
 
 // EnqueueCore schedules a background download/verify/wrap/install for entry.
-func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSnapshot, error) {
+// chosen says that the player picked this core, which a bulk update does not.
+func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2, chosen bool) (JobSnapshot, error) {
 	if m.cores == nil {
 		return JobSnapshot{}, errors.New("catalog manager: core installer is not configured")
 	}
@@ -479,7 +480,7 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSna
 		if err := m.cores.InstallAndSelect(ctx, entry.CoreID, archive, ins, videoParts); err != nil {
 			return err
 		}
-		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry); err != nil {
+		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry, chosen); err != nil {
 			return err
 		}
 		if idx, ok := m.IndexFor(sourceID); ok {
@@ -500,12 +501,18 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSna
 
 // recordCoreInfo keeps the verified catalog entry of a core that has just
 // installed and been selected. A failed write fails the job, so a ready core
-// always has its entry.
-func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.CoreV2) error {
+// always has its entry. A core the player chose stays chosen when it updates.
+func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.CoreV2, chosen bool) error {
 	if m.coreInfo == nil {
 		return nil
 	}
-	if err := m.coreInfo.Put(coreinfo.Entry{SourceID: sourceID, PackageID: packageID, Core: entry}); err != nil {
+	if !chosen {
+		// An unreadable old entry is replaced, as for any install.
+		if old, ok, err := m.coreInfo.Get(entry.CoreID); err == nil && ok {
+			chosen = old.Chosen
+		}
+	}
+	if err := m.coreInfo.Put(coreinfo.Entry{SourceID: sourceID, PackageID: packageID, Chosen: chosen, Core: entry}); err != nil {
 		return fmt.Errorf("catalog manager: core installed but its catalog entry was not recorded: %w", err)
 	}
 	return nil
@@ -550,7 +557,7 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 			if !ok {
 				continue
 			}
-			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Core: entry}
+			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Chosen: existing.Chosen, Core: entry}
 			if !have || !reflect.DeepEqual(existing, next) {
 				if err := m.coreInfo.Put(next); err != nil {
 					errs = append(errs, err)
@@ -718,7 +725,7 @@ func (m *Manager) EnqueueLocalRBF(platform string, rbf []byte) (JobSnapshot, err
 		if err := m.cores.InstallAndSelect(ctx, entry.CoreID, archive, ins, nil); err != nil {
 			return err
 		}
-		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry); err != nil {
+		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry, true); err != nil {
 			return err
 		}
 		if src, ok := m.sourceByID(sourceID); ok {

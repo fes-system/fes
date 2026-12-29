@@ -120,3 +120,34 @@ func TestRecordInstalledCoresFetchesIcons(t *testing.T) {
 		t.Fatalf("c64 entry not recorded: %v %v", ok, err)
 	}
 }
+
+func TestAPickedCoreStaysChosenAndABulkUpdateChoosesNothing(t *testing.T) {
+	amiga := corecatalog.CoreV2{CoreID: "fes.amiga-1200", Label: "Amiga 1200", ReleaseScope: corecatalog.ReleaseHeldBack}
+	pong := corecatalog.CoreV2{CoreID: "fes.pong", Label: "Pong", ReleaseScope: corecatalog.ReleaseHeldBack}
+	index := corecatalog.IndexV2{Cores: []corecatalog.CoreV2{amiga, pong}}
+	store := coreinfo.New(t.TempDir())
+	mgr := &Manager{
+		coreInfo: store,
+		sources:  []SourceState{{Source: corecatalog.Source{ID: "first", Enabled: true}, Index: &index}},
+		jobs:     map[string]*jobEntry{},
+	}
+	record := func(entry corecatalog.CoreV2, packageID string, chosen bool) {
+		t.Helper()
+		if err := mgr.recordCoreInfo("first", packageID, entry, chosen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(amiga, "a1", true)
+	record(pong, "p1", false)
+	record(amiga, "a2", false)
+	// The start-up refresh rewrites both entries for new packages.
+	if err := mgr.RecordInstalledCores(context.Background(), map[string]string{"fes.amiga-1200": "a3", "fes.pong": "p3"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if e, _, _ := store.Get("fes.amiga-1200"); e.PackageID != "a3" || !e.Chosen {
+		t.Fatalf("picked core = %+v", e)
+	}
+	if e, _, _ := store.Get("fes.pong"); e.PackageID != "p3" || e.Chosen {
+		t.Fatalf("core nobody picked = %+v", e)
+	}
+}

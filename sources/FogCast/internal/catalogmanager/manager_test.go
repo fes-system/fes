@@ -311,7 +311,7 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 	}
 
 	// 1. Sealed .fcore install.
-	jCore, err := mgr.EnqueueCore("official", loadedIdx.Cores[0])
+	jCore, err := mgr.EnqueueCore("official", loadedIdx.Cores[0], true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 	slowEntry := loadedIdx.Cores[1]
 	slowEntry.CoreID = "mister.slowtest"
 	slowEntry.Artifact.UpstreamURL = srv.URL + "/blobs/slow.rbf"
-	jSlow, err := mgr.EnqueueCore("official", slowEntry)
+	jSlow, err := mgr.EnqueueCore("official", slowEntry, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -763,7 +763,7 @@ func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
 	defer mgr.Close()
 
 	failPart = true
-	jFail, err := mgr.EnqueueCore("official", entry)
+	jFail, err := mgr.EnqueueCore("official", entry, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -775,7 +775,7 @@ func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
 	}
 
 	failPart = false
-	jOK, err := mgr.EnqueueCore("official", entry)
+	jOK, err := mgr.EnqueueCore("official", entry, true)
 	if err != nil {
 		t.Fatal(err)
 	}
