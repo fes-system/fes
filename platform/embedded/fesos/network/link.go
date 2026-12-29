@@ -32,6 +32,8 @@ type Link struct {
 	engine *lnetoEngine
 	device gnet.NetworkDevice
 	prefix netip.Prefix
+	mac    [6]byte
+	gw     netip.Addr
 	state  *linkState
 }
 
@@ -47,6 +49,10 @@ type linkState struct {
 	tapMu         sync.Mutex
 	nextTapID     uint64
 	taps          map[uint64]func([]byte)
+	udpMu         sync.Mutex
+	udpPorts      map[uint16]bool
+	arpMu         sync.Mutex
+	arpCache      map[[4]byte]arpCacheEntry
 }
 
 func NewLink(cfg *gnet.LnetoConfig, device gnet.NetworkDevice, address, mac, gateway string) (*Link, error) {
@@ -76,7 +82,9 @@ func newLink(cfg *gnet.LnetoConfig, device gnet.NetworkDevice, address, mac, gat
 		gw = netip.MustParseAddr(gateway)
 	}
 	engine := newLnetoEngine(cfg)
-	link := &Link{stack: engine, engine: engine, device: device, prefix: prefix, state: &linkState{expired: expired}}
+	var macArr [6]byte
+	copy(macArr[:], hardware)
+	link := &Link{stack: engine, engine: engine, device: device, prefix: prefix, mac: macArr, gw: gw, state: &linkState{expired: expired}}
 	engine.SetWriteNotify(link.transmit)
 	if err = engine.Configure(hardware, prefix, gw); err != nil {
 		return nil, err
