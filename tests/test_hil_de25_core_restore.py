@@ -357,7 +357,14 @@ class De25CoreRestoreTests(unittest.TestCase):
             "FR.mkdir(parents=True, exist_ok=True)",
             "FRAMES_BY_NAME = json.loads(os.environ['TEST_FRAMES'])",
             "def grab(name, attempts=1, settle_bad_shas=None):",
-            "    return FRAMES_BY_NAME.get(name)",
+            "    frame = FRAMES_BY_NAME.get(name)",
+            "    if frame and 'lit' in frame:",
+            "        x, y, w, h = frame['lit']",
+            "        draw = f'drawbox=x={x}:y={y}:w={w}:h={h}:color=white:t=fill' if w else 'null'",
+            "        subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',",
+            "                        f\"color=black:s={frame['w']}x{frame['h']},format=rgb24,{draw}\",",
+            "                        '-frames:v', '1', str(FR / (name + '.png'))], check=True)",
+            "    return frame",
             "def core_video_ready(frame, bad, home): return bool(frame)",
             "def check(name, ok, detail=''):",
             "    R['checks'][name] = bool(ok)",
@@ -391,14 +398,20 @@ class De25CoreRestoreTests(unittest.TestCase):
             driver.write_text(base_hilcore)
             subprocess.run(["python3", "-c", patcher, str(driver)], check=True)
 
-            splash = {"w": 1920, "h": 1080, "center_sha": "df04564b8abaa67f", "bright_frac": 0.0073}
-            full_menu = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927}
-            black = {"w": 1920, "h": 1080, "center_sha": "0000000000000000", "bright_frac": 0.0}
+            splash = {"w": 1920, "h": 1080, "center_sha": "df04564b8abaa67f", "bright_frac": 0.0073, "lit": [900, 500, 120, 60]}
+            full_menu = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927, "lit": [0, 0, 1920, 1080]}
+            # Home on the Systems tab without machines: a lit tab bar above a page
+            # whose middle half is black.
+            empty_page = {"w": 1920, "h": 1080, "center_sha": "e6da5040cd854e91", "bright_frac": 0.0, "lit": [0, 40, 1920, 60]}
+            black = {"w": 1920, "h": 1080, "center_sha": "e6da5040cd854e91", "bright_frac": 0.0, "lit": [0, 0, 0, 0]}
+            unsaved = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927}
             core = {"w": 1920, "h": 1080, "center_sha": "7eb3680242523250", "bright_frac": 0.0754}
 
             cases = (
                 ("splash", splash, splash, True, True),
                 ("full_menu", full_menu, full_menu, True, True),
+                ("empty_page", empty_page, empty_page, True, True),
+                ("frame_not_saved", unsaved, unsaved, False, False),
                 ("black_frames", black, black, False, False),
                 ("black_after_stop", splash, black, True, False),
                 ("capture_failed", None, None, False, False),
