@@ -265,6 +265,7 @@ func TestPowerCutAtEveryStep(t *testing.T) {
 				if look, err := s.Look(); err != nil || look != Unsure && !(write == allWrites && phase == 3 && look == Installed) {
 					t.Fatal("quick look:", look, err)
 				}
+				s.Resume = true // the note on the card, made before the first write
 				state, err := s.Check()
 				want := Interrupted
 				if write == 1 && phase < 2 {
@@ -492,10 +493,28 @@ func TestRefusals(t *testing.T) {
 		return image
 	}
 	for name, image := range map[string][]byte{
-		"one bit outside the change": change(func(i []byte) { i[oldMain[1]*blockSize+9] ^= 1 }),
-		"one bit in empty space":     change(func(i []byte) { i[flashSize-1] ^= 1 }),
-		"two foreign blocks":         change(func(i []byte) { fill(i, copies[0], 90); fill(i, copies[1], 90) }),
-		"empty flash":                bytes.Repeat([]byte{0xff}, flashSize),
+		"one bit outside the change":  change(func(i []byte) { i[oldMain[1]*blockSize+9] ^= 1 }),
+		"one bit in empty space":      change(func(i []byte) { i[flashSize-1] ^= 1 }),
+		"two foreign blocks":          change(func(i []byte) { fill(i, copies[0], 90); fill(i, copies[1], 90) }),
+		"one foreign block in copy 1": change(func(i []byte) { fill(i, copies[0]+1, 90) }),
+		"one foreign block, no note":  change(func(i []byte) { fill(i, newMain[0], 90) }),
+		"our copies without our main image": change(func(i []byte) {
+			copy(i[:oldMain[0]*blockSize], target)
+			fill(i, copies[0]+1, 90)
+		}),
+		"our main image and half a copy 1 that looks whole": change(func(i []byte) {
+			copy(i[newMain[0]*blockSize:], target[newMain[0]*blockSize:])
+			copy(at(i, 1), at(target, 1))
+		}),
+		"half our main image and a blank copy 1": change(func(i []byte) {
+			copy(at(i, newMain[0]), at(target, newMain[0]))
+			copy(at(i, 0), blank)
+		}),
+		"our main image with a hole": change(func(i []byte) {
+			copy(i[newMain[0]*blockSize:], target[newMain[0]*blockSize:])
+			copy(at(i, newMain[1]), blank)
+		}),
+		"empty flash": bytes.Repeat([]byte{0xff}, flashSize),
 	} {
 		flash := &simFlash{image: image, factory: factory, target: target}
 		if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(false); state != Unknown || err == nil || flash.writes != 0 {

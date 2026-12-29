@@ -360,8 +360,6 @@ func failed(err error) State {
 	return Unknown
 }
 
-// classify allows one damaged block: writes go one block at a time, so a
-// power cut can damage only the block in hand.
 func (s *Setup) classify(image []byte) State {
 	switch digest(image) {
 	case s.known.FactorySHA256:
@@ -372,20 +370,62 @@ func (s *Setup) classify(image []byte) State {
 		return Unknown // whole, and nothing of ours in it
 	}
 	overlay := bytes.Clone(image)
-	damaged := 0
 	for _, b := range s.blocks {
-		now := at(image, b.Block)
-		if !bytes.Equal(now, at(s.target, b.Block)) && digest(now) != b.FactorySHA256 &&
-			!(s.headers[b.Block] && bytes.Equal(now, blank)) {
-			damaged++
-		}
 		copy(at(overlay, b.Block), at(s.target, b.Block))
 	}
 	// Every block outside the change must still be as we know it.
-	if digest(overlay) != s.manifest.TargetSHA256 || damaged > 1 && !s.began {
+	if digest(overlay) != s.manifest.TargetSHA256 || !s.began && !s.cutOff(image) {
 		return Unknown
 	}
 	return Interrupted
+}
+
+// cutOff says whether a power cut can have left this. An unfinished change goes
+// on without a new yes, so nothing else may pass for one. Writes go one block at
+// a time in a fixed order, and back in reverse: first new blocks, then at most
+// one damaged one, then old ones. While a firmware copy is a mixture, its first
+// block is blank. If no block is new, only the note on the card tells a change of
+// ours from other contents that differ in one block.
+func (s *Setup) cutOff(image []byte) bool {
+	begun, behind, damaged := false, false, 0 // behind: past the last new block
+	for _, part := range s.manifest.Parts {
+		partNew, partOther, partDamaged, before := false, false, false, behind
+		for i, b := range part.Blocks {
+			now := at(image, b.Block)
+			isNew, isOld := bytes.Equal(now, at(s.target, b.Block)), digest(now) == b.FactorySHA256
+			header := part.HeaderLast && i == len(part.Blocks)-1
+			if header {
+				// It is touched only after every part before this one is new.
+				if before && !isOld {
+					return false
+				}
+				if bytes.Equal(now, blank) {
+					behind = true
+					continue
+				}
+				if partNew && partOther || partDamaged || partNew && isOld && !isNew {
+					return false
+				}
+			}
+			switch {
+			case isNew && isOld:
+			case isNew:
+				if behind {
+					return false
+				}
+				begun, partNew = true, true
+			case isOld:
+				behind, partOther = true, true
+			default:
+				damaged++
+				if behind && !header || damaged > 1 {
+					return false
+				}
+				behind, partOther, partDamaged = true, true, true
+			}
+		}
+	}
+	return begun || s.Resume
 }
 
 // Install makes the change. It checks the flash again itself, so it can't act

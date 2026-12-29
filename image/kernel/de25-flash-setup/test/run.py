@@ -276,6 +276,7 @@ def cases(args, factory, target, manifest, inside, outside, header):
         good = (clean(log) and result in log and 'NORMAL START' not in log
                 and machine.flash() == after and machine.backup(saved(flash)) == flash)
         if after == target:
+            machine.allow('no')
             again = machine.start()
             good = good and going_on(again) and 'PAGE AT NORMAL START: closed, before: closed' in again
         return machine, good

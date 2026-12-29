@@ -28,7 +28,9 @@ Replacing unknown contents has run only in tests so far, not on a board.
 - The order is: new main image, copy 1, copies 2 to 4. Copy 1's first block is made
   blank first and written last, so after a cut copy 1 is whole or plainly unusable.
 - The installer accepts the known factory contents, read twice, or a change of its own
-  that was cut off. At most one block may be damaged then. Anything else is unknown,
+  that was cut off. That must look as our order of writing leaves it: new blocks, at
+  most one damaged one, then old ones. Without a new block it needs the note in
+  `FLASH-SETUP.TXT` too. Anything else is unknown,
   and it is replaced only after a yes to exactly that: a yes for a new board doesn't count.
 - It saves all 16 MiB on the card and reads them back before the first write: the factory
   contents as `fes/factory-flash.bin`, unknown ones as `fes/flash-<SHA-256>.bin`. A
