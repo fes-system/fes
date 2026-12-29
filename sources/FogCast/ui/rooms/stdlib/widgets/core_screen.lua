@@ -1650,18 +1650,23 @@ read_window = function(p)
     if not lst.seek then lst.prev_games = nil end
     if game_i > game_count() then game_i = math.max(1, machine_count() + math.min(1, lst.title_total)) end
     if lst.start_pending and not lst.seek then
-      local pending = lst.start_pending
-      lst.start_pending = nil
       -- Only the game that was under the cursor; a move cancels it (on_input).
       -- The game is found by id, wherever a rescan moved its row; the
-      -- cursor goes with it. One a rescan removed is not started.
+      -- cursor goes with it. The start waits for the window that held its
+      -- row: once that is in without the game, a rescan removed it.
+      local pending = lst.start_pending
+      local m = machine_count()
+      local wp = math.floor((pending.i - m - 1) / lst.PAGE)
+      local settled = pending.i <= m or type(lst.pages[wp]) == "number" or wp * lst.PAGE >= (lst.title_total or 0)
       local at = pending.id and lst.row_at[pending.id]
       if at and games[at] then
+        lst.start_pending = nil
         game_i = at
         scroll_pending = true
         launch(games[at])
-      elseif not pending.id and pending.i == game_i and focused() then
-        launch(focused())
+      elseif settled then
+        lst.start_pending = nil
+        if not pending.id and pending.i == game_i and focused() then launch(focused()) end
       end
     end
     if game_count() == 0 and (focus == "game" or focus == "drive" or focus == "next_disk") then focus = "start" end
