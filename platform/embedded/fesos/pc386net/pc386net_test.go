@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"io"
 	"net"
 	"net/netip"
 	"sync"
@@ -371,6 +372,19 @@ func TestUserNetStackAndTcpWindowing(t *testing.T) {
 	if !sawFin {
 		t.Fatal("TCP FIN callback not called")
 	}
+
+	// Duplicate data and duplicate FIN must re-ACK without duplicate callbacks.
+	emitted = nil
+	sawData, sawFin = false, false
+	stack.OnGuestFrame(makeGuestTCPFrame(1001, 0, 0x18, 65535, []byte("HELLO")), 130)
+	if sawData || len(emitted) != 1 || emitted[0][47] != 0x10 || binary.BigEndian.Uint32(emitted[0][42:46]) != 1007 {
+		t.Fatalf("duplicate data re-ACK failed: sawData=%v count=%d", sawData, len(emitted))
+	}
+	emitted = nil
+	stack.OnGuestFrame(makeGuestTCPFrame(1006, 0, 0x11, 65535, nil), 140)
+	if sawFin || len(emitted) != 1 || emitted[0][47] != 0x10 || binary.BigEndian.Uint32(emitted[0][42:46]) != 1007 {
+		t.Fatalf("duplicate FIN re-ACK failed: sawFin=%v count=%d", sawFin, len(emitted))
+	}
 }
 
 func TestTcpWindowingRetransmitAndZeroWindowProbe(t *testing.T) {
@@ -735,4 +749,84 @@ func TestServiceUdpL2AndNatEndToEnd(t *testing.T) {
 	if natSvc.Running() || loadU64(nMem, cg.FesPc386NetHostCtlOffset) != 0 {
 		t.Fatal("NAT Stop did not shut down cleanly")
 	}
+}
+
+type eofThenWriteConn struct {
+	net.Conn
+}
+
+func (c *eofThenWriteConn) Read([]byte) (int, error) {
+	return 0, io.EOF
+}
+
+func TestServiceNatRemoteHalfCloseAllowsGuestSend(t *testing.T) {
+	hub := newFakeNetHub()
+	gotAfter := make(chan string, 1)
+	hub.tcpSrv = func(_ context.Context, _ netip.AddrPort) (net.Conn, error) {
+		c, s := net.Pipe()
+		go func() {
+			defer s.Close()
+			buf := make([]byte, 64)
+			if n, err := s.Read(buf); err == nil && n > 0 {
+				gotAfter <- string(buf[:n])
+			}
+		}()
+		return &eofThenWriteConn{Conn: c}, nil
+	}
+	nMem := make([]byte, RequiredRegionBytes)
+	natSvc, err := Open(nMem, nil, protocol.NetSettings{Mode: "nat"}, fakeHostNet{hub: hub, ip: netip.MustParseAddr("192.0.2.4")})
+	if err != nil {
+		t.Fatalf("open nat: %v", err)
+	}
+	defer natSvc.Stop()
+
+	nGen := uint16(loadU64(nMem, cg.FesPc386NetHostCtlOffset) >> 32)
+	var nConsumed uint32
+	var txSeq uint32
+	pushFakeCoreTx(nMem, nGen, txSeq, makeGuestTCPFrame(100, 0, 0x02, 4096, nil))
+	txSeq++
+
+	var hostISN uint32
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if rx, ok := pollFakeCoreRx(nMem, nGen, &nConsumed); ok && len(rx) >= 54 && rx[23] == 6 && rx[47] == 0x12 {
+			hostISN = binary.BigEndian.Uint32(rx[38:42])
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if hostISN == 0 {
+		t.Fatal("NAT did not emit TCP SYN-ACK")
+	}
+
+	// Wait for host FIN (triggered by remote EOF) and ACK it without guest sending FIN.
+	var finSeq uint32
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if rx, ok := pollFakeCoreRx(nMem, nGen, &nConsumed); ok && len(rx) >= 54 && rx[23] == 6 && rx[47]&0x01 != 0 {
+			finSeq = binary.BigEndian.Uint32(rx[38:42])
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if finSeq == 0 {
+		t.Fatal("NAT did not emit remote FIN")
+	}
+	pushFakeCoreTx(nMem, nGen, txSeq, makeGuestTCPFrame(101, finSeq+1, 0x10, 4096, nil))
+	txSeq++
+	time.Sleep(20 * time.Millisecond)
+
+	// Guest sends data AFTER acknowledging remote FIN.
+	pushFakeCoreTx(nMem, nGen, txSeq, makeGuestTCPFrame(101, finSeq+1, 0x18, 4096, []byte("AFTER-FIN!")))
+	txSeq++
+	select {
+	case got := <-gotAfter:
+		if got != "AFTER-FIN!" {
+			t.Fatalf("got %q want AFTER-FIN!", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for guest data after remote half-close")
+	}
+	// Guest sends FIN to finish closing cleanly.
+	pushFakeCoreTx(nMem, nGen, txSeq, makeGuestTCPFrame(111, finSeq+1, 0x11, 4096, nil))
 }

@@ -14,7 +14,10 @@ import (
 )
 
 const (
-	udpMaxPayloadLen    = 1472 // 1500 MTU - 20 IPv4 - 8 UDP
+	udpMaxPayloadLen    = 2048 // supports full 1518-byte Ethernet frames via IPv4 fragmentation
+	ipv4MaxFragDataLen  = 1480 // 1500 MTU - 20 IPv4 header (multiple of 8)
+	ipFragMaxEntries    = 16
+	ipFragTTL           = 2 * time.Second
 	udpRXQueueDepth     = 64
 	udpEphemeralStart   = 49152
 	udpEphemeralCount   = 16384
@@ -23,6 +26,25 @@ const (
 	udpARPLookupTimeout = 500 * time.Millisecond
 	udpARPRetryInterval = 100 * time.Millisecond
 )
+
+type ipFragKey struct {
+	src [4]byte
+	dst [4]byte
+	id  uint16
+}
+
+type ipFragRange struct {
+	start int
+	end   int
+}
+
+type ipFragEntry struct {
+	buf       []byte
+	totalLen  int
+	hasTotal  bool
+	ranges    []ipFragRange
+	expiresAt time.Time
+}
 
 var (
 	// ErrUDPPortInUse is returned when OpenUDP requests an already bound local port.
@@ -90,7 +112,7 @@ func (l *Link) OpenUDP(localPort uint16) (*UDPConn, error) {
 			l.storeARP(ip, mac)
 			return
 		}
-		pkt, ok := parseInboundUDPv4(frame, l.mac, localIP, port)
+		pkt, ok := l.parseInboundUDPv4Frame(frame, l.mac, localIP, port)
 		if !ok {
 			return
 		}
@@ -274,8 +296,13 @@ func (c *UDPConn) SendTo(ctx context.Context, dst netip.AddrPort, payload []byte
 		return err
 	}
 	ipID := uint16(c.ipID.Add(1))
-	frame := buildUDPv4Frame(c.link.mac, dstMAC, c.link.prefix.Addr().As4(), dst.Addr().As4(), c.localPort, dst.Port(), ipID, payload)
-	return c.link.SendRawFrame(frame)
+	frames := buildUDPv4Frames(c.link.mac, dstMAC, c.link.prefix.Addr().As4(), dst.Addr().As4(), c.localPort, dst.Port(), ipID, payload)
+	for _, frame := range frames {
+		if err := c.link.SendRawFrame(frame); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close detaches the receive tap and releases the bound UDP port. It is idempotent.
@@ -380,8 +407,140 @@ func parseARPOpReplyAny(frame []byte, localMAC [6]byte) ([6]byte, [4]byte, bool)
 	return mac, ip, true
 }
 
-func parseInboundUDPv4(frame []byte, localMAC [6]byte, localIP [4]byte, localPort uint16) (UDPPacket, bool) {
-	if len(frame) < ethHeaderLen+ipv4MinLen+udpHeaderLen {
+func buildUDPv4Frames(srcMAC, dstMAC [6]byte, srcIP, dstIP [4]byte, srcPort, dstPort, ipID uint16, payload []byte) [][]byte {
+	udpLen := udpHeaderLen + len(payload)
+	if udpLen <= ipv4MaxFragDataLen {
+		return [][]byte{buildUDPv4Frame(srcMAC, dstMAC, srcIP, dstIP, srcPort, dstPort, ipID, payload)}
+	}
+	l4 := make([]byte, udpLen)
+	binary.BigEndian.PutUint16(l4[0:2], srcPort)
+	binary.BigEndian.PutUint16(l4[2:4], dstPort)
+	binary.BigEndian.PutUint16(l4[4:6], uint16(udpLen))
+	copy(l4[udpHeaderLen:], payload)
+	csum := udpChecksum(srcIP[:], dstIP[:], l4)
+	if csum == 0 {
+		csum = 0xffff
+	}
+	binary.BigEndian.PutUint16(l4[6:8], csum)
+
+	var frames [][]byte
+	for off := 0; off < len(l4); off += ipv4MaxFragDataLen {
+		end := off + ipv4MaxFragDataLen
+		more := uint16(0)
+		if end < len(l4) {
+			more = 0x2000 // MF
+		} else {
+			end = len(l4)
+		}
+		chunk := l4[off:end]
+		ipLen := ipv4MinLen + len(chunk)
+		frame := make([]byte, ethHeaderLen+ipLen)
+		copy(frame[0:6], dstMAC[:])
+		copy(frame[6:12], srcMAC[:])
+		binary.BigEndian.PutUint16(frame[12:14], ethTypeIPv4)
+		ip := frame[ethHeaderLen : ethHeaderLen+ipv4MinLen]
+		ip[0] = 0x45
+		binary.BigEndian.PutUint16(ip[2:4], uint16(ipLen))
+		binary.BigEndian.PutUint16(ip[4:6], ipID)
+		binary.BigEndian.PutUint16(ip[6:8], more|uint16(off/8))
+		ip[8] = 64
+		ip[9] = ipProtoUDP
+		copy(ip[12:16], srcIP[:])
+		copy(ip[16:20], dstIP[:])
+		binary.BigEndian.PutUint16(ip[10:12], internetChecksum(ip))
+		copy(frame[ethHeaderLen+ipv4MinLen:], chunk)
+		frames = append(frames, frame)
+	}
+	return frames
+}
+
+func (l *Link) reassembleIPv4UDP(srcIP, dstIP [4]byte, ipID uint16, fragField uint16, frag []byte) (udp []byte, ok bool) {
+	mf := fragField&0x2000 != 0
+	offset := int(fragField&0x1fff) * 8
+	end := offset + len(frag)
+	if end > udpHeaderLen+udpMaxPayloadLen || (mf && len(frag)%8 != 0) {
+		return nil, false
+	}
+	now := time.Now()
+	key := ipFragKey{src: srcIP, dst: dstIP, id: ipID}
+
+	l.state.fragMu.Lock()
+	defer l.state.fragMu.Unlock()
+	if l.state.fragBufs == nil {
+		l.state.fragBufs = make(map[ipFragKey]*ipFragEntry)
+	}
+	for k, e := range l.state.fragBufs {
+		if now.After(e.expiresAt) {
+			delete(l.state.fragBufs, k)
+		}
+	}
+	entry := l.state.fragBufs[key]
+	if entry == nil {
+		if len(l.state.fragBufs) >= ipFragMaxEntries {
+			var oldestKey ipFragKey
+			var oldestExp time.Time
+			for k, e := range l.state.fragBufs {
+				if oldestExp.IsZero() || e.expiresAt.Before(oldestExp) {
+					oldestKey = k
+					oldestExp = e.expiresAt
+				}
+			}
+			delete(l.state.fragBufs, oldestKey)
+		}
+		entry = &ipFragEntry{expiresAt: now.Add(ipFragTTL)}
+		l.state.fragBufs[key] = entry
+	}
+	if end > len(entry.buf) {
+		grown := make([]byte, end)
+		copy(grown, entry.buf)
+		entry.buf = grown
+	}
+	copy(entry.buf[offset:end], frag)
+	entry.ranges = insertFragRange(entry.ranges, ipFragRange{start: offset, end: end})
+	if !mf {
+		entry.totalLen = end
+		entry.hasTotal = true
+	}
+	if entry.hasTotal && len(entry.ranges) == 1 && entry.ranges[0].start == 0 && entry.ranges[0].end >= entry.totalLen {
+		out := append([]byte(nil), entry.buf[:entry.totalLen]...)
+		delete(l.state.fragBufs, key)
+		return out, true
+	}
+	return nil, false
+}
+
+func insertFragRange(ranges []ipFragRange, r ipFragRange) []ipFragRange {
+	if r.end <= r.start {
+		return ranges
+	}
+	merged := make([]ipFragRange, 0, len(ranges)+1)
+	inserted := false
+	for _, cur := range ranges {
+		if cur.end < r.start {
+			merged = append(merged, cur)
+		} else if r.end < cur.start {
+			if !inserted {
+				merged = append(merged, r)
+				inserted = true
+			}
+			merged = append(merged, cur)
+		} else {
+			if cur.start < r.start {
+				r.start = cur.start
+			}
+			if cur.end > r.end {
+				r.end = cur.end
+			}
+		}
+	}
+	if !inserted {
+		merged = append(merged, r)
+	}
+	return merged
+}
+
+func (l *Link) parseInboundUDPv4Frame(frame []byte, localMAC [6]byte, localIP [4]byte, localPort uint16) (UDPPacket, bool) {
+	if len(frame) < ethHeaderLen+ipv4MinLen {
 		return UDPPacket{}, false
 	}
 	if !bytes.Equal(frame[0:6], localMAC[:]) && !bytes.Equal(frame[0:6], broadcastMAC[:]) {
@@ -399,19 +558,29 @@ func parseInboundUDPv4(frame []byte, localMAC [6]byte, localIP [4]byte, localPor
 		return UDPPacket{}, false
 	}
 	totalLen := int(binary.BigEndian.Uint16(ip[2:4]))
-	if totalLen < ihl+udpHeaderLen || totalLen > len(ip) {
+	if totalLen < ihl || totalLen > len(ip) {
 		return UDPPacket{}, false
 	}
-	if binary.BigEndian.Uint16(ip[6:8])&0x3fff != 0 || ip[9] != ipProtoUDP {
-		return UDPPacket{}, false
-	}
-	if !bytes.Equal(ip[16:20], localIP[:]) {
+	if ip[9] != ipProtoUDP || !bytes.Equal(ip[16:20], localIP[:]) {
 		return UDPPacket{}, false
 	}
 	if internetChecksum(ip[:ihl]) != 0 {
 		return UDPPacket{}, false
 	}
+	var srcIP [4]byte
+	copy(srcIP[:], ip[12:16])
+	fragField := binary.BigEndian.Uint16(ip[6:8])
 	udp := ip[ihl:totalLen]
+	if fragField&0x3fff != 0 {
+		var ok bool
+		udp, ok = l.reassembleIPv4UDP(srcIP, localIP, binary.BigEndian.Uint16(ip[4:6]), fragField, udp)
+		if !ok {
+			return UDPPacket{}, false
+		}
+	}
+	if len(udp) < udpHeaderLen {
+		return UDPPacket{}, false
+	}
 	srcPort := binary.BigEndian.Uint16(udp[0:2])
 	dstPort := binary.BigEndian.Uint16(udp[2:4])
 	udpLen := int(binary.BigEndian.Uint16(udp[4:6]))
@@ -419,11 +588,9 @@ func parseInboundUDPv4(frame []byte, localMAC [6]byte, localIP [4]byte, localPor
 		return UDPPacket{}, false
 	}
 	udp = udp[:udpLen]
-	if binary.BigEndian.Uint16(udp[6:8]) != 0 && udpChecksum(ip[12:16], ip[16:20], udp) != 0 {
+	if binary.BigEndian.Uint16(udp[6:8]) != 0 && udpChecksum(srcIP[:], localIP[:], udp) != 0 {
 		return UDPPacket{}, false
 	}
-	var srcIP [4]byte
-	copy(srcIP[:], ip[12:16])
 	payload := append([]byte(nil), udp[udpHeaderLen:]...)
 	return UDPPacket{
 		From:    netip.AddrPortFrom(netip.AddrFrom4(srcIP), srcPort),

@@ -412,25 +412,56 @@ func (s *UserNetStack) handleTCP(dst IPv4Addr, pkt []byte, nowMs uint64) {
 			}
 		}
 	}
-	if len(data) > 0 && seq == conn.guestNextSeq {
-		accepted := len(data)
-		newWin := conn.localRwnd
-		if s.cb.OnTcpData != nil {
-			accepted, newWin = s.cb.OnTcpData(key, data)
-			if accepted > len(data) {
-				accepted = len(data)
+	origDataLen := uint32(len(data))
+	ackNeeded := false
+	if len(data) > 0 {
+		diff := int32(seq - conn.guestNextSeq)
+		if diff == 0 {
+			accepted := len(data)
+			newWin := conn.localRwnd
+			if s.cb.OnTcpData != nil {
+				accepted, newWin = s.cb.OnTcpData(key, data)
+				if accepted > len(data) {
+					accepted = len(data)
+				}
 			}
+			conn.guestNextSeq += uint32(accepted)
+			conn.localRwnd = newWin
+			ackNeeded = true
+		} else if diff < 0 && int32(seq+origDataLen-conn.guestNextSeq) > 0 {
+			// Partially overlapping retransmit: deliver only new tail bytes.
+			tail := data[uint32(-diff):]
+			accepted := len(tail)
+			newWin := conn.localRwnd
+			if s.cb.OnTcpData != nil {
+				accepted, newWin = s.cb.OnTcpData(key, tail)
+				if accepted > len(tail) {
+					accepted = len(tail)
+				}
+			}
+			conn.guestNextSeq += uint32(accepted)
+			conn.localRwnd = newWin
+			ackNeeded = true
+		} else {
+			// Duplicate or out-of-order segment: re-ACK current cumulative sequence.
+			ackNeeded = true
 		}
-		conn.guestNextSeq += uint32(accepted)
-		conn.localRwnd = newWin
-		s.emitTCPSegment(key, conn.hostNextSeq, conn.guestNextSeq, 0x10, conn.localRwnd, nil)
 	}
-	if fin && seq+uint32(len(data)) == conn.guestNextSeq {
-		conn.guestNextSeq++
-		s.emitTCPSegment(key, conn.hostNextSeq, conn.guestNextSeq, 0x10, conn.localRwnd, nil)
-		if s.cb.OnTcpFin != nil {
-			s.cb.OnTcpFin(key)
+	if fin {
+		if seq+origDataLen == conn.guestNextSeq {
+			conn.guestNextSeq++
+			ackNeeded = true
+			s.emitTCPSegment(key, conn.hostNextSeq, conn.guestNextSeq, 0x10, conn.localRwnd, nil)
+			if s.cb.OnTcpFin != nil {
+				s.cb.OnTcpFin(key)
+			}
+			return
 		}
+		// Duplicate or out-of-order FIN: re-ACK without firing OnTcpFin again.
+		ackNeeded = true
+	}
+	if ackNeeded {
+		s.emitTCPSegment(key, conn.hostNextSeq, conn.guestNextSeq, 0x10, conn.localRwnd, nil)
 	}
 }
 

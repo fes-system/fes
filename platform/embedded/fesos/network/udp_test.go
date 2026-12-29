@@ -291,3 +291,71 @@ func TestInterfaceUDPAndICMPCoverage(t *testing.T) {
 		t.Fatalf("Interface.ExchangeICMP = (%q, %v, %v), want (%q, true, nil)", got, ok, err, want)
 	}
 }
+
+func TestLinkUDPFragmentationFullEthernetFrame(t *testing.T) {
+	const (
+		localMAC  = "02:fe:53:00:01:05"
+		localCIDR = "10.10.0.15/24"
+		gwIP      = "10.10.0.1"
+	)
+	dev := newFakeUDPDevice(localMAC)
+	peerMAC := [6]byte{0x02, 0x33, 0x44, 0x55, 0x66, 0x77}
+	dev.autoARP[[4]byte{10, 10, 0, 20}] = peerMAC
+
+	link, err := NewLink(nil, dev, localCIDR, localMAC, gwIP)
+	if err != nil {
+		t.Fatalf("NewLink: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = link.Start(ctx) }()
+
+	conn, err := link.OpenUDP(4000)
+	if err != nil {
+		t.Fatalf("OpenUDP: %v", err)
+	}
+	defer conn.Close()
+
+	var mu sync.Mutex
+	var txFrags [][]byte
+	dev.mu.Lock()
+	dev.onTX = func(f []byte) {
+		if len(f) >= ethHeaderLen+ipv4MinLen && binary.BigEndian.Uint16(f[12:14]) == ethTypeIPv4 && f[23] == ipProtoUDP {
+			mu.Lock()
+			txFrags = append(txFrags, append([]byte(nil), f...))
+			mu.Unlock()
+		}
+	}
+	dev.mu.Unlock()
+
+	payload := make([]byte, 1518)
+	for i := range payload {
+		payload[i] = byte(i*13 + 7)
+	}
+	if err := conn.SendTo(ctx, netip.MustParseAddrPort("10.10.0.20:4001"), payload); err != nil {
+		t.Fatalf("SendTo 1518B: %v", err)
+	}
+	mu.Lock()
+	if len(txFrags) != 2 {
+		t.Fatalf("expected 2 IPv4 fragments for 1518B payload, got %d", len(txFrags))
+	}
+	mu.Unlock()
+
+	// Feed the 2 fragments back in reverse order to test out-of-order reassembly.
+	rxFrames := buildUDPv4Frames(peerMAC, link.mac, [4]byte{10, 10, 0, 20}, [4]byte{10, 10, 0, 15}, 4001, 4000, 99, payload)
+	if len(rxFrames) != 2 {
+		t.Fatalf("expected 2 RX fragments, got %d", len(rxFrames))
+	}
+	dev.rxCh <- rxFrames[1]
+	dev.rxCh <- rxFrames[0]
+
+	rctx, rcancel := context.WithTimeout(ctx, time.Second)
+	defer rcancel()
+	pkt, err := conn.ReadFrom(rctx)
+	if err != nil {
+		t.Fatalf("ReadFrom reassembled: %v", err)
+	}
+	if !bytes.Equal(pkt.Payload, payload) {
+		t.Fatalf("reassembled payload mismatch: got len=%d want %d", len(pkt.Payload), len(payload))
+	}
+}

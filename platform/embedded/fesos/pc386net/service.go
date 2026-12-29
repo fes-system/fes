@@ -100,6 +100,7 @@ type tcpFlowState struct {
 	remoteFinSent   bool
 	txBuf           []byte
 	rxBuf           []byte
+	writing         bool
 	guestFinPending bool
 	guestFinSent    bool
 	lastActiveMs    uint64
@@ -608,6 +609,7 @@ func (s *Service) runTcpFlow(f *tcpFlowState) {
 			if len(f.txBuf) > 0 {
 				chunk = append([]byte(nil), f.txBuf...)
 				f.txBuf = f.txBuf[:0]
+				f.writing = true
 			}
 			doFin := len(chunk) == 0 && f.guestFinPending && !f.guestFinSent
 			if doFin {
@@ -617,14 +619,15 @@ func (s *Service) runTcpFlow(f *tcpFlowState) {
 			f.mu.Unlock()
 
 			if len(chunk) > 0 {
-				if _, werr := conn.Write(chunk); werr != nil {
-					f.mu.Lock()
+				_, werr := conn.Write(chunk)
+				f.mu.Lock()
+				f.writing = false
+				if werr != nil {
 					f.failed = true
 					f.mu.Unlock()
 					f.closeConn()
 					return
 				}
-				f.mu.Lock()
 				f.lastActiveMs = s.nowMs()
 				f.mu.Unlock()
 				continue
@@ -771,7 +774,9 @@ func (s *Service) pollTcpFlows(nowMs uint64) {
 		remoteEOF := f.remoteEOF
 		remoteFinSent := f.remoteFinSent
 		txLen := len(f.txBuf)
+		writing := f.writing
 		guestFinPending := f.guestFinPending
+		guestFinSent := f.guestFinSent
 		var rxChunk []byte
 		if connected && synEmitted && len(f.rxBuf) > 0 && s.nat != nil && len(s.guestRxQueue) < maxRxQueue/2 {
 			inSpace := s.nat.TcpInboundSpace(f.key)
@@ -824,7 +829,7 @@ func (s *Service) pollTcpFlows(nowMs uint64) {
 				remoteFinSent = true
 			}
 		}
-		if !closeFlow && remoteFinSent && txLen == 0 && !guestFinPending &&
+		if !closeFlow && remoteFinSent && guestFinSent && txLen == 0 && !writing && !guestFinPending &&
 			(s.nat == nil || !s.nat.TcpHasPendingInbound(f.key)) {
 			closeFlow = true
 		}

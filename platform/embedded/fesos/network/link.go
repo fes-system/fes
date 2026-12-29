@@ -53,6 +53,8 @@ type linkState struct {
 	udpPorts      map[uint16]bool
 	arpMu         sync.Mutex
 	arpCache      map[[4]byte]arpCacheEntry
+	fragMu        sync.Mutex
+	fragBufs      map[ipFragKey]*ipFragEntry
 }
 
 func NewLink(cfg *gnet.LnetoConfig, device gnet.NetworkDevice, address, mac, gateway string) (*Link, error) {
