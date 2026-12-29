@@ -167,6 +167,7 @@ func (a *App) corePickerPurposeLocked() string {
 	return "media"
 }
 func (a *App) storagePickerRootsLocked(purpose string) []FirmwarePickerRow {
+	a.refreshPickerLibrariesLocked()
 	home, _ := os.UserHomeDir()
 	rows := firmwarePickerRoots(home, a.hostSettings.Libraries)
 	for _, source := range []struct {
@@ -421,4 +422,50 @@ func (a *App) pickerDisplayPathLocked(path string) string {
 		rel = ""
 	}
 	return owner + " · " + label + " /" + rel
+}
+
+// pickerLibrariesEvery is how often an opened file picker reads the host's
+// games folders again.
+const pickerLibrariesEvery = 5 * time.Second
+
+// refreshPickerLibrariesLocked reads the host's games folders in the
+// background when a picker lists its places. Folders are added outside
+// Settings (setup's games screen, Add games, the phone page), and the
+// launcher's copy is only read when Settings opens, so a picker offered the
+// folders of that read: F12 on an Atari ST listed only the ZX81 folder. An
+// open picker still on its places is listed again when they change.
+func (a *App) refreshPickerLibrariesLocked() {
+	if a.client == nil || a.client.paired || a.settingsOpen || time.Since(a.pickerLibrariesAt) < pickerLibrariesEvery {
+		return
+	}
+	a.pickerLibrariesAt = time.Now()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		settings, err := a.client.LibrarySettings(ctx)
+		if err != nil {
+			return
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.settingsOpen || sameLibraryRoots(a.hostSettings.Libraries, settings.Libraries) {
+			return
+		}
+		a.hostSettings.Libraries = cloneLibraryRoots(settings.Libraries)
+		a.hostSettings.LibrariesRevision = settings.LibrariesRevision
+		if a.tapePickerOpen && a.tapePickerAtRoots {
+			index := a.tapePickerIndex
+			a.showTapePickerRootsLocked(a.tapePickerStatus)
+			a.tapePickerIndex = min(index, max(0, len(a.tapePickerRows)-1))
+		}
+		if a.firmwarePickerOpen && a.firmwarePickerAtRoots {
+			index := a.firmwarePickerIndex
+			a.showFirmwarePickerRootsLocked(a.firmwarePickerStatus)
+			a.firmwarePickerIndex = min(index, max(0, len(a.firmwarePickerRows)-1))
+		}
+	}()
 }
