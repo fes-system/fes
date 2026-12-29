@@ -224,7 +224,7 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
                     dreamcast_minimal_sdc=gdrom)
                 top_path = output / "combined/hps/project/golden_top.v"
                 top = top_path.read_text()
-                top_path.write_text("//`define ENABLE_LPDDR4B\n" + top.replace(
+                top_path.write_text(top.replace(
                     ".video_rgb(scanout_rgb), .video_de(scanout_de), .video_hs(scanout_hs), .video_vs(scanout_vs),",
                     ".video_rgb(scanout_rgb), .video_de(scanout_de),"))
                 qsf_path = output / "combined/hps/project/golden_top.qsf"

@@ -320,7 +320,7 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 				// command's user-facing advice.
 				envelope.Error.Phase = ""
 			}
-			return commandResult{err: &envelope.Error, exit: 1}
+			return commandResult{err: hostAPIError(&envelope.Error), exit: 1}
 		}
 		return commandResult{err: &protocol.APIError{Code: protocol.CodeInternal, Message: "package library request failed"}, exit: 1}
 	}

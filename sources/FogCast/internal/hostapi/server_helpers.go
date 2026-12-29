@@ -178,6 +178,8 @@ func publicErrorMessage(code protocol.ErrorCode) string {
 		return "persistent HDMI+PR shell bundle is currently active"
 	case protocol.CodeTransferFailed:
 		return "content transfer failed"
+	case protocol.CodeCacheFull:
+		return "FES has no room left on its SD card"
 	case protocol.CodeInvalidArchive:
 		return "archive is invalid"
 	case protocol.CodeKitLeaseDenied:

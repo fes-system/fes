@@ -163,6 +163,8 @@ func TestTenfootKitRequestPathsMatchLauncherPolicy(t *testing.T) {
 		{"GET", "/api/v1/presentation/games/fpga-zx81", true},
 		{"GET", "/api/v1/presentation/artwork/" + tenfootTestArtworkID, true},
 		{"POST", "/api/v1/session/launch", true},
+		{"GET", "/api/v1/session/disc", true},
+		{"POST", "/api/v1/session/disc", false},
 		{"POST", "/api/v1/session/stop", true},
 		{"POST", "/api/v1/session/input/attach", false},
 		{"POST", "/api/v1/session/input/detach", false},

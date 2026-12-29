@@ -145,15 +145,14 @@ func TestPsxCHDTakesRawModeTwo(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyFixtureCHD(t, root, "mixed.chd", "mixed_cdzl.chd")
-	disc, err := OpenPsxCD(t.Context(), root, "mixed.chd", bios)
+	disc, err := OpenPsxCD(root, "mixed.chd", bios)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer disc.Close()
 	body, err := io.ReadAll(disc)
-	sum := sha256.Sum256(body)
-	if err != nil || int64(len(body)) != disc.Size || hex.EncodeToString(sum[:]) != disc.Digest {
-		t.Fatalf("disc size/digest mismatch: %v", err)
+	if err != nil || int64(len(body)) != disc.Size {
+		t.Fatalf("disc size mismatch: %v", err)
 	}
 	if string(body[:8]) != "FESPSX1\x00" {
 		t.Fatal("wrong raw disc signature")

@@ -422,7 +422,7 @@ func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable 
 	}
 	// The package alone cannot start a DS session. The paired launcher
 	// supplies both a scanned card and its backup capacity.
-	if d.Core.ID == protocol.NDSCore {
+	if protocol.DeclaresNDS(d) {
 		return "unsupported", "Choose a DS game in the paired launcher", false
 	}
 	// The format-2 ZX81 package leaves its machine-ROM lanes empty. The host

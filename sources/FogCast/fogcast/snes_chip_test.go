@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -182,8 +183,29 @@ func TestSNESGameTakesOnlyItsOwnChip(t *testing.T) {
 	}
 
 	_, err := launch(map[string]string{"snes_dsp2": files["snes_dsp2"]}, kart)
-	if apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "DSP-1B chip") || !strings.Contains(err.Error(), "dsp1b.rom or dsp1b.bin") {
+	if apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "DSP-1B chip") || !strings.Contains(err.Error(), "put dsp1b.rom or dsp1.rom in the BIOS folder") {
 		t.Fatalf("missing chip: %v", err)
+	}
+	// The user reads the host's words through the API, not "request is invalid".
+	var missing *protocol.APIError
+	if !errors.As(err, &missing) {
+		t.Fatalf("missing chip: %v", err)
+	}
+	if message, phase := SafeTargetDiagnostic(missing); message != missing.Message || phase != "admission" {
+		t.Fatalf("missing chip told as %q in %q", message, phase)
+	}
+	var relayed *protocol.APIError
+	if !errors.As(canonicalRemoteError(err, protocol.CodeInternal), &relayed) || !relayed.ForUser || relayed.Message != missing.Message {
+		t.Fatalf("missing chip relayed as %+v", relayed)
+	}
+	// A launch answers with corePackageRequestFailure, and the command line
+	// prints the message of an admission refusal only.
+	var launched *protocol.APIError
+	if !errors.As(corePackageRequestFailure(err), &launched) || !launched.ForUser || launched.Phase != "admission" || launched.Message != missing.Message {
+		t.Fatalf("missing chip launched as %+v", launched)
+	}
+	if !errors.As(corePackageRequestFailure(protocol.FirmwareAdmissionError("other")), &launched) || launched.Phase != "request" {
+		t.Fatalf("another refusal launched as %+v", launched)
 	}
 	if _, err = launch(map[string]string{"snes_dsp1b": files["snes_dsp2"]}, kart); apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "not a DSP-1B chip ROM") {
 		t.Fatalf("wrong chip file: %v", err)

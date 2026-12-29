@@ -196,8 +196,8 @@ static const struct source_clock_spec *find_source_clock(const char *name)
         {"de10", 3125, 192},
         {"de25-486sx", 390, 47},
         {"de25-486dx", 375, 47},
-        // fes.pcp5 package profile C0=45: 1e9 / (50 MHz * 188 / (3 * 45)) = 675/47 ns.
-        {"de25-pcp5", 675, 47},
+        // fes.pcp5 package profile C0=43: 1e9 / (50 MHz * 188 / (3 * 43)) = 645/47 ns.
+        {"de25-pcp5", 645, 47},
     };
     for (size_t i = 0; i < sizeof(clocks) / sizeof(clocks[0]); ++i) {
         if (!strcmp(clocks[i].name, name))

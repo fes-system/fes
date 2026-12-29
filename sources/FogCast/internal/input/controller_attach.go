@@ -179,7 +179,7 @@ func (c *TargetController) attachLocked(ctx context.Context, spec Spec, lifetime
 	var nds protocol.RuntimeInputIdentity
 	if spec.NDSTouch != nil {
 		nds = *spec.NDSTouch
-		if spec.Core != protocol.NDSCore || observation == nil || nds.Validate() != nil ||
+		if observation == nil || nds.Validate() != nil ||
 			nds != observation.ndsTarget() || !c.ports.touch.ready(ctx) {
 			return errNoCore
 		}

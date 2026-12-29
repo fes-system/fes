@@ -162,10 +162,14 @@ func (s *Service) reconcileFolderWatchLocked(ctx context.Context) (catalog.ScanR
 func (s *Service) rememberScan(report catalog.ScanReport) {
 	copied := catalog.ScanReport{Roots: append([]catalog.RootReport(nil), report.Roots...)}
 	s.libraryMu.Lock()
+	changed := scanChangedLibrary(s.lastScan, copied)
 	s.lastScan = copied
 	s.lastScanOK = true
 	s.libraryMu.Unlock()
 	s.recordSyncScanStatus(copied)
+	if changed {
+		s.libraryChanged()
+	}
 }
 
 type catalogLibraryRetirer interface {

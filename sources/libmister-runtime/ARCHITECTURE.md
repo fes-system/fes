@@ -2235,8 +2235,8 @@ before releasing kernel grants.
 
 ### DS panels on standalone DE25 Linux
 
-For an admitted `fes.nds` package with the required `fes.fabric.de25-nds-loader`
-1.0 declaration, the worker takes complete `512x192` FV56 captures. The upper
+For an admitted DE25 package with a non-empty core ID declaring required `fes.fabric.de25-nds-loader`
+1.0, the worker takes complete `512x192` FV56 captures. The upper
 LCD occupies the left half of every row. The presenter stacks the two
 `256x192` panels into a reusable `256x384` frame and scales each LCD to
 `480x360`. Nearest filtering keeps the boundary between the LCDs sharp.

@@ -162,12 +162,19 @@ func (s *Service) pceCDSystemCardFile() string {
 	return s.systemBIOSFile(protocol.PceCDPlatform, s.pceCDSystemCard)
 }
 
-// missingSystemBIOS is the launch error for a system whose BIOS is not
+// MissingSystemBIOS is the launch error for a system whose BIOS is not
 // there: what to put where.
-func missingSystemBIOS(system protocol.System) error {
+func MissingSystemBIOS(system protocol.System) error {
+	return protocol.FirmwareAdmissionError(missingSystemBIOSMessage(system))
+}
+
+// missingSystemBIOSMessage is MissingSystemBIOS's text. It is built only
+// from protocol.SystemBIOSes, so SafeTargetDiagnostic lets it through to
+// the player as it is.
+func missingSystemBIOSMessage(system protocol.System) string {
 	spec, ok := protocol.SystemBIOSFor(system)
 	if !ok {
-		return protocol.FirmwareAdmissionError("this system needs its BIOS")
+		return "this system needs its BIOS"
 	}
 	var names []string
 	for _, part := range spec.Parts {
@@ -180,8 +187,19 @@ func missingSystemBIOS(system protocol.System) error {
 			names = append(names, "a "+part.Label+" of "+sizesText(part.Sizes))
 		}
 	}
-	return protocol.FirmwareAdmissionError(spec.Name + " needs your own BIOS: put " + strings.Join(names, ", ") +
-		" in the BIOS folder of your " + spec.Name + " games folder (the games page can upload it)")
+	return spec.Name + " needs your own BIOS: put " + strings.Join(names, ", ") +
+		" in the BIOS folder of your " + spec.Name + " games folder (the games page can upload it)"
+}
+
+// isMissingSystemBIOSMessage reports whether message is the missing-BIOS
+// text of one of protocol.SystemBIOSes.
+func isMissingSystemBIOSMessage(message string) bool {
+	for _, spec := range protocol.SystemBIOSes {
+		if message == missingSystemBIOSMessage(spec.System) {
+			return true
+		}
+	}
+	return false
 }
 
 func sizesText(sizes []int64) string {
