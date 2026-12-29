@@ -432,9 +432,13 @@ func main() {
 		if err := store.SetLibraryDataRoots(packagestore.FESData3CoreDataRoot, packagestore.FESData3MediaDataRoot, packagestore.FESData3StagedDiskImagesRoot); err != nil {
 			panic(err)
 		}
-		fmt.Printf("FES_NATIVE_FESDATA3_STORAGE saves=%s prefs=%s coredata=%s mediadata=%s diskimages=%s\n",
+		if err := store.SetSoundFontsRoot(packagestore.FESData3SoundFontsRoot); err != nil {
+			panic(err)
+		}
+		fmt.Printf("FES_NATIVE_FESDATA3_STORAGE saves=%s prefs=%s coredata=%s mediadata=%s diskimages=%s soundfonts=%s\n",
 			packagestore.FESData3SavesRoot, packagestore.FESData3PreferencesPath,
-			packagestore.FESData3CoreDataRoot, packagestore.FESData3MediaDataRoot, packagestore.FESData3StagedDiskImagesRoot)
+			packagestore.FESData3CoreDataRoot, packagestore.FESData3MediaDataRoot,
+			packagestore.FESData3StagedDiskImagesRoot, packagestore.FESData3SoundFontsRoot)
 	}
 	if err := store.EnableCache(64 << 20); err != nil {
 		panic(err)

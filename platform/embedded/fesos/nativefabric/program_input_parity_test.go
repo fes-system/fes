@@ -45,7 +45,7 @@ func TestProgramInputParityKeyboardEventsMouseAndMediaPicker(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.state.store = sharedStore
-	winMem := &fakeWindowMem{buf: make([]byte, 64<<10)}
+	winMem := &fakeWindowMem{buf: make([]byte, int(cg.FesPc386Mpu401WindowOffset)+int(cg.FesPc386Mpu401WindowBytes))}
 	winIO := &fakeWindowIO{regs: map[uint32]uint32{
 		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
 		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
@@ -188,7 +188,7 @@ func TestHPSWindowReleasedBeforeBridgeClosure(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc.state.store = sharedStore
-			winMem := &fakeWindowMem{buf: make([]byte, 64<<10)}
+			winMem := &fakeWindowMem{buf: make([]byte, int(cg.FesPc386Mpu401WindowOffset)+int(cg.FesPc386Mpu401WindowBytes))}
 			winIO := &orderedWindowIO{
 				t:   t,
 				cpu: r.f.cpu,

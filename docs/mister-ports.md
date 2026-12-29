@@ -148,7 +148,8 @@ The distribution's `config/catalog-v2/official.toml` lists native `fes.*` cores.
 qualified port's catalog row comes from the fork's `fes/port.toml` at
 the pin (`scripts/cores.py`, `scripts/nightly_catalog.py`). Tenfoot
 Home, first-run setup and the core catalog show `v1`
-and `v2` cores by default. **Show all cores** adds `held-back` cores.
+and `v2` cores by default, and any core the player installed from Get More.
+**Show all cores** adds the other `held-back` cores.
 
 ### Shell version
 

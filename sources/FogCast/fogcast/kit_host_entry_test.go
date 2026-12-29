@@ -631,3 +631,118 @@ func TestKitHostEntryLoadsAScannedDisk(t *testing.T) {
 		t.Fatalf("media=%+v", m)
 	}
 }
+
+// A folder game's machine takes its firmware from the system's BIOS folder,
+// where the games page puts it, and keeps the entry once it has firmware:
+// the next start must not make a second entry that asks again.
+func TestKitHostEntryTakesFirmwareFromTheBIOSFolder(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.kitHost = true
+	s.uploadTimeout = time.Minute
+	root := catalog.Root{ID: "atari-st", System: protocol.System("atari-st"), Path: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(root.Path, "st-one.st"), make([]byte, protocol.AtariStFloppyBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	archive, firmware := hardwareZX81ContractFixture(t, true, false, "fes.computer", "fes.media.atari-st-floppy", strings.Repeat("4", 40))
+	if err := os.MkdirAll(filepath.Join(root.Path, catalog.BIOSFolder), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root.Path, catalog.BIOSFolder, "machine.rom"), firmware, 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := s.catalog.(*catalog.Store)
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	s.rootsByID = map[string]catalog.Root{root.ID: root}
+	s.roots = []catalog.Root{root}
+	s.preparer = &romsource.Preparer{StagingRoot: t.TempDir()}
+	pkg, _, err := s.corePackages.Import(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg.Descriptor.ROM == nil || pkg.Descriptor.ROM.Role != protocol.FirmwareRole {
+		t.Fatalf("fixture rom=%+v", pkg.Descriptor.ROM)
+	}
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disk catalog.Game
+	for _, g := range games {
+		if g.RelativePath == "st-one.st" {
+			disk = g
+		}
+	}
+	entry, err := s.KitHostEntry(ctx, pkg.PackageID, disk.ID)
+	if err != nil {
+		t.Fatalf("entry=%+v err=%v", entry, err)
+	}
+	bound, err := s.CoreEntryROM(ctx, entry.GameID, pkg.Descriptor.ROM.ID)
+	if err != nil || bound.MediaID != fmt.Sprintf("%x", sha256.Sum256(firmware)) {
+		t.Fatalf("firmware=%+v err=%v", bound, err)
+	}
+	again, err := s.KitHostEntry(ctx, pkg.PackageID, disk.ID)
+	if err != nil || again.GameID != entry.GameID {
+		t.Fatalf("again=%+v err=%v, want the same entry %s", again, err, entry.GameID)
+	}
+}
+
+// Firmware the person picks when a folder game first starts stays with the
+// game's entry: the next start uses it and asks nothing.
+func TestKitHostEntryKeepsFirmwareThePersonPicked(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.kitHost = true
+	s.uploadTimeout = time.Minute
+	root := catalog.Root{ID: "atari-st", System: protocol.System("atari-st"), Path: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(root.Path, "st-one.st"), make([]byte, protocol.AtariStFloppyBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	archive, firmware := hardwareZX81ContractFixture(t, true, false, "fes.computer", "fes.media.atari-st-floppy", strings.Repeat("5", 40))
+	store := s.catalog.(*catalog.Store)
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	s.rootsByID = map[string]catalog.Root{root.ID: root}
+	s.preparer = &romsource.Preparer{StagingRoot: t.TempDir()}
+	pkg, _, err := s.corePackages.Import(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disk catalog.Game
+	for _, g := range games {
+		if g.RelativePath == "st-one.st" {
+			disk = g
+		}
+	}
+	entry, err := s.KitHostEntry(ctx, pkg.PackageID, disk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := s.ImportCoreMedia(ctx, int64(len(firmware)), bytes.NewReader(firmware))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectCoreEntryROM(ctx, entry.GameID, pkg.PackageID, pkg.Descriptor.ROM.ID, "", media.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.KitHostEntry(ctx, pkg.PackageID, disk.ID)
+	if err != nil || again.GameID != entry.GameID {
+		t.Fatalf("again=%+v err=%v, want the same entry %s", again, err, entry.GameID)
+	}
+	if bound, err := s.CoreEntryROM(ctx, again.GameID, pkg.Descriptor.ROM.ID); err != nil || bound.MediaID != media.MediaID {
+		t.Fatalf("firmware=%+v err=%v", bound, err)
+	}
+}

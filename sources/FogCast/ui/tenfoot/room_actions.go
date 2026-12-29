@@ -233,7 +233,8 @@ func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expected
 	roomGame := a.launch.roomGame
 	if err != nil {
 		a.launchLeaseRefusal = false
-		a.launch = LaunchSnapshot{GameID: gameID, Phase: "error", Message: "launch failed: " + err.Error(), ErrorMessage: err.Error(), roomGame: roomGame}
+		a.launch = LaunchSnapshot{GameID: gameID, Phase: "error", Message: "launch failed: " + err.Error(), roomGame: roomGame}
+		a.launch.setErrorFrom(err)
 		return
 	}
 	a.launchLeaseRefusal = false

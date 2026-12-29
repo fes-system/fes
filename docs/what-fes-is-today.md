@@ -42,7 +42,7 @@ from two places:
 | `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
 | [fes-pce](https://github.com/fes-system/fes-pce) | Original GPL-2.0-or-later PC Engine components and a DE25 port on the `fes` branch |
-| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1, CPS-1.5 and CPS-2 ports |
+| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for Capcom CPS-1, CPS-1.5, CPS-2 and Sega System 16B |
 | [website](https://github.com/fes-system/website) | fes-system.org |
 
 The move out of fes is under way, not finished:
@@ -174,6 +174,11 @@ Linux the catalog lists CPS-1, CPS-1.5 and CPS-2 by default once they qualify.
 Each has its own package and uses matching JTCPS1,
 JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
 CPS-2 also need the QSound data named by the MRA.
+
+DE25 Linux can also load a JTS16B MRA and its matching arcade set for the
+experimental Sega System 16B port. The kit test uses Golden Axe (set 6, US).
+[FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
+tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |

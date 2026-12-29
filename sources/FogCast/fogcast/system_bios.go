@@ -35,6 +35,38 @@ func (s *Service) SystemBIOSFolders(system protocol.System) []string {
 	return out
 }
 
+// SystemBIOSFileSizes is the size of each file in each system's BIOS
+// folders, by system: what a package's firmware can be taken from at launch
+// (kitHostFolderFirmware takes a file of exactly the firmware's size). The
+// menu compares it with an installed package's firmware size, so it says
+// "Ready" rather than "needs your firmware" when the file is already there.
+func (s *Service) SystemBIOSFileSizes() map[protocol.System][]int64 {
+	out := map[protocol.System][]int64{}
+	for _, root := range s.LibrarySettings().Libraries {
+		if root.System == "" {
+			continue
+		}
+		entries, err := os.ReadDir(filepath.Join(root.Path, catalog.BIOSFolder))
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			info, err := os.Stat(filepath.Join(root.Path, catalog.BIOSFolder, entry.Name()))
+			if err != nil || !info.Mode().IsRegular() || slices.Contains(out[root.System], info.Size()) {
+				continue
+			}
+			out[root.System] = append(out[root.System], info.Size())
+		}
+	}
+	for system := range out {
+		slices.Sort(out[system])
+	}
+	return out
+}
+
 // FindSystemBIOSPart is the file in dir that fills part, or "".
 func FindSystemBIOSPart(dir string, part protocol.SystemBIOSPart) string {
 	fits := func(path string) bool {
