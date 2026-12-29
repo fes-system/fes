@@ -42,7 +42,7 @@ type Core struct {
 	Inputs     []string `json:"inputs,omitempty"`
 	// Cartridge is true when the package boots one cartridge image a kit
 	// host can prepare from a scanned folder game (corepackage.TakesCartridge),
-	// or loads a cassette found there (protocol.FolderTapes).
+	// or loads a tape or disk found there (protocol.FolderMedia).
 	Cartridge bool `json:"cartridge,omitempty"`
 	// Settings shows a setting only while an installed core uses it:
 	// VideoParts is a linked video part socket (Video preference),
@@ -338,7 +338,7 @@ func FromInspection(inspection corepackage.Inspection, path string) Core {
 	needs, block, launchable := descriptorNeeds(d)
 	return Core{CoreID: d.Core.ID, PackageID: inspection.PackageID, Name: d.Core.Name,
 		ABI: d.ABI.ID, Needs: needs, Block: block, Launchable: launchable,
-		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d) || len(protocol.FolderTapes(d)) > 0,
+		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d) || len(protocol.FolderMedia(d)) > 0,
 		VideoParts: descriptorHas(d, expansion.VideoSlot, expansion.NativeVideoSlot),
 		CPUPicture: descriptorHas(d, "fes.capture.pc386-native", "fes.capture.de25-native"),
 		MIDI:       protocol.DeclaresPc386Machine(d), installPath: path}

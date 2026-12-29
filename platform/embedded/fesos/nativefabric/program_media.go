@@ -24,6 +24,7 @@ import (
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -656,13 +657,56 @@ func (p *programService) setupStandardCore(
 		}
 		p.saveMemory = memory
 	}
+	if caps&cg.FesComputerCapabilityPc386Machine != 0 {
+		if p.window == nil {
+			return errors.New("native program service: MPU-401 requires an open HPS window")
+		}
+		midiEnabled := true
+		var preloadedSF *mpu401.SoundFont
+		if p.launchOptions != nil && p.launchOptions.Midi != nil {
+			midiEnabled = p.launchOptions.Midi.Enabled
+			preloadedSF = p.launchOptions.Midi.SoundFont
+			p.launchOptions.Midi.SoundFont = nil
+		}
+		var sink mpu401.Sink
+		if midiEnabled {
+			if preloadedSF != nil {
+				sink = mpu401.NewSynthSink(preloadedSF)
+			} else if p.store != nil {
+				if sfPath, found, discErr := p.store.DiscoverDefaultSoundFont(ctx); discErr == nil && found {
+					var discovered *mpu401.SoundFont
+					loadErr := p.store.LoadSoundFontFile(ctx, sfPath, func(r io.Reader, size int64) error {
+						var parseErr error
+						discovered, parseErr = mpu401.LoadFromReader(r, size, mpu401.DefaultMaxSynthSampleBytes)
+						return parseErr
+					})
+					if loadErr == nil && discovered != nil {
+						sink = mpu401.NewSynthSink(discovered)
+					}
+				}
+			}
+		}
+		mpuSvc, mpuErr := mpu401.OpenFromWindow(p.window, sink)
+		if mpuErr != nil {
+			return mpuErr
+		}
+		p.mpu401Server = mpuSvc
+	}
 
 	if sample != nil {
 		var held computer.FetchActivity
 		if err := sample(&held); err != nil {
+			if p.mpu401Server != nil {
+				p.mpu401Server.Stop()
+				p.mpu401Server = nil
+			}
 			return err
 		}
 		if held != o.Held {
+			if p.mpu401Server != nil {
+				p.mpu401Server.Stop()
+				p.mpu401Server = nil
+			}
 			return fmt.Errorf("%w: fetches changed during held standard core setup", ErrProgramExecution)
 		}
 	}

@@ -6,9 +6,10 @@ validation commands. Source paths remain under `sources/` while module
 ownership stays explicit.
 
 The live tree is [fes-system/fes](https://github.com/fes-system/fes).
-**DE25-Nano** is the primary board; bare-metal FesOS is the intended primary
-DE25 OS and DE25 Linux is the backup
-([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). **DE10-Nano**
+**DE25-Nano** is the primary board; bare-metal FesOS and DE25 Linux are
+co-equal first-class DE25 OSes
+([ADR 0018](adr/0018-de25-dual-os-parity.md), superseding
+[ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). **DE10-Nano**
 is the lite option and stays supported. [What FES is today](what-fes-is-today.md)
 lists every core and port and their state.
 
@@ -21,7 +22,7 @@ lists every core and port and their state.
 | libmister-runtime | Kit ARM CPU | Local hardware lifecycle, FPGA programming, media/input delivery and return to idle | [README](../sources/libmister-runtime/README.md), [architecture](../sources/libmister-runtime/ARCHITECTURE.md) |
 | misteross | Development/build machine | FPGA sources, simulation, compilation and RBF bundle export. OSS place-and-route experiments and described cores are different jobs | [README](../sources/misteross/README.md), [OSS experiments](../sources/misteross/docs/oss-pnr.md), [cores](../sources/misteross/docs/cores.md) |
 | mister-packages | Development/build machine | Shared board/register/system definitions and C++/Go generation | [README](../sources/mister-packages/README.md), [definitions](../sources/mister-packages/packages) |
-| FesOS / `platform/embedded/` | DE25-Nano | Primary DE25 OS: native-Go Tenfoot, injected services and DE25 drivers | [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md) |
+| FesOS / `platform/embedded/` | DE25-Nano | Co-equal DE25 OS alongside DE25 Linux ([ADR 0018](adr/0018-de25-dual-os-parity.md)): native-Go Tenfoot, injected services and DE25 drivers | [Embedded base](../platform/embedded/README.md), [architecture](../platform/embedded/ARCHITECTURE.md) |
 | Native core families | Family repositories, assembled into misteross | One family's RTL, simulations, producers, locks and recipes | [Native core repositories](native-core-repos.md) |
 | Distribution | [fes-distribution](https://github.com/fes-system/fes-distribution) | What ships: the fes pin, core pins, catalog spec and the nightly that takes over from this repository's | [Its README](https://github.com/fes-system/fes-distribution#readme), [ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md) |
 | MiSTer ports | `fes-system/<Core>_MiSTer` forks | Port metadata, licence scan and Quartus Pro builds against the DE25 MiSTer shell | [MiSTer ports](mister-ports.md) |
@@ -110,7 +111,7 @@ The Spectrum, the Atari ST and the ZX81 live in their own family repositories,
 | `image/` | Native Buildroot, container and SD/rootfs assembly | Parent image recipe |
 | `scripts/build.py`, `scripts/native_dev.py` | Clean and incremental orchestration | Parent implementation |
 | `platform/` | FES-owned appliance boot selector (`fes-boot`) and Linux boot helpers | Parent boot source; built against the selected FogCast `appliance` module |
-| `platform/embedded/` | Primary DE25 OS path: native-Go Tenfoot, injected services and DE25 drivers | Primary DE25 OS path; Linux remains the backup |
+| `platform/embedded/` | Co-equal DE25 OS alongside DE25 Linux ([ADR 0018](adr/0018-de25-dual-os-parity.md)): native-Go Tenfoot, injected services and DE25 drivers | Co-equal DE25 OS path; both FesOS and Linux stay at parity |
 | `scripts/appliance.py`, `scripts/appliance_media.py`, `scripts/platform.py` | Versioned releases, bootstrap and provisioned appliance card files | Parent assembly; see [the release guide](appliance-releases.md) |
 | `scripts/bundle.py`, `scripts/environment.py` | Bundle validation and build environment | Parent implementation |
 | `tests/` | Parent regression tests | With relevant parent behavior changes |

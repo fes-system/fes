@@ -21,7 +21,7 @@ func (a *App) prepareDisc(ctx context.Context, gameID string, dispatch func()) {
 		a.bumpSessionGenLocked()
 		a.launch.Phase = "error"
 		a.launch.Message = "could not prepare the disc: " + err.Error()
-		a.launch.ErrorMessage = err.Error()
+		a.launch.setErrorFrom(err)
 		return
 	}
 	a.launch.Message = "starting the game"

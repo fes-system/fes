@@ -88,6 +88,12 @@ class RecipeTests(unittest.TestCase):
                 build.prepare(output, 'X2 Y7 X26 Y12"\nputs BAD', "X1 Y6 X27 Y13")
             self.assertFalse(output.exists())
 
+    def test_capture_has_what_the_board_builder_reads(self):
+        # hps/build.py runs from the captured copy and loads both from there.
+        files = build.capture()["files"]
+        for name in ("build.py", "quartus.lock"):
+            self.assertIn("sources/misteross/boards/de25nano/" + name, files)
+
     def test_captured_input_mutation_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

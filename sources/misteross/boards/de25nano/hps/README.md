@@ -2,8 +2,10 @@
 
 This standalone diagnostic adds a small Avalon-MM register block to the
 lightweight HPS bridge in Terasic's pinned revision-B GHRD. The top level,
-`golden_top.v`, and the pins and settings, `golden_top.qsf`, are our own. The
-vendor HPS, LPDDR4 and boot-data inputs stay as they are. Its identity, version, byte-enabled
+`golden_top.v`, the pins and settings, `golden_top.qsf`, and the Platform
+Designer systems, which `create.tcl` makes from the installed Quartus IP with
+the GHRD's processor, LPDDR4 and bus settings, are our own. The vendor's
+F2SDRAM adapter, timing constraints and boot data stay as they are. Its identity, version, byte-enabled
 scratch register, clock counter and ready status are defined by
 [`fes.fabric.de25-hps-mailbox`](../../../../mister-packages/packages/fabric/fes_fabric_de25_hps_mailbox.yaml).
 This is a diagnostic register interface; it does not declare a FES GP ABI,
@@ -68,7 +70,8 @@ Vendor compiler outputs, IP synthesis caches and generation stamps are excluded.
 `generate` and `build` require clean committed FES source and record that
 revision. Functional inputs are copied from that commit's Git blobs; the copied
 vendor lock, generated constants and integration script select the project.
-`generate` adds the component through Quartus 26.3's Platform Designer API,
+`generate` first makes the systems with `create.tcl`, records the processor and
+memory settings in `systems.json`, then adds the component through Quartus 26.3's Platform Designer API,
 clears IP generation directories and regenerates the project IP. `build` then
 compiles with two CPU workers. Neither command programs a device or writes flash.
 
