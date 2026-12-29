@@ -933,9 +933,10 @@ func sourceFailureReason(err error) string {
 // a hard disk. A system that takes them takes a zip of the same files too.
 const whdloadExtension = ".lha"
 
-// maxWHDLoadZIPEntries bounds a zip of a WHDLoad game's files. CD games made
-// into packages have many small files: more than defaultMaxZIPEntries.
-const maxWHDLoadZIPEntries = 16384
+// maxWHDLoadZIPEntries bounds a zip of a WHDLoad game's files: the most that
+// a zip without the Zip64 extension holds. CD games made into packages have
+// many small files, Emerald Mines 50,467.
+const maxWHDLoadZIPEntries = 1<<16 - 1
 
 func classifyZIP(source io.ReaderAt, sourceSize int64, extensions map[string]struct{}, maximumEntries int, candidate *Candidate) {
 	reader, err := zip.NewReader(source, sourceSize)
