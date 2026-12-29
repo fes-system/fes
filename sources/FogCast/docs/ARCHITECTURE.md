@@ -623,8 +623,8 @@ to the launch; other launches make the copy themselves. See
 
 A disc in an `amiga-cd32` games folder is copied to the same store in the same
 way, as a plain ISO or as the FESCD01 image of a CUE. Its title is a kit host
-entry without media: the launch finds the scanned disc by the entry's source and
-binds the kit's copy to the machine's CD drive (`folderDisc`). The other Amigas
+entry without media: the catalog keeps the scanned disc's id beside the entry
+(`core_entry_folder_discs`), also after an edit, and the launch binds the kit's copy to the machine's CD drive (`folderDisc`). The other Amigas
 have no CD drive in their packages, so `systems.Played` gives them no CD32 discs,
 and gives the CD32 no floppies.
 

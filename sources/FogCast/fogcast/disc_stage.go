@@ -98,24 +98,21 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 // disc, or nil for any other entry. The kit holds its copy when this returns.
 func (s *Service) folderDisc(parent context.Context, entry catalog.CoreEntry) (*cdSource, error) {
 	source, ok := s.catalog.(interface {
-		KitHostPlaySource(context.Context, string) (string, bool, error)
+		CoreEntryFolderDisc(context.Context, string) (string, error)
 	})
 	if !ok || entry.HasMedia() {
 		return nil, nil
 	}
-	gameID, generated, err := source.KitHostPlaySource(parent, entry.GameID)
+	gameID, err := source.CoreEntryFolderDisc(parent, entry.GameID)
 	if err != nil {
 		return nil, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
-	if !generated || gameID == "" {
+	if gameID == "" {
 		return nil, nil
 	}
 	game, err := s.Game(parent, gameID)
 	if err != nil {
 		return nil, err
-	}
-	if game.System != protocol.AmigaCD32Platform {
-		return nil, nil
 	}
 	root, ok := s.libraryRoot(game.LibraryID)
 	if !ok || !game.RootOnline || game.State != catalog.SourceStateAvailable {

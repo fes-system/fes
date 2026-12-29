@@ -24,6 +24,7 @@ type cd32DiscClient struct {
 	*firmwareDisksClient
 	discs   map[string]protocol.DiskImageStatus
 	uploads int
+	delay   time.Duration
 }
 
 func (c *cd32DiscClient) DiscImage(_ context.Context, source string) (protocol.DiskImageStatus, error) {
@@ -32,6 +33,7 @@ func (c *cd32DiscClient) DiscImage(_ context.Context, source string) (protocol.D
 
 func (c *cd32DiscClient) StageDiscImage(_ context.Context, source string, _ int64, body io.Reader) (protocol.DiskImageStatus, error) {
 	c.uploads++
+	time.Sleep(c.delay)
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return protocol.DiskImageStatus{}, err
@@ -153,8 +155,18 @@ func TestACD32DiscStartsFromItsFolder(t *testing.T) {
 	}
 
 	// The kit keeps few discs: one that it dropped is copied again.
+	// An entry that the person edits is their own, and keeps its disc. The copy
+	// may take longer than the rest of a launch.
 	clear(client.discs)
+	s.uploadTimeout = 200 * time.Millisecond
+	client.delay = 2 * s.uploadTimeout
+	for id := range entries {
+		if err := store.DetachKitHostEntry(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for id, path := range entries {
+		client.binding = protocol.LibraryMachineBinding{}
 		if _, err := s.Launch(ctx, id, nil); client.binding.GameID != id || client.binding.CD == nil {
 			t.Errorf("%s: no disc after the kit dropped it: %v", path, err)
 		}

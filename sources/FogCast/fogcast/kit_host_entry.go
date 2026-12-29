@@ -253,7 +253,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		if occupied {
 			continue
 		}
-		kit := &catalog.KitHostEntryIdentity{Identity: identity, SourceGameID: gameID}
+		kit := &catalog.KitHostEntryIdentity{Identity: identity, SourceGameID: gameID, FolderDisc: disc}
 		if romID != "" {
 			kit.ROMID = romID
 			kit.ROMMediaID = mediaID

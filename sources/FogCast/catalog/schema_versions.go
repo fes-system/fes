@@ -564,3 +564,14 @@ CREATE TRIGGER core_entry_media_set_removed AFTER DELETE ON core_entry_media BEG
 END;
 PRAGMA user_version = 33;
 `
+
+// Schema 34 remembers the scanned disc of an entry that has no media of its
+// own: the disc stays in its games folder. Unlike kit_host_entries, the row
+// outlives an edit of the entry.
+const schemaV34 = `
+CREATE TABLE IF NOT EXISTS core_entry_folder_discs (
+  game_id TEXT PRIMARY KEY REFERENCES core_entries(game_id) ON DELETE CASCADE,
+  source_game_id TEXT NOT NULL
+);
+PRAGMA user_version = 34;
+`

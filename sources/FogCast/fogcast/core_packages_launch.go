@@ -49,6 +49,8 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var floppies []*floppySource
 	var cd *cdSource
 	var onFolderDisc bool
+	cancelAfterDisc := func() {}
+	defer func() { cancelAfterDisc() }()
 	var gd *catalog.PceCDImage
 	var m3, nds *catalog.PceCDImage
 	var imageSHA string
@@ -143,7 +145,10 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			if cd, err = s.folderDisc(parent, entry); err != nil {
 				return coreLoadSource{}, err
 			}
-			onFolderDisc = cd != nil
+			if onFolderDisc = cd != nil; onFolderDisc {
+				// A copy may have used up the launch's time.
+				ctx, cancelAfterDisc = serviceTimeout(parent, s.uploadTimeout)
+			}
 		}
 		if protocol.RequiresCoreMedia(inspection.Descriptor) && !onFolderDisc && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && snap.directCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
