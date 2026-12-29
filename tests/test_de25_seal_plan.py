@@ -725,7 +725,7 @@ class PrScopeTests(unittest.TestCase):
 
     def test_a_cdi_change_plans_the_cdi_package(self):
         for path in ('cores/fes-cdi/rtl/cdi_core.sv', 'boards/de25nano/cdi/build.py',
-                     'boards/de25nano/producers/build_cdi_package.py', 'boards/de25nano/shared-rtl/fes_cdi_core.sv'):
+                     'boards/de25nano/producers/build_cdi_package.py', 'boards/de25nano/cdi/fes_cdi_core.sv'):
             path = 'sources/misteross/' + path
             self.assertEqual(sp.pr_probe_ids([path], self.recipes, 'fes.menu'), {'fes.cdi'}, path)
             jobs, scope = self.jobs([path])

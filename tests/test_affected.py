@@ -489,7 +489,7 @@ class AffectedTests(unittest.TestCase):
                      'boards/de25nano/dreamcast/managed.py', 'boards/de25nano/dreamcast/signoff.py',
                      'boards/de25nano/dreamcast/fes_dreamcast_wave_sdram.sv',
                      'boards/de25nano/dreamcast/fes_dreamcast_wave_sdram_tb.sv',
-                     'boards/de25nano/shared-rtl/fes_cdi_core.sv', 'scripts/sim_fes_cdi.py'}
+                     'boards/de25nano/cdi/fes_cdi_core.sv', 'scripts/sim_fes_cdi.py'}
         for path in subprocess.check_output(['git', 'ls-files', '-z', '--', '.'], cwd=misteross).split(b'\0'):
             relative = path.decode()
             if (not relative or relative in consumers or relative.startswith(('cores/fes-common/rtl/sdram/',
@@ -1414,7 +1414,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-cdi/rtl/cdi_mcd212.sv'), ['cdi'])
         self.assertEqual(self.cores('scripts/sim_fes_cdi.py'), ['cdi'])
         self.assertEqual(self.cores('boards/de25nano/cdi/fes_de25_cdi_standard.v'), ['cdi'])
-        self.assertEqual(self.cores('boards/de25nano/shared-rtl/fes_cdi_core.sv'), ['cdi'])
+        self.assertEqual(self.cores('boards/de25nano/cdi/fes_cdi_core.sv'), ['cdi'])
         self.assertEqual(self.cores('boards/de25nano/shared-rtl/fes_de25_window_arbiter.v'), ['cdi'])
         self.assertEqual(self.cores('cores/fes-common/rtl/pc386_atapi_media.sv'), ['cdi'])
         self.assertEqual(self.cores('cores/fes-common/rtl/pc386_native_pcm.sv'), ['cdi'])

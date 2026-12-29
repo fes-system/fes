@@ -183,18 +183,3 @@ lint_off -rule SIMILARNAME -file "*/experiments/901_plugged_base/sim/mistral_ff_
 // public on purpose. Losing their optimization is the point.
 lint_off -rule UNOPTPUBLIC -file "*/fes-ramtest/sim/board_models.v" -match "*'cyclonev_hps_interface_mpu_general_purpose'"
 lint_off -rule UNOPTPUBLIC -file "*/fes-ramtest/sim/hps_ddr_model.v" -match "*'cyclonev_hps_interface_fpga2sdram'"
-// The CD-i: power-on values, each register written by one clocked process.
-lint_off -rule PROCASSINIT -file "*/fes-cdi/rtl/cdi_core.sv"
-lint_off -rule PROCASSINIT -file "*/fes-cdi/rtl/cdi_memory.sv"
-lint_off -rule PROCASSINIT -file "*/fes-cdi/rtl/cdi_fmv_memory.sv"
-lint_off -rule PROCASSINIT -file "*/fes-cdi/sim/cdi_core_bench.sv"
-lint_off -rule MULTIDRIVEN -file "*/fes-cdi/rtl/cdi_m48t08.sv" -match "*'w_bit'"
-lint_off -rule MULTIDRIVEN -file "*/fes-cdi/rtl/cdi_m48t08.sv" -match "*'r_bit'"
-lint_off -rule MULTIDRIVEN -file "*/fes-cdi/rtl/cdi_m48t08.sv" -match "*'sign'"
-lint_off -rule MULTIDRIVEN -file "*/fes-cdi/rtl/cdi_m48t08.sv" -match "*'calibration'"
-lint_off -rule MULTIDRIVEN -file "*/fes-cdi/rtl/cdi_m48t08.sv" -match "*'stop'"
-lint_off -rule MULTIDRIVEN -file "*/fes-cdi/rtl/cdi_m48t08.sv" -match "*'ft'"
-lint_off -rule MULTIDRIVEN -file "*/fes-cdi/rtl/cdi_memory.sv" -match "*'brd_rvalid'"
-lint_off -rule MULTIDRIVEN -file "*/fes-cdi/rtl/cdi_memory.sv" -match "*'brd_ready'"
-lint_off -rule MULTIDRIVEN -file "*/fes-cdi/sim/cdi_core_bench.sv" -match "*'refresh_forced'"
-lint_off -rule MULTIDRIVEN -file "*/fes-cdi/sim/cdi_core_bench.sv" -match "*'owed_most'"

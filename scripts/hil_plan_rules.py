@@ -176,7 +176,6 @@ RULES = [
     ('sources/misteross/boards/de25nano/splash/**', 'full', 'de25-nano-linux'),
     ('sources/misteross/boards/de25nano/cdi/**', 'overlay', 'core:de25-cdi'),
     ('sources/misteross/boards/de25nano/producers/build_cdi_package.py', 'overlay', 'core:de25-cdi'),
-    ('sources/misteross/boards/de25nano/shared-rtl/fes_cdi_core.sv', 'overlay', 'core:de25-cdi'),
     ('sources/misteross/boards/de25nano/**', 'overlay', 'core:de25-ALL'),
     # These exact validation/generation tools have no deployed binary consumer.
     # A changed emitted artifact is classified through its actual consumer path.

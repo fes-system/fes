@@ -33,4 +33,4 @@ version = 1
 "fes.ramtest" = ["boards/de25nano/ramtest", "boards/de25nano/ramtest_managed"]
 "fes.pc386" = ["boards/de25nano/pc386"]
 "fes.pcp5" = ["boards/de25nano/pcp5"]
-"fes.cdi" = ["boards/de25nano/cdi", "boards/de25nano/shared-rtl/fes_cdi_core.sv"]
+"fes.cdi" = ["boards/de25nano/cdi"]
