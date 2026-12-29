@@ -2,7 +2,10 @@ package rooms
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -78,5 +81,91 @@ func TestHomeRereadKeepsTheSelectedGame(t *testing.T) {
 	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "of 3") })
 	if got := r.Destination().Label; got != "charlie" {
 		t.Fatalf("after the reread %q is selected, want charlie", got)
+	}
+}
+
+// pageOfGames is n games named prefix00, prefix01, ... in title order.
+func pageOfGames(prefix string, from, n int) []hostclient.Game {
+	games := make([]hostclient.Game, 0, n)
+	for i := from; i < from+n; i++ {
+		games = append(games, scannedGame(fmt.Sprintf("%s%02d", prefix, i), "nes"))
+	}
+	return games
+}
+
+// shelfRange reads "first-last of total" from the GAMES shelf.
+func shelfRange(t *testing.T, r *Instance) (first, last, total int) {
+	t.Helper()
+	m := regexp.MustCompile(`(\d+)-(\d+) of (\d+)`).FindStringSubmatch(frameText(r.Frame()))
+	if m == nil {
+		t.Fatalf("no shelf range in %q", frameText(r.Frame()))
+	}
+	first, _ = strconv.Atoi(m[1])
+	last, _ = strconv.Atoi(m[2])
+	total, _ = strconv.Atoi(m[3])
+	return first, last, total
+}
+
+// A reread that pushes the selected game onto the next page shows that
+// page with the game selected, so A still starts the game the player
+// chose. Seen on a DE25: the last game on a page, a game that sorts before
+// it was uploaded, and the selection sat on another game.
+func TestHomeRereadFollowsTheSelectedGameToItsNewPage(t *testing.T) {
+	svc := &revisionServices{}
+	svc.setLibrary(1, pageOfGames("c", 10, 60)...)
+	r := newRoom(t, examplePack(t, "example.home"), Options{
+		Width: 1280, Height: 720, Services: svc,
+		StorePath: filepath.Join(t.TempDir(), "home.state.json"),
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "of 60") })
+	_, last, _ := shelfRange(t, r)
+	if last >= 60 {
+		t.Fatalf("one page holds the whole library (%d), the test needs two", last)
+	}
+	want := fmt.Sprintf("c%02d", 10+last-1)
+	r.Hover(fmt.Sprintf("cover:%d", last))
+	if got := r.Destination().Label; got != want {
+		t.Fatalf("selected %q, want %q", got, want)
+	}
+
+	// Three games that sort before every other one arrive at once.
+	svc.setLibrary(2, append(pageOfGames("c0", 0, 3), pageOfGames("c", 10, 60)...)...)
+	stepHomeRetryUntil(t, r, func() bool {
+		return frameHas(r.Frame(), "of 63") && r.Destination().Label == want
+	})
+	if first, _, _ := shelfRange(t, r); first == 1 {
+		t.Fatalf("still on the first page, which no longer holds %q", want)
+	}
+}
+
+// A reread that no longer lists the selected game leaves no game selected
+// for A to start: the focus goes to the rail.
+func TestHomeRereadSelectsNothingWhenTheGameIsGone(t *testing.T) {
+	svc := &revisionServices{}
+	svc.setLibrary(1, pageOfGames("c", 10, 60)...)
+	r := newRoom(t, examplePack(t, "example.home"), Options{
+		Width: 1280, Height: 720, Services: svc,
+		StorePath: filepath.Join(t.TempDir(), "home.state.json"),
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "of 60") })
+	r.Hover("cover:2")
+	if got := r.Destination().Label; got != "c11" {
+		t.Fatalf("selected %q, want c11", got)
+	}
+
+	games := pageOfGames("c", 10, 60)
+	svc.setLibrary(2, append(games[:1:1], games[2:]...)...)
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "of 59") })
+	stepHomeRetryFor(t, r, 10)
+	if d := r.Destination(); regexp.MustCompile(`^c\d\d$`).MatchString(d.Label) {
+		t.Fatalf("after c11 was removed, game %q is selected", d.Label)
 	}
 }
