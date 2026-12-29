@@ -9,39 +9,53 @@ import shutil
 import subprocess
 import sys
 
-from run import HERE, RTL
+from run import HERE, PLAYER, RTL
 from boards.de25nano import build as board
 from scripts.quartus_tools import held_quartus_lease
 
 TOP = "fes_sst1_de25"
-VIRTUAL = ("reset", "memory_ready", "vblank", "host_valid", "host_ready", "host_addr[*]",
-           "host_data[*]", "status[*]", "fault", "mem_fault", "fault_addr[*]", "awaddr[*]",
+ROM_TOP = "fes_sst1_rom_de25"
+HOST = ("host_valid", "host_ready", "host_addr[*]", "host_data[*]")
+VIRTUAL = ("status[*]", "fault", "mem_fault", "fault_addr[*]", "awaddr[*]",
            "araddr[*]", "awlen[*]", "arlen[*]", "awvalid", "wvalid", "wlast", "arvalid",
            "rready", "bready", "wdata[*]", "wstrb[*]", "awready", "wready", "arready",
            "rvalid", "rlast", "bvalid", "bresp[*]", "rresp[*]", "rdata[*]")
 
 
-def prepare(out):
+def prepare(out, rom=None):
+    top = ROM_TOP if rom else TOP
+    rtl = RTL + PLAYER if rom else RTL
+    pins = ("reset", "memory_ready", "vblank") + (("done",) if rom else HOST) + VIRTUAL
+    if rom:
+        with rom.open("rb") as src:
+            image = src.read(8192 * 15 + 1)
+        if not re.fullmatch(rb"(?:[a-f0-9]{5}[048c][a-f0-9]{8}\n){1,8192}", image):
+            raise ValueError("expected 1 to 8192 aligned 56-bit replay words from --rom-out")
     out.mkdir(parents=True, exist_ok=False)
     (out / "OWNER").write_text("owner: FES / DE25 Voodoo / fit.py\n"
                                "purpose: internal timing and utilization measurement\n"
                                "when: measurement recorded\n")
     sources = []
-    for name in RTL:
+    for name in rtl:
         data = (HERE / name).read_bytes()
         (out / name).write_bytes(data)
         sources.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
+    if rom:
+        (out / "replay.hex").write_bytes(image)
+        sources.append(f"{hashlib.sha256(image).hexdigest()}  replay.hex\n")
     (out / "rtl.sha256").write_text("".join(sources))
     series = board.quartus_metadata()["series"]
-    (out / f"{TOP}.qpf").write_text(f'QUARTUS_VERSION = "{series}"\nPROJECT_REVISION = "{TOP}"\n')
-    settings = [("FAMILY", '"Agilex 5"'), ("DEVICE", board.DEVICE), ("TOP_LEVEL_ENTITY", TOP),
+    (out / f"{top}.qpf").write_text(f'QUARTUS_VERSION = "{series}"\nPROJECT_REVISION = "{top}"\n')
+    settings = [("FAMILY", '"Agilex 5"'), ("DEVICE", board.DEVICE), ("TOP_LEVEL_ENTITY", top),
                 ("PROJECT_OUTPUT_DIRECTORY", "output_files"), ("NUM_PARALLEL_PROCESSORS", "4"),
                 ("SEED", "1"), ("SDC_FILE", "clocks.sdc")]
-    settings.extend(("SYSTEMVERILOG_FILE", name) for name in RTL)
+    settings.extend(("SYSTEMVERILOG_FILE", name) for name in rtl)
     qsf = "".join(f"set_global_assignment -name {k} {v}\n" for k, v in settings)
+    if rom:
+        qsf += f"set_parameter -name WORDS {len(image)//15}\n"
     qsf += 'set_instance_assignment -name IO_STANDARD "1.1-V" -to clk\n'
-    qsf += "".join(f"set_instance_assignment -name VIRTUAL_PIN ON -to {{{p}}}\n" for p in VIRTUAL)
-    (out / f"{TOP}.qsf").write_text(qsf)
+    qsf += "".join(f"set_instance_assignment -name VIRTUAL_PIN ON -to {{{p}}}\n" for p in pins)
+    (out / f"{top}.qsf").write_text(qsf)
     (out / "clocks.sdc").write_text(
         "create_clock -name card -period 10.000 [get_ports clk]\n"
         "derive_clock_uncertainty\n"
@@ -50,10 +64,11 @@ def prepare(out):
         "set_input_delay -clock card -min 0.000 $data_inputs\n"
         "set_output_delay -clock card -max 0.000 [all_outputs]\n"
         "set_output_delay -clock card -min 0.000 [all_outputs]\n")
+    return top
 
 
-def check_reports(out):
-    prefix = out / "output_files" / TOP
+def check_reports(out, top):
+    prefix = out / "output_files" / top
     fit = prefix.with_suffix(".fit.summary").read_text()
     summary = prefix.with_suffix(".sta.summary").read_text()
     report = prefix.with_suffix(".sta.rpt").read_text(errors="replace")
@@ -75,13 +90,14 @@ def check_reports(out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path, help="fresh project directory")
+    parser.add_argument("--rom", type=Path, help="fit the optional replay source with this trace ROM")
     parser.add_argument("--quartus-root", default=os.environ.get("QUARTUS_ROOTDIR", ""))
     args = parser.parse_args()
     if not held_quartus_lease("pro"):
         parser.error("run through scripts/quartus_jobs.py with a Quartus Pro lease")
     tool, version = board.locate_quartus(args.quartus_root)
     out = args.output.resolve()
-    prepare(out)
+    top = prepare(out, args.rom)
     print(f"{version} / virtual pins / {out}", flush=True)
     for stage in ("syn", "fit", "sta"):
         if shutil.disk_usage(out).free < 30 * 1024**3:
@@ -90,8 +106,8 @@ def main():
         if stage == "sta":
             cmd.append("--multicorner")
         with (out / (stage + ".log")).open("w") as log:
-            subprocess.run([*cmd, TOP], cwd=out, check=True, stdout=log, stderr=subprocess.STDOUT)
-    check_reports(out)
+            subprocess.run([*cmd, top], cwd=out, check=True, stdout=log, stderr=subprocess.STDOUT)
+    check_reports(out, top)
 
 
 if __name__ == "__main__":

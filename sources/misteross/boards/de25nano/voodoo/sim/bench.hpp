@@ -19,8 +19,9 @@ struct Bench {
     uint32_t rng = 0x6353a0c1;
     bool offering = false;
 
-    explicit Bench(bool fifo_only = false) {
+    explicit Bench(bool fifo_only = false, unsigned rom_length = 0) {
         dut.fifo_only = fifo_only;
+        dut.rom_length = rom_length;
         reset();
     }
 
@@ -34,13 +35,15 @@ struct Bench {
         ram.drive(dut, cycles, true, 7);
         dut.clk = 0;
         dut.eval();
-        check(!dut.mem_valid && !dut.host_ready && !dut.awvalid && !dut.wvalid && !dut.arvalid,
+        check(!dut.mem_valid && !dut.host_ready && !dut.awvalid && !dut.wvalid && !dut.arvalid &&
+              !dut.rom_valid && !dut.rom_done,
               "transaction escaped during reset");
         dut.clk = 1;
         dut.eval();
         check(!dut.host_ready && !dut.occupancy && !dut.mem_valid && !dut.fault &&
               dut.status == 0x0ffff07f, "bad reset state");
         dut.reset = 0;
+        cycles = 0;
         accepted = issued = 0;
         offering = false;
     }
@@ -55,7 +58,7 @@ struct Bench {
               bool offer = true) {
         if (++cycles > 100'000'000) throw std::runtime_error("replay timeout");
         dut.clk = 0;
-        dut.host_valid = accepted < stream.size() && (offering || offer);
+        dut.host_valid = !dut.rom_length && accepted < stream.size() && (offering || offer);
         if (dut.host_valid) {
             dut.host_addr = stream[accepted].addr;
             dut.host_data = stream[accepted].data;
@@ -86,11 +89,20 @@ struct Bench {
             }
             ++issued;
         }
-        if (dut.host_valid) {
+        if (dut.rom_length) {
+            if (dut.rom_valid != (accepted < stream.size() && cycles > 1) ||
+                (dut.rom_valid && (dut.rom_addr != stream.at(accepted).addr ||
+                                   dut.rom_data != stream.at(accepted).data)))
+                throw std::runtime_error("ROM lost or changed write " + std::to_string(accepted));
+            if (dut.rom_done && (issued < stream.size() || busy() || !ram.idle()))
+                throw std::runtime_error("ROM completed before drain");
+        }
+        bool valid = dut.rom_length ? dut.rom_valid : dut.host_valid;
+        if (valid) {
             if (dut.host_ready) ++accepted;
             else ++host_stalls;
         }
-        offering = dut.host_valid && !dut.host_ready;
+        offering = valid && !dut.host_ready;
         ram.observe(dut, cycles, latency);
         dut.clk = 1;
         dut.eval();
@@ -112,6 +124,7 @@ struct Bench {
         }
         check(accepted == stream.size() && issued == accepted && !dut.mem_valid && !pending() &&
               !ram.held && ram.idle(), "early completion");
+        if (dut.rom_length) check(dut.rom_done && !dut.rom_valid, "ROM did not finish");
     }
 
     void require_success(const Stream& stream) const {

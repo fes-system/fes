@@ -1,0 +1,35 @@
+// Clock, calibration, retrace and memory are supplied by the bench or shell.
+// No host is needed to issue a short capture. Reset to run it again.
+module fes_sst1_rom_de25 #(
+    parameter int WORDS = 8192,
+    parameter logic [6:0] WINDOW = 0
+) (
+    input  logic clk, reset, memory_ready, vblank,
+    output logic done,
+    output logic [31:0] status,
+    output logic fault, mem_fault,
+    output logic [23:0] fault_addr,
+    output logic [29:0] awaddr, araddr,
+    output logic [7:0] awlen, arlen,
+    output logic awvalid, wvalid, wlast, arvalid, rready, bready,
+    output logic [255:0] wdata,
+    output logic [31:0] wstrb,
+    input  logic awready, wready, arready, rvalid, rlast, bvalid,
+    input  logic [1:0] bresp, rresp,
+    input  logic [255:0] rdata
+);
+    logic host_valid, host_ready;
+    logic [23:0] host_addr;
+    logic [31:0] host_data;
+
+    fes_sst1_player #(.DEPTH(WORDS)) player (
+        .clk, .reset, .length(14'(WORDS)), .host_valid, .host_ready, .host_addr, .host_data,
+        .busy(status[9]), .failed(fault || mem_fault), .done
+    );
+    fes_sst1_de25 #(.WINDOW(WINDOW)) board (
+        .clk, .reset, .memory_ready, .vblank, .host_valid, .host_ready, .host_addr, .host_data,
+        .status, .fault, .mem_fault, .fault_addr, .awaddr, .araddr, .awlen, .arlen,
+        .awvalid, .wvalid, .wlast, .arvalid, .rready, .bready, .wdata, .wstrb,
+        .awready, .wready, .arready, .rvalid, .rlast, .bvalid, .bresp, .rresp, .rdata
+    );
+endmodule

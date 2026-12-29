@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 
@@ -14,6 +15,7 @@ from scripts import verilator_tools  # noqa: E402
 
 RTL = ("fes_sst1_pkg.sv", "fes_sst1_fifo.sv", "fes_sst1_plane.sv",
        "fes_sst1_texture.sv", "fes_sst1_raster.sv", "fes_sst1.sv", "fes_sst1_de25.sv")
+PLAYER = ("fes_sst1_player.sv", "fes_sst1_rom_de25.sv")
 TOP = "fes_sst1_tb"
 
 # Captures are external inputs, never fetched by the build. Prefix lengths
@@ -38,6 +40,45 @@ def verify(path, expected):
         raise ValueError(f"{path}: expected SHA-256 {expected}, got {actual}")
 
 
+def replay_rom(exe, src, dest, image=None):
+    subprocess.run([exe, "--trace", src, "--rom-out", dest], check=True, timeout=120)
+    options = ["--image", image] if image else []
+    subprocess.run([exe, "--trace", src, "--rom-in", dest, *options], check=True, timeout=120)
+
+
+def write_capture(src, commands):
+    header = struct.pack("<16I", 0x564f4f44, 1, 1, 4, 4, 1, 0, 0, 0, 0, 0, len(commands), 0, 0, 0, 0)
+    src.write_bytes(header + b"".join(struct.pack("<6I", 0, 0, 0, a, d & 0xffffffff, n)
+                                      for a, d, n in commands))
+
+
+def offline_rom(exe, out):
+    # A full 8192-word ROM from a small RLE input. A clear blocks dequeue
+    # long enough to fill the FIFO. The final swap must wait for retrace.
+    commands = [(0x110, 0x4201, 1), (0x118, 320, 1), (0x11c, 240, 1),
+                (0x148, 0x1e90ff, 1), (0x124, 0, 1), (0x120, 0, 8186), (0x128, 1, 1)]
+    src = out / "clear.bin"
+    write_capture(src, commands)
+    replay_rom(exe, src, out / "clear.hex")
+
+    # A self-contained, fixed-point first frame. Coordinates are in 1/16
+    # pixels, colours and per-pixel derivatives are in units of 1/4096.
+    commands = [(0x110, 0x4301), (0x118, 640), (0x11c, 480), (0x148, 0), (0x124, 0),
+                (0x104, 1 << 26),
+                (0x08, 320*16), (0x0c, 48*16), (0x10, 64*16), (0x14, 432*16),
+                (0x18, 576*16), (0x1c, 432*16),
+                (0x20, 255*4096), (0x24, 0), (0x28, 0),
+                (0x40, 0), (0x44, -2040), (0x48, 2040),
+                (0x60, -2720), (0x64, 1360), (0x68, 1360),
+                (0x80, 1 << 31), (0x128, 1)]
+    src = out / "triangle.bin"
+    write_capture(src, [(a, d, 1) for a, d in commands])
+    image = out / "triangle.ppm"
+    replay_rom(exe, src, out / "triangle.hex", image)
+    verify(image, "63b64638f3293c1b26defdf569e4379a95da352ae0fcbe7234a2477c3195cbf6")
+    print(f"Offline triangle -> {image}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verilator", default=os.environ.get("VERILATOR", "verilator"))
@@ -54,7 +95,7 @@ def main():
                                    "when: simulation results no longer needed\n")
     cmd = [args.verilator, "-Wall", "--assert", "--cc", "--exe", "--build", "-j", "2",
            "--Mdir", str(out), "--top-module", TOP, "-CFLAGS", "-std=c++17 -O2",
-           *[HERE / name for name in RTL], HERE / "sim" / (TOP + ".sv"),
+           *[HERE / name for name in RTL + PLAYER], HERE / "sim" / (TOP + ".sv"),
            *[HERE / "sim" / name for name in ("replay.cpp", "reference.cpp", "tests.cpp")]]
     log = out / "build.log"
     with log.open("w") as f:
@@ -64,14 +105,16 @@ def main():
         raise ValueError(f"Verilator failed, see {log}")
     exe = out / ("V" + TOP)
     subprocess.run([exe], check=True, timeout=120)
+    offline_rom(exe, out)
     if args.captures:
         for name, (prefix, digest, image_digest) in CAPTURES.items():
             src = args.captures / (name + ".bin")
             verify(src, digest)
             image = out / (name + ".ppm")
             print(f"{src} -> {image}", flush=True)
-            for options in (["--fifo-only"], ["--records", str(prefix)], ["--image", image]):
+            for options in (["--fifo-only"], ["--records", str(prefix)]):
                 subprocess.run([exe, "--trace", src, *options], check=True, timeout=120)
+            replay_rom(exe, src, out / (name + ".hex"), image)
             verify(image, image_digest)
 
 

@@ -443,9 +443,10 @@ initialize edge, colour and texture planes. The rasterizer skips empty
 A single TMU reads A8 texels through a 32-line MLAB cache. Blending can
 read the destination beat. The LPDDR4 B AXI manager allows eight pending
 writes and waits for their responses before a read or a buffer swap.
-The bench drives the card without a guest CPU and models an 8 MiB memory
-window. The virtual-pin fit has no shell, physical memory or display
-connection.
+The bench models an 8 MiB memory window and compares direct host writes
+with a synthesizable 56-bit ROM player. This optional driver can issue up
+to 8,192 writes from a local capture without a guest CPU. The virtual-pin
+fits have no shell, physical memory or display connection.
 
 The standard ZX81 machine/control/capture is `cores/fes-zx81/rtl/fes_zx81_core.v`.
 The DE10 `top.v` supplies its clocks, HPS GP transport, HDMI, audio serializer,

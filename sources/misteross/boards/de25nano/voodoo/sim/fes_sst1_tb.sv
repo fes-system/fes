@@ -7,6 +7,10 @@ module fes_sst1_tb (
     output logic host_ready,
     input logic [23:0] host_addr,
     input logic [31:0] host_data,
+    input logic [13:0] rom_length,
+    output logic rom_done, rom_valid,
+    output logic [23:0] rom_addr,
+    output logic [31:0] rom_data,
     output logic issued,
     output logic [23:0] issued_addr,
     output logic [31:0] issued_data,
@@ -32,10 +36,16 @@ module fes_sst1_tb (
     logic [23:0] addr;
     logic [31:0] data;
     logic [6:0] used;
+    wire play = rom_length != 0;
+    fes_sst1_player player (
+        .clk, .reset, .length(rom_length), .host_valid(rom_valid), .host_ready(card_ready),
+        .host_addr(rom_addr), .host_data(rom_data),
+        .busy(status[9]), .failed(fault || mem_fault), .done(rom_done)
+    );
 
     fes_sst1_de25 board (
-        .clk, .reset, .memory_ready, .vblank, .host_valid(host_valid && !fifo_only),
-        .host_ready(card_ready), .host_addr, .host_data,
+        .clk, .reset, .memory_ready, .vblank, .host_valid(play ? rom_valid : host_valid && !fifo_only),
+        .host_ready(card_ready), .host_addr(play ? rom_addr : host_addr), .host_data(play ? rom_data : host_data),
         .status, .fault, .mem_fault, .fault_addr,
         .awaddr, .araddr, .awlen, .arlen, .awvalid, .wvalid, .wlast, .arvalid,
         .rready, .bready, .wdata, .wstrb, .awready, .wready, .arready,

@@ -4,8 +4,9 @@ Drive `fes_sst1_de25` with the **32-bit writes a driver makes to an SST-1 card**
 A host feeds offsets and data through a 64-entry FIFO. The card owns the
 registers, triangle setup, texture sampling, pixel operations and buffer swaps.
 This lets a testbench, a future HPS feeder or a guest PCI bridge use the same
-hardware interface. There is no x86, Glide implementation, display output or
-kit package in this diagnostic.
+hardware interface. A [single-shot ROM player](fes_sst1_player.sv) can drive
+the FIFO entirely in hardware. There is no x86, Glide implementation,
+display output or kit package in this diagnostic.
 
 The RTL and the test renderer here are original FES code. Register semantics
 come from the [Voodoo Graphics specification, revision 1.60](https://vgamuseum.info/images/doc/3dfx/voodoo_graphics.pdf)
@@ -29,7 +30,14 @@ trace decoding and malformed files, FIFO wrap and saturation, clipped RGB
 and depth clears, two triangles sharing pixel centres, 64 gradient cases,
 A8 download and filtering, texture replacement, independent AXI stalls,
 response errors, a reset during a stalled write, retrace intervals, pending
-swaps and faults. It runs without a ROM, a network or a guest OS.
+swaps and faults. It needs no external ROM, network or guest OS.
+
+The test generates a **23-write triangle** in `build/sim/de25-voodoo/`.
+Inspect `triangle.bin` for the v1 capture, `triangle.hex` for the synthesized
+player's input and `triangle.ppm` for the actual simulated RGB565 frame
+after the swap. [The command list](run.py) sets the clip, clears the back
+buffer, supplies the vertices and colour gradients, then draws and swaps.
+A second seven-record input expands to 8,192 writes to exercise a full ROM.
 
 For integration, put the four binary files from the
 [pinned capture set](https://github.com/fayalalebrun/SpinalVoodoo/tree/92c56afa0e98763ccd794cd39512cad2822bd86e/traces)
@@ -50,12 +58,16 @@ python3 scripts/verilator_jobs.py run --stay --jobs 2 --label sst1-captures -- \
 
 `run.py` checks the input SHA-256, exercises the isolated FIFO, draws the
 prefix ending before the first TMU0 upload, then draws the **entire**
-stream through its original swap. It checks the resulting displayed P6
-image against a regression hash. Outputs live in `build/sim/de25-voodoo/`
-by default. Use `--build-dir` to choose another working directory.
+stream through its original swap. After successful direct replay it exports
+the expanded writes as `.hex`, drives the same card from that ROM and checks
+the resulting displayed P6 image against a regression hash. Outputs live in
+`build/sim/de25-voodoo/` by default. Use `--build-dir` to choose another
+working directory.
 
-Every draw runs once without stalls and once with a fixed seed for host gaps,
-memory backpressure and response delays. The bench checks accepted writes at
+Every draw runs once without stalls and once with a fixed seed for memory
+backpressure and response delays. Host runs also introduce random gaps.
+The ROM runs as fast as the card accepts writes, including a reset while
+the first word is stalled during calibration. The bench checks accepted writes at
 dequeue, occupancy, status, response ordering and stalled request stability.
 It compares the two runs and checks all three surfaces and texture memory
 against [a separate C++ model](sim/reference.cpp) that evaluates each sample
@@ -78,6 +90,10 @@ python3 scripts/verilator_jobs.py run --stay --jobs 2 --label sst1-trace -- \
   Gouraud triangle. `--buffer` takes the physical surface number, 0 or 1.
 * `--fifo-only` checks transport alone in a separate instance of the same
   FIFO. It never submits writes to the renderer or produces an image.
+* `--rom-out FILE.hex` exports a successful draw of up to 8,192 expanded
+  writes. On a subsequent run `--rom-in FILE.hex` checks that the ROM matches
+  the input trace and drives the stalled run from that ROM. Combine it with
+  `--image FILE.ppm` to inspect the result.
 
 The reader accepts a 64-byte little-endian v1 SST-1 header with one TMU
 and 24-byte entries for aligned register, LFB or texture dword writes
@@ -106,6 +122,13 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   reads empty. A swap waits for previous writes to drain and optionally for
   rising edges of `vblank`. `fault` and `fault_addr` latch at the first
   unsupported transaction. Reset is required to continue.
+* The [optional ROM top](fes_sst1_rom_de25.sv) replaces the host with an
+  M20K ROM. Each line of `replay.hex` contains six hexadecimal address digits
+  followed by eight data digits. The first line is word zero. `WORDS` is the
+  line count. The player runs once after reset and holds its current word
+  while the host port stalls. `done` requires all words accepted, the card
+  idle and both fault outputs clear. It stays high until reset. The test
+  shell must still provide memory, calibration and retrace.
 * The [DE25 adapter](fes_sst1_de25.sv) drives a single-ID AXI4 manager
   for FPGA LPDDR4 B. The shell supplies INCR, ID zero and 32-byte beat
   size. `WINDOW` selects an 8 MiB region in the bank. Every burst has one
@@ -155,10 +178,16 @@ a fresh output directory for a local diagnostic.
 ```sh
 python3 scripts/quartus_jobs.py run --edition pro --stay --cap-minutes 30 --label sst1-fit -- \
     python3 boards/de25nano/voodoo/fit.py --output /path/to/fresh-project
+
+python3 scripts/quartus_jobs.py run --edition pro --stay --cap-minutes 30 --label sst1-rom -- \
+    python3 boards/de25nano/voodoo/fit.py --output /path/to/fresh-rom-project \
+        --rom build/sim/de25-voodoo/triangle.hex
 ```
 
-The recipe copies and hashes the seven RTL files, uses one 100 MHz clock,
-fits virtual data pins on the DE25 device, and checks multicorner setup,
+The first recipe copies and hashes the seven card RTL files. The second
+adds the two player files and the selected local ROM. Both use one 100 MHz
+clock, fit virtual data pins on the DE25 device and check multicorner setup,
 hold, pulse width and constraint coverage. The clock pin is fitter-selected.
-Board reset release, the LPDDR4 controller, scanout and host integration are outside this
-measurement. The recipe stops before assembly and cannot program a kit.
+Board reset release, the LPDDR4 controller, scanout and host integration
+are outside this measurement. Both recipes stop before assembly and cannot
+program a kit.
