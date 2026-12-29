@@ -7273,7 +7273,12 @@ Stable and Nightly (Experimental holds test images only and is not offered;
 the same page turns the built-in `org.fes.experimental` source on or off. That
 source lists untested builds of single cores, ignores the update channel, and
 can't be removed; an installed core is updated only from the source it came
-from ([ADR 0017](../../../docs/adr/0017-experimental-cores-feed.md)). **Settings ›
+from ([ADR 0017](../../../docs/adr/0017-experimental-cores-feed.md)). Kit software
+and the OS image follow the channel by themselves (`launcherKitSoftware` and
+`launcherOSImage`, a check soon after start and then hourly). While
+`/media/fat/fogcast/pool-updates` exists (`kitdev.PoolUpdates`), neither checks,
+because only the test pool updates that kit; installing from Settings still works,
+and an OS image trial is still confirmed. **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
 ready compatible core, room, and theme updates via **Update all compatible**
 (with nothing queued yet it checks first, and the status line ends on what the
