@@ -731,7 +731,7 @@ def fpga_cores(path):
                 return ('pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 computer mailbox consumers'
             if name == 'fes_display_plane.v':
                 return ('pcxt', 'pc386', 'pcp5'), 'DE25 display-plane consumers'
-        if (parts[2] in ('scanout', 'display', 'combined', 'hps')
+        if (parts[2] in ('scanout', 'display', 'combined', 'hps', 'ip')
                 or parts[2:] in (('build.py',), ('quartus.lock',), ('producers', '__init__.py'))):
             return ('menu', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4', 'cdi'), 'shared DE25 board, scanout, HPS and Quartus closure'
         return (), 'standalone DE25-Nano diagnostic; FPGA software tests; no existing core consumer'

@@ -205,8 +205,7 @@ class VendorReferenceTests(unittest.TestCase):
         members = {name: b'locked test member' for name in reference.MEMBERS}
         with mock.patch.object(reference, 'MEMBERS', {n: reference.sha(x) for n, x in members.items()}), \
                 mock.patch.object(reference, 'pins', return_value=self.expected['pins']), \
-                mock.patch.object(reference.display, 'retarget_pll', return_value=(b'pll', None)), \
-                mock.patch.object(reference.display, 'pll_parameters', return_value=self.expected['pll_parameters']):
+                mock.patch.object(reference.display, 'expected_pll', return_value=self.expected['pll_parameters']):
             silent = reference.profile(members)
             stereo = reference.profile(members, stereo=audio)
         self.assertNotIn('transmitter_audio', silent)
@@ -233,7 +232,8 @@ class VendorReferenceTests(unittest.TestCase):
         stock_lut = self.expected['transmitter_lut']
         qsf = (self.project / 'golden_top.qsf').read_bytes()
         stock_device = b'<ipxact:value>A5EB013BB23BE4SR1</ipxact:value>'
-        params = dict(self.expected['pll_parameters'], system_info_device_component='A5EB013BB23BE4SR1')
+        own = {key: before for key, (before, _) in reference.display.OWN_PLL_SETTINGS.items()}
+        params = {key: value for key, value in {**self.expected['pll_parameters'], **own}.items() if value is not None}
         pll = (b'<component xmlns:ipxact="http://www.accellera.org/XMLSchema/IPXACT/1685-2014" '
                b'xmlns:a="http://www.altera.com/XMLSchema/IPXact2014/extensions">'
                b'<a:altera_module_parameters><ipxact:parameters>' +
@@ -258,7 +258,7 @@ class VendorReferenceTests(unittest.TestCase):
                 shutil.copytree(src, tree / name)
             else:
                 shutil.copyfile(src, tree / name)
-        (tree / 'fes_combined/sys_pll.ip').write_bytes(reference.display.retarget_pll(pll)[0])
+        self.assertEqual(reference.display.expected_pll(pll), self.expected['pll_parameters'])
 
         parameters = {'core_id': 'fes.dreamcast', 'hdmi_output_policy': reference.POLICY,
                       'programming_profile': 'de25-linux-dreamcast-v1',

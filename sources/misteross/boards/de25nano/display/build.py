@@ -29,6 +29,7 @@ SOURCE_PATHS = {name: HERE / name for name in LOCAL}
 SOURCE_PATHS.update({"board_build.py": HERE.parent / "build.py",
     "fes_de25_top_reset.v": HERE.parent / "hps/fes_de25_top_reset.v",
     "golden_top.qsf": HERE.parent / "hps/golden_top.qsf",
+    "ip_files.tcl": HERE.parent / "ip/ip_files.tcl",
     "fes_de25_scanout_hdmi_config.v": HERE.parent / "scanout/fes_de25_scanout_hdmi_config.v",
     "fes_splash_core.v": MISTEROSS / "cores/fes-splash/rtl/fes_splash_core.v",
     "fes_menu_reader.v": HERE.parent / "shared-rtl/fes_menu_reader.v",
@@ -80,29 +81,61 @@ def pll_parameters(source):
             for item in tree.findall(".//a:altera_module_parameters/i:parameters/i:parameter", NS)}
 
 
-def retarget_pll(source):
+# How the settings of our own pixel PLL differ from the vendor's file, which came
+# from an older version of the same IP. None of them reaches the generated PLL:
+# they are the second output and the fractional and cascade modes, all unused.
+OWN_PLL_SETTINGS = {
+    "system_info_device_component": ("A5EB013BB23BE4SR1", DEVICE),
+    "gui_cascade_outclk_index": ("5", "0"),
+    "gui_frac_multiply_factor": ("1", "0"),
+    "gui_fractional_cout": ("32", "24"),
+    "gui_output_clock_frequency1": ("12.288", "100.0"),
+    "gui_output_clock_frequency_ps1": ("81380.208", "10000.0"),
+    "hp_qsys_scripting_mode": ("false", "true"),
+    "gui_divide_factor_d": (None, "0"),
+    "gui_location_type_g1": (None, "General Purpose"),
+    "gui_multiply_fraction": (None, "0.0"),
+    "gui_pll_type_g1": (None, "gppll"),
+    "gui_set_fractional": (None, "FRAC_OFF"),
+    "gui_set_freq": (None, "FREQ_OUT"),
+    "gui_set_locked_as_reset": (None, "false"),
+    "gui_use_fractional_division": (None, "false"),
+    "gui_use_slvs_refclk": (None, "false"),
+    "gui_use_slvs_refclk1": (None, "false"),}
+
+
+def expected_pll(source):
+    """The settings our sys_pll.ip must have: the vendor's with the reviewed differences."""
     parameters = pll_parameters(source)
-    expected = {"system_info_device_component": "A5EB013BB23BE4SR1",
-                "gui_reference_clock_frequency": "50.0", "gui_output_clock_frequency0": "74.25",
+    contract = {"gui_reference_clock_frequency": "50.0", "gui_output_clock_frequency0": "74.25",
                 "gui_number_of_clocks": "1", "gui_use_locked": "true",
-                "gui_phase_shift0": "0.0", "gui_duty_cycle0": "50.0"}
-    if any(parameters.get(key) != value for key, value in expected.items()):
+                "gui_phase_shift0": "0.0", "gui_duty_cycle0": "50.0",
+                **{key: before for key, (before, _) in OWN_PLL_SETTINGS.items()}}
+    if any(parameters.get(key) != value for key, value in contract.items()):
         raise ValueError("vendor 720p PLL contract changed")
-    before = b"<ipxact:value>A5EB013BB23BE4SR1</ipxact:value>"
-    # The wrapper carries the target in both module and system metadata.
-    if source.count(before) != 2:
-        raise ValueError("vendor PLL device metadata patch target changed")
-    result = source.replace(before, ("<ipxact:value>" + DEVICE + "</ipxact:value>").encode())
-    return result, {"parameters": ["system_info_device_component", "system/device"],
-                    "before": expected["system_info_device_component"], "after": DEVICE}
+    return {**parameters, **{key: after for key, (_, after) in OWN_PLL_SETTINGS.items()}}
 
 
-def retarget_reset(source):
-    before = b"<ipxact:value>A5EB013BB23BE4SR1</ipxact:value>"
-    if source.count(before) != 1 or pll_parameters(source).get("DEVICE_FAMILY") != "Agilex 5":
-        raise ValueError("vendor reset-release device/family contract changed")
-    return source.replace(before, ("<ipxact:value>" + DEVICE + "</ipxact:value>").encode()), {
-        "parameter": "system/device", "before": "A5EB013BB23BE4SR1", "after": DEVICE}
+def expected_reset(source):
+    parameters = pll_parameters(source)
+    if parameters.get("DEVICE_FAMILY") != "Agilex 5":
+        raise ValueError("vendor reset-release family contract changed")
+    return parameters
+
+
+def ip_file_command(qsys, folder, *names):
+    """Make folder/NAME.ip for each name from the installed Quartus's own IP."""
+    return [qsys, "--quartus-project=none", "--cmd=set folder {%s}; set files {%s}" % (
+        Path(folder).resolve(), " ".join(names)), "--script=" + str(Path(folder).resolve() / "ip_files.tcl")]
+
+
+def check_ip_file(path, expected):
+    """A made file must have exactly the expected settings and the SCS device."""
+    source = Path(path).read_bytes()
+    actual = pll_parameters(source)
+    if actual != expected or b"<ipxact:value>" + DEVICE.encode() + b"</ipxact:value>" not in source:
+        changed = sorted(key for key in actual.keys() | expected.keys() if actual.get(key) != expected.get(key))
+        raise ValueError(f"{Path(path).name} differs from its reviewed settings: {', '.join(changed) or 'device'}")
 
 
 def retarget_menu_ram(source):
@@ -141,8 +174,8 @@ def prepare(archive, mode, output=None, revision=None):
         raise ValueError("board pins differ from the vendor HDMI reference")
     if pin_assignments(baseline) != pins or not re.search(r"-name DEVICE " + DEVICE + r"\s", baseline):
         raise ValueError("board pins differ from the SCS golden board")
-    pll, repair = retarget_pll(vendor["sys_pll.ip"])
-    reset, reset_repair = retarget_reset(vendor["agilex_reset_release.ip"])
+    ip_parameters = {"sys_pll.ip": expected_pll(vendor["sys_pll.ip"]),
+                     "agilex_reset_release.ip": expected_reset(vendor["agilex_reset_release.ip"])}
     if output is None:
         directory = MISTEROSS / "build/diagnostic/de25nano-display"
         directory.mkdir(parents=True, exist_ok=True)
@@ -152,17 +185,10 @@ def prepare(archive, mode, output=None, revision=None):
         output.mkdir(parents=True, exist_ok=False)
     project = output / "project"
     project.mkdir()
-    for name, data in vendor.items():
-        path = output / "vendor" / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-    (output / "vendor/scs-golden.qsf").write_text(baseline)
     for name, data in sources.items():
         if name != "golden_top.qsf":  # another project's; pins.qsf has what this one needs
             (project / name).write_bytes(data)
     (project / "fes_menu_reader_de25.v").write_bytes(reader)
-    for name in VENDOR_FILES[1:]:
-        (project / name).write_bytes(pll if name == "sys_pll.ip" else reset)
     (project / "pins.qsf").write_text(pins)
     (project / (PROJECT + ".qpf")).write_text(f'QUARTUS_VERSION = "26.3.0"\nPROJECT_REVISION = "{PROJECT}"\n')
     assignments = '\n'.join('set_global_assignment -name ' + name + ' ' + value for name, value in (
@@ -182,7 +208,7 @@ def prepare(archive, mode, output=None, revision=None):
     inputs = {**identity, "board": "de25_nano", "device": DEVICE, "mode": mode, "diagnostic_only": True,
         "source_sha256": {name: sha(data) for name, data in sources.items()},
         "vendor_archive": lock["archive"], "vendor_source_sha256": {name: sha(data) for name, data in vendor.items()},
-        "reviewed_pll_device_repair": repair, "reviewed_reset_release_device_repair": reset_repair,
+        "ip_parameters": ip_parameters,
         "reviewed_menu_ram_hint_repair": reader_repair,
         "video": {"pixel_clock_hz": 74250000, "h_total": 1650, "v_total": 750},
         "hps": False, "ddr": False, "gp": False, "runtime_menu": False,
@@ -208,10 +234,14 @@ def run(command, project, log):
 def compile_project(output, tool, version):
     project = output / "project"
     (output / "quartus-version.txt").write_text(version + "\n")
+    expected = json.loads((output / "inputs.json").read_text())["ip_parameters"]
+    run(ip_file_command(tool.parents[2] / "qsys/bin/qsys-script", project, *(Path(name).stem for name in expected)),
+        project, output / "ip-files.log")
+    for name, parameters in expected.items():
+        check_ip_file(project / name, parameters)
     generate = [tool.with_name("quartus_ipgenerate"), "--generate_project_ip_files", "--synthesis=verilog", PROJECT]
-    expected = {name: pll_parameters((project / name).read_bytes()) for name in ("sys_pll.ip", "agilex_reset_release.ip")}
     run(generate, project, output / "ip-generation.log")
-    # Only the intended device selection may change the vendor PLL parameters.
+    # Generation must not change the settings that were just checked.
     changes = {}
     for name, parameters in expected.items():
         actual = pll_parameters((project / name).read_bytes())
@@ -221,7 +251,7 @@ def compile_project(output, tool, version):
             changes[name] = delta
     (output / "ip-parameter-review.json").write_text(json.dumps(changes, indent=2, sort_keys=True) + "\n")
     if changes:
-        raise ValueError("IP generation changed original PLL/reset parameters; retained review")
+        raise ValueError("IP generation changed PLL/reset parameters; retained review")
     command = [tool, "--flow", "compile", PROJECT]
     run(command, project, output / "compile.log")
     if any(pll_parameters((project / name).read_bytes()) != parameters for name, parameters in expected.items()):

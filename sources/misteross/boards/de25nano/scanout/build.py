@@ -360,7 +360,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     inputs.pop("base_revision", None); inputs.update(selected)
     inputs["functional_snapshot_sha256"] = {name: sha(data) for name, data in sources.items()}
     inputs["combined_display"] = {name: value for name, value in inputs["combined_display"].items()
-        if name in ("vendor_source_sha256", "reviewed_pll_device_repair",
+        if name in ("vendor_source_sha256",
                     "pixel_pll_parameters", "pixel_clock_hz", "configuration_release",
                     "warm_reset_ack_n", "debug_paths")}
     inputs["combined_display"].update(mode="allocated-buffer-scanout", ddr_scanout=True, runtime_menu=False)

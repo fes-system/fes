@@ -34,14 +34,13 @@ SOF digest, exact source revision/tool commands and report/SDC hashes.
 The runner never programs a device, creates a JIC or writes flash.
 
 The complete vendor ZIP is SHA-256 locked; extraction uses the exact bytes
-that were hashed. Only source inputs from Terasic's
-`Demonstration/FPGA/HDMI_ASx4/` are selected: its 50 to 74.25 MHz PLL and
-Reset Release IP. Generated IP HDL and
-vendor SOFs are excluded. The reference's device metadata targets
-`A5EB013BB23BE4SR1`; preparation guards and records correction of the PLL's
-two device fields and Reset Release's one device field to SCS. The 74.25 MHz
-output, zero phase and 50 MHz reference are unchanged. Original PLL/reset
-module parameters must survive generation/compile; changes fail with a
+that were hashed. Terasic's `Demonstration/FPGA/HDMI_ASx4/` is only a reference; none
+of its files enter the project. [`../ip/ip_files.tcl`](../ip/ip_files.tcl) makes
+the 50 to 74.25 MHz PLL and the Reset Release IP from the installed Quartus. Every
+setting must equal the reference's, except for the ones that
+`OWN_PLL_SETTINGS` in `build.py` lists with both values: the device, and unused
+settings that a newer version of the IP adds or defaults differently. The
+settings must also survive generation and compile; a change fails with a
 retained review. The FPGA sets up the ADV7513 with our own
 [`fes_de25_scanout_hdmi_config.v`](../scanout/README.md).
 

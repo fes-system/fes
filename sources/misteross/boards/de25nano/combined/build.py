@@ -22,6 +22,7 @@ ROOT = HERE.parents[4]
 BOARD = "sources/misteross/boards/de25nano/"
 HPS = BOARD + "hps/"
 DISPLAY = BOARD + "display/"
+IP_FILES = BOARD + "ip/ip_files.tcl"
 COMBINED = BOARD + "combined/"
 HDMI_CONFIG = BOARD + "scanout/fes_de25_scanout_hdmi_config.v"
 
@@ -54,6 +55,7 @@ def capture(revision=None):
     paths = {HPS + name for name in names} | {BOARD + "build.py", BOARD + "quartus.lock", COMBINED + "build.py"}
     paths.add("sources/misteross/scripts/quartus_tools.py")
     paths |= {DISPLAY + name for name in ("build.py", "vendor.lock.toml", "top.v", "clocks.sdc")}
+    paths.add(IP_FILES)
     paths |= {"sources/misteross/cores/fes-splash/rtl/fes_splash_core.v", HDMI_CONFIG}
     paths |= {BOARD + "shared-rtl/" + name + ".v"
               for name in ("fes_menu_reader", "fes_menu_video")}
@@ -166,11 +168,11 @@ def prepare(archive, mode, output=None, revision=None, *, hps_first=False):
         vendor = {name: package.read(prefix + name) for name in names}
     if display.pin_assignments((project / "golden_top.qsf").read_text()) != display.pin_assignments(vendor["golden_top.qsf"].decode()):
         raise ValueError("GHRD and selected display pin/IO assignments differ")
-    pll, pll_repair = display.retarget_pll(vendor["sys_pll.ip"])
+    pll = display.expected_pll(vendor["sys_pll.ip"])
     video, video_repair = derive_video(sources[DISPLAY + "top.v"])
     local = project / "fes_combined"
     local.mkdir()
-    files = {"video.v": video, "sys_pll.ip": pll,
+    files = {"video.v": video, "ip_files.tcl": sources[IP_FILES],
              "clocks.sdc": derive_constraints(sources[DISPLAY + "clocks.sdc"].decode()).encode(),
              Path(HDMI_CONFIG).name: sources[HDMI_CONFIG]}
     rtl = ["video.v", Path(HDMI_CONFIG).name]
@@ -210,9 +212,9 @@ def prepare(archive, mode, output=None, revision=None, *, hps_first=False):
     inputs.update(selected)
     inputs["combined_display"] = {"mode": mode, "hps_first": hps_first, "display_source_sha256": {name: sha(data) for name, data in files.items()},
         "vendor_source_sha256": {name: sha(data) for name, data in vendor.items()},
-        "reviewed_video_derivation": video_repair, "reviewed_pll_device_repair": pll_repair,
+        "reviewed_video_derivation": video_repair,
         "reviewed_menu_ram_hint_repair": menu_repair,
-        "pixel_pll_parameters": display.pll_parameters(pll), "pixel_clock_hz": 74250000,
+        "pixel_pll_parameters": pll, "pixel_clock_hz": 74250000,
         "configuration_release": "existing GHRD ninit_done; no second Reset Release IP",
         "prepared_top_before_sha256": sha(original_top), "prepared_top_after_sha256": sha(top.read_bytes()),
         "warm_reset_ack_n": "explicit constant1 (inactive); global quiesce/ownership barrier unsupported",
@@ -228,8 +230,12 @@ def prepare(archive, mode, output=None, revision=None, *, hps_first=False):
 
 def generate(output, hps, display, tool, version):
     directory = output / "hps"
-    hps.generate_project(directory, tool, version)
     expected = json.loads((directory / "inputs.json").read_text())["combined_display"]["pixel_pll_parameters"]
+    local = directory / "project/fes_combined"
+    hps.run_logged(display.ip_file_command(tool.parents[2] / "qsys/bin/qsys-script", local, "sys_pll"),
+                   directory / "project", directory / "pixel-pll.log", env=os.environ.copy())
+    display.check_ip_file(local / "sys_pll.ip", expected)
+    hps.generate_project(directory, tool, version)
     actual = display.pll_parameters((directory / "project/fes_combined/sys_pll.ip").read_bytes())
     if actual != expected:
         raise ValueError("generation changed selected pixel PLL parameters")
