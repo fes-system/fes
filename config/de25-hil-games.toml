@@ -68,6 +68,11 @@ mister = { coleco_bios = "ColecoVision/colecovision.rom" }
 
 # Jotego publishes the game descriptions in jtbin separately from jtcores.
 # The sets and QSound data come only from the host's private library.
+[cores."mister.jts16b"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/goldnaxe.zip", to = "mame/goldnaxe.zip" }]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Golden Axe (set 6, US) (8751 317-123A).mra", sha256 = "b4700605bb3146ef7e2589e066c834d7c17e5527cd42a48bf771f46b5ddf31b1" }
+
 [cores."mister.jtcps1"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/ffight.zip", to = "mame/ffight.zip" }]

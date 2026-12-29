@@ -310,7 +310,7 @@ func TestPCFirmwareNeedsNoSeparateROMSelection(t *testing.T) {
 			waitFirmwareCard(t, a)
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			if a.firmwareCard.Open || a.status != tc.label+" has no separate firmware to add." {
+			if a.firmwareCard.Open || a.status != tc.label+" has its firmware built in. There is nothing to add." {
 				t.Fatalf("PC firmware selection: card=%+v status=%q", a.firmwareCard, a.status)
 			}
 		})

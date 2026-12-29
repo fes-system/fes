@@ -111,6 +111,12 @@ func rootStatusFromReport(report catalog.RootReport) LibraryScanRoot {
 // StartLibraryScan starts an asynchronous scan of the configured library roots,
 // or returns the active scan status if one is already running.
 func (s *Service) StartLibraryScan(ctx context.Context) (LibraryScanStatus, error) {
+	return s.startLibraryScan(ctx, libraryScanScope{all: true})
+}
+
+// startLibraryScan starts a background scan of scope, or adds scope to the
+// one that is running.
+func (s *Service) startLibraryScan(ctx context.Context, scope libraryScanScope) (LibraryScanStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return LibraryScanStatus{}, err
 	}
@@ -118,21 +124,16 @@ func (s *Service) StartLibraryScan(ctx context.Context) (LibraryScanStatus, erro
 		return LibraryScanStatus{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	s.libraryMu.RLock()
+	configured, scannedBefore := len(s.roots) > 0, s.lastScanOK
+	s.libraryMu.RUnlock()
 
 	s.scanMu.Lock()
 	if s.closing {
 		s.scanMu.Unlock()
 		return LibraryScanStatus{}, canonicalError(protocol.CodeInternal, errCatalogClosing)
 	}
-	if s.scanActive {
-		s.scanStatusMu.Lock()
-		snapshot := cloneLibraryScanStatus(s.scanStatus)
-		s.scanStatusMu.Unlock()
-		s.scanMu.Unlock()
-		return snapshot, nil
-	}
-	roots := s.libraryRootsSnapshot()
-	if len(roots) == 0 {
+	if !configured && !scope.settings && !s.scanActive {
 		s.scanStatusMu.Lock()
 		next := LibraryScanStatus{
 			Generation:  s.scanStatus.Generation + 1,
@@ -147,19 +148,33 @@ func (s *Service) StartLibraryScan(ctx context.Context) (LibraryScanStatus, erro
 		s.scanMu.Unlock()
 		return snapshot, nil
 	}
+	s.queueLibraryScanLocked(scope)
+	if s.scanActive {
+		configured := s.scanRootsStatusLocked(libraryScanScope{})
+		s.scanStatusMu.Lock()
+		s.showQueuedLibraryScanLocked(configured)
+		snapshot := cloneLibraryScanStatus(s.scanStatus)
+		s.scanStatusMu.Unlock()
+		s.scanMu.Unlock()
+		return snapshot, nil
+	}
+	if !scannedBefore && s.interruptScan == nil {
+		// No root has a result yet: read the others after these.
+		s.scanQueue.rest.all = true
+	}
 	bgCtx, cancel := context.WithCancel(context.Background())
-
-	s.scanStatusMu.Lock()
-	generation := s.scanStatus.Generation + 1
-	s.scanGeneration = generation
 	s.scanActive = true
 	s.scanCancel = cancel
 	s.scanWG.Add(1)
+	rows := s.scanRootsStatusLocked(scope)
+	s.scanStatusMu.Lock()
+	generation := s.scanStatus.Generation + 1
+	s.scanGeneration = generation
 	s.scanStatus = LibraryScanStatus{
 		Generation: generation,
 		Running:    true,
 		StartedAt:  now,
-		Roots:      initialScanRoots(roots, "waiting"),
+		Roots:      rows,
 	}
 	snapshot := cloneLibraryScanStatus(s.scanStatus)
 	s.scanStatusMu.Unlock()
@@ -181,47 +196,37 @@ func (s *Service) runAsyncLibraryScan(bgCtx context.Context, cancel context.Canc
 		s.endCatalogScan()
 	}()
 
-	releaseSettings, err := s.acquireLibrarySettings(bgCtx)
+	release, err := s.acquireScanAdmission(bgCtx)
 	if err != nil {
 		s.finishAsyncLibraryScanError(generation, err)
 		return
 	}
-	defer releaseSettings()
-
-	if err := s.retireSupersededLibrariesWithAdmission(bgCtx); err != nil {
-		s.finishAsyncLibraryScanError(generation, err)
-		return
-	}
-
-	roots := s.libraryRootsSnapshot()
-	s.replaceAsyncScanRoots(generation, roots)
+	defer release()
 
 	onProgress := func(p catalog.ScanProgress) {
 		s.applyAsyncScanProgress(generation, p)
 	}
-	var report catalog.ScanReport
-	if progScanner, ok := s.scanner.(progressServiceScanner); ok {
-		report, err = progScanner.ScanWithProgress(bgCtx, roots, onProgress)
-	} else {
-		report, err = s.scanner.Scan(bgCtx, roots)
+	for {
+		round, scope := s.takeQueuedLibraryScan(bgCtx, generation)
+		report, err := s.scanRoots(bgCtx, round, scope, onProgress)
+		s.endScanRound()
+		if err != nil {
+			s.finishAsyncLibraryScanError(generation, err)
+			return
+		}
+		if s.finishAsyncLibraryScanSuccess(generation, report) {
+			return
+		}
 	}
-	if err != nil {
-		s.finishAsyncLibraryScanError(generation, err)
-		return
-	}
-	s.rememberScan(report)
-	s.rememberArcadeCores(bgCtx)
-	_ = s.ScanMedia(bgCtx)
-	s.finishAsyncLibraryScanSuccess(generation, report)
 }
 
-func (s *Service) replaceAsyncScanRoots(generation int64, roots []catalog.Root) {
+func (s *Service) replaceAsyncScanRoots(generation int64, roots []LibraryScanRoot) {
 	s.scanStatusMu.Lock()
 	defer s.scanStatusMu.Unlock()
 	if s.scanStatus.Generation != generation {
 		return
 	}
-	s.scanStatus.Roots = initialScanRoots(roots, "waiting")
+	s.scanStatus.Roots = roots
 }
 
 func (s *Service) applyAsyncScanProgress(generation int64, p catalog.ScanProgress) {
@@ -254,7 +259,9 @@ func (s *Service) applyAsyncScanProgress(generation int64, p catalog.ScanProgres
 	}
 }
 
-func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog.ScanReport) {
+// finishAsyncLibraryScanSuccess ends the scan, unless another root was asked
+// for while it ran: then it reports false and the scan goes on.
+func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog.ScanReport) bool {
 	byID := make(map[string]catalog.RootReport, len(report.Roots))
 	for _, r := range report.Roots {
 		byID[r.RootID] = r
@@ -265,7 +272,10 @@ func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog
 	s.scanStatusMu.Lock()
 	defer s.scanStatusMu.Unlock()
 	if s.scanStatus.Generation != generation {
-		return
+		return true
+	}
+	if !s.scanQueue.empty() {
+		return false
 	}
 	for i := range s.scanStatus.Roots {
 		id := s.scanStatus.Roots[i].RootID
@@ -285,6 +295,7 @@ func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = ""
+	return true
 }
 
 func (s *Service) finishAsyncLibraryScanError(generation int64, err error) {
