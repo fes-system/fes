@@ -169,3 +169,101 @@ func TestHomeRereadSelectsNothingWhenTheGameIsGone(t *testing.T) {
 		t.Fatalf("after c11 was removed, game %q is selected", d.Label)
 	}
 }
+
+// The look for a moved game keeps nothing playable until the game's page
+// is shown, and pointing at a cover while it runs stops it: the player's
+// own choice stands.
+func TestHomeFollowStopsWhenThePlayerPoints(t *testing.T) {
+	svc := &slowWindowServices{}
+	svc.setLibrary(1, pageOfGames("c", 10, 60)...)
+	r := newRoom(t, examplePack(t, "example.home"), Options{
+		Width: 1280, Height: 720, Services: svc,
+		StorePath: filepath.Join(t.TempDir(), "home.state.json"),
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "of 60") })
+	_, last, _ := shelfRange(t, r)
+	r.Hover(fmt.Sprintf("cover:%d", last))
+
+	svc.holdAfter(1) // the reread answers, every later window waits
+	svc.setLibrary(2, append(pageOfGames("c0", 0, 3), pageOfGames("c", 10, 60)...)...)
+	stepHomeRetryUntil(t, r, func() bool { return r.Destination().Label == "Finding your game" })
+	r.Hover("cover:1")
+	if got := r.Destination().Label; got != "c000" {
+		t.Fatalf("pointing at the first cover selected %q, want c000", got)
+	}
+	svc.release()
+	stepHomeRetryFor(t, r, 10)
+	if got := r.Destination().Label; got != "c000" {
+		t.Fatalf("the look overrode the player's choice: %q is selected", got)
+	}
+}
+
+// slowWindowServices can hold window answers back.
+type slowWindowServices struct {
+	revisionServices
+	hold    chan struct{}
+	answers int
+	free    int
+}
+
+func (f *slowWindowServices) holdAfter(n int) {
+	f.mu.Lock()
+	f.hold, f.answers, f.free = make(chan struct{}), 0, n
+	f.mu.Unlock()
+}
+
+func (f *slowWindowServices) release() {
+	f.mu.Lock()
+	close(f.hold)
+	f.hold = nil
+	f.mu.Unlock()
+}
+
+func (f *slowWindowServices) QueryWindow(ctx context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	f.mu.Lock()
+	hold := f.hold
+	f.answers++
+	wait := hold != nil && f.answers > f.free
+	f.mu.Unlock()
+	if wait {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return GameWindowPage{}, ctx.Err()
+		}
+	}
+	return f.revisionServices.QueryWindow(ctx, q)
+}
+
+// Until the moved game's page arrives, nothing is playable: the shown page
+// still holds the game that took the moved game's place.
+func TestHomeFollowKeepsNothingPlayableUntilThePageArrives(t *testing.T) {
+	svc := &slowWindowServices{}
+	svc.setLibrary(1, pageOfGames("c", 10, 60)...)
+	r := newRoom(t, examplePack(t, "example.home"), Options{
+		Width: 1280, Height: 720, Services: svc,
+		StorePath: filepath.Join(t.TempDir(), "home.state.json"),
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "of 60") })
+	_, last, _ := shelfRange(t, r)
+	r.Hover(fmt.Sprintf("cover:%d", last))
+	want := r.Destination().Label
+
+	svc.holdAfter(2) // the reread and the look answer, the game's page waits
+	svc.setLibrary(2, append(pageOfGames("c0", 0, 3), pageOfGames("c", 10, 60)...)...)
+	stepHomeRetryUntil(t, r, func() bool { return r.Destination().Label == "Finding your game" })
+	stepHomeRetryFor(t, r, 10)
+	if got := r.Destination().Label; got != "Finding your game" {
+		t.Fatalf("while the game's page was on its way %q was playable", got)
+	}
+	svc.release()
+	stepHomeRetryUntil(t, r, func() bool { return r.Destination().Label == want })
+}

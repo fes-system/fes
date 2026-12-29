@@ -409,7 +409,9 @@ end
 function load_page(offset, keep)
   window_gen = window_gen + 1
   local gen = window_gen
-  page.following = nil
+  -- A follow's own page keeps nothing playable until it has selected the
+  -- game; any other read ends a follow.
+  page.following = type(keep) == "string" and keep or nil
   local f = FILTERS[filter_i]
   local q = window_query(offset)
   if not q then
@@ -422,6 +424,12 @@ function load_page(offset, keep)
   page.loading, page.want, page.jump = true, q.offset, nil
   library.window(q, function(p, err)
     if gen ~= window_gen then return end
+    if type(keep) == "string" and page.following ~= keep then
+      -- The player chose on the page shown while the look ran: keep it.
+      page.loading, page.want = false, page.offset
+      return
+    end
+    page.following = nil
     -- The game selected when the answer comes: the player may have moved
     -- while it was on its way.
     local kept_game = page.games[shelf_i]
@@ -958,6 +966,8 @@ end
 -- after on_activate, so a click on a tab or rail leaves focus on that tab's
 -- rail, which publishes nothing playable. Hovering a tab does nothing.
 local function focus_hit(id, activate)
+  -- Pointing stops a look for a moved game, as a press does.
+  page.following = nil
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
   if typing then
