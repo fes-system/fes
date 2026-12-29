@@ -56,6 +56,7 @@ if action == "update":
     kit.update(good=image, previous=kit["good"])
 else:
     if kit["fail"] == "rollback": sys.exit("refused")
+    if kit["fail"] == "busy": sys.exit("BUSY")
     kit.update(good=kit["previous"], previous=kit["good"])
 kit["boot_id"] += 1
 save(name, kit)
@@ -320,12 +321,16 @@ class InstallTest(Base):
                 self.assertBack()
 
     def test_a_kit_that_cannot_go_back_stays_out_of_the_pool(self) -> None:
-        self.kit("A", fail="rollback")
-        self.kit("B", fail="smoke")
-        with self.assertRaisesRegex(update.Failed, "Kit A needs a recovery"):
-            self.install()
-        self.assertEqual([self.last(name) for name in "AB"], ["RESTORE_INCOMPLETE", "FREE"])
-        self.assertEqual(self.now_current(), self.current)
+        for fail in ("rollback", "busy"):
+            with self.subTest(fail), patch.object(update, "UPDATE_SECONDS", 1):
+                self.doCleanups()
+                self.setUp()
+                self.kit("A", fail=fail)
+                self.kit("B", fail="smoke")
+                with self.assertRaisesRegex(update.Failed, "Kit A needs a recovery"):
+                    self.install()
+                self.assertEqual([self.last(name) for name in "AB"], ["RESTORE_INCOMPLETE", "FREE"])
+                self.assertEqual(self.now_current(), self.current)
 
     def test_a_baseline_tool_that_changes_more_is_refused(self) -> None:
         self.write("extra.json", {"kit_sw": "7" * 64})

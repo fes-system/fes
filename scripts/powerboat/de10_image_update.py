@@ -438,7 +438,7 @@ class Kit:
 
     def boot_settings(self) -> str:
         return call([LANDER / "kits/kssh", self.name, "cat /media/fat/linux/u-boot.txt; "
-                     "grep -o 'usb-storage.quirks=[^ ]*' /proc/cmdline"], timeout=40)
+                     "grep -o 'usb-storage.quirks=[^ ]*' /proc/cmdline || true"], timeout=40)
 
     def preflight(self, label: str) -> bool:
         """The kit queue's own check that the kit is idle and as the shared baseline says."""
@@ -498,7 +498,11 @@ class Kit:
         if not wait(lambda: self.on_image(old) or self.on_image(new), SETTLE_SECONDS):
             self.say("does not answer with a settled image")
             return False
+        deadline = time.monotonic() + UPDATE_SECONDS
         while self.on_image(new):
+            if time.monotonic() > deadline:
+                self.say("stayed on the new image")
+                return False
             result = subprocess.run([str(self.bin / "fes-update"), "--target", self.target, "--action", "rollback"],
                                     stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=UPDATE_SECONDS)
             with (self.out / "rollback.log").open("a") as output:
