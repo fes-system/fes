@@ -951,11 +951,11 @@ func TestSuggestionsDoNotSearchAboveANetworkShareFolder(t *testing.T) {
 	service := &Service{}
 	local := t.TempDir()
 	got := service.resolveSuggestionSearchRoots(nil, []catalog.Root{
-		{ID: "share", System: protocol.SystemNES, Path: kitNetworkShareMountDir + "/abc/Games/NES"},
+		{ID: "share", System: protocol.SystemNES, Path: catalog.NetworkShareMountDir + "/abc/Games/NES"},
 		{ID: "local", System: protocol.SystemNES, Path: filepath.Join(local, "NES")},
 	})
 	for _, root := range got {
-		if onNetworkShare(root) {
+		if catalog.OnNetworkShare(root) {
 			t.Fatalf("search roots = %v", got)
 		}
 	}

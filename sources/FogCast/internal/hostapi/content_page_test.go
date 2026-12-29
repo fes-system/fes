@@ -983,3 +983,29 @@ func TestContentPageListsThePlayStationBIOSTheHostReads(t *testing.T) {
 		t.Fatalf("bios = %+v err=%v", bios, err)
 	}
 }
+
+// Network shares and USB games drives are read-only, so uploads go to the
+// card, into a folder made for them when the system has none there.
+func TestContentPageUploadsToTheCardWhenASystemIsOnAShare(t *testing.T) {
+	games := t.TempDir()
+	fake := &contentFake{libraries: []catalog.Root{
+		{ID: "nes-nas", System: protocol.SystemNES, Path: catalog.NetworkShareMountDir + "/a/Games/NES"},
+		{ID: "nes-usb", System: protocol.SystemNES, Path: catalog.USBGamesMountDir + "/b/NES"},
+		{ID: "snes-nas", System: protocol.SystemSNES, Path: catalog.NetworkShareMountDir + "/a/Games/SNES"},
+		{ID: "snes-card", System: protocol.SystemSNES, Path: filepath.Join(games, "SNES")},
+	}}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for system, want := range map[protocol.System]string{protocol.SystemNES: "nes", protocol.SystemSNES: "SNES"} {
+		for range 2 {
+			if folder, err := page.systemFolder(t.Context(), system); err != nil || folder != filepath.Join(games, want) {
+				t.Fatalf("%s folder = %q, %v", system, folder, err)
+			}
+		}
+	}
+	if len(fake.libraries) != 5 {
+		t.Fatalf("libraries = %+v", fake.libraries)
+	}
+}
