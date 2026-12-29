@@ -16,6 +16,7 @@ type LaunchSnapshot struct {
 	// roomGame is the room's game when Play was pressed. A room that rereads
 	// behind the launch box can move its selection; retry still starts this.
 	roomGame     string
+	resolving    bool // idle only while a resolved game is handed to the start
 	GameID       string
 	Title        string // the game's title, as Play started it
 	Phase        string

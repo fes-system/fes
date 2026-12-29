@@ -237,7 +237,7 @@ func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expected
 		return
 	}
 	a.launchLeaseRefusal = false
-	a.launch = LaunchSnapshot{Phase: "idle", roomGame: roomGame}
+	a.launch = LaunchSnapshot{Phase: "idle", roomGame: roomGame, resolving: true}
 	a.startLaunchGameWithPackageLocked(game, packageID, expectedPackageID)
 }
 

@@ -30,11 +30,23 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 // for, else the room's selection now.
 func (a *App) launchRoomGameLocked() string {
 	switch a.launch.Phase {
-	case "launching", "error", "host", "idle":
-		if a.launch.roomGame != "" {
-			return a.launch.roomGame
+	case "launching", "error", "host":
+	case "idle":
+		// A finished attempt also ends idle; only the hand-over from
+		// resolveRoomLaunch carries its game on.
+		if !a.launch.resolving {
+			return a.currentRoomGameLocked()
 		}
+	default:
+		return a.currentRoomGameLocked()
 	}
+	if a.launch.roomGame != "" {
+		return a.launch.roomGame
+	}
+	return a.currentRoomGameLocked()
+}
+
+func (a *App) currentRoomGameLocked() string {
 	if a.room == nil {
 		return ""
 	}
@@ -44,6 +56,7 @@ func (a *App) launchRoomGameLocked() string {
 func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
 	roomGame := a.launchRoomGameLocked()
 	defer func() {
+		a.launch.resolving = false
 		if a.launch.GameID == game.ID && a.launch.Phase != "idle" {
 			a.launch.roomGame = roomGame
 			a.launch.Title = strings.TrimSpace(game.Title)

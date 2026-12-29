@@ -73,3 +73,40 @@ func TestLaunchRetryStartsTheGameTheBoxIsFor(t *testing.T) {
 		t.Fatalf("retry launched %v, want psx-ff7 again", launches)
 	}
 }
+
+// A finished attempt leaves the launch idle with its room game still
+// recorded. The next Play belongs to the game selected then, so a reread
+// that lands the selection on the earlier game does not make retry start
+// that one.
+func TestLaunchRetryIgnoresAFinishedAttemptsGame(t *testing.T) {
+	h := newRoomHost(t)
+	h.mu.Lock()
+	h.games = []hostclient.Game{availableGame("psx-ff7", "Final Fantasy VII", "snes")}
+	h.launchStatus = 500
+	h.launchBody = `{"error":{"code":"TRANSFER_FAILED","message":"content transfer failed"}}`
+	h.mu.Unlock()
+	app := newRoomApp(t, h, rooms.NewIndex([]rooms.Pack{testRoomPack(t, "shifting", shiftingRoomScript)}))
+	openTestRoom(t, app, "shifting")
+	waitFor(t, app, "selection", func(s Snapshot) bool { return s.Room.Destination.GameID == "psx-ff7" })
+	// Metal Slug was played and stopped: the session poll set the launch
+	// back to idle.
+	app.mu.Lock()
+	app.launch = LaunchSnapshot{GameID: "neogeo-mslug", Phase: "idle", roomGame: "neogeo-mslug"}
+	app.mu.Unlock()
+
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "launch failed", func(s Snapshot) bool { return launchOverlayCopy(s).Failed })
+	h.mu.Lock()
+	h.games = []hostclient.Game{availableGame("neogeo-mslug", "Metal Slug", "snes"), availableGame("psx-ff7", "Final Fantasy VII", "snes")}
+	h.mu.Unlock()
+	waitFor(t, app, "selection moved", func(s Snapshot) bool { return s.Room.Destination.GameID == "neogeo-mslug" })
+
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "retry posted", func(Snapshot) bool { return h.launchCount() >= 2 })
+	h.mu.Lock()
+	launches := append([]string(nil), h.launches...)
+	h.mu.Unlock()
+	if len(launches) != 2 || !strings.Contains(launches[1], "psx-ff7") {
+		t.Fatalf("retry launched %v, want psx-ff7 again", launches)
+	}
+}
