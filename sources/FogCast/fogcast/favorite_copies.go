@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
-	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -36,8 +35,11 @@ const (
 	// favoriteCopiesRetry is how often copies that failed are tried again,
 	// besides after each scan and favourite.
 	favoriteCopiesRetry = 5 * time.Minute
-	// favoriteCopiesReserve stays free on the card for saves and the catalog.
-	favoriteCopiesReserve = contentpage.ReserveBytes
+	// favoriteCopiesReserve stays free on the card. Copies are made without
+	// anyone asking, so they leave more room than an upload does: a software
+	// update needs its download, and a copy of the catalog plus 64 MiB
+	// (platform/internal/kitsoftware), on the same partition.
+	favoriteCopiesReserve = 1 << 30
 )
 
 // Why a favourite on a share has no copy yet.
