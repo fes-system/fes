@@ -30,6 +30,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/pc386net"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -154,6 +155,8 @@ type programService struct {
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
 	mpu401Server   *mpu401.Service
+	pc386NetServer *pc386net.Service
+	pc386NetHost   atomic.Pointer[func() pc386net.HostNet]
 	saveMemory     *saveMemory
 
 	prShellStore          *prshell.Store
@@ -234,6 +237,31 @@ type LibraryLaunchOptions struct {
 	Floppies   []StagedFloppyLaunch
 	CD         *StagedCDLaunch
 	Midi       *StagedMidiLaunch
+	Net        *protocol.NetSettings
+}
+
+// SetPC386NetHost registers the dynamic host-network provider for DE25 pc386
+// paravirt Ethernet launches. Passing nil clears the provider.
+func (s *ProgramService) SetPC386NetHost(provider func() pc386net.HostNet) {
+	if s == nil || s.state == nil {
+		return
+	}
+	if provider == nil {
+		s.state.pc386NetHost.Store(nil)
+		return
+	}
+	s.state.pc386NetHost.Store(&provider)
+}
+
+func (p *programService) currentPC386NetHost() pc386net.HostNet {
+	if p == nil {
+		return nil
+	}
+	fn := p.pc386NetHost.Load()
+	if fn == nil || *fn == nil {
+		return nil
+	}
+	return (*fn)()
 }
 
 type pendingCoreCapture struct {
@@ -723,6 +751,10 @@ func (p *programService) fail(err error) error {
 		_ = p.ataServer.Stop(ctx)
 		cancel()
 		p.ataServer = nil
+	}
+	if p.pc386NetServer != nil {
+		p.pc386NetServer.Stop()
+		p.pc386NetServer = nil
 	}
 	if p.mpu401Server != nil {
 		p.mpu401Server.Stop()
@@ -1369,6 +1401,10 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			return ComputerObservation{}, p.fail(stopErr)
 		}
 		p.ataServer = nil
+	}
+	if p.pc386NetServer != nil {
+		p.pc386NetServer.Stop()
+		p.pc386NetServer = nil
 	}
 	if p.mpu401Server != nil {
 		p.mpu401Server.Stop()
