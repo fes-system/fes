@@ -447,6 +447,9 @@ type App struct {
 	roomChoice               []hostclient.Game
 	roomPicks                map[string]string
 	firmwarePickerOpen       bool
+	// pickerLibrariesAt is when a file picker last read the host's games
+	// folders (refreshPickerLibrariesLocked).
+	pickerLibrariesAt time.Time
 	firmwareCard             firmwareCardState
 	firmwareCardSeen         map[string]bool
 	setup                    setupState  // first-run setup (setup.go)

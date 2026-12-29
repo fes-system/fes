@@ -6898,7 +6898,14 @@ discover or mount local USB volumes. Import continues through the existing
 media store and explicit BIOS/media selection APIs. Selecting a drive or
 folder never changes a running core. Drive inventory refreshes can arrive while
 a root picker is open; they preserve the highlighted row so a pending Select
-cannot be redirected to another action.
+cannot be redirected to another action. The pickers' "Library" places are the host's
+games folders: Tenfoot's copy of them is read when Settings opens, and folders
+added elsewhere (setup's games screen, Add games, the phone page) go straight
+to the host. So listing a picker's places also reads the host's games folders
+in the background (`refreshPickerLibrariesLocked`, at most every 5 s, not on a
+paired client or while Settings is open, where Settings owns the copy); when
+they changed, each open picker still on its places is listed again the same
+way, keeping the highlighted row.
 
 `storage` owns connection settings, USB discovery, rooted enumeration and
 bounded regular-file reads. SMB2/3 is read directly with the Go SMB client;
