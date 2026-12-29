@@ -63,9 +63,9 @@ class TierTests(unittest.TestCase):
                 self.assertNotEqual(smoke, full)
             else:
                 self.assertEqual(smoke, full)
-        self.assertEqual(simulation_matrix(['coleco']), simulation_matrix(['coleco'], 'full'))
+        self.assertEqual(simulation_matrix(['pc386']), simulation_matrix(['pc386'], 'full'))
         with self.assertRaises(ValueError):
-            simulation_matrix(['coleco'], 'quick')
+            simulation_matrix(['pc386'], 'quick')
 
     def test_a_pcxt_evidence_change_runs_the_full_pcxt_suite(self):
         # #2096: an evidence-only change under cores/fes-pcxt/sim leaves the
@@ -75,18 +75,18 @@ class TierTests(unittest.TestCase):
         for path in ('sources/misteross/cores/fes-pcxt/sim/dos_tb.cpp',
                      'sources/misteross/cores/fes-pcxt/sim/cpu.vlt'):
             with self.subTest(path=path):
-                full = full_tier_cores(['coleco', 'pcxt'], [path])
+                full = full_tier_cores(['pc386', 'pcxt'], [path])
                 self.assertEqual(full, ['pcxt'])
-                targets = [r['target'] for r in simulation_matrix(['coleco', 'pcxt'], 'smoke', full)['include']]
+                targets = [r['target'] for r in simulation_matrix(['pc386', 'pcxt'], 'smoke', full)['include']]
                 self.assertIn('sim-fes-pcxt-dos', targets)
                 self.assertTrue(set(TARGETS['pcxt']) <= set(targets))
-                self.assertNotIn('sim-fes-coleco-sgm-probe', targets)
+                self.assertNotIn('sim-fes-pc386-cpu-profile', targets)
         self.assertEqual(full_tier_cores(['pcxt'], ['sources/misteross/cores/fes-pcxt/rtl/pcxt_system.sv']), [])
-        self.assertEqual(full_tier_cores(['coleco'], ['sources/misteross/cores/fes-pcxt/sim/cpu.vlt']), [])
+        self.assertEqual(full_tier_cores(['pc386'], ['sources/misteross/cores/fes-pcxt/sim/cpu.vlt']), [])
         self.assertNotIn('sim-fes-pcxt-dos',
                          [r['target'] for r in simulation_matrix(['pcxt'], 'smoke')['include']])
         with self.assertRaises(ValueError):
-            simulation_matrix(['coleco'], 'smoke', ['pcxt'])
+            simulation_matrix(['pc386'], 'smoke', ['pcxt'])
 
     def test_gate_checks_the_full_tier_cores(self):
         results = results_for(('parent', 'fpga'), ('pcxt',), tier='smoke', full=('pcxt',))
@@ -96,12 +96,12 @@ class TierTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Simulation matrix'):
             require_success(dropped, 'pull_request')
         unselected = copy.deepcopy(results)
-        unselected['plan']['outputs']['full_tier_cores'] = json.dumps(['pcxt', 'coleco'])
+        unselected['plan']['outputs']['full_tier_cores'] = json.dumps(['pcxt', 'pc386'])
         with self.assertRaisesRegex(ValueError, 'Full-tier cores'):
             require_success(unselected, 'pull_request')
 
     def test_gate_ties_the_tier_to_the_event(self):
-        results = results_for(('parent', 'fpga'), ('coleco',))
+        results = results_for(('parent', 'fpga'), ('pc386',))
         require_success(results, 'schedule')
         require_success(results, 'workflow_dispatch')
         for event in ('pull_request', 'merge_group', 'push'):
@@ -109,7 +109,7 @@ class TierTests(unittest.TestCase):
                 require_success(results, event)
         outputs = results['plan']['outputs']
         outputs['sim_tier'] = 'smoke'
-        outputs['simulations'] = json.dumps(simulation_matrix(['coleco'], 'smoke'))
+        outputs['simulations'] = json.dumps(simulation_matrix(['pc386'], 'smoke'))
         require_success(results, 'pull_request')
         require_success(results, 'merge_group')
         require_success(results, 'push')
@@ -217,20 +217,20 @@ class GateTests(unittest.TestCase):
 
     def test_matrix_cannot_silently_omit_planned_coverage(self):
         for matrix in (None, {'include': []}, simulation_matrix(['pong'])):
-            results = results_for(('fpga', 'parent'), ('coleco',))
+            results = results_for(('fpga', 'parent'), ('pc386',))
             results['plan']['outputs']['simulations'] = json.dumps(matrix)
             with self.assertRaises(ValueError):
                 require_success(results)
 
     def test_core_and_lane_contract(self):
         lanes = {lane: True for lane in LANES}
-        for cores in (None, {}, ['unknown'], ['coleco', 'coleco'], [1]):
+        for cores in (None, {}, ['unknown'], ['pc386', 'pc386'], [1]):
             with self.subTest(cores=cores), self.assertRaises(ValueError):
                 validate_plan(lanes, cores)
         for bad in ({**lanes, 'fpga': 'true'}, {**lanes, 'extra': True},
                     {**lanes, 'fpga': False}):
             with self.assertRaises(ValueError):
-                validate_plan(bad, ['coleco'])
+                validate_plan(bad, ['pc386'])
 
     def test_runtime_simulations_need_no_fpga_lane(self):
         lanes = {lane: lane in ('parent', 'host', 'runtime') for lane in LANES}
@@ -251,23 +251,6 @@ class SimulationMatrixTests(unittest.TestCase):
                                 'sim-fes-pc386-c2xx', 'sim-fes-pc386-wait', 'sim-fes-pc386-scroll',
                                 'sim-fes-pc386-speaker', 'sim-fes-pc386-cpu-profile', 'sim-fes-pc386-vbe'])
 
-    def test_coleco_includes_every_default_and_oss_scenario(self):
-        from scripts.ci_simulations import simulation_matrix
-        rows = simulation_matrix(['coleco'])['include']
-        self.assertEqual(len(rows), 24)
-        expected = {'sim-fes-coleco-' + scenario + suffix
-                    for scenario in ('unit', 'board-graphics', 'board-stream',
-                                     'board-interactive', 'board-controllers',
-                                     'board-vdp-io', 'board-sprites')
-                    for suffix in ('', '-oss')}
-        expected.update({'sim-fes-coleco-expansion', 'sim-fes-coleco-diagnostic',
-                         'sim-fes-video-parts'})
-        expected.update({'sim-fes-coleco-sgm-' + name for name in
-                         ('socket', 'shell-ram', 'ay', 'module', 'audio',
-                          'integrated', 'probe')})
-        self.assertEqual({row['target'] for row in rows}, expected)
-        self.assertTrue(all(row['core'] == 'coleco' for row in rows))
-
     def test_pcxt_pr_smoke_covers_machine_and_floppy_paths(self):
         from scripts.ci_simulations import simulation_matrix
         full = [row['target'] for row in simulation_matrix(['pcxt'], 'full')['include']]
@@ -280,16 +263,6 @@ class SimulationMatrixTests(unittest.TestCase):
         self.assertNotIn('sim-fes-pcxt-dos', smoke)
         self.assertNotIn('sim-fes-pcxt-com', smoke)
 
-    def test_coleco_smoke_is_five_jobs_and_oss_board_twins_are_full_only(self):
-        from scripts.ci_simulations import simulation_matrix
-        smoke = [row['target'] for row in simulation_matrix(['coleco'], 'smoke')['include']]
-        self.assertEqual(smoke, ['sim-fes-coleco-unit', 'sim-fes-coleco-unit-oss',
-                                 'sim-fes-coleco-board-graphics', 'sim-fes-coleco-diagnostic',
-                                 'sim-fes-coleco-sgm-integrated'])
-        full = {row['target'] for row in simulation_matrix(['coleco'], 'full')['include']}
-        self.assertTrue(set(smoke) <= full)
-        self.assertFalse(any(t.startswith('sim-fes-coleco-board-') and t.endswith('-oss') for t in smoke))
-
     def test_selected_families_only_and_no_empty_placeholder(self):
         from scripts.ci_simulations import simulation_matrix
         self.assertEqual(simulation_matrix([]), {'include': []})
@@ -297,7 +270,7 @@ class SimulationMatrixTests(unittest.TestCase):
         self.assertEqual({row['core'] for row in rows}, {'pong', 'ramtest'})
         self.assertEqual({row['target'] for row in rows}, {'sim-fes-pong', 'sim-fes-ramtest'})
         self.assertEqual({row['core'] for row in simulation_matrix(list(CORES))['include']}, set(CORES))
-        for cores in (['unknown'], ['coleco', 'coleco']):
+        for cores in (['unknown'], ['pc386', 'pc386']):
             with self.assertRaises(ValueError):
                 simulation_matrix(cores)
 

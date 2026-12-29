@@ -108,7 +108,6 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.pc386` | 386 and 486-class PC | both | Catalog |
 | `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
 | `fes.pc286` | 286 PC | DE10 | Held back, experimental |
-| `fes.coleco` | ColecoVision | DE10 | Held back |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
 | `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development. You supply the player's ROMs |
@@ -122,6 +121,11 @@ System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
 2026. Commit `031009ae` still has the source of all four. The DE10 RISC-V and
 Apple II packages left both catalogs on 28 December; the other two were never in
 one.
+
+Our own ColecoVision core (`fes.coleco`, DE10-Nano only) was removed on 29
+December 2026, after the MiSTer port `mister.colecovision` had played ten games
+on the DE25-Nano. Commit `e4b6ccd3` still has its source. Its DE10 package stays
+in both catalogs until it is taken out there.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older

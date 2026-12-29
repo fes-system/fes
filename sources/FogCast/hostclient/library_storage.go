@@ -112,3 +112,36 @@ func (c *Client) SetContentPageSystems(ctx context.Context, systems []string, co
 	var result ContentPage
 	return c.doJSON(ctx, http.MethodPut, "/api/v1/content-page", body, &result)
 }
+
+// FavoriteCopies is GET /api/v1/library/favorite-copies: the favourites on
+// network shares that the kit keeps on its card too.
+type FavoriteCopies struct {
+	Enabled bool  `json:"enabled"`
+	Games   int   `json:"games"`
+	Bytes   int64 `json:"bytes"`
+	Copying *struct {
+		GameID     string `json:"game_id"`
+		DoneBytes  int64  `json:"done_bytes"`
+		TotalBytes int64  `json:"total_bytes"`
+	} `json:"copying,omitempty"`
+	Problems []struct {
+		GameID string `json:"game_id"`
+		Title  string `json:"title"`
+		Reason string `json:"reason"`
+	} `json:"problems"`
+}
+
+// FavoriteCopies reads the copied favourites. A host that can't open network
+// shares answers 501.
+func (c *Client) FavoriteCopies(ctx context.Context) (FavoriteCopies, error) {
+	var result FavoriteCopies
+	err := c.getJSON(ctx, "/api/v1/library/favorite-copies", &result)
+	return result, err
+}
+
+// SetFavoriteCopies turns the copying of favourites on or off.
+func (c *Client) SetFavoriteCopies(ctx context.Context, enabled bool) (FavoriteCopies, error) {
+	var result FavoriteCopies
+	err := c.doJSON(ctx, http.MethodPut, "/api/v1/library/favorite-copies", map[string]bool{"enabled": enabled}, &result)
+	return result, err
+}

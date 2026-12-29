@@ -113,7 +113,11 @@ type GamesFolderPlan struct {
 	Root     string               `json:"root"`
 	Systems  []GamesFolderPlanned `json:"systems"`
 	Unplaced int                  `json:"unplaced"`
-	TimedOut bool                 `json:"timed_out,omitempty"`
+	// Unknown counts files of a type no system reads; LeftTypes names the
+	// commonest types among those and the unplaced ones.
+	Unknown   int      `json:"unknown"`
+	LeftTypes []string `json:"left_types"`
+	TimedOut  bool     `json:"timed_out,omitempty"`
 }
 
 // GamesFolderPlanned is one system's folder in a GamesFolderPlan.

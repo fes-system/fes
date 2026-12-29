@@ -154,7 +154,7 @@ class ImageAssemblyTest(unittest.TestCase):
         getting_started = (ROOT / 'docs/getting-started.md').read_text()
         development = (ROOT / 'docs/development.md').read_text()
         for text in (readme, packages, getting_started, development):
-            for needle in ('fes.pong', 'fes.zx81', 'fes.coleco', 'HIP/nextpnr'):
+            for needle in ('fes.pong', 'fes.zx81', 'HIP/nextpnr'):
                 self.assertIn(needle, text)
         self.assertIn('closed package set', readme)
         self.assertIn('closed package set', packages)
@@ -164,7 +164,6 @@ class ImageAssemblyTest(unittest.TestCase):
         self.assertIn('Quartus', development)
         self.assertIn('explicit', development)
         self.assertIn('fes-zx81.package-selection.toml', packages)
-        self.assertIn('fes-coleco.package-selection.toml', packages)
         for text in (readme, packages, getting_started, development):
             self.assertNotIn('single-package Pong-only', text)
             self.assertNotIn('currently installs only the described FES Pong package', text)

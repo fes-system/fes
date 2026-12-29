@@ -35,6 +35,7 @@ local generation = 0
 local note = ""          -- an error or notice in place of the subtitle
 local busy = false       -- a save, plan or mount is under way
 local planning = nil     -- the folder being planned, until its answer comes
+local left_out = nil     -- the files its plan could not use, in words, for the Found screen
 local cut_short = nil    -- the place that stopped answering during its plan, for the Found screen
 local plan_wait, polling_plan = 0, false
 
@@ -66,16 +67,16 @@ local found_at = 1        -- Found's focus: a row, or past the rows a button
 local scan_wait = 0
 local polling_scan = false
 
-local function plural(n, one, many)
-  if n == 1 then return "1 " .. one end
-  return n .. " " .. (many or (one .. "s"))
-end
-
 -- 1422 -> "1,422".
 local function thousands(n)
   local s = tostring(math.floor(n or 0))
   local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
   return (out:gsub("^,", ""))
+end
+
+local function plural(n, one, many)
+  if n == 1 then return "1 " .. one end
+  return thousands(n) .. " " .. (many or (one .. "s"))
 end
 
 -- A host error in words: "host API 502 SOURCE_UNAVAILABLE: no answer"
@@ -548,6 +549,25 @@ local function show_plan_progress(files)
   changed()
 end
 
+-- The files a plan found no system for: "3,696 files (.zip, .adf)", or nil.
+local function left_files(plan)
+  local n = (plan.unplaced or 0) + (plan.unknown or 0)
+  if n == 0 then return nil end
+  return plural(n, "file") .. " (" .. table.concat(plan.left_types or {}, ", ") .. ")"
+end
+
+-- Why a folder gave no games. A ZIP says nothing about its system, so
+-- only a folder's name places it.
+local function no_games_words(path, plan)
+  local files = left_files(plan)
+  if not files then return "There are no game files in " .. place_name(path) .. ". Try another folder." end
+  local words = "Nothing added: FES can't tell the system of " .. files .. " in " .. place_name(path) .. "."
+  for _, ext in ipairs(plan.left_types or {}) do
+    if ext == ".zip" then return words .. " ZIPs need a folder named for a system FES knows, like NES." end
+  end
+  return words .. " Try another folder."
+end
+
 -- Use this folder: sort it into systems and add those folders.
 local function use_folder(path)
   if busy then return end
@@ -572,12 +592,14 @@ local function use_folder(path)
       return
     end
     cut_short = plan.timed_out and place_name(path) or nil
+    local files = left_files(plan)
+    left_out = files and ("FES left out " .. files .. " in " .. place_name(path) .. ": it can't tell their system.  ") or nil
     if #(plan.systems or {}) == 0 then
       busy = false
       if plan.timed_out then
         note = place_name(path) .. " stopped answering. Check that it is still on, then try again."
       else
-        note = "FES found no games it knows in " .. place_name(path) .. ". Try another folder."
+        note = no_games_words(path, plan)
       end
       changed(); publish()
       return
@@ -1305,11 +1327,12 @@ end
 local function draw_usb_card(g, x, y, w, h)
   local cy = S.panel(g, x, y, w, h, replacing() and "ON A DRIVE" or "ON A USB DRIVE")
   local ix, iw = x + 8, w - 16
-  if drives.unavailable then
+  local items = drive_items()
+  -- Changing a folder still offers this FES's card without USB drives.
+  if drives.unavailable and #items == 0 then
     card_text(g, "USB drives for games work on a kit.", ix, cy + 4, iw, { on = "raised" })
     return
   end
-  local items = drive_items()
   local room_for = math.max(1, math.floor((y + h - 60 - cy) / (ROW_H + ROW_GAP)))
   local first, last = items_window(items, 3, room_for)
   cy = cy + 2
@@ -1320,7 +1343,7 @@ local function draw_usb_card(g, x, y, w, h)
     retro.hit(g, "item:3:" .. i, ix, cy, iw, ROW_H)
     cy = cy + ROW_H + ROW_GAP
   end
-  card_text(g, "Plug a drive into the FES and it shows up here. Nothing is copied; keep the drive plugged in to play.", ix, cy + 4, iw, { on = "raised", dim = true, max_lines = 6 })
+  card_text(g, drives.unavailable and "USB drives for games work on a kit." or "Plug a drive into the FES and it shows up here. Nothing is copied; keep the drive plugged in to play.", ix, cy + 4, iw, { on = "raised", dim = true, max_lines = 6 })
 end
 
 local function draw_list(g, x, y, w, bottom, rows, focus_at)
@@ -1342,7 +1365,13 @@ end
 
 local function folder_detail(f)
   if f.uncounted then return "" end -- the share took too long to count it
-  if (f.files or 0) > 0 then return plural(f.files, "file") end
+  local files, usable = f.files or 0, f.usable or 0
+  if files > 0 then
+    local words = plural(files, "file")
+    -- A new folder for one system takes that system's files as they are.
+    if usable == files or replacing() then return words end
+    return words .. "  ·  " .. (usable == 0 and "FES can't sort these" or ("FES can sort " .. thousands(usable)))
+  end
   if (f.folders or 0) > 0 then return plural(f.folders, "folder") end
   return "empty"
 end
@@ -1455,7 +1484,7 @@ function draw()
     S.buttons(g, x, buttons_y, list, list_at > #list_rows() and (list_at - #list_rows()) or 0)
   elseif screen == "browse" then
     y = S.title(g, retro.fit(g, "PICK A FOLDER ON " .. string.upper((br.title:match("^[^›]+") or br.title):gsub("%s+$", "")), w), x, y, w)
-    y = S.text(g, note ~= "" and note or "Pick the folder that holds your games, even if they are split into a folder per system. FES looks inside for you.", x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 })
+    y = S.text(g, note ~= "" and note or "Pick the folder that holds your games, even if they are split into a folder per system. FES looks inside for you.", x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = note ~= "" and 3 or 2 })
     local crumb = br.title
     if br.path ~= br.base then crumb = crumb .. " › " .. br.path:sub(#br.base + 2):gsub("/", " › ") end
     retro.text(g, retro.fit(g, crumb, w), x, y, { title = true, color = t.text, on = "background" })
@@ -1475,7 +1504,14 @@ function draw()
       S.text(g, br.err, x, y, lw, { color = t.highlight })
     elseif #rows == 0 or (#rows == 1 and rows[1].tag == "▲") then
       local files = br.listing and br.listing.files or 0
-      S.text(g, files > 0 and ("No folders here, " .. plural(files, "file") .. ". Use this folder if your games are these files.") or "This folder is empty.", x, y + ((#rows == 1) and (ROW_H + ROW_GAP) or 0), lw)
+      local usable = br.listing and br.listing.usable or 0
+      local say = "This folder is empty."
+      if files > 0 and usable == 0 and not replacing() then
+        say = "No folders here, " .. plural(files, "file") .. ". FES can't tell which system they are for, so it can't add them."
+      elseif files > 0 then
+        say = "No folders here, " .. plural(files, "file") .. ". Use this folder if your games are these files."
+      end
+      S.text(g, say, x, y + ((#rows == 1) and (ROW_H + ROW_GAP) or 0), lw)
     end
     draw_list(g, x, y, lw, buttons_y - 12, rows, list_at)
     local side = {}
@@ -1512,7 +1548,8 @@ function draw()
     local where = ""
     if #places > 0 then where = "In " .. table.concat(places, ", ") .. ". " end
     local sub = total > 0 and ((cut_short and (cut_short .. " stopped answering part way: add any missing system's folder on its own.  ") or "") .. where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
-    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = cut_short and 3 or 2 }) + 4
+    if left_out and not cut_short then sub = left_out .. sub end
+    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = (cut_short or left_out) and 3 or 2 }) + 4
     local rows = {}
     for _, row in ipairs(found_rows()) do
       if row.unsorted then

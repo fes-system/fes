@@ -819,6 +819,11 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	if got := settingsRowByID(t, app, "catalog-source-community-arcade").Value; !strings.Contains(got, "Disabled") {
 		t.Fatalf("after toggle row = %q, want Disabled", got)
 	}
+	// A pad's Y asks to remove the source, as the row's hint says.
+	app.HandleCommand(CommandFromButton(ButtonNorth), now)
+	if got := app.Snapshot().Settings.Status; !strings.Contains(got, "again to remove community-arcade") {
+		t.Fatalf("after Y status = %q, want the remove question", got)
+	}
 	focusSettingsRow(t, app, "catalog-source-"+corecatalog.OfficialSourceID, now)
 	app.HandleCommand(CmdSelect, now)
 	if got := settingsRowByID(t, app, "catalog-source-"+corecatalog.OfficialSourceID).Value; !strings.Contains(got, "Disabled") {

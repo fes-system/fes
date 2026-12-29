@@ -33,13 +33,6 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual(selected['command'], test_changed.runtime_tests.command(paths))
         self.assertEqual(result['commands'][0]['argv'], argv)
 
-    def test_native_video_changes_run_frame_cdc_and_actual_vdp_oracles(self):
-        self.change("sources/misteross/cores/fes-common/rtl/fes_native_video.v")
-        result = self.plan()
-        self.assertEqual(result["impact"]["cores"], ["coleco"])
-        for target in ("sim-fes-native-video", "sim-fes-coleco-native", "sim-fes-native-socket"):
-            self.assertTrue(any(target in c["argv"] for c in result["commands"]))
-
     def test_pc286_private_disks_opt_in_only_for_pc286(self):
         with patch.dict(os.environ, PC286_WINDOWS_DISK="", PC286_OS2_DISK=""):
             self.change("sources/misteross/cores/fes-pc286/rtl/pc286_cpu.sv")
@@ -76,7 +69,6 @@ class TestChangedTest(unittest.TestCase):
         self.change("sources/misteross/cores/fes-common/sim/z80/cpu_tb.cpp")
         self.change("sources/misteross/scripts/sim_fes_z80.py")
         result = self.plan()
-        # ColecoVision consumes the Z80; the nightly suite covers it.
         self.assertEqual(result["impact"]["cores"], ["z80"])
         targets = [c["argv"][1] for c in result["commands"]
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
@@ -97,7 +89,7 @@ class TestChangedTest(unittest.TestCase):
         result = self.plan()
         self.assertEqual(result["impact"]["cores"], ["menu"])
         self.assertTrue(any("sim-fes-menu" in c["argv"] for c in result["commands"]))
-        self.assertFalse(any("sim-fes-coleco-board" in c["argv"] for c in result["commands"]))
+        self.assertFalse(any("sim-fes-pc386" in c["argv"] for c in result["commands"]))
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -318,7 +310,7 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual(result["impact"]["skipped"], list(test_changed.affected.LANES))
 
     def test_producer_change_runs_software_without_gameplay_simulations(self):
-        self.change("sources/misteross/scripts/build_fes_coleco_oss.py")
+        self.change("sources/misteross/scripts/build_fes_pong.py")
         result = self.plan()
         fpga = [c for c in result["commands"] if c["lane"] == "fpga"]
         self.assertTrue(fpga)
@@ -338,16 +330,6 @@ class TestChangedTest(unittest.TestCase):
         self.assertFalse(any(c["argv"][0] == "make" for c in fpga))
         self.assertEqual([c["argv"][c["argv"].index("-p") + 1] for c in fpga],
                          list(test_changed.affected.FPGA_SOFTWARE_TESTS))
-
-    def test_vdp_change_runs_every_consumer(self):
-        self.change("sources/misteross/cores/fes-common/rtl/coleco_vdp.sv")
-        result = self.plan()
-        targets = [c["argv"][1] for c in result["commands"]
-                   if c["lane"] == "fpga" and c["argv"][0] == "make"]
-        # No unit bench compiles the VDP, so every consumer still runs.
-        self.assertEqual(set(targets), {"sim-fes-coleco",
-                                      "sim-fes-native-video", "sim-fes-coleco-native",
-                                      "sim-fes-native-socket", "sim-fes-coleco-session"})
 
     def test_staged_and_untracked_changes_are_included_without_mutation(self):
         self.change("sources/FogCast/new.go")

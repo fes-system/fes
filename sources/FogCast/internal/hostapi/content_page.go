@@ -729,12 +729,9 @@ func (p *ContentPage) systemFolder(ctx context.Context, system protocol.System) 
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return "", err
 	}
+	// The system may have folders already, all on shares or drives.
 	if err := p.service.PatchLibrarySettings(ctx, fogcast.LibraryConfigPatch{
-		AddLibrary: &fogcast.LibraryAddition{
-			System:              system,
-			Path:                folder,
-			OnlyIfSystemMissing: true,
-		},
+		AddLibrary: &fogcast.LibraryAddition{System: system, Path: folder},
 	}); err != nil {
 		return "", err
 	}
@@ -746,22 +743,31 @@ func (p *ContentPage) systemFolder(ctx context.Context, system protocol.System) 
 	return folder, nil
 }
 
+// existingSystemFolder is the games folder of system that uploads go into:
+// the first on the card, else the first that is not on a network share or a
+// USB games drive, which are read-only.
 func (p *ContentPage) existingSystemFolder(system protocol.System) (string, bool, error) {
+	folder := ""
 	for _, root := range p.service.LibrarySettings().Libraries {
-		if root.System != system {
+		if root.System != system || catalog.OnNetworkShare(root.Path) || catalog.OnUSBDrive(root.Path) {
 			continue
 		}
-		// A kit's configured folder may not exist yet (the image ships
-		// sms-main before any game). Make it only inside the kit's games
-		// folder; elsewhere a missing folder may be an unmounted disk.
-		if _, err := os.Stat(root.Path); errors.Is(err, fs.ErrNotExist) && contentWithin(p.gamesRoot, root.Path) {
-			if err := os.MkdirAll(root.Path, 0o755); err != nil {
-				return "", false, err
+		if contentWithin(p.gamesRoot, root.Path) {
+			// A kit's configured folder may not exist yet (the image ships
+			// sms-main before any game). Make it only inside the kit's games
+			// folder; elsewhere a missing folder may be an unmounted disk.
+			if _, err := os.Stat(root.Path); errors.Is(err, fs.ErrNotExist) {
+				if err := os.MkdirAll(root.Path, 0o755); err != nil {
+					return "", false, err
+				}
 			}
+			return root.Path, true, nil
 		}
-		return root.Path, true, nil
+		if folder == "" {
+			folder = root.Path
+		}
 	}
-	return "", false, nil
+	return folder, folder != "", nil
 }
 
 func contentWithin(parent, child string) bool {

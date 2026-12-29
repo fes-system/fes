@@ -663,6 +663,120 @@
 +	bool				de25_block_attempted;
 +	int				de25_block_status;
 +#endif
+--- a/drivers/usb/dwc2/hcd.c
++++ b/drivers/usb/dwc2/hcd.c
+@@ -4608,0 +4609,48 @@
++ * Says whether an interrupt URB should run with bulk split transactions.
++ *
++ * A hub keeps the result of a periodic split for a few microframes only. When
++ * our complete splits come too late, it answers NYET and drops a packet the
++ * device has already been acknowledged for. The device never sends it again.
++ * We can't always be on time, because every split step needs an interrupt
++ * handled within 125 us.
++ *
++ * Bluetooth can't bear that: an HCI event spans several packets with no
++ * framing, so btusb misreads the events after a lost packet, and a lost event
++ * may be a command reply or the credits for sending data.
++ *
++ * A hub holds the result of a bulk split until we fetch it, and the device
++ * sees the same IN token either way. So use bulk splits for the HCI event
++ * endpoint of a full speed adapter behind a high speed hub. The QH then keeps
++ * to the polling interval itself, see dwc2_int_as_bulk_delay().
++ */
++static bool dwc2_int_as_bulk(struct dwc2_hsotg *hsotg, struct urb *urb)
++{
++	struct usb_device *udev = urb->dev;
++	struct usb_host_interface *alt;
++	int i;
++
++	if (!hsotg->params.host_dma || hsotg->params.dma_desc_enable)
++		return false;
++
++	/* The root hub has no real TT, see dwc2_hc_handle_tt_clear() */
++	if (!usb_pipein(urb->pipe) || udev->speed != USB_SPEED_FULL ||
++	    !udev->tt || udev->tt->hub == dwc2_hsotg_to_hcd(hsotg)->self.root_hub)
++		return false;
++
++	/* The HCI interface is always the first one and has one setting */
++	if (!udev->actconfig || !udev->actconfig->interface[0])
++		return false;
++	alt = &udev->actconfig->interface[0]->altsetting[0];
++	if (alt->desc.bInterfaceClass != USB_CLASS_WIRELESS_CONTROLLER ||
++	    alt->desc.bInterfaceSubClass != 0x01 ||
++	    alt->desc.bInterfaceProtocol != 0x01)
++		return false;
++
++	for (i = 0; i < alt->desc.bNumEndpoints; i++)
++		if (&alt->endpoint[i] == urb->ep)
++			return true;
++
++	return false;
++}
++
++/*
+@@ -4627,0 +4676 @@
++	bool int_as_bulk = false;
+@@ -4686 +4735,3 @@
+-		ep_type = USB_ENDPOINT_XFER_INT;
++		int_as_bulk = dwc2_int_as_bulk(hsotg, urb);
++		ep_type = int_as_bulk ? USB_ENDPOINT_XFER_BULK :
++					USB_ENDPOINT_XFER_INT;
+@@ -4741,0 +4793,3 @@
++		qh->int_as_bulk = int_as_bulk;
++		/* A full speed interval counts 1 ms frames */
++		qh->poll_interval = ms_to_ktime(urb->interval);
+--- a/drivers/usb/dwc2/hcd.h
++++ b/drivers/usb/dwc2/hcd.h
+@@ -304,0 +305,5 @@
++ * @int_as_bulk:        An interrupt endpoint run with bulk split transactions
++ *                      (see dwc2_int_as_bulk()).
++ * @poll_interval:      Polling interval of an @int_as_bulk endpoint.
++ * @next_poll:          Earliest time of the next start split of an
++ *                      @int_as_bulk endpoint.
+@@ -350,0 +356,3 @@
++	unsigned int_as_bulk:1;
++	ktime_t poll_interval;
++	ktime_t next_poll;
+--- a/drivers/usb/dwc2/hcd_queue.c
++++ b/drivers/usb/dwc2/hcd_queue.c
+@@ -1645,0 +1646,28 @@
++ * dwc2_int_as_bulk_delay() - Time to wait before queuing an int_as_bulk QH
++ *
++ * A start split polls the device, so it keeps to the endpoint's interval. A
++ * complete split only fetches what the hub already holds and goes right away.
++ *
++ * @qh: The QH about to be queued
++ *
++ * Return: the delay, 0 to queue the QH now
++ */
++static ktime_t dwc2_int_as_bulk_delay(struct dwc2_qh *qh)
++{
++	struct dwc2_qtd *qtd;
++	ktime_t now, start;
++
++	/* The list is still empty when a first URB is being added */
++	qtd = list_first_entry_or_null(&qh->qtd_list, struct dwc2_qtd,
++				       qtd_list_entry);
++	if (qtd && qtd->complete_split)
++		return 0;
++
++	now = ktime_get();
++	start = ktime_after(qh->next_poll, now) ? qh->next_poll : now;
++	qh->next_poll = ktime_add(start, qh->poll_interval);
++
++	return ktime_sub(start, now);
++}
++
++/**
+@@ -1673,0 +1702,6 @@
++		delay = ktime_set(0, DWC2_RETRY_WAIT_DELAY);
++		if (qh->int_as_bulk) {
++			delay = dwc2_int_as_bulk_delay(qh);
++			qh->want_wait = delay > 0;
++		}
++
+@@ -1678 +1711,0 @@
+-			delay = ktime_set(0, DWC2_RETRY_WAIT_DELAY);
 --- /dev/null
 +++ b/include/linux/fes-de25-sdm.h
 @@ -0,0 +1,18 @@

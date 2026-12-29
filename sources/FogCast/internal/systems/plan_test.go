@@ -2,6 +2,7 @@ package systems
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -53,6 +54,9 @@ func TestPlanFolderSortsByFolderNameThenFileType(t *testing.T) {
 	// .hidden/x.nes as NES games too.
 	if plan.Unplaced != 3 {
 		t.Fatalf("unplaced = %d", plan.Unplaced)
+	}
+	if plan.Unknown != 0 || !slices.Equal(plan.LeftTypes, []string{".nes", ".bin"}) {
+		t.Fatalf("unknown = %d, left types %v", plan.Unknown, plan.LeftTypes)
 	}
 	if got := PlanFolder(t.Context(), filepath.Join(root, "missing"), planOrder, planExts, 100, nil); len(got.Systems) != 0 || got.Unplaced != 0 {
 		t.Fatalf("missing root planned %+v", got)
@@ -199,5 +203,117 @@ func TestPlanFolderHasNoLimitWhileListingsCome(t *testing.T) {
 	}
 	if !slices.IsSorted(counts) || counts[len(counts)-1] != 4 {
 		t.Fatalf("counts = %v", counts)
+	}
+}
+
+// A folder of games for a system FES doesn't know says what it held: the
+// zips it can't place, the types nothing reads, and not the papers.
+func TestPlanFolderSaysWhatItCouldNotUse(t *testing.T) {
+	root := planTree(t, "Amiga/a.zip", "Amiga/b.ZIP", "Amiga/c.zip", "Amiga/d.adf", "Amiga/set/e.adf", "Amiga/f.adz",
+		"Amiga/readme.txt", "Amiga/cover.jpg", "Amiga/.hidden.adf", "Amiga/BIOS/kick.rom", "NES/mario.nes", "NES/map.xyz")
+	plan := PlanFolder(t.Context(), filepath.Join(root, "Amiga"), planOrder, planExts, 100, nil)
+	if len(plan.Systems) != 0 || plan.Unplaced != 3 || plan.Unknown != 3 || !slices.Equal(plan.LeftTypes, []string{".zip", ".adf", ".adz"}) {
+		t.Fatalf("Amiga plan = %+v", plan)
+	}
+	// The counts are of all the files, past the limit on a system's count.
+	plan = PlanFolder(t.Context(), root, planOrder, planExts, 1, nil)
+	if len(plan.Systems) != 1 || plan.Unplaced != 3 || plan.Unknown != 3 {
+		t.Fatalf("root plan = %+v", plan)
+	}
+}
+
+func TestFileSorterTellsWhatFESCanSort(t *testing.T) {
+	sorter := NewFileSorter(planOrder, planExts)
+	for _, c := range []struct {
+		dir, name string
+		want      bool
+	}{
+		{"/s/Amiga", "a.adf", false}, {"/s/Amiga", "a.zip", false}, {"/s/Amiga", "a.NES", true}, {"/s/Amiga", "a.bin", true},
+		{"/s/NES", "a.zip", true}, {"/s/nes/A-F", "a.ZIP", true}, {"/s/NES", "a.7z", false}, {"/s/NES", "a.txt", false},
+	} {
+		if got := sorter.Usable(c.dir)(c.name); got != c.want {
+			t.Errorf("%s in %s: usable = %v", c.name, c.dir, got)
+		}
+	}
+}
+
+// The folder names of a real collection drive: Games beside BIOS and much
+// else, with two folders for one system and makers' names in some.
+func TestPlanFolderKnowsACollectionsFolderNames(t *testing.T) {
+	want := map[string]protocol.System{
+		"Amiga/a.adf": "amiga", "Arcade/MAME/pacman.zip": "arcade", "Atari2600/a.bin": protocol.SystemAtari2600,
+		"Atari7800/a.a78": protocol.SystemAtari7800, "AtariLynx/a.lnx": protocol.SystemAtariLynx, "AtariST/a.zip": "atari-st",
+		"C64/a.d64": "c64", "ColecoVision/a.col": protocol.SystemColecoVision, "Dreamcast/a.chd": protocol.DreamcastPlatform,
+		"Game Boy/a.gb": protocol.SystemGameBoy, "Game Boy Color/a.gbc": protocol.SystemGameBoyColor,
+		"Game Gear/a.gg": protocol.SystemGameGear, "GBA/a.gba": protocol.SystemGBA, "Genesis/a.gen": protocol.SystemMegaDrive,
+		"Intellivision/a.int": protocol.SystemIntellivision, "Neo Geo/a.zip": protocol.NeoGeoPlatform,
+		"Neo Geo Pocket/a.ngc": "ngp", "NES/a.nes": protocol.SystemNES, "Nintendo 64/a.z64": protocol.N64Platform,
+		"Nintendo DS/a.nds": protocol.NDSPlatform, "PC DOS/a.img": "pcxt", "PC Engine/a.pce": protocol.SystemPCE,
+		"PC Engine CD/a.chd": protocol.PceCDPlatform, "PSX/a.chd": protocol.PsxPlatform, "Sony PlayStation/a.cue": protocol.PsxPlatform,
+		"Sega 32X/a.32x": protocol.Sega32XPlatform, "Sega CD/a.chd": protocol.MegaCDPlatform, "Sega Saturn/a.cue": "saturn",
+		"SMS/a.sms": protocol.SystemSMS, "SNES/a.smc": protocol.SystemSNES, "Spectrum/a.tap": "spectrum",
+		"Timex/TS1000/a.p": "zx81", "WonderSwan/a.ws": protocol.SystemWonderSwan,
+		"WonderSwan Color/a.wsc": protocol.SystemWonderSwanColor, "ZX80/a.o": "zx81", "ZX81/a.p": "zx81",
+		"Nintendo - Super Nintendo Entertainment System/a.sfc": protocol.SystemSNES, "Sega - Mega Drive - Genesis/a.md": protocol.SystemMegaDrive,
+	}
+	files := []string{"BIOS/Genesis/bios.bin", "_Staging/new.nes", "Manuals/a.pdf",
+		"Games/PC-FX/a.zip", "Games/PS3/a.iso", "Games/Wii/a.iso"}
+	folders := map[string]protocol.System{}
+	for file, sys := range want {
+		files = append(files, "Games/"+file)
+		dir := filepath.Dir(file)
+		if dir == "Arcade/MAME" {
+			dir = "Arcade"
+		}
+		folders["Games/"+dir] = sys
+	}
+	exts := map[protocol.System][]string{}
+	order := SuggestionSystems()
+	for _, sys := range order {
+		row, _ := Lookup(sys)
+		exts[sys] = row.Extensions
+	}
+	root := planTree(t, files...)
+	plan := PlanFolder(t.Context(), root, order, exts, 100, nil)
+	got := map[string]protocol.System{}
+	for _, p := range plan.Systems {
+		if p.Loose || p.GameCount != 1 || p.Path != filepath.Join(root, p.RelPath) {
+			t.Errorf("planned %+v", p)
+		}
+		got[p.RelPath] = p.System
+	}
+	if !maps.Equal(got, folders) {
+		t.Fatalf("planned %v\nwant %v", got, folders)
+	}
+	// Only Games is looked through for files without a system.
+	if plan.Unplaced != 3 || plan.Unknown != 0 {
+		t.Errorf("left out %d + %d %v", plan.Unplaced, plan.Unknown, plan.LeftTypes)
+	}
+	// Picking Games itself finds the same folders.
+	if inside := PlanFolder(t.Context(), filepath.Join(root, "Games"), order, exts, 100, nil); len(inside.Systems) != len(folders) {
+		t.Errorf("Games alone: %d folders, want %d", len(inside.Systems), len(folders))
+	}
+}
+
+func TestSameFolder(t *testing.T) {
+	for _, c := range []struct {
+		name, alias string
+		want        bool
+	}{
+		{"Neo Geo", "NeoGeo", true}, {"neo_geo", "NeoGeo", true}, {"Sony - PlayStation", "PlayStation", true},
+		{"Neo Geo Pocket", "NeoGeo", false}, {"PC Engine CD", "PC Engine", false}, {"Sony PlayStation 2", "PlayStation", false},
+		{"Amiga CD32", "Amiga", false}, {"Nintendo", "", false}, {"-", "", false},
+	} {
+		if got := sameFolder(c.name, c.alias); got != c.want {
+			t.Errorf("sameFolder(%q, %q) = %v", c.name, c.alias, got)
+		}
+	}
+}
+
+func TestPlanFolderLeavesHiddenFoldersAlone(t *testing.T) {
+	root := planTree(t, "NES/zelda.nes", ".NES/mario.nes", ".Games/NES/kirby.nes")
+	plan := PlanFolder(t.Context(), root, planOrder, planExts, 100, nil)
+	if len(plan.Systems) != 1 || plan.Systems[0].Path != filepath.Join(root, "NES") || plan.Systems[0].GameCount != 1 {
+		t.Fatalf("plan = %+v", plan)
 	}
 }

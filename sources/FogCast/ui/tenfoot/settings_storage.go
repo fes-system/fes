@@ -26,6 +26,9 @@ type settingsStorageState struct {
 	usage hostclient.LibraryStorage
 	// page is the kit's LAN games page, when this host serves one.
 	page hostclient.ContentPage
+	// copies are the favourites kept on the card, nil on a host without
+	// network shares.
+	copies *hostclient.FavoriteCopies
 }
 
 // settingsStorageAvailableLocked lists Storage only where this launcher edits
@@ -99,6 +102,10 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		rows = append(rows, SettingsRow{ID: "storage-expand", Label: "Data partition", Value: expandVal,
 			Description: "The part of the card where FES keeps saves and downloads. A grows it into empty space on the card."})
 	}
+	if st.copies != nil {
+		rows = append(rows, SettingsRow{ID: "storage-favorite-copies", Label: "Copy favourites", Value: favoriteCopiesValue(*st.copies),
+			Description: "Keeps a copy on the card of every favourite that is on a network share, so it starts fast and with the share off. A copy goes when the game is no longer a favourite."})
+	}
 	if st.page.Port != 0 {
 		rows = append(rows, SettingsRow{ID: "storage-page", Label: "Games page", Value: a.contentPageValueLocked(),
 			Description: "Open this address in a browser on your phone or computer to add or remove games and BIOS files."})
@@ -112,6 +119,71 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		}
 	}
 	return rows
+}
+
+func favoriteCopiesValue(copies hostclient.FavoriteCopies) string {
+	value := "Off"
+	if copies.Enabled {
+		value = "On"
+	}
+	switch copies.Games {
+	case 0:
+	case 1:
+		value += "  ·  1 game, " + formatStorageSize(copies.Bytes)
+	default:
+		value += fmt.Sprintf("  ·  %d games, %s", copies.Games, formatStorageSize(copies.Bytes))
+	}
+	if c := copies.Copying; c != nil {
+		value += "  ·  copying"
+		if c.TotalBytes > 0 {
+			value += fmt.Sprintf(" %d%%", c.DoneBytes*100/c.TotalBytes)
+		}
+	}
+	noSpace, failed := 0, 0
+	for _, problem := range copies.Problems {
+		if problem.Reason == "no_space" {
+			noSpace++
+		} else {
+			failed++
+		}
+	}
+	if noSpace > 0 {
+		value += fmt.Sprintf("  ·  no room for %d", noSpace)
+	}
+	if failed > 0 {
+		value += fmt.Sprintf("  ·  %d not copied yet", failed)
+	}
+	return value
+}
+
+// toggleFavoriteCopiesLocked turns the copying of favourites on or off.
+func (a *App) toggleFavoriteCopiesLocked() {
+	st := &a.storage
+	if st.busy || st.copies == nil || !a.settingsStorageAvailableLocked() {
+		return
+	}
+	enabled := !st.copies.Enabled
+	st.busy = true
+	st.gen++
+	gen, client, ctx := st.gen, a.client, a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		copies, err := client.SetFavoriteCopies(ctx, enabled)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.storage.busy = false
+		if a.storage.gen != gen {
+			return
+		}
+		if err != nil {
+			a.settingsStatus = "Couldn't change whether favourites are copied."
+			a.status = a.settingsStatus
+			return
+		}
+		a.storage.copies = &copies
+	}()
 }
 
 // contentPageValueLocked is the address to open in a browser on the same
@@ -205,12 +277,16 @@ func (a *App) refreshSettingsStorageLocked() {
 			// page answers 404 and the row stays hidden.
 			page, _ = client.ContentPage(ctx)
 		}
+		var copies *hostclient.FavoriteCopies
+		if got, err := client.FavoriteCopies(ctx); err == nil {
+			copies = &got
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.storage.gen != gen {
 			return
 		}
-		a.storage.page = page
+		a.storage.page, a.storage.copies = page, copies
 		a.storage.loading = false
 		if err != nil {
 			a.storage.failed = true

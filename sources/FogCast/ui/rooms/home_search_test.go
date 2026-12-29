@@ -75,6 +75,19 @@ type favouriteServices struct {
 	homeServices
 	mu  sync.Mutex
 	set map[string]bool
+	// copies are the states of a favourite's copy, one for each look.
+	copies []string
+}
+
+func (s *favouriteServices) Game(ctx context.Context, id string) (hostclient.Game, error) {
+	game, err := s.homeServices.Game(ctx, id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.set[id] && len(s.copies) > 0 {
+		game.Favorite, game.FavoriteCopy, game.FavoriteCopyPercent = true, s.copies[0], 40
+		s.copies = s.copies[1:]
+	}
+	return game, err
 }
 
 func (s *favouriteServices) SetFavorite(_ context.Context, id string, on bool) error {
@@ -119,4 +132,25 @@ func TestGameInfoXTogglesFavourite(t *testing.T) {
 		on, ok := svc.favourite("t1")
 		return ok && !on && frameHas(f, "X Favourite")
 	})
+}
+
+// Game info follows the copy of a network share's favourite to the card.
+func TestGameInfoFollowsTheFavouritesCopy(t *testing.T) {
+	svc := &favouriteServices{copies: []string{"waiting", "copying", "ready"}}
+	g := titleEntry("t1", "fes.zx81")
+	g.Title = "Mazogs"
+	svc.games = []hostclient.Game{g}
+	r := newRoom(t, examplePack(t, "example.game-info"), Options{
+		Services: svc, Width: 1280, Height: 720, InitialGameID: "t1",
+		StorePath: filepath.Join(t.TempDir(), "info.state.json"),
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Mazogs") && frameHas(f, "X Favourite") })
+	r.Input("sort")
+	for _, want := range []string{"Will be copied to the card.", "Copying to the card, 40%", "Copied to the card."} {
+		stepUntil(t, r, func(f Frame) bool { return frameHas(f, want) })
+	}
 }

@@ -47,7 +47,7 @@ func (s *Service) ndsSource(ctx context.Context, gameID string) (catalog.Game, c
 	if err != nil {
 		return catalog.Game{}, catalog.Root{}, err
 	}
-	root, ok := s.libraryRoot(game.LibraryID)
+	root, game, ok := s.gameSource(game)
 	if !ok || game.ID != gameID {
 		return catalog.Game{}, catalog.Root{}, canonicalError(protocol.CodeROMNotFound, nil)
 	}

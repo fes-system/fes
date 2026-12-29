@@ -77,7 +77,7 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 	if _, err := s.directCDEntry(ctx, game); err != nil {
 		return err
 	}
-	root, ok := s.libraryRoot(game.LibraryID)
+	root, game, ok := s.gameSource(game)
 	if !ok || root.System != game.System {
 		return canonicalError(protocol.CodeROMNotFound, nil)
 	}
