@@ -151,6 +151,12 @@ func (s *Service) SelectCoreEntryROM(parent context.Context, gameID, packageID, 
 			return catalog.CoreEntryROM{}, err
 		}
 	}
+	if firmware, ok := s.catalog.(interface {
+		SelectCoreEntryFirmware(context.Context, string, string, string, int64, string, string) (catalog.CoreEntryROM, error)
+	}); ok && req.Role == protocol.FirmwareRole {
+		value, err := firmware.SelectCoreEntryFirmware(ctx, gameID, packageID, romID, sourceSize, expected, mediaID)
+		return value, romSelectionError(err)
+	}
 	value, err := store.SelectCoreEntryROM(ctx, gameID, packageID, romID, sourceSize, expected, mediaID)
 	return value, romSelectionError(err)
 }

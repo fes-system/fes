@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -56,6 +57,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeStaleRevision, nil)
 	}
 	title := pkg.Descriptor.Core.Name
+	system := protocol.System("")
 	role, mediaID, mediaName, romID := "", "", "", ""
 	unit := uint8(0)
 	if gameID != "" {
@@ -110,7 +112,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		if media.MediaID != prepared.Content.SHA256 {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeInternal, nil)
 		}
-		title, mediaID = game.Title, media.MediaID
+		title, mediaID, system = game.Title, media.MediaID, game.System
 		if !cartridge {
 			// A tape goes in the package's tape unit and a disk in its first
 			// disk drive, under its file name, which picks the model that
@@ -167,9 +169,14 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			if err != nil {
 				return catalog.CoreEntry{}, err
 			}
-			if romID != "" {
+			switch {
+			case romID != "":
 				matches = binding.PackageID == packageID && binding.ROMID == romID && binding.MediaID == mediaID
-			} else {
+			case pkg.Descriptor.ROM.Role == protocol.FirmwareRole:
+				// Firmware the person gave the machine completes the entry; it
+				// is not another game. Launch checks it fits the package.
+				matches = true
+			default:
 				matches = binding.MediaID == "" || binding.BundledDefault
 			}
 		}
@@ -179,7 +186,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			return store.NameKitHostEntryMedia(ctx, identity, entry.GameID, mediaName)
 		}
 		if matches {
-			return entry, nil
+			return entry, s.kitHostFolderFirmware(ctx, entry, pkg.Descriptor, system)
 		}
 		// The user changed this entry. Keep it, and retire only our own
 		// mapping before preparing a separate entry for the old identity.
@@ -263,9 +270,54 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			return catalog.CoreEntry{}, err
 		}
 
-		return entry, nil
+		return entry, s.kitHostFolderFirmware(ctx, entry, pkg.Descriptor, system)
 	}
 	return catalog.CoreEntry{}, canonicalError(protocol.CodeStaleRevision, nil)
+}
+
+// kitHostFolderFirmware gives a folder game's entry the package's firmware
+// from the BIOS folder of the game's system (catalog.BIOSFolder), where the
+// games page puts a package's firmware file: the first plain file there of
+// exactly the firmware's size. An entry that has firmware, or a package with
+// bundled firmware, keeps what it has. With no such file the entry asks for
+// one when it starts, as before.
+func (s *Service) kitHostFolderFirmware(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, system protocol.System) error {
+	req := descriptor.ROM
+	if system == "" || req == nil || req.Role != protocol.FirmwareRole || req.SourceSize < 1 {
+		return nil
+	}
+	if _, ok := s.bundledFirmwareFor(entry.CoreID, req); ok {
+		return nil
+	}
+	current, err := s.CoreEntryROM(ctx, entry.GameID, req.ID)
+	if err != nil || current.MediaID != "" {
+		return err
+	}
+	for _, dir := range s.SystemBIOSFolders(system) {
+		for _, path := range sizedBIOSFiles(dir, []int64{req.SourceSize}) {
+			mediaID, ok := s.importBIOSFile(ctx, path, req.SourceSize)
+			if !ok {
+				continue
+			}
+			_, err := s.SelectCoreEntryROM(ctx, entry.GameID, entry.PackageID, req.ID, "", mediaID)
+			return err
+		}
+	}
+	return nil
+}
+
+// importBIOSFile stores path, which must still be size bytes, as core media.
+func (s *Service) importBIOSFile(ctx context.Context, path string, size int64) (string, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() != size {
+		return "", false
+	}
+	media, _, err := s.ImportCoreMedia(ctx, size, file)
+	return media.MediaID, err == nil
 }
 
 // cartridgeFileName is the name a scanned file goes to the core under, which
