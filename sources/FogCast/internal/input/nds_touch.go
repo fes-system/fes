@@ -37,7 +37,7 @@ func (t *ndsTouchSink) ready(ctx context.Context) bool {
 }
 
 func (o CoreObservation) ndsTarget() protocol.RuntimeInputIdentity {
-	if !o.Active || !o.NDSTouch || o.CoreID != protocol.NDSCore {
+	if !o.Active || !o.NDSTouch || o.CoreID == "" {
 		return protocol.RuntimeInputIdentity{}
 	}
 	return protocol.RuntimeInputIdentity{Kind: protocol.RuntimeInputDescribed, RuntimeInstance: o.RuntimeInstance, PackageID: o.PackageID, Generation: o.Generation}

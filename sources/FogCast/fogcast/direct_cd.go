@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"net/http"
 	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -32,7 +33,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	switch game.System {
 	case protocol.PceCDPlatform:
 		if bios == "" {
-			return directCDSelection{}, missingSystemBIOS(game.System)
+			return directCDSelection{}, MissingSystemBIOS(game.System)
 		}
 		if pceISO(game) {
 			name = "DE25 PC Engine"
@@ -54,7 +55,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	}
 	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform {
 		if _, ok := protocol.SystemBIOSFor(game.System); ok {
-			return directCDSelection{}, missingSystemBIOS(game.System)
+			return directCDSelection{}, MissingSystemBIOS(game.System)
 		}
 		return directCDSelection{}, protocol.FirmwareAdmissionError("configure firmware for " + name)
 	}
@@ -199,7 +200,7 @@ func directCDPackageError(message string) error {
 func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*catalog.PceCDImage, error) {
 	bios, flash := s.dreamcastBIOSFile(), s.dreamcastFlashFile()
 	if bios == "" {
-		return nil, missingSystemBIOS(protocol.DreamcastPlatform)
+		return nil, MissingSystemBIOS(protocol.DreamcastPlatform)
 	}
 	var folder, name string
 	if disc {
@@ -313,7 +314,11 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	case protocol.DreamcastPlatform, protocol.Model3Platform:
 		return nil, "", canonicalError(protocol.CodeUnsupportedOperation, nil)
 	case protocol.PsxPlatform:
-		open, bios = catalog.OpenPsxCD, s.psxBIOSFile()
+		disc, err := s.stagePsxDisc(ctx, id, root.Path, game.RelativePath)
+		if err != nil {
+			return nil, "", err
+		}
+		return &coreEntryMedia{ReadCloser: http.NoBody, size: disc.Size, stream: true, staged: true}, disc.SHA256, nil
 	case protocol.ArcadePlatform:
 		open = func(ctx context.Context, root, mra, _ string) (*catalog.PceCDImage, error) {
 			return catalog.OpenArcade(ctx, root, mra, core.Core.ID, protocol.DeclaresArcadeRotation(core))
@@ -344,7 +349,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 func (s *Service) readPceISO(ctx context.Context, root, name string) (*coreEntryMedia, string, error) {
 	card, err := readMisterBootROMWithSizes(s.pceCDSystemCardFile(), []int64{catalog.PceSystemCardBytes})
 	if err != nil {
-		return nil, "", missingSystemBIOS(protocol.PceCDPlatform)
+		return nil, "", MissingSystemBIOS(protocol.PceCDPlatform)
 	}
 	prefix := encodeMisterBootPrefix([]resolvedBootFile{{index: 0, data: card}})
 	image, err := catalog.OpenPceISO(ctx, root, name, protocol.PceCDMaxBytes-int64(len(prefix)))

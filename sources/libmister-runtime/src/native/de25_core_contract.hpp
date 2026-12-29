@@ -246,7 +246,7 @@ inline std::uint64_t De25AtaDiskMaxBytes(const CoreDescriptor& descriptor)
 }
 inline bool DeclaresDe25NdsLoader(const CoreDescriptor& descriptor)
 {
-	if (descriptor.core.id != "fes.nds" || descriptor.target.platform != generated::kDe25NanoProgrammingPlatform ||
+	if (descriptor.core.id.empty() || descriptor.target.platform != generated::kDe25NanoProgrammingPlatform ||
 		descriptor.target.programming_profile != "de25-linux-computer-v1") return false;
 	for (const auto& interface : descriptor.interfaces)
 		if (interface.id == kDe25NdsLoaderInterfaceID && interface.required &&
@@ -279,7 +279,7 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 	// The NDS loader owns the dedicated game-card and backup ports.
 	// Only the standard GP shell and its window are present alongside it.
 	const bool nds = DeclaresDe25NdsLoader(descriptor);
-	if ((descriptor.core.id == "fes.nds") != nds || De25Declares(descriptor, kDe25NdsLoaderInterfaceID) != nds)
+	if (De25Declares(descriptor, kDe25NdsLoaderInterfaceID) != nds)
 		return differ();
 	// CPU HDMI needs the optional native capture declaration to present
 	// both DS panels and locate the pen. The DS has no direct video path.

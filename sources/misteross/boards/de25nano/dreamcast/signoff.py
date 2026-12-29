@@ -346,7 +346,7 @@ HPS_ONLY_LOADER_REVIEW = 'HPS-only loader variant has no fitted signoff for this
 # archive. Includes the sole managed-shell HDMI output ownership switch;
 # the two derived guest wrappers and PLL are profile-specific byte seals.
 AICA_AUDIO_WRAPPERS = {
-    'golden_top.v': '3f39a5420ac6f13dee9cb4639fe9c1c7ea63d672368c60f8e5126bedec70da6a',
+    'golden_top.v': '151a0d7720f08e8067bcc3ab3effbdbe787e1fc70079a9a3aaa95613077ed557',
     'dreamcast/de25nano_dreamcast.sv': '13924e781852bd0f616945d3dacb2e7bc700a821961f3d8949230c1ec6d0fa08',
     'dreamcast/fes_de25_dreamcast_system.sv': 'aaf22b3ab25265acd7e2e758758964650b71900c1f0ce9be3f17bd3348fac570',
     'dreamcast/av_pll.ip': 'cb8aa1bb3910b7b50d86c25c4980a8be7267715c9505e727648056b6b0f28179',
@@ -544,8 +544,7 @@ def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=
             wave_clear = name == 'fabric' and latch == wave_clocks.get(target) and wave_key in wave_paths
             require(name in releases and kind in ('recovery', 'removal') and source == releases[name][0] and
                     launch == releases[name][2] and target in loads[name] and
-                    (latch == launch or (name == 'hdmi_config' and latch == 'adv7513_config' and
-                                         target.startswith('fes_video_inst|hdmi_config|')) or wave_clear),
+                    (latch == launch or wave_clear),
                     'unexpected reset timing path')
             if wave_clear:
                 require(a.number(slack, name + ' ' + kind) == wave_paths[wave_key],
@@ -1468,7 +1467,7 @@ def review_findings(drc, loads, pvr_endpoints, *, wet_endpoints=(), raster_contr
 
 
 AICA_WET_WRAPPERS = {
-    'golden_top.v': 'd5a79e410e65e0c97bee37a70c618442a9e1f87875f3bbb75ff18a792e839056',
+    'golden_top.v': '17dec9566c9380c076a8c4e54cac2588150323caf89b39906f9fbc36794a14ee',
     'dreamcast/de25nano_dreamcast.sv': '2d9f52aab1af4fb8a8a593fe7234303483f605e4c949eb73b5449bce300f938e',
     # Generated wrapper with the selected G2/PCM/ARM and wave service wiring.
     'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',

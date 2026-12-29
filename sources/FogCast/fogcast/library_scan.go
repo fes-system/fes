@@ -43,6 +43,9 @@ type LibraryScanStatus struct {
 	CompletedAt string            `json:"completed_at,omitempty"`
 	Error       string            `json:"error,omitempty"`
 	Roots       []LibraryScanRoot `json:"roots"`
+	// LibraryRevision moves when a scan adds, updates or loses games, or a
+	// game is removed. It does not move for a scan that found no change.
+	LibraryRevision int64 `json:"library_revision"`
 }
 
 // LibraryFolderSuggestion describes an existing directory that matches a
@@ -335,9 +338,11 @@ func (s *Service) recordSyncScanStatus(report catalog.ScanReport) {
 // latest synchronous ScanReport if no async scan has run in this process.
 func (s *Service) LibraryScanStatus() LibraryScanStatus {
 	s.scanStatusMu.Lock()
+	revision := s.libraryRevision
 	if s.scanStatus.Generation > 0 {
 		snapshot := cloneLibraryScanStatus(s.scanStatus)
 		s.scanStatusMu.Unlock()
+		snapshot.LibraryRevision = revision
 		return snapshot
 	}
 	s.scanStatusMu.Unlock()
@@ -348,13 +353,37 @@ func (s *Service) LibraryScanStatus() LibraryScanStatus {
 	s.libraryMu.RUnlock()
 
 	if !lastScanOK {
-		return LibraryScanStatus{Roots: []LibraryScanRoot{}}
+		return LibraryScanStatus{Roots: []LibraryScanRoot{}, LibraryRevision: revision}
 	}
 	out := make([]LibraryScanRoot, 0, len(lastRoots))
 	for _, r := range lastRoots {
 		out = append(out, rootStatusFromReport(r))
 	}
-	return LibraryScanStatus{Roots: out}
+	return LibraryScanStatus{Roots: out, LibraryRevision: revision}
+}
+
+// libraryChanged moves the library revision.
+func (s *Service) libraryChanged() {
+	s.scanStatusMu.Lock()
+	s.libraryRevision++
+	s.scanStatusMu.Unlock()
+}
+
+// scanChangedLibrary reports whether a scan added, updated or lost games.
+// Missing counts every game a root no longer has, also ones gone before
+// the previous scan, so only a change in it counts; a game that comes back
+// counts as updated.
+func scanChangedLibrary(previous, report catalog.ScanReport) bool {
+	missing := make(map[string]int, len(previous.Roots))
+	for _, r := range previous.Roots {
+		missing[r.RootID] = r.Missing
+	}
+	for _, r := range report.Roots {
+		if r.Added > 0 || r.Updated > 0 || r.Missing != missing[r.RootID] {
+			return true
+		}
+	}
+	return false
 }
 
 // SuggestLibraryFolders searches configured or inferred parent roots for

@@ -313,7 +313,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			return CoreActivation{}, false, apiErr
 		}
 		defer card.removeSnapshots()
-	} else if staged.Descriptor.Core.ID == protocol.NDSCore {
+	} else if protocol.DeclaresNDS(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "DS launch requires a card and backup capacity", Phase: "admission"}
 	}
 	// A Dreamcast launch installs firmware before releasing the CPU.

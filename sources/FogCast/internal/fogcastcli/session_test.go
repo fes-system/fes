@@ -268,3 +268,20 @@ func TestNDSLaunchInvalidCLIInput(t *testing.T) {
 		}
 	}
 }
+
+func TestLaunchPrintsWhichFirmwareFileIsMissing(t *testing.T) {
+	const want = "put dsp1b.rom in the BIOS folder"
+	for phase, shown := range map[string]bool{"admission": true, "": false} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "BAD_REQUEST", "message": want, "phase": phase}})
+		}))
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), []string{"--api", server.URL, "launch", "fixture"}, &stdout, &stderr, failOpen(t))
+		server.Close()
+		if code == 0 || strings.Contains(stderr.String(), want) != shown {
+			t.Fatalf("phase %q: exit %d, %q", phase, code, stderr.String())
+		}
+	}
+}

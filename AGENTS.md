@@ -63,7 +63,7 @@ Merge only when all of these hold:
 Merge authority: Lander may merge `lane:lander` PRs in every fes-system repository, nextpnr, yosys and mistral itself, only after the full gate passes, with `gh pr merge N --squash --match-head-commit <sha>` (`--merge` for a MiSTer fork's upstream sync PR), and sends Deano an FYI after each merge. Deano merges `lane:deano` PRs or tells Lander to. Other agents do not merge.
 
 ### Repositories
-Every fes-system repository has the `lane:lander`, `lane:deano` and `needs:design` labels and an `AGENTS.md` that points here and says what differs there. That file wins for its own repository.
+Every fes-system repository has GitHub issues switched on, the `lane:lander`, `lane:deano` and `needs:design` labels and an `AGENTS.md` that points here and says what differs there. That file wins for its own repository.
 
 | Repository | PR base | What differs |
 | --- | --- | --- |
@@ -75,10 +75,11 @@ Every fes-system repository has the `lane:lander`, `lane:deano` and `needs:desig
 
 Whoever creates a repository sets it up for Lander before its first PR:
 
-1. Create the labels:
+1. Switch issues on (GitHub creates a fork with them off) and create the labels:
 
    ```sh
    R=fes-system/<name>
+   gh repo edit $R --enable-issues
    gh label create lane:lander -R $R --force --color 1D76DB --description "Lander's team drives it to merge"
    gh label create lane:deano -R $R --force --color d380f5 --description "Deano and his side agents own this work."
    gh label create needs:design -R $R --force --color d93f0b --description "Requires a design change before merge."

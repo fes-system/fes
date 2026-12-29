@@ -139,15 +139,11 @@ class Derivations(unittest.TestCase):
             def prepare(*args, **kwargs):
                 result = original_prepare(*args, **kwargs)
                 qsf_path = result[0] / "combined/hps/project/golden_top.qsf"
-                v_path = result[0] / "combined/hps/project/golden_top.v"
-                # The shared fixture omits machine clock, SDRAM pins, and top_reset_n port wiring.
+                # The shared fixture omits the machine clock and SDRAM pins.
                 qsf_path.write_text(qsf_path.read_text() +
                     "set_location_assignment PIN_V16 -to CLOCK1_50\n"
                     "set_location_assignment PIN_A1 -to DRAM_CLK\n"
                     "set_location_assignment PIN_A2 -to DRAM_DQ[15]\n")
-                v_path.write_text(v_path.read_text().replace(
-                    ".reset_reset_n                             (top_reset_n)",
-                    ".reset_reset_n                             (top_reset_n),\n.fes_fixture_sentinel(1'b0)"))
                 return result
 
             scanout.prepare = prepare

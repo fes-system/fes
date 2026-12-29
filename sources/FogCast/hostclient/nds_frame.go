@@ -25,6 +25,11 @@ func ndsFrameBinding(s SessionResult) (ndsframe.Binding, bool) {
 	return b, protocol.NDSActive(diskPackage(p))
 }
 
+// IsNDSCorePackage reports whether p is an active DS core package.
+func IsNDSCorePackage(p *SessionCorePackage) bool {
+	return protocol.NDSActive(diskPackage(p))
+}
+
 // NDSFrameCapable checks the active DS package and input attachment.
 // The caller supplies the authenticated paired launcher client.
 func NDSFrameCapable(s SessionResult) bool {

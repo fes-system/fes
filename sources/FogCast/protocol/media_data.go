@@ -99,7 +99,7 @@ func PersistentMediaStatusValid(p *CorePackageStatus) bool {
 	if !activeComputer(p) {
 		return false
 	}
-	if p.CoreID == NDSCore {
+	if activeInterface(p, RuntimeContract{ID: NDSLoaderInterface, Major: 1}) {
 		return NDSActive(p)
 	}
 	if PersistentMediaBound(p) {

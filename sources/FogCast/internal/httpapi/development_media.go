@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -16,6 +17,7 @@ func developmentMediaHandler(controller DevelopmentController) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
 		limit := protocol.MaxDevelopmentMediaBytes
+		size := r.ContentLength
 		binding.Stream = r.URL.Path == "/v1/development/media-stream"
 		if binding.Stream {
 			games, bases := r.Header.Values(protocol.MediaGameHeader), r.Header.Values(protocol.MediaBaseHeader)
@@ -30,9 +32,15 @@ func developmentMediaHandler(controller DevelopmentController) http.Handler {
 				binding.Extension = extensions[0]
 				valid = valid && len(extensions) == 1 && binding.Extension != "" && binding.Valid()
 			}
+			if staged := r.Header.Values(protocol.StagedMediaHeader); len(staged) != 0 {
+				var err error
+				size, err = strconv.ParseInt(staged[0], 10, 64)
+				binding.Staged = true
+				valid = valid && len(staged) == 1 && err == nil && r.ContentLength == 0 && binding.Valid()
+			}
 			limit = binding.StreamTransportLimit()
 		}
-		if !valid || !exactContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 || r.ContentLength < 1 || r.ContentLength > limit {
+		if !valid || !exactContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 || size < 1 || size > limit {
 			writeBadRequest(w, r, protocol.DevelopmentMediaRequestError().Message)
 			return
 		}
@@ -42,7 +50,7 @@ func developmentMediaHandler(controller DevelopmentController) http.Handler {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
-		status, apiErr := loader.LoadDevelopmentMedia(r.Context(), r.ContentLength, r.Body, binding)
+		status, apiErr := loader.LoadDevelopmentMedia(r.Context(), size, r.Body, binding)
 		setRequestState(r, status)
 		if apiErr != nil {
 			setRequestError(r, apiErr.Code)

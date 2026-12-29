@@ -234,6 +234,8 @@ type coreEntryMedia struct {
 	mediaID string
 	size    int64
 	stream  bool
+	// staged says the kit already holds the stream, so there is nothing to send.
+	staged bool
 	// extension is the file's own, when its name is known.
 	extension string
 	// unit names the fes.computer media unit a removable disk is inserted

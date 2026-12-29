@@ -124,7 +124,7 @@ func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
 	}
 	// A DS game is an indexed card. Its save size and package are
 	// selected in Details, never by creating a title-only entry.
-	if s.Setup.CoreID == protocol.NDSCore {
+	if protocol.DeclaresNDS(s.Setup.Descriptor) {
 		add("Go to Home", "nds-home")
 		return rows
 	}
@@ -369,7 +369,7 @@ func (a *App) loadCoreSetupLocked(install bool) {
 			}
 		}
 		a.coreLibrary.Index = 0
-		if setup.CoreID == protocol.NDSCore {
+		if protocol.DeclaresNDS(setup.Descriptor) {
 			a.coreLibrary.Status = "Open an .nds card in the paired launcher."
 			if a.externalNDSPickerLocked() {
 				a.coreLibrary.Status = "Open an .nds card in Games and choose Set up DS."

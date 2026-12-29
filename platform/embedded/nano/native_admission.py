@@ -13,6 +13,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
+import subprocess
 from pathlib import Path
 import shutil
 import stat
@@ -154,6 +156,7 @@ def source_snapshot(root, projects, extra_inputs=(), *, extra_trees=()):
         trees.add(path)
     files = {_plain(p) for p in extra_inputs} | {Path(__file__).absolute(), _usb_path.absolute(),
             Path(sys.executable).resolve(strict=True), Path(shutil.which('git') or '').resolve(strict=True)}
+    missing = {}
     for project in projects:
         record = _json(project/'board/hps/build-inputs.json')
         roots = record.get('source_roots')
@@ -161,8 +164,32 @@ def source_snapshot(root, projects, extra_inputs=(), *, extra_trees=()):
             raise ValueError('sealed producer source roots required')
         for name in roots:
             path = _relative(root, name)
-            if path.is_dir(): trees.add(_plain(path, directory=True))
-            else: files.add(_plain(path))
+            if path.is_dir():
+                trees.add(_plain(path, directory=True))
+            elif path.exists() or path.is_symlink():
+                files.add(_plain(path))
+            else:
+                # Extracted families can remove a historical file from the
+                # current checkout. The sealed project's own immutable source
+                # snapshot and recorded Git revision must still agree. Record
+                # absence as well, so later appearance invalidates reuse.
+                if any(p.is_symlink() for p in (path, *path.parents)):
+                    raise ValueError('native admission paths must not traverse symlinks')
+                revision = record.get('revision')
+                expected = record.get('source_inputs', {}).get(name)
+                if (record.get('format') != 2 or record.get('source_path') != '.' or
+                        not isinstance(revision, str) or not re.fullmatch(r'[0-9a-f]{40}', revision) or
+                        not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected)):
+                    raise ValueError('missing historical source has no sealed file record')
+                captured = project/'board/functional-source'/name
+                if _sha(captured) != expected:
+                    raise ValueError('historical project source differs from its record')
+                env = dict(os.environ, GIT_NO_LAZY_FETCH='1', GIT_TERMINAL_PROMPT='0', GIT_OPTIONAL_LOCKS='0')
+                result = subprocess.run(['git', '-C', str(root), 'show', revision+':'+name],
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=30)
+                if result.returncode or hashlib.sha256(result.stdout).hexdigest() != expected:
+                    raise ValueError('historical source differs from its recorded revision')
+                missing[str(project) + "::" + name] = expected
     directory_entries = {}
     for tree in sorted(trees):
         tree = _plain(tree, directory=True)
@@ -176,7 +203,7 @@ def source_snapshot(root, projects, extra_inputs=(), *, extra_trees=()):
             else:
                 files.add(_plain(path)); entries.append(str(path.relative_to(tree)))
         directory_entries[str(tree)] = entries
-    return dict(trees=directory_entries, files={str(p):_sha(p) for p in sorted(files)})
+    return dict(trees=directory_entries, files={str(p):_sha(p) for p in sorted(files)}, missing_historical_sources=missing)
 
 
 def _value(root, uboot, entry, checked, scope=SCOPE):

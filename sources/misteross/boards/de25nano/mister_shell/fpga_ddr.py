@@ -231,7 +231,7 @@ def board_top(top, reference=False):
 def vendor_files(archive, ramtest):
     """The vendor reference's files the controller is made from, for this part."""
     with zipfile.ZipFile(archive) as source:
-        names = [name for name in ramtest.VENDOR_FILES if name not in ("golden_top.v", "axil_driver_calibration.sv")]
+        names = [name for name in ramtest.VENDOR_FILES if name != "axil_driver_calibration.sv"]
         if any(source.namelist().count(ramtest.VENDOR_PREFIX + name) != 1 for name in names):
             raise ValueError("vendor LPDDR4 reference changed")
         files = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in names}

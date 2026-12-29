@@ -1,8 +1,4 @@
 {
-  "derived_hdmi_sha256": {
-    "fes_de25_scanout_hdmi_config.v": "f07be6160e2602c52b359382d1496cc63dc7d50e944eaff22df92c330e95e37c",
-    "fes_de25_scanout_i2c_controller.v": "57dd988f8a8989008a33be7bbac04ea8ee77f579b66294502414f315bd35fd2a"
-  },
   "pins": {
     "CLOCK0_50": {
       "pin": "DJ35",
@@ -449,5 +445,5 @@
     "e460",
     "fa7d"
   ],
-  "transmitter_order": "reviewed clear-first permutation; all stock values retained"
+  "transmitter_order": "interrupt flags cleared first"
 }

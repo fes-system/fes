@@ -37,7 +37,7 @@ func (s *Service) ndsEntry(ctx context.Context, req NDSLaunchRequest) (directCDS
 	if inspection.PackageID != req.PackageID || !protocol.DeclaresNDS(inspection.Descriptor) {
 		return directCDSelection{}, directCDPackageError("select the matching DE25 Nintendo DS package")
 	}
-	entry := catalog.CoreEntry{GameID: game.ID, Title: game.Title, CoreID: protocol.NDSCore, PackageID: req.PackageID}
+	entry := catalog.CoreEntry{GameID: game.ID, Title: game.Title, CoreID: inspection.Descriptor.Core.ID, PackageID: req.PackageID}
 	return directCDSelection{CoreEntry: entry,
 		packages: map[string]catalog.CoreEntry{protocol.NDSProfile: entry}, ndsCard: &req.Card}, nil
 }

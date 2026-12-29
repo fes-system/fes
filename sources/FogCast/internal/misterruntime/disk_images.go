@@ -44,9 +44,10 @@ func (r *Runtime) diskImagePath(sha string) string {
 	return filepath.Join(r.diskImageRoot, sha+".img")
 }
 
-// removeDiskImage removes a staged image and its chunk list.
+// removeDiskImage removes a staged image with its chunk list and disc source.
 func (r *Runtime) removeDiskImage(sha string) {
 	_ = os.Remove(chunkListPath(r.diskImagePath(sha)))
+	_ = os.Remove(discSourcePath(r.diskImagePath(sha)))
 	_ = os.Remove(r.diskImagePath(sha))
 }
 
@@ -104,6 +105,12 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 	if !protocol2Hex64.MatchString(sha) || (!protocol.AdmitStagedDiskImageSize(size) && !protocol.AdmitNDSCardSize(size)) || body == nil {
 		return result, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "disk image upload is invalid", Phase: "request"}
 	}
+	return r.stageImage(ctx, sha, size, body)
+}
+
+// stageImage stores body as an image. An empty sha takes the digest of the
+// bytes as they are written.
+func (r *Runtime) stageImage(ctx context.Context, sha string, size int64, body io.Reader) (result protocol.DiskImageStatus, apiErr *protocol.APIError) {
 	if err := os.MkdirAll(r.diskImageRoot, 0o700); err != nil {
 		return result, diskImageStorageError()
 	}
@@ -131,7 +138,11 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 		}
 		return result, &protocol.APIError{Code: protocol.CodeTransferFailed, Message: "disk image upload did not complete", Phase: "request"}
 	}
-	if written != size || hex.EncodeToString(hash.Sum(nil)) != sha {
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if sha == "" {
+		sha = digest
+	}
+	if written != size || digest != sha {
 		return result, &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: "disk image bytes differ from their digest", Phase: "request"}
 	}
 	if err := temporary.Sync(); err != nil {
@@ -262,7 +273,8 @@ func imagesThatFit(images []stagedImage, free, need int64) int {
 }
 
 // otherDiskImages lists the images other than current, most recently used
-// first. It removes unfinished uploads and chunk lists without an image.
+// first. It removes unfinished uploads, and chunk lists and disc sources without an
+// image.
 func (r *Runtime) otherDiskImages(current string) []stagedImage {
 	entries, err := os.ReadDir(r.diskImageRoot)
 	if err != nil {
@@ -276,7 +288,11 @@ func (r *Runtime) otherDiskImages(current string) []stagedImage {
 			_ = os.Remove(filepath.Join(r.diskImageRoot, name))
 			continue
 		}
-		if image, ok := strings.CutSuffix(name, chunkListSuffix); ok {
+		image, ok := strings.CutSuffix(name, chunkListSuffix)
+		if !ok {
+			image, ok = strings.CutSuffix(name, discSourceSuffix)
+		}
+		if ok {
 			if _, err := os.Lstat(filepath.Join(r.diskImageRoot, image)); errors.Is(err, os.ErrNotExist) {
 				_ = os.Remove(filepath.Join(r.diskImageRoot, name))
 			}

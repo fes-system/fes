@@ -107,6 +107,21 @@ func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
 		"title":   game.Title,
 	})
 	dispatch := func() { go a.doLaunch(ctx, game, stamp, plan) }
+	if !game.NeedsDiscPreparation() {
+		a.handOffLaunchLocked(dispatch)
+		return
+	}
+	go a.watchDiscProgress(ctx, game.ID)
+	if a.kitHost {
+		go a.prepareDisc(ctx, game.ID, dispatch)
+	} else {
+		dispatch()
+	}
+}
+
+// handOffLaunchLocked starts a launch. On the kit's own screen the menu stops
+// drawing first, because loading the core takes the screen from it.
+func (a *App) handOffLaunchLocked(dispatch func()) {
 	if a.kitHost && a.menuDisplay != nil {
 		a.hostPresentsPaused = true
 		a.hostLaunchPending = dispatch
