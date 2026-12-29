@@ -16,6 +16,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
 	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/storage"
@@ -104,6 +105,7 @@ type workResult struct {
 
 // App owns catalog, focus, async covers, and host launch. SDL stays out.
 type App struct {
+	directMedia             sessiondisplayipc.DirectMedia
 	driveManager            *storage.Manager
 	localDrives, hostDrives []storage.Drive
 	driveRootsGen           int

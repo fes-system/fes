@@ -6426,6 +6426,9 @@ The XT has one 5¼-inch drive. An inserted PC CD-ROM has its own icon.
 CD-i and CD32 each show their own disc on a ready ATAPI drive.
 PlayStation and Mega-CD use the active library game's system prefix
 (`psx-` or `segacd-`) retained by the host for direct disc launches.
+When another host launches the game, the kit agent sends the system of
+the successful media stream to Tenfoot over the local display socket.
+The hint applies only to that package and load generation.
 The shared Sega core also runs 32X cartridges, which keep the generic
 cabinet. A bare core launch has no disc badge.
 Dreamcast shows a GD-ROM only when FesOS has bound GDI tracks at launch.

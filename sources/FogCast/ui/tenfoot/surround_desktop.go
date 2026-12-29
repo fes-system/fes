@@ -91,7 +91,7 @@ func desktopSlot(machine string, unit uint8, iface protocol.RuntimeContract) (in
 	return 0, desktopDrive{}
 }
 
-func desktopDrives(s hostclient.SessionResult, machine string) (drives [3]desktopDrive) {
+func desktopDrives(s hostclient.SessionResult, machine string, system protocol.System) (drives [3]desktopDrive) {
 	if len(s.CorePackage.MediaUnits) > 0 {
 		for _, u := range hostclient.LiveMediaUnits(s.CorePackage) {
 			if u.State == protocol.MediaUnitReady {
@@ -106,11 +106,11 @@ func desktopDrives(s hostclient.SessionResult, machine string) (drives [3]deskto
 	// The host retains the scanned game ID for a direct disc launch. Its
 	// system prefix distinguishes Sega CD from 32X on the same core.
 	// A bare package or a firmware upload alone is not a mounted disc.
-	if len(s.MountedMedia) == 0 && !s.MediaEjected && s.State == "active" && protocol.ValidMediaGameID(s.GameID) {
+	if len(s.MountedMedia) == 0 && !s.MediaEjected && s.State == "active" {
 		switch {
-		case machine == "psx" && strings.HasPrefix(s.GameID, string(protocol.PsxPlatform)+"-"):
+		case machine == "psx" && system == protocol.PsxPlatform:
 			drives[0] = desktopDrive{"psx-disc", "CD-ROM"}
-		case machine == "segacd" && strings.HasPrefix(s.GameID, string(protocol.MegaCDPlatform)+"-"):
+		case machine == "segacd" && system == protocol.MegaCDPlatform:
 			drives[0] = desktopDrive{"segacd-disc", "MEGA-CD"}
 		}
 	}

@@ -5,6 +5,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -122,13 +123,41 @@ func TestCDiSurroundFollowsLiveDrive(t *testing.T) {
 	s.MountedMedia = []hostclient.MountedMedium{{Mounted: true, Format: "atapi-cd", Unit: 3}}
 	for _, state := range []string{protocol.MediaUnitEmpty, protocol.MediaUnitLoading, protocol.MediaUnitReady, protocol.MediaUnitEmpty} {
 		s.CorePackage.MediaUnits[3].State = state
-		got := desktopDrives(s, "cdi")
+		got := desktopDrives(s, "cdi", "")
 		var want [3]desktopDrive
 		if state == protocol.MediaUnitReady {
 			want[2] = desktopDrive{"cdi-disc", "CD-i"}
 		}
 		if got != want {
 			t.Fatalf("%s: %+v", state, got)
+		}
+	}
+}
+
+func TestRemoteDiscSurroundBoundToLoad(t *testing.T) {
+	for _, tc := range []struct{ core, game, machine, medium string }{
+		{protocol.MisterPsxCore, "psx-point-blank-usa-07e96a2d0a7d", "psx", "psx-disc"},
+		{protocol.MisterMegaCDCore, "segacd-lunar-123", "segacd", "segacd-disc"},
+		{protocol.MisterMegaCDCore, "32x-game-123", "", ""},
+	} {
+		s := programmingSession("console")
+		s.GameID = ""
+		p := s.CorePackage
+		p.CoreID = tc.core
+		system := sessiondisplayipc.DirectSystem(p.CoreID, tc.game)
+		a := &App{session: s, nativeSessionDisplay: true, gpuParked: true, sessionDisplay: protocol.SessionDisplayShown,
+			directMedia: sessiondisplayipc.DirectMedia{PackageID: p.PackageID, Generation: p.Generation, System: system}}
+		if got := a.surroundSnapshotLocked(); got.Machine != tc.machine || got.Drives[0].medium != tc.medium {
+			t.Fatalf("%s: %+v", tc.game, got)
+		}
+		p.Generation++
+		if a.directSystemLocked() != "" {
+			t.Fatal("disc survived reload")
+		}
+		p.Generation--
+		p.PackageID = "other"
+		if a.directSystemLocked() != "" {
+			t.Fatal("disc survived package change")
 		}
 	}
 }

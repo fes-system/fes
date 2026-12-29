@@ -7,6 +7,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -39,7 +40,7 @@ func (a *App) machineArtLocked() string {
 		}
 	}
 	// The Sega tower also accepts cartridge games.
-	if p.CoreID == protocol.MisterMegaCDCore && strings.HasPrefix(a.session.GameID, string(protocol.Sega32XPlatform)+"-") {
+	if p.CoreID == protocol.MisterMegaCDCore && a.directSystemLocked() == protocol.Sega32XPlatform {
 		return ""
 	}
 	// PC and Amiga share a floppy interface. Prefer the actual model.
@@ -174,6 +175,17 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 	return ""
 }
 
+func (a *App) directSystemLocked() protocol.System {
+	p := a.session.CorePackage
+	if p == nil {
+		return ""
+	}
+	if system := a.directMedia.For(p.PackageID, p.Generation); system != "" {
+		return system
+	}
+	return sessiondisplayipc.DirectSystem(p.CoreID, a.session.GameID)
+}
+
 func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 	s := SurroundSnapshot{Active: a.surroundShownLocked()}
 	if !s.Active && !(a.mediaControlsDirect && a.roomOverlayLocked() && a.sessionReturnDisplayLocked().Visible) {
@@ -181,7 +193,7 @@ func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 	}
 	s.Machine = a.surroundCaseLocked()
 	if _, ok := desktopProfiles[s.Machine]; ok {
-		s.Drives = desktopDrives(a.session, s.Machine)
+		s.Drives = desktopDrives(a.session, s.Machine, a.directSystemLocked())
 	} else {
 		s.Medium = mountedArt(a.session, s.Machine)
 	}
