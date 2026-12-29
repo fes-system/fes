@@ -1305,11 +1305,12 @@ end
 local function draw_usb_card(g, x, y, w, h)
   local cy = S.panel(g, x, y, w, h, replacing() and "ON A DRIVE" or "ON A USB DRIVE")
   local ix, iw = x + 8, w - 16
-  if drives.unavailable then
+  local items = drive_items()
+  -- Changing a folder still offers this FES's card without USB drives.
+  if drives.unavailable and #items == 0 then
     card_text(g, "USB drives for games work on a kit.", ix, cy + 4, iw, { on = "raised" })
     return
   end
-  local items = drive_items()
   local room_for = math.max(1, math.floor((y + h - 60 - cy) / (ROW_H + ROW_GAP)))
   local first, last = items_window(items, 3, room_for)
   cy = cy + 2
@@ -1320,7 +1321,7 @@ local function draw_usb_card(g, x, y, w, h)
     retro.hit(g, "item:3:" .. i, ix, cy, iw, ROW_H)
     cy = cy + ROW_H + ROW_GAP
   end
-  card_text(g, "Plug a drive into the FES and it shows up here. Nothing is copied; keep the drive plugged in to play.", ix, cy + 4, iw, { on = "raised", dim = true, max_lines = 6 })
+  card_text(g, drives.unavailable and "USB drives for games work on a kit." or "Plug a drive into the FES and it shows up here. Nothing is copied; keep the drive plugged in to play.", ix, cy + 4, iw, { on = "raised", dim = true, max_lines = 6 })
 end
 
 local function draw_list(g, x, y, w, bottom, rows, focus_at)

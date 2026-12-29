@@ -326,6 +326,19 @@ func TestSetupGamesWithoutAKitHostStillCarriesOn(t *testing.T) {
 	}
 }
 
+// The folder's own card stays a choice when USB drives can't be listed.
+func TestGamesScreenKeepsTheCardWithoutUSBDrives(t *testing.T) {
+	status := func() SetupStatus {
+		return SetupStatus{ReplaceID: "psx", ReplaceSystem: "psx", ReplaceRoot: "/media/fat/games/psx"}
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: &fakeServices{}, SetupStatus: status})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	waitText(t, r, "A NEW FOLDER FOR", "USB drives for games work on a kit.", "THIS FES'S CARD")
+}
+
 // Settings › Games folders › Change folder: the picked folder takes the
 // place of that games folder, for the same system, and the room goes back.
 func TestGamesScreenChangesOneFolder(t *testing.T) {
