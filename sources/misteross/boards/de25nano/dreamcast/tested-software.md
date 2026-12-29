@@ -34,14 +34,18 @@ See [README.md](README.md) for build and packaging instructions.
 | Street Fighter III: 3rd Strike | USA / `T1213N` | `de25-461` | `Alex → Makoto` / `II Abare-Tosanami`, movement, camera scroll, blocking, meter gain, frozen `1P PAUSE` (`90` vs idle `82`). |
 | Power Stone 2 | USA / `T1211N` | `de25-461` | `Falcon → Ayame`, 3D stage combat (`500` coin burst), frozen `1P PAUSE` vs idle `Falcon` (`0G`). |
 | Dynamite Cop! | USA / `MK-51013` | `de25-461` | `Bruno → Jean Ivy`, 3D ship-deck combat (`DEKA SCORE 30`, ~75% HP), frozen `PAUSE` vs idle `Bruno` (`0000000`, ~15% HP). Minor doubled glyph in player name bar. |
+| WWF Royal Rumble | USA / `T10005N` | `de25-461` | `Stone Cold → Mankind` (`w/ The Rock`), Partner Attack Select, 3D `STAGE 1` arena (`Mankind vs Tazz`), and `1P PAUSE` frozen at `02:59` vs idle `Stone Cold` (`02:57`). |
 
 ### Playable menus / partial gameplay
 
 | Title | Region / Code | Verified kits | Evidence summary |
 | --- | --- | --- | --- |
 | Marvel vs. Capcom | USA / `T1202N` | `de25-j8g`, `de25-cbl` | Character select (`Ryu → Zangief`), Manual/Easy and Normal/Turbo menus, active Round 1 (`FIRST ATTACK`), frozen `1P PAUSE`. Paired idle-vs-active proof pending. |
-| WWF Royal Rumble | USA / `T10005N` | `de25-461` | Title, Superstar & Partner Select (`Stone Cold → Mankind w/ The Rock`), and Partner Attack Select verified. Active 3D ring entry pending longer run. |
-| Giga Wing 2 | USA / `T1222N` | `de25-461` | Title, Main Menu, Arcade Normal Mode, `SELECT YOUR FIGHTER` (`Kart / Kingfisher`), and 3D attract sequence verified. Stage 1 combat proof pending. |
+| Street Fighter Alpha 3 | USA / `T1203N` | `de25-j8g` | Crisp `PLAYER SELECT`, `A-ISM`, Stage 1 combat (`RYU vs GEN`, `SCORE 1700`, `LV 3 MAX`), and `1P PAUSE` (`92`). Paired idle-vs-active proof pending. |
+| Virtua Fighter 3tb | USA / `MK-51001` | `de25-461` | Clean `SELECT 3 CHARACTERS` (`Akira`), 3D Stage 1 river-raft combat (`AKIRA vs SHUN`), and `PLAYER 1 PAUSE` (`27"18` → `26"23`). Paired idle-vs-active proof pending. |
+| Project Justice | USA / `T1219N` | `de25-j8g` | Clean 3D `SCORE RANKING`, Title, `MODE SELECT`, and `CHARACTER SELECT` (`BATSU / TAIYO H.S.`). Arena combat pending longer run. |
+| Giga Wing 2 | USA / `T1222N` | `de25-461` | Title, Main Menu, Arcade Normal Mode, `SELECT YOUR FIGHTER` (`Kart / Kingfisher`), `Reflect Type` submenu (`Reflect Laser`), and 3D attract sequence verified. Stage 1 combat proof pending. |
+| Jojo's Bizarre Adventure | USA / `T1206N` | `de25-461` | Clean `Now Loading`, Title (`PRESS START BUTTON`), and attract sequence cycling. Gameplay proof pending tuned menu schedule. |
 | Heavy Metal: Geomatrix | USA / `T1223N` | `de25-461` | Boots cleanly through 3D intro/attract sequences. Arena combat pending longer intro-skip schedule. |
 
 ### Blocked
