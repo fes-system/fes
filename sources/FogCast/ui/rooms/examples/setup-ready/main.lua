@@ -144,7 +144,9 @@ local function summary()
     end
     for _, p in ipairs(platforms) do
       local n = p.game_count or 0
-      if n > 0 and not played[p.id] then
+      -- "fpga" is the host's grouping of saved core entries (machines and
+      -- their titles), not a system: those games already have their core.
+      if n > 0 and p.id ~= "fpga" and not played[p.id] then
         out.unplayed[#out.unplayed + 1] = { label = (p.label ~= "" and p.label) or p.id, line = n == 1 and "1 game" or (n .. " games") }
       end
     end
