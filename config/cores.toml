@@ -211,7 +211,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/jtcores"
 commit = "e0ec3331f4c2a831695684046fc041678ad1aa5a"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.fes-pce"
