@@ -526,7 +526,10 @@ local function disk_in_drive(g)
   return lst.slot_in_drive(m and m[1])
 end
 local function game_sub(g)
-  if g.core_entry_kind == "machine" then return "The computer on its own" end
+  if g.core_entry_kind == "machine" then
+    if spec().core_class == "console" then return "Start console" end
+    return "The computer on its own"
+  end
   local slots = g.media
   if slots and #slots > 1 then
     local parts = {}

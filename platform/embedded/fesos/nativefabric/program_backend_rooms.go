@@ -715,7 +715,7 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseHeldBack,
 			Presentation: &corecatalog.PresentationV2{
 				FamilyLabel: "Dreamcast", Order: 185, Mark: "DC", Model: "Dreamcast",
-				Media: "GD-ROM", Hint: "Select a GDI or start with an empty drive",
+				Media: "GD-ROM", Drive: "GD-ROM", Hint: "Select a GDI or start with an empty drive",
 				Maker: "Sega", Year: "1998", Room: "example.core",
 			},
 		},
