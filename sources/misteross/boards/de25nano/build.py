@@ -22,7 +22,7 @@ DEFAULT_OUTPUT = BOARD.parents[1] / "build/diagnostic/de25nano"
 DEVICE = "A5EB013BB23BE4SCS"
 PROJECT = "de25nano_blinky"
 QUARTUS_LOCK = "boards/de25nano/quartus.lock"
-SOURCES = ("blinky.v", "pins.qsf", "clocks.sdc", "reset_release.ip", "build.py", "quartus.lock")
+SOURCES = ("blinky.v", "pins.qsf", "clocks.sdc", "ip/ip_files.tcl", "build.py", "quartus.lock")
 
 
 class BuildError(ValueError):
@@ -43,7 +43,7 @@ def prepare_project(output: Path | None = None) -> Path:
         output = output.resolve()
         output.mkdir(parents=True, exist_ok=False)
     for name in SOURCES:
-        shutil.copyfile(BOARD / name, output / name)
+        shutil.copyfile(BOARD / name, output / Path(name).name)
     (output / f"{PROJECT}.qpf").write_text(
         f'QUARTUS_VERSION = "{series}"\nPROJECT_REVISION = "{PROJECT}"\n',
         encoding="utf-8",
@@ -69,7 +69,7 @@ def prepare_project(output: Path | None = None) -> Path:
     inputs = {
         "board": "de25_nano", "device": DEVICE, "diagnostic_only": True,
         "quartus_version": release, "quartus_edition": f"{edition} Edition",
-        "source_sha256": {name: hashlib.sha256((output / name).read_bytes()).hexdigest()
+        "source_sha256": {name: hashlib.sha256((output / Path(name).name).read_bytes()).hexdigest()
                           for name in SOURCES},
     }
     (output / "inputs.json").write_text(json.dumps(inputs, indent=2) + "\n", encoding="utf-8")
@@ -118,8 +118,16 @@ def compile_project(output: Path, tool: Path, version: str) -> Path:
     if not ip_generator.is_file() or not os.access(ip_generator, os.X_OK):
         raise BuildError(f"Quartus installation has no executable {ip_generator}")
     (output / "quartus-version.txt").write_text(version + "\n", encoding="utf-8")
-    ip_command = [str(ip_generator), "--generate_project_ip_files", "--synthesis=verilog", PROJECT]
     from scripts.qsys_java import launch
+    reset_command, reset_env = launch([
+        str(tool.parents[2] / "qsys/bin/qsys-script"), "--quartus-project=none",
+        "--cmd=set folder {%s}; set files reset_release" % output, "--script=ip_files.tcl"])
+    with (output / "reset-release.log").open("w", encoding="utf-8") as log:
+        result = subprocess.run(reset_command, cwd=output, stdout=log, stderr=subprocess.STDOUT,
+                                check=False, env=reset_env)
+    if result.returncode or not (output / "reset_release.ip").is_file():
+        raise BuildError(f"Quartus made no reset_release.ip; retained {output / 'reset-release.log'}")
+    ip_command = [str(ip_generator), "--generate_project_ip_files", "--synthesis=verilog", PROJECT]
     ip_command, ip_env = launch(ip_command)
     with (output / "ip-generation.log").open("w", encoding="utf-8") as log:
         result = subprocess.run(ip_command, cwd=output, stdout=log, stderr=subprocess.STDOUT,

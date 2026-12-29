@@ -395,6 +395,7 @@ class AffectedTests(unittest.TestCase):
                             ('display/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('combined/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('hps/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('ip/ip_files.tcl', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('quartus.lock', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4'])):
             with self.subTest(path=path):

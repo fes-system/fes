@@ -72,7 +72,6 @@ def profile(members, *, stereo=None):
     expected = pins(members[PREFIX + 'golden_top.qsf'].decode())
     require(expected == pins(members['Demonstration/FPGA/Golden_top/golden_top.qsf'].decode()),
             'HDMI example differs from the SCS golden pin assignments')
-    pll, _ = display.retarget_pll(members[PREFIX + 'sys_pll.ip'])
     config = HDMI_CONFIG.read_bytes()
     order = 'interrupt flags cleared first'
     transmitter_audio = {}
@@ -83,7 +82,7 @@ def profile(members, *, stereo=None):
             'policy': stereo.POLICY, 'original_config_sha256': original,
             'stereo_config_sha256': sha(config)}
         order = 'interrupt flags cleared first; only Dreamcast stereo rows 6, 16, 17 derived'
-    return {'pins': expected, 'pll_parameters': display.pll_parameters(pll),
+    return {'pins': expected, 'pll_parameters': display.expected_pll(members[PREFIX + 'sys_pll.ip']),
             'transmitter_lut': lut(config.decode()),
             'transmitter_order': order,
             'hdmi_config_sha256': sha(config),
@@ -143,7 +142,7 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             'project does not select the checked video PLL')
     pll = project / pll_name
     require(display.pll_parameters(pll.read_bytes()) == expected['pll_parameters'],
-            'vendor pixel PLL parameters changed')
+            'pixel PLL parameters differ from the vendor profile')
     board = project / 'fes_mailbox' / board_name
     text = board.read_text()
     clock_expr = (r'~\s*' + pixel) if board_name == 'fes_de25_scanout_board.v' else pixel

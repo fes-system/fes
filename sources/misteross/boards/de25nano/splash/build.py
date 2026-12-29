@@ -30,6 +30,7 @@ ROOT = MISTEROSS.parents[1]
 BOARD = "sources/misteross/boards/de25nano/"
 HPS = BOARD + "hps/"
 DISPLAY = BOARD + "display/"
+IP_FILES = BOARD + "ip/ip_files.tcl"
 SCANOUT = BOARD + "scanout/"
 SPLASH = BOARD + "splash/"
 HPS_IP = "hps_subsys/ip/hps_subsys/agilex_hps.ip"
@@ -108,6 +109,7 @@ def capture(revision: str | None = None) -> dict[str, bytes]:
             "sources/misteross/scripts/qsys_java.py",
         }
         | {DISPLAY + name for name in ("build.py", "vendor.lock.toml")}
+        | {IP_FILES}
         | {SCANOUT + name for name in ("fes_de25_scanout_hdmi_config.v", "linux_dma.py")}
         | {
             SPLASH + name
@@ -299,7 +301,6 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
     ):
         raise ValueError("GHRD and selected display pin/IO assignments differ")
 
-    pll, pll_repair = display.retarget_pll(vendor["sys_pll.ip"])
     configure_splash_qsys(project, hps, dma)
     debug_constraints = dma.retire_managed_jtag_constraints(project)
 
@@ -310,7 +311,7 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
         "fes_de25_f2sdram_idle.v": sources[SPLASH + "fes_de25_f2sdram_idle.v"],
         "fes_de25_f2sdram_idle_hw.tcl": sources[SPLASH + "fes_de25_f2sdram_idle_hw.tcl"],
         "fes_splash_core.v": sources["sources/misteross/cores/fes-splash/rtl/fes_splash_core.v"],
-        "sys_pll.ip": pll,
+        "ip_files.tcl": sources[IP_FILES],
         "clocks.sdc": sources[SPLASH + "clocks.sdc"],
         "fes_de25_scanout_hdmi_config.v": sources[SCANOUT + "fes_de25_scanout_hdmi_config.v"],
     }
@@ -355,9 +356,8 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
         "hps_initialization": "HPS FIRST",
         "source_sha256": {name: sha(data) for name, data in files.items()},
         "vendor_source_sha256": {name: sha(data) for name, data in vendor.items()},
-        "reviewed_pll_device_repair": pll_repair,
         "reviewed_debug_constraints": debug_constraints,
-        "pixel_pll_parameters": display.pll_parameters(pll),
+        "pixel_pll_parameters": display.expected_pll(vendor["sys_pll.ip"]),
         "pixel_clock_hz": 74250000,
         "prepared_top_before_sha256": sha(original_top),
         "prepared_top_after_sha256": sha(top.read_bytes()),
@@ -507,6 +507,10 @@ def generate(output: Path, hps, display, tool: Path, version: str) -> dict:
     if not qsys.is_file() or not os.access(qsys, os.X_OK):
         raise ValueError("configured Quartus installation has no qsys/bin/qsys-script")
     (directory / "quartus-version.txt").write_text(version + "\n")
+    inputs = json.loads((directory / "inputs.json").read_text())
+    hps.run_logged(display.ip_file_command(qsys, project / "fes_splash", "sys_pll"),
+                   project, directory / "pixel-pll.log", env=os.environ.copy())
+    display.check_ip_file(project / "fes_splash/sys_pll.ip", inputs["splash"]["pixel_pll_parameters"])
     hps.create_systems(project, qsys)
     hps.run_logged(
         [
@@ -534,7 +538,6 @@ def generate(output: Path, hps, display, tool: Path, version: str) -> dict:
     canonical["after_ip_generation"] = hps.canonical_parent_slaves(project)
     canonical["sub_ip_order"] = hps.canonical_sub_ip_order(project)
 
-    inputs = json.loads((directory / "inputs.json").read_text())
     changes = {}
     for name, expected in hps.created_hps_parameters(directory).items():
         actual = hps.module_parameters(project / name)
