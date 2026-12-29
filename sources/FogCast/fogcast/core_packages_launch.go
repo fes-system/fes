@@ -401,7 +401,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			continue
 		}
 		binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
-		binding.Stream = media.stream
+		binding.Stream, binding.Staged = media.stream, media.staged
 		// The DE10 upstream-binary profiles and the ports behind the DE25
 		// MiSTer shell keep cartridge saves per game.
 		profile := status.CorePackage.ProgrammingProfile

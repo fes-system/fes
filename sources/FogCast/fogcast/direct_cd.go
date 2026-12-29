@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"net/http"
 	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -313,7 +314,11 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	case protocol.DreamcastPlatform, protocol.Model3Platform:
 		return nil, "", canonicalError(protocol.CodeUnsupportedOperation, nil)
 	case protocol.PsxPlatform:
-		open, bios = catalog.OpenPsxCD, s.psxBIOSFile()
+		disc, err := s.stagePsxDisc(ctx, id, root.Path, game.RelativePath)
+		if err != nil {
+			return nil, "", err
+		}
+		return &coreEntryMedia{ReadCloser: http.NoBody, size: disc.Size, stream: true, staged: true}, disc.SHA256, nil
 	case protocol.ArcadePlatform:
 		open = func(ctx context.Context, root, mra, _ string) (*catalog.PceCDImage, error) {
 			return catalog.OpenArcade(ctx, root, mra, core.Core.ID, protocol.DeclaresArcadeRotation(core))

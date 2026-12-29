@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -289,6 +290,7 @@ type Service struct {
 	// bundledFirmware is the imported default firmware, by core and ROM.
 	bundledFirmwareMu sync.Mutex
 	bundledFirmware   []protocol.BundledFirmware
+	discProgress      atomic.Pointer[DiscProgress]
 	pceCDSystemCard   string
 	megaCDBIOS        string
 	neoGeoBIOS        string

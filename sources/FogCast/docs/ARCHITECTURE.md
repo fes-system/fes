@@ -612,6 +612,14 @@ bus. This mode needs no CD BIOS and has no cartridge saves.
 The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
+Unlike the other CD systems, a PSX disc is unpacked only once. The host asks the
+kit for it by a source key made from the disc's files and BIOS, and streams it
+to the kit's `disk-images` store only when the kit has none; that store keeps
+the four most recently used images. The launch then activates the stored image
+by digest and size, without a body. The kit's own menu requests this copy with
+`POST /api/v1/session/disc` and shows its progress before it hands the display
+to the launch; other launches make the copy themselves. See
+[PlayStation discs](core-package-library.md#playstation-discs).
 
 The `neogeo` library launches `.neo` cartridges and MAME Neo Geo set zips
 the same way, on the installed `mister.neogeo` package (DE25 MiSTer shell).
