@@ -94,9 +94,41 @@ def unpack_one(source: Path, dest: Path, size: int | None = None, name: str | No
         dest.write_bytes(archive.read(members[0]))
 
 
+def rushnattack_diagnostic() -> str:
+    """Original synthetic Z80/video fixture; no game ROMs are included."""
+    image = bytearray((i * 73 + 31 + (i // 32) * 17) & 255 for i in range(148000))
+    image[:65536] = bytes(65536)
+    # Disable interrupts, clear scroll, fill video RAM, then loop.
+    program = bytes.fromhex("f32100e00640af772310fc3243e02100c006007023047cfee020f82100c018f3")
+    image[:len(program)] = program
+    digest = hashlib.md5(image, usedforsecurity=False).hexdigest()
+    data = " ".join(f"{byte:02x}" for byte in image)
+    return ("<misterromdescription><name>FES Rushn Attack synthetic diagnostic</name>"
+            "<rbf>rshnatk</rbf><rom index=\"1\"><part>01</part></rom>"
+            f"<rom index=\"0\" md5=\"{digest}\"><part>{data}</part></rom>"
+            "</misterromdescription>")
+
+
+def select_rushnattack_diagnostic(games: list[dict]) -> str:
+    """Select only the staged diagnostic and fail closed on ambiguity."""
+    matches = [game for game in games
+               if game.get("title") == "FES Rushn Attack synthetic diagnostic"
+               and game.get("system") == "arcade" and game.get("id")]
+    if len(matches) != 1:
+        raise GameError(f"expected exactly one Rush'n Attack diagnostic: {matches}")
+    return matches[0]["id"]
+
+
 def stage(spec: dict, cores: list[str], out: Path, games: Path, bios: Path) -> dict:
     config = {"firmware": {}, "mister": {}, "libraries": []}
     for core in cores:
+        if core == "mister.rshnatk":
+            library = out / core
+            library.mkdir(parents=True)
+            (library / "FES Rushn Attack synthetic diagnostic.mra").write_text(
+                rushnattack_diagnostic(), encoding="utf-8")
+            config["libraries"].append({"id": "smoke-rshnatk", "system": "arcade", "root": str(library)})
+            continue
         entry = spec["cores"].get(core)
         if entry is None:
             continue

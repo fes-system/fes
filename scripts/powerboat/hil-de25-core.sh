@@ -329,7 +329,15 @@ for old_home, new_home, err in (
 # in place for every other core and ROM. A native family's smoke ROM joins the
 # plan's table for its own core only, and never replaces an entry there.
 old_entry = '        entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'
-new_entry = '''        if os.environ.get("C_CORE_ID") == "fes.model3":
+new_entry = '''        if os.environ.get("C_CORE_ID") == "mister.rshnatk":
+            cli("scan-rshnatk", "scan", timeout=300)
+            listed = req("/api/v1/games?q=synthetic", "games-rshnatk")
+            import runpy
+            select = runpy.run_path(os.environ["C_GAME_TOOL"])["select_rushnattack_diagnostic"]
+            game = select(listed.get("games") or [])
+            entry = {"core_id": "mister.rshnatk", "game_id": game}
+            check("synthetic_fixture", True, f"Rush'n Attack diagnostic: {game}")
+        elif os.environ.get("C_CORE_ID") == "fes.model3":
             cli("scan-model3", "scan")
             listed = req("/api/v1/games?q=Virtua%20Fighter%203", "games-model3")
             matches = [g for g in (listed.get("games") or []) if g.get("system") == "model3"]
@@ -340,8 +348,9 @@ new_entry = '''        if os.environ.get("C_CORE_ID") == "fes.model3":
             entry = {"core_id": "fes.model3", "game_id": game}
         else:
             entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'''
-if old_entry in s:
-    s = s.replace(old_entry, new_entry, 1)
+if old_entry not in s:
+    raise SystemExit('HIL smoke core-entry declaration changed')
+s = s.replace(old_entry, new_entry, 1)
 old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
 new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
             import runpy
@@ -1126,7 +1135,7 @@ for i in "${!PKGS[@]}"; do
         SMOKE_RC=$?
       fi
     else
-      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_SMOKE_ROM="$SMOKE_ROMS/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_GAME_TOOL="$SMOKE_TOOLS/powerboat/de25_hil_games.py" C_SMOKE_ROM="$SMOKE_ROMS/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
         timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi
