@@ -1759,6 +1759,8 @@ python3(){
         hdmi_vid = "/dev/v4l/by-id/usb-hdmi-capture-video-index0"
 
         cases = (
+            ("rushn_diagnostic", "mister.rshnatk", net_vid, {"w": 240, "h": 224, "center_sha": "0be79613cc1cc2e1", "bright_frac": 0.9369, "settled": True}, True),
+            ("rushn_black", "mister.rshnatk", net_vid, {"w": 240, "h": 224, "center_sha": "1c71ec6b184ef378", "bright_frac": 0.0, "settled": True}, True),
             ("spectrum_net_native_ok", "fes.spectrum", net_vid, {"w": 320, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": True}, True),
             ("spectrum_net_zero_width", "fes.spectrum", net_vid, {"w": 0, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": True}, False),
             ("spectrum_net_unsettled", "fes.spectrum", net_vid, {"w": 320, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": False}, False),
@@ -1791,6 +1793,7 @@ python3(){
                         **os.environ,
                         "C_API": "http://127.0.0.1:19789",
                         "C_CORE_ID": core_id,
+                        "C_GAME_TOOL": str(ROOT / "scripts/powerboat/de25_hil_games.py"),
                         "C_KIT": "D25",
                         "C_PKG": "/tmp/core.fcore",
                         "TEST_VID": vid,
@@ -1805,6 +1808,8 @@ python3(){
                     subprocess.run(["python3", str(driver)], check=True, env=env)
                     checks = json.loads((out / "checks.json").read_text())
                     self.assertIs(checks["core_video"], expected)
+                    if core_id == "mister.rshnatk":
+                        self.assertIs(checks["rshnatk_diagnostic_frame"], label == "rushn_diagnostic")
 
     def test_dynamic_de25_kit_profile_from_baseline(self) -> None:
         source = DRIVER.read_text()

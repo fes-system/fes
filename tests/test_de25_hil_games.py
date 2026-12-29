@@ -38,6 +38,16 @@ class GamesTest(unittest.TestCase):
                              "e72b491f49f2a3a144e8d5c2675ec5ecaa5df54283b4080cfb7d3c05e66fb7ce")
             self.assertEqual(roms["0"].attrib["md5"], hashlib.md5(payload, usedforsecurity=False).hexdigest())
 
+    def test_rushnattack_frame_requires_the_raw_diagnostic_image(self):
+        frame = {"w": 240, "h": 224, "center_sha": "0be79613cc1cc2e1",
+                 "bright_frac": 0.9369, "settled": True}
+        self.assertTrue(hil_games.rushnattack_diagnostic_frame(frame))
+        for change in ({"center_sha": "1c71ec6b184ef378", "bright_frac": 0.0},
+                       {"w": 1920, "h": 1080}, {"settled": False}, {"bright_frac": 0.0}):
+            with self.subTest(change=change):
+                self.assertFalse(hil_games.rushnattack_diagnostic_frame({**frame, **change}))
+        self.assertFalse(hil_games.rushnattack_diagnostic_frame(None))
+
     def test_rushnattack_selection_fails_closed(self):
         selected = {"id": "diagnostic", "title": "FES Rushn Attack synthetic diagnostic", "system": "arcade"}
         unrelated = {"id": "other", "title": selected["title"], "system": "spectrum"}

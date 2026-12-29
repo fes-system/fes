@@ -386,6 +386,10 @@ old_frames = '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-co
 new_frames = old_frames + """
     tool = os.environ.get("C_BOOT_SCREEN_TOOL", "")
     core_id = os.environ.get("C_CORE_ID", "")
+    if core_id == "mister.rshnatk":
+        import runpy
+        frame_ok = runpy.run_path(os.environ["C_GAME_TOOL"])["rushnattack_diagnostic_frame"]
+        check("rshnatk_diagnostic_frame", frame_ok(s1) and frame_ok(s2), f"{s1} / {s2}")
     if core_id == "fes.ramtest":
         # Bind RAM Tester progress to one package and runtime generation.
         # Repeated stale PASS frames cannot satisfy this gate.
@@ -528,6 +532,10 @@ _fes_orig_grab = grab
 def grab(name, delay=2, settle_bad_shas=None, video=None):
     global VID
     url = video or VID
+    if (os.environ.get("C_CORE_ID") == "mister.rshnatk"
+            and name in ("10-core", "11-core")
+            and str(url).startswith(("http://", "https://"))):
+        url = ORIGIN + "/api/v1/session/frame?source=raw&format=png"
     # The physical capture remains available for MENU and speaker checks on
     # HDMI-equipped kits. The guest viewport uses the native capture API.
     if (os.environ.get("C_CORE_ID") == "fes.pcxt-dos"

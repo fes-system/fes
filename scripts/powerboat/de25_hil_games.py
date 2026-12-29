@@ -110,6 +110,14 @@ def rushnattack_diagnostic() -> str:
             "</misterromdescription>")
 
 
+def rushnattack_diagnostic_frame(frame: dict | None) -> bool:
+    """The synthetic fixture has a deterministic, unscaled diagnostic image."""
+    return (isinstance(frame, dict) and frame.get("settled") is True
+            and (frame.get("w"), frame.get("h")) == (240, 224)
+            and frame.get("center_sha") == "0be79613cc1cc2e1"
+            and (frame.get("bright_frac") or 0) > 0.01)
+
+
 def select_rushnattack_diagnostic(games: list[dict]) -> str:
     """Select only the staged diagnostic and fail closed on ambiguity."""
     matches = [game for game in games
