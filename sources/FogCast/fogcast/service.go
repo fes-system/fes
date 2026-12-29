@@ -325,6 +325,7 @@ type Service struct {
 	// usbGames keeps the USB drives chosen for games mounted on a kit
 	// host; nil elsewhere.
 	usbGames          *usbgames.Manager
+	shareBIOSFolders  shareBIOSCache
 	firmwareInstallMu sync.Mutex
 	firmwareLoadMu    sync.Mutex
 	midiMu            sync.Mutex

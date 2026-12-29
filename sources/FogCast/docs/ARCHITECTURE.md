@@ -589,7 +589,7 @@ protocol. An unbound stream is rejected.
 
 A format-6 DE25 shell package can declare the optional `sega32x` firmware
 slot. Setting `firmware.mister.sega32x` to a local folder, or putting the
-files in a 32X or Mega CD games folder's `BIOS` folder, enables the
+files in a BIOS folder those systems read, enables the
 expansion for the slot's matching disc extensions. The folder supplies
 `32x_m_bios.bin` (2 KiB) and `32x_s_bios.bin` (1 KiB). Both files must
 resolve in that order. FogCast places them in a two-entry `FESBOOT1`
@@ -601,7 +601,7 @@ DE10 and packages without the slot.
 The `32x` library can use a DE25 `mister.megacd` package that also
 declares the `sega32xcart` slot. Set `firmware.mister.sega32xcart` to
 a directory containing both SH-2 ROMs and `32x_g_bios.bin` (256 bytes), or
-put them in the 32X games folder's `BIOS` folder.
+put them in a BIOS folder the 32X reads.
 This setting only applies to `.32x`. Raw, big-endian cartridges must
 have a `SEGA 32X` header and an even size from 1 KiB to 4 MiB. FogCast
 sends the three ROMs in one `FESBOOT1` prefix followed by the linear
@@ -639,7 +639,7 @@ host joins the cartridge with the user's own BIOS into one FESNEO1 stream
 order. Format-6 packages declare that BIOS slot in `[[firmware.slots]]`
 (`delivery = "mister-neogeo-pack"`, e.g. `neogeo_bios` with candidate filenames
 and sizes) and resolve it from `[firmware.mister]`; otherwise the BIOS folder comes
-from `firmware.neogeo_bios`, or the Neo Geo games folder's `BIOS` folder. The BIOS stays on the user's host. The
+from `firmware.neogeo_bios`, or a BIOS folder the Neo Geo reads. The BIOS stays on the user's host. The
 launch binds the stream to its library game (`protocol.MisterShellActive`),
 as every MiSTer port's does; here that only lets the container pass the unbound
 stream's 32 MiB. The runtime advertises 128 MiB for `mister.neogeo` and keeps no
@@ -4580,6 +4580,35 @@ ROM, which that launch never reads. `PUT /api/bios` for one takes a plain file u
 unpacks a ZIP: every file in it that is a part of that system's BIOS is kept
 under the name the host looks for, so MAME's `neogeo.zip` fills all three
 Neo Geo parts.
+
+A BIOS folder shared by all systems works without any setting
+(`fogcast/shared_bios.go`). The host looks for a folder named `BIOS` (any
+case) beside every games folder and beside the `Games` or `ROMs` folder that
+holds them, at the top of each mounted network share and USB games drive (a
+share itself named BIOS counts), and on a kit in `/media/fat` and
+`/media/fat/games`. Each folder in it belongs to the system it is named for,
+matched as games folders are (`systems.SortBIOSFolder`); a folder with a
+maker's name (`Sinclair/ZX81`) is looked into, and the folders inside a
+system's own (`C64/C64 Forever`) count as well. It serves that system wherever
+its games are, so games on the card start with a BIOS on a share. The Mega
+CD and 32X also read the Mega Drive's folder, and the PC Engine CD the PC
+Engine's. `SystemBIOSFolders` gives each system's folders: the card and USB
+drives before shares, and in each the games folders' own `BIOS` before shared
+ones. A file lying directly in a shared folder counts only when a slot names
+it or its contents are a known PlayStation, Mega CD or System Card image. The
+folders on shares are listed in the background and that list is used for 30 s;
+a launch waits at most 5 s for it, then goes on with the card's own files.
+
+When several files fit, the host looks inside them (`fogcast/bios_choice.go`).
+A PlayStation or Mega CD game gets the BIOS of its disc's region
+(`catalog.DiscRegion`: the licence text or the security code), else of the
+region in its file name, else the American one; a file in the games folder's
+own `BIOS` that FES does not recognise is used as it is. PC Engine CD games
+get System Card 3 before 2 and 1. The BIOS is part of a Mega CD disc's
+identity, so another BIOS means another set of saves. `GET
+/api/v1/library/bios-folders?system=` (host-local) lists a system's folders;
+the firmware picker searches them too, ZIPs included, and the games page
+shows what they hold where the system's own folder has nothing.
 
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
