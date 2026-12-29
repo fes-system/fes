@@ -603,8 +603,24 @@ def grab(name, delay=2, settle_bad_shas=None, video=None):
                     hsh.update(pixel)
                     bright += sum(pixel) > 120
                     total += 1
-            return {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
-                    "bright_frac": round(bright / max(1, total), 4)}
+            frame = {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
+                     "bright_frac": round(bright / max(1, total), 4)}
+            if (os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey")
+                    and name in ("10-core", "11-core")):
+                # Average 8x8 regions of the unscaled RGB frame. This retains
+                # the diagnostic's spatial pattern while tolerating a few
+                # moving sprite pixels between otherwise valid frames.
+                sums, counts = [0] * 64, [0] * 64
+                for y in range(h):
+                    for x in range(w):
+                        cell = (y * 8 // h) * 8 + x * 8 // w
+                        offset = (y * w + x) * 3
+                        sums[cell] += sum(decoded[offset:offset + 3])
+                        counts[cell] += 3
+                if not all(counts):
+                    raise ValueError("frame is too small for diagnostic grid")
+                frame["arcade_grid"] = bytes(a // b for a, b in zip(sums, counts)).hex()
+            return frame
         except urllib.error.HTTPError as error:
             # HTTPError.__str__ omits the API's error code and message. Keep a
             # bounded response body so a failed capture can be diagnosed.

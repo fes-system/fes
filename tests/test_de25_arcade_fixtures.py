@@ -61,13 +61,26 @@ class ArcadeFixturesTest(unittest.TestCase):
             fixtures.select('mister.unknown', [])
 
     def test_frame_requires_settled_native_known_fixture(self):
-        for core, (width, height, digest) in fixtures.FRAMES.items():
-            frame = {'w': width, 'h': height, 'center_sha': digest, 'bright_frac': 0.9, 'settled': True}
+        for core, (width, height, signature) in fixtures.FRAMES.items():
+            frame = {'w': width, 'h': height, 'arcade_grid': signature, 'bright_frac': 0.9, 'settled': True}
             self.assertTrue(fixtures.frame_matches(core, frame))
-            for change in ({'settled': False}, {'center_sha': 'bad'}, {'w': 1920}, {'bright_frac': 0}):
+            for change in ({'settled': False}, {'arcade_grid': 'bad'}, {'w': 1920}, {'bright_frac': 0},
+                           {'arcade_grid': '00' * 64}, {'arcade_grid': '6b' * 64}):
                 self.assertFalse(fixtures.frame_matches(core, {**frame, **change}))
+            for level in range(256):
+                self.assertFalse(fixtures.frame_matches(core, {**frame, 'arcade_grid': bytes([level] * 64).hex()}))
             self.assertFalse(fixtures.frame_matches(core, None))
         self.assertFalse(fixtures.frame_matches('mister.unknown', {}))
+        # A different sealed Sprint 1 build changed 45 pixels, but its
+        # region averages differed by only two luminance units in one cell.
+        w, h, grid = fixtures.FRAMES['mister.sprint1']
+        modified = bytearray.fromhex(grid)
+        modified[27] -= 2
+        self.assertTrue(fixtures.frame_matches('mister.sprint1',
+                        {'w': w, 'h': h, 'arcade_grid': modified.hex(), 'bright_frac': 0.72, 'settled': True}))
+        modified[27] -= 20
+        self.assertFalse(fixtures.frame_matches('mister.sprint1',
+                         {'w': w, 'h': h, 'arcade_grid': modified.hex(), 'bright_frac': 0.72, 'settled': True}))
 
     def test_driver_selects_exact_fixture_and_fails_closed(self):
         shell = (ROOT / 'scripts/powerboat/hil-de25-core.sh').read_text()

@@ -14,10 +14,10 @@ TITLES = {
 # These are observations of prior synthetic candidate builds, not evidence
 # that another sealed package is qualified.
 FRAMES = {
-    'mister.sprint1': (320, 206, '906d373261996187'),
-    'mister.sprint2': (320, 206, '99e243a16c4c7f41'),
-    'mister.ultratank': (320, 230, '6ccfd853df0ee76a'),
-    'mister.solomonskey': (257, 224, '2eb8fb67b1e2f9b2'),
+    'mister.sprint1': (320, 206, '5633333333333354569a9a9a9a9a9a7f567070707070706d565858565858586356b4b4b4b4b4b4895632323232323254569f9f9f9f9f9f80566d6d6d6d6d6d6c'),
+    'mister.sprint2': (320, 206, '5633333333333354569a9a9a9a9a9a7f567070707070706d5658585b5858586356b4b4b4b4b4b4895632323232323254569f9f9f9f9f9f80566d6d6d6d6d6d6c'),
+    'mister.ultratank': (320, 230, '686b6b6b6b6b6b6b786b5f6b6b6b6b6b686b6b6b6b6b6b6b686b6b6b6b6b6b6b686b6b6b6b6b6b6b686b6b6b6b6b6b6b686b6b6b6b6b6b6b6862646462646466'),
+    'mister.solomonskey': (257, 224, '7a7d838288898e8c7a8081818b898c8b7c7f8785898a92907f848484908e8f8d71757e7b807f888675787a7b84848584757b807e85848b89787a7e7f86868a88'),
 }
 
 
@@ -89,6 +89,18 @@ def select(core: str, games: list[dict]) -> str:
 
 def frame_matches(core: str, frame: dict | None) -> bool:
     expected = FRAMES.get(core)
-    return (expected is not None and isinstance(frame, dict) and frame.get('settled') is True
-            and (frame.get('w'), frame.get('h'), frame.get('center_sha')) == expected
-            and (frame.get('bright_frac') or 0) > 0.01)
+    if (expected is None or not isinstance(frame, dict) or frame.get('settled') is not True
+            or (frame.get('w'), frame.get('h')) != expected[:2]
+            or (frame.get('bright_frac') or 0) <= 0.01):
+        return False
+    signature = frame.get('arcade_grid')
+    if not isinstance(signature, str) or len(signature) != 128:
+        return False
+    try:
+        actual, reference = bytes.fromhex(signature), bytes.fromhex(expected[2])
+    except ValueError:
+        return False
+    differences = [abs(a - b) for a, b in zip(actual, reference)]
+    # Minor sprite changes can affect a few pixels. Reject blank or unrelated
+    # frames while allowing only bounded changes to the coarse pattern.
+    return len(differences) == 64 and max(differences) <= 8 and sum(differences) <= 48
