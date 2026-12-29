@@ -144,6 +144,20 @@ func TestPageOffersNothingWhenItMustNot(t *testing.T) {
 	}
 }
 
+func TestPageOffersToReplaceUnknownContents(t *testing.T) {
+	p := NewPage("fes-setup.local")
+	p.Show(View{State: Unknown, CanInstall: true})
+	body := ask(p, "GET", "/", "fes-setup.local", "", nil).Body.String()
+	for _, words := range []string{"Replace this flash", "saved on the card first", "may not start any more"} {
+		if !strings.Contains(body, words) {
+			t.Fatal(words, "is missing in", body)
+		}
+	}
+	if strings.Contains(body, "Set up this board") {
+		t.Fatal("the button does not say what it does")
+	}
+}
+
 func TestPageDuringTheCheck(t *testing.T) {
 	p := NewPage("fes-setup.local")
 	p.Show(View{Step: "Reading the flash", Percent: 40})

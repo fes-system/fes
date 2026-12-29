@@ -102,6 +102,17 @@ static void driver(void)
 	check("and it is there", pread(fd, buf, 4096, in) == 4096 && !memcmp(buf, new, 4096));
 	check("the same again does nothing", wr(fd, in, new, 4096) == 0 && get("changes") == before + 2);
 	check("puts the factory block back", wr(fd, in, old, 4096) == 0 && pread(fd, buf, 4096, in) == 4096 && !memcmp(buf, old, 4096));
+	/* `out` holds something that the table doesn't know. */
+	static char seen[4096], ours[4096];
+	check("reads unknown contents", pread(fd, seen, 4096, out) == 4096);
+	memcpy(ours, seen, 4096); ours[5] ^= 1;
+	check("unknown contents in another place are refused", wr(fd, in, seen, 4096) == -EPERM);
+	check("the same unknown contents change nothing", wr(fd, out, seen, 4096) == 0);
+	check("unknown contents give way to ours", wr(fd, out, ours, 4096) == 0);
+	check("and come back", wr(fd, out, seen, 4096) == 0 && pread(fd, buf, 4096, out) == 4096 && !memcmp(buf, seen, 4096));
+	buf[9] ^= 1;
+	check("but not with another bit", wr(fd, out, buf, 4096) == -EPERM);
+	check("ours again", wr(fd, out, ours, 4096) == 0);
 	set_fault("6", "5", "1"); check("a wrong bit in the flash is found", wr(fd, in, new, 4096) == -EILSEQ);
 	set_fault("5", "4", "1"); check("an erase that does nothing is found", wr(fd, in, old, 4096) == -EILSEQ);
 	set_fault("5", "5", "1"); check("a write that does nothing is found", wr(fd, in, new, 4096) == -EILSEQ);
@@ -117,6 +128,7 @@ static void driver(void)
 	check("loads again", load("/share/fes_flash_setup.ko", "") == 0);
 	set_fault("2", "2", "1"); check("a refused chip select: no open, flash let go", open(DEV, O_RDWR) < 0 && get("is_open") == 0);
 	set_fault("0", "0", "1"); fd = open(DEV, O_RDWR);
+	check("a new driver has forgotten the unknown contents", wr(fd, out, seen, 4096) == -EPERM);
 	set_fault("3", "4", "1"); check("no reply to an erase", wr(fd, in, new, 4096) == -ETIMEDOUT);
 	int sent = get("changes");
 	set_fault("0", "0", "1");
