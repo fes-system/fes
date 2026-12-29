@@ -16,6 +16,9 @@ type desktopProfile struct {
 }
 
 var desktopProfiles = map[string]desktopProfile{
+	"megadrive":     {"megadrive", "MEGA DRIVE", gfx.RGB(44, 45, 50), gfx.RGB(15, 16, 20)},
+	"n64":           {"n64", "NINTENDO", gfx.RGB(80, 82, 89), gfx.RGB(38, 39, 45)},
+	"neogeo":        {"neogeo", "NEO GEO", gfx.RGB(42, 40, 39), gfx.RGB(16, 15, 16)},
 	"psx":           {"psx", "PlayStation", gfx.RGB(202, 204, 205), gfx.RGB(139, 144, 149)},
 	"segacd":        {"segacd", "MEGA-CD", gfx.RGB(55, 56, 62), gfx.RGB(19, 20, 26)},
 	"cdi":           {"cdi", "CD-i", gfx.RGB(66, 72, 76), gfx.RGB(27, 31, 34)},
@@ -33,6 +36,9 @@ var desktopProfiles = map[string]desktopProfile{
 }
 
 func desktopCase(id string) string {
+	if system := protocol.CartridgeSystem(id); system != "" {
+		return string(system)
+	}
 	switch id {
 	case protocol.MisterPsxCore:
 		return "psx"
@@ -92,6 +98,13 @@ func desktopSlot(machine string, unit uint8, iface protocol.RuntimeContract) (in
 }
 
 func desktopDrives(s hostclient.SessionResult, machine string, system protocol.System) (drives [3]desktopDrive) {
+	// A display transition may arrive before the next status poll.
+	if cart := protocol.CartridgeSystem(s.CorePackage.CoreID); cart != "" && string(cart) == machine {
+		if s.State == "active" && !s.MediaEjected && (s.CorePackage.CartridgeLoaded || system == cart) {
+			drives[0] = desktopDrive{machine + "-cart", "CART"}
+		}
+		return
+	}
 	if len(s.CorePackage.MediaUnits) > 0 {
 		for _, u := range hostclient.LiveMediaUnits(s.CorePackage) {
 			if u.State == protocol.MediaUnitReady {
@@ -154,6 +167,8 @@ func drawDesktopPanel(dev gfx.Device, s SurroundSnapshot, cx int, right bool) {
 	}
 	profile := desktopProfiles[s.Machine]
 	switch profile.family {
+	case "megadrive", "n64", "neogeo":
+		ink = drawCartConsole(dev, profile, cx, right)
 	case "dreamcast", "cd32", "psx", "segacd", "cdi":
 		ink = drawDiscConsole(dev, profile, cx, right)
 	case "atari-st":

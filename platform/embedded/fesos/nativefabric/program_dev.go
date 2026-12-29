@@ -116,6 +116,7 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 
 	cps := &protocol.CorePackageStatus{
 		ROMLink:            romLinkCopy,
+		CartridgeLoaded:    protocol.CartridgeSystem(id.CoreID) != "" && mediaUnits[0].mounted,
 		MediaUnits:         units,
 		CoreID:             id.CoreID,
 		PackageID:          id.PackageID,

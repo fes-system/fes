@@ -61,7 +61,7 @@ type Transition struct {
 
 func (t Transition) Valid() bool {
 	switch t.MediaSystem {
-	case "", protocol.PsxPlatform, protocol.MegaCDPlatform, protocol.Sega32XPlatform:
+	case "", protocol.PsxPlatform, protocol.MegaCDPlatform, protocol.Sega32XPlatform, protocol.SystemMegaDrive, protocol.N64Platform, protocol.NeoGeoPlatform:
 	default:
 		return false
 	}

@@ -65,10 +65,24 @@ func (c *Coordinator) LoadDevelopmentMedia(parent context.Context, size int64, b
 		c.set(c.runtime.Reconcile(observation))
 		stop()
 	}
-	if b.Stream && apiErr == nil {
-		if pkg := c.Status().CorePackage; pkg != nil {
-			c.directMedia = sessiondisplayipc.DirectMedia{PackageID: b.PackageID, Generation: b.Generation, System: sessiondisplayipc.DirectSystem(pkg.CoreID, b.GameID)}
+	// Publish only committed media. A rejected replacement leaves the
+	// previous cartridge in place. A new core load replaces c.status.
+	if apiErr == nil {
+		c.mu.Lock()
+		if pkg := c.status.CorePackage; pkg != nil && b.Matches(c.status) {
+			system := protocol.CartridgeSystem(pkg.CoreID)
+			if system != "" && protocol.MisterShellActive(pkg) {
+				pkg.CartridgeLoaded = true
+			} else if b.Stream {
+				system = sessiondisplayipc.DirectSystem(pkg.CoreID, b.GameID)
+			} else {
+				system = ""
+			}
+			if b.Stream || system != "" {
+				c.directMedia = sessiondisplayipc.DirectMedia{PackageID: b.PackageID, Generation: b.Generation, System: system}
+			}
 		}
+		c.mu.Unlock()
 	}
 	return c.Status(), apiErr
 }

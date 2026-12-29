@@ -184,6 +184,8 @@ type RuntimeInterface struct {
 const ExpansionSocketEmpty = "empty"
 
 type CorePackageStatus struct {
+	// CartridgeLoaded is presentation state for this generation only.
+	CartridgeLoaded   bool                          `json:"cartridge_loaded,omitempty"`
 	StaticComposition *expansion.StaticComposition  `json:"static_composition,omitempty"`
 	PartsComposition  *expansion.PartsComposition   `json:"parts_composition,omitempty"`
 	ROMLink           *corepackage.ROMLinkIdentity  `json:"rom_link,omitempty"`

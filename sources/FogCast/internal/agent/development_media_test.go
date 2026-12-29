@@ -120,3 +120,27 @@ func TestDevelopmentMediaCoordinatorAdmissionAndSerialization(t *testing.T) {
 		t.Fatalf("media changed session: %+v", status)
 	}
 }
+
+func TestCartridgeLoadRequiresDelivery(t *testing.T) {
+	for _, core := range []string{protocol.MisterMegaDriveCore, protocol.MisterNeoGeoCore, protocol.MisterN64Core, protocol.MisterPsxCore} {
+		status := mediaStatus()
+		p := status.CorePackage
+		p.CoreID = core
+		p.ProgrammingProfile = protocol.MisterShellProfile
+		p.ABI = protocol.RuntimeContract{ID: protocol.MisterShellABIID, Major: 1, Minor: 3}
+		runtime := &mediaRuntime{fakeRuntime: fakeRuntime{reconciled: status}}
+		c := agent.New(runtime, time.Second, time.Second)
+		c.Initialize(context.Background())
+		b := protocol.DevelopmentMediaBinding{PackageID: p.PackageID, Generation: p.Generation}
+		for i, fail := range []bool{true, false, true} {
+			runtime.failure = nil
+			if fail {
+				runtime.failure = &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission"}
+			}
+			st, err := c.LoadDevelopmentMedia(context.Background(), 1, strings.NewReader("x"), b)
+			if (err != nil) != fail || st.CorePackage.CartridgeLoaded != (i > 0 && core != protocol.MisterPsxCore) {
+				t.Fatalf("%s load %d: %v %+v", core, i, err, st.CorePackage)
+			}
+		}
+	}
+}

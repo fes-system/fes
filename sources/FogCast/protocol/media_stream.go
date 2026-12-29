@@ -39,6 +39,21 @@ const MisterShellProfile = "de25-mister-shell-v1"
 // boot ROMs ahead of each one for the MiSTer port's runtime.
 const N64Platform System = "n64"
 const MisterN64Core = "mister.n64"
+const MisterMegaDriveCore = "mister.megadrive"
+
+// CartridgeSystem identifies shells with a dedicated cartridge input.
+// It says nothing about whether a game is currently loaded.
+func CartridgeSystem(coreID string) System {
+	switch coreID {
+	case MisterMegaDriveCore:
+		return SystemMegaDrive
+	case MisterN64Core:
+		return N64Platform
+	case MisterNeoGeoCore:
+		return NeoGeoPlatform
+	}
+	return ""
+}
 
 // ArcadePlatform games are MiSTer .mra files. Each names the MiSTer port it
 // runs on and the MAME zips the host assembles that core's downloads from.

@@ -75,6 +75,8 @@ type SessionCoreABI struct {
 // PackageID and ABI are present on the host wire for live-media binding;
 // older fixture bodies may omit them.
 type SessionCorePackage struct {
+	// CartridgeLoaded is presentation state for this generation only.
+	CartridgeLoaded bool                       `json:"cartridge_loaded,omitempty"`
 	CoreID          string                     `json:"core_id,omitempty"`
 	PackageID       string                     `json:"package_id,omitempty"`
 	MediaUnits      []protocol.MediaUnitStatus `json:"media_units,omitempty"`

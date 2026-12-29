@@ -16,6 +16,9 @@ func TestMachineSurroundFollowsPictureIncludingGuestBorder(t *testing.T) {
 	defer dev.Close()
 	frame := dev.Framebuffer().Bounds()
 	for _, s := range []SurroundSnapshot{
+		{Machine: "megadrive", Drives: [3]desktopDrive{{"megadrive-cart", "CART"}}, Picture: image.Rect(135, 0, 1145, 720)},
+		{Machine: "n64", Drives: [3]desktopDrive{{"n64-cart", "CART"}}, Picture: image.Rect(135, 0, 1145, 720)},
+		{Machine: "neogeo", Drives: [3]desktopDrive{{"neogeo-cart", "CART"}}, Picture: image.Rect(135, 0, 1145, 720)},
 		{Machine: "psx", Drives: [3]desktopDrive{{"psx-disc", "CD-ROM"}}, Picture: image.Rect(135, 0, 1145, 720)},
 		{Machine: "segacd", Drives: [3]desktopDrive{{"segacd-disc", "MEGA-CD"}}, Picture: image.Rect(135, 0, 1145, 720)},
 		{Machine: "cdi", Drives: [3]desktopDrive{2: {"cdi-disc", "CD-i"}}, Picture: image.Rect(135, 0, 1145, 720)},
