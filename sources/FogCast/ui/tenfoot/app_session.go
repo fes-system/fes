@@ -212,6 +212,13 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 			a.launchLeaseRefusal = false
 			a.launch.Message = "package selection failed: " + err.Error()
 			a.launch.ErrorMessage = err.Error()
+			var hostErr *hostclient.HTTPStatusError
+			if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
+				// The host's own words, as for a refused launch.
+				a.launch.HTTPStatus = hostErr.StatusCode
+				a.launch.ErrorCode = hostErr.Code
+				a.launch.ErrorMessage = strings.TrimSpace(hostErr.Message)
+			}
 			return
 		}
 		a.mu.Lock()
