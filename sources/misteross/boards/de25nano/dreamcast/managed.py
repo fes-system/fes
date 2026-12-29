@@ -75,7 +75,6 @@ def validate_wet_wip_profile(profile, seed, options, *, action=None, package=Fal
 
 # Observed in the locked Quartus 26.3 managed projects. No arbitrary
 # assignment, comment, path, or source reordering is admitted.
-GAPC_NATIVE_LAST = 'set_global_assignment -name LAST_QUARTUS_VERSION "25.1.1 Pro Edition"'
 GAPC_NATIVE_OLD_OPT = 'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"'
 GAPC_NATIVE_OPT = (
     'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT" -comment "Use High Performance Effort optimization mode when optimizing for performance. High Performance Effort with Maximum Placement Effort optimization mode has been deprecated and will be removed in 27.1.1."',
@@ -930,7 +929,7 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
     if lines[-1] != "":
         raise ValueError("GAPC initial QSF lacks its staged line terminator")
     lines.pop()
-    if (lines.count(GAPC_NATIVE_LAST) != 1 or lines.count(GAPC_NATIVE_OLD_OPT) != 1 or
+    if (lines.count(GAPC_NATIVE_OLD_OPT) != 1 or
             set(lines) & set((*GAPC_NATIVE_OPT, *GAPC_NATIVE_IP, CAPTURE_BRIDGE_IP))):
         raise ValueError("unexpected GAPC initial QSF normalization inputs")
 
@@ -939,18 +938,15 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
         if after[-1] != "":
             raise ValueError("unexpected native GAPC QSF change")
         after.pop()
-        last_removed = GAPC_NATIVE_LAST not in after
         opt_normalized = GAPC_NATIVE_OLD_OPT not in after
         ip_files = tuple(line for line in selected_ips if line in after)
-        removed = ({GAPC_NATIVE_LAST} if last_removed else set()) | (
-            {GAPC_NATIVE_OLD_OPT} if opt_normalized else set())
-        expected = [line for line in lines if line not in removed]
+        expected = [line for line in lines if not (opt_normalized and line == GAPC_NATIVE_OLD_OPT)]
         if opt_normalized:
             expected.extend(GAPC_NATIVE_OPT)
         expected.extend(ip_files)
         if after != expected:
             raise ValueError("unexpected native GAPC QSF change")
-        return last_removed, opt_normalized, ip_files
+        return opt_normalized, ip_files
 
     # For the burst profile the producer groups the exact original block
     # after native IP generation. Match both whole-file identities and still
@@ -970,10 +966,10 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
                 if hashlib.sha256(previous).hexdigest() != fitted_hash:
                     raise ValueError("unexpected pre-synthesis burst QSF")
                 previous = previous.removesuffix(block)
-    last, opt, files = reviewed_delta(actual)
+    opt, files = reviewed_delta(actual)
     if previous is not None:
-        old_last, old_opt, old_files = reviewed_delta(previous)
-        if (old_last and not last) or (old_opt and not opt) or not set(old_files) <= set(files):
+        old_opt, old_files = reviewed_delta(previous)
+        if (old_opt and not opt) or not set(old_files) <= set(files):
             raise ValueError("native GAPC QSF normalization regressed")
 
 
