@@ -314,7 +314,7 @@ class DreamcastStubSerialTests(unittest.TestCase):
                 signoff.verify_reviewed_source(project, "dreamcast/fes_sh7091_dmac.sv",
                                                city.BURST_RTL[city.SH4 + "fes_sh7091_dmac.sv"])
                 signoff.verify_reviewed_source(project, "dreamcast/" + build.PROJECT + ".sv",
-                                               "0c7cc4f4d861cf5f1bf0e2c59519f69f833625f045e5c1f0a6527278e7c3ae8a")
+                                               "417b8f6d892aae44566cd628eb3a83947cb8b99cc5c1af0196e07c0710df495c")
                 wrapper = project / "dreamcast" / (build.PROJECT + ".sv")
                 original = wrapper.read_bytes()
                 waits = (b",\n                     .T_RCD_PS(22500), .T_RP_PS(22500), .T_RAS_PS(45000),"
