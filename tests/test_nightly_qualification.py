@@ -1042,6 +1042,26 @@ class NightlyTest(unittest.TestCase):
                 self.assertEqual(other, SOURCE_KEY(self.store, menu), path)
                 (self.store / path).write_text("original")
 
+    def test_arcade_fixture_sources_bind_only_the_affected_cells(self):
+        menu = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
+        cores = ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey")
+        paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
+                 nightly.DE25_WATCH_PATH, nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH,
+                 *nightly.DE25_ARCADE_SMOKE_INPUTS)
+        with patch.object(nightly, "ROOT", self.store):
+            for path in paths:
+                target = self.store / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("original")
+            others = SOURCE_KEY(self.store, menu)
+            originals = {core: SOURCE_KEY(self.store, replace(menu, core_id=core)) for core in cores}
+            for path in nightly.DE25_ARCADE_SMOKE_INPUTS:
+                (self.store / path).write_text("changed")
+                for core in cores:
+                    self.assertNotEqual(originals[core], SOURCE_KEY(self.store, replace(menu, core_id=core)), path)
+                self.assertEqual(others, SOURCE_KEY(self.store, menu), path)
+                (self.store / path).write_text("original")
+
     def test_rushnattack_fixture_sources_are_bound_to_its_kit_request(self):
         menu = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
         recipe = replace(menu, core_id="mister.rshnatk")

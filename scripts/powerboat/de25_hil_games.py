@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import sys
 import tomllib
@@ -131,6 +132,15 @@ def select_rushnattack_diagnostic(games: list[dict]) -> str:
 def stage(spec: dict, cores: list[str], out: Path, games: Path, bios: Path) -> dict:
     config = {"firmware": {}, "mister": {}, "libraries": []}
     for core in cores:
+        if core in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"):
+            fixtures = runpy.run_path(str(Path(__file__).with_name("de25_arcade_fixtures.py")))
+            library = out / core
+            library.mkdir(parents=True)
+            title = fixtures["TITLES"][core]
+            (library / (title + ".mra")).write_text(fixtures["diagnostic"](core), encoding="utf-8")
+            config["libraries"].append({"id": "smoke-" + core.split(".")[1],
+                                        "system": "arcade", "root": str(library)})
+            continue
         if core == "mister.rshnatk":
             library = out / core
             library.mkdir(parents=True)
