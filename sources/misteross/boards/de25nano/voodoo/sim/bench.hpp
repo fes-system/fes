@@ -71,7 +71,7 @@ struct Bench {
         if (dut.occupancy != accepted - issued || dut.occupancy > 64)
             throw std::runtime_error("wrong queue occupancy");
         high_water = std::max<unsigned>(high_water, dut.occupancy);
-        if (!dut.fifo_only && ((dut.status & 63) != std::min(63, 64 - dut.occupancy) ||
+        if (!dut.fifo_only && ((dut.status & 63) != std::min(63u, 64u - dut.occupancy) ||
                                bool(dut.status & 64) == blank))
             throw std::runtime_error("bad FIFO or vertical retrace status");
         if (dut.issued) {

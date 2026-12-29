@@ -17,15 +17,17 @@ no physical PCI timing or reference pixels from a retail card.
 
 ## Reproduce the tests
 
-Run from `sources/misteross`. Use the [Verilator queue](../../../../../docs/design/verilator-hosts.md)
-on build hosts. These examples use local source or local input files.
-For a pushed commit use `remote --host auto` for the offline suite.
+Run from `sources/misteross`. For a pushed commit let the
+[Verilator queue](../../../../../docs/design/verilator-hosts.md) choose a
+host. The dispatcher checks out the commit and reports its run directory.
 
 ```sh
-python3 scripts/verilator_jobs.py run --stay --jobs 2 --label sst1 -- make sim-fes-de25-voodoo
+python3 scripts/verilator_jobs.py remote --host auto --jobs 2 --label sst1 -- make sim-fes-de25-voodoo
 ```
 
-The offline suite needs Verilator, Python 3 and a C++17 compiler. It covers
+For uncommitted changes or host-local outputs, replace `remote --host auto`
+with `run --stay`. The offline suite needs Verilator, Python 3.11 or newer
+and a C++17 compiler. It covers
 trace decoding and malformed files, FIFO wrap and saturation, clipped RGB
 and depth clears, two triangles sharing pixel centres, 64 gradient cases,
 A8 download and filtering, texture replacement, independent AXI stalls,
@@ -39,7 +41,7 @@ after the swap. [The command list](run.py) sets the clip, clears the back
 buffer, supplies the vertices and colour gradients, then draws and swaps.
 A second seven-record input expands to 8,192 writes to exercise a full ROM.
 
-For integration, put the four binary files from the
+For integration with local inputs, put the four binary files from the
 [pinned capture set](https://github.com/fayalalebrun/SpinalVoodoo/tree/92c56afa0e98763ccd794cd39512cad2822bd86e/traces)
 in one local directory. Use the actual Git LFS contents. No external
 traces, reference implementation or images are included in this tree.
@@ -172,12 +174,14 @@ There is no general register readback, performance-counter or PCI emulation.
 
 ## DE25 fit
 
-With the pinned Quartus Pro installed and `QUARTUS_ROOTDIR` set, supply
-a fresh output directory for a local diagnostic.
+For a pushed commit use the automatic Quartus Pro queue for the card.
+The second example adds a locally generated ROM. It uses a local lease,
+the pinned Quartus Pro installation, `QUARTUS_ROOTDIR` and a fresh output
+directory.
 
 ```sh
-python3 scripts/quartus_jobs.py run --edition pro --stay --cap-minutes 30 --label sst1-fit -- \
-    python3 boards/de25nano/voodoo/fit.py --output /path/to/fresh-project
+python3 scripts/quartus_jobs.py remote --host auto --edition pro --cap-minutes 30 --label sst1-fit -- \
+    python3 boards/de25nano/voodoo/fit.py --output '{run}/project'
 
 python3 scripts/quartus_jobs.py run --edition pro --stay --cap-minutes 30 --label sst1-rom -- \
     python3 boards/de25nano/voodoo/fit.py --output /path/to/fresh-rom-project \

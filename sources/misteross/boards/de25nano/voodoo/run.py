@@ -52,6 +52,12 @@ def write_capture(src, commands):
                                       for a, d, n in commands))
 
 
+def expect_rejection(exe, reason, *args):
+    result = subprocess.run([exe, *args], capture_output=True, timeout=30, text=True)
+    if result.returncode != 1 or reason not in result.stderr:
+        raise ValueError(f"expected {reason!r} from {args}, got {result.returncode} {result.stderr}")
+
+
 def offline_rom(exe, out):
     # A full 8192-word ROM from a small RLE input. A clear blocks dequeue
     # long enough to fill the FIFO. The final swap must wait for retrace.
@@ -77,6 +83,10 @@ def offline_rom(exe, out):
     replay_rom(exe, src, out / "triangle.hex", image)
     verify(image, "63b64638f3293c1b26defdf569e4379a95da352ae0fcbe7234a2477c3195cbf6")
     print(f"Offline triangle -> {image}", flush=True)
+    expect_rejection(exe, "ROM does not match", "--trace", src, "--rom-in", out / "clear.hex")
+    overflow = out / "oversized.bin"
+    write_capture(overflow, [(0x120, 0, 8193)])
+    expect_rejection(exe, "at most 8192", "--trace", overflow, "--rom-out", out / "oversized.hex")
 
 
 def main():
