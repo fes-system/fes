@@ -502,15 +502,18 @@ class AffectedTests(unittest.TestCase):
                 self.assertNotIn('fes-common/rtl/sdram', text)
                 self.assertNotRegex(text, r'\bfes_sdram(_de10|_de25|_de25_avalon)?\s*(#|\()')
 
-    def test_de25_voodoo_replay_is_a_standalone_simulation(self):
+    def test_de25_voodoo_replay_and_machine_select_their_own_simulation(self):
         root = 'sources/misteross/boards/de25nano/voodoo/'
         for path in ('fes_sst1.sv', 'fes_sst1_de25.sv', 'sim/trace.hpp', 'sim/replay.cpp',
-                     'sim/fes_sst1_tb.sv', 'run.py', 'fit.py'):
+                     'sim/fes_sst1_tb.sv', 'run.py', 'fit.py', 'build.py', 'fes_de25_voodoo.sv',
+                     'fes_sst1_scanout.sv', 'sim/board.cpp', 'sim/board_memory.hpp'):
             with self.subTest(path=path):
                 result = plan([root + path])
                 self.assertEqual(result['cores'], ['de25-voodoo'])
                 self.assertEqual({name for name, run in result['lanes'].items() if run}, {'parent', 'fpga'})
         self.assertEqual(plan([root[:-1] + '-other/top.sv'])['cores'], [])
+        producer = 'sources/misteross/boards/de25nano/producers/build_voodoo_package.py'
+        self.assertEqual(plan([producer])['cores'], ['de25-voodoo'])
 
     def test_de25_x87_sources_and_regressions_select_only_their_simulation(self):
         for path in ('boards/de25nano/x87/build.py',

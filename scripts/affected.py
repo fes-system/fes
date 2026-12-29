@@ -643,7 +643,7 @@ def fpga_cores(path):
         if parts[2] == 'x87':
             return ('de25-x87',), 'standalone DE25 x87 arithmetic simulation'
         if parts[2] == 'voodoo':
-            return ('de25-voodoo',), 'standalone DE25 SST-1 register replay'
+            return ('de25-voodoo',), 'DE25 SST-1 register replay and managed scanout'
         if parts[2] == 'clktest':
             return ('de25-clktest',), 'DE25 fractional-clock synthesis diagnostic'
         if parts[2] == 'hdmi_pr_shell':
@@ -662,6 +662,8 @@ def fpga_cores(path):
                 return ('pc386',), 'DE25 pc386 package producer'
             if name == 'build_cdi_package.py':
                 return ('cdi',), 'DE25 CD-i package producer'
+            if name == 'build_voodoo_package.py':
+                return ('de25-voodoo',), 'DE25 SST-1 replay package producer'
             if name in ('build_hdmi_pr_shell_package.py', 'build_hdmi_pr_shell_release.py',
                         'build_hdmi_pr_persona_package.py'):
                 return ('pc386',), 'DE25 persistent HDMI+PR shell and core persona producer'

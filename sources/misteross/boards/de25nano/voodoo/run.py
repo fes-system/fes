@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -41,27 +42,33 @@ def verify(path, expected):
         raise ValueError(f"{path}: expected SHA-256 {expected}, got {actual}")
 
 
+def read_rom(rom):
+    with rom.open("rb") as src:
+        image = src.read(8192 * 15 + 1)
+    if not re.fullmatch(rb"(?:[a-f0-9]{5}[048c][a-f0-9]{8}\n){1,8192}", image):
+        raise ValueError("expected 1 to 8192 aligned 56-bit replay words from --rom-out")
+    return image
+
+
 def cartridge(rom):
-    """Expand a checked replay ROM into little-endian SST-1 BAR records."""
-    words = rom.read_text(encoding="ascii").splitlines()
-    if not 1 <= len(words) <= 8192:
-        raise ValueError("cartridge requires 1..8192 writes")
-    data = bytearray()
-    for word in words:
-        if len(word) != 14 or any(c not in "0123456789abcdefABCDEF" for c in word):
-            raise ValueError("invalid replay ROM word")
-        addr = int(word[:6], 16)
-        if addr & 3:
-            raise ValueError("unaligned replay write")
-        data.extend(struct.pack("<II", addr, int(word[6:], 16)))
-    return bytes(data)
+    """Pack a checked replay ROM into little-endian SST-1 BAR records."""
+    return b"".join(struct.pack("<II", int(word[:6], 16), int(word[6:], 16))
+                    for word in read_rom(rom).splitlines())
 
 
 def replay_rom(exe, src, dest, image=None):
     subprocess.run([exe, "--trace", src, "--rom-out", dest], check=True, timeout=120)
     options = ["--image", image] if image else []
     subprocess.run([exe, "--trace", src, "--rom-in", dest, *options], check=True, timeout=120)
-    dest.with_suffix(".sst").write_bytes(cartridge(dest))
+
+
+def check_cartridge(board, rom, image, *, fifty=False):
+    pending = rom.with_suffix(".sst.pending")
+    pending.write_bytes(cartridge(rom))
+    subprocess.run([board, image, pending, "50" if fifty else "60"], check=True, timeout=180)
+    dest = rom.with_suffix(".sst")
+    pending.replace(dest)
+    print(f"Verified cartridge -> {dest}", flush=True)
 
 
 def write_capture(src, commands):
@@ -141,7 +148,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verilator", default=os.environ.get("VERILATOR", "verilator"))
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build/sim/de25-voodoo")
-    parser.add_argument("--captures", type=Path, help="directory containing test02/04/16/28.bin")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--captures", type=Path, help="directory containing test02/04/16/28.bin")
+    inputs.add_argument("--trace", type=Path, help="verify a local v1 trace and export a .sst cartridge")
     args = parser.parse_args()
     if verilator_tools.lease_required() and not verilator_tools.held_verilator_lease():
         parser.error("run through scripts/verilator_jobs.py on this host")
@@ -157,11 +166,22 @@ def main():
            *[HERE / "sim" / name for name in ("replay.cpp", "reference.cpp", "tests.cpp")]]
     compile_sim(cmd, out / "build.log")
     exe = out / ("V" + TOP)
+    board = board_sim(args.verilator, out)
+    if args.trace:
+        with args.trace.open("rb") as src:
+            name = hashlib.file_digest(src, "sha256").hexdigest()
+        rom, image = out / (name + ".hex"), out / (name + ".ppm")
+        if args.trace.resolve() in (rom.with_suffix(".sst").resolve(), rom.with_suffix(".sst.pending").resolve()):
+            raise ValueError("output would overwrite the input trace")
+        replay_rom(exe, args.trace, rom, image)
+        check_cartridge(board, rom, image)
+        return
     subprocess.run([exe], check=True, timeout=120)
     offline_rom(exe, out)
-    board = board_sim(args.verilator, out)
-    for name, mode in (("triangle", "built-in"), ("clear", out / "clear.sst"), ("triangle", "faults")):
-        subprocess.run([board, out / (name + ".ppm"), mode], check=True, timeout=180)
+    for mode in ("built-in", "faults"):
+        subprocess.run([board, out / "triangle.ppm", mode], check=True, timeout=180)
+    check_cartridge(board, out / "triangle.hex", out / "triangle.ppm")
+    check_cartridge(board, out / "clear.hex", out / "clear.ppm", fifty=True)
     if args.captures:
         for name, (prefix, digest, image_digest) in CAPTURES.items():
             src = args.captures / (name + ".bin")
@@ -172,7 +192,7 @@ def main():
                 subprocess.run([exe, "--trace", src, *options], check=True, timeout=120)
             replay_rom(exe, src, out / (name + ".hex"), image)
             verify(image, image_digest)
-            subprocess.run([board, image, out / (name + ".sst")], check=True, timeout=180)
+            check_cartridge(board, out / (name + ".hex"), image)
 
 
 if __name__ == "__main__":

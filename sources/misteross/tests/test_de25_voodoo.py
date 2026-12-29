@@ -1,10 +1,16 @@
 """Check SST-1 synthesis inputs without a Quartus installation."""
 import hashlib
+import json
 from pathlib import Path
+import re
+import subprocess
 import tempfile
+import tomllib
 import unittest
+from unittest import mock
 
-from boards.de25nano.voodoo import fit
+from boards.de25nano.producers import build_machine_package as common, build_voodoo_package as producer
+from boards.de25nano.voodoo import build, fit, run
 
 
 class ReplayFitTests(unittest.TestCase):
@@ -41,6 +47,79 @@ class ReplayFitTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "aligned 56-bit"):
                 fit.prepare(out, self.rom)
             self.assertFalse(out.exists())
+
+    def test_raw_cartridge_addresses_data_and_admission(self):
+        self.rom.write_bytes(b"80000c01234567\n00012800000001\n")
+        packed = bytes.fromhex("0c008000 67452301 28010000 01000000")
+        self.assertEqual(run.cartridge(self.rom), packed)
+        with mock.patch.object(run.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "board")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                run.check_cartridge("board", self.rom, "image")
+        self.assertFalse(self.rom.with_suffix(".sst").exists())
+        with mock.patch.object(run.subprocess, "run") as call:
+            run.check_cartridge("board", self.rom, "image")
+            self.assertTrue(call.call_args.kwargs["check"])
+        self.assertEqual(self.rom.with_suffix(".sst").read_bytes(), packed)
+        self.rom.write_bytes(b"00000000000000\n" * 8192)
+        self.assertEqual(len(run.cartridge(self.rom)), 65536)
+
+    def test_full_component_and_native_axi_conduit(self):
+        selected = build.board.capture(build)
+        files, _, _ = build.board.component_files(build, selected)
+        wrapper, ports = build.memory_port(selected[build.memory.SHELL + build.memory.BOARD_RTL],
+                                           build.memory.CONDUIT)
+        self.assertIn(b".clk(clock50)", wrapper)
+        self.assertIn(b".reset_reset_n(port_reset_n)", wrapper)
+        self.assertIn(b".fabric100_clk(ddram_clk)", wrapper)
+        self.assertIn(b".control50_clk(clock50)", wrapper)
+        tcl = files[build.COMPONENT + "_hw.tcl"].decode()
+        for name in build.CARD:
+            self.assertIn(name, files)
+            self.assertEqual(tcl.count(name), 1)
+        for name in ("bresp", "rresp", "rlast"):
+            self.assertIn(("_" + name + "(" + name + ")").encode(), wrapper)
+            self.assertIn((name, "Input", 1 if name == "rlast" else 2), ports)
+        self.assertEqual(len(ports), len(build.memory.CONDUIT) + 3)
+        self.assertIn(("port_reset_n", "Output", 1), ports)
+        self.assertIn(("cal_reset_n", "Output", 1), build.memory.CONDUIT)
+
+    def test_triangle_rom_matches_the_offline_scene(self):
+        with mock.patch.object(run, "replay_rom"), mock.patch.object(run, "verify"), \
+                mock.patch.object(run, "expect_rejection"):
+            run.offline_rom(None, self.root)
+        capture = (self.root / "triangle.bin").read_bytes()[64:]
+        words = [int.from_bytes(capture[n+12:n+16], "little") << 32 |
+                 int.from_bytes(capture[n+16:n+20], "little") for n in range(0, len(capture), 24)]
+        source = (run.HERE / "fes_sst1_cartridge.sv").read_text()
+        actual = re.findall(r"5'd(\d+): triangle = 56'h([0-9a-f]{6}_[0-9a-f]{8});", source)
+        self.assertEqual([(int(i), int(w, 16)) for i, w in actual], list(enumerate(words)))
+
+    def test_machine_record_and_optional_media_contract(self):
+        tools = {name: "fixture" for name in producer.MACHINE.tool_set(build)}
+        record = producer.create_build_record(common.ROOT, common.SOURCE_REPOSITORY, "a" * 40, tools,
+                                              {"toolchain": "quartus", "fixture": True},
+                                              build.board.capture(build), model="default")
+        params = json.loads(record)["parameters"]
+        self.assertEqual(params["render_memory"], "fpga-lpddr4-b")
+        self.assertEqual(params["window_purpose"], "raw-video")
+        self.assertEqual(params["f2sdram_data_width"], 128)
+        self.assertEqual(params["machine_clock_hz"], 52222222)
+        self.assertEqual(params["pixel_clock_hz"], 74250000)
+        payload = self.root / "core.rbf"
+        payload.write_bytes(b"test only")
+        manifest = tomllib.loads(producer.manifest(record, payload).decode())
+        self.assertEqual(manifest["format"], 6)
+        self.assertEqual(manifest["abi"], {"id": "fes.core", "major": 2, "minor": 0})
+        self.assertEqual(manifest["target"]["programming_profile"], "de25-core-v2")
+        slots = manifest["media"]["slots"]
+        self.assertEqual(len(slots), 1)
+        slot = slots[0]
+        self.assertEqual((slot["transport"], slot["target_index"], slot["min_bytes"], slot["max_bytes"]),
+                         ("rom-load", 0, 8, 65536))
+        self.assertFalse(slot["required"] or slot["hot_swap"] or slot["writable"])
+        apis = {i["id"]: i["required"] for i in manifest["interfaces"]}
+        self.assertFalse(apis["fes.capture.de25-native"])
+        self.assertTrue(apis["fes.memory.hps-ddr"] and apis["fes.fabric.de25-hps-window"])
 
     def test_missing_or_truncated_initialization_rejects_the_fit(self):
         read = "Info (25395): readmemh: reading from file 'replay_init.hex'\n"

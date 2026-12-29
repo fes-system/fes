@@ -45,7 +45,9 @@ struct Lpddr {
         unsigned addr = 0, mask = 0, due = 0;
         std::array<uint32_t, 8> data{};
     } pending;
-    Bytes bytes = Bytes(8 << 20, 0x5a);
+    // Different from the standalone bench (0x5a and 0xa5). Images must
+    // not depend on contents left by a previous user of the physical bank.
+    Bytes bytes = Bytes(8 << 20, 0x36);
     std::deque<WriteBeat> writes;
     bool aw = false, w = false;
     bool stop_aw = false, stop_ar = false, stop_r = false;
@@ -55,7 +57,7 @@ struct Lpddr {
     bool ar_held = false, aw_held = false, w_held = false;
     unsigned old_ar = 0, old_len = 0, old_aw = 0, old_mask = 0;
     std::array<uint32_t, 8> old_data{};
-    Lpddr() { std::fill(bytes.begin() + (4 << 20), bytes.end(), 0xa5); }
+    Lpddr() { std::fill(bytes.begin() + (4 << 20), bytes.end(), 0xc9); }
 
     bool idle() const { return !aw && !w && !remaining && writes.empty(); }
 

@@ -12,12 +12,12 @@ import sys
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from boards.de25nano import build as board
-from boards.de25nano.voodoo.run import HERE, PLAYER, RTL
+from boards.de25nano.voodoo.run import HERE, PLAYER, RTL, read_rom
 from scripts.quartus_tools import held_quartus_lease
 
 TOP = "fes_sst1_de25"
 ROM_TOP = "fes_sst1_rom_de25"
-HOST = ("host_valid", "host_ready", "host_addr[*]", "host_data[*]")
+HOST = ("host_valid", "host_ready", "host_addr[*]", "host_data[*]", "drained")
 VIRTUAL = ("status[*]", "fault", "mem_fault", "fault_addr[*]", "awaddr[*]",
            "araddr[*]", "awlen[*]", "arlen[*]", "awvalid", "wvalid", "wlast", "arvalid",
            "rready", "bready", "wdata[*]", "wstrb[*]", "awready", "wready", "arready",
@@ -29,10 +29,7 @@ def prepare(out, rom=None):
     rtl = RTL + PLAYER if rom else RTL
     pins = ("reset", "memory_ready", "vblank") + (("done",) if rom else HOST) + VIRTUAL
     if rom:
-        with rom.open("rb") as src:
-            image = src.read(8192 * 15 + 1)
-        if not re.fullmatch(rb"(?:[a-f0-9]{5}[048c][a-f0-9]{8}\n){1,8192}", image):
-            raise ValueError("expected 1 to 8192 aligned 56-bit replay words from --rom-out")
+        image = read_rom(rom)
     out.mkdir(parents=True, exist_ok=False)
     (out / "OWNER").write_text("owner: FES / DE25 Voodoo / fit.py\n"
                                "purpose: internal timing and utilization measurement\n"

@@ -257,7 +257,8 @@ static void failure(const std::string& image, const std::string& mode) {
 }
 
 int main(int argc, char** argv) try {
-    check(argc == 3, "usage: board FRAME.ppm [built-in|faults|FILE.sst]");
+    check(argc == 3 || argc == 4, "usage: board FRAME.ppm [built-in|faults|FILE.sst] [50|60]");
+    if (argc == 4) check(std::string(argv[3]) == "50" || std::string(argv[3]) == "60", "bad video rate");
     std::string image = argv[1], mode = argv[2];
     if (mode == "faults") {
         interrupted(image);
@@ -265,7 +266,7 @@ int main(int argc, char** argv) try {
             failure(image, test);
     } else {
         Board board(image);
-        board.reset(mode != "built-in");
+        board.reset(argc == 4 && std::string(argv[3]) == "50");
         if (mode != "built-in") board.upload(load_file(mode));
         board.start();
         board.finish();
