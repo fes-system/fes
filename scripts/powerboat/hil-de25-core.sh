@@ -307,8 +307,10 @@ done
 if [ "$NEEDS_CORE_SMOKE" = 1 ]; then
   SMOKE_DRIVER=$TMPDIR_PATH/hil-de25-core.py
   cp "$Q/hilcore.py" "$SMOKE_DRIVER"
+  export FES_HIL_PATCH_CORES="${CORE_IDS[*]}"
   python3 - "$SMOKE_DRIVER" <<'PY' || { echo NOTSTARTED > "$D/verdict"; echo "D25 smoke patch generation failed"; exit 3; }
 from pathlib import Path
+import os
 import sys
 p=Path(sys.argv[1]); s=p.read_text(); old='ORIGIN = "http://127.0.0.1:8787"'
 new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")\ndef home_frame_ok(s):\n    return bool(s) and (s.get("bright_frac") or 0) > 0.001'
@@ -348,9 +350,10 @@ new_entry = '''        if os.environ.get("C_CORE_ID") == "mister.rshnatk":
             entry = {"core_id": "fes.model3", "game_id": game}
         else:
             entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'''
-if old_entry not in s:
+if old_entry in s:
+    s = s.replace(old_entry, new_entry, 1)
+elif "mister.rshnatk" in os.environ.get("FES_HIL_PATCH_CORES", "").split():
     raise SystemExit('HIL smoke core-entry declaration changed')
-s = s.replace(old_entry, new_entry, 1)
 old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
 new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
             import runpy
@@ -609,6 +612,7 @@ compile(s, str(p), 'exec')
 if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
 p.write_text(s)
 PY
+  unset FES_HIL_PATCH_CORES
 fi
 if [ "${DE25_POOL_HELD:-0}" = 1 ]; then
   [ "${DE25_SERIAL:-}" = "$SERIAL" ] || { echo "DE25_POOL_HELD serial mismatch (${DE25_SERIAL:-} != $SERIAL)"; echo NOTSTARTED > "$D/verdict"; exit 3; }

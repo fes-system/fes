@@ -389,6 +389,13 @@ class De25CoreRestoreTests(unittest.TestCase):
             root = Path(temporary)
             driver = root / "hil-de25-core.py"
             driver.write_text(base_hilcore)
+            # This minimal driver lacks the game-entry anchor. Other cores may
+            # still use it, but Rush'n Attack must fail rather than skip media.
+            missing = subprocess.run(["python3", "-c", patcher, str(driver)],
+                                     env={**os.environ, "FES_HIL_PATCH_CORES": "mister.rshnatk"},
+                                     capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("HIL smoke core-entry declaration changed", missing.stderr)
             subprocess.run(["python3", "-c", patcher, str(driver)], check=True)
 
             splash = {"w": 1920, "h": 1080, "center_sha": "df04564b8abaa67f", "bright_frac": 0.0073}
