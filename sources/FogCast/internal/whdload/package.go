@@ -25,6 +25,12 @@ const (
 	saveSpace = 4 << 20
 	// nestedMax bounds an archive packed in a zip, which is held in memory.
 	nestedMax = 64 << 20
+	// fileMax bounds one file of a game, which is unpacked in memory, and
+	// gameMax all of them. An Amiga that plays from its RAM has no use for more.
+	fileMax = 64 << 20
+	gameMax = 512 << 20
+	// slaveMax is far above any slave, a program of some KiB.
+	slaveMax = 1 << 20
 	// iconMax is far above any icon.
 	iconMax = 1 << 20
 	// lineMax is the longest command line of a Kickstart 2.0 shell.
@@ -187,6 +193,7 @@ func findGame(files []diskFile) (*Game, error) {
 		best = at
 		game.slave, game.options = path.Base(slaves[at]), options
 	}
+	var total int64
 	for _, f := range files {
 		inside := f.path
 		if folder != "." {
@@ -194,6 +201,11 @@ func findGame(files []diskFile) (*Game, error) {
 			if inside, ok = strings.CutPrefix(f.path, folder+"/"); !ok {
 				continue
 			}
+		}
+		// Sizes are the archive's own claims, so they are checked before
+		// anything is unpacked.
+		if total += f.size; f.size > fileMax || total > gameMax || (inside == game.slave && f.size > slaveMax) {
+			return nil, errTooLarge
 		}
 		f.path = "Game/" + inside
 		game.files = append(game.files, f)

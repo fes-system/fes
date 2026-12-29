@@ -116,6 +116,33 @@ func TestOpenPackages(t *testing.T) {
 	}
 }
 
+// A small archive can claim files of gigabytes: it is refused before anything
+// is unpacked.
+func TestHugeFilesAreRefused(t *testing.T) {
+	file := func(name string, size int64) diskFile {
+		return diskFile{path: name, size: size, read: func() ([]byte, error) {
+			t.Errorf("%s was unpacked", name)
+			return nil, nil
+		}}
+	}
+	many := []diskFile{file("a.slave", 1)}
+	for range gameMax / fileMax {
+		many = append(many, file("data", fileMax))
+	}
+	for name, files := range map[string][]diskFile{
+		"slave": {file("a.slave", slaveMax+1)},
+		"file":  {file("a.slave", 1), file("data", fileMax+1)},
+		"game":  many,
+	} {
+		if _, err := findGame(files); !errors.Is(err, errTooLarge) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := findGame(many[:len(many)-1]); err != nil {
+		t.Errorf("the largest game: %v", err)
+	}
+}
+
 // With several slaves, the icon decides, and the first one by name when
 // several icons do.
 func TestSlaveChoice(t *testing.T) {
