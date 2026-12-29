@@ -337,14 +337,23 @@ func (m *Manager) Close() error {
 	m.mu.Unlock()
 	if stop != nil {
 		stop()
-		<-done
 	}
+	m.unmountAll()
+	if done != nil {
+		<-done
+		m.unmountAll() // one that was connecting meanwhile
+	}
+	return nil
+}
+
+func (m *Manager) unmountAll() {
 	m.mu.Lock()
 	mounts := m.mounts
 	m.mounts = map[string]*Mount{}
 	m.mu.Unlock()
+	var wait sync.WaitGroup
 	for _, mount := range mounts {
-		m.unmount(mount)
+		wait.Go(func() { m.unmount(mount) })
 	}
-	return nil
+	wait.Wait()
 }
