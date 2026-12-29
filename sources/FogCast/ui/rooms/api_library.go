@@ -646,6 +646,8 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	// eligibility scripts consume, but a republished row may need its exact
 	// missing-content reason after the cached Game is no longer available.
 	t.RawSetString("catalog_launchable", lua.LBool(g.Launchable))
+	// arcade_core is the core an arcade game's MRA names, "" when unknown.
+	t.RawSetString("arcade_core", lua.LString(g.ArcadeCore))
 	// kit_cartridge marks a scanned cartridge the kit can play by preparing
 	// it for its system's installed core at Play (only on a kit).
 	t.RawSetString("kit_cartridge", lua.LBool(r.opts.Local != nil && g.KitHostCartridgeEligible()))
