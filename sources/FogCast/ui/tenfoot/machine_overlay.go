@@ -38,6 +38,10 @@ func (a *App) machineArtLocked() string {
 			return "spectrum"
 		}
 	}
+	// The Sega tower also accepts cartridge games.
+	if p.CoreID == protocol.MisterMegaCDCore && strings.HasPrefix(a.session.GameID, string(protocol.Sega32XPlatform)+"-") {
+		return ""
+	}
 	// PC and Amiga share a floppy interface. Prefer the actual model.
 	if id := desktopCase(p.CoreID); id != "" {
 		return id
