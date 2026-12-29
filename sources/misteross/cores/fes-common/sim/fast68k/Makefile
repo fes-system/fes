@@ -19,7 +19,8 @@ CROSS ?= m68k-linux-gnu-
 PYTHON ?= python3
 SEED ?= 1
 COUNT ?= 2000
-SRCS := $(addprefix $(RTL)/fast68k_, pkg.sv ram.sv front.sv decode.sv alu.sv slow.sv mem.sv seq.sv) $(RTL)/fast68k.sv
+SRCS := $(addprefix $(RTL)/, fast68k_pkg.sv fast68k_ram.sv fast68k_front.sv fast68k_decode.sv fast68k_alu.sv \
+	fast68k_slow.sv fast68k_mem.sv fast68k_seq.sv fast68k.sv)
 SIM := $(BUILD)/sim/Vfast68k
 OLDSIM := $(abspath $(BUILD))/m68020/sim/Vm68020
 IMAGES := $(BUILD)/images

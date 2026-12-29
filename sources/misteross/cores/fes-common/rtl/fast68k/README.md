@@ -5,7 +5,8 @@ designed for the DE25's FPGA. It is meant to be fast, not cycle-exact: for a rea
 68020 or 68030 use [m68020](../m68020/README.md). It was written from Motorola's
 manuals and contains no RTL or microcode from another core.
 
-**State:** in development. It has run only in simulation and no core uses it yet.
+**State:** in development. It has run only in simulation. With a card around it in
+[fes-amiga](https://github.com/fes-system/fes-amiga)'s Amiga 4000 it meets 170 MHz on a DE25-Nano.
 
 - All integer instructions of the 68040 in user and supervisor state, its exceptions
   and stack frames, trace and interrupts.
