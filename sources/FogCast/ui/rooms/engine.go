@@ -79,6 +79,10 @@ type SetupStatus struct {
 	// a computer, and GamesPagePIN the PIN it asks for ("" when the PIN is
 	// off); GamesPage is "" without a page or a network address.
 	GamesPage, GamesPagePIN string
+	// ReplaceID, ReplaceSystem and ReplaceRoot name the games folder the
+	// games screen picks a new place for (Settings › Games folders ›
+	// Change folder); all "" otherwise.
+	ReplaceID, ReplaceSystem, ReplaceRoot string
 }
 
 // Pad is an attached kit pad as room.pads() lists it.
@@ -243,6 +247,9 @@ type Instance struct {
 	L         *lua.LState
 	ctx       context.Context
 	cancel    context.CancelFunc
+	// planCancel stops the folder plan under way (library.plan_folder);
+	// set and called on the launcher thread only.
+	planCancel context.CancelFunc
 
 	// pending holds async results until the launcher thread drains them in
 	// Step. It is a growable queue, not a channel, so delivery never blocks:

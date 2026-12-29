@@ -1,8 +1,5 @@
 # Minimal DE25 scanout timing constraints (clk_sys 100 MHz + pixel_clk 74.25 MHz,
 # direct M20K dual-clock pixel FIFO with zero Qsys Avalon CDC bridges).
-set hdmi_config_clock [get_registers {fes_video_inst|hdmi_config|mI2C_CTRL_CLK}]
-if {[get_collection_size $hdmi_config_clock] != 1} {error "DE25 scanout I2C clock register changed"}
-create_generated_clock -name adv7513_config -source [get_ports CLOCK0_50] -divide_by 5002 $hdmi_config_clock
 
 foreach {port head} {HDMI_I2C_SDA hdmi_sda_sync HDMI_TX_INT hdmi_int_sync} {
     set hdmi_input [get_ports $port]

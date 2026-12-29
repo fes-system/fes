@@ -1,6 +1,7 @@
 [
  {
   "core_id": "fes.pong",
+  "origin": "fes-native",
   "label": "Pong",
   "system": "pong",
   "family_id": "fes.pong",
@@ -18,6 +19,7 @@
  },
  {
   "core_id": "fes.zx81",
+  "origin": "fes-native",
   "label": "Sinclair ZX81",
   "system": "zx81",
   "family_id": "zx81",
@@ -51,6 +53,7 @@
  },
  {
   "core_id": "fes.zx80",
+  "origin": "fes-native",
   "label": "Sinclair ZX80",
   "system": "zx81",
   "family_id": "zx81",
@@ -74,6 +77,7 @@
  },
  {
   "core_id": "fes.ts1000",
+  "origin": "fes-native",
   "label": "Timex Sinclair 1000",
   "system": "zx81",
   "family_id": "zx81",
@@ -97,6 +101,7 @@
  },
  {
   "core_id": "fes.ts1500",
+  "origin": "fes-native",
   "label": "Timex Sinclair 1500",
   "system": "zx81",
   "family_id": "zx81",
@@ -120,6 +125,7 @@
  },
  {
   "core_id": "fes.coleco",
+  "origin": "fes-native",
   "label": "ColecoVision",
   "system": "coleco",
   "family_id": "fes.coleco",
@@ -138,6 +144,7 @@
  },
  {
   "core_id": "fes.apple2",
+  "origin": "fes-native",
   "label": "Apple II",
   "system": "apple2",
   "family_id": "fes.apple2",
@@ -155,6 +162,7 @@
  },
  {
   "core_id": "fes.c64",
+  "origin": "fes-native",
   "label": "Commodore 64",
   "system": "c64",
   "family_id": "fes.c64",
@@ -168,9 +176,12 @@
    "order": 100,
    "mark": "C64",
    "model": "C64 PAL",
-   "media": "Disk .d64",
-   "hint": "Drive  ·  1541  ·  unit 0",
+   "media": "Disk .d64 and tape .tap",
+   "disk": "Disk .d64",
+   "cassette": "Tape .tap",
+   "hint": "1541 drive  ·  Datassette",
    "drive": "Drive 8",
+   "shelf": true,
    "maker": "Commodore",
    "year": "1982",
    "facts": [
@@ -188,7 +199,7 @@
     },
     {
      "label": "Drives",
-     "value": "One 1541 disk drive. No tape or cartridge yet"
+     "value": "Writable 1541 disk and Datassette playback"
     }
    ],
    "room": "example.core"
@@ -196,6 +207,7 @@
  },
  {
   "core_id": "fes.c64-ntsc",
+  "origin": "fes-native",
   "label": "Commodore 64 (NTSC)",
   "system": "c64",
   "family_id": "fes.c64",
@@ -237,6 +249,7 @@
  },
  {
   "core_id": "fes.c64-early-ntsc",
+  "origin": "fes-native",
   "label": "Commodore 64 (early NTSC)",
   "system": "c64",
   "family_id": "fes.c64",
@@ -278,6 +291,7 @@
  },
  {
   "core_id": "fes.c64-pal-n",
+  "origin": "fes-native",
   "label": "Drean Commodore 64 (PAL-N)",
   "system": "c64",
   "family_id": "fes.c64",
@@ -319,6 +333,7 @@
  },
  {
   "core_id": "fes.c64c",
+  "origin": "fes-native",
   "label": "Commodore 64C (PAL)",
   "system": "c64",
   "family_id": "fes.c64",
@@ -360,6 +375,7 @@
  },
  {
   "core_id": "fes.c64c-ntsc",
+  "origin": "fes-native",
   "label": "Commodore 64C (NTSC)",
   "system": "c64",
   "family_id": "fes.c64",
@@ -401,6 +417,7 @@
  },
  {
   "core_id": "fes.spectrum",
+  "origin": "fes-native",
   "label": "ZX Spectrum 48K",
   "system": "spectrum",
   "family_id": "spectrum",
@@ -441,6 +458,7 @@
  },
  {
   "core_id": "fes.spectrum128",
+  "origin": "fes-native",
   "label": "ZX Spectrum 128K",
   "system": "spectrum",
   "family_id": "spectrum",
@@ -473,6 +491,7 @@
  },
  {
   "core_id": "fes.spectrum-plus3",
+  "origin": "fes-native",
   "label": "ZX Spectrum +3",
   "system": "spectrum",
   "family_id": "spectrum",
@@ -520,6 +539,7 @@
  },
  {
   "core_id": "fes.pentagon",
+  "origin": "fes-native",
   "label": "Pentagon 128",
   "system": "spectrum",
   "family_id": "spectrum",
@@ -555,6 +575,7 @@
  },
  {
   "core_id": "fes.ramtest",
+  "origin": "fes-native",
   "label": "RAM Tester",
   "system": "ramtest",
   "family_id": "fes.ramtest",
@@ -571,6 +592,7 @@
  },
  {
   "core_id": "fes.riscv",
+  "origin": "fes-native",
   "label": "RISC-V",
   "system": "riscv",
   "family_id": "fes.riscv",
@@ -587,6 +609,7 @@
  },
  {
   "core_id": "fes.atari-st",
+  "origin": "fes-native",
   "label": "Atari ST",
   "system": "atari-st",
   "family_id": "fes.atari-st",
@@ -629,6 +652,7 @@
  },
  {
   "core_id": "fes.pcxt-dos",
+  "origin": "fes-native",
   "label": "PC/XT",
   "system": "pcxt",
   "family_id": "fes.pcxt-dos",
@@ -676,6 +700,7 @@
  },
  {
   "core_id": "fes.pc386",
+  "origin": "fes-native",
   "label": "PC 386",
   "system": "pc386",
   "family_id": "fes.pc386",
@@ -694,6 +719,7 @@
  },
  {
   "core_id": "fes.sms",
+  "origin": "fes-native",
   "label": "Sega Master System",
   "system": "sms",
   "family_id": "fes.sms",
@@ -709,6 +735,7 @@
  },
  {
   "core_id": "fes.sg1000",
+  "origin": "fes-native",
   "label": "Sega SG-1000",
   "system": "sg1000",
   "family_id": "fes.sg1000",

@@ -1,6 +1,7 @@
 package hostapi
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -116,5 +117,26 @@ func TestSessionROMRequirementIsActionable(t *testing.T) {
 				t.Fatalf("lost admission phase: %s", w.Body.String())
 			}
 		})
+	}
+}
+
+func TestMessageForTheUserIsShown(t *testing.T) {
+	const want = "this game needs your own copy of its DSP-1B chip: put dsp1b.rom in the BIOS folder"
+	for name, write := range map[string]func(http.ResponseWriter, error){"launch": writeSessionError, "entry": writeCoreLibraryError} {
+		w := httptest.NewRecorder()
+		write(w, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: want, ForUser: true})
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) || !strings.Contains(w.Body.String(), `"phase":"admission"`) {
+			t.Fatalf("%s: status %d body %s", name, w.Code, w.Body.String())
+		}
+		// The same words decoded from a remote do not pass.
+		var remote protocol.APIError
+		if err := json.Unmarshal([]byte(`{"code":"BAD_REQUEST","message":"/private/secret","phase":"admission","ForUser":true}`), &remote); err != nil {
+			t.Fatal(err)
+		}
+		w = httptest.NewRecorder()
+		write(w, &remote)
+		if strings.Contains(w.Body.String(), "/private") {
+			t.Fatalf("%s leaked a remote message: %s", name, w.Body.String())
+		}
 	}
 }

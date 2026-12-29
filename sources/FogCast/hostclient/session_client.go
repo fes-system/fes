@@ -67,6 +67,36 @@ func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol
 	return c.mutateSession(ctx, http.MethodPost, "/api/v1/session/launch", bytes.NewReader(payload), client, stamp, "launch", "active")
 }
 
+// discPrepareTimeout is longer than the host's own limit for one disc.
+const discPrepareTimeout = 11 * time.Minute
+
+// NeedsDiscPreparation reports a game whose disc the host copies to the kit
+// before the core loads.
+func (g Game) NeedsDiscPreparation() bool { return g.System == string(protocol.PsxPlatform) }
+
+// PrepareDisc copies a game's disc to the kit and returns once a launch can
+// use it. The running core and the menu stay as they are.
+func (c *Client) PrepareDisc(ctx context.Context, gameID string) error {
+	client := *c.launchHTTP
+	client.Timeout = discPrepareTimeout
+	return c.doJSONWith(ctx, &client, http.MethodPost, "/api/v1/session/disc", map[string]string{"game_id": gameID}, nil, http.StatusNoContent)
+}
+
+// DiscProgress is how much of a game's disc has been copied. GameID is empty
+// when no copy is running.
+type DiscProgress struct {
+	GameID     string `json:"game_id"`
+	DoneBytes  int64  `json:"done_bytes"`
+	TotalBytes int64  `json:"total_bytes"`
+}
+
+// DiscProgress reads the copy that is running on the host.
+func (c *Client) DiscProgress(ctx context.Context) (DiscProgress, error) {
+	var progress DiscProgress
+	err := c.doJSON(ctx, http.MethodGet, "/api/v1/session/disc", nil, &progress)
+	return progress, err
+}
+
 // LoadDevelopmentRBF posts a bounded application/octet-stream body to
 // POST /api/v1/session/development-rbf. Content-Length is required.
 func (c *Client) LoadDevelopmentRBF(ctx context.Context, size int64, content io.Reader) (SessionResult, error) {
@@ -356,6 +386,12 @@ func (c *Client) doJSON(ctx context.Context, method, path string, payload any, d
 // doJSONStatuses is doJSON for a route whose success is 200 or another
 // explicit status. Callers list only the statuses that route documents.
 func (c *Client) doJSONStatuses(ctx context.Context, method, path string, payload any, dest any, statuses ...int) error {
+	return c.doJSONWith(ctx, c.httpClient, method, path, payload, dest, statuses...)
+}
+
+// doJSONWith is doJSONStatuses through httpClient, for a route that answers
+// slower than the ordinary timeout allows.
+func (c *Client) doJSONWith(ctx context.Context, httpClient *http.Client, method, path string, payload any, dest any, statuses ...int) error {
 	var bodyReader io.Reader = http.NoBody
 	if payload != nil {
 		data, err := json.Marshal(payload)
@@ -372,7 +408,7 @@ func (c *Client) doJSONStatuses(ctx context.Context, method, path string, payloa
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err
 	}

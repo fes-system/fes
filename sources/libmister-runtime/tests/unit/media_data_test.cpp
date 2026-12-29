@@ -218,6 +218,28 @@ int main()
     pcxt_file.reset();
     assert(unlink((pcxt_ns+"/record.bin").c_str())==0 && rmdir(pcxt_ns.c_str())==0 && rmdir(pcxt_root)==0);
     pcxt.bytes.pop_back(); assert(!EncodeMediaData(pcxt,&pcxt_wire).ok());
+    MediaDiskRecord c64, restored_disk;
+    c64.identity = {"fes.c64", "basic-lab", std::string(64, 'a'), 0};
+    c64.layout = MediaDataLayout::c64_disk;
+    c64.bytes.assign(patterned.bytes.begin(), patterned.bytes.begin() + 174848);
+    std::vector<unsigned char> disk_wire;
+    assert(EncodeMediaData(c64, &disk_wire).ok());
+    std::ifstream c64_fixture("tests/fixtures/media-data-v1/c64-disk.json"); assert(c64_fixture.good());
+    const std::string c64_fixture_bytes((std::istreambuf_iterator<char>(c64_fixture)),std::istreambuf_iterator<char>());
+    daemon::json::Value c64_vector; assert(daemon::json::ParseResponse(c64_fixture_bytes,&c64_vector,&message));
+    std::map<std::string,daemon::json::Value> c64_values; for(const auto& pair:c64_vector.object) c64_values[pair.first]=pair.second;
+    assert(c64_values["header_hex"].string_value==hex(disk_wire.data(),134));
+    assert(c64_values["checksum_hex"].string_value==hex(disk_wire.data()+disk_wire.size()-32,32));
+    assert(c64_values["revision"].string_value==digest(disk_wire));
+    assert(c64_values["namespace"].string_value==MediaDataNamespace(c64.identity));
+    assert(DecodeMediaData(disk_wire, c64.identity, &restored_disk).ok());
+    assert(restored_disk.layout == c64.layout && restored_disk.bytes == c64.bytes);
+    assert(!ExpectMediaDataLayout(&restored_disk, MediaDataLayout::pcxt_floppy).ok());
+    disk_wire.back() ^= 1;
+    assert(DecodeMediaData(disk_wire, c64.identity, &restored_disk).code == ErrorCode::corrupt_data);
+    c64.bytes.pop_back();
+    assert(!EncodeMediaData(c64, &disk_wire).ok());
+
     MediaDiskRecord cartridge; cartridge.identity=id; cartridge.identity.core_id="mister.megadrive";
     cartridge.layout=MediaDataLayout::megadrive_sram;
     cartridge.bytes.resize(kMegaDriveBackupBytes);

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -120,6 +121,7 @@ func WithSuggestionRoots(roots ...string) ServiceOption {
 }
 
 type Service struct {
+	arcade            arcadeCores
 	targetReset       func(string)
 	connectionMu      sync.Mutex
 	connection        TargetConnection
@@ -256,6 +258,7 @@ type Service struct {
 	scanCancel              context.CancelFunc
 	scanStatusMu            sync.Mutex
 	scanStatus              LibraryScanStatus
+	libraryRevision         int64 // moves when the games the library lists change
 	suggestionRoots         []string
 	catalogCloseWait        time.Duration
 	activeExecution         string
@@ -288,6 +291,7 @@ type Service struct {
 	// bundledFirmware is the imported default firmware, by core and ROM.
 	bundledFirmwareMu sync.Mutex
 	bundledFirmware   []protocol.BundledFirmware
+	discProgress      atomic.Pointer[DiscProgress]
 	pceCDSystemCard   string
 	megaCDBIOS        string
 	neoGeoBIOS        string

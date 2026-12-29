@@ -19,7 +19,7 @@ type gamesPlacesService interface {
 	USBGameDrives(context.Context) ([]usbgames.Drive, error)
 	UseUSBGameDrive(context.Context, string) (usbgames.Drive, error)
 	ForgetUSBGameDrive(string) error
-	BrowseGamesFolder(string) (fogcast.GamesFolderListing, error)
+	BrowseGamesFolder(context.Context, string) (fogcast.GamesFolderListing, error)
 }
 
 func registerGamesPlaces(mux *http.ServeMux, service Service) {
@@ -130,7 +130,7 @@ func handleBrowseGamesFolder(w http.ResponseWriter, r *http.Request, service any
 	if !ok {
 		return
 	}
-	listing, err := places.BrowseGamesFolder(query.Get("path"))
+	listing, err := places.BrowseGamesFolder(r.Context(), query.Get("path"))
 	if err != nil {
 		writeGamesPlaceError(w, err)
 		return

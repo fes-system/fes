@@ -2,7 +2,7 @@ package misterruntime
 
 import (
 	"bufio"
-
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +10,7 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,10 +37,34 @@ type Control interface {
 
 type Client struct {
 	socketPath string
+	// lastReply is the reply that decodeReply decoded last.
+	lastReply atomic.Pointer[decodedReply]
+}
+
+type decodedReply struct {
+	line     []byte
+	response Protocol2Response
 }
 
 func NewClient(socketPath string) *Client {
 	return &Client{socketPath: socketPath}
+}
+
+// decodeReply decodes the reply to a status or input request. The runtime
+// answers each with its full status, whose checks and decoding take over 20 ms
+// on a kit, and during play one reply is usually the same as the one before.
+// Equal bytes decode to an equal response, so that work is done once. Callers
+// share what the response points to and must not modify it.
+func (client *Client) decodeReply(line []byte) (Protocol2Response, error) {
+	if last := client.lastReply.Load(); last != nil && bytes.Equal(last.line, line) {
+		return last.response, nil
+	}
+	response, err := decodeProtocol2Response(line)
+	if err != nil {
+		return Protocol2Response{}, err
+	}
+	client.lastReply.Store(&decodedReply{line: line, response: response})
+	return response, nil
 }
 
 func (client *Client) callRaw(ctx context.Context, requestBody any) ([]byte, error) {

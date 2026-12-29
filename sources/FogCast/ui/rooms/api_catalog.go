@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -19,10 +20,13 @@ type CatalogSourceItem struct {
 }
 
 type CatalogCoreItem struct {
-	SourceID    string
-	CoreID      string
-	System      string
-	FamilyID    string
+	SourceID string
+	CoreID   string
+	System   string
+	FamilyID string
+	// FamilyLabel names the family of models the core belongs to ("Sinclair
+	// ZX81" for the TS1000 too); empty when the catalog names none.
+	FamilyLabel string
 	Label       string
 	Description string
 	CoreClass   string
@@ -387,11 +391,15 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 		row.RawSetString("core_id", lua.LString(c.CoreID))
 		row.RawSetString("system", lua.LString(c.System))
 		row.RawSetString("family_id", lua.LString(c.FamilyID))
+		if c.FamilyLabel != "" {
+			row.RawSetString("family_label", lua.LString(c.FamilyLabel))
+		}
 		row.RawSetString("label", lua.LString(c.Label))
 		row.RawSetString("description", lua.LString(c.Description))
 		row.RawSetString("core_class", lua.LString(c.CoreClass))
 		row.RawSetString("system_group", lua.LString(c.SystemGroup))
 		row.RawSetString("origin", lua.LString(c.Origin))
+		row.RawSetString("origin_name", lua.LString(corecatalog.OriginName(corecatalog.CoreOrigin(c.Origin), c.UpstreamRepo, c.SourceRepo)))
 		row.RawSetString("standing", lua.LString(c.Standing))
 		row.RawSetString("version", lua.LString(c.Version))
 		row.RawSetString("license", lua.LString(c.License))

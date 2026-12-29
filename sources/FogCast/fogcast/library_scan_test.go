@@ -403,3 +403,51 @@ func TestPlanGamesFolderSortsOneFolder(t *testing.T) {
 		t.Fatal("missing folder planned")
 	}
 }
+
+// The library revision moves for a scan that adds, updates or newly loses
+// games, and stays for one that finds the library as it was. A root that
+// still lacks the same games is no change.
+func TestLibraryRevisionMovesOnlyWhenTheGamesChange(t *testing.T) {
+	scanner := &blockingProgressScanner{}
+	service := newService(
+		Config{
+			Libraries:      []catalog.Root{{ID: "lib-nes", System: "nes", Path: t.TempDir()}},
+			RequestTimeout: time.Second,
+			UploadTimeout:  2 * time.Second,
+		},
+		Paths{Staging: t.TempDir()},
+		&fakeServiceCatalog{},
+		scanner,
+		&fakeServicePreparer{},
+		&fakeServiceClient{},
+	)
+	defer service.Close()
+
+	revision := service.LibraryScanStatus().LibraryRevision
+	for _, step := range []struct {
+		name   string
+		report catalog.RootReport
+		moves  bool
+	}{
+		{"added", catalog.RootReport{Added: 2}, true},
+		{"unchanged", catalog.RootReport{Unchanged: 2}, false},
+		{"updated", catalog.RootReport{Updated: 1, Unchanged: 1}, true},
+		{"one lost", catalog.RootReport{Unchanged: 1, Missing: 1}, true},
+		{"still lost", catalog.RootReport{Unchanged: 1, Missing: 1}, false},
+		{"back", catalog.RootReport{Updated: 1, Unchanged: 1}, true},
+		{"unrecognised only", catalog.RootReport{Unchanged: 2, Unrecognised: 3}, false},
+	} {
+		step.report.RootID, step.report.System = "lib-nes", "nes"
+		scanner.mu.Lock()
+		scanner.report = catalog.ScanReport{Roots: []catalog.RootReport{step.report}}
+		scanner.mu.Unlock()
+		if _, err := service.Scan(context.Background()); err != nil {
+			t.Fatalf("%s: Scan: %v", step.name, err)
+		}
+		got := service.LibraryScanStatus().LibraryRevision
+		if moved := got != revision; moved != step.moves {
+			t.Fatalf("%s: revision %d -> %d, want moved=%v", step.name, revision, got, step.moves)
+		}
+		revision = got
+	}
+}

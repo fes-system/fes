@@ -737,10 +737,8 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
     if wet_audio_ref and not (managed and aica_audio):
         raise ValueError("the wet audio reference requires managed Dreamcast audio")
     emif = ports(vendor["EMIF_Qsys/EMIF_Qsys_bb.v"])
-    lpddr = dict(re.findall(r"\.(" + PREFIX + r"(?:mem|oct|ref_clk)\w*)\s*\(\s*(LPDDR4B_\w+)\s*\)",
-                            vendor["golden_top.v"]))
-    if len(lpddr) != 12:
-        raise ValueError("FPGA LPDDR4 port map changed")
+    ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
+    lpddr = {PREFIX + name: pin for name, pin in ramtest.LPDDR4B_PINS.items()}
     physical = {"CLOCK0_50": ("input", "")}
     if wet_audio_ref:
         physical["CLOCK1_50"] = ("input", "")
@@ -1035,8 +1033,6 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     (directory / "machine_pll.ip").write_bytes(
         machine_pll_bytes((HERE.parent / "machine/machine_pll.ip").read_bytes(), display))
     for name in (*ramtest.VENDOR_FILES, "agilex_reset_release.ip"):
-        if name == "golden_top.v":
-            continue
         output = directory / name
         output.parent.mkdir(parents=True, exist_ok=True)
         data = vendor_bytes[name]

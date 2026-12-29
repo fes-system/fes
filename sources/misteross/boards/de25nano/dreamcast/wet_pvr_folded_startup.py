@@ -30,7 +30,7 @@ B0, B1 = (G + f'controller_sync[{i}]' for i in range(2))
 RUN = BOOT + 'running'
 IP_PATH = 'ip/qsys_top/user_rst_clkgate_0/'
 SOURCES = {
-    'golden_top.v': 'd5a79e410e65e0c97bee37a70c618442a9e1f87875f3bbb75ff18a792e839056',
+    'golden_top.v': '17dec9566c9380c076a8c4e54cac2588150323caf89b39906f9fbc36794a14ee',
     'dreamcast/de25nano_dreamcast.sv': '2d9f52aab1af4fb8a8a593fe7234303483f605e4c949eb73b5449bce300f938e',
     'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',
     'dreamcast/fes_de25_top_reset.v': '02b156aa9c08bbe5e1e4244f6c068fcfba84ea96f4132624d14de4034e79ce8a',

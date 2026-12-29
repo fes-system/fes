@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -741,7 +742,7 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	customFeedDir := t.TempDir()
 
 	mgr, err := catalogmanager.New(catalogmanager.Config{
-		Sources: []corecatalog.Source{corecatalog.DefaultOfficialSource("stable")},
+		Sources: []corecatalog.Source{corecatalog.DefaultOfficialSource("stable"), corecatalog.ExperimentalSource()},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -804,7 +805,7 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 
 	// Verify atomic persistence to catalog-sources.json with Official: false.
 	loaded, err := loadCatalogSources(sourcesPath, "stable")
-	if err != nil || len(loaded) != 2 || loaded[1].ID != "community-arcade" || loaded[1].Official || !loaded[1].Enabled {
+	if err != nil || len(loaded) != 3 || loaded[1].ID != "community-arcade" || loaded[1].Official || !loaded[1].Enabled {
 		t.Fatalf("reloaded sources = %+v, err=%v", loaded, err)
 	}
 
@@ -827,7 +828,7 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	if err := json.Unmarshal(rawSources, &diskEntries); err != nil {
 		t.Fatal(err)
 	}
-	if len(diskEntries) != 2 || diskEntries[0].ID != corecatalog.OfficialSourceID || diskEntries[0].BaseURL != "" || diskEntries[0].PublicKeyHex != "" || diskEntries[0].Channel != "" || diskEntries[0].Enabled {
+	if len(diskEntries) != 3 || diskEntries[0].ID != corecatalog.OfficialSourceID || diskEntries[0].BaseURL != "" || diskEntries[0].PublicKeyHex != "" || diskEntries[0].Channel != "" || diskEntries[0].Enabled {
 		t.Fatalf("built-in official entry should persist only enabled state, got %+v", diskEntries)
 	}
 	// Cycle Update channel to nightly and verify catalog-sources.json preserves it across reload.
@@ -835,7 +836,7 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	focusSettingsRow(t, app, "update-channel", now)
 	app.HandleCommand(CmdRight, now)
 	reloadedCh, err := loadCatalogSources(sourcesPath, "stable")
-	if err != nil || len(reloadedCh) != 2 || reloadedCh[1].Channel != "nightly" || reloadedCh[0].BaseURL != corecatalog.OfficialCatalogBaseURL || reloadedCh[0].Enabled {
+	if err != nil || len(reloadedCh) != 3 || reloadedCh[1].Channel != "nightly" || reloadedCh[0].BaseURL != corecatalog.OfficialCatalogBaseURL || reloadedCh[0].Enabled {
 		t.Fatalf("expected custom source channel=nightly and unpinned official disabled, got %+v (err=%v)", reloadedCh, err)
 	}
 	reloadedNightly, err := loadCatalogSources(sourcesPath, "nightly")
@@ -847,7 +848,7 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	app.HandleCommand(CmdSelect, now)
 	focusSettingsRow(t, app, "catalog-source-"+corecatalog.OfficialSourceID, now)
 	app.HandleCommand(CmdDetails, now)
-	if snap := app.Snapshot(); !strings.Contains(snap.Settings.Status, "Official source cannot be removed") {
+	if snap := app.Snapshot(); !strings.Contains(snap.Settings.Status, "Built-in source cannot be removed") {
 		t.Fatalf("expected official source removal refusal, status=%q", snap.Settings.Status)
 	}
 
@@ -859,8 +860,34 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	}
 	app.HandleCommand(CmdSelect, now)
 	loadedAfter, err := loadCatalogSources(sourcesPath, "stable")
-	if err != nil || len(loadedAfter) != 1 || loadedAfter[0].ID != corecatalog.OfficialSourceID {
+	if err != nil || len(loadedAfter) != 2 || loadedAfter[0].ID != corecatalog.OfficialSourceID || loadedAfter[1].ID != corecatalog.ExperimentalSourceID {
 		t.Fatalf("expected custom source removed from file, got %+v err=%v", loadedAfter, err)
+	}
+
+	// The experimental cores feed is off until its Updates row turns it on. The
+	// choice is saved without pinning the feed, and the update channel leaves
+	// the feed's own channel alone.
+	app.HandleCommand(CmdBack, now) // Updates
+	if got := settingsRowByID(t, app, "experimental-cores").Value; got != "Off" {
+		t.Fatalf("experimental cores row = %q, want Off", got)
+	}
+	focusSettingsRow(t, app, "experimental-cores", now)
+	app.HandleCommand(CmdSelect, now)
+	if got := settingsRowByID(t, app, "experimental-cores").Value; !strings.HasPrefix(got, "On") {
+		t.Fatalf("experimental cores row = %q, want On", got)
+	}
+	focusSettingsRow(t, app, "update-channel", now)
+	app.HandleCommand(CmdRight, now)
+	want := corecatalog.ExperimentalSource()
+	want.Enabled = true
+	loadedOn, err := loadCatalogSources(sourcesPath, "stable")
+	if err != nil || len(loadedOn) != 2 || !reflect.DeepEqual(loadedOn[1], want) {
+		t.Fatalf("experimental source after a reload = %+v, want %+v (err=%v)", loadedOn, want, err)
+	}
+	for _, src := range app.catalogSourcesSvc.ListSources() {
+		if src.ID == corecatalog.ExperimentalSourceID && (src.Channel != corecatalog.ExperimentalChannel || !src.Enabled) {
+			t.Fatalf("running experimental source = %+v", src)
+		}
 	}
 }
 
@@ -1044,6 +1071,11 @@ func TestUpdateCheckEndsOnAResult(t *testing.T) {
 		{rooms.CatalogSnapshot{Cores: []rooms.CatalogCoreItem{ready("fes.zx81")}}, "1 update found. Select again to install it."},
 		{rooms.CatalogSnapshot{Cores: []rooms.CatalogCoreItem{ready("fes.zx81"), ready("fes.c64")}}, "2 updates found. Select again to install them."},
 		{rooms.CatalogSnapshot{Sources: []rooms.CatalogSourceItem{{ID: "org.fes.official", Error: "no network"}}}, "Catalog check failed: no network"},
+		// The experimental cores feed holds back nothing from the others.
+		{rooms.CatalogSnapshot{
+			Sources: []rooms.CatalogSourceItem{{ID: corecatalog.OfficialSourceID}, {ID: corecatalog.ExperimentalSourceID, Error: "not found"}},
+			Cores:   []rooms.CatalogCoreItem{ready("fes.zx81")},
+		}, "1 update found. Select again to install it."},
 	} {
 		svc := &fakeUpdatesCatalogSvc{}
 		app := newTestApp(nil, 1280, 720)

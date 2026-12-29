@@ -1,0 +1,10 @@
+[Unit]
+Description=Build moved cores and publish them to the experimental cores feed
+
+[Service]
+Type=oneshot
+Nice=10
+# A pass waits for its builds, and those for a free Quartus slot.
+TimeoutStartSec=infinity
+Environment=PATH=%h/.local/bin:%h/go/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/fes-catalog/experimental/fes/scripts/powerboat/experimental-cores.sh

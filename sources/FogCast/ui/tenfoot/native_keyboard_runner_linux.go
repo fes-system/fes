@@ -104,7 +104,7 @@ func (a *App) runNativeKeyboardConnection(ctx context.Context, feed nativeConnec
 		a.mu.Lock()
 		same := a.nativeGuestBinding == expected
 		phase := a.nativeGuest.phase
-		waitingSnapshot := a.nativeGuestSnapshotAllowed
+		waitingSnapshot := a.nativeGuestSnapshotAllowed || a.nativeGuestSnapshotDeclined
 		pendingBegin := a.nativeGuestBeginRequest != nil
 		a.mu.Unlock()
 		if !same {

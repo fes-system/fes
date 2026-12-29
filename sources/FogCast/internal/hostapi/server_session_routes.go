@@ -118,6 +118,7 @@ func registerSessionRoutes(mux *http.ServeMux, service Service, session *session
 		}
 		writeJSON(w, http.StatusOK, result)
 	})
+	registerDiscRoutes(mux, service)
 	mux.HandleFunc("POST /api/v1/session/development-rbf", func(w http.ResponseWriter, r *http.Request) {
 		contentTypes := r.Header.Values("Content-Type")
 		if len(contentTypes) != 1 || contentTypes[0] != "application/octet-stream" || len(r.TransferEncoding) != 0 ||

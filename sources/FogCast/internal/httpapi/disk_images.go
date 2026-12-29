@@ -26,18 +26,30 @@ type diskImageController interface {
 	StageDiskImage(context.Context, string, int64, io.Reader) (protocol.DiskImageStatus, *protocol.APIError)
 }
 
+// discImageController stages game discs, which the kit names by digest and
+// the host asks for by source.
+type discImageController interface {
+	DiscImage(context.Context, string) (protocol.DiskImageStatus, *protocol.APIError)
+	StageDiscImage(context.Context, string, int64, io.Reader) (protocol.DiskImageStatus, *protocol.APIError)
+}
+
 // registerDiskImageRoutes adds the probe, which only reads, and the upload,
 // which the kit lease guards. Hosts treat a 404 as an agent that predates
 // hard-disk launches.
 func registerDiskImageRoutes(mux *http.ServeMux, token string, controller DevelopmentController) {
-	handle := func(path string, upload bool) {
+	handle := func(path string, upload, disc bool) {
+		header := protocol.DiskImageHeader
+		if disc {
+			header = protocol.DiscSourceHeader
+		}
 		mux.Handle(path, authenticate(token, exactMethod(http.MethodPost, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			c, ok := controller.(diskImageController)
-			if !ok {
+			discs, discOK := controller.(discImageController)
+			if !ok || (disc && !discOK) {
 				writeAPIError(w, 400, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"})
 				return
 			}
-			images := r.Header.Values(protocol.DiskImageHeader)
+			images := r.Header.Values(header)
 			if r.URL.RawQuery != "" || len(images) != 1 || protocol.ValidateDigest(images[0]) != nil || len(r.TransferEncoding) != 0 {
 				writeBadRequest(w, r, "disk image request requires one image digest")
 				return
@@ -48,6 +60,9 @@ func registerDiskImageRoutes(mux *http.ServeMux, token string, controller Develo
 				validSize := protocol.AdmitStagedDiskImageSize(r.ContentLength)
 				if roles := r.Header.Values(protocol.ImageRoleHeader); len(roles) != 0 {
 					validSize = len(roles) == 1 && roles[0] == string(protocol.NDSPlatform) && protocol.AdmitNDSCardSize(r.ContentLength)
+				}
+				if disc {
+					validSize = protocol.AdmitDiscImageSize(r.ContentLength)
 				}
 				if !exactContentType(r, "application/octet-stream") || !validSize {
 					writeBadRequest(w, r, "invalid image size or role for upload")
@@ -62,13 +77,21 @@ func registerDiskImageRoutes(mux *http.ServeMux, token string, controller Develo
 					defer controller.SetWriteDeadline(time.Time{})
 				}
 				r.Body = http.MaxBytesReader(w, r.Body, r.ContentLength)
-				result, apiErr = c.StageDiskImage(r.Context(), images[0], r.ContentLength, r.Body)
+				if disc {
+					result, apiErr = discs.StageDiscImage(r.Context(), images[0], r.ContentLength, r.Body)
+				} else {
+					result, apiErr = c.StageDiskImage(r.Context(), images[0], r.ContentLength, r.Body)
+				}
 			} else {
 				if r.ContentLength > 0 {
 					writeBadRequest(w, r, "disk image probe takes no body")
 					return
 				}
-				result, apiErr = c.DiskImage(r.Context(), images[0])
+				if disc {
+					result, apiErr = discs.DiscImage(r.Context(), images[0])
+				} else {
+					result, apiErr = c.DiskImage(r.Context(), images[0])
+				}
 			}
 			if apiErr != nil {
 				setRequestError(r, apiErr.Code)
@@ -78,6 +101,8 @@ func registerDiskImageRoutes(mux *http.ServeMux, token string, controller Develo
 			writeJSON(w, 200, result)
 		}))))
 	}
-	handle("/v1/library/disk-images/probe", false)
-	handle("/v1/library/disk-images", true)
+	handle("/v1/library/disk-images/probe", false, false)
+	handle("/v1/library/disk-images", true, false)
+	handle("/v1/library/disc-images/probe", false, true)
+	handle("/v1/library/disc-images", true, true)
 }

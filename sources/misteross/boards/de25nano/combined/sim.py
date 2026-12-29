@@ -25,7 +25,8 @@ for mode in ("idle", "menu-pattern"):
     (output / "video_tb.cpp").write_text(bench)
     (output / "fes_de25_top_reset.v").write_bytes(sources[HPS + "fes_de25_top_reset.v"])
     (output / "sim_models.v").write_bytes((HERE.parent / "display/sim_models.v").read_bytes())
-    rtl = [output / name for name in ("video.v", "sim_models.v", "fes_de25_top_reset.v")]
+    (output / "board_sim_models.v").write_bytes((HERE.parent / "scanout/board_sim_models.v").read_bytes())
+    rtl = [output / name for name in ("video.v", "sim_models.v", "board_sim_models.v", "fes_de25_top_reset.v")]
     names = ("fes_splash_core",) if mode == "idle" else ("fes_menu_reader", "fes_menu_video", "fes_menu_pattern_memory")
     for name in names:
         kind = "fes-splash" if mode == "idle" else "fes-menu"

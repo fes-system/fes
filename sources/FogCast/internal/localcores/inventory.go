@@ -423,7 +423,7 @@ func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable 
 	}
 	// The package alone cannot start a DS session. The paired launcher
 	// supplies both a scanned card and its backup capacity.
-	if d.Core.ID == protocol.NDSCore {
+	if protocol.DeclaresNDS(d) {
 		return "unsupported", "Choose a DS game in the paired launcher", false
 	}
 	// The format-2 ZX81 package leaves its machine-ROM lanes empty. The host
@@ -469,6 +469,12 @@ func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable 
 func computerEmptyStartup(d corepackage.Descriptor, iface corepackage.Interface) bool {
 	if !protocol.ComputerMediaABI(d.ABI.ID, d.ABI.Major, d.ABI.Minor) {
 		return false
+	}
+	switch iface.ID {
+	case protocol.C64DiskWriteInterface().ID:
+		return corepackage.DeclaresWritableC64Disk(d)
+	case protocol.C64TapeInterface().ID:
+		return corepackage.DeclaresC64Tape(d)
 	}
 	pcxt := protocol.PcxtFloppyInterface()
 	if iface.ID == pcxt.ID && iface.Major == int64(pcxt.Major) && iface.Minor == int64(pcxt.Minor) {

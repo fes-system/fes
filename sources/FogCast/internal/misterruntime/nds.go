@@ -101,7 +101,7 @@ func (client *Client) ndsMutation(ctx context.Context, req any, id string, targe
 	if err != nil {
 		return Protocol2Response{}, protocol2MutationError{error: err, attempted: attempted}
 	}
-	resp, err := decodeProtocol2Response(line)
+	resp, err := client.decodeReply(line)
 	invalid := protocol2MutationError{error: errInvalidRuntimeResponse, attempted: true}
 	if err != nil || resp.InspectedPackage != nil || resp.CoreData != nil || resp.MediaData != nil {
 		return Protocol2Response{}, invalid
@@ -255,7 +255,7 @@ func ndsReady(before *Protocol2Response) bool {
 func (r Protocol2Response) NDSTouchActive() bool {
 	p := r.ActivePackage
 	return p != nil && protocol.DeclaresNDS(p.Descriptor) && protocol.NDSActive(protocol2MediaStatus(*p, r.Capabilities)) &&
-		(r.Core == nil || *r.Core == protocol.NDSCore) && p.Composition == nil && p.SlotComposition == nil && p.StaticComposition == nil && p.PartsComposition == nil
+		(r.Core == nil || *r.Core == p.Descriptor.Core.ID) && p.Composition == nil && p.SlotComposition == nil && p.StaticComposition == nil && p.PartsComposition == nil
 }
 
 // SetNDSTouch never retargets a contact or retries uncertain coordinates.

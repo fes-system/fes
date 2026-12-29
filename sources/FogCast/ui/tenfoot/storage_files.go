@@ -1,8 +1,8 @@
 package tenfoot
 
 import (
-	"errors"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"

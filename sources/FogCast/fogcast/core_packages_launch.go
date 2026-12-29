@@ -139,7 +139,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
 		}
-		if entry.CoreID == protocol.NDSCore {
+		if protocol.DeclaresNDS(inspection.Descriptor) || (snap.directCD != nil && snap.directCD.ndsCard != nil) {
 			if snap.directCD == nil || snap.directCD.ndsCard == nil || entry.HasMedia() ||
 				inspection.PackageID != entry.PackageID || !protocol.DeclaresNDS(inspection.Descriptor) {
 				return coreLoadSource{}, directCDPackageError("select a DS card and its backup capacity")
@@ -149,9 +149,9 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				return coreLoadSource{}, err
 			}
 			card := *snap.directCD.ndsCard
-			system, images, err := catalog.ReadNDSSystem(s.ndsSystemDir)
+			system, images, err := catalog.ReadNDSSystem(s.ndsSystemFolder())
 			if err != nil {
-				return coreLoadSource{}, directCDPackageError("check the BIOS pair and firmware in nds_system_dir")
+				return coreLoadSource{}, directCDPackageError("put bios7.bin, bios9.bin and firmware.bin in the BIOS folder of your Nintendo DS games folder")
 			}
 			card.System = system
 			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, nds: append(images, nds),
@@ -204,8 +204,10 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			var initial *corepackage.InitialMedia
 			remaining := launchMedia[:0]
 			for _, m := range launchMedia {
-				if initial == nil && (initialSTDisk(inspection.Descriptor, m) || initialPcxtDisk(inspection.Descriptor, m)) {
-					if initialPcxtDisk(inspection.Descriptor, m) {
+				if initial == nil && (initialSTDisk(inspection.Descriptor, m) || initialPcxtDisk(inspection.Descriptor, m) || initialC64Disk(inspection.Descriptor, m)) {
+					if initialC64Disk(inspection.Descriptor, m) {
+						initial, err = snapshotFixedDisk(entry.GameID, m, protocol.C64DiskBytes, protocol.C64DiskInterface())
+					} else if initialPcxtDisk(inspection.Descriptor, m) {
 						initial, err = snapshotInitialPcxtDisk(disk.GameID, m)
 					} else {
 						initial, err = snapshotInitialSTDisk(entry.GameID, m)
@@ -374,7 +376,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		launchMedia[i] = nil
 		if media.unit != nil {
 			// Other removable-media contracts insert after Start. Writable format-3
-			// ST disks have already traveled with ROM activation before CPU release.
+			// disks have already traveled with ROM activation before CPU release.
 			dev := s.libraryDevelopmentMediaBinding(*status.CorePackage)
 			unitBinding := protocol.MediaUnitBinding{PackageID: dev.PackageID, Generation: dev.Generation, Unit: *media.unit, Target: dev.Target, TargetID: dev.TargetID}
 			mediaBudget := 150 * time.Second
@@ -384,7 +386,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			mediaCtx, mediaCancel := context.WithTimeout(parent, max(s.uploadTimeout, mediaBudget))
 			var unitStatus protocol.Status
 			var unitErr error
-			if u, ok := protocol.MediaUnit(status.CorePackage, *media.unit); ok && (u.Interface == protocol.AtariStFloppyInterface() || (u.Interface == protocol.PcxtFloppyInterface() && protocol.MediaWriteCapable(status.CorePackage))) {
+			if u, ok := protocol.MediaUnit(status.CorePackage, *media.unit); ok && (u.Interface == protocol.AtariStFloppyInterface() || protocol.FloppyWriteUnitCapable(status.CorePackage, u)) {
 				library := protocol.LibraryMediaBinding{MediaUnitBinding: unitBinding, GameID: entry.GameID, BaseMediaID: media.mediaID}
 				unitStatus, unitErr = s.insertBoundMediaUnitLocked(mediaCtx, media.size, media.ReadCloser, unitBinding, &library)
 			} else {
@@ -399,7 +401,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			continue
 		}
 		binding := s.libraryDevelopmentMediaBinding(*status.CorePackage)
-		binding.Stream = media.stream
+		binding.Stream, binding.Staged = media.stream, media.staged
 		// The DE10 upstream-binary profiles and the ports behind the DE25
 		// MiSTer shell keep cartridge saves per game.
 		profile := status.CorePackage.ProgrammingProfile

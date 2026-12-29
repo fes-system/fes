@@ -153,6 +153,9 @@ func (a *App) setupStatusLocked() rooms.SetupStatus {
 			st.GamesPagePIN = page.PIN
 		}
 	}
+	if r := a.gamesPlacesReplace; r != nil {
+		st.ReplaceID, st.ReplaceSystem, st.ReplaceRoot = r.ID, r.System, r.Root
+	}
 	return st
 }
 

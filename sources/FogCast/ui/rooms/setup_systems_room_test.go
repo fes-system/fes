@@ -248,7 +248,10 @@ func TestSetupSystemsRoomKeepsTheFocusedSystemAsTheScanGoesOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "4 games found") })
-	// NES, Atari ST, Vectrex: move to Vectrex.
+	// NES, Atari ST, Vectrex: move to Vectrex. When the catalog came in
+	// before the scan, the focus started on Atari ST (then first) and
+	// stayed on it as NES moved above it, so go to the top first.
+	inst.Input("up")
 	inst.Input("down")
 	inst.Input("down")
 	folders.mu.Lock()

@@ -344,6 +344,47 @@ func TestKitHostEntryKeepsTheScannedFilesType(t *testing.T) {
 	}
 }
 
+// An SG-1000 game is entered for the ColecoVision core that plays it.
+func TestKitHostEntryPreparesAnSG1000GameForItsColecoCore(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.kitHost = true
+	s.uploadTimeout = time.Minute
+	root := catalog.Root{ID: "sg1000", System: protocol.SystemSG1000, Path: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(root.Path, "Own.sg"), bytes.Repeat([]byte{5}, 1024), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := s.catalog.(*catalog.Store)
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	s.rootsByID = map[string]catalog.Root{root.ID: root}
+	s.preparer = &romsource.Preparer{StagingRoot: t.TempDir()}
+	raw := slottedLibraryPackageFixture(t)
+	pkg, _, err := s.corePackages.Import(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
+	}
+	games, err := store.Games(ctx)
+	if err != nil || len(games) != 1 {
+		t.Fatalf("games=%+v err=%v", games, err)
+	}
+	entry, err := s.KitHostEntry(ctx, pkg.PackageID, games[0].ID)
+	if err != nil || len(entry.Media) != 1 || entry.Media[0].Role != protocol.CartridgeRole || entry.Media[0].Name != "Own.sg" {
+		t.Fatalf("entry=%+v err=%v", entry, err)
+	}
+	media, err := s.readCoreEntrySlots(ctx, pkg.Descriptor, entry)
+	if err != nil || len(media) != 1 || !media[0].stream || !misterTypedMedia(pkg.Descriptor, media) {
+		t.Fatalf("launch media=%+v err=%v", media, err)
+	}
+	if err := closeCoreEntryMediaList(media); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A package that declares its slots takes a scanned cartridge in the slot for
 // its type, and refuses a file that none of them lists.
 func TestKitHostEntryUsesTheDeclaredCartridgeSlot(t *testing.T) {

@@ -42,7 +42,6 @@ DE25_STATES = ('none', 'builds', 'sealed', 'kit-accepted', 'released')
 DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
 # Tier 1 cores whose baseline declares a write or save path, so their DE25
 # acceptance must show a save round-trip: PC/XT disk Save and pc386 `fes.persistence.words`.
-# The C64 declares no write interface.
 DE25_PERSISTENT = frozenset({'fes.pcxt-dos', 'fes.pc386'})
 # PC286 has a Quartus-only producer outside the older primary-toolchain policy.
 QUARTUS_ONLY_IDS = frozenset({'fes.pc286'})
@@ -55,7 +54,6 @@ HIGHLIGHTS = {
     'fes.pong': 'pad, HDMI',
     'fes.ramtest': 'pad, HDMI',
     'fes.coleco': 'cart, pad, HDMI',
-    'fes.c64': 'disk, keys, HDMI',
     'sim.pong': '—',
     'fes.pcxt-dos': 'disk, keys, HDMI',
     'fes.pc286': 'DOS, VGA, keys, ATA, speaker',
@@ -83,7 +81,6 @@ DETAILS = {
     'fes.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.ramtest': ('sources/misteross/cores/fes-ramtest/README.md', 'README'),
     'fes.coleco': ('sources/misteross/cores/fes-coleco/README.md', 'README'),
-    'fes.c64': ('sources/misteross/cores/fes-c64/README.md', 'README'),
     'sim.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.pcxt-dos': ('sources/misteross/cores/fes-pcxt/README.md', 'README'),
     'fes.pc286': ('sources/misteross/cores/fes-pc286/README.md', 'README'),
@@ -121,7 +118,7 @@ LADDER_HEADING = '## Tiers'
 LADDER_CONDITIONS = ('once it meets the port',)
 QUALITY_TIER_IDS = {
     '1': frozenset({
-        'fes.c64', 'fes.pcxt-dos', 'fes.pc386',
+        'fes.pcxt-dos', 'fes.pc386',
     }),
     '2-pending': frozenset({'fes.coleco'}),
     'utility': frozenset({'fes.pong', 'fes.ramtest'}),
@@ -473,7 +470,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         'Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.',
         '',
-        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st and fes-zx81 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.',
+        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.',
         '',
         'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).',
         '',
@@ -539,7 +536,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
     ]
     for scope, title in RELEASE_SCOPES.items():
         names = [row['label'] for row in data['cores'] if row.get('release') == scope]
-        lines.append(f"- **{title}:** {', '.join(names)}")
+        lines.append(f"- **{title}:** {', '.join(names) or 'none in fes; the v1 families are in their own repositories'}")
     lines += render_de25_progress(data)
     lines += render_quality_policy(data)
     lines += [

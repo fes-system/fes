@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -30,12 +31,20 @@ func (c *Client) LoadDevelopmentMedia(ctx context.Context, size int64, body io.R
 	if c.kitLease == nil {
 		return protocol.Status{}, ErrKitLeaseLost
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(path, nil).String(), readOnlyReader{body})
+	var content io.Reader = http.NoBody
+	if !b.Staged {
+		content = readOnlyReader{body}
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(path, nil).String(), content)
 	if err != nil {
 		return protocol.Status{}, err
 	}
 	request.Header.Set("Authorization", "Bearer "+c.token)
-	request.ContentLength = size
+	if b.Staged {
+		request.Header.Set(protocol.StagedMediaHeader, strconv.FormatInt(size, 10))
+	} else {
+		request.ContentLength = size
+	}
 	request.Header.Set("Content-Type", "application/octet-stream")
 	b.SetHeaders(request.Header)
 	if err = c.kitLease.Authorize(request, false); err != nil {

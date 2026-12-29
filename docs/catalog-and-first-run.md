@@ -22,6 +22,11 @@ The official catalog is publisher `org.fes.official`, served at
 root key; nightly uses a delegated channel key
 ([ADR 0010](adr/0010-signing-key-hierarchy.md)).
 
+Untested builds of single cores have their own publisher,
+`org.fes.experimental`, at `https://catalog.fes-system.org/v2/experimental-cores`
+([ADR 0017](adr/0017-experimental-cores-feed.md)). It is built into kits and
+off until **Settings › Updates › Experimental cores** turns it on.
+
 The current publisher spec is
 [`config/catalog-v2/official.toml` in fes-distribution](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml).
 This tree still has an older copy, which goes when
@@ -112,7 +117,7 @@ What is wired up:
 - A catalog object wins over a bundled one for the same core and ROM.
 - [`scripts/bundled_firmware.py --catalog`](../scripts/bundled_firmware.py)
   stages the ZX81-family ROMs, FES XT BIOS and the 36 KiB
-  [FES Open C64](../sources/misteross/cores/fes-c64/openrom/README.md) image.
+  [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) image.
   On a channel carrying that image, a C64 title with no saved firmware
   selection uses it by default.
 

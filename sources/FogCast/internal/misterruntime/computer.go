@@ -62,7 +62,7 @@ func (client *Client) SetKeyboardHID(ctx context.Context, instance, packageID st
 	if err != nil {
 		return Protocol2Response{}, err
 	}
-	response, err := decodeProtocol2Response(line)
+	response, err := client.decodeReply(line)
 	if err != nil {
 		return Protocol2Response{}, err
 	}

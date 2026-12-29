@@ -2,8 +2,10 @@ package rooms
 
 import (
 	"context"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
@@ -25,6 +27,10 @@ type fakeGamesPlaces struct {
 	planned     []string
 	gotUsername string
 	gotPassword string
+	// slowPlan makes a plan wait until its request ends; planStopped
+	// is closed then.
+	slowPlan    bool
+	planStopped chan struct{}
 }
 
 func (f *fakeGamesPlaces) ListNetworkShares(context.Context) (hostclient.NetworkShares, error) {
@@ -88,11 +94,17 @@ func (f *fakeGamesPlaces) BrowseGamesFolder(_ context.Context, path string) (hos
 	return listing, nil
 }
 
-func (f *fakeGamesPlaces) PlanGamesFolder(_ context.Context, root string) (hostclient.GamesFolderPlan, error) {
+func (f *fakeGamesPlaces) PlanGamesFolder(ctx context.Context, root string) (hostclient.GamesFolderPlan, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.planned = append(f.planned, root)
-	return f.plans[root], nil
+	slow, plan := f.slowPlan, f.plans[root]
+	f.mu.Unlock()
+	if slow {
+		<-ctx.Done()
+		close(f.planStopped)
+		return hostclient.GamesFolderPlan{}, ctx.Err()
+	}
+	return plan, nil
 }
 
 func gamesRoom(t *testing.T, svc Services) *Instance {
@@ -301,5 +313,136 @@ func TestSetupGamesWithoutAKitHostStillCarriesOn(t *testing.T) {
 	}
 	if d := r.Destination(); d.LauncherAction != "setup_continue" {
 		t.Fatalf("destination = %+v, want setup_continue", d)
+	}
+}
+
+// Settings › Games folders › Change folder: the picked folder takes the
+// place of that games folder, for the same system, and the room goes back.
+func TestGamesScreenChangesOneFolder(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		drives: []hostclient.USBGameDrive{{ID: "u1", Label: "GAMES", Present: true}},
+		folders: map[string]hostclient.GamesFolderListing{
+			"/run/fogcast/usb/u1":     {Path: "/run/fogcast/usb/u1", Folders: []hostclient.GamesFolder{{Name: "PSX", Path: "/run/fogcast/usb/u1/PSX", Files: 9}}},
+			"/run/fogcast/usb/u1/PSX": {Path: "/run/fogcast/usb/u1/PSX"},
+		},
+	}
+	svc.settings.Libraries = []hostclient.LibraryRoot{
+		{ID: "nes", System: "nes", Root: "/media/fat/games/NES"},
+		{ID: "psx", System: "psx", Root: "/media/fat/games/psx"},
+	}
+	status := func() SetupStatus {
+		return SetupStatus{ReplaceID: "psx", ReplaceSystem: "psx", ReplaceRoot: "/media/fat/games/psx"}
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, SetupStatus: status})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	waitText(t, r, "A NEW FOLDER FOR", "THIS FES'S CARD", "GAMES\n")
+	// The drive card: this FES's card first, then the USB drive.
+	press(t, r, "up")
+	press(t, r, "down")
+	press(t, r, "select")
+	waitText(t, r, "9 files\n")
+	press(t, r, "select") // into PSX
+	waitText(t, r, "This folder is empty.\n")
+	press(t, r, "down") // past Up one level
+	press(t, r, "select")
+	stepUntil(t, r, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.savedRoots) == 1
+	})
+	svc.mu.Lock()
+	saved := svc.savedRoots[0]
+	planned := svc.planned
+	svc.mu.Unlock()
+	if len(saved) != 2 || saved[0].Root != "/media/fat/games/NES" || saved[1].ID != "psx" || saved[1].System != "psx" || saved[1].Root != "/run/fogcast/usb/u1/PSX" {
+		t.Fatalf("saved = %+v", saved)
+	}
+	if len(planned) != 0 {
+		t.Fatalf("a changed folder needs no plan, planned %v", planned)
+	}
+	stepUntil(t, r, func(Frame) bool {
+		for _, a := range r.TakeActions() {
+			if a.Kind == ActionBack {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestSetupGamesNamesASystemByItsFamily(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares: hostclient.NetworkShares{Supported: false},
+		drives: []hostclient.USBGameDrive{{ID: "stick", Label: "SANDISK", Present: true}},
+		plans: map[string]hostclient.GamesFolderPlan{
+			"/run/fogcast/usb/stick": {Root: "/run/fogcast/usb/stick", Systems: []hostclient.GamesFolderPlanned{
+				{System: "zx81", Path: "/run/fogcast/usb/stick/ZX81", GameCount: 5},
+			}},
+		},
+	}
+	svc.saveScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "zx81", State: "done", Games: 5}}}
+	// No ZX81 is installed yet (games come before systems), so the name
+	// comes from the catalog, which lists the TS1000 first; both are the
+	// ZX81 family.
+	cat := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+		{SourceID: "official", CoreID: "fes.ts1000", System: "zx81", FamilyID: "zx81", FamilyLabel: "Sinclair ZX81", Label: "Timex Sinclair 1000", CoreClass: "computer", Status: "ready"},
+		{SourceID: "official", CoreID: "fes.zx81", System: "zx81", FamilyID: "zx81", FamilyLabel: "Sinclair ZX81", Label: "Sinclair ZX81", CoreClass: "computer", Status: "ready"},
+	}}}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, Catalog: cat, Setup: Setup{Step: 4, Steps: 6, ID: "folders"},
+		CorePresentations: func() []corecatalog.CoreV2 { return nil }})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	waitText(t, r, "SANDISK\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "PICK A FOLDER ON SANDISK", "This folder is empty.")
+	press(t, r, "down") // to Use this folder
+	press(t, r, "select")
+	text := waitText(t, r, "FES FOUND", "Sinclair ZX81")
+	if strings.Contains(text, "Timex") {
+		t.Fatalf("found screen names the ZX81 by one model:\n%s", text)
+	}
+}
+
+// Opening a folder while the one above it is still being sorted stops that
+// plan, and the folder opens: on a share the plan would hold it up.
+func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares:      hostclient.NetworkShares{Supported: true},
+		servers:     []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		shareNames:  map[string][]string{"192.168.10.5": {"Games"}},
+		slowPlan:    true,
+		planStopped: make(chan struct{}),
+		folders: map[string]hostclient.GamesFolderListing{
+			"/run/fogcast/shares/Games": {Path: "/run/fogcast/shares/Games", Folders: []hostclient.GamesFolder{
+				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412},
+			}},
+			"/run/fogcast/shares/Games/NES": {Path: "/run/fogcast/shares/Games/NES", Folders: []hostclient.GamesFolder{
+				{Name: "Hacks", Path: "/run/fogcast/shares/Games/NES/Hacks", Files: 3},
+			}},
+		},
+	}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "NAS\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "SHARES ON NAS", "Games\n")
+	press(t, r, "select")
+	waitText(t, r, "PICK A FOLDER ON NAS", "NES\n")
+	press(t, r, "down")
+	press(t, r, "select") // Use this folder: the plan waits
+	waitText(t, r, "Looking through")
+	press(t, r, "up")
+	press(t, r, "select") // open NES
+	waitText(t, r, "Hacks\n")
+	select {
+	case <-svc.planStopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the plan of the folder above kept running")
 	}
 }

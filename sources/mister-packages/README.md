@@ -133,12 +133,14 @@ NS16550A UART (`3F8h`–`3FFh`, IRQ 4) TX/RX byte rings and modem control lines
 shared between the DE25 RTL bridge and the runtime transport.
 
 [`fes.fabric.de25-model3-loader`](packages/fabric/fes_fabric_de25_model3_loader.yaml)
-(1.1, backward-compatible with 1.0 packages) defines the HPS LWH2F cursor bridge
+(1.2, backward-compatible with 1.0 and 1.1 packages) defines the HPS LWH2F cursor bridge
 (`0x10440`), `M3L1` control/input/EEPROM registers, Bank B Backup RAM layout,
 and `FESM3R1` stream constants for Sega Model 3 Step 1.0 and Step 1.5 DE25-Nano
 cores. Minor version 1.1 adds `CFG` (`0xA8`, bit 0 `FesDe25Model3LoaderCfgStep15`),
 stepping values (`FesDe25Model3LoaderStepping10 = 0`, `FesDe25Model3LoaderStepping15 = 1`
 at header offset `36..40`), and `FesDe25Model3LoaderInputModeSoccer = 3`.
+Minor version 1.2 adds `FesDe25Model3LoaderInputModeVehicleShift4 = 4` and
+`FesDe25Model3LoaderInputModeVehicleShiftUpDown = 5` for racing titles.
 Existing 1.0 packages remain valid for Step 1.0 streams (`stepping = 0`). It
 supplies matching C++ and Go constants; a package declares it as a required
 manifest interface alongside `fes.memory.hps-ddr` 1.0 and

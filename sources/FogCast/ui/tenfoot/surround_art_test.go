@@ -32,7 +32,7 @@ func TestMachineSurroundFollowsPictureIncludingGuestBorder(t *testing.T) {
 		{Machine: "spectrum", Picture: frame},
 	} {
 		s.Active = true
-		drawSurround(dev, Snapshot{Surround: s}, nil)
+		drawSurround(dev, Snapshot{Surround: s, Session: SessionSnapshot{HardwareRoom: true}}, nil)
 		img := dev.Framebuffer()
 		for y := range frame.Dy() {
 			for x := range frame.Dx() {
@@ -45,6 +45,22 @@ func TestMachineSurroundFollowsPictureIncludingGuestBorder(t *testing.T) {
 					t.Fatalf("%+v has a gap at %d,%d: %v", s, x, y, pixel)
 				}
 			}
+		}
+	}
+}
+
+func TestMachineSurroundMenuHintFollowsControls(t *testing.T) {
+	dev, err := gfx.NewSoftware(menudisplay.Width, menudisplay.Height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	s := Snapshot{Surround: SurroundSnapshot{Active: true, Machine: "spectrum", Picture: image.Rect(160, 0, 1120, 720)}}
+	for _, available := range []bool{false, true, false} {
+		s.Session.HardwareRoom = available
+		drawSurround(dev, s, nil)
+		if key := rgba(dev.Framebuffer(), 25, 678); (key == [4]uint8{229, 227, 213, 255}) != available {
+			t.Fatalf("F12 key %v with controls available=%t", key, available)
 		}
 	}
 }
@@ -67,6 +83,11 @@ func TestMachineSurroundCachesArtUntilMediaChanges(t *testing.T) {
 		{"spectrum", "tape", 1211, 333, [4]uint8{128, 112, 91, 255}},
 		{"spectrum", "disk", 1211, 342, [4]uint8{48, 47, 52, 255}},
 		{"spectrum", "tape+disk", 1211, 254, [4]uint8{128, 112, 91, 255}},
+		{"spectrum", "tape+disk", 1211, 407, [4]uint8{48, 47, 52, 255}},
+		{"c64", "tape+disk", 1211, 254, [4]uint8{128, 112, 91, 255}},
+		{"c64", "tape+disk", 1211, 404, [4]uint8{93, 89, 88, 255}},
+		{"c64c", "tape+disk", 1211, 254, [4]uint8{128, 112, 91, 255}},
+		{"c64c", "tape+disk", 1211, 501, [4]uint8{54, 51, 47, 255}},
 	} {
 		snap.Surround.Machine = tc.machine
 		snap.Surround.Medium = tc.medium
@@ -75,10 +96,7 @@ func TestMachineSurroundCachesArtUntilMediaChanges(t *testing.T) {
 		}
 		img := dev.Framebuffer()
 		if got := rgba(img, tc.x, tc.y); got != tc.ink {
-			t.Fatalf("%s mounted, got %v at %d,%d", tc.medium, got, tc.x, tc.y)
-		}
-		if tc.medium == "tape+disk" && rgba(img, 1211, 407) != [4]uint8{48, 47, 52, 255} {
-			t.Fatal("second mounted medium absent")
+			t.Fatalf("%s %s mounted, got %v at %d,%d", tc.machine, tc.medium, got, tc.x, tc.y)
 		}
 		snap.Surround.Medium = ""
 		drawSurround(cache, snap, nil)

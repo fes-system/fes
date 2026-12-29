@@ -34,6 +34,8 @@ local screen = "ways"
 local generation = 0
 local note = ""          -- an error or notice in place of the subtitle
 local busy = false       -- a save, plan or mount is under way
+local planning = nil     -- the folder being planned, until its answer comes
+local cut_short = nil    -- the place whose plan ran out of time, for the Found screen
 
 local function changed() generation = generation + 1 end
 
@@ -80,6 +82,10 @@ end
 local function said(err)
   local s = tostring(err or "")
   s = s:gsub("^host API %d+ [%u_]+: ", ""):gsub("^host API status %d+$", "The FES didn't answer.")
+  -- A request that ran out of time says so in Go's words.
+  if s:find("deadline exceeded", 1, true) or s:find("Client.Timeout", 1, true) then
+    return "That took too long to answer. Try again, or pick a folder further in."
+  end
   return s
 end
 
@@ -185,8 +191,18 @@ local function share_items()
   return items
 end
 
+-- Settings › Games folders › Change folder: the games folder this screen
+-- picks a new place for, or nil.
+local function replacing()
+  local st = room.setup_status() or {}
+  if (st.replace_id or "") == "" then return nil end
+  return { id = st.replace_id, system = st.replace_system or "", root = st.replace_root or "" }
+end
+
 local function drive_items()
   local items = {}
+  -- Changing a folder may move it back onto the card.
+  if replacing() then items[1] = { kind = "card" } end
   for _, d in ipairs(drives.list) do
     if d.present ~= false then items[#items + 1] = { kind = "drive", drive = d } end
   end
@@ -207,6 +223,8 @@ local function have_games()
 end
 
 local function way_buttons()
+  -- Changing one folder: leaving keeps the folder it had.
+  if replacing() then return { { label = "Cancel", action = "games_places_done" } } end
   local list = {}
   if have_games() then list[#list + 1] = { label = in_setup() and "Continue" or "See what FES found", op = "found" } end
   list[#list + 1] = in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE
@@ -269,7 +287,7 @@ local function screen_buttons()
   if screen == "found" then return found_buttons() end
   if screen == "scanning" then return { in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE } end
   if screen == "browse" then
-    return { { label = "Use this folder", op = "use" }, { label = "Back", op = "back" } }
+    return { { label = replacing() and "Use this folder instead" or "Use this folder", op = "use" }, { label = "Back", op = "back" } }
   end
   if screen == "shares" then return { { label = "Back", op = "back" } } end
   return {}
@@ -411,7 +429,17 @@ local function go(to)
   changed(); publish()
 end
 
+-- Leaving a folder that is being planned stops the plan: on a share it
+-- would hold up every listing after it.
+local function stop_planning()
+  if not planning then return end
+  planning = nil
+  busy = false
+  library.cancel_plan()
+end
+
 local function open_folder(title, base, path, signed_in)
+  stop_planning()
   br = { title = title, base = base, path = path or base, signed_in = signed_in, loading = true }
   go("browse")
   local want = br
@@ -454,22 +482,71 @@ local function follow_scan(prev)
   end)
 end
 
+-- Change folder: the picked folder takes the place of that one, for the
+-- same system; then back to Settings, where its scan shows.
+local function replace_folder(path, r)
+  busy = true
+  note = "Saving…"
+  changed(); publish()
+  library.folders_state(function(state, state_err)
+    if state_err or not state then
+      busy = false
+      note = said(state_err or "Can't read the games folders right now.")
+      changed(); publish()
+      return
+    end
+    local roots, found = {}, false
+    for _, lib in ipairs(state.libraries or {}) do
+      if lib.id == r.id then
+        found = true
+        roots[#roots + 1] = { id = lib.id, system = lib.system, root = path }
+      else
+        roots[#roots + 1] = { id = lib.id, system = lib.system, root = lib.root }
+      end
+    end
+    if not found then roots[#roots + 1] = { system = r.system, root = path } end
+    library.save_folders(roots, function(_, save_err)
+      busy = false
+      if save_err then
+        note = said(save_err)
+        changed(); publish()
+        return
+      end
+      rooms.back()
+    end)
+  end)
+end
+
 -- Use this folder: sort it into systems and add those folders.
 local function use_folder(path)
   if busy then return end
+  local r = replacing()
+  if r then
+    replace_folder(path, r)
+    return
+  end
   busy = true
   note = "Looking through " .. place_name(path) .. "…"
   changed(); publish()
+  local want = {}
+  planning = want
   library.plan_folder(path, function(plan, err)
+    if planning ~= want then return end -- left, or another plan started
+    planning = nil
     if err then
       busy = false
       note = said(err)
       changed(); publish()
       return
     end
+    cut_short = plan.timed_out and place_name(path) or nil
     if #(plan.systems or {}) == 0 then
       busy = false
-      note = "FES found no games it knows in " .. place_name(path) .. ". Try another folder."
+      if plan.timed_out then
+        note = place_name(path) .. " took too long to look through. Pick a folder further in."
+      else
+        note = "FES found no games it knows in " .. place_name(path) .. ". Try another folder."
+      end
       changed(); publish()
       return
     end
@@ -612,10 +689,10 @@ local function key_label(k)
   return k.text
 end
 
--- ask opens the keys: heading and hint say what to type, secret hides it,
+-- ask opens the keys: heading and hint say what to type, hidden masks it,
 -- done(value) runs on DONE, and B on an empty field goes back to back_to.
-local function ask(heading, hint, value, secret, done)
-  keys = { heading = heading, hint = hint, value = value or "", secret = secret, done = done, back_to = screen, at = 1, shift = false }
+local function ask(heading, hint, value, hidden, done)
+  keys = { heading = heading, hint = hint, value = value or "", hidden = hidden, done = done, back_to = screen, at = 1, shift = false }
   room.text_input(true)
   go("keys")
 end
@@ -738,6 +815,9 @@ local function activate_ways()
   elseif item.kind == "server" then
     open_server(item.server.address, item.server.name or "", nil)
     return true
+  elseif item.kind == "card" then
+    open_folder("This FES's card", FAT_GAMES, FAT_GAMES, nil)
+    return true
   elseif item.kind == "drive" then
     pick_drive(item.drive)
     return true
@@ -769,6 +849,7 @@ local function activate_list()
 end
 
 local function back()
+  stop_planning()
   if screen == "keys" then
     if keys.value == "" then close_keys() else delete_char(); changed() end
   elseif screen == "browse" and br and br.path ~= br.base then
@@ -1069,8 +1150,17 @@ local function draw_page_card(g, x, y, w, h)
   local st = room.setup_status()
   local page = st.games_page or ""
   local ix, iw = x + 8, w - 16
+  -- "Arrived so far" sits at the bottom of the card; the text above gets
+  -- only the lines left over, so nothing runs past the card on a small
+  -- screen.
+  local arrived = S.wrap(g, arrived_line(), iw, 2)
+  local ay = y + h - 5 - 13 * (#arrived + 1)
+  local function lines_above(top) return math.max(0, math.floor((ay - 4 - top) / 13)) end
   if page == "" then
-    cy = card_text(g, "Turn on this FES's games page in Settings › Storage to drop games in from a browser.", ix, cy + 4, iw, { on = "raised" })
+    local n = lines_above(cy + 4)
+    if n > 0 then
+      card_text(g, "Turn on this FES's games page in Settings › Storage to drop games in from a browser.", ix, cy + 4, iw, { on = "raised", max_lines = n })
+    end
   else
     local side = draw_qr(g, ix, cy + 2, math.min(72, math.floor(iw * 0.42)), page) or 0
     local tx = ix + side + 8
@@ -1083,11 +1173,15 @@ local function draw_page_card(g, x, y, w, h)
     end
     cy = cy + math.max(side, 64) + 6
     retro.text(g, retro.fit(g, (page:gsub("^https?://", "")), iw), ix, cy, { title = true, color = t.on_accent, on = "raised" })
-    cy = card_text(g, "Drop game files into the page. They land on this FES's card, sorted by system.", ix, cy + 14, iw, { on = "raised", dim = true, max_lines = 4 })
+    local n = math.min(4, lines_above(cy + 14))
+    if n > 0 then
+      card_text(g, "Drop game files into the page. FES sorts them by system.", ix, cy + 14, iw, { on = "raised", dim = true, max_lines = n })
+    end
   end
-  local ay = math.max(cy + 4, y + h - 44)
   retro.text(g, "Arrived so far", ix, ay, { color = t.on_accent, on = "raised", dim = true })
-  card_text(g, arrived_line(), ix, ay + 13, iw, { on = "raised", max_lines = 2 })
+  for i, line in ipairs(arrived) do
+    retro.text(g, line, ix, ay + 13 * i, { color = t.on_accent, on = "raised" })
+  end
   if card_focus(1, 1) then retro.focus(g, x, y, w, h) end
 end
 
@@ -1140,7 +1234,7 @@ local function draw_share_card(g, x, y, w, h)
 end
 
 local function draw_usb_card(g, x, y, w, h)
-  local cy = S.panel(g, x, y, w, h, "ON A USB DRIVE")
+  local cy = S.panel(g, x, y, w, h, replacing() and "ON A DRIVE" or "ON A USB DRIVE")
   local ix, iw = x + 8, w - 16
   if drives.unavailable then
     card_text(g, "USB drives for games work on a kit.", ix, cy + 4, iw, { on = "raised" })
@@ -1151,8 +1245,8 @@ local function draw_usb_card(g, x, y, w, h)
   local first, last = items_window(items, 3, room_for)
   cy = cy + 2
   for i = first, last do
-    local d = items[i].drive
-    local detail = (d.error or "") ~= "" and said(d.error) or (d.games and "Has games" or "No games found yet")
+    local d = items[i].drive or { label = "This FES's card" }
+    local detail = (d.error or "") ~= "" and said(d.error) or (not items[i].drive and "Its games folder") or (d.games and "Has games" or "No games found yet")
     plate(g, ix, cy, iw, ROW_H, string.upper((d.label ~= "" and d.label) or "USB drive"), detail, card_focus(3, i))
     retro.hit(g, "item:3:" .. i, ix, cy, iw, ROW_H)
     cy = cy + ROW_H + ROW_GAP
@@ -1178,6 +1272,7 @@ local function draw_list(g, x, y, w, bottom, rows, focus_at)
 end
 
 local function folder_detail(f)
+  if f.uncounted then return "" end -- the share took too long to count it
   if (f.files or 0) > 0 then return plural(f.files, "file") end
   if (f.folders or 0) > 0 then return plural(f.folders, "folder") end
   return "empty"
@@ -1200,7 +1295,7 @@ end
 local function draw_keys(g, x, y, w)
   local t = th()
   retro.bevel(g, x, y, w, 20)
-  local shown = keys.secret and string.rep("•", #keys.value) or keys.value
+  local shown = keys.hidden and string.rep("•", #keys.value) or keys.value
   retro.text(g, retro.fit(g, shown .. (retro.cursor_on() and "_" or ""), w - 12), x + 6, y + 6, { color = t.on_accent, on = "raised" })
   y = y + 28
   local cols = 10
@@ -1249,8 +1344,12 @@ function draw()
   local list = screen_buttons()
 
   if screen == "ways" then
-    y = S.title(g, "WHERE ARE YOUR GAMES?", x, y, w)
-    y = S.text(g, note ~= "" and note or "Use any of these, as many as you like. FES sorts games by system itself and only reads your folders; it never moves or changes files.", x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
+    local r = replacing()
+    local label = r and system_label(r.system) or ""
+    y = S.title(g, r and retro.fit(g, "A NEW FOLDER FOR " .. string.upper(label), w) or "WHERE ARE YOUR GAMES?", x, y, w)
+    local intro = r and ("Pick the folder that holds your " .. label .. " games, on a network share, a USB drive or this FES's card. FES reads it instead of " .. place_name(r.root) .. ".")
+      or "Use any of these, as many as you like. FES sorts games by system itself and only reads your folders; it never moves or changes files."
+    y = S.text(g, note ~= "" and note or intro, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
     local gap = 8
     local cw = math.floor((w - 2 * gap) / 3)
     local ch = buttons_y - 10 - y
@@ -1342,8 +1441,8 @@ function draw()
     y = S.title(g, total > 0 and ("FES FOUND " .. thousands(total) .. " " .. (total == 1 and "GAME" or "GAMES")) or "NO GAMES FOUND YET", x, y, w)
     local where = ""
     if #places > 0 then where = "In " .. table.concat(places, ", ") .. ". " end
-    local sub = total > 0 and (where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
-    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
+    local sub = total > 0 and ((cut_short and ("FES ran out of time in " .. cut_short .. ": add any missing system's folder on its own.  ") or "") .. where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
+    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = cut_short and 3 or 2 }) + 4
     local rows = {}
     for _, row in ipairs(found_rows()) do
       if row.unsorted then

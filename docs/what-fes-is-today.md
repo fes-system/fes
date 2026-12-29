@@ -48,10 +48,11 @@ from two places:
 The move out of fes is under way, not finished:
 
 - [fes-spectrum](https://github.com/fes-system/fes-spectrum),
-  [fes-atari-st](https://github.com/fes-system/fes-atari-st) and
-  [fes-zx81](https://github.com/fes-system/fes-zx81) have moved. fes no longer
+  [fes-atari-st](https://github.com/fes-system/fes-atari-st),
+  [fes-zx81](https://github.com/fes-system/fes-zx81) and
+  [fes-c64](https://github.com/fes-system/fes-c64) have moved. fes no longer
   has a copy of any of them. fes-distribution pins the first two; the ZX81's
-  pin waits for the fes pin there to pass its removal.
+  and the C64's pins wait for the fes pin there to pass their removals.
 - [fes-amiga](https://github.com/fes-system/fes-amiga),
   [fes-model3](https://github.com/fes-system/fes-model3) and
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
@@ -103,7 +104,7 @@ so it waits for the DE25-Nano to reach tier 1.
 | --- | --- | --- | --- |
 | `fes.zx81` | ZX81, ZX80, TS1000 and TS1500 | both | Catalog; built from fes-zx81 |
 | `fes.spectrum` | Spectrum 48K, 128K, +3 and Pentagon | both | Catalog; built from fes-spectrum |
-| `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog |
+| `fes.c64` | Commodore 64 and 64C, PAL and NTSC | both | Catalog; built from fes-c64 |
 | `fes.atari-st` | Atari 520ST | both | Catalog; built from fes-atari-st |
 | `fes.pcxt-dos` | PC/XT with FreeDOS | both | Catalog |
 | `fes.pc386` | 386 and 486-class PC | both | Catalog |
@@ -171,8 +172,8 @@ a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
 The three experimental Capcom ports share one JTFRAME revision. On DE25
-Linux the catalog lists CPS-1 and CPS-2 by default once they qualify.
-CPS-1.5 is held back. Each has its own package and uses matching JTCPS1,
+Linux the catalog lists CPS-1, CPS-1.5 and CPS-2 by default once they qualify.
+Each has its own package and uses matching JTCPS1,
 JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
 CPS-2 also need the QSound data named by the MRA.
 
@@ -196,7 +197,7 @@ CPS-2 also need the QSound data named by the MRA.
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
 | `mister.colecovision` | ColecoVision and SG-1000 | held-back |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
-| `mister.jtcps15` | Capcom CPS-1.5 | held-back |
+| `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
@@ -230,12 +231,22 @@ list per board, read the
 A merge to fes or fes-distribution never changes stable. Moving something
 there is a separate step.
 
+Kits also know a second catalog, Experimental cores, which is off until someone
+turns it on under **Settings › Updates**. It is for untested builds, one core
+at a time ([ADR 0017](adr/0017-experimental-cores-feed.md)).
+
 Free firmware (the Spectrum ROMs, EmuTOS and the FreeDOS disk) still ships in
 kit software. [ADR 0014](adr/0014-firmware-from-the-catalog.md) moves it to the
 catalog. Kits can already read such entries, and none are published.
-[FES Open C64](../sources/misteross/cores/fes-c64/openrom/README.md) builds a free
+[FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) builds a free
 36 KiB replacement for manual selection and catalog staging. FesOS keeps
 bundled files.
+
+The standalone C64 1.2.0 sources add a writable 1541 and a TAP player.
+The [disk and cassette guide](../sources/FogCast/docs/core-package-library.md#writable-c64-disks-and-cassettes)
+covers library saves and playback. Check the installed package for
+`fes.media.c64-disk-write` and `fes.media.c64-tape` before using them.
+An earlier package with just the disk interface stays write-protected.
 
 ## Living-room software
 

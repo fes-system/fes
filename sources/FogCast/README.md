@@ -35,7 +35,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   receipts for the embedded model;
   physical runtime admission remains separate.
 
-- **Settings → BIOS & media drives** remembers USB volumes and SMB shares on
+- **Settings → BIOS & media drives** (on a computer) remembers USB volumes and SMB shares on
   either the kit/launcher device or the FogCast host, with separate BIOS and
   media folders. Saved drives appear in BIOS, core setup and live-media
   pickers and reconnect when opened. Tenfoot Settings manages drives, and
@@ -103,7 +103,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   establish hardware acceptance. See [system workbenches](../../docs/hardware-rooms.md)
   and [guided core setup](docs/core-package-library.md#tenfoot-guided-core-setup).
 
-- Library `fes.computer` 1.0 packages (`fes.apple2`, `fes.c64`,
+- Library `fes.computer` 1.0 and 1.1 packages (`fes.apple2`, `fes.c64`,
   `fes.spectrum` and `fes.atari-st`) launch as ordinary `fpga_native` sessions. A format-3
   package links its selected `firmware` ROM at download. An Apple II shell
   with optional `fes.expansion.apple2-bus` selects one card per physical slot;
@@ -115,11 +115,13 @@ and content selection; the MiSTer is a small, directly controlled target.
   launch links the ROM and cards on the host, the target relinks them
   independently and calls the runtime's multi-slot load. See
   [Apple II slot cards](docs/core-package-library.md#apple-ii-slot-cards).
-  The entry's selected medium is delivered to media unit 0; writable ST
-  library disks are restored and inserted before CPU release, and other media
-  is inserted after Start:
-  Apple II is an exact 143,360-byte `.dsk`/`.do` image, Commodore 64 is an
-  exact 174,848-byte `.d64`, Atari ST uses raw `.st` disks (legacy 737,280 bytes;
+  Writable ST and C64 library disks are restored on unit 0 before
+  CPU release. Other removable media is inserted after Start.
+  Apple II uses exact 143,360-byte `.dsk`/`.do` images. Commodore 64 uses
+  exact 174,848-byte `.d64` images. C64 packages advertising the two
+  [media extensions](docs/core-package-library.md#writable-c64-disks-and-cassettes)
+  can save a disk and play a C64 `.tap` on unit 1.
+  Atari ST uses raw `.st` disks (legacy 737,280 bytes;
   packages requiring `fes.media.atari-st-floppy-geometry` also admit
   80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes), and
   the ZX Spectrum models take a `.tzx`, `.tap`, `.pzx` or `.csw` tape of up to
@@ -311,7 +313,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   [Linux framebuffer guide](docs/native-tenfoot-launcher/LINUX.md#framebuffer-without-sdl).
   `fogcast-tenfoot -gfx menu-display` runs that same app and evdev input through
   the runtime menu socket (`-menu-socket`, default `/run/mister-runtime.sock`).
-  The direct CPU shells cache complete draw commands and textures, skipping identical raster work while updates and input continue at 30 Hz. Opaque sprites use row copies and bounded cached resizing; menu submissions use rendered revisions and reusable immutable buffers. Profiling flags and benchmark recipes are in [CPU rendering](docs/native-tenfoot-launcher/CPU.md). Presents are change-driven: an unchanged rendered revision that has not failed or been dropped is skipped. Callers without revisions compare framebuffer bytes. Once a
+  The direct CPU shells cache complete draw commands and textures, skipping identical raster work while updates and input continue at 30 Hz. While a machine has the controls, its mouse and pads are read every 4 ms. Opaque sprites use row copies and bounded cached resizing; menu submissions use rendered revisions and reusable immutable buffers. Profiling flags and benchmark recipes are in [CPU rendering](docs/native-tenfoot-launcher/CPU.md). Presents are change-driven: an unchanged rendered revision that has not failed or been dropped is skipped. Callers without revisions compare framebuffer bytes. Once a
   second after a successful present, that skip still reads menu status. A new
   menu generation is submitted in full; the same generation presents nothing.
   The first frame is submitted because nothing has been queued yet. Status

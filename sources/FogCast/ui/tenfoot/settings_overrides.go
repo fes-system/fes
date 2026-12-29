@@ -890,15 +890,17 @@ func settingsSectionDescription(id string) string {
 	case settingsSectionFolders:
 		return "Add games from a phone, a network share or a USB drive, the folders FES reads, and rescan."
 	case settingsSectionFirmware:
-		return "Built-in open firmware licences and user-supplied system ROMs per computer."
+		return "Free firmware that comes with FES, and the BIOS files from your own machines that some systems need."
 	case settingsSectionStorage:
-		return "SD card free space, partition expansion and unused media cleanup."
+		return "How full the SD card is, the games page for adding games and BIOS files from a browser, and removing copies FES no longer needs."
 	case settingsSectionNetwork:
 		return "Ethernet link status and optional computer pairing / targets."
 	case settingsSectionUpdates:
 		return "Get More catalog, OS image channel, FES software bundles and core updates."
 	case settingsSectionAbout:
 		return "FES name, FES ID, Run setup again and Factory reset."
+	case settingsSectionPower:
+		return "Restart FES, or shut it down before you switch off the power."
 	case settingsSectionBrowse:
 		return "Library layout, Home room, attract mode and preferred regions."
 	default:
@@ -919,7 +921,7 @@ func settingsSectionIconID(id string) string {
 	switch id {
 	case settingsSectionDisplay, settingsSectionEffects, settingsSectionCoreOptions, settingsSectionControllers, settingsSectionBluetooth,
 		settingsSectionFolders, settingsSectionFirmware, settingsSectionStorage, settingsSectionNetwork,
-		settingsSectionUpdates, settingsSectionAbout, settingsSectionBrowse:
+		settingsSectionUpdates, settingsSectionAbout, settingsSectionPower, settingsSectionBrowse:
 		return id
 	default:
 		return settingsSectionAbout
@@ -942,6 +944,8 @@ func settingsSectionShortBadge(id, summary string) string {
 		return "Catalog"
 	case settingsSectionAbout:
 		return "FES & help"
+	case settingsSectionPower:
+		return "Restart"
 	default:
 		if head, _, ok := strings.Cut(summary, "  ·  "); ok && strings.TrimSpace(head) != "" {
 			return strings.TrimSpace(head)

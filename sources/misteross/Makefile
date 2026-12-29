@@ -62,7 +62,6 @@ help:
 		"  toolchain-fes-menu  Provision the FES menu toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-pong  Provision the FES Pong toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-coleco  Build the Coleco v2 SGM toolchain" \
-		"  toolchain-fes-c64  Provision the FES C64 HIP toolchain (per-core lock)" \
 		"  toolchain-fes-pc386  Provision the pc386 toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-i386  Provision the i386 lock's shared slot, OFF lane, whose Verilator the i386 sims use (needs CACHE_ROOT)" \
 		"  doctor     Report host, toolchain, optional Quartus, and hardware readiness" \
@@ -82,8 +81,6 @@ help:
 		"  build-fes-splash  Produce splash RBF + native-inputs provenance (OSS, not a play package)" \
 		"  sim-fes-pong  Test the FES GP mailbox and fixed 720p Pong shell" \
 		"  sim-fes-machine-model  Check a core refuses a model or memory size it does not have" \
-		"  c64-openrom  Assemble FES Open C64 into build/c64-openrom/c64-firmware.bin (36864 bytes)" \
-		"  sim-fes-c64-openrom[-ntsc]  Boot the free C64 firmware and run BASIC and a D64 through the native 1541" \
 		"  sim-fes-coleco  Test the FES application ColecoVision slice and native controller ports" \
 		"  sim-fes-native-video  Test native frame capture, Direct/Scanlines and clock crossing" \
 		"  sim-fes-display-plane  Test the shared session-display blend, latency, raster lock and fault return" \
@@ -118,12 +115,6 @@ help:
 		"  build-fes-coleco  Seal FES ColecoVision v2 socket with HIP (CACHE_ROOT=)" \
 		"  build-fes-pong  Seal FES Pong (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  sim-fes-computer-mailbox  Replay the fes.computer golden exchanges against the shared endpoint" \
-		"  c64-diagnostic  Generate the open C64 firmware, font and synthetic D64" \
-		"  sim-fes-c64-session  Check actual C64 VIC raster and the shared DDR session plane" \
-		"  sim-fes-c64  Boot the open C64 diagnostic: cartridges, keyboard, joystick and D64" \
-		"  sim-fes-c64-joyports  Check that each C64 joystick port reads only its own gamepad player" \
-		"  sim-fes-c64-sid  Check digital SID state and MOS6581/MOS8580 audio" \
-		"  sim-fes-c64-ba-timing  Check CPU retirement at VIC BA phase boundaries" \
 		"  sim-fes-pcxt  Test the PC/XT ISA fabric, waits, IRQ and DMA transactions" \
 		"  sim-fes-pcxt-machine  Test the XT machine, including speaker output and recovery" \
 		"  sim-fes-pcxt-fdc  Test the XT floppy adapter over ISA/DMA" \
@@ -164,7 +155,6 @@ help:
 		"  sim-fes-pc386-vbe  Check pc386 DISPI VBE register limits and display output against Bochs" \
 		"  synth-fes-pc386  Synthesize and pack the pc386 machine without the CPU (needs CACHE_ROOT)" \
 		"  build-fes-pcxt-dos  Quartus PC/XT DOS package (QUARTUS_ROOTDIR and pinned Yosys)" \
-		"  build-fes-c64  Seal the Commodore 64 package (CACHE_ROOT=)" \
 		"  oss        Build an experiment with the open-source FPGA lane" \
 		"  export-core-package  Seal a format-2 package directory and .fcore archive" \
 		"  program    Explicit JTAG SRAM maintenance diagnostic" \
@@ -212,7 +202,7 @@ $(error misteross: shared toolchain cache is unsupported for Make simulation tar
 endif
 endif
 
-.PHONY: toolchain toolchain-fes toolchain-fes-menu toolchain-fes-pong toolchain-fes-coleco toolchain-fes-c64 toolchain-fes-pc386 toolchain-fes-i386 toolchain-fes-ramtest toolchain-prune toolchain-check doctor doctor-strict sim sim-pong sim-fes-pong sim-fes-coleco sim-fes-coleco-oss sim-fes-tms9918-timing sim-fes-c64 c64-diagnostic sim-fes-splash build-fes-splash build-fes-coleco-quartus build-fes-coleco build-fes-pong build-fes-c64 oss export-core-package program clean
+.PHONY: toolchain toolchain-fes toolchain-fes-menu toolchain-fes-pong toolchain-fes-coleco toolchain-fes-pc386 toolchain-fes-i386 toolchain-fes-ramtest toolchain-prune toolchain-check doctor doctor-strict sim sim-pong sim-fes-pong sim-fes-coleco sim-fes-coleco-oss sim-fes-tms9918-timing sim-fes-splash build-fes-splash build-fes-coleco-quartus build-fes-coleco build-fes-pong oss export-core-package program clean
 
 sim-pong:
 	$(require_local_sim)

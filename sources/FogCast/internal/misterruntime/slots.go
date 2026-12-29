@@ -6,6 +6,7 @@ import (
 
 	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // SlotExpansionPath names the staged directory of the card in one physical
@@ -75,12 +76,16 @@ func (client *Client) LoadSlotComposedCore(ctx context.Context, path, packageID 
 }
 
 // LoadROMSlotComposedCore programs the ROM-patched multi-slot composition.
-func (client *Client) LoadROMSlotComposedCore(ctx context.Context, path, packageID string, expansions []SlotExpansionPath, payloadPath string, composition expansion.SlotComposition, programmedPath string, identity corepackage.ROMLinkIdentity) (Protocol2Response, error) {
-	return client.LoadROMSlotComposedCoreWithInitialMedia(ctx, path, packageID, expansions, payloadPath, composition, programmedPath, identity, nil)
-}
-func (client *Client) LoadROMSlotComposedCoreWithInitialMedia(ctx context.Context, path, packageID string, expansions []SlotExpansionPath, payloadPath string, composition expansion.SlotComposition, programmedPath string, identity corepackage.ROMLinkIdentity, initial *InitialMediaRequest) (Protocol2Response, error) {
+func (client *Client) LoadROMSlotComposedCore(ctx context.Context, path, packageID string, expansions []SlotExpansionPath, payloadPath string, composition expansion.SlotComposition, programmedPath string, identity corepackage.ROMLinkIdentity, gameID string, initial *InitialMediaRequest) (Protocol2Response, error) {
 	if !validInitialMediaRequest(initial) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
+	}
+	root := ""
+	if gameID != "" {
+		if !protocol.ValidMediaGameID(gameID) || initial != nil && initial.GameID != gameID {
+			return Protocol2Response{}, errInvalidRuntimeRequest
+		}
+		root = CoreDataRoot
 	}
 	if !validRuntimePath(path) || !validRuntimePath(programmedPath) || !validSlotLoad(packageID, expansions, payloadPath, composition) ||
 		!protocol2Identifier.MatchString(identity.ROMID) ||
@@ -95,6 +100,8 @@ func (client *Client) LoadROMSlotComposedCoreWithInitialMedia(ctx context.Contex
 		return Protocol2Response{}, protocol2MutationError{error: errInvalidRuntimeResponse, attempted: false}
 	}
 	line, attempted, err := client.callRawTracked(ctx, struct {
+		GameID         string                    `json:"game_id,omitempty"`
+		DataRoot       string                    `json:"data_root,omitempty"`
 		InitialMedia   *InitialMediaRequest      `json:"initial_media,omitempty"`
 		Protocol       int                       `json:"protocol"`
 		Operation      string                    `json:"operation"`
@@ -105,12 +112,13 @@ func (client *Client) LoadROMSlotComposedCoreWithInitialMedia(ctx context.Contex
 		Composition    expansion.SlotComposition `json:"composition"`
 		ProgrammedPath string                    `json:"programmed_path"`
 		ROMLink        protocol2ROMLink          `json:"rom_link"`
-	}{initial, 2, "load_rom_composed_core", path, packageID, expansions, payloadPath, composition, programmedPath, protocol2ROMLinkFromIdentity(identity)})
+	}{gameID, root, initial, 2, "load_rom_composed_core", path, packageID, expansions, payloadPath, composition, programmedPath, protocol2ROMLinkFromIdentity(identity)})
 	if err != nil {
 		return Protocol2Response{}, protocol2MutationError{error: err, attempted: attempted}
 	}
 	response, err := slotLoadResponse(line, packageID, composition, &identity)
-	if err == nil && response.OK && !initialRequestMatches(response, initial) {
+	if err == nil && response.OK && (!initialRequestMatches(response, initial) ||
+		gameID != "" && (response.ActivePackage.PersistenceMode != "persistent" || !protocol.DeclaresMachineModel(response.ActivePackage.Descriptor))) {
 		return Protocol2Response{}, protocol2MutationError{error: errInvalidRuntimeResponse, attempted: true}
 	}
 	return response, err
@@ -148,5 +156,5 @@ type protocol2SlotCompositionControl interface {
 }
 
 type protocol2ROMSlotControl interface {
-	LoadROMSlotComposedCore(context.Context, string, string, []SlotExpansionPath, string, expansion.SlotComposition, string, corepackage.ROMLinkIdentity) (Protocol2Response, error)
+	LoadROMSlotComposedCore(context.Context, string, string, []SlotExpansionPath, string, expansion.SlotComposition, string, corepackage.ROMLinkIdentity, string, *InitialMediaRequest) (Protocol2Response, error)
 }

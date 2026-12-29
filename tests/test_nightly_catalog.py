@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import subprocess
@@ -341,14 +342,14 @@ class LiveChannelTest(unittest.TestCase):
         pin = "b" * 40
         (self.work.parent / "fes.toml").write_text(f'commit = "{pin}"\n')
         # A previous build in the distribution checkout must never be signed.
-        folder = self.work / "generated-firmware/fes-open-c64"
+        folder = self.work / "generated-firmware/fes-xt-bios"
         folder.mkdir(parents=True)
         (folder / "manifest.json").write_text("stale")
-        record = dict(id="fes-open-c64", core_id="fes.c64", version="1.2", sha256="d" * 64)
+        record = dict(id="fes-xt-bios", core_id="fes.pcxt-dos", version="1.00", sha256="d" * 64)
 
         def build(output, *, root, commit, firmware):
             self.assertEqual((root, commit), (nightly_catalog.ROOT, pin))
-            self.assertEqual([f["id"] for f in firmware], ["fes-open-c64"])
+            self.assertEqual([f["id"] for f in firmware], ["fes-xt-bios"])
             self.assertFalse(output.is_relative_to(self.work / "generated-firmware"))
             directory = output / record["id"]
             directory.mkdir(parents=True)
@@ -356,10 +357,10 @@ class LiveChannelTest(unittest.TestCase):
             return [record]
 
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes"),
-                 ("de10_nano", "fes.c64"), ("de25_nano", "fes.c64")]
+                 ("de10_nano", "fes.pcxt-dos"), ("de25_nano", "fes.pcxt-dos")]
         with patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build) as builder, \
                 patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=pin+"\n")):
-            result = self.stage(cells, firmware=["generated-firmware/fes-open-c64"])
+            result = self.stage(cells, firmware=["generated-firmware/fes-xt-bios"])
         builder.assert_called_once()
         self.assertEqual(result["firmware"], [record])
         self.assertFalse(builder.call_args.args[0].exists())
@@ -385,9 +386,9 @@ class LiveChannelTest(unittest.TestCase):
 
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
         import native_core
-        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, dict(record, id="fes-open-c64"))]), \
+        with patch.object(nightly_catalog, "family_firmware", return_value=[(native, dict(record, id="fes-xt-bios"))]), \
                 self.assertRaisesRegex(ValueError, "two declarations"):
-            self.stage(cells, firmware=["generated-firmware/fes-open-c64"])
+            self.stage(cells, firmware=["generated-firmware/fes-xt-bios"])
         with patch.object(nightly_catalog, "family_firmware", return_value=[(native, record)]), \
                 patch.object(native_core, "assemble", side_effect=assemble), \
                 patch.object(nightly_catalog.bundled_firmware, "stage_catalog", side_effect=build), \
@@ -398,7 +399,7 @@ class LiveChannelTest(unittest.TestCase):
     def test_reject_bad_generated_firmware_before_signing(self):
         cells = [("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")]
         (self.work.parent / "fes.toml").write_text('commit = "wrong"\n')
-        known = "generated-firmware/fes-open-c64"
+        known = "generated-firmware/fes-xt-bios"
         for paths, problem in (([known], "pinned FES checkout"), ([known, known], "duplicate"),
                                (["generated-firmware/unknown"], "unknown"), ([known+"/other"], "unknown")):
             with self.subTest(paths=paths), self.assertRaisesRegex(ValueError, problem):
@@ -542,6 +543,65 @@ class OSImageHistoryTest(unittest.TestCase):
 GNU_MV = subprocess.run(["mv", "--version"], capture_output=True).returncode == 0
 
 
+class SoftwareOrderTest(unittest.TestCase):
+    """check_software_order against a small repository with a side branch."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        patcher = patch.object(nightly_catalog, "ROOT", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.git("init", "-q")
+        self.old, self.new = self.commit("old"), self.commit("new")
+        self.git("checkout", "-q", "-b", "side", self.old)
+        self.side = self.commit("side")
+
+    def git(self, *args):
+        return nightly_catalog.subprocess.run(
+            ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+             "-c", "commit.gpgsign=false", *args],
+            check=True, stdout=nightly_catalog.subprocess.PIPE, text=True).stdout.strip()
+
+    def commit(self, message):
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def row(self, commit, day, platform="de25-nano"):
+        return dict(id=commit, platform=platform, version=f"de25-hilq-{commit[:12]}",
+                    published_at=f"2026-12-{day:02}T00:00:00Z")
+
+    def check(self, live, *new):
+        nightly_catalog.check_software_order(dict(kit_software=live), dict(kit_software=[*live, *new]))
+
+    def test_newer_code_may_follow(self):
+        self.check([self.row(self.old, 1)], self.row(self.new, 2))
+
+    def test_refuses_code_that_lacks_a_live_row(self):
+        for commit in (self.old, self.side):
+            with self.assertRaisesRegex(ValueError, "lacks code of the live"):
+                self.check([self.row(self.new, 1)], self.row(commit, 2))
+
+    def test_compares_publication_times_not_their_text(self):
+        for later in ("2026-12-01T00:00:00.500Z", "2026-11-30T23:30:00-01:00"):
+            with self.assertRaisesRegex(ValueError, "lacks code of the live"):
+                self.check([self.row(self.new, 1)], dict(self.row(self.old, 1), published_at=later))
+
+    def test_the_other_board_and_an_older_date_do_not_matter(self):
+        self.check([self.row(self.new, 1, "de10-nano")], self.row(self.old, 2))
+        self.check([self.row(self.new, 2)], self.row(self.old, 1))
+
+    def test_rows_already_live_are_not_judged_again(self):
+        self.check([self.row(self.new, 1), self.row(self.side, 2)])
+
+    def test_refuses_a_row_whose_commit_is_unknown(self):
+        with self.assertRaisesRegex(ValueError, "names no fes commit"):
+            self.check([self.row(self.old, 1)], dict(self.row(self.new, 2), version="nightly"))
+        with self.assertRaisesRegex(ValueError, "not in this checkout"):
+            self.check([self.row(self.old, 1)], self.row("f" * 40, 2))
+
+
 @unittest.skipUnless(GNU_MV, "the origin's switch uses GNU mv -T")
 class UploadTest(unittest.TestCase):
     """upload() run against a local directory standing in for the origin."""
@@ -627,6 +687,29 @@ class UploadTest(unittest.TestCase):
         self.assertTrue((live / "core-options.json.sig").is_file())
         # A new package of the core brings its own settings, or none.
         upload(feed("new package", "p2", settings=False))
+
+    def test_a_feed_with_a_limit_deletes_its_own_oldest_generations(self):
+        def blob(digit):
+            return f"blobs/sha256/{digit * 2}/{digit * 64}.fcore"
+
+        def upload(number):
+            feed = self.feed(f"feed {number}", {})
+            (feed / blob(str(number))).parent.mkdir(parents=True)
+            (feed / blob(str(number))).write_text(str(number))
+            (feed / "index.json").write_text(json.dumps(dict(
+                cores=[dict(core_id="fes.pong", artifact=dict(url=blob(str(number))))], feed=number)))
+            os.utime(feed, (number, number))
+            return nightly_catalog.upload(feed, "origin-host", str(self.origin), name="experimental-cores",
+                                          keep=3)["generation"]
+
+        nightly = nightly_catalog.upload(self.feed("nightly", {}), "origin-host", str(self.origin))["generation"]
+        made = [upload(number) for number in range(1, 6)]
+        self.assertEqual({p.name for p in (self.origin / "generations").iterdir()}, {nightly, *made[-3:]})
+        live = self.origin / "v2/experimental-cores"
+        self.assertEqual(live.resolve().name, made[-1])
+        self.assertEqual((self.origin / "v2/nightly").resolve().name, nightly)
+        # A kit that still holds the replaced index finds its archives; older ones are gone.
+        self.assertEqual({p.read_text() for p in live.rglob("*.fcore")}, {"4", "5"})
 
 
 if __name__ == "__main__":

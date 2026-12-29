@@ -207,10 +207,12 @@ type coreEntryMedia struct {
 	mediaID string
 	size    int64
 	stream  bool
+	// staged says the kit already holds the stream, so there is nothing to send.
+	staged bool
 	// extension is the file's own, when its name is known.
 	extension string
 	// unit names the fes.computer media unit a removable disk is inserted
-	// into; selected writable ST disks are included in ROM activation before
+	// into. Selected writable disks are included in ROM activation before
 	// CPU release. Nil keeps the launch-time load_media delivery.
 	unit *uint8
 }
@@ -327,7 +329,7 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 		return nil, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	if de25PCE(descriptor) && (protocol.PceDiscExtension(protocol.MediaExtension(name)) || catalog.IsPceCDImage(name)) {
-		return nil, directCDPackageError("scan the disc in a PC Engine CD library and configure firmware.pce_cd_system_card")
+		return nil, directCDPackageError("scan the disc in a PC Engine CD games folder, with its System Card in that folder's BIOS folder")
 	}
 	capability, ok := declaredCapabilityForSlot(descriptor, unit, role)
 	if !ok {
@@ -384,6 +386,13 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 		reader = io.NopCloser(bytes.NewReader(data))
 	}
 	size := media.Size
+	if capability.Interface == protocol.C64TapeInterface() {
+		tap, err := readC64Tape(reader, media.Size)
+		if err != nil {
+			return nil, err
+		}
+		reader = io.NopCloser(bytes.NewReader(tap))
+	}
 	if capability.Interface == protocol.SpectrumTapeInterface() {
 		stream, err := spectrumCassetteStream(descriptor, "", reader, media.Size)
 		if err != nil {
@@ -401,11 +410,23 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 	}
 	// OpenCoreMedia returns a verified private snapshot, not a live SQL cursor.
 	entryMedia := &coreEntryMedia{ReadCloser: reader, mediaID: id, size: size, stream: capability.Interface == protocol.MediaStreamInterface(), extension: protocol.MediaExtension(name), unit: capability.Unit}
-	withBoot, err := withMisterBootROMs(descriptor, s.misterBootROMs, entryMedia)
+	withBoot, err := withMisterBootROMs(descriptor, s.misterBootFiles(descriptor), entryMedia)
 	if err != nil {
 		return nil, errors.Join(err, entryMedia.Close())
 	}
 	return withBoot, nil
+}
+
+func readC64Tape(reader io.ReadCloser, size int64) ([]byte, error) {
+	data, readErr := io.ReadAll(io.LimitReader(reader, size+1))
+	closeErr := reader.Close()
+	if readErr != nil || closeErr != nil || int64(len(data)) != size {
+		return nil, errors.Join(canonicalError(protocol.CodeInternal, nil), readErr, closeErr)
+	}
+	if !protocol.ValidC64Tape(data) {
+		return nil, protocol.C64TapeRequestError()
+	}
+	return data, nil
 }
 
 // spectrumCassetteStream reads a stored .tzx, .tap, .pzx or .csw image and
@@ -481,6 +502,8 @@ func mapCoreMediaError(err error) error {
 		return canonicalError(protocol.CodeBadRequest, nil)
 	case errors.Is(err, catalog.ErrCoreMediaNotFound):
 		return canonicalError(protocol.CodeROMNotFound, nil)
+	case errors.Is(err, catalog.ErrCoreMediaInUse):
+		return canonicalError(protocol.CodeBusy, nil)
 	default:
 		return mapCoreEntryError(err)
 	}

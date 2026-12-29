@@ -38,7 +38,7 @@ nothing by itself.
 | `fes.pong` | `cores/fes-pong` | `fes.simple-game` | `cores/fes-pong/toolchain.lock` | `make build-fes-pong` | supported |
 | `fes.zx81` | [fes-zx81](https://github.com/fes-system/fes-zx81) | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | in that repository | `make build-fes-zx81-quartus` in the assembled tree | supported; ZX81, ZX80, TS1000 and TS1500 by setting |
 | `fes.coleco` | `cores/fes-coleco` | `fes.application` with session display and HPS DDR | `cores/fes-coleco/toolchain.lock` | `make build-fes-coleco-native-video` (FES selects the native variant) | supported; optional Coleco bus 2.0 and mandatory linked native video; Direct and Scanlines parts ship alongside |
-| `fes.c64` | `cores/fes-c64` | `fes.computer` with session display and HPS DDR | `cores/fes-c64/toolchain.lock` | `make build-fes-c64` | experimental; C64 (PAL, NTSC, early NTSC, PAL-N) and C64C (PAL, NTSC) by setting; cartridge cards via `scripts/build_c64_slot_card.py` |
+| `fes.c64` | [fes-c64](https://github.com/fes-system/fes-c64) | `fes.computer` with session display and HPS DDR | in that repository | `make build-fes-c64` in the assembled tree | experimental; C64 (PAL, NTSC, early NTSC, PAL-N) and C64C (PAL, NTSC) by setting; cartridge cards via `scripts/build_c64_slot_card.py` |
 | `fes.spectrum` | `cores/fes-spectrum` | `fes.computer` with session display and HPS DDR; `fes_z80_nmos` | `cores/fes-spectrum/toolchain.lock` | `make build-fes-spectrum` | experimental; 48K, 128K/+2, +2A/+3 and Pentagon by setting; four edge sockets |
 | `fes.ramtest` | `cores/fes-ramtest` | `fes.application` with `fes.memory.hps-ddr` | `cores/fes-ramtest/toolchain.lock` (100 MHz) | `make build-fes-ramtest-100` | supported; 100 MHz catalog utility, not in the bootstrap image |
 | `fes.atari-st` | [fes-atari-st](https://github.com/fes-system/fes-atari-st) | `fes.computer` | in that repository | `make build-fes-atari-st` in the assembled tree | experimental; Atari 520ST firmware shell and Direct/Scanlines parts |
@@ -268,15 +268,15 @@ zero-build-ID synthesis does not qualify a handoff.
 4. Seal only from a clean committed tree. From this module:
 
 ```sh
-make toolchain-fes-c64
-make build-fes-c64 CACHE_ROOT=/absolute/cache
+make toolchain-fes-pong
+make build-fes-pong CACHE_ROOT=/absolute/cache
 ```
 
 Use the toolchain target that matches the lock in the table above.
 `CACHE_ROOT` is optional. Omit it to use the repository-local HIP install.
-`CACHE_ROOT=/absolute/cache make build-fes-c64` and
-`make build-fes-c64 CACHE_ROOT=/absolute/cache` are both valid. The same
-spelling works for `build-fes-pong` and `build-fes-coleco`. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not how you
+`CACHE_ROOT=/absolute/cache make build-fes-pong` and
+`make build-fes-pong CACHE_ROOT=/absolute/cache` are both valid. The same
+spelling works for `build-fes-coleco`. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not how you
 select that cache. If both variables are set they must be the same absolute
 path.
 
@@ -288,8 +288,8 @@ lock pins nextpnr `552ba246`, Menu's pins `1eecf877` (it moved
 when its blitter took DSP multipliers), and
 Coleco's pins nextpnr `bec82e36`. Every lock pins Yosys `a4f4f071`.
 Atari ST (#910) pins nextpnr `5fe55f3d` for its
-F0/F1 boundary `$ROUTETHRU` map, and Spectrum and C64 pin nextpnr main `bd7a1c0d`
-(#1001, which contains #276 as merged). The cache holds one install per tool
+F0/F1 boundary `$ROUTETHRU` map. Spectrum pins nextpnr `bd7a1c0d` (#1001) and
+C64 pins `219c260e`. Both still require the F0/F1 map for the socket. The cache holds one install per tool
 and commit. Every toolchain.lock pins Yosys `a4f4f071` (bumped from
 `d273c1cb`; gcc-14/g++-14, #277), so they share one Yosys install. The
 2026-11-23 record left C64, PC/XT, the ZX81 family and Coleco on older Yosys
@@ -333,9 +333,9 @@ RAM Tester timing comparison authenticates its own
    implement.
 2. Add `cores/fes-<id>/` with RTL, constraints, simulation and a README that
    says what the slice implements and what it does not. Package id, FogCast
-   system name and directory name must be one choice. The C64 is the example:
-   directory `fes-c64`, id `fes.c64`, not a second spelling.
-3. Add a producer next to `scripts/build_fes_c64_oss.py` or the closest
+   system name and directory name must be one choice. Coleco is the example:
+   directory `fes-coleco`, id `fes.coleco`, not a second spelling.
+3. Add a producer next to `scripts/build_fes_coleco_oss.py` or the closest
    sibling. It authenticates one lock, requires a clean committed module,
    and never programs hardware. A new core with a ROM embedded in CRAM seals
    a producer-derived ROM map in format 3. ROM-less cores keep format 2.

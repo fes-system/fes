@@ -594,7 +594,7 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
 			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive,
-			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin),
+			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin), "origin_name": c.OriginName(),
 			"core_class": string(c.CoreClass),
 		} {
 			if v != "" {
@@ -648,6 +648,7 @@ func (r *Instance) luaSetupStatus(L *lua.LState) int {
 		"next": st.Next, "next_label": st.NextLabel,
 		"note":       st.Note,
 		"games_page": st.GamesPage, "games_page_pin": st.GamesPagePIN,
+		"replace_id": st.ReplaceID, "replace_system": st.ReplaceSystem, "replace_root": st.ReplaceRoot,
 	} {
 		t.RawSetString(k, lua.LString(v))
 	}

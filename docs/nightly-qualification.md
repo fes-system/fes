@@ -359,6 +359,12 @@ remove its declaration and pass `--drop firmware/<id>`.
 `upload` repeats the check against the index that is
 live at that moment and takes the same `--drop`.
 
+A kit moves by itself to the kit software row with the latest `published_at`.
+So `stage` and `upload` also refuse a new row unless its fes commit contains
+the commits of the rows it follows on that board. Older software may be unable
+to read core packages the kit has already installed. The check reads the
+commit from the row's version and needs it in the checkout's git history.
+
 A live core whose package changes is allowed and listed under `replaced`.
 `stage` cannot tell which package is newer, so check there that no
 hand-published core goes back to an older object.
@@ -437,6 +443,55 @@ first upload, widen the origin's Caddy `@index` matcher to
 `^/v2/[^/]+/(index|channel-key)\.json(\.sig)?$` so the certificate is served
 `no-cache` like the index. Upload only from a host that already trusts the
 origin's SSH host key.
+
+### Experimental cores
+
+The experimental cores feed (ADR 0017) is a second catalog, publisher
+`org.fes.experimental`, at `v2/experimental-cores`. A core reaches it as soon
+as a commit on its published branch builds and passes timing and seal: no pin
+PR, nightly run or kit test. It lists DE25 cores only.
+
+[`scripts/experimental_cores.py`](../scripts/experimental_cores.py) runs on
+Powerboat from a systemd user timer. Each pass reads the head of every
+repository in `config/cores.toml` (a port's `fes` branch, a family's `main`)
+and the files each core still in fes owns. It builds up to two moved cores at a
+time with the nightly's own build step, and publishes each as it finishes. A
+commit that nightly already lists is not built again. A fresh push goes first.
+Cores that were waiting when the job was installed, and another try at a failed
+commit, start only while a second local Quartus slot is free, so they never
+take the last one from other work. A core that fails keeps
+its last build in the feed. The same commit is tried at most three times, an
+hour apart. A row takes `release_scope = "v2"`, so an installed core shows on
+Home even when nightly holds it back.
+
+The feed carries no firmware entries. A core installed only from here needs its
+firmware file added by hand.
+
+Everything lives in `~/.local/share/fes-catalog/experimental`: `state.json`
+(what is built, what failed and why), `builds/`, `logs/<core>.log`, and clones
+of fes and fes-distribution that follow `main`. Don't clean it up: without
+`state.json` an upload refuses to drop the rows that are live. The origin keeps
+the newest three generations of this feed.
+
+```sh
+job=~/.local/share/fes-catalog/experimental/fes/scripts/powerboat/experimental-cores.sh
+$job --dry-run               # what the next pass would build
+$job --retry mister.nes      # try a core again after three failures
+journalctl --user -u fes-experimental-cores
+systemctl --user stop fes-experimental-cores.timer   # pause it
+```
+
+To install it:
+
+1. Make `~/.config/fes-catalog/experimental` with the feed's own key as
+   `signing.pem`, and `channel-key.json` with its `.sig` from
+   `fes-catalog-publish channel-key --source-id org.fes.experimental --channel experimental`.
+2. Clone fes to `~/.local/share/fes-catalog/experimental/fes` and put an
+   `OWNER` file beside the clone.
+3. Run the script once with `--dry-run`.
+4. Copy the two units from
+   [`scripts/powerboat/systemd`](../scripts/powerboat/systemd) to
+   `~/.config/systemd/user` and enable `fes-experimental-cores.timer`.
 
 ### Powerboat and chip deployment
 

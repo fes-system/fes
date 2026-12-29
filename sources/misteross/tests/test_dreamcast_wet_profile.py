@@ -1140,12 +1140,12 @@ class DreamcastWetProfileTests(unittest.TestCase):
 
         # Generate the real wrappers with synthetic vendor port declarations.
         wave, _, lookahead, fifo, *_ = build.AICA_SERVICE_RTL
-        memory = [f"{build.PREFIX}mem_{i}" for i in range(12)]
+        pins = build.load(build.HERE.parent / "ramtest/build.py", "wet_ramtest").LPDDR4B_PINS
+        memory = [build.PREFIX + name for name in pins]
         calibration = [f"{build.PREFIX}s0_axi4lite_test_{i}" for i in range(19)]
         vendor = {
             "EMIF_Qsys/EMIF_Qsys_bb.v": "module mock(\n" +
             ",\n".join(f"input wire {name}" for name in memory + calibration) + "\n);",
-            "golden_top.v": "\n".join(f".{name}(LPDDR4B_TEST_{i})" for i, name in enumerate(memory)),
         }
         with tempfile.TemporaryDirectory() as temp:
             tree = Path(temp)

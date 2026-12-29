@@ -66,13 +66,25 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 		default:
 			drawSinclairPanel(dev, s.Machine, cx, right, drawBadges)
 		}
+		// The space below the left badge is clear on every machine.
+		// Without controls F12 may stop the session instead.
+		if !right && s.Active && snap.Session.HardwareRoom && !snap.Session.ControlsOpen {
+			drawMenuHint(dev, cx)
+		}
 		if right && drawBadges && s.Machine != "spectrum-plus3" {
 			switch {
 			case s.Medium == "tape+disk":
 				drawMountedMedium(dev, cx, 213, "tape")
-				drawMountedMedium(dev, cx, 357, "disk")
+				switch s.Machine {
+				case "c64":
+					drawMountedMedium(dev, cx, 357, "d64")
+				case "c64c":
+					draw1541II(dev, cx, 357)
+				default:
+					drawMountedMedium(dev, cx, 357, "disk")
+				}
 			case s.Medium == "d64" && s.Machine == "c64c":
-				draw1541II(dev, cx)
+				draw1541II(dev, cx, 239)
 			case s.Medium == "zx81-tape":
 				drawMachineMedium(dev, rectI{cx - 55, 292, 110, 91}, s.Medium)
 				ink := gfx.RGB(226, 225, 219)
@@ -86,6 +98,14 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 		}
 	}
 	return true
+}
+
+func drawMenuHint(dev gfx.Device, cx int) {
+	ink, ivory := gfx.RGB(28, 30, 35), gfx.RGB(229, 227, 213)
+	drawRoundRect(dev, image.Rect(cx-52, 670, cx+52, 703), 5, ink)
+	drawRoundRect(dev, image.Rect(cx-49, 673, cx-6, 700), 3, ivory)
+	caseLegend(dev, cx-28, 695, "F12", 17, ink)
+	caseLegend(dev, cx+23, 694, "MENU", 15, ivory)
 }
 
 func drawMountedMedium(dev gfx.Device, cx, y int, medium string) {

@@ -18,12 +18,14 @@ import (
 
 const (
 	LayoutAtariStFloppy = "fes.atari-st-floppy.image"
+	LayoutC64Disk       = "fes.c64-disk.image"
 	LayoutPcxtFloppy    = "fes.pcxt-floppy.image"
 	LayoutPc386Floppy   = "fes.pc386-floppy.image"
 	LayoutZx81Tape      = "fes.zx81-tape.image"
 	LayoutSaveMemory    = "fes.save-memory.image"
 
 	magicAtariSt = "FESDISK1"
+	magicC64     = "FESD6410"
 	magicPcxt    = "FESPCXT1"
 	magicPc386   = "FES386F1"
 	magicZx81    = "FESTAPE1"
@@ -60,6 +62,11 @@ func mediaEnvelopeSpec(layoutID string, payloadLen int) (magic string, minor uin
 			return "", 0, fmt.Errorf("%w: invalid save memory payload", ErrCorruptData)
 		}
 		return magicSaveMem, 0, nil
+	case LayoutC64Disk:
+		if int64(payloadLen) != protocol.C64DiskBytes {
+			return "", 0, fmt.Errorf("%w: invalid C64 disk size", ErrCorruptData)
+		}
+		return magicC64, 0, nil
 	case LayoutPcxtFloppy:
 		if int64(payloadLen) != protocol.PcxtFloppyBytes {
 			return "", 0, fmt.Errorf("%w: invalid media-data payload size", ErrCorruptData)
@@ -130,6 +137,8 @@ func DecodeMediaDataRecord(raw []byte, id protocol.MediaRecordIdentity) (Decoded
 		layoutID = LayoutZx81Tape
 	case magicSaveMem:
 		layoutID = LayoutSaveMemory
+	case magicC64:
+		layoutID = LayoutC64Disk
 	case magicPcxt:
 		layoutID = LayoutPcxtFloppy
 	case magicPc386:

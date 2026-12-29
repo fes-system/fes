@@ -19,7 +19,7 @@ import (
 
 func TestClientRebootKitAcquiresIdleLease(t *testing.T) {
 	t.Parallel()
-	var claims, reboots atomic.Int32
+	var claims, reboots, shutdowns atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Fatalf("unexpected auth header %q", r.Header.Get("Authorization"))
@@ -48,6 +48,13 @@ func TestClientRebootKitAcquiresIdleLease(t *testing.T) {
 			reboots.Add(1)
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = io.WriteString(w, "{\"rebooting\":true}\n")
+		case "/v1/kit/shutdown":
+			if r.Header.Get(targetclient.KitLeaseHeader) != "lease-token-1" {
+				t.Fatalf("shutdown lease header = %q", r.Header.Get(targetclient.KitLeaseHeader))
+			}
+			shutdowns.Add(1)
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, "{\"shutting_down\":true}\n")
 		case "/v1/kit/release":
 			_ = json.NewEncoder(w).Encode(kitlease.Status{State: "free"})
 		default:
@@ -64,8 +71,11 @@ func TestClientRebootKitAcquiresIdleLease(t *testing.T) {
 	if err := client.RebootKit(context.Background()); err != nil {
 		t.Fatalf("RebootKit err = %v", err)
 	}
-	if claims.Load() != 1 || reboots.Load() != 1 {
-		t.Fatalf("claims=%d reboots=%d, want 1/1", claims.Load(), reboots.Load())
+	if err := client.ShutDownKit(context.Background()); err != nil {
+		t.Fatalf("ShutDownKit err = %v", err)
+	}
+	if claims.Load() != 1 || reboots.Load() != 1 || shutdowns.Load() != 1 {
+		t.Fatalf("claims=%d reboots=%d shutdowns=%d, want 1/1/1", claims.Load(), reboots.Load(), shutdowns.Load())
 	}
 }
 
