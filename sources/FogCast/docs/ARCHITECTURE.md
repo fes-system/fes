@@ -933,7 +933,7 @@ the launch box, keeps it the kit host's (`SelectCoreEntryFirmware`), so the
 game's next start reuses it instead of making a second entry. The menu sees
 the same files: `GET /api/v1/library/hardware` sends `bios_sizes` (each
 system's BIOS folder file sizes, `SystemBIOSFileSizes`) and the kit inventory
-each package's `firmware_size`, so a system page and Y Menu › Firmware say the
+each package's `firmware_size`, so a system page, Y Menu › Firmware, Home and setup's Ready say the
 firmware comes from the BIOS folder instead of asking for it. Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
