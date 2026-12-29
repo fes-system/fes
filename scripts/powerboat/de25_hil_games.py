@@ -5,8 +5,9 @@
 
 hil-de25-core.sh runs this before it claims a kit. DIR/<core id>/ becomes the
 library of each listed core that has a game, and DIR/config.json the FogCast
-settings that go with them. A core without an entry is skipped. A file that is
-missing or not the expected one is named on stdout, with exit status 1.
+settings that go with them. Rush'n Attack uses a built-in synthetic fixture;
+other cores without an entry are skipped. A file that is missing or not the
+expected one is named on stdout, with exit status 1.
 """
 from __future__ import annotations
 
