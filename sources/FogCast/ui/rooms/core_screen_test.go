@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1069,7 +1070,9 @@ func TestCoreScreenSpectrumPlus3ShowsBothSlotsAndRoutesByUnit(t *testing.T) {
 		t.Fatalf("unit 1 open_media = %+v", acts)
 	}
 	r.Input("details")
-	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Add a disk to this game") && frameHas(f, "Add a tape to this game") })
+	stepUntil(t, r, func(f Frame) bool {
+		return frameHas(f, "Add a disk to this game") && frameHas(f, "Add a tape to this game")
+	})
 	r.Activate("add_disk:1")
 	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionHardwareAddDisk || !acts[0].HasMediaUnit || acts[0].MediaUnit != 1 || acts[0].ExpectedMediaID != disk1ID {
 		t.Fatalf("unit 1 add_disk = %+v", acts)
@@ -1450,5 +1453,274 @@ func TestCoreScreenNDSRequiresCardSelection(t *testing.T) {
 	r.Input("select")
 	if acts := r.TakeActions(); len(acts) != 0 {
 		t.Fatalf("DS start without a card: %+v", acts)
+	}
+}
+
+// gatedGames holds the reads of a list's titles while gate is set, as a slow
+// host does when the list is read again.
+type gatedGames struct {
+	*fakeServices
+	mu   sync.Mutex
+	gate chan struct{}
+}
+
+// windowGates holds title windows by offset, when set, so they can arrive
+// out of order.
+type windowGates struct {
+	c64ServicesWithEmptyHardware
+	mu sync.Mutex
+	at map[int]chan struct{}
+}
+
+func (g *windowGates) QueryWindow(ctx context.Context, wq GameWindowQuery) (GameWindowPage, error) {
+	g.mu.Lock()
+	gate := g.at[wq.Offset]
+	g.mu.Unlock()
+	if gate != nil && wq.Query.CoreEntryKind != "machine" {
+		<-gate
+	}
+	return fallbackQueryWindow(ctx, g.Services, wq, 10000)
+}
+
+func (g *gatedGames) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
+	g.mu.Lock()
+	gate := g.gate
+	g.mu.Unlock()
+	if gate != nil && q.CoreEntryKind != "machine" {
+		<-gate
+	}
+	return g.fakeServices.QueryGames(ctx, q, max)
+}
+
+// A start pressed while the list is being read again (back from Get More
+// after an update) starts the game once its row is back, not on a second
+// press.
+func TestCoreScreenStartPressedWhileTheListRereadsStartsTheGame(t *testing.T) {
+	// The machine's own row stays while the titles are read again, so the
+	// cursor rests on a title row that is not back yet.
+	svc := &gatedGames{fakeServices: &fakeServices{games: []hostclient.Game{
+		machineEntry("gb-machine", "mister.gameboy", ""),
+		{ID: "gb-alpha", Title: "Alpha Rally", System: "gb", RootOnline: true, State: "available"},
+	}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.gameboy", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "mister.gameboy", Options{Local: local, CorePresentations: gameBoyPresentations})
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	gate := make(chan struct{})
+	svc.mu.Lock()
+	svc.gate = gate
+	svc.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Alpha Rally") })
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 0 {
+		t.Fatalf("started before the row was back: %+v", acts)
+	}
+	svc.mu.Lock()
+	svc.gate = nil
+	svc.mu.Unlock()
+	close(gate)
+	var started []Action
+	stepUntil(t, r, func(Frame) bool {
+		for _, a := range r.TakeActions() {
+			if a.Kind == ActionLaunchCartridge {
+				started = append(started, a)
+			}
+		}
+		return len(started) > 0
+	})
+	if started[0].GameID != "gb-alpha" {
+		t.Fatalf("start after the reread = %+v", started)
+	}
+}
+
+// A rescan that adds a title before the chosen game moves its row; the kept
+// start still finds it by id.
+func TestCoreScreenStartKeptForTheRereadFollowsTheGamesNewRow(t *testing.T) {
+	svc := &gatedGames{fakeServices: &fakeServices{games: []hostclient.Game{
+		machineEntry("gb-machine", "mister.gameboy", ""),
+		{ID: "gb-alpha", Title: "Alpha Rally", System: "gb", RootOnline: true, State: "available"},
+	}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.gameboy", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "mister.gameboy", Options{Local: local, CorePresentations: gameBoyPresentations})
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	gate := make(chan struct{})
+	svc.mu.Lock()
+	svc.gate = gate
+	svc.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Alpha Rally") })
+	r.Input("select")
+	svc.mu.Lock()
+	svc.games = []hostclient.Game{
+		machineEntry("gb-machine", "mister.gameboy", ""),
+		{ID: "gb-aardvark", Title: "Aardvark", System: "gb", RootOnline: true, State: "available"},
+		{ID: "gb-alpha", Title: "Alpha Rally", System: "gb", RootOnline: true, State: "available"},
+	}
+	svc.gate = nil
+	svc.mu.Unlock()
+	close(gate)
+	var started []Action
+	stepUntil(t, r, func(Frame) bool {
+		for _, a := range r.TakeActions() {
+			if a.Kind == ActionLaunchCartridge {
+				started = append(started, a)
+			}
+		}
+		return len(started) > 0
+	})
+	if started[0].GameID != "gb-alpha" {
+		t.Fatalf("started %+v", started)
+	}
+}
+
+// A press made after moving during the reread is for the row moved to, not
+// the saved place the list was looking for.
+func TestCoreScreenStartAfterAMoveDuringTheRereadIsForTheNewRow(t *testing.T) {
+	svc := &gatedGames{fakeServices: &fakeServices{games: []hostclient.Game{
+		machineEntry("gb-machine", "mister.gameboy", ""),
+		{ID: "gb-alpha", Title: "Alpha Rally", System: "gb", RootOnline: true, State: "available"},
+		{ID: "gb-beta", Title: "Beta Racer", System: "gb", RootOnline: true, State: "available"},
+	}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.gameboy", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "mister.gameboy", Options{Local: local, CorePresentations: gameBoyPresentations})
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Beta Racer") })
+	r.Input("down")
+	stepUntil(t, r, func(Frame) bool { return true })
+	gate := make(chan struct{})
+	svc.mu.Lock()
+	svc.gate = gate
+	svc.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Beta Racer") })
+	r.Input("up")
+	r.Input("select")
+	svc.mu.Lock()
+	svc.gate = nil
+	svc.mu.Unlock()
+	close(gate)
+	var started []Action
+	stepUntil(t, r, func(Frame) bool {
+		for _, a := range r.TakeActions() {
+			if a.Kind == ActionLaunchCartridge || a.Kind == ActionLaunch {
+				started = append(started, a)
+			}
+		}
+		return len(started) > 0
+	})
+	if started[0].Kind != ActionLaunchCartridge || started[0].GameID != "gb-alpha" {
+		t.Fatalf("started %+v", started)
+	}
+}
+
+// A start kept for a row in a window that is still being read waits for that
+// window, though another window arrives first.
+func TestCoreScreenStartKeptForTheRereadWaitsForItsWindow(t *testing.T) {
+	// Fifty A titles fill the first window; the B titles start the second.
+	games := []hostclient.Game{machineEntry("gb-machine", "mister.gameboy", "")}
+	for i := 1; i <= 60; i++ {
+		id, title := fmt.Sprintf("gb-a%02d", i), fmt.Sprintf("Alpha %02d", i)
+		if i > 50 {
+			id, title = fmt.Sprintf("gb-b%02d", i-50), fmt.Sprintf("Bravo %02d", i-50)
+		}
+		games = append(games, hostclient.Game{ID: id, Title: title, System: "gb", RootOnline: true, State: "available"})
+	}
+	svc := &windowGates{c64ServicesWithEmptyHardware: c64ServicesWithEmptyHardware{Services: &fakeServices{games: games}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.gameboy", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "mister.gameboy", Options{Local: local, CorePresentations: gameBoyPresentations})
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha 01") })
+	// The letter jump puts the cursor on Bravo 01, the second window's first row.
+	r.Input("sort")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Bravo 01") })
+	// Down and back up saves Bravo 01 as the place to reopen on.
+	for _, cmd := range []string{"down", "up"} {
+		r.Input(cmd)
+		stepUntil(t, r, func(Frame) bool { return true })
+	}
+	first, second := make(chan struct{}), make(chan struct{})
+	svc.mu.Lock()
+	svc.at = map[int]chan struct{}{0: first, 50: second}
+	svc.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Bravo 01") })
+	r.Input("up")
+	r.Input("select")
+	svc.mu.Lock()
+	svc.at = nil
+	svc.mu.Unlock()
+	close(second)
+	frames := 0
+	stepUntil(t, r, func(Frame) bool { frames++; return frames > 20 })
+	if acts := r.TakeActions(); len(acts) != 0 {
+		t.Fatalf("started before its window: %+v", acts)
+	}
+	close(first)
+	var started []Action
+	stepUntil(t, r, func(Frame) bool {
+		for _, a := range r.TakeActions() {
+			if a.Kind == ActionLaunchCartridge || a.Kind == ActionLaunch {
+				started = append(started, a)
+			}
+		}
+		return len(started) > 0
+	})
+	if started[0].Kind != ActionLaunchCartridge || started[0].GameID != "gb-a50" {
+		t.Fatalf("started %+v", started)
+	}
+}
+
+// A start kept for the reread is for that game: another title that takes its
+// row (a rescan removed it) is not started, and a move cancels the start.
+func TestCoreScreenStartKeptForTheRereadIsForThatGame(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after func(r *Instance, svc *gatedGames)
+	}{
+		{"game removed by a rescan", func(r *Instance, svc *gatedGames) {
+			svc.mu.Lock()
+			svc.games = []hostclient.Game{
+				machineEntry("gb-machine", "mister.gameboy", ""),
+				{ID: "gb-beta", Title: "Beta Racer", System: "gb", RootOnline: true, State: "available"},
+			}
+			svc.mu.Unlock()
+		}},
+		{"moved up to the machine row", func(r *Instance, _ *gatedGames) { r.Input("up") }},
+		{"pointer on the machine row", func(r *Instance, _ *gatedGames) { r.Hover("game:1") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &gatedGames{fakeServices: &fakeServices{games: []hostclient.Game{
+				machineEntry("gb-machine", "mister.gameboy", ""),
+				{ID: "gb-alpha", Title: "Alpha Rally", System: "gb", RootOnline: true, State: "available"},
+			}}}
+			local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.gameboy", PackageID: coreZXID, Cartridge: true}}}
+			r := loadCoreScreen(t, svc, "", "mister.gameboy", Options{Local: local, CorePresentations: gameBoyPresentations})
+			stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+			gate := make(chan struct{})
+			svc.mu.Lock()
+			svc.gate = gate
+			svc.mu.Unlock()
+			r.Resume()
+			stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Alpha Rally") })
+			r.Input("select")
+			tc.after(r, svc)
+			svc.mu.Lock()
+			svc.gate = nil
+			svc.mu.Unlock()
+			close(gate)
+			want := "Alpha Rally"
+			if tc.name == "game removed by a rescan" {
+				want = "Beta Racer"
+			}
+			stepUntil(t, r, func(f Frame) bool { return frameHas(f, want) })
+			frames := 0
+			stepUntil(t, r, func(Frame) bool {
+				for _, a := range r.TakeActions() {
+					if a.Kind == ActionLaunchCartridge || a.Kind == ActionLaunch {
+						t.Fatalf("started %+v", a)
+					}
+				}
+				frames++
+				return frames > 30
+			})
+		})
 	}
 }
