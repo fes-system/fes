@@ -75,6 +75,8 @@ type UDPConn struct {
 	rxCh      chan UDPPacket
 	removeTap func()
 	ipID      atomic.Uint32
+	fragMu    sync.Mutex
+	fragBufs  map[ipFragKey]*ipFragEntry
 	closed    atomic.Bool
 	closeOnce sync.Once
 	closeCh   chan struct{}
@@ -112,7 +114,7 @@ func (l *Link) OpenUDP(localPort uint16) (*UDPConn, error) {
 			l.storeARP(ip, mac)
 			return
 		}
-		pkt, ok := l.parseInboundUDPv4Frame(frame, l.mac, localIP, port)
+		pkt, ok := conn.parseInboundUDPv4Frame(frame, l.mac, localIP, port)
 		if !ok {
 			return
 		}
@@ -454,7 +456,7 @@ func buildUDPv4Frames(srcMAC, dstMAC [6]byte, srcIP, dstIP [4]byte, srcPort, dst
 	return frames
 }
 
-func (l *Link) reassembleIPv4UDP(srcIP, dstIP [4]byte, ipID uint16, fragField uint16, frag []byte) (udp []byte, ok bool) {
+func (c *UDPConn) reassembleIPv4UDP(srcIP, dstIP [4]byte, ipID uint16, fragField uint16, frag []byte) (udp []byte, ok bool) {
 	mf := fragField&0x2000 != 0
 	offset := int(fragField&0x1fff) * 8
 	end := offset + len(frag)
@@ -464,31 +466,31 @@ func (l *Link) reassembleIPv4UDP(srcIP, dstIP [4]byte, ipID uint16, fragField ui
 	now := time.Now()
 	key := ipFragKey{src: srcIP, dst: dstIP, id: ipID}
 
-	l.state.fragMu.Lock()
-	defer l.state.fragMu.Unlock()
-	if l.state.fragBufs == nil {
-		l.state.fragBufs = make(map[ipFragKey]*ipFragEntry)
+	c.fragMu.Lock()
+	defer c.fragMu.Unlock()
+	if c.fragBufs == nil {
+		c.fragBufs = make(map[ipFragKey]*ipFragEntry)
 	}
-	for k, e := range l.state.fragBufs {
+	for k, e := range c.fragBufs {
 		if now.After(e.expiresAt) {
-			delete(l.state.fragBufs, k)
+			delete(c.fragBufs, k)
 		}
 	}
-	entry := l.state.fragBufs[key]
+	entry := c.fragBufs[key]
 	if entry == nil {
-		if len(l.state.fragBufs) >= ipFragMaxEntries {
+		if len(c.fragBufs) >= ipFragMaxEntries {
 			var oldestKey ipFragKey
 			var oldestExp time.Time
-			for k, e := range l.state.fragBufs {
+			for k, e := range c.fragBufs {
 				if oldestExp.IsZero() || e.expiresAt.Before(oldestExp) {
 					oldestKey = k
 					oldestExp = e.expiresAt
 				}
 			}
-			delete(l.state.fragBufs, oldestKey)
+			delete(c.fragBufs, oldestKey)
 		}
 		entry = &ipFragEntry{expiresAt: now.Add(ipFragTTL)}
-		l.state.fragBufs[key] = entry
+		c.fragBufs[key] = entry
 	}
 	if end > len(entry.buf) {
 		grown := make([]byte, end)
@@ -503,7 +505,7 @@ func (l *Link) reassembleIPv4UDP(srcIP, dstIP [4]byte, ipID uint16, fragField ui
 	}
 	if entry.hasTotal && len(entry.ranges) == 1 && entry.ranges[0].start == 0 && entry.ranges[0].end >= entry.totalLen {
 		out := append([]byte(nil), entry.buf[:entry.totalLen]...)
-		delete(l.state.fragBufs, key)
+		delete(c.fragBufs, key)
 		return out, true
 	}
 	return nil, false
@@ -539,7 +541,7 @@ func insertFragRange(ranges []ipFragRange, r ipFragRange) []ipFragRange {
 	return merged
 }
 
-func (l *Link) parseInboundUDPv4Frame(frame []byte, localMAC [6]byte, localIP [4]byte, localPort uint16) (UDPPacket, bool) {
+func (c *UDPConn) parseInboundUDPv4Frame(frame []byte, localMAC [6]byte, localIP [4]byte, localPort uint16) (UDPPacket, bool) {
 	if len(frame) < ethHeaderLen+ipv4MinLen {
 		return UDPPacket{}, false
 	}
@@ -573,7 +575,7 @@ func (l *Link) parseInboundUDPv4Frame(frame []byte, localMAC [6]byte, localIP [4
 	udp := ip[ihl:totalLen]
 	if fragField&0x3fff != 0 {
 		var ok bool
-		udp, ok = l.reassembleIPv4UDP(srcIP, localIP, binary.BigEndian.Uint16(ip[4:6]), fragField, udp)
+		udp, ok = c.reassembleIPv4UDP(srcIP, localIP, binary.BigEndian.Uint16(ip[4:6]), fragField, udp)
 		if !ok {
 			return UDPPacket{}, false
 		}

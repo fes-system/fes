@@ -310,6 +310,13 @@ func TestLinkUDPFragmentationFullEthernetFrame(t *testing.T) {
 	defer cancel()
 	go func() { _ = link.Start(ctx) }()
 
+	// Open a sibling socket first to ensure per-UDPConn reassembly cannot be stolen.
+	sibling, err := link.OpenUDP(4002)
+	if err != nil {
+		t.Fatalf("OpenUDP(4002): %v", err)
+	}
+	defer sibling.Close()
+
 	conn, err := link.OpenUDP(4000)
 	if err != nil {
 		t.Fatalf("OpenUDP: %v", err)

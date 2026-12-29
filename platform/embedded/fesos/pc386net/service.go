@@ -614,7 +614,7 @@ func (s *Service) runTcpFlow(f *tcpFlowState) {
 			doFin := len(chunk) == 0 && f.guestFinPending && !f.guestFinSent
 			if doFin {
 				f.guestFinPending = false
-				f.guestFinSent = true
+				f.writing = true
 			}
 			f.mu.Unlock()
 
@@ -636,6 +636,10 @@ func (s *Service) runTcpFlow(f *tcpFlowState) {
 				if cw, ok := conn.(interface{ CloseWrite() error }); ok {
 					_ = cw.CloseWrite()
 				}
+				f.mu.Lock()
+				f.guestFinSent = true
+				f.writing = false
+				f.mu.Unlock()
 			}
 			select {
 			case <-f.wakeTx:
