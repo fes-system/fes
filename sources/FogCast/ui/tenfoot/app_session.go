@@ -209,6 +209,12 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 		a.launchLeaseRefusal = false
 		a.launch.Message = "launch failed: " + err.Error()
 		a.launch.ErrorMessage = err.Error()
+		if msg := strings.TrimSpace(result.ErrorMessage); msg != "" {
+			// The host's own words, without "host API 400 CODE: ".
+			a.launch.HTTPStatus = result.HTTPStatus
+			a.launch.ErrorCode = result.ErrorCode
+			a.launch.ErrorMessage = msg
+		}
 		return
 	}
 	a.launch.HTTPStatus = result.HTTPStatus
