@@ -42,7 +42,7 @@ type Core struct {
 	Inputs     []string `json:"inputs,omitempty"`
 	// Cartridge is true when the package boots one cartridge image a kit
 	// host can prepare from a scanned folder game (corepackage.TakesCartridge),
-	// or loads a tape or disk found there (protocol.FolderMedia).
+	// or loads a tape or disk found there (protocol.FolderMedia), or starts from a disc there.
 	Cartridge bool `json:"cartridge,omitempty"`
 	// FirmwareSize is the size of the firmware file the package takes, when
 	// it takes one: the host can take it from the system's BIOS folder.
@@ -345,7 +345,7 @@ func FromInspection(inspection corepackage.Inspection, path string) Core {
 	}
 	return Core{FirmwareSize: firmwareSize, CoreID: d.Core.ID, PackageID: inspection.PackageID, Name: d.Core.Name,
 		ABI: d.ABI.ID, Needs: needs, Block: block, Launchable: launchable,
-		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d) || len(protocol.FolderMedia(d)) > 0,
+		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d) || len(protocol.FolderMedia(d)) > 0 || protocol.StartsFromCD(d),
 		VideoParts: descriptorHas(d, expansion.VideoSlot, expansion.NativeVideoSlot),
 		CPUPicture: descriptorHas(d, "fes.capture.pc386-native", "fes.capture.de25-native"),
 		MIDI:       protocol.DeclaresPc386Machine(d), installPath: path}

@@ -5,6 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -62,7 +65,7 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 	if err != nil {
 		return err
 	}
-	if game.System != protocol.PsxPlatform {
+	if game.System != protocol.PsxPlatform && game.System != protocol.AmigaCD32Platform {
 		return nil
 	}
 	ctx, cancel := serviceTimeout(parent, discPrepareBudget)
@@ -74,21 +77,95 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 	defer release()
 	s.discProgress.Store(&DiscProgress{GameID: gameID})
 	defer s.discProgress.Store(nil)
-	if _, err := s.directCDEntry(ctx, game); err != nil {
-		return err
+	if game.System == protocol.PsxPlatform {
+		if _, err := s.directCDEntry(ctx, game); err != nil {
+			return err
+		}
 	}
 	root, game, ok := s.gameSource(game)
 	if !ok || root.System != game.System {
 		return canonicalError(protocol.CodeROMNotFound, nil)
 	}
-	_, err = s.stagePsxDisc(ctx, gameID, root.Path, game.RelativePath)
+	if game.System == protocol.AmigaCD32Platform {
+		_, err = s.stageCDImage(ctx, gameID, root.Path, game.RelativePath)
+	} else {
+		_, err = s.stagePsxDisc(ctx, gameID, root.Path, game.RelativePath)
+	}
 	return err
+}
+
+// folderDisc is the disc of an entry that KitHostEntry made for a scanned
+// disc, or nil for any other entry. The kit holds its copy when this returns.
+func (s *Service) folderDisc(parent context.Context, entry catalog.CoreEntry) (*cdSource, error) {
+	source, ok := s.catalog.(interface {
+		CoreEntryFolderDisc(context.Context, string) (string, error)
+	})
+	if !ok || entry.HasMedia() {
+		return nil, nil
+	}
+	gameID, err := source.CoreEntryFolderDisc(parent, entry.GameID)
+	if err != nil {
+		return nil, canonicalError(protocol.CodeInternal, safeContextError(err))
+	}
+	if gameID == "" {
+		return nil, nil
+	}
+	game, err := s.Game(parent, gameID)
+	if err != nil {
+		return nil, err
+	}
+	root, ok := s.libraryRoot(game.LibraryID)
+	if !ok || !game.RootOnline || game.State != catalog.SourceStateAvailable {
+		return nil, canonicalError(protocol.CodeROMNotFound, nil)
+	}
+	ctx, cancel := serviceTimeout(parent, discPrepareBudget)
+	defer cancel()
+	held, err := s.stageCDImage(ctx, gameID, root.Path, game.RelativePath)
+	if err != nil {
+		return nil, err
+	}
+	return &cdSource{cd: protocol.StagedCD{SHA256: held.SHA256, Size: held.Size}}, nil
+}
+
+// stageCDImage returns the kit's copy of a plain .iso, or of a .cue and its
+// files as one FESCD01 image, and makes one when the kit has none.
+func (s *Service) stageCDImage(ctx context.Context, gameID, root, name string) (protocol.DiskImageStatus, error) {
+	path := filepath.Join(root, filepath.FromSlash(name))
+	var source string
+	var size int64
+	var open func() (io.ReadCloser, error)
+	if strings.EqualFold(filepath.Ext(path), ".cue") {
+		plan, err := protocol.PlanCueDisc(path)
+		if err != nil {
+			return protocol.DiskImageStatus{}, err
+		}
+		if source, err = plan.SourceKey(); err != nil {
+			return protocol.DiskImageStatus{}, discPrepareError(err)
+		}
+		size, open = plan.TotalBytes, func() (io.ReadCloser, error) { return protocol.OpenCueDiscStream(plan) }
+	} else {
+		info, err := os.Lstat(path)
+		if err == nil && !info.Mode().IsRegular() {
+			err = os.ErrInvalid
+		}
+		if err == nil {
+			source, err = protocol.ISOSourceKey(path)
+		}
+		if err != nil {
+			return protocol.DiskImageStatus{}, discPrepareError(err)
+		}
+		size, open = info.Size(), func() (io.ReadCloser, error) { return os.Open(path) }
+	}
+	if !protocol.AdmitAtapiCdSize(size) {
+		return protocol.DiskImageStatus{}, protocol.CdImageRequestError()
+	}
+	return s.stageDisc(ctx, gameID, source, size, open)
 }
 
 // stagePsxDisc returns the kit's copy of a PlayStation disc, and makes one
 // when the kit has none. Unpacking takes far longer than the rest of a launch,
 // so it runs once: the stream is hashed on its way to the kit.
-func (s *Service) stagePsxDisc(ctx context.Context, gameID, root, name string) (_ protocol.DiskImageStatus, resultErr error) {
+func (s *Service) stagePsxDisc(ctx context.Context, gameID, root, name string) (protocol.DiskImageStatus, error) {
 	var none protocol.DiskImageStatus
 	image, err := catalog.OpenPsxCD(root, name, s.discBIOSFile(protocol.PsxPlatform, s.psxBIOS, root, name))
 	if err != nil {
@@ -99,6 +176,13 @@ func (s *Service) stagePsxDisc(ctx context.Context, gameID, root, name string) (
 	if err != nil {
 		return none, discPrepareError(err)
 	}
+	return s.stageDisc(ctx, gameID, source, image.Size, func() (io.ReadCloser, error) { return io.NopCloser(image), nil })
+}
+
+// stageDisc returns the kit's copy of the disc with the key source, and copies
+// it there from open when the kit has none.
+func (s *Service) stageDisc(ctx context.Context, gameID, source string, size int64, open func() (io.ReadCloser, error)) (_ protocol.DiskImageStatus, resultErr error) {
+	var none protocol.DiskImageStatus
 	s.targetMu.RLock()
 	client, ok := s.selectedClientLocked()
 	s.targetMu.RUnlock()
@@ -113,9 +197,14 @@ func (s *Service) stagePsxDisc(ctx context.Context, gameID, root, name string) (
 	if err != nil {
 		return none, kitDiskStagingError(err)
 	}
-	if held.Staged && held.Size == image.Size {
+	if held.Staged && held.Size == size {
 		return held, nil
 	}
+	image, err := open()
+	if err != nil {
+		return none, discPrepareError(err)
+	}
+	defer image.Close()
 	// The copy needs the kit only while it runs. The launch claims it again.
 	lease := kitLeaseOf(client)
 	if lease != nil && !lease.Held() {
@@ -131,11 +220,11 @@ func (s *Service) stagePsxDisc(ctx context.Context, gameID, root, name string) (
 		}()
 	}
 	hash := sha256.New()
-	progress := DiscProgress{GameID: gameID, TotalBytes: image.Size}
+	progress := DiscProgress{GameID: gameID, TotalBytes: size}
 	started := progress
 	s.discProgress.Store(&started)
 	defer s.discProgress.Store(nil)
-	staged, err := discs.StageDiscImage(ctx, source, image.Size, io.TeeReader(image, writerFunc(func(p []byte) (int, error) {
+	staged, err := discs.StageDiscImage(ctx, source, size, io.TeeReader(image, writerFunc(func(p []byte) (int, error) {
 		progress.DoneBytes += int64(len(p))
 		now := progress
 		s.discProgress.Store(&now)
@@ -144,7 +233,7 @@ func (s *Service) stagePsxDisc(ctx context.Context, gameID, root, name string) (
 	if err != nil {
 		return none, kitDiskStagingError(err)
 	}
-	if !staged.Staged || staged.Size != image.Size || staged.SHA256 != hex.EncodeToString(hash.Sum(nil)) {
+	if !staged.Staged || staged.Size != size || staged.SHA256 != hex.EncodeToString(hash.Sum(nil)) {
 		return none, canonicalError(protocol.CodeDigestMismatch, nil)
 	}
 	return staged, nil
