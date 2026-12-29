@@ -206,6 +206,14 @@ boards = ["de25-nano"]
 release_scope = "v2"
 
 [[cores]]
+core_id = "mister.jts16b"
+origin = "mister-port"
+repo = "https://github.com/fes-system/jtcores"
+commit = "6393dde3089606259b7b4c75f17c00e6a1394a88"
+boards = ["de25-nano"]
+release_scope = "held-back"
+
+[[cores]]
 core_id = "mister.fes-pce"
 origin = "mister-port"
 repo = "https://github.com/fes-system/fes-pce"
