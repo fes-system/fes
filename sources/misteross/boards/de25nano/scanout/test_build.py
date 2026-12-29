@@ -413,9 +413,9 @@ class ScanoutBuildTests(unittest.TestCase):
         self.assertNotIn("reviewed_menu_ram_hint_repair", inputs["combined_display"])
         # Preserve the original HPS producer files and its receipt: the new
         # producer must not overwrite fes_mailbox/build.py or integrate.tcl.
-        # golden_top.v is the project's top, which this producer edits.
+        # golden_top.v and golden_top.qsf are the project's own, which this producer edits.
         for name, value in inputs["source_sha256"].items():
-            if name != "golden_top.v":
+            if name not in hps.PROJECT_FILES:
                 self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
         for name, value in inputs["scanout"]["source_sha256"].items():
             self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)

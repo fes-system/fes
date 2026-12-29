@@ -24,7 +24,6 @@ class CombinedBuildTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         self.sources = B.capture()
         self.files = self.hps.vendor_files()
-        self.files["golden_top.qsf"] += fixture.baseline.split(b"\n", 1)[1]
         self.archive = self.root / "vendor.zip"
         with zipfile.ZipFile(self.archive, "w") as z:
             for name, data in self.files.items():
@@ -86,11 +85,11 @@ class CombinedBuildTests(unittest.TestCase):
         self.assertEqual(inputs["prepared_combined_qsf_sha256"], B.sha(qsf.encode()))
 
     def test_pin_change_fails_closed(self):
-        self.files["golden_top.qsf"] = self.files["golden_top.qsf"].replace(b"PIN_TEST0", b"PIN_WRONG")
-        # Build another archive with this changed GHRD while retaining display pins.
+        # Our pins must be those of the vendor's HDMI example.
         with zipfile.ZipFile(self.archive) as z:
             entries = {name: z.read(name) for name in z.namelist()}
-        entries[self.hps.PREFIX + "golden_top.qsf"] = self.files["golden_top.qsf"]
+        name = "Demonstration/FPGA/HDMI_ASx4/golden_top.qsf"
+        entries[name] = entries[name].replace(b"PIN_DJ24", b"PIN_WRONG")
         before = B.sha(self.archive.read_bytes()).encode()
         with zipfile.ZipFile(self.archive, "w") as z:
             for name, data in entries.items(): z.writestr(name, data)
