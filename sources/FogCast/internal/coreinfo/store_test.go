@@ -3,6 +3,7 @@ package coreinfo
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
@@ -137,5 +138,36 @@ func TestListedFollowsReleaseScopeAndThePlayersChoice(t *testing.T) {
 	var none *Store
 	if none.Listed("fes.zx81") {
 		t.Fatal("a nil store listed a core")
+	}
+}
+
+func TestUpdateIsOneStep(t *testing.T) {
+	s := New(t.TempDir())
+	const id = "fes.c64"
+	if err := s.Put(Entry{Core: corecatalog.CoreV2{CoreID: id}}); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.Update(id, func(e Entry, _ bool, _ error) (Entry, bool) {
+				e.PackageID += "x"
+				return e, true
+			}); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if e, _, err := s.Get(id); err != nil || len(e.PackageID) != 20 {
+		t.Fatalf("after 20 updates: %q, %v", e.PackageID, err)
+	}
+	if err := s.Update(id, func(e Entry, _ bool, _ error) (Entry, bool) {
+		e.Core.CoreID = "fes.sms"
+		return e, true
+	}); err == nil {
+		t.Fatal("an update renamed its core")
 	}
 }

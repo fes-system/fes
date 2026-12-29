@@ -151,3 +151,38 @@ func TestAPickedCoreStaysChosenAndABulkUpdateChoosesNothing(t *testing.T) {
 		t.Fatalf("core nobody picked = %+v", e)
 	}
 }
+
+func TestARefreshKeepsAnInstallOrRemovalThatOverlapsIt(t *testing.T) {
+	const id = "fes.c64"
+	core := corecatalog.CoreV2{CoreID: id}
+	m := &Manager{coreInfo: coreinfo.New(filepath.Join(t.TempDir(), "core-info"))}
+
+	// The refresh saw no entry; the first install finishes before it writes.
+	if err := m.recordCoreInfo("s", "pkg", core, true); err != nil {
+		t.Fatal(err)
+	}
+	current, err := m.refreshCoreInfo(coreinfo.Entry{}, false, coreinfo.Entry{SourceID: "s", PackageID: "pkg", Core: core})
+	if err != nil || current || !m.coreInfo.Listed(id) {
+		t.Fatalf("a refresh hid a new install: current %v, listed %v, %v", current, m.coreInfo.Listed(id), err)
+	}
+
+	// The refresh saw the installed entry; a removal finishes before it writes.
+	seen, _, _ := m.coreInfo.Get(id)
+	if err := m.coreInfo.Unchoose(id); err != nil {
+		t.Fatal(err)
+	}
+	next := seen
+	next.Core.Label = "new"
+	if current, err := m.refreshCoreInfo(seen, true, next); err != nil || current || m.coreInfo.Listed(id) {
+		t.Fatalf("a refresh brought back a removed core: current %v, %v", current, err)
+	}
+
+	// With nothing in between, the refresh is saved.
+	seen, _, _ = m.coreInfo.Get(id)
+	if current, err := m.refreshCoreInfo(seen, true, next); err != nil || !current {
+		t.Fatalf("an undisturbed refresh was not saved: %v, %v", current, err)
+	}
+	if e, _, _ := m.coreInfo.Get(id); e.Core.Label != "new" {
+		t.Fatalf("entry = %+v", e)
+	}
+}

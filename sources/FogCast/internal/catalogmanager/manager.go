@@ -506,13 +506,12 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 	if m.coreInfo == nil {
 		return nil
 	}
-	if !chosen {
+	err := m.coreInfo.Update(entry.CoreID, func(old coreinfo.Entry, ok bool, err error) (coreinfo.Entry, bool) {
 		// An unreadable old entry is replaced, as for any install.
-		if old, ok, err := m.coreInfo.Get(entry.CoreID); err == nil && ok {
-			chosen = old.Chosen
-		}
-	}
-	if err := m.coreInfo.Put(coreinfo.Entry{SourceID: sourceID, PackageID: packageID, Chosen: chosen, Core: entry}); err != nil {
+		keep := err == nil && ok && old.Chosen
+		return coreinfo.Entry{SourceID: sourceID, PackageID: packageID, Chosen: chosen || keep, Core: entry}, true
+	})
+	if err != nil {
 		return fmt.Errorf("catalog manager: core installed but its catalog entry was not recorded: %w", err)
 	}
 	return nil
@@ -559,8 +558,11 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 			}
 			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Chosen: existing.Chosen, Core: entry}
 			if !have || !reflect.DeepEqual(existing, next) {
-				if err := m.coreInfo.Put(next); err != nil {
+				current, err := m.refreshCoreInfo(existing, have, next)
+				if err != nil {
 					errs = append(errs, err)
+				}
+				if err != nil || !current {
 					break
 				}
 			}
@@ -572,6 +574,17 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// refreshCoreInfo saves next over the entry it was worked out from. When an
+// install or removal has written the core's entry since, that newer entry
+// stays and current is false.
+func (m *Manager) refreshCoreInfo(from coreinfo.Entry, had bool, next coreinfo.Entry) (current bool, err error) {
+	err = m.coreInfo.Update(next.Core.CoreID, func(now coreinfo.Entry, ok bool, readErr error) (coreinfo.Entry, bool) {
+		current = readErr == nil && ok == had && reflect.DeepEqual(now, from)
+		return next, current
+	})
+	return current, err
 }
 
 // sourceListing is the loaded source that lists this exact package of a core,

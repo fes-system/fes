@@ -78,6 +78,35 @@ func (s *Store) path(coreID string) (string, error) {
 
 // Put records the entry for an installed core, replacing any earlier one.
 func (s *Store) Put(e Entry) error {
+	if _, err := s.path(e.Core.CoreID); err != nil {
+		return err
+	}
+	s.io.Lock()
+	defer s.io.Unlock()
+	return s.putLocked(e)
+}
+
+// Update changes coreID's entry in one step, so no other write lands between
+// the read and the write. change gets what Get would return and reports
+// whether to save the entry it returns.
+func (s *Store) Update(coreID string, change func(e Entry, ok bool, err error) (Entry, bool)) error {
+	if _, err := s.path(coreID); err != nil {
+		return err
+	}
+	s.io.Lock()
+	defer s.io.Unlock()
+	next, save := change(s.getLocked(coreID))
+	if !save {
+		return nil
+	}
+	if next.Core.CoreID != coreID {
+		return fmt.Errorf("coreinfo: update of %s names core %q", coreID, next.Core.CoreID)
+	}
+	return s.putLocked(next)
+}
+
+// putLocked is Put with io held.
+func (s *Store) putLocked(e Entry) error {
 	p, err := s.path(e.Core.CoreID)
 	if err != nil {
 		return err
@@ -86,8 +115,6 @@ func (s *Store) Put(e Entry) error {
 	if err != nil {
 		return err
 	}
-	s.io.Lock()
-	defer s.io.Unlock()
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return err
 	}
@@ -130,8 +157,7 @@ func (s *Store) Get(coreID string) (Entry, bool, error) {
 		c, _ := s.cached(coreID)
 		return c.entry, c.ok, nil
 	}
-	p, err := s.path(coreID)
-	if err != nil {
+	if _, err := s.path(coreID); err != nil {
 		return Entry{}, false, err
 	}
 	if c, hit := s.cached(coreID); hit {
@@ -139,6 +165,15 @@ func (s *Store) Get(coreID string) (Entry, bool, error) {
 	}
 	s.io.Lock()
 	defer s.io.Unlock()
+	return s.getLocked(coreID)
+}
+
+// getLocked is Get with io held.
+func (s *Store) getLocked(coreID string) (Entry, bool, error) {
+	p, err := s.path(coreID)
+	if err != nil {
+		return Entry{}, false, err
+	}
 	if c, hit := s.cached(coreID); hit {
 		return c.entry, c.ok, nil
 	}
@@ -209,10 +244,14 @@ func (s *Store) Listed(coreID string) bool {
 // Unchoose records that the player removed a core, so a held-back one is no
 // longer listed. A core with no entry has nothing to change.
 func (s *Store) Unchoose(coreID string) error {
-	e, ok, err := s.Get(coreID)
-	if err != nil || !ok || !e.Chosen {
-		return err
-	}
-	e.Chosen = false
-	return s.Put(e)
+	var readErr error
+	err := s.Update(coreID, func(e Entry, ok bool, err error) (Entry, bool) {
+		readErr = err
+		if err != nil || !ok || !e.Chosen {
+			return Entry{}, false
+		}
+		e.Chosen = false
+		return e, true
+	})
+	return errors.Join(readErr, err)
 }
