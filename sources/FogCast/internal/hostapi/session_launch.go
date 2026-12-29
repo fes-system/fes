@@ -170,6 +170,7 @@ func (s *sessionCoordinator) finishOrdinaryLaunch(ctx context.Context, owner *se
 	owner.mu.Lock()
 	owner.bindExecutionPackageLocked(status)
 	owner.mu.Unlock()
+	owner.nameStartedMedia(ctx, id, status)
 	result := owner.publicSession(status, progress)
 	result.Execution = execution
 	if status.State == protocol.StateActive {
@@ -484,6 +485,9 @@ func (s *sessionCoordinator) finishCoreLoad(ctx context.Context, status protocol
 	s.mu.Lock()
 	s.bindExecutionPackageLocked(status)
 	s.mu.Unlock()
+	if status.GameID != nil {
+		s.nameStartedMedia(ctx, *status.GameID, status)
+	}
 	if detachErr == nil && s.remoteInput != nil && inputEligibleStatus(status) {
 		core := sessionCore(status)
 		if core == "" || s.attachInputForStatus(ctx, status) != nil {
@@ -576,4 +580,42 @@ func (s *sessionCoordinator) launchGame(ctx context.Context, id, target string, 
 		return launcher.LaunchOn(ctx, id, target, progress)
 	}
 	return s.service.Launch(ctx, id, progress)
+}
+
+// nameStartedMedia records the file names of the media a core entry starts
+// with, as an insert during play records its medium's, so the menu over play
+// names the disk or tape in each unit instead of "Inserted media name
+// unavailable". A launch that is no core entry, or of another package, names
+// nothing.
+func (s *sessionCoordinator) nameStartedMedia(ctx context.Context, id string, status protocol.Status) {
+	if status.State != protocol.StateActive || status.CorePackage == nil || status.CorePackage.PackageID == "" {
+		return
+	}
+	entries, ok := s.service.(interface {
+		CoreEntry(context.Context, string) (catalog.CoreEntry, error)
+	})
+	if !ok {
+		return
+	}
+	entry, err := entries.CoreEntry(ctx, id)
+	if err != nil || entry.PackageID != status.CorePackage.PackageID {
+		return
+	}
+	target, targetID := s.target, ""
+	if target != "" {
+		if resolver, ok := s.service.(interface{ TargetIDForName(string) string }); ok {
+			targetID = resolver.TargetIDForName(target)
+		}
+	} else if resolver, ok := s.service.(interface{ SessionTarget() (string, string) }); ok {
+		target, targetID = resolver.SessionTarget()
+	}
+	b := protocol.DevelopmentMediaBinding{GameID: id, PackageID: status.CorePackage.PackageID,
+		Generation: status.CorePackage.Generation, Target: target, TargetID: targetID}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range entry.Media {
+		if m.Name != "" {
+			s.setLiveMediaUnitNameLocked(m.Unit, m.Name, b, s.flightID)
+		}
+	}
 }
