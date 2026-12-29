@@ -1484,7 +1484,7 @@ def gapc_presyn_files(project, qsf):
 
 
 def wet_audio_locations(qsf, *, staged=False):
-    for pin in ('set_location_assignment PIN_V16  -to CLOCK1_50',
+    for pin in ('set_location_assignment PIN_V16 -to CLOCK1_50',
                 'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50',
                 'set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"'):
         if qsf.splitlines().count(pin) != 1:
