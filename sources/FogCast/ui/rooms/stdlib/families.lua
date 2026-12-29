@@ -129,6 +129,7 @@ local kit_rows = nil   -- core_id -> kit.cores row
 local kit_error = false
 local machines = nil   -- core_id -> admitted host computer
 local built_in = {}    -- core_id -> true when the host fills its firmware
+local bios_sizes = {}  -- system -> size -> true: files in that system's BIOS folder
 local hardware_loaded = false
 local host_answered = false -- the last hardware read reached the host
 local titles = nil     -- family id -> number of titles
@@ -155,9 +156,21 @@ function M.host_starts(kit_row, firmware)
   return kit_row.abi == "fes.computer" and kit_row.block == "Needs host media delivery"
 end
 
+-- in_bios is true when a BIOS folder of a system the model plays holds a
+-- file of its package's firmware size: the host starts the model with it.
+local function in_bios(kit_row, variant)
+  local size = kit_row.firmware_size
+  if not size then return false end
+  for _, system in ipairs(variant.systems or {}) do
+    if (bios_sizes[system] or {})[size] then return true end
+  end
+  return false
+end
+
 -- State of one model: "ready", "firmware", "missing" (not on this kit) or
 -- "blocked", with the reason for "blocked".
-local function model_state(core_id)
+local function model_state(variant)
+  local core_id = variant.id
   local lib = machines and machines[core_id]
   if lib then
     if lib.ready then return "ready" end
@@ -169,7 +182,10 @@ local function model_state(core_id)
     -- lack here is a game.
     if kit_row.launchable or (kit_row.cartridge and kit_row.needs == "unsupported") then return "ready" end
     if host_answered and M.host_starts(kit_row, built_in) then return "ready" end
-    if kit_row.needs == "firmware" then return "firmware" end
+    if kit_row.needs == "firmware" then
+      if host_answered and in_bios(kit_row, variant) then return "ready" end
+      return "firmware"
+    end
     if kit_row.needs == "unavailable" then return "missing" end
     return "blocked", kit_row.block ~= "" and kit_row.block or nil
   end
@@ -209,7 +225,7 @@ function M.state(f)
   if overfull[f.id] then return "blocked", "Too many systems to check", f.variants[1].id end
   local firmware, blocked, reason, any = nil, nil, nil, nil
   for _, v in ipairs(f.variants) do
-    local state, why = model_state(v.id)
+    local state, why = model_state(v)
     if state == "ready" then return "ready", nil, v.id end
     if state == "firmware" and not firmware then firmware = v.id end
     if state == "blocked" and not blocked then blocked, reason = v.id, why end
@@ -273,7 +289,7 @@ function M.details(f)
   local settled = M.settled()
   local family_state = not settled and M.state(f)
   for _, v in ipairs(f.variants) do
-    local state, why = model_state(v.id)
+    local state, why = model_state(v)
     if not settled and not (family_state == "ready" and machines and machines[v.id] and machines[v.id].ready) then
       state, why = "checking", nil
     end
@@ -511,6 +527,7 @@ local function read_hardware(gen)
     machines, hardware_loaded = {}, true
     host_answered = err == nil
     built_in = (not err and value.built_in_firmware) or {}
+    bios_sizes = (not err and value.bios_sizes) or {}
     if not err then
       for _, computer in ipairs(value.computers or {}) do
         if computer.core_id and computer.core_id ~= "" then
