@@ -81,7 +81,7 @@ func corePackageSelectionRecordNameForTest(coreID string) string {
 }
 
 func TestCorePackageSelectionSupportsSelectedFESPackageCores(t *testing.T) {
-	for _, coreID := range []string{"fes.menu", "fes.pong", "fes.zx81", "fes.coleco", "fes.c64", "fes.spectrum", "fes.ramtest", "fes.atari-st", "fes.custom-core"} {
+	for _, coreID := range []string{"fes.menu", "fes.pong", "fes.zx81", "fes.c64", "fes.spectrum", "fes.ramtest", "fes.atari-st", "fes.custom-core"} {
 		t.Run(coreID, func(t *testing.T) {
 			directory, record, selection := packageSelectionFixtureForCore(t, coreID)
 			cache := t.TempDir()
