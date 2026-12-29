@@ -37,7 +37,7 @@ func (p *model3Port) Read32(offset uint32) (uint32, error) {
 	}
 	switch offset {
 	case 0x00, 0x04, 0x08, 0x0c, 0x10:
-		return load32(model3Base + uintptr(offset)), nil
+		return load32(uintptr(model3Base) + uintptr(offset)), nil
 	}
 	return 0, errors.New("DE25: invalid Model 3 read")
 }
@@ -46,7 +46,7 @@ func (p *model3Port) Write32(offset, value uint32) error {
 	if p.active && offset&3 == 0 {
 		switch offset {
 		case 0x04, 0x08, 0x0c:
-			store32(model3Base+uintptr(offset), value)
+			store32(uintptr(model3Base)+uintptr(offset), value)
 			return nil
 		}
 	}

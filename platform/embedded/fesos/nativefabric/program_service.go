@@ -191,8 +191,9 @@ type programService struct {
 	pendingZX81Frozen    bool
 	pendingMu            sync.Mutex
 	pendingFlushMu       sync.Mutex
-	pendingCoreCaptures  []pendingCoreCapture
-	pendingMediaCaptures []pendingMediaCapture
+	pendingCoreCaptures   []pendingCoreCapture
+	pendingMediaCaptures  []pendingMediaCapture
+	pendingModel3Captures []pendingModel3Capture
 	mediaUnits           [cg.FesCoreMediaUnitCount]programMediaUnitState
 	skipPersistence   bool
 	devMode           bool
@@ -341,12 +342,14 @@ func (p *programService) flushPendingPersistenceLocked(ctx context.Context) erro
 	p.pendingMu.Lock()
 	cores := append([]pendingCoreCapture(nil), p.pendingCoreCaptures...)
 	media := append([]pendingMediaCapture(nil), p.pendingMediaCaptures...)
+	m3 := append([]pendingModel3Capture(nil), p.pendingModel3Captures...)
 	p.pendingMu.Unlock()
-	if len(cores) == 0 && len(media) == 0 {
+	if len(cores) == 0 && len(media) == 0 && len(m3) == 0 {
 		return nil
 	}
 	var remCores []pendingCoreCapture
 	var remMedia []pendingMediaCapture
+	var remM3 []pendingModel3Capture
 	var firstErr error
 	for _, c := range cores {
 		var saveErr error
@@ -371,11 +374,21 @@ func (p *programService) flushPendingPersistenceLocked(ctx context.Context) erro
 			}
 		}
 	}
+	for _, c := range m3 {
+		saveErr := p.store.SaveModel3Persistence(ctx, c.gameID, c.saved)
+		if saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+			remM3 = append(remM3, c)
+			if firstErr == nil {
+				firstErr = saveErr
+			}
+		}
+	}
 	p.pendingMu.Lock()
 	p.pendingCoreCaptures = remCores
 	p.pendingMediaCaptures = remMedia
+	p.pendingModel3Captures = remM3
 	p.pendingMu.Unlock()
-	if len(remCores) == 0 && len(remMedia) == 0 {
+	if len(remCores) == 0 && len(remMedia) == 0 && len(remM3) == 0 {
 		p.viewMu.Lock()
 		if p.view.State == ProgramReady {
 			p.view.Error = ""
@@ -759,7 +772,8 @@ func (p *programService) fail(err error) error {
 	}
 	if p.model3Loader != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err = errors.Join(err, p.stopModel3(ctx))
+		_, _, stopErr := p.stopModel3(ctx, false)
+		err = errors.Join(err, stopErr)
 		cancel()
 	}
 	if p.pc386NetServer != nil {
@@ -1221,6 +1235,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.publish(view)
 	finishTimeout := 5 * time.Second
 	if !p.skipPersistence {
+		if p.model3Loader != nil {
+			finishTimeout = 30 * time.Second
+		}
 		for u := 0; u <= 2; u++ {
 			if p.mediaUnits[u].mounted && !p.mediaUnits[u].writeProtected {
 				finishTimeout = 30 * time.Second
@@ -1262,6 +1279,16 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		data    []byte
 	}
 	var capturedCanonical [cg.FesCoreMediaUnitCount]capturedCanonicalMedia
+	var capturedModel3GameID string
+	var capturedModel3Saved *model3loader.Persistence
+	// Model 3 requires execution to remain outside reset while capturing EEPROM.
+	if p.model3Loader != nil {
+		var stopErr error
+		capturedModel3GameID, capturedModel3Saved, stopErr = p.stopModel3(control, true)
+		if stopErr != nil {
+			return ComputerObservation{}, p.fail(stopErr)
+		}
+	}
 	if p.computer != nil && !p.closed {
 		if m := p.computer.MisterShell(); m != nil {
 			if qErr := m.Quiesce(control); qErr != nil {
@@ -1415,11 +1442,6 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		}
 		p.ataServer = nil
 	}
-	if p.model3Loader != nil {
-		if stopErr := p.stopModel3(control); stopErr != nil {
-			return ComputerObservation{}, p.fail(stopErr)
-		}
-	}
 	if p.pc386NetServer != nil {
 		p.pc386NetServer.Stop()
 		p.pc386NetServer = nil
@@ -1561,6 +1583,17 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				}
 			}
 		}
+		if capturedModel3Saved != nil && capturedModel3GameID != "" {
+			if saveErr := p.store.SaveModel3Persistence(control, capturedModel3GameID, capturedModel3Saved); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+					return observed, p.fail(errors.Join(saveErr, leaseErr))
+				}
+				p.enqueuePendingModel3Capture(capturedModel3GameID, capturedModel3Saved)
+				if firstSaveErr == nil {
+					firstSaveErr = saveErr
+				}
+			}
+		}
 		view.State = ProgramReady
 		if firstSaveErr != nil {
 			view.Error = firstSaveErr.Error()
@@ -1585,6 +1618,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				if len(capturedMedia[u]) > 0 && capturedMediaKeys[u] != "" {
 					_ = p.store.SaveMedia(control, capturedMediaKeys[u], capturedMedia[u])
 				}
+			}
+			if capturedModel3Saved != nil && capturedModel3GameID != "" {
+				_ = p.store.SaveModel3Persistence(control, capturedModel3GameID, capturedModel3Saved)
 			}
 			if err := p.store.Quiesce(); err != nil {
 				return observed, p.fail(err)

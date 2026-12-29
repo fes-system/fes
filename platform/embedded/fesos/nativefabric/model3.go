@@ -48,23 +48,52 @@ func openModel3Loader(port *computerIO, kick func()) (*model3loader.Loader, erro
 	}, kick), nil
 }
 
-func (p *programService) stopModel3(ctx context.Context) error {
-	if p.model3Loader == nil {
+type pendingModel3Capture struct {
+	gameID string
+	saved  *model3loader.Persistence
+}
+
+func cloneModel3Persistence(src *model3loader.Persistence) *model3loader.Persistence {
+	if src == nil {
 		return nil
+	}
+	cp := *src
+	return &cp
+}
+
+func (p *programService) enqueuePendingModel3Capture(gameID string, saved *model3loader.Persistence) {
+	cp := pendingModel3Capture{
+		gameID: gameID,
+		saved:  cloneModel3Persistence(saved),
+	}
+	p.pendingMu.Lock()
+	defer p.pendingMu.Unlock()
+	for i, existing := range p.pendingModel3Captures {
+		if existing.gameID == gameID {
+			p.pendingModel3Captures[i] = cp
+			return
+		}
+	}
+	p.pendingModel3Captures = append(p.pendingModel3Captures, cp)
+}
+
+func (p *programService) stopModel3(ctx context.Context, persist bool) (string, *model3loader.Persistence, error) {
+	if p.model3Loader == nil {
+		return "", nil, nil
 	}
 	loader := p.model3Loader
 	gameID := p.model3GameID
-	persist := !p.skipPersistence && p.store != nil && gameID != ""
+	wantPersist := persist && !p.skipPersistence && p.store != nil && gameID != ""
 	p.model3Loader = nil
 	p.model3Saved = nil
 	p.model3GameID = ""
 
-	saved, stopErr := loader.StopAndSave(ctx, persist)
+	saved, stopErr := loader.StopAndSave(ctx, wantPersist)
 	if stopErr != nil {
-		return stopErr
+		return "", nil, stopErr
 	}
-	if persist && saved != nil && (saved.HasBackupRAM || saved.HasEEPROM) {
-		return p.store.SaveModel3Persistence(ctx, gameID, saved)
+	if wantPersist && saved != nil && (saved.HasBackupRAM || saved.HasEEPROM) {
+		return gameID, saved, nil
 	}
-	return nil
+	return "", nil, nil
 }

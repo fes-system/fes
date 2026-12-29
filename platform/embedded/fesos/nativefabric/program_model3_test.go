@@ -16,6 +16,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/fat"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
@@ -34,8 +35,9 @@ type model3MockHW struct {
 	clearStatus  uint32
 	regs         map[uint32]uint32
 	bank         map[uint32]uint32
-	eeprom       [cg.FesDe25Model3LoaderEepromWords]uint16
-	isHeld       func() bool
+	eeprom              [cg.FesDe25Model3LoaderEepromWords]uint16
+	isHeld              func() bool
+	eepromReadWhileHeld bool
 }
 
 func newModel3MockHW() *model3MockHW {
@@ -63,12 +65,19 @@ func (m *model3MockHW) Read32(off uint32) (uint32, error) {
 			case cg.FesDe25Model3LoaderIdOffset:
 				return cg.FesDe25Model3LoaderId, nil
 			case cg.FesDe25Model3LoaderStatusOffset:
+				if m.isHeld != nil && m.isHeld() {
+					return m.status &^ cg.FesDe25Model3LoaderStatusRunning, nil
+				}
 				return m.status, nil
 			case cg.FesDe25Model3LoaderCfgOffset:
 				return m.cfg, nil
 			case cg.FesDe25Model3LoaderClearStatusOffset:
 				return m.clearStatus, nil
 			case cg.FesDe25Model3LoaderEepDataOffset:
+				if m.isHeld != nil && m.isHeld() {
+					m.eepromReadWhileHeld = true
+					return 0, nil
+				}
 				idx := m.regs[cg.FesDe25Model3LoaderEepCtrlOffset] & 0x3F
 				return uint32(m.eeprom[idx]), nil
 			default:
@@ -345,6 +354,9 @@ func TestModel3AdmissionLoadInputAndPersistence(t *testing.T) {
 	if _, stopErr := target.Stop(ctx); stopErr != nil {
 		t.Fatal(stopErr)
 	}
+	if hw.eepromReadWhileHeld {
+		t.Fatal("Model 3 EEPROM was read while execution reset was held")
+	}
 	persisted, err := store.LoadModel3Persistence(ctx, "vf3")
 	if err != nil || persisted == nil || persisted.EEPROM[5] != 0x55AA || binary.LittleEndian.Uint32(persisted.BackupRAM[:4]) != 0x11223344 {
 		t.Fatalf("persisted Model 3 state mismatch: err=%v ok=%v", err, persisted != nil)
@@ -367,5 +379,153 @@ func TestModel3AdmissionLoadInputAndPersistence(t *testing.T) {
 	}
 	if _, stopErr := target.Stop(ctx); stopErr != nil {
 		t.Fatal(stopErr)
+	}
+}
+
+type failSaveLibraryFS struct {
+	*libraryTestFS
+	failWrite error
+}
+
+func (f *failSaveLibraryFS) ReplaceFile(ctx context.Context, name string, data []byte) error {
+	if f.failWrite != nil {
+		return f.failWrite
+	}
+	return f.libraryTestFS.ReplaceFile(ctx, name, data)
+}
+
+func TestModel3StopRetainsPendingPersistenceAcrossNoSpace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loader, err = loader.WithDE25StandardScanout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.f.loader = loader
+	r.f.s.state.loader = loader
+
+	fsWrap := &failSaveLibraryFS{
+		libraryTestFS: &libraryTestFS{rwStandardFS: &rwStandardFS{MapFS: fstest.MapFS{}}},
+	}
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	store, err := packagestore.New(fsWrap, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetLibraryDataRoots(packagestore.FESData3CoreDataRoot, packagestore.FESData3MediaDataRoot, packagestore.FESData3StagedDiskImagesRoot); err != nil {
+		t.Fatal(err)
+	}
+	r.f.s.state.store = store
+
+	m3Spec := runtimeadmission.DE25StandardCore{
+		ID: protocol.Model3Core,
+		Interfaces: []runtimeadmission.DE25StandardInterface{
+			{ID: cg.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+			{ID: runtimeadmission.DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+			{ID: runtimeadmission.DE25Model3LoaderInterfaceID, Major: 1, Minor: 0, Required: true},
+		},
+		ABIMinor:  0,
+		Gamepad:   true,
+		HPSWindow: true,
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, m3Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	m3Pkg := files[req.Path]
+
+	caps := uint32(cg.FesComputerCapabilityVideoFixed720p60 |
+		cg.FesComputerCapabilityKeyboardHid |
+		cg.FesComputerCapabilityGamepadPorts |
+		cg.FesComputerCapabilityAudioPcmS16Stereo48k |
+		cg.FesComputerCapabilityVideoSessionDisplay |
+		cg.FesComputerCapabilityMemoryHpsDdr)
+	m3Port := newStandardMockPort(r.f.cpu.computerCPU, 0, caps, "0123456789abcdef0123456789abcdef", 0)
+	r.f.cpu.port = m3Port
+	hw := newModel3MockHW()
+	hw.isHeld = func() bool { return m3Port.held }
+	r.f.loader.boot.cpu = &model3TestCPU{
+		batchedStandardCPU: &batchedStandardCPU{reloadCPU: r.f.cpu, port: m3Port},
+		hw:                 hw,
+	}
+
+	winMem := &fakeWindowMem{buf: make([]byte, cg.FesDe25HpsWindowSpan)}
+	winIO := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := r.f.s.SetHPSWindowOpener(func(ctx context.Context, gen, span uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{
+			Base: 0x2000_0000, Span: uint64(len(winMem.buf)), Generation: gen,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, controller := newProgramNetwork(t)
+	if err := r.f.s.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewProgramBackend(r.f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := controllableProgramTarget{
+		programTarget: programTarget{r.f.s, r.f.s.Status().Owner, testProgramBootID},
+		backend:       backend,
+	}
+
+	img, imgSHA, _ := buildTestModel3Stream(t)
+	if _, err := store.StageDiskImage(ctx, imgSHA, int64(len(img)), bytes.NewReader(img)); err != nil {
+		t.Fatal(err)
+	}
+	if _, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(m3Pkg)), bytes.NewReader(m3Pkg), req.PackageID, protocol.LibraryMachineBinding{
+		GameID:      "vf3",
+		Model3Image: imgSHA,
+	}); apiErr != nil {
+		t.Fatalf("LoadLibraryMachineCore(model3): %+v", apiErr)
+	}
+
+	hw.mu.Lock()
+	hw.eeprom[7] = 0xCAFE
+	hw.bank[cg.FesDe25Model3LoaderBackupRamOffset] = 0xDEADBEEF
+	hw.mu.Unlock()
+	fsWrap.failWrite = fat.ErrNoSpace
+
+	stStop, stopErr := target.Stop(ctx)
+	if stopErr == nil || stopErr.Code != protocol.CodeSaveFailed {
+		t.Fatalf("Stop with ErrNoSpace = (%+v, %+v), want CodeSaveFailed", stStop, stopErr)
+	}
+	if cur := r.f.s.Status(); cur.State != ProgramReady {
+		t.Fatalf("expected service to stay ProgramReady after recoverable Stop ErrNoSpace, got %s", cur.State)
+	}
+	if hw.eepromReadWhileHeld {
+		t.Fatal("Model 3 EEPROM was read while execution reset was held")
+	}
+
+	// While storage cannot accept the retained Model 3 capture, launching must fail cleanly.
+	if _, lErr := target.LoadLibraryMachineCore(ctx, int64(len(m3Pkg)), bytes.NewReader(m3Pkg), req.PackageID, protocol.LibraryMachineBinding{
+		GameID:      "vf3",
+		Model3Image: imgSHA,
+	}); lErr == nil {
+		t.Fatal("expected LoadLibraryMachineCore to refuse while Model 3 capture remains unflushed")
+	}
+
+	// Repair storage and retry Stop: retained Model 3 persistence flushes cleanly.
+	fsWrap.failWrite = nil
+	if stRetry, retryErr := target.Stop(ctx); retryErr != nil || stRetry.State != protocol.StateIdle {
+		t.Fatalf("Stop retry after clearing ErrNoSpace = (%+v, %+v)", stRetry, retryErr)
+	}
+	if cur := r.f.s.Status(); cur.Error != "" {
+		t.Fatalf("expected cleared service error after retry Stop, got %q", cur.Error)
+	}
+	persisted, err := store.LoadModel3Persistence(ctx, "vf3")
+	if err != nil || persisted == nil || persisted.EEPROM[7] != 0xCAFE || binary.LittleEndian.Uint32(persisted.BackupRAM[:4]) != 0xDEADBEEF {
+		t.Fatalf("persisted Model 3 state mismatch after retry: err=%v ok=%v", err, persisted != nil)
 	}
 }
