@@ -81,28 +81,38 @@ func mountTree(ctx context.Context, remote tree, source, dir string) (*Mount, er
 	return &Mount{Dir: dir, server: server, remote: remote}, nil
 }
 
-// Close unmounts the folder and logs off. A busy folder is detached lazily
-// so a stuck reader can't keep the kit from forgetting a share.
+// closeWait is how long Close waits for the server to answer the log-off. The
+// kit software's stop has 5 s in all before it is killed.
+const closeWait = 2 * time.Second
+
+// Close unmounts the folder and logs off, whoever still reads from it. This
+// process serves the folder and reads from it too: a thread left waiting for
+// an answer when the process ends waits for ever, not even SIGKILL ends it,
+// and the kit software can't restart. So the reads under way fail first.
 func (m *Mount) Close() error {
-	err := m.server.Unmount()
-	if err != nil {
-		if lazy := syscall.Unmount(m.Dir, syscall.MNT_DETACH); lazy == nil {
-			err = nil
-		}
-	}
+	err := detach(m.Dir)
 	done := make(chan struct{})
-	go func() { m.server.Wait(); close(done) }()
+	go func() {
+		defer close(done)
+		m.remote.Close()
+		m.server.Wait()
+	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(closeWait): // a dead server; nothing waits for it any more
 	}
-	m.remote.Close()
 	return err
 }
 
-// detachStale lazily unmounts whatever is mounted at dir: a host that was
-// killed leaves its FUSE mount behind with no server, and nothing can be
-// mounted over it. Unmounting a folder that is not a mount does nothing.
+// detachStale unmounts whatever is mounted at dir: a host that was killed
+// leaves its FUSE mount behind with no server, and nothing can be mounted
+// over it. Unmounting a folder that is not a mount does nothing.
 func detachStale(dir string) {
-	_ = syscall.Unmount(dir, syscall.MNT_DETACH)
+	_ = detach(dir)
+}
+
+// detach fails the requests under way (MNT_FORCE) and takes the mount off
+// dir, also while files in it are open.
+func detach(dir string) error {
+	return syscall.Unmount(dir, syscall.MNT_FORCE|syscall.MNT_DETACH)
 }

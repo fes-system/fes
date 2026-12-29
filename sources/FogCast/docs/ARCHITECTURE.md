@@ -3787,6 +3787,11 @@ survives, the shell posts `release_idle` so idle grants drop without stopping
 that play. A failed release is retried before the shell exits.
 Application shutdown releases its grants after input/session cleanup.
 
+When the kit host stops, it first cancels its scans, fails the reads under way
+on network shares and detaches every share (`Service.StopReading`). It reads
+the folders that it serves through FUSE itself, and a thread left waiting for
+its own answer would keep the ended process from going away.
+
 Tenfoot shows foreign lease ownership from the
 paired host's `/api/v1/health` target connection (`busy` plus owner). Tenfoot
 uses this paired response with the launcher bearer; it does not query the
