@@ -411,7 +411,6 @@
           "embed_patterns": [
             "sources/FogCast/catalog/arcademra/*.mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -459,7 +458,6 @@
             "sources/FogCast/catalog/arcademra/Wild Western.mra",
             "sources/FogCast/catalog/arcademra/Woodpecker (Set 1).mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -473,7 +471,6 @@
             "sources/FogCast/atarist",
             "sources/FogCast/catalog",
             "sources/FogCast/cmd/fes-software",
-            "sources/FogCast/contentpage",
             "sources/FogCast/corecatalog",
             "sources/FogCast/coreoptions",
             "sources/FogCast/corepackage",
@@ -545,7 +542,6 @@
           "embed_patterns": [
             "sources/FogCast/catalog/arcademra/*.mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -593,7 +589,6 @@
             "sources/FogCast/catalog/arcademra/Wild Western.mra",
             "sources/FogCast/catalog/arcademra/Woodpecker (Set 1).mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -607,7 +602,6 @@
             "sources/FogCast/atarist",
             "sources/FogCast/catalog",
             "sources/FogCast/cmd/fes-software",
-            "sources/FogCast/contentpage",
             "sources/FogCast/corecatalog",
             "sources/FogCast/coreoptions",
             "sources/FogCast/corepackage",
@@ -727,7 +721,6 @@
           "embed_patterns": [
             "sources/FogCast/catalog/arcademra/*.mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -775,7 +768,6 @@
             "sources/FogCast/catalog/arcademra/Wild Western.mra",
             "sources/FogCast/catalog/arcademra/Woodpecker (Set 1).mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -789,7 +781,6 @@
             "sources/FogCast/atarist",
             "sources/FogCast/catalog",
             "sources/FogCast/cmd/fes-update",
-            "sources/FogCast/contentpage",
             "sources/FogCast/corecatalog",
             "sources/FogCast/coreoptions",
             "sources/FogCast/corepackage",
@@ -862,7 +853,6 @@
           "embed_patterns": [
             "sources/FogCast/catalog/arcademra/*.mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -910,7 +900,6 @@
             "sources/FogCast/catalog/arcademra/Wild Western.mra",
             "sources/FogCast/catalog/arcademra/Woodpecker (Set 1).mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -924,7 +913,6 @@
             "sources/FogCast/atarist",
             "sources/FogCast/catalog",
             "sources/FogCast/cmd/fes-update",
-            "sources/FogCast/contentpage",
             "sources/FogCast/corecatalog",
             "sources/FogCast/coreoptions",
             "sources/FogCast/corepackage",
@@ -999,7 +987,6 @@
           "embed_patterns": [
             "sources/FogCast/catalog/arcademra/*.mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1047,7 +1034,6 @@
             "sources/FogCast/catalog/arcademra/Wild Western.mra",
             "sources/FogCast/catalog/arcademra/Woodpecker (Set 1).mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1061,7 +1047,6 @@
             "sources/FogCast/atarist",
             "sources/FogCast/catalog",
             "sources/FogCast/cmd/fogcast",
-            "sources/FogCast/contentpage",
             "sources/FogCast/corecatalog",
             "sources/FogCast/coreoptions",
             "sources/FogCast/corepackage",
@@ -1138,7 +1123,6 @@
           "embed_patterns": [
             "sources/FogCast/catalog/arcademra/*.mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1186,7 +1170,6 @@
             "sources/FogCast/catalog/arcademra/Wild Western.mra",
             "sources/FogCast/catalog/arcademra/Woodpecker (Set 1).mra",
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
-            "sources/FogCast/contentpage/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1200,7 +1183,6 @@
             "sources/FogCast/atarist",
             "sources/FogCast/catalog",
             "sources/FogCast/cmd/fogcast",
-            "sources/FogCast/contentpage",
             "sources/FogCast/corecatalog",
             "sources/FogCast/coreoptions",
             "sources/FogCast/corepackage",

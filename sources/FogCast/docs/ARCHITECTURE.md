@@ -2359,8 +2359,10 @@ file on the share makes the copy stale: the game starts from the share until
 it is copied again. A scan finds a change to the game's own file at once; the
 other files are looked at when the copies are checked. Copies are made one at
 a time in the background, after a favourite changes, after each scan and every
-five minutes for those that failed, and leave 64 MiB free on the card. A game that doesn't fit reports `no_space` and
-keeps starting from the share. Taking the favourite off removes the copy;
+five minutes for those that failed, and leave 1 GiB free on the card, so that
+a software update still has room for its download and its copy of the catalog.
+A game that doesn't fit reports `no_space` and keeps starting from the share.
+Taking the favourite off removes the copy;
 nothing on a share is ever changed. `GET` and `PUT {"enabled": bool}
 /api/v1/library/favorite-copies` read and set whether copies are made (on by
 default, Settings › Storage › Copy favourites); off keeps the copies there
