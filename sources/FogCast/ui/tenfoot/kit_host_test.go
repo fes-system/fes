@@ -999,6 +999,37 @@ func TestCartridgeCorePlaysASecondSystemByItsFileTypes(t *testing.T) {
 	}
 }
 
+// With the catalog's rows, a CD32 disc goes to the CD32 and a floppy to the
+// Amiga 1200, though both cores are of the system "amiga".
+func TestCartridgeCoreSortsAmigaDiscsFromFloppies(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
+	defer app.Stop()
+	row := func(id string, extensions ...string) corecatalog.CoreRecord {
+		return corecatalog.CoreRecord{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{
+			CoreID: id, System: "amiga", Origin: corecatalog.OriginFESNative,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: extensions},
+		}}
+	}
+	app.SetCoreRecords([]corecatalog.CoreRecord{row("fes.amiga-1200", ".adf"), row("fes.amiga-cd32", ".iso", ".cue")})
+	a1200, cd32 := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	app.localInstallKnown = true
+	app.localCartridges = map[string]string{"fes.amiga-1200": a1200, "fes.amiga-cd32": cd32}
+	if pkg, ok := app.cartridgeCoreLocked("amiga-cd32"); !ok || pkg != cd32 {
+		t.Errorf("disc: %q, %v", pkg, ok)
+	}
+	if pkg, ok := app.cartridgeCoreLocked("amiga"); !ok || pkg != a1200 {
+		t.Errorf("floppy: %q, %v", pkg, ok)
+	}
+	if _, ok := app.cartridgePackageLocked("fes.amiga-cd32", "amiga"); ok {
+		t.Error("the CD32 was offered a floppy")
+	}
+	if _, ok := app.cartridgePackageLocked("fes.amiga-1200", "amiga-cd32"); ok {
+		t.Error("the Amiga 1200 was offered a disc")
+	}
+}
+
 // The system view's Start names its model: that core's package plays a
 // cartridge only when it boots one and its catalog system is the game's.
 func TestCartridgePackageNamesTheChosenCore(t *testing.T) {
