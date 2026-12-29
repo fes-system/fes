@@ -45,12 +45,24 @@ func (d *Device) WriteBlock(block int, data []byte) error {
 	return err
 }
 
-// Card is the backup file on the card's FAT partition.
-type Card struct{ Path string }
+// Card is the directory for backups on the card's FAT partition.
+type Card struct{ Directory string }
+
+// Unknown implements Backup.
+func (c Card) Unknown() (found []string) {
+	paths, _ := filepath.Glob(filepath.Join(c.Directory, unknownName("*")))
+	for _, path := range paths {
+		sha := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "flash-"), ".bin")
+		if len(sha) == 64 {
+			found = append(found, sha)
+		}
+	}
+	return found
+}
 
 // Load implements Backup.
-func (c Card) Load(sha string) ([]byte, error) {
-	file, err := os.Open(c.Path)
+func (c Card) Load(name, sha string) ([]byte, error) {
+	file, err := os.Open(filepath.Join(c.Directory, name))
 	if err != nil {
 		return nil, err
 	}
@@ -68,17 +80,17 @@ func (c Card) Load(sha string) ([]byte, error) {
 }
 
 // Save implements Backup. An intact copy from an earlier try is kept.
-func (c Card) Save(data []byte, sha string) error {
-	if _, err := c.Load(sha); err == nil {
+func (c Card) Save(name string, data []byte, sha string) error {
+	if _, err := c.Load(name, sha); err == nil {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(c.Path), 0o755); err != nil {
+	if err := os.MkdirAll(c.Directory, 0o755); err != nil {
 		return err
 	}
-	if err := writeFile(c.Path, data); err != nil {
+	if err := writeFile(filepath.Join(c.Directory, name), data); err != nil {
 		return err
 	}
-	if _, err := c.Load(sha); err != nil {
+	if _, err := c.Load(name, sha); err != nil {
 		return fmt.Errorf("read back: %w", err)
 	}
 	return nil
@@ -119,12 +131,19 @@ const requestText = `FES flash setup, for a board without a network
 
 FES has to change the board's start-up memory (flash) once.
 Until then the board starts only Terasic's own software.
-The old contents are saved on this card first, in fes/factory-flash.bin.
+The old contents are saved on this card first, in the folder fes.
 
-To allow the change, replace no with yes in the next line, save this file,
-put the card back in the board and switch it on.
+To allow the change, replace no with yes in one of the two lines below, save
+this file, put the card back in the board and switch it on.
+
+For a new board, with Terasic's own contents:
 
 INSTALL = no
+
+For a board on which other software has changed the start-up memory. That
+software may not start any more then:
+
+REPLACE = no
 
 Do not switch the board off while its light marked HPS_LED blinks fast.
 When HPS_LED stays on, switch the power off and on again.
@@ -132,27 +151,52 @@ When HPS_LED stays on, switch the power off and on again.
 Last result: %s
 `
 
-// TakeRequest says whether the user allowed the change in the file on the
-// card. It sets the answer back to no first, so one yes starts one change.
-func TakeRequest(path string) (bool, error) {
+// Request is what the user allowed in the file on the card. The two are apart,
+// so that a yes for a new board never replaces another project's contents.
+type Request struct{ Install, Replace bool }
+
+// ReadRequest reads the answers and leaves them there. It makes the file if it
+// is missing, or if it is an older one without the second question.
+func ReadRequest(path string) (Request, error) {
+	var request Request
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, WriteResult(path, "nothing done yet")
+		return request, WriteResult(path, "nothing done yet")
 	}
 	if err != nil || len(data) > 64<<10 {
-		return false, err
+		return request, err
 	}
-	answer := false
+	asksBoth := false
 	for _, line := range strings.Split(string(data), "\n") {
 		key, value, found := strings.Cut(line, "=")
-		if found && strings.EqualFold(strings.TrimSpace(key), "install") {
-			answer = strings.EqualFold(strings.TrimSpace(value), "yes")
+		if !found {
+			continue
+		}
+		yes := strings.EqualFold(strings.TrimSpace(value), "yes")
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "install":
+			request.Install = yes
+		case "replace":
+			request.Replace, asksBoth = yes, true
 		}
 	}
-	if !answer {
-		return false, nil
+	if !asksBoth && !request.Install && !Pending(path) {
+		return request, WriteResult(path, "nothing done yet")
 	}
-	return true, WriteResult(path, started)
+	return request, nil
+}
+
+// TakeRequest reads the answers and sets them back to no, so one yes starts one
+// change.
+func TakeRequest(path string) (Request, error) {
+	request, err := ReadRequest(path)
+	if err != nil || request == (Request{}) {
+		return Request{}, err
+	}
+	if err := WriteResult(path, started); err != nil {
+		return Request{}, err
+	}
+	return request, nil
 }
 
 const started = "started, not finished"
@@ -175,7 +219,7 @@ func Pending(path string) bool {
 	return false
 }
 
-// WriteResult writes the file with the answer no and the last result.
+// WriteResult writes the file with the answers no and the last result.
 func WriteResult(path, result string) error {
 	text := fmt.Sprintf(requestText, result)
 	return writeFile(path, []byte(strings.ReplaceAll(text, "\n", "\r\n")))

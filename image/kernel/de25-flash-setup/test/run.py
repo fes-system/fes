@@ -147,9 +147,9 @@ class Machine:
         subprocess.run([shutil.which('mkfs.vfat') or '/usr/sbin/mkfs.vfat', '-F', '16', str(self.card)], check=True, stdout=subprocess.DEVNULL)
         self.allow(answer)
 
-    def allow(self, answer='yes', last='please'):
+    def allow(self, answer='yes', last='please', replace='no'):
         subprocess.run(['mcopy', '-o', '-i', str(self.card), '-', '::FLASH-SETUP.TXT'],
-                       input=f'INSTALL = {answer}\r\nLast result: {last}\r\n'.encode(), check=True)
+                       input=f'INSTALL = {answer}\r\nREPLACE = {replace}\r\nLast result: {last}\r\n'.encode(), check=True)
 
     def start(self, **settings):
         self.runs += 1
@@ -175,8 +175,8 @@ class Machine:
             file.seek(FLASH_AT)
             return file.read(table.SIZE)
 
-    def backup(self):
-        return subprocess.run(['mcopy', '-i', str(self.card), '::fes/factory-flash.bin', '-'],
+    def backup(self, name='factory-flash.bin'):
+        return subprocess.run(['mcopy', '-i', str(self.card), f'::fes/{name}', '-'],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
 
     def remove(self):
@@ -202,7 +202,8 @@ def cases(args, factory, target, manifest, inside, outside, header):
     head = slice(header, header + table.BLOCK)
 
     def driver():
-        machine = Machine(args, 'driver', factory)
+        # One block holds something that no table knows.
+        machine = Machine(args, 'driver', bytes(foreign))
         log = machine.start(part='driver', block=hex(inside), outside=hex(outside), header=hex(header))
         end = re.search(r'TESTS END: (\d+) run, (\d+) failed', log)
         return machine, bool(end) and end[2] == '0' and int(end[1]) > 30
@@ -233,11 +234,12 @@ def cases(args, factory, target, manifest, inside, outside, header):
         return machine, (good and between != target and clean(log) and 'RESULT installed' in log
                          and machine.flash() == target)
 
-    def not_ours(name, flash, page, answer='yes'):
-        machine = Machine(args, name, flash, answer)
-        log = machine.start()
+    def not_ours(name, flash):
+        """The processor starts first: nothing is held up. A yes for a new board doesn't count."""
+        machine = Machine(args, name, flash)
+        log = machine.start(to_the_end=1)
         return machine, (clean(log) and going_on(log) and 'flash: ' not in log and machine.flash() == flash
-                         and ('only the page can help' in log) == page)
+                         and 'PAGE AT NORMAL START: closed, before: closed' in log)
 
     def checked_for_nothing():
         """The power went off after the last write: full check with the page, which closes before the normal start."""
@@ -255,11 +257,40 @@ def cases(args, factory, target, manifest, inside, outside, header):
         return machine, (clean(log) and going_on(log) and 'flash: ' not in log and machine.flash() == target
                          and 'power has to be switched off and on' in log and 'PAGE AT THE END: open' in log)
 
-    def unknown(flash):
-        machine = Machine(args, 'unknown', flash)
+    def unknown(name, flash):
+        """The FPGA starts first: the page waits for the button. A yes for a new board doesn't count."""
+        machine = Machine(args, name, flash)
+        log = machine.start(wait=90)
+        return machine, (clean(log) and 'NORMAL START' not in log and 'flash: unknown' in log
+                         and 'the yes was for other contents' in log and 'PAGE AT THE END: open' in log
+                         and 'starting the change' not in log and machine.flash() == flash)
+
+    def saved(flash):
+        return f'flash-{hashlib.sha256(flash).hexdigest()}.bin'
+
+    def replace(name, flash, result='RESULT installed', after=target, **settings):
+        """The user's yes on the card replaces unknown contents, once, with a copy of them on the card."""
+        machine = Machine(args, 'replace-' + name, flash, 'no')
+        machine.allow('no', replace='yes')
+        log = machine.start(**settings)
+        good = (clean(log) and result in log and 'NORMAL START' not in log
+                and machine.flash() == after and machine.backup(saved(flash)) == flash)
+        if after == target:
+            again = machine.start()
+            good = good and going_on(again) and 'PAGE AT NORMAL START: closed, before: closed' in again
+        return machine, good
+
+    def replace_cut(flash, number, point):
+        machine = Machine(args, f'replace-cut-{number}-{point}', flash, 'no')
+        machine.allow('no', replace='yes')
+        log = machine.start(cut=number, cut_point=point)
+        between = machine.flash()
+        good = 'STUB: power cut' in log and 'TESTS END' not in log and machine.backup(saved(flash)) == flash
+        if between == flash:
+            machine.allow('no', replace='yes')
         log = machine.start()
-        return machine, (clean(log) and going_on(log) and 'flash: unknown' in log
-                         and 'PAGE AT THE END: open' in log and 'only the page can help' in log and machine.flash() == flash)
+        return machine, (good and between != target and clean(log) and 'RESULT installed' in log
+                         and machine.flash() == target)
 
     def broken(name, **settings):
         """Whatever fails, the normal software starts and the flash stays."""
@@ -322,11 +353,20 @@ def cases(args, factory, target, manifest, inside, outside, header):
     yield 'factory, no yes: waits', waiting
     yield 'changed, but its end not noted: full check, page closed, normal start', checked_for_nothing
     yield 'changed, only restarted: normal start, page', not_switched_off
-    yield 'one changed bit elsewhere: normal start, page', lambda: unknown(bytes(foreign))
-    yield 'older FES contents: normal start', lambda: not_ours('older', bytes(older), False)
-    yield 'other FPGA-first contents: normal start, page', lambda: not_ours('fpga-first', fpga_first, True)
+    older = bytes(older)
+    yield 'one changed bit elsewhere: page waits', lambda: unknown('unknown', bytes(foreign))
+    yield 'other FPGA-first contents: page waits', lambda: unknown('fpga-first', fpga_first)
+    yield 'older FES contents: normal start', lambda: not_ours('older', older)
+    yield 'older FES contents: replaced after a yes', lambda: replace('older', older)
+    yield 'other FPGA-first contents: replaced after a yes', lambda: replace('fpga-first', fpga_first)
+    # The first changes are the new main image, the last ones the old one's name.
+    for number in (1, 2, blanked // 2, blanked // 2 + 1, blanked):
+        yield f'power cut in erase or write {number} of a replacement', lambda number=number: replace_cut(older, number, number // 2 % 2)
+    yield 'replacement keeps failing: unknown contents back', lambda: replace(
+        'restore', older, 'RESULT restored', older, fault=2, fcmd=5, fat=blanked // 4, ftimes=3)
     for path in args.contents:
-        yield f'saved contents {path.name}: normal start', lambda path=path: not_ours('saved-' + path.stem, path.read_bytes(), False)
+        yield f'saved contents {path.name}: normal start', lambda path=path: not_ours('saved-' + path.stem, path.read_bytes())
+        yield f'saved contents {path.name}: replaced after a yes', lambda path=path: replace('saved-' + path.stem, path.read_bytes())
     for name in ('no-module', 'no-program', 'crash', 'hang', 'no-data', 'no-reply'):
         yield f'{name}: normal start', lambda name=name: broken(name, broken=name)
     for name in ('other-kernel', 'no-build-id', 'no-record'):

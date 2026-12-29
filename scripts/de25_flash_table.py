@@ -6,8 +6,9 @@ the known factory contents, and the contents after setup. --order lists the
 address ranges in the order in which they are written, and must cover every
 block that differs. A range named with --header-last (by its first address) is
 a firmware copy: its first block is made blank first and written last, so a cut
-in between leaves a copy that is plainly unusable. Outputs: fes_flash_table.h for the driver, manifest.json
-for the installer.
+in between leaves a copy that is plainly unusable. The first range is the new main image. Outputs:
+fes_flash_table.h for the driver, with the new contents of every block, because a flash that holds
+neither set can differ anywhere, and manifest.json for the installer.
 """
 import argparse
 import hashlib
@@ -50,8 +51,8 @@ def make(factory, target, ranges, headers=()):
                 raise ValueError(f'the first block at {first:#x} does not change')
             blocks = blocks[1:] + blocks[:1]
         if blocks:
-            parts.append((header_last, blocks))
-    order = [n for _, blocks in parts for n in blocks]
+            parts.append((header_last, first // BLOCK, end // BLOCK, blocks))
+    order = [n for *_, blocks in parts for n in blocks]
     if set(headers) - {first for first, _ in ranges}:
         raise ValueError('--header-last names no range')
     if len(order) != len(set(order)):
@@ -60,12 +61,12 @@ def make(factory, target, ranges, headers=()):
         raise ValueError('blocks outside the given ranges differ: '
                          + ', '.join(hex(n * BLOCK) for n in sorted(changed - set(order))[:8]))
     return {
-        'format': 1,
+        'format': 2,
         'factory_sha256': digest(factory),
         'target_sha256': digest(target),
-        'parts': [{'header_last': header_last, 'blocks': [
+        'parts': [{'header_last': header_last, 'first': first, 'end': end, 'blocks': [
             {'block': n, 'factory_sha256': digest(factory[n * BLOCK:(n + 1) * BLOCK])}
-            for n in blocks]} for header_last, blocks in parts],
+            for n in blocks]} for header_last, first, end, blocks in parts],
     }
 
 
@@ -76,13 +77,12 @@ def header(manifest, target):
              f'/* factory {manifest["factory_sha256"]} */',
              f'/* target  {manifest["target_sha256"]} */',
              'static const struct fes_flash_block fes_flash_table[] = {']
-    rows = [(row, part['header_last'] and row is part['blocks'][-1])
-            for part in manifest['parts'] for row in part['blocks']]
-    for row, header_block in sorted(rows, key=lambda item: item[0]['block']):
-        n = row['block']
-        lines.append(f'\t{{ {n}, {c_bytes(row["factory_sha256"])},\n\t  '
-                     f'{c_bytes(digest(target[n * BLOCK:(n + 1) * BLOCK]))}, '
-                     f'{"true" if header_block else "false"} }},')
+    factory = {row['block']: row['factory_sha256'] for part in manifest['parts'] for row in part['blocks']}
+    headers = {part['first'] for part in manifest['parts'] if part['header_last']}
+    for n in range(SIZE // BLOCK):
+        new = digest(target[n * BLOCK:(n + 1) * BLOCK])
+        lines.append(f'\t{{ {c_bytes(factory.get(n, new))},\n\t  {c_bytes(new)}, '
+                     f'{"true" if n in headers else "false"} }}, /* {n} */')
     return '\n'.join(lines + ['};', ''])
 
 
