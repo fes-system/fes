@@ -68,23 +68,25 @@ inclusion.
 
 ## Observe broad video-part producers
 
-The Coleco raster/native and Atari ST video-part producers still use their
-original broad source roots. The separate observation driver runs their
-unchanged entry points and records Python read attempts and directory
+The Atari ST video-part producer, in
+[fes-atari-st](https://github.com/fes-system/fes-atari-st), still uses its
+original broad source roots. The separate observation driver runs its
+unchanged entry point and records Python read attempts and directory
 listings alongside the existing successful compiler trace events. It lives
 outside the producer source roots, so the observer itself does not change a
-video-part recipe key. For example, from a clean private FES worktree:
+video-part recipe key. For example, from a tree that holds the family's
+producer:
 
 ```sh
 cd sources/misteross
-python3 tools/audit_video_part_reads.py --producer coleco --root "$PWD" \
+python3 tools/audit_video_part_reads.py --producer atari-st --root "$PWD" \
   --output /path/to/new/observation -- --shell /path/to/sealed-shell-output \
   --package /path/to/sealed-shell-package --variant direct --cache-root /path/to/cache
 ```
 
 This runs a real part build, including the normal authenticated toolchain and
 GPU lease. Use isolated build and artifact locations. Run direct and
-scanlines for both Coleco profiles and for Atari ST (`--producer atari-st`).
+scanlines.
 `python-reads.jsonl` contains attempted operations, including failed opens;
 `compiler-reads.jsonl` contains events from the existing compiler tracer.
 Reads made by `source_input_closure` through `read_execution_data` carry the

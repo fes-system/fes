@@ -42,9 +42,6 @@ Runtime and host software are merged and selected for integration. They
 use 32-bit lengths and offsets, ordered 512-byte chunks and CRC32/IEEE, while
 keeping legacy blob 1.0 unchanged. The stream contract guarantees 1..32768
 bytes; the runtime separately checks the active endpoint's observed capacity.
-The selected Coleco application uses the same stream contract with two
-controller ports and keypads. Its 32 KiB cartridge aperture maps CPU addresses
-`0x8000–0xffff`; images above 16 KiB return `0xff` beyond their committed size.
 Component diagnostics and image validation are different evidence. The
 current standing of each package is [core status](core-status.md).
 

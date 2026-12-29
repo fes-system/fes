@@ -932,7 +932,15 @@ where the games page puts it). Most Amiga Kickstarts have one size, so there a
 known image goes by its SHA-1 to the model it starts, and is never taken for
 another model (`fogcast/amiga_kickstart.go`). The host takes such an image also
 from a zip, from a zip of the machine's two ROM chips, and from a file that
-holds a 256 KiB image twice. Firmware chosen for such an entry, there or in
+holds a 256 KiB image twice. An Amiga with a hard disk and Kickstart 2.0 or
+newer also starts WHDLoad packages from its games folder: a `.lha`, a zip with
+one, or a zip of the game's files (one with a `.slave` in it). For these the
+host makes a small bootable hard disk image with the game, WHDLoad and the one
+Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
+WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
+BIOS folder, loose or in their archives (`WHDLoad_usr.lha`, `skick346.lha`). The
+same files always give the same image, so a game keeps its entry and its saves;
+another WHDLoad version makes a new one. Firmware chosen for such an entry, there or in
 the launch box, keeps it the kit host's (`SelectCoreEntryFirmware`), so the
 game's next start reuses it instead of making a second entry. The menu sees
 the same files: `GET /api/v1/library/hardware` sends `bios_sizes` (each
@@ -2366,9 +2374,9 @@ share; the scan skips the folder. The `local_copies` table (schema 34) records
 the name, size and time of every file each copy was made from, so a changed
 file on the share makes the copy stale: the game starts from the share until
 it is copied again. A scan finds a change to the game's own file at once; the
-other files are looked at when the copies are checked. Copies are made one at a time in the background, after a favourite
-changes, after each scan and every five minutes for those that failed, and
-leave 64 MiB free on the card. A game that doesn't fit reports `no_space` and
+other files are looked at when the copies are checked. Copies are made one at
+a time in the background, after a favourite changes, after each scan and every
+five minutes for those that failed, and leave 64 MiB free on the card. A game that doesn't fit reports `no_space` and
 keeps starting from the share. Taking the favourite off removes the copy;
 nothing on a share is ever changed. `GET` and `PUT {"enabled": bool}
 /api/v1/library/favorite-copies` read and set whether copies are made (on by
