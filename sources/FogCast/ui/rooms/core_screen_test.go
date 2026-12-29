@@ -1259,11 +1259,18 @@ func TestCoreScreenNamesAFolderTapeMachinesDriveACassette(t *testing.T) {
 }
 
 // A Spectrum that starts folder tapes names its empty drive for the tape its
-// catalog row takes ("Tape or snapshot"), not a cartridge.
+// catalog row takes (live wording "Tape, snapshot or disk"), not a cartridge.
 func TestCoreScreenNamesASpectrumsDriveATape(t *testing.T) {
 	svc := &fakeServices{games: []hostclient.Game{{ID: "spectrum-alpha", Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}}}
 	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.spectrum", PackageID: coreZXID, Cartridge: true}}}
-	r := loadCoreScreen(t, svc, "", "fes.spectrum", Options{Local: local})
+	live := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{
+			CoreID: "fes.spectrum", FamilyID: "spectrum", Label: "ZX Spectrum", System: "spectrum",
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".tzx", ".tap", ".z80", ".sna", ".dsk"}},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "ZX Spectrum", Media: "Tape, snapshot or disk"},
+		}}
+	}
+	r := loadCoreScreen(t, svc, "", "fes.spectrum", Options{Local: local, CorePresentations: live})
 	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
 	if !frameHas(f, "Tape") || frameHas(f, "Cartridge") {
 		t.Fatalf("Spectrum view names its drive wrongly:\n%s", frameText(f))
