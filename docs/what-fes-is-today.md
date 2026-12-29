@@ -179,6 +179,8 @@ CPS-2 also need the QSound data named by the MRA.
 
 DE25 Linux can also load a JTS16B MRA and its matching arcade set for the
 experimental Sega System 16B port. The kit test uses Golden Axe (set 6, US).
+[FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
+tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |
