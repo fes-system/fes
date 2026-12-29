@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -213,4 +214,46 @@ func TestFavoriteCopiesStopWithTheHost(t *testing.T) {
 	go f.copies.run(ctx)
 	f.StopReading()
 	<-f.copies.done
+}
+
+// A track replaced without a change to the sheet makes the copy stale too.
+func TestAChangedTrackIsCopiedAgain(t *testing.T) {
+	f := favoriteCopiesFixtureFor(t)
+	disc := f.ids["Racer (USA)/Racer.cue"]
+	f.favorite(t, disc, true)
+	track := filepath.Join(f.share.Path, "Racer (USA)", "Racer.bin")
+	if err := os.WriteFile(track, bytes.Repeat([]byte{7}, 20*2352), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.copies.sync(t.Context())
+	got, err := os.ReadFile(filepath.Join(f.source(t, disc), "Racer (USA)", "Racer.bin"))
+	if err != nil || got[0] != 7 || f.source(t, disc) == f.share.Path {
+		t.Fatalf("track copied again: %v, from %s", err, f.source(t, disc))
+	}
+	// With copying off a stale copy is not used, and not replaced.
+	if _, err := f.SetFavoriteCopies(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(track, bytes.Repeat([]byte{8}, 20*2352), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.copies.sync(t.Context())
+	if got := f.source(t, disc); got != f.share.Path {
+		t.Fatalf("stale copy still used: %s", got)
+	}
+}
+
+// A scan that finds a new file of the same size counts at once, before the
+// copies are looked at.
+func TestAScanEndsTheUseOfAnOldCopy(t *testing.T) {
+	f := favoriteCopiesFixtureFor(t)
+	game := f.ids["Other.chd"]
+	f.favorite(t, game, true)
+	if err := os.WriteFile(filepath.Join(f.share.Path, "Other.chd"), bytes.Repeat([]byte{7}, 5000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.scan(t)
+	if got := f.source(t, game); got != f.share.Path {
+		t.Fatalf("source = %q", got)
+	}
 }

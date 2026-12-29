@@ -2,7 +2,11 @@ package catalog
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"strings"
@@ -22,19 +26,28 @@ const currentCopySQL = "EXISTS (SELECT 1 FROM local_copies AS c WHERE c.game_id 
 const onlineSQL = "(l.online = 1 OR " + currentCopySQL + ")"
 
 // LocalCopy is one game's copy on the card. Current is false when the game's
-// file has changed since, or is no longer there.
+// file has changed since, or is no longer there. The catalog knows only a
+// game's own file, so whether its other files (tracks, ZIPs) are the ones
+// copied takes a look at them: Files is their GameFilesDigest.
 type LocalCopy struct {
-	GameID  string
-	Bytes   int64
-	Current bool
+	GameID     string
+	Bytes      int64
+	Current    bool
+	SourceSize int64
+	ModifiedNS int64
+	Files      string
 }
 
-// SetLocalCopy records that the files of game were copied, bytes in all.
-func (s *Store) SetLocalCopy(ctx context.Context, game Game, bytes int64) error {
+// SetLocalCopy records that files, the files of game, were copied.
+func (s *Store) SetLocalCopy(ctx context.Context, game Game, files []GameFile) error {
+	bytes := int64(0)
+	for _, file := range files {
+		bytes += file.Size
+	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO local_copies (game_id, source_size, modified_ns, bytes) VALUES (?, ?, ?, ?)
-		ON CONFLICT (game_id) DO UPDATE SET source_size = excluded.source_size, modified_ns = excluded.modified_ns, bytes = excluded.bytes`,
-		game.ID, game.Fingerprint.SourceSize, game.Fingerprint.ModifiedNS, bytes)
+		INSERT INTO local_copies (game_id, source_size, modified_ns, files, bytes) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (game_id) DO UPDATE SET source_size = excluded.source_size, modified_ns = excluded.modified_ns, files = excluded.files, bytes = excluded.bytes`,
+		game.ID, game.Fingerprint.SourceSize, game.Fingerprint.ModifiedNS, GameFilesDigest(files), bytes)
 	if err != nil {
 		return fmt.Errorf("record local copy of %q: %w", game.ID, err)
 	}
@@ -52,7 +65,7 @@ func (s *Store) RemoveLocalCopy(ctx context.Context, gameID string) error {
 // LocalCopies lists the copies.
 func (s *Store) LocalCopies(ctx context.Context) ([]LocalCopy, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT copies.game_id, copies.bytes, `+currentCopySQL+` AND g.source_state = ?
+		SELECT copies.game_id, copies.bytes, copies.source_size, copies.modified_ns, copies.files, `+currentCopySQL+` AND g.source_state = ?
 		FROM local_copies AS copies JOIN games AS g ON g.game_id = copies.game_id ORDER BY copies.game_id`, SourceStateAvailable)
 	if err != nil {
 		return nil, fmt.Errorf("list local copies: %w", err)
@@ -61,7 +74,7 @@ func (s *Store) LocalCopies(ctx context.Context) ([]LocalCopy, error) {
 	var out []LocalCopy
 	for rows.Next() {
 		var c LocalCopy
-		if err := rows.Scan(&c.GameID, &c.Bytes, &c.Current); err != nil {
+		if err := rows.Scan(&c.GameID, &c.Bytes, &c.SourceSize, &c.ModifiedNS, &c.Files, &c.Current); err != nil {
 			return nil, fmt.Errorf("list local copies: %w", err)
 		}
 		out = append(out, c)
@@ -69,11 +82,28 @@ func (s *Store) LocalCopies(ctx context.Context) ([]LocalCopy, error) {
 	return out, rows.Err()
 }
 
+// GameFile is one of the files a game is made of, by its path in the games
+// folder.
+type GameFile struct {
+	Name       string
+	Size       int64
+	ModifiedNS int64
+}
+
+// GameFilesDigest tells one state of a game's files from another.
+func GameFilesDigest(files []GameFile) string {
+	digest := sha256.New()
+	for _, file := range files {
+		fmt.Fprintf(digest, "%q %d %d\n", file.Name, file.Size, file.ModifiedNS)
+	}
+	return hex.EncodeToString(digest.Sum(nil))
+}
+
 // GameFiles lists the files game is made of, relative to root: its own first,
 // then the tracks of a cue or gdi sheet, the MAME zips of an arcade game, or
 // the parent set of a Neo Geo or Model 3 zip. Files that aren't there are
 // left out.
-func GameFiles(root Root, game Game) ([]string, error) {
+func GameFiles(root Root, game Game) ([]GameFile, error) {
 	directory, err := os.OpenRoot(root.Path)
 	if err != nil {
 		return nil, err
@@ -83,16 +113,24 @@ func GameFiles(root Root, game Game) ([]string, error) {
 	if game.System != protocol.Model3Platform {
 		own = game.RelativePath
 	}
-	files := []string{own}
+	info, err := directory.Stat(own)
+	if err != nil {
+		return nil, err
+	}
+	files := []GameFile{{own, info.Size(), info.ModTime().UnixNano()}}
 	seen := map[string]bool{own: true}
+	var unread error
 	add := func(name string) {
 		name, err := NormalizeRelativePath(name)
 		if err != nil || seen[name] {
 			return
 		}
-		if info, err := directory.Stat(name); err == nil && info.Mode().IsRegular() {
-			seen[name] = true
-			files = append(files, name)
+		seen[name] = true
+		info, err := directory.Stat(name)
+		if err == nil && info.Mode().IsRegular() {
+			files = append(files, GameFile{name, info.Size(), info.ModTime().UnixNano()})
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			unread = err
 		}
 	}
 	folder := path.Dir(own)
@@ -134,5 +172,5 @@ func GameFiles(root Root, game Game) ([]string, error) {
 			add(path.Join(folder, name))
 		}
 	}
-	return files, nil
+	return files, unread
 }

@@ -75,7 +75,7 @@ type FavoriteCopy struct {
 }
 
 type localCopyCatalog interface {
-	SetLocalCopy(context.Context, catalog.Game, int64) error
+	SetLocalCopy(context.Context, catalog.Game, []catalog.GameFile) error
 	RemoveLocalCopy(context.Context, string) error
 	LocalCopies(context.Context) ([]catalog.LocalCopy, error)
 }
@@ -95,7 +95,15 @@ type favoriteCopies struct {
 	copying  *DiscProgress
 	cancel   context.CancelFunc // stops the copy under way
 	problems []FavoriteCopyProblem
-	ready    map[string]bool // games with a current copy, as last seen
+	// ready has the games with a current copy, and the source file each was
+	// made from: a scan can find a newer one before the copies are checked.
+	ready map[string]copySource
+}
+
+type copySource struct{ size, modifiedNS int64 }
+
+func copySourceOf(game catalog.Game) copySource {
+	return copySource{game.Fingerprint.SourceSize, game.Fingerprint.ModifiedNS}
 }
 
 func (s *Service) startFavoriteCopies(dir string) {
@@ -112,7 +120,7 @@ func (s *Service) startFavoriteCopies(dir string) {
 
 func newFavoriteCopies(s *Service, store localCopyCatalog, dir string) *favoriteCopies {
 	c := &favoriteCopies{service: s, catalog: store, dir: dir, space: diskSpace, onShare: catalog.OnNetworkShare,
-		wake: make(chan struct{}, 1), done: make(chan struct{}), ready: map[string]bool{}}
+		wake: make(chan struct{}, 1), done: make(chan struct{}), ready: map[string]copySource{}}
 	var saved struct {
 		Off bool `json:"off"`
 	}
@@ -172,7 +180,7 @@ func (c *favoriteCopies) sync(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	keep, current := map[string]bool{}, map[string]bool{}
+	keep, current, digests := map[string]bool{}, map[string]copySource{}, map[string]string{}
 	changed := false
 	for _, copy := range copies {
 		if !slices.Contains(favorites, copy.GameID) || !isFolder(c.gameDir(copy.GameID)) {
@@ -183,7 +191,9 @@ func (c *favoriteCopies) sync(ctx context.Context) {
 			continue
 		}
 		keep[copy.GameID] = true
-		current[copy.GameID] = copy.Current
+		if copy.Current {
+			current[copy.GameID], digests[copy.GameID] = copySource{copy.SourceSize, copy.ModifiedNS}, copy.Files
+		}
 	}
 	// Whatever else lies here is a copy that was not finished, or one whose
 	// game has left the library.
@@ -208,34 +218,49 @@ func (c *favoriteCopies) sync(ctx context.Context) {
 		c.mu.Unlock()
 	}
 	defer report()
-	if !off {
-		games, err := c.service.catalog.GamesByIDs(ctx, favorites)
-		if err != nil {
-			return
+	games, err := c.service.catalog.GamesByIDs(ctx, favorites)
+	if err != nil {
+		return
+	}
+	for _, game := range games {
+		root, ok := c.service.libraryRoot(game.LibraryID)
+		if !ok || !c.onShare(root.Path) || game.State != catalog.SourceStateAvailable || !game.RootOnline {
+			continue
 		}
-		for _, game := range games {
-			root, ok := c.service.libraryRoot(game.LibraryID)
-			if !ok || current[game.ID] || !c.onShare(root.Path) || game.State != catalog.SourceStateAvailable || !game.RootOnline {
+		if digest, copied := digests[game.ID]; copied {
+			// Its own file is the one copied; a track or ZIP may not be.
+			files, err := catalog.GameFiles(root, game)
+			if err != nil || catalog.GameFilesDigest(files) == digest {
 				continue
 			}
-			err := c.copy(ctx, root, game)
-			if ctx.Err() != nil {
+			c.mu.Lock()
+			delete(c.ready, game.ID)
+			c.mu.Unlock()
+			if c.catalog.RemoveLocalCopy(ctx, game.ID) != nil {
 				return
 			}
-			switch {
-			case err == nil:
-				c.mu.Lock()
-				c.ready[game.ID] = true
-				c.mu.Unlock()
-				c.service.libraryChanged()
-			case errors.Is(err, context.Canceled): // no favourite any more, or turned off
-			case errors.Is(err, syscall.ENOSPC):
-				problems = append(problems, FavoriteCopyProblem{game.ID, game.Title, FavoriteCopyNoSpace})
-			default:
-				problems = append(problems, FavoriteCopyProblem{game.ID, game.Title, FavoriteCopyFailed})
-			}
-			report()
+			c.service.libraryChanged()
 		}
+		if off {
+			continue
+		}
+		err := c.copy(ctx, root, game)
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case err == nil:
+			c.mu.Lock()
+			c.ready[game.ID] = copySourceOf(game)
+			c.mu.Unlock()
+			c.service.libraryChanged()
+		case errors.Is(err, context.Canceled): // no favourite any more, or turned off
+		case errors.Is(err, syscall.ENOSPC):
+			problems = append(problems, FavoriteCopyProblem{game.ID, game.Title, FavoriteCopyNoSpace})
+		default:
+			problems = append(problems, FavoriteCopyProblem{game.ID, game.Title, FavoriteCopyFailed})
+		}
+		report()
 	}
 }
 
@@ -269,18 +294,21 @@ func (c *favoriteCopies) copy(parent context.Context, root catalog.Root, game ca
 		return err
 	}
 	defer source.Close()
+	if (copySource{files[0].Size, files[0].ModifiedNS}) != copySourceOf(game) {
+		return errors.New("the file has changed since the last scan")
+	}
 	total := int64(0)
-	for i, name := range files {
-		info, err := source.Stat(name)
-		if err != nil {
-			return err
-		}
-		if i == 0 && (info.Size() != game.Fingerprint.SourceSize || info.ModTime().UnixNano() != game.Fingerprint.ModifiedNS) {
-			return errors.New("the file has changed since the last scan")
-		}
-		total += info.Size()
+	for _, file := range files {
+		total += file.Size
 	}
 	if err := os.MkdirAll(c.dir, 0o755); err != nil {
+		return err
+	}
+	// A copy of earlier files is of no use, and its room is needed.
+	if err := c.catalog.RemoveLocalCopy(ctx, game.ID); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(c.gameDir(game.ID)); err != nil {
 		return err
 	}
 	if free, size := c.space(c.dir); size > 0 && total > free-favoriteCopiesReserve {
@@ -302,29 +330,22 @@ func (c *favoriteCopies) copy(parent context.Context, root catalog.Root, game ca
 	}
 	done := int64(0)
 	progress(0)
-	for _, name := range files {
-		if err := copyShareFile(ctx, source, name, filepath.Join(temp, filepath.FromSlash(name)), &done, progress); err != nil {
+	for _, file := range files {
+		if err := copyShareFile(ctx, source, file, filepath.Join(temp, filepath.FromSlash(file.Name)), &done, progress); err != nil {
 			return err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// A copy of an earlier file may still be there.
-	if err := c.catalog.RemoveLocalCopy(ctx, game.ID); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(c.gameDir(game.ID)); err != nil {
-		return err
-	}
 	if err := os.Rename(temp, c.gameDir(game.ID)); err != nil {
 		return err
 	}
-	return c.catalog.SetLocalCopy(ctx, game, total)
+	return c.catalog.SetLocalCopy(ctx, game, files)
 }
 
-func copyShareFile(ctx context.Context, source *os.Root, name, target string, done *int64, progress func(int64)) error {
-	in, err := source.Open(name)
+func copyShareFile(ctx context.Context, source *os.Root, file catalog.GameFile, target string, done *int64, progress func(int64)) error {
+	in, err := source.Open(file.Name)
 	if err != nil {
 		return err
 	}
@@ -332,6 +353,9 @@ func copyShareFile(ctx context.Context, source *os.Root, name, target string, do
 	info, err := in.Stat()
 	if err != nil {
 		return err
+	}
+	if info.Size() != file.Size || info.ModTime().UnixNano() != file.ModifiedNS {
+		return errors.New("the file has changed while it was copied")
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
@@ -383,9 +407,9 @@ func (s *Service) gameSource(game catalog.Game) (catalog.Root, catalog.Game, boo
 		return root, game, ok
 	}
 	c.mu.Lock()
-	ready := c.ready[game.ID]
+	ready, copied := c.ready[game.ID]
 	c.mu.Unlock()
-	if !ready {
+	if !copied || ready != copySourceOf(game) {
 		return root, game, true
 	}
 	own := game.RelativePath
@@ -469,7 +493,8 @@ func (s *Service) FavoriteCopy(ctx context.Context, gameID string) FavoriteCopy 
 		return FavoriteCopy{}
 	}
 	c.mu.Lock()
-	off, ready, copying := c.off, c.ready[gameID], c.copying
+	off, copying := c.off, c.copying
+	_, ready := c.ready[gameID]
 	problem := slices.IndexFunc(c.problems, func(p FavoriteCopyProblem) bool { return p.GameID == gameID })
 	reason := ""
 	if problem >= 0 {

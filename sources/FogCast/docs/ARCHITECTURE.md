@@ -2363,9 +2363,10 @@ history, and the host reads the copy in its place. A copy is
 `/media/fat/games/.favorites/<game id>/` with every file the game needs (a
 cue sheet's tracks, an arcade game's ZIPs), kept at the paths they have on the
 share; the scan skips the folder. The `local_copies` table (schema 34) records
-the source size and time each copy was made from, so a changed file on the
-share makes the copy stale: the game starts from the share until it is copied
-again. Copies are made one at a time in the background, after a favourite
+the name, size and time of every file each copy was made from, so a changed
+file on the share makes the copy stale: the game starts from the share until
+it is copied again. A scan finds a change to the game's own file at once; the
+other files are looked at when the copies are checked. Copies are made one at a time in the background, after a favourite
 changes, after each scan and every five minutes for those that failed, and
 leave 64 MiB free on the card. A game that doesn't fit reports `no_space` and
 keeps starting from the share. Taking the favourite off removes the copy;

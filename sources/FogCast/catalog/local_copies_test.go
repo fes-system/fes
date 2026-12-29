@@ -40,8 +40,12 @@ func TestGameFilesListsEverythingAGameNeeds(t *testing.T) {
 		{protocol.SystemSNES, "plain.sfc", []string{"plain.sfc"}},
 	} {
 		got, err := catalog.GameFiles(catalog.Root{Path: root}, catalog.Game{System: c.system, RelativePath: c.name})
-		if err != nil || !slices.Equal(got, c.want) {
-			t.Errorf("%s = %q, %v, want %q", c.name, got, err, c.want)
+		var names []string
+		for _, file := range got {
+			names = append(names, file.Name)
+		}
+		if err != nil || !slices.Equal(names, c.want) {
+			t.Errorf("%s = %q, %v, want %q", c.name, names, err, c.want)
 		}
 	}
 }
