@@ -21,8 +21,9 @@ KITS = {"A": {"lock": KS / "kitA.lock", "status": KS / "kitA-STATUS.md"},
         # legacy J8G-only entry (kept for tests/lock probes); DE25 dispatch goes through de25_pool, see DE25_RUN
         "D25": {"lock": KS / "de25-TRWU8J8G-STATUS.lock", "status": KS / "de25-TRWU8J8G-STATUS.md"}}
 # 2026-12-10 (#133): DE25 kits are equivalent. label = the kit name shown to people and recorded as e["kit"]
-# (short board serial, e.g. J8G/CBL); kit_arg = the runner's own kit selector (J8G keeps its historical "D25"
+# (short board serial, e.g. J8G/CBL or a joined kit); kit_arg = the runner's own kit selector (J8G keeps its historical "D25"
 # runner id); runner = exact-head runner script for that board. "D25" stays the internal pool wire token.
+# Joined kits are not in DE25_RUN; de25_run() builds their entry from the live pool.
 DE25_RUN = {"TRWU8J8G": {"label": "J8G", "kit_arg": "D25", "runner": "hil-de25-core.sh"},
             "TRWU8CBL": {"label": "CBL", "kit_arg": "CBL", "runner": "hil-de25-cbl.sh"}}
 def de25_run(board):

@@ -55,8 +55,9 @@ room installer separation.
   Do not put another task's release in place of that baseline, require matching
   host commits, or put file overlays on a kit.
 - A build never authorizes deployment. Kits of one type are interchangeable:
-  DE10 kits A and B, DE25 kits J8G and CBL. Claim one of the required type in
-  its status file and hold the
+  DE10 kits A and B, and any DE25 kit in the live pool
+  ([Shared kits and Powerboat](shared-kits-and-powerboat.md)). Claim one of
+  the required type in its status file and hold the
   session described in [kit sharing](../../docs/kit-sharing.md). Never bypass
   another owner's lease with direct programming.
 - Report which kind of evidence you have: host-only check, hardware diagnostic,
