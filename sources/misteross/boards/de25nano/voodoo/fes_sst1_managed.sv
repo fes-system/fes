@@ -7,7 +7,8 @@ module fes_sst1_managed #(
     input  logic clk, reset, hold, calibrated, controller_ready,
     input  logic [1:0] media_state, write_enable,
     input  logic [15:0] write_addr, write_data,
-    input  logic pixel_clk, pixel_reset_n, pixel_vs,
+    input  logic pixel_clk, pixel_reset_n, pixel_hs, pixel_vs,
+    output logic de,
     output logic [23:0] rgb,
     output logic underflow, done, failed,
     output logic [31:0] status,
@@ -82,7 +83,7 @@ module fes_sst1_managed #(
     );
     fes_sst1_scanout #(.WINDOW(WINDOW)) display (
         .clk, .reset, .enable(done), .front(status[10]), .failed,
-        .pixel_clk, .pixel_reset_n, .pixel_vs, .vblank, .rgb, .underflow,
+        .pixel_clk, .pixel_reset_n, .pixel_hs, .pixel_vs, .vblank, .de, .rgb, .underflow,
         .idle(scan_idle), .fault(scan_fault),
         .arvalid(scan_arvalid), .araddr(scan_araddr), .arready(reading && arready),
         .rvalid(reading && rvalid), .rlast, .rresp, .rready(scan_rready), .rdata,

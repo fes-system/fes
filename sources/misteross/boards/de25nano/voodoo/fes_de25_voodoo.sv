@@ -255,7 +255,8 @@ module fes_de25_voodoo #(
     wire [8:0] line_y;
     wire [6:0] line_beat;
     wire [127:0] line_data;
-    assign machine_video = {scanout_video[27:24],game_rgb};
+    wire game_de;
+    assign machine_video = {scanout_video[27:25],game_de,game_rgb};
 
     // Holding A restarts the one-shot test on release. Keep the pilot's
     // quiet button tone as audible confirmation of an intentional restart.
@@ -269,7 +270,8 @@ module fes_de25_voodoo #(
         .calibrated(fpga_ddr_calibrated), .controller_ready(fpga_ddr_controller_ready),
         .media_state(unit_state_flat[1:0]), .write_addr(media_write_addr), .write_data(media_write_data),
         .write_enable(media_write_unit == 0 ? media_write_enable : 2'd0),
-        .pixel_clk, .pixel_reset_n, .pixel_vs(scanout_vs), .rgb(game_rgb),
+        .pixel_clk, .pixel_reset_n, .pixel_hs(scanout_video[25]), .pixel_vs(scanout_vs),
+        .de(game_de), .rgb(game_rgb),
         .done, .failed, .underflow, .fault_addr, .status,
         .line_we, .line_y, .line_beat, .line_data, .frame_done,
         .awvalid(fpga_ddr_awvalid),

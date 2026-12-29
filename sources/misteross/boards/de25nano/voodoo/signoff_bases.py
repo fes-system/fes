@@ -11,7 +11,7 @@ SOURCES = {
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',
     window.TABLE: '2540a9d0d4c868ef7df0372fe5bb212918ae0ae8423fe01a13a83c37ea3cbd24',
     'boards/de25nano/voodoo/fes_sst1_scanout.sv':
-        '204e954065db14656bfb73477249cc0dbf2f9e453e02b93953a3324eedb0b199',
+        'a546fd6ced623e719ea1b3847d251470e55a797cdf5870b3abb728edd4e00384',
     'boards/de25nano/mister_shell/fpga_ddr.py':
         'ed9f212098d1731a6906f374e51987a0587de3e6ebb10e4c7ecc32d633e2b256',
 }

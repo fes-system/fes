@@ -5,8 +5,8 @@ module fes_sst1_scanout #(
     parameter logic [6:0] WINDOW = 0
 ) (
     input  logic clk, reset, enable, front, failed,
-    input  logic pixel_clk, pixel_reset_n, pixel_vs,
-    output logic vblank,
+    input  logic pixel_clk, pixel_reset_n, pixel_hs, pixel_vs,
+    output logic vblank, de,
     output logic [23:0] rgb,
     output logic underflow, idle, fault,
     output logic arvalid,
@@ -105,18 +105,22 @@ module fes_sst1_scanout #(
         endcase
     end
 
-    // The FES display plane owns the 1650x750 raster. VS falls at (0,730).
+    // The FES display plane owns the raster. VS falls at (0,730). Its DE
+    // qualifies overlay pixels only. Generate the machine DE independently.
+    // Both 720p modes have 220 pixels from falling HS to the next active line.
     // Present all 640x480 samples in a centred 960x720 playfield. A 2,1
     // repetition pattern implements nearest-neighbour scaling on both axes.
     logic [10:0] h;
     logic [9:0] v, x;
     logic [8:0] y;
     logic [1:0] x_phase, y_phase;
-    logic showing;
+    logic showing, prev_hs;
+    assign de = h < 1280 && v < 720;
     wire returned = ack_sync[1] == request;
     wire first_pixel = h == 0 && v < 720 && y_phase != 1;
     wire prefetch = h >= 159 && h < 1119 && v < 720;
     always_ff @(posedge pixel_clk) begin
+        prev_hs <= pixel_hs;
         if (!pixel_reset_n || (vs_source && !pixel_vs)) begin
             h <= 1;
             v <= 730;
@@ -156,7 +160,9 @@ module fes_sst1_scanout #(
                     y_phase <= y_phase == 2 ? 0 : y_phase + 1'b1;
                 end
             end else begin
-                h <= h + 1'b1;
+                // Pause in blanking for the variable front porch.
+                if (prev_hs && !pixel_hs) h <= 1431;
+                else if (h != 1280) h <= h + 1'b1;
                 if (prefetch) begin
                     if (x_phase != 0) x <= x + 1'b1;
                     x_phase <= x_phase == 2 ? 0 : x_phase + 1'b1;
