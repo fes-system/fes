@@ -861,7 +861,9 @@ the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
 in memory as Main_MiSTer's `mra_loader.cpp` does: parts by CRC and then by
 name from the zips, inline hex, offset, length and repeat, interleave maps,
 patches, md5 checks with the fallback to a second index 0 ROM, and the default
-DIP switches last (index 254). The result is one FESMRA1 stream, with the
+DIP switches last (index 254). When none of the zips an MRA names is in the
+library, the launch answers with their file names for the player to add
+(`fogcast/arcade_zip_missing.go`); only plain names show. The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
 runtime sends to the core while holding it in reset. When the selected package
 declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
