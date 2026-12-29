@@ -449,3 +449,28 @@ func TestDreamcastHeldFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestDreamcastEmptyDriveOverlay(t *testing.T) {
+	s, cpu, files := dreamcastPlatform(t)
+	raw, id := dreamcastFixture(t)
+	files["core.fcore"] = &fstest.MapFile{Data: raw}
+	files[dreamcastBIOSPath] = &fstest.MapFile{Data: make([]byte, dc.BIOSSize)}
+	session, err := s.Launch(t.Context(), s.Status().Generation, packagestore.Request{Path: "core.fcore", PackageID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := s.Return(t.Context(), session); err != nil {
+			t.Error(err)
+		}
+	}()
+	if s.Status().State != ProgramRunning || cpu.runs != 1 || len(s.MediaUnits()) != 0 || !protocol.SessionDisplayCapable(buildCorePackageStatus(s, s.Status())) {
+		t.Fatalf("status: %+v units: %+v", s.Status(), s.MediaUnits())
+	}
+	wire := map[string]any{}
+	b := &ProgramBackend{service: s, session: session}
+	b.describeStandardMedia(s.Status(), wire)
+	if _, ok := wire["media_units"]; ok {
+		t.Fatalf("unexpected media: %+v", wire)
+	}
+}
