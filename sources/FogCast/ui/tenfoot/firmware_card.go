@@ -209,7 +209,7 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 		content, ok := firmwareCardCopy(label, setup, models, bundled, action.FirstUse)
 		if !ok {
 			if !action.FirstUse {
-				a.status = label + " has no separate firmware to add."
+				a.status = label + " has its firmware built in. There is nothing to add."
 			}
 			return
 		}
