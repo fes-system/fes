@@ -621,6 +621,14 @@ by digest and size, without a body. The kit's own menu requests this copy with
 to the launch; other launches make the copy themselves. See
 [PlayStation discs](core-package-library.md#playstation-discs).
 
+A disc in an `amiga-cd32` games folder is copied to the same store in the same
+way, as a plain ISO or as the FESCD01 image of a CUE. Its title is a kit host
+entry without media: the catalog keeps the scanned disc's id beside the entry
+(`core_entry_folder_discs`), also after an edit, and the launch binds the kit's
+copy to the machine's CD drive (`folderDisc`). The other Amigas
+have no CD drive in their packages, so `systems.Played` gives them no CD32 discs,
+and gives the CD32 no floppies.
+
 The `neogeo` library launches `.neo` cartridges and MAME Neo Geo set zips
 the same way, on the installed `mister.neogeo` package (DE25 MiSTer shell).
 The scanner lists a zip named after a set in MAME's `neogeo.cpp` (for
@@ -932,7 +940,9 @@ where the games page puts it). Most Amiga Kickstarts have one size, so there a
 known image goes by its SHA-1 to the model it starts, and is never taken for
 another model (`fogcast/amiga_kickstart.go`). The host takes such an image also
 from a zip, from a zip of the machine's two ROM chips, and from a file that
-holds a 256 KiB image twice. An Amiga with a hard disk and Kickstart 2.0 or
+holds a 256 KiB image twice. A CD32's firmware is two files, its Kickstart and
+its extended ROM, which the host joins; they may lie in a BIOS
+folder of the CD32 or of the other Amigas. An Amiga with a hard disk and Kickstart 2.0 or
 newer also starts WHDLoad packages from its games folder: a `.lha`, a zip with
 one, or a zip of the game's files (one with a `.slave` in it). For these the
 host makes a small bootable hard disk image with the game, WHDLoad and the one
@@ -2359,8 +2369,10 @@ file on the share makes the copy stale: the game starts from the share until
 it is copied again. A scan finds a change to the game's own file at once; the
 other files are looked at when the copies are checked. Copies are made one at
 a time in the background, after a favourite changes, after each scan and every
-five minutes for those that failed, and leave 64 MiB free on the card. A game that doesn't fit reports `no_space` and
-keeps starting from the share. Taking the favourite off removes the copy;
+five minutes for those that failed, and leave 1 GiB free on the card, so that
+a software update still has room for its download and its copy of the catalog.
+A game that doesn't fit reports `no_space` and keeps starting from the share.
+Taking the favourite off removes the copy;
 nothing on a share is ever changed. `GET` and `PUT {"enabled": bool}
 /api/v1/library/favorite-copies` read and set whether copies are made (on by
 default, Settings › Storage › Copy favourites); off keeps the copies there
