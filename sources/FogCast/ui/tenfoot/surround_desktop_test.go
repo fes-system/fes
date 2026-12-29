@@ -23,7 +23,12 @@ func TestDesktopSurroundNativeMounts(t *testing.T) {
 		{"amiga-500plus", "amiga-500plus", "pc-floppy", 2, desktopDrive{"amiga-floppy", "DF1:"}},
 		{"amiga-600", "amiga-600", "pc-floppy", 1, desktopDrive{"amiga-floppy", "DF0:"}},
 		{"amiga-1200-030-fpu-ntsc", "amiga-1200", "pc-floppy", 2, desktopDrive{"amiga-floppy", "DF1:"}},
-		{"amiga-cd32", "", "atapi-cd", 3, desktopDrive{}},
+		{"amiga-cd32", "amiga-cd32", "atapi-cd", 3, desktopDrive{"cd32-disc", "CD"}},
+		{"amiga-cd32-ntsc", "amiga-cd32", "atapi-cd", 3, desktopDrive{"cd32-disc", "CD"}},
+		{"amiga-cd32", "amiga-cd32", "pc-floppy", 1, desktopDrive{}},
+		{"dreamcast", "dreamcast", "dreamcast-gdi", 0, desktopDrive{"gd-rom", "GD-ROM"}},
+		{"dreamcast", "dreamcast", "dreamcast-gdi", 1, desktopDrive{}},
+		{"dreamcast", "dreamcast", "atapi-cd", 3, desktopDrive{}},
 		{"pc386", "pc386", "ata-disk", 0, desktopDrive{}},
 		{"atari-st", "atari-st", "pc-floppy", 1, desktopDrive{}},
 	} {

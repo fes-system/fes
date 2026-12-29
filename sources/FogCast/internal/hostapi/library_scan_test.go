@@ -27,6 +27,13 @@ func (s *libraryScanFakeService) StartLibraryScan(context.Context) (fogcast.Libr
 	return s.startStatus, s.startErr
 }
 
+func (s *libraryScanFakeService) StartLibraryRootScan(_ context.Context, rootID string) (fogcast.LibraryScanStatus, error) {
+	if rootID != "lib-spectrum" {
+		return fogcast.LibraryScanStatus{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "no such folder"}
+	}
+	return s.startStatus, s.startErr
+}
+
 func (s *libraryScanFakeService) LibraryScanStatus() fogcast.LibraryScanStatus {
 	return s.curStatus
 }
@@ -83,6 +90,18 @@ func TestLibraryScanAndSuggestionsRoutes(t *testing.T) {
 	start := serve(t, handler, http.MethodPost, "/api/v1/library/scan")
 	if start.Code != http.StatusAccepted {
 		t.Fatalf("POST /api/v1/library/scan status = %d: %s", start.Code, start.Body.String())
+	}
+
+	for target, want := range map[string]int{
+		"?root_id=lib-spectrum":        http.StatusAccepted,
+		"?root_id=gone":                http.StatusBadRequest,
+		"?root_id=":                    http.StatusBadRequest,
+		"?root_id=a&root_id=b":         http.StatusBadRequest,
+		"?root_id=lib-spectrum&all=no": http.StatusBadRequest,
+	} {
+		if one := serve(t, handler, http.MethodPost, "/api/v1/library/scan"+target); one.Code != want {
+			t.Fatalf("POST scan%s status = %d, want %d: %s", target, one.Code, want, one.Body.String())
+		}
 	}
 
 	poll := serve(t, handler, http.MethodGet, "/api/v1/library/scan")

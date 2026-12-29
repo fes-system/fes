@@ -1062,6 +1062,29 @@ class NightlyTest(unittest.TestCase):
                 self.assertEqual(others, SOURCE_KEY(self.store, menu), path)
                 (self.store / path).write_text("original")
 
+    def test_rushnattack_fixture_sources_are_bound_to_its_kit_request(self):
+        menu = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
+        recipe = replace(menu, core_id="mister.rshnatk")
+        paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
+                 nightly.DE25_WATCH_PATH, nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH,
+                 *nightly.DE25_RUSHN_SMOKE_INPUTS)
+        with patch.object(nightly, "ROOT", self.store):
+            for path in paths:
+                target = self.store / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("original")
+            hil = nightly.hil_requirements(recipe)
+            self.assertEqual(hil["kits"], ["DE25"])
+            self.assertEqual(set(hil["smoke_adapters"]), set(paths) - {
+                nightly.HIL_WORKER_PATH, nightly.DE25_MENU_SMOKE_PATH})
+            original = SOURCE_KEY(self.store, recipe)
+            other = SOURCE_KEY(self.store, menu)
+            for path in nightly.DE25_RUSHN_SMOKE_INPUTS:
+                (self.store / path).write_text("new")
+                self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)
+                self.assertEqual(other, SOURCE_KEY(self.store, menu), path)
+                (self.store / path).write_text("original")
+
     def test_nds_smoke_uses_the_pinned_family_source(self):
         repo = "https://github.com/fes-system/fes-nds"
         native = dict(repo=repo, commit="c" * 40, assembled="a" * 40)

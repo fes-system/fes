@@ -148,7 +148,7 @@ type LibraryConfigPatch struct {
 	Targets                   *[]TargetConfig
 	SelectedTarget            *string
 	// ScanInBackground answers once the settings are saved and scans the
-	// changed roots afterwards, as StartLibraryScan does: a network share
+	// changed roots afterwards, as StartLibraryRootScan does: a network share
 	// can take minutes, and the launcher follows the scan's progress.
 	ScanInBackground bool
 }

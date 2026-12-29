@@ -353,6 +353,14 @@ new_entry = '''        if os.environ.get("C_CORE_ID") in ("mister.sprint1", "mis
             game = fixtures["select"](os.environ["C_CORE_ID"], listed.get("games") or [])
             entry = {"core_id": os.environ["C_CORE_ID"], "game_id": game}
             check("synthetic_fixture", True, f"arcade diagnostic: {game}")
+        elif os.environ.get("C_CORE_ID") == "mister.rshnatk":
+            cli("scan-rshnatk", "scan", timeout=300)
+            listed = req("/api/v1/games?q=synthetic", "games-rshnatk")
+            import runpy
+            select = runpy.run_path(os.environ["C_GAME_TOOL"])["select_rushnattack_diagnostic"]
+            game = select(listed.get("games") or [])
+            entry = {"core_id": "mister.rshnatk", "game_id": game}
+            check("synthetic_fixture", True, f"Rush'n Attack diagnostic: {game}")
         elif os.environ.get("C_CORE_ID") == "fes.model3":
             cli("scan-model3", "scan")
             listed = req("/api/v1/games?q=Virtua%20Fighter%203", "games-model3")
@@ -366,6 +374,8 @@ new_entry = '''        if os.environ.get("C_CORE_ID") in ("mister.sprint1", "mis
             entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'''
 if old_entry in s:
     s = s.replace(old_entry, new_entry, 1)
+elif "mister.rshnatk" in os.environ.get("FES_HIL_PATCH_CORES", "").split():
+    raise SystemExit('HIL smoke core-entry declaration changed')
 elif set(os.environ.get("FES_HIL_PATCH_CORES", "").split()) & {
         "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"}:
     raise SystemExit('HIL smoke arcade-entry declaration changed')
@@ -405,6 +415,10 @@ new_frames = old_frames + """
         import runpy
         frame_ok = runpy.run_path(os.environ["C_ARCADE_FIXTURES"])["frame_matches"]
         check("arcade_diagnostic_frame", frame_ok(core_id, s1) and frame_ok(core_id, s2), f"{s1} / {s2}")
+    if core_id == "mister.rshnatk":
+        import runpy
+        frame_ok = runpy.run_path(os.environ["C_GAME_TOOL"])["rushnattack_diagnostic_frame"]
+        check("rshnatk_diagnostic_frame", frame_ok(s1) and frame_ok(s2), f"{s1} / {s2}")
     if core_id == "fes.ramtest":
         # Bind RAM Tester progress to one package and runtime generation.
         # Repeated stale PASS frames cannot satisfy this gate.
@@ -547,7 +561,7 @@ _fes_orig_grab = grab
 def grab(name, delay=2, settle_bad_shas=None, video=None):
     global VID
     url = video or VID
-    if (os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey")
+    if (os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey")
             and name in ("10-core", "11-core")):
         url = ORIGIN + "/api/v1/session/frame?source=raw&format=png"
     # The physical capture remains available for MENU and speaker checks on
@@ -634,7 +648,7 @@ s = s.replace(old_ready, old_ready + """
               and (s1.get("w"), s1.get("h")) == (1280, 720)
               and s1.get("center_sha") not in bad
               and s1.get("center_sha") != (HOME or {}).get("center_sha"))
-    elif os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey") or VID.startswith(("http://", "https://")):
+    elif os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey") or VID.startswith(("http://", "https://")):
         ok = (bool(s1) and s1.get("settled") is True
               and (s1.get("w") or 0) > 0 and (s1.get("h") or 0) > 0
               and s1.get("center_sha") not in bad
@@ -1170,7 +1184,7 @@ for i in "${!PKGS[@]}"; do
         SMOKE_RC=$?
       fi
     else
-      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_ARCADE_FIXTURES="$SMOKE_TOOLS/powerboat/de25_arcade_fixtures.py" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_SMOKE_ROM="$SMOKE_ROMS/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_GAME_TOOL="$SMOKE_TOOLS/powerboat/de25_hil_games.py" C_ARCADE_FIXTURES="$SMOKE_TOOLS/powerboat/de25_arcade_fixtures.py" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_SMOKE_ROM="$SMOKE_ROMS/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
         timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi

@@ -52,6 +52,7 @@ DE25_NDS_SMOKE_INPUTS = ("scripts/de25_nds_fixture.py", "scripts/powerboat/de25_
                          "scripts/powerboat/de25_nds_smoke/buttons.S")
 DE25_ARCADE_SMOKE_INPUTS = ("scripts/powerboat/de25_hil_games.py",
                             "scripts/powerboat/de25_arcade_fixtures.py", "config/de25-hil-games.toml")
+DE25_RUSHN_SMOKE_INPUTS = ("scripts/powerboat/de25_hil_games.py", "config/de25-hil-games.toml")
 MENU_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-menu-smoke.py"
 ADMISSION_WORKER_PATH = "scripts/powerboat/nightly-release-admit.py"
 ADMISSION_POLICY_PATHS = (
@@ -349,6 +350,8 @@ def hil_requirements(recipe):
                 adapters += PCXT_PROGRAM_INPUTS
             elif recipe.core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"):
                 adapters += DE25_ARCADE_SMOKE_INPUTS
+            elif recipe.core_id == "mister.rshnatk":
+                adapters += DE25_RUSHN_SMOKE_INPUTS
         if recipe.board == "de10-nano" and recipe.core_id == "fes.menu":
             adapters += (MENU_SMOKE_ADAPTER_PATH,)
         requirements["smoke_adapters"] = source_identities(adapters)

@@ -87,13 +87,14 @@ type scannerRoot struct {
 }
 
 type scannerTraversalFS struct {
+	ctx         context.Context
 	root        *os.Root
 	mu          sync.RWMutex
 	directories map[string]fs.FileInfo
 }
 
-func newScannerTraversalFS(root *os.Root) *scannerTraversalFS {
-	return &scannerTraversalFS{root: root, directories: make(map[string]fs.FileInfo)}
+func newScannerTraversalFS(ctx context.Context, root *os.Root) *scannerTraversalFS {
+	return &scannerTraversalFS{ctx: ctx, root: root, directories: make(map[string]fs.FileInfo)}
 }
 
 func (s *scannerTraversalFS) rememberDirectory(name string, entry fs.DirEntry) error {
@@ -359,7 +360,7 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 	if err != nil {
 		return RootReport{}, 0, err
 	}
-	traversal := newScannerTraversalFS(heldRoot.directory)
+	traversal := newScannerTraversalFS(ctx, heldRoot.directory)
 	skipped, err := s.collectSkippedCompanions(ctx, walk, traversal, heldRoot, extensions)
 	if err != nil {
 		return RootReport{}, 0, err
