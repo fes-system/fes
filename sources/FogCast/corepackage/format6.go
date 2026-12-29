@@ -8,15 +8,15 @@ import (
 )
 
 const (
-	MaxMediaSlots          = 8
-	MaxMediaSlotBytes      = 943_718_400 // matches PceCDMaxBytes
-	MaxMediaSlotExtensions = 32
-	MaxFirmwareSlots       = 8
-	MaxFirmwareFiles       = 8
-	MaxFirmwareExtensions  = 16
-	MaxFirmwareCandidates  = 8
-	MaxFirmwareSizes       = 8
-	MaxFirmwareFileBytes   = 16 << 20
+	MaxMediaSlots           = 8
+	MaxMediaSlotBytes       = 943_718_400 // matches PceCDMaxBytes
+	MaxMediaSlotExtensions  = 32
+	MaxFirmwareSlots        = 8
+	MaxFirmwareFiles        = 8
+	MaxFirmwareExtensions   = 16
+	MaxFirmwareCandidates   = 8
+	MaxFirmwareSizes        = 8
+	MaxFirmwareFileBytes    = 16 << 20
 	MaxFirmwareCandidateLen = 128
 )
 

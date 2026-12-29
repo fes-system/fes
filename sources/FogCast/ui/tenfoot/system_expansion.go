@@ -64,7 +64,7 @@ func (a *App) openSystemExpansionsLocked(action rooms.Action) {
 			}
 		} else {
 			for _, socket := range setup.Descriptor.Interfaces {
-				if !socket.Required && socket.Minor == 0 && (socket.ID == expansion.ColecoSlot || socket.ID == expansion.Slot) && (socket.Major == 1 || socket.Major == 2) {
+				if !socket.Required && socket.Minor == 0 && socket.ID == expansion.Slot && (socket.Major == 1 || socket.Major == 2) {
 					view.Sockets = []int{0}
 				}
 			}

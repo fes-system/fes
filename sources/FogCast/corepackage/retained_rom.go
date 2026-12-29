@@ -117,8 +117,8 @@ func (a *Archive) LinkROMs(ctx context.Context, sources []ROMSource, partInputs 
 		assets = append(assets, asset)
 	}
 	var selected []expansion.PartSelection
-	shell, shellErr := PartsShell(inspection, a.payload)
-	if len(assets) != 0 || (shellErr == nil && romLinkedPartsLayout(shell.Layout)) {
+	_, shellErr := PartsShell(inspection, a.payload)
+	if len(assets) != 0 || shellErr == nil {
 		if len(assets) == 0 {
 			return nil, errors.New("retained video shell requires its selected parts")
 		}
@@ -150,20 +150,16 @@ func (a *Archive) LinkROMs(ctx context.Context, sources []ROMSource, partInputs 
 			linked.overlay = result.parts.Payload
 		}
 	} else {
-		receipt := romInputReceiptV2{Parts: selected, Format: 2, PackageID: inspection.PackageID, MapSHA256: d.ROMMap.SHA256}
+		receipt := romInputReceiptV2{Format: 2, PackageID: inspection.PackageID, MapSHA256: d.ROMMap.SHA256}
 		for _, s := range owned {
 			receipt.Sources = append(receipt.Sources, ROMSourceIdentity{ID: s.ID, Role: s.Role, SourceSHA256: romDigest(s.Data), SourceSize: int64(len(s.Data))})
 		}
-		result, err := linkPreparedROMInputV2(ctx, preparedROMInputV2{input: ROMInputV2{BIOS: owned[0].Data, Cartridge: owned[1].Data, Parts: assets}, inspection: inspection, base: a.payload, mapping: a.romMap, receipt: receipt, romMap: parsed})
+		result, err := linkPreparedROMInputV2(ctx, preparedROMInputV2{input: ROMInputV2{BIOS: owned[0].Data, Cartridge: owned[1].Data}, inspection: inspection, base: a.payload, mapping: a.romMap, receipt: receipt, romMap: parsed})
 		if err != nil {
 			return nil, err
 		}
 		linked.programmed = result.programmed
 		linked.receipt.ROMLinks = &result.identity
-		if result.parts != nil {
-			linked.receipt.PartsComposition = &result.parts.Composition
-			linked.overlay = result.parts.Payload
-		}
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
