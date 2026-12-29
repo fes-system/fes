@@ -50,6 +50,7 @@ define PLAIN
 0x80008000 --lat 6 --seed 2
 0x80008000 --waits --irq --seed 3
 0x80008000 --waits --irq --nc 10 --seed 4
+0x80008000 --resets 400 --seed 5
 endef
 # Bit 0 of the first word: pages of 8 KiB; bit 1: tables of its own for the supervisor.
 define PAGED

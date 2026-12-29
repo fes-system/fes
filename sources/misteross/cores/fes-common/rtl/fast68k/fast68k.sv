@@ -245,15 +245,18 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     typedef struct packed {logic nc, wt, split; logic [31:12] page, page4; logic [3:0] he, ho; logic fault, late; logic [31:0] at; logic [15:0] ssw;} way_t;
     way_t xi, wi;
     logic [31:0] alu_r, md_r; logic fn, fv_, fc, fzo, fzu, fxw, md_n, md_z, md_v, md_c, md_x, md_t; logic cond, md_done, md_kept, md_go, md_busy, w_wait;
-    always_ff @(posedge clk) if (!xhold) begin
-        x <= n; x.v <= n.v && !mhold && !flush && !rst; xl <= nl; x_upd <= n_upd;
+    always_ff @(posedge clk) begin
+      if (!xhold) begin
+        x <= n; x.v <= n.v && !mhold && !flush; xl <= nl; x_upd <= n_upd;
         xi <= '{nc: n_nc, wt: n_wt, split: n_split, page: n_page, page4: n_page4, he: n_hit_e, ho: n_hit_o, fault: n_fault, late: n_late, at: fault_at, ssw: fault_ssw};
         x_a <= n.u.a == S_MEM ? n_load : n.u.a == S_REG ? (n_latched ? n_la : opa_r) : n.u.imm;
         x_b <= n.u.b == S_MEM ? n_load : n.u.b == S_IMM ? n.u.imm : n_latched ? n_lb : opb_r;
         x_sz <= n.u.wl ? 2'd2 : n.u.sz;
         x_plain <= n.u.a == S_MEM && n.u.op == A_MOVE && n.u.wl; x_slow <= n.u.op[5];
         md_go <= n.u.op[5] && (!n_fault || n_late); md_busy <= 1'b0; md_kept <= 1'b0;
-    end else begin md_busy <= 1'b1; md_kept <= md_kept || (md_done && md_busy); end
+      end else begin md_busy <= 1'b1; md_kept <= md_kept || (md_done && md_busy); end
+      if (rst) x.v <= 1'b0;                                          // even if it waits: a unit that was reset is never done
+    end
     always_comb begin
         case (x.u.cc[3:1])
             3'd0: cond = 1'b1; 3'd1: cond = !cC && !z; 3'd2: cond = !cC; 3'd3: cond = !z; 3'd4: cond = !cV; 3'd5: cond = !cN; 3'd6: cond = cN == cV; default: cond = cN == cV && !z;
