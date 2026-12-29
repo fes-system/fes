@@ -932,7 +932,15 @@ where the games page puts it). Most Amiga Kickstarts have one size, so there a
 known image goes by its SHA-1 to the model it starts, and is never taken for
 another model (`fogcast/amiga_kickstart.go`). The host takes such an image also
 from a zip, from a zip of the machine's two ROM chips, and from a file that
-holds a 256 KiB image twice. Firmware chosen for such an entry, there or in
+holds a 256 KiB image twice. An Amiga with a hard disk and Kickstart 2.0 or
+newer also starts WHDLoad packages from its games folder: a `.lha`, a zip with
+one, or a zip of the game's files (one with a `.slave` in it). For these the
+host makes a small bootable hard disk image with the game, WHDLoad and the one
+Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
+WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
+BIOS folder, loose or in their archives (`WHDLoad_usr.lha`, `skick346.lha`). The
+same files always give the same image, so a game keeps its entry and its saves;
+another WHDLoad version makes a new one. Firmware chosen for such an entry, there or in
 the launch box, keeps it the kit host's (`SelectCoreEntryFirmware`), so the
 game's next start reuses it instead of making a second entry. The menu sees
 the same files: `GET /api/v1/library/hardware` sends `bios_sizes` (each
@@ -2348,6 +2356,13 @@ trailing `, The` moved to the front and punctuation dropped, so Elite on the
 Spectrum and Elite on the C64 share one key. A row whose title leaves no key
 gets one unique to it. Year is not part of the key, because metadata fills
 year after the scan and the grouping would move under the player.
+
+A system may have games folders in several places, such as the card and a
+network share, and they are one library. Of a group's releases one that can
+start comes before any that can't (its share or drive is off, or the file is
+gone), then the preferred region, a clean dump and the latest revision decide,
+and of two copies of one release the one on the kit comes before the one on a
+share (`catalog/place.go`), so a game kept in both places is listed once.
 `grouped=game` on `GET /api/v1/games` and `GET /api/v1/games/window` returns
 one row per `game_key` (with `game_key` set; `variant_count` counts every file
 of the game). `GET /api/v1/library/releases?game_key=` lists that game's
@@ -7259,6 +7274,9 @@ kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized u
 `libraries` slice, while full-list `libraries` rewrites from Settings carry the
 content-derived `libraries_revision` digest in `expected_libraries_revision` so stale
 rewrites fail with `409 STALE_REVISION` (including across host restarts).
+The page's uploads go to a system's folder on the card, and it makes one when
+the system has folders only on network shares or USB games drives, which are
+mounted read-only.
 `catalog.snapshot` core rows carry `family_label` (the catalog's name for the
 core's family, left out when it names none, so the games step calls the ZX81
 family "Sinclair ZX81" before any of its cores is installed), `firmware_file`

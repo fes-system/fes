@@ -169,7 +169,7 @@ func rankedGamesSQL(query Query) (string, []any) {
 	filters, filterArgs := gameFilterSQL(query, "g", "l")
 	rankSQL, args := regionCaseSQL(query.PreferredRegions, "g.region")
 	column := groupColumn(query)
-	return ` FROM (SELECT g.game_id, ROW_NUMBER() OVER (PARTITION BY ` + column + ` ORDER BY ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, g.game_id) AS rn,
+	return ` FROM (SELECT g.game_id, ROW_NUMBER() OVER (PARTITION BY ` + column + ` ORDER BY ` + playableFirstSQL + `, ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, ` + nearFirstSQL + `, g.game_id) AS rn,
 		COUNT(*) OVER (PARTITION BY ` + column + `) AS variant_count
 		FROM games AS g JOIN libraries AS l ON l.id = g.library_id` + filters + `) AS ranked
 		JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id WHERE ranked.rn = 1`, append(append([]any{}, args...), filterArgs...)
@@ -417,7 +417,7 @@ func (s *Store) GamesInGroup(ctx context.Context, groupKey string, limit int) ([
 		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
 		WHERE g.group_key = ? AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
 		AND (g.source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id))
-		ORDER BY g.region, g.revision DESC, g.game_id`
+		ORDER BY g.region, g.revision DESC, ` + nearFirstSQL + `, g.game_id`
 	if limit == UnboundedVariantLimit {
 		return s.queryGames(ctx, query, groupKey)
 	}
@@ -450,9 +450,9 @@ func (s *Store) GameReleases(ctx context.Context, gameKey string, preferredRegio
 func (s *Store) gameReleasesByPredicate(ctx context.Context, gameKey string, preferredRegions []string, entryFilter string) ([]Game, error) {
 	rankSQL, rankArgs := regionCaseSQL(preferredRegions, "g.region")
 	query := `SELECT ` + selectGameColumns + `, ranked.variant_count FROM (SELECT g.game_id,
-		ROW_NUMBER() OVER (PARTITION BY g.group_key ORDER BY ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, g.game_id) AS rn,
+		ROW_NUMBER() OVER (PARTITION BY g.group_key ORDER BY ` + playableFirstSQL + `, ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, ` + nearFirstSQL + `, g.game_id) AS rn,
 		COUNT(*) OVER (PARTITION BY g.group_key) AS variant_count
-		FROM games AS g
+		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
 		WHERE g.game_key = ? AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
 		AND ` + visibleGameSQL("g") + `
 		AND ` + entryFilter + `

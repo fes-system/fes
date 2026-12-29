@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/internal/sharemount"
 )
 
@@ -11,10 +12,7 @@ import (
 // permissions (the password stays readable by root only), and serves each
 // under /run/fogcast/shares/<id> while it is mounted. These are kit facts,
 // not config keys: an older host must still read a config this one wrote.
-const (
-	kitNetworkShareStateDir = "/run/fogcast/fesdata3/network-shares"
-	kitNetworkShareMountDir = "/run/fogcast/shares"
-)
+const kitNetworkShareStateDir = "/run/fogcast/fesdata3/network-shares"
 
 // ErrNetworkSharesUnavailable means this host does not mount shares: it is
 // not a kit host. A desktop mounts shares itself.
@@ -28,7 +26,7 @@ type NetworkShares struct {
 }
 
 func (s *Service) openNetworkShares(ctx context.Context) error {
-	manager, err := sharemount.OpenManager(kitNetworkShareStateDir, kitNetworkShareMountDir)
+	manager, err := sharemount.OpenManager(kitNetworkShareStateDir, catalog.NetworkShareMountDir)
 	if err != nil {
 		return err
 	}
