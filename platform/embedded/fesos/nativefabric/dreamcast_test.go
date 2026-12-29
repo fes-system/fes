@@ -322,7 +322,10 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 		t.Fatal("RUN acknowledgment was exposed as guest fetch progress")
 	}
 	status := buildCorePackageStatus(s, s.Status())
-	if !protocol.CpuHdmiCapable(status) || !status.Gamepad || !s.state.isMediaInUse(base+"a.bin") || !s.state.isMediaInUse(strings.TrimSuffix(base, "/")) {
+	if units := s.MediaUnits(); len(units) != 1 || units[0] != (ProgramMediaUnit{Mounted: true, Format: packagestore.DreamcastGDIFormat}) {
+		t.Fatalf("GDI mount: %+v", units)
+	}
+	if !protocol.SessionDisplayCapable(status) || !protocol.CpuHdmiCapable(status) || !status.Gamepad || !s.state.isMediaInUse(base+"a.bin") || !s.state.isMediaInUse(strings.TrimSuffix(base, "/")) {
 		t.Fatalf("active package %+v", status)
 	}
 	for i := 0; i < 100 && cpu.polls.Load() == 0; i++ {
@@ -392,6 +395,9 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 	if err != nil || !obs.HoldAcknowledged || cpu.stops != 1 || s.Status().State != ProgramReady || s.Status().Error != "" || s.state.isMediaInUse(base+"b.raw") || s.state.window != nil {
 		t.Fatalf("stop %v %+v", err, s.Status())
 	}
+	if units := s.MediaUnits(); len(units) != 0 {
+		t.Fatalf("after stop: %+v", units)
+	}
 	if cpu.releaseCount != 1 || cpu.closeCount != 1 {
 		t.Fatalf("bridge data releases=%d closes=%d", cpu.releaseCount, cpu.closeCount)
 	}
@@ -441,5 +447,30 @@ func TestDreamcastHeldFailures(t *testing.T) {
 				t.Fatalf("unexpected bridge activity before release %d/%d/%d", cpu.releaseCount, cpu.closeCount, cpu.stops)
 			}
 		})
+	}
+}
+
+func TestDreamcastEmptyDriveOverlay(t *testing.T) {
+	s, cpu, files := dreamcastPlatform(t)
+	raw, id := dreamcastFixture(t)
+	files["core.fcore"] = &fstest.MapFile{Data: raw}
+	files[dreamcastBIOSPath] = &fstest.MapFile{Data: make([]byte, dc.BIOSSize)}
+	session, err := s.Launch(t.Context(), s.Status().Generation, packagestore.Request{Path: "core.fcore", PackageID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := s.Return(t.Context(), session); err != nil {
+			t.Error(err)
+		}
+	}()
+	if s.Status().State != ProgramRunning || cpu.runs != 1 || len(s.MediaUnits()) != 0 || !protocol.SessionDisplayCapable(buildCorePackageStatus(s, s.Status())) {
+		t.Fatalf("status: %+v units: %+v", s.Status(), s.MediaUnits())
+	}
+	wire := map[string]any{}
+	b := &ProgramBackend{service: s, session: session}
+	b.describeStandardMedia(s.Status(), wire)
+	if _, ok := wire["media_units"]; ok {
+		t.Fatalf("unexpected media: %+v", wire)
 	}
 }
