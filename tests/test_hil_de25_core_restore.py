@@ -337,7 +337,7 @@ class De25CoreRestoreTests(unittest.TestCase):
                 self.assertEqual((bound["verdict"], bound["core_id"], bound["package_id"]),
                                  (verdict, "fes.pc386", package_id))
 
-    def test_smoke_driver_patch_accepts_menu_splash_and_rejects_black_frames(self) -> None:
+    def test_smoke_driver_patch_uses_whole_frame_for_home_and_rejects_black(self) -> None:
         source = DRIVER.read_text()
         marker = 'python3 - "$SMOKE_DRIVER" <<\'PY\''
         start = source.index("\n", source.index(marker)) + 1
@@ -391,14 +391,21 @@ class De25CoreRestoreTests(unittest.TestCase):
             driver.write_text(base_hilcore)
             subprocess.run(["python3", "-c", patcher, str(driver)], check=True)
 
-            splash = {"w": 1920, "h": 1080, "center_sha": "df04564b8abaa67f", "bright_frac": 0.0073}
-            full_menu = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927}
-            black = {"w": 1920, "h": 1080, "center_sha": "0000000000000000", "bright_frac": 0.0}
-            core = {"w": 1920, "h": 1080, "center_sha": "7eb3680242523250", "bright_frac": 0.0754}
+            splash = {"w": 1920, "h": 1080, "center_sha": "df04564b8abaa67f",
+                      "bright_frac": 0.0073, "frame_bright_frac": 0.0073}
+            full_menu = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5",
+                         "bright_frac": 0.9927, "frame_bright_frac": 0.9927}
+            dark_center_menu = {"w": 1920, "h": 1080, "center_sha": "500e73257c91b7e0",
+                                "bright_frac": 0.0, "frame_bright_frac": 0.025}
+            black = {"w": 1920, "h": 1080, "center_sha": "0000000000000000",
+                     "bright_frac": 0.0, "frame_bright_frac": 0.0}
+            core = {"w": 1920, "h": 1080, "center_sha": "7eb3680242523250",
+                    "bright_frac": 0.0754, "frame_bright_frac": 0.0754}
 
             cases = (
                 ("splash", splash, splash, True, True),
                 ("full_menu", full_menu, full_menu, True, True),
+                ("menu_around_dark_center", dark_center_menu, dark_center_menu, True, True),
                 ("black_frames", black, black, False, False),
                 ("black_after_stop", splash, black, True, False),
                 ("capture_failed", None, None, False, False),
