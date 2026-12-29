@@ -459,4 +459,4 @@ sequential shifting, and `InputModeAnalogGun` with P1/P2 trigger/reload and
 EEPROM (64x16) and 128 KiB Backup RAM on clean stop. The loader clears the
 entire Backup RAM window before loading the image if the game has no RAM save,
 including when only an EEPROM save exists. A RAM save is restored after the
-image while the guest is stopped. Host unit coverage is in `de25_model3_test`; hardware qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5 (`vs215`, `scud`, `scudplus`, `lemans24`) on DE25-Nano, with *The Lost World* (`lostwsga`, `lostwsgp`) pending baseline promotion.
+image while the guest is stopped. Host unit coverage is in `de25_model3_test`; hardware qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5 (`vs215`, `scud`, `scudplus`, `lemans24`) on DE25-Nano, with *The Lost World* (`lostwsga`, `lostwsgp`) pending baseline promotion. DE25 FesOS parity (ADR 0018) is tracked in [#1715](https://github.com/fes-system/fes/issues/1715) / [#1667](https://github.com/fes-system/fes/issues/1667).

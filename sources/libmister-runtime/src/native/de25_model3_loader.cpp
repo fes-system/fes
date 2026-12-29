@@ -427,7 +427,8 @@ Model3InputWords EncodeModel3Input(
 			(static_cast<std::uint32_t>(brake) << 16) |
 			(static_cast<std::uint32_t>(ch3) << 24);
 	} else if (input_mode == FesDe25Model3LoaderInputModeAnalogGun) {
-		// Positional analog gun mapping (e.g. The Lost World: Jurassic Park):
+		// Positional analog gun mapping (e.g. The Lost World: Jurassic Park).
+		// DE25 FesOS parity tracked in fes-system/fes#1715 / #1667 (ADR 0018).
 		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2 (active-low)
 		//   in_p1/p2:  b0=Shoot/Trigger (A or R), b1=Reload (B or L) (active-low)
 		//   adc_lo:    ch0=P1 X, ch1=P1 Y, ch2=P2 X, ch3=P2 Y (0x00..0xFF, 0x80 center)
