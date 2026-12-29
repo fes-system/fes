@@ -118,3 +118,38 @@ func drawCartConsole(dev gfx.Device, p desktopProfile, cx int, right bool) gfx.C
 	}
 	return white
 }
+
+// A wide video mode (including an empty Mega Drive) leaves room for
+// a smaller badge and cartridge. Center each on its own side of the glass.
+func drawSlimCartridgePanel(dev gfx.Device, s SurroundSnapshot, cx, width int, right, menu bool) {
+	ink := gfx.RGB(235, 235, 227)
+	stripe := gfx.RGB(235, 40, 44)
+	name, model := "MEGA", "DRIVE"
+	switch s.Machine {
+	case "n64":
+		name, model = "N", "64"
+		stripe = cartColors[0]
+	case "neogeo":
+		name, model = "NEO", "GEO"
+		ink, stripe = cartGold, cartGold
+	}
+	half := width/2 - 4
+	for i := 0; i < 12; i++ {
+		y := 44 + 9*i
+		drawRoundRect(dev, image.Rect(cx-half, y, cx+half, y+5), 2, gfx.RGB(10, 11, 15))
+	}
+	if right {
+		if d := s.Drives[0]; d.medium != "" {
+			drawMachineMedium(dev, rectI{cx - half, 306, 2 * half, 88}, d.medium)
+			caseLegend(dev, cx, 415, d.label, 12, ink)
+		}
+		return
+	}
+	size := min(22, width/5)
+	caseLegend(dev, cx, 562, name, size, ink)
+	caseLegend(dev, cx, 562+size+4, model, size, ink)
+	fillRectI(dev, image.Rect(cx-half, 600, cx+half, 603), stripe)
+	if menu {
+		caseLegend(dev, cx, 692, "F12", 15, ink)
+	}
+}
