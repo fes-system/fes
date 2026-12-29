@@ -1506,6 +1506,46 @@ func TestCoreScreenStartPressedWhileTheListRereadsStartsTheGame(t *testing.T) {
 	}
 }
 
+// A rescan that adds a title before the chosen game moves its row; the kept
+// start still finds it by id.
+func TestCoreScreenStartKeptForTheRereadFollowsTheGamesNewRow(t *testing.T) {
+	svc := &gatedGames{fakeServices: &fakeServices{games: []hostclient.Game{
+		machineEntry("gb-machine", "mister.gameboy", ""),
+		{ID: "gb-alpha", Title: "Alpha Rally", System: "gb", RootOnline: true, State: "available"},
+	}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.gameboy", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "mister.gameboy", Options{Local: local, CorePresentations: gameBoyPresentations})
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	gate := make(chan struct{})
+	svc.mu.Lock()
+	svc.gate = gate
+	svc.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Alpha Rally") })
+	r.Input("select")
+	svc.mu.Lock()
+	svc.games = []hostclient.Game{
+		machineEntry("gb-machine", "mister.gameboy", ""),
+		{ID: "gb-aardvark", Title: "Aardvark", System: "gb", RootOnline: true, State: "available"},
+		{ID: "gb-alpha", Title: "Alpha Rally", System: "gb", RootOnline: true, State: "available"},
+	}
+	svc.gate = nil
+	svc.mu.Unlock()
+	close(gate)
+	var started []Action
+	stepUntil(t, r, func(Frame) bool {
+		for _, a := range r.TakeActions() {
+			if a.Kind == ActionLaunchCartridge {
+				started = append(started, a)
+			}
+		}
+		return len(started) > 0
+	})
+	if started[0].GameID != "gb-alpha" {
+		t.Fatalf("started %+v", started)
+	}
+}
+
 // A start kept for the reread is for that game: another title that takes its
 // row (a rescan removed it) is not started, and a move cancels the start.
 func TestCoreScreenStartKeptForTheRereadIsForThatGame(t *testing.T) {

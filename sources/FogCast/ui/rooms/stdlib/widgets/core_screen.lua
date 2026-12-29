@@ -1653,8 +1653,16 @@ read_window = function(p)
       local pending = lst.start_pending
       lst.start_pending = nil
       -- Only the game that was under the cursor; a move cancels it (on_input).
-      local g = focused()
-      if g and pending.i == game_i and (not pending.id or pending.id == g.id) then launch(g) end
+      -- The game is found by id, wherever a rescan moved its row; the
+      -- cursor goes with it. One a rescan removed is not started.
+      local at = pending.id and lst.row_at[pending.id]
+      if at and games[at] then
+        game_i = at
+        scroll_pending = true
+        launch(games[at])
+      elseif not pending.id and pending.i == game_i and focused() then
+        launch(focused())
+      end
     end
     if game_count() == 0 and (focus == "game" or focus == "drive" or focus == "next_disk") then focus = "start" end
     rev = rev + 1
