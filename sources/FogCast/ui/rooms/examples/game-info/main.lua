@@ -65,7 +65,7 @@ function load()
       err = e or "not found"
     else
       game = g
-      if g.favorite and (g.favorite_copy == "copying" or g.favorite_copy == "waiting") then copy_due = 1 end
+      if g.favorite then copy_due = 0 end
       load_rows()
     end
     publish()
@@ -114,17 +114,17 @@ function update(dt)
       game.favorite_copy, game.favorite_copy_percent = g.favorite_copy, g.favorite_copy_percent
     end
     if e or (g and (g.favorite_copy == "copying" or g.favorite_copy == "waiting")) then copy_due = 1 end
-  end)
+  end, { fresh = true })
 end
 
 local function copy_words()
   local state = game.favorite_copy or ""
-  if state == "ready" then return "FAVOURITE · ON THE CARD" end
-  if state == "copying" then return "FAVOURITE · COPYING " .. math.floor(game.favorite_copy_percent or 0) .. "%" end
-  if state == "waiting" then return "FAVOURITE · WILL BE COPIED" end
-  if state == "no_space" then return "FAVOURITE · NO ROOM ON THE CARD" end
-  if state == "failed" then return "FAVOURITE · NOT COPIED YET" end
-  return "FAVOURITE"
+  if state == "ready" then return "Copied to the card." end
+  if state == "copying" then return "Copying to the card, " .. math.floor(game.favorite_copy_percent or 0) .. "%" end
+  if state == "waiting" then return "Will be copied to the card." end
+  if state == "no_space" then return "No room on the card for a copy." end
+  if state == "failed" then return "Not copied to the card yet." end
+  return ""
 end
 
 function on_input(cmd)
@@ -173,11 +173,11 @@ function draw()
   retro.text(grid, game.title or "", tx, y + 10, { title = true, color = t.on_accent, on = "raised", max_w = tw })
   local facts_w = tw
   if game.favorite then
-    local words = copy_words()
-    local fw = retro.measure(grid, words, 8, "pixel") + 6
+    local fw = retro.measure(grid, "FAVOURITE", 8, "pixel") + 6
     facts_w = tw - fw - 6
     retro.rect(grid, tx + tw - fw, y + 26, fw, 9, t.highlight)
-    retro.text(grid, words, tx + tw - fw + 3, y + 27, { face = "pixel", color = t.on_accent, on = "highlight" })
+    retro.text(grid, "FAVOURITE", tx + tw - fw + 3, y + 27, { face = "pixel", color = t.on_accent, on = "highlight" })
+    retro.text(grid, copy_words(), tx, y + 36, { color = t.on_accent, on = "raised", max_w = tw })
   end
   retro.text(grid, facts_line(), tx, y + 26, { color = t.on_accent, on = "raised", max_w = facts_w })
   retro.text(grid, "PLAY ON", tx, y + 50, { title = true, color = t.on_accent, on = "raised" })
