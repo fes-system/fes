@@ -1,12 +1,16 @@
 """The games the DE25 kit tests play are staged whole or not at all."""
+import ast
 import hashlib
+import os
 import json
 from pathlib import Path
 import sys
+import textwrap
 import tempfile
 import unittest
 from unittest import mock
 import zipfile
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/powerboat"))
@@ -14,6 +18,70 @@ import de25_hil_games as hil_games  # noqa: E402
 
 
 class GamesTest(unittest.TestCase):
+    def test_rushnattack_stages_original_synthetic_diagnostic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "out"
+            config = hil_games.stage({"cores": {}}, ["mister.rshnatk"], out,
+                                     root / "missing-games", root / "missing-bios")
+            library = out / "mister.rshnatk"
+            self.assertEqual(config["libraries"], [
+                {"id": "smoke-rshnatk", "system": "arcade", "root": str(library)}])
+            xml = ET.fromstring((library / "FES Rushn Attack synthetic diagnostic.mra").read_text())
+            self.assertEqual(xml.findtext("name"), "FES Rushn Attack synthetic diagnostic")
+            self.assertEqual(xml.findtext("rbf"), "rshnatk")
+            roms = {rom.attrib["index"]: rom for rom in xml.findall("rom")}
+            self.assertEqual(bytes.fromhex(roms["1"].findtext("part")), b"\x01")
+            payload = bytes.fromhex(roms["0"].findtext("part"))
+            self.assertEqual(len(payload), 148000)
+            self.assertEqual(hashlib.sha256(payload).hexdigest(),
+                             "e72b491f49f2a3a144e8d5c2675ec5ecaa5df54283b4080cfb7d3c05e66fb7ce")
+            self.assertEqual(roms["0"].attrib["md5"], hashlib.md5(payload, usedforsecurity=False).hexdigest())
+
+    def test_rushnattack_frame_requires_the_raw_diagnostic_image(self):
+        frame = {"w": 240, "h": 224, "center_sha": "0be79613cc1cc2e1",
+                 "bright_frac": 0.9369, "settled": True}
+        self.assertTrue(hil_games.rushnattack_diagnostic_frame(frame))
+        for change in ({"center_sha": "1c71ec6b184ef378", "bright_frac": 0.0},
+                       {"w": 1920, "h": 1080}, {"settled": False}, {"bright_frac": 0.0}):
+            with self.subTest(change=change):
+                self.assertFalse(hil_games.rushnattack_diagnostic_frame({**frame, **change}))
+        self.assertFalse(hil_games.rushnattack_diagnostic_frame(None))
+
+    def test_rushnattack_selection_fails_closed(self):
+        selected = {"id": "diagnostic", "title": "FES Rushn Attack synthetic diagnostic", "system": "arcade"}
+        unrelated = {"id": "other", "title": selected["title"], "system": "spectrum"}
+        self.assertEqual(hil_games.select_rushnattack_diagnostic([unrelated, selected]), "diagnostic")
+        for games in ([], [unrelated], [selected, selected]):
+            with self.subTest(games=games), self.assertRaises(hil_games.GameError):
+                hil_games.select_rushnattack_diagnostic(games)
+
+    def test_rushnattack_smoke_driver_selects_staged_media(self):
+        shell = (ROOT / "scripts/powerboat/hil-de25-core.sh").read_text()
+        marker = '  python3 - "$SMOKE_DRIVER" <<\'PY\''
+        start = shell.index("\n", shell.index(marker)) + 1
+        patch = ast.parse(shell[start:shell.index("\nPY\n", start)])
+        assignment = next(node for node in patch.body if isinstance(node, ast.Assign)
+                          and any(isinstance(target, ast.Name) and target.id == "new_entry"
+                                  for target in node.targets))
+        entry = ast.literal_eval(assignment.value)
+        code = "def choose():\n" + textwrap.indent(textwrap.dedent(entry), "    ") + "\n    return game, entry\n"
+        scan, req, check = mock.Mock(), mock.Mock(), mock.Mock()
+        game = {"id": "staged-diagnostic", "title": "FES Rushn Attack synthetic diagnostic", "system": "arcade"}
+        req.return_value = {"games": [game]}
+        namespace = {"os": os, "cli": scan, "req": req, "check": check}
+        exec(compile(code, "<nightly smoke entry>", "exec"), namespace)
+        with mock.patch.dict(os.environ, {"C_CORE_ID": "mister.rshnatk",
+                                         "C_GAME_TOOL": str(ROOT / "scripts/powerboat/de25_hil_games.py")}):
+            selected, entry = namespace["choose"]()
+            self.assertEqual(selected, "staged-diagnostic")
+            self.assertEqual(entry["core_id"], "mister.rshnatk")
+            scan.assert_called_once_with("scan-rshnatk", "scan", timeout=300)
+            req.assert_called_once_with("/api/v1/games?q=synthetic", "games-rshnatk")
+            req.return_value = {"games": []}
+            with self.assertRaisesRegex(ValueError, "expected exactly one"):
+                namespace["choose"]()
+
     def test_jtframe_stages_pinned_jtbin_descriptions_with_local_sets(self):
         spec = hil_games.load()
         cores = {

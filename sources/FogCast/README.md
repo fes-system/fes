@@ -82,7 +82,8 @@ and content selection; the MiSTer is a small, directly controlled target.
   alongside the firmware ROM. PC 386 has quality tier 1
   on DE10 with documented gameplay timing exceptions; launcher visibility
   does not change its release scope or establish acceptance on other boards.
-  **Show all cores** adds the held-back families. Release-plan classifications
+  A held-back core the player installs from Get More is listed until it is
+  removed; **Show all cores** adds the other held-back families. Release-plan classifications
   stay separate from launcher visibility.
 
 - The shared **System setup** groups related

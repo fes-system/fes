@@ -217,7 +217,10 @@ def execute(result):
     # add directory chatter to nested `make -n` output and break exact recipes.
     # The selected interpreter is explicit in lane argv; an inherited relative
     # PYTHON override is invalid after changing into a component directory.
-    for key in ("GOOS", "GOARCH", "GOARM", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GNUMAKEFLAGS", "PYTHON"):
+    # Tests build their own Git repositories; an inherited GIT_DIR would send
+    # their init and config writes to this checkout instead.
+    for key in ("GOOS", "GOARCH", "GOARM", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GNUMAKEFLAGS", "PYTHON",
+                "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
         environment.pop(key, None)
     result["results"] = []
     with tempfile.TemporaryDirectory(prefix="fes-test-paths-") as temporary:

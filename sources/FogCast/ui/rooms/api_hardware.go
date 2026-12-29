@@ -217,6 +217,18 @@ func (r *Instance) hardwareTable(v hostclient.HardwareSnapshot) *lua.LTable {
 		}
 	}
 	out.RawSetString("built_in_firmware", builtIn)
+	// bios_sizes[system][size] is true when a file of that size is in one of
+	// the system's BIOS folders: the host takes a package's firmware of that
+	// size from there at launch.
+	bios := L.NewTable()
+	for system, sizes := range v.BIOSSizes {
+		set := L.NewTable()
+		for _, size := range sizes {
+			set.RawSet(lua.LNumber(size), lua.LTrue)
+		}
+		bios.RawSetString(system, set)
+	}
+	out.RawSetString("bios_sizes", bios)
 	out.RawSetString("session_error", lua.LString(v.SessionError))
 	// Save support is separate from a machine's content readiness. An omitted
 	// field stays absent so an older unpaired host keeps its existing save.

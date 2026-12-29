@@ -56,9 +56,9 @@ func TestInstallAsksFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	flash := &simFlash{image: bytes.Clone(factory)}
-	s.Flash, s.Backup = flash, Card{Path: filepath.Join(t.TempDir(), "backup.bin")}
+	s.Flash, s.Backup = flash, Card{Directory: t.TempDir()}
 	s.Safe = func() error { return errors.New("a watchdog is running") }
-	if state, err := s.Install(); state != Factory || err == nil {
+	if state, err := s.Install(false); state != Factory || err == nil {
 		t.Fatalf("got %s, %v", state, err)
 	}
 	if !bytes.Equal(flash.image, factory) {

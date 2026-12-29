@@ -461,12 +461,16 @@ func (s Scanner) collectRootCandidates(
 		var arcadeSet *builtinArcadeGame
 		if root.System == protocol.ArcadePlatform && extension == ".zip" {
 			if arcadeSet = builtinArcade(name); arcadeSet == nil {
+				checked++
+				emitProgress()
 				return nil // The .mra files that read this MAME set are the games.
 			}
 		}
 		m3Set := model3SetCandidate(root.System, name)
 		m3Container := root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil && model3.HasMergedClones(name)
 		if root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil && !m3Container {
+			checked++
+			emitProgress()
 			return nil // Only supported Model 3 sets or merged containers hosting them.
 		}
 		if m3Container {

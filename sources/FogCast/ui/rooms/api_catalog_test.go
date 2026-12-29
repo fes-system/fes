@@ -57,6 +57,10 @@ func (f *fakeCatalogSvc) InstallCore(_ context.Context, sourceID, coreID string)
 	return CatalogJobItem{ID: "job-1", Kind: "core", TargetID: coreID, Label: coreID, Phase: "queued"}, nil
 }
 
+func (f *fakeCatalogSvc) UpdateCore(ctx context.Context, sourceID, coreID string) (CatalogJobItem, error) {
+	return f.InstallCore(ctx, sourceID, coreID)
+}
+
 func (f *fakeCatalogSvc) RemoveCore(_ context.Context, coreID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

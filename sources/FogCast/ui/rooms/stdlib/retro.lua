@@ -252,7 +252,9 @@ function M.cover(g, game, x, y, w, h, art)
     gfx.image(im, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
     return
   end
-  local class, mark = "consoles", string.upper(game.system or "")
+  -- A scanned game with no core's art is marked with its system's name.
+  local known = (game.system or "") ~= "" and room.system_label(game.system) or ""
+  local class, mark = "consoles", string.upper(known ~= "" and known or (game.system or ""))
   local a = game.core_id and game.core_id ~= "" and art and art[game.core_id]
   if game.core_id and game.core_id ~= "" then class = "computers" end
   if a then

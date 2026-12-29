@@ -304,6 +304,13 @@ func (s roomServices) BrowseGamesFolder(ctx context.Context, path string) (hostc
 	return s.client.BrowseGamesFolder(ctx, path)
 }
 
+func (s roomServices) PlanFilesSeen(ctx context.Context, root string) (int, error) {
+	if !s.hostFolderAPIAllowed() {
+		return 0, errNoHostClient
+	}
+	return s.client.PlanFilesSeen(ctx, root)
+}
+
 func (s roomServices) PlanGamesFolder(ctx context.Context, root string) (hostclient.GamesFolderPlan, error) {
 	if !s.hostFolderAPIAllowed() {
 		return hostclient.GamesFolderPlan{}, errNoHostClient
