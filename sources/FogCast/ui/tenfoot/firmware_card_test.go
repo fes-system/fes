@@ -579,4 +579,13 @@ func TestFirmwareCardPadYRunsTheSecondAction(t *testing.T) {
 	if !a.firmwareCardSeen["amiga"] {
 		t.Fatal("setup from the card must record it as seen")
 	}
+
+	// Setup waits for a running machine, and says so.
+	a.coreLibrary.Open = false
+	a.session.State = "active"
+	a.firmwareCard = firmwareCardState{Open: true, Family: "amiga", CoreID: "fes.amiga", Content: firmwareCardContent{Secondary: "Set up system"}}
+	a.handleFirmwareCardLocked(y)
+	if a.coreLibrary.Open || !strings.HasPrefix(a.status, "Stop the running machine") {
+		t.Fatalf("with a machine running: setup=%v status=%q", a.coreLibrary.Open, a.status)
+	}
 }

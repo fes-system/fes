@@ -337,6 +337,8 @@ func (a *App) handleFirmwareCardLocked(cmd Command) {
 				// From Settings › Firmware, system setup replaces Settings.
 				a.closeSettingsLocked()
 				a.openInstalledCoreSetupLocked(coreID)
+			} else {
+				a.status = "Stop the running machine first, then set up the system."
 			}
 		}
 	}
