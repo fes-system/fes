@@ -297,8 +297,14 @@ func (s *Service) StopReading() {
 	if cancelScan != nil {
 		cancelScan()
 	}
+	if s.favoriteCopies != nil {
+		s.favoriteCopies.stop()
+	}
 	if s.networkShares != nil {
 		_ = s.networkShares.Close()
+	}
+	if s.favoriteCopies != nil {
+		<-s.favoriteCopies.done // it uses the catalog, which closes next
 	}
 }
 

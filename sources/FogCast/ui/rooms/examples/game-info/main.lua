@@ -15,6 +15,7 @@ local rows = nil       -- play_on rows; nil while loading
 local err = nil
 local sel = 1
 local art = {}
+local copy_due = nil    -- seconds until the favourite's copy is looked at again
 
 local function th() return room.theme end
 
@@ -64,6 +65,7 @@ function load()
       err = e or "not found"
     else
       game = g
+      if g.favorite and (g.favorite_copy == "copying" or g.favorite_copy == "waiting") then copy_due = 1 end
       load_rows()
     end
     publish()
@@ -90,10 +92,39 @@ local function toggle_favourite()
   if not game or not game.id then return true end
   local want = not game.favorite
   game.favorite = want
+  game.favorite_copy = ""
   library.set_favorite(game.id, want, function(_, e)
     if e and game.favorite == want then game.favorite = not want end
+    if not e and want then copy_due = 0 end
   end)
   return true
+end
+
+-- A favourite on a network share is copied to the card: while that goes on
+-- the page follows it.
+function update(dt)
+  if not game or not game.favorite or not copy_due then return end
+  copy_due = copy_due - (dt or 0)
+  if copy_due > 0 then return end
+  copy_due = nil
+  local id = game.id
+  library.game(id, function(g, e)
+    if not game or game.id ~= id or not game.favorite then return end
+    if g and g.favorite then
+      game.favorite_copy, game.favorite_copy_percent = g.favorite_copy, g.favorite_copy_percent
+    end
+    if e or (g and (g.favorite_copy == "copying" or g.favorite_copy == "waiting")) then copy_due = 1 end
+  end)
+end
+
+local function copy_words()
+  local state = game.favorite_copy or ""
+  if state == "ready" then return "FAVOURITE · ON THE CARD" end
+  if state == "copying" then return "FAVOURITE · COPYING " .. math.floor(game.favorite_copy_percent or 0) .. "%" end
+  if state == "waiting" then return "FAVOURITE · WILL BE COPIED" end
+  if state == "no_space" then return "FAVOURITE · NO ROOM ON THE CARD" end
+  if state == "failed" then return "FAVOURITE · NOT COPIED YET" end
+  return "FAVOURITE"
 end
 
 function on_input(cmd)
@@ -142,10 +173,11 @@ function draw()
   retro.text(grid, game.title or "", tx, y + 10, { title = true, color = t.on_accent, on = "raised", max_w = tw })
   local facts_w = tw
   if game.favorite then
-    local fw = retro.measure(grid, "FAVOURITE", 8, "pixel") + 6
+    local words = copy_words()
+    local fw = retro.measure(grid, words, 8, "pixel") + 6
     facts_w = tw - fw - 6
     retro.rect(grid, tx + tw - fw, y + 26, fw, 9, t.highlight)
-    retro.text(grid, "FAVOURITE", tx + tw - fw + 3, y + 27, { face = "pixel", color = t.on_accent, on = "highlight" })
+    retro.text(grid, words, tx + tw - fw + 3, y + 27, { face = "pixel", color = t.on_accent, on = "highlight" })
   end
   retro.text(grid, facts_line(), tx, y + 26, { color = t.on_accent, on = "raised", max_w = facts_w })
   retro.text(grid, "PLAY ON", tx, y + 50, { title = true, color = t.on_accent, on = "raised" })

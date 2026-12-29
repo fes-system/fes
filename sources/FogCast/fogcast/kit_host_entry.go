@@ -86,7 +86,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > limit || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > limit)) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
-		root, ok := s.libraryRoot(game.LibraryID)
+		root, game, ok := s.gameSource(game)
 		if !ok {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeROMNotFound, nil)
 		}

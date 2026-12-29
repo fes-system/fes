@@ -1,0 +1,138 @@
+package catalog
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+// A game on a network share may have a copy on the kit's card, made for a
+// favourite. It stays the same game: the copy only means that it can start
+// from the card, also while the share is off. The catalog records the file
+// the copy was made from, so a copy of an older file doesn't count.
+//
+// currentCopySQL is for a query with games as g.
+const currentCopySQL = "EXISTS (SELECT 1 FROM local_copies AS c WHERE c.game_id = g.game_id AND c.source_size = g.source_size AND c.modified_ns = g.modified_ns)"
+
+// onlineSQL says whether the files of game g, in library l, can be read.
+const onlineSQL = "(l.online = 1 OR " + currentCopySQL + ")"
+
+// LocalCopy is one game's copy on the card. Current is false when the game's
+// file has changed since, or is no longer there.
+type LocalCopy struct {
+	GameID  string
+	Bytes   int64
+	Current bool
+}
+
+// SetLocalCopy records that the files of game were copied, bytes in all.
+func (s *Store) SetLocalCopy(ctx context.Context, game Game, bytes int64) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO local_copies (game_id, source_size, modified_ns, bytes) VALUES (?, ?, ?, ?)
+		ON CONFLICT (game_id) DO UPDATE SET source_size = excluded.source_size, modified_ns = excluded.modified_ns, bytes = excluded.bytes`,
+		game.ID, game.Fingerprint.SourceSize, game.Fingerprint.ModifiedNS, bytes)
+	if err != nil {
+		return fmt.Errorf("record local copy of %q: %w", game.ID, err)
+	}
+	return nil
+}
+
+// RemoveLocalCopy forgets a game's copy.
+func (s *Store) RemoveLocalCopy(ctx context.Context, gameID string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM local_copies WHERE game_id = ?`, gameID); err != nil {
+		return fmt.Errorf("forget local copy of %q: %w", gameID, err)
+	}
+	return nil
+}
+
+// LocalCopies lists the copies.
+func (s *Store) LocalCopies(ctx context.Context) ([]LocalCopy, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT copies.game_id, copies.bytes, `+currentCopySQL+` AND g.source_state = ?
+		FROM local_copies AS copies JOIN games AS g ON g.game_id = copies.game_id ORDER BY copies.game_id`, SourceStateAvailable)
+	if err != nil {
+		return nil, fmt.Errorf("list local copies: %w", err)
+	}
+	defer rows.Close()
+	var out []LocalCopy
+	for rows.Next() {
+		var c LocalCopy
+		if err := rows.Scan(&c.GameID, &c.Bytes, &c.Current); err != nil {
+			return nil, fmt.Errorf("list local copies: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// GameFiles lists the files game is made of, relative to root: its own first,
+// then the tracks of a cue or gdi sheet, the MAME zips of an arcade game, or
+// the parent set of a Neo Geo or Model 3 zip. Files that aren't there are
+// left out.
+func GameFiles(root Root, game Game) ([]string, error) {
+	directory, err := os.OpenRoot(root.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	own, _, _ := strings.Cut(game.RelativePath, "#") // a merged Model 3 set's clone
+	if game.System != protocol.Model3Platform {
+		own = game.RelativePath
+	}
+	files := []string{own}
+	seen := map[string]bool{own: true}
+	add := func(name string) {
+		name, err := NormalizeRelativePath(name)
+		if err != nil || seen[name] {
+			return
+		}
+		if info, err := directory.Stat(name); err == nil && info.Mode().IsRegular() {
+			seen[name] = true
+			files = append(files, name)
+		}
+	}
+	folder := path.Dir(own)
+	switch game.System {
+	case protocol.ArcadePlatform:
+		zips := newArcadeZips(directory, folder)
+		mra := []byte(nil)
+		if builtin := builtinArcade(own); builtin != nil {
+			zips.selected, mra = own, builtin.mra
+		} else if mra, err = directory.ReadFile(own); err != nil {
+			return nil, err
+		}
+		for _, match := range mraZIPs.FindAllSubmatch(mraComment.ReplaceAll(mra, nil), -1) {
+			for _, name := range strings.Split(string(match[1]), "|") {
+				if file, info := zips.locate(strings.TrimSpace(name)); info != nil {
+					add(file)
+				}
+			}
+		}
+	case protocol.NeoGeoPlatform:
+		if set := neoGeoSetCandidate(game.System, own); set != nil && set.Parent != "" {
+			add(path.Join(folder, set.Parent+".zip"))
+		}
+	case protocol.Model3Platform:
+		if _, set := SplitModel3Path(game.RelativePath); set != nil && set.Parent != "" {
+			add(path.Join(folder, set.Parent+".zip"))
+		}
+	default:
+		sheet, err := directory.Open(own)
+		if err != nil {
+			return nil, err
+		}
+		names, err := ParseReferencedMedia(own, sheet)
+		sheet.Close()
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			add(path.Join(folder, name))
+		}
+	}
+	return files, nil
+}

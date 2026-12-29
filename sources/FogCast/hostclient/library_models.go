@@ -55,6 +55,11 @@ type Game struct {
 	// that is not ready blocks launch like an unready single expansion.
 	SlotExpansions []SlotExpansion `json:"slot_expansions,omitempty"`
 	FirmwareReady  bool            `json:"firmware_ready,omitempty"`
+	// FavoriteCopy says how it stands with a favourite's copy on the card:
+	// ready, copying, waiting, no_space or failed, "" for a game that gets
+	// none. Only a single game's row has it.
+	FavoriteCopy        string `json:"favorite_copy,omitempty"`
+	FavoriteCopyPercent int    `json:"favorite_copy_percent,omitempty"`
 	// ReadyHere is Phase 2 Ready for this shell. Nil means the mesh
 	// ensure seam is off and LaunchBlock stays composition. A false
 	// pointer is Unavailable (or Checking while a slot is mid-pull).

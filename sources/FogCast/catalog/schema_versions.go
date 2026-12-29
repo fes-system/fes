@@ -564,3 +564,15 @@ CREATE TRIGGER core_entry_media_set_removed AFTER DELETE ON core_entry_media BEG
 END;
 PRAGMA user_version = 33;
 `
+
+// local_copies are the games on network shares with a copy on the card
+// (local_copies.go), and the file each copy was made from.
+const schemaV34 = `
+CREATE TABLE IF NOT EXISTS local_copies (
+  game_id TEXT PRIMARY KEY REFERENCES games(game_id) ON DELETE CASCADE,
+  source_size INTEGER NOT NULL,
+  modified_ns INTEGER NOT NULL,
+  bytes INTEGER NOT NULL
+);
+PRAGMA user_version = 34;
+`
