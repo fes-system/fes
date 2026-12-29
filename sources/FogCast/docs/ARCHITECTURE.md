@@ -2363,6 +2363,28 @@ start comes before any that can't (its share or drive is off, or the file is
 gone), then the preferred region, a clean dump and the latest revision decide,
 and of two copies of one release the one on the kit comes before the one on a
 share (`catalog/place.go`), so a game kept in both places is listed once.
+
+A favourite on a network share is also copied to the card, so it starts at
+card speed and while the share is off (`fogcast/favorite_copies.go`). The copy
+is not a second game: the catalog row stays the share's, with its saves and
+history, and the host reads the copy in its place. A copy is
+`/media/fat/games/.favorites/<game id>/` with every file the game needs (a
+cue sheet's tracks, an arcade game's ZIPs), kept at the paths they have on the
+share; the scan skips the folder. The `local_copies` table (schema 34) records
+the name, size and time of every file each copy was made from, so a changed
+file on the share makes the copy stale: the game starts from the share until
+it is copied again. A scan finds a change to the game's own file at once; the
+other files are looked at when the copies are checked. Copies are made one at
+a time in the background, after a favourite changes, after each scan and every
+five minutes for those that failed, and leave 64 MiB free on the card. A game that doesn't fit reports `no_space` and
+keeps starting from the share. Taking the favourite off removes the copy;
+nothing on a share is ever changed. `GET` and `PUT {"enabled": bool}
+/api/v1/library/favorite-copies` read and set whether copies are made (on by
+default, Settings › Storage › Copy favourites); off keeps the copies there
+are. A single game's row carries `favorite_copy` (`ready`, `copying` with
+`favorite_copy_percent`, `waiting`, `no_space` or `failed`). A host that
+can't open network shares, FesOS included, answers 501.
+
 `grouped=game` on `GET /api/v1/games` and `GET /api/v1/games/window` returns
 one row per `game_key` (with `game_key` set; `variant_count` counts every file
 of the game). `GET /api/v1/library/releases?game_key=` lists that game's

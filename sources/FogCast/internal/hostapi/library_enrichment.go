@@ -31,6 +31,10 @@ func enrichGameResult(ctx context.Context, service Service, result gameResult) (
 			applyUserState(&result, state)
 		}
 	}
+	if copies, ok := service.(favoriteCopyService); ok && result.Favorite {
+		copied := copies.FavoriteCopy(ctx, result.ID)
+		result.FavoriteCopy, result.FavoriteCopyPercent = copied.State, copied.Percent
+	}
 	if collections, ok := service.(collectionService); ok {
 		if ids, err := collections.GameCollectionIDs(ctx, result.ID); err == nil && len(ids) > 0 {
 			result.Collections = ids
