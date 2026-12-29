@@ -451,6 +451,12 @@ module pcp5_system_exec (
                                  ~({128{1'b1}} << {(ref_next_extent - {1'b0, step_two}), 3'b000});
     wire [127:0] ref_tap0_mask = ref_next_extent >= 6'd16 ? '1 :
                                  ~({128{1'b1}} << {ref_next_extent, 3'b000});
+    always_ff @(posedge clk) if (!reset) begin
+        assert (!insn_any || next_head_line == insn_head_line);
+        assert (!insn_arriving_head || next_head_line == insn_arriving_line);
+        assert (!insn_ahead_held || next_ahead_line == insn_ahead_line);
+        assert (!insn_arriving_ahead || next_ahead_line == insn_arriving_line);
+    end
     wire head_updates = !reset && !reclaim && flat_active && !(front_block || fetch_invalidate);
     always_ff @(posedge clk) begin
         if (head_updates && !flat_finish && !front_claimed && !flat_start && (insn_arriving_head || join_head || !front_matches || head_count != tap0_count))

@@ -124,9 +124,10 @@ module pcp5_fetch_window #(
     output logic [127:0] insn_ahead_line,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
-    // The held lines have the head's and the ahead line's tags. This is known
-    // before whether their pages may be fetched, and chooses bytes only: with
-    // a page refused, no byte of its line is counted and none arrives.
+    // The held lines have the head's and the ahead line's index and either of
+    // the two pages. This is known before which page each line is in or whether
+    // it may be fetched, and chooses bytes only: with a page refused, no byte of
+    // its line is counted and none arrives.
     output logic insn_head_match, insn_ahead_match,
     output logic [4:0] insn_held_count,
     // The line the window takes on this edge: the one holding pc, or the one
@@ -148,14 +149,12 @@ module pcp5_fetch_window #(
     logic [1:0][1:0] tag_in_page;
     always_comb for (int n = 0; n < 2; n++) for (int p = 0; p < 2; p++)
         tag_in_page[n][p] = line_tag[n][27:8] == page_choice[p];
-    wire head_tag_match = line_tag[bank][7:0] == head[7:0] &&
-                          (head_first ? tag_in_page[bank][0] : tag_in_page[bank][1]);
-    wire ahead_tag_match = line_tag[!bank][7:0] == ahead[7:0] &&
-                           (ahead_first ? tag_in_page[!bank][0] : tag_in_page[!bank][1]);
-    assign insn_head_match = line_valid[bank] && head_tag_match && !(snoop && snoop_line == head);
-    assign insn_ahead_match = line_valid[!bank] && ahead_tag_match && !(snoop && snoop_line == ahead);
-    wire have_head = head_valid && insn_head_match;
-    wire have_ahead = ahead_valid && insn_ahead_match;
+    assign insn_head_match = line_valid[bank] && line_tag[bank][7:0] == head[7:0] && |tag_in_page[bank];
+    assign insn_ahead_match = line_valid[!bank] && line_tag[!bank][7:0] == ahead[7:0] && |tag_in_page[!bank];
+    wire have_head = head_valid && insn_head_match && (head_first ? tag_in_page[bank][0] : tag_in_page[bank][1]) &&
+                     !(snoop && snoop_line == head);
+    wire have_ahead = ahead_valid && insn_ahead_match && (ahead_first ? tag_in_page[!bank][0] : tag_in_page[!bank][1]) &&
+                      !(snoop && snoop_line == ahead);
     wire fetch_bank = have_head ? ahead_bank : bank;
     assign requested_line = have_head ? ahead : head;
     assign if_valid = have_head ? ahead_valid && !have_ahead : head_valid;
@@ -212,7 +211,11 @@ module pcp5_fetch_window #(
     // is offered to no one.
     wire arriving_dropped = (snoop && requested_line == snoop_line) ||
                             (store_pulse && requested_line == store_line);
-    wire arriving = if_valid && if_ready && !arriving_dropped && if_early_exact;
+    // Nor is one offered over a held line of the other page at its index, or
+    // over a snooped one: the choice of bytes has taken the held line. The
+    // window takes it on this edge all the same.
+    wire arriving_hidden = have_head ? insn_ahead_match : insn_head_match;
+    wire arriving = if_valid && if_ready && !arriving_dropped && !arriving_hidden && if_early_exact;
     assign arriving_head = arriving && !have_head;
     assign arriving_ahead = arriving && have_head;
     assign arriving_line = if_early_data;
