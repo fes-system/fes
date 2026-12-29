@@ -972,7 +972,7 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
 
 
 BURST_STAGED_QSF = "ad2eeafc9210f2bfbefdc71a3f8ed6f61deac454fbae5cc2f0c743757cf76dcd"
-BURST_FITTED_QSF = "93fe2d56f5dfa39192a787552ddcb7726edd71d8c71ca91f8339e057c0b9f0d2"
+BURST_FITTED_QSF = "1c82bfb543c023b243836e5f5322933e90d68ae57fb1b75af90ada7ec51977dc"
 PLAYABLE_STAGED_QSF = "5639066b5515e09086febd1f82a19924a6ad02dd40aa1457c6d133420e2ef722"
 PLAYABLE_FITTED_QSF = "e9b0fc0ad5df2cb5dcbae970447342f19378677c478880b9ad4fbbb9b450de1d"
 
