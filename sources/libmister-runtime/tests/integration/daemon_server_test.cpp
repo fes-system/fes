@@ -1636,7 +1636,7 @@ void TestCleanShutdownSignals()
     Fixture fixture;fixture.Start();
     auto& hardware = fixture.hardware;
     auto& descriptor = hardware.core_info.descriptor;
-    hardware.core_info.declared_core = descriptor.core.id = hardware.core_result.observed_core = "fes.nds";
+    hardware.core_info.declared_core = descriptor.core.id = hardware.core_result.observed_core = "org.custom-nds";
     descriptor.target.platform = "de25_nano";
     descriptor.target.programming_profile = "de25-linux-computer-v1";
     descriptor.abi = {"fes.computer", 1, 0};

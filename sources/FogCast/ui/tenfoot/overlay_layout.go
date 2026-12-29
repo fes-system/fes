@@ -110,6 +110,9 @@ func launchOverlayPanel(snap Snapshot) (rectI, bool) {
 	panelH := 172
 	if copy.Failed {
 		panelH = 196
+		if n := len(launchOverlayReasonLines(copy.Reason, panelW)); n > 1 {
+			panelH += (n - 1) * launchReasonStep
+		}
 	}
 	x := g.contentLeft() + (g.contentWidth()-panelW)/2
 	y := g.contentTop() + (g.contentHeight()-panelH)/2

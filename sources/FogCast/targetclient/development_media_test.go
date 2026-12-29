@@ -106,3 +106,47 @@ func TestDevelopmentMediaClientRequiresExistingLeaseAndSendsBinding(t *testing.T
 		t.Fatalf("ports stream redirect replayed: calls=%d err=%v", calls, err)
 	}
 }
+
+func TestStagedDiscGoesOnceAndLaunchesWithoutABody(t *testing.T) {
+	sha, source := strings.Repeat("c", 64), strings.Repeat("e", 64)
+	b := protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9, Stream: true, Staged: true, GameID: "psx-disc", BaseMediaID: sha}
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/kit/claim" {
+			json.NewEncoder(w).Encode(kitlease.Grant{Token: "secret", Status: kitlease.Status{State: "held", Generation: "gen", Owner: "test", Purpose: "test", ExpiresInMS: 60000, ExpiresAt: time.Now().Add(time.Minute)}})
+			return
+		}
+		if r.URL.Path == "/v1/kit/release" {
+			json.NewEncoder(w).Encode(kitlease.Status{State: "available"})
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		requests = append(requests, strings.Join([]string{r.URL.Path, string(body), r.Header.Get(protocol.DiscSourceHeader), r.Header.Get(protocol.StagedMediaHeader)}, "|"))
+		if strings.HasPrefix(r.URL.Path, "/v1/library/disc-images") {
+			json.NewEncoder(w).Encode(protocol.DiskImageStatus{SHA256: sha, Size: 4, Staged: true})
+			return
+		}
+		json.NewEncoder(w).Encode(protocol.Status{State: protocol.StateActive, Development: true, CorePackage: &protocol.CorePackageStatus{PackageID: b.PackageID, Generation: 9, BuildID: strings.Repeat("b", 32),
+			ABI: protocol.RuntimeContract{ID: "fes.simple-computer", Major: 1}, ProgrammingProfile: "mister-megadrive-v1",
+			ActiveInterfaces: []protocol.RuntimeInterface{{ID: "fes.media.blob", Major: 1}, {ID: protocol.MediaStreamInterface().ID, Major: 1}},
+			MediaStream:      &protocol.MediaStreamCapability{Interface: protocol.MediaStreamInterface(), MinBytes: 1, MaxBytes: 4 << 20, ChunkBytes: 512}}})
+	}))
+	defer server.Close()
+	base, _ := url.Parse(server.URL)
+	lease := targetclient.NewKitLease(base, "bearer", server.Client(), "test", "test")
+	defer lease.Close(context.Background())
+	client := targetclient.NewClient(base, "bearer", server.Client()).WithKitLease(lease)
+	if got, err := client.DiscImage(t.Context(), source); err != nil || !got.Staged || got.SHA256 != sha {
+		t.Fatalf("probe %+v, %v", got, err)
+	}
+	if got, err := client.StageDiscImage(t.Context(), source, 4, strings.NewReader("disc")); err != nil || !got.Staged || got.SHA256 != sha {
+		t.Fatalf("stage %+v, %v", got, err)
+	}
+	if _, err := client.LoadDevelopmentMedia(t.Context(), 4, http.NoBody, b); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/v1/library/disc-images/probe||" + source + "|", "/v1/library/disc-images|disc|" + source + "|", "/v1/development/media-stream|||4"}
+	if strings.Join(requests, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("requests %q", requests)
+	}
+}

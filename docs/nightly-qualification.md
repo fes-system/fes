@@ -361,6 +361,12 @@ remove its declaration and pass `--drop firmware/<id>`.
 `upload` repeats the check against the index that is
 live at that moment and takes the same `--drop`.
 
+A kit moves by itself to the kit software row with the latest `published_at`.
+So `stage` and `upload` also refuse a new row unless its fes commit contains
+the commits of the rows it follows on that board. Older software may be unable
+to read core packages the kit has already installed. The check reads the
+commit from the row's version and needs it in the checkout's git history.
+
 A live core whose package changes is allowed and listed under `replaced`.
 `stage` cannot tell which package is newer, so check there that no
 hand-published core goes back to an older object.

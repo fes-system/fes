@@ -16,7 +16,8 @@ def lean_sources():
     files = {}
     for part, transform in (("at_core", derive.retarget_at_core), ("machine", derive.retarget_machine),
                             ("system", derive.retarget_system), ("rtc", derive.retarget_rtc),
-                            ("ata", derive.retarget_ata), ("uart", derive.retarget_uart)):
+                            ("ata", derive.retarget_ata), ("uart", derive.retarget_uart),
+                            ("io", derive.retarget_io)):
         name = "pc386_" + part + ".sv"
         files[name], _ = transform((rtl / name).read_bytes())
     return lean.configure(files)

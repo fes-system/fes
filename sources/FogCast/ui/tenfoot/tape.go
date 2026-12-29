@@ -67,6 +67,7 @@ type TapePickerSnapshot struct {
 	Busy         bool
 	Hint         string
 	Medium       string // artwork for the particular drive under the cursor
+	DriveLabel   string
 	Device       string // catalog model and optional drive name
 	KeyboardHint string
 }
@@ -273,7 +274,7 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 			title = tapePickerTitle + " · " + hostclient.LiveMediaUnitLabel(u)
 		}
 	}
-	var medium, device string
+	var medium, device, driveLabel string
 	keys := ""
 	hint := tapePickerHint(a.affinity.current.Kind)
 	if a.mediaControlsDirect {
@@ -282,6 +283,10 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 	if a.mediaControlsDirect && a.roomOverlayLocked() && samePlayHIDSession(a.session, a.tapePickerSession) {
 		if u, ok := sessionMediaUnit(a.session.CorePackage, unit); ok {
 			medium = mediumArt(u.Interface)
+			if medium == "" {
+				_, drive := desktopSlot(a.machineArtLocked(), u.Unit, u.Interface)
+				medium, driveLabel = drive.medium, drive.label
+			}
 			if medium != "" {
 				current = currentUnitMediaLabel(a.session, unit)
 				core := a.overlayCoreLocked()
@@ -305,6 +310,7 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 	}
 	return TapePickerSnapshot{
 		Medium:       medium,
+		DriveLabel:   driveLabel,
 		Device:       device,
 		KeyboardHint: keys,
 		Open:         true,

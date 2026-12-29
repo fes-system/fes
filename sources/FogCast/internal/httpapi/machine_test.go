@@ -203,3 +203,101 @@ func TestDiskImageUploadExtendsAndClearsConnectionDeadlines(t *testing.T) {
 		t.Fatalf("write deadlines = %v, want >=6m then cleared", rec.writeDeadlines)
 	}
 }
+
+type discController struct {
+	machineController
+	discSource string
+}
+
+func (c *discController) DiscImage(_ context.Context, source string) (protocol.DiskImageStatus, *protocol.APIError) {
+	if source != c.discSource {
+		return protocol.DiskImageStatus{}, nil
+	}
+	return protocol.DiskImageStatus{SHA256: c.stagedSHA, Size: int64(len(c.staged)), Staged: true}, nil
+}
+
+func (c *discController) StageDiscImage(_ context.Context, source string, n int64, r io.Reader) (protocol.DiskImageStatus, *protocol.APIError) {
+	c.staged, _ = io.ReadAll(r)
+	c.discSource, c.stagedSHA = source, strings.Repeat("d", 64)
+	return protocol.DiskImageStatus{SHA256: c.stagedSHA, Size: n, Staged: true}, nil
+}
+
+func TestDiscImageRoutesUseTheSourceAndTheLease(t *testing.T) {
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	grant := claimKit(t, manager)
+	c := &discController{}
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithDevelopment(c), httpapi.WithKitLease(manager))
+	source := strings.Repeat("e", 64)
+	send := func(path, lease, header, body string) (int, protocol.DiskImageStatus) {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer bearer")
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set(httpapi.KitLeaseHeader, lease)
+		req.Header.Set(header, source)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		var status protocol.DiskImageStatus
+		_ = json.Unmarshal(w.Body.Bytes(), &status)
+		return w.Code, status
+	}
+	const stage, probe = "/v1/library/disc-images", "/v1/library/disc-images/probe"
+	if code, got := send(probe, "", protocol.DiscSourceHeader, ""); code != 200 || got.Staged {
+		t.Fatalf("absent disc: %d %+v", code, got)
+	}
+	if code, _ := send(stage, "", protocol.DiscSourceHeader, "disc"); code != 403 || c.staged != nil {
+		t.Fatalf("staged without the lease: %d", code)
+	}
+	if code, _ := send(stage, grant.Token, protocol.DiskImageHeader, "disc"); code != 400 || c.staged != nil {
+		t.Fatalf("staged without a source: %d", code)
+	}
+	if code, _ := send(stage, grant.Token, protocol.DiscSourceHeader, ""); code != 400 || c.staged != nil {
+		t.Fatalf("staged an empty disc: %d", code)
+	}
+	if code, got := send(stage, grant.Token, protocol.DiscSourceHeader, "disc"); code != 200 || !got.Staged || string(c.staged) != "disc" {
+		t.Fatalf("stage: %d %+v", code, got)
+	}
+	if code, got := send(probe, "", protocol.DiscSourceHeader, ""); code != 200 || !got.Staged || got.Size != 4 {
+		t.Fatalf("kept disc: %d %+v", code, got)
+	}
+}
+
+type stagedMediaController struct {
+	fakeDevelopmentController
+	size    int64
+	binding protocol.DevelopmentMediaBinding
+}
+
+func (c *stagedMediaController) LoadDevelopmentMedia(_ context.Context, size int64, _ io.Reader, b protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	c.size, c.binding = size, b
+	return protocol.Status{State: protocol.StateActive}, nil
+}
+
+func TestStagedMediaCarriesItsSizeInsteadOfABody(t *testing.T) {
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	grant := claimKit(t, manager)
+	c := &stagedMediaController{}
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithDevelopment(c), httpapi.WithKitLease(manager))
+	send := func(body, size, base string) int {
+		c.size = 0
+		req := httptest.NewRequest(http.MethodPost, "/v1/development/media-stream", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer bearer")
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set(httpapi.KitLeaseHeader, grant.Token)
+		(protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9, Stream: true, GameID: "psx-disc", BaseMediaID: base}).SetHeaders(req.Header)
+		req.Header.Set(protocol.StagedMediaHeader, size)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w.Code
+	}
+	sha := strings.Repeat("b", 64)
+	if code := send("", "413000000", sha); code != 200 || c.size != 413000000 || !c.binding.Staged || c.binding.BaseMediaID != sha {
+		t.Fatalf("staged media: %d size %d %+v", code, c.size, c.binding)
+	}
+	for _, bad := range [][3]string{{"body", "4", sha}, {"", "0", sha}, {"", "x", sha}, {"", "99999999999", sha}} {
+		if code := send(bad[0], bad[1], bad[2]); code != 400 || c.size != 0 {
+			t.Fatalf("%q accepted: %d", bad, code)
+		}
+	}
+}

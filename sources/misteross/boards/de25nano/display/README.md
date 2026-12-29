@@ -35,14 +35,15 @@ The runner never programs a device, creates a JIC or writes flash.
 
 The complete vendor ZIP is SHA-256 locked; extraction uses the exact bytes
 that were hashed. Only source inputs from Terasic's
-`Demonstration/FPGA/HDMI_ASx4/` are selected: its 50 to 74.25 MHz PLL,
-Reset Release IP and FPGA-side ADV7513 I2C initializer. Generated IP HDL and
+`Demonstration/FPGA/HDMI_ASx4/` are selected: its 50 to 74.25 MHz PLL and
+Reset Release IP. Generated IP HDL and
 vendor SOFs are excluded. The reference's device metadata targets
 `A5EB013BB23BE4SR1`; preparation guards and records correction of the PLL's
 two device fields and Reset Release's one device field to SCS. The 74.25 MHz
 output, zero phase and 50 MHz reference are unchanged. Original PLL/reset
 module parameters must survive generation/compile; changes fail with a
-retained review. The vendor I2C source and 33-entry register table are unchanged.
+retained review. The FPGA sets up the ADV7513 with our own
+[`fes_de25_scanout_hdmi_config.v`](../scanout/README.md).
 
 The DE25 producers use their copies in `../shared-rtl/` for DE25 menu
 reader/video extensions. The reader's Cyclone V `M10K` hint is illegal on
@@ -51,16 +52,15 @@ guarded FIFO RAM-style hint with `M20K`. Both hashes and the exact replacement
 are recorded. The DE10 reader and video sources remain at their `origin/main`
 bytes; DE25-only behavior stays outside their functional closures.
 
-The selected pin locations and IO standards must match the SCS
-`Demonstration/FPGA/Golden_top/golden_top.qsf` exactly. No DE10 pin names,
+The pin locations and IO standards come from our `../hps/golden_top.qsf`. They
+must be those of the vendor's HDMI example and of the SCS
+`Demonstration/FPGA/Golden_top/golden_top.qsf`, line for line. No DE10 pin names,
 Cyclone V PLL/HPS primitives, HPS I2C BEL or DDR layout is reused.
 Reset release is synchronized separately in the reference and pixel domains;
 PLL loss/configuration reset blanks RGB and sync without another pixel edge.
-SDC exceptions cover only four dedicated reset synchronizer clear pins,
+SDC exceptions cover only four dedicated reset synchronizer clear pins and
+the paths from the two HDMI input pins to their first synchronizer registers,
 leaving stage data and reset fanout timed. Generated PLL SDC owns its clocks.
-The preserved initializer's internal clock is explicitly derived from its
-50 MHz counter: it toggles after counting 0 through 2500, so a full period
-is 5002 reference cycles. Preparation checks that exact divider contract.
 
 `make sim` checks the actual wrapper, video cores and reset RTL with
 controllable digital models for the PLL, configuration endpoint and I2C
@@ -68,7 +68,8 @@ initializer. It checks full 1650 by 750 frame periods, 1280 by 720 active
 pixels, sync widths, idle logo/motion, 120-frame pattern switching without
 underflow, silent audio pins and immediate blanking/relock. These models do
 not validate PLL frequency/lock, serial I2C transfers, transmitter register
-acceptance or the electrical link. Compiles use actual vendor I2C source.
+acceptance or the electrical link; the scanout `hdmi-io` simulation covers the
+I2C transfers.
 Audio pins are tied low; no audio stream is implemented.
 
 The ADV7513 video inputs use one aligned pixel-clock output register stage.

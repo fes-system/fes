@@ -26,6 +26,12 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    ask the author upstream to license them, or stop.
    It also refuses a file that a `.qip` lists as `SOURCE_FILE`, since the scan
    reads only files listed by their own kind.
+   A memory file (`.mif`, `.hex`, `.mem`) that the HDL loads by name must be
+   listed in `files.qip` as `MIF_FILE` or `HEX_FILE`, and needs a licence line of
+   its own or a `[[licence.overrides]]` entry that says where it comes from. The
+   repository's licence does not cover it: such files are often dumps of a chip
+   or a game. The scan cannot see a ROM written out as HDL code, or a name the
+   HDL puts together from parts: look for both by hand.
 2. **Fork** (Deano's word first): into `fes-system` keeping the upstream name;
    create `fes` from the chosen commit, make it the default branch and protect
    it (no force-push); keep `master` as the pure upstream mirror; switch on

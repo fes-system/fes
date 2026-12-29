@@ -1,12 +1,17 @@
 #include "Vfes_de25_hdmi_io_tb.h"
 #include "Vfes_de25_hdmi_io_tb___024root.h"
 #include "verilated.h"
-#include "expected_lut.h"
 #include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
 #include <cstring>
+
+// The register table that the board has been set up with since its first picture.
+static const unsigned expected_lut[33] = {
+    0x96f6, 0x9803, 0x0100, 0x0218, 0x0300, 0x0b2e, 0x0cbc, 0x1472, 0x1520, 0x1630, 0x1846,
+    0x4080, 0x4110, 0x49a8, 0x5510, 0x5608, 0x7307, 0x761f, 0x9803, 0x9902, 0x9ae0, 0x9c30,
+    0x9d61, 0xa2a4, 0xa3a4, 0xa504, 0xab40, 0xaf16, 0xba60, 0xd1ff, 0xde10, 0xe460, 0xfa7d};
 
 static void check(bool value, const char* message) {
     if (!value) { std::fprintf(stderr, "FAIL: %s\n", message); std::exit(1); }
@@ -120,7 +125,7 @@ struct Slave {
             active = false;
         }
         if (active && !scl && now_scl) {
-            if (bits && bits < 27) check(cycles - last_rise == 5002, "vendor bus period changed");
+            if (bits && bits < 27) check(cycles - last_rise == 5000, "bus period is not 10 kHz");
             last_rise = cycles;
             if (bits < 27) {
                 if (bits % 9 < 8) {
@@ -236,7 +241,7 @@ static void reconnect(unsigned phase, bool with_monitor = false) {
         for(unsigned n=0;chip.power_writes==old_power;++n){check(n<8000000,"disconnect reconfiguration did not reach power write");bus.tick();}
     }
     check(chip.power_down,"HPD-low power write incorrectly powered up transmitter");
-    // Reconnect after0x41 but before the stock0x96 W1C. Both edges share one
+    // Reconnect after0x41 but before 0x96 clears the flag. Both edges share one
     // interrupt latch; clearing it later must not lose the need to power up.
     chip.hotplug(true);
     if (with_monitor) chip.monitor(true);
@@ -271,10 +276,11 @@ static void controls() {
     chip.write({0x72,0x01,0x55}); check(chip.last_high_epoch[1]==chip.high_epoch,"post-rise write certifies that register only");
     std::puts("{\"case\":\"model-controls\",\"status\":\"pass\",\"PD_AD\":\"assumed inactive\",\"CEC_CDC_events\":\"assumed absent\",\"low_HPD_config_acceptance\":\"unspecified, not claimed\"}");
 }
-int main(int argc,char** argv) {
-    Verilated::commandArgs(argc,argv);
-    if(argc==2&&!std::strcmp(argv[1],"--controls")){controls();return 0;}
-    if(argc>=3&&!std::strcmp(argv[1],"--phase")) {reconnect(std::strtoul(argv[2],nullptr,10),argc==4&&!std::strcmp(argv[3],"--monitor"));return 0;}
-    for (unsigned nack : {3u,0u,1u,2u}) scenario(nack);
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    controls();
+    for (unsigned nack : {3u, 0u, 1u, 2u}) scenario(nack);
+    for (bool with_monitor : {false, true})
+        for (unsigned phase = 0; phase < 5; ++phase) reconnect(phase, with_monitor);
     return 0;
 }

@@ -543,6 +543,65 @@ class OSImageHistoryTest(unittest.TestCase):
 GNU_MV = subprocess.run(["mv", "--version"], capture_output=True).returncode == 0
 
 
+class SoftwareOrderTest(unittest.TestCase):
+    """check_software_order against a small repository with a side branch."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        patcher = patch.object(nightly_catalog, "ROOT", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.git("init", "-q")
+        self.old, self.new = self.commit("old"), self.commit("new")
+        self.git("checkout", "-q", "-b", "side", self.old)
+        self.side = self.commit("side")
+
+    def git(self, *args):
+        return nightly_catalog.subprocess.run(
+            ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+             "-c", "commit.gpgsign=false", *args],
+            check=True, stdout=nightly_catalog.subprocess.PIPE, text=True).stdout.strip()
+
+    def commit(self, message):
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def row(self, commit, day, platform="de25-nano"):
+        return dict(id=commit, platform=platform, version=f"de25-hilq-{commit[:12]}",
+                    published_at=f"2026-12-{day:02}T00:00:00Z")
+
+    def check(self, live, *new):
+        nightly_catalog.check_software_order(dict(kit_software=live), dict(kit_software=[*live, *new]))
+
+    def test_newer_code_may_follow(self):
+        self.check([self.row(self.old, 1)], self.row(self.new, 2))
+
+    def test_refuses_code_that_lacks_a_live_row(self):
+        for commit in (self.old, self.side):
+            with self.assertRaisesRegex(ValueError, "lacks code of the live"):
+                self.check([self.row(self.new, 1)], self.row(commit, 2))
+
+    def test_compares_publication_times_not_their_text(self):
+        for later in ("2026-12-01T00:00:00.500Z", "2026-11-30T23:30:00-01:00"):
+            with self.assertRaisesRegex(ValueError, "lacks code of the live"):
+                self.check([self.row(self.new, 1)], dict(self.row(self.old, 1), published_at=later))
+
+    def test_the_other_board_and_an_older_date_do_not_matter(self):
+        self.check([self.row(self.new, 1, "de10-nano")], self.row(self.old, 2))
+        self.check([self.row(self.new, 2)], self.row(self.old, 1))
+
+    def test_rows_already_live_are_not_judged_again(self):
+        self.check([self.row(self.new, 1), self.row(self.side, 2)])
+
+    def test_refuses_a_row_whose_commit_is_unknown(self):
+        with self.assertRaisesRegex(ValueError, "names no fes commit"):
+            self.check([self.row(self.old, 1)], dict(self.row(self.new, 2), version="nightly"))
+        with self.assertRaisesRegex(ValueError, "not in this checkout"):
+            self.check([self.row(self.old, 1)], self.row("f" * 40, 2))
+
+
 @unittest.skipUnless(GNU_MV, "the origin's switch uses GNU mv -T")
 class UploadTest(unittest.TestCase):
     """upload() run against a local directory standing in for the origin."""

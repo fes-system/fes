@@ -17,7 +17,8 @@ const (
 
 // SafeTargetDiagnostic returns fixed host-owned wording and an allowlisted phase.
 // Empty wording asks the caller to use its existing code-based fallback. It never
-// returns arbitrary upstream messages, addresses, filesystem paths, or tokens.
+// returns arbitrary upstream messages, addresses, filesystem paths, or tokens: a
+// message passes as it is only where the host itself worded it for the user.
 func SafeTargetDiagnostic(remote *protocol.APIError) (message, phase string) {
 	if remote == nil {
 		return "", ""
@@ -25,6 +26,9 @@ func SafeTargetDiagnostic(remote *protocol.APIError) (message, phase string) {
 	switch remote.Phase {
 	case "request", "admission", "compatibility", "identity", "transfer", "transport", "program", "programming", "quiesce", "load", "save", "core_data", "recovery", "connection", "input", "lifecycle", "video":
 		phase = remote.Phase
+	}
+	if remote.ForUser && remote.Message != "" {
+		return remote.Message, phase
 	}
 	switch remote.Code {
 	case protocol.CodeBadRequest:
@@ -95,7 +99,7 @@ func applyRemoteDiagnostic(result *protocol.APIError, source *protocol.APIError,
 	if message, phase := SafeTargetDiagnostic(source); message != "" || phase != "" {
 		result.Phase = phase
 		if message != "" {
-			result.Message = message
+			result.Message, result.ForUser = message, source.ForUser
 		}
 	}
 	if result.Code != protocol.CodeMiSTerUnavailable && result.Code != protocol.CodeTransferFailed {

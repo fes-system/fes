@@ -47,8 +47,8 @@ func TestLaunchOverlayCopyUsesRealPhasesWithoutPercent(t *testing.T) {
 	if !fail.Visible || !fail.Failed || fail.Heading != "Launch failed" {
 		t.Fatalf("fail overlay %+v", fail)
 	}
-	if !strings.Contains(fail.Reason, "TRANSFER_FAILED") || !strings.Contains(fail.Reason, "content transfer failed") {
-		t.Fatalf("reason %q", fail.Reason)
+	if fail.Reason != "content transfer failed" || fail.Phase != "" {
+		t.Fatalf("reason %q phase %q", fail.Reason, fail.Phase)
 	}
 	if strings.Contains(fail.Reason, "%") || !strings.Contains(fail.Hint, "retry") || !strings.Contains(fail.Hint, "back to room") {
 		t.Fatalf("fail copy %+v", fail)
@@ -191,7 +191,7 @@ func TestRoomLaunchFailureKeepsFocusAndOffersRetry(t *testing.T) {
 	if snap.Launch.Phase != "host" || snap.Launch.ErrorCode != "TRANSFER_FAILED" {
 		t.Fatalf("launch %+v", snap.Launch)
 	}
-	if !strings.Contains(copy.Reason, "TRANSFER_FAILED") {
+	if copy.Reason != "content transfer failed" {
 		t.Fatalf("reason %q", copy.Reason)
 	}
 	if snap.Room.Destination.Label != focus || !snap.Room.Open {

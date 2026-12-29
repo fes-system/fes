@@ -35,6 +35,7 @@ type PceCDImage struct {
 	io.Reader
 	Size      int64
 	Digest    string
+	open      func() io.Reader // Another reader of the same stream.
 	files     []*os.File
 	closeOnce sync.Once
 	closeErr  error
@@ -242,18 +243,64 @@ func OpenMegaCD(ctx context.Context, libraryRoot, discPath, bios string) (*PceCD
 
 // OpenPsxCD builds the FESPSX1 stream the MiSTer shell's PSX core takes: the
 // raw-CD track table, the user's 512 KiB BIOS, then the disc's sectors.
-func OpenPsxCD(ctx context.Context, libraryRoot, discPath, bios string) (*PceCDImage, error) {
-	return openRawCD(ctx, libraryRoot, discPath, bios, psxRawCD)
+//
+// It leaves Digest empty, as that takes reading the whole disc. The caller
+// hashes the stream while it copies it to the kit, and finds that copy again
+// by SourceKey.
+func OpenPsxCD(libraryRoot, discPath, bios string) (*PceCDImage, error) {
+	return openRawCDStream(libraryRoot, discPath, bios, psxRawCD)
 }
 
 func openRawCD(ctx context.Context, libraryRoot, discPath, systemCard string, kind rawCDKind) (*PceCDImage, error) {
-	if strings.EqualFold(path.Ext(discPath), ".chd") {
-		return openPceCHD(ctx, libraryRoot, discPath, systemCard, kind)
+	image, err := openRawCDStream(libraryRoot, discPath, systemCard, kind)
+	if err != nil {
+		return nil, err
 	}
-	return openPceCue(ctx, libraryRoot, discPath, systemCard, kind)
+	hashed, err := hashDisc(ctx, image, image.open)
+	if err != nil {
+		return nil, errors.Join(err, image.Close())
+	}
+	return hashed, nil
 }
 
-func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, kind rawCDKind) (_ *PceCDImage, resultErr error) {
+func openRawCDStream(libraryRoot, discPath, systemCard string, kind rawCDKind) (*PceCDImage, error) {
+	if strings.EqualFold(path.Ext(discPath), ".chd") {
+		return openPceCHD(libraryRoot, discPath, systemCard, kind)
+	}
+	return openPceCue(libraryRoot, discPath, systemCard, kind)
+}
+
+// discSourceHeadBytes covers a CHD's header with its own SHA-1 of the disc,
+// and a cooked file's first sectors.
+const discSourceHeadBytes = 64 << 10
+
+// SourceKey identifies the stream without reading all of it: its track table
+// and BIOS, and the name, size, change time and first bytes of each file it
+// is made from. A disc whose files were replaced gets another key.
+func (d *PceCDImage) SourceKey(ctx context.Context) (string, error) {
+	hash := sha256.New()
+	fmt.Fprintf(hash, "fes-disc-source-v1 %d\n", d.Size)
+	// The stream starts with the track table and the BIOS.
+	if _, err := io.CopyN(hash, d.open(), min(d.Size, 16+99*12+psxRawCD.biosBytes)); err != nil {
+		return "", err
+	}
+	for _, f := range d.files {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(hash, "\n%q %d %d\n", info.Name(), info.Size(), info.ModTime().UnixNano())
+		if _, err := io.Copy(hash, io.NewSectionReader(f, 0, discSourceHeadBytes)); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func openPceCue(libraryRoot, cuePath, systemCard string, kind rawCDKind) (_ *PceCDImage, resultErr error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -362,7 +409,8 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, ki
 		}
 		return io.MultiReader(sections...)
 	}
-	return hashDisc(ctx, image, reader)
+	image.Reader, image.open = reader(), reader
+	return image, nil
 }
 
 func hashDisc(ctx context.Context, image *PceCDImage, reader func() io.Reader) (*PceCDImage, error) {

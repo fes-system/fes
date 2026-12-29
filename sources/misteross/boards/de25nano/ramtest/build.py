@@ -23,10 +23,17 @@ LOCAL=('build.py','scan.v','endpoint.v','sdram.v','sdram_endpoint.v',
        'emif-b.tcl','integrate.tcl','clocks.sdc',
        'generated/fes_de25_ramtest.vh','generated/fes_de25_ramtest.hpp')
 VENDOR_PREFIX='Demonstration/FPGA/RTL_LPDDR4_AXI4_Test/'
-VENDOR_FILES=('EMIF_Qsys.qsys','golden_top.v','axil_driver_calibration.sv',
+VENDOR_FILES=('EMIF_Qsys.qsys','axil_driver_calibration.sv',
     *('ip/EMIF_Qsys/'+n+'.ip' for n in ('EMIF_Qsys_clock_bridge_0',
        'EMIF_Qsys_emif_io96b_lpddr4_0','EMIF_Qsys_emif_ddr4a_0',
        'EMIF_Qsys_iopll_0','EMIF_Qsys_reset_in')))
+# The memory system's exports and the board pins that they connect to.
+LPDDR4B_PINS={
+    'mem_mem_cs':'LPDDR4B_CS_n','mem_mem_ca':'LPDDR4B_CA','mem_mem_cke':'LPDDR4B_CKE',
+    'mem_mem_dq':'LPDDR4B_DQ','mem_mem_dqs_t':'LPDDR4B_DQS','mem_mem_dqs_c':'LPDDR4B_DQS_n',
+    'mem_mem_dmi':'LPDDR4B_DM','mem_ck_mem_ck_t':'LPDDR4B_CK','mem_ck_mem_ck_c':'LPDDR4B_CK_n',
+    'mem_reset_n_mem_reset_n':'LPDDR4B_RESET_n','oct_oct_rzqin':'LPDDR4B_RZQ',
+    'ref_clk_clk':'LPDDR4B_REFCLK_p'}
 
 def sha(data):return hashlib.sha256(data).hexdigest()
 
@@ -90,7 +97,7 @@ def prepare(archive,output=None,revision=None):
     emif=project/'ramtest_b';emif.mkdir()
     metadata={}
     for name,data in vendor.items():
-        if name in ('golden_top.v','axil_driver_calibration.sv'):continue
+        if name=='axil_driver_calibration.sv':continue
         if name.endswith(('.ip','.qsys')):
             count=data.count(b'A5EB013BB23BE4SR1')
             if count==0:raise ValueError('vendor SCS correction anchor changed: '+name)
@@ -179,7 +186,7 @@ set_connection_parameter_value subsys_debug.fpga_m_master/subsys_periph.pb_cpu_0
     # in a separate invocation before the root design instantiates it.
     (project/'prepare-emif-b.tcl').write_text(emif_script)
     (project/'integrate-mailbox.tcl').write_text(script)
-    compose_top(project,hps,vendor)
+    compose_top(project,hps)
     qsf_source=(project/'golden_top.qsf').read_text()
     (project/'golden_top.qsf').write_text(replace_once(qsf_source,
         'set_global_assignment -name IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox"',
@@ -198,12 +205,9 @@ set_connection_parameter_value subsys_debug.fpga_m_master/subsys_periph.pb_cpu_0
             if not (emif/ip).is_file():raise ValueError('missing selected vendor DDR IP: '+str(ip))
             qsf.write('set_global_assignment -name IP_FILE '+str((emif/ip).relative_to(project))+'\n')
 
-def compose_top(project,hps,vendor):
+def compose_top(project,hps):
     top=(project/'golden_top.v').read_text()
     top=replace_once(top,'//`define ENABLE_LPDDR4B','`define ENABLE_LPDDR4B')
-    top=replace_once(top,'.ninit_done_ninit_done                     (ninit_done),',
-        ".ninit_done_ninit_done                     (ninit_done),\n"
-        ".h2f_warm_reset_handshake_reset_req (),\n.h2f_warm_reset_handshake_reset_ack (1'b1),")
     declarations='wire fes_ram_cal_done, fes_ram_b_ready, fes_ram_cal_reset_n;\nwire [1:0] fes_ram_dqm;\n'
     ports=['.fes_ramtest_control50_clk(CLOCK1_50)',
         # HPS transport exists for grant testing in RTL, but this bitstream has
@@ -218,10 +222,7 @@ def compose_top(project,hps,vendor):
         ('cs_n','CS_n'),('ras_n','RAS_n'),('cas_n','CAS_n'),('we_n','WE_n'),('dq','DQ')]:
         ports.append(f'.fes_ramtest_dram_{role}(DRAM_{pin})')
     ports.append('.fes_ramtest_dram_dqm(fes_ram_dqm)')
-    vendor_top=vendor['golden_top.v'].decode()
-    memory_ports=re.findall(r'\.((?:emif_lpddr4b_(?:mem|oct|ref_clk))[A-Za-z0-9_]+)\s*\(\s*(LPDDR4B_\w+)\s*\)',vendor_top)
-    if len(memory_ports)!=12:raise ValueError('vendor FPGA DDR pin/export map changed: '+str(len(memory_ports)))
-    ports.extend('.'+name.replace('emif_lpddr4b','fes_ramtest_b',1)+'('+pin+')' for name,pin in memory_ports)
+    ports.extend(f'.fes_ramtest_b_{name}({pin})' for name,pin in LPDDR4B_PINS.items())
     driver=[]
     fields=[('araddr',27),('arprot',3),('arvalid',1),('arready',1),('rdata',32),('rresp',2),('rvalid',1),('rready',1),
         ('awaddr',27),('awprot',3),('awvalid',1),('awready',1),('wdata',32),('wstrb',4),('wvalid',1),('wready',1),

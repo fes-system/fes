@@ -132,6 +132,12 @@ NS16550A UART (`3F8h`–`3FFh`, IRQ 4) TX/RX byte rings and modem control lines
 (`0x02580000`–`0x0258FFFF`). It supplies matching Verilog, C++ and Go constants
 shared between the DE25 RTL bridge and the runtime transport.
 
+[`fes.fabric.pc386-net`](packages/fabric/fes_fabric_pc386_net.yaml)
+defines the shared-window control page and 16-slot Ethernet frame rings for DE25
+pc386 paravirtualized networking (I/O `0x300`–`0x30F`, IRQ 10,
+`0x025A0000`–`0x025BFFFF`). It supplies matching Verilog, C++ and Go constants
+shared between the DE25 RTL bridge and the runtime transport.
+
 [`fes.fabric.de25-model3-loader`](packages/fabric/fes_fabric_de25_model3_loader.yaml)
 (1.2, backward-compatible with 1.0 and 1.1 packages) defines the HPS LWH2F cursor bridge
 (`0x10440`), `M3L1` control/input/EEPROM registers, Bank B Backup RAM layout,

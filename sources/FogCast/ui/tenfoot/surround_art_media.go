@@ -2,8 +2,10 @@ package tenfoot
 
 import (
 	"image"
+	"strconv"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"golang.org/x/image/vector"
 )
 
 // drawMachineMedium fits one piece of media in r, using the same artwork in
@@ -31,14 +33,69 @@ func drawMachineMedium(dev gfx.Device, r rectI, medium string) {
 	}
 
 	switch medium {
-	case "d64":
+	case "st-floppy", "amiga-floppy", "pc-35":
+		shell, band, name := gfx.RGB(44, 55, 80), gfx.RGB(41, 141, 188), "PC"
+		switch medium {
+		case "st-floppy":
+			shell, band, name = gfx.RGB(56, 64, 69), gfx.RGB(32, 145, 153), "ATARI ST"
+		case "amiga-floppy":
+			shell, band, name = gfx.RGB(43, 83, 159), gfx.RGB(231, 78, 56), "AMIGA"
+		}
+		box(31, 5, 186, 196, 7, shell)
+		box(34, 9, 180, 4, 0, lighten(shell, 30))
+		box(64, 5, 121, 74, 4, gfx.RGB(172, 177, 177))
+		box(68, 10, 113, 3, 0, gfx.RGB(238, 239, 231))
+		box(137, 15, 28, 54, 2, shell)
+		box(52, 91, 144, 110, 5, gfx.RGB(244, 239, 216))
+		box(52, 91, 144, 14, 0, band)
+		label(124, 137, 21, name)
+		for y := 150; y < 190; y += 16 {
+			box(64, y, 120, 2, 0, gfx.RGB(165, 165, 157))
+		}
+		box(37, 175, 10, 14, 1, gfx.RGB(14, 18, 26))
+	case "cd-rom":
+		// Keep the spindle concentric even at the smaller surround scale.
+		disc := func(d int, c gfx.Color) {
+			size := scale(d)
+			if size < 1 {
+				return
+			}
+			m := shapeMask("optical-disc-"+strconv.Itoa(size), size, size, func(r *vector.Rasterizer) {
+				radius := float32(size) / 2
+				edge := float32(size)
+				k := radius * 0.55228475
+				r.MoveTo(radius, 0)
+				r.CubeTo(radius+k, 0, edge, radius-k, edge, radius)
+				r.CubeTo(edge, radius+k, radius+k, edge, radius, edge)
+				r.CubeTo(radius-k, edge, 0, radius+k, 0, radius)
+				r.CubeTo(0, radius-k, radius-k, 0, radius, 0)
+				r.ClosePath()
+			})
+			drawShape(dev, m, left+scale(124)-size/2, top+scale(103)-size/2, c)
+		}
+		disc(198, gfx.RGB(45, 52, 66))
+		disc(190, gfx.RGB(202, 219, 229))
+		for i, c := range [...]gfx.Color{gfx.RGB(135, 196, 228), gfx.RGB(185, 168, 230), gfx.RGB(239, 209, 204), gfx.RGB(233, 233, 193), gfx.RGB(163, 219, 213)} {
+			disc(176-i*12, c)
+		}
+		disc(116, gfx.RGB(224, 233, 235))
+		disc(64, gfx.RGB(137, 151, 162))
+		disc(48, gfx.RGB(209, 219, 220))
+		disc(30, gfx.RGB(44, 47, 58))
+		label(124, 62, 15, "CD")
+	case "d64", "pc-525":
 		box(26, 6, 196, 194, 5, gfx.RGB(22, 22, 34))
 		box(210, 47, 14, 12, 0, gfx.RGB(189, 183, 173))
 		box(38, 16, 144, 61, 4, gfx.RGB(236, 232, 209))
-		for i, c := range c64Stripes {
-			box(38, 59+i*3, 144, 3, 0, c)
+		if medium == "pc-525" {
+			box(38, 59, 144, 12, 0, gfx.RGB(54, 116, 158))
+			label(110, 45, 20, "PC")
+		} else {
+			for i, c := range c64Stripes {
+				box(38, 59+i*3, 144, 3, 0, c)
+			}
+			label(110, 45, 18, "COMMODORE")
 		}
-		label(110, 45, 18, "COMMODORE")
 		box(113, 143, 22, 44, 11, gfx.RGB(119, 118, 109))
 		box(96, 79, 56, 56, 28, gfx.RGB(54, 56, 68))
 		box(101, 84, 46, 46, 23, gfx.RGB(173, 168, 152))

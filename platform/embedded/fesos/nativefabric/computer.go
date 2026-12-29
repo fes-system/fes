@@ -429,6 +429,12 @@ func (s *ComputerSession) SessionDisplay() sessionDisplayEndpoint {
 	return nil
 }
 
+// These standard boards echo MENU_CONTROL(1) and use bit 1 for crop.
+// Select by the admitted package, before issuing any display command.
+func echoesScanoutMode(coreID string) bool {
+	return coreID == "fes.zx81" || coreID == "fes.pcxt-dos"
+}
+
 // OpenComputer uses a source-derived compiled map and the actual owned bridge
 // hooks after the supplied compiled-source transfer has completed. Each transfer
 // permits one opening; subsequent openings also require a successful prior
@@ -542,7 +548,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	s.port.misterShellBatch, _ = cpu.(misterShellBatchPlatform)
 	wantID := computer.Identity{
 		Minor: m.Minor, Capabilities: m.Capabilities,
-		ZX81Scanout: standardScanout && binding.program.identity.CoreID == "fes.zx81",
+		EchoScanoutMode: standardScanout && echoesScanoutMode(binding.program.identity.CoreID),
 	}
 	build, err := hex.DecodeString(m.BuildID)
 	if err != nil || len(build) != 16 {

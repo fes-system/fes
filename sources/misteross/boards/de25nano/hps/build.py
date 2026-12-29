@@ -28,9 +28,11 @@ BOARD_BUILD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BOARD_BUILD)
 SOURCES = ("build.py", "vendor.lock.toml", "integrate.tcl", "fes_de25_mailbox.v",
            "fes_de25_mailbox_hw.tcl", "generated/fes_de25_mailbox.vh",
-           "generated/fes_de25_mailbox.hpp", "fes_de25_top_reset.v", "fes_de25_top.sdc",
+           "generated/fes_de25_mailbox.hpp", "golden_top.v", "golden_top.qsf", "fes_de25_top_reset.v", "fes_de25_top.sdc",
            "fes_de25_ddr_probe.v", "fes_de25_ddr_probe_hw.tcl",
            "generated/fes_de25_ddr_probe.vh", "generated/fes_de25_ddr_probe.hpp")
+# Ours, in the project's root in place of the vendor's files of these names.
+PROJECT_FILES = {"golden_top.v", "golden_top.qsf"}
 EXCLUDED_DIRECTORIES = {"output_files", "dni", "db", "incremental_db", "greybox_tmp"}
 SOURCE_SUFFIXES = {".qsys", ".ip", ".qpf", ".qsf", ".v", ".sv", ".svh", ".sdc",
                    ".tcl", ".hex", ".mif", ".info", ".sh", ".s", ".md", ".bat"}
@@ -70,10 +72,14 @@ def extract_vendor(archive, destination, selected=None):
             if any(part in EXCLUDED_DIRECTORIES for part in relative.parts):
                 continue
             # IP generation must use this installation rather than the vendor's
-            # cached HDL, interface snapshots or generation stamps.
-            if relative.suffix not in SOURCE_SUFFIXES or ("ip" in relative.parts and relative.suffix != ".ip"):
+            # cached HDL, interface snapshots or generation stamps. Platform
+            # Designer writes a system's HDL to a directory of the system's name.
+            if (relative.suffix not in SOURCE_SUFFIXES or ("ip" in relative.parts and relative.suffix != ".ip") or
+                    (len(relative.parts) > 2 and relative.parts[0] == relative.parts[1])):
                 continue
             name = relative.as_posix()
+            if name in PROJECT_FILES:
+                continue
             if name in files:
                 raise ValueError("duplicate GHRD archive member: " + name)
             target = destination / name
@@ -81,7 +87,7 @@ def extract_vendor(archive, destination, selected=None):
             with source.open(info) as stream, target.open("xb") as output:
                 shutil.copyfileobj(stream, output)
             files[name] = digest(target)
-    for required in ("golden_top.qsf", "golden_top.v", "qsys_top.qsys",
+    for required in ("qsys_top.qsys",
                      "hps_subsys/hps_subsys.qsys", "peripheral_subsys/peripheral_subsys.qsys"):
         if required not in files:
             raise ValueError("vendor GHRD is missing " + required)
@@ -141,9 +147,6 @@ def correct_stale_constraints(project):
     source = path.read_text()
     if source.count("[get_ports DDR4_REFCLK_p]") != 1:
         raise ValueError("vendor EMIF clock constraint changed; review it before building")
-    top = (project / "golden_top.v").read_text()
-    if not re.search(r"\.emif_hps_emif_ref_clk_0_clk\s*\(LPDDR4A_REFCLK_p\)", top):
-        raise ValueError("vendor top no longer connects the reviewed EMIF reference port")
     parameters = module_parameters(project / "hps_subsys/ip/qsys_top/emif_io96b_hps.ip")
     frequencies = {value for key, value in parameters.items() if key.rsplit("/", 1)[-1] == "PHY_REFCLK_FREQ_MHZ"}
     automatic = {value for key, value in parameters.items() if key.rsplit("/", 1)[-1] == "PHY_REFCLK_FREQ_MHZ_AUTOSET_EN"}
@@ -158,7 +161,7 @@ def correct_stale_constraints(project):
             pll.get("gui_output_clock_frequency0") != "100.0" or
             pll.get("gui_use_locked") != "true"):
         raise ValueError("vendor PLL/reference clock contract changed; review it before building")
-    # The copied top connects LPDDR4A_REFCLK_p directly to the HPS EMIF
+    # golden_top.v connects LPDDR4A_REFCLK_p directly to the HPS EMIF
     # reference input; the copied EMIF IP fixes PHY_REFCLK_FREQ_MHZ=166.6666.
     # Keep that frequency. Delete only obsolete exceptions whose names have
     # no matching top/net; never retarget them onto active LED or reset nets.
@@ -178,39 +181,7 @@ def correct_stale_constraints(project):
             "reference_clock_owner": "generated IOPLL SDC (50 MHz)"}
 
 
-def repair_top_reset(project):
-    """Patch only the reviewed vendor wrapper; preserve generated controllers."""
-    path = project / "golden_top.v"
-    source = path.read_text()
-    replacements = (
-        ("wire                   system_reset_n;",
-         "wire                   pll_locked;\nwire                   top_reset_n;"),
-        ("assign                 system_reset_n = ~ninit_done;",
-         "// Configuration and PLL-lock qualification are inside fes_top_reset_inst."),
-        (".locked   ()", ".locked   (pll_locked)"),
-        (".reset_reset_n                             (system_reset_n)",
-         ".reset_reset_n                             (top_reset_n)"),
-        (".reset_n                                   (system_reset_n)",
-         ".reset_n                                   (top_reset_n)"),
-        ("always @(posedge system_clk_100_internal or negedge system_reset_n) begin\n  if (~system_reset_n)",
-         "always @(posedge system_clk_100_internal or negedge top_reset_n) begin\n  if (~top_reset_n)"),
-        ("// Debounce logic to clean out glitches within 1ms",
-         "// Common reset qualifies PLL lock; generated controllers retain their own release.\n"
-         "fes_de25_top_reset fes_top_reset_inst (\n"
-         "  .clk (system_clk_100_internal),\n"
-         "  .ninit_done (ninit_done),\n"
-         "  .pll_locked (pll_locked),\n"
-         "  .reset_n (top_reset_n)\n);\n\n"
-         "// Debounce logic to clean out glitches within 1ms"),
-    )
-    if source.count(".rst      (ninit_done)") != 1:
-        raise ValueError("vendor PLL reset connection changed; review the reset contract")
-    for before, after in replacements:
-        if source.count(before) != 1:
-            raise ValueError("vendor top reset patch target changed: " + before)
-        source = source.replace(before, after)
-    if "system_reset_n" in source:
-        raise ValueError("unreviewed vendor system_reset_n use remains")
+def check_led_pins(project):
     # The active outputs are physical, human-visible LEDs, not a clocked
     # receiver. Check the pinned locations/IO standard before selecting the
     # narrow output-port timing exceptions; do not invent an output delay.
@@ -220,15 +191,8 @@ def repair_top_reset(project):
         for expected in (f"set_location_assignment PIN_{pin} -to {port}",
                          f'set_instance_assignment -name IO_STANDARD "1.1-V" -to {port}'):
             if qsf.count(expected) != 1:
-                raise ValueError("vendor LED pin contract changed: " + expected)
-    path.write_text(source)
-    return {"asynchronous_source": "~ninit_done & pll_locked",
-            "pll_reset": "ninit_done (unchanged)",
-            "subsystem_reset": "top_reset_n; generated domain controllers unchanged",
-            "top_reset": "fes_top_reset_inst: two-stage 100 MHz synchronized release",
-            "top_reset_consumers": ["soc_inst.reset_reset_n", "debounce_inst", "heartbeat_count"],
-            "asynchronous_led_output_pins": pins,
-            "patches": [{"before": before, "after": after} for before, after in replacements]}
+                raise ValueError("LED pin contract changed: " + expected)
+    return pins
 
 
 def module_parameters(path):
@@ -302,23 +266,23 @@ def prepare_project(archive, output=None, revision=None):
     }, indent=2, sort_keys=True) + "\n")
     # Qsys and Quartus operate only on this private copy. Preserve all vendor
     # HPS, EMIF and boot data; compiler-generated products are never imported.
-    if f"-name DEVICE {DEVICE}" not in (project / "golden_top.qsf").read_text():
-        raise ValueError("vendor GHRD device differs from the selected board")
     constraints = correct_stale_constraints(project)
-    reset = repair_top_reset(project)
     local = project / "fes_mailbox"
     local.mkdir()
     for name, data in sources.items():
-        target = local / name
+        target = (project if name in PROJECT_FILES else local) / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+    if f"-name DEVICE {DEVICE}\n" not in (project / "golden_top.qsf").read_text():
+        raise ValueError("project device differs from the selected board")
+    led_pins = check_led_pins(project)
     integration = (local / "integrate.tcl").read_text().replace("@MAILBOX_BASE@", hex(offset))
     integration = integration.replace("@PROBE_BASE@", hex(probe_offset))
     integration = integration.replace("@PERIPHERAL_SYSTEM@", tcl_word(project / "peripheral_subsys/peripheral_subsys.qsys"))
     integration = integration.replace("@TOP_SYSTEM@", tcl_word(project / "qsys_top.qsys"))
     (project / "integrate-mailbox.tcl").write_text(integration)
     with (project / "golden_top.qsf").open("a") as source:
-        source.write('\n# FES diagnostic compiler selection; hardware settings remain vendor-owned.\n'
+        source.write('\n# FES diagnostic compiler selection.\n'
                      f'set_global_assignment -name LAST_QUARTUS_VERSION "{quartus_lock["qsf_version"]}"\n'
                      'set_global_assignment -name NUM_PARALLEL_PROCESSORS 4\n'
                      'set_global_assignment -name IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox"\n'
@@ -328,13 +292,13 @@ def prepare_project(archive, output=None, revision=None):
               **identity,
               "quartus_version": quartus_lock["release"],
               "vendor_archive_sha256": selected["archive"]["sha256"],
-              "source_sha256": {name: digest(local / name) for name in sources},
+              "source_sha256": {name: hashlib.sha256(data).hexdigest() for name, data in sources.items()},
               "mailbox_peripheral_offset": offset,
               "probe_peripheral_offset": probe_offset,
               "peripheral_slave_map": "pending elaborated Platform Designer handoff validation",
               "probe_dma_admission": "descriptor-bounds-only; allocation/translation/lifetime not-qualified",
               "reviewed_constraint_repairs": constraints,
-              "reviewed_top_reset_repairs": reset,
+              "asynchronous_led_output_pins": led_pins,
               "vendor_hps_emif_parameters": {
                   name: module_parameters(project / name) for name in vendor_files
                   if name.startswith("hps_subsys/") and name.endswith(".ip")},

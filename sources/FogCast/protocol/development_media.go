@@ -24,6 +24,7 @@ type DevelopmentMediaBinding struct {
 	// MiSTer core that picks a file's type by it. Empty when it is not known.
 	Extension  string
 	Stream     bool // Selected explicitly by the stream endpoint, never inferred from size.
+	Staged     bool // The kit holds the stream as its image BaseMediaID, so no body is sent.
 	Role       string
 	PackageID  string
 	Generation uint64
@@ -45,6 +46,9 @@ func MediaExtension(name string) string {
 
 func (b DevelopmentMediaBinding) Valid() bool {
 	if b.Extension != "" && (!b.Stream || !mediaExtension.MatchString(b.Extension)) {
+		return false
+	}
+	if b.Staged && (!b.Stream || b.BaseMediaID == "") {
 		return false
 	}
 	if (b.GameID != "" || b.BaseMediaID != "") && (!ValidMediaGameID(b.GameID) || ValidateDigest(b.BaseMediaID) != nil) {

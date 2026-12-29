@@ -3,6 +3,8 @@ package hostclient
 import (
 	"fmt"
 	"strings"
+
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // Game is one catalog row from GET /api/v1/games.
@@ -12,6 +14,7 @@ type Game struct {
 	Title              string      `json:"title"`
 	System             string      `json:"system"`
 	CoreID             string      `json:"core_id,omitempty"`
+	ArcadeCore         string      `json:"arcade_core,omitempty"` // the core an arcade game's MRA names
 	PackageID          string      `json:"package_id,omitempty"`
 	PackageUnavailable bool        `json:"package_unavailable,omitempty"`
 	Media              []SlotMedia `json:"media,omitempty"`
@@ -262,6 +265,7 @@ type CorePackage struct {
 	Name          string
 	Version       string
 	Compatibility string
+	Descriptor    corepackage.Descriptor
 }
 
 // CoreLibrary is the read-only core-entry and installed-package inventory.
@@ -285,15 +289,9 @@ type CoreAvailability struct {
 }
 
 type corePackageWire struct {
-	PackageID  string `json:"package_id"`
-	Descriptor struct {
-		Core struct {
-			ID      string `json:"id"`
-			Name    string `json:"name"`
-			Version string `json:"version"`
-		} `json:"core"`
-	} `json:"descriptor"`
-	Compatibility string `json:"compatibility"`
+	PackageID     string                 `json:"package_id"`
+	Descriptor    corepackage.Descriptor `json:"descriptor"`
+	Compatibility string                 `json:"compatibility"`
 }
 
 // Availability joins each selected core entry with its exact installed

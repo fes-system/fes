@@ -19,6 +19,9 @@ from scripts.fes_build_common import BuildError
 
 POLICY = 'de25-menu-reviewed-async-inputs-v1'
 PORTS = {'HDMI_I2C_SDA': 'hdmi_sda_sync', 'HDMI_TX_INT': 'hdmi_int_sync'}
+# The register of our HDMI setup block that each synchronizer feeds.
+SETUP_CONSUMER = {'HDMI_I2C_SDA': 'fes_video_inst|hdmi_config|nacked',
+                  'HDMI_TX_INT': 'fes_video_inst|hdmi_config|done'}
 # Approved by Deano on 2026-12-22 for builds with the EDID reader, and only
 # there: the registers of fes_de25_edid_reader that each synchronizer feeds.
 EDID_CONSUMERS = {'HDMI_I2C_SDA': {'fes_video_inst|g_edid.reader|sda_sample'},
@@ -112,16 +115,8 @@ def review_reports(directory, *, edid=False):
                     port + ' lacks the EDID reader')
         setup = [c for c in consumers
                  if not (edid and c.removesuffix('~DUPLICATE') in EDID_CONSUMERS[port])]
-        if port == 'HDMI_I2C_SDA':
-            matched = [re.fullmatch(r'fes_video_inst\|hdmi_config\|u0\|ACK([1-3])(?:~DUPLICATE)?', c)
-                       for c in setup]
-            require(all(matched) and {m[1] for m in matched} == set('123'),
-                    port + ' unreviewed controller consumer')
-        else:
-            matched = [re.fullmatch(r'fes_video_inst\|hdmi_config\|LUT_INDEX\[([0-5])\](?:~DUPLICATE)?', c)
-                       for c in setup]
-            require(all(matched) and {m[1] for m in matched} == set('012345'),
-                    port + ' unreviewed controller consumer')
+        require({c.removesuffix('~DUPLICATE') for c in setup} == {SETUP_CONSUMER[port]},
+                port + ' unreviewed controller consumer')
         locations = [re.fullmatch(r'(FF_X\d+_Y\d+)_N\d+', topology[port, f'stage{i}-location']) for i in range(2)]
         require(all(locations) and locations[0][1] == locations[1][1] and
                 topology[port, 'stage0-location'] != topology[port, 'stage1-location'],

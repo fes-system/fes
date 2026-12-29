@@ -1,8 +1,9 @@
 # DE25-Nano HPS mailbox and read-only DDR probe
 
 This standalone diagnostic adds a small Avalon-MM register block to the
-lightweight HPS bridge in Terasic's pinned revision-B GHRD. It preserves the
-vendor HPS, LPDDR4, pin and boot-data inputs. Its identity, version, byte-enabled
+lightweight HPS bridge in Terasic's pinned revision-B GHRD. The top level,
+`golden_top.v`, and the pins and settings, `golden_top.qsf`, are our own. The
+vendor HPS, LPDDR4 and boot-data inputs stay as they are. Its identity, version, byte-enabled
 scratch register, clock counter and ready status are defined by
 [`fes.fabric.de25-hps-mailbox`](../../../../mister-packages/packages/fabric/fes_fabric_de25_hps_mailbox.yaml).
 This is a diagnostic register interface; it does not declare a FES GP ABI,
@@ -46,7 +47,7 @@ snapshot remains immutable. Reserved/read-only writes are ignored.
 These descriptor checks confer no DMA allocation, SID/translation/firewall,
 cache-coherency or lifetime permission. Local IDLE proves no owned request
 or response remains; hard/warm reset cannot prove old external traffic has
-drained. The pinned HPS warm-reset request/acknowledge is unconnected.
+drained. The HPS warm-reset acknowledge is held inactive.
 Actual allocation and bridge/reset lifetime coordination remain external
 gates before hardware activation. No physical DDR address is selected.
 
@@ -140,8 +141,8 @@ output-port-only exceptions. Their pinned locations and 1.1 V assignments are
 verified first; no synchronous output delay is invented. The SDC requires
 exactly four matched LED ports and reports both the LED and reset pin counts.
 Active KEY/SW and generated IP/JTAG constraints remain selected.
-Every reviewed top replacement and constraint repair is recorded in
-`inputs.json`; an unexpected vendor patch target aborts preparation.
+Every constraint repair is recorded in `inputs.json`; an unexpected vendor
+constraint aborts preparation.
 Original HPS/EMIF module parameters, including packaged LPDDR4 parameters,
 are compared after generation; changes fail with a retained review report.
 
