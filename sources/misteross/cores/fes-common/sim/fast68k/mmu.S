@@ -403,6 +403,43 @@ start:
     moveq   #0,%d0
     movec   %d0,%dtt0
 
+    test    19                      | one set of tables for both, but a transparent register for the supervisor alone
+    move.l  #ROOT,%d0
+    movec   %d0,%urp
+    page    V, V+0x021
+    move.l  #0x0A0A0A0A,V+0x200
+    move.l  #0x70374E75,V+0x600         | moveq #55,d0; rts
+    page    V, P+0x021
+    move.l  #0x0B0B0B0B,V+0x200
+    move.l  #0x4E714E40,V+0x600         | nop; trap #0
+    cpusha  %bc
+    move.l  #0x0000A020,%d0
+    movec   %d0,%dtt1
+    movec   %d0,%itt1
+    moveq   #1,%d0
+    movec   %d0,%sfc
+    moves.l (V+0x200).l,%d1             | the user's first, so that its line is there under the same address
+    want    l, 0x0B0B0B0B, %d1
+    move.l  V+0x200,%d1
+    want    l, 0x0A0A0A0A, %d1
+    moves.l (V+0x200).l,%d1
+    want    l, 0x0B0B0B0B, %d1
+    clr.l   count
+    move.l  #1f,resume
+    clr.w   -(%sp)
+    move.l  #V+0x600,-(%sp)
+    move.w  #0,-(%sp)
+    rte
+1:  want    l, 1, count
+    want    w, 0x0080, fv
+    jsr     V+0x600
+    want    l, 55, %d0
+    moveq   #0,%d0
+    movec   %d0,%dtt1
+    movec   %d0,%itt1
+    move.l  #ROOTU,%d0
+    movec   %d0,%urp
+
     test    16                      | pages of 8 Kbytes
     lea     PAGES,%a0
     moveq   #0,%d0

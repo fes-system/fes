@@ -45,7 +45,7 @@ int main(int c, char **v) {
         if (dq.size() && dq.front().at <= cyc && (!waits || rn(3))) { t.d_valid = 1; t.d_data = dq.front().d; dq.pop_front(); } else t.d_data = rnd;
         t.eval();
         // What must not be cached: the registers at the top of the image, the custom chips, and some pages by chance.
-        unsigned pg = t.look; t.look_nc = base ? pg < 0x1000 : pg == 0xFFF || pg == 0xE00 || (nc && (pg * 2654435761u >> 16) % 100 < unsigned(nc)); 
+        unsigned pg = t.look; t.look_nc = base ? pg < 0x1000 : pg == 0xFFF || pg == 0xE00 || (nc && (pg * 2654435761u >> 16) % 100 < unsigned(nc));
         if (t.u_req && !t.rst) {
             if (!unext) unext = cyc + 1 + (waits ? rn(12) : 4);
             else if (cyc >= unext) {

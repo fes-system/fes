@@ -97,17 +97,17 @@ module fast68k_mem import fast68k_pkg::*; (
         tt = t[15] && (t[14] || t[13] == s_mode) && ((a[31:24] ^ t[31:24]) & ~t[23:16]) == 0;
     endfunction
     logic [1:0] scope;                                                // of a command
-    logic tt0, tt1, plain_i, plain_d; logic [31:0] ttr;
+    logic tt0, tt1, plain_i, plain_d, alike; logic [31:0] ttr;        // alike: both spaces have the same tables, and no register for one of them
     wire code = who == W_CODE || (who == W_TEST && scope[0]);           // PTEST with the function code of a program
     wire [31:0] ta = code ? mmu.itt0 : mmu.dtt0, tb = code ? mmu.itt1 : mmu.dtt1;
     always_ff @(posedge clk) begin
-        tt0 <= tt(ta, va, vs); tt1 <= tt(tb, va, vs);
+        tt0 <= tt(ta, va, vs); tt1 <= tt(tb, va, vs); alike <= mmu.urp == mmu.srp && (!ta[15] || ta[14]) && (!tb[15] || tb[14]);
         plain_i <= !mmu.e && !mmu.itt0[15] && !mmu.itt1[15]; plain_d <= !mmu.e && !mmu.dtt0[15] && !mmu.dtt1[15];
     end
     assign ttr = tt0 ? ta : tb;
     // Without translation fetch gets its answer at once.
     logic tack_q, sv; assign n_wt = n_wt_q || plain_d;
-    assign tack = treq && plain_i && !sv || tack_q; assign tpage = plain_i ? taddr[31:12] : pa; assign tany = plain_i || pany; 
+    assign tack = treq && plain_i && !sv || tack_q; assign tpage = plain_i ? taddr[31:12] : pa; assign tany = plain_i || pany;
     // Table search
     logic [1:0] level; logic wp; logic [31:0] desc, want; logic [31:2] pra; logic [3:0] prd_hit; logic indirect, werr; logic is_test;
     wire [3:0] same;
@@ -261,12 +261,12 @@ module fast68k_mem import fast68k_pkg::*; (
                     pa <= va; cm <= ttr[6:5]; pw <= ttr[2]; pany <= ttr[14] && (tt0 || !ta[15]); s <= ttr[2] && vw && who == W_DATA ? S_REFUSED : who == W_TEST ? S_IDLE : S_FIND;
                     if (who == W_TEST) begin mmusr <= 32'h3; cmd_done <= 1'b1; end
                 end else if (!mmu.e) begin
-                    pa <= va; cm <= 2'd0; pw <= 1'b0; s <= who == W_TEST ? S_IDLE : S_FIND; pany <= plain_d;
+                    pa <= va; cm <= 2'd0; pw <= 1'b0; s <= who == W_TEST ? S_IDLE : S_FIND; pany <= plain_d && !code;
                     if (who == W_TEST) begin mmusr <= {va, 12'h001}; cmd_done <= 1'b1; end
                 end else begin
                     s <= S_WALK;
                     for (int i = 0; i < 2; i++) if (tq[i].v && tq[i].s == vs && tq[i].tag == va[31:18] && who != W_TEST && (!vw || tq[i].m || tq[i].w || (tq[i].sp && !vs))) begin
-                        pa <= tq[i].pa; cm <= tq[i].cm; pw <= tq[i].w; pm <= tq[i].m; pany <= !tq[i].sp && mmu.urp == mmu.srp;
+                        pa <= tq[i].pa; cm <= tq[i].cm; pw <= tq[i].w; pm <= tq[i].m; pany <= !tq[i].sp && alike;
                         s <= (tq[i].sp && !vs) || (tq[i].w && vw) ? S_REFUSED : S_FIND;
                     end
                 end
@@ -305,7 +305,7 @@ module fast68k_mem import fast68k_pkg::*; (
                 end else if (!sv) asked <= 1'b1;
             end
             S_GOT: begin
-                lru <= !lru; pa <= twd.pa; cm <= desc[6:5]; pw <= wp; pm <= want[4]; pany <= !desc[7] && mmu.urp == mmu.srp;
+                lru <= !lru; pa <= twd.pa; cm <= desc[6:5]; pw <= wp; pm <= want[4]; pany <= !desc[7] && alike;
                 s <= (desc[7] && !vs) || (wp && vw) ? S_REFUSED : S_FIND;
                 if (who == W_TEST) begin s <= S_IDLE; cmd_done <= 1'b1; mmusr <= {twd.pa, 1'b0, desc[10:5], want[4], 1'b0, wp, 2'b01}; end
             end
