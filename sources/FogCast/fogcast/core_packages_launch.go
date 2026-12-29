@@ -48,6 +48,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var hardDisk *hardDiskSource
 	var floppies []*floppySource
 	var cd *cdSource
+	var onFolderDisc bool
 	var gd *catalog.PceCDImage
 	var m3, nds *catalog.PceCDImage
 	var imageSHA string
@@ -56,6 +57,9 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	readDisks := func(ctx context.Context, descriptor corepackage.Descriptor) (*protocol.LibraryMachineBinding, time.Duration, error) {
 		machine := &protocol.LibraryMachineBinding{GameID: entry.GameID}
 		budget := hardDiskActivationBudget
+		if cd != nil { // the disc of a games folder
+			machine.CD, budget = &cd.cd, max(budget, CdImportBudget(cd.cd.Size))
+		}
 		for _, slot := range entry.Media {
 			switch {
 			case slot.Unit == protocol.AtaDiskUnit && slot.Role == protocol.HardDiskRole && protocol.DeclaresAtaDisk(descriptor):
@@ -135,7 +139,13 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "a package with a hard disk, a CD drive or a pc386 machine record cannot link a ROM"}
 		}
-		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && snap.directCD == nil {
+		if protocol.StartsFromCD(inspection.Descriptor) {
+			if cd, err = s.folderDisc(parent, entry); err != nil {
+				return coreLoadSource{}, err
+			}
+			onFolderDisc = cd != nil
+		}
+		if protocol.RequiresCoreMedia(inspection.Descriptor) && !onFolderDisc && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && snap.directCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
 		}
@@ -227,7 +237,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			if err != nil {
 				return coreLoadSource{}, err
 			}
-			if uploadedROMWithDisks && entry.HasMedia() {
+			if uploadedROMWithDisks && (entry.HasMedia() || onFolderDisc) {
 				machine, budget, err := readDisks(ctx, inspection.Descriptor)
 				if err != nil {
 					return coreLoadSource{}, err
@@ -251,7 +261,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return source, nil
 		}
 		if protocol.DeclaresPc386Machine(inspection.Descriptor) ||
-			(protocol.DeclaresLaunchDisks(inspection.Descriptor) && entry.HasMedia()) {
+			(protocol.DeclaresLaunchDisks(inspection.Descriptor) && (entry.HasMedia() || onFolderDisc)) {
 			// The game keys the disk delta and any machine record. Every filled
 			// slot is staged on the kit by digest and written by the runtime
 			// before release, so nothing is inserted after the core starts.

@@ -56,5 +56,9 @@ func (a *App) launchingLocked(gameID string) bool {
 }
 
 func discProgressMessage(done, total int64) string {
-	return fmt.Sprintf("preparing the disc  %d%%", min(done, total)*100/total)
+	return "preparing the disc  " + discPercent(done, total)
+}
+
+func discPercent(done, total int64) string {
+	return fmt.Sprintf("%d%%", min(done, total)*100/total)
 }

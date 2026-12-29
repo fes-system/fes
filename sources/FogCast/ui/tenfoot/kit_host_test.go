@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -499,7 +501,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
-	app.startKitHostEntryLocked(packageID, "cartridge", "Game")
+	app.startKitHostEntryLocked(packageID, "cartridge", "Game", false)
 	app.mu.Unlock()
 	select {
 	case <-started:
@@ -507,7 +509,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		t.Fatal("host preparation did not start")
 	}
 	app.mu.Lock()
-	app.startKitHostEntryLocked(packageID, "cartridge", "Game")
+	app.startKitHostEntryLocked(packageID, "cartridge", "Game", false)
 	app.mu.Unlock()
 	close(release)
 	select {
@@ -517,6 +519,67 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		}
 	case <-time.After(testwait.Timeout):
 		t.Fatal("prepared host entry was not launched")
+	}
+}
+
+// A disc is copied to the kit before its entry is made, with the progress in
+// the menu's status line.
+func TestKitHostCopiesTheDiscBeforeItsEntry(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	note := func(step string) {
+		mu.Lock()
+		defer mu.Unlock()
+		order = append(order, step)
+	}
+	release, launched := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/v1/session/disc":
+			_, _ = w.Write([]byte(`{"game_id":"cd32-disc","done_bytes":42,"total_bytes":100}`))
+		case "POST /api/v1/session/disc":
+			note("disc")
+			<-release
+			w.WriteHeader(http.StatusNoContent)
+		case "POST /api/v1/library/local-core-entry":
+			note("entry")
+			_ = json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "prepared", CoreID: "fes.amiga-cd32", PackageID: strings.Repeat("b", 64)})
+		case "GET /api/v1/games/prepared":
+			_ = json.NewEncoder(w).Encode(hostclient.Game{ID: "prepared", Title: "Game", State: "available", RootOnline: true, Launchable: true})
+		case "POST /api/v1/session/launch":
+			note("launch")
+			_, _ = w.Write([]byte(`{"state":"active"}`))
+			close(launched)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	defer app.Stop()
+	app.kitHost = true
+	app.mu.Lock()
+	app.startKitHostEntryLocked(strings.Repeat("b", 64), "cd32-disc", "Disc", true)
+	app.mu.Unlock()
+	status := ""
+	for deadline := time.Now().Add(testwait.Timeout); !strings.Contains(status, "42%") && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		app.mu.Lock()
+		status = app.status
+		app.mu.Unlock()
+	}
+	if !strings.Contains(status, "42%") {
+		t.Errorf("status %q shows no progress", status)
+	}
+	close(release)
+	select {
+	case <-launched:
+	case <-time.After(testwait.Timeout):
+		t.Fatal("the disc was not launched")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(order, []string{"disc", "entry", "launch"}) {
+		t.Errorf("order %v", order)
 	}
 }
 

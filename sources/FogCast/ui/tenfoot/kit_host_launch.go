@@ -49,7 +49,8 @@ func (a *App) resolveKitHostSessionTitleLocked() {
 // startKitHostEntryLocked prepares a host-owned machine or cartridge entry
 // before using the normal host session path. The room lock is never held while
 // content is imported or the host checks the package.
-func (a *App) startKitHostEntryLocked(packageID, gameID, label string) {
+// disc says that the game's disc is copied to the kit first.
+func (a *App) startKitHostEntryLocked(packageID, gameID, label string, disc bool) {
 	if a.hostAwaitStatus || a.kitHostPreparing || a.launch.Phase == "launching" || a.sessionStopOfferedLocked() {
 		return
 	}
@@ -60,7 +61,17 @@ func (a *App) startKitHostEntryLocked(packageID, gameID, label string) {
 		ctx = context.Background()
 	}
 	go func() {
-		entry, err := a.client.PrepareLocalCoreEntry(ctx, packageID, gameID)
+		var err error
+		if disc {
+			done := make(chan struct{})
+			go a.watchKitHostDisc(ctx, gameID, label, done)
+			err = a.client.PrepareDisc(ctx, gameID)
+			close(done)
+		}
+		var entry hostclient.CoreEntry
+		if err == nil {
+			entry, err = a.client.PrepareLocalCoreEntry(ctx, packageID, gameID)
+		}
 		if err == nil {
 			game, readErr := a.client.Game(ctx, entry.GameID)
 			err = readErr
@@ -87,6 +98,33 @@ func (a *App) startKitHostEntryLocked(packageID, gameID, label string) {
 		}
 		a.status = "Could not prepare " + label + ": " + err.Error()
 	}()
+}
+
+// watchKitHostDisc shows how far the copy of a disc is until done closes.
+func (a *App) watchKitHostDisc(ctx context.Context, gameID, label string, done <-chan struct{}) {
+	ticker := time.NewTicker(discProgressInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+			return
+		case <-ticker.C:
+		}
+		progress, err := a.client.DiscProgress(ctx)
+		a.mu.Lock()
+		select {
+		case <-done:
+			a.mu.Unlock()
+			return
+		default:
+		}
+		if err == nil && progress.GameID == gameID && progress.TotalBytes > 0 {
+			a.status = "Preparing " + label + "…  " + discPercent(progress.DoneBytes, progress.TotalBytes)
+		}
+		a.mu.Unlock()
+	}
 }
 
 // completeHostLaunchHandoff starts a pending host launch after the menu display is paused.

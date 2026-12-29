@@ -621,6 +621,13 @@ by digest and size, without a body. The kit's own menu requests this copy with
 to the launch; other launches make the copy themselves. See
 [PlayStation discs](core-package-library.md#playstation-discs).
 
+A disc in an `amiga-cd32` games folder is copied to the same store in the same
+way, as a plain ISO or as the FESCD01 image of a CUE. Its title is a kit host
+entry without media: the launch finds the scanned disc by the entry's source and
+binds the kit's copy to the machine's CD drive (`folderDisc`). The other Amigas
+have no CD drive in their packages, so `systems.Played` gives them no CD32 discs,
+and gives the CD32 no floppies.
+
 The `neogeo` library launches `.neo` cartridges and MAME Neo Geo set zips
 the same way, on the installed `mister.neogeo` package (DE25 MiSTer shell).
 The scanner lists a zip named after a set in MAME's `neogeo.cpp` (for
@@ -932,7 +939,9 @@ where the games page puts it). Most Amiga Kickstarts have one size, so there a
 known image goes by its SHA-1 to the model it starts, and is never taken for
 another model (`fogcast/amiga_kickstart.go`). The host takes such an image also
 from a zip, from a zip of the machine's two ROM chips, and from a file that
-holds a 256 KiB image twice. Firmware chosen for such an entry, there or in
+holds a 256 KiB image twice. A CD32's firmware is two files, its Kickstart and
+its extended ROM, which the host joins; they may lie in the CD32 folder's `BIOS`
+or in the Amiga folder's. Firmware chosen for such an entry, there or in
 the launch box, keeps it the kit host's (`SelectCoreEntryFirmware`), so the
 game's next start reuses it instead of making a second entry. The menu sees
 the same files: `GET /api/v1/library/hardware` sends `bios_sizes` (each

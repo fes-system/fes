@@ -46,10 +46,18 @@ func (s *Service) SystemBIOSFileSizes() map[protocol.System][]int64 {
 		if root.System == "" {
 			continue
 		}
-		if root.System == amigaSystem {
-			// Kickstarts also count when they are zipped or stored twice.
-			for _, rom := range amigaROMs(filepath.Join(root.Path, catalog.BIOSFolder)) {
-				if knownAmigaROM(rom.sum) && !slices.Contains(out[root.System], rom.size) {
+		var roms []amigaROM
+		switch root.System {
+		case amigaSystem:
+			roms = amigaROMs(filepath.Join(root.Path, catalog.BIOSFolder))
+		case protocol.AmigaCD32Platform:
+			roms = amigaFirmware([]string{firmwareCD32}, s.amigaBIOSFolders(root.System), amigaCD32FirmwareBytes)
+		}
+		if len(roms) > 0 {
+			// Kickstarts also count when they are zipped or stored twice, and
+			// a CD32's two ROMs count as one.
+			for _, rom := range roms {
+				if (knownAmigaROM(rom.sum) || rom.next != nil) && !slices.Contains(out[root.System], rom.size) {
 					out[root.System] = append(out[root.System], rom.size)
 				}
 			}

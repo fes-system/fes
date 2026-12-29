@@ -46,6 +46,7 @@ var extraFolderAliases = map[protocol.System][]string{
 	"atari-st":                     {"AtariST", "Atari ST", "ST"},
 	"c64":                          {"C64", "Commodore 64", "Commodore64"},
 	"amiga":                        {"Amiga", "Commodore Amiga", "Minimig"},
+	"amiga-cd32":                   {"Amiga CD32", "AmigaCD32", "CD32"},
 	"pcxt":                         {"PCXT", "PC-XT", "PC XT", "DOS", "AO486"},
 }
 
