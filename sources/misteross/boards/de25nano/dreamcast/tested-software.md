@@ -35,16 +35,19 @@ See [README.md](README.md) for build and packaging instructions.
 | Power Stone 2 | USA / `T1211N` | `de25-461` | `Falcon → Ayame`, 3D stage combat (`500` coin burst), frozen `1P PAUSE` vs idle `Falcon` (`0G`). |
 | Dynamite Cop! | USA / `MK-51013` | `de25-461` | `Bruno → Jean Ivy`, 3D ship-deck combat (`DEKA SCORE 30`, ~75% HP), frozen `PAUSE` vs idle `Bruno` (`0000000`, ~15% HP). Minor doubled glyph in player name bar. |
 | WWF Royal Rumble | USA / `T10005N` | `de25-461` | `Stone Cold → Mankind` (`w/ The Rock`), Partner Attack Select, 3D `STAGE 1` arena (`Mankind vs Tazz`), and `1P PAUSE` frozen at `02:59` vs idle `Stone Cold` (`02:57`). |
+| Virtua Fighter 3tb | USA / `MK-51001` | `de25-461` | Team `AKIRA / LAU / SHUN` vs `AKIRA / LAU / JEFFRY` in Dojo `STAGE 1` (damage both sides) and `PLAYER 1 PAUSE` frozen at `11"39` (byte-identical ×3) vs idle default `AKIRA ×3` vs `SHUN / LAU / JEFFRY` on river-raft `STAGE 1`. Minor brief HUD font shimmer. |
 
 ### Playable menus / partial gameplay
 
 | Title | Region / Code | Verified kits | Evidence summary |
 | --- | --- | --- | --- |
 | Marvel vs. Capcom | USA / `T1202N` | `de25-j8g`, `de25-cbl` | Character select (`Ryu → Zangief`), Manual/Easy and Normal/Turbo menus, active Round 1 (`FIRST ATTACK`), frozen `1P PAUSE`. Paired idle-vs-active proof pending. |
-| Street Fighter Alpha 3 | USA / `T1203N` | `de25-j8g` | Crisp `PLAYER SELECT`, `A-ISM`, Stage 1 combat (`RYU vs GEN`, `SCORE 1700`, `LV 3 MAX`), and `1P PAUSE` (`92`). Paired idle-vs-active proof pending. |
-| Virtua Fighter 3tb | USA / `MK-51001` | `de25-461` | Clean `SELECT 3 CHARACTERS` (`Akira`), 3D Stage 1 river-raft combat (`AKIRA vs SHUN`), and `PLAYER 1 PAUSE` (`27"18` → `26"23`). Paired idle-vs-active proof pending. |
+| Street Fighter Alpha 3 | USA / `T1203N` | `de25-j8g`, `de25-461` | Crisp `PLAYER SELECT`, `A-ISM`, `Turbo 2`, Stage 1 combat (`RYU vs GEN`, `SCORE 1700`, `2 HIT`, `LV 3 MAX`), and `1P PAUSE` (`92` in discovery run). Paired fighter-select delta + Pause proof pending. |
+| Power Stone | USA / `T1201N` | `de25-j8g` | Crisp 3D arena combat (`FALCON vs JACK`, `7 HIT` transformation attack, destructible props) and `PAUSE 1P` (`97` / `83`). Minor translucent green grid tile artifact at bottom-center. Paired idle-vs-active proof pending. |
+| Giga Wing | USA / `T1209N` | `de25-j8g` | Clean pilot intro, Stage 1 shmup combat (`RF OK`, bombs `B x2`), and `SCREEN SETUP` pause menu. Paired idle-vs-active proof pending. |
 | Project Justice | USA / `T1219N` | `de25-j8g` | Clean 3D `SCORE RANKING`, Title, `MODE SELECT`, and `CHARACTER SELECT` (`BATSU / TAIYO H.S.`). Arena combat pending longer run. |
-| Giga Wing 2 | USA / `T1222N` | `de25-461` | Title, Main Menu, Arcade Normal Mode, `SELECT YOUR FIGHTER` (`Kart / Kingfisher`), `Reflect Type` submenu (`Reflect Laser`), and 3D attract sequence verified. Stage 1 combat proof pending. |
+| Giga Wing 2 | USA / `T1222N` | `de25-461` | Menu → fighter (`Kart / Kingfisher`), `Reflect Type` submenu (`Reflect Laser`), and live Stage 1 bullet-hell combat (`RB OK`, bullet curtains, boss wing, pickups, `CONTINUE? 7`). Paired active-vs-idle Stage 1 + Pause proof pending. |
+| NFL Blitz 2000 | USA / `T-9703N` | `de25-j8g` | Clean `MPEG Sofdec`, `PLAYERS INC`, 3D Title (`PRESS START`), `LOADING`, and crisp 3D football field (`TEAM 2 (BUCCANEERS) RECEIVES BALL`, `DEMO MODE`). Active gameplay proof pending tuned menu schedule. |
 | Jojo's Bizarre Adventure | USA / `T1206N` | `de25-461` | Clean `Now Loading`, Title (`PRESS START BUTTON`), and attract sequence cycling. Gameplay proof pending tuned menu schedule. |
 | Heavy Metal: Geomatrix | USA / `T1223N` | `de25-461` | Boots cleanly through 3D intro/attract sequences. Arena combat pending longer intro-skip schedule. |
 
@@ -58,6 +61,7 @@ See [README.md](README.md) for build and packaging instructions.
 | Ooga Booga | USA / `MK-51140` | Stops on SEGA screen at `frame=541`, zero Maple polls. | [#1663](https://github.com/fes-system/fes/issues/1663) |
 | Mr. Driller | USA / `T1402N` | Darkened Mode Select alternating with blank frames; only top-left tile updates. | [#1666](https://github.com/fes-system/fes/issues/1666) |
 | Super Magnetic Neo | USA / `T40206N` | GD-ROM stops at 80 s; frozen on `NOW LOADING` while display/input loop stays alive. | [#1694](https://github.com/fes-system/fes/issues/1694) |
+| Plasma Sword: Nightmare of Bilstein | USA / `T1207N` | Stalls after Title `A` press at `frame=2657` on black frames; Maple polling stops. | [#1750](https://github.com/fes-system/fes/issues/1750) |
 | Gunbird 2 | USA | 320×240 scanout stops at Capcom logo. | [#1250](https://github.com/fes-system/fes/issues/1250), draft PR [#1251](https://github.com/fes-system/fes/pull/1251) |
 | Bangai-O | USA | 320×240 export blocker. | [#1250](https://github.com/fes-system/fes/issues/1250), draft PR [#1251](https://github.com/fes-system/fes/pull/1251) |
 | King of Fighters '99 | USA | 320×240 export blocker. | [#1250](https://github.com/fes-system/fes/issues/1250), draft PR [#1251](https://github.com/fes-system/fes/pull/1251) |
