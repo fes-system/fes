@@ -7,9 +7,9 @@
 //   EX      ALU, branches                W   registers, stores; a wrong branch or an exception restarts fetch
 module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter bit BYPASS = 1'b1) (      // BYPASS: the ALU's result to addresses
     input  logic         clk, rst,
-    // Lines of 32 bytes, in four beats. Physical addresses.
+    // Lines of 32 bytes, in four beats. Physical addresses. A data line begins with the beat at d_addr and wraps around.
     output logic         i_req, output logic [31:5] i_addr, input logic i_ack, i_valid, input logic [63:0] i_data,
-    output logic         d_req, d_we, output logic [31:5] d_addr, output logic [255:0] d_wdata, input logic d_ack, d_valid, input logic [63:0] d_data,
+    output logic         d_req, d_we, output logic [31:3] d_addr, output logic [255:0] d_wdata, input logic d_ack, d_valid, input logic [63:0] d_data,
     // One operand past the caches: 0 byte, 1 word, 2 long, at any address; data at the right end. u_req stays until u_ack.
     output logic         u_req, u_we, output logic [31:0] u_addr, output logic [1:0] u_size, output logic [31:0] u_wdata, input logic u_ack, u_err, input logic [31:0] u_rdata,
     output logic [31:12] look, input logic look_nc,                  // is this page to be kept out of the data cache?

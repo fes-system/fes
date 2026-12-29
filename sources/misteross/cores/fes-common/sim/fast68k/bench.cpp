@@ -78,9 +78,9 @@ int main(int c, char **v) {
         if (!t.rst) {
             if (t.i_req && t.i_ack) { int g; u64 a = access(t.i_addr, 0, g); for (int k = 0; k < 4; k++) iq.push_back({a + k * g, rd64(t.i_addr * 32 + k * 8)}); }
             if (t.d_req && t.d_ack) {
-                int g; u64 a = access(t.d_addr, t.d_we, g);
-                if (t.d_we) for (int k = 0; k < 8; k++) { unsigned w = t.d_wdata[7 - k]; for (int j = 0; j < 4; j++) mem[(t.d_addr * 32 + k * 4 + j) & MASK] = w >> (24 - 8 * j); }
-                else for (int k = 0; k < 4; k++) dq.push_back({a + k * g, rd64(t.d_addr * 32 + k * 8)});
+                int g; u64 a = access(t.d_addr >> 2, t.d_we, g), line = t.d_addr >> 2 << 5, first = t.d_addr & 3;
+                if (t.d_we) for (int k = 0; k < 8; k++) { unsigned w = t.d_wdata[7 - k]; for (int j = 0; j < 4; j++) mem[(line + k * 4 + j) & MASK] = w >> (24 - 8 * j); }
+                else for (int k = 0; k < 4; k++) dq.push_back({a + k * g, rd64(line + (first + k) % 4 * 8)});
             }
             if (t.retired) { ret++; idle = 0; pend = 1; npc = t.rootp->fast68k__DOT__sim_npc; } else if (++idle > 20000) { printf("stuck at clock %llu after %llu instructions, next pc %x\n", cyc, ret, npc); return 1; }
             for (int k = 0; k < 7; k++) ev[k] += t.events >> k & 1;

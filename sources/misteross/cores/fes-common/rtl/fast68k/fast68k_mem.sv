@@ -35,10 +35,10 @@ module fast68k_mem import fast68k_pkg::*; (
     // Which physical addresses must not be cached
     output logic [31:12] look, input logic look_nc,
     // Lines, and single accesses past the cache. The operand is at the right end of the data.
-    output logic         d_req, d_we, output logic [31:5] d_addr, output logic [255:0] d_wdata, input logic d_ack, d_valid, input logic [63:0] d_data,
+    output logic         d_req, d_we, output logic [31:3] d_addr, output logic [255:0] d_wdata, input logic d_ack, d_valid, input logic [63:0] d_data,
     output logic         u_req, u_we, output logic [31:0] u_addr, output logic [1:0] u_size, output logic [31:0] u_wdata, input logic u_ack, u_err, input logic [31:0] u_rdata
 );
-    typedef enum logic [4:0] {S_BOOT, S_IDLE, S_TR, S_TR1, S_WALK, S_PRD, S_PRD1, S_PRD2, S_DESC, S_DESC1, S_GOT, S_FIND, S_FIND1, S_EVICT, S_FILL, S_SINGLE, S_SINGLE1, S_FIN0, S_FIN1,
+    typedef enum logic [4:0] {S_BOOT, S_IDLE, S_TR, S_TR1, S_WALK, S_PRD, S_PRD1, S_PRD2, S_DESC, S_DESC1, S_GOT, S_FIND, S_FIND1, S_EVICT, S_FILL, S_END, S_SINGLE, S_SINGLE1, S_FIN0, S_FIN1,
         S_CL, S_CL1, S_CL2, S_CL3, S_CL4, S_FLUSH, S_REFUSED, S_PAGE1, S_PAGE2} state_t;
     state_t s;
     // RAMs --------------------------------------------------------------------------------
@@ -78,7 +78,8 @@ module fast68k_mem import fast68k_pkg::*; (
             if (n_hit_o[i]) n_line[31:0] |= n_q[i][31:0];
         end
     end
-    assign busy = n_miss || s != S_IDLE;
+    // A refill lets M2 go on as soon as its own bytes are there; the next miss waits until the line is complete.
+    logic resumed, ready; assign busy = n_miss || (s != S_IDLE && !(s == S_FILL && resumed) && s != S_END);
     // Translation ----------------------------------------------------------------------------
     typedef enum logic [1:0] {W_DATA, W_CODE, W_TEST} who_t;
     who_t who; logic [31:12] va; logic vs, vw; logic second;
@@ -108,6 +109,10 @@ module fast68k_mem import fast68k_pkg::*; (
     for (genvar i = 0; i < 4; i++) assign same[i] = pq[i][pra[5]] == {1'b1, pra[31:12]};
     // Lines -----------------------------------------------------------------------------------
     logic [31:12] lva; logic [31:5] line; logic [1:0] way, victim; logic [3:0] fsel; logic [2:0] n4, wn, got; logic asked, wb_req, evict; logic [63:0] fbuf [4]; logic [255:0] vbuf; logic [31:5] wb_line;
+    logic [1:0] first; logic reread, wok;
+    wire in_o = nl.oi[11:5] == line[11:5], in_e = nl.ei[11:5] == line[11:5];
+    wire [1:0] back_o = nl.oi[4:3] - first, back_e = nl.ei[4:3] - first;
+    assign ready = (!need_o || (in_o ? {1'b0, back_o} < wn : n_hit_o != 0)) && (!need_e || (in_e ? {1'b0, back_e} < wn : n_hit_e != 0));
     logic [3:0] hits, dirt, valid; logic [1:0] scope; logic push_it;
     always_comb for (int i = 0; i < 4; i++) begin valid[i] = pq[i][line[5]][20]; hits[i] = valid[i] && pq[i][line[5]][19:0] == line[31:12]; dirt[i] = dirty[i][line[5]] && valid[i]; end
     // Single accesses past the cache: one engine for stores from W and for reads and descriptors.
@@ -143,31 +148,32 @@ module fast68k_mem import fast68k_pkg::*; (
         end
     end
     wire st_now = w_st && !w_nc && !xhold;
-    wire fill_we = s == S_FILL && got > wn;
+    wire fill_we = s == S_FILL && got > wn && !st_now;
+    wire kill = s == S_EVICT && n4 == 3'd0;                          // the old line is no longer to be found
     wire sweeping = s == S_BOOT || s == S_FLUSH;
     logic rename, forget;                                             // give `way` its new name; drop ways of a set
     logic [3:0] drop;
     always_comb begin
         cwe_e = fill_we ? 4'b0001 << way : desc_we ? prd_hit : st_now ? w_hit_e : 4'd0;
         cwe_o = fill_we ? 4'b0001 << way : desc_we ? prd_hit : st_now ? w_hit_o : 4'd0;
-        we_e = fill_we ? {line[11:5], wn[1:0]} : desc_we ? pra[11:3] : wl.ei;
-        we_o = fill_we ? {line[11:5], wn[1:0]} : desc_we ? pra[11:3] : wl.oi;
+        we_e = fill_we ? {line[11:5], first + wn[1:0]} : desc_we ? pra[11:3] : wl.ei;
+        we_o = fill_we ? {line[11:5], first + wn[1:0]} : desc_we ? pra[11:3] : wl.oi;
         cbe = fill_we ? 8'hFF : desc_we ? (pra[2] ? 8'h0F : 8'hF0) : wl.be;
         cwd = fill_we ? fbuf[wn[1:0]] : desc_we ? {want, want} : st_data;
         // logical tags
-        vwe = sweeping ? 4'hF : rename ? (fill_we ? 4'b0001 << way : hits) : forget ? drop : 4'd0;
+        vwe = sweeping ? 4'hF : kill ? 4'b0001 << way : rename ? (fill_we ? 4'b0001 << way : hits) : forget ? drop : 4'd0;
         vbank = sweeping ? 2'b11 : 2'b01 << line[5];
         for (int b = 0; b < 2; b++) vwa[b] = sweeping ? sweep : line[11:6];
-        vwd = {!sweeping && !forget, pany, vs, vw || pm && !pw, lva};
+        vwd = {!sweeping && !forget && !kill, pany, vs, vw || pm && !pw, lva};
         // physical tags
-        pwe = s == S_BOOT ? 4'hF : fill_we && wn == 3'd3 ? 4'b0001 << way : forget ? drop : s == S_EVICT && n4 == 3'd0 ? 4'b0001 << way : 4'd0;
+        pwe = s == S_BOOT ? 4'hF : fill_we && wn == 3'd3 ? 4'b0001 << way : forget ? drop : kill ? 4'b0001 << way : 4'd0;
         pbank = s == S_BOOT ? 2'b11 : 2'b01 << line[5]; pwa = s == S_BOOT ? sweep : line[11:6];
         pwd = {fill_we, line[31:12]};
         // changed lines
-        dwd = !(fill_we || s == S_BOOT || forget);
+        dwd = !(kill || s == S_BOOT || forget);
         for (int b = 0; b < 2; b++) begin
-            dwa[b] = s == S_BOOT ? sweep : fill_we || forget ? line[11:6] : desc_we ? pra[11:6] : wl.addr[5] == 1'(b) ? wl.oi[11:6] : wl.ei[11:6];
-            dwe[b] = s == S_BOOT ? 4'hF : (fill_we && wn == 3'd3) || forget ? (line[5] == 1'(b) ? (forget ? drop : 4'b0001 << way) : 4'd0) : desc_we ? (pra[5] == 1'(b) ? prd_hit : 4'd0) :
+            dwa[b] = s == S_BOOT ? sweep : kill || forget ? line[11:6] : desc_we ? pra[11:6] : wl.addr[5] == 1'(b) ? wl.oi[11:6] : wl.ei[11:6];
+            dwe[b] = s == S_BOOT ? 4'hF : kill || forget ? (line[5] == 1'(b) ? (forget ? drop : 4'b0001 << way) : 4'd0) : desc_we ? (pra[5] == 1'(b) ? prd_hit : 4'd0) :
                 st_now ? (wl.oi[5] == 1'(b) && wl.be[3:0] != 0 ? w_hit_o : 4'd0) | (wl.ei[5] == 1'(b) && wl.be[7:4] != 0 ? w_hit_e : 4'd0) : 4'd0;
         end
         // translations
@@ -182,13 +188,14 @@ module fast68k_mem import fast68k_pkg::*; (
             S_PRD: begin fsm_rd = 1'b1; fsm_e = pra[11:3]; fsm_o = pra[11:3]; end
             S_FIN0: begin fsm_rd = 1'b1; fsm_e = nl.ei; fsm_o = nl.oi; end
             S_EVICT, S_CL2, S_CL3: fsm_rd = 1'b1;
+            S_FILL: if (ready && !resumed && !reread) begin fsm_rd = 1'b1; fsm_e = nl.ei; fsm_o = nl.oi; end
             default: ;
         endcase
     end
     assign desc_we = s == S_DESC1 && prd_hit != 0 && want != desc;
     assign rename = (s == S_FIND1 && hits != 0) || (fill_we && wn == 3'd3);
     assign forget = s == S_CL4;
-    assign d_req = wb_req || (s inside {S_EVICT, S_FILL} && !asked); assign d_we = wb_req; assign d_addr = wb_req ? wb_line : line; assign d_wdata = vbuf;
+    assign d_req = wb_req || (s inside {S_EVICT, S_FILL} && !asked); assign d_we = wb_req; assign d_addr = wb_req ? {wb_line, 2'd0} : {line, first}; assign d_wdata = vbuf;
     assign look = pa;
     always_comb begin
         sgo = 1'b0; sgo_we = 1'b0; sgo_at = {pra, 2'b00}; sgo_sz = 2'd2; sgo_data = want; sgo_split = 1'b0;
@@ -223,6 +230,9 @@ module fast68k_mem import fast68k_pkg::*; (
                         s <= S_TR; who <= W_DATA; va <= miss_o ? nl.addr[31:12] : nl.page4; second <= !miss_o && split;
                         vs <= nl.s; vw <= n_st && !n_late; lva <= miss_o ? nl.addr[31:12] : nl.page4;
                         line[11:5] <= miss_o ? nl.oi[11:5] : nl.ei[11:5];
+                        if (plain_d) begin                            // no translation
+                            s <= S_FIND; pa <= miss_o ? nl.addr[31:12] : nl.page4; cm <= 2'd0; pw <= 1'b0; pm <= 1'b1; pany <= 1'b1;
+                        end
                     end
                 end else if (cmd && !cmd_done && !wb_req && !sv) begin           // nothing else is in the pipeline
                     scope <= cmd_scope; push_it <= cmd_op == C_PUSH || cmd_scope == 2'd1;
@@ -318,7 +328,7 @@ module fast68k_mem import fast68k_pkg::*; (
             S_PAGE2: begin va <= nl.page4; line[11:5] <= nl.ei[11:5]; second <= 1'b1; s <= S_TR; end
             S_FIND1: begin
                 way <= pick; victim <= victim + 2'd1;
-                asked <= 1'b0; got <= '0; n4 <= '0; wn <= '0; evict <= dirt[pick]; wb_line <= {pq[pick][line[5]][19:0], line[11:5]};
+                asked <= 1'b0; got <= '0; n4 <= '0; wn <= '0; evict <= dirt[pick]; first <= need_o && in_o ? nl.oi[4:3] : nl.ei[4:3]; resumed <= 1'b0; reread <= 1'b0; wok <= vw || (pm && !pw); wb_line <= {pq[pick][line[5]][19:0], line[11:5]};
                 s <= S_EVICT;
                 if (hits != 0) begin
                     s <= S_FIN0;
@@ -332,11 +342,27 @@ module fast68k_mem import fast68k_pkg::*; (
                 if (!evict || n4 == 3'd4) begin s <= S_FILL; wb_req <= 1'b0; end
             end
             S_FILL: begin
+                reread <= ready && !resumed && !reread;
+                if (reread) begin
+                    for (int i = 0; i < 4; i++) n_q[i] <= dq[i];
+                    if (in_o) n_hit_o <= 4'b0001 << way;
+                    if (in_e) n_hit_e <= 4'b0001 << way;
+                    resumed <= 1'b1;
+                end
                 if (fill_we) wn <= wn + 3'd1;
-                if (fill_we && wn == 3'd3) begin
-                    s <= S_FIN0; wb_req <= evict;
-                    if (nl.oi[11:5] == line[11:5]) n_hit_o <= 4'b0001 << way;
-                    if (nl.ei[11:5] == line[11:5]) n_hit_e <= 4'b0001 << way;
+                if (wn == 3'd4 && (resumed || reread)) begin s <= S_END; wb_req <= evict; end
+                else if (wn == 3'd4 && !ready) begin                  // the operand goes on in another line, which is missing, too
+                    if (in_o) n_hit_o <= 4'b0001 << way; else n_hit_e <= 4'b0001 << way;
+                    s <= S_IDLE; wb_req <= evict;
+                end
+            end
+            // The next access may have waited for the same line.
+            S_END: begin
+                s <= S_IDLE;
+                if (n_miss && (wok || !n_st) && (pany || vs == nl.s) && ((miss_o && in_o && nl.addr[31:12] == lva) || (!miss_o && in_e && nl.page4 == lva))) begin
+                    if (miss_o || nl.addr[31:12] == nl.page4) n_hit_o <= in_o ? 4'b0001 << way : n_hit_o;
+                    if (in_e && nl.page4 == lva) n_hit_e <= 4'b0001 << way;
+                    s <= S_FIN0;
                 end
             end
             // Once more from the RAMs, first for M2, then for M1.
