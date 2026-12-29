@@ -331,6 +331,7 @@ func (p *programService) startMisterShellExecution(
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 	}
+	m.SetMediaProgress(p.kickWatchdog)
 	if err := m.SetButtons(ctx, 0); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}

@@ -67,6 +67,7 @@ type Driver struct {
 	options     []statusOption
 	statusWords [8]uint16
 	fileSent                  bool
+	mediaProgress             func()
 	running                   bool
 	audioCapOverflowRemaining int
 	display                   *Display
@@ -289,6 +290,14 @@ func (d *Driver) sendPad(ctx context.Context, port uint8, mask uint32, axes *[4]
 	return err
 }
 
+// SetMediaProgress installs a watchdog heartbeat for completed FileIO chunks.
+// The callback runs under the driver lock and must not call the driver.
+func (d *Driver) SetMediaProgress(progress func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.mediaProgress = progress
+}
+
 // LoadMedia sends bytes to the core's first visible file slot using MiSTer File
 // I/O (0x55/0x56/0x53/0x54/0x53), matching Main_MiSTer and Linux De25MisterShellCoreDriver.
 func (d *Driver) LoadMedia(ctx context.Context, data []byte) error {
@@ -382,7 +391,17 @@ func (d *Driver) sendFile(ctx context.Context, entry FileEntry, data []byte, dea
 			}
 			words = append(words, w)
 		}
+		if sendErr = ctx.Err(); sendErr != nil {
+			break
+		}
+		if !d.limits.Now().Before(deadline) {
+			sendErr = fmt.Errorf("%w: FileIO transfer deadline", computer.ErrLimit)
+			break
+		}
 		_, sendErr = d.exchange(ctx, targetFileIO, words, deadline)
+		if sendErr == nil && d.mediaProgress != nil {
+			d.mediaProgress()
+		}
 	}
 	// Always terminate the download even after a failed chunk so the core closes FileIO.
 	_, endErr := d.exchange(ctx, targetFileIO, []uint16{0x53, 0}, deadline)

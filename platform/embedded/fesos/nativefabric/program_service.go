@@ -1769,7 +1769,11 @@ func (s *ProgramService) loadMisterShellMedia(ctx context.Context, session Progr
 		return err
 	}
 	defer p.finishNetwork(&result)
-	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	// FileIO clocks every word through GP while normal network polling
+	// is paused. Bound the total transfer independently of each GP ACK.
+	const mib = 1 << 20
+	seconds := min(150, max(30, 15*((len(data)+mib-1)/mib)))
+	bounded, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 	defer cancel()
 	if err := m.LoadCartridge(bounded, cartridge, binding.Extension, resolve); err != nil {
 		if errors.Is(err, computer.ErrArgument) {

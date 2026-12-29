@@ -412,8 +412,13 @@ func TestDriverLifecycleMediaButtonsAndUart(t *testing.T) {
 			t.Fatalf("joyWord=%#x want %#x", io.joyWord, (1<<0)|(1<<4)|(1<<7))
 		}
 		rom := bytes.Repeat([]byte{0x4e, 0x45, 0x53, 0x1a, 0xab}, 1025) // >4096 bytes and odd length
+		chunks := 0
+		drv.SetMediaProgress(func() { chunks++ })
 		if err := drv.LoadMedia(context.Background(), rom); err != nil {
 			t.Fatalf("LoadMedia(wide=%v): %v", wide, err)
+		}
+		if chunks != 2 {
+			t.Fatalf("got %d heartbeats for two completed chunks", chunks)
 		}
 		// Reassemble FileIO 0x54 chunks and compare byte-for-byte.
 		var got []byte
