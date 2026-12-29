@@ -104,17 +104,23 @@ func (a *App) refreshStorageRootsLocked() {
 			return
 		}
 		a.localDrives, a.hostDrives = local, remote
-		if a.firmwarePickerOpen && a.firmwarePickerAtRoots && !a.firmwarePickerBusy {
-			a.refreshFirmwarePickerRootsLocked(a.firmwarePickerStatus)
-		}
-		if a.tapePickerOpen && a.tapePickerAtRoots && !a.tapePickerBusy {
-			a.refreshTapePickerRootsLocked(a.tapePickerStatus)
-		}
-		if a.coreLibrary.Open && a.coreLibrary.PickID != "" && a.coreLibrary.Path == "" && !a.coreLibrary.Busy {
-			s := &a.coreLibrary
-			s.Files, s.Index = retainPickerSelection(s.Files, a.corePickerRootsLocked(), s.Index, samePickerRow)
-		}
+		a.relistOpenPickerRootsLocked()
 	}()
+}
+
+// relistOpenPickerRootsLocked lists the places of each open picker that is
+// still on them again, keeping the highlighted row by identity.
+func (a *App) relistOpenPickerRootsLocked() {
+	if a.firmwarePickerOpen && a.firmwarePickerAtRoots && !a.firmwarePickerBusy {
+		a.refreshFirmwarePickerRootsLocked(a.firmwarePickerStatus)
+	}
+	if a.tapePickerOpen && a.tapePickerAtRoots && !a.tapePickerBusy {
+		a.refreshTapePickerRootsLocked(a.tapePickerStatus)
+	}
+	if a.coreLibrary.Open && a.coreLibrary.PickID != "" && a.coreLibrary.Path == "" && !a.coreLibrary.Busy {
+		s := &a.coreLibrary
+		s.Files, s.Index = retainPickerSelection(s.Files, a.corePickerRootsLocked(), s.Index, samePickerRow)
+	}
 }
 
 func retainPickerSelection[T any](previous, refreshed []T, index int, same func(T, T) bool) ([]T, int) {
@@ -432,8 +438,9 @@ const pickerLibrariesEvery = 5 * time.Second
 // background when a picker lists its places. Folders are added outside
 // Settings (setup's games screen, Add games, the phone page), and the
 // launcher's copy is only read when Settings opens, so a picker offered the
-// folders of that read: F12 on an Atari ST listed only the ZX81 folder. An
-// open picker still on its places is listed again when they change.
+// folders of that read: F12 on an Atari ST listed only the ZX81 folder. Each
+// open picker still on its places (tape and media, firmware, a system's
+// set-up files) is listed again when they change.
 func (a *App) refreshPickerLibrariesLocked() {
 	if a.client == nil || a.client.paired || a.settingsOpen || time.Since(a.pickerLibrariesAt) < pickerLibrariesEvery {
 		return
@@ -457,15 +464,6 @@ func (a *App) refreshPickerLibrariesLocked() {
 		}
 		a.hostSettings.Libraries = cloneLibraryRoots(settings.Libraries)
 		a.hostSettings.LibrariesRevision = settings.LibrariesRevision
-		if a.tapePickerOpen && a.tapePickerAtRoots {
-			index := a.tapePickerIndex
-			a.showTapePickerRootsLocked(a.tapePickerStatus)
-			a.tapePickerIndex = min(index, max(0, len(a.tapePickerRows)-1))
-		}
-		if a.firmwarePickerOpen && a.firmwarePickerAtRoots {
-			index := a.firmwarePickerIndex
-			a.showFirmwarePickerRootsLocked(a.firmwarePickerStatus)
-			a.firmwarePickerIndex = min(index, max(0, len(a.firmwarePickerRows)-1))
-		}
+		a.relistOpenPickerRootsLocked()
 	}()
 }
