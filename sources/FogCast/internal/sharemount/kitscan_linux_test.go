@@ -59,6 +59,9 @@ func (t *slowTree) Stat(_ context.Context, p string) (fs.FileInfo, error) {
 }
 func (t *slowTree) ReadDir(_ context.Context, p string) ([]fs.FileInfo, error) {
 	time.Sleep(10 * time.Millisecond)
+	if filepath.Dir(p) == "Big/NES" {
+		time.Sleep(500 * time.Millisecond)
+	}
 	return t.dirs[p], nil
 }
 
@@ -91,6 +94,13 @@ func TestKitScan(t *testing.T) {
 	tree.add("MAME", ".zip", 3000)
 	tree.add("NES", ".nes", 1700)
 	tree.add("C64", ".prg", 40)
+	tree.dirs[""] = append(tree.dirs[""], info{name: "Big", dir: true})
+	tree.dirs["Big"] = []fs.FileInfo{info{name: "NES", dir: true}}
+	for i := range 100 {
+		sub := fmt.Sprintf("Set %03d", i)
+		tree.dirs["Big/NES"] = append(tree.dirs["Big/NES"], info{name: sub, dir: true})
+		tree.add("Big/NES/"+sub, ".nes", 17)
+	}
 	m, err := mountTree(context.Background(), tree, "//slow/games", filepath.Join(work, "share"))
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +182,39 @@ func TestKitScan(t *testing.T) {
 				return
 			}
 		}
+	}
+	if os.Getenv("KITSCAN_PLAN") != "" {
+		plan := func(limit time.Duration) {
+			ctx, cancel := context.WithTimeout(context.Background(), limit)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:8799/api/v1/library/folder-plan?root="+share+"/Big", nil)
+			start := time.Now()
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Logf("plan ended after %.1fs: %v", time.Since(start).Seconds(), err)
+				return
+			}
+			defer resp.Body.Close()
+			out, _ := io.ReadAll(resp.Body)
+			t.Logf("plan -> %d after %.1fs: %s", resp.StatusCode, time.Since(start).Seconds(), out)
+		}
+		done := make(chan struct{})
+		go func() { plan(3 * time.Minute); close(done) }()
+		for running := true; running; {
+			select {
+			case <-done:
+				running = false
+			case <-time.After(5 * time.Second):
+				_, body := call("GET", "/library/folder-plan/progress?root="+share+"/Big", nil)
+				t.Logf("%6.1fs progress %s", time.Since(begin).Seconds(), body)
+			}
+		}
+		t.Log("-- stop a plan after 3 s")
+		plan(3 * time.Second)
+		time.Sleep(time.Second)
+		_, body := call("GET", "/library/folder-plan/progress?root="+share+"/Big", nil)
+		t.Logf("progress after the stop %s", body)
+		return
 	}
 	type lib struct {
 		ID     string `json:"id"`
