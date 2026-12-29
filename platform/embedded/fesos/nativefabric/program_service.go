@@ -1667,10 +1667,10 @@ func (s *ProgramService) ServiceKeyboard(ctx context.Context, session ProgramSes
 	return pending, err
 }
 func (s *ProgramService) ControllerButtons(ctx context.Context, session ProgramSession, port uint8, mask uint16) error {
-	return s.controllerInput(ctx, session, port, mask, [2]int8{})
+	return s.controllerInput(ctx, session, port, mask, [2]int8{}, [4]int16{})
 }
 
-func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSession, port uint8, mask uint16, stick [2]int8) error {
+func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSession, port uint8, mask uint16, stick [2]int8, axes [4]int16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
 		if d := p.computer.dreamcast; d != nil {
 			if port != 0 {
@@ -1679,6 +1679,9 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 			return d.pad(dreamcastInput(mask, stick), nil)
 		}
 		if m := p.computer.MisterShell(); m != nil {
+			if descriptorDeclaresInterface(p.activeDesc, protocol.GamepadAnalogInterfaceID) && port < 2 {
+				return m.SetAnalog(ctx, port, mask, axes)
+			}
 			if port != 0 {
 				return nil
 			}

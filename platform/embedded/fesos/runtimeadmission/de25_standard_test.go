@@ -443,6 +443,15 @@ func TestDE25MisterShellContract(t *testing.T) {
 	}
 
 	// Reject wrong Core.ID prefix, non-empty system, half media pair, missing window on 1.3, required capture, and extra interface.
+	analog := misterShellDescriptor(3, true, true)
+	analog.Interfaces = append(analog.Interfaces, corepackage.Interface{ID: protocol.GamepadAnalogInterfaceID, Major: 1, Required: true})
+	if err := compat.checkDescriptor(analog); err != nil {
+		t.Fatal(err)
+	}
+	analog.Interfaces[len(analog.Interfaces)-1].Minor = 1
+	if ErrorCode(CheckDE25MisterShellContract(analog)) != "unsupported_interface" {
+		t.Fatal("accepted unknown analog version")
+	}
 	badPrefix := misterShellDescriptor(3, true, true)
 	badPrefix.Core.ID = "fes.nes"
 	if got := ErrorCode(CheckDE25MisterShellContract(badPrefix)); got != "unsupported_abi" {

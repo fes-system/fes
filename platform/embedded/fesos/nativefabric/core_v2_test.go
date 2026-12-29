@@ -888,7 +888,7 @@ func TestDE25CoreV2PrimitivesThroughProgramService(t *testing.T) {
 	if err := r.f.s.MouseRelative(ctx, sess, 10, -4, 1); err != nil || ep.ptrRelCount != 1 {
 		t.Fatalf("MouseRelative err=%v count=%d", err, ep.ptrRelCount)
 	}
-	if err := r.f.s.controllerInput(ctx, sess, 0, uint16(cg.FesCoreGamepadButtonA), [2]int8{40, -20}); err != nil {
+	if err := r.f.s.controllerInput(ctx, sess, 0, uint16(cg.FesCoreGamepadButtonA), [2]int8{40, -20}, [4]int16{}); err != nil {
 		t.Fatalf("controllerInput(analog) err=%v", err)
 	}
 	wantY := int16(-20) * 256

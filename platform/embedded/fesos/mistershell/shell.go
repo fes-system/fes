@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -220,6 +222,42 @@ func (d *Driver) Quiesce(ctx context.Context) error {
 // SetButtons maps FES gamepad bits (Up=0x1..R=0x800) to MiSTer joystick 0
 // bits and sends UIO command 0x02.
 func (d *Driver) SetButtons(ctx context.Context, mask uint16) error {
+	return d.sendPad(ctx, 0, uint32(mask), nil)
+}
+
+// SetAnalog sends a complete pad snapshot to a shell declaring fes.gamepad.analog.
+func (d *Driver) SetAnalog(ctx context.Context, port uint8, buttons uint16, axes [4]int16) error {
+	if port > 1 {
+		return computer.ErrArgument
+	}
+	mask := uint32(buttons)
+	const pushed = 32767 / 2
+	if axes[3] <= -pushed {
+		mask |= 1 << 16
+	}
+	if axes[2] >= pushed {
+		mask |= 1 << 17
+	}
+	if axes[3] >= pushed {
+		mask |= 1 << 18
+	}
+	if axes[2] <= -pushed {
+		mask |= 1 << 19
+	}
+	return d.sendPad(ctx, port, mask, &axes)
+}
+
+// Mirror the Linux N64 octagon, with corners at (85,0) and (69,69).
+func n64Stick(x, y int16) (int8, int8) {
+	a, b := math.Abs(float64(x)), math.Abs(float64(y))
+	if a+b == 0 {
+		return 0, 0
+	}
+	scale := min(math.Hypot(a, b)/32767, 1) * 85 / (max(a, b) + (16.0/69)*min(a, b))
+	return int8(math.Round(float64(x) * scale)), int8(math.Round(float64(y) * scale))
+}
+
+func (d *Driver) sendPad(ctx context.Context, port uint8, mask uint32, axes *[4]int16) error {
 	if d == nil || ctx == nil {
 		return computer.ErrArgument
 	}
@@ -235,7 +273,19 @@ func (d *Driver) SetButtons(ctx context.Context, mask uint16) error {
 		}
 	}
 	deadline := d.opDeadline(ctx, 0)
-	_, err := d.exchange(ctx, targetUserIO, []uint16{0x02, uint16(joystick), uint16(joystick >> 16)}, deadline)
+	_, err := d.exchange(ctx, targetUserIO, []uint16{0x02 + uint16(port), uint16(joystick), uint16(joystick >> 16)}, deadline)
+	if axes != nil && err == nil {
+		for i, op := range []uint16{0x1a, 0x3d} {
+			x, y := axes[i*2], axes[i*2+1]
+			u, v := int8(x/258), int8(y/258)
+			if i == 0 && strings.EqualFold(d.coreName, "N64") {
+				u, v = n64Stick(x, y)
+			}
+			if _, err = d.exchange(ctx, targetUserIO, []uint16{op, uint16(port), uint16(uint8(u)) | uint16(uint8(v))<<8}, deadline); err != nil {
+				break
+			}
+		}
+	}
 	return err
 }
 

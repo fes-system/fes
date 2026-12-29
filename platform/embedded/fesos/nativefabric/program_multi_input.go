@@ -116,7 +116,8 @@ type ProgramMultiInputPlatform struct {
 	prRetryPad            *usbhub.GamepadUpdate
 	prRetryMouse          *usbhub.MouseUpdate
 	nativeControllers     bool
-	misterShell           bool
+	misterShell, analogShell bool
+	axes                     [usbhub.MaxPlayerPorts][4]int16
 	dreamcast             bool
 	stick                 [2]int8
 	nativeMouse           bool
@@ -449,6 +450,7 @@ func (p *ProgramMultiInputPlatform) neutralizeControllerPorts(ctx context.Contex
 	}
 	p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 	p.stick = [2]int8{}
+	clear(p.axes[:])
 	return nil
 }
 
@@ -497,6 +499,15 @@ func (p *ProgramMultiInputPlatform) neutralizeCore(ctx context.Context) error {
 
 func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, states []usbhub.GamepadPadState) error {
 	next := p.effectiveControllerPortsFromStates(p.rawCtrlPorts, states)
+	var axes [usbhub.MaxPlayerPorts][4]int16
+	if p.analogShell {
+		for _, st := range states {
+			if st.Player >= 1 && int(st.Player) <= len(axes) {
+				a := effectiveRawAxes(st)
+				copy(axes[st.Player-1][:], a[:4])
+			}
+		}
+	}
 	var stick [2]int8
 	if p.dreamcast {
 		for _, st := range states {
@@ -506,19 +517,20 @@ func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, st
 		}
 	}
 	for port := uint8(0); port < uint8(cg.FesComputerControllerPortCount) && int(port) < len(next); port++ {
-		if next[port] == p.ctrlPorts[port] && (port != 0 || stick == p.stick) {
+		if axes[port] == p.axes[port] && next[port] == p.ctrlPorts[port] && (port != 0 || stick == p.stick) {
 			continue
 		}
 		var err error
 		if p.prActive {
 			err = p.backend.service.PRShellControllerButtons(ctx, port, next[port])
 		} else {
-			err = p.backend.service.controllerInput(ctx, p.session, port, next[port], stick)
+			err = p.backend.service.controllerInput(ctx, p.session, port, next[port], stick, axes[port])
 		}
 		if err != nil {
 			return err
 		}
 		p.ctrlPorts[port] = next[port]
+		p.axes[port] = axes[port]
 	}
 	p.ctrlPorts = next
 	p.stick = stick

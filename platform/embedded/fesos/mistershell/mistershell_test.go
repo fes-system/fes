@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -344,7 +345,7 @@ func TestConfigAndJoystickParsing(t *testing.T) {
 		t.Fatalf("FirstFileEntry(mask=1)=%+v ok=%v", e, ok)
 	}
 	jmap := JoystickMap("NES;;J1,B,A,Select,Start;jn,A|Fire,B,,Start;")
-	want := map[uint16]uint32{
+	want := map[uint32]uint32{
 		PadRight: 1 << 0,
 		PadLeft:  1 << 1,
 		PadDown:  1 << 2,
@@ -363,6 +364,24 @@ func TestConfigAndJoystickParsing(t *testing.T) {
 	}
 }
 
+func TestAnalogN64(t *testing.T) {
+	clk := newFakeClock()
+	io := newFakeShellIO("N64;;jn,RS Down/B,L2;", true)
+	d, err := Open(context.Background(), io, computer.Limits{Timeout: 500 * time.Millisecond, MaxPolls: 64, Now: clk.Now, Yield: clk.Yield}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = d.SetAnalog(context.Background(), 1, 1<<12, [4]int16{-32768, 32767, 0, 32767}); err != nil {
+		t.Fatal(err)
+	}
+	if err = d.SetAnalog(context.Background(), 1, PadB, [4]int16{}); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]uint16{{3, 48, 0}, {0x1a, 1, 0x45bb}, {0x3d, 1, 0x7f00}, {3, 16, 0}, {0x1a, 1, 0}, {0x3d, 1, 0}}
+	if !reflect.DeepEqual(io.userCmds[len(io.userCmds)-len(want):], want) {
+		t.Fatalf("commands %x", io.userCmds)
+	}
+}
 func TestDriverLifecycleMediaButtonsAndUart(t *testing.T) {
 	clk := newFakeClock()
 	limits := computer.Limits{Timeout: 500 * time.Millisecond, MaxPolls: 64, Now: clk.Now, Yield: clk.Yield}

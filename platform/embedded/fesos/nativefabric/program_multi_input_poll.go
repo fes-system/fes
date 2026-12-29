@@ -133,6 +133,8 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 		p.nativeControllers = false
 		p.misterShell = false
+		p.analogShell = false
+		clear(p.axes[:])
 		p.dreamcast = false
 		p.stick = [2]int8{}
 		p.nativeMouse = false
@@ -207,6 +209,9 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		}
 		p.nativeControllers = b.service.GamepadCapable(b.session)
 		p.misterShell = b.service.IsMisterShell(b.session)
+		if boundNew {
+			p.analogShell = p.misterShell && protocol.GamepadAnalog(buildCorePackageStatus(b.service, v))
+		}
 		p.dreamcast = v.Identity.CoreID == protocol.DreamcastCore
 		p.nativeMouse = b.service.PointerCapable(b.session)
 		p.multiMedia = b.c64Disks != nil || b.service.HasMultiMedia(b.session)

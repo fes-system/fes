@@ -12,18 +12,18 @@ import (
 // FES gamepad button bit positions mapped by fes.gamepad 1.0 onto the shell's
 // User I/O joystick command (0x02).
 const (
-	PadUp     uint16 = 1 << 0
-	PadDown   uint16 = 1 << 1
-	PadLeft   uint16 = 1 << 2
-	PadRight  uint16 = 1 << 3
-	PadA      uint16 = 1 << 4
-	PadB      uint16 = 1 << 5
-	PadSelect uint16 = 1 << 6
-	PadStart  uint16 = 1 << 7
-	PadX      uint16 = 1 << 8
-	PadY      uint16 = 1 << 9
-	PadL      uint16 = 1 << 10
-	PadR      uint16 = 1 << 11
+	PadUp     = 1 << 0
+	PadDown   = 1 << 1
+	PadLeft   = 1 << 2
+	PadRight  = 1 << 3
+	PadA      = 1 << 4
+	PadB      = 1 << 5
+	PadSelect = 1 << 6
+	PadStart  = 1 << 7
+	PadX      = 1 << 8
+	PadY      = 1 << 9
+	PadL      = 1 << 10
+	PadR      = 1 << 11
 )
 
 // FileEntry identifies a core file slot and primary extension parsed from a
@@ -36,13 +36,13 @@ type FileEntry struct {
 // JoystickEntry binds one FES gamepad bit to one upstream MiSTer 32-bit
 // joystick word bit.
 type JoystickEntry struct {
-	PadBit  uint16
+	PadBit  uint32
 	CoreBit uint32
 }
 
 var padButtonNames = []struct {
 	name string
-	bit  uint16
+	bit  uint32
 }{
 	{name: "a", bit: PadA},
 	{name: "b", bit: PadB},
@@ -52,6 +52,8 @@ var padButtonNames = []struct {
 	{name: "r", bit: PadR},
 	{name: "select", bit: PadSelect},
 	{name: "start", bit: PadStart},
+	{"l2", 1 << 12}, {"r2", 1 << 13}, {"l3", 1 << 14}, {"r3", 1 << 15},
+	{"rs up", 1 << 16}, {"rs right", 1 << 17}, {"rs down", 1 << 18}, {"rs left", 1 << 19},
 }
 
 // ConfigString decodes the User I/O 0x14 configuration string response. The first
@@ -209,11 +211,12 @@ func JoystickMap(config string) []JoystickEntry {
 		if pipe := strings.IndexByte(sub, '|'); pipe >= 0 {
 			sub = sub[:pipe]
 		}
-		name := strings.ToLower(sub)
+		for _, name := range strings.Split(strings.ToLower(sub), "/") {
 		for _, pb := range padButtonNames {
 			used := slices.ContainsFunc(entries, func(e JoystickEntry) bool { return e.PadBit == pb.bit })
 			if name == pb.name && !used {
 				entries = append(entries, JoystickEntry{PadBit: pb.bit, CoreBit: joystickBit})
+				}
 			}
 		}
 		if end == len(names) {
