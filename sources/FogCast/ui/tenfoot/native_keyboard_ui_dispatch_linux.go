@@ -55,14 +55,7 @@ func (a *App) handleNativeKeyboardUIOnly(id localhid.DeviceID, rawCode uint16, n
 		if action.repeat {
 			return false
 		}
-		coleco := a.colecoSessionLocked()
-		available := a.playingHardwareRoomAvailableLocked()
-		media := available && a.sessionLiveMediaOfferedLocked()
-		colecoOffer := available && coleco && !a.sessionLiveMediaOfferedLocked() && !a.roomDuringPlay
-		if !media && !colecoOffer {
-			if down && coleco && !a.roomDuringPlay {
-				a.status = colecoSelectorUnavailableStatus
-			}
+		if !a.playingHardwareRoomAvailableLocked() || !a.sessionLiveMediaOfferedLocked() {
 			a.playingRoomKeyLocked(down, now, true)
 		} else if down {
 			a.nativeUIPressLocked(id, rawCode, CmdHome, now)

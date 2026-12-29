@@ -105,7 +105,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > limit || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > limit)) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
-		root, ok := s.libraryRoot(game.LibraryID)
+		root, game, ok := s.gameSource(game)
 		if !ok {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeROMNotFound, nil)
 		}
@@ -327,7 +327,7 @@ func (s *Service) kitHostFolderFirmware(ctx context.Context, entry catalog.CoreE
 	if err != nil || current.MediaID != "" {
 		return err
 	}
-	dirs := s.amigaBIOSFolders(system)
+	dirs := s.SystemBIOSFolders(system)
 	if own, ok := amigaKickstartsFor(entry.CoreID); ok {
 		for _, rom := range amigaFirmware(own, dirs, req.SourceSize) {
 			data, err := rom.data()

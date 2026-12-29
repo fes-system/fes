@@ -10,6 +10,7 @@ import (
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/usbgames"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type fakeGamesPlaces struct {
@@ -17,7 +18,9 @@ type fakeGamesPlaces struct {
 	forgotten []string
 }
 
-func (f *fakeGamesPlaces) USBGameDrives(context.Context) ([]usbgames.Drive, error) { return f.drives, nil }
+func (f *fakeGamesPlaces) USBGameDrives(context.Context) ([]usbgames.Drive, error) {
+	return f.drives, nil
+}
 
 func (f *fakeGamesPlaces) UseUSBGameDrive(_ context.Context, id string) (usbgames.Drive, error) {
 	for _, d := range f.drives {
@@ -41,6 +44,14 @@ func (f *fakeGamesPlaces) BrowseGamesFolder(_ context.Context, path string) (fog
 	return fogcast.GamesFolderListing{Path: path, Folders: []fogcast.GamesFolderEntry{{Name: "NES", Path: path + "/NES", Files: 3}, {Name: "PSX", Path: path + "/PSX", Uncounted: true}}}, nil
 }
 
+func (f *fakeGamesPlaces) SystemBIOSFolders(system protocol.System) []string {
+	return []string{"/run/fogcast/usb/AAAA/BIOS/" + string(system)}
+}
+
+func (f *fakeGamesPlaces) SystemBIOSFiles(protocol.System, protocol.SystemBIOSPart) []string {
+	return nil
+}
+
 func gamesPlacesClient(t *testing.T, service any) *hostclient.Client {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -48,6 +59,7 @@ func gamesPlacesClient(t *testing.T, service any) *hostclient.Client {
 	mux.HandleFunc("POST /api/v1/library/usb-drives/{id}", func(w http.ResponseWriter, r *http.Request) { handleUseUSBGameDrive(w, r, service) })
 	mux.HandleFunc("DELETE /api/v1/library/usb-drives/{id}", func(w http.ResponseWriter, r *http.Request) { handleForgetUSBGameDrive(w, r, service) })
 	mux.HandleFunc("GET /api/v1/library/browse", func(w http.ResponseWriter, r *http.Request) { handleBrowseGamesFolder(w, r, service) })
+	mux.HandleFunc("GET /api/v1/library/bios-folders", func(w http.ResponseWriter, r *http.Request) { handleBIOSFolders(w, r, service) })
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	return hostclient.NewClient(server.URL, server.Client())
@@ -68,6 +80,9 @@ func TestGamesPlacesRoutes(t *testing.T) {
 	var status *hostclient.HTTPStatusError
 	if _, err := client.UseUSBGameDrive(ctx, "BBBB"); !errors.As(err, &status) || status.StatusCode != http.StatusNotFound {
 		t.Fatalf("use of a missing drive %v", err)
+	}
+	if folders, err := client.BIOSFolders(ctx, "psx"); err != nil || len(folders) != 1 || folders[0] != "/run/fogcast/usb/AAAA/BIOS/psx" {
+		t.Fatalf("BIOS folders %v %v", folders, err)
 	}
 	listing, err := client.BrowseGamesFolder(ctx, "/run/fogcast/usb/AAAA")
 	if err != nil || len(listing.Folders) != 2 || listing.Folders[0].Files != 3 || listing.Folders[0].Uncounted || !listing.Folders[1].Uncounted {

@@ -391,6 +391,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.expandDataPartitionLocked()
 		}
+	case "storage-favorite-copies":
+		if cmd == CmdSelect {
+			a.toggleFavoriteCopiesLocked()
+		}
 	case "storage-page-pin":
 		if cmd == CmdSelect {
 			a.toggleContentPagePINLocked()

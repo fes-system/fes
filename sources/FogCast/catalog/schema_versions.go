@@ -565,13 +565,27 @@ END;
 PRAGMA user_version = 33;
 `
 
-// Schema 34 remembers the scanned disc of an entry that has no media of its
+// local_copies are the games on network shares with a copy on the card
+// (local_copies.go), and what each copy was made from: the game's own file,
+// and in files a digest of every file it needs.
+const schemaV34 = `
+CREATE TABLE IF NOT EXISTS local_copies (
+  game_id TEXT PRIMARY KEY REFERENCES games(game_id) ON DELETE CASCADE,
+  source_size INTEGER NOT NULL,
+  modified_ns INTEGER NOT NULL,
+  files TEXT NOT NULL,
+  bytes INTEGER NOT NULL
+);
+PRAGMA user_version = 34;
+`
+
+// Schema 35 remembers the scanned disc of an entry that has no media of its
 // own: the disc stays in its games folder. Unlike kit_host_entries, the row
 // outlives an edit of the entry.
-const schemaV34 = `
+const schemaV35 = `
 CREATE TABLE IF NOT EXISTS core_entry_folder_discs (
   game_id TEXT PRIMARY KEY REFERENCES core_entries(game_id) ON DELETE CASCADE,
   source_game_id TEXT NOT NULL
 );
-PRAGMA user_version = 34;
+PRAGMA user_version = 35;
 `

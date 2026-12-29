@@ -26,8 +26,9 @@ func inFolder(dir, path string) bool {
 // playableFirstSQL and nearFirstSQL rank the releases of one game around
 // what the player prefers: a release that can start comes before any that
 // can't (a share whose server is off, a deleted file), and of two copies of
-// one release the one on the kit comes before the one on a network share.
+// one release the one on the kit comes before the one on a network share. A
+// share's game with a copy on the card counts as on the kit.
 const (
-	playableFirstSQL = "(l.online = 1 AND g.source_state = '" + string(SourceStateAvailable) + "') DESC"
-	nearFirstSQL     = "l.root LIKE '" + NetworkShareMountDir + "/%'"
+	playableFirstSQL = "(" + onlineSQL + " AND g.source_state = '" + string(SourceStateAvailable) + "') DESC"
+	nearFirstSQL     = "(l.root LIKE '" + NetworkShareMountDir + "/%' AND NOT " + currentCopySQL + ")"
 )
