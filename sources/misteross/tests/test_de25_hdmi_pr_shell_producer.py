@@ -233,7 +233,6 @@ class ProducerUnitTests(unittest.TestCase):
             'cores/pong/rtl/pong_game.sv',
             'cores/fes-pong/rtl/fes_gp.v',
             'cores/fes-pong/generated/fes_gp.vh',
-            'cores/fes-common/rtl/fes_application_gp.v',
             'cores/fes-common/generated/fes_application.vh',
             'boards/de25nano/shared-rtl/fes_firmware_upload.v',
             'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh',

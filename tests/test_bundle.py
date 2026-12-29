@@ -843,7 +843,7 @@ rom_map = {
 rom_map_bytes = (json.dumps(rom_map, sort_keys=True, separators=(",", ":")) + "\n").encode()
 rom_map_sha256 = hashlib.sha256(rom_map_bytes).hexdigest()
 recipe_path = producer.RECIPE
-abi_path = producer.factory.ABI_DEFINITION
+abi_path = producer.ABI_DEFINITION
 source_roots = sorted({recipe_path, abi_path})
 revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
 source_inputs = {

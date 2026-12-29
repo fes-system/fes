@@ -90,7 +90,7 @@ class FunctionalPongTests(unittest.TestCase):
             root = Path(temporary)
             source = Path(__file__).resolve().parents[1]
             shutil.copy2(source / "toolchain.lock", root / "toolchain.lock")
-            for relative in ("scripts", "boards", "cores/fes-pong", "cores/fes-common", "toolchains"):
+            for relative in ("scripts", "boards/de10nano", "cores/fes-pong", "cores/pong", "cores/fes-common", "toolchains"):
                 source_path = source / relative
                 # The private-lock directory is absent once the last dedicated lock is deleted.
                 if source_path.is_dir():
@@ -121,7 +121,7 @@ class FunctionalPongTests(unittest.TestCase):
             git("commit", "-qm", "UI")
             self.assertEqual(build_identity(before), build_identity(record()))
             for relative in ("scripts/fes_build_common.py", "cores/fes-common/rtl/fes_video_720p.v",
-                             "cores/fes-pong/rtl/top.v", "cores/fes-pong/clocks.sdc",
+                             "cores/fes-pong/rtl/top.v", "cores/fes-pong/constraints.qsf",
                              "cores/fes-pong/toolchain.lock"):
                 with self.subTest(relative=relative):
                     path = root / relative

@@ -168,7 +168,7 @@ heading. Preserve the observations and their provenance when updating a status.
 The default FES integration profile is `native-integration-dev`. It selects only
 `fes.menu` display firmware and the locked idle RBF; playable core builds do not
 run as part of this image. The clean, development, verification and media paths
-reuse the same closed package set. Install `fes.pong`, `fes.zx81`, `fes.coleco`
+reuse the same closed package set. Install `fes.pong`, `fes.zx81`
 and other systems independently through the [core catalog](core-packages.md).
 Individual packages use their core's registered producer: on DE10, Quartus Lite
 for the ZX81 family, `fes.pcxt-dos` and `fes.pc386`, and HIP/nextpnr otherwise;
@@ -251,12 +251,9 @@ Verilator nor a development snapshot is substituted automatically. CI caches the
 installation by host architecture and bootstrap-script digest. One preparation
 job restores or builds it and shares the installation with the selected
 simulation jobs, so a cold cache does not compile Verilator separately for every
-core. Coleco's full simulation tier runs 24 jobs: seven unit/board scenarios in
-both default and OSS lanes, the CPU expansion probe, registered diagnostic
-through the socket, video-parts check and seven SGM cases. Its smoke tier runs
-5 jobs: unit, unit-OSS, board-graphics, diagnostic and integrated SGM. The
+core. PC/XT's full simulation tier runs 8 jobs. Its smoke tier runs 6 jobs. The
 [affected-check guide](test-changed.md#selection-and-coverage)
-describes CI job selection and the complete set of Coleco simulation cases. To reproduce it
+describes CI job selection. To reproduce it
 locally, install Git, a C++ compiler, Make, Autoconf, Bison, Flex, help2man and the
 Flex/zlib development libraries, then run:
 
@@ -373,7 +370,7 @@ For an image that selects supported playable packages, it checks every selected
 package's exact identity, verifies that it is installed and selected by exactly
 one matching host-library entry, launches each entry through the persistent
 session API, sends its core-specific input sequence, and stops back to idle.
-The full expanded package set retains the Pong, ZX81, Coleco,
+The full expanded package set retains the Pong, ZX81,
 C64 and Spectrum lanes. Missing or unexpected selection files
 and selections that disagree with `inputs.json` are errors. `inputs.json` is
 required; older selection directories without it are rejected. The runner
@@ -384,7 +381,7 @@ Multiple library titles may select the same core and package. Select the exact
 game ID when that match is ambiguous, repeating the option for other cores:
 
 ```sh
-make target-acceptance TARGET_ACCEPTANCE_ARGS='--entry fes.coleco=GAME_ID --entry fes.zx81=OTHER_GAME_ID'
+make target-acceptance TARGET_ACCEPTANCE_ARGS='--entry fes.pong=GAME_ID --entry fes.zx81=OTHER_GAME_ID'
 ```
 
 Each supplied game ID must match the expected core and exact package from the
@@ -397,7 +394,6 @@ HDMI capture directory explicitly:
 ```sh
 make target-acceptance TARGET_ACCEPTANCE_ARGS='\\
   --media fes.zx81=/absolute/path/fes-zx81-load.p \\
-  --media fes.coleco=/absolute/path/fes-coleco-diagnostic.rom \\
   --capture-dir out/native-integration-dev/target-acceptance'
 ```
 
@@ -422,7 +418,6 @@ it can replace library-selected media for that diagnostic session. Its receipt
 records the uploaded file digest, not proof of immutable library-media selection.
 This lane does not establish selected-media acceptance. For persistent library
 selection, use the [data-driven media commands](core-packages.md#library-media).
-Fresh Coleco entries receive no implicit controller diagnostic.
 
 For a PC/XT keyboard kit run, check the private host configuration before
 claiming a kit, then check captures from before and after entering `DIR`:

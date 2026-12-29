@@ -556,7 +556,7 @@ class SharedBootstrapEnvironmentTests(unittest.TestCase):
             log = base / "child-env.log"
             fake_bin = _prepare_fixture(
                 root, log, yosys_commit=ramtest_commit,
-                nextpnr_commit="bec82e36d436acec7cbeb248725acfde72b8f220")
+                nextpnr_commit="219c260ed3e98e5788cb31e943822915bfe0496f")
             core_lock = root / "cores" / "fes-ramtest" / "toolchain.lock"
             core_lock.parent.mkdir(parents=True)
             shutil.copy2(ROOT / "cores" / "fes-ramtest" / "toolchain.lock", core_lock)

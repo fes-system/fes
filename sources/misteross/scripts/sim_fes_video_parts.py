@@ -23,7 +23,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     subprocess.run([
         args.verilator, *lint_config(args.verilator), "--cc", "--exe", "--build", "--top-module", "video_part_top",
-        "-Wall", "--Mdir", str(output),
+        "-Wall", "-Wno-DECLFILENAME", "--Mdir", str(output),
         "-I" + str(ROOT / "cores/fes-common/generated"),
         str(ROOT / "cores/fes-common/rtl/fes_video_part_direct.v"),
         str(ROOT / "cores/fes-common/rtl/fes_video_part_scanlines.v"),

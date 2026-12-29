@@ -779,8 +779,8 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/sim/m68020/images.tar.xz': {'m68020', 'm68882'},
             'cores/fes-common/rtl/m68882/m68882.sv': {'m68882'},
             'cores/fes-common/sim/m68882/fpu.S': {'m68882'},
-            'cores/fes-common/rtl/fes_video_part_direct.v': {'pcxt'},
-            'cores/fes-common/rtl/fes_video_part_scanlines.v': {'pcxt'},
+            'cores/fes-common/rtl/fes_video_part_direct.v': {'application', 'pcxt'},
+            'cores/fes-common/rtl/fes_video_part_scanlines.v': {'application', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
         }
         for path, consumers in cases.items():
@@ -1013,7 +1013,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         result = plan(['sources/misteross/scripts/build_fes_pong.py',
                        'sources/misteross/cores/fes-pong/rtl/pixel_pll.v',
                        'sources/misteross/cores/fes-pc286/sim/machine_tb.cpp'])
-        self.assertEqual(set(result['cores']), {'pc286'})
+        self.assertEqual(set(result['cores']), {'pong', 'pc286'})
         self.assertTrue(result['lanes']['fpga'])
 
     def test_consumer_rules_cover_current_simulation_and_producer_sources(self):
@@ -1397,7 +1397,6 @@ class PullRequestNarrowingTests(unittest.TestCase):
 
     def test_core_change_selects_only_that_core(self):
         self.assertEqual(self.cores('cores/fes-pong/rtl/pixel_pll.v'), ['pong'])
-        self.assertEqual(self.cores('cores/fes-pong/rtl/pixel_pll.v'), ['pong'])
         self.assertEqual(self.cores('boards/de25nano/pcxt/derive.py'), ['pcxt'])
 
     def test_shared_unit_a_bench_compiles_selects_the_bench(self):
@@ -1521,10 +1520,10 @@ class PushSkewTests(unittest.TestCase):
         shared = 'sources/misteross/cores/fes-common/rtl/fes_audio_i2s.v'
         merged = plan([self.PC286])
         self.assertEqual(merged['producer_tests'], {'families': ['pc286'], 'modules': []})
-        # Main later changed another core: the fpga lane reruns, so pong's suites join pc286's.
+        # Main later changed another core: the fpga lane reruns, so its suites join pc286's.
         result = skew_plan(merged, [self.PONG], 'a' * 40)
         self.assertTrue(result['lanes']['fpga'])
-        self.assertEqual(result['producer_tests'], {'families': ['pc286', 'pong'], 'modules': []})
+        self.assertEqual(result['producer_tests'], {'families': ['pc286', 'pong', 'ramtest'], 'modules': []})
         # Main later changed shared RTL: every producer suite runs.
         result = skew_plan(merged, [shared], 'a' * 40)
         self.assertTrue(result['lanes']['fpga'])
