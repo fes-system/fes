@@ -195,9 +195,6 @@ func (s Snapshot) headerHintWords() string {
 		return oskHintFor(kind, s.OSK.Page)
 	}
 	if s.Room.DuringPlay && !s.GPUParked && !s.TapePicker.Open {
-		if s.Session.Coleco && s.Room.ID == colecoArcadeRoomID {
-			return selectWord(kind) + " choose  " + backWord(kind) + " return to session  ·  Stop to play another cartridge"
-		}
 		hint := selectWord(kind) + " choose  " + backWord(kind) + " return to session"
 		if s.Session.LoadTape {
 			media := "load tape"
@@ -221,17 +218,17 @@ func (s Snapshot) headerHintWords() string {
 		}
 		if s.Session.HardwareRoom {
 			hint = strings.Replace(hint, "  "+layoutWord(kind)+" layout", "", 1)
-			if s.Session.Coleco && !s.Session.ControlsOpen {
+			if s.Session.CartridgeSwap && !s.Session.ControlsOpen {
 				switch kind {
 				case InputKeyboard:
-					hint += "  / change cartridge  ·  Home/F12 Coleco selector"
+					hint += "  / change cartridge  ·  Home/F12 hardware room"
 				case InputMouse:
-					hint += "  Gamepad Guide changes cartridge  ·  Home Coleco selector"
+					hint += "  Gamepad Guide changes cartridge  ·  Home hardware room"
 				default:
-					hint += "  GUIDE change cartridge  ·  Home Coleco selector"
+					hint += "  GUIDE change cartridge  ·  Home hardware room"
 				}
 			} else {
-				label := strings.ToLower(playingRoomLabel(s.Session))
+				label := "hardware room"
 				if s.Session.MediaSelector {
 					label = "change media"
 				}

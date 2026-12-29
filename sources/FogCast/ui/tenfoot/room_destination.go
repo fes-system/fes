@@ -54,15 +54,7 @@ func (a *App) roomDestinationLocked() rooms.Destination {
 			d.Action = machineStatusUnknown
 		}
 	}
-	d = a.applyKitHostCartridgeLocked(d)
-	if a.session.State == "active" && a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID && a.colecoSessionLocked() &&
-		(d.Confirm() == rooms.ConfirmLaunch || d.Confirm() == rooms.ConfirmChoose) {
-		// This room browses other ROM-linked cartridges while the current one
-		// keeps running. Do not advertise its ordinary Ready / Play or choice copy.
-		d.Status = colecoRunningDestinationStatus
-		d.Action = colecoRunningDestinationAction
-	}
-	return d
+	return a.applyKitHostCartridgeLocked(d)
 }
 
 // applyKitHostCartridgeLocked marks one present browse-only cartridge ready for
@@ -630,9 +622,6 @@ func (a *App) roomChoiceSnapshotLocked() RoomChoiceSnapshot {
 		return RoomChoiceSnapshot{}
 	}
 	hint := roomChoiceHint(a.affinity.current.Kind)
-	if a.session.State == "active" && a.roomDuringPlay && a.room != nil && a.room.ID() == colecoArcadeRoomID && a.colecoSessionLocked() {
-		hint = colecoRunningDestinationAction
-	}
 	return RoomChoiceSnapshot{
 		Open:  true,
 		Index: a.roomChoiceIndex,

@@ -60,7 +60,7 @@ func (a *App) beginCoordinatedSessionDisplayLocked(target protocol.SessionDispla
 			a.roomSessionNotice = ""
 		}
 		if openTape && target == protocol.SessionDisplayFocused && a.roomDuringPlay && !a.tapePickerOpen {
-			a.beginColecoCartridgeControlsLocked()
+			a.beginCartridgeControlsLocked()
 			a.openTapePickerLocked()
 		}
 		a.syncCpuHdmiLocked()
@@ -105,7 +105,7 @@ func (a *App) prepareExternalSessionDisplay(ctx context.Context, request session
 	// Resolve an adopted machine's exact package before the target changes
 	// focus. The host's display request holds its session coordinator, but
 	// package inspection is an independent read-only route.
-	needsSetup := request.Display == protocol.SessionDisplayFocused && !a.colecoSessionLocked() &&
+	needsSetup := request.Display == protocol.SessionDisplayFocused &&
 		!(a.needsSessionDisplayLocked() && a.sessionLiveMediaOfferedLocked()) && a.playingSetupCoreLocked() == ""
 	if needsSetup {
 		if coreID := strings.TrimSpace(prior.CorePackage.CoreID); coreID != "" {

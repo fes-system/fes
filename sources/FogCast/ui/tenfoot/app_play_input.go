@@ -53,23 +53,12 @@ func mediaSelectorKey(name string, usage uint8) bool {
 
 // openRunningMediaSelector opens the running machine's media selector. An
 // empty tape and a folder with no .p files still open: Eject and a typed path
-// stay available. F12 opens a ROM-linked Coleco session's title selector;
-// Guide opens its cartridge picker.
+// stay available.
 func (a *App) openRunningMediaSelector(down bool, now time.Time) bool {
 	a.mu.Lock()
-	colecoSession := a.colecoSessionLocked()
-	available := a.playingHardwareRoomAvailableLocked()
-	mediaOffer := available && a.sessionLiveMediaOfferedLocked()
-	colecoOffer := available && colecoSession && !a.sessionLiveMediaOfferedLocked() && !a.roomDuringPlay
+	mediaOffer := a.playingHardwareRoomAvailableLocked() && a.sessionLiveMediaOfferedLocked()
 	a.mu.Unlock()
-	if !mediaOffer && !colecoOffer {
-		if down && colecoSession {
-			a.mu.Lock()
-			if !a.roomDuringPlay {
-				a.status = colecoSelectorUnavailableStatus
-			}
-			a.mu.Unlock()
-		}
+	if !mediaOffer {
 		return false
 	}
 	if down {
