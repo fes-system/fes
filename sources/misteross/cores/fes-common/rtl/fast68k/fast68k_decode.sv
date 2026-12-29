@@ -58,7 +58,7 @@ module fast68k_decode import fast68k_pkg::*; (
     task automatic early(input logic [2:0] a);                       // the address adder's result goes into An
         u.upd = 1'b1; u.post = 1'b0; u.ua = a; u.ld = 1'b0; u.st = 1'b0; u.wr = 1'b0; u.fl = 1'b0;
     endtask
-    task automatic to_tmp(); u.wr = 1'b1; u.rd = TMP; u.wl = 1'b1; u.fl = 1'b0; u.flx = 1'b0; more = 1'b1; endtask
+    task automatic to_tmp(output logic again); u.wr = 1'b1; u.rd = TMP; u.wl = 1'b1; u.fl = 1'b0; u.flx = 1'b0; again = 1'b1; endtask
     task automatic push(); address(6'o47, 2'd0); u.st = 1'b1; endtask
     logic [1:0] sw;
     always_comb begin
@@ -75,7 +75,7 @@ module fast68k_decode import fast68k_pkg::*; (
                     case (w[11:9]) 3'd0: u.op = A_OR; 3'd1: u.op = A_AND; 3'd2: u.op = A_SUB; 3'd3: u.op = A_ADD; 3'd5: u.op = A_EOR; default: u.op = A_CMP; endcase
                     u.flx = w[11:9] == 3'd2 || w[11:9] == 3'd3;
                     u.a = S_IMM; u.imm = sz == 2'd2 ? imm32 : 32'(signed'(x[0]));
-                    if (sz == 2'd2 && ea[5:3] >= 3'd5 && ea_words(ea, 1'b0) == 2'd2 && first) begin u.op = A_MOVE; to_tmp(); end
+                    if (sz == 2'd2 && ea[5:3] >= 3'd5 && ea_words(ea, 1'b0) == 2'd2 && first) begin u.op = A_MOVE; to_tmp(more); end
                     else begin
                         if (!first) begin u.a = S_REG; u.ra = TMP; end
                         modify(ea, !first ? 2'd0 : sz == 2'd2 ? 2'd2 : 2'd1, w[11:9] == 3'd6);
@@ -93,7 +93,7 @@ module fast68k_decode import fast68k_pkg::*; (
                         end
                     end
                 end else if (first && (ea[5:4] != 0 && ea != 6'o74 || 3'(sw) + 3'(ea_words({w[8:6], dn}, 1'b0)) > 3'd3)) begin
-                    source(ea, 2'd0); to_tmp();
+                    source(ea, 2'd0); to_tmp(more);
                 end else begin
                     if (!first) begin u.a = S_REG; u.ra = TMP; address({w[8:6], dn}, 2'd0); end
                     else begin source(ea, 2'd0); address({w[8:6], dn}, sw); end
@@ -101,9 +101,12 @@ module fast68k_decode import fast68k_pkg::*; (
                 end
             end
             4'h4:
-                casez (w[11:0])
+                // verilator lint_off CASEOVERLAP
+                casez (w[11:0])                                        // the first that fits
                     12'b1001_1100_0???: begin u.sz = 2'd2; u.op = A_EXTBL; u.a = S_REG; u.ra = {2'b00, ea[2:0]}; u.wr = 1'b1; u.rd = u.ra; u.wl = 1'b1; end
-                    12'b???1_11??_????: begin u.sz = 2'd2; address(ea, 2'd0); early(dn); end                                         // LEA
+                    12'b???1_11??_????: begin                          // LEA; EXTB, above, is one that has no address
+                        u.sz = 2'd2; address(ea, 2'd0); early(dn);
+                    end
                     12'b???1_????_????: begin                          // CHK
                         u.sz = w[7] ? 2'd1 : 2'd2; u.op = A_CHK; source(ea, 2'd0); u.b = S_REG; u.rb = {2'b00, dn}; u.tr = T_UNIT;
                     end
@@ -118,7 +121,7 @@ module fast68k_decode import fast68k_pkg::*; (
                     12'b1000_1???_????: begin u.op = w[6] ? A_EXTL : A_EXTW; u.sz = w[6] ? 2'd2 : 2'd1; u.a = S_REG; u.ra = {2'b00, ea[2:0]}; u.b = S_REG; u.rb = u.ra; u.wr = 1'b1; u.rd = u.ra; end
                     12'b1000_01??_????: begin                          // PEA
                         u.sz = 2'd2; u.op = A_MOVE;
-                        if (first) begin address(ea, 2'd0); u.a = S_AG; to_tmp(); end
+                        if (first) begin address(ea, 2'd0); u.a = S_AG; to_tmp(more); end
                         else begin u.fl = 1'b0; u.a = S_REG; u.ra = TMP; push(); end
                     end
                     12'b1100_0???_????: begin                          // MULx.L: the low half, then the high. DIVx.L: the dividend's high half, the quotient, the remainder
@@ -146,7 +149,7 @@ module fast68k_decode import fast68k_pkg::*; (
                     end
                     12'b1110_0111_0100: begin                          // RTD
                         u.sz = 2'd2;
-                        if (first) begin address(6'o37, 2'd0); u.ld = 1'b1; u.a = S_MEM; to_tmp(); end
+                        if (first) begin address(6'o37, 2'd0); u.ld = 1'b1; u.a = S_MEM; to_tmp(more); end
                         else begin u.bv = 1'b1; u.base = 3'd7; u.disp = 32'(signed'(x[0])); early(3'd7); u.a = S_REG; u.ra = TMP; u.br = B_IND; u.ret = 1'b1; end
                     end
                     12'b1110_0111_0101: begin u.sz = 2'd2; u.fl = 1'b0; address(6'o37, 2'd0); u.ld = 1'b1; u.a = S_MEM; u.br = B_IND; u.ret = 1'b1; end
@@ -158,7 +161,7 @@ module fast68k_decode import fast68k_pkg::*; (
                             u.br = B_ALWAYS; u.disp = '0;
                             if (!w[6]) begin u.call = 1'b1; u.a = S_IMM; u.imm = fall; push(); end
                         end else if (w[6]) begin u.br = B_IND; u.a = S_AG; end
-                        else if (first) begin u.a = S_AG; to_tmp(); end
+                        else if (first) begin u.a = S_AG; to_tmp(more); end
                         else begin                                      // the target from TMP, the return address to the stack
                             u.bv = 1'b0; u.bt = 1'b0; u.pcrel = 1'b0; u.xv = 1'b0; u.br = B_IND; u.call = 1'b1; u.imm = fall; u.a = S_REG; u.ra = TMP; push();
                         end
@@ -208,14 +211,14 @@ module fast68k_decode import fast68k_pkg::*; (
                     if (w[15:12] == 4'hC && sz != 0) begin             // EXG
                         u.sz = 2'd2; u.fl = 1'b0; u.op = A_MOVE; u.a = S_REG; u.wr = 1'b1; u.wl = 1'b1;
                         case (step)
-                            2'd0: begin u.ra = {1'b0, !w[7] && ea[3], dn}; to_tmp(); end
+                            2'd0: begin u.ra = {1'b0, !w[7] && ea[3], dn}; to_tmp(more); end
                             2'd1: begin u.ra = {1'b0, ea[3], ea[2:0]}; u.rd = {1'b0, !w[7] && ea[3], dn}; more = 1'b1; end
                             default: begin u.ra = TMP; u.rd = {1'b0, ea[3], ea[2:0]}; end
                         endcase
                     end else begin                                     // ADDX, SUBX, ABCD, SBCD, CMPM
                         case (w[15:12]) 4'h8: u.op = A_SBCD; 4'hC: u.op = A_ABCD; 4'h9: u.op = A_SUBX; 4'hD: u.op = A_ADDX; default: u.op = A_CMP; endcase
                         u.flx = w[15:12] != 4'hB;
-                        if (ea[3] && first) begin u.op = A_MOVE; source({w[15:12] == 4'hB ? 3'd3 : 3'd4, ea[2:0]}, 2'd0); to_tmp(); end
+                        if (ea[3] && first) begin u.op = A_MOVE; source({w[15:12] == 4'hB ? 3'd3 : 3'd4, ea[2:0]}, 2'd0); to_tmp(more); end
                         else begin
                             u.a = S_REG; u.ra = ea[3] ? TMP : {2'b00, ea[2:0]};
                             modify({ea[3] ? (w[15:12] == 4'hB ? 3'd3 : 3'd4) : 3'd0, dn}, 2'd0, w[15:12] == 4'hB);
@@ -242,7 +245,7 @@ module fast68k_decode import fast68k_pkg::*; (
         endcase
         // SUBA.W and CMPA.W with a register: sign-extend it first.
         if (!u.upd && u.asx && u.wl && u.a == S_REG && u.sz == 2'd1) begin
-            if (first) begin u.op = A_EXTL; u.sz = 2'd2; u.b = S_REG; u.asx = 1'b0; to_tmp(); end
+            if (first) begin u.op = A_EXTL; u.sz = 2'd2; u.b = S_REG; u.asx = 1'b0; to_tmp(more); end
             else u.ra = TMP;
         end
     end

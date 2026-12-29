@@ -7,6 +7,7 @@
 #   mmu      table searches, protection, PTEST, transparent translation, aliases (mmu.S)
 #   paging   the random programs behind translation tables whose pages come and go (paging.S)
 #   fresh    new dense programs, checked against the FES 68020: make fresh SEED=7 (needs pip install unicorn)
+#            (fast-paging-amiga.bin is for the A4000's processor card, in fes-amiga)
 #   images   builds images.tar.xz again; needs pip install unicorn and an m68k assembler (CROSS=prefix)
 # A run leaves its images, 16 MiB each, in build/images.
 VERILATOR ?= verilator
@@ -101,4 +102,7 @@ images: $(BUILD)/fresh.bin
 	$(CROSS)as -m68040 paging.S -o $(BUILD)/paging.o
 	$(CROSS)ld -Ttext 0x6300 -e 0 $(BUILD)/paging.o -o $(BUILD)/paging.elf
 	$(CROSS)objcopy -O binary $(BUILD)/paging.elf $(BUILD)/new/fast-paging.bin
+	$(CROSS)as -m68040 --defsym HIGH=0x07000000 paging.S -o $(BUILD)/paging_amiga.o
+	$(CROSS)ld -Ttext 0x6300 -e 0 $(BUILD)/paging_amiga.o -o $(BUILD)/paging_amiga.elf
+	$(CROSS)objcopy -O binary $(BUILD)/paging_amiga.elf $(BUILD)/new/fast-paging-amiga.bin
 	tar -C $(BUILD)/new --sort=name --owner=0 --group=0 --mtime=@0 -c . | xz -9e > images.tar.xz

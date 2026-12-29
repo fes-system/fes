@@ -56,7 +56,9 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         len = pre[2:0] + 3'(adj);
     end
     always_ff @(posedge clk) if (step == 0) adj_q <= adj;
-    for (genvar k = 0; k < 4; k++) assign ext[k] = win_x[k];
+    for (genvar k = 0; k < 4; k++) begin : words
+        assign ext[k] = win_x[k];
+    end
     wire too_long = pre[3] && ixw[8] && (ixw[2:0] != 0 || (ixw[5:4] == 2'd3 && ixp != 0) || ixp == 2'd2);
     // Not the decoder's: the sequencer's opcodes, memory indirect addresses, MOVE to an address with a long index word.
     wire [1:0] dst_at = ea_words(head[5:0], head[13:12] == 2'd2);

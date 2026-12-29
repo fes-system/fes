@@ -93,8 +93,8 @@ module fast68k_mem import fast68k_pkg::*; (
     for (genvar i = 0; i < 2; i++) begin : tlb
         fast68k_lram #(6, $bits(tlb_t)) ram (.clk, .we(twe[i]), .wa(twa), .wd(twd), .ra(va[17:12]), .q(tq[i]));
     end
-    function automatic logic tt(input logic [31:0] t, input logic [31:12] a, input logic sup);
-        tt = t[15] && (t[14] || t[13] == sup) && ((a[31:24] ^ t[31:24]) & ~t[23:16]) == 0;
+    function automatic logic tt(input logic [31:0] t, input logic [31:12] a, input logic s_mode);
+        tt = t[15] && (t[14] || t[13] == s_mode) && ((a[31:24] ^ t[31:24]) & ~t[23:16]) == 0;
     endfunction
     logic [1:0] scope;                                                // of a command
     logic tt0, tt1, plain_i, plain_d; logic [31:0] ttr;
@@ -111,7 +111,9 @@ module fast68k_mem import fast68k_pkg::*; (
     // Table search
     logic [1:0] level; logic wp; logic [31:0] desc, want; logic [31:2] pra; logic [3:0] prd_hit; logic indirect, werr; logic is_test;
     wire [3:0] same;
-    for (genvar i = 0; i < 4; i++) assign same[i] = pq[i][pra[5]] == {1'b1, pra[31:12]};
+    for (genvar i = 0; i < 4; i++) begin : table_hit
+        assign same[i] = pq[i][pra[5]] == {1'b1, pra[31:12]};
+    end
     // Lines -----------------------------------------------------------------------------------
     logic [31:12] lva; logic [31:5] line; logic [1:0] way, victim; logic [3:0] fsel; logic [2:0] n4, wn, got; logic asked, wb_req, evict; logic [63:0] fbuf [4]; logic [255:0] vbuf; logic [31:5] wb_line;
     logic [1:0] first; logic reread, wok;

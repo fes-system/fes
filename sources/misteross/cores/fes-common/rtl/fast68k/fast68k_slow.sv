@@ -77,7 +77,7 @@ module fast68k_slow import fast68k_pkg::*; (
     always_comb begin
         rin = ps == 0 ? {24'd0, px, pb[7:0]} : ps == 1 ? {16'd0, px, pb[15:0]} : {px, pb};
         case (ps)
-            2'd0: rout = 33'({9'(rin), 9'(rin)} >> k[5:0]);
+            2'd0: rout = 33'(18'({9'(rin), 9'(rin)} >> k[5:0]));
             2'd1: rout = 33'({17'(rin), 17'(rin)} >> k[5:0]);
             default: rout = 33'({rin, rin} >> k[5:0]);
         endcase

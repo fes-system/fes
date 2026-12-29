@@ -338,7 +338,9 @@ module fast68k_seq import fast68k_pkg::*; (
     assign put_op = k == K_MOVE ? (put_step ? (mdst ? {op[15:12], 6'o72, op[5:0]} : op) : mdst ? {op[15:12], 6'o72, op[5:0]} : {op[15:6], 6'o27}) : {op[15:6], 6'o27};
     logic mmem;                                                        // MOVE: the source is in TMP
     assign put_step = mmem && op[8:7] != 0; assign put_eat = mdst || !put_step;
-    for (genvar i = 0; i < 3; i++) assign put_x[i] = sx[i];
+    for (genvar i = 0; i < 3; i++) begin : operands
+        assign put_x[i] = sx[i];
+    end
 
     logic [31:0] usp_n, msp_n, isp_n; logic want_ea; logic [31:1] epc_i, starved_q; wire [31:1] ipc_r = rpc;
     task automatic new_sr(input logic [15:0] v);                         // with the stack pointer that belongs to it
@@ -373,7 +375,7 @@ module fast68k_seq import fast68k_pkg::*; (
                     if (exc_p) begin s <= S_RUN; k <= K_EXC; ph <= '0; exc_p <= 1'b0; in_exc <= 1'b1; end
                     else if (tr_due) begin except(8'd9, 4'd2, rpc); tr_due <= 1'b0; end
                     else if (irq) begin
-                        except(8'd24 + 8'(nmi ? 3'd7 : ipl_q), 4'd0, rpc); irq_x <= 1'b1; lvl <= nmi ? 3'd7 : ipl_q; nmi <= 1'b0;
+                        except(8'd24 + (nmi ? 8'd7 : 8'(ipl_q)), 4'd0, rpc); irq_x <= 1'b1; lvl <= nmi ? 3'd7 : ipl_q; nmi <= 1'b0;
                     end else if (starved) begin
                         except(8'd2, 4'd7, rpc); eat <= {starved_at, 1'b0}; eea <= {starved_at, 1'b0}; essw <= {13'h00A0, sup, 2'b10}; ewb <= '0; ewd <= '0;
                     end
