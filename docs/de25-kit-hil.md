@@ -482,16 +482,16 @@ It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
 Neo Geo, PlayStation, Nintendo 64, Mega Drive, SVI-328, Sega Model 3,
-CPS-1, CPS-1.5, CPS-2, Pac-Man, Pengo, Time Pilot and Arkanoid need a
-game to show a picture and play sound. Their conformance checks use the
+CPS-1, CPS-1.5, CPS-2, System 16B, Pac-Man, Pengo, Time Pilot and Arkanoid need
+a game to show a picture and play sound. Their conformance checks use the
 host's own files listed in `config/de25-hil-games.toml`. Set `FES_DE25_GAMES`
 and `FES_DE25_BIOS` to use other folders. Game Boy shows a boot logo on
 its own and runs two games, one for each mode.
 
 The runner checks the hash of each MRA against the pinned metadata.
-For *Final Fight*, *Cadillacs and Dinosaurs* and *Progear* it fetches
-the MRA from a fixed commit in `jotego/jtbin`. Other ports use their own
-forks. The CPS-1.5 and CPS-2 games also need the host's QSound archive
+For *Final Fight*, *Cadillacs and Dinosaurs*, *Progear* and *Golden Axe* the
+runner fetches the MRA from a fixed commit in `jotego/jtbin`. Other ports use
+their own forks. The CPS-1.5 and CPS-2 games also need the host's QSound archive
 containing `dl-1425.bin`.
 
 The runner copies each game to a temporary library and stops before
