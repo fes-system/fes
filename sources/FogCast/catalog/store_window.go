@@ -116,7 +116,8 @@ func (s *Store) QueryWindow(ctx context.Context, wq WindowQuery) (WindowPage, er
 		return WindowPage{Games: []Game{}, Total: 0, Offset: 0, LetterOffsets: letterOffsets}, nil
 	}
 
-	page := index[min(offset, total):min(offset+normalized.Limit, total)]
+	page := index[min(offset, total):]
+	page = page[:min(normalized.Limit, len(page))]
 	ids := make([]string, len(page))
 	variants := make(map[string]int, len(page))
 	for i, row := range page {

@@ -50,7 +50,7 @@ func (s *Store) ShelfCounts(ctx context.Context) (ShelfCounts, error) {
 		SELECT COUNT(*), COALESCE(SUM(user), 0), COALESCE(SUM(user AND online = 1), 0) FROM (
 			SELECT g.library_id <> ? AND g.source_kind <> ? AS user, l.online AS online
 			FROM games AS g JOIN libraries AS l ON l.id = g.library_id
-			WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id))`,
+			WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id) AND `+visibleGameSQL("g")+`)`,
 		BuiltinLibraryID, SourceKindBuiltin).Scan(&c.Total, &c.User, &c.Online)
 	if err != nil {
 		return ShelfCounts{}, fmt.Errorf("count catalog games: %w", err)

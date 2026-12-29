@@ -3,6 +3,8 @@ package catalog_test
 import (
 	"context"
 	"fmt"
+	"math"
+	"strings"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -83,6 +85,11 @@ func TestQueryWindowLargeLibraryBucketsAndGroupedEditions(t *testing.T) {
 		t.Fatalf("first title at M = %q", mPage.Games[0].Title)
 	}
 
+	past, err := store.QueryWindow(ctx, catalog.WindowQuery{Offset: math.MaxInt})
+	if err != nil || len(past.Games) != 0 || past.Total != page.Total {
+		t.Fatalf("window past the end = %d games of %d, %v", len(past.Games), past.Total, err)
+	}
+
 	// Verify grouped mode collapses the 3 Mega Sonic editions into 1 row with VariantCount == 3.
 	grouped, err := store.QueryWindow(ctx, catalog.WindowQuery{
 		Query: catalog.Query{
@@ -139,4 +146,20 @@ func TestShelfCountsMatchTheListedGames(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(1)
+
+	// A removed core entry keeps its row for its saves, but it isn't listed.
+	entry, err := store.CreateCoreEntry(ctx, "Pong", "fes.pong", strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := store.ShelfCounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveCoreEntry(ctx, entry.GameID); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := store.ShelfCounts(ctx); err != nil || after.Total != before.Total-1 {
+		t.Fatalf("counts after removing the entry = %+v, %v, before %+v", after, err, before)
+	}
 }
