@@ -395,7 +395,7 @@ class TestChangedTest(unittest.TestCase):
 
     def test_executor_uses_argument_arrays_native_env_and_stops_on_failure(self):
         result = self.plan()
-        with patch.object(test_changed, "preflight"), patch.object(test_changed.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run, patch.dict(os.environ, {"GOOS": "linux", "GOARCH": "arm", "MAKEFLAGS": "w", "MFLAGS": "w", "MAKELEVEL": "1"}):
+        with patch.object(test_changed, "preflight"), patch.object(test_changed.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run, patch.dict(os.environ, {"GOOS": "linux", "GOARCH": "arm", "MAKEFLAGS": "w", "MFLAGS": "w", "MAKELEVEL": "1", "GIT_DIR": "elsewhere", "GIT_WORK_TREE": "elsewhere"}):
             # revision uses check_output internally, so keep the exact prior HEAD
             # observation independent of the mocked command executor.
             with patch.object(test_changed, "revision", return_value=result["head"]):
@@ -404,7 +404,7 @@ class TestChangedTest(unittest.TestCase):
         self.assertIsInstance(run.call_args.args[0], list)
         self.assertNotIn("shell", run.call_args.kwargs)
         self.assertNotIn("GOARCH", run.call_args.kwargs["env"])
-        for key in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL"):
+        for key in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GIT_DIR", "GIT_WORK_TREE"):
             self.assertNotIn(key, run.call_args.kwargs["env"])
         self.assertEqual(result["status"], "failed")
         self.assertTrue(result["not_started"])

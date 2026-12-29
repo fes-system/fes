@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 import unittest
 from unittest.mock import patch
 
+import tests  # noqa: F401  (drops an inherited GIT_DIR, also under `discover -p`)
 from scripts.affected import (changed_paths, plan, fpga_cores, BENCH_INPUTS, LANES, CORES, MODULE_ROOTS,
                                FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS,
                                fesos_fogcast_input, fesos_fogcast_packages)
