@@ -178,7 +178,8 @@ JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
 CPS-2 also need the QSound data named by the MRA.
 
 DE25 Linux can also load a JTS16B MRA and its matching arcade set for the
-experimental Sega System 16B port. The kit test uses Golden Axe (set 6, US).
+experimental Sega System 16B port. The pin is held back until the DE25 test
+passes with Golden Axe (set 6, US).
 [FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
 tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 
@@ -204,6 +205,7 @@ tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
+| `mister.jts16b` | Sega System 16B | held-back |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
