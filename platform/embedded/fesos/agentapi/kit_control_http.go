@@ -344,6 +344,7 @@ func isKitLeaseGuardedRoute(r *http.Request) bool {
 		"/v1/library/core/parts",
 		"/v1/library/core/settings",
 		"/v1/library/disk-images",
+		"/v1/library/soundfonts",
 		"/v1/zx81-tape/capture",
 		"/v1/zx81-tape/acknowledge",
 		"/v1/input/attach",

@@ -66,6 +66,25 @@ func TestSetupHeaderTabsFollowTheStepID(t *testing.T) {
 	wantText(t, f, "1 CONTROLS\n", "2 NETWORK\n", "3 UPDATE\n", "4 GAMES\n", "5 SYSTEMS\n", "6 READY\n")
 }
 
+// On a screen too narrow for every tab's name the open step keeps its name
+// and the others show their number: the Ready page reads 6 READY, not 6.
+func TestSetupHeaderNamesTheOpenTabOnANarrowScreen(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
+		for _, size := range [][2]int{{640, 480}, {720, 576}, {768, 432}, {800, 600}, {1024, 768}, {1280, 720}, {1280, 1024}, {1920, 1080}} {
+			r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Width: size[0], Height: size[1], Theme: th,
+				Setup: Setup{Step: 6, Steps: 6, ID: "ready"}})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "READY TO PLAY") || strings.Contains(frameText(f), "PLAY NOW") })
+			if !strings.Contains(frameText(f), "6 READY\n") {
+				t.Errorf("%s at %dx%d: the open tab has no name:\n%s", th.Name, size[0], size[1], frameText(f))
+			}
+		}
+	}
+}
+
 // Network waits for an address, offers Continue offline until one
 // arrives, then Continue.
 func TestSetupNetworkWaitsThenContinues(t *testing.T) {

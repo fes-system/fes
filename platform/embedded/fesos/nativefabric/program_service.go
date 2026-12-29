@@ -27,6 +27,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
@@ -152,6 +153,7 @@ type programService struct {
 	misterShellDriver *mistershell.Driver
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
+	mpu401Server   *mpu401.Service
 	saveMemory     *saveMemory
 
 	prShellStore          *prshell.Store
@@ -217,6 +219,13 @@ type StagedCDLaunch struct {
 	SHA256 string
 }
 
+// StagedMidiLaunch carries per-launch MPU-401 synth enablement and an optional
+// pre-parsed SoundFont admitted before the FPGA is quiesced or reprogrammed.
+type StagedMidiLaunch struct {
+	Enabled   bool
+	SoundFont *mpu401.SoundFont
+}
+
 // LibraryLaunchOptions supplies optional persistent library bindings for uploaded core launches.
 type LibraryLaunchOptions struct {
 	Persistent bool
@@ -224,6 +233,7 @@ type LibraryLaunchOptions struct {
 	ATADisk    *StagedATADiskLaunch
 	Floppies   []StagedFloppyLaunch
 	CD         *StagedCDLaunch
+	Midi       *StagedMidiLaunch
 }
 
 type pendingCoreCapture struct {
@@ -713,6 +723,10 @@ func (p *programService) fail(err error) error {
 		_ = p.ataServer.Stop(ctx)
 		cancel()
 		p.ataServer = nil
+	}
+	if p.mpu401Server != nil {
+		p.mpu401Server.Stop()
+		p.mpu401Server = nil
 	}
 	if p.atapiCdServer != nil {
 		p.atapiCdServer.Stop()
@@ -1355,6 +1369,10 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			return ComputerObservation{}, p.fail(stopErr)
 		}
 		p.ataServer = nil
+	}
+	if p.mpu401Server != nil {
+		p.mpu401Server.Stop()
+		p.mpu401Server = nil
 	}
 	if p.atapiCdServer != nil {
 		p.atapiCdServer.Stop()
