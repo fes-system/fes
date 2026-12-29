@@ -57,7 +57,7 @@ release_scope = "v2"
 core_id = "mister.snes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/SNES_MiSTer"
-commit = "1eff932884f39ce2a672ed7094f0310a5e068793"
+commit = "e34da2887e66addeac510cf208a1d2cb48d9d1aa"
 boards = ["de25-nano"]
 release_scope = "v2"
 
