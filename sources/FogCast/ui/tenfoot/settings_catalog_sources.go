@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
@@ -93,9 +94,9 @@ func (a *App) handleCatalogSourceRowLocked(cmd Command, rowID, sourceID string) 
 	}
 	switch cmd {
 	case CmdDetails, CmdSortCycle:
-		if src.Official {
+		if src.Official || src.ID == corecatalog.ExperimentalSourceID {
 			a.settingsConfirm = ""
-			a.settingsStatus = "Official source cannot be removed"
+			a.settingsStatus = "Built-in source cannot be removed"
 			a.status = a.settingsStatus
 			return
 		}

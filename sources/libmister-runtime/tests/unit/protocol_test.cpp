@@ -591,6 +591,16 @@ void TestPc386CoreDataProtocol()
 		request.serial.remote == "127.0.0.1:2323" && request.serial.listen_port == 0);
 	assert(Parse(load + game + ",\"serial\":{\"mode\":\"off\"}}", &request).ok());
 	assert(request.has_serial && request.serial.mode == "off");
+		// load_library_core optional paravirt Ethernet configuration.
+	assert(Parse(load + game + ",\"net\":{\"mode\":\"nat\",\"mac\":\"02:fe:53:11:22:33\"}}", &request).ok());
+	assert(request.has_net && request.net.mode == "nat" && request.net.mac == "02:fe:53:11:22:33");
+	assert(Parse(load + game + ",\"net\":{\"mode\":\"ipx_client\",\"remote\":\"127.0.0.1:213\"}}", &request).ok());
+	assert(request.has_net && request.net.mode == "ipx_client" && request.net.remote == "127.0.0.1:213");
+	assert(Parse(load + game + ",\"net\":{\"mode\":\"ipx_server\",\"listen_port\":2130}}", &request).ok());
+	assert(request.has_net && request.net.mode == "ipx_server" && request.net.listen_port == 2130);
+	assert(Parse(load + game + ",\"net\":{\"mode\":\"udp_l2\",\"listen_port\":3000,\"remote\":\"127.0.0.1:3001\"}}", &request).ok());
+	assert(request.has_net && request.net.mode == "udp_l2");
+	assert(Parse(load + game + ",\"net\":{\"mode\":\"off\"}}", &request).ok());
 	for (const std::string& bad : {
 		std::string("\"serial\":true"),
 		std::string("\"serial\":{}"),
@@ -601,6 +611,16 @@ void TestPc386CoreDataProtocol()
 		std::string("\"serial\":{\"mode\":\"tcp_listen\",\"listen_port\":0}"),
 		std::string("\"serial\":{\"mode\":\"modem\",\"listen_port\":70000}"),
 		std::string("\"serial\":{\"mode\":\"modem\",\"extra\":1}"),
+		std::string("\"net\":true"),
+		std::string("\"net\":{}"),
+		std::string("\"net\":{\"mode\":\"bogus\"}"),
+		std::string("\"net\":{\"mode\":\"off\",\"mac\":\"02:fe:53:00:00:01\"}"),
+		std::string("\"net\":{\"mode\":\"nat\",\"mac\":\"01:02:03:04:05:06\"}"),
+		std::string("\"net\":{\"mode\":\"nat\",\"listen_port\":213}"),
+		std::string("\"net\":{\"mode\":\"ipx_client\"}"),
+		std::string("\"net\":{\"mode\":\"ipx_server\",\"listen_port\":0}"),
+		std::string("\"net\":{\"mode\":\"udp_l2\",\"listen_port\":3000}"),
+		std::string("\"net\":{\"mode\":\"nat\",\"extra\":1}"),
 	}) {
 		assert(!Parse(load + game + "," + bad + "}", &request).ok());
 	}
@@ -609,6 +629,11 @@ void TestPc386CoreDataProtocol()
 		"\"},\"serial\":{\"mode\":\"modem\"}}", &request).ok());
 	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
 		",\"serial\":{\"mode\":\"modem\"}}", &request).ok());
+	assert(!Parse(load + game + ",\"initial_media\":{\"path\":\"/d.img\",\"size\":368640,\"unit\":0,"
+		"\"data_root\":\"/tmp/m\",\"game_id\":\"freedos\",\"base_media_id\":\"" + std::string(64, 'a') +
+		"\"},\"net\":{\"mode\":\"nat\"}}", &request).ok());
+	assert(!Parse("{\"protocol\":2,\"operation\":\"inspect_core_data\"," + fields + game +
+		",\"net\":{\"mode\":\"nat\"}}", &request).ok());
 
 	const std::string pcxt_update = "{\"protocol\":2,\"operation\":\"update_core_settings\"," + fields +
 		",\"game_id\":\"beast-1984\",\"expected_revision\":\"absent\",\"pcxt_machine\":";
@@ -1560,6 +1585,23 @@ void TestSlotCompositionProtocol()
 		"\"unit\":0,\"data_root\":\"/media-data\",\"game_id\":\"st-game\",\"base_media_id\":\"" + id + "\"}}";
 	assert(Parse(with_disk, &request).ok() && request.has_initial_media);
 	assert(request.operation == Operation::load_rom_composed_core && request.composition_request.expansions.size() == 2);
+
+	// A slotted family machine binds its settings to the same game as
+	// its optional initial disk. A half binding is never a plain load.
+	auto bind = [](const std::string& base, const std::string& fields) {
+		return base.substr(0, base.size() - 1) + "," + fields + "}";
+	};
+	const std::string root = R"("data_root":"/core-data")";
+	const std::string game = R"("game_id":"st-game")";
+	assert(Parse(bind(rom, root + "," + game), &request).ok());
+	assert(request.operation == Operation::load_rom_composed_core && request.data_root == "/core-data" &&
+		request.game_id == "st-game" && request.composition_request.expansions.size() == 2);
+	assert(Parse(bind(with_disk, root + "," + game), &request).ok() && request.has_initial_media);
+	assert(request.initial_media.binding.game_id == request.game_id);
+	for (const auto& fields : {root, game, root + R"(,"game_id":"other-game")",
+			root + R"(,"game_id":"../bad")", R"("data_root":"relative",)" + game})
+		assert(!Parse(bind(with_disk, fields), &request).ok());
+	assert(!Parse(bind(composed, root + "," + game), &request).ok());
 
 	const std::string initialized = "{\"protocol\":2,\"operation\":\"load_initialized_composed_core\","
 		"\"package_path\":\"/base\",\"package_id\":\"" + id + "\",\"expansions\":" + paths +

@@ -66,6 +66,25 @@ func TestSetupHeaderTabsFollowTheStepID(t *testing.T) {
 	wantText(t, f, "1 CONTROLS\n", "2 NETWORK\n", "3 UPDATE\n", "4 GAMES\n", "5 SYSTEMS\n", "6 READY\n")
 }
 
+// On a screen too narrow for every tab's name the open step keeps its name
+// and the others show their number: the Ready page reads 6 READY, not 6.
+func TestSetupHeaderNamesTheOpenTabOnANarrowScreen(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
+		for _, size := range [][2]int{{640, 480}, {720, 576}, {768, 432}, {800, 600}, {1024, 768}, {1280, 720}, {1280, 1024}, {1920, 1080}} {
+			r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Width: size[0], Height: size[1], Theme: th,
+				Setup: Setup{Step: 6, Steps: 6, ID: "ready"}})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "READY TO PLAY") || strings.Contains(frameText(f), "PLAY NOW") })
+			if !strings.Contains(frameText(f), "6 READY\n") {
+				t.Errorf("%s at %dx%d: the open tab has no name:\n%s", th.Name, size[0], size[1], frameText(f))
+			}
+		}
+	}
+}
+
 // Network waits for an address, offers Continue offline until one
 // arrives, then Continue.
 func TestSetupNetworkWaitsThenContinues(t *testing.T) {
@@ -241,6 +260,27 @@ func TestReadyCountsGamesTwoMachinesPlayOnce(t *testing.T) {
 	})
 	if text := frameText(f); !strings.Contains(text, "3\nGAMES FOUND\n") {
 		t.Fatalf("Ready's total:\n%s", text)
+	}
+}
+
+// Games of a system no installed machine plays are in the total, so the page
+// lists them with how to play them rather than leaving the count unexplained.
+func TestReadyNamesGamesNoMachineHerePlays(t *testing.T) {
+	local := &fakeLocalCores{cores: []localcores.Core{gameBoyCore}}
+	home := &homeServices{}
+	home.platforms = []hostclient.Platform{{ID: "gb", Label: "Game Boy", GameCount: 3}, {ID: "zx81", Label: "ZX81", GameCount: 1}, {ID: "fpga", Label: "FPGA cores", GameCount: 2}}
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+		Services: readyTotalServices{homeServices: home, total: 4}, Local: local, CorePresentations: gameBoyPresentations,
+		Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "in Get More\n") })
+	text := frameText(f)
+	if !strings.Contains(text, "ZX81  1 game  ·  install its core in Get More\n") || strings.Contains(text, "Game Boy  3 games  ·") || strings.Contains(text, "FPGA cores") {
+		t.Fatalf("Ready's games by machine:\n%s", text)
 	}
 }
 
@@ -552,5 +592,23 @@ func TestReadyCountsComputersTheHostDelivers(t *testing.T) {
 				t.Fatalf("want %q in:\n%s", tc.want, frameText(f))
 			}
 		})
+	}
+}
+
+// The bottom bar names what Enter does: the button the focus is on, not
+// always the first one.
+func TestSetupControllersBarFollowsTheFocusedButton(t *testing.T) {
+	r := setupControllersRoom(t)
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Enter Continue with keyboard") })
+	for i := 0; i < 3 && r.Destination().LauncherAction != "setup_skip"; i++ {
+		r.Input("down")
+		stepUntil(t, r, func(Frame) bool { return true })
+	}
+	if d := r.Destination(); d.LauncherAction != "setup_skip" {
+		t.Fatalf("focus never reached Skip setup: %+v", d)
+	}
+	text := frameText(stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Enter Skip setup") }))
+	if strings.Contains(text, "Enter Continue with keyboard") {
+		t.Fatalf("the bar still offers Continue with keyboard:\n%s", text)
 	}
 }

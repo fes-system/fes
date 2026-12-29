@@ -44,6 +44,7 @@ func computerContract(d corepackage.Descriptor) error {
 			c.FesComputerInterfaceAudioPcmS16Stereo48kID, c.FesComputerInterfaceMemoryHpsDdrID,
 			c.FesComputerInterfaceVideoSessionDisplayID, displayPlane,
 			c.FesComputerInterfaceMediaPcxtFloppyWriteID, c.FesComputerInterfaceMediaPcFloppyID,
+			c.FesComputerInterfaceMediaC64DiskWriteID, c.FesComputerInterfaceMediaC64TapeID,
 			c.FesComputerInterfacePersistenceWordsID,
 			c.FesComputerInterfacePc386MachineID, c.FesComputerInterfacePcxtMachineID,
 			c.FesComputerInterfaceMachineModelID,
@@ -81,6 +82,7 @@ func computerContract(d corepackage.Descriptor) error {
 	}
 	for _, id := range []string{c.FesComputerInterfaceMediaAtaDiskID, c.FesComputerInterfaceMediaPcxtFloppyID,
 		c.FesComputerInterfaceMediaPcxtFloppyWriteID, c.FesComputerInterfaceMediaPcFloppyID,
+		c.FesComputerInterfaceMediaC64DiskWriteID, c.FesComputerInterfaceMediaC64TapeID,
 		c.FesComputerInterfacePersistenceWordsID, c.FesComputerInterfacePc386MachineID,
 		c.FesComputerInterfacePcxtMachineID, c.FesComputerInterfaceMachineModelID, c.FesComputerInterfaceRtcWallClockID,
 		c.FesComputerInterfaceKeyboardEventsID} {
@@ -101,6 +103,12 @@ func computerContract(d corepackage.Descriptor) error {
 	if (present[c.FesComputerInterfaceMediaAtariStFloppyWriteID] || present[c.FesComputerInterfaceMediaAtariStFloppyGeometryID]) &&
 		!present[c.FesComputerInterfaceMediaAtariStFloppyID] {
 		return incompatible("Atari ST media extensions require the base floppy interface")
+	}
+	if (present[c.FesComputerInterfaceMediaC64DiskWriteID] || present[c.FesComputerInterfaceMediaC64TapeID]) && !present[c.FesComputerInterfaceMediaC64DiskID] {
+		return incompatible("C64 media extensions require a D64 unit")
+	}
+	if present[c.FesComputerInterfaceMediaC64TapeID] && !ddr {
+		return incompatible("C64 tape requires HPS DDR")
 	}
 	if present[c.FesComputerInterfaceMediaPcxtFloppyWriteID] && !present[c.FesComputerInterfaceMediaPcxtFloppyID] {
 		return incompatible("PC/XT write requires the base floppy interface")

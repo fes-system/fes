@@ -841,3 +841,13 @@ func TestRoomsAdapterInstallCoreRetriesCapabilities(t *testing.T) {
 		t.Fatalf("a target that stays down: err %v after %d reads", err, calls+10)
 	}
 }
+
+func TestRoomsAdapterNamesTheCoresFamily(t *testing.T) {
+	ts1000 := corecatalog.CoreV2{CoreID: "fes.ts1000", Label: "Timex Sinclair 1000", Presentation: &corecatalog.PresentationV2{FamilyLabel: "Sinclair ZX81"}}
+	if got := familyLabel(ts1000); got != "Sinclair ZX81" {
+		t.Fatalf("family label = %q", got)
+	}
+	if got := familyLabel(corecatalog.CoreV2{CoreID: "mister.nes", Label: "NES"}); got != "" {
+		t.Fatalf("family label without a presentation = %q", got)
+	}
+}

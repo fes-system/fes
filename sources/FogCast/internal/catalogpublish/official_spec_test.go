@@ -100,6 +100,7 @@ var de25OnlyCores = map[string]bool{
 	"fes.amiga-1200": true, "fes.amiga-1200-ntsc": true,
 	"fes.amiga-1200-030": true, "fes.amiga-1200-030-ntsc": true,
 	"fes.amiga-1200-030-fpu": true, "fes.amiga-1200-030-fpu-ntsc": true,
+	"fes.amiga-4000": true, "fes.amiga-4000-ntsc": true,
 	"fes.amiga-cd32": true, "fes.amiga-cd32-ntsc": true,
 	// Sega Model 3 Step 1.0 (fes-system/fes-model3).
 	"fes.model3": true,
@@ -137,6 +138,11 @@ func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
 			continue
 		}
 		base.Archive, base.Compatibility = c.Archive, c.Compatibility
+		if c.MediaProfile.FirmwareFile == "" {
+			// A board's package may build its ROM in and take none, as the
+			// DE25 ZX81 does.
+			base.MediaProfile.FirmwareFile = ""
+		}
 		if !reflect.DeepEqual(base, c) {
 			t.Errorf("%s DE25 row differs from its DE10 row beyond the expected platform-specific fields", c.CoreID)
 		}

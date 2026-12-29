@@ -1005,7 +1005,8 @@ class Spec(unittest.TestCase):
                              "fes.media.spectrum-disk-plus3", "fes.media.spectrum-disk-trdos",
                              "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128",
                              "fes.media.spectrum-snapshot-plus3", "fes.machine.model"],
-            "fes.c64": [audio, "fes.media.c64-disk", "fes.machine.model"],
+            "fes.c64": [audio, "fes.media.c64-disk", "fes.media.c64-disk-write",
+                        "fes.media.c64-tape", "fes.machine.model"],
             "fes.atari-st": [audio, "fes.mouse.relative", "fes.media.atari-st-floppy",
                              "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
             "fes.pcxt-dos": [audio, "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write"],
@@ -1018,8 +1019,8 @@ class Spec(unittest.TestCase):
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "fes.cdi": [audio, "fes.media.atapi-cd", "fes.mouse.relative"],
             **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
-                "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "jtcps1", "jtcps15", "jtcps2",
-                "pacman", "pengo", "timepilot", "arkanoid", "colecovision")},
+                "gameboy", "neogeo", "psx", "n64", "megadrive", "svi328", "jtcps1", "jtcps15", "jtcps2", "jts16b",
+                "pacman", "pengo", "timepilot", "arkanoid", "ladybug", "taitosj", "colecovision")},
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -1057,6 +1058,26 @@ class Spec(unittest.TestCase):
         # The kit takes a setting only while nothing runs.
         running = [s["cli"][0] if "cli" in s else "put" for s in steps if "put" in s or s.get("cli", [""])[0] in ("stop", "launch")]
         self.assertEqual(running, ["stop", "put", "launch"] * 3 + ["stop", "put"])
+
+    def test_c64_media_extensions_follow_the_sealed_package(self):
+        steps = conf.load_spec()["cores"]["fes.c64"]["steps"]
+        disk = "fes.media.c64-disk"
+        tape = "fes.media.c64-tape"
+
+        def selected(*extensions):
+            return {s.get("name"): s for s in conf.applicable_steps(steps, [disk, *extensions])}
+
+        self.assertIn("program_runs", selected())
+        self.assertNotIn("work_disk_made", selected(tape))
+        self.assertNotIn("c64_tape_mounts", selected(disk + "-write"))
+        current = selected(tape, disk + "-write")
+        self.assertEqual(current["fresh_disk_changed"]["expect"], {"shelf_kept": "{work}"})
+        tap = conf.FIXTURES[current["c64_tape_mounts"]["media"][1]]()
+        self.assertEqual(tap[:14], b"C64-TAPE-RAW\x01\x00")
+        self.assertEqual(int.from_bytes(tap[16:20], "little"), len(tap) - 20)
+        self.assertEqual(current["c64_tape_runs"]["expect"]["ocr"], "REAL TAPE 42")
+        with self.assertRaisesRegex(ValueError, "requires_interface"):
+            conf.load_spec(self.write({"fes.x": {"steps": [{"keys": ["x"], "requires_interface": tape}]}}))
 
     def test_c64_runs_as_every_model_and_is_put_back(self):
         steps = conf.load_spec()["cores"]["fes.c64"]["steps"]

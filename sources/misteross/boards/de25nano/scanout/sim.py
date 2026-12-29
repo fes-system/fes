@@ -42,7 +42,7 @@ def run(case, top, rtl, bench, extra=(), shared=True, arguments=(), run_timeout=
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--case", choices=("frame-ack", "board", "guard", "edid", "min-scanout", "min-session", "raw-capture", "raw-capture-dyn", "raw-capture-dyn-rgb565", "all"), default="all")
+parser.add_argument("--case", choices=("frame-ack", "board", "guard", "hdmi-io", "edid", "min-scanout", "min-session", "raw-capture", "raw-capture-dyn", "raw-capture-dyn-rgb565", "all"), default="all")
 parser.add_argument("--output-root", type=Path, default=ROOT,
                     help="private simulation build directory (default: normal ignored build/sim path)")
 args = parser.parse_args()
@@ -54,6 +54,13 @@ if args.case in ("board", "all"):
     run("board", "fes_de25_scanout_board", [HERE / "fes_de25_scanout_board.v",
         HERE / "board_sim_models.v",
         HERE.parent / "display/sim_models.v", HERE.parent / "hps/fes_de25_top_reset.v"], "board_tb.cpp", shared=False)
+
+if args.case in ("hdmi-io", "all"):
+    # The real HDMI setup block against a transmitter that answers, refuses a
+    # byte, and loses and finds its TV at every stage of a setup.
+    rtl = [HERE / "hdmi_io_tb.v", HERE / "fes_de25_scanout_hdmi_config.v", HERE / "fes_de25_scanout_board.v",
+           HERE.parent / "display/sim_models.v", HERE.parent / "hps/fes_de25_top_reset.v"]
+    run("hdmi-io", "fes_de25_hdmi_io_tb", rtl, "hdmi_io_tb.cpp", ("-Wno-PINMISSING",), shared=False)
 
 if args.case in ("guard", "all"):
     run("guard", "fes_de25_scanout_guard", [HERE / "fes_de25_scanout_guard.v"],

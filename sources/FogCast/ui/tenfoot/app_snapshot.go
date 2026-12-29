@@ -104,6 +104,7 @@ func (a *App) Snapshot() Snapshot {
 	snap := Snapshot{
 		Screen:              a.screen,
 		Status:              status,
+		PowerAction:         a.powerAction,
 		Covers:              covers,
 		Launch:              a.launch,
 		Gamepads:            a.gamepads,

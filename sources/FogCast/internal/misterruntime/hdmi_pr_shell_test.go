@@ -45,6 +45,38 @@ func TestHdmiPrShellDispatchesStagedPC286Disk(t *testing.T) {
 	}
 }
 
+func TestHdmiPrShellForwardsDiskForNonPC286PersonaAndPropagatesRejection(t *testing.T) {
+	ctx := context.Background()
+	image := bytes.Repeat([]byte{0xf6}, 1<<20)
+	sum := sha256.Sum256(image)
+	sha := hex.EncodeToString(sum[:])
+	reply := `{"protocol":2,"ok":false,"state":"idle","execution":"none","system":null,"core":null,"error":{"code":"invalid_request","message":"persona does not support a hard disk","phase":"admission"},"version":"test","capabilities":{"programming_profiles":[],"abis":[],"active_interfaces":[]},"active_package":null,"runtime_instance":"0123456789abcdef0123456789abcdef","generation":null,"inspected_package":null,"hdmi_pr_shell":{"supported":true,"active":true,"scanout_active":true,"window_open":false,"core_running":false,"active_persona":"idle","personas":["idle","custom-ata"]}}` + "\n"
+	socket := newSequenceSocketFixture(t, []string{reply})
+	root := t.TempDir()
+	runtime := NewRuntime(NewClient(socket.path), "", 0, 0, WithDiskImageRoot(root))
+	if _, apiErr := runtime.StageDiskImage(ctx, sha, int64(len(image)), bytes.NewReader(image)); apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	req := protocol.HdmiPrShellRequest{Action: "switch", Persona: "custom-ata", GameID: "dos", ATADisk: &protocol.StagedDisk{
+		SHA256: sha, Size: int64(len(image)), Geometry: protocol.DiskGeometry{Cylinders: 2, Heads: 16, SectorsPerTrack: 63},
+	}}
+	if _, apiErr := runtime.HdmiPrShell(ctx, req); apiErr == nil || apiErr.Code != protocol.CodeBadRequest {
+		t.Fatalf("expected runtime rejection error, got %v", apiErr)
+	}
+	frames := socket.wait(t)
+	var frame struct {
+		Operation string         `json:"operation"`
+		Persona   string         `json:"persona"`
+		Disk      ataDiskRequest `json:"ata_disk"`
+	}
+	if err := json.Unmarshal([]byte(frames[0]), &frame); err != nil {
+		t.Fatal(err)
+	}
+	if frame.Operation != "hdmi_pr_shell_switch" || frame.Persona != "custom-ata" || frame.Disk.Path != filepath.Join(root, sha+".img") {
+		t.Fatalf("unexpected disk dispatch: %+v", frame)
+	}
+}
+
 func TestHdmiPrShellClientAndRuntimeDispatch(t *testing.T) {
 	reply := func(ok bool, state string, shell map[string]any, errObj map[string]any) string {
 		env := map[string]any{

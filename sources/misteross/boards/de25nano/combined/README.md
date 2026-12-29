@@ -51,19 +51,18 @@ reconfigures MENU and C64 from the HPS.
 
 Preparation verifies every extracted GHRD source hash against the same
 captured ZIP buffer and verifies all 36 display pin locations/IO standards
-against the GHRD QSF. It derives the display child with explicit guarded edits:
+of our project file against the vendor's HDMI example. It derives the display child with explicit guarded edits:
 rename the module, accept external `ninit_done`, and remove the standalone
-Reset Release instance/local declaration. The existing GHRD top receives only
-the child instance and explicit warm-reset connections, in addition to the
-HPS producer's already reviewed reset repairs. The pixel PLL is regenerated
+Reset Release instance/local declaration. The HPS producer's `golden_top.v`
+receives only the child instance. The pixel PLL is regenerated
 for SCS; all of its module parameters must remain unchanged after generation
 and compilation. The inherited HPS producer checks original HPS/EMIF
 parameters, boot data, both mailbox/probe interfaces and the actual peripheral
 address map after generation.
 
-The display SDC keeps the actual divided ADV7513 configuration clock
-(`CLOCK0_50 / 5002`, period 100,040 ns) and exactly four clear-pin-only
-exceptions for the two local reset release chains. Stage-D and reset fanout
+The display SDC has exactly four clear-pin-only exceptions for the two local
+reset release chains, and cuts the two HDMI input pins' paths to their first
+synchronizer registers. Later stages and reset fanout
 paths remain timed. The GHRD's existing narrow reset/LED treatment remains
 separate. There are no fabricated HDMI delays or broad clock/reset waivers.
 
@@ -90,7 +89,7 @@ This is host-only diagnostic evidence. The standalone display lane's
 [electrical and external timing gates](../display/README.md) remain: vendor
 QSFs assign `HDMI_TX_CLK` DJ24 to 1.1 V while the manual says 3.3 V, and no
 board trace/receiver timing budget establishes external HDMI timing closure.
-The vendor ADV7513 initializer and mixed IO standards are preserved. Retain
+The vendor's mixed IO standards are preserved. Retain
 all generated warnings/design-closure failures; internal nonnegative STA
 does not qualify HDMI, physical reset, whole-board MTBF or memory traffic.
 This custom SOF is not paired with the stock BSP boot artifacts, factory JIC

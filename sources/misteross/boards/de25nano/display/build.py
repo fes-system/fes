@@ -28,12 +28,13 @@ LOCAL = ("build.py", "top.v", "clocks.sdc", "vendor.lock.toml")
 SOURCE_PATHS = {name: HERE / name for name in LOCAL}
 SOURCE_PATHS.update({"board_build.py": HERE.parent / "build.py",
     "fes_de25_top_reset.v": HERE.parent / "hps/fes_de25_top_reset.v",
+    "golden_top.qsf": HERE.parent / "hps/golden_top.qsf",
+    "fes_de25_scanout_hdmi_config.v": HERE.parent / "scanout/fes_de25_scanout_hdmi_config.v",
     "fes_splash_core.v": MISTEROSS / "cores/fes-splash/rtl/fes_splash_core.v",
     "fes_menu_reader.v": HERE.parent / "shared-rtl/fes_menu_reader.v",
     "fes_menu_video.v": HERE.parent / "shared-rtl/fes_menu_video.v",
     "fes_menu_pattern_memory.v": MISTEROSS / "cores/fes-menu/rtl/fes_menu_pattern_memory.v"})
-VENDOR_FILES = ("golden_top.qsf", "sys_pll.ip", "agilex_reset_release.ip",
-                "HDMI_I2C/I2C_HDMI_Config.v", "HDMI_I2C/I2C_Controller.v")
+VENDOR_FILES = ("golden_top.qsf", "sys_pll.ip", "agilex_reset_release.ip")
 SCS_GOLDEN = "Demonstration/FPGA/Golden_top/golden_top.qsf"
 PORTS = {"CLOCK0_50", "HDMI_TX_CLK", "HDMI_TX_DE", "HDMI_TX_HS", "HDMI_TX_VS",
          "HDMI_I2C_SCL", "HDMI_I2C_SDA", "HDMI_TX_INT", "HDMI_MCLK", "HDMI_SCLK",
@@ -64,13 +65,13 @@ def pin_assignments(source):
     for line in source.splitlines():
         match = re.fullmatch(r'(set_location_assignment\s+PIN_\w+|set_instance_assignment\s+-name IO_STANDARD\s+"[^"]+")\s+-to\s+(\S+)\s*', line)
         if match and match[2] in PORTS:
-            lines.append(line)
+            lines.append(" ".join(line.split()))
             key = (match[2], match[1].split()[0])
             counts[key] = counts.get(key, 0) + 1
     expected = {(port, kind): 1 for port in PORTS for kind in ("set_location_assignment", "set_instance_assignment")}
     if counts != expected:
         raise ValueError("vendor display pin/IO assignment set changed")
-    return "\n".join(lines) + "\n"
+    return "\n".join(sorted(lines)) + "\n"
 
 
 def pll_parameters(source):
@@ -135,17 +136,13 @@ def prepare(archive, mode, output=None, revision=None):
             raise ValueError("missing/duplicate vendor display source")
         vendor = {name: package.read(prefix + name) for name in VENDOR_FILES}
         baseline = package.read(SCS_GOLDEN).decode()
-    pins = pin_assignments(vendor["golden_top.qsf"].decode())
+    pins = pin_assignments(sources["golden_top.qsf"].decode())
+    if pin_assignments(vendor["golden_top.qsf"].decode()) != pins:
+        raise ValueError("board pins differ from the vendor HDMI reference")
     if pin_assignments(baseline) != pins or not re.search(r"-name DEVICE " + DEVICE + r"\s", baseline):
-        raise ValueError("HDMI reference pins differ from the SCS golden board")
+        raise ValueError("board pins differ from the SCS golden board")
     pll, repair = retarget_pll(vendor["sys_pll.ip"])
     reset, reset_repair = retarget_reset(vendor["agilex_reset_release.ip"])
-    config = vendor["HDMI_I2C/I2C_HDMI_Config.v"].decode()
-    expected_config = (r"parameter\s+CLK_Freq\s*=\s*50000000\s*;", r"parameter\s+I2C_Freq\s*=\s*20000\s*;",
-                       r"if\(\s*mI2C_CLK_DIV\s*<\s*\(CLK_Freq/I2C_Freq\)\s*\)",
-                       r"mI2C_CLK_DIV\s*<=\s*0\s*;\s*mI2C_CTRL_CLK\s*<=\s*~mI2C_CTRL_CLK")
-    if any(not re.search(pattern, config) for pattern in expected_config):
-        raise ValueError("vendor I2C clock divider contract changed")
     if output is None:
         directory = MISTEROSS / "build/diagnostic/de25nano-display"
         directory.mkdir(parents=True, exist_ok=True)
@@ -161,11 +158,11 @@ def prepare(archive, mode, output=None, revision=None):
         path.write_bytes(data)
     (output / "vendor/scs-golden.qsf").write_text(baseline)
     for name, data in sources.items():
-        (project / name).write_bytes(data)
+        if name != "golden_top.qsf":  # another project's; pins.qsf has what this one needs
+            (project / name).write_bytes(data)
     (project / "fes_menu_reader_de25.v").write_bytes(reader)
     for name in VENDOR_FILES[1:]:
-        (project / Path(name).name).write_bytes(pll if name == "sys_pll.ip" else
-            reset if name == "agilex_reset_release.ip" else vendor[name])
+        (project / name).write_bytes(pll if name == "sys_pll.ip" else reset)
     (project / "pins.qsf").write_text(pins)
     (project / (PROJECT + ".qpf")).write_text(f'QUARTUS_VERSION = "26.3.0"\nPROJECT_REVISION = "{PROJECT}"\n')
     assignments = '\n'.join('set_global_assignment -name ' + name + ' ' + value for name, value in (
@@ -174,7 +171,7 @@ def prepare(archive, mode, output=None, revision=None):
         ("STRATIXV_CONFIGURATION_SCHEME", '"ACTIVE SERIAL X4"'), ("ACTIVE_SERIAL_CLOCK", "AS_FREQ_125MHZ"),
         ("DEVICE_INITIALIZATION_CLOCK", "OSC_CLK_1_125MHZ"), ("RESERVE_ALL_UNUSED_PINS", '"AS INPUT TRI-STATED"'),
         ("IP_FILE", "sys_pll.ip"), ("IP_FILE", "agilex_reset_release.ip"), ("SDC_FILE", "clocks.sdc")))
-    rtl = ["top.v", "fes_de25_top_reset.v", "I2C_HDMI_Config.v", "I2C_Controller.v"]
+    rtl = ["top.v", "fes_de25_top_reset.v", "fes_de25_scanout_hdmi_config.v"]
     rtl += ["fes_splash_core.v"] if mode == "idle" else ["fes_menu_reader_de25.v", "fes_menu_video.v", "fes_menu_pattern_memory.v"]
     (project / (PROJECT + ".qsf")).write_text(assignments + '\n' +
         '\n'.join('set_global_assignment -name VERILOG_FILE ' + name for name in rtl) +
@@ -188,8 +185,6 @@ def prepare(archive, mode, output=None, revision=None):
         "reviewed_pll_device_repair": repair, "reviewed_reset_release_device_repair": reset_repair,
         "reviewed_menu_ram_hint_repair": reader_repair,
         "video": {"pixel_clock_hz": 74250000, "h_total": 1650, "v_total": 750},
-        "i2c_internal_clock": {"source_hz": 50000000, "divide_by": 5002,
-                               "derivation": "2 * (CLK_Freq / I2C_Freq + 1)"},
         "hps": False, "ddr": False, "gp": False, "runtime_menu": False,
         "boot_firmware_compatibility": "not-qualified", "hardware_acceptance": "not-run"}
     inputs["prepared_project_sha256"] = {str(path.relative_to(project)): sha(path.read_bytes()) for path in project.iterdir() if path.is_file()}

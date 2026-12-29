@@ -340,6 +340,9 @@ func TestWorkshopLaunchDoesNotOverwriteAChangedPackageSelection(t *testing.T) {
 
 type roomHost struct {
 	mu sync.Mutex
+	// selectRefusal, when set, is the 400 body a package selection
+	// (PUT /api/v1/library/core-entries/{game}) answers.
+	selectRefusal string
 	// noCovers answers every presentation read with 404, so rooms draw
 	// their own box art.
 	noCovers bool
@@ -370,6 +373,9 @@ type roomHost struct {
 	inputs int
 	// contentPage, when set, is the kit's games page reply.
 	contentPage string
+	// replies are fixed JSON answers to GET paths the cases above don't
+	// cover.
+	replies map[string]string
 }
 
 func newRoomHost(t *testing.T) *roomHost {
@@ -624,6 +630,12 @@ func newRoomHost(t *testing.T) *roomHost {
 			_, _ = io.WriteString(w, `{}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/content-page" && h.contentPage != "":
 			_, _ = io.WriteString(w, h.contentPage)
+		case r.Method == http.MethodGet && h.replies[r.URL.Path] != "":
+			_, _ = io.WriteString(w, h.replies[r.URL.Path])
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/v1/library/core-entries/") && h.selectRefusal != "":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, h.selectRefusal)
 		default:
 			http.NotFound(w, r)
 		}

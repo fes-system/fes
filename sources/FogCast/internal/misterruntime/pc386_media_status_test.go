@@ -122,7 +122,7 @@ func TestAtariStGoldenStatusWithMultipleComputerABIMinorsReconciles(t *testing.T
 
 func TestLiveRuntimeComputerStatusesDecodeReconcileAndPassTargetClient(t *testing.T) {
 	lines := fixtureLines(t, "protocol-v2-live-computer-statuses.jsonl")
-	if len(lines) != 4 {
+	if len(lines) != 5 {
 		t.Fatalf("live runtime status fixture rows = %d", len(lines))
 	}
 	for _, test := range []struct {
@@ -133,6 +133,7 @@ func TestLiveRuntimeComputerStatusesDecodeReconcileAndPassTargetClient(t *testin
 		bound      bool
 		floppies   bool
 	}{
+		{name: "C64 persistent D64 and playing TAP", row: 4, coreID: "fes.c64", mediaState: protocol.MediaUnitReady, bound: true},
 		{name: "Atari ST empty floppy", row: 0, coreID: "fes.atari-st", mediaState: protocol.MediaUnitEmpty},
 		{name: "pc386 empty fixed disk", row: 1, coreID: "fes.pc386", mediaState: protocol.MediaUnitEmpty},
 		{name: "pc386 bound fixed disk", row: 2, coreID: "fes.pc386", mediaState: protocol.MediaUnitReady, bound: true},
@@ -168,6 +169,9 @@ func TestLiveRuntimeComputerStatusesDecodeReconcileAndPassTargetClient(t *testin
 			runtime := NewRuntime(control, "", time.Millisecond, time.Second, WithCorePackageRoot(root))
 			status := runtime.reconcileProtocol2(context.Background(), control)
 			units := 1
+			if test.coreID == "fes.c64" {
+				units = 2
+			}
 			if test.floppies {
 				units = 3
 			}
@@ -194,6 +198,13 @@ func TestLiveRuntimeComputerStatusesDecodeReconcileAndPassTargetClient(t *testin
 					protocol.PersistentMediaBound(status.CorePackage) != (test.bound || test.floppies) || protocol.MediaDataBound(status.CorePackage) {
 					t.Fatalf("reconciled live pc386 status = %+v", status.CorePackage)
 				}
+			} else if test.coreID == "fes.c64" {
+				tape, ok := protocol.MediaUnit(status.CorePackage, protocol.C64TapeUnit)
+				if !ok || tape.Interface != protocol.C64TapeInterface() || tape.CanSave() || tape.State != protocol.MediaUnitReady ||
+					unit.Interface != protocol.C64DiskInterface() || !protocol.MediaDataBound(status.CorePackage) ||
+					unit.Persistence == nil || unit.Persistence.GameID != "basic-lab" {
+					t.Fatalf("reconciled live C64 status = %+v", status.CorePackage.MediaUnits)
+				}
 			} else if status.CorePackage.PersistenceMode != "volatile" ||
 				unit.Interface != protocol.AtariStFloppyInterface() || unit.Saveable != nil ||
 				unit.Persistence != nil || protocol.MediaDataBound(status.CorePackage) {
@@ -218,6 +229,13 @@ func liveRuntimeFixtureArchive(t *testing.T, coreID string, floppies bool) []byt
 		t.Fatal(err)
 	}
 	switch coreID {
+	case "fes.c64":
+		manifest = strings.NewReplacer("fes.pong", "fes.c64", "id = \"fes.simple-game\"\nmajor = 1\nminor = 0",
+			"id = \"fes.computer\"\nmajor = 1\nminor = 1", "id = \"fes.gamepad\"", "id = \"fes.keyboard.hid\"").Replace(manifest)
+		for _, id := range []string{"fes.gamepad.ports", "fes.audio.pcm-s16-stereo-48k", "fes.media.c64-disk",
+			"fes.expansion.c64-bus", "fes.memory.hps-ddr", "fes.media.c64-disk-write", "fes.media.c64-tape"} {
+			manifest += fmt.Sprintf("\n[[interfaces]]\nid = %q\nmajor = 1\nminor = 0\nrequired = %t\n", id, id != "fes.expansion.c64-bus")
+		}
 	case "fes.pc386":
 		manifest = strings.ReplaceAll(manifest, "fes.pong", "fes.pc386")
 		manifest = strings.ReplaceAll(manifest,

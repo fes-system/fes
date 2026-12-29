@@ -137,7 +137,7 @@ constexpr const char* kDe25SaveMemoryInterfaceID = "fes.fabric.de25-save-memory"
 // Sega Model 3 Step 1.0 host loader bridge (m3_hps_loader_bridge / m3_de25_loader).
 constexpr const char* kDe25Model3LoaderInterfaceID = "fes.fabric.de25-model3-loader";
 constexpr const char* kDe25NdsLoaderInterfaceID = "fes.fabric.de25-nds-loader";
-constexpr std::array<De25MachineInterface, 33> kDe25MachineInterfaces = {{
+constexpr std::array<De25MachineInterface, 35> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -163,8 +163,12 @@ constexpr std::array<De25MachineInterface, 33> kDe25MachineInterfaces = {{
 		{generated::FesComputerInterfaceMediaAtariStFloppyID}, false},
 	{{generated::FesComputerInterfaceMediaAtariStFloppyGeometryID, 1, 0}, 0,
 		{generated::FesComputerInterfaceMediaAtariStFloppyID}, false},
-	// The C64's read-only D64 holds nothing to save.
+	// A C64 can add D64 snapshots and an independent playback unit.
 	{{generated::FesComputerInterfaceMediaC64DiskID, 1, 0}, 0, {}, false},
+	{{generated::FesComputerInterfaceMediaC64DiskWriteID, 1, 0}, 1,
+		{generated::FesComputerInterfaceMediaC64DiskID}, false},
+	{{generated::FesComputerInterfaceMediaC64TapeID, 1, 0}, 1,
+		{generated::FesComputerInterfaceMediaC64DiskID}, false},
 	{{generated::FesComputerInterfaceMediaPcxtFloppyID, 1, 0}, 1, {}, false},
 	{{generated::FesComputerInterfaceMediaPcxtFloppyWriteID, 1, 0}, 1,
 		{generated::FesComputerInterfaceMediaPcxtFloppyID}, false},
@@ -238,7 +242,7 @@ inline std::uint64_t De25AtaDiskMaxBytes(const CoreDescriptor& descriptor)
 }
 inline bool DeclaresDe25NdsLoader(const CoreDescriptor& descriptor)
 {
-	if (descriptor.core.id != "fes.nds" || descriptor.target.platform != generated::kDe25NanoProgrammingPlatform ||
+	if (descriptor.core.id.empty() || descriptor.target.platform != generated::kDe25NanoProgrammingPlatform ||
 		descriptor.target.programming_profile != "de25-linux-computer-v1") return false;
 	for (const auto& interface : descriptor.interfaces)
 		if (interface.id == kDe25NdsLoaderInterfaceID && interface.required &&
@@ -271,7 +275,7 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 	// The NDS loader owns the dedicated game-card and backup ports.
 	// Only the standard GP shell and its window are present alongside it.
 	const bool nds = DeclaresDe25NdsLoader(descriptor);
-	if ((descriptor.core.id == "fes.nds") != nds || De25Declares(descriptor, kDe25NdsLoaderInterfaceID) != nds)
+	if (De25Declares(descriptor, kDe25NdsLoaderInterfaceID) != nds)
 		return differ();
 	// CPU HDMI needs the optional native capture declaration to present
 	// both DS panels and locate the pen. The DS has no direct video path.
@@ -331,6 +335,7 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 		{FesComputerInterfaceMediaSpectrumDiskID, FesComputerSpectrumDiskUnit},
 		{FesComputerInterfaceMediaZx81TapeID, FesComputerZx81TapeUnit},
 		{FesComputerInterfaceMediaC64DiskID, FesComputerC64DiskUnit},
+		{FesComputerInterfaceMediaC64TapeID, FesComputerC64TapeUnit},
 		{FesComputerInterfaceMediaPcxtFloppyID, FesComputerPcxtFloppyUnit},
 		{FesComputerInterfaceMediaAtariStFloppyID, FesComputerAtariStFloppyUnit},
 	};

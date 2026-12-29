@@ -817,7 +817,7 @@ func TestCoreScreenDriveSavesFollowTheHostsPackageFacts(t *testing.T) {
 		shelf            bool
 	}{
 		{name: "C64 reads only", core: "fes.c64", role: "disk", facts: map[string]bool{"disk": no}, wantTag: "Read only", newDiskOff: true},
-		{name: "C64 saves", core: "fes.c64", role: "disk", facts: map[string]bool{"disk": yes}, wantTag: "Saves changes"},
+		{name: "C64 saves", core: "fes.c64", role: "disk", facts: map[string]bool{"disk": yes, "cassette": no}, wantTag: "Saves changes", shelf: true},
 		{name: "ST saves", core: "fes.atari-st", role: "disk", facts: map[string]bool{"disk": yes}, wantTag: "Saves changes", shelf: true},
 		{name: "ST reads only", core: "fes.atari-st", role: "disk", facts: map[string]bool{"disk": no}, wantTag: "Read only", newDiskOff: true},
 		{name: "ST old host", core: "fes.atari-st", role: "disk", absent: true, shelf: true},
@@ -1227,6 +1227,40 @@ func TestCoreScreenListsAndStartsACartridgeConsolesFolderGames(t *testing.T) {
 	r.Input("select")
 	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunchCartridge || acts[0].GameID != "sms-alpha" || acts[0].CoreID != "fes.sms" {
 		t.Fatalf("Start on a cartridge = %+v", acts)
+	}
+}
+
+// A ZX81 that starts the tapes in its games folder names its drive a
+// cassette, as its catalog row says ("Cassette .p"), not a cartridge.
+func TestCoreScreenNamesAFolderTapeMachinesDriveACassette(t *testing.T) {
+	svc := &fakeServices{games: []hostclient.Game{{ID: "zx81-alpha", Title: "Alpha Rally", System: "zx81", RootOnline: true, State: "available"}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "fes.zx81", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if !frameHas(f, "Cassette") || frameHas(f, "Cartridge") {
+		t.Fatalf("ZX81 view names its drive wrongly:\n%s", frameText(f))
+	}
+}
+
+// A Spectrum that starts folder tapes names its empty drive for the tape its
+// catalog row takes ("Tape or snapshot"), not a cartridge.
+func TestCoreScreenNamesASpectrumsDriveATape(t *testing.T) {
+	svc := &fakeServices{games: []hostclient.Game{{ID: "spectrum-alpha", Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.spectrum", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "fes.spectrum", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if !frameHas(f, "Tape") || frameHas(f, "Cartridge") {
+		t.Fatalf("Spectrum view names its drive wrongly:\n%s", frameText(f))
+	}
+}
+
+// A PC 386 with nothing set up yet names its drive for the hard disk its
+// catalog row takes ("Hard disk .img"), not a cassette.
+func TestCoreScreenNamesAPC386sDriveAHardDisk(t *testing.T) {
+	r := loadCoreScreen(t, &fakeServices{}, "", "fes.pc386", Options{})
+	f := stepUntil(t, r, coreScreenSettled)
+	if !frameHas(f, "Hard disk") || frameHas(f, "Cassette") {
+		t.Fatalf("PC 386 view names its drive wrongly:\n%s", frameText(f))
 	}
 }
 

@@ -648,6 +648,7 @@ func (r *Instance) luaSetupStatus(L *lua.LState) int {
 		"next": st.Next, "next_label": st.NextLabel,
 		"note":       st.Note,
 		"games_page": st.GamesPage, "games_page_pin": st.GamesPagePIN,
+		"replace_id": st.ReplaceID, "replace_system": st.ReplaceSystem, "replace_root": st.ReplaceRoot,
 	} {
 		t.RawSetString(k, lua.LString(v))
 	}

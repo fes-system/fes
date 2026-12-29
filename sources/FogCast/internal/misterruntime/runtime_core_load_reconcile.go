@@ -85,7 +85,7 @@ func (r *Runtime) observeLostCoreLoad(ctx context.Context, control protocol2Stat
 			}
 			continue
 		}
-		nds := staged.Descriptor.Core.ID == protocol.NDSCore
+		nds := protocol.DeclaresNDS(staged.Descriptor)
 		if nds && !equalOptionalString(before.RuntimeInstance, response.RuntimeInstance) {
 			return CoreActivation{}, coreLoadRecovery
 		}

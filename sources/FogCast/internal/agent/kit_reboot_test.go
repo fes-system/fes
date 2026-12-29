@@ -108,3 +108,32 @@ func TestPrepareKitRebootRejectionsAndLockRelease(t *testing.T) {
 		}
 	})
 }
+
+func TestPrepareKitShutdownRunsItsOwnCommandOnlyWhenIdle(t *testing.T) {
+	active := &fakeRuntime{health: protocol.Health{Ready: true}, reconciled: protocol.Status{State: protocol.StateActive}}
+	ran := ""
+	hook := func(name string) func(context.Context) error {
+		return func(context.Context) error { ran += name; return nil }
+	}
+	c := agent.New(active, time.Second, time.Second,
+		agent.WithKitReboot(hook("check reboot "), hook("reboot ")),
+		agent.WithKitShutdown(hook("check poweroff "), hook("poweroff ")))
+	c.Initialize(context.Background())
+	if _, apiErr := c.PrepareKitShutdown(context.Background()); apiErr == nil || apiErr.Code != protocol.CodeBusy || ran != "" {
+		t.Fatalf("with a game running: err = %v, ran %q", apiErr, ran)
+	}
+	if _, err := c.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	finish, apiErr := c.PrepareKitShutdown(context.Background())
+	if apiErr != nil {
+		t.Fatal(apiErr)
+	}
+	if err := finish(context.Background()); err != nil || ran != "check poweroff poweroff " {
+		t.Fatalf("finish = %v, ran %q", err, ran)
+	}
+	// Nothing may start while the kit shuts down.
+	if _, apiErr := c.PrepareKitReboot(context.Background()); apiErr == nil || apiErr.Code != protocol.CodeBusy {
+		t.Fatalf("reboot during a shutdown: %v", apiErr)
+	}
+}

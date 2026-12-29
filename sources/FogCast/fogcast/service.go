@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -257,6 +258,7 @@ type Service struct {
 	scanCancel              context.CancelFunc
 	scanStatusMu            sync.Mutex
 	scanStatus              LibraryScanStatus
+	libraryRevision         int64 // moves when the games the library lists change
 	suggestionRoots         []string
 	catalogCloseWait        time.Duration
 	activeExecution         string
@@ -289,6 +291,7 @@ type Service struct {
 	// bundledFirmware is the imported default firmware, by core and ROM.
 	bundledFirmwareMu sync.Mutex
 	bundledFirmware   []protocol.BundledFirmware
+	discProgress      atomic.Pointer[DiscProgress]
 	pceCDSystemCard   string
 	megaCDBIOS        string
 	neoGeoBIOS        string
@@ -319,6 +322,8 @@ type Service struct {
 	midiEnabled       bool
 	midiSoundFont     string
 	midiCache         midiDigestCache
+	netMu             sync.Mutex
+	net               protocol.NetSettings
 	serialMu          sync.Mutex
 	serial            protocol.SerialSettings
 	// kitHost is [core_packages] kit: this host drives only the kit's own

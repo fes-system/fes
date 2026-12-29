@@ -110,7 +110,7 @@ func (c *Client) NDSPackages(ctx context.Context) ([]NDSPackage, error) {
 	}
 	var packages []NDSPackage
 	for _, pkg := range library.Packages {
-		if pkg.CoreID != protocol.NDSCore {
+		if !protocol.DeclaresNDS(pkg.Descriptor) {
 			continue
 		}
 		installed, err := c.CorePackage(ctx, pkg.PackageID)
@@ -157,7 +157,7 @@ func (c *Client) LaunchNDSStamped(ctx context.Context, gameID string, selection 
 	}
 	result, err := c.launchStamped(ctx, gameID, &selection, stamp)
 	if err == nil && result.ErrorCode == "" && (result.GameID != gameID || result.CorePackage == nil ||
-		result.CorePackage.CoreID != protocol.NDSCore || result.CorePackage.PackageID != selection.PackageID) {
+		result.CorePackage.CoreID == "" || result.CorePackage.PackageID != selection.PackageID) {
 		return SessionResult{}, errors.New("host did not confirm the selected DS game and package")
 	}
 	return result, err

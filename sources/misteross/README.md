@@ -305,8 +305,8 @@ cache, each producer reads the local install that its own target writes.
 Menu pins nextpnr `1eecf877` and Pong's lock pins `552ba246`, so each has its own slot. Atari ST uses
 nextpnr `5fe55f3d` from nextpnr #276; its shell validator requires that
 producer pin's exact F0/F1 `$ROUTETHRU` map. Each lock has its own slot.
-Spectrum and C64 use nextpnr main `bd7a1c0d`,
-which contains #276 as merged. Coleco has its own slot
+Spectrum uses nextpnr `bd7a1c0d` and C64 uses `219c260e`. Both check
+the F0/F1 map from #276. Coleco has its own slot
 at nextpnr `bec82e36`, which includes #296 and #299 and retains #276's exact
 F0/F1 `$ROUTETHRU` map. Its Yosys pin matches the repository lock
 (`a4f4f071`). The Coleco
@@ -350,7 +350,7 @@ This path does not seal `fes.zx81`.
 | `scripts/experiment_policy.py` | Closed experiment list and checks |
 | `scripts/build_fes_*.py` | Core producers |
 | `toolchain.lock` | Shared OSS compiler pin (Yosys `a4f4f071`, Mistral `8fcc4cb4`, nextpnr `9128800f`) and the HIP cache slot for every described recipe whose lock matches it |
-| `cores/fes-spectrum/toolchain.lock`, `cores/fes-c64/toolchain.lock` | Per-core locks using nextpnr main `bd7a1c0d` (#276 merged, same F0/F1 map) |
+| `cores/fes-spectrum/toolchain.lock`, `cores/fes-c64/toolchain.lock` | Spectrum pins nextpnr `bd7a1c0d` and C64 pins `219c260e`. Both check the F0/F1 map. |
 | `cores/fes-coleco/toolchain.lock` | Coleco's nextpnr `bec82e36` pin; Yosys matches the repository lock (`a4f4f071`). The nextpnr pin has its own HIP cache slot |
 | `boards/de10nano/` | Shared device and pin constraints |
 | `sealed/` | Tracked splash/idle RBF |

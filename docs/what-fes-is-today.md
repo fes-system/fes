@@ -42,7 +42,7 @@ from two places:
 | `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
 | [fes-pce](https://github.com/fes-system/fes-pce) | Original GPL-2.0-or-later PC Engine components and a DE25 port on the `fes` branch |
-| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1, CPS-1.5 and CPS-2 ports |
+| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for Capcom CPS-1, CPS-1.5, CPS-2 and Sega System 16B |
 | [website](https://github.com/fes-system/website) | fes-system.org |
 
 The move out of fes is under way, not finished:
@@ -82,12 +82,12 @@ There are three operating-system images:
 | Image | State |
 | --- | --- |
 | DE10-Nano Linux | Published on nightly |
-| DE25-Nano Linux | Published on nightly. The backup path once FesOS is ready, and what the published DE25 image runs until then |
-| DE25-Nano FesOS | FES's own bare-metal OS, and the primary one ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Nightly Contract 5 HIL qualifies `de25-nano.fesos` on Powerboat |
+| DE25-Nano Linux | Published on nightly. Co-equal first-class DE25 OS alongside FesOS ([ADR 0018](adr/0018-de25-dual-os-parity.md)) |
+| DE25-Nano FesOS | FES's own bare-metal OS, co-equal first-class DE25 OS alongside DE25 Linux ([ADR 0018](adr/0018-de25-dual-os-parity.md), superseding [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Nightly Contract 5 HIL qualifies `de25-nano.fesos` on Powerboat |
 
-FesOS takes over when it passes the OS contract and automated kit tests
-([forward plan](plans/forward-plan.md#contract-5-the-os-contract)). Do not say
-that it has already replaced Linux.
+Both DE25 OSes are maintained at parity under [ADR 0018](adr/0018-de25-dual-os-parity.md)
+(new DE25 features land on both, and existing gaps are tracked in the
+[dual-OS parity plan](plans/forward-plan.md)). Neither replaces the other.
 
 There is no public SD card image yet. A new card means a
 [source build](bootable-media.md).
@@ -172,10 +172,15 @@ a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
 The three experimental Capcom ports share one JTFRAME revision. On DE25
-Linux the catalog lists CPS-1 and CPS-2 by default once they qualify.
-CPS-1.5 is held back. Each has its own package and uses matching JTCPS1,
+Linux the catalog lists CPS-1, CPS-1.5 and CPS-2 by default once they qualify.
+Each has its own package and uses matching JTCPS1,
 JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
 CPS-2 also need the QSound data named by the MRA.
+
+DE25 Linux can also load a JTS16B MRA and its matching arcade set for the
+experimental Sega System 16B port. The kit test uses Golden Axe (set 6, US).
+[FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
+tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |
@@ -197,7 +202,7 @@ CPS-2 also need the QSound data named by the MRA.
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
 | `mister.colecovision` | ColecoVision and SG-1000 | held-back |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
-| `mister.jtcps15` | Capcom CPS-1.5 | held-back |
+| `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
@@ -231,12 +236,22 @@ list per board, read the
 A merge to fes or fes-distribution never changes stable. Moving something
 there is a separate step.
 
+Kits also know a second catalog, Experimental cores, which is off until someone
+turns it on under **Settings › Updates**. It is for untested builds, one core
+at a time ([ADR 0017](adr/0017-experimental-cores-feed.md)).
+
 Free firmware (the Spectrum ROMs, EmuTOS and the FreeDOS disk) still ships in
 kit software. [ADR 0014](adr/0014-firmware-from-the-catalog.md) moves it to the
 catalog. Kits can already read such entries, and none are published.
 [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) builds a free
 36 KiB replacement for manual selection and catalog staging. FesOS keeps
 bundled files.
+
+The standalone C64 1.2.0 sources add a writable 1541 and a TAP player.
+The [disk and cassette guide](../sources/FogCast/docs/core-package-library.md#writable-c64-disks-and-cassettes)
+covers library saves and playback. Check the installed package for
+`fes.media.c64-disk-write` and `fes.media.c64-tape` before using them.
+An earlier package with just the disk interface stays write-protected.
 
 ## Living-room software
 

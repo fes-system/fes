@@ -2,12 +2,14 @@ package rooms
 
 import (
 	"context"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // fakeGamesPlaces is a kit host for the games step: folders, shares, USB
@@ -315,6 +317,99 @@ func TestSetupGamesWithoutAKitHostStillCarriesOn(t *testing.T) {
 	}
 }
 
+// Settings › Games folders › Change folder: the picked folder takes the
+// place of that games folder, for the same system, and the room goes back.
+func TestGamesScreenChangesOneFolder(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		drives: []hostclient.USBGameDrive{{ID: "u1", Label: "GAMES", Present: true}},
+		folders: map[string]hostclient.GamesFolderListing{
+			"/run/fogcast/usb/u1":     {Path: "/run/fogcast/usb/u1", Folders: []hostclient.GamesFolder{{Name: "PSX", Path: "/run/fogcast/usb/u1/PSX", Files: 9}}},
+			"/run/fogcast/usb/u1/PSX": {Path: "/run/fogcast/usb/u1/PSX"},
+		},
+	}
+	svc.settings.Libraries = []hostclient.LibraryRoot{
+		{ID: "nes", System: "nes", Root: "/media/fat/games/NES"},
+		{ID: "psx", System: "psx", Root: "/media/fat/games/psx"},
+	}
+	status := func() SetupStatus {
+		return SetupStatus{ReplaceID: "psx", ReplaceSystem: "psx", ReplaceRoot: "/media/fat/games/psx"}
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, SetupStatus: status})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	waitText(t, r, "A NEW FOLDER FOR", "THIS FES'S CARD", "GAMES\n")
+	// The drive card: this FES's card first, then the USB drive.
+	press(t, r, "up")
+	press(t, r, "down")
+	press(t, r, "select")
+	waitText(t, r, "9 files\n")
+	press(t, r, "select") // into PSX
+	waitText(t, r, "This folder is empty.\n")
+	press(t, r, "down") // past Up one level
+	press(t, r, "select")
+	stepUntil(t, r, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.savedRoots) == 1
+	})
+	svc.mu.Lock()
+	saved := svc.savedRoots[0]
+	planned := svc.planned
+	svc.mu.Unlock()
+	if len(saved) != 2 || saved[0].Root != "/media/fat/games/NES" || saved[1].ID != "psx" || saved[1].System != "psx" || saved[1].Root != "/run/fogcast/usb/u1/PSX" {
+		t.Fatalf("saved = %+v", saved)
+	}
+	if len(planned) != 0 {
+		t.Fatalf("a changed folder needs no plan, planned %v", planned)
+	}
+	stepUntil(t, r, func(Frame) bool {
+		for _, a := range r.TakeActions() {
+			if a.Kind == ActionBack {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestSetupGamesNamesASystemByItsFamily(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares: hostclient.NetworkShares{Supported: false},
+		drives: []hostclient.USBGameDrive{{ID: "stick", Label: "SANDISK", Present: true}},
+		plans: map[string]hostclient.GamesFolderPlan{
+			"/run/fogcast/usb/stick": {Root: "/run/fogcast/usb/stick", Systems: []hostclient.GamesFolderPlanned{
+				{System: "zx81", Path: "/run/fogcast/usb/stick/ZX81", GameCount: 5},
+			}},
+		},
+	}
+	svc.saveScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "zx81", State: "done", Games: 5}}}
+	// No ZX81 is installed yet (games come before systems), so the name
+	// comes from the catalog, which lists the TS1000 first; both are the
+	// ZX81 family.
+	cat := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+		{SourceID: "official", CoreID: "fes.ts1000", System: "zx81", FamilyID: "zx81", FamilyLabel: "Sinclair ZX81", Label: "Timex Sinclair 1000", CoreClass: "computer", Status: "ready"},
+		{SourceID: "official", CoreID: "fes.zx81", System: "zx81", FamilyID: "zx81", FamilyLabel: "Sinclair ZX81", Label: "Sinclair ZX81", CoreClass: "computer", Status: "ready"},
+	}}}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, Catalog: cat, Setup: Setup{Step: 4, Steps: 6, ID: "folders"},
+		CorePresentations: func() []corecatalog.CoreV2 { return nil }})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	waitText(t, r, "SANDISK\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "PICK A FOLDER ON SANDISK", "This folder is empty.")
+	press(t, r, "down") // to Use this folder
+	press(t, r, "select")
+	text := waitText(t, r, "FES FOUND", "Sinclair ZX81")
+	if strings.Contains(text, "Timex") {
+		t.Fatalf("found screen names the ZX81 by one model:\n%s", text)
+	}
+}
+
 // Opening a folder while the one above it is still being sorted stops that
 // plan, and the folder opens: on a share the plan would hold it up.
 func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
@@ -350,5 +445,58 @@ func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
 	case <-svc.planStopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the plan of the folder above kept running")
+	}
+}
+
+// Every card heading on the games step shows whole, in every theme and
+// at every usual size: a heading too long for its card's bar is cut short
+// for the card, never drawn past its edge.
+func TestSetupGamesCardHeadingsFit(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
+		for _, size := range [][2]int{{640, 480}, {768, 432}, {1024, 600}, {1280, 720}, {1920, 1080}} {
+			svc := &fakeGamesPlaces{shares: hostclient.NetworkShares{Supported: true}}
+			feed := &setupStatusFeed{}
+			feed.set(SetupStatus{GamesPage: "http://192.168.10.120:8080", GamesPagePIN: "482913"})
+			r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Width: size[0], Height: size[1], Theme: th,
+				Services: svc, Setup: Setup{Step: 4, Steps: 6, ID: "folders"}, SetupStatus: feed.get})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "ON A NETWORK SHARE") })
+			found := false
+			for _, op := range f.Ops {
+				if op.Text != "FROM A COMPUTER OR PHONE" && op.Text != "COMPUTER OR PHONE" {
+					continue
+				}
+				found = true
+				// The heading's bar: the narrowest flat rect under its start.
+				var bar *Op
+				for i := range f.Ops {
+					c := &f.Ops[i]
+					if c.Kind == OpRect && c.X <= op.X && c.Y <= op.Y && op.Y < c.Y+c.H && c.H < 40 && (bar == nil || c.W < bar.W) {
+						bar = c
+					}
+				}
+				if bar == nil {
+					t.Fatalf("%s at %dx%d: no bar under %q", th.Name, size[0], size[1], op.Text)
+				}
+				if w := float32(gfx.MeasureTextWeight(op.Text, op.Size, op.Face)); op.X+w > bar.X+bar.W {
+					t.Errorf("%s at %dx%d: %q runs %.0f px past its bar", th.Name, size[0], size[1], op.Text, op.X+w-bar.X-bar.W)
+				}
+				// The hint beside the code stays inside the card too.
+				for _, hint := range f.Ops {
+					if hint.Kind != OpText || !strings.Contains("Scan, or open the address below", hint.Text) || len(hint.Text) < 3 {
+						continue
+					}
+					if w := float32(gfx.MeasureTextWeight(hint.Text, hint.Size, hint.Face)); hint.X+w > bar.X+bar.W {
+						t.Errorf("%s at %dx%d: %q runs %.0f px past its card", th.Name, size[0], size[1], hint.Text, hint.X+w-bar.X-bar.W)
+					}
+				}
+			}
+			if !found {
+				t.Errorf("%s at %dx%d: no heading for the games page card", th.Name, size[0], size[1])
+			}
+		}
 	}
 }

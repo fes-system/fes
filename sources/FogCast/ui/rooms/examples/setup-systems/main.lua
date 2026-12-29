@@ -49,10 +49,11 @@ local function family_art(family_id, label, sys)
   return { id = family_id, label = label, variants = {}, art = { mark = string.upper(string.sub(sys, 1, 3)), ground = F.ground(nil, sys) } }
 end
 
--- A core needs the owner's files when the catalog serves none for it but
--- the core names a file to bring.
+-- A core needs the owner's files when the catalog serves none for it, the
+-- kit holds none (its kit software brings some, such as the Spectrum ROMs),
+-- and the core names a file to bring.
 local function needs_rom(c)
-  return #(c.firmware or {}) == 0 and (c.firmware_file or "") ~= ""
+  return #(c.firmware or {}) == 0 and not c.firmware_on_kit and (c.firmware_file or "") ~= ""
 end
 
 -- complete says whether an installed core also has the free files the catalog
@@ -72,7 +73,8 @@ local function megabytes(bytes)
 end
 
 -- build_rows makes one row per family from the snapshot's ready cores, an
--- official source's entry winning over a second source's same core.
+-- installed core's own source winning over another source's same core, then an
+-- official source.
 local function build_rows(snap)
   local official = {}
   for _, s in ipairs(snap.sources or {}) do official[s.id] = s.official end
@@ -80,7 +82,10 @@ local function build_rows(snap)
   for _, c in ipairs(snap.cores or {}) do
     if c.status == "ready" then
       local have = by_core[c.core_id]
-      if not have or (official[c.source_id] and not official[have.source_id]) then by_core[c.core_id] = c end
+      if not have or (c.installed and not have.installed)
+        or (c.installed == have.installed and official[c.source_id] and not official[have.source_id]) then
+        by_core[c.core_id] = c
+      end
     end
   end
   local by_family, list = {}, {}

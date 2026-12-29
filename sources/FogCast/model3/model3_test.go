@@ -66,6 +66,35 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 	if err != nil || socGot.InputMode != InputModeSoccer || socGot.Stepping != Stepping15 {
 		t.Fatalf("Soccer/Step15 round-trip = %+v, err=%v", socGot, err)
 	}
+	// Accept VehicleShift4 and VehicleShiftUpDown headers and reject unknown input modes.
+	v4 := soc
+	v4.InputMode = InputModeVehicleShift4
+	v4.InitSysP1 = VehicleShift4InitSysP1
+	v4.InitAdcLo = VehicleInitAdcLo
+	v4Raw, err := EncodeHeader(v4)
+	if err != nil {
+		t.Fatalf("EncodeHeader(VehicleShift4): %v", err)
+	}
+	v4Got, err := ParseHeader(v4Raw)
+	if err != nil || v4Got.InputMode != InputModeVehicleShift4 || v4Got.InitSysP1 != VehicleShift4InitSysP1 || v4Got.InitAdcLo != VehicleInitAdcLo {
+		t.Fatalf("VehicleShift4 round-trip = %+v, err=%v", v4Got, err)
+	}
+	vud := v4
+	vud.InputMode = InputModeVehicleShiftUpDown
+	vud.InitSysP1 = VehicleShiftUpDownInitSysP1
+	vudRaw, err := EncodeHeader(vud)
+	if err != nil {
+		t.Fatalf("EncodeHeader(VehicleShiftUpDown): %v", err)
+	}
+	vudGot, err := ParseHeader(vudRaw)
+	if err != nil || vudGot.InputMode != InputModeVehicleShiftUpDown || vudGot.InitSysP1 != VehicleShiftUpDownInitSysP1 {
+		t.Fatalf("VehicleShiftUpDown round-trip = %+v, err=%v", vudGot, err)
+	}
+	badMode := v4
+	badMode.InputMode = 6
+	if _, err := EncodeHeader(badMode); err == nil {
+		t.Fatal("expected error for unsupported input mode 6")
+	}
 	badStep := soc
 	badStep.Stepping = 2
 	if _, err := EncodeHeader(badStep); err == nil {
@@ -106,13 +135,17 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 }
 
 func TestLookupSet(t *testing.T) {
-	for _, name := range []string{"vf3", "vf3.zip", "VF3TB.ZIP", "bassdx", "getbass.zip", "getbassdx", "getbassur", "vs215", "vs215o.zip", "vs29815", "vs29915"} {
+	for _, name := range []string{
+		"vf3", "vf3.zip", "VF3TB.ZIP", "bassdx", "getbass.zip", "getbassdx", "getbassur",
+		"vs215", "vs215o.zip", "vs29815", "vs29915",
+		"scud", "scud.zip", "scudau", "scuddx", "scuddxo", "scudplus", "scudplusa", "lemans24", "lemans24.zip",
+	} {
 		if LookupSet(name) == nil {
 			t.Errorf("LookupSet(%q) = nil", name)
 		}
 	}
-	if LookupSet("scud.zip") != nil {
-		t.Error("expected scud.zip (unregistered Step 1.5) to be unsupported")
+	if LookupSet("daytona2.zip") != nil {
+		t.Error("expected daytona2.zip (Step 2.0/2.1) to be unsupported")
 	}
 	if LookupSet("vs2.zip") != nil {
 		t.Error("expected bare vs2.zip (Step 2.0 parent) to stay unsupported")
@@ -121,7 +154,12 @@ func TestLookupSet(t *testing.T) {
 	if len(vs2Clones) != 2 || vs2Clones[0].Name != "vs215" || vs2Clones[1].Name != "vs215o" {
 		t.Fatalf("MergedClones(vs2.zip) = %+v", vs2Clones)
 	}
-	if !HasMergedClones("vs298.zip") || !HasMergedClones("vs2v991.zip") || HasMergedClones("scud.zip") {
+	scudClones := MergedClones("scud.zip")
+	if len(scudClones) != 5 || scudClones[0].Name != "scudau" || scudClones[1].Name != "scuddx" ||
+		scudClones[2].Name != "scuddxo" || scudClones[3].Name != "scudplus" || scudClones[4].Name != "scudplusa" {
+		t.Fatalf("MergedClones(scud.zip) = %+v", scudClones)
+	}
+	if !HasMergedClones("vs298.zip") || !HasMergedClones("vs2v991.zip") || !HasMergedClones("scud.zip") || HasMergedClones("daytona2.zip") {
 		t.Fatal("unexpected HasMergedClones results")
 	}
 	for _, name := range []string{"vs215", "vs215o", "vs29815", "vs29915"} {
@@ -129,6 +167,16 @@ func TestLookupSet(t *testing.T) {
 		if s.Stepping != Stepping15 || s.InputMode != InputModeSoccer {
 			t.Fatalf("%s stepping/mode = (%d,%d), want (%d,%d)", name, s.Stepping, s.InputMode, Stepping15, InputModeSoccer)
 		}
+	}
+	for _, name := range []string{"scud", "scudau", "scuddx", "scuddxo", "scudplus", "scudplusa"} {
+		s := LookupSet(name)
+		if s.Stepping != Stepping15 || s.InputMode != InputModeVehicleShift4 || s.InitSysP1 != VehicleShift4InitSysP1 || s.InitAdcLo != VehicleInitAdcLo {
+			t.Fatalf("%s unexpected header defaults: %+v", name, s)
+		}
+	}
+	lm := LookupSet("lemans24")
+	if lm.Stepping != Stepping15 || lm.InputMode != InputModeVehicleShiftUpDown || lm.InitSysP1 != VehicleShiftUpDownInitSysP1 || lm.InitAdcLo != VehicleInitAdcLo {
+		t.Fatalf("lemans24 unexpected header defaults: %+v", lm)
 	}
 	vf3Clones := MergedClones("vf3")
 	if len(vf3Clones) != 3 || vf3Clones[0].Name != "vf3a" || vf3Clones[1].Name != "vf3c" || vf3Clones[2].Name != "vf3tb" {
@@ -272,4 +320,122 @@ func TestRealROMReferenceSHA256(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestRacingCromPatchAndSoundPadding(t *testing.T) {
+	romDir := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms"
+	// Verify synthetic CROM patch (big-endian at fixed[0x600000+Offset]) and <512 KiB sound padding.
+	okPayload := []byte{0x11, 0x22, 0x33, 0x44}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "r.bin", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(okPayload); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := ROM{Name: "r.bin", Size: int64(len(okPayload)), CRC: crc32.ChecksumIEEE(okPayload)}
+	synth := &Set{
+		Name: "synth-race", Title: "Synthetic Race",
+		Stepping: Stepping15, InputMode: InputModeVehicleShiftUpDown,
+		InitSysP1: VehicleShiftUpDownInitSysP1, InitAdcLo: VehicleInitAdcLo,
+		FixedCrom:    [4]ROM{r, r, r, r},
+		BankedCrom:   [][4]ROM{{r, r, r, r}},
+		SoundPrg:     r,
+		SoundSamples: [2]ROM{r, r},
+		Patches:      []CromPatch{{Offset: 0x0D8C4C, Value: 0x00000002}},
+	}
+	for i := range synth.VROM {
+		synth.VROM[i] = r
+	}
+	built, err := synth.BuildFromZIPs(context.Background(), []*zip.Reader{zr})
+	if err != nil {
+		t.Fatalf("synth BuildFromZIPs: %v", err)
+	}
+	if got := built.Sections[0][0x6D8C4C : 0x6D8C4C+4]; !bytes.Equal(got, []byte{0x00, 0x00, 0x00, 0x02}) {
+		t.Fatalf("patched word = %x, want 00000002", got)
+	}
+	if len(built.Sections[2]) != int(BankBSoundPrgSize) {
+		t.Fatalf("sndPrg len = %d, want %d", len(built.Sections[2]), BankBSoundPrgSize)
+	}
+	if !bytes.Equal(built.Sections[2][:4], okPayload) || !bytes.Equal(built.Sections[2][4:], make([]byte, int(BankBSoundPrgSize)-4)) {
+		t.Fatal("sndPrg was not cleanly zero-padded")
+	}
+	// Real ROM checks for lemans24 patches, Twin Scud LINK ID = SINGLE patches,
+	// and scuddx 256 KiB sound ROM padding.
+	if lmPath := filepath.Join(romDir, "lemans24.zip"); fileExists(lmPath) {
+		lmZip, err := zip.OpenReader(lmPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lmBuilt, err := LookupSet("lemans24").BuildFromZIPs(context.Background(), []*zip.Reader{&lmZip.Reader})
+		_ = lmZip.Close()
+		if err != nil {
+			t.Fatalf("lemans24 BuildFromZIPs: %v", err)
+		}
+		wantPatches := []struct {
+			off  int
+			want []byte
+		}{
+			{0x00082C, []byte{0x7C, 0x05, 0x18, 0x00}},
+			{0x0D8C4C, []byte{0x00, 0x00, 0x00, 0x02}},
+			{0x100A28, []byte{0x7C, 0x08, 0x38, 0x00}},
+			{0x13F210, []byte{0x39, 0x40, 0x00, 0x33}},
+			{0x13F238, []byte{0x39, 0x40, 0x00, 0x23}},
+			{0x13F2C0, []byte{0x38, 0xC0, 0x00, 0x23}},
+			{0x13F418, []byte{0x39, 0x00, 0x00, 0x02}},
+			{0x13FE38, []byte{0x38, 0x84, 0x00, 0x04}},
+			{0x1403E8, []byte{0x4E, 0x80, 0x00, 0x20}},
+			{0x145168, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x145C04, []byte{0x60, 0x00, 0x00, 0x00}},
+		}
+		for _, wp := range wantPatches {
+			if got := lmBuilt.Sections[0][0x600000+wp.off : 0x600000+wp.off+4]; !bytes.Equal(got, wp.want) {
+				t.Fatalf("lemans24 patch 0x%06X = %x, want %x", wp.off, got, wp.want)
+			}
+		}
+	}
+	if scudPath := filepath.Join(romDir, "scud.zip"); fileExists(scudPath) {
+		scZip, err := zip.OpenReader(scudPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer scZip.Close()
+		for _, name := range []string{"scud", "scudau", "scuddx", "scudplus", "scudplusa"} {
+			set := LookupSet(name)
+			built, err := set.BuildFromZIPs(context.Background(), []*zip.Reader{&scZip.Reader})
+			if err != nil {
+				t.Fatalf("%s BuildFromZIPs: %v", name, err)
+			}
+			fixedCrom := built.Sections[0][0x600000:]
+			idx := bytes.Index(fixedCrom, []byte("M3SEGA"))
+			if idx < 0 || idx+0x1E >= len(fixedCrom) {
+				t.Fatalf("%s missing M3SEGA defaults table in FixedCrom", name)
+			}
+			if got := fixedCrom[idx+0x1E]; got != 0x00 {
+				t.Fatalf("%s M3SEGA+0x1E (LINK ID) = 0x%02x, want 0x00 (SINGLE)", name, got)
+			}
+			if name == "scuddx" {
+				if len(built.Sections[2]) != int(BankBSoundPrgSize) {
+					t.Fatalf("scuddx sndPrg len = %d, want %d", len(built.Sections[2]), BankBSoundPrgSize)
+				}
+				if !bytes.Equal(built.Sections[2][256<<10:], make([]byte, 256<<10)) {
+					t.Fatal("scuddx sndPrg upper 256 KiB tail is not zero-padded")
+				}
+			}
+		}
+	}
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }

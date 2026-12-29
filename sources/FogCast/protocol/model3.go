@@ -13,6 +13,30 @@ const (
 	Model3ImageHeader            = "X-FogCast-Model3-Image"
 )
 
+func model3Interfaces() []RuntimeContract {
+	return []RuntimeContract{
+		{ID: Model3LoaderInterface, Major: 1},
+		{ID: "fes.memory.hps-ddr", Major: 1},
+		{ID: "fes.fabric.de25-hps-window", Major: 1},
+	}
+}
+
+// The Model 3 loader stages the whole game before launch. There is no
+// removable media unit to match when the launcher opens the display.
+func model3Display(p *CorePackageStatus) bool {
+	if p.CoreID == "" || p.ProgrammingProfile != Model3Profile ||
+		p.ABI.ID != "fes.computer" || p.ABI.Major != 1 ||
+		!activeInterface(p, RuntimeContract{ID: "fes.fabric.video.display-plane", Major: 1}) {
+		return false
+	}
+	for _, req := range model3Interfaces() {
+		if !activeInterface(p, req) {
+			return false
+		}
+	}
+	return true
+}
+
 // DeclaresModel3 reports whether a core descriptor is a DE25 Sega Model 3
 // package carrying the required host loader contract.
 func DeclaresModel3(d corepackage.Descriptor) bool {
@@ -23,11 +47,7 @@ func DeclaresModel3(d corepackage.Descriptor) bool {
 		d.ABI.ID != "fes.computer" || d.ABI.Major != 1 {
 		return false
 	}
-	for _, req := range []RuntimeContract{
-		{ID: Model3LoaderInterface, Major: 1},
-		{ID: "fes.memory.hps-ddr", Major: 1},
-		{ID: "fes.fabric.de25-hps-window", Major: 1},
-	} {
+	for _, req := range model3Interfaces() {
 		if !declaresRequired(d, req) {
 			return false
 		}

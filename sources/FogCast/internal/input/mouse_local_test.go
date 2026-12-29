@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/fes-system/fes/sources/software/internal/bridge"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 	"net"
 	"testing"
 	"time"
@@ -51,5 +52,85 @@ func TestLocalMouseStrictSequence(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("local close")
+	}
+}
+
+// While one report is on its way to the core, those behind it wait. They must
+// go out as one, in order around a change of buttons, with no motion lost.
+func TestLocalMouseMergesReportsThatWaited(t *testing.T) {
+	writes := make(chan mouseWrite, 128)
+	entered, release := make(chan struct{}, 128), make(chan struct{})
+	mouse := &mouseSink{poster: func(_ context.Context, _ string, g uint64, x, y int16, b uint8) error {
+		entered <- struct{}{}
+		<-release
+		writes <- mouseWrite{x, y, b, g}
+		return nil
+	}}
+	sink := &controllerPortsSink{mouse: mouse}
+	c := newTargetControllerWithSink("127.0.0.1:0", sink)
+	c.ports = sink
+	c.ObserveCore(func(context.Context) (CoreObservation, error) {
+		return CoreObservation{Active: true, Mouse: &MouseBinding{"pkg", 7}}, nil
+	})
+	path := localSocketPath(t, "mouse.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			c.readLocal(ctx, conn, false)
+		}
+	}()
+	peer, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	seq := uint32(0)
+	send := func(dx, dy int16, buttons uint8) {
+		t.Helper()
+		seq++
+		e := remoteinput.MouseEvent(dx, dy, buttons)
+		if err := bridge.WriteFrame(peer, protocol.InputFrame{
+			Header: protocol.InputHeader{Type: protocol.InputTypeInput, Session: 1}, Seq: seq,
+			Device: uint8(e.Device), Kind: uint8(e.Kind), Action: uint8(e.Action), Code: uint16(e.Code), Value: e.Value,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(1, 0, 0)
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first report not delivered")
+	}
+	for i := 0; i < 20; i++ {
+		send(2, -1, 0)
+	}
+	send(0, 0, 1)
+	send(0, 0, 0)
+	for i := 0; i < 10; i++ {
+		send(-3, 1, 0)
+	}
+	close(release)
+	want := []mouseWrite{{1, 0, 0, 7}, {40, -20, 0, 7}, {0, 0, 1, 7}, {-30, 10, 0, 7}}
+	for i, w := range want {
+		select {
+		case got := <-writes:
+			if got != w {
+				t.Fatalf("report %d: got %v want %v", i, got, w)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("report %d missing", i)
+		}
+	}
+	select {
+	case extra := <-writes:
+		t.Fatalf("extra report %v", extra)
+	case <-time.After(50 * time.Millisecond):
 	}
 }

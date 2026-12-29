@@ -276,3 +276,49 @@ func TestSessionDisplayAdmitsMisterShell(t *testing.T) {
 		t.Fatal("incomplete fes.mister-shell display admitted without DDR/scanout")
 	}
 }
+
+func TestModel3SessionDisplayWithoutRemovableMedia(t *testing.T) {
+	b := DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 3}
+	p := CorePackageStatus{
+		PackageID: b.PackageID, Generation: b.Generation,
+		CoreID: "test.arcade", ProgrammingProfile: Model3Profile,
+		ABI: RuntimeContract{ID: "fes.computer", Major: 1},
+		ActiveInterfaces: []RuntimeInterface{
+			{ID: Model3LoaderInterface, Major: 1},
+			{ID: "fes.memory.hps-ddr", Major: 1},
+			{ID: "fes.fabric.de25-hps-window", Major: 1},
+			{ID: "fes.video.session-display", Major: 1},
+			{ID: "fes.fabric.video.display-plane", Major: 1},
+			{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
+		},
+	}
+	s := Status{State: StateActive, Development: true, CorePackage: &p}
+	if !b.MatchesSessionDisplay(s) {
+		t.Fatal("Model 3 display rejected without a removable medium")
+	}
+	p.CoreID = Model3Core
+	for i, iface := range p.ActiveInterfaces {
+		if iface.ID == "fes.fabric.de25-scanout" {
+			continue // DDR already satisfies the generic session display check.
+		}
+		p.ActiveInterfaces[i].Major++
+		if b.MatchesSessionDisplay(s) {
+			t.Errorf("admitted incompatible %s", iface.ID)
+		}
+		p.ActiveInterfaces[i] = iface
+	}
+	p.ActiveInterfaces[0].ID = "unrelated.loader"
+	if b.MatchesSessionDisplay(s) {
+		t.Error("core name and display plane alone admitted an unrelated loader")
+	}
+	p.ActiveInterfaces[0].ID = Model3LoaderInterface
+	p.ProgrammingProfile = "de10-linux-computer-v1"
+	if b.MatchesSessionDisplay(s) {
+		t.Error("admitted a different programming profile")
+	}
+	p.ProgrammingProfile = Model3Profile
+	b.Generation++
+	if b.MatchesSessionDisplay(s) {
+		t.Error("stale generation admitted")
+	}
+}

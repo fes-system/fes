@@ -710,7 +710,15 @@ func isDefaultOfficialSource(s corecatalog.Source) bool {
 	return true
 }
 
+// loadCatalogSources reads the saved sources. The built-in sources are always
+// there: the file holds only whether each is on.
 func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, error) {
+	experimental := corecatalog.ExperimentalSource()
+	sources, err := loadOtherCatalogSources(path, defaultChannel, &experimental)
+	return append(sources, experimental), err
+}
+
+func loadOtherCatalogSources(path, defaultChannel string, experimental *corecatalog.Source) ([]corecatalog.Source, error) {
 	chFallback := normalizeUpdateChannel(defaultChannel)
 	official := corecatalog.DefaultOfficialSource(chFallback)
 	if strings.TrimSpace(path) == "" {
@@ -732,6 +740,10 @@ func loadCatalogSources(path, defaultChannel string) ([]corecatalog.Source, erro
 	parsed := make([]corecatalog.Source, 0, len(entries))
 	for _, entry := range entries {
 		entryID := strings.TrimSpace(entry.ID)
+		if entryID == corecatalog.ExperimentalSourceID {
+			experimental.Enabled = entry.Enabled
+			continue
+		}
 		if entryID == corecatalog.OfficialSourceID || entry.Official {
 			if strings.TrimSpace(entry.BaseURL) == "" && strings.TrimSpace(entry.PublicKeyHex) == "" && len(entry.ChannelURLs) == 0 {
 				official.Enabled = entry.Enabled
@@ -782,6 +794,10 @@ func saveCatalogSources(path string, states []catalogmanager.SourceState) error 
 				Official: true,
 				Enabled:  s.Enabled,
 			})
+			continue
+		}
+		if s.ID == corecatalog.ExperimentalSourceID {
+			entries = append(entries, catalogSourceFileEntry{ID: s.ID, Enabled: s.Enabled})
 			continue
 		}
 		entries = append(entries, catalogSourceFileEntry{

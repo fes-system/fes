@@ -264,11 +264,12 @@ name the disk formats, `fes.media.spectrum-disk-plus3` 1.0 and
 restores, `fes.media.spectrum-snapshot`, `-128` and `-plus3` 1.0; a package
 without the setting declares at most one controller), `fes.atari-st` (the shell
 plus relative mouse and the floppy with its write and geometry interfaces),
-`fes.c64` (the shell plus the read-only `fes.media.c64-disk` 1.0) and
+`fes.c64` (the shell plus `fes.media.c64-disk` 1.0, with
+`fes.media.c64-disk-write` and `fes.media.c64-tape` on the standalone
+family package) and
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable
 `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0 and
-`fes.pcxt.machine` 1.0, on `fes.computer` 1.1; the other machines
-declare 1.0). A core that holds a whole machine family adds
+`fes.pcxt.machine` 1.0 on `fes.computer` 1.1). A core that holds a whole machine family adds
 `fes.persistence.words` 1.0 and `fes.machine.model` 1.0 (model and memory size,
 saved per game and restored while the core is held in reset) on 1.1. The same interfaces under another core id, or in another
 combination, are admitted the same way.
@@ -793,6 +794,21 @@ or unreadable. Host unit tests (`mpu401_tsf_test`, `protocol_test`,
 `native_hardware_test`) pass; exact-head DE10/DE25 software HIL runs against
 the merged PR #692 MPU-401 `.fcore` packages.
 
+For DE25 `pc386` packages declaring optional `fes.fabric.pc386-net` `1.0`,
+`Pc386NetService` services the paravirtualized Ethernet frame ring
+(`0x300`–`0x30F`, IRQ 10, HPS DDR window `[0x025A0000, 0x025C0000)`, 16-slot TX
+and RX rings, paired with the Crynwr DOS packet driver `FESPKT.COM`).
+`load_library_core` accepts an optional
+`"net": {"mode": "off"|"nat"|"ipx_client"|"ipx_server"|"udp_l2", "remote": string, "listen_port": uint16, "mac": string}`
+object. Mode `nat` provides user-mode ARP, DHCP (`10.0.2.15/24`, router
+`10.0.2.2`, DNS proxy `10.0.2.3`), ICMP echo (local + unprivileged
+`SOCK_DGRAM` `IPPROTO_ICMP` fallback), and non-blocking UDP/TCP NAT flows.
+Modes `ipx_client` and `ipx_server` speak the wire-compatible DOSBox `IPXNET`
+UDP protocol across Ethernet II (`0x8137`), raw Novell 802.3, and 802.2 LLC
+frames; `udp_l2` tunnels raw Ethernet frames over UDP. Host unit tests
+(`pc386_net_test`, `pc386_net_service_test`, `protocol_test`,
+`production_hardware_test`) and Verilator co-sim (`net_bridge_tb`) pass;
+exact-head DE25 kit HIL (`FESPKT.COM` + `NETTEST.COM`) is pending.
 For DE25 `pc386` packages declaring the optional `fes.fabric.pc386-serial` `1.0`
 interface (64 KiB persistent non-cacheable RW window at `0x02580000..0x0258FFFF`),
 `Pc386SerialWindow` (lock-free TX/RX ring and modem-line view), `HayesModem`

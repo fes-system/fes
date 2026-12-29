@@ -176,6 +176,7 @@ func (c *Client) CoreLibrary(ctx context.Context) (CoreLibrary, error) {
 			Name:          strings.TrimSpace(packageInfo.Descriptor.Core.Name),
 			Version:       strings.TrimSpace(packageInfo.Descriptor.Core.Version),
 			Compatibility: strings.TrimSpace(packageInfo.Compatibility),
+			Descriptor:    packageInfo.Descriptor,
 		})
 	}
 	return result, nil

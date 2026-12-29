@@ -89,18 +89,14 @@ func (c *initialTargetControl) LoadLibraryCore(context.Context, string, string, 
 	c.t.Fatal("non-atomic library load")
 	return misterruntime.Protocol2Response{}, nil
 }
-func (c *initialTargetControl) LoadROMSlotComposedCore(context.Context, string, string, []misterruntime.SlotExpansionPath, string, expansion.SlotComposition, string, corepackage.ROMLinkIdentity) (misterruntime.Protocol2Response, error) {
-	c.t.Fatal("diskless slot dispatch")
-	return misterruntime.Protocol2Response{}, nil
-}
 func (c *initialTargetControl) LoadROMLinkedCoreWithInitialMedia(ctx context.Context, path, id, root, expansionPath, payload string, composition *expansion.Composition, programmed string, link corepackage.ROMLinkIdentity, initial *misterruntime.InitialMediaRequest) (misterruntime.Protocol2Response, error) {
 	if c.kind != "plain" || root != misterruntime.CoreDataRoot {
 		c.t.Fatal("wrong plain dispatch")
 	}
 	return c.finishInitial(ctx, path, id, programmed, link, nil, nil, initial)
 }
-func (c *initialTargetControl) LoadROMSlotComposedCoreWithInitialMedia(ctx context.Context, path, id string, paths []misterruntime.SlotExpansionPath, payload string, composition expansion.SlotComposition, programmed string, link corepackage.ROMLinkIdentity, initial *misterruntime.InitialMediaRequest) (misterruntime.Protocol2Response, error) {
-	if c.kind != "slot" || len(paths) != 1 {
+func (c *initialTargetControl) LoadROMSlotComposedCore(ctx context.Context, path, id string, paths []misterruntime.SlotExpansionPath, payload string, composition expansion.SlotComposition, programmed string, link corepackage.ROMLinkIdentity, gameID string, initial *misterruntime.InitialMediaRequest) (misterruntime.Protocol2Response, error) {
+	if gameID != "" || c.kind != "slot" || len(paths) != 1 {
 		c.t.Fatal("wrong slot dispatch")
 	}
 	return c.finishInitial(ctx, path, id, programmed, link, &composition, nil, initial)

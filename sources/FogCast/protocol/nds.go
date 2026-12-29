@@ -27,7 +27,7 @@ func DeclaresNDS(d corepackage.Descriptor) bool {
 			capture = true
 		}
 	}
-	return capture && (d.Format == 2 || d.Format == 6) && d.Core.ID == NDSCore &&
+	return capture && (d.Format == 2 || d.Format == 6) && d.Core.ID != "" &&
 		d.Target.Platform == "de25_nano" && d.Target.ProgrammingProfile == NDSProfile &&
 		ComputerABI(d.ABI.ID, d.ABI.Major, d.ABI.Minor) &&
 		declaresRequired(d, RuntimeContract{ID: NDSLoaderInterface, Major: 1}) &&
@@ -109,7 +109,7 @@ func parseNDSCard(value string) (*NDSCard, bool) {
 // NDSActive identifies a DS session with the loader and both memory contracts.
 // DS backup is separate from removable media units.
 func NDSActive(p *CorePackageStatus) bool {
-	return activeComputer(p) && p.CoreID == NDSCore && p.ProgrammingProfile == NDSProfile && len(p.MediaUnits) == 0 &&
+	return activeComputer(p) && p.CoreID != "" && p.ProgrammingProfile == NDSProfile && len(p.MediaUnits) == 0 &&
 		activeInterface(p, RuntimeContract{ID: NDSLoaderInterface, Major: 1}) &&
 		activeInterface(p, RuntimeContract{ID: "fes.memory.hps-ddr", Major: 1}) &&
 		activeInterface(p, RuntimeContract{ID: "fes.fabric.de25-hps-window", Major: 1})

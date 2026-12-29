@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
@@ -310,6 +311,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			}
 			a.factoryResetLocked()
 		}
+	case settingsPowerRestart, settingsPowerShutDown:
+		if cmd == CmdSelect {
+			a.selectPowerLocked(id)
+		}
 	case "add-target":
 		if cmd == CmdSelect {
 			a.addSettingsTargetLocked()
@@ -358,6 +363,12 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdLeft || cmd == CmdRight || cmd == CmdSelect {
 			a.setUpdateChannelLocked(nextUpdateChannel(a.updateChannel))
 		}
+	case "experimental-cores":
+		if cmd == CmdLeft || cmd == CmdRight || cmd == CmdSelect {
+			if src, ok := a.findCatalogSourceLocked(corecatalog.ExperimentalSourceID); ok {
+				a.toggleCatalogSourceEnabledLocked(src)
+			}
+		}
 	case "themes-installed":
 		if cmd == CmdSelect {
 			a.openSettingsSectionLocked(settingsSectionDisplay)
@@ -399,6 +410,8 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.handleCatalogSourceRowLocked(cmd, id, sourceID)
 		} else if index, field, ok := parseSettingsTargetRowID(id); ok {
 			a.handleSettingsTargetEntryLocked(cmd, index, field)
+		} else if index, choice, ok := parseSettingsFolderChoiceID(id); ok {
+			a.handleSettingsFolderChoiceLocked(cmd, index, choice)
 		} else if index, ok := parseSettingsLibraryRowID(id); ok {
 			a.handleSettingsLibraryEntryLocked(cmd, index)
 		} else if index, ok := parseSettingsFirmwareRowID(id); ok && cmd == CmdSelect {

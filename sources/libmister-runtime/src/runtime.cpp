@@ -849,7 +849,8 @@ public:
 		const Pc386MidiConfig* midi = nullptr,
 		const Model3LaunchFiles* model3 = nullptr,
 		const NdsLaunchFiles* nds = nullptr,
-		const Pc386SerialConfig* serial = nullptr)
+		const Pc386SerialConfig* serial = nullptr,
+		const Pc386NetConfig* net = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -977,7 +978,15 @@ public:
 				(DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfaceMediaAtaDiskID) ||
 				DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfaceMediaAtapiCdID)) &&
 				!DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfacePersistenceWordsID);
-			Error prepared = hardware_.PrepareCoreData(package.get(), data_root, disks_only ? "" : game_id, &data);
+			const bool slot_game = composition && !game_id.empty();
+			Error prepared;
+			if (slot_game && (descriptor.abi.major != 1 || descriptor.abi.minor != 1 ||
+				!DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfacePersistenceWordsID) ||
+				!DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfaceMachineModelID))) {
+				prepared = {ErrorCode::unsupported_interface, "slotted game requires a machine model record", "admission"};
+			} else {
+				prepared = hardware_.PrepareCoreData(package.get(), data_root, disks_only ? "" : game_id, &data);
+			}
 			if (prepared.ok() && disk != nullptr)
 				prepared = hardware_.PrepareAtaDisk(package.get(), game_id, *disk);
 			if (prepared.ok() && floppies != nullptr && !floppies->empty())
@@ -988,6 +997,8 @@ public:
 				prepared = hardware_.PreparePc386Midi(package.get(), *midi);
 			if (prepared.ok() && serial != nullptr)
 				prepared = hardware_.PreparePc386Serial(package.get(), *serial);
+			if (prepared.ok() && net != nullptr)
+				prepared = hardware_.PreparePc386Net(package.get(), *net);
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -1555,9 +1566,11 @@ public:
 			return Invalid("invalid relative mouse input");
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (busy_ || !started_ || pending_fault_generation_ != 0 || status_.state != State::running_development)
+			if (busy_ || !started_ || pending_fault_generation_ != 0)
 				return Busy("mouse session is not available");
-			if (generation != active_generation_ || generation != status_.generation || package_id != status_.active_package.package_id)
+			// With no core running the caller's generation is over for good. Busy
+			// would tell it to try again.
+			if (status_.state != State::running_development || generation != active_generation_ || generation != status_.generation || package_id != status_.active_package.package_id)
 				return Invalid("mouse package or generation changed");
 			if (!DeclaresComputerInterface(status_.active_package.descriptor, FesComputerInterfaceMouseRelativeID) &&
 				!(status_.active_package.descriptor.abi.id == "fes.core" &&
@@ -1680,7 +1693,8 @@ public:
 			!ValidPackageId(binding.base_media_id) || generation == 0 || binding.unit != unit ||
 			(unit == native::generated::FesComputerPcFloppyUnitA || unit == native::generated::FesComputerPcFloppyUnitB ?
 				!native::PcFloppySizeAdmitted(size) :
-				unit != 0 || (size != native::generated::FesComputerPcxtFloppyBytes && !native::InferAtariStGeometry(size))) ||
+				unit != 0 || (size != native::generated::FesComputerC64DiskBytes &&
+					size != native::generated::FesComputerPcxtFloppyBytes && !native::InferAtariStGeometry(size))) ||
 			!ValidLibraryGameId(binding.game_id))
 			return Invalid("invalid library media request");
 		std::string system, core;
@@ -3488,10 +3502,11 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 	const std::vector<InitialComputerMedia>* floppies,
 	const Pc386CdImage* cd_image,
 	const Pc386MidiConfig* midi,
-	const Pc386SerialConfig* serial)
+	const Pc386SerialConfig* serial,
+	const Pc386NetConfig* net)
 {
 	if (!ValidAbsolutePath(root)) return Invalid("invalid core-data root");
-	if (initial_media && (disk || floppies || cd_image || midi || serial || game_id.empty() || initial_media->binding.game_id != game_id))
+	if (initial_media && (disk || floppies || cd_image || midi || serial || net || game_id.empty() || initial_media->binding.game_id != game_id))
 		return Invalid("initial_media game_id must match request game_id");
 	const Error disks = CheckLaunchDisks(game_id, disk, floppies, cd_image);
 	if (!disks.ok()) return disks;
@@ -3511,7 +3526,22 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 		if (serial->mode == "tcp_listen" && (!serial->remote.empty() || serial->listen_port == 0))
 			return Invalid("serial mode 'tcp_listen' requires listen_port and forbids remote");
 	}
-	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi, nullptr, nullptr, serial);
+	if (net) {
+		if (net->mode != "off" && net->mode != "nat" &&
+			net->mode != "ipx_client" && net->mode != "ipx_server" && net->mode != "udp_l2")
+			return Invalid("net mode must be one of: off, nat, ipx_client, ipx_server, udp_l2");
+		if (net->mode == "off" && (!net->remote.empty() || net->listen_port != 0 || !net->mac.empty()))
+			return Invalid("net mode 'off' cannot set remote, listen_port, or mac");
+		if (net->mode == "nat" && (!net->remote.empty() || net->listen_port != 0))
+			return Invalid("net mode 'nat' cannot set remote or listen_port");
+		if (net->mode == "ipx_client" && (net->remote.empty() || net->listen_port != 0))
+			return Invalid("net mode 'ipx_client' requires remote and forbids listen_port");
+		if (net->mode == "ipx_server" && (!net->remote.empty() || net->listen_port == 0))
+			return Invalid("net mode 'ipx_server' requires listen_port and forbids remote");
+		if (net->mode == "udp_l2" && (net->remote.empty() || net->listen_port == 0))
+			return Invalid("net mode 'udp_l2' requires remote and listen_port");
+	}
+	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi, nullptr, nullptr, serial, net);
 }
 Error Runtime::LoadLibraryPartsCore(const std::string& directory, const std::string& id,
 	const std::string& root, const CoreCompositionRequest& request)
@@ -3533,8 +3563,19 @@ Error Runtime::LoadROMLibraryCore(const std::string& directory, const std::strin
 	return impl_->LoadCore(directory, id, root, nullptr, path, "", &link, nullptr, initial_media, game_id);
 }
 Error Runtime::LoadROMComposedCore(const std::string& directory, const std::string& id,
-	const CoreCompositionRequest& request, const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media)
-{ return impl_->LoadCore(directory, id, "", &request, path, "", &link, nullptr, initial_media); }
+	const CoreCompositionRequest& request, const std::string& path, const CoreROMLink& link,
+	const InitialComputerMedia* initial_media, const std::string& root, const std::string& game_id)
+{
+	if (!root.empty() || !game_id.empty()) {
+		if (!ValidAbsolutePath(root) || !native::ValidLibraryGameID(game_id) ||
+			request.expansions.empty() || request.composition.expansions.empty() ||
+			!request.expansion_path.empty() || !request.parts.empty() || request.has_static_selection)
+			return Invalid("slotted game requires a core-data root, game ID and indexed cards");
+		if (initial_media && initial_media->binding.game_id != game_id)
+			return Invalid("initial_media game_id must match request game_id");
+	}
+	return impl_->LoadCore(directory, id, root, &request, path, "", &link, nullptr, initial_media, game_id);
+}
 
 Error Runtime::LoadFirmwareCore(const std::string& directory, const std::string& id,
 	const std::string& root, const std::string& path, const CoreROMLink& link,

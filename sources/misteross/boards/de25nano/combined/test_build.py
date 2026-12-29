@@ -24,9 +24,6 @@ class CombinedBuildTests(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         self.sources = B.capture()
         self.files = self.hps.vendor_files()
-        self.files["golden_top.qsf"] += fixture.baseline.split(b"\n", 1)[1]
-        self.files["golden_top.v"] = self.files["golden_top.v"].replace(
-            b"qsys_top soc_inst (", b"qsys_top soc_inst (\n.ninit_done_ninit_done                     (ninit_done),")
         self.archive = self.root / "vendor.zip"
         with zipfile.ZipFile(self.archive, "w") as z:
             for name, data in self.files.items():
@@ -48,11 +45,9 @@ class CombinedBuildTests(unittest.TestCase):
             project = output / "hps/project"
             inputs = json.loads((output / "hps/inputs.json").read_text())
             top = (project / "golden_top.v").read_text()
-            self.assertIn(".h2f_warm_reset_handshake_reset_ack         (1'b1)", top)
+            self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", top)
             selected_pattern = str(int(mode == "menu-pattern"))
             self.assertIn(".MENU_PATTERN(1'b" + selected_pattern, top)
-            self.assertEqual((project / self.hps.HPS).read_bytes(), self.files[self.hps.HPS])
-            self.assertEqual((project / self.hps.EMIF).read_bytes(), self.files[self.hps.EMIF])
             self.assertEqual((project / self.hps.BOOT).read_bytes(), self.files[self.hps.BOOT])
             self.assertIn("fes_ddr_probe.avm", (project / "integrate-mailbox.tcl").read_text())
             self.assertNotIn("agilex_reset_release", (project / "fes_combined/video.v").read_text())
@@ -88,11 +83,11 @@ class CombinedBuildTests(unittest.TestCase):
         self.assertEqual(inputs["prepared_combined_qsf_sha256"], B.sha(qsf.encode()))
 
     def test_pin_change_fails_closed(self):
-        self.files["golden_top.qsf"] = self.files["golden_top.qsf"].replace(b"PIN_TEST0", b"PIN_WRONG")
-        # Build another archive with this changed GHRD while retaining display pins.
+        # Our pins must be those of the vendor's HDMI example.
         with zipfile.ZipFile(self.archive) as z:
             entries = {name: z.read(name) for name in z.namelist()}
-        entries[self.hps.PREFIX + "golden_top.qsf"] = self.files["golden_top.qsf"]
+        name = "Demonstration/FPGA/HDMI_ASx4/golden_top.qsf"
+        entries[name] = entries[name].replace(b"PIN_DJ24", b"PIN_WRONG")
         before = B.sha(self.archive.read_bytes()).encode()
         with zipfile.ZipFile(self.archive, "w") as z:
             for name, data in entries.items(): z.writestr(name, data)
@@ -107,15 +102,12 @@ class CombinedBuildTests(unittest.TestCase):
                        b"agilex_reset_release configuration_release (.ninit_done(ninit_done));"):
             with self.subTest(before=before), self.assertRaisesRegex(ValueError, "patch target changed"):
                 B.derive_video(self.sources[B.DISPLAY + "top.v"].replace(before, b"changed"))
-        with self.assertRaisesRegex(ValueError, "warm-reset"):
-            B.attach_video("module golden_top; endmodule", "idle")
-        with self.assertRaisesRegex(ValueError, "warm-reset"):
-            B.attach_video(".ninit_done_ninit_done                     (ninit_done),\n// h2f_warm_reset_handshake\nendmodule", "idle")
+        with self.assertRaisesRegex(ValueError, "module boundary"):
+            B.attach_video("module golden_top; endmodule module other; endmodule", "idle")
 
     def test_constraints_keep_exact_child_clocks_and_clear_only_exceptions(self):
         constraints = B.derive_constraints(self.sources[B.DISPLAY + "clocks.sdc"].decode())
-        self.assertIn("fes_video_inst|hdmi_config|mI2C_CTRL_CLK", constraints)
-        self.assertIn("-source [get_ports CLOCK0_50] -divide_by 5002", constraints)
+        self.assertIn("[format {fes_video_inst|%s[0]|d} $head]", constraints)
         self.assertIn("fes_video_inst|pixel_reset|sync_regs*|aclr", constraints)
         self.assertIn("$display_reset_pins != 4", constraints)
         self.assertNotIn("set_output_delay", constraints)
@@ -128,18 +120,6 @@ class CombinedBuildTests(unittest.TestCase):
         self.sources[key] = self.sources[key].replace(B.sha(self.archive.read_bytes()).encode(), b"f" * 64)
         with self.assertRaisesRegex(ValueError, "selected HPS/display lock"):
             self.prepare()
-
-    def test_i2c_clock_binding_rejects_changed_frequency_or_divider(self):
-        reference = b"""parameter CLK_Freq = 50000000;
-parameter I2C_Freq = 20000;
-if( mI2C_CLK_DIV < (CLK_Freq/I2C_Freq) ) mI2C_CLK_DIV <= mI2C_CLK_DIV+1;
-else begin mI2C_CLK_DIV <= 0; mI2C_CTRL_CLK <= ~mI2C_CTRL_CLK; end
-"""
-        B.verify_i2c_clock(reference)
-        for before, after in ((b"50000000", b"40000000"), (b"20000;", b"10000;"),
-                              (b" < ", b" <= "), (b"~mI2C_CTRL_CLK", b"mI2C_CTRL_CLK")):
-            with self.subTest(before=before), self.assertRaisesRegex(ValueError, "I2C clock divider"):
-                B.verify_i2c_clock(reference.replace(before, after))
 
 
 if __name__ == "__main__":

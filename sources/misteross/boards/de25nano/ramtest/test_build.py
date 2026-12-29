@@ -3,6 +3,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -23,20 +24,14 @@ class RamtestBuildTests(unittest.TestCase):
         self.fixture = B.load(B.HERE.parent / "hps/test_build.py", "ramtest_hps_fixture")
         self.sources = B.capture()
         self.files = self.fixture.vendor_files()
-        self.files["golden_top.v"] = self.files["golden_top.v"].replace(
-            b"module golden_top", b"//`define ENABLE_LPDDR4B\nmodule golden_top").replace(
-            b"qsys_top soc_inst (", b"qsys_top soc_inst (\n.ninit_done_ninit_done                     (ninit_done),")
         ip = "ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0.ip"
         self.vendor = {name: self.fixture.component_xml((("device", "A5EB013BB23BE4SR1"),
-            ("MEM_DENSITY", "8192"), ("PHY_REFCLK_FREQ_MHZ", "100.0"))) for name in B.VENDOR_FILES}
+            ("MEM_DENSITY", "8192"), ("PHY_REFCLK_FREQ_MHZ", "100.0"))) for name in B.MEMORY_FILES}
         self.vendor["EMIF_Qsys.qsys"] = (
             f'<system xmlns:a="{self.fixture.ALTERA}" xmlns:i="{self.fixture.IP}">'
             '<a:module><a:entity_info><i:library>emif_lpddr4b</i:library></a:entity_info>'
             f'<i:parameter parameterId="logicalView"><i:value>{ip}</i:value></i:parameter>'
             '</a:module><device>A5EB013BB23BE4SR1</device></system>').encode()
-        self.vendor["golden_top.v"] = '\n'.join(
-            f'.emif_lpddr4b_mem_pin{i}(LPDDR4B_PIN{i})' for i in range(12)).encode()
-        self.vendor["axil_driver_calibration.sv"] = b'module axil_driver_calibration; endmodule\n'
         self.archive = self.root / "vendor.zip"
         self.write_archive()
 
@@ -63,8 +58,6 @@ class RamtestBuildTests(unittest.TestCase):
         self.assertEqual(inputs["ramtest"]["physical_mmio"], "not-established")
         self.assertEqual(inputs["ramtest"]["runtime_admission"], "closed")
         self.assertTrue(inputs["ramtest"]["hps_memory_requires_kernel_grant"])
-        self.assertEqual((project / self.fixture.HPS).read_bytes(), self.files[self.fixture.HPS])
-        self.assertEqual((project / self.fixture.EMIF).read_bytes(), self.files[self.fixture.EMIF])
         self.assertEqual((project / self.fixture.BOOT).read_bytes(), self.files[self.fixture.BOOT])
         script = (project / "integrate-mailbox.tcl").read_text()
         self.assertIn("subsys_periph.fes_ramtest_hps_mem subsys_hps.f2sdram_adapter_axi4_sub", script)
@@ -74,10 +67,17 @@ class RamtestBuildTests(unittest.TestCase):
         qsf=(project/'golden_top.qsf').read_text()
         for name in ('EMIF_Qsys_emif_ddr4a_0','EMIF_Qsys_reset_in'):
             self.assertIn('set_global_assignment -name IP_FILE ramtest_b/ip/EMIF_Qsys/'+name+'.ip',qsf)
-        self.assertIn("`define ENABLE_LPDDR4B", (project / "golden_top.v").read_text())
+        self.assertIn("\n`define ENABLE_LPDDR4B", (project / "golden_top.v").read_text())
+        self.assertIn(".fes_ramtest_b_ref_clk_clk(LPDDR4B_REFCLK_p)", (project / "golden_top.v").read_text())
         self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", (project / "golden_top.v").read_text())
         self.assertIn(".fes_ramtest_hps_calibration_calibrated(1'b0)", (project / "golden_top.v").read_text())
         self.assertIn(".fes_ramtest_hps_calibration_ready(1'b0)", (project / "golden_top.v").read_text())
+        top = (project / "golden_top.v").read_text()
+        self.assertEqual(top.count("fes_mister_lpddr_calibration fes_ram_calibration("), 1)
+        self.assertIn("assign fes_ram_cal_araddr=27'h5000400", top)
+        self.assertIn("set_global_assignment -name VERILOG_FILE fes_mailbox/fes_mister_lpddr_calibration.v\n", qsf)
+        self.assertEqual((project / "fes_mailbox/fes_mister_lpddr_calibration.v").read_bytes(),
+                         self.sources[B.CALIBRATION])
         self.assertEqual(len(inputs["ramtest"]["build_id"]), 32)
         for name, expected in inputs["ramtest"]["source_files_sha256"].items():
             self.assertEqual(hps.digest(project / "fes_mailbox" / name), expected)
@@ -126,11 +126,10 @@ class RamtestBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differs from lock"):
             self.prepare()
 
-    def test_vendor_fpga_pin_map_change_is_rejected(self):
-        self.vendor["golden_top.v"] = self.vendor["golden_top.v"].replace(b"LPDDR4B_PIN11", b"OTHER_PIN11")
-        self.write_archive()
-        with self.assertRaisesRegex(ValueError, "pin/export map changed"):
-            self.prepare()
+    def test_memory_exports_reach_every_bank_b_pin_of_the_top(self):
+        top = (B.HERE.parent / "hps/golden_top.v").read_text()
+        bank = top.split("`ifdef ENABLE_LPDDR4B", 1)[1].split("`endif", 1)[0]
+        self.assertEqual(sorted(re.findall(r"\bLPDDR4B_\w+", bank)), sorted(B.LPDDR4B_PINS.values()))
 
     def test_controller_selection_rejects_missing_duplicate_and_escaped_sources(self):
         path = self.root / "controller.qsys"

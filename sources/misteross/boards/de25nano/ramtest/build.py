@@ -22,11 +22,23 @@ LOCAL=('build.py','scan.v','endpoint.v','sdram.v','sdram_endpoint.v',
        'fes_de25_ramtest_hw.tcl','fes_de25_sdram_ramtest_hw.tcl',
        'emif-b.tcl','integrate.tcl','clocks.sdc',
        'generated/fes_de25_ramtest.vh','generated/fes_de25_ramtest.hpp')
+# Our reader of the LPDDR4B controller's calibration status, and where it reads.
+CALIBRATION=BOARD+'mister_shell/fes_mister_lpddr_calibration.v'
+CALIBRATION_STATUS="27'h5000400"
 VENDOR_PREFIX='Demonstration/FPGA/RTL_LPDDR4_AXI4_Test/'
-VENDOR_FILES=('EMIF_Qsys.qsys','golden_top.v','axil_driver_calibration.sv',
+MEMORY_FILES=('EMIF_Qsys.qsys',
     *('ip/EMIF_Qsys/'+n+'.ip' for n in ('EMIF_Qsys_clock_bridge_0',
        'EMIF_Qsys_emif_io96b_lpddr4_0','EMIF_Qsys_emif_ddr4a_0',
        'EMIF_Qsys_iopll_0','EMIF_Qsys_reset_in')))
+# What the Dreamcast takes: its sealed builder still uses the vendor's reader.
+VENDOR_FILES=(*MEMORY_FILES,'axil_driver_calibration.sv')
+# The memory system's exports and the board pins that they connect to.
+LPDDR4B_PINS={
+    'mem_mem_cs':'LPDDR4B_CS_n','mem_mem_ca':'LPDDR4B_CA','mem_mem_cke':'LPDDR4B_CKE',
+    'mem_mem_dq':'LPDDR4B_DQ','mem_mem_dqs_t':'LPDDR4B_DQS','mem_mem_dqs_c':'LPDDR4B_DQS_n',
+    'mem_mem_dmi':'LPDDR4B_DM','mem_ck_mem_ck_t':'LPDDR4B_CK','mem_ck_mem_ck_c':'LPDDR4B_CK_n',
+    'mem_reset_n_mem_reset_n':'LPDDR4B_RESET_n','oct_oct_rzqin':'LPDDR4B_RZQ',
+    'ref_clk_clk':'LPDDR4B_REFCLK_p'}
 
 def sha(data):return hashlib.sha256(data).hexdigest()
 
@@ -51,7 +63,7 @@ def capture(revision=None):
     names=ast.literal_eval(declarations[0])
     if not isinstance(names,tuple) or any(not isinstance(n,str) or Path(n).is_absolute() or '..' in Path(n).parts for n in names):
         raise ValueError('unsafe HPS source closure')
-    paths={BOARD+'hps/'+n for n in names}|{BOARD+'build.py',BOARD+'quartus.lock'}|{BOARD+'ramtest/'+n for n in LOCAL}
+    paths={BOARD+'hps/'+n for n in names}|{BOARD+'build.py',BOARD+'quartus.lock'}|{BOARD+'ramtest/'+n for n in LOCAL}|{CALIBRATION}
     return {p:read(p) for p in sorted(paths)}
 
 def replace_once(source,before,after):
@@ -85,12 +97,11 @@ def prepare(archive,output=None,revision=None):
     retained=output/'vendor.zip';retained.write_bytes(data)
     directory=hps.prepare_project(retained,output/'hps');project=directory/'project'
     with zipfile.ZipFile(retained) as z:
-        if any(z.namelist().count(VENDOR_PREFIX+n)!=1 for n in VENDOR_FILES):raise ValueError('vendor RAM reference changed')
-        vendor={n:z.read(VENDOR_PREFIX+n) for n in VENDOR_FILES}
+        if any(z.namelist().count(VENDOR_PREFIX+n)!=1 for n in MEMORY_FILES):raise ValueError('vendor RAM reference changed')
+        vendor={n:z.read(VENDOR_PREFIX+n) for n in MEMORY_FILES}
     emif=project/'ramtest_b';emif.mkdir()
     metadata={}
     for name,data in vendor.items():
-        if name in ('golden_top.v','axil_driver_calibration.sv'):continue
         if name.endswith(('.ip','.qsys')):
             count=data.count(b'A5EB013BB23BE4SR1')
             if count==0:raise ValueError('vendor SCS correction anchor changed: '+name)
@@ -101,7 +112,7 @@ def prepare(archive,output=None,revision=None):
     for name in LOCAL:
         if name in ('build.py','emif-b.tcl','integrate.tcl'):continue
         p=local/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(sources[BOARD+'ramtest/'+name])
-    (local/'axil_driver_calibration.sv').write_bytes(vendor['axil_driver_calibration.sv'])
+    (local/Path(CALIBRATION).name).write_bytes(sources[CALIBRATION])
     header=sources[BOARD+'ramtest/generated/fes_de25_ramtest.vh'].decode()
     fingerprint=sha(json.dumps({'source_sha256':{n:sha(d) for n,d in sources.items()},
         'archive_sha256':sha(retained.read_bytes()),'hps_fpga_hz':100000000,'sdram_hz':50000000},sort_keys=True).encode())[:32]
@@ -179,7 +190,7 @@ set_connection_parameter_value subsys_debug.fpga_m_master/subsys_periph.pb_cpu_0
     # in a separate invocation before the root design instantiates it.
     (project/'prepare-emif-b.tcl').write_text(emif_script)
     (project/'integrate-mailbox.tcl').write_text(script)
-    compose_top(project,hps,vendor)
+    compose_top(project,hps)
     qsf_source=(project/'golden_top.qsf').read_text()
     (project/'golden_top.qsf').write_text(replace_once(qsf_source,
         'set_global_assignment -name IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox"',
@@ -189,7 +200,7 @@ set_connection_parameter_value subsys_debug.fpga_m_master/subsys_periph.pb_cpu_0
             'set_global_assignment -name SEED 1\n'
             f'set_global_assignment -name VERILOG_MACRO "FES_DE25_RAMTEST_BUILD_ID=128\'h{fingerprint}"\n'
             'set_global_assignment -name QSYS_FILE ramtest_b/ramtest_b.qsys\n'
-            'set_global_assignment -name SYSTEMVERILOG_FILE fes_mailbox/axil_driver_calibration.sv\n'
+            f'set_global_assignment -name VERILOG_FILE fes_mailbox/{Path(CALIBRATION).name}\n'
             'set_global_assignment -name SEARCH_PATH fes_mailbox\n'
             'set_global_assignment -name SDC_FILE fes_mailbox/clocks.sdc\n')
         # Existing generic instances retain logical-view IP files. Unlike newly
@@ -198,12 +209,9 @@ set_connection_parameter_value subsys_debug.fpga_m_master/subsys_periph.pb_cpu_0
             if not (emif/ip).is_file():raise ValueError('missing selected vendor DDR IP: '+str(ip))
             qsf.write('set_global_assignment -name IP_FILE '+str((emif/ip).relative_to(project))+'\n')
 
-def compose_top(project,hps,vendor):
+def compose_top(project,hps):
     top=(project/'golden_top.v').read_text()
     top=replace_once(top,'//`define ENABLE_LPDDR4B','`define ENABLE_LPDDR4B')
-    top=replace_once(top,'.ninit_done_ninit_done                     (ninit_done),',
-        ".ninit_done_ninit_done                     (ninit_done),\n"
-        ".h2f_warm_reset_handshake_reset_req (),\n.h2f_warm_reset_handshake_reset_ack (1'b1),")
     declarations='wire fes_ram_cal_done, fes_ram_b_ready, fes_ram_cal_reset_n;\nwire [1:0] fes_ram_dqm;\n'
     ports=['.fes_ramtest_control50_clk(CLOCK1_50)',
         # HPS transport exists for grant testing in RTL, but this bitstream has
@@ -218,11 +226,7 @@ def compose_top(project,hps,vendor):
         ('cs_n','CS_n'),('ras_n','RAS_n'),('cas_n','CAS_n'),('we_n','WE_n'),('dq','DQ')]:
         ports.append(f'.fes_ramtest_dram_{role}(DRAM_{pin})')
     ports.append('.fes_ramtest_dram_dqm(fes_ram_dqm)')
-    vendor_top=vendor['golden_top.v'].decode()
-    memory_ports=re.findall(r'\.((?:emif_lpddr4b_(?:mem|oct|ref_clk))[A-Za-z0-9_]+)\s*\(\s*(LPDDR4B_\w+)\s*\)',vendor_top)
-    if len(memory_ports)!=12:raise ValueError('vendor FPGA DDR pin/export map changed: '+str(len(memory_ports)))
-    ports.extend('.'+name.replace('emif_lpddr4b','fes_ramtest_b',1)+'('+pin+')' for name,pin in memory_ports)
-    driver=[]
+    ports.extend(f'.fes_ramtest_b_{name}({pin})' for name,pin in LPDDR4B_PINS.items())
     fields=[('araddr',27),('arprot',3),('arvalid',1),('arready',1),('rdata',32),('rresp',2),('rvalid',1),('rready',1),
         ('awaddr',27),('awprot',3),('awvalid',1),('awready',1),('wdata',32),('wstrb',4),('wvalid',1),('wready',1),
         ('bresp',2),('bvalid',1),('bready',1)]
@@ -230,16 +234,20 @@ def compose_top(project,hps,vendor):
         signal='fes_ram_cal_'+name
         declarations+=f'wire {"["+str(width-1)+":0] " if width>1 else ""}{signal};\n'
         ports.append(f'.fes_ramtest_b_control_{name}({signal})')
-        driver.append(f'.axil_driver_{name}({signal})')
     top=replace_once(top,'qsys_top soc_inst (',declarations+'qsys_top soc_inst (\n'+',\n'.join(ports)+',')
     helper='''
 assign {DRAM_UDQM,DRAM_LDQM}=fes_ram_dqm;
 fes_de25_top_reset fes_ram_cal_reset(.clk(CLOCK1_50),.ninit_done(ninit_done),
     .pll_locked(1'b1),.reset_n(fes_ram_cal_reset_n));
-axil_driver_calibration #(.AXIL_DRIVER_ADDRESS_WIDTH(27)) fes_ram_calibration (
-    .axil_driver_clk(CLOCK1_50),.axil_driver_rst_n(fes_ram_cal_reset_n),
-    .cal_done_rst_n(fes_ram_cal_done),
-'''+',\n'.join(driver)+');\nendmodule\n'
+// The reader only reads: no write is ever offered.
+assign fes_ram_cal_araddr='''+CALIBRATION_STATUS+''', fes_ram_cal_arprot=3'd0;
+assign fes_ram_cal_awaddr=27'd0, fes_ram_cal_awprot=3'd0, fes_ram_cal_awvalid=1'b0;
+assign fes_ram_cal_wdata=32'd0, fes_ram_cal_wstrb=4'd0, fes_ram_cal_wvalid=1'b0, fes_ram_cal_bready=1'b0;
+fes_mister_lpddr_calibration fes_ram_calibration(.clk(CLOCK1_50),.reset_n(fes_ram_cal_reset_n),
+    .calibrated(fes_ram_cal_done),.arvalid(fes_ram_cal_arvalid),.arready(fes_ram_cal_arready),
+    .rdata_calibrated(fes_ram_cal_rdata[0]),.rvalid(fes_ram_cal_rvalid),.rready(fes_ram_cal_rready));
+endmodule
+'''
     top=replace_once(top,'endmodule',helper)
     (project/'golden_top.v').write_text(top)
 
@@ -247,6 +255,7 @@ def generate(output,hps,tool,version):
     directory=output/'hps';project=directory/'project'
     (directory/'quartus-version.txt').write_text(version+'\n')
     qsys=tool.parents[2]/'qsys/bin/qsys-script'
+    hps.create_systems(project,qsys)
     for script,log in [('prepare-emif-b.tcl','emif-b-integration.log'),
                        ('integrate-mailbox.tcl','integration.log')]:
         hps.run_logged([qsys,'--quartus-project=golden_top',
@@ -257,8 +266,7 @@ def generate(output,hps,tool,version):
     generator=tool.with_name('quartus_ipgenerate')
     hps.run_logged([generator,'--clear_ip_generation_dirs','golden_top'],project,directory/'clear-generation.log')
     hps.run_logged([generator,'--generate_project_ip_files','--synthesis=verilog','golden_top'],project,directory/'ip-generation.log')
-    inputs=json.loads((directory/'inputs.json').read_text())
-    changed={name for name,expected in inputs['vendor_hps_emif_parameters'].items()
+    changed={name for name,expected in hps.created_hps_parameters(directory).items()
              if hps.module_parameters(project/name)!=expected}
     if changed:raise ValueError('changed preserved HPS/EMIF parameters: '+str(changed))
     vendor=json.loads((directory/'vendor-inputs.json').read_text())
