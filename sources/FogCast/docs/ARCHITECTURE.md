@@ -934,7 +934,8 @@ another model (`fogcast/amiga_kickstart.go`). The host takes such an image also
 from a zip, from a zip of the machine's two ROM chips, and from a file that
 holds a 256 KiB image twice. An Amiga with a hard disk and Kickstart 2.0 or
 newer also starts WHDLoad packages from its games folder: a `.lha`, a zip with
-one, or a zip of the game's files (one with a `.slave` in it). For these the
+one, or a zip of the game's files (one with a `.slave` in it). A package may be
+up to 128 MiB (`romsource.MaxPackageBytes`), not the 32 MiB of ordinary files. For these the
 host makes a small bootable hard disk image with the game, WHDLoad and the one
 Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
 WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
