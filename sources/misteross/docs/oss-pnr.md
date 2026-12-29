@@ -3,7 +3,7 @@
 Use this lane to prove that a small Cyclone V design synthesizes, places and
 routes with the pinned Yosys, nextpnr-mistral and Mistral tools.
 
-This is not how you change Coleco, ZX81, Pong or any other described
+This is not how you change ZX81, Pong or any other described
 package. That job is [Cores](cores.md). The stitch rules and compiler identity
 live in [the architecture](architecture.md). What each existing experiment
 proved is the [experiment catalog](oss-experiments.md).
@@ -54,7 +54,7 @@ Leave the HIP prefix for Pong and for freeze-scaffold pass 2. After
 `make toolchain-fes`, run `make toolchain` again before a generic experiment
 if you need the GPU-off tools back.
 
-Coleco and ZX81 HIP tools install under other prefixes. They
+ZX81 HIP tools install under other prefixes. They
 are not this lane. See [Cores](cores.md).
 
 `make sim` and `make oss` reject a set `FES_TOOLCHAIN_CACHE_ROOT`. The shared

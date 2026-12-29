@@ -28,7 +28,6 @@ ENV = {
 LOCK_SHA256 = {
     "fes.menu": "e95ab7c3dd264398eda645675491c30c551929f3219140b6478c514291184df9",
     "fes.pong": "42b8339d41ceda12458dec22ba17cab0771f287c92712b25da06f558ecb6e2db",
-    "fes.coleco": "fa4b47238af9b0ad05b7773d1af55392c12cf1fdef583e938f18553dbe0143c5",
     "fes.ramtest": "710e2afc964f05c5560e276e6acb05c72c7a9e47c033e3ddf7cbbd3e43ad4838",
 }
 # Source-derived hashes of the complete CLI option-name sets from nextpnr's
@@ -106,7 +105,6 @@ NO_PYTHON_GUI_OPTIONS = {
 GOLDENS = {
     "fes.menu": ("4919e1c1e6b21cd7734b292479f2e767236106859689d3886e68836b3d48651e", "f8c7b9761fd3c4d2951552d32230161c130df9549a60ea3f4ec3ec69a7c754a0"),
     "fes.pong": ("c7be1fd18e5fea4deb93dc7247e759409c802db3073e11659ac591ddb68b589b", "213407fd4fd731c94a022df86b5460388dd691a54d5f7cb390cd2e5c0e80126a"),
-    "fes.coleco": ("5a6fccb367857e0282be870b60298989f1d845023f9198e79d979e06755c927d", "93de0822ff64f833c8e571cf08b0b7d312f005bde176ad43d308c3f7ec2142af"),
     "fes.ramtest": ("62b947223d9e20cb1af3487195fc7a6f48857bffe8db866c8f380a79526b05fb", "d8f137bf8876df73c2f88cc42f82f5f65219537ec8b413ff2178d3580d01b3da"),
 }
 
@@ -116,7 +114,6 @@ GOLDENS = {
 ARGV_MATRIX_GOLDENS = {
     "fes.menu": "349d06a09bf76fc03a01c417b32e1560472b438ebe57c7cfb6459d969da17a3a",
     "fes.pong": "177f0476e55e89727fd172de68e2a08b4c684e2a0c99184e4330acfaa4efa85c",
-    "fes.coleco": "7bde18f0254f40a680638a4476839141eaf65ffbf2a0bf7069cec059332f9439",
     "fes.ramtest": "8a235db200c3473b4952b729fef5e314dc556992ea1a9c42914893c6e3c3c9cc",
 }
 
@@ -227,8 +224,6 @@ def check_lock(test, entry, lock_sha, option_count=None):
     test.assertEqual(pnr_recipe.nextpnr_pin(core_id), pin)
     if option_count is not None:
         pass
-    elif core_id == "fes.coleco":
-        option_count = 107
     elif core_id == "fes.pong":
         option_count = 105
     else:
@@ -377,22 +372,22 @@ class PnrRecipeTests(unittest.TestCase):
                                         seed=recipe["seeds"][0])
                 self.assertEqual(list(command), expected)
 
-    def test_coleco_bec82e36_schema_keeps_default_argv_unchanged(self):
+    def test_bec82e36_schema_keeps_default_argv_unchanged(self):
         pin = "bec82e36d436acec7cbeb248725acfde72b8f220"
         with tempfile.TemporaryDirectory() as directory, \
-                _core_on_nextpnr(directory, "fes.coleco", pin):
+                _core_on_nextpnr(directory, "fes.ramtest", pin):
             binary = Path(directory) / "nextpnr-mistral"
             _fake_nextpnr_help(binary, SOURCE_OPTION_SETS[107])
-            schema = pnr_recipe.validate_nextpnr_tool("fes.coleco", binary)
-            recipe = pnr_recipe.recipe_for("fes.coleco", binary)
-            self.assertEqual(pnr_recipe.nextpnr_pin("fes.coleco"), pin)
+            schema = pnr_recipe.validate_nextpnr_tool("fes.ramtest", binary)
+            recipe = pnr_recipe.recipe_for("fes.ramtest", binary)
+            self.assertEqual(pnr_recipe.nextpnr_pin("fes.ramtest"), pin)
             self.assertEqual(dict(recipe["flags"]), dict(schema))
             self.assertEqual({name: recipe["flags"][name] for name in ADDED_BEC82E36},
                              {name: False for name in ADDED_BEC82E36})
             command = pnr_recipe.argv(
-                "fes.coleco", binary, SYNTH, recipe["seeds"][0], 0, output=OUTPUT)
+                "fes.ramtest", binary, SYNTH, recipe["seeds"][0], 0, output=OUTPUT)
             self.assertEqual(list(command), _legacy_argv(
-                "fes.coleco", recipe, slot=str(binary), seed=recipe["seeds"][0]))
+                "fes.ramtest", recipe, slot=str(binary), seed=recipe["seeds"][0]))
 
     def test_runtime_recipe_schema_is_selected_by_binary_identity(self):
         pin = pnr_recipe.nextpnr_pin("fes.menu")
@@ -610,8 +605,12 @@ class PnrRecipeTests(unittest.TestCase):
         with self.assertRaises(pnr_recipe.RecipeError):
             pnr_recipe.build("fes.pong", SLOT, SYNTH, 1, 0, output=OUTPUT,
                              env={**ENV, "NEXTPNR_MISTRAL_PLACED_TIMEOUT": "30"})
-        self.assertIn("CUDA_DEVICE_ORDER", pnr_recipe.recipe_for("fes.coleco")["optional_env"])
-        pnr_recipe.environment("fes.coleco", {**ENV, "CUDA_DEVICE_ORDER": "PCI_BUS_ID"})
+        ordered = {**ENV, "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
+        with self.assertRaises(pnr_recipe.RecipeError):
+            pnr_recipe.environment("fes.pong", ordered)
+        optional = {**recipe, "optional_env": {"CUDA_DEVICE_ORDER": "PCI_BUS_ID"}}
+        with patch.object(pnr_recipe, "recipe_for", return_value=optional):
+            pnr_recipe.environment("fes.pong", ordered)
 
     def test_registered_build_accepts_the_exact_active_gpu_run_lease(self):
         recipe = pnr_recipe.recipe_for("fes.menu")

@@ -1,9 +1,10 @@
 """Shared cases for factory video part evidence and publication.
 
-test_factory_video_parts.py runs them for the shells fes builds itself. A core
+test_factory_video_parts.py runs them on video_part_fixture_lane.py. A core
 family that declares a ``video_part`` runs them on its own producer.
 """
 import copy
+import dataclasses
 import hashlib
 import io
 import json
@@ -19,13 +20,24 @@ if __package__:
 else:
     from committed_misteross_fixture import make_snapshot
 
+FIXTURE_LANE = Path(__file__).with_name("video_part_fixture_lane.py")
+
+
+def fixture_recipe(recipes):
+    """A recipe that declares the fixture's video part, as a core family does."""
+    return dataclasses.replace(
+        recipes.recipe_for("fes.pong"), core_id="fes.atari-st", video_profiles=("direct", "scanlines"),
+        video_part={"adapter": "scripts." + FIXTURE_LANE.stem, "producer": f"scripts/{FIXTURE_LANE.name}",
+                    "output": "build/video-parts", "map": "fes.atari-st-video.socket/1",
+                    "shell_output": "build/fixture-video-shell", "shell_members": ["rom-map.json"],
+                    "placer_seed": 5})
+
 
 FIXTURE = r'''
 import hashlib, io, json, subprocess, sys, tarfile
 from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0, sys.argv[1])
-from scripts import build_fes_coleco_socket_v2 as shell_producer, build_video_part as producer, video_parts, native_video_parts, native_video_clock
 from scripts.export_core_package import build_identity, source_input_closure, POLICY
 from scripts.functional_execution import source_roots_for_inputs
 from scripts.core_package import read_package, package_identity
@@ -33,22 +45,13 @@ from scripts.cyclonev_rbf import SX120F, LoadedRbf, header_nbytes, cram_set, rbf
 root, output=Path(sys.argv[1]), Path(sys.argv[2])
 def enc(value): return json.dumps(value,sort_keys=True,separators=(',',':')).encode()
 def sha(value): return hashlib.sha256(value).hexdigest()
-native=sys.argv[3]=='native'
 REPOSITORY='https://github.com/fes-system/fes.git'
-options={'native_video':True} if native else {'video_socket':True}
-# What differs between shells. A family passes a Python file whose
-# configure(lane, enc, sha) replaces the Coleco values with its own.
-lane=SimpleNamespace(
-    producer=producer, layout=native_video_parts if native else video_parts, inputs=producer.NATIVE_INPUTS if native else producer.INPUTS,
-    clocks=producer.sgm, strict=native, inside=1801, outside=1799, format_version=4, shell_members=(), recipe={},
-    record=lambda revision,tools,execution: shell_producer.create_build_record(root,REPOSITORY,revision,tools,execution,**options),
-    manifest=lambda record,evidence,revision,tools: shell_producer.manifest(record,evidence,REPOSITORY,revision,tools,**options),
-    rom_source_size=24576, rom_evidence=lambda data: {'rom_map':{'file':'rom-map.json','size':len(data),'sha256':sha(data)}},
-    timing_row=lambda name,mhz: [name,mhz,mhz+10])
-if sys.argv[3] not in ('raster','native'):
-    configured={'root':root,'REPOSITORY':REPOSITORY}
-    exec(compile(Path(sys.argv[3]).read_text(),sys.argv[3],'exec'),configured)
-    configured['configure'](lane,enc,sha)
+# What differs between shells: a Python file whose configure(lane, enc, sha)
+# names the producers, the socket and the package form.
+lane=SimpleNamespace(shell_members=(),recipe={})
+configured={'root':root,'REPOSITORY':REPOSITORY}
+exec(compile(Path(sys.argv[3]).read_text(),sys.argv[3],'exec'),configured)
+configured['configure'](lane,enc,sha)
 layout=lane.layout
 revision=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=True).strip()
 current={'inputs':source_input_closure(root,source_roots_for_inputs(lane.inputs),policy=POLICY),
@@ -92,14 +95,8 @@ for case in variants:
         for name,value in [('manifest.json',encoded),('cart.rbf',cart)]:
             info=tarfile.TarInfo(name);info.size=len(value);tar.addfile(info,io.BytesIO(value))
     cells={} if profile=='direct' else {'state':{'type':'MISTRAL_FF','connections':{'CLK':[4]},'port_directions':{'CLK':'input'}}}
-    if native:
-        cells.update(clock_input={'type':'MISTRAL_IB','connections':{'PAD':[2],'O':[3]},'port_directions':{'PAD':'input','O':'output'}},clock_buffer={'type':'MISTRAL_CLKBUF','connections':{'A':[3],'Q':[4]},'port_directions':{'A':'input','Q':'output'}})
-        cells.update({f'ram{i}':{'type':'MISTRAL_M10K','parameters':{'CFG_DUAL_CLOCK':1,'CFG_MIXED_WIDTH':1},'connections':{'CLK1':[4],'CLK2':[4]},'port_directions':{'CLK1':'input','CLK2':'input'}} for i in range(48)})
     synth={'modules':{'cart':{'cells':cells,'ports':{'FPGA_CLK1_50':{'direction':'input','bits':[2]}}}}}
     (directory/'cart.json').write_bytes(enc(synth))
-    if native:
-        (directory/'cart-synth.json').write_bytes(enc(synth))
-        clock_boundary=native_video_clock.prepare_native_clock(directory/'cart.json')
     counts=lane.producer._cell_counts(synth)
     routed={'modules':{'top':{'netnames':{layout.CLOCK:{'bits':[42]}},'cells':{}}}}
     for name,cell in cells.items():
@@ -107,10 +104,8 @@ for case in variants:
             routed['modules']['top']['cells']['fes_cart$'+name]={'type':cell['type'],'connections':{pin:[42] for pin in cell['connections']}}
     checked_clocks=lane.producer.validate_clocks(routed,layout=layout)
     timing={'fmax':{name:{'constraint':freq,'achieved':freq+10} for name,freq in lane.clocks.REQUIRED_CLOCKS_MHZ.items()},'utilization':{'MISTRAL_FF':{'used':counts.get('MISTRAL_FF',0),'available':167640}}}
-    if native: timing['utilization']['MISTRAL_M10K']={'used':48,'available':397}
-    changes=classify_cram_diff(base,placed,CramRect(*layout.CRAM),include_outside_coordinates=True,ignore_ecc_columns=not lane.strict)
-    summary={'recipe':recipe,'part_id':part_id,'manifest':part_manifest,'cram_diff':changes,'checked_clock_pins':checked_clocks,'timing':{name:lane.timing_row(name,freq) for name,freq in lane.clocks.REQUIRED_CLOCKS_MHZ.items()},'resources':timing['utilization'],'synthesis_cells':counts,'route':{'complete':True,'gpu_backend':'hip'},'cram_policy':'strict-rectangle-v1' if lane.strict else 'legacy-columns-v1','preview_matches_routed_cram':overlay_cram(base,placed,CramRect(*layout.CRAM)).cram==placed.cram}
-    if native: summary['native_clock_boundary']=clock_boundary
+    changes=classify_cram_diff(base,placed,CramRect(*layout.CRAM),include_outside_coordinates=True,ignore_ecc_columns=False)
+    summary={'recipe':recipe,'part_id':part_id,'manifest':part_manifest,'cram_diff':changes,'checked_clock_pins':checked_clocks,'timing':{name:lane.timing_row(name,freq) for name,freq in lane.clocks.REQUIRED_CLOCKS_MHZ.items()},'resources':timing['utilization'],'synthesis_cells':counts,'route':{'complete':True,'gpu_backend':'hip'},'cram_policy':'strict-rectangle-v1','preview_matches_routed_cram':overlay_cram(base,placed,CramRect(*layout.CRAM)).cram==placed.cram}
     report={'archive_published':True,'cart_sha256':sha(cart),'cram_diff':changes,'cram_region':list(layout.CRAM),'map':layout.MAP,'part_id':part_id,'route_contract':'passed'}
     for name,value in [('cart-routed.json',routed),('timing.json',timing),('build-summary.json',summary),('cram-diff.json',report)]: (directory/name).write_bytes(enc(value))
     (directory/'route.log').write_text('Info: GPU router backend hip: fixture device ready\nInfo: Program finished normally.\n')
@@ -123,10 +118,16 @@ class ProducerEvidenceCases:
     """Exercise actual package, clock/resource and full-device CRAM readers.
 
     A test class sets ``video`` (the factory_video_parts module), ``core_id``
-    and ``lane``: raster, native, or a file that configures a family's shell.
+    and ``lane``, the file that configures the shell.
     """
-    lane = "raster"
-    core_id = "fes.coleco"
+
+    @classmethod
+    def prepare_source(cls, source):
+        """Add what the snapshot of the tracked source lacks."""
+
+    @classmethod
+    def factory_recipe(cls):
+        return cls.video.recipes.recipe_for(cls.core_id)
 
     @classmethod
     def setUpClass(cls):
@@ -135,9 +136,10 @@ class ProducerEvidenceCases:
         # The inspected record must name the commit containing the selected
         # source bytes even while contributor changes are uncommitted.
         cls.source = make_snapshot(cls.root / 'source-fixture')
+        cls.prepare_source(cls.source)
         subprocess.run([sys.executable, "-I", "-B", "-c", FIXTURE, str(cls.source), str(cls.root), str(cls.lane)], check=True)
         cls.cases = json.loads((cls.root / "cases.json").read_bytes())
-        cls.recipe = cls.video.recipes.recipe_for(cls.core_id)
+        cls.recipe = cls.factory_recipe()
 
         # Reuse the producer fixture above for provenance checks. Advance its
         # private repository without rebuilding any full-device RBFs, then
@@ -219,7 +221,8 @@ class ProducerEvidenceCases:
             self.inspect("header")
 
     def test_legacy_companion_column_policy_is_not_widened(self):
-        self.inspect("outside-legacy-column")
+        with self.assertRaisesRegex(ValueError, "outside its CRAM"):
+            self.inspect("outside-legacy-column")
 
     def test_profile_and_current_source_or_tool_mismatch_rejected(self):
         with self.assertRaisesRegex(ValueError, "current build recipe"):
@@ -255,19 +258,21 @@ class ProducerEvidenceCases:
 
 class ResolverTransactionCases:
     """Check cache/publication orchestration; the real producer readers run in ProducerEvidenceCases."""
-    core_id = "fes.coleco"
+
+    def factory_recipe(self):
+        return self.video.recipes.recipe_for(self.core_id)
 
     def test_completed_parts_reuse_ignores_packaging_and_advisory_toolchain_drift(self):
         self.current['inputs'] = {'rtl/core.v': '1' * 64,
                                   'scripts/export_core_package.py': '2' * 64,
                                   'scripts/source_closures.json': '2' * 64,
-                                  'cores/fes-coleco/toolchain.lock': '3' * 64}
+                                  'cores/fes-example/toolchain.lock': '3' * 64}
         self.shell()
         self.resolve()
         self.current['tools'] = {'yosys': 'new version not required for reuse'}
         self.current['inputs']['scripts/export_core_package.py'] = '4' * 64
         self.current['inputs']['scripts/source_closures.json'] = '4' * 64
-        self.current['inputs']['cores/fes-coleco/toolchain.lock'] = '5' * 64
+        self.current['inputs']['cores/fes-example/toolchain.lock'] = '5' * 64
         self.inspector.reset_mock()
         self.resolve(self.root / 'again')
         self.assertEqual(self.builder.call_count, 2)
@@ -290,7 +295,8 @@ class ResolverTransactionCases:
         self.root = Path(self.temp.name)
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(lambda: self.unseal())
-        self.part = self.video.recipes.recipe_for(self.core_id).video_part or {}
+        self.recipe = self.factory_recipe()
+        self.part = self.recipe.video_part
         self.source = self.root / "source"
         self.source.mkdir()
         self.package_id = "a" * 64
@@ -301,7 +307,7 @@ class ResolverTransactionCases:
             "source_selection": {"functional_inputs_sha256": "d" * 64}}}
         self.cache = self.root / "cache/core-video-parts"
         self.destination = self.root / "result"
-        self.current = {"revision": "e" * 40, "tools": {"yosys": "fixture"}, "map": self.video.NATIVE_MAP}
+        self.current = {"revision": "e" * 40, "tools": {"yosys": "fixture"}, "map": self.part["map"]}
         self.builder = patch.object(self.video, "_build_part", side_effect=self.build_part).start()
         self.addCleanup(patch.stopall)
         self.inspector = patch.object(self.video, "_inspect", side_effect=self.inspect).start()
@@ -322,7 +328,7 @@ class ResolverTransactionCases:
                 "recipe_sha256": "2" * 64}
 
     def shell(self):
-        shell = self.source / (self.part["shell_output"] if self.part else self.video.VIDEO_OUTPUTS[self.current["map"]])
+        shell = self.source / self.part["shell_output"]
         shell.mkdir(parents=True)
         for name in (*self.video.SHELL_MEMBERS, *self.part.get("shell_members", [])):
             (shell / name).write_bytes(b"fixture evidence")
@@ -332,15 +338,13 @@ class ResolverTransactionCases:
         directory.mkdir(parents=True)
         for name in self.video.PART_MEMBERS:
             (directory / name).write_bytes(b"fixture evidence")
-        if self.current["map"] == self.video.NATIVE_MAP:
-            (directory / "cart-synth.json").write_bytes(b"fixture synthesis evidence")
         archive = directory / "part.tar"
         archive.write_bytes(profile.encode())
         return archive
 
     def resolve(self, destination=None):
         return self.video.resolve_video_parts(self.source, self.resolved, destination or self.destination,
-                                         cache_root=self.cache, env={}, recipe=self.video.recipes.recipe_for(self.core_id))
+                                         cache_root=self.cache, env={}, recipe=self.recipe)
 
     def test_missing_shell_is_explicit_and_does_not_build_or_publish(self):
         with self.assertRaises(self.video.MissingVideoShell):
@@ -357,21 +361,11 @@ class ResolverTransactionCases:
         self.assertEqual(self.builder.call_count, 2)
         self.assertEqual(result["inputs"], result2["inputs"])
         self.assertEqual(result["index_path"].read_bytes(), result2["index_path"].read_bytes())
-        self.assertEqual(len(list(self.cache.glob("*/direct/cart-synth.json"))), 1)
 
-    def test_raster_cache_keeps_its_original_member_set(self):
-        self.current["map"] = "fes.coleco-video.socket/1"
-        self.shell()
-        result = self.resolve()
-        self.resolve(self.root / "second")
-        self.assertEqual(self.builder.call_count, 2)
-        self.assertEqual(list(self.cache.glob("*/direct/cart-synth.json")), [])
-        self.assertEqual(self.video.read_index(result["directory"]), result["inputs"]["index"])
-
-    def test_missing_sealed_native_synthesis_evidence_is_not_rebuilt(self):
+    def test_missing_sealed_part_evidence_is_not_rebuilt(self):
         self.shell()
         self.resolve()
-        evidence = next(self.cache.glob("*/direct/cart-synth.json"))
+        evidence = next(self.cache.glob("*/direct/cart-routed.json"))
         evidence.parent.chmod(0o755)
         evidence.unlink()
         evidence.parent.chmod(0o555)
