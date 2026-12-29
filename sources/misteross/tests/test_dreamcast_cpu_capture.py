@@ -80,8 +80,7 @@ class WriteResponseStorageTests(unittest.TestCase):
 class CpuHdmiProfileTests(unittest.TestCase):
     def test_playable_target_is_fixed_and_requires_independent_admission(self):
         flags = [*OPTS, *WET, "--holly-city", "--lean-telemetry", "--no-jtag-loader", "--playable"]
-        for action, extra in (("build", []), ("build", ["--package"]), ("synth", ["--stub-serial"]),
-                              ("synth", ["--no-user-break"]), ("synth", ["--seed", "5"]),
+        for action, extra in (("build", []), ("build", ["--package"]), ("synth", ["--seed", "5"]),
                               ("synth", ["--gapc-diagnostic"]), ("synth", ["--package"])):
             with self.subTest(action=action, extra=extra), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 managed.parse_args([action, *flags, "--cpu-hdmi", "--city-preserve-ta-reset", *extra])
@@ -143,7 +142,9 @@ class CpuHdmiProfileTests(unittest.TestCase):
                 self.assertTrue(args.cpu_hdmi and args.mmu_off and args.lean_telemetry and
                                 args.holly_city and args.city_preserve_ta_reset and args.no_jtag_loader)
                 self.assertEqual(args.playable, target == "playable")
-                self.assertFalse(args.package or args.stub_serial or args.no_user_break)
+                self.assertEqual(args.stub_serial, target == "playable")
+                self.assertEqual(args.no_user_break, target == "playable")
+                self.assertFalse(args.package)
                 if action == "synth":
                     self.assertIn("run --edition pro", command)
                     self.assertIn("--cap-minutes", argv)

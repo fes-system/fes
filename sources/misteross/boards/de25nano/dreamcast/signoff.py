@@ -1596,6 +1596,12 @@ def record_wet_profile(record, *, diagnostic_only=False):
             'source_closure_policy', 'threads', 'toolchain_pins',
         }
         selected.update(AUDIO_INPUTS)
+        for key, value in (
+            (build.NO_USER_BREAK_KEY, build.NO_USER_BREAK_POLICY),
+            (build.STUB_SERIAL_KEY, build.STUB_SERIAL_POLICY),
+        ):
+            if key in p:
+                selected[key] = value
         require(p.keys() == selected.keys() | shell, 'unexpected playable Dreamcast options')
     require(all(type(p.get(key)) is type(value) and p.get(key) == value for key, value in selected.items()),
             'unknown fixed wet WIP profile inputs')

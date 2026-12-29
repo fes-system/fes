@@ -435,105 +435,100 @@ module fes_icache_validity_banks (
     input logic [7:0] lookup_index,
     output logic lookup_value
 );
-    logic [15:0] group_live;
+    // Single 256x20 TDP M20K storing a 20-bit generation tag per cache line
+    // (0 is reserved for invalid). Replaces 16 separate 16x1 M20K banks
+    // (0.08% utilization each), freeing 15 M20Ks inside the 200 MHz CPU.
+    // Global invalidation and reset advance epoch in one cycle; only an
+    // epoch wrap (every 1,048,575 invalidations) triggers a 256-cycle sweep.
+    logic [19:0] epoch;
     logic clear_pending;
     logic [7:0] clear_index;
+    logic wrap_clearing;
+    logic [7:0] wrap_index;
     logic zero_q;
-    logic [3:0] read_bank_q;
-    wire [15:0] bank_q;
+    wire [19:0] ram_q;
 
-    // A same-edge snoop wins logically via the registered clear_pending
-    // lookup mask, even if port A writes the same line on this edge.
-    // The subsequent clear commits that invalidation. An intervening local
-    // update of the pending line replaces the old invalidation normally.
-    // A reset or invalidate-all retires every row via group_live.
-    // Let an in-flight update finish at port A even on that edge.
-    // A row cannot go live again until all 16 lanes are overwritten.
-    wire initialize_row=update_value && !group_live[update_index[7:4]];
-    wire initialize=update && initialize_row;
-    // Only the lane selected by clear_index can write port B. Compare
-    // the two global indices once rather than qualifying all 16 banks
-    // with separate update-lane tests.
-    wire clear_update_row=update && clear_index[7:4]==update_index[7:4];
-    wire clear_update_lane=initialize_row || clear_index[3:0]==update_index[3:0];
-    // Port A wins a physical collision with the preceding pending clear.
-    // A newly accepted snoop is masked and queued independently below.
-    // Finish the prior snoop even on reset or global invalidation.
-    // These retire all rows and cancel new snoops. Reviving a row
-    // overwrites all its lanes, so the clear cannot become visible.
-    (* keep *) wire clear_without_snoop=clear_pending &&
-                                      (!clear_update_row || !clear_update_lane);
-    (* keep *) wire [15:0] clear_lane=16'b1 << clear_index[3:0];
-    wire pending_row=clear_pending && clear_index[7:4]==lookup_index[7:4];
-    wire pending_hit=pending_row && clear_index[3:0]==lookup_index[3:0];
-    wire read_zero=!group_live[lookup_index[7:4]] || pending_hit;
+    wire reset_or_inv = reset || invalidate_all;
+    wire wrap_trigger = reset_or_inv && (epoch == 20'hfffff);
+    wire sweeping = wrap_clearing || wrap_trigger;
+
+    // Preserve the parent contract: a same-edge snoop queues a pending
+    // clear for port B; port A wins a physical collision with that clear.
+    wire write_local = update && !reset_or_inv && !sweeping;
+    wire pending_hit = clear_pending && clear_index == lookup_index;
+    wire clear_write = !reset_or_inv && !sweeping && clear_pending &&
+                       !(write_local && clear_index == update_index);
+    wire read_zero = sweeping || pending_hit;
+
     always_ff @(posedge clk) begin
-        if (reset || invalidate_all) group_live<='0;
-        else if (initialize) group_live[update_index[7:4]]<=1;
-        clear_pending<=snoop && !reset && !invalidate_all;
-        if (snoop) clear_index<=snoop_index;
-        if (lookup) begin
-            zero_q<=read_zero;
-            read_bank_q<=lookup_index[3:0];
+        if (reset_or_inv) begin
+            clear_pending <= 1'b0;
+            if (epoch == 20'hfffff || epoch == 20'd0) begin
+                epoch <= 20'd1;
+                if (epoch == 20'hfffff) begin
+                    wrap_clearing <= 1'b1;
+                    wrap_index <= 8'd0;
+                end else begin
+                    wrap_clearing <= 1'b0;
+                    wrap_index <= 8'd0;
+                end
+            end else begin
+                epoch <= epoch + 20'd1;
+                if (wrap_clearing) begin
+                    wrap_index <= wrap_index + 8'd1;
+                    if (wrap_index == 8'hff)
+                        wrap_clearing <= 1'b0;
+                end
+            end
+        end else if (wrap_clearing) begin
+            clear_pending <= 1'b0;
+            wrap_index <= wrap_index + 8'd1;
+            if (wrap_index == 8'hff)
+                wrap_clearing <= 1'b0;
+        end else begin
+            clear_pending <= snoop;
         end
+        if (snoop) clear_index <= snoop_index;
+        if (lookup) zero_q <= read_zero;
     end
-    assign lookup_value=!zero_q && bank_q[read_bank_q];
-    // The parent never issues a lookup and local validity update on
-    // the same edge. Select the shared port A row by operation, without
-    // the late reset and snoop qualification of the write strobe.
-    wire [3:0] addr_a=lookup ? lookup_index[7:4] : update_index[7:4];
+    assign lookup_value = !zero_q && (epoch != 20'd0) && (ram_q == epoch);
+
+    // The parent never issues a lookup and local validity update on the
+    // same edge.
+    wire [7:0] addr_a = lookup ? lookup_index : update_index;
+    wire [19:0] data_a = update_value ? epoch : 20'd0;
+    wire [7:0] addr_b = wrap_clearing ? wrap_index : clear_index;
+    wire wren_b = wrap_clearing || clear_write;
+    /* verilator lint_off PINCONNECTEMPTY */
+    altsyncram #(
+        .intended_device_family("Agilex 5"), .ram_block_type("M20K"),
+        .operation_mode("BIDIR_DUAL_PORT"), .lpm_type("altsyncram"),
+        .width_a(20), .widthad_a(8), .numwords_a(256), .width_byteena_a(1),
+        .width_b(20), .widthad_b(8), .numwords_b(256), .width_byteena_b(1),
+        .address_reg_b("CLOCK0"), .indata_reg_b("CLOCK0"),
+        .wrcontrol_wraddress_reg_b("CLOCK0"), .rdcontrol_reg_b("CLOCK0"),
+        .outdata_reg_a("UNREGISTERED"), .outdata_reg_b("UNREGISTERED"),
+        .outdata_aclr_a("NONE"), .outdata_aclr_b("NONE"),
+        .clock_enable_input_a("BYPASS"), .clock_enable_input_b("BYPASS"),
+        .clock_enable_output_a("BYPASS"), .clock_enable_output_b("BYPASS"),
+        .power_up_uninitialized("FALSE"), .read_during_write_mode_mixed_ports("DONT_CARE")
+    ) ram (
+        .clock0(clk), .clock1(1'b1),
+        .address_a(addr_a), .data_a(data_a),
+        .wren_a(write_local), .rden_a(lookup && !read_zero), .q_a(ram_q),
+        .address_b(addr_b), .data_b(20'd0),
+        .wren_b(wren_b), .rden_b(1'b0), .q_b(),
+        .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
+        .byteena_a(1'b1), .byteena_b(1'b1),
+        .clocken0(1'b1), .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1), .eccstatus()
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
 `ifdef VERILATOR
-    always @(posedge clk) assert (!(lookup && update));
-`endif
-    for (genvar n=0;n<16;n++) begin : bank
-        localparam logic [3:0] LANE=4'(n);
-        wire update_lane=initialize_row || LANE==update_index[3:0];
-        wire local_write=update && update_lane;
-        // An inactive row always returns zero through zero_q. Its
-        // physical read can proceed without waiting on the row bitmap.
-        // The bank is fixed here. Suppress a pending clear using its
-        // decoded lane and row so neither waits on the full index match.
-        wire local_read=lookup && LANE==lookup_index[3:0] && !(pending_row && clear_lane[n]);
-        wire clear_write=clear_lane[n] && clear_without_snoop;
-        wire q;
-        /* verilator lint_off PINCONNECTEMPTY */
-        altsyncram #(
-            .intended_device_family("Agilex 5"), .ram_block_type("M20K"),
-            .operation_mode("BIDIR_DUAL_PORT"), .lpm_type("altsyncram"),
-            .width_a(1), .widthad_a(4), .numwords_a(16), .width_byteena_a(1),
-            .width_b(1), .widthad_b(4), .numwords_b(16), .width_byteena_b(1),
-            .address_reg_b("CLOCK0"), .indata_reg_b("CLOCK0"),
-            .wrcontrol_wraddress_reg_b("CLOCK0"), .rdcontrol_reg_b("CLOCK0"),
-            .outdata_reg_a("UNREGISTERED"), .outdata_reg_b("UNREGISTERED"),
-            .outdata_aclr_a("NONE"), .outdata_aclr_b("NONE"),
-            .clock_enable_input_a("BYPASS"), .clock_enable_input_b("BYPASS"),
-            .clock_enable_output_a("BYPASS"), .clock_enable_output_b("BYPASS"),
-            .power_up_uninitialized("TRUE"), .read_during_write_mode_mixed_ports("DONT_CARE")
-        ) ram (
-            .clock0(clk), .clock1(1'b1),
-            .address_a(addr_a), .data_a(update_value && LANE==update_index[3:0]),
-            .wren_a(local_write), .rden_a(local_read), .q_a(q),
-            .address_b(clear_index[7:4]), .data_b(1'b0),
-            .wren_b(clear_write), .rden_b(1'b0), .q_b(),
-            .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
-            .byteena_a(1'b1), .byteena_b(1'b1),
-            .clocken0(1'b1), .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1), .eccstatus()
-        );
-        /* verilator lint_on PINCONNECTEMPTY */
-        assign bank_q[n]=q;
-`ifdef VERILATOR
-        always @(posedge clk) begin
-            assert (local_read == (lookup && LANE==lookup_index[3:0] &&
-                                   !(clear_pending && clear_index==lookup_index)));
-            assert (!(local_write && local_read));
-            if (lookup && LANE==lookup_index[3:0] && !read_zero)
-                assert (local_read);
-            if (local_read && read_zero)
-                assert (!group_live[lookup_index[7:4]] && !pending_hit);
-            assert (!(clear_write && (local_write || local_read) && addr_a==clear_index[7:4]));
-        end
-`endif
+    always @(posedge clk) begin
+        assert (!(lookup && update));
+        assert (!(wren_b && (write_local || (lookup && !read_zero)) && addr_a == addr_b));
     end
+`endif
 endmodule
 /* verilator lint_on DECLFILENAME */
 `endif

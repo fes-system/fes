@@ -201,7 +201,8 @@ module fes_holly_modifier_clip #(
     // The two magnitudes are immutable through the current crossing's
     // coordinate pair. MUL reads distance, DIV/ROUND read divisor. Each
     // phase has an older commit edge available to prime this single port.
-    (* ramstyle = "M20K, no_rw_check" *) logic [W-1:0] clip_operands [2];
+    // Keep this 96-bit scratchpair in registers/logic instead of 2 M20Ks (0.2% util).
+    logic [W-1:0] clip_operands [2];
     wire write_clip_operand = !reset && high_phase && state inside {CROSS_DISTANCE,CROSS_DIVISOR};
     wire read_clip_distance = !reset && high_phase && state inside {COORD_DELTA,COORD_ABS};
     wire read_clip_divisor = !reset && high_phase && state==MUL && remaining==1;

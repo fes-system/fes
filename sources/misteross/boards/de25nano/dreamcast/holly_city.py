@@ -30,8 +30,8 @@ SAMPLER_PATCH_SHA256 = "4bc21a9d9c6212f56bad4c124b8c42d583b05214d121fc16b3489b5b
 SAMPLER_SHA256 = "8f8524622ab5921e2d91b4088381f1134bb0a02602d72ac19d6aa35a0b3413f8"
 PREVIOUS_BURST_SAMPLER_PATCH_SHA256 = "96a77af4bed21b086d6e1531b778823adf7f8d893f1cfbbfe7bc1b3898d6438a"
 PREVIOUS_BURST_SAMPLER_SHA256 = "8e441afe3719acb23f3839a6b331de1613a9a3627af8ca8e31c0e41e2ceb8276"
-BURST_SAMPLER_PATCH_SHA256 = "1dc1b98be34a64a26ad4085f4d74e836bb0a33ddb8a067b27bdf93d918da56d6"
-BURST_SAMPLER_SHA256 = "93a71f387ee90240b0d19a3a770728dedb7c53669ae7750abbcb2e6652802350"
+BURST_SAMPLER_PATCH_SHA256 = "98706d4c0132dde42d454b3385adcf64712831ad8501189300bf9b80fc17377d"
+BURST_SAMPLER_SHA256 = "f69c195abf9b953477b83141f3f9fa786df7b86bc9e8d01a2fc8ca4e9321a592"
 BURST_FOOTPRINTS = "holly_footprints.sv"
 BURST_KEY = "dreamcast_burst_placement"
 BURST_POLICY = "cpu-hdmi-wram-ahead-sq-gather-pvr-burst-no-physical-synthesis-v1"
@@ -188,13 +188,13 @@ MVC2_SOURCES = {
 }
 MVC2_POLYGON_READ_SOURCES = {
     **MVC2_SOURCES,
-    BOARD + "build.py": "18da6f2a4a4496f6ae0dcc44b82d6d6449e262f3620382628f01dc3744a60389",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
 }
 # Only the lean diagnostic wires the MVC trace and polygon compatibility
 # path in this generator. Older fitted source bindings remain separate.
 MVC2_LOADER_SCOPE_SOURCES = {
     **MVC2_POLYGON_READ_SOURCES,
-    BOARD + "build.py": "5529b788c8ac8a753867a19d74b46dbc22dc7ec94d08be1064047dc5e6c37cf1",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
 }
 # The current generator still emits that wrapper. fes_sh7091.sv gained the
 # serial-stub branch and fes_sh4.sv gained the user-break branch; each
@@ -202,13 +202,13 @@ MVC2_LOADER_SCOPE_SOURCES = {
 # this file's digest; the wrapper bytes stay on the same variant.
 MVC2_SCOPED_WRAPPER_PRIOR_SOURCES = {
     **MVC2_LOADER_SCOPE_SOURCES,
-    BOARD + "build.py": "ae86628c1526a20f5e004926233641a17c0e4cc557b7448b4f74871afbf10abe",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
     "cores/fes-common/rtl/sh4/fes_sh4.sv": "1d3b9038f43d85f2e593e682648287be18d177cbda617e3db99c82efd32b2e49",
     "cores/fes-common/rtl/sh4/fes_sh7091.sv": "18a9d76fcb7df7db7a58a3b6622399a86c956af84f1f5ef6f269a8ce83dc97ab",
 }
 MVC2_SCOPED_WRAPPER_SOURCES = {
     **MVC2_SCOPED_WRAPPER_PRIOR_SOURCES,
-    BOARD + "build.py": "50dc51cdd032e09a0da4c11fda4efeba634bfdc8e4fe5e918261df66d0ce47d7",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
 }
 
 SOUL_COMBAT_ROUTE_KEY = "dreamcast_soul_combat_routability"
@@ -265,7 +265,7 @@ SOUL_SCENE_SNOOP_SCOPED_WRAPPER_SOURCES = {
 
 SOUL_ISP_PACK_SOURCES = {
     **SOUL_SCENE_SNOOP_SCOPED_WRAPPER_SOURCES,
-    BOARD + "build.py": "3562a16e7a2a2908d9fda88c4a03ed8a729c76e103b5373cb88430b983200631",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
     BOARD + "fes_dreamcast_vram_axi.sv": "8e190c1aa6e0481e1e9b14c5e1634e2d4c1ddf70aff39c03e3fdfb8d55487f59",
     HOLLY + "fes_holly_frame.sv": "ec5ecb490026c21a3617686a77f2bb5b945815417db5e720021bcd4ab33d6d6c",
     HOLLY + "fes_holly_bin.sv": "7a9ae8c021c4d3bbf8d73c2ebe8ae130cee939e5d42c0e9b4c1fc615160017e0",
@@ -294,7 +294,7 @@ SOUL_REGION_SERVICE_SOURCES = {
     HOLLY + "fes_holly_gouraud_shared.sv": "0c88d87f311cb136fb01c925bfa492e6cbf89a42dd6de23d3e7a728f9d6be935",
     HOLLY + "holly_depth_raster.sv": "797fd43fd355d0db062cbde40d7cd12e8092f6e0b3a4c6884a3837c239c3811e",
     HOLLY + "fes_holly_texture_cache.sv": "8989d83ca006b62b1aae181ba3298b77bfa776681c9b89b5c421062860ebd17b",
-    BOARD + "build.py": "21a09aebd458ed76ba2d49d7fa9c587812dfc3f07a50d3eccae792a65bd5012f",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
     SOUL_COMBAT_GDROM: "e9658ae8114f6235bbaa8956994d1f86b6ec1e494decef48d018181215e99124",
     BOARD + "fes_aica_wave_lookahead.sv": "cf37acd1d54f716d48e7633ca9e99b91b7747eac1fcfd87f409bf62281409a22",
     BOARD + "fes_dreamcast_aica_wave_service.sv": "5746e76af05aa4e59cc3f9fdc6ce8af70f2b156194cd7fcbcf057f1ee6daf29d",
@@ -315,7 +315,7 @@ SOUL_MMU_PROTOTYPE_RTL = {
 SOUL_MMU_PROTOTYPE_SOURCES = {
     **SOUL_LEAN_AICA_SOURCES,
     **SOUL_MMU_PROTOTYPE_RTL,
-    BOARD + "build.py": "fd245336fa2370d3d8c0f9b5790c0a46df819de8637e6595046ad3863728d706",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
 }
 
 
@@ -329,7 +329,7 @@ MMU_SERIAL_COMPARISON_SOURCES = {
     **SOUL_MMU_PROTOTYPE_SOURCES,
     **MMU_SERIAL_COMPARISON_RTL,
     HOLLY + "fes_holly_modifier_roster.sv": "1e8dfbf15538e4e46e95a330246c3295f2a14cac29f442980ea2d9aa0057180a",
-    BOARD + "build.py": "dcf1f6b229515a35be7e6437a17a70efa09fc64eccd79168f42cb35d780f5651",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
 }
 CPU_HDMI_TIMING_SOURCES = {
     **MMU_SERIAL_COMPARISON_SOURCES,
@@ -339,7 +339,7 @@ CPU_HDMI_TIMING_SOURCES = {
 MAIN_CPU_HDMI_SOURCES = {
     **CPU_HDMI_TIMING_SOURCES,
     BOARD + SAMPLER_PATCH: SAMPLER_PATCH_SHA256,
-    BOARD + "build.py": "a6e6751d8e59e492b60e2d19ab6b044d210f86d87307c792f9f496338aab64d7",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
     SH4 + "fes_sh4.sv": "18d729930aed9153332fd768745eea75dc3e6f8f197faedfa3ca85228a34822e",
 }
 PREVIOUS_BURST_RTL = {
@@ -397,7 +397,7 @@ BURST_PRIOR_CPU_HDMI_SOURCES = {
     HOLLY + "fes_holly_region.sv": "40cc99438e160b099619dfda984ae7cbdbdd82d38b37752a7c090e99fc61992e",
     HOLLY + "fes_holly_ta.sv": "ac46d378ca8c990652b0c5e8182b32b00f3b597ae4568b66e22ea642fb512eca",
     BOARD + SAMPLER_PATCH: PREVIOUS_BURST_SAMPLER_PATCH_SHA256,
-    BOARD + "build.py": "202ce25ad401d837f7f6c6d78790304b14a461b96c41a3cac89904839c743bce",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
 }
 BURST_SPRITE_CPU_HDMI_SOURCES = {
     **BURST_PRIOR_CPU_HDMI_SOURCES,
@@ -514,9 +514,10 @@ BURST_RTL = {
     BOARD + "fes_dreamcast_frame_capture_window.sv": "397412e9a812139c23af398f62d79636df24233f3de176db492428d7c554db5f",
     SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",
     SH4 + "wet_voice_mixer.sv": "e49458e94d7f7f37590c144ccabf0f7672140b76320e5043fcfe09a95d8c5ae0",
-    BOARD + "fes_aica_wave_lookahead.sv": "17e8bb65bb512419106de450df798c596681ae26888c9be7ee4aa1b5fbfd7268",
+    BOARD + "fes_aica_wave_lookahead.sv": "a07f4ddbebf8640e336d0e8ec77fe3d76ca264eff58f9a3cbf28528ba1c44013",
     BOARD + "fes_aica_wave_store_queue.sv": "7ef7a104538771e8bc5273104f06eef40cb65eda333631a044f33bdfefe8285a",
-    BOARD + "fes_dreamcast_aica_wave_service.sv": "7057936605274c4faf4feee8e0c696fea91e4fc070e0cadfccad517debbf05d2",
+    BOARD + "fes_dreamcast_aica_wave_service.sv": "69898e3bac806afdd042ca598e3b87d7f509290156391c1be26f5b9775879f8e",
+    BOARD + "fes_wave_dc_fifo.sv": "f63871c55a7f8caf49c7e61a2e89366e18f62c535b4d5c3f330bda9b92ad6a86",
     BOARD + "fes_dreamcast_video_read.sv": "b7521e26878b04edff75bf9f917e5fcf236a2ab2fcc4ee3ba6e802b7453bdb58",
     BOARD + "fes_dreamcast_vram_axi.sv": "f13bb7d48a7ffdf39f923d08fcb3e518037dd9733210e6a6f0c96a2d33f07a43",
     HOLLY + "fes_holly_frame.sv": "c893c45af0eb7bcf6a506c49c10977254acdfd0da1678b88afb00656e1db2dfa",
@@ -525,7 +526,8 @@ BURST_RTL = {
     HOLLY + "fes_holly_modifier_roster.sv": "c5556ff24db40fb3e8e7a5ebbce082ba01d8a5a7690323be171db9621e20077a",
     HOLLY + "fes_holly_opaque.sv": "d93d40ad0d14d080bab4e4dfaece656a092cfda062adbb6b7ef13c3e4a40b11b",
     HOLLY + "fes_holly_quad_lod.sv": "7b026f4ee6de1a71e528c4d3fcf03f43806293a92e50e1f6cae037ea8f7fd5d1",
-    HOLLY + "fes_holly_modifier_clip.sv": "1a169180b07f9321a3c0b9acc3426e8b505889e7326ed4080660ebd8b1f507b1",
+    HOLLY + "fes_holly_gouraud_shared.sv": "50ea847daf3fcf2a9455327db6e81e2b452f850d6a312e1af6c60108d246a5bb",
+    HOLLY + "fes_holly_modifier_clip.sv": "c21548535139b42a9e0bcdc86b93ec50d79615eb12c775b3397760d20e3dd7fc",
     HOLLY + "fes_holly_modifier_clip_memo.sv": "6212aa62f3088206eb5e36e669e22e3b296f326f34f83186106356ac6dc3d224",
     HOLLY + "fes_holly_region.sv": "d911ba8d88973c4674e2e3b637ecd6b86f0feb6739686f2e4cfd3511abcb25b1",
     HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",
@@ -534,18 +536,18 @@ BURST_RTL = {
     HOLLY + "fes_holly_tile.sv": "94fdf04c2bfe45770e1d7e4897b7c5cab7282d61477a3b4fe08058f174d11751",
     HOLLY + "fes_holly_triangle.sv": "d342b198391bc6a2a8dc2fa3d2c6ef0f70c9c54de00e15c44157496bd469f069",
     HOLLY + "holly_depth_raster.sv": "3d4573367f606c950620025d281e0c5239fbc4df0ff25a0933aa9f349ddc82c1",
-    HOLLY + "holly_footprints.sv": "81abdfb6b5eade4fa4972fa37705463ba4a99d1e58a358ccaf86560e7e1cdcdd",
+    HOLLY + "holly_footprints.sv": "672e60b91fc71c05fb7fa8d5b8f1f6b154f358750f4fffbffdff52929c122605",
     SH4 + "fes_aica_boot_wet.sv": "622a74edcf37dfaa06f3006f7b575875e3eae6097482354280fd7de707217a7e",
     SH4 + "fes_dreamcast_g1.sv": "5aaccdc43c4d5b0fec12fcca8480c96b63994b229e1e0af5a9f4981482b48d00",
     SH4 + "fes_dreamcast_sort_dma.sv": "586a5142e432a9dd370cebc737ff2d0da8eec2f81adddd820538ec40de8cf184",
     SH4 + "fes_dreamcast_sq_stage.sv": "a3c5641bd6a0ee141770febb41b874054f3a0a43799d2cf4722adcdcf29e5936",
     SH4 + "fes_sh4.sv": "e6447e410562543da5aec734e6ace4c8e6db57c3c0e55f99e2a80fc34eaced1f",
-    SH4 + "fes_sh4_bram_system.sv": "2dd46d911d2f1430daf499c51a79fb8740b29ae18d0fa73202a428e984418aae",
+    SH4 + "fes_sh4_bram_system.sv": "304b64ae9f5c81c6097f1ef033617b30fc67d8d59e23405eba03ed5cee2e4649",
     SH4 + "fes_sh4_dcache.sv": "22b7fa1170c4190e533b11925b17374e1715a50e58ab751f021e13a547d617ec",
     SH4 + "fes_sh4_fp_arithmetic.sv": "18661338c9badc5a43948da08e8378e9fe6f6929a57404752bb2ca794ac0fcda",
     SH4 + "fes_sh4_fp_dot.sv": "039a00e81342350f95ee37f0b1b27727df15d28dd8aeb0cbd5bcd26cd489923b",
     SH4 + "fes_sh4_fpu_regs.sv": "e245cd8b12ee9710a0fdb203e40b888eefde3c0c6870048a6d3590dce29b91c6",
-    SH4 + "fes_sh4_icache.sv": "5a4962db3220780d0236aa2c249e196f31ebd187a5ac3211e5904e2e9a61be2b",
+    SH4 + "fes_sh4_icache.sv": "e1bc8057dcb857f276fac0802ebb68f64b0f0c1d007d7240fede9cd2d4050382",
     SH4 + "fes_sh4_integer.sv": "3ee5f04fe680e3058167e527b28f888f5936865ca5780fc6df07deb288ce6ec3",
     SH4 + "fes_sh4_mmu.sv": "0ffb3a4cc2cb8dd16ea551db348a3f9bd2808c8d2b3d455c726406c461c45003",
     SH4 + "fes_sh7091.sv": "5c0b7352ccf78076024c48600d76be02bc45840cb83438bc7287058d3e59782b",
@@ -558,7 +560,7 @@ BURST_CPU_HDMI_SOURCES = {
     **BURST_RTL,
     BOARD + "cpu_capture.py": "93110d72a58754737129483889e784cf94c12e266da467f18b68f796bdf9b45f",
     BOARD + SAMPLER_PATCH: BURST_SAMPLER_PATCH_SHA256,
-    BOARD + "build.py": "d4ea8e0c03cafc84c8bcef8abb6a604573e96102f5a0899b4630664976bd51d8",
+    BOARD + "build.py": "c02f91b30de885377fe953756f362f672c3a02a690ddfa27ff38c732f6d35463",
 }
 BURST_SYSTEM_SHA256 = "511775cba1dc67ee2af52ad6351f5619bc7c5fcdcb063431920980e9170a132a"
 BURST_SOURCE_VARIANTS = (BURST_CPU_HDMI_SOURCES, *PREVIOUS_BURST_SOURCE_VARIANTS)

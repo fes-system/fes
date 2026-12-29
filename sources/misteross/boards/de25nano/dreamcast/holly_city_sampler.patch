@@ -970,7 +970,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +        logic [43:0] mag, mag_d, mag_r;
 +        logic [5:0] sign_q;
 +        logic [2:0] ptr;
-+        (* ramstyle="M20K, no_rw_check" *) logic [43:0] scratch [8];
++        (* ramstyle="MLAB, no_rw_check" *) logic [43:0] scratch [8];
 +        (* multstyle="dsp" *) logic [47:0] product_lo, product_hi;
 +        wire [47:0] upper_product = product_hi + {22'b0,product_lo[47:22]};
 +        wire unused_product_bits = &{1'b0,product_lo[21:0],upper_product[47:46],upper_product[25:0]};
@@ -1058,7 +1058,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +            always_ff @(posedge clk) if(pipe_step)
 +                products[vtx]<=channels[vtx][8*b+:8]*color_weights[vtx];
 +        end
-+        (* ramstyle="M20K, no_rw_check" *) logic [33:0] history[4];
++        (* ramstyle="MLAB, no_rw_check" *) logic [33:0] history[4];
 +        logic [33:0] exact;
 +        (* multstyle="dsp" *) logic [25:0] estimate_product;
 +        (* multstyle="dsp" *) logic [33:0] threshold;
