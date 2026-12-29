@@ -27,7 +27,6 @@ def main():
         "-I" + str(ROOT / "cores/fes-common/generated"),
         str(ROOT / "cores/fes-common/rtl/fes_video_part_direct.v"),
         str(ROOT / "cores/fes-common/rtl/fes_video_part_scanlines.v"),
-        str(ROOT / "cores/fes-coleco/rtl/coleco_video_socket.v"),
         str(ROOT / "cores/fes-common/sim/video_part_top.v"),
         str(ROOT / "cores/fes-common/sim/video_part_tb.cpp"),
     ], cwd=ROOT, check=True)

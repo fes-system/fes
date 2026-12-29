@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts import build_fes_coleco_oss as coleco, build_fes_pong
+from scripts import build_fes_pong
 from scripts.export_core_package import MAX_BUILD_RECORD_SIZE, PackageExportError, build_identity
 from scripts.input_identity import input_role
 from scripts.functional_execution import _gpu_machine_files, execution_environment, execution_digest
@@ -21,8 +21,7 @@ class ModuleRootIdentityTests(unittest.TestCase):
     """A core family runs this over its own producer."""
     # Producer -> inputs of its own that must move its build identity.
     producers = {
-        build_fes_pong: (),
-        coleco: ("cores/fes-common/rtl/z80/fes_z80_engine.sv", "cores/fes-coleco/toolchain.lock"),
+        build_fes_pong: ("cores/fes-common/rtl/fes_video_720p.v", "cores/fes-pong/toolchain.lock"),
     }
 
     def test_all_producers_support_real_module_root_without_relabeling(self):
@@ -85,13 +84,13 @@ class ModuleRootIdentityTests(unittest.TestCase):
                             path.write_bytes(original)
 
 
-class FunctionalColecoTests(unittest.TestCase):
+class FunctionalPongTests(unittest.TestCase):
     def test_real_producer_closure_and_invalidation(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = Path(__file__).resolve().parents[1]
             shutil.copy2(source / "toolchain.lock", root / "toolchain.lock")
-            for relative in ("scripts", "cores/fes-coleco", "cores/fes-common", "toolchains"):
+            for relative in ("scripts", "boards", "cores/fes-pong", "cores/fes-common", "toolchains"):
                 source_path = source / relative
                 # The private-lock directory is absent once the last dedicated lock is deleted.
                 if source_path.is_dir():
@@ -106,7 +105,7 @@ class FunctionalColecoTests(unittest.TestCase):
             git("commit", "-qm", "source")
             execution = {"gpu_device": 0, "version": 1, "environment": {"LANG": "C"}}
             def record():
-                return coleco.create_build_record(root, "https://example.invalid/source", git("rev-parse", "HEAD"),
+                return build_fes_pong.create_build_record(root, "https://example.invalid/source", git("rev-parse", "HEAD"),
                     {"yosys": "test"}, identity_version=2, execution=execution)
             before = record()
             self.assertLessEqual(len(before), MAX_BUILD_RECORD_SIZE)
@@ -121,9 +120,9 @@ class FunctionalColecoTests(unittest.TestCase):
             git("add", "apps")
             git("commit", "-qm", "UI")
             self.assertEqual(build_identity(before), build_identity(record()))
-            for relative in ("scripts/fes_build_common.py", "cores/fes-common/rtl/fes_application_gp.v",
-                             "cores/fes-coleco/rtl/top.v", "cores/fes-coleco/clocks-oss.sdc",
-                             "cores/fes-coleco/toolchain.lock"):
+            for relative in ("scripts/fes_build_common.py", "cores/fes-common/rtl/fes_video_720p.v",
+                             "cores/fes-pong/rtl/top.v", "cores/fes-pong/clocks.sdc",
+                             "cores/fes-pong/toolchain.lock"):
                 with self.subTest(relative=relative):
                     path = root / relative
                     original = path.read_bytes()

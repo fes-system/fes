@@ -109,7 +109,6 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
         self.assertEqual('1', by_id['fes.pc386']['quality_tier'])
-        self.assertEqual('2-pending', by_id['fes.coleco']['quality_tier'])
         for row in data['cores']:
             self.assertNotIn('check_level', row)
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
@@ -119,22 +118,22 @@ class SupportMatrixTests(unittest.TestCase):
     def test_a_hand_set_quality_tier_is_rejected(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
         by_id = {row['id']: row for row in data['cores']}
-        by_id['fes.pcxt-dos']['quality_tier'] = '2-pending'
+        by_id['fes.pcxt-dos']['quality_tier'] = 'utility'
         by_id['fes.menu']['quality_tier'] = '1'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
         self.assertTrue(any(error.startswith('quality_tier 1 rows') for error in errors), errors)
-        self.assertTrue(any(error.startswith('quality_tier 2-pending rows') for error in errors), errors)
+        self.assertTrue(any(error.startswith('quality_tier utility rows') for error in errors), errors)
         self.assertIn(
             "fes.menu is not on the forward plan's ladder but records quality_tier '1'", errors
         )
 
     def test_an_unclassified_playable_core_fails_closed(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
-        row = next(row for row in data['cores'] if row['id'] == 'fes.coleco')
+        row = next(row for row in data['cores'] if row['id'] == 'fes.pcxt-dos')
         row['quality_tier'] = None
 
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn('fes.coleco is playable but has no quality_tier placement', errors)
+        self.assertIn('fes.pcxt-dos is playable but has no quality_tier placement', errors)
 
     def test_heading2_follows_commonmark(self):
         """`##Tiers` is ordinary text; `## Tiers ##` is the closed form."""
@@ -270,8 +269,6 @@ class SupportMatrixTests(unittest.TestCase):
             plan.replace('## Tiers', '## Tiers (superseded)') + '\n## Tiers\n\nnew ladder here\n': 'no longer says',
             # A second statement of the same placement may supersede it.
             plan + '\n' + quote + '\n': 'may supersede',
-            # The plan stops naming a pending placement's condition.
-            plan.replace('once it meets the port', 'after porting'): 'no longer names',
             # Removing the non-blocking #1494 disposition changes the policy.
             plan.replace('non-blocking for DE10 pc386 tier 1. #1494 stays open;',
                          'pending pin-timing disposition;'): 'no longer says',
@@ -311,13 +308,13 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
         self.assertEqual('v2', by_id['fes.pc386']['release'])
-        self.assertEqual('held-back', by_id['fes.coleco']['release'])
+        self.assertEqual('held-back', by_id['fes.pong']['release'])
         self.assertNotIn('release', by_id['fes.menu'])
         self.assertIn('- **v2:** `fes.pcxt-dos`, `fes.pc386`', SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
-        del by_id['fes.coleco']['release']
+        del by_id['fes.pong']['release']
         by_id['z80']['release'] = 'v1'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn("fes.coleco release None is not one of v1, v2, held-back", errors)
+        self.assertIn("fes.pong release None is not one of v1, v2, held-back", errors)
         self.assertIn('z80 is not a release package but records release', errors)
 
     def test_de25_cells_follow_producers_and_distinguish_partial_groups(self):
@@ -374,15 +371,9 @@ class SupportMatrixTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'producer core IDs must be literal'):
                 SUPPORT_MATRIX.de25_core_ids(root)
 
-    def test_deano_overrides_replace_derived_tiers(self):
+    def test_no_row_shows_an_unresolved_tier(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        coleco = by_id['fes.coleco']
-        self.assertEqual('unresolved', SUPPORT_MATRIX.derive_tier(coleco))
-        self.assertEqual('aging', coleco['tier'])
-        self.assertEqual('Deano 2026-10-29', coleco['tier_override']['reason'])
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
-        self.assertIn('| `fes.coleco` | Aging |', rendered)
         self.assertNotIn('Unresolved', rendered)
         self.assertNotIn('Distinct model', rendered)
         self.assertIn('| pc386 | Bring-up |', rendered)
@@ -464,7 +455,6 @@ class SupportMatrixTests(unittest.TestCase):
         data['cores'][0]['tier'] = 'nonsense'
         data['cores'][0]['notes'] += ' Distinct model'
         data['policy'] = []
-        by_id['fes.coleco']['notes'] = 'Coleco notes.'
         by_id['fes.ramtest'].update(board='de10', primary_toolchain='quartus')
 
         errors = SUPPORT_MATRIX.validate(ROOT, data)
@@ -474,7 +464,6 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertIn("support matrix still says 'Distinct model'", errors)
         self.assertIn("fes.ramtest DE10 cell says Quartus without the primary policy", errors)
         self.assertIn("policy section is missing 'policy: Deano 2026-10-29'", errors)
-        self.assertIn("fes.coleco notes are missing 'Adam'", errors)
 
     def test_group_features_mark_what_only_some_models_have(self):
         self.assertEqual('disk (some), pad (some), keys (some), HDMI', SUPPORT_MATRIX.feature_union(['fes.pong', 'fes.pcxt-dos']))

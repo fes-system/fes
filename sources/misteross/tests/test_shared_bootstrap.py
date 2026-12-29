@@ -549,20 +549,20 @@ class SharedBootstrapEnvironmentTests(unittest.TestCase):
                 self.assertIn("directory is not empty" if stage == "seed" else "closure differs", result.stderr)
 
     def test_fresh_per_core_installs_provision_when_repo_is_exported(self):
-        coleco_commit = "5391eeb1e91b38a3d0e96d04f24cf921743c9c78"
+        ramtest_commit = "5391eeb1e91b38a3d0e96d04f24cf921743c9c78"
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             root = base / "checkout"
             log = base / "child-env.log"
             fake_bin = _prepare_fixture(
-                root, log, yosys_commit=coleco_commit,
+                root, log, yosys_commit=ramtest_commit,
                 nextpnr_commit="bec82e36d436acec7cbeb248725acfde72b8f220")
-            core_lock = root / "cores" / "fes-coleco" / "toolchain.lock"
+            core_lock = root / "cores" / "fes-ramtest" / "toolchain.lock"
             core_lock.parent.mkdir(parents=True)
-            shutil.copy2(ROOT / "cores" / "fes-coleco" / "toolchain.lock", core_lock)
+            shutil.copy2(ROOT / "cores" / "fes-ramtest" / "toolchain.lock", core_lock)
             # The temporary lock names the fixture Yosys commit while keeping
-            # Coleco's distinct nextpnr pin from its checked-in lock.
-            _set_yosys_commit(core_lock, coleco_commit)
+            # RAM Tester's distinct nextpnr pin from its checked-in lock.
+            _set_yosys_commit(core_lock, ramtest_commit)
             sibling_lock = root / "cores" / "fes-pong" / "toolchain.lock"
             sibling_lock.parent.mkdir(parents=True)
             shutil.copy2(root / "toolchain.lock", sibling_lock)
@@ -590,14 +590,14 @@ class SharedBootstrapEnvironmentTests(unittest.TestCase):
                 return _plan(root, lock, cache, environment,
                              "--gpu-router", "HIP", "--hip-architectures", "gfx1100;gfx1201")
 
-            coleco_keys = plan_keys(core_lock)
+            ramtest_keys = plan_keys(core_lock)
             shared_keys = plan_keys(root / "toolchain.lock")
             sibling_keys = plan_keys(sibling_lock)
-            self.assertNotEqual(coleco_keys["yosys"], shared_keys["yosys"])
-            self.assertNotEqual(coleco_keys["nextpnr"], shared_keys["nextpnr"])
-            # Coleco pins the same Mistral, Verilator and openFPGALoader.
+            self.assertNotEqual(ramtest_keys["yosys"], shared_keys["yosys"])
+            self.assertNotEqual(ramtest_keys["nextpnr"], shared_keys["nextpnr"])
+            # RAM Tester pins the same Mistral, Verilator and openFPGALoader.
             for tool in ("mistral", "verilator", "openfpgaloader"):
-                self.assertEqual(coleco_keys[tool], shared_keys[tool])
+                self.assertEqual(ramtest_keys[tool], shared_keys[tool])
             self.assertEqual(shared_keys, sibling_keys)
 
             built = subprocess.run(
@@ -609,16 +609,16 @@ class SharedBootstrapEnvironmentTests(unittest.TestCase):
             )
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             self.assertNotIn("unbound variable", built.stderr)
-            self.assertIn(coleco_commit, built.stdout)
+            self.assertIn(ramtest_commit, built.stdout)
             installs = _ready_installs(cache)
             self.assertEqual(sorted(installs), sorted(TOOLS), built.stdout + built.stderr)
             for tool in TOOLS:
                 self.assertEqual(len(installs[tool]), 1)
                 ready = json.loads(installs[tool][0].read_text(encoding="utf-8"))
-                self.assertEqual(ready["key"], coleco_keys[tool])
-                self.assertEqual(installs[tool][0].parent.name, coleco_keys[tool])
+                self.assertEqual(ready["key"], ramtest_keys[tool])
+                self.assertEqual(installs[tool][0].parent.name, ramtest_keys[tool])
             ready = json.loads(installs["yosys"][0].read_text(encoding="utf-8"))
-            self.assertEqual(ready["record"]["commit"], coleco_commit)
+            self.assertEqual(ready["record"]["commit"], ramtest_commit)
             # Only the pin keys an install, never the lock's bytes.
             self.assertEqual(set(ready["build"]["pin"]), {"repo", "commit"})
             self.assertNotIn(hashlib.sha256(core_lock.read_bytes()).hexdigest(), installs["yosys"][0].read_text())

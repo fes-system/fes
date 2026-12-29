@@ -485,7 +485,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
         module = self.module()
         with tempfile.TemporaryDirectory(prefix="fes quote ' space ") as temporary:
             source = Path(temporary)
-            for core in ('fes.pong', 'fes.coleco'):
+            for core in ('fes.pong', 'fes.ramtest'):
                 recipe = replace(module.recipe_for(core), cache_root=source / "cache with ' quote")
                 with patch.object(module, 'authenticate_misteross_origin'), \
                         patch.object(module.subprocess, 'check_output', side_effect=subprocess.CalledProcessError(1, ['producer'])), \
@@ -752,7 +752,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
                 rom_map_sha = hashlib.sha256(b'rom-map').hexdigest()
                 inspected = {
                     'package_id': identity,
-                    'manifest': {'core': {'id': 'fes.coleco'}, 'format': manifest_format,
+                    'manifest': {'core': {'id': 'fes.ramtest'}, 'format': manifest_format,
                                  'payload': {'sha256': payload_sha},
                                  'build': {'revision': 'c' * 40}},
                     'manifest_sha256': hashlib.sha256(b'manifest').hexdigest(),
@@ -763,13 +763,13 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
                      patch.object(module, '_inspect_package_candidate', return_value=inspected), \
                      patch.object(module, '_build_package', side_effect=AssertionError('unexpected build')):
                     resolved = module.resolve_core_package(source, 'd' * 40, source / 'selection.toml',
-                        recipe=module.recipe_for('fes.coleco'))
+                        recipe=module.recipe_for('fes.ramtest'))
                 self.assertEqual(resolved['inputs']['rom_map_sha256'], rom_map_sha)
 
     def test_package_inspection_requires_rom_map_digest_for_format_3_and_4(self):
         module = self.module()
         base = {'package_id': 'a' * 64, 'manifest_sha256': 'b' * 64, 'core_rbf_sha256': 'c' * 64}
-        recipe = module.recipe_for('fes.coleco')
+        recipe = module.recipe_for('fes.ramtest')
         for manifest_format in (3, 4):
             for with_digest in (True, False):
                 with self.subTest(format=manifest_format, rom_map_sha256=with_digest), \
@@ -801,7 +801,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
     def test_format4_inspection_program_reports_rom_map_digest(self):
         module = self.module()
         source = Path(__file__).resolve().parents[1] / 'sources/misteross'
-        recipe = module.recipe_for('fes.coleco')
+        recipe = module.recipe_for('fes.ramtest')
         with tempfile.TemporaryDirectory() as temporary:
             create_package = r'''
 import hashlib
@@ -810,14 +810,14 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from scripts import build_fes_coleco_socket_v2 as producer
+from scripts import build_fes_ramtest as producer
 from scripts.core_package import encode_manifest, package_identity
 from scripts.export_core_package import build_identity, encode_build_record
 
 source = Path.cwd()
 output = Path(sys.argv[1])
 output.mkdir(exist_ok=True)
-payload = b"synthetic Coleco format-4 inspection fixture"
+payload = b"synthetic format-4 inspection fixture"
 payload_sha256 = hashlib.sha256(payload).hexdigest()
 source_size = 8192 + 16384
 first_destination = 32 * 7605
@@ -874,7 +874,7 @@ record_path.chmod(0o444)
 
 fixture = source / "tests/fixtures/core-bundle-v4/manifests/valid-basic.toml"
 manifest_fields = tomllib.loads(fixture.read_text(encoding="utf-8"))
-manifest_fields["core"].update(id="fes.coleco", name="ColecoVision", version="1.5.0")
+manifest_fields["core"].update(id="fes.ramtest", name="Fixture", version="1.5.0")
 manifest_fields["payload"].update(size=len(payload), sha256=payload_sha256)
 manifest_fields["roms"][0].update(source_size=8192, source_offset=0)
 manifest_fields["roms"][1].update(source_size=16384, source_offset=8192)
@@ -909,7 +909,7 @@ print(json.dumps({"package": str(package), "record": str(record_path), "rom_map_
                     recipe=module.recipe_for('fes.menu', board='de25-nano'))
 
         self.assertEqual(inspected['manifest']['format'], 4)
-        self.assertEqual(inspected['manifest']['core']['id'], 'fes.coleco')
+        self.assertEqual(inspected['manifest']['core']['id'], 'fes.ramtest')
         self.assertEqual(inspected['rom_map_sha256'], artifact['rom_map_sha256'])
 
     def test_package_resolution_builds_once_when_no_canonical_candidate_exists(self):
@@ -986,11 +986,11 @@ print(json.dumps({"package": str(package), "record": str(record_path), "rom_map_
         self.assertIn(selected['kind'], ('gitlink', 'module'))
         # Inspect working bytes so contributor tests also run before commit.
         # Production source selection separately enforces clean pinned inputs.
-        producer = root / 'sources/misteross/scripts/build_fes_coleco_socket_v2.py'
+        producer = root / 'sources/misteross/scripts/build_fes_ramtest.py'
         self.assertTrue(producer.is_file())
         self.assertTrue((root / 'sources/misteross/toolchain.lock').is_file())
         text = producer.read_text()
-        self.assertIn('PNR = pnr_recipe.recipe_for("fes.coleco")', text)
+        self.assertIn('PNR = pnr_recipe.recipe_for("fes.ramtest")', text)
         self.assertIn('PLACER_SEEDS = tuple(PNR["seeds"])', text)
         module = self.module()
         # Probe this working module's CLI, authentication and lock contract,
