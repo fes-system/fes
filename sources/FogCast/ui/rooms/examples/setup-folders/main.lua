@@ -1169,17 +1169,28 @@ local function draw_page_card(g, x, y, w, h)
     local side = draw_qr(g, ix, cy + 2, math.min(72, math.floor(iw * 0.42)), page) or 0
     local tx = ix + side + 8
     local tw = x + w - 8 - tx
-    -- Beside the code the text may have only a narrow column: it wraps
-    -- rather than running past the card.
-    local hint = S.wrap(g, "Scan, or open the address below", tw, 2)
-    for i, line in ipairs(hint) do
-      retro.text(g, retro.fit(g, line, tw), tx, cy + 4 + 11 * (i - 1), { color = t.on_accent, on = "raised", dim = true })
+    -- Beside the code there may be only a narrow column. When the hint
+    -- needs more than two lines there, it goes under the code instead, at
+    -- the card's full width, just above the address it names.
+    local hint = "Scan, or open the address below"
+    local beside = S.wrap(g, hint, tw)
+    local under = #beside > 2
+    if not under then
+      for i, line in ipairs(beside) do
+        retro.text(g, line, tx, cy + 4 + 11 * (i - 1), { color = t.on_accent, on = "raised", dim = true })
+      end
     end
     if (st.games_page_pin or "") ~= "" then
       retro.text(g, "PIN", tx, cy + 32, { color = t.on_accent, on = "raised", dim = true })
       retro.text(g, retro.fit(g, st.games_page_pin, tw), tx, cy + 44, { title = true, size = 16, color = t.on_accent, on = "raised" })
     end
     cy = cy + math.max(side, 64) + 6
+    if under then
+      for _, line in ipairs(S.wrap(g, hint, iw, 2)) do
+        retro.text(g, line, ix, cy, { color = t.on_accent, on = "raised", dim = true })
+        cy = cy + 11
+      end
+    end
     retro.text(g, retro.fit(g, (page:gsub("^https?://", "")), iw), ix, cy, { title = true, color = t.on_accent, on = "raised" })
     local n = math.min(4, lines_above(cy + 14))
     if n > 0 then

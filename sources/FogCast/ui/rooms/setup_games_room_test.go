@@ -484,6 +484,25 @@ func TestSetupGamesCardHeadingsFit(t *testing.T) {
 				if w := float32(gfx.MeasureTextWeight(op.Text, op.Size, op.Face)); op.X+w > bar.X+bar.W {
 					t.Errorf("%s at %dx%d: %q runs %.0f px past its bar", th.Name, size[0], size[1], op.Text, op.X+w-bar.X-bar.W)
 				}
+				// The hint beside the code is whole: its lines read the full
+				// sentence, with nothing cut off.
+				const fullHint = "Scan, or open the address below"
+				var hintLines []string
+				hintX := float32(-1)
+				for _, op := range f.Ops {
+					text := strings.TrimSuffix(op.Text, "...")
+					if op.Kind != OpText || len(text) < 3 || !strings.Contains(fullHint, text) || (hintX >= 0 && op.X != hintX) {
+						continue
+					}
+					if hintX < 0 && !strings.HasPrefix(fullHint, text) {
+						continue
+					}
+					hintX = op.X
+					hintLines = append(hintLines, op.Text)
+				}
+				if got := strings.Join(hintLines, " "); got != fullHint {
+					t.Errorf("%s at %dx%d: hint reads %q", th.Name, size[0], size[1], got)
+				}
 				// The hint beside the code stays inside the card too.
 				for _, hint := range f.Ops {
 					if hint.Kind != OpText || !strings.Contains("Scan, or open the address below", hint.Text) || len(hint.Text) < 3 {
