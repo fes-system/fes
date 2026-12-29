@@ -52,8 +52,9 @@ guarded FIFO RAM-style hint with `M20K`. Both hashes and the exact replacement
 are recorded. The DE10 reader and video sources remain at their `origin/main`
 bytes; DE25-only behavior stays outside their functional closures.
 
-The selected pin locations and IO standards must match the SCS
-`Demonstration/FPGA/Golden_top/golden_top.qsf` exactly. No DE10 pin names,
+The pin locations and IO standards come from our `../hps/golden_top.qsf`. They
+must be those of the vendor's HDMI example and of the SCS
+`Demonstration/FPGA/Golden_top/golden_top.qsf`, line for line. No DE10 pin names,
 Cyclone V PLL/HPS primitives, HPS I2C BEL or DDR layout is reused.
 Reset release is synchronized separately in the reference and pixel domains;
 PLL loss/configuration reset blanks RGB and sync without another pixel edge.

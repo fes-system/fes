@@ -420,7 +420,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                  "set_global_assignment -name SEED 4",
                  "set_global_assignment -name SYSTEMVERILOG_FILE dreamcast/gapc_roles.sv"]
         pack = lambda lines: ("\n".join(lines)+"\n").encode()
-        initial = pack([managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT, *fixed])
+        initial = pack([managed.GAPC_NATIVE_OLD_OPT, *fixed])
         partial = pack([managed.GAPC_NATIVE_OLD_OPT, *fixed, *managed.GAPC_NATIVE_IP[:2]])
         expected = pack([*fixed, *managed.GAPC_NATIVE_OPT, *managed.GAPC_NATIVE_IP])
         managed.gapc_native_qsf(initial, initial)
@@ -632,7 +632,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
             local_qsf = join([*macros, *assignments("")])
             sdc_assignments = [f"set_global_assignment -name SDC_FILE verified-{n}.sdc" for n in range(12)]
             combined = [*macros, *assignments("dreamcast/"), *sdc_assignments]
-            staged = join([*combined, managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT])
+            staged = join([*combined, managed.GAPC_NATIVE_OLD_OPT])
             pre = join([*combined, *managed.GAPC_NATIVE_OPT, managed.GAPC_NATIVE_IP[0]])
             post = pre + join([managed.GAPC_NATIVE_IP[1]])
             qsf = project / "golden_top.qsf"
@@ -752,7 +752,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
             def qsf(prefix):
                 return ("\n".join([build.GDROM_SNAPSHOT_MACRO,
                                    *(f"set_global_assignment -name SYSTEMVERILOG_FILE {prefix}{n}" for n in names)]) + "\n").encode()
-            staged = qsf("dreamcast/") + ("\n".join((managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT)) + "\n").encode()
+            staged = qsf("dreamcast/") + (managed.GAPC_NATIVE_OLD_OPT + "\n").encode()
             pre = qsf("dreamcast/") + ("\n".join((*managed.GAPC_NATIVE_OPT, managed.GAPC_NATIVE_IP[0])) + "\n").encode()
             post = pre + (managed.GAPC_NATIVE_IP[1] + "\n").encode()
             path = project / "golden_top.qsf"
@@ -848,7 +848,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 for name, data in payloads.items():
                     (path / name).write_bytes(data)
             prefix = [*macros, "set_global_assignment -name SYSTEMVERILOG_FILE dreamcast/" + rtl]
-            staged = ("\n".join([*prefix, managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT]) + "\n").encode()
+            staged = ("\n".join([*prefix, managed.GAPC_NATIVE_OLD_OPT]) + "\n").encode()
             pre = ("\n".join([*prefix, *managed.GAPC_NATIVE_OPT, managed.GAPC_NATIVE_IP[0]]) + "\n").encode()
             post = pre + (managed.GAPC_NATIVE_IP[1] + "\n").encode()
             qsf = project / "golden_top.qsf"
@@ -927,7 +927,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
             (local / local_name).write_bytes(local_qsf)
             prefix = [build.HOLLY_RECIPROCAL_MACRO,
                       "set_global_assignment -name SYSTEMVERILOG_FILE dreamcast/" + rtl]
-            staged = ("\n".join([*prefix, managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT]) + "\n").encode()
+            staged = ("\n".join([*prefix, managed.GAPC_NATIVE_OLD_OPT]) + "\n").encode()
             pre = ("\n".join([*prefix, *managed.GAPC_NATIVE_OPT, managed.GAPC_NATIVE_IP[0]]) + "\n").encode()
             post = pre + (managed.GAPC_NATIVE_IP[1] + "\n").encode()
             qsf = project / "golden_top.qsf"
@@ -1052,7 +1052,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         local_name = build.PROJECT + ".qsf"
         assign = "set_global_assignment -name SYSTEMVERILOG_FILE "
         inner = (macro + "\n" + assign + rtl + "\n").encode()
-        staged = ("\n".join((managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT,
+        staged = ("\n".join((managed.GAPC_NATIVE_OLD_OPT,
                             macro, assign + "dreamcast/" + rtl)) + "\n").encode()
         fields = {"parameters": marker, "source_inputs": {captured: digest}}
         with tempfile.TemporaryDirectory() as temp:

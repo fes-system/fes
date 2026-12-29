@@ -51,7 +51,7 @@ reconfigures MENU and C64 from the HPS.
 
 Preparation verifies every extracted GHRD source hash against the same
 captured ZIP buffer and verifies all 36 display pin locations/IO standards
-against the GHRD QSF. It derives the display child with explicit guarded edits:
+of our project file against the vendor's HDMI example. It derives the display child with explicit guarded edits:
 rename the module, accept external `ninit_done`, and remove the standalone
 Reset Release instance/local declaration. The HPS producer's `golden_top.v`
 receives only the child instance. The pixel PLL is regenerated

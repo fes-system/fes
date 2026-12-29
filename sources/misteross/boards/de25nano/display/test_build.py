@@ -22,9 +22,7 @@ class DisplayBuildTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.files = {name: b"vendor input\n" for name in B.VENDOR_FILES}
-        pins = '\n'.join(f'set_location_assignment PIN_TEST{n} -to {port}\n'
-                         f'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to {port}'
-                         for n, port in enumerate(sorted(B.PORTS))) + '\n'
+        pins = B.pin_assignments(B.SOURCE_PATHS["golden_top.qsf"].read_text())
         self.files["golden_top.qsf"] = ('set_global_assignment -name DEVICE A5EB013BB23BE4SR1\n' + pins).encode()
         self.baseline = ('set_global_assignment -name DEVICE ' + B.DEVICE + '\n' + pins).encode()
         params = {"system_info_device_component": "A5EB013BB23BE4SR1", "gui_reference_clock_frequency": "50.0",
@@ -86,9 +84,16 @@ class DisplayBuildTests(unittest.TestCase):
         missing = self.baseline.replace(b'set_location_assignment', b'comment_location_assignment', 1)
         with self.assertRaisesRegex(ValueError, 'assignment set changed'):
             self.prepare(baseline=missing)
-        other = self.baseline.replace(b'PIN_TEST0', b'PIN_DIFFERENT')
+        other = self.baseline.replace(b'PIN_DJ24', b'PIN_DIFFERENT')
         with self.assertRaisesRegex(ValueError, 'pins differ'):
             self.prepare(baseline=other)
+        self.files['golden_top.qsf'] = self.files['golden_top.qsf'].replace(b'PIN_DJ24', b'PIN_DIFFERENT')
+        with self.assertRaisesRegex(ValueError, 'pins differ from the vendor HDMI reference'):
+            self.prepare()
+
+    def test_pin_order_and_spacing_do_not_matter(self):
+        lines = self.baseline.decode().splitlines()
+        self.prepare(baseline='\n'.join(line.replace(' -to', '   -to') for line in reversed(lines)).encode() + b'\n')
 
     def test_rejects_changed_pll_frequency_or_metadata(self):
         original = self.files['sys_pll.ip']

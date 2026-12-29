@@ -2,8 +2,8 @@
 
 This standalone diagnostic adds a small Avalon-MM register block to the
 lightweight HPS bridge in Terasic's pinned revision-B GHRD. The top level,
-`golden_top.v`, is our own; Terasic's may not be passed on. The vendor HPS,
-LPDDR4, pin and boot-data inputs stay as they are. Its identity, version, byte-enabled
+`golden_top.v`, and the pins and settings, `golden_top.qsf`, are our own. The
+vendor HPS, LPDDR4 and boot-data inputs stay as they are. Its identity, version, byte-enabled
 scratch register, clock counter and ready status are defined by
 [`fes.fabric.de25-hps-mailbox`](../../../../mister-packages/packages/fabric/fes_fabric_de25_hps_mailbox.yaml).
 This is a diagnostic register interface; it does not declare a FES GP ABI,

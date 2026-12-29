@@ -75,7 +75,6 @@ def validate_wet_wip_profile(profile, seed, options, *, action=None, package=Fal
 
 # Observed in the locked Quartus 26.3 managed projects. No arbitrary
 # assignment, comment, path, or source reordering is admitted.
-GAPC_NATIVE_LAST = 'set_global_assignment -name LAST_QUARTUS_VERSION "25.1.1 Pro Edition"'
 GAPC_NATIVE_OLD_OPT = 'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"'
 GAPC_NATIVE_OPT = (
     'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT" -comment "Use High Performance Effort optimization mode when optimizing for performance. High Performance Effort with Maximum Placement Effort optimization mode has been deprecated and will be removed in 27.1.1."',
@@ -930,7 +929,7 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
     if lines[-1] != "":
         raise ValueError("GAPC initial QSF lacks its staged line terminator")
     lines.pop()
-    if (lines.count(GAPC_NATIVE_LAST) != 1 or lines.count(GAPC_NATIVE_OLD_OPT) != 1 or
+    if (lines.count(GAPC_NATIVE_OLD_OPT) != 1 or
             set(lines) & set((*GAPC_NATIVE_OPT, *GAPC_NATIVE_IP, CAPTURE_BRIDGE_IP))):
         raise ValueError("unexpected GAPC initial QSF normalization inputs")
 
@@ -939,18 +938,15 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
         if after[-1] != "":
             raise ValueError("unexpected native GAPC QSF change")
         after.pop()
-        last_removed = GAPC_NATIVE_LAST not in after
         opt_normalized = GAPC_NATIVE_OLD_OPT not in after
         ip_files = tuple(line for line in selected_ips if line in after)
-        removed = ({GAPC_NATIVE_LAST} if last_removed else set()) | (
-            {GAPC_NATIVE_OLD_OPT} if opt_normalized else set())
-        expected = [line for line in lines if line not in removed]
+        expected = [line for line in lines if not (opt_normalized and line == GAPC_NATIVE_OLD_OPT)]
         if opt_normalized:
             expected.extend(GAPC_NATIVE_OPT)
         expected.extend(ip_files)
         if after != expected:
             raise ValueError("unexpected native GAPC QSF change")
-        return last_removed, opt_normalized, ip_files
+        return opt_normalized, ip_files
 
     # For the burst profile the producer groups the exact original block
     # after native IP generation. Match both whole-file identities and still
@@ -970,17 +966,17 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
                 if hashlib.sha256(previous).hexdigest() != fitted_hash:
                     raise ValueError("unexpected pre-synthesis burst QSF")
                 previous = previous.removesuffix(block)
-    last, opt, files = reviewed_delta(actual)
+    opt, files = reviewed_delta(actual)
     if previous is not None:
-        old_last, old_opt, old_files = reviewed_delta(previous)
-        if (old_last and not last) or (old_opt and not opt) or not set(old_files) <= set(files):
+        old_opt, old_files = reviewed_delta(previous)
+        if (old_opt and not opt) or not set(old_files) <= set(files):
             raise ValueError("native GAPC QSF normalization regressed")
 
 
-BURST_STAGED_QSF = "34e7147ff21bd758fc399aec1e4bae404908ad6ed2e920bb797ab6da510bde1a"
-BURST_FITTED_QSF = "2cb78ad9a8eb464851d174200a9fcc563955d87b82fb2e3993796d9866410aee"
-PLAYABLE_STAGED_QSF = "160c5bc8701328933ca38cf4509a51ff53d8bfd493ee903cb2380ebe232dd8b4"
-PLAYABLE_FITTED_QSF = "20b67685646c50be397309e05135b6c8c9747ebd989a8f19192f65a803d9fbb0"
+BURST_STAGED_QSF = "49d660a32e216e8fa6acb7103aeefa128c8cfd40cdc158f575b34892410cc85c"
+BURST_FITTED_QSF = "93fe2d56f5dfa39192a787552ddcb7726edd71d8c71ca91f8339e057c0b9f0d2"
+PLAYABLE_STAGED_QSF = "80a8c1e5ae6594be02c97b3b5437c94439495cfd28e2655c7350943527b78d7c"
+PLAYABLE_FITTED_QSF = "0f1f8af2ae53f33a80f790a93020adee0bff848922cd0247f63914cb25d3650c"
 
 
 def burst_assignments(playable):
@@ -1488,7 +1484,7 @@ def gapc_presyn_files(project, qsf):
 
 
 def wet_audio_locations(qsf, *, staged=False):
-    for pin in ('set_location_assignment PIN_V16  -to CLOCK1_50',
+    for pin in ('set_location_assignment PIN_V16 -to CLOCK1_50',
                 'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50',
                 'set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"'):
         if qsf.splitlines().count(pin) != 1:

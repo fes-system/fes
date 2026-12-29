@@ -36,7 +36,6 @@ class SplashBuildTests(unittest.TestCase):
 
         self.sources = B.capture()
         self.files = self.hps_tests.vendor_files()
-        self.files["golden_top.qsf"] += display_fx.baseline.split(b"\n", 1)[1]
         # Satisfy linux_dma.retire_managed_jtag_constraints() exact GHRD_SDC_SHA256.
         # Match what hps.correct_stale_constraints() checks and emits!
         dma = _load(HERE.parent / "scanout/linux_dma.py", "splash_dma_fixture")
