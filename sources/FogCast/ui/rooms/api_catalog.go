@@ -146,7 +146,11 @@ type CatalogSnapshot struct {
 
 type CatalogService interface {
 	Snapshot(ctx context.Context, refresh bool) (CatalogSnapshot, error)
+	// InstallCore installs a core the player picked, which the launcher then
+	// lists even when it is held back.
 	InstallCore(ctx context.Context, sourceID, coreID string) (CatalogJobItem, error)
+	// UpdateCore updates an installed core and leaves whether it is listed.
+	UpdateCore(ctx context.Context, sourceID, coreID string) (CatalogJobItem, error)
 	RemoveCore(ctx context.Context, coreID string) error
 	InstallRoom(ctx context.Context, sourceID, roomID string) (CatalogJobItem, error)
 	InstallTheme(ctx context.Context, sourceID, themeID string) (CatalogJobItem, error)

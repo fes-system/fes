@@ -61,6 +61,22 @@ func spectrumGames() []hostclient.Game {
 	return []hostclient.Game{second, disk, tape}
 }
 
+func TestCoreScreenConsoleWithoutDisc(t *testing.T) {
+	machine := preparedComputer("console", "Console", "test.console")
+	machine.CoreEntryKind = "machine"
+	opts := Options{CorePresentations: func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{
+			CoreID: machine.CoreID, FamilyID: "console", Label: machine.Title, CoreClass: corecatalog.ClassConsole,
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Console", Model: "Console", Drive: "GD-ROM"},
+		}}
+	}}
+	r := loadCoreScreen(t, &fakeServices{games: []hostclient.Game{machine}}, machine.ID, machine.CoreID, opts)
+	text := frameText(stepUntil(t, r, coreScreenSettled))
+	if !strings.Contains(text, "GD-ROM") || !strings.Contains(text, "Start console") || strings.Contains(text, "Cassette") {
+		t.Fatalf("unexpected console labels: %s", text)
+	}
+}
+
 func TestCoreScreenShowsTheComputerItsDrivesAndItsGames(t *testing.T) {
 	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
 		games := spectrumGames()
@@ -1239,6 +1255,18 @@ func TestCoreScreenNamesAFolderTapeMachinesDriveACassette(t *testing.T) {
 	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
 	if !frameHas(f, "Cassette") || frameHas(f, "Cartridge") {
 		t.Fatalf("ZX81 view names its drive wrongly:\n%s", frameText(f))
+	}
+}
+
+// A Spectrum that starts folder tapes names its empty drive for the tape its
+// catalog row takes ("Tape or snapshot"), not a cartridge.
+func TestCoreScreenNamesASpectrumsDriveATape(t *testing.T) {
+	svc := &fakeServices{games: []hostclient.Game{{ID: "spectrum-alpha", Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.spectrum", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "fes.spectrum", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if !frameHas(f, "Tape") || frameHas(f, "Cartridge") {
+		t.Fatalf("Spectrum view names its drive wrongly:\n%s", frameText(f))
 	}
 }
 

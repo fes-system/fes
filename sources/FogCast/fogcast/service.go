@@ -256,6 +256,11 @@ type Service struct {
 	scanActive              bool
 	scanGeneration          int64
 	scanCancel              context.CancelFunc
+	planFiles               sync.Map           // folder being planned -> *atomic.Int64, files seen
+	scanAdmission           chan struct{}      // held by the one scan under way
+	scanRound               libraryScanScope   // what the scan under way reads; guarded by scanMu
+	interruptScan           context.CancelFunc // stops the scan under way for a more urgent one; guarded by scanMu
+	scanQueue               libraryScanQueue   // guarded by scanMu
 	scanStatusMu            sync.Mutex
 	scanStatus              LibraryScanStatus
 	libraryRevision         int64 // moves when the games the library lists change

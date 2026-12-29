@@ -70,6 +70,7 @@ type Store struct {
 	coreDataRoot     string
 	mediaDataRoot    string
 	diskImagesRoot   string
+	soundFontsRoot   string
 	openBasePaths    map[string]int
 }
 

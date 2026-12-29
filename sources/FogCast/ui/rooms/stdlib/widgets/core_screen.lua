@@ -430,9 +430,13 @@ lst.slot_noun = function(slot)
   return string.lower((spec().media or ""):match("^%a+") or "media")
 end
 -- media_kind is the kind of medium the system's catalog row names ("Cassette"
--- from "Cassette .p", "Hard disk" from "Hard disk .img"), or nil.
+-- from "Cassette .p", "Hard disk" from "Hard disk .img", "Tape" from "Tape or
+-- snapshot"), or nil.
 lst.media_kind = function()
-  local kind = ((spec().media or ""):match("^([%a ]-)%s*%.") or ""):gsub("%s+$", "")
+  local media = spec().media or ""
+  local kind = (media:match("^([%a ]-)%s*%.") or ""):gsub("%s+$", "")
+  -- "Tape or snapshot" names two media with no file type: the first leads.
+  if kind == "" then kind = media:match("^(%a+) or ") or "" end
   return kind ~= "" and kind or nil
 end
 lst.slot_lead = function(slot)
@@ -522,7 +526,10 @@ local function disk_in_drive(g)
   return lst.slot_in_drive(m and m[1])
 end
 local function game_sub(g)
-  if g.core_entry_kind == "machine" then return "The computer on its own" end
+  if g.core_entry_kind == "machine" then
+    if spec().core_class == "console" then return "Start console" end
+    return "The computer on its own"
+  end
   local slots = g.media
   if slots and #slots > 1 then
     local parts = {}

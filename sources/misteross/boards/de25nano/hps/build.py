@@ -26,7 +26,7 @@ DEVICE = "A5EB013BB23BE4SCS"
 SPEC = importlib.util.spec_from_file_location("de25_blinky_builder", HERE.parent / "build.py")
 BOARD_BUILD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BOARD_BUILD)
-SOURCES = ("build.py", "vendor.lock.toml", "integrate.tcl", "fes_de25_mailbox.v",
+SOURCES = ("build.py", "vendor.lock.toml", "create.tcl", "integrate.tcl", "fes_de25_mailbox.v",
            "fes_de25_mailbox_hw.tcl", "generated/fes_de25_mailbox.vh",
            "generated/fes_de25_mailbox.hpp", "golden_top.v", "golden_top.qsf", "fes_de25_top_reset.v", "fes_de25_top.sdc",
            "fes_de25_ddr_probe.v", "fes_de25_ddr_probe_hw.tcl",
@@ -34,7 +34,10 @@ SOURCES = ("build.py", "vendor.lock.toml", "integrate.tcl", "fes_de25_mailbox.v"
 # Ours, in the project's root in place of the vendor's files of these names.
 PROJECT_FILES = {"golden_top.v", "golden_top.qsf"}
 EXCLUDED_DIRECTORIES = {"output_files", "dni", "db", "incremental_db", "greybox_tmp"}
-SOURCE_SUFFIXES = {".qsys", ".ip", ".qpf", ".qsf", ".v", ".sv", ".svh", ".sdc",
+# The three IP files of the processor and its memory, as create.tcl makes them.
+HPS_IP_FILES = ("hps_subsys/ip/hps_subsys/agilex_hps.ip", "hps_subsys/ip/hps_subsys/f2sdram_adapter.ip",
+                "hps_subsys/ip/qsys_top/emif_io96b_hps.ip")
+SOURCE_SUFFIXES = {".qpf", ".qsf", ".v", ".sv", ".svh", ".sdc",
                    ".tcl", ".hex", ".mif", ".info", ".sh", ".s", ".md", ".bat"}
 
 
@@ -71,10 +74,11 @@ def extract_vendor(archive, destination, selected=None):
                 raise ValueError("unsafe GHRD archive member: " + info.filename)
             if any(part in EXCLUDED_DIRECTORIES for part in relative.parts):
                 continue
-            # IP generation must use this installation rather than the vendor's
-            # cached HDL, interface snapshots or generation stamps. Platform
-            # Designer writes a system's HDL to a directory of the system's name.
-            if (relative.suffix not in SOURCE_SUFFIXES or ("ip" in relative.parts and relative.suffix != ".ip") or
+            # create.tcl makes the systems and their IP files. IP generation must
+            # use this installation rather than the vendor's cached HDL, interface
+            # snapshots or generation stamps. Platform Designer writes a system's
+            # HDL to a directory of the system's name.
+            if (relative.suffix not in SOURCE_SUFFIXES or "ip" in relative.parts or
                     (len(relative.parts) > 2 and relative.parts[0] == relative.parts[1])):
                 continue
             name = relative.as_posix()
@@ -87,10 +91,9 @@ def extract_vendor(archive, destination, selected=None):
             with source.open(info) as stream, target.open("xb") as output:
                 shutil.copyfileobj(stream, output)
             files[name] = digest(target)
-    for required in ("qsys_top.qsys",
-                     "hps_subsys/hps_subsys.qsys", "peripheral_subsys/peripheral_subsys.qsys"):
-        if required not in files:
-            raise ValueError("vendor GHRD is missing " + required)
+    required = "custom_ip/f2sdram_adapter/f2sdram_adapter_hw.tcl"
+    if required not in files:
+        raise ValueError("vendor GHRD is missing " + required)
     return files
 
 
@@ -147,22 +150,13 @@ def correct_stale_constraints(project):
     source = path.read_text()
     if source.count("[get_ports DDR4_REFCLK_p]") != 1:
         raise ValueError("vendor EMIF clock constraint changed; review it before building")
-    parameters = module_parameters(project / "hps_subsys/ip/qsys_top/emif_io96b_hps.ip")
-    frequencies = {value for key, value in parameters.items() if key.rsplit("/", 1)[-1] == "PHY_REFCLK_FREQ_MHZ"}
-    automatic = {value for key, value in parameters.items() if key.rsplit("/", 1)[-1] == "PHY_REFCLK_FREQ_MHZ_AUTOSET_EN"}
-    if frequencies != {"166.6666"} or automatic != {"false"}:
-        raise ValueError("vendor EMIF reference frequency changed; review the clock contract")
     # Generated IOPLL SDC already creates its 50 MHz reference clock on this
     # input. A second MAIN_CLOCK is ignored by TimeQuest, not another clock.
     main_clock = "create_clock -name MAIN_CLOCK -period 20 [get_ports CLOCK2_50]"
-    pll = module_parameters(project / "ip/pll.ip")
-    if (source.splitlines().count(main_clock) != 1 or
-            pll.get("gui_reference_clock_frequency") != "50.0" or
-            pll.get("gui_output_clock_frequency0") != "100.0" or
-            pll.get("gui_use_locked") != "true"):
-        raise ValueError("vendor PLL/reference clock contract changed; review it before building")
+    if source.splitlines().count(main_clock) != 1:
+        raise ValueError("vendor reference clock contract changed; review it before building")
     # golden_top.v connects LPDDR4A_REFCLK_p directly to the HPS EMIF
-    # reference input; the copied EMIF IP fixes PHY_REFCLK_FREQ_MHZ=166.6666.
+    # reference input; create.tcl fixes PHY_REFCLK_FREQ_MHZ=166.6666.
     # Keep that frequency. Delete only obsolete exceptions whose names have
     # no matching top/net; never retarget them onto active LED or reset nets.
     source = source.replace("[get_ports DDR4_REFCLK_p]", "[get_ports LPDDR4A_REFCLK_p]")
@@ -264,8 +258,8 @@ def prepare_project(archive, output=None, revision=None):
     (output / "vendor-inputs.json").write_text(json.dumps({
         "archive": selected["archive"], "source_sha256": vendor_files,
     }, indent=2, sort_keys=True) + "\n")
-    # Qsys and Quartus operate only on this private copy. Preserve all vendor
-    # HPS, EMIF and boot data; compiler-generated products are never imported.
+    # Qsys and Quartus operate only on this private copy. Preserve the vendor's
+    # boot data; compiler-generated products are never imported.
     constraints = correct_stale_constraints(project)
     local = project / "fes_mailbox"
     local.mkdir()
@@ -299,9 +293,6 @@ def prepare_project(archive, output=None, revision=None):
               "probe_dma_admission": "descriptor-bounds-only; allocation/translation/lifetime not-qualified",
               "reviewed_constraint_repairs": constraints,
               "asynchronous_led_output_pins": led_pins,
-              "vendor_hps_emif_parameters": {
-                  name: module_parameters(project / name) for name in vendor_files
-                  if name.startswith("hps_subsys/") and name.endswith(".ip")},
               "physical_mailbox_address": "not-established",
               "boot_firmware_compatibility": "not-qualified"}
     (output / "inputs.json").write_text(json.dumps(inputs, indent=2, sort_keys=True) + "\n")
@@ -320,6 +311,36 @@ def run_logged(argv, directory, log, env=None):
                                 stderr=subprocess.STDOUT, check=False, env=env)
     if result.returncode:
         raise ValueError(f"command failed ({result.returncode}); retained {log}")
+
+
+def create_systems(project, qsys):
+    """Make the Platform Designer systems and their IP files from create.tcl.
+
+    Every builder runs this before its own integration script. The parameters of
+    the processor and its memory are recorded as made, so that the builder can
+    show afterwards that only its own reviewed changes reached them."""
+    project = Path(project)
+    if (project / "qsys_top.qsys").exists():
+        raise ValueError("project already has Platform Designer systems")
+    run_logged([qsys, "--quartus-project=" + PROJECT, "--search-path=custom_ip/**/*,$",
+                "--script=fes_mailbox/create.tcl"], project, project.parent / "systems.log",
+               env=os.environ.copy())
+    made = {name: module_parameters(project / name) for name in HPS_IP_FILES}
+    memory = made[HPS_IP_FILES[2]]
+    reference = {key: {value for name, value in memory.items() if name.rsplit("/", 1)[-1] == key}
+                 for key in ("PHY_REFCLK_FREQ_MHZ", "PHY_REFCLK_FREQ_MHZ_AUTOSET_EN")}
+    if reference != {"PHY_REFCLK_FREQ_MHZ": {"166.6666"}, "PHY_REFCLK_FREQ_MHZ_AUTOSET_EN": {"false"}}:
+        raise ValueError("EMIF reference frequency differs from its clock constraint")
+    pll = module_parameters(project / "ip/pll.ip")
+    if (pll.get("gui_reference_clock_frequency"), pll.get("gui_output_clock_frequency0"),
+            pll.get("gui_use_locked")) != ("50.0", "100.0", "true"):
+        raise ValueError("system PLL differs from its clock contract")
+    (project.parent / "systems.json").write_text(json.dumps(
+        {"hps_emif_parameters": made}, indent=2, sort_keys=True) + "\n")
+
+
+def created_hps_parameters(output):
+    return json.loads((Path(output) / "systems.json").read_text())["hps_emif_parameters"]
 
 
 def verify_mailbox_handoff(project):
@@ -598,6 +619,7 @@ def generate_project(output, tool, version):
     if not qsys.is_file() or not os.access(qsys, os.X_OK):
         raise ValueError("configured Quartus installation has no qsys/bin/qsys-script")
     (output / "quartus-version.txt").write_text(version + "\n")
+    create_systems(project, qsys)
     run_logged([qsys, "--quartus-project=golden_top", "--search-path=custom_ip/**/*,fes_mailbox,$",
                 "--script=integrate-mailbox.tcl"], project, output / "integration.log",
                env=os.environ.copy())
@@ -611,7 +633,7 @@ def generate_project(output, tool, version):
     canonical["sub_ip_order"] = canonical_sub_ip_order(project)
     inputs = json.loads((output / "inputs.json").read_text())
     changes = {}
-    for name, expected in inputs["vendor_hps_emif_parameters"].items():
+    for name, expected in created_hps_parameters(output).items():
         actual = module_parameters(project / name)
         delta = {key: {"before": value, "after": actual.get(key)}
                  for key, value in expected.items() if actual.get(key) != value}

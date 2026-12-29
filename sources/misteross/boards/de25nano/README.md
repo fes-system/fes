@@ -159,11 +159,9 @@ current vendor BSP specify `A5EB013BB23BE4SCS`; this project targets the latter
 explicitly. An R1-marked board needs its own device qualification. The rev. A
 and rev. B manual clock/LED pin tables agree; no memory support is implied.
 
-`reset_release.ip` derives from the same resource package's
-`Demonstration/FPGA/Board_Info_RTL/reset_release.ip`, retaining its license
-notice. Its device and IP version are updated to `A5EB013BB23BE4SCS` and
-`19.4.9`, matching that example's Quartus 25.1.1 generation report and the
-component supplied with Quartus 26.3. The
+[`ip/ip_files.tcl`](ip/ip_files.tcl) makes `reset_release.ip` during a build,
+from Reset Release IP 19.4.9 of the installed Quartus. The same script makes the
+pixel PLL of every DE25 design. The
 [Agilex 5 configuration guide](https://docs.altera.com/r/docs/813773/26.1/device-configuration-user-guide-agilextm-5-fpgas-and-socs/understanding-the-reset-release-ip-requirement)
 requires this IP because fabric sectors enter user mode at different times.
 The Verilator bench uses a separate controllable `reset_release_model.v`;

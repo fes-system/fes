@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import tests  # noqa: F401  (drops an inherited GIT_DIR, also under `discover -p`)
 from scripts import push_tested_head as tested
 
 

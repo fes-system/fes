@@ -19,9 +19,11 @@ const (
 	DefaultCoreDataRoot          = "FES/COREDATA"
 	DefaultMediaDataRoot         = "FES/COREDATA/MEDIA"
 	DefaultStagedDiskImagesRoot  = "FES/DISKIMG"
+	DefaultSoundFontsRoot        = "FES/SNDFONT"
 	FESData3CoreDataRoot         = "fesdata3/core-data"
 	FESData3MediaDataRoot        = "fesdata3/core-data/media"
 	FESData3StagedDiskImagesRoot = "fesdata3/staged-disk-images"
+	FESData3SoundFontsRoot       = "fesdata3/soundfonts"
 )
 
 var (
@@ -39,6 +41,8 @@ var (
 	ErrNoSpace = errors.New("package store: insufficient storage space")
 	// ErrBusy indicates a resource is currently mounted/open and cannot be evicted or overwritten.
 	ErrBusy = errors.New("package store: resource is currently in use")
+	// ErrInvalidSoundFont indicates a file lacks a valid RIFF/sfbk SoundFont 2 header.
+	ErrInvalidSoundFont = errors.New("package store: invalid RIFF sfbk SoundFont")
 )
 
 type writableLibraryFS interface {
@@ -90,6 +94,25 @@ func (s *Store) activeDiskImagesRootLocked() string {
 		return s.diskImagesRoot
 	}
 	return DefaultStagedDiskImagesRoot
+}
+
+// SetSoundFontsRoot overrides the relative root used for General MIDI SoundFont
+// (.sf2) files (e.g. fesdata3/soundfonts, shared with Linux).
+func (s *Store) SetSoundFontsRoot(root string) error {
+	if s == nil || (root != "" && !pathOK(root)) {
+		return ErrState
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.soundFontsRoot = root
+	return nil
+}
+
+func (s *Store) activeSoundFontsRootLocked() string {
+	if s.soundFontsRoot != "" {
+		return s.soundFontsRoot
+	}
+	return DefaultSoundFontsRoot
 }
 
 func (s *Store) ensureActiveLocked(ctx context.Context) error {
