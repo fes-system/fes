@@ -132,7 +132,8 @@ packages, one per model.
 In development, with no registered recipe and in no published catalog:
 
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
-  development package that plays GDI discs; compatibility testing is under way.
+  development package that plays GDI discs; compatibility testing is under way
+  ([tested software](../sources/misteross/boards/de25nano/dreamcast/tested-software.md)).
 - **Amiga** ([fes-amiga](https://github.com/fes-system/fes-amiga)): A500, A500+,
   A600, A1200 and CD32, PAL and NTSC. All ten have DE25 development packages that
   have run games on kits, and those with disks have started Workbench from floppy
