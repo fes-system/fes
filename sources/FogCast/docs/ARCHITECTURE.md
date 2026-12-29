@@ -921,7 +921,11 @@ they take are one selection. A scanned cartridge goes in the slot that lists
 its type. A scanned cassette goes in the computer's tape unit, and a scanned
 disk in its first removable disk drive (`protocol.FolderMediaFor`; not a hard
 disk, CD or PC 386 floppy), within the unit's size bounds and under its file
-name, which also picks the model that loads it (a ZX80 `.o`). Tenfoot records the name when a file is picked, and the
+name, which also picks the model that loads it (a ZX80 `.o`). A package whose machine needs firmware takes it from the BIOS
+folder of the game's system (the first plain file of the firmware's exact size,
+where the games page puts it). Firmware chosen for such an entry, there or in
+the launch box, keeps it the kit host's (`SelectCoreEntryFirmware`), so the
+game's next start reuses it instead of making a second entry. Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first
