@@ -7354,8 +7354,11 @@ FesOS's `ProgramBackend.handleGameReleases`), so a launchable bare-machine row
 returned by `library.window{by_game = true}` still resolves as Ready in Home
 and Game Info. The `play_on` stdlib module pairs each
 release with the installed cores that run it (a core-package release's own
-`core_id`, else every core whose catalog `system` is the release's system)
-and remembers the core last picked per system in the room's store.
+`core_id`; an arcade game's `arcade_core`, the core its MRA names as the host
+last read it (`fogcast.Service.ArcadeCoreOf`, no file read per request), so
+each arcade set offers only its own core; else every core whose catalog
+`system` is the release's system) and remembers the core last picked per
+system in the room's store.
 
 ### Managed native pc386 recordings
 

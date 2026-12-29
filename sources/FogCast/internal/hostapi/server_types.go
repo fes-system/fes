@@ -11,6 +11,7 @@ type gameResult struct {
 	Title              string              `json:"title"`
 	System             protocol.System     `json:"system"`
 	CoreID             string              `json:"core_id,omitempty"`
+	ArcadeCore         string              `json:"arcade_core,omitempty"` // the core an arcade game's MRA names
 	PackageID          string              `json:"package_id,omitempty"`
 	Media              []catalog.SlotMedia `json:"media,omitempty"`
 	Kind               catalog.SourceKind  `json:"kind"`
