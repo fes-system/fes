@@ -81,9 +81,6 @@ GAPC_NATIVE_OPT = (
     'set_global_assignment -name GLOBAL_PLACEMENT_EFFORT "MAXIMUM EFFORT"',
 )
 GAPC_NATIVE_IP = (
-    'set_global_assignment -name IP_FILE dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_fabric100.ip',
-    'set_global_assignment -name IP_FILE dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_control50.ip',
-    'set_global_assignment -name IP_FILE dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_loader_jtag.ip',
     'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_mailbox.ip',
     'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_pixel_clk.ip',
     'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout_pixel_reset.ip',
@@ -180,7 +177,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     core_qsf = sh4 / (dreamcast.CORE + ".qsf")
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$", core_qsf.read_text(), re.M)
     rtl_paths = [dreamcast.rtl_source(name) for name in rtl_files]
-    source_roots = [*menu.SOURCE_ROOTS, BOARD + "dreamcast", BOARD + "ramtest/build.py", BOARD + "ramtest/emif-b.tcl",
+    source_roots = [*menu.SOURCE_ROOTS, BOARD + "dreamcast", BOARD + "ramtest/build.py", BOARD + "ip",
+                    BOARD + "mister_shell/" + dreamcast.CALIBRATION + ".v",
                     BOARD + "machine/machine_pll.ip",
                     *(str(path.relative_to(ROOT)) for path in (*rtl_paths, core_qsf, sh4 / "fes_sh4_fsca.hex"))]
     if native_aica:
@@ -1010,14 +1008,6 @@ def authenticate_gapc_synthesis(synthesis, quartus_identity):
     return expected
 
 
-def gapc_audio_pll_bytes(archive):
-    hps = dreamcast.load(dreamcast.HERE.parent / "hps/build.py", "de25_hps_tools")
-    if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
-        raise ValueError("GAPC audio PLL requires the locked vendor archive")
-    display = dreamcast.load(dreamcast.HERE.parent / "display/build.py", "de25_display_tools")
-    return audio.pll_bytes(archive, display)
-
-
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
             wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
             mmu_cam_m20k=False, mmu_off=False, stub_serial=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
@@ -1075,7 +1065,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
-    _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video,
+    _, ports, media = dreamcast.prepare(staging, managed=True, board_gdrom=gdrom, live_video=live_video,
                                        hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
                                        gapc_diagnostic=gapc_diagnostic, mmu_cam_m20k=mmu_cam_m20k, mmu_off=mmu_off, stub_serial=stub_serial,
                                        icache_validity_tdp=icache_validity_tdp,
@@ -1108,11 +1098,6 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     project = directory / "project"
     local = project / "dreamcast"
     staging.rename(local)
-    emif_script = local / "prepare-emif.tcl"
-    script = emif_script.read_text()
-    for filename in ("EMIF_Qsys.qsys", *(("loader-jtag.tcl",) if jtag_loader else ()), "dreamcast_emif_b.qsys"):
-        script = scanout.replace_once(script, filename, hps.tcl_word(local / filename))
-    emif_script.write_text(script)
 
     # Both top-level designs use the pinned board clock and bank B pins. Use
     # the managed shell's assignments and connect its existing reset-release IP.
@@ -1280,7 +1265,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     receipt = json.loads(receipt_path.read_text())
     receipt["scanout"]["compiled_top_sha256"] = hps.digest(top_path)
     receipt["dreamcast"] = {"board_inputs": json.loads(inputs), "clock_constraints_sha256": hps.digest(local / "clocks.sdc"),
-                            "emif_script_sha256": hps.digest(emif_script),
+                            "emif_script_sha256": hps.digest(local / dreamcast.LPDDR4B.SCRIPT),
                             "qsf_sha256": hps.digest(qsf_path), "memory": "dedicated FPGA LPDDR4 B",
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged" if jtag_loader else
                                            "HPS boot aperture only, no fabric JTAG loader; managed HPS initiators unchanged"}
@@ -1432,7 +1417,7 @@ def verify_gapc_synthesis_inputs(project, record, *, staged_qsf=None, previous_q
         assigned(local_qsf.decode(), "SYSTEMVERILOG_FILE", name, name)
         assigned(qsf.decode(), "SYSTEMVERILOG_FILE", "dreamcast/" + name, name)
         hashes["dreamcast/" + name] = actual
-    for name in (dreamcast.SYSTEM + ".sv", dreamcast.PROJECT + ".sv", "machine_pll.ip", "av_pll.ip"):
+    for name in (dreamcast.SYSTEM + ".sv", dreamcast.PROJECT + ".sv", "machine_pll.ip"):
         actual = digest(blob(local / name))
         if actual != staged.get(name):
             raise ValueError("GAPC generated wrapper or PLL digest changed: " + name)
@@ -1444,8 +1429,11 @@ def verify_gapc_synthesis_inputs(project, record, *, staged_qsf=None, previous_q
     if (digest(source_pll) != source_inputs.get(BOARD + "machine/machine_pll.ip") or
             blob(local / "machine_pll.ip") != dreamcast.machine_pll_bytes(source_pll, display)):
         raise ValueError("GAPC machine PLL differs from the canonical 200/100 MHz transform")
-    if hashes["dreamcast/av_pll.ip"] != parameters.get(GAPC_AV_PLL_KEY):
-        raise ValueError("GAPC audio PLL differs from the canonical locked archive transform")
+    if parameters.get(GAPC_AV_PLL_KEY) != audio.PLL_SHA256:
+        raise ValueError("GAPC audio PLL differs from the reviewed one")
+    audio.check_pll(local / "av_pll.ip", display)
+    assigned(qsf.decode(), "IP_FILE", "dreamcast/av_pll.ip", "av_pll.ip")
+    hashes["dreamcast/av_pll.ip"] = audio.PLL_SHA256
     clocks = digest(blob(local / "clocks.sdc"))
     source_clocks = blob(dreamcast.HERE / "clocks.sdc")
     original = BOARD + "dreamcast/clocks.sdc"
@@ -1479,6 +1467,7 @@ def gapc_presyn_files(project, qsf):
     sdcs = re.findall(r"^set_global_assignment -name SDC_FILE (\S+)$", qsf.decode(), re.M)
     return {path: hash_file(path) for path in (
         *sdcs, *RESET_SDCS, *(line.split()[-1] for line in GAPC_NATIVE_IP),
+        *("dreamcast/" + name for name in (*dreamcast.LPDDR4B.ip_files(dreamcast.MEMORY), dreamcast.LOADER_IP)),
     )}
 
 
@@ -1515,15 +1504,14 @@ def verify_loader_host(project, fields, receipt, qsf):
     if any(data.get(LOADER_HOST_KEY) != expected or (LOADER_HOST_KEY in data) == (not hps_only)
            for data in (receipt, board)):
         raise ValueError("mismatched Dreamcast loader host selection")
-    script = (local / "prepare-emif.tcl").read_text()
     jtag_sdc = [line for line in qsf.splitlines() if re.search(r"-name\s+SDC_FILE\s+jtag\.sdc\s*$", line)]
     staged = {
-        "script": "loader-jtag.tcl" in script or "loader_jtag" in script,
-        "file": (local / "loader-jtag.tcl").exists() or (local / "loader-jtag.tcl").is_symlink(),
-        "receipt": "loader-jtag.tcl" in board["source_sha256"],
+        "file": os.path.lexists(local / dreamcast.LOADER_SCRIPT),
+        "ip": JTAG_LOADER_IP in qsf,
+        "receipt": dreamcast.LOADER_SCRIPT in board["source_sha256"],
         "sdc": jtag_sdc == ["set_global_assignment -name SDC_FILE jtag.sdc"],
     }
-    if any(present == hps_only for present in staged.values()) or (hps_only and (jtag_sdc or JTAG_LOADER_IP in qsf)):
+    if any(present == hps_only for present in staged.values()) or (hps_only and jtag_sdc):
         raise ValueError("staged Dreamcast JTAG loader differs from the selected loader host")
     # The wrapper exports the loader bus only for the bank B JTAG master.
     for name, port in ((dreamcast.SYSTEM, "    input wire host_read,\n"),
@@ -1640,7 +1628,7 @@ def build(args, scanout, archive, output):
         synthesis = tools["quartus"].with_name("quartus_syn") if args.action == "synth" else None
         if args.gapc_diagnostic:
             synthesis_sha = authenticate_gapc_synthesis(synthesis, identities["quartus"])
-            gapc_av_pll_sha = hashlib.sha256(gapc_audio_pll_bytes(archive)).hexdigest()
+            gapc_av_pll_sha = audio.PLL_SHA256
         else:
             synthesis_sha = menu.sha(synthesis) if synthesis is not None else None
             gapc_av_pll_sha = None
@@ -1689,6 +1677,7 @@ def build(args, scanout, archive, output):
                 **({"no_user_break": True} if no_user_break else {}),
                 **({"cpu_hdmi": True} if cpu_hdmi else {}),
                 **({"playable": True} if getattr(args, "playable", False) else {}))
+            dreamcast.make_ip(hps, tools["qsys"], local, output, aica_audio=args.aica_audio, **loader_option)
             fields = json.loads(record)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
@@ -1719,8 +1708,6 @@ def build(args, scanout, archive, output):
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
-            hps.run_logged([tools["qsys"], "--quartus-project=golden_top", "--script=dreamcast/prepare-emif.tcl"],
-                           local.parent, output / "emif-generation.log")
             managed_clock_options = {"wet_audio_ref": True} if wet else {}
             scanout.generate(selected, combined, hps, display, tools["quartus"], version,
                              extra_reset_sdcs=reset_sdcs(**loader_option), **managed_clock_options)

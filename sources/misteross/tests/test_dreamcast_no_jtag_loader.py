@@ -84,7 +84,7 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires the fixed wet WIP profile"):
             managed.prepare(None, None, None, None, 1, wip=True, gdrom=True, jtag_loader=False)
         with self.assertRaisesRegex(ValueError, "wet managed HPS boot profile"):
-            build.prepare(None, None, managed=True, board_gdrom=True, hps_boot=True, jtag_loader=False)
+            build.prepare(None, managed=True, board_gdrom=True, hps_boot=True, jtag_loader=False)
         with self.assertRaisesRegex(ValueError, "Only the HPS boot aperture"):
             build.prepare_system(None, board_loader=True, board_gdrom=True, jtag_loader=False)
 
@@ -261,6 +261,7 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                 make_record = stack.enter_context(patch.object(managed, "build_record", return_value=record))
                 stage = stack.enter_context(patch.object(
                     managed, "prepare", return_value=(scanout, output, None, hps, None, local)))
+                make_ip = stack.enter_context(patch.object(managed.dreamcast, "make_ip"))
                 wet_inputs = stack.enter_context(patch.object(managed, "verify_wet_wip_inputs"))
                 sources = stack.enter_context(patch.object(signoff, "verify_project_sources"))
                 review = stack.enter_context(patch.object(managed.menu.async_inputs, "collect"))
@@ -270,6 +271,7 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                 self.assertIs(make_record.call_args.kwargs["jtag_loader"], False)
                 self.assertIs(stage.call_args.kwargs["jtag_loader"], False)
                 self.assertIs(sources.call_args.kwargs["jtag_loader"], False)
+                self.assertIs(make_ip.call_args.kwargs["jtag_loader"], False)
                 for call in (scanout.generate, scanout.compile_project):
                     self.assertEqual(call.call_args.kwargs["extra_reset_sdcs"], managed.RESET_SDCS[:1])
                 self.assertEqual(wet_inputs.call_count, 3)
@@ -313,8 +315,7 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                 jtag = options.get("jtag_loader", True)
                 for file, digest in zip(wrappers, WET_WRAPPERS[jtag], strict=True):
                     signoff.verify_reviewed_source(local.parent, "dreamcast/" + file, digest)
-                for file in ("golden_top.v", "dreamcast/av_pll.ip"):
-                    signoff.verify_reviewed_source(local.parent, file, reviewed[file])
+                signoff.verify_reviewed_source(local.parent, "golden_top.v", reviewed["golden_top.v"])
                 signoff.verify_reviewed_source(local.parent, "dreamcast/fes_holly_texture_cache.sv",
                                                city.BURST_RTL[city.HOLLY + "fes_holly_texture_cache.sv"])
                 signoff.verify_audio_sources(local.parent, fields["source_inputs"], wet_parameters=fields["parameters"])
@@ -324,16 +325,15 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
             (sealed, sealed_fields), (variant, fields) = projects["sealed"], projects["variant"]
             qsf, sealed_qsf = ((project / "golden_top.qsf").read_text().splitlines() for project in (variant, sealed))
             jtag_sdc = "set_global_assignment -name SDC_FILE jtag.sdc"
-            self.assertEqual([line for line in sealed_qsf if line not in qsf], [jtag_sdc])
+            loader_ip = "set_global_assignment -name IP_FILE dreamcast/" + build.LOADER_IP
+            self.assertEqual([line for line in sealed_qsf if line not in qsf], [loader_ip, jtag_sdc])
             self.assertEqual([line for line in qsf if line not in sealed_qsf], [])
             self.assertFalse(any("loader_jtag" in line for line in qsf))
             local = variant / "dreamcast"
             self.assertFalse((local / "loader-jtag.tcl").exists())
             self.assertTrue((sealed / "dreamcast/loader-jtag.tcl").is_file())
-            script = (local / "prepare-emif.tcl").read_text()
-            self.assertNotIn("loader", script)
-            self.assertEqual((sealed / "dreamcast/prepare-emif.tcl").read_text().replace(str(sealed), str(variant)),
-                             script.replace("save_system ", f'source "{local}/loader-jtag.tcl"\nsave_system '))
+            self.assertEqual((local / build.LPDDR4B.SCRIPT).read_bytes(),
+                             (sealed / "dreamcast" / build.LPDDR4B.SCRIPT).read_bytes())
             top = (local / (build.PROJECT + ".sv")).read_text()
             self.assertNotIn("host_", top)
             self.assertNotIn(".loader_", top)
@@ -367,7 +367,7 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                                     "dreamcast_emif_b_loader_jtag.ip"):
                 with self.subTest(added=added), self.assertRaisesRegex(ValueError, "selected loader host"):
                     managed.verify_loader_host(variant, fields, receipt, staged + added + "\n")
-            (local / "loader-jtag.tcl").write_text("add_instance loader_jtag altera_jtag_avalon_master 19.1\n")
+            (local / "loader-jtag.tcl").write_text("add_component loader_jtag\n")
             with self.assertRaisesRegex(ValueError, "selected loader host"):
                 managed.verify_loader_host(variant, fields, receipt, staged)
 
