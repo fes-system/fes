@@ -50,6 +50,11 @@ func launchOverlayCopy(snap Snapshot) LaunchOverlayCopy {
 	if failed {
 		copy.Heading = "Launch failed"
 		copy.Reason = launchOverlayReason(snap)
+		if copy.Reason != "" {
+			// The phase of a failed launch repeats the reason after
+			// "launch failed: "; the heading already says it failed.
+			copy.Phase = ""
+		}
 		copy.Hint = launchOverlayFailHint(snap.Affinity)
 	} else {
 		copy.Hint = launchOverlayBusyHint(snap.Affinity)
@@ -71,6 +76,11 @@ func formatLaunchElapsed(start time.Time) string {
 
 func launchOverlayTitle(snap Snapshot) string {
 	if title := strings.TrimSpace(snap.Session.Title); title != "" {
+		return title
+	}
+	// The game Play started, not the room's selection now: a room that
+	// rereads behind the box can move it.
+	if title := strings.TrimSpace(snap.Launch.Title); title != "" {
 		return title
 	}
 	if label := strings.TrimSpace(snap.Room.Destination.Label); label != "" {
@@ -101,20 +111,30 @@ func honestLaunchPhase(snap Snapshot) string {
 	}
 }
 
+// launchOverlayReason is the host's own words for a failed launch, which
+// say what to do (which BIOS file to put where). The error code is for logs;
+// it shows only when the host gave no words.
 func launchOverlayReason(snap Snapshot) string {
-	code := strings.TrimSpace(snap.Launch.ErrorCode)
-	msg := strings.TrimSpace(snap.Launch.ErrorMessage)
-	if msg == "" {
-		msg = strings.TrimSpace(snap.Launch.Message)
-	}
-	switch {
-	case code != "" && msg != "" && !strings.Contains(msg, code):
-		return code + "  ·  " + msg
-	case code != "":
-		return code
-	default:
+	if msg := strings.TrimSpace(snap.Launch.ErrorMessage); msg != "" {
 		return msg
 	}
+	if code := strings.TrimSpace(snap.Launch.ErrorCode); code != "" {
+		return code
+	}
+	return strings.TrimSpace(snap.Launch.Message)
+}
+
+// Launch overlay reason text: size, line step and most lines.
+const (
+	launchReasonSize     = 16
+	launchReasonStep     = 20
+	launchReasonMaxLines = 5
+)
+
+// launchOverlayReasonLines wraps the reason to the panel's text width,
+// measured in the face its labels draw with.
+func launchOverlayReasonLines(reason string, panelW int) []string {
+	return wrapLabel(reason, launchReasonSize, panelW-40, launchReasonMaxLines)
 }
 
 func launchOverlayBusyHint(kind InputKind) string {
@@ -170,6 +190,11 @@ func (a *App) retryLaunchOverlayLocked() {
 	if a.room != nil {
 		dest = a.roomDestinationLocked()
 	}
+	if want := a.launch.roomGame; want != "" && dest.GameID != want {
+		// The room's selection moved off the game this box is for (its
+		// list was reread); start that game, not the one selected now.
+		dest = rooms.Destination{}
+	}
 	packageID, expectedPackageID := a.launchPackageID, a.launchExpectedPackageID
 	if game, ok := dest.Game(); ok {
 		if a.kitHost && game.KitHostCartridgeEligible() {
@@ -200,6 +225,8 @@ func (a *App) dismissLaunchOverlayLocked() {
 		return
 	}
 	a.launch.ndsRetry = nil
+	a.launch.roomGame = ""
+	a.launch.Title = ""
 	a.launch.Phase = "idle"
 	a.launchLeaseRefusal = false
 	a.launch.Message = ""

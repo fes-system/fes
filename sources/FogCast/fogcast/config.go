@@ -70,6 +70,7 @@ type Config struct {
 	Media               MediaConfig
 	Firmware            FirmwareConfig
 	Midi                MidiConfig
+	Net                 protocol.NetSettings
 	Serial              protocol.SerialSettings
 	CorePackages        CorePackagesConfig
 	FolderWatch         FolderWatchConfig
@@ -147,7 +148,7 @@ type LibraryConfigPatch struct {
 	Targets                   *[]TargetConfig
 	SelectedTarget            *string
 	// ScanInBackground answers once the settings are saved and scans the
-	// changed roots afterwards, as StartLibraryScan does: a network share
+	// changed roots afterwards, as StartLibraryRootScan does: a network share
 	// can take minutes, and the launcher follows the scan's progress.
 	ScanInBackground bool
 }
@@ -263,6 +264,7 @@ type fileConfig struct {
 	Media              fileMedia             `toml:"media"`
 	Firmware           *fileFirmware         `toml:"firmware"`
 	Midi               *fileMidi             `toml:"midi"`
+	Net                *fileNet              `toml:"net"`
 	Serial             *fileSerial           `toml:"serial"`
 	CorePackages       *fileCorePackages     `toml:"core_packages"`
 	Metadata           *fileMetadata         `toml:"metadata"`
@@ -296,6 +298,13 @@ type MidiConfig struct {
 type fileMidi struct {
 	SoundFont string `toml:"soundfont"`
 	Enabled   *bool  `toml:"enabled"`
+}
+
+type fileNet struct {
+	Mode       string `toml:"mode"`
+	Remote     string `toml:"remote"`
+	ListenPort uint16 `toml:"listen_port"`
+	Mac        string `toml:"mac"`
 }
 
 type fileSerial struct {
@@ -430,6 +439,7 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	netCfg, err := normalizeNet(raw.Net)
 	serial, err := normalizeSerial(raw.Serial)
 	if err != nil {
 		return Config{}, err
@@ -493,6 +503,7 @@ func LoadConfig(path string) (Config, error) {
 		Media:               media,
 		Firmware:            firmware,
 		Midi:                midi,
+		Net:                 netCfg,
 		Serial:              serial,
 		CorePackages:        corePackagesFrom(raw.CorePackages),
 		FolderWatch:         folderWatch,

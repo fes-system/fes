@@ -151,7 +151,8 @@ module fes_de25_pcxt_standard #(
         end
     end
 
-    // Explicit CPU-HDMI control (MENU_CONTROL index=1: arg=0/1/3/5/7).
+    // Explicit CPU-HDMI control (MENU_CONTROL index=1: arg=0/1/3/5/7). Bit 0 claims
+    // scanout, bit 1 asks for the compact capture (the only one here), bit 2 crops to 960.
     localparam [6:0] MENU_CONTROL_OPCODE = 7'h14;
     localparam [7:0] MENU_CONTROL_CPU_HDMI_INDEX = 8'd1;
     localparam [15:0] MENU_CONTROL_QUIESCE_ARG = 16'd0;
@@ -194,7 +195,7 @@ module fes_de25_pcxt_standard #(
                         cpu_hdmi_resp_data <= MENU_ERROR_INVALID_STATE;
                     end else begin
                         cpu_hdmi_owns_scanout <= 1'b1;
-                        cpu_hdmi_crop_960 <= display_argument[1];
+                        cpu_hdmi_crop_960 <= display_argument[2];
                         cpu_hdmi_resp_error <= 1'b0;
                         cpu_hdmi_resp_data <= display_argument;
                     end

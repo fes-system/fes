@@ -57,7 +57,7 @@ release_scope = "v2"
 core_id = "mister.snes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/SNES_MiSTer"
-commit = "1eff932884f39ce2a672ed7094f0310a5e068793"
+commit = "8e654554811c9dccf7f62ac3ca8fb6dbf93c8477"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -169,7 +169,7 @@ release_scope = "v2"
 core_id = "mister.megacd"
 origin = "mister-port"
 repo = "https://github.com/fes-system/MegaCD_MiSTer"
-commit = "2b75f20524ee515dd23ccb6dc0dbb4c4f554e808"
+commit = "67709f2354c556f0a72f0b374277c9e2016541b7"
 boards = ["de25-nano"]
 release_scope = "held-back"
 

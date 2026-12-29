@@ -456,7 +456,7 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if records, err := corecatalog.DecodeCoreRecords(cached); err != nil || len(records) != 1 || records[0].PackageID != fcoreIns.PackageID {
+	if records, err := corecatalog.DecodeCoreRecords(cached); err != nil || len(records) != 1 || records[0].PackageID != fcoreIns.PackageID || !records[0].Chosen {
 		t.Fatalf("cached install records = %+v, err=%v", records, err)
 	}
 
@@ -475,6 +475,12 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	// RemoveCore delegates cleanly.
 	if err := svc.RemoveCore(context.Background(), "fes.zx81"); err != nil {
 		t.Fatal(err)
+	}
+	// A removed core is no longer the player's choice; the other one still is.
+	for _, r := range gotRecords {
+		if r.Chosen != (r.Core.CoreID == "fes.c64") {
+			t.Fatalf("after removal, chosen record = %+v", r)
+		}
 	}
 
 	// Install valid room ZIP -> unpacked, validated, persisted, callback invoked.

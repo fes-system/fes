@@ -299,6 +299,150 @@ class HilqFesosTests(unittest.TestCase):
         self.assertTrue(owner_text.startswith("owner: hilq / FES /"))
         self.assertTrue((fresh_dir / "build.result").read_text().startswith("FAIL "))
 
+    def _run_tick(self, prs: list[dict], overrides: dict | None = None, queue: dict | None = None):
+        (self.home / "tmp").mkdir(exist_ok=True)
+        (self.home / "lander-poller").mkdir(exist_ok=True)
+        (self.home / "current.json").write_text("{}")
+        if overrides is None:
+            (self.home / "overrides.json").unlink(missing_ok=True)
+        else:
+            (self.home / "overrides.json").write_text(json.dumps(overrides))
+        if queue is None:
+            (self.home / "queue.json").unlink(missing_ok=True)
+        else:
+            (self.home / "queue.json").write_text(json.dumps(queue))
+
+        started: list[tuple[str, tuple[str, ...]]] = []
+        self.hilq.DRY = False
+        with mock.patch.object(sys, "argv", ["hilq.py", "tick"]), \
+                mock.patch.dict(os.environ, {"HILQ_HOME": str(self.home), "HOME": str(self.home)}), \
+                mock.patch.object(self.hilq, "sh", return_value=types.SimpleNamespace(stdout=json.dumps(prs), stderr="", returncode=0)), \
+                mock.patch.object(self.hilq, "observe_baseline", return_value=None), \
+                mock.patch.object(self.hilq, "active_units", return_value=[]), \
+                mock.patch.object(self.hilq, "unit_active", return_value=False), \
+                mock.patch.object(self.hilq, "dispatch_seals", return_value=None), \
+                mock.patch.object(self.hilq, "baseline_hold_scope", return_value={"A", "B", "D25"}), \
+                mock.patch.object(self.hilq, "start_unit", side_effect=lambda u, *a: started.append((u, a)) or True), \
+                mock.patch.object(self.hilq, "gate"), \
+                mock.patch("builtins.print"):
+            self.hilq.main()
+        return json.loads((self.home / "queue.json").read_text()), started
+
+    def test_override_non_pc386_kind_never_routes_to_pc386_lane(self) -> None:
+        fesos_pc386_title = "fesos: add tamago PC386 MPU-401 General MIDI synth and SoundFont staging"
+        fesos_pr = {
+            "number": 1672,
+            "title": fesos_pc386_title,
+            "headRefOid": HEAD,
+            "isDraft": False,
+            "files": [
+                {"path": "platform/embedded/fesos/midi/mpu401.go"},
+                {"path": "platform/embedded/fesos/soundfont/stage.go"},
+            ],
+            "labels": [],
+        }
+        genuine_pc386_pr = {
+            "number": 1673,
+            "title": "pc386: fix timer irq latch",
+            "headRefOid": HEAD,
+            "isDraft": False,
+            "files": [{"path": "sources/misteross/cores/fes-pc386/rtl/cpu.v"}],
+            "labels": [],
+        }
+
+        # Direct classification helper checks across overrides and genuine pc386 PRs.
+        kind, _, is_pc386 = self.hilq.effective_classification(fesos_pr, {"kind": "de25-fesos"})
+        self.assertEqual(kind, "de25-fesos")
+        self.assertFalse(is_pc386)
+
+        for non_pc386_kind in ("de25-fesos", "de25-core", "kit-sw", "exempt", "draft", "mixed-fesos"):
+            with self.subTest(non_pc386_kind=non_pc386_kind):
+                k, _, flag = self.hilq.effective_classification(genuine_pc386_pr, {"kind": non_pc386_kind})
+                self.assertEqual(k, non_pc386_kind)
+                self.assertFalse(flag)
+
+        k_plain, _, flag_plain = self.hilq.effective_classification(fesos_pr, {})
+        self.assertEqual(k_plain, "mixed-fesos")
+        self.assertFalse(flag_plain)
+
+        for ov in ({}, {"kind": "core"}, {"kind": "core+sw"}):
+            with self.subTest(genuine_override=ov):
+                k_gen, _, flag_gen = self.hilq.effective_classification(genuine_pc386_pr, ov)
+                self.assertEqual(k_gen, ov.get("kind", "core"))
+                self.assertTrue(flag_gen)
+
+        # Tick with explicit override {kind: de25-fesos}, starting from a previously poisoned pc386 entry:
+        # resets pc386_cells/pc386_lane and starts build-de25-fesos.sh in builds/<PR>-<sha8> without pc386 scope.
+        build_dir = self.home / f"builds/1672-{HEAD[:8]}"
+        stale_entry = {
+            "head": HEAD,
+            "kind": "de25-fesos",
+            "build": "none",
+            "run": "none",
+            "history": [],
+            "pc386_cells": {"DE10": {"run": "none"}},
+            "pc386_lane": "DE10",
+        }
+        saved_start, started_start = self._run_tick(
+            [fesos_pr],
+            overrides={"1672": {"kind": "de25-fesos"}},
+            queue={"1672": stale_entry},
+        )
+        entry_start = saved_start["1672"]
+        self.assertEqual(entry_start["kind"], "de25-fesos")
+        self.assertNotIn("pc386_cells", entry_start)
+        self.assertNotIn("pc386_lane", entry_start)
+        self.assertFalse(self.hilq.pc386_scope(entry_start))
+        self.assertEqual(entry_start["build_dir"], str(build_dir))
+        self.assertEqual(entry_start["build"], "building")
+        self.assertEqual(entry_start["kit_target"], "D25")
+        self.assertIsNone(entry_start["seal_producer"])
+        self.assertEqual(len(started_start), 1)
+        unit_name, unit_args = started_start[0]
+        self.assertEqual(unit_name, f"hilq-build-1672-{HEAD[:8]}")
+        self.assertIn(str(self.home / "build-de25-fesos.sh"), unit_args)
+        self.assertFalse(any(a.startswith("--setenv=HILQ_BUILD_SCOPE=") for a in unit_args))
+
+        # Once builds/<PR>-<sha8>/build.result is DONE, tick sees it and queues HIL without restarting the build.
+        build_dir.mkdir(parents=True)
+        (build_dir / "build.result").write_text("DONE\n")
+        saved, started = self._run_tick(
+            [fesos_pr],
+            overrides={"1672": {"kind": "de25-fesos"}},
+            queue=saved_start,
+        )
+        entry = saved["1672"]
+        self.assertEqual(entry["kind"], "de25-fesos")
+        self.assertNotIn("pc386_cells", entry)
+        self.assertNotIn("pc386_lane", entry)
+        self.assertFalse(self.hilq.pc386_scope(entry))
+        self.assertEqual(entry["build_dir"], str(build_dir))
+        self.assertEqual(entry["build"], "ready")
+        self.assertEqual(entry["run"], "queued")
+        self.assertEqual(started, [])
+
+        # Same PR without override still classifies as mixed-fesos and is held without pc386 routing.
+        (build_dir / "build.result").unlink()
+        saved_no_ov, started_no_ov = self._run_tick([fesos_pr], overrides={})
+        entry_no_ov = saved_no_ov["1672"]
+        self.assertEqual(entry_no_ov["kind"], "mixed-fesos")
+        self.assertNotIn("pc386_cells", entry_no_ov)
+        self.assertNotIn("pc386_lane", entry_no_ov)
+        self.assertFalse(self.hilq.pc386_scope(entry_no_ov))
+        self.assertEqual(entry_no_ov["build_dir"], str(build_dir))
+        self.assertEqual(entry_no_ov["build"], "none")
+        self.assertEqual(entry_no_ov["run"], "none")
+        self.assertEqual(started_no_ov, [])
+
+        # Genuine pc386 PR without override still enters the DE10 pc386 lane.
+        saved_pc386, _ = self._run_tick([genuine_pc386_pr], overrides={})
+        entry_pc386 = saved_pc386["1673"]
+        self.assertEqual(entry_pc386["kind"], "core")
+        self.assertEqual(entry_pc386["pc386_lane"], "DE10")
+        self.assertIn("DE10", entry_pc386["pc386_cells"])
+        self.assertEqual(self.hilq.pc386_scope(entry_pc386), "pc386-de10")
+        self.assertEqual(entry_pc386["build_dir"], str(self.home / f"pc386-de10/builds/1673-{HEAD[:8]}"))
+
 
 if __name__ == "__main__":
     unittest.main()

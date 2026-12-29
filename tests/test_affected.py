@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 import unittest
 from unittest.mock import patch
 
+import tests  # noqa: F401  (drops an inherited GIT_DIR, also under `discover -p`)
 from scripts.affected import (changed_paths, plan, fpga_cores, BENCH_INPUTS, LANES, CORES, MODULE_ROOTS,
                                FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS,
                                fesos_fogcast_input, fesos_fogcast_packages)
@@ -395,6 +396,7 @@ class AffectedTests(unittest.TestCase):
                             ('display/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('combined/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('hps/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('ip/ip_files.tcl', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('quartus.lock', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4'])):
             with self.subTest(path=path):

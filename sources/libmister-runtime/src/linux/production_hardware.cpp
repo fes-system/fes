@@ -376,6 +376,8 @@ public:
 	{ return hardware_->PreparePc386Cd(package, game_id, cd_image); }
 	Error PreparePc386Midi(AdmittedCorePackage* package, const Pc386MidiConfig& midi) override
 	{ return hardware_->PreparePc386Midi(package, midi); }
+	Error PreparePc386Net(AdmittedCorePackage* package, const Pc386NetConfig& net) override
+	{ return hardware_->PreparePc386Net(package, net); }
 	Error PreparePc386Serial(AdmittedCorePackage* package, const Pc386SerialConfig& serial) override
 	{ return hardware_->PreparePc386Serial(package, serial); }
 	Error PrepareInitialComputerMedia(AdmittedCorePackage* package, const InitialComputerMedia& media) override

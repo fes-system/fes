@@ -4,7 +4,7 @@
 
 Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.
 
-Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; FesOS is the primary DE25 OS and Linux is the backup.
+Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).
 
 Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).
 
@@ -65,7 +65,7 @@ ColecoVision still uses the old media handling. Its example arcade room shows an
 
 ## Release scope
 
-The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. Show all cores adds held-back cores for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.
+The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. A held-back core that the player installs from Get More is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.
 
 - **v1:** none in fes; the v1 families are in their own repositories
 - **v2:** `fes.pcxt-dos`, `fes.pc386`

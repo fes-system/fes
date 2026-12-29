@@ -14,6 +14,7 @@ type Game struct {
 	Title              string      `json:"title"`
 	System             string      `json:"system"`
 	CoreID             string      `json:"core_id,omitempty"`
+	ArcadeCore         string      `json:"arcade_core,omitempty"` // the core an arcade game's MRA names
 	PackageID          string      `json:"package_id,omitempty"`
 	PackageUnavailable bool        `json:"package_unavailable,omitempty"`
 	Media              []SlotMedia `json:"media,omitempty"`

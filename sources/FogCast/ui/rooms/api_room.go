@@ -139,6 +139,12 @@ func (r *Instance) installRoom() *lua.LTable {
 	// show (see SetupStatus); an empty table off setup.
 	t.RawSetString("setup_status", L.NewFunction(r.luaSetupStatus))
 	t.RawSetString("qr", L.NewFunction(r.luaQR))
+	// room.system_label(id) is a system's display name ("Atari ST" for
+	// atari-st), or "" when FES doesn't know the system.
+	t.RawSetString("system_label", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LString(systems.Label(protocol.System(strings.TrimSpace(L.CheckString(1))))))
+		return 1
+	}))
 	// room.release_only is true when the launcher lists only the cores in
 	// this release; Home then leaves out its Library and Systems routes.
 	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))
@@ -565,12 +571,18 @@ func (r *Instance) roomPads(L *lua.LState) int {
 	return 2
 }
 
-// corePresentationsVersion digests the presented cores and their copy.
+// corePresentationsVersion digests the presented cores, their copy and which
+// of them the room lists: reinstalling a hidden core changes only the last.
 func (r *Instance) corePresentationsVersion() string {
 	if r.opts.CorePresentations == nil {
 		return ""
 	}
-	raw, err := json.Marshal(r.opts.CorePresentations())
+	cores := r.opts.CorePresentations()
+	shown := make([]bool, len(cores))
+	for i, c := range cores {
+		shown[i] = r.coreShown(c.CoreID)
+	}
+	raw, err := json.Marshal([]any{cores, shown})
 	if err != nil {
 		return ""
 	}

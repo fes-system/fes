@@ -56,6 +56,8 @@ func TestLimitDiagnosticsDistinguishSlowReadWriteClockAndACK(t *testing.T) {
 				reads := f.reads
 				if next := c.Hold(context.Background()); !errors.Is(next, ErrRetired) || f.reads != reads || len(f.writes) != before+1 {
 					t.Fatal("retired command touched IO", next)
+				} else if !strings.Contains(next.Error(), err.Error()) || errors.Is(next, ErrLimit) {
+					t.Fatalf("retirement lost the original diagnostic or changed classification: %v", next)
 				}
 				fields = append(fields, "operation=execution", fmt.Sprintf("opcode=%d", g.FesComputerOpcodeExecution), "index=0")
 			}

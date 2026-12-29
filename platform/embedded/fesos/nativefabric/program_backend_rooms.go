@@ -593,9 +593,9 @@ func (b *ProgramBackend) handleLibrarySettings(r *http.Request) (*http.Response,
 	return programResponse(r, http.StatusOK, next)
 }
 
-// DefaultDE25CoreRecords returns built-in catalog metadata for the 7 DE25
-// standard cores so Tenfoot Rooms UI shows families, labels, makers and hints
-// even when FES/COREREC.JSN is not staged on the card.
+// DefaultDE25CoreRecords returns built-in catalog metadata for DE25
+// cores so Tenfoot Rooms UI shows families, labels, makers and hints
+// even when FES/COREINFO.JSN is not staged on the card.
 func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 	defs := []corecatalog.CoreV2{
 		{
@@ -707,6 +707,16 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 				FamilyLabel: "PC P5", Order: 175, Mark: "P5", Model: "P5",
 				Media: "Hard disk .img / floppy .img", Hint: "Choose a hard disk or floppy image",
 				Maker: "PC compatible", Year: "1993",
+			},
+		},
+		{
+			CoreID: "fes.dreamcast", Label: "Dreamcast", System: "dreamcast", FamilyID: "dreamcast",
+			CoreClass: corecatalog.ClassConsole, Origin: corecatalog.OriginFESNative,
+			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseHeldBack,
+			Presentation: &corecatalog.PresentationV2{
+				FamilyLabel: "Dreamcast", Order: 185, Mark: "DC", Model: "Dreamcast",
+				Media: "GD-ROM", Drive: "GD-ROM", Hint: "Select a GDI or start with an empty drive",
+				Maker: "Sega", Year: "1998", Room: "example.core",
 			},
 		},
 		{

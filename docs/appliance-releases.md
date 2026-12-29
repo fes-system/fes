@@ -253,8 +253,8 @@ python3 scripts/card_download.py --image /path/card/card.img --board de25-nano \
   --version 0.3.0 --revision FES_COMMIT --output /path/download
 ```
 
-To assemble and pack a **FesOS-first dual-boot DE25-Nano card** (Linux kept as
-recovery, per [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)), pass the
+To assemble and pack a **FesOS-first dual-boot DE25-Nano card** (both FesOS
+and Linux maintained at parity, per [ADR 0018](adr/0018-de25-dual-os-parity.md)), pass the
 selector and FesOS U-Boot builds:
 
 ```sh

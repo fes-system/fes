@@ -9,6 +9,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // fakeGamesPlaces is a kit host for the games step: folders, shares, USB
@@ -30,6 +31,7 @@ type fakeGamesPlaces struct {
 	// slowPlan makes a plan wait until its request ends; planStopped
 	// is closed then.
 	slowPlan    bool
+	planFiles   int
 	planStopped chan struct{}
 }
 
@@ -105,6 +107,14 @@ func (f *fakeGamesPlaces) PlanGamesFolder(ctx context.Context, root string) (hos
 		return hostclient.GamesFolderPlan{}, ctx.Err()
 	}
 	return plan, nil
+}
+
+// PlanFilesSeen counts up while the plan waits.
+func (f *fakeGamesPlaces) PlanFilesSeen(context.Context, string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.planFiles += 1698
+	return f.planFiles, nil
 }
 
 func gamesRoom(t *testing.T, svc Services) *Instance {
@@ -444,5 +454,106 @@ func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
 	case <-svc.planStopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the plan of the folder above kept running")
+	}
+}
+
+// A big folder shows how many files FES has seen, and B stops it and stays
+// in the folder.
+func TestSetupGamesCountsABigFolderAndBStopsIt(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares:      hostclient.NetworkShares{Supported: true},
+		servers:     []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		shareNames:  map[string][]string{"192.168.10.5": {"NES"}},
+		slowPlan:    true,
+		planStopped: make(chan struct{}),
+	}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "NAS\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "SHARES ON NAS", "NES\n")
+	press(t, r, "select")
+	waitText(t, r, "PICK A FOLDER ON NAS")
+	press(t, r, "select") // Use this folder: the plan waits
+	waitText(t, r, "1,698 files so far", "B stops.")
+	waitText(t, r, "3,396 files so far")
+	press(t, r, "back")
+	waitText(t, r, "Stopped. Nothing was added.", "PICK A FOLDER ON NAS")
+	select {
+	case <-svc.planStopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the plan kept running")
+	}
+}
+
+// Every card heading on the games step shows whole, in every theme and
+// at every usual size: a heading too long for its card's bar is cut short
+// for the card, never drawn past its edge.
+func TestSetupGamesCardHeadingsFit(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
+		for _, size := range [][2]int{{640, 480}, {768, 432}, {1024, 600}, {1280, 720}, {1920, 1080}} {
+			svc := &fakeGamesPlaces{shares: hostclient.NetworkShares{Supported: true}}
+			feed := &setupStatusFeed{}
+			feed.set(SetupStatus{GamesPage: "http://192.168.10.120:8080", GamesPagePIN: "482913"})
+			r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Width: size[0], Height: size[1], Theme: th,
+				Services: svc, Setup: Setup{Step: 4, Steps: 6, ID: "folders"}, SetupStatus: feed.get})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "ON A NETWORK SHARE") })
+			found := false
+			for _, op := range f.Ops {
+				if op.Text != "FROM A COMPUTER OR PHONE" && op.Text != "COMPUTER OR PHONE" {
+					continue
+				}
+				found = true
+				// The heading's bar: the narrowest flat rect under its start.
+				var bar *Op
+				for i := range f.Ops {
+					c := &f.Ops[i]
+					if c.Kind == OpRect && c.X <= op.X && c.Y <= op.Y && op.Y < c.Y+c.H && c.H < 40 && (bar == nil || c.W < bar.W) {
+						bar = c
+					}
+				}
+				if bar == nil {
+					t.Fatalf("%s at %dx%d: no bar under %q", th.Name, size[0], size[1], op.Text)
+				}
+				if w := float32(gfx.MeasureTextWeight(op.Text, op.Size, op.Face)); op.X+w > bar.X+bar.W {
+					t.Errorf("%s at %dx%d: %q runs %.0f px past its bar", th.Name, size[0], size[1], op.Text, op.X+w-bar.X-bar.W)
+				}
+				// The hint beside the code is whole: its lines read the full
+				// sentence, with nothing cut off.
+				const fullHint = "Scan, or open the address below"
+				var hintLines []string
+				hintX := float32(-1)
+				for _, op := range f.Ops {
+					text := strings.TrimSuffix(op.Text, "...")
+					if op.Kind != OpText || len(text) < 3 || !strings.Contains(fullHint, text) || (hintX >= 0 && op.X != hintX) {
+						continue
+					}
+					if hintX < 0 && !strings.HasPrefix(fullHint, text) {
+						continue
+					}
+					hintX = op.X
+					hintLines = append(hintLines, op.Text)
+				}
+				if got := strings.Join(hintLines, " "); got != fullHint {
+					t.Errorf("%s at %dx%d: hint reads %q", th.Name, size[0], size[1], got)
+				}
+				// The hint beside the code stays inside the card too.
+				for _, hint := range f.Ops {
+					if hint.Kind != OpText || !strings.Contains("Scan, or open the address below", hint.Text) || len(hint.Text) < 3 {
+						continue
+					}
+					if w := float32(gfx.MeasureTextWeight(hint.Text, hint.Size, hint.Face)); hint.X+w > bar.X+bar.W {
+						t.Errorf("%s at %dx%d: %q runs %.0f px past its card", th.Name, size[0], size[1], hint.Text, hint.X+w-bar.X-bar.W)
+					}
+				}
+			}
+			if !found {
+				t.Errorf("%s at %dx%d: no heading for the games page card", th.Name, size[0], size[1])
+			}
+		}
 	}
 }

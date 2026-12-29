@@ -11,6 +11,8 @@
 #include "native/artifacts.hpp"
 #include "native/atapi_cd.hpp"
 #include "native/mpu401_tsf.hpp"
+#include "native/pc386_net.hpp"
+#include "native/pc386_net_service.hpp"
 #include "native/pc386_serial_service.hpp"
 #include "native/sha256.hpp"
 #include "native/core_driver.hpp"
@@ -466,6 +468,7 @@ public:
 	MediaDiskRecord save_memory_record_;
 	Pc386MidiConfig launch_midi_;
 	std::unique_ptr<Mpu401Sink> launch_midi_sink_;
+	Pc386NetConfig launch_net_;
 	Pc386SerialConfig launch_serial_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
 	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
@@ -498,6 +501,8 @@ NativeHardware::~NativeHardware()
 	SetFaultSink(nullptr);
 	StopSerialService();
 	ForgetPc386Cd();
+	StopMpu401Service();
+	StopNetService();
 	ForgetAtaDisk();
 	if (input_open_) (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	// The driver is owned by the production adapter and outlives this
@@ -1082,6 +1087,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			}
 			StopAtapiCdService();
 			StopMpu401Service();
+			StopNetService();
 			StopSerialService();
 			if (early.error.ok()) {
 				early.error = ReleaseHpsWindow(operation, system, core, true, deadline);
@@ -1101,6 +1107,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			// Retire it before the menu can reap the allocation.
 			StopAtapiCdService();
 			StopMpu401Service();
+			StopNetService();
 			StopSerialService();
 			const Error released = ReleaseHpsWindow(operation, system, core);
 			if (!released.ok()) {
@@ -1137,6 +1144,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		log_.Write({operation, system, core, "driver_quiesce", driver.error});
 		StopAtapiCdService();
 		StopMpu401Service();
+		StopNetService();
 		StopSerialService();
 		if (driver.error.ok()) {
 			driver.error = ReleaseHpsWindow(operation, system, core, true, deadline);
@@ -3431,6 +3439,14 @@ void NativeHardware::StopSerialService()
 	}
 }
 
+void NativeHardware::StopNetService()
+{
+	if (net_service_) {
+		net_service_->Stop();
+		net_service_.reset();
+	}
+}
+
 Error StartMpu401WithSink(DiskWindow* disk_window, LogSink& log,
 	std::unique_ptr<Mpu401Service>& mpu401_service, const Pc386MidiConfig& midi,
 	std::unique_ptr<Mpu401Sink> prepared_sink)
@@ -3512,6 +3528,30 @@ Error NativeHardware::PreparePc386Serial(AdmittedCorePackage* package, const Pc3
 Error NativeHardware::StartPc386Mpu401(const Pc386MidiConfig& midi)
 {
 	return StartMpu401WithSink(disk_window_, log_, mpu401_service_, midi, nullptr);
+}
+
+namespace {
+constexpr char kPc386NetInterfaceID[] = "fes.fabric.pc386-net";
+bool DeclaresPc386NetInterface(const CoreDescriptor& descriptor)
+{
+	return std::any_of(descriptor.interfaces.begin(), descriptor.interfaces.end(),
+		[](const CoreInterface& i) { return i.id == kPc386NetInterfaceID && i.major == 1; });
+}
+} // namespace
+
+Error NativeHardware::PreparePc386Net(AdmittedCorePackage* package, const Pc386NetConfig& net)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	std::string err;
+	if (!ValidatePc386NetConfig(net, &err)) {
+		return {ErrorCode::invalid_request, err, "admission"};
+	}
+	if (!net.mode.empty() && net.mode != "off" && !DeclaresPc386NetInterface(admitted->opened_.descriptor)) {
+		return {ErrorCode::unsupported_interface, "package declares no fes.fabric.pc386-net 1.x", "admission"};
+	}
+	admitted->launch_net_ = net;
+	return {};
 }
 
 void NativeHardware::ForgetPc386Cd()
@@ -4430,6 +4470,16 @@ HardwareResult NativeHardware::LoadCoreInternal(
 			if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 			serial_service_ = std::move(svc);
 		}
+		if (!admitted->launch_net_.mode.empty() && admitted->launch_net_.mode != "off" &&
+			DeclaresPc386NetInterface(admitted->opened_.descriptor)) {
+			StopNetService();
+			std::unique_ptr<Pc386NetService> svc(new Pc386NetService);
+			error = svc->Start(disk_window_, admitted->launch_net_);
+			log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+				identified.observed_core, "pc386_net", error});
+			if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+			net_service_ = std::move(svc);
+		}
 	}
 	if (admitted->dreamcast_) {
 		auto* driver = dynamic_cast<De25DreamcastCoreDriver*>(admitted->driver_);
@@ -4792,6 +4842,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		log_.Write({"start", "", "", "driver_quiesce", driver.error});
 		StopAtapiCdService();
 		StopMpu401Service();
+		StopNetService();
 		StopSerialService();
 		if (driver.error.ok()) {
 			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
@@ -4806,6 +4857,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		// The idle image replaces a window machine as a core does.
 		StopAtapiCdService();
 		StopMpu401Service();
+		StopNetService();
 		StopSerialService();
 		const Error blocked = ReleaseHpsWindow("start", "", "");
 		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};

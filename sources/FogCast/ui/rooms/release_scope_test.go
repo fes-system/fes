@@ -84,3 +84,24 @@ function draw() end`
 		t.Fatalf("machines = %d", machines.Len())
 	}
 }
+
+// Reinstalling a hidden core from Get More changes no catalog entry, only that
+// the launcher now lists the core. Rooms already open must still pick it up.
+func TestAHeldBackCoreAppearsOnceThePlayerInstallsIt(t *testing.T) {
+	chosen := false
+	r := newRoom(t, memPack(t, "release-chosen", `systems = require "systems"
+function load() end
+function draw() end`, nil), Options{ReleaseOnly: true, Released: func(id string) bool {
+		return testReleased(id) || chosen && id == "fes.coleco"
+	}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.CheckGlobal(`not systems.by_id["fes.coleco"] and not systems.stale()`); err != nil {
+		t.Fatal(err)
+	}
+	chosen = true
+	if err := r.CheckGlobal(`systems.stale() and systems.refresh() and systems.by_id["fes.coleco"] and not systems.by_id["fes.sms"]`); err != nil {
+		t.Fatal(err)
+	}
+}

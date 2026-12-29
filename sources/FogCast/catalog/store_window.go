@@ -64,48 +64,38 @@ func (s *Store) QueryWindow(ctx context.Context, wq WindowQuery) (WindowPage, er
 		return WindowPage{Games: []Game{}, LetterOffsets: map[string]int{}}, nil
 	}
 
-	filters, filterArgs := gameFilterSQL(normalized, "g", "l")
-	rankSQL, rankArgs := regionCaseSQL(normalized.PreferredRegions, "g.region")
-	from := ` FROM games AS g JOIN libraries AS l ON l.id = g.library_id` + filters
-
-	var indexSQL strings.Builder
-	var indexArgs []any
+	// One pass ranks and orders the games, then the page alone is read in full.
+	var query string
+	var args []any
 	if normalized.Grouped {
-		indexSQL.WriteString(`SELECT COALESCE(NULLIF(g.canonical_title, ''), g.title) FROM (SELECT `)
-		indexSQL.WriteString(selectGameColumns)
-		indexSQL.WriteString(`, ROW_NUMBER() OVER (PARTITION BY ` + groupColumn(normalized) + ` ORDER BY `)
-		indexSQL.WriteString(rankSQL)
-		indexSQL.WriteString(`, `)
-		indexSQL.WriteString(dumpPenaltySQL("g.dump_flags"))
-		indexSQL.WriteString(`, g.revision DESC, g.game_id) AS rn`)
-		indexSQL.WriteString(from)
-		indexSQL.WriteString(`) AS ranked JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id WHERE ranked.rn = 1`)
-		indexSQL.WriteString(groupedOrderSQL(normalized))
-		indexArgs = append(append([]any{}, rankArgs...), filterArgs...)
+		ranked, rankedArgs := rankedGamesSQL(normalized)
+		query, args = `SELECT COALESCE(NULLIF(g.canonical_title, ''), g.title), g.game_id, ranked.variant_count`+ranked+groupedOrderSQL(normalized), rankedArgs
 	} else {
-		indexSQL.WriteString(`SELECT g.title`)
-		indexSQL.WriteString(from)
-		indexSQL.WriteString(fileOrderSQL(normalized.Sort))
-		indexArgs = append([]any{}, filterArgs...)
+		filters, filterArgs := gameFilterSQL(normalized, "g", "l")
+		query, args = `SELECT g.title, g.game_id, 1 FROM games AS g JOIN libraries AS l ON l.id = g.library_id`+filters+fileOrderSQL(normalized.Sort), filterArgs
 	}
-
-	rows, err := s.db.QueryContext(ctx, indexSQL.String(), indexArgs...)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return WindowPage{}, fmt.Errorf("query catalog window index: %w", err)
 	}
+	type indexRow struct {
+		id       string
+		variants int
+	}
+	var index []indexRow
 	letterOffsets := make(map[string]int, 27)
-	total := 0
 	for rows.Next() {
 		var title string
-		if err := rows.Scan(&title); err != nil {
+		var row indexRow
+		if err := rows.Scan(&title, &row.id, &row.variants); err != nil {
 			_ = rows.Close()
 			return WindowPage{}, fmt.Errorf("scan catalog window index: %w", err)
 		}
 		bucket := LetterBucket(title)
 		if _, exists := letterOffsets[bucket]; !exists {
-			letterOffsets[bucket] = total
+			letterOffsets[bucket] = len(index)
 		}
-		total++
+		index = append(index, row)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -113,10 +103,8 @@ func (s *Store) QueryWindow(ctx context.Context, wq WindowQuery) (WindowPage, er
 	}
 	_ = rows.Close()
 
-	offset := wq.Offset
-	if offset < 0 {
-		offset = 0
-	}
+	total := len(index)
+	offset := max(wq.Offset, 0)
 	if letter := strings.TrimSpace(wq.Letter); letter != "" {
 		if idx, ok := letterOffsets[LetterBucket(letter)]; ok {
 			offset = idx
@@ -128,36 +116,19 @@ func (s *Store) QueryWindow(ctx context.Context, wq WindowQuery) (WindowPage, er
 		return WindowPage{Games: []Game{}, Total: 0, Offset: 0, LetterOffsets: letterOffsets}, nil
 	}
 
-	var builder strings.Builder
-	var args []any
-	if normalized.Grouped {
-		builder.WriteString(`SELECT `)
-		builder.WriteString(selectGameColumns)
-		builder.WriteString(`, ranked.variant_count FROM (SELECT `)
-		builder.WriteString(selectGameColumns)
-		builder.WriteString(`, ROW_NUMBER() OVER (PARTITION BY ` + groupColumn(normalized) + ` ORDER BY `)
-		builder.WriteString(rankSQL)
-		builder.WriteString(`, `)
-		builder.WriteString(dumpPenaltySQL("g.dump_flags"))
-		builder.WriteString(`, g.revision DESC, g.game_id) AS rn, COUNT(*) OVER (PARTITION BY ` + groupColumn(normalized) + `) AS variant_count`)
-		builder.WriteString(from)
-		builder.WriteString(`) AS ranked JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id WHERE ranked.rn = 1`)
-		builder.WriteString(groupedOrderSQL(normalized))
-		args = append(append([]any{}, rankArgs...), filterArgs...)
-	} else {
-		builder.WriteString(`SELECT `)
-		builder.WriteString(selectGameColumns)
-		builder.WriteString(`, 1`)
-		builder.WriteString(from)
-		builder.WriteString(fileOrderSQL(normalized.Sort))
-		args = append([]any{}, filterArgs...)
+	page := index[min(offset, total):]
+	page = page[:min(normalized.Limit, len(page))]
+	ids := make([]string, len(page))
+	variants := make(map[string]int, len(page))
+	for i, row := range page {
+		ids[i], variants[row.id] = row.id, row.variants
 	}
-	builder.WriteString(" LIMIT ? OFFSET ?")
-	args = append(args, normalized.Limit, offset)
-
-	games, err := s.queryGames(ctx, builder.String(), args...)
+	games, err := s.GamesByIDs(ctx, ids)
 	if err != nil {
 		return WindowPage{}, err
+	}
+	for i := range games {
+		games[i].VariantCount = variants[games[i].ID]
 	}
 	return WindowPage{
 		Games:         games,

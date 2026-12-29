@@ -71,7 +71,11 @@ func enrichGameResults(ctx context.Context, service Service, query catalog.Query
 		membership, _ = collections.CollectionIDsByGame(ctx, ids)
 	}
 	presence, romKnown := romCachePresence(ctx, service)
+	arcade, _ := service.(arcadeCoreService)
 	for index, game := range games {
+		if arcade != nil && game.System == protocol.ArcadePlatform {
+			games[index].ArcadeCore = arcade.ArcadeCoreOf(game.ID)
+		}
 		if state, ok := states[game.ID]; ok {
 			applyUserState(&games[index], state)
 		}
@@ -198,6 +202,12 @@ func arcadeSets(query catalog.Query) []catalog.ArcadeSet {
 		sets = append(sets, catalog.ArcadeSets(id)...)
 	}
 	return sets
+}
+
+// arcadeCoreService names the core an arcade game's MRA names, from what
+// the host has read; "" when it has not read it.
+type arcadeCoreService interface {
+	ArcadeCoreOf(gameID string) string
 }
 
 type gameReleasesService interface {
