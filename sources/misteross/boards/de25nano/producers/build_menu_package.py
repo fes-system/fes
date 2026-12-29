@@ -421,7 +421,7 @@ def timing_evidence(directory, *, async_review=None, audio_review=None, revision
     # all seven common families remain required for every DE25 candidate.
     if {r[0] for r in checks} - {'Setup Data Delay'} != {'Setup', 'Hold', 'Recovery', 'Removal', 'Minimum Pulse Width', 'Max Skew', 'Net Delay'}:
         raise BuildError('missing DE25 timing check family')
-    for clock in ('pll_inst|iopll_0_outclk0', 'fes_video_inst|video_clock|iopll_0_outclk0', 'adv7513_config'):
+    for clock in ('pll_inst|iopll_0_outclk0', 'fes_video_inst|video_clock|iopll_0_outclk0'):
         if not all(any(row[:2] == (kind, clock) for row in checks) for kind in ('Setup', 'Hold', 'Recovery', 'Removal')):
             raise BuildError('missing required DE25 clock timing: ' + clock)
     try:

@@ -383,41 +383,24 @@ The readiness crossing has a registered source and two receiving registers;
 its SDC names exactly that source and stage0 D, with one-object checks. Later
 stages, fanout and reset recovery/removal remain timed. No clock group is cut.
 
-The scanout project derives its own named HDMI configuration/controller cells
-from the locked vendor inputs. SDA acknowledgements and the transmitter
-interrupt pass through two CLOCK0_50 input stages. Only each external pin's
-path to its first D input is cut; later stages, controller fanout and resets
-remain timed. The open-drain SDA output and the divide-by-5002 bus clock are
-preserved. The initializer waits for END to go low after GO before accepting
-completion, so the reset/previous completion cannot skip the first LUT row.
-Clocked controller assignments use nonblocking semantics to remove simulation
-races. The original vendor files are retained outside the compiler project;
-the project records and rechecks both original and derived hashes.
+`fes_de25_scanout_hdmi_config.v` sets up the ADV7513 over I2C, on CLOCK0_50
+alone. It writes its 33 registers in order at 10 kHz, sends a write again until
+the transmitter acknowledges it, and starts over when the transmitter reports a
+TV. SDA acknowledgements and the transmitter interrupt pass through two
+CLOCK0_50 input stages. Only each external pin's path to its first D input is
+cut; later stages, controller fanout and resets remain timed.
 
-`hdmi_io_sim.py --project /absolute/prepared/combined/hps/project --output
-/absolute/new/proof --yosys /absolute/yosys` exercises the actual retained
-derived controller with a digital open-drain slave. It checks every byte in all
-33 writes, a full interrupt-triggered reconfiguration, address/subaddress/data
-NACK retries, delayed acknowledgements and the original clock period. It also
-compares the controller assignment normalization with Yosys induction after
-`async2sync` reset modeling. That proof does not cover physical asynchronous
-reset timing or metastability. The clock/visibility bench retains its separate
-modeled configuration-completion boundary.
+`python3 sim.py --case hdmi-io` runs the block and the board against a digital
+model of the transmitter. It checks every byte of all 33 writes, the clock
+period, that SDA holds at least 100 ns after SCL falls, refused addresses and
+bytes, and a TV that leaves and returns at every stage of a setup. It does not
+cover physical reset timing, metastability or the electrical link.
 
 External output timing remains unqualified. The
 [ADV7513 data sheet, revision B](https://www.analog.com/media/en/technical-documentation/data-sheets/ADV7513.pdf)
 specifies 100 ns I2C SDA setup/hold and 1.8 ns video setup/1.3 ns hold. Board
 propagation/skew budgets and physical acceptance are still required; no zero
 board delay or synthetic output constraint is supplied here.
-The scanout initializer delays its open-drain SDA request by eight 50 MHz
-reference edges (160 ns), retaining the controller's SCL, divider, register
-values and ACK sampling. Without that delay, the vendor controller updates
-SDA on the same edge that lowers SCL. Reset releases the delayed output.
-The existing protocol bench checks the 100 ns minimum on ordinary master
-data-bit transitions as well as every register write, NACK retry and interrupt
-restart. The digital hold result does not qualify physical pin timing or
-the modeled slave's ACK edges.
-
 The separate canonical MENU producer runs from the misteross module:
 
 ```sh
@@ -447,7 +430,7 @@ reporting cap. This is a model result for those two chains, not physical or
 whole-board qualification. The canonical build record includes the policy;
 the review binds its raw reports to that record, RBF and compiled database.
 No clocks, toggle rates, constraints or waived findings are changed.
-Quartus `~DUPLICATE` copies of the reviewed ACK1/2/3 and LUT_INDEX0..5
+Quartus `~DUPLICATE` copies of the reviewed `nacked` and `done`
 registers are permitted after stage two. Raw inputs and stage zero still have
 exactly one consumer each; other register names or copy suffixes are refused.
 

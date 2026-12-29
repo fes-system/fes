@@ -69,7 +69,7 @@ PINNED = {
     'fes_mailbox/fes_de25_top_reset.v': '02b156aa9c08bbe5e1e4244f6c068fcfba84ea96f4132624d14de4034e79ce8a',
     'fes_mailbox/fes_de25_scanout_board.v': '2e14ffb7a5dc7e38b70a4f1cd3a28c2451b8420eb8c0fec2d174125740d8e74e',
     'fes_mailbox/nds-clocks.sdc': '5d0052863edb52807383b96f3c9ccedec5f94dc5cb0a45f99d07e38f916e38ef',
-    'fes_mailbox/clocks.sdc': '1f91823522dbe396ca2090de205347a54a1dc11dcfdb07568779b45a47844adb',
+    'fes_mailbox/clocks.sdc': '536df4b2c4d24e82711a08d34d13705996ebc11589eede9a3d5fe2309b988daa',
     IP_PATH: '43611a9c8df379bcc12a1e74c06d3f12d0422fdbe88a2bef7617a3fb08602af9',
 }
 
@@ -324,8 +324,7 @@ def review_reports(directory):
             require(source in loads and target in loads[source] and target not in REMOTE,
                     'unaccounted reset endpoint ' + target)
             clock = BUS if source == PORT + '[1]' else REF
-            slow = source == CONFIG + '[1]' and target.startswith(VIDEO + 'hdmi_config|')
-            require(launch == clock and (latch == clock or (slow and latch == 'adv7513_config')),
+            require(launch == clock and latch == clock,
                     'wrong reset clock at ' + target)
             asynchronous = kind in ('recovery', 'removal')
             if source == CAL + '[1]' or target == VIDEO + 'monitor_ready_source':
