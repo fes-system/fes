@@ -173,6 +173,23 @@ local function core_ids_for(class)
   return ids
 end
 
+-- The systems the class's cores play: their scanned folder games have no
+-- core entry, so the core filter keeps them by system. Arcade games are
+-- kept by the core their MRA names instead, so Arcade adds none.
+local function core_systems_for(class)
+  local seen, out = {}, {}
+  if class == "arcade" then return out end
+  for _, c in ipairs(systems.rows) do
+    if (c.core_class or "computer") == class then
+      for _, id in ipairs(c.systems or {}) do
+        if not seen[id] then seen[id] = true; out[#out + 1] = id end
+      end
+    end
+  end
+  table.sort(out)
+  return out
+end
+
 local function remember()
   store.set("home", { tab = TABS[tab] })
 end
@@ -347,6 +364,7 @@ local function window_query(offset, limit)
   end
   if f.class then
     q.core_ids = core_ids_for(f.class)
+    q.core_systems = core_systems_for(f.class)
     -- An empty core_ids list means no filter to the host: no cores of this
     -- class means no games, without asking.
     if #q.core_ids == 0 then return nil end

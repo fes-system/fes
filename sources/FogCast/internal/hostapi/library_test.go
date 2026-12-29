@@ -490,11 +490,12 @@ func TestGamesListSendsDumpFieldsAndParsesQueryFacets(t *testing.T) {
 		Revision: "a", DumpFlags: "", GroupKey: "snes\x1fsonic", VariantCount: 2, Year: "1991",
 		System: protocol.SystemSNES, Kind: catalog.SourceKindRaw, State: catalog.SourceStateAvailable, RootOnline: true,
 	}}}}
-	response := serve(t, hostapi.New(service), http.MethodGet, "/api/v1/games?region=usa&hide_prerelease=1&sort=year&grouped=1&core_id=fes.zx81&core_id=fes.c64")
+	response := serve(t, hostapi.New(service), http.MethodGet, "/api/v1/games?region=usa&hide_prerelease=1&sort=year&grouped=1&core_id=fes.zx81&core_id=fes.c64&core_system=c64")
 	if response.Code != http.StatusOK {
 		t.Fatal(response.Body.String())
 	}
-	if service.last.Region != "usa" || !service.last.HidePrerelease || service.last.Sort != catalog.SortYear || !service.last.Grouped || strings.Join(service.last.CoreIDs, ",") != "fes.zx81,fes.c64" {
+	if service.last.Region != "usa" || !service.last.HidePrerelease || service.last.Sort != catalog.SortYear || !service.last.Grouped || strings.Join(service.last.CoreIDs, ",") != "fes.zx81,fes.c64" ||
+		len(service.last.CoreSystems) != 1 || service.last.CoreSystems[0] != "c64" {
 		t.Fatalf("query = %#v", service.last)
 	}
 	if !strings.Contains(response.Body.String(), `"canonical_title":"Sonic"`) || !strings.Contains(response.Body.String(), `"variant_count":2`) {

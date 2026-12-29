@@ -200,6 +200,15 @@ func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 			builder.WriteString(" OR (1 = 1" + clause + ")")
 			args = append(args, gameArgs...)
 		}
+		if len(query.CoreSystems) > 0 {
+			systems := make([]string, len(query.CoreSystems))
+			for i, system := range query.CoreSystems {
+				systems[i] = string(system)
+			}
+			clause, systemArgs := idListSQL(gameAlias+".system", systems, false)
+			builder.WriteString(" OR (1 = 1" + clause + ")")
+			args = append(args, systemArgs...)
+		}
 		builder.WriteString(")")
 	}
 	if query.CoreEntryKind != "" {

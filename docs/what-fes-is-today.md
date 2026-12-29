@@ -174,14 +174,17 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-The three experimental Capcom ports share one JTFRAME revision. On DE25
-Linux the catalog lists CPS-1, CPS-1.5 and CPS-2 by default once they qualify.
+The three experimental Capcom ports and Sega System 16B share one
+JTFRAME revision. DE25 Linux lists CPS-1, CPS-1.5 and CPS-2 by default
+once they qualify.
 Each has its own package and uses matching JTCPS1,
 JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
 CPS-2 also need the QSound data named by the MRA.
 
 DE25 Linux can also load a JTS16B MRA and its matching arcade set for the
-experimental Sega System 16B port. The kit test uses Golden Axe (set 6, US).
+experimental Sega System 16B port. Its pin is held back for qualification
+with Golden Axe (set 6, US). The optional **Board status** setting shows
+startup progress and memory checks on the native video output.
 [FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
 tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 
@@ -207,6 +210,7 @@ tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
+| `mister.jts16b` | Sega System 16B | held-back |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 

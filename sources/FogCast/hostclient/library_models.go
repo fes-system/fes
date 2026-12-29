@@ -526,8 +526,10 @@ type GameListQuery struct {
 	Cursor string
 	Limit  int
 	// Platforms keeps the games of any of these systems; none keeps all.
-	Platforms     []string
-	CoreIDs       []string
+	Platforms []string
+	CoreIDs   []string
+	// CoreSystems are systems whose folder games CoreIDs also keeps.
+	CoreSystems   []string
 	CoreEntryKind string
 	// HomeFamily is a room-local request for bounded machine and title reads.
 	HomeFamily     bool

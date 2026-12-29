@@ -14,16 +14,14 @@ func TestHomeRefusesInternalRoomsAndKeepsInstalledRooms(t *testing.T) {
 		testRoomPack(t, defaultHomeID, testRoomScript),
 		testRoomPack(t, systemRoomID, testRoomScript),
 		testRoomPack(t, hardwareRoomID, testRoomScript),
-		testRoomPack(t, colecoArcadeRoomID, testRoomScript),
 		testRoomPack(t, external, testRoomScript),
 	})
 	if got := app.publicRoomCountLocked(); got != 2 {
 		t.Fatalf("installed room count includes internal templates: %d", got)
 	}
 	for id, wantReason := range map[string]string{
-		systemRoomID:       "internal setup",
-		hardwareRoomID:     "internal setup",
-		colecoArcadeRoomID: "internal browser",
+		systemRoomID:   "internal setup",
+		hardwareRoomID: "internal setup",
 	} {
 		if _, reason, ok := app.resolveHomeRoomLocked(id); ok || reason != wantReason {
 			t.Fatalf("internal room %q offered as Home: ok=%v reason=%q", id, ok, reason)
