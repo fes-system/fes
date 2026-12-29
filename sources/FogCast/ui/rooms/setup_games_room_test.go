@@ -192,8 +192,8 @@ func TestSetupGamesPicksAShareFolderAndShowsWhatWasFound(t *testing.T) {
 		shareNames: map[string][]string{"192.168.10.5": {"Games"}},
 		folders: map[string]hostclient.GamesFolderListing{
 			"/run/fogcast/shares/Games": {Path: "/run/fogcast/shares/Games", Folders: []hostclient.GamesFolder{
-				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412},
-				{Name: "Spectrum", Path: "/run/fogcast/shares/Games/Spectrum", Files: 220},
+				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412, Usable: 412},
+				{Name: "Spectrum", Path: "/run/fogcast/shares/Games/Spectrum", Files: 220, Usable: 220},
 			}},
 		},
 		plans: map[string]hostclient.GamesFolderPlan{
@@ -332,7 +332,7 @@ func TestGamesScreenChangesOneFolder(t *testing.T) {
 	svc := &fakeGamesPlaces{
 		drives: []hostclient.USBGameDrive{{ID: "u1", Label: "GAMES", Present: true}},
 		folders: map[string]hostclient.GamesFolderListing{
-			"/run/fogcast/usb/u1":     {Path: "/run/fogcast/usb/u1", Folders: []hostclient.GamesFolder{{Name: "PSX", Path: "/run/fogcast/usb/u1/PSX", Files: 9}}},
+			"/run/fogcast/usb/u1":     {Path: "/run/fogcast/usb/u1", Folders: []hostclient.GamesFolder{{Name: "PSX", Path: "/run/fogcast/usb/u1/PSX", Files: 9, Usable: 9}}},
 			"/run/fogcast/usb/u1/PSX": {Path: "/run/fogcast/usb/u1/PSX"},
 		},
 	}
@@ -430,10 +430,10 @@ func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
 		planStopped: make(chan struct{}),
 		folders: map[string]hostclient.GamesFolderListing{
 			"/run/fogcast/shares/Games": {Path: "/run/fogcast/shares/Games", Folders: []hostclient.GamesFolder{
-				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412},
+				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412, Usable: 412},
 			}},
 			"/run/fogcast/shares/Games/NES": {Path: "/run/fogcast/shares/Games/NES", Folders: []hostclient.GamesFolder{
-				{Name: "Hacks", Path: "/run/fogcast/shares/Games/NES/Hacks", Files: 3},
+				{Name: "Hacks", Path: "/run/fogcast/shares/Games/NES/Hacks", Files: 3, Usable: 3},
 			}},
 		},
 	}
@@ -489,6 +489,62 @@ func TestSetupGamesCountsABigFolderAndBStopsIt(t *testing.T) {
 // Every card heading on the games step shows whole, in every theme and
 // at every usual size: a heading too long for its card's bar is cut short
 // for the card, never drawn past its edge.
+// A folder FES has no system for says so in the list, and Use this folder
+// says what it held; one with some games says what was left out.
+func TestSetupGamesSaysWhatItCannotUse(t *testing.T) {
+	const share = "/run/fogcast/shares/Games"
+	svc := &fakeGamesPlaces{
+		shares:     hostclient.NetworkShares{Supported: true},
+		servers:    []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		shareNames: map[string][]string{"192.168.10.5": {"Games"}},
+		folders: map[string]hostclient.GamesFolderListing{
+			share: {Path: share, Folders: []hostclient.GamesFolder{
+				{Name: "Amiga", Path: share + "/Amiga", Files: 3696},
+				{Name: "Mixed", Path: share + "/Mixed", Files: 52, Usable: 40},
+			}},
+			share + "/Amiga": {Path: share + "/Amiga", Files: 3696},
+		},
+		plans: map[string]hostclient.GamesFolderPlan{
+			share + "/Amiga": {Root: share + "/Amiga", Unplaced: 2648, Unknown: 1048, LeftTypes: []string{".zip", ".adf", ".adz"}},
+			share: {Root: share, Unplaced: 2648, Unknown: 1048, LeftTypes: []string{".zip", ".adf", ".adz"}, Systems: []hostclient.GamesFolderPlanned{
+				{System: "nes", Path: share + "/Mixed", GameCount: 40},
+			}},
+		},
+	}
+	svc.saveScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "nes", State: "done", Games: 40}}}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "NAS\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "SHARES ON NAS", "Games\n")
+	press(t, r, "select")
+	waitText(t, r, "3,696 files  ·  FES can't sort these\n", "52 files  ·  FES can sort 40\n")
+	press(t, r, "select")
+	waitText(t, r, "No folders here, 3,696 files.")
+	press(t, r, "down")
+	press(t, r, "select")
+	text := waitText(t, r, "Nothing added:")
+	if flat := strings.Join(strings.Fields(text), " "); !strings.Contains(flat, "FES can't tell the system of 3,696 files (.zip, .adf, .adz) in NAS › Games › Amiga.") ||
+		!strings.Contains(flat, "ZIPs need a folder named for a system FES knows, like NES.") {
+		t.Fatalf("folder with no games:\n%s", text)
+	}
+	svc.mu.Lock()
+	saved := len(svc.savedRoots)
+	svc.mu.Unlock()
+	if saved != 0 {
+		t.Fatalf("saved %d times", saved)
+	}
+	press(t, r, "back")
+	waitText(t, r, "52 files")
+	press(t, r, "down")
+	press(t, r, "down")
+	press(t, r, "select")
+	text = waitText(t, r, "FES FOUND 40 GAMES")
+	if flat := strings.Join(strings.Fields(text), " "); !strings.Contains(flat, "FES left out 3,696 files (.zip, .adf, .adz) in NAS › Games") {
+		t.Fatalf("found screen:\n%s", text)
+	}
+}
+
 func TestSetupGamesCardHeadingsFit(t *testing.T) {
 	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
 		for _, size := range [][2]int{{640, 480}, {768, 432}, {1024, 600}, {1280, 720}, {1920, 1080}} {
