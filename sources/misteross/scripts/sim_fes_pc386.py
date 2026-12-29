@@ -330,10 +330,10 @@ MACHINE_RTL = AT_RTL + (
 # port 0 and the disk's port 2 master (pc386_system.sv), at the sealed clock.
 SYSTEM_RTL = (*dict.fromkeys(CPU_RTL + MACHINE_RTL + AUDIO_RTL), COMMON / 'rtl/fes_computer_mailbox.v',
               COMMON / 'rtl/fes_computer_storage.v', CORE / 'rtl/pc386_floppy_media.sv',
-              CORE / 'rtl/pc386_atapi_media.sv',
+              COMMON / 'rtl/pc386_atapi_media.sv',
               CORE / 'rtl/pc386_rom.sv', CORE / 'rtl/pc386_read_cache.sv', CORE / 'rtl/pc386_disk.sv',
               CORE / 'rtl/pc386_snapshot.sv', CORE / 'rtl/pc386_status.sv',
-              CORE / 'rtl/pc386_native_pcm.sv', CORE / 'rtl/pc386_system.sv')
+              COMMON / 'rtl/pc386_native_pcm.sv', CORE / 'rtl/pc386_system.sv')
 # I/O completion, request clock to done clock: each device cycle's class time
 # (isa8 72 clocks, isa16 36 at 100 MHz) plus one clock to take the request and
 # one to report it. 1F0h with a dword is one word cycle and two byte cycles
@@ -1711,8 +1711,8 @@ def run_bench(args, name: str, top: str, rtl: tuple[Path, ...], testbench: Path,
 def run_benches(args) -> dict:
     benches = {'presenter': run_bench(args, 'presenter', 'pc386_presenter', PRESENTER_RTL, CORE / 'sim/presenter_tb.cpp'),
                'capture': run_bench(args, 'capture', 'vga_capture_top', CAPTURE_RTL, CORE / 'sim/capture_tb.cpp'),
-               'native_pcm': run_bench(args, 'native-pcm', 'pc386_native_pcm', (CORE / 'rtl/pc386_native_pcm.sv',),
-                                       CORE / 'sim/native_pcm_tb.cpp'),
+               'native_pcm': run_bench(args, 'native-pcm', 'pc386_native_pcm', (COMMON / 'rtl/pc386_native_pcm.sv',),
+                                       COMMON / 'sim/native_pcm_tb.cpp'),
                'plane': run_bench(args, 'plane', 'plane_top', PLANE_RTL, CORE / 'sim/plane_tb.cpp'),
                'ems': run_bench(args, 'ems', 'pc386_ems', EMS_RTL, CORE / 'sim/ems_tb.cpp')}
     return {'checks': [line for bench in benches.values() for line in bench['checks']],
