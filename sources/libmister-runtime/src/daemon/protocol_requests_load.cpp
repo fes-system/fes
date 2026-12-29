@@ -412,6 +412,10 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 	const bool two_sources = Find(root, "rom_links") != nullptr;
 	const bool slots = Find(root, "expansions") != nullptr;
 	const bool parts = Find(root, "parts") != nullptr;
+	// A single linked ROM and indexed cards can share a library game's
+	// model settings. Neither field may be supplied on its own.
+	const bool slot_game = composed && slots && !parts && !two_sources &&
+		(Find(root, "game_id") || Find(root, "data_root"));
 	// A launch-time upload names the ROM source in place of a linked
 	// bitstream: one source, no composition.
 	const bool upload = Find(root, "firmware_path") != nullptr;
@@ -426,12 +430,12 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 	const char* with_cart[] = {"protocol", "operation", "package_path", "package_id",
 		parts ? "parts" : slots ? "expansions" : "expansion_path",
 		"payload_path", "composition", "programmed_path",
-		two_sources ? "rom_links" : "rom_link", "initial_media"};
+		two_sources ? "rom_links" : "rom_link", "initial_media", "data_root", "game_id"};
 	const char* const* fields = plain;
 	unsigned count = 7;
 	// Only an uploaded ROM leaves room for the disks of a library game.
 	if (library) { fields = with_root; count = upload ? 12 : 9; }
-	if (composed) { fields = with_cart; count = 10; }
+	if (composed) { fields = with_cart; count = slot_game ? 12 : 10; }
 	if (!HasOnly(root, fields, count, &error)) return error;
 	const auto* disk = Find(root, "ata_disk");
 	const auto* floppies = Find(root, "floppies");
@@ -462,15 +466,16 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 			!StringMember(*initial, "base_media_id", &base, &error))
 			return error;
 		const auto* initial_size = Find(*initial, "size");
-		const bool pcxt_size = initial_size && initial_size->type == json::Type::integer &&
-			initial_size->integer_value == native::generated::FesComputerPcxtFloppyBytes;
+		const bool fixed_size = initial_size && initial_size->type == json::Type::integer &&
+			(initial_size->integer_value == native::generated::FesComputerPcxtFloppyBytes ||
+			 initial_size->integer_value == native::generated::FesComputerC64DiskBytes);
 		const bool st_size = BoundedInteger(initial_size,
 			native::generated::FesComputerAtariStFloppyGeometryMinBytes,
 			native::generated::FesComputerAtariStFloppyGeometryMaxBytes) &&
 			native::InferAtariStGeometry(static_cast<std::uint32_t>(initial_size->integer_value));
 		if (!Path(*path) || !Path(*data_root) || !PackageID(*base) || game->empty() || game->size() > 256 ||
 			!BoundedInteger(Find(*initial, "unit"), 0, 0) ||
-			(!pcxt_size && !st_size))
+			(!fixed_size && !st_size))
 			return Invalid("invalid initial disk paths, identity or geometry");
 		if (!IsValidGameSlug(*game))
 			return Invalid("invalid initial disk game identity");
@@ -518,7 +523,7 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 		}
 	}
 	parsed->operation = Operation::load_rom_core;
-	if (library) {
+	if (library || slot_game) {
 		const std::string* root_path = nullptr;
 		if (!StringMember(root, "data_root", &root_path, &error) || !Path(*root_path))
 			return Invalid("invalid initialized core data root");
@@ -526,6 +531,8 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 			if (two_sources || game->type != json::Type::string || !native::ValidLibraryGameID(game->string_value))
 				return Invalid("invalid core-data game identity");
 			parsed->game_id = game->string_value;
+		} else if (slot_game) {
+			return Invalid("slotted core data requires a game identity");
 		}
 		if (parsed->has_initial_media && !parsed->game_id.empty() &&
 			parsed->initial_media.binding.game_id != parsed->game_id)

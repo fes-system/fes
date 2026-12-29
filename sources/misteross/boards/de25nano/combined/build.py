@@ -23,6 +23,7 @@ BOARD = "sources/misteross/boards/de25nano/"
 HPS = BOARD + "hps/"
 DISPLAY = BOARD + "display/"
 COMBINED = BOARD + "combined/"
+HDMI_CONFIG = BOARD + "scanout/fes_de25_scanout_hdmi_config.v"
 
 
 def sha(data):
@@ -53,7 +54,7 @@ def capture(revision=None):
     paths = {HPS + name for name in names} | {BOARD + "build.py", BOARD + "quartus.lock", COMBINED + "build.py"}
     paths.add("sources/misteross/scripts/quartus_tools.py")
     paths |= {DISPLAY + name for name in ("build.py", "vendor.lock.toml", "top.v", "clocks.sdc")}
-    paths |= {"sources/misteross/cores/fes-splash/rtl/fes_splash_core.v"}
+    paths |= {"sources/misteross/cores/fes-splash/rtl/fes_splash_core.v", HDMI_CONFIG}
     paths |= {BOARD + "shared-rtl/" + name + ".v"
               for name in ("fes_menu_reader", "fes_menu_video")}
     paths.add("sources/misteross/cores/fes-menu/rtl/fes_menu_pattern_memory.v")
@@ -87,15 +88,8 @@ def derive_video(source):
 def attach_video(source, mode):
     if mode not in ("idle", "menu-pattern"):
         raise ValueError("unsupported combined display mode")
-    anchor = ".ninit_done_ninit_done                     (ninit_done),"
-    if source.count(anchor) != 1 or "h2f_warm_reset_handshake" in source:
-        raise ValueError("GHRD configuration/warm-reset top connection changed")
-    source = source.replace(anchor, anchor + "\n"
-        ".h2f_warm_reset_handshake_reset_req         (),\n"
-        "// Active LOW: never acknowledge an unproven global soft-logic reset.\n"
-        ".h2f_warm_reset_handshake_reset_ack         (1'b1),")
     if source.count("endmodule") != 1:
-        raise ValueError("GHRD top module boundary changed")
+        raise ValueError("top module boundary changed")
     instance = """
 // Same physical HDMI endpoints as the pinned SCS board; no HPS/DDR scanout.
 fes_de25_combined_video #(.MENU_PATTERN(1'b@MODE@)) fes_video_inst (
@@ -111,7 +105,7 @@ fes_de25_combined_video #(.MENU_PATTERN(1'b@MODE@)) fes_video_inst (
 
 
 def derive_constraints(source):
-    changes = (("{hdmi_config|mI2C_CTRL_CLK}", "{fes_video_inst|hdmi_config|mI2C_CTRL_CLK}"),
+    changes = (("{%s[0]|d}", "{fes_video_inst|%s[0]|d}"),
                ("{config_reset|sync_regs*|aclr pixel_reset|sync_regs*|aclr}",
                 "{fes_video_inst|config_reset|sync_regs*|aclr fes_video_inst|pixel_reset|sync_regs*|aclr}"),
                ("{config_reset|sync_regs*|clrn pixel_reset|sync_regs*|clrn}",
@@ -121,14 +115,6 @@ def derive_constraints(source):
             raise ValueError("display constraint target changed: " + before)
         source = source.replace(before, after)
     return source
-
-
-def verify_i2c_clock(source):
-    expected = (r"parameter\s+CLK_Freq\s*=\s*50000000\s*;", r"parameter\s+I2C_Freq\s*=\s*20000\s*;",
-                r"if\(\s*mI2C_CLK_DIV\s*<\s*\(CLK_Freq/I2C_Freq\)\s*\)",
-                r"mI2C_CLK_DIV\s*<=\s*0\s*;\s*mI2C_CTRL_CLK\s*<=\s*~mI2C_CTRL_CLK")
-    if any(not re.search(pattern, source.decode()) for pattern in expected):
-        raise ValueError("vendor I2C clock divider contract changed")
 
 
 def prepare(archive, mode, output=None, revision=None, *, hps_first=False):
@@ -174,21 +160,20 @@ def prepare(archive, mode, output=None, revision=None, *, hps_first=False):
             if sha(package.read(prefix + path)) != expected:
                 raise ValueError("GHRD extraction differs from captured archive: " + path)
         prefix = locks[1]["archive"]["prefix"]
-        names = ("golden_top.qsf", "sys_pll.ip", "HDMI_I2C/I2C_HDMI_Config.v", "HDMI_I2C/I2C_Controller.v")
+        names = ("golden_top.qsf", "sys_pll.ip")
         if any(package.namelist().count(prefix + name) != 1 for name in names):
             raise ValueError("missing/duplicate vendor display input")
         vendor = {name: package.read(prefix + name) for name in names}
     if display.pin_assignments((project / "golden_top.qsf").read_text()) != display.pin_assignments(vendor["golden_top.qsf"].decode()):
         raise ValueError("GHRD and selected display pin/IO assignments differ")
-    verify_i2c_clock(vendor["HDMI_I2C/I2C_HDMI_Config.v"])
     pll, pll_repair = display.retarget_pll(vendor["sys_pll.ip"])
     video, video_repair = derive_video(sources[DISPLAY + "top.v"])
     local = project / "fes_combined"
     local.mkdir()
     files = {"video.v": video, "sys_pll.ip": pll,
              "clocks.sdc": derive_constraints(sources[DISPLAY + "clocks.sdc"].decode()).encode(),
-             **{Path(name).name: vendor[name] for name in names[2:]}}
-    rtl = ["video.v", "I2C_HDMI_Config.v", "I2C_Controller.v"]
+             Path(HDMI_CONFIG).name: sources[HDMI_CONFIG]}
+    rtl = ["video.v", Path(HDMI_CONFIG).name]
     menu_repair = None
     core_names = ("fes_splash_core",) if mode == "idle" else ("fes_menu_reader", "fes_menu_video", "fes_menu_pattern_memory")
     for name in core_names:
@@ -228,8 +213,6 @@ def prepare(archive, mode, output=None, revision=None, *, hps_first=False):
         "reviewed_video_derivation": video_repair, "reviewed_pll_device_repair": pll_repair,
         "reviewed_menu_ram_hint_repair": menu_repair,
         "pixel_pll_parameters": display.pll_parameters(pll), "pixel_clock_hz": 74250000,
-        "i2c_internal_clock": {"source_hz": 50000000, "divide_by": 5002,
-                               "derivation": "2 * (CLK_Freq / I2C_Freq + 1)"},
         "configuration_release": "existing GHRD ninit_done; no second Reset Release IP",
         "prepared_top_before_sha256": sha(original_top), "prepared_top_after_sha256": sha(top.read_bytes()),
         "warm_reset_ack_n": "explicit constant1 (inactive); global quiesce/ownership barrier unsupported",

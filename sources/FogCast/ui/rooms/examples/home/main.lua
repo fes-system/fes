@@ -479,8 +479,28 @@ function load()
   publish()
 end
 
+-- Games added or removed while Home is open (from the games page on a
+-- phone, or a rescan) move the host's library revision; Home rereads its
+-- lists when it does, as it does on coming back from a game.
+local LIBRARY_EVERY = 3
+local library_due, library_seen, library_reading = nil, nil, false
+local function watch_library()
+  if library_reading or library.scan_status == nil then return end
+  if library_due and room.time < library_due then return end
+  library_due = room.time + LIBRARY_EVERY
+  library_reading = true
+  library.scan_status(function(scan, err)
+    library_reading = false
+    if err or type(scan) ~= "table" or scan.library_revision == nil then return end
+    local seen = library_seen
+    library_seen = scan.library_revision
+    if seen ~= nil and seen ~= library_seen then on_resume() end
+  end)
+end
+
 function update()
   F.update()
+  watch_library()
   if refresh_dev() then publish() end
   if query_due and room.time >= query_due then
     query_due = nil

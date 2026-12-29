@@ -66,6 +66,9 @@ func (s *Service) Health(parent context.Context) (protocol.Health, error) {
 }
 
 func (s *Service) runHealth(ctx context.Context) (protocol.Health, error) {
+	if s.discProgress.Load() != nil {
+		return s.healthDuringDiscCopy(ctx)
+	}
 	release, err := s.acquireLifecycle(ctx)
 	if err != nil {
 		return protocol.Health{}, err

@@ -116,8 +116,11 @@ package that is compliant.
    ([#79](https://github.com/fes-system/fes/issues/79)); the shipped kernel,
    modules and U-Boot are MiSTer's prebuilt binaries, so their source is named
    by commit rather than proven
-   ([#78](https://github.com/fes-system/fes/issues/78)); and DE25 images have
-   no archive yet ([#80](https://github.com/fes-system/fes/issues/80)).
+   ([#78](https://github.com/fes-system/fes/issues/78)).
+   `scripts/de25_sources_archive.py` packs the same for one DE25 card image,
+   with the kernel, U-Boot and Trusted Firmware-A sources and the sources of
+   the bundled free firmware ([appliance releases](../appliance-releases.md#pack-the-source-code-of-a-de25-card)).
+   It is not published yet either ([#80](https://github.com/fes-system/fes/issues/80)).
 4. **Kit-software notices.** Every bundle ships
    `share/licenses/THIRD_PARTY_NOTICES.txt`, copied from
    `sources/FogCast/licenses/kit-software-notices.txt`. That file lists every Go

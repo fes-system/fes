@@ -1361,7 +1361,7 @@ void TestComputerMouseBindingAndFaultRetirement()
 	f.hardware.core_info.descriptor.interfaces.push_back({"fes.mouse.relative",1,0,true});
 	f.hardware.supported.abis.back().interfaces.push_back({"fes.mouse.relative",1,0});
 	Start(f); const std::string id(64,'a');
-	assert(f.runtime.SendMouseRelative(id,1,1,1,0).code==ErrorCode::busy);
+	assert(f.runtime.SendMouseRelative(id,1,1,1,0).code==ErrorCode::invalid_request);
 	assert(f.runtime.LoadCore("/packages/apple2",id).ok());
 	const auto generation=f.runtime.status().generation;
 	assert(f.runtime.SendMouseRelative(id,generation+1,1,1,0).code==ErrorCode::invalid_request);
@@ -1374,7 +1374,7 @@ void TestComputerMouseBindingAndFaultRetirement()
 	assert(WaitForState(f.runtime, State::idle));
 	assert(f.runtime.status().execution==mister::Execution::none);
 	assert(f.hardware.mouse_calls==2);
-	assert(f.runtime.SendMouseRelative(id,generation,1,1,0).code==ErrorCode::busy);
+	assert(f.runtime.SendMouseRelative(id,generation,1,1,0).code==ErrorCode::invalid_request);
 }
 
 void TestComputerKeyboardBindingSerializationAndFaults()

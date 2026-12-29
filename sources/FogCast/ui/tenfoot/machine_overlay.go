@@ -32,7 +32,7 @@ func (a *App) machineArtLocked() string {
 	}
 	for _, i := range p.ActiveInterfaces {
 		switch (protocol.RuntimeContract{ID: i.ID, Major: i.Major, Minor: i.Minor}) {
-		case protocol.C64DiskInterface():
+		case protocol.C64TapeInterface(), protocol.C64DiskInterface():
 			return "c64"
 		case protocol.SpectrumTapeInterface(), protocol.SpectrumDiskInterface():
 			return "spectrum"
@@ -93,7 +93,7 @@ func mediumArt(i protocol.RuntimeContract) string {
 	switch i {
 	case protocol.C64DiskInterface():
 		return "d64"
-	case protocol.SpectrumTapeInterface():
+	case protocol.C64TapeInterface(), protocol.SpectrumTapeInterface():
 		return "tape"
 	case protocol.SpectrumDiskInterface():
 		return "disk"
@@ -126,7 +126,7 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 		}
 		switch mediumArt(u.Interface) {
 		case "d64":
-			return "d64"
+			disk = true
 		case "tape":
 			tape = !protocol.AdmitSpectrumSnapshotName(s.MediaNameForUnit(u.Unit))
 		case "disk":
@@ -147,9 +147,9 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 					return "zx81-tape"
 				}
 			case "c64-d64":
-				if machine == "c64" && u.Unit == protocol.C64DiskUnit {
-					return "d64"
-				}
+				disk = machine == "c64" && u.Unit == protocol.C64DiskUnit
+			case "c64-tap":
+				tape = machine == "c64" && u.Unit == protocol.C64TapeUnit
 			case "spectrum-tape", "spectrum-pzx":
 				tape = machine == "spectrum" && u.Unit == 0
 			case "spectrum-dsk":
@@ -162,6 +162,8 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 		return "tape+disk"
 	case tape:
 		return "tape"
+	case disk && machine == "c64":
+		return "d64"
 	case disk:
 		return "disk"
 	}

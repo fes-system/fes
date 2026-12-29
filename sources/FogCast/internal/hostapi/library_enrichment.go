@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/libraryuser"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -124,10 +125,11 @@ func attachFilteredCoreIdentities(ctx context.Context, service Service, games []
 	if len(byGame) != len(requested) {
 		return errors.New("filtered core identity is missing")
 	}
+	ndsPackages := ndsPackagesByID(ctx, service, byGame)
 	for i := range games {
-		stampCoreID(&games[i], byGame)
+		stampCoreID(&games[i], byGame, ndsPackages)
 		for j := range games[i].Variants {
-			stampCoreID(&games[i].Variants[j], byGame)
+			stampCoreID(&games[i].Variants[j], byGame, ndsPackages)
 		}
 	}
 	return nil
@@ -181,12 +183,37 @@ func attachCoreIdentities(ctx context.Context, service Service, games []gameResu
 			}
 		}
 	}
+	ndsPackages := ndsPackagesByID(ctx, service, byGame)
 	for i := range games {
-		stampCoreID(&games[i], byGame)
+		stampCoreID(&games[i], byGame, ndsPackages)
 		for j := range games[i].Variants {
-			stampCoreID(&games[i].Variants[j], byGame)
+			stampCoreID(&games[i].Variants[j], byGame, ndsPackages)
 		}
 	}
+}
+
+func ndsPackagesByID(ctx context.Context, service Service, byGame map[string]stampedCore) map[string]bool {
+	reader, ok := service.(interface {
+		CorePackage(context.Context, string) (corepackage.Inspection, error)
+	})
+	if !ok {
+		return nil
+	}
+	seen := make(map[string]bool)
+	out := make(map[string]bool)
+	for _, entry := range byGame {
+		pkgID := strings.TrimSpace(entry.packageID)
+		if pkgID == "" || seen[pkgID] {
+			continue
+		}
+		seen[pkgID] = true
+		insp, err := reader.CorePackage(ctx, pkgID)
+		if err != nil {
+			continue
+		}
+		out[pkgID] = protocol.DeclaresNDS(insp.Descriptor)
+	}
+	return out
 }
 
 func gamesNeedCoreIdentity(games []gameResult) bool {
@@ -207,7 +234,7 @@ func gameWantsCoreID(game gameResult) bool {
 	return game.Kind == catalog.SourceKindCorePackage || game.System == catalog.CorePlatform
 }
 
-func stampCoreID(game *gameResult, byGame map[string]stampedCore) {
+func stampCoreID(game *gameResult, byGame map[string]stampedCore, ndsPackages map[string]bool) {
 	if game == nil || !gameWantsCoreID(*game) {
 		return
 	}
@@ -218,7 +245,8 @@ func stampCoreID(game *gameResult, byGame map[string]stampedCore) {
 	game.CoreID = id.coreID
 	// Older DS entries remain visible for removal. Only a scanned raw
 	// card can supply the selection required by a DS launch.
-	if id.coreID == protocol.NDSCore {
+	isNDS, known := ndsPackages[id.packageID]
+	if (known && isNDS) || (!known && id.coreID == protocol.NDSCore) {
 		game.Launchable = false
 	}
 	if id.packageID != "" {

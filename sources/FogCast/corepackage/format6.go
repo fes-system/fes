@@ -31,7 +31,7 @@ var (
 	firmwareFileOpt   = []string{"candidates"}
 	validMediaKinds   = map[string]bool{"cartridge": true, "disk": true, "floppy": true, "hard_disk": true, "disc": true, "cassette": true, "romset": true}
 	validMediaTrans   = map[string]bool{"rom-load": true, "removable": true, "block": true, "mister-ioctl": true, "mister-sd": true}
-	validFWDeliveries = map[string]bool{"rom-link": true, "rom-load": true, "mister-ioctl": true, "mister-neogeo-pack": true}
+	validFWDeliveries = map[string]bool{"rom-link": true, "rom-load": true, "mister-ioctl": true, "mister-neogeo-pack": true, "mister-snes-chip": true}
 )
 
 // MediaDeclaration declares a format-6 core's media slots (ADR 0016).

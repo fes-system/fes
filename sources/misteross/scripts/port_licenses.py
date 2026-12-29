@@ -12,7 +12,15 @@ published:
   (fes/port.toml `[licence] default`) only when the repository carries a
   licence text at its root, and the record says it came from there;
 * fes/port.toml `[[licence.overrides]]` names a file's licence by hand, with a
-  reason, for headers the scanner cannot read.
+  reason, for headers the scanner cannot read;
+* a memory file (.mif, .hex, .mem and the like) needs its own licence line, or an
+  override that says where it comes from. The repository licence is not enough:
+  such files are often dumps of somebody's ROM.
+
+A memory file that the HDL loads by name must be listed in the project too, as
+MIF_FILE or HEX_FILE. The gate finds one when a string in the compiled HDL
+names a file of the repository. It doesn't see a name that the HDL puts
+together from parts, or a ROM written out as HDL code.
 
 Blocked: a compiled file with no licence, any non-commercial or
 no-redistribution terms, and GPL-2.0-only code, which cannot be combined with
@@ -51,6 +59,8 @@ SOURCE_KINDS = ("VERILOG_FILE", "SYSTEMVERILOG_FILE", "VHDL_FILE", "VERILOG_INCL
 # generator's own leftovers (.cmp, .ppf).
 OTHER_KINDS = ("SDC_FILE", "MISC_FILE")
 SHELL_DIRECTORY = "sys"
+HDL_SUFFIXES = (".v", ".sv", ".vh", ".svh", ".inc", ".vhd", ".vhdl")
+VHDL_SUFFIXES = (".vhd", ".vhdl")
 HEADER_BYTES = 8192
 
 _ASSIGNMENT = re.compile(r"^\s*set_global_assignment\s+-name\s+(\w+)\s+(.+?)\s*$")
@@ -61,6 +71,9 @@ _COPYRIGHT = re.compile(r"(?i)^\W*(copyright\s*(?:\(c\)|©)?\s*.+?)\s*$")
 _BLOCKED_TERMS = re.compile(r"(?i)non[- ]?commercial|not\s+for\s+commercial|commercial\s+use\s+is\s+(?:not\s+)?"
                             r"(?:prohibited|forbidden|not\s+permitted)|no\s+redistribution|may\s+not\s+be\s+"
                             r"(?:redistributed|distributed|sold)")
+# Comments go first, so a name in one doesn't count.
+_VERILOG_STRING = re.compile(r'//[^\n]*|/\*.*?\*/|(?P<include>`include\s*)?"(?P<text>(?:\\.|[^"\\\n])*)"', re.DOTALL)
+_VHDL_STRING = re.compile(r'--[^\n]*|\'"\'|(?P<include>(?!))?"(?P<text>[^"\n]*)"')
 
 
 class LicenceError(ValueError):
@@ -105,6 +118,51 @@ def compiled_files(tree, project):
 
     visit("files.qip")
     return sorted(files)
+
+
+def memory_files(tree, compiled):
+    """{memory file: the HDL file that names it, or None when only the project does}
+
+    HDL loads one with $readmemh, init_file, ram_init_file, or a parameter that
+    ends up in one of them."""
+    tree = Path(tree)
+    files, by_name = set(), {}
+    for path in tree.rglob("*"):
+        relative = path.relative_to(tree)
+        if relative.parts[0] not in (SHELL_DIRECTORY, ".git") and path.is_file():
+            files.add(relative.as_posix())
+            by_name.setdefault(path.name, []).append(relative.as_posix())
+
+    def find(text, source):
+        # As Quartus does: from the project, from the source's own folder, and
+        # then by name alone, for the search paths.
+        for base in (PurePosixPath(), PurePosixPath(source).parent):
+            try:
+                name = safe_relative(base / text)
+            except LicenceError:
+                continue
+            if name in files:
+                return [name]
+        return by_name.get(PurePosixPath(text).name, []) if PurePosixPath(text).suffix else []
+
+    found = {name: None for name in compiled if not name.lower().endswith(HDL_SUFFIXES)}
+    queue, seen = [name for name in reversed(compiled) if name not in found], set()
+    while queue:
+        source = queue.pop()
+        if source in seen or not (tree / source).is_file():
+            continue
+        seen.add(source)
+        pattern = _VHDL_STRING if source.lower().endswith(VHDL_SUFFIXES) else _VERILOG_STRING
+        for match in pattern.finditer((tree / source).read_text(errors="replace")):
+            text = (match.group("text") or "").strip()
+            if not text or "\\" in text:
+                continue
+            for name in find(text, source):
+                if match.group("include") or name.lower().endswith(HDL_SUFFIXES):
+                    queue.append(name)
+                else:
+                    found[name] = found.get(name) or source
+    return found
 
 
 def safe_relative(path):
@@ -211,7 +269,9 @@ def scan(tree, project):
     default, overrides = port_licence_settings(tree)
     root_files = sorted(name for name in ROOT_LICENCE_FILES if (tree / name).is_file())
     files = []
-    for name in compiled_files(tree, project):
+    compiled = compiled_files(tree, project)
+    memories = memory_files(tree, compiled)
+    for name in compiled:
         path = tree / name
         if not path.is_file():
             raise LicenceError(f"compiled file {name} is missing")
@@ -220,7 +280,7 @@ def scan(tree, project):
         basis = "header" if licence else None
         if name in overrides:
             licence, basis = overrides[name][0], "override: " + overrides[name][1]
-        elif licence is None and blocked is None and default and root_files:
+        elif licence is None and blocked is None and default and root_files and name not in memories:
             licence, basis = default, "repository: " + ", ".join(root_files)
         entry = {"path": name, "license": licence, "basis": basis, "copyright": copyrights(text)}
         if blocked:
@@ -230,7 +290,9 @@ def scan(tree, project):
     if unused:
         raise LicenceError("licence overrides name files the project does not compile: " + ", ".join(unused))
     record = {"format": RECORD_FORMAT, "project": project, "root_licence_files": root_files, "files": files}
-    record["problems"] = gate(record)
+    record["problems"] = gate(record) + [
+        f"{name}: {source} loads it, but the project does not list it; add it to files.qip as MIF_FILE or HEX_FILE "
+        "and give it a licence" for name, source in sorted(memories.items()) if name not in compiled]
     record["expression"] = None if record["problems"] else expression(record)
     return record
 
@@ -244,7 +306,9 @@ def gate(record):
             problems.append(f"{entry['path']}: {entry['blocked']}")
             continue
         if not entry.get("license"):
-            problems.append(f"{entry['path']}: no licence")
+            problems.append(f"{entry['path']}: no licence" + (
+                "" if entry["path"].lower().endswith(HDL_SUFFIXES) else
+                " of its own; a memory file needs one, or an override that says where it comes from"))
             continue
         found = licence_ids(entry["license"])
         refused = sorted(found - ALLOWED - {"WITH"})

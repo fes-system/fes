@@ -89,7 +89,8 @@ Model3InputWords EncodeModel3Input(
 	std::uint16_t p1_buttons,
 	std::uint16_t p2_buttons,
 	std::int8_t stick_x,
-	std::int8_t stick_y);
+	std::int8_t stick_y,
+	std::uint8_t gear = 1);
 
 // Loads, starts, feeds live inputs to, and saves/stops a Sega Model 3 core
 // behind the m3_hps_loader_bridge (M3H1) / m3_de25_loader (M3L1) interface.
@@ -155,6 +156,8 @@ private:
 	std::uint16_t p2_buttons_ = 0;
 	std::int8_t stick_x_ = 0;
 	std::int8_t stick_y_ = 0;
+	std::uint8_t gear_ = 1;
+	std::uint16_t prev_shift_buttons_ = 0;
 	Model3InputWords last_written_;
 	bool inputs_initialized_ = false;
 };

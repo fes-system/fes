@@ -323,6 +323,20 @@ constants:
     value: 0
   - name: FesComputerC64DiskBytes
     value: 174848
+  # fes.media.c64-disk-write 1.0 extends unit 0 with D64 snapshots.
+  - name: FesComputerC64DiskLayoutTag
+    value: 5
+  - name: FesComputerC64DiskLayoutMajor
+    value: 1
+  - name: FesComputerC64DiskLayoutMinor
+    value: 0
+  # fes.media.c64-tape 1.0 is a nonempty C64-TAPE-RAW v0 or v1.
+  - name: FesComputerC64TapeUnit
+    value: 1
+  - name: FesComputerC64TapeMinBytes
+    value: 21
+  - name: FesComputerC64TapeMaxBytes
+    value: 16777216
   # fes.media.pcxt-floppy 1.0: one 40x2x9x512 raw disk. Writes require
   # the separately negotiated fes.media.pcxt-floppy-write extension.
   # It requires the extended 1.1 identity and capability bit 20.
@@ -784,3 +798,12 @@ interfaces:
     major: 1
     minor: 0
     capability_bit: 26
+  # Both C64 extensions need fes.computer 1.1 and fes.media.c64-disk.
+  - id: fes.media.c64-disk-write
+    major: 1
+    minor: 0
+    capability_bit: 27
+  - id: fes.media.c64-tape
+    major: 1
+    minor: 0
+    capability_bit: 28

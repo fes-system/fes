@@ -523,7 +523,11 @@ func writeCoreLibraryError(w http.ResponseWriter, err error) {
 		case protocol.CodeCoreTimeout:
 			code = http.StatusGatewayTimeout
 		}
-		writeJSON(w, code, map[string]any{"error": apiError{Code: string(apiErr.Code), Message: publicErrorMessage(apiErr.Code), Phase: apiErr.Phase, Expected: apiErr.Expected, Observed: apiErr.Observed}})
+		message := publicErrorMessage(apiErr.Code)
+		if apiErr.ForUser {
+			message = apiErr.Message
+		}
+		writeJSON(w, code, map[string]any{"error": apiError{Code: string(apiErr.Code), Message: message, Phase: apiErr.Phase, Expected: apiErr.Expected, Observed: apiErr.Observed}})
 		return
 	}
 	writeError(w, http.StatusInternalServerError, "INTERNAL", "package library operation failed")

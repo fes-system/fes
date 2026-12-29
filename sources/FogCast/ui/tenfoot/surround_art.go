@@ -79,9 +79,16 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 			switch {
 			case s.Medium == "tape+disk":
 				drawMountedMedium(dev, cx, 213, "tape")
-				drawMountedMedium(dev, cx, 357, "disk")
+				switch s.Machine {
+				case "c64":
+					drawMountedMedium(dev, cx, 357, "d64")
+				case "c64c":
+					draw1541II(dev, cx, 357)
+				default:
+					drawMountedMedium(dev, cx, 357, "disk")
+				}
 			case s.Medium == "d64" && s.Machine == "c64c":
-				draw1541II(dev, cx)
+				draw1541II(dev, cx, 239)
 			case s.Medium == "zx81-tape":
 				drawMachineMedium(dev, rectI{cx - 55, 292, 110, 91}, s.Medium)
 				ink := gfx.RGB(226, 225, 219)

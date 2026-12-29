@@ -34,6 +34,8 @@ import json
 import os
 import random
 import re
+import base64
+import zlib
 import shutil
 import socket
 import struct
@@ -347,6 +349,24 @@ def c64_basic(lines: list[tuple[int, bytes]]) -> bytes:
         address += 4 + len(body) + 1
         out += struct.pack("<HH", address, number) + body + b"\x00"
     return struct.pack("<H", 0x0801) + bytes(out) + b"\x00\x00"
+
+
+def c64_tap() -> bytes:
+    """A C64 pulse tape containing a BASIC marker never typed by the test."""
+    # The original HELLO marker is encoded with the FES Open C64 tape tool.
+    # Its compressed bytes keep the host conformance fixture independent of
+    # whether the separately maintained C64 family is assembled locally.
+    packed = (
+        'c-rmTF;2rU6b9gMAa98M39%!D%mq0T2STk$Z9kF{h7Og!FKS%<a_l(GV#|GgdMxkp`cmHF<6&8rug_&E0000000000'
+        '00000000000000000000008_;jVL9`&$*Q~`uA4Gx!&n0F=nkSF<yH*=WJ|kY;R3^y*Z1^{awpW$97gy&#hkTxsPtU'
+        '-k7!e^VnKhFL(7<wl<yX&3(&cGMP*!lgVT<nM~HRbspM3_0|gm`xE7PVPL)KJiX5g1HHX`ZEkH{XgD(Aw=f`+$z(E_'
+        'OeT}bWHJi_0000009<ju|CpNl+1uQd@1{oHJ{7|==w*$(1!~NCtJ|BU^2qw;uwxse=JD;fH`m?YxV7KMn9WaN{yoNL'
+        '@ca24&&KhefAd?v(D$>`&kOB^-tY~vQn=F'
+    )
+    data = zlib.decompress(base64.b85decode(packed))
+    if hashlib.sha256(data).hexdigest() != "514aea3ffbc535497e68523fd340925c9781daf35f36592b46409e10f0e4c4d9":
+        raise ValueError("C64 conformance tape fixture changed")
+    return data
 
 
 C64_PROGRAM_SECTORS = (0, 10, 20, 9)  # track 17, the 1541's interleave of 10
@@ -1017,6 +1037,7 @@ FIXTURES = {
     "spectrum-fes-snapshot-128.z80": lambda: spectrum_z80("128", "FES PAGED SNAPSHOT OK"),
     "spectrum-fes-snapshot-plus3.z80": lambda: spectrum_z80("plus3", "FES PLUS SNAPSHOT OK"),
     "c64-fes-blank.d64": c64_blank_d64,
+    "c64-fes-play.tap": c64_tap,
     "c64-fes-program.d64": c64_program_d64,
     "atari-st-fes-blank.st": atari_st_blank,
     "plus3-fes-blank.dsk": plus3_blank_dsk,
@@ -1055,6 +1076,10 @@ def load_spec(path: Path = SPEC) -> dict:
         tapes_read = False
         for step in entry["steps"]:
             name = step.get("name")
+            if "requires_interface" in step:
+                required = step["requires_interface"]
+                if not isinstance(required, str) or not required.startswith(COVERED_PREFIXES) or required not in step.get("covers", []):
+                    raise ValueError(f"{core}: requires_interface must name an interface the step covers")
             if name:
                 if name in names:
                     raise ValueError(f"{core}: step {name} repeated")
@@ -1125,6 +1150,11 @@ def package_interfaces(package: Path) -> list[str]:
             raise ValueError("package manifest missing")
         manifest = tomllib.loads(member.read().decode())
     return [i["id"] for i in manifest.get("interfaces", [])]
+
+
+def applicable_steps(steps: list[dict], interfaces: list[str]) -> list[dict]:
+    """Only exercise an extension on a package that declares it."""
+    return [s for s in steps if "requires_interface" not in s or s["requires_interface"] in interfaces]
 
 
 def pending_interfaces(steps: list[dict], interfaces: list[str], not_applicable: dict | None = None) -> list[str]:
@@ -1630,6 +1660,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
     fixtures = out / "fixtures"
     fixtures.mkdir(exist_ok=True)
     checks: dict[str, dict] = {}
+    steps = applicable_steps(steps, interfaces)
     report = {"core": core, "checks": checks, "pending": pending_interfaces(steps, interfaces, not_applicable),
               "not_applicable": not_applicable or {}}
 

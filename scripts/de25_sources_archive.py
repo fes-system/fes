@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""Pack the source code that belongs to one DE25 card image.
+
+  de25_sources_archive.py --factory DIR --cache DIR --repositories DIR --output FILE.tar
+
+DIR of --factory is a `build.py managed-factory` output. The archive holds the
+sources and licence texts of every Buildroot package and of the compiler, the
+Linux, U-Boot and Trusted Firmware-A sources, the sources of the free firmware
+in the kit software, and FES at every commit the image's own programs came from.
+It downloads what the caches lack. It uploads nothing.
+"""
+import argparse
+import gzip
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+TOP = 'fes-de25-sources'
+FES = 'https://github.com/fes-system/fes'
+KERNEL = 'https://github.com/terasic/linux-socfpga'
+UBOOT = 'https://github.com/terasic/u-boot-socfpga'
+UBOOT_REVISION = 'd0f8813fd6bf8191d49c8b8d2035ffd2ae10c413'  # its banner: 2025.01-gd0f8813fd6bf
+TFA = 'https://github.com/terasic/arm-trusted-firmware'
+REVISION = re.compile('[0-9a-f]{40}')
+INTERNAL_TOOLCHAIN = ('BR2_TOOLCHAIN_BUILDROOT_', 'BR2_GCC_VERSION_', 'BR2_KERNEL_HEADERS_')
+
+NOTICE = '''# Source code of the FES DE25-Nano card image
+
+This archive belongs to the image built from FES commit `{image}`
+(root file system SHA-256 `{rootfs}`).
+
+- `buildroot/legal-info/` has the licence texts, exact source archives and
+  patches of every package in the image, and `manifest.csv` lists them. It also
+  has the compiler that built the image: gcc, glibc, binutils and the Linux
+  headers. gcc's licence texts are inside its source archive, which is also the
+  source of the image's libgcc, libstdc++ and libatomic.
+- `buildroot/{buildroot}` is Buildroot itself, and
+  `buildroot/config` is the configuration that built the image.
+- `linux/` is the kernel source, {kernel_url} at
+  `{kernel}`, and the configuration that built the kernel. FES's changes to it
+  are in the FES archive for commit `{kernel_fes}`, under
+  `image/kernel/`. `scripts/de25_kernel_platform.py` there applies them and builds it.
+- `u-boot/` is {uboot_url} at
+  `{uboot}`. The card and the boot flash carry Terasic's build of it.
+- `trusted-firmware/` is {tfa_url} at
+  `{tfa}`. FES's change to it is
+  `image/de25-nano/pr-isolation-fix/agilex5-pr-skip-isolation.patch`.
+- `bundled/` has the sources of the free firmware, disk and sound font that the
+  kit software carries: EmuTOS, FreeDOS and TimGM6mb.
+- `fes/` is FES, {fes_url}, at every commit the
+  image's own programs, drivers and FPGA design were built from:
+{fes}
+
+The licences of the Go modules and other libraries built into the kit software
+are in `share/licenses/THIRD_PARTY_NOTICES.txt` of that software. The Realtek
+Bluetooth firmware exists only as a binary. Its licence allows passing it on and
+is beside it in the image.
+'''
+
+
+def digest(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def internal_toolchain(managed, headless):
+    """The image's configuration with the compiler built from source.
+
+    The image uses a ready-made copy of the compiler that the headless image
+    builds. Buildroot's legal-info skips a ready-made compiler.
+    """
+    kept = [line for line in managed.splitlines() if 'BR2_TOOLCHAIN_EXTERNAL' not in line]
+    compiler = [line for line in headless.splitlines() if line.startswith(INTERNAL_TOOLCHAIN)]
+    if len(compiler) != 4:
+        raise ValueError('headless image no longer selects one Buildroot compiler')
+    return '\n'.join(kept + compiler) + '\n'
+
+
+def inside(action, jobs):
+    """In the builder, with the image's own FES commit at /src."""
+    lane = Path('/src/image/de25-nano')
+    sys.path.insert(0, str(lane))
+    import managed_base
+    image = managed_base.image
+    lock = image.lock()['buildroot']
+    if digest(Path('/cache') / lock['file']) != lock['sha256']:
+        raise ValueError('cached Buildroot archive differs from lock')
+    source, work = Path('/build/buildroot'), Path('/build/work')
+    if not source.exists():
+        source.mkdir()
+        work.mkdir()
+        image.run(['tar', '-xf', Path('/cache') / lock['file'], '--strip-components=1', '-C', source])
+    selected = internal_toolchain(managed_base.configuration(), (lane / 'rootfs/defconfig').read_text())
+    config = work / 'sources_defconfig'
+    config.write_text(selected)
+    environment = dict(os.environ, BR2_DL_DIR='/cache/dl', FOGCAST_DIR='/src/sources/FogCast',
+                       FES_TARGET_BOARD=image.BOARD)
+    command = ['make', '-C', source, f'O={work}', f'BR2_DEFCONFIG={config}', 'BR2_EXTERNAL=/src/image/buildroot']
+    image.run([*command, 'defconfig'], env=environment)
+    configured = (work / '.config').read_text().splitlines()
+    for line in selected.splitlines():
+        if line.startswith(('BR2_PACKAGE_', *INTERNAL_TOOLCHAIN)) and '${' not in line and line not in configured:
+            raise ValueError('Buildroot dropped a selection: ' + line)
+    image.run([*command, 'source' if action == 'fetch' else 'legal-info', f'-j{jobs}'], env=environment)
+    if action == 'collect':
+        resolve_links(work / 'legal-info', source / 'package')
+        shutil.copytree(work / 'legal-info', '/export/legal-info')
+
+
+def resolve_links(legal_info, recipes):
+    """Put the real file in place of each link that Buildroot copied from a recipe.
+
+    A recipe may link to another recipe's patch. legal-info copies the link,
+    which then points nowhere.
+    """
+    for path in sorted(legal_info.rglob('*')):
+        if not path.is_symlink() or path.exists():
+            continue
+        target = os.readlink(path)
+        real = {link.resolve(strict=True) for link in recipes.glob(f'*/{path.name}')
+                if link.is_symlink() and os.readlink(link) == target}
+        if len(real) != 1:
+            raise ValueError(f'cannot find the file behind {path.relative_to(legal_info)}')
+        path.unlink()
+        shutil.copyfile(real.pop(), path)
+
+
+def packages(manifest):
+    """{package: version} of a Buildroot manifest.csv."""
+    rows = [line.split('","') for line in Path(manifest).read_text().splitlines()[1:]]
+    return {row[0].lstrip('"'): row[1] for row in rows}
+
+
+def check_packages(legal_info, configuration):
+    """Every package the image selects must be listed, and with its source."""
+    found = packages(legal_info / 'manifest.csv') | packages(legal_info / 'host-manifest.csv')
+    names = {name.upper().replace('-', '_').replace('.', '_') for name in found}
+    chosen = re.findall(r'^BR2_PACKAGE_([A-Z0-9_]+)=y$', configuration, re.M)
+    # Only a package's own switch has the package's name. Options of a package
+    # and Buildroot's internal switches do not, so ask for the known main ones.
+    needed = {'BUSYBOX', 'BLUEZ5_UTILS', 'DBUS', 'DROPBEAR', 'UTIL_LINUX', 'NTFS_3G', 'LIBCURL', 'LIBGLIB2',
+              'IMLIB2', 'FREETYPE', 'LIBPNG', 'BZIP2', 'LIBZLIB'} & set(chosen)
+    missing = sorted((needed | {'GLIBC', 'LINUX_HEADERS', 'HOST_GCC_FINAL', 'HOST_BINUTILS'})
+                     - names - {'HOST_' + name for name in names})
+    if missing:
+        raise ValueError('legal-info lacks: ' + ', '.join(missing))
+
+
+def fes_revisions(factory):
+    """{FES commit: what was built from it} for everything FES put in the image."""
+    factory = Path(factory)
+    record = json.loads((factory / 'factory.json').read_text())
+    artifacts = json.loads((factory / 'artifacts/artifacts.json').read_text())
+    found = {}
+
+    def add(revision, what):
+        if not isinstance(revision, str) or not REVISION.fullmatch(revision):
+            raise ValueError('no source commit recorded for ' + what)
+        found.setdefault(revision, []).append(what)
+    add(record['fes_revision'], 'image')
+    add(json.loads((factory / 'kernel/kernel-build.json').read_text())['fes_revision'], 'Linux kernel')
+    add(artifacts['provenance']['fogcast'], 'kit software')
+    add(artifacts['provenance']['runtime'], 'runtime')
+    manifests = list((factory / 'artifacts/core-packages').glob('*/manifest.toml'))
+    if len(manifests) != 1:
+        raise ValueError('expected one Menu core package')
+    build = tomllib.loads(manifests[0].read_text()).get('build', {})
+    if build.get('repository', '').removesuffix('.git') != FES:
+        raise ValueError('the Menu core was not built from ' + FES)
+    add(build.get('revision'), 'Menu core')
+    return found
+
+
+def snapshot(repository, revision, cache, output, local=None):
+    """Write one commit as a .tar.gz whose bytes depend only on the commit."""
+    if local is None:
+        cache = Path(cache) / (repository.rsplit('/', 1)[1] + '.git')
+        if not cache.exists():
+            subprocess.run(['git', 'init', '-q', '--bare', cache], check=True)
+        local = cache
+    git = ['git', '-C', local]
+    if subprocess.run([*git, 'cat-file', '-e', revision + '^{commit}'], stderr=subprocess.DEVNULL).returncode:
+        subprocess.run([*git, 'fetch', '-q', '--depth', '1', repository + '.git', revision], check=True)
+    prefix = f"{repository.rsplit('/', 1)[1]}-{revision[:12]}/"
+    with (subprocess.Popen([*git, 'archive', '--format=tar', '--prefix=' + prefix, revision],
+                           stdout=subprocess.PIPE) as child,
+          output.open('xb') as raw, gzip.GzipFile('', 'wb', 6, raw, mtime=0) as packed):
+        shutil.copyfileobj(child.stdout, packed, 1 << 20)
+    if child.returncode:
+        raise ValueError(f'cannot archive {repository} at {revision}')
+
+
+def pack(tree, output, epoch):
+    """Pack a directory of regular files, in a fixed order and with fixed metadata."""
+    output = Path(output)
+    partial = output.with_name(output.name + '.partial')
+    try:
+        # Not compressed: nearly all of it is compressed source archives.
+        with tarfile.open(partial, 'w', format=tarfile.PAX_FORMAT) as archive:
+            for path in sorted(tree.rglob('*')):
+                if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                    raise ValueError(f'not a regular file: {path}')
+                if path.is_dir():
+                    continue
+                item = tarfile.TarInfo(f'{TOP}/{path.relative_to(tree).as_posix()}')
+                item.size, item.mtime = path.stat().st_size, epoch
+                item.mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
+                with path.open('rb') as stream:
+                    archive.addfile(item, stream)
+        partial.replace(output)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def load(path, name):
+    sys.path.insert(0, str(path.parent))
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def collect(source, factory, cache, tree, runtime, jobs):
+    """Run Buildroot's legal-info for the image, in the builder that made it."""
+    base = load(source / 'image/de25-nano/managed_base.py', 'de25_sources_base')
+    cache.mkdir(parents=True, exist_ok=True)
+    volume = f'fes-de25-sources-{os.getpid()}'
+    try:
+        with base.image.build_lock(cache):
+            base.image.download_buildroot(cache)
+            builder = base.owner.dep.locked_builder(runtime, base.sdk_lock(), volume)
+            for action, network in (('fetch', 'bridge'), ('collect', 'none')):
+                base.image.run([
+                    runtime, 'run', '--rm', '--platform', 'linux/amd64', '--network', network,
+                    '--user', f'{os.getuid()}:{os.getgid()}', '--ulimit', 'core=0:0', '--ulimit', 'nofile=65536:65536',
+                    '--volume', f'{source}:/src:ro', '--volume', f'{Path(__file__).resolve()}:/tool/de25_sources_archive.py:ro',
+                    '--mount', f'type=volume,src={volume},dst=/build,volume-nocopy',
+                    '--volume', f'{cache}:/cache', '--volume', f'{tree / "buildroot"}:/export',
+                    '--env', 'LC_ALL=C', '--env', 'TZ=UTC', builder, 'python3',
+                    '/tool/de25_sources_archive.py', '--inside', action, '--jobs', jobs])
+            lock = base.image.lock()
+            shutil.copyfile(cache / lock['buildroot']['file'], tree / 'buildroot' / lock['buildroot']['file'])
+    finally:
+        subprocess.run([runtime, 'volume', 'rm', '-f', volume], stdout=subprocess.DEVNULL)
+    configuration = (factory / 'buildroot.config').read_text()
+    check_packages(tree / 'buildroot/legal-info', configuration)
+    (tree / 'buildroot/config').write_text(configuration)
+    return lock
+
+
+def build(factory, cache, repositories, output, runtime, jobs):
+    factory, output = factory.resolve(), output.resolve()
+    if output.exists():
+        raise ValueError(f'output already exists: {output}')
+    revisions = fes_revisions(factory)
+    record = json.loads((factory / 'factory.json').read_text())
+    repositories.mkdir(parents=True, exist_ok=True)
+    for revision in revisions:
+        if subprocess.run(['git', '-C', ROOT, 'cat-file', '-e', revision + '^{commit}'],
+                          stderr=subprocess.DEVNULL).returncode:
+            subprocess.run(['git', '-C', ROOT, 'fetch', '-q', FES + '.git', revision], check=True)
+    with tempfile.TemporaryDirectory(prefix='.de25-sources-', dir=output.parent) as temporary:
+        source, tree = Path(temporary) / 'fes', Path(temporary) / 'tree'
+        subprocess.run(['git', '-C', ROOT, 'worktree', 'add', '-q', '--detach', source, record['fes_revision']],
+                       check=True)
+        try:
+            for name in ('buildroot', 'linux', 'u-boot', 'trusted-firmware', 'bundled', 'fes'):
+                (tree / name).mkdir(parents=True)
+            factory_build = load(source / 'image/de25-nano/managed_factory.py', 'de25_sources_factory')
+            factory_build.verify_receipt(factory, producer_root=source)
+            lock = collect(source, factory, cache.resolve(), tree, runtime, jobs)
+            kernel = json.loads((factory / 'kernel/kernel-build.json').read_text())
+            tfa = json.loads((source / 'image/de25-nano/pr-isolation-fix/firmware.lock.json').read_text())
+            for name, url, revision in (('linux', KERNEL, kernel['kernel']['revision']),
+                                        ('u-boot', UBOOT, UBOOT_REVISION),
+                                        ('trusted-firmware', TFA, tfa['terasic_revision'])):
+                snapshot(url, revision, repositories, tree / name / f"{url.rsplit('/', 1)[1]}-{revision[:12]}.tar.gz")
+            shutil.copyfile(factory / 'kernel/kernel.config', tree / 'linux/config')
+            bundled = load(source / 'scripts/bundled_firmware.py', 'de25_sources_bundled')
+            bundled.fetch_sources(tree / 'bundled', cache.resolve() / 'bundled-firmware')
+            for revision in revisions:
+                snapshot(FES, revision, None, tree / 'fes' / f'fes-{revision[:12]}.tar.gz', local=ROOT)
+            (tree / 'SOURCE.md').write_text(NOTICE.format(
+                image=record['fes_revision'], rootfs=record['files']['rootfs.ext4'],
+                buildroot=lock['buildroot']['file'], kernel=kernel['kernel']['revision'], kernel_url=KERNEL,
+                kernel_fes=kernel['fes_revision'], uboot=UBOOT_REVISION, uboot_url=UBOOT,
+                tfa=tfa['terasic_revision'], tfa_url=TFA, fes_url=FES,
+                fes='\n'.join(f'  - `{revision}`: {", ".join(what)}' for revision, what in revisions.items())))
+            pack(tree, output, lock['source_date_epoch'])
+        finally:
+            subprocess.run(['git', '-C', ROOT, 'worktree', 'remove', '--force', source], check=True)
+    return {'file': output.name, 'size': output.stat().st_size, 'sha256': digest(output)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--factory', type=Path, help='managed-factory output the card was made from')
+    parser.add_argument('--cache', type=Path, help='DE25 image build cache')
+    parser.add_argument('--repositories', type=Path, help='directory for the kernel, U-Boot and firmware clones')
+    parser.add_argument('--output', type=Path, help='new .tar file')
+    parser.add_argument('--container-runtime', default='docker')
+    parser.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 1))
+    parser.add_argument('--inside', choices=('fetch', 'collect'), help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.inside:
+        inside(args.inside, args.jobs)
+        return
+    if not all((args.factory, args.cache, args.repositories, args.output)):
+        parser.error('--factory, --cache, --repositories and --output are required')
+    try:
+        result = build(args.factory, args.cache, args.repositories, args.output, args.container_runtime, args.jobs)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f'de25 sources archive: {error}\n')
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()

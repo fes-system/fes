@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,9 +53,12 @@ type Track struct {
 	PaddedFrames int64 // Frames rounded up to TrackPadding.
 }
 
+// cacheEntry is a decoded hunk, or one being decoded until done closes.
 type cacheEntry struct {
 	hunk int
+	done chan struct{}
 	data []byte
+	err  error
 }
 
 // CD provides random-access sector reading over a standalone CD or GD-ROM CHD.
@@ -68,8 +73,10 @@ type CD struct {
 	entries      []mapEntry
 	tracks       []Track
 
+	decoders chan struct{} // One slot per hunk decoded at a time.
+
 	mu    sync.Mutex
-	cache []cacheEntry
+	cache []*cacheEntry // Oldest first.
 }
 
 // OpenCD validates a standalone CHD v5 CD image, parses its metadata and hunk
@@ -158,6 +165,8 @@ func openDisc(r io.ReaderAt, fileSize, maxFrames int64, gd bool) (*CD, error) {
 		compressed:   compressed,
 		entries:      entries,
 		tracks:       tracks,
+		// One CPU core stays free for the menu and the running core.
+		decoders: make(chan struct{}, max(1, runtime.GOMAXPROCS(0)-1)),
 	}, nil
 }
 
@@ -330,41 +339,52 @@ func readCDMetadata(r io.ReaderAt, fileSize int64, metaOffset uint64, totalFrame
 	return tracks, nil
 }
 
-func (cd *CD) readHunk(hunk int) ([]byte, error) {
+// readHunk returns one decoded hunk, and starts decoding the ahead hunks that
+// a sequential reader wants next.
+func (cd *CD) readHunk(hunk, ahead int) ([]byte, error) {
 	if hunk < 0 || hunk >= len(cd.entries) {
 		return nil, fmt.Errorf("chd: hunk %d out of range", hunk)
 	}
 	cd.mu.Lock()
-	for i, c := range cd.cache {
-		if c.hunk == hunk {
-			if i != 0 {
-				copy(cd.cache[1:i+1], cd.cache[0:i])
-				cd.cache[0] = c
-			}
-			cd.mu.Unlock()
-			return c.data, nil
-		}
+	wanted := cd.hunkLocked(hunk)
+	for next := hunk + 1; next <= hunk+ahead && next < len(cd.entries); next++ {
+		cd.hunkLocked(next)
+	}
+	// The hunk just read is the oldest of its read-ahead, so this many
+	// entries always hold every hunk still being decoded for this reader.
+	if keep := hunkCacheCap + ahead; len(cd.cache) > keep {
+		cd.cache = slices.Delete(cd.cache, 0, len(cd.cache)-keep)
 	}
 	cd.mu.Unlock()
+	<-wanted.done
+	return wanted.data, wanted.err
+}
 
-	data, err := cd.decodeHunkIndex(hunk)
-	if err != nil {
-		return nil, err
+// hunkLocked returns the hunk's cache entry as the newest one, and starts
+// decoding it if it is not there.
+func (cd *CD) hunkLocked(hunk int) *cacheEntry {
+	if i := slices.IndexFunc(cd.cache, func(c *cacheEntry) bool { return c.hunk == hunk }); i >= 0 {
+		c := cd.cache[i]
+		cd.cache = append(slices.Delete(cd.cache, i, i+1), c)
+		return c
 	}
-
-	cd.mu.Lock()
-	cd.cache = append([]cacheEntry{{hunk: hunk, data: data}}, cd.cache...)
-	if len(cd.cache) > hunkCacheCap {
-		cd.cache = cd.cache[:hunkCacheCap]
-	}
-	cd.mu.Unlock()
-	return data, nil
+	c := &cacheEntry{hunk: hunk, done: make(chan struct{})}
+	cd.cache = append(cd.cache, c)
+	go func() {
+		defer close(c.done)
+		cd.decoders <- struct{}{}
+		defer func() { <-cd.decoders }()
+		c.data, c.err = cd.decodeHunkIndex(hunk)
+	}()
+	return c
 }
 
 func (cd *CD) decodeHunkIndex(hunk int) ([]byte, error) {
 	e := cd.entries[hunk]
-	if e.compType == compTypeSelf {
-		return cd.readHunk(int(e.offset))
+	for e.compType == compTypeSelf {
+		// The map only admits a reference to an earlier hunk.
+		hunk = int(e.offset)
+		e = cd.entries[hunk]
 	}
 	dst := make([]byte, cd.hunkBytes)
 	if e.compType == compTypeNone {
@@ -399,6 +419,10 @@ func (cd *CD) decodeHunkIndex(hunk int) ([]byte, error) {
 // when synthesizing headers for 2048-byte MODE1 tracks. AUDIO sectors are
 // byte-swapped from CHD's big-endian storage to little-endian CD-DA PCM.
 func (cd *CD) ReadSector(dst []byte, trackIdx int, trackFrame, discLBA int64) error {
+	return cd.readSector(dst, trackIdx, trackFrame, discLBA, 0)
+}
+
+func (cd *CD) readSector(dst []byte, trackIdx int, trackFrame, discLBA int64, ahead int) error {
 	if len(dst) < SectorBytes {
 		return errors.New("chd: destination buffer smaller than 2352 bytes")
 	}
@@ -409,7 +433,7 @@ func (cd *CD) ReadSector(dst []byte, trackIdx int, trackFrame, discLBA int64) er
 	chdFrame := t.CHDStart + trackFrame
 	hunk := int(chdFrame / int64(cd.framesPerHk))
 	inHunk := int(chdFrame%int64(cd.framesPerHk)) * FrameBytes
-	data, err := cd.readHunk(hunk)
+	data, err := cd.readHunk(hunk, ahead)
 	if err != nil {
 		return err
 	}
@@ -430,7 +454,7 @@ func (cd *CD) ReadSector(dst []byte, trackIdx int, trackFrame, discLBA int64) er
 
 // NewTrackReader returns an io.Reader streaming the 2352-byte raw sectors for
 // track index trackIdx starting at frameOffset for frameCount frames, starting
-// with linear disc LBA baseDiscLBA.
+// with linear disc LBA baseDiscLBA. It decodes ahead on the CD's decoders.
 func (cd *CD) NewTrackReader(trackIdx int, frameOffset, frameCount, baseDiscLBA int64) io.Reader {
 	return &trackReader{
 		cd:          cd,
@@ -439,6 +463,7 @@ func (cd *CD) NewTrackReader(trackIdx int, frameOffset, frameCount, baseDiscLBA 
 		endFrame:    frameOffset + frameCount,
 		baseDiscLBA: baseDiscLBA,
 		frameOffset: frameOffset,
+		ahead:       2 * cap(cd.decoders),
 	}
 }
 
@@ -449,6 +474,7 @@ type trackReader struct {
 	endFrame    int64
 	baseDiscLBA int64
 	frameOffset int64
+	ahead       int
 	secBuf      [SectorBytes]byte
 	secPos      int
 	secLen      int
@@ -473,7 +499,7 @@ func (tr *trackReader) Read(p []byte) (int, error) {
 			return total, nil
 		}
 		discLBA := tr.baseDiscLBA + (tr.curFrame - tr.frameOffset)
-		if err := tr.cd.ReadSector(tr.secBuf[:], tr.trackIdx, tr.curFrame, discLBA); err != nil {
+		if err := tr.cd.readSector(tr.secBuf[:], tr.trackIdx, tr.curFrame, discLBA, tr.ahead); err != nil {
 			if total > 0 {
 				return total, nil
 			}

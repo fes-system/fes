@@ -108,7 +108,7 @@ def capture(revision: str | None = None) -> dict[str, bytes]:
             "sources/misteross/scripts/qsys_java.py",
         }
         | {DISPLAY + name for name in ("build.py", "vendor.lock.toml")}
-        | {SCANOUT + name for name in ("hdmi_inputs.py", "linux_dma.py")}
+        | {SCANOUT + name for name in ("fes_de25_scanout_hdmi_config.v", "linux_dma.py")}
         | {
             SPLASH + name
             for name in (
@@ -138,19 +138,8 @@ def replace_once(text: str, before: str, after: str) -> str:
 
 
 def attach_splash(source: str) -> str:
-    anchor = ".ninit_done_ninit_done                     (ninit_done),"
-    if source.count(anchor) != 1 or "h2f_warm_reset_handshake" in source:
-        raise ValueError("GHRD configuration/warm-reset top connection changed")
-    source = source.replace(
-        anchor,
-        anchor
-        + "\n"
-        + ".h2f_warm_reset_handshake_reset_req         (),\n"
-        + "// Active LOW: never acknowledge an unproven global soft-logic reset.\n"
-        + ".h2f_warm_reset_handshake_reset_ack         (1'b1),",
-    )
     if source.count("endmodule") != 1:
-        raise ValueError("GHRD top module boundary changed")
+        raise ValueError("top module boundary changed")
     instance = """
 // HPS-first pure-FPGA boot splash; no DDR scanout, GP mailbox, or fabric-to-HPS masters.
 fes_de25_splash_board fes_video_inst (
@@ -164,18 +153,6 @@ fes_de25_splash_board fes_video_inst (
 );
 """
     return source.replace("endmodule", instance + "\nendmodule")
-
-
-def verify_i2c_clock(source: bytes) -> None:
-    expected = (
-        r"parameter\s+CLK_Freq\s*=\s*50000000\s*;",
-        r"parameter\s+I2C_Freq\s*=\s*20000\s*;",
-        r"if\(\s*mI2C_CLK_DIV\s*<\s*\(CLK_Freq/I2C_Freq\)\s*\)",
-        r"mI2C_CLK_DIV\s*<=\s*0\s*;\s*mI2C_CTRL_CLK\s*<=\s*~mI2C_CTRL_CLK",
-    )
-    decoded = source.decode()
-    if any(not re.search(pattern, decoded) for pattern in expected):
-        raise ValueError("vendor I2C clock divider contract changed")
 
 
 def configure_splash_qsys(project: Path, hps, dma) -> None:
@@ -300,7 +277,6 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
 
     hps = load(snapshot / HPS / "build.py", "de25_splash_hps")
     display = load(snapshot / DISPLAY / "build.py", "de25_splash_display")
-    hdmi = load(snapshot / SCANOUT / "hdmi_inputs.py", "de25_splash_hdmi_inputs")
     dma = load(snapshot / SCANOUT / "linux_dma.py", "de25_splash_linux_dma")
     hps.source_identity = lambda: selected.copy()
 
@@ -316,12 +292,7 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
             if sha(package.read(prefix + path)) != expected:
                 raise ValueError("GHRD extraction differs from captured archive: " + path)
         prefix = locks[1]["archive"]["prefix"]
-        names = (
-            "golden_top.qsf",
-            "sys_pll.ip",
-            "HDMI_I2C/I2C_HDMI_Config.v",
-            "HDMI_I2C/I2C_Controller.v",
-        )
+        names = ("golden_top.qsf", "sys_pll.ip")
         if any(package.namelist().count(prefix + name) != 1 for name in names):
             raise ValueError("missing/duplicate vendor display input")
         vendor = {name: package.read(prefix + name) for name in names}
@@ -331,12 +302,7 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
     ):
         raise ValueError("GHRD and selected display pin/IO assignments differ")
 
-    verify_i2c_clock(vendor["HDMI_I2C/I2C_HDMI_Config.v"])
     pll, pll_repair = display.retarget_pll(vendor["sys_pll.ip"])
-    hdmi_files, hdmi_receipt = hdmi.derive(
-        vendor["HDMI_I2C/I2C_HDMI_Config.v"], vendor["HDMI_I2C/I2C_Controller.v"]
-    )
-
     configure_splash_qsys(project, hps, dma)
     debug_constraints = dma.retire_managed_jtag_constraints(project)
 
@@ -349,7 +315,7 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
         "fes_splash_core.v": sources["sources/misteross/cores/fes-splash/rtl/fes_splash_core.v"],
         "sys_pll.ip": pll,
         "clocks.sdc": sources[SPLASH + "clocks.sdc"],
-        **{name: data for name, data in hdmi_files.items()},
+        "fes_de25_scanout_hdmi_config.v": sources[SCANOUT + "fes_de25_scanout_hdmi_config.v"],
     }
     for name, data in files.items():
         (local / name).write_bytes(data)
@@ -371,7 +337,6 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
         "fes_de25_splash_board.v",
         "fes_splash_core.v",
         "fes_de25_scanout_hdmi_config.v",
-        "fes_de25_scanout_i2c_controller.v",
     )
     with constraints.open("a") as qsf:
         qsf.write('\nset_global_assignment -name HPS_INITIALIZATION "HPS FIRST"\n')
@@ -394,7 +359,6 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
         "source_sha256": {name: sha(data) for name, data in files.items()},
         "vendor_source_sha256": {name: sha(data) for name, data in vendor.items()},
         "reviewed_pll_device_repair": pll_repair,
-        "reviewed_hdmi_inputs": hdmi_receipt,
         "reviewed_debug_constraints": debug_constraints,
         "pixel_pll_parameters": display.pll_parameters(pll),
         "pixel_clock_hz": 74250000,

@@ -33,6 +33,8 @@ type LibraryScanStatus struct {
 	CompletedAt string            `json:"completed_at,omitempty"`
 	Error       string            `json:"error,omitempty"`
 	Roots       []LibraryScanRoot `json:"roots"`
+	// LibraryRevision moves whenever the games the library lists change.
+	LibraryRevision int64 `json:"library_revision"`
 }
 
 // LibraryFolderSuggestion describes a host-discovered folder suggestion for a

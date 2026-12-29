@@ -28,6 +28,10 @@ type diskImageRuntime interface {
 	DiskImage(context.Context, string) (protocol.DiskImageStatus, *protocol.APIError)
 	StageDiskImage(context.Context, string, int64, io.Reader) (protocol.DiskImageStatus, *protocol.APIError)
 }
+type discImageRuntime interface {
+	DiscImage(context.Context, string) (protocol.DiskImageStatus, *protocol.APIError)
+	StageDiscImage(context.Context, string, int64, io.Reader) (protocol.DiskImageStatus, *protocol.APIError)
+}
 type soundFontRuntime interface {
 	SoundFont(context.Context, string) (protocol.SoundFontStatus, *protocol.APIError)
 	StageSoundFont(context.Context, string, int64, io.Reader) (protocol.SoundFontStatus, *protocol.APIError)
@@ -75,6 +79,29 @@ func (c *Coordinator) StageDiskImage(ctx context.Context, sha string, size int64
 		return protocol.DiskImageStatus{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
 	}
 	return runtime.StageDiskImage(ctx, sha, size, body)
+}
+
+// DiscImage reports a staged game disc by its source without changing the kit.
+func (c *Coordinator) DiscImage(ctx context.Context, source string) (protocol.DiskImageStatus, *protocol.APIError) {
+	runtime, ok := c.runtime.(discImageRuntime)
+	if !ok {
+		return protocol.DiskImageStatus{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
+	}
+	return runtime.DiscImage(ctx, source)
+}
+
+// StageDiscImage writes a game disc; like StageDiskImage it is a target
+// transition.
+func (c *Coordinator) StageDiscImage(ctx context.Context, source string, size int64, body io.Reader) (protocol.DiskImageStatus, *protocol.APIError) {
+	if !c.beginContext(ctx) {
+		return protocol.DiskImageStatus{}, &protocol.APIError{Code: protocol.CodeBusy, Message: "another target transition is running"}
+	}
+	defer c.end()
+	runtime, ok := c.runtime.(discImageRuntime)
+	if !ok {
+		return protocol.DiskImageStatus{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
+	}
+	return runtime.StageDiscImage(ctx, source, size, body)
 }
 
 // SoundFont reports a staged SoundFont without changing the kit.

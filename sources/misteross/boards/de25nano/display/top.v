@@ -20,12 +20,24 @@ module de25nano_display #(
     fes_de25_top_reset pixel_reset (.clk(pixel_clk), .ninit_done(ninit_done),
                                     .pll_locked(pll_locked), .reset_n(pixel_reset_n));
 
-    // Use the board reference's FPGA-side ADV7513 initializer, not DE10 HPS I2C.
-    I2C_HDMI_Config hdmi_config (.iCLK(CLOCK0_50), .iRST_N(config_reset_n),
-        .I2C_SCLK(HDMI_I2C_SCL), .I2C_SDAT(HDMI_I2C_SDA),
-        .HDMI_TX_INT(HDMI_TX_INT), .READY());
-    // No audio source in these diagnostics. The reference register table is
-    // retained verbatim; audible output/transmitter behavior needs board checks.
+    // The FPGA sets up the ADV7513, not the HPS as on DE10.
+    (* preserve, dont_merge, async_reg="true", altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] hdmi_sda_sync = 2'b11;
+    (* preserve, dont_merge, async_reg="true", altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] hdmi_int_sync = 2'b11;
+    always @(posedge CLOCK0_50 or negedge config_reset_n) begin
+        if (!config_reset_n) begin
+            hdmi_sda_sync <= 2'b11;
+            hdmi_int_sync <= 2'b11;
+        end else begin
+            hdmi_sda_sync <= {hdmi_sda_sync[0], HDMI_I2C_SDA};
+            hdmi_int_sync <= {hdmi_int_sync[0], HDMI_TX_INT};
+        end
+    end
+    fes_de25_scanout_hdmi_config hdmi_config (.iCLK(CLOCK0_50), .iRST_N(config_reset_n),
+        .I2C_SCLK(HDMI_I2C_SCL), .I2C_SDAT(HDMI_I2C_SDA), .I2C_SDAT_IN(hdmi_sda_sync[1]),
+        .HDMI_TX_INT(hdmi_int_sync[1]), .READY());
+    // No audio source in these diagnostics.
     assign {HDMI_MCLK, HDMI_SCLK, HDMI_LRCLK, HDMI_I2S} = 4'b0000;
 
     wire [23:0] rgb;
