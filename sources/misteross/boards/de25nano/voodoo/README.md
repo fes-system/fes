@@ -127,7 +127,9 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
 * The [optional ROM top](fes_sst1_rom_de25.sv) replaces the host with an
   M20K ROM. Each line of `replay.hex` contains six hexadecimal address digits
   followed by eight data digits. The first line is word zero. `WORDS` is the
-  line count. The player runs once after reset and holds its current word
+  line count. For Quartus, `fit.py` zero-pads a copy to the ROM address space
+  in `replay_init.hex` and records both digests. The padding is never issued.
+  The player runs once after reset and holds its current word
   while the host port stalls. `done` requires all words accepted, the card
   idle and both fault outputs clear. It stays high until reset. The test
   shell must still provide memory, calibration and retrace.

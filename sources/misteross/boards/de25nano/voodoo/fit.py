@@ -9,8 +9,10 @@ import shutil
 import subprocess
 import sys
 
-from run import HERE, PLAYER, RTL
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from boards.de25nano import build as board
+from boards.de25nano.voodoo.run import HERE, PLAYER, RTL
 from scripts.quartus_tools import held_quartus_lease
 
 TOP = "fes_sst1_de25"
@@ -41,8 +43,14 @@ def prepare(out, rom=None):
         (out / name).write_bytes(data)
         sources.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
     if rom:
-        (out / "replay.hex").write_bytes(image)
-        sources.append(f"{hashlib.sha256(image).hexdigest()}  replay.hex\n")
+        # Match the ROM's address width (at least one bit) while keeping
+        # the logical replay length and the original trace digest intact.
+        words = len(image) // 15
+        capacity = 1 << max(1, (words - 1).bit_length())
+        padded = image + b"00000000000000\n" * (capacity - words)
+        for name, data in (("replay.hex", image), ("replay_init.hex", padded)):
+            (out / name).write_bytes(data)
+            sources.append(f"{hashlib.sha256(data).hexdigest()}  {name}\n")
     (out / "rtl.sha256").write_text("".join(sources))
     series = board.quartus_metadata()["series"]
     (out / f"{top}.qpf").write_text(f'QUARTUS_VERSION = "{series}"\nPROJECT_REVISION = "{top}"\n')
@@ -52,7 +60,7 @@ def prepare(out, rom=None):
     settings.extend(("SYSTEMVERILOG_FILE", name) for name in rtl)
     qsf = "".join(f"set_global_assignment -name {k} {v}\n" for k, v in settings)
     if rom:
-        qsf += f"set_parameter -name WORDS {len(image)//15}\n"
+        qsf += f"set_parameter -name WORDS {words}\n"
     qsf += 'set_instance_assignment -name IO_STANDARD "1.1-V" -to clk\n'
     qsf += "".join(f"set_instance_assignment -name VIRTUAL_PIN ON -to {{{p}}}\n" for p in pins)
     (out / f"{top}.qsf").write_text(qsf)
@@ -68,6 +76,11 @@ def prepare(out, rom=None):
 
 
 def check_reports(out, top):
+    if top == ROM_TOP:
+        log = (out / "syn.log").read_text(errors="replace")
+        if ("readmemh: reading from file 'replay_init.hex'" not in log or
+                re.search(r"Warning \((?:127004|113027|113028)\)", log)):
+            raise ValueError("missing, incomplete or truncated replay ROM initialization")
     prefix = out / "output_files" / top
     fit = prefix.with_suffix(".fit.summary").read_text()
     summary = prefix.with_suffix(".sta.summary").read_text()

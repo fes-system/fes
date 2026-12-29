@@ -1,7 +1,8 @@
 // Optional, single-shot DE25 diagnostic source. Each ROM word is one
 // unmodified BAR offset and dword. The card provides all flow control.
 module fes_sst1_player #(
-    parameter int DEPTH = 8192
+    parameter int DEPTH = 8192,
+    parameter string ROM_FILE = "replay_init.hex"
 ) (
     input  logic clk, reset,
     input  logic [13:0] length,
@@ -13,15 +14,21 @@ module fes_sst1_player #(
     output logic done
 );
     localparam int INDEX_BITS = DEPTH > 1 ? $clog2(DEPTH) : 1;
-    (* ramstyle = "M20K" *) logic [55:0] rom [DEPTH];
+    // Quartus sizes the initialization file to the entire address space.
+    // Use that physical depth even for odd captures. Only length words play.
+    (* ramstyle = "M20K" *) logic [55:0] rom [1 << INDEX_BITS];
+    if (DEPTH < 1 || DEPTH > 8192) initial $fatal(1, "invalid SST-1 ROM depth");
+    if (ROM_FILE != "") begin : g_static
+        initial $readmemh(ROM_FILE,rom);
+    end
 `ifdef VERILATOR
     // The testbench shares one build across captures and ordinary host runs.
-    initial begin
-        string file_name;
-        if ($value$plusargs("sst1_rom=%s",file_name)) $readmemh(file_name,rom);
+    else begin : g_runtime
+        initial begin
+            string file_name;
+            if ($value$plusargs("sst1_rom=%s",file_name)) $readmemh(file_name,rom);
+        end
     end
-`else
-    initial $readmemh("replay.hex",rom);
 `endif
     logic [13:0] next_word;
     logic valid;

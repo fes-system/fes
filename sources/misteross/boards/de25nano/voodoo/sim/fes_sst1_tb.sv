@@ -37,7 +37,7 @@ module fes_sst1_tb (
     logic [31:0] data;
     logic [6:0] used;
     wire play = rom_length != 0;
-    fes_sst1_player player (
+    fes_sst1_player #(.ROM_FILE("")) player (
         .clk, .reset, .length(rom_length), .host_valid(rom_valid), .host_ready(card_ready),
         .host_addr(rom_addr), .host_data(rom_data),
         .busy(status[9]), .failed(fault || mem_fault), .done(rom_done)
