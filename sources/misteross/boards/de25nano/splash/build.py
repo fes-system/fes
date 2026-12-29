@@ -111,7 +111,8 @@ def capture(revision: str | None = None) -> dict[str, bytes]:
         }
         | {DISPLAY + name for name in ("build.py", "vendor.lock.toml")}
         | {IP_FILES}
-        | {SCANOUT + name for name in ("fes_de25_scanout_hdmi_config.v", "linux_dma.py")}
+        | {SCANOUT + name for name in ("fes_de25_scanout_hdmi_config.v", "linux_dma.py",
+                                     "async_inputs.py", "vendor_reference.py")}
         | {
             SPLASH + name
             for name in (
