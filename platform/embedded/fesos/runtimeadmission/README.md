@@ -10,7 +10,7 @@ The checks cover required and optional interface versions, mandatory gamepad,
 keyboard and video contracts, persistence transport/layout pairing, reset-held
 ROM/media-mailbox conflicts, firmware-only computer linking, menu/session display
 and DDR dependencies, shared-plane pairing, controller ports/keypad dependencies,
-Coleco video sockets, computer unit-0 media and expansion-bus uniqueness, and
+video sockets, computer unit-0 media and expansion-bus uniqueness, and
 writable media dependencies. The obsolete application firmware mailbox follows
 the shared runtime's removal: a required declaration is unsupported, and an
 unknown optional declaration grants no firmware transport. Semantic computer
