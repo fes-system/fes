@@ -53,7 +53,7 @@ func drawMachineMedium(dev gfx.Device, r rectI, medium string) {
 			box(64, y, 120, 2, 0, gfx.RGB(165, 165, 157))
 		}
 		box(37, 175, 10, 14, 1, gfx.RGB(14, 18, 26))
-	case "cd-rom", "gd-rom", "cd32-disc":
+	case "cd-rom", "gd-rom", "cd32-disc", "psx-disc", "segacd-disc", "cdi-disc":
 		// Keep the spindle concentric even at the smaller surround scale.
 		disc := func(d int, c gfx.Color) {
 			size := scale(d)
@@ -70,6 +70,25 @@ func drawMachineMedium(dev gfx.Device, r rectI, medium string) {
 		}
 		disc(116, gfx.RGB(224, 233, 235))
 		switch medium {
+		case "psx-disc":
+			disc(186, gfx.RGB(17, 17, 26))
+			disc(154, gfx.RGB(44, 42, 55))
+			disc(146, gfx.RGB(21, 21, 30))
+			for i, c := range psxColors {
+				box(80+i*22, 49, 21, 12, 1, c)
+			}
+			box(89, 151, 70, 5, 2, gfx.RGB(197, 196, 210))
+		case "segacd-disc":
+			disc(161, gfx.RGB(19, 61, 144))
+			disc(144, gfx.RGB(247, 248, 241))
+			label(124, 61, 20, "SEGA")
+			box(83, 145, 82, 8, 3, gfx.RGB(32, 74, 170))
+			box(94, 157, 60, 5, 2, gfx.RGB(220, 59, 61))
+		case "cdi-disc":
+			disc(161, gfx.RGB(16, 87, 84))
+			disc(143, gfx.RGB(228, 243, 235))
+			label(124, 62, 22, "CD-i")
+			box(86, 145, 76, 11, 5, gfx.RGB(18, 151, 119))
 		case "gd-rom":
 			disc(170, dcOrange)
 			disc(152, gfx.RGB(255, 249, 230))

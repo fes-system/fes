@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
@@ -390,6 +391,7 @@ func (a *App) invalidateSessionDisplayLocked() {
 	a.displaySurroundOverride = nil
 	a.sessionDisplayUncertain = false
 	a.sessionDisplayBinding = hostclient.SessionResult{}
+	a.directMedia = sessiondisplayipc.DirectMedia{}
 	a.roomDuringPlay = false
 	// The notice describes this session's plane, which no longer exists.
 	if a.roomSessionNotice == sessionDisplayUnavailableNotice {

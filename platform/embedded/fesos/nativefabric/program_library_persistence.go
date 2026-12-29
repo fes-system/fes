@@ -713,6 +713,9 @@ func validateLibraryMachineRequest(m protocol.LibraryMachineBinding) bool {
 	if m.SoundFont != nil && (!m.SoundFont.Valid() || (m.MidiEnabled != nil && !*m.MidiEnabled)) {
 		return false
 	}
+	if m.Net != nil && !m.Net.Valid() {
+		return false
+	}
 	for _, f := range m.Floppies {
 		if !protocol.PcFloppyUnit(f.Unit) || protocol.ValidateDigest(f.SHA256) != nil {
 			return false
@@ -876,6 +879,22 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "load SoundFont: " + err.Error(), Phase: "admission"}
 				}
 				opts.Midi = &StagedMidiLaunch{Enabled: true, SoundFont: sf}
+			}
+		}
+
+		if machine.Net != nil {
+			normNet, netErr := machine.Net.Normalized()
+			if netErr != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: netErr.Error(), Phase: "request"}
+			}
+			if normNet.Mode != "off" {
+				if !protocol.DeclaresPc386Net(desc) {
+					return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare paravirt Ethernet", Phase: "request"}
+				}
+				if t.service.state.currentPC386NetHost() == nil {
+					return &protocol.APIError{Code: protocol.CodeUnavailable, Message: "host network is unavailable for pc386 Ethernet", Phase: "admission"}
+				}
+				opts.Net = &normNet
 			}
 		}
 		return nil
