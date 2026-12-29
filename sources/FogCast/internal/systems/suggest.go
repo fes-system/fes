@@ -360,7 +360,7 @@ type relDir struct {
 
 // resolveRelDirs lists the folders under rootDir that segments name, however
 // they are spelled (sameFolder): both "Neo Geo" and "NeoGeo" when both are
-// there. Links are not followed.
+// there. Links are not followed, and hidden folders don't count.
 func resolveRelDirs(fsys folderReader, rootDir string, segments []string) []relDir {
 	dirs := []relDir{{path: filepath.Clean(rootDir)}}
 	for _, segment := range segments {
@@ -371,7 +371,7 @@ func resolveRelDirs(fsys folderReader, rootDir string, segments []string) []relD
 				continue
 			}
 			for _, e := range entries {
-				if e.Type()&os.ModeSymlink == 0 && e.IsDir() && sameFolder(e.Name(), segment) {
+				if e.Type()&os.ModeSymlink == 0 && e.IsDir() && !strings.HasPrefix(e.Name(), ".") && sameFolder(e.Name(), segment) {
 					next = append(next, relDir{path: filepath.Join(dir.path, e.Name()), rel: path.Join(dir.rel, e.Name())})
 				}
 			}
