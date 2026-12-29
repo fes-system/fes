@@ -517,7 +517,9 @@ func drawLaunchOverlay(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 		}
 	}
 	if reason := strings.TrimSpace(copy.Reason); reason != "" && reason != copy.Phase {
-		drawLabel(dev, labels, used, "launch-ov-reason", x+20, bodyY, panelW-40, 16, reason)
+		for i, line := range launchOverlayReasonLines(reason, panelW) {
+			drawLabel(dev, labels, used, fmt.Sprintf("launch-ov-reason-%d", i), x+20, bodyY+i*launchReasonStep, panelW-40, launchReasonSize, line)
+		}
 	}
 	hint := strings.TrimSpace(copy.Hint)
 	if hint == "" {
