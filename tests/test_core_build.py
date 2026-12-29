@@ -467,6 +467,8 @@ class CoreBuildTest(unittest.TestCase):
             'FES_PONG_PACKAGE_SELECTION=/records/fes-pong.package-selection.toml',
             'FES_PC286_PACKAGE_DIR=/packages/pc286',
             'FES_PC286_PACKAGE_SELECTION=/records/fes-pc286.package-selection.toml',
+            'FES_RAMTEST_PACKAGE_DIR=/packages/ramtest',
+            'FES_RAMTEST_PACKAGE_SELECTION=/records/fes-ramtest.package-selection.toml',
         ])
         ramtest_only = ({
             'directory': Path('/packages/ramtest'),
@@ -678,7 +680,7 @@ class CoreBuildTest(unittest.TestCase):
         } for core_id, package_id in (
             ('fes.pong', 'a' * 64),
             ('fes.pc286', 'b' * 64),
-            ('fes.ramtest', 'c' * 64),
+            ('fes.menu', 'c' * 64),
         ))
         captured = {}
         artifact_manifest = {'provenance': {'runtime': '5' * 40, 'fogcast': '6' * 40},
@@ -817,8 +819,8 @@ class CoreBuildTest(unittest.TestCase):
         self.assertEqual(captured['assembly_lock']['splash_rbf'],
                          tomllib.loads((build.IMAGE / 'build/native-inputs.toml').read_text())['splash_rbf'])
         self.assertEqual(captured['env']['FES_PACKAGE_IDS'],
-                         'fes.pong,fes.pc286,fes.ramtest')
-        for core_id in ('fes.pong', 'fes.pc286', 'fes.ramtest'):
+                         'fes.pong,fes.pc286,fes.menu')
+        for core_id in ('fes.pong', 'fes.pc286', 'fes.menu'):
             prefix = core_id.upper().replace('.', '_')
             self.assertEqual(captured['env'][prefix + '_PACKAGE_DIR'],
                              str(Path('/packages') / core_id))

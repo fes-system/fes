@@ -309,18 +309,18 @@ class TargetAcceptanceTests(unittest.TestCase):
         runner = target_acceptance.Runner(target_acceptance.parser().parse_args([]))
         runner.host = SimpleNamespace(get=lambda path: (
             {"entries": entries} if path.endswith("core-entries") else {"packages": packages}))
-        self.assertEqual(runner.inventory(expected)["fes.pcxt-dos"], "fes.pcxt-dos-one")
-        entries.append(dict(next(item for item in entries if item["core_id"] == "fes.pcxt-dos"), game_id="pcxt-two"))
+        self.assertEqual(runner.inventory(expected)["fes.c64"], "fes.c64-one")
+        entries.append(dict(next(item for item in entries if item["core_id"] == "fes.c64"), game_id="c64-two"))
         with self.assertRaisesRegex(target_acceptance.AcceptanceError, "specify --entry"):
             runner.inventory(expected)
-        runner.entries = target_acceptance.parse_entries(["fes.pcxt-dos=pcxt-two"])
-        self.assertEqual(runner.inventory(expected)["fes.pcxt-dos"], "pcxt-two")
-        entries.append(dict(core_id="fes.pcxt-dos", package_id="f" * 64, game_id="wrong-package"))
+        runner.entries = target_acceptance.parse_entries(["fes.c64=c64-two"])
+        self.assertEqual(runner.inventory(expected)["fes.c64"], "c64-two")
+        entries.append(dict(core_id="fes.c64", package_id="f" * 64, game_id="wrong-package"))
         for entry in (
             "missing", "fes.pong-one", "wrong-package",
         ):
             with self.subTest(entry=entry):
-                runner.entries = {"fes.pcxt-dos": entry}
+                runner.entries = {"fes.c64": entry}
                 with self.assertRaisesRegex(target_acceptance.AcceptanceError, "must match exactly one"):
                     runner.inventory(expected)
 
@@ -331,9 +331,9 @@ class TargetAcceptanceTests(unittest.TestCase):
                 with self.assertRaises(target_acceptance.AcceptanceError):
                     target_acceptance.parse_entries(values)
         args = target_acceptance.parser().parse_args(
-            ["--entry", "fes.pong=one", "--entry", "fes.pcxt-dos=two"])
+            ["--entry", "fes.pong=one", "--entry", "fes.c64=two"])
         self.assertEqual(target_acceptance.parse_entries(args.entry),
-                         {"fes.pong": "one", "fes.pcxt-dos": "two"})
+                         {"fes.pong": "one", "fes.c64": "two"})
 
     def test_api_http_error_includes_bounded_structured_detail(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), _HTTPErrorHandler)
