@@ -977,8 +977,8 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
 
 BURST_STAGED_QSF = "ad2eeafc9210f2bfbefdc71a3f8ed6f61deac454fbae5cc2f0c743757cf76dcd"
 BURST_FITTED_QSF = "1c82bfb543c023b243836e5f5322933e90d68ae57fb1b75af90ada7ec51977dc"
-PLAYABLE_STAGED_QSF = "5639066b5515e09086febd1f82a19924a6ad02dd40aa1457c6d133420e2ef722"
-PLAYABLE_FITTED_QSF = "e9b0fc0ad5df2cb5dcbae970447342f19378677c478880b9ad4fbbb9b450de1d"
+PLAYABLE_STAGED_QSF = "1f9dac5b7ce0c4d297a9c6cb9b2ce5dd2a3c985718393ad8f8beeda8b5c92cd6"
+PLAYABLE_FITTED_QSF = "9bf325408eb32677d3712f45d889e395e8c400f3684d127d3e22631906865b34"
 
 
 def burst_assignments(playable):
