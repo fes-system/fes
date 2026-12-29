@@ -971,7 +971,7 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
             raise ValueError("native GAPC QSF normalization regressed")
 
 
-BURST_STAGED_QSF = "49d660a32e216e8fa6acb7103aeefa128c8cfd40cdc158f575b34892410cc85c"
+BURST_STAGED_QSF = "ad2eeafc9210f2bfbefdc71a3f8ed6f61deac454fbae5cc2f0c743757cf76dcd"
 BURST_FITTED_QSF = "93fe2d56f5dfa39192a787552ddcb7726edd71d8c71ca91f8339e057c0b9f0d2"
 PLAYABLE_STAGED_QSF = "80a8c1e5ae6594be02c97b3b5437c94439495cfd28e2655c7350943527b78d7c"
 PLAYABLE_FITTED_QSF = "0f1f8af2ae53f33a80f790a93020adee0bff848922cd0247f63914cb25d3650c"
