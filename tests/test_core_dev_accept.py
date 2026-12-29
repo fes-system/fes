@@ -397,7 +397,7 @@ required = false
             archive(manifest.replace(old, '"foreign"' if old.startswith('"') else "foreign"))
             with self.subTest(field=old), self.assertRaisesRegex(ValueError, "native pin"):
                 accept.candidate_arguments(self.receipt, board=board, native=native)
-        archive(manifest + '[[interfaces]]\nid="fes.fabric.video.native-pixels"\n')
+        archive(manifest + '[[interfaces]]\nid="fes.fabric.video.raster-rgb888"\n')
         with self.assertRaisesRegex(ValueError, "factory video"):
             accept.candidate_arguments(self.receipt, native=native)
         archive(manifest)

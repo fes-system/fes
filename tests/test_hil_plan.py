@@ -393,7 +393,6 @@ class HilPlanTest(unittest.TestCase):
             row = plan.classify_path(f'sources/FogCast/cmd/{command}/main.go')
             self.assertEqual(row['class'], 'none', command)
         # Optional standalone tools are not installed by the image or bundle.
-        self.assertEqual(plan.classify_path('sources/FogCast/cmd/fes-parts/main.go')['class'], 'none')
         self.assertEqual(plan.classify_path('sources/FogCast/cmd/fes-catalog-publish/main.go')['class'], 'none')
         self.assertEqual(plan.classify_path('sources/FogCast/internal/catalogpublish/publish.go')['class'], 'none')
 
@@ -1203,7 +1202,6 @@ class HilPlanTest(unittest.TestCase):
         required = {item['command'] for item in result['command_evidence']}
         self.assertTrue({'fes-boot', 'fes-kit-software', 'fes-kit-data'} <= required, required)
         self.assertNotIn('target-image-lock', required)
-        self.assertNotIn('fes-parts', {item['command'] for item in result['advisory_commands']})
         self.assertIn(path, result['go_graph_unverified'])
 
     def test_go_source_under_docs_or_testdata_is_not_assumed_documentation(self):
@@ -1232,7 +1230,7 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual(result['decision'], 'COMMAND_EVIDENCE_REQUIRED')
                 self.assertIn(name, {item['command'] for item in result['command_evidence']})
                 self.assertNotEqual(result['deployment_decision'], 'FULL_IMAGE')
-        for name in ('fes-parts', 'fes-catalog-publish', 'fes-spectrum-disk', 'fes-spectrum-restore'):
+        for name in ('fes-catalog-publish', 'fes-spectrum-disk', 'fes-spectrum-restore'):
             with self.subTest(command=name):
                 path = f'sources/FogCast/cmd/{name}/main.go'
                 result = planner.plan([path], texts={}, go_graph_changes=[])

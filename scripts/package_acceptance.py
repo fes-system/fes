@@ -330,7 +330,7 @@ def validate_video_composition(value: Any, package_id: str, direct_id: str) -> d
     fields = {"composition_id", "package_id", "layout", "parts", "shell_sha256", "payload_sha256", "payload_size"}
     if (not isinstance(value, dict) or set(value) != fields or value["package_id"] != package_id
             or value["parts"] != [{"role": "video", "part_id": direct_id}]
-            or value["layout"] not in ("fes.coleco-video.parts/1", "fes.coleco-native-video.parts/1")
+            or value["layout"] != "fes.atari-st-video.parts/1"
             or type(value["payload_size"]) is not int or not 0 < value["payload_size"] <= MAX_MEDIA_BYTES):
         raise AcceptanceError("video composition differs from the selected Direct part")
     for key in ("composition_id", "shell_sha256", "payload_sha256"):

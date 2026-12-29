@@ -353,7 +353,7 @@ class IsolatedVideoPartsTests(unittest.TestCase):
         paths = _write_inputs(directory)
         evidence = Path(directory) / "evidence"
         video, digest = package_acceptance_tests._write_video_parts(directory)
-        command = _command(paths, evidence, expected_core_id="fes.coleco")[3:] + [
+        command = _command(paths, evidence, expected_core_id="fes.atari-st")[3:] + [
             "--video-parts", str(video), "--expected-video-parts-sha256", digest]
         return package_acceptance_isolated.parser().parse_args(command), paths, evidence, video
 
@@ -402,7 +402,7 @@ class IsolatedVideoPartsTests(unittest.TestCase):
                 evidence = Path(directory) / "evidence"
                 runtime = _write_fake_runtime(directory)
                 log, runtime_state = Path(directory)/"runtime.jsonl", Path(directory)/"runtime.json"
-                command = _isolated_command(paths, evidence, runtime, expected_core_id="fes.coleco") + [
+                command = _isolated_command(paths, evidence, runtime, expected_core_id="fes.atari-st") + [
                     "--video-parts", str(video), "--expected-video-parts-sha256", digest]
                 with _full_identity_fixture(state) as server:
                     result = _run_isolated(command, log, runtime_state, api_port=server.server_port)
@@ -428,7 +428,7 @@ class IsolatedVideoPartsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             args, _, _, _ = self.arguments(directory)
             package_acceptance_isolated.validate_args(args)
-            value = {"success": True, "package_id": PACKAGE_ID, "core_id": "fes.coleco", "target_id": TARGET_ID, "software_identity": SOFTWARE_IDENTITY,
+            value = {"success": True, "package_id": PACKAGE_ID, "core_id": "fes.atari-st", "target_id": TARGET_ID, "software_identity": SOFTWARE_IDENTITY,
                      "selection": {"game_id": "native-entry", "package_id": PACKAGE_ID},
                      "video_parts": args.video_parts_snapshot.receipt(), "video_admission": "imported",
                      "video_composition": package_acceptance_tests._video_state()["video_composition"]}
