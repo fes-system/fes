@@ -130,6 +130,8 @@ local function system_label(sys)
   end
   local c = catalog_systems[sys]
   if c and c.label ~= "" then return c.label end
+  local known = room.system_label(sys)
+  if known ~= "" then return known end
   return string.upper(sys)
 end
 

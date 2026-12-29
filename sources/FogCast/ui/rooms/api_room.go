@@ -139,6 +139,12 @@ func (r *Instance) installRoom() *lua.LTable {
 	// show (see SetupStatus); an empty table off setup.
 	t.RawSetString("setup_status", L.NewFunction(r.luaSetupStatus))
 	t.RawSetString("qr", L.NewFunction(r.luaQR))
+	// room.system_label(id) is a system's display name ("Atari ST" for
+	// atari-st), or "" when FES doesn't know the system.
+	t.RawSetString("system_label", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LString(systems.Label(protocol.System(strings.TrimSpace(L.CheckString(1))))))
+		return 1
+	}))
 	// room.release_only is true when the launcher lists only the cores in
 	// this release; Home then leaves out its Library and Systems routes.
 	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))
