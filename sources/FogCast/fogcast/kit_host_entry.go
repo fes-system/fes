@@ -62,11 +62,11 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		cartridge := corepackage.TakesCartridge(pkg.Descriptor)
 		limit := int64(maxLocalCartridgeBytes)
 		if !cartridge {
-			// A cassette may be larger than any cartridge: bound it by the
-			// package's largest tape unit, and by its own unit below.
+			// A tape or disk may be larger than any cartridge: bound it by
+			// the package's largest folder medium, and by its own unit below.
 			limit = 0
-			for _, tape := range protocol.FolderTapes(pkg.Descriptor) {
-				limit = max(limit, tape.MaxBytes)
+			for _, medium := range protocol.FolderMedia(pkg.Descriptor) {
+				limit = max(limit, medium.MaxBytes)
 			}
 			if limit == 0 {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
@@ -112,13 +112,14 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		}
 		title, mediaID = game.Title, media.MediaID
 		if !cartridge {
-			// A cassette goes in the package's tape unit under its file
-			// name, which picks the model that loads it (a ZX80 .o).
-			tape, ok := protocol.FolderTapeFor(pkg.Descriptor, prepared.Content.Extension)
-			if !ok || prepared.Content.Size < tape.MinBytes || prepared.Content.Size > tape.MaxBytes {
+			// A tape goes in the package's tape unit and a disk in its first
+			// disk drive, under its file name, which picks the model that
+			// loads it (a ZX80 .o).
+			medium, ok := protocol.FolderMediaFor(pkg.Descriptor, prepared.Content.Extension)
+			if !ok || prepared.Content.Size < medium.MinBytes || prepared.Content.Size > medium.MaxBytes {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 			}
-			role, unit = tape.Role, *tape.Unit
+			role, unit = medium.Role, *medium.Unit
 			mediaName = cartridgeFileName(game, prepared.Content.Extension, role)
 		} else if req := pkg.Descriptor.ROM; req != nil && req.Role == "cartridge" {
 			if req.SourceSize != prepared.Content.Size {

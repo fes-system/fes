@@ -916,8 +916,9 @@ extensions directly (projected to `CoreMediaCapability` roles including
 to `misterTypedFiles`. A port may declare a slot for each of its core's menu
 entries. They share the one stream, and slots that differ only in the types
 they take are one selection. A scanned cartridge goes in the slot that lists
-its type. A scanned cassette goes in the computer's tape unit
-(`protocol.FolderTapeFor`), within the unit's size bounds and under its file
+its type. A scanned cassette goes in the computer's tape unit, and a scanned
+disk in its first removable disk drive (`protocol.FolderMediaFor`; not a hard
+disk, CD or PC 386 floppy), within the unit's size bounds and under its file
 name, which also picks the model that loads it (a ZX80 `.o`). Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
@@ -4254,9 +4255,10 @@ catalog entries through `POST /api/v1/library/local-core-entry`, then use the
 host session launch and Stop paths. Every request names the installed package.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image or loads a
-cassette (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
-or `protocol.FolderTapes`, a computer's cassette unit such as the ZX81's `.p`
-and `.o` or the Spectrum's tapes and snapshots) and which plays the game's
+tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
+or `protocol.FolderMedia`, a computer's cassette unit such as the ZX81's `.p`
+and `.o` or the Spectrum's tapes and snapshots, and its first disk drive, such
+as the Atari ST's `.st` or the C64's `.d64`) and which plays the game's
 system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
 `internal/systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`

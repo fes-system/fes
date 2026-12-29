@@ -502,8 +502,8 @@ func TestKitHostEntryLoadsAScannedTape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(protocol.FolderTapes(pkg.Descriptor)) == 0 || corepackage.TakesCartridge(pkg.Descriptor) {
-		t.Fatalf("fixture tapes=%+v", protocol.FolderTapes(pkg.Descriptor))
+	if len(protocol.FolderMedia(pkg.Descriptor)) == 0 || corepackage.TakesCartridge(pkg.Descriptor) {
+		t.Fatalf("fixture tapes=%+v", protocol.FolderMedia(pkg.Descriptor))
 	}
 	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
 		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
@@ -566,7 +566,7 @@ func TestKitHostEntryTakesATapeLargerThanACartridge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tape, ok := protocol.FolderTapeFor(pkg.Descriptor, "tap"); !ok || tape.MaxBytes <= maxLocalCartridgeBytes {
+	if tape, ok := protocol.FolderMediaFor(pkg.Descriptor, "tap"); !ok || tape.MaxBytes <= maxLocalCartridgeBytes {
 		t.Fatalf("fixture tape = %+v %v", tape, ok)
 	}
 	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
@@ -579,5 +579,55 @@ func TestKitHostEntryTakesATapeLargerThanACartridge(t *testing.T) {
 	entry, err := s.KitHostEntry(ctx, pkg.PackageID, games[0].ID)
 	if err != nil || len(entry.Media) != 1 || entry.Media[0].Unit != protocol.SpectrumTapeUnit || entry.Media[0].Name != "Long.tap" {
 		t.Fatalf("entry=%+v err=%v", entry, err)
+	}
+}
+
+// A computer with a disk drive starts a disk found in a games folder: the
+// entry holds it in the first drive under its file name (the Atari ST's A:).
+func TestKitHostEntryLoadsAScannedDisk(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.kitHost = true
+	s.uploadTimeout = time.Minute
+	root := catalog.Root{ID: "atari-st", System: protocol.System("atari-st"), Path: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(root.Path, "st-one.st"), make([]byte, protocol.AtariStFloppyBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := s.catalog.(*catalog.Store)
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	s.rootsByID = map[string]catalog.Root{root.ID: root}
+	s.preparer = &romsource.Preparer{StagingRoot: t.TempDir()}
+	archive, _ := hardwareZX81ContractFixture(t, false, false, "fes.computer", "fes.media.atari-st-floppy", strings.Repeat("3", 40))
+	pkg, _, err := s.corePackages.Import(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := protocol.FolderMediaFor(pkg.Descriptor, "st"); !ok || corepackage.TakesCartridge(pkg.Descriptor) {
+		t.Fatalf("fixture media=%+v", protocol.FolderMedia(pkg.Descriptor))
+	}
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disk catalog.Game
+	for _, g := range games {
+		if g.RelativePath == "st-one.st" {
+			disk = g
+		}
+	}
+	if disk.ID == "" {
+		t.Fatalf("games=%+v", games)
+	}
+	entry, err := s.KitHostEntry(ctx, pkg.PackageID, disk.ID)
+	if err != nil || entry.Title != "st-one" || len(entry.Media) != 1 {
+		t.Fatalf("entry=%+v err=%v", entry, err)
+	}
+	if m := entry.Media[0]; m.Unit != protocol.AtariStFloppyUnit || m.Role != protocol.DiskRole || m.Name != "st-one.st" {
+		t.Fatalf("media=%+v", m)
 	}
 }
