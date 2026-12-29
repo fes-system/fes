@@ -361,7 +361,7 @@ func TestAsyncScanCleanupDoesNotClearNewerGeneration(t *testing.T) {
 func TestPlanGamesFolderSortsOneFolder(t *testing.T) {
 	root := t.TempDir()
 	spectrumDir := filepath.Join(root, "Spectrum")
-	for rel, data := range map[string]string{"Spectrum/manic.tzx": "tzx", "SNES/mario.sfc": "sfc", "zelda.nes": "nes", "other.7z": "7z", "disk.adf": "adf"} {
+	for rel, data := range map[string]string{"Spectrum/manic.tzx": "tzx", "SNES/mario.sfc": "sfc", "zelda.nes": "nes", "other.7z": "7z", "disk.unknown": "?"} {
 		path := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -395,7 +395,7 @@ func TestPlanGamesFolderSortsOneFolder(t *testing.T) {
 	if plan.Unplaced != 1 {
 		t.Fatalf("unplaced = %d", plan.Unplaced)
 	}
-	if plan.Unknown != 1 || !slices.Equal(plan.LeftTypes, []string{".7z", ".adf"}) {
+	if plan.Unknown != 1 || !slices.Equal(plan.LeftTypes, []string{".7z", ".unknown"}) {
 		t.Fatalf("unknown = %d, left types %v", plan.Unknown, plan.LeftTypes)
 	}
 	for _, bad := range []string{"", "relative", "/"} {
