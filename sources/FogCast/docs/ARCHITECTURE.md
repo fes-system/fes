@@ -2348,6 +2348,13 @@ trailing `, The` moved to the front and punctuation dropped, so Elite on the
 Spectrum and Elite on the C64 share one key. A row whose title leaves no key
 gets one unique to it. Year is not part of the key, because metadata fills
 year after the scan and the grouping would move under the player.
+
+A system may have games folders in several places, such as the card and a
+network share, and they are one library. Of a group's releases one that can
+start comes before any that can't (its share or drive is off, or the file is
+gone), then the preferred region, a clean dump and the latest revision decide,
+and of two copies of one release the one on the kit comes before the one on a
+share (`catalog/place.go`), so a game kept in both places is listed once.
 `grouped=game` on `GET /api/v1/games` and `GET /api/v1/games/window` returns
 one row per `game_key` (with `game_key` set; `variant_count` counts every file
 of the game). `GET /api/v1/library/releases?game_key=` lists that game's
@@ -7230,6 +7237,9 @@ kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized u
 `libraries` slice, while full-list `libraries` rewrites from Settings carry the
 content-derived `libraries_revision` digest in `expected_libraries_revision` so stale
 rewrites fail with `409 STALE_REVISION` (including across host restarts).
+The page's uploads go to a system's folder on the card, and it makes one when
+the system has folders only on network shares or USB games drives, which are
+mounted read-only.
 `catalog.snapshot` core rows carry `family_label` (the catalog's name for the
 core's family, left out when it names none, so the games step calls the ZX81
 family "Sinclair ZX81" before any of its cores is installed), `firmware_file`
