@@ -659,7 +659,8 @@ Sega Model 3 Step 1.0 and Step 1.5 sets follow the same MAME zip pattern under t
 `vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and the
 Step 1.5 *Virtua Striker 2* (`vs215`, `vs215o`, `vs29815`, `vs29915`),
 *Scud Race* / *Scud Race Plus* (`scud`, `scudau`, `scuddx`, `scuddxo`,
-`scudplus`, `scudplusa`), and *Le Mans 24* (`lemans24`) sets, and
+`scudplus`, `scudplusa`), *Le Mans 24* (`lemans24`), and *The Lost World:
+Jurassic Park* (`lostwsga`, `lostwsgp`) sets, and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
 mode, stepping at offset `36..40` where `0` is Step 1.0 and `1` is Step 1.5,
 initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping region

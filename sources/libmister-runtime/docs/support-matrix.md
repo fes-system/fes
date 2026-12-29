@@ -437,7 +437,7 @@ Host tests use synthetic media, mock registers and simulated display
 devices. No firmware or game is bundled. Timing, sealing and a DE25
 run with verified restore remain open for the DS package.
 
-### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1 / 1.2)
+### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1 / 1.2 / 1.3)
 
 DE25 standard-computer packages declaring required
 `fes.fabric.de25-model3-loader` `1.x` alongside `fes.memory.hps-ddr` 1.0 and
@@ -453,9 +453,10 @@ and 1.1 packages remain accepted). It starts the guest after
 inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`,
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass,
 `InputModeVehicleShift4` with analog steering/throttle/brake, `VR1..VR4`, and
-sticky 4-speed shifter, and `InputModeVehicleShiftUpDown` with momentary
-sequential shifting) while preserving header DSW bits, and saves the 93C46
+sticky 4-speed shifter, `InputModeVehicleShiftUpDown` with momentary
+sequential shifting, and `InputModeAnalogGun` with P1/P2 trigger/reload and
+4-axis ADC aim) while preserving header DSW bits, and saves the 93C46
 EEPROM (64x16) and 128 KiB Backup RAM on clean stop. The loader clears the
 entire Backup RAM window before loading the image if the game has no RAM save,
 including when only an EEPROM save exists. A RAM save is restored after the
-image while the guest is stopped. Host unit coverage is in `de25_model3_test`; hardware qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5 (`vs215`) on DE25-Nano, with Step 1.5 racing (`scud`, `scudplus`, `lemans24`) pending baseline promotion.
+image while the guest is stopped. Host unit coverage is in `de25_model3_test`; hardware qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5 (`vs215`, `scud`, `scudplus`, `lemans24`) on DE25-Nano, with *The Lost World* (`lostwsga`, `lostwsgp`) pending baseline promotion.
