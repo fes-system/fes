@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -127,9 +126,10 @@ const (
 	launchReasonMaxLines = 5
 )
 
-// launchOverlayReasonLines wraps the reason to the panel's text width.
+// launchOverlayReasonLines wraps the reason to the panel's text width,
+// measured in the face its labels draw with.
 func launchOverlayReasonLines(reason string, panelW int) []string {
-	return gfx.WrapText(reason, launchReasonSize, panelW-40, launchReasonMaxLines)
+	return wrapLabel(reason, launchReasonSize, panelW-40, launchReasonMaxLines)
 }
 
 func launchOverlayBusyHint(kind InputKind) string {

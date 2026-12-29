@@ -9,7 +9,6 @@ import (
 
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/protocol"
-	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -55,7 +54,7 @@ func TestLaunchFailedBoxShowsTheWholeMissingBIOSText(t *testing.T) {
 			t.Fatalf("%dx%d: box shows %q", size[0], size[1], got)
 		}
 		for _, line := range lines {
-			if w := gfx.MeasureText(line, launchReasonSize); w > panel.W-40 {
+			if w := measureLabel(line, launchReasonSize); w > panel.W-40 {
 				t.Fatalf("%dx%d: %q is %d wide in %d", size[0], size[1], line, w, panel.W-40)
 			}
 		}
@@ -66,5 +65,26 @@ func TestLaunchFailedBoxShowsTheWholeMissingBIOSText(t *testing.T) {
 		if panel.Y+panel.H > g.contentTop()+g.contentHeight() {
 			t.Fatalf("%dx%d: box runs off the screen", size[0], size[1])
 		}
+	}
+}
+
+// Lines are measured in the face labels draw with, so none is cut short
+// with "..." when drawn; the last line takes what is left.
+func TestWrapLabelFitsTheLabelFace(t *testing.T) {
+	text := strings.Repeat("Neo Geo needs your own BIOS ", 12)
+	lines := wrapLabel(text, launchReasonSize, 300, 4)
+	if len(lines) != 4 {
+		t.Fatalf("%d lines: %q", len(lines), lines)
+	}
+	for _, line := range lines[:3] {
+		labelMu.Lock()
+		fit := fitLabel(labelFace(launchReasonSize), line, 300)
+		labelMu.Unlock()
+		if fit != line {
+			t.Fatalf("%q is drawn as %q", line, fit)
+		}
+	}
+	if got := strings.Join(lines, " "); got != strings.TrimSpace(text) {
+		t.Fatalf("lines lose words: %q", got)
 	}
 }
