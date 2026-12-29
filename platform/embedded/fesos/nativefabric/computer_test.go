@@ -520,3 +520,14 @@ func TestSelectedComputerRTLUsesOwnedNativeScope(t *testing.T) {
 		t.Fatal(out, err)
 	}
 }
+
+func TestScanoutModeReplyByCore(t *testing.T) {
+	for id, want := range map[string]bool{
+		"fes.pcxt-dos": true, "fes.zx81": true,
+		"fes.pc386": false, "fes.pcp5": false, "fes.atari-st": false, "fes.amiga": false,
+	} {
+		if got := echoesScanoutMode(id); got != want {
+			t.Errorf("%s echo mode = %t, want %t", id, got, want)
+		}
+	}
+}

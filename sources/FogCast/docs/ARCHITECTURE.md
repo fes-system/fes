@@ -6395,6 +6395,15 @@ mounted formats separately in top-level `media_units`. Those observations
 only supply artwork. Live swaps still require the existing package contracts.
 The focused picker uses the selected slot's interface to choose its illustration.
 
+The Atari 520ST, Amiga 500, 500+, 600 and 1200, and PC XT, 286, 386 and
+P5 have model badges and removable drive icons. The specific core ID takes
+precedence over the catalog family for these cases. Amiga and PC share a
+floppy interface. The Amiga shows two 3½-inch drives as DF0: and DF1:,
+while the PC shows A: and B: with 3½-inch and 5¼-inch media respectively.
+The XT has one 5¼-inch drive. An inserted PC CD-ROM has its own icon.
+Empty drives lose their surround icons and keep their picker illustrations.
+These cases do not enable a guest keyboard or Programming mode.
+
 The machine surround shows an F12 Menu key below the left badge while
 playing with controls available. On a capable native display the media
 picker shows the sequence X Keyboard → F Programming (X then Y on a pad).
