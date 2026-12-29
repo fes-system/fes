@@ -27,6 +27,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
 	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
@@ -157,6 +158,9 @@ type programService struct {
 	mpu401Server   *mpu401.Service
 	pc386NetServer *pc386net.Service
 	pc386NetHost   atomic.Pointer[func() pc386net.HostNet]
+	model3Loader   *model3loader.Loader
+	model3Saved    *model3loader.Persistence
+	model3GameID   string
 	saveMemory     *saveMemory
 
 	prShellStore          *prshell.Store
@@ -238,6 +242,7 @@ type LibraryLaunchOptions struct {
 	CD         *StagedCDLaunch
 	Midi       *StagedMidiLaunch
 	Net        *protocol.NetSettings
+	Model3     *StagedModel3Launch
 }
 
 // SetPC386NetHost registers the dynamic host-network provider for DE25 pc386
@@ -582,7 +587,7 @@ func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
 	if p.coreV2Active {
 		return p.coreV2Capabilities&cg.FesCoreCapabilityInputGamepad != 0
 	}
-	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.view.Identity.CoreID == protocol.DreamcastCore
+	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.model3Loader != nil || p.view.Identity.CoreID == protocol.DreamcastCore || p.view.Identity.CoreID == protocol.Model3Core
 }
 
 // KeyboardUsesEvents reports whether the active running session accepts keyboard
@@ -751,6 +756,11 @@ func (p *programService) fail(err error) error {
 		_ = p.ataServer.Stop(ctx)
 		cancel()
 		p.ataServer = nil
+	}
+	if p.model3Loader != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err = errors.Join(err, p.stopModel3(ctx))
+		cancel()
 	}
 	if p.pc386NetServer != nil {
 		p.pc386NetServer.Stop()
@@ -1022,8 +1032,11 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	execTimeout := controlTimeout
 	if prog := plan.state.program; prog != nil && prog.standardCore && (len(prog.firmware) > 0 || len(prog.tape) > 0 || len(prog.disk) > 0 ||
-		(p.launchOptions != nil && (p.launchOptions.ATADisk != nil || len(p.launchOptions.Floppies) > 0 || p.launchOptions.CD != nil))) {
+		(p.launchOptions != nil && (p.launchOptions.ATADisk != nil || len(p.launchOptions.Floppies) > 0 || p.launchOptions.CD != nil || p.launchOptions.Model3 != nil))) {
 		execTimeout = 30 * time.Second
+		if p.launchOptions != nil && p.launchOptions.Model3 != nil {
+			execTimeout = 120 * time.Second
+		}
 		if len(prog.tape) > 0 {
 			if tb, tbErr := standardMediaTransferBudget(prog.media0Format, len(prog.tape), p.limits.Timeout); tbErr == nil && tb+controlTimeout > execTimeout {
 				execTimeout = tb + controlTimeout
@@ -1402,6 +1415,11 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		}
 		p.ataServer = nil
 	}
+	if p.model3Loader != nil {
+		if stopErr := p.stopModel3(control); stopErr != nil {
+			return ComputerObservation{}, p.fail(stopErr)
+		}
+	}
 	if p.pc386NetServer != nil {
 		p.pc386NetServer.Stop()
 		p.pc386NetServer = nil
@@ -1677,6 +1695,12 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 				return nil
 			}
 			return d.pad(dreamcastInput(mask, stick), nil)
+		}
+		if p.model3Loader != nil {
+			if port > 1 {
+				return nil
+			}
+			return p.model3Loader.ApplyController(port, mask, stick)
 		}
 		if m := p.computer.MisterShell(); m != nil {
 			if port != 0 {
