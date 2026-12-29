@@ -10,15 +10,15 @@ Linux is [de25-dualboot.md](de25-dualboot.md). The SD launcher build is
 The System Shell command list is
 [platform/embedded/fesos/shell/README.md](../platform/embedded/fesos/shell/README.md).
 
-FesOS is the intended primary DE25 OS
-([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
-stays the backup and recovery path.
+FesOS and DE25 Linux are co-equal first-class DE25 OSes
+([ADR 0018](adr/0018-de25-dual-os-parity.md), superseding
+[ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)).
 
 ## Build targets
 
 FesOS builds run directly with no experimental environment opt-in (the
-`FES_EXPERIMENTAL_DE25_EMBEDDED=1` interlock was removed once ADR 0004's
-Contract 5 and automated DE25 HIL exit gate went live). Host `go test`
+`FES_EXPERIMENTAL_DE25_EMBEDDED=1` interlock was removed once Contract 5
+and automated DE25 HIL went live). Host `go test`
 runs open no hardware.
 
 | Target | What it runs |

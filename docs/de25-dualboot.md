@@ -1,9 +1,8 @@
-# DE25-Nano dual-boot (FesOS primary, Linux backup)
+# DE25-Nano dual-boot (FesOS and Linux)
 
-Bare-metal FesOS is the intended primary OS on DE25-Nano
-([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux stays
-as the backup and recovery path until FesOS meets the OS-contract exit gate
-in that ADR. Both OSes can live on one SD card. The stock Linux HPS-first
+Bare-metal FesOS and DE25 Linux are co-equal first-class OSes on DE25-Nano
+([ADR 0018](adr/0018-de25-dual-os-parity.md), superseding
+[ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Both OSes can live on one SD card. The stock Linux HPS-first
 QSPI (`linux-boot.hps.jic`) stays in place; switching OSes does not reflash
 QSPI or need JTAG.
 
@@ -14,9 +13,8 @@ is [DE25 embedded OS](design/de25-embedded-os.md).
 ## Default boot OS
 
 The assembler default for `/FES/BOOT.CFG` is `--default-os linux`
-(`platform/embedded/nano/dualboot_image.py`). That is the image-assembly
-default, not a statement that Linux is the primary DE25 OS. Pass
-`--default-os fesos` when the card should boot FesOS unless overridden.
+(`platform/embedded/nano/dualboot_image.py`). Pass `--default-os fesos`
+when the card should boot FesOS unless overridden.
 
 ## Architecture
 

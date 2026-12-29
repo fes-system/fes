@@ -3,11 +3,10 @@
 Start here. The rest of `docs/` is either a procedure for that job or a dated
 record. A dated record is not the schedule.
 
-FES today is a two-board platform. **DE25-Nano** is the primary board.
-Bare-metal FesOS is the intended primary DE25 OS
-([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)); DE25 Linux stays
-the backup for recovery and hardware validation until FesOS passes the
-OS-contract exit gate. **DE10-Nano** is the lite option and stays supported. The parent `make`
+FES today is a two-board platform. **DE25-Nano** is the primary board, with
+bare-metal FesOS and DE25 Linux maintained as co-equal first-class OSes
+([ADR 0018](adr/0018-de25-dual-os-parity.md), superseding
+[ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). **DE10-Nano** is the lite option and stays supported. The parent `make`
 default is still the DE10 `native-integration-dev` package-only image.
 
 The live repository is [fes-system/fes](https://github.com/fes-system/fes).
@@ -56,7 +55,7 @@ and CI checks its core and port lists. This table only says where to read.
 
 | Topic | Read |
 | --- | --- |
-| DE25 OS: FesOS primary, Linux backup | [FesOS on DE25-Nano](fesos-guide.md), [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md), [embedded base](../platform/embedded/README.md) |
+| DE25 OSes: FesOS and Linux (dual-OS parity) | [FesOS on DE25-Nano](fesos-guide.md), [DE25 Linux](de25-linux.md), [ADR 0018](adr/0018-de25-dual-os-parity.md), [embedded base](../platform/embedded/README.md) |
 | DE25 HDMI+PR shell and its personas | [DE25 PR-shell personas](de25-pr-shell-personas.md), [HDMI+PR shell](../sources/misteross/boards/de25nano/hdmi_pr_shell/README.md) |
 | MiSTer ports: pinned forks on the DE25 MiSTer shell | [MiSTer ports](mister-ports.md), [ADR 0011](adr/0011-mister-ports-as-forks.md) |
 | Native families in their own repositories | [Native core repositories](native-core-repos.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md) |
