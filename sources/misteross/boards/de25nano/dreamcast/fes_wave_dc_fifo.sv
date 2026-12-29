@@ -1,4 +1,4 @@
-module fes_wave_dc_fifo #(parameter W=8, AW=3) (
+module fes_wave_dc_fifo #(parameter W=8, AW=3, parameter bit USE_MLAB=0) (
     input logic wclk,rclk,wreset,rreset,
     input logic push,
     input logic [W-1:0] wdata,
@@ -13,7 +13,6 @@ module fes_wave_dc_fifo #(parameter W=8, AW=3) (
     // memory read and no array/output-data reset. Capacity is RAM depth
     // plus a registered destination head; the caller separately caps
     // outstanding requests by reserved response storage.
-    (* ramstyle="M20K,no_rw_check" *) logic [W-1:0] memory[1<<AW];
     logic [AW:0] wp,rp;
     (* preserve, dont_merge *) logic [AW:0] wgray,rgray;
     (* preserve, dont_merge *) logic [AW:0] rq1,rq2,wq1,wq2;
@@ -28,8 +27,15 @@ module fes_wave_dc_fifo #(parameter W=8, AW=3) (
     assign full=!wactive || wgray=={~rq2[AW:AW-1],rq2[AW-2:0]};
     assign empty=!ractive || !head_valid;
 
-    always_ff @(posedge wclk) if(wpush) memory[wp[AW-1:0]]<=wdata;
-    always_ff @(posedge rclk) if(prefetch) rdata<=memory[rp[AW-1:0]];
+    if (USE_MLAB) begin : mlab_store
+        (* ramstyle="MLAB,no_rw_check" *) logic [W-1:0] memory[1<<AW];
+        always_ff @(posedge wclk) if(wpush) memory[wp[AW-1:0]]<=wdata;
+        always_ff @(posedge rclk) if(prefetch) rdata<=memory[rp[AW-1:0]];
+    end else begin : m20k_store
+        (* ramstyle="M20K,no_rw_check" *) logic [W-1:0] memory[1<<AW];
+        always_ff @(posedge wclk) if(wpush) memory[wp[AW-1:0]]<=wdata;
+        always_ff @(posedge rclk) if(prefetch) rdata<=memory[rp[AW-1:0]];
+    end
 
     always_ff @(posedge wclk) begin
         if(wreset) begin

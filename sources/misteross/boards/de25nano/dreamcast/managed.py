@@ -57,9 +57,8 @@ JTAG_LOADER_IP = "dreamcast_emif_b_loader_jtag"
 def validate_wet_wip_profile(profile, seed, options, *, action=None, package=False):
     mmu_off = options.get("mmu_off", False)
     if options.get("playable") and not (
-            options.get("cpu_hdmi") and mmu_off and options.get("city_preserve_ta_reset") and
-            not options.get("stub_serial") and not options.get("no_user_break")):
-        raise ValueError("the playable core requires CPU HDMI, TA reset, full serial and user break logic")
+            options.get("cpu_hdmi") and mmu_off and options.get("city_preserve_ta_reset")):
+        raise ValueError("the playable core requires CPU HDMI and TA reset")
     if mmu_off and (profile != WET_WIP_PROFILE or options.get("mmu_cam_m20k") or package or
                     action not in (None, "project", "synth") or
                     not (options.get("city_renderer", options.get("holly_city")) and
@@ -2003,8 +2002,8 @@ def parse_args(argv=None):
                         help="Select the CPU HDMI library core without the render-history recorder")
     args = parser.parse_args(argv)
     if args.playable and (args.action not in {"project", "synth"} or args.package or not args.cpu_hdmi or
-                          not args.city_preserve_ta_reset or args.stub_serial or args.no_user_break):
-        parser.error("--playable requires CPU HDMI staging or synthesis with TA reset, full serial and user break logic")
+                          not args.city_preserve_ta_reset):
+        parser.error("--playable requires CPU HDMI staging or synthesis with TA reset")
     if args.cpu_hdmi:
         args.mmu_off = True
     wet = args.wet_wip_profile is not None

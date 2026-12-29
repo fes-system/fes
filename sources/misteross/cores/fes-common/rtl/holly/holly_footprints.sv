@@ -19,7 +19,8 @@ module holly_footprints (
     logic rd, wr;
     logic [1:0] count;
     logic [3:0][21:0] addr[2];
-    (* ramstyle = "M20K" *) logic [81:0] meta[2];
+    // 2x82 = 164 bits, read asynchronously; keep in registers instead of 3 M20Ks (0.5% util).
+    logic [81:0] meta[2];
     logic [3:0][15:0] taps;
     // Twiddled YUV pairs share a line. Keep the companion chroma
     // byte under exactly the same validity and snoop as its tap.

@@ -39,7 +39,7 @@ CPU_HDMI_ARGS := --wet-wip-profile de25-wet-wip-v1 --mmu-off --holly-city \
 	--city-preserve-ta-reset --lean-telemetry --no-jtag-loader --cpu-hdmi
 
 .PHONY: project-cpu-hdmi synth-cpu-hdmi project-playable synth-playable
-project-playable synth-playable: CPU_HDMI_ARGS += --playable
+project-playable synth-playable: CPU_HDMI_ARGS += --playable --stub-serial --no-user-break
 project-cpu-hdmi project-playable:
 	$(PYTHON) managed.py project $(CPU_HDMI_ARGS) --output "$(BUILD)/$@" \
 		--vendor-archive "$(VENDOR_ARCHIVE)"

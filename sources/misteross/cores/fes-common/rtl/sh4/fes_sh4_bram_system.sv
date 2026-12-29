@@ -917,8 +917,13 @@ module fes_sh4_bram_system #(
         assign trace_fb_register = {pvr_render_update, pvr_render_word, pvr_render_data[24:0]};
         assign trace_render = {frame_end, dividing, texture_valid && !texture_ready,
                                writer_valid && !writer_ready, holly_frame_done, frame_begin};
-        fes_holly_frame #(.MODIFIER_VOLUMES(1'b1), .CAPTION_ENABLE(1'b1),
-                          .CAPTION_VQ_ENABLE(1'b1), .DIRECT_PROJECTED_MIP(1'b1),
+`ifdef FES_DC_ENABLE_CAPTION
+        localparam bit CAPTION_FAST_PATH = 1'b1;
+`else
+        localparam bit CAPTION_FAST_PATH = 1'b0;
+`endif
+        fes_holly_frame #(.MODIFIER_VOLUMES(1'b1), .CAPTION_ENABLE(CAPTION_FAST_PATH),
+                          .CAPTION_VQ_ENABLE(CAPTION_FAST_PATH), .DIRECT_PROJECTED_MIP(1'b1),
                           .PROJECTED_VQ64_MIP(1'b1), .COMBINE_ISP_WRITES(COMBINE_ISP_WRITES)) frame (
             .perspective_dividing(dividing),
             .clk, .reset, .ta_reset(pvr_soft_reset[0]), .isp_reset(pvr_soft_reset[1]),
