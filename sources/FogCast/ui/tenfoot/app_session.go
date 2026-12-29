@@ -25,7 +25,30 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 	a.startGameLocked(game, launchPlan{packageID: packageID, expectedPackageID: expectedPackageID})
 }
 
+// launchRoomGameLocked is the room game a new launch attempt belongs to:
+// the one an attempt still under way, failed or being resolved was started
+// for, else the room's selection now.
+func (a *App) launchRoomGameLocked() string {
+	switch a.launch.Phase {
+	case "launching", "error", "host", "idle":
+		if a.launch.roomGame != "" {
+			return a.launch.roomGame
+		}
+	}
+	if a.room == nil {
+		return ""
+	}
+	return a.roomDestinationLocked().GameID
+}
+
 func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
+	roomGame := a.launchRoomGameLocked()
+	defer func() {
+		if a.launch.GameID == game.ID && a.launch.Phase != "idle" {
+			a.launch.roomGame = roomGame
+			a.launch.Title = strings.TrimSpace(game.Title)
+		}
+	}()
 	var retry *hostclient.Game
 	if plan.nds != nil {
 		if !a.canSetUpNDSLocked() || a.roomDetail.ID != game.ID || !plan.nds.Valid() {

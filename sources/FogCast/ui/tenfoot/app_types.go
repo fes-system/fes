@@ -12,8 +12,12 @@ import (
 
 // LaunchSnapshot is the current host launch attempt.
 type LaunchSnapshot struct {
-	ndsRetry     *hostclient.Game // retry must reopen the same edition, with a fresh digest
+	ndsRetry *hostclient.Game // retry must reopen the same edition, with a fresh digest
+	// roomGame is the room's game when Play was pressed. A room that rereads
+	// behind the launch box can move its selection; retry still starts this.
+	roomGame     string
 	GameID       string
+	Title        string // the game's title, as Play started it
 	Phase        string
 	Message      string
 	HTTPStatus   int
