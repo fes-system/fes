@@ -50,6 +50,21 @@ var extraFolderAliases = map[protocol.System][]string{
 
 var defaultComputerFamilies = []protocol.System{"zx81", "spectrum", "atari-st", "c64", "pcxt"}
 
+// computerFamilyLabels names the computer families, which the platform table
+// does not list (their cores load their own media).
+var computerFamilyLabels = map[protocol.System]string{
+	"zx81": "ZX81", "spectrum": "ZX Spectrum", "atari-st": "Atari ST", "c64": "Commodore 64", "pcxt": "PC/XT",
+}
+
+// Label is a system's display name ("Atari ST" for atari-st, "Master System"
+// for sms), or "" when the system is not known here.
+func Label(id protocol.System) string {
+	if row, ok := Lookup(id); ok && row.Label != "" {
+		return row.Label
+	}
+	return computerFamilyLabels[id]
+}
+
 // ComputerFamilies returns the ordered default computer-family system IDs for
 // games-folder suggestions.
 func ComputerFamilies() []protocol.System {
