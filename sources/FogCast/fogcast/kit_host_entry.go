@@ -278,7 +278,8 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 // kitHostFolderFirmware gives a folder game's entry the package's firmware
 // from the BIOS folder of the game's system (catalog.BIOSFolder), where the
 // games page puts a package's firmware file: the first plain file there of
-// exactly the firmware's size. An entry that has firmware, or a package with
+// exactly the firmware's size, and for an Amiga the Kickstart that starts the
+// model (firmwareFilesFor). An entry that has firmware, or a package with
 // bundled firmware, keeps what it has. With no such file the entry asks for
 // one when it starts, as before.
 func (s *Service) kitHostFolderFirmware(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, system protocol.System) error {
@@ -293,15 +294,17 @@ func (s *Service) kitHostFolderFirmware(ctx context.Context, entry catalog.CoreE
 	if err != nil || current.MediaID != "" {
 		return err
 	}
+	var files []string
 	for _, dir := range s.SystemBIOSFolders(system) {
-		for _, path := range sizedBIOSFiles(dir, []int64{req.SourceSize}) {
-			mediaID, ok := s.importBIOSFile(ctx, path, req.SourceSize)
-			if !ok {
-				continue
-			}
-			_, err := s.SelectCoreEntryROM(ctx, entry.GameID, entry.PackageID, req.ID, "", mediaID)
-			return err
+		files = append(files, sizedBIOSFiles(dir, []int64{req.SourceSize})...)
+	}
+	for _, path := range firmwareFilesFor(entry.CoreID, files) {
+		mediaID, ok := s.importBIOSFile(ctx, path, req.SourceSize)
+		if !ok {
+			continue
 		}
+		_, err := s.SelectCoreEntryROM(ctx, entry.GameID, entry.PackageID, req.ID, "", mediaID)
+		return err
 	}
 	return nil
 }

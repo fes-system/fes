@@ -45,15 +45,16 @@ var extraFolderAliases = map[protocol.System][]string{
 	"spectrum":                     {"Spectrum", "ZXSpectrum", "ZX Spectrum", "ZX-Spectrum"},
 	"atari-st":                     {"AtariST", "Atari ST", "ST"},
 	"c64":                          {"C64", "Commodore 64", "Commodore64"},
+	"amiga":                        {"Amiga", "Commodore Amiga", "Minimig"},
 	"pcxt":                         {"PCXT", "PC-XT", "PC XT", "DOS", "AO486"},
 }
 
-var defaultComputerFamilies = []protocol.System{"zx81", "spectrum", "atari-st", "c64", "pcxt"}
+var defaultComputerFamilies = []protocol.System{"zx81", "spectrum", "atari-st", "c64", "amiga", "pcxt"}
 
 // computerFamilyLabels names the computer families, which the platform table
 // does not list (their cores load their own media).
 var computerFamilyLabels = map[protocol.System]string{
-	"zx81": "ZX81", "spectrum": "ZX Spectrum", "atari-st": "Atari ST", "c64": "Commodore 64", "pcxt": "PC/XT",
+	"zx81": "ZX81", "spectrum": "ZX Spectrum", "atari-st": "Atari ST", "c64": "Commodore 64", "amiga": "Amiga", "pcxt": "PC/XT",
 }
 
 // Label is a system's display name ("Atari ST" for atari-st, "Master System"

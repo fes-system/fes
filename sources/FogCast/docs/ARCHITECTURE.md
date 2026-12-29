@@ -928,7 +928,9 @@ disk in its first removable disk drive (`protocol.FolderMediaFor`; not a hard
 disk, CD or PC 386 floppy), within the unit's size bounds and under its file
 name, which also picks the model that loads it (a ZX80 `.o`). A package whose machine needs firmware takes it from the BIOS
 folder of the game's system (the first plain file of the firmware's exact size,
-where the games page puts it). Firmware chosen for such an entry, there or in
+where the games page puts it). Most Amiga Kickstarts have one size, so there a
+known image goes by its SHA-1 to the model it starts, and is never taken for
+another model (`fogcast/amiga_kickstart.go`). Firmware chosen for such an entry, there or in
 the launch box, keeps it the kit host's (`SelectCoreEntryFirmware`), so the
 game's next start reuses it instead of making a second entry. The menu sees
 the same files: `GET /api/v1/library/hardware` sends `bios_sizes` (each
@@ -7245,8 +7247,8 @@ Embedded
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 
 ### Computer-family games folders, unrecognised scan counts, and async scan
-`internal/systems` registers the five computer families (`zx81`, `spectrum`,
-`atari-st`, `c64`, `pcxt`) as browse/scan platforms (`LaunchSystem: ""`,
+`internal/systems` registers the six computer families (`zx81`, `spectrum`,
+`atari-st`, `c64`, `amiga`, `pcxt`) as browse/scan platforms (`LaunchSystem: ""`,
 `FolderAlias: ""`) with canonical MiSTer/FES aliases in `extraFolderAliases` and
 `systems.ComputerFamilies`. `catalog.Scanner.ScanWithProgress` streams
 `ScanProgress` events during root traversal without holding SQLite write locks,
@@ -7254,7 +7256,7 @@ and `catalog.RootReport.Unrecognised` counts non-hidden, non-symlink regular
 files whose extensions match neither `.zip`, the configured system's extensions,
 nor companion files referenced by `.cue`/`.gdi` sheets. `fogcast.Service`
 exposes `StartLibraryScan`, `LibraryScanStatus` (canceling any active async scan
-on `Service.Close`), and `SuggestLibraryFolders` (the five computer families first, then every other system with file extensions, from `systems.SuggestionSystems`), wired to the host-local
+on `Service.Close`), and `SuggestLibraryFolders` (the six computer families first, then every other system with file extensions, from `systems.SuggestionSystems`), wired to the host-local
 endpoints `POST /api/v1/library/scan`, `GET /api/v1/library/scan`, and
 `GET /api/v1/library/suggestions` (`internal/hostapi/library_scan.go`, excluded
 from the paired-launcher allowlist) and typed `hostclient` wrappers
