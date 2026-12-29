@@ -99,3 +99,44 @@ func TestQueryWindowLargeLibraryBucketsAndGroupedEditions(t *testing.T) {
 		t.Fatalf("grouped = total=%d games=%+v", grouped.Total, grouped.Games)
 	}
 }
+
+func TestShelfCountsMatchTheListedGames(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	for _, id := range []string{"md-here", "md-gone"} {
+		scan, err := store.BeginRootScan(ctx, catalog.Root{ID: id, System: protocol.SystemMegaDrive, Path: "/games/" + id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := candidate(id+"-1", "Game "+id, "1.md", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA)
+		c.System = protocol.SystemMegaDrive
+		mustObserve(t, scan, c, catalog.ChangeAdded)
+		mustComplete(t, scan)
+	}
+	check := func(online int) {
+		t.Helper()
+		games, err := store.Games(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want catalog.ShelfCounts
+		for _, game := range games {
+			want.Total++
+			if game.LibraryID != catalog.BuiltinLibraryID && game.Kind != catalog.SourceKindBuiltin {
+				want.User++
+				if game.RootOnline {
+					want.Online++
+				}
+			}
+		}
+		got, err := store.ShelfCounts(ctx)
+		if err != nil || got != want || got.User != 2 || got.Online != online {
+			t.Fatalf("counts = %+v, %v, want %+v with %d online", got, err, want, online)
+		}
+	}
+	check(2)
+	if _, err := store.MarkRootOffline(ctx, catalog.Root{ID: "md-gone", System: protocol.SystemMegaDrive, Path: "/games/md-gone"}, "not mounted"); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+}
