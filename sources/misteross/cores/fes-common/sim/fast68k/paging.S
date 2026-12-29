@@ -11,11 +11,16 @@ MODE = 0xFFFFD0
 UROOT = 0x0F000000
 SROOT = 0x0F010000
 STACK = 0x7F0000
+    .ifndef HIGH
+HIGH = 0x01000000                       | what is added to every second page
+    .endif
 RING = 11                               | pages that are there at the same time
     .org    0
 start:                                  | the bench's image starts here
     lea     STACK,%sp
     move.l  MODE,%d7
+    move.l  #0x8000,%d0                 | the tables take long without a cache
+    movec   %d0,%cacr
     moveq   #12,%d6
     btst    #0,%d7
     beq     1f
@@ -108,7 +113,7 @@ entry:
     cmp.l   #0xC00000,%d1
     bhs     1f
     move.l  %d1,%d0
-    bset    #24,%d0
+    or.l    #HIGH,%d0
     bra     2f
 1:  move.l  %d1,%d0
 2:  bset    #5,%d0

@@ -45,6 +45,7 @@ runs what is rare or privileged, step by step through the same pipeline.
   `look_nc` high to keep it out of the data cache, whatever the tables say.
 - **Write-through.** Without translation, and in pages that are not copyback, every store also
   goes out through `u_*`, one at a time. Fast software needs copyback pages, as on a real 68040.
+- **Uncached code.** `i_nc`, high together with `i_ack`, makes an instruction line serve once and not stay.
 - **Other masters.** Nothing watches the memory. Software has to push or invalidate the
   caches around DMA, as on a real 68040 without snooping.
 - **Interrupts** are autovectored.

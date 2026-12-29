@@ -26,7 +26,7 @@ module fast68k_front import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1) (
     input  logic        learn, input logic [31:1] learn_pc, learn_target, input logic [1:0] learn_kind, learn_ctr,
     // Translations and line reads.
     output logic        treq, tsup, output logic [31:5] taddr, input logic tack, tfault, tany, input logic [31:12] tpage,
-    output logic        mreq, output logic [31:5] maddr, input logic mack, input logic mvalid, input logic [63:0] mdata
+    output logic        mreq, output logic [31:5] maddr, input logic mack, mnc, input logic mvalid, input logic [63:0] mdata     // mnc: do not keep this line
 );
     typedef struct packed {logic v; logic [31:3] pc; logic [1:0] first;} fetch_t;
     logic [31:1] fpc; logic va;
@@ -80,14 +80,14 @@ module fast68k_front import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1) (
         if (rst) begin fpc <= '0; b.v <= 1'b0; c.v <= 1'b0; miss <= 1'b1; rp <= '0; end      // the reset sequence ends with a redirect
     end
     // Refill: the translation, then four beats of eight bytes, each a clock in the length decoder first.
-    // With the cache off a line serves until the next one is needed or the program jumps.
-    logic asked, known; logic [1:0] beat; logic [63:0] beat_q; logic beat_v, last_q; logic [31:12] page; logic stale;
+    // With the cache off, or if the machine says so, a line serves until the next one is needed or the program jumps.
+    logic asked, known, lone; logic [1:0] beat; logic [63:0] beat_q; logic beat_v, last_q; logic [31:12] page; logic stale;
     always_comb for (int k = 0; k < 4; k++) fill_data[79 - 20 * k -: 20] = {predecode(beat_q[63 - 16 * k -: 16]), beat_q[63 - 16 * k -: 16]};
     assign treq = refilling && !known; assign taddr = fill_line;
     assign mreq = refilling && known && !asked; assign maddr = {page, fill_line[11:5]};
     assign fill_we = beat_v;
     assign tag_we = (beat_v && last_q) || (refilling && !asked); assign tag_v = beat_v;
-    assign drop_last = last_v && !cache_on && !tag_we && (redirect || stale || c_miss);
+    assign drop_last = last_v && !tag_we && (redirect || stale || c_miss);
     always_ff @(posedge clk) begin
         beat_q <= mdata; beat_v <= mvalid; fill_beat <= beat; last_q <= beat == 2'd3;
         if (c_miss && !refilling && !redirect && !refused) begin
@@ -97,10 +97,10 @@ module fast68k_front import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1) (
             known <= !tfault; page <= tpage; fill_any <= tany;
             if (tfault) begin refilling <= 1'b0; refused <= !left; end
         end
-        if (mreq && mack) asked <= 1'b1;
+        if (mreq && mack) begin asked <= 1'b1; lone <= mnc || !cache_on; end
         if (mvalid) beat <= beat + 2'd1;
         if (drop_last) begin last_v <= 1'b0; stale <= 1'b0; end
-        if (beat_v && last_q) begin refilling <= 1'b0; last_v <= !cache_on; last_way <= victim; last_set <= fill_line[11:5]; stale <= redirect || left; left <= 1'b0; end
+        if (beat_v && last_q) begin refilling <= 1'b0; last_v <= lone; last_way <= victim; last_set <= fill_line[11:5]; stale <= redirect || left; left <= 1'b0; end
         else if (redirect && refilling) left <= 1'b1;
         if (!refilling) left <= 1'b0;
         if (redirect) refused <= 1'b0;

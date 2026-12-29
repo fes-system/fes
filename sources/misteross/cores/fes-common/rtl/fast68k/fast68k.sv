@@ -7,8 +7,9 @@
 //   EX      ALU, branches                W   registers, stores; a wrong branch or an exception restarts fetch
 module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter bit BYPASS = 1'b1) (      // BYPASS: the ALU's result to addresses
     input  logic         clk, rst,
-    // Lines of 32 bytes, in four beats. Physical addresses. A data line begins with the beat at d_addr and wraps around.
-    output logic         i_req, output logic [31:5] i_addr, input logic i_ack, i_valid, input logic [63:0] i_data,
+    // Lines of 32 bytes, in four beats. Physical addresses. i_nc comes with i_ack and keeps an
+    // instruction line out of the cache. A data line begins with the beat at d_addr and wraps around.
+    output logic         i_req, output logic [31:5] i_addr, input logic i_ack, i_nc, i_valid, input logic [63:0] i_data,
     output logic         d_req, d_we, output logic [31:3] d_addr, output logic [255:0] d_wdata, input logic d_ack, d_valid, input logic [63:0] d_data,
     // One operand past the caches: 0 byte, 1 word, 2 long, at any address; data at the right end. u_req stays until u_ack.
     output logic         u_req, u_we, output logic [31:0] u_addr, output logic [1:0] u_size, output logic [31:0] u_wdata, input logic u_ack, u_err, input logic [31:0] u_rdata,
@@ -38,7 +39,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     fast68k_front #(.PREDICT(PREDICT)) front (.clk, .rst, .redirect, .redirect_pc, .restore, .ras_restore(rp_next), .ras_push, .ras_ret, .sup, .tsup, .cache_on(ic_on), .clear(ic_clear), .clearing(ic_clearing),
         .win_v, .win_op(head), .win_x, .win_pre(pre), .win_len, .win_mark, .mark_target, .mark_ctr, .mark_taken, .drop(take), .skip, .skip_n, .redo, .redo_len(len), .take_mark,
         .hold(slow_go || sq_busy), .pop(sq_pop), .word_v, .word_mark, .word, .put(sq_put), .put_op, .put_x, .put_len, .starved, .starved_at,
-        .learn, .learn_pc, .learn_target, .learn_kind, .learn_ctr, .treq, .taddr, .tack, .tfault, .tany, .tpage, .mreq(i_req), .maddr(i_addr), .mack(i_ack), .mvalid(i_valid), .mdata(i_data));
+        .learn, .learn_pc, .learn_target, .learn_kind, .learn_ctr, .treq, .taddr, .tack, .tfault, .tany, .tpage, .mreq(i_req), .maddr(i_addr), .mack(i_ack), .mnc(i_nc), .mvalid(i_valid), .mdata(i_data));
     logic [31:1] pc; logic [1:0] step; logic early, kill, eat, given;     // given: the sequencer put it into the window
     logic more, direct; logic [31:0] target; uop_t du;
     // An index word of the long kind adds the base displacement's words.

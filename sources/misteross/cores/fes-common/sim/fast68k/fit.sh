@@ -24,7 +24,7 @@ set_instance_assignment -name IO_STANDARD "1.1-V" -to clk
 S
 for f in fast68k_pkg fast68k_ram fast68k_front fast68k_decode fast68k_alu fast68k_slow fast68k_mem fast68k_seq fast68k; do echo "set_global_assignment -name SYSTEMVERILOG_FILE $f.sv"; done
 for p in "$@"; do echo "set_parameter -name ${p%=*} ${p#*=}"; done
-for p in rst i_req 'i_addr[*]' i_ack i_valid 'i_data[*]' d_req d_we 'd_addr[*]' 'd_wdata[*]' d_ack d_valid 'd_data[*]' u_req u_we 'u_addr[*]' 'u_size[*]' 'u_wdata[*]' u_ack u_err 'u_rdata[*]' 'look[*]' look_nc 'ipl[*]' reset_out halted retired 'events[*]'; do
+for p in rst i_req 'i_addr[*]' i_ack i_valid 'i_data[*]' d_req d_we 'd_addr[*]' 'd_wdata[*]' d_ack d_valid 'd_data[*]' u_req u_we 'u_addr[*]' 'u_size[*]' 'u_wdata[*]' u_ack u_err 'u_rdata[*]' i_nc 'look[*]' look_nc 'ipl[*]' reset_out halted retired 'events[*]'; do
   echo "set_instance_assignment -name VIRTUAL_PIN ON -to {$p}"; done; } > fit.qsf
 cat > paths.tcl <<'S'
 project_open fit

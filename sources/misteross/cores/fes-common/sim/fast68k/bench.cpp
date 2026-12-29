@@ -40,7 +40,7 @@ int main(int c, char **v) {
     t.rst = 1; t.ipl = 0;
     for (;; cyc++) {
         if (cyc == 20) t.rst = 0;
-        t.clk = 0; t.i_ack = !waits || rn(2); t.d_ack = !waits || rn(2); t.i_valid = t.d_valid = t.u_ack = t.u_err = 0;
+        t.clk = 0; t.i_ack = !waits || rn(2); t.i_nc = nc && (t.i_addr >> 7) * 2654435761u >> 20 & 1; t.d_ack = !waits || rn(2); t.i_valid = t.d_valid = t.u_ack = t.u_err = 0;
         if (iq.size() && iq.front().at <= cyc && (!waits || rn(3))) { t.i_valid = 1; t.i_data = iq.front().d; iq.pop_front(); } else t.i_data = rnd;
         if (dq.size() && dq.front().at <= cyc && (!waits || rn(3))) { t.d_valid = 1; t.d_data = dq.front().d; dq.pop_front(); } else t.d_data = rnd;
         t.eval();
