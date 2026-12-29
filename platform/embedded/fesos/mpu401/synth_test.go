@@ -372,6 +372,135 @@ func TestSynthMidiPlaybackControlsAndResets(t *testing.T) {
 	}
 }
 
+func TestSF2PresetLocalOverridesGlobalAndOverlappingNotes(t *testing.T) {
+	// 1. Preset local generator overrides global generator (12 overridden by 7, not 19).
+	const frames = 240
+	var smpl []byte
+	for i := 0; i < frames+46; i++ {
+		pushU16(&smpl, uint16(int16(1000)))
+	}
+	var sdta []byte
+	pushChunk(&sdta, "smpl", smpl)
+
+	var phdr []byte
+	pushFixedName(&phdr, "Override")
+	pushU16(&phdr, 0)
+	pushU16(&phdr, 0)
+	pushU16(&phdr, 0)
+	pushU32(&phdr, 0)
+	pushU32(&phdr, 0)
+	pushU32(&phdr, 0)
+	pushFixedName(&phdr, "EOP")
+	pushU16(&phdr, 0)
+	pushU16(&phdr, 0)
+	pushU16(&phdr, 2)
+	pushU32(&phdr, 0)
+	pushU32(&phdr, 0)
+	pushU32(&phdr, 0)
+
+	var pbag []byte
+	pushBag(&pbag, 0) // global preset zone: coarseTune=12
+	pushBag(&pbag, 1) // local preset zone: coarseTune=7, instrument=0
+	pushBag(&pbag, 3)
+	pmod := make([]byte, 10)
+
+	var pgen []byte
+	pushGen(&pgen, genCoarseTune, 12)
+	pushGen(&pgen, genCoarseTune, 7)
+	pushGen(&pgen, genInstrument, 0)
+	pushGen(&pgen, 0, 0)
+
+	var inst []byte
+	pushFixedName(&inst, "Inst")
+	pushU16(&inst, 0)
+	pushFixedName(&inst, "EOI")
+	pushU16(&inst, 1)
+
+	var ibag []byte
+	pushBag(&ibag, 0)
+	pushBag(&ibag, 3)
+	imod := make([]byte, 10)
+
+	var igen []byte
+	pushGen(&igen, genSampleModes, 1)
+	pushGen(&igen, genCoarseTune, 2) // instrument=2 + local preset=7 => 9
+	pushGen(&igen, genSampleID, 0)
+	pushGen(&igen, 0, 0)
+
+	var shdr []byte
+	pushFixedName(&shdr, "Wave")
+	pushU32(&shdr, 0)
+	pushU32(&shdr, frames)
+	pushU32(&shdr, 0)
+	pushU32(&shdr, frames)
+	pushU32(&shdr, 48000)
+	shdr = append(shdr, 60, 0)
+	pushU16(&shdr, 0)
+	pushU16(&shdr, 1)
+	pushFixedName(&shdr, "EOS")
+	shdr = append(shdr, make([]byte, 26)...)
+
+	var pdta []byte
+	pushChunk(&pdta, "phdr", phdr)
+	pushChunk(&pdta, "pbag", pbag)
+	pushChunk(&pdta, "pmod", pmod)
+	pushChunk(&pdta, "pgen", pgen)
+	pushChunk(&pdta, "inst", inst)
+	pushChunk(&pdta, "ibag", ibag)
+	pushChunk(&pdta, "imod", imod)
+	pushChunk(&pdta, "igen", igen)
+	pushChunk(&pdta, "shdr", shdr)
+
+	sfbk := []byte("sfbk")
+	pushList(&sfbk, "sdta", sdta)
+	pushList(&sfbk, "pdta", pdta)
+	riff := []byte("RIFF")
+	pushU32(&riff, uint32(len(sfbk)))
+	riff = append(riff, sfbk...)
+
+	sf, err := LoadFromBytes(riff)
+	if err != nil {
+		t.Fatalf("LoadFromBytes: %v", err)
+	}
+	if got := sf.presets[0].zones[0].coarseTune; got != 9 {
+		t.Fatalf("merged coarseTune = %d want 9 (local preset 7 overrides global 12, then adds instrument 2)", got)
+	}
+
+	// 2. Overlapping Note Ons on the same channel+key release one instance per Note Off.
+	sf2, err := LoadFromBytes(buildMinimalSF2())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p := range sf2.presets {
+		for z := range sf2.presets[p].zones {
+			sf2.presets[p].zones[z].exclusiveClass = 0
+		}
+	}
+	sink := NewSynthSink(sf2)
+	pcm := make([]int16, 512*2)
+	sendBytes(sink, 0x90, 60, 100, 0x90, 60, 100)
+	if got := sink.ActiveVoices(); got != 2 {
+		t.Fatalf("expected 2 overlapping voices, got %d", got)
+	}
+	sendBytes(sink, 0x80, 60, 0)
+	for i := 0; i < 10; i++ {
+		sink.RenderPcm(pcm)
+	}
+	if got := sink.ActiveVoices(); got != 1 {
+		t.Fatalf("first Note Off should leave 1 voice sounding, got %d", got)
+	}
+	if p := peakAbs(pcm); p < 500 {
+		t.Fatalf("remaining overlapping note should still be audible, peak=%d", p)
+	}
+	sendBytes(sink, 0x80, 60, 0)
+	for i := 0; i < 10; i++ {
+		sink.RenderPcm(pcm)
+	}
+	if got := sink.ActiveVoices(); got != 0 {
+		t.Fatalf("second Note Off should silence remaining voice, got %d", got)
+	}
+}
+
 func BenchmarkSynthRender32Voices(b *testing.B) {
 	sf, err := LoadFromBytes(buildMinimalSF2())
 	if err != nil {

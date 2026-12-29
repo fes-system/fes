@@ -55,6 +55,7 @@ type voice struct {
 	held      bool
 	sustained bool
 	age       uint64
+	noteID    uint64
 
 	zone sf2Zone
 
@@ -88,9 +89,10 @@ type SynthSink struct {
 	sampleRate float64
 	masterGain float32
 
-	channels [16]midiChannel
-	voices   [DefaultMaxVoices]voice
-	nextAge  uint64
+	channels   [16]midiChannel
+	voices     [DefaultMaxVoices]voice
+	nextAge    uint64
+	nextNoteID uint64
 
 	runningStatus byte
 	expectedData  uint8
@@ -489,6 +491,8 @@ func (s *SynthSink) noteOn(ch int, key, vel byte) {
 		return
 	}
 	bend := (float32(c.pitchWheel) - 8192.0) / 8192.0 * c.pitchRange
+	s.nextNoteID++
+	noteID := s.nextNoteID
 	for zi := range preset.zones {
 		z := preset.zones[zi]
 		if key < z.keyLo || key > z.keyHi || vel < z.velLo || vel > z.velHi {
@@ -526,6 +530,7 @@ func (s *SynthSink) noteOn(ch int, key, vel byte) {
 			key:         key,
 			held:        true,
 			age:         s.nextAge,
+			noteID:      noteID,
 			zone:        z,
 			pos:         float64(z.start),
 			baseSemis:   baseSemis,
@@ -656,10 +661,24 @@ func (s *SynthSink) stepEnvelope(v *voice, frames int) {
 }
 
 func (s *SynthSink) noteOff(ch int, key byte) {
+	// Release only the oldest held note instance (and all its layered zones),
+	// matching Linux tsf_channel_note_off.
+	var targetID uint64
+	var oldestAge uint64 = math.MaxUint64
+	for i := range s.voices {
+		v := &s.voices[i]
+		if v.active && int(v.channel) == ch && v.key == key && v.held && v.age < oldestAge {
+			oldestAge = v.age
+			targetID = v.noteID
+		}
+	}
+	if targetID == 0 {
+		return
+	}
 	sustained := s.channels[ch].sustain
 	for i := range s.voices {
 		v := &s.voices[i]
-		if v.active && int(v.channel) == ch && v.key == key && v.held {
+		if v.active && int(v.channel) == ch && v.key == key && v.held && v.noteID == targetID {
 			v.held = false
 			if sustained {
 				v.sustained = true

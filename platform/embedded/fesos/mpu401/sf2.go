@@ -610,31 +610,31 @@ func applyPresetGen(m *presetMod, g rawGen) {
 		m.hasVelRange = true
 		m.velLo, m.velHi = lo, hi
 	case genInitialFilterFc:
-		m.filterFc += float32(s16)
+		m.filterFc = float32(s16)
 	case genInitialFilterQ:
-		m.filterQ += float32(s16)
+		m.filterQ = float32(s16)
 	case genPan:
-		m.pan += float32(s16)
+		m.pan = float32(s16)
 	case genDelayVolEnv:
-		m.delayTC += s16
+		m.delayTC = s16
 	case genAttackVolEnv:
-		m.attackTC += s16
+		m.attackTC = s16
 	case genHoldVolEnv:
-		m.holdTC += s16
+		m.holdTC = s16
 	case genDecayVolEnv:
-		m.decayTC += s16
+		m.decayTC = s16
 	case genSustainVolEnv:
-		m.sustainCB += s16
+		m.sustainCB = s16
 	case genReleaseVolEnv:
-		m.releaseTC += s16
+		m.releaseTC = s16
 	case genInitialAttenuation:
-		m.attenuation += float32(s16)
+		m.attenuation = float32(s16)
 	case genCoarseTune:
-		m.coarseTune += s16
+		m.coarseTune = s16
 	case genFineTune:
-		m.fineTune += s16
+		m.fineTune = s16
 	case genScaleTuning:
-		m.scaleTuning += s16
+		m.scaleTuning = s16
 	}
 }
 
