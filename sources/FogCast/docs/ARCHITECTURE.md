@@ -4955,7 +4955,8 @@ release-plan scopes and board-specific acceptance are independent of this
 visibility.
 **Show all cores**, available through Settings, `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1`, adds the remaining families in catalog
-presentation order. The host Library remains complete in either scope.
+presentation order. A held-back core the player installed from Get More is
+listed without it. The host Library remains complete in either scope.
 
 The families and their per-core copy (mark, model, media hints, drive,
 facts) come from each installed core's saved catalog entry: Tenfoot passes
@@ -7054,10 +7055,15 @@ as a Linux kit does. A core with no record, including one installed later,
 is held back like a sideloaded one. stage-installer writes no file when the
 index names none of the offered cores, so that card keeps listing every core.
 
-Release scope comes from these entries (`coreinfo.Store.Released`): Home,
-recents, the core library and rooms opened without Show all cores list a core
-only when its saved entry says `v1` or `v2`. A core with no entry is held
-back. A Tenfoot with no catalog store (no preferences directory, or a FesOS
+Home, recents, the core library and rooms opened without Show all cores ask
+these entries which cores to list (`coreinfo.Store.Listed`): a core whose saved
+entry says `v1` or `v2` (`Released`), and a held-back core the player installed
+from Get More, whose entry has `chosen` set. Update all and
+`RecordInstalledCores` keep `chosen` as it is and never set it; removing the
+core clears it. Install, removal and refresh each change an entry in one step
+(`Store.Update`), and a refresh leaves an entry alone when an install or
+removal wrote it meanwhile. FesOS keeps the same rule in `nativecatalog`. A
+core with no entry is held back. A Tenfoot with no catalog store (no preferences directory, or a FesOS
 card staged with no core records) lists every core.
 
 Names come from the same entries (see above). So does the ZX81 setup family

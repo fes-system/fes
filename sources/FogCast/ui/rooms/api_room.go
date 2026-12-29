@@ -565,12 +565,18 @@ func (r *Instance) roomPads(L *lua.LState) int {
 	return 2
 }
 
-// corePresentationsVersion digests the presented cores and their copy.
+// corePresentationsVersion digests the presented cores, their copy and which
+// of them the room lists: reinstalling a hidden core changes only the last.
 func (r *Instance) corePresentationsVersion() string {
 	if r.opts.CorePresentations == nil {
 		return ""
 	}
-	raw, err := json.Marshal(r.opts.CorePresentations())
+	cores := r.opts.CorePresentations()
+	shown := make([]bool, len(cores))
+	for i, c := range cores {
+		shown[i] = r.coreShown(c.CoreID)
+	}
+	raw, err := json.Marshal([]any{cores, shown})
 	if err != nil {
 		return ""
 	}
