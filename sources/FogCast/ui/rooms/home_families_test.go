@@ -31,12 +31,13 @@ type homeServices struct {
 	hardwareErr error
 	recents     []hostclient.Game
 	builtIn     []string
+	biosSizes   map[string][]int64
 }
 
 func (s *homeServices) Hardware(context.Context) (hostclient.HardwareSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return hostclient.HardwareSnapshot{Computers: append([]hostclient.ShelfComputer(nil), s.computers...), BuiltInFirmware: append([]string(nil), s.builtIn...)}, s.hardwareErr
+	return hostclient.HardwareSnapshot{Computers: append([]hostclient.ShelfComputer(nil), s.computers...), BuiltInFirmware: append([]string(nil), s.builtIn...), BIOSSizes: s.biosSizes}, s.hardwareErr
 }
 
 func (*homeServices) SelectCoreEntryExpansion(context.Context, string, string, string, string) (hostclient.CoreEntryExpansion, error) {
