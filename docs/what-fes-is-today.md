@@ -126,8 +126,8 @@ one.
 
 Our own ColecoVision core (`fes.coleco`, DE10-Nano only) was removed on 29
 December 2026, after the MiSTer port `mister.colecovision` had played ten games
-on the DE25-Nano. Commit `e4b6ccd3` still has its source. Its DE10 package stays
-in both catalogs until it is taken out there.
+on the DE25-Nano. Commit `e4b6ccd3` still has its source. Its DE10 package
+left both catalogs the same day.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older

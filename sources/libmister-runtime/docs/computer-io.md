@@ -519,8 +519,7 @@ ready confirmation, ejection and socket composition; hardware acceptance is
 pending.
 
 Single-socket ZX81 composition admits optional `fes.expansion.zx81-bus` 1.0
-or 2.0 on `fes.simple-computer` 1.0 and supported `fes.computer` 1.0 or 1.1. Coleco requests
-stay on `fes.application`. Neither shape composes the other bus.
+or 2.0 on `fes.simple-computer` 1.0 and supported `fes.computer` 1.0 or 1.1.
 
 ## Evidence
 
