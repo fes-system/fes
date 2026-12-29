@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha1"
@@ -80,8 +81,22 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 	saved := amigaKickstarts
 	amigaKickstarts = map[string][]string{"fes.amiga-600": {sum(other)}, "fes.amiga-1200": {sum(own)}}
 	t.Cleanup(func() { amigaKickstarts = saved })
+	disk := bytes.Repeat([]byte{7}, int(protocol.AdfBytes))
+	var zipped bytes.Buffer
+	archiver := zip.NewWriter(&zipped)
+	member, err := archiver.Create("Lotus.adf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := member.Write(disk); err != nil {
+		t.Fatal(err)
+	}
+	if err := archiver.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for path, data := range map[string][]byte{
 		filepath.Join(root.Path, "lemmings.adf"): make([]byte, protocol.AdfBytes),
+		filepath.Join(root.Path, "lotus.zip"):    zipped.Bytes(),
 		filepath.Join(bios, "a600.rom"):          other,
 		filepath.Join(bios, "kick31.rom"):        own,
 	} {
@@ -119,18 +134,24 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
 	}
 	games, err := store.Games(ctx)
-	if err != nil || len(games) != 1 {
-		t.Fatalf("games=%+v err=%v, want the one disk", games, err)
+	if err != nil || len(games) != 2 {
+		t.Fatalf("games=%+v err=%v, want the plain and the zipped disk", games, err)
 	}
-	entry, err := s.KitHostEntry(ctx, pkg.PackageID, games[0].ID)
-	if err != nil || len(entry.Media) != 1 {
-		t.Fatalf("entry=%+v err=%v", entry, err)
-	}
-	if m := entry.Media[0]; m.Unit != protocol.PcFloppyUnitA || m.Role != protocol.FloppyRole || m.Name != "lemmings.adf" {
-		t.Fatalf("media=%+v", m)
-	}
-	bound, err := s.CoreEntryROM(ctx, entry.GameID, "machine-rom")
-	if err != nil || bound.MediaID != fmt.Sprintf("%x", sha256.Sum256(own)) {
-		t.Fatalf("firmware=%+v err=%v, want the A1200's", bound, err)
+	for _, game := range games {
+		entry, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID)
+		if err != nil || len(entry.Media) != 1 {
+			t.Fatalf("%s: entry=%+v err=%v", game.RelativePath, entry, err)
+		}
+		m := entry.Media[0]
+		if m.Unit != protocol.PcFloppyUnitA || m.Role != protocol.FloppyRole || !strings.HasSuffix(m.Name, ".adf") {
+			t.Fatalf("%s: media=%+v", game.RelativePath, m)
+		}
+		if game.RelativePath == "lotus.zip" && m.MediaID != fmt.Sprintf("%x", sha256.Sum256(disk)) {
+			t.Fatalf("zipped disk=%+v, want the image inside", m)
+		}
+		bound, err := s.CoreEntryROM(ctx, entry.GameID, "machine-rom")
+		if err != nil || bound.MediaID != fmt.Sprintf("%x", sha256.Sum256(own)) {
+			t.Fatalf("%s: firmware=%+v err=%v, want the A1200's", game.RelativePath, bound, err)
+		}
 	}
 }
