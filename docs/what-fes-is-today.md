@@ -130,7 +130,8 @@ packages, one per model.
 In development, with no registered recipe and in no published catalog:
 
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
-  development package that plays GDI discs; compatibility testing is under way.
+  development package that plays GDI discs; compatibility testing is under way
+  ([tested software](../sources/misteross/boards/de25nano/dreamcast/tested-software.md)).
 - **Amiga** ([fes-amiga](https://github.com/fes-system/fes-amiga)): A500, A500+,
   A600, A1200 and CD32, PAL and NTSC. All ten have DE25 development packages that
   have run games on kits, and those with disks have started Workbench from floppy
@@ -198,7 +199,7 @@ tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
-| `mister.colecovision` | ColecoVision and SG-1000 | held-back |
+| `mister.colecovision` | ColecoVision and SG-1000 | v2 |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
