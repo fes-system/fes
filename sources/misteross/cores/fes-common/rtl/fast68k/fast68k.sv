@@ -35,10 +35,10 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     logic redirect, restore, ras_push; logic [31:1] redirect_pc, ras_ret; logic [2:0] rp_c, rp_next;
     logic learn; logic [31:1] learn_pc, learn_target; logic [1:0] learn_kind, learn_ctr;
     logic sup, tsup, ic_on, ic_clear, ic_clearing, treq, tack, tfault, tany; logic [31:5] taddr; logic [31:12] tpage;
-    logic sq_busy, sq_block, sq_uv, sq_last, sq_put, sq_step, sq_eat, sq_pop, slow_go, word_v, word_mark, starved; uop_t sq_u; logic [31:1] sq_npc, starved_at; logic [15:0] word, put_op, put_x [3]; logic [3:0] put_len;
+    logic sq_busy, sq_block, sq_uv, sq_last, sq_put, sq_step, sq_eat, sq_pop, slow_go, word_v, word_mark, starved, cut; logic [2:0] cut_at; uop_t sq_u; logic [31:1] sq_npc, starved_at; logic [15:0] word, put_op, put_x [3]; logic [3:0] put_len;
     fast68k_front #(.PREDICT(PREDICT)) front (.clk, .rst, .redirect, .redirect_pc, .restore, .ras_restore(rp_next), .ras_push, .ras_ret, .sup, .tsup, .cache_on(ic_on), .clear(ic_clear), .clearing(ic_clearing),
         .win_v, .win_op(head), .win_x, .win_pre(pre), .win_len, .win_mark, .mark_target, .mark_ctr, .mark_taken, .drop(take), .skip, .skip_n, .redo, .redo_len(len), .take_mark,
-        .hold(slow_go || sq_busy), .pop(sq_pop), .word_v, .word_mark, .word, .put(sq_put), .put_op, .put_x, .put_len, .starved, .starved_at,
+        .hold(slow_go || sq_busy), .pop(sq_pop), .word_v, .word_mark, .word, .put(sq_put), .put_op, .put_x, .put_len, .starved, .starved_at, .cut, .cut_at,
         .learn, .learn_pc, .learn_target, .learn_kind, .learn_ctr, .treq, .taddr, .tack, .tfault, .tany, .tpage, .mreq(i_req), .maddr(i_addr), .mack(i_ack), .mnc(i_nc), .mvalid(i_valid), .mdata(i_data));
     logic [31:1] pc; logic [1:0] step; logic early, kill, eat, given;     // given: the sequencer put it into the window
     logic more, direct; logic [31:0] target; uop_t du;
@@ -78,7 +78,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     wire begins = step == 0 && !given;
     logic idle, drained;
     wire have = win_v && !sq_busy && !(begins && sq_block);
-    wire bogus = have && mark_in && mark_taken && !mark_ok && step == 0;
+    wire bogus = have && mark_in && !mark_ok && step == 0;            // also one that is not taken: there may be a second behind it
     wire issue_f = can && have && !wrong_len && !slow && !bogus;
     assign slow_go = can && have && slow && !bogus;
     assign redo = slow_go || (can && have && wrong_len && !bogus);
@@ -111,7 +111,9 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         if (issue_s && sq_last) pc <= sq_npc;
         if (sq_put) begin step <= {1'b0, sq_step}; eat <= sq_eat; given <= 1'b1; end
         if (early && !flush) pc <= d_tgt_q;
-        if ((bogus && can) || word_kill) begin kill <= 1'b1; kill_pc <= word_kill ? words_at : pc + 31'(mark_at); kill_quiet <= word_kill; end
+        if ((bogus && can) || word_kill || (cut && can)) begin
+            kill <= 1'b1; kill_pc <= word_kill ? words_at : pc + 31'(cut ? cut_at : mark_at); kill_quiet <= word_kill;
+        end
         if (slow_go) begin step <= 2'd0; end
         if (flush) begin pc <= w_pc; step <= '0; eat <= 1'b0; given <= 1'b0; d.v <= 1'b0; early <= 1'b0; end
         if (rst) begin pc <= '0; step <= '0; eat <= 1'b0; given <= 1'b0; d.v <= 1'b0; early <= 1'b0; kill <= 1'b0; end
@@ -127,7 +129,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     exc_t wx; logic [31:0] wx_at; logic [15:0] wx_ssw; logic wx_done;
     logic y_st, w_taken;
     logic flush_q; assign drained = !(d.v || a.v || m.v || n.v || x.v || w.v || flush || flush_q); always_ff @(posedge clk) flush_q <= flush;
-    assign idle = drained && begins && !early && !kill;
+    assign idle = drained && begins && !early && !kill && !cut;
     fast68k_seq seq (.clk, .rst, .start(slow_go), .start_op(head), .pc, .flush, .idle, .issued((issue_f || slow_go) && begins), .retired(retired && !w_exc), .retired_jump(w.u.br != B_NONE && w_taken), .rpc,
         .busy(sq_busy), .block(sq_block), .word_v, .word_bad(word_mark && mark_taken), .word, .starved, .starved_at, .pop(sq_pop),
         .uv(sq_uv), .ulast(sq_last), .u(sq_u), .uack(issue_s), .npc(sq_npc), .put(sq_put), .put_op, .put_x, .put_len, .put_step(sq_step), .put_eat(sq_eat),

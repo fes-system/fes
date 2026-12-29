@@ -543,6 +543,26 @@ r34: framed 0x200C, t34
     want    l, 0x80000000, %d3
     want    l, 0, %d2
 
+    test    58                      | two stale branches, not taken, inside one long instruction before a predicted branch
+    lea     two_old,%a0             | the branch cache tells addresses apart below 1 Mbyte
+    lea     0x200400,%a1
+    lea     0x100400,%a2
+    moveq   #31,%d0
+1:  move.l  (%a0)+,(%a1)+
+    move.l  60(%a0),(%a2)+
+    dbra    %d0,1b
+    cpusha  %bc
+    moveq   #0,%d1
+    jsr     0x200400
+    moveq   #1,%d1
+    jsr     0x200400
+    jsr     0x200400
+    jsr     0x100400
+    want    l, 2, %d0
+    moveq   #0,%d1
+    jsr     0x100400
+    want    l, 1, %d0
+
     move.w  #1,DONE
     bra     .
 
@@ -553,6 +573,33 @@ super:
 other:
     moveq   #77,%d0
     rte
+    .balign 64
+two_old:                            | the last words of the branches are at 4 and 8
+    tst.l   %d1
+    nop
+    beq.s   1f
+    nop
+1:  beq.s   2f
+    nop
+    nop
+    nop
+2:  nop
+    nop
+    nop
+    nop
+    rts
+    .balign 64
+    nop                             | the instruction from 2 to B
+    move.l  #0,work
+    tst.l   %d1
+    nop
+    bne.s   1f
+    moveq   #1,%d0
+    rts
+    .balign 16
+1:  moveq   #2,%d0
+    rts
+    .balign 64
     .balign 4
 patch:
     moveq   #0,%d0

@@ -440,6 +440,35 @@ start:
     move.l  #ROOTU,%d0
     movec   %d0,%urp
 
+    test    20                      | a stale branch inside an instruction, to a page that is missing
+    move.l  #PAGES+2,PTRS+16            | from 100000 the same pages, which the branch cache can't tell apart
+    page    V, P+0x021
+    page    V+0x1000, P+0x3021
+    move.l  #0x60000BFE,P+0x400         | bra.w to 1000
+    move.w  #0x601E,P+0xFF0             | bra.s to 1010
+    move.w  #0x4E75,P+0x3000
+    move.w  #0x4E75,P+0x3010
+    cpusha  %bc
+    jsr     V+0x100400
+    jsr     V+0x100400
+    jsr     V+0x100FF0
+    jsr     V+0x100FF0
+    move.l  #0x41F91234,P+0x400         | lea 12345678,a0; rts
+    move.l  #0x56784E75,P+0x404
+    move.l  #0x43F98765,P+0xFF0         | lea 87654321,a1; rts
+    move.l  #0x43214E75,P+0xFF4
+    page    V+0x1000, P+0x3020
+    cpusha  %bc
+    move.l  #fail,resume
+    jsr     V+0x400
+    jsr     V+0xFF0
+    want    l, 0, count
+    cmp.l   #0x12345678,%a0
+    bne     fail
+    cmp.l   #0x87654321,%a1
+    bne     fail
+    page    V+0x1000, P+0x3021
+
     test    16                      | pages of 8 Kbytes
     lea     PAGES,%a0
     moveq   #0,%d0
