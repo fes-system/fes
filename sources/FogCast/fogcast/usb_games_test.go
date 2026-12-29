@@ -29,13 +29,14 @@ func TestBrowseFolderListsFoldersInsideTheGamesPlacesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if listing.Files != 1 || len(listing.Folders) != 2 {
+	// loose.zip is in no system's folder.
+	if listing.Files != 1 || listing.Usable != 0 || len(listing.Folders) != 2 {
 		t.Fatalf("listing %+v", listing)
 	}
-	if md := listing.Folders[0]; md.Name != "Mega Drive" || md.Folders != 1 || md.Files != 1 {
+	if md := listing.Folders[0]; md.Name != "Mega Drive" || md.Folders != 1 || md.Files != 1 || md.Usable != 1 {
 		t.Fatalf("Mega Drive %+v", md)
 	}
-	if nes := listing.Folders[1]; nes.Name != "NES" || nes.Files != 2 || nes.Path != filepath.Join(base, "NES") {
+	if nes := listing.Folders[1]; nes.Name != "NES" || nes.Files != 2 || nes.Usable != 2 || nes.Path != filepath.Join(base, "NES") {
 		t.Fatalf("NES %+v", nes)
 	}
 	for _, dir := range []string{other, filepath.Join(base, "out"), filepath.Join(base, "NES", "..", ".."), "relative"} {
@@ -60,11 +61,11 @@ func TestBrowseFolderListsFoldersItRanOutOfTimeToCount(t *testing.T) {
 	}
 	stall := make(chan struct{})
 	defer close(stall)
-	browseCount = func(dir string) (int, int) {
+	browseCount = func(dir string, canUse func(string) bool) (int, int, int) {
 		if filepath.Base(dir) == "PSX" {
 			<-stall // a share folder that doesn't answer
 		}
-		return countFolder(dir)
+		return countFolder(dir, canUse)
 	}
 	budget := browseCountBudget
 	browseCountBudget = 200 * time.Millisecond

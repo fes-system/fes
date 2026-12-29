@@ -1,7 +1,9 @@
 package tenfoot
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -50,6 +52,54 @@ func TestSetupGamesCardsKeepTheirTextInside(t *testing.T) {
 					t.Errorf("%dx%d: %q ends at %v, past its card's bottom %v", size[0], size[1], op.Text, bottom, c.Y+c.H)
 				}
 			}
+		}
+	}
+}
+
+// What FES can't use in a folder fits its row, and the reason nothing was
+// added is shown whole.
+func TestSetupGamesShowsWhyAFolderGaveNoGames(t *testing.T) {
+	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
+		const share = "/run/fogcast/shares/a"
+		host := newRoomHost(t)
+		host.replies = map[string]string{
+			"/api/v1/library/network-shares": `{"supported":true,"shares":[{"id":"a","server":"192.168.10.5","share":"Games","path":"` + share + `","mounted":true}]}`,
+			"/api/v1/library/shares":         `{"servers":[]}`,
+			"/api/v1/library/usb-drives":     `{"drives":[]}`,
+			"/api/v1/library/settings":       `{"libraries":[]}`,
+			"/api/v1/library/scan":           `{"generation":3,"roots":[]}`,
+			"/api/v1/library/browse": `{"path":"` + share + `","files":0,"usable":0,"folders":[{"name":"Amiga","path":"` + share + `/Amiga","files":3696,"usable":0},` +
+				`{"name":"Mixed","path":"` + share + `/Mixed","files":2052,"usable":1040},{"name":"NES","path":"` + share + `/NES","files":412,"usable":412}]}`,
+			"/api/v1/library/folder-plan": `{"root":"` + share + `","systems":[],"unplaced":2648,"unknown":1048,"left_types":[".zip",".adf",".adz"]}`,
+		}
+		app := startFirstRunWithHost(t, host, t.TempDir(), size[0], size[1])
+		app.SetKitDisplay("fes-kit-native")
+		waitRoom(t, app, "example.setup-controllers")
+		app.mu.Lock()
+		app.openSetupStepLocked(setupStepIndex("folders"))
+		app.mu.Unlock()
+		waitFor(t, app, "the share", func(s Snapshot) bool { return s.Room.ID == "example.setup-folders" && roomTextIs(s, "Added") })
+		app.HandleCommand(CmdUp, time.Now())
+		app.HandleCommand(CmdSelect, time.Now())
+		snap := waitFor(t, app, "the folders", func(s Snapshot) bool {
+			return roomTextIs(s, "3,696 files  ·  FES can't sort these") && roomTextIs(s, "2,052 files  ·  FES can sort 1,040") && roomTextIs(s, "412 files")
+		})
+		writeHomeScreenshot(t, snap, "setup-folders-unsorted")
+		for range 3 {
+			app.HandleCommand(CmdDown, time.Now())
+		}
+		app.HandleCommand(CmdSelect, time.Now())
+		snap = waitFor(t, app, "why nothing was added", func(s Snapshot) bool { return roomTextHas(s, "Nothing added:") })
+		writeHomeScreenshot(t, snap, "setup-folders-nothing-added")
+		var words []string
+		for _, op := range snap.Room.Frame.Ops {
+			if op.Kind == rooms.OpText {
+				words = append(words, op.Text)
+			}
+		}
+		text := strings.Join(strings.Fields(strings.Join(words, " ")), " ")
+		if !strings.Contains(text, "ZIPs need a folder named for a system FES knows, like NES.") {
+			t.Fatalf("%dx%d: the reason is cut off: %s", size[0], size[1], text)
 		}
 	}
 }
