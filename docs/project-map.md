@@ -111,7 +111,7 @@ The Spectrum, the Atari ST and the ZX81 live in their own family repositories,
 | `image/` | Native Buildroot, container and SD/rootfs assembly | Parent image recipe |
 | `scripts/build.py`, `scripts/native_dev.py` | Clean and incremental orchestration | Parent implementation |
 | `platform/` | FES-owned appliance boot selector (`fes-boot`) and Linux boot helpers | Parent boot source; built against the selected FogCast `appliance` module |
-| `platform/embedded/` | Primary DE25 OS path: native-Go Tenfoot, injected services and DE25 drivers | Primary DE25 OS path; Linux remains the backup |
+| `platform/embedded/` | Co-equal DE25 OS alongside DE25 Linux ([ADR 0018](adr/0018-de25-dual-os-parity.md)): native-Go Tenfoot, injected services and DE25 drivers | Co-equal DE25 OS path; both FesOS and Linux stay at parity |
 | `scripts/appliance.py`, `scripts/appliance_media.py`, `scripts/platform.py` | Versioned releases, bootstrap and provisioned appliance card files | Parent assembly; see [the release guide](appliance-releases.md) |
 | `scripts/bundle.py`, `scripts/environment.py` | Bundle validation and build environment | Parent implementation |
 | `tests/` | Parent regression tests | With relevant parent behavior changes |

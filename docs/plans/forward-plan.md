@@ -76,13 +76,13 @@ watchdog, bring up a network.
 Today that surface has three implementations:
 
 1. DE10 Linux (Buildroot, ARMv7).
-2. DE25 Linux (Buildroot + Terasic BSP, AArch64), the backup path.
-3. DE25 FesOS (`platform/embedded/`), the primary path.
+2. DE25 Linux (Buildroot + Terasic BSP, AArch64), co-equal DE25 OS.
+3. DE25 FesOS (`platform/embedded/`), co-equal DE25 OS.
 
-ADR 0004's exit gate is unchanged: FesOS must pass this contract's
-conformance test and automated DE25 kit HIL. After that, DE25 Linux narrows
-to recovery and hardware validation, and a release has two OS platforms:
-DE10 Linux and DE25 FesOS.
+Under [ADR 0018](../adr/0018-de25-dual-os-parity.md) (superseding
+[ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)), DE25 Linux and
+DE25 FesOS stay at parity as co-equal first-class OSes; every new DE25 feature
+must land on both OSes, and DE25 Linux is not narrowed to recovery-only.
 
 ## Release cadence for software and cores
 
@@ -223,7 +223,7 @@ What remains for a tagged public release is recorded on current
 
 | Phase | Work | Exit |
 | --- | --- | --- |
-| Now | Keep DE10 nightly cells green. Keep DE25 FesOS, Linux backup, HDMI+PR personas and MiSTer ports moving. | Main stays releasable on both boards. |
+| Now | Keep DE10 nightly cells green. Keep DE25 FesOS and DE25 Linux in parity, plus HDMI+PR personas and MiSTer ports moving. | Main stays releasable on both boards. |
 | Split | ADR 0013 + ADR 0015: fes becomes a leaf; families, ports and the ship list leave fes. | A core change needs no fes PR unless it needs a new platform interface. |
 | Catalog | ADR 0014 firmware entries, first-run install of cores and system files. | A fresh kit reaches play from the catalog alone. |
 | Dual-OS parity | ADR 0018 core, flow, and driver parity. | DE25 FesOS and DE25 Linux stay at parity as co-equal OSes. |
