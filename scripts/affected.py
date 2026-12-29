@@ -701,9 +701,11 @@ def fpga_cores(path):
             if parts[3:] == ('machine_pll.ip',):
                 return ('pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 standard machine PLL, shared with Dreamcast'
             return ('pcxt', 'pc386', 'pcp5', 'cdi', 'de25-ramtest'), 'DE25 standard machine builder'
-        if parts[2:] in (('ramtest', 'build.py'), ('ramtest', 'emif-b.tcl')):
-            # The ramtest producer suite tests these; the Dreamcast build loads them.
+        if parts[2:] == ('ramtest', 'build.py'):
+            # The ramtest producer suite tests it; the Dreamcast build loads it.
             return ('de25-ramtest', 'sh4'), 'DE25 bank B EMIF helpers, shared with the Dreamcast build'
+        if parts[2:] == ('ramtest', 'emif-b.tcl'):
+            return ('sh4',), 'DE25 bank B EMIF of the Dreamcast build'
         if len(parts) >= 4 and parts[2] == 'shared-rtl':
             name = parts[3]
             if name in ('fes_menu_reader.v', 'fes_menu_video.v'):

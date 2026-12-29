@@ -361,7 +361,7 @@ BASES = (
      'qualifier': FPGA_DDR_CONTROLLER,
      'match': {0: re.escape('-to [get_registers {fpga_ddr|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}]'),
                1: re.escape('Min delay for this path exists but no max delay was set.'),
-               2: re.escape('EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc:334 (from IP)')}},
+               2: re.escape('EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_57dosrq.sdc:334 (from IP)')}},
     {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': None, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},
     advisory('FLP-10000', 'f2sdram-win-cdc-cmd-rsp', 3, nodes(
