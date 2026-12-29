@@ -20,36 +20,119 @@ import (
 	"github.com/fes-system/fes/sources/software/romsource"
 )
 
-func TestFirmwareFilesForTakesTheModelsKickstart(t *testing.T) {
-	// Stand-ins: no Kickstart is in this repository.
+// Stand-ins, for no Kickstart is in this repository: the files of a BIOS
+// folder in the forms that ROM collections use.
+func TestAmigaFirmwareTakesTheModelsKickstart(t *testing.T) {
 	dir := t.TempDir()
-	write := func(name string) (path, sum string) {
-		path = filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte(name), 0o600); err != nil {
+	image := func(seed byte, size int) []byte {
+		out := make([]byte, size)
+		for i := range out {
+			out[i] = byte(i*3) + byte(i>>8) + seed
+		}
+		return out
+	}
+	sum := func(data []byte) string { return fmt.Sprintf("%x", sha1.Sum(data)) }
+	zipped := func(members ...[]byte) []byte {
+		var out bytes.Buffer
+		w := zip.NewWriter(&out)
+		for i, data := range members {
+			member, err := w.Create(fmt.Sprintf("chip%d.bin", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			member.Write(data)
+		}
+		if err := w.Close(); err != nil {
 			t.Fatal(err)
 		}
-		return path, fileSHA1(path)
+		return out.Bytes()
 	}
-	a600, a600Sum := write("a600.rom")
-	old, oldSum := write("old-a1200.rom")
-	patched, _ := write("patched.rom")
-	stock, stockSum := write("stock-a1200.rom")
+	// The two chips of a 32-bit ROM.
+	chips := func(rom []byte) (high, low []byte) {
+		for i := 0; i < len(rom); i += 4 {
+			high = append(high, rom[i+1], rom[i])
+			low = append(low, rom[i+3], rom[i+2])
+		}
+		return high, low
+	}
+	const size = 1024
+	a500, a600, old, stock, a4000 := image(1, size/2), image(2, size), image(3, size), image(4, size), image(5, size)
+	oldHigh, oldLow := chips(old)
+	bigHigh, bigLow := chips(a4000)
+	for name, data := range map[string][]byte{
+		"1.3.rom":       append(bytes.Clone(a500), a500...),
+		"a600.zip":      zipped(a600),
+		"a1200-old.zip": zipped(oldHigh, oldLow),
+		"a4000.zip":     zipped(bigLow, bigHigh),
+		"patched.rom":   image(6, size),
+		"stock.rom":     stock,
+		"notes.zip":     zipped([]byte("read me")),
+		".hidden.rom":   stock,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	saved := amigaKickstarts
 	amigaKickstarts = map[string][]string{
-		"fes.amiga-600":      {a600Sum},
-		"fes.amiga-1200":     {stockSum, oldSum},
-		"fes.amiga-1200-030": {stockSum, oldSum},
+		"fes.amiga":          {sum(a500)},
+		"fes.amiga-600":      {sum(a600)},
+		"fes.amiga-1200":     {sum(stock), sum(old)},
+		"fes.amiga-1200-030": {sum(stock), sum(old)},
+		"fes.amiga-4000":     {sum(a4000)},
 	}
 	t.Cleanup(func() { amigaKickstarts = saved })
-	files := []string{a600, old, patched, stock}
-	for coreID, want := range map[string][]string{
-		"fes.amiga-1200":              {stock, old, patched},
-		"fes.amiga-1200-030-fpu-ntsc": {stock, old, patched},
-		"fes.amiga-600-ntsc":          {a600, patched},
-		"fes.c64":                     files,
+	for _, c := range []struct {
+		coreID string
+		size   int64
+		want   []string
+		first  []byte
+	}{
+		{"fes.amiga-ntsc", size / 2, []string{"1.3.rom"}, a500},
+		{"fes.amiga-600", size, []string{"a600.zip", "patched.rom"}, a600},
+		{"fes.amiga-1200", size, []string{"stock.rom", "a1200-old.zip", "patched.rom"}, stock},
+		{"fes.amiga-1200-030-fpu-ntsc", size, []string{"stock.rom", "a1200-old.zip", "patched.rom"}, stock},
+		{"fes.amiga-4000", size, []string{"a4000.zip", "patched.rom"}, a4000},
 	} {
-		if got := firmwareFilesFor(coreID, files); !slices.Equal(got, want) {
-			t.Errorf("%s = %v, want %v", coreID, got, want)
+		own, ok := amigaKickstartsFor(c.coreID)
+		if !ok {
+			t.Fatalf("%s is no Amiga", c.coreID)
+		}
+		roms := amigaFirmware(own, []string{dir}, c.size)
+		var got []string
+		for _, rom := range roms {
+			got = append(got, filepath.Base(rom.path))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s = %v, want %v", c.coreID, got, c.want)
+			continue
+		}
+		if data, err := roms[0].data(); err != nil || !bytes.Equal(data, c.first) {
+			t.Errorf("%s: wrong image, err=%v", c.coreID, err)
+		}
+	}
+	if _, ok := amigaKickstartsFor("fes.c64"); ok {
+		t.Error("a C64 has Kickstarts")
+	}
+	// The menu hears of the sizes that known images have, not only of the
+	// files' own.
+	s, _ := catalogServiceFixture(t)
+	root := catalog.Root{ID: "amiga", System: amigaSystem, Path: t.TempDir()}
+	if err := os.CopyFS(filepath.Join(root.Path, catalog.BIOSFolder), os.DirFS(dir)); err != nil {
+		t.Fatal(err)
+	}
+	s.roots = []catalog.Root{root}
+	if sizes := s.SystemBIOSFileSizes()[amigaSystem]; !slices.Contains(sizes, size/2) {
+		t.Errorf("BIOS sizes = %v, without the A500's %d", sizes, size/2)
+	}
+	// A file that changes is read again.
+	path := filepath.Join(dir, "stock.rom")
+	if err := os.WriteFile(path, append(stock, 0), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, rom := range amigaFirmware([]string{sum(stock)}, []string{dir}, size) {
+		if rom.path == path {
+			t.Error("the changed file is still listed")
 		}
 	}
 }
@@ -94,11 +177,22 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 	if err := archiver.Close(); err != nil {
 		t.Fatal(err)
 	}
+	var ownZIP bytes.Buffer
+	archiver = zip.NewWriter(&ownZIP)
+	if member, err = archiver.Create("Kickstart 3.1.bin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := member.Write(own); err != nil {
+		t.Fatal(err)
+	}
+	if err := archiver.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for path, data := range map[string][]byte{
 		filepath.Join(root.Path, "lemmings.adf"): make([]byte, protocol.AdfBytes),
 		filepath.Join(root.Path, "lotus.zip"):    zipped.Bytes(),
 		filepath.Join(bios, "a600.rom"):          other,
-		filepath.Join(bios, "kick31.rom"):        own,
+		filepath.Join(bios, "kick31.zip"):        ownZIP.Bytes(),
 	} {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
