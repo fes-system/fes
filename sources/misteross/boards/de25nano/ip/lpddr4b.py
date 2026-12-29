@@ -1,14 +1,16 @@
 """The board's FPGA-only LPDDR4 (bank B) as a Platform Designer system, made by lpddr4b.tcl."""
 import hashlib
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 SCRIPT = "lpddr4b.tcl"
 CONTROLLER = "ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0.ip"
 RESET = "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip"
 # The controller with the board's reviewed memory settings, as Quartus Pro 26.3
 # writes it. It doesn't depend on the system's name or its clock rate, and IP
-# generation doesn't touch it.
-CONTROLLER_SHA256 = "3dbad72fa9a09ce916ab028b199c54ce087ce305f8a1c99cae807a5c17dac259"
+# generation doesn't touch it. The digest is of the canonical XML, because
+# Quartus sometimes swaps the file's two namespace declarations.
+CONTROLLER_SHA256 = "969e4f4d6a0acc09d768a0351d4e52fa27a26e7742dd5aac0f80ef4e9e68490c"
 
 
 def ip_files(system):
@@ -29,5 +31,6 @@ def check(folder, system):
     made = {path.relative_to(folder).as_posix() for path in folder.glob("ip/*/*.ip")}
     if not (folder / (system + ".qsys")).is_file() or made != set(ip_files(system)):
         raise ValueError("Platform Designer made no LPDDR4 system, or other IP files than its four")
-    if hashlib.sha256((folder / CONTROLLER).read_bytes()).hexdigest() != CONTROLLER_SHA256:
+    canonical = ET.canonicalize(from_file=folder / CONTROLLER)
+    if hashlib.sha256(canonical.encode()).hexdigest() != CONTROLLER_SHA256:
         raise ValueError("the LPDDR4 controller differs from its reviewed settings")

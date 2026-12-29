@@ -257,10 +257,20 @@ class RamtestBuildTests(unittest.TestCase):
             path = folder / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(name.encode())
+        controller = folder / memory.CONTROLLER
+        xml = '<a:c xmlns:a="A" xmlns:b="B"><b:rate>1066.667</b:rate></a:c>'
+        controller.write_text(xml)
         with self.assertRaisesRegex(ValueError, "reviewed settings"):
             memory.check(folder, "system_b")
-        with mock.patch.object(memory, "CONTROLLER_SHA256", B.sha(memory.CONTROLLER.encode())):
+        with mock.patch.object(memory, "CONTROLLER_SHA256", B.sha(ET.canonicalize(xml).encode())):
             memory.check(folder, "system_b")
+            # Quartus writes the namespace declarations in either order.
+            controller.write_text(xml.replace('xmlns:a="A" xmlns:b="B"', 'xmlns:b="B" xmlns:a="A"'))
+            memory.check(folder, "system_b")
+            controller.write_text(xml.replace("1066.667", "1066.668"))
+            with self.assertRaisesRegex(ValueError, "reviewed settings"):
+                memory.check(folder, "system_b")
+            controller.write_text(xml)
             extra = folder / "ip/EMIF_Qsys/other.ip"
             extra.write_bytes(b"")
             with self.assertRaisesRegex(ValueError, "other IP files"):
