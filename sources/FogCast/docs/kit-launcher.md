@@ -45,7 +45,7 @@ section is listed only when it has rows; Controllers appears while at least one 
 
 - **Games folders:** BIOS & media drives, per-family computer folders (`zx81`,
   `spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing,
-  `X` removal, and live `Rescan all folders` progress, plus manual library
+  `X` removal, **Scan** for one folder, and live `Rescan all folders` progress, plus manual library
   roots where the host launcher edits them (#1346).
 - **Firmware:** one row per v1 family, Built in (with the firmware's name) or
   Needs your files, from the host's bundled firmware list. A opens that

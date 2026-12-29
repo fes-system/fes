@@ -254,6 +254,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		net:                      config.Net,
 		serial:                   config.Serial,
 		catalogAdmission:         make(chan struct{}, 1),
+		scanAdmission:            make(chan struct{}, 1),
 	}
 	if len(service.targets) == 0 {
 		enabled := strings.TrimSpace(config.BaseURL) != "" && strings.TrimSpace(config.Token) != ""
@@ -266,6 +267,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 	}
 	service.pairedTargetConfigs = append([]TargetConfig(nil), service.targets...)
 	service.catalogAdmission <- struct{}{}
+	service.scanAdmission <- struct{}{}
 	scanner.SetAdmissionGate(service.acquireCatalogAdmission)
 	for _, option := range options {
 		if option != nil {
