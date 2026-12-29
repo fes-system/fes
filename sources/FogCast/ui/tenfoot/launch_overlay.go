@@ -73,6 +73,11 @@ func launchOverlayTitle(snap Snapshot) string {
 	if title := strings.TrimSpace(snap.Session.Title); title != "" {
 		return title
 	}
+	// The game Play started, not the room's selection now: a room that
+	// rereads behind the box can move it.
+	if title := strings.TrimSpace(snap.Launch.Title); title != "" {
+		return title
+	}
 	if label := strings.TrimSpace(snap.Room.Destination.Label); label != "" {
 		return label
 	}
@@ -170,6 +175,11 @@ func (a *App) retryLaunchOverlayLocked() {
 	if a.room != nil {
 		dest = a.roomDestinationLocked()
 	}
+	if want := a.launch.roomGame; want != "" && dest.GameID != want {
+		// The room's selection moved off the game this box is for (its
+		// list was reread); start that game, not the one selected now.
+		dest = rooms.Destination{}
+	}
 	packageID, expectedPackageID := a.launchPackageID, a.launchExpectedPackageID
 	if game, ok := dest.Game(); ok {
 		if a.kitHost && game.KitHostCartridgeEligible() {
@@ -200,6 +210,8 @@ func (a *App) dismissLaunchOverlayLocked() {
 		return
 	}
 	a.launch.ndsRetry = nil
+	a.launch.roomGame = ""
+	a.launch.Title = ""
 	a.launch.Phase = "idle"
 	a.launchLeaseRefusal = false
 	a.launch.Message = ""
