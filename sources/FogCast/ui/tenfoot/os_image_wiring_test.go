@@ -4,6 +4,8 @@ package tenfoot
 
 import (
 	"context"
+	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/fes-system/fes/sources/software/appliance"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/internal/catalogmanager"
+	"github.com/fes-system/fes/sources/software/internal/kitdev"
 )
 
 type fakeOSImageManager struct {
@@ -105,6 +108,38 @@ func TestOSImageFollowerLeavesManualOffersAlone(t *testing.T) {
 		if wait := l.checkOnce(context.Background(), false); wait != osImageInterval || mgr.enqueued != 0 || mgr.applied != 0 {
 			t.Fatalf("%s: wait %s, enqueued %d, applied %d", state, wait, mgr.enqueued, mgr.applied)
 		}
+	}
+}
+
+func TestAKitTheTestPoolUpdatesTakesNoUpdateByItself(t *testing.T) {
+	pool := true
+	poolUpdates = func() bool { return pool }
+	t.Cleanup(func() { poolUpdates = kitdev.PoolUpdates })
+	mgr := &fakeOSImageManager{offer: catalogmanager.OSImageOffer{State: catalogmanager.OSImageStaged, Automatic: true}}
+	images := &launcherOSImage{mgr: mgr, idle: func(time.Time, time.Duration) bool { return true }}
+	// Without a catalog manager, a check of the software ends in a message.
+	software := &launcherKitSoftware{}
+	check := func() string {
+		read, write, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer read.Close()
+		stderr := os.Stderr
+		os.Stderr = write
+		software.checkOnce(context.Background())
+		os.Stderr = stderr
+		write.Close()
+		said, _ := io.ReadAll(read)
+		images.checkOnce(context.Background(), true)
+		return string(said)
+	}
+	if said := check(); said != "" || mgr.refreshed != 0 || mgr.applied != 0 {
+		t.Fatalf("software check %q, images refreshed %d and applied %d times; want nothing", said, mgr.refreshed, mgr.applied)
+	}
+	pool = false
+	if said := check(); !strings.Contains(said, "kit software check") || mgr.applied != 1 {
+		t.Fatalf("software check %q, images applied %d times; want a check and 1", said, mgr.applied)
 	}
 }
 

@@ -26,7 +26,18 @@ const (
 	DefaultPath = "/media/fat/fogcast/dev-mode.json"
 	// DefaultUserPath names the pool job using the kit.
 	DefaultUserPath = "/run/fogcast/dev-user"
+	// poolUpdatesPath is on a kit whose software only the test pool updates.
+	poolUpdatesPath = "/media/fat/fogcast/pool-updates"
 )
+
+// PoolUpdates reports whether only the test pool updates this kit. The pool
+// restores a kit to the software it recorded, so an update the kit takes on its
+// own would put it off that record. The pool's updater adds the file. A person
+// can still install an update from Settings.
+func PoolUpdates() bool {
+	_, err := os.Stat(poolUpdatesPath)
+	return err == nil
+}
 
 const maxFile = 4096
 
