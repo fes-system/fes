@@ -23,7 +23,7 @@ module fast68k_mem import fast68k_pkg::*; (
     output logic [63:0]  n_line, output logic n_direct, output logic [31:0] n_data,    // n_direct: the operand came past the cache
     output logic [3:0]   n_hit_e, n_hit_o,
     output logic         n_nc, output logic [31:12] n_page, n_page4, output logic n_split,
-    output logic         n_fault, output logic [31:0] fault_at, output logic [15:0] fault_ssw,
+    output logic         n_fault, n_late, output logic [31:0] fault_at, output logic [15:0] fault_ssw,
     // W: a store
     input  logic         w_st, w_nc, w_split, input loc_t wl, input logic [31:12] w_page, w_page4, input logic [3:0] w_hit_e, w_hit_o, input logic [31:0] w_data,
     output logic         w_wait,
@@ -100,8 +100,8 @@ module fast68k_mem import fast68k_pkg::*; (
     end
     assign ttr = tt0 ? ta : tb;
     // Without translation fetch gets its answer at once.
-    logic tack_q;
-    assign tack = treq && plain_i || tack_q; assign tpage = plain_i ? taddr[31:12] : pa; assign tany = plain_i || pany; 
+    logic tack_q, sv;
+    assign tack = treq && plain_i && !sv || tack_q; assign tpage = plain_i ? taddr[31:12] : pa; assign tany = plain_i || pany; 
     // Table search
     logic [1:0] level; logic wp; logic [31:0] desc, want; logic [31:2] pra; logic [3:0] prd_hit; logic indirect; logic is_test;
     wire [3:0] same;
@@ -111,7 +111,7 @@ module fast68k_mem import fast68k_pkg::*; (
     logic [3:0] hits, dirt, valid; logic [1:0] scope; logic push_it;
     always_comb for (int i = 0; i < 4; i++) begin valid[i] = pq[i][line[5]][20]; hits[i] = valid[i] && pq[i][line[5]][19:0] == line[31:12]; dirt[i] = dirty[i][line[5]] && valid[i]; end
     // Single accesses past the cache: one engine for stores from W and for reads and descriptors.
-    logic sv, swe, ssplit, sdone, serr, sst; logic [31:0] sat, sdata; logic [31:12] spage4; logic [1:0] ssz, sn; logic [31:0] sgot;
+    logic swe, ssplit, sdone, serr, sst; logic [31:0] sat, sdata; logic [31:12] spage4; logic [1:0] ssz, sn; logic [31:0] sgot;
     assign w_wait = w_st && w_nc && sv;
     wire [1:0] slast = ssz == 2'd2 ? 2'd3 : ssz;
     wire [12:0] sbyte = {1'b0, sat[11:0]} + 13'(sn);
@@ -196,8 +196,8 @@ module fast68k_mem import fast68k_pkg::*; (
         if (s == S_DESC1 && prd_hit == 0 && !asked) begin sgo = 1'b1; sgo_we = 1'b1; end
         if (s == S_SINGLE && !asked && !wb_req && n_ld) begin sgo = 1'b1; sgo_at = {n_page, nl.addr[11:0]}; sgo_sz = nl.sz; sgo_split = n_split; end
     end
-    task automatic refuse(input logic atc);
-        fault_at <= nl.addr; fault_ssw <= {4'd0, second, atc, 1'b0, !n_st, 1'b0, nl.sz == 2'd2 ? 2'd0 : nl.sz == 2'd1 ? 2'd2 : 2'd1, 2'd0, nl.s, 2'd1};
+    task automatic refuse(input logic atc);                            // the last refusal counts
+        fault_at <= nl.addr; fault_ssw <= {4'd0, second, atc, 1'b0, !(n_st && vw), 1'b0, nl.sz == 2'd2 ? 2'd0 : nl.sz == 2'd1 ? 2'd2 : 2'd1, 2'd0, nl.s, 2'd1};
     endtask
     wire split = need_e && need_o && nl.page4 != nl.addr[31:12] && nl.ei[11:5] == 0 && nl.oi[11:5] == '1;
     logic [1:0] pick;
@@ -209,7 +209,7 @@ module fast68k_mem import fast68k_pkg::*; (
         if (!hold_m) begin
             for (int i = 0; i < 4; i++) n_q[i] <= dq[i];
             n_hit_o <= match[ml.oi[5]]; n_hit_e <= match[ml.ei[5]];
-            ok <= 1'b0; n_direct <= 1'b0; n_nc <= 1'b0; n_fault <= 1'b0; n_split <= 1'b0;
+            ok <= 1'b0; n_direct <= 1'b0; n_nc <= 1'b0; n_fault <= 1'b0; n_late <= 1'b0; n_split <= 1'b0;
         end
         case (s)
             S_BOOT, S_FLUSH: begin
@@ -219,12 +219,12 @@ module fast68k_mem import fast68k_pkg::*; (
             S_IDLE: begin
                 second <= 1'b0; is_test <= 1'b0; asked <= 1'b0; n4 <= '0; wn <= '0; got <= '0; sweep <= '0;
                 if (n_miss && !flush) begin
-                    if (quiet && !xhold && !wb_req) begin
+                    if (quiet && !xhold && !wb_req && !sv) begin             // after the last write past the cache, too
                         s <= S_TR; who <= W_DATA; va <= miss_o ? nl.addr[31:12] : nl.page4; second <= !miss_o && split;
-                        vs <= nl.s; vw <= n_st; lva <= miss_o ? nl.addr[31:12] : nl.page4;
+                        vs <= nl.s; vw <= n_st && !n_late; lva <= miss_o ? nl.addr[31:12] : nl.page4;
                         line[11:5] <= miss_o ? nl.oi[11:5] : nl.ei[11:5];
                     end
-                end else if (cmd && !cmd_done && !wb_req) begin           // nothing else is in the pipeline
+                end else if (cmd && !cmd_done && !wb_req && !sv) begin           // nothing else is in the pipeline
                     scope <= cmd_scope; push_it <= cmd_op == C_PUSH || cmd_scope == 2'd1;
                     line <= {cmd_at[31:12], cmd_scope == 2'd1 ? cmd_at[11:5] : 7'd0};
                     va <= cmd_at[31:12]; vs <= cmd_s; vw <= cmd_op == C_PTESTW; who <= W_TEST;
@@ -293,7 +293,12 @@ module fast68k_mem import fast68k_pkg::*; (
             S_REFUSED: begin
                 s <= S_IDLE;
                 if (who == W_CODE) begin tack_q <= 1'b1; tfault <= 1'b1; end
-                else begin n_fault <= 1'b1; ok <= 1'b1; refuse(1'b1); end
+                else begin
+                    n_fault <= 1'b1; refuse(1'b1);
+                    // Read and written: the read may be allowed. Then the instruction does all but the write.
+                    if (n_ld && n_st && vw) begin n_late <= 1'b1; vw <= 1'b0; s <= S_TR; end
+                    else begin n_late <= 1'b0; ok <= 1'b1; end
+                end
             end
             // The address is known. Are the physical tags, too?
             S_FIND: begin
@@ -344,7 +349,7 @@ module fast68k_mem import fast68k_pkg::*; (
                     if (!sv && !wb_req) asked <= 1'b1;
                     if (asked && sdone) begin
                         ok <= 1'b1; n_direct <= 1'b1; n_data <= sgot; s <= S_FIN1;
-                        if (serr) begin n_fault <= 1'b1; second <= 1'b0; refuse(1'b0); end
+                        if (serr) begin n_fault <= 1'b1; second <= 1'b0; n_late <= 1'b0; refuse(1'b0); fault_ssw[8] <= 1'b1; end
                     end
                 end
             // CPUSH, CINV: go through the sets.
@@ -373,4 +378,11 @@ module fast68k_mem import fast68k_pkg::*; (
         endcase
         if (rst) begin s <= S_BOOT; sweep <= '0; wb_req <= 1'b0; got <= '0; victim <= '0; lru <= 1'b0; ok <= 1'b0; n_fault <= 1'b0; asked <= 1'b0; end
     end
+`ifdef DBG
+    always_ff @(posedge clk) begin
+        if (s == S_DESC) $display("walk who%0d %h s%0d w%0d level %0d at %h: %h hit %b", who, {va, 12'd0}, vs, vw, level, {pra, 2'b00}, desc, prd_hit);
+        if (s == S_REFUSED) $display("refused who%0d %h s%0d w%0d", who, {va, 12'd0}, vs, vw);
+        if (sv && u_ack && swe) $display("u write %h size %0d %h", u_addr, u_size, u_wdata);
+    end
+`endif
 endmodule

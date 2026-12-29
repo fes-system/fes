@@ -26,8 +26,10 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     logic cN, cV, cC, cZo, cZu, cX; logic [31:0] cR;
     wire z = cZu ? cZo : cR == 32'd0;
 
+    logic [31:1] w_pc, w_npc; logic w_exc; logic [31:0] w_res;
+
     // ID ------------------------------------------------------------------------------------
-    logic win_v; logic [15:0] head, win_x [5], ext [4]; logic [3:0] pre; logic [5:0] win_mark; logic [2:0] mark_at; logic [31:1] mark_target;
+    logic win_v; logic [15:0] head, win_x [5], ext [4]; logic [3:0] pre; logic [5:0] win_mark; logic [2:0] mark_at, len; logic [31:1] mark_target;
     logic [1:0] mark_ctr; logic mark_taken, take, take_mark, skip, redo; logic [3:0] win_len; logic [1:0] skip_n;
     logic redirect, restore, ras_push; logic [31:1] redirect_pc, ras_ret; logic [2:0] rp_c, rp_next;
     logic learn; logic [31:1] learn_pc, learn_target; logic [1:0] learn_kind, learn_ctr;
@@ -37,7 +39,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         .win_v, .win_op(head), .win_x, .win_pre(pre), .win_len, .win_mark, .mark_target, .mark_ctr, .mark_taken, .drop(take), .skip, .skip_n, .redo, .redo_len(len), .take_mark,
         .hold(slow_go || sq_busy), .pop(sq_pop), .word_v, .word_mark, .word, .put(sq_put), .put_op, .put_x, .put_len, .starved, .starved_at,
         .learn, .learn_pc, .learn_target, .learn_kind, .learn_ctr, .treq, .taddr, .tack, .tfault, .tany, .tpage, .mreq(i_req), .maddr(i_addr), .mack(i_ack), .mvalid(i_valid), .mdata(i_data));
-    logic [31:1] pc; logic [1:0] step; logic early, kill, eat, given; logic [2:0] len;     // given: the sequencer put it into the window
+    logic [31:1] pc; logic [1:0] step; logic early, kill, eat, given;     // given: the sequencer put it into the window
     logic more, direct; logic [31:0] target; uop_t du;
     // An index word of the long kind adds the base displacement's words.
     logic [15:0] ixw; logic [1:0] ixp, adj, adj_q;
@@ -88,7 +90,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     assign word_kill = sq_busy && word_v && word_mark && mark_taken && !kill && !flush;
     logic [3:0] words_n; always_ff @(posedge clk) words_n <= slow_go ? 4'd1 : words_n + 4'(sq_pop);
     assign words_at = pc + 31'(words_n);
-    logic learn_busy;
+    logic learn_busy, kill_quiet, d_call_q; logic [31:1] d_tgt_q, d_fall_q;
     always_ff @(posedge clk) begin
         if (!hold_d) begin
             d.v <= issue; d.u <= iu; d.last <= final_step;
@@ -112,7 +114,6 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         if (rst) begin pc <= '0; step <= '0; eat <= 1'b0; given <= 1'b0; d.v <= 1'b0; early <= 1'b0; kill <= 1'b0; end
     end
     // A direct branch that nobody predicted: the target is known one clock after ID, whatever RR does.
-    logic [31:1] d_tgt_q, d_fall_q, w_pc; logic d_call_q, kill_quiet;
     always_ff @(posedge clk) if (issue_f) begin d_tgt_q <= target[31:1]; d_fall_q <= fall[31:1]; d_call_q <= du.call; end
     wire killing = kill && !learn_busy && !flush;
     assign redirect = flush || early || (killing && !kill_quiet);     // the sequencer's instruction starts again through W
@@ -120,9 +121,9 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     assign restore = flush; assign ras_push = flush ? w.u.call && !w_exc : early && d_call_q; assign ras_ret = flush ? w.fall : d_fall_q;
     // The sequencer
     logic a7_we, ccr_we; logic [31:0] a7_d; logic [4:0] ccr_d; mmu_t mmu; logic cmd, cmd_s, cmd_done; cmd_t cmd_op; logic [1:0] cmd_scope; logic [31:0] cmd_at, cmd_sr;
-    exc_t wx; logic [31:0] wx_at; logic [15:0] wx_ssw; logic w_exc, wx_done;
+    exc_t wx; logic [31:0] wx_at; logic [15:0] wx_ssw; logic wx_done;
     logic y_st, w_taken;
-    assign drained = !(d.v || a.v || m.v || n.v || x.v || w.v || flush || flush_q); logic flush_q; always_ff @(posedge clk) flush_q <= flush;
+    logic flush_q; assign drained = !(d.v || a.v || m.v || n.v || x.v || w.v || flush || flush_q); always_ff @(posedge clk) flush_q <= flush;
     assign idle = drained && begins && !early && !kill;
     fast68k_seq seq (.clk, .rst, .start(slow_go), .start_op(head), .pc, .flush, .idle, .issued((issue_f || slow_go) && begins), .retired(retired && !w_exc), .retired_jump(w.u.br != B_NONE && w_taken), .rpc,
         .busy(sq_busy), .block(sq_block), .word_v, .word_bad(word_mark && mark_taken), .word, .starved, .starved_at, .pop(sq_pop),
@@ -133,7 +134,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
 
     // RR ------------------------------------------------------------------------------------
     logic [31:0] fa [8];                     // An as AG sees it
-    logic [31:0] ag_upd, x_res, w_res, w_upd, x_a, x_b; logic x_plain, x_slow;
+    logic [31:0] ag_upd, x_res, w_upd, x_a, x_b; logic x_plain, x_slow;
     logic [31:0] base_v, idx_v; logic base_s, idx_s, ua_s;
     function automatic logic late(input pipe_t p, input logic [4:0] r); late = p.v && p.u.wr && p.u.rd == r; endfunction
     function automatic logic [31:0] pick(input logic [4:0] r);
@@ -211,7 +212,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     assign mfb = m.u.upd && m.u.rb == {2'b01, m.u.ua} ? F_NUPD : from(m.u.rb);          // ADDA (An)+,An adds to the new An
 
     // M2 ------------------------------------------------------------------------------------
-    fwd_t nfa, nfb, nsf; logic n_sf, n_latched; logic [31:0] n_la, n_lb, n_ls; logic [31:0] sfx; logic [2:0] n_lane [4]; logic [3:0] n_keep; logic n_sx;
+    fwd_t nfa, nfb, nsf; logic n_sf, n_latched; logic [31:0] n_la, n_lb, n_ls; logic [31:0] sfx, opa_r, opb_r, sfv; logic [2:0] n_lane [4]; logic [3:0] n_keep; logic n_sx;
     always_ff @(posedge clk) begin
         if (!hold_m) begin
             n <= m; n.v <= m.v && !mconf; nl <= ml; n_upd <= m_upd;
@@ -221,8 +222,8 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         end else if (!xhold && !n_latched) begin n_latched <= 1'b1; n_la <= opa_r; n_lb <= opb_r; n_ls <= sfv; end
         if (flush || rst) n.v <= 1'b0;
     end
-    logic [63:0] n_line; logic n_direct, n_nc, n_split, n_fault; logic [31:0] n_data, fault_at; logic [31:12] n_page, n_page4; logic [15:0] fault_ssw; logic [3:0] n_hit_e, n_hit_o;
-    logic [31:0] n_raw, n_load, opa_r, opb_r, sfv;
+    logic [63:0] n_line; logic n_direct, n_nc, n_split, n_fault, n_late; logic [31:0] n_data, fault_at; logic [31:12] n_page, n_page4; logic [15:0] fault_ssw; logic [3:0] n_hit_e, n_hit_o;
+    logic [31:0] n_raw, n_load;
     function automatic logic [31:0] fv(input fwd_t f, input logic [4:0] r);
         case (f)
             F_XRES: fv = x_res; F_WRES: fv = w_res; F_YRES: fv = y_res; F_ZRES: fv = z_res; F_XUPD: fv = x_upd; F_WUPD: fv = w_upd; F_NUPD: fv = n_upd;
@@ -238,16 +239,16 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     end
 
     // EX ------------------------------------------------------------------------------------
-    typedef struct packed {logic nc, split; logic [31:12] page, page4; logic [3:0] he, ho; logic fault; logic [31:0] at; logic [15:0] ssw;} way_t;
+    typedef struct packed {logic nc, split; logic [31:12] page, page4; logic [3:0] he, ho; logic fault, late; logic [31:0] at; logic [15:0] ssw;} way_t;
     way_t xi, wi;
     logic [31:0] alu_r, md_r; logic fn, fv_, fc, fzo, fzu, fxw, md_n, md_z, md_v, md_c, md_x, md_t; logic cond, md_done, md_kept, md_go, md_busy, w_wait;
     always_ff @(posedge clk) if (!xhold) begin
         x <= n; x.v <= n.v && !mhold && !flush && !rst; xl <= nl; x_upd <= n_upd;
-        xi <= '{nc: n_nc, split: n_split, page: n_page, page4: n_page4, he: n_hit_e, ho: n_hit_o, fault: n_fault, at: fault_at, ssw: fault_ssw};
+        xi <= '{nc: n_nc, split: n_split, page: n_page, page4: n_page4, he: n_hit_e, ho: n_hit_o, fault: n_fault, late: n_late, at: fault_at, ssw: fault_ssw};
         x_a <= n.u.a == S_MEM ? n_load : n.u.a == S_REG ? (n_latched ? n_la : opa_r) : n.u.imm;
         x_b <= n.u.b == S_MEM ? n_load : n.u.b == S_IMM ? n.u.imm : n_latched ? n_lb : opb_r;
         x_plain <= n.u.a == S_MEM && n.u.op == A_MOVE && n.u.wl; x_slow <= n.u.op[5];
-        md_go <= n.u.op[5] && !n_fault; md_busy <= 1'b0; md_kept <= 1'b0;
+        md_go <= n.u.op[5] && (!n_fault || n_late); md_busy <= 1'b0; md_kept <= 1'b0;
     end else begin md_busy <= 1'b1; md_kept <= md_kept || (md_done && md_busy); end
     wire [1:0] x_sz = x.u.wl ? 2'd2 : x.u.sz;
     always_comb begin
@@ -262,7 +263,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     assign xhold = (x.v && md_go && !((md_done && md_busy) || md_kept)) || w_wait;
     wire [31:0] raw = md_go ? md_r : alu_r;
     assign x_res = x.u.call && x.u.br == B_IND ? x.u.imm : x_sz == 2'd2 || x.u.st ? raw : x_sz == 2'd1 ? {x_b[31:16], raw[15:0]} : {x_b[31:8], raw[7:0]};
-    logic x_taken, x_mis; logic w_mis; exc_t x_exc; logic [31:1] w_npc;
+    logic x_taken, x_mis; logic w_mis; exc_t x_exc;
     always_comb begin
         x_taken = x.u.br == B_COND ? cond : x.u.br == B_DBCC ? !cond && x_b[15:0] != 0 : x.u.br != B_NONE;
         case (x.u.br)
@@ -275,10 +276,13 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
             x.u.tr == T_COND && cond ? X_TRAPV : x_taken && (x.u.br == B_IND ? x_a[0] : x.odd) ? X_ODD : X_NONE;
     end
 
+    // A refused write that is an instruction's last step: the frame has the write, and the instruction is over.
+    wire x_done = x.u.st && x.last && !x.u.probe && (!x.u.ld || xi.late);
+    logic w_done; always_ff @(posedge clk) if (!xhold) w_done <= x_done;
     // W -------------------------------------------------------------------------------------
     exc_t w_x;
     assign wx = w.v ? w_x : X_NONE; assign w_exc = wx != X_NONE; assign wx_at = wi.at; assign wx_ssw = wi.ssw;
-    assign wx_done = w_x == X_DATA && w.u.st && w.last && !w.u.probe;          // the frame has the write, and the instruction is over
+    assign wx_done = w_x == X_DATA && w_done;
     assign flush = w.v && w_mis && !xhold;
     assign w_pc = w_exc ? rpc : w_npc;
     assign rp_next = rp_c - 3'(w.v && w.u.call && !w_exc) + 3'(w.v && w.u.ret && !w_exc);
@@ -289,7 +293,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         if (!xhold) begin
             w <= x; w.v <= x.v && !flush && !halted; w_res <= x_res; w_upd <= x_upd; wl <= xl; wi <= xi; w_x <= x_exc; w_mis <= x_mis || x_exc != X_NONE; w_taken <= x_taken;
             w_npc <= x.u.br == B_IND ? x_a[31:1] : x_taken ? x.tgt : x.fall;
-            if (x.v && !flush && !xi.fault && x.u.tr != T_AGAIN && x.u.tr != T_FETCH) begin
+            if (x.v && !flush && (!xi.fault || x_done) && x.u.tr != T_AGAIN && x.u.tr != T_FETCH) begin
                 if (x.u.fl) begin
                     if (md_go) begin cN <= md_n; cV <= md_v; cC <= md_c; cZu <= 1'b1; cZo <= md_z; end
                     else begin
@@ -325,7 +329,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     assign learn_ctr = !w.pmark || w.u.br == B_ALWAYS || w.u.br == B_IND ? 2'd2 + 2'(w.u.br != B_COND) : w_taken ? w.pctr + 2'(w.pctr != 2'd3) : w.pctr - 2'(w.pctr != 2'd0);
 
     fast68k_mem mem (.clk, .rst, .ag_at, .ag_at4, .hold_a, .hold_m, .m_st(m.u.st), .ml, .n_v(n.v), .n_ld(n.u.ld), .n_st(n.u.st), .n_probe(n.u.probe), .nl, .quiet(!x.v && !w.v && !y_st), .flush, .xhold, .busy(mhold),
-        .n_line, .n_direct, .n_data, .n_hit_e, .n_hit_o, .n_nc, .n_page, .n_page4, .n_split, .n_fault, .fault_at, .fault_ssw,
+        .n_line, .n_direct, .n_data, .n_hit_e, .n_hit_o, .n_nc, .n_page, .n_page4, .n_split, .n_fault, .n_late, .fault_at, .fault_ssw,
         .w_st(w.v && w.u.st && !w.u.probe && !w_exc), .w_nc(wi.nc), .w_split(wi.split), .wl, .w_page(wi.page), .w_page4(wi.page4), .w_hit_e(wi.he), .w_hit_o(wi.ho), .w_data(w_res), .w_wait,
         .mmu, .sup(tsup), .treq, .taddr, .tack, .tfault, .tany, .tpage, .cmd, .cmd_op, .cmd_scope, .cmd_at, .cmd_s, .cmd_done, .mmusr(cmd_sr), .look, .look_nc,
         .d_req, .d_we, .d_addr, .d_wdata, .d_ack, .d_valid, .d_data, .u_req, .u_we, .u_addr, .u_size, .u_wdata, .u_ack, .u_err, .u_rdata);

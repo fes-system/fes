@@ -6,12 +6,11 @@ module fast68k_slow import fast68k_pkg::*; (
     input  logic clk, rst, start, input alu_t op, input logic [1:0] sz, input logic [31:0] a, b, imm, input logic xi, zi,
     output logic done, output logic [31:0] r, output logic n, z, v, c, xo, trap
 );
-    logic [31:0] pa, pb, lat, k; logic [1:0] ps; alu_t po; logic [7:0] t; logic px, pz, live;
+    logic [31:0] pa, pb, lat, k; logic [1:0] ps; alu_t po; logic [7:0] t; logic px, pz, live, nov;
     logic zs, zov, zval;                                             // Z only ever cleared; Z known already
     wire [31:0] rz = ps == 2'd0 ? {24'd0, r[7:0]} : ps == 2'd1 ? {16'd0, r[15:0]} : r;
     assign z = zov ? zval : rz == 0 && (!zs || pz);
     assign n = zov && po != A_CMP2 ? nov : ps == 2'd0 ? r[7] : ps == 2'd1 ? r[15] : r[31];
-    logic nov;
     function automatic logic top(input logic [31:0] i, input logic [1:0] s); top = s == 2'd0 ? i[7] : s == 2'd1 ? i[15] : i[31]; endfunction
     function automatic logic [31:0] high(input logic [31:0] i, input logic [1:0] s); high = s == 2'd0 ? {i[7:0], 24'd0} : s == 2'd1 ? {i[15:0], 16'd0} : i; endfunction
 

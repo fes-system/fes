@@ -335,20 +335,20 @@ module fast68k_seq import fast68k_pkg::*; (
         ulast = fin || s == S_FETCH;
     end
     // Going back into the window
+    logic mdst;                                                        // MOVE: EAT is the destination
     assign put = s == S_PUT;
     assign put_op = k == K_MOVE ? (put_step ? (mdst ? {op[15:12], 6'o72, op[5:0]} : op) : mdst ? {op[15:12], 6'o72, op[5:0]} : {op[15:6], 6'o27}) : {op[15:6], 6'o27};
-    logic mdst;                                                        // MOVE: EAT is the destination
     logic mmem;                                                        // MOVE: the source is in TMP
     assign put_step = mmem && op[8:7] != 0; assign put_eat = mdst || !put_step;
     for (genvar i = 0; i < 3; i++) assign put_x[i] = sx[i];
 
+    logic [31:0] usp_n, msp_n, isp_n; logic want_ea; logic [31:1] epc_i, starved_q; wire [31:1] ipc_r = rpc;
     task automatic new_sr(input logic [15:0] v);                         // with the stack pointer that belongs to it
         a7_we <= 1'b1;
         a7_d <= !v[13] ? usp_n : v[12] ? msp_n : isp_n;
         usp <= usp_n; msp <= msp_n; isp <= isp_n;
         tr <= v[15:14]; sup <= v[13]; m <= v[12]; im <= v[10:8];
     endtask
-    logic [31:0] usp_n, msp_n, isp_n;
     assign usp_n = sup ? usp : a7; assign msp_n = sup && m ? a7 : msp; assign isp_n = sup && !m ? a7 : isp;
     task automatic except(input logic [7:0] v, input logic [3:0] f, input logic [31:1] p);
         s <= S_RUN; k <= K_EXC; ph <= '0; vec <= v; fmt <= f; epc <= p; irq_x <= 1'b0; in_exc <= 1'b1;
@@ -360,7 +360,6 @@ module fast68k_seq import fast68k_pkg::*; (
     task automatic words(input logic [1:0] n, input logic ea, input logic [5:0] mode, input logic [1:0] sz, input state_t then);
         npre <= n; pi <= '0; em <= mode; esz <= sz; er <= then; s <= n != 0 ? S_PRE : ea ? S_EA : then; want_ea <= ea;
     endtask
-    logic want_ea;
     always_ff @(posedge clk) begin
         a7_we <= 1'b0; ccr_we <= 1'b0; ic_clear <= 1'b0; ipl_q <= ipl; reset_out <= 1'b0;
         if (ipl == 3'd7 && ipl_q != 3'd7) nmi <= 1'b1;
@@ -464,8 +463,8 @@ module fast68k_seq import fast68k_pkg::*; (
                     K_STOP: if (go && ph == 0) begin new_sr(sx[0]); ccr_we <= 1'b1; ccr_d <= sx[0][4:0]; end
                     K_RTE: if (go) case (ph)
                         5'd3:
-                            if (t2[15:12] inside {4'd0, 4'd1, 4'd2, 4'd3, 4'd4, 4'd7}) begin
-                                a7_we <= 1'b1; a7_d <= a7 + (t2[15:12] <= 4'd1 ? 32'd8 : t2[15:12] == 4'd4 ? 32'd16 : t2[15:12] == 4'd7 ? 32'd60 : 32'd12); ph <= 5'd7;
+                            if (t2[15:12] inside {4'd0, 4'd1, 4'd2, 4'd3, 4'd7}) begin
+                                a7_we <= 1'b1; a7_d <= a7 + (t2[15:12] <= 4'd1 ? 32'd8 : t2[15:12] == 4'd7 ? 32'd60 : 32'd12); ph <= 5'd7;
                             end else except(8'd14, 4'd0, pc);
                         5'd7: ph <= 5'd4;
                         5'd4: begin new_sr(t0[15:0]); ccr_we <= 1'b1; ccr_d <= t0[4:0]; end
@@ -543,6 +542,5 @@ module fast68k_seq import fast68k_pkg::*; (
             tr <= '0; sup <= 1'b1; m <= 1'b0; im <= 3'd7; vbr <= '0; cacr <= '0; tc <= '0; itt0 <= '0; itt1 <= '0; dtt0 <= '0; dtt1 <= '0; sfc <= '0; dfc <= '0;
         end
     end
-    logic [31:1] epc_i, starved_q; wire [31:1] ipc_r = rpc;
     always_ff @(posedge clk) if (starved) starved_q <= starved_at;
 endmodule

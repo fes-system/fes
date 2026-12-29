@@ -31,7 +31,7 @@ module fast68k_front import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1) (
     typedef struct packed {logic v; logic [31:3] pc; logic [1:0] first;} fetch_t;
     logic [31:1] fpc; logic va;
     fetch_t b, c;
-    logic go, miss, refilling;
+    logic go, miss, refilling, left;
     // RAMs --------------------------------------------------------------------------------
     logic [79:0] way [4]; logic [22:0] tag [4]; logic [3:0] hit;
     logic fill_we; logic [1:0] fill_beat, victim; logic [31:5] fill_line; logic [79:0] fill_data; logic tag_we; logic tag_v;
@@ -70,18 +70,18 @@ module fast68k_front import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1) (
         if (btaken && be.kind == 2'd3) rp <= rp + 3'd1;
         if (c_miss || miss) begin b.v <= 1'b0; c.v <= 1'b0; end
         if (c_miss) begin fpc <= {c.pc, c.first}; miss <= 1'b1; end
-        if (tag_we && tag_v) miss <= 1'b0;
+        if (tag_we && tag_v || treq && tack && tfault && left) miss <= 1'b0;     // left: the program has jumped away since
         if (redirect) begin
             fpc <= redirect_pc; b.v <= 1'b0; c.v <= 1'b0;
             if (restore) rp <= ras_restore; else if (ras_push) rp <= rp - 3'd1;
             if (ras_push) ras[restore ? ras_restore : rp - 3'd1] <= ras_ret;
-            if (!refilling) miss <= 1'b0;
+            if (!refilling || (treq && tack && tfault)) miss <= 1'b0;
         end
         if (rst) begin fpc <= '0; b.v <= 1'b0; c.v <= 1'b0; miss <= 1'b1; rp <= '0; end      // the reset sequence ends with a redirect
     end
     // Refill: the translation, then four beats of eight bytes, each a clock in the length decoder first.
     // With the cache off a line serves until the next one is needed or the program jumps.
-    logic asked, known; logic [1:0] beat; logic [63:0] beat_q; logic beat_v, last_q; logic [31:12] page; logic stale, left;
+    logic asked, known; logic [1:0] beat; logic [63:0] beat_q; logic beat_v, last_q; logic [31:12] page; logic stale;
     always_comb for (int k = 0; k < 4; k++) fill_data[79 - 20 * k -: 20] = {predecode(beat_q[63 - 16 * k -: 16]), beat_q[63 - 16 * k -: 16]};
     assign treq = refilling && !known; assign taddr = fill_line;
     assign mreq = refilling && known && !asked; assign maddr = {page, fill_line[11:5]};
@@ -95,7 +95,7 @@ module fast68k_front import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1) (
         end
         if (treq && tack) begin
             known <= !tfault; page <= tpage; fill_any <= tany;
-            if (tfault) begin refilling <= 1'b0; refused <= 1'b1; end
+            if (tfault) begin refilling <= 1'b0; refused <= !left; end
         end
         if (mreq && mack) asked <= 1'b1;
         if (mvalid) beat <= beat + 2'd1;
