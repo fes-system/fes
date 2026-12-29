@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
@@ -567,8 +568,8 @@ type GamesFolderPlan struct {
 	Root     string               `json:"root"`
 	Systems  []GamesFolderPlanned `json:"systems"`
 	Unplaced int                  `json:"unplaced"`
-	// TimedOut: the host ran out of time listing the folder, and the plan
-	// holds only what it read.
+	// TimedOut: the folder stopped answering, and the plan holds only what
+	// was read by then.
 	TimedOut bool `json:"timed_out,omitempty"`
 }
 
@@ -584,9 +585,15 @@ type GamesFolderPlanned struct {
 	AlreadyAdded bool            `json:"already_added"`
 }
 
-// planFolderBudget bounds how long PlanGamesFolder lists folders; it stays
-// under the launcher's wait (hostclient's launch timeout, 60 s).
-const planFolderBudget = 40 * time.Second
+// PlanFilesSeen is how many files the plan of root under way has seen, and
+// whether there is one.
+func (s *Service) PlanFilesSeen(root string) (int, bool) {
+	seen, ok := s.planFiles.Load(filepath.Clean(strings.TrimSpace(root)))
+	if !ok {
+		return 0, false
+	}
+	return int(seen.(*atomic.Int64).Load()), true
+}
 
 // PlanGamesFolder sorts one games folder into systems, by folder name and
 // then by file type, without changing anything. root must be an absolute
@@ -615,11 +622,10 @@ func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolder
 		}
 		sort.Strings(exts[sys])
 	}
-	// A share answers each listing slowly: plan what can be read in time,
-	// so the launcher's request gets an answer.
-	planCtx, cancel := context.WithTimeout(ctx, planFolderBudget)
-	defer cancel()
-	plan := systems.PlanFolder(planCtx, clean, order, exts, defaultSuggestionMaxCount)
+	seen := new(atomic.Int64)
+	s.planFiles.Store(clean, seen)
+	defer s.planFiles.CompareAndDelete(clean, seen)
+	plan := systems.PlanFolder(ctx, clean, order, exts, defaultSuggestionMaxCount, func(files int) { seen.Store(int64(files)) })
 	configured := s.libraryRootsSnapshot()
 	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced, TimedOut: plan.TimedOut}
 	for _, p := range plan.Systems {

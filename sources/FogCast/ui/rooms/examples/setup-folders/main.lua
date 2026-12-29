@@ -35,7 +35,8 @@ local generation = 0
 local note = ""          -- an error or notice in place of the subtitle
 local busy = false       -- a save, plan or mount is under way
 local planning = nil     -- the folder being planned, until its answer comes
-local cut_short = nil    -- the place whose plan ran out of time, for the Found screen
+local cut_short = nil    -- the place that stopped answering during its plan, for the Found screen
+local plan_wait, polling_plan = 0, false
 
 local function changed() generation = generation + 1 end
 
@@ -84,7 +85,7 @@ local function said(err)
   s = s:gsub("^host API %d+ [%u_]+: ", ""):gsub("^host API status %d+$", "The FES didn't answer.")
   -- A request that ran out of time says so in Go's words.
   if s:find("deadline exceeded", 1, true) or s:find("Client.Timeout", 1, true) then
-    return "That took too long to answer. Try again, or pick a folder further in."
+    return "That took too long to answer. Check that the network share or drive is still on, then try again."
   end
   return s
 end
@@ -168,6 +169,27 @@ local function games_by_system()
     return a.system < b.system
   end)
   return list, total
+end
+
+-- The scan's folders per system: what it reads now, then what it has read,
+-- then what waits.
+local SCAN_ORDER = { scanning = 1, done = 2, waiting = 4 }
+local function scan_progress_rows()
+  local list = {}
+  for sys, st in pairs(scan.by_system or {}) do
+    local detail = "Waiting"
+    if st.state == "scanning" then
+      detail = (st.checked or 0) > 0 and (thousands(st.checked) .. (st.checked == 1 and " file" or " files") .. " so far") or "Listing its files…"
+    elseif st.state ~= "waiting" then
+      detail = thousands(st.games) .. (st.games == 1 and " game" or " games")
+    end
+    list[#list + 1] = { system = sys, order = SCAN_ORDER[st.state] or 3, detail = detail }
+  end
+  table.sort(list, function(a, b)
+    if a.order ~= b.order then return a.order < b.order end
+    return a.system < b.system
+  end)
+  return list
 end
 
 local function unsorted_count()
@@ -517,6 +539,13 @@ local function replace_folder(path, r)
   end)
 end
 
+-- A big folder on a slow share takes minutes: the rising count shows that
+-- it is getting somewhere, and B stops it.
+local function show_plan_progress(files)
+  note = "Looking through " .. place_name(planning.path) .. "…  " .. (files > 0 and (thousands(files) .. (files == 1 and " file" or " files") .. " so far.  ") or "") .. "B stops."
+  changed()
+end
+
 -- Use this folder: sort it into systems and add those folders.
 local function use_folder(path)
   if busy then return end
@@ -526,10 +555,11 @@ local function use_folder(path)
     return
   end
   busy = true
-  note = "Looking through " .. place_name(path) .. "…"
-  changed(); publish()
-  local want = {}
+  local want = { path = path }
   planning = want
+  plan_wait = 0
+  show_plan_progress(0)
+  publish()
   library.plan_folder(path, function(plan, err)
     if planning ~= want then return end -- left, or another plan started
     planning = nil
@@ -543,7 +573,7 @@ local function use_folder(path)
     if #(plan.systems or {}) == 0 then
       busy = false
       if plan.timed_out then
-        note = place_name(path) .. " took too long to look through. Pick a folder further in."
+        note = place_name(path) .. " stopped answering. Check that it is still on, then try again."
       else
         note = "FES found no games it knows in " .. place_name(path) .. ". Try another folder."
       end
@@ -849,13 +879,18 @@ local function activate_list()
 end
 
 local function back()
-  stop_planning()
+  if planning then
+    stop_planning()
+    note = "Stopped. Nothing was added."
+    changed(); publish()
+    return true
+  end
   if screen == "keys" then
     if keys.value == "" then close_keys() else delete_char(); changed() end
   elseif screen == "browse" and br and br.path ~= br.base then
     browse_to(br.path:match("^(.*)/[^/]+$") or br.base)
-  elseif screen ~= "scanning" then
-    go("ways")
+  else
+    go("ways") -- a scan goes on by itself
   end
   return true
 end
@@ -1035,6 +1070,19 @@ function update(dt)
         scan = sc or scan
         if not scan.running then go("found") return end
         changed()
+      end)
+    end
+    return
+  end
+  if planning then
+    plan_wait = plan_wait + dt
+    if plan_wait >= 0.5 and not polling_plan then
+      plan_wait = 0
+      polling_plan = true
+      local want = planning
+      library.plan_progress(want.path, function(files, err)
+        polling_plan = false
+        if planning == want and not err and (files or 0) > 0 then show_plan_progress(files) end
       end)
     end
     return
@@ -1324,10 +1372,11 @@ end
 
 local function legend()
   if screen == "keys" then return "A Type   B Delete   D-pad Move" end
+  if planning then return "B Stop" end
   if screen == "browse" then return "A Open   Y Type an address   B Back" end
   if screen == "shares" then return "A Open   Y Sign in   B Back" end
   if screen == "found" then return "A Choose   B Back   D-pad Move" end
-  if screen == "scanning" then return "Looking through your games…" end
+  if screen == "scanning" then return "B Leave it running" end
   if col ~= 4 then return "A Choose   Y Type an address   B Back   D-pad Move" end
   return "A Choose   B Back   D-pad Move"
 end
@@ -1428,10 +1477,10 @@ function draw()
     draw_keys(g, x + math.floor(w * 0.1), y, math.floor(w * 0.8))
   elseif screen == "scanning" then
     y = S.title(g, "LOOKING THROUGH YOUR GAMES", x, y, w)
-    y = S.text(g, note ~= "" and note or "FES is reading the folders you picked. This can take a minute for a big collection.", x, y, w, { color = t.secondary, max_lines = 2 }) + 6
+    y = S.text(g, note ~= "" and note or "FES is reading the folders you picked. A big collection takes a while; you can go on, and it carries on by itself.", x, y, w, { color = t.secondary, max_lines = 2 }) + 6
     local rows = {}
-    for _, row in ipairs((games_by_system())) do
-      rows[#rows + 1] = { name = system_label(row.system), detail = plural(row.games, "game") .. " so far", fam = system_art(row.system) }
+    for _, row in ipairs(scan_progress_rows()) do
+      rows[#rows + 1] = { name = system_label(row.system), detail = row.detail, fam = system_art(row.system) }
     end
     draw_list(g, x, y, w, buttons_y - 12, rows, 0)
     S.buttons(g, x, buttons_y, list, 1)
@@ -1445,7 +1494,7 @@ function draw()
     y = S.title(g, total > 0 and ("FES FOUND " .. thousands(total) .. " " .. (total == 1 and "GAME" or "GAMES")) or "NO GAMES FOUND YET", x, y, w)
     local where = ""
     if #places > 0 then where = "In " .. table.concat(places, ", ") .. ". " end
-    local sub = total > 0 and ((cut_short and ("FES ran out of time in " .. cut_short .. ": add any missing system's folder on its own.  ") or "") .. where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
+    local sub = total > 0 and ((cut_short and (cut_short .. " stopped answering part way: add any missing system's folder on its own.  ") or "") .. where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
     y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = cut_short and 3 or 2 }) + 4
     local rows = {}
     for _, row in ipairs(found_rows()) do

@@ -31,6 +31,7 @@ type fakeGamesPlaces struct {
 	// slowPlan makes a plan wait until its request ends; planStopped
 	// is closed then.
 	slowPlan    bool
+	planFiles   int
 	planStopped chan struct{}
 }
 
@@ -106,6 +107,14 @@ func (f *fakeGamesPlaces) PlanGamesFolder(ctx context.Context, root string) (hos
 		return hostclient.GamesFolderPlan{}, ctx.Err()
 	}
 	return plan, nil
+}
+
+// PlanFilesSeen counts up while the plan waits.
+func (f *fakeGamesPlaces) PlanFilesSeen(context.Context, string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.planFiles += 1698
+	return f.planFiles, nil
 }
 
 func gamesRoom(t *testing.T, svc Services) *Instance {
@@ -445,6 +454,35 @@ func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
 	case <-svc.planStopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the plan of the folder above kept running")
+	}
+}
+
+// A big folder shows how many files FES has seen, and B stops it and stays
+// in the folder.
+func TestSetupGamesCountsABigFolderAndBStopsIt(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares:      hostclient.NetworkShares{Supported: true},
+		servers:     []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		shareNames:  map[string][]string{"192.168.10.5": {"NES"}},
+		slowPlan:    true,
+		planStopped: make(chan struct{}),
+	}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "NAS\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "SHARES ON NAS", "NES\n")
+	press(t, r, "select")
+	waitText(t, r, "PICK A FOLDER ON NAS")
+	press(t, r, "select") // Use this folder: the plan waits
+	waitText(t, r, "1,698 files so far", "B stops.")
+	waitText(t, r, "3,396 files so far")
+	press(t, r, "back")
+	waitText(t, r, "Stopped. Nothing was added.", "PICK A FOLDER ON NAS")
+	select {
+	case <-svc.planStopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the plan kept running")
 	}
 }
 
