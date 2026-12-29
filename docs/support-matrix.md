@@ -43,7 +43,6 @@ Tiers are derived from role and media signals in the JSON and an owned-RTL activ
 | pc286 | Bring-up | Quartus | — | DOS, VGA, keys, ATA, speaker | [README](../sources/misteross/cores/fes-pc286/README.md) |
 | pc386 | Bring-up | Quartus | Quartus | disk, keys, mouse, HDMI | [README](../sources/misteross/cores/fes-pc386/README.md) |
 | PCP5 (DE25 diagnostic) | Bring-up | — | Quartus | U/V, x87, AT sim | [README](../sources/misteross/cores/fes-pcp5/README.md) |
-| CD-i 490 (DE25 development package) | Bring-up | — | Quartus | — | [README](../sources/misteross/cores/fes-cdi/README.md) |
 | `fes_i386_cpu` | Shared | — | — | — | [design](../sources/misteross/docs/i386-cpu-design.md) |
 | SH-4 / SH7091 | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/sh4/README.md) |
 | Dreamcast Holly | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/holly/README.md) |

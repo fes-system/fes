@@ -366,12 +366,12 @@ def fesos_input(path):
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'menu', 'z80', '6502', 'm68000', 'ramtest', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-         'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi')
+         'de25-combined', 'm68070', 'm68020', 'm68882', 'arm')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
 SIMULATION_ONLY_CORES = frozenset({'application', 'z80', '6502', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-                                   'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi'})
+                                   'de25-combined', 'm68070', 'm68020', 'm68882', 'arm'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -570,7 +570,7 @@ CORE_DIRECTORIES = {
     'fes-pong': ('pong',), 'pong': ('pong',),
     'fes-menu': ('menu',),
     'fes-ramtest': ('ramtest',), 'fes-pcxt': ('pcxt',), 'fes-pc386': ('pc386',),
-    'fes-pc286': ('pc286',), 'fes-pcp5': ('pcp5',), 'fes-cdi': ('cdi',),
+    'fes-pc286': ('pc286',), 'fes-pcp5': ('pcp5',),
 }
 # The shared session-display plane reuses these MENU scanout units and DDR model.
 # Other MENU implementation files remain owned solely by the idle core.
@@ -593,9 +593,9 @@ SHARED_RTL = {
     'fes_video_part_scanlines.v': ('application', 'pcxt'),
     'fes_display_plane.v': ('application', 'pc286', 'pc386', 'pcp5'),
     'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
-    'fes_display_cdc.v': ('application', 'pc286', 'pc386', 'pcp5', 'cdi'),
-    'pc386_atapi_media.sv': ('pc386', 'pcp5', 'cdi'),
-    'pc386_native_pcm.sv': ('pc386', 'pcp5', 'cdi'),
+    'fes_display_cdc.v': ('application', 'pc286', 'pc386', 'pcp5'),
+    'pc386_atapi_media.sv': ('pc386', 'pcp5'),
+    'pc386_native_pcm.sv': ('pc386', 'pcp5'),
 }
 # These i386 audit, oracle, corpus, RTL-check and timing helpers use the
 # existing FPGA software classification. The pc386 CPU profile reporter is
@@ -659,8 +659,6 @@ def fpga_cores(path):
                 return ('pcxt',), 'DE25 PC/XT package producer'
             if name == 'build_pc386_package.py':
                 return ('pc386',), 'DE25 pc386 package producer'
-            if name == 'build_cdi_package.py':
-                return ('cdi',), 'DE25 CD-i package producer'
             if name in ('build_hdmi_pr_shell_package.py', 'build_hdmi_pr_shell_release.py',
                         'build_hdmi_pr_persona_package.py'):
                 return ('pc386',), 'DE25 persistent HDMI+PR shell and core persona producer'
@@ -673,8 +671,6 @@ def fpga_cores(path):
             return ((owner,) if owner else ()) + ('pc386',), 'DE25 family HDMI+PR shell persona'
         if parts[2] == 'pcxt':
             return ('pcxt',), 'DE25 PC/XT integration and its derivations'
-        if parts[2] == 'cdi':
-            return ('cdi',), 'DE25 CD-i shell and its simulation'
         if parts[2] == 'pc386':
             if (relative.suffix in ('.v', '.sv', '.vh', '.svh')
                     or parts[3:] in (('derive.py',), ('sim.py',), ('build.py',))):
@@ -683,12 +679,12 @@ def fpga_cores(path):
         if parts[2:] == ('machine', 'sdram.py'):
             return ('pcxt',), 'DE25 board SDRAM controller derivation'
         if parts[2:] == ('machine', 'window_guard.py'):
-            return ('pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 HPS window guard derivation'
+            return ('pcxt', 'pc386', 'pcp5'), 'DE25 HPS window guard derivation'
         if parts[2] == 'machine':
             # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
             if parts[3:] == ('machine_pll.ip',):
                 return ('pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 standard machine PLL, shared with Dreamcast'
-            return ('pcxt', 'pc386', 'pcp5', 'cdi', 'de25-ramtest'), 'DE25 standard machine builder'
+            return ('pcxt', 'pc386', 'pcp5', 'de25-ramtest'), 'DE25 standard machine builder'
         if parts[2:] in (('ramtest', 'build.py'), ('ramtest', 'emif-b.tcl')):
             # The ramtest producer suite tests these; the Dreamcast build loads them.
             return ('de25-ramtest', 'sh4'), 'DE25 bank B EMIF helpers, shared with the Dreamcast build'
@@ -698,31 +694,31 @@ def fpga_cores(path):
                 # The Dreamcast producer captures both and its combined shell builds the menu pattern.
                 return ('menu', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 local display, menu, standard machine and Dreamcast consumers'
             if name == 'fes_menu_control.v':
-                return ('menu', 'pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 local display, menu and standard machine consumers'
+                return ('menu', 'pcxt', 'pc386', 'pcp5'), 'DE25 local display, menu and standard machine consumers'
             if name in ('fes_de25_hps_window_capture.v', 'fes_de25_raw_capture_dyn.v'):
-                return ('pcxt', 'cdi'), 'DE25 HPS DDR video capture consumers'
+                return ('pcxt',), 'DE25 HPS DDR video capture consumers'
             if name in ('fes_de25_hps_window.v', 'fes_de25_window_arbiter.v', 'fes_de25_window_unpack.v',
                         'window_arbiter_tb.cpp', 'window_fault_tb.cpp', 'window_hold_tb.cpp', 'window_hold_tb.v'):
-                return ('pc386', 'pcp5', 'cdi'), 'DE25 three-port HPS window consumers'
+                return ('pc386', 'pcp5'), 'DE25 three-port HPS window consumers'
             if name in ('fes_pcxt_core.v', 'fes_pcxt_firmware.v'):
                 return ('pcxt',), 'DE25 PC/XT machine shell'
             if (parts[3:] == ('generated', 'fes_firmware_upload.vh')
                     or name in ('fes_firmware_upload.v', 'fes_gp_crossing.v', 'fes_de25_machine_audio.v')):
-                return ('pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 standard machine shell'
+                return ('pcxt', 'pc386', 'pcp5'), 'DE25 standard machine shell'
             if (parts[3:] == ('generated', 'fes_de25_hps_window.vh')
                     or name in ('fes_de25_hps_window_control.v', 'window_control_tb.cpp')):
                 # Every DE25 machine's HPS DDR window, and the Dreamcast CPU HDMI capture.
-                return ('pcxt', 'pc386', 'pcp5', 'sh4', 'cdi'), 'DE25 HPS window consumers'
+                return ('pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 HPS window consumers'
             if (parts[3:] == ('generated', 'fes_de25_computer.vh')
                     or name == 'fes_de25_computer_transport.v'):
-                return ('pcxt', 'pc386', 'pcp5', 'cdi', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport consumers'
+                return ('pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport consumers'
             if name == 'fes_computer_mailbox.v':
-                return ('pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 computer mailbox consumers'
+                return ('pcxt', 'pc386', 'pcp5'), 'DE25 computer mailbox consumers'
             if name == 'fes_display_plane.v':
                 return ('pcxt', 'pc386', 'pcp5'), 'DE25 display-plane consumers'
         if (parts[2] in ('scanout', 'display', 'combined', 'hps', 'ip')
                 or parts[2:] in (('build.py',), ('quartus.lock',), ('producers', '__init__.py'))):
-            return ('menu', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4', 'cdi'), 'shared DE25 board, scanout, HPS and Quartus closure'
+            return ('menu', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'shared DE25 board, scanout, HPS and Quartus closure'
         return (), 'standalone DE25-Nano diagnostic; FPGA software tests; no existing core consumer'
     if relative.as_posix() == 'cores/fes-pong/rtl/pixel_pll.v':
         return ('pong', 'ramtest'), 'shared fixed-raster clock consumers'
@@ -790,19 +786,14 @@ def fpga_cores(path):
             if name == 'rtl/sdram/fes_sdram_de25_sweep.v':
                 return ('sdram', 'de25-ramtest'), 'swept-capture DE25 PHY, its bench and the DE25 RAM tester'
             if name == 'rtl/sdram/fes_sdram_de25.v':
-                return ('sdram', 'de25-ramtest', 'sh4', 'cdi'), 'shared SDRAM controller DE25 PHY, its bench and DE25 consumers'
+                return ('sdram', 'de25-ramtest', 'sh4'), 'shared SDRAM controller DE25 PHY, its bench and DE25 consumers'
             if name == 'rtl/sdram/fes_sdram.v':
-                return ('sdram', 'ramtest', 'de25-ramtest', 'sh4', 'cdi'), 'shared SDRAM controller, its bench and consumers'
+                return ('sdram', 'ramtest', 'de25-ramtest', 'sh4'), 'shared SDRAM controller, its bench and consumers'
             if name in ('sim/sdram/fes_sdram_chip.v', 'sim/sdram/fes_sdram_bench.v'):
-                return ('sdram', 'ramtest', 'sh4', 'cdi'), 'shared SDRAM timing model and its simulation consumers'
-            if name in ('rtl/sdram', 'sim/sdram'):
-                # The CD-i's core bench names both folders.
-                return ('sdram', 'ramtest', 'cdi'), 'shared SDRAM controller folders and their consumers'
+                return ('sdram', 'ramtest', 'sh4'), 'shared SDRAM timing model and its simulation consumers'
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
-        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] == 'rtl' and parts[3] == 'm68070':
-            return ('m68070', 'cdi'), 'original SCC68070 CPU, its bench and the CD-i machine'
-        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] == 'sim' and parts[3] == 'm68070':
-            return ('m68070',), 'original SCC68070 CPU bench'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'm68070':
+            return ('m68070',), 'original SCC68070 CPU and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'arm':
             return ('arm',), 'shared ARM processor and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'm68020':
@@ -874,8 +865,7 @@ def fpga_cores(path):
         if parts[1] == 'sim_fes_pc386.py':
             return ('pc386', 'pcp5'), 'AT simulation sources, firmware and DOS image'
         if parts[1] in ('sim_fes_application.py', 'sim_fes_menu.py', 'sim_fes_z80.py', 'sim_fes_pcxt.py',
-                        'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py', 'sim_fes_m68070.py',
-                        'sim_fes_cdi.py'):
+                        'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py', 'sim_fes_m68070.py'):
             core = parts[1][len('sim_fes_'):-len('.py')]
             return (core,), core + ' simulation recipe'
         if parts[1] == 'fes_68070_oracle.py':
@@ -950,22 +940,12 @@ BENCH_INPUTS = {
         'fes_68070_cpu.sv', 'fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_uart.sv',
         'fes_68070_i2c.sv', 'fes_68070_dma.sv')} | {
         COMMON + 'sim/m68070/cpu_tb.cpp', COMMON + 'sim/m68070/part_tb.cpp'}),
-    # The CD-i machine bench compiles the whole SCC68070, so a change to it
-    # runs that bench as well as the processor's own. Its DE25 shell sim
-    # compiles the three-port HPS window, its guard derivation, the ATAPI CD unit
-    # and the sound record.
-    'cdi': frozenset(COMMON + 'rtl/m68070/' + name for name in (
-        'fes_68070_cpu.sv', 'fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_uart.sv',
-        'fes_68070_i2c.sv', 'fes_68070_dma.sv')) | frozenset('boards/de25nano/shared-rtl/' + name for name in (
-        'fes_de25_hps_window.v', 'fes_de25_window_arbiter.v', 'fes_de25_window_unpack.v')) | {
-        'boards/de25nano/machine/window_guard.py',
-        COMMON + 'rtl/pc386_atapi_media.sv', COMMON + 'rtl/pc386_native_pcm.sv'},
 }
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {
     'ramtest': 'de25-ramtest', 'ramtest_managed': 'de25-ramtest', 'clktest': 'de25-clktest', 'pcp5': 'pcp5',
     'dreamcast': 'sh4', 'x87': 'de25-x87',
-    'pcxt': 'pcxt', 'pc386': 'pc386', 'cdi': 'cdi',
+    'pcxt': 'pcxt', 'pc386': 'pc386',
 }
 
 
