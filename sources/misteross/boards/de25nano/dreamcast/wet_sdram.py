@@ -198,9 +198,8 @@ PROFILE_FIELDS={
     'dreamcast_aica_wave_service':'experimental-open-dma-v1',
     'cpu_clock_hz':200000000,
     'holly_clock_hz':100000000,
+    'seed':4,
 }
-SEED=4
-PLAYABLE_SEED=5
 EXCLUDED={'dreamcast_gapc_diagnostic','aica_live_trace_ram','aica_live_trace_rtl_sha256',
           'gdrom_copy_publish','gdrom_copy_publish_rtl_sha256'}
 
@@ -208,8 +207,7 @@ EXCLUDED={'dreamcast_gapc_diagnostic','aica_live_trace_ram','aica_live_trace_rtl
 def profile_identity(record):
     """Check the selected wet scope against the authenticated build record."""
     params=record['parameters']
-    seed=PLAYABLE_SEED if 'dreamcast_playable' in params else SEED
-    need(params.get('seed')==seed and all(params.get(k)==v for k,v in PROFILE_FIELDS.items()) and not EXCLUDED.intersection(params),
+    need(all(params.get(k)==v for k,v in PROFILE_FIELDS.items()) and not EXCLUDED.intersection(params),
          'record is not the fixed wet wave profile')
     rev,design=record['revision'],record['identities']['design']
     need(re.fullmatch(r'[0-9a-f]{40}',rev) and re.fullmatch(r'[0-9a-f]{64}',design),

@@ -57,8 +57,7 @@ def records(*, city_renderer=True):
 
     def record(**overrides):
         return managed.build_record(scanout, "https://github.com/fes-system/fes.git", "1" * 40, tools,
-                                    {"toolchain": "quartus"}, managed.wet_wip_seed(overrides.get("playable")),
-                                    **(flags | overrides))
+                                    {"toolchain": "quartus"}, 4, **(flags | overrides))
     wet = {"wet_wip_profile": managed.WET_WIP_PROFILE, "pfg_native_identity": version + "2" * 64,
            "city_renderer": city_renderer, "city_preserve_ta_reset": city_renderer}
     return record, wet, flags

@@ -54,10 +54,6 @@ LOADER_HOST_HPS_ONLY = signoff.LOADER_HOST_HPS_ONLY
 JTAG_LOADER_IP = "dreamcast_emif_b_loader_jtag"
 
 
-def wet_wip_seed(playable):
-    return signoff.PLAYABLE_SEED if playable else WET_WIP_SEED
-
-
 def validate_wet_wip_profile(profile, seed, options, *, action=None, package=False):
     mmu_off = options.get("mmu_off", False)
     if options.get("playable") and not (
@@ -70,7 +66,7 @@ def validate_wet_wip_profile(profile, seed, options, *, action=None, package=Fal
                          options.get("lean_telemetry") and
                          (options.get("jtag_loader") is False or options.get("no_jtag_loader")))):
         raise ValueError("MMU-off requires the lean minimal City project or synthesis with the HPS-only loader")
-    if profile is not None and (profile != WET_WIP_PROFILE or seed != wet_wip_seed(options.get("playable")) or
+    if profile is not None and (profile != WET_WIP_PROFILE or seed != WET_WIP_SEED or
             not all(options.get(flag) is True for flag in WET_WIP_FLAGS
                     if not (mmu_off and flag == "mmu_cam_m20k")) or
             any(options.get(flag, False) for flag in WET_WIP_EXCLUDED) or
@@ -977,8 +973,8 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
 
 BURST_STAGED_QSF = "ad2eeafc9210f2bfbefdc71a3f8ed6f61deac454fbae5cc2f0c743757cf76dcd"
 BURST_FITTED_QSF = "1c82bfb543c023b243836e5f5322933e90d68ae57fb1b75af90ada7ec51977dc"
-PLAYABLE_STAGED_QSF = "1f9dac5b7ce0c4d297a9c6cb9b2ce5dd2a3c985718393ad8f8beeda8b5c92cd6"
-PLAYABLE_FITTED_QSF = "9bf325408eb32677d3712f45d889e395e8c400f3684d127d3e22631906865b34"
+PLAYABLE_STAGED_QSF = "5639066b5515e09086febd1f82a19924a6ad02dd40aa1457c6d133420e2ef722"
+PLAYABLE_FITTED_QSF = "e9b0fc0ad5df2cb5dcbae970447342f19378677c478880b9ad4fbbb9b450de1d"
 
 
 def burst_assignments(playable):
@@ -2029,12 +2025,12 @@ def parse_args(argv=None):
     if args.holly_city and not wet:
         parser.error("--holly-city requires --wet-wip-profile")
     if wet:
-        if (args.package or args.seed not in (None, wet_wip_seed(args.playable)) or
+        if (args.package or args.seed not in (None, WET_WIP_SEED) or
                 any(getattr(args, flag, False) for flag in (*WET_WIP_FLAGS, *WET_WIP_EXCLUDED))):
             parser.error("--wet-wip-profile cannot be combined with individual design options or --package")
         for flag in WET_WIP_FLAGS:
             setattr(args, flag, not (args.mmu_off and flag == "mmu_cam_m20k"))
-        args.seed = wet_wip_seed(args.playable)
+        args.seed = WET_WIP_SEED
     elif args.seed is None:
         args.seed = 1
     if args.aica_live_trace_ram and (not (args.wip and args.aica_wave_service) or
