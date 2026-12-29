@@ -207,8 +207,9 @@ Hold controller 1 button A to restart the replay on release. The board
 outputs a quiet square wave while A is down. It is silent during playback.
 Use Stop before changing the cartridge.
 
-The machine clock (52.22 MHz) drives both the card and the FPGA LPDDR4 B
-AXI port. The reader takes the port after replay and all responses complete.
+The machine clock (52.22 MHz) drives the card, the FPGA LPDDR4 B AXI port
+and the AXI4-Lite calibration reader. Both ports use the same reset.
+The display takes the port after replay and all responses complete.
 It fetches five bursts of eight 256-bit beats per row, returning the same
 RGB565 pixels to native 640×480 capture and a two-line buffer for the
 74.25 MHz display clock. The 960×720 image is centred in 1280×720. The

@@ -27,14 +27,11 @@ module fes_sst1_managed #(
     input  logic [1:0] bresp, rresp,
     input  logic [255:0] rdata
 );
-    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    logic [1:0] calibrated_sync = 0;
     logic stopping, ready, port_lost;
     logic drained, scan_idle, fault, mem_fault, scan_fault, invalid;
     wire halted = hold || stopping;
     wire card_reset = reset || (halted && drained && scan_idle);
     always_ff @(posedge clk) begin
-        calibrated_sync <= {calibrated_sync[0],calibrated};
         if (reset) begin
             stopping <= 1;
             ready <= 0;
@@ -42,8 +39,8 @@ module fes_sst1_managed #(
         end else begin
             if (hold) stopping <= 1;
             else if (drained && scan_idle) stopping <= 0;
-            ready <= calibrated_sync[1] && controller_ready;
-            if (ready && (!calibrated_sync[1] || !controller_ready)) port_lost <= 1;
+            ready <= calibrated && controller_ready;
+            if (ready && (!calibrated || !controller_ready)) port_lost <= 1;
         end
     end
 

@@ -85,10 +85,14 @@ class ReplayFitTests(unittest.TestCase):
         files, _, _ = build.board.component_files(build, selected)
         wrapper, ports = build.memory_port(selected[build.memory.SHELL + build.memory.BOARD_RTL],
                                            build.memory.CONDUIT)
-        self.assertIn(b".clk(clock50)", wrapper)
+        self.assertIn(b".clk(ddram_clk), .reset_n(port_reset_n)", wrapper)
+        self.assertIn(b"axi4lite_reset_n_reset_n(port_reset_n)", wrapper)
+        self.assertNotIn(b"ninit_done", wrapper)
+        self.assertNotIn(b"fes_de25_top_reset", wrapper)
+        self.assertNotIn(b"cal_reset_n", wrapper)
         self.assertIn(b".reset_reset_n(port_reset_n)", wrapper)
         self.assertIn(b".fabric100_clk(ddram_clk)", wrapper)
-        self.assertIn(b".control50_clk(clock50)", wrapper)
+        self.assertIn(b".control50_clk(ddram_clk)", wrapper)
         self.assertLess(wrapper.index(b"wire [1:0] cal_rresp;"), wrapper.index(b".rdata_calibrated("))
         self.assertIn(b"cal_rdata[0] && cal_rresp == 2'b00", wrapper)
         tcl = files[build.COMPONENT + "_hw.tcl"].decode()
@@ -102,11 +106,11 @@ class ReplayFitTests(unittest.TestCase):
         self.assertIn(("port_reset_n", "Output", 1), ports)
         self.assertIn(("cal_reset_n", "Output", 1), build.memory.CONDUIT)
         top = "//`define ENABLE_LPDDR4B\nqsys_top soc_inst (\n);\nendmodule\n"
-        machine = build.memory.board_top(top, ports=ports, control50=build.FPGA_DDR_CONTROL50)
-        self.assertIn(".clock50(CLOCK0_50)", machine)
+        machine = build.memory.board_top(top, ports=ports, shared_clock=build.FPGA_DDR_SHARED_CLOCK)
+        self.assertNotIn(".clock50(", machine)
+        self.assertNotIn(".ninit_done(", machine)
+        self.assertIn(".ddram_clk(fpga_ddr_clk)", machine)
         self.assertIn(".clock50(CLOCK1_50)", build.memory.board_top(top))
-        with self.assertRaises(ValueError):
-            build.memory.board_top(top, control50="machine_clk")
 
     def test_triangle_rom_matches_the_offline_scene(self):
         with mock.patch.object(run, "replay_rom"), mock.patch.object(run, "verify"), \

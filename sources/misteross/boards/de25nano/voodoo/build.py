@@ -17,10 +17,9 @@ MINIMAL_SCANOUT = True
 MODELS = {"default": None}
 ASSIGNMENTS = ()
 FPGA_DDR_REFERENCE = False
-# Reserve the HVIO CLOCK1_50 input for the machine PLL. Sending that pin
-# into fabric as well routes the PLL reference over the core clock network.
-# Use the same board pin as Dreamcast for the 50 MHz AXI4-Lite interface.
-FPGA_DDR_CONTROL50 = "CLOCK0_50"
+# Reserve the HVIO reference pin for the machine PLL. Use its output for
+# both the 256-bit AXI port and the calibration status reader.
+FPGA_DDR_SHARED_CLOCK = True
 
 
 def load(path, name):
@@ -64,22 +63,23 @@ def project_files(sources):
 
 
 def memory_port(source, ports):
-    """Expose native AXI responses. Reset each port in its own clock domain."""
+    """Expose native AXI responses. Both ports use the machine clock and reset."""
     checked = ports[:3] + (("port_reset_n", "Output", 1),) + ports[4:] + (
         ("bresp", "Input", 2), ("rresp", "Input", 2), ("rlast", "Input", 1))
     body = source.decode()
-    # The ordinary MiSTer port uses CLOCK1_50 as its machine clock.
-    # Here the calibration reader needs a separate local release on CLOCK0_50.
     body = body[:body.index("// The board")] + (
-        "// SST-1, AXI reset shared with the managed machine, calibration on CLOCK0_50.\n"
+        "// SST-1, AXI4 and AXI4-Lite share the machine clock and reset.\n"
     ) + body[body.index("module fes_mister_lpddr_board"):]
     for before, after in (
+        ("    input  wire         clock50,\n", ""),
+        ("    input  wire         ninit_done,\n", ""),
         ("input  wire         cal_reset_n,", "input  wire         port_reset_n,\n"
          "    output wire [1:0]   bresp, rresp,\n    output wire         rlast,"),
-        ("wire port_reset_n;", "wire cal_reset_n;"),
-        ("fes_de25_top_reset port_reset (", "fes_de25_top_reset cal_reset ("),
-        (".clk(ddram_clk), .ninit_done(ninit_done)", ".clk(clock50), .ninit_done(ninit_done)"),
-        (".reset_n(port_reset_n)", ".reset_n(cal_reset_n)"),
+        ("    wire port_reset_n;\n    fes_de25_top_reset port_reset (\n"
+         "        .clk(ddram_clk), .ninit_done(ninit_done), .pll_locked(1'b1), .reset_n(port_reset_n)\n    );\n", ""),
+        (".clk(clock50), .reset_n(cal_reset_n)", ".clk(ddram_clk), .reset_n(port_reset_n)"),
+        (".control50_clk(clock50)", ".control50_clk(ddram_clk)"),
+        ("axi4lite_reset_n_reset_n(cal_reset_n)", "axi4lite_reset_n_reset_n(port_reset_n)"),
         ("wire [31:0] cal_rdata;", "wire [31:0] cal_rdata;\n    wire [1:0] cal_rresp;"),
         ("    wire [1:0] unused_bresp, unused_rresp;\n    wire unused_rlast;\n", ""),
         ("(unused_bresp)", "(bresp)"), ("(unused_rresp)", "(rresp)"), ("(unused_rlast)", "(rlast)"),

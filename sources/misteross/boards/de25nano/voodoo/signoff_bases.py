@@ -13,7 +13,7 @@ SOURCES = {
     'boards/de25nano/voodoo/fes_sst1_scanout.sv':
         '77d4aa22c4289f943536f7b2fe34e34d1cd0b8c3e41c2cd43b46446a0b1afe56',
     'boards/de25nano/mister_shell/fpga_ddr.py':
-        '4f767c4e0602a5df30b99cf2ec31cb68ed80a0c7bf89f45dad1f573d13f42453',
+        '0ae171608a14a6e4cc73f4a27614c027667675434f6935585d1b8aa0ca639815',
 }
 TOGGLE_ASSIGNMENT = ()
 DISPLAY = E + re.escape('replay|display|')

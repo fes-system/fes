@@ -48,15 +48,7 @@ foreach {label source expected head second} {
     set_false_path -from $launches -to $first_d
 }
 
-# LPDDR4 B calibration runs on CLOCK0_50. The controller's ready output
-# and the AXI bus itself are synchronous to the machine clock.
-set cal [get_registers {fpga_ddr|calibration|calibrated}]
-set cal_d [get_pins -compatibility_mode -nocase "${base}|replay|calibrated_sync\[0\]|d"]
-if {[get_collection_size $cal] != 1 || [get_collection_size $cal_d] != 1} {
-    error "DE25 SST-1 calibration synchronizer endpoints changed"
-}
-set_false_path -from $cal -to $cal_d
-
+# LPDDR4 B calibration and the controller both use machine_clk.
 # The row number is held from the request until the fill is acknowledged,
 # covering both request synchronizer stages and the following capture.
 set row_launch [get_registers "${base}|replay|display|request_y\[*\]"]
