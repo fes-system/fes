@@ -533,8 +533,7 @@ def grab(name, delay=2, settle_bad_shas=None, video=None):
     global VID
     url = video or VID
     if (os.environ.get("C_CORE_ID") == "mister.rshnatk"
-            and name in ("10-core", "11-core")
-            and str(url).startswith(("http://", "https://"))):
+            and name in ("10-core", "11-core")):
         url = ORIGIN + "/api/v1/session/frame?source=raw&format=png"
     # The physical capture remains available for MENU and speaker checks on
     # HDMI-equipped kits. The guest viewport uses the native capture API.
@@ -611,7 +610,7 @@ s = s.replace(old_ready, old_ready + """
               and (s1.get("w"), s1.get("h")) == (1280, 720)
               and s1.get("center_sha") not in bad
               and s1.get("center_sha") != (HOME or {}).get("center_sha"))
-    elif VID.startswith(("http://", "https://")):
+    elif os.environ.get("C_CORE_ID") == "mister.rshnatk" or VID.startswith(("http://", "https://")):
         ok = (bool(s1) and s1.get("settled") is True
               and (s1.get("w") or 0) > 0 and (s1.get("h") or 0) > 0
               and s1.get("center_sha") not in bad
