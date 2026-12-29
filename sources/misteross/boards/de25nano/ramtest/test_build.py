@@ -58,8 +58,6 @@ class RamtestBuildTests(unittest.TestCase):
         self.assertEqual(inputs["ramtest"]["physical_mmio"], "not-established")
         self.assertEqual(inputs["ramtest"]["runtime_admission"], "closed")
         self.assertTrue(inputs["ramtest"]["hps_memory_requires_kernel_grant"])
-        self.assertEqual((project / self.fixture.HPS).read_bytes(), self.files[self.fixture.HPS])
-        self.assertEqual((project / self.fixture.EMIF).read_bytes(), self.files[self.fixture.EMIF])
         self.assertEqual((project / self.fixture.BOOT).read_bytes(), self.files[self.fixture.BOOT])
         script = (project / "integrate-mailbox.tcl").read_text()
         self.assertIn("subsys_periph.fes_ramtest_hps_mem subsys_hps.f2sdram_adapter_axi4_sub", script)
