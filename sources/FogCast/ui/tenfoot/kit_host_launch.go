@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // A generated host entry is deliberately absent from ordinary library pages.
@@ -59,8 +60,18 @@ func (a *App) startKitHostEntryLocked(packageID, gameID, label string) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	coreID := a.installedCoreOfPackageLocked(packageID)
+	cores := a.localCores
 	go func() {
 		entry, err := a.client.PrepareLocalCoreEntry(ctx, packageID, gameID)
+		if isStaleRevision(err) {
+			// The core changed since the menu read the kit's inventory (Get
+			// More updated it): start the same game once with the package
+			// that is installed now, so the press that asked for it starts it.
+			if next := currentPackageOfCore(ctx, cores, coreID); next != "" && next != packageID {
+				entry, err = a.client.PrepareLocalCoreEntry(ctx, next, gameID)
+			}
+		}
 		if err == nil {
 			game, readErr := a.client.Game(ctx, entry.GameID)
 			err = readErr
@@ -76,8 +87,7 @@ func (a *App) startKitHostEntryLocked(packageID, gameID, label string) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.kitHostPreparing = false
-		var status *hostclient.HTTPStatusError
-		if errors.As(err, &status) && status.StatusCode == http.StatusConflict && strings.Contains(status.Error(), "STALE_REVISION") {
+		if isStaleRevision(err) {
 			// The core changed since the kit's inventory was read (an update
 			// or another selection): read it again so the next Play uses the
 			// package that is installed now.
@@ -87,6 +97,40 @@ func (a *App) startKitHostEntryLocked(packageID, gameID, label string) {
 		}
 		a.status = "Could not prepare " + label + ": " + err.Error()
 	}()
+}
+
+func isStaleRevision(err error) bool {
+	var status *hostclient.HTTPStatusError
+	return errors.As(err, &status) && status.StatusCode == http.StatusConflict && strings.Contains(status.Error(), "STALE_REVISION")
+}
+
+// installedCoreOfPackageLocked is the core id the kit inventory last listed
+// with packageID selected, or "".
+func (a *App) installedCoreOfPackageLocked(packageID string) string {
+	for coreID, pkg := range a.localInstalled {
+		if pkg == packageID {
+			return coreID
+		}
+	}
+	return ""
+}
+
+// currentPackageOfCore reads the kit inventory and returns coreID's selected
+// package, or "" when it can't tell.
+func currentPackageOfCore(ctx context.Context, cores rooms.LocalCores, coreID string) string {
+	if cores == nil || coreID == "" {
+		return ""
+	}
+	listed, err := cores.List(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, core := range listed {
+		if strings.TrimSpace(core.CoreID) == coreID {
+			return strings.TrimSpace(core.PackageID)
+		}
+	}
+	return ""
 }
 
 // completeHostLaunchHandoff starts a pending host launch after the menu display is paused.
