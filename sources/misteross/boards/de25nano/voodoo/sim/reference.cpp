@@ -1,0 +1,212 @@
+// Independent, untimed pixel check for the supported FBI subset. Recompute
+// each sample from the vertices and gradients directly with binary fractions.
+// No incremental plane walkers, beat packing or simulation signals here.
+#include "bench.hpp"
+#include <cmath>
+#include <cstring>
+
+namespace {
+struct Point {
+    double x, y;
+};
+
+struct Plane {
+    double start, dx, dy;
+};
+
+double parameter(uint32_t data, bool fp, int fraction) {
+    double scale = 1 << fraction;
+    if (fp) {
+        float value;
+        static_assert(sizeof(value) == sizeof(data));
+        std::memcpy(&value, &data, sizeof(value));
+        return std::trunc(value * scale) / scale;
+    }
+    if (fraction == 18) return int32_t(data) / scale;
+    int modulus = fraction == 4 ? 65536 : 16777216;
+    int raw = data & (modulus - 1);
+    return (raw >= modulus/2 ? raw - modulus : raw) / scale;
+}
+
+bool inside(Point p, Point a, Point b) {
+    double cross = (b.x-a.x)*(p.y-a.y) - (b.y-a.y)*(p.x-a.x);
+    if (cross != 0) return cross > 0;
+    return a.y == b.y ? a.x < b.x : a.y > b.y;
+}
+
+constexpr int bayer[4][4] = {
+    {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}
+};
+
+uint16_t pack(uint32_t colour, int x, int y, bool dither) {
+    auto channel = [&](int shift, int bits) {
+        int component = (colour >> shift) & 255;
+        if (dither) component += (bayer[y%4][x%4] >> (bits-4)) - (component >> bits);
+        return component >> (8-bits);
+    };
+    return channel(16, 5)*2048 + channel(8, 6)*32 + channel(0, 5);
+}
+
+struct Reference {
+    Memory image = Memory(3 * surface, untouched);
+    Textures texture = Textures(bank, 0xa5);
+    unsigned pixels = 0, front = 0, uploads = 0;
+    Point v[3]{};
+    Plane rgb[3]{}, st[2]{};
+    uint32_t regs[256]{};
+    uint32_t mode_t = 0, lod = 0, base = 0;
+
+    unsigned address(unsigned level, int x, int y) const {
+        int w = 256, h = 256;
+        ((lod & (1<<20)) ? h : w) >>= (lod >> 21) & 3;
+        unsigned offset = base * 8;
+        while (level--) {
+            offset += w*h;
+            w /= 2;
+            h /= 2;
+        }
+        x = mode_t & 64 ? std::clamp(x, 0, w-1) : x & (w-1);
+        y = mode_t & 128 ? std::clamp(y, 0, h-1) : y & (h-1);
+        return (offset + y*w + x) % bank;
+    }
+
+    int sample(double u, double v) const {
+        unsigned level = (lod >> 2) & 15;
+        auto coordinate = [&](Plane p) {
+            return (p.start + p.dx*u + p.dy*v) / (1 << level);
+        };
+        double s = coordinate(st[0]), t = coordinate(st[1]);
+        if (!(mode_t & 2)) return texture[address(level, std::floor(s), std::floor(t))];
+        s -= .5;
+        t -= .5;
+        int x = std::floor(s), y = std::floor(t);
+        int a = (s-x) * 16, b = (t-y) * 16;
+        int sum = 0;
+        for (int j = 0; j < 2; ++j)
+            for (int i = 0; i < 2; ++i)
+                sum += texture[address(level, x+i, y+j)] * (i ? a : 16-a) * (j ? b : 16-b);
+        return sum / 256;
+    }
+
+    uint32_t combine(int alpha, uint16_t old, int x, int y) const {
+        const auto mode = regs[0x110/4];
+        auto channel = [&](int shift, int bits, int dest) {
+            int fg = alpha;
+            if (regs[0x104/4] & 0x400)
+                fg = alpha * (1 + ((regs[0x144/4] >> shift) & 255)) / 256;
+            if (!(regs[0x10c/4] & 16)) return fg;
+            int bg = (dest << (8-bits)) + (dest >> (2*bits-8));
+            if (mode & (1<<19)) bg = std::max(0, bg - (bayer[y%4][x%4] >> (bits-4)));
+            return (fg * (alpha+1) + bg * (256-alpha)) / 256;
+        };
+        return (channel(16, 5, old >> 11) << 16) | (channel(8, 6, (old >> 5) & 63) << 8) |
+               channel(0, 5, old & 31);
+    }
+
+    void draw(bool fill, bool reverse) {
+        const auto mode = regs[0x110/4], path = regs[0x104/4];
+        const unsigned buffer = front ^ ((mode >> 14) & 1);
+        int x0 = 0, y0 = 0, x1 = width, y1 = height;
+        if (fill || (mode & 1)) {
+            x0 = (regs[0x118/4] >> 16) & 1023;
+            y0 = (regs[0x11c/4] >> 16) & 1023;
+            x1 = std::min<int>(x1, regs[0x118/4] & 1023);
+            y1 = std::min<int>(y1, regs[0x11c/4] & 1023);
+        }
+        const auto a = v[0], b = v[reverse ? 2 : 1], c = v[reverse ? 1 : 2];
+        if (!fill) {
+            x0 = std::max<int>(x0, std::floor(std::min({a.x, b.x, c.x})));
+            y0 = std::max<int>(y0, std::floor(std::min({a.y, b.y, c.y})));
+            x1 = std::min<int>(x1, std::ceil(std::max({a.x, b.x, c.x})));
+            y1 = std::min<int>(y1, std::ceil(std::max({a.y, b.y, c.y})));
+        }
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                Point p{x + .5, y + .5};
+                if (!fill && !(inside(p,a,b) && inside(p,b,c) && inside(p,c,a))) continue;
+                unsigned i = y * width + x;
+                if (fill && (mode & 0x400)) {
+                    image[2*surface+i] = regs[0x130/4];
+                    ++pixels;
+                }
+                if (!(mode & 0x200)) continue;
+                uint32_t colour = regs[(fill ? 0x148 : 0x144)/4];
+                if (!fill && (path & 0x4010) != 0x4010) {
+                    const bool adjust = path & (1 << 26);
+                    double u = adjust ? p.x - a.x : x - std::floor(a.x);
+                    double w = adjust ? p.y - a.y : y - std::floor(a.y);
+                    if (path & (1<<27)) {
+                        int alpha = sample(u,w);
+                        if (!alpha && (regs[0x10c/4] & 16)) continue;
+                        colour = combine(alpha, image[buffer*surface+i], x, y);
+                    } else {
+                        colour = 0;
+                        for (auto plane : rgb) {
+                            auto level = plane.start + u*plane.dx + w*plane.dy;
+                            colour = colour * 256 + unsigned(std::clamp(level, 0., 255.));
+                        }
+                    }
+                }
+                image[buffer*surface+i] = pack(colour, x, y, mode & 0x100);
+                ++pixels;
+            }
+        }
+    }
+
+    void write(Write w) {
+        if (w.addr >> 21 == 4) {
+            int x = ((w.addr & 511) >> ((mode_t >> 31) ? 0 : 1)) & ~3;
+            int y = (w.addr >> 9) & 255;
+            for (int i = 0; i < 4; ++i)
+                texture[address((w.addr >> 17) & 15, x+i, y)] = w.data >> (8*i);
+            ++uploads;
+            return;
+        }
+        if (w.addr >= 0x400000) return;
+        unsigned chips = (w.addr >> 10) & 15;
+        bool fbi = !chips || (chips & 1), tmu = !chips || (chips & 2);
+        unsigned r = w.addr & 0x3ff;
+        if (tmu && r == 0x300) mode_t = w.data;
+        if (tmu && r == 0x304) lod = w.data;
+        if (tmu && r == 0x30c) base = w.data;
+        if (fbi) {
+            regs[r/4] = w.data;
+            if (r == 0x128) front ^= 1;
+            if (r == 0x124) draw(true, false);
+            if (r == 0x80 || r == 0x100) draw(false, w.data >> 31);
+        }
+        if (r < 8 || r >= 0x100 || (r >= 0x80 && r < 0x88)) return;
+        unsigned offset = (r % 128)/4;
+        if (offset < 8) {
+            if (!fbi) return;
+            Point& p = v[(offset-2)/2];
+            (offset % 2 ? p.y : p.x) = parameter(w.data, r >= 128, 4);
+            return;
+        }
+        bool grouped = (w.addr & 0x200000) && (regs[0x21c/4] & 1);
+        unsigned index = offset - 8;
+        unsigned channel = grouped ? index/3 : index%8;
+        unsigned field = grouped ? index%3 : index/8;
+        bool is_st = tmu && (channel == 5 || channel == 6);
+        if (!is_st && (!fbi || channel >= 3)) return;
+        Plane& plane = is_st ? st[channel-5] : rgb[channel];
+        double value = parameter(w.data, r >= 128, is_st ? 18 : 12);
+        if (field == 0) plane.start = value;
+        if (field == 1) plane.dx = value;
+        if (field == 2) plane.dy = value;
+    }
+};
+}
+
+void verify_pixels(const Stream& stream, const Bench& b) {
+    Reference model;
+    for (auto w : stream) model.write(w);
+    for (unsigned i = 0; i < model.image.size(); ++i) {
+        if (model.image[i] != b.ram.fb[i])
+            throw std::runtime_error("surface " + std::to_string(i/surface) + " at (" +
+                std::to_string(i%width) + "," + std::to_string((i%surface)/width) +
+                ") expected " + hexword(model.image[i]) + ", got " + hexword(b.ram.fb[i]));
+    }
+    check(model.pixels == b.ram.pixels && b.front() == model.front, "pixel count or displayed buffer");
+    check(model.texture == b.ram.texture && model.uploads == b.uploads, "texture data or upload count");
+}

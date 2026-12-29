@@ -87,6 +87,7 @@ help:
 		"  sim-fes-m68882  Test the shared 68882 on the shared 68030" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
+		"  sim-fes-de25-voodoo  Check SST-1 posted writes, drawing and swaps without a guest" \
 		"  sim-fes-de25-combined  Run the DE25 client proof on the reference computer (native client only)" \
 		"  sim-fes-de25-combined-full  Run the DE25 client proof on the reference computer with the native and AArch64 clients" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
@@ -272,6 +273,11 @@ sim-fes-pcp5:
 sim-fes-de25-x87:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/x87/run.py --verilator "$(VERILATOR)"
+
+.PHONY: sim-fes-de25-voodoo
+sim-fes-de25-voodoo:
+	$(require_local_sim)
+	$(PYTHON) boards/de25nano/voodoo/run.py --verilator "$(VERILATOR)"
 
 # The DE25 combined client proof: the runtime's DE25 computer and PR control
 # code against the reference computer's RTL. Pull requests that change its inputs run the native

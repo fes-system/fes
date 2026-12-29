@@ -1,0 +1,164 @@
+# DE25-Nano Voodoo Graphics replay
+
+Drive `fes_sst1_de25` with the **32-bit writes a driver makes to an SST-1 card**.
+A host feeds offsets and data through a 64-entry FIFO. The card owns the
+registers, triangle setup, texture sampling, pixel operations and buffer swaps.
+This lets a testbench, a future HPS feeder or a guest PCI bridge use the same
+hardware interface. There is no x86, Glide implementation, display output or
+kit package in this diagnostic.
+
+The RTL and the test renderer here are original FES code. Register semantics
+come from the [Voodoo Graphics specification, revision 1.60](https://vgamuseum.info/images/doc/3dfx/voodoo_graphics.pdf)
+sections 4, 5, 7, 8 and 9. External inputs use the
+[public v1 trace format](https://github.com/fayalalebrun/SpinalVoodoo/blob/92c56afa0e98763ccd794cd39512cad2822bd86e/emu/trace/voodoo_trace_format.h).
+The optional captures contain software-generated Glide traffic. They provide
+no physical PCI timing or reference pixels from a retail card.
+
+## Reproduce the tests
+
+Run from `sources/misteross`. Use the [Verilator queue](../../../../../docs/design/verilator-hosts.md)
+on build hosts. These examples use local source or local input files.
+For a pushed commit use `remote --host auto` for the offline suite.
+
+```sh
+python3 scripts/verilator_jobs.py run --stay --jobs 2 --label sst1 -- make sim-fes-de25-voodoo
+```
+
+The offline suite needs Verilator, Python 3 and a C++17 compiler. It covers
+trace decoding and malformed files, FIFO wrap and saturation, clipped RGB
+and depth clears, two triangles sharing pixel centres, 64 gradient cases,
+A8 download and filtering, texture replacement, independent AXI stalls,
+response errors, a reset during a stalled write, retrace intervals, pending
+swaps and faults. It runs without a ROM, a network or a guest OS.
+
+For integration, put the four binary files from the
+[pinned capture set](https://github.com/fayalalebrun/SpinalVoodoo/tree/92c56afa0e98763ccd794cd39512cad2822bd86e/traces)
+in one local directory. Use the actual Git LFS contents. No external
+traces, reference implementation or images are included in this tree.
+
+```sh
+python3 scripts/verilator_jobs.py run --stay --jobs 2 --label sst1-captures -- \
+    python3 boards/de25nano/voodoo/run.py --captures /path/to/traces
+```
+
+| Input | Records | Writes after RLE | Triangles before text | Total triangles |
+| --- | ---: | ---: | ---: | ---: |
+| `test02.bin` | 3,979 | 3,992 | 200 | 230 |
+| `test04.bin` | 3,024 | 3,037 | 1 | 31 |
+| `test16.bin` | 7,497 | 7,511 | 200 | 390 |
+| `test28.bin` | 3,015 | 3,028 | 3 | 33 |
+
+`run.py` checks the input SHA-256, exercises the isolated FIFO, draws the
+prefix ending before the first TMU0 upload, then draws the **entire**
+stream through its original swap. It checks the resulting displayed P6
+image against a regression hash. Outputs live in `build/sim/de25-voodoo/`
+by default. Use `--build-dir` to choose another working directory.
+
+Every draw runs once without stalls and once with a fixed seed for host gaps,
+memory backpressure and response delays. The bench checks accepted writes at
+dequeue, occupancy, status, response ordering and stalled request stability.
+It compares the two runs and checks all three surfaces and texture memory
+against [a separate C++ model](sim/reference.cpp) that evaluates each sample
+directly with cross products and binary fractions. This checks the arithmetic
+and bus contract of this subset. The model shares the stated approximations.
+
+## Replay another capture
+
+After building the bench, pass a local v1 capture to its executable.
+
+```sh
+python3 scripts/verilator_jobs.py run --stay --jobs 2 --label sst1-trace -- \
+    build/sim/de25-voodoo/Vfes_sst1_tb --trace /path/to/trace.bin --image /tmp/card.ppm
+```
+
+* `--records N` limits replay to the first N on-disk records. The reader
+  validates the whole file even for a prefix. Fault locations are zero based.
+* The image defaults to the displayed surface after draining. Use
+  `--records 392 --buffer 1` with `test04.bin` to inspect the unswapped
+  Gouraud triangle. `--buffer` takes the physical surface number, 0 or 1.
+* `--fifo-only` checks transport alone in a separate instance of the same
+  FIFO. It never submits writes to the renderer or produces an image.
+
+The reader accepts a 64-byte little-endian v1 SST-1 header with one TMU
+and 24-byte entries for aligned register, LFB or texture dword writes
+(types 0, 2 and 4). Drawing requires a header declaring 4 MiB each for the
+FBI and TMU. FIFO-only replay ignores the memory sizes. Addresses are byte
+offsets within the 16 MiB BAR.
+The repeat count includes the original write. The reader rejects unknown
+entry types, bad alignment, type/address mismatches, bad counts, truncated
+records and more than 4,194,304 expanded writes. The two timestamp fields
+do not pace playback. Simulated retrace lasts 16 clocks every 8,192 clocks.
+The cycle counts describe this bench only.
+
+## Card boundary
+
+All ports use `clk`. Reset the card and the memory interface together.
+Synchronous active-high reset clears the FIFO, command state, texture tags
+and outstanding transfers. It leaves VRAM contents alone. Assert
+`memory_ready` after calibration and keep it high while running.
+
+* Hold `host_valid`, `host_addr[23:0]` and `host_data[31:0]` until
+  `host_ready` accepts the write. Register mirrors, per-chip masks and the
+  `fbiInit3[0]` grouped parameter map are decoded in the card. The absent
+  TMU3 aperture accepts the documented synchronization writes.
+* `status` exposes current FIFO space, active-low retrace, engine and card
+  busy, displayed buffer and pending swaps. The external memory FIFO field
+  reads empty. A swap waits for previous writes to drain and optionally for
+  rising edges of `vblank`. `fault` and `fault_addr` latch at the first
+  unsupported transaction. Reset is required to continue.
+* The [DE25 adapter](fes_sst1_de25.sv) drives a single-ID AXI4 manager
+  for FPGA LPDDR4 B. The shell supplies INCR, ID zero and 32-byte beat
+  size. `WINDOW` selects an 8 MiB region in the bank. Every burst has one
+  aligned beat. The adapter tracks AW and W independently and permits
+  eight writes awaiting B. Reads are single outstanding and wait for
+  preceding writes. An error on B or R, or a read without RLAST, latches
+  `mem_fault`, stops host admission and prevents buffer publication.
+* On the [card side](fes_sst1.sv), `mem_valid && mem_ready` transfers a
+  request. `mem_addr[22:5]` is a beat index. `mem_read=0` uses the 32 byte
+  enables in `mem_be`. Consecutive texture downloads to the same beat
+  combine before posting. Lane zero is the lowest address. `mem_idle`
+  includes completion of write responses. The simulation makes writes
+  visible only on a successful B response.
+* The lower 4 MiB hold two linear 640×480 RGB565 surfaces and a 16-bit
+  auxiliary surface at byte offsets 0, 614400 and 1228800. The upper 4 MiB
+  hold TMU0 data. All transfers go to a simulated AXI memory sink today.
+
+## Drawing limits
+
+The FBI takes Y-sorted signed 12.4 vertices, signed 12.12 colour planes
+and 14.18 S/T planes, or their binary32 register equivalents. Conversion
+truncates toward zero. It evaluates pixel centres with a top-left tie rule,
+flat or iterated colour, optional subpixel adjustment and a 4×4 ordered
+RGB565 dither. Coverage, dither, filter precision and rounding are model
+choices pending a silicon comparison. Resend the starting parameters for
+each subpixel-corrected triangle.
+
+TMU0 supports A8, a fixed integer mip level from 0 through 6 with width at
+least four texels, normal or sequential downloads, wrap or clamp, point
+or bilinear filtering, direct or colour-modulated output, and source-alpha
+blending. The S/T planes may be affine or use a constant unit W.
+Both minification and magnification must use the same filter. Upload valid
+texture data before drawing.
+
+LFB access, other texture formats, general perspective division, mip
+selection, depth-tested triangles, fog, chroma key, stipple, alpha testing
+and other active combine modes are outside this subset. Inactive state,
+video timing, hardware initialization and lookup-table writes retain their
+place in the stream but have no display or memory-controller side effects.
+There is no general register readback, performance-counter or PCI emulation.
+
+## DE25 fit
+
+With the pinned Quartus Pro installed and `QUARTUS_ROOTDIR` set, supply
+a fresh output directory for a local diagnostic.
+
+```sh
+python3 scripts/quartus_jobs.py run --edition pro --stay --cap-minutes 30 --label sst1-fit -- \
+    python3 boards/de25nano/voodoo/fit.py --output /path/to/fresh-project
+```
+
+The recipe copies and hashes the seven RTL files, uses one 100 MHz clock,
+fits virtual data pins on the DE25 device, and checks multicorner setup,
+hold, pulse width and constraint coverage. The clock pin is fitter-selected.
+Board reset release, the LPDDR4 controller, scanout and host integration are outside this
+measurement. The recipe stops before assembly and cannot program a kit.

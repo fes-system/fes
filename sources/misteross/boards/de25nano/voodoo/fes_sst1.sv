@@ -1,0 +1,343 @@
+// SST-1 posted-write front end, FBI and one TMU for DE25-Nano.
+// The test boundary is after PCI address decoding. All writes, including
+// initialization, are serialized here. Status is a live sideband read.
+module fes_sst1 (
+    input  logic clk, reset, vblank,
+    input  logic host_valid,
+    output logic host_ready,
+    input  logic [23:0] host_addr,
+    input  logic [31:0] host_data,
+    output logic [31:0] status,
+    output logic fault,
+    output logic [23:0] fault_addr,
+    output logic mem_valid, mem_read,
+    input  logic mem_ready, mem_idle, mem_rvalid,
+    input  logic [255:0] mem_rdata,
+    output logic [22:5] mem_addr,
+    output logic [255:0] mem_data,
+    output logic [31:0] mem_be
+);
+    localparam logic [9:0] TRIANGLE = 'h080, FTRIANGLE = 'h100,
+        COLORPATH = 'h104, FOGMODE = 'h108, ALPHAMODE = 'h10c, FBZMODE = 'h110,
+        CLIP_X = 'h118, CLIP_Y = 'h11c, NOP = 'h120, FASTFILL = 'h124,
+        SWAP = 'h128, ZACOLOR = 'h130, COLOR0 = 'h144, COLOR1 = 'h148,
+        INIT3 = 'h21c, TEXMODE = 'h300, TLOD = 'h304, TEXBASE = 'h30c;
+
+    function automatic logic to_fbi(input logic [1:0] aperture, input logic [3:0] chips);
+        return aperture == 0 && (chips == 0 || chips[0]);
+    endfunction
+
+    logic [2:0] pending;
+    logic [6:0] used;
+    logic valid, space, take, rendering, front, draw_fill, negative;
+    logic [23:0] addr;
+    logic [31:0] data;
+    wire incoming_swap = to_fbi(host_addr[23:22],host_addr[13:10]) && host_addr[9:0] == SWAP;
+    wire allow = !fault && !(incoming_swap && &pending);
+    assign host_ready = space && allow;
+    fes_sst1_fifo queue (
+        .clk, .reset, .in_valid(host_valid && allow), .in_ready(space),
+        .in_addr(host_addr), .in_data(host_data), .out_valid(valid),
+        .out_ready(take), .out_addr(addr), .out_data(data), .used
+    );
+
+    wire [9:0] reg_addr = addr[9:0];
+    wire fbi = to_fbi(addr[23:22],addr[13:10]);
+    wire tmu = addr[23:22] == 0 && (addr[13:10] == 0 || addr[11]);
+    wire upload = addr[23:21] == 3'b100;
+    wire swap = fbi && reg_addr == SWAP;
+    wire triangle = fbi && (reg_addr == TRIANGLE || reg_addr == FTRIANGLE);
+    wire fill = fbi && reg_addr == FASTFILL;
+    logic last_vblank;
+    logic [7:0] retraces;
+    wire retrace = vblank && !last_vblank;
+    wire swap_due = !data[0] || (retrace && retraces >= data[8:1]);
+    logic [255:0] upload_data;
+    logic [31:0] upload_be;
+    logic [21:5] upload_line;
+    logic held;
+    wire dirty = |upload_be;
+    wire busy = used != 0 || rendering || !mem_idle || dirty;
+    wire [5:0] free_slots = used == 0 ? 6'd63 : -used[5:0];
+    wire fes_sst1_pkg::texture_t tex;
+    logic tex_enable, modulate, blend, subtract_dither, bilinear, clamp_s, clamp_t;
+    logic [1:0][31:0] st_start, st_dx, st_dy;
+    assign tex.enable = tex_enable;
+    assign tex.modulate = modulate;
+    assign tex.blend = blend;
+    assign tex.subtract_dither = subtract_dither;
+    assign tex.bilinear = bilinear;
+    assign tex.clamp_s = clamp_s;
+    assign tex.clamp_t = clamp_t;
+    assign tex.start = st_start;
+    assign tex.dx = st_dx;
+    assign tex.dy = st_dy;
+    wire tmu_busy = dirty || (rendering && tex.enable && !draw_fill);
+    assign status = {1'b0,pending,16'hffff,1'b0,front,busy,tmu_busy,rendering,!vblank,free_slots};
+    wire available = valid && !fault && !rendering && mem_idle && (!swap || swap_due);
+
+    // fbiInit3[0] selects the grouped-by-attribute layout only in the
+    // upper half of the 4 MiB register aperture. Bit 7 selects IEEE input.
+    logic remap;
+    wire parameter_write = (reg_addr >= 'h008 && reg_addr < TRIANGLE) ||
+                           (reg_addr >= 'h088 && reg_addr < FTRIANGLE);
+    logic [4:0] slot;
+    always_comb begin
+        slot = addr[6:2];
+        if (addr[21] && remap && slot >= 8) begin
+            case (addr[6:2])
+                8: slot = 8;   9: slot = 16; 10: slot = 24; // R, dR/dx, dR/dy
+               11: slot = 9;  12: slot = 17; 13: slot = 25;
+               14: slot = 10; 15: slot = 18; 16: slot = 26;
+               23: slot = 13; 24: slot = 21; 25: slot = 29; // S, T and W
+               26: slot = 14; 27: slot = 22; 28: slot = 30;
+               29: slot = 15; 30: slot = 23; 31: slot = 31;
+               default: slot = 11; // Z and A inactive
+            endcase
+        end
+    end
+    wire coord = slot < 8;
+    wire channel = slot >= 8 && slot[2:0] < 3;
+    wire st = slot >= 8 && (slot[2:0] == 5 || slot[2:0] == 6);
+    // Convert binary32 to signed 12.4, 12.12 or 14.18, truncating
+    // magnitude towards zero. Smaller values (including denormals) give 0.
+    wire [7:0] exponent = data[30:23];
+    wire [7:0] shift = (coord ? 8'd154 : st ? 8'd140 : 8'd146) - exponent;
+    wire [31:0] magnitude = shift >= 32 ? 0 : {1'b1,data[22:0],8'd0} >> shift[4:0];
+    wire [31:0] fixed_value = !addr[7] ? data : data[31] ? -magnitude : magnitude;
+    wire out_of_range = st ? exponent >= 140 && data != 32'hc6000000 :
+                             exponent >= 138 && data != 32'hc5000000;
+
+    logic [2:0][15:0] vx, vy;
+    logic [2:0][23:0] colour, dc_dx, dc_dy;
+    logic [23:0] color0, color1;
+    logic [15:0] depth;
+    logic [9:0] left, right, low_y, high_y;
+    logic fog, bad_alpha, constant_rgb, subpixel, bad_path, bad_test, bad_target;
+    logic clip, dither, rgb, aux, draw_back;
+    wire local_rgb = data[16:8] == 9'h061 && !data[7];
+    wire iterated = data[16:8] == 0 && data[1:0] == 0;
+    wire texture_path = data[25:17] == 0 && !data[7] && data[3:0] == 5 &&
+                        (data[16:8] == 0 || (data[16:8] == 9'h024 && data[4]));
+    // The TMU stores real texture bytes in the upper half of the 8 MiB
+    // memory window. Loading uses the address LOD, sampling uses tLOD.
+    logic [2:0] unit_w;
+    logic [18:0] texbase;
+    logic [11:0] lod;
+    logic [1:0] aspect;
+    logic s_wider, alpha8, sequential, perspective, local_texel, lod_supported;
+    wire [3:0] level = upload && !rendering ? addr[20:17] : lod[5:2];
+    assign tex.level = level;
+    assign tex.log_width = 4'd8 - level - (s_wider ? 4'd0 : {2'b0,aspect});
+    assign tex.log_height = 4'd8 - level - (s_wider ? {2'b0,aspect} : 4'd0);
+    assign tex.base = {texbase,3'b0} + {5'd0,(fes_sst1_pkg::mip_offset(level) >> aspect)};
+    wire shape_ok = level <= 6 && tex.log_width >= 2 && tex.log_width <= 8 && tex.log_height <= 8;
+    wire [7:0] load_s = sequential ? addr[7:0] : {addr[8:3],2'b00};
+    wire [7:0] load_t = addr[16:9];
+    wire [21:0] destination = tex.base + ({14'b0,load_t} << tex.log_width) + {14'b0,load_s};
+    wire bad_load = !alpha8 || !lod_supported || !shape_ok || |destination[1:0] ||
+                    (sequential ? addr[8] : addr[2]) ||
+                    (load_s >> tex.log_width) != 0 || (load_t >> tex.log_height) != 0;
+    wire bad_sample = !alpha8 || !local_texel || !lod_supported || !shape_ok ||
+                      lod[1:0] != 0 || lod[5:0] != lod[11:6] || (perspective && !(&unit_w));
+    wire unsupported_triangle = bad_path || fog || bad_alpha || bad_test ||
+                                (tex.enable ? bad_sample : tex.blend) ||
+                                $signed(vy[0]) > $signed(vy[1]) || $signed(vy[1]) > $signed(vy[2]);
+    // Keep passive setup writes in order. Catch holes in the register map
+    // and writes to the read-only performance counters. Some initialization
+    // sequences zero vRetrace (0x204) along with the other video registers.
+    wire register_ok = reg_addr == 0 || parameter_write || reg_addr == TRIANGLE ||
+                       (reg_addr >= FTRIANGLE && reg_addr <= 'h134) ||
+                       (reg_addr >= 'h140 && reg_addr <= COLOR1) ||
+                       (reg_addr >= 'h160 && reg_addr <= 'h1dc) ||
+                       (reg_addr >= 'h200 && reg_addr <= 'h230) ||
+                       (reg_addr >= TEXMODE && reg_addr <= 'h380);
+    // TMU #3 is absent. Glide uses this aperture for a chip-select fence.
+    // Unsupported texture and LFB writes stop at the offending transaction.
+    wire unsupported = addr[1:0] != 0 || (addr[23:22] != 0 && addr[23:21] != 3'b111 && !upload) ||
+                       (addr[23:22] == 0 && !register_ok) ||
+                       (upload && bad_load) ||
+                       (parameter_write && ((fbi && (coord || channel)) || (tmu && st)) &&
+                        addr[7] && out_of_range) ||
+                       ((triangle || fill) && bad_target) || (triangle && unsupported_triangle);
+    // Merge consecutive 32-bit downloads hitting the same 32-byte line.
+    // Flush on a full line, a gap, any other operation, or an address
+    // change. Once offered to memory, never modify a stalled beat.
+    wire collect = valid && !fault && !rendering && upload && !unsupported && !held &&
+                   (!dirty || (upload_line == destination[21:5] && !(&upload_be)));
+    wire posting = dirty && !collect;
+    assign take = collect || (available && !dirty && (!upload || unsupported));
+    always_ff @(posedge clk) begin
+        if (reset || (posting && mem_ready)) begin
+            upload_be <= 0;
+            held <= 0;
+        end else if (posting) held <= 1;
+        else if (collect) begin
+            upload_line <= destination[21:5];
+            upload_data[32*destination[4:2] +: 32] <= data;
+            upload_be[4*destination[4:2] +: 4] <= 4'hf;
+        end
+    end
+    wire execute = take && !unsupported;
+    wire commit_swap = execute && swap;
+    wire accept_swap = host_valid && host_ready && incoming_swap;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            fault <= 0;
+            fault_addr <= 0;
+            pending <= 0;
+            front <= 0;
+            last_vblank <= 0;
+            retraces <= 0;
+            vx <= '0;
+            vy <= '0;
+            colour <= '0;
+            dc_dx <= '0;
+            dc_dy <= '0;
+            {clip,dither,rgb,aux,draw_back} <= 0;
+            {bad_target,bad_test,bad_path,subpixel,constant_rgb} <= 0;
+            fog <= 0;
+            bad_alpha <= 0;
+            tex_enable <= 0;
+            modulate <= 0;
+            blend <= 0;
+            subtract_dither <= 0;
+            st_start <= '0;
+            st_dx <= '0;
+            st_dy <= '0;
+            bilinear <= 0;
+            clamp_s <= 0;
+            clamp_t <= 0;
+            {alpha8,sequential,perspective,local_texel,s_wider} <= 0;
+            unit_w <= 3'b110;
+            lod <= 0;
+            lod_supported <= 1;
+            aspect <= 0;
+            texbase <= 0;
+            color0 <= 0;
+            color1 <= 0;
+            depth <= 0;
+            remap <= 0;
+            left <= 0;
+            right <= 0;
+            low_y <= 0;
+            high_y <= 0;
+        end else begin
+            if (take && unsupported) begin
+                fault <= 1;
+                fault_addr <= addr;
+            end
+            last_vblank <= vblank;
+            if (accept_swap != commit_swap) pending <= accept_swap ? pending + 1'b1 : pending - 1'b1;
+            if (commit_swap) begin
+                front <= !front;
+                retraces <= 0;
+            end else if (retrace && !(&retraces)) retraces <= retraces + 1'b1;
+
+            if (execute && tmu) begin
+                if (parameter_write && st) begin
+                    case (slot[4:3])
+                        1: st_start[slot[1]] <= fixed_value;
+                        2: st_dx[slot[1]] <= fixed_value;
+                        3: st_dy[slot[1]] <= fixed_value;
+                        default: ;
+                    endcase
+                end else if (parameter_write && slot >= 8 && slot[2:0] == 7) begin
+                    // A unit W plane is exact without a perspective divider.
+                    if (slot[4:3] == 1) unit_w[0] <= data == (addr[7] ? 32'h3f800000 : 32'h40000000);
+                    else unit_w[slot[4:3]-1'b1] <= addr[7] ? data[30:0] == 0 : data == 0;
+                end else case (reg_addr)
+                    TEXMODE: begin
+                        alpha8 <= data[11:8] == 2;
+                        sequential <= data[31];
+                        perspective <= data[0];
+                        bilinear <= data[1];
+                        {clamp_t,clamp_s} <= data[7:6];
+                        // Local RGB and alpha, identical min/mag filters.
+                        local_texel <= data[30:12] == 19'h0c261 && data[2] == data[1] && !data[4];
+                    end
+                    TLOD: begin
+                        lod <= data[11:0];
+                        aspect <= data[22:21];
+                        s_wider <= data[20];
+                        lod_supported <= !data[19] && data[27:24] == 0;
+                    end
+                    TEXBASE: texbase <= data[18:0];
+                    default: ;
+                endcase
+            end
+            if (execute && fbi) begin
+                if (parameter_write) begin
+                    if (coord) begin
+                        if (slot[0]) vy[slot[2:1]-1'b1] <= fixed_value[15:0];
+                        else vx[slot[2:1]-1'b1] <= fixed_value[15:0];
+                    end else if (channel) begin
+                        case (slot[4:3])
+                            1: colour[slot[1:0]] <= fixed_value[23:0];
+                            2: dc_dx[slot[1:0]] <= fixed_value[23:0];
+                            3: dc_dy[slot[1:0]] <= fixed_value[23:0];
+                            default: ;
+                        endcase
+                    end
+                end else case (reg_addr)
+                    COLORPATH: begin
+                        tex_enable <= data[27];
+                        modulate <= data[10];
+                        bad_path <= data[27] ? !texture_path : !(local_rgb || iterated);
+                        subpixel <= data[26];
+                        constant_rgb <= local_rgb && data[4];
+                    end
+                    FOGMODE: fog <= data[0];
+                    ALPHAMODE: begin
+                        blend <= data[4];
+                        bad_alpha <= data[0] || (data[4] && data[15:8] != 8'h51);
+                    end
+                    FBZMODE: begin
+                        {clip,dither,rgb,aux,draw_back} <= {data[0],data[8],data[9],data[10],data[14]};
+                        subtract_dither <= data[19];
+                        bad_target <= data[15] || data[17] || data[18] || (data[8] && data[11]);
+                        bad_test <= data[1] || data[2] || data[4] || data[10] || data[13];
+                    end
+                    CLIP_X: {left,right} <= {data[25:16],data[9:0]};
+                    CLIP_Y: {low_y,high_y} <= {data[25:16],data[9:0]};
+                    ZACOLOR: depth <= data[15:0];
+                    COLOR0: color0 <= data[23:0];
+                    COLOR1: color1 <= data[23:0];
+                    INIT3: remap <= data[0];
+                    NOP: ; // Ordered with all writes and the memory drain.
+                    default: ; // Inactive tables, video timing and TMU state.
+                endcase
+            end
+        end
+    end
+
+    // The head advances when the draw starts. Save its two command bits;
+    // setup registers are locked until the last memory response drains.
+    always_ff @(posedge clk) if (execute && (triangle || fill)) begin
+        draw_fill <= fill;
+        negative <= data[31];
+    end
+    wire is_clear = rendering ? draw_fill : fill;
+    // Upload and raster requests are mutually exclusive. The next command
+    // waits for the upload buffer and all downstream writes to drain.
+    logic draw_valid, draw_read;
+    logic [22:5] draw_addr;
+    logic [255:0] draw_data;
+    logic [31:0] draw_be;
+    assign mem_valid = !reset && (draw_valid || posting);
+    assign mem_read = !reset && draw_read;
+    assign mem_addr = posting ? {1'b1,upload_line} : draw_addr;
+    assign mem_data = posting ? upload_data : draw_data;
+    assign mem_be = posting ? upload_be : draw_be;
+    fes_sst1_raster raster (
+        .clk, .reset, .start(execute && (triangle || fill)), .fill(is_clear), .negative,
+        .back(front ^ draw_back), .aux, .rgb, .dither, .subpixel, .constant_rgb,
+        .left(clip || is_clear ? left : 10'd0), .right(clip || is_clear ? right : 10'd640),
+        .low_y(clip || is_clear ? low_y : 10'd0), .high_y(clip || is_clear ? high_y : 10'd480),
+        .vx, .vy, .colour, .dc_dx, .dc_dy, .flat_rgb(is_clear ? color1 : color0), .depth,
+        .tex, .invalidate(posting && mem_ready), .busy(rendering),
+        .mem_valid(draw_valid), .mem_read(draw_read), .mem_ready, .mem_idle,
+        .mem_rvalid, .mem_rdata, .mem_addr(draw_addr), .mem_data(draw_data), .mem_be(draw_be)
+    );
+endmodule

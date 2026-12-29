@@ -111,6 +111,13 @@ A new `BUILD_ID` changes placement. An older sealed package, parent pin, or
 kit note does not accept the bitstream you just built. Record new evidence
 for the new bytes.
 
+## DE25 Voodoo Graphics replay
+
+`make sim-fes-de25-voodoo` runs offline register and pixel tests for the
+standalone SST-1 hardware. The [replay guide](../boards/de25nano/voodoo/README.md)
+covers running local Glide traces, inspecting a framebuffer and measuring
+the virtual-pin fit.
+
 ## PC/XT CPU and ISA fabric development
 
 `make sim-fes-pcxt` runs the [PC/XT transaction fabric](../cores/fes-pcxt/README.md)

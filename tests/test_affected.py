@@ -502,6 +502,16 @@ class AffectedTests(unittest.TestCase):
                 self.assertNotIn('fes-common/rtl/sdram', text)
                 self.assertNotRegex(text, r'\bfes_sdram(_de10|_de25|_de25_avalon)?\s*(#|\()')
 
+    def test_de25_voodoo_replay_is_a_standalone_simulation(self):
+        root = 'sources/misteross/boards/de25nano/voodoo/'
+        for path in ('fes_sst1.sv', 'fes_sst1_de25.sv', 'sim/trace.hpp', 'sim/replay.cpp',
+                     'sim/fes_sst1_tb.sv', 'run.py', 'fit.py'):
+            with self.subTest(path=path):
+                result = plan([root + path])
+                self.assertEqual(result['cores'], ['de25-voodoo'])
+                self.assertEqual({name for name, run in result['lanes'].items() if run}, {'parent', 'fpga'})
+        self.assertEqual(plan([root[:-1] + '-other/top.sv'])['cores'], [])
+
     def test_de25_x87_sources_and_regressions_select_only_their_simulation(self):
         for path in ('boards/de25nano/x87/build.py',
                      'boards/de25nano/x87/timing.tcl',
@@ -1048,7 +1058,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             if core == 'application':
                 sources.append(root / 'scripts/sim_fes_display_plane.py')
             recipe += ''.join(path.read_text() for path in sources if path.exists())
-            references = set(re.findall(r'(?:cores/|boards/de25nano/(?:x87|ramtest_managed|clktest|cdi)/)[A-Za-z0-9_./-]+', recipe))
+            references = set(re.findall(r'(?:cores/|boards/de25nano/(?:x87|voodoo|ramtest_managed|clktest|cdi)/)[A-Za-z0-9_./-]+', recipe))
             # Every Verilator recipe loads each family's waivers, which name only that family's files.
             references = {path for path in references
                           if not re.fullmatch(r'cores/fes-[a-z0-9-]+/sim/verilator-5054\.vlt', path)}

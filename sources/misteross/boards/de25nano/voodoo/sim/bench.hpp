@@ -1,0 +1,141 @@
+// Pin-level driver and a deliberately hostile, finite-latency memory sink.
+#pragma once
+#include "axi.hpp"
+#include <fstream>
+#include <sstream>
+
+inline std::string hexword(uint32_t value) {
+    std::ostringstream s;
+    s << "0x" << std::hex << value;
+    return s.str();
+}
+
+struct Bench {
+    Vfes_sst1_tb dut;
+    Axi ram;
+    size_t accepted = 0, issued = 0;
+    unsigned cycles = 0, triangles = 0, fills = 0, uploads = 0;
+    unsigned high_water = 0, host_stalls = 0;
+    uint32_t rng = 0x6353a0c1;
+    bool offering = false;
+
+    explicit Bench(bool fifo_only = false) {
+        dut.fifo_only = fifo_only;
+        reset();
+    }
+
+    void reset() {
+        dut.reset = 1;
+        dut.host_valid = 1;
+        dut.host_addr = dut.host_data = 0;
+        dut.vblank = 0;
+        ram.reset();
+        dut.memory_ready = dut.sink_ready = 1;
+        ram.drive(dut, cycles, true, 7);
+        dut.clk = 0;
+        dut.eval();
+        check(!dut.mem_valid && !dut.host_ready && !dut.awvalid && !dut.wvalid && !dut.arvalid,
+              "transaction escaped during reset");
+        dut.clk = 1;
+        dut.eval();
+        check(!dut.host_ready && !dut.occupancy && !dut.mem_valid && !dut.fault &&
+              dut.status == 0x0ffff07f, "bad reset state");
+        dut.reset = 0;
+        accepted = issued = 0;
+        offering = false;
+    }
+
+    bool busy() const { return (dut.status & 0x200) || dut.occupancy; }
+    unsigned front() const { return (dut.status >> 10) & 3; }
+    unsigned pending() const { return (dut.status >> 28) & 7; }
+
+    // The host keeps the current transaction stable until accepted. Check
+    // the dequeue against the source stream, independently of memory data.
+    void tick(const Stream& stream, bool blank, bool ready, bool sink, unsigned latency,
+              bool offer = true) {
+        if (++cycles > 100'000'000) throw std::runtime_error("replay timeout");
+        dut.clk = 0;
+        dut.host_valid = accepted < stream.size() && (offering || offer);
+        if (dut.host_valid) {
+            dut.host_addr = stream[accepted].addr;
+            dut.host_data = stream[accepted].data;
+        }
+        dut.vblank = blank;
+        ram.drive(dut, cycles, ready, latency ? (rng >> 8) : 7);
+        dut.sink_ready = sink;
+        dut.eval();
+
+        if (dut.occupancy != accepted - issued || dut.occupancy > 64)
+            throw std::runtime_error("wrong queue occupancy");
+        high_water = std::max<unsigned>(high_water, dut.occupancy);
+        if (!dut.fifo_only && ((dut.status & 63) != std::min(63, 64 - dut.occupancy) ||
+                               bool(dut.status & 64) == blank))
+            throw std::runtime_error("bad FIFO or vertical retrace status");
+        if (dut.issued) {
+            if (issued >= accepted || dut.issued_addr != stream[issued].addr ||
+                dut.issued_data != stream[issued].data)
+                throw std::runtime_error("out of order or corrupt write " + std::to_string(issued));
+            if (!dut.fifo_only) {
+                if (dut.issued_addr >> 21 == 4) ++uploads;
+                else if (!ram.idle() || dut.mem_valid) throw std::runtime_error("issued before memory drain");
+                uint32_t a = dut.issued_addr, chips = (a >> 10) & 15;
+                if (a < 0x400000 && (!chips || (chips & 1))) {
+                    triangles += (a & 1023) == 0x80 || (a & 1023) == 0x100;
+                    fills += (a & 1023) == 0x124;
+                }
+            }
+            ++issued;
+        }
+        if (dut.host_valid) {
+            if (dut.host_ready) ++accepted;
+            else ++host_stalls;
+        }
+        offering = dut.host_valid && !dut.host_ready;
+        ram.observe(dut, cycles, latency);
+        dut.clk = 1;
+        dut.eval();
+    }
+
+    void run(const Stream& stream, bool stress = true) {
+        while (!dut.fault && !dut.mem_fault && (issued < stream.size() || busy() || !ram.idle())) {
+            rng = rng * 1664525u + 1013904223u;
+            // Occasional long stalls in addition to independent short ones.
+            bool ready = !stress || ((rng >> 30) && cycles % 521 >= 35);
+            bool sink = !stress || ((rng >> 31) && cycles % 257 >= 91);
+            tick(stream, cycles % 8192 < 16, ready, sink, stress ? 1 + ((rng >> 16) & 7) : 0,
+                 !stress || (rng & 0x7000));
+        }
+        if (dut.mem_fault) return;
+        if (dut.fault) {
+            check(issued && dut.fault_addr == stream[issued-1].addr && !dut.host_ready, "bad fault");
+            return;
+        }
+        check(accepted == stream.size() && issued == accepted && !dut.mem_valid && !pending() &&
+              !ram.held && ram.idle(), "early completion");
+    }
+
+    void require_success(const Stream& stream) const {
+        check(!dut.mem_fault, "AXI response error");
+        if (!dut.fault) return;
+        const auto& w = stream.at(issued-1);
+        throw std::runtime_error("unsupported write at record " + std::to_string(w.record) +
+                                 ", write " + std::to_string(issued-1) + ", addr=" +
+                                 hexword(w.addr) + ", data=" + hexword(w.data));
+    }
+
+    void image(const std::string& path, unsigned buffer) const {
+        std::ofstream out(path, std::ios::binary);
+        out << "P6\n" << width << " " << height << "\n255\n";
+        for (unsigned i = 0; i < surface; ++i) {
+            auto c = ram.fb[buffer * surface + i];
+            unsigned r = c >> 11, g = (c >> 5) & 63, b = c & 31;
+            out.put((r << 3) | (r >> 2));
+            out.put((g << 2) | (g >> 4));
+            out.put((b << 3) | (b >> 2));
+        }
+        out.close();
+        check(out.good(), "could not write image " + path);
+    }
+};
+
+void verify_pixels(const Stream& stream, const Bench& b);

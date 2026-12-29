@@ -1,0 +1,298 @@
+// No captured bytes or external ROMs are needed for these regressions.
+#include "bench.hpp"
+#include <cstring>
+#include <iostream>
+
+static void parser_test() {
+    std::string bytes(64 + 3*24, '\0');
+    auto word = [&](unsigned index, uint32_t value) {
+        for (int i = 0; i < 4; ++i) bytes[index*4+i] = char(value >> (i*8));
+    };
+    auto parse = [&](unsigned limit = 0, bool fifo_only = false) {
+        std::istringstream input(bytes);
+        return read_capture(input, limit, fifo_only);
+    };
+    word(0, 0x564f4f44);
+    word(1, 1); word(2, 1); word(3, 4); word(4, 4); word(5, 1);
+    word(11, 3);
+    word(19, 0x120); word(20, 0xcafe); word(21, 100);
+    word(24, 2); word(25, 0x400000); word(27, 1);
+    word(30, 4); word(31, 0x800000); word(33, 2);
+    auto trace = parse();
+    check(trace.total == 103 && trace.writes.size() == 103 && trace.writes[99].data == 0xcafe &&
+          trace.writes[100].addr == 0x400000 && trace.writes[102].record == 2, "repeat decoding");
+    Bench b(true);
+    b.run(trace.writes);
+    word(11, 0);
+    check(parse(1).writes.size() == 100, "unknown record count or RLE prefix");
+    const auto valid = bytes;
+    auto reject = [&](unsigned prefix = 1) {
+        bool rejected = false;
+        try { parse(prefix); } catch (const std::runtime_error&) { rejected = true; }
+        check(rejected, "malformed capture accepted");
+        bytes = valid;
+    };
+    // Include errors beyond a requested prefix and overflow before expansion.
+    for (auto [index, value] : std::initializer_list<std::pair<unsigned, unsigned>>{
+             {0, 0}, {1, 2}, {2, 2}, {3, 2}, {4, 2}, {5, 2}, {7, 1}, {11, 2}, {14, 1},
+             {18, 1}, {18, 6}, {18, 256}, {19, 2}, {19, 0x1000000},
+             {21, 0}, {21, 0xffffffff}, {25, 0}, {31, 0x400000}, {33, 0}}) {
+        word(index, value);
+        reject();
+    }
+    word(3, 2); word(4, 2);
+    check(parse(0, true).total == 103, "FIFO transport depended on memory geometry");
+    bytes = valid;
+    reject(4);
+    for (auto len : {61, 64, 82, 135}) {
+        bytes.resize(len);
+        reject();
+    }
+}
+
+static void fifo_test() {
+    Stream writes;
+    for (unsigned i = 0; i < 8192; ++i)
+        writes.push_back({(i * 132217u) & 0xfffffc, i * 0x9e3779b9u});
+    Bench b(true);
+    b.run(writes);
+    check(b.high_water == 64 && b.host_stalls && !b.ram.beats, "FIFO did not fill, stall and drain");
+}
+
+static void clear_test() {
+    Stream commands = {
+        {0x110, 0x4601}, {0x118, (13 << 16) | 51}, {0x11c, (5 << 16) | 19},
+        {0x148, 0x00ff00}, {0x130, 0xdeadbeef}, {0x124, 0}, {0x128, 0},
+        {0x110, 0x4201}, {0x148, 0xff0000}, {0x124, 0},
+        {0x118, (8 << 16) | 8}, {0x124, 0}, {0x120, 0}
+    };
+    Bench b;
+    b.run(commands);
+    b.require_success(commands);
+    verify_pixels(commands, b);
+    check(b.front() == 1 && b.ram.beats == 3*4*14 && b.ram.pixels == 3*38*14 && b.ram.stalls,
+          "clear, swap or mask count");
+    check(b.ram.aw_first && b.ram.w_first, "both AXI write channel orders must occur");
+    Memory expected(3 * surface, untouched);
+    for (unsigned y = 5; y < 19; ++y)
+        for (unsigned x = 13; x < 51; ++x) {
+            unsigned i = width*y + x;
+            expected[i] = 0xf800;
+            expected[i + surface] = 0x07e0;
+            expected[i + 2*surface] = 0xbeef;
+        }
+    check(b.ram.fb == expected, "clipped RGB+Z fill overwrote guards or selected wrong buffer");
+}
+
+static uint32_t ieee(float value) {
+    uint32_t bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static void edge_test() {
+    // The diagonal of the 32x32 square passes exactly through pixel centres.
+    // Both command signs, mixed float/fixed inputs, FBI and TMU chip masks.
+    Stream s = {
+        {0x110, 0x4201}, {0x104, 0x0400613a}, {0x118, 640}, {0x11c, 480},
+        {0x544, 0xff0000}, {0x944, 0}, {0x928, 0},
+        {8, 11*16}, {12, 7*16}, {16, 43*16}, {20, 7*16}, {24, 11*16}, {28, 39*16},
+        {0x80, 0x1234}, {0x144, 0xff},
+        {0x88, ieee(43)}, {0x90, ieee(11)}, {0x94, ieee(39)}, {0x98, ieee(43)},
+        {0x100, ieee(-1)}, {0x120, 0}
+    };
+    Bench b;
+    b.run(s);
+    b.require_success(s);
+    verify_pixels(s, b);
+    check(b.ram.pixels == 1024 && b.front() == 0, "shared edge double hit");
+    for (unsigned y = 0; y < 32; ++y)
+        for (unsigned x = 0; x < 32; ++x)
+            check(b.ram.fb[surface + (7+y)*width + 11+x] == (x+y < 31 ? 0xf800 : 31),
+                  "shared edge crack or wrong tie");
+}
+
+static void gradient_test() {
+    // Each draw occupies a different clip window. Vary winding, subpixel
+    // placement, clipping through negative coordinates, both register maps
+    // and both encodings of all colour gradients.
+    Stream s = {{0x21c, 1}};
+    uint32_t noise = 371;
+    auto next = [&]() { noise = noise*1103515245u+12345u; return int(noise >> 16); };
+    for (int n = 0; n < 64; ++n) {
+        unsigned x = 76*(n%8), y = 58*(n/8);
+        bool fp = n & 1, remap = n & 2, reverse = n & 4;
+        s.push_back({0x110, (n & 8) ? 0x301u : 0x201u});
+        s.push_back({0x104, (n & 16) ? (1u<<26) : 0u});
+        s.push_back({0x118, (x << 16) | (x+75)});
+        s.push_back({0x11c, (y << 16) | (y+57)});
+        unsigned alias = (remap ? 0x200000 : 0) + (fp ? 128 : 0);
+        for (unsigned k = 0; k < 6; ++k) {
+            int px = (int(x) + ((k == 2) != reverse ? 77 : -3)) * 16;
+            int py = (int(y) + 32*int(k/2) - 4) * 16;
+            int v = ((k & 1) ? py : px) + next()%32;
+            s.push_back({alias + 8 + 4*k, fp ? ieee(v/16.f) : uint32_t(v)});
+        }
+        for (unsigned channel = 0; channel < 3; ++channel)
+            for (unsigned field = 0; field < 3; ++field) {
+                int v = field ? next()-32768 : (next()%300-20)*4096;
+                unsigned index = remap ? 3*channel+field : channel+8*field;
+                s.push_back({alias + 32 + 4*index, fp ? ieee(v/4096.f) : uint32_t(v)});
+            }
+        s.push_back({fp ? 0x100u : 0x80u, reverse ? 0x80000000u : 0u});
+    }
+    Bench b;
+    b.run(s);
+    b.require_success(s);
+    verify_pixels(s, b);
+    check(b.triangles == 64 && b.ram.pixels > 120000 && b.host_stalls, "gradient workload");
+}
+
+static void texture_test() {
+    // Level 5 is 8x8, with a wrapping base. Alternate sparse and
+    // sequential download modes. Four texels per little-endian word.
+    constexpr unsigned upload = 0x800000 + (5 << 17);
+    Stream s = {
+        {0x110, 0x201}, {0x118, 8}, {0x11c, 8}, {0x104, 0x0c000005},
+        {0x30c, 0x7fff8}, {0x304, 20 + 20*64}, {0x300, 0x200}
+    };
+    for (unsigned y = 0; y < 8; ++y) {
+        s.push_back({upload + y*512, 0xffaa5500});
+        s.push_back({upload + y*512 + 8, 0x00ff0080});
+    }
+    s.insert(s.end(), {
+        {0x300, 0x0c2612c0}, {8, 0}, {12, 0}, {16, 16*16}, {20, 0}, {24, 0}, {28, 16*16},
+        {0x54, 32 << 18}, {0x78, 32 << 18}, {0x80, 0},
+        // Change just the last four texels of row zero after a cached draw.
+        {0xb00, 0x80000200}, {upload+4, 0x00ffffff}, {0xb00, 0x0c2612c0}, {0x80, 0}
+    });
+    Bench point;
+    point.run(s);
+    point.require_success(s);
+    verify_pixels(s, point);
+    check(point.uploads == 17 && point.ram.texture.at(0x154c4) == 255 && point.ram.tex_reads &&
+          !point.ram.dst_reads && point.ram.fb[0] == 0 && point.ram.fb[3] == 0xffff &&
+          point.ram.fb[4] == 0xffff && point.ram.fb[width+4] == 0x8410, "A8 addressing, cache or point sample");
+
+    // A unit W plane is valid with perspective correction enabled.
+    // Bilinear sampling crosses texture edges in both wrap and clamp modes.
+    s.insert(s.end(), {
+        {0x104, 0x0c002435}, {0x144, 0x30ffe0}, {0x110, 0x80301}, {0x10c, 0x5110},
+        {0x300, 0x0c26120f}, {0xbc, ieee(1)}, {0xb4, ieee(-48)}, {0xb8, ieee(16)},
+        {0x100, ieee(1)}, {0x300, 0x0c2612cf}, {0x100, ieee(1)}, {0x128, 1}
+    });
+    Bench blended;
+    blended.run(s);
+    blended.require_success(s);
+    verify_pixels(s, blended);
+    check(blended.ram.dst_reads && blended.ram.stalls && blended.front() == 1, "bilinear blend or swap");
+    for (bool missing_last : {false, true}) {
+        Bench error;
+        error.ram.missing_last = missing_last;
+        error.ram.bad_r = !missing_last;
+        error.run(s);
+        check(error.dut.mem_fault && !error.dut.host_ready && !error.front(), "bad R response escaped");
+    }
+    s.push_back({0xdc, ieee(.25)});
+    s.push_back({0x100, 0});
+    Bench perspective;
+    perspective.run(s);
+    check(perspective.dut.fault && perspective.dut.fault_addr == 0x100, "non-unit W accepted");
+}
+
+static void axi_test() {
+    // Keep a full burst of independent single-beat writes awaiting B.
+    Stream clear = {{0x110, 0x201}, {0x118, 640}, {0x11c, 1}, {0x124, 0}, {0x128, 0}};
+    Bench b;
+    b.dut.memory_ready = 0;
+    for (int i = 0; i < 10; ++i) b.tick(clear, false, true, true, 0);
+    check(!b.accepted && b.ram.idle(), "uncalibrated memory accepted commands");
+    b.dut.memory_ready = 1;
+    b.rng = 7 << 8; // AW, W and AR ready together
+    for (int i = 0; i < 35; ++i) b.tick(clear, false, true, true, 40);
+    check(b.ram.peak == 8 && !b.front() && !b.ram.beats && b.ram.held, "early completion at credit limit");
+    b.run(clear);
+    b.require_success(clear);
+    verify_pixels(clear,b);
+
+    Bench error;
+    error.ram.bad_b = true;
+    error.run(clear);
+    check(error.dut.mem_fault && !error.front() && !error.dut.host_ready, "bad B response escaped");
+    error.reset();
+    error.run(clear);
+    error.require_success(clear);
+    check(error.front() == 1, "AXI fault did not clear on reset");
+
+    // A whole beat and a repeated partial lane at end-of-stream. There
+    // is deliberately no command to force the last line to memory.
+    Stream load = {{0x300, 0x80000200}};
+    for (unsigned i = 0; i < 9; ++i) load.push_back({0x800000+4*i, i});
+    load.push_back({0x800020, 0x76543210});
+    Bench packed;
+    packed.run(load, false);
+    packed.require_success(load);
+    verify_pixels(load,packed);
+    check(packed.uploads == 10 && packed.ram.upload_beats == 2, "texture write combining");
+}
+
+static void reset_test() {
+    Stream s = {{0x110, 0x201}, {0x118, 640}, {0x11c, 480}, {0x124, 0}, {0x128, 0}};
+    Bench b;
+    for (int i = 0; i < 80; ++i) b.tick(s, false, false, true, 0);
+    check(b.ram.held && b.pending() && b.busy(), "reset test failed to stall draw");
+    b.reset();
+    b.run({{0x120, 0}});
+    check(!b.front() && !b.ram.beats && !b.pending(), "pre-reset draw or swap escaped");
+}
+
+static void swap_test() {
+    Stream swaps(8, {0x128, 1});
+    swaps[0].data = 3;  // interval 1, so wait for the second rising edge
+    Bench b;
+    auto step = [&](bool blank) { b.tick(swaps, blank, true, true, 0); };
+    for (int i = 0; i < 16; ++i) step(false);
+    check(b.accepted == 7 && b.pending() == 7 && !b.front() && !b.dut.host_ready, "swap counter overflow");
+    step(true); step(true); step(true); step(false);
+    check(!b.issued && !b.front(), "vblank level counted more than once");
+    for (int i = 1; i <= 8; ++i) {
+        step(true);
+        step(false);
+        check(b.front() == unsigned(i % 2) && b.pending() == unsigned(8-i), "bad retrace swap");
+    }
+    check(!b.busy() && b.issued == 8, "queue did not drain after swaps");
+}
+
+static void fault_test() {
+    for (Stream s : std::initializer_list<Stream>{
+             {{0x401000, 1}}, {{0x800000, 0}}, {{0x12, 0}}, {{0x88, ieee(2048)}},
+             {{0x004, 0}}, {{0x084, 0}}, {{0x20013c, 1}}, {{0x3fc, 1}}, {{0x150, 0}},
+             {{0xa0, 0x7fc00000}}, {{0x110, 0x210}, {0x80, 0}},
+             {{0x104, 1u<<27}, {0x80, 0}}, {{0x108, 1}, {0x100, 0}},
+             {{0x110, 0x20201}, {0x124, 0}}, {{0x0c, 16}, {0x80, 0}}}) {
+        size_t expected = s.size();
+        s.push_back({0x128, 0});
+        Bench b;
+        b.run(s);
+        check(b.dut.fault && b.issued == expected && !b.ram.beats, "unsupported operation did not stop");
+        b.tick(s, true, true, true, 0);
+        check(b.dut.fault && !b.front() && !b.dut.host_ready, "fault must stick until reset");
+        b.reset();
+        b.run({{0x128, 0}});
+        check(b.front() && !b.dut.fault, "fault reset did not unblock FIFO");
+    }
+}
+
+void selftest() {
+    parser_test();
+    fifo_test();
+    clear_test();
+    edge_test();
+    gradient_test();
+    texture_test();
+    axi_test();
+    reset_test();
+    swap_test();
+    fault_test();
+    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, A8, AXI, reset, swaps, faults PASS\n";
+}

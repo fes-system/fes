@@ -436,6 +436,17 @@ state, conversion, retirement, unmasked exceptions and the remaining x87
 operations belong to future integration with the existing 387 architecture.
 This diagnostic supplies no board or game acceptance.
 
+The standalone [SST-1 replay diagnostic](../../boards/de25nano/voodoo/README.md)
+accepts posted BAR writes through a 64-entry FIFO. Registered products
+initialize edge, colour and texture planes. The rasterizer skips empty
+16-pixel groups and coalesces RGB565 writes into masked 256-bit beats.
+A single TMU reads A8 texels through a 32-line MLAB cache. Blending can
+read the destination beat. The LPDDR4 B AXI manager allows eight pending
+writes and waits for their responses before a read or a buffer swap.
+The bench drives the card without a guest CPU and models an 8 MiB memory
+window. The virtual-pin fit has no shell, physical memory or display
+connection.
+
 The standard ZX81 machine/control/capture is `cores/fes-zx81/rtl/fes_zx81_core.v`.
 The DE10 `top.v` supplies its clocks, HPS GP transport, HDMI, audio serializer,
 registered expansion placement and session-plane memory adapter. The shared

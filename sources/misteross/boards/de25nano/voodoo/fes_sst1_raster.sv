@@ -1,0 +1,206 @@
+// Standalone 640x480 FBI drawing subset. The caller holds all parameters
+// through busy. Memory is an 8 MiB logical window with 256-bit beats.
+// Opaque pixels use write strobes. Blending can read a destination beat.
+module fes_sst1_raster (
+    input  logic clk, reset, start, fill, negative, back, aux, rgb,
+    input  logic dither, subpixel, constant_rgb,
+    input  logic [9:0] left, right, low_y, high_y,
+    input  logic [2:0][15:0] vx, vy,
+    input  logic [2:0][23:0] colour, dc_dx, dc_dy,
+    input  logic [23:0] flat_rgb,
+    input  logic [15:0] depth,
+    input  fes_sst1_pkg::texture_t tex,
+    input  logic invalidate,
+    output logic busy,
+    output logic mem_valid, mem_read,
+    input  logic mem_ready, mem_idle, mem_rvalid,
+    input  logic [255:0] mem_rdata,
+    output logic [22:5] mem_addr,
+    output logic [255:0] mem_data,
+    output logic [31:0] mem_be
+);
+    typedef enum logic [2:0] {IDLE, MULTIPLY, LOAD, SCAN, CLEAR, DRAIN} state_t;
+    state_t state;
+    assign busy = state != IDLE;
+
+    function automatic logic [9:0] bound(input logic signed [15:0] v,
+                                          input logic [9:0] limit, input logic upper);
+        if (v < 0) return 0;
+        if ($unsigned(v[15:4]) >= {2'b0,limit}) return limit;
+        return v[13:4] + {9'b0,upper};
+    endfunction
+    function automatic logic [9:0] smaller(input logic [9:0] a, b);
+        return a < b ? a : b;
+    endfunction
+    function automatic logic [9:0] larger(input logic [9:0] a, b);
+        return a > b ? a : b;
+    endfunction
+
+    // SST-1 vertices arrive sorted by Y. Bounds are inclusive at the low
+    // end and exclusive at the high end. The edge tests trim the last pixel.
+    wire [9:0] xmin = smaller(bound(vx[0],640,0), smaller(bound(vx[1],640,0), bound(vx[2],640,0)));
+    wire [9:0] xmax = larger(bound(vx[0],640,1), larger(bound(vx[1],640,1), bound(vx[2],640,1)));
+    wire [9:0] x0 = fill ? left : larger(left, xmin);
+    wire [9:0] x1 = smaller(right, fill ? 10'd640 : xmax);
+    wire [9:0] y0 = fill ? low_y : larger(low_y, bound(vy[0],480,0));
+    wire [9:0] y1 = smaller(high_y, fill ? 10'd480 : bound(vy[2],480,1));
+
+    logic [9:0] x, y, first_x, end_x, end_y;
+    logic clear_z;
+    logic [15:0] line;
+    localparam logic [15:0] SURFACE = 16'd19200; // 40 beats per row, 480 rows
+    wire [15:0] colour_base = back ? SURFACE : 16'd0;
+    wire [15:0] first_line = {6'b0,y0} * 16'd40;
+    wire [15:0] z_base = SURFACE * 16'd2;
+    logic wr_valid, sampled, transparent;
+    logic [15:0] wr_addr;
+    logic [22:5] rd_addr;
+    logic [31:0] wr_be;
+    logic [23:0] texture_rgb;
+    logic [2:0] covered;
+    wire [15:0] beat = line + {10'd0,x[9:4]};
+    wire sample_needed = state == SCAN && tex.enable && &covered;
+    wire advance = !wr_valid || mem_ready;
+    wire pixel_ready = !sample_needed || sampled;
+    wire scan = state == SCAN && advance && pixel_ready;
+    assign mem_valid = wr_valid || mem_read;
+    assign mem_addr = mem_read ? rd_addr : {2'b0,wr_addr};
+    assign mem_be = mem_read ? '1 : wr_be;
+    logic [2:0] past, miss;
+    wire skip_beat = state == SCAN && x[3:0] == 0 && |miss;
+    wire [9:0] step = state == CLEAR || skip_beat ? 10'd16 : 10'd1;
+    wire last_x = x + step >= end_x || (state == SCAN && |past);
+    wire last_y = y + 1'b1 >= end_y;
+    wire signed [16:0] sample_x = $signed({3'b0,x,4'd8});
+    wire signed [16:0] sample_y = $signed({3'b0,y,4'd8});
+    wire signed [16:0] cx = subpixel ? sample_x - $signed(vx[0]) :
+        $signed({3'b0,x,4'd0}) - $signed({vx[0][15:4],4'b0});
+    wire signed [16:0] cy = subpixel ? sample_y - $signed(vy[0]) :
+        $signed({3'b0,y,4'd0}) - $signed({vy[0][15:4],4'b0});
+
+    fes_sst1_texture sampler (
+        .clk, .reset, .start, .invalidate, .multiply(state == MULTIPLY), .load(state == LOAD),
+        .advance(scan), .next_row(last_x), .skip_beat, .x_offset(cx), .y_offset(cy),
+        .tex, .colour(flat_rgb), .sample(sample_needed && !wr_valid && mem_idle),
+        .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent,
+        .rgb(texture_rgb), .rd_valid(mem_read), .rd_addr, .rd_ready(mem_ready),
+        .rd_rvalid(mem_rvalid), .rd_data(mem_rdata)
+    );
+    logic [2:0][7:0] shade;
+    for (genvar n = 0; n < 3; n++) begin : g_planes
+        localparam int M = (n+1)%3;
+        wire signed [16:0] h = $signed(vx[M]) - $signed(vx[n]);
+        wire signed [16:0] v = $signed(vy[M]) - $signed(vy[n]);
+        wire signed [16:0] dx = negative ? v : -v;
+        wire signed [16:0] dy = negative ? -h : h;
+        wire signed [34:0] distance;
+        fes_sst1_plane edge_plane (
+            .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
+            .advance(scan), .next_row(last_x), .skip_beat,
+            .x_offset(sample_x - $signed(vx[n])), .y_offset(sample_y - $signed(vy[n])),
+            .base(17'd0), .dx, .dy, .value(distance)
+        );
+        // Bias shared edges only at exact pixel-centre ties (top/left rule).
+        assign covered[n] = distance > 0 || (distance == 0 && (dx > 0 || (dx == 0 && dy > 0)));
+        // An edge is linear along a row. If both endpoints are strictly
+        // outside that same edge we can skip 16 samples. If the distance
+        // cannot increase, flush the partial beat and end the row now.
+        wire signed [34:0] ahead = distance + (35'(dx) <<< 8);
+        assign miss[n] = distance < 0 && ahead < 0;
+        assign past[n] = distance < 0 && dx <= 0;
+
+        wire signed [41:0] c;
+        fes_sst1_plane #(.BITS(24)) channel (
+            .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
+            .advance(scan), .next_row(last_x), .skip_beat, .x_offset(cx), .y_offset(cy),
+            .base(colour[n]), .dx(dc_dx[n]), .dy(dc_dy[n]), .value(c)
+        );
+        assign shade[n] = c < 0 ? 8'd0 : c >= (255 << 16) ? 8'd255 : c[23:16];
+    end
+
+    // Ordered 4x4 RGB565 quantisation. Keep black and white exact.
+    function automatic logic [15:0] rgb565(input logic [23:0] c, input logic enable,
+                                            input logic [1:0] px, py);
+        logic [3:1] threshold;
+        logic [7:0] r, g, b;
+        threshold = fes_sst1_pkg::threshold(px,py);
+        {r,g,b} = c;
+        if (enable) begin
+            r = r - (r >> 5) + {5'd0,threshold[3:1]};
+            g = g - (g >> 6) + {6'd0,threshold[3:2]};
+            b = b - (b >> 5) + {5'd0,threshold[3:1]};
+        end
+        return {r[7:3],g[7:2],b[7:3]};
+    endfunction
+
+    // One candidate pixel per cycle. Flush at a beat boundary or a short
+    // final group. A colour/depth clear covers a whole beat in one cycle.
+    logic [255:0] pixels, with_pixel;
+    logic [31:0] enables, with_enable, clear_enable;
+    logic [63:0] pattern;
+    always_comb begin
+        with_pixel = pixels;
+        with_enable = enables;
+        if (&covered && !(tex.enable && transparent)) begin
+            with_pixel[16*x[3:0] +: 16] = rgb565(tex.enable ? texture_rgb : constant_rgb ? flat_rgb :
+                {shade[0],shade[1],shade[2]}, dither, x[1:0], y[1:0]);
+            with_enable[2*x[3:0] +: 2] = 2'b11;
+        end
+        for (int i = 0; i < 4; i++)
+            pattern[16*i +: 16] = clear_z ? depth : rgb565(flat_rgb,dither,i[1:0],y[1:0]);
+        for (int i = 0; i < 16; i++)
+            clear_enable[2*i +: 2] = {2{(x+i[9:0]) >= left && (x+i[9:0]) < end_x}};
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            state <= IDLE;
+            wr_valid <= 0;
+        end else if (advance) begin
+            wr_valid <= 0;
+            if (pixel_ready) case (state)
+                IDLE: if (start && x0 < x1 && y0 < y1 && (rgb || (fill && aux))) begin
+                    state <= fill ? CLEAR : MULTIPLY;
+                    clear_z <= !rgb;
+                    line <= first_line + (rgb ? colour_base : z_base);
+                    x <= fill ? {x0[9:4],4'b0} : x0;
+                    first_x <= fill ? {x0[9:4],4'b0} : x0;
+                    end_x <= x1;
+                    y <= y0;
+                    end_y <= y1;
+                    pixels <= '0;
+                    enables <= '0;
+                end
+                MULTIPLY: state <= LOAD;
+                LOAD: state <= SCAN;
+                SCAN, CLEAR: begin
+                    if (state == CLEAR || &x[3:0] || last_x) begin
+                        wr_valid <= state == CLEAR || |with_enable;
+                        wr_addr <= beat;
+                        mem_data <= state == CLEAR ? {4{pattern}} : with_pixel;
+                        wr_be <= state == CLEAR ? clear_enable : with_enable;
+                        pixels <= '0;
+                        enables <= '0;
+                    end else begin
+                        pixels <= with_pixel;
+                        enables <= with_enable;
+                    end
+                    if (last_x) begin
+                        x <= first_x;
+                        y <= y + 1'b1;
+                        line <= line + 16'd40;
+                        if (last_y) begin
+                            if (state == CLEAR && !clear_z && aux) begin
+                                clear_z <= 1;
+                                y <= y0;
+                                line <= first_line + z_base;
+                            end else state <= DRAIN;
+                        end
+                    end else x <= x + step;
+                end
+                DRAIN: if (!mem_valid && mem_idle) state <= IDLE;
+                default: state <= IDLE;
+            endcase
+        end
+    end
+endmodule

@@ -1,0 +1,94 @@
+// Single-clock, single-ID AXI4 manager for FPGA LPDDR4 B. The shell
+// supplies the fixed AXI sidebands (32-byte beats, INCR, ID zero) and
+// asserts memory_ready after calibration. Reset with the memory interface.
+module fes_sst1_de25 #(
+    parameter logic [6:0] WINDOW = 0  // 8 MiB region in the 1 GiB bank
+) (
+    input  logic clk, reset, memory_ready, vblank,
+    input  logic host_valid,
+    output logic host_ready,
+    input  logic [23:0] host_addr,
+    input  logic [31:0] host_data,
+    output logic [31:0] status,
+    output logic fault, mem_fault,
+    output logic [23:0] fault_addr,
+    output logic [29:0] awaddr, araddr,
+    output logic [7:0] awlen, arlen,
+    output logic awvalid, wvalid, wlast, arvalid, rready, bready,
+    output logic [255:0] wdata,
+    output logic [31:0] wstrb,
+    input  logic awready, wready, arready, rvalid, rlast, bvalid,
+    input  logic [1:0] bresp, rresp,
+    input  logic [255:0] rdata
+);
+    logic mem_valid, mem_read, mem_ready, mem_idle, mem_rvalid, input_ready;
+    logic [22:5] mem_addr;
+    logic [255:0] mem_data;
+    logic [31:0] mem_be;
+    wire running = memory_ready && !reset && !mem_fault;
+    assign host_ready = running && input_ready;
+    fes_sst1 card (
+        .clk, .reset, .vblank, .host_valid(host_valid && running), .host_ready(input_ready),
+        .host_addr, .host_data, .status, .fault, .fault_addr, .mem_valid, .mem_read,
+        .mem_ready, .mem_idle, .mem_rvalid, .mem_rdata(rdata), .mem_addr, .mem_data, .mem_be
+    );
+
+    // Each accepted write consumes a credit until its B response, including
+    // writes still waiting at AW or W. Replace a beat only when both halves
+    // have transferred. Neither channel waits for the other to assert VALID.
+    logic [3:0] writes;
+    logic aw_pending, w_pending, ar_pending, response_pending;
+    assign awlen = 0;
+    assign arlen = 0;
+    assign wlast = 1;
+    assign awvalid = aw_pending && !reset;
+    assign wvalid = w_pending && !reset;
+    assign bready = writes != 0 && !reset;
+    assign arvalid = ar_pending && !reset;
+    assign rready = response_pending && !reset;
+
+    wire read_busy = ar_pending || response_pending;
+    wire space = writes < 8 && (!aw_pending || awready) && (!w_pending || wready);
+    assign mem_idle = memory_ready && !mem_fault && writes == 0 && !read_busy;
+    assign mem_ready = running && !read_busy && (mem_read ? writes == 0 : space);
+    wire push = mem_valid && mem_ready && !mem_read;
+    wire retire = bvalid && bready;
+    wire response = rvalid && rready;
+    assign mem_rvalid = response && rlast && rresp == 0 && !mem_fault;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            aw_pending <= 0;
+            w_pending <= 0;
+            writes <= 0;
+            ar_pending <= 0;
+            response_pending <= 0;
+            mem_fault <= 0;
+        end else begin
+            if (push) begin
+                awaddr <= {WINDOW,mem_addr,5'b0};
+                wdata <= mem_data;
+                wstrb <= mem_be;
+                aw_pending <= 1;
+                w_pending <= 1;
+            end else begin
+                if (awready) aw_pending <= 0;
+                if (wready) w_pending <= 0;
+            end
+            if (push != retire) writes <= push ? writes + 1'b1 : writes - 1'b1;
+
+            if (mem_valid && mem_ready && mem_read) begin
+                araddr <= {WINDOW,mem_addr,5'b0};
+                ar_pending <= 1;
+            end else if (arvalid && arready) begin
+                ar_pending <= 0;
+                response_pending <= 1;
+            end else if (response && rlast) response_pending <= 0;
+
+            // Keep draining accepted transfers on fault. Never acknowledge
+            // a failed read or release a swap past a failed write.
+            if ((retire && bresp != 0) || (response && (!rlast || rresp != 0)))
+                mem_fault <= 1;
+        end
+    end
+endmodule

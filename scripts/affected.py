@@ -365,12 +365,13 @@ def fesos_input(path):
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'menu', 'z80', '6502', 'm68000', 'ramtest', 'pcxt',
-         'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
+         'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-voodoo', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
          'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', '6502', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', '6502', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87',
+                                   'de25-voodoo', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
                                    'de25-combined', 'm68070', 'm68020', 'm68882', 'arm', 'cdi'})
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
@@ -641,6 +642,8 @@ def fpga_cores(path):
             return ('sh4',), 'DE25 Dreamcast SH-4 and Holly simulation'
         if parts[2] == 'x87':
             return ('de25-x87',), 'standalone DE25 x87 arithmetic simulation'
+        if parts[2] == 'voodoo':
+            return ('de25-voodoo',), 'standalone DE25 SST-1 register replay'
         if parts[2] == 'clktest':
             return ('de25-clktest',), 'DE25 fractional-clock synthesis diagnostic'
         if parts[2] == 'hdmi_pr_shell':
@@ -963,7 +966,7 @@ BENCH_INPUTS = {
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {
     'ramtest': 'de25-ramtest', 'ramtest_managed': 'de25-ramtest', 'clktest': 'de25-clktest', 'pcp5': 'pcp5',
-    'dreamcast': 'sh4', 'x87': 'de25-x87',
+    'dreamcast': 'sh4', 'x87': 'de25-x87', 'voodoo': 'de25-voodoo',
     'pcxt': 'pcxt', 'pc386': 'pc386', 'cdi': 'cdi',
 }
 

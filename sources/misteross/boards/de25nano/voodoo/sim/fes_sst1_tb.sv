@@ -1,0 +1,61 @@
+// Simulation only. Observe the card dequeue point, including faults.
+// The second instance exercises just the card FIFO on *complete* traces
+// which contain operations outside the current drawing subset.
+module fes_sst1_tb (
+    input logic clk, reset, memory_ready, vblank, fifo_only, sink_ready,
+    input logic host_valid,
+    output logic host_ready,
+    input logic [23:0] host_addr,
+    input logic [31:0] host_data,
+    output logic issued,
+    output logic [23:0] issued_addr,
+    output logic [31:0] issued_data,
+    output logic [6:0] occupancy,
+    output logic [31:0] status,
+    output logic fault, mem_fault,
+    output logic [23:0] fault_addr,
+    output logic [29:0] awaddr, araddr,
+    output logic [7:0] awlen, arlen,
+    output logic awvalid, wvalid, wlast, arvalid, rready, bready,
+    output logic [255:0] wdata,
+    output logic [31:0] wstrb,
+    input  logic awready, wready, arready, rvalid, rlast, bvalid,
+    input  logic [1:0] bresp, rresp,
+    input  logic [255:0] rdata,
+    output logic mem_valid, mem_read,
+    output logic mem_ready, mem_idle,
+    output logic [22:5] mem_addr,
+    output logic [255:0] mem_data,
+    output logic [31:0] mem_be
+);
+    logic card_ready, in_ready, out_valid;
+    logic [23:0] addr;
+    logic [31:0] data;
+    logic [6:0] used;
+
+    fes_sst1_de25 board (
+        .clk, .reset, .memory_ready, .vblank, .host_valid(host_valid && !fifo_only),
+        .host_ready(card_ready), .host_addr, .host_data,
+        .status, .fault, .mem_fault, .fault_addr,
+        .awaddr, .araddr, .awlen, .arlen, .awvalid, .wvalid, .wlast, .arvalid,
+        .rready, .bready, .wdata, .wstrb, .awready, .wready, .arready,
+        .rvalid, .rlast, .bvalid, .bresp, .rresp, .rdata
+    );
+    fes_sst1_fifo transport (
+        .clk, .reset, .in_valid(host_valid && fifo_only),
+        .in_ready, .in_addr(host_addr), .in_data(host_data),
+        .out_valid, .out_ready(sink_ready), .out_addr(addr), .out_data(data), .used
+    );
+    assign host_ready = fifo_only ? in_ready : card_ready;
+    assign issued = fifo_only ? (out_valid && sink_ready) : board.card.take;
+    assign issued_addr = fifo_only ? addr : board.card.addr;
+    assign issued_data = fifo_only ? data : board.card.data;
+    assign occupancy = fifo_only ? used : board.card.used;
+    assign mem_valid = board.mem_valid;
+    assign mem_read = board.mem_read;
+    assign mem_ready = board.mem_ready;
+    assign mem_idle = board.mem_idle;
+    assign mem_addr = board.mem_addr;
+    assign mem_data = board.mem_data;
+    assign mem_be = board.mem_be;
+endmodule

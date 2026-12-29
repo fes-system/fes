@@ -1,0 +1,139 @@
+// AXI memory model. Independently stall AW, W and AR, make writes visible
+// only at B, and check each channel against the card-side accepted beat.
+#pragma once
+#include "Vfes_sst1_tb.h"
+#include "trace.hpp"
+#include <algorithm>
+#include <deque>
+
+constexpr unsigned width = 640, height = 480, surface = width * height;
+constexpr uint16_t untouched = 0x5a5a;
+using Memory = std::vector<uint16_t>;
+constexpr unsigned bank = 4 * 1024 * 1024;
+using Textures = std::vector<uint8_t>;
+
+struct Axi {
+    struct Beat {
+        unsigned addr = 0, mask = 0, due = 0;
+        std::array<uint32_t, 8> data{};
+        bool read = false;
+    };
+
+    Memory fb = Memory(3 * surface, untouched);
+    Textures texture = Textures(bank, 0xa5);
+    std::deque<Beat> replies;
+    Beat active, stalled;
+    bool aw = false, w = false, ar = false, reading = false, held = false;
+    unsigned beats = 0, pixels = 0, upload_beats = 0, tex_reads = 0, dst_reads = 0;
+    unsigned stalls = 0, peak = 0, aw_first = 0, w_first = 0;
+    bool bad_b = false, bad_r = false, missing_last = false;
+
+    bool idle() const { return !(aw || w || ar || reading) && replies.empty(); }
+
+    void reset() {
+        replies.clear();
+        aw = w = ar = reading = held = false;
+        bad_b = bad_r = missing_last = false;
+    }
+
+    void drive(Vfes_sst1_tb& d, unsigned cycle, bool ready, uint32_t gates) const {
+        d.awready = ready && (gates & 1);
+        d.wready = ready && (gates & 2);
+        d.arready = ready && (gates & 4);
+        d.bvalid = !replies.empty() && replies.front().due <= cycle;
+        d.bresp = bad_b ? 2 : 0;
+        d.rvalid = reading && active.due <= cycle;
+        d.rlast = !missing_last;
+        d.rresp = bad_r ? 2 : 0;
+    }
+
+    void commit(const Beat& b) {
+        if (b.addr >= bank) {
+            ++upload_beats;
+            for (unsigned i = 0; i < 8; ++i) {
+                unsigned mask = (b.mask >> (4*i)) & 15;
+                if (!mask) continue;
+                if (mask != 15) throw std::runtime_error("partial texture dword");
+                for (unsigned j = 0; j < 4; ++j) texture[b.addr-bank + 4*i+j] = b.data[i] >> (8*j);
+            }
+            return;
+        }
+        ++beats;
+        for (unsigned lane = 0; lane < 16; ++lane) {
+            unsigned mask = (b.mask >> (2*lane)) & 3;
+            if (!mask) continue;
+            if (mask != 3) throw std::runtime_error("partial RGB565 word");
+            fb[b.addr/2 + lane] = b.data[lane/2] >> (16*(lane&1));
+            ++pixels;
+        }
+    }
+
+    void observe(Vfes_sst1_tb& d, unsigned cycle, unsigned latency) {
+        if (d.mem_idle != (d.memory_ready && !d.mem_fault && idle()))
+            throw std::runtime_error("incorrect memory drain signal");
+        if (d.awvalid != aw || d.wvalid != w || d.arvalid != ar || d.rready != reading ||
+            d.awlen || d.arlen || !d.wlast)
+            throw std::runtime_error("lost or extra AXI transaction");
+        if ((aw && d.awaddr != active.addr) || (ar && d.araddr != active.addr) ||
+            (w && (d.wstrb != active.mask || !std::equal(active.data.begin(), active.data.end(), &d.wdata[0]))))
+            throw std::runtime_error("AXI payload mismatch");
+        if (d.bvalid && d.bready) {
+            if (!d.bresp) commit(replies.front());
+            replies.pop_front();
+        }
+        if (d.rvalid && d.rready && d.rlast) reading = false;
+        if (ar && d.arready) {
+            ar = false;
+            reading = true;
+            active.due = cycle+1+latency;
+            bool tmu = active.addr >= bank;
+            if (tmu) ++tex_reads;
+            else ++dst_reads;
+            for (unsigned i = 0; i < 8; ++i) {
+                if (tmu) d.rdata[i] = le32(&texture[active.addr-bank + i*4]);
+                else {
+                    unsigned index = active.addr/2 + i*2;
+                    d.rdata[i] = fb[index] | (uint32_t(fb[index+1]) << 16);
+                }
+            }
+        }
+        if (aw || w) {
+            if (aw && w && d.awready != d.wready) {
+                if (d.awready) ++aw_first;
+                else ++w_first;
+            }
+            if (d.awready) aw = false;
+            if (d.wready) w = false;
+            if (!aw && !w) {
+                active.due = cycle+1+latency;
+                replies.push_back(active);
+            }
+        }
+
+        if (held && (!d.mem_valid || stalled.read != d.mem_read || stalled.addr != d.mem_addr*32u ||
+                     stalled.mask != d.mem_be || !std::equal(stalled.data.begin(), stalled.data.end(), &d.mem_data[0])))
+            throw std::runtime_error("memory request changed while stalled");
+        held = d.mem_valid && !d.mem_ready;
+        if (!d.mem_valid) return;
+        Beat& request = held ? stalled : active;
+        request.read = d.mem_read;
+        request.addr = d.mem_addr * 32;
+        request.mask = d.mem_be;
+        std::copy_n(&d.mem_data[0], 8, request.data.begin());
+        if (held) {
+            ++stalls;
+            return;
+        }
+        if (d.fifo_only || !request.mask || aw || w || ar || reading ||
+            (request.addr < bank && request.addr >= fb.size()*2))
+            throw std::runtime_error("invalid memory request");
+        if (request.read) {
+            if (request.mask != 0xffffffff || !d.mem_idle) throw std::runtime_error("unfenced read");
+            ar = true;
+        } else {
+            aw = w = true;
+            peak = std::max<unsigned>(peak, replies.size()+1);
+            if (peak > 8) throw std::runtime_error("write credit overflow");
+        }
+    }
+};
