@@ -20,12 +20,21 @@ local generation = 0
 -- per game, folder games included), less the saved bare machines, which
 -- are no game. nil until both reads answer.
 local all_games = nil
+-- The library's systems with their game counts (library.platforms), so the
+-- page can name the games no machine here plays. nil until it answers.
+local platforms = nil
 local count_gen = 0
 local function count_games()
   count_gen = count_gen + 1
   local gen = count_gen
-  all_games = nil
+  all_games, platforms = nil, nil
   if library == nil or library.window == nil then return end
+  if library.platforms then
+    library.platforms(function(list, err)
+      if gen ~= count_gen or err or not list then return end
+      platforms = list
+    end)
+  end
   local total, machines = nil, nil
   local function settle()
     if total and machines then all_games = math.max(0, total - machines) end
@@ -120,6 +129,26 @@ local function summary()
       if n > 0 then out.by_system[#out.by_system + 1] = { fam = f, line = F.games(f) } end
     end
   end
+  -- Games of a system no installed machine plays: the total counts them, so
+  -- the page says where they are and how to play them.
+  out.unplayed = {}
+  if platforms then
+    local played = {}
+    for _, f in ipairs(F.list) do
+      if F.state(f) ~= "missing" then
+        for _, v in ipairs(f.variants or {}) do
+          for _, id in ipairs(v.systems or {}) do played[id] = true end
+          if v.system then played[v.system] = true end
+        end
+      end
+    end
+    for _, p in ipairs(platforms) do
+      local n = p.game_count or 0
+      if n > 0 and not played[p.id] then
+        out.unplayed[#out.unplayed + 1] = { label = (p.label ~= "" and p.label) or p.id, line = n == 1 and "1 game" or (n .. " games") }
+      end
+    end
+  end
   return out
 end
 
@@ -175,20 +204,30 @@ local function draw_screen(sum)
     end
     y = S.text(g, hint, x, y, w, { color = t.text, max_lines = 2 }) + 4
   end
-  if #sum.by_system > 0 and y + 30 <= buttons_y - 4 then
+  local unplayed = sum.unplayed or {}
+  if (#sum.by_system > 0 or #unplayed > 0) and y + 30 <= buttons_y - 4 then
     retro.text(g, "GAMES BY MACHINE", x, y, { title = true, color = t.secondary, on = "background" })
     y = y + 12
-    local cx = x
+    local cx, room_left = x, true
     for _, item in ipairs(sum.by_system) do
       local label = item.fam.label .. "  " .. (item.line or "")
       local lw = retro.measure(g, label, 8, t.body_face) + 30
       if cx + lw > g.right then
         cx, y = x, y + 18
-        if y + 16 > buttons_y - 4 then break end
+        if y + 16 > buttons_y - 4 then room_left = false; break end
       end
       S.mark(g, F, item.fam, cx, y, 20, 14)
       retro.text(g, label, cx + 24, y, { color = t.text, on = "background" })
       cx = cx + lw + 8
+    end
+    -- Then a line for each system whose games no machine here plays: the
+    -- total counts them, so the page says why they are not listed above.
+    for i, item in ipairs(unplayed) do
+      if not room_left then break end
+      if #sum.by_system > 0 or i > 1 then y = y + 18 end
+      if y + 16 > buttons_y - 4 then break end
+      local line = item.label .. "  " .. item.line .. "  ·  install its core in Get More"
+      retro.text(g, retro.fit(g, line, w), x, y, { color = t.text, on = "background", dim = true })
     end
   end
 
@@ -215,6 +254,9 @@ function draw()
   end
   for _, item in ipairs(sum.by_system) do
     parts[#parts + 1] = table.concat({ "sys", item.fam.label, item.line or "", tostring(F.icon(item.fam) ~= nil) }, "\2")
+  end
+  for _, item in ipairs(sum.unplayed) do
+    parts[#parts + 1] = table.concat({ "none", item.label, item.line }, "\2")
   end
   if S.reuse(table.concat(parts, "\1")) then return end
   draw_screen(sum)
