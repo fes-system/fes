@@ -27,9 +27,10 @@ func (scope libraryScanScope) reads(rootID string) bool {
 	return scope.all || slices.Contains(scope.rootIDs, rootID)
 }
 
-// covers reports whether a scan of scope does all that want asks for.
+// covers reports whether a scan of scope under way does all that want asks
+// for. It never covers a change of the configured roots, which it read before.
 func (scope libraryScanScope) covers(want libraryScanScope) bool {
-	if want.settings && !scope.settings || want.all && !scope.all {
+	if want.settings || want.all && !scope.all {
 		return false
 	}
 	return !slices.ContainsFunc(want.rootIDs, func(id string) bool { return !scope.reads(id) })
@@ -107,9 +108,15 @@ func (s *Service) queueLibraryScanLocked(scope libraryScanScope) {
 	}
 }
 
-// showQueuedLibraryScanLocked marks the queued roots of the running scan's status
-// as waiting. The caller holds scanMu and scanStatusMu.
-func (s *Service) showQueuedLibraryScanLocked() {
+// showQueuedLibraryScanLocked marks the queued roots of the running scan's
+// status as waiting, and adds the configured ones it does not have yet. The
+// caller holds scanMu and scanStatusMu.
+func (s *Service) showQueuedLibraryScanLocked(configured []LibraryScanRoot) {
+	for _, row := range configured {
+		if !slices.ContainsFunc(s.scanStatus.Roots, func(shown LibraryScanRoot) bool { return shown.RootID == row.RootID }) {
+			s.scanStatus.Roots = append(s.scanStatus.Roots, row)
+		}
+	}
 	for i := range s.scanStatus.Roots {
 		row := &s.scanStatus.Roots[i]
 		if s.scanQueue.reads(row.RootID) && row.State != "scanning" {

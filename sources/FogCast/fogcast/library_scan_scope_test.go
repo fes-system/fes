@@ -142,6 +142,28 @@ func TestChangedFolderIsScannedAlone(t *testing.T) {
 	}
 }
 
+// A folder changed again while its first change is scanned, and another one
+// added meanwhile: both show at once, and the last change is what is read.
+func TestFolderChangedAgainDuringItsScan(t *testing.T) {
+	scan := newStepScan(t)
+	scan.all()
+	moved := scan.a
+	moved.Path = t.TempDir()
+	scan.save(moved, scan.b)
+	scan.starts(moved)
+	again, added := moved, scan.c
+	again.Path, added.ID, added.Path = t.TempDir(), "d", t.TempDir()
+	scan.save(again, scan.b, added)
+	if row := scanRow(scan.service.LibraryScanStatus(), "d"); row.State != "waiting" {
+		t.Fatalf("added folder during the scan = %+v", row)
+	}
+	scan.reads(again)
+	scan.reads(added)
+	if after := scan.ends(); len(after.Roots) != 3 || scanRow(after, "a").Games != 2 {
+		t.Fatalf("status = %+v", after)
+	}
+}
+
 // Removing a folder reads nothing, and still tells Home the games changed.
 func TestRemovedFolderScansNothing(t *testing.T) {
 	scan := newStepScan(t)

@@ -150,8 +150,9 @@ func (s *Service) startLibraryScan(ctx context.Context, scope libraryScanScope) 
 	}
 	s.queueLibraryScanLocked(scope)
 	if s.scanActive {
+		configured := s.scanRootsStatusLocked(libraryScanScope{})
 		s.scanStatusMu.Lock()
-		s.showQueuedLibraryScanLocked()
+		s.showQueuedLibraryScanLocked(configured)
 		snapshot := cloneLibraryScanStatus(s.scanStatus)
 		s.scanStatusMu.Unlock()
 		s.scanMu.Unlock()

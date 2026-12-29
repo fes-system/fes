@@ -1320,15 +1320,6 @@ func replaceSettingsFolder(t *testing.T, app *App, system, root string) {
 	app.saveSettingsLibrariesLocked()
 }
 
-// saveSettingsFolders saves the folders as they are.
-func saveSettingsFolders(t *testing.T, app *App) {
-	t.Helper()
-	app.mu.Lock()
-	defer app.mu.Unlock()
-	app.settingsLibrariesDirty = true
-	app.saveSettingsLibrariesLocked()
-}
-
 // folderRowIs reports that r is the Settings row of a folder for system.
 func folderRowIs(app *App, r SettingsRow, system string) bool {
 	index, ok := parseSettingsLibraryRowID(r.ID)
