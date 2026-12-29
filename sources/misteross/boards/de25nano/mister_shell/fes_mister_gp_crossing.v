@@ -47,7 +47,7 @@ module fes_mister_gp_crossing (
     end
 
     // ------------------------------------------------------ core -> transport
-    (* preserve, dont_merge *) reg [31:0] reply_payload = 32'd0;
+    (* preserve, dont_merge, dont_replicate *) reg [31:0] reply_payload = 32'd0;
     (* preserve, dont_merge, dont_replicate *) reg reply_toggle = 1'b0;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] reply_sync = 2'b00;
     (* preserve, dont_merge *) reg reply_seen = 1'b0;
