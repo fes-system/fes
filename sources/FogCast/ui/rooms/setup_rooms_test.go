@@ -263,6 +263,27 @@ func TestReadyCountsGamesTwoMachinesPlayOnce(t *testing.T) {
 	}
 }
 
+// Games of a system no installed machine plays are in the total, so the page
+// lists them with how to play them rather than leaving the count unexplained.
+func TestReadyNamesGamesNoMachineHerePlays(t *testing.T) {
+	local := &fakeLocalCores{cores: []localcores.Core{gameBoyCore}}
+	home := &homeServices{}
+	home.platforms = []hostclient.Platform{{ID: "gb", Label: "Game Boy", GameCount: 3}, {ID: "zx81", Label: "ZX81", GameCount: 1}, {ID: "fpga", Label: "FPGA cores", GameCount: 2}}
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+		Services: readyTotalServices{homeServices: home, total: 4}, Local: local, CorePresentations: gameBoyPresentations,
+		Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "in Get More\n") })
+	text := frameText(f)
+	if !strings.Contains(text, "ZX81  1 game  ·  install its core in Get More\n") || strings.Contains(text, "Game Boy  3 games  ·") || strings.Contains(text, "FPGA cores") {
+		t.Fatalf("Ready's games by machine:\n%s", text)
+	}
+}
+
 func TestReadyFailedRefreshClearsStaleFamilyGames(t *testing.T) {
 	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{
 		machineEntry("zx81", "fes.zx81", ""),
