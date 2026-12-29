@@ -48,8 +48,6 @@ class CombinedBuildTests(unittest.TestCase):
             self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", top)
             selected_pattern = str(int(mode == "menu-pattern"))
             self.assertIn(".MENU_PATTERN(1'b" + selected_pattern, top)
-            self.assertEqual((project / self.hps.HPS).read_bytes(), self.files[self.hps.HPS])
-            self.assertEqual((project / self.hps.EMIF).read_bytes(), self.files[self.hps.EMIF])
             self.assertEqual((project / self.hps.BOOT).read_bytes(), self.files[self.hps.BOOT])
             self.assertIn("fes_ddr_probe.avm", (project / "integrate-mailbox.tcl").read_text())
             self.assertNotIn("agilex_reset_release", (project / "fes_combined/video.v").read_text())

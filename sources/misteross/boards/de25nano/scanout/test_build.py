@@ -420,8 +420,6 @@ class ScanoutBuildTests(unittest.TestCase):
         for name, value in inputs["scanout"]["source_sha256"].items():
             self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
         self.assertIn("scanout_build.py", inputs["scanout"]["source_sha256"])
-        self.assertEqual((project / self.fixture.hps.HPS).read_bytes(), self.fixture.files[self.fixture.hps.HPS])
-        self.assertEqual((project / self.fixture.hps.EMIF).read_bytes(), self.fixture.files[self.fixture.hps.EMIF])
         self.assertEqual((project / self.fixture.hps.BOOT).read_bytes(), self.fixture.files[self.fixture.hps.BOOT])
 
     def test_guard_sits_before_pixel_crossing_on_independent_system_clock_and_reset(self):

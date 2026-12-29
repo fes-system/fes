@@ -537,6 +537,7 @@ endmodule
     (project / "golden_top.qsf").write_text(qsf)
 
     # Generate Qsys + IP
+    hps.create_systems(project, tools["qsys_script"])
     run([str(tools["qsys_script"]), "--quartus-project=golden_top",
          "--search-path=custom_ip/**/*,fes_mailbox,fes_link,$", "--script=integrate-mailbox.tcl"],
         project, project / "explore-qsys.log")

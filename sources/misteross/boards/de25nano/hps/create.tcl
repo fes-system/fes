@@ -4,8 +4,8 @@
 # Quartus: the processor (HPS) with its LPDDR4 memory, the peripherals, the JTAG
 # masters, the top system that joins them, and the 100 MHz PLL.
 #
-# Run it with qsys-script in the folder of the golden_top project:
-#   qsys-script --quartus-project=golden_top "--search-path=custom_ip/**/*,$" --script=create.tcl
+# hps/build.py runs it with qsys-script in the folder of the golden_top project:
+#   qsys-script --quartus-project=golden_top "--search-path=custom_ip/**/*,$" --script=fes_mailbox/create.tcl
 # It needs golden_top.qsf there, and custom_ip/f2sdram_adapter for the adapter.
 #
 # Only settings that differ from the IP's own defaults are given. The commands of

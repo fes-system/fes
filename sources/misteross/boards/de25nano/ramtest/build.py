@@ -248,6 +248,7 @@ def generate(output,hps,tool,version):
     directory=output/'hps';project=directory/'project'
     (directory/'quartus-version.txt').write_text(version+'\n')
     qsys=tool.parents[2]/'qsys/bin/qsys-script'
+    hps.create_systems(project,qsys)
     for script,log in [('prepare-emif-b.tcl','emif-b-integration.log'),
                        ('integrate-mailbox.tcl','integration.log')]:
         hps.run_logged([qsys,'--quartus-project=golden_top',
@@ -258,8 +259,7 @@ def generate(output,hps,tool,version):
     generator=tool.with_name('quartus_ipgenerate')
     hps.run_logged([generator,'--clear_ip_generation_dirs','golden_top'],project,directory/'clear-generation.log')
     hps.run_logged([generator,'--generate_project_ip_files','--synthesis=verilog','golden_top'],project,directory/'ip-generation.log')
-    inputs=json.loads((directory/'inputs.json').read_text())
-    changed={name for name,expected in inputs['vendor_hps_emif_parameters'].items()
+    changed={name for name,expected in hps.created_hps_parameters(directory).items()
              if hps.module_parameters(project/name)!=expected}
     if changed:raise ValueError('changed preserved HPS/EMIF parameters: '+str(changed))
     vendor=json.loads((directory/'vendor-inputs.json').read_text())

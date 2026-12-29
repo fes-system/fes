@@ -65,17 +65,6 @@ class SplashBuildTests(unittest.TestCase):
                 hashlib.sha256(post_ghrd).hexdigest().encode(),
             )
         )
-        # Update HPS IP in vendor fixture to include the parameters checked by configure_splash_qsys.
-        self.files[self.hps_tests.HPS] = self.hps_tests.component_xml((
-            ("device", "A5EB013BB23BE4SCS"),
-            ("H2F_Width", "128"),
-            ("LWH2F_Width", "32"),
-            ("f2s_data_width", "256"),
-            ("f2sdram_data_width", "256"),
-            ("f2sdram_SMMU", "false"),
-            ("Rst_hps_warm_en", "false"),
-        ))
-
         self.archive = self.root / "vendor.zip"
         with zipfile.ZipFile(self.archive, "w") as z:
             for name, data in self.files.items():
@@ -156,6 +145,7 @@ class SplashBuildTests(unittest.TestCase):
         (project / "qsys_top/qsys_top.sopcinfo").parent.mkdir(parents=True, exist_ok=True)
 
         # Set Agilex HPS IP parameters to expected post-generation state.
+        (project / B.HPS_IP).parent.mkdir(parents=True)
         (project / B.HPS_IP).write_bytes(
             self.hps_tests.component_xml((
                 ("device", "A5EB013BB23BE4SCS"),
