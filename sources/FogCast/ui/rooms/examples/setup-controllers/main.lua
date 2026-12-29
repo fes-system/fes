@@ -280,7 +280,8 @@ local function draw_screen()
   local ph = buttons_y - 8 - top
 
   if #pads == 0 then
-    S.frame(g, room.title, "Enter Continue with keyboard")
+    -- The bar names what Enter does now: the button the focus is on.
+    S.frame(g, room.title, "Enter " .. ((list[focus] and list[focus].label) or "Continue with keyboard"))
     y = S.title(g, "PICK UP A CONTROLLER", x, y, g.right - g.left)
     y = S.text(g, "Plug in a USB pad, or switch on a Bluetooth pad. FES names it and makes it Player 1.", x, y, left_w)
     y = y + 4
