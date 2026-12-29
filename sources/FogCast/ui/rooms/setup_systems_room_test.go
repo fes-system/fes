@@ -297,3 +297,21 @@ func TestSetupSystemsRoomTicksASystemWhoseROMTheKitHolds(t *testing.T) {
 		t.Fatalf("frame:\n%s", text)
 	}
 }
+
+// A notebook is not a boot ROM, but a ROM already on the kit still satisfies setup.
+func TestSetupSystemsRoomC64NotebookWithROMOnKit(t *testing.T) {
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{{
+		SourceID: "official", CoreID: "fes.c64", System: "c64", FamilyID: "c64",
+		Label: "Commodore 64", Status: "ready", FirmwareFile: "ROMs", FirmwareOnKit: true,
+		Firmware: []CatalogFirmwareItem{{ID: "field-notes-64", Kind: "disk", Name: "Field Notes 64"}},
+	}}}}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	frame := stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Commodore 64") })
+	text := frameText(frame)
+	if !strings.Contains(text, "Install 1") || strings.Contains(text, "Needs your ROM files") {
+		t.Fatalf("frame:\n%s", text)
+	}
+}
