@@ -583,6 +583,11 @@ class SoftwareOrderTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "lacks code of the live"):
                 self.check([self.row(self.new, 1)], self.row(commit, 2))
 
+    def test_compares_publication_times_not_their_text(self):
+        for later in ("2026-12-01T00:00:00.500Z", "2026-11-30T23:30:00-01:00"):
+            with self.assertRaisesRegex(ValueError, "lacks code of the live"):
+                self.check([self.row(self.new, 1)], dict(self.row(self.old, 1), published_at=later))
+
     def test_the_other_board_and_an_older_date_do_not_matter(self):
         self.check([self.row(self.new, 1, "de10-nano")], self.row(self.old, 2))
         self.check([self.row(self.new, 2)], self.row(self.old, 1))

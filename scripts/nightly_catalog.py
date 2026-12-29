@@ -338,11 +338,13 @@ def check_software_order(live, staged):
     """
     old = live.get("kit_software") or []
     known = {row["id"] for row in old}
+    # Kits compare these as times, so an offset or a fraction of a second counts.
+    published = lambda row: datetime.datetime.fromisoformat(row["published_at"])
     for row in staged.get("kit_software") or []:
         if row["id"] in known:
             continue
         for before in old:
-            if before["platform"] != row["platform"] or before["published_at"] > row["published_at"]:
+            if before["platform"] != row["platform"] or published(before) > published(row):
                 continue
             done = subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor",
                                    software_commit(before), software_commit(row)])
