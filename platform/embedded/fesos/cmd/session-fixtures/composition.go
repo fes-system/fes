@@ -63,7 +63,7 @@ func addComposition(dir, oracle string, body []byte, original *corepackage.Archi
 	if cut < 0 {
 		return fmt.Errorf("missing source ROM fixture declaration")
 	}
-	text := strings.NewReplacer("fes.pong", "fes.atari-st", "fes.simple-game", "fes.computer", "fes.gamepad", "fes.keyboard.hid").Replace(string(manifest[:cut]))
+	text := strings.NewReplacer("fes.pong", "fes.atari-st", "fes.simple-game", "fes.computer", "fes.gamepad", "fes.gamepad.ports").Replace(string(manifest[:cut]))
 	destinations, err := expansion.BlankROMDestinations(base, 24*256*40, 1769, 32, 2806, 5162)
 	if err != nil {
 		return err
