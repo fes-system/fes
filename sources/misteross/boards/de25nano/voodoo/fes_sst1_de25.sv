@@ -10,7 +10,7 @@ module fes_sst1_de25 #(
     input  logic [23:0] host_addr,
     input  logic [31:0] host_data,
     output logic [31:0] status,
-    output logic fault, mem_fault,
+    output logic fault, mem_fault, drained,
     output logic [23:0] fault_addr,
     output logic [29:0] awaddr, araddr,
     output logic [7:0] awlen, arlen,
@@ -49,7 +49,10 @@ module fes_sst1_de25 #(
 
     wire read_busy = ar_pending || response_pending;
     wire space = writes < 8 && (!aw_pending || awready) && (!w_pending || wready);
-    assign mem_idle = memory_ready && !mem_fault && writes == 0 && !read_busy;
+    // A soft hold lowers memory_ready to block admission. Keep every accepted
+    // AW/W/AR and its response live until the host can safely reset the card.
+    assign drained = writes == 0 && !read_busy;
+    assign mem_idle = memory_ready && !mem_fault && drained;
     assign mem_ready = running && !read_busy && (mem_read ? writes == 0 : space);
     wire push = mem_valid && mem_ready && !mem_read;
     wire retire = bvalid && bready;

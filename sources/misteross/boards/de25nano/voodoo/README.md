@@ -5,8 +5,9 @@ A host feeds offsets and data through a 64-entry FIFO. The card owns the
 registers, triangle setup, texture sampling, pixel operations and buffer swaps.
 This lets a testbench, a future HPS feeder or a guest PCI bridge use the same
 hardware interface. A [single-shot ROM player](fes_sst1_player.sv) can drive
-the FIFO entirely in hardware. There is no x86, Glide implementation,
-display output or kit package in this diagnostic.
+the FIFO entirely in hardware. The [managed machine](fes_de25_voodoo.sv)
+uses that sequencer, native LPDDR4 B, raw frame capture and HDMI. Neither
+path needs a guest CPU or a Glide implementation.
 
 The RTL and the test renderer here are original FES code. Register semantics
 come from the [Voodoo Graphics specification, revision 1.60](https://vgamuseum.info/images/doc/3dfx/voodoo_graphics.pdf)
@@ -174,7 +175,34 @@ video timing, hardware initialization and lookup-table writes retain their
 place in the stream but have no display or memory-controller side effects.
 There is no general register readback, performance-counter or PCI emulation.
 
-## DE25 fit
+## Managed board
+
+The DE25 `fes.core` machine starts with the built-in 23-write triangle.
+An optional `replay` cartridge selects a replacement stream via the
+existing ROM-load transport. Each `.sst` record contains the zero-extended
+24-bit BAR offset then the data, both little-endian 32-bit words. The
+machine accepts 1 to 8,192 records in order. Unsupported requests and
+malformed records give a red error screen. An amber screen reports a
+missed scanline deadline.
+
+The machine clock (52.22 MHz) drives both the card and the FPGA LPDDR4 B
+AXI port. The reader takes the port after replay and all responses complete.
+It fetches five bursts of eight 256-bit beats per row, returning the same
+RGB565 pixels to native 640×480 capture and a two-line buffer for the
+74.25 MHz display clock. The 960×720 image is centred in 1280×720. The
+HPS window carries only capture data. The display, overlay, input and
+optional media use the existing FES interfaces on both DE25 OS targets.
+
+From `sources/misteross` on a pushed revision with the managed vendor archive,
+run the following command.
+
+```sh
+python3 scripts/quartus_jobs.py remote --host auto --edition pro --needs-vendor de25 \
+    --cap-minutes 180 --label sst1-board -- \
+    python3 boards/de25nano/producers/build_voodoo_package.py --package-output '{run}/package'
+```
+
+## Standalone DE25 fit
 
 For a pushed commit use the automatic Quartus Pro queue for the card.
 The second example adds a locally generated ROM. It uses a local lease,
@@ -191,7 +219,7 @@ python3 scripts/quartus_jobs.py run --edition pro --stay --cap-minutes 30 --labe
 ```
 
 The first recipe copies and hashes the seven card RTL files. The second
-adds the two player files and the selected local ROM. Both use one 100 MHz
+adds the sequencer, player, ROM wrapper and selected local ROM. Both use one 100 MHz
 clock, fit virtual data pins on the DE25 device and check multicorner setup,
 hold, pulse width and constraint coverage. The clock pin is fitter-selected.
 Board reset release, the LPDDR4 controller, scanout and host integration

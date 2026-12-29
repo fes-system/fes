@@ -32,22 +32,11 @@ module fes_sst1_player #(
         end
     end
 `endif
-    logic [13:0] next_word;
-    logic valid;
-    assign host_valid = valid && !reset && !failed;
-    assign done = !reset && !failed && length != 0 && next_word == length && !valid && !busy;
 
-    // Refill the output register on the same edge that accepts its previous
-    // value. Hold it through a full FIFO or an uncalibrated memory interface.
-    wire fetch = (!valid || host_ready) && next_word < length && !failed && !reset;
-    always_ff @(posedge clk) begin
-        if (fetch) {host_addr,host_data} <= rom[next_word[INDEX_BITS-1:0]];
-        if (reset) begin
-            next_word <= 0;
-            valid <= 0;
-        end else if (fetch) begin
-            next_word <= next_word + 1'b1;
-            valid <= 1;
-        end else if (host_ready) valid <= 0;
-    end
+    logic fetch;
+    logic [INDEX_BITS-1:0] index;
+    fes_sst1_sequencer #(.INDEX_BITS(INDEX_BITS)) sequencer (
+        .clk, .reset, .length, .busy, .failed, .fetch, .index, .host_valid, .host_ready, .done
+    );
+    always_ff @(posedge clk) if (fetch) {host_addr,host_data} <= rom[index];
 endmodule

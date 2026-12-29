@@ -213,19 +213,19 @@ def board_script(script):
     return script
 
 
-def board_top(top, reference=False):
+def board_top(top, reference=False, ports=CONDUIT):
     """The board top with the memory, its pins and its calibration status reader."""
     top = replace_once(top, "//`define ENABLE_LPDDR4B", "`define ENABLE_LPDDR4B")
-    wires = "".join(f"wire {f'[{width - 1}:0] ' if width > 1 else ''}fpga_ddr_{name};\n" for name, _, width in CONDUIT)
+    wires = "".join(f"wire {f'[{width - 1}:0] ' if width > 1 else ''}fpga_ddr_{name};\n" for name, _, width in ports)
     top = replace_once(top, "qsys_top soc_inst (\n", wires + "qsys_top soc_inst (\n" + "".join(
-        f".fes_scanout_fpga_ddr_{name}(fpga_ddr_{name}),\n" for name, _, _ in CONDUIT) +
+        f".fes_scanout_fpga_ddr_{name}(fpga_ddr_{name}),\n" for name, _, _ in ports) +
         (f".fes_scanout_fpga_ddr_{REFERENCE_CONDUIT[0]}({REFERENCE_PIN}),\n" if reference else ""))
     if top.count("endmodule") != 1:
         raise ValueError("FPGA DDR patch anchor changed: endmodule")
-    ports = [".clock50(CLOCK1_50)", ".ninit_done(ninit_done)", ".ddram_clk(fpga_ddr_clk)"]
-    ports += [f".{name}(fpga_ddr_{name})" for name, _, _ in CONDUIT[1:]]
-    ports += [f".LPDDR4B_{pin}(LPDDR4B_{pin})" for pin in PINS]
-    return top.replace("endmodule", "fes_mister_lpddr_board fpga_ddr (\n  " + ",\n  ".join(ports) + "\n);\nendmodule")
+    connections = [".clock50(CLOCK1_50)", ".ninit_done(ninit_done)", ".ddram_clk(fpga_ddr_clk)"]
+    connections += [f".{name}(fpga_ddr_{name})" for name, _, _ in ports[1:]]
+    connections += [f".LPDDR4B_{pin}(LPDDR4B_{pin})" for pin in PINS]
+    return top.replace("endmodule", "fes_mister_lpddr_board fpga_ddr (\n  " + ",\n  ".join(connections) + "\n);\nendmodule")
 
 
 def vendor_files(archive, ramtest):
@@ -260,8 +260,13 @@ def integrate(spec, sources, archive, output, *, ramtest, hps, sha, staged_sourc
         path = memory / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    for name in (BOARD_RTL, CALIBRATION_RTL):
-        (memory / name).write_bytes(sources[SHELL + name])
+    # Native AXI clients can consume the response codes and RLAST directly.
+    # Select their matching board wrapper and conduit as one unit.
+    wrapper, ports = sources[SHELL + BOARD_RTL], CONDUIT
+    if hasattr(spec, "memory_port"):
+        wrapper, ports = spec.memory_port(wrapper, ports)
+    (memory / BOARD_RTL).write_bytes(wrapper)
+    (memory / CALIBRATION_RTL).write_bytes(sources[SHELL + CALIBRATION_RTL])
     script = sources[BOARD + "ramtest/emif-b.tcl"].decode()
     script = replace_once(script, "set_instance_parameter_value fabric100 EXPLICIT_CLOCK_RATE 100000000",
                           f"set_instance_parameter_value fabric100 EXPLICIT_CLOCK_RATE {hz}")
@@ -273,7 +278,7 @@ def integrate(spec, sources, archive, output, *, ramtest, hps, sha, staged_sourc
     script_path, top_path, qsf_path = (project / name for name in
                                        ("integrate-mailbox.tcl", "golden_top.v", "golden_top.qsf"))
     script_path.write_text(board_script(script_path.read_text()))
-    top_path.write_text(board_top(top_path.read_text(), spec.FPGA_DDR_REFERENCE))
+    top_path.write_text(board_top(top_path.read_text(), spec.FPGA_DDR_REFERENCE, ports))
     qsf = qsf_path.read_text()
     if not all(re.search(rf"(?m)^\s*set_location_assignment\s+\S+\s+-to\s+LPDDR4B_{pin}(?:\[0\])?\s*$", qsf)
                for pin in PINS):

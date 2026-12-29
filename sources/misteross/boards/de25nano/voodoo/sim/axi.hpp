@@ -69,7 +69,7 @@ struct Axi {
     }
 
     void observe(Vfes_sst1_tb& d, unsigned cycle, unsigned latency) {
-        if (d.mem_idle != (d.memory_ready && !d.mem_fault && idle()))
+        if (d.drained != idle() || d.mem_idle != (d.memory_ready && !d.mem_fault && idle()))
             throw std::runtime_error("incorrect memory drain signal");
         if (d.awvalid != aw || d.wvalid != w || d.arvalid != ar || d.rready != reading ||
             d.awlen || d.arlen || !d.wlast)

@@ -116,7 +116,8 @@ for the new bytes.
 `make sim-fes-de25-voodoo` runs offline register and pixel tests for the
 standalone SST-1 hardware. The [replay guide](../boards/de25nano/voodoo/README.md)
 covers running local Glide traces, inspecting a framebuffer and measuring
-the virtual-pin fit.
+the virtual-pin fit. The managed `fes.voodoo` machine adds an optional ROM-load
+stream, a shared FPGA LPDDR4 B port, native capture and HDMI.
 
 ## PC/XT CPU and ISA fabric development
 

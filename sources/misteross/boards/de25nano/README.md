@@ -1,5 +1,9 @@
 # DE25-Nano FPGA bring-up
 
+The [SST-1 replay machine](voodoo/README.md) drives a Voodoo Graphics
+register stream directly, renders in LPDDR4 B and reads the published surface
+for HDMI and native capture. The standalone tests need no guest CPU.
+
 The standalone [pipelined x87 arithmetic backend](x87/README.md) targets a
 future DE25 386, with full 80-bit operands, precision/rounding control,
 DSP multiplication and buffered fast/slow execution. It has a host-x87

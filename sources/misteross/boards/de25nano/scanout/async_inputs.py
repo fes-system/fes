@@ -240,6 +240,7 @@ def bindings(directory, *, retained_source_inputs=None):
                  'fes.pcxt-dos': ('computer', 'boards/de25nano/producers/build_pcxt_package.py'),
                  'fes.ramtest': ('computer', 'boards/de25nano/producers/build_ramtest_package.py'),
                  'fes.core-pilot': ('computer', 'boards/de25nano/producers/build_core_pilot_package.py'),
+                 'fes.voodoo': ('computer', 'boards/de25nano/producers/build_voodoo_package.py'),
                  'fes.cdi': ('computer', 'boards/de25nano/producers/build_cdi_package.py'),
                  }.get(params['core_id']) or _family_selection(params['core_id'])
     if mister_port(params):

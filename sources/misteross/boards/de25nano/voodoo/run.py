@@ -15,7 +15,7 @@ from scripts import verilator_tools  # noqa: E402
 
 RTL = ("fes_sst1_pkg.sv", "fes_sst1_fifo.sv", "fes_sst1_plane.sv",
        "fes_sst1_texture.sv", "fes_sst1_raster.sv", "fes_sst1.sv", "fes_sst1_de25.sv")
-PLAYER = ("fes_sst1_player.sv", "fes_sst1_rom_de25.sv")
+PLAYER = ("fes_sst1_sequencer.sv", "fes_sst1_player.sv", "fes_sst1_rom_de25.sv")
 TOP = "fes_sst1_tb"
 
 # Captures are external inputs, never fetched by the build. Prefix lengths

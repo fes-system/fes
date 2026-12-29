@@ -18,17 +18,17 @@ module fes_sst1_rom_de25 #(
     input  logic [1:0] bresp, rresp,
     input  logic [255:0] rdata
 );
-    logic host_valid, host_ready;
+    logic host_valid, host_ready, drained;
     logic [23:0] host_addr;
     logic [31:0] host_data;
 
     fes_sst1_player #(.DEPTH(WORDS)) player (
         .clk, .reset, .length(14'(WORDS)), .host_valid, .host_ready, .host_addr, .host_data,
-        .busy(status[9]), .failed(fault || mem_fault), .done
+        .busy(status[9] || !drained), .failed(fault || mem_fault), .done
     );
     fes_sst1_de25 #(.WINDOW(WINDOW)) board (
         .clk, .reset, .memory_ready, .vblank, .host_valid, .host_ready, .host_addr, .host_data,
-        .status, .fault, .mem_fault, .fault_addr, .awaddr, .araddr, .awlen, .arlen,
+        .status, .fault, .mem_fault, .drained, .fault_addr, .awaddr, .araddr, .awlen, .arlen,
         .awvalid, .wvalid, .wlast, .arvalid, .rready, .bready, .wdata, .wstrb,
         .awready, .wready, .arready, .rvalid, .rlast, .bvalid, .bresp, .rresp, .rdata
     );

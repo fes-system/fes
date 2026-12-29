@@ -16,7 +16,7 @@ module fes_sst1_tb (
     output logic [31:0] issued_data,
     output logic [6:0] occupancy,
     output logic [31:0] status,
-    output logic fault, mem_fault,
+    output logic fault, mem_fault, drained,
     output logic [23:0] fault_addr,
     output logic [29:0] awaddr, araddr,
     output logic [7:0] awlen, arlen,
@@ -46,7 +46,7 @@ module fes_sst1_tb (
     fes_sst1_de25 board (
         .clk, .reset, .memory_ready, .vblank, .host_valid(play ? rom_valid : host_valid && !fifo_only),
         .host_ready(card_ready), .host_addr(play ? rom_addr : host_addr), .host_data(play ? rom_data : host_data),
-        .status, .fault, .mem_fault, .fault_addr,
+        .status, .fault, .mem_fault, .drained, .fault_addr,
         .awaddr, .araddr, .awlen, .arlen, .awvalid, .wvalid, .wlast, .arvalid,
         .rready, .bready, .wdata, .wstrb, .awready, .wready, .arready,
         .rvalid, .rlast, .bvalid, .bresp, .rresp, .rdata

@@ -436,7 +436,7 @@ state, conversion, retirement, unmasked exceptions and the remaining x87
 operations belong to future integration with the existing 387 architecture.
 This diagnostic supplies no board or game acceptance.
 
-The standalone [SST-1 replay diagnostic](../../boards/de25nano/voodoo/README.md)
+The [SST-1 replay diagnostic](../../boards/de25nano/voodoo/README.md)
 accepts posted BAR writes through a 64-entry FIFO. Registered products
 initialize edge, colour and texture planes. The rasterizer skips empty
 16-pixel groups and coalesces RGB565 writes into masked 256-bit beats.
@@ -446,7 +446,11 @@ writes and waits for their responses before a read or a buffer swap.
 The bench models an 8 MiB memory window and compares direct host writes
 with a synthesizable 56-bit ROM player. This optional driver can issue up
 to 8,192 writes from a local capture without a guest CPU. The virtual-pin
-fits have no shell, physical memory or display connection.
+fits measure the card in isolation. The managed `fes.voodoo` machine shares
+the FPGA LPDDR4 B port between replay and read-only scanout. Once the card
+drains, a dual-clock line buffer feeds 720p HDMI, while the HPS window
+receives native 640×480 RGB565 capture. The default triangle and optional
+ROM-load input use the same sequencer.
 
 The standard ZX81 machine/control/capture is `cores/fes-zx81/rtl/fes_zx81_core.v`.
 The DE10 `top.v` supplies its clocks, HPS GP transport, HDMI, audio serializer,
