@@ -211,14 +211,7 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 			a.launch.Phase = "error"
 			a.launchLeaseRefusal = false
 			a.launch.Message = "package selection failed: " + err.Error()
-			a.launch.ErrorMessage = err.Error()
-			var hostErr *hostclient.HTTPStatusError
-			if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
-				// The host's own words, as for a refused launch.
-				a.launch.HTTPStatus = hostErr.StatusCode
-				a.launch.ErrorCode = hostErr.Code
-				a.launch.ErrorMessage = strings.TrimSpace(hostErr.Message)
-			}
+			a.launch.setErrorFrom(err)
 			return
 		}
 		a.mu.Lock()
@@ -251,7 +244,7 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 		a.launch.Phase = "error"
 		a.launchLeaseRefusal = false
 		a.launch.Message = "launch failed: " + err.Error()
-		a.launch.ErrorMessage = err.Error()
+		a.launch.setErrorFrom(err)
 		if msg := strings.TrimSpace(result.ErrorMessage); msg != "" {
 			// The host's own words, without "host API 400 CODE: ".
 			a.launch.HTTPStatus = result.HTTPStatus
@@ -605,4 +598,16 @@ func (a *App) knownGameLocked(id string) (hostclient.Game, bool) {
 		return hostclient.Game{}, false
 	}
 	return a.room.CachedGame(id)
+}
+
+// setErrorFrom puts err in the launch box: the host's own words when the
+// host refused the request, without "host API 400 CODE: ", else err's text.
+func (l *LaunchSnapshot) setErrorFrom(err error) {
+	l.ErrorMessage = err.Error()
+	var hostErr *hostclient.HTTPStatusError
+	if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
+		l.HTTPStatus = hostErr.StatusCode
+		l.ErrorCode = hostErr.Code
+		l.ErrorMessage = strings.TrimSpace(hostErr.Message)
+	}
 }
