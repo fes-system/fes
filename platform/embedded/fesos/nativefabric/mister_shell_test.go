@@ -30,6 +30,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
@@ -865,5 +866,22 @@ func TestDE25MisterShellScopedMACReceipt(t *testing.T) {
 	}
 	if fn, ok := menu.scopedMACReceipt(fabricmodel.PackageIdentity{ProgrammingProfile: HPSFirstMenuProfile}); ok || fn != nil {
 		t.Fatalf("scopedMACReceipt(%q) = (%v, %t), want (nil, false)", HPSFirstMenuProfile, fn != nil, ok)
+	}
+}
+
+func TestCartridgeSessionSnapshot(t *testing.T) {
+	p := &programService{}
+	p.view.State = ProgramRunning
+	p.view.Generation = 7
+	p.view.Identity.CoreID = protocol.MisterMegaDriveCore
+	p.view.Identity.PackageID = "cart"
+	b := &ProgramBackend{service: &ProgramService{state: p}, play: programPlay{Generation: 7, PackageID: "cart"}}
+	for _, loaded := range []bool{false, true, false} {
+		p.mediaUnits[0].mounted = loaded
+		b.publish()
+		pkg := b.cached()["core_package"].(*hostclient.SessionCorePackage)
+		if pkg.CartridgeLoaded != loaded {
+			t.Fatalf("local cartridge state = %t, want %t", pkg.CartridgeLoaded, loaded)
+		}
 	}
 }
