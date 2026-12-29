@@ -300,7 +300,7 @@ func (a *App) handleFirmwareCardLocked(cmd Command) {
 			card.Scroll = max(0, card.Scroll-10)
 		case CmdRight:
 			card.Scroll = min(max(0, len(card.Content.LicenceView)-1), card.Scroll+10)
-		case CmdBack, CmdDetails, CmdSelect:
+		case CmdBack, CmdDetails, CmdSearch, CmdSelect:
 			card.LicenceView = false
 			card.Scroll = 0
 		}
@@ -318,7 +318,8 @@ func (a *App) handleFirmwareCardLocked(cmd Command) {
 		if firstUse && a.room != nil {
 			a.leaveRoomLocked()
 		}
-	case CmdDetails:
+	// A pad's Y arrives as CmdSearch, the keyboard's I as CmdDetails.
+	case CmdDetails, CmdSearch:
 		switch card.Content.Secondary {
 		case "Licence":
 			card.LicenceView = true

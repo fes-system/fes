@@ -545,3 +545,38 @@ func TestFirmwareCardSaysTheBIOSFolderFileIsUsed(t *testing.T) {
 		t.Fatalf("card without the file = %+v ok=%v", c, ok)
 	}
 }
+
+// A pad's Y (triangle) does what the card's second button says.
+func TestFirmwareCardPadYRunsTheSecondAction(t *testing.T) {
+	y := CommandFromButton(ButtonNorth)
+	a := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	a.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	now := time.Now()
+	open := func(secondary string) {
+		a.mu.Lock()
+		a.firmwareCard = firmwareCardState{Open: true, FirstUse: true, Family: "amiga", CoreID: "fes.amiga",
+			Content: firmwareCardContent{Primary: "Continue to Amiga", Secondary: secondary, LicenceView: []string{"text"}}}
+		a.mu.Unlock()
+	}
+
+	open("Licence")
+	a.HandleCommand(y, now)
+	if !a.Snapshot().FirmwareCard.LicenceView {
+		t.Fatal("Y did not open the licence page")
+	}
+	a.HandleCommand(y, now)
+	if snap := a.Snapshot().FirmwareCard; !snap.Open || snap.LicenceView {
+		t.Fatalf("Y on the licence page must return to the card: %+v", snap)
+	}
+
+	open("Set up system")
+	a.HandleCommand(y, now)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.firmwareCard.Open || !a.coreLibrary.Open || a.coreLibrary.FilterCoreID != "fes.amiga" {
+		t.Fatalf("Y did not open system setup: card=%v setup=%v core=%q", a.firmwareCard.Open, a.coreLibrary.Open, a.coreLibrary.FilterCoreID)
+	}
+	if !a.firmwareCardSeen["amiga"] {
+		t.Fatal("setup from the card must record it as seen")
+	}
+}
