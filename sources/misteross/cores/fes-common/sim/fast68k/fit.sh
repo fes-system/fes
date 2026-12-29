@@ -57,7 +57,8 @@ for step in "quartus_syn fit" "quartus_fit fit" "quartus_sta fit" "quartus_sta -
   echo "== $step $(date +%T)"; "$q"/$step > "log.${step// /_}" 2>&1 || { grep -E "Error" "log.${step// /_}" | head -30; exit 1; }
 done
 grep -E "^(FMAX|SETUP|HOLD)" "log.quartus_sta_-t_paths.tcl" || tail -20 "log.quartus_sta_-t_paths.tcl"
-grep -hE "ALMs needed|Total dedicated logic registers|M20K blocks|DSP Blocks Needed|MLAB" output_files/fit.fit.rpt | sort -u | head -20
+grep -hE "ALMs needed|Total dedicated logic registers|M20K blocks|DSP Blocks Needed|MLAB" output_files/fit.fit.rpt | sort -u | head -60
 # The worst path between each pair of registers, bit numbers left out.
-grep ^PATH "log.quartus_sta_-t_paths.tcl" | sed -E 's/\[[0-9]+\]//g; s/_BLOCK_INPUT[A-Za-z0-9_]*//g; s/~[A-Za-z0-9_]+//g' | awk '{k=$3" "$5; if(!(k in s)||$2<s[k]){s[k]=$2;l[k]=$7} n[k]++} END{for(k in s) print "GROUP",s[k],k,"levels",l[k],"count",n[k]}' | sort -k2 -n | head -45
+grep ^PATH "log.quartus_sta_-t_paths.tcl" | sed -E 's/\[[0-9]+\]//g; s/_BLOCK_INPUT[A-Za-z0-9_]*//g; s/~[A-Za-z0-9_]+//g; s/ram_block([0-9])a[0-9]+/ram_block\1a/g' | awk '{k=$3" "$5; if(!(k in s)||$2<s[k]){s[k]=$2;l[k]=$7} n[k]++} END{for(k in s) print "GROUP",s[k],k,"levels",l[k],"count",n[k]}' | sort -k2 -n | head -45
+grep -A6 "(25637)" log.quartus_syn_fit | cut -c1-200                 # memories that were left out, and which
 grep -hE "\((16788|10230|13469|12161|332060)\)" log.quartus_syn_fit | cut -c1-200 | sort | uniq -c | head -30

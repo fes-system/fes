@@ -93,8 +93,10 @@ module fast68k_mem import fast68k_pkg::*; (
     function automatic logic tt(input logic [31:0] t, input logic [31:12] a, input logic sup);
         tt = t[15] && (t[14] || t[13] == sup) && ((a[31:24] ^ t[31:24]) & ~t[23:16]) == 0;
     endfunction
+    logic [1:0] scope;                                                // of a command
     logic tt0, tt1, plain_i, plain_d; logic [31:0] ttr;
-    wire [31:0] ta = who == W_CODE ? mmu.itt0 : mmu.dtt0, tb = who == W_CODE ? mmu.itt1 : mmu.dtt1;
+    wire code = who == W_CODE || (who == W_TEST && scope[0]);           // PTEST with the function code of a program
+    wire [31:0] ta = code ? mmu.itt0 : mmu.dtt0, tb = code ? mmu.itt1 : mmu.dtt1;
     always_ff @(posedge clk) begin
         tt0 <= tt(ta, va, vs); tt1 <= tt(tb, va, vs);
         plain_i <= !mmu.e && !mmu.itt0[15] && !mmu.itt1[15]; plain_d <= !mmu.e && !mmu.dtt0[15] && !mmu.dtt1[15];
@@ -104,7 +106,7 @@ module fast68k_mem import fast68k_pkg::*; (
     logic tack_q, sv;
     assign tack = treq && plain_i && !sv || tack_q; assign tpage = plain_i ? taddr[31:12] : pa; assign tany = plain_i || pany; 
     // Table search
-    logic [1:0] level; logic wp; logic [31:0] desc, want; logic [31:2] pra; logic [3:0] prd_hit; logic indirect; logic is_test;
+    logic [1:0] level; logic wp; logic [31:0] desc, want; logic [31:2] pra; logic [3:0] prd_hit; logic indirect, werr; logic is_test;
     wire [3:0] same;
     for (genvar i = 0; i < 4; i++) assign same[i] = pq[i][pra[5]] == {1'b1, pra[31:12]};
     // Lines -----------------------------------------------------------------------------------
@@ -113,7 +115,7 @@ module fast68k_mem import fast68k_pkg::*; (
     wire in_o = nl.oi[11:5] == line[11:5], in_e = nl.ei[11:5] == line[11:5];
     wire [1:0] back_o = nl.oi[4:3] - first, back_e = nl.ei[4:3] - first;
     assign ready = (!need_o || (in_o ? {1'b0, back_o} < wn : n_hit_o != 0)) && (!need_e || (in_e ? {1'b0, back_e} < wn : n_hit_e != 0));
-    logic [3:0] hits, dirt, valid; logic [1:0] scope; logic push_it;
+    logic [3:0] hits, dirt, valid; logic push_it;
     always_comb for (int i = 0; i < 4; i++) begin valid[i] = pq[i][line[5]][20]; hits[i] = valid[i] && pq[i][line[5]][19:0] == line[31:12]; dirt[i] = dirty[i][line[5]] && valid[i]; end
     // Single accesses past the cache: one engine for stores from W and for reads and descriptors.
     logic swe, ssplit, sdone, serr, sst; logic [31:0] sat, sdata; logic [31:12] spage4; logic [1:0] ssz, sn; logic [31:0] sgot;
@@ -250,7 +252,7 @@ module fast68k_mem import fast68k_pkg::*; (
                 pm <= 1'b1; pany <= 1'b1;
                 if (tt0 || tt1) begin
                     pa <= va; cm <= ttr[6:5]; pw <= ttr[2]; pany <= ttr[14] && (tt0 || !ta[15]); s <= ttr[2] && vw && who == W_DATA ? S_REFUSED : who == W_TEST ? S_IDLE : S_FIND;
-                    if (who == W_TEST) begin mmusr <= {va, 12'h002}; cmd_done <= 1'b1; end
+                    if (who == W_TEST) begin mmusr <= 32'h3; cmd_done <= 1'b1; end
                 end else if (!mmu.e) begin
                     pa <= va; cm <= 2'd0; pw <= 1'b0; s <= who == W_TEST ? S_IDLE : S_FIND; pany <= plain_d;
                     if (who == W_TEST) begin mmusr <= {va, 12'h001}; cmd_done <= 1'b1; end
@@ -264,7 +266,7 @@ module fast68k_mem import fast68k_pkg::*; (
             end
             // Table search: read a descriptor, follow it, mark it used.
             S_WALK: begin pra <= {vs ? mmu.srp : mmu.urp, va[31:25]}; s <= S_PRD; end
-            S_PRD: s <= S_PRD1;
+            S_PRD: begin s <= S_PRD1; werr <= 1'b0; end
             S_PRD1: begin prd_hit <= same; asked <= 1'b0; s <= S_PRD2;
                 desc <= '0; for (int i = 0; i < 4; i++) if (same[i]) desc <= pra[2] ? dq[i][31:0] : dq[i][63:32];
             end
@@ -272,12 +274,12 @@ module fast68k_mem import fast68k_pkg::*; (
                 if (prd_hit != 0) s <= S_DESC;
                 else begin
                     if (!sv) asked <= 1'b1;
-                    if (asked && sdone) begin desc <= serr ? '0 : sgot; s <= S_DESC; end
+                    if (asked && sdone) begin desc <= serr ? '0 : sgot; s <= S_DESC; werr <= serr; end
                 end
             S_DESC: begin
                 asked <= 1'b0; want <= desc | 32'h8;
                 if (level < 2'd2 ? !desc[1] : desc[1:0] == 2'd0 || (desc[1:0] == 2'd2 && indirect)) begin
-                    s <= who == W_TEST ? S_IDLE : S_REFUSED; mmusr <= '0; cmd_done <= who == W_TEST;
+                    s <= who == W_TEST ? S_IDLE : S_REFUSED; mmusr <= {20'd0, werr, 11'd0}; cmd_done <= who == W_TEST;
                 end else if (level == 2'd2 && desc[1:0] == 2'd2) begin pra <= desc[31:2]; indirect <= 1'b1; s <= S_PRD; end
                 else begin
                     wp <= wp || desc[2];

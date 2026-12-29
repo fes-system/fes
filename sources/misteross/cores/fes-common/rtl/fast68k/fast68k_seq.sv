@@ -498,7 +498,7 @@ module fast68k_seq import fast68k_pkg::*; (
                         end
                     end
                     K_MMU: if (ph == 5'd1 && go) begin
-                        cmd <= 1'b1; cmd_at <= t0; cmd_s <= dfc[2]; cmd_op <= !op[6] ? C_FLUSHV : op[5] ? C_PTESTR : C_PTESTW; ic_clear <= !op[6];
+                        cmd <= 1'b1; cmd_at <= t0; cmd_s <= dfc[2]; cmd_scope <= {1'b0, dfc[1:0] == 2'd2}; cmd_op <= !op[6] ? C_FLUSHV : op[5] ? C_PTESTR : C_PTESTW; ic_clear <= !op[6];
                     end
                     K_CACHE: if (ph == 5'd1 && go) begin
                         cmd <= op[6]; cmd_at <= t0; cmd_scope <= op[4:3]; cmd_op <= op[5] ? C_PUSH : C_INV; ic_clear <= op[7];
