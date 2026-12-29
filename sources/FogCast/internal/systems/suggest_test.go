@@ -11,7 +11,7 @@ import (
 
 func TestSuggestedFoldersDeduplicatesAndPreservesOrder(t *testing.T) {
 	got := SuggestedFolders(protocol.SystemMegaDrive, []string{"megadrive", "HomebrewMD", "MD"})
-	want := []string{"Genesis", "MegaDrive", "MD", "HomebrewMD"}
+	want := []string{"Genesis", "MegaDrive", "MD", "Mega Drive Genesis", "HomebrewMD"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("SuggestedFolders = %v, want %v", got, want)
 	}

@@ -130,7 +130,7 @@ func optPlatforms(opts *lua.LTable) []string {
 	return nil
 }
 
-// library.query({platform or platforms, core_ids, core_entry_kind, collection, q, sort, genre,
+// library.query({platform or platforms, core_ids, core_systems, core_entry_kind, collection, q, sort, genre,
 // year, region, hide_prerelease, hide_hacks, limit, home_family},
 // function(games, err, transient, more) end) returns a cancellation function.
 func (r *Instance) libraryQuery(L *lua.LState) int {
@@ -139,6 +139,7 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 	q := hostclient.GameListQuery{
 		Platforms:      optPlatforms(opts),
 		CoreIDs:        optStrings(opts, "core_ids"),
+		CoreSystems:    optStrings(opts, "core_systems"),
 		Collection:     optString(opts, "collection"),
 		Q:              optString(opts, "q"),
 		Sort:           optString(opts, "sort"),
@@ -187,7 +188,7 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 	return 1
 }
 
-// library.window({platform or platforms, core_ids, core_entry_kind, q, sort, genre, year, region,
+// library.window({platform or platforms, core_ids, core_systems, core_entry_kind, q, sort, genre, year, region,
 // hide_prerelease, hide_hacks, offset, limit, letter, favorites_only, played_only,
 // by_game, editions},
 // function(page, err, transient) end) returns a cancellation function.
@@ -206,6 +207,7 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 		Query: hostclient.GameListQuery{
 			Platforms:      optPlatforms(opts),
 			CoreIDs:        optStrings(opts, "core_ids"),
+			CoreSystems:    optStrings(opts, "core_systems"),
 			Collection:     optString(opts, "collection"),
 			Q:              optString(opts, "q"),
 			Sort:           optString(opts, "sort"),
@@ -498,9 +500,14 @@ func (r *Instance) libraryGame(L *lua.LState) int {
 	if id == "" {
 		L.ArgError(1, "game id required")
 	}
+	// {fresh = true} asks the host also for a game the room has read already.
+	fresh := false
+	if opts, ok := L.Get(3).(*lua.LTable); ok {
+		fresh = lua.LVAsBool(opts.RawGetString("fresh"))
+	}
 	// A list row caches the representative. When variant_count says grouped
 	// editions exist and this cache has none, load the detail row.
-	if g, ok := r.games[id]; ok && (g.VariantCount <= 1 || len(g.Variants) > 0 || len(g.Editions) > 0) {
+	if g, ok := r.games[id]; ok && !fresh && (g.VariantCount <= 1 || len(g.Variants) > 0 || len(g.Editions) > 0) {
 		r.deliver(asyncResult{api: "library.game", cb: cb, game: &g})
 		return 0
 	}
@@ -666,6 +673,11 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 		t.RawSetString("execution", lua.LString(exec))
 	}
 	t.RawSetString("favorite", lua.LBool(g.Favorite))
+	// favorite_copy is how it stands with the copy of a network share's
+	// favourite on the card, "" when there is none. Only a fresh
+	// library.game row has it.
+	t.RawSetString("favorite_copy", lua.LString(g.FavoriteCopy))
+	t.RawSetString("favorite_copy_percent", lua.LNumber(g.FavoriteCopyPercent))
 	t.RawSetString("play_count", lua.LNumber(g.PlayCount))
 	t.RawSetString("last_played_at", lua.LNumber(g.LastPlayedAt))
 	h := GameHistory(g)

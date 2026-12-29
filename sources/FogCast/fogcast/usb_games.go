@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/internal/usbgames"
@@ -21,7 +22,6 @@ import (
 // in. Kit facts, not config keys, like the network shares.
 const (
 	kitUSBGamesStateDir = "/run/fogcast/fesdata3/usb-games"
-	kitUSBGamesMountDir = "/run/fogcast/usb"
 )
 
 // ErrUSBGamesUnavailable means this host does not mount USB drives for
@@ -29,7 +29,7 @@ const (
 var ErrUSBGamesUnavailable = errors.New("this host does not open USB drives for games")
 
 func (s *Service) openUSBGameDrives(ctx context.Context) error {
-	manager, err := usbgames.Open(kitUSBGamesStateDir, kitUSBGamesMountDir, storage.New("").Backend)
+	manager, err := usbgames.Open(kitUSBGamesStateDir, catalog.USBGamesMountDir, storage.New("").Backend)
 	if err != nil {
 		return err
 	}
@@ -111,7 +111,7 @@ var ErrBrowseOutside = errors.New("pick a folder on a network share, a USB drive
 // kitBrowseBases are where a kit's games can be: the card's games folder,
 // mounted network shares and USB drives (and drives the BIOS & media
 // browser mounted).
-var kitBrowseBases = []string{appliancedata.DefaultLibraryFATRoot, kitNetworkShareMountDir, kitUSBGamesMountDir, "/run/fogcast/drives"}
+var kitBrowseBases = []string{appliancedata.DefaultLibraryFATRoot, catalog.NetworkShareMountDir, catalog.USBGamesMountDir, "/run/fogcast/drives"}
 
 // BrowseGamesFolder lists the folders in dir, which must be inside one of
 // the kit's games places, so the TV can walk to a games folder with a pad.

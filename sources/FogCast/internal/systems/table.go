@@ -185,7 +185,7 @@ var table = []Row{
 	{
 		PlatformID: "amiga", Label: "Amiga",
 		Tags:       []string{"cpu:m68k", "class:computer"},
-		Extensions: []string{".adf"}, Capability: CapabilityCatalog,
+		Extensions: []string{".adf", ".lha"}, Capability: CapabilityCatalog,
 	},
 	{
 		PlatformID: "pcxt", Label: "PC/XT",

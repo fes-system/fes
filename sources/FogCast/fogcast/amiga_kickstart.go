@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -108,29 +107,21 @@ func knownAmigaROM(sum string) bool {
 // again only when its size or time changes: the folder may be on a slow share
 // and the menu asks often.
 func amigaROMs(dir string) []amigaROM {
-	entries, err := os.ReadDir(dir) // sorted by name
-	if err != nil {
-		return nil
-	}
 	var out []amigaROM
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") {
+	for _, file := range listBIOSDir(dir) { // sorted by name
+		if file.size > amigaROMFileMax {
 			continue
 		}
-		path := filepath.Join(dir, entry.Name())
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > amigaROMFileMax {
-			continue
-		}
+		path := file.path
 		amigaROMCache.Lock()
 		read, ok := amigaROMCache.files[path]
 		amigaROMCache.Unlock()
-		if !ok || read.size != info.Size() || !read.modified.Equal(info.ModTime()) {
+		if !ok || read.size != file.size || !read.modified.Equal(file.modified) {
 			images, plain, err := amigaROMImages(path)
 			if err != nil {
 				continue
 			}
-			read = amigaROMFile{size: info.Size(), modified: info.ModTime()}
+			read = amigaROMFile{size: file.size, modified: file.modified}
 			for i, image := range images {
 				sum := sha1.Sum(image)
 				read.roms = append(read.roms, amigaROM{

@@ -11,6 +11,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -598,7 +599,12 @@ func (s Scanner) collectRootCandidates(
 		}
 		checked++
 		emitProgress()
-		if reuseUnchangedSource(previous, kind, relativePath, info, &candidate) {
+		sourceKind := kind
+		if _, packages := extensions[whdloadExtension]; packages && kind == SourceKindZIP && previous[relativePath].Kind == SourceKindRaw {
+			sourceKind = SourceKindRaw // a WHDLoad package, if it is unchanged
+		}
+		if reuseUnchangedSource(previous, sourceKind, relativePath, info, &candidate) {
+			candidate.Kind = sourceKind
 			if m3Set == nil || candidate.State != SourceStateAvailable {
 				candidates = append(candidates, candidate)
 				return nil
@@ -919,6 +925,10 @@ func sourceFailureReason(err error) string {
 	return reasonSourceUnreadable
 }
 
+// whdloadExtension is the type of WHDLoad packages, Amiga games installed for
+// a hard disk. A system that takes them takes a zip of the same files too.
+const whdloadExtension = ".lha"
+
 func classifyZIP(source io.ReaderAt, sourceSize int64, extensions map[string]struct{}, maximumEntries int, candidate *Candidate) {
 	reader, err := zip.NewReader(source, sourceSize)
 	if err != nil {
@@ -929,6 +939,14 @@ func classifyZIP(source io.ReaderAt, sourceSize int64, extensions map[string]str
 	candidate.Fingerprint.ZIPEntryCount = len(reader.File)
 	if len(reader.File) > maximumEntries {
 		invalidateZIP(candidate, reasonZIPTooManyEntries)
+		return
+	}
+	if _, ok := extensions[whdloadExtension]; ok && slices.ContainsFunc(reader.File, func(f *zip.File) bool {
+		return f.Flags&1 == 0 && strings.EqualFold(filepath.Ext(f.Name), ".slave")
+	}) {
+		// All its files are the game.
+		candidate.Kind = SourceKindRaw
+		candidate.Fingerprint.ZIPEntryCount = 0
 		return
 	}
 

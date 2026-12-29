@@ -77,7 +77,7 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 	if _, err := s.directCDEntry(ctx, game); err != nil {
 		return err
 	}
-	root, ok := s.libraryRoot(game.LibraryID)
+	root, game, ok := s.gameSource(game)
 	if !ok || root.System != game.System {
 		return canonicalError(protocol.CodeROMNotFound, nil)
 	}
@@ -90,7 +90,7 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 // so it runs once: the stream is hashed on its way to the kit.
 func (s *Service) stagePsxDisc(ctx context.Context, gameID, root, name string) (_ protocol.DiskImageStatus, resultErr error) {
 	var none protocol.DiskImageStatus
-	image, err := catalog.OpenPsxCD(root, name, s.psxBIOSFile())
+	image, err := catalog.OpenPsxCD(root, name, s.discBIOSFile(protocol.PsxPlatform, s.psxBIOS, root, name))
 	if err != nil {
 		return none, discPrepareError(err)
 	}
