@@ -129,10 +129,14 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 		Gamepad:            gamepad,
 	}
 	if id.ABI == runtimeadmission.DE25MisterShellABIID && hasProtocolInterface(ifaces, protocol.MediaStreamInterface().ID) {
+		limit := uint32(protocol.MaxMediaStreamBytes + protocol.MaxMisterBootOverheadBytes)
+		if id.CoreID == protocol.MisterNeoGeoCore {
+			limit = mistershell.MaxNeoGeoBytes
+		}
 		cps.MediaStream = &protocol.MediaStreamCapability{
 			Interface:  protocol.MediaStreamInterface(),
 			MinBytes:   1,
-			MaxBytes:   uint32(protocol.MaxMediaStreamBytes + protocol.MaxMisterBootOverheadBytes),
+			MaxBytes:   limit,
 			ChunkBytes: 512,
 		}
 	}
@@ -1036,13 +1040,6 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if !binding.Valid() || (binding.GameID != "" && !binding.Stream) || size < 1 {
 		return t.Status(), protocol.DevelopmentMediaRequestError()
 	}
-	if size > maxDevAtapiCdRAMBytes {
-		return t.Status(), &protocol.APIError{
-			Code:    protocol.CodeCacheFull,
-			Message: fmt.Sprintf("development media upload %d bytes exceeds %d MiB RAM limit", size, maxDevAtapiCdRAMBytes>>20),
-			Phase:   "request",
-		}
-	}
 	st := t.Status()
 	if !binding.Matches(st) {
 		return st, protocol.DevelopmentMediaIdentityError()
@@ -1050,17 +1047,45 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if (binding.GameID != "" || binding.Extension != "") && !protocol.MisterShellActive(st.CorePackage) {
 		return st, protocol.DevelopmentMediaRequestError()
 	}
+	limit := int64(maxDevAtapiCdRAMBytes)
+	neoGeo := st.CorePackage.CoreID == protocol.MisterNeoGeoCore
+	if neoGeo && binding.Stream && binding.GameID != "" {
+		limit = mistershell.MaxNeoGeoBytes
+	}
+	if size > limit {
+		return st, &protocol.APIError{
+			Code:    protocol.CodeCacheFull,
+			Message: fmt.Sprintf("development media upload %d bytes exceeds %d MiB RAM limit", size, limit>>20),
+			Phase:   "request",
+		}
+	}
 	if !binding.AcceptsSize(st, size) {
 		return st, protocol.DevelopmentMediaRequestError()
 	}
-	data, err := readExactMedia(ctx, size, r)
+	var data []byte
+	var err error
+	if size > maxDevAtapiCdRAMBytes {
+		// A bound Neo Geo container can approach 160 MiB. Read into a single
+		// allocation instead of growing and copying buffers on the bare-metal heap.
+		data = make([]byte, size)
+		if _, err = io.ReadFull(r, data); err == nil {
+			var extra [1]byte
+			if _, tailErr := io.ReadFull(r, extra[:]); tailErr != io.EOF {
+				err = errors.New("media payload length differs from declared Content-Length")
+			} else {
+				err = ctx.Err()
+			}
+		}
+	} else {
+		data, err = readExactMedia(ctx, size, r)
+	}
 	if err != nil {
 		return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
 	}
 	// Verify the binding before pausing input or touching status or FileIO.
 	var cartridge mistershell.Cartridge
 	if binding.Stream {
-		cartridge, err = mistershell.ParseCartridge(data)
+		cartridge, err = mistershell.ParseCartridge(data, neoGeo)
 		if err != nil {
 			return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
 		}

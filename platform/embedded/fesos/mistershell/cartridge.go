@@ -25,11 +25,22 @@ type bootROM struct {
 
 func (c Cartridge) Game() []byte { return c.game }
 
+// MaxNeoGeoBytes matches libmister-runtime's kMisterNeoGeoMaximumBytes.
+// The BIOS and audio sections travel alongside the SDRAM-backed regions.
+const MaxNeoGeoBytes = 160 << 20
+
 // ParseCartridge validates FogCast's optional FESBOOT1 envelope before
 // touching hardware. Each little-endian descriptor is an index and a size.
 // Boot ROM overhead is bounded separately (MaxMisterBootOverheadBytes) so a
 // 32 MiB game (e.g. GBA) still launches alongside its BIOS (#724).
-func ParseCartridge(data []byte) (Cartridge, error) {
+func ParseCartridge(data []byte, neoGeo bool) (Cartridge, error) {
+	if neoGeo {
+		if len(data) > MaxNeoGeoBytes || !bytes.HasPrefix(data, []byte("FESNEO1\x00")) {
+			return Cartridge{}, fmt.Errorf("%w: invalid Neo Geo container", computer.ErrArgument)
+		}
+		// The driver validates the sections against the board's SDRAM before FileIO.
+		return Cartridge{game: data}, nil
+	}
 	if len(data) == 0 {
 		return Cartridge{}, fmt.Errorf("%w: invalid MiSTer media length %d", computer.ErrArgument, len(data))
 	}

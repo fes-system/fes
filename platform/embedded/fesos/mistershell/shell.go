@@ -301,7 +301,7 @@ func (d *Driver) SetMediaProgress(progress func()) {
 // LoadMedia sends bytes to the core's first visible file slot using MiSTer File
 // I/O (0x55/0x56/0x53/0x54/0x53), matching Main_MiSTer and Linux De25MisterShellCoreDriver.
 func (d *Driver) LoadMedia(ctx context.Context, data []byte) error {
-	cartridge, err := ParseCartridge(data)
+	cartridge, err := ParseCartridge(data, strings.EqualFold(d.CoreName(), "NEOGEO"))
 	if err != nil {
 		return err
 	}

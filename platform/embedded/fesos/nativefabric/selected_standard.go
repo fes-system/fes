@@ -492,10 +492,11 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 				break
 			}
 		}
-		if !declaresBlob || int64(len(tape)) > protocol.MaxMediaStreamBytes {
-			return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within 32 MiB")
+		neoGeo := d.Core.ID == protocol.MisterNeoGeoCore
+		if !declaresBlob || (!neoGeo && int64(len(tape)) > protocol.MaxMediaStreamBytes) {
+			return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within cartridge limits")
 		}
-		cartridge, err := mistershell.ParseCartridge(tape)
+		cartridge, err := mistershell.ParseCartridge(tape, neoGeo)
 		if err != nil {
 			return nil, err
 		}

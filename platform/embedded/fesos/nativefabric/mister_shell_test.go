@@ -610,6 +610,19 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		backend:       backend,
 	}
 	mediaBind := protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: st.CorePackage.Generation, Stream: true}
+	large := int64(45_682_720)
+	bound := mediaBind
+	bound.GameID, bound.BaseMediaID = "mslug2", strings.Repeat("a", 64)
+	if bound.AcceptsSize(st, large) {
+		t.Fatal("NES accepted a large cartridge")
+	}
+	view := r.f.s.Status()
+	view.Identity.CoreID = protocol.MisterNeoGeoCore
+	neo := st
+	neo.CorePackage = buildCorePackageStatus(r.f.s, view)
+	if !bound.AcceptsSize(neo, large) || bound.AcceptsSize(neo, 160<<20+1) || mediaBind.AcceptsSize(neo, large) {
+		t.Fatalf("unexpected Neo Geo stream limits: %+v", neo.CorePackage.MediaStream)
+	}
 	mediaDone := make(chan *protocol.APIError, 1)
 	go func() {
 		_, apiErr := target.LoadDevelopmentMedia(ctx, int64(len(rom)), br, mediaBind)

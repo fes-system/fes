@@ -67,3 +67,26 @@ func TestNeoGeoFileIO(t *testing.T) {
 		t.Fatal("MVS BIOS not selected")
 	}
 }
+
+func TestLargeNeoGeoContainer(t *testing.T) {
+	const extra = 40 << 20
+	small := neoFixture()
+	buf := make([]byte, len(small)+extra)
+	copy(buf, small)
+	binary.LittleEndian.PutUint32(buf[24:], uint32(len(buf)-neoHeader))
+	binary.LittleEndian.PutUint32(buf[neoHeader+24:], 128+extra)
+	cart, err := ParseCartridge(buf, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseNeoGeo(cart.Game(), 64<<20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseCartridge(buf, false); err == nil {
+		t.Fatal("accepted oversized stream on another core")
+	}
+	buf[0] = 0
+	if _, err := ParseCartridge(buf, true); err == nil {
+		t.Fatal("accepted oversized raw ROM")
+	}
+}

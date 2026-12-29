@@ -1725,7 +1725,7 @@ func (s *ProgramService) MouseRelative(ctx context.Context, session ProgramSessi
 // LoadMisterShellMedia sends a file over FileIO (0x55/0x56/0x53/0x54/0x53) to an
 // active fes.mister-shell session that declares fes.media.blob.
 func (s *ProgramService) LoadMisterShellMedia(ctx context.Context, session ProgramSession, data []byte) error {
-	cartridge, err := mistershell.ParseCartridge(data)
+	cartridge, err := mistershell.ParseCartridge(data, s.Status().Identity.CoreID == protocol.MisterNeoGeoCore)
 	if err != nil {
 		return err
 	}
@@ -1772,7 +1772,11 @@ func (s *ProgramService) loadMisterShellMedia(ctx context.Context, session Progr
 	// FileIO clocks every word through GP while normal network polling
 	// is paused. Bound the total transfer independently of each GP ACK.
 	const mib = 1 << 20
-	seconds := min(150, max(30, 15*((len(data)+mib-1)/mib)))
+	maxSeconds := 150
+	if view.Identity.CoreID == protocol.MisterNeoGeoCore && len(data) > maxDevAtapiCdRAMBytes {
+		maxSeconds = 5 * 60
+	}
+	seconds := min(maxSeconds, max(30, 15*((len(data)+mib-1)/mib)))
 	bounded, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 	defer cancel()
 	if err := m.LoadCartridge(bounded, cartridge, binding.Extension, resolve); err != nil {

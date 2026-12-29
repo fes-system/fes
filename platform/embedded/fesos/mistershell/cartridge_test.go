@@ -20,7 +20,7 @@ func TestParseCartridgeAllows32MiBGameWithBootROM(t *testing.T) {
 	buf[20] = 0x55
 	buf[20+biosLen] = 0xaa
 
-	cart, err := ParseCartridge(buf)
+	cart, err := ParseCartridge(buf, false)
 	if err != nil {
 		t.Fatalf("ParseCartridge rejected 32 MiB game + 16 KiB BIOS: %v", err)
 	}
@@ -32,7 +32,7 @@ func TestParseCartridgeAllows32MiBGameWithBootROM(t *testing.T) {
 	}
 
 	// An unwrapped game over 32 MiB is still rejected.
-	if _, err := ParseCartridge(make([]byte, gameLen+1)); err == nil {
+	if _, err := ParseCartridge(make([]byte, gameLen+1), false); err == nil {
 		t.Fatal("expected unwrapped >32 MiB game to fail")
 	}
 	// A wrapped game over 32 MiB is still rejected.
@@ -41,7 +41,7 @@ func TestParseCartridgeAllows32MiBGameWithBootROM(t *testing.T) {
 	binary.LittleEndian.PutUint32(tooBig[8:], 1)
 	binary.LittleEndian.PutUint32(tooBig[12:], 0)
 	binary.LittleEndian.PutUint32(tooBig[16:], uint32(biosLen))
-	if _, err := ParseCartridge(tooBig); err == nil {
+	if _, err := ParseCartridge(tooBig, false); err == nil {
 		t.Fatal("expected wrapped >32 MiB game to fail")
 	}
 }

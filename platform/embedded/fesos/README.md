@@ -165,7 +165,9 @@ the cartridge icon. The artwork does not select a BIOS.
 
 The N64 package declares `fes.gamepad.analog` 1.0. Its left stick uses
 the N64 octagon, and its right stick follows the core's joystick labels.
-Neo Geo takes the host's `FESNEO1` container. The shell checks its BIOS,
+Neo Geo takes the host's `FESNEO1` container. Library-bound streams
+can carry up to 160 MiB including BIOS and audio, matching Linux. Anonymous
+streams retain the 32 MiB limit. The shell checks its BIOS,
 section sizes and SDRAM capacity before starting the indexed downloads.
 The container selects AES or MVS. Large transfers service the watchdog
 after each completed chunk and keep a separate overall deadline.
