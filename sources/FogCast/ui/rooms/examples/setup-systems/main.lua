@@ -49,10 +49,11 @@ local function family_art(family_id, label, sys)
   return { id = family_id, label = label, variants = {}, art = { mark = string.upper(string.sub(sys, 1, 3)), ground = F.ground(nil, sys) } }
 end
 
--- A core needs the owner's files when the catalog serves none for it but
--- the core names a file to bring.
+-- A core needs the owner's files when the catalog serves none for it, the
+-- kit holds none (its kit software brings some, such as the Spectrum ROMs),
+-- and the core names a file to bring.
 local function needs_rom(c)
-  return #(c.firmware or {}) == 0 and (c.firmware_file or "") ~= ""
+  return #(c.firmware or {}) == 0 and not c.firmware_on_kit and (c.firmware_file or "") ~= ""
 end
 
 -- complete says whether an installed core also has the free files the catalog
