@@ -64,6 +64,3 @@ runs what is rare or privileged, step by step through the same pipeline.
 `make -C ../../sim/fast68k test` runs all of them; the other targets are listed in that
 Makefile. Random instructions are checked against QEMU, dense random programs against the FES
 68020, and exceptions and the MMU by directed programs.
-
-`sim/fast68k/fit.sh` fits the core alone, to see its clock and size. It needs a Quartus
-lease.
