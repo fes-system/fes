@@ -92,6 +92,8 @@ struct Request {
 	Pc386CdImage cd_image;
 	bool has_midi = false;
 	Pc386MidiConfig midi;
+	bool has_net = false;
+	Pc386NetConfig net;
 	bool has_serial = false;
 	Pc386SerialConfig serial;
 	std::uint64_t keyboard_matrix = 0;

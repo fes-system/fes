@@ -18,6 +18,7 @@ import (
 
 type fakeFirmwareKit struct {
 	held      map[string]string
+	cores     map[string]bool
 	installed map[string][]byte
 	reads     int
 	fail      error
@@ -30,6 +31,10 @@ func (f *fakeFirmwareKit) CatalogFirmware(context.Context) (map[string]string, e
 		out[k] = v
 	}
 	return out, nil
+}
+
+func (f *fakeFirmwareKit) FirmwareCores(context.Context) (map[string]bool, error) {
+	return f.cores, nil
 }
 
 func (f *fakeFirmwareKit) InstallCatalogFirmware(_ context.Context, id string, archive []byte) error {

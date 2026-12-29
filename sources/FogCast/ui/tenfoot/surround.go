@@ -23,6 +23,7 @@ type SurroundSnapshot struct {
 	// Machine selects case art. Medium identifies inserted media, not drive activity.
 	Machine string
 	Medium  string
+	Drives  [3]desktopDrive
 }
 
 // surroundShownLocked draws the surround while the machine has input on a

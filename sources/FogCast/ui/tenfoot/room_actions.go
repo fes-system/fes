@@ -122,7 +122,7 @@ func (a *App) launchFromRoomWithPackageLocked(gameID, packageID, expectedPackage
 	a.launchPackageID = packageID
 	a.launchExpectedPackageID = expectedPackageID
 	a.launchLeaseRefusal = false
-	a.launch = LaunchSnapshot{GameID: gameID, Phase: "launching", Message: "resolving " + gameID}
+	a.launch = LaunchSnapshot{GameID: gameID, Phase: "launching", Message: "resolving " + gameID, roomGame: a.launchRoomGameLocked()}
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -230,13 +230,14 @@ func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expected
 	if a.launch.GameID != gameID || a.launch.Phase != "launching" {
 		return
 	}
+	roomGame := a.launch.roomGame
 	if err != nil {
 		a.launchLeaseRefusal = false
-		a.launch = LaunchSnapshot{GameID: gameID, Phase: "error", Message: "launch failed: " + err.Error(), ErrorMessage: err.Error()}
+		a.launch = LaunchSnapshot{GameID: gameID, Phase: "error", Message: "launch failed: " + err.Error(), ErrorMessage: err.Error(), roomGame: roomGame}
 		return
 	}
 	a.launchLeaseRefusal = false
-	a.launch = LaunchSnapshot{Phase: "idle"}
+	a.launch = LaunchSnapshot{Phase: "idle", roomGame: roomGame, resolving: true}
 	a.startLaunchGameWithPackageLocked(game, packageID, expectedPackageID)
 }
 

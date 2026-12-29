@@ -839,9 +839,18 @@ func (z *arcadeZips) read(ctx context.Context, names []string, part arcadePart, 
 	case len(present) > 0:
 		return nil, fmt.Errorf("%s is not in %s", part.name, strings.Join(present, " or "))
 	case len(missing) > 0:
-		return nil, fmt.Errorf("%s is not in the library's mame folder", strings.Join(missing, " or "))
+		return nil, &ArcadeZipsMissingError{Zips: missing}
 	}
 	return nil, fmt.Errorf("the MRA names no zip for %s", part.name)
+}
+
+// ArcadeZipsMissingError is an MRA whose set zips are in none of the
+// folders an arcade game reads them from. Zips are the zip file names the
+// MRA gives, any one of which would do.
+type ArcadeZipsMissingError struct{ Zips []string }
+
+func (e *ArcadeZipsMissingError) Error() string {
+	return strings.Join(e.Zips, " or ") + " is not in the library's mame folder"
 }
 
 func arcadeMember(reader *zip.Reader, part arcadePart) *zip.File {

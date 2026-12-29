@@ -153,7 +153,7 @@ def component_files(sources, model=None):
                                      derivations=derivations)
 
     with clocks.select(pc, PROFILE), patch.object(pc, "machine_netlist", netlist):
-        files, derived = pc.component_files(sources, AT_MODEL)
+        files, derived = pc.component_files(sources, AT_MODEL, mlab_to_m20k=False)
     files, derived = fit_boot.add_core(files, derived, core, derivations, classification=CLASSIFICATION)
     derived["pc386_system.v"].update(model=MODEL, clock_profile=PROFILE,
                                      engine_sources_sha256={name: fit_shell.sha(data) for name, data in core.items()},

@@ -212,11 +212,23 @@ func TestMultiUnitMediaInsertAndEject(t *testing.T) {
 	if units[1].state != uint16(g.FesComputerMediaStateEmpty) {
 		t.Fatal("unit 1 not empty after eject")
 	}
+	yields := 0
+	c.limits.Yield = func() { yields++ }
 	stDisk := bytes.Repeat([]byte{0xa5}, int(g.FesComputerAtariStFloppyBytes))
 	if err := c.LoadAtariStFloppy(context.Background(), stDisk, true, time.Now().Add(5*time.Second)); err != nil {
 		t.Fatalf("LoadAtariStFloppy failed: %v", err)
 	}
+	if yields == 0 {
+		t.Fatal("immediate ACKs starved the scheduler throughout the ST disk upload")
+	}
 	if !bytes.Equal(units[0].buf, stDisk) {
 		t.Fatal("unit 0 Atari ST payload mismatch")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	writes := 0
+	c.limits.Yield = func() { writes = len(f.writes); cancel() }
+	if err := c.LoadAtariStFloppy(ctx, stDisk, false, time.Time{}); !errors.Is(err, context.Canceled) || !c.retired || len(f.writes) != writes {
+		t.Fatalf("interrupted upload: err=%v retired=%t writes=%d after yield", err, c.retired, len(f.writes)-writes)
 	}
 }

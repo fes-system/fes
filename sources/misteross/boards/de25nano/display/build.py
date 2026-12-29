@@ -28,6 +28,7 @@ LOCAL = ("build.py", "top.v", "clocks.sdc", "vendor.lock.toml")
 SOURCE_PATHS = {name: HERE / name for name in LOCAL}
 SOURCE_PATHS.update({"board_build.py": HERE.parent / "build.py",
     "fes_de25_top_reset.v": HERE.parent / "hps/fes_de25_top_reset.v",
+    "golden_top.qsf": HERE.parent / "hps/golden_top.qsf",
     "fes_de25_scanout_hdmi_config.v": HERE.parent / "scanout/fes_de25_scanout_hdmi_config.v",
     "fes_splash_core.v": MISTEROSS / "cores/fes-splash/rtl/fes_splash_core.v",
     "fes_menu_reader.v": HERE.parent / "shared-rtl/fes_menu_reader.v",
@@ -64,13 +65,13 @@ def pin_assignments(source):
     for line in source.splitlines():
         match = re.fullmatch(r'(set_location_assignment\s+PIN_\w+|set_instance_assignment\s+-name IO_STANDARD\s+"[^"]+")\s+-to\s+(\S+)\s*', line)
         if match and match[2] in PORTS:
-            lines.append(line)
+            lines.append(" ".join(line.split()))
             key = (match[2], match[1].split()[0])
             counts[key] = counts.get(key, 0) + 1
     expected = {(port, kind): 1 for port in PORTS for kind in ("set_location_assignment", "set_instance_assignment")}
     if counts != expected:
         raise ValueError("vendor display pin/IO assignment set changed")
-    return "\n".join(lines) + "\n"
+    return "\n".join(sorted(lines)) + "\n"
 
 
 def pll_parameters(source):
@@ -135,9 +136,11 @@ def prepare(archive, mode, output=None, revision=None):
             raise ValueError("missing/duplicate vendor display source")
         vendor = {name: package.read(prefix + name) for name in VENDOR_FILES}
         baseline = package.read(SCS_GOLDEN).decode()
-    pins = pin_assignments(vendor["golden_top.qsf"].decode())
+    pins = pin_assignments(sources["golden_top.qsf"].decode())
+    if pin_assignments(vendor["golden_top.qsf"].decode()) != pins:
+        raise ValueError("board pins differ from the vendor HDMI reference")
     if pin_assignments(baseline) != pins or not re.search(r"-name DEVICE " + DEVICE + r"\s", baseline):
-        raise ValueError("HDMI reference pins differ from the SCS golden board")
+        raise ValueError("board pins differ from the SCS golden board")
     pll, repair = retarget_pll(vendor["sys_pll.ip"])
     reset, reset_repair = retarget_reset(vendor["agilex_reset_release.ip"])
     if output is None:
@@ -155,7 +158,8 @@ def prepare(archive, mode, output=None, revision=None):
         path.write_bytes(data)
     (output / "vendor/scs-golden.qsf").write_text(baseline)
     for name, data in sources.items():
-        (project / name).write_bytes(data)
+        if name != "golden_top.qsf":  # another project's; pins.qsf has what this one needs
+            (project / name).write_bytes(data)
     (project / "fes_menu_reader_de25.v").write_bytes(reader)
     for name in VENDOR_FILES[1:]:
         (project / name).write_bytes(pll if name == "sys_pll.ip" else reset)

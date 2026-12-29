@@ -43,7 +43,7 @@ class WetClockSourceTests(unittest.TestCase):
                 build.board_top(tree, core, extras, vendor, managed=True, wet_audio_ref=True)
 
     def test_locations_require_known_pin_exact_roles_and_no_conflict(self):
-        qsf = 'set_location_assignment PIN_V16  -to CLOCK1_50\n'
+        qsf = 'set_location_assignment PIN_V16 -to CLOCK1_50\n'
         qsf += 'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50\n'
         qsf += 'set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"\n'
         staged = managed.wet_audio_locations(qsf)

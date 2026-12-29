@@ -28,9 +28,11 @@ BOARD_BUILD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BOARD_BUILD)
 SOURCES = ("build.py", "vendor.lock.toml", "integrate.tcl", "fes_de25_mailbox.v",
            "fes_de25_mailbox_hw.tcl", "generated/fes_de25_mailbox.vh",
-           "generated/fes_de25_mailbox.hpp", "golden_top.v", "fes_de25_top_reset.v", "fes_de25_top.sdc",
+           "generated/fes_de25_mailbox.hpp", "golden_top.v", "golden_top.qsf", "fes_de25_top_reset.v", "fes_de25_top.sdc",
            "fes_de25_ddr_probe.v", "fes_de25_ddr_probe_hw.tcl",
            "generated/fes_de25_ddr_probe.vh", "generated/fes_de25_ddr_probe.hpp")
+# Ours, in the project's root in place of the vendor's files of these names.
+PROJECT_FILES = {"golden_top.v", "golden_top.qsf"}
 EXCLUDED_DIRECTORIES = {"output_files", "dni", "db", "incremental_db", "greybox_tmp"}
 SOURCE_SUFFIXES = {".qsys", ".ip", ".qpf", ".qsf", ".v", ".sv", ".svh", ".sdc",
                    ".tcl", ".hex", ".mif", ".info", ".sh", ".s", ".md", ".bat"}
@@ -70,12 +72,13 @@ def extract_vendor(archive, destination, selected=None):
             if any(part in EXCLUDED_DIRECTORIES for part in relative.parts):
                 continue
             # IP generation must use this installation rather than the vendor's
-            # cached HDL, interface snapshots or generation stamps.
-            if relative.suffix not in SOURCE_SUFFIXES or ("ip" in relative.parts and relative.suffix != ".ip"):
+            # cached HDL, interface snapshots or generation stamps. Platform
+            # Designer writes a system's HDL to a directory of the system's name.
+            if (relative.suffix not in SOURCE_SUFFIXES or ("ip" in relative.parts and relative.suffix != ".ip") or
+                    (len(relative.parts) > 2 and relative.parts[0] == relative.parts[1])):
                 continue
             name = relative.as_posix()
-            # Terasic's top file may not be passed on. golden_top.v here is ours.
-            if name == "golden_top.v":
+            if name in PROJECT_FILES:
                 continue
             if name in files:
                 raise ValueError("duplicate GHRD archive member: " + name)
@@ -84,7 +87,7 @@ def extract_vendor(archive, destination, selected=None):
             with source.open(info) as stream, target.open("xb") as output:
                 shutil.copyfileobj(stream, output)
             files[name] = digest(target)
-    for required in ("golden_top.qsf", "qsys_top.qsys",
+    for required in ("qsys_top.qsys",
                      "hps_subsys/hps_subsys.qsys", "peripheral_subsys/peripheral_subsys.qsys"):
         if required not in files:
             raise ValueError("vendor GHRD is missing " + required)
@@ -188,7 +191,7 @@ def check_led_pins(project):
         for expected in (f"set_location_assignment PIN_{pin} -to {port}",
                          f'set_instance_assignment -name IO_STANDARD "1.1-V" -to {port}'):
             if qsf.count(expected) != 1:
-                raise ValueError("vendor LED pin contract changed: " + expected)
+                raise ValueError("LED pin contract changed: " + expected)
     return pins
 
 
@@ -263,23 +266,23 @@ def prepare_project(archive, output=None, revision=None):
     }, indent=2, sort_keys=True) + "\n")
     # Qsys and Quartus operate only on this private copy. Preserve all vendor
     # HPS, EMIF and boot data; compiler-generated products are never imported.
-    if f"-name DEVICE {DEVICE}" not in (project / "golden_top.qsf").read_text():
-        raise ValueError("vendor GHRD device differs from the selected board")
     constraints = correct_stale_constraints(project)
-    led_pins = check_led_pins(project)
     local = project / "fes_mailbox"
     local.mkdir()
     for name, data in sources.items():
-        target = (project if name == "golden_top.v" else local) / name
+        target = (project if name in PROJECT_FILES else local) / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
+    if f"-name DEVICE {DEVICE}\n" not in (project / "golden_top.qsf").read_text():
+        raise ValueError("project device differs from the selected board")
+    led_pins = check_led_pins(project)
     integration = (local / "integrate.tcl").read_text().replace("@MAILBOX_BASE@", hex(offset))
     integration = integration.replace("@PROBE_BASE@", hex(probe_offset))
     integration = integration.replace("@PERIPHERAL_SYSTEM@", tcl_word(project / "peripheral_subsys/peripheral_subsys.qsys"))
     integration = integration.replace("@TOP_SYSTEM@", tcl_word(project / "qsys_top.qsys"))
     (project / "integrate-mailbox.tcl").write_text(integration)
     with (project / "golden_top.qsf").open("a") as source:
-        source.write('\n# FES diagnostic compiler selection; hardware settings remain vendor-owned.\n'
+        source.write('\n# FES diagnostic compiler selection.\n'
                      f'set_global_assignment -name LAST_QUARTUS_VERSION "{quartus_lock["qsf_version"]}"\n'
                      'set_global_assignment -name NUM_PARALLEL_PROCESSORS 4\n'
                      'set_global_assignment -name IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox"\n'

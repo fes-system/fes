@@ -9,6 +9,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // fakeGamesPlaces is a kit host for the games step: folders, shares, USB
@@ -444,5 +445,49 @@ func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
 	case <-svc.planStopped:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the plan of the folder above kept running")
+	}
+}
+
+// Every card heading on the games step shows whole, in every theme and
+// at every usual size: a heading too long for its card's bar is cut short
+// for the card, never drawn past its edge.
+func TestSetupGamesCardHeadingsFit(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
+		for _, size := range [][2]int{{640, 480}, {768, 432}, {1024, 600}, {1280, 720}, {1920, 1080}} {
+			svc := &fakeGamesPlaces{shares: hostclient.NetworkShares{Supported: true}}
+			feed := &setupStatusFeed{}
+			feed.set(SetupStatus{GamesPage: "http://192.168.10.120:8080", GamesPagePIN: "482913"})
+			r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Width: size[0], Height: size[1], Theme: th,
+				Services: svc, Setup: Setup{Step: 4, Steps: 6, ID: "folders"}, SetupStatus: feed.get})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "ON A NETWORK SHARE") })
+			found := false
+			for _, op := range f.Ops {
+				if op.Text != "FROM A COMPUTER OR PHONE" && op.Text != "COMPUTER OR PHONE" {
+					continue
+				}
+				found = true
+				// The heading's bar: the narrowest flat rect under its start.
+				var bar *Op
+				for i := range f.Ops {
+					c := &f.Ops[i]
+					if c.Kind == OpRect && c.X <= op.X && c.Y <= op.Y && op.Y < c.Y+c.H && c.H < 40 && (bar == nil || c.W < bar.W) {
+						bar = c
+					}
+				}
+				if bar == nil {
+					t.Fatalf("%s at %dx%d: no bar under %q", th.Name, size[0], size[1], op.Text)
+				}
+				if w := float32(gfx.MeasureTextWeight(op.Text, op.Size, op.Face)); op.X+w > bar.X+bar.W {
+					t.Errorf("%s at %dx%d: %q runs %.0f px past its bar", th.Name, size[0], size[1], op.Text, op.X+w-bar.X-bar.W)
+				}
+			}
+			if !found {
+				t.Errorf("%s at %dx%d: no heading for the games page card", th.Name, size[0], size[1])
+			}
+		}
 	}
 }

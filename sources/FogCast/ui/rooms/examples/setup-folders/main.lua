@@ -1146,7 +1146,11 @@ end
 
 local function draw_page_card(g, x, y, w, h)
   local t = th()
-  local cy = S.panel(g, x, y, w, h, "FROM A COMPUTER OR PHONE")
+  -- The card is a third of the screen: on a small one the long heading
+  -- does not fit its bar, and the short one says the same.
+  local heading = "FROM A COMPUTER OR PHONE"
+  if retro.measure(g, heading, 8, t.title_face or "bold") > w - 12 then heading = "COMPUTER OR PHONE" end
+  local cy = S.panel(g, x, y, w, h, heading)
   local st = room.setup_status()
   local page = st.games_page or ""
   local ix, iw = x + 8, w - 16

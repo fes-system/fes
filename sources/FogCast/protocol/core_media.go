@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol/internal/generated"
@@ -274,4 +275,47 @@ func RequiresCoreMedia(descriptor corepackage.Descriptor) bool {
 		}
 	}
 	return false
+}
+
+// FolderMedia is the media a computer package loads that a kit host can
+// start from a games folder by inserting a file found there: every cassette
+// unit, and the first removable disk drive (a floppy or disk unit that boots
+// or LOADs, such as the Atari ST's A: or the C64's drive 8). Hard disks, CDs
+// and the PC 386's floppy drives (FloppyRole) are set up on the machine.
+func FolderMedia(descriptor corepackage.Descriptor) []CoreMediaCapability {
+	if !ComputerMediaABI(descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
+		return nil
+	}
+	var out []CoreMediaCapability
+	var disk *CoreMediaCapability
+	for _, c := range declaredComputerMedia(descriptor) {
+		if c.Unit == nil || len(c.Extensions) == 0 {
+			continue
+		}
+		switch c.Role {
+		case CassetteRole:
+			out = append(out, c)
+		case DiskRole:
+			if disk == nil || *c.Unit < *disk.Unit {
+				d := c
+				disk = &d
+			}
+		}
+	}
+	if disk != nil {
+		out = append(out, *disk)
+	}
+	return out
+}
+
+// FolderMediaFor is the folder medium of descriptor that takes a file with
+// extension (without the dot), if there is one.
+func FolderMediaFor(descriptor corepackage.Descriptor, extension string) (CoreMediaCapability, bool) {
+	ext := "." + strings.ToLower(strings.TrimPrefix(extension, "."))
+	for _, c := range FolderMedia(descriptor) {
+		if slices.Contains(c.Extensions, ext) {
+			return c, true
+		}
+	}
+	return CoreMediaCapability{}, false
 }

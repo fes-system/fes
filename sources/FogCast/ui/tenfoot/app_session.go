@@ -25,7 +25,43 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 	a.startGameLocked(game, launchPlan{packageID: packageID, expectedPackageID: expectedPackageID})
 }
 
+// launchRoomGameLocked is the room game a new launch attempt belongs to:
+// the one an attempt still under way, failed or being resolved was started
+// for, else the room's selection now.
+func (a *App) launchRoomGameLocked() string {
+	switch a.launch.Phase {
+	case "launching", "error", "host":
+	case "idle":
+		// A finished attempt also ends idle; only the hand-over from
+		// resolveRoomLaunch carries its game on.
+		if !a.launch.resolving {
+			return a.currentRoomGameLocked()
+		}
+	default:
+		return a.currentRoomGameLocked()
+	}
+	if a.launch.roomGame != "" {
+		return a.launch.roomGame
+	}
+	return a.currentRoomGameLocked()
+}
+
+func (a *App) currentRoomGameLocked() string {
+	if a.room == nil {
+		return ""
+	}
+	return a.roomDestinationLocked().GameID
+}
+
 func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
+	roomGame := a.launchRoomGameLocked()
+	defer func() {
+		a.launch.resolving = false
+		if a.launch.GameID == game.ID && a.launch.Phase != "idle" {
+			a.launch.roomGame = roomGame
+			a.launch.Title = strings.TrimSpace(game.Title)
+		}
+	}()
 	var retry *hostclient.Game
 	if plan.nds != nil {
 		if !a.canSetUpNDSLocked() || a.roomDetail.ID != game.ID || !plan.nds.Valid() {
@@ -176,6 +212,13 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 			a.launchLeaseRefusal = false
 			a.launch.Message = "package selection failed: " + err.Error()
 			a.launch.ErrorMessage = err.Error()
+			var hostErr *hostclient.HTTPStatusError
+			if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
+				// The host's own words, as for a refused launch.
+				a.launch.HTTPStatus = hostErr.StatusCode
+				a.launch.ErrorCode = hostErr.Code
+				a.launch.ErrorMessage = strings.TrimSpace(hostErr.Message)
+			}
 			return
 		}
 		a.mu.Lock()
@@ -209,6 +252,12 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 		a.launchLeaseRefusal = false
 		a.launch.Message = "launch failed: " + err.Error()
 		a.launch.ErrorMessage = err.Error()
+		if msg := strings.TrimSpace(result.ErrorMessage); msg != "" {
+			// The host's own words, without "host API 400 CODE: ".
+			a.launch.HTTPStatus = result.HTTPStatus
+			a.launch.ErrorCode = result.ErrorCode
+			a.launch.ErrorMessage = msg
+		}
 		return
 	}
 	a.launch.HTTPStatus = result.HTTPStatus

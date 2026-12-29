@@ -311,15 +311,29 @@ if [ "$NEEDS_CORE_SMOKE" = 1 ]; then
 from pathlib import Path
 import sys
 p=Path(sys.argv[1]); s=p.read_text(); old='ORIGIN = "http://127.0.0.1:8787"'
-new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")\ndef home_frame_ok(s):\n    return bool(s) and (s.get("frame_bright_frac") or 0) > 0.001'
+new='''ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")
+def home_frame_ok(name, s):
+    # The grab's own bright_frac covers only the middle of the picture, which is
+    # black when Home opens on a tab with an empty page. Judge the whole saved
+    # frame, where the tab bar and the page text always show.
+    if not s:
+        return False
+    try:
+        pixels = subprocess.run(
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(FR / (name + ".png")), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    s["frame_bright_frac"] = round(sum(level > 40 for level in pixels) / max(1, len(pixels)), 4)
+    return s["frame_bright_frac"] > 0.001'''
 if old not in s: raise SystemExit('HIL smoke API declaration changed')
 s=s.replace(old,new,1)
 for old_home, new_home, err in (
     ('s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
-     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok(s), str(s))',
+     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok("00-home", s), str(s))',
      'HIL smoke home renders check changed'),
     ('s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
-     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok(s), str(s))',
+     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok("20-home-after-stop", s), str(s))',
      'HIL smoke home after stop check changed'),
 ):
     if old_home not in s: raise SystemExit(err)
@@ -546,22 +560,17 @@ def grab(name, delay=2, settle_bad_shas=None, video=None):
                 stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=True).stdout
             if w <= 0 or h <= 0 or len(decoded) != w * h * 3:
                 raise ValueError("invalid RGB frame")
-            bright = total = center_bright = center_total = 0
+            bright = total = 0
             hsh = hashlib.sha256()
-            for y in range(0, h, 4):
-                for x in range(0, w, 4):
+            for y in range(h // 4, h * 3 // 4, 4):
+                for x in range(w // 4, w * 3 // 4, 4):
                     offset = (y * w + x) * 3
                     pixel = decoded[offset:offset + 3]
-                    is_bright = sum(pixel) > 120
-                    bright += is_bright
+                    hsh.update(pixel)
+                    bright += sum(pixel) > 120
                     total += 1
-                    if h // 4 <= y < h * 3 // 4 and w // 4 <= x < w * 3 // 4:
-                        hsh.update(pixel)
-                        center_bright += is_bright
-                        center_total += 1
             return {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
-                    "bright_frac": round(center_bright / max(1, center_total), 4),
-                    "frame_bright_frac": round(bright / max(1, total), 4)}
+                    "bright_frac": round(bright / max(1, total), 4)}
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             log("native capture failed", name, str(error))
             return None
