@@ -100,6 +100,11 @@ func (s *ProgramService) MediaUnits() []ProgramMediaUnit {
 	if p.view.State != ProgramRunning {
 		return nil
 	}
+	// Dreamcast binds its read-only tracks at launch, outside the swappable
+	// computer slots. A BIOS-only session has no bound tracks.
+	if p.view.Identity.CoreID == protocol.DreamcastCore && len(p.activeTrackPaths) != 0 {
+		return []ProgramMediaUnit{{Unit: 0, Mounted: true, Format: packagestore.DreamcastGDIFormat}}
+	}
 	out := make([]ProgramMediaUnit, 0, len(p.mediaUnits))
 	for u := uint8(0); u < uint8(len(p.mediaUnits)); u++ {
 		st := p.mediaUnits[u]

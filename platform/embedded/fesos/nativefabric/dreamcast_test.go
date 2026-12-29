@@ -322,7 +322,10 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 		t.Fatal("RUN acknowledgment was exposed as guest fetch progress")
 	}
 	status := buildCorePackageStatus(s, s.Status())
-	if !protocol.CpuHdmiCapable(status) || !status.Gamepad || !s.state.isMediaInUse(base+"a.bin") || !s.state.isMediaInUse(strings.TrimSuffix(base, "/")) {
+	if units := s.MediaUnits(); len(units) != 1 || units[0] != (ProgramMediaUnit{Mounted: true, Format: packagestore.DreamcastGDIFormat}) {
+		t.Fatalf("GDI mount: %+v", units)
+	}
+	if !protocol.SessionDisplayCapable(status) || !protocol.CpuHdmiCapable(status) || !status.Gamepad || !s.state.isMediaInUse(base+"a.bin") || !s.state.isMediaInUse(strings.TrimSuffix(base, "/")) {
 		t.Fatalf("active package %+v", status)
 	}
 	for i := 0; i < 100 && cpu.polls.Load() == 0; i++ {
@@ -391,6 +394,9 @@ func TestDreamcastGameLaunchAndStop(t *testing.T) {
 
 	if err != nil || !obs.HoldAcknowledged || cpu.stops != 1 || s.Status().State != ProgramReady || s.Status().Error != "" || s.state.isMediaInUse(base+"b.raw") || s.state.window != nil {
 		t.Fatalf("stop %v %+v", err, s.Status())
+	}
+	if units := s.MediaUnits(); len(units) != 0 {
+		t.Fatalf("after stop: %+v", units)
 	}
 	if cpu.releaseCount != 1 || cpu.closeCount != 1 {
 		t.Fatalf("bridge data releases=%d closes=%d", cpu.releaseCount, cpu.closeCount)
