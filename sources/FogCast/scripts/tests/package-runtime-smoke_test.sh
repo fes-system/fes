@@ -39,7 +39,6 @@ case "$url" in
     printf '%s\n' '{"packages":[
       {"package_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","descriptor":{"core":{"id":"fes.pong"}},"entries":[{"game_id":"pong-game","core_id":"fes.pong","package_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]},
       {"package_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","descriptor":{"core":{"id":"fes.zx81"}},"entries":[{"game_id":"zx81-game","core_id":"fes.zx81","package_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]},
-      {"package_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","descriptor":{"core":{"id":"fes.coleco"}},"entries":[{"game_id":"coleco-game","core_id":"fes.coleco","package_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}]},
       {"package_id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","descriptor":{"core":{"id":"fes.ramtest"}},"entries":[{"game_id":"ramtest-app","core_id":"fes.ramtest","package_id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}]}
     ]}'
     ;;
@@ -47,7 +46,6 @@ case "$url" in
     printf '%s\n' '{"entries":[
       {"game_id":"pong-game","core_id":"fes.pong","package_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
       {"game_id":"zx81-game","core_id":"fes.zx81","package_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
-      {"game_id":"coleco-game","core_id":"fes.coleco","package_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},
       {"game_id":"ramtest-app","core_id":"fes.ramtest","package_id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"}
     ]}'
     ;;
@@ -55,7 +53,6 @@ case "$url" in
     case "$body" in
       *pong-game*) game_id=pong-game; package_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
       *zx81-game*) game_id=zx81-game; package_id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
-      *coleco-game*) game_id=coleco-game; package_id=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc ;;
       *ramtest-app*) game_id=ramtest-app; package_id=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ;;
       *) exit 22 ;;
     esac
@@ -102,7 +99,6 @@ case "$url" in
       case "$game_id" in
         pong-game) package_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
         zx81-game) package_id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
-        coleco-game) package_id=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc ;;
         ramtest-app) package_id=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ;;
         foreign-game) package_id=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd ;;
       esac
@@ -128,49 +124,49 @@ esac
 EOF
 chmod 0755 "$fake_bin/curl"
 
-base_ids='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.coleco=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
-FOGCAST_CURL_LOG=$fixture/curl-three.log \
+base_ids='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+FOGCAST_CURL_LOG=$fixture/curl-two.log \
 FOGCAST_ACTIVE_GAME=$fixture/active-game \
 FOGCAST_HOST_API=http://host.test \
 FES_PACKAGE_EXPECTED_IDS=$base_ids \
 FOGCAST_POLL_ATTEMPTS=2 FOGCAST_POLL_INTERVAL=0 PATH="$fake_bin:$PATH" \
-  sh "$smoke" > "$fixture/three.out"
-grep -Fq 'package runtime smoke passed: Pong, ZX81, Coleco' "$fixture/three.out"
-test "$(grep -Fc -- 'api/v1/session/launch' "$fixture/curl-three.log")" -eq 3
+  sh "$smoke" > "$fixture/two.out"
+grep -Fq 'package runtime smoke passed: Pong, ZX81' "$fixture/two.out"
+test "$(grep -Fc -- 'api/v1/session/launch' "$fixture/curl-two.log")" -eq 2
 
-for item in pong:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa zx81:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb coleco:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc ramtest:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee; do
+for item in pong:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa zx81:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ramtest:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee; do
   name=${item%%:*}; id=${item#*:}
   printf 'package_id = "%s"\n' "$id" > "$fixture/$name.selection"
 done
-FOGCAST_CURL_LOG=$fixture/curl-four.log \
+FOGCAST_CURL_LOG=$fixture/curl-three.log \
 FOGCAST_ACTIVE_GAME=$fixture/active-game \
 FOGCAST_HOST_API=http://host.test \
 FOGCAST_POLL_ATTEMPTS=2 FOGCAST_POLL_INTERVAL=0 PATH="$fake_bin:$PATH" \
   sh "$smoke" "$fixture/pong.selection" "$fixture/zx81.selection" \
-    "$fixture/coleco.selection" "$fixture/ramtest.selection" > "$fixture/four.out"
-grep -Fq 'package runtime smoke passed: Pong, ZX81, Coleco, RAM Tester' "$fixture/four.out"
-test "$(grep -Fc -- 'api/v1/session/launch' "$fixture/curl-four.log")" -eq 4
+    "$fixture/ramtest.selection" > "$fixture/three.out"
+grep -Fq 'package runtime smoke passed: Pong, ZX81, RAM Tester' "$fixture/three.out"
+test "$(grep -Fc -- 'api/v1/session/launch' "$fixture/curl-three.log")" -eq 3
 
-# Previously supported three-positional-argument callers (#439) still work and
-# skip the RAM Tester check when no fourth selection is supplied.
-FOGCAST_CURL_LOG=$fixture/curl-three-args.log \
+# Previously supported two-positional-argument callers (#439) still work and
+# skip the RAM Tester check when no third selection is supplied.
+FOGCAST_CURL_LOG=$fixture/curl-two-args.log \
 FOGCAST_ACTIVE_GAME=$fixture/active-game \
 FOGCAST_HOST_API=http://host.test \
 FOGCAST_POLL_ATTEMPTS=2 FOGCAST_POLL_INTERVAL=0 PATH="$fake_bin:$PATH" \
   sh "$smoke" "$fixture/pong.selection" "$fixture/zx81.selection" \
-    "$fixture/coleco.selection" > "$fixture/three-args.out"
-grep -Fxq 'package runtime smoke passed: Pong, ZX81, Coleco' "$fixture/three-args.out"
-test "$(grep -Fc -- 'api/v1/session/launch' "$fixture/curl-three-args.log")" -eq 3
-test "$(grep -Fc -- 'api/v1/session/stop' "$fixture/curl-three-args.log")" -eq 3
+    > "$fixture/two-args.out"
+grep -Fxq 'package runtime smoke passed: Pong, ZX81' "$fixture/two-args.out"
+test "$(grep -Fc -- 'api/v1/session/launch' "$fixture/curl-two-args.log")" -eq 2
+test "$(grep -Fc -- 'api/v1/session/stop' "$fixture/curl-two-args.log")" -eq 2
 
-# An explicit empty fourth argument must not fall back to skipping RAM Tester.
+# An explicit empty third argument must not fall back to skipping RAM Tester.
 if FOGCAST_CURL_LOG=$fixture/curl-empty-ram.log \
   FOGCAST_ACTIVE_GAME=$fixture/active-game \
   FOGCAST_HOST_API=http://host.test \
   FES_RAMTEST_PACKAGE_SELECTION=$fixture/ramtest.selection \
   FOGCAST_POLL_ATTEMPTS=2 FOGCAST_POLL_INTERVAL=0 PATH="$fake_bin:$PATH" \
   sh "$smoke" "$fixture/pong.selection" "$fixture/zx81.selection" \
-    "$fixture/coleco.selection" "" >"$fixture/empty-ram.out" 2>"$fixture/empty-ram.err"
+    "" >"$fixture/empty-ram.out" 2>"$fixture/empty-ram.err"
 then
   echo 'empty RAM Tester selection was accepted' >&2
   exit 1
@@ -183,17 +179,16 @@ FOGCAST_ACTIVE_GAME=$fixture/active-game \
 FOGCAST_HOST_API=http://host.test \
 FES_PONG_PACKAGE_SELECTION=$fixture/pong.selection \
 FES_ZX81_PACKAGE_SELECTION=$fixture/zx81.selection \
-FES_COLECO_PACKAGE_SELECTION=$fixture/coleco.selection \
 FES_RAMTEST_PACKAGE_SELECTION=$fixture/ramtest.selection \
 FOGCAST_POLL_ATTEMPTS=2 FOGCAST_POLL_INTERVAL=0 PATH="$fake_bin:$PATH" \
   sh "$smoke" > "$fixture/env.out"
-grep -Fq 'package runtime smoke passed: Pong, ZX81, Coleco, RAM Tester' "$fixture/env.out"
-test "$(grep -Fc -- 'api/v1/session/launch' "$fixture/curl-env.log")" -eq 4
+grep -Fq 'package runtime smoke passed: Pong, ZX81, RAM Tester' "$fixture/env.out"
+test "$(grep -Fc -- 'api/v1/session/launch' "$fixture/curl-env.log")" -eq 3
 
 FOGCAST_CURL_LOG=$fixture/curl.log \
 FOGCAST_ACTIVE_GAME=$fixture/active-game \
 FOGCAST_HOST_API=http://host.test \
-FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.coleco=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc,fes.ramtest=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' \
+FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.ramtest=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' \
 FOGCAST_POLL_ATTEMPTS=2 \
 FOGCAST_POLL_INTERVAL=0 \
 PATH="$fake_bin:$PATH" \
@@ -202,15 +197,15 @@ PATH="$fake_bin:$PATH" \
 grep -Fq -- 'http://host.test/api/v1/health' "$fixture/curl.log"
 grep -Fq -- 'http://host.test/api/v1/core-packages' "$fixture/curl.log"
 grep -Fq -- 'http://host.test/api/v1/library/core-entries' "$fixture/curl.log"
-test "$(grep -Fc -- 'api/v1/session/launch' "$fixture/curl.log")" -eq 4
-test "$(grep -Fc -- 'api/v1/session/stop' "$fixture/curl.log")" -eq 4
+test "$(grep -Fc -- 'api/v1/session/launch' "$fixture/curl.log")" -eq 3
+test "$(grep -Fc -- 'api/v1/session/stop' "$fixture/curl.log")" -eq 3
 
 rm -f "$fixture/curl.log"
 FOGCAST_CURL_LOG=$fixture/curl.log \
 FOGCAST_ACTIVE_GAME=$fixture/active-game \
 FOGCAST_SLOW_ZX81=1 \
 FOGCAST_HOST_API=http://host.test \
-FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.coleco=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc,fes.ramtest=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' \
+FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.ramtest=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' \
 FOGCAST_POLL_ATTEMPTS=2 \
 FOGCAST_POLL_INTERVAL=0 \
 PATH="$fake_bin:$PATH" \
@@ -224,7 +219,7 @@ if FOGCAST_CURL_LOG=$fixture/curl.log \
   FOGCAST_SESSION_POLL_COUNT=$fixture/session-polls \
   FOGCAST_TIMEOUT_ZX81=1 \
   FOGCAST_HOST_API=http://host.test \
-  FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.coleco=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc,fes.ramtest=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' \
+  FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.ramtest=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' \
   FOGCAST_POLL_ATTEMPTS=3 \
   FOGCAST_POLL_INTERVAL=0 \
   PATH="$fake_bin:$PATH" \
@@ -244,7 +239,7 @@ if FOGCAST_CURL_LOG=$fixture/curl.log \
   FOGCAST_TIMEOUT_ZX81=1 \
   FOGCAST_IDLE_ON_TIMEOUT=1 \
   FOGCAST_HOST_API=http://host.test \
-  FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.coleco=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc,fes.ramtest=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' \
+  FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.ramtest=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' \
   FOGCAST_POLL_ATTEMPTS=2 \
   FOGCAST_POLL_INTERVAL=0 \
   PATH="$fake_bin:$PATH" \
@@ -263,7 +258,7 @@ if FOGCAST_CURL_LOG=$fixture/curl.log \
   FOGCAST_TIMEOUT_ZX81=1 \
   FOGCAST_FOREIGN_ON_TIMEOUT=1 \
   FOGCAST_HOST_API=http://host.test \
-  FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.coleco=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc,fes.ramtest=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' \
+  FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,fes.ramtest=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' \
   FOGCAST_POLL_ATTEMPTS=3 \
   FOGCAST_POLL_INTERVAL=0 \
   PATH="$fake_bin:$PATH" \
@@ -274,7 +269,7 @@ fi
 test "$(cat "$fixture/active-game")" = foreign-game
 test "$(grep -Fc -- 'api/v1/session/stop' "$fixture/curl.log")" -eq 1
 
-if FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,fes.zx81=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' \
+if FES_PACKAGE_EXPECTED_IDS='fes.pong=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
   FOGCAST_POLL_ATTEMPTS=1 PATH="$fake_bin:$PATH" sh "$smoke" >/dev/null 2>&1; then
   printf '%s\n' 'package smoke accepted an incomplete package set' >&2
   exit 1
