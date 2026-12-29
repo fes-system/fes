@@ -137,7 +137,7 @@ class HilqSealDispatchTests(unittest.TestCase):
         self.assertEqual(len(self.started), 1)
 
     def test_non_de25_plus_two_de25_overlap_sets_de25_exclude_hosts(self) -> None:
-        oss = self._entry(201, producer="build_fes_coleco_oss.py", kind="core")
+        oss = self._entry(201, producer="build_fes_pong.py", kind="core")
         d25_a = self._entry(202, producer="de25:pr", kind="de25-core")
         d25_b = self._entry(203, producer="de25:pr", kind="de25-core")
         d25_c = self._entry(204, producer="de25:pr", kind="de25-core")
@@ -175,7 +175,7 @@ class HilqSealDispatchTests(unittest.TestCase):
             kind="core",
             pc386_lane="DE10",
         )
-        oss = self._entry(302, producer="build_fes_coleco_oss.py", kind="core")
+        oss = self._entry(302, producer="build_fes_pong.py", kind="core")
         st = {"301": pc386, "302": oss}
         self.active = [self._unit(301, pc386)]
 
@@ -208,7 +208,7 @@ class HilqSealDispatchTests(unittest.TestCase):
 
     def test_org_trial_unit_ignored_while_real_unmapped_blocks(self) -> None:
         d25 = self._entry(401, producer="de25:pr", kind="de25-core")
-        oss = self._entry(402, producer="build_fes_coleco_oss.py", kind="core")
+        oss = self._entry(402, producer="build_fes_pong.py", kind="core")
         self.active = ["lander-seal-org-0123456789abcdef.service"]
 
         # Org fork-PR trial unit does not block DE25 or exclude Powerboat.
@@ -245,10 +245,10 @@ class HilqSealDispatchTests(unittest.TestCase):
         prs = [
             {
                 "number": 601,
-                "title": "coleco fix",
+                "title": "pong fix",
                 "headRefOid": oss_head,
                 "isDraft": False,
-                "files": [{"path": "sources/misteross/cores/fes-coleco/rtl/cpu.v"}],
+                "files": [{"path": "sources/misteross/cores/fes-pong/rtl/top.v"}],
                 "labels": [],
             },
             {

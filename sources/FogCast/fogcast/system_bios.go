@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -22,14 +21,10 @@ import (
 
 // FindSystemBIOSPart is the file in dir that fills part, or "".
 func FindSystemBIOSPart(dir string, part protocol.SystemBIOSPart) string {
-	fits := func(path string) bool {
-		info, err := os.Stat(path)
-		return err == nil && info.Mode().IsRegular() && slices.Contains(part.Sizes, info.Size())
-	}
 	if len(part.Names) > 0 {
 		for _, name := range part.Names {
-			if path := filepath.Join(dir, name); fits(path) {
-				return path
+			if file, ok := statBIOSFile(filepath.Join(dir, name)); ok && slices.Contains(part.Sizes, file.size) {
+				return file.path
 			}
 		}
 		return ""
@@ -43,23 +38,13 @@ func FindSystemBIOSPart(dir string, part protocol.SystemBIOSPart) string {
 // sizedBIOSFiles is every plain, non-hidden file in dir of one of sizes,
 // sorted by name.
 func sizedBIOSFiles(dir string, sizes []int64) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		return strings.ToLower(entries[i].Name()) < strings.ToLower(entries[j].Name())
-	})
 	var out []string
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && slices.Contains(sizes, info.Size()) {
-			out = append(out, path)
+	for _, file := range listBIOSDir(dir) {
+		if slices.Contains(sizes, file.size) {
+			out = append(out, file.path)
 		}
 	}
+	slices.SortStableFunc(out, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return out
 }
 

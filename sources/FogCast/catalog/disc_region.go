@@ -31,8 +31,20 @@ func DiscRegion(libraryRoot, discPath, bios string, system protocol.System) stri
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return ""
 	}
-	tracks := int64(binary.LittleEndian.Uint32(header[8:12]))
-	if _, err := io.CopyN(io.Discard, r, tracks*12+kind.biosBytes); err != nil {
+	table := make([]byte, 12*binary.LittleEndian.Uint32(header[8:12]))
+	if _, err := io.ReadFull(r, table); err != nil {
+		return ""
+	}
+	// Each entry is the track's start with its pregap, its INDEX 01 and its
+	// mode, 0 for audio. The disc says who it is for at the data's INDEX 01.
+	data := int64(0)
+	for ; len(table) > 0; table = table[12:] {
+		if binary.LittleEndian.Uint32(table[8:]) != 0 {
+			data = int64(binary.LittleEndian.Uint32(table[4:])) * pceSectorBytes
+			break
+		}
+	}
+	if _, err := io.CopyN(io.Discard, r, kind.biosBytes+data); err != nil {
 		return ""
 	}
 	head, _ := io.ReadAll(io.LimitReader(r, discRegionSectors*pceSectorBytes))

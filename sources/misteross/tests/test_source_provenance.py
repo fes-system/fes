@@ -1,20 +1,36 @@
 """Real Git/format-1 export checks; no Quartus, synthesis or kit execution."""
 import hashlib
-import importlib
-import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import tomllib
+import types
 import unittest
 from unittest.mock import patch
 
-from scripts import source_provenance, export_core_package as exporter
+from scripts import build_fes_pong, source_provenance, export_core_package as exporter
 from scripts.core_package import encode_manifest, read_package
 
 ROOT = Path(__file__).resolve().parents[1]
-PRODUCERS = [importlib.import_module('scripts.build_fes_coleco')]
+
+
+def create_build_record(root, repository, revision, tools):
+    """A format-1 record, the form Quartus check builds write."""
+    context = source_provenance.context(root)
+    def named(name, path):
+        return {name: context.qualify(path), name + '_sha256': hashlib.sha256((Path(root) / path).read_bytes()).hexdigest()}
+    return exporter.encode_build_record({
+        'format': 1, 'repository': repository, 'revision': revision,
+        **named('recipe', ORACLE.RECIPE), **named('abi_definition', ORACLE.ABI_DEFINITION),
+        'dependencies': {}, 'tools': dict(tools), 'parameters': {'seed': 1}})
+
+
+ORACLE = types.SimpleNamespace(
+    __name__='fixture oracle', RECIPE=build_fes_pong.RECIPE, ABI_DEFINITION=build_fes_pong.ABI_DEFINITION,
+    PINNED_INPUTS=build_fes_pong.PINNED_INPUTS, create_build_record=create_build_record,
+    require_clean_source=lambda root: source_provenance.require_clean_source(root, build_fes_pong.PINNED_INPUTS))
+PRODUCERS = [ORACLE]
 
 
 def git(root, *args):
@@ -134,15 +150,3 @@ class SourceProvenanceTests(unittest.TestCase):
         git(repo, 'commit', '-qm', 'gitlink')
         with self.assertRaisesRegex(ValueError, 'tracked module tree'):
             source_provenance.context(module)
-
-    def test_quartus_print_commands_work_in_clean_monorepo(self):
-        for producer in PRODUCERS:
-            with self.subTest(producer=producer.__name__):
-                repo, module = self.fixture(producer, True)
-                with patch.object(producer, 'authenticate_quartus',
-                                  return_value=(Path('/fixture'), Path('/fixture/quartus_sh'), '17.0.2', 'fixture')), \
-                     patch.object(producer, '_run_quartus', side_effect=AssertionError('compiler forbidden')), \
-                     patch('sys.stdout', new=io.StringIO()) as stdout:
-                    producer.build(module, print_commands=True)
-                self.assertIn('command:', stdout.getvalue())
-                self.assertEqual(git(repo, 'status', '--porcelain'), '')

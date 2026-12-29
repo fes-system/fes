@@ -18,11 +18,13 @@ from recipes import recipe_for
 
 # An optional core with factory video parts, so no test here depends on which
 # real core happens to be optional.
-EXAMPLE = replace(recipe_for("fes.coleco"), core_id="fes.example", optional=True)
+VIDEO = replace(recipe_for("fes.ramtest"), core_id="fes.video", video_profiles=("direct", "scanlines"))
+EXAMPLE = replace(VIDEO, core_id="fes.example", optional=True)
 
 
 def setUpModule():
-    patcher = patch.object(recipes, "FORMAT2_RECIPES", {**recipes.FORMAT2_RECIPES, "fes.example": EXAMPLE})
+    patcher = patch.object(recipes, "FORMAT2_RECIPES", {
+        **recipes.FORMAT2_RECIPES, "fes.video": VIDEO, "fes.example": EXAMPLE})
     patcher.start()
     unittest.addModuleCleanup(patcher.stop)
 
@@ -277,7 +279,7 @@ class OptionalCoreTests(unittest.TestCase):
                 REVISIONS, Path("/out"), {}, "build", ("fes.pong", "fes.example"))
             with self.assertRaisesRegex(ValueError, "status 1"):
                 build.resolve_packages_for_action(
-                    REVISIONS, Path("/out"), {}, "build", ("fes.coleco",))
+                    REVISIONS, Path("/out"), {}, "build", ("fes.video",))
         self.assertEqual([package["inputs"]["selection"]["core_id"] for package in packages],
                          ["fes.pong"])
         self.assertEqual(unavailable[0]["reason"], "build-failed")

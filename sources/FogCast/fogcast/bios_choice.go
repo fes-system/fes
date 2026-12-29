@@ -96,23 +96,23 @@ type biosImageRead struct {
 var biosImages sync.Map // biosImageKey to biosImageRead
 
 func biosImageOf(system protocol.System, name string) biosImage {
-	file, err := os.Open(name)
+	info, ok := statBIOSFile(name)
+	if !ok {
+		return biosImage{}
+	}
+	key := biosImageKey{system, info.path}
+	if kept, ok := biosImages.Load(key); ok {
+		if read := kept.(biosImageRead); read.size == info.size && read.modified.Equal(info.modified) {
+			return read.image
+		}
+	}
+	file, err := os.Open(info.path)
 	if err != nil {
 		return biosImage{}
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return biosImage{}
-	}
-	key := biosImageKey{system, name}
-	if kept, ok := biosImages.Load(key); ok {
-		if read := kept.(biosImageRead); read.size == info.Size() && read.modified.Equal(info.ModTime()) {
-			return read.image
-		}
-	}
 	image := readBIOSImage(system, file)
-	biosImages.Store(key, biosImageRead{info.Size(), info.ModTime(), image})
+	biosImages.Store(key, biosImageRead{info.size, info.modified, image})
 	return image
 }
 

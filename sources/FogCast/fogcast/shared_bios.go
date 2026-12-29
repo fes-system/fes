@@ -171,29 +171,112 @@ func (p biosPlaces) read(sizes bool) biosIndex {
 			index.folders[system] = append(index.folders[system], folders...)
 		}
 	}
+	for _, dir := range index.shared {
+		keepShareListing(dir)
+	}
+	for _, folders := range index.folders {
+		for _, dir := range folders {
+			keepShareListing(dir)
+		}
+	}
 	if sizes {
 		for system, folders := range index.folders {
 			for _, dir := range folders {
-				index.sizes[system] = append(index.sizes[system], biosFileSizes(dir)...)
+				index.sizes[system] = append(index.sizes[system], biosFileSizes(system, dir)...)
 			}
 		}
 	}
 	return index
 }
 
-// biosFileSizes is the size of each file in dir, hidden ones left out.
-func biosFileSizes(dir string) []int64 {
+// keepShareListing reads dir for listBIOSDir when it is on a share, and looks
+// inside the files the choice of a BIOS may ask about (biosImageOf keeps what
+// it saw).
+func keepShareListing(dir string) {
+	if !onNetworkShare(dir) {
+		return
+	}
+	files := readBIOSDir(dir)
+	shareBIOSListings.Store(dir, files)
+	for _, system := range []protocol.System{protocol.PsxPlatform, protocol.MegaCDPlatform, protocol.PceCDPlatform} {
+		spec, _ := protocol.SystemBIOSFor(system)
+		for _, file := range files {
+			if slices.Contains(spec.Parts[0].Sizes, file.size) {
+				biosImageOf(system, file.path)
+			}
+		}
+	}
+}
+
+// biosFile is a plain file in a BIOS folder, hidden ones left out.
+type biosFile struct {
+	path     string
+	size     int64
+	modified time.Time
+}
+
+// shareBIOSListings are the BIOS folders on network shares as the last read
+// found them, by path. Choosing a BIOS uses only these, so a share that stops
+// answering holds up nothing but the read in the background.
+var shareBIOSListings sync.Map // string to []biosFile
+
+// listBIOSDir lists dir's files by name.
+func listBIOSDir(dir string) []biosFile {
+	if onNetworkShare(dir) {
+		files, _ := shareBIOSListings.Load(dir)
+		list, _ := files.([]biosFile)
+		return list
+	}
+	return readBIOSDir(dir)
+}
+
+func readBIOSDir(dir string) []biosFile {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
-	var out []int64
+	var out []biosFile
 	for _, entry := range entries {
 		if entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		if info, err := os.Stat(filepath.Join(dir, entry.Name())); err == nil && info.Mode().IsRegular() {
-			out = append(out, info.Size())
+		path := filepath.Join(dir, entry.Name())
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			out = append(out, biosFile{path, info.Size(), info.ModTime()})
+		}
+	}
+	return out
+}
+
+// statBIOSFile looks up one file. A share ignores the case of its name.
+func statBIOSFile(path string) (biosFile, bool) {
+	if dir := filepath.Dir(path); onNetworkShare(dir) {
+		files := listBIOSDir(dir)
+		i := slices.IndexFunc(files, func(f biosFile) bool { return strings.EqualFold(f.path, path) })
+		if i < 0 {
+			return biosFile{}, false
+		}
+		return files[i], true
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return biosFile{}, false
+	}
+	return biosFile{path, info.Size(), info.ModTime()}, true
+}
+
+// biosFileSizes is the size of each file in dir, a BIOS folder of system.
+func biosFileSizes(system protocol.System, dir string) []int64 {
+	var out []int64
+	for _, file := range listBIOSDir(dir) {
+		out = append(out, file.size)
+	}
+	if system == amigaSystem {
+		// Kickstarts also count when they are zipped or stored twice.
+		for _, rom := range amigaROMs(dir) {
+			if knownAmigaROM(rom.sum) {
+				out = append(out, rom.size)
+			}
 		}
 	}
 	return out

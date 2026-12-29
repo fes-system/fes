@@ -87,6 +87,14 @@ func TestDiscsGetTheBIOSOfTheirRegion(t *testing.T) {
 	writePSXBIOS(t, filepath.Join(bios, "PSX", files["europe"]), "4.1 12/16/97 E")
 	writePSXBIOS(t, filepath.Join(bios, "PSX", files["japan"]), "4.0 08/18/97 J")
 	s := &Service{roots: []catalog.Root{{ID: "psx", System: protocol.PsxPlatform, Path: games}}}
+	pregap := func(name, licence string) string {
+		writeBytes(t, filepath.Join(games, name+".bin"), 170*2352, map[int]string{(150+4)*2352 + 24: licence})
+		cue := `FILE "` + name + `.bin" BINARY` + "\n  TRACK 01 MODE2/2352\n    INDEX 00 00:00:00\n    INDEX 01 00:02:00\n"
+		if err := os.WriteFile(filepath.Join(games, name+".cue"), []byte(cue), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return name + ".cue"
+	}
 	disc := func(name, licence string) string {
 		writeBytes(t, filepath.Join(games, name+".bin"), 20*2352, map[int]string{4*2352 + 24: licence})
 		cue := `FILE "` + name + `.bin" BINARY` + "\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"
@@ -107,6 +115,9 @@ func TestDiscsGetTheBIOSOfTheirRegion(t *testing.T) {
 		if want := filepath.Join(bios, "PSX", files[c.want]); got != want {
 			t.Errorf("%s: BIOS = %q, want %q", c.name, got, want)
 		}
+	}
+	if got := s.discBIOSFile(protocol.PsxPlatform, "", games, pregap("pregap", "Sony Computer Entertainment Euro pe")); got != filepath.Join(bios, "PSX", files["europe"]) {
+		t.Errorf("disc with a pregap: BIOS = %q", got)
 	}
 	if got := s.discBIOSFile(protocol.PsxPlatform, "/set.bin", games, "a.cue"); got != "/set.bin" {
 		t.Errorf("configured BIOS = %q", got)
@@ -180,5 +191,19 @@ func TestShareBIOSFoldersAreReadAgainWhenOld(t *testing.T) {
 	s.shareBIOSFolders.at = time.Now().Add(-2 * sharedBIOSMaxAge)
 	if got := s.shareBIOS(far, true); !slices.Equal(got.sizes["gba"], []int64{16 << 10}) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// Choosing a BIOS on a share reads nothing there but the background's listing.
+func TestABIOSOnAShareIsChosenFromItsListing(t *testing.T) {
+	dir := kitNetworkShareMountDir + "/listing-test/BIOS/Neo Geo"
+	shareBIOSListings.Store(dir, []biosFile{{path: dir + "/SP-S2.SP1", size: 128 << 10}, {path: dir + "/notes.txt", size: 5}})
+	t.Cleanup(func() { shareBIOSListings.Delete(dir) })
+	spec, _ := protocol.SystemBIOSFor(protocol.NeoGeoPlatform)
+	if got := FindSystemBIOSPart(dir, spec.Parts[0]); got != dir+"/SP-S2.SP1" {
+		t.Fatalf("BIOS part = %q", got)
+	}
+	if got := sizedBIOSFiles(dir, []int64{5}); !slices.Equal(got, []string{dir + "/notes.txt"}) {
+		t.Fatalf("sized files = %q", got)
 	}
 }

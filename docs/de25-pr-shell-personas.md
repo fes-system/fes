@@ -29,10 +29,10 @@ The default `--personas` list is `PERSONA_ORDER`:
 | `pcxt` | `0xc0030008` | `fes.pcxt-dos` | `persona_pcxt_b2` |
 | `atari_st` | `0xc0030009` | `fes.atari-st` | `persona_atari_st_b2` |
 | `pc286` | `0xc003000b` | `fes.pc286` | `persona_pc286_b2` |
-| `coleco` | `0xc003000d` | `fes.coleco` | `persona_coleco_b2` |
 
 `0xc0030005` belonged to the removed RISC-V demo core, `0xc003000a` to Apple
-II, `0xc003000c` to SG-1000 and `0xc003000e` to Master System. Released shell bundles still carry them, so
+II, `0xc003000c` to SG-1000, `0xc003000d` to our own ColecoVision and
+`0xc003000e` to Master System. Released shell bundles still carry them, so
 don't give these IDs to another persona.
 
 Firmware upload sizes the runtime prevalidates: 16 KiB (`spectrum`),
