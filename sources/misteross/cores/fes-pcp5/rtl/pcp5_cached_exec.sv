@@ -44,7 +44,7 @@ module pcp5_cached_exec (
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
 `endif
         .insn_bytes(window_bytes),.insn_count(window_count),.insn_head_line(),.insn_ahead_line(),.insn_extent(),
-        .insn_any(),.insn_full(),.insn_locked(window_locked),.insn_held_count(),
+        .insn_any(),.insn_head_match(),.insn_ahead_match(),.insn_full(),.insn_locked(window_locked),.insn_held_count(),
         .arriving_head(),.arriving_ahead(),.arriving_line(),.ahead_held(),.held_lines()
     );
     pcp5_exec exec (
@@ -124,6 +124,10 @@ module pcp5_fetch_window #(
     output logic [127:0] insn_ahead_line,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
+    // The held lines have the head's and the ahead line's tags. This is known
+    // before whether their pages may be fetched, and chooses bytes only: with
+    // a page refused, no byte of its line is counted and none arrives.
+    output logic insn_head_match, insn_ahead_match,
     output logic [4:0] insn_held_count,
     // The line the window takes on this edge: the one holding pc, or the one
     // after it. The packet register can take it from here on the same edge.
@@ -148,8 +152,10 @@ module pcp5_fetch_window #(
                           (head_first ? tag_in_page[bank][0] : tag_in_page[bank][1]);
     wire ahead_tag_match = line_tag[!bank][7:0] == ahead[7:0] &&
                            (ahead_first ? tag_in_page[!bank][0] : tag_in_page[!bank][1]);
-    wire have_head = head_valid && line_valid[bank] && head_tag_match && !(snoop && snoop_line == head);
-    wire have_ahead = ahead_valid && line_valid[!bank] && ahead_tag_match && !(snoop && snoop_line == ahead);
+    assign insn_head_match = line_valid[bank] && head_tag_match && !(snoop && snoop_line == head);
+    assign insn_ahead_match = line_valid[!bank] && ahead_tag_match && !(snoop && snoop_line == ahead);
+    wire have_head = head_valid && insn_head_match;
+    wire have_ahead = ahead_valid && insn_ahead_match;
     wire fetch_bank = have_head ? ahead_bank : bank;
     assign requested_line = have_head ? ahead : head;
     assign if_valid = have_head ? ahead_valid && !have_ahead : head_valid;

@@ -37,6 +37,7 @@ module pcp5_at_memory #(
     output logic [127:0] insn_head_line, insn_ahead_line,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
+    output logic insn_head_match, insn_ahead_match,
     output logic [4:0] insn_held_count,
     output logic insn_arriving_head, insn_arriving_ahead,
     output logic [127:0] insn_arriving_line,
@@ -410,7 +411,7 @@ module pcp5_at_memory #(
         // only a cached line is offered to the packet as it arrives.
         .if_early_data(cache_if_beat_data),.if_early_exact(if_cached && cache_if_beat_exact),
         .insn_bytes,.insn_count,.insn_head_line,.insn_ahead_line,.insn_extent,
-        .insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .insn_any,.insn_head_match,.insn_ahead_match,.insn_full,.insn_locked,.insn_held_count,
         .arriving_head(insn_arriving_head),.arriving_ahead(insn_arriving_ahead),
         .arriving_line(insn_arriving_line),.ahead_held(insn_ahead_held),.held_lines
     );

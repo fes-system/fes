@@ -651,19 +651,26 @@ module pcp5_boot16 (
     // phase names. A protected far transfer steps from the cursor's offset,
     // and a return also skips its count of parameter bytes.
     wire [31:0] cursor_base=(protected_call_write || (protected_return_read && frame_step==2'd0)) ? stack_offset(stack_cursor) : stack_cursor;
-    wire [16:0] return_skip={1'b0,saved[15:0]}+((ret_pop && frame_step==2'd1) ? {1'b0,stack_step} :
-                                                (protected_return_read && frame_step==2'd1) ? (pref32 ? 17'd8 : 17'd4) : 17'd0);
+    // The count, the operand's size and the mode are fixed from the first pop,
+    // so the second finds their sum already made.
+    wire [16:0] return_skip_sum={1'b0,saved[15:0]}+(protected_return_read ? (pref32 ? 17'd8 : 17'd4) : {1'b0,stack_step});
+    logic [16:0] return_skip;
+    always_ff @(posedge clk) return_skip<=return_skip_sum;
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!reset && (ret_pop || protected_return_read) && frame_step==2'd1)
+        assert (return_skip==return_skip_sum);
+`endif
     logic [31:0] cursor_delta;
     always_comb case (phase)
-        PUSH_ALL: cursor_delta=-all_step;
+        PUSH_ALL: cursor_delta={29'h1fffffff,1'b1,!all_wide,1'b0};
         POP_ALL_READ: cursor_delta=all_step;
         PUSH_FRAME: cursor_delta=protected_call_write ?
             (frame_step==2'd0 ? (pref32 ? -32'd4 : -32'd2) : (pref32 ? -32'd8 : -32'd4)) :
-            -{16'd0,stack_step};
+            {29'h1fffffff,1'b1,!stack_step[2],1'b0};
         POP_FRAME: cursor_delta=(protected_return_read && frame_step==2'd0) ? (pref32 ? 32'd4 : 32'd2) :
             ((ret_pop || protected_return_read) && frame_step==2'd1) ? {15'd0,return_skip} :
             {16'd0,stack_step};
-        WRITE_GPR: cursor_delta={15'd0,return_skip};
+        WRITE_GPR: cursor_delta={16'd0,saved[15:0]};
         default: cursor_delta={16'd0,stack_step};
     endcase
     assign fetch_addr = cs_base + ip;
