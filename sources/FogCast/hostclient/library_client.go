@@ -44,6 +44,13 @@ func encodeGameListQuery(query GameListQuery) url.Values {
 			values.Add("core_id", coreID)
 		}
 	}
+	if len(query.CoreIDs) > 0 {
+		for _, system := range query.CoreSystems {
+			if system = strings.TrimSpace(system); system != "" {
+				values.Add("core_system", system)
+			}
+		}
+	}
 	if query.CoreEntryKind != "" {
 		values.Set("core_entry_kind", query.CoreEntryKind)
 	}

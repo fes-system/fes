@@ -130,7 +130,7 @@ func optPlatforms(opts *lua.LTable) []string {
 	return nil
 }
 
-// library.query({platform or platforms, core_ids, core_entry_kind, collection, q, sort, genre,
+// library.query({platform or platforms, core_ids, core_systems, core_entry_kind, collection, q, sort, genre,
 // year, region, hide_prerelease, hide_hacks, limit, home_family},
 // function(games, err, transient, more) end) returns a cancellation function.
 func (r *Instance) libraryQuery(L *lua.LState) int {
@@ -139,6 +139,7 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 	q := hostclient.GameListQuery{
 		Platforms:      optPlatforms(opts),
 		CoreIDs:        optStrings(opts, "core_ids"),
+		CoreSystems:    optStrings(opts, "core_systems"),
 		Collection:     optString(opts, "collection"),
 		Q:              optString(opts, "q"),
 		Sort:           optString(opts, "sort"),
@@ -187,7 +188,7 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 	return 1
 }
 
-// library.window({platform or platforms, core_ids, core_entry_kind, q, sort, genre, year, region,
+// library.window({platform or platforms, core_ids, core_systems, core_entry_kind, q, sort, genre, year, region,
 // hide_prerelease, hide_hacks, offset, limit, letter, favorites_only, played_only,
 // by_game, editions},
 // function(page, err, transient) end) returns a cancellation function.
@@ -206,6 +207,7 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 		Query: hostclient.GameListQuery{
 			Platforms:      optPlatforms(opts),
 			CoreIDs:        optStrings(opts, "core_ids"),
+			CoreSystems:    optStrings(opts, "core_systems"),
 			Collection:     optString(opts, "collection"),
 			Q:              optString(opts, "q"),
 			Sort:           optString(opts, "sort"),

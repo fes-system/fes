@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -245,6 +246,7 @@ func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQ
 		Text:           wq.Text,
 		Platforms:      wq.Platforms,
 		CoreIDs:        wq.CoreIDs,
+		CoreSystems:    wq.CoreSystems,
 		Region:         wq.Region,
 		Genre:          wq.Genre,
 		Year:           wq.Year,
@@ -330,6 +332,11 @@ func parseGameQuery(r *http.Request) (catalog.Query, error) {
 			query.CoreIDs = append(query.CoreIDs, coreID)
 		}
 	}
+	for _, system := range values["core_system"] {
+		if system = strings.TrimSpace(system); system != "" {
+			query.CoreSystems = append(query.CoreSystems, protocol.System(system))
+		}
+	}
 	switch strings.TrimSpace(values.Get("grouped")) {
 	case "", "1", "true":
 		query.Grouped = true
@@ -409,7 +416,7 @@ func fallbackGamePage(ctx context.Context, service Service, query catalog.Query)
 	filtered := make([]catalog.Game, 0, len(games))
 	for _, game := range games {
 		if len(coreIDs) > 0 {
-			if _, ok := coreIDs[coreByGame[game.ID]]; !ok {
+			if _, ok := coreIDs[coreByGame[game.ID]]; !ok && !slices.Contains(query.CoreSystems, game.System) {
 				continue
 			}
 		}
