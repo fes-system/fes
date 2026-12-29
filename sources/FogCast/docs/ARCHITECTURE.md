@@ -648,6 +648,11 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
+Model 3 loads a complete game image before play and has no removable
+media unit. For a live session display transition, FogCast checks the
+active DE25 computer profile, Model 3 loader, HPS DDR, HPS window and
+display plane alongside the normal session display and binding checks.
+
 Sega Model 3 Step 1.0 and Step 1.5 sets follow the same MAME zip pattern under the
 `model3` catalog platform (`protocol.Model3Platform`, `catalog/model3.go`).
 `model3` (`sources/FogCast/model3`) holds the Step 1.0 set table (`vf3`,
