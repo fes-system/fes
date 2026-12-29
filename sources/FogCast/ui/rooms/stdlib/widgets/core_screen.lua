@@ -716,6 +716,7 @@ end
 
 local function choose_core(core_id)
   if core_id == selected_core or not in_view(core_id) then return end
+  lst.start_pending = nil
   remember()
   selected_core = core_id
   chosen = (core_choices[core_id] or {}).game_id or ""
@@ -736,7 +737,14 @@ local function step_model(d)
   end
 end
 local function launch(game)
-  if not game then return end
+  if not game then
+    -- The list is being read again (back from Get More, a rescan): the row
+    -- under the cursor arrives in a moment. Start it then, rather than
+    -- dropping the press.
+    if not library_loaded or lst.seek then lst.start_pending = game_i end
+    return
+  end
+  lst.start_pending = nil
   if hardware_unavailable then
     message = "Can't check this computer right now."
   elseif live and live.state == "active" and live.game_id == game.id then
@@ -1634,6 +1642,12 @@ read_window = function(p)
     end
     if lst.seek then lst.seek_step(p) end
     if game_i > game_count() then game_i = math.max(1, machine_count() + math.min(1, lst.title_total)) end
+    if lst.start_pending and not lst.seek then
+      local pending = lst.start_pending
+      lst.start_pending = nil
+      -- Only the row that was under the cursor; a move since cancels it.
+      if pending == game_i and focused() then launch(focused()) end
+    end
     if game_count() == 0 and (focus == "game" or focus == "drive" or focus == "next_disk") then focus = "start" end
     rev = rev + 1
   end)

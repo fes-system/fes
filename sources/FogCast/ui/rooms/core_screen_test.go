@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"sync"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
@@ -1443,5 +1444,64 @@ func TestCoreScreenNDSRequiresCardSelection(t *testing.T) {
 	r.Input("select")
 	if acts := r.TakeActions(); len(acts) != 0 {
 		t.Fatalf("DS start without a card: %+v", acts)
+	}
+}
+
+// gatedGames holds the reads of a list's titles while gate is set, as a slow
+// host does when the list is read again.
+type gatedGames struct {
+	*fakeServices
+	mu   sync.Mutex
+	gate chan struct{}
+}
+
+func (g *gatedGames) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
+	g.mu.Lock()
+	gate := g.gate
+	g.mu.Unlock()
+	if gate != nil && q.CoreEntryKind != "machine" {
+		<-gate
+	}
+	return g.fakeServices.QueryGames(ctx, q, max)
+}
+
+// A start pressed while the list is being read again (back from Get More
+// after an update) starts the game once its row is back, not on a second
+// press.
+func TestCoreScreenStartPressedWhileTheListRereadsStartsTheGame(t *testing.T) {
+	// The machine's own row stays while the titles are read again, so the
+	// cursor rests on a title row that is not back yet.
+	svc := &gatedGames{fakeServices: &fakeServices{games: []hostclient.Game{
+		machineEntry("gb-machine", "mister.gameboy", ""),
+		{ID: "gb-alpha", Title: "Alpha Rally", System: "gb", RootOnline: true, State: "available"},
+	}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.gameboy", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "mister.gameboy", Options{Local: local, CorePresentations: gameBoyPresentations})
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	gate := make(chan struct{})
+	svc.mu.Lock()
+	svc.gate = gate
+	svc.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Alpha Rally") })
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 0 {
+		t.Fatalf("started before the row was back: %+v", acts)
+	}
+	svc.mu.Lock()
+	svc.gate = nil
+	svc.mu.Unlock()
+	close(gate)
+	var started []Action
+	stepUntil(t, r, func(Frame) bool {
+		for _, a := range r.TakeActions() {
+			if a.Kind == ActionLaunchCartridge {
+				started = append(started, a)
+			}
+		}
+		return len(started) > 0
+	})
+	if started[0].GameID != "gb-alpha" {
+		t.Fatalf("start after the reread = %+v", started)
 	}
 }
