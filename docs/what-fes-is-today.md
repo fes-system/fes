@@ -82,12 +82,12 @@ There are three operating-system images:
 | Image | State |
 | --- | --- |
 | DE10-Nano Linux | Published on nightly |
-| DE25-Nano Linux | Published on nightly. The backup path once FesOS is ready, and what the published DE25 image runs until then |
-| DE25-Nano FesOS | FES's own bare-metal OS, and the primary one ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Nightly Contract 5 HIL qualifies `de25-nano.fesos` on Powerboat |
+| DE25-Nano Linux | Published on nightly. Co-equal first-class DE25 OS alongside FesOS ([ADR 0018](adr/0018-de25-dual-os-parity.md)) |
+| DE25-Nano FesOS | FES's own bare-metal OS, co-equal first-class DE25 OS alongside DE25 Linux ([ADR 0018](adr/0018-de25-dual-os-parity.md), superseding [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Nightly Contract 5 HIL qualifies `de25-nano.fesos` on Powerboat |
 
-FesOS takes over when it passes the OS contract and automated kit tests
-([forward plan](plans/forward-plan.md#contract-5-the-os-contract)). Do not say
-that it has already replaced Linux.
+Both DE25 OSes are maintained at parity under [ADR 0018](adr/0018-de25-dual-os-parity.md)
+(new DE25 features land on both, and existing gaps are tracked in the
+[dual-OS parity plan](plans/forward-plan.md)). Neither replaces the other.
 
 There is no public SD card image yet. A new card means a
 [source build](bootable-media.md).

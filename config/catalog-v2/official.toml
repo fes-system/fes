@@ -846,7 +846,7 @@ archive = "fcore/de25_nano/fes.zx81.fcore"
   extensions = [".p", ".o"]
   requires_media = false
   supports_saves = false
-  firmware_file = "an 8 KiB ZX81 BASIC ROM"
+  # No firmware_file: the DE25 package has its ROM built in and takes none.
 
   [cores.presentation]
   maker = "Sinclair"

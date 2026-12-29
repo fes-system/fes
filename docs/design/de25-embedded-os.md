@@ -1,9 +1,8 @@
 # DE25 embedded OS (FesOS)
 
-Bare-metal FesOS is the intended primary OS on DE25-Nano
-([ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
-remains the backup and recovery path until FesOS meets that ADR's
-OS-contract exit gate. The implementation lives in
+Bare-metal FesOS and DE25 Linux are co-equal first-class OSes on DE25-Nano
+([ADR 0018](../adr/0018-de25-dual-os-parity.md), superseding
+[ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)). The implementation lives in
 [`platform/embedded/fesos/`](../../platform/embedded/fesos/README.md).
 Boot-chain wiring is in
 [ARCHITECTURE.md](../../platform/embedded/ARCHITECTURE.md). Dual-boot with
@@ -12,7 +11,7 @@ boot, UART and HDMI System Shell, kit lease, catalog, content cache and
 USB-fault behaviour are in [FesOS on DE25-Nano](../fesos-guide.md).
 
 Native Go, CPU entry, BL31, SPL/U-Boot, and image builds run directly with no
-experimental environment opt-in (the ADR 0004 exit gate is live on Powerboat).
+experimental environment opt-in (Contract 5 and automated DE25 HIL are live on Powerboat).
 Host `go test` runs touch no hardware.
 
 The October 2026 feasibility study that preceded this stack is retained as

@@ -26,13 +26,12 @@ class RamtestBuildTests(unittest.TestCase):
         self.files = self.fixture.vendor_files()
         ip = "ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0.ip"
         self.vendor = {name: self.fixture.component_xml((("device", "A5EB013BB23BE4SR1"),
-            ("MEM_DENSITY", "8192"), ("PHY_REFCLK_FREQ_MHZ", "100.0"))) for name in B.VENDOR_FILES}
+            ("MEM_DENSITY", "8192"), ("PHY_REFCLK_FREQ_MHZ", "100.0"))) for name in B.MEMORY_FILES}
         self.vendor["EMIF_Qsys.qsys"] = (
             f'<system xmlns:a="{self.fixture.ALTERA}" xmlns:i="{self.fixture.IP}">'
             '<a:module><a:entity_info><i:library>emif_lpddr4b</i:library></a:entity_info>'
             f'<i:parameter parameterId="logicalView"><i:value>{ip}</i:value></i:parameter>'
             '</a:module><device>A5EB013BB23BE4SR1</device></system>').encode()
-        self.vendor["axil_driver_calibration.sv"] = b'module axil_driver_calibration; endmodule\n'
         self.archive = self.root / "vendor.zip"
         self.write_archive()
 
@@ -73,6 +72,12 @@ class RamtestBuildTests(unittest.TestCase):
         self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", (project / "golden_top.v").read_text())
         self.assertIn(".fes_ramtest_hps_calibration_calibrated(1'b0)", (project / "golden_top.v").read_text())
         self.assertIn(".fes_ramtest_hps_calibration_ready(1'b0)", (project / "golden_top.v").read_text())
+        top = (project / "golden_top.v").read_text()
+        self.assertEqual(top.count("fes_mister_lpddr_calibration fes_ram_calibration("), 1)
+        self.assertIn("assign fes_ram_cal_araddr=27'h5000400", top)
+        self.assertIn("set_global_assignment -name VERILOG_FILE fes_mailbox/fes_mister_lpddr_calibration.v\n", qsf)
+        self.assertEqual((project / "fes_mailbox/fes_mister_lpddr_calibration.v").read_bytes(),
+                         self.sources[B.CALIBRATION])
         self.assertEqual(len(inputs["ramtest"]["build_id"]), 32)
         for name, expected in inputs["ramtest"]["source_files_sha256"].items():
             self.assertEqual(hps.digest(project / "fes_mailbox" / name), expected)

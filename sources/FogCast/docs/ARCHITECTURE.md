@@ -861,7 +861,9 @@ the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
 in memory as Main_MiSTer's `mra_loader.cpp` does: parts by CRC and then by
 name from the zips, inline hex, offset, length and repeat, interleave maps,
 patches, md5 checks with the fallback to a second index 0 ROM, and the default
-DIP switches last (index 254). The result is one FESMRA1 stream, with the
+DIP switches last (index 254). When none of the zips an MRA names is in the
+library, the launch answers with their file names for the player to add
+(`fogcast/arcade_zip_missing.go`); only plain names show. The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
 runtime sends to the core while holding it in reset. When the selected package
 declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
@@ -916,9 +918,14 @@ extensions directly (projected to `CoreMediaCapability` roles including
 to `misterTypedFiles`. A port may declare a slot for each of its core's menu
 entries. They share the one stream, and slots that differ only in the types
 they take are one selection. A scanned cartridge goes in the slot that lists
-its type. A scanned cassette goes in the computer's tape unit
-(`protocol.FolderTapeFor`), within the unit's size bounds and under its file
-name, which also picks the model that loads it (a ZX80 `.o`). Tenfoot records the name when a file is picked, and the
+its type. A scanned cassette goes in the computer's tape unit, and a scanned
+disk in its first removable disk drive (`protocol.FolderMediaFor`; not a hard
+disk, CD or PC 386 floppy), within the unit's size bounds and under its file
+name, which also picks the model that loads it (a ZX80 `.o`). A package whose machine needs firmware takes it from the BIOS
+folder of the game's system (the first plain file of the firmware's exact size,
+where the games page puts it). Firmware chosen for such an entry, there or in
+the launch box, keeps it the kit host's (`SelectCoreEntryFirmware`), so the
+game's next start reuses it instead of making a second entry. Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first
@@ -4254,9 +4261,10 @@ catalog entries through `POST /api/v1/library/local-core-entry`, then use the
 host session launch and Stop paths. Every request names the installed package.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image or loads a
-cassette (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
-or `protocol.FolderTapes`, a computer's cassette unit such as the ZX81's `.p`
-and `.o` or the Spectrum's tapes and snapshots) and which plays the game's
+tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
+or `protocol.FolderMedia`, a computer's cassette unit such as the ZX81's `.p`
+and `.o` or the Spectrum's tapes and snapshots, and its first disk drive, such
+as the Atari ST's `.st` or the C64's `.d64`) and which plays the game's
 system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
 `internal/systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`

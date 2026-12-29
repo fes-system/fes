@@ -311,15 +311,29 @@ if [ "$NEEDS_CORE_SMOKE" = 1 ]; then
 from pathlib import Path
 import sys
 p=Path(sys.argv[1]); s=p.read_text(); old='ORIGIN = "http://127.0.0.1:8787"'
-new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")\ndef home_frame_ok(s):\n    return bool(s) and (s.get("bright_frac") or 0) > 0.001'
+new='''ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")
+def home_frame_ok(name, s):
+    # The grab's own bright_frac covers only the middle of the picture, which is
+    # black when Home opens on a tab with an empty page. Judge the whole saved
+    # frame, where the tab bar and the page text always show.
+    if not s:
+        return False
+    try:
+        pixels = subprocess.run(
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(FR / (name + ".png")), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    s["frame_bright_frac"] = round(sum(level > 40 for level in pixels) / max(1, len(pixels)), 4)
+    return s["frame_bright_frac"] > 0.001'''
 if old not in s: raise SystemExit('HIL smoke API declaration changed')
 s=s.replace(old,new,1)
 for old_home, new_home, err in (
     ('s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
-     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok(s), str(s))',
+     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok("00-home", s), str(s))',
      'HIL smoke home renders check changed'),
     ('s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
-     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok(s), str(s))',
+     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok("20-home-after-stop", s), str(s))',
      'HIL smoke home after stop check changed'),
 ):
     if old_home not in s: raise SystemExit(err)

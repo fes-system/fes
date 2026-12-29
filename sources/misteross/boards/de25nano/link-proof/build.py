@@ -534,7 +534,7 @@ def capture() -> dict:
     hps = load_hps(BOARD.parent / "hps/build.py")
     paths = [BOARD / name for name in SOURCE_NAMES]
     paths += [BOARD.parent / "hps" / name for name in hps.SOURCES]
-    paths += [BOARD.parent / "build.py"]
+    paths += [BOARD.parent / "build.py", BOARD.parent / "quartus.lock"]
     files = {p.relative_to(repository).as_posix(): p.read_bytes() for p in paths}
     committed = True
     for name, data in files.items():

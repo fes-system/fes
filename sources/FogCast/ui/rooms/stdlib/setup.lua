@@ -104,6 +104,9 @@ function M.panel(g, x, y, w, h, heading)
   retro.bevel(g, x, y, w, h)
   if not heading or heading == "" then return y + 6 end
   retro.rect(g, x + 2, y + 2, w - 4, 12, t.label_bar)
+  -- A heading wider than its bar ends in "..." rather than running past
+  -- the panel's edge.
+  heading = retro.fit(g, heading, w - 12, t.title_face or "bold")
   retro.text(g, heading, x + 6, y + 4, { title = true, color = t.secondary, on = "label_bar" })
   return y + 18
 end

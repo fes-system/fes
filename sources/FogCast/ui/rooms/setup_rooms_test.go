@@ -554,3 +554,21 @@ func TestReadyCountsComputersTheHostDelivers(t *testing.T) {
 		})
 	}
 }
+
+// The bottom bar names what Enter does: the button the focus is on, not
+// always the first one.
+func TestSetupControllersBarFollowsTheFocusedButton(t *testing.T) {
+	r := setupControllersRoom(t)
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Enter Continue with keyboard") })
+	for i := 0; i < 3 && r.Destination().LauncherAction != "setup_skip"; i++ {
+		r.Input("down")
+		stepUntil(t, r, func(Frame) bool { return true })
+	}
+	if d := r.Destination(); d.LauncherAction != "setup_skip" {
+		t.Fatalf("focus never reached Skip setup: %+v", d)
+	}
+	text := frameText(stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Enter Skip setup") }))
+	if strings.Contains(text, "Enter Continue with keyboard") {
+		t.Fatalf("the bar still offers Continue with keyboard:\n%s", text)
+	}
+}
