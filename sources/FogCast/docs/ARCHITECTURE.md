@@ -2347,7 +2347,11 @@ more than once and keeps the games of any system named.
 The `core_ids` catalog filter resolves installed entries through their
 `core_entries` identities. Recents and continue apply it to play-history
 candidates and grouped editions before selecting a representative; recents
-also applies it before the page limit.
+also applies it before the page limit. Scanned folder games have no core
+entry, so a `core_system` beside `core_id` (`core_systems` in a room's
+`library.window`) also keeps the games of those systems: Home's Computers,
+Consoles and Handhelds filters send the systems their cores play. Arcade
+sends none; its games go by the core their MRA names.
 
 Each library row carries two grouping keys (catalog schema 30). `group_key`
 is per system: the regions and revisions of one release. `game_key` spans
