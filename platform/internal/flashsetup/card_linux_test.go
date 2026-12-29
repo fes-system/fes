@@ -72,6 +72,12 @@ func TestTakeRequest(t *testing.T) {
 			t.Fatal(got, err)
 		}
 	}
+	if got, err := ReadRequest(path); got != (Request{}) || err != nil {
+		t.Fatal(got, err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("reading the answers made the file")
+	}
 	take(false) // makes the file
 	take(false) // and its example is not an answer
 	text, err := os.ReadFile(path)

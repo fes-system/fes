@@ -357,6 +357,10 @@ def cases(args, factory, target, manifest, inside, outside, header):
     yield 'one changed bit elsewhere: page waits', lambda: unknown('unknown', bytes(foreign))
     yield 'other FPGA-first contents: page waits', lambda: unknown('fpga-first', fpga_first)
     yield 'older FES contents: normal start', lambda: not_ours('older', older)
+    # The quick look takes these for ours: only the full check sees the difference.
+    nearly = bytearray(target)
+    nearly[outside + 5] ^= 1
+    yield 'nearly ours: replaced after a yes', lambda: replace('nearly', bytes(nearly))
     yield 'older FES contents: replaced after a yes', lambda: replace('older', older)
     yield 'other FPGA-first contents: replaced after a yes', lambda: replace('fpga-first', fpga_first)
     # The first changes are the new main image, the last ones the old one's name.

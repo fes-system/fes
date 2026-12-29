@@ -155,18 +155,30 @@ Last result: %s
 // so that a yes for a new board never replaces another project's contents.
 type Request struct{ Install, Replace bool }
 
-// ReadRequest reads the answers and leaves them there. It makes the file if it
-// is missing, or if it is an older one without the second question.
+// ReadRequest reads the answers and changes nothing. No file is no answer.
 func ReadRequest(path string) (Request, error) {
-	var request Request
+	request, _, err := readRequest(path)
+	return request, err
+}
+
+// Offer makes the file with the questions if it is missing, or if it is an older
+// one without the second question.
+func Offer(path string) error {
+	request, asksBoth, err := readRequest(path)
+	if err != nil || asksBoth || request.Install || Pending(path) {
+		return err
+	}
+	return WriteResult(path, "nothing done yet")
+}
+
+func readRequest(path string) (request Request, asksBoth bool, err error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return request, WriteResult(path, "nothing done yet")
+		return request, false, nil
 	}
 	if err != nil || len(data) > 64<<10 {
-		return request, err
+		return request, true, err
 	}
-	asksBoth := false
 	for _, line := range strings.Split(string(data), "\n") {
 		key, value, found := strings.Cut(line, "=")
 		if !found {
@@ -180,18 +192,18 @@ func ReadRequest(path string) (Request, error) {
 			request.Replace, asksBoth = yes, true
 		}
 	}
-	if !asksBoth && !request.Install && !Pending(path) {
-		return request, WriteResult(path, "nothing done yet")
-	}
-	return request, nil
+	return request, asksBoth, nil
 }
 
 // TakeRequest reads the answers and sets them back to no, so one yes starts one
 // change.
 func TakeRequest(path string) (Request, error) {
 	request, err := ReadRequest(path)
-	if err != nil || request == (Request{}) {
+	if err != nil {
 		return Request{}, err
+	}
+	if request == (Request{}) {
+		return request, Offer(path)
 	}
 	if err := WriteResult(path, started); err != nil {
 		return Request{}, err

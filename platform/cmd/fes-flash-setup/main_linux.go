@@ -94,16 +94,20 @@ func run(o options) error {
 		return err
 	}
 	// Unknown contents that start the processor first may well work, so they
-	// hold nothing up, unless the user asked for it.
-	replace := false
+	// hold nothing up, unless the user asked for it. That counts whatever the
+	// quick look says: it can miss a difference.
+	asked, err := flashsetup.ReadRequest(request)
+	if err != nil {
+		log.Printf("%s: %v", request, err)
+	}
+	replace := asked.Replace
 	if state == flashsetup.Unknown || state == flashsetup.Unsure {
-		asked, err := flashsetup.ReadRequest(request)
-		if err != nil {
+		if err := flashsetup.Offer(request); err != nil {
 			log.Printf("%s: %v", request, err)
 		}
-		replace = asked.Replace || setup.FPGAFirst()
+		replace = replace || setup.FPGAFirst()
 	}
-	if state != flashsetup.Unsure && !pending && !(state == flashsetup.Unknown && replace) {
+	if state != flashsetup.Unsure && !pending && !replace {
 		return leave(o, setup, flash, state, nil)
 	}
 
