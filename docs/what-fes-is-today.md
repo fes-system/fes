@@ -200,7 +200,7 @@ tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
-| `mister.colecovision` | ColecoVision and SG-1000 | held-back |
+| `mister.colecovision` | ColecoVision and SG-1000 | v2 |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
