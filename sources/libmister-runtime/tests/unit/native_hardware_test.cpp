@@ -1604,14 +1604,11 @@ void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
 		"development-contained-v1", "fes-gp-v1"}));
 	assert(capabilities.abis.size() == 6);
 	assert(capabilities.abis[0].id == "fes.application");
-	assert(capabilities.abis[0].interfaces.size() == 9);
-	assert(capabilities.abis[0].interfaces[1].id == "fes.expansion.coleco-bus");
-	assert(capabilities.abis[0].interfaces[1].major == 1);
-	assert(capabilities.abis[0].interfaces[1].minor == 0);
-	assert(capabilities.abis[0].interfaces[7].id == "fes.memory.hps-ddr");
-	assert(capabilities.abis[0].interfaces[7].major == 1);
-	assert(capabilities.abis[0].interfaces[7].minor == 0);
-	assert(capabilities.abis[0].interfaces[8].id == "fes.video.fixed-720p60");
+	assert(capabilities.abis[0].interfaces.size() == 8);
+	assert(capabilities.abis[0].interfaces[6].id == "fes.memory.hps-ddr");
+	assert(capabilities.abis[0].interfaces[6].major == 1);
+	assert(capabilities.abis[0].interfaces[6].minor == 0);
+	assert(capabilities.abis[0].interfaces[7].id == "fes.video.fixed-720p60");
 	const auto& computer = capabilities.abis[1];
 	assert(computer.id == "fes.computer" && computer.major == 1 && computer.minor == 0);
 	std::vector<std::string> computer_interfaces;
@@ -2118,8 +2115,7 @@ void TestSessionDisplayPreservesMachineOnCloseAndPlaneFailure(bool frame_mapping
  assert(!hardware.menu_display().session);
 }
 
-// An application machine with controller ports (the Coleco native shell)
-// carries the same session plane. Launcher focus releases every port instead
+// An application machine with controller ports carries the same session plane. Launcher focus releases every port instead
 // of a keyboard, and buttons pressed while the UI has focus never reach the
 // machine.
 void TestApplicationSessionDisplayReleasesControllers()
@@ -3654,23 +3650,16 @@ void TestHpsDdrReleaseFailureRecoversBeforeExecution()
 
 void TestCompositionProgramsRetainedLinkedArtifactAndRechecksBeforeMutation()
 {
-	for (const unsigned layout : {0u, 1u, 2u}) for (const bool mutate : {false, true}) {
-		const bool parts=layout!=0, native=layout==2;
+	for (const bool mutate : {false, true}) {
 		std::vector<std::string> driver_events;
 		RecordingDriver driver(driver_events);
 		Fixture fixture(&driver);
 		TempDirectory package, expansion, composition;
 		std::string manifest = ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
-		if(parts) {
-			ReplaceAll(&manifest,"fes.simple-game","fes.application");ReplaceAll(&manifest,"fes.pong","fes.coleco");
-			manifest += "\n[[interfaces]]\nid = \"fes.expansion.coleco-bus\"\nmajor = 2\nminor = 0\nrequired = false\n";
-			manifest += "\n[[interfaces]]\nid = \"" + std::string(native ? "fes.fabric.video.native-pixels" : "fes.fabric.video.raster-rgb888") + "\"\nmajor = 1\nminor = 0\nrequired = false\n";
-		} else {
 		ReplaceAll(&manifest, "fes.simple-game", "fes.simple-computer");
 		ReplaceAll(&manifest, "fes.gamepad", "fes.keyboard");
 		manifest += "\n[[interfaces]]\nid = \"fes.expansion.zx81-bus\"\nmajor = 1\nminor = 0\nrequired = false\n";
 		manifest += "\n[[interfaces]]\nid = \"fes.media.blob\"\nmajor = 1\nminor = 0\nrequired = true\n";
-		}
 		package.File("manifest.toml", manifest);
 		package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
 		mister::native::OpenedCorePackage base;
@@ -3685,7 +3674,6 @@ void TestCompositionProgramsRetainedLinkedArtifactAndRechecksBeforeMutation()
 			"\"map\":\"fes.zx81-bus.socket/1\",\"recipe_sha256\":\"" + std::string(64,'c') + "\",\"revision\":\"" + std::string(40,'d') +
 			"\",\"shell_build_id\":\"" + base.descriptor.build.id + "\",\"shell_package_id\":\"" + base.package_id +
 			"\",\"shell_sha256\":\"" + base.descriptor.payload.sha256 + "\",\"slot\":\"fes.expansion.zx81-bus\",\"slot_major\":1,\"slot_minor\":0}";
-		if(parts) {ReplaceAll(&manifest,"fes.zx81-bus.socket/1",native ? "fes.coleco-native-video.socket/1" : "fes.coleco-video.socket/1");ReplaceAll(&manifest,"fes.expansion.zx81-bus",native ? "fes.fabric.video.native-pixels" : "fes.fabric.video.raster-rgb888");}
 		expansion.File("manifest.json", manifest);
 		mister::CoreCompositionRequest request;
 		request.expansion_path = expansion.path;
@@ -3696,16 +3684,10 @@ void TestCompositionProgramsRetainedLinkedArtifactAndRechecksBeforeMutation()
 		info.expansion_id = hash(std::string("fes-expansion-v1\0",17) + manifest);
 		info.payload_sha256 = hash(linked); info.payload_size = linked.size();
 		info.id = hash(std::string("fes-composition-v1\0",19) + info.package_id + std::string(1,'\0') + info.expansion_id + std::string(1,'\0') + info.payload_sha256);
-		if(parts) {
-			request.parts={{"video",request.expansion_path}};request.expansion_path.clear();info.layout=native ? "fes.coleco-native-video.parts/1" : "fes.coleco-video.parts/1";
-			info.parts={{"video",info.expansion_id}};info.expansion_id.clear();
-			info.id=hash("fes-parts-composition-v1"+std::string(1,'\0')+info.package_id+std::string(1,'\0')+info.layout+std::string(1,'\0')+"video:"+info.parts[0].part_id+std::string(1,'\0')+info.payload_sha256);
-		}
 		std::unique_ptr<mister::AdmittedCorePackage> admitted;
 		const auto admission = fixture.hardware.AdmitCoreComposition(package.path, base.package_id, request, &admitted);
 		if (!admission.ok()) fprintf(stderr, "composition admission: %s\n", admission.message.c_str());
 		assert(admission.ok());
-		if(parts)assert(admitted->composition().parts[0].part_id==info.parts[0].part_id);
 		fixture.events.clear();
 		if (mutate) {
 			const int fd = open(request.payload_path.c_str(), O_WRONLY);
@@ -3728,142 +3710,81 @@ void TestCompositionProgramsRetainedLinkedArtifactAndRechecksBeforeMutation()
 	}
 }
 
-void TestLibraryPartsChecksCoreNamespaceBeforeProgramming(bool native=false)
+// A video part travels with the shell's linked firmware: the programmed
+// bitstream is the one that carries both.
+void TestFirmwareLinkedVideoPartsLoad()
 {
 	std::vector<std::string> driver_events;
 	RecordingDriver driver(driver_events);
 	IntegratedFixture fixture(&driver);
 	fixture.Start();
-	TempDirectory package, expansion, composition, data;
-	std::string manifest = ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
-	ReplaceAll(&manifest, "fes.simple-game", "fes.application");
-	ReplaceAll(&manifest, "fes.pong", "fes.coleco");
-	manifest += "\n[[interfaces]]\nid = \"fes.expansion.coleco-bus\"\nmajor = 2\nminor = 0\nrequired = false\n";
-	manifest += "\n[[interfaces]]\nid = \"" + std::string(native ? "fes.fabric.video.native-pixels" : "fes.fabric.video.raster-rgb888") + "\"\nmajor = 1\nminor = 0\nrequired = false\n";
-	package.File("manifest.toml", manifest);
-	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
-	mister::native::OpenedCorePackage base;
-	assert(mister::native::OpenCorePackage(package.path, "", &base).ok());
 	auto hash = [](const std::string& value) {
 		mister::native::Sha256 h; h.Update(value.data(), value.size());
 		return mister::native::Sha256Hex(h.Final());
 	};
-	const std::string cart(40408, 'c'), linked(40408, 'l');
-	expansion.File("cart.rbf", cart);
+	TempDirectory package, part, composition;
+	const std::string map = "{}\n";
+	std::string manifest = ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+	ReplaceAll(&manifest, "format = 2", "format = 3");
+	ReplaceAll(&manifest, "fes.simple-game", "fes.computer");
+	ReplaceAll(&manifest, "fes.gamepad", "fes.keyboard.hid");
+	ReplaceAll(&manifest, "fes.pong", "fes.atari-st");
+	for (const char* id : {"fes.expansion.atari-st-bus", "fes.fabric.video.raster-rgb888"})
+		manifest += "\n[[interfaces]]\nid = \"" + std::string(id) + "\"\nmajor = 1\nminor = 0\nrequired = false\n";
+	manifest += "\n[rom]\nid = \"atari-st-firmware\"\nrole = \"firmware\"\nsource_size = 196608\n"
+		"file = \"rom-map.json\"\nsize = 3\nsha256 = \"" + hash(map) + "\"\n";
+	package.File("manifest.toml", manifest);
+	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	package.File("rom-map.json", map);
+	mister::native::OpenedCorePackage base;
+	assert(mister::native::OpenCorePackage(package.path, "", &base).ok());
+
+	const std::string cart(40408, 'c'), linked(40408, 'l'), programmed(40408, 'p');
+	part.File("cart.rbf", cart);
 	manifest = "{\"cart_sha256\":\"" + hash(cart) + "\",\"cart_size\":40408,\"device\":\"5CSEBA6U23I7\",\"format\":1,"
-		"\"map\":\"" + std::string(native ? "fes.coleco-native-video.socket/1" : "fes.coleco-video.socket/1") + "\",\"recipe_sha256\":\"" + std::string(64,'c') + "\",\"revision\":\"" + std::string(40,'d') +
+		"\"map\":\"fes.atari-st-video.socket/1\",\"recipe_sha256\":\"" + std::string(64, 'c') + "\",\"revision\":\"" + std::string(40, 'd') +
 		"\",\"shell_build_id\":\"" + base.descriptor.build.id + "\",\"shell_package_id\":\"" + base.package_id +
-		"\",\"shell_sha256\":\"" + base.descriptor.payload.sha256 + "\",\"slot\":\"" + std::string(native ? "fes.fabric.video.native-pixels" : "fes.fabric.video.raster-rgb888") + "\",\"slot_major\":1,\"slot_minor\":0}";
-	expansion.File("manifest.json", manifest);
+		"\",\"shell_sha256\":\"" + base.descriptor.payload.sha256 + "\",\"slot\":\"fes.fabric.video.raster-rgb888\",\"slot_major\":1,\"slot_minor\":0}";
+	part.File("manifest.json", manifest);
 	mister::CoreCompositionRequest request;
-	request.parts = {{"video", expansion.path}};
+	request.parts = {{"video", part.path}};
 	request.payload_path = composition.File("linked.rbf", linked);
 	auto& info = request.composition;
 	info.package_id = base.package_id;
 	info.shell_sha256 = base.descriptor.payload.sha256;
 	info.payload_sha256 = hash(linked);
 	info.payload_size = linked.size();
-	info.layout = native ? "fes.coleco-native-video.parts/1" : "fes.coleco-video.parts/1";
+	info.layout = "fes.atari-st-video.parts/1";
 	info.parts = {{"video", hash(std::string("fes-expansion-v1\0", 17) + manifest)}};
 	info.id = hash("fes-parts-composition-v1" + std::string(1, '\0') + info.package_id +
 		std::string(1, '\0') + info.layout + std::string(1, '\0') + "video:" +
 		info.parts[0].part_id + std::string(1, '\0') + info.payload_sha256);
+	const std::string programmed_path = composition.File("programmed.rbf", programmed);
+	mister::CoreROMLink link;
+	link.rom_id = base.descriptor.rom.id;
+	link.map_sha256 = base.descriptor.rom.sha256;
+	link.source_sha256 = std::string(64, 'a');
+	link.source_size = base.descriptor.rom.source_size;
+	link.programmed_sha256 = hash(programmed);
+	link.programmed_size = programmed.size();
+
 	const auto programs = fixture.native.fpga.calls;
-	auto reject_plain_native = [&]() {
-		if (!native) return;
-		const auto before=fixture.runtime.status();
-		const auto calls=fixture.native.fpga.calls;
-		fixture.native.events.clear();driver_events.clear();
-		for (const bool library : {false,true}) {
-			const auto error=library ? fixture.runtime.LoadLibraryCore(package.path,base.package_id,data.path) :
-				fixture.runtime.LoadCore(package.path,base.package_id);
-			assert(error.code==mister::ErrorCode::unsupported_interface && error.phase=="admission");
-			assert(error.message=="native video shell requires a video parts composition");
-			const auto after=fixture.runtime.status();
-			assert(after.state==before.state && after.generation==before.generation);
-			assert(after.active_package.package_id==before.active_package.package_id &&
-				after.active_package.composition.id==before.active_package.composition.id);
-			assert(fixture.native.fpga.calls==calls && fixture.native.events.empty() && driver_events.empty());
-		}
-	};
-	if (native) {
-		mister::CorePackageInspection inspection;
-		assert(fixture.runtime.InspectCore(package.path,base.package_id,&inspection).ok() && inspection.compatible);
-		reject_plain_native();
-	}
-	// Normal library Play inspects the base namespace before loading its parts.
-	// This metadata operation must not activate even a valid native shell.
-	auto inspect_data = [&](const std::string& path, const std::string& id,
-		mister::CoreData* output) {
-		const auto before = fixture.runtime.status();
-		const auto calls = fixture.native.fpga.calls;
-		fixture.native.events.clear();
-		driver_events.clear();
-		const auto error = fixture.runtime.InspectCoreData(path, id, data.path, "", output);
-		const auto after = fixture.runtime.status();
-		assert(after.state == before.state && after.generation == before.generation);
-		assert(after.active_package.package_id == before.active_package.package_id &&
-			after.active_package.composition.id == before.active_package.composition.id);
-		assert(fixture.native.fpga.calls == calls && fixture.native.events.empty() &&
-			driver_events.empty());
-		return error;
-	};
-	mister::CoreData preflight;
-	assert(inspect_data(package.path, base.package_id, &preflight).ok());
-	assert(preflight.package_id == base.package_id && preflight.core_id == "fes.coleco");
-	assert(preflight.mode == "volatile" && preflight.layout.id.empty() &&
-		preflight.revision == "absent");
-	reject_plain_native();
-	assert(inspect_data(package.path, std::string(64, '0'), &preflight).code ==
-		mister::ErrorCode::invalid_package);
-	TempDirectory malformed, incompatible;
-	const auto shell_manifest = ReadText(package.path + "/manifest.toml");
-	malformed.File("manifest.toml", shell_manifest);
-	malformed.File("core.rbf", "invalid-data");
-	assert(inspect_data(malformed.path, base.package_id, &preflight).code ==
-		mister::ErrorCode::invalid_package);
-	incompatible.File("manifest.toml", shell_manifest +
-		"\n[[interfaces]]\nid = \"fes.unsupported\"\nmajor = 1\nminor = 0\nrequired = true\n");
-	incompatible.File("core.rbf", ReadText(package.path + "/core.rbf"));
-	mister::native::OpenedCorePackage incompatible_base;
-	assert(mister::native::OpenCorePackage(incompatible.path, "", &incompatible_base).ok());
-	const auto unsupported = inspect_data(incompatible.path, incompatible_base.package_id, &preflight);
-	assert(unsupported.code == mister::ErrorCode::unsupported_interface);
-	assert(fixture.runtime.LoadLibraryPartsCore(package.path, base.package_id, "", request).code == mister::ErrorCode::invalid_request);
-	assert(fixture.native.fpga.calls == programs);
-	std::unique_ptr<mister::native::CoreDataFile> file;
-	assert(mister::native::CoreDataFile::Open(data.path, "fes.coleco", &file).ok());
-	mister::CoreData saved;
-	saved.core_id = "fes.coleco";
-	saved.layout = {"fes.pong.progress", 1, 0};
-	saved.paddle_speed = 1;
-	assert(file->Persist(saved, "absent", &saved).ok());
-	const std::string dir = data.path + "/" + mister::native::CoreDataNamespace("fes.coleco");
-	const auto record = ReadText(dir + "/record.bin");
-	const auto inspection_rejected = inspect_data(package.path, base.package_id, &preflight);
-	assert(inspection_rejected.code == mister::ErrorCode::incompatible_data &&
-		inspection_rejected.phase == "core_data");
-	assert(ReadText(dir + "/record.bin") == record);
-	fixture.native.events.clear();
-	driver_events.clear();
-	const auto rejected = fixture.runtime.LoadLibraryPartsCore(package.path, base.package_id, data.path, request);
-	assert(rejected.code == mister::ErrorCode::incompatible_data && rejected.phase == "core_data");
-	assert(fixture.native.fpga.calls == programs && fixture.native.events.empty() && driver_events.empty());
-	assert(fixture.runtime.status().state == mister::State::idle);
-	// Developer loads intentionally stay volatile, even with an existing namespace.
-	assert(fixture.runtime.LoadComposedCore(package.path, base.package_id, request).ok());
-	assert(fixture.runtime.status().core_data.mode == "volatile");
-	reject_plain_native();
-	assert(fixture.runtime.Stop().ok());
-	file.reset();
-	assert(unlink((dir + "/record.bin").c_str()) == 0);
-	assert(fixture.runtime.LoadLibraryPartsCore(package.path, base.package_id, data.path, request).ok());
+	// Parts without their firmware, and saved-game loads with parts, never program.
+	assert(fixture.runtime.LoadComposedCore(package.path, base.package_id, request).code ==
+		mister::ErrorCode::unsupported_abi);
+	assert(fixture.runtime.LoadROMComposedCore(package.path, base.package_id, request, programmed_path, link,
+		nullptr, "/tmp/data", "atari-st-desktop").code == mister::ErrorCode::invalid_request);
+	assert(fixture.native.fpga.calls == programs && driver_events.empty());
+	const auto loaded = fixture.runtime.LoadROMComposedCore(package.path, base.package_id, request, programmed_path, link);
+	if (!loaded.ok()) fprintf(stderr, "video parts load: %s\n", loaded.message.c_str());
+	assert(loaded.ok());
 	const auto status = fixture.runtime.status();
 	assert(status.active_package.package_id == base.package_id && status.active_package.composition.id == info.id);
 	assert(status.active_package.composition.parts[0].part_id == info.parts[0].part_id);
-	assert(status.core_data.mode == "volatile" && status.core_data.core_id == "fes.coleco");
+	assert(status.active_package.rom_link.source_sha256 == link.source_sha256);
+	assert(status.core_data.mode == "volatile" && status.core_data.core_id == "fes.atari-st");
+	assert(fixture.native.fpga.programmed.back() == "programmed.rbf");
 	assert(fixture.runtime.Stop().ok());
-	assert(rmdir(dir.c_str()) == 0);
 }
 
 void TestActivationRechecksRetainedPayloadIdentityBeforeMutation()
@@ -10331,8 +10252,7 @@ int main(int argc,char** argv)
  {Fixture de10;assert(de10.hardware.Shutdown().ok()&&de10.fpga.release_calls==0);}
  TestDe25SelectedPlatformLifecycle();
 	TestZx81ComputerDisplayPackageAdmittedWhenAdvertised();
-	TestLibraryPartsChecksCoreNamespaceBeforeProgramming();
-	TestLibraryPartsChecksCoreNamespaceBeforeProgramming(true);
+	TestFirmwareLinkedVideoPartsLoad();
  TestSessionDisplayPreservesMachineOnCloseAndPlaneFailure();
  TestSessionDisplayPreservesMachineOnCloseAndPlaneFailure(true);
  TestSessionDisplayRejectsPlaneWithoutBlend();

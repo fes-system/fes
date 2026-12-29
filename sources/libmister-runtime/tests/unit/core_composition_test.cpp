@@ -19,13 +19,13 @@ struct Fixture {
 	std::string root,manifest,cart=std::string(40408,'c'),linked=std::string(40408,'l');
 	OpenedCorePackage base;
 	CoreCompositionRequest request;
-	Fixture(bool coleco=false,int version=1) {
+	explicit Fixture(int version=1) {
 		char path[]="/tmp/fes-composition.XXXXXX";root=mkdtemp(path);
 		assert(mkdir((root+"/expansion").c_str(),0700)==0);
 		assert(mkdir((root+"/composition").c_str(),0700)==0);
-		base.package_id=std::string(64,'a');base.descriptor.abi={coleco ? "fes.application" : "fes.simple-computer",1,0};
-		const std::string slot=coleco ? "fes.expansion.coleco-bus" : "fes.expansion.zx81-bus";
-		const std::string map=coleco ? (version==2 ? "fes.coleco-bus.socket/2" : "fes.coleco-bus.socket/1") : (version==2 ? "fes.zx81-bus.socket/2" : "fes.zx81-bus.socket/1");
+		base.package_id=std::string(64,'a');base.descriptor.abi={"fes.simple-computer",1,0};
+		const std::string slot="fes.expansion.zx81-bus";
+		const std::string map=version==2 ? "fes.zx81-bus.socket/2" : "fes.zx81-bus.socket/1";
 		base.descriptor.interfaces={{slot,static_cast<std::uint16_t>(version),0,false}};
 		base.descriptor.target.device="5CSEBA6U23I7";
 		base.descriptor.build.id=std::string(32,'b');base.descriptor.payload.sha256=Hash("base");
@@ -60,41 +60,8 @@ void ValidAndRetained() {
 	// In-place mutation of the retained inode is detected before programming.
 	Write(f.root+"/composition/old.rbf",std::string(40408,'y'));assert(!RecheckCoreComposition(out).ok());
 }
-void ColecoBusAdmission() {
-	Fixture f(true);OpenedCoreComposition out;assert(f.Open(&out).ok());
-	f.base.descriptor.interfaces={{"fes.expansion.zx81-bus",1,0,false}};
-	assert(!f.Open(&out).ok());
-	f.base.descriptor.interfaces={{"fes.expansion.coleco-bus",1,0,false},{"fes.expansion.zx81-bus",1,0,false}};
-	assert(!f.Open(&out).ok());
-	f.base.descriptor.interfaces={{"fes.expansion.coleco-bus",1,0,false}};
-	f.base.descriptor.abi.id="fes.simple-computer";
-	assert(!f.Open(&out).ok());
-}
-void ColecoV2BusAdmission() {
-	Fixture f(true,2);OpenedCoreComposition out;assert(f.Open(&out).ok());
-	assert(RecheckCoreComposition(out).ok());
-	const std::string patch="\"boundary_patch\":{\"bits\":[{\"value\":0,\"x\":3332,\"y\":803},"
-		"{\"value\":1,\"x\":3333,\"y\":802}],"
-		"\"contract\":\"fes.coleco.response-boundary/4\"},";
-	f.manifest.insert(1,patch);f.Seal();assert(!f.Open(&out).ok());
-	f.manifest.erase(1,patch.size());f.Seal();
-	f.base.descriptor.interfaces[0].major=1;assert(!f.Open(&out).ok());
-	f.base.descriptor.interfaces[0].major=2;
-	const auto at=f.manifest.find("socket/2");assert(at!=std::string::npos);
-	f.manifest.replace(at,8,"socket/1");f.Seal();assert(!f.Open(&out).ok());
-}
-void NativeVideoRejectsCpuOnlyComposition() {
-	Fixture f(true,2);OpenedCoreComposition out;
-	f.base.descriptor.format=2;f.base.descriptor.core.id="fes.coleco";
-	f.base.descriptor.interfaces.push_back({"fes.fabric.video.raster-rgb888",1,0,false});
-	assert(f.Open(&out).ok());
-	f.base.descriptor.interfaces.back().id="fes.fabric.video.native-pixels";
-	const auto error=f.Open(&out);
-	assert(error.code==ErrorCode::invalid_package);
-	assert(error.message=="native video shell requires a video parts composition");
-}
 void ZX81V2BusAdmission() {
-	Fixture f(false,2);OpenedCoreComposition out;assert(f.Open(&out).ok());
+	Fixture f(2);OpenedCoreComposition out;assert(f.Open(&out).ok());
 	assert(RecheckCoreComposition(out).ok());
 	f.base.descriptor.interfaces[0].major=1;assert(!f.Open(&out).ok());
 	f.base.descriptor.interfaces[0].major=2;
@@ -111,37 +78,6 @@ void ZX81V2BusAdmission() {
 	f.base.descriptor.abi.minor=2;assert(!f.Open(&out).ok());
 	f.base.descriptor.abi.id="fes.simple-computer";assert(!f.Open(&out).ok());
 	f.base.descriptor.abi.minor=0;assert(f.Open(&out).ok());
-}
-void ColecoBoundaryPatchAdmission() {
-	const std::string patch="\"boundary_patch\":{\"bits\":[{\"value\":0,\"x\":3332,\"y\":803},"
-		"{\"value\":1,\"x\":3333,\"y\":802}],"
-		"\"contract\":\"fes.coleco.response-boundary/4\"},";
-	Fixture f(true);OpenedCoreComposition out;
-	f.manifest.insert(1,patch);f.Seal();
-	assert(f.Open(&out).ok());
-	assert(RecheckCoreComposition(out).ok());
-}
-void RejectColecoBoundaryPatchVariants() {
-	const std::string valid="\"boundary_patch\":{\"bits\":[{\"value\":0,\"x\":3332,\"y\":803},"
-		"{\"value\":1,\"x\":3333,\"y\":802}],"
-		"\"contract\":\"fes.coleco.response-boundary/4\"},";
-	for (const auto& mutation : {
-		std::pair<std::string,std::string>{"\"value\":1", "\"value\":2"},
-		{"\"x\":3333", "\"x\":3334"},
-		{"\"y\":803", "\"y\":804"},
-		{"response-boundary/4", "response-boundary/3"},
-		{"],\"contract\"", ",{\"value\":0,\"x\":3328,\"y\":906}],\"contract\""},
-	}) {
-		Fixture f(true);OpenedCoreComposition out;
-		std::string patch=valid;
-		const auto at=patch.find(mutation.first);assert(at!=std::string::npos);
-		patch.replace(at,mutation.first.size(),mutation.second);
-		f.manifest.insert(1,patch);f.Seal();
-		assert(!f.Open(&out).ok());
-	}
-	Fixture zx81;OpenedCoreComposition out;
-	zx81.manifest.insert(1,valid);zx81.Seal();
-	assert(!zx81.Open(&out).ok());
 }
 void RejectBindings() {
 	for(unsigned test=0;test<10;++test) {
@@ -311,12 +247,11 @@ void RejectSlotCompositionVariants() {
 		case 3:replace(1,"\"slot\":\"fes.expansion.apple2-bus\"","\"slot\":\"fes.expansion.zx81-bus\"");break;
 		case 4:replace(0,"\"slot_major\":1","\"slot_major\":2");break;
 		case 5:replace(0,"\"slot_minor\":0","\"slot_minor\":1");break;
-		case 6:f.manifests[0].insert(1,"\"boundary_patch\":{\"bits\":[{\"value\":0,\"x\":3332,\"y\":803},"
-			"{\"value\":1,\"x\":3333,\"y\":802}],\"contract\":\"fes.coleco.response-boundary/4\"},");f.Seal();break;
+		case 6:f.manifests[0].insert(1,"\"unknown\":0,");f.Seal();break;
 		case 7:f.base.descriptor.interfaces[1].required=true;break;
 		case 8:f.base.descriptor.interfaces.pop_back();break;
 		case 9:f.base.descriptor.abi.id="fes.application";break;
-		case 10:f.base.descriptor.interfaces.push_back({"fes.expansion.coleco-bus",1,0,false});break;
+		case 10:f.base.descriptor.interfaces.push_back({"fes.expansion.zx81-bus",1,0,false});break;
 		case 11:c.id=std::string(64,'0');break;
 		case 12:c.expansions[1].expansion_id=std::string(64,'0');
 			c.id=SlotCompositionId(c.package_id,c.expansions,c.payload_sha256);break;
@@ -349,7 +284,7 @@ void RejectSlotCompositionVariants() {
 	eight.request.composition.expansions.push_back(eight.request.composition.expansions.back());
 	assert(!eight.Open(&out).ok());
 	// A single-socket request cannot compose an Apple II shell, and a slot
-	// request cannot compose a ZX81 or Coleco shell.
+	// request cannot compose a ZX81 shell.
 	SlotFixture apple2;
 	CoreCompositionRequest single;
 	single.expansion_path=apple2.request.expansions[0].path;single.payload_path=apple2.request.payload_path;
@@ -366,26 +301,22 @@ void RejectSlotCompositionVariants() {
 	assert(zx81.Open(&out).ok()); // single-socket ZX81 admission is unchanged
 }
 // The shell is the CPU bus it declares: a renamed core id composes the same.
-void DeveloperVideoPartsAdmission(bool native=false,bool st=false,bool renamed=false) {
- Fixture f(true,2);
- f.base.descriptor.format=st ? 3 : 2;
- f.base.descriptor.core.id=renamed ? "community.parts-shell" : st ? "fes.atari-st" : "fes.coleco";
- if(st) { f.base.descriptor.abi.id="fes.computer"; f.base.descriptor.interfaces[0]={"fes.expansion.atari-st-bus",1,0,false}; }
- const std::string video_slot=native ? "fes.fabric.video.native-pixels" : "fes.fabric.video.raster-rgb888";
- const std::string video_map=st ? "fes.atari-st-video.socket/1" : native ? "fes.coleco-native-video.socket/1" : "fes.coleco-video.socket/1";
- const std::string layout=st ? "fes.atari-st-video.parts/1" : native ? "fes.coleco-native-video.parts/1" : "fes.coleco-video.parts/1";
+void VideoPartsAdmission(const std::string& core="fes.atari-st") {
+ Fixture f;
+ f.base.descriptor.format=3;
+ f.base.descriptor.core.id=core;
+ f.base.descriptor.abi.id="fes.computer";
+ f.base.descriptor.interfaces[0]={"fes.expansion.atari-st-bus",1,0,false};
+ const std::string video_slot="fes.fabric.video.raster-rgb888",video_map="fes.atari-st-video.socket/1";
+ const std::string layout="fes.atari-st-video.parts/1";
  f.base.descriptor.interfaces.push_back({video_slot,1,0,false});
- const std::string old_map="fes.coleco-bus.socket/2",old_slot="fes.expansion.coleco-bus";
+ const std::string old_map="fes.zx81-bus.socket/1",old_slot="fes.expansion.zx81-bus";
  std::string cpu_manifest=f.manifest;
- if(st) {
-  cpu_manifest.replace(cpu_manifest.find(old_map),old_map.size(),"fes.atari-st-bus.socket/1");
-  cpu_manifest.replace(cpu_manifest.find(old_slot),old_slot.size(),"fes.expansion.atari-st-bus");
-  cpu_manifest.replace(cpu_manifest.find("\"slot_major\":2"),14,"\"slot_major\":1");
-  cpu_manifest.insert(cpu_manifest.find("\"slot_major\""),"\"slot_index\":1,");
- }
+ cpu_manifest.replace(cpu_manifest.find(old_map),old_map.size(),"fes.atari-st-bus.socket/1");
+ cpu_manifest.replace(cpu_manifest.find(old_slot),old_slot.size(),"fes.expansion.atari-st-bus");
+ cpu_manifest.insert(cpu_manifest.find("\"slot_major\""),"\"slot_index\":1,");
  f.manifest.replace(f.manifest.find(old_map),old_map.size(),video_map);
  f.manifest.replace(f.manifest.find(old_slot),old_slot.size(),video_slot);
- f.manifest.replace(f.manifest.find("\"slot_major\":2"),14,"\"slot_major\":1");
  f.request.composition.layout=layout;
  auto seal=[&]() {
   Write(f.root+"/expansion/manifest.json",f.manifest);
@@ -399,37 +330,33 @@ void DeveloperVideoPartsAdmission(bool native=false,bool st=false,bool renamed=f
  };
  seal();OpenedCoreComposition out;assert(f.Open(&out).ok());
  assert(out.info.parts.size()==1&&RecheckCoreComposition(out).ok());
- f.base.descriptor.abi.minor=1;assert(f.Open(&out).ok()==st);
+ f.base.descriptor.abi.minor=1;assert(f.Open(&out).ok());
  f.base.descriptor.abi.minor=2;assert(!f.Open(&out).ok());
  f.base.descriptor.abi.minor=0;
  f.base.descriptor.interfaces.pop_back();assert(!f.Open(&out).ok());
  f.base.descriptor.interfaces.push_back({video_slot,1,0,true});assert(!f.Open(&out).ok());
  f.base.descriptor.interfaces.back().required=false;
  f.base.descriptor.interfaces.back().minor=1;assert(!f.Open(&out).ok());f.base.descriptor.interfaces.back().minor=0;
- f.base.descriptor.interfaces.push_back({native ? "fes.fabric.video.raster-rgb888" : "fes.fabric.video.native-pixels",1,0,false});
- assert(!f.Open(&out).ok());f.base.descriptor.interfaces.pop_back();
  f.base.descriptor.interfaces.push_back(f.base.descriptor.interfaces.back());assert(!f.Open(&out).ok());f.base.descriptor.interfaces.pop_back();
- f.base.descriptor.format=st ? 2 : 3;assert(!f.Open(&out).ok());f.base.descriptor.format=st ? 3 : 2;
- if (!st) {
-  f.base.descriptor.format=4;assert(!f.Open(&out).ok());
-  f.base.descriptor.roms={{"coleco-bios","firmware",8192,0},{"coleco-cart","cartridge",16384,8192}};
-  assert(f.Open(&out).ok());
-  f.base.descriptor.roms[1].source_size=131072;assert(!f.Open(&out).ok());
-  f.base.descriptor.roms.clear();f.base.descriptor.format=2;
- }
- f.request.composition.layout=native ? "fes.coleco-video.parts/1" : "fes.coleco-native-video.parts/1";
+ // Only the bus pairs with the socket, and only a one-ROM shell has parts.
+ f.base.descriptor.interfaces[0].id="fes.expansion.zx81-bus";assert(!f.Open(&out).ok());
+ f.base.descriptor.interfaces[0].id="fes.expansion.atari-st-bus";
+ for (unsigned format:{2u,4u}) {f.base.descriptor.format=format;assert(!f.Open(&out).ok());}
+ f.base.descriptor.format=3;
+ f.base.descriptor.abi.id="fes.application";assert(!f.Open(&out).ok());f.base.descriptor.abi.id="fes.computer";
+ f.request.composition.layout="fes.other-video.parts/1";
  seal();assert(!f.Open(&out).ok());f.request.composition.layout=layout;seal();
- const std::string crossed_map=native ? "fes.coleco-video.socket/1" : "fes.coleco-native-video.socket/1";
- f.manifest.replace(f.manifest.find(video_map),video_map.size(),crossed_map);seal();assert(!f.Open(&out).ok());
- f.manifest.replace(f.manifest.find(crossed_map),crossed_map.size(),video_map);seal();
- const std::string crossed_slot=native ? "fes.fabric.video.raster-rgb888" : "fes.fabric.video.native-pixels";
- f.manifest.replace(f.manifest.find(video_slot),video_slot.size(),crossed_slot);seal();assert(!f.Open(&out).ok());
- f.manifest.replace(f.manifest.find(crossed_slot),crossed_slot.size(),video_slot);seal();
+ for (const auto& edit : {std::make_pair(video_map,std::string("fes.other-video.socket/1")),
+  std::make_pair(video_slot,std::string("fes.fabric.video.native-pixels"))}) {
+  const std::string sealed=f.manifest;
+  f.manifest.replace(f.manifest.find(edit.first),edit.first.size(),edit.second);seal();assert(!f.Open(&out).ok());
+  f.manifest=sealed;seal();
+ }
  f.request.composition.parts[0].role="unregistered";assert(!f.Open(&out).ok());seal();
  f.request.composition.id[0]='0';assert(!f.Open(&out).ok());seal();
  f.manifest.insert(1,"\"unknown\":0,");seal();assert(!f.Open(&out).ok());
  f.manifest.erase(1,12);seal();assert(f.Open(&out).ok());
- // Each video layout retains its independently bound CPU part.
+ // The video layout retains its independently bound CPU part.
  // Roles, manifests and IDs stay distinct in the composition.
  const std::string cpu_path=f.root+"/cpu";
  assert(mkdir(cpu_path.c_str(),0700)==0);
@@ -441,7 +368,7 @@ void DeveloperVideoPartsAdmission(bool native=false,bool st=false,bool renamed=f
  for (const auto& part:c.parts) canonical+=part.role+":"+part.part_id+std::string(1,'\0');
  c.id=Hash(canonical+c.payload_sha256);
  assert(f.Open(&out).ok()&&out.info.parts.size()==2&&RecheckCoreComposition(out).ok());
- if (st) {
+ {
   const auto cpu_seal = [&](const std::string& manifest) {
    Write(cpu_path+"/manifest.json",manifest);
    c.parts[0].part_id=Hash(std::string("fes-expansion-v1\0",17)+manifest);
@@ -454,7 +381,7 @@ void DeveloperVideoPartsAdmission(bool native=false,bool st=false,bool renamed=f
   cpu_seal(nonexistent);assert(!f.Open(&out).ok());
   std::string foreign=cpu_manifest;
   const std::string st_map="fes.atari-st-bus.socket/1";
-  foreign.replace(foreign.find(st_map),st_map.size(),"fes.coleco-bus.socket/2");
+  foreign.replace(foreign.find(st_map),st_map.size(),"fes.zx81-bus.socket/1");
   cpu_seal(foreign);assert(!f.Open(&out).ok());
   cpu_seal(cpu_manifest);assert(f.Open(&out).ok());
  }
@@ -588,6 +515,6 @@ void StaticRejectsMismatchesAndPaths() {
 }
 
 }
-int main() {StaticSharedGoldenAndRetainedFiles();StaticRejectsMismatchesAndPaths();DeveloperVideoPartsAdmission();DeveloperVideoPartsAdmission(true);DeveloperVideoPartsAdmission(false,true);DeveloperVideoPartsAdmission(false,false,true);DeveloperVideoPartsAdmission(false,true,true);NativeVideoRejectsCpuOnlyComposition();SharedGoIdentityVector();ValidAndRetained();ColecoBusAdmission();ColecoV2BusAdmission();ZX81V2BusAdmission();ColecoBoundaryPatchAdmission();RejectColecoBoundaryPatchVariants();RejectBindings();RejectBytesAndPaths();
+int main() {StaticSharedGoldenAndRetainedFiles();StaticRejectsMismatchesAndPaths();VideoPartsAdmission();VideoPartsAdmission("community.parts-shell");SharedGoIdentityVector();ValidAndRetained();ZX81V2BusAdmission();RejectBindings();RejectBytesAndPaths();
 	SlotIdentityVector();SlotCompositionAdmission();RejectSlotCompositionVariants();
 	puts("core_composition_test: static persona, single-socket and multi-slot admission passed");}

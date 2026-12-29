@@ -221,12 +221,6 @@ bool HasSessionDisplay(const CoreDescriptor& descriptor) {
    interface.required&&interface.major==1&&interface.minor==0)return true;
  return false;
 }
-bool HasNativeVideoSocket(const CoreDescriptor& descriptor)
-{
-	for (const auto& interface : descriptor.interfaces)
-		if (interface.id == "fes.fabric.video.native-pixels") return true;
-	return false;
-}
 } // namespace
 
 #if defined(MISTER_RUNTIME_TESTING)
@@ -1186,9 +1180,6 @@ Error NativeHardware::AdmitCorePackageInternal(const std::string& directory,
 		(!for_composition || !fpga_.SupportsStaticComposition()))
 		error = {ErrorCode::unsupported_programming_profile,
 			"static startup requires an owned two-image composition backend", "admission"};
-	if (error.ok() && HasNativeVideoSocket(opened.descriptor) && !for_composition)
-		error = {ErrorCode::unsupported_interface,
-			"native video shell requires a video parts composition", "admission"};
 	if (error.ok() && RequiresHpsDdr(opened.descriptor) && !HpsDdrAvailable())
 		error = BootHpsDdrLayoutError();
 	if (error.ok() && HasSessionDisplay(opened.descriptor) && (!menu_display_ || !menu_window_))
@@ -1769,7 +1760,6 @@ Capabilities NativeHardware::capabilities() const
 		application.major = generated::FesApplicationABIMajor;
 		application.minor = generated::FesApplicationABIMinor;
 		application.interfaces = {
-			{"fes.expansion.coleco-bus", 1, 0},
 			{generated::FesApplicationInterfaceAudioPcmS16Stereo48kID, 1, 0},
 			{generated::FesApplicationInterfaceGamepadID, 1, 0},
 			{generated::FesApplicationInterfaceGamepadPortsID, 1, 0},
@@ -4187,11 +4177,6 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		 admitted->profile_ != ProgrammingProfile::de25_linux_static_computer_v1))
 		return {{ErrorCode::unsupported_programming_profile,
 			"static startup requires the enabled owned two-image backend", "admission"},false,""};
-	if (HasNativeVideoSocket(admitted->opened_.descriptor) &&
-		(!admitted->composition_ ||
-		admitted->composition_->info.layout != "fes.coleco-native-video.parts/1"))
-		return {{ErrorCode::unsupported_interface,
-			"native video shell requires a video parts composition", "admission"}, false, ""};
  const bool menu=HasMenu(admitted->opened_.descriptor);
  const bool session_display=HasSessionDisplay(admitted->opened_.descriptor);
  const bool dreamcast_window=HasDe25DreamcastWindow(admitted->opened_.descriptor);

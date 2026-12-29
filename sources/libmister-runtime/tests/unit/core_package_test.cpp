@@ -326,53 +326,35 @@ void TestLinkedCartridgeRejectsResetHeldMediaContracts()
 	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
 }
 
-void TestDeveloperVideoSocketCompatibility() {
- for (const auto* marker : {"fes.fabric.video.raster-rgb888", "fes.fabric.video.native-pixels"}) {
+// Only an Atari ST shell declares a video socket. An application core with one,
+// or any core with the retired native pixel socket, is refused.
+void TestVideoSocketCompatibility() {
  mister::CoreDescriptor d;
- d.format=2;d.core.id="fes.coleco";d.target={"de10_nano","5CSEBA6U23I7","fes-gp-v1"};d.abi={"fes.application",1,0};
- d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.coleco-bus",2,0,false},{marker,1,0,false}};
+ d.format=2;d.core.id="fes.other";d.target={"de10_nano","5CSEBA6U23I7","fes-gp-v1"};d.abi={"fes.application",1,0};
+ d.interfaces={{"fes.video.fixed-720p60",1,0,true}};
  assert(mister::native::CheckCoreCompatibility(d).ok());
- // The Coleco shell is the bus it declares, not its core id.
- auto changed=d;changed.core.id="fes.other";assert(mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.erase(changed.interfaces.begin()+1);assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.format=3;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed.rom.role="cartridge";changed.rom.source_size=16384;
- assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.format=4;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed.roms={{"coleco-bios","firmware",8192,0},{"coleco-cart","cartridge",16384,8192}};
- assert(mister::native::CheckCoreCompatibility(changed).ok());
- changed.roms[1].source_size=131072;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed.roms[1].source_size=16384;changed.roms[0].role="cartridge";
- assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.back().required=true;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.back().minor=1;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.back().major=2;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces[1].major=1;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces[1].required=true;assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.push_back(d.interfaces.back());assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.push_back({std::string(marker)=="fes.fabric.video.native-pixels" ?
-  "fes.fabric.video.raster-rgb888" : "fes.fabric.video.native-pixels",1,0,false});
- assert(!mister::native::CheckCoreCompatibility(changed).ok());
- changed=d;changed.interfaces.push_back({"unknown.operational.capability",1,0,true});assert(!mister::native::CheckCoreCompatibility(changed).ok());
- if (std::string(marker)=="fes.fabric.video.native-pixels") {
-  changed=d;changed.abi={"fes.simple-game",1,0};assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ for (const auto* marker : {"fes.fabric.video.raster-rgb888", "fes.fabric.video.native-pixels"}) {
+  auto changed=d;changed.interfaces.push_back({marker,1,0,false});
+  assert(mister::native::CheckCoreCompatibility(changed).code==mister::ErrorCode::unsupported_interface);
  }
+ for (const auto* abi : {"fes.computer", "fes.simple-computer", "fes.simple-game"}) {
+  auto changed=d;changed.abi={abi,1,0};changed.interfaces.push_back({"fes.fabric.video.native-pixels",1,0,false});
+  assert(mister::native::CheckCoreCompatibility(changed).code==mister::ErrorCode::unsupported_interface);
  }
 }
 
-// A running application machine, such as the Coleco native shell, may carry
+// A running application machine may carry
 // the shared session plane. It needs HPS DDR and the display plane, and it is
 // never also the idle MENU's display.
 void TestApplicationSessionDisplayCompatibility()
 {
  mister::CoreDescriptor d;
- d.format=4;d.roms={{"coleco-bios","firmware",8192,0},{"coleco-cart","cartridge",16384,8192}};d.core.id="fes.coleco";
+ d.format=4;d.roms={{"machine-bios","firmware",8192,0},{"machine-cart","cartridge",16384,8192}};d.core.id="fes.other";
  d.target={"de10_nano","5CSEBA6U23I7","fes-gp-v1"};d.abi={"fes.application",1,0};
- d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.coleco-bus",2,0,false},
-  {"fes.fabric.video.native-pixels",1,0,false},{"fes.memory.hps-ddr",1,0,true},
+ d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.memory.hps-ddr",1,0,true},
   {"fes.video.session-display",1,0,true},{"fes.fabric.video.display-plane",1,0,true}};
  assert(mister::native::CheckCoreCompatibility(d).ok());
- for(std::size_t i=3;i<6;++i) {
+ for(std::size_t i=1;i<4;++i) {
   auto changed=d;changed.interfaces.erase(changed.interfaces.begin()+i);
   assert(mister::native::CheckCoreCompatibility(changed).code==mister::ErrorCode::unsupported_interface);
   changed=d;changed.interfaces[i].required=false;
@@ -2003,7 +1985,7 @@ int main()
 	TestSharedFormat3IdentityAndManifestFixtures();
 	TestFormat3IdentityAndRetainedMap();
 	TestLinkedCartridgeRejectsResetHeldMediaContracts();
-	TestDeveloperVideoSocketCompatibility();
+	TestVideoSocketCompatibility();
 	TestApplicationCompatibilityComposesInterfaces();
 	TestApplicationSessionDisplayCompatibility();
 	TestSha256StandardVectorsAndStreaming();
