@@ -322,6 +322,8 @@ type Service struct {
 	midiEnabled       bool
 	midiSoundFont     string
 	midiCache         midiDigestCache
+	netMu             sync.Mutex
+	net               protocol.NetSettings
 	serialMu          sync.Mutex
 	serial            protocol.SerialSettings
 	// kitHost is [core_packages] kit: this host drives only the kit's own

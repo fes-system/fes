@@ -794,6 +794,21 @@ or unreadable. Host unit tests (`mpu401_tsf_test`, `protocol_test`,
 `native_hardware_test`) pass; exact-head DE10/DE25 software HIL runs against
 the merged PR #692 MPU-401 `.fcore` packages.
 
+For DE25 `pc386` packages declaring optional `fes.fabric.pc386-net` `1.0`,
+`Pc386NetService` services the paravirtualized Ethernet frame ring
+(`0x300`–`0x30F`, IRQ 10, HPS DDR window `[0x025A0000, 0x025C0000)`, 16-slot TX
+and RX rings, paired with the Crynwr DOS packet driver `FESPKT.COM`).
+`load_library_core` accepts an optional
+`"net": {"mode": "off"|"nat"|"ipx_client"|"ipx_server"|"udp_l2", "remote": string, "listen_port": uint16, "mac": string}`
+object. Mode `nat` provides user-mode ARP, DHCP (`10.0.2.15/24`, router
+`10.0.2.2`, DNS proxy `10.0.2.3`), ICMP echo (local + unprivileged
+`SOCK_DGRAM` `IPPROTO_ICMP` fallback), and non-blocking UDP/TCP NAT flows.
+Modes `ipx_client` and `ipx_server` speak the wire-compatible DOSBox `IPXNET`
+UDP protocol across Ethernet II (`0x8137`), raw Novell 802.3, and 802.2 LLC
+frames; `udp_l2` tunnels raw Ethernet frames over UDP. Host unit tests
+(`pc386_net_test`, `pc386_net_service_test`, `protocol_test`,
+`production_hardware_test`) and Verilator co-sim (`net_bridge_tb`) pass;
+exact-head DE25 kit HIL (`FESPKT.COM` + `NETTEST.COM`) is pending.
 For DE25 `pc386` packages declaring the optional `fes.fabric.pc386-serial` `1.0`
 interface (64 KiB persistent non-cacheable RW window at `0x02580000..0x0258FFFF`),
 `Pc386SerialWindow` (lock-free TX/RX ring and modem-line view), `HayesModem`

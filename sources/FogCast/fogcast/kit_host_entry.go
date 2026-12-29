@@ -57,9 +57,20 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	}
 	title := pkg.Descriptor.Core.Name
 	role, mediaID, mediaName, romID := "", "", "", ""
+	unit := uint8(0)
 	if gameID != "" {
-		if !corepackage.TakesCartridge(pkg.Descriptor) {
-			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+		cartridge := corepackage.TakesCartridge(pkg.Descriptor)
+		limit := int64(maxLocalCartridgeBytes)
+		if !cartridge {
+			// A cassette may be larger than any cartridge: bound it by the
+			// package's largest tape unit, and by its own unit below.
+			limit = 0
+			for _, tape := range protocol.FolderTapes(pkg.Descriptor) {
+				limit = max(limit, tape.MaxBytes)
+			}
+			if limit == 0 {
+				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+			}
 		}
 		game, err := s.Game(ctx, gameID)
 		if err != nil {
@@ -68,8 +79,8 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		if game.System == catalog.CorePlatform || (game.Kind != catalog.SourceKindRaw && game.Kind != catalog.SourceKindZIP) || !game.RootOnline || game.State != catalog.SourceStateAvailable {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
-		if game.Fingerprint.SourceSize < 1 || (game.Kind == catalog.SourceKindRaw && game.Fingerprint.SourceSize > maxLocalCartridgeBytes) ||
-			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > maxLocalCartridgeBytes || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > maxLocalCartridgeBytes)) {
+		if game.Fingerprint.SourceSize < 1 || (game.Kind == catalog.SourceKindRaw && game.Fingerprint.SourceSize > limit) ||
+			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > limit || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > limit)) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		root, ok := s.libraryRoot(game.LibraryID)
@@ -81,7 +92,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			return catalog.CoreEntry{}, err
 		}
 		defer prepared.Remove()
-		if prepared.Content.Size < 1 || prepared.Content.Size > maxLocalCartridgeBytes {
+		if prepared.Content.Size < 1 || prepared.Content.Size > limit {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		reader, err := prepared.Open()
@@ -100,7 +111,16 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeInternal, nil)
 		}
 		title, mediaID = game.Title, media.MediaID
-		if req := pkg.Descriptor.ROM; req != nil && req.Role == "cartridge" {
+		if !cartridge {
+			// A cassette goes in the package's tape unit under its file
+			// name, which picks the model that loads it (a ZX80 .o).
+			tape, ok := protocol.FolderTapeFor(pkg.Descriptor, prepared.Content.Extension)
+			if !ok || prepared.Content.Size < tape.MinBytes || prepared.Content.Size > tape.MaxBytes {
+				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+			}
+			role, unit = tape.Role, *tape.Unit
+			mediaName = cartridgeFileName(game, prepared.Content.Extension, role)
+		} else if req := pkg.Descriptor.ROM; req != nil && req.Role == "cartridge" {
 			if req.SourceSize != prepared.Content.Size {
 				return catalog.CoreEntry{}, romAdmissionError()
 			}
@@ -110,7 +130,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			if !ok {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 			}
-			mediaName = cartridgeFileName(game, prepared.Content.Extension)
+			mediaName = cartridgeFileName(game, prepared.Content.Extension, "blob")
 		}
 	}
 	title = kitHostEntryTitle(title, pkg.Descriptor.Core.ID)
@@ -137,7 +157,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	}
 	var entryMedia []catalog.SlotMedia
 	if entryMediaID != "" {
-		entryMedia = []catalog.SlotMedia{{Unit: 0, Role: role, MediaID: entryMediaID, Name: mediaName}}
+		entryMedia = []catalog.SlotMedia{{Unit: unit, Role: role, MediaID: entryMediaID, Name: mediaName}}
 	}
 	if found {
 		matches := entry.CoreID == pkg.Descriptor.Core.ID && entry.PackageID == packageID && sameSlotMediaSelection(entry.Media, entryMedia) && !entry.FirmwareRequired
@@ -250,10 +270,10 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 // cartridgeFileName is the name a scanned file goes to the core under, which
 // tells a MiSTer core the file's type (a ZIP's is its member's), or empty when
 // the name can't be kept.
-func cartridgeFileName(game catalog.Game, extension string) string {
+func cartridgeFileName(game catalog.Game, extension, role string) string {
 	name := path.Base(game.RelativePath)
 	name = strings.TrimSuffix(name, path.Ext(name)) + "." + extension
-	if !catalog.AdmitSlotMediaName("blob", name) {
+	if !catalog.AdmitSlotMediaName(role, name) {
 		return ""
 	}
 	return name

@@ -285,6 +285,12 @@ local function publish()
     end
     return
   end
+  if page.following then
+    -- A reread moved the selected game; nothing is playable until the
+    -- shelf shows it again.
+    destination.set{ kind = "unresolved", label = "Finding your game" }
+    return
+  end
   publish_game(page.games[shelf_i])
 end
 
@@ -318,42 +324,116 @@ local function index_of_ident(games, ident)
   return nil
 end
 
--- load_page reads a page of the shelf. keep rereads the page shown and
--- keeps the selected game selected where it moved to.
-local function load_page(offset, keep)
-  window_gen = window_gen + 1
-  local gen = window_gen
+-- LETTERS are the shelf's letter buckets: "#", then A to Z.
+local LETTERS = { "#" }
+for c = string.byte("A"), string.byte("Z") do LETTERS[#LETTERS + 1] = string.char(c) end
+
+local function letter_of(title)
+  local c = string.upper(string.sub(title or "", 1, 1))
+  if c >= "A" and c <= "Z" then return c end
+  return "#"
+end
+
+-- window_query is the library.window ask for the shelf at offset, or nil
+-- when the filter shown needs no ask (empty search, a class with no cores).
+local function window_query(offset, limit)
   local f = FILTERS[filter_i]
-  local q = { by_game = true, limit = per_page(), offset = math.max(0, offset or 0) }
+  local q = { by_game = true, limit = limit or per_page(), offset = math.max(0, offset or 0) }
   if f.id == "favourites" then q.favorites_only = true end
   if f.id == "recent" then q.played_only = true end
   if f.id == "search" then
-    -- No text yet asks nothing: the shelf says what to do.
-    if query == "" then
-      page = { games = {}, total = 0, offset = 0, want = 0, loading = false, err = nil }
-      shelf_i = 1
-      publish()
-      return
-    end
+    if query == "" then return nil end
     q.q = query
   end
   if f.class then
     q.core_ids = core_ids_for(f.class)
     -- An empty core_ids list means no filter to the host: no cores of this
     -- class means no games, without asking.
-    if #q.core_ids == 0 then
-      page = { games = {}, total = 0, offset = 0, want = 0, loading = false, err = nil }
-      shelf_i = 1
-      publish()
-      return
-    end
+    if #q.core_ids == 0 then return nil end
+  end
+  return q
+end
+
+-- How many rows one look for a moved game reads, and how many looks it
+-- takes before it counts the game as gone.
+local FOLLOW_ROWS, FOLLOW_LOOKS = 60, 8
+
+local load_page
+
+-- lose_game is for a selected game a reread no longer lists: the focus
+-- goes to the rail, so A starts no game the player did not pick.
+local function lose_game()
+  page.following = nil
+  if area == "shelf" then area = "rail" end
+  publish()
+end
+
+-- follow_game finds the game named ident after a reread put it on another
+-- page. A game sits among the games of its title's letter, so the look
+-- reads that letter's rows, then shows the page that holds it on the grid
+-- the player pages through.
+local function follow_game(ident, title, gen)
+  local letters = page.letters or {}
+  local from = letters[letter_of(title)]
+  if not from then return lose_game() end
+  local stop = page.total
+  for _, at in pairs(letters) do
+    if at > from and at < stop then stop = at end
+  end
+  page.following = ident
+  publish()
+  local looks = 0
+  local function look(offset)
+    local q = window_query(offset, FOLLOW_ROWS)
+    looks = looks + 1
+    if not q or looks > FOLLOW_LOOKS or offset >= stop then return lose_game() end
+    library.window(q, function(p, err)
+      if gen ~= window_gen or page.following ~= ident then return end
+      if err or not p then return lose_game() end
+      local i = index_of_ident(p.games or {}, ident)
+      if not i then
+        if #(p.games or {}) == 0 then return lose_game() end
+        return look((p.offset or offset) + #p.games)
+      end
+      local at, n = (p.offset or offset) + i - 1, per_page()
+      local base = page.offset
+      load_page(math.max(0, base + n * math.floor((at - base) / n)), ident)
+    end)
+  end
+  look(from)
+end
+
+-- load_page reads a page of the shelf. keep rereads the page shown and
+-- keeps the selected game selected, following it to another page when the
+-- reread moved it there. keep may name the game (its ident) to select.
+function load_page(offset, keep)
+  window_gen = window_gen + 1
+  local gen = window_gen
+  -- A follow's own page keeps nothing playable until it has selected the
+  -- game; any other read ends a follow.
+  page.following = type(keep) == "string" and keep or nil
+  local f = FILTERS[filter_i]
+  local q = window_query(offset)
+  if not q then
+    -- No text yet asks nothing: the shelf says what to do.
+    page = { games = {}, total = 0, offset = 0, want = 0, loading = false, err = nil }
+    shelf_i = 1
+    publish()
+    return
   end
   page.loading, page.want, page.jump = true, q.offset, nil
   library.window(q, function(p, err)
     if gen ~= window_gen then return end
+    if type(keep) == "string" and page.following ~= keep then
+      -- The player chose on the page shown while the look ran: keep it.
+      page.loading, page.want = false, page.offset
+      return
+    end
+    page.following = nil
     -- The game selected when the answer comes: the player may have moved
     -- while it was on its way.
-    local kept_ident = keep and game_ident(page.games[shelf_i]) or nil
+    local kept_game = page.games[shelf_i]
+    local kept_ident = type(keep) == "string" and keep or (keep and game_ident(kept_game)) or nil
     page.loading = false
     page.err = err
     page.games = (p and p.games) or {}
@@ -364,7 +444,8 @@ local function load_page(offset, keep)
     -- The letter index belongs to this filter; a jump waits for the index
     -- of the filter now shown.
     page.letters_filter = f.id
-    shelf_i = index_of_ident(page.games, kept_ident) or shelf_i
+    local found = index_of_ident(page.games, kept_ident)
+    shelf_i = found or shelf_i
     shelf_i = math.max(1, math.min(shelf_i, #page.games))
     -- Only the shown page's Play-on rows are kept, so paging through a
     -- large library does not hold every game's releases.
@@ -375,6 +456,10 @@ local function load_page(offset, keep)
     end
     releases = kept
     for _, game in ipairs(page.games) do load_releases(game) end
+    if kept_ident and not found and not err then
+      if type(keep) == "string" then return lose_game() end
+      return follow_game(kept_ident, kept_game and kept_game.title, gen)
+    end
     publish()
   end)
 end
@@ -715,15 +800,6 @@ end
 -- X on GAMES jumps to the next letter that has games ("#", then A to Z,
 -- wrapping), from the letter of the focused game. The host's window gives
 -- each letter's first offset with every page.
-local LETTERS = { "#" }
-for c = string.byte("A"), string.byte("Z") do LETTERS[#LETTERS + 1] = string.char(c) end
-
-local function letter_of(title)
-  local c = string.upper(string.sub(title or "", 1, 1))
-  if c >= "A" and c <= "Z" then return c end
-  return "#"
-end
-
 local function jump_letter()
   if page.letters_filter ~= FILTERS[filter_i].id then return true end
   local letters = page.letters or {}
@@ -844,6 +920,8 @@ function on_text(text)
 end
 
 function on_input(cmd)
+  -- The player acting stops a look for a moved game: they chose instead.
+  page.following = nil
   if typing then return typing_input(cmd) end
   if cmd == "tab" and not in_menu then return start_typing() end
   if cmd == "sort" and tab == 1 and not in_menu then
@@ -888,6 +966,8 @@ end
 -- after on_activate, so a click on a tab or rail leaves focus on that tab's
 -- rail, which publishes nothing playable. Hovering a tab does nothing.
 local function focus_hit(id, activate)
+  -- Pointing stops a look for a moved game, as a press does.
+  page.following = nil
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
   if typing then
@@ -1140,7 +1220,7 @@ local function draw_games(grid)
     if im and not im.ready and not im.err then painted.covers[#painted.covers + 1] = im end
     local key = "cover|" .. i .. "|" .. tostring(game.id) .. "|" .. (im and im.ready and "i" or "")
     gfx.segment(key, draw_cover, grid, game, i, x, y, s.cw, s.ch)
-    if area == "shelf" and i == shelf_i and not in_menu and not typing then focus(grid, x, y, s.cw, s.ch) end
+    if area == "shelf" and i == shelf_i and not in_menu and not typing and not page.following then focus(grid, x, y, s.cw, s.ch) end
   end
   -- Info line: title, year, readiness word and one chip per system. The
   -- on-screen keys cover it while typing.

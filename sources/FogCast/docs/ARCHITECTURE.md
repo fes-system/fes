@@ -916,7 +916,9 @@ extensions directly (projected to `CoreMediaCapability` roles including
 to `misterTypedFiles`. A port may declare a slot for each of its core's menu
 entries. They share the one stream, and slots that differ only in the types
 they take are one selection. A scanned cartridge goes in the slot that lists
-its type. Tenfoot records the name when a file is picked, and the
+its type. A scanned cassette goes in the computer's tape unit
+(`protocol.FolderTapeFor`), within the unit's size bounds and under its file
+name, which also picks the model that loads it (a ZX80 `.o`). Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first
@@ -2897,7 +2899,7 @@ theme's own colour that reads there takes its place. The built-in first-run
 setup rooms (`example.setup-controllers`, `example.setup-network`,
 `example.setup-update`, `example.setup-start`, `example.setup-systems`,
 `example.setup-folders`, `example.setup-ready`) also inherit the active
-theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`), which the room dispatch (`runLauncherActionForDestinationLocked` in `ui/tenfoot/room_destination.go`) hands to `runSetupActionLocked`; the Network step's `setup_static` opens Settings › Network there: Controls, Network only without a wired address, Update, Start, the guided steps (Games folders, then Pick your systems unless offline), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, unticked); it reads `library.scan_status` `by_system` game counts (again every 2 s while the scan runs, until the person changes a tick), shows each row's count, lists the rows with games first and, when any games were found, ticks only those rows; ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+theme, draw on the same `retro` grid through the stdlib `setup` module, and route their text through `room.ink`. Tenfoot moves between them on the `setup_*` actions (`ui/tenfoot/setup.go`), which the room dispatch (`runLauncherActionForDestinationLocked` in `ui/tenfoot/room_destination.go`) hands to `runSetupActionLocked`; the Network step's `setup_static` opens Settings › Network there: Controls, Network only without a wired address, Update, Start, the guided steps (Games folders, then Pick your systems unless offline), Ready. Pick your systems lists the catalog's ready cores a family a row from `catalog.snapshot`, saying for each whether it needs no system file, brings a free one from the catalog (`firmware`, named with its licence) or needs the owner's ROM files (`firmware_file`, unticked, unless `firmware_on_kit` says the kit already holds a ROM for that core, as its kit software does for the Spectrum); it reads `library.scan_status` `by_system` game counts (again every 2 s while the scan runs, until the person changes a tick), shows each row's count, lists the rows with games first and, when any games were found, ticks only those rows; ticked rows queue `catalog.install_core` for each core and `catalog.install_starter_game` for the family's systems' starter games, then show each row's job progress; the step is done only when every queued job has ended, and a row with a failed job shows Failed only then. A failure names its row and reason on the screen (and in the room log) and offers Try again, which queues the failed rows once more. While one is open, `Tick` publishes `room.setup_status()` (`ui/tenfoot/setup_status.go`) every 500 ms and grows the data partition once through the host's storage expand, before any update blocks it; the Update step's `setup_update` runs kit software, then the system image, then the installed cores' updates. An unfinished first run saves its step in `tenfoot.json` so a restart reopens it ([kit-launcher.md](kit-launcher.md)). The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
@@ -4251,8 +4253,10 @@ local cartridge selections are resolved into host
 catalog entries through `POST /api/v1/library/local-core-entry`, then use the
 host session launch and Stop paths. Every request names the installed package.
 For a scanned folder game (any system, including starter games), tenfoot picks
-the installed core whose package boots one cartridge image (the kit inventory's
-`cartridge` flag, `corepackage.TakesCartridge`) and which plays the game's
+the installed core whose package boots one cartridge image or loads a
+cassette (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
+or `protocol.FolderTapes`, a computer's cassette unit such as the ZX81's `.p`
+and `.o` or the Spectrum's tapes and snapshots) and which plays the game's
 system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
 `internal/systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
@@ -6395,6 +6399,15 @@ mounted formats separately in top-level `media_units`. Those observations
 only supply artwork. Live swaps still require the existing package contracts.
 The focused picker uses the selected slot's interface to choose its illustration.
 
+The Atari 520ST, Amiga 500, 500+, 600 and 1200, and PC XT, 286, 386 and
+P5 have model badges and removable drive icons. The specific core ID takes
+precedence over the catalog family for these cases. Amiga and PC share a
+floppy interface. The Amiga shows two 3½-inch drives as DF0: and DF1:,
+while the PC shows A: and B: with 3½-inch and 5¼-inch media respectively.
+The XT has one 5¼-inch drive. An inserted PC CD-ROM has its own icon.
+Empty drives lose their surround icons and keep their picker illustrations.
+These cases do not enable a guest keyboard or Programming mode.
+
 The machine surround shows an F12 Menu key below the left badge while
 playing with controls available. On a capable native display the media
 picker shows the sequence X Keyboard → F Programming (X then Y on a pad).
@@ -7354,8 +7367,11 @@ FesOS's `ProgramBackend.handleGameReleases`), so a launchable bare-machine row
 returned by `library.window{by_game = true}` still resolves as Ready in Home
 and Game Info. The `play_on` stdlib module pairs each
 release with the installed cores that run it (a core-package release's own
-`core_id`, else every core whose catalog `system` is the release's system)
-and remembers the core last picked per system in the room's store.
+`core_id`; an arcade game's `arcade_core`, the core its MRA names as the host
+last read it (`fogcast.Service.ArcadeCoreOf`, no file read per request), so
+each arcade set offers only its own core; else every core whose catalog
+`system` is the release's system) and remembers the core last picked per
+system in the room's store.
 
 ### Managed native pc386 recordings
 
@@ -7581,6 +7597,33 @@ unit-tested across `libmister-runtime` and FogCast; exact-head DE10/DE25
 software HIL runs on top of the PR #692 MPU-401 `.fcore` packages (and
 `DefaultBindNames` `"soundfonts"` takes effect in the next rootfs image build).
 
+### DE25 PC386 paravirtualized Ethernet frame ring
+
+DE25 `fes.pc386` packages declaring optional `fes.fabric.pc386-net` `1.0` expose
+a paravirtualized Ethernet frame ring (`0x300`–`0x30F`, IRQ 10, HPS DDR window
+`0x025A0000`–`0x025BFFFF`, 16-slot TX/RX rings, paired with the Crynwr DOS
+packet driver `FESPKT.COM`):
+
+```text
+hostclient / internal/hostapi (GET/PUT /api/v1/settings/net)
+  -> fogcast.Service ([net] mode/remote/listen_port/mac in fogcast.toml)
+  -> LibraryMachineBinding.Net -> X-FogCast-Net-* launch headers
+  -> misterruntime (gated on protocol.DeclaresPc386Net)
+  -> mister-runtime Pc386NetService (off | nat | ipx_client | ipx_server | udp_l2)
+```
+
+Supported modes:
+- `off`: NIC disabled (`0x300` reads `0xFF`, zero DDR writes).
+- `nat`: User-mode Ethernet/ARP/DHCP (`10.0.2.15/24`, router `10.0.2.2`, DNS
+  `10.0.2.3` forwarded to `/etc/resolv.conf` or `1.1.1.1`), local ICMP echo on
+  `10.0.2.2`/`10.0.2.3` (plus unprivileged `SOCK_DGRAM` `IPPROTO_ICMP` with
+  graceful fallback), and non-blocking UDP/TCP NAT flows.
+- `ipx_client`: Wire-compatible DOSBox `IPXNET` UDP client translating Ethernet
+  II (`0x8137`), raw Novell 802.3, and 802.2 LLC IPX frames with automatic MAC ↔
+  assigned node rewriting.
+- `ipx_server`: Wire-compatible DOSBox `IPXNET` UDP hub serving up to 16 remote
+  peers plus the local guest simultaneously.
+- `udp_l2`: Raw Ethernet frames tunneled directly over UDP between two peers.
 ### PC386 COM1 serial bridge, virtual Hayes modem, and TCP null-modem
 
 DE25 `fes.pc386` packages declaring the optional `fes.fabric.pc386-serial` `1.0`

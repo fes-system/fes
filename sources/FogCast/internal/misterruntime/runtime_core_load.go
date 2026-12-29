@@ -360,7 +360,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	// A linked ROM with cards still needs the library game that owns the
 	// model settings. Only an initial disk can accompany it.
 	modelSlots := model && staged.SlotComposition != nil && staged.ROMLink != nil && machine != nil &&
-		machine.Disk == nil && len(machine.Floppies) == 0 && machine.CD == nil && machine.MidiEnabled == nil && machine.SoundFont == nil
+		machine.Disk == nil && len(machine.Floppies) == 0 && machine.CD == nil && machine.MidiEnabled == nil && machine.SoundFont == nil && machine.Serial == nil && machine.Net == nil
 	if machine != nil && (libraryID == "" || (composed && !modelSlots) || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !disksOnly && !gd && !m3 && !nds) ||
 		(staged.ROMLink != nil && !model && (staged.FirmwarePath == "" || !(pcxt || disksOnly)))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
@@ -371,7 +371,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if machine != nil && machine.Disk != nil && !protocol.DeclaresAtaDisk(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "package declares no hard disk", Phase: "admission"}
 	}
-	if machine != nil && staged.InitialMedia != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil || machine.MidiEnabled != nil || machine.SoundFont != nil || machine.Serial != nil || staged.InitialMedia.GameID != machine.GameID) {
+	if machine != nil && staged.InitialMedia != nil && (machine.Disk != nil || len(machine.Floppies) != 0 || machine.CD != nil || machine.MidiEnabled != nil || machine.SoundFont != nil || machine.Serial != nil || machine.Net != nil || staged.InitialMedia.GameID != machine.GameID) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "initial media does not match the library game binding", Phase: "admission"}
 	}
 	if machine != nil && len(machine.Floppies) != 0 && !protocol.DeclaresPcFloppy(staged.Descriptor) {
@@ -382,6 +382,9 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	}
 	if machine != nil && machine.Serial != nil && machine.Serial.Mode != "off" && !protocol.DeclaresPc386Serial(staged.Descriptor) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "package declares no pc386 serial bridge", Phase: "admission"}
+	}
+	if machine != nil && machine.Net != nil && machine.Net.Mode != "off" && !protocol.DeclaresPc386Net(staged.Descriptor) {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "package declares no pc386 paravirt Ethernet interface", Phase: "admission"}
 	}
 	disk, diskErr := r.resolveStagedDisk(machine, protocol.AtaDiskMaxBytesFor(staged.Descriptor))
 	if diskErr != nil {
@@ -410,6 +413,20 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 				Remote:     machine.Serial.Remote,
 				ListenPort: machine.Serial.ListenPort,
 				TurboBaud:  machine.Serial.TurboBaud,
+			}
+		}
+	}
+	var netCfg *netRequest
+	if machine != nil && machine.Net != nil {
+		if !machine.Net.Valid() {
+			return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "net binding is invalid", Phase: "admission"}
+		}
+		if machine.Net.Mode != "off" {
+			netCfg = &netRequest{
+				Mode:       machine.Net.Mode,
+				Remote:     machine.Net.Remote,
+				ListenPort: machine.Net.ListenPort,
+				Mac:        machine.Net.Mac,
 			}
 		}
 	}
@@ -535,7 +552,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		if pcxtInitial && machine != nil {
 			m := staged.InitialMedia
 			initial := &InitialMediaRequest{Path: m.Path, Size: uint32(m.Size), Unit: m.Unit, DataRoot: MediaDataRoot, GameID: m.GameID, BaseMediaID: m.BaseMediaID}
-			response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, nil, initial, nil, nil, nil, nil)
+			response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, nil, initial, nil, nil, nil, nil, nil)
 			r.noteDispatch("load_library_core", callErr == nil)
 		} else if pcxtInitial {
 			response, callErr = r.loadInitialCore(operationOwner, staged)
@@ -631,7 +648,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		response, callErr = r.control.(model3Control).LoadModel3Core(operationOwner, staged.Directory, staged.PackageID, m3Path, CoreDataRoot, machine.GameID)
 		r.noteDispatch("load_model3_core", callErr == nil)
 	} else if machine != nil {
-		response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, disk, nil, floppies, cd, midi, serial)
+		response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, disk, nil, floppies, cd, midi, serial, netCfg)
 		r.noteDispatch("load_library_core", callErr == nil)
 	} else if libraryID != "" {
 		response, callErr = r.control.(protocol2LibraryControl).LoadLibraryCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot)

@@ -369,7 +369,7 @@ def main():
     original_files = pc.component_files
 
     def component_files(sources, model):
-        files, derivation = original_files(sources, model)
+        files, derivation = original_files(sources, model, mlab_to_m20k=False)
         if core:
             component = "fes_de25_pc386_standard_hw.tcl"
             for name, data in core.items():

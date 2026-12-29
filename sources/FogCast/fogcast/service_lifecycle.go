@@ -251,6 +251,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		misterBootROMs:           config.Firmware.Mister,
 		midiEnabled:              config.Midi.Enabled,
 		midiSoundFont:            config.Midi.SoundFont,
+		net:                      config.Net,
 		serial:                   config.Serial,
 		catalogAdmission:         make(chan struct{}, 1),
 	}

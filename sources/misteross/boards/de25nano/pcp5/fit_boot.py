@@ -202,7 +202,7 @@ def stage(args, profile, replay):
     standard_board = board.component_files
 
     def component(sources, model):
-        files, derived = standard(sources, model)
+        files, derived = standard(sources, model, mlab_to_m20k=False)
         return add_core(files, derived, core, derivations, diagnostic_classification=fit.BOOT_CLASS)
 
     def board_component(spec, sources, *, model=None):
