@@ -1505,3 +1505,59 @@ func TestCoreScreenStartPressedWhileTheListRereadsStartsTheGame(t *testing.T) {
 		t.Fatalf("start after the reread = %+v", started)
 	}
 }
+
+// A start kept for the reread is for that game: another title that takes its
+// row (a rescan removed it) is not started, and a move cancels the start.
+func TestCoreScreenStartKeptForTheRereadIsForThatGame(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after func(r *Instance, svc *gatedGames)
+	}{
+		{"game removed by a rescan", func(r *Instance, svc *gatedGames) {
+			svc.mu.Lock()
+			svc.games = []hostclient.Game{
+				machineEntry("gb-machine", "mister.gameboy", ""),
+				{ID: "gb-beta", Title: "Beta Racer", System: "gb", RootOnline: true, State: "available"},
+			}
+			svc.mu.Unlock()
+		}},
+		{"moved up to the machine row", func(r *Instance, _ *gatedGames) { r.Input("up") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &gatedGames{fakeServices: &fakeServices{games: []hostclient.Game{
+				machineEntry("gb-machine", "mister.gameboy", ""),
+				{ID: "gb-alpha", Title: "Alpha Rally", System: "gb", RootOnline: true, State: "available"},
+			}}}
+			local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.gameboy", PackageID: coreZXID, Cartridge: true}}}
+			r := loadCoreScreen(t, svc, "", "mister.gameboy", Options{Local: local, CorePresentations: gameBoyPresentations})
+			stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+			gate := make(chan struct{})
+			svc.mu.Lock()
+			svc.gate = gate
+			svc.mu.Unlock()
+			r.Resume()
+			stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Alpha Rally") })
+			r.Input("select")
+			tc.after(r, svc)
+			svc.mu.Lock()
+			svc.gate = nil
+			svc.mu.Unlock()
+			close(gate)
+			want := "Alpha Rally"
+			if tc.name == "game removed by a rescan" {
+				want = "Beta Racer"
+			}
+			stepUntil(t, r, func(f Frame) bool { return frameHas(f, want) })
+			frames := 0
+			stepUntil(t, r, func(Frame) bool {
+				for _, a := range r.TakeActions() {
+					if a.Kind == ActionLaunchCartridge || a.Kind == ActionLaunch {
+						t.Fatalf("started %+v", a)
+					}
+				}
+				frames++
+				return frames > 30
+			})
+		})
+	}
+}
