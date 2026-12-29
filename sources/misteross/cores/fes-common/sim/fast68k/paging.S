@@ -96,7 +96,7 @@ tables:
     lea     0x100(%a2),%a2
     dbra    %d2,1b
     rts
-| d0: the descriptor for d1, not yet valid. Copyback, or for some pages not cached.
+| d0: the descriptor for d1, not yet valid. Copyback, but some pages are not cached.
 entry:
     move.l  %d1,%d0
     lsr.l   %d6,%d0
@@ -120,7 +120,14 @@ entry:
     blo     4f
     or.w    #0x60,%d0
     bclr    #5,%d0
-4:  rts
+4:  move.l  %d1,-(%sp)                 | and some written through
+    lsr.l   %d6,%d1
+    and.w   #0x1F,%d1
+    cmp.w   #10,%d1
+    bne     5f
+    bclr    #5,%d0
+5:  move.l  (%sp)+,%d1
+    rts
 | a3: where the descriptor of a0 is in the user's tables. Changes d0.
 where:
     lea     UROOT+0x1000,%a3

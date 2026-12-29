@@ -222,7 +222,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         end else if (!xhold && !n_latched) begin n_latched <= 1'b1; n_la <= opa_r; n_lb <= opb_r; n_ls <= sfv; end
         if (flush || rst) n.v <= 1'b0;
     end
-    logic [63:0] n_line; logic n_direct, n_nc, n_split, n_fault, n_late; logic [31:0] n_data, fault_at; logic [31:12] n_page, n_page4; logic [15:0] fault_ssw; logic [3:0] n_hit_e, n_hit_o;
+    logic [63:0] n_line; logic n_direct, n_nc, n_wt, n_split, n_fault, n_late; logic [31:0] n_data, fault_at; logic [31:12] n_page, n_page4; logic [15:0] fault_ssw; logic [3:0] n_hit_e, n_hit_o;
     logic [31:0] n_raw, n_load;
     function automatic logic [31:0] fv(input fwd_t f, input logic [4:0] r);
         case (f)
@@ -239,12 +239,12 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     end
 
     // EX ------------------------------------------------------------------------------------
-    typedef struct packed {logic nc, split; logic [31:12] page, page4; logic [3:0] he, ho; logic fault, late; logic [31:0] at; logic [15:0] ssw;} way_t;
+    typedef struct packed {logic nc, wt, split; logic [31:12] page, page4; logic [3:0] he, ho; logic fault, late; logic [31:0] at; logic [15:0] ssw;} way_t;
     way_t xi, wi;
     logic [31:0] alu_r, md_r; logic fn, fv_, fc, fzo, fzu, fxw, md_n, md_z, md_v, md_c, md_x, md_t; logic cond, md_done, md_kept, md_go, md_busy, w_wait;
     always_ff @(posedge clk) if (!xhold) begin
         x <= n; x.v <= n.v && !mhold && !flush && !rst; xl <= nl; x_upd <= n_upd;
-        xi <= '{nc: n_nc, split: n_split, page: n_page, page4: n_page4, he: n_hit_e, ho: n_hit_o, fault: n_fault, late: n_late, at: fault_at, ssw: fault_ssw};
+        xi <= '{nc: n_nc, wt: n_wt, split: n_split, page: n_page, page4: n_page4, he: n_hit_e, ho: n_hit_o, fault: n_fault, late: n_late, at: fault_at, ssw: fault_ssw};
         x_a <= n.u.a == S_MEM ? n_load : n.u.a == S_REG ? (n_latched ? n_la : opa_r) : n.u.imm;
         x_b <= n.u.b == S_MEM ? n_load : n.u.b == S_IMM ? n.u.imm : n_latched ? n_lb : opb_r;
         x_plain <= n.u.a == S_MEM && n.u.op == A_MOVE && n.u.wl; x_slow <= n.u.op[5];
@@ -329,8 +329,8 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     assign learn_ctr = !w.pmark || w.u.br == B_ALWAYS || w.u.br == B_IND ? 2'd2 + 2'(w.u.br != B_COND) : w_taken ? w.pctr + 2'(w.pctr != 2'd3) : w.pctr - 2'(w.pctr != 2'd0);
 
     fast68k_mem mem (.clk, .rst, .ag_at, .ag_at4, .hold_a, .hold_m, .m_st(m.u.st), .ml, .n_v(n.v), .n_ld(n.u.ld), .n_st(n.u.st), .n_probe(n.u.probe), .nl, .quiet(!x.v && !w.v && !y_st), .flush, .xhold, .busy(mhold),
-        .n_line, .n_direct, .n_data, .n_hit_e, .n_hit_o, .n_nc, .n_page, .n_page4, .n_split, .n_fault, .n_late, .fault_at, .fault_ssw,
-        .w_st(w.v && w.u.st && !w.u.probe && !w_exc), .w_nc(wi.nc), .w_split(wi.split), .wl, .w_page(wi.page), .w_page4(wi.page4), .w_hit_e(wi.he), .w_hit_o(wi.ho), .w_data(w_res), .w_wait,
+        .n_line, .n_direct, .n_data, .n_hit_e, .n_hit_o, .n_nc, .n_wt, .n_page, .n_page4, .n_split, .n_fault, .n_late, .fault_at, .fault_ssw,
+        .w_st(w.v && w.u.st && !w.u.probe && !w_exc), .w_nc(wi.nc), .w_wt(wi.wt), .w_split(wi.split), .wl, .w_page(wi.page), .w_page4(wi.page4), .w_hit_e(wi.he), .w_hit_o(wi.ho), .w_data(w_res), .w_wait,
         .mmu, .sup(tsup), .treq, .taddr, .tack, .tfault, .tany, .tpage, .cmd, .cmd_op, .cmd_scope, .cmd_at, .cmd_s, .cmd_done, .mmusr(cmd_sr), .look, .look_nc,
         .d_req, .d_we, .d_addr, .d_wdata, .d_ack, .d_valid, .d_data, .u_req, .u_we, .u_addr, .u_size, .u_wdata, .u_ack, .u_err, .u_rdata);
     assign retired = w.v && w.last && !xhold;

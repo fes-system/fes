@@ -43,6 +43,8 @@ runs what is rare or privileged, step by step through the same pipeline.
   access error; on a write it is ignored, because the instruction has already finished.
 - **Which memory is cached.** `look` shows a physical page. Answer in the same clock with
   `look_nc` high to keep it out of the data cache, whatever the tables say.
+- **Write-through.** Without translation, and in pages that are not copyback, every store also
+  goes out through `u_*`, one at a time. Fast software needs copyback pages, as on a real 68040.
 - **Other masters.** Nothing watches the memory. Software has to push or invalidate the
   caches around DMA, as on a real 68040 without snooping.
 - **Interrupts** are autovectored.

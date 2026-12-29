@@ -99,8 +99,8 @@ module fast68k_slow import fast68k_pkg::*; (
     // Bounds
     logic [31:0] cr, cl, ch, d1, d2; logic eq;
     always_ff @(posedge clk) begin
-        t <= start ? 8'd1 : {t[6:0], 1'b0}; done <= 1'b0; product <= 1'b0;
-        if (start) begin pa <= a; pb <= b; k <= imm; ps <= sz; po <= op; px <= xi; pz <= zi; zs <= 1'b0; zov <= 1'b0; trap <= 1'b0; live <= 1'b1; end
+        t <= start ? 8'd1 : {t[6:0], 1'b0}; done <= 1'b0;                 // the result stays: a store may keep EX waiting
+        if (start) begin product <= 1'b0; pa <= a; pb <= b; k <= imm; ps <= sz; po <= op; px <= xi; pz <= zi; zs <= 1'b0; zov <= 1'b0; trap <= 1'b0; live <= 1'b1; end
         bph <= po == A_NBCD ? 4'd0 : pb[7:4]; bqh <= po == A_NBCD ? pb[7:4] : pa[7:4]; lo_q <= lo;
         if (live) case (po)
             A_MULU, A_MULS, A_MULL, A_MULLS, A_MULQ, A_MULQS: begin

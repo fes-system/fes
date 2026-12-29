@@ -9,6 +9,9 @@
 // "writable" once a write has been allowed and the page's M bit is set. Changing the MMU's registers or PFLUSH
 // forgets the names, not the lines. The two banks of tags hold even and odd lines, so an access may straddle two.
 //
+// A page that is not copyback is written through: its lines never count as writable, so every store there comes to be
+// translated, and then goes into the line and to memory. With no translation at all the address is known without that.
+//
 // Everything that misses waits until all older instructions have retired, so accesses past the cache and table
 // searches are never made for an instruction that is thrown away.
 module fast68k_mem import fast68k_pkg::*; (
@@ -22,10 +25,10 @@ module fast68k_mem import fast68k_pkg::*; (
     output logic         busy,                                       // M2 and before stand still
     output logic [63:0]  n_line, output logic n_direct, output logic [31:0] n_data,    // n_direct: the operand came past the cache
     output logic [3:0]   n_hit_e, n_hit_o,
-    output logic         n_nc, output logic [31:12] n_page, n_page4, output logic n_split,
+    output logic         n_nc, n_wt, output logic [31:12] n_page, n_page4, output logic n_split,    // n_wt: also to memory
     output logic         n_fault, n_late, output logic [31:0] fault_at, output logic [15:0] fault_ssw,
     // W: a store
-    input  logic         w_st, w_nc, w_split, input loc_t wl, input logic [31:12] w_page, w_page4, input logic [3:0] w_hit_e, w_hit_o, input logic [31:0] w_data,
+    input  logic         w_st, w_nc, w_wt, w_split, input loc_t wl, input logic [31:12] w_page, w_page4, input logic [3:0] w_hit_e, w_hit_o, input logic [31:0] w_data,
     output logic         w_wait,
     // Translations for fetch
     input  mmu_t         mmu, input logic sup,
@@ -79,7 +82,7 @@ module fast68k_mem import fast68k_pkg::*; (
         end
     end
     // A refill lets M2 go on as soon as its own bytes are there; the next miss waits until the line is complete.
-    logic resumed, ready; assign busy = n_miss || (s != S_IDLE && !(s == S_FILL && resumed) && s != S_END);
+    logic resumed, ready, n_wt_q; assign busy = n_miss || (s != S_IDLE && !(s == S_FILL && resumed) && s != S_END);
     // Translation ----------------------------------------------------------------------------
     typedef enum logic [1:0] {W_DATA, W_CODE, W_TEST} who_t;
     who_t who; logic [31:12] va; logic vs, vw; logic second;
@@ -103,7 +106,7 @@ module fast68k_mem import fast68k_pkg::*; (
     end
     assign ttr = tt0 ? ta : tb;
     // Without translation fetch gets its answer at once.
-    logic tack_q, sv;
+    logic tack_q, sv; assign n_wt = n_wt_q || plain_d;
     assign tack = treq && plain_i && !sv || tack_q; assign tpage = plain_i ? taddr[31:12] : pa; assign tany = plain_i || pany; 
     // Table search
     logic [1:0] level; logic wp; logic [31:0] desc, want; logic [31:2] pra; logic [3:0] prd_hit; logic indirect, werr; logic is_test;
@@ -119,7 +122,7 @@ module fast68k_mem import fast68k_pkg::*; (
     always_comb for (int i = 0; i < 4; i++) begin valid[i] = pq[i][line[5]][20]; hits[i] = valid[i] && pq[i][line[5]][19:0] == line[31:12]; dirt[i] = dirty[i][line[5]] && valid[i]; end
     // Single accesses past the cache: one engine for stores from W and for reads and descriptors.
     logic swe, ssplit, sdone, serr, sst; logic [31:0] sat, sdata; logic [31:12] spage4; logic [1:0] ssz, sn; logic [31:0] sgot;
-    assign w_wait = w_st && w_nc && sv;
+    assign w_wait = w_st && (w_nc || w_wt) && sv;
     wire [1:0] slast = ssz == 2'd2 ? 2'd3 : ssz;
     wire [12:0] sbyte = {1'b0, sat[11:0]} + 13'(sn);
     assign u_req = sv; assign u_we = swe; assign u_size = ssplit ? 2'd0 : ssz;
@@ -132,8 +135,9 @@ module fast68k_mem import fast68k_pkg::*; (
             sgot <= ssplit ? {sgot[23:0], u_rdata[7:0]} : u_rdata; serr <= u_err || (serr && sn != 0); sn <= sn + 2'd1;
             if (!ssplit || sn == slast) begin sv <= 1'b0; sdone <= !sst; end
         end
-        if (w_st && w_nc && !sv && !xhold) begin
-            sv <= 1'b1; sst <= 1'b1; swe <= 1'b1; sat <= {w_page, wl.addr[11:0]}; spage4 <= w_page4; ssz <= wl.sz; ssplit <= w_split; sdata <= w_data; sn <= '0;
+        if (w_st && (w_nc || w_wt) && !sv && !xhold) begin
+            sv <= 1'b1; sst <= 1'b1; swe <= 1'b1; sat <= {plain_d ? wl.addr[31:12] : w_page, wl.addr[11:0]}; spage4 <= plain_d ? wl.page4 : w_page4; ssz <= wl.sz;
+            ssplit <= plain_d ? wl.page4 != wl.addr[31:12] : w_split; sdata <= w_data; sn <= '0;
         end else if (sgo && !sv) begin
             sv <= 1'b1; sst <= 1'b0; swe <= sgo_we; sat <= sgo_at; spage4 <= pa; ssz <= sgo_sz; ssplit <= sgo_split; sdata <= sgo_data; sn <= '0;
         end
@@ -150,6 +154,7 @@ module fast68k_mem import fast68k_pkg::*; (
         end
     end
     wire st_now = w_st && !w_nc && !xhold;
+    wire thru = cm == 2'd0 && !plain_d;
     wire fill_we = s == S_FILL && got > wn && !st_now;
     wire kill = s == S_EVICT && n4 == 3'd0;                          // the old line is no longer to be found
     wire sweeping = s == S_BOOT || s == S_FLUSH;
@@ -166,7 +171,7 @@ module fast68k_mem import fast68k_pkg::*; (
         vwe = sweeping ? 4'hF : kill ? 4'b0001 << way : rename ? (fill_we ? 4'b0001 << way : hits) : forget ? drop : 4'd0;
         vbank = sweeping ? 2'b11 : 2'b01 << line[5];
         for (int b = 0; b < 2; b++) vwa[b] = sweeping ? sweep : line[11:6];
-        vwd = {!sweeping && !forget && !kill, pany, vs, vw || pm && !pw, lva};
+        vwd = {!sweeping && !forget && !kill, pany, vs, (vw || pm && !pw) && !thru, lva};
         // physical tags
         pwe = s == S_BOOT ? 4'hF : fill_we && wn == 3'd3 ? 4'b0001 << way : forget ? drop : kill ? 4'b0001 << way : 4'd0;
         pbank = s == S_BOOT ? 2'b11 : 2'b01 << line[5]; pwa = s == S_BOOT ? sweep : line[11:6];
@@ -176,7 +181,7 @@ module fast68k_mem import fast68k_pkg::*; (
         for (int b = 0; b < 2; b++) begin
             dwa[b] = s == S_BOOT ? sweep : kill || forget ? line[11:6] : desc_we ? pra[11:6] : wl.addr[5] == 1'(b) ? wl.oi[11:6] : wl.ei[11:6];
             dwe[b] = s == S_BOOT ? 4'hF : kill || forget ? (line[5] == 1'(b) ? (forget ? drop : 4'b0001 << way) : 4'd0) : desc_we ? (pra[5] == 1'(b) ? prd_hit : 4'd0) :
-                st_now ? (wl.oi[5] == 1'(b) && wl.be[3:0] != 0 ? w_hit_o : 4'd0) | (wl.ei[5] == 1'(b) && wl.be[7:4] != 0 ? w_hit_e : 4'd0) : 4'd0;
+                st_now && !w_wt ? (wl.oi[5] == 1'(b) && wl.be[3:0] != 0 ? w_hit_o : 4'd0) | (wl.ei[5] == 1'(b) && wl.be[7:4] != 0 ? w_hit_e : 4'd0) : 4'd0;
         end
         // translations
         twe = sweeping ? 2'b11 : s == S_GOT && who != W_TEST ? 2'b01 << lru : 2'b00; twa = sweeping ? sweep : va[17:12];
@@ -218,7 +223,7 @@ module fast68k_mem import fast68k_pkg::*; (
         if (!hold_m) begin
             for (int i = 0; i < 4; i++) n_q[i] <= dq[i];
             n_hit_o <= match[ml.oi[5]]; n_hit_e <= match[ml.ei[5]];
-            ok <= 1'b0; n_direct <= 1'b0; n_nc <= 1'b0; n_fault <= 1'b0; n_late <= 1'b0; n_split <= 1'b0;
+            ok <= 1'b0; n_direct <= 1'b0; n_nc <= 1'b0; n_wt_q <= 1'b0; n_fault <= 1'b0; n_late <= 1'b0; n_split <= 1'b0;
         end
         case (s)
             S_BOOT, S_FLUSH: begin
@@ -322,15 +327,15 @@ module fast68k_mem import fast68k_pkg::*; (
                 end else if (n_nc) begin                              // an operand on two pages, of which one is not cached
                     if (second) n_page4 <= pa; else n_page <= pa;
                     scope <= 2'd1; push_it <= 1'b1; s <= S_CL;
-                end else if (cm[1] || look_nc || !mmu.dc) begin
+                end else if (cm[1] || look_nc || !mmu.dc || (thru && n_st && split)) begin
                     n_nc <= 1'b1; n_page <= pa; n_split <= split; s <= split ? S_PAGE1 : S_SINGLE;
-                end
+                end else if (thru && n_st) begin n_wt_q <= 1'b1; n_page <= pa; end
             end
             S_PAGE1: begin va <= nl.addr[31:12]; line[11:5] <= nl.oi[11:5]; second <= 1'b0; s <= S_TR; end
             S_PAGE2: begin va <= nl.page4; line[11:5] <= nl.ei[11:5]; second <= 1'b1; s <= S_TR; end
             S_FIND1: begin
                 way <= pick; victim <= victim + 2'd1;
-                asked <= 1'b0; got <= '0; n4 <= '0; wn <= '0; evict <= dirt[pick]; first <= need_o && in_o ? nl.oi[4:3] : nl.ei[4:3]; resumed <= 1'b0; reread <= 1'b0; wok <= vw || (pm && !pw); wb_line <= {pq[pick][line[5]][19:0], line[11:5]};
+                asked <= 1'b0; got <= '0; n4 <= '0; wn <= '0; evict <= dirt[pick]; first <= need_o && in_o ? nl.oi[4:3] : nl.ei[4:3]; resumed <= 1'b0; reread <= 1'b0; wok <= (vw || (pm && !pw)) && !thru; wb_line <= {pq[pick][line[5]][19:0], line[11:5]};
                 s <= S_EVICT;
                 if (hits != 0) begin
                     s <= S_FIN0;

@@ -352,6 +352,57 @@ start:
     move.l  P+0x3018,%d1
     want    l, 0x13572468, %d1
 
+    test    17                      | copyback and write-through, seen by a page that is not cached
+    page    V, P+0x021
+    page    V+0x1000, P+0x061
+    lea     P,%a1
+    move.l  #0x10101010,V+0x800
+    cpusha  %dc
+    move.l  V+0x800,%d1
+    addq.l  #1,V+0x800
+    btst    #7,CONFIG
+    beq     1f
+    want    l, 0x10101010, V+0x1800     | still in the cache
+1:  cpusha  %dc
+    want    l, 0x10101011, V+0x1800
+    page    V, P+0x001
+    ptest   w, 5, V, P+0x011
+    move.l  V+0x800,%d1
+    addq.l  #1,V+0x800
+    want    l, 0x10101012, V+0x1800
+    move.b  #0x77,V+0x801
+    move.w  #0x5566,V+0x81F             | in two lines
+    want    l, 0x10771012, V+0x1800
+    want    w, 0x5566, V+0x181F
+    want    l, 0x10771012, V+0x800
+    cinvp   %dc,(%a1)                   | loses nothing
+    want    l, 0x10771012, V+0x800
+    want    w, 0x5566, V+0x81F
+    ptest   r, 5, V, P+0x011
+    page    V+0x1000, P+0x3001          | over the end of the page
+    page    V+0x2000, P+0x3061
+    page    V+0x3000, P+0x061
+    move.l  #0x89ABCDEF,V+0xFFD
+    want    b, 0xEF, V+0x2000
+    want    b, 0x89, V+0x3FFD
+    want    l, 0x89ABCDEF, V+0xFFD
+    page    V+0x1000, P+0x3021          | half of it copyback
+    move.l  #0x13243546,V+0xFFD
+    want    l, 0x13243546, V+0xFFD
+    want    b, 0x13, V+0x3FFD
+    cpusha  %dc
+    want    b, 0x46, V+0x2000
+    move.l  #0x0000C000,%d0             | write-through by a transparent register
+    movec   %d0,%dtt0
+    move.l  P+0x900,%d1
+    move.l  #0x24682468,P+0x900
+    want    l, 0x24682468, P+0x900
+    move.l  #0x0000C060,%d0
+    movec   %d0,%dtt0
+    want    l, 0x24682468, P+0x900
+    moveq   #0,%d0
+    movec   %d0,%dtt0
+
     test    16                      | pages of 8 Kbytes
     lea     PAGES,%a0
     moveq   #0,%d0
@@ -385,6 +436,17 @@ start:
 
     moveq   #0,%d0
     movec   %d0,%tc
+    test    18                      | no translation: write-through
+    cpusha  %bc
+    lea     P,%a1
+    move.l  P+0xFFC,%d1
+    move.l  P+0x1000,%d1
+    move.l  #0xFEDCBA98,P+0xFFD
+    addq.w  #1,P+0xFFE
+    cinvp   %dc,(%a1)
+    lea     P+0x1000,%a1
+    cinvp   %dc,(%a1)
+    want    l, 0xFEDCBB98, P+0xFFD
     move.w  #1,DONE
     bra     .
 
