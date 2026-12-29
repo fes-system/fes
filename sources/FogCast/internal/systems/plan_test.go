@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -38,7 +39,7 @@ func planTree(t *testing.T, rels ...string) string {
 func TestPlanFolderSortsByFolderNameThenFileType(t *testing.T) {
 	root := planTree(t, "Genesis/sonic.md", "Genesis/streets.bin", "Genesis/zipped.zip",
 		"misc/zelda.nes", "mario.nes", "unknown.bin", "BIOS/tos.nes", ".hidden/x.nes")
-	plan := PlanFolder(t.Context(), root, planOrder, planExts, 100)
+	plan := PlanFolder(t.Context(), root, planOrder, planExts, 100, nil)
 	if len(plan.Systems) != 1 {
 		t.Fatalf("plan = %+v", plan)
 	}
@@ -53,7 +54,10 @@ func TestPlanFolderSortsByFolderNameThenFileType(t *testing.T) {
 	if plan.Unplaced != 3 {
 		t.Fatalf("unplaced = %d", plan.Unplaced)
 	}
-	if got := PlanFolder(t.Context(), filepath.Join(root, "missing"), planOrder, planExts, 100); len(got.Systems) != 0 || got.Unplaced != 0 {
+	if plan.Unknown != 0 || !slices.Equal(plan.LeftTypes, []string{".nes", ".bin"}) {
+		t.Fatalf("unknown = %d, left types %v", plan.Unknown, plan.LeftTypes)
+	}
+	if got := PlanFolder(t.Context(), filepath.Join(root, "missing"), planOrder, planExts, 100, nil); len(got.Systems) != 0 || got.Unplaced != 0 {
 		t.Fatalf("missing root planned %+v", got)
 	}
 }
@@ -61,7 +65,7 @@ func TestPlanFolderSortsByFolderNameThenFileType(t *testing.T) {
 func TestPlanFolderAddsTheRootOnlyWhenTheScannerWouldReadNothingElse(t *testing.T) {
 	// Loose NES games beside an NES folder: the whole root is NES's.
 	root := planTree(t, "NES/mario.nes", "zelda.nes", "Genesis/sonic.md")
-	plan := PlanFolder(t.Context(), root, planOrder, planExts, 100)
+	plan := PlanFolder(t.Context(), root, planOrder, planExts, 100, nil)
 	if len(plan.Systems) != 2 || plan.Unplaced != 0 {
 		t.Fatalf("plan = %+v", plan)
 	}
@@ -72,20 +76,20 @@ func TestPlanFolderAddsTheRootOnlyWhenTheScannerWouldReadNothingElse(t *testing.
 	// game.a26 at the top with Genesis/sonic.bin: adding the root for
 	// the Atari 2600 would read sonic.bin as an Atari game.
 	root = planTree(t, "game.a26", "Genesis/sonic.bin")
-	plan = PlanFolder(t.Context(), root, planOrder, planExts, 100)
+	plan = PlanFolder(t.Context(), root, planOrder, planExts, 100, nil)
 	if len(plan.Systems) != 1 || plan.Systems[0].System != protocol.SystemMegaDrive || plan.Unplaced != 1 {
 		t.Fatalf("atari beside genesis = %+v", plan)
 	}
 
 	// A zip anywhere outside the system's folder rules the root out too.
 	root = planTree(t, "zelda.nes", "pack.zip")
-	if plan = PlanFolder(t.Context(), root, planOrder, planExts, 100); len(plan.Systems) != 0 || plan.Unplaced != 2 {
+	if plan = PlanFolder(t.Context(), root, planOrder, planExts, 100, nil); len(plan.Systems) != 0 || plan.Unplaced != 2 {
 		t.Fatalf("loose beside a zip = %+v", plan)
 	}
 
 	// A folder of zipped games only is still that system's folder.
 	root = planTree(t, "NES/one.zip", "NES/two.zip")
-	plan = PlanFolder(t.Context(), root, planOrder, planExts, 100)
+	plan = PlanFolder(t.Context(), root, planOrder, planExts, 100, nil)
 	if len(plan.Systems) != 1 || plan.Systems[0].System != protocol.SystemNES || plan.Systems[0].GameCount != 2 || plan.Systems[0].Loose {
 		t.Fatalf("zipped nes = %+v", plan)
 	}
@@ -96,7 +100,7 @@ func TestPlanFolderCountsEveryFolderPastAHugeOne(t *testing.T) {
 	for i := 0; i < planWalkLimit+10; i++ {
 		rels = append(rels, filepath.Join("Genesis", "g"+strconv.Itoa(i)+".md"))
 	}
-	plan := PlanFolder(t.Context(), planTree(t, rels...), planOrder, planExts, 100)
+	plan := PlanFolder(t.Context(), planTree(t, rels...), planOrder, planExts, 100, nil)
 	got := map[protocol.System]int{}
 	for _, p := range plan.Systems {
 		got[p.System] = p.GameCount
@@ -111,7 +115,7 @@ func TestPlanFolderCountsANestedFolderPastAHugeOne(t *testing.T) {
 	for i := 0; i < planWalkLimit+10; i++ {
 		rels = append(rels, filepath.Join("aaa", "f"+strconv.Itoa(i)+".txt"))
 	}
-	plan := PlanFolder(t.Context(), planTree(t, rels...), planOrder, planExts, 100)
+	plan := PlanFolder(t.Context(), planTree(t, rels...), planOrder, planExts, 100, nil)
 	if len(plan.Systems) != 1 || plan.Systems[0].System != protocol.SystemNES || plan.Systems[0].GameCount != 1 {
 		t.Fatalf("plan = %+v", plan)
 	}
@@ -121,7 +125,7 @@ func TestPlanFolderCountsANestedFolderPastAHugeOne(t *testing.T) {
 // system's folder, zips and all.
 func TestPlanFolderTakesAFolderNamedForASystem(t *testing.T) {
 	root := filepath.Join(planTree(t, "Genesis/sonic.md", "Genesis/zipped.zip", "Genesis/more/streets.bin"), "Genesis")
-	plan := PlanFolder(t.Context(), root, planOrder, planExts, 100)
+	plan := PlanFolder(t.Context(), root, planOrder, planExts, 100, nil)
 	if len(plan.Systems) != 1 || plan.Unplaced != 0 {
 		t.Fatalf("plan = %+v", plan)
 	}
@@ -134,24 +138,24 @@ func TestPlanFolderTakesAFolderNamedForASystem(t *testing.T) {
 // root, whose other files it did not see.
 func TestPlanFolderStopsListingWhenTimeRunsOut(t *testing.T) {
 	root := planTree(t, "mario.nes", "zelda.nes")
-	if plan := PlanFolder(t.Context(), root, planOrder, planExts, 100); len(plan.Systems) != 1 || !plan.Systems[0].Loose {
+	if plan := PlanFolder(t.Context(), root, planOrder, planExts, 100, nil); len(plan.Systems) != 1 || !plan.Systems[0].Loose {
 		t.Fatalf("plan = %+v", plan)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if plan := PlanFolder(ctx, root, planOrder, planExts, 100); len(plan.Systems) != 0 {
+	if plan := PlanFolder(ctx, root, planOrder, planExts, 100, nil); len(plan.Systems) != 0 {
 		t.Fatalf("plan after time ran out = %+v", plan)
 	}
 }
 
 func TestPlanFolderSaysWhenItRanOutOfTime(t *testing.T) {
 	root := planTree(t, "NES/mario.nes")
-	if plan := PlanFolder(t.Context(), root, planOrder, planExts, 100); plan.TimedOut {
+	if plan := PlanFolder(t.Context(), root, planOrder, planExts, 100, nil); plan.TimedOut {
 		t.Fatalf("plan = %+v", plan)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if plan := PlanFolder(ctx, root, planOrder, planExts, 100); !plan.TimedOut {
+	if plan := PlanFolder(ctx, root, planOrder, planExts, 100, nil); !plan.TimedOut {
 		t.Fatalf("plan after time ran out = %+v", plan)
 	}
 }
@@ -167,14 +171,67 @@ func TestPlanFolderStopsWaitingForAStalledListing(t *testing.T) {
 		return os.ReadDir(dir)
 	}
 	defer func() { planReadDir = os.ReadDir }()
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
+	limit := planStallLimit
+	planStallLimit = 200 * time.Millisecond
+	defer func() { planStallLimit = limit }()
 	start := time.Now()
-	plan := PlanFolder(ctx, root, planOrder, planExts, 100)
+	plan := PlanFolder(t.Context(), root, planOrder, planExts, 100, nil)
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("plan waited %v for a stalled listing", took)
 	}
 	if !plan.TimedOut {
 		t.Fatalf("plan = %+v, want TimedOut", plan)
+	}
+}
+
+// A big folder on a slow share has no time limit while listings keep
+// coming, and the count of files seen goes up with each.
+func TestPlanFolderHasNoLimitWhileListingsCome(t *testing.T) {
+	root := planTree(t, "NES/a/1.nes", "NES/b/2.nes", "NES/c/3.nes", "NES/d/4.nes")
+	limit := planStallLimit
+	planStallLimit = 500 * time.Millisecond
+	planReadDir = func(dir string) ([]os.DirEntry, error) {
+		time.Sleep(120 * time.Millisecond)
+		return os.ReadDir(dir)
+	}
+	defer func() { planReadDir, planStallLimit = os.ReadDir, limit }()
+	var counts []int
+	plan := PlanFolder(t.Context(), root, planOrder, planExts, 100, func(files int) { counts = append(counts, files) })
+	if plan.TimedOut || len(plan.Systems) != 1 || plan.Systems[0].GameCount != 4 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	if !slices.IsSorted(counts) || counts[len(counts)-1] != 4 {
+		t.Fatalf("counts = %v", counts)
+	}
+}
+
+// A folder of games for a system FES doesn't know says what it held: the
+// zips it can't place, the types nothing reads, and not the papers.
+func TestPlanFolderSaysWhatItCouldNotUse(t *testing.T) {
+	root := planTree(t, "Amiga/a.zip", "Amiga/b.ZIP", "Amiga/c.zip", "Amiga/d.adf", "Amiga/set/e.adf", "Amiga/f.adz",
+		"Amiga/readme.txt", "Amiga/cover.jpg", "Amiga/.hidden.adf", "Amiga/BIOS/kick.rom", "NES/mario.nes", "NES/map.xyz")
+	plan := PlanFolder(t.Context(), filepath.Join(root, "Amiga"), planOrder, planExts, 100, nil)
+	if len(plan.Systems) != 0 || plan.Unplaced != 3 || plan.Unknown != 3 || !slices.Equal(plan.LeftTypes, []string{".zip", ".adf", ".adz"}) {
+		t.Fatalf("Amiga plan = %+v", plan)
+	}
+	// The counts are of all the files, past the limit on a system's count.
+	plan = PlanFolder(t.Context(), root, planOrder, planExts, 1, nil)
+	if len(plan.Systems) != 1 || plan.Unplaced != 3 || plan.Unknown != 3 {
+		t.Fatalf("root plan = %+v", plan)
+	}
+}
+
+func TestFileSorterTellsWhatFESCanSort(t *testing.T) {
+	sorter := NewFileSorter(planOrder, planExts)
+	for _, c := range []struct {
+		dir, name string
+		want      bool
+	}{
+		{"/s/Amiga", "a.adf", false}, {"/s/Amiga", "a.zip", false}, {"/s/Amiga", "a.NES", true}, {"/s/Amiga", "a.bin", true},
+		{"/s/NES", "a.zip", true}, {"/s/nes/A-F", "a.ZIP", true}, {"/s/NES", "a.7z", false}, {"/s/NES", "a.txt", false},
+	} {
+		if got := sorter.Usable(c.dir)(c.name); got != c.want {
+			t.Errorf("%s in %s: usable = %v", c.name, c.dir, got)
+		}
 	}
 }

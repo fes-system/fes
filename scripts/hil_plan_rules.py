@@ -282,12 +282,6 @@ RULES = [
     ('sources/misteross/scripts/build_fes_splash*', 'full', 'image-splash'),
     # Video parts ship as separate part archives the overlay cannot attest.
     ('sources/misteross/scripts/*video_part*', 'full', 'video-part'),
-    # Expansion archives are independent of the core packages an overlay loads.
-    # The full-image plan escalates the change; the archive still needs its own
-    # build and artifact-specific validation (the default image does not ship it).
-    ('sources/misteross/scripts/*slot_card*', 'full', 'expansion-archive'),
-    ('sources/misteross/scripts/build_coleco_bus_diagnostic.py', 'full', 'expansion-archive'),
-    ('sources/misteross/scripts/build_coleco_sgm.py', 'full', 'expansion-archive'),
     # fes.pcp5 and fes.cdi are registered only for de25-nano in
     # config/core-recipes.toml, so their deployed RTL routes to a DE25 core.
     ('sources/misteross/cores/fes-pcp5/**', 'overlay', 'core:de25-pcp5'),

@@ -11,6 +11,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/hdmiprshell"
 	"github.com/fes-system/fes/sources/software/internal/misterruntime"
 
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -120,6 +121,7 @@ func WithKitShutdown(prepare, run func(context.Context) error) CoordinatorOption
 const defaultReadWaitTimeout = 2 * time.Second
 
 type Coordinator struct {
+	directMedia              sessiondisplayipc.DirectMedia // owned by the exclusive transition slot
 	captureMu                sync.Mutex
 	capture                  *nativeCaptureSession
 	runtime                  Runtime

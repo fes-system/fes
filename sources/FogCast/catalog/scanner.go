@@ -11,6 +11,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -87,13 +88,14 @@ type scannerRoot struct {
 }
 
 type scannerTraversalFS struct {
+	ctx         context.Context
 	root        *os.Root
 	mu          sync.RWMutex
 	directories map[string]fs.FileInfo
 }
 
-func newScannerTraversalFS(root *os.Root) *scannerTraversalFS {
-	return &scannerTraversalFS{root: root, directories: make(map[string]fs.FileInfo)}
+func newScannerTraversalFS(ctx context.Context, root *os.Root) *scannerTraversalFS {
+	return &scannerTraversalFS{ctx: ctx, root: root, directories: make(map[string]fs.FileInfo)}
 }
 
 func (s *scannerTraversalFS) rememberDirectory(name string, entry fs.DirEntry) error {
@@ -359,7 +361,7 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 	if err != nil {
 		return RootReport{}, 0, err
 	}
-	traversal := newScannerTraversalFS(heldRoot.directory)
+	traversal := newScannerTraversalFS(ctx, heldRoot.directory)
 	skipped, err := s.collectSkippedCompanions(ctx, walk, traversal, heldRoot, extensions)
 	if err != nil {
 		return RootReport{}, 0, err
@@ -460,12 +462,16 @@ func (s Scanner) collectRootCandidates(
 		var arcadeSet *builtinArcadeGame
 		if root.System == protocol.ArcadePlatform && extension == ".zip" {
 			if arcadeSet = builtinArcade(name); arcadeSet == nil {
+				checked++
+				emitProgress()
 				return nil // The .mra files that read this MAME set are the games.
 			}
 		}
 		m3Set := model3SetCandidate(root.System, name)
 		m3Container := root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil && model3.HasMergedClones(name)
 		if root.System == protocol.Model3Platform && extension == ".zip" && m3Set == nil && !m3Container {
+			checked++
+			emitProgress()
 			return nil // Only supported Model 3 sets or merged containers hosting them.
 		}
 		if m3Container {
@@ -593,7 +599,12 @@ func (s Scanner) collectRootCandidates(
 		}
 		checked++
 		emitProgress()
-		if reuseUnchangedSource(previous, kind, relativePath, info, &candidate) {
+		sourceKind := kind
+		if _, packages := extensions[whdloadExtension]; packages && kind == SourceKindZIP && previous[relativePath].Kind == SourceKindRaw {
+			sourceKind = SourceKindRaw // a WHDLoad package, if it is unchanged
+		}
+		if reuseUnchangedSource(previous, sourceKind, relativePath, info, &candidate) {
+			candidate.Kind = sourceKind
 			if m3Set == nil || candidate.State != SourceStateAvailable {
 				candidates = append(candidates, candidate)
 				return nil
@@ -914,6 +925,10 @@ func sourceFailureReason(err error) string {
 	return reasonSourceUnreadable
 }
 
+// whdloadExtension is the type of WHDLoad packages, Amiga games installed for
+// a hard disk. A system that takes them takes a zip of the same files too.
+const whdloadExtension = ".lha"
+
 func classifyZIP(source io.ReaderAt, sourceSize int64, extensions map[string]struct{}, maximumEntries int, candidate *Candidate) {
 	reader, err := zip.NewReader(source, sourceSize)
 	if err != nil {
@@ -924,6 +939,14 @@ func classifyZIP(source io.ReaderAt, sourceSize int64, extensions map[string]str
 	candidate.Fingerprint.ZIPEntryCount = len(reader.File)
 	if len(reader.File) > maximumEntries {
 		invalidateZIP(candidate, reasonZIPTooManyEntries)
+		return
+	}
+	if _, ok := extensions[whdloadExtension]; ok && slices.ContainsFunc(reader.File, func(f *zip.File) bool {
+		return f.Flags&1 == 0 && strings.EqualFold(filepath.Ext(f.Name), ".slave")
+	}) {
+		// All its files are the game.
+		candidate.Kind = SourceKindRaw
+		candidate.Fingerprint.ZIPEntryCount = 0
 		return
 	}
 

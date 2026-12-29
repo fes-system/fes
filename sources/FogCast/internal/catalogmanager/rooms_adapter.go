@@ -310,6 +310,14 @@ func (a *RoomsAdapter) installCapabilities(ctx context.Context) (corecatalog.Run
 }
 
 func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
+	return a.enqueueCore(ctx, sourceID, coreID, true)
+}
+
+func (a *RoomsAdapter) UpdateCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
+	return a.enqueueCore(ctx, sourceID, coreID, false)
+}
+
+func (a *RoomsAdapter) enqueueCore(ctx context.Context, sourceID, coreID string, chosen bool) (rooms.CatalogJobItem, error) {
 	if a == nil || a.Manager == nil {
 		return rooms.CatalogJobItem{}, errors.New("catalog manager unavailable")
 	}
@@ -329,7 +337,7 @@ func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string)
 			if cc.Status != corecatalog.CompatReady {
 				return rooms.CatalogJobItem{}, fmt.Errorf("core %q is not ready for platform %q (%s): %s", coreID, caps.Platform, cc.Status, cc.Reason)
 			}
-			j, err := a.Manager.EnqueueCore(sourceID, cc.Core)
+			j, err := a.Manager.EnqueueCore(sourceID, cc.Core, chosen)
 			if err != nil {
 				return rooms.CatalogJobItem{}, err
 			}
@@ -349,7 +357,7 @@ func (a *RoomsAdapter) InstallCore(ctx context.Context, sourceID, coreID string)
 	if len(matches) > 1 {
 		return rooms.CatalogJobItem{}, fmt.Errorf("target capabilities are required to select platform for core %q in %q", coreID, sourceID)
 	}
-	j, err := a.Manager.EnqueueCore(sourceID, matches[0])
+	j, err := a.Manager.EnqueueCore(sourceID, matches[0], chosen)
 	if err != nil {
 		return rooms.CatalogJobItem{}, err
 	}

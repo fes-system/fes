@@ -57,8 +57,7 @@
     "Labels follow the accepted Quartus policy in [Quartus-built cores](design/quartus-cores.md) (issue #1163). `oss` is the Debian-style main set: Yosys + nextpnr-mistral. `quartus` is the non-free set: a proprietary toolchain. A core build is supposed to say which one made it, so an all-OSS selection can exclude every Quartus build. `FES_OSS_ONLY` is not implemented. Registered recipes select either their declared OSS lane or an explicit Quartus lane. A failed OSS route never falls back to Quartus.",
     "Both labelled builds ship only when the published rule is met, on the same RTL and the same target clocks. Either every Quartus sign-off seed closes a required clock that an OSS sign-off seed misses, or the best complete-seed Fmax is at least 15% higher on any required clock: `100 × (Quartus best − OSS best) / OSS best`. Otherwise the core ships OSS only. No registered recipe declares a `toolchains` list yet, so no core ships both builds today. The i386 far-transfer numbers (about 40%) remain the worked example of a gap large enough for that rule. i386, pc386 and PC/XT are separately Quartus-primary; their nextpnr builds are advisory.",
     "DE25-Nano (Agilex 5) is Quartus-only (policy). policy: Deano 2026-10-29. Registered DE25 recipes select Quartus Pro 26.3. A Quartus cell indicates a registered DE25 recipe or a development producer profile for that core ID, not hardware acceptance; a dash means neither is present. Grouped rows name the available core IDs when only some members have producers. Agilex 5 has no OSS reverse-engineering, so there is no OSS toolchain for that device. nextpnr-mistral targets Cyclone V (`5CSEBA6U23I7` in [the DE10-Nano board note](../sources/misteross/boards/de10nano/README.md)). Quartus Pro 24.1 or later is the first release that supports Agilex 5; current DE25 recipes pin 26.3 ([Quartus-built cores](design/quartus-cores.md)).",
-    "i386, pc386 and PC/XT use Quartus (primary, policy). policy: Deano 2026-10-29. nextpnr builds are advisory, and a nextpnr miss there is filed as a nextpnr issue, not a blocker. PC/XT has a sole registered Quartus DOS package producer and an advisory nextpnr diagnostic. pc386 retains pack-only nextpnr synthesis, and i386 retains the Quartus 17.0.2 fit of its Yosys netlist ([i386 CPU design](../sources/misteross/docs/i386-cpu-design.md), DeanoC/nextpnr#300). Those tree facts do not change the primary label.",
-    "ColecoVision still uses the old media handling. Its example arcade room has an empty-library status when no matching titles are available. Updating that handling is low priority and is folded into the wider Coleco work (for example Adam support). policy: Deano 2026-10-29. The checked-in factory recipe is the format-4 ROM map, and it strips the blob and blob-stream mailboxes that the older Coleco producers still declare."
+    "i386, pc386 and PC/XT use Quartus (primary, policy). policy: Deano 2026-10-29. nextpnr builds are advisory, and a nextpnr miss there is filed as a nextpnr issue, not a blocker. PC/XT has a sole registered Quartus DOS package producer and an advisory nextpnr diagnostic. pc386 retains pack-only nextpnr synthesis, and i386 retains the Quartus 17.0.2 fit of its Yosys netlist ([i386 CPU design](../sources/misteross/docs/i386-cpu-design.md), DeanoC/nextpnr#300). Those tree facts do not change the primary label."
   ],
   "cores": [
     {
@@ -311,85 +310,6 @@
         "catalog_standing": "supported"
       },
       "quality_tier": "utility"
-    },
-    {
-      "id": "fes.coleco",
-      "label": "`fes.coleco`",
-      "tier": "aging",
-      "release": "held-back",
-      "covers": [
-        "fes-coleco"
-      ],
-      "paths": [
-        "sources/misteross/cores/fes-common/rtl/z80"
-      ],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "bring-up/check oracle",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_coleco_socket_v2.py",
-      "library_standing": "supported",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-coleco/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "bec82e36"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `bring-up/check oracle`. `make build-fes-coleco-quartus` is the Quartus 17.0.2 oracle, not the installed package.",
-      "features": "Media: format-4 ROM map, exact 8 KiB `coleco-bios` plus 16 KiB `coleco-cart`. The recipe producer strips `fes.media.blob` and `fes.media.blob-stream`. No live media unit. Guide Change media relaunches the same title with another exact-size `.col`/`.rom`/`.bin` (`POST /api/v1/session/cartridge`); the saved cartridge binding is unchanged. Input: `fes.gamepad.ports` and `fes.keypad.ports`. HDMI: native-pixel shell, mandatory Direct or Scanlines part, then the session display plane, fixed 720p60. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Library standing `supported`. policy: Deano 2026-10-29. ColecoVision still uses the old media handling. Updating it is low priority and is folded into the wider Coleco work (for example Adam support). The `example.coleco-arcade` room names five cabinets and lists only those with matching titles; its empty-library status says `no Coleco arcade titles in this library yet` only when none match. Older `build_fes_coleco.py` and `build_fes_coleco_oss.py` still declare blob and blob-stream; they are not the recipe producer. Deano 2026-10-29: the tier is Aging. Work toward Current is in progress and still needs work (media handling and the wider Coleco work).",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-coleco/toolchain.lock",
-        "sources/misteross/cores/fes-coleco/README.md",
-        "sources/misteross/scripts/build_fes_coleco_socket_v2.py",
-        "sources/FogCast/docs/ARCHITECTURE.md",
-        "sources/FogCast/protocol/cartridge.go",
-        "sources/FogCast/ui/rooms/examples/coleco-arcade/main.lua"
-      ],
-      "tier_role": "play",
-      "family": "coleco",
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-28",
-        "last_rtl_sha": "ba6a55240",
-        "last_rtl_subject": "Record rom_map_sha256 for format-4 packages; fix Coleco docs and comment (#1165)",
-        "last_host_change": "2026-10-29",
-        "last_host_sha": "73fcd1f79",
-        "last_host_subject": "Coleco cartridge swap from the media selector over play (#1034)",
-        "last_hil_pass": null,
-        "hil_note": null,
-        "hil_scope": null,
-        "open_issues": [
-          "#1216",
-          "#701",
-          "#695"
-        ],
-        "media_gen": "old",
-        "image_role": "none",
-        "catalog_standing": "supported"
-      },
-      "tier_override": {
-        "tier": "aging",
-        "reason": "Deano 2026-10-29",
-        "note": "Work toward Current is in progress and still needs work (media handling and the wider Coleco work)."
-      },
-      "quality_tier": "2-pending"
     },
     {
       "id": "sim.pong",
@@ -903,8 +823,8 @@
       "oss_lock": null,
       "board": "none",
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
-      "quartus": "No Quartus flow for the shared CPU. Coleco and RAM Tester have their own oracle targets.",
-      "features": "Not a system package. `fes_z80_nmos` is the product CPU for Coleco, and for the ZX81 and the Spectrum in their family repositories. No product core selects `fes_z80_fast`.",
+      "quartus": "No Quartus flow for the shared CPU. RAM Tester has its own oracle target.",
+      "features": "Not a system package. `fes_z80_nmos` is the product CPU for the ZX81 and the Spectrum in their family repositories. No product core selects `fes_z80_fast`.",
       "notes": "Shared RTL under `cores/fes-common/rtl/z80`. No toolchain lock of its own. Each consumer needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/z80/README.md",
@@ -1378,21 +1298,19 @@
     "Otherwise a play row is current when owned RTL is on or after the cutoff, aging when owned RTL is in the window before the cutoff, and stale when it has none.",
     "last_hil_pass is a designated-kit note. It does not by itself set the tier. A host seal or a simulation PASS is not a kit pass.",
     "A play row with media_gen old and owned RTL on or after the recent cutoff derives to unresolved. That result is not a displayed tier. A tier_override with reason Deano 2026-10-29 replaces it.",
-    "Coleco derives to unresolved and is Aging by that override. Work toward Current is in progress and still needs work (media handling and the wider Coleco work).",
     "quality_tier is not an input to the tier rule. It cites the forward plan's ladder."
   ],
   "needs_deano": [
     "Pong catalog standing is supported. No owned RTL in the 60-day window, so the tier is stale. The catalog flag was not used.",
     "Open issues on each row are title matches, not a full blocker audit.",
     "RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767).",
-    "Revisit the pending tier 2 placement when Coleco meets the port condition in the forward plan.",
     "fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact. Optional MPU-401 General MIDI uses user-supplied `.sf2` SoundFonts via TinySoundFont in `libmister-runtime` (software unit-tested; auto-discovery on `/media/fat/fogcast/soundfonts` with silent fallback; DE10/DE25 exact-head software HIL pending on top of PR #692 hardware)."
   ],
   "display_groups": [],
   "quality_policy": {
     "ladder_source": "docs/plans/forward-plan.md",
     "note": [
-      "The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. Coleco is a tier 2 candidate pending its port. The freshness tier is derived independently from dates.",
+      "The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. The freshness tier is derived independently from dates.",
       "Cores are applications on the FES OS: a built core package stays in use until something the core owns changes, an interface it declares moves to a new major version, or someone asks for a rebuild (see [nightly qualification](nightly-qualification.md#when-a-core-is-rebuilt)). Shared RTL reaches a core when that core is next built, so a change outside a core owes that core no rebuild, reseal or HIL. The quality tier says how much attention a core gets, not what a change owes it."
     ],
     "quality_tiers": [
@@ -1400,11 +1318,6 @@
         "id": "1",
         "label": "Tier 1",
         "meaning": "Release quality and supported. Decided set: ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386 on DE10."
-      },
-      {
-        "id": "2-pending",
-        "label": "Tier 2 pending",
-        "meaning": "The plan puts Coleco at tier 2 once it meets the port, and names no tier before that."
       },
       {
         "id": "utility",

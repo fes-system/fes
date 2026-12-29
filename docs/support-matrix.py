@@ -53,7 +53,6 @@ HIGHLIGHTS = {
     'splash': 'HDMI',
     'fes.pong': 'pad, HDMI',
     'fes.ramtest': 'pad, HDMI',
-    'fes.coleco': 'cart, pad, HDMI',
     'sim.pong': '—',
     'fes.pcxt-dos': 'disk, keys, HDMI',
     'fes.pc286': 'DOS, VGA, keys, ATA, speaker',
@@ -80,7 +79,6 @@ DETAILS = {
     'splash': ('sources/misteross/cores/fes-splash/README.md', 'README'),
     'fes.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.ramtest': ('sources/misteross/cores/fes-ramtest/README.md', 'README'),
-    'fes.coleco': ('sources/misteross/cores/fes-coleco/README.md', 'README'),
     'sim.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.pcxt-dos': ('sources/misteross/cores/fes-pcxt/README.md', 'README'),
     'fes.pc286': ('sources/misteross/cores/fes-pc286/README.md', 'README'),
@@ -107,20 +105,13 @@ FORWARD_PLAN = Path('docs/plans/forward-plan.md')
 LADDER_QUOTES = (
     'Tier 1 set on DE10 (decided): ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386.',
     'non-blocking for DE10 pc386 tier 1. #1494 stays open;',
-    'Coleco is tier 2 once it meets the port',
     'Pong and RAM Tester are utilities and demos, outside the ladder',
 )
-# Where the plan names a condition rather than a tier, the id names the
-# condition: it does not place the core at a tier the plan never gave it.
 LADDER_HEADING = '## Tiers'
-# The conditions the pending placements hang on. If the plan stops naming one,
-# that placement may have been decided and the rows need re-reading.
-LADDER_CONDITIONS = ('once it meets the port',)
 QUALITY_TIER_IDS = {
     '1': frozenset({
         'fes.pcxt-dos', 'fes.pc386',
     }),
-    '2-pending': frozenset({'fes.coleco'}),
     'utility': frozenset({'fes.pong', 'fes.ramtest'}),
 }
 HUMAN_TABLE_ROW_LIMIT = 180
@@ -134,12 +125,9 @@ RECENT_CUTOFF = '2026-10-16'
 MEDIA_GENS = frozenset({'live', 'linked-rom', 'old', 'none', 'sim', 'diagnostic'})
 TIER_ROLES = frozenset({'firmware', 'shared', 'demo', 'reference', 'bring-up', 'play'})
 OVERRIDE_REASON = 'Deano 2026-10-29'
-# The rows that decision set a tier for: the overrides in the AS_OF
-# matrix. A row added later takes its tier from its role and signals; it cannot
-# cite a decision that did not name it.
-OVERRIDE_IDS = frozenset({
-    'fes.coleco',
-})
+# The rows still here that decision set a tier for. A row added later takes its
+# tier from its role and signals; it cannot cite a decision that did not name it.
+OVERRIDE_IDS = frozenset()
 VARIANT_KINDS = frozenset({'model', 'rom'})
 ROLE_TIER = {
     'firmware': 'firmware',
@@ -478,8 +466,6 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         f'Tiers are derived from role and media signals in the JSON and an owned-RTL activity snapshot as of {AS_OF}. Role, media and dated kit notes may be updated after that snapshot. Catalog standing is recorded and is not a tier. Owned RTL is a commit that changes that core\'s `rtl/` and names the core, or that core holds at least half of the commit\'s RTL files and at least two files. A one-file edit inside another core\'s commit does not count. A recorded override from {OVERRIDE_REASON} replaces the derived tier.',
         '',
-        'Coleco is Aging: work toward Current is in progress and still needs work.',
-        '',
         '| Tier | Meaning |',
         '| --- | --- |',
     ]
@@ -492,8 +478,6 @@ def render(data: dict, de25_ids: set[str]) -> str:
         f'**DE25-Nano** (Agilex 5) follows {DE25_CELL} ({POLICY_CITE}). Quartus marks a registered DE25 recipe or a development producer profile; a dash means neither is present. A group with only some profiles names those core IDs. A producer is not hardware acceptance. Agilex 5 has no OSS reverse-engineering.',
         '',
         '`oss` and `quartus` are the Debian-style labels in [Quartus-built cores](design/quartus-cores.md). Both labelled builds ship only when results differ by the 15% rule. No registered recipe ships both today. Bluetooth and mesh are host services, so they are not columns.',
-        '',
-        f'ColecoVision still uses the old media handling. Its example arcade room shows an empty-library status when no matching titles are available. Updating it is low priority and is folded into the wider Coleco work, including Adam support ({POLICY_CITE}).',
         '',
         '## Cores',
         '',
@@ -531,7 +515,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         '## Release scope',
         '',
-        'The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. Show all cores adds held-back cores for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.',
+        'The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. A held-back core that the player installs from Get More is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.',
         '',
     ]
     for scope, title in RELEASE_SCOPES.items():
@@ -1078,7 +1062,6 @@ def validate(root: Path, data: dict) -> list[str]:
             errors.append('Quartus-primary policy line must appear once in the human page')
         for phrase in (
             POLICY_CITE,
-            'empty-library status',
             'Bring-up (queued)',
         ):
             if phrase not in rendered:
@@ -1110,16 +1093,11 @@ def validate(root: Path, data: dict) -> list[str]:
             if line.startswith('| ') and not line.startswith('| ---') and len(line) > HUMAN_TABLE_ROW_LIMIT:
                 errors.append(f'human table row is too long ({len(line)}): {line[:80]}')
     policy = '\n'.join(data.get('policy') or [])
-    for phrase in (POLICY_CITE, QUARTUS_PRIMARY, DE25_CELL, 'empty-library status'):
+    for phrase in (POLICY_CITE, QUARTUS_PRIMARY, DE25_CELL):
         if phrase not in policy:
             errors.append(f'policy section is missing {phrase!r}')
     errors += validate_quality_policy(root, data, by_id, rendered)
     errors += validate_de25_progress(root, data, by_id)
-    coleco = by_id.get('fes.coleco') or {}
-    coleco_notes = coleco.get('notes') or ''
-    for phrase in (POLICY_CITE, 'empty-library status', 'low priority', 'Adam'):
-        if phrase not in coleco_notes:
-            errors.append(f'fes.coleco notes are missing {phrase!r}')
     return errors
 
 
@@ -1151,8 +1129,7 @@ def validate_quality_policy(root: Path, data: dict, by_id: dict, rendered: str |
             # the plan cannot satisfy this check, and exactly once in the file,
             # so an appended restatement of the same placement trips it. A
             # superseding decision written in new words cannot be caught by
-            # reading text: when a pending row's condition closes, quality_tier
-            # has to be re-read by hand. needs_deano says so.
+            # reading text.
             if quote not in section:
                 errors.append(
                     f'{FORWARD_PLAN} no longer says {quote!r} under {LADDER_HEADING!r}; '
@@ -1162,12 +1139,6 @@ def validate_quality_policy(root: Path, data: dict, by_id: dict, rendered: str |
                 errors.append(
                     f'{FORWARD_PLAN} states {quote!r} {flat.count(quote)} times; '
                     'a second statement may supersede the ladder this page cites'
-                )
-        for condition in LADDER_CONDITIONS:
-            if condition not in section:
-                errors.append(
-                    f'{FORWARD_PLAN} no longer names {condition} under {LADDER_HEADING!r}, '
-                    'so a pending quality_tier may have been decided'
                 )
     if policy.get('ladder_source') != str(FORWARD_PLAN):
         errors.append(f'quality_policy ladder_source must be {FORWARD_PLAN}')

@@ -102,6 +102,7 @@ func TestMatchSuggestedComputerFamilyFolders(t *testing.T) {
 		{"spectrum", "games/Spectrum", []string{"manic.tzx", "jetset.tap"}, "notes.txt", false},
 		{"atari-st", "games/AtariST", []string{"elite.st"}, "cover.png", false},
 		{"c64", "games/C64", []string{"last_ninja.d64"}, "manual.pdf", false},
+		{"amiga", "games/Amiga", []string{"lemmings.adf"}, "kick.rom", false},
 		{"pcxt", "games/PCXT", []string{"freedos.img"}, "info.nfo", false},
 	}
 	for _, tc := range cases {

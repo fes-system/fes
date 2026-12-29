@@ -2,10 +2,12 @@ package systems
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -16,10 +18,16 @@ type FolderPlan struct {
 	Systems []PlannedFolder
 	// Unplaced counts game files whose type more than one system reads,
 	// outside every folder a system's name matched (a .bin or .zip at the
-	// top, say). Capped like the counts.
+	// top, say).
 	Unplaced int
-	// TimedOut is set when the plan ran out of time before it had listed
-	// every folder: it holds what was read by then.
+	// Unknown counts the files outside every matched folder whose type no
+	// system reads, papers and pictures that come with games left out.
+	// LeftTypes lists the types of the unplaced and unknown files, the
+	// commonest first, at most leftTypesLimit.
+	Unknown   int
+	LeftTypes []string
+	// TimedOut is set when a folder stopped answering, or ctx ended, before
+	// every folder was listed: the plan holds what was read by then.
 	TimedOut bool
 }
 
@@ -38,6 +46,16 @@ type PlannedFolder struct {
 // about the system.
 var archiveExt = map[string]bool{".zip": true, ".7z": true}
 
+// leftTypesLimit is how many file types FolderPlan.LeftTypes names.
+const leftTypesLimit = 3
+
+// companionExt are papers, pictures and lists kept beside games: never a
+// game FES left out.
+var companionExt = map[string]bool{
+	"": true, ".txt": true, ".nfo": true, ".diz": true, ".pdf": true, ".htm": true, ".html": true, ".xml": true, ".dat": true,
+	".json": true, ".url": true, ".ini": true, ".db": true, ".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".bmp": true,
+}
+
 // planWalkLimit bounds the entries PlanFolder reads in each matched folder
 // and in the rest of the tree, so a huge share answers quickly; counts stop
 // at maxCount.
@@ -51,12 +69,15 @@ const planWalkLimit = 20000
 // folder that matches a system wins. A folder named BIOS, hidden entries and
 // links are skipped.
 //
-// Each folder is listed once, and once ctx ends no more are listed: the
-// plan then covers what was read, and adding a whole root is ruled out.
-func PlanFolder(ctx context.Context, root string, order []protocol.System, extensions map[protocol.System][]string, maxCount int) FolderPlan {
+// Each folder is listed once. Listing a big share takes as long as it
+// takes, but once ctx ends, or one listing gives no answer for
+// planStallLimit, no more are listed: the plan then covers what was read,
+// and adding a whole root is ruled out. onFiles, when not nil, gets the
+// number of files seen so far after each listing.
+func PlanFolder(ctx context.Context, root string, order []protocol.System, extensions map[protocol.System][]string, maxCount int, onFiles func(int)) FolderPlan {
 	var plan FolderPlan
 	truncated := false
-	fsys := &planFolders{ctx: ctx, readDir: planReadDir, listed: map[string][]os.DirEntry{}}
+	fsys := &planFolders{ctx: ctx, readDir: planReadDir, stall: planStallLimit, onFiles: onFiles, listed: map[string][]os.DirEntry{}}
 	root = filepath.Clean(strings.TrimSpace(root))
 	if info, err := fsys.Stat(root); err != nil || !info.IsDir() {
 		plan.TimedOut = fsys.timedOut
@@ -165,7 +186,8 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 	}
 	inFolder := map[protocol.System]int{}
 	loose := map[protocol.System]int{}
-	unplaced := 0
+	unplaced, unknown := 0, 0
+	left := map[string]int{}
 	for _, f := range files {
 		if f.ignored {
 			continue
@@ -179,8 +201,12 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 			// A zip may hold any system's game, and a shared type names
 			// no system: only a folder name places them.
 			unplaced++
+			left[f.ext]++
 		case len(systems) == 1:
 			loose[systems[0]]++
+		case !companionExt[f.ext]:
+			unknown++
+			left[f.ext]++
 		}
 	}
 	// A system's loose games are added by adding the whole root for it.
@@ -214,6 +240,11 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		}
 		if !safeRoot(sys) {
 			unplaced += n
+			for _, f := range files {
+				if f.folder == "" && !f.ignored && len(owners[f.ext]) == 1 && owners[f.ext][0] == sys && !archiveExt[f.ext] {
+					left[f.ext]++
+				}
+			}
 			continue
 		}
 		whole := PlannedFolder{System: sys, Path: root, GameCount: min(n+inFolder[sys], maxCount), Loose: true}
@@ -230,9 +261,55 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		}
 	}
 	plan.Systems = kept
-	plan.Unplaced = min(unplaced, maxCount)
+	plan.Unplaced, plan.Unknown = unplaced, unknown
+	for ext := range left {
+		plan.LeftTypes = append(plan.LeftTypes, ext)
+	}
+	sort.Slice(plan.LeftTypes, func(i, j int) bool {
+		a, b := plan.LeftTypes[i], plan.LeftTypes[j]
+		if left[a] != left[b] {
+			return left[a] > left[b]
+		}
+		return a < b
+	})
+	plan.LeftTypes = plan.LeftTypes[:min(len(plan.LeftTypes), leftTypesLimit)]
 	sort.SliceStable(plan.Systems, func(i, j int) bool { return plan.Systems[i].GameCount > plan.Systems[j].GameCount })
 	return plan
+}
+
+// A FileSorter tells whether FES could use a file from its name and folder
+// alone, as PlanFolder sorts it.
+type FileSorter struct {
+	order  []protocol.System
+	owners map[string]bool
+}
+
+// NewFileSorter sorts for the systems in order, with each one's file types.
+func NewFileSorter(order []protocol.System, extensions map[protocol.System][]string) FileSorter {
+	s := FileSorter{order: order, owners: map[string]bool{}}
+	for _, sys := range order {
+		for ext := range normalizeExtensions(extensions[sys]) {
+			s.owners[ext] = true
+		}
+	}
+	return s
+}
+
+// Usable returns a test for the names of the files in dir: true when a
+// system reads the file's type, or for a zip when dir or a folder above it
+// is named for a system (a zip's own name says nothing about its system).
+func (s FileSorter) Usable(dir string) func(name string) bool {
+	named := false
+	for d := filepath.Clean(dir); !named && d != filepath.Dir(d); d = filepath.Dir(d) {
+		_, named = folderNameSystem(filepath.Base(d), s.order)
+	}
+	return func(name string) bool {
+		ext := strings.ToLower(filepath.Ext(name))
+		if archiveExt[ext] {
+			return named && ext == ".zip"
+		}
+		return s.owners[ext]
+	}
 }
 
 // folderNameSystem is the first system in order with name as one of its
@@ -274,16 +351,24 @@ func holdsArchive(fsys folderReader, dir string) bool {
 	return found
 }
 
-// planFolders reads each folder once and waits for the disk no longer than
-// ctx allows. A share can stall a listing for a minute or more, so the read
-// runs on its own goroutine: when ctx ends, the plan goes on without it and
-// the read finishes, or fails, by itself.
 // planReadDir is os.ReadDir; a test swaps in a listing that stalls.
 var planReadDir = os.ReadDir
 
+// planStallLimit is how long one listing may give no answer before the plan
+// takes the disk or share for gone. It is shorter than sharemount's own wait
+// for a server (30 s), whose error would read as an empty folder.
+var planStallLimit = 25 * time.Second
+
+// planFolders reads each folder once and waits for one read no longer than
+// stall. A share can stall a listing for a minute or more, so the read runs
+// on its own goroutine: when it stalls or ctx ends, the plan goes on without
+// it and the read finishes, or fails, by itself.
 type planFolders struct {
 	ctx      context.Context
 	readDir  func(string) ([]os.DirEntry, error)
+	stall    time.Duration
+	onFiles  func(int)
+	files    int
 	listed   map[string][]os.DirEntry
 	timedOut bool
 }
@@ -298,6 +383,14 @@ func (p *planFolders) ReadDir(dir string) ([]os.DirEntry, error) {
 		return nil, err
 	}
 	p.listed[dir] = entries
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			p.files++
+		}
+	}
+	if p.onFiles != nil {
+		p.onFiles(p.files)
+	}
 	return entries, nil
 }
 
@@ -305,11 +398,13 @@ func (p *planFolders) Stat(path string) (os.FileInfo, error) {
 	return waitFor(p, func() (os.FileInfo, error) { return os.Stat(path) })
 }
 
+var errPlanStalled = errors.New("the folder stopped answering")
+
 func waitFor[T any](p *planFolders, read func() (T, error)) (T, error) {
 	var zero T
-	if err := p.ctx.Err(); err != nil {
+	if err := p.ctx.Err(); err != nil || p.timedOut {
 		p.timedOut = true
-		return zero, err
+		return zero, errors.Join(err, errPlanStalled)
 	}
 	type result struct {
 		value T
@@ -320,9 +415,14 @@ func waitFor[T any](p *planFolders, read func() (T, error)) (T, error) {
 		v, err := read()
 		done <- result{v, err}
 	}()
+	stalled := time.NewTimer(p.stall)
+	defer stalled.Stop()
 	select {
 	case r := <-done:
 		return r.value, r.err
+	case <-stalled.C:
+		p.timedOut = true
+		return zero, errPlanStalled
 	case <-p.ctx.Done():
 		p.timedOut = true
 		return zero, p.ctx.Err()

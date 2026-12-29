@@ -239,7 +239,7 @@ On the default DE10 profile, `linux.img` is an ARMv7 root filesystem for the
 MiSTer target, not a complete bootable SD-card image. The default contains the
 native runtime, locked idle RBF and `fes.menu` display firmware from
 [the default profile](../profiles/native-integration-dev.toml).
-Install playable systems such as `fes.pong`, `fes.zx81` and `fes.coleco`
+Install playable systems such as `fes.pong` and `fes.zx81`
 separately through the core catalog. Their builds do not block OS work.
 Use the media command above for the complete flashable layout. The image has
 no legacy bundle lane. The build, dev, verify and media paths use the

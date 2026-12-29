@@ -207,6 +207,7 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 			rows = append(rows,
 				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderChange), Label: "› Change folder", Value: "Card, USB drive or network share"},
 				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderSystem), Label: "› System", Value: "‹ " + a.settingsSystemLabelLocked(library.System) + " ›"},
+				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderScan), Label: "› Scan", Value: "Look for games added or removed here"},
 				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderRemove), Label: "› Remove", Value: "FES stops reading it; your files stay"},
 			)
 		}
@@ -396,18 +397,12 @@ func settingsScanStamp(status hostclient.LibraryScanStatus) string {
 	return fmt.Sprintf("%d|%s|%s", status.Generation, status.StartedAt, status.CompletedAt)
 }
 
-// consumePatchScanOrStartLocked inspects the post-PATCH scan status (even
-// when local state still thinks a prior generation is running) so a completed
-// synchronous scan produced by PatchLibrarySettings is reused without queuing
-// or running a redundant full traversal.
-func (a *App) consumePatchScanOrStartLocked(prevStamp string) {
+// followPatchScanLocked shows the scan the host started for the folders just
+// saved. The host scans what changed, also when another scan was running.
+func (a *App) followPatchScanLocked() {
 	if !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
 		a.flushPendingScanResumeLocked()
 		return
-	}
-	claimedInFlight := !a.settingsScanInFlight
-	if claimedInFlight {
-		a.settingsScanInFlight = true
 	}
 	gen := a.settingsGen
 	scanSeq := a.nextSettingsScanSeqLocked()
@@ -420,29 +415,44 @@ func (a *App) consumePatchScanOrStartLocked(prevStamp string) {
 		status, err := client.LibraryScanStatus(ctx)
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if claimedInFlight {
-			a.settingsScanInFlight = false
-		}
-		if err == nil {
-			a.applySettingsScanLocked(scanSeq, status)
+		if err == nil && a.applySettingsScanLocked(scanSeq, status) {
+			a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
 			if a.settingsOpen && gen == a.settingsGen {
 				a.settingsFoldersChanged = true
 			}
-			if status.Running {
-				a.settingsScanQueued = true
-				a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
-				a.flushPendingScanResumeLocked()
-				return
-			}
-			if curStamp := settingsScanStamp(status); (curStamp != "" && curStamp != prevStamp) || len(a.hostSettings.Libraries) == 0 {
-				a.settingsScanQueued = false
-				a.flushPendingScanResumeLocked()
-				return
-			}
 		}
-		a.startSettingsScanLocked()
-		if !a.settingsScanInFlight {
-			a.flushPendingScanResumeLocked()
+		a.flushPendingScanResumeLocked()
+	}()
+}
+
+// scanSettingsFolderLocked scans one folder. The host reads it next when a
+// scan is running, so this never waits for one.
+func (a *App) scanSettingsFolderLocked(library hostclient.LibraryRoot) {
+	if !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil || library.ID == "" {
+		return
+	}
+	gen := a.settingsGen
+	scanSeq := a.nextSettingsScanSeqLocked()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	client := a.client
+	go func() {
+		status, err := client.StartLibraryRootScan(ctx, library.ID)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if err != nil {
+			if a.settingsOpen && gen == a.settingsGen {
+				a.settingsStatus = settingsStatusError(err)
+				a.status = a.settingsStatus
+			}
+			return
+		}
+		a.applySettingsScanLocked(scanSeq, status)
+		a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+		if a.settingsOpen && gen == a.settingsGen {
+			a.settingsFoldersChanged = true
 		}
 	}()
 }
@@ -566,6 +576,7 @@ func (a *App) pollSettingsScanLocked(now time.Time) {
 const (
 	settingsFolderChange = "change"
 	settingsFolderSystem = "system"
+	settingsFolderScan   = "scan"
 	settingsFolderRemove = "remove"
 )
 
@@ -587,7 +598,7 @@ func parseSettingsFolderChoiceID(id string) (int, string, bool) {
 		return 0, "", false
 	}
 	switch choice {
-	case settingsFolderChange, settingsFolderSystem, settingsFolderRemove:
+	case settingsFolderChange, settingsFolderSystem, settingsFolderScan, settingsFolderRemove:
 		return index, choice, true
 	}
 	return 0, "", false
@@ -611,6 +622,10 @@ func (a *App) handleSettingsFolderChoiceLocked(cmd Command, index int, choice st
 			if a.settingsLibrariesDirty {
 				a.saveSettingsLibrariesLocked()
 			}
+		}
+	case settingsFolderScan:
+		if cmd == CmdSelect && !a.settingsLibrariesDirty {
+			a.scanSettingsFolderLocked(a.settingsDraftLibraries[index])
 		}
 	case settingsFolderRemove:
 		if cmd == CmdSelect {

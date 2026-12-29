@@ -19,6 +19,7 @@ class CombinedBuildTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.hps = B.load(B.HERE.parent / "hps/test_build.py", "combined_hps_fixtures")
         display_tests = B.load(B.HERE.parent / "display/test_build.py", "combined_display_fixtures")
+        self.ip_file = display_tests.ip_file
         fixture = display_tests.DisplayBuildTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
@@ -38,6 +39,33 @@ class CombinedBuildTests(unittest.TestCase):
     def prepare(self, mode="idle", revision=None):
         with mock.patch.object(B, "capture", return_value=self.sources):
             return B.prepare(self.archive, mode, self.root / mode, revision)
+
+    def test_makes_the_checked_pixel_pll_before_the_systems(self):
+        for wrong in (False, True):
+            self.root = Path(tempfile.mkdtemp(dir=self.temp.name))
+            output, hps, display = self.prepare()
+            directory, steps = output / "hps", []
+            local = directory / "project/fes_combined"
+            self.assertFalse((local / "sys_pll.ip").exists())
+            expected = json.loads((directory / "inputs.json").read_text())["combined_display"]["pixel_pll_parameters"]
+            def make(argv, cwd, log, env):
+                steps.append("pll")
+                self.assertEqual(argv, [Path("/q/qsys/bin/qsys-script"), "--quartus-project=none",
+                    "--cmd=set folder {%s}; set files {sys_pll}" % local, "--script=%s/ip_files.tcl" % local])
+                self.assertEqual((local / "ip_files.tcl").read_bytes(), self.sources[B.IP_FILES])
+                data = self.ip_file(expected)
+                (local / "sys_pll.ip").write_bytes(data.replace(b">74.25<", b">75.0<") if wrong else data)
+            def systems(directory, tool, version):
+                steps.append("systems")
+                (directory / "generation.json").write_text("{}")
+            with mock.patch.object(hps, "run_logged", side_effect=make), \
+                 mock.patch.object(hps, "generate_project", side_effect=systems):
+                if wrong:
+                    with self.assertRaisesRegex(ValueError, "gui_output_clock_frequency0"):
+                        B.generate(output, hps, display, Path("/q/quartus/bin/quartus_sh"), "test")
+                else:
+                    B.generate(output, hps, display, Path("/q/quartus/bin/quartus_sh"), "test")
+            self.assertEqual(steps, ["pll"] if wrong else ["pll", "systems"])
 
     def test_prepares_both_real_modes_preserving_hps_and_explicit_inactive_ack(self):
         for mode in ("idle", "menu-pattern"):

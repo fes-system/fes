@@ -1,0 +1,161 @@
+package fogcast
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/whdload"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romsource"
+)
+
+// whdloadKickstarts are the images that WHDLoad knows by its own names, for
+// the games that run on one of them.
+var whdloadKickstarts = map[string]string{
+	"33180.A500":  kickstart12,
+	"34005.A500":  kickstart13,
+	"40063.A600":  kickstart31A600,
+	"40068.A1200": kickstart31A1200,
+	"40068.A4000": kickstart31A4000,
+}
+
+// whdloadFileMax bounds the files in a BIOS folder that are searched for
+// WHDLoad. Its distribution archive is a few MiB.
+const whdloadFileMax = 16 << 20
+
+// startsWHDLoad reports whether the package can start a WHDLoad package: an
+// Amiga with a hard disk.
+func startsWHDLoad(descriptor corepackage.Descriptor) bool {
+	_, amiga := amigaKickstartsFor(descriptor.Core.ID)
+	return amiga && protocol.DeclaresAtaDisk(descriptor)
+}
+
+// isWHDLoadPackage reports whether a prepared file with extension is one. The
+// scan lists a zip as a whole only when it holds a WHDLoad game's files; from
+// any other zip it takes the one disk or archive inside.
+func isWHDLoadPackage(extension string) bool {
+	return extension == "zip" || whdload.IsArchive("."+extension)
+}
+
+// importWHDLoadGame makes a hard disk that boots into the game in prepared,
+// with WHDLoad and the Kickstart the game runs on from the BIOS folders of
+// the game's system, and stores it as core media.
+func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Prepared, system protocol.System, descriptor corepackage.Descriptor) (catalog.CoreMedia, error) {
+	if model := strings.TrimSuffix(descriptor.Core.ID, "-ntsc"); model == "fes.amiga" {
+		// Its Kickstart 1.3 can't run WHDLoad.
+		return catalog.CoreMedia{}, whdloadError("WHDLoad games need an Amiga with Kickstart 2.0 or newer, such as the Amiga 1200.")
+	}
+	reader, err := prepared.Open()
+	if err != nil {
+		return catalog.CoreMedia{}, err
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, prepared.Content.Size+1))
+	if err := errors.Join(err, reader.Close()); err != nil {
+		return catalog.CoreMedia{}, err
+	}
+	game, err := whdload.Open(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return catalog.CoreMedia{}, whdloadError("This WHDLoad game can't be read: " + err.Error() + ".")
+	}
+	files, err := s.whdloadSystemFiles(game, s.SystemBIOSFolders(system))
+	if err != nil {
+		return catalog.CoreMedia{}, err
+	}
+	image, err := game.Image(files)
+	if err != nil {
+		return catalog.CoreMedia{}, whdloadError("This WHDLoad game can't be started: " + err.Error() + ".")
+	}
+	temporary, err := os.CreateTemp(s.storageDir, "fogcast-whdload-*")
+	if err != nil {
+		return catalog.CoreMedia{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+	}
+	defer os.Remove(temporary.Name())
+	defer temporary.Close()
+	if err := image.Write(temporary); err != nil {
+		return catalog.CoreMedia{}, whdloadError("This WHDLoad game can't be started: " + err.Error() + ".")
+	}
+	if err := ctx.Err(); err != nil {
+		return catalog.CoreMedia{}, err
+	}
+	media, _, err := s.ImportHardDiskMedia(ctx, image.Size(), io.NewSectionReader(temporary, 0, image.Size()))
+	return media.CoreMedia, err
+}
+
+// whdloadSystemFiles is WHDLoad and one of the Kickstarts that game runs on,
+// from dirs. Only that one goes on the image: the image, and with it the
+// game's saves, then stays the same when other ROMs join the folder.
+func (s *Service) whdloadSystemFiles(game *whdload.Game, dirs []string) ([]whdload.SystemFile, error) {
+	var system whdload.System
+	var roms []amigaROM
+	for _, dir := range dirs {
+		roms = append(roms, amigaROMs(dir)...)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !strings.HasPrefix(entry.Name(), ".") {
+				// A file that can't be read is not the one wanted here.
+				_ = addWHDLoadFile(&system, filepath.Join(dir, entry.Name()))
+			}
+		}
+	}
+	if system.Loader == nil {
+		return nil, whdloadError("WHDLoad is missing. Put WHDLoad_usr.lha from whdload.de in the BIOS folder of your Amiga games.")
+	}
+	files := []whdload.SystemFile{{Path: "C/WHDLoad", Data: system.Loader}}
+	names, err := game.Kickstarts()
+	if err != nil {
+		return nil, whdloadError("This WHDLoad game can't be read: " + err.Error() + ".")
+	}
+	known := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return whdloadKickstarts[name] == "" })
+	if len(known) == 0 {
+		return files, nil // it needs none, or WHDLoad says what is missing
+	}
+	missing := ""
+	for _, name := range known {
+		i := slices.IndexFunc(roms, func(r amigaROM) bool { return r.sum == whdloadKickstarts[name] })
+		table := system.Tables[name]
+		if i >= 0 && table != nil {
+			data, err := roms[i].data()
+			if err != nil {
+				continue
+			}
+			kick := "Devs/Kickstarts/kick" + name
+			return append(files, whdload.SystemFile{Path: kick, Data: data}, whdload.SystemFile{Path: kick + ".RTB", Data: table}), nil
+		}
+		if missing == "" {
+			missing = "the Kickstart kick" + name
+			if i >= 0 {
+				missing = "kick" + name + ".RTB, which is in skick346.lha from aminet.net"
+			}
+		}
+	}
+	return nil, whdloadError(fmt.Sprintf("This game needs %s. Put it in the BIOS folder of your Amiga games.", missing))
+}
+
+func addWHDLoadFile(system *whdload.System, path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > whdloadFileMax {
+		return err
+	}
+	return system.Add(filepath.Base(path), file, info.Size())
+}
+
+func whdloadError(message string) error {
+	return &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: message}
+}

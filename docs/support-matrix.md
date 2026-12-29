@@ -12,8 +12,6 @@ Package ABI and standing: [core status](core-status.md). Build steps: [misteross
 
 Tiers are derived from role and media signals in the JSON and an owned-RTL activity snapshot as of 2026-10-29. Role, media and dated kit notes may be updated after that snapshot. Catalog standing is recorded and is not a tier. Owned RTL is a commit that changes that core's `rtl/` and names the core, or that core holds at least half of the commit's RTL files and at least two files. A one-file edit inside another core's commit does not count. A recorded override from Deano 2026-10-29 replaces the derived tier.
 
-Coleco is Aging: work toward Current is in progress and still needs work.
-
 | Tier | Meaning |
 | --- | --- |
 | Firmware | Boot package or pinned idle RBF. |
@@ -32,8 +30,6 @@ Coleco is Aging: work toward Current is in progress and still needs work.
 
 `oss` and `quartus` are the Debian-style labels in [Quartus-built cores](design/quartus-cores.md). Both labelled builds ship only when results differ by the 15% rule. No registered recipe ships both today. Bluetooth and mesh are host services, so they are not columns.
 
-ColecoVision still uses the old media handling. Its example arcade room shows an empty-library status when no matching titles are available. Updating it is low priority and is folded into the wider Coleco work, including Adam support (policy: Deano 2026-10-29).
-
 ## Cores
 
 | Core | Tier | DE10-Nano | DE25-Nano | Features | Details |
@@ -42,7 +38,6 @@ ColecoVision still uses the old media handling. Its example arcade room shows an
 | splash / idle | Firmware | OSS | — | HDMI | [README](../sources/misteross/cores/fes-splash/README.md) |
 | `fes.pong` | Stale | OSS | — | pad, HDMI | [cores](../sources/misteross/docs/cores.md) |
 | `fes.ramtest` | Current | OSS | Quartus | pad, HDMI | [README](../sources/misteross/cores/fes-ramtest/README.md) |
-| `fes.coleco` | Aging | OSS | — | cart, pad, HDMI | [README](../sources/misteross/cores/fes-coleco/README.md) |
 | `cores/pong` simulation | Reference | — | — | — | [cores](../sources/misteross/docs/cores.md) |
 | PC/XT (FreeDOS) | Current | Quartus | Quartus | disk, keys, HDMI | [README](../sources/misteross/cores/fes-pcxt/README.md) |
 | pc286 | Bring-up | Quartus | — | DOS, VGA, keys, ATA, speaker | [README](../sources/misteross/cores/fes-pc286/README.md) |
@@ -65,11 +60,11 @@ ColecoVision still uses the old media handling. Its example arcade room shows an
 
 ## Release scope
 
-The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. Show all cores adds held-back cores for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.
+The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. A held-back core that the player installs from Get More is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.
 
 - **v1:** none in fes; the v1 families are in their own repositories
 - **v2:** `fes.pcxt-dos`, `fes.pc386`
-- **Held back:** `fes.pong`, `fes.ramtest`, `fes.coleco`, `fes.pc286`
+- **Held back:** `fes.pong`, `fes.ramtest`, `fes.pc286`
 
 ## DE25 tier 1 progress
 
@@ -95,18 +90,16 @@ A cell is sealed only when its exact package SHA-256 is recorded with an in-repo
 
 ## Quality tier
 
-The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. Coleco is a tier 2 candidate pending its port. The freshness tier is derived independently from dates.
+The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. The freshness tier is derived independently from dates.
 
 Cores are applications on the FES OS: a built core package stays in use until something the core owns changes, an interface it declares moves to a new major version, or someone asks for a rebuild (see [nightly qualification](nightly-qualification.md#when-a-core-is-rebuilt)). Shared RTL reaches a core when that core is next built, so a change outside a core owes that core no rebuild, reseal or HIL. The quality tier says how much attention a core gets, not what a change owes it.
 
 | Quality tier | Meaning |
 | --- | --- |
 | Tier 1 | Release quality and supported. Decided set: ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386 on DE10. |
-| Tier 2 pending | The plan puts Coleco at tier 2 once it meets the port, and names no tier before that. |
 | Outside the ladder | Utilities and demos: Pong and RAM Tester. |
 
 - **Tier 1:** `fes.pcxt-dos`, `fes.pc386`
-- **Tier 2 pending:** `fes.coleco`
 - **Outside the ladder:** `fes.pong`, `fes.ramtest`
 
 ## Open
@@ -123,5 +116,4 @@ These cells are still open. The wording is in [`support-matrix.json`](support-ma
 - Pong catalog standing is supported. No owned RTL in the 60-day window, so the tier is stale. The catalog flag was not used.
 - Open issues on each row are title matches, not a full blocker audit.
 - RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767).
-- Revisit the pending tier 2 placement when Coleco meets the port condition in the forward plan.
 - fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact. Optional MPU-401 General MIDI uses user-supplied `.sf2` SoundFonts via TinySoundFont in `libmister-runtime` (software unit-tested; auto-discovery on `/media/fat/fogcast/soundfonts` with silent fallback; DE10/DE25 exact-head software HIL pending on top of PR #692 hardware).

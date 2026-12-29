@@ -93,7 +93,7 @@ func (a *App) handleCatalogSourceRowLocked(cmd Command, rowID, sourceID string) 
 		return
 	}
 	switch cmd {
-	case CmdDetails, CmdSortCycle:
+	case CmdDetails, CmdSearch, CmdSortCycle:
 		if src.Official || src.ID == corecatalog.ExperimentalSourceID {
 			a.settingsConfirm = ""
 			a.settingsStatus = "Built-in source cannot be removed"

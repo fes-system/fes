@@ -31,6 +31,7 @@ type fakeGamesPlaces struct {
 	// slowPlan makes a plan wait until its request ends; planStopped
 	// is closed then.
 	slowPlan    bool
+	planFiles   int
 	planStopped chan struct{}
 }
 
@@ -108,6 +109,14 @@ func (f *fakeGamesPlaces) PlanGamesFolder(ctx context.Context, root string) (hos
 	return plan, nil
 }
 
+// PlanFilesSeen counts up while the plan waits.
+func (f *fakeGamesPlaces) PlanFilesSeen(context.Context, string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.planFiles += 1698
+	return f.planFiles, nil
+}
+
 func gamesRoom(t *testing.T, svc Services) *Instance {
 	t.Helper()
 	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, Setup: Setup{Step: 4, Steps: 6, ID: "folders"}})
@@ -183,8 +192,8 @@ func TestSetupGamesPicksAShareFolderAndShowsWhatWasFound(t *testing.T) {
 		shareNames: map[string][]string{"192.168.10.5": {"Games"}},
 		folders: map[string]hostclient.GamesFolderListing{
 			"/run/fogcast/shares/Games": {Path: "/run/fogcast/shares/Games", Folders: []hostclient.GamesFolder{
-				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412},
-				{Name: "Spectrum", Path: "/run/fogcast/shares/Games/Spectrum", Files: 220},
+				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412, Usable: 412},
+				{Name: "Spectrum", Path: "/run/fogcast/shares/Games/Spectrum", Files: 220, Usable: 220},
 			}},
 		},
 		plans: map[string]hostclient.GamesFolderPlan{
@@ -317,13 +326,26 @@ func TestSetupGamesWithoutAKitHostStillCarriesOn(t *testing.T) {
 	}
 }
 
+// The folder's own card stays a choice when USB drives can't be listed.
+func TestGamesScreenKeepsTheCardWithoutUSBDrives(t *testing.T) {
+	status := func() SetupStatus {
+		return SetupStatus{ReplaceID: "psx", ReplaceSystem: "psx", ReplaceRoot: "/media/fat/games/psx"}
+	}
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: &fakeServices{}, SetupStatus: status})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	waitText(t, r, "A NEW FOLDER FOR", "USB drives for games work on a kit.", "THIS FES'S CARD")
+}
+
 // Settings › Games folders › Change folder: the picked folder takes the
 // place of that games folder, for the same system, and the room goes back.
 func TestGamesScreenChangesOneFolder(t *testing.T) {
 	svc := &fakeGamesPlaces{
 		drives: []hostclient.USBGameDrive{{ID: "u1", Label: "GAMES", Present: true}},
 		folders: map[string]hostclient.GamesFolderListing{
-			"/run/fogcast/usb/u1":     {Path: "/run/fogcast/usb/u1", Folders: []hostclient.GamesFolder{{Name: "PSX", Path: "/run/fogcast/usb/u1/PSX", Files: 9}}},
+			"/run/fogcast/usb/u1":     {Path: "/run/fogcast/usb/u1", Folders: []hostclient.GamesFolder{{Name: "PSX", Path: "/run/fogcast/usb/u1/PSX", Files: 9, Usable: 9}}},
 			"/run/fogcast/usb/u1/PSX": {Path: "/run/fogcast/usb/u1/PSX"},
 		},
 	}
@@ -421,10 +443,10 @@ func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
 		planStopped: make(chan struct{}),
 		folders: map[string]hostclient.GamesFolderListing{
 			"/run/fogcast/shares/Games": {Path: "/run/fogcast/shares/Games", Folders: []hostclient.GamesFolder{
-				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412},
+				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412, Usable: 412},
 			}},
 			"/run/fogcast/shares/Games/NES": {Path: "/run/fogcast/shares/Games/NES", Folders: []hostclient.GamesFolder{
-				{Name: "Hacks", Path: "/run/fogcast/shares/Games/NES/Hacks", Files: 3},
+				{Name: "Hacks", Path: "/run/fogcast/shares/Games/NES/Hacks", Files: 3, Usable: 3},
 			}},
 		},
 	}
@@ -448,9 +470,94 @@ func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
 	}
 }
 
+// A big folder shows how many files FES has seen, and B stops it and stays
+// in the folder.
+func TestSetupGamesCountsABigFolderAndBStopsIt(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares:      hostclient.NetworkShares{Supported: true},
+		servers:     []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		shareNames:  map[string][]string{"192.168.10.5": {"NES"}},
+		slowPlan:    true,
+		planStopped: make(chan struct{}),
+	}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "NAS\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "SHARES ON NAS", "NES\n")
+	press(t, r, "select")
+	waitText(t, r, "PICK A FOLDER ON NAS")
+	press(t, r, "select") // Use this folder: the plan waits
+	waitText(t, r, "1,698 files so far", "B stops.")
+	waitText(t, r, "3,396 files so far")
+	press(t, r, "back")
+	waitText(t, r, "Stopped. Nothing was added.", "PICK A FOLDER ON NAS")
+	select {
+	case <-svc.planStopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the plan kept running")
+	}
+}
+
 // Every card heading on the games step shows whole, in every theme and
 // at every usual size: a heading too long for its card's bar is cut short
 // for the card, never drawn past its edge.
+// A folder FES has no system for says so in the list, and Use this folder
+// says what it held; one with some games says what was left out.
+func TestSetupGamesSaysWhatItCannotUse(t *testing.T) {
+	const share = "/run/fogcast/shares/Games"
+	svc := &fakeGamesPlaces{
+		shares:     hostclient.NetworkShares{Supported: true},
+		servers:    []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		shareNames: map[string][]string{"192.168.10.5": {"Games"}},
+		folders: map[string]hostclient.GamesFolderListing{
+			share: {Path: share, Folders: []hostclient.GamesFolder{
+				{Name: "Amiga", Path: share + "/Amiga", Files: 3696},
+				{Name: "Mixed", Path: share + "/Mixed", Files: 52, Usable: 40},
+			}},
+			share + "/Amiga": {Path: share + "/Amiga", Files: 3696},
+		},
+		plans: map[string]hostclient.GamesFolderPlan{
+			share + "/Amiga": {Root: share + "/Amiga", Unplaced: 2648, Unknown: 1048, LeftTypes: []string{".zip", ".adf", ".adz"}},
+			share: {Root: share, Unplaced: 2648, Unknown: 1048, LeftTypes: []string{".zip", ".adf", ".adz"}, Systems: []hostclient.GamesFolderPlanned{
+				{System: "nes", Path: share + "/Mixed", GameCount: 40},
+			}},
+		},
+	}
+	svc.saveScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "nes", State: "done", Games: 40}}}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "NAS\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "SHARES ON NAS", "Games\n")
+	press(t, r, "select")
+	waitText(t, r, "3,696 files  ·  FES can't sort these\n", "52 files  ·  FES can sort 40\n")
+	press(t, r, "select")
+	waitText(t, r, "No folders here, 3,696 files.")
+	press(t, r, "down")
+	press(t, r, "select")
+	text := waitText(t, r, "Nothing added:")
+	if flat := strings.Join(strings.Fields(text), " "); !strings.Contains(flat, "FES can't tell the system of 3,696 files (.zip, .adf, .adz) in NAS › Games › Amiga.") ||
+		!strings.Contains(flat, "ZIPs need a folder named for a system FES knows, like NES.") {
+		t.Fatalf("folder with no games:\n%s", text)
+	}
+	svc.mu.Lock()
+	saved := len(svc.savedRoots)
+	svc.mu.Unlock()
+	if saved != 0 {
+		t.Fatalf("saved %d times", saved)
+	}
+	press(t, r, "back")
+	waitText(t, r, "52 files")
+	press(t, r, "down")
+	press(t, r, "down")
+	press(t, r, "select")
+	text = waitText(t, r, "FES FOUND 40 GAMES")
+	if flat := strings.Join(strings.Fields(text), " "); !strings.Contains(flat, "FES left out 3,696 files (.zip, .adf, .adz) in NAS › Games") {
+		t.Fatalf("found screen:\n%s", text)
+	}
+}
+
 func TestSetupGamesCardHeadingsFit(t *testing.T) {
 	for _, th := range []theme.Theme{theme.Default(), theme.Paper(), theme.Arcade(), theme.Night(), theme.Retro()} {
 		for _, size := range [][2]int{{640, 480}, {768, 432}, {1024, 600}, {1280, 720}, {1920, 1080}} {
@@ -483,6 +590,25 @@ func TestSetupGamesCardHeadingsFit(t *testing.T) {
 				}
 				if w := float32(gfx.MeasureTextWeight(op.Text, op.Size, op.Face)); op.X+w > bar.X+bar.W {
 					t.Errorf("%s at %dx%d: %q runs %.0f px past its bar", th.Name, size[0], size[1], op.Text, op.X+w-bar.X-bar.W)
+				}
+				// The hint beside the code is whole: its lines read the full
+				// sentence, with nothing cut off.
+				const fullHint = "Scan, or open the address below"
+				var hintLines []string
+				hintX := float32(-1)
+				for _, op := range f.Ops {
+					text := strings.TrimSuffix(op.Text, "...")
+					if op.Kind != OpText || len(text) < 3 || !strings.Contains(fullHint, text) || (hintX >= 0 && op.X != hintX) {
+						continue
+					}
+					if hintX < 0 && !strings.HasPrefix(fullHint, text) {
+						continue
+					}
+					hintX = op.X
+					hintLines = append(hintLines, op.Text)
+				}
+				if got := strings.Join(hintLines, " "); got != fullHint {
+					t.Errorf("%s at %dx%d: hint reads %q", th.Name, size[0], size[1], got)
 				}
 				// The hint beside the code stays inside the card too.
 				for _, hint := range f.Ops {

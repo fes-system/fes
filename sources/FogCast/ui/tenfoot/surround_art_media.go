@@ -53,24 +53,14 @@ func drawMachineMedium(dev gfx.Device, r rectI, medium string) {
 			box(64, y, 120, 2, 0, gfx.RGB(165, 165, 157))
 		}
 		box(37, 175, 10, 14, 1, gfx.RGB(14, 18, 26))
-	case "cd-rom":
+	case "cd-rom", "gd-rom", "cd32-disc", "psx-disc", "segacd-disc", "cdi-disc":
 		// Keep the spindle concentric even at the smaller surround scale.
 		disc := func(d int, c gfx.Color) {
 			size := scale(d)
 			if size < 1 {
 				return
 			}
-			m := shapeMask("optical-disc-"+strconv.Itoa(size), size, size, func(r *vector.Rasterizer) {
-				radius := float32(size) / 2
-				edge := float32(size)
-				k := radius * 0.55228475
-				r.MoveTo(radius, 0)
-				r.CubeTo(radius+k, 0, edge, radius-k, edge, radius)
-				r.CubeTo(edge, radius+k, radius+k, edge, radius, edge)
-				r.CubeTo(radius-k, edge, 0, radius+k, 0, radius)
-				r.CubeTo(0, radius-k, radius-k, 0, radius, 0)
-				r.ClosePath()
-			})
+			m := circleMask(size)
 			drawShape(dev, m, left+scale(124)-size/2, top+scale(103)-size/2, c)
 		}
 		disc(198, gfx.RGB(45, 52, 66))
@@ -79,10 +69,46 @@ func drawMachineMedium(dev gfx.Device, r rectI, medium string) {
 			disc(176-i*12, c)
 		}
 		disc(116, gfx.RGB(224, 233, 235))
+		switch medium {
+		case "psx-disc":
+			disc(186, gfx.RGB(17, 17, 26))
+			disc(154, gfx.RGB(44, 42, 55))
+			disc(146, gfx.RGB(21, 21, 30))
+			for i, c := range psxColors {
+				box(80+i*22, 49, 21, 12, 1, c)
+			}
+			box(89, 151, 70, 5, 2, gfx.RGB(197, 196, 210))
+		case "segacd-disc":
+			disc(161, gfx.RGB(19, 61, 144))
+			disc(144, gfx.RGB(247, 248, 241))
+			label(124, 61, 20, "SEGA")
+			box(83, 145, 82, 8, 3, gfx.RGB(32, 74, 170))
+			box(94, 157, 60, 5, 2, gfx.RGB(220, 59, 61))
+		case "cdi-disc":
+			disc(161, gfx.RGB(16, 87, 84))
+			disc(143, gfx.RGB(228, 243, 235))
+			label(124, 62, 22, "CD-i")
+			box(86, 145, 76, 11, 5, gfx.RGB(18, 151, 119))
+		case "gd-rom":
+			disc(170, dcOrange)
+			disc(152, gfx.RGB(255, 249, 230))
+			label(124, 62, 20, "GD")
+			box(100, 148, 48, 7, 3, dcOrange)
+		case "cd32-disc":
+			disc(156, gfx.RGB(40, 43, 51))
+			for i, c := range amigaStripe {
+				box(74+i*20, 141, 20, 10, 0, c)
+			}
+			if scale(19) >= 7 {
+				caseLegend(dev, left+scale(124), top+scale(62), "CD32", scale(19), gfx.RGB(248, 244, 227))
+			}
+		default:
+			label(124, 62, 15, "CD")
+		}
 		disc(64, gfx.RGB(137, 151, 162))
 		disc(48, gfx.RGB(209, 219, 220))
 		disc(30, gfx.RGB(44, 47, 58))
-		label(124, 62, 15, "CD")
+
 	case "d64", "pc-525":
 		box(26, 6, 196, 194, 5, gfx.RGB(22, 22, 34))
 		box(210, 47, 14, 12, 0, gfx.RGB(189, 183, 173))
@@ -130,4 +156,18 @@ func drawMachineMedium(dev gfx.Device, r rectI, medium string) {
 		box(115, 145, 18, 44, 6, gfx.RGB(110, 108, 104))
 		box(180, 161, 13, 28, 3, gfx.RGB(220, 68, 48))
 	}
+}
+
+func circleMask(size int) *gfx.Mask {
+	return shapeMask("optical-disc-"+strconv.Itoa(size), size, size, func(r *vector.Rasterizer) {
+		radius := float32(size) / 2
+		edge := float32(size)
+		k := radius * 0.55228475
+		r.MoveTo(radius, 0)
+		r.CubeTo(radius+k, 0, edge, radius-k, edge, radius)
+		r.CubeTo(edge, radius+k, radius+k, edge, radius, edge)
+		r.CubeTo(radius-k, edge, 0, radius+k, 0, radius)
+		r.CubeTo(0, radius-k, radius-k, 0, radius, 0)
+		r.ClosePath()
+	})
 }
