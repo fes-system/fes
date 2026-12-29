@@ -2007,33 +2007,24 @@ native, and `change-tape` accepts that execution. Both paths are distinct from
 launch-time `POST /api/v1/session/development-media` (`load_media`). See the FES lock
 [ZX81 tape media](../../../docs/zx81-tape-media.md).
 
-### Coleco title selector and cartridge swap
+### Cartridge swap
 
 Creating a title with `media_role: "cartridge"` and an imported media digest
 binds that exact-size binary to the package's named cartridge ROM in the same
 catalog transaction as the title. Format-4 titles still need their separately
 selected BIOS; cartridge ROMs are not live media units.
 
-Factory Coleco format-4 packages link the 8 KiB BIOS and 16 KiB cartridge into
-the RBF at launch and do not expose a live media unit. Home and F12 during
-Coleco play open the `example.coleco-arcade` title selector over the running
-session. On a kit display plane, the room is drawn and accepts pointer input
-while it has focus. It draws in the retro look with its own legend
-(`destination_panel = "none"`); the launcher's status goes on the right of
-the room's retro footer bar (`drawRetroFooterStatus`, as for every no-panel
-room) and says that the running cartridge is fixed and that Stop is required
-before choosing another; Confirm cannot launch over the active session. This catalog route remains the Home/F12 action and Coleco does not fall
-through to the ZX81-only `example.hardware` workbench. With the Coleco room
-closed, Guide opens **Change media** directly on the kit display plane as a
-cartridge picker. Back at the picker roots returns to play in one step without
-opening the Coleco room underneath it. The cartridge is the single format-3
-`rom_link` whose role is `cartridge`, or the second format-4 `rom_links` source
-whose role is `cartridge` after the linked BIOS. A swap replaces only that
-cartridge source. Select stays
-the machine's keypad `*` while the machine owns input; when a picker has focus,
-Select confirms its focused row and is not forwarded to the machine. The picker
-admits `.col`, `.rom` or `.bin` files of exactly the running cartridge's size,
-with no eject or live insert. Choosing one imports it and posts
+On a `fes.application` machine whose cartridge is linked into its bitstream,
+Guide opens **Change media** directly on the kit display plane as a cartridge
+picker. Back at the picker roots returns to play in one step. Home and F12 open
+the running machine's room, as for every other core. The cartridge is the
+single format-3 `rom_link` whose role is `cartridge`, or the second format-4
+`rom_links` source whose role is `cartridge` after the linked BIOS. A swap
+replaces only that cartridge source. On a machine with keypad ports Select
+stays the machine's keypad `*` while the machine owns input; when a picker has
+focus, Select confirms its focused row and is not forwarded to the machine. The
+picker admits `.col`, `.rom` or `.bin` files of exactly the running cartridge's
+size, with no eject or live insert. Choosing one imports it and posts
 `POST /api/v1/session/cartridge {media_id, name}` with the captured session and
 package-generation binding. The host relaunches the same title on the same kit
 with that cartridge for this one launch. The title's own cartridge binding is
@@ -2042,25 +2033,13 @@ is the new generation; it retires the old plane and its focus, the picker closes
 and play continues on the new load. The host separately revalidates the saved
 package, firmware and cartridge snapshot, then checks the load against the
 explicit replacement ID; the temporary choice does not weaken those checks.
+No core in this repository links a cartridge today; our removed ColecoVision
+core did.
 
-The Coleco Arcade room also remains the catalog path. The target publishes the
-activated descriptor's `core.id` in cached `/v1/status`; host polling keeps that
-identity with the matching package generation and can restore it from the saved
-launch record when an older target omits it. Tenfoot therefore recognizes
-`fes.coleco` even when the runtime's supported-interface projection omits its
-optional bus 2.0 interface. A session with a package is a native Coleco session
-only when that package is `fes.coleco` or offers `fes.expansion.coleco-bus` 2.x.
-Another core that plays the same platform, such as a MiSTer port, takes the
-ordinary play routes and never opens this room, although its session's system is
-`coleco`; the system decides only for a session without a package. The room resolves installed Coleco titles from the
-`fpga` catalog platform, constrained by `core_id=fes.coleco`; package-library
-entries are not indexed on the hardware platform named `coleco`. While idle,
-Tab/Search opens that same filtered platform shelf, including after Stop, so
-installed Coleco packages remain visible in the ordinary library browser. The
-native-pixel shell also requires its matching Direct or Scanlines video part.
-The ColecoVision tile on Home opens the system view like every family; a
-cartridge row launches through the library and composes the selected video part. Other local cores
-that need a part still report incomplete display setup there.
+The target publishes the activated descriptor's `core.id` in cached
+`/v1/status`; host polling keeps that identity with the matching package
+generation and can restore it from the saved launch record when an older target
+omits it.
 
 Operator/diagnostics CLI:
 
@@ -6502,11 +6481,10 @@ room on the host window and uses the host live-media route without a kit
 session-display transition. When a kit-local core owns input, F12 requests
 local Stop instead. F12 on the idle menu does nothing.
 
-For an active non-Coleco host session with no available playing room, F12
+For an active host session with no available playing room, F12
 stops the session and releases the kit lease. Ctrl+Home takes the same Stop
 route; plain Home is forwarded to the core. A pad's Guide button also requests
-this roomless Stop. Coleco keeps its selector-unavailable behavior when no
-playing room can open.
+this roomless Stop.
 
 Media delivery can briefly reject a concurrent launcher frame as busy. A healthy
 probe clears that presentation error and its retry delay; the room removes the
