@@ -42,7 +42,7 @@ func (client *Client) SetController(ctx context.Context, request ControllerReque
 	if err != nil {
 		return Protocol2Response{}, err
 	}
-	response, err := decodeProtocol2Response(line)
+	response, err := client.decodeReply(line)
 	if err == nil && response.OK && (response.State != "running_development" || response.ActivePackage == nil || response.ActivePackage.PackageID != request.PackageID || response.Generation == nil || *response.Generation != request.Generation) {
 		return Protocol2Response{}, errInvalidRuntimeResponse
 	}

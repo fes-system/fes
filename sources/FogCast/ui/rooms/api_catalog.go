@@ -58,6 +58,9 @@ type CatalogCoreItem struct {
 	// for it, installed with the core.
 	FirmwareFile string
 	Firmware     []CatalogFirmwareItem
+	// FirmwareOnKit says the kit already holds a system file for this core
+	// (from its kit software or the catalog), so the person brings none.
+	FirmwareOnKit bool
 }
 
 // CatalogFirmwareItem is one firmware image or disk the catalog serves for
@@ -143,7 +146,11 @@ type CatalogSnapshot struct {
 
 type CatalogService interface {
 	Snapshot(ctx context.Context, refresh bool) (CatalogSnapshot, error)
+	// InstallCore installs a core the player picked, which the launcher then
+	// lists even when it is held back.
 	InstallCore(ctx context.Context, sourceID, coreID string) (CatalogJobItem, error)
+	// UpdateCore updates an installed core and leaves whether it is listed.
+	UpdateCore(ctx context.Context, sourceID, coreID string) (CatalogJobItem, error)
 	RemoveCore(ctx context.Context, coreID string) error
 	InstallRoom(ctx context.Context, sourceID, roomID string) (CatalogJobItem, error)
 	InstallTheme(ctx context.Context, sourceID, themeID string) (CatalogJobItem, error)
@@ -421,6 +428,7 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 		row.RawSetString("update_available", lua.LBool(c.UpdateAvailable))
 		row.RawSetString("artifact_kind", lua.LString(c.ArtifactKind))
 		row.RawSetString("firmware_file", lua.LString(c.FirmwareFile))
+		row.RawSetString("firmware_on_kit", lua.LBool(c.FirmwareOnKit))
 		firmware := L.NewTable()
 		for _, fw := range c.Firmware {
 			item := L.NewTable()

@@ -355,7 +355,7 @@ class DreamcastStubSerialTests(unittest.TestCase):
                     managed.verify_wet_wip_inputs(project, sealed_fields if project == sealed else fields)
                 wrapper.write_bytes(original)
                 signoff.verify_reviewed_source(project, "golden_top.v",
-                                               "df8cbfe940e79ea9376ea33c29b7a5dd3ab8ae7f7101b6443aafb518900efba2")
+                                               "e2a99e3e6664d6f22450f74503fea93834572d76d32fb2a4abc92bc8ac993123")
                 signoff.verify_reviewed_source(project, "dreamcast/av_pll.ip",
                                                signoff.AICA_AUDIO_WRAPPERS["dreamcast/av_pll.ip"])
             receipt = json.loads((stub.parent / "inputs.json").read_text())["dreamcast"]

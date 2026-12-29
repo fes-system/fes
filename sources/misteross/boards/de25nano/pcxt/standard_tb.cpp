@@ -531,9 +531,17 @@ int main(int argc, char** argv) {
     board.ok(0x13, 0, 1, "display configure");
     board.ok(0x14, 0, 1, "display enable");
     board.run_clocks(32);
-    require(board.ok(0x14, 1, 1, "cpu-hdmi on") == 1u, "cpu-hdmi arg 1 failed");
-    require(board.ok(0x14, 1, 3, "cpu-hdmi crop") == 3u, "cpu-hdmi arg 3 failed");
-    require(board.ok(0x14, 1, 0, "cpu-hdmi off") == 0u, "cpu-hdmi arg 0 failed");
+    // The runtime moves between 7 (cropped picture) and 3 (surround or menu shown) while a
+    // game runs, so only bit 2 may crop, and 3 must bring the full width back.
+    const struct { uint16_t argument; bool crop; } takeovers[] = {
+        {1, false}, {3, false}, {5, true}, {7, true}, {3, false}, {7, true}, {1, false}, {7, true}, {0, false}};
+    for (const auto& takeover : takeovers) {
+        const std::string name = "cpu-hdmi arg " + std::to_string(takeover.argument);
+        require(board.ok(0x14, 1, takeover.argument, name.c_str()) == takeover.argument, name + " failed");
+        board.run_clocks(32);
+        require(bool(board.root.fes_de25_pcxt_standard__DOT__crop_960_sys) == takeover.crop,
+                name + (takeover.crop ? " did not crop" : " cropped"));
+    }
     board.ok(0x14, 0, 0, "display quiesce");
     board.wait_for("FES XT BIOS", 400000000, "the FES XT BIOS POST banner");
     std::cout << board.screen();

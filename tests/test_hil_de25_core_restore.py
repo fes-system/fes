@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -357,7 +358,14 @@ class De25CoreRestoreTests(unittest.TestCase):
             "FR.mkdir(parents=True, exist_ok=True)",
             "FRAMES_BY_NAME = json.loads(os.environ['TEST_FRAMES'])",
             "def grab(name, attempts=1, settle_bad_shas=None):",
-            "    return FRAMES_BY_NAME.get(name)",
+            "    frame = FRAMES_BY_NAME.get(name)",
+            "    if frame and 'lit' in frame:",
+            "        x, y, w, h = frame['lit']",
+            "        draw = f'drawbox=x={x}:y={y}:w={w}:h={h}:color=white:t=fill' if w else 'null'",
+            "        subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',",
+            "                        f\"color=black:s={frame['w']}x{frame['h']},format=rgb24,{draw}\",",
+            "                        '-frames:v', '1', str(FR / (name + '.png'))], check=True)",
+            "    return frame",
             "def core_video_ready(frame, bad, home): return bool(frame)",
             "def check(name, ok, detail=''):",
             "    R['checks'][name] = bool(ok)",
@@ -389,16 +397,29 @@ class De25CoreRestoreTests(unittest.TestCase):
             root = Path(temporary)
             driver = root / "hil-de25-core.py"
             driver.write_text(base_hilcore)
+            # This minimal driver lacks the game-entry anchor. Other cores may
+            # still use it, but Rush'n Attack must fail rather than skip media.
+            missing = subprocess.run(["python3", "-c", patcher, str(driver)],
+                                     env={**os.environ, "FES_HIL_PATCH_CORES": "mister.rshnatk"},
+                                     capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("HIL smoke core-entry declaration changed", missing.stderr)
             subprocess.run(["python3", "-c", patcher, str(driver)], check=True)
 
-            splash = {"w": 1920, "h": 1080, "center_sha": "df04564b8abaa67f", "bright_frac": 0.0073}
-            full_menu = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927}
-            black = {"w": 1920, "h": 1080, "center_sha": "0000000000000000", "bright_frac": 0.0}
+            splash = {"w": 1920, "h": 1080, "center_sha": "df04564b8abaa67f", "bright_frac": 0.0073, "lit": [900, 500, 120, 60]}
+            full_menu = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927, "lit": [0, 0, 1920, 1080]}
+            # Home on the Systems tab without machines: a lit tab bar above a page
+            # whose middle half is black.
+            empty_page = {"w": 1920, "h": 1080, "center_sha": "e6da5040cd854e91", "bright_frac": 0.0, "lit": [0, 40, 1920, 60]}
+            black = {"w": 1920, "h": 1080, "center_sha": "e6da5040cd854e91", "bright_frac": 0.0, "lit": [0, 0, 0, 0]}
+            unsaved = {"w": 1920, "h": 1080, "center_sha": "aef856d4318483c5", "bright_frac": 0.9927}
             core = {"w": 1920, "h": 1080, "center_sha": "7eb3680242523250", "bright_frac": 0.0754}
 
             cases = (
                 ("splash", splash, splash, True, True),
                 ("full_menu", full_menu, full_menu, True, True),
+                ("empty_page", empty_page, empty_page, True, True),
+                ("frame_not_saved", unsaved, unsaved, False, False),
                 ("black_frames", black, black, False, False),
                 ("black_after_stop", splash, black, True, False),
                 ("capture_failed", None, None, False, False),
@@ -1698,6 +1719,36 @@ python3(){
         self.assertIn("hdmi)\n        USE_NETWORK_VIDEO=0", branch)
         self.assertIn('if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then', branch)
 
+    def test_rushn_raw_capture_with_hdmi_selected(self) -> None:
+        import time
+        import urllib.request
+
+        source = DRIVER.read_text()
+        marker = 'python3 - "$SMOKE_DRIVER" <<\'PY\''
+        start = source.index("\n", source.index(marker)) + 1
+        patcher = ast.parse(source[start:source.index("\nPY\n", start)])
+        assignment = next(n for n in patcher.body if isinstance(n, ast.Assign)
+                          and any(isinstance(t, ast.Name) and t.id == "http_grab_wrapper" for t in n.targets))
+        wrapper = ast.literal_eval(assignment.value)
+        with tempfile.TemporaryDirectory() as tmp:
+            physical_grab = mock.Mock(return_value="physical")
+            scope = {"grab": physical_grab, "VID": "/dev/video0", "ORIGIN": "http://kit",
+                     "FR": Path(tmp), "os": os, "time": time, "subprocess": subprocess,
+                     "log": lambda *args: None}
+            exec(wrapper, scope)
+            opener = mock.Mock()
+            opener.open.side_effect = OSError("capture unavailable")
+            with mock.patch.dict(os.environ, {"C_CORE_ID": "mister.rshnatk"}), \
+                    mock.patch.object(urllib.request, "build_opener", return_value=opener), \
+                    mock.patch.object(time, "sleep"):
+                self.assertEqual(scope["grab"]("00-home"), "physical")
+                for name in ("10-core", "11-core"):
+                    self.assertIsNone(scope["grab"](name))
+                self.assertTrue(opener.open.called)
+                for call in opener.open.call_args_list:
+                    self.assertEqual(call.args[0].full_url, "http://kit/api/v1/session/frame?source=raw&format=png")
+                self.assertEqual(physical_grab.call_count, 1)
+
     def test_network_core_video_ready_accepts_native_dimensions(self) -> None:
         source = DRIVER.read_text()
         marker = 'python3 - "$SMOKE_DRIVER" <<\'PY\''
@@ -1752,6 +1803,9 @@ python3(){
         hdmi_vid = "/dev/v4l/by-id/usb-hdmi-capture-video-index0"
 
         cases = (
+            ("rushn_diagnostic", "mister.rshnatk", net_vid, {"w": 240, "h": 224, "center_sha": "0be79613cc1cc2e1", "bright_frac": 0.9369, "settled": True}, True),
+            ("rushn_diagnostic_hdmi", "mister.rshnatk", hdmi_vid, {"w": 240, "h": 224, "center_sha": "0be79613cc1cc2e1", "bright_frac": 0.9369, "settled": True}, True),
+            ("rushn_black", "mister.rshnatk", net_vid, {"w": 240, "h": 224, "center_sha": "1c71ec6b184ef378", "bright_frac": 0.0, "settled": True}, True),
             ("spectrum_net_native_ok", "fes.spectrum", net_vid, {"w": 320, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": True}, True),
             ("spectrum_net_zero_width", "fes.spectrum", net_vid, {"w": 0, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": True}, False),
             ("spectrum_net_unsettled", "fes.spectrum", net_vid, {"w": 320, "h": 240, "center_sha": "a2848b91919284fb", "bright_frac": 1.0, "settled": False}, False),
@@ -1784,6 +1838,7 @@ python3(){
                         **os.environ,
                         "C_API": "http://127.0.0.1:19789",
                         "C_CORE_ID": core_id,
+                        "C_GAME_TOOL": str(ROOT / "scripts/powerboat/de25_hil_games.py"),
                         "C_KIT": "D25",
                         "C_PKG": "/tmp/core.fcore",
                         "TEST_VID": vid,
@@ -1798,6 +1853,8 @@ python3(){
                     subprocess.run(["python3", str(driver)], check=True, env=env)
                     checks = json.loads((out / "checks.json").read_text())
                     self.assertIs(checks["core_video"], expected)
+                    if core_id == "mister.rshnatk":
+                        self.assertIs(checks["rshnatk_diagnostic_frame"], label.startswith("rushn_diagnostic"))
 
     def test_dynamic_de25_kit_profile_from_baseline(self) -> None:
         source = DRIVER.read_text()

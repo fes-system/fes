@@ -255,11 +255,11 @@ func (e *gpRejectionError) Unwrap() error {
 	return ErrProtocol
 }
 
-// The DE25 ZX81 board (zx81/hps/min_standard_tb.cpp) uses bit 1 for
-// crop and echoes the selected mode. Other boards use bit 2 and ACK zero.
+// The DE25 ZX81 and PC XT boards use bit 1 for
+// crop and echo the selected mode. Other boards use bit 2 and ACK zero.
 // Select the encoding before issuing the command. Never probe or replay it.
 func (o *operation) setCPUHDMIControl(arg uint16) error {
-	if !o.c.identity.ZX81Scanout {
+	if !o.c.identity.EchoScanoutMode {
 		return o.mutate(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
 	}
 	switch arg {
@@ -270,7 +270,7 @@ func (o *operation) setCPUHDMIControl(arg uint16) error {
 	}
 	reply, err := o.exchange(g.FesComputerOpcodeMenuControl, sessionDisplayControlCpuHdmiIndex, arg)
 	if err == nil && reply != arg {
-		return fmt.Errorf("%w: ZX81 scanout mode %d echoed %d", ErrProtocol, arg, reply)
+		return fmt.Errorf("%w: scanout mode %d echoed %d", ErrProtocol, arg, reply)
 	}
 	return err
 }

@@ -233,6 +233,16 @@ def classify(pr):
     if d25_seal: return "de25-core", "DE25 package/image change: Quartus Pro exact-head run on a DE25 kit"
     if software: return "kit-sw", ""
     return "exempt", "no kit-facing paths"
+def effective_classification(pr, override=None):
+    """Apply overrides.json kind/why and decide whether the PR routes to the pc386 lane."""
+    override = override or {}
+    kind, why = classify(pr)
+    if override.get("kind"):
+        kind = override["kind"]
+    why = override.get("why", why)
+    files = [f["path"] for f in pr.get("files") or []]
+    is_pc386 = kind in ("core", "core+sw") and pc386_pr(pr.get("title"), files)
+    return kind, why, is_pc386
 def board_state(e):
     # Render from the same fields queue.json holds: kind, build, run, history.
     k, b, r = e["kind"], e.get("build"), e.get("run")
@@ -433,8 +443,7 @@ def release_hold(n):
         gate(f"#{n} HIL hold released (targeted hold fields only)")
         return True
 
-SEAL_PRODUCERS = (("coleco", "build_fes_coleco_oss.py"),
-                  ("pcxt", "build_fes_pcxt_quartus.py"), ("pc386", PC386_PRODUCER), ("i386", PC386_PRODUCER))
+SEAL_PRODUCERS = (("pcxt", "build_fes_pcxt_quartus.py"), ("pc386", PC386_PRODUCER), ("i386", PC386_PRODUCER))
 # A DE25 selection may seal several packages (one per registered recipe and model);
 # each producer is capped inside de25-seal-auto.sh and the whole seal by de25-seal-remote.sh.
 DE25_SEAL_CAP = 28800
@@ -786,12 +795,10 @@ def main():
         if n not in open_nums: gate(f"#{n} closed/merged: dropped from queue"); del st[n]
     for p in prs:
         n, head = str(p["number"]), p["headRefOid"]
-        kind, why = classify(p); o = ov.get(n, {})
+        o = ov.get(n, {})
+        kind, why, is_pc386 = effective_classification(p, o)
         files = [f["path"] for f in p.get("files") or []]
         labels = [l.get("name", "") for l in p.get("labels") or []]
-        is_pc386 = kind not in ("draft", "exempt", "mixed-fesos") and pc386_pr(p["title"], files)
-        if not is_pc386: kind = o.get("kind", kind)
-        why = o.get("why", why)
         e = st.get(n)
         if e and e["head"] != head:
             plain_hold_dropped = n in dropped_by_number

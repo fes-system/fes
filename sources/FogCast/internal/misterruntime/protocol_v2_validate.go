@@ -597,8 +597,10 @@ func descriptorMediaWrite(d corepackage.Descriptor) bool {
 }
 
 func descriptorPersistentMedia(d corepackage.Descriptor, units []protocol.MediaUnitStatus) bool {
-	if d.Core.ID == protocol.NDSCore {
-		return protocol.DeclaresNDS(d) && len(units) == 0
+	for _, iface := range d.Interfaces {
+		if iface.ID == protocol.NDSLoaderInterface {
+			return protocol.DeclaresNDS(d) && len(units) == 0
+		}
 	}
 	// Every bound unit must be one the descriptor makes durable: pc386 can
 	// bind its hard disk and both floppy drives at once.

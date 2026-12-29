@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -110,6 +112,42 @@ func (s *Store) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, erro
 	}
 	if err := tx.Commit(); err != nil {
 		return UnusedMediaCleanup{}, fmt.Errorf("commit unused media cleanup: %w", err)
+	}
+	return result, s.removeOrphanMediaFiles(ctx)
+}
+
+// RemoveUnusedMediaObject deletes one object by its media ID under the same
+// rule as RemoveUnusedMedia. An object in use, or imported within the grace
+// period, is ErrCoreMediaInUse and stays.
+func (s *Store) RemoveUnusedMediaObject(ctx context.Context, mediaID string) (UnusedMediaCleanup, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return UnusedMediaCleanup{}, err
+	}
+	defer tx.Rollback()
+	result := UnusedMediaCleanup{DeletedObjects: 1}
+	err = tx.QueryRowContext(ctx, `SELECT size FROM core_media WHERE media_id = ?`, mediaID).Scan(&result.DeletedBytes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return UnusedMediaCleanup{}, ErrCoreMediaNotFound
+	}
+	if err != nil {
+		return UnusedMediaCleanup{}, err
+	}
+	cutoff := s.graceCutoff()
+	deleted, err := tx.ExecContext(ctx, `DELETE FROM core_media AS m WHERE `+mediaUnused+` AND m.media_id = ?2`, cutoff, mediaID)
+	if err != nil {
+		return UnusedMediaCleanup{}, fmt.Errorf("remove unused media object: %w", err)
+	}
+	if count, err := deleted.RowsAffected(); err != nil {
+		return UnusedMediaCleanup{}, err
+	} else if count == 0 {
+		return UnusedMediaCleanup{}, ErrCoreMediaInUse
+	}
+	if result.Storage, err = readMediaStorage(ctx, tx, cutoff); err != nil {
+		return UnusedMediaCleanup{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return UnusedMediaCleanup{}, fmt.Errorf("commit unused media removal: %w", err)
 	}
 	return result, s.removeOrphanMediaFiles(ctx)
 }

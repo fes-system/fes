@@ -171,7 +171,7 @@ func OpenArcade(ctx context.Context, libraryRoot, mraPath, coreID string, turn b
 	case "mister.jtcps2":
 		build.maxBytes = maxCPS2StreamBytes
 		fallthrough
-	case "mister.jtcps1", "mister.jtcps15":
+	case "mister.jtcps1", "mister.jtcps15", "mister.jts16b":
 		build.jtCore = coreID
 		zips.preferCRC = true
 	}
@@ -746,6 +746,26 @@ func (z *arcadeZips) open(name string) (*zip.Reader, error) {
 	}
 	opened := &arcadeZip{}
 	z.opened[name] = opened
+	found, info := z.locate(name)
+	if info == nil {
+		opened.err = fmt.Errorf("%s: %w", strings.TrimPrefix(name, "/"), os.ErrNotExist)
+		return nil, opened.err
+	}
+	file, err := z.root.Open(found)
+	if err != nil {
+		opened.err = err
+		return nil, err
+	}
+	opened.file = file
+	opened.reader, opened.err = zip.NewReader(file, info.Size())
+	if opened.err != nil {
+		opened.err = fmt.Errorf("%s: %w", found, opened.err)
+	}
+	return opened.reader, opened.err
+}
+
+// locate is the file an MRA's zip name stands for, or a nil info.
+func (z *arcadeZips) locate(name string) (string, os.FileInfo) {
 	candidates := make([]string, 0, 1+2*len(z.folders))
 	if z.selected != "" && strings.EqualFold(path.Base(name), path.Base(z.selected)) {
 		candidates = append(candidates, z.selected)
@@ -756,25 +776,12 @@ func (z *arcadeZips) open(name string) (*zip.Reader, error) {
 		}
 		candidates = append(candidates, path.Join(folder, name))
 	}
-	opened.err = fmt.Errorf("%s: %w", strings.TrimPrefix(name, "/"), os.ErrNotExist)
 	for _, candidate := range candidates {
-		candidate, info := z.find(candidate)
-		if info == nil {
-			continue
+		if found, info := z.find(candidate); info != nil {
+			return found, info
 		}
-		file, err := z.root.Open(candidate)
-		if err != nil {
-			opened.err = err
-			break
-		}
-		opened.file = file
-		opened.reader, opened.err = zip.NewReader(file, info.Size())
-		if opened.err != nil {
-			opened.err = fmt.Errorf("%s: %w", candidate, opened.err)
-		}
-		break
 	}
-	return opened.reader, opened.err
+	return "", nil
 }
 
 // find is the regular file at name, whose own name may differ in letter case:
@@ -839,9 +846,18 @@ func (z *arcadeZips) read(ctx context.Context, names []string, part arcadePart, 
 	case len(present) > 0:
 		return nil, fmt.Errorf("%s is not in %s", part.name, strings.Join(present, " or "))
 	case len(missing) > 0:
-		return nil, fmt.Errorf("%s is not in the library's mame folder", strings.Join(missing, " or "))
+		return nil, &ArcadeZipsMissingError{Zips: missing}
 	}
 	return nil, fmt.Errorf("the MRA names no zip for %s", part.name)
+}
+
+// ArcadeZipsMissingError is an MRA whose set zips are in none of the
+// folders an arcade game reads them from. Zips are the zip file names the
+// MRA gives, any one of which would do.
+type ArcadeZipsMissingError struct{ Zips []string }
+
+func (e *ArcadeZipsMissingError) Error() string {
+	return strings.Join(e.Zips, " or ") + " is not in the library's mame folder"
 }
 
 func arcadeMember(reader *zip.Reader, part arcadePart) *zip.File {

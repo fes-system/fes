@@ -527,6 +527,7 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 				if err := s.prepareLaunchMidi(ctx, client, selected.entry.CoreID, selected.machine); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
+				s.prepareLaunchNet(selected.machine)
 				s.prepareLaunchSerial(selected.machine)
 			}
 			status, err = machine.LoadLibraryMachineCore(ctx, size, content, selected.entry.PackageID, *selected.machine)
@@ -660,7 +661,9 @@ func corePackageRequestFailure(err error) error {
 	var apiErr *protocol.APIError
 	if errors.As(err, &apiErr) {
 		copy := *apiErr
-		copy.Phase = "request"
+		if !apiErr.ForUser { // the user reads a refusal as the admission it is
+			copy.Phase = "request"
+		}
 		return &copy
 	}
 	return &protocol.APIError{Code: protocol.CodeInternal, Message: "core package request failed before dispatch", Phase: "request"}

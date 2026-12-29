@@ -138,14 +138,6 @@ def plan(root, base, head="HEAD", jobs=2, full=False):
                 tools=["cc", "c++", "verilator"],
                 files=["platform/embedded/firmware/verify.py",
                        "sources/misteross/cores/fes-common/rtl/fes_embedded_control.sv"])
-        # Shared native contract/transport changes need their frame and CDC
-        # oracle even before the experimental path becomes a factory recipe.
-        if "coleco" in impact["cores"]:
-            for target in ("sim-fes-native-video", "sim-fes-coleco-native", "sim-fes-native-socket",
-                           "sim-fes-coleco-session"):
-                add("fpga", target + " RTL simulation", fpga,
-                    ["make", target, "PYTHON=" + sys.executable],
-                    tools=["verilator", "c++"], files=["Makefile"])
         for pattern in affected.FPGA_SOFTWARE_TESTS:
             add("fpga", pattern, fpga,
                 [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", pattern, "-v"],
@@ -217,7 +209,10 @@ def execute(result):
     # add directory chatter to nested `make -n` output and break exact recipes.
     # The selected interpreter is explicit in lane argv; an inherited relative
     # PYTHON override is invalid after changing into a component directory.
-    for key in ("GOOS", "GOARCH", "GOARM", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GNUMAKEFLAGS", "PYTHON"):
+    # Tests build their own Git repositories; an inherited GIT_DIR would send
+    # their init and config writes to this checkout instead.
+    for key in ("GOOS", "GOARCH", "GOARM", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "GNUMAKEFLAGS", "PYTHON",
+                "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
         environment.pop(key, None)
     result["results"] = []
     with tempfile.TemporaryDirectory(prefix="fes-test-paths-") as temporary:

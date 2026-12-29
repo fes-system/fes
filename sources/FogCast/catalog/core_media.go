@@ -35,6 +35,7 @@ const (
 var (
 	ErrInvalidCoreMedia  = errors.New("catalog core media is invalid")
 	ErrCoreMediaNotFound = errors.New("catalog core media not found")
+	ErrCoreMediaInUse    = errors.New("catalog core media is in use")
 )
 
 // CoreMedia describes immutable, content-addressed bytes. It exposes no path.

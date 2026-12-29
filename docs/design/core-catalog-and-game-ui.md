@@ -228,9 +228,9 @@ Today visual styling is split across two mechanisms that evolved separately:
    - Standard rooms (`fes-cores`, `core`, `console`, `catalog`, `computers`, `system`) read `room.theme.*` instead of hard-coded hex tables.
    - Built-in and downloadable themes (for example *Paper Light*, *Dark Lounge*, *CRT Amber*, *High Contrast*) live as small `.toml`/`.json` packs (or `.zip` packs with optional system icons) with **instant live apply and 10-second revert confirmation**.
 2. **Room = layout & experience (Lua + assets `.zip` pack).**
-   - Rooms are for distinct browsing experiences and tools: the default *Home*, *ZX81 Workshop*, *Homebrew Club*, *Coleco Arcade*, or community-authored alternate Home layouts.
+   - Rooms are for distinct browsing experiences and tools: the default *Home*, *ZX81 Workshop*, *Homebrew Club*, or community-authored alternate Home layouts.
    - By default, a room inherits the user's active global **Theme**.
-   - An authored set-piece room (such as *Coleco Arcade* or a themed *Homebrew Club* showcase) may declare `[theme]` overrides in `room.toml` when its artwork requires a fixed signature palette.
+   - An authored set-piece room (such as a themed *Homebrew Club* showcase) may declare `[theme]` overrides in `room.toml` when its artwork requires a fixed signature palette.
 
 **Where users find them:**
 

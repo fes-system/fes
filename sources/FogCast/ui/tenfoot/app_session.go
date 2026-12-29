@@ -25,7 +25,43 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 	a.startGameLocked(game, launchPlan{packageID: packageID, expectedPackageID: expectedPackageID})
 }
 
+// launchRoomGameLocked is the room game a new launch attempt belongs to:
+// the one an attempt still under way, failed or being resolved was started
+// for, else the room's selection now.
+func (a *App) launchRoomGameLocked() string {
+	switch a.launch.Phase {
+	case "launching", "error", "host":
+	case "idle":
+		// A finished attempt also ends idle; only the hand-over from
+		// resolveRoomLaunch carries its game on.
+		if !a.launch.resolving {
+			return a.currentRoomGameLocked()
+		}
+	default:
+		return a.currentRoomGameLocked()
+	}
+	if a.launch.roomGame != "" {
+		return a.launch.roomGame
+	}
+	return a.currentRoomGameLocked()
+}
+
+func (a *App) currentRoomGameLocked() string {
+	if a.room == nil {
+		return ""
+	}
+	return a.roomDestinationLocked().GameID
+}
+
 func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
+	roomGame := a.launchRoomGameLocked()
+	defer func() {
+		a.launch.resolving = false
+		if a.launch.GameID == game.ID && a.launch.Phase != "idle" {
+			a.launch.roomGame = roomGame
+			a.launch.Title = strings.TrimSpace(game.Title)
+		}
+	}()
 	var retry *hostclient.Game
 	if plan.nds != nil {
 		if !a.canSetUpNDSLocked() || a.roomDetail.ID != game.ID || !plan.nds.Valid() {
@@ -43,9 +79,6 @@ func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
 		return
 	}
 	if a.launch.Phase == "launching" || a.sessionStopOfferedLocked() || a.developmentLoadingLocked() {
-		if a.session.State == "active" && a.colecoSessionLocked() && a.roomDuringPlay {
-			a.status = colecoCartridgeSessionStatus
-		}
 		return
 	}
 	// Firmware import and other catalog blocks do not claim the kit.
@@ -107,6 +140,21 @@ func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
 		"title":   game.Title,
 	})
 	dispatch := func() { go a.doLaunch(ctx, game, stamp, plan) }
+	if !game.NeedsDiscPreparation() {
+		a.handOffLaunchLocked(dispatch)
+		return
+	}
+	go a.watchDiscProgress(ctx, game.ID)
+	if a.kitHost {
+		go a.prepareDisc(ctx, game.ID, dispatch)
+	} else {
+		dispatch()
+	}
+}
+
+// handOffLaunchLocked starts a launch. On the kit's own screen the menu stops
+// drawing first, because loading the core takes the screen from it.
+func (a *App) handOffLaunchLocked(dispatch func()) {
 	if a.kitHost && a.menuDisplay != nil {
 		a.hostPresentsPaused = true
 		a.hostLaunchPending = dispatch
@@ -160,7 +208,7 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 			a.launch.Phase = "error"
 			a.launchLeaseRefusal = false
 			a.launch.Message = "package selection failed: " + err.Error()
-			a.launch.ErrorMessage = err.Error()
+			a.launch.setErrorFrom(err)
 			return
 		}
 		a.mu.Lock()
@@ -193,7 +241,13 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 		a.launch.Phase = "error"
 		a.launchLeaseRefusal = false
 		a.launch.Message = "launch failed: " + err.Error()
-		a.launch.ErrorMessage = err.Error()
+		a.launch.setErrorFrom(err)
+		if msg := strings.TrimSpace(result.ErrorMessage); msg != "" {
+			// The host's own words, without "host API 400 CODE: ".
+			a.launch.HTTPStatus = result.HTTPStatus
+			a.launch.ErrorCode = result.ErrorCode
+			a.launch.ErrorMessage = msg
+		}
 		return
 	}
 	a.launch.HTTPStatus = result.HTTPStatus
@@ -541,4 +595,16 @@ func (a *App) knownGameLocked(id string) (hostclient.Game, bool) {
 		return hostclient.Game{}, false
 	}
 	return a.room.CachedGame(id)
+}
+
+// setErrorFrom puts err in the launch box: the host's own words when the
+// host refused the request, without "host API 400 CODE: ", else err's text.
+func (l *LaunchSnapshot) setErrorFrom(err error) {
+	l.ErrorMessage = err.Error()
+	var hostErr *hostclient.HTTPStatusError
+	if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
+		l.HTTPStatus = hostErr.StatusCode
+		l.ErrorCode = hostErr.Code
+		l.ErrorMessage = strings.TrimSpace(hostErr.Message)
+	}
 }

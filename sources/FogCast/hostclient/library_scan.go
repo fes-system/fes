@@ -33,6 +33,8 @@ type LibraryScanStatus struct {
 	CompletedAt string            `json:"completed_at,omitempty"`
 	Error       string            `json:"error,omitempty"`
 	Roots       []LibraryScanRoot `json:"roots"`
+	// LibraryRevision moves whenever the games the library lists change.
+	LibraryRevision int64 `json:"library_revision"`
 }
 
 // LibraryFolderSuggestion describes a host-discovered folder suggestion for a
@@ -58,6 +60,18 @@ func normalizeLibraryScanStatus(status LibraryScanStatus) LibraryScanStatus {
 func (c *Client) StartLibraryScan(ctx context.Context) (LibraryScanStatus, error) {
 	var result LibraryScanStatus
 	if err := c.doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/scan", nil, &result, http.StatusOK, http.StatusAccepted); err != nil {
+		return LibraryScanStatus{}, err
+	}
+	return normalizeLibraryScanStatus(result), nil
+}
+
+// StartLibraryRootScan calls POST /api/v1/library/scan?root_id=<id> to scan
+// one configured library root.
+func (c *Client) StartLibraryRootScan(ctx context.Context, rootID string) (LibraryScanStatus, error) {
+	values := url.Values{}
+	values.Set("root_id", rootID)
+	var result LibraryScanStatus
+	if err := c.doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/scan?"+values.Encode(), nil, &result, http.StatusOK, http.StatusAccepted); err != nil {
 		return LibraryScanStatus{}, err
 	}
 	return normalizeLibraryScanStatus(result), nil
@@ -99,7 +113,11 @@ type GamesFolderPlan struct {
 	Root     string               `json:"root"`
 	Systems  []GamesFolderPlanned `json:"systems"`
 	Unplaced int                  `json:"unplaced"`
-	TimedOut bool                 `json:"timed_out,omitempty"`
+	// Unknown counts files of a type no system reads; LeftTypes names the
+	// commonest types among those and the unplaced ones.
+	Unknown   int      `json:"unknown"`
+	LeftTypes []string `json:"left_types"`
+	TimedOut  bool     `json:"timed_out,omitempty"`
 }
 
 // GamesFolderPlanned is one system's folder in a GamesFolderPlan.
@@ -113,17 +131,34 @@ type GamesFolderPlanned struct {
 }
 
 // PlanGamesFolder loads GET /api/v1/library/folder-plan for one folder. The
-// host lists the folders of a share to plan it, which can take longer than
-// an ordinary request, so this waits as long as a launch does.
+// host lists the folders of a share to plan it, which takes as long as the
+// share needs: the host gives up on a share that stops answering, and ctx
+// stops it before. PlanFilesSeen follows it.
 func (c *Client) PlanGamesFolder(ctx context.Context, root string) (GamesFolderPlan, error) {
 	values := url.Values{}
 	values.Set("root", root)
+	unlimited := *c.launchHTTP
+	unlimited.Timeout = 0
 	var result GamesFolderPlan
-	if err := c.doJSONWith(ctx, c.launchHTTP, http.MethodGet, "/api/v1/library/folder-plan?"+values.Encode(), nil, &result, http.StatusOK); err != nil {
+	if err := c.doJSONWith(ctx, &unlimited, http.MethodGet, "/api/v1/library/folder-plan?"+values.Encode(), nil, &result, http.StatusOK); err != nil {
 		return GamesFolderPlan{}, err
 	}
 	if result.Systems == nil {
 		result.Systems = []GamesFolderPlanned{}
 	}
 	return result, nil
+}
+
+// PlanFilesSeen loads GET /api/v1/library/folder-plan/progress: how many
+// files the plan of root under way has seen so far.
+func (c *Client) PlanFilesSeen(ctx context.Context, root string) (int, error) {
+	values := url.Values{}
+	values.Set("root", root)
+	var result struct {
+		Files int `json:"files"`
+	}
+	if err := c.getJSON(ctx, "/api/v1/library/folder-plan/progress?"+values.Encode(), &result); err != nil {
+		return 0, err
+	}
+	return result.Files, nil
 }

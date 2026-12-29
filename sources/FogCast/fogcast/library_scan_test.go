@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -360,7 +361,7 @@ func TestAsyncScanCleanupDoesNotClearNewerGeneration(t *testing.T) {
 func TestPlanGamesFolderSortsOneFolder(t *testing.T) {
 	root := t.TempDir()
 	spectrumDir := filepath.Join(root, "Spectrum")
-	for rel, data := range map[string]string{"Spectrum/manic.tzx": "tzx", "SNES/mario.sfc": "sfc", "zelda.nes": "nes", "other.7z": "7z"} {
+	for rel, data := range map[string]string{"Spectrum/manic.tzx": "tzx", "SNES/mario.sfc": "sfc", "zelda.nes": "nes", "other.7z": "7z", "disk.unknown": "?"} {
 		path := filepath.Join(root, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -394,6 +395,9 @@ func TestPlanGamesFolderSortsOneFolder(t *testing.T) {
 	if plan.Unplaced != 1 {
 		t.Fatalf("unplaced = %d", plan.Unplaced)
 	}
+	if plan.Unknown != 1 || !slices.Equal(plan.LeftTypes, []string{".7z", ".unknown"}) {
+		t.Fatalf("unknown = %d, left types %v", plan.Unknown, plan.LeftTypes)
+	}
 	for _, bad := range []string{"", "relative", "/"} {
 		if _, err := service.PlanGamesFolder(context.Background(), bad); err == nil {
 			t.Fatalf("root %q planned", bad)
@@ -401,5 +405,53 @@ func TestPlanGamesFolderSortsOneFolder(t *testing.T) {
 	}
 	if _, err := service.PlanGamesFolder(context.Background(), filepath.Join(root, "gone")); err == nil {
 		t.Fatal("missing folder planned")
+	}
+}
+
+// The library revision moves for a scan that adds, updates or newly loses
+// games, and stays for one that finds the library as it was. A root that
+// still lacks the same games is no change.
+func TestLibraryRevisionMovesOnlyWhenTheGamesChange(t *testing.T) {
+	scanner := &blockingProgressScanner{}
+	service := newService(
+		Config{
+			Libraries:      []catalog.Root{{ID: "lib-nes", System: "nes", Path: t.TempDir()}},
+			RequestTimeout: time.Second,
+			UploadTimeout:  2 * time.Second,
+		},
+		Paths{Staging: t.TempDir()},
+		&fakeServiceCatalog{},
+		scanner,
+		&fakeServicePreparer{},
+		&fakeServiceClient{},
+	)
+	defer service.Close()
+
+	revision := service.LibraryScanStatus().LibraryRevision
+	for _, step := range []struct {
+		name   string
+		report catalog.RootReport
+		moves  bool
+	}{
+		{"added", catalog.RootReport{Added: 2}, true},
+		{"unchanged", catalog.RootReport{Unchanged: 2}, false},
+		{"updated", catalog.RootReport{Updated: 1, Unchanged: 1}, true},
+		{"one lost", catalog.RootReport{Unchanged: 1, Missing: 1}, true},
+		{"still lost", catalog.RootReport{Unchanged: 1, Missing: 1}, false},
+		{"back", catalog.RootReport{Updated: 1, Unchanged: 1}, true},
+		{"unrecognised only", catalog.RootReport{Unchanged: 2, Unrecognised: 3}, false},
+	} {
+		step.report.RootID, step.report.System = "lib-nes", "nes"
+		scanner.mu.Lock()
+		scanner.report = catalog.ScanReport{Roots: []catalog.RootReport{step.report}}
+		scanner.mu.Unlock()
+		if _, err := service.Scan(context.Background()); err != nil {
+			t.Fatalf("%s: Scan: %v", step.name, err)
+		}
+		got := service.LibraryScanStatus().LibraryRevision
+		if moved := got != revision; moved != step.moves {
+			t.Fatalf("%s: revision %d -> %d, want moved=%v", step.name, revision, got, step.moves)
+		}
+		revision = got
 	}
 }

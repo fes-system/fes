@@ -259,8 +259,8 @@ type coreEntryInputs struct {
 
 // DS launches bind a raw library game, its digest and backup size at launch.
 // A saved core entry cannot represent that selection.
-func validateSavedCore(coreID string) error {
-	if coreID == protocol.NDSCore {
+func validateSavedCore(d corepackage.Descriptor) error {
+	if protocol.DeclaresNDS(d) {
 		return directCDPackageError("select a DS card and its backup capacity")
 	}
 	return nil
@@ -298,7 +298,7 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 	if !check.Compatible {
 		return catalog.CoreEntry{}, check.CompatibilityError
 	}
-	if err := validateSavedCore(check.Descriptor.Core.ID); err != nil {
+	if err := validateSavedCore(check.Descriptor); err != nil {
 		return catalog.CoreEntry{}, err
 	}
 	// Format-4 requires all named sources even when the caller omits the flag.

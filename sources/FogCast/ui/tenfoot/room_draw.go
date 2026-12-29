@@ -302,9 +302,6 @@ func drawRoomChoice(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	if snap.Room.Destination.Choice == rooms.ChoiceBackend {
 		title = rooms.BackendChoiceAction
 	}
-	if snap.Room.ID == colecoArcadeRoomID && snap.Room.DuringPlay && snap.Session.State == "active" && snap.Session.Coleco {
-		title = colecoRunningDestinationAction
-	}
 	l := retroLookFor(snap)
 	drawRetroWindow(dev, snap, labels, used, l, rectI{panel.X, panel.Y, panel.W, panel.H}, "rchoice-title", title, false)
 	drawRetroListRows(dev, labels, used, l, panel, "rchoice", len(rows), snap.Room.Choice.Index, func(idx int) string {
@@ -517,7 +514,9 @@ func drawLaunchOverlay(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 		}
 	}
 	if reason := strings.TrimSpace(copy.Reason); reason != "" && reason != copy.Phase {
-		drawLabel(dev, labels, used, "launch-ov-reason", x+20, bodyY, panelW-40, 16, reason)
+		for i, line := range launchOverlayReasonLines(reason, panelW) {
+			drawLabel(dev, labels, used, fmt.Sprintf("launch-ov-reason-%d", i), x+20, bodyY+i*launchReasonStep, panelW-40, launchReasonSize, line)
+		}
 	}
 	hint := strings.TrimSpace(copy.Hint)
 	if hint == "" {

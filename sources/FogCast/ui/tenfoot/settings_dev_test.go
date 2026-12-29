@@ -18,6 +18,12 @@ import (
 // developer mode in store.
 func devModeApp(t *testing.T, store *kitdev.Store) *App {
 	t.Helper()
+	return devModeAppSized(t, store, 1280, 720)
+}
+
+// devModeAppSized is devModeApp on a screen of the given size.
+func devModeAppSized(t *testing.T, store *kitdev.Store, width, height int) *App {
+	t.Helper()
 	host := newRoomHost(t)
 	host.games = newHomeGames()
 	mux := http.NewServeMux()
@@ -29,7 +35,7 @@ func devModeApp(t *testing.T, store *kitdev.Store) *App {
 	}
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app := newTestApp(NewClient(server.URL, server.Client()), width, height)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRoom("example.home")

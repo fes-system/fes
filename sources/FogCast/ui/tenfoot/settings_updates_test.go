@@ -375,6 +375,10 @@ func (f *fakeUpdatesCatalogSvc) InstallCore(_ context.Context, sourceID, coreID 
 	return job, nil
 }
 
+func (f *fakeUpdatesCatalogSvc) UpdateCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
+	return f.InstallCore(ctx, sourceID, coreID)
+}
+
 func (f *fakeUpdatesCatalogSvc) RemoveCore(_ context.Context, _ string) error { return nil }
 
 func (f *fakeUpdatesCatalogSvc) InstallRoom(_ context.Context, sourceID, roomID string) (rooms.CatalogJobItem, error) {
@@ -814,6 +818,11 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	app.HandleCommand(CmdSelect, now)
 	if got := settingsRowByID(t, app, "catalog-source-community-arcade").Value; !strings.Contains(got, "Disabled") {
 		t.Fatalf("after toggle row = %q, want Disabled", got)
+	}
+	// A pad's Y asks to remove the source, as the row's hint says.
+	app.HandleCommand(CommandFromButton(ButtonNorth), now)
+	if got := app.Snapshot().Settings.Status; !strings.Contains(got, "again to remove community-arcade") {
+		t.Fatalf("after Y status = %q, want the remove question", got)
 	}
 	focusSettingsRow(t, app, "catalog-source-"+corecatalog.OfficialSourceID, now)
 	app.HandleCommand(CmdSelect, now)

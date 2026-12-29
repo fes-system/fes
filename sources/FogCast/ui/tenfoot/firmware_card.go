@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -52,25 +53,41 @@ type firmwareCardModel struct {
 	// model's firmware, from the core's saved catalog entry. A model with
 	// neither this nor bundled firmware gets no card.
 	FirmwareFile string
+	// Systems are the systems the model's core plays, whose BIOS folders the
+	// host takes its firmware from at launch. InBIOS is true when one of
+	// them holds a file of the firmware's size.
+	Systems []protocol.System
+	InBIOS  bool
 }
 
 // firmwareCardCopy builds the card for a family from the host's bundled
 // list. ok is false when the family has no firmware to explain.
 func firmwareCardCopy(familyLabel, setupAction string, models []firmwareCardModel, bundled []protocol.BundledFirmware, firstUse bool) (firmwareCardContent, bool) {
 	var builtIn []protocol.BundledFirmware
-	var builtInLabels, needs []string
+	var builtInLabels, needs, inBIOS []string
 	for _, m := range models {
 		if fw, ok := bundledForModel(bundled, m); ok {
 			builtIn = append(builtIn, fw)
 			builtInLabels = append(builtInLabels, m.Label)
 			continue
 		}
-		if file := strings.TrimSpace(m.FirmwareFile); file != "" {
+		file := strings.TrimSpace(m.FirmwareFile)
+		switch {
+		case file != "" && m.InBIOS:
+			inBIOS = append(inBIOS, m.Label)
+		case file != "":
 			needs = append(needs, m.Label+" needs "+file+".")
 		}
 	}
 	if len(builtIn) == 0 && len(needs) == 0 {
-		return firmwareCardContent{}, false
+		if len(inBIOS) == 0 || firstUse {
+			return firmwareCardContent{}, false
+		}
+		// The person's own file is in the BIOS folder already: the host
+		// takes it at launch, so there is nothing to do.
+		return firmwareCardContent{Kicker: familyLabel + " firmware", Primary: "Close", Secondary: setupAction,
+			Title: "Firmware from your BIOS folder",
+			Body:  []string{"The " + familyLabel + " starts with the firmware file in its games folder's BIOS folder. There is nothing to add."}}, true
 	}
 	c := firmwareCardContent{Kicker: familyLabel + " firmware", Primary: "Close"}
 	if firstUse {
@@ -86,7 +103,7 @@ func firmwareCardCopy(familyLabel, setupAction string, models []firmwareCardMode
 		c.Body = append(c.Body, "Every "+familyLabel+" model here starts with firmware that comes with FES, so there is nothing to add: "+strings.Join(builtInLabels, ", ")+".")
 	case len(builtIn) == 0:
 		c.Title = "The " + familyLabel + " needs your firmware"
-		c.Body = append(c.Body, "FES can't include this firmware. Put your own file on a USB drive or the SD card, then choose it in "+familyLabel+" › "+setupAction+".")
+		c.Body = append(c.Body, "FES can't include this firmware. Put your own file in the BIOS folder inside the "+familyLabel+" games folder (the games page has a BIOS part for it), or choose it in "+familyLabel+" › "+setupAction+".")
 	default:
 		c.Title = "Built-in firmware for most models"
 		c.Body = append(c.Body, "Firmware for "+strings.Join(builtInLabels, ", ")+" comes with FES. FES can't include the rest; choose your own file for them in "+familyLabel+" › "+setupAction+".")
@@ -167,7 +184,8 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 	}
 	models := make([]firmwareCardModel, 0, len(coreIDs))
 	for _, id := range coreIDs {
-		models = append(models, firmwareCardModel{CoreID: id, Label: a.coreInfo.Name(id, ""), FirmwareFile: a.coreInfo.FirmwareFile(id)})
+		played, _ := a.cartridgeSystemsLocked(id)
+		models = append(models, firmwareCardModel{CoreID: id, Label: a.coreInfo.Name(id, ""), FirmwareFile: a.coreInfo.FirmwareFile(id), Systems: played})
 	}
 	setup := a.firmwareSetupAction(action.CoreID)
 	a.firmwareCard.Gen++
@@ -187,6 +205,10 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 			var installed []localcores.Core
 			if installed, err = cores.List(ctx); err == nil {
 				dropUnneededFirmware(models, installed)
+				// A failed read only loses the BIOS folder hint.
+				if hw, hwErr := a.client.Hardware(ctx); hwErr == nil {
+					markFirmwareInBIOS(models, installed, hw.BIOSSizes)
+				}
 			}
 		}
 		a.mu.Lock()
@@ -209,7 +231,7 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 		content, ok := firmwareCardCopy(label, setup, models, bundled, action.FirstUse)
 		if !ok {
 			if !action.FirstUse {
-				a.status = label + " has no separate firmware to add."
+				a.status = label + " has its firmware built in. There is nothing to add."
 			}
 			return
 		}
@@ -225,6 +247,24 @@ func dropUnneededFirmware(models []firmwareCardModel, installed []localcores.Cor
 		for _, core := range installed {
 			if core.CoreID == models[i].CoreID && core.Needs != "firmware" {
 				models[i].FirmwareFile = ""
+			}
+		}
+	}
+}
+
+// markFirmwareInBIOS marks each model whose installed package's firmware has
+// a file of its size in a BIOS folder of a system the model plays: the host
+// takes that file at launch (kitHostFolderFirmware).
+func markFirmwareInBIOS(models []firmwareCardModel, installed []localcores.Core, sizes map[string][]int64) {
+	for i := range models {
+		for _, core := range installed {
+			if core.CoreID != models[i].CoreID || core.FirmwareSize <= 0 {
+				continue
+			}
+			for _, system := range models[i].Systems {
+				if slices.Contains(sizes[string(system)], core.FirmwareSize) {
+					models[i].InBIOS = true
+				}
 			}
 		}
 	}
@@ -260,7 +300,7 @@ func (a *App) handleFirmwareCardLocked(cmd Command) {
 			card.Scroll = max(0, card.Scroll-10)
 		case CmdRight:
 			card.Scroll = min(max(0, len(card.Content.LicenceView)-1), card.Scroll+10)
-		case CmdBack, CmdDetails, CmdSelect:
+		case CmdBack, CmdDetails, CmdSearch, CmdSelect:
 			card.LicenceView = false
 			card.Scroll = 0
 		}
@@ -278,7 +318,8 @@ func (a *App) handleFirmwareCardLocked(cmd Command) {
 		if firstUse && a.room != nil {
 			a.leaveRoomLocked()
 		}
-	case CmdDetails:
+	// A pad's Y arrives as CmdSearch, the keyboard's I as CmdDetails.
+	case CmdDetails, CmdSearch:
 		switch card.Content.Secondary {
 		case "Licence":
 			card.LicenceView = true
@@ -296,6 +337,8 @@ func (a *App) handleFirmwareCardLocked(cmd Command) {
 				// From Settings › Firmware, system setup replaces Settings.
 				a.closeSettingsLocked()
 				a.openInstalledCoreSetupLocked(coreID)
+			} else {
+				a.status = "Stop the running machine first, then set up the system."
 			}
 		}
 	}

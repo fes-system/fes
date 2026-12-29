@@ -44,6 +44,13 @@ func encodeGameListQuery(query GameListQuery) url.Values {
 			values.Add("core_id", coreID)
 		}
 	}
+	if len(query.CoreIDs) > 0 {
+		for _, system := range query.CoreSystems {
+			if system = strings.TrimSpace(system); system != "" {
+				values.Add("core_system", system)
+			}
+		}
+	}
 	if query.CoreEntryKind != "" {
 		values.Set("core_entry_kind", query.CoreEntryKind)
 	}
@@ -176,6 +183,7 @@ func (c *Client) CoreLibrary(ctx context.Context) (CoreLibrary, error) {
 			Name:          strings.TrimSpace(packageInfo.Descriptor.Core.Name),
 			Version:       strings.TrimSpace(packageInfo.Descriptor.Core.Version),
 			Compatibility: strings.TrimSpace(packageInfo.Compatibility),
+			Descriptor:    packageInfo.Descriptor,
 		})
 	}
 	return result, nil

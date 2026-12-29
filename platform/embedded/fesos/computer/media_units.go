@@ -179,6 +179,15 @@ func (o *operation) transferMediaUnit(unit uint8, data []byte, expectedMin, expe
 			return err
 		}
 		offset += length
+		// A fast mailbox can acknowledge every word on the first poll. Give
+		// the cooperative scheduler (including the watchdog) a turn between
+		// batches, after releasing the mapped port and before the next write.
+		if offset < len(image) && offset%(16*int(g.FesComputerMediaChunkMaxBytes)) == 0 {
+			o.c.limits.Yield()
+			if err := o.check(); err != nil {
+				return err
+			}
+		}
 	}
 	if err := o.mutate(g.FesComputerOpcodeMediaCommit, uint32(unit), 0); err != nil {
 		return err

@@ -400,3 +400,43 @@ func TestSettingsStorageHidesThePINSwitchOnOlderHosts(t *testing.T) {
 		t.Fatalf("PIN switch shown on a host without one: %q", got)
 	}
 }
+
+func TestSettingsStorageTurnsFavoriteCopiesOff(t *testing.T) {
+	var enabled atomic.Bool
+	enabled.Store(true)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/library/settings":
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		case "/api/v1/library/storage":
+			_ = json.NewEncoder(w).Encode(map[string]any{"media_objects": 2, "disk_total_bytes": 1 << 20})
+		case "/api/v1/library/favorite-copies":
+			if r.Method == http.MethodPut {
+				var body struct {
+					Enabled bool `json:"enabled"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				enabled.Store(body.Enabled)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"enabled": enabled.Load(), "games": 3, "bytes": 2048,
+				"problems": []map[string]string{{"game_id": "a", "title": "A", "reason": "no_space"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app.SetKitDisplay("fes-kit-native")
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	focusSettingsRow(t, app, "storage-space", now)
+	want := "  ·  3 games, " + formatStorageSize(2048) + "  ·  no room for 1"
+	waitSnapshot(t, app, func(Snapshot) bool { return storageRow(app, "storage-favorite-copies") == "On"+want })
+	focusSettingsRow(t, app, "storage-favorite-copies", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(Snapshot) bool { return storageRow(app, "storage-favorite-copies") == "Off"+want })
+	if enabled.Load() {
+		t.Fatal("the host was not told")
+	}
+}

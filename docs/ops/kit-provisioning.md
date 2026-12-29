@@ -384,7 +384,7 @@ one over SSH, and writes the restore record, the status file and
 - **Hold:** the pool reads the hold before every job. A joined kit that does not
   answer, or whose address another board now has, takes no job.
 - **Its record** is how its person left it. While the kit is free and idle, each
-  pass brings it up to date. After a failed restore the kit stays out until its
+  pass brings it up to date, and the pool does the same just before a job gets the kit. After a failed restore the kit stays out until its
   image, software, kernel and mounts match the record again. To accept its present state instead,
   delete its `joined-de25-NET…-STATUS.md`; the next pass adds it again.
 - **Its status file** has the `joined-` prefix so that older copies of
@@ -486,6 +486,76 @@ Install `de25_kit_update.py` in `~/lander-hilq` next to `de25_pool.py` and
 (`Type=oneshot`, `TimeoutStartSec=infinity`, `UMask=0077`,
 `ExecStart=/usr/bin/python3 -u /home/deano/lander-hilq/de25_kit_update.py run`)
 and a daily timer with `Persistent=true`.
+
+### DE10 test kits get the MENU that the nightly waits for
+
+A DE10 kit starts its MENU from its image. The nightly can therefore test a new
+MENU package only on an image that holds it, and until then reports
+`needs image` for `de10-nano/fes.menu`.
+[`scripts/powerboat/de10_image_update.py`](../../scripts/powerboat/de10_image_update.py)
+builds that image, installs it on the DE10 test kits and makes it their shared
+baseline. **Turning it on needs Deano's OK**, because it updates images on kits
+without asking each time.
+
+One pass (`run`), meant for a daily timer on Powerboat:
+
+1. It reads the nightly's record on `fes-build-3090`. It stops unless the nightly
+   waits for a DE10 image, has waited for the same package for 12 hours
+   (`--stable-hours`), and no nightly is running.
+2. It builds the image from the commit of the kits' shared baseline, with that
+   exact package. An image that needs another kernel or boot ABI is refused: that
+   is a new card, not an image update.
+3. It reads the finished image back: package, build commit, the interfaces that
+   the kits' present software must provide, and a scan for secrets.
+4. It claims all listed kits and the shared host together, once they are free, and
+   checks each kit against the baseline. Then it updates one kit after another.
+   Each must confirm the image, stay ready and pass the smoke test before the next
+   one starts. If any step fails, every kit goes back to the old image. If all
+   pass, `baseline.py sync-restore` moves the shared baseline.
+
+`run --build-only` stops after step 3. `check` says what a pass would do and
+changes nothing.
+
+It works in `~/fes-hil/de10-image-update` on Powerboat (`DE10_IMAGE_UPDATE_DIR`):
+
+| Path | Content |
+| --- | --- |
+| `kits` | The DE10 kits to update, `A` and `B`, one per line. While it is empty or missing, a pass builds the image and touches no kit. It must name every kit of the shared baseline, or nothing is installed. |
+| `fes/` | Its own clone of this repository. |
+| `releases/<package>-on-<image>/` | Checked images, for the image that the kits have now. |
+| `runs/` | Logs of the last 30 days, and older ones that a record or a status file names. |
+| `wanted.json` | The package that the nightly waits for, and since when. |
+| `failed-package` | The package that failed on a kit. It is not tried again. To try it again, delete this file. |
+
+- An update may delete a kit's previous image from the card. Before that, the
+  script makes sure that `~/fes-hil/baselines/image-<sha8>` holds a checked copy.
+  It deletes only copies that it made itself, after 30 days, and only when no
+  baseline record, status file or release names them.
+- A kit that is not back on the old image after a failure gets
+  `RESTORE_INCOMPLETE` in its status file and stays out of the pool.
+- While passes fail, one GitHub issue is open. The next pass that succeeds, or has
+  nothing to do, closes it.
+- A build needs 30 GB of free disk space and uses about 10 GB for a while.
+
+It uses programs that exist only on Powerboat, in `~/lander-hilq`: `baseline.py`,
+`hil_preflight.py`, `hilsmoke.py`, `kits/snap.sh` and `kits/kssh`. The kits' client
+programs come from the build that `current.json` names. It holds the lock of
+`promote-baseline.sh` while it updates kits, so the two never run together.
+
+To turn it on, after Deano's OK:
+
+1. Clone this repository to `~/fes-hil/de10-image-update/fes`.
+2. Install `de10_image_update.py` in `~/lander-hilq` next to `kit_hold.py`.
+3. Add the systemd user service `lander-de10-image-update.service`
+   (`Type=oneshot`, `TimeoutStartSec=infinity`, `UMask=0022`,
+   `ExecStart=/usr/bin/python3 -u /home/deano/lander-hilq/de10_image_update.py run`),
+   with the `FES_CACHE_ROOT`, `FES_TOOLCHAIN_CACHE_ROOT` and
+   `FES_TARGET_IMAGE_SHARED_CACHE` of the baseline builds as `Environment=`, and a
+   daily timer with `Persistent=true`.
+4. Read `check`, then `run --build-only`. Then write `A` and `B` to `kits`.
+
+To turn it off, empty `kits`: from the next pass on, no kit is touched. Stop the
+timer to end the builds too. Do not stop the service while it updates a kit.
 
 ### Linux image update and rollback
 

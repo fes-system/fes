@@ -58,7 +58,7 @@ local function system_file(c)
 end
 
 local function needs_rom(c)
-  return (c.firmware_file or "") ~= "" and not system_file(c)
+  return (c.firmware_file or "") ~= "" and not c.firmware_on_kit and not system_file(c)
 end
 
 -- complete says whether an installed core also has the free files the catalog

@@ -45,7 +45,10 @@ func InstalledEntry(idx IndexV2, coreID, packageID, platform string) (CoreV2, bo
 type CoreRecord struct {
 	SourceID  string `json:"source_id"`
 	PackageID string `json:"package_id"`
-	Core      CoreV2 `json:"core"`
+	// Chosen says that the player installed the core from Get More, so a
+	// launcher lists it even when its catalog holds it back.
+	Chosen bool   `json:"chosen,omitempty"`
+	Core   CoreV2 `json:"core"`
 }
 
 // CoreRecordsScope names the file a host writes beside cores it stages for a

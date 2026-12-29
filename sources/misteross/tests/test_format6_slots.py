@@ -122,6 +122,17 @@ class Format6SlotsTests(unittest.TestCase):
                 with self.assertRaises(mod.PackageError):
                     mod.encode_manifest(_base_manifest(2))
 
+    def test_a_firmware_slot_can_be_a_snes_chip(self):
+        for mod in (de25_cp, std_cp):
+            with self.subTest(module=mod.__name__):
+                fields = _base_manifest(6)
+                fields["firmware"]["slots"][0]["delivery"] = "mister-snes-chip"
+                parsed = tomllib.loads(mod.encode_manifest(fields).decode("utf-8"))
+                self.assertEqual(parsed["firmware"], fields["firmware"])
+                fields["firmware"]["slots"][0]["delivery"] = "mister-other-chip"
+                with self.assertRaises(mod.PackageError):
+                    mod.encode_manifest(fields)
+
     def test_port_toml_accepts_media_and_firmware(self):
         raw = """
 version = 1

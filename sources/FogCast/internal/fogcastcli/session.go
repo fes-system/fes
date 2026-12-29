@@ -105,7 +105,7 @@ func callHostSession(ctx context.Context, origin, method, path string, body []by
 	if response.StatusCode != http.StatusOK {
 		var envelope protocol.ErrorEnvelope
 		if json.Unmarshal(payload, &envelope) == nil && envelope.Error.Code != "" {
-			return commandResult{err: &envelope.Error, exit: 1}
+			return commandResult{err: hostAPIError(&envelope.Error), exit: 1}
 		}
 		return commandResult{err: &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "FogCast host session request failed", Phase: "request"}, exit: 1}
 	}
@@ -115,6 +115,13 @@ func callHostSession(ctx context.Context, origin, method, path string, body []by
 	}
 	result := statusResult{State: session.State, GameID: session.GameID, System: session.System, CorePackage: session.CorePackage}
 	return commandResult{jsonValue: session, human: func(output io.Writer) error { return writeHumanStatusResult(output, result) }}
+}
+
+// hostAPIError keeps the host's message for a refused launch or entry, such as
+// which BIOS file is missing: the host sends those only in its own words.
+func hostAPIError(err *protocol.APIError) *protocol.APIError {
+	err.ForUser = err.Phase == "admission" && err.Message != ""
+	return err
 }
 
 func decodeHostSession(payload []byte) (hostSession, error) {

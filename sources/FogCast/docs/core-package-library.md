@@ -256,6 +256,8 @@ fields. No API response exposes the archive's private filesystem location.
 | `PUT /api/v1/library/core-entries/{game_id}/media-set` | `{"unit":0,"expected_package_id":"...","expected_media_id":"DISK_1","expected_more_media":["ID",...],"more_media":[{"media_id":"ID","media_name":"GAME2.D64"},...]}`; replaces disks 2 to N of that unit's [disk set](#disk-sets); all five fields required; `[]` makes that slot a single disk again |
 | `GET /api/v1/library/core-entries/{game_id}/expansions` | Multi-socket shell slot cards: `{game_id,package_id,bus,map,sockets,expansions:[{slot,expansion_id,ready}],ready}` |
 | `PUT /api/v1/library/core-entries/{game_id}/expansions/{slot}` | `{"package_id":"...","expected_expansion_id":"","expansion_id":"..."}`; compare-and-swap on one physical slot; empty `expansion_id` clears |
+| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs) to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
+| `GET /api/v1/session/disc` | `{game_id,done_bytes,total_bytes}` of the copy that is running; an empty `game_id` when none is |
 | `POST /api/v1/session/launch` | Existing `{"game_id":"..."}` request |
 | `POST /api/v1/session/stop` | Existing Stop operation |
 
@@ -1025,12 +1027,34 @@ gba_bios = "/path/to/gba_bios.bin"
 | `mister.colecovision` (DE25-Nano) | `coleco_bios` | 8 KiB | nothing: a ColecoVision cartridge does not launch; an SG-1000 one (`.sg`) needs none |
 | `mister.svi328` (DE25-Nano) | `svi328_basic` | 32 KiB | nothing: no file launches |
 | `mister.svi328` (DE25-Nano) | `svi328_sv806_font` | 4 KiB | the SV-806 80-column card is left out |
+| `mister.snes` (DE25-Nano) | `snes_dsp1`, `snes_dsp1b`, `snes_dsp2`, `snes_dsp3`, `snes_dsp4`, `snes_st010` | see [SNES chips](#snes-chips) | a game with that chip does not launch; no other game needs one |
 
 At launch FogCast puts the file ahead of the game as one FESBOOT1 stream
 (`fogcast/mister_boot.go`) and the runtime sends it to the core's boot ROM
 download index first. A file of another size is refused at launch. The file
 stays on your host. The boot ROM shares the 32 MiB media stream with the game,
 so a 32 MiB GBA cartridge launches only without `gba_bios`.
+
+### SNES chips
+
+Some SNES cartridges carry an NEC DSP chip with a program of its own. FES
+never ships those programs: a game that has the chip needs your own file of
+it, and Play names the file when it is missing. Put the files in the `BIOS`
+folder of your SNES games folder; the games page can upload them.
+
+| File | Bytes | Games |
+| --- | --- | --- |
+| `dsp1b.rom` or `dsp1.rom` | 8192 or 10240 | Super Mario Kart, Pilotwings and others. Either file runs all of them |
+| `dsp2.rom` | 8192 or 10240 | Dungeon Master |
+| `dsp3.rom` | 8192 or 10240 | SD Gundam GX |
+| `dsp4.rom` | 8192 or 10240 | Top Gear 3000 |
+| `st010.rom` | 53248 or 69632 | F1 ROC II (Exhaust Heat II) |
+
+The names can also end in `.bin`. The file holds the program and then the data
+table, in either byte order; the larger sizes are MAME's files. FogCast checks
+what is in the file, so one of another chip is refused by name. Other chips
+(Super FX, SA-1, Cx4, S-DD1, SPC7110, OBC1) need no file. The ST011 is not
+supported.
 
 ## Neo Geo cartridges
 
@@ -1114,8 +1138,8 @@ their `.mra` files ([the list](../catalog/arcademra/README.md)). Keep the MAME
 set's own file name, such as `arkanoid.zip`. Any other game needs its `.mra`
 in the library.
 
-For the experimental JTFRAME CPS-1, CPS-1.5 and CPS-2 ports, the MRA must
-name `jtcps1`, `jtcps15` or `jtcps2` respectively. Keep the original MRA,
+For the experimental JTFRAME CPS-1, CPS-1.5, CPS-2 and Sega System 16B ports,
+the MRA must name `jtcps1`, `jtcps15`, `jtcps2` or `jts16b` respectively. Keep the original MRA,
 including its MiSTer staging address. FogCast assembles it into a file
 transfer for the kit. Include any additional local zip the MRA names,
 such as `qsound.zip`. CPS-1.5 uses EEPROM for game settings. Its two-button
@@ -1379,6 +1403,32 @@ predates these routes answers the probe with 404, which the host reports as
 `UNSUPPORTED_OPERATION`. With no disk there is no probe: an older agent
 ignores `X-FogCast-Library-Game`, and its runtime's own refusal of the
 package comes back instead.
+
+### PlayStation discs
+
+Unpacking a CHD takes far longer than the rest of a PlayStation launch, so the
+host does it once and the kit keeps the result: the raw stream of track table,
+BIOS and 2352-byte sectors. It lies in the same store as the hard-disk images
+and counts towards the same four.
+
+Hashing the whole stream would mean unpacking it again, so the host asks for a
+disc by a source key (`POST /v1/library/disc-images/probe` with
+`X-FogCast-Disc-Source`). The key covers the track table, the BIOS and each disc
+file's name, size, modification time and first 64 KiB. When the kit has no disc
+under that key, `POST /v1/library/disc-images` sends the stream. The kit names
+the file by the digest of what it wrote, writes the key beside it as
+`<sha256>.img.source`, and answers with the digest, which must match the digest
+of what the host sent. That digest is also the disc's save identity.
+
+The launch then posts `/v1/development/media-stream` without a body:
+`X-FogCast-Staged-Media` carries the size and the base media digest names the
+disc. The runtime still checks the whole disc against its digest at every
+launch. A copy that changed on the card is removed, so the next launch makes a
+new one.
+
+The kit's own menu calls `POST /api/v1/session/disc` first and starts the launch
+when it returns, so it can show the copy's progress before the core takes the
+screen. A launch without that call makes the copy itself.
 
 The disk is fixed: there is no live insert, eject or save for it. Stop saves
 the guest's changes as the runtime's per-game chunk delta, and the base image

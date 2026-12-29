@@ -498,7 +498,7 @@ class VerifyFesOS2BTests(unittest.TestCase):
                 status, _, _ = runner.http_req(url, token, "POST", "/v1/development/core", data, headers)
                 self.assertEqual(status, 200)
                 self.assertEqual(state["upload"], (data, None))
-                self.assertEqual(pause.call_args_list, [mock.call(0.002)] * 2)
+                self.assertEqual(pause.call_args_list, [mock.call(0.004)] * 3)
                 pause.reset_mock()
                 runner.http_req(url, token, "POST", "/v1/development/insert-media", data, headers)
                 pause.assert_not_called()
@@ -524,7 +524,7 @@ class VerifyFesOS2BTests(unittest.TestCase):
                 runner.http_req("http://localhost", "tok", "POST", "/v1/development/core",
                                 body=b"x" * 4096, timeout=5)
         runner.opener.open.assert_called_once()
-        self.assertEqual(sent, [b"x" * 2048])
+        self.assertEqual(sent, [b"x" * 1200])
 
     def test_http_req_retries_transient_connection_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

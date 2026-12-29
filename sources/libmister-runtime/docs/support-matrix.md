@@ -175,6 +175,7 @@ waived only as an ordinary development-milestone blocker.
 | `fes.computer` 1.1: identity word 16, the per-game `fes.pc386.machine` record, the wall-clock seed, and input-fault capture of the record with no ATA disk declared, with an empty ATA unit and with a bound disk on a poisoned mailbox | covered by host tests and the shared 1.1 fixture, including fresh record capture after failed-save recovery without a host input recipe | pc386 exact-artifact acceptance pending |
 | `fes.pc386.machine` launch: guest RAM (window `0x04000000`, 32 MiB) and VRAM (`0x00800000`, 256 KiB) zeroed through fes-window grants while held, before the record restore, only with `fes.memory.hps-ddr`; an unsynced kit clock (before 2026-01-01) sends the record's last valid CMOS time or 2026-01-01 12:00:00 | covered by host tests with a scripted window, including the record clock's BCD/binary and 12/24-hour decoding | Kit B on the PR bundle (#1499): every guest region zero at INT 19h after a filled run, about 1.5–2 s per launch; synced clock unchanged; the unsynced path is not run live on a kit |
 | `fes.media.ata-disk`: complete window load with delta chunks and CRC commit, regular-file base admission without blocking on FIFOs, fixed while running, dirty-chunk save at Stop/fault cleanup and manifest publication; empty-unit insert/eject rejection retains package persistence | covered by host tests with a scripted window and the shared 1.1 fixture | pc386 machine diagnostic (Phase M4) pending |
+| DE25 `fes.pc386` paravirt Ethernet frame ring (`fes.fabric.pc386-net` 1.0, I/O `0x300`–`0x30F`, IRQ 10, HPS DDR window `0x025A0000`–`0x025BFFFF`, 16-slot TX/RX rings): `Pc386NetWindow`, `IpxEthernetCodec` (Ethernet II `0x8137`, raw 802.3, 802.2 LLC), `DosboxIpxHub`, `UserNetStack` (ARP, DHCP `10.0.2.15`, DNS proxy `10.0.2.3`, ICMP `10.0.2.2`, UDP/TCP NAT), and `Pc386NetService` (`off`, `nat`, `ipx_client`, `ipx_server`, `udp_l2`) | Verilator `net_bridge_tb` (9/9 groups), NASM `FESPKT.COM`/`NETTEST.COM` (`-Werror`), `pc386_net_test` + `pc386_net_service_test` (ASan/UBSan + live loopback UDP/TCP/IPX/L2), `protocol_test`, `production_hardware_test`, FogCast tests | exact-head DE25 kit HIL (`FESPKT.COM` + `NETTEST.COM`) pending |
 | `fes.fabric.de25-ata-paged-large`: paged ATA images past 2 GiB, base chunks checked against a staged chunk list as they are read, delta layout 1.1 | covered by host tests with a sparse 10 GB image (paged server, and a full launch and Stop) | no kit run yet |
 | `fes.media.pc-floppy`: pc386 A: and B: launch and live insertion, save before eject, and post-eject record errors reported in the `media_data` phase | covered by native media tests (both DE10 static ATA and DE25 paged ATA + HPS window lifecycle) | Kit B F3 launch and live-swap smoke on #2101; DE25 (`486sx`/`486dx`) J8G validation pending. Post-eject record failure has host coverage. |
 | `fes.media.pc-floppy-adf` 1.0 beside `fes.media.pc-floppy` on DE25: both drives take a 901,120-byte ADF and no PC disk, status reports that size as minimum and maximum, and a disk writable in one drive is refused in the other | `core_package_test` (admission, DE25 only, needs the floppy interface) and `native_hardware_test` (live insertion, geometry, refused PC sizes, save before eject, one writable copy) | None: no package that declares it has run on a kit |
@@ -187,6 +188,7 @@ waived only as an ordinary development-milestone blocker.
 | `fes.media.atapi-cd` [reads of any length in pieces of 75 sectors](computer-io.md#atapi-cd-read-ahead-and-delay-events) (READ(10), READ(12), READ CD, READ CD MSF), with an error after the first piece reported at the end | host test `atapi_cd_test` (`TestLongReadsComeInPieces`) | None: not yet run on a kit |
 | `fes.computer` HID keyboard rows and controller ports; key/modifier row ordering | covered by software tests; row snapshots remain non-atomic | hardware acceptance of the updated ordering pending |
 | Runtime-instance-bound keyboard matrix and HID writes | host protocol and lifecycle tests cover instance, package and generation matching and failed startup | no new hardware support claimed; exact-artifact kit acceptance remains pending |
+| Generation-bound relative mouse (`send_mouse_relative`): `invalid_request` when no core runs or the package or generation differs, so a client can finish its mouse cleanup; busy during another hardware request or a pending fault | `runtime_test` covers the rejection before a load, for another generation and after a fault returns to idle | no new hardware support claimed; kit check of mouse cleanup after a core ends pending |
 | `fes.computer` live media units (insert/eject without reset hold) | covered | none |
 | C64 1.1 media extensions on standalone DE10 and DE25. Unit 0 binds a 35-track D64 to a game, saves all 683 sectors and restores them on launch. Unit 1 plays C64 TAP v0/v1. | Admission, live media, independent unit state, snapshot and record tests | Existing read-only C64 run receipts do not cover the new interfaces |
 | `fes.computer` Spectrum snapshot metadata reported from declared optional interfaces | covered by runtime activation tests | none |
@@ -435,7 +437,7 @@ Host tests use synthetic media, mock registers and simulated display
 devices. No firmware or game is bundled. Timing, sealing and a DE25
 run with verified restore remain open for the DS package.
 
-### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1)
+### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1 / 1.2)
 
 DE25 standard-computer packages declaring required
 `fes.fabric.de25-model3-loader` `1.x` alongside `fes.memory.hps-ddr` 1.0 and
@@ -446,14 +448,14 @@ headers (including `stepping` at offset `36..40`: `0` = Step 1.0, `1` = Step 1.5
 programs `M3L1` `CFG` (`0xA8`, bit 0 `step15`) before clearing and populating
 Bank B while `guest_hold` is asserted, and refuses Step 1.5 streams cleanly
 with `unsupported_target` if `CFG` readback does not latch bit 0 (existing 1.0
-packages continue to accept Step 1.0 streams). It starts the guest after
+and 1.1 packages remain accepted). It starts the guest after
 `FesGpCoreDriver::Start` releases `exec_hold`, maps live controller/analog
-inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`, and
-`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass) while preserving
-header DSW bits, and saves the 93C46 EEPROM (64x16) and 128 KiB Backup RAM
-on clean stop. The loader clears the entire Backup RAM window before loading
-the image if the game has no RAM save, including when only an EEPROM save
-exists. A RAM save is restored after the image while the guest is stopped.
-Host unit coverage is in `de25_model3_test`; hardware
-qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`)
-on DE25-Nano, with Step 1.5 Real3D RTL support pending in `fes-model3`.
+inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`,
+`InputModeSoccer` with active-low Short Pass/Shoot/Long Pass,
+`InputModeVehicleShift4` with analog steering/throttle/brake, `VR1..VR4`, and
+sticky 4-speed shifter, and `InputModeVehicleShiftUpDown` with momentary
+sequential shifting) while preserving header DSW bits, and saves the 93C46
+EEPROM (64x16) and 128 KiB Backup RAM on clean stop. The loader clears the
+entire Backup RAM window before loading the image if the game has no RAM save,
+including when only an EEPROM save exists. A RAM save is restored after the
+image while the guest is stopped. Host unit coverage is in `de25_model3_test`; hardware qualification covers Step 1.0 (`vf3`, `vf3tb`, `bassdx`, `getbass`, `getbassur`) and Step 1.5 (`vs215`) on DE25-Nano, with Step 1.5 racing (`scud`, `scudplus`, `lemans24`) pending baseline promotion.

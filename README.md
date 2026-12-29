@@ -16,9 +16,9 @@ every core and port, what each catalog has, and what is still in development.
 In short:
 
 - **DE25-Nano is the primary board** and the one for the bigger machines.
-  Bare-metal FesOS is its intended OS
-  ([ADR 0004](docs/adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
-  is what published images run until FesOS passes its exit gate.
+  Bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes
+  ([ADR 0018](docs/adr/0018-de25-dual-os-parity.md), superseding
+  [ADR 0004](docs/adr/0004-de25-fesos-primary-linux-backup.md)).
 - **DE10-Nano is the lite option.** It stays supported, the nightly builds and
   kit-tests its cores, and `make` still builds its image by default.
 - **Cores are native or MiSTer ports.** Native cores (`fes.*`) are moving to
@@ -139,21 +139,18 @@ make verify
 The default `native-integration-dev` builds a bootstrap image with the locked
 idle RBF and a closed package set containing only `fes.menu`, the display firmware
 needed by the kit UI. It does not build playable cores. Install `fes.pong`,
-`fes.zx81`, `fes.coleco` and other systems through the core catalog when wanted;
+`fes.zx81` and other systems through the core catalog when wanted;
 see [modular updates](docs/modular-updates.md) and [core packages](docs/core-packages.md).
 Software bundles update the agent, runtime and UI without rebuilding this OS.
 The image has no legacy bundle lane and still verifies the packages it actually selects. Core timing, video
 parts and firmware remain requirements of the individual core installation.
 
-The Coleco factory recipe selects its native 256×192 indexed-pixel shell and
-builds matching Direct and Scanlines parts, which own frame capture and 720p
-output. A separate sealed `core-video-parts/`
+The Atari ST builds matching Direct and Scanlines video parts. A separate sealed `core-video-parts/`
 tree retains the archives and exact-shell inventory; `fes-core-video-parts.json`
 binds that inventory in development and cold image receipts. The normal core
 catalog Install operation admits the published companions into the host library,
-so the household video preference applies to the next Play. Native shells
-require a matching video part; older raster shells retain their built-in
-Direct fallback.
+so the household video preference applies to the next Play. The
+Atari ST shell keeps a built-in Direct fallback.
 
 The normal package-only build uses the authenticated HIP/nextpnr producers, and
 the Quartus Lite producers for the ZX81 family, PC/XT (`fes.pcxt-dos`) and

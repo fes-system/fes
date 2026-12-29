@@ -40,6 +40,15 @@ func TestDeclaresNDS(t *testing.T) {
 	if DeclaresNDS(d) {
 		t.Fatal("menu profile accepted")
 	}
+	d.Target.ProgrammingProfile = "de25-linux-computer-v1"
+	d.Core.ID = "org.custom-nds"
+	if !DeclaresNDS(d) {
+		t.Fatal("alternate core ID with DS interfaces rejected")
+	}
+	d.Core.ID = ""
+	if DeclaresNDS(d) {
+		t.Fatal("empty core ID accepted")
+	}
 }
 
 func TestNDSCardBinding(t *testing.T) {

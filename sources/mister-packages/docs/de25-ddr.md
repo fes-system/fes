@@ -87,7 +87,7 @@ claims the bus drained.
 
 Hard reset erases the outstanding-response accounting. IDLE after reset
 does not prove that traffic from the preceding configuration disappeared.
-The current GHRD top also leaves HPS warm-reset request/acknowledge unconnected.
+The board top also never acknowledges an HPS warm reset.
 Before admitting DMA, the runtime needs a proven stop/drain/warm-reset
 handshake and an external reset epoch. Unexpected reset or failed drain keeps
 the old allocation pinned and display unavailable until recovery establishes

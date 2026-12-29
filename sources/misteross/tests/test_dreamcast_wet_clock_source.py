@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from boards.de25nano.ramtest import build as ramtest
 from boards.de25nano.scanout import linux_dma
 from test_dreamcast_wet_profile import build, managed
 
@@ -14,12 +15,11 @@ REFERENCE_LINE = b"create_clock -name dreamcast_audio_ref50 -period 20.000 [get_
 
 class WetClockSourceTests(unittest.TestCase):
     def test_guest_clock_only_switches_the_existing_audio_input(self):
-        memory = [f"{build.PREFIX}mem_{i}" for i in range(12)]
+        memory = [build.PREFIX + name for name in ramtest.LPDDR4B_PINS]
         calibration = [f"{build.PREFIX}s0_axi4lite_test_{i}" for i in range(19)]
         vendor = {
             "EMIF_Qsys/EMIF_Qsys_bb.v": "module mock(\n" +
             ",\n".join(f"input wire {name}" for name in memory + calibration) + "\n);",
-            "golden_top.v": "\n".join(f".{name}(LPDDR4B_TEST_{i})" for i, name in enumerate(memory)),
         }
         with tempfile.TemporaryDirectory() as temp:
             tree = Path(temp)
@@ -43,7 +43,7 @@ class WetClockSourceTests(unittest.TestCase):
                 build.board_top(tree, core, extras, vendor, managed=True, wet_audio_ref=True)
 
     def test_locations_require_known_pin_exact_roles_and_no_conflict(self):
-        qsf = 'set_location_assignment PIN_V16  -to CLOCK1_50\n'
+        qsf = 'set_location_assignment PIN_V16 -to CLOCK1_50\n'
         qsf += 'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50\n'
         qsf += 'set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"\n'
         staged = managed.wet_audio_locations(qsf)

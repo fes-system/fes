@@ -23,6 +23,7 @@ type SurroundSnapshot struct {
 	// Machine selects case art. Medium identifies inserted media, not drive activity.
 	Machine string
 	Medium  string
+	Drives  [3]desktopDrive
 }
 
 // surroundShownLocked draws the surround while the machine has input on a
@@ -135,7 +136,7 @@ func drawSurroundLabels(dev gfx.Device, snap Snapshot, labels map[string]gpuText
 	}
 	right := image.Rect(picture.Max.X+surroundBezel+surroundPanelInset, picture.Min.Y, frame.Max.X-surroundPanelInset, picture.Max.Y)
 	if right.Dx() >= surroundPanelMin && snap.Session.HardwareRoom {
-		drawLabel(dev, labels, used, "surround-hint", right.Min.X, right.Max.Y-24, right.Dx(), 16, snap.padHint(playingRoomLabel(snap.Session)+" · "+hardwareRoomWord(snap.Session, snap.Affinity)))
+		drawLabel(dev, labels, used, "surround-hint", right.Min.X, right.Max.Y-24, right.Dx(), 16, snap.padHint("Hardware room · "+hardwareRoomWord(snap.Session, snap.Affinity)))
 	}
 }
 

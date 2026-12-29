@@ -424,7 +424,7 @@ class ParentAffectedTests(unittest.TestCase):
 
     def test_modes_and_groups_are_both_applied(self):
         suite = unittest.TestSuite([
-            case('test_factory_video_parts', 'RealProducerEvidenceTests', fail=True),
+            case('test_factory_video_parts', 'FixtureProducerEvidenceTests', fail=True),
             case('test_core_catalog'), case('test_media', fail=True)])
         kept, selected, omitted = parent_tests.filter_suite(
             suite, video=False, media=False, modules=policy.GROUPS['packages'])
@@ -436,7 +436,7 @@ class ParentAffectedTests(unittest.TestCase):
 
     def test_full_flag_restores_groups_and_extended_modes(self):
         suite = unittest.TestSuite([case('test_media'),
-            case('test_factory_video_parts', 'RealProducerEvidenceTests')])
+            case('test_factory_video_parts', 'FixtureProducerEvidenceTests')])
         with patch.object(parent_tests.unittest.defaultTestLoader, 'discover', return_value=suite), \
                 contextlib.redirect_stdout(io.StringIO()) as output:
             result = parent_tests.main(['--plan-only', '--full', '--video', 'false',
@@ -558,8 +558,7 @@ class ParentAffectedTests(unittest.TestCase):
 
     def test_tenfoot_video_runs_publication_without_producer_evidence(self):
         suite = unittest.TestSuite([
-            case('test_factory_video_parts', 'RealProducerEvidenceTests', fail=True),
-            case('test_factory_video_parts', 'NativeProducerEvidenceTests', fail=True),
+            case('test_factory_video_parts', 'FixtureProducerEvidenceTests', fail=True),
             case('test_factory_video_parts', 'VideoIndexTests'),
             case('test_factory_video_publication', 'FactoryVideoPublicationTests')])
         def plan(paths):
@@ -573,12 +572,12 @@ class ParentAffectedTests(unittest.TestCase):
         self.assertFalse(tenfoot['video_producer'])
         self.assertFalse(any('ProducerEvidence' in test for test in tenfoot['selected']))
         self.assertTrue(any('FactoryVideoPublicationTests' in test for test in tenfoot['selected']))
-        for producer in ('scripts/factory_video_parts.py', 'sources/misteross/scripts/video_parts.py',
-                         'sources/misteross/cores/fes-coleco/rtl/x.v', 'unknown-root/file'):
+        for producer in ('scripts/factory_video_parts.py', 'sources/misteross/scripts/coleco_expansion.py',
+                         'sources/misteross/cores/fes-common/rtl/fes_video_part_cart.v', 'unknown-root/file'):
             with self.subTest(producer=producer):
                 report = plan(['sources/FogCast/catalog/store.go', producer])
                 self.assertTrue(report['video_producer'])
-                self.assertTrue(any('RealProducerEvidenceTests' in test for test in report['selected']))
+                self.assertTrue(any('FixtureProducerEvidenceTests' in test for test in report['selected']))
 
     def test_malformed_path_payload_is_rejected(self):
         for payload in ('null', '{}', '[1]', 'broken'):

@@ -101,7 +101,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 				request.floppies.empty() ? nullptr : &request.floppies,
 				request.has_cd_image ? &request.cd_image : nullptr,
 				request.has_midi ? &request.midi : nullptr,
-				request.has_serial ? &request.serial : nullptr);
+				request.has_serial ? &request.serial : nullptr,
+				request.has_net ? &request.net : nullptr);
 		EmitFifoConsume("load_library_core", result.ok());
 		break;
 	case Operation::inspect_core_data:

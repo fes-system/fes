@@ -868,6 +868,9 @@ func safeCommandError(err error) commandError {
 	if errors.As(err, &apiErr) {
 		result := publicAPIError(apiErr.Code)
 		result.Phase = apiErr.Phase
+		if apiErr.ForUser {
+			result.Message = apiErr.Message
+		}
 		if apiErr.Phase == "video-change-outcome" {
 			result.Message = "Video change outcome unknown; inspect video-parts or video-profile before another explicit attempt. Nothing was retried."
 		}

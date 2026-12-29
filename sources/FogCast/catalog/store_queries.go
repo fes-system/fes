@@ -14,7 +14,7 @@ import (
 
 const selectGames = `
 	SELECT g.game_id, g.title, g.library_id, g.relative_path, g.reason, g.system,
-	       g.source_kind, g.source_state, l.online,
+	       g.source_kind, g.source_state, ` + onlineSQL + `,
 	       g.source_size, g.modified_ns, g.zip_member, g.zip_size, g.zip_crc32, g.zip_entry_count,
 	       g.content_sha256, g.content_size, g.content_extension,
 	       g.canonical_title, g.region, g.revision, g.dump_flags, g.group_key, g.game_key,
@@ -29,7 +29,7 @@ func visibleGameSQL(alias string) string {
 }
 
 const selectGameColumns = `g.game_id, g.title, g.library_id, g.relative_path, g.reason, g.system,
-	       g.source_kind, g.source_state, l.online,
+	       g.source_kind, g.source_state, ` + onlineSQL + `,
 	       g.source_size, g.modified_ns, g.zip_member, g.zip_size, g.zip_crc32, g.zip_entry_count,
 	       g.content_sha256, g.content_size, g.content_extension,
 	       g.canonical_title, g.region, g.revision, g.dump_flags, g.group_key, g.game_key,
@@ -37,6 +37,25 @@ const selectGameColumns = `g.game_id, g.title, g.library_id, g.relative_path, g.
 
 func (s *Store) Games(ctx context.Context) ([]Game, error) {
 	return s.queryGames(ctx, selectGames+" WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id) ORDER BY lower(g.title), g.game_id")
+}
+
+// ShelfCounts says how many games are listed, how many of them come from the
+// player's folders, and how many of those are in a folder that is there.
+type ShelfCounts struct{ Total, User, Online int }
+
+// ShelfCounts counts the rows of Games without reading them.
+func (s *Store) ShelfCounts(ctx context.Context) (ShelfCounts, error) {
+	var c ShelfCounts
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(SUM(user), 0), COALESCE(SUM(user AND online = 1), 0) FROM (
+			SELECT g.library_id <> ? AND g.source_kind <> ? AS user, `+onlineSQL+` AS online
+			FROM games AS g JOIN libraries AS l ON l.id = g.library_id
+			WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id) AND `+visibleGameSQL("g")+`)`,
+		BuiltinLibraryID, SourceKindBuiltin).Scan(&c.Total, &c.User, &c.Online)
+	if err != nil {
+		return ShelfCounts{}, fmt.Errorf("count catalog games: %w", err)
+	}
+	return c, nil
 }
 
 func (s *Store) Search(ctx context.Context, query string) ([]Game, error) {
@@ -63,7 +82,7 @@ func (s *Store) Platforms(ctx context.Context) ([]PlatformInfo, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT l.system,
 		       COUNT(g.game_id),
-		       MAX(l.online)
+		       MAX(`+onlineSQL+`)
 		FROM libraries AS l
 		LEFT JOIN games AS g ON g.library_id = l.id AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
 		  AND (g.source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id))
@@ -101,24 +120,11 @@ func (s *Store) QueryGames(ctx context.Context, query Query) (Page, error) {
 		return Page{}, nil
 	}
 	args := make([]any, 0, 24)
-	filters, filterArgs := gameFilterSQL(normalized, "g", "l")
-	args = append(args, filterArgs...)
-	rankSQL, rankArgs := regionCaseSQL(normalized.PreferredRegions, "g.region")
-	from := ` FROM games AS g JOIN libraries AS l ON l.id = g.library_id` + filters
 	var builder strings.Builder
 	if normalized.Grouped {
-		builder.WriteString(`SELECT `)
-		builder.WriteString(selectGameColumns)
-		builder.WriteString(`, ranked.variant_count FROM (SELECT `)
-		builder.WriteString(selectGameColumns)
-		builder.WriteString(`, ROW_NUMBER() OVER (PARTITION BY ` + groupColumn(normalized) + ` ORDER BY `)
-		builder.WriteString(rankSQL)
-		builder.WriteString(`, `)
-		builder.WriteString(dumpPenaltySQL("g.dump_flags"))
-		builder.WriteString(`, g.revision DESC, g.game_id) AS rn, COUNT(*) OVER (PARTITION BY ` + groupColumn(normalized) + `) AS variant_count`)
-		builder.WriteString(from)
-		builder.WriteString(`) AS ranked JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id WHERE ranked.rn = 1`)
-		args = append(append([]any{}, rankArgs...), args...)
+		ranked, rankedArgs := rankedGamesSQL(normalized)
+		builder.WriteString(`SELECT ` + selectGameColumns + `, ranked.variant_count` + ranked)
+		args = append(args, rankedArgs...)
 		if normalized.Cursor != "" {
 			cursorSQL, cursorArgs, err := groupedCursorSQL(normalized)
 			if err != nil {
@@ -129,10 +135,9 @@ func (s *Store) QueryGames(ctx context.Context, query Query) (Page, error) {
 		}
 		builder.WriteString(groupedOrderSQL(normalized))
 	} else {
-		builder.WriteString(`SELECT `)
-		builder.WriteString(selectGameColumns)
-		builder.WriteString(`, 1`)
-		builder.WriteString(from)
+		filters, filterArgs := gameFilterSQL(normalized, "g")
+		builder.WriteString(`SELECT ` + selectGameColumns + `, 1 FROM games AS g JOIN libraries AS l ON l.id = g.library_id` + filters)
+		args = append(args, filterArgs...)
 		if normalized.Cursor != "" {
 			cursorSQL, cursorArgs, err := fileCursorSQL(normalized)
 			if err != nil {
@@ -157,7 +162,20 @@ func (s *Store) QueryGames(ctx context.Context, query Query) (Page, error) {
 	return page, nil
 }
 
-func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) {
+// rankedGamesSQL is the FROM part of a grouped query: the best release of
+// each group as g, its library as l, and ranked.variant_count. The ranking
+// sorts every game that matches, so it carries only their ids.
+func rankedGamesSQL(query Query) (string, []any) {
+	filters, filterArgs := gameFilterSQL(query, "g")
+	rankSQL, args := regionCaseSQL(query.PreferredRegions, "g.region")
+	column := groupColumn(query)
+	return ` FROM (SELECT g.game_id, ROW_NUMBER() OVER (PARTITION BY ` + column + ` ORDER BY ` + playableFirstSQL + `, ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, ` + nearFirstSQL + `, g.game_id) AS rn,
+		COUNT(*) OVER (PARTITION BY ` + column + `) AS variant_count
+		FROM games AS g JOIN libraries AS l ON l.id = g.library_id` + filters + `) AS ranked
+		JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id WHERE ranked.rn = 1`, append(append([]any{}, args...), filterArgs...)
+}
+
+func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 	var builder strings.Builder
 	builder.WriteString(" WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = " + gameAlias + ".game_id)")
 	builder.WriteString(" AND " + visibleGameSQL(gameAlias))
@@ -181,6 +199,15 @@ func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) 
 			clause, gameArgs := idListSQL(gameAlias+".game_id", query.CoreGameIDs, false)
 			builder.WriteString(" OR (1 = 1" + clause + ")")
 			args = append(args, gameArgs...)
+		}
+		if len(query.CoreSystems) > 0 {
+			systems := make([]string, len(query.CoreSystems))
+			for i, system := range query.CoreSystems {
+				systems[i] = string(system)
+			}
+			clause, systemArgs := idListSQL(gameAlias+".system", systems, false)
+			builder.WriteString(" OR (1 = 1" + clause + ")")
+			args = append(args, systemArgs...)
 		}
 		builder.WriteString(")")
 	}
@@ -221,10 +248,10 @@ func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) 
 	}
 	switch query.Availability {
 	case AvailabilityReady:
-		builder.WriteString(" AND " + gameAlias + ".source_state = ? AND " + libraryAlias + ".online = 1")
+		builder.WriteString(" AND " + gameAlias + ".source_state = ? AND " + onlineSQL)
 		args = append(args, SourceStateAvailable)
 	case AvailabilityOffline:
-		builder.WriteString(" AND ((" + gameAlias + ".source_state = ?) OR (" + libraryAlias + ".online = 0 AND " + gameAlias + ".source_state = ?))")
+		builder.WriteString(" AND ((" + gameAlias + ".source_state = ?) OR (NOT " + onlineSQL + " AND " + gameAlias + ".source_state = ?))")
 		args = append(args, SourceStateMissing, SourceStateAvailable)
 	}
 	if query.Restrict {
@@ -399,7 +426,7 @@ func (s *Store) GamesInGroup(ctx context.Context, groupKey string, limit int) ([
 		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
 		WHERE g.group_key = ? AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
 		AND (g.source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id))
-		ORDER BY g.region, g.revision DESC, g.game_id`
+		ORDER BY g.region, g.revision DESC, ` + nearFirstSQL + `, g.game_id`
 	if limit == UnboundedVariantLimit {
 		return s.queryGames(ctx, query, groupKey)
 	}
@@ -432,9 +459,9 @@ func (s *Store) GameReleases(ctx context.Context, gameKey string, preferredRegio
 func (s *Store) gameReleasesByPredicate(ctx context.Context, gameKey string, preferredRegions []string, entryFilter string) ([]Game, error) {
 	rankSQL, rankArgs := regionCaseSQL(preferredRegions, "g.region")
 	query := `SELECT ` + selectGameColumns + `, ranked.variant_count FROM (SELECT g.game_id,
-		ROW_NUMBER() OVER (PARTITION BY g.group_key ORDER BY ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, g.game_id) AS rn,
+		ROW_NUMBER() OVER (PARTITION BY g.group_key ORDER BY ` + playableFirstSQL + `, ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, ` + nearFirstSQL + `, g.game_id) AS rn,
 		COUNT(*) OVER (PARTITION BY g.group_key) AS variant_count
-		FROM games AS g
+		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
 		WHERE g.game_key = ? AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
 		AND ` + visibleGameSQL("g") + `
 		AND ` + entryFilter + `

@@ -157,7 +157,7 @@ class CpuHdmiProfileTests(unittest.TestCase):
         self.assertNotEqual(before, old_before)
         self.assertNotEqual(after, old_after)
         self.assertEqual(playable, b"set_global_assignment -name VERILOG_MACRO FES_DC_PLAYABLE=1\n" + baseline)
-        prefix = (managed.GAPC_NATIVE_LAST + "\n" + managed.GAPC_NATIVE_OLD_OPT + "\n").encode()
+        prefix = (managed.GAPC_NATIVE_OLD_OPT + "\n").encode()
         for block in (baseline, playable + playable, playable.replace(b"PLAYABLE=1", b"PLAYABLE=0")):
             with self.subTest(block=block), self.assertRaises(ValueError):
                 managed.gapc_native_qsf(prefix + block, prefix + block, cpu_hdmi=True, playable=True)

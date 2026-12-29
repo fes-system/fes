@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 import unittest
 from unittest.mock import patch
 
+import tests  # noqa: F401  (drops an inherited GIT_DIR, also under `discover -p`)
 from scripts.affected import (changed_paths, plan, fpga_cores, BENCH_INPUTS, LANES, CORES, MODULE_ROOTS,
                                FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS,
                                fesos_fogcast_input, fesos_fogcast_packages)
@@ -108,7 +109,7 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(result['cores'], [])
         unknown = plan(['sources/misteross/tools/source_view_extra.py'])
         self.assertEqual(set(unknown['cores']), set(CORES))
-        core = 'sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'
+        core = 'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'
         self.assertEqual(plan([tool, core])['cores'], plan([core])['cores'])
 
     def test_diagnostic_source_view_has_no_literal_or_manifest_consumer(self):
@@ -275,10 +276,10 @@ class AffectedTests(unittest.TestCase):
                          {'parent'})
         self.assertEqual(result['cores'], [])
         self.assertFalse(any(result['test_modes'].values()))
-        mixed = plan([*paths, 'sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'])
+        mixed = plan([*paths, 'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'])
         self.assertEqual({lane for lane, enabled in mixed['lanes'].items() if enabled},
                          {'parent', 'fpga'})
-        self.assertEqual(mixed['cores'], ['coleco'])
+        self.assertEqual(mixed['cores'], ['pong'])
 
     def test_fpga_software_test_patterns_match_current_files(self):
         root = Path(__file__).resolve().parents[1] / 'sources/misteross/tests'
@@ -395,6 +396,7 @@ class AffectedTests(unittest.TestCase):
                             ('display/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('combined/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('hps/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('ip/ip_files.tcl', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('quartus.lock', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4'])):
             with self.subTest(path=path):
@@ -594,10 +596,10 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual({lane for lane, enabled in result['lanes'].items() if enabled},
                          {'parent'})
         self.assertEqual(result['cores'], [])
-        mixed = plan([catalog, 'sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'])
+        mixed = plan([catalog, 'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'])
         self.assertEqual({lane for lane, enabled in mixed['lanes'].items() if enabled},
                          {'parent', 'fpga'})
-        self.assertEqual(mixed['cores'], ['coleco'])
+        self.assertEqual(mixed['cores'], ['pong'])
         unknown = plan(['config/core-library-other.toml'])
         self.assertTrue(all(unknown['lanes'].values()))
         self.assertEqual(set(unknown['cores']), set(CORES))
@@ -650,10 +652,10 @@ class AffectedTests(unittest.TestCase):
                          {'parent', 'host', 'fesos'})
         self.assertEqual(result['cores'], [])
         result = plan(['scripts/media.py',
-                       'sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'])
+                       'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'])
         self.assertEqual({lane for lane, enabled in result['lanes'].items() if enabled},
                          {'parent', 'fpga'})
-        self.assertEqual(result['cores'], ['coleco'])
+        self.assertEqual(result['cores'], ['pong'])
 
     def test_runtime_test_sources_do_not_select_host_consumers(self):
         root = MODULE_ROOTS['runtime']
@@ -691,31 +693,13 @@ class AffectedTests(unittest.TestCase):
 
     def test_core_families_include_cross_core_consumers(self):
         cases = {
-            'cores/fes-common/rtl/coleco_native_video.v': {'coleco'},
-            'cores/fes-common/rtl/fes_native_cdc.v': {'coleco'},
-            'cores/fes-common/rtl/fes_native_video.v': {'coleco'},
-            'cores/fes-common/rtl/fes_native_video_cart.v': {'coleco'},
-            'cores/fes-common/sim/native_socket_top.v': {'coleco'},
-            'cores/fes-common/sim/native_socket_tb.cpp': {'coleco'},
-            'cores/fes-common/sim/native_video_top.v': {'coleco'},
-            'cores/fes-common/sim/native_video_tb.cpp': {'coleco'},
-            'cores/fes-common/generated/fes_native_video.vh': {'coleco'},
-            'scripts/sim_fes_native_video.py': {'coleco'},
-            'scripts/sim_fes_coleco_native.py': {'coleco'},
-            'scripts/sim_fes_coleco_session.py': {'coleco'},
-            'scripts/sim_fes_native_socket.py': {'coleco'},
-            'cores/fes-common/rtl/coleco_vdp.sv': {'coleco'},
-            'cores/fes-coleco/rtl/coleco_machine.sv': {'coleco'},
-            'cores/fes-coleco/generated/fes_simple_computer.vh': {'coleco'},
-            'cores/fes-common/rtl/fes_application_gp.v': {'application', 'coleco', 'menu', 'ramtest'},
+            'cores/fes-common/rtl/fes_application_gp.v': {'application', 'menu', 'ramtest'},
             'cores/fes-common/rtl/fes_video_720p.v': {'pong', 'ramtest'},
-            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu', 'coleco',
+            'cores/fes-common/rtl/fes_audio_i2s.v': {'application', 'menu',
                                                  'pc286', 'pc386', 'pcxt'},
             'cores/fes-common/rtl/fes_audio_pll.v': {'menu', 'pcxt', 'pc286'},
-            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu', 'coleco',
+            'cores/fes-common/rtl/fes_audio_output.v': {'application', 'menu',
                                                     'pc286', 'pc386', 'pcxt'},
-            'cores/fes-common/rtl/fes_sn76489.sv': {'coleco'},
-            'cores/fes-common/rtl/fes_z80_ce.sv': {'coleco'},
             'cores/fes-pong/sim/board_models.v': {'pong'},
             'cores/pong/rtl/pong_game.sv': {'pong'},
             'scripts/sim_fes_application.py': {'application'},
@@ -724,27 +708,26 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/generated/exchanges.json': {'application'},
             'cores/fes-common/generated/controller-exchanges.json': {'application'},
             'cores/fes-common/generated/fes_application.vh': set(CORES),
-            'cores/fes-menu/rtl/fes_menu_reader.v': {'application', 'menu', 'coleco', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-menu/rtl/fes_menu_control.v': {'application', 'menu', 'coleco', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-menu/rtl/fes_menu_video.v': {'application', 'menu', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_reader.v': {'application', 'menu', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_control.v': {'application', 'menu', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-menu/rtl/fes_menu_video.v': {'application', 'menu', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-menu/rtl/fes_menu_ddr.v': {'menu'},
-            'cores/fes-menu/sim/ddr_model.v': {'application', 'menu', 'coleco'},
+            'cores/fes-menu/sim/ddr_model.v': {'application', 'menu'},
             'scripts/sim_fes_menu.py': {'menu'},
             'scripts/sim_fes_display_plane.py': {'application'},
             'scripts/z80asm.py': {'de25-combined'},
-            'cores/fes-common/rtl/fes_display_plane.v': {'application', 'coleco', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-common/rtl/fes_display_cdc.v': {'application', 'coleco', 'pc286', 'pc386', 'pcp5', 'cdi'},
+            'cores/fes-common/rtl/fes_display_plane.v': {'application', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/rtl/fes_display_cdc.v': {'application', 'pc286', 'pc386', 'pcp5', 'cdi'},
             'cores/fes-common/sim/display_plane_tb.cpp': {'application'},
-            'cores/fes-common/generated/fes_display_plane.vh': {'application', 'menu', 'coleco', 'pc286', 'pc386', 'pcp5'},
+            'cores/fes-common/generated/fes_display_plane.vh': {'application', 'menu', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/cpu6502/cpu6502.v': {'6502'},
             'cores/fes-common/sim/cpu6502_arithmetic_tb.cpp': {'6502'},
             'cores/fes-common/sim/cpu6502_vectors.py': {'6502'},
             'cores/fes-common/sim/cpu6502_vectors_tb.cpp': {'6502'},
             'cores/fes-common/sim/cpu6502_functional_tb.cpp': {'6502'},
             'cores/fes-common/rtl/fes_computer_mailbox.v': {'application', 'pc286', 'pc386', 'pcp5', 'pcxt'},
-            'cores/fes-common/rtl/z80/fes_z80_alu.sv': {'z80', 'coleco'},
-            'cores/fes-common/rtl/z80/fes_z80_engine.sv': {'z80', 'coleco'},
-            'cores/fes-common/rtl/z80/new_unit.sv': {'z80', 'coleco'},
+            'cores/fes-common/rtl/z80/fes_z80_alu.sv': {'z80'},
+            'cores/fes-common/rtl/z80/fes_z80_engine.sv': {'z80'},
             'cores/fes-common/sim/z80/cpu_tb.cpp': {'z80'},
             'cores/fes-common/sim/z80/new_fixture.bin': {'z80'},
             'scripts/sim_fes_z80.py': {'z80'},
@@ -796,8 +779,8 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/sim/m68020/images.tar.xz': {'m68020', 'm68882'},
             'cores/fes-common/rtl/m68882/m68882.sv': {'m68882'},
             'cores/fes-common/sim/m68882/fpu.S': {'m68882'},
-            'cores/fes-common/rtl/fes_video_part_direct.v': {'coleco', 'pcxt'},
-            'cores/fes-common/rtl/fes_video_part_scanlines.v': {'coleco', 'pcxt'},
+            'cores/fes-common/rtl/fes_video_part_direct.v': {'application', 'pcxt'},
+            'cores/fes-common/rtl/fes_video_part_scanlines.v': {'application', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
         }
         for path, consumers in cases.items():
@@ -808,10 +791,10 @@ class AffectedTests(unittest.TestCase):
                                  {'parent', 'fpga'})
 
     def test_producer_software_does_not_recompile_unchanged_rtl(self):
-        for path in ('scripts/build_fes_coleco_oss.py',
+        for path in ('scripts/build_fes_pong.py',
                      'scripts/fes_build_common.py', 'scripts/core_package.py',
-                     'scripts/compiler_read_audit.py', 'tests/test_build_fes_coleco.py',
-                     'tests/test_export_core_package.py', 'tests/test_coleco_sim_shards.py',
+                     'scripts/compiler_read_audit.py', 'tests/test_build_fes_pong.py',
+                     'tests/test_export_core_package.py',
                      'scripts/rom_map.py', 'scripts/rom_map_oracle.py', 'tests/test_rom_map.py',
                      'tests/test_core_package_v3.py',
                      'scripts/synth_fes_pc386.py', 'scripts/build_fes_pcxt_quartus.py',
@@ -1027,10 +1010,10 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertFalse(result['test_modes']['video'])
 
     def test_mixed_changes_union_consumers_and_keep_software_lane(self):
-        result = plan(['sources/misteross/scripts/build_fes_coleco.py',
-                       'sources/misteross/cores/fes-coleco/rtl/coleco_top.v',
+        result = plan(['sources/misteross/scripts/build_fes_pong.py',
+                       'sources/misteross/cores/fes-pong/rtl/pixel_pll.v',
                        'sources/misteross/cores/fes-pc286/sim/machine_tb.cpp'])
-        self.assertEqual(set(result['cores']), {'coleco', 'pc286'})
+        self.assertEqual(set(result['cores']), {'pong', 'pc286'})
         self.assertTrue(result['lanes']['fpga'])
 
     def test_consumer_rules_cover_current_simulation_and_producer_sources(self):
@@ -1413,7 +1396,6 @@ class PullRequestNarrowingTests(unittest.TestCase):
         return plan(['sources/misteross/' + path])['cores']
 
     def test_core_change_selects_only_that_core(self):
-        self.assertEqual(self.cores('cores/fes-coleco/rtl/coleco_machine.sv'), ['coleco'])
         self.assertEqual(self.cores('cores/fes-pong/rtl/pixel_pll.v'), ['pong'])
         self.assertEqual(self.cores('boards/de25nano/pcxt/derive.py'), ['pcxt'])
 
@@ -1459,7 +1441,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
                          ['de25-clktest'])
 
     def test_shared_unit_no_bench_compiles_keeps_every_consumer(self):
-        for path in ('cores/fes-common/rtl/coleco_vdp.sv', 'cores/fes-common/rtl/fes_display_plane.v',
+        for path in ('cores/fes-common/rtl/fes_display_plane.v',
                      'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
                      'cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v',
                      'cores/fes-common/rtl/i386/fes_x87_trans.sv'):
@@ -1486,8 +1468,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
                     self.assertIn(bench, fpga_cores('sources/misteross/' + path)[0])
 
     def test_reason_names_the_cores_the_nightly_covers(self):
-        reasons = plan(['sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv'])['reasons']
-        self.assertTrue(reasons[0].endswith('nightly covers coleco'), reasons)
+        reasons = plan(['sources/misteross/cores/fes-common/rtl/fes_menu_audio_fifo.v'])['reasons']
+        self.assertTrue(reasons[0].endswith('nightly covers menu'), reasons)
 
     def test_unclassified_inputs_still_select_every_core(self):
         self.assertEqual(set(self.cores('cores/fes-common/generated/fes_application.vh')), set(CORES))
@@ -1497,7 +1479,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
 class PushSkewTests(unittest.TestCase):
     """A merged pull request reruns only lanes main's later changes also reach."""
     PC286 = 'sources/misteross/cores/fes-pc286/rtl/top.sv'
-    COLECO = 'sources/misteross/cores/fes-coleco/rtl/coleco_audio_mix.v'
+    PONG = 'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'
     TENFOOT = 'sources/FogCast/internal/httpapi/server.go'
 
     def test_no_skew_reruns_nothing(self):
@@ -1515,7 +1497,7 @@ class PushSkewTests(unittest.TestCase):
         self.assertEqual(result['cores'], [])
         self.assertFalse(result['test_modes']['full_race'])
         # Two core changes share the fpga lane but not a simulation.
-        result = skew_plan(plan([self.PC286]), [self.COLECO], 'a' * 40)
+        result = skew_plan(plan([self.PC286]), [self.PONG], 'a' * 40)
         self.assertTrue(result['lanes']['fpga'])
         self.assertEqual(result['cores'], [])
 
@@ -1538,10 +1520,10 @@ class PushSkewTests(unittest.TestCase):
         shared = 'sources/misteross/cores/fes-common/rtl/fes_audio_i2s.v'
         merged = plan([self.PC286])
         self.assertEqual(merged['producer_tests'], {'families': ['pc286'], 'modules': []})
-        # Main later changed another core: the fpga lane reruns, so coleco's suites join pc286's.
-        result = skew_plan(merged, [self.COLECO], 'a' * 40)
+        # Main later changed another core: the fpga lane reruns, so its suites join pc286's.
+        result = skew_plan(merged, [self.PONG], 'a' * 40)
         self.assertTrue(result['lanes']['fpga'])
-        self.assertEqual(result['producer_tests'], {'families': ['coleco', 'pc286'], 'modules': []})
+        self.assertEqual(result['producer_tests'], {'families': ['pc286', 'pong', 'ramtest'], 'modules': []})
         # Main later changed shared RTL: every producer suite runs.
         result = skew_plan(merged, [shared], 'a' * 40)
         self.assertTrue(result['lanes']['fpga'])
@@ -1550,7 +1532,7 @@ class PushSkewTests(unittest.TestCase):
         result = skew_plan(merged, [self.TENFOOT], 'a' * 40)
         self.assertEqual(result['producer_tests'], {'families': ['pc286'], 'modules': []})
         # The merged pull request already ran every suite: stays 'all'.
-        result = skew_plan(plan([shared]), [self.COLECO], 'a' * 40)
+        result = skew_plan(plan([shared]), [self.PONG], 'a' * 40)
         self.assertEqual(result['producer_tests'], 'all')
 
     def test_skew_exception_falls_back_to_the_full_push_plan(self):

@@ -168,32 +168,6 @@ archive = "fcore/de10_nano/fes.ts1500.fcore"
   room = "example.core"
 
 [[cores]]
-core_id = "fes.coleco"
-label = "ColecoVision"
-system = "coleco"
-family_id = "fes.coleco"
-core_class = "console"
-standing = "supported"
-release_scope = "held-back"
-license = "GPL-3.0-or-later"
-archive = "fcore/de10_nano/fes.coleco.fcore"
-
-  [cores.media_profile]
-  extensions = []
-  requires_media = true
-  supports_saves = false
-
-  [cores.presentation]
-  maker = "Coleco"
-  year = "1982"
-  family_label = "ColecoVision"
-  order = 190
-  mark = "COLECO"
-  media = "Linked cartridge"
-  hint = "Select the cartridge ROM in system setup."
-  room = "example.coleco-arcade"
-
-[[cores]]
 core_id = "fes.c64"
 label = "Commodore 64"
 system = "c64"
@@ -846,7 +820,7 @@ archive = "fcore/de25_nano/fes.zx81.fcore"
   extensions = [".p", ".o"]
   requires_media = false
   supports_saves = false
-  firmware_file = "an 8 KiB ZX81 BASIC ROM"
+  # No firmware_file: the DE25 package has its ROM built in and takes none.
 
   [cores.presentation]
   maker = "Sinclair"

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "daemon/server.hpp"
+#include "native/de25_core_contract.hpp"
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -18,7 +19,7 @@ namespace mister { namespace daemon {
 inline Error StopNdsForShutdown(Runtime& runtime)
 {
     const auto status = runtime.status();
-    if (status.state != State::running_development || status.declared_core != "fes.nds")
+    if (status.state != State::running_development || !native::DeclaresDe25NdsLoader(status.active_package.descriptor))
         return {};
     return runtime.Stop();
 }

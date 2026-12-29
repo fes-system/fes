@@ -32,6 +32,7 @@ const TILE_PREFS_KEY = "fogcast.monitor.tilePrefs.v1";
 const SETTINGS_KEY = "fogcast.monitor.settings.v1";
 const TILE_DISPLAY_PREFS_KEY = "fogcast.monitor.tileDisplay.v1";
 const DIRECT_KITS_KEY = "fogcast.monitor.directKits.v1";
+const TARGETS_POLL_INTERVAL_MS = 10000;
 
 const VALID_MODES = new Set(["raw", "mjpeg"]);
 const VALID_SOURCES = new Set(["auto", "raw", "display"]);
@@ -60,6 +61,12 @@ let listeningTile = null;
 let focusedTile = null;
 let tiles = [];
 let pollTimer = null;
+let targetsPollTimer = null;
+let targetsFetchAbort = null;
+let targetsFetchInFlight = false;
+let targetsRequestGen = 0;
+let lastEnabledTargetSet = null;
+let pageDisposed = false;
 let telemetryTimer = null;
 
 function loadGlobalSettings() {
@@ -301,10 +308,11 @@ function effectiveVideoMode(tile) {
   return modeSelect.value;
 }
 
-function removeDirectKitTile(tile) {
-  if (!tile.direct) return;
-  const remaining = loadDirectKits().filter((k) => k.id !== tile.direct.id);
-  saveDirectKits(remaining);
+function disposeTile(tile) {
+  if (!tile || tile.disposed) return;
+  if (document.fullscreenElement === tile.card && typeof document.exitFullscreen === "function") {
+    document.exitFullscreen().catch(() => {});
+  }
   if (focusedTile === tile) setFocus(null);
   if (listeningTile === tile) listeningTile = null;
   tile.disposed = true;
@@ -316,6 +324,13 @@ function removeDirectKitTile(tile) {
   if (screenResizeObserver && tile.screen) {
     screenResizeObserver.unobserve(tile.screen);
   }
+}
+
+function removeDirectKitTile(tile) {
+  if (!tile.direct) return;
+  const remaining = loadDirectKits().filter((k) => k.id !== tile.direct.id);
+  saveDirectKits(remaining);
+  disposeTile(tile);
   tiles = tiles.filter((t) => t !== tile);
   syncLayout();
 }
@@ -1454,17 +1469,14 @@ function pollStatuses() {
 function cleanupTiles() {
   setFocus(null);
   listeningTile = null;
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
   if (screenResizeObserver) {
     screenResizeObserver.disconnect();
   }
-  tiles.forEach((tile) => {
-    tile.disposed = true;
-    clearMjpegRetry(tile);
-    tile.fesf.stop();
-    tile.audio.stop();
-    tile.img.removeAttribute("src");
-    tile.renderer.dispose();
-  });
+  tiles.forEach(disposeTile);
   tiles = [];
   grid.textContent = "";
   dock.textContent = "";
@@ -1472,12 +1484,184 @@ function cleanupTiles() {
   showAllBtn.hidden = true;
 }
 
-function loadTargets() {
-  cleanupTiles();
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
+function extractEnabledTargetNames(data) {
+  const list = (data && Array.isArray(data.targets)) ? data.targets.filter((t) => t && t.enabled) : [];
+  const seen = new Set();
+  const names = [];
+  for (const t of list) {
+    const name = String(t.name || "");
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      names.push(name);
+    }
   }
+  return names;
+}
+
+function sameTargetSet(prevSet, nextNames) {
+  if (!prevSet) return false;
+  if (prevSet.size !== nextNames.length) return false;
+  for (const name of nextNames) {
+    if (!prevSet.has(name)) return false;
+  }
+  return true;
+}
+
+function buildServerTile(name, prefs, displayPrefs) {
+  const hasPref = Object.prototype.hasOwnProperty.call(prefs, name);
+  const displayPref = Object.prototype.hasOwnProperty.call(displayPrefs, name) ? displayPrefs[name] : null;
+  return buildTile(name, hasPref ? prefs[name] : "full", hasPref, displayPref, null);
+}
+
+function reconcileServerTargets(nextEnabledNames) {
+  const prefs = loadTilePrefs();
+  const displayPrefs = loadTileDisplayPrefs();
+  const existingServerByName = new Map();
+  const existingDirectTiles = [];
+  for (const tile of tiles) {
+    if (tile.direct) {
+      existingDirectTiles.push(tile);
+    } else if (!existingServerByName.has(tile.name)) {
+      existingServerByName.set(tile.name, tile);
+    }
+  }
+
+  const nextServerNames = nextEnabledNames.length
+    ? nextEnabledNames
+    : (existingDirectTiles.length ? [] : [""]);
+  const nextServerTiles = [];
+  const keptTiles = new Set();
+  const addedTiles = [];
+
+  for (const name of nextServerNames) {
+    const existing = existingServerByName.get(name);
+    if (existing) {
+      nextServerTiles.push(existing);
+      keptTiles.add(existing);
+    } else {
+      const tile = buildServerTile(name, prefs, displayPrefs);
+      nextServerTiles.push(tile);
+      addedTiles.push(tile);
+    }
+  }
+
+  for (const tile of tiles) {
+    if (!tile.direct && !keptTiles.has(tile)) {
+      disposeTile(tile);
+    }
+  }
+
+  tiles = nextServerTiles.concat(existingDirectTiles);
+  lastEnabledTargetSet = new Set(nextEnabledNames);
+  syncLayout();
+  addedTiles.forEach((tile) => {
+    if (tile.viewState !== "hidden") {
+      pollTileStatus(tile);
+    }
+  });
+  if (!pollTimer && tiles.length > 0) {
+    pollTimer = setInterval(pollStatuses, 3000);
+  }
+}
+
+function stopTargetsPolling() {
+  if (targetsPollTimer) {
+    clearInterval(targetsPollTimer);
+    targetsPollTimer = null;
+  }
+  if (targetsFetchAbort) {
+    targetsFetchAbort.abort();
+    targetsFetchAbort = null;
+  }
+  targetsFetchInFlight = false;
+}
+
+function ensureTargetsPolling() {
+  if (pageDisposed || targetsPollTimer) return;
+  targetsPollTimer = setInterval(pollTargets, TARGETS_POLL_INTERVAL_MS);
+}
+
+function resetTargetsPolling() {
+  if (targetsPollTimer) {
+    clearInterval(targetsPollTimer);
+    targetsPollTimer = null;
+  }
+  ensureTargetsPolling();
+}
+
+function pollTargets() {
+  if (pageDisposed || targetsFetchInFlight) return;
+  const gen = ++targetsRequestGen;
+  const abort = typeof AbortController === "function" ? new AbortController() : null;
+  targetsFetchAbort = abort;
+  targetsFetchInFlight = true;
+  const fetchOpts = { cache: "no-store" };
+  if (abort) fetchOpts.signal = abort.signal;
+
+  fetch("/api/v1/targets", fetchOpts)
+    .then((resp) => {
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return resp.json();
+    })
+    .then((data) => {
+      if (pageDisposed || gen !== targetsRequestGen) return;
+      if (!data || !Array.isArray(data.targets)) return;
+      const nextNames = extractEnabledTargetNames(data);
+      if (sameTargetSet(lastEnabledTargetSet, nextNames)) return;
+      reconcileServerTargets(nextNames);
+    })
+    .catch(() => {
+      // Leave existing tiles running on transient target-poll failures.
+    })
+    .finally(() => {
+      if (targetsFetchAbort === abort) {
+        targetsFetchAbort = null;
+      }
+      if (gen === targetsRequestGen) {
+        targetsFetchInFlight = false;
+      }
+    });
+}
+
+function startTelemetry() {
+  if (pageDisposed || telemetryTimer) return;
+  telemetryTimer = setInterval(() => {
+    tiles.forEach(renderTileTelemetry);
+  }, 150);
+}
+
+function cleanupMonitor() {
+  pageDisposed = true;
+  targetsRequestGen += 1;
+  stopTargetsPolling();
+  if (telemetryTimer) {
+    clearInterval(telemetryTimer);
+    telemetryTimer = null;
+  }
+  cleanupTiles();
+}
+
+function restoreMonitor(ev) {
+  if (!ev || !ev.persisted) return;
+  pageDisposed = false;
+  startTelemetry();
+  loadTargets();
+}
+
+function loadTargets() {
+  if (pageDisposed) return;
+  const gen = ++targetsRequestGen;
+  if (targetsFetchAbort) {
+    targetsFetchAbort.abort();
+    targetsFetchAbort = null;
+  }
+  const abort = typeof AbortController === "function" ? new AbortController() : null;
+  targetsFetchAbort = abort;
+  targetsFetchInFlight = true;
+  lastEnabledTargetSet = null;
+  resetTargetsPolling();
+
+  cleanupTiles();
   const prefs = loadTilePrefs();
   const displayPrefs = loadTileDisplayPrefs();
   const directKits = loadDirectKits();
@@ -1490,19 +1674,20 @@ function loadTargets() {
       tiles.push(tile);
     });
   };
-  fetch("/api/v1/targets", { cache: "no-store" })
+  const fetchOpts = { cache: "no-store" };
+  if (abort) fetchOpts.signal = abort.signal;
+  fetch("/api/v1/targets", fetchOpts)
     .then((resp) => {
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       return resp.json();
     })
     .then((data) => {
-      const list = (data && Array.isArray(data.targets)) ? data.targets.filter((t) => t && t.enabled) : [];
-      const names = list.length ? list.map((t) => String(t.name || "")).filter(Boolean) : (directKits.length ? [] : [""]);
+      if (pageDisposed || gen !== targetsRequestGen) return;
+      const enabledNames = extractEnabledTargetNames(data);
+      lastEnabledTargetSet = new Set(enabledNames);
+      const names = enabledNames.length ? enabledNames : (directKits.length ? [] : [""]);
       names.forEach((name) => {
-        const hasPref = Object.prototype.hasOwnProperty.call(prefs, name);
-        const displayPref = Object.prototype.hasOwnProperty.call(displayPrefs, name) ? displayPrefs[name] : null;
-        const tile = buildTile(name, hasPref ? prefs[name] : "full", hasPref, displayPref, null);
-        tiles.push(tile);
+        tiles.push(buildServerTile(name, prefs, displayPrefs));
       });
       appendDirectTiles();
       syncLayout();
@@ -1510,6 +1695,7 @@ function loadTargets() {
       pollTimer = setInterval(pollStatuses, 3000);
     })
     .catch((err) => {
+      if (pageDisposed || gen !== targetsRequestGen) return;
       if (directKits.length) {
         appendDirectTiles();
         syncLayout();
@@ -1522,6 +1708,14 @@ function loadTargets() {
       note.className = "note";
       note.textContent = "Failed to load targets: " + (err && err.message ? err.message : "error");
       grid.appendChild(note);
+    })
+    .finally(() => {
+      if (targetsFetchAbort === abort) {
+        targetsFetchAbort = null;
+      }
+      if (gen === targetsRequestGen) {
+        targetsFetchInFlight = false;
+      }
     });
 }
 
@@ -1662,11 +1856,10 @@ document.addEventListener("fullscreenchange", () => {
 window.addEventListener("resize", () => {
   requestAnimationFrame(() => tiles.forEach(syncDisplayGeometry));
 });
-window.addEventListener("pagehide", cleanupTiles);
+window.addEventListener("pagehide", cleanupMonitor);
+window.addEventListener("pageshow", restoreMonitor);
 
-telemetryTimer = setInterval(() => {
-  tiles.forEach(renderTileTelemetry);
-}, 150);
+startTelemetry();
 
 restoreGlobalSettings();
 loadTargets();

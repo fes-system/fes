@@ -24,7 +24,9 @@ import (
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/pc386net"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -99,6 +101,11 @@ func (s *ProgramService) MediaUnits() []ProgramMediaUnit {
 	}
 	if p.view.State != ProgramRunning {
 		return nil
+	}
+	// Dreamcast binds its read-only tracks at launch, outside the swappable
+	// computer slots. A BIOS-only session has no bound tracks.
+	if p.view.Identity.CoreID == protocol.DreamcastCore && len(p.activeTrackPaths) != 0 {
+		return []ProgramMediaUnit{{Unit: 0, Mounted: true, Format: packagestore.DreamcastGDIFormat}}
 	}
 	out := make([]ProgramMediaUnit, 0, len(p.mediaUnits))
 	for u := uint8(0); u < uint8(len(p.mediaUnits)); u++ {
@@ -651,13 +658,87 @@ func (p *programService) setupStandardCore(
 		}
 		p.saveMemory = memory
 	}
+	if caps&cg.FesComputerCapabilityPc386Machine != 0 {
+		if p.window == nil {
+			return errors.New("native program service: MPU-401 requires an open HPS window")
+		}
+		midiEnabled := true
+		var preloadedSF *mpu401.SoundFont
+		if p.launchOptions != nil && p.launchOptions.Midi != nil {
+			midiEnabled = p.launchOptions.Midi.Enabled
+			preloadedSF = p.launchOptions.Midi.SoundFont
+			p.launchOptions.Midi.SoundFont = nil
+		}
+		var sink mpu401.Sink
+		if midiEnabled {
+			if preloadedSF != nil {
+				sink = mpu401.NewSynthSink(preloadedSF)
+			} else if p.store != nil {
+				if sfPath, found, discErr := p.store.DiscoverDefaultSoundFont(ctx); discErr == nil && found {
+					var discovered *mpu401.SoundFont
+					loadErr := p.store.LoadSoundFontFile(ctx, sfPath, func(r io.Reader, size int64) error {
+						var parseErr error
+						discovered, parseErr = mpu401.LoadFromReader(r, size, mpu401.DefaultMaxSynthSampleBytes)
+						return parseErr
+					})
+					if loadErr == nil && discovered != nil {
+						sink = mpu401.NewSynthSink(discovered)
+					}
+				}
+			}
+		}
+		mpuSvc, mpuErr := mpu401.OpenFromWindow(p.window, sink)
+		if mpuErr != nil {
+			return mpuErr
+		}
+		p.mpu401Server = mpuSvc
+	}
+	if p.launchOptions != nil && p.launchOptions.Net != nil && p.launchOptions.Net.Mode != "off" {
+		stopMpu := func() {
+			if p.mpu401Server != nil {
+				p.mpu401Server.Stop()
+				p.mpu401Server = nil
+			}
+		}
+		if p.window == nil {
+			stopMpu()
+			return errors.New("native program service: pc386-net requires an open HPS window")
+		}
+		host := p.currentPC386NetHost()
+		if host == nil {
+			stopMpu()
+			return errors.New("native program service: pc386-net requires an active host network")
+		}
+		netSvc, netErr := pc386net.OpenFromWindow(p.window, *p.launchOptions.Net, host)
+		if netErr != nil {
+			stopMpu()
+			return netErr
+		}
+		p.pc386NetServer = netSvc
+	}
 
 	if sample != nil {
 		var held computer.FetchActivity
 		if err := sample(&held); err != nil {
+			if p.pc386NetServer != nil {
+				p.pc386NetServer.Stop()
+				p.pc386NetServer = nil
+			}
+			if p.mpu401Server != nil {
+				p.mpu401Server.Stop()
+				p.mpu401Server = nil
+			}
 			return err
 		}
 		if held != o.Held {
+			if p.pc386NetServer != nil {
+				p.pc386NetServer.Stop()
+				p.pc386NetServer = nil
+			}
+			if p.mpu401Server != nil {
+				p.mpu401Server.Stop()
+				p.mpu401Server = nil
+			}
 			return fmt.Errorf("%w: fetches changed during held standard core setup", ErrProgramExecution)
 		}
 	}

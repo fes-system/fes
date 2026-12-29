@@ -222,6 +222,19 @@ class DE25ModelsTest(unittest.TestCase):
         self.assertIsNone(presenter)
         self.assertNotIn('pc386_presenter.sv', derived)
 
+    def test_mlab_to_m20k_scope(self):
+        guard_attr = b'(* ramstyle = "M20K" *) reg [DATA_W-1:0] command_writedata [0:1];'
+        with mock.patch.object(self.build, 'machine_netlist', return_value=(b'', {})):
+            dx_files, dx_derived = self.build.component_files(self.sources, '486dx')
+            sx_files, sx_derived = self.build.component_files(self.sources, '486sx')
+            pcp5_files, pcp5_derived = self.build.component_files(self.sources, '486dx', mlab_to_m20k=False)
+        self.assertIn('pc386_ram.sv', dx_derived)
+        self.assertIn(guard_attr, dx_files['fes_hps_ddr_guard.v'])
+        self.assertNotIn('pc386_ram.sv', sx_derived)
+        self.assertNotIn(b'ramstyle = "M20K"', sx_files['fes_hps_ddr_guard.v'])
+        self.assertNotIn('pc386_ram.sv', pcp5_derived)
+        self.assertNotIn(b'ramstyle = "M20K"', pcp5_files['fes_hps_ddr_guard.v'])
+
     def test_a_dx_is_never_elaborated_as_the_sx_nor_an_unknown_model_as_either(self):
         with self.assertRaisesRegex(ValueError, 'only it'):
             self.build.machine_netlist(self.sources, {}, '486dx', None)

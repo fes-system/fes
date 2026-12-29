@@ -157,7 +157,7 @@ func (client *Client) SetKeyboard(ctx context.Context, instance, packageID strin
 	if err != nil {
 		return Protocol2Response{}, err
 	}
-	return decodeProtocol2Response(line)
+	return client.decodeReply(line)
 }
 
 func (client *Client) Protocol2Status(ctx context.Context) (Protocol2Response, error) {
@@ -168,7 +168,7 @@ func (client *Client) Protocol2Status(ctx context.Context) (Protocol2Response, e
 	if err != nil {
 		return Protocol2Response{}, err
 	}
-	response, err := decodeNegotiationResponse(line)
+	response, err := client.decodeReply(line)
 	if err != nil {
 		return Protocol2Response{}, err
 	}

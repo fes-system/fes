@@ -155,19 +155,19 @@ func TestSessionDisplayCpuHdmiControls(t *testing.T) {
 func TestSessionDisplayCpuHdmiAcknowledgements(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
-		zx81    bool
+		echo    bool
 		replies []uint16
 		bad     bool
 	}{
-		{"ZX81 exact echoes", true, []uint16{1, 3, 1, 0}, false},
-		{"ZX81 missing echo", true, []uint16{0}, true},
-		{"ZX81 stale crop echo", true, []uint16{1, 1}, true},
+		{"ZX81 and PC XT exact echoes", true, []uint16{1, 3, 1, 0}, false},
+		{"missing echo", true, []uint16{0}, true},
+		{"stale crop echo", true, []uint16{1, 1}, true},
 		{"standard rejects echo", false, []uint16{3}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := wanted()
 			want.Capabilities |= g.FesComputerCapabilityVideoSessionDisplay
-			want.ZX81Scanout = tc.zx81
+			want.EchoScanoutMode = tc.echo
 			f := &batchedSessionDisplayFake{faultIO: fixture(want)}
 			ctx := context.Background()
 			c, err := Open(ctx, f, limits(), want)
@@ -195,7 +195,7 @@ func TestSessionDisplayCpuHdmiAcknowledgements(t *testing.T) {
 				}
 				err := steps[i].set(ctx, steps[i].on)
 				arg := [...]uint32{1, 3, 1, 0}[i]
-				if !tc.zx81 {
+				if !tc.echo {
 					arg = 3
 				}
 				command := g.FesComputerOpcodeMenuControl<<24 | 1<<16 | arg

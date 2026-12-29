@@ -54,13 +54,44 @@ func TestNDSPairedKeyboardStop(t *testing.T) {
 		Target: "bench", TargetID: "paired", State: "active", System: "fpga",
 		CoreKeyboardHID: true,
 		Input:           &hostclient.SessionInput{State: "attached"},
-		CorePackage:     &hostclient.SessionCorePackage{CoreID: protocol.NDSCore},
+		CorePackage: &hostclient.SessionCorePackage{
+			CoreID: protocol.NDSCore, ProgrammingProfile: protocol.NDSProfile,
+			ABI: hostclient.SessionCoreABI{ID: protocol.ComputerABIID, Major: 1},
+			ActiveInterfaces: []hostclient.SessionCoreInterface{
+				{ID: protocol.NDSLoaderInterface, Major: 1},
+				{ID: "fes.memory.hps-ddr", Major: 1},
+				{ID: "fes.fabric.de25-hps-window", Major: 1},
+			},
+		},
 	}
 	// Queue the bound Stop as if the previous input were still in flight.
 	a.inputBusy = true
 	if a.ForwardsCoreKeyboard() || !a.HandlePlayHIDScancode("backspace", 0x2a, true, time.Now()) ||
 		!a.stopQueued || !a.stopCaptured || !a.stopExpected.CoreKeyboardHID {
 		t.Fatal("paired DS Backspace should stop the negotiated HID session")
+	}
+}
+
+func TestNDSPairedPlayMatchesInterfacesNotCoreID(t *testing.T) {
+	a := NewApp(NewClient("http://localhost", launcherHTTPClient("pen-only", "paired")), 1280, 720)
+	play := hostclient.SessionResult{
+		State: "active",
+		CorePackage: &hostclient.SessionCorePackage{
+			CoreID: "org.custom-nds", ProgrammingProfile: protocol.NDSProfile,
+			ABI: hostclient.SessionCoreABI{ID: protocol.ComputerABIID, Major: 1},
+			ActiveInterfaces: []hostclient.SessionCoreInterface{
+				{ID: protocol.NDSLoaderInterface, Major: 1},
+				{ID: "fes.memory.hps-ddr", Major: 1},
+				{ID: "fes.fabric.de25-hps-window", Major: 1},
+			},
+		},
+	}
+	if !a.pairedDSPlayLocked(play) {
+		t.Fatal("expected alternate core ID with DS interfaces accepted")
+	}
+	play.CorePackage.ActiveInterfaces = nil
+	if a.pairedDSPlayLocked(play) {
+		t.Fatal("expected package without DS interfaces rejected")
 	}
 }
 

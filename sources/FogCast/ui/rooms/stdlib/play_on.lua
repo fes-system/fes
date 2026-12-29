@@ -3,8 +3,9 @@
 --
 -- play_on.load(game_key, fn(rows, err)) reads library.releases and pairs
 -- each release with a core from room.core_presentations(): a core-package
--- release names its core_id; any other release pairs with every installed
--- core that plays the release's system (`systems`). Rows are
+-- release names its core_id; an arcade game whose MRA the host has read
+-- (arcade_core) pairs with that core only; any other release pairs with
+-- every installed core that plays the release's system (`systems`). Rows are
 -- {game, core_id, system, label, model, origin, origin_name, port, ready, word}, FES
 -- native cores before ports, then by label. origin_name is the project the
 -- core comes from, "" when unknown. A release is Ready when the
@@ -74,6 +75,12 @@ function M.rows(releases)
       rows[#rows + 1] = row_for(game, core, core and core.system or game.system or "")
     else
       local matched = by_system[game.system or ""]
+      local named = game.arcade_core
+      if named ~= nil and named ~= "" then
+        -- An arcade game's MRA names the one core that plays it; the other
+        -- arcade cores play their own sets.
+        matched = by_id[named] and { by_id[named] } or {}
+      end
       if #matched == 0 then
         rows[#rows + 1] = row_for(game, nil, game.system or "")
       end

@@ -317,6 +317,44 @@ def check_live_rows(live, staged, drop=()):
                          + ", ".join(lost))
 
 
+def software_commit(row):
+    """The full fes commit a kit software row was built from; its version names it."""
+    found = re.search(r"(?<![0-9a-f])[0-9a-f]{8,40}(?![0-9a-f])", row["version"])
+    if not found:
+        raise ValueError(f"kit software version names no fes commit: {row['version']}")
+    done = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", found[0] + "^{commit}"],
+                          stdout=subprocess.PIPE, text=True)
+    if done.returncode:
+        raise ValueError(f"fes commit {found[0]} of kit software {row['version']} is not in this checkout; fetch it")
+    return done.stdout.strip()
+
+
+def check_software_order(live, staged):
+    """Refuse new kit software that lacks code of a row it would replace.
+
+    A kit moves by itself to the row with the latest published_at. If that row
+    is built from older code, the kit goes backwards and may be unable to read
+    core packages it has already installed.
+    """
+    old = live.get("kit_software") or []
+    known = {row["id"] for row in old}
+    # Kits compare these as times, so an offset or a fraction of a second counts.
+    published = lambda row: datetime.datetime.fromisoformat(row["published_at"])
+    for row in staged.get("kit_software") or []:
+        if row["id"] in known:
+            continue
+        for before in old:
+            if before["platform"] != row["platform"] or published(before) > published(row):
+                continue
+            done = subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor",
+                                   software_commit(before), software_commit(row)])
+            if done.returncode not in (0, 1):
+                raise ValueError("git could not compare the commits of two kit software rows")
+            if done.returncode:
+                raise ValueError(f"kit software {row['version']} lacks code of the live {before['version']}; "
+                                 "kits would go back to older software. Build it from a commit that contains it")
+
+
 def qualified_cells(store):
     """Map (platform, core_id) to the verified archive of each cell's current object.
 
@@ -604,6 +642,7 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
         if len(firmware) != len(spec.get("firmware", [])):
             raise ValueError("verified firmware count differs from the nightly spec")
         check_live_rows(live_index, verified["index"], drop)
+        check_software_order(live_index, verified["index"])
     except ValueError:
         # Leave no signed feed behind that must not go live.
         output.unlink()
@@ -683,6 +722,7 @@ def upload(feed, host, origin_root=ORIGIN_ROOT, drop=(), *, name=CHANNEL, keep=N
         index = nq.read(feed / "index.json")
         replaced = json.loads(current)
         check_live_rows(replaced, index, drop)
+        check_software_order(replaced, index)
         # The settings are a file of their own, so no index row shows their loss.
         names = subprocess.run(["ssh", host, "ls", f"{live}/"], stdout=subprocess.PIPE, check=True, text=True).stdout
         if CORE_OPTIONS in names.split():
