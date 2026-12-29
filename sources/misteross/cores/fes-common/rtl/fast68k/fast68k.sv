@@ -137,7 +137,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
 
     // RR ------------------------------------------------------------------------------------
     logic [31:0] fa [8];                     // An as AG sees it
-    logic [31:0] ag_upd, x_res, w_upd, x_a, x_b; logic x_plain, x_slow;
+    logic [31:0] ag_upd, x_res, w_upd, x_a, x_b; logic x_plain, x_slow; logic [1:0] x_sz;
     logic [31:0] base_v, idx_v; logic base_s, idx_s, ua_s;
     function automatic logic late(input pipe_t p, input logic [4:0] r); late = p.v && p.u.wr && p.u.rd == r; endfunction
     function automatic logic [31:0] pick(input logic [4:0] r);
@@ -250,10 +250,10 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         xi <= '{nc: n_nc, wt: n_wt, split: n_split, page: n_page, page4: n_page4, he: n_hit_e, ho: n_hit_o, fault: n_fault, late: n_late, at: fault_at, ssw: fault_ssw};
         x_a <= n.u.a == S_MEM ? n_load : n.u.a == S_REG ? (n_latched ? n_la : opa_r) : n.u.imm;
         x_b <= n.u.b == S_MEM ? n_load : n.u.b == S_IMM ? n.u.imm : n_latched ? n_lb : opb_r;
+        x_sz <= n.u.wl ? 2'd2 : n.u.sz;
         x_plain <= n.u.a == S_MEM && n.u.op == A_MOVE && n.u.wl; x_slow <= n.u.op[5];
         md_go <= n.u.op[5] && (!n_fault || n_late); md_busy <= 1'b0; md_kept <= 1'b0;
     end else begin md_busy <= 1'b1; md_kept <= md_kept || (md_done && md_busy); end
-    wire [1:0] x_sz = x.u.wl ? 2'd2 : x.u.sz;
     always_comb begin
         case (x.u.cc[3:1])
             3'd0: cond = 1'b1; 3'd1: cond = !cC && !z; 3'd2: cond = !cC; 3'd3: cond = !z; 3'd4: cond = !cV; 3'd5: cond = !cN; 3'd6: cond = cN == cV; default: cond = cN == cV && !z;
