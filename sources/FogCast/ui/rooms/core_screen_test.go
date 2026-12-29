@@ -1242,6 +1242,18 @@ func TestCoreScreenNamesAFolderTapeMachinesDriveACassette(t *testing.T) {
 	}
 }
 
+// A Spectrum that starts folder tapes names its empty drive for the tape its
+// catalog row takes ("Tape or snapshot"), not a cartridge.
+func TestCoreScreenNamesASpectrumsDriveATape(t *testing.T) {
+	svc := &fakeServices{games: []hostclient.Game{{ID: "spectrum-alpha", Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.spectrum", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "fes.spectrum", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if !frameHas(f, "Tape") || frameHas(f, "Cartridge") {
+		t.Fatalf("Spectrum view names its drive wrongly:\n%s", frameText(f))
+	}
+}
+
 // A PC 386 with nothing set up yet names its drive for the hard disk its
 // catalog row takes ("Hard disk .img"), not a cassette.
 func TestCoreScreenNamesAPC386sDriveAHardDisk(t *testing.T) {

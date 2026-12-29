@@ -648,6 +648,11 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
+Model 3 loads a complete game image before play and has no removable
+media unit. For a live session display transition, FogCast checks the
+active DE25 computer profile, Model 3 loader, HPS DDR, HPS window and
+display plane alongside the normal session display and binding checks.
+
 Sega Model 3 Step 1.0 and Step 1.5 sets follow the same MAME zip pattern under the
 `model3` catalog platform (`protocol.Model3Platform`, `catalog/model3.go`).
 `model3` (`sources/FogCast/model3`) holds the Step 1.0 set table (`vf3`,
@@ -871,7 +876,7 @@ the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
 defaults. A core with NVRAM receives its saved bytes after those defaults.
 
-The JTFRAME CPS ports (`mister.jtcps1`, `mister.jtcps15` and `mister.jtcps2`)
+The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2` and `mister.jts16b`)
 can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
@@ -3781,6 +3786,11 @@ grant. A confirmed idle service gets an empty-body Stop. When a play still
 survives, the shell posts `release_idle` so idle grants drop without stopping
 that play. A failed release is retried before the shell exits.
 Application shutdown releases its grants after input/session cleanup.
+
+When the kit host stops, it first cancels its scans, fails the reads under way
+on network shares and detaches every share (`Service.StopReading`). It reads
+the folders that it serves through FUSE itself, and a thread left waiting for
+its own answer would keep the ended process from going away.
 
 Tenfoot shows foreign lease ownership from the
 paired host's `/api/v1/health` target connection (`busy` plus owner). Tenfoot

@@ -13,6 +13,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -133,6 +134,8 @@ func apiErrorFromStore(err error, noSpaceMsg string) *protocol.APIError {
 		return &protocol.APIError{Code: protocol.CodeTransferFailed, Message: err.Error(), Phase: "request"}
 	case errors.Is(err, packagestore.ErrDigestMismatch):
 		return &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: err.Error(), Phase: "request"}
+	case errors.Is(err, packagestore.ErrInvalidSoundFont):
+		return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "SoundFont must be a valid RIFF sfbk file", Phase: "request"}
 	case errors.Is(err, packagestore.ErrNoSpace):
 		msg := err.Error()
 		if noSpaceMsg != "" {
@@ -382,6 +385,25 @@ func (t programTarget) DiskImage(ctx context.Context, sha string) (protocol.Disk
 	st, err := store.ProbeDiskImage(ctx, sha)
 	if err != nil {
 		return protocol.DiskImageStatus{}, apiErrorFromStore(err, "")
+	}
+	return st, nil
+}
+
+func (t programTarget) SoundFont(ctx context.Context, sha string) (protocol.SoundFontStatus, *protocol.APIError) {
+	if protocol.ValidateDigest(sha) != nil {
+		return protocol.SoundFontStatus{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "SoundFont identity is invalid", Phase: "request"}
+	}
+	store, unlock, storeErr := t.lockLibraryStore()
+	if storeErr != nil {
+		return protocol.SoundFontStatus{}, storeErr
+	}
+	defer unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	st, err := store.ProbeSoundFont(ctx, sha)
+	if err != nil {
+		return protocol.SoundFontStatus{}, apiErrorFromStore(err, "")
 	}
 	return st, nil
 }
@@ -654,6 +676,27 @@ func (t controllableProgramTarget) StageDiskImage(ctx context.Context, sha strin
 	return st, nil
 }
 
+func (t controllableProgramTarget) StageSoundFont(ctx context.Context, sha string, size int64, body io.Reader) (protocol.SoundFontStatus, *protocol.APIError) {
+	if protocol.ValidateDigest(sha) != nil || !protocol.AdmitSoundFontSize(size) || body == nil {
+		return protocol.SoundFontStatus{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "SoundFont upload is invalid", Phase: "request"}
+	}
+	releaseBulk := t.service.BeginBulkTransfer()
+	defer releaseBulk()
+	store, unlock, storeErr := t.lockLibraryStore()
+	if storeErr != nil {
+		return protocol.SoundFontStatus{}, storeErr
+	}
+	defer unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	st, err := store.StageSoundFont(ctx, sha, size, body)
+	if err != nil {
+		return protocol.SoundFontStatus{}, apiErrorFromStore(err, protocol.SoundFontStorageFullMessage)
+	}
+	return st, nil
+}
+
 func validateLibraryMachineRequest(m protocol.LibraryMachineBinding) bool {
 	if !protocol.ValidMediaGameID(m.GameID) || len(m.Floppies) > 2 {
 		return false
@@ -665,6 +708,9 @@ func validateLibraryMachineRequest(m protocol.LibraryMachineBinding) bool {
 		return false
 	}
 	if m.CD != nil && protocol.ValidateDigest(m.CD.SHA256) != nil {
+		return false
+	}
+	if m.SoundFont != nil && (!m.SoundFont.Valid() || (m.MidiEnabled != nil && !*m.MidiEnabled)) {
 		return false
 	}
 	for _, f := range m.Floppies {
@@ -802,6 +848,34 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 				Path:   store.DiskImagePath(machine.CD.SHA256),
 				Size:   verifiedSize,
 				SHA256: machine.CD.SHA256,
+			}
+		}
+
+		if machine.MidiEnabled != nil || machine.SoundFont != nil {
+			if !protocol.DeclaresPc386Machine(desc) {
+				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare a pc386 machine", Phase: "request"}
+			}
+			if machine.MidiEnabled != nil && !*machine.MidiEnabled {
+				opts.Midi = &StagedMidiLaunch{Enabled: false}
+			} else if machine.SoundFont == nil {
+				opts.Midi = &StagedMidiLaunch{Enabled: true}
+			} else {
+				var sf *mpu401.SoundFont
+				_, err := store.LoadStagedSoundFont(lctx, machine.SoundFont.SHA256, func(r io.Reader, size int64) error {
+					var parseErr error
+					sf, parseErr = mpu401.LoadFromReader(r, size, mpu401.DefaultMaxSynthSampleBytes)
+					return parseErr
+				})
+				if err != nil {
+					if errors.Is(err, fs.ErrNotExist) {
+						return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "SoundFont is not staged on the kit", Phase: "admission"}
+					}
+					if errors.Is(err, packagestore.ErrDigestMismatch) {
+						return &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: protocol.StagedSoundFontCorruptMessage, Phase: "admission"}
+					}
+					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "load SoundFont: " + err.Error(), Phase: "admission"}
+				}
+				opts.Midi = &StagedMidiLaunch{Enabled: true, SoundFont: sf}
 			}
 		}
 		return nil

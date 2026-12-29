@@ -14,7 +14,7 @@ if {[get_collection_size $ram_cal_clrn] > 0} {set_false_path -to $ram_cal_clrn}
 # two-stage level synchronizer receives the 100MHz CLOCK2_50-derived clock.
 # Cut only this asynchronous ingress; stage0->stage1 and all stage1 consumers
 # retain ordinary timing. Do not infer a phase relationship from equal rates.
-set ram_cal_status_source [get_registers {fes_ram_calibration|r_cal_done_rst_n}]
+set ram_cal_status_source [get_registers {fes_ram_calibration|calibrated}]
 set ram_cal_status_head [get_registers {soc_inst|subsys_periph|fes_ramtest_fpga|fes_ramtest_fpga|calibration[0]}]
 set ram_cal_status_tail [get_registers {soc_inst|subsys_periph|fes_ramtest_fpga|fes_ramtest_fpga|calibration[1]}]
 set ram_cal_status_d [get_pins -compatibility_mode -nocase -nowarn {soc_inst|subsys_periph|fes_ramtest_fpga|fes_ramtest_fpga|calibration[0]|D}]

@@ -522,6 +522,15 @@ func TestSetupGamesCardHeadingsFit(t *testing.T) {
 				if w := float32(gfx.MeasureTextWeight(op.Text, op.Size, op.Face)); op.X+w > bar.X+bar.W {
 					t.Errorf("%s at %dx%d: %q runs %.0f px past its bar", th.Name, size[0], size[1], op.Text, op.X+w-bar.X-bar.W)
 				}
+				// The hint beside the code stays inside the card too.
+				for _, hint := range f.Ops {
+					if hint.Kind != OpText || !strings.Contains("Scan, or open the address below", hint.Text) || len(hint.Text) < 3 {
+						continue
+					}
+					if w := float32(gfx.MeasureTextWeight(hint.Text, hint.Size, hint.Face)); hint.X+w > bar.X+bar.W {
+						t.Errorf("%s at %dx%d: %q runs %.0f px past its card", th.Name, size[0], size[1], hint.Text, hint.X+w-bar.X-bar.W)
+					}
+				}
 			}
 			if !found {
 				t.Errorf("%s at %dx%d: no heading for the games page card", th.Name, size[0], size[1])

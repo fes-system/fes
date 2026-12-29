@@ -804,6 +804,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 
 	select {
 	case <-ctx.Done():
+		if reader, ok := fogcastService.(interface{ StopReading() }); ok {
+			reader.StopReading()
+		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if monitorServer != nil {

@@ -1217,8 +1217,12 @@ local function draw_page_card(g, x, y, w, h)
     local side = draw_qr(g, ix, cy + 2, math.min(72, math.floor(iw * 0.42)), page) or 0
     local tx = ix + side + 8
     local tw = x + w - 8 - tx
-    retro.text(g, "Scan, or open", tx, cy + 4, { color = t.on_accent, on = "raised", dim = true })
-    retro.text(g, "the address below", tx, cy + 15, { color = t.on_accent, on = "raised", dim = true })
+    -- Beside the code the text may have only a narrow column: it wraps
+    -- rather than running past the card.
+    local hint = S.wrap(g, "Scan, or open the address below", tw, 2)
+    for i, line in ipairs(hint) do
+      retro.text(g, retro.fit(g, line, tw), tx, cy + 4 + 11 * (i - 1), { color = t.on_accent, on = "raised", dim = true })
+    end
     if (st.games_page_pin or "") ~= "" then
       retro.text(g, "PIN", tx, cy + 32, { color = t.on_accent, on = "raised", dim = true })
       retro.text(g, retro.fit(g, st.games_page_pin, tw), tx, cy + 44, { title = true, size = 16, color = t.on_accent, on = "raised" })
