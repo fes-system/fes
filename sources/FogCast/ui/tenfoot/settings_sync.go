@@ -277,7 +277,7 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 				a.settingsPendingScanResume = true
 				deferredToScan = true
 			}
-			a.consumePatchScanOrStartLocked(prevScanStamp)
+			a.followPatchScanLocked()
 		}
 	}
 	if resumePending && !deferredToScan {

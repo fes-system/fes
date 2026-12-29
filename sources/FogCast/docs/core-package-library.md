@@ -1126,8 +1126,8 @@ their `.mra` files ([the list](../catalog/arcademra/README.md)). Keep the MAME
 set's own file name, such as `arkanoid.zip`. Any other game needs its `.mra`
 in the library.
 
-For the experimental JTFRAME CPS-1, CPS-1.5 and CPS-2 ports, the MRA must
-name `jtcps1`, `jtcps15` or `jtcps2` respectively. Keep the original MRA,
+For the experimental JTFRAME CPS-1, CPS-1.5, CPS-2 and Sega System 16B ports,
+the MRA must name `jtcps1`, `jtcps15`, `jtcps2` or `jts16b` respectively. Keep the original MRA,
 including its MiSTer staging address. FogCast assembles it into a file
 transfer for the kit. Include any additional local zip the MRA names,
 such as `qsound.zip`. CPS-1.5 uses EEPROM for game settings. Its two-button

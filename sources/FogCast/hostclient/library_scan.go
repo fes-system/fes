@@ -65,6 +65,18 @@ func (c *Client) StartLibraryScan(ctx context.Context) (LibraryScanStatus, error
 	return normalizeLibraryScanStatus(result), nil
 }
 
+// StartLibraryRootScan calls POST /api/v1/library/scan?root_id=<id> to scan
+// one configured library root.
+func (c *Client) StartLibraryRootScan(ctx context.Context, rootID string) (LibraryScanStatus, error) {
+	values := url.Values{}
+	values.Set("root_id", rootID)
+	var result LibraryScanStatus
+	if err := c.doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/scan?"+values.Encode(), nil, &result, http.StatusOK, http.StatusAccepted); err != nil {
+		return LibraryScanStatus{}, err
+	}
+	return normalizeLibraryScanStatus(result), nil
+}
+
 // LibraryScanStatus loads GET /api/v1/library/scan.
 func (c *Client) LibraryScanStatus(ctx context.Context) (LibraryScanStatus, error) {
 	var result LibraryScanStatus

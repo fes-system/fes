@@ -150,6 +150,55 @@ func TestMountServesTheShareReadOnly(t *testing.T) {
 	}
 }
 
+// stuckTree stops answering: listings wait until the test ends.
+type stuckTree struct {
+	memTree
+	asked chan struct{}
+	end   chan struct{}
+}
+
+func (t *stuckTree) ReadDir(context.Context, string) ([]fs.FileInfo, error) {
+	close(t.asked)
+	<-t.end
+	return nil, fs.ErrNotExist
+}
+
+// A reader left waiting for the share when the process ends would keep the
+// process from ending, so Close fails its read even with a dead server.
+func TestCloseFailsAReadOfADeadShare(t *testing.T) {
+	if !Supported() || os.Geteuid() != 0 {
+		t.Skip("needs /dev/fuse and root")
+	}
+	remote := &stuckTree{memTree: memTree{files: map[string][]byte{"NES/a.nes": nil}}, asked: make(chan struct{}), end: make(chan struct{})}
+	defer close(remote.end)
+	dir := t.TempDir()
+	m, err := mountTree(context.Background(), remote, "//test/games", dir)
+	if err != nil {
+		if strings.Contains(err.Error(), "operation not permitted") {
+			t.Skip("mount(2) not allowed here: ", err)
+		}
+		t.Fatal(err)
+	}
+	read := make(chan error, 1)
+	go func() { _, err := os.ReadDir(dir); read <- err }()
+	<-remote.asked
+	start := time.Now()
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > closeWait+time.Second {
+		t.Fatalf("Close took %v", took)
+	}
+	select {
+	case err := <-read:
+		if err == nil {
+			t.Fatal("the listing of a dead share succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a reader still waits for the share")
+	}
+}
+
 func TestMountRefusesASilentServer(t *testing.T) {
 	if !Supported() {
 		t.Skip("needs /dev/fuse")

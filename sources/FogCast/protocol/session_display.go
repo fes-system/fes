@@ -154,7 +154,7 @@ func (b DevelopmentMediaBinding) MatchesSessionDisplay(s Status) bool {
 	// use the same plane when their unit-0 interface and limits are observed;
 	// MediaUnit only returns the pc386 ATA disk on fes.computer 1.1 with the
 	// DE10 or DE25 paged size ceiling its active interfaces imply.
-	if liveBlobCapable(s.CorePackage) || liveComputerZx81TapeCapable(s.CorePackage) {
+	if liveBlobCapable(s.CorePackage) || liveComputerZx81TapeCapable(s.CorePackage) || model3Display(s.CorePackage) {
 		return true
 	}
 	unit, ok := MediaUnit(s.CorePackage, 0)

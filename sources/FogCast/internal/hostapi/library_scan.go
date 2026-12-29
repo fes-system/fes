@@ -12,6 +12,7 @@ import (
 
 type libraryScanService interface {
 	StartLibraryScan(context.Context) (fogcast.LibraryScanStatus, error)
+	StartLibraryRootScan(context.Context, string) (fogcast.LibraryScanStatus, error)
 	LibraryScanStatus() fogcast.LibraryScanStatus
 }
 
@@ -76,6 +77,8 @@ func handleGamesFolderPlan(w http.ResponseWriter, r *http.Request, service Servi
 	writeJSON(w, http.StatusOK, plan)
 }
 
+// handleStartLibraryScan answers POST /api/v1/library/scan, which scans every
+// games folder, and POST /api/v1/library/scan?root_id=<id>, which scans one.
 func handleStartLibraryScan(w http.ResponseWriter, r *http.Request, service Service) {
 	if err := rejectBody(w, r); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "library scan request body must be empty")
@@ -86,7 +89,18 @@ func handleStartLibraryScan(w http.ResponseWriter, r *http.Request, service Serv
 		writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "library scan is unavailable")
 		return
 	}
-	status, err := scanner.StartLibraryScan(r.Context())
+	var status fogcast.LibraryScanStatus
+	var err error
+	if query := r.URL.Query(); len(query) == 0 {
+		status, err = scanner.StartLibraryScan(r.Context())
+	} else {
+		ids := query["root_id"]
+		if len(query) != 1 || len(ids) != 1 || strings.TrimSpace(ids[0]) == "" {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "library scan takes one root_id parameter at most")
+			return
+		}
+		status, err = scanner.StartLibraryRootScan(r.Context(), ids[0])
+	}
 	if err != nil {
 		writeSessionError(w, err)
 		return
