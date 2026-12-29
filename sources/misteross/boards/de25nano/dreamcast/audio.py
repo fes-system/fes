@@ -17,7 +17,7 @@ PCM = {"pcm_reset": ("output", ""), "pcm_valid": ("output", ""), "pcm_overrun": 
 HDMI_CONFIG = "fes_de25_scanout_hdmi_config.v"
 # The 12.288 MHz audio clock that ../ip/ip_files.tcl makes, as canonical XML:
 # Quartus sometimes swaps the file's two namespace declarations.
-PLL_SHA256 = "@PLL@"
+PLL_SHA256 = "08b685f472b01669f845eb52db61848880419630fd0317ae1aa2b5855e9f6444"
 
 
 def pll_digest(path):
