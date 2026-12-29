@@ -1165,6 +1165,52 @@
       "quality_tier": null
     },
     {
+      "id": "fast68k",
+      "label": "`fast68k`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/fast68k"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared CPU. Each consumer qualifies it in its own build.",
+      "features": "Not a system package. First-party pipelined 680x0 that runs a Motorola 68040's integer programs, with its MMU and two 16 KB caches. No FPU and not cycle-exact.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/fast68k`, checked by `make -C sources/misteross sim-fes-fast68k`. No toolchain lock of its own. Only simulated so far; an Amiga 4000 in fes-system/fes-amiga is being built on it. Each consumer needs its own timing and hardware qualification.",
+      "evidence": [
+        "sources/misteross/cores/fes-common/rtl/fast68k/README.md",
+        "docs/core-alignment.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
+    },
+    {
       "id": "arm",
       "label": "`arm`",
       "tier": "shared",

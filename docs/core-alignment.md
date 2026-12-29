@@ -79,8 +79,8 @@ of the current tree.
    shared NMOS variant. The C64 and the 1541 use the first-party
    `cpu6502`. The first-party 68000 is `m68000`. Atari ST uses it
    and new cores do too. The first-party 68EC020 is `m68020`, and its
-   FPU is `m68882`. Do not add a
-   third Z80 or 68000.
+   FPU is `m68882`. `fast68k` runs 68040 programs as fast as the DE25 allows and copies
+   no real part's timing. Do not add a third Z80 or 68000.
 5. One display pipeline: machine source, then an optional video part, then the
    shared display plane, then the HDMI pins. [The display pipeline](display-pipeline.md)
    is the design and lists which shells have each stage.
