@@ -102,6 +102,7 @@ type scannerTraversalFS struct {
 	root        *os.Root
 	mu          sync.RWMutex
 	directories map[string]fs.FileInfo
+	ahead       *foldersAhead // nil: each folder is listed when the walk gets there
 }
 
 func newScannerTraversalFS(ctx context.Context, root *os.Root) *scannerTraversalFS {
@@ -380,9 +381,17 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 		}
 	}
 	leftOut := s.foldersLeftOut(root)
+	if openers > 1 {
+		traversal.ahead = newFoldersAhead(ctx, openers, traversal.list, leftOut)
+		traversal.ahead.walksAgain(!companionSkipWalk(extensions))
+		defer traversal.ahead.stop()
+	}
 	skipped, err := s.collectSkippedCompanions(ctx, walk, traversal, heldRoot, leftOut, extensions, openers)
 	if err != nil {
 		return RootReport{}, 0, err
+	}
+	if traversal.ahead != nil {
+		traversal.ahead.walksAgain(false)
 	}
 	var progressFn func(checked, unrecognised int)
 	if s.OnProgress != nil {

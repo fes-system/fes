@@ -117,22 +117,6 @@ class RamtestBuildTests(unittest.TestCase):
         bank = top.split("`ifdef ENABLE_LPDDR4B", 1)[1].split("`endif", 1)[0]
         self.assertEqual(sorted(re.findall(r"\bLPDDR4B_\w+", bank)), sorted(B.LPDDR4B_PINS.values()))
 
-    def test_controller_selection_rejects_missing_duplicate_and_escaped_sources(self):
-        path = self.root / "controller.qsys"
-        original = (
-            f'<system xmlns:a="{self.fixture.ALTERA}" xmlns:i="{self.fixture.IP}">'
-            '<a:module><a:entity_info><i:library>emif_lpddr4b</i:library></a:entity_info>'
-            '<i:parameter parameterId="logicalView"><i:value>ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0.ip</i:value></i:parameter>'
-            '</a:module></system>').encode()
-        path.write_bytes(original)
-        self.assertEqual(B.emif_b_ip(path), Path("ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0.ip"))
-        for value in (original.replace(b"emif_lpddr4b", b"other"),
-                      original.replace(b"</system>", original[original.index(b"<a:module>"):original.index(b"</a:module>")+11] + b"</system>"),
-                      original.replace(b"ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0.ip", b"../outside.ip")):
-            path.write_bytes(value)
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                B.emif_b_ip(path)
-
     def handoff(self, project):
         tree = self.fixture.handoff_tree()
         root = tree.getroot()

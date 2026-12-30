@@ -83,7 +83,7 @@ Error MisterPceDisc::Open(const std::string& path, std::uint32_t size, const std
 	std::unique_ptr<MisterPceDisc> disc(new MisterPceDisc);
 	if (raw) {
 		const Error error = RawCdFile::Open("FESPCD2", kPceCdBiosBytes, path, size,
-			digest, clock, deadline, card, &disc->raw_);
+			digest, clock, deadline, card, &disc->raw_, nullptr, true);
 		if (!error.ok()) return error;
 		if (!disc->raw_ || std::none_of(disc->raw_->tracks().begin(), disc->raw_->tracks().end(),
 			[](const CdTrack& track) { return track.data; }))
@@ -125,8 +125,21 @@ Error MisterPceDisc::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block,
 			for (unsigned b = 0; b < 4; ++b) (*data)[4 * index + b] = std::uint8_t(value >> (8 * b));
 		};
 		word(0, std::uint32_t(tracks.size()) << 24 | raw_->sectors());
-		for (std::size_t i = 0; i < tracks.size(); ++i)
-			word(i + 1, tracks[i].start | (tracks[i].data ? 0x80000000u : 0));
+		// Track starts remain in words 1..99. Each track records its
+		// number of extra transitions, packed in order from word 100.
+		const auto& positions = raw_->positions();
+		std::size_t next = 0;
+		for (std::size_t i = 0; i < tracks.size(); ++i) {
+			const auto first = next;
+			while (next < positions.size() && positions[next].track == i + 1) {
+				const auto& point = positions[next];
+				word(100 + next, point.sector | (std::uint32_t(point.index) << 24) |
+					(point.emphasis ? 0x80000000u : 0));
+				++next;
+			}
+			word(i + 1, tracks[i].start | (tracks[i].data ? 0x80000000u : 0) |
+				(std::uint32_t(next - first) << 24));
+		}
 		return {};
 	}
 	const std::uint32_t sector = (offset - kBlockBytes) / kSectorStride;

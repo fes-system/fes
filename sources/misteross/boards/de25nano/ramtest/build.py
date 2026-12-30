@@ -28,12 +28,6 @@ CALIBRATION_STATUS="27'h5000400"
 # The FPGA's own memory: a system that ip/lpddr4b.tcl makes, in a folder of its name.
 LPDDR4B=(BOARD+'ip/lpddr4b.py',BOARD+'ip/lpddr4b.tcl')
 MEMORY='ramtest_b'
-# What the Dreamcast takes from the vendor.
-VENDOR_PREFIX='Demonstration/FPGA/RTL_LPDDR4_AXI4_Test/'
-VENDOR_FILES=('EMIF_Qsys.qsys',
-    *('ip/EMIF_Qsys/'+n+'.ip' for n in ('EMIF_Qsys_clock_bridge_0',
-       'EMIF_Qsys_emif_io96b_lpddr4_0','EMIF_Qsys_emif_ddr4a_0',
-       'EMIF_Qsys_iopll_0','EMIF_Qsys_reset_in')),'axil_driver_calibration.sv')
 # The memory system's exports and the board pins that they connect to.
 LPDDR4B_PINS={
     'mem_mem_cs':'LPDDR4B_CS_n','mem_mem_ca':'LPDDR4B_CA','mem_mem_cke':'LPDDR4B_CKE',
@@ -120,19 +114,6 @@ def prepare(archive,output=None,revision=None):
         'prepared_top_sha256':sha((project/'golden_top.v').read_bytes())}
     (directory/'inputs.json').write_text(json.dumps(inputs,indent=2,sort_keys=True)+'\n')
     return output,hps
-
-def emif_b_ip(system):
-    ns={'a':'http://www.altera.com/XMLSchema/IPXact2014/extensions',
-        'i':'http://www.accellera.org/XMLSchema/IPXACT/1685-2014'}
-    tree=ET.parse(system)
-    selected=[n for n in tree.findall('.//a:module',ns)
-        if n.findtext('a:entity_info/i:library',namespaces=ns)=='emif_lpddr4b']
-    if len(selected)!=1:raise ValueError('missing/duplicate vendor FPGA DDR controller')
-    values=selected[0].findall('.//i:parameter[@parameterId="logicalView"]/i:value',ns)
-    if len(values)!=1:raise ValueError('FPGA DDR source identity changed')
-    path=Path(values[0].text)
-    if path.is_absolute() or '..' in path.parts:raise ValueError('unsafe FPGA DDR source path')
-    return path
 
 def compose(project,local,hps,sources,header,fingerprint,memory_ip):
     script=(project/'integrate-mailbox.tcl').read_text()
