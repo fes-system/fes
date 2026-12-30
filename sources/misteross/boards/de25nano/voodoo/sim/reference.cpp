@@ -362,6 +362,7 @@ void verify_pixels(const Stream& stream, const Bench& b) {
 void replay_bar(const Stream& stream, Bench& b, bool stress) {
     Reference model;
     size_t cursor = 0;
+    unsigned cycles = 0, textures = 0, destinations = 0, pixels = 0;
     auto checkpoint = [&] {
         while (cursor < b.issued) model.write(stream.at(cursor++));
         try {
@@ -369,9 +370,15 @@ void replay_bar(const Stream& stream, Bench& b, bool stress) {
         } catch (const std::exception& e) {
             throw std::runtime_error("after " + std::to_string(cursor) + " writes: " + e.what());
         }
-        if (b.swaps % 5 == 0)
-            std::cerr << (stress ? "stalled" : "baseline") << " checked writes=" << cursor
-                      << " cycles=" << b.cycles << "\n";
+        std::cerr << (stress ? "stalled" : "baseline") << " checked writes=" << cursor
+                  << " cycles=" << b.cycles << " interval=" << b.cycles-cycles
+                  << " tex_reads=" << b.ram.tex_reads-textures
+                  << " dst_reads=" << b.ram.dst_reads-destinations
+                  << " pixel_writes=" << b.ram.pixels-pixels << "\n";
+        cycles = b.cycles;
+        textures = b.ram.tex_reads;
+        destinations = b.ram.dst_reads;
+        pixels = b.ram.pixels;
     };
     b.before_swap = checkpoint;
     b.run(stream,stress);

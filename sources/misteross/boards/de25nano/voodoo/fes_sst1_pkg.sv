@@ -22,6 +22,13 @@ package fes_sst1_pkg;
         logic [1:0][33:0] start, dx, dy;
     } texture_t;
 
+    typedef struct packed {
+        logic emit_pixel, flush;
+        logic [15:0] beat, depth;
+        logic [3:0] lane;
+        logic [1:0] row;
+    } pixel_t;
+
     // Sum of the preceding square 8-bit levels in bytes. For a rectangle
     // the same sum is divided by the aspect ratio before adding texBase.
     function automatic logic [16:0] mip_offset(input logic [3:0] level);

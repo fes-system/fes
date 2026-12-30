@@ -12,6 +12,8 @@ module fes_sst1_texture (
     input  logic [15:0] dest,
     input  logic [3:0] lane,
     input  logic [1:0] y,
+    output logic projectable,
+    output logic [43:0] denom, s_fixed, t_fixed,
     output logic done, transparent, keyed,
     output logic [23:0] rgb,
     output logic rd_valid,
@@ -67,6 +69,13 @@ module fes_sst1_texture (
     wire [63:0] denominator = {8'b0,reciprocal} << selected;
     wire [51:0] absolute [2];
     wire short_divide = {12'b0,absolute[0]} < denominator && {12'b0,absolute[1]} < denominator;
+    // Feed the clamped level-zero pipeline from the same iterators.
+    // Outside this range retain full signed division and wrap semantics.
+    assign projectable = reciprocal > 0 && ~|reciprocal[55:44] &&
+                         {absolute[0],4'b0} < reciprocal && {absolute[1],4'b0} < reciprocal;
+    assign denom = reciprocal[43:0];
+    assign s_fixed = plane[0][51] ? 0 : {plane[0][39:0],4'b0};
+    assign t_fixed = plane[1][51] ? 0 : {plane[1][39:0],4'b0};
     for (genvar n=0; n<2; n++) begin : g_divide
         assign absolute[n] = plane[n][51] ? -plane[n] : plane[n];
         wire [65:0] trial = {remainder[n],dividend[n][67:66]};

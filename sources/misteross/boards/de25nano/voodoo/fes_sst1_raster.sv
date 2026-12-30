@@ -97,15 +97,28 @@ module fes_sst1_raster (
     wire z_pass = !z_test || (incoming < stored ? z_function[0] :
                               incoming == stored ? z_function[1] : z_function[2]);
     wire z_miss = state == SCAN && z_test && &covered && (!z_cached || z_tag != z_beat);
-    wire z_read = z_miss && !z_wait && !wr_valid && mem_idle;
+    logic fast_busy, fast_valid, fast_miss, fast_request, projectable;
+    logic [43:0] denom, s_fixed, t_fixed;
+    logic [16:0] fast_address;
+    logic [23:0] fast_rgb, fast_texel;
+    fes_sst1_pkg::pixel_t token, delayed;
+    // The TMU and Z fetches share a single read slot. Give the stalled
+    // filter priority and always retire a pending write first.
+    wire fast_read = fast_request && !z_wait && !wr_valid && mem_idle;
+    wire z_read = z_miss && !fast_miss && !z_wait && !wr_valid && mem_idle;
     wire combine_pixel = tex.enable || tex.blend;
     wire sample_needed = state == SCAN && combine_pixel && &covered && !z_miss && z_pass;
     wire advance = !z_pending && (!wr_valid || mem_ready);
-    wire pixel_ready = !z_miss && (!sample_needed || sampled);
+    wire fast = tex.enable && tex.paletted && tex.projected && tex.bilinear &&
+                tex.clamp_s && tex.clamp_t && !tex.blend && tex.level == 0 &&
+                tex.max_level == 0 && tex.aspect == 0 && tex.base[4:0] == 0 &&
+                (!sample_needed || projectable);
+    wire pixel_ready = !z_miss && !fast_miss &&
+                       (fast || (!fast_busy && (!sample_needed || sampled)));
     wire scan = state == SCAN && advance && pixel_ready;
     assign mem_valid = wr_valid || mem_read;
-    assign mem_read = z_read || texture_read;
-    assign mem_addr = z_read ? {2'b0,z_beat} : texture_read ? rd_addr : {2'b0,wr_addr};
+    assign mem_read = z_read || texture_read || fast_read;
+    assign mem_addr = fast_read ? {1'b1,fast_address} : z_read ? {2'b0,z_beat} : texture_read ? rd_addr : {2'b0,wr_addr};
     assign mem_be = mem_read ? '1 : wr_be;
     logic [2:0] past, miss4, miss16, miss64;
     wire [1:0] stride = state == CLEAR ? 2'd2 :
@@ -158,7 +171,8 @@ module fes_sst1_raster (
         .clk, .reset, .start, .invalidate, .multiply(state == MULTIPLY), .load(state == LOAD),
         .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
         .tex, .colour(flat_rgb), .iter_rgb(constant_rgb ? flat_rgb : iter_rgb),
-        .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !wr_valid && mem_idle),
+        .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !fast && !fast_busy && !wr_valid && mem_idle),
+        .projectable, .denom, .s_fixed, .t_fixed,
         .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent, .keyed,
         .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(mem_ready),
         .rd_rvalid(mem_rvalid && !z_wait), .rd_data(mem_rdata)
@@ -197,6 +211,25 @@ module fes_sst1_raster (
         assign shade[n] = c < 0 ? 8'd0 : c >= (255 << 16) ? 8'd255 : c[23:16];
     end
 
+    assign token = '{emit_pixel: &covered && z_pass, flush: &x[3:0] || last_x,
+                     beat: beat, depth: incoming, lane: x[3:0], row: y[1:0]};
+    fes_sst1_p8 pipeline (
+        .clk, .reset, .invalidate, .advance, .push(scan && fast), .sample(sample_needed),
+        .divisor(denom), .s(s_fixed), .t(t_fixed), .base(tex.base[21:5]),
+        .shade(!tex.modulate ? 24'hffffff : tex.shade_rgb ? iter_rgb : flat_rgb),
+        .palette_rgb(tex.palette_rgb), .palette_write(tex.palette_write), .palette_index(tex.palette_index),
+        .pixel(token), .busy(fast_busy), .miss(fast_miss), .valid(fast_valid),
+        .request(fast_request), .address(fast_address), .accepted(fast_read && mem_ready),
+        .response(mem_rvalid && !z_wait), .data(mem_rdata), .result(delayed),
+        .texel(fast_texel), .rgb(fast_rgb)
+    );
+    wire fes_sst1_pkg::pixel_t out_pixel = fast_valid ? delayed : token;
+    wire retire = (fast_valid && !fast_miss) || (scan && !fast);
+    wire reject = fast_valid ? tex.chroma && fast_texel == tex.key : keyed;
+    wire [23:0] shaded = fast_valid ? fast_rgb : combine_pixel ? texture_rgb :
+                         constant_rgb ? flat_rgb : iter_rgb;
+    wire [15:0] out_z = out_pixel.beat - colour_base + z_base;
+
     // Ordered 4x4 RGB565 quantisation. Keep black and white exact.
     function automatic logic [15:0] rgb565(input logic [23:0] c, input logic enable,
                                             input logic [1:0] px, py);
@@ -225,14 +258,13 @@ module fes_sst1_raster (
         with_enable = enables;
         with_z = z_pixels;
         with_z_enable = z_enables;
-        if (&covered && z_pass && !keyed) begin
-            with_z[16*x[3:0] +: 16] = incoming;
-            with_z_enable[2*x[3:0] +: 2] = 2'b11;
-        end
-        if (&covered && z_pass && !keyed && !(combine_pixel && transparent)) begin
-            with_pixel[16*x[3:0] +: 16] = rgb565(combine_pixel ? texture_rgb : constant_rgb ? flat_rgb :
-                {shade[0],shade[1],shade[2]}, dither, x[1:0], y[1:0]);
-            with_enable[2*x[3:0] +: 2] = 2'b11;
+        if (out_pixel.emit_pixel && !reject) begin
+            with_z[16*out_pixel.lane +: 16] = out_pixel.depth;
+            with_z_enable[2*out_pixel.lane +: 2] = 2'b11;
+            if (!(combine_pixel && transparent)) begin
+                with_pixel[16*out_pixel.lane +: 16] = rgb565(shaded,dither,out_pixel.lane[1:0],out_pixel.row);
+                with_enable[2*out_pixel.lane +: 2] = 2'b11;
+            end
         end
         for (int i = 0; i < 4; i++)
             pattern[16*i +: 16] = clear_z ? depth : rgb565(flat_rgb,dither,i[1:0],y[1:0]);
@@ -254,6 +286,28 @@ module fes_sst1_raster (
             mem_data <= z_write_data;
         end else if (advance) begin
             wr_valid <= 0;
+            // Issuing a scan step and retiring its colour/depth strobes
+            // are independent. Drain the final token before going idle.
+            if (retire || state == CLEAR) begin
+                if (state == CLEAR || out_pixel.flush) begin
+                    wr_valid <= state == CLEAR || colour_beat || depth_beat;
+                    z_pending <= state != CLEAR && colour_beat && depth_beat;
+                    z_write_be <= with_z_enable;
+                    z_write_addr <= out_z;
+                    z_write_data <= with_z;
+                    wr_addr <= state == CLEAR ? beat : colour_beat ? out_pixel.beat : out_z;
+                    mem_data <= state == CLEAR ? {4{pattern}} : colour_beat ? with_pixel : with_z;
+                    wr_be <= state == CLEAR ? clear_enable : colour_beat ? with_enable : with_z_enable;
+                    z_enables <= '0;
+                    pixels <= '0;
+                    enables <= '0;
+                end else begin
+                    pixels <= with_pixel;
+                    z_pixels <= with_z;
+                    z_enables <= with_z_enable;
+                    enables <= with_enable;
+                end
+            end
             if (pixel_ready) case (state)
                 IDLE: if (start && x0 < x1 && y0 < y1 && (rgb || aux)) begin
                     state <= fill ? CLEAR : MULTIPLY;
@@ -271,24 +325,6 @@ module fes_sst1_raster (
                 MULTIPLY: state <= LOAD;
                 LOAD: state <= SCAN;
                 SCAN, CLEAR: begin
-                    if (state == CLEAR || &x[3:0] || last_x) begin
-                        wr_valid <= state == CLEAR || colour_beat || depth_beat;
-                        z_pending <= state == SCAN && colour_beat && depth_beat;
-                        z_write_be <= with_z_enable;
-                        z_write_addr <= z_beat;
-                        z_write_data <= with_z;
-                        wr_addr <= state == SCAN && !colour_beat ? z_beat : beat;
-                        mem_data <= state == CLEAR ? {4{pattern}} : colour_beat ? with_pixel : with_z;
-                        wr_be <= state == CLEAR ? clear_enable : colour_beat ? with_enable : with_z_enable;
-                        z_enables <= '0;
-                        pixels <= '0;
-                        enables <= '0;
-                    end else begin
-                        pixels <= with_pixel;
-                        z_pixels <= with_z;
-                        z_enables <= with_z_enable;
-                        enables <= with_enable;
-                    end
                     if (last_x) begin
                         x <= first_x;
                         y <= y + 1'b1;
@@ -302,7 +338,7 @@ module fes_sst1_raster (
                         end
                     end else x <= x + step;
                 end
-                DRAIN: if (!mem_valid && mem_idle) state <= IDLE;
+                DRAIN: if (!fast_busy && !mem_valid && mem_idle) state <= IDLE;
                 default: state <= IDLE;
             endcase
         end

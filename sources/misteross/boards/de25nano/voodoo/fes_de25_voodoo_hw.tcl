@@ -19,7 +19,7 @@ foreach file {fes_de25_computer_transport.v fes_gp_crossing.v
     add_fileset_file $file VERILOG PATH $file
 }
 foreach file {fes_core_mailbox.v fes_de25_min_session_display.v fes_menu_control.v
-    fes_sst1_pkg.sv fes_sst1_fifo.sv fes_sst1_plane.sv fes_sst1_texture.sv
+    fes_sst1_pkg.sv fes_sst1_fifo.sv fes_sst1_plane.sv fes_sst1_p8.sv fes_sst1_texture.sv
     fes_sst1_raster.sv fes_sst1.sv fes_sst1_de25.sv fes_sst1_sequencer.sv
     fes_sst1_cartridge.sv fes_sst1_stream.sv fes_sst1_scanout.sv fes_sst1_managed.sv} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file

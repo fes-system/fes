@@ -247,6 +247,36 @@ static void keyed_palette_test() {
     verify(0x001f,0);
 }
 
+static void pipelined_palette_test() {
+    // Cross both a colour beat and a texture cache line. The four
+    // neighbours at (32,1) use four different lines and palette entries.
+    Stream s = {{0x110,0x4601}, {0x118,96}, {0x11c,48}, {0x130,65535}, {0x124,0},
+                {0x104,0x0d422429}, {0x134,0x00ff00}, {0x110,0x146fb},
+                {0x130,0}, {0xb34,0xffff0000}, {0xb50,0xff00ff00},
+                {0x300,0x8c2615cf}, {0x80001c,0xfeffffff}, {0x800020,0xfffefffe},
+                {0x80021c,0xfffefefe}, {0x800220,0xfefffeff},
+                {0x88,0}, {0x8c,0}, {0x90,ieee(96)}, {0x94,0},
+                {0x98,0}, {0x9c,ieee(48)}, {0xa0,ieee(255)}, {0xa4,ieee(255)},
+                {0xa8,ieee(255)}, {0xbc,ieee(.5)}, {0xb4,ieee(15)},
+                {0xb8,ieee(.25)}, {0xd4,ieee(.03125)}, {0xf8,ieee(.015625)}, {0x100,0}};
+    for (bool stress : {false,true}) {
+        Bench b;
+        b.run(s,stress);
+        b.require_success(s);
+        verify_pixels(s,b);
+        check(b.ram.tex_reads >= 4 && b.cycles < 15000, "P8 pipeline throughput");
+    }
+    // Change a palette entry with hot lines, then upload new indices.
+    // Exercise both directions of the transition to wide serial division.
+    s.insert(s.end(),{{0xb50,0xff0000ff}, {0x100,0}, {0x800020,0xfefefefe},
+                      {0xb4,ieee(-2)}, {0xd4,ieee(2)}, {0x100,0},
+                      {0xb4,ieee(160)}, {0xd4,ieee(-2)}, {0x100,0}});
+    Bench b;
+    b.run(s);
+    b.require_success(s);
+    verify_pixels(s,b);
+}
+
 static void tmu_probe_test() {
     Stream s = {{0x110,0x300}, {0x104,0x08000001}, {0xb20,1<<18}, {0x300,0xd00},
                 {8,0}, {12,0}, {16,576}, {20,0}, {24,0}, {28,576}, {0x80,0},
@@ -579,6 +609,7 @@ void selftest() {
     blended_test();
     projected_test();
     keyed_palette_test();
+    pipelined_palette_test();
     tmu_probe_test();
     color1_test();
     edge_test();
