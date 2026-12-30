@@ -764,6 +764,18 @@ func (s *Service) Snapshot(ctx context.Context, refresh bool) (rooms.CatalogSnap
 	return snap, nil
 }
 
+// CatalogJobs are the jobs alone, without the catalog. The launcher's bottom
+// bar asks for them while a menu shows.
+func (s *Service) CatalogJobs() []rooms.CatalogJobItem {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	jobs := make([]rooms.CatalogJobItem, 0, len(s.jobs))
+	for _, j := range s.jobs {
+		jobs = append(jobs, j.snap)
+	}
+	return jobs
+}
+
 // A publisher can revise option descriptions without rebuilding the core.
 // Only the exact installed archive qualifies, and a second source mirroring
 // it must not replace the selected publisher's settings at every refresh.
