@@ -681,7 +681,7 @@ func corePackageMatchesInspection(status *protocol.CorePackageStatus, inspection
 			return false
 		}
 		active[contract.ID] = true
-		if (contract.ID == "fes.gamepad" || contract.ID == "fes.gamepad.ports") && contract.Major == 1 && contract.Minor == 0 {
+		if contract.IsGamepad() {
 			gamepad = true
 		}
 	}

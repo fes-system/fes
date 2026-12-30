@@ -9,6 +9,15 @@ const MisterShellABIID = "fes.mister-shell"
 // buttons. Without it the left stick presses the D-pad.
 const GamepadAnalogInterfaceID = "fes.gamepad.analog"
 
+// IsGamepad reports whether this active interface sets the session's Gamepad
+// flag. ControllerPorts separately determines how to deliver the buttons.
+func (i RuntimeInterface) IsGamepad() bool {
+	if i.ID == "fes.gamepad" || i.ID == "fes.gamepad.ports" {
+		return i.Major == 1 && i.Minor == 0
+	}
+	return i == RuntimeInterface(CoreInputGamepadInterface())
+}
+
 // GamepadAnalog reports whether the running core takes a pad with its sticks.
 func GamepadAnalog(core *CorePackageStatus) bool {
 	if core == nil || core.ABI.ID != MisterShellABIID {

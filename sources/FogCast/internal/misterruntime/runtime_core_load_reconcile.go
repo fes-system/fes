@@ -43,8 +43,9 @@ func activationFromProtocol2(packageID string, descriptor corepackage.Descriptor
 		activation.ObservedCore = *response.Core
 	}
 	for _, contract := range activation.ActiveInterfaces {
-		if (contract.ID == "fes.gamepad" || contract.ID == "fes.gamepad.ports") && contract.Major == 1 && contract.Minor == 0 {
+		if protocol.RuntimeInterface(contract).IsGamepad() {
 			activation.Gamepad = true
+			break
 		}
 	}
 	return activation

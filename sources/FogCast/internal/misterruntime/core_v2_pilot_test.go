@@ -22,6 +22,17 @@ func TestDecodeLiveDe25CoreV2PilotResponse(t *testing.T) {
 	if !computerResponseMatches(resp, pilotID, 1) {
 		t.Fatal("computerResponseMatches rejected live fes.core 2.0 response")
 	}
+	activation := activationFromProtocol2(pilotID, resp.ActivePackage.Descriptor, resp)
+	status := corePackageStatus(activation)
+	if ports, _ := protocol.ControllerPorts(status); !ports || !status.Gamepad {
+		t.Fatal("a negotiated fes.input.gamepad must enable session input and controller ports")
+	}
+	// A declaration alone cannot enable session input after negotiation.
+	inactive := resp
+	inactive.Capabilities.ActiveInterfaces = nil
+	if activationFromProtocol2(pilotID, inactive.ActivePackage.Descriptor, inactive).Gamepad {
+		t.Fatal("attached a gamepad without an active interface")
+	}
 	for unit, want := range map[uint8]string{0: protocol.MediaUnitEmpty, 1: protocol.MediaUnitEmpty} {
 		state, ok := computerMediaUnitState(resp, protocol.MediaUnitBinding{PackageID: pilotID, Generation: 1, Unit: unit})
 		if !ok || state != want {
