@@ -52,17 +52,30 @@ module fes_sst1_de25 #(
     assign arvalid = ar_pending && !bus_reset;
     assign rready = response_pending && !bus_reset;
 
-    wire read_busy = ar_pending || response_pending;
+    // Reserve the read slot at admission, independently of the AXI
+    // address/response phase. Keep RREADY and the drain check off the
+    // raster advance path. A malformed burst still owns the slot to RLAST.
+    logic read_busy;
     wire space = writes < 8 && (!aw_pending || awready) && (!w_pending || wready);
     // A soft hold lowers memory_ready to block admission. Keep every accepted
     // AW/W/AR and its response live until the host can safely reset the card.
-    assign drained = writes == 0 && !read_busy;
+    assign drained = writes == 0 && !ar_pending && !response_pending;
     assign mem_idle = memory_ready && !mem_fault && drained;
     assign mem_ready = running && !read_busy && (mem_read ? writes == 0 : space);
     wire push = mem_valid && mem_ready && !mem_read;
     wire retire = bvalid && bready;
     wire response = rvalid && rready;
     assign mem_rvalid = response && rlast && rresp == 0 && !mem_fault;
+    wire accept_read = mem_valid && mem_ready && mem_read;
+    always_ff @(posedge clk) begin
+        if (bus_reset) read_busy <= 0;
+        else if (accept_read) read_busy <= 1;
+        else if (response && rlast) read_busy <= 0;
+    end
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!bus_reset)
+        assert (read_busy == (ar_pending || response_pending));
+    // synthesis translate_on
 
     always_ff @(posedge clk) begin
         if (bus_reset) begin
@@ -85,7 +98,7 @@ module fes_sst1_de25 #(
             end
             if (push != retire) writes <= push ? writes + 1'b1 : writes - 1'b1;
 
-            if (mem_valid && mem_ready && mem_read) begin
+            if (accept_read) begin
                 araddr <= {WINDOW,mem_addr,5'b0};
                 ar_pending <= 1;
             end else if (arvalid && arready) begin
