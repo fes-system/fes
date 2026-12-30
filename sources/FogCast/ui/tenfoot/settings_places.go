@@ -404,7 +404,9 @@ func (a *App) applySettingsPlacesLocked(list hostclient.GamesPlaces, changed boo
 		return slices.ContainsFunc(list.Places, func(p hostclient.GamesPlace) bool { return p.State == "waiting" || p.State == "listing" })
 	}
 	busy := listing(list)
-	changed = changed || listing(s.list) && !busy
+	// A whole look can fall between two polls, so a games folder that is no
+	// longer in the places counts too.
+	changed = changed || listing(s.list) && !busy || slices.ContainsFunc(placedRootIDs(s.list), func(id string) bool { return !slices.Contains(placedRootIDs(list), id) })
 	s.known, s.list = true, list
 	s.pollAt = time.Now().Add(settingsPlacesPoll)
 	if busy {
@@ -414,17 +416,28 @@ func (a *App) applySettingsPlacesLocked(list hostclient.GamesPlaces, changed boo
 		a.focusSettingsRowLocked(focused)
 	}
 	a.clampSettingsIndexLocked()
-	for _, place := range list.Places {
-		for _, match := range place.Systems {
-			if match.RootID != "" && !slices.ContainsFunc(a.hostSettings.Libraries, func(root hostclient.LibraryRoot) bool { return root.ID == match.RootID }) {
-				changed = true
-			}
+	for _, id := range placedRootIDs(list) {
+		if !slices.ContainsFunc(a.hostSettings.Libraries, func(root hostclient.LibraryRoot) bool { return root.ID == id }) {
+			changed = true
 		}
 	}
 	if changed && !a.settingsBusy && !a.settingsLibrariesDirty {
 		a.refetchSettingsFoldersLocked()
 		a.fetchSettingsFoldersExtrasLocked()
 	}
+}
+
+// placedRootIDs are the library's games folders in list's places.
+func placedRootIDs(list hostclient.GamesPlaces) []string {
+	var ids []string
+	for _, place := range list.Places {
+		for _, match := range place.Systems {
+			if match.RootID != "" {
+				ids = append(ids, match.RootID)
+			}
+		}
+	}
+	return ids
 }
 
 // refetchSettingsFoldersLocked reads the games folders again, behind the

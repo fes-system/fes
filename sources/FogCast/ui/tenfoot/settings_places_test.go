@@ -175,6 +175,13 @@ func TestSettingsGamesFoldersFollowAPlace(t *testing.T) {
 	fh.places.Places[1].State, fh.places.Places[1].Systems[2].RootID = "ready", "root-t"
 	fh.mu.Unlock()
 	waitFor(t, app, "the new folder", func(s Snapshot) bool { return slices.Contains(settingsRowIDs(s), "library-2") })
+	// FES looks again and drops one, all between two polls: the place is
+	// ready both times.
+	fh.mu.Lock()
+	fh.settings.Libraries = slices.Clone(fh.settings.Libraries)[:2]
+	fh.places.Places[1].Systems = slices.Clone(fh.places.Places[1].Systems)[:2]
+	fh.mu.Unlock()
+	waitFor(t, app, "the folder gone", func(s Snapshot) bool { return !slices.Contains(settingsRowIDs(s), "library-2") })
 }
 
 // A system's page opens its own part: who picks the folders, the folders, one
