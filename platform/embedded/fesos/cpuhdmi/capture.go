@@ -144,6 +144,9 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 	}
 
 	strideWords := CaptureStrideWords(frame.format)
+	if frame.format == FormatDirect {
+		base, strideWords = frame.pixels, frame.strideWords
+	}
 	w, h := frame.width, frame.height
 	rgb := make([]byte, w*h*3)
 
@@ -180,7 +183,7 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 				dst[x*3+1] = byte((g6 << 2) | (g6 >> 4))
 				dst[x*3+2] = byte((b5 << 3) | (b5 >> 2))
 			}
-		default: // FormatBGRX8888 ("fvc1")
+		default: // FormatBGRX8888 ("fvc1") and FormatDirect ("fvd1")
 			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), w)
 			for x := 0; x < w; x++ {
 				px := words[x]
