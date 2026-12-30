@@ -121,14 +121,19 @@ func protocolFrame(cf cpuhdmi.CapturedFrame, before displayFrameIdentity) (proto
 // a single slot copy without opening or reconfiguring the display plane.
 func (s *ProgramService) captureCoreFrame(ctx context.Context, view ProgramServiceStatus) (protocol.CapturedFrame, uint64, *protocol.APIError) {
 	p := s.state
-	busy := &protocol.APIError{Code: protocol.CodeBusy, Message: "no stable native frame yet", Phase: "capture"}
-	if (ctx != nil && ctx.Err() != nil) || !p.operation.TryLock() {
-		return protocol.CapturedFrame{}, 0, busy
+	busy := func(reason string) (protocol.CapturedFrame, uint64, *protocol.APIError) {
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{Code: protocol.CodeBusy, Message: reason, Phase: "capture"}
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return busy("native capture cancelled")
+	}
+	if !p.operation.TryLock() {
+		return busy("native core operation in progress")
 	}
 	defer p.operation.Unlock()
 	current := s.Status()
 	if current.State != ProgramRunning || current.Generation != view.Generation || current.Identity != view.Identity {
-		return protocol.CapturedFrame{}, 0, busy
+		return busy("active core changed before capture")
 	}
 	p.viewMu.Lock()
 	desc := p.activeDesc
@@ -140,7 +145,7 @@ func (s *ProgramService) captureCoreFrame(ctx context.Context, view ProgramServi
 		}
 	}
 	if p.window == nil || p.window.Config().Generation != view.Generation {
-		return protocol.CapturedFrame{}, 0, busy
+		return busy("no capture window for the active generation")
 	}
 	slots, err := p.window.GrantSlice(cpuhdmi.CaptureWindowOffset, cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes)
 	if err != nil {
@@ -149,9 +154,9 @@ func (s *ProgramService) captureCoreFrame(ctx context.Context, view ProgramServi
 		}
 	}
 	reader := &de25CpuHdmiBackend{window: p.window, capSlice: slots}
-	frame, ok := cpuhdmi.CaptureNativeFrame(reader, reader.captureMapping())
-	if !ok {
-		return protocol.CapturedFrame{}, 0, busy
+	frame, err := cpuhdmi.CaptureNativeFrame(reader, reader.captureMapping())
+	if err != nil {
+		return busy(err.Error())
 	}
 	return protocolFrame(frame, displayFrameIdentity{coreID: view.Identity.CoreID,
 		packageID: view.Identity.PackageID, generation: view.Generation, valid: true})

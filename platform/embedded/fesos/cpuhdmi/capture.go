@@ -3,6 +3,7 @@ package cpuhdmi
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"unsafe"
 
@@ -119,32 +120,69 @@ func fulfillWaiters(waiters []chan frameCaptureResult, frame CapturedFrame, err 
 
 // CaptureNativeFrame copies the newest committed slot without starting a
 // presenter. The caller holds the grant throughout this non-waiting read.
-func CaptureNativeFrame(b Backend, mapping Mapping) (CapturedFrame, bool) {
+func CaptureNativeFrame(b Backend, mapping Mapping) (CapturedFrame, error) {
 	var initial [CaptureSlotCount]uint32
 	frame, ok := chooseNewestFrame(b, &initial, 0)
 	if !ok {
-		return CapturedFrame{}, false
+		return CapturedFrame{}, errors.New("no committed native frame")
 	}
-	return captureRawFrameRGB24(b, mapping, frame, nil)
+	// Allocation can run GC. Select again afterwards so a late allocation
+	// doesn't consume the entire time before the FPGA reuses a slot.
+	buf := make([]byte, rawBufferSize(frame))
+	frame, ok = chooseNewestFrame(b, &initial, 0)
+	if !ok || rawBufferSize(frame) > len(buf) {
+		return CapturedFrame{}, errors.New("native frame changed before copy")
+	}
+	if mapping.CaptureSlots[frame.slotIndex] == 0 {
+		return CapturedFrame{}, errors.New("native capture slot is unmapped")
+	}
+	cf, ok := copyRawFrame(b, mapping, frame, nil, buf)
+	if !ok {
+		return CapturedFrame{}, errors.New("native frame changed during copy")
+	}
+	return cf, nil
 }
 
 func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palette *[256]uint32) (CapturedFrame, bool) {
-	if frame.slotIndex < 0 || frame.slotIndex >= CaptureSlotCount || frame.width <= 0 || frame.height <= 0 {
+	if frame.slotIndex < 0 || frame.slotIndex >= CaptureSlotCount || mapping.CaptureSlots[frame.slotIndex] == 0 ||
+		frame.width <= 0 || frame.width > smp.CpuHdmiMaxSrcWidth || frame.height <= 0 || frame.height > smp.CpuHdmiMaxSrcHeight {
 		return CapturedFrame{}, false
 	}
-	base := mapping.CaptureSlots[frame.slotIndex]
-	if base == 0 {
-		return CapturedFrame{}, false
-	}
-	// Pre-check sequence and format magic before touching pixel rows.
-	if b.ReadTrailerWord(frame.slotIndex, trailerSeqWord) != frame.sequence {
-		return CapturedFrame{}, false
-	}
-	preFmt, ok := CaptureFormatFromMagic(b.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
-	if !ok || preFmt != frame.format {
-		return CapturedFrame{}, false
-	}
+	return copyRawFrame(b, mapping, frame, palette, make([]byte, rawBufferSize(frame)))
+}
 
+func rawPixelBytes(format CaptureFormat) int {
+	switch format {
+	case FormatIndex8:
+		return 1
+	case FormatRGB565:
+		return 2
+	case FormatBGR888:
+		return 3
+	default:
+		return 4
+	}
+}
+
+func rawBufferSize(frame capturedFrame) int {
+	return frame.width * frame.height * max(3, rawPixelBytes(frame.format))
+}
+
+func copyRawFrame(b Backend, mapping Mapping, frame capturedFrame, palette *[256]uint32, buf []byte) (CapturedFrame, bool) {
+	base := mapping.CaptureSlots[frame.slotIndex]
+	w, h := frame.width, frame.height
+	stride := CaptureStrideWords(frame.format) * 4
+	bpp := rawPixelBytes(frame.format)
+	rowBytes := w * bpp
+	dims := uint32(w) | uint32(h)<<16
+	matches := func() bool {
+		format, ok := CaptureFormatFromMagic(b.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
+		return ok && format == frame.format && b.ReadTrailerWord(frame.slotIndex, trailerDimsWord) == dims &&
+			b.ReadTrailerWord(frame.slotIndex, trailerSeqWord) == frame.sequence
+	}
+	if frame.sequence == 0 || !matches() {
+		return CapturedFrame{}, false
+	}
 	var pal [256]uint32
 	if frame.format == FormatIndex8 {
 		if palette != nil {
@@ -154,63 +192,37 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 		}
 	}
 
-	strideWords := CaptureStrideWords(frame.format)
-	w, h := frame.width, frame.height
-	rgb := make([]byte, w*h*3)
-
+	// Copy packed rows in bulk from uncached DDR. Recheck the commit word
+	// last, after the ordered header reads and before pixel conversion.
+	src := buf[len(buf)-rowBytes*h:]
 	for y := 0; y < h; y++ {
-		rowAddr := uint64(base) + uint64(y)*strideWords*4
-		dst := rgb[y*w*3 : (y+1)*w*3]
-		switch frame.format {
-		case FormatBGR888:
-			copy(dst, unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(rowAddr)), len(dst)))
-			for i := 0; i < len(dst); i += 3 {
-				dst[i], dst[i+2] = dst[i+2], dst[i]
-			}
-		case FormatIndex8:
-			packedWords := (w + 3) >> 2
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
-			for x := 0; x < w; x++ {
-				word := words[x>>2]
-				idx := byte(word >> ((x & 3) * 8))
-				px := pal[idx]
-				dst[x*3+0] = byte(px >> 16)
-				dst[x*3+1] = byte(px >> 8)
-				dst[x*3+2] = byte(px)
-			}
-		case FormatRGB565:
-			packedWords := (w + 1) >> 1
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)
-			for x := 0; x < w; x++ {
-				word := words[x>>1]
-				v := uint16(word >> ((x & 1) * 16))
-				r5 := (v >> 11) & 0x1F
-				g6 := (v >> 5) & 0x3F
-				b5 := v & 0x1F
-				dst[x*3+0] = byte((r5 << 3) | (r5 >> 2))
-				dst[x*3+1] = byte((g6 << 2) | (g6 >> 4))
-				dst[x*3+2] = byte((b5 << 3) | (b5 >> 2))
-			}
-		default: // FormatBGRX8888 ("fvc1")
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), w)
-			for x := 0; x < w; x++ {
-				px := words[x]
-				dst[x*3+0] = byte(px >> 16)
-				dst[x*3+1] = byte(px >> 8)
-				dst[x*3+2] = byte(px)
-			}
+		rowAddr := uint64(base) + uint64(y)*stride
+		copy(src[y*rowBytes:], unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(rowAddr)), rowBytes))
+	}
+	if !matches() {
+		return CapturedFrame{}, false
+	}
+
+	// Expand from the tail for FV56/FVI1 and shrink from the front for
+	// FVC1. Forward writes never cover the next unread pixel.
+	rgb := buf[: w*h*3 : w*h*3]
+	switch frame.format {
+	case FormatRGB565:
+		for i, j := 0, 0; i < len(rgb); i, j = i+3, j+2 {
+			v := binary.LittleEndian.Uint16(src[j:])
+			r5, g6, b5 := byte(v>>11), byte(v>>5)&63, byte(v)&31
+			rgb[i], rgb[i+1], rgb[i+2] = r5<<3|r5>>2, g6<<2|g6>>4, b5<<3|b5>>2
+		}
+	case FormatIndex8:
+		for j, idx := range src {
+			px := pal[idx]
+			rgb[3*j], rgb[3*j+1], rgb[3*j+2] = byte(px>>16), byte(px>>8), byte(px)
+		}
+	default: // FV24 (BGR) or FVC1 (BGRX).
+		for i, j := 0, 0; i < len(rgb); i, j = i+3, j+bpp {
+			rgb[i], rgb[i+1], rgb[i+2] = src[j+2], src[j+1], src[j]
 		}
 	}
-
-	// Post-check sequence and format magic to guarantee a tear-free snapshot.
-	if b.ReadTrailerWord(frame.slotIndex, trailerSeqWord) != frame.sequence {
-		return CapturedFrame{}, false
-	}
-	postFmt, ok := CaptureFormatFromMagic(b.ReadTrailerWord(frame.slotIndex, trailerMagicWord))
-	if !ok || postFmt != frame.format {
-		return CapturedFrame{}, false
-	}
-
 	return CapturedFrame{
 		Source:        "raw",
 		CaptureFormat: CaptureFormatName(frame.format),

@@ -25,9 +25,12 @@ alongside its HPS window. FesOS clears the three capture slots under
 execution hold at launch. When the FPGA drives HDMI, the frame API
 reads the newest committed slot for `raw` and `auto`. The service checks
 the current package, generation and grant and holds the operation lock
-across one copy. It returns busy during transitions or until a stable
-frame exists. This path leaves the display plane alone and does not
-offer the scaled `display` source.
+across one copy. The reader selects the latest slot again after allocation,
+copies just the packed rows, then checks the format, dimensions and commit
+sequence before expanding the owned bytes to RGB24. A busy response
+distinguishes a contended operation or missing grant from an unpublished
+frame or a slot that changed during the read. This path leaves the display
+plane alone and does not offer the scaled `display` source.
 
 ## Dreamcast on DE25
 

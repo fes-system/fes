@@ -2,6 +2,7 @@
 package cpuhdmi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -359,5 +360,104 @@ func TestCaptureFrameDisplaySequenceMatchesPublishedFrame(t *testing.T) {
 				t.Fatalf("expected pixel 112233 at x=%d, got %x", PictureLeft, disp.RGB24[centerOff:centerOff+3])
 			}
 		})
+	}
+}
+
+// Short odd rows exercise the end of each packed row and the in-place
+// conversion when the final source and destination pixels overlap.
+func TestCaptureNativeFramePackedRows(t *testing.T) {
+	fb := newFakeWorkerBackend(t)
+	m, err := fb.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fb.Close()
+	const w, h = 3, 2
+	want := []byte{255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255}
+	for _, tc := range []struct {
+		format CaptureFormat
+		rows   [2][]byte
+	}{
+		{FormatRGB565, [2][]byte{{0, 248, 224, 7, 31, 0}, {255, 7, 31, 248, 255, 255}}},
+		{FormatIndex8, [2][]byte{{1, 2, 3}, {4, 5, 6}}},
+		{FormatBGR888, [2][]byte{{0, 0, 255, 0, 255, 0, 255, 0, 0}, {255, 255, 0, 255, 0, 255, 255, 255, 255}}},
+		{FormatBGRX8888, [2][]byte{{0, 0, 255, 19, 0, 255, 0, 20, 255, 0, 0, 21}, {255, 255, 0, 22, 255, 0, 255, 23, 255, 255, 255, 24}}},
+	} {
+		t.Run(CaptureFormatName(tc.format), func(t *testing.T) {
+			publishFakeSlot(fb, 1, 42, w, h, tc.format, func(slot []uint32) {
+				raw := unsafe.Slice((*byte)(unsafe.Pointer(&slot[0])), CaptureSlotBytes)
+				for y, row := range tc.rows {
+					off := y * int(CaptureStrideWords(tc.format)) * 4
+					copy(raw[off:], row)
+					raw[off+len(row)] = 0x55
+				}
+				copy(slot[CapturePaletteWordOffset+1:], []uint32{0xff0000, 0xff00, 0xff, 0xffff, 0xff00ff, 0xffffff})
+			})
+			got, err := CaptureNativeFrame(fb, m)
+			clear(fb.capSlots[1])
+			if err != nil || got.Sequence != 42 || got.Width != w || got.Height != h || got.Stride != 3*w ||
+				len(got.RGB24) != cap(got.RGB24) || !bytes.Equal(got.RGB24, want) {
+				t.Fatalf("capture %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+type rotatingNativeBackend struct {
+	*fakeWorkerBackend
+	afterScan    func()
+	afterPalette func()
+}
+
+func (b *rotatingNativeBackend) ReadTrailerWord(slot, word int) uint32 {
+	v := b.fakeWorkerBackend.ReadTrailerWord(slot, word)
+	if slot == CaptureSlotCount-1 && word == trailerSeqWord && b.afterScan != nil {
+		b.afterScan()
+		b.afterScan = nil
+	}
+	return v
+}
+
+func (b *rotatingNativeBackend) ReadPalette(slot int, dst *[256]uint32) {
+	b.fakeWorkerBackend.ReadPalette(slot, dst)
+	if b.afterPalette != nil {
+		b.afterPalette()
+	}
+}
+
+func TestCaptureNativeFrameSlotRotation(t *testing.T) {
+	b := &rotatingNativeBackend{fakeWorkerBackend: newFakeWorkerBackend(t)}
+	m, err := b.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	publishFakeSlot(b.fakeWorkerBackend, 0, 41, 1, 1, FormatRGB565, func(s []uint32) { s[0] = 0xf800 })
+	b.afterScan = func() {
+		b.capTrailers[0][trailerSeqWord].Store(0)
+		publishFakeSlot(b.fakeWorkerBackend, 1, 42, 1, 1, FormatRGB565, func(s []uint32) { s[0] = 0x7e0 })
+	}
+	got, err := CaptureNativeFrame(b, m)
+	if err != nil || got.Sequence != 42 || !bytes.Equal(got.RGB24, []byte{0, 255, 0}) {
+		t.Fatalf("did not reselect after allocation: %+v, %v", got, err)
+	}
+	// A mode switch to a larger frame cannot use the old allocation.
+	b.afterScan = func() {
+		publishFakeSlot(b.fakeWorkerBackend, 0, 43, 800, 600, FormatBGRX8888, func(s []uint32) {})
+	}
+	if got, err := CaptureNativeFrame(b, m); err == nil || got.RGB24 != nil {
+		t.Fatalf("grew during selection: %v", err)
+	}
+	for _, change := range []struct {
+		word  int
+		value uint32
+	}{
+		{trailerSeqWord, 0}, {trailerSeqWord, 45}, {trailerDimsWord, 2<<16 | 1}, {trailerMagicWord, CaptureMagicRGB565},
+	} {
+		publishFakeSlot(b.fakeWorkerBackend, 0, 44, 1, 1, FormatIndex8, func(s []uint32) {})
+		b.afterPalette = func() { b.capTrailers[0][change.word].Store(change.value) }
+		if got, err := CaptureNativeFrame(b, m); err == nil || got.RGB24 != nil {
+			t.Fatalf("accepted slot changed during read, word %d value %#x", change.word, change.value)
+		}
 	}
 }

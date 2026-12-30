@@ -403,7 +403,7 @@ func publishCoreFrame(slot []byte, seq uint32) {
 
 func checkCoreCapture(t *testing.T, ctx context.Context, svc *ProgramService, client *targetclient.Client, slots []byte, gen uint64) {
 	t.Helper()
-	if _, e := svc.CaptureFrame(ctx, protocol.DisplayFrameSourceRaw, nil); e == nil || e.Code != protocol.CodeBusy {
+	if _, e := svc.CaptureFrame(ctx, protocol.DisplayFrameSourceRaw, nil); e == nil || e.Code != protocol.CodeBusy || e.Message != "no committed native frame" {
 		t.Fatalf("previous generation's frames must be retired on load: %v", e)
 	}
 	publishCoreFrame(slots, ^uint32(0))
@@ -412,7 +412,7 @@ func checkCoreCapture(t *testing.T, ctx context.Context, svc *ProgramService, cl
 	svc.state.operation.Lock()
 	_, busy := svc.CaptureFrame(ctx, protocol.DisplayFrameSourceRaw, nil)
 	svc.state.operation.Unlock()
-	if busy == nil || busy.Code != protocol.CodeBusy {
+	if busy == nil || busy.Code != protocol.CodeBusy || busy.Message != "native core operation in progress" {
 		t.Fatalf("read during transition: %v", busy)
 	}
 	for _, source := range []string{protocol.DisplayFrameSourceRaw, protocol.DisplayFrameSourceAuto} {
