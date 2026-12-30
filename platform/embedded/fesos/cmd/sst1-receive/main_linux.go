@@ -130,7 +130,7 @@ func run() error {
 	defer syscall.Munmap(view)
 	b := bus(view[base&4095 : base&4095+sst1.Span])
 
-	n, err := sst1.Receive(context.Background(), os.Stdin, func(use func(sst1.IO) error) error {
+	n, err := sst1.Receive(context.Background(), os.Stdin, os.Stdout, func(use func(sst1.IO) error) error {
 		if err := verify(); err != nil {
 			return err
 		}

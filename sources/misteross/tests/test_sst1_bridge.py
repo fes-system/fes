@@ -1,10 +1,11 @@
 """Host-only tests of DOSBox-X tap framing and the receipt protocol."""
 import io
+from types import SimpleNamespace
 import struct
 import sys
 import unittest
 
-from boards.de25nano.voodoo import sst1_send as stream
+from boards.de25nano.voodoo import sst1_live, sst1_send as stream
 
 
 class BridgeTests(unittest.TestCase):
@@ -44,6 +45,27 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["counts"]["perspective_enabled"], 2)
         for key in ("lfb", "texture"):
             self.assertNotIn("value", result["first"][key])
+
+    def test_duplex(self):
+        class Sink(io.BytesIO):
+            def close(self):
+                pass
+
+        write = stream.RECORD.pack(0x128, 1, 0xffffffff)
+        query = stream.RECORD.pack(0xffffffff, 0, 0)
+        read = stream.RECORD.pack(0xffffffff, 0x400000, 1)
+        word = stream.COUNT.pack
+        status = word(0x1ffff23f)
+        peer = SimpleNamespace(stdin=Sink(), stdout=io.BytesIO(status + b"1\n"), wait=lambda: 0)
+        replies, capture = [], io.BytesIO()
+        stats = sst1_live.relay(io.BytesIO(write + read + query), replies.append, peer, capture)
+        self.assertEqual(replies, [status])
+        self.assertEqual(peer.stdin.getvalue(), b"FES2" + word(1) + write + word(0xffffffff) + word(0))
+        self.assertEqual(capture.getvalue(), write)
+        for key in ("busy_reads", "status_reads", "pending_reads", "software_memory_reads", "swaps", "writes"):
+            self.assertEqual(stats[key], 1)
+        with self.assertRaisesRegex(ValueError, "lost card status"):
+            sst1_live.relay(io.BytesIO(query), replies.append, peer)
 
     def test_receipt(self):
         raw = struct.pack("<III", 0x120, 0, 0xffffffff)

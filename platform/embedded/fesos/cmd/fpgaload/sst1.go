@@ -34,7 +34,7 @@ func sst1Commands(deps programShellDeps) []shell.Command {
 				return 1
 			}
 			defer sst1Busy.Store(false)
-			n, err := sst1.Receive(ctx, in, func(use func(sst1.IO) error) error {
+			n, err := sst1.Receive(ctx, in, out, func(use func(sst1.IO) error) error {
 				mode, err := deps.devMode.Get(ctx)
 				if err != nil || !mode.Enabled {
 					return sst1.ErrSession
