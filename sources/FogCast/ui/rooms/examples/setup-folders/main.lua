@@ -64,6 +64,7 @@ local srv = nil
 local br = nil
 local keys = nil
 local found_at = 1        -- Found's focus: a row, or past the rows a button
+local found_moved = false -- until the player moves it: the first button, which goes on
 local scan_wait = 0
 local polling_scan = false
 
@@ -387,6 +388,7 @@ local function publish()
     if col == 4 then b = items[at] end
   elseif screen == "found" then
     local rows, list = found_rows(), found_buttons()
+    if not found_moved then found_at = #rows + 1 end
     found_at = math.max(1, math.min(found_at, #rows + #list))
     if found_at <= #rows and in_setup() then
       local row = rows[found_at]
@@ -510,7 +512,7 @@ local function go(to)
   note = ""
   list_at = 1
   if to == "found" then
-    found_at = 1
+    found_moved = false
     systems.refresh()
     read_catalog()
   end
@@ -1031,6 +1033,7 @@ function on_input(cmd)
     else
       return false
     end
+    found_moved = true
     changed(); publish()
     return true
   end
@@ -1056,7 +1059,7 @@ local function hit(id, run)
       changed(); publish()
       if run then activate_list() end
     elseif screen == "found" then
-      found_at = #found_rows() + n
+      found_at, found_moved = #found_rows() + n, true
       changed(); publish()
       if run then on_input("select") end
     end
@@ -1065,7 +1068,7 @@ local function hit(id, run)
   local r = tonumber(string.match(id or "", "^row:(%d+)$"))
   if r then
     if screen == "found" then
-      found_at = r
+      found_at, found_moved = r, true
     else
       list_at = r
     end
