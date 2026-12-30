@@ -7,6 +7,7 @@ module fast68k_decode import fast68k_pkg::*; (
     input  logic [31:0] pc, fall,
     input  logic [1:0]  step,
     input  logic        eat,
+    input  logic [31:0] next,             // the last step's displacement and 4
     output uop_t        u,
     output logic        more,             // another step follows
     output logic [31:0] target, output logic direct
@@ -239,6 +240,29 @@ module fast68k_decode import fast68k_pkg::*; (
                 else begin
                     u.b = S_REG; u.rb = {2'b00, ea[2:0]}; u.wr = 1'b1; u.rd = u.rb;
                     if (w[5]) begin u.a = S_REG; u.ra = {2'b00, dn}; end
+                end
+            end
+            4'hF: begin                                                // FPU
+                u.fl = 1'b0; u.fx = first; u.op = A_MOVE;
+                if (w[7]) begin                                        // FBcc
+                    u.op = A_FPU; u.imm = {12'd0, 4'd12, 11'd0, w[4:0]}; u.sz = 2'd2; u.fk = FK_COMMIT; u.tr = T_UNIT; u.br = B_COND; u.fc = 1'b1;
+                    target = pc + 32'd2 + (w[6] ? imm32 : 32'(signed'(x[0])));
+                end else if (!x[0][14]) begin u.imm = {16'd0, x[0]}; u.sz = 2'd2; u.fk = FK_GO; end
+                else begin
+                    u.sz = x[0][12:10] == 3'd4 ? 2'd1 : x[0][12:10] == 3'd6 ? 2'd0 : 2'd2; more = x[0][12:10] == 3'd2 ? step != 2'd2 : x[0][12:10] == 3'd5 && first;
+                    if (!x[0][13]) begin
+                        source(ea, 2'd1); u.wl = 1'b1; u.fk = more ? FK_DATA : FK_GO;
+                    end else begin
+                        u.op = A_FPU; if (!more) u.fk = FK_COMMIT;
+                        if (ea[5:3] == 3'd0) begin u.wr = 1'b1; u.b = S_REG; u.rb = {2'b00, ea[2:0]}; u.rd = u.rb; end else begin address(ea, 2'd1); u.st = 1'b1; end
+                    end
+                    u.imm = {14'd0, x[0][13] ? step : 2'd0, x[0]};
+                    // An moves with every long word of -(An)+; -(An) goes all the way at first.
+                    if (ea[5:3] == 3'd4 && x[0][12:10] inside {3'd2, 3'd5}) begin
+                        u.upd = first; u.disp = !first ? {28'd0, step, 2'b00} : x[0][10] ? -32'd8 : -32'd12;
+                    end else if (!first && ea[5:3] != 3'd3) begin
+                        u.disp = next; if (ea[5:3] == 3'd2) u.disp = {28'd0, step, 2'b00};
+                    end
                 end
             end
             default: ;

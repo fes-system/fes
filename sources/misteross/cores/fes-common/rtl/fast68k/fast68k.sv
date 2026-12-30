@@ -50,7 +50,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         ixp = 2'd0;
         if (head[15:12] == 4'h0) ixp = head[8] ? 2'd0 : head[11:8] == 4'h8 || head[7:6] != 2'd2 ? 2'd1 : 2'd2;
         else if (head[15:14] == 2'd0 && !src_ix) ixp = ea_words(head[5:0], head[13:12] == 2'd2);
-        else if (head[15:8] == 8'h4C) ixp = 2'd1;
+        else if (head[15:8] == 8'h4C || head[15:12] == 4'hF) ixp = 2'd1;
         ixw = ext[ixp];
         adj = step != 0 ? adj_q : pre[3] && ixw[8] ? (ixw[5:4] == 2'd3 ? 2'd2 : 2'(ixw[5:4] == 2'd2)) : 2'd0;
         len = pre[2:0] + 3'(adj);
@@ -62,17 +62,20 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     wire too_long = pre[3] && ixw[8] && (ixw[2:0] != 0 || (ixw[5:4] == 2'd3 && ixp != 0) || ixp == 2'd2);
     // Not the decoder's: the sequencer's opcodes, memory indirect addresses, MOVE to an address with a long index word.
     wire [1:0] dst_at = ea_words(head[5:0], head[13:12] == 2'd2);
-    wire slow = win_v && !given && step == 0 && (pre[2:0] == 0 || too_long || (dst_ix && (ext[dst_at][8] || (src_ix && ext[0][8]))));
+    wire fp_hard = head[15:12] == 4'hF && !head[7] && !fp_easy(ext[0], head[5:0]);
+    wire slow = win_v && !given && step == 0 && (fp_hard || pre[2:0] == 0 || too_long || (dst_ix && (ext[dst_at][8] || (src_ix && ext[0][8]))));
     // The window was read for a short index word: read it again.
     wire wrong_len = win_v && !given && !slow && step == 0 && 4'(len) != win_len;
     logic [31:0] fall; assign fall = {pc + 31'(win_len), 1'b0};
-    fast68k_decode dec (.w(head), .x('{ext[0], ext[1], ext[2]}), .pc({pc, 1'b0}), .fall, .step, .eat, .u(du), .more, .target, .direct);
+    logic [31:0] du_next, du_disp;
+    assign du_next = du_disp + 32'd4;
+    fast68k_decode dec (.w(head), .x('{ext[0], ext[1], ext[2]}), .pc({pc, 1'b0}), .fall, .step, .eat, .next(du_next), .u(du), .more, .target, .direct);
     logic mark_in;
     always_comb begin
         mark_in = 1'b0; mark_at = 3'd0;
         for (int k = 5; k >= 0; k--) if (win_mark[k] && 4'(k) < win_len) begin mark_in = 1'b1; mark_at = 3'(k); end
     end
-    wire is_br = head[15:12] == 4'h6 || head[15:1] == 15'h273A || head[15:7] == 9'b0100_1110_1 || (head[15:12] == 4'h5 && head[7:3] == 5'b11001);
+    wire is_br = head[15:12] == 4'h6 || head[15:7] == 9'b1111_0010_1 || head[15:1] == 15'h273A || head[15:7] == 9'b0100_1110_1 || (head[15:12] == 4'h5 && head[7:3] == 5'b11001);
     wire mark_ok = mark_in && 4'(mark_at) == win_len - 4'd1 && is_br && !slow;
     wire can = !hold_d && !flush && !early && !kill;
     wire begins = step == 0 && !given;
@@ -80,6 +83,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     wire have = win_v && !sq_busy && !(begins && sq_block);
     wire bogus = have && mark_in && !mark_ok && step == 0;            // also one that is not taken: there may be a second behind it
     wire issue_f = can && have && !wrong_len && !slow && !bogus;
+    always_ff @(posedge clk) if (issue_f) du_disp <= du.disp;
     assign slow_go = can && have && slow && !bogus;
     assign redo = slow_go || (can && have && wrong_len && !bogus);
     wire issue_s = can && sq_uv;
@@ -135,7 +139,8 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         .uv(sq_uv), .ulast(sq_last), .u(sq_u), .uack(issue_s), .npc(sq_npc), .put(sq_put), .put_op, .put_x, .put_len, .put_step(sq_step), .put_eat(sq_eat),
         .drained, .t0(gr[16]), .t1(gr[17]), .t2(gr[18]), .a7(gr[15]), .ccr({cX, cN, z, cV, cC}), .a7_we, .a7_d, .ccr_we, .ccr_d,
         .wx, .wx_at, .wx_ssw, .wx_done, .wx_data(w_res), .wx_npc(w_npc), .ipl, .sup, .halted, .reset_out,
-        .mmu, .ic_on, .cmd, .cmd_op, .cmd_scope, .cmd_at, .cmd_s, .cmd_done, .cmd_sr, .ic_clear, .ic_clearing);
+        .mmu, .ic_on, .cmd, .cmd_op, .cmd_scope, .cmd_at, .cmd_s, .cmd_done, .cmd_sr, .ic_clear, .ic_clearing,
+        .fp_idle, .fp_serial, .fp_pend, .fp_vec, .fp_frame, .fp_taken);
 
     // RR ------------------------------------------------------------------------------------
     logic [31:0] fa [8];                     // An as AG sees it
@@ -155,11 +160,18 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     assign base_v = d.u.pcrel || !d.u.bv ? 32'd0 : pick(d_base);
     assign idx_v = pick({1'b0, d.u.idx});
     assign base_s = d.u.bv && wait_for(d_base); assign idx_s = d.u.xv && wait_for({1'b0, d.u.idx}); assign ua_s = d.u.upd && wait_for({2'b01, d.u.ua});
-    assign rrstall = d.v && (base_s || idx_s || ua_s);
+    // The FPU's queue is full; or it does one instruction at a time, because exceptions are enabled.
+    logic fp_full, fp_idle, fp_serial, fp_pend, fp_taken, fp_done; logic [7:0] fp_vec; logic [1:0] fp_frame; logic [31:0] fp_r; logic fp_t;
+    function automatic logic floats(input pipe_t p); floats = p.v && (p.u.fk != FK_NONE || p.u.op == A_FPU); endfunction
+    wire fp_stall = floats(d) && (fp_full || (fp_serial && (!fp_idle || floats(a) || floats(m) || floats(n) || floats(x) || floats(w))));
+    assign rrstall = d.v && (base_s || idx_s || ua_s || fp_stall);
     logic [31:0] a_base, a_idx;
     always_ff @(posedge clk) begin
         if (!hold_a) begin
             a <= d; a.v <= d.v && !rrstall;
+            if (d.u.fx && fp_pend) begin                              // an earlier FPU instruction's exception: this one only brings it
+                a.u.tr <= T_FP; a.u.op <= A_MOVE; a.u.ld <= 1'b0; a.u.st <= 1'b0; a.u.upd <= 1'b0; a.u.wr <= 1'b0; a.u.fk <= FK_NONE; a.u.br <= B_NONE;
+            end
             a_base <= base_v; a_idx <= !d.u.xv ? 32'd0 : (d.u.xw ? 32'(signed'(idx_v[15:0])) : idx_v) << d.u.scale;
         end
         if (flush || rst) a.v <= 1'b0;
@@ -246,7 +258,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     // EX ------------------------------------------------------------------------------------
     typedef struct packed {logic nc, wt, split; logic [31:12] page, page4; logic [3:0] he, ho; logic fault, late; logic [31:0] at; logic [15:0] ssw;} way_t;
     way_t xi, wi;
-    logic [31:0] alu_r, md_r; logic fn, fv_, fc, fzo, fzu, fxw, md_n, md_z, md_v, md_c, md_x, md_t; logic cond, md_done, md_kept, md_go, md_busy, w_wait;
+    logic [31:0] alu_r, alu_y, md_r; logic fn, fv_, fc, fzo, fzu, fxw, md_n, md_z, md_v, md_c, md_x, md_t; logic cond, md_done, md_kept, md_go, md_busy, w_wait;
     always_ff @(posedge clk) begin
       if (!xhold) begin
         x <= n; x.v <= n.v && !mhold && !flush; xl <= nl; x_upd <= n_upd;
@@ -255,7 +267,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         x_b <= n.u.b == S_MEM ? n_load : n.u.b == S_IMM ? n.u.imm : n_latched ? n_lb : opb_r;
         x_sz <= n.u.wl ? 2'd2 : n.u.sz;
         x_plain <= n.u.a == S_MEM && n.u.op == A_MOVE && n.u.wl; x_slow <= n.u.op[5];
-        md_go <= n.u.op[5] && (!n_fault || n_late); md_busy <= 1'b0; md_kept <= 1'b0;
+        md_go <= n.u.op[5] && (!n_fault || n_late || (n.u.st && n.last && !n.u.ld)); md_busy <= 1'b0; md_kept <= 1'b0;
       end else begin md_busy <= 1'b1; md_kept <= md_kept || (md_done && md_busy); end
       if (rst) x.v <= 1'b0;                                          // even if it waits: a unit that was reset is never done
     end
@@ -263,13 +275,19 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         case (x.u.cc[3:1])
             3'd0: cond = 1'b1; 3'd1: cond = !cC && !z; 3'd2: cond = !cC; 3'd3: cond = !z; 3'd4: cond = !cV; 3'd5: cond = !cN; 3'd6: cond = cN == cV; default: cond = cN == cV && !z;
         endcase
-        cond = cond ^ x.u.cc[0];
+        cond = x.u.fc ? md_r[0] : cond ^ x.u.cc[0];
     end
-    fast68k_alu alu (.op(x.u.op), .sz(x_sz), .a(x_a), .b(x_b), .cond, .r(alu_r), .n(fn), .v(fv_), .c(fc), .z_other(fzo), .z_only(fzu), .x_we(fxw));
-    fast68k_slow md (.clk, .rst, .start(x.v && md_go && !md_busy), .op(x.u.op), .sz(x.u.sz), .a(x_a), .b(x_b), .imm(x.u.imm), .xi(cX), .zi(z),
-        .done(md_done), .res(md_r), .n(md_n), .z(md_z), .v(md_v), .c(md_c), .xo(md_x), .trap(md_t));
+    fast68k_alu alu (.op(x.u.op), .sz(x_sz), .a(x_a), .b(x_b), .cond, .r(alu_r), .y(alu_y), .n(fn), .v(fv_), .c(fc), .z_other(fzo), .z_only(fzu), .x_we(fxw));
+    logic sl_done, sl_t; logic [31:0] sl_r; wire x_fp = x.u.op == A_FPU;
+    assign md_done = x_fp ? fp_done : sl_done; assign md_r = x_fp ? fp_r : sl_r; assign md_t = x_fp ? fp_t : sl_t;
+    fast68k_slow md (.clk, .rst, .start(x.v && md_go && !md_busy && !x_fp), .op(x.u.op), .sz(x.u.sz), .a(x_a), .b(x_b), .imm(x.u.imm), .xi(cX), .zi(z),
+        .done(sl_done), .res(sl_r), .n(md_n), .z(md_z), .v(md_v), .c(md_c), .xo(md_x), .trap(sl_t));
+    logic w_new; always_ff @(posedge clk) w_new <= !xhold;            // W's first clock: EX may be waiting for just this instruction
+    fast68k_fpu fpu (.clk, .rst, .p_v(w.v && w_new && (!w_exc || wx_done) && w.u.fk != FK_NONE), .p_k(w.u.fk), .p_i(w.u.imm[19:0]), .p_d(w_res), .p_pc(rpc),
+        .start(x.v && md_go && !md_busy && x_fp), .g_i(x.u.imm[19:0]), .done(fp_done), .res(fp_r), .trap(fp_t),
+        .full(fp_full), .idle(fp_idle), .serial(fp_serial), .pend(fp_pend), .vec(fp_vec), .taken(fp_taken), .frame(fp_frame));
     assign xhold = (x.v && md_go && !((md_done && md_busy) || md_kept)) || w_wait;
-    wire [31:0] raw = md_go ? md_r : alu_r;
+    wire [31:0] raw = alu_y | (md_go ? md_r : alu_r);               // md_go: alu_y is 0
     assign x_res = x.u.call && x.u.br == B_IND ? x.u.imm : x_sz == 2'd2 || x.u.st ? raw : x_sz == 2'd1 ? {x_b[31:16], raw[15:0]} : {x_b[31:8], raw[7:0]};
     logic x_taken, x_mis; logic w_mis; exc_t x_exc;
     always_comb begin
@@ -280,7 +298,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
             B_IND:    x_mis = !x.ptaken || x.tgt != x_a[31:1];
             default:  x_mis = x_taken != x.ptaken || (x_taken && x.tbad);
         endcase
-        x_exc = xi.fault ? X_DATA : x.u.tr == T_FETCH ? X_FETCH : x.u.tr == T_AGAIN ? X_AGAIN : x.u.tr == T_UNIT && md_t ? (x.u.op == A_CHK || x.u.op == A_CMP2 ? X_CHK : X_DIV0) :
+        x_exc = xi.fault ? X_DATA : x.u.tr == T_FETCH ? X_FETCH : x.u.tr == T_AGAIN ? X_AGAIN : x.u.tr == T_FP ? X_FP : x.u.tr == T_UNIT && md_t ? (x_fp ? X_FP : x.u.op == A_CHK || x.u.op == A_CMP2 ? X_CHK : X_DIV0) :
             x.u.tr == T_COND && cond ? X_TRAPV : x_taken && (x.u.br == B_IND ? x_a[0] : x.odd) ? X_ODD : X_NONE;
     end
 
@@ -315,8 +333,8 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
                 if (w.u.upd && w_keep) gr[{2'b01, w.u.ua}] <= w_upd;
                 if (w.u.wr && !w_exc) gr[w.u.rd] <= w_res;
                 rp_c <= rp_next;
-                undo <= w.u.upd && !w.last; undo_r <= w.u.ua; undo_d <= gr[{2'b01, w.u.ua}];
-                if (!w.u.upd && !w.last) begin undo <= undo; undo_r <= undo_r; undo_d <= undo_d; end
+                // The first change counts: later steps move An on by another long word.
+                if (w.last) undo <= 1'b0; else if (w.u.upd && !undo) begin undo <= 1'b1; undo_r <= w.u.ua; undo_d <= gr[{2'b01, w.u.ua}]; end
                 if (w_exc) begin undo <= 1'b0; if (!w_keep && undo) gr[{2'b01, undo_r}] <= undo_d; end
                 if (!w_exc && w.last || w_keep && w_exc) rpc <= w_npc;
             end

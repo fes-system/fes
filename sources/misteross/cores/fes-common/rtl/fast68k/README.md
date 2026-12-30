@@ -5,15 +5,18 @@ designed for the DE25's FPGA. It is meant to be fast, not cycle-exact: for a rea
 68020 or 68030 use [m68020](../m68020/README.md). It was written from Motorola's
 manuals and contains no RTL or microcode from another core.
 
-**State:** in development. It has run only in simulation. With a card around it in
-[fes-amiga](https://github.com/fes-system/fes-amiga)'s Amiga 4000 it meets 170 MHz on a DE25-Nano.
+**State:** without its FPU it runs Workbench and games on a DE25-Nano, at 170 MHz in
+[fes-amiga](https://github.com/fes-system/fes-amiga)'s Amiga 4000. The FPU has run only in simulation.
 
 - All integer instructions of the 68040 in user and supervisor state, its exceptions
   and stack frames, trace and interrupts.
 - The 68040's MMU: pages of 4 and 8 KB, three levels of tables, four transparent
   translation registers, PTEST and PFLUSH. An access error has the format 7 frame.
 - 16 KB instruction cache, and 16 KB data cache with copyback, both four-way.
-- No FPU: its opcodes take the unimplemented F-line exception.
+- The 68040's FPU: FMOVE, FMOVEM, FADD, FSUB, FMUL, FDIV, FSQRT, FABS, FNEG, FCMP, FTST, FSGLMUL,
+  FSGLDIV, their single and double forms, and the conditional instructions. Denormal numbers,
+  overflow and underflow need no software. For sines, logarithms, packed decimal and the like it takes the
+  68040's exceptions with the state frames that a support package such as Commodore's 68040.library expects.
 
 ## How it works
 
@@ -22,6 +25,11 @@ cache, execute, and write. One instruction can start in every clock. A branch ca
 a return stack predict where fetch goes. A second, slower path (`fast68k_seq.sv`)
 runs what is rare or privileged, step by step through the same pipeline.
 
+An FPU instruction leaves the integer pipeline at write and goes into the FPU's own queue, so
+integer code goes on beside it. Additions, multiplications and comparisons start one per clock and take about
+a dozen clocks; a division or square root occupies a unit of its own. Results may come out of order; a bit per
+register makes an instruction wait for what it needs. While any FPU exception is enabled, one instruction runs at a time.
+
 | File | What is in it |
 | --- | --- |
 | `fast68k.sv` | The pipeline, hazards, forwarding and retirement |
@@ -29,6 +37,8 @@ runs what is rare or privileged, step by step through the same pipeline.
 | `fast68k_decode.sv` | Common instructions to one, two or three steps |
 | `fast68k_seq.sv` | All other instructions, exceptions, control registers |
 | `fast68k_alu.sv`, `fast68k_slow.sv` | ALU; multiply, divide and bit fields |
+| `fast68k_fpu.sv` | FPU registers, queue, conversions, control registers, state frames |
+| `fast68k_fpa.sv` | FPU arithmetic: one pipeline, with a unit for division and square root beside it |
 | `fast68k_mem.sv` | Data cache, MMU, accesses past the cache |
 | `fast68k_ram.sv` | Block RAM and MLAB wrappers |
 
@@ -57,10 +67,14 @@ runs what is rare or privileged, step by step through the same pipeline.
 - PFLUSH and writes to the MMU's registers always empty the whole translation cache.
 - The writeback slots of an access error frame hold only what this pipeline has left
   to do: at most one, in slot 2.
-- An FPU instruction gets the format 0 frame for line F.
+- An enabled FPU exception always comes with the next FPU instruction, before it runs, in a format 0 frame. A real
+  68040 reports that of an FMOVE to memory at once, in a format 3 frame.
+- FMOVEM loads an unnormal extended number as the normal number of the same value.
+- State frames hold what support software reads: the operands, their tags and the command. The rest is 0.
 
 ## Tests
 
 `make -C ../../sim/fast68k test` runs all of them; the other targets are listed in that
 Makefile. Random instructions are checked against QEMU, dense random programs against the FES
-68020, and exceptions and the MMU by directed programs.
+68020, FPU programs against the exact model of [m68882](../../sim/m68882), and exceptions, state frames and the MMU
+by directed programs.
