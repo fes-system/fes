@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,6 +62,14 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	write(filepath.Join(root.Path, "Turrican.zip"), zipOf(t, map[string][]byte{
 		"Turrican/Turrican.Slave": []byte("WHDLOADS 34005.a500\x00"), "Turrican/disk.1": []byte("data"),
 	}))
+	// A CD game made into a package: over the limit of ordinary files, in
+	// bytes and in the number of files.
+	cd := map[string][]byte{"CD/CD.Slave": []byte("WHDLOADS\x00"), "CD/speech": make([]byte, protocol.MaxContentBytes+1)}
+	rand.New(rand.NewSource(1)).Read(cd["CD/speech"]) // stays its size in the zip
+	for i := range 4096 {
+		cd[fmt.Sprintf("CD/line%d", i)] = []byte("x")
+	}
+	write(filepath.Join(root.Path, "CD.zip"), zipOf(t, cd))
 	archive, err := os.ReadFile("../internal/whdload/testdata/lh5.lha")
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +100,7 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 		return out
 	}
 	games := scan()
-	if again := scan(); len(games) != 2 || len(again) != 2 || again["Turrican"].Fingerprint != games["Turrican"].Fingerprint {
+	if again := scan(); len(games) != 3 || len(again) != 3 || again["Turrican"].Fingerprint != games["Turrican"].Fingerprint {
 		t.Fatalf("games = %+v, then %+v", games, again)
 	}
 	s.rootsByID, s.roots = map[string]catalog.Root{root.ID: root}, []catalog.Root{root}
@@ -117,7 +126,7 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	refused("Turrican", "kick34005.A500.RTB")
 	write(filepath.Join(bios, "kick34005.a500.rtb"), []byte("table"))
 
-	for _, title := range []string{"Turrican", "Fixture"} {
+	for _, title := range []string{"Turrican", "Fixture", "CD"} {
 		entry, err := s.KitHostEntry(ctx, pkg, games[title].ID)
 		if err != nil || len(entry.Media) != 1 {
 			t.Fatalf("%s: entry=%+v err=%v", title, entry, err)

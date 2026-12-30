@@ -356,8 +356,8 @@ static struct frame choose_frame(const struct video_view *view,
         const uint32_t fmt_magic = trailer[4];
         if (fmt_magic != magic && fmt_magic != magic_index8)
             continue;
-        unsigned width = dimensions & 0xffffu;
-        unsigned height = dimensions >> 16;
+        unsigned width = dimensions & 0x3ffu;
+        unsigned height = (dimensions >> 16) & 0x3ffu;
         if (width && width <= MAX_WIDTH && height && height <= MAX_HEIGHT) {
             newest = (struct frame){view->slots[i], trailer, i, sequence, width, height,
                                     (uint64_t)high_ticks << 32 | low_ticks, trailer[5], fmt_magic};

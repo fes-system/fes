@@ -408,6 +408,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			if cmd == CmdSelect {
 				a.openSettingsSectionLocked(section)
 			}
+		} else if strings.HasPrefix(id, storageSavedRowPrefix) {
+			if cmd == CmdSelect {
+				a.deleteSavedProgramLocked(id)
+			}
 		} else if strings.HasPrefix(id, "override-system-") || strings.HasPrefix(id, "override-game-") {
 			a.handleSettingsOverrideRowLocked(cmd, id)
 		} else if sourceID, ok := parseCatalogSourceRowID(id); ok {

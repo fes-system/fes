@@ -278,6 +278,15 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 	if err := run(func() error { return c.Run(ctx) }); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
+	if p.model3Loader != nil {
+		saved := p.model3Saved
+		p.model3Saved = nil
+		if err := p.model3Loader.StartGuest(ctx, saved); err != nil {
+			p.model3Loader = nil
+			p.model3GameID = ""
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
 	if standard {
 		o.Polls = 1
 		o.ElapsedNS = int64(last.Sub(start))

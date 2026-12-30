@@ -775,9 +775,11 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/rtl/arm/fes_arm.sv': {'arm'},
             'cores/fes-common/sim/arm/Makefile': {'arm'},
             'cores/fes-common/rtl/m68020/m68020.sv': {'m68020', 'm68882'},
-            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020', 'm68882'},
+            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020', 'm68882', 'fast68k'},
             'cores/fes-common/rtl/m68882/m68882.sv': {'m68882'},
             'cores/fes-common/sim/m68882/fpu.S': {'m68882'},
+            'cores/fes-common/rtl/fast68k/fast68k.sv': {'fast68k'},
+            'cores/fes-common/sim/fast68k/bench.cpp': {'fast68k'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'application', 'pcxt'},
             'cores/fes-common/rtl/fes_video_part_scanlines.v': {'application', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
@@ -1407,6 +1409,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m68030_ram.sv'), ['m68020', 'm68882'])
         self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m68ec030.sv'), ['m68020'])
         self.assertEqual(self.cores('cores/fes-common/rtl/m68882/m68882_engine.sv'), ['m68882'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fast68k/fast68k_mem.sv'), ['fast68k'])
         self.assertEqual(self.cores('cores/fes-common/sim/m68070/m68070_bench.h'), ['m68070'])
         self.assertEqual(self.cores('scripts/fes_68070_oracle.py'), ['m68070'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
@@ -1445,6 +1448,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
                    'm68000': ['cores/fes-common/sim/m68000/Makefile'],
                    'm68020': ['cores/fes-common/sim/m68020/Makefile'],
                    'm68882': ['cores/fes-common/sim/m68882/Makefile'],
+                   'fast68k': ['cores/fes-common/sim/fast68k/Makefile'],
                    'arm': ['cores/fes-common/sim/arm/Makefile']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():

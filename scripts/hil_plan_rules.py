@@ -258,6 +258,8 @@ RULES = [
     # kit_software.py stages bundled objects for the host. Its catalog
     # objects can also be installed separately on an existing system.
     ('scripts/bundled_firmware.py', 'overlay', 'kit-go+host'),
+    # kit_software.py compiles this reader into the kit software bundle.
+    ('scripts/pc386_native_capture_reader.c', 'overlay', 'kit-go+host'),
     ('sources/misteross/toolchain.lock', 'overlay', 'core:ALL'),
     ('sources/misteross/toolchains/*.lock', 'overlay', 'core:{lock}'),
     # The shared SDRAM controller's packaged consumers (#2451): the DE10 RAM
