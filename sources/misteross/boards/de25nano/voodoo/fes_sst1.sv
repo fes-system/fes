@@ -480,7 +480,7 @@ module fes_sst1 (
     logic [255:0] draw_data;
     logic [31:0] draw_be;
     assign mem_valid = !reset && (draw_valid || posting);
-    assign mem_read = !reset && draw_read;
+    assign mem_read = draw_read; // Direction is only sampled with mem_valid.
     assign mem_addr = posting ? upload_line : draw_addr;
     assign mem_data = posting ? upload_data : draw_data;
     assign mem_be = posting ? upload_be : draw_be;
