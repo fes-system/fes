@@ -130,7 +130,7 @@ func TestFolderReplacedAfterItWasListedAheadStopsTheWalk(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := foldersTree(t)
 			traversal := newScannerTraversalFS(t.Context(), root)
-			traversal.ahead = newFoldersAhead(t.Context(), 2, traversal.list)
+			traversal.ahead = newFoldersAhead(t.Context(), 2, traversal.list, Scanner{}.foldersLeftOut(Root{}))
 			defer traversal.ahead.stop()
 			for _, folder := range []string{".", "A"} {
 				if _, err := traversal.ReadDir(folder); err != nil {

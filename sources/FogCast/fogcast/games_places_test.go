@@ -297,3 +297,18 @@ func (f *placesFixture) listedFiles() int {
 	list, _ := f.ListGamesPlaces()
 	return list.Places[0].Files
 }
+
+// A host that stops while it tries an offline place again stops at once.
+func TestGamesPlacesStopWhileAnOfflinePlaceIsDue(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone")
+	p := &gamesPlaces{fixed: missing, quiet: func() bool { return false }, live: map[string]*livePlace{missing: {state: "offline", due: time.Now()}}, again: map[string]bool{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan struct{})
+	go func() { p.run(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still listing the place")
+	}
+}
