@@ -665,7 +665,14 @@ local function move_games(dx, dy)
     return true
   end
   if area == "rail" then
-    if dx > 0 then rail_action_i = nil area = "shelf" return true end
+    if dx > 0 then
+      -- An empty shelf has nothing to highlight (an empty Search, a class
+      -- with no games): the highlight stays on the filter.
+      if #page.games == 0 then return true end
+      rail_action_i = nil
+      area = "shelf"
+      return true
+    end
     local cur = rail_action_i or filter_i
     if dy < 0 and cur == 1 then
       rail_action_i = nil
