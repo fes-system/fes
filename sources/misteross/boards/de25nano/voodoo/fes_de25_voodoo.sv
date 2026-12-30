@@ -287,7 +287,9 @@ module fes_de25_voodoo #(
     assign feed_writeresponsevalid = feed_return && feed_is_write;
     assign feed_readdatavalid = feed_return && !feed_is_write;
     assign feed_response = {feed_result[32],1'b0};
-    assign feed_readdata = feed_result[31:0];
+    // The upstream bridge can discard Avalon response codes. Never
+    // expose stale register data on a failed read, even in that case.
+    assign feed_readdata = feed_result[32] ? 32'd0 : feed_result[31:0];
 
     always @(posedge clk_sys) begin
         feed_reply_sync <= {feed_reply_sync[0],feed_ack};

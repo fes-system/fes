@@ -281,7 +281,10 @@ struct FeedBus {
                 "missing feed response", 80);
         check(!d.feed_waitrequest, "access remained blocked");
         bool ok = d.feed_response == 0;
-        if (!write) word = d.feed_readdata;
+        if (!write) {
+            word = d.feed_readdata;
+            check(ok || !word, "failed read leaked register data");
+        }
         return ok;
     }
     bool read(unsigned offset, uint32_t& word) { return access(offset, false, word); }
@@ -303,6 +306,8 @@ static void live(const std::string& path, bool fifty) {
     b.reset(fifty);
     FeedBus bus{b};
     check(bus.get(0)==sst1::identity && bus.get(4)==0, "feed active in reset");
+    uint32_t rejected = ~0u;
+    check(!bus.access(0, false, rejected, 1) && !rejected, "partial read exposed identity");
     b.start();
     b.until([&]{return b.ram.bursts>50;}, "no scanout");
     check(bus.get(4)==2048, "wrong initial credit");
