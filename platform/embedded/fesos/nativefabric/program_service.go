@@ -27,6 +27,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
 	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
@@ -157,6 +158,9 @@ type programService struct {
 	mpu401Server   *mpu401.Service
 	pc386NetServer *pc386net.Service
 	pc386NetHost   atomic.Pointer[func() pc386net.HostNet]
+	model3Loader   *model3loader.Loader
+	model3Saved    *model3loader.Persistence
+	model3GameID   string
 	saveMemory     *saveMemory
 
 	prShellStore          *prshell.Store
@@ -187,8 +191,9 @@ type programService struct {
 	pendingZX81Frozen    bool
 	pendingMu            sync.Mutex
 	pendingFlushMu       sync.Mutex
-	pendingCoreCaptures  []pendingCoreCapture
-	pendingMediaCaptures []pendingMediaCapture
+	pendingCoreCaptures   []pendingCoreCapture
+	pendingMediaCaptures  []pendingMediaCapture
+	pendingModel3Captures []pendingModel3Capture
 	mediaUnits           [cg.FesCoreMediaUnitCount]programMediaUnitState
 	skipPersistence   bool
 	devMode           bool
@@ -238,6 +243,7 @@ type LibraryLaunchOptions struct {
 	CD         *StagedCDLaunch
 	Midi       *StagedMidiLaunch
 	Net        *protocol.NetSettings
+	Model3     *StagedModel3Launch
 }
 
 // SetPC386NetHost registers the dynamic host-network provider for DE25 pc386
@@ -336,12 +342,14 @@ func (p *programService) flushPendingPersistenceLocked(ctx context.Context) erro
 	p.pendingMu.Lock()
 	cores := append([]pendingCoreCapture(nil), p.pendingCoreCaptures...)
 	media := append([]pendingMediaCapture(nil), p.pendingMediaCaptures...)
+	m3 := append([]pendingModel3Capture(nil), p.pendingModel3Captures...)
 	p.pendingMu.Unlock()
-	if len(cores) == 0 && len(media) == 0 {
+	if len(cores) == 0 && len(media) == 0 && len(m3) == 0 {
 		return nil
 	}
 	var remCores []pendingCoreCapture
 	var remMedia []pendingMediaCapture
+	var remM3 []pendingModel3Capture
 	var firstErr error
 	for _, c := range cores {
 		var saveErr error
@@ -366,11 +374,21 @@ func (p *programService) flushPendingPersistenceLocked(ctx context.Context) erro
 			}
 		}
 	}
+	for _, c := range m3 {
+		saveErr := p.store.SaveModel3Persistence(ctx, c.gameID, c.saved)
+		if saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+			remM3 = append(remM3, c)
+			if firstErr == nil {
+				firstErr = saveErr
+			}
+		}
+	}
 	p.pendingMu.Lock()
 	p.pendingCoreCaptures = remCores
 	p.pendingMediaCaptures = remMedia
+	p.pendingModel3Captures = remM3
 	p.pendingMu.Unlock()
-	if len(remCores) == 0 && len(remMedia) == 0 {
+	if len(remCores) == 0 && len(remMedia) == 0 && len(remM3) == 0 {
 		p.viewMu.Lock()
 		if p.view.State == ProgramReady {
 			p.view.Error = ""
@@ -582,7 +600,7 @@ func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
 	if p.coreV2Active {
 		return p.coreV2Capabilities&cg.FesCoreCapabilityInputGamepad != 0
 	}
-	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.view.Identity.CoreID == protocol.DreamcastCore
+	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.model3Loader != nil || p.view.Identity.CoreID == protocol.DreamcastCore || p.view.Identity.CoreID == protocol.Model3Core
 }
 
 // KeyboardUsesEvents reports whether the active running session accepts keyboard
@@ -751,6 +769,12 @@ func (p *programService) fail(err error) error {
 		_ = p.ataServer.Stop(ctx)
 		cancel()
 		p.ataServer = nil
+	}
+	if p.model3Loader != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, stopErr := p.stopModel3(ctx, false)
+		err = errors.Join(err, stopErr)
+		cancel()
 	}
 	if p.pc386NetServer != nil {
 		p.pc386NetServer.Stop()
@@ -1022,8 +1046,11 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	execTimeout := controlTimeout
 	if prog := plan.state.program; prog != nil && prog.standardCore && (len(prog.firmware) > 0 || len(prog.tape) > 0 || len(prog.disk) > 0 ||
-		(p.launchOptions != nil && (p.launchOptions.ATADisk != nil || len(p.launchOptions.Floppies) > 0 || p.launchOptions.CD != nil))) {
+		(p.launchOptions != nil && (p.launchOptions.ATADisk != nil || len(p.launchOptions.Floppies) > 0 || p.launchOptions.CD != nil || p.launchOptions.Model3 != nil))) {
 		execTimeout = 30 * time.Second
+		if p.launchOptions != nil && p.launchOptions.Model3 != nil {
+			execTimeout = 120 * time.Second
+		}
 		if len(prog.tape) > 0 {
 			if tb, tbErr := standardMediaTransferBudget(prog.media0Format, len(prog.tape), p.limits.Timeout); tbErr == nil && tb+controlTimeout > execTimeout {
 				execTimeout = tb + controlTimeout
@@ -1208,6 +1235,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.publish(view)
 	finishTimeout := 5 * time.Second
 	if !p.skipPersistence {
+		if p.model3Loader != nil {
+			finishTimeout = 30 * time.Second
+		}
 		for u := 0; u <= 2; u++ {
 			if p.mediaUnits[u].mounted && !p.mediaUnits[u].writeProtected {
 				finishTimeout = 30 * time.Second
@@ -1249,6 +1279,16 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		data    []byte
 	}
 	var capturedCanonical [cg.FesCoreMediaUnitCount]capturedCanonicalMedia
+	var capturedModel3GameID string
+	var capturedModel3Saved *model3loader.Persistence
+	// Model 3 requires execution to remain outside reset while capturing EEPROM.
+	if p.model3Loader != nil {
+		var stopErr error
+		capturedModel3GameID, capturedModel3Saved, stopErr = p.stopModel3(control, true)
+		if stopErr != nil {
+			return ComputerObservation{}, p.fail(stopErr)
+		}
+	}
 	if p.computer != nil && !p.closed {
 		if m := p.computer.MisterShell(); m != nil {
 			if qErr := m.Quiesce(control); qErr != nil {
@@ -1543,6 +1583,17 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				}
 			}
 		}
+		if capturedModel3Saved != nil && capturedModel3GameID != "" {
+			if saveErr := p.store.SaveModel3Persistence(control, capturedModel3GameID, capturedModel3Saved); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+					return observed, p.fail(errors.Join(saveErr, leaseErr))
+				}
+				p.enqueuePendingModel3Capture(capturedModel3GameID, capturedModel3Saved)
+				if firstSaveErr == nil {
+					firstSaveErr = saveErr
+				}
+			}
+		}
 		view.State = ProgramReady
 		if firstSaveErr != nil {
 			view.Error = firstSaveErr.Error()
@@ -1567,6 +1618,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				if len(capturedMedia[u]) > 0 && capturedMediaKeys[u] != "" {
 					_ = p.store.SaveMedia(control, capturedMediaKeys[u], capturedMedia[u])
 				}
+			}
+			if capturedModel3Saved != nil && capturedModel3GameID != "" {
+				_ = p.store.SaveModel3Persistence(control, capturedModel3GameID, capturedModel3Saved)
 			}
 			if err := p.store.Quiesce(); err != nil {
 				return observed, p.fail(err)
@@ -1677,6 +1731,12 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 				return nil
 			}
 			return d.pad(dreamcastInput(mask, stick), nil)
+		}
+		if p.model3Loader != nil {
+			if port > 1 {
+				return nil
+			}
+			return p.model3Loader.ApplyController(port, mask, stick)
 		}
 		if m := p.computer.MisterShell(); m != nil {
 			if port != 0 {

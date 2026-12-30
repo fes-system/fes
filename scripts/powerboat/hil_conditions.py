@@ -405,7 +405,7 @@ def _start_time(pid: int) -> str | None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--kit", required=True, help="the kit's name for kssh, such as A, B, D25 or CBL")
+    parser.add_argument("--kit", required=True, help="the kit's name for kssh, such as A, B, D25, CBL, or a joined kit's short name")
     parser.add_argument("--out", required=True, type=Path, help="directory for samples.jsonl and conditions.json")
     parser.add_argument("--while-pid", required=True, type=int, help="record until this process ends")
     args = parser.parse_args(argv)

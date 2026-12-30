@@ -1213,7 +1213,7 @@ int main(int argc, char** argv) {
     const uint32_t base = 0x00a00000u + uint32_t(committed_slot) * 0x00200000u;
     const uint32_t tr = base + 0x00200000u - 64u;
     const uint32_t dims = read_u32(ddr, tr + 4u);
-    const uint32_t w = dims & 0xffffu, h = dims >> 16;
+    const uint32_t w = dims & 0x3ffu, h = (dims >> 16) & 0x3ffu;
     if (w != 320u || h != 240u) fail("pong FVI1 dimensions mismatch", tick);
     if (read_u32(ddr, base + 0x1ff800u + 4u) != 0x00ffffffu) fail("pong palette[1] not white", tick);
     uint64_t nz = 0;

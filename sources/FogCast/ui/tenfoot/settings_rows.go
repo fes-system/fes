@@ -888,6 +888,12 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		}
 		return backWord(kind) + " " + leave
 	}
+	if strings.HasPrefix(id, storageSavedRowPrefix) {
+		if a.settingsConfirm == id {
+			return settingsActionHint(kind, "delete this program", "Up/Down cancel", leave)
+		}
+		return settingsActionHint(kind, "delete", "", leave)
+	}
 	return settingsDefaultHint(kind, leave)
 }
 

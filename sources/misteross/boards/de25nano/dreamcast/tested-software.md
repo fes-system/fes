@@ -27,24 +27,30 @@ See [README.md](README.md) for build and packaging instructions.
 
 ### Proven controlled gameplay
 
-| Title | Region / Code | Verified kits | Evidence summary |
-| --- | --- | --- | --- |
-| Cannon Spike | USA / Katana | `de25-461`, `de25-j8g` | Character select (`Shiba → Cammy`), 4-way movement, attacks (`score 0 → 2500`), HP drop (`10 → 3`), `PAUSE` vs idle `Shiba` (`0`, full HP). |
-| Street Fighter III: Double Impact | USA / `T1210N` | `de25-j8g` | ~58–60 fps 1:1 scanout; `Ryu → Dudley` / `II Rolling Thunder`, camera scroll, `score 1600`, frozen `PAUSE` (`79`) vs idle `Ryu` (`00`). |
-| Street Fighter III: 3rd Strike | USA / `T1213N` | `de25-461` | `Alex → Makoto` / `II Abare-Tosanami`, movement, camera scroll, blocking, meter gain, frozen `1P PAUSE` (`90` vs idle `82`). |
-| Power Stone 2 | USA / `T1211N` | `de25-461` | `Falcon → Ayame`, 3D stage combat (`500` coin burst), frozen `1P PAUSE` vs idle `Falcon` (`0G`). |
-| Dynamite Cop! | USA / `MK-51013` | `de25-461` | `Bruno → Jean Ivy`, 3D ship-deck combat (`DEKA SCORE 30`, ~75% HP), frozen `PAUSE` vs idle `Bruno` (`0000000`, ~15% HP). Minor doubled glyph in player name bar. |
-| WWF Royal Rumble | USA / `T10005N` | `de25-461` | `Stone Cold → Mankind` (`w/ The Rock`), Partner Attack Select, 3D `STAGE 1` arena (`Mankind vs Tazz`), and `1P PAUSE` frozen at `02:59` vs idle `Stone Cold` (`02:57`). |
-| Virtua Fighter 3tb | USA / `MK-51001` | `de25-461` | Team `AKIRA / LAU / SHUN` vs `AKIRA / LAU / JEFFRY` in Dojo `STAGE 1` (damage both sides) and `PLAYER 1 PAUSE` frozen at `11"39` (byte-identical ×3) vs idle default `AKIRA ×3` vs `SHUN / LAU / JEFFRY` on river-raft `STAGE 1`. Minor brief HUD font shimmer. |
+`Rough FPS` measures unpaused active-combat `Δframe / Δt` from passive ARM `meter.csv` at `~59.8–60.0 Hz` scanout with performance mode off (`DE25_QUIET=0`); values in parentheses show the 10 s bucket range.
+
+| Title | Region / Code | Verified kits | Rough FPS | Evidence summary |
+| --- | --- | --- | --- | --- |
+| Cannon Spike | USA / Katana | `de25-461`, `de25-j8g` | `20.2` (`18.6–22.6`) | Character select (`Shiba → Cammy`), 4-way movement, attacks (`score 0 → 2500`), HP drop (`10 → 3`), `PAUSE` vs idle `Shiba` (`0`, full HP). |
+| Street Fighter III: Double Impact | USA / `T1210N` | `de25-j8g` | `58.4` (`52.8–59.9`) | `Ryu → Dudley` / `II Rolling Thunder`, camera scroll, `score 1600`, frozen `PAUSE` (`79`) vs idle `Ryu` (`00`). |
+| Street Fighter III: 3rd Strike | USA / `T1213N` | `de25-461` | `21.0` (`19.4–25.2`) | `Alex → Makoto` / `II Abare-Tosanami`, movement, camera scroll, blocking, meter gain, frozen `1P PAUSE` (`90` vs idle `82`). |
+| Power Stone 2 | USA / `T1211N` | `de25-461` | `26.6` (`24.6–28.3`) | `Falcon → Ayame`, 3D stage combat (`500` coin burst), frozen `1P PAUSE` vs idle `Falcon` (`0G`). |
+| Dynamite Cop! | USA / `MK-51013` | `de25-461` | `23.9` (`20.1–30.0`) | `Bruno → Jean Ivy`, 3D ship-deck combat (`DEKA SCORE 30`, ~75% HP), frozen `PAUSE` vs idle `Bruno` (`0000000`, ~15% HP). Minor doubled glyph in player name bar. |
+| WWF Royal Rumble | USA / `T10005N` | `de25-461` | `9.3` (`7.2–13.9`) | `Stone Cold → Mankind` (`w/ The Rock`), Partner Attack Select, 3D `STAGE 1` arena (`Mankind vs Tazz`), and `1P PAUSE` frozen at `02:59` vs idle `Stone Cold` (`02:57`). |
+| Virtua Fighter 3tb | USA / `MK-51001` | `de25-461` | `19.9` (`19.8–20.0`) | Team `AKIRA / LAU / SHUN` vs `AKIRA / LAU / JEFFRY` in Dojo `STAGE 1` (damage both sides) and `PLAYER 1 PAUSE` frozen at `11"39` (byte-identical ×3) vs idle default `AKIRA ×3` vs `SHUN / LAU / JEFFRY` on river-raft `STAGE 1`. Minor brief HUD font shimmer. |
+| Power Stone | USA / `T1201N` | `de25-j8g`, `de25-cbl` | `20.2` (`19.1–22.1`) | `FALCON vs ROUGE` desert temple arena (`ACTION!`, `2 HIT` knockdown), `PAUSE 1P` frozen at `80` vs idle default `FALCON vs FALCON` London fountain plaza (`96 → 91`, no Pause). Minor translucent green grid tile artifact at bottom-center in discovery run. |
+| Giga Wing | USA / `T1209N` | `de25-j8g`, `de25-cbl` | `28.6` (`25.2–29.9`) | Green ship picked on volcano stage vs magenta `RAIJIN` (`score 1,030,260`, `×400`, bomb `B x1`), `1P PAUSE` (`SCREEN SETUP`, alternating cursor frames) vs idle default magenta ship on river/canyon stage (`0` score, `B x2`, `CONTINUE? 6`). |
+| Street Fighter Alpha 3 | USA / `T1203N` | `de25-j8g`, `de25-461`, `de25-cbl` | `29.8` (`29.7–30.0`) | Picked `CODY` vs `SAGAT` (`A-ISM`, `score 300`, damage on both sides), `1P PAUSE` frozen at `72` (`×3`) vs idle default `RYU` vs `DHALSIM` (`0` score, timer `72 → 68`, no Pause). |
 
 ### Playable menus / partial gameplay
 
 | Title | Region / Code | Verified kits | Evidence summary |
 | --- | --- | --- | --- |
 | Marvel vs. Capcom | USA / `T1202N` | `de25-j8g`, `de25-cbl` | Character select (`Ryu → Zangief`), Manual/Easy and Normal/Turbo menus, active Round 1 (`FIRST ATTACK`), frozen `1P PAUSE`. Paired idle-vs-active proof pending. |
-| Street Fighter Alpha 3 | USA / `T1203N` | `de25-j8g`, `de25-461` | Crisp `PLAYER SELECT`, `A-ISM`, `Turbo 2`, Stage 1 combat (`RYU vs GEN`, `SCORE 1700`, `2 HIT`, `LV 3 MAX`), and `1P PAUSE` (`92` in discovery run). Paired fighter-select delta + Pause proof pending. |
-| Power Stone | USA / `T1201N` | `de25-j8g` | Crisp 3D arena combat (`FALCON vs JACK`, `7 HIT` transformation attack, destructible props) and `PAUSE 1P` (`97` / `83`). Minor translucent green grid tile artifact at bottom-center. Paired idle-vs-active proof pending. |
-| Giga Wing | USA / `T1209N` | `de25-j8g` | Clean pilot intro, Stage 1 shmup combat (`RF OK`, bombs `B x2`), and `SCREEN SETUP` pause menu. Paired idle-vs-active proof pending. |
+| Virtua Tennis | USA / `MK-51054` | `de25-cbl` | Crisp 3D court (`Courier vs Haas`, `AUSTRALIA CHALLENGE`, `1ST ROUND`), serve toss/power meter, and `PAUSE 1P` (`Continue / Main Menu`); `~10.1–12.0 fps` in discovery court view. Paired proof pending. |
+| Virtua Striker 2 | USA / `MK-51028` | `de25-cbl` | Crisp stadium/crowd (`1P JAPAN vs COM ITALY`), live match (`02:00 → 01:59 → 01:50`), and frozen `1P PAUSE` (`PLAY / TEAM SELECT / RESET`); `~14.3–20.1 fps` in match. Minor bottom HUD formation font texture artifact. Paired proof pending. |
+| Jet Grind Radio | USA / `MK-51058` | `de25-cbl` | Clean cel-shaded Gum tutorial dialog, live skating in `SHIBUYA-CHO` (sparks, pedestrians, cars), and Pause map (`100.00`, `BGM VOLUME`, `Back to THE GAME`); `~10.0–17.4 fps` in tutorial. Paired proof pending. |
+| Marvel vs. Capcom 2 | USA / `T1212N` | `de25-cbl` | Clean Mode Menu (`ARCADE MODE`) and rotating 3D Character Select globe (`Ruby Heart` picked, `ASSIST TYPE SELECT`, `~19.9–20.0 fps`). Active combat proof pending tuned 3-character select schedule. |
 | Project Justice | USA / `T1219N` | `de25-j8g` | Clean 3D `SCORE RANKING`, Title, `MODE SELECT`, and `CHARACTER SELECT` (`BATSU / TAIYO H.S.`). Arena combat pending longer run. |
 | Giga Wing 2 | USA / `T1222N` | `de25-461` | Menu → fighter (`Kart / Kingfisher`), `Reflect Type` submenu (`Reflect Laser`), and live Stage 1 bullet-hell combat (`RB OK`, bullet curtains, boss wing, pickups, `CONTINUE? 7`). Paired active-vs-idle Stage 1 + Pause proof pending. |
 | NFL Blitz 2000 | USA / `T-9703N` | `de25-j8g` | Clean `MPEG Sofdec`, `PLAYERS INC`, 3D Title (`PRESS START`), `LOADING`, and crisp 3D football field (`TEAM 2 (BUCCANEERS) RECEIVES BALL`, `DEMO MODE`). Active gameplay proof pending tuned menu schedule. |

@@ -181,7 +181,8 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 		h.input_mode != FesDe25Model3LoaderInputModeBassUpright &&
 		h.input_mode != FesDe25Model3LoaderInputModeSoccer &&
 		h.input_mode != FesDe25Model3LoaderInputModeVehicleShift4 &&
-		h.input_mode != FesDe25Model3LoaderInputModeVehicleShiftUpDown)
+		h.input_mode != FesDe25Model3LoaderInputModeVehicleShiftUpDown &&
+		h.input_mode != FesDe25Model3LoaderInputModeAnalogGun)
 		return {ErrorCode::invalid_request, "unsupported model3 input mode", "admission"};
 	if (h.stepping != FesDe25Model3LoaderStepping10 &&
 		h.stepping != FesDe25Model3LoaderStepping15)
@@ -425,6 +426,43 @@ Model3InputWords EncodeModel3Input(
 			(static_cast<std::uint32_t>(accel) << 8) |
 			(static_cast<std::uint32_t>(brake) << 16) |
 			(static_cast<std::uint32_t>(ch3) << 24);
+	} else if (input_mode == FesDe25Model3LoaderInputModeAnalogGun) {
+		// Positional analog gun mapping (e.g. The Lost World: Jurassic Park).
+		// DE25 FesOS parity tracked in fes-system/fes#1715 / #1667 (ADR 0018).
+		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2 (active-low)
+		//   in_p1/p2:  b0=Shoot/Trigger (A or R), b1=Reload (B or L) (active-low)
+		//   adc_lo:    ch0=P1 X, ch1=P1 Y, ch2=P2 X, ch3=P2 Y (0x00..0xFF, 0x80 center)
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u); // P1 Select -> Coin1
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u); // P1 Start -> Start1
+		if (p2_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x02u); // P2 Select -> Coin2
+		if (p2_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x20u); // P2 Start -> Start2
+		if (p1_buttons & (0x10u | kModel3InputR)) p1 &= static_cast<std::uint8_t>(~0x01u); // P1 Shoot
+		if (p1_buttons & (0x20u | kModel3InputL)) p1 &= static_cast<std::uint8_t>(~0x02u); // P1 Reload
+		if (p2_buttons & (0x10u | kModel3InputR)) p2 &= static_cast<std::uint8_t>(~0x01u); // P2 Shoot
+		if (p2_buttons & (0x20u | kModel3InputL)) p2 &= static_cast<std::uint8_t>(~0x02u); // P2 Reload
+
+		std::uint8_t p1_x = static_cast<std::uint8_t>(base_adc_lo & 0xFFu);
+		if (stick_x != 0) p1_x = StickToAdc(stick_x);
+		else if (p1_buttons & 0x04u) p1_x = 0x00u; // Left
+		else if (p1_buttons & 0x08u) p1_x = 0xFFu; // Right
+
+		std::uint8_t p1_y = static_cast<std::uint8_t>((base_adc_lo >> 8) & 0xFFu);
+		if (stick_y != 0) p1_y = StickToAdc(stick_y);
+		else if (p1_buttons & 0x01u) p1_y = 0x00u; // Up
+		else if (p1_buttons & 0x02u) p1_y = 0xFFu; // Down
+
+		std::uint8_t p2_x = static_cast<std::uint8_t>((base_adc_lo >> 16) & 0xFFu);
+		if (p2_buttons & 0x04u) p2_x = 0x00u;
+		else if (p2_buttons & 0x08u) p2_x = 0xFFu;
+
+		std::uint8_t p2_y = static_cast<std::uint8_t>((base_adc_lo >> 24) & 0xFFu);
+		if (p2_buttons & 0x01u) p2_y = 0x00u;
+		else if (p2_buttons & 0x02u) p2_y = 0xFFu;
+
+		out.adc_lo = static_cast<std::uint32_t>(p1_x) |
+			(static_cast<std::uint32_t>(p1_y) << 8) |
+			(static_cast<std::uint32_t>(p2_x) << 16) |
+			(static_cast<std::uint32_t>(p2_y) << 24);
 	} else {
 		// VF3 active-low 315-5649 mapping:
 		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2

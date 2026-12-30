@@ -154,3 +154,26 @@ func TestGameInfoFollowsTheFavouritesCopy(t *testing.T) {
 		stepUntil(t, r, func(f Frame) bool { return frameHas(f, want) })
 	}
 }
+
+// Right from Search's filter with nothing typed keeps the highlight on the
+// filter: the empty shelf has no game to take it.
+func TestHomeEmptySearchKeepsTheHighlightOnTheFilter(t *testing.T) {
+	opts, _ := scaleOptions(t, 1280, 720)
+	r := newRoom(t, examplePack(t, "example.home"), opts)
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "1-10 of 4000") })
+	r.Input("left")
+	r.Input("up")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Type a title to find it on every system.") })
+	if d := r.Destination(); d.Label != "Search" {
+		t.Fatalf("Search's filter = %+v", d)
+	}
+	r.Input("right")
+	r.Step(r.last)
+	if d := r.Destination(); d.Label != "Search" {
+		t.Fatalf("right from an empty Search moved the highlight to %+v", d)
+	}
+}

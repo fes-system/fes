@@ -667,7 +667,8 @@ Sega Model 3 Step 1.0 and Step 1.5 sets follow the same MAME zip pattern under t
 `vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and the
 Step 1.5 *Virtua Striker 2* (`vs215`, `vs215o`, `vs29815`, `vs29915`),
 *Scud Race* / *Scud Race Plus* (`scud`, `scudau`, `scuddx`, `scuddxo`,
-`scudplus`, `scudplusa`), and *Le Mans 24* (`lemans24`) sets, and
+`scudplus`, `scudplusa`), *Le Mans 24* (`lemans24`), and *The Lost World:
+Jurassic Park* (`lostwsga`, `lostwsgp`) sets, and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
 mode, stepping at offset `36..40` where `0` is Step 1.0 and `1` is Step 1.5,
 initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping region
@@ -944,7 +945,8 @@ holds a 256 KiB image twice. A CD32's firmware is two files, its Kickstart and
 its extended ROM, which the host joins; they may lie in a BIOS
 folder of the CD32 or of the other Amigas. An Amiga with a hard disk and Kickstart 2.0 or
 newer also starts WHDLoad packages from its games folder: a `.lha`, a zip with
-one, or a zip of the game's files (one with a `.slave` in it). For these the
+one, or a zip of the game's files (one with a `.slave` in it). A package may be
+up to 128 MiB (`romsource.MaxPackageBytes`), not the 32 MiB of ordinary files. For these the
 host makes a small bootable hard disk image with the game, WHDLoad and the one
 Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
 WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
@@ -4485,7 +4487,16 @@ by later imports and the file does not shrink. Tenfoot's Settings → Storage
 calls these routes. `DELETE /api/v1/library/storage/unused-media/{id}` removes
 one object by its media ID (the SHA-256 of its bytes) under the same rule: an
 object in use or imported in the last 15 minutes is refused as `BUSY` (409),
-an unknown one as `ROM_NOT_FOUND` (404). FesOS doesn't serve it. None of them are exposed by the paired-launcher or source
+an unknown one as `ROM_NOT_FOUND` (404). FesOS doesn't serve it.
+`GET /api/v1/library/storage/zx81-saves` lists every program a ZX81 SAVE kept
+(`zx81_saves`), newest first, with its machine's title, and `DELETE
+/api/v1/library/storage/zx81-saves/{game_id}/{media_id}` forgets one under the
+same lifecycle admission: the row goes, and its bytes go in the same
+transaction when nothing else references them and they are past the 15-minute
+import grace (otherwise they stay for unused-media cleanup). An unknown save is
+`ROM_NOT_FOUND` (404). Settings › Storage shows one row per saved program
+(machine and size); A asks once more on the row and only the second A deletes
+it. None of them are exposed by the paired-launcher or source
 listeners.
 
 ### Kit games page
@@ -5679,7 +5690,14 @@ transaction; SHA identity, declared length and cancellation are checked before
 atomic metadata/chunk publication. Schema 8 stores new objects in 64 KiB chunks,
 retaining schema 7 inline objects. Reads verify contiguous chunk order, size and
 digest; launch receives a verified private snapshot, never a live database
-cursor. Failed imports and closed snapshots remove temporary files. Backups
+cursor. A snapshot of up to 64 MiB is a file in the temporary directory, which
+is in RAM on a kit. A larger one (a hard disk or CD image) is a file in
+`<catalog>.media`, beside the database, so importing or launching such an image
+needs that directory to be writable and the image's size free on its disk for
+as long as the snapshot is open. Making the image of a WHDLoad game takes the
+same again beside the database. Failed imports and closed snapshots remove
+temporary files. Those outside the temporary directory lose their name as soon
+as they are open, where the system allows it, so a crash leaves none. Backups
 still cover a single catalog database, not a second persistent asset directory.
 Interrupted import reads preserve cancellation and deadline errors through the
 service boundary rather than classifying them as invalid media.
@@ -7429,8 +7447,8 @@ Settings › Firmware lists, after the catalog families, each system in
 `protocol.SystemBIOSes` whose core is installed (`system-bios-<system>`), with
 the files the host reads from its games folder's `BIOS` folder and the games
 page's address. Settings › Storage names its rows by what they hold (Card
-space, Files FES keeps, Files nothing uses, Data partition, Games page, Games
-page PIN), each with its own words. A row's own description, where it has one,
+space, Files FES keeps, Files nothing uses, one row per saved ZX81 program,
+Data partition, Games page, Games page PIN), each with its own words. A row's own description, where it has one,
 replaces the section's in the left pane.
 
 `example.catalog` (**Get More**) draws in the retro look with
@@ -7509,7 +7527,10 @@ release with the installed cores that run it (a core-package release's own
 last read it (`fogcast.Service.ArcadeCoreOf`, no file read per request), so
 each arcade set offers only its own core; else every core whose catalog
 `system` is the release's system) and remembers the core last picked per
-system in the room's store.
+system in the room's store. A scanned game's row carries `file_name` (the
+base name of its path in its games folder); when one game sits in two
+folders, so two of Game info's rows name the same core, each row adds its
+file name.
 
 ### Managed native pc386 recordings
 
