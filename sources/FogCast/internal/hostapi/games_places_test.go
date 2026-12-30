@@ -9,11 +9,13 @@ import (
 
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/internal/usbgames"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type fakeGamesPlaces struct {
+	places    []fogcast.GamesPlace
 	drives    []usbgames.Drive
 	forgotten []string
 }
@@ -52,9 +54,31 @@ func (f *fakeGamesPlaces) SystemBIOSFiles(protocol.System, protocol.SystemBIOSPa
 	return nil
 }
 
+func (f *fakeGamesPlaces) ListGamesPlaces() (fogcast.GamesPlaces, error) {
+	return fogcast.GamesPlaces{Places: f.places, Offers: []string{}}, nil
+}
+
+func (f *fakeGamesPlaces) AddGamesPlace(path string) (fogcast.GamesPlaces, error) {
+	if path == "" {
+		return fogcast.GamesPlaces{}, fogcast.ErrGamesPlace
+	}
+	f.places = append(f.places, fogcast.GamesPlace{Path: path, State: "waiting", Systems: []fogcast.GamesPlaceMatched{
+		{MatchedFolder: systems.MatchedFolder{System: "nes", Path: "NES", Files: 3}, RootID: "library-nes"}}})
+	return f.ListGamesPlaces()
+}
+
+func (f *fakeGamesPlaces) RemoveGamesPlace(_ context.Context, path string) error {
+	if len(f.places) == 0 || f.places[0].Path != path {
+		return fogcast.ErrUnknownGamesPlace
+	}
+	f.places = nil
+	return nil
+}
+
 func gamesPlacesClient(t *testing.T, service any) *hostclient.Client {
 	t.Helper()
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/library/places", func(w http.ResponseWriter, r *http.Request) { handleGamesPlaces(w, r, service) })
 	mux.HandleFunc("GET /api/v1/library/usb-drives", func(w http.ResponseWriter, r *http.Request) { handleUSBGameDrives(w, r, service) })
 	mux.HandleFunc("POST /api/v1/library/usb-drives/{id}", func(w http.ResponseWriter, r *http.Request) { handleUseUSBGameDrive(w, r, service) })
 	mux.HandleFunc("DELETE /api/v1/library/usb-drives/{id}", func(w http.ResponseWriter, r *http.Request) { handleForgetUSBGameDrive(w, r, service) })
@@ -101,5 +125,43 @@ func TestGamesPlacesRoutesAnswer501WhereTheHostHasNone(t *testing.T) {
 	var status *hostclient.HTTPStatusError
 	if _, err := client.USBGameDrives(context.Background()); !errors.As(err, &status) || status.StatusCode != http.StatusNotImplemented {
 		t.Fatalf("drives on a desktop host %v", err)
+	}
+}
+
+func TestGamesPlacesAreAddedListedAndRemoved(t *testing.T) {
+	ctx := t.Context()
+	client := gamesPlacesClient(t, &fakeGamesPlaces{})
+	const drive = "/run/fogcast/usb/AAAA/My Games & more"
+	if _, err := client.AddGamesPlace(ctx, drive); err != nil {
+		t.Fatal(err)
+	}
+	list, err := client.GamesPlaces(ctx)
+	if err != nil || len(list.Places) != 1 || list.Places[0].Path != drive || list.Places[0].State != "waiting" {
+		t.Fatalf("places %+v %v", list, err)
+	}
+	if got := list.Places[0].Systems; len(got) != 1 || got[0] != (hostclient.GamesPlaceSystem{System: "nes", Path: "NES", Files: 3, RootID: "library-nes"}) {
+		t.Fatalf("systems %+v", got)
+	}
+	status := func(err error) int {
+		var failed *hostclient.HTTPStatusError
+		if !errors.As(err, &failed) {
+			return 0
+		}
+		return failed.StatusCode
+	}
+	if _, err := client.AddGamesPlace(ctx, ""); status(err) != http.StatusBadRequest {
+		t.Errorf("a place without a folder: %v", err)
+	}
+	if err := client.RemoveGamesPlace(ctx, "/other"); status(err) != http.StatusNotFound {
+		t.Errorf("removing another folder: %v", err)
+	}
+	if err := client.RemoveGamesPlace(ctx, drive); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = client.GamesPlaces(ctx); err != nil || len(list.Places) != 0 {
+		t.Fatalf("places %+v %v", list, err)
+	}
+	if _, err := gamesPlacesClient(t, struct{}{}).GamesPlaces(ctx); status(err) != http.StatusNotImplemented {
+		t.Errorf("a host without places: %v", err)
 	}
 }

@@ -8,6 +8,73 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
+// GamesPlaces is GET /api/v1/library/places: the folders FES keeps looking
+// through for games. Offers are folders that hold several of the player's own
+// games folders and are in no place yet.
+type GamesPlaces struct {
+	Places []GamesPlace `json:"places"`
+	Offers []string     `json:"offers"`
+}
+
+// GamesPlace is one games place and what FES found in it. State is "waiting",
+// "listing", "ready" or "offline". Fixed is set for the card's own folder.
+type GamesPlace struct {
+	Path     string             `json:"path"`
+	Fixed    bool               `json:"fixed,omitempty"`
+	State    string             `json:"state"`
+	Files    int                `json:"files"`
+	ListedAt string             `json:"listed_at,omitempty"`
+	Systems  []GamesPlaceSystem `json:"systems"`
+	Left     []GamesPlaceLeft   `json:"left"`
+	NoCore   []GamesPlaceNoCore `json:"no_core"`
+}
+
+// GamesPlaceSystem is one system's folder in a place, with its path below
+// the place. RootID is the library's games folder with its games, or "" when
+// the player took it out. Loose: its files' type names the system, not its name.
+type GamesPlaceSystem struct {
+	System string `json:"system"`
+	Path   string `json:"path"`
+	Files  int    `json:"files"`
+	Loose  bool   `json:"loose,omitempty"`
+	RootID string `json:"root_id"`
+}
+
+// GamesPlaceLeft is a folder with files FES could not match. System is set
+// when it is named for a system that reads none of them.
+type GamesPlaceLeft struct {
+	Path   string   `json:"path"`
+	System string   `json:"system,omitempty"`
+	Files  int      `json:"files"`
+	Types  []string `json:"types"`
+}
+
+// GamesPlaceNoCore is a folder named for a system FES has no core for.
+type GamesPlaceNoCore struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+}
+
+// GamesPlaces loads GET /api/v1/library/places.
+func (c *Client) GamesPlaces(ctx context.Context) (GamesPlaces, error) {
+	var result GamesPlaces
+	err := c.getJSON(ctx, "/api/v1/library/places", &result)
+	return result, err
+}
+
+// AddGamesPlace makes a folder a games place: FES lists it, adds the systems
+// it finds and keeps them in step. A folder inside a place lists that again.
+func (c *Client) AddGamesPlace(ctx context.Context, path string) (GamesPlaces, error) {
+	var result GamesPlaces
+	err := c.doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/places", map[string]string{"path": path}, &result, http.StatusCreated)
+	return result, err
+}
+
+// RemoveGamesPlace forgets a place and the games folders FES added from it.
+func (c *Client) RemoveGamesPlace(ctx context.Context, path string) error {
+	return c.doJSONStatuses(ctx, http.MethodDelete, "/api/v1/library/places?path="+url.QueryEscape(path), nil, nil, http.StatusNoContent)
+}
+
 // USBGameDrive is a plugged-in USB drive or one the kit uses for games.
 // Path is where it is mounted while Mounted; games folders on it are added
 // with that path.

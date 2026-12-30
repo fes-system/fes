@@ -317,6 +317,9 @@ type Service struct {
 	// firmwareInstallMu one catalog install.
 	firmwareBundledDir string
 	firmwareCatalogDir string
+	// gamesPlaces keeps the library's games folders in step with the places
+	// the player gave FES.
+	gamesPlaces *gamesPlaces
 	// networkShares mounts the remembered network shares on a kit host;
 	// nil elsewhere.
 	networkShares *sharemount.Manager
