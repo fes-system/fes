@@ -319,6 +319,50 @@ func TestModel3AdmissionLoadInputAndPersistence(t *testing.T) {
 		t.Fatalf("expected bad header rejection, got %+v", apiErr)
 	}
 
+	// 5b. Reject Step 2.0, Step 2.1, encrypted 315-5881, and AnalogGun streams at admission on FesOS.
+	for _, tc := range []struct {
+		name string
+		hdr  model3.Header
+	}{
+		{"step20", model3.Header{
+			Version: model3.Version, InputMode: model3.InputModeSoccer, Stepping: model3.Stepping20,
+			InitSysP1: model3.VS2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
+			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
+		}},
+		{"step21-encrypted", model3.Header{
+			Version: model3.Version, InputMode: model3.InputModeSoccer, Stepping: model3.Stepping21, EncryptionKey: 0x29222ac8,
+			InitSysP1: model3.VS2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
+			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
+		}},
+		{"step15-encrypted", model3.Header{
+			Version: model3.Version, InputMode: model3.InputModeSoccer, Stepping: model3.Stepping15, EncryptionKey: 0x29234e96,
+			InitSysP1: model3.VS2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
+			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
+		}},
+		{"step15-analog-gun", model3.Header{
+			Version: model3.Version, InputMode: model3.InputModeAnalogGun, Stepping: model3.Stepping15,
+			InitSysP1: model3.AnalogGunInitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.AnalogGunInitAdcLo, InitAdcHi: model3.DefaultAdcHi,
+			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
+		}},
+	} {
+		hb, err := model3.EncodeHeader(tc.hdr)
+		if err != nil {
+			t.Fatalf("%s EncodeHeader: %v", tc.name, err)
+		}
+		unsupImg := append(hb, payload...)
+		unsupSum := sha256.Sum256(unsupImg)
+		unsupSHA := hex.EncodeToString(unsupSum[:])
+		if _, err := store.StageDiskImage(ctx, unsupSHA, int64(len(unsupImg)), bytes.NewReader(unsupImg)); err != nil {
+			t.Fatalf("%s StageDiskImage: %v", tc.name, err)
+		}
+		if _, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(m3Pkg)), bytes.NewReader(m3Pkg), req.PackageID, protocol.LibraryMachineBinding{
+			GameID:      tc.name,
+			Model3Image: unsupSHA,
+		}); apiErr == nil || apiErr.Code != protocol.CodeUnsupportedOperation || apiErr.Phase != "admission" {
+			t.Fatalf("%s expected CodeUnsupportedOperation/admission rejection, got %+v", tc.name, apiErr)
+		}
+	}
+
 	// 6. Stage valid image, launch, verify region+mirror loaded, route P1/P2 input, save on Stop.
 	if _, err := store.StageDiskImage(ctx, imgSHA, int64(len(img)), bytes.NewReader(img)); err != nil {
 		t.Fatal(err)
