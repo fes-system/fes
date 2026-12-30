@@ -45,7 +45,7 @@ grep -Fq 'for stale_dir in "$runtime_root/cores"; do' "$verify_script"
 ! grep -Fq '"$runtime_root/selections"' "$verify_script"
 grep -Fq 'fes.pong' "$container_script"
 grep -Fq 'fes.zx81' "$container_script"
-grep -Fq 'fes.coleco' "$container_script"
+grep -Fq 'fes.c64' "$container_script"
 ! grep -Eq 'NATIVE_RUNTIME_MEGADRIVE_FILE|NATIVE_RUNTIME_MEGADRIVE_SELECTION_FILE|PONG_RBF_BUNDLE|SNES_RBF_BUNDLE|NES_RBF_BUNDLE' \
   "$build_script" "$container_script" "$verify_script"
 
@@ -926,7 +926,7 @@ unset TARGET_IMAGE_BUILD_ONCE TARGET_IMAGE_TOOLCHAIN_BUILD_ONCE TARGET_IMAGE_OUT
 make_log=$fixture/make.log
 make -s -C "$repo" -n \
   NATIVE_RUNTIME_MODE=package-only \
-  FES_PACKAGE_IDS=fes.pong,fes.zx81,fes.coleco \
+  FES_PACKAGE_IDS=fes.pong,fes.zx81,fes.c64 \
   FOGCAST_DIR="$repo/../sources/FogCast" \
   target-image-native-verify >"$make_log"
 if grep -Eq 'NATIVE_RUNTIME_SYSTEMS|MEGADRIVE_RBF_|PONG_RBF_BUNDLE|SNES_RBF_BUNDLE|NES_RBF_BUNDLE|megadrive\.selection\.toml' "$make_log"; then

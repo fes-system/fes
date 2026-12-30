@@ -58,6 +58,12 @@ func (c *ProcessController) spawn(path string, args []string, env []string, role
 	}
 	cmd.Stdout = output
 	cmd.Stderr = output
+	// SupervisorLog makes os/exec copy output through a pipe. Another
+	// writer can keep it open after Process.Wait reaps the child, blocking
+	// done and even the recovery tick that would clean up its group.
+	// With exec.Command this bounds only post-exit drain, leaving most of
+	// StopKillGrace for the actual exit. Stop still verifies group removal.
+	cmd.WaitDelay = 250 * time.Millisecond
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	if err := cmd.Start(); err != nil {
 		return nil, err

@@ -26,6 +26,21 @@ type settingsStorageState struct {
 	usage hostclient.LibraryStorage
 	// page is the kit's LAN games page, when this host serves one.
 	page hostclient.ContentPage
+	// copies are the favourites kept on the card, nil on a host without
+	// network shares.
+	copies *hostclient.FavoriteCopies
+	// programs are the ZX81 programs SAVE kept, newest first.
+	programs []hostclient.SavedProgram
+	// deleting is the saved program being deleted, "" when none.
+	deleting string
+}
+
+// storageSavedRowPrefix starts a saved program's row ID; the rest is
+// "<game id>/<media id>".
+const storageSavedRowPrefix = "storage-saved-"
+
+func storageSavedRowID(program hostclient.SavedProgram) string {
+	return storageSavedRowPrefix + program.GameID + "/" + program.MediaID
 }
 
 // settingsStorageAvailableLocked lists Storage only where this launcher edits
@@ -71,6 +86,18 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		{ID: "storage-unused", Label: "Files nothing uses", Value: unused,
 			Description: "Copies FES keeps that no game or system uses any more. A removes them; your games folders are not touched."},
 	}
+	for _, program := range st.programs {
+		id := storageSavedRowID(program)
+		value := fmt.Sprintf("%s  ·  %s", program.Machine, formatStorageSize(program.Size))
+		switch {
+		case st.deleting == id:
+			value = "deleting…"
+		case a.settingsConfirm == id:
+			value = a.padHintLocked("A again to delete it")
+		}
+		rows = append(rows, SettingsRow{ID: id, Label: program.Name, Value: value,
+			Description: "A program you saved on the " + program.Machine + " with SAVE. A deletes it, after you press A once more to confirm; the cassette list no longer offers it."})
+	}
 	if st.loaded && st.usage.DataPartition != nil && (st.usage.DataPartition.CanExpand || st.usage.DataPartition.BlockedReason != "") {
 		dp := st.usage.DataPartition
 		var expandVal string
@@ -99,6 +126,10 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		rows = append(rows, SettingsRow{ID: "storage-expand", Label: "Data partition", Value: expandVal,
 			Description: "The part of the card where FES keeps saves and downloads. A grows it into empty space on the card."})
 	}
+	if st.copies != nil {
+		rows = append(rows, SettingsRow{ID: "storage-favorite-copies", Label: "Copy favourites", Value: favoriteCopiesValue(*st.copies),
+			Description: "Keeps a copy on the card of every favourite that is on a network share, so it starts fast and with the share off. A copy goes when the game is no longer a favourite."})
+	}
 	if st.page.Port != 0 {
 		rows = append(rows, SettingsRow{ID: "storage-page", Label: "Games page", Value: a.contentPageValueLocked(),
 			Description: "Open this address in a browser on your phone or computer to add or remove games and BIOS files."})
@@ -112,6 +143,71 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 		}
 	}
 	return rows
+}
+
+func favoriteCopiesValue(copies hostclient.FavoriteCopies) string {
+	value := "Off"
+	if copies.Enabled {
+		value = "On"
+	}
+	switch copies.Games {
+	case 0:
+	case 1:
+		value += "  ·  1 game, " + formatStorageSize(copies.Bytes)
+	default:
+		value += fmt.Sprintf("  ·  %d games, %s", copies.Games, formatStorageSize(copies.Bytes))
+	}
+	if c := copies.Copying; c != nil {
+		value += "  ·  copying"
+		if c.TotalBytes > 0 {
+			value += fmt.Sprintf(" %d%%", c.DoneBytes*100/c.TotalBytes)
+		}
+	}
+	noSpace, failed := 0, 0
+	for _, problem := range copies.Problems {
+		if problem.Reason == "no_space" {
+			noSpace++
+		} else {
+			failed++
+		}
+	}
+	if noSpace > 0 {
+		value += fmt.Sprintf("  ·  no room for %d", noSpace)
+	}
+	if failed > 0 {
+		value += fmt.Sprintf("  ·  %d not copied yet", failed)
+	}
+	return value
+}
+
+// toggleFavoriteCopiesLocked turns the copying of favourites on or off.
+func (a *App) toggleFavoriteCopiesLocked() {
+	st := &a.storage
+	if st.busy || st.copies == nil || !a.settingsStorageAvailableLocked() {
+		return
+	}
+	enabled := !st.copies.Enabled
+	st.busy = true
+	st.gen++
+	gen, client, ctx := st.gen, a.client, a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		copies, err := client.SetFavoriteCopies(ctx, enabled)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.storage.busy = false
+		if a.storage.gen != gen {
+			return
+		}
+		if err != nil {
+			a.settingsStatus = "Couldn't change whether favourites are copied."
+			a.status = a.settingsStatus
+			return
+		}
+		a.storage.copies = &copies
+	}()
 }
 
 // contentPageValueLocked is the address to open in a browser on the same
@@ -205,12 +301,18 @@ func (a *App) refreshSettingsStorageLocked() {
 			// page answers 404 and the row stays hidden.
 			page, _ = client.ContentPage(ctx)
 		}
+		var copies *hostclient.FavoriteCopies
+		if got, err := client.FavoriteCopies(ctx); err == nil {
+			copies = &got
+		}
+		// A host without saved programs answers 404: no rows.
+		programs, _ := client.SavedPrograms(ctx)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.storage.gen != gen {
 			return
 		}
-		a.storage.page = page
+		a.storage.page, a.storage.copies, a.storage.programs = page, copies, programs
 		a.storage.loading = false
 		if err != nil {
 			a.storage.failed = true
@@ -253,6 +355,59 @@ func (a *App) removeUnusedMediaLocked() {
 		}
 		a.storage.loaded, a.storage.failed, a.storage.usage = true, false, result.Storage
 		a.settingsStatus = fmt.Sprintf("Removed %s (%s). New imports reuse the space.", storageItems(result.DeletedObjects), formatStorageSize(result.DeletedBytes))
+		a.status = a.settingsStatus
+	}()
+}
+
+// deleteSavedProgramLocked asks once, then deletes the saved program on the
+// row: its cassette-list entry, and its file when nothing else uses it.
+func (a *App) deleteSavedProgramLocked(id string) {
+	st := &a.storage
+	if st.busy || st.expanding || st.deleting != "" || !a.settingsStorageAvailableLocked() {
+		return
+	}
+	var program hostclient.SavedProgram
+	found := false
+	for _, p := range st.programs {
+		if storageSavedRowID(p) == id {
+			program, found = p, true
+			break
+		}
+	}
+	if !found {
+		return
+	}
+	if a.settingsConfirm != id {
+		a.settingsConfirm = id
+		return
+	}
+	a.settingsConfirm = ""
+	st.deleting = id
+	st.gen++
+	gen, client, ctx := st.gen, a.client, a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		result, err := client.DeleteSavedProgram(ctx, program)
+		var programs []hostclient.SavedProgram
+		if err == nil {
+			programs, _ = client.SavedPrograms(ctx)
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.storage.deleting = ""
+		if a.storage.gen != gen {
+			return
+		}
+		if err != nil {
+			a.settingsStatus = "Couldn't delete " + program.Name + ". Stop play and retry."
+			a.status = a.settingsStatus
+			return
+		}
+		a.storage.loaded, a.storage.failed, a.storage.usage = true, false, result.Storage
+		a.storage.programs = programs
+		a.settingsStatus = "Deleted " + program.Name + "."
 		a.status = a.settingsStatus
 	}()
 }

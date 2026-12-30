@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""One bounded Kit D25 claim (J8G or CBL, --kit, or the kit the pool chose): a DOS Quake timedemo (demo1 by default) on a sealed fes.pcp5 package.
+"""One bounded Kit D25 claim (the kit the pool chose, or --kit): a DOS Quake timedemo (demo1 by default) on a sealed fes.pcp5 package.
 
 A core-only diagnostic timing run. It is not issue #40 qualification, installs no kit-software
-bundle and changes no image or boot configuration. The kits are interchangeable here: J8G is off
-the HDMI switch, and the run never reads the HDMI capture node on either kit: the keyboard is driven blind on fixed, bounded waits and the verdict
+bundle and changes no image or boot configuration. The kits are interchangeable here: the run
+never reads the HDMI capture node: the keyboard is driven blind on fixed, bounded waits and the verdict
 comes only from the guest's own files, read back from the saved ATA delta after Stop.
+A kit that joined the pool by itself is added from the pool's restore record.
 
   1. no kit access: the package's digest and manifest (core fes.pcp5, the given head), the pinned
      bench.img, the baseline record, the restore tool, the tools, a fresh evidence directory;

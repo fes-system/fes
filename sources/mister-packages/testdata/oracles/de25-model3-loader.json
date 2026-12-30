@@ -1,7 +1,7 @@
 {
   "source": {
     "repository": "fes-system/fes",
-    "runtime_base_commit": "12b0215734192704843a1ad4a3f2c37317bdf2bc",
+    "runtime_base_commit": "ca94e160218cec32b043b0648e8b716b3c3591e6",
     "note": "The base identifies the preceding runtime before minor 4 added FesDe25Model3LoaderCfgStep20 (2) and FesDe25Model3LoaderStepping20 (2). This oracle pins the complete constant set and generated C++ header independently of regeneration.",
     "header_sha256": "1a9a9a9d5d4d069434a9f7a1a80dddfdaf9a0c72588822734b7d14eca8065d34"
   },

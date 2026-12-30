@@ -29,7 +29,7 @@ def sources(output):
     for original, derived in swap.items():
         derived.write_bytes(selected[original.name])
     guard = output / board.COMMON_GUARD.name
-    guard.write_bytes(board.derive.retarget_window_guard(board.COMMON_GUARD.read_bytes())[0])
+    guard.write_bytes(board.window_guard.retarget_window_guard(board.COMMON_GUARD.read_bytes())[0])
     shared = ROOT / 'cores/fes-common/rtl/i386'
     packages = [shared/'fes_i386_pkg.sv', *(shared/f'fes_x87_{part}.sv'
                 for part in ('pkg', 'fast', 'slow', 'core', 'round', 'trans_pkg', 'trans_rom', 'trans'))]

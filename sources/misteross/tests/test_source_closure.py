@@ -155,14 +155,11 @@ class ManifestTests(unittest.TestCase):
                 self.assertIs(type(source_roots_for_producer('__main__', pins)), list)
 
     def test_declared_inputs_stay_in_audited_roots(self):
-        from scripts.build_fes_coleco_socket_v2 import VIDEO_INPUTS, NATIVE_VIDEO_INPUTS
-        for inputs in (VIDEO_INPUTS, NATIVE_VIDEO_INPUTS):
-            roots = source_roots_for_producer('build_fes_coleco_socket_v2', inputs)
-            self.assertIsInstance(roots, AuditedRoots)
-            for path in inputs:
-                self.assertTrue(any(path == r or path.startswith(r + '/') for r in roots), path)
-        roots = source_roots_for_producer('build_fes_coleco_socket_v2', VIDEO_INPUTS)
-        self.assertIn('cores/fes-common/generated/fes_video_part.vh', roots)
+        from scripts.build_fes_pong import PINNED_INPUTS
+        roots = source_roots_for_producer('build_fes_pong', PINNED_INPUTS)
+        self.assertIsInstance(roots, AuditedRoots)
+        for path in PINNED_INPUTS:
+            self.assertTrue(any(path == r or path.startswith(r + '/') for r in roots), path)
         self.assertEqual(roots, sorted(roots))
 
     def test_minimize_and_derive(self):

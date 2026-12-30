@@ -343,8 +343,8 @@ func (a *App) cartridgeSystemsLocked(id string) (played []protocol.System, port 
 
 // systemLabel is a system's display name, such as "Master System" for sms.
 func systemLabel(system string) string {
-	if row, ok := systems.Lookup(protocol.System(strings.TrimSpace(system))); ok && row.Label != "" {
-		return row.Label
+	if label := systems.Label(protocol.System(strings.TrimSpace(system))); label != "" {
+		return label
 	}
 	return strings.ToUpper(strings.TrimSpace(system))
 }

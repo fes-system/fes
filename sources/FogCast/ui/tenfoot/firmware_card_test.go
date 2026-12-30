@@ -147,6 +147,11 @@ func TestFirmwareCardCopyUserSupplied(t *testing.T) {
 func firmwareCardHost(t *testing.T, status int, list []protocol.BundledFirmware) (*httptest.Server, *atomic.Int32) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/hardware" {
+			// The card reads what the BIOS folders hold; nothing here.
+			_, _ = w.Write([]byte(`{"machines":[]}`))
+			return
+		}
 		if r.URL.Path != "/api/v1/library/firmware/bundled" {
 			t.Errorf("unexpected %s", r.URL.Path)
 			http.Error(w, "unexpected", 500)
@@ -516,5 +521,71 @@ func TestFirmwareCardActionsFitThePanel(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The person's own C64 firmware in the C64 games folder's BIOS folder is
+// what the host starts with, so the card says so instead of asking for it.
+func TestFirmwareCardSaysTheBIOSFolderFileIsUsed(t *testing.T) {
+	models := []firmwareCardModel{{CoreID: "fes.c64", Label: "Commodore 64", FirmwareFile: "c64 kernal + basic + chargen (20 KiB)", Systems: []protocol.System{"c64"}}}
+	installed := []localcores.Core{{CoreID: "fes.c64", Needs: "firmware", FirmwareSize: 20480}}
+	markFirmwareInBIOS(models, installed, map[string][]int64{"c64": {512, 20480}, "zx81": {8192}})
+	c, ok := firmwareCardCopy("Commodore 64", "Set up system", models, nil, false)
+	if !ok || c.Title != "Firmware from your BIOS folder" || strings.Contains(strings.Join(c.Body, " "), "needs") {
+		t.Fatalf("card = %+v ok=%v", c, ok)
+	}
+	if _, ok := firmwareCardCopy("Commodore 64", "Set up system", models, nil, true); ok {
+		t.Fatal("first use shows a card with nothing to do")
+	}
+	// Without the file, the card asks for it and points at the BIOS folder.
+	models[0].InBIOS = false
+	markFirmwareInBIOS(models, installed, map[string][]int64{"c64": {512}})
+	c, ok = firmwareCardCopy("Commodore 64", "Set up system", models, nil, false)
+	if !ok || c.Title != "The Commodore 64 needs your firmware" || !strings.Contains(strings.Join(c.Body, " "), "BIOS folder") {
+		t.Fatalf("card without the file = %+v ok=%v", c, ok)
+	}
+}
+
+// A pad's Y (triangle) does what the card's second button says.
+func TestFirmwareCardPadYRunsTheSecondAction(t *testing.T) {
+	y := CommandFromButton(ButtonNorth)
+	a := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	a.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	now := time.Now()
+	open := func(secondary string) {
+		a.mu.Lock()
+		a.firmwareCard = firmwareCardState{Open: true, FirstUse: true, Family: "amiga", CoreID: "fes.amiga",
+			Content: firmwareCardContent{Primary: "Continue to Amiga", Secondary: secondary, LicenceView: []string{"text"}}}
+		a.mu.Unlock()
+	}
+
+	open("Licence")
+	a.HandleCommand(y, now)
+	if !a.Snapshot().FirmwareCard.LicenceView {
+		t.Fatal("Y did not open the licence page")
+	}
+	a.HandleCommand(y, now)
+	if snap := a.Snapshot().FirmwareCard; !snap.Open || snap.LicenceView {
+		t.Fatalf("Y on the licence page must return to the card: %+v", snap)
+	}
+
+	open("Set up system")
+	a.HandleCommand(y, now)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.firmwareCard.Open || !a.coreLibrary.Open || a.coreLibrary.FilterCoreID != "fes.amiga" {
+		t.Fatalf("Y did not open system setup: card=%v setup=%v core=%q", a.firmwareCard.Open, a.coreLibrary.Open, a.coreLibrary.FilterCoreID)
+	}
+	if !a.firmwareCardSeen["amiga"] {
+		t.Fatal("setup from the card must record it as seen")
+	}
+
+	// Setup waits for a running machine, and says so.
+	a.coreLibrary.Open = false
+	a.session.State = "active"
+	a.firmwareCard = firmwareCardState{Open: true, Family: "amiga", CoreID: "fes.amiga", Content: firmwareCardContent{Secondary: "Set up system"}}
+	a.handleFirmwareCardLocked(y)
+	if a.coreLibrary.Open || !strings.HasPrefix(a.status, "Stop the running machine") {
+		t.Fatalf("with a machine running: setup=%v status=%q", a.coreLibrary.Open, a.status)
 	}
 }

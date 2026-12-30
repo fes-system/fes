@@ -35,6 +35,7 @@ type ProgressFunc func(Progress)
 type serviceCatalog interface {
 	Game(context.Context, string) (catalog.Game, error)
 	Games(context.Context) ([]catalog.Game, error)
+	ShelfCounts(context.Context) (catalog.ShelfCounts, error)
 	Search(context.Context, string) ([]catalog.Game, error)
 	QueryGames(context.Context, catalog.Query) (catalog.Page, error)
 	Platforms(context.Context) ([]catalog.PlatformInfo, error)
@@ -318,9 +319,13 @@ type Service struct {
 	// networkShares mounts the remembered network shares on a kit host;
 	// nil elsewhere.
 	networkShares *sharemount.Manager
+	// favoriteCopies keeps the favourites on network shares on the kit's
+	// card too; nil where networkShares is.
+	favoriteCopies *favoriteCopies
 	// usbGames keeps the USB drives chosen for games mounted on a kit
 	// host; nil elsewhere.
 	usbGames          *usbgames.Manager
+	shareBIOSFolders  shareBIOSCache
 	firmwareInstallMu sync.Mutex
 	firmwareLoadMu    sync.Mutex
 	midiMu            sync.Mutex

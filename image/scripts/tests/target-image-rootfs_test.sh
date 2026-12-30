@@ -328,10 +328,6 @@ EOF
       FES_ZX81_PACKAGE_DIR=$package_dir
       FES_ZX81_PACKAGE_SELECTION=$package_selection
       ;;
-    coleco)
-      FES_COLECO_PACKAGE_DIR=$package_dir
-      FES_COLECO_PACKAGE_SELECTION=$package_selection
-      ;;
     c64)
       FES_C64_PACKAGE_DIR=$package_dir
       FES_C64_PACKAGE_SELECTION=$package_selection
@@ -354,18 +350,16 @@ EOF
 package_fixture menu d
 package_fixture pong a
 package_fixture zx81 b
-package_fixture coleco c
 package_fixture spectrum 2
 package_fixture ramtest e
 package_fixture atari-st 4
 # This fixture exercises an explicitly expanded image and asserts Pong/ZX81
 # receipts below. The bootstrap profile is covered separately.
-FES_PACKAGE_IDS=fes.menu,fes.pong,fes.zx81,fes.coleco,fes.spectrum,fes.ramtest,fes.atari-st
+FES_PACKAGE_IDS=fes.menu,fes.pong,fes.zx81,fes.spectrum,fes.ramtest,fes.atari-st
 export FES_PACKAGE_IDS
 export FES_MENU_PACKAGE_DIR FES_MENU_PACKAGE_SELECTION
 export FES_PONG_PACKAGE_DIR FES_PONG_PACKAGE_SELECTION
 export FES_ZX81_PACKAGE_DIR FES_ZX81_PACKAGE_SELECTION
-export FES_COLECO_PACKAGE_DIR FES_COLECO_PACKAGE_SELECTION
 export FES_SPECTRUM_PACKAGE_DIR FES_SPECTRUM_PACKAGE_SELECTION
 export FES_RAMTEST_PACKAGE_DIR FES_RAMTEST_PACKAGE_SELECTION
 export FES_ATARI_ST_PACKAGE_DIR FES_ATARI_ST_PACKAGE_SELECTION
@@ -480,8 +474,6 @@ grep -Fq 'fes.menu_package_id=' \
 test "$(stat -c %a "$target/usr/share/mister-runtime/selections/fes-menu.package.toml")" = 444
 grep -Fq 'fes.zx81_package_id=' \
   "$target/usr/share/mister-runtime/build-inputs"
-grep -Fq 'fes.coleco_package_id=' \
-  "$target/usr/share/mister-runtime/build-inputs"
 test "$(stat -c %a "$target/usr/share/mister-runtime/selections/fes-atari-st.package.toml")" = 444
 grep -Fq 'fes.atari-st_package_id=' \
   "$target/usr/share/mister-runtime/build-inputs"
@@ -501,7 +493,6 @@ NATIVE_RUNTIME_MODE=package-only \
   export FES_TARGET_BOARD=de25-nano
   unset FES_WINDOW_DRIVER_DIR FES_BLUETOOTH_MODULES_ARCHIVE FES_BLUETOOTH_MODULES_REQUIRED
   unset FES_PONG_PACKAGE_DIR FES_PONG_PACKAGE_SELECTION FES_ZX81_PACKAGE_DIR FES_ZX81_PACKAGE_SELECTION
-  unset FES_COLECO_PACKAGE_DIR FES_COLECO_PACKAGE_SELECTION
   unset FES_SPECTRUM_PACKAGE_DIR FES_SPECTRUM_PACKAGE_SELECTION
   unset FES_RAMTEST_PACKAGE_DIR FES_RAMTEST_PACKAGE_SELECTION FES_ATARI_ST_PACKAGE_DIR FES_ATARI_ST_PACKAGE_SELECTION
   FES_PACKAGE_IDS=fes.menu

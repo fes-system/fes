@@ -54,9 +54,9 @@ CPU_FILES = ("fes_68070.sv", "fes_68070_onchip.sv", "fes_68070_dma.sv", "fes_680
              "fes_68070_uart.sv", "fes_68070_timer.sv", "fes_68070_cpu.sv")
 SDRAM_FILES = ("fes_sdram.v", "fes_sdram_de25.v")
 SHARED_FILES = ("fes_cdi_core.sv", "fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
-# The window's ports are pc386's window and arbiter (its guards with the DE25
-# reset, as pc386 derives them), and the CD drive's unit and the sound's
-# record in the window are pc386's.
+# The window's ports are the DE25 window and arbiter of ../shared-rtl (its
+# guards with the DE25 reset, from ../machine/window_guard.py); the CD drive's
+# unit and the sound's record in the window are shared with pc386.
 WINDOW_FILES = ("fes_de25_hps_window.v", "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v")
 CD_UNIT = "sources/misteross/cores/fes-pc386/rtl/pc386_atapi_media.sv"
 RECORD = "sources/misteross/cores/fes-pc386/rtl/pc386_native_pcm.sv"
@@ -67,8 +67,8 @@ SOURCES = ({BOARD + "cdi/" + name for name in LOCAL_FILES} |
            {CORE + name for name in MACHINE_FILES} |
            {CPU + name for name in CPU_FILES} |
            {COMMON + "rtl/sdram/" + name for name in SDRAM_FILES} |
-           {BOARD + "pc386/" + name for name in WINDOW_FILES} |
-           {CD_UNIT, RECORD, BOARD + "pc386/derive.py", COMMON + "generated/fes_pc386_atapi_cd.vh"} |
+           {BOARD + "shared-rtl/" + name for name in WINDOW_FILES} |
+           {CD_UNIT, RECORD, BOARD + "machine/window_guard.py", COMMON + "generated/fes_pc386_atapi_cd.vh"} |
            {BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
             COMMON + "rtl/fes_hps_ddr_guard.v"})
@@ -86,7 +86,7 @@ board = load(HERE.parent / "machine/board.py", "de25_cdi_machine_board")
 
 def component_files(sources):
     """The machine's own component files; the board adds the shared shell."""
-    window = board.module(sources, BOARD + "pc386/derive.py", "cdi_selected_window_guard")
+    window = board.module(sources, BOARD + "machine/window_guard.py", "cdi_selected_window_guard")
     files = {name: sources[BOARD + "cdi/" + name] for name in
              ("fes_de25_cdi_standard.v", "fes_de25_cdi_standard_hw.tcl")}
     for name in SHARED_FILES:
@@ -99,7 +99,7 @@ def component_files(sources):
         files[name] = sources[COMMON + "rtl/sdram/" + name]
     files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     for name in WINDOW_FILES:
-        files[name] = sources[BOARD + "pc386/" + name]
+        files[name] = sources[BOARD + "shared-rtl/" + name]
     files["pc386_atapi_media.sv"] = sources[CD_UNIT]
     files["pc386_native_pcm.sv"] = sources[RECORD]
     files["generated/fes_pc386_atapi_cd.vh"] = sources[COMMON + "generated/fes_pc386_atapi_cd.vh"]
