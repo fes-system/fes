@@ -371,7 +371,8 @@ class AffectedTests(unittest.TestCase):
         for path, cores in (('machine/sdram.py', ['pcxt']),
                             ('pcxt/derive.py', ['pcxt']), ('pcxt/pcxt-clocks.sdc', ['pcxt']),
                             ('producers/build_pcxt_package.py', ['pcxt']),
-                            ('pc386/derive.py', ['cdi', 'pc386', 'pcp5']), ('pc386/pc386-clocks.sdc', ['pc386']),
+                            ('pc386/derive.py', ['pc386', 'pcp5']), ('machine/window_guard.py', ['cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/window_hold_tb.cpp', ['cdi', 'pc386', 'pcp5']), ('pc386/pc386-clocks.sdc', ['pc386']),
                             ('producers/build_pc386_package.py', ['pc386']),
                             ('producers/build_cdi_package.py', ['cdi']),
                             ('producers/build_machine_package.py', ['de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
@@ -1417,7 +1418,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('scripts/sim_fes_cdi.py'), ['cdi'])
         self.assertEqual(self.cores('boards/de25nano/cdi/fes_de25_cdi_standard.v'), ['cdi'])
         self.assertEqual(self.cores('boards/de25nano/shared-rtl/fes_cdi_core.sv'), ['cdi'])
-        self.assertEqual(self.cores('boards/de25nano/pc386/fes_de25_window_arbiter.v'), ['cdi', 'pc386'])
+        self.assertEqual(self.cores('boards/de25nano/shared-rtl/fes_de25_window_arbiter.v'), ['cdi'])
         self.assertEqual(self.cores('cores/fes-pc386/rtl/pc386_atapi_media.sv'), ['cdi', 'pc386'])
         self.assertEqual(self.cores('cores/fes-pc386/rtl/pc386_native_pcm.sv'), ['cdi', 'pc386'])
         self.assertIn('cdi', self.cores('boards/de25nano/shared-rtl/fes_computer_mailbox.v'))

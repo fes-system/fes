@@ -73,7 +73,7 @@ uploaded at launch.
 The [CD-i 490](cdi/README.md) is the FES CD-i with its Digital Video board on
 the same shell, at 30 MHz with the SDRAM at 90 MHz. Its producer is
 `producers/build_cdi_package.py`; the 490's ROMs are uploaded at launch, and
-its disc is the runtime's CD service (`fes.media.atapi-cd`) through pc386's
+its disc is the runtime's CD service (`fes.media.atapi-cd`) through the shared
 HPS window. Its recipe is `fes.cdi`; it is in no catalog.
 
 DE25-only menu adaptations live under `shared-rtl/`; the DE10 core
