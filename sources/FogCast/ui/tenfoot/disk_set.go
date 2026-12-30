@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"time"
 
@@ -206,6 +207,11 @@ func (a *App) importZipDisks(ctx context.Context, role string, f io.Reader, size
 		media, err := a.importSetupMedia(ctx, role, d.Size, bytes.NewReader(data))
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", d.Name, err)
+		}
+		// Two equal disks, such as blank ones for saves, are one in the
+		// library, and a set holds each once.
+		if slices.ContainsFunc(out, func(o importedDisk) bool { return o.MediaID == media.MediaID }) {
+			continue
 		}
 		out = append(out, importedDisk{MediaID: media.MediaID, Name: d.Name})
 	}

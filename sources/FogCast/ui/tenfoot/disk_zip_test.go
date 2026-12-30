@@ -144,6 +144,20 @@ func TestChoosingAZipWithOneDisk(t *testing.T) {
 	}
 }
 
+// The library keeps equal disks once, and refuses a set with one twice.
+func TestEqualDisksOfAZipCountOnce(t *testing.T) {
+	a, host := zipSetupApp(t)
+	status := pickCoreLibraryFile(t, a, writeZip(t, "Game.zip", map[string]string{
+		"Game (Disk 1).ipf": "game", "Game (Disk 2).ipf": "blank", "Game (Disk 3).ipf": "blank"}))
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	slot, _ := host.entry.Slot(protocol.PcFloppyUnitA)
+	want := []hostclient.SetMedia{{MediaID: mediaIDOf("blank"), MediaName: "Game (Disk 2).ipf"}}
+	if slot.MediaID != mediaIDOf("game") || !reflect.DeepEqual(slot.More, want) {
+		t.Fatalf("zip kept as %+v (status %q)", slot, status)
+	}
+}
+
 func TestAZipThatFitsNoDriveChangesNothing(t *testing.T) {
 	many := make([]string, maxSetDisks+1)
 	for i := range many {
