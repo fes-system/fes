@@ -163,12 +163,19 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	}
 	a1200 := pkg
 	pkg = old
-	refused("Turrican", "Amiga 1200")
+	refused("Turrican", "Use the Amiga 1200, which Get More can install.")
 	pkg = importAmigaHardDiskPackage(t, s, "fes.amiga-4000-fast")
 	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
 		return []localcores.Core{{CoreID: "fes.amiga-4000-fast", PackageID: pkg}}, nil
 	}
-	refused("Turrican", "Amiga 1200")
+	refused("Turrican", "Use the Amiga 1200, which Get More can install.")
+
+	// Chosen alone, as on its own page, it names the installed one that can.
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: "fes.amiga", PackageID: old, Name: "Amiga"}, {CoreID: "fes.amiga-1200", PackageID: a1200, Name: "Amiga"}}, nil
+	}
+	pkg = old
+	refused("Turrican", "Use the installed Amiga 1200.")
 
 	// With both installed, the host takes the one that runs WHDLoad, also when
 	// the player's choice, the first, can't.
