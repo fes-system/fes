@@ -19,6 +19,7 @@ import (
 	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
 	"github.com/fes-system/fes/sources/software/model3"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/third_party/mameneogeo"
 )
 
 const defaultMaxZIPEntries = 4096
@@ -66,6 +67,7 @@ type Scanner struct {
 	lstat    func(string) (fs.FileInfo, error)
 	openFile func(*os.Root, string) (scannerSourceFile, error)
 	now      func() time.Time
+	openers  int // files opened at once; 0 lets the root decide
 }
 
 // ScanWithProgress runs Scan while streaming ScanProgress events to onProgress.
@@ -367,7 +369,14 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 		return RootReport{}, 0, err
 	}
 	traversal := newScannerTraversalFS(ctx, heldRoot.directory)
-	skipped, err := s.collectSkippedCompanions(ctx, walk, traversal, heldRoot, extensions)
+	openers := s.openers
+	if openers == 0 {
+		openers = 1
+		if OnNetworkShare(root.Path) {
+			openers = shareOpeners
+		}
+	}
+	skipped, err := s.collectSkippedCompanions(ctx, walk, traversal, heldRoot, extensions, openers)
 	if err != nil {
 		return RootReport{}, 0, err
 	}
@@ -381,7 +390,7 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 		}
 	}
 	saver := s.newScanSaver(root, previous)
-	candidates, checked, unrecognised, err := s.collectRootCandidates(ctx, walk, lstat, openFile, traversal, heldRoot, root, extensions, maximumZIPEntries, skipped, previous, saver, progressFn)
+	candidates, checked, unrecognised, err := s.collectRootCandidates(ctx, walk, lstat, openFile, traversal, heldRoot, root, extensions, maximumZIPEntries, skipped, previous, openers, saver, progressFn)
 	if err != nil {
 		if !heldRoot.matchesConfiguredPath(root.Path) {
 			offlineReport, offlineErr := s.Store.MarkRootOffline(ctx, root, reasonRootOffline)
@@ -436,15 +445,26 @@ func (s Scanner) collectRootCandidates(
 	maximumZIPEntries int,
 	skipped skippedCompanions,
 	previous map[string]sourceIndex,
+	openers int,
 	saver *scanSaver,
 	onProgress func(checked, unrecognised int),
 ) ([]Candidate, int, int, error) {
-	var candidates []Candidate
+	var found foundCandidates
 	var checked, unrecognised int
 	emitProgress := func() {
 		if onProgress != nil && (checked == 1 || checked%16 == 0) {
 			onProgress(checked, unrecognised)
 		}
+	}
+	var ahead *openAhead
+	if openers > 1 {
+		ahead = newOpenAhead(ctx, openers)
+		defer ahead.stop()
+	}
+	settle := func(file openedFile) {
+		found.add(file.slot, file.found...)
+		checked++
+		emitProgress()
 	}
 	err := walk(traversal, ".", func(fsPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -453,7 +473,14 @@ func (s Scanner) collectRootCandidates(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := saver.save(ctx, candidates, checked, unrecognised); err != nil {
+		for ahead != nil {
+			file, ok := ahead.ready()
+			if !ok {
+				break
+			}
+			settle(file)
+		}
+		if err := saver.save(ctx, found.list, checked, unrecognised); err != nil {
 			return err
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
@@ -527,7 +554,7 @@ func (s Scanner) collectRootCandidates(
 				})
 			}
 			if allCached {
-				candidates = append(candidates, reusedClones...)
+				found.add(found.slot(), reusedClones...)
 				return nil
 			}
 			source, openedInfo, err := openVerifiedCandidate(heldRoot.directory, relativePath, info, openFile)
@@ -536,7 +563,7 @@ func (s Scanner) collectRootCandidates(
 			}
 			for _, clone := range mergedModel3Clones(source, openedInfo.Size(), name) {
 				cloneRelPath := relativePath + "#" + clone.Name
-				candidates = append(candidates, Candidate{
+				found.add(found.slot(), Candidate{
 					ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
 					Title:        clone.Title,
 					RelativePath: cloneRelPath,
@@ -602,7 +629,7 @@ func (s Scanner) collectRootCandidates(
 			emitProgress()
 			candidate.State = SourceStateInvalid
 			candidate.Reason = sourceFailureReason(err)
-			candidates = append(candidates, candidate)
+			found.add(found.slot(), candidate)
 			return nil
 		}
 		if info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
@@ -611,8 +638,6 @@ func (s Scanner) collectRootCandidates(
 		if skipped.contains(relativePath, info) {
 			return nil
 		}
-		checked++
-		emitProgress()
 		sourceKind := kind
 		_, packages := extensions[whdloadExtension]
 		if packages && kind == SourceKindZIP && previous[relativePath].Kind == SourceKindRaw {
@@ -627,7 +652,9 @@ func (s Scanner) collectRootCandidates(
 		if !again && reuseUnchangedSource(previous, sourceKind, relativePath, info, &candidate) {
 			candidate.Kind = sourceKind
 			if m3Set == nil || candidate.State != SourceStateAvailable {
-				candidates = append(candidates, candidate)
+				checked++
+				emitProgress()
+				found.add(found.slot(), candidate)
 				return nil
 			}
 			clones := model3.MergedClones(m3Set.Name)
@@ -657,8 +684,9 @@ func (s Scanner) collectRootCandidates(
 				})
 			}
 			if allCached {
-				candidates = append(candidates, candidate)
-				candidates = append(candidates, reusedClones...)
+				checked++
+				emitProgress()
+				found.add(found.slot(), append([]Candidate{candidate}, reusedClones...)...)
 				return nil
 			}
 			// Fall through to inspect the parent ZIP when any merged clone is
@@ -667,54 +695,39 @@ func (s Scanner) collectRootCandidates(
 			candidate.Fingerprint = Fingerprint{}
 		}
 		candidate.State = SourceStateAvailable
-
-		source, openedInfo, err := openVerifiedCandidate(heldRoot.directory, relativePath, info, openFile)
-		if err != nil {
+		if ahead != nil && kind == SourceKindRaw && set == nil && arcadeSet == nil && m3Set == nil {
+			// Opening the file would only show that it opens, which the
+			// start of the game does too.
 			candidate.Fingerprint.SourceSize = info.Size()
 			candidate.Fingerprint.ModifiedNS = info.ModTime().UnixNano()
-			candidate.State = SourceStateInvalid
-			candidate.Reason = sourceFailureReason(err)
-		} else {
-			candidate.Fingerprint.SourceSize = openedInfo.Size()
-			candidate.Fingerprint.ModifiedNS = openedInfo.ModTime().UnixNano()
-			if kind == SourceKindZIP {
-				classifyZIP(source, openedInfo.Size(), extensions, maximumZIPEntries, &candidate)
-			} else if set != nil {
-				classifyNeoGeoSet(source, openedInfo.Size(), set, &candidate)
-			} else if arcadeSet != nil {
-				// Missing ROMs are found at launch: another zip may hold them.
-				if _, err := zip.NewReader(source, openedInfo.Size()); err != nil {
-					invalidateZIP(&candidate, reasonZIPCorrupt)
-				}
-			} else if m3Set != nil {
-				classifyModel3Set(source, openedInfo.Size(), &candidate)
-				if candidate.State == SourceStateAvailable {
-					for _, clone := range mergedModel3Clones(source, openedInfo.Size(), m3Set.Name) {
-						cloneRelPath := relativePath + "#" + clone.Name
-						candidates = append(candidates, Candidate{
-							ID:           GameID(root.System, root.ID, cloneRelPath, clone.Title),
-							Title:        clone.Title,
-							RelativePath: cloneRelPath,
-							System:       root.System,
-							Kind:         SourceKindRaw,
-							State:        SourceStateAvailable,
-							Fingerprint: Fingerprint{
-								SourceSize: openedInfo.Size(),
-								ModifiedNS: openedInfo.ModTime().UnixNano(),
-								ZIPMember:  clone.Name,
-							},
-						})
-					}
-				}
-			}
-			if err := source.Close(); err != nil && candidate.State == SourceStateAvailable {
-				candidate.State = SourceStateInvalid
-				candidate.Reason = reasonSourceUnreadable
-			}
+			checked++
+			emitProgress()
+			found.add(found.slot(), candidate)
+			return nil
 		}
-		candidates = append(candidates, candidate)
+		open := func() []Candidate {
+			return inspectCandidate(heldRoot.directory, root.ID, info, openFile, extensions, maximumZIPEntries, candidate, set, arcadeSet != nil, m3Set)
+		}
+		if ahead != nil {
+			ahead.hand(found.slot(), open)
+			return nil
+		}
+		checked++
+		emitProgress()
+		found.add(found.slot(), open()...)
 		return nil
 	})
+	for err == nil && ahead != nil && ahead.waiting > 0 {
+		var file openedFile
+		if file, err = ahead.wait(); err == nil {
+			settle(file)
+			err = saver.save(ctx, found.list, checked, unrecognised)
+		}
+	}
+	if err != nil {
+		return found.list, checked, unrecognised, err
+	}
+	candidates := found.sorted()
 	if root.System == protocol.ArcadePlatform {
 		candidates = dropRepeatedArcadeGames(candidates)
 	}
@@ -739,7 +752,60 @@ func (s Scanner) collectRootCandidates(
 		}
 		candidates = filtered
 	}
-	return candidates, checked, unrecognised, err
+	return candidates, checked, unrecognised, nil
+}
+
+// inspectCandidate opens a file and tells from what is in it whether it is a
+// game, or which ones a merged Model 3 set adds. It may run beside others.
+func inspectCandidate(directory *os.Root, libraryID string, info fs.FileInfo, openFile func(*os.Root, string) (scannerSourceFile, error),
+	extensions map[string]struct{}, maximumZIPEntries int, candidate Candidate, set *mameneogeo.Set, arcade bool, m3Set *model3.Set) []Candidate {
+	var found []Candidate
+	relativePath := candidate.RelativePath
+	source, openedInfo, err := openVerifiedCandidate(directory, relativePath, info, openFile)
+	if err != nil {
+		candidate.Fingerprint.SourceSize = info.Size()
+		candidate.Fingerprint.ModifiedNS = info.ModTime().UnixNano()
+		candidate.State = SourceStateInvalid
+		candidate.Reason = sourceFailureReason(err)
+	} else {
+		candidate.Fingerprint.SourceSize = openedInfo.Size()
+		candidate.Fingerprint.ModifiedNS = openedInfo.ModTime().UnixNano()
+		if candidate.Kind == SourceKindZIP {
+			classifyZIP(source, openedInfo.Size(), extensions, maximumZIPEntries, &candidate)
+		} else if set != nil {
+			classifyNeoGeoSet(source, openedInfo.Size(), set, &candidate)
+		} else if arcade {
+			// Missing ROMs are found at launch: another zip may hold them.
+			if _, err := zip.NewReader(source, openedInfo.Size()); err != nil {
+				invalidateZIP(&candidate, reasonZIPCorrupt)
+			}
+		} else if m3Set != nil {
+			classifyModel3Set(source, openedInfo.Size(), &candidate)
+			if candidate.State == SourceStateAvailable {
+				for _, clone := range mergedModel3Clones(source, openedInfo.Size(), m3Set.Name) {
+					cloneRelPath := relativePath + "#" + clone.Name
+					found = append(found, Candidate{
+						ID:           GameID(candidate.System, libraryID, cloneRelPath, clone.Title),
+						Title:        clone.Title,
+						RelativePath: cloneRelPath,
+						System:       candidate.System,
+						Kind:         SourceKindRaw,
+						State:        SourceStateAvailable,
+						Fingerprint: Fingerprint{
+							SourceSize: openedInfo.Size(),
+							ModifiedNS: openedInfo.ModTime().UnixNano(),
+							ZIPMember:  clone.Name,
+						},
+					})
+				}
+			}
+		}
+		if err := source.Close(); err != nil && candidate.State == SourceStateAvailable {
+			candidate.State = SourceStateInvalid
+			candidate.Reason = reasonSourceUnreadable
+		}
+	}
+	return append(found, candidate)
 }
 
 func isHiddenRelativePath(relativePath string) bool {
@@ -799,11 +865,12 @@ func companionSkipWalk(extensions map[string]struct{}) bool {
 	return !ok
 }
 
-func (s Scanner) collectSkippedCompanions(ctx context.Context, walk func(fs.FS, string, fs.WalkDirFunc) error, traversal *scannerTraversalFS, heldRoot *scannerRoot, extensions map[string]struct{}) (skippedCompanions, error) {
+func (s Scanner) collectSkippedCompanions(ctx context.Context, walk func(fs.FS, string, fs.WalkDirFunc) error, traversal *scannerTraversalFS, heldRoot *scannerRoot, extensions map[string]struct{}, openers int) (skippedCompanions, error) {
 	skipped := skippedCompanions{paths: make(map[string]struct{})}
 	if companionSkipWalk(extensions) {
 		return skipped, nil
 	}
+	var sheets []string
 	err := walk(traversal, ".", func(fsPath string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -834,30 +901,33 @@ func (s Scanner) collectSkippedCompanions(ctx context.Context, walk func(fs.FS, 
 		if err != nil {
 			return nil
 		}
-		source, err := heldRoot.directory.Open(relativePath)
-		if err != nil {
-			return nil
-		}
-		names := ReferencedMediaNames(entry.Name(), source)
-		_ = source.Close()
-		directory := pathpkg.Dir(relativePath)
-		for _, name := range names {
-			companion := name
-			if directory != "." {
-				companion = pathpkg.Join(directory, name)
-			}
-			normalized, err := NormalizeRelativePath(companion)
-			if err != nil {
-				continue
-			}
-			skipped.paths[normalized] = struct{}{}
-			info, err := heldRoot.directory.Lstat(normalized)
-			if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
-				continue
-			}
-			skipped.infos = append(skipped.infos, info)
-		}
+		sheets = append(sheets, relativePath)
 		return nil
+	})
+	if err != nil {
+		return skipped, err
+	}
+	var found sync.Mutex
+	err = eachAhead(ctx, openers, len(sheets), func(i int) {
+		source, err := heldRoot.directory.Open(sheets[i])
+		if err != nil {
+			return
+		}
+		names := ReferencedMediaNames(pathpkg.Base(sheets[i]), source)
+		_ = source.Close()
+		for _, name := range names {
+			companion, err := NormalizeRelativePath(pathpkg.Join(pathpkg.Dir(sheets[i]), name))
+			if err != nil || ctx.Err() != nil {
+				continue
+			}
+			info, err := heldRoot.directory.Lstat(companion)
+			found.Lock()
+			skipped.paths[companion] = struct{}{}
+			if err == nil && info.Mode().IsRegular() {
+				skipped.infos = append(skipped.infos, info)
+			}
+			found.Unlock()
+		}
 	})
 	return skipped, err
 }
