@@ -168,7 +168,12 @@ func (a *App) importDiskFiles(ctx context.Context, manager *storage.Manager, rol
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
-			out = append(out, zipped...)
+			for _, d := range zipped {
+				out = addImportedDisk(out, d)
+			}
+			if len(out) > maxSetDisks {
+				return nil, fmt.Errorf("these zips hold more %ss than a game takes, which is %d", setWord(role), maxSetDisks)
+			}
 			continue
 		}
 		if err := admit(name, size); err != nil {
@@ -183,6 +188,15 @@ func (a *App) importDiskFiles(ctx context.Context, manager *storage.Manager, rol
 		out = append(out, importedDisk{MediaID: media.MediaID, Name: name})
 	}
 	return out, nil
+}
+
+// addImportedDisk adds a zipped disk to a set. Two equal disks, such as blank
+// ones for saves, are one in the library, and a set holds each once.
+func addImportedDisk(disks []importedDisk, d importedDisk) []importedDisk {
+	if slices.ContainsFunc(disks, func(o importedDisk) bool { return o.MediaID == d.MediaID }) {
+		return disks
+	}
+	return append(disks, d)
 }
 
 // importZipDisks imports the disks in a zip of size bytes.
@@ -208,12 +222,7 @@ func (a *App) importZipDisks(ctx context.Context, role string, f io.Reader, size
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", d.Name, err)
 		}
-		// Two equal disks, such as blank ones for saves, are one in the
-		// library, and a set holds each once.
-		if slices.ContainsFunc(out, func(o importedDisk) bool { return o.MediaID == media.MediaID }) {
-			continue
-		}
-		out = append(out, importedDisk{MediaID: media.MediaID, Name: d.Name})
+		out = addImportedDisk(out, importedDisk{MediaID: media.MediaID, Name: d.Name})
 	}
 	return out, nil
 }
