@@ -594,8 +594,6 @@ SHARED_RTL = {
     'fes_display_plane.v': ('application', 'pc286', 'pc386', 'pcp5'),
     'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
     'fes_display_cdc.v': ('application', 'pc286', 'pc386', 'pcp5'),
-    'pc386_atapi_media.sv': ('pc386', 'pcp5'),
-    'pc386_native_pcm.sv': ('pc386', 'pcp5'),
 }
 # These i386 audit, oracle, corpus, RTL-check and timing helpers use the
 # existing FPGA software classification. The pc386 CPU profile reporter is
@@ -822,8 +820,6 @@ def fpga_cores(path):
             return ('pcxt', 'pc286'), 'PC/XT DOS disk and PC286 real-mode bootstrap fixture'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
-        if parts[1:] == ('fes-common', 'sim', 'native_pcm_tb.cpp'):
-            return ('pc386',), 'HPS window sound record bench'
         if parts[1:] == ('fes-common', 'sim', 'machine_model_tb.sv'):
             return ('application',), 'family model setting bench'
         if parts[1:4] == ('fes-pc386', 'firmware', 'fes_at'):

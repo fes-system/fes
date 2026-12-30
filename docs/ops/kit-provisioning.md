@@ -472,8 +472,12 @@ It works in `~/fes-hil/de25-kit-software` on Powerboat (`DE25_KIT_UPDATE_DIR`):
 | `releases/<commit>/` | Tested bundles. The restore records point here, so do not delete one by hand. The script deletes those that no record names. |
 | `runs/` | Logs of the last 30 days, and older ones that a record, a status file or a release names. |
 
-- A kit that is off its restore record is not touched. A kit on which the new
-  software does not start goes back to its recorded bundle.
+- A kit that is off its restore record in more than its software is not touched.
+  A kit on which the new software does not start goes back to its recorded bundle.
+- It puts the file `/media/fat/fogcast/pool-updates` on each kit it updates. Such
+  a kit takes no update from its channel by itself, which would put it off its
+  record. To let a kit follow its channel again, take it off `kits` and delete the
+  file.
 - A commit that fails its test is not tried again; the next day takes a newer
   one. To try it again, delete `failed-commit`.
 - While updates fail, one GitHub issue is open. A pass that succeeds closes it.

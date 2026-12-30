@@ -88,6 +88,17 @@ func (s *Store) KitHostPlaySource(ctx context.Context, gameID string) (string, b
 	return source, err == nil, err
 }
 
+// CoreEntryFolderDisc is the scanned disc that an entry starts from its games
+// folder, or "" for an entry without one.
+func (s *Store) CoreEntryFolderDisc(ctx context.Context, gameID string) (string, error) {
+	var source string
+	err := s.db.QueryRowContext(ctx, `SELECT source_game_id FROM core_entry_folder_discs WHERE game_id = ?`, gameID).Scan(&source)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return source, err
+}
+
 // DetachKitHostEntry makes a helper a normal user entry before a settings edit.
 func (s *Store) DetachKitHostEntry(ctx context.Context, gameID string) error {
 	if protocol.ValidateGameID(gameID) != nil {
