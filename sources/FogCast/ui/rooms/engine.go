@@ -247,9 +247,6 @@ type Instance struct {
 	L         *lua.LState
 	ctx       context.Context
 	cancel    context.CancelFunc
-	// planCancel stops the folder plan under way (library.plan_folder);
-	// set and called on the launcher thread only.
-	planCancel context.CancelFunc
 
 	// pending holds async results until the launcher thread drains them in
 	// Step. It is a growable queue, not a channel, so delivery never blocks:

@@ -386,8 +386,15 @@ func (p *gamesPlaces) list(ctx context.Context, path string, sorter systems.File
 	if complete {
 		p.listed[path] = listedPlace{Index: index, ListedAt: time.Now().UTC()}
 		_ = p.saveIndexLocked()
-		live.state, live.err, live.due, live.retry = "ready", nil, time.Time{}, 0
 		live.files, live.matches = index.Files(), matches
+		p.mu.Unlock()
+		p.apply(ctx, path, matches, func(folder placedFolder) bool {
+			rel, err := filepath.Rel(path, folder.Path)
+			return err == nil && sorter.Holds(index, filepath.ToSlash(rel), folder.System)
+		})
+		p.mu.Lock()
+		// Ready says that the folders are in the library, so only now.
+		live.state, live.err, live.due, live.retry = "ready", nil, time.Time{}, 0
 	} else {
 		live.state, live.err = "offline", indexer.Err()
 		// Keep showing the last whole listing, or without one, this one.
@@ -400,15 +407,11 @@ func (p *gamesPlaces) list(ctx context.Context, path string, sorter systems.File
 	}
 	if p.again[path] {
 		delete(p.again, path)
-		p.dueLocked(path)
+		if p.live[path] == live {
+			p.dueLocked(path)
+		}
 	}
 	p.mu.Unlock()
-	if complete {
-		p.apply(ctx, path, matches, func(folder placedFolder) bool {
-			rel, err := filepath.Rel(path, folder.Path)
-			return err == nil && sorter.Holds(index, filepath.ToSlash(rel), folder.System)
-		})
-	}
 }
 
 // show puts what a listing has found so far in the place's status.
