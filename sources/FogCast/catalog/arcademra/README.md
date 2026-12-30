@@ -1,8 +1,11 @@
 # Built-in arcade games
 
 These are the `.mra` files of the FES arcade ports, copied unchanged from the
-`releases` folder of each fork. They hold no game data: each one says which
-ROMs of a MAME set the core needs and in what order.
+`releases` folder of each fork, or from Jotego's `jtbin` for the JTCORES. They
+hold no ROM dumps: each one says which ROMs of a MAME set the core needs and in
+what order. Those from `jtbin` are GPL-2.0, as each file says, and also carry
+the board settings the core reads, the first contents of the settings memory
+(EEPROM) and, for Wonder Boy III, a replacement for the undumped 8751 program.
 
 With them, a MAME zip in an arcade library is a game without an `.mra` file
 beside it (`catalog/arcade_builtin.go`).
@@ -10,6 +13,7 @@ beside it (`catalog/arcade_builtin.go`).
 | Core | Fork, at commit | Files |
 | --- | --- | --- |
 | `mister.arkanoid` | `Arcade-Arkanoid_MiSTer` 6f2de7f0d9f0 | Arkanoid |
+| `mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16b` | `jotego/jtbin` 10b695466344 | every game in `mra`, without `_alternatives` |
 | `mister.ladybug` | `Arcade-LadyBug_MiSTer` e59ccc75e5b1 | Cosmic Avenger, Dorodon, Lady Bug, Snap Jack |
 | `mister.pacman` | `Arcade-Pacman_MiSTer` 74cfbff5c5e9 | all but Pac-Manic Miner, which reads no zip |
 | `mister.pengo` | `Arcade-Pengo_MiSTer` 6b3c996a85af | Pengo |
@@ -17,4 +21,6 @@ beside it (`catalog/arcade_builtin.go`).
 | `mister.timepilot` | `Arcade-TimePilot_MiSTer` ad3f2915cb96 | Time Pilot |
 
 A new arcade port adds its files here in the PR that pins it. No two files may
-name the same zip.
+name the same zip, except the zip of a chip many boards share
+(`arcadeDeviceZips`: `qsound.zip`). Go can't embed a file with an apostrophe in
+its name: write it as `%27`.
