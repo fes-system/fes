@@ -248,7 +248,7 @@ func (a *App) configureCatalogService(opts Options) {
 			}
 			var firstErr error
 			if a.coreInfo != nil {
-				firstErr = a.coreInfo.Unchoose(coreID)
+				firstErr = a.coreInfo.Uninstalled(coreID)
 			}
 			for _, pkgID := range pkgIDs {
 				err := a.client.RemoveTargetCorePackage(ctx, pkgID)

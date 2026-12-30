@@ -359,7 +359,8 @@ destination panel, which were removed. Captures are in the
   first letter.
 - **SYSTEMS.** A class rail (Computers, Consoles, Handhelds, Arcade,
   Utilities) with counts, and a wall of machine tiles grouped by maker under
-  headings. A tile names the machine and its game count, and the band across
+  headings. Every installed machine is here, with or without games: a family
+  with two or more models installed has a tile per model. A tile names the machine and its game count, and the band across
   its top names the project its cores come from (FES, MiSTer, JTCORES; a "+"
   after the name says there are more). Where the words don't fit, the count
   is the number alone; it is never cut short. The wall turns whole pages as focus moves.
