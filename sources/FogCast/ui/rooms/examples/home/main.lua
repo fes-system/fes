@@ -26,6 +26,7 @@
 -- opens Settings as everywhere. The kit name is at the footer's right end.
 
 local retro = require "retro"
+local search_keys = require "search_keys"
 local systems = require "systems"
 local F = require "families"
 local play_on = require "play_on"
@@ -101,18 +102,7 @@ local rail_action_i = nil
 
 -- Search state: the text, whether the keys are up, the focused key, and
 -- when a changed text is next looked up (a pause in typing).
-local SEARCH_MAX = 40
 local query, typing, key_i, query_due = "", false, 1, nil
-local KEY_ROWS = { "ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ0123", "456789-'.&" }
-local KEYS = {}
-for r, row in ipairs(KEY_ROWS) do
-  for c = 1, #row do
-    KEYS[#KEYS + 1] = { label = string.sub(row, c, c), text = string.sub(row, c, c), row = r, col = c - 1, span = 1 }
-  end
-end
-KEYS[#KEYS + 1] = { label = "SPACE", text = " ", row = 5, col = 0, span = 4 }
-KEYS[#KEYS + 1] = { label = "DELETE", action = "delete", row = 5, col = 4, span = 3 }
-KEYS[#KEYS + 1] = { label = "DONE", action = "done", row = 5, col = 7, span = 3 }
 -- want is the offset last asked for: page turns made before that page
 -- arrives count from it, so a held direction keeps turning.
 local page = { games = {}, total = 0, offset = 0, want = 0, loading = true, err = nil }
@@ -900,48 +890,23 @@ local function stop_typing()
   return true
 end
 
-local function delete_char()
-  -- Remove the last character, not the last byte of one.
-  local cut = #query
-  while cut > 1 and string.byte(query, cut) >= 0x80 and string.byte(query, cut) < 0xC0 do cut = cut - 1 end
-  set_query(string.sub(query, 1, cut - 1))
-end
+local function delete_char() set_query(search_keys.delete(query)) end
 
 local function press_key(k)
   if k.action == "done" then return stop_typing() end
   if k.action == "delete" then delete_char() return true end
-  if #query < SEARCH_MAX then set_query(query .. k.text) end
+  set_query(search_keys.add(query, k.text))
   return true
 end
 
--- The key above or below: the one in that row whose span covers this
--- key's first column.
-local function key_move(dx, dy)
-  local k = KEYS[key_i]
-  if dx ~= 0 then
-    for i, o in ipairs(KEYS) do
-      if o.row == k.row and (dx > 0 and o.col == k.col + k.span or dx < 0 and o.col + o.span == k.col) then
-        key_i = i
-        return
-      end
-    end
-    return
-  end
-  local row = k.row + dy
-  for i, o in ipairs(KEYS) do
-    if o.row == row and k.col >= o.col and k.col < o.col + o.span then
-      key_i = i
-      return
-    end
-  end
-end
+local function key_move(dx, dy) key_i = search_keys.move(key_i, dx, dy) end
 
 local function typing_input(cmd)
   if cmd == "left" then key_move(-1, 0)
   elseif cmd == "right" then key_move(1, 0)
   elseif cmd == "up" then key_move(0, -1)
   elseif cmd == "down" then key_move(0, 1)
-  elseif cmd == "select" then press_key(KEYS[key_i])
+  elseif cmd == "select" then press_key(search_keys.keys()[key_i])
   elseif cmd == "text_done" then return stop_typing()
   elseif cmd == "backspace" then delete_char()
   elseif cmd == "back" then
@@ -955,9 +920,7 @@ end
 
 function on_text(text)
   if not typing then return end
-  local room_left = SEARCH_MAX - #query
-  if room_left <= 0 then return end
-  set_query(query .. string.sub(text, 1, room_left))
+  set_query(search_keys.add(query, text))
   publish()
 end
 
@@ -1013,9 +976,9 @@ local function focus_hit(id, activate)
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
   if typing then
-    if kind ~= "key" or not KEYS[n] then return false end
+    if kind ~= "key" or not search_keys.keys()[n] then return false end
     key_i = n
-    if activate then press_key(KEYS[n]) end
+    if activate then press_key(search_keys.keys()[n]) end
     publish()
     return true
   end
@@ -1129,7 +1092,7 @@ end
 local function keys_geom(grid)
   local s = shelf_geom(grid)
   local kh, gap = 14, 2
-  local h = #KEY_ROWS * (kh + gap) + kh + 8
+  local h = #search_keys.ROWS * (kh + gap) + kh + 8
   local kw = math.floor((s.w - 8 - gap * 9) / 10)
   return { x = s.x, y = grid.h - 24 - h, w = s.w, h = h, kw = kw, kh = kh, gap = gap }
 end
@@ -1138,7 +1101,7 @@ local function draw_keys(grid)
   local t = th()
   local k = keys_geom(grid)
   retro.bevel(grid, k.x, k.y, k.w, k.h)
-  for i, key in ipairs(KEYS) do
+  for i, key in ipairs(search_keys.keys()) do
     local x = k.x + 4 + key.col * (k.kw + k.gap)
     local y = k.y + 4 + (key.row - 1) * (k.kh + k.gap)
     local w = key.span * k.kw + (key.span - 1) * k.gap

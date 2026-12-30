@@ -2600,7 +2600,12 @@ as the computer on its own. The model's titles come from `library.window`
 window, read as the list scrolls; at most six windows are kept, around the
 focus. The count is the window's total, so a model with any number of titles
 lists and counts all of them. X jumps the list to the next letter that has
-titles, from the window's `letter_offsets`. The list reopens on the place
+titles, from the window's `letter_offsets`. A search (the field over a list
+longer than the screen, or Search games in the Y menu) reads the same windows
+with `q`, so it covers every title, not only the rows read. While its results
+show, the room holds `room.modal`, so B clears the search, except over a
+running game. `stdlib/search_keys.lua` holds the on-screen keys' layout and
+edits for Home and this view. The list reopens on the place
 and game last chosen for the model. A row's second line is worked out
 when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
