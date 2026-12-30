@@ -27,12 +27,11 @@ local count_gen = 0
 local function count_games()
   count_gen = count_gen + 1
   local gen = count_gen
-  all_games, platforms = nil, nil
   if library == nil or library.window == nil then return end
   if library.platforms then
     library.platforms(function(list, err)
-      if gen ~= count_gen or err or not list then return end
-      platforms = list
+      if gen ~= count_gen then return end
+      platforms = not err and list or nil
     end)
   end
   local total, machines = nil, nil
@@ -40,12 +39,14 @@ local function count_games()
     if total and machines then all_games = math.max(0, total - machines) end
   end
   library.window({ by_game = true, limit = 1 }, function(page, err)
-    if gen ~= count_gen or err or not page then return end
+    if gen ~= count_gen then return end
+    if err or not page then all_games = nil return end
     total = page.total or 0
     settle()
   end)
   library.window({ by_game = true, limit = 1, core_entry_kind = "machine" }, function(page, err)
-    if gen ~= count_gen or err or not page then return end
+    if gen ~= count_gen then return end
+    if err or not page then all_games = nil return end
     machines = page.total or 0
     settle()
   end)
@@ -76,20 +77,29 @@ function on_resume()
   count_games()
 end
 
--- Setup goes on while the games folders are still being read, so the page
--- follows the scan: a system says how far it is, and the counts are read
--- again when it ends.
-local scan_due, scan_running = 0, false
+-- Setup goes on while the games folders are still being listed and read, so
+-- the page follows the scan: it says that FES still looks, how many files it
+-- has seen and the games so far, and reads the counts again at the end. It
+-- keeps asking, because the scan starts only once a folder is listed.
+local SCAN_EVERY = 2
+local scan_due = 0
+local looking, files_seen, games_seen = false, 0, 0
 local function watch_scan()
   if library == nil or library.scan_status == nil or room.time < scan_due then return end
   scan_due = math.huge
   library.scan_status(function(scan, err)
+    scan_due = room.time + SCAN_EVERY
     if err or not scan then return end
-    local ended = scan_running and not scan.running
-    scan_running = scan.running == true
-    if scan_running then scan_due = room.time + 3 end
-    if scan_running or ended then F.library_scan(scan) end
-    if ended then on_resume() end
+    local before = looking
+    looking = scan.running == true or scan.listing == true
+    if not looking and not before then return end
+    local files, games = 0, 0
+    for _, row in pairs(scan.by_system or {}) do
+      files, games = files + (row.checked or 0), games + (row.games or 0)
+    end
+    files_seen, games_seen = math.max(files, scan.listing_files or 0), games
+    F.library_scan(scan)
+    if looking then count_games() else on_resume() end
   end)
 end
 
@@ -189,7 +199,8 @@ local function draw_screen(sum)
   local x, y = g.left, g.top
   local w = g.right - g.left
   y = S.title(g, skipped_any() and "YOU CAN PLAY NOW" or "YOU'RE READY TO PLAY", x, y, w)
-  y = S.text(g, "Finish opens Home. Change any of this later in Settings.", x, y, w, { color = t.secondary, dim = true })
+  y = S.text(g, looking and "FES is still looking for games. Finish opens Home, and it carries on by itself."
+    or "Finish opens Home. Change any of this later in Settings.", x, y, w, { color = t.secondary, dim = true })
   y = y + 4
 
   local bw = math.floor((w - 16) / 3)
@@ -198,15 +209,19 @@ local function draw_screen(sum)
   -- read failed; a kit with no machines yet simply has nothing to count.
   local unreachable = not sum.known and F.library_failed()
   local games = sum.checking and "…" or (unreachable and "?" or (sum.games .. (sum.more and "+" or "")))
+  local games_label = sum.games == 1 and "GAME FOUND" or "GAMES FOUND"
   local games_sub = "in your library"
   if unreachable then
     games_sub = "Library not reachable"
+  elseif looking then
+    if sum.games == 0 then games, games_label = "…", "LOOKING FOR GAMES" else games_label = sum.games == 1 and "GAME SO FAR" or "GAMES SO FAR" end
+    games_sub = files_seen > 0 and F.files_line(files_seen) or "Still looking"
   elseif sum.on_kit == 0 then
     games_sub = "Add systems from Get More"
   elseif sum.games == 0 then
     games_sub = "Add folders later"
   end
-  stat_box(g, x, y, bw, bh, games, sum.games == 1 and "GAME FOUND" or "GAMES FOUND", games_sub)
+  stat_box(g, x, y, bw, bh, games, games_label, games_sub)
   stat_box(g, x + bw + 8, y, bw, bh, sum.checking and "…" or tostring(sum.ready), "READY TO START", "of " .. sum.on_kit .. " on this FES")
   stat_box(g, x + (bw + 8) * 2, y, w - (bw + 8) * 2, bh, sum.checking and "…" or tostring(#sum.firmware), "NEED FIRMWARE", #sum.firmware > 0 and "see below" or "none")
   y = y + bh + 10
@@ -261,6 +276,8 @@ end
 local function full_summary()
   local sum = summary()
   if all_games then sum.games, sum.known, sum.more = all_games, true, false end
+  -- What the scan has found is in the library only after its next save.
+  if looking and games_seen > sum.games then sum.games, sum.more = games_seen, false end
   return sum
 end
 
@@ -270,7 +287,7 @@ end
 function draw()
   local sum = full_summary()
   local parts = { focus, tostring(skipped_any()), tostring(sum.checking), sum.games, tostring(sum.more), tostring(sum.known),
-    sum.ready, sum.on_kit, tostring(F.library_failed()) }
+    sum.ready, sum.on_kit, tostring(F.library_failed()), tostring(looking), files_seen }
   for _, f in ipairs(sum.firmware) do
     parts[#parts + 1] = table.concat({ "fw", f.label, detail(f) or "", tostring(F.icon(f) ~= nil) }, "\2")
   end
