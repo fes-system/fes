@@ -219,12 +219,14 @@ func (r *Instance) hardwareTable(v hostclient.HardwareSnapshot) *lua.LTable {
 	out.RawSetString("built_in_firmware", builtIn)
 	// bios_sizes[system][size] is true when a file of that size is in one of
 	// the system's BIOS folders: the host takes a package's firmware of that
-	// size from there at launch.
+	// size from there at launch. The size is a string: Lua keeps a whole number
+	// as an array index and fills the array up to it, millions of entries for
+	// one file.
 	bios := L.NewTable()
 	for system, sizes := range v.BIOSSizes {
 		set := L.NewTable()
 		for _, size := range sizes {
-			set.RawSet(lua.LNumber(size), lua.LTrue)
+			set.RawSetString(strconv.FormatInt(size, 10), lua.LTrue)
 		}
 		bios.RawSetString(system, set)
 	}

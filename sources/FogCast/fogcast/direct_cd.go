@@ -254,6 +254,9 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	open, bios, what := catalog.OpenPceCD, s.pceCDSystemCardFile(), "CD disc and BIOS"
 	switch game.System {
 	case protocol.PceCDPlatform:
+		if de25PCE(core) {
+			open = catalog.OpenPceCDPositions
+		}
 		if pceISO(game) {
 			if !de25PCE(core) {
 				return nil, "", directCDPackageError("select the DE25 PC Engine package for a data ISO")

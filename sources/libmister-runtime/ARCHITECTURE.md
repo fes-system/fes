@@ -2061,8 +2061,21 @@ request before the new media takes over. No save record is created.
 An ISO maps directly to 512-byte SD blocks. For mixed discs, block 0 holds
 little-endian 32-bit words. Word 0 stores the track count in the high byte
 and sector count in the low 24 bits. Words 1 through N store each track's
-index-1 LBA and set bit 31 for data tracks. Sector L starts at block
-`1 + 8 * L`. The drive reads four blocks for a Mode 1 payload (2048 bytes
+index-1 LBA and set bit 31 for data tracks.
+
+The DE25 PCD reader alone accepts a count of Q position records in
+bits 31:8 of the bound stream's track count. The low byte still gives the
+number of tracks. The optional eight-byte records follow the tracks and
+precede the card. They give a binary index, track, PRE bit and absolute
+sector as described in the FogCast architecture. The reader validates the
+table, numbers and addresses before delivering the card. Directory words
+1..99 use bits 30:24 for each track's number of transitions. Words 100..127
+hold them in track order with PRE at bit 31, the index in bits 30:24 and
+LBA in bits 20:0. For extended media, derive INDEX 00 from each existing
+pregap and INDEX 01 from the start. Only an emphasized track needs an
+explicit INDEX 01. Other images leave the extension zero.
+
+Sector L starts at block `1 + 8 * L`. The drive reads four blocks for a Mode 1 payload (2048 bytes
 from raw offset 16) or five for audio (2352 PCM bytes and 208 zero bytes).
 Pregaps and the rest of each 4096-byte stride read as zeros. The worker
 rejects unreadable sectors and requests that cross a stride or lead-out.

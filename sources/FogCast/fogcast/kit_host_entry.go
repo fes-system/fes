@@ -87,6 +87,9 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			limit = 0
 			for _, medium := range protocol.FolderMedia(pkg.Descriptor) {
 				limit = max(limit, medium.MaxBytes)
+				if slices.Contains(medium.Extensions, ".ipf") {
+					limit = max(limit, protocol.IpfMaxBytes)
+				}
 			}
 			if startsWHDLoad(pkg.Descriptor) {
 				limit = max(limit, romsource.MaxPackageBytes)
@@ -140,7 +143,11 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			// disk drive, under its file name, which picks the model that
 			// loads it (a ZX80 .o).
 			medium, ok := protocol.FolderMediaFor(pkg.Descriptor, prepared.Content.Extension)
-			if !ok || prepared.Content.Size < medium.MinBytes || prepared.Content.Size > medium.MaxBytes {
+			if !ok && strings.EqualFold(prepared.Content.Extension, "ipf") {
+				return catalog.CoreEntry{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true,
+					Message: "This version of the Amiga can't play IPF disks. Update it in Get More."}
+			}
+			if !ok || !folderMediumTakes(pkg.Descriptor, medium, prepared.Content.Extension, prepared.Content.Size) {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 			}
 			role, unit = medium.Role, *medium.Unit
@@ -151,7 +158,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			}
 			if len(disks) > 1 {
 				mediaName = zipDiskName(disks[0])
-				if more, err = s.importMoreDisks(ctx, root, disks[1:], mediaID, medium); err != nil {
+				if more, err = s.importMoreDisks(ctx, root, disks[1:], mediaID, pkg.Descriptor, medium); err != nil {
 					return catalog.CoreEntry{}, err
 				}
 			}
@@ -314,10 +321,10 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 // importMoreDisks stores the disks of a zipped set after its first, whose ID
 // is first. Equal disks, such as blank ones for saves, are one in the library,
 // and a set holds each once.
-func (s *Service) importMoreDisks(ctx context.Context, root catalog.Root, disks []catalog.Game, first string, medium protocol.CoreMediaCapability) ([]catalog.SetMedia, error) {
+func (s *Service) importMoreDisks(ctx context.Context, root catalog.Root, disks []catalog.Game, first string, descriptor corepackage.Descriptor, medium protocol.CoreMediaCapability) ([]catalog.SetMedia, error) {
 	var more []catalog.SetMedia
 	for _, disk := range disks {
-		if size := disk.Fingerprint.ZIPSize; size < medium.MinBytes || size > medium.MaxBytes {
+		if !folderMediumTakes(descriptor, medium, path.Ext(disk.Fingerprint.ZIPMember), disk.Fingerprint.ZIPSize) {
 			return nil, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		prepared, err := s.preparer.Prepare(ctx, root, disk)
@@ -335,6 +342,15 @@ func (s *Service) importMoreDisks(ctx context.Context, root catalog.Root, disks 
 	return more, nil
 }
 
+// folderMediumTakes reports whether medium of a package takes a file from a
+// games folder with this extension and size.
+func folderMediumTakes(descriptor corepackage.Descriptor, medium protocol.CoreMediaCapability, extension string, size int64) bool {
+	if medium.Role == protocol.FloppyRole {
+		return protocol.AdmitPcFloppyFile(*medium.Unit, "disk."+strings.TrimPrefix(extension, "."), size, protocol.DeclaredFloppyDisks(descriptor))
+	}
+	return size >= medium.MinBytes && size <= medium.MaxBytes
+}
+
 // zipDiskName is the name of one disk of a zipped set.
 func zipDiskName(disk catalog.Game) string {
 	return path.Base(strings.ReplaceAll(disk.Fingerprint.ZIPMember, `\`, "/"))
@@ -350,7 +366,9 @@ func (s *Service) importPrepared(ctx context.Context, prepared *romsource.Prepar
 	if err := errors.Join(err, reader.Close()); err != nil {
 		return catalog.CoreMedia{}, err
 	}
-	if media.MediaID != prepared.Content.SHA256 {
+	// The library keeps an IPF file as raw tracks.
+	tracks := strings.EqualFold(prepared.Content.Extension, "ipf") && media.Size == protocol.TrackImageBytes
+	if media.MediaID != prepared.Content.SHA256 && !tracks {
 		return catalog.CoreMedia{}, canonicalError(protocol.CodeInternal, nil)
 	}
 	return media, nil
