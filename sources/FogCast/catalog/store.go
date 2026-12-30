@@ -89,6 +89,9 @@ type ScanSession struct {
 	generation int64
 	report     RootReport
 	finished   bool
+
+	// Run once a game, so prepared at the first one.
+	read, insert, touch *sql.Stmt
 }
 
 func Open(path string) (*Store, error) {
@@ -353,6 +356,18 @@ type storedCandidate struct {
 	fingerprint                                     Fingerprint
 }
 
+// prepare keeps query in stmt, which ends with the session's transaction.
+func (x *ScanSession) prepare(ctx context.Context, stmt **sql.Stmt, query string) (*sql.Stmt, error) {
+	if *stmt == nil {
+		prepared, err := x.tx.PrepareContext(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		*stmt = prepared
+	}
+	return *stmt, nil
+}
+
 func (x *ScanSession) Observe(ctx context.Context, candidate Candidate) (Change, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -363,12 +378,16 @@ func (x *ScanSession) Observe(ctx context.Context, candidate Candidate) (Change,
 		return "", fmt.Errorf("candidate %q system %q does not match root system %q", candidate.ID, candidate.System, x.root.System)
 	}
 
-	var previous storedCandidate
-	err := x.tx.QueryRowContext(ctx, `
+	read, err := x.prepare(ctx, &x.read, `
 		SELECT library_id, system, relative_path, title, source_kind, source_state, reason,
 		       source_size, modified_ns, zip_member, zip_size, zip_crc32, zip_entry_count,
 		       search_aliases
-		FROM games WHERE game_id = ?`, candidate.ID).Scan(
+		FROM games WHERE game_id = ?`)
+	if err != nil {
+		return "", fmt.Errorf("read candidate %q: %w", candidate.ID, err)
+	}
+	var previous storedCandidate
+	err = read.QueryRowContext(ctx, candidate.ID).Scan(
 		&previous.libraryID, &previous.system, &previous.relativePath, &previous.title,
 		&previous.kind, &previous.state, &previous.reason,
 		&previous.fingerprint.SourceSize, &previous.fingerprint.ModifiedNS,
@@ -378,19 +397,30 @@ func (x *ScanSession) Observe(ctx context.Context, candidate Candidate) (Change,
 	)
 
 	var change Change
-	dump := ParseDump(candidate.Title)
-	groupKey := GroupKey(candidate.System, dump.CanonicalTitle)
-	gameKey := storedGameKey(candidate.ID, dump.CanonicalTitle)
-	aliases := SeededSearchAliases(dump.CanonicalTitle, candidate.Title, previous.aliases)
-	searchText := dumpSearchDocument(candidate.ID, candidate.Title, dump.CanonicalTitle, aliases, candidate.System)
+	unchanged := err == nil && previous.title == candidate.Title &&
+		previous.kind == candidate.Kind && previous.state == candidate.State &&
+		previous.reason == candidate.Reason && previous.fingerprint == candidate.Fingerprint
+	var dump Dump
+	var groupKey, gameKey, aliases, searchText string
+	if !unchanged {
+		dump = ParseDump(candidate.Title)
+		groupKey = GroupKey(candidate.System, dump.CanonicalTitle)
+		gameKey = storedGameKey(candidate.ID, dump.CanonicalTitle)
+		aliases = SeededSearchAliases(dump.CanonicalTitle, candidate.Title, previous.aliases)
+		searchText = dumpSearchDocument(candidate.ID, candidate.Title, dump.CanonicalTitle, aliases, candidate.System)
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		_, err = x.tx.ExecContext(ctx, `
+		insert, err := x.prepare(ctx, &x.insert, `
 			INSERT INTO games (
 				game_id, library_id, system, relative_path, title, source_kind, source_state, reason,
 				source_size, modified_ns, zip_member, zip_size, zip_crc32, zip_entry_count, seen_generation,
 				search_text, search_aliases, canonical_title, region, revision, dump_flags, group_key, game_key, first_seen_ns
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		if err != nil {
+			return "", fmt.Errorf("insert candidate %q: %w", candidate.ID, err)
+		}
+		_, err = insert.ExecContext(ctx,
 			candidate.ID, x.root.ID, candidate.System, candidate.RelativePath, candidate.Title,
 			candidate.Kind, candidate.State, candidate.Reason,
 			candidate.Fingerprint.SourceSize, candidate.Fingerprint.ModifiedNS,
@@ -409,11 +439,11 @@ func (x *ScanSession) Observe(ctx context.Context, candidate Candidate) (Change,
 		if previous.libraryID != x.root.ID || previous.system != candidate.System || previous.relativePath != candidate.RelativePath {
 			return "", fmt.Errorf("candidate %q identity does not match its stored library, system, and relative path", candidate.ID)
 		}
-		unchanged := previous.title == candidate.Title &&
-			previous.kind == candidate.Kind && previous.state == candidate.State &&
-			previous.reason == candidate.Reason && previous.fingerprint == candidate.Fingerprint
 		if unchanged {
-			_, err = x.tx.ExecContext(ctx, `UPDATE games SET seen_generation = ? WHERE game_id = ?`, x.generation, candidate.ID)
+			touch, err := x.prepare(ctx, &x.touch, `UPDATE games SET seen_generation = ? WHERE game_id = ?`)
+			if err == nil {
+				_, err = touch.ExecContext(ctx, x.generation, candidate.ID)
+			}
 			if err != nil {
 				return "", fmt.Errorf("touch candidate %q: %w", candidate.ID, err)
 			}
