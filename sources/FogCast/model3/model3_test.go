@@ -785,7 +785,31 @@ func TestStep2xRealROMsAndPatches(t *testing.T) {
 		{"eca", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
 			off  int
 			want []byte
-		}{{0x4A45E4, []byte{0x60, 0x00, 0x00, 0x00}}}},
+		}{
+			{0x4A45E4, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x51D804, []byte{0x60, 0x00, 0x00, 0x00}},
+		}},
+		{"ecaj", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
+			off  int
+			want []byte
+		}{
+			{0x4A45E4, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x51D804, []byte{0x60, 0x00, 0x00, 0x00}},
+		}},
+		{"ecau", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
+			off  int
+			want []byte
+		}{
+			{0x4A45E4, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x51D804, []byte{0x60, 0x00, 0x00, 0x00}},
+		}},
+		{"ecap", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
+			off  int
+			want []byte
+		}{
+			{0x4A2B7C, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x512784, []byte{0x60, 0x00, 0x00, 0x00}},
+		}},
 		{"harley", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, nil},
 		{"von2", 6, VF3InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, nil},
 		{"skichamp", 6, StdStep2InitSysP1, BankBSoundSamplesSize, BankBBankedCromSize, nil},
@@ -794,7 +818,7 @@ func TestStep2xRealROMsAndPatches(t *testing.T) {
 			want []byte
 		}{
 			{0x14B254, []byte{0x60, 0x00, 0x00, 0x00}},
-			{0x14B25C, []byte{0x38, 0x60, 0x00, 0x01}},
+			{0x14B25C, []byte{0x38, 0x60, 0x00, 0x00}},
 		}},
 	} {
 		parent := tc.name

@@ -794,7 +794,12 @@ var (
 		"eca": {
 			Name: "eca", Title: "Emergency Call Ambulance (Export)",
 			Stepping: Stepping21, EncryptionKey: 0x2923aa91, InputMode: InputModeVehicleShiftUpDown, InitSysP1: StdStep2InitSysP1, InitAdcLo: VehicleInitAdcLo,
-			Patches:        []CromPatch{{Offset: 0x4A45E4, Value: 0x60000000}},
+			// 0x51D804: nop the frame-overrun branch in AsyncTexPump (0x09D7D4) so 30-fps
+			// frames (DEC < 0 setting *(0x001F0470)=1) do not starve cutscene texture uploads.
+			Patches: []CromPatch{
+				{Offset: 0x4A45E4, Value: 0x60000000},
+				{Offset: 0x51D804, Value: 0x60000000},
+			},
 			FixedCrom:      [4]ROM{{"epr-22906.20", 2 << 20, 0x7f6426fc}, {"epr-22905.19", 2 << 20, 0x9755dd8c}, {"epr-22904.18", 2 << 20, 0x0ff828a8}, {"epr-22903.17", 2 << 20, 0x53882217}},
 			BankedCromAt:   ecaBanksAt,
 			VROM:           ecaVROM,
@@ -805,7 +810,10 @@ var (
 		"ecaj": {
 			Name: "ecaj", Title: "Emergency Call Ambulance (Japan)", Parent: "eca",
 			Stepping: Stepping21, EncryptionKey: 0x2923aa91, InputMode: InputModeVehicleShiftUpDown, InitSysP1: StdStep2InitSysP1, InitAdcLo: VehicleInitAdcLo,
-			Patches:        []CromPatch{{Offset: 0x4A45E4, Value: 0x60000000}},
+			Patches: []CromPatch{
+				{Offset: 0x4A45E4, Value: 0x60000000},
+				{Offset: 0x51D804, Value: 0x60000000},
+			},
 			FixedCrom:      [4]ROM{{"epr-22894.20", 2 << 20, 0xcde48c5d}, {"epr-22905.19", 2 << 20, 0x9755dd8c}, {"epr-22904.18", 2 << 20, 0x0ff828a8}, {"epr-22891.17", 2 << 20, 0x823a251c}},
 			BankedCromAt:   ecaBanksAt,
 			VROM:           ecaVROM,
@@ -816,7 +824,10 @@ var (
 		"ecau": {
 			Name: "ecau", Title: "Emergency Call Ambulance (USA)", Parent: "eca",
 			Stepping: Stepping21, EncryptionKey: 0x2923aa91, InputMode: InputModeVehicleShiftUpDown, InitSysP1: StdStep2InitSysP1, InitAdcLo: VehicleInitAdcLo,
-			Patches:        []CromPatch{{Offset: 0x4A45E4, Value: 0x60000000}},
+			Patches: []CromPatch{
+				{Offset: 0x4A45E4, Value: 0x60000000},
+				{Offset: 0x51D804, Value: 0x60000000},
+			},
 			FixedCrom:      [4]ROM{{"epr-22898.20", 2 << 20, 0xefb96701}, {"epr-22905.19", 2 << 20, 0x9755dd8c}, {"epr-22904.18", 2 << 20, 0x0ff828a8}, {"epr-22895.17", 2 << 20, 0x07df16a0}},
 			BankedCromAt:   ecaBanksAt,
 			VROM:           ecaVROM,
@@ -827,7 +838,11 @@ var (
 		"ecap": {
 			Name: "ecap", Title: "Emergency Call Ambulance (Export, Prototype)", Parent: "eca",
 			Stepping: Stepping21, EncryptionKey: 0x2923aa91, InputMode: InputModeVehicleShiftUpDown, InitSysP1: StdStep2InitSysP1, InitAdcLo: VehicleInitAdcLo,
-			Patches:   []CromPatch{{Offset: 0x4A2B7C, Value: 0x60000000}},
+			// 0x512784: same AsyncTexPump overrun-skip nop as retail (flag at *(0x001F03E8)).
+			Patches: []CromPatch{
+				{Offset: 0x4A2B7C, Value: 0x60000000},
+				{Offset: 0x512784, Value: 0x60000000},
+			},
 			FixedCrom: [4]ROM{{"qq.ic20", 2 << 20, 0xb12fe61c}, {"qq.ic19", 2 << 20, 0xa646c7e5}, {"qq.ic18", 2 << 20, 0x17b0bb2c}, {"qq.ic17", 2 << 20, 0x420b5eb8}},
 			BankedCromAt: []CromBank{
 				ecaBanksAt[0], ecaBanksAt[1],
@@ -908,13 +923,13 @@ var (
 			SoundSamples: skichampSoundSamples,
 		},
 		"magtruck": {
-			Name: "magtruck", Title: "Magical Truck Adventure (Export)",
+			Name: "magtruck", Title: "Magical Truck Adventure (Japan)",
 			Stepping: Stepping21, EncryptionKey: 0x29266e45, InputMode: InputModeMagTruck, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
 			// 0x14B254 / 0x14B25C: stub 8251 rx_poll (called only by boot CountryCheck at 0x00174C)
-			// so CountryCheck receives Export code 0x01 without spinning on tied-off MIDI RX.
+			// so CountryCheck receives Japan code 0x00 without spinning on tied-off MIDI RX.
 			Patches: []CromPatch{
 				{Offset: 0x14B254, Value: 0x60000000},
-				{Offset: 0x14B25C, Value: 0x38600001},
+				{Offset: 0x14B25C, Value: 0x38600000},
 			},
 			FixedCrom:      [4]ROM{{"epr-21434.20", 2 << 20, 0x18f8626a}, {"epr-21436.19", 2 << 20, 0x22bcbca3}, {"epr-21433.18", 2 << 20, 0xb3b124fa}, {"epr-21435.17", 2 << 20, 0x9b169446}},
 			BankedCromAt:   magtruckBanksAt,
