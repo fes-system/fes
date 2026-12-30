@@ -497,6 +497,9 @@ func (s *Scaler) CompositeOverlayOverBlack(overlay *OverlayView, dstBase uintptr
 		smp.RegisterCpuHdmiHostBuffer(rowMaskPtr, uintptr(len(overlay.RowCenterNonEmpty)))
 		defer smp.UnregisterCpuHdmiHostBuffer(rowMaskPtr)
 	}
+	if s.slotSess != nil {
+		return s.slotSess.CompositeOverlayBand(args)
+	}
 	if s.pool == nil {
 		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(args), unsafe.Sizeof(*args))
 		smp.ExecuteCpuHdmiCompositeBandScalar(args)
@@ -513,6 +516,9 @@ func (s *Scaler) FillCroppedBlack(dstBase uintptr) error {
 		OyBegin: 0,
 		OyEnd:   PictureHeight,
 		Flags:   smp.CpuHdmiCompositeFillCroppedBlk,
+	}
+	if s.slotSess != nil {
+		return s.slotSess.CompositeOverlayBand(args)
 	}
 	if s.pool == nil {
 		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(args), unsafe.Sizeof(*args))

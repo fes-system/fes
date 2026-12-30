@@ -86,7 +86,12 @@ func runHostBuiltinStep(name string) bool {
 		}
 		argsAddr := appHelperMB.argsAddr
 		if argsAddr != 0 {
-			res := ExecuteCpuHdmiScaleBandScalar((*CpuHdmiScaleBandArgs)(resolveHostPtr(argsAddr)))
+			var res uint64
+			if appHelperMB.opKind == cpuHdmiOpCompositeBand {
+				res = ExecuteCpuHdmiCompositeBandScalar((*CpuHdmiCompositeBandArgs)(resolveHostPtr(argsAddr)))
+			} else {
+				res = ExecuteCpuHdmiScaleBandScalar((*CpuHdmiScaleBandArgs)(resolveHostPtr(argsAddr)))
+			}
 			appHelperMB.result = res
 		}
 		appHelperMB.doneSeq.Store(req)
@@ -99,23 +104,35 @@ func runHostBuiltinStep(name string) bool {
 		}
 		aAddr := appPrimaryMB.bandAAddr
 		bAddr := appPrimaryMB.bandBAddr
+		opKind := appPrimaryMB.opKind
 		helperOn := appPrimaryMB.helperActive != 0 && bAddr != 0
 		var helperSeq uint64
 		if helperOn {
 			helperSeq = appHelperMB.reqSeq.Load() + 1
 			appHelperMB.argsAddr = bAddr
+			appHelperMB.opKind = opKind
 			appHelperMB.reqSeq.Store(helperSeq)
 		}
-		var res uint64
-		if aAddr != 0 {
-			res = ExecuteCpuHdmiScaleBandScalar((*CpuHdmiScaleBandArgs)(resolveHostPtr(aAddr)))
+		runOp := func(addr uint64) uint64 {
+			if addr == 0 {
+				return 0
+			}
+			switch opKind {
+			case cpuHdmiOpCompositeBand:
+				return ExecuteCpuHdmiCompositeBandScalar((*CpuHdmiCompositeBandArgs)(resolveHostPtr(addr)))
+			case cpuHdmiOpOverlayConvert:
+				return ExecuteCpuHdmiOverlayConvertScalar((*CpuHdmiOverlayConvertArgs)(resolveHostPtr(addr)))
+			default:
+				return ExecuteCpuHdmiScaleBandScalar((*CpuHdmiScaleBandArgs)(resolveHostPtr(addr)))
+			}
 		}
+		res := runOp(aAddr)
 		if helperOn {
 			for appHelperMB.doneSeq.Load() != helperSeq {
 				time.Sleep(10 * time.Microsecond)
 			}
 		} else if bAddr != 0 {
-			res += ExecuteCpuHdmiScaleBandScalar((*CpuHdmiScaleBandArgs)(resolveHostPtr(bAddr)))
+			res += runOp(bAddr)
 		}
 		appPrimaryMB.result = res
 		appPrimaryMB.doneSeq.Store(req)

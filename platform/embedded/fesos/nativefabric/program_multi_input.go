@@ -519,6 +519,7 @@ func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, st
 			return err
 		}
 		p.ctrlPorts[port] = next[port]
+		p.backend.service.state.feedAppCoreGamepad(port, uint32(next[port]))
 	}
 	p.ctrlPorts = next
 	p.stick = stick

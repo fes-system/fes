@@ -192,7 +192,14 @@ TEXT ·appStepHDMIHelper(SB),NOSPLIT|NOFRAME,$0
 	BEQ	helper_idle
 	MOVD	0x08(R19), R0		// argsAddr
 	CBZ	R0, helper_ack
+	MOVD	0x10(R19), R2		// opKind (0=scale, 1=composite)
+	CMP	$1, R2
+	BEQ	helper_composite
 	BL	·kernelCpuHdmiScaleBand(SB)
+	B	helper_store
+helper_composite:
+	BL	·kernelCpuHdmiCompositeBand(SB)
+helper_store:
 	MOVD	R0, 0x48(R19)		// result
 helper_ack:
 	DSB	$15			// DSB SY: drain Normal-NC scanout writes
@@ -213,12 +220,13 @@ helper_ret:
 
 // appStepHDMIScanout(mb *CpuHdmiPrimaryMailbox) -> 0 if ran band(s), 1 if idle.
 TEXT ·appStepHDMIScanout(SB),NOSPLIT|NOFRAME,$0
-	SUB	$48, RSP
+	SUB	$64, RSP
 	MOVD	R19, 0(RSP)
 	MOVD	R20, 8(RSP)
 	MOVD	R21, 16(RSP)
 	MOVD	R22, 24(RSP)
-	MOVD	R30, 32(RSP)
+	MOVD	R23, 32(RSP)
+	MOVD	R30, 40(RSP)
 
 	MOVD	R0, R19			// R19 = &primaryMB
 	WORD	$0xc8dffe74		// LDAR X20, [X19] (reqSeq)
@@ -230,6 +238,7 @@ TEXT ·appStepHDMIScanout(SB),NOSPLIT|NOFRAME,$0
 	MOVD	0x10(R19), R6		// bandBAddr
 	MOVD	0x18(R19), R7		// helperActive
 	MOVD	0x20(R19), R21		// helperMBAddr
+	MOVD	0x28(R19), R23		// opKind (0=scale, 1=composite, 2=overlay_convert)
 	MOVD	$0, R22			// helperSeq = 0 (0 == not dispatched)
 
 	CBZ	R7, pri_run_a
@@ -238,6 +247,7 @@ TEXT ·appStepHDMIScanout(SB),NOSPLIT|NOFRAME,$0
 	MOVD	0x00(R21), R22		// helperMB.reqSeq
 	ADD	$1, R22
 	MOVD	R6, 0x08(R21)		// helperMB.argsAddr = bandBAddr
+	MOVD	R23, 0x10(R21)		// helperMB.opKind = opKind
 	DSB	$11
 	WORD	$0xc89ffeb6		// STLR X22, [X21] (helperMB.reqSeq)
 	DSB	$11
@@ -246,13 +256,35 @@ TEXT ·appStepHDMIScanout(SB),NOSPLIT|NOFRAME,$0
 pri_run_a:
 	CBZ	R5, pri_after_a
 	MOVD	R5, R0
+	CMP	$1, R23
+	BEQ	pri_a_composite
+	CMP	$2, R23
+	BEQ	pri_a_convert
 	BL	·kernelCpuHdmiScaleBand(SB)
+	B	pri_a_done
+pri_a_composite:
+	BL	·kernelCpuHdmiCompositeBand(SB)
+	B	pri_a_done
+pri_a_convert:
+	BL	·kernelCpuHdmiOverlayConvert(SB)
+pri_a_done:
 	MOVD	R0, 0x48(R19)
 pri_after_a:
 	CBNZ	R22, pri_wait_helper
 	MOVD	0x10(R19), R0		// bandBAddr (sequential when no helper)
 	CBZ	R0, pri_ack
+	CMP	$1, R23
+	BEQ	pri_b_composite
+	CMP	$2, R23
+	BEQ	pri_b_convert
 	BL	·kernelCpuHdmiScaleBand(SB)
+	B	pri_b_done
+pri_b_composite:
+	BL	·kernelCpuHdmiCompositeBand(SB)
+	B	pri_b_done
+pri_b_convert:
+	BL	·kernelCpuHdmiOverlayConvert(SB)
+pri_b_done:
 	MOVD	0x48(R19), R1
 	ADD	R0, R1
 	MOVD	R1, 0x48(R19)
@@ -282,8 +314,9 @@ pri_ret:
 	MOVD	8(RSP), R20
 	MOVD	16(RSP), R21
 	MOVD	24(RSP), R22
-	MOVD	32(RSP), R30
-	ADD	$48, RSP
+	MOVD	32(RSP), R23
+	MOVD	40(RSP), R30
+	ADD	$64, RSP
 	RET
 
 // appStepUSBInput(ctx *[2]uint64) drains InputFeedRing into seqlocked InputSnapshot.

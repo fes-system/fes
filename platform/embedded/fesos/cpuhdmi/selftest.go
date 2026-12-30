@@ -221,6 +221,139 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 		res.CasesPassed++
 	}
 
+	// 4. Phase 1 App Core SlotSession verification (ADR 0020):
+	//    Verify ConvertRGBAToPremultARGB, CompositeOverlayBand, ScaleBand,
+	//    eff0 usb_input seqlock + Ctrl+Alt+Esc chord, and single-HDMI override
+	//    (perf0=off) all match reference bit-for-bit on secondary cores.
+	sess, err := pool.AcquireSlotSession(smp.DefaultTopologyConfig())
+	if err != nil {
+		return res, fmt.Errorf("cpuhdmi selftest acquire default slot session: %w", err)
+	}
+	stopSess := func() { _ = sess.Stop() }
+
+	clear(argbHW)
+	clear(maskHW[:])
+	lSlot, rSlot, cSlot, err := sess.ConvertRGBAToPremultARGB(
+		uintptr(rgbaPtr), OutWidth*4,
+		uintptr(argbHWPtr), OutWidth*4,
+		&maskHW,
+	)
+	if err != nil {
+		stopSess()
+		return res, fmt.Errorf("cpuhdmi selftest slot overlay convert: %w", err)
+	}
+	if lSlot != (sumRef[0] != 0) || rSlot != (sumRef[1] != 0) || cSlot != (sumRef[2] != 0) || maskHW != maskRef {
+		stopSess()
+		return res, fmt.Errorf("cpuhdmi selftest slot overlay summary/mask mismatch")
+	}
+	for i := range argbHW {
+		if argbHW[i] != argbRef[i] {
+			stopSess()
+			return res, fmt.Errorf("cpuhdmi selftest slot overlay pixel %d mismatch: hw=%#x ref=%#x", i, argbHW[i], argbRef[i])
+		}
+	}
+	res.CasesPassed++ // 4a
+
+	clear(dstHW)
+	if err := sess.CompositeOverlayBand(&compArgsHW); err != nil {
+		stopSess()
+		return res, fmt.Errorf("cpuhdmi selftest slot composite: %w", err)
+	}
+	for i := range dstHW {
+		if dstHW[i] != dstRef[i] {
+			stopSess()
+			return res, fmt.Errorf("cpuhdmi selftest slot composite pixel %d mismatch: hw=%#x ref=%#x", i, dstHW[i], dstRef[i])
+		}
+	}
+	res.CasesPassed++ // 4b
+
+	scalerSlot := NewScaler(pool)
+	defer scalerSlot.Close()
+	scalerSlot.SetSlotSession(sess)
+	clear(dstHW)
+	clear(dstRef)
+	if err := scalerSlot.ScaleBand(
+		uintptr(srcPtr), CaptureStrideWordsBGRX, 320, 240,
+		ScaleBilinear, CRTFull, FormatBGRX8888, palette,
+		uintptr(dstHWPtr), OutWidth, PictureLeft,
+		0, PictureHeight, true, &ovView,
+	); err != nil {
+		stopSess()
+		return res, fmt.Errorf("cpuhdmi selftest slot scale default: %w", err)
+	}
+	if err := scalerRef.ScaleBand(
+		uintptr(srcPtr), CaptureStrideWordsBGRX, 320, 240,
+		ScaleBilinear, CRTFull, FormatBGRX8888, palette,
+		uintptr(dstRefPtr), OutWidth, PictureLeft,
+		0, PictureHeight, true, &ovView,
+	); err != nil {
+		stopSess()
+		return res, fmt.Errorf("cpuhdmi selftest slot scale ref: %w", err)
+	}
+	for i := range dstHW {
+		if dstHW[i] != dstRef[i] {
+			stopSess()
+			return res, fmt.Errorf("cpuhdmi selftest slot scale pixel %d mismatch: hw=%#x ref=%#x", i, dstHW[i], dstRef[i])
+		}
+	}
+	res.CasesPassed++ // 4c
+
+	sess.InputFeed().PushPad(0, 0x15)
+	sess.InputFeed().PushKeyboard([8]byte{0x00, 0x00, 0x04})
+	sess.InputFeed().PushKeyboard([8]byte{0x05, 0x00, 0x29}) // LCtrl+LAlt+Esc
+	deadline := time.Now().Add(200 * time.Millisecond)
+	var snap smp.InputSnapshot
+	for time.Now().Before(deadline) {
+		snap = sess.InputSnapshot()
+		if snap.PadButtons[0] == 0x15 && snap.Armed == 0 && snap.ChordFlags&smp.InputChordReturn != 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if snap.PadButtons[0] != 0x15 || snap.Armed != 0 || snap.ChordFlags&smp.InputChordReturn == 0 {
+		stopSess()
+		return res, fmt.Errorf("cpuhdmi selftest slot usb_input snapshot=%+v", snap)
+	}
+	if err := sess.Stop(); err != nil {
+		return res, fmt.Errorf("cpuhdmi selftest slot stop default: %w", err)
+	}
+	res.CasesPassed++ // 4d
+
+	singleTopo := smp.TopologyConfig{
+		Perf1: smp.SlotConfig{Mode: smp.SlotModeExclusive, Routines: []string{smp.BuiltinHDMIScanout}},
+		Perf0: smp.SlotConfig{Mode: smp.SlotModeOff},
+		Eff0:  smp.SlotConfig{Mode: smp.SlotModeExclusive, Routines: []string{smp.BuiltinUSBInput}},
+	}
+	sess2, err := pool.AcquireSlotSession(singleTopo)
+	if err != nil {
+		return res, fmt.Errorf("cpuhdmi selftest acquire single slot session: %w", err)
+	}
+	if sess2.IsSlotActive(smp.SlotPerf0) {
+		_ = sess2.Stop()
+		return res, fmt.Errorf("cpuhdmi selftest single override unexpectedly activated perf0")
+	}
+	scalerSlot.SetSlotSession(sess2)
+	clear(dstHW)
+	if err := scalerSlot.ScaleBand(
+		uintptr(srcPtr), CaptureStrideWordsBGRX, 320, 240,
+		ScaleBilinear, CRTFull, FormatBGRX8888, palette,
+		uintptr(dstHWPtr), OutWidth, PictureLeft,
+		0, PictureHeight, true, &ovView,
+	); err != nil {
+		_ = sess2.Stop()
+		return res, fmt.Errorf("cpuhdmi selftest slot scale single: %w", err)
+	}
+	for i := range dstHW {
+		if dstHW[i] != dstRef[i] {
+			_ = sess2.Stop()
+			return res, fmt.Errorf("cpuhdmi selftest slot single pixel %d mismatch: hw=%#x ref=%#x", i, dstHW[i], dstRef[i])
+		}
+	}
+	if err := sess2.Stop(); err != nil {
+		return res, fmt.Errorf("cpuhdmi selftest slot stop single: %w", err)
+	}
+	res.CasesPassed++ // 4e
+
 	res.DurationUS = time.Since(started).Microseconds()
 	return res, nil
 }

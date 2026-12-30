@@ -307,6 +307,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			p.traceKeyboard(ctx, v, rep[:], p.kbArmed)
 		}
 		if gameplay && !p.overlayFocused {
+			p.backend.service.state.feedAppCoreKeyboard(rep)
 			next := p.coreKB
 			edgeCount, err := next.FeedInto(rep[:], edgeBuf[:])
 			if errors.Is(err, usb.ErrKeyboardRollover) {

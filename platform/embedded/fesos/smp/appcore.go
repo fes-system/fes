@@ -60,6 +60,10 @@ const (
 
 	inputFeedCapacity = 64
 	audioFifoCapacity = 2048
+
+	cpuHdmiOpScaleBand      uint64 = 0
+	cpuHdmiOpCompositeBand  uint64 = 1
+	cpuHdmiOpOverlayConvert uint64 = 2
 )
 
 var (
@@ -179,10 +183,11 @@ type AudioFifoRing struct {
 type CpuHdmiHelperMailbox struct {
 	reqSeq   atomic.Uint64 // 0x00
 	argsAddr uint64        // 0x08
-	_pad0    [6]uint64
+	opKind   uint64        // 0x10
+	_        [5]uint64
 	doneSeq  atomic.Uint64 // 0x40
 	result   uint64        // 0x48
-	_pad1    [6]uint64
+	_        [6]uint64
 }
 
 // CpuHdmiPrimaryMailbox is the mailbox from caller to hdmi_scanout slot.
@@ -192,7 +197,8 @@ type CpuHdmiPrimaryMailbox struct {
 	bandBAddr    uint64        // 0x10
 	helperActive uint64        // 0x18
 	helperMBAddr uint64        // 0x20
-	_            [3]uint64
+	opKind       uint64        // 0x28
+	_            [2]uint64
 	doneSeq      atomic.Uint64 // 0x40
 	result       uint64        // 0x48
 	_            [6]uint64
@@ -531,6 +537,7 @@ func (s *SlotSession) ScaleCpuHdmiBands(bandA, bandB *CpuHdmiScaleBandArgs) erro
 	}
 
 	nextSeq := s.primaryReqSeq + 1
+	appPrimaryMB.opKind = cpuHdmiOpScaleBand
 	appPrimaryMB.bandAAddr = uint64(uintptr(unsafe.Pointer(bandA)))
 	if bandB != nil {
 		appPrimaryMB.bandBAddr = uint64(uintptr(unsafe.Pointer(bandB)))
@@ -556,6 +563,143 @@ func (s *SlotSession) ScaleCpuHdmiBands(bandA, bandB *CpuHdmiScaleBandArgs) erro
 	runtime.KeepAlive(bandA)
 	runtime.KeepAlive(bandB)
 	return nil
+}
+
+// CompositeOverlayBand executes an ARGB8888 overlay composite (or black fill)
+// on the leased hdmi_scanout slot (splitting across hdmi_helper when active and
+// height >= 48) so CPU 0 stays off steady-state scanout DDR writes.
+func (s *SlotSession) CompositeOverlayBand(args *CpuHdmiCompositeBandArgs) error {
+	if s == nil {
+		return ErrPoolClosed
+	}
+	if !s.hasHDMI {
+		return ErrHDMISlotDisabled
+	}
+	if args == nil || args.OyBegin >= args.OyEnd {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return ErrPoolClosed
+	}
+
+	bandA := *args
+	rows := args.OyEnd - args.OyBegin
+	split := rows >= 48 && s.hasHelper && s.activeBySlot[s.helperSlot]
+	var bandB CpuHdmiCompositeBandArgs
+	if split {
+		mid := args.OyBegin + rows/2
+		bandA.OyEnd = mid
+		bandB = *args
+		bandB.OyBegin = mid
+	}
+
+	registerCpuHdmiHostValue(unsafe.Pointer(&bandA), unsafe.Sizeof(bandA))
+	defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&bandA))
+	if split {
+		registerCpuHdmiHostValue(unsafe.Pointer(&bandB), unsafe.Sizeof(bandB))
+		defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&bandB))
+	}
+
+	if !s.activeBySlot[s.hdmiSlot] {
+		s.pool.backend.ExecLocal(KernelCpuHdmiCompositeBand(), uint64(uintptr(unsafe.Pointer(&bandA))), 0, 0, 0)
+		s.pool.backend.WindowWriteFence()
+		runtime.KeepAlive(&bandA)
+		return nil
+	}
+
+	nextSeq := s.primaryReqSeq + 1
+	appPrimaryMB.opKind = cpuHdmiOpCompositeBand
+	appPrimaryMB.bandAAddr = uint64(uintptr(unsafe.Pointer(&bandA)))
+	if split {
+		appPrimaryMB.bandBAddr = uint64(uintptr(unsafe.Pointer(&bandB)))
+		appPrimaryMB.helperActive = 1
+	} else {
+		appPrimaryMB.bandBAddr = 0
+		appPrimaryMB.helperActive = 0
+	}
+	s.primaryReqSeq = nextSeq
+	appPrimaryMB.reqSeq.Store(nextSeq)
+	s.pool.backend.SendEvent()
+
+	for appPrimaryMB.doneSeq.Load() != nextSeq {
+		if s.stopped {
+			return ErrPoolClosed
+		}
+		s.pool.backend.WaitEvent()
+		runtime.Gosched()
+	}
+	runtime.KeepAlive(&bandA)
+	runtime.KeepAlive(&bandB)
+	return nil
+}
+
+// ConvertRGBAToPremultARGB converts a 1280x720 packed RGBA8888 framebuffer into
+// premultiplied ARGB8888 on the leased hdmi_scanout Cortex-A76 slot.
+func (s *SlotSession) ConvertRGBAToPremultARGB(srcBase uintptr, srcStride int, dstBase uintptr, dstStride int, rowMask *[CpuHdmiOutHeight]uint8) (leftNonEmpty, rightNonEmpty, centerNonEmpty bool, err error) {
+	if s == nil {
+		return false, false, false, ErrPoolClosed
+	}
+	if !s.hasHDMI {
+		return false, false, false, ErrHDMISlotDisabled
+	}
+	if srcBase == 0 || dstBase == 0 || rowMask == nil || srcStride < CpuHdmiOutWidth*4 || dstStride < CpuHdmiOutWidth*4 {
+		return false, false, false, errors.New("smp: invalid CPU HDMI overlay conversion geometry")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return false, false, false, ErrPoolClosed
+	}
+
+	var summary [4]uint32
+	convArgs := CpuHdmiOverlayConvertArgs{
+		Src:        uint64(srcBase),
+		Dst:        uint64(dstBase),
+		SrcStride:  uint64(srcStride),
+		DstStride:  uint64(dstStride),
+		RowMaskOut: uint64(uintptr(unsafe.Pointer(&rowMask[0]))),
+		SummaryOut: uint64(uintptr(unsafe.Pointer(&summary[0]))),
+		Width:      CpuHdmiOutWidth,
+		Height:     CpuHdmiOutHeight,
+	}
+	registerCpuHdmiHostValue(unsafe.Pointer(&convArgs), unsafe.Sizeof(convArgs))
+	registerCpuHdmiHostValue(unsafe.Pointer(&summary[0]), unsafe.Sizeof(summary))
+	registerCpuHdmiHostValue(unsafe.Pointer(&rowMask[0]), uintptr(len(rowMask)))
+	defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&convArgs))
+	defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&summary[0]))
+	defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&rowMask[0]))
+
+	if !s.activeBySlot[s.hdmiSlot] {
+		s.pool.backend.ExecLocal(KernelCpuHdmiOverlayConvert(), uint64(uintptr(unsafe.Pointer(&convArgs))), 0, 0, 0)
+		s.pool.backend.WindowWriteFence()
+		runtime.KeepAlive(&convArgs)
+		runtime.KeepAlive(&summary)
+		runtime.KeepAlive(rowMask)
+		return summary[0] != 0, summary[1] != 0, summary[2] != 0, nil
+	}
+
+	nextSeq := s.primaryReqSeq + 1
+	appPrimaryMB.opKind = cpuHdmiOpOverlayConvert
+	appPrimaryMB.bandAAddr = uint64(uintptr(unsafe.Pointer(&convArgs)))
+	appPrimaryMB.bandBAddr = 0
+	appPrimaryMB.helperActive = 0
+	s.primaryReqSeq = nextSeq
+	appPrimaryMB.reqSeq.Store(nextSeq)
+	s.pool.backend.SendEvent()
+
+	for appPrimaryMB.doneSeq.Load() != nextSeq {
+		if s.stopped {
+			return false, false, false, ErrPoolClosed
+		}
+		s.pool.backend.WaitEvent()
+		runtime.Gosched()
+	}
+	runtime.KeepAlive(&convArgs)
+	runtime.KeepAlive(&summary)
+	runtime.KeepAlive(rowMask)
+	return summary[0] != 0, summary[1] != 0, summary[2] != 0, nil
 }
 
 // Status returns per-slot telemetry snapshots for all leased slots.

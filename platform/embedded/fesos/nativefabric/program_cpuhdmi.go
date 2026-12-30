@@ -233,7 +233,19 @@ func (p *programService) presentOverlayLocked(frame *stdimage.RGBA, picture stdi
 	p.cpuHdmi.overlaySlot = slot ^ 1
 
 	dstPtr := unsafe.Pointer(&dst[0])
-	left, right, center, err := convertRGBAToPremultARGB(p.workerPool, frame, dst, &p.cpuHdmi.overlayMask)
+	var (
+		left, right, center bool
+		err                 error
+	)
+	if p.cpuHdmi.slotSess != nil && p.cpuHdmi.slotSess.HasHDMIScanout() {
+		srcPtr := unsafe.Pointer(&frame.Pix[0])
+		smp.RegisterCpuHdmiHostBuffer(srcPtr, uintptr(len(frame.Pix)))
+		left, right, center, err = p.cpuHdmi.slotSess.ConvertRGBAToPremultARGB(
+			uintptr(srcPtr), frame.Stride, uintptr(dstPtr), cpuhdmi.OutWidth*4, &p.cpuHdmi.overlayMask)
+		smp.UnregisterCpuHdmiHostBuffer(srcPtr)
+	} else {
+		left, right, center, err = convertRGBAToPremultARGB(p.workerPool, frame, dst, &p.cpuHdmi.overlayMask)
+	}
 	if err != nil {
 		return err
 	}
@@ -270,6 +282,62 @@ func cpuSlotConfigFromCorePackage(s corepackage.CPUSlotDescriptor) smp.SlotConfi
 		}
 	default:
 		return smp.SlotConfig{Mode: smp.SlotModeOff}
+	}
+}
+
+func hasDE25CaptureInterface(desc corepackage.Descriptor) bool {
+	for _, iface := range desc.Interfaces {
+		if iface.ID == "fes.capture.de25-native" {
+			return true
+		}
+	}
+	return false
+}
+
+// startCoreAppSlots leases the core's App Core slots when a DE25 core launches.
+// For legacy cores without [cpu] overrides or CPU-HDMI capture, perf1/perf0 stay
+// unleased so direct-scanout RGBA conversion keeps access to the Cortex-A76 pair.
+func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiCapable bool) {
+	if p == nil || p.workerPool == nil || desc.Target.Platform != "de25_nano" {
+		return
+	}
+	p.cpuHdmi.mu.Lock()
+	defer p.cpuHdmi.mu.Unlock()
+	if p.cpuHdmi.slotSess != nil {
+		return
+	}
+	topo := topologyFromDescriptor(desc)
+	if desc.CPU == nil && !cpuHdmiCapable {
+		topo.Perf1 = smp.SlotConfig{Mode: smp.SlotModeOff}
+		topo.Perf0 = smp.SlotConfig{Mode: smp.SlotModeOff}
+	}
+	sess, err := p.workerPool.AcquireSlotSession(topo)
+	if err == nil {
+		p.cpuHdmi.slotSess = sess
+	}
+}
+
+func (p *programService) feedAppCoreKeyboard(rep [8]byte) {
+	if p == nil {
+		return
+	}
+	p.cpuHdmi.mu.Lock()
+	sess := p.cpuHdmi.slotSess
+	p.cpuHdmi.mu.Unlock()
+	if sess != nil && sess.HasUSBInput() {
+		sess.InputFeed().PushKeyboard(rep)
+	}
+}
+
+func (p *programService) feedAppCoreGamepad(port uint8, buttons uint32) {
+	if p == nil || port >= 4 {
+		return
+	}
+	p.cpuHdmi.mu.Lock()
+	sess := p.cpuHdmi.slotSess
+	p.cpuHdmi.mu.Unlock()
+	if sess != nil && sess.HasUSBInput() {
+		sess.InputFeed().PushPad(uint32(port), buttons)
 	}
 }
 
@@ -310,7 +378,7 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 			return bErr
 		}
 		openedBackend = backend
-		if p.workerPool != nil && p.cpuHdmi.slotSess == nil {
+		if p.workerPool != nil {
 			desc := p.activeDesc
 			if isPRShell {
 				if len(prDesc) > 0 {
@@ -319,20 +387,34 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 					desc = corepackage.Descriptor{}
 				}
 			}
-			topo := topologyFromDescriptor(desc)
-			sess, sErr := p.workerPool.AcquireSlotSession(topo)
-			if sErr != nil && !errors.Is(sErr, smp.ErrSlotsActive) {
-				backend.Close()
-				return sErr
-			}
-			if sErr == nil {
-				if !sess.HasHDMIScanout() {
-					_ = sess.Stop()
+			if p.cpuHdmi.slotSess != nil && !p.cpuHdmi.slotSess.HasHDMIScanout() {
+				if desc.CPU != nil {
 					backend.Close()
 					return smp.ErrHDMISlotDisabled
 				}
-				p.cpuHdmi.slotSess = sess
-				createdSlotSess = true
+				_ = p.cpuHdmi.slotSess.Stop()
+				p.cpuHdmi.slotSess = nil
+			}
+			if p.cpuHdmi.slotSess == nil {
+				topo := topologyFromDescriptor(desc)
+				sess, sErr := p.workerPool.AcquireSlotSession(topo)
+				if sErr != nil && !errors.Is(sErr, smp.ErrSlotsActive) {
+					backend.Close()
+					return sErr
+				}
+				if sErr == nil {
+					if !sess.HasHDMIScanout() {
+						if desc.CPU != nil {
+							p.cpuHdmi.slotSess = sess
+						} else {
+							_ = sess.Stop()
+						}
+						backend.Close()
+						return smp.ErrHDMISlotDisabled
+					}
+					p.cpuHdmi.slotSess = sess
+					createdSlotSess = true
+				}
 			}
 		}
 		w := cpuhdmi.NewWorker(p.workerPool, backend)
@@ -802,21 +884,35 @@ func (p *programService) startPRShellCpuHdmiLocked(ctx context.Context, cfg cpuh
 			return err
 		}
 		openedBackend = backend
-		if p.workerPool != nil && p.cpuHdmi.slotSess == nil {
-			topo := topologyFromDescriptor(prDesc)
-			sess, sErr := p.workerPool.AcquireSlotSession(topo)
-			if sErr != nil && !errors.Is(sErr, smp.ErrSlotsActive) {
-				backend.Close()
-				return sErr
-			}
-			if sErr == nil {
-				if !sess.HasHDMIScanout() {
-					_ = sess.Stop()
+		if p.workerPool != nil {
+			if p.cpuHdmi.slotSess != nil && !p.cpuHdmi.slotSess.HasHDMIScanout() {
+				if prDesc.CPU != nil {
 					backend.Close()
 					return smp.ErrHDMISlotDisabled
 				}
-				p.cpuHdmi.slotSess = sess
-				createdSlotSess = true
+				_ = p.cpuHdmi.slotSess.Stop()
+				p.cpuHdmi.slotSess = nil
+			}
+			if p.cpuHdmi.slotSess == nil {
+				topo := topologyFromDescriptor(prDesc)
+				sess, sErr := p.workerPool.AcquireSlotSession(topo)
+				if sErr != nil && !errors.Is(sErr, smp.ErrSlotsActive) {
+					backend.Close()
+					return sErr
+				}
+				if sErr == nil {
+					if !sess.HasHDMIScanout() {
+						if prDesc.CPU != nil {
+							p.cpuHdmi.slotSess = sess
+						} else {
+							_ = sess.Stop()
+						}
+						backend.Close()
+						return smp.ErrHDMISlotDisabled
+					}
+					p.cpuHdmi.slotSess = sess
+					createdSlotSess = true
+				}
 			}
 		}
 		w := cpuhdmi.NewWorker(p.workerPool, backend)

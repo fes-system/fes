@@ -1162,6 +1162,7 @@ func (s *ProgramService) launchWithRetainer(
 	p.activeROMLink = romLink
 	p.viewMu.Unlock()
 	p.setMisterShellAudio(ms)
+	p.startCoreAppSlots(activeDesc, hasDE25CaptureInterface(activeDesc))
 	return ProgramSession{p, view.Generation}, nil
 }
 

@@ -61,13 +61,15 @@ func TestAppCoreStructOffsets(t *testing.T) {
 
 	var hmb CpuHdmiHelperMailbox
 	if unsafe.Offsetof(hmb.reqSeq) != 0x00 || unsafe.Offsetof(hmb.argsAddr) != 0x08 ||
-		unsafe.Offsetof(hmb.doneSeq) != 0x40 || unsafe.Offsetof(hmb.result) != 0x48 {
+		unsafe.Offsetof(hmb.opKind) != 0x10 || unsafe.Offsetof(hmb.doneSeq) != 0x40 ||
+		unsafe.Offsetof(hmb.result) != 0x48 {
 		t.Fatalf("CpuHdmiHelperMailbox layout mismatch")
 	}
 	var pmb CpuHdmiPrimaryMailbox
 	if unsafe.Offsetof(pmb.reqSeq) != 0x00 || unsafe.Offsetof(pmb.bandAAddr) != 0x08 ||
 		unsafe.Offsetof(pmb.bandBAddr) != 0x10 || unsafe.Offsetof(pmb.helperActive) != 0x18 ||
-		unsafe.Offsetof(pmb.helperMBAddr) != 0x20 || unsafe.Offsetof(pmb.doneSeq) != 0x40 {
+		unsafe.Offsetof(pmb.helperMBAddr) != 0x20 || unsafe.Offsetof(pmb.opKind) != 0x28 ||
+		unsafe.Offsetof(pmb.doneSeq) != 0x40 || unsafe.Offsetof(pmb.result) != 0x48 {
 		t.Fatalf("CpuHdmiPrimaryMailbox layout mismatch")
 	}
 }
