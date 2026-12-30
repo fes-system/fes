@@ -472,11 +472,11 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/library/local-core-entry":
 			var req struct {
-				PackageID string `json:"package_id"`
-				GameID    string `json:"game_id"`
+				PackageIDs []string `json:"package_ids"`
+				GameID     string   `json:"game_id"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
-			if req.PackageID != packageID || req.GameID != "cartridge" {
+			if req.PackageIDs[0] != packageID || req.GameID != "cartridge" {
 				t.Errorf("preparation request = %+v", req)
 			}
 			prepares.Add(1)
@@ -501,7 +501,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
-	app.startKitHostEntryLocked(packageID, "cartridge", "Game", false)
+	app.startKitHostEntryLocked([]string{packageID}, "cartridge", "Game", false)
 	app.mu.Unlock()
 	select {
 	case <-started:
@@ -509,7 +509,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		t.Fatal("host preparation did not start")
 	}
 	app.mu.Lock()
-	app.startKitHostEntryLocked(packageID, "cartridge", "Game", false)
+	app.startKitHostEntryLocked([]string{packageID}, "cartridge", "Game", false)
 	app.mu.Unlock()
 	close(release)
 	select {
@@ -559,7 +559,7 @@ func TestKitHostCopiesTheDiscBeforeItsEntry(t *testing.T) {
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
-	app.startKitHostEntryLocked(strings.Repeat("b", 64), "cd32-disc", "Disc", true)
+	app.startKitHostEntryLocked([]string{strings.Repeat("b", 64)}, "cd32-disc", "Disc", true)
 	app.mu.Unlock()
 	status := ""
 	for deadline := time.Now().Add(testwait.Timeout); !strings.Contains(status, "42%") && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
@@ -807,10 +807,10 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/v1/library/local-core-entry":
 					var req struct {
-						PackageID string `json:"package_id"`
-						GameID    string `json:"game_id"`
+						PackageIDs []string `json:"package_ids"`
+						GameID     string   `json:"game_id"`
 					}
-					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PackageID != tc.wantPackage || req.GameID != tc.wantGame {
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PackageIDs[0] != tc.wantPackage || req.GameID != tc.wantGame {
 						t.Errorf("prepare request %+v: %v", req, err)
 					}
 					requests <- "prepare"
@@ -885,11 +885,11 @@ func TestSystemViewStartsACartridgeOnACoreInstalledSinceTheInventoryRead(t *test
 				switch r.URL.Path {
 				case "/api/v1/library/local-core-entry":
 					var req struct {
-						PackageID string `json:"package_id"`
-						GameID    string `json:"game_id"`
+						PackageIDs []string `json:"package_ids"`
+						GameID     string   `json:"game_id"`
 					}
 					_ = json.NewDecoder(r.Body).Decode(&req)
-					requests <- "prepare " + req.GameID + " " + req.PackageID
+					requests <- "prepare " + req.GameID + " " + req.PackageIDs[0]
 					_ = json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "prepared", CoreID: "mister.nes", PackageID: nesPackage})
 				case "/api/v1/games/prepared":
 					_ = json.NewEncoder(w).Encode(hostclient.Game{ID: "prepared", Title: "Game", State: "available", RootOnline: true, Launchable: true})
@@ -1027,6 +1027,29 @@ func TestCartridgeCoreSortsAmigaDiscsFromFloppies(t *testing.T) {
 	}
 	if _, ok := app.cartridgePackageLocked("fes.amiga-1200", "amiga-cd32"); ok {
 		t.Error("the Amiga 1200 was offered a disc")
+	}
+}
+
+// Play offers the host every installed core of the game's system, the one the
+// player chose first: only the host knows which of them take the file.
+func TestCartridgeCoresPutTheChosenCoreFirst(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
+	defer app.Stop()
+	row := func(id string) corecatalog.CoreRecord {
+		return corecatalog.CoreRecord{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: id, System: "amiga", Origin: corecatalog.OriginFESNative}}
+	}
+	app.SetCoreRecords([]corecatalog.CoreRecord{row("fes.amiga"), row("fes.amiga-1200"), row("fes.amiga-600")})
+	a500, a1200, a600 := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	app.localInstallKnown = true
+	app.localCartridges = map[string]string{"fes.amiga": a500, "fes.amiga-1200": a1200, "fes.amiga-600": a600}
+	for chosen, want := range map[string][]string{
+		"": {a500, a1200, a600}, "fes.amiga-600": {a600, a500, a1200}, "fes.gone": {a500, a1200, a600},
+	} {
+		if got := app.cartridgeCoresLocked("amiga", chosen); !slices.Equal(got, want) {
+			t.Errorf("chosen %q: %v", chosen, got)
+		}
 	}
 }
 

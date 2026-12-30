@@ -37,6 +37,12 @@ func startsWHDLoad(descriptor corepackage.Descriptor) bool {
 	return amiga && protocol.DeclaresAtaDisk(descriptor)
 }
 
+// runsWHDLoad reports whether the package can also run it: the Kickstart 1.3 of
+// the plain Amiga can't.
+func runsWHDLoad(descriptor corepackage.Descriptor) bool {
+	return startsWHDLoad(descriptor) && strings.TrimSuffix(descriptor.Core.ID, "-ntsc") != "fes.amiga"
+}
+
 // isWHDLoadPackage reports whether a prepared file with extension is one. The
 // scan lists a zip as a whole only when it holds a WHDLoad game's files; from
 // any other zip it takes the one disk or archive inside.
@@ -48,9 +54,8 @@ func isWHDLoadPackage(extension string) bool {
 // with WHDLoad and the Kickstart the game runs on from the BIOS folders of
 // the game's system, and stores it as core media.
 func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Prepared, system protocol.System, descriptor corepackage.Descriptor) (catalog.CoreMedia, error) {
-	if model := strings.TrimSuffix(descriptor.Core.ID, "-ntsc"); model == "fes.amiga" {
-		// Its Kickstart 1.3 can't run WHDLoad.
-		return catalog.CoreMedia{}, whdloadError("WHDLoad games need an Amiga with Kickstart 2.0 or newer, such as the Amiga 1200.", nil)
+	if !runsWHDLoad(descriptor) {
+		return catalog.CoreMedia{}, whdloadError("WHDLoad games need an Amiga with Kickstart 2.0 or newer. Use the Amiga 1200, which Get More can install.", nil)
 	}
 	reader, err := prepared.Open()
 	if err != nil {
