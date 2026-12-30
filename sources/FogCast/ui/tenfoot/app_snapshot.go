@@ -124,6 +124,7 @@ func (a *App) Snapshot() Snapshot {
 		Attract:             a.attractSnapshotLocked(),
 		SafeAreaPct:         a.safeAreaPct,
 		Settings:            a.settingsSnapshotLocked(),
+		Background:          a.backgroundWorkLocked(a.lastTickAt),
 		OSK:                 a.oskSnapshotLocked(),
 		Health:              health,
 		KitLease:            a.kitLeaseSnapshotLocked(),

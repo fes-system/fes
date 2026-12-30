@@ -237,6 +237,7 @@ type App struct {
 	settingsScanQueued        bool
 	settingsScanPollAt        time.Time
 	settingsPlaces            settingsPlacesState
+	background                backgroundWork
 	settingsFolderSystems     []string // Settings › Games folders shows these systems alone
 	gamesPlacesSystems        []string // the same, while the games screen is open from there
 	gamesPlacesFromRoom       bool

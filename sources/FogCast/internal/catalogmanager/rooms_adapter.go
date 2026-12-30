@@ -659,6 +659,18 @@ func (a *RoomsAdapter) lookupCoreMediaHints(sourceID, coreID string, caps coreca
 	return system, suggested, extensions
 }
 
+// CatalogJobs are the manager's jobs alone, without the catalog.
+func (a *RoomsAdapter) CatalogJobs() []rooms.CatalogJobItem {
+	if a == nil || a.Manager == nil {
+		return nil
+	}
+	var out []rooms.CatalogJobItem
+	for _, job := range a.Manager.Jobs() {
+		out = append(out, jobToRoomItem(job))
+	}
+	return out
+}
+
 func jobToRoomItem(j JobSnapshot) rooms.CatalogJobItem {
 	return rooms.CatalogJobItem{
 		ID:         j.ID,

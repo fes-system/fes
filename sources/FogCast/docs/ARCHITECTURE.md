@@ -2679,6 +2679,13 @@ box; `roomFooterStatus` gives the system and hardware rooms
 `hardwareRoomStatus` (session, health, lease and media feedback such as Tape
 armed), drawn on the right of the retro footer bar.
 
+When a room has no footer status of its own, the right of the bar tells what
+FES does behind the menu (`ui/tenfoot/background_work.go`): four blocks that a
+light runs along, and one line such as "Reading games: 412 files" or
+"Downloading Amiga: 45%". In Settings it takes the place of the kit name.
+Tenfoot asks the catalog jobs and then the library scan status every 1.5 s
+while a menu shows, and shows only work that lasts longer than a second.
+
 Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
 opens a supported live picker directly; for other playing setups (including
