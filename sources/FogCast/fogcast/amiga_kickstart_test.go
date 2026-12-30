@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -302,6 +303,22 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 		bound, err := s.CoreEntryROM(ctx, entry.GameID, "machine-rom")
 		if err != nil || bound.MediaID != fmt.Sprintf("%x", sha256.Sum256(own)) {
 			t.Fatalf("%s: firmware=%+v err=%v, want the A1200's", game.RelativePath, bound, err)
+		}
+	}
+
+	// An older package has no drive for raw tracks, and the person reads why.
+	older := strings.Replace(text, "\n[[interfaces]]\nid = \""+protocol.PcFloppyTracksInterfaceID+"\"\nmajor = 1\nminor = 0\nrequired = true\n", "", 1)
+	archive = tarMembers([2][]byte{[]byte("manifest.toml"), []byte(older)}, [2][]byte{[]byte("core.rbf"), payload}, [2][]byte{[]byte("rom-map.json"), mapping})
+	if pkg, _, err = s.corePackages.Import(ctx, int64(len(archive)), bytes.NewReader(archive)); err != nil {
+		t.Fatal(err)
+	}
+	for _, game := range games {
+		if !strings.HasPrefix(game.RelativePath, "tracks") {
+			continue
+		}
+		var refused *protocol.APIError
+		if _, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID); !errors.As(err, &refused) || !refused.ForUser || !strings.Contains(refused.Message, "can't play IPF disks") {
+			t.Fatalf("%s: %v, want a message for the person", game.RelativePath, err)
 		}
 	}
 }

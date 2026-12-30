@@ -144,7 +144,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			// loads it (a ZX80 .o).
 			medium, ok := protocol.FolderMediaFor(pkg.Descriptor, prepared.Content.Extension)
 			if !ok && strings.EqualFold(prepared.Content.Extension, "ipf") {
-				return catalog.CoreEntry{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
+				return catalog.CoreEntry{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true,
 					Message: "This version of the Amiga can't play IPF disks. Update it in Get More."}
 			}
 			if !ok || !folderMediumTakes(pkg.Descriptor, medium, prepared.Content.Extension, prepared.Content.Size) {
