@@ -149,8 +149,12 @@ func (s *scannerTraversalFS) readDirAhead(name string) ([]fs.DirEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	// It may have been listed before the walk saw the folder it is in now.
-	if expected := s.expectedDirectory(name); expected != nil && !os.SameFile(expected, info) {
+	// The folder may have been replaced since it was listed.
+	current, err := s.validateTraversalPath(name)
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(current, info) {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: errors.New("directory identity changed after it was listed")}
 	}
 	return entries, nil
