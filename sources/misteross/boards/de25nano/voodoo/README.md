@@ -262,7 +262,8 @@ alone cannot confirm physical memory calibration or HDMI output.
 
 After the boot stream drains, a session owner can send further .sst records
 through the private 32-byte Avalon slave at peripheral offset `0x10340`.
-Platform Designer bridges it to the machine clock. This is separate from
+The peripheral accepts one access at a time. Two-stage request and
+reply toggles carry held data to and from the machine clock. This is separate from
 the GP mailbox and the capture grant. It is present only on this version
 of the Voodoo development component. Bind it only after matching the
 loaded package and build. Never probe an unknown FPGA configuration.
@@ -301,7 +302,7 @@ write returns a slave error and stops the feed until reset.
 The portable drivers are for owners of an existing device mapping.
 There is no network register-write endpoint or automatic streaming from
 FogCast. Ordinary cartridge launches remain one-shot. The queued bench
-drives the machine-side slave, checks changing scenes on both outputs,
+drives the peripheral-side slave, checks changing scenes on both outputs,
 and exercises FIFO wrap, a 250 µs producer pause, texture reads during
 scanout, rejected front clears, unsynchronised swaps and restart.
 

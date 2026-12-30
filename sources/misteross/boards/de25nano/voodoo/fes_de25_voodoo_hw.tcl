@@ -45,7 +45,7 @@ set_interface_property reset synchronousEdges DEASSERT
 add_interface_port reset scanout_reset_n reset_n Input 1
 foreach {name prefix clock reset bits span} {
     computer computer_ clk_sys system_reset 5 32
-    feed feed_ machine_clk machine_reset 5 32
+    feed feed_ clk_sys system_reset 5 32
     window window_ clk_sys system_reset 6 64
     avs scanout_ clk_sys reset 7 128
 } {

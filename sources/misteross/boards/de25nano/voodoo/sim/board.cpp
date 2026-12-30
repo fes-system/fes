@@ -259,14 +259,13 @@ static void failure(const std::string& image, const std::string& mode) {
     std::cout << "PASS board " << mode << '\n';
 }
 
-// The generated interconnect crosses to machine_clk. Drive the actual
-// destination port here, with a producer gap between MMIO transfers.
+// Drive the peripheral slave through its full request and reply crossing.
 struct FeedBus {
     Board& b;
     bool access(unsigned offset, bool write, uint32_t& word, unsigned mask = 15) {
         auto& d = b.d;
         b.step(19);
-        while (d.machine_clk) b.tick();
+        while (d.clk_sys) b.tick();
         d.feed_address = offset;
         d.feed_read = !write;
         d.feed_write = write;
@@ -274,12 +273,15 @@ struct FeedBus {
         d.feed_writedata = word;
         d.eval();
         check(!d.feed_waitrequest, "feed stalled");
-        while (!d.machine_clk) b.tick();
-        check(write ? d.feed_writeresponsevalid : d.feed_readdatavalid, "missing feed response");
-        bool ok = d.feed_response == 0;
-        if (!write) word = d.feed_readdata;
+        b.tick();
         d.feed_read = d.feed_write = 0;
         d.eval();
+        check(d.feed_waitrequest, "second access allowed while response pending");
+        b.until([&]{return write ? d.feed_writeresponsevalid : d.feed_readdatavalid;},
+                "missing feed response", 80);
+        check(!d.feed_waitrequest, "access remained blocked");
+        bool ok = d.feed_response == 0;
+        if (!write) word = d.feed_readdata;
         return ok;
     }
     bool read(unsigned offset, uint32_t& word) { return access(offset, false, word); }

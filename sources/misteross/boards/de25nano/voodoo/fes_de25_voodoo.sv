@@ -271,10 +271,71 @@ module fes_de25_voodoo #(
     always @(posedge machine_clk) clocks <= clocks + 1'b1;
     assign audio_sample = !exec_reset && gamepad_buttons[4] ?
                           (clocks[15] ? 16'sd1024 : -16'sd1024) : 16'sd0;
+    // One outstanding peripheral access. Hold each payload until the
+    // receiving clock sees its two-stage toggle. Both domains use the
+    // board reset, never the software-controlled replay hold.
+    (* preserve, dont_merge *) logic [42:0] feed_request, feed_command;
+    (* preserve, dont_merge *) logic [32:0] feed_reply, feed_result;
+    logic feed_tag, feed_taken, feed_ack, feed_done;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    logic [1:0] feed_request_sync, feed_reply_sync;
+    logic feed_pending, feed_return, feed_is_write;
+    wire feed_stall, feed_rvalid, feed_wvalid;
+    wire [31:0] feed_value;
+    wire [1:0] feed_code;
+    assign feed_waitrequest = !reset_n || feed_tag != feed_done;
+    assign feed_writeresponsevalid = feed_return && feed_is_write;
+    assign feed_readdatavalid = feed_return && !feed_is_write;
+    assign feed_response = {feed_result[32],1'b0};
+    assign feed_readdata = feed_result[31:0];
+
+    always @(posedge clk_sys) begin
+        feed_reply_sync <= {feed_reply_sync[0],feed_ack};
+        feed_return <= 0;
+        if (!reset_n) begin
+            feed_tag <= 0;
+            feed_done <= 0;
+            feed_reply_sync <= 0;
+        end else begin
+            if ((feed_read || feed_write) && !feed_waitrequest) begin
+                feed_request <= {feed_read,feed_write,feed_address,feed_byteenable,feed_writedata};
+                feed_is_write <= feed_write;
+                feed_tag <= !feed_tag;
+            end
+            if (feed_reply_sync[1] != feed_done) begin
+                feed_result <= feed_reply;
+                feed_done <= feed_reply_sync[1];
+                feed_return <= 1;
+            end
+        end
+    end
+
+    always @(posedge machine_clk) begin
+        feed_request_sync <= {feed_request_sync[0],feed_tag};
+        if (!machine_reset_n) begin
+            feed_taken <= 0;
+            feed_ack <= 0;
+            feed_pending <= 0;
+            feed_request_sync <= 0;
+        end else begin
+            if (feed_request_sync[1] != feed_taken) begin
+                feed_command <= feed_request;
+                feed_taken <= feed_request_sync[1];
+                feed_pending <= 1;
+            end else if (!feed_stall) feed_pending <= 0;
+            if (feed_rvalid || feed_wvalid) begin
+                feed_reply <= {|feed_code,feed_value};
+                feed_ack <= feed_taken;
+            end
+        end
+    end
+
     fes_sst1_managed replay (
-        .feed_address, .feed_read, .feed_write, .feed_byteenable, .feed_writedata,
-        .feed_readdata, .feed_readdatavalid, .feed_writeresponsevalid,
-        .feed_waitrequest, .feed_response,
+        .feed_address(feed_command[40:36]), .feed_read(feed_pending && feed_command[42]),
+        .feed_write(feed_pending && feed_command[41]), .feed_byteenable(feed_command[35:32]),
+        .feed_writedata(feed_command[31:0]), .feed_readdata(feed_value),
+        .feed_readdatavalid(feed_rvalid), .feed_writeresponsevalid(feed_wvalid),
+        .feed_waitrequest(feed_stall), .feed_response(feed_code),
         .clk(machine_clk), .reset(!machine_reset_n),
         .hold(exec_reset || mailbox_reset || gamepad_buttons[4]),
         .calibrated(fpga_ddr_calibrated), .controller_ready(fpga_ddr_controller_ready),

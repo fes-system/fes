@@ -27,6 +27,8 @@ foreach {label source expected head second} {
         {transport|video_ready_sync[0]} {transport|video_ready_sync[1]}
     readiness_machine {video_ready_source} 1
         {video_ready_machine_sync[0]} {video_ready_machine_sync[1]}
+    feed_request {feed_tag} 1 {feed_request_sync[0]} {feed_request_sync[1]}
+    feed_reply {feed_ack} 1 {feed_reply_sync[0]} {feed_reply_sync[1]}
     row_request {replay|display|request} 1
         {replay|display|request_sync[0]} {replay|display|request_sync[1]}
     row_complete {replay|display|ack} 1
@@ -64,6 +66,8 @@ set_min_delay 0.000 -from $row_launch -to $row_latch
 
 # Held display CDC bundles (machine_clk <-> clk_sys).
 foreach {label source sink expected} {
+    feed_request {feed_request[*]} {feed_command[*]} 43
+    feed_reply {feed_reply[*]} {feed_result[*]} 33
     command {display|crossing|payload[*]}
         {display|crossing|pixel_opcode[*] display|crossing|pixel_index[*] display|crossing|pixel_argument[*]} 31
     reply {display|crossing|returned_payload[*]}
