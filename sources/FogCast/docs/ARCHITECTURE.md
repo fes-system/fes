@@ -4355,7 +4355,9 @@ rows by `system`, not core entries) and starts the focused one on the chosen mod
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
 that core's package. If tenfoot does not know that core yet (it was installed
 after tenfoot last read its inventory), that Start reads the inventory again
-and then starts the game; a refusal shows in the view's footer. A
+and then starts the game. A refusal shows in the launch box with the host's
+reason, where retry prepares the same game from the same core packages again;
+with no room open it shows in the status line. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
 read, as after a Get More update) makes tenfoot read the kit inventory and
 prepare the entry once more, in the same press, with the package that core
