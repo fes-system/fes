@@ -338,6 +338,13 @@ func TestMisterOpticalPsxMegaCd32XAndCartridge(t *testing.T) {
 	if units, _ := snap["media_units"].([]ProgramMediaUnit); len(units) != 0 {
 		t.Fatalf("expected empty media_units for PSX disc, got %+v", units)
 	}
+	// Repeat mount on the same active PSX session must be rejected without losing state.
+	if _, err := client.LoadDevelopmentMedia(ctx, int64(len(psxDisc)), http.NoBody, psxBind); err == nil {
+		t.Fatal("expected repeat PSX staged mount to fail")
+	}
+	if backend.snapshot()["media_system"] != protocol.PsxPlatform {
+		t.Fatalf("repeat PSX mount cleared media_system: %v", backend.snapshot()["media_system"])
+	}
 	if _, err := r.f.s.Return(ctx, backend.session); err != nil {
 		t.Fatalf("Return(psx): %v", err)
 	}

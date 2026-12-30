@@ -48,9 +48,11 @@ type fakeShellIO struct {
 	fault   uint32
 	uart    []uint32
 
-	wide   bool
-	config string
-	mask   uint16
+	wide     bool
+	config   string
+	mask     uint16
+	sdStatus func() [4]uint16
+	sdReply  [4]uint16
 
 	userCmds   [][]uint16
 	fileCmds   [][]uint16
@@ -243,17 +245,26 @@ func (f *fakeShellIO) writeGpoLocked(value uint32) error {
 		word := uint16(value & g.FesMisterShellGpDataMask)
 		f.curCmd = append(f.curCmd, word)
 		resp := word
-		if target == "user" && len(f.curCmd) >= 2 {
-			switch f.curCmd[0] {
-			case 0x14:
-				idx := len(f.curCmd) - 2
-				if idx < len(f.config) {
-					resp = uint16(f.config[idx])
-				} else {
-					resp = 0
+		if target == "user" {
+			if f.curCmd[0] == uioSdStatus && f.sdStatus != nil {
+				if len(f.curCmd) == 1 {
+					f.sdReply = f.sdStatus()
 				}
-			case 0x2e:
-				resp = f.mask
+				if len(f.curCmd) <= len(f.sdReply) {
+					resp = f.sdReply[len(f.curCmd)-1]
+				}
+			} else if len(f.curCmd) >= 2 {
+				switch f.curCmd[0] {
+				case 0x14:
+					idx := len(f.curCmd) - 2
+					if idx < len(f.config) {
+						resp = uint16(f.config[idx])
+					} else {
+						resp = 0
+					}
+				case 0x2e:
+					resp = f.mask
+				}
 			}
 		}
 		if target == "file" && f.failChunk > 0 && f.curCmd[0] == 0x54 && len(f.curCmd) == 2 {

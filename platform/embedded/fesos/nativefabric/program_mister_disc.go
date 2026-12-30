@@ -76,6 +76,9 @@ func (s *ProgramService) loadMisterPsxDisc(
 	if m == nil || view.Identity.CoreID != protocol.MisterPsxCore || !protocol.DevelopmentMediaCapable(cps) {
 		return computer.ErrArgument
 	}
+	if p.misterDirectSystem != "" || m.HasActiveDisc() {
+		return fmt.Errorf("%w: media already loaded", computer.ErrArgument)
+	}
 	if binding.GameID == "" || binding.BaseMediaID == "" {
 		return fmt.Errorf("%w: PSX requires a bound library disc", computer.ErrArgument)
 	}
@@ -161,6 +164,9 @@ func (s *ProgramService) loadMisterMegaCdDisc(
 	if m == nil || view.Identity.CoreID != protocol.MisterMegaCDCore || !protocol.DevelopmentMediaCapable(cps) {
 		return computer.ErrArgument
 	}
+	if p.misterDirectSystem != "" || m.HasActiveDisc() {
+		return fmt.Errorf("%w: media already loaded", computer.ErrArgument)
+	}
 	if binding.GameID == "" || binding.BaseMediaID == "" {
 		return fmt.Errorf("%w: Sega CD requires a bound library disc", computer.ErrArgument)
 	}
@@ -235,6 +241,9 @@ func (s *ProgramService) loadMister32XCartridge(
 	cps := buildCorePackageStatus(s, view)
 	if m == nil || view.Identity.CoreID != protocol.MisterMegaCDCore || !protocol.DevelopmentMediaCapable(cps) {
 		return computer.ErrArgument
+	}
+	if p.misterDirectSystem != "" || m.HasActiveDisc() {
+		return fmt.Errorf("%w: media already loaded", computer.ErrArgument)
 	}
 	next := p.settings
 	var resolve mistershell.OptionResolver

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"testing"
 	"time"
 
@@ -97,6 +98,13 @@ func TestPsxMountPollAndMemcardDrain(t *testing.T) {
 
 	if !d.HasActiveDisc() {
 		t.Fatal("expected HasActiveDisc=true")
+	}
+	// A repeat load must be rejected without stopping the active worker or replacing the card.
+	if err := d.LoadPsxDisc(context.Background(), bios, disc, PsxBlankMemcard(), nil); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected repeat LoadPsxDisc ErrArgument, got %v", err)
+	}
+	if !d.HasActiveDisc() {
+		t.Fatal("rejected repeat LoadPsxDisc stopped active worker")
 	}
 	f.mu.Lock()
 	var sawBios, sawTracks, sawCardMount, sawCDMount bool

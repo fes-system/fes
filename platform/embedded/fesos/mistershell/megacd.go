@@ -569,13 +569,12 @@ func (d *Driver) LoadMegaCd(ctx context.Context, bios []byte, media *RawCDFile, 
 	if len(bios) != MegaCdBiosBytes || len(backup) != MegaCdBackupBytes {
 		return fmt.Errorf("%w: invalid Sega CD launch", computer.ErrArgument)
 	}
-	d.StopDisc()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !d.wide || d.minor < 6 || !strings.EqualFold(d.coreName, "MegaCD") {
 		return fmt.Errorf("%w: Sega CD needs a wide MegaCD core with file bursts", ErrIdentity)
 	}
-	if d.fileSent {
+	if d.fileSent || d.psx != nil || d.megacd != nil {
 		return fmt.Errorf("%w: invalid Sega CD launch: media already sent", computer.ErrArgument)
 	}
 	if resolve != nil {
@@ -657,13 +656,12 @@ func (d *Driver) Load32XCartridge(ctx context.Context, data []byte, baseDigest s
 	if err != nil {
 		return err
 	}
-	d.StopDisc()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !d.wide || d.minor < 6 || !strings.EqualFold(d.coreName, "MegaCD") {
 		return fmt.Errorf("%w: 32X needs a wide MegaCD core with file bursts", ErrIdentity)
 	}
-	if d.fileSent {
+	if d.fileSent || d.psx != nil || d.megacd != nil {
 		return fmt.Errorf("%w: invalid 32X cartridge launch: media already sent", computer.ErrArgument)
 	}
 	if resolve != nil {

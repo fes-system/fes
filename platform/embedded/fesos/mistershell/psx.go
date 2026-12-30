@@ -334,11 +334,13 @@ func (d *Driver) LoadPsxDisc(ctx context.Context, bios []byte, media *RawCDFile,
 	if len(bios) != PsxBiosBytes {
 		return fmt.Errorf("%w: PSX launch requires a 512 KiB BIOS", computer.ErrArgument)
 	}
-	d.StopDisc()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !strings.EqualFold(d.coreName, "PSX") {
 		return fmt.Errorf("%w: MiSTer core is not the PSX core (%q)", ErrIdentity, d.coreName)
+	}
+	if d.fileSent || d.psx != nil || d.megacd != nil {
+		return fmt.Errorf("%w: invalid PSX launch: media already sent", computer.ErrArgument)
 	}
 	if resolve != nil {
 		if err := d.configureOptions(ctx, resolve, true); err != nil {

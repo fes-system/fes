@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"testing"
 	"time"
 
@@ -157,5 +158,54 @@ func TestLoad32XCartridgeOnMegaCdShell(t *testing.T) {
 	f.mu.Unlock()
 	if !sawGame || !sawBoot {
 		t.Fatalf("expected slots 0x40 and 6: game=%v boot=%v", sawGame, sawBoot)
+	}
+	if err := d.Load32XCartridge(context.Background(), stream, digest, nil); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected repeat Load32XCartridge ErrArgument, got %v", err)
+	}
+	// Repeat Mega-CD load after disc mount must reject without stopping the active worker.
+	clk2 := newFakeClock()
+	f2 := newFakeShellIO("MegaCD;;F1,MD;", true)
+	var bramSector uint16
+	var bramReads int
+	f2.sdStatus = func() [4]uint16 {
+		reads := 0
+		for _, cmd := range f2.userCmds {
+			if len(cmd) > 0 && cmd[0] == uioSectorRead {
+				reads++
+			}
+		}
+		if reads > bramReads {
+			bramReads = reads
+			bramSector++
+		}
+		return [4]uint16{0x8001, 0, bramSector, 0}
+	}
+	d2, err := Open(context.Background(), f2, computer.Limits{Now: clk2.Now, Yield: clk2.Yield, Timeout: 2 * time.Second}, 6)
+	if err != nil {
+		t.Fatalf("Open d2: %v", err)
+	}
+	defer d2.StopDisc()
+	bios := bytes.Repeat([]byte{0x22}, MegaCdBiosBytes)
+	tracks := []CDTrack{{Pregap: 0, Start: 0, Data: true}}
+	raw, rawDigest := buildTestRawCD(MegaCdDiscMagic, bios, tracks, 16, nil, nil)
+	_, disc, err := OpenRawCD(context.Background(), MegaCdDiscMagic, MegaCdBiosBytes, bytes.NewReader(raw), &nopCloser{}, int64(len(raw)), rawDigest, nil)
+	if err != nil {
+		t.Fatalf("OpenRawCD: %v", err)
+	}
+	defer disc.Close()
+	if err := d2.LoadMegaCd(context.Background(), bios, disc, MegaCdBlankBackup(), nil); err != nil {
+		t.Fatalf("LoadMegaCd: %v", err)
+	}
+	if err := d2.LoadMegaCd(context.Background(), bios, disc, MegaCdBlankBackup(), nil); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected repeat LoadMegaCd ErrArgument, got %v", err)
+	}
+	if !d2.HasActiveDisc() {
+		t.Fatal("rejected repeat LoadMegaCd stopped active worker")
+	}
+	if err := d2.Load32XCartridge(context.Background(), stream, digest, nil); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected Load32XCartridge during Mega-CD ErrArgument, got %v", err)
+	}
+	if !d2.HasActiveDisc() {
+		t.Fatal("rejected Load32XCartridge during Mega-CD stopped active worker")
 	}
 }
