@@ -771,7 +771,7 @@ func (s *Service) updateCoreRecordLocked(r corecatalog.CoreRecord, installed str
 		return false
 	}
 	prev := s.coreRecords[r.Core.CoreID]
-	r.Chosen = r.Chosen || prev.Chosen
+	r.Installed = true
 	if prev.PackageID == installed && prev.SourceID != "" && prev.SourceID != r.SourceID {
 		return false
 	}
@@ -883,15 +883,6 @@ func (s *Service) lookupSourceIndex(sourceID string) (corecatalog.Source, coreca
 
 // InstallCore implements rooms.CatalogService.
 func (s *Service) InstallCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
-	return s.installCore(ctx, sourceID, coreID, true)
-}
-
-// UpdateCore implements rooms.CatalogService.
-func (s *Service) UpdateCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
-	return s.installCore(ctx, sourceID, coreID, false)
-}
-
-func (s *Service) installCore(ctx context.Context, sourceID, coreID string, chosen bool) (rooms.CatalogJobItem, error) {
 	if s == nil || s.cfg.Cores == nil {
 		return rooms.CatalogJobItem{}, errors.New("core installation is unavailable on this kit")
 	}
@@ -995,7 +986,7 @@ func (s *Service) installCore(ctx context.Context, sourceID, coreID string, chos
 		s.coreRecords[target.CoreID] = corecatalog.CoreRecord{
 			SourceID:  sourceID,
 			PackageID: ins.PackageID,
-			Chosen:    chosen || s.coreRecords[target.CoreID].Chosen,
+			Installed: true,
 			Core:      target,
 		}
 		s.mu.Unlock()
@@ -1014,13 +1005,13 @@ func (s *Service) RemoveCore(ctx context.Context, coreID string) error {
 	}
 	s.mu.Lock()
 	r := s.coreRecords[coreID]
-	wasChosen := r.Chosen
-	if wasChosen {
-		r.Chosen = false
+	wasInstalled := r.Installed
+	if wasInstalled {
+		r.Installed = false
 		s.coreRecords[coreID] = r
 	}
 	s.mu.Unlock()
-	if wasChosen {
+	if wasInstalled {
 		s.publishCoreRecords()
 	}
 	return nil

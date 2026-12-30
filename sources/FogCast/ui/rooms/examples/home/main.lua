@@ -528,20 +528,19 @@ local function add_origin(list, name)
   if name ~= "FES" and list[#list] == "FES" then table.insert(list, #list, name) else list[#list + 1] = name end
 end
 
+-- A tile per family, core and action, sorted. split_tiles makes the wall's
+-- tiles from them.
+local grouped = {}
+
 local function rebuild_tiles()
-  tiles = {}
+  local tiles = {}
   for _, f in ipairs(F.list) do
     local ids = {}
-    local origins = {}
-    for _, v in ipairs(f.variants) do
-      ids[#ids + 1] = v.id
-      local row = systems.by_id[v.id]
-      add_origin(origins, row and row.origin_name)
-    end
+    for _, v in ipairs(f.variants) do ids[#ids + 1] = v.id end
     local maker, class = maker_of(ids)
     -- Every listed family shows, as on the cover Home: the default
     -- families stay on the wall (Unavailable) until a model is installed.
-    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", origins = origins, models = #f.variants, key = tile_key(maker, f.label) }
+    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", models = #f.variants, key = tile_key(maker, f.label) }
   end
   local consoles, arcades = F.extra_cores()
   for _, c in ipairs(consoles) do
@@ -568,8 +567,24 @@ local function rebuild_tiles()
   end
   table.sort(keys)
   for i, k in ipairs(keys) do tiles[i] = by_key[k] end
-  counts = {}
-  for _, t in ipairs(tiles) do counts[t.class] = (counts[t.class] or 0) + 1 end
+  grouped = tiles
+end
+
+-- split_tiles gives each model of a family with two or more installed a tile
+-- of its own, where the family's tile was.
+local function split_tiles()
+  tiles, counts = {}, {}
+  for _, t in ipairs(grouped) do
+    local models = t.models > 1 and F.installed_models(t.family)
+    if models then
+      for _, m in ipairs(models) do
+        tiles[#tiles + 1] = { family = m, group = t.label, label = m.label, maker = t.maker, class = t.class, models = 1 }
+      end
+    else
+      tiles[#tiles + 1] = t
+    end
+    counts[t.class] = (counts[t.class] or 0) + (models and #models or 1)
+  end
 end
 
 local function refresh_shown()
@@ -579,21 +594,29 @@ local function refresh_shown()
     if t.class == CLASSES[class_i].id then shown[#shown + 1] = t end
   end
   wall_i, wall_top = 1, 0
+  if not focused then return end
+  -- Without a tile of its name, the first of its family: the family was
+  -- split into models or folded into one tile.
+  local own, near
   for i, t in ipairs(shown) do
-    if focused and t.label == focused.label then wall_i = i end
+    if t.label == focused.label then own = i end
+    if not near and (t.group or t.label) == (focused.group or focused.label) then near = i end
   end
+  wall_i = own or near or 1
 end
 
 -- Each kit, hardware and library answer lands here. The wall is rebuilt
--- only when the families, the kit's extra cores or the catalog changed;
--- readiness and counts are read live when drawn.
-local tiles_generation, wall_generation = nil, 0
+-- only when the families, their installed models, the kit's extra cores or
+-- the catalog changed; readiness and counts are read live when drawn.
+local tiles_generation, models_generation, wall_generation = nil, nil, 0
 local function families_changed()
   local classes = refresh_classes()
-  if classes or F.generation ~= tiles_generation then
-    tiles_generation = F.generation
+  local regroup = classes or F.generation ~= tiles_generation
+  if regroup or F.models_generation ~= models_generation then
+    tiles_generation, models_generation = F.generation, F.models_generation
     wall_generation = wall_generation + 1
-    rebuild_tiles()
+    if regroup then rebuild_tiles() end
+    split_tiles()
     refresh_shown()
   end
   publish()
@@ -1298,8 +1321,13 @@ local function tile_body(grid, L, i, y, accent, games)
   retro.rect(grid, x + 2, y + 2, tw - 4, 10, accent)
   if tile.lines_w ~= tw then
     tile.lines, tile.lines_w = retro.wrap(grid, tile.label, tw - 8, t.body_face, 2), tw
-    tile.from = tile.origins and table.concat(tile.origins, "+") or ""
-    if tile.from ~= "" and tile.origins[2] and retro.measure(grid, tile.from, 8, "pixel") > tw - 8 then tile.from = tile.origins[1] .. "+" end
+    local origins = {}
+    for _, v in ipairs(tile.family and tile.family.variants or {}) do
+      local row = systems.by_id[v.id]
+      add_origin(origins, row and row.origin_name)
+    end
+    tile.from = table.concat(origins, "+")
+    if origins[2] and retro.measure(grid, tile.from, 8, "pixel") > tw - 8 then tile.from = origins[1] .. "+" end
   end
   if tile.from ~= "" then
     retro.text(grid, tile.from, x + 4, y + 3, { face = "pixel", color = t.text, on = accent, max_w = tw - 8 })
@@ -1328,7 +1356,7 @@ local function icon_key(family)
 end
 
 -- A tile is a gfx.segment run, so a draw copies the tiles that did not
--- change (a full wall is about 9,000 instructions to draw). The key names
+-- change (a full wall is about 18,000 instructions to draw). The key names
 -- the tile (class and wall generation), its place, game count and exact
 -- icon. Focus blinks, so it is drawn outside the run.
 local function draw_tile(grid, L, i, y, accent)

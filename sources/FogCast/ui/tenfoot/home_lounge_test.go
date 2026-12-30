@@ -74,6 +74,13 @@ func startHomeLoungeOn(t *testing.T, host *roomHost, dir string, cores rooms.Loc
 	}
 	app := newTestApp(client, w, h)
 	app.SetAllCores(allCores)
+	startHomeLoungeApp(t, app, dir, cores)
+	return app
+}
+
+// startHomeLoungeApp starts app on the kit Home with its prefs in dir.
+func startHomeLoungeApp(t *testing.T, app *App, dir string, cores rooms.LocalCores) {
+	t.Helper()
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRoom(defaultHomeID)
@@ -82,7 +89,6 @@ func startHomeLoungeOn(t *testing.T, host *roomHost, dir string, cores rooms.Loc
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	return app
 }
 
 // homeFamilySettled is the kit Home open and drawn.

@@ -456,7 +456,7 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if records, err := corecatalog.DecodeCoreRecords(cached); err != nil || len(records) != 1 || records[0].PackageID != fcoreIns.PackageID || !records[0].Chosen {
+	if records, err := corecatalog.DecodeCoreRecords(cached); err != nil || len(records) != 1 || records[0].PackageID != fcoreIns.PackageID || !records[0].Installed {
 		t.Fatalf("cached install records = %+v, err=%v", records, err)
 	}
 
@@ -476,10 +476,10 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	if err := svc.RemoveCore(context.Background(), "fes.zx81"); err != nil {
 		t.Fatal(err)
 	}
-	// A removed core is no longer the player's choice; the other one still is.
+	// Only the core that is still installed says so.
 	for _, r := range gotRecords {
-		if r.Chosen != (r.Core.CoreID == "fes.c64") {
-			t.Fatalf("after removal, chosen record = %+v", r)
+		if r.Installed != (r.Core.CoreID == "fes.c64") {
+			t.Fatalf("after removal, record = %+v", r)
 		}
 	}
 

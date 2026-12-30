@@ -375,10 +375,6 @@ func (f *fakeUpdatesCatalogSvc) InstallCore(_ context.Context, sourceID, coreID 
 	return job, nil
 }
 
-func (f *fakeUpdatesCatalogSvc) UpdateCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
-	return f.InstallCore(ctx, sourceID, coreID)
-}
-
 func (f *fakeUpdatesCatalogSvc) RemoveCore(_ context.Context, _ string) error { return nil }
 
 func (f *fakeUpdatesCatalogSvc) InstallRoom(_ context.Context, sourceID, roomID string) (rooms.CatalogJobItem, error) {

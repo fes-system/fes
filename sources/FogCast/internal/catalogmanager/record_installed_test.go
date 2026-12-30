@@ -121,34 +121,37 @@ func TestRecordInstalledCoresFetchesIcons(t *testing.T) {
 	}
 }
 
-func TestAPickedCoreStaysChosenAndABulkUpdateChoosesNothing(t *testing.T) {
-	amiga := corecatalog.CoreV2{CoreID: "fes.amiga-1200", Label: "Amiga 1200", ReleaseScope: corecatalog.ReleaseHeldBack}
-	pong := corecatalog.CoreV2{CoreID: "fes.pong", Label: "Pong", ReleaseScope: corecatalog.ReleaseHeldBack}
-	index := corecatalog.IndexV2{Cores: []corecatalog.CoreV2{amiga, pong}}
+// Every installed core is marked, whichever way it was installed: by a job, or
+// before entries said so, also when no loaded index names it any more.
+func TestInstalledCoresAreMarkedAndSoListed(t *testing.T) {
+	entry := func(id string) corecatalog.CoreV2 {
+		return corecatalog.CoreV2{CoreID: id, Label: id, ReleaseScope: corecatalog.ReleaseHeldBack}
+	}
+	index := corecatalog.IndexV2{Cores: []corecatalog.CoreV2{entry("fes.amiga"), entry("fes.amiga-1200")}}
 	store := coreinfo.New(t.TempDir())
 	mgr := &Manager{
 		coreInfo: store,
 		sources:  []SourceState{{Source: corecatalog.Source{ID: "first", Enabled: true}, Index: &index}},
 		jobs:     map[string]*jobEntry{},
 	}
-	record := func(entry corecatalog.CoreV2, packageID string, chosen bool) {
-		t.Helper()
-		if err := mgr.recordCoreInfo("first", packageID, entry, chosen); err != nil {
+	if err := mgr.recordCoreInfo("first", "a500", entry("fes.amiga")); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"fes.amiga-1200", "fes.pong", "fes.removed"} {
+		if err := store.Put(coreinfo.Entry{SourceID: "first", PackageID: id, Core: entry(id)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	record(amiga, "a1", true)
-	record(pong, "p1", false)
-	record(amiga, "a2", false)
-	// The start-up refresh rewrites both entries for new packages.
-	if err := mgr.RecordInstalledCores(context.Background(), map[string]string{"fes.amiga-1200": "a3", "fes.pong": "p3"}, ""); err != nil {
+	if store.Listed("fes.amiga-1200") {
+		t.Fatal("an unmarked held-back core is listed")
+	}
+	if err := mgr.RecordInstalledCores(context.Background(), map[string]string{"fes.amiga": "a500", "fes.amiga-1200": "fes.amiga-1200", "fes.pong": "fes.pong"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if e, _, _ := store.Get("fes.amiga-1200"); e.PackageID != "a3" || !e.Chosen {
-		t.Fatalf("picked core = %+v", e)
-	}
-	if e, _, _ := store.Get("fes.pong"); e.PackageID != "p3" || e.Chosen {
-		t.Fatalf("core nobody picked = %+v", e)
+	for id, want := range map[string]bool{"fes.amiga": true, "fes.amiga-1200": true, "fes.pong": true, "fes.removed": false} {
+		if store.Listed(id) != want {
+			t.Errorf("%s listed = %v, want %v", id, !want, want)
+		}
 	}
 }
 
@@ -158,7 +161,7 @@ func TestARefreshKeepsAnInstallOrRemovalThatOverlapsIt(t *testing.T) {
 	m := &Manager{coreInfo: coreinfo.New(filepath.Join(t.TempDir(), "core-info"))}
 
 	// The refresh saw no entry; the first install finishes before it writes.
-	if err := m.recordCoreInfo("s", "pkg", core, true); err != nil {
+	if err := m.recordCoreInfo("s", "pkg", core); err != nil {
 		t.Fatal(err)
 	}
 	current, err := m.refreshCoreInfo(coreinfo.Entry{}, false, coreinfo.Entry{SourceID: "s", PackageID: "pkg", Core: core})
@@ -168,7 +171,7 @@ func TestARefreshKeepsAnInstallOrRemovalThatOverlapsIt(t *testing.T) {
 
 	// The refresh saw the installed entry; a removal finishes before it writes.
 	seen, _, _ := m.coreInfo.Get(id)
-	if err := m.coreInfo.Unchoose(id); err != nil {
+	if err := m.coreInfo.Uninstalled(id); err != nil {
 		t.Fatal(err)
 	}
 	next := seen
