@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -150,8 +151,10 @@ func decodeMRA(data []byte) *xml.Decoder {
 //
 // The MAME zips are looked up as MiSTer lays them out: in a mame folder (or
 // hbmame, for a zip named with that path) beside the MRA or in any folder
-// above it up to the library root. A zip beside the MRA serves too.
-func OpenArcade(ctx context.Context, libraryRoot, mraPath, coreID string, turn bool) (*PceCDImage, error) {
+// above it up to the library root. A zip beside the MRA serves too. One that is
+// in none of these is looked up in the folders biosFolders names, where people
+// keep the zips of MAME devices; it is nil or called at most once.
+func OpenArcade(ctx context.Context, libraryRoot, mraPath, coreID string, turn bool, biosFolders func() []string) (*PceCDImage, error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -163,6 +166,9 @@ func OpenArcade(ctx context.Context, libraryRoot, mraPath, coreID string, turn b
 	}
 	zips := newArcadeZips(root, path.Dir(mraPath))
 	defer zips.Close()
+	if biosFolders != nil {
+		zips.biosFolders = sync.OnceValue(biosFolders)
+	}
 	if builtinArcade(mraPath) != nil {
 		zips.selected, zips.exactCRC = mraPath, true
 	}
@@ -714,6 +720,8 @@ type arcadeZips struct {
 	exactCRC bool
 	// selected is the zip the person launched, read from its own path.
 	selected string
+	// biosFolders are searched, by full path, for a zip the library lacks.
+	biosFolders func() []string
 }
 
 type arcadeZip struct {
@@ -747,14 +755,16 @@ func (z *arcadeZips) open(name string) (*zip.Reader, error) {
 	opened := &arcadeZip{}
 	z.opened[name] = opened
 	found, info := z.locate(name)
-	if info == nil {
+	var file *os.File
+	if info != nil {
+		if file, opened.err = z.root.Open(found); opened.err != nil {
+			return nil, opened.err
+		}
+	} else if file, info = z.openInBIOSFolders(name); file != nil {
+		found = name
+	} else {
 		opened.err = fmt.Errorf("%s: %w", strings.TrimPrefix(name, "/"), os.ErrNotExist)
 		return nil, opened.err
-	}
-	file, err := z.root.Open(found)
-	if err != nil {
-		opened.err = err
-		return nil, err
 	}
 	opened.file = file
 	opened.reader, opened.err = zip.NewReader(file, info.Size())
@@ -784,13 +794,39 @@ func (z *arcadeZips) locate(name string) (string, os.FileInfo) {
 	return "", nil
 }
 
+// openInBIOSFolders opens the zip called name in the first BIOS folder that
+// has it, or returns nil.
+func (z *arcadeZips) openInBIOSFolders(name string) (*os.File, os.FileInfo) {
+	if z.biosFolders == nil || strings.Contains(name, "/") {
+		return nil, nil
+	}
+	for _, folder := range z.biosFolders() {
+		root, err := os.OpenRoot(folder)
+		if err != nil {
+			continue
+		}
+		var file *os.File
+		found, info := findArcadeZIP(root, name)
+		if info != nil {
+			file, err = root.Open(found)
+		}
+		_ = root.Close()
+		if file != nil && err == nil {
+			return file, info
+		}
+	}
+	return nil, nil
+}
+
 // find is the regular file at name, whose own name may differ in letter case:
 // MiSTer's exFAT card ignores case, a library's filesystem may not.
-func (z *arcadeZips) find(name string) (string, os.FileInfo) {
-	if info, err := z.root.Stat(name); err == nil && info.Mode().IsRegular() {
+func (z *arcadeZips) find(name string) (string, os.FileInfo) { return findArcadeZIP(z.root, name) }
+
+func findArcadeZIP(root *os.Root, name string) (string, os.FileInfo) {
+	if info, err := root.Stat(name); err == nil && info.Mode().IsRegular() {
 		return name, info
 	}
-	folder, err := z.root.Open(path.Dir(name))
+	folder, err := root.Open(path.Dir(name))
 	if err != nil {
 		return "", nil
 	}
@@ -802,7 +838,7 @@ func (z *arcadeZips) find(name string) (string, os.FileInfo) {
 			continue
 		}
 		file = path.Join(path.Dir(name), file)
-		if info, err := z.root.Stat(file); err == nil && info.Mode().IsRegular() {
+		if info, err := root.Stat(file); err == nil && info.Mode().IsRegular() {
 			return file, info
 		}
 	}
@@ -842,18 +878,19 @@ func (z *arcadeZips) read(ctx context.Context, names []string, part arcadePart, 
 	if fallback != nil {
 		return readArcadeMember(ctx, fallback, part, limit)
 	}
+	// A zip that is not there may hold it: a clone's parent, or a sound chip.
 	switch {
-	case len(present) > 0:
-		return nil, fmt.Errorf("%s is not in %s", part.name, strings.Join(present, " or "))
 	case len(missing) > 0:
 		return nil, &ArcadeZipsMissingError{Zips: missing}
+	case len(present) > 0:
+		return nil, fmt.Errorf("%s is not in %s", part.name, strings.Join(present, " or "))
 	}
 	return nil, fmt.Errorf("the MRA names no zip for %s", part.name)
 }
 
-// ArcadeZipsMissingError is an MRA whose set zips are in none of the
-// folders an arcade game reads them from. Zips are the zip file names the
-// MRA gives, any one of which would do.
+// ArcadeZipsMissingError is an MRA with a ROM in none of the zips that are
+// there. Zips are those it names for that ROM that are in none of the folders
+// an arcade game reads them from.
 type ArcadeZipsMissingError struct{ Zips []string }
 
 func (e *ArcadeZipsMissingError) Error() string {

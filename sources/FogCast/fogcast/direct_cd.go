@@ -325,7 +325,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		return &coreEntryMedia{ReadCloser: http.NoBody, size: disc.Size, stream: true, staged: true}, disc.SHA256, nil
 	case protocol.ArcadePlatform:
 		open = func(ctx context.Context, root, mra, _ string) (*catalog.PceCDImage, error) {
-			return catalog.OpenArcade(ctx, root, mra, core.Core.ID, protocol.DeclaresArcadeRotation(core))
+			return catalog.OpenArcade(ctx, root, mra, core.Core.ID, protocol.DeclaresArcadeRotation(core), s.arcadeBIOSFolders)
 		}
 		bios, what = "", "arcade game"
 	}

@@ -11,8 +11,9 @@ import (
 
 // biosAliases are names of BIOS folders beyond the games folders' names.
 var biosAliases = map[protocol.System][]string{
-	protocol.SystemNES: {"FDS", "Famicom Disk System"},
-	"svi328":           {"Spectravideo", "SVI", "SVI-328"},
+	protocol.SystemNES:      {"FDS", "Famicom Disk System"},
+	protocol.ArcadePlatform: {"MAME devices"},
+	"svi328":                {"Spectravideo", "SVI", "SVI-328"},
 }
 
 // IsBIOSFolderName reports whether a folder called name holds BIOS files.

@@ -1314,8 +1314,10 @@ lst.arcade_needs = function()
     return name .. " needs " .. sets[1].file .. ". Add it to Arcade on the games page."
   end
   local files = {}
-  for i, s in ipairs(sets) do files[i] = s.file end
-  return name .. " plays these MAME zips. Add any of them to Arcade on the games page: " .. table.concat(files, ", ")
+  -- A board can play dozens: the first few show what they look like.
+  for i = 1, math.min(#sets, 12) do files[i] = sets[i].file end
+  local more = #sets > #files and " and " .. (#sets - #files) .. " more" or ""
+  return name .. " plays these MAME zips. Add any of them to Arcade on the games page: " .. table.concat(files, ", ") .. more
 end
 
 local function games_list()

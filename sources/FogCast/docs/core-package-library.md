@@ -1127,10 +1127,11 @@ set's own file name, such as `arkanoid.zip`. Any other game needs its `.mra`
 in the library.
 
 For the experimental JTFRAME CPS-1, CPS-1.5, CPS-2 and Sega System 16B ports,
-the MRA must name `jtcps1`, `jtcps15`, `jtcps2` or `jts16b` respectively. Keep the original MRA,
+an MRA of your own must name `jtcps1`, `jtcps15`, `jtcps2` or `jts16b` respectively. Keep the original MRA,
 including its MiSTer staging address. FogCast assembles it into a file
 transfer for the kit. Include any additional local zip the MRA names,
-such as `qsound.zip`. CPS-1.5 uses EEPROM for game settings. Its two-button
+such as `qsound.zip`, which every CPS-1.5 and CPS-2 game needs: beside the
+games, or in a shared BIOS folder (`BIOS/MAME` or `BIOS/MAME devices`). CPS-1.5 uses EEPROM for game settings. Its two-button
 games typically map Attack to A and Jump to B. The standard six-button
 mapping uses A, B, X, Y, L and R. Select inserts a coin and Start begins play.
 CPS-2 streams above 32 MiB need mounted FESDATA3 storage on the kit.
