@@ -243,7 +243,7 @@ static void keyed_palette_test() {
     // The title path exceeds both fixed BAR fields. S/W = 255,
     // clamped to the last texel. Large reciprocal W encodes depth 0.
     s.insert(s.end(),{{0x8000fc,0xff000000}, {0xb50,0xff0000ff}, {0x130,0}, {0xbc,ieee(80)},
-                      {0xb4,ieee(20400)}, {0x100,0}});
+                      {0xb4,ieee(20400)}, {0xa8,ieee(255)}, {0x100,0}});
     verify(0x001f,0);
 }
 
