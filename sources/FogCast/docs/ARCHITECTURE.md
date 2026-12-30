@@ -5558,7 +5558,12 @@ retain their state across keyboard binding changes. They keep that connection
 also while no keyboard is plugged in, or one whose capabilities fail the
 snapshot check: the launcher then gives the snapshot permit back
 (`declineNativeKeyboardSnapshot`), leaves the guest keyboard quarantined and
-connects again only when a keyboard comes, goes or resynchronises. The agent
+connects again only when a keyboard comes, goes or resynchronises. A keyboard
+that also reports media keys on its event node (evdev codes of 256 and above)
+passes the check: the snapshot and the gate use its codes 1 to 255 and drop the
+others. A device with key code 0, or with no code below 256, fails it. The
+launcher shows the physical keyboard as unavailable for a quarantined guest
+keyboard only while the machine has the display. The agent
 adds up mouse reports that arrived while an earlier one was on its way to the
 core and have the same buttons (`mergeWaitingMouse`), so a slow runtime reply
 does not make them queue. A keyboard reset retires
