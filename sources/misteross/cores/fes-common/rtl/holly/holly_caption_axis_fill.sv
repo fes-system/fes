@@ -39,7 +39,7 @@ module holly_caption_axis_fill #(parameter bit ENABLE_EXACT_VQ=0) (
     // The initial residue holds raw base. The stride doubles as the only
     // signed alignment shift register, then holds the signed DDA step.
     logic signed [39:0] residue,stride;
-    (* multstyle = "dsp" *) wire [28:0] seed_mag;
+    (* multstyle = "dsp" *) wire signed [29:0] seed;
     logic [3:0] shift_left;
     wire active=!reset&&!cancel;
     wire take_eval;
@@ -51,18 +51,18 @@ module holly_caption_axis_fill #(parameter bit ENABLE_EXACT_VQ=0) (
                (bz || sz || (diff>=-9'sd4 && diff<=9'sd14));
     wire aligning_a=align==BASE_APPLY;
     wire aligning_tile=align==TILE_APPLY;
-    wire [23:0] b_man=sz ? 24'd0 : {1'b1,q[22:0]};
-    wire [23:0] a_man=bz ? 24'd0 : {1'b1,residue[22:0]};
-    assign seed_mag=b_man * tile_q;
+    // A unit scale stages the base and slope through the tile-offset
+    // multiplier too. The implicit bit is ignored for either signed zero.
+    wire [23:0] magnitude = {1'b1,aligning_a ? residue[22:0] : q[22:0]};
+    wire zero = aligning_a ? bz : sz;
+    wire [4:0] scale = zero ? 5'd0 : aligning_tile ? tile_q : 5'd1;
+    wire negative = aligning_a ? residue[31] : q[31];
+    wire signed [5:0] factor = negative ? -$signed({1'b0,scale}) : $signed({1'b0,scale});
+    assign seed=$signed({1'b0,magnitude}) * factor;
 
-    // A small number of extra start-up edges once per row trades away the
-    // 40-bit barrel shifter and shares one add/sub with every DDA update.
-    wire aligning=state==ALIGN_SAVE;
-    wire [39:0] alu_a=(aligning && !aligning_tile) ? 40'd0 : residue;
-    wire [39:0] alu_b=stride;
-    wire sub=aligning && (aligning_a ? residue[31] : q[31]);
-    wire [40:0] sum={alu_a,1'b1}+{(alu_b^{40{sub}}),sub};
-    wire signed [39:0] advanced=$signed(sum[40:1]);
+    // Alignment sign is folded into the multiplier's six-bit scale,
+    // keeping the same signed addition for initial offset and DDA steps.
+    wire signed [39:0] advanced=residue+stride;
 
     logic eval_ready,eval_valid,eval_declined;
     wire [31:0] projected;
@@ -126,14 +126,15 @@ module holly_caption_axis_fill #(parameter bit ENABLE_EXACT_VQ=0) (
                 else state<=HANDOFF;
             end
             ALIGN_LOAD: begin
-                stride<=aligning_tile ? {11'd0,seed_mag} : {16'd0,aligning_a ? a_man : b_man};
+                stride<={{10{seed[29]}},seed};
+                if(aligning_a) residue<=0;
                 shift_left<=aligning_a ? a_gap : {1'b0,b_gap}+(aligning_tile ? 4'd5 : 4'd0);
                 state<=ALIGN_SHIFT;
             end
             ALIGN_SHIFT: if(shift_left==0) state<=ALIGN_SAVE;
                          else begin stride<=stride<<1; shift_left<=shift_left-1'b1; end
             ALIGN_SAVE: begin
-                if(align==STEP_APPLY) begin stride<=advanced; state<=LOAD_Q; end
+                if(align==STEP_APPLY) state<=LOAD_Q;
                 else begin
                     residue<=advanced;
                     align<=aligning_a ? TILE_APPLY : STEP_APPLY;

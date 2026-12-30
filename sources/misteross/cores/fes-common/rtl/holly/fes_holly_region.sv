@@ -10,8 +10,20 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     input logic [4:0] stride_32,
     input logic [26:0] background_tag,
     input logic [31:0] background_depth,
-    output logic valid,
+    output logic valid, line_step, lead,
+    input logic [2:0] lead_index,
+    output logic p_prime, p_window, p_six, p_held,
+    output logic [5:0] p_x, p_y,
+    input logic p_commit, p_coord, p_resume, p_block_live, p_shadow,
+    input logic [22:2] p_object,p_block,
+    input logic [2:0] p_idx,p_skip,
+    input logic [5:0] p_mask,
+    input logic [31:0] p_rdata,
+    input logic p_record,
+    input logic [3:0] p_slot,
+    output logic signed [33:0] p_screen,
     output logic [22:0] address,
+    output logic [22:4] demand_line,
     input logic ready,
     input logic [31:0] rdata,
     // These are the existing physical-write observation and frame fences.
@@ -48,7 +60,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     output logic [31:0] depth_read_data,
     output logic depth_background,depth_clipped, depth_offer, depth_present,
 `endif
-    output logic wide_coordinates,
+    output logic wide_coordinates, tile_adjusted_bad,
+    output logic [2:0][25:0] tile_adjusted_x, tile_adjusted_y,
     output logic [268:0] triangle,
     output logic depth_narrow, depth_nonzero,
     output logic [89:0] material,
@@ -76,7 +89,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // index seven and skip seven need at most 103 words including
     // the header and the three vertices. Wrap only at the VRAM adder.
     logic [6:0] record_word;
-    wire [22:0] word_ptr = block_ptr + {14'd0,record_word,2'b00};
+    // Keep the parameter-word sum independent of the region state.
+    // Sharing this adder puts the state decoder ahead of line arbitration.
+    (* keep *) wire [22:2] parameter_word = block_ptr[22:2] + 21'(record_word);
+    wire [22:0] word_ptr = {parameter_word,block_ptr[1:0]};
     logic [22:0] origin;
     logic [2:0] list_word, field_index, skip;
     logic [1:0] vertex_index, header_word;
@@ -89,9 +105,31 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // one after using its clear bit, even on a line eviction or a snoop.
     logic have_header;
     logic [15:0] held_header;
-    logic [22:0] header_address;
+    // The next descriptor is read before this tile's first list and
+    // offered again at TAG_START. Both times the cursor still points at
+    // the first list, four or five words short of that descriptor.
+    // Capture only the carries into the next header's word groups.
+    // On the REGION edge the cursor advances by one word. A carry
+    // consumed by that first step must not be added a second time.
     wire [15:0] header_fields = have_header ? held_header : {rdata[31:28],rdata[13:2]};
     wire [31:28] region_flags = header_fields[15:12];
+    // The first pass can reveal an extra list word. Include it in the
+    // carry captured with this header, before the stored stride changes.
+    wire header_six = first_region ? type_two || region_flags == 4'h3 : six;
+    wire header_cross = region_cursor[4:2] >= (header_six ? 3'd2 : 3'd3) && !(&region_cursor[4:2]);
+    logic [2:0] header_carry;
+    wire [22:0] header_address = {
+        region_cursor[22:17] + 6'(header_carry[2]),
+        region_cursor[16:11] + 6'(header_carry[1]),
+        region_cursor[10:5] + 6'(header_carry[0]),
+        region_cursor[4:2] + {2'b10,six},
+        region_cursor[1:0]};
+`ifdef VERILATOR
+    wire at_header = state == NEXT_HEADER || state == TAG_START;
+    logic [22:0] header_witness;
+    assert property (@(posedge clk) disable iff (reset) at_header |->
+        header_address == header_witness && header_address == region_cursor + (six ? 23'd20 : 23'd16));
+`endif
     wire [13:2] region_xy = header_fields[11:0];
     wire check_next = |discard_parity && full_color_range && !region_flags[31] &&
                       !region_flags[30] && !region_flags[28];
@@ -104,8 +142,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // significand shift while retaining each conversion's rounding and range.
     // Accept the next word while the shared shifter converts the last one.
     // Keep raw clip tests, Q alignment and depth RAM on the acceptance edge.
-    logic [31:0] decode_word;
-    logic [2:0] decode_field;
+    // Keep the vertex shifter one clock past the line-store mux.
+    (* preserve, dont_retime *) logic [31:0] decode_word;
+    (* preserve, dont_retime *) logic [2:0] decode_field;
     logic [1:0] decode_vertex;
     logic decode_valid;
     wire [7:0] vertex_exponent = rdata[30:23];
@@ -113,25 +152,36 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
 `ifdef FES_DE25_HOLLY_FP_DEPTH
     // X and Y enter the rasterizer on a 1/256-pixel grid. Depth setup
     // receives the original three float vertices through its own input RAM.
-    wire [4:0] shift_bias = decode_field == 3'd2 ? 5'd6 :
-                            decode_field < 3'd2 ? 5'd22 : 5'd16;
-    wire [4:0] vertex_shift = shift_bias - decode_exponent[4:0];
-    function automatic logic [33:0] shift_with_sticky(input logic [32:0] significand, input logic [4:0] amount);
-        logic [32:0] shifted;
-        logic sticky;
-        shifted = significand;
-        sticky = 1'b0;
-        for (int level = 0; level < 5; level++) begin
-            if (amount[level]) begin
-                sticky |= |(shifted & ((33'd1 << (1 << level)) - 33'd1));
-                shifted >>= 1 << level;
-            end
-        end
-        return {shifted, sticky};
+    // Each low nibble selects exactly one multiplier bit. Decode it on
+    // the same edge as its mantissa, before the DSP and grid rounding.
+    // The high shift bit is the exponent sign bit XOR the bias high
+    // bit and the borrow out of the low four-bit subtraction.
+    function automatic logic [15:0] align_xy(input logic [3:0] e);
+        for (int i=0; i<16; i++) align_xy[i] = e == 4'(i+7);
     endfunction
-    wire [32:0] vertex_twice;
-    wire discarded;
-    assign {vertex_twice,discarded} = shift_with_sticky({1'b1,decode_word[22:0],9'd0},vertex_shift);
+    function automatic logic [15:0] align_uv(input logic [3:0] e);
+        for (int i=0; i<16; i++) align_uv[i] = e == 4'(i+1);
+    endfunction
+    logic [15:0] align_pattern;
+    always_ff @(posedge clk) begin
+        align_pattern <= p_coord ? align_xy(p_rdata[26:23]) :
+            (field_index <= 2 ? align_xy(rdata[26:23]) : align_uv(rdata[26:23]));
+    end
+    wire high_shift = decode_exponent[4] ^ (decode_field != 2) ^
+                      (decode_exponent[3:0] > (decode_field <= 2 ? 4'd6 : 4'd0));
+`ifdef VERILATOR
+    wire [4:0] vertex_ref_shift = (decode_field == 3'd2 ? 5'd6 :
+        decode_field < 3'd2 ? 5'd22 : 5'd16) - decode_exponent[4:0];
+    always @(posedge clk) if (!reset && (decode_valid || p_coord)) begin
+        assert(align_pattern == (16'h8000 >> vertex_ref_shift[3:0]));
+        assert(high_shift == vertex_ref_shift[4]);
+    end
+`endif
+    (* multstyle = "dsp" *) wire [38:0] scaled_vertex =
+        {1'b1,decode_word[22:0]} * align_pattern;
+    wire [32:0] vertex_twice = high_shift ? {16'b0,scaled_vertex[38:22]} :
+                                                scaled_vertex[38:6];
+    wire discarded = (|scaled_vertex[5:0]) || (high_shift && |scaled_vertex[21:6]);
     wire round_up = vertex_twice[0] && (discarded || vertex_twice[1]);
     // Exponent 118 starts at exactly half of one grid unit. Fold sign
     // into the rounding carry so both signs need only one addition.
@@ -160,9 +210,11 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         decode_exponent > 136 ? 25'h100_0000 : vertex_twice[25:1];
     wire [31:0] vertex_depth = decode_word[31] || decode_exponent < 103 ? 32'd0 :
         decode_exponent > 134 ? 32'hffff_ffff : vertex_twice[32:1];
-    localparam logic signed [33:0] NORMAL_MAX = (1 << 25)-1;
-    localparam logic signed [33:0] NORMAL_MIN_X = -(1 << 25) + ((34'(TILES_X)-1) << 19);
-    localparam logic signed [33:0] NORMAL_MIN_Y = -(1 << 25) + ((34'(TILES_Y)-1) << 19);
+    // The normal range is -(1<<25) plus the last tile origin, to (1<<25)-1.
+    // Both limits are multiples of 1<<19, so the low bits do not matter.
+    wire signed [6:0] last_tile = decode_field[0] ? 7'(TILES_Y-1) : 7'(TILES_X-1);
+    wire screen_wide = !((&screen_coordinate[33:25]) || !(|screen_coordinate[33:25])) ||
+        (screen_coordinate[33] && $signed({1'b0,screen_coordinate[24:19]}) < last_tile);
     logic [2:0][25:0] wide_u, wide_v;
     logic [2:0] over_u, over_v;
     logic uv_axis;
@@ -227,6 +279,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic [5:0] bg_first_color;
     logic [31:0] bg_z;
     logic bg_enabled, bg_gouraud, bg_uniform, fold_background;
+    logic bg_first_match;
+    wire color_matches_first = bg_colors[0]==rdata;
     assign clear_argb = fold_background ? bg_colors[2] : 32'hff000000;
     assign clear_depth = fold_background ? bg_z : 32'd0;
     wire bg = state inside {BG_FIRST, BG_SECOND};
@@ -235,7 +289,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // Sort translucent triangles back to front using their minimum vertex
     // reciprocal depth. Keep equal keys in submission order. When a tile
     // exceeds a batch, scan its OPB again for the next keys above the cutoff.
-    localparam int BATCH = 16;
+    localparam int BATCH = 32;
     typedef struct packed {
         logic [31:0] depth;
         logic [23:0] ordinal;
@@ -247,39 +301,53 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     } sort_entry_t;
     (* ramstyle = "M20K, no_rw_check" *) sort_entry_t entries[BATCH];
     sort_entry_t sort_read_q;
+`ifdef VERILATOR
     sort_key_t full_batch_tail;
-    sort_key_t cutoff, candidate;
-    logic [4:0] entry_count, output_index;
-    logic [3:0] insertion;
+`endif
+    sort_key_t cutoff;
+    logic [5:0] entry_count, output_index;
+    logic [4:0] insertion;
     logic [2:0] candidate_triangle;
     logic auto_sort, more_entries, have_cutoff, drawing_sorted;
     logic [23:0] scan_ordinal;
     logic [31:0] minimum_z;
+    // The accumulator already contains the final minimum on entry to
+    // SORT_KEY. Number the first accepted three-Z candidate zero by
+    // stepping from -1. The key stays live through the last insertion.
+    wire sort_key_t candidate = {minimum_z,scan_ordinal};
     // The insertion walk reads the preceding entry as it moves an entry
-    // up one slot. Keep the full batch cutoff in a separate register.
-    wire sort_batch_full = entry_count == 5'(BATCH);
+    // up one slot. A full batch reads its final entry in SORT_Z so
+    // both SORT_KEY and SORT_INSERT compare against the same RAM port.
+    wire sort_batch_full = entry_count == 6'(BATCH);
+    // Both tests use a strict ordering, including the ordinal under
+    // arbitrary ties and wrapped submission counters.
+    wire sort_new_earlier = candidate < sort_read_q.key;
     wire sort_can_insert = !(have_cutoff && candidate <= cutoff) &&
-                           !(sort_batch_full && candidate >= full_batch_tail);
-    wire [3:0] sort_first_slot = sort_batch_full ? 4'(BATCH-1) : entry_count[3:0];
-    wire sort_shift = state == SORT_INSERT && insertion != 0 && sort_read_q.key > candidate;
+                           (!sort_batch_full || sort_new_earlier);
+    wire [4:0] sort_first_slot = sort_batch_full ? 5'(BATCH-1) : entry_count[4:0];
+    wire sort_shift = state == SORT_INSERT && insertion != 0 && sort_new_earlier;
     wire sort_write = sort_shift || state == SORT_STORE;
     logic sort_read;
-    logic [3:0] sort_read_slot;
+    logic [4:0] sort_read_slot;
     always_comb begin
         sort_read = 0;
         sort_read_slot = 0;
         case (state)
+            SORT_Z: if (sort_batch_full && vertex_index == 2) begin
+                sort_read = 1;
+                sort_read_slot = 5'(BATCH-1);
+            end
             SORT_KEY: if (sort_can_insert && sort_first_slot != 0) begin
                 sort_read = 1;
                 sort_read_slot = sort_first_slot - 1'b1;
             end
             SORT_INSERT: if (sort_shift && insertion > 1) begin
                 sort_read = 1;
-                sort_read_slot = insertion - 4'd2;
+                sort_read_slot = insertion - 5'd2;
             end
-            SORT_FETCH: if (output_index < entry_count) begin
+            SORT_FETCH, HEADER: if ((state==SORT_FETCH || drawing_sorted) && output_index < entry_count) begin
                 sort_read = 1;
-                sort_read_slot = output_index[3:0];
+                sort_read_slot = output_index[4:0];
             end
             default: ;
         endcase
@@ -293,30 +361,51 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         if (!reset && sort_read) sort_read_q <= entries[sort_read_slot];
         if (!reset && sort_write) begin
             entries[insertion] <= sort_data;
+`ifdef VERILATOR
             if (&insertion) full_batch_tail <= sort_data.key;
+`endif
         end
     end
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset)
         sort_read && sort_write |-> sort_read_slot != insertion);
+    assert property (@(posedge clk) disable iff (reset)
+        state==SORT_KEY && sort_batch_full |-> sort_read_q.key==full_batch_tail);
+    assert property (@(posedge clk) disable iff (reset)
+        state==SORT_DISPATCH && !(output_index<entry_count) && more_entries |->
+            sort_batch_full && output_index==entry_count && sort_read_q.key==full_batch_tail);
 `endif
     wire scan = auto_sort && list_word == 3 && !drawing_sorted;
     wire [3:0] stride_words = 4'd3 + {1'b0,skip};
     wire [6:0] vertex_offset = 7'd3 + 7'(tri_index) * stride_words;
+    // Start at this triangle, at its first Z for a sort scan, or at the
+    // following triangle once this one is accepted.
+    wire [6:0] vertex_start = vertex_offset + (state == DRAW ? 7'(stride_words) :
+                                               state == SELECT_TRI && scan ? 7'd2 : 7'd0);
+`ifdef VERILATOR
     wire [22:0] first_vertex = block_ptr + {14'd0,vertex_offset,2'b00};
+`endif
     wire [3:0] word_step = state == BG_COLOR ? 4'd4 :
                            state == SORT_Z ? stride_words :
                            state == VERTEX && depth_only && field_index == 3'd2 ?
                                (4'd1 + {1'b0,skip}) : 4'd1;
     wire [6:0] next_record_word = record_word + {3'b0,word_step};
+    // A sort scan takes Z only. On visibility, skip the unused
+    // UV and color fields after Z. Both tend to cross a cache line.
+    assign line_step = state == SORT_Z ||
+                       (state == VERTEX && depth_only && field_index == 2 && |skip[2:1]);
+
 `ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset) caption_begin_valid |->
+        first_vertex[22]==block_ptr[22] &&
+        (first_vertex[21:11]==block_ptr[21:11] || first_vertex[21:11]==caption_end_page[21:11]));
     // Compare the old byte arithmetic including the final wrap.
     assert property (@(posedge clk) disable iff (reset)
         batch_submit || (state==SELECT_TRI && mask_bits[5]) |->
-        first_vertex == block_ptr + 23'd12 + 23'(tri_index) * ((23'(skip)+3)<<2));
+        first_vertex == block_ptr + 23'd12 + 23'(tri_index) * ((23'(skip)+23'd3)<<2));
     assert property (@(posedge clk) disable iff (reset)
         state inside {HEADER, MOD_HEADER, BG_COLOR, SORT_Z, VERTEX} |->
-        block_ptr + {14'd0,next_record_word,2'b0} == word_ptr + 23'(word_step)*4);
+        block_ptr + {14'd0,next_record_word,2'b0} == word_ptr + 23'(word_step)*23'd4);
 `endif
     logic [15:0] flat_rgb;
     assign flat_rgb = {colors[2][23:19],colors[2][15:10],colors[2][7:3]};
@@ -352,6 +441,56 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assign triangle = bg ? {1'b1,bg_flat,{3{bg_z}},bg_y,bg_x}
                          : clip_draw ? {1'b0,16'b0,clip_q,clip_y,clip_x}
                          : {isp[31:29]==6,flat_rgb,draw_z,raster_y,raster_x};
+    // Global coordinates keep the regular triangle interface intact.
+    // Tile origin has zero low 19 bits in the decoder scale, a multiple
+    // of 2^8 even if this triangle eventually selects the wide range.
+    wire [5:0] coord_tile = decode_field[0] ? tile_y : tile_x;
+    wire signed [15:0] high_difference = $signed({screen_coordinate[33],screen_coordinate[33:19]})
+        - $signed({10'b0,coord_tile});
+    wire clipped_high = high_difference[15] ^ high_difference[14];
+    wire [33:0] tile_value = clipped_high ? 34'h200000000 : {high_difference[14:0],screen_coordinate[18:0]};
+    logic [2:0][33:0] local_x, local_y;
+    logic [2:0] local_bad_x, local_bad_y;
+    always_ff @(posedge clk) begin
+        if (decode_valid && decode_field==0) begin
+            local_x[decode_vertex]<=tile_value;
+            local_bad_x[decode_vertex]<=clipped_high;
+        end
+        if (decode_valid && decode_field==1) begin
+            local_y[decode_vertex]<=tile_value;
+            local_bad_y[decode_vertex]<=clipped_high;
+        end
+    end
+    function automatic logic [18:0] low_bits(input logic [1:0] pick, input logic [26:0] point,
+                                             input logic [18:0] clipped);
+        case (pick)
+            2'b00: return point[18:0];
+            2'b01: return point[26:8];
+            2'b10: return clipped;
+            default: return '0;
+        endcase
+    endfunction
+    logic [2:0] bad;
+    assign tile_adjusted_bad = |bad;
+    for(genvar t=0;t<3;t++) begin : translated
+        wire [6:0] special_x = bg ? bg_x[t*26+19+:7] : clip_x[t][25:19];
+        wire [6:0] special_y = bg ? bg_y[t*26+19+:7] : clip_y[t][25:19];
+        wire [7:0] dx_special = {special_x[6],special_x} - {2'b0,tile_x};
+        wire [7:0] dy_special = {special_y[6],special_y} - {2'b0,tile_y};
+        wire [7:0] tx = bg || clip_draw ? dx_special : local_x[t][26:19];
+        wire [7:0] ty = bg || clip_draw ? dy_special : local_y[t][26:19];
+        wire bx = tx[7] ^ tx[6];
+        wire by = ty[7] ^ ty[6];
+        // The background corners lie on tile boundaries, so a background
+        // and a clamped coordinate both have zero low bits.
+        assign tile_adjusted_x[t] = {wide_coordinates ? local_x[t][33:27] : bx ? 7'h40 : tx[6:0],
+            low_bits({!wide_coordinates && (bg || clip_draw || bx),wide_coordinates || bg || bx},
+                     local_x[t][26:0],clip_x[t][18:0])};
+        assign tile_adjusted_y[t] = {wide_coordinates ? local_y[t][33:27] : by ? 7'h40 : ty[6:0],
+            low_bits({!wide_coordinates && (bg || clip_draw || by),wide_coordinates || bg || by},
+                     local_y[t][26:0],clip_y[t][18:0])};
+        assign bad[t] = wide_coordinates ? (local_bad_x[t] || local_bad_y[t]) : (bx || by);
+    end
     // Bits 70:69 carry mip chain and VQ, and bit 80 is ALWAYS depth.
     // Material bits {89,87,79,71} travel with each fragment to the tile.
     logic [3:0] blend_op;
@@ -394,11 +533,17 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                        isp[25],isp[25] ? bilinear : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
     logic [2:0][31:0] offsets;
+    wire offset_on = isp[24] && skip == 4;
+    wire offset_alpha = tsp[23:22] == 1;
+    // Bits that agree at all three vertices.
+    function automatic logic [31:0] same_word(input logic [2:0][31:0] value);
+        return (value[0] & value[1] & value[2]) | ~(value[0] | value[1] | value[2]);
+    endfunction
     for (genvar n = 0; n < 3; n++) begin : offset_color
         // Flat shading takes both colours from the last vertex.
         wire [31:0] offset = isp[23] ? offsets[n] : offsets[2];
-        assign offset_argb[n] = isp[24] && skip == 4 ?
-            {tsp[23:22] == 1 ? offset[31:24] : 8'd0, offset[23:0]} : '0;
+        assign offset_argb[n] = offset_on ?
+            {offset_alpha ? offset[31:24] : 8'd0, offset[23:0]} : '0;
     end
     assign argb = bg ? {bg_colors[2], (second ? bg_colors[2] : bg_colors[1])} : colors[2:1];
     logic resolving, saw_opaque;
@@ -410,8 +555,15 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assign shadow_receiver = MODIFIER_VOLUMES && !bg && object_shadow && (resolve || punch_through);
     logic [9:0] scan_pixel, run_first;
     logic [27:0] run_owner;
-    logic [26:0] requested, cached;
+    // The requested record is resident from TAG_LOAD onwards. A repeated
+    // request has the same tag, so one register names both.
+    logic [26:0] requested;
     logic cached_valid;
+`ifdef VERILATOR
+    logic [26:0] cached;
+    assert property (@(posedge clk) disable iff (reset)
+        (state==TAG_RECORD || (state==DRAW && resolving)) && cached_valid |-> cached==requested);
+`endif
     logic [27:0] scan_run_owner;
     logic [26:0] closed_owner;
     logic [9:0] scan_run_first, closed_first, scan_next;
@@ -439,41 +591,43 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             assign boundary[n] = remaining_lanes[n] &&
                 ((n==0 && scan_pixel[4:0]==0) || tag_data[n]!=prior[n]);
         end
-        logic blocked;
-        logic [1:0] closed_lane, tail_lane;
-        always_comb begin
-            scan_run_first = run_first;
-            scan_next = {scan_pixel[9:2] + 1'b1, 2'b00};
-            closed_first = '0;
-            closed_lane = 0;
-            tail_lane = 3;
-            scan_close = 0;
-            blocked = 0;
-            for (int n=0;n<4;n++) begin
-                if (!blocked && boundary[n]) begin
-                    if (prior[n][27] && scan_close) begin
-                        blocked = 1;
-                        scan_next = {scan_pixel[9:2],2'(n)};
-                        tail_lane = 2'(n-1);
-                    end else begin
-                        if (prior[n][27]) begin
-                            closed_lane = 2'(n);
-                            closed_first = scan_run_first;
-                            scan_close = 1;
-                        end
-                        scan_run_first = {scan_pixel[9:2],2'(n)};
-                    end
-                end
-            end
-        end
+        wire [3:0] finish = boundary & {prior[3][27],prior[2][27],prior[1][27],prior[0][27]};
+        wire [3:0] later = finish & (finish - 4'd1);
+        wire blocked = |later;
+        assign scan_close = |finish;
+        function automatic logic [1:0] first_lane(input logic [2:0] active);
+            return active[0] ? 2'd0 : active[1] ? 2'd1 : active[2] ? 2'd2 : 2'd3;
+        endfunction
+        function automatic logic [1:0] last_lane(input logic [3:1] active);
+            return active[3] ? 2'd3 : active[2] ? 2'd2 : active[1] ? 2'd1 : 2'd0;
+        endfunction
+        wire [1:0] closed_lane = first_lane(finish[2:0]);
+        wire [1:0] held_lane = first_lane(later[2:0]);
+        wire [1:0] tail_lane = blocked ? held_lane - 2'd1 : 2'd3;
+        wire [3:0] prior_changes = boundary & ((4'd1 << closed_lane)-1'b1);
+        wire [3:0] changes = boundary & (4'hf >> ~tail_lane);
+        assign scan_next = blocked ? {scan_pixel[9:2],held_lane} :
+                                     {scan_pixel[9:2]+1'b1, 2'd0};
+        assign scan_run_first = |changes ? {scan_pixel[9:2],last_lane(changes[3:1])} : run_first;
+        assign closed_first = |prior_changes ? {scan_pixel[9:2],last_lane(prior_changes[3:1])} : run_first;
         assign closed_owner = prior[closed_lane][26:0];
         assign closed_last_x = {scan_pixel[4:2],closed_lane} - 1'b1;
-        assign scan_run_owner = tag_data[tail_lane];
+        // A resumed beat uses the adjacent owner from the unchanged
+        // physical read. Only lane zero and TAG_FLUSH use run_owner,
+        // and both follow a completely consumed four-lane group.
+        assign scan_run_owner = tag_data[3];
         assign scan_advance_group = !blocked;
         assign scan_finish = !blocked && (&scan_pixel[9:2]);
 `ifdef VERILATOR
-        always @(posedge clk) if (!reset && state==TAG_SCAN && scan_pixel[1:0]!=0)
-            assert(prior[scan_pixel[1:0]]==run_owner);
+        logic [27:0] previous_tail;
+        always_ff @(posedge clk) begin
+            if (state==TAG_SCAN) previous_tail <= tag_data[tail_lane];
+            if (!reset && state==TAG_SCAN && scan_pixel[1:0]!=0)
+                assert(prior[scan_pixel[1:0]]==previous_tail);
+            if (!reset && state==TAG_FLUSH) assert(run_owner==previous_tail);
+        end
+        assert property (@(posedge clk) disable iff(reset)
+            state==TAG_SCAN && blocked |=> state==TAG_SCAN && $stable(tag_data));
 `endif
     end
     // Opaque winners cover disjoint pixels. Collect each horizontal run once
@@ -484,12 +638,13 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         logic [4:0] last_x;
         logic linked;
         logic [9:0] next_index;
+        logic same_primitive;
     } span_t;
     (* ramstyle = "M20K, no_rw_check" *) span_t spans[1024];
     span_t span_q;
     logic [31:0] bucket_valid;
-    (* ramstyle="MLAB, no_rw_check" *) logic [9:0] bucket_head[32];
-    logic [9:0] span_count, next_index;
+    (* ramstyle="MLAB, no_rw_check" *) logic [31:0] bucket_head[32];
+    logic [9:0] span_count;
     logic [5:0] bucket;
     logic linked;
     // Collisions affect locality only. Each span retains the full primitive tag.
@@ -515,7 +670,23 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire [4:0] tag_bucket = pending_tag[4:0] ^ pending_tag[10:6] ^
                            pending_tag[15:11] ^ pending_tag[20:16];
     wire read_bucket = state == TAG_BUCKET && !bucket[5] && bucket_valid[bucket[4:0]];
-    wire read_link = state == DRAW && resolving && accepted && linked;
+
+    // Hold the successor in the RAM output register throughout a draw.
+    // The existing span fields own the active draw. A blocked draw leaves
+    // both records untouched. Linked traversal keeps the exact issue order.
+    wire install_record = state==TAG_RECORD ||
+                          (state==DRAW && resolving && accepted && linked);
+    wire read_link = install_record && span_q.linked;
+    // Each bucket is visited once, so its first record cannot equal
+    // the previous bucket's last. Record equality on each link at
+    // push time. The bucket hash recovers bits 4:0 from bits 20:6.
+    logic link_repeats;
+    wire repeat_record = state == DRAW && cached_valid && link_repeats;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && (state == TAG_RECORD ||
+            (state == DRAW && resolving && linked)))
+        assert (repeat_record == (cached_valid && requested == span_q.tag));
+`endif
     // Read the next push's predecessor at span capture. During traversal
     // prime bucket zero on flush/drain, then stay one address ahead.
     // Forward a simultaneous push to the same bucket explicitly.
@@ -524,21 +695,22 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire [4:0] prefetch_bucket = save_span ? incoming_bucket :
         (flush_tags || state==TAG_DRAIN) ? 5'd0 :
         state==TAG_BUCKET ? bucket[4:0]+5'd1 : bucket[4:0];
-    logic [9:0] head_q, forwarded_head;
+    logic [31:0] head_q, forwarded_head;
     logic forward_head;
     always_ff @(posedge clk) begin
         head_q <= bucket_head[prefetch_bucket];
-        forwarded_head <= span_count;
+        forwarded_head <= {pending_tag[26:5],span_count};
         forward_head <= pending_span && tag_bucket==prefetch_bucket;
     end
-    wire [9:0] head_word = forward_head ? forwarded_head : head_q;
+    wire [31:0] head_entry = forward_head ? forwarded_head : head_q;
+    wire [9:0] head_word = head_entry[9:0];
 `ifdef VERILATOR
     always @(posedge clk) if (!reset) begin
-        if(pending_span && bucket_valid[tag_bucket]) assert(head_word==bucket_head[tag_bucket]);
-        if(read_bucket) assert(head_word==bucket_head[bucket[4:0]]);
+        if(pending_span && bucket_valid[tag_bucket]) assert(head_entry==bucket_head[tag_bucket]);
+        if(read_bucket) assert(head_entry==bucket_head[bucket[4:0]]);
     end
 `endif
-    wire [9:0] span_address = state == TAG_BUCKET ? head_word : next_index;
+    wire [9:0] span_address = state == TAG_BUCKET ? head_word : span_q.next_index;
     always_ff @(posedge clk) begin
         pending_span <= !reset && save_span;
         if (!reset && save_span) begin
@@ -553,8 +725,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             // The last of 1,024 singleton spans can occupy index 1,023.
             // The linked flag terminates a bucket independently of its index.
             spans[span_count] <= {pending_tag, pending_first, pending_last_x,
-                                  bucket_valid[tag_bucket], head_word};
-            bucket_head[tag_bucket] <= span_count;
+                                  bucket_valid[tag_bucket], head_word,
+                                  pending_tag[26:5] == head_entry[31:10]};
+            bucket_head[tag_bucket] <= {pending_tag[26:5],span_count};
             bucket_valid[tag_bucket] <= 1;
             span_count <= span_count + 1'b1;
         end
@@ -577,7 +750,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assert property (@(posedge clk) disable iff (reset)
         state == TAG_FLUSH && run_owner[27] |-> run_first[9:5] == 5'd31);
     assert property (@(posedge clk) disable iff (reset)
-        state == REGION && have_header |-> !valid && header_address == region_cursor);
+        state == REGION && have_header |-> !valid && header_witness == region_cursor);
     assert property (@(posedge clk) disable iff (reset)
         state == NEXT_HEADER |-> !have_header && valid && !last_region && !no_writeout &&
                                  address == region_cursor + (six ? 23'd20 : 23'd16));
@@ -595,7 +768,14 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic reused_record;
     always_ff @(posedge clk) begin
         if (reset || state == TAG_START) reused_record <= 0;
-        else if (state == TAG_LOAD) reused_record <= cached_valid && cached == requested;
+        else if (install_record) reused_record <= repeat_record;
+        if (install_record) begin
+            requested <= span_q.tag;
+            span_first <= span_q.first_pixel;
+            span_last_x <= span_q.last_x;
+            linked <= span_q.linked;
+            link_repeats <= span_q.same_primitive;
+        end
     end
     assign repeat_decoded = resolve && reused_record;
     assign clear_tile = state == CLEAR;
@@ -617,7 +797,12 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assign fault = state == FAILED;
     logic mod_tile, mod_scope_loaded, mod_scope_touched, mod_finishing;
     logic mod_has_address, mod_scope_exclude;
-    logic [22:0] mod_scope_start, mod_scope_end, mod_last_address, mod_pointer_address;
+    logic [22:0] mod_scope_start, mod_scope_end, mod_pointer_address;
+`ifdef VERILATOR
+    logic [22:0] mod_last_address;
+    assert property (@(posedge clk) disable iff (reset)
+        state==MOD_CLASSIFY && mod_has_address |-> block_ptr == mod_last_address);
+`endif
     wire mod_active = MODIFIER_VOLUMES && mod_tile && list_word == 2;
     wire mod_decode = mod_active && state == VERTEX;
     // Test the raw binary32 words before the existing XY and reciprocal-depth
@@ -688,12 +873,15 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // raw-word preflight on the same edge. An old caption row lease may make
     // this new body wait without touching the old raster or drain owner.
     logic caption_collect;
-    logic [10:0] caption_pg_header,caption_pg_start,caption_pg_end;
-    wire [23:11] caption_end_page = 13'(({1'b0,first_vertex} + ((24'(skip)+24'd3)*24'd12-24'd4)) >> 11);
+    logic [10:0] caption_pg_header,caption_pg_end;
+    // A whole record is shorter than a page. Its first vertex is on the
+    // page of the header or on that of the last word, and wraps or leaves
+    // the bank only if the last word does.
+    wire [6:0] caption_last_word = vertex_offset + 7'(stride_words)*7'd3 - 7'd1;
+    wire [23:11] caption_end_page = 13'(({1'b0,block_ptr[22:2]} + 22'(caption_last_word)) >> 9);
     wire [10:0] caption_snoop_page=batch_snoop_line[17:7];
     wire caption_first_snoop=batch_snoop &&
-        (caption_snoop_page==block_ptr[21:11] || caption_snoop_page==first_vertex[21:11] ||
-         caption_snoop_page==caption_end_page[21:11]);
+        (caption_snoop_page==block_ptr[21:11] || caption_snoop_page==caption_end_page[21:11]);
     // Same physical lease as the linear-caption candidate. VQ selection
     // uses separate wrapping-U and clamped-U point policies. Both require
     // a point RGBA4444 32x32 clamped-V material and the same raw preflight.
@@ -707,7 +895,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         (caption_linear_material || caption_point_vq) &&
         !tile_x[5] && !tile_y[5] &&
         batch_line_available && !caption_first_snoop && !caption_end_page[23] &&
-        caption_end_page[22]==block_ptr[22] && first_vertex[22]==block_ptr[22];
+        caption_end_page[22]==block_ptr[22];
     wire caption_start=caption_begin_valid && caption_begin_ready;
     wire sort_vertex_go=!caption_begin_valid || caption_begin_ready;
     assign caption_anchor_second=tri_index[0];
@@ -716,16 +904,14 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assign caption_word_valid=caption_collect && uv_vertex_write && field_index<=4;
     assign caption_word_data=rdata;
     assign caption_constant=state==DRAW && drawing_sorted && !mod_active &&
-        colors[0]==colors[1] && colors[0]==colors[2] &&
-        offset_argb[0]==offset_argb[1] && offset_argb[0]==offset_argb[2];
+        (&same_word(colors)) && (!offset_on || (&(same_word(offsets) | {{8{!offset_alpha}},24'd0})));
     assign caption_hazard=!batch_line_available || (batch_snoop &&
-        (caption_snoop_page==caption_pg_header || caption_snoop_page==caption_pg_start ||
-         caption_snoop_page==caption_pg_end));
+        (caption_snoop_page==caption_pg_header || caption_snoop_page==caption_pg_end));
     always_ff @(posedge clk) begin
         if(reset || start) caption_collect<=0;
         else if(caption_start) begin
             caption_collect<=1;
-            caption_pg_header<=block_ptr[21:11]; caption_pg_start<=first_vertex[21:11];
+            caption_pg_header<=block_ptr[21:11];
             caption_pg_end<=caption_end_page[21:11];
         end else if(caption_hazard || (uv_vertex_write && vertex_index==2 && field_index==4))
             caption_collect<=0;
@@ -753,32 +939,95 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire [22:0] region_step = state == NEXT_REGION && six ? 23'd8 :
                               state == NEXT_LIST ? list_step : 23'd4;
     wire [22:0] next_region_cursor = region_cursor + region_step;
+    // Start from the next retained descriptor, or read it through
+    // the same snooped region line. Never speculate across a tile that
+    // might require a real background or a previous tile's contents.
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+    logic cleared_tile;
+    always_ff @(posedge clk) begin
+        if (reset || start || state==REGION) cleared_tile<=0;
+        else if (state==CLEAR && accepted) cleared_tile<=1;
+    end
+    // Derive the speculative background only from the same tile clear.
+    // Reused-color tiles have no matching scrub event to prime the page.
+    assign p_prime = state == TAG_START && raster_idle && !last_region && cleared_tile &&
+        (!have_header || (!held_header[15] && !held_header[14] && !held_header[12] &&
+              held_header[5:0]<28 && held_header[11:6]<15)) &&
+        (!bg_enabled || (bg_uniform && fold_background));
+`else
+    assign p_prime=0;
+`endif
+    assign p_held=have_header;
+    assign p_x=held_header[5:0];
+    assign p_y=held_header[11:6];
+    assign p_six=six;
+    // A sort scan uses its own Z key, not the vertex decoder or the
+    // raw depth plane. Re-open the spare walk between sorted batches.
+    assign p_window = (resolving && list_word==1 && state!=NEXT_LIST) ||
+        (scan && (state inside {POINTER,OBJECT,HEADER,SELECT_TRI,SORT_Z,SORT_KEY,SORT_INSERT,SORT_STORE}));
+    assign p_screen=screen_coordinate;
+    // A linked transition pins the following primitive for every
+    // blocked DRAW. Prime its parameter cache at spare port priority.
+    // While rasterizing, inspect the next parameter line when the old
+    // draw no longer needs the object RAM. This only feeds the lead port.
+    wire hinted_sorted = drawing_sorted && output_index < entry_count;
+    wire ahead_next = !resolving && !drawing_sorted && !bg &&
+        (state==DRAW || state==MOD_DISPATCH || state==SORT_INSERT);
+    logic [22:4] next_page;
+    logic next_issue;
+    always_ff @(posedge clk) if (!reset && ahead_next && lead_index==0) begin
+        next_issue <= (!p_rdata[31] && (p_rdata[23:21] inside {1,3,4})) ||
+                      (mod_active && p_rdata[31:25] == 7'h40 && p_rdata[23:21]==0);
+        next_page <= origin[22:4] + p_rdata[20:2];
+    end
+    wire hint_obj=ahead_next && (lead_index==0 || next_issue);
+    wire hint_sorted=state==DRAW && !resolving && hinted_sorted;
+    assign lead=(state==DRAW && resolving && linked && !repeat_record) || hint_sorted || hint_obj;
+    wire param_lead=state!=DRAW || (!resolving && !drawing_sorted);
+    wire [18:0] lead_head=param_lead ? next_page :
+                              resolving ? span_q.tag[26:8] : sort_read_q.base[22:4];
+    wire [2:0] lead_add=param_lead ? lead_index-3'd1 : lead_index;
+    wire [22:0] predicted=param_lead && lead_index==0 ? object_ptr :
+                          {lead_head + 19'(lead_add),4'd0};
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset) lead |-> !valid);
+`endif
+    // A speculative span or object hint can prime the RAM only. Keep
+    // its tag RAM and address adder out of the binner's demand grant.
+    logic [22:0] demand_address;
     always_comb case (state)
-        REGION, POINTER: address = region_cursor;
-        NEXT_HEADER: address = header_address;
-        OBJECT: address = object_ptr;
-        default: address = word_ptr;
+        REGION, POINTER: demand_address = region_cursor;
+        NEXT_HEADER, TAG_START: demand_address = header_address;
+        OBJECT: demand_address = object_ptr;
+        default: demand_address = word_ptr;
     endcase
+    assign demand_line = demand_address[22:4];
+    always_comb case (state)
+        TAG_LOAD: address = {requested[26:6],2'b00};
+        DRAW, MOD_DISPATCH, SORT_INSERT: address = predicted;
+        default: address = demand_address;
+    endcase
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset) valid |-> address[22:4] == demand_line);
+`endif
 
-    // These payloads retain history through all other states. Express the
-    // enables independently of the state machine's transition muxes.
+    // Keep tag lookup and the bus handshake out of the shifter inputs.
+    // Only decode_valid and the caller's coordinate grant publish them.
     wire vertex_word = state == VERTEX && ready;
     always_ff @(posedge clk) begin
         decode_valid <= !reset && vertex_word;
-        if (vertex_word) begin
-            decode_word <= rdata;
-            decode_field <= field_index;
-            decode_vertex <= vertex_index;
-        end
+        decode_word <= p_coord ? p_rdata : rdata;
+        decode_field <= p_coord ? 3'd0 : field_index;
+        decode_vertex <= vertex_index;
         if (decode_valid) begin
             case (decode_field)
                 0: begin
                     x[decode_vertex] <= screen_coordinate;
-                    wide_x[decode_vertex] <= screen_coordinate > NORMAL_MAX || screen_coordinate < NORMAL_MIN_X;
+                    wide_x[decode_vertex] <= screen_wide;
                 end
                 1: begin
                     y[decode_vertex] <= screen_coordinate;
-                    wide_y[decode_vertex] <= screen_coordinate > NORMAL_MAX || screen_coordinate < NORMAL_MIN_Y;
+                    wide_y[decode_vertex] <= screen_wide;
                 end
                 2: z[decode_vertex] <= vertex_depth;
                 default: ;
@@ -790,8 +1039,15 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         vertex_word |=> decode_valid &&
             {decode_word,decode_vertex,decode_field}==$past({rdata,vertex_index,field_index}));
     assert property (@(posedge clk) disable iff (reset) !vertex_word |=> !decode_valid);
+    assert property (@(posedge clk) disable iff (reset) p_coord |-> !vertex_word && p_window);
+    assert property (@(posedge clk) disable iff (reset) p_commit |-> state==CLEAR && accepted &&
+        !resolving && list_word==1 && (!bg_enabled || fold_background));
     assert property (@(posedge clk) disable iff (reset)
         state==DRAW && !accepted |=> $stable(triangle));
+    assert property (@(posedge clk) disable iff (reset)
+        state==DRAW && resolving && !accepted |=> $stable({span_q,span_first,span_last_x,linked}));
+    assert property (@(posedge clk) disable iff (reset)
+        state==TAG_LOAD |-> !cached_valid || cached!=requested);
     assert property (@(posedge clk) disable iff (reset)
         state==DRAW && decode_valid |-> final_z || decode_field>=3);
 `endif
@@ -799,17 +1055,25 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assert property (@(posedge clk) disable iff (reset)
         vertex_word |-> valid && ready);
 `endif
+`ifndef FES_DE25_HOLLY_FP_DEPTH
+    // No speculative raw-depth port exists on the fixed-point walker.
+    wire unused_page_inputs = &{1'b0,p_record,p_slot};
+`endif
 `ifdef FES_DE25_HOLLY_FP_DEPTH
     // Keep the submitted FP32 geometry until the raster accepts this triangle.
     // The clipping engine publishes screen coordinates in Q12.14 and depth in Q8.24.
     (* ramstyle="MLAB, no_rw_check" *) logic [31:0] raw_geometry [16];
     logic [31:0] raw_geometry_q, clipped_word;
     logic clipped_read;
+    // One vertex, then one of its three words.
+    wire [83:0] clip_word = depth_read_address[3] ? {clip_q[2],clip_y[2],clip_x[2]} :
+                            depth_read_address[2] ? {clip_q[1],clip_y[1],clip_x[1]} :
+                                                    {clip_q[0],clip_y[0],clip_x[0]};
     // The raw RAM is synchronous. Publish each word only after its write
     // edge, and qualify the returned payload with the matching presence bit.
     logic [15:0] depth_written;
     assign depth_offer = (state == VERTEX || state == DRAW) &&
-                         !mod_active && !resolving && list_word == 1;
+                         !mod_active && !resolving && list_word inside {1,3,5};
     always_ff @(posedge clk) begin
         if (reset || accepted || start) depth_written <= 0;
         else if (state == VERTEX && vertex_word && field_index <= 2)
@@ -817,17 +1081,21 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         depth_present <= depth_written[depth_read_address];
     end
     always_ff @(posedge clk) begin
-        if (!reset && state==VERTEX && vertex_word && field_index<=2)
-            raw_geometry[{vertex_index,field_index[1:0]}] <= rdata;
+        // A resolve uses the winner's stored depth. The depth setup RAM
+        // is therefore free for the next visibility candidate throughout
+        // this pass. Its presence bits remain private to the ordinary walk.
+        if (!reset && (p_record || (!resolving && vertex_word && field_index<=2)))
+            raw_geometry[p_record ? p_slot : {vertex_index,field_index[1:0]}] <= p_record ? p_rdata : rdata;
         raw_geometry_q <= raw_geometry[depth_read_address];
         clipped_read <= clip_draw;
-        case (depth_read_address[1:0])
-            0: clipped_word <= {6'd0,clip_x[depth_read_address[3:2]]};
-            1: clipped_word <= {6'd0,clip_y[depth_read_address[3:2]]};
-            default: clipped_word <= clip_q[depth_read_address[3:2]];
-        endcase
+        clipped_word <= depth_read_address[1] ? clip_word[83:52] :
+                        {6'd0,depth_read_address[0] ? clip_word[51:26] : clip_word[25:0]};
     end
     assign depth_read_data = clipped_read ? clipped_word : raw_geometry_q;
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff(reset)
+        p_record |-> (resolving || scan) && !depth_offer && !vertex_word && !clip_draw);
+`endif
     assign depth_clipped = clip_draw;
     assign depth_background = bg;
 `endif
@@ -841,8 +1109,12 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // Capture in vertex order, then rotate the same three words through
     // the aligner in order. Each pass makes one full revolution, even
     // when the final two alignments are performed by TEX_Q_TAIL.
-    wire [23:0] aligned_significand = (|align_delta[7:5]) ? 24'b0 :
-                                                   significand[0] >> align_delta[4:0];
+    // A one-hot scale shifts a 24-bit mantissa without rounding.
+    // On a delta of 24 or more all output bits must be zero.
+    wire [23:0] align_factor = 24'h800000 >> align_delta;
+    (* multstyle = "dsp" *) wire [46:0] aligned_product = significand[0] * align_factor;
+    wire [23:0] aligned_significand = aligned_product[46:23];
+    wire unused_alignment = &{1'b0,aligned_product[22:0]};
     always_ff @(posedge clk) begin
         if(!reset && (q_capture || q_align)) begin
             significand[0] <= significand[1];
@@ -925,24 +1197,28 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 bg_colors[vertex_index] <= rdata;
                 vertex_index <= vertex_index + 1'b1;
                 record_word <= next_record_word;
+                if (vertex_index == 1) bg_first_match <= color_matches_first;
                 if (vertex_index == 2) begin
-                    bg_uniform <= !bg_gouraud || (bg_colors[0] == bg_colors[1] && bg_colors[1] == rdata);
+                    bg_uniform <= !bg_gouraud || (bg_first_match && color_matches_first);
                     state <= REGION;
                 end
             end
             BG_FIRST: if (accepted) state <= BG_SECOND;
             BG_SECOND: if (accepted) state <= POINTER;
             REGION: if (ready || have_header) begin
+                header_carry[0] <= header_cross;
+                header_carry[1] <= header_cross && &region_cursor[10:5];
+                header_carry[2] <= header_cross && &region_cursor[16:5];
                 region_cursor <= next_region_cursor;
                 // Windows CE can supply six-word tiles in type-one mode.
                 // Only infer the longer layout for an initial presorted
                 // no-writeout pass. PreSort alone does not change type one.
-                if (first_region) six <= type_two || region_flags == 4'h3;
+                if (first_region) six <= header_six;
                 first_region <= 0;
                 auto_sort <= !(type_two ? region_flags[29] : presort);
                 entry_count <= 0;
                 output_index <= 0;
-                scan_ordinal <= 0;
+                scan_ordinal <= '1;
                 have_cutoff <= 0;
                 more_entries <= 0;
                 drawing_sorted <= 0;
@@ -958,8 +1234,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 list_word <= 1;
                 have_header <= 0;
                 omitted_rows <= 0;
-                // The next descriptor is 5 or 6 words past this one.
-                header_address <= region_cursor + (six ? 23'd24 : 23'd20);
+`ifdef VERILATOR
+                header_witness <= region_cursor + (header_six ? 23'd24 : 23'd20);
+`endif
                 state <= region_flags[30] ? POINTER : check_next ? NEXT_HEADER : CLEAR;
             end
             NEXT_HEADER: if (ready) begin
@@ -970,7 +1247,26 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 omitted_rows <= rdata[30] ? 2'b00 : discard_parity;
                 state <= CLEAR;
             end
-            CLEAR: if (accepted) state <= bg_enabled && !fold_background ? BG_FIRST : POINTER;
+            CLEAR: if (accepted) begin
+                if (p_commit) begin
+                    saw_opaque <= 1;
+                    if (!p_resume) state <= NEXT_LIST;
+                    else begin
+                        object_ptr <= {p_object,2'b00};
+                        if (!p_block_live) state <= OBJECT;
+                        else begin
+                            block_ptr <= {p_block,2'b00};
+                            object_shadow <= p_shadow;
+                            mask_bits <= p_mask;
+                            tri_index <= p_idx;
+                            skip <= p_skip;
+                            record_word <= 0;
+                            header_word <= 0;
+                            state <= HEADER;
+                        end
+                    end
+                end else state <= bg_enabled && !fold_background ? BG_FIRST : POINTER;
+            end
             POINTER: if (skip_modifier) state <= NEXT_LIST;
             else if (ready) begin
                 object_ptr <= rdata[22:0];
@@ -1020,7 +1316,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 state <= MOD_CLASSIFY;
             end
             MOD_CLASSIFY: begin
-                if (!shadow_roster_valid || (mod_has_address && mod_pointer_address<=mod_last_address) ||
+                if (!shadow_roster_valid || (mod_has_address && mod_pointer_address<=block_ptr) ||
                     mod_pointer_address<mod_scope_start) state <= FAILED;
                 else if (mod_pointer_address>mod_scope_end) begin
                     if (mod_scope_touched) state <= MOD_MERGE;
@@ -1032,7 +1328,11 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                     end
                 end else if (!inside_modifier_record(mod_pointer_address[22:2],mod_scope_start[22:2])) state <= FAILED;
                 else begin
+                    // The record base stays in place until the next modifier
+                    // object, which must have a higher address.
+`ifdef VERILATOR
                     mod_last_address <= mod_pointer_address;
+`endif
                     mod_has_address <= 1;
                     mod_scope_touched <= 1;
                     record_word <= 0;
@@ -1099,7 +1399,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 mask_bits <= mask_bits << 1;
                 tri_index <= tri_index + 1'b1;
             end else begin
-                record_word <= vertex_offset + (scan ? 7'd2 : 7'd0);
+                record_word <= vertex_start;
                 vertex_index <= 0;
                 field_index <= 0;
                 state <= scan ? SORT_Z : VERTEX;
@@ -1109,19 +1409,18 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 record_word <= next_record_word;
                 if (vertex_index == 2) begin
                     candidate_triangle <= tri_index;
-                    candidate <= {(rdata < minimum_z ? rdata : minimum_z),scan_ordinal};
                     scan_ordinal <= scan_ordinal + 1'b1;
                     state <= SORT_KEY;
                 end
             end
             SORT_KEY: begin
                 if (have_cutoff && candidate <= cutoff) state <= SELECT_TRI;
-                else if (entry_count == 5'(BATCH) && candidate >= full_batch_tail) begin
+                else if (entry_count == 6'(BATCH) && !sort_new_earlier) begin
                     more_entries <= 1;
                     state <= SELECT_TRI;
                 end else begin
                     insertion <= sort_first_slot;
-                    if (entry_count == 5'(BATCH)) more_entries <= 1;
+                    if (entry_count == 6'(BATCH)) more_entries <= 1;
                     else entry_count <= entry_count + 1'b1;
                     state <= SORT_INSERT;
                 end
@@ -1145,11 +1444,13 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 output_index <= output_index + 1'b1;
                 state <= HEADER;
             end else if (more_entries) begin
-                cutoff <= full_batch_tail;
+                // HEADER does not read beyond the final entry. The last
+                // dispatched key is still the exact boundary for rescan.
+                cutoff <= sort_read_q.key;
                 have_cutoff <= 1;
                 entry_count <= 0;
                 output_index <= 0;
-                scan_ordinal <= 0;
+                scan_ordinal <= '1;
                 more_entries <= 0;
                 drawing_sorted <= 0;
                 state <= POINTER;
@@ -1158,7 +1459,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 state <= NEXT_LIST;
             end
             SORT_VERTEX: if(sort_vertex_go) begin
-                record_word <= vertex_offset;
+                record_word <= vertex_start;
                 vertex_index <= 0;
                 field_index <= 0;
                 state <= VERTEX;
@@ -1223,12 +1524,20 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 end else uv_point <= uv_point + 1'b1;
             end
             DRAW: if (accepted) begin
-                if (resolving) state <= linked ? TAG_RECORD : TAG_BUCKET;
+                if (resolving) state <= !linked ? TAG_BUCKET :
+                                        repeat_record ? DRAW : TAG_LOAD;
                 else begin
                     if (visibility) saw_opaque <= 1;
                     mask_bits <= mask_bits << 1;
                     tri_index <= tri_index + 1'b1;
-                    state <= drawing_sorted ? SORT_FETCH : SELECT_TRI;
+                    if (drawing_sorted) state <= SORT_FETCH;
+                    else if (!(|mask_bits[4:0])) state <= OBJECT;
+                    else if (mask_bits[4]) begin
+                        vertex_index <= 0;
+                        field_index <= 0;
+                        record_word <= vertex_start;
+                        state <= VERTEX;
+                    end else state <= SELECT_TRI;
                 end
             end
             NEXT_LIST: if (list_word == 1 && saw_opaque && !resolving) begin
@@ -1270,16 +1579,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 bucket <= bucket + 1'b1;
                 if (bucket_valid[bucket[4:0]]) state <= TAG_RECORD;
             end
-            TAG_RECORD: begin
-                requested <= span_q.tag;
-                span_first <= span_q.first_pixel;
-                span_last_x <= span_q.last_x;
-                linked <= span_q.linked;
-                next_index <= span_q.next_index;
-                state <= TAG_LOAD;
-            end
-            TAG_LOAD: if (cached_valid && cached == requested) state <= DRAW;
-            else begin
+            TAG_RECORD: state <= TAG_LOAD;
+            TAG_LOAD: begin
                 block_ptr[22:2] <= requested[26:6];
                 skip <= MODIFIER_VOLUMES ? (requested[4:3]==0 ? 3'd4 : {1'b0,requested[4:3]})
                                          : requested[5:3];
@@ -1288,7 +1589,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 block_ptr[1:0] <= 0;
                 record_word <= 0;
                 header_word <= 0;
+`ifdef VERILATOR
                 cached <= requested;
+`endif
                 cached_valid <= 1;
                 state <= HEADER;
             end

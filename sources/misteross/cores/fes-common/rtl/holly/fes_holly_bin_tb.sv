@@ -25,6 +25,7 @@ module fes_holly_bin_tb;
     logic [31:0] wdata,rdata;
     logic [31:0] ram[2048];
     int cycles, opb_reads, forwarded;
+    int fast_accepts, fast_stalls, link_hits;
     logic stall=0;
     logic edit=0;
     logic [10:0] edited_word;
@@ -45,12 +46,22 @@ module fes_holly_bin_tb;
         end
         if (valid && ready && !write) opb_reads <= opb_reads + 1;
         if (local_walk) begin
-            assert (!valid);
+            // The marker is local. Only a safe, non-link slot may issue
+            // the object write while WALK consumes that marker.
+            assert (!valid || (write && opb_append && address == dut.slot[22:0]));
             if (!reset && !init && !continuation && dut.safe_to_resume) begin
+                if (dut.slot_index + 5'd1 == dut.block_bytes[6:2]) begin
+                    assert (!valid && !opb_append);
+                    link_hits <= link_hits + 1;
+                end else begin
+                    assert (valid && write && opb_append && !parameter_write_port);
+                    if (ready) fast_accepts <= fast_accepts + 1;
+                    else fast_stalls <= fast_stalls + 1;
+                end
                 assert (ram[address[12:2]] == 32'hf0000000)
                     else $fatal(1,"Missing committed OPB marker at %h",address);
                 forwarded <= forwarded + 1;
-            end
+            end else assert (!valid && !opb_append);
         end
         if (valid && ready && write) begin
             // The test scenes keep the ISP and object list ranges disjoint.
@@ -60,8 +71,9 @@ module fes_holly_bin_tb;
         if (edit) ram[edited_word] <= edit_data;
     end
     wire unused_parameter_tail;
-    logic unused_opb_append;
-    fes_holly_bin dut (.write_fence(1'b0), .opb_append(unused_opb_append),
+    wire opb_append;
+    fes_holly_bin dut (.vx(vx[vertex_q]), .vy(vy[vertex_q]),
+        .finite_vertex(finite_vertex[vertex_q]), .write_fence(1'b0), .early_release(1'b0), .opb_append,
         .parameter_tail(unused_parameter_tail), .*);
     task automatic submit;
         logic [22:0] record_start;
@@ -248,8 +260,8 @@ module fes_holly_bin_tb;
         initial_reads=opb_reads;
         initial_forwards=forwarded;
         for (int i=0;i<9;i++) submit();
-        // Eight hits include the link slot and the new overflow block.
-        assert (opb_reads-initial_reads==1 && forwarded-initial_forwards==8)
+        // Nine hits include the initial marker, the link slot and the new overflow block.
+        assert (opb_reads-initial_reads==0 && forwarded-initial_forwards==9)
             else $fatal(1,"OPB descending=%b reads=%0d forwards=%0d",descending,
                         opb_reads-initial_reads,forwarded-initial_forwards);
         assert (ram['h40f]==(32'he0000000 | extra) && ram[extra[12:2]+2]==32'hf0000000);
@@ -259,7 +271,15 @@ module fes_holly_bin_tb;
         @(negedge clk); opb_external_write_pages=0;
         assert (dut.trusted);
         strip_valid=1;
-        do @(negedge clk); while (!(descending ? dut.state == dut.LOOKUP : local_walk));
+        // With the row already probed, this three-vertex strip resolves
+        // the cached marker in MASK. Stop if the probe ever misses it.
+        do begin
+            @(negedge clk);
+            assert (!strip_ready && !fault);
+        end while (!(descending ? dut.state == dut.MASK : local_walk));
+        if (descending) begin
+            assert (dut.probe_live && dut.cached.live && dut.cached.tag == dut.tail_tag);
+        end
         edit=1; edited_word='h409; edit_data=32'hf0000000;
         opb_external_write_pages=8'h02;
         @(negedge clk); edit=0; opb_external_write_pages=0;
@@ -269,9 +289,9 @@ module fes_holly_bin_tb;
         @(negedge clk);
         assert (!dut.trusted && ram['h409]==(32'h40200000 | ('h100+9*15)));
         assert (ram['h40a]==32'hf0000000 && ram[extra[12:2]+2]==32'hf0000000);
-        assert (opb_reads-initial_reads==3);
+        assert (opb_reads-initial_reads==2) else $fatal(1,"Foreign edit read %0d",opb_reads-initial_reads);
         submit();
-        assert (forwarded-initial_forwards==8 && ram['h40b]==32'hf0000000);
+        assert (forwarded-initial_forwards==9 && ram['h40b]==32'hf0000000);
         continuation=1; @(negedge clk); continuation=0;
         do @(negedge clk); while (!idle);
         assert (!dut.trusted);
@@ -291,9 +311,10 @@ module fes_holly_bin_tb;
         init_owned();
         initial_reads=opb_reads;
         submit();
-        assert (opb_reads-initial_reads==1 && forwarded==initial_forwards);
-        // A hit consumes no port cycle, even with READY held low. The
-        // following append and marker still have to complete on the bus.
+        assert (opb_reads-initial_reads==0 && forwarded==initial_forwards+1);
+        initial_forwards=forwarded;
+        // The local hit can offer its append straight away. With READY
+        // held low, the append must wait and the RAM must retain the marker.
         strip_valid=1;
         do @(negedge clk); while (!local_walk);
         stall=1;
@@ -314,6 +335,23 @@ module fes_holly_bin_tb;
         initial_reads=opb_reads;
         submit();
         assert (opb_reads-initial_reads==3 && forwarded==initial_forwards+1);
+    endtask
+    task automatic check_missed_tail;
+        int initial_reads, initial_forwards;
+        reset=1; @(negedge clk); reset=0;
+        ol_base='h101020; opb_init='h101800; ol_limit='h101fff;
+        clip_x=0; alloc=1;
+        init_owned();
+        init=1; @(negedge clk); init=0;
+        do @(negedge clk); while (!idle);
+        initial_reads=opb_reads;
+        initial_forwards=forwarded;
+        submit();
+        assert (dut.missed_tail && dut.clearing_tails && dut.trusted);
+        repeat (2048) @(negedge clk);
+        submit(); submit();
+        assert (opb_reads-initial_reads==3 && forwarded==initial_forwards+1 &&
+                ram['h40b]==32'hf0000000);
     endtask
     task automatic check_tail_collision;
         int initial_reads;
@@ -387,12 +425,16 @@ module fes_holly_bin_tb;
         check_external_edit(0);
         check_external_edit(1);
         check_tail_reset();
+        check_missed_tail();
         check_tail_collision();
         check_untrusted_walk(0);
         check_untrusted_walk(1);
         check_allocation_overlap(0);
         check_allocation_overlap(1);
         $display("Native ISP words, OPB links and forwarding, clipping, finite masks, modifiers and bounded strip walks PASS");
+        assert (fast_accepts > 0 && fast_stalls > 0 && link_hits > 0);
+        $display("Forwarded marker accepts=%0d stalls=%0d links=%0d",
+                 fast_accepts, fast_stalls, link_hits);
         $finish;
     end
 endmodule

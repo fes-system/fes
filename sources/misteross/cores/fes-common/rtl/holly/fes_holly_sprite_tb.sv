@@ -24,11 +24,12 @@ module fes_holly_sprite_tb;
     wire unused = &{1'b0,frame_begin,texture_address,perspective_dividing};
     logic [4:0] unused_trace_bin;
     fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (
+        .ta_may_stage(1'b0),
         .discard_parity(2'b00), .single_word_grant(texture_write),
         .region_offer(1'b0), .texture_offer(1'b0), .region_line_tag('0),
         .bin_unretired(1'b0),
         .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
-        .opb_external_write_pages(8'd0), .trace_bin(unused_trace_bin), .scene_pack_data(), .scene_pack_mask(), .*);
+        .opb_external_write_pages(8'd0), .trace_bin(unused_trace_bin), .scene_read_hit(1'b0), .scene_pack_next(2'd0), .scene_pack_prefetch(2'd0), .scene_pack_data(), .scene_pack_mask(), .*);
 
     int cycle = 0, pixels = 0, strips = 0, lists = 0, texture_reads = 0;
     bit textured_phase = 0;

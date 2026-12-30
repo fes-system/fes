@@ -17,23 +17,14 @@ module fes_holly_shadow_bits #(parameter bit QUAD_CLEAR = 0) (
     // Bits [2:0] are the current receiver, temporary parity/coverage and
     // committed area. Initialization rides the host tile clear, not a reset
     // pin on the array. Only APPLY produces a handshake result.
-    localparam int LG = QUAD_CLEAR ? 2 : 0;
-    localparam int LANES = 1 << LG;
     logic [2:0] pending_op;
-    logic [LANES*3-1:0] ram_q, bypass_q, next_row;
     logic [9:0] pending_address;
-    logic pending, use_bypass, pending_hit;
+    logic pending, pending_hit;
     logic [2:0] old_state, next_state;
     logic advance, take, store;
 
     assign out_valid = !reset && pending && pending_op == APPLY;
     assign out_address = pending_address;
-    wire [LANES*3-1:0] row = use_bypass ? bypass_q : ram_q;
-    if (QUAD_CLEAR) begin : packed_state
-        assign old_state = row[3*pending_address[1:0] +: 3];
-    end else begin : scalar_state
-        assign old_state = row[2:0];
-    end
     assign out_shade = pending_hit && old_state[2] && old_state[0];
     assign advance = !out_valid || out_ready;
     assign in_ready = !reset && advance;
@@ -54,26 +45,43 @@ module fes_holly_shadow_bits #(parameter bit QUAD_CLEAR = 0) (
         endcase
     end
 
-    // A tile clear initializes a whole row. Other operations replace a
-    // single lane. Forward the merged row across a same-word collision,
-    // including an immediate read of a neighbouring pixel.
-    (* ramstyle = "M20K, no_rw_check" *) logic [LANES*3-1:0] states [1024>>LG];
-    for (genvar n = 0; n < LANES; n++) begin : lanes
-        wire update = !QUAD_CLEAR || pending_op == INITIALIZE || pending_address[1:0] == 2'(n);
-        assign next_row[3*n+:3] = update ? next_state : row[3*n+:3];
+    // INITIALIZE broadcasts only for aligned four-pixel tile clears.
+    localparam int LG = QUAD_CLEAR ? 2 : 0;
+    // A tile operation writes only its own previously read group.
+    // Forward the complete updated group to the next request, even
+    // when it selects a different pixel. Broadcast clears use all lanes.
+    typedef logic [(1<<LG)-1:0][2:0] group_t;
+    localparam int WIDTH = 3 << LG;
+    (* ramstyle = "M20K, no_rw_check" *) logic [WIDTH-1:0] states [1024>>LG];
+    logic [WIDTH-1:0] bank_data;
+    group_t read_data, write_data, forwarded;
+    logic use_forward;
+    wire same_group = store && in_address[9:LG] == pending_address[9:LG];
+    assign read_data = use_forward ? forwarded : group_t'(bank_data);
+    if (QUAD_CLEAR) begin : read_quad
+        assign old_state = read_data[pending_address[1:0]];
+    end else begin : read_single
+        assign old_state = read_data[0];
     end
-    wire forward_row = store && in_address[9:LG] == pending_address[9:LG];
+    for (genvar n=0; n<(1<<LG); n++) begin : update
+        assign write_data[n] = (!QUAD_CLEAR || pending_op == INITIALIZE ||
+            pending_address[1:0] == 2'(n)) ? next_state : read_data[n];
+    end
     always_ff @(posedge clk) begin
-        if (store) states[pending_address[9:LG]] <= next_row;
-        if (take) ram_q <= states[in_address[9:LG]];
+        if (store) states[pending_address[9:LG]] <= write_data;
+        // The memory output register has a single source. Suppress the
+        // physical read on a collision and bypass the whole merged word.
+        if (take && !same_group) bank_data <= states[in_address[9:LG]];
+        if (take) begin
+            use_forward <= same_group;
+            forwarded <= write_data;
+        end
     end
     always_ff @(posedge clk) begin
         if (take) begin
             pending_address <= in_address;
             pending_op <= in_op;
             pending_hit <= in_hit;
-            use_bypass <= forward_row;
-            if (forward_row) bypass_q <= next_row;
         end
         if (reset) pending <= 0;
         else if (advance) pending <= take;

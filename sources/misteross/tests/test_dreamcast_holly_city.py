@@ -174,7 +174,13 @@ class HollyCityTest(unittest.TestCase):
         region = holly_city.HOLLY + "fes_holly_region.sv"
         strips = holly_city.BURST_STRIP_LENGTH_CPU_HDMI_SOURCES
         sorted_tiles = holly_city.BURST_TILE_SORT_CPU_HDMI_SOURCES
-        self.assertEqual(sorted_tiles, strips | {ta: sources[ta], region: sorted_tiles[region]})
+        # The active TA adds a staging handshake after the sort revision.
+        self.assertEqual(sorted_tiles, strips | {
+            ta: "fa78574c3816b9c1a47754028917565c91272ecc93b314148143305d297de6a5",
+            region: sorted_tiles[region],
+        })
+        self.assertNotEqual(sources[ta], sorted_tiles[ta])
+        self.assertIsNone(holly_city.soul_combat_sources(sources | {ta: sorted_tiles[ta]}))
         self.assertIs(holly_city.soul_combat_sources(sources | sorted_tiles), sorted_tiles)
         for path in (ta, region):
             with self.subTest(path=path):
@@ -290,7 +296,7 @@ class HollyCityTest(unittest.TestCase):
         build.prepare_system(directory, build.GDROM_RTC, board_loader=True, board_gdrom=True,
                              menu_controller=True, hps_boot=True, native_aica=True, aica_sdram=True,
                              aica_audio=True, aica_wet_dsp=True, aica_wave_service=True,
-                             jtag_loader=False, marvel_trace=True, write_gather=True)
+                             jtag_loader=False, marvel_trace=True, write_gather=True, local_wram=True)
         return (directory / holly_city.SYSTEM_RTL).read_text()
 
     @unittest.skipUnless(shutil.which("verilator") and shutil.which("c++"), "Verilator and C++ required")
@@ -307,6 +313,11 @@ module read_tb;
     bit clk, reset, core_ext_mem_valid;
     bit [31:0] ext_mem_addr;
     bit [3:0] ext_mem_wstrb;
+    // Same scalar area decode checked at the SH-4 boundary.
+    wire [3:0] core_ext_mem_map = {ext_mem_addr[28:8] == 21'h005f70,
+                                ext_mem_addr[28:17] == 12'h010,
+                                ext_mem_addr[28:21] == 0,
+                                ext_mem_addr[28:26] == 3'b011};
     wire ext_mem_ready = 0, ext_mem_rvalid = 0;
     wire [31:0] ext_mem_rdata = '1;
     wire ext_mem_valid, core_ext_mem_ready, core_ext_mem_rvalid, core_ext_mem_r_last;
@@ -376,7 +387,7 @@ endmodule
             wrapper = cpu_capture.system_with_running(original, cpu_capture.replace_once)
             self.assertEqual(cpu_capture.original_system(wrapper, cpu_capture.replace_once), original)
             self.assertEqual(sha256(wrapper.encode()).hexdigest(),
-                             "5d4749c2d272b2adc8aa65c43a3f24e9b46aa0c08ce9a046ea8f1ccb9305af81")
+                             "4268d088d75a772976867300da4c9a50adf890be615a4fc423ab7eb28ac03b96")
             for port in ("framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat"):
                 self.assertEqual(wrapper.count(f".{port}({port})"), 2)
 
