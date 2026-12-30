@@ -113,6 +113,22 @@ func TestScannerKeepsTheWorkOfAStoppedScan(t *testing.T) {
 	}
 }
 
+// A scan stopped while a save waits for its turn still keeps that save's games.
+func TestScannerKeepsTheGamesOfASaveThatWasStopped(t *testing.T) {
+	ctx, stop := context.WithCancel(context.Background())
+	scanner, root, _ := savingScanner(t, 4, func(int) {})
+	scanner.SetAdmissionGate(func(ctx context.Context) (func(), error) {
+		stop()
+		return func() {}, ctx.Err()
+	})
+	if _, err := scanner.Scan(ctx, []Root{root}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Scan = %v", err)
+	}
+	if got := savedScannerGames(t, scanner.Store, SourceStateAvailable); got != 1 {
+		t.Fatalf("%d games were kept, want the 1 it read", got)
+	}
+}
+
 // A share that fails for a moment must not leave its games marked as bad.
 func TestScannerReadsAgainWhatCouldNotBeRead(t *testing.T) {
 	root := Root{ID: "snes", System: "snes", Path: t.TempDir()}

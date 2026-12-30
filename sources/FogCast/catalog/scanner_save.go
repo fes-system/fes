@@ -94,16 +94,19 @@ func (v *scanSaver) keep(ctx context.Context, candidates []Candidate) error {
 
 func (v *scanSaver) write(ctx context.Context, candidates []Candidate) (bool, error) {
 	var changed []Candidate
+	games := v.games
 	for _, candidate := range candidates[v.done:] {
 		if candidate.State == SourceStateAvailable {
-			v.games++
+			games++
 		}
 		if !readFailed(candidate.Reason) && !v.known(candidate) {
 			changed = append(changed, candidate)
 		}
 	}
-	v.done = len(candidates)
+	// A save that fails leaves these for the next one, or for keep.
+	saved := func() { v.done, v.games = len(candidates), games }
 	if len(changed) == 0 {
+		saved()
 		return false, nil
 	}
 	if v.scanner.admit != nil {
@@ -130,6 +133,7 @@ func (v *scanSaver) write(ctx context.Context, candidates []Candidate) (bool, er
 	for i, candidate := range changed {
 		v.changes[candidate.ID] = changes[i]
 	}
+	saved()
 	return true, nil
 }
 
