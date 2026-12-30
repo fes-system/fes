@@ -12,7 +12,6 @@ import (
 
 // slowLocalCores takes a moment to give up, as a write under way does.
 type slowLocalCores struct {
-	fakeLocalCores
 	asked chan struct{}
 	ended atomic.Bool
 }
