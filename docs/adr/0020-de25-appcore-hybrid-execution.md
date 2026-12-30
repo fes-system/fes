@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-30
-- **Links:** [ADR 0013](0013-native-cores-in-family-repositories.md), [ADR 0016](0016-unified-core-abi-and-declarative-slots.md), [ADR 0018](0018-de25-dual-os-parity.md), [Shared Go DE25 runtime (#1858)](https://github.com/fes-system/fes/issues/1858), [ADR 0019 draft (PR #1859)](https://github.com/fes-system/fes/pull/1859), [DE25 App Cores & Hybrid Execution Design](../design/de25-appcore-hybrid.md), [Embedded Architecture](../../platform/embedded/ARCHITECTURE.md)
+- **Links:** [ADR 0013](0013-native-cores-in-family-repositories.md), [ADR 0016](0016-unified-core-abi-and-declarative-slots.md), [ADR 0018](0018-de25-dual-os-parity.md), [Shared Go DE25 runtime (#1858)](https://github.com/fes-system/fes/issues/1858), [ADR 0019](0019-shared-go-de25-runtime-and-flows.md), [DE25 App Cores & Hybrid Execution Design](../design/de25-appcore-hybrid.md), [Embedded Architecture](../../platform/embedded/ARCHITECTURE.md)
 
 ## Context
 
@@ -39,7 +39,7 @@ Today, however, cores cannot supply or schedule their own ARM-side code:
    - `CNTPCT_EL0` plus FPGA master-clock cycle counters for slack-windowed synchronization.
 
 6. **Dual-OS parity ([ADR 0018](0018-de25-dual-os-parity.md)), `CGO_ENABLED=0` shared Go loader, and four-phase rollout.**
-   Manifest admission, ELF validation/relocation, and shared-ring setup live once in pure Go (`CGO_ENABLED=0`, aligned with [#1858](https://github.com/fes-system/fes/issues/1858) / [PR #1859](https://github.com/fes-system/fes/pull/1859)), driving four environments from one `fes_routine_vtable_t` contract: bare-metal FesOS (`EL0t` PSCI harness), DE25 Linux (isolated `seccomp` `fes-appcore-host` worker process with pinned `SCHED_FIFO` threads on `cpu1..3` and `memfd` dual-alias JIT), QEMU `virt` CI, and native Verilator C co-simulation. Implementation proceeds in four phases:
+   Manifest admission, ELF validation/relocation, and shared-ring setup live once in pure Go (`CGO_ENABLED=0`, aligned with [#1858](https://github.com/fes-system/fes/issues/1858) / [ADR 0019](0019-shared-go-de25-runtime-and-flows.md)), driving four environments from one `fes_routine_vtable_t` contract: bare-metal FesOS (`EL0t` PSCI harness), DE25 Linux (isolated `seccomp` `fes-appcore-host` worker process with pinned `SCHED_FIFO` threads on `cpu1..3` and `memfd` dual-alias JIT), QEMU `virt` CI, and native Verilator C co-simulation. Implementation proceeds in four phases:
    - **Phase 1:** Slot harness, built-in routines, and `[cpu]` slot overrides (zero BL31 or static-shell FPGA changes).
    - **Phase 2:** `appcore.elf` loader, `EL0t`/`seccomp` sandbox, Tier A coupling, async media page ring, and Verilator co-simulation.
    - **Phase 3:** Opt-in `jit_bytes` dual-alias dynarec and custom `perf1` scanout presenters.

@@ -23,7 +23,7 @@ presenters, and couple tightly to FPGA logic on both bare-metal FesOS and DE25 L
    relocation, and ring setup live once in `CGO_ENABLED=0` Go (aligned with
    [ADR 0018](../adr/0018-de25-dual-os-parity.md),
    [#1858](https://github.com/fes-system/fes/issues/1858), and
-   [PR #1859](https://github.com/fes-system/fes/pull/1859)). FesOS runs custom code
+   [ADR 0019](../adr/0019-shared-go-de25-runtime-and-flows.md)). FesOS runs custom code
    at `EL0t` via PSCI; DE25 Linux runs the same `appcore.elf` inside an isolated
    `seccomp` helper process (`fes-appcore-host`) pinned to `cpu1..3`.
 4. **Decoupled CPU and FPGA identities.** `appcore.elf` sits alongside `core.rbf`
