@@ -1025,7 +1025,7 @@ func (s *ProgramService) launchWithRetainer(
 		(p.launchOptions != nil && (p.launchOptions.ATADisk != nil || len(p.launchOptions.Floppies) > 0 || p.launchOptions.CD != nil))) {
 		execTimeout = 30 * time.Second
 		if len(prog.tape) > 0 {
-			if tb, tbErr := standardMediaTransferBudget(prog.media0Format, len(prog.tape), p.limits.Timeout); tbErr == nil && tb+controlTimeout > execTimeout {
+			if tb, tbErr := prog.initialMediaBudget(p.limits.Timeout); tbErr == nil && tb+controlTimeout > execTimeout {
 				execTimeout = tb + controlTimeout
 			}
 		}

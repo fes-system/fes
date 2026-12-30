@@ -230,6 +230,10 @@ With the timing-admitted package on a [claimed DE25 kit](../../../../../docs/de2
 use a [private FogCast host](../../../../../docs/run-a-core.md). A core entry
 with no media runs the built-in triangle. For a trace, import the `.sst` with
 `core-media-install` and bind its media ID to unit 0, role `cartridge`.
+Use a FogCast host and target from this revision for cartridge launch.
+The host sends the package and the trace together. The target checks
+both identities, commits the trace while held, and then starts the core.
+An attempted live insert after release is rejected by the mailbox.
 For raw capture, use a Linux runtime or FesOS build with native frame
 readback for `de25-core-v2`. FPGA scanout stays in control of HDMI. An
 older runtime can launch the core yet reject the raw frame request.

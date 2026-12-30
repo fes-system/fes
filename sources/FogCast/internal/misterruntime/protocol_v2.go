@@ -205,7 +205,7 @@ func (client *Client) loadCoreOperation(ctx context.Context, path, id, root stri
 }
 
 func (client *Client) loadCoreWithRoot(ctx context.Context, path, packageID, root string) (Protocol2Response, Protocol2Response, error) {
-	return client.loadCoreWithComposition(ctx, path, packageID, root, "", "", nil)
+	return client.loadCoreRequest(ctx, path, packageID, root, "", "", nil, nil)
 }
 
 func (client *Client) LoadInitializedCore(ctx context.Context, path, packageID, programmedPath, programmedSHA string) (Protocol2Response, error) {
@@ -473,11 +473,38 @@ func (client *Client) LoadComposedCore(ctx context.Context, path, packageID, exp
 	if !validRuntimePath(expansionPath) || !validRuntimePath(payloadPath) || !validComposition(composition, packageID) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
 	}
-	response, _, err := client.loadCoreWithComposition(ctx, path, packageID, "", expansionPath, payloadPath, &composition)
+	response, _, err := client.loadCoreRequest(ctx, path, packageID, "", expansionPath, payloadPath, &composition, nil)
 	return response, err
 }
 
-func (client *Client) loadCoreWithComposition(ctx context.Context, path, packageID, root, expansionPath, payloadPath string, composition *expansion.Composition) (Protocol2Response, Protocol2Response, error) {
+type protocol2ROMLoadControl interface {
+	LoadCoreWithROM(context.Context, string, string, string, corepackage.StagedInitialMedia) (Protocol2Response, error)
+}
+
+// Only the local socket carries this path. There is no writable disk root or
+// game-specific save binding for an immutable cartridge.
+type readOnlyMediaRequest struct {
+	Path        string `json:"path"`
+	Size        int64  `json:"size"`
+	Unit        uint8  `json:"unit"`
+	BaseMediaID string `json:"base_media_id"`
+}
+
+func (client *Client) LoadCoreWithROM(ctx context.Context, path, packageID, root string, m corepackage.StagedInitialMedia) (Protocol2Response, error) {
+	if (root != "" && !validRuntimePath(root)) || m.InterfaceID != protocol.StorageRomLoadInterface().ID ||
+		m.Unit != 0 || !validRuntimePath(m.Path) || !protocol2Hex64.MatchString(m.BaseMediaID) ||
+		m.Size < 1 || m.Size > protocol.CoreMediaMaxBytes || m.GameID != "" {
+		return Protocol2Response{}, errInvalidRuntimeRequest
+	}
+	initial := &readOnlyMediaRequest{Path: m.Path, Size: m.Size, Unit: m.Unit, BaseMediaID: m.BaseMediaID}
+	response, before, err := client.loadCoreRequest(ctx, path, packageID, root, "", "", nil, initial)
+	if err == nil && response.OK && (!initialMediaMatches(response, &m) || !initialMediaGenerationMatches(response, &before, &m)) {
+		return Protocol2Response{}, protocol2MutationError{error: errInvalidRuntimeResponse, attempted: true}
+	}
+	return response, err
+}
+
+func (client *Client) loadCoreRequest(ctx context.Context, path, packageID, root, expansionPath, payloadPath string, composition *expansion.Composition, initial *readOnlyMediaRequest) (Protocol2Response, Protocol2Response, error) {
 	if !validRuntimePath(path) || !protocol2Hex64.MatchString(packageID) {
 		return Protocol2Response{}, Protocol2Response{}, errInvalidRuntimeRequest
 	}
@@ -501,7 +528,8 @@ func (client *Client) loadCoreWithComposition(ctx context.Context, path, package
 		ExpansionPath string                 `json:"expansion_path,omitempty"`
 		PayloadPath   string                 `json:"payload_path,omitempty"`
 		Composition   *expansion.Composition `json:"composition,omitempty"`
-	}{Protocol: 2, Operation: operation, PackagePath: path, PackageID: packageID, DataRoot: root, ExpansionPath: expansionPath, PayloadPath: payloadPath, Composition: composition})
+		InitialMedia  *readOnlyMediaRequest  `json:"initial_media,omitempty"`
+	}{InitialMedia: initial, Protocol: 2, Operation: operation, PackagePath: path, PackageID: packageID, DataRoot: root, ExpansionPath: expansionPath, PayloadPath: payloadPath, Composition: composition})
 	if err != nil {
 		return Protocol2Response{}, before, protocol2MutationError{error: err, attempted: attempted}
 	}

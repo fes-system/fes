@@ -166,6 +166,13 @@ func (p *programService) mediaSaveKey(id fabricmodel.PackageIdentity, unit uint8
 	return fmt.Sprintf("M%d_%s_%x", unit, core, sum[:8])
 }
 
+func (p *selectedProgram) initialMediaBudget(step time.Duration) (time.Duration, error) {
+	if p.coreV2 {
+		return computer.CoreMediaTransferBudget(len(p.tape), step)
+	}
+	return standardMediaTransferBudget(p.media0Format, len(p.tape), step)
+}
+
 func standardMediaTransferBudget(format string, size int, step time.Duration) (time.Duration, error) {
 	if step <= 0 {
 		return 0, computer.ErrLimit

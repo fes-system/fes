@@ -65,6 +65,15 @@ func StorageRomLoadInterface() RuntimeContract {
 	return RuntimeContract{ID: generated.FesCoreInterfaceStorageRomLoadID, Major: generated.FesCoreInterfaceStorageRomLoadMajor, Minor: generated.FesCoreInterfaceStorageRomLoadMinor}
 }
 
+// ROMLoadReady checks the reset-held upload at launch. Only the package's
+// observed unit 0 can confirm it, with no writable media binding.
+func ROMLoadReady(p *CorePackageStatus, size int64) bool {
+	u, ok := MediaUnit(p, 0)
+	return ok && activeCoreV2(p) && u.Interface == StorageRomLoadInterface() &&
+		u.State == MediaUnitReady && u.Persistence == nil && (u.Saveable == nil || !*u.Saveable) &&
+		int64(u.MinBytes) <= size && size <= int64(u.MaxBytes)
+}
+
 func StorageRemovableInterface() RuntimeContract {
 	return RuntimeContract{ID: generated.FesCoreInterfaceStorageRemovableID, Major: generated.FesCoreInterfaceStorageRemovableMajor, Minor: generated.FesCoreInterfaceStorageRemovableMinor}
 }

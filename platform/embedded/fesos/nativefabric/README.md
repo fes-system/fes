@@ -10,6 +10,14 @@ For the full system boot chain and launch/return sequence, see
 [../../ARCHITECTURE.md](../../ARCHITECTURE.md). For SD launcher build steps,
 see [../../nano/launcher.md](../../nano/launcher.md).
 
+## Native cartridge launch
+
+A format-6 `fes.core` launch may include a unit-0 cartridge. Both the
+launch deadline and transfer use `computer.CoreMediaTransferBudget`.
+The descriptor and live unit must each accept the image. FesOS holds
+execution through the transfer, CRC check and ready acknowledgement.
+An optional empty slot starts without a transfer.
+
 ## Native capture with FPGA scanout
 
 A `de25-core-v2` package may declare `fes.capture.de25-native` 1.0

@@ -6594,6 +6594,15 @@ on DE10) declare generic operational interfaces (`fes.video.scanout`,
   recognizes active `fes.storage.rom-load` units; `protocol.ControllerPorts`,
   `protocol.KeyboardHIDCapable`, `protocol.MouseRelativeCapable`, `targetclient`,
   and `cmd/mister-agent` accept the generic `fes.input.*` 1.0 interfaces.
+- **Initial cartridge delivery.** A selected read-only, non-swappable
+  `rom-load` cartridge on unit 0 travels with its sealed package in the
+  existing core load. The canonical members are `rom-load.json`,
+  `package.tar` and `unit0.rom`. The receiver verifies the package ID,
+  media SHA-256, byte count and slot declaration before activation.
+  Linux stages a private read-only file for the daemon. FesOS retains
+  the bytes in RAM. Both upload them before execution release. Launch
+  requires a ready unit 0 in the new generation. Removable disks still
+  travel after release. An empty optional slot sends the package alone.
 - **Hardware qualification status:** Host, Verilator (`sim-fes-core-mailbox`,
   `sim-fes-de25-core-pilot`), and FesOS/runtime unit coverage are complete.
   PR #1080 merged the foundation (`de25-core-v2` capabilities/inspect smoke).

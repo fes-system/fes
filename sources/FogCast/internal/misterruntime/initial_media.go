@@ -117,17 +117,20 @@ func (r *Runtime) loadInitialROMCore(ctx context.Context, staged corepackage.Sta
 	return response, err
 }
 
-// initialMediaMatches is only a launch-result check. Live media may later eject
-// or replace this disk without changing package/ROM identity or restart adoption.
+// initialMediaMatches checks the unit immediately after launch. A writable
+// disk can later change without changing the package identity.
 func initialMediaMatches(response Protocol2Response, initial *corepackage.StagedInitialMedia) bool {
 	if initial == nil {
 		return true
 	}
-	if !response.OK || response.Error != nil || response.State != "running_development" || response.Execution != "development" || response.ActivePackage == nil || response.ActivePackage.PersistenceMode != "persistent" {
+	if !response.OK || response.Error != nil || response.State != "running_development" || response.Execution != "development" || response.ActivePackage == nil {
 		return false
 	}
 	p := computerMediaStatus(response).CorePackage
-	if !protocol.MediaWriteCapable(p) {
+	if initial.InterfaceID == protocol.StorageRomLoadInterface().ID {
+		return initial.Unit == 0 && protocol.ROMLoadReady(p, initial.Size)
+	}
+	if response.ActivePackage.PersistenceMode != "persistent" || !protocol.MediaWriteCapable(p) {
 		return false
 	}
 	unit, ok := protocol.MediaUnit(p, initial.Unit)

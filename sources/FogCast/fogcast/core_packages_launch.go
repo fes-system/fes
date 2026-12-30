@@ -278,6 +278,35 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if err != nil {
 			return coreLoadSource{}, err
 		}
+		// ROM-load is reset-only. Send the cartridge with the selected
+		// package, leaving any removable slots for live delivery below.
+		cartIndex := -1
+		for i, m := range launchMedia {
+			if !m.romLoad {
+				continue
+			}
+			if cartIndex >= 0 || m.unit == nil || *m.unit != 0 || m.size < 1 || m.size > protocol.CoreMediaMaxBytes {
+				return coreLoadSource{}, protocol.MediaUnitRequestError()
+			}
+			cartIndex = i
+		}
+		if cartIndex >= 0 {
+			cartridge := launchMedia[cartIndex]
+			image, readErr := io.ReadAll(io.LimitReader(cartridge, cartridge.size+1))
+			if readErr != nil || int64(len(image)) != cartridge.size {
+				return coreLoadSource{}, protocol.MediaUnitRequestError()
+			}
+			size, body, err := corepackage.ROMLoadStream(inspection, data, image, cartridge.mediaID)
+			if err != nil {
+				return coreLoadSource{}, canonicalError(protocol.CodeInvalidArchive, nil)
+			}
+			launchMedia = append(launchMedia[:cartIndex], launchMedia[cartIndex+1:]...)
+			if err := cartridge.Close(); err != nil {
+				return coreLoadSource{}, err
+			}
+			return coreLoadSource{activationBudget: 150 * time.Second, size: size, body: body,
+				entry: &entry, romLoadSize: cartridge.size}, nil
+		}
 		var initial *corepackage.InitialMedia
 		remaining := launchMedia[:0]
 		for _, m := range launchMedia {
@@ -521,6 +550,7 @@ type coreLoadSource struct {
 	// activationBudget is a minimum target-load budget chosen from validated sources.
 	activationBudget time.Duration
 	initialMedia     *corepackage.InitialMedia
+	romLoadSize      int64
 	biosID           string
 	biosMediaID      string
 	biosSourceSize   int64

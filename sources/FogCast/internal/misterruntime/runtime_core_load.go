@@ -145,6 +145,10 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	romLinkedV2 := corepackage.IsROMInputV2(body)
 	romLinked := romLinkedV2 || corepackage.IsROMInput(body)
 	pcxtInitial := corepackage.IsPcxtInitialInput(body)
+	romLoad := corepackage.IsROMLoadInput(body)
+	if romLoad && (parts || composed || machine != nil) {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "ROM load requires a standalone package", Phase: "admission"}
+	}
 	if parts && (romLinked || corepackage.IsRomInit(body)) {
 		return CoreActivation{}, false, &protocol.APIError{
 			Code: protocol.CodeInvalidArchive, Message: "developer parts require a parts archive", Phase: "admission"}
@@ -174,6 +178,15 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			}
 		}
 		staged, err = corepackage.StagePartsBytes(admission, r.corePackageRoot, body)
+	} else if romLoad {
+		if _, ok := r.control.(protocol2ROMLoadControl); !ok {
+			return CoreActivation{}, false, unsupportedOperationError()
+		}
+		var cartridge *corepackage.SpooledInput
+		staged, cartridge, err = corepackage.StageROMLoadInput(admission, r.corePackageRoot, body)
+		if err == nil {
+			defer cartridge.Close()
+		}
 	} else if pcxtInitial && !composed && libraryID != "" {
 		staged, err = corepackage.StagePcxtInitialInputSpooled(admission, r.corePackageRoot, spool)
 	} else if romLinked {
@@ -257,7 +270,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if staged.Descriptor.Format == 5 && (staged.StaticComposition == nil || romInit != nil || parts || machine != nil || staged.InitialMedia != nil || staged.ROMLink != nil || staged.ROMLinks != nil) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "static package requires its cold composition without ROM inputs", Phase: "admission"}
 	}
-	if staged.InitialMedia != nil {
+	if staged.InitialMedia != nil && !romLoad {
 		if libraryID == "" || (staged.ROMLink == nil && !pcxtInitial) {
 			return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "initial disk requires an explicit library ROM launch", Phase: "admission"}
 		}
@@ -490,7 +503,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		}
 		expectedMode = data.CoreData.Mode
 	}
-	if nds || staged.InitialMedia != nil || disk != nil || slices.ContainsFunc(floppies, func(f floppyRequest) bool { return !f.WriteProtected }) {
+	if nds || (staged.InitialMedia != nil && !romLoad) || disk != nil || slices.ContainsFunc(floppies, func(f floppyRequest) bool { return !f.WriteProtected }) {
 		expectedMode = "persistent"
 	}
 	var before *Protocol2Response
@@ -548,6 +561,13 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if staged.StaticComposition != nil {
 		response, callErr = r.control.(protocol2StaticCompositionControl).LoadStaticComposedCore(operationOwner, staged.Directory, staged.PackageID, staged.ExpansionDirectory, *staged.StaticComposition)
 		r.noteDispatch("load_composed_core", callErr == nil)
+	} else if romLoad {
+		root, op := "", "load_core"
+		if libraryID != "" {
+			root, op = CoreDataRoot, "load_library_core"
+		}
+		response, callErr = r.control.(protocol2ROMLoadControl).LoadCoreWithROM(operationOwner, staged.Directory, staged.PackageID, root, *staged.InitialMedia)
+		r.noteDispatch(op, callErr == nil)
 	} else if staged.InitialMedia != nil {
 		if pcxtInitial && machine != nil {
 			m := staged.InitialMedia

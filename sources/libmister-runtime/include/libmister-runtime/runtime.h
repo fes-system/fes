@@ -241,12 +241,12 @@ enum class MediaUnitState { empty, loading, ready };
 struct MediaDataBinding {
     std::string game_id, base_media_id;
     std::uint8_t unit = 0;
-    // A pc386 floppy (units 1 and 2) inserted write-protected: the core
-    // refuses its writes and nothing is saved for it.
+    // A write-protected floppy or a read-only initial fes.core medium
+    // has no writable disk record.
     bool write_protected = false;
 };
 
-// Explicit library disk delivered while a ROM-linked ST is still reset-held.
+// A library disk or read-only fes.core unit 0 delivered before release.
 struct InitialComputerMedia {
     std::string path, data_root;
     std::uint32_t size = 0;

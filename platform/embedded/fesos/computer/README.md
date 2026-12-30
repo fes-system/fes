@@ -28,6 +28,9 @@ addresses or firmware grants.
 3. **Core operations:**
    - `Hold` neutralizes input while preserving GP epoch and loaded tape.
    - `Run` releases execution reset.
+   - `CoreV2.InsertMedia` uses the `fes.core` byte limits and 512-byte
+     chunks. `CoreMediaTransferBudget` applies the same bounds to the
+     launch deadline. ROM-load media must be sent while held.
    - `Keyboard` delivers all nine HID rows (including batched fast-path writes
      during active gameplay).
    - `LoadInitialFirmware` verifies an empty endpoint of exact expected size

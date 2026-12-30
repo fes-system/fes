@@ -678,6 +678,11 @@ frames to the HPS window. When `fes.capture.de25-native` 1.0 is active,
 frame without enabling CPU HDMI. Use physical HDMI capture to verify the
 scaled output on this path.
 
+For `fes.core` 2.0, both `load_core` and `load_library_core` accept a read-only
+unit-0 `initial_media` snapshot. The runtime verifies its digest and slot
+limits, uploads it under reset and confirms readiness before release.
+The cartridge leaves the package's negotiated persistence mode unchanged.
+
 For `fes.core` 2.0 (`de25-core-v2`), `FesGpCoreDriver` also implements the full
 primitive set: `KEYBOARD_MODE` discovery (preferring HID rows when both mode
 bits are set, routing `ServiceKeyboard` with `fes.core` event/status opcodes on

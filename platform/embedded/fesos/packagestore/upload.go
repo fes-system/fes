@@ -34,9 +34,8 @@ type UploadedSelection struct {
 }
 
 // ParseUploadedCore reads an exact-sized development upload stream and decodes
-// either a canonical format-2 .fcore archive, a canonical ROMInput container
-// (format-3 firmware upload + optional Atari ST or C64 initial disk), or a
-// canonical PcxtInitialInput container (format-2 PC/XT package + initial floppy).
+// a sealed package or a launch carrying firmware, an initial disk or a
+// reset-held format-6 cartridge.
 func ParseUploadedCore(ctx context.Context, size int64, r io.Reader) (UploadedSelection, error) {
 	if ctx == nil || r == nil {
 		return UploadedSelection{}, errors.New("package store: missing upload input")
@@ -49,6 +48,12 @@ func ParseUploadedCore(ctx context.Context, size int64, r io.Reader) (UploadedSe
 		return UploadedSelection{}, err
 	}
 	switch {
+	case corepackage.IsROMLoadInput(data):
+		pkg, media, err := corepackage.RetainROMLoadInput(ctx, data)
+		if err != nil {
+			return UploadedSelection{}, err
+		}
+		return UploadedSelection{Archive: pkg, Tape: media}, nil
 	case corepackage.IsROMInput(data):
 		return parseUploadedROMInput(ctx, data)
 	case corepackage.IsPcxtInitialInput(data):

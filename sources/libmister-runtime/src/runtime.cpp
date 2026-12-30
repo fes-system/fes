@@ -1034,7 +1034,10 @@ public:
 			}
 		}
 		if (initial_media) {
-			const Error prepared = hardware_.PrepareInitialComputerMedia(package.get(), *initial_media);
+			const Error prepared = initial_media->binding.write_protected &&
+				info.descriptor.abi.id != native::generated::FesCoreABIID ?
+				Invalid("read-only initial media requires fes.core") :
+				hardware_.PrepareInitialComputerMedia(package.get(), *initial_media);
 			if (!prepared.ok()) {
 				std::lock_guard<std::mutex> lock(mutex_);
 				busy_ = false;
@@ -1160,7 +1163,10 @@ public:
 			activated.capabilities.media_units = observed.media_units;
 			const bool saves_floppy = floppies && std::any_of(floppies->begin(), floppies->end(),
 				[](const InitialComputerMedia& floppy) { return !floppy.binding.write_protected; });
-			if (initial_media || disk || saves_floppy || (nds && !nds->data_root.empty()))
+			// A read-only cartridge has no save binding. Keep the package's
+			// negotiated persistence mode, including volatile-only diagnostics.
+			if ((initial_media && !initial_media->binding.write_protected) || disk ||
+				saves_floppy || (nds && !nds->data_root.empty()))
 				activated.core_data.mode = "persistent";
    activated.menu_display=hardware_.menu_display();
 			if (activated.capabilities.media_stream.interface.id.empty()) {
@@ -3525,8 +3531,13 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 	const Pc386NetConfig* net)
 {
 	if (!ValidAbsolutePath(root)) return Invalid("invalid core-data root");
-	if (initial_media && (disk || floppies || cd_image || midi || serial || net || game_id.empty() || initial_media->binding.game_id != game_id))
-		return Invalid("initial_media game_id must match request game_id");
+	if (initial_media) {
+		const auto& binding = initial_media->binding;
+		if (disk || floppies || cd_image || midi || serial || net || binding.game_id != game_id ||
+			binding.write_protected != game_id.empty() ||
+			binding.write_protected != initial_media->data_root.empty())
+			return Invalid("initial_media game_id must match request game_id");
+	}
 	const Error disks = CheckLaunchDisks(game_id, disk, floppies, cd_image);
 	if (!disks.ok()) return disks;
 	if (midi && !midi->soundfont_path.empty() && !ValidAbsolutePath(midi->soundfont_path))

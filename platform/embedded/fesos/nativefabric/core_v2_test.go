@@ -45,6 +45,7 @@ type fakeCoreV2Endpoint struct {
 	media0State     uint16
 	media0Data      []byte
 	media0Committed bool
+	runsAtROMCommit int
 
 	mediaState     [cg.FesCoreMediaUnitCount]uint16
 	unit0Writable  bool
@@ -276,6 +277,7 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 			f.mediaState[idx] = uint16(cg.FesCoreMediaStateReady)
 			if idx == 0 {
 				f.media0Committed = true
+				f.runsAtROMCommit = f.runs
 				f.media0Data = f.mediaData[0]
 				f.media0State = uint16(cg.FesCoreMediaStateReady)
 			}
@@ -569,6 +571,25 @@ func testCoreV2Launch(t *testing.T, capture bool) {
 	if capture {
 		if _, e := r.f.s.CaptureFrame(ctx, protocol.DisplayFrameSourceRaw, nil); e == nil {
 			t.Fatal("returned core pixels after stop")
+		}
+		// Exercise the real network launch, including the second generation.
+		// The reset-only cartridge must be committed before the second Run.
+		cart := bytes.Repeat([]byte{1, 0x9c, 0x10, 0x82}, 15022)
+		n, body, err := corepackage.ROMLoadStream(insp, fcoreBytes, cart, fmtSum256(cart))
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := client.LoadLibraryCore(ctx, n, body, insp.PackageID)
+		if err != nil || second.State != protocol.StateActive || !protocol.ROMLoadReady(second.CorePackage, int64(len(cart))) ||
+			second.CorePackage.Generation <= st.CorePackage.Generation || second.CorePackage.PackageID != insp.PackageID {
+			t.Fatalf("ROM-load launch: %+v, %v (holds=%d runs=%d state=%d size=%d word=%08x)", second.CorePackage, err,
+				ep.holds, ep.runs, ep.mediaState[0], len(ep.media0Data), ep.gpo)
+		}
+		if ep.runsAtROMCommit != 1 || ep.runs != 2 || !ep.media0Committed || !bytes.Equal(ep.media0Data, cart) {
+			t.Fatalf("commit at run %d of %d, received %d bytes", ep.runsAtROMCommit, ep.runs, len(ep.media0Data))
+		}
+		if _, err := client.Stop(ctx); err != nil {
+			t.Fatal(err)
 		}
 		return
 	}

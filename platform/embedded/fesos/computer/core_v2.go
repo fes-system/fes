@@ -589,14 +589,19 @@ func (o *operation) readCoreMediaInfo(unit uint8) (CoreMediaInfo, error) {
 	}, nil
 }
 
+// CoreMediaTransferBudget uses the fes.core transport's size and chunk limits.
+// Initial admission and the mailbox transfer must budget the same bytes.
+func CoreMediaTransferBudget(size int, step time.Duration) (time.Duration, error) {
+	return tapeTransferBudget(size, int(g.FesCoreMediaMinBytes), int(g.FesCoreMediaMaxBytes), step)
+}
+
 // InsertMedia uploads a CRC-32 verified image to a fes.core 2.0 rom-load or removable unit.
 func (v *CoreV2) InsertMedia(ctx context.Context, unit uint8, data []byte, deadline time.Time) (err error) {
 	if v.caps&(g.FesCoreCapabilityStorageRomLoad|g.FesCoreCapabilityStorageRemovable) == 0 ||
-		uint32(unit) >= g.FesCoreMediaUnitCount ||
-		len(data) < int(g.FesCoreMediaMinBytes) || len(data) > int(g.FesCoreMediaMaxBytes) {
+		uint32(unit) >= g.FesCoreMediaUnitCount {
 		return ErrArgument
 	}
-	budget, err := tapeTransferBudget(len(data), int(g.FesCoreMediaMinBytes), int(g.FesCoreMediaMaxBytes), v.c.limits.Timeout)
+	budget, err := CoreMediaTransferBudget(len(data), v.c.limits.Timeout)
 	if err != nil {
 		return err
 	}

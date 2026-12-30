@@ -207,13 +207,13 @@ type coreEntryMedia struct {
 	mediaID string
 	size    int64
 	stream  bool
+	romLoad bool
 	// staged says the kit already holds the stream, so there is nothing to send.
 	staged bool
 	// extension is the file's own, when its name is known.
 	extension string
-	// unit names the fes.computer media unit a removable disk is inserted
-	// into. Selected writable disks are included in ROM activation before
-	// CPU release. Nil keeps the launch-time load_media delivery.
+	// unit selects a media unit. Reset-only cartridges and selected
+	// writable disks travel with activation. Nil selects load_media.
 	unit *uint8
 }
 
@@ -410,6 +410,7 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 	}
 	// OpenCoreMedia returns a verified private snapshot, not a live SQL cursor.
 	entryMedia := &coreEntryMedia{ReadCloser: reader, mediaID: id, size: size, stream: capability.Interface == protocol.MediaStreamInterface(), extension: protocol.MediaExtension(name), unit: capability.Unit}
+	entryMedia.romLoad = capability.Interface == protocol.StorageRomLoadInterface()
 	withBoot, err := withMisterBootROMs(descriptor, s.misterBootFiles(descriptor), entryMedia)
 	if err != nil {
 		return nil, errors.Join(err, entryMedia.Close())

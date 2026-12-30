@@ -875,6 +875,15 @@ interfaces control reset-held startup and release after a successful commit;
 ROM load explicitly requests initial library media; its complete prepared disk
 transfer and ready confirmation then precede the first release.
 
+On a format-6 `fes.core` package, protocol 2 `load_core` and
+`load_library_core` can carry the read-only form of `initial_media`.
+It contains only `path`, `size`, `unit` (0) and `base_media_id` (SHA-256).
+The library's outer `data_root` continues to select core data. This
+medium has no game ID or writable disk root. Admission snapshots the file
+and checks its digest and slot bounds before programming. After identity,
+the GP driver commits the image and verifies ready while execution is held.
+The active package keeps its existing persistence policy.
+
 The shared GP response sampler holds the original request after observing its
 ACK, waits one microsecond using the monotonic wall clock, then requires two
 identical complete GPI samples. A changing response/error payload may settle

@@ -14,6 +14,11 @@ never touches SD concurrently.
 
 ## Retention and linking (`Store.Retain`)
 
+`ParseUploadedCore` also accepts a sealed format-6 `fes.core` package with
+a read-only unit-0 cartridge in the `rom-load.json` transport. The shared
+package reader validates the receipt, archive and slot and retains a private
+copy of the cartridge in the initial unit-0 buffer.
+
 - Reads canonical FES archives (formats 2, 3, and 4) through `fs.FS`, verifying
   expected `PackageID`, ordered ROM digests, and locally linked activation
   receipts via `corepackage`.

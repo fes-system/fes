@@ -118,7 +118,7 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 	if standard {
 		if len(program.tape) != 0 {
 			o.TapeBytes = uint32(len(program.tape))
-			budget, err := standardMediaTransferBudget(program.media0Format, len(program.tape), p.limits.Timeout)
+			budget, err := program.initialMediaBudget(p.limits.Timeout)
 			if err != nil {
 				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 			}

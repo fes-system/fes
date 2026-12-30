@@ -1207,7 +1207,21 @@ void TestPcxtInitialLoadProtocol()
 	Request ro_request;
 	assert(Parse(ro_input, &ro_request).ok() && ro_request.has_initial_media &&
 		ro_request.initial_media.size == 256 && ro_request.initial_media.binding.unit == 0 &&
-		ro_request.initial_media.data_root.empty() && ro_request.initial_media.binding.base_media_id == digest);
+		ro_request.initial_media.data_root.empty() && ro_request.initial_media.binding.base_media_id == digest &&
+		ro_request.initial_media.binding.write_protected);
+	const std::string library_ro = "{\"protocol\":2,\"operation\":\"load_library_core\",\"package_path\":\"/package\",\"package_id\":\"" +
+		digest + "\",\"data_root\":\"/core-data\",\"initial_media\":{\"path\":\"/cart0.bin\",\"size\":60088,\"unit\":0,\"base_media_id\":\"" + digest + "\"}}";
+	assert(Parse(library_ro, &ro_request).ok() && ro_request.has_initial_media &&
+		ro_request.initial_media.binding.write_protected && ro_request.initial_media.size == 60088 &&
+		ro_request.data_root == "/core-data" && ro_request.initial_media.data_root.empty());
+	for (const auto& change : std::vector<std::pair<std::string, std::string>>{
+		{"60088", "33554433"}, {"\"unit\":0", "\"unit\":1"}, {"/cart0.bin", "relative"},
+		{"\"initial_media\":", "\"game_id\":\"game-a\",\"initial_media\":"},
+		{"load_library_core", "inspect_core_data"}, {"\"unit\":0", "\"data_root\":\"/disk\",\"unit\":0"}}) {
+		auto bad = library_ro;
+		bad.replace(bad.find(change.first), change.first.size(), change.second);
+		assert(!Parse(bad, &ro_request).ok());
+	}
 	assert(!Parse(ro_input.substr(0, ro_input.size() - 2) + ",\"game_id\":\"g\"}}", &ro_request).ok());
 	assert(!Parse("{\"protocol\":2,\"operation\":\"load_core\",\"package_path\":\"/package\",\"package_id\":\"" + digest +
 		"\",\"initial_media\":{\"path\":\"/cart0.bin\",\"size\":0,\"unit\":0,\"base_media_id\":\"" + digest + "\"}}", &ro_request).ok());

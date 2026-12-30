@@ -23,7 +23,7 @@ type InitialMedia struct {
 	Bytes       []byte
 }
 
-// StagedInitialMedia names a sealed source disk retained with the ROM input.
+// StagedInitialMedia names a private initial disk or a reset-held cartridge.
 // It is private staging metadata, not a caller-selected runtime storage path.
 type StagedInitialMedia struct {
 	InterfaceID string
