@@ -37,6 +37,7 @@ module pcp5_at_memory #(
     output logic [127:0] insn_head_line, insn_ahead_line,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
+    output logic insn_head_match, insn_ahead_match,
     output logic [4:0] insn_held_count,
     output logic insn_arriving_head, insn_arriving_ahead,
     output logic [127:0] insn_arriving_line,
@@ -301,6 +302,9 @@ module pcp5_at_memory #(
     wire live_head_mmio = kind(live_head) == DEVICE;
     logic [31:0] head, ahead;
     logic head_valid, ahead_valid, head_denied, ahead_denied, head_classified;
+    // The pages the two lines can be in, and which of them each is in.
+    logic [1:0][19:0] page_choice;
+    logic head_in_first, ahead_in_first;
     logic [31:0] if_fault_linear;
     logic [3:0] if_fault_code;
     if (FETCH_PIPELINE) begin : staged_fetch
@@ -336,23 +340,25 @@ module pcp5_at_memory #(
         // in parallel rather than putting the linear address adder before the
         // head permission check. Offsets and all physical addresses still use PC.
         wire low_page_carry = fetch_eip[11:0] > ~fetch_base[11:0];
-        wire [1:0] head_page_match;
-        for (genvar n=0; n<2; n++) begin : head_match
-            wire [19:0] carry_in = linear_page[n] ^ fetch_base[31:12] ^ fetch_eip[31:12];
-            wire [19:0] consistent;
-            assign consistent[0] = carry_in[0] == low_page_carry;
-            for (genvar b=0; b<19; b++) begin : carry_check
-                wire carry_out = fetch_base[12+b] == fetch_eip[12+b] ? fetch_base[12+b] : !linear_page[n][b];
-                assign consistent[b+1] = carry_in[b+1] == carry_out;
-            end
-            assign head_page_match[n] = &consistent;
+        function automatic logic pc_in_page(input logic [19:0] page, base, offset, input logic carry);
+            logic [19:0] carry_in, consistent;
+            carry_in = page ^ base ^ offset;
+            consistent[0] = carry_in[0] == carry;
+            for (int b=0; b<19; b++)
+                consistent[b+1] = carry_in[b+1] == (base[b] == offset[b] ? base[b] : !page[b]);
+            return &consistent;
+        endfunction
+        logic [1:0] head_page_match, before_page_match;
+        always_comb for (int n=0; n<2; n++) begin
+            head_page_match[n] = pc_in_page(linear_page[n],fetch_base[31:12],fetch_eip[31:12],low_page_carry);
+            before_page_match[n] = pc_in_page(preceding_page[n],fetch_base[31:12],fetch_eip[31:12],low_page_carry);
         end
         wire head_first = translated[0] && head_page_match[0];
         wire head_second = translated[1] && head_page_match[1];
         // If the next line crosses a page, compare its saved predecessor to
         // this page. The live next-line adder does not feed window admission.
-        wire ahead_first = ahead_crosses_page ? translated[0] && preceding_page[0] == pc[31:12] : head_first;
-        wire ahead_second = ahead_crosses_page ? translated[1] && preceding_page[1] == pc[31:12] : head_second;
+        wire ahead_first = ahead_crosses_page ? translated[0] && before_page_match[0] : head_first;
+        wire ahead_second = ahead_crosses_page ? translated[1] && before_page_match[1] : head_second;
         assign head_classified = same_context && (head_first || head_second);
         assign head_denied = head_classified && (head_first ? denied[0] : denied[1]);
         assign ahead_denied = same_context && (ahead_first || ahead_second) &&
@@ -362,6 +368,15 @@ module pcp5_at_memory #(
         assign head = {head_first ? physical_page[0] : physical_page[1],fetch_linear[0][11:0]};
         assign ahead = {ahead_first ? physical_page[0] : physical_page[1],fetch_linear[1][11:0]};
         assign fetch_mmio = head_valid && (head_first ? mmio_page[0] : mmio_page[1]);
+        assign page_choice = physical_page;
+        assign head_in_first = head_first;
+        assign ahead_in_first = ahead_first;
+`ifndef SYNTHESIS
+        always_ff @(posedge clk) for (int n=0; n<2; n++) begin
+            assert (reset || head_page_match[n] == (linear_page[n] == pc[31:12]));
+            assert (reset || before_page_match[n] == (preceding_page[n] == pc[31:12]));
+        end
+`endif
     end else begin : live_fetch
         assign head = live_head;
         assign ahead = live_ahead;
@@ -371,6 +386,9 @@ module pcp5_at_memory #(
         assign head_denied = fetch_denied[0];
         assign ahead_denied = fetch_denied[1];
         assign fetch_mmio = head_valid && live_head_mmio;
+        assign page_choice = {live_ahead[31:12],live_head[31:12]};
+        assign head_in_first = 1'b1;
+        assign ahead_in_first = 1'b0;
     end
     wire kind_t if_kind = kind({fetch_line,4'd0});
     assign fetch_executable = head_valid && !fetch_mmio;
@@ -379,6 +397,7 @@ module pcp5_at_memory #(
     wire if_cached = if_kind == RAM || if_kind == ROM;
     pcp5_fetch_window #(.LOCK_BYTES(0)) fetch (
         .clk,.reset,.pc,.head(head[31:4]),.ahead(ahead[31:4]),.head_valid,.ahead_valid,
+        .page_choice,.head_first(head_in_first),.ahead_first(ahead_in_first),
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
@@ -392,7 +411,7 @@ module pcp5_at_memory #(
         // only a cached line is offered to the packet as it arrives.
         .if_early_data(cache_if_beat_data),.if_early_exact(if_cached && cache_if_beat_exact),
         .insn_bytes,.insn_count,.insn_head_line,.insn_ahead_line,.insn_extent,
-        .insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .insn_any,.insn_head_match,.insn_ahead_match,.insn_full,.insn_locked,.insn_held_count,
         .arriving_head(insn_arriving_head),.arriving_ahead(insn_arriving_ahead),
         .arriving_line(insn_arriving_line),.ahead_held(insn_ahead_held),.held_lines
     );

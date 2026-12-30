@@ -3,6 +3,7 @@ package hostclient
 import (
 	"context"
 	"net/http"
+	"net/url"
 )
 
 // DataPartitionStatus reports whether the appliance data partition (FESDATA3)
@@ -72,6 +73,34 @@ func (c *Client) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, err
 	return result, err
 }
 
+// SavedProgram is a program the ZX81's SAVE kept on this host.
+type SavedProgram struct {
+	GameID    string `json:"game_id"`
+	MediaID   string `json:"media_id"`
+	Name      string `json:"name"`
+	Machine   string `json:"machine"`
+	Size      int64  `json:"size"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// SavedPrograms lists every saved ZX81 program, newest first.
+func (c *Client) SavedPrograms(ctx context.Context) ([]SavedProgram, error) {
+	var result struct {
+		Programs []SavedProgram `json:"programs"`
+	}
+	err := c.getJSON(ctx, "/api/v1/library/storage/zx81-saves", &result)
+	return result.Programs, err
+}
+
+// DeleteSavedProgram forgets one saved program and frees its file when
+// nothing else uses it.
+func (c *Client) DeleteSavedProgram(ctx context.Context, program SavedProgram) (UnusedMediaCleanup, error) {
+	var result UnusedMediaCleanup
+	path := "/api/v1/library/storage/zx81-saves/" + url.PathEscape(program.GameID) + "/" + url.PathEscape(program.MediaID)
+	err := c.libraryOperation().doJSON(ctx, http.MethodDelete, path, nil, &result)
+	return result, err
+}
+
 // ContentPage is GET /api/v1/content-page on a kit host's loopback API: the
 // port of the LAN page for adding and deleting games, and the PIN it asks
 // for.
@@ -111,4 +140,37 @@ func (c *Client) SetContentPageSystems(ctx context.Context, systems []string, co
 	}{systems, coreSystems}
 	var result ContentPage
 	return c.doJSON(ctx, http.MethodPut, "/api/v1/content-page", body, &result)
+}
+
+// FavoriteCopies is GET /api/v1/library/favorite-copies: the favourites on
+// network shares that the kit keeps on its card too.
+type FavoriteCopies struct {
+	Enabled bool  `json:"enabled"`
+	Games   int   `json:"games"`
+	Bytes   int64 `json:"bytes"`
+	Copying *struct {
+		GameID     string `json:"game_id"`
+		DoneBytes  int64  `json:"done_bytes"`
+		TotalBytes int64  `json:"total_bytes"`
+	} `json:"copying,omitempty"`
+	Problems []struct {
+		GameID string `json:"game_id"`
+		Title  string `json:"title"`
+		Reason string `json:"reason"`
+	} `json:"problems"`
+}
+
+// FavoriteCopies reads the copied favourites. A host that can't open network
+// shares answers 501.
+func (c *Client) FavoriteCopies(ctx context.Context) (FavoriteCopies, error) {
+	var result FavoriteCopies
+	err := c.getJSON(ctx, "/api/v1/library/favorite-copies", &result)
+	return result, err
+}
+
+// SetFavoriteCopies turns the copying of favourites on or off.
+func (c *Client) SetFavoriteCopies(ctx context.Context, enabled bool) (FavoriteCopies, error) {
+	var result FavoriteCopies
+	err := c.doJSON(ctx, http.MethodPut, "/api/v1/library/favorite-copies", map[string]bool{"enabled": enabled}, &result)
+	return result, err
 }

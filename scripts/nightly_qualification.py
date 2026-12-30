@@ -834,14 +834,11 @@ _AUDIO = ("application",)
 SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
-    "fes.coleco": ("coleco", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
-    # The CD-i with its 68070 and the shared SDRAM controller.
-    "fes.cdi": ("cdi", "m68070", "sdram", *_AUDIO),
     "fes.spectrum": ("spectrum", "z80", *_AUDIO),
 }
 BOARD_SIMULATION_FAMILIES = {

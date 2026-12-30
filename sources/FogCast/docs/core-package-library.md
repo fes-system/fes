@@ -256,7 +256,7 @@ fields. No API response exposes the archive's private filesystem location.
 | `PUT /api/v1/library/core-entries/{game_id}/media-set` | `{"unit":0,"expected_package_id":"...","expected_media_id":"DISK_1","expected_more_media":["ID",...],"more_media":[{"media_id":"ID","media_name":"GAME2.D64"},...]}`; replaces disks 2 to N of that unit's [disk set](#disk-sets); all five fields required; `[]` makes that slot a single disk again |
 | `GET /api/v1/library/core-entries/{game_id}/expansions` | Multi-socket shell slot cards: `{game_id,package_id,bus,map,sockets,expansions:[{slot,expansion_id,ready}],ready}` |
 | `PUT /api/v1/library/core-entries/{game_id}/expansions/{slot}` | `{"package_id":"...","expected_expansion_id":"","expansion_id":"..."}`; compare-and-swap on one physical slot; empty `expansion_id` clears |
-| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs) to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
+| `POST /api/v1/session/disc` | `{"game_id":"..."}`; copies a [PlayStation disc](#playstation-discs) or a CD32 disc of the games folder to the kit ahead of its launch, without touching the running core; 204 when the kit has it |
 | `GET /api/v1/session/disc` | `{game_id,done_bytes,total_bytes}` of the copy that is running; an empty `game_id` when none is |
 | `POST /api/v1/session/launch` | Existing `{"game_id":"..."}` request |
 | `POST /api/v1/session/stop` | Existing Stop operation |
@@ -1243,7 +1243,8 @@ under. All members go in that unit's drive, so every one takes that slot's role
 declares it: the same size and format checks as disk 1. The name must be a disk
 name for a disk drive and a tape name for a cassette deck, because a live change
 picks its path from the name; a floppy drive takes the names its package reads,
-`.adf` for an Amiga and `.img`, `.ima` or `.vfd` for a PC. A set holds at most 16 media and no medium twice.
+`.adf` for an Amiga (and `.ipf` when it plays raw tracks) and `.img`, `.ima` or
+`.vfd` for a PC. A set holds at most 16 media and no medium twice.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json core-disk-set GAME_ID PACKAGE_ID DISK_1_ID none DISK_2_ID=GAME2.D64,DISK_3_ID=GAME3.D64 0
@@ -1255,6 +1256,14 @@ is refused with `STALE_REVISION`. The fifth is the new set; `none` is an empty
 list. The optional sixth argument selects the unit (`0..7`, default `0`). Disk
 1's name is the slot's `name`, set through `PUT .../media-name` with an explicit
 `unit`.
+
+The launcher's pickers make the set from what is chosen: a file named
+`(Disk 1 of 3)` brings the others from its folder, and a zip brings every image
+in it that fits the drive. In a zip, a disk whose last bracket says boot,
+startup, program, main, master, system or game comes first, then numbered or
+lettered disks, then the rest, such as `(Data Disk)`. A running machine takes a
+zip with one image; for a zip with several, choose it in the stopped game's
+setup.
 
 - Launch starts from each slot's disk 1 (pc386/AT stages HDD, A:, B:, and CD
   together; other cores deliver filled slots in ascending unit order). The
@@ -1449,6 +1458,14 @@ image.
 A package that also declares `fes.media.pc-floppy-adf` has an Amiga's drives,
 DF0: and DF1: on the same units. Both take an `.adf` of exactly 901,120 bytes
 and no PC image, and a PC's drives take no ADF.
+
+With the optional `fes.media.pc-floppy-tracks` they take an `.ipf` too, the
+format of copy-protected originals. The host converts the file to an
+[image of raw tracks](../../mister-packages/docs/computer-io.md#images-of-raw-tracks-fesmediapc-floppy-tracks-10)
+as it is imported, and the library holds that image: its digest is the medium's
+ID, and the name keeps `.ipf`. An IPF of another computer's disk is refused. Such
+a disk is always write-protected. A package without the interface, or a kit
+whose software doesn't know it, takes ADFs alone.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json core-entry 'MS-DOS 6.22 setup' PACKAGE_ID floppy DISK1_MEDIA_ID

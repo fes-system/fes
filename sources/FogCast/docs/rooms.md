@@ -337,7 +337,7 @@ lands on whole screen pixels. Gradients are shared between rooms (at most
 | `library.releases(game_key, fn(releases, err, transient))` | one game's releases across systems: the preferred edition per system, as game rows. A launcher that cannot group games answers with an error. |
 | `library.platforms(fn(platforms, err))` | `{id, label, game_count, online, launchable, tags}` |
 | `library.collections(fn(collections, err))` | `{id, name}` |
-| `library.game(id, fn(game, err))` | one game. A cached list row is returned immediately. When `variant_count` is greater than one and that row has no `variants`, the call loads the detail row so grouped editions are present. |
+| `library.game(id, fn(game, err)[, {fresh = true}])` | one game. `fresh` always asks the host; only then can the row have `favorite_copy`, how it stands with the copy of a network share's favourite on the card (`ready`, `copying` with `favorite_copy_percent`, `waiting`, `no_space`, `failed`, or `""`). Otherwise a cached list row is returned immediately. When `variant_count` is greater than one and that row has no `variants`, the call loads the detail row so grouped editions are present. |
 | `library.folders_state(fn(state, err))` | `{libraries, suggestions, scan}` when the launcher provides `FolderScanServices` (host-local launchers). |
 | `library.save_folders(roots, fn(result, err))` | saves `{id, system, root}` rows and returns `{libraries}`; only the embedded `example.setup-folders` room can call it. Settings › Games folders saves through Tenfoot. |
 | `library.start_scan(fn(scan, err))` | starts an async library scan and returns `{generation, running, started_at, completed_at, error, roots, by_system}`. |
@@ -559,8 +559,7 @@ An older agent omits `inputs`.
   otherwise the built-in Home. In a room visited during play,
   Back returns to the playing view without stopping it. The visible Hardware
   room button, physical keyboard Home and controller Select/View (held for a
-  second on a kit) return to the active system workbench (or the Sinclair specialist workbench); a
-  Coleco session without live media returns to `example.coleco-arcade`.
+  second on a kit) return to the active system workbench (or the Sinclair specialist workbench).
   Held computer keys are released before menu input.
 - `rooms.place(id)` opens one of the launcher's places on the top bar:
   `"games"` or `"systems"` (Home, on that tab), `"catalog"` (Get More) or
@@ -696,9 +695,8 @@ is not a gate unless the room script adds that mechanic itself. See
 
 ## Built-in rooms (`ui/rooms/examples`)
 
-The launcher ships two navigation screens, the system view, two internal setup
-templates, and an internal Coleco title selector for a running Coleco session. Old demo
-rooms and the separate C64 wrapper are removed. Independently installed room
+The launcher ships two navigation screens, the system view and two internal setup
+templates. Old demo rooms and the separate C64 wrapper are removed. Independently installed room
 packs still use the same authoring, install, rollback and nested-room APIs.
 
 | id | purpose |
@@ -714,7 +712,6 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 | `example.setup-folders` | **First-run setup, guided path under Start** (#1346): shows one row per library system that an installed machine (other than utilities and machines without media) plays, from `systems.rows` (machines sharing a system share a row; configured and suggested systems first, then by maker), or, with no presentations, the systems the host's folders and suggestions name. Each row shows its configured folder or host suggestion; the list scrolls. It lets `X` skip a family or `Choose folders` (`games_folders`) open Settings › Games folders, saves chosen roots (`library.save_folders`), starts a scan (`library.start_scan`), polls `library.scan_status` (files checked, no percentages), and summarizes game and unrecognised counts. While scanning and on the results, Up and Down scroll the list. |
 | `example.setup-ready` | **First-run setup, last step**: games found, machines ready to start and machines that need firmware files (with where to add them), then games per machine; Finish (`setup_finish`) or Back (`setup_back`, also B). |
 | `example.hardware` | Internal **Sinclair setup** template with the rear-connector shelf and cassette controls for the ZX81. Retro look with its own legend (`destination_panel = "none"`). |
-| `example.coleco-arcade` | Internal Coleco title selector over a running Coleco session without live media, in the retro look (`destination_panel = "none"`, legend A Choose / B Back). It lists installed `fes.coleco` entries matching the arcade titles and skips titles absent from the library; the launcher's footer status says the running cartridge is fixed. |
 | `example.catalog` | **Get More** (Settings and Home's header route): the top bar (LB/RB step to SYSTEMS and Settings), CORES / ROOMS / THEMES / ACTIVITY tabs (Up, then Left/Right), core class filters, a list with a detail panel and its own legend, in the retro look. `destination_panel = "none"` and no destination, so Confirm and Y act in the room: install/apply/cancel and remove/cancel. Folder onboarding after a core install is a modal in the room. The chrome, tabs, rows, detail and footer are `gfx.segment` runs, and text is cut and wrapped a few items at a time while the picture on screen stays (`gfx.reuse`), so a DE10 stays inside the draw budget with a long list. |
 
 Only Home, Systems and independently installed presentation rooms appear in the

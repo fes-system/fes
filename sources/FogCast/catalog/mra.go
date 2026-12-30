@@ -746,6 +746,26 @@ func (z *arcadeZips) open(name string) (*zip.Reader, error) {
 	}
 	opened := &arcadeZip{}
 	z.opened[name] = opened
+	found, info := z.locate(name)
+	if info == nil {
+		opened.err = fmt.Errorf("%s: %w", strings.TrimPrefix(name, "/"), os.ErrNotExist)
+		return nil, opened.err
+	}
+	file, err := z.root.Open(found)
+	if err != nil {
+		opened.err = err
+		return nil, err
+	}
+	opened.file = file
+	opened.reader, opened.err = zip.NewReader(file, info.Size())
+	if opened.err != nil {
+		opened.err = fmt.Errorf("%s: %w", found, opened.err)
+	}
+	return opened.reader, opened.err
+}
+
+// locate is the file an MRA's zip name stands for, or a nil info.
+func (z *arcadeZips) locate(name string) (string, os.FileInfo) {
 	candidates := make([]string, 0, 1+2*len(z.folders))
 	if z.selected != "" && strings.EqualFold(path.Base(name), path.Base(z.selected)) {
 		candidates = append(candidates, z.selected)
@@ -756,25 +776,12 @@ func (z *arcadeZips) open(name string) (*zip.Reader, error) {
 		}
 		candidates = append(candidates, path.Join(folder, name))
 	}
-	opened.err = fmt.Errorf("%s: %w", strings.TrimPrefix(name, "/"), os.ErrNotExist)
 	for _, candidate := range candidates {
-		candidate, info := z.find(candidate)
-		if info == nil {
-			continue
+		if found, info := z.find(candidate); info != nil {
+			return found, info
 		}
-		file, err := z.root.Open(candidate)
-		if err != nil {
-			opened.err = err
-			break
-		}
-		opened.file = file
-		opened.reader, opened.err = zip.NewReader(file, info.Size())
-		if opened.err != nil {
-			opened.err = fmt.Errorf("%s: %w", candidate, opened.err)
-		}
-		break
 	}
-	return opened.reader, opened.err
+	return "", nil
 }
 
 // find is the regular file at name, whose own name may differ in letter case:

@@ -689,18 +689,17 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 	var media hostclient.CoreMedia
 	var disks []importedDisk
 	admit := func(name string, size int64) error {
-		if size < min || size > max {
+		if !isMediaPick && (size < min || size > max) {
 			return fmt.Errorf("Choose a regular file of %d–%d bytes", min, max)
 		}
 		if isMediaPick && !admitSetupMedia(capMatched, name, size) {
-			return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capMatched), capMatched.MinBytes, capMatched.MaxBytes)
+			return fmt.Errorf("Choose %s", setupMediaText(capMatched))
 		}
 		return nil
 	}
-	// A file named as one disk of a set brings the rest of its folder's set.
-	if isMediaPick && (role == protocol.DiskRole || role == protocol.CassetteRole) {
-		if members := diskSetMembers(s.Files, path); members != nil {
-			a.coreLibraryAsyncDisksLocked(len(members), func(ctx context.Context) error {
+	if isMediaPick && holdsDiskSet(role) {
+		if members := pickedDiskSet(s.Files, path); members != nil {
+			a.coreLibraryAsyncDisksLocked(diskSetBudget(members), func(ctx context.Context) error {
 				var err error
 				disks, err = a.importDiskFiles(ctx, manager, role, members, admit)
 				return err
@@ -710,7 +709,10 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 				}
 				s.MediaByUnit[unit] = setupSlotSelection{Unit: unit, Role: role, MediaID: disks[0].MediaID, Disks: disks}
 				s.PickID, s.Path, s.Index, s.Files = "", "", 0, nil
-				s.Status = fmt.Sprintf("All %d %ss of the set imported. Review selections before adding the game.", len(disks), setWord(role))
+				s.Status = "File imported. Review selections before adding the game."
+				if len(disks) > 1 {
+					s.Status = fmt.Sprintf("All %d %ss of the set imported. Review selections before adding the game.", len(disks), setWord(role))
+				}
 			})
 			return
 		}
@@ -729,14 +731,14 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 			}
 			content, size = bytes.NewReader(data), int64(len(data))
 		}
-		if size < min || size > max {
+		if !isMediaPick && (size < min || size > max) {
 			return fmt.Errorf("Choose a regular file of %d–%d bytes", min, max)
 		}
 		if !isMediaPick && !slices.Contains(romSizes, size) {
 			return fmt.Errorf("Choose a ROM file of %s bytes", protocol.ROMFileSizeText(strings.TrimPrefix(pick, "rom:"), max))
 		}
 		if isMediaPick && !admitSetupMedia(capMatched, name, size) {
-			return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capMatched), capMatched.MinBytes, capMatched.MaxBytes)
+			return fmt.Errorf("Choose %s", setupMediaText(capMatched))
 		}
 		media, err = a.importSetupMedia(ctx, role, size, content)
 		disks = []importedDisk{{MediaID: media.MediaID, Name: name}}
@@ -807,7 +809,7 @@ func (a *App) createCoreLibraryGameLocked() {
 	for i := range selections {
 		sel := &selections[i]
 		media = append(media, hostclient.SlotMedia{Unit: sel.Unit, Role: sel.Role, MediaID: sel.MediaID})
-		if len(sel.Disks) == 0 || sel.Disks[0].MediaID != sel.MediaID || (sel.Role != protocol.DiskRole && sel.Role != protocol.CassetteRole && sel.Role != "blob") {
+		if len(sel.Disks) == 0 || sel.Disks[0].MediaID != sel.MediaID || (!holdsDiskSet(sel.Role) && sel.Role != "blob") {
 			sel.Disks = nil
 		}
 		totalDisks += len(sel.Disks)

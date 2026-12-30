@@ -280,8 +280,8 @@ func RequiresCoreMedia(descriptor corepackage.Descriptor) bool {
 // FolderMedia is the media a computer package loads that a kit host can
 // start from a games folder by inserting a file found there: every cassette
 // unit, and the first removable disk drive (a floppy or disk unit that boots
-// or LOADs, such as the Atari ST's A: or the C64's drive 8). Hard disks, CDs
-// and the PC 386's floppy drives (FloppyRole) are set up on the machine.
+// or LOADs, such as the Atari ST's A:, the C64's drive 8 or the Amiga's DF0:).
+// Hard disks, CDs and the PC 386's floppy drives are set up on the machine.
 func FolderMedia(descriptor corepackage.Descriptor) []CoreMediaCapability {
 	if !ComputerMediaABI(descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
 		return nil
@@ -292,10 +292,10 @@ func FolderMedia(descriptor corepackage.Descriptor) []CoreMediaCapability {
 		if c.Unit == nil || len(c.Extensions) == 0 {
 			continue
 		}
-		switch c.Role {
-		case CassetteRole:
+		switch {
+		case c.Role == CassetteRole:
 			out = append(out, c)
-		case DiskRole:
+		case c.Role == DiskRole, c.Role == FloppyRole && c.Format == "adf":
 			if disk == nil || *c.Unit < *disk.Unit {
 				d := c
 				disk = &d

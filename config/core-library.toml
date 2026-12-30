@@ -8,12 +8,6 @@ system = "pong"
 standing = "supported"
 
 [[cores]]
-core_id = "fes.coleco"
-label = "ColecoVision"
-system = "coleco"
-standing = "supported"
-
-[[cores]]
 core_id = "fes.ramtest"
 label = "RAM Tester"
 system = "ramtest"

@@ -103,7 +103,11 @@ NEEDS_IMAGE_EXIT = 5
 
 
 class NeedsImage(Exception):
-    """The cell runs only on a kit image that already holds its package."""
+    """The cell needs a kit image or kit software that the kits don't have yet.
+
+    The nightly holds such a cell back with the reason and tries it again the
+    next night, instead of failing it.
+    """
 
 
 def baseline_menu_package():
@@ -472,6 +476,9 @@ def accept(binding):
             if verdict == "NOTSTARTED":
                 kit_log(f"kit {kit} did not start the run, see {evidence}")
                 return None
+            if verdict == "NEEDSSOFTWARE":
+                reason = (evidence / "out/needs-software.txt").read_text().strip()
+                raise NeedsImage(f"{reason} (kit {kit} left unchanged, see {evidence})")
             if returncode or verdict != "PASS":
                 (run / "failed").touch()
                 raise ValueError(f"kit {kit} failed, see {evidence}")

@@ -90,20 +90,43 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 	if err != nil || vudGot.InputMode != InputModeVehicleShiftUpDown || vudGot.InitSysP1 != VehicleShiftUpDownInitSysP1 {
 		t.Fatalf("VehicleShiftUpDown round-trip = %+v, err=%v", vudGot, err)
 	}
+	gun := v4
+	gun.InputMode = InputModeAnalogGun
+	gun.InitSysP1 = AnalogGunInitSysP1
+	gun.InitAdcLo = AnalogGunInitAdcLo
+	gunRaw, err := EncodeHeader(gun)
+	if err != nil {
+		t.Fatalf("EncodeHeader(AnalogGun): %v", err)
+	}
+	gunGot, err := ParseHeader(gunRaw)
+	if err != nil || gunGot.InputMode != InputModeAnalogGun || gunGot.InitSysP1 != AnalogGunInitSysP1 || gunGot.InitAdcLo != AnalogGunInitAdcLo {
+		t.Fatalf("AnalogGun round-trip = %+v, err=%v", gunGot, err)
+	}
 	badMode := v4
-	badMode.InputMode = 6
+	badMode.InputMode = 7
 	if _, err := EncodeHeader(badMode); err == nil {
-		t.Fatal("expected error for unsupported input mode 6")
+		t.Fatal("expected error for unsupported input mode 7")
+	}
+	// Accept Step 2.0 header round-trip and reject unknown stepping 3.
+	s20 := soc
+	s20.Stepping = Stepping20
+	s20Raw, err := EncodeHeader(s20)
+	if err != nil {
+		t.Fatalf("EncodeHeader(Soccer/Step20): %v", err)
+	}
+	s20Got, err := ParseHeader(s20Raw)
+	if err != nil || s20Got.Stepping != Stepping20 {
+		t.Fatalf("Soccer/Step20 round-trip = %+v, err=%v", s20Got, err)
 	}
 	badStep := soc
-	badStep.Stepping = 2
+	badStep.Stepping = 3
 	if _, err := EncodeHeader(badStep); err == nil {
-		t.Fatal("expected error for unsupported stepping 2")
+		t.Fatal("expected error for unsupported stepping 3")
 	}
 	badStepRaw := append([]byte(nil), socRaw...)
-	badStepRaw[36] = 2
+	badStepRaw[36] = 3
 	if _, err := ParseHeader(badStepRaw); err == nil {
-		t.Fatal("expected error for unsupported stepping byte 2")
+		t.Fatal("expected error for unsupported stepping byte 3")
 	}
 	// Reject bad magic
 	bad := append([]byte(nil), raw...)
@@ -137,7 +160,7 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 func TestLookupSet(t *testing.T) {
 	for _, name := range []string{
 		"vf3", "vf3.zip", "VF3TB.ZIP", "bassdx", "getbass.zip", "getbassdx", "getbassur",
-		"vs215", "vs215o.zip", "vs29815", "vs29915",
+		"vs2", "vs2.zip", "vs215", "vs215o.zip", "vs29815", "vs29915",
 		"scud", "scud.zip", "scudau", "scuddx", "scuddxo", "scudplus", "scudplusa", "lemans24", "lemans24.zip",
 	} {
 		if LookupSet(name) == nil {
@@ -147,8 +170,8 @@ func TestLookupSet(t *testing.T) {
 	if LookupSet("daytona2.zip") != nil {
 		t.Error("expected daytona2.zip (Step 2.0/2.1) to be unsupported")
 	}
-	if LookupSet("vs2.zip") != nil {
-		t.Error("expected bare vs2.zip (Step 2.0 parent) to stay unsupported")
+	if s := LookupSet("vs2.zip"); s == nil || s.Stepping != Stepping20 || s.InputMode != InputModeSoccer {
+		t.Fatalf("LookupSet(vs2.zip) = %+v, want Step 2.0 Soccer", s)
 	}
 	vs2Clones := MergedClones("vs2.zip")
 	if len(vs2Clones) != 2 || vs2Clones[0].Name != "vs215" || vs2Clones[1].Name != "vs215o" {
@@ -433,6 +456,37 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestVS2Step20Build(t *testing.T) {
+	romPath := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms/vs2.zip"
+	if !fileExists(romPath) {
+		t.Skipf("real ROM %s absent", romPath)
+	}
+	zr, err := zip.OpenReader(romPath)
+	if err != nil {
+		t.Fatalf("open %s: %v", romPath, err)
+	}
+	defer zr.Close()
+	built, err := LookupSet("vs2").BuildFromZIPs(context.Background(), []*zip.Reader{&zr.Reader})
+	if err != nil {
+		t.Fatalf("vs2 BuildFromZIPs: %v", err)
+	}
+	hdr, err := ParseHeader(built.Header)
+	if err != nil {
+		t.Fatalf("vs2 ParseHeader: %v", err)
+	}
+	if hdr.Stepping != Stepping20 || hdr.InputMode != InputModeSoccer {
+		t.Fatalf("vs2 header stepping/mode = (%d, %d), want (%d, %d)", hdr.Stepping, hdr.InputMode, Stepping20, InputModeSoccer)
+	}
+	if len(built.Sections[0]) != int(BankBFixedCromSize) {
+		t.Fatalf("vs2 fixed_crom len = %d, want %d", len(built.Sections[0]), BankBFixedCromSize)
+	}
+	rstVec := built.Sections[0][0x700100:0x700104]
+	if bytes.Equal(rstVec, []byte{0, 0, 0, 0}) {
+		t.Fatalf("vs2 reset vector @ 0x700100 is zero")
+	}
+	t.Logf("vs2 reset vector @ 0xFFF00100 = %x", rstVec)
 }
 
 func fileExists(p string) bool {

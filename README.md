@@ -26,8 +26,7 @@ In short:
   ([how](docs/native-core-repos.md)). Ports (`mister.*`) are pinned forks on
   the DE25 MiSTer shell ([porter guide](docs/mister-ports.md)).
 - **[fes-distribution](https://github.com/fes-system/fes-distribution) lists
-  what ships.** It takes over the pins, catalog spec and nightly qualification
-  that fes still has a copy of
+  what ships.** It holds the pins, catalog spec and nightly qualification
   ([ADR 0015](docs/adr/0015-fes-is-a-leaf-distribution-repository.md)).
 - **Playable cores come from the signed catalog.** An image has only the OS,
   kit software and MENU.
@@ -139,21 +138,18 @@ make verify
 The default `native-integration-dev` builds a bootstrap image with the locked
 idle RBF and a closed package set containing only `fes.menu`, the display firmware
 needed by the kit UI. It does not build playable cores. Install `fes.pong`,
-`fes.zx81`, `fes.coleco` and other systems through the core catalog when wanted;
+`fes.zx81` and other systems through the core catalog when wanted;
 see [modular updates](docs/modular-updates.md) and [core packages](docs/core-packages.md).
 Software bundles update the agent, runtime and UI without rebuilding this OS.
 The image has no legacy bundle lane and still verifies the packages it actually selects. Core timing, video
 parts and firmware remain requirements of the individual core installation.
 
-The Coleco factory recipe selects its native 256×192 indexed-pixel shell and
-builds matching Direct and Scanlines parts, which own frame capture and 720p
-output. A separate sealed `core-video-parts/`
+The Atari ST builds matching Direct and Scanlines video parts. A separate sealed `core-video-parts/`
 tree retains the archives and exact-shell inventory; `fes-core-video-parts.json`
 binds that inventory in development and cold image receipts. The normal core
 catalog Install operation admits the published companions into the host library,
-so the household video preference applies to the next Play. Native shells
-require a matching video part; older raster shells retain their built-in
-Direct fallback.
+so the household video preference applies to the next Play. The
+Atari ST shell keeps a built-in Direct fallback.
 
 The normal package-only build uses the authenticated HIP/nextpnr producers, and
 the Quartus Lite producers for the ZX81 family, PC/XT (`fes.pcxt-dos`) and

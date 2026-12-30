@@ -395,3 +395,27 @@ func TestUnexpectedListenerFailureRemainsFailClosed(t *testing.T) {
 		t.Fatalf("failed live listener looked headless: present=%v err=%v", present, err)
 	}
 }
+
+func TestDirectMediaSystem(t *testing.T) {
+	tr := transition()
+	for _, tc := range []struct {
+		core, game string
+		want       protocol.System
+	}{
+		{protocol.MisterPsxCore, "psx-disc-123", protocol.PsxPlatform},
+		{protocol.MisterMegaCDCore, "segacd-lunar-123", protocol.MegaCDPlatform},
+		{protocol.MisterMegaCDCore, "32x-game-123", protocol.Sega32XPlatform},
+		{protocol.MisterMegaCDCore, "psx-game-123", ""},
+		{protocol.MisterPsxCore, "psx", ""},
+		{protocol.MisterPsxCore, "fpga-firmware-123", ""},
+	} {
+		tr.MediaSystem = DirectSystem(tc.core, tc.game)
+		if !tr.Valid() || tr.MediaSystem != tc.want {
+			t.Fatalf("%s: %+v", tc.game, tr)
+		}
+	}
+	tr.MediaSystem = "unknown"
+	if tr.Valid() {
+		t.Fatal("unexpected media system admitted")
+	}
+}

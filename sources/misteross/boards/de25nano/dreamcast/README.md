@@ -1,5 +1,7 @@
 # DE25-Nano Dreamcast
 
+See [tested-software.md](tested-software.md) for the retail compatibility ledger on the sealed `#1033` CPU HDMI development package.
+
 ## CPU HDMI core
 
 The Linux launcher uses an independently sealed format-2 `fes.dreamcast`

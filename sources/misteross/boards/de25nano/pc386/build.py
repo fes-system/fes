@@ -57,6 +57,7 @@ F2SDRAM_SIM_FIFO_INSTANCE = "write_rsp_fifo"
 RESPONSE_FIFO_OPTIONAL_MODEL_KEYS = ("CHANNEL_WIDTH", "ERROR_WIDTH", "USE_FILL_LEVEL")
 SDC = BOARD + "pc386/pc386-clocks.sdc"
 DERIVE = BOARD + "pc386/derive.py"
+WINDOW_GUARD = BOARD + "machine/window_guard.py"
 MODELS = {"486dx": None, "486sx": None}
 # pc386_system's CPU identity parameter (fes_i386_cpu I486): the 486, both models.
 I486 = 1
@@ -107,13 +108,13 @@ def assignments(model=None):
 # The parent's reviewed digest is per model (model_clocks.py): at every clock
 # the parent is this file with only that interconnect's module name changed.
 LOCAL_FILES = ("build.py", "derive.py", "signoff_bases.py", "model_clocks.py", "pc386-clocks.sdc", "fes_de25_pc386_standard.v",
-               "fes_de25_pc386_standard_hw.tcl", "fes_de25_hps_window.v",
-               "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v",
+               "fes_de25_pc386_standard_hw.tcl",
                "generated/fes_de25_ata_paged.vh", "pc386_de25_ata_paged.sv",
                "generated/fes_pc386_serial.vh", "pc386_uart_bridge.sv",
                "generated/fes_pc386_net.vh", "pc386_net_bridge.sv")
-# The DE25 HPS window's control block and contract header, shared with the other DE25 machines.
-WINDOW_FILES = ("fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh")
+# The DE25 HPS window, its arbiter, control block and contract header, shared with the other DE25 machines.
+WINDOW_FILES = ("fes_de25_hps_window.v", "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v",
+                "fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh")
 REVIEW_FILES = ("retimed_tension.py", "retimed_tension.tcl", "retimed_structure.tcl")
 SHARED_FILES = ("fes_computer_mailbox.v",)
 
@@ -384,7 +385,7 @@ DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv", "fes_i486dx_x
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
            {BOARD + "shared-rtl/" + name for name in WINDOW_FILES} |
-           {"sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v"} |
+           {WINDOW_GUARD, "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v"} |
            {MISTEROSS + path for path in sealer.MACHINE_SOURCES + sealer.INCLUDES} |
            {MISTEROSS + path for path in (sealer.FIRMWARE_LOCK, sealer.LOCK, "scripts/yosys_netlist.py",
                                           "scripts/pc386_quartus.py", "scripts/fit_i386_device.py")})
@@ -674,7 +675,8 @@ def component_files(sources, model=None, *, mlab_to_m20k=None):
         machine_files["pc386_ram.sv"], derived["pc386_ram.sv"] = derive.retarget_ram(
             sources[MISTEROSS + "cores/fes-pc386/rtl/pc386_ram.sv"])
     guard = "fes_hps_ddr_guard.v"
-    files[guard], derived[guard] = derive.retarget_window_guard(
+    window = board.module(sources, WINDOW_GUARD, "pc386_selected_window_guard")
+    files[guard], derived[guard] = window.retarget_window_guard(
         sources[MISTEROSS + "cores/fes-common/rtl/" + guard], writedata_m20k=mlab_to_m20k)
     files["pc386_system.v"], prepared = machine_netlist(
         sources, machine_files, model, cpu, **({"fes_bios": True} if FES_BIOS else {}))

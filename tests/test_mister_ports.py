@@ -741,8 +741,8 @@ class PortInitTest(unittest.TestCase):
             self.assertEqual(port_licenses.check(tmp, "NES")["expression"], record["expression"])
             self.assertIn("`master` is a pure mirror", (Path(tmp) / "AGENTS.md").read_text())
             self.assertEqual((Path(tmp) / "CLAUDE.md").read_text(), "@AGENTS.md\n")
-            ci = self.init.ci_workflow("port-workflows-v8")
-            self.assertIn("port-ci.yml@port-workflows-v8\n    with:\n      fes_ref: port-workflows-v8\n", ci)
+            ci = self.init.ci_workflow("port-workflows-v9")
+            self.assertIn("port-ci.yml@port-workflows-v9\n    with:\n      fes_ref: port-workflows-v9\n", ci)
             with self.assertRaisesRegex(mister_port.PortError, "family_id, system"):
                 mister_port.validate_tree(tmp)
             (Path(tmp) / "fes/README.md").write_text("mine\n")

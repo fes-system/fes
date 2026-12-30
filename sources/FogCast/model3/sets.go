@@ -26,7 +26,7 @@ type ROM struct {
 	CRC  uint32
 }
 
-// Set describes a supported Sega Model 3 Step 1.0 or Step 1.5 MAME ROM set.
+// Set describes a supported Sega Model 3 Step 1.0, Step 1.5, or Step 2.0 MAME ROM set.
 type Set struct {
 	Name         string
 	Title        string
@@ -229,6 +229,24 @@ var (
 	scudplusSoundPrg     = ROM{"epr-20096a.21", 512 << 10, 0x0fef288b}
 	scudplusSoundSamples = [2]ROM{scudSoundSamples[0], {"mpr-20101.24", 4 << 20, 0x66d1e31f}}
 
+	lostwsgaBanks = [][4]ROM{
+		{{"mpr-19921.4", 4 << 20, 0x9af3227f}, {"mpr-19920.3", 4 << 20, 0x8df33574}, {"mpr-19919.2", 4 << 20, 0xff119949}, {"mpr-19918.1", 4 << 20, 0x95b690e9}},
+		{{"mpr-19925.8", 4 << 20, 0xcfa4bb49}, {"mpr-19924.7", 4 << 20, 0x4ee3ddc5}, {"mpr-19923.6", 4 << 20, 0xed515cb2}, {"mpr-19922.5", 4 << 20, 0x4dfd7fc6}},
+		{{"mpr-19929.12", 4 << 20, 0x16491f63}, {"mpr-19928.11", 4 << 20, 0x9afd5d4a}, {"mpr-19927.10", 4 << 20, 0x0c96ef11}, {"mpr-19926.9", 4 << 20, 0x05a232e0}},
+		{{"mpr-19933.16", 4 << 20, 0x8e2acd3b}, {"mpr-19932.15", 4 << 20, 0x04389385}, {"mpr-19931.14", 4 << 20, 0x448a5007}, {"mpr-19930.13", 4 << 20, 0xb598c2f2}},
+	}
+	lostwsgaVROM = [16]ROM{
+		{"mpr-19902.26", 2 << 20, 0x178bd471}, {"mpr-19903.27", 2 << 20, 0xfe575871},
+		{"mpr-19904.28", 2 << 20, 0x57971d7d}, {"mpr-19905.29", 2 << 20, 0x6fa122ee},
+		{"mpr-19906.30", 2 << 20, 0xa5b16dd9}, {"mpr-19907.31", 2 << 20, 0x84a425cd},
+		{"mpr-19908.32", 2 << 20, 0x7702aa7c}, {"mpr-19909.33", 2 << 20, 0x8fca65f9},
+		{"mpr-19910.34", 2 << 20, 0x1ef585e2}, {"mpr-19911.35", 2 << 20, 0xca26a48d},
+		{"mpr-19912.36", 2 << 20, 0xffe000e0}, {"mpr-19913.37", 2 << 20, 0xc003049e},
+		{"mpr-19914.38", 2 << 20, 0x3c21a953}, {"mpr-19915.39", 2 << 20, 0xfd0f2a2b},
+		{"mpr-19916.40", 2 << 20, 0x10b0c52e}, {"mpr-19917.41", 2 << 20, 0x3035833b},
+	}
+	lostwsgaSoundSamples = [2]ROM{{"mpr-19934.22", 4 << 20, 0xc7d8e194}, {"mpr-19935.24", 4 << 20, 0x91c1b618}}
+
 	setsByName = map[string]*Set{
 		"vf3": {
 			Name: "vf3", Title: "Virtua Fighter 3 (Revision D)",
@@ -304,6 +322,15 @@ var (
 			VROM:         bassVROM,
 			SoundPrg:     bassSoundPrg,
 			SoundSamples: bassSoundSamples,
+		},
+		"vs2": {
+			Name: "vs2", Title: "Virtua Striker 2 (Step 2.0)",
+			Stepping: Stepping20, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-20470.20", 1 << 20, 0x2f62b292}, {"epr-20469.19", 1 << 20, 0x9d7521f6}, {"epr-20468.18", 1 << 20, 0xf0f0b6ea}, {"epr-20467.17", 1 << 20, 0x25d7ae73}},
+			BankedCrom:   vs2Banks,
+			VROM:         vs2VROM,
+			SoundPrg:     vs2SoundPrg,
+			SoundSamples: vs2SoundSamples,
 		},
 		"vs215": {
 			Name: "vs215", Title: "Virtua Striker 2 (Step 1.5)", Parent: "vs2",
@@ -464,6 +491,34 @@ var (
 			SoundPrg:     ROM{"epr-19891.21", 512 << 10, 0xc3ecd448},
 			SoundSamples: [2]ROM{{"mpr-19869.22", 4 << 20, 0xea1ef1cc}, {"mpr-19870.24", 4 << 20, 0x49c70296}},
 		},
+		"lostwsga": {
+			Name: "lostwsga", Title: "The Lost World: Jurassic Park (Japan, Revision A)",
+			Stepping: Stepping15, InputMode: InputModeAnalogGun, InitSysP1: AnalogGunInitSysP1, InitAdcLo: AnalogGunInitAdcLo,
+			// 0x1374F4: Sega's original stwbrx copy-loop bug (add r4,r4,r4 -> addi r4,r4,4, matching MAME init_lostwsga).
+			// 0x13B4FC: skip NetBoard 0xC0000000 RAM probe so it does not clobber 53C810A SCNTL0..3.
+			Patches: []CromPatch{
+				{Offset: 0x1374F4, Value: 0x38840004},
+				{Offset: 0x13B4FC, Value: 0x4E800020},
+			},
+			FixedCrom:    [4]ROM{{"epr-19936a.20", 512 << 10, 0x2f1ca664}, {"epr-19937a.19", 512 << 10, 0x9dbf5712}, {"epr-19938a.18", 512 << 10, 0x38afe27a}, {"epr-19939a.17", 512 << 10, 0x8788b939}},
+			BankedCrom:   lostwsgaBanks,
+			VROM:         lostwsgaVROM,
+			SoundPrg:     ROM{"epr-19940.21", 512 << 10, 0xb06ffe5f},
+			SoundSamples: lostwsgaSoundSamples,
+		},
+		"lostwsgp": {
+			Name: "lostwsgp", Title: "The Lost World: Jurassic Park (Location Test)", Parent: "lostwsga",
+			Stepping: Stepping15, InputMode: InputModeAnalogGun, InitSysP1: AnalogGunInitSysP1, InitAdcLo: AnalogGunInitAdcLo,
+			Patches: []CromPatch{
+				{Offset: 0x12DD6C, Value: 0x38840004},
+				{Offset: 0x131D74, Value: 0x4E800020},
+			},
+			FixedCrom:    [4]ROM{{"ic20.20", 512 << 10, 0x50a5fd1d}, {"ic19.19", 512 << 10, 0xacf71d38}, {"ic18.18", 512 << 10, 0xa62df14c}, {"ic17.17", 512 << 10, 0x9e94afdb}},
+			BankedCrom:   lostwsgaBanks,
+			VROM:         lostwsgaVROM,
+			SoundPrg:     ROM{"ic21.21", 512 << 10, 0x78af6bee},
+			SoundSamples: lostwsgaSoundSamples,
+		},
 	}
 )
 
@@ -556,25 +611,37 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		}
 	}
 
-	// Build fixed_crom (8 MiB: banked[0:6 MiB] + 4 x 512 KiB boot/CROM chips at 0x600000).
+	// Build fixed_crom (8 MiB: banked[0:fixedBase] + 4 fixed CROM chips at fixedBase).
+	cromSize := int(s.FixedCrom[0].Size) * 4
+	if cromSize <= 0 || cromSize > int(BankBFixedCromSize) || cromSize%4 != 0 {
+		return nil, fmt.Errorf("model3 set %s has invalid fixed CROM size %d", s.Name, cromSize)
+	}
+	fixedWindow := cromSize
+	if fixedWindow < (2 << 20) {
+		fixedWindow = 2 << 20
+	}
+	fixedBase := int(BankBFixedCromSize) - fixedWindow
 	fixed := make([]byte, BankBFixedCromSize)
-	copy(fixed[:6<<20], banked[:6<<20])
+	copy(fixed[:fixedBase], banked[:fixedBase])
 	for ci, rom := range s.FixedCrom {
+		if rom.Size != s.FixedCrom[0].Size {
+			return nil, fmt.Errorf("model3 set %s has mismatched fixed CROM chip size for %s", s.Name, rom.Name)
+		}
 		data, err := readROM(rom)
 		if err != nil {
 			return nil, err
 		}
 		for i := 0; i < len(data); i += 2 {
-			off := 0x600000 + (i/2)*8 + ci*2
+			off := fixedBase + (i/2)*8 + ci*2
 			fixed[off] = data[i+1]
 			fixed[off+1] = data[i]
 		}
 	}
 	for _, p := range s.Patches {
-		if p.Offset%4 != 0 || uint64(p.Offset)+4 > 0x200000 {
+		if p.Offset%4 != 0 || uint64(p.Offset)+4 > uint64(fixedWindow) {
 			return nil, fmt.Errorf("model3 set %s has invalid CROM patch offset 0x%x", s.Name, p.Offset)
 		}
-		binary.BigEndian.PutUint32(fixed[0x600000+p.Offset:0x600000+p.Offset+4], p.Value)
+		binary.BigEndian.PutUint32(fixed[fixedBase+int(p.Offset):fixedBase+int(p.Offset)+4], p.Value)
 	}
 
 	// Build vrom (32 MiB: 16 x 2 MiB chips, stride=32 chunk=2, NO byte-swap).

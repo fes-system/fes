@@ -4,6 +4,9 @@
 // with runtime resolution switching (e.g. PC/XT CGA 640x200 vs MDA 720x350 vs
 // Hercules 720x348) emit exact-dimension FVI1 frames and matching palettes across
 // 3 x 2 MiB capture slots matching sources/libmister-runtime/src/linux/cpu_hdmi.cpp.
+// Trailer word 1 is {6'd0, height, 4'd0, field, interlaced, width}. Older
+// software that ignored bits 10 and 11 still reads progressive frames, whose
+// writers leave those bits zero.
 module fes_de25_raw_capture_dyn #(
     parameter [27:0] CAPTURE_BASE = 28'h000A0000,
     parameter [27:0] SLOT_WORDS = 28'h00020000,
@@ -24,6 +27,8 @@ module fes_de25_raw_capture_dyn #(
     input  wire [9:0]            frame_height,
     input  wire [LINE_BEAT_BITS-1:0] frame_beats,
     input  wire [META_BITS-1:0]  frame_meta,
+    input  wire                  frame_interlaced,
+    input  wire                  frame_field,
     output reg  [META_BITS-1:0]  active_meta = {META_BITS{1'b0}},
     output reg  [5:0]            pal_beat = 6'd0,
     input  wire [127:0]          pal_data,
@@ -68,6 +73,8 @@ module fes_de25_raw_capture_dyn #(
 
     reg [9:0]  active_width = 10'd0;
     reg [9:0]  active_height = 10'd0;
+    reg        active_interlaced = 1'b0;
+    reg        active_field = 1'b0;
     reg [LINE_BEAT_BITS-1:0] active_beats = BEAT_ZERO;
 
     localparam [3:0]
@@ -169,6 +176,8 @@ module fes_de25_raw_capture_dyn #(
             frame_stamp <= 64'd0;
             active_width <= 10'd0;
             active_height <= 10'd0;
+            active_interlaced <= 1'b0;
+            active_field <= 1'b0;
             active_beats <= BEAT_ZERO;
             active_meta <= {META_BITS{1'b0}};
             state <= ST_INIT_SETUP;
@@ -206,6 +215,8 @@ module fes_de25_raw_capture_dyn #(
                         active_height <= frame_height;
                         active_beats <= frame_beats;
                         active_meta <= frame_meta;
+                        active_interlaced <= frame_interlaced;
+                        active_field <= frame_interlaced && frame_field;
                         frame_valid <= 1'b1;
                         sof_pending <= 1'b1;
                         frame_stamp <= clocks;
@@ -455,7 +466,7 @@ module fes_de25_raw_capture_dyn #(
                             if (eof_valid) begin
                                 avm_address <= active_base + 28'h0001FFFC;
                                 avm_byteenable <= 16'hFFFF;
-                                avm_writedata <= {frame_stamp, 6'd0, active_height, 6'd0, active_width, seq};
+                                avm_writedata <= {frame_stamp, 6'd0, active_height, 4'd0, active_field, active_interlaced, active_width, seq};
                             end else begin
                                 avm_address <= active_base + 28'h0001FFFE;
                                 avm_byteenable <= 16'hFF00;

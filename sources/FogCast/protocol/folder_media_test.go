@@ -39,9 +39,14 @@ func TestFolderMediaTakeADiskInTheFirstDrive(t *testing.T) {
 	if disk, ok := FolderMediaFor(c64, "d64"); !ok || disk.Role != DiskRole || *disk.Unit != C64DiskUnit {
 		t.Fatalf("c64 .d64 = %+v %v", disk, ok)
 	}
-	for _, c := range FolderMedia(folderComputer("example.pc", AtaDiskInterface())) {
-		if c.Role == HardDiskRole {
-			t.Fatalf("a hard disk starts from a games folder: %+v", c)
-		}
+	amiga := folderComputer("example.amiga", PcFloppyInterface(), RuntimeContract{ID: PcFloppyAdfInterfaceID, Major: 1}, AtaDiskInterface())
+	amiga.ABI.Minor = 1
+	if disk, ok := FolderMediaFor(amiga, "adf"); !ok || disk.Role != FloppyRole || disk.Unit == nil || *disk.Unit != PcFloppyUnitA {
+		t.Fatalf("amiga .adf = %+v %v", disk, ok)
+	}
+	pc := folderComputer("example.pc", AtaDiskInterface(), PcFloppyInterface())
+	pc.ABI.Minor = 1
+	for _, c := range FolderMedia(pc) {
+		t.Fatalf("a PC 386 disk starts from a games folder: %+v", c)
 	}
 }

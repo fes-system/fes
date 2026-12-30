@@ -624,7 +624,7 @@ class VerificationBoundaryTests(unittest.TestCase):
             with mock.patch.object(media.cold_build,'git',side_effect=git_output), \
                  mock.patch.object(media.cold_build,'validate',return_value=revisions), \
                  mock.patch.object(media.cold_build,'native_image_mode',return_value='package-only'), \
-                 mock.patch.object(media.cold_build,'selected_packages',return_value=('fes.coleco',)), \
+                 mock.patch.object(media.cold_build,'selected_packages',return_value=('fes.pong',)), \
                  mock.patch.object(media.subprocess,'check_output',return_value='go version test'), \
                  mock.patch.object(media.cold_build,'build_fingerprint',return_value=('image-fingerprint',{})), \
                  mock.patch.object(media.cold_build,'host_fingerprint',return_value=('host-fingerprint',{})), \

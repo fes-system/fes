@@ -479,7 +479,8 @@ func (a *App) settingsBrowseRowsLocked() []SettingsRow {
 func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 	var rows []SettingsRow
 	if a.catalogSvc != nil {
-		rows = append(rows, SettingsRow{ID: "update-all", Label: "Update all compatible", Value: a.settingsUpdateAllValueLocked()})
+		rows = append(rows, SettingsRow{ID: "update-all", Label: "Update all compatible", Value: a.settingsUpdateAllValueLocked(),
+			Description: a.settingsUpdateAllDescriptionLocked()})
 	}
 	rows = append(rows, SettingsRow{ID: "get-more", Label: "Get More", Value: "Browse cores, rooms and themes"})
 	if !a.kitHost {
@@ -498,10 +499,12 @@ func (a *App) settingsUpdatesRowsLocked() []SettingsRow {
 		rows = append(rows, SettingsRow{ID: "experimental-cores", Label: "Experimental cores", Value: value})
 	}
 	if a.kitSoftware != nil {
-		rows = append(rows, SettingsRow{ID: "kit-software", Label: "FES software", Value: a.settingsKitSoftwareValueLocked()})
+		rows = append(rows, SettingsRow{ID: "kit-software", Label: "FES software", Value: a.settingsKitSoftwareValueLocked(),
+			Description: "The menu and everything that runs the cores. It normally updates by itself when FES is idle. Select this row to do it now. Cores update separately."})
 	}
 	if a.osImage != nil {
-		rows = append(rows, SettingsRow{ID: "os-image", Label: "System image", Value: a.settingsOSImageValueLocked()})
+		rows = append(rows, SettingsRow{ID: "os-image", Label: "System image", Value: a.settingsOSImageValueLocked(),
+			Description: "The Linux system underneath FES. It updates separately from FES software and cores, and restarts FES."})
 	}
 	if v := settingsVersionsValue(); v != "" {
 		rows = append(rows, SettingsRow{ID: "update-versions", Label: "System & software", Value: v})
@@ -861,6 +864,11 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "open system shell", "Local console (no SSH/network)", leave)
 	case "storage-space", "storage-media", "storage-page":
 		return backWord(kind) + " " + leave
+	case "storage-favorite-copies":
+		if a.storage.copies != nil && a.storage.copies.Enabled {
+			return settingsActionHint(kind, "stop copying favourites", "", leave)
+		}
+		return settingsActionHint(kind, "copy favourites to the card", "", leave)
 	case "storage-page-pin":
 		if a.storage.page.PINRequired != nil && *a.storage.page.PINRequired {
 			return settingsActionHint(kind, "turn the PIN off", "", leave)
@@ -882,6 +890,12 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsActionHint(kind, "expand data partition", "", leave)
 		}
 		return backWord(kind) + " " + leave
+	}
+	if strings.HasPrefix(id, storageSavedRowPrefix) {
+		if a.settingsConfirm == id {
+			return settingsActionHint(kind, "delete this program", "Up/Down cancel", leave)
+		}
+		return settingsActionHint(kind, "delete", "", leave)
 	}
 	return settingsDefaultHint(kind, leave)
 }

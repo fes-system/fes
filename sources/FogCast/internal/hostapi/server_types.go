@@ -7,8 +7,11 @@ import (
 )
 
 type gameResult struct {
-	ID                 string              `json:"id"`
-	Title              string              `json:"title"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// FileName is a scanned game's file name in its games folder, so two
+	// copies of one game in two folders can be told apart.
+	FileName           string              `json:"file_name,omitempty"`
 	System             protocol.System     `json:"system"`
 	CoreID             string              `json:"core_id,omitempty"`
 	ArcadeCore         string              `json:"arcade_core,omitempty"` // the core an arcade game's MRA names
@@ -53,6 +56,10 @@ type gameResult struct {
 	FirmwareReady      bool                `json:"firmware_ready,omitempty"`
 	// SlotExpansions lists a multi-socket title's selected cards and readiness.
 	SlotExpansions []protocol.SlotExpansionStatus `json:"slot_expansions,omitempty"`
+	// FavoriteCopy is where a favourite's copy on the card stands
+	// (fogcast.FavoriteCopy), set for a single game only.
+	FavoriteCopy        string `json:"favorite_copy,omitempty"`
+	FavoriteCopyPercent int    `json:"favorite_copy_percent,omitempty"`
 	// ReadyHere is set only when a mesh execute session is installed.
 	// Nil omits the field and leaves Phase 0 composition Ready.
 	ReadyHere  *bool  `json:"ready_here,omitempty"`

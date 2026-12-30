@@ -22,6 +22,7 @@ version = 1
 "fes.gamepad.analog" = 1
 "fes.joystick.keyboard-matrix" = 1
 "fes.media.pc-floppy-adf" = 1
+"fes.media.pc-floppy-tracks" = 1
 "fes.media.spectrum-disk-plus3" = 1
 "fes.media.spectrum-disk-trdos" = 1
 "fes.media.spectrum-snapshot" = 1

@@ -292,6 +292,27 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 		t.Fatalf("pc-floppy-adf without drives got %s want unsupported_interface", got)
 	}
 
+	// fes.media.pc-floppy-tracks lets those drives take raw tracks too. It is
+	// optional, adds no capability and needs fes.media.pc-floppy-adf.
+	tracks := adf
+	tracks.Interfaces = append(slices.Clone(adf.Interfaces), corepackage.Interface{ID: protocol.PcFloppyTracksInterfaceID, Major: 1})
+	if err := CheckDE25StandardComputerContract(tracks); err != nil {
+		t.Fatalf("pc-floppy-tracks: %v", err)
+	}
+	if _, tracksCaps, ok := DE25StandardCoreDescriptorCapabilities(tracks); !ok || tracksCaps != caps {
+		t.Fatalf("pc-floppy-tracks capabilities %#x, want %#x", tracksCaps, caps)
+	}
+	for _, bad := range [][]corepackage.Interface{
+		append(slices.Clone(adf.Interfaces), corepackage.Interface{ID: protocol.PcFloppyTracksInterfaceID, Major: 1, Required: true}),
+		append(slices.Clone(pcp5.Interfaces), corepackage.Interface{ID: protocol.PcFloppyTracksInterfaceID, Major: 1}),
+	} {
+		d := adf
+		d.Interfaces = bad
+		if got := ErrorCode(CheckDE25StandardComputerContract(d)); got != "unsupported_interface" {
+			t.Fatalf("pc-floppy-tracks got %s want unsupported_interface", got)
+		}
+	}
+
 	// fes.fabric.de25-ata-paged-large raises the paged disk's limit. It is
 	// optional, adds no capability and needs the paged disk.
 	large := pcp5
@@ -367,6 +388,52 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 	lowCdABI.ABI.Minor = 0
 	if got := ErrorCode(CheckDE25StandardComputerContract(lowCdABI)); got != "unsupported_abi" {
 		t.Fatalf("atapi-cd with ABI 1.0 got %s want unsupported_abi", got)
+	}
+
+	// fes.fabric.de25-model3-loader admission on Format 2 and Format 6 packages.
+	m3Base := func(format int64) corepackage.Descriptor {
+		ifaces := make([]corepackage.Interface, 0, len(de25StandardShell)+3)
+		for _, s := range de25StandardShell {
+			ifaces = append(ifaces, corepackage.Interface{ID: s.ID, Major: int64(s.Major), Minor: int64(s.Minor), Required: s.Required})
+		}
+		ifaces = append(ifaces,
+			corepackage.Interface{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25Model3LoaderInterfaceID, Major: 1, Minor: 0, Required: true},
+		)
+		return corepackage.Descriptor{
+			Format: format,
+			Core:   corepackage.Core{ID: protocol.Model3Core, Name: "Sega Model 3", Version: "1.0.0", Description: "Model 3"},
+			Target: corepackage.Target{
+				Platform:           de25gen.De25NanoProgrammingPlatform,
+				Device:             de25gen.De25NanoProgrammingDevice,
+				ProgrammingProfile: DE25LinuxComputerProfile,
+			},
+			Payload:    corepackage.Payload{File: "core.rbf", Size: 1024, SHA256: strings.Repeat("a", 64)},
+			ABI:        corepackage.Contract{ID: c.FesComputerABIID, Major: 1, Minor: 0},
+			Interfaces: ifaces,
+			Build: corepackage.Build{
+				ID:           "0123456789abcdef0123456789abcdef",
+				Repository:   "https://example.invalid/fes.git",
+				Revision:     strings.Repeat("b", 40),
+				RecipeSHA256: strings.Repeat("c", 64),
+				Toolchain:    "quartus-pro 26.3",
+			},
+		}
+	}
+	for _, format := range []int64{2, 6} {
+		desc := m3Base(format)
+		if !DeclaresDE25Model3Loader(desc) || !protocol.DeclaresModel3(desc) {
+			t.Fatalf("format %d Model 3 descriptor not recognized", format)
+		}
+		if err := CheckDE25StandardComputerContract(desc); err != nil {
+			t.Fatalf("CheckDE25StandardComputerContract(model3 format %d) failed: %v", format, err)
+		}
+	}
+	noWinM3 := m3Base(2)
+	noWinM3.Interfaces = append(noWinM3.Interfaces[:len(noWinM3.Interfaces)-2], noWinM3.Interfaces[len(noWinM3.Interfaces)-1])
+	if got := ErrorCode(CheckDE25StandardComputerContract(noWinM3)); got != "unsupported_interface" {
+		t.Fatalf("model3 without HPS window got %s want unsupported_interface", got)
 	}
 }
 

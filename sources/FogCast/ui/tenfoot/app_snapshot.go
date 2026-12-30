@@ -344,10 +344,6 @@ func (a *App) detailPlayLocked() rooms.Destination {
 			d.Status = "Set up Nintendo DS"
 			d.Action = "Choose an installed core and the card's save size."
 		}
-		if a.session.State == "active" && a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID && a.colecoSessionLocked() && d.Confirm() == rooms.ConfirmLaunch {
-			d.Status = colecoRunningDestinationStatus
-			d.Action = colecoRunningDestinationAction
-		}
 		return d
 	case a.room != nil:
 		return a.roomDestinationLocked()

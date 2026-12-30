@@ -422,7 +422,7 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 	a, b := stage(1474560, 1), stage(1228800, 2)
 	machine := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{
 		{Unit: protocol.PcFloppyUnitA, SHA256: a}, {Unit: protocol.PcFloppyUnitB, SHA256: b, WriteProtected: true}}}
-	requests, err := r.resolveStagedFloppies(machine, false)
+	requests, err := r.resolveStagedFloppies(machine, protocol.PcDisks)
 	if err != nil || len(requests) != 2 || requests[0].Path != r.diskImagePath(a) || requests[0].Size != 1474560 ||
 		requests[0].DataRoot != MediaDataRoot || requests[1].Unit != 2 || !requests[1].WriteProtected || !requests[1].valid() {
 		t.Fatal(requests, err)
@@ -430,7 +430,7 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 	// Formats under the hard disk's 1 MiB minimum stage and resolve too.
 	small := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{
 		{Unit: protocol.PcFloppyUnitA, SHA256: stage(737280, 3)}, {Unit: protocol.PcFloppyUnitB, SHA256: stage(368640, 4)}}}
-	if requests, err := r.resolveStagedFloppies(small, false); err != nil || len(requests) != 2 ||
+	if requests, err := r.resolveStagedFloppies(small, protocol.PcDisks); err != nil || len(requests) != 2 ||
 		requests[0].Size != 737280 || requests[1].Size != 368640 {
 		t.Fatal(requests, err)
 	}
@@ -441,23 +441,23 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 	}
 	// A: cannot read the 1.2M disk, and an unstaged disk is refused.
 	wrong := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{{Unit: protocol.PcFloppyUnitA, SHA256: b}}}
-	if _, err := r.resolveStagedFloppies(wrong, false); err == nil || !strings.Contains(err.Message, "put it in B:") {
+	if _, err := r.resolveStagedFloppies(wrong, protocol.PcDisks); err == nil || !strings.Contains(err.Message, "put it in B:") {
 		t.Fatal(err)
 	}
 	absent := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{{Unit: protocol.PcFloppyUnitA, SHA256: strings.Repeat("9", 64)}}}
-	if _, err := r.resolveStagedFloppies(absent, false); err == nil {
+	if _, err := r.resolveStagedFloppies(absent, protocol.PcDisks); err == nil {
 		t.Fatal("unstaged floppy resolved")
 	}
 	// An Amiga's drives both read an ADF and no PC disk, and a PC's read no ADF.
 	adf := stage(int(protocol.AdfBytes), 5)
 	amiga := &protocol.LibraryMachineBinding{GameID: "workbench", Floppies: []protocol.StagedFloppy{{Unit: protocol.PcFloppyUnitB, SHA256: adf}}}
-	if requests, err := r.resolveStagedFloppies(amiga, true); err != nil || len(requests) != 1 || !requests[0].valid() {
+	if requests, err := r.resolveStagedFloppies(amiga, protocol.AdfDisks); err != nil || len(requests) != 1 || !requests[0].valid() {
 		t.Fatal(requests, err)
 	}
-	if _, err := r.resolveStagedFloppies(amiga, false); err == nil {
+	if _, err := r.resolveStagedFloppies(amiga, protocol.PcDisks); err == nil {
 		t.Fatal("ADF resolved for a PC drive")
 	}
-	if _, err := r.resolveStagedFloppies(small, true); err == nil {
+	if _, err := r.resolveStagedFloppies(small, protocol.AdfDisks); err == nil {
 		t.Fatal("PC disk resolved for an Amiga drive")
 	}
 	// A staged copy that no longer matches its digest is removed.
@@ -465,7 +465,7 @@ func TestStagedFloppiesResolveFromTheKitStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	corrupt := &protocol.LibraryMachineBinding{GameID: "msdos-622", Floppies: []protocol.StagedFloppy{{Unit: protocol.PcFloppyUnitA, SHA256: a}}}
-	if _, err := r.resolveStagedFloppies(corrupt, false); err == nil || err.Message != protocol.StagedFloppyCorruptMessage {
+	if _, err := r.resolveStagedFloppies(corrupt, protocol.PcDisks); err == nil || err.Message != protocol.StagedFloppyCorruptMessage {
 		t.Fatal(err)
 	}
 	if _, staged := r.stagedDiskImage(a); staged {

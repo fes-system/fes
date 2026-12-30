@@ -53,6 +53,8 @@ GENERATED = (
     ('emit-go', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_ata_paged.go'),
     ('emit-go', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_pc386_atapi_cd.go'),
     ('emit-go', 'packages/fabric/fes_fabric_pc386_mpu401.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_pc386_mpu401.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_pc386_net.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_pc386_net.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_model3_loader.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_model3_loader.go'),
     ('emit-go', 'packages/programming/de25_nano.yaml', 'FES', 'platform/embedded/fesos/runtimeadmission/de25generated/de25_nano_programming.go'),
     ('emit-go', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_scanout.go'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_scanout.hpp'),
@@ -92,7 +94,6 @@ GENERATED = (
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_hps_mailbox.yaml', 'misteross', 'boards/de25nano/hps/generated/fes_de25_mailbox.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_hps_mailbox.yaml', 'misteross', 'boards/de25nano/hps/generated/fes_de25_mailbox.hpp'),
     ('emit-verilog', 'packages/fabric/fes_fabric_video_raster_rgb888.yaml', 'misteross', 'cores/fes-common/generated/fes_video_part.vh'),
-    ('emit-verilog', 'packages/fabric/fes_fabric_video_native_pixels.yaml', 'misteross', 'cores/fes-common/generated/fes_native_video.vh'),
     ('emit-verilog', 'packages/fabric/fes_fabric_atari_st_bus.yaml', 'misteross', 'cores/fes-common/generated/fes_atari_st_bus.vh'),
     ('emit-verilog', 'packages/fabric/fes_fabric_pcxt_isa.yaml', 'misteross', 'cores/fes-common/generated/fes_pcxt_isa.vh'),
     ('emit-verilog', 'packages/fabric/fes_fabric_video_display_plane.yaml', 'misteross', 'cores/fes-common/generated/fes_display_plane.vh'),
@@ -104,7 +105,6 @@ GENERATED = (
     ('emit-verilog', 'packages/abi/fes_simple_game.yaml', 'misteross', 'cores/fes-pong/generated/fes_gp.vh'),
     ('emit-cpp', 'packages/abi/fes_simple_computer.yaml', 'libmister-runtime', 'src/native/generated/fes_simple_computer.hpp'),
     ('emit-go', 'packages/abi/fes_simple_computer.yaml', 'FogCast', 'protocol/internal/generated/fes_simple_computer.go'),
-    ('emit-verilog', 'packages/abi/fes_simple_computer.yaml', 'misteross', 'cores/fes-coleco/generated/fes_simple_computer.vh'),
     ('emit-cpp', 'packages/programming/de10_nano.yaml', 'libmister-runtime', 'src/native/generated/de10_nano_programming.hpp'),
     ('emit-cpp', 'packages/programming/de25_nano.yaml', 'libmister-runtime', 'src/native/generated/de25_nano_programming.hpp'),
     ('emit-cpp', 'packages/abi/fes_computer.yaml', 'libmister-runtime', 'src/native/generated/fes_computer.hpp'),
@@ -197,22 +197,23 @@ def _pc_floppy_formats(sources: dict[str, Path]) -> int:
     """The fes.media.pc-floppy formats are written out in three places that must agree.
 
     The runtime's drive table (size, geometry, drives), its admitted sizes and
-    FogCast's table (size, geometry, A:, B:, Amiga). fes_computer.yaml carries only
+    FogCast's table (size, geometry, A:, B:, ADF, tracks). fes_computer.yaml carries only
     scalars, so the table is not generated.
     """
     runtime = sources['libmister-runtime']
     hardware = (runtime / 'src/native/hardware.cpp').read_text()
     table = re.search(r'kPc386FloppyFormats\[\] = \{(.*?)\};', hardware, re.S)
-    drives = {'kDriveA': (True, False, False), 'kDriveB': (False, True, False), 'kDrivesAdf': (False, False, True),
-              '0': (False, False, False)}
+    drives = {'kDriveA': (True, False, False, False), 'kDriveB': (False, True, False, False), 'kDrivesAdf': (False, False, True, False),
+              'kDrivesTracks': (False, False, False, True), '0': (False, False, False, False)}
     native = [(int(b), int(c), int(h), int(s), *drives[d]) for b, c, h, s, d in
-              re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (kDriveA|kDriveB|kDrivesAdf|0)\}', table.group(1))] if table else []
+              re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (kDriveA|kDriveB|kDrivesAdf|kDrivesTracks|0)\}', table.group(1))] if table else []
     admitted = re.search(r'PcFloppySizeAdmitted.*?\{([^}]*)\}', (runtime / 'src/native/media_data.hpp').read_text(), re.S)
     sizes = [int(v) for v in re.findall(r'(\d+)u', admitted.group(1))] if admitted else []
     go = (sources['FogCast'] / 'protocol/pc_floppy.go').read_text()
     go_table = re.search(r'pcFloppyFormats = \[\]PcFloppyFormat\{(.*?)\n\}', go, re.S)
-    fogcast = [(int(b), int(c), int(h), int(s), a == 'true', bb == 'true', adf == 'true') for b, c, h, s, a, bb, adf in
-               re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (true|false), (true|false), (true|false)\}', go_table.group(1))] if go_table else []
+    fogcast = [(int(b), int(c), int(h), int(s), a == 'true', bb == 'true', adf == 'true', tracks == 'true')
+               for b, c, h, s, a, bb, adf, tracks in
+               re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (true|false), (true|false), (true|false), (true|false)\}', go_table.group(1))] if go_table else []
     if not native or native != fogcast:
         raise ValueError('pc386 floppy formats differ between libmister-runtime hardware.cpp and FogCast protocol/pc_floppy.go')
     if sizes != [row[0] for row in native]:

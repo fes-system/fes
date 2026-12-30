@@ -4,7 +4,7 @@
 module fes_dreamcast_frame_export (
     input  logic clk, reset, hold,
     output logic window_idle,
-    input  logic frame_start, fb_enable, scanout_239_enable,
+    input  logic frame_start, fb_enable, scanout_239_enable, field_number,
     input  logic [1:0] fb_depth,
     input  logic [29:0] fb_size,
     input  logic [23:0] fb_address,
@@ -35,6 +35,7 @@ module fes_dreamcast_frame_export (
     logic [31:0] sequence_number;
     logic [31:0] format_magic;
     logic expand555;
+    logic interlaced_sticky, saw_field, prev_field, stable_field, latched_interlaced, latched_field;
     logic [8:0] source_rows, output_rows, row;
     logic [7:0] row_beats, column;
     logic double_stride;
@@ -149,7 +150,9 @@ module fes_dreamcast_frame_export (
                 avm_address = slot_base + SIGNATURE_BEAT;
                 avm_writedata[31:0] = format_magic;
             end
-            GEOMETRY: avm_writedata[63:32] = {7'd0, output_rows, narrow_row ? 16'd320 : 16'd640};
+            GEOMETRY: avm_writedata[63:32] = {6'd0, 1'b0, output_rows, 4'd0,
+                                              latched_interlaced && latched_field, latched_interlaced,
+                                              narrow_row ? 10'd320 : 10'd640};
             COMMIT: avm_writedata[31:0] = sequence_number;
             default: begin end
         endcase
@@ -180,6 +183,12 @@ module fes_dreamcast_frame_export (
             sequence_number <= 1;
             capture_fault <= 0;
             source_expired <= 0;
+            interlaced_sticky <= 0;
+            saw_field <= 0;
+            prev_field <= 0;
+            stable_field <= 0;
+            latched_interlaced <= 0;
+            latched_field <= 0;
         end else begin
             capture_fault <= 0;
             if (field_ended) source_expired <= 1;
@@ -194,6 +203,34 @@ module fes_dreamcast_frame_export (
                 IDLE: if (scanout_latch) begin
                     source_expired <= 0;
                     expand555 <= fb_depth == 2'd0;
+                    // Keep Dreamcast scanout line-doubling unchanged. CPU HDMI
+                    // still receives each ~240-line field; stamp interlaced
+                    // only after a woven stride or a field_number toggle so
+                    // 240p stays progressive.
+                    latched_field <= field_number;
+                    // 240p can stay in field_mode with a linear stride. Clear
+                    // sticky interlace after two progressive captures so a
+                    // single dropped 480i field does not look like 240p.
+                    latched_interlaced <= field_mode && (woven ||
+                        (saw_field && field_number != prev_field) ||
+                        (interlaced_sticky && !(saw_field && !woven &&
+                                                field_number == prev_field && stable_field)));
+                    if (!field_mode) begin
+                        interlaced_sticky <= 0;
+                        saw_field <= 0;
+                        stable_field <= 0;
+                    end else begin
+                        if (woven || (saw_field && field_number != prev_field)) begin
+                            interlaced_sticky <= 1;
+                            stable_field <= 0;
+                        end else if (saw_field && !woven && field_number == prev_field) begin
+                            if (stable_field)
+                                interlaced_sticky <= 0;
+                            stable_field <= 1;
+                        end
+                        prev_field <= field_number;
+                        saw_field <= 1;
+                    end
                     format_magic <= packed16 ? 32'h36355646 : bgr888 ? 32'h34325646 : 32'h31435646;
                     source_rows <= last_source_row[8:0] + 9'd1;
                     output_rows <= field_mode ? 9'd240 : 9'd480;

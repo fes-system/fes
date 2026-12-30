@@ -43,7 +43,10 @@ type Query struct {
 	CoreIDs   []string
 	// CoreGameIDs are games CoreIDs also keeps though they have no core
 	// entry: the arcade games of those cores.
-	CoreGameIDs    []string
+	CoreGameIDs []string
+	// CoreSystems are systems whose games CoreIDs also keeps: the scanned
+	// folder games those cores play, which have no core entry.
+	CoreSystems    []protocol.System
 	CoreEntryKind  string
 	Collection     string
 	Region         string
@@ -108,6 +111,13 @@ func NormalizeQuery(query Query) (Query, error) {
 		}
 	}
 	query.CoreIDs = coreIDs
+	coreSystems := make([]protocol.System, 0, len(query.CoreSystems))
+	for _, system := range query.CoreSystems {
+		if system = protocol.System(strings.TrimSpace(string(system))); system != "" {
+			coreSystems = append(coreSystems, system)
+		}
+	}
+	query.CoreSystems = coreSystems
 	switch query.CoreEntryKind {
 	case "", "machine", "title":
 	default:
