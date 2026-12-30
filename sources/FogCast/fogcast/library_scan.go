@@ -46,6 +46,10 @@ type LibraryScanStatus struct {
 	// LibraryRevision moves when a scan adds, updates or loses games, also
 	// while it is still reading a folder, or a game is removed. It does not move for a scan that found no change.
 	LibraryRevision int64 `json:"library_revision"`
+	// Listing is set while FES lists a games place for the first time: folders
+	// it finds there are still to come. ListingFiles are the files listed so far.
+	Listing      bool `json:"listing,omitempty"`
+	ListingFiles int  `json:"listing_files,omitempty"`
 }
 
 // LibraryFolderSuggestion describes an existing directory that matches a
@@ -366,6 +370,14 @@ func (s *Service) recordSyncScanStatus(report catalog.ScanReport) {
 // LibraryScanStatus returns the current async scan status, or projects the
 // latest synchronous ScanReport if no async scan has run in this process.
 func (s *Service) LibraryScanStatus() LibraryScanStatus {
+	status := s.libraryScanStatus()
+	if s.gamesPlaces != nil {
+		status.Listing, status.ListingFiles = s.gamesPlaces.firstListing()
+	}
+	return status
+}
+
+func (s *Service) libraryScanStatus() LibraryScanStatus {
 	s.scanStatusMu.Lock()
 	revision := s.libraryRevision
 	if s.scanStatus.Generation > 0 {

@@ -99,6 +99,21 @@ local LAZY_GROUND = {
 -- from them only when they change.
 M.generation = 0
 local list = {}
+
+-- art with the catalog icon of the first of these models that has one.
+local function art_for(variants, art)
+  for _, variant in ipairs(variants) do
+    if variant.icon then
+      local copy = {}
+      for k, v in pairs(art) do copy[k] = v end
+      copy.core_icon = variant.id
+      copy.core_icon_digest = variant.icon
+      return setmetatable(copy, getmetatable(art))
+    end
+  end
+  return art
+end
+
 local function build_list()
   M.generation = M.generation + 1
   for i = #list, 1, -1 do list[i] = nil end
@@ -107,18 +122,7 @@ local function build_list()
     if not art then
       art = setmetatable({ mark = family.variants[1].mark, short = family.label, ground_key = family.id }, LAZY_GROUND)
     end
-    -- The family draws the catalog icon of its first model that has one.
-    for _, variant in ipairs(family.variants) do
-      if variant.icon then
-        local copy = {}
-        for k, v in pairs(art) do copy[k] = v end
-        copy.core_icon = variant.id
-        copy.core_icon_digest = variant.icon
-        art = setmetatable(copy, getmetatable(art))
-        break
-      end
-    end
-    list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, arcade = family.arcade, art = art }
+    list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, arcade = family.arcade, art = art_for(family.variants, art) }
   end
 end
 build_list()
@@ -261,6 +265,8 @@ end
 
 -- What a library scan is doing for some systems: whether it still reads
 -- their games folders, the files it has read there and the games it found.
+-- While FES lists a games place for the first time, any system's folder may
+-- still turn up there.
 function M.scan_of(scan, played)
   local looking, checked, found = false, 0, 0
   for _, id in ipairs(played or {}) do
@@ -269,6 +275,9 @@ function M.scan_of(scan, played)
       if scan.running and (row.state == "scanning" or row.state == "waiting") then looking = true end
       checked, found = checked + (row.checked or 0), found + (row.games or 0)
     end
+  end
+  if scan and scan.listing and played and played[1] then
+    looking, checked = true, math.max(checked, scan.listing_files or 0)
   end
   return looking, checked, found
 end
@@ -428,6 +437,31 @@ function M.on_kit()
   return n
 end
 
+-- Installed models of the families with more than one: core_id -> true.
+-- extras_changed reads them from the kit's shelf and keeps them while a
+-- reload is reading, so the wall does not fold a family's tiles together and
+-- lose the selected one. M.models_generation counts the changes.
+local installed = {}
+M.models_generation = 0
+
+-- installed_models lists a family's installed models once there are two or
+-- more, each as an entry of its own, so the systems wall shows each by its
+-- own name; nil when the family's one tile does. The models share their
+-- games, so the entries keep the family's id and with it its game count.
+function M.installed_models(f)
+  if not f.variants[2] then return nil end
+  local out = {}
+  for _, v in ipairs(f.variants) do
+    if installed[v.id] then out[#out + 1] = v end
+  end
+  if not out[2] then return nil end
+  for i, v in ipairs(out) do
+    local art = { mark = v.mark, short = v.model or v.mark, ground = f.art.ground }
+    out[i] = { id = f.id, label = v.label or v.model or v.mark, variants = { v }, arcade = f.arcade, art = art_for({ v }, art) }
+  end
+  return out
+end
+
 -- Dynamic console/arcade cores from kit.cores outside systems.family_by_core.
 function M.extra_cores()
   local consoles, arcades = {}, {}
@@ -493,14 +527,20 @@ local function families_added()
 end
 
 -- extras_changed bumps M.generation when the cores extra_cores lists
--- changed, which is rare: most kit answers change readiness only.
-local extras_seen = ""
+-- changed, which is rare: most kit answers change readiness only. A change
+-- of installed models bumps M.models_generation.
+local extras_seen, models_seen = "", ""
 local function extras_changed()
-  local ids = {}
+  local ids, models = {}, {}
   if kit_rows then
     local fb = systems.family_by_core
     for core_id, r in pairs(kit_rows) do
-      if not fb[core_id] then ids[#ids + 1] = core_id .. "\1" .. (r.name or "") .. "\1" .. tostring(r.launchable) .. "\1" .. (r.needs or "") .. "\1" .. (r.block or "") end
+      local family = fb[core_id]
+      if not family then
+        ids[#ids + 1] = core_id .. "\1" .. (r.name or "") .. "\1" .. tostring(r.launchable) .. "\1" .. (r.needs or "") .. "\1" .. (r.block or "")
+      elseif family.variants[2] and r.needs ~= "unavailable" then
+        models[#models + 1] = core_id
+      end
     end
     table.sort(ids)
   end
@@ -508,6 +548,16 @@ local function extras_changed()
   if seen ~= extras_seen then
     extras_seen = seen
     M.generation = M.generation + 1
+  end
+  -- A failed read says nothing about what is installed.
+  if not kit_rows or kit_error then return end
+  table.sort(models)
+  seen = table.concat(models, "\0")
+  if seen ~= models_seen then
+    models_seen = seen
+    installed = {}
+    for _, id in ipairs(models) do installed[id] = true end
+    M.models_generation = M.models_generation + 1
   end
 end
 

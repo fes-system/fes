@@ -100,7 +100,9 @@ shoulder buttons that are not Back / Home / Settings are passed through:
 
 Home's family tiles open their system view; they do not launch a
 core. X on Home's GAMES tab, and in a system view's games list, jumps to
-the next letter. Confirm on a game or a Continue title starts it. Up from Home's top row
+the next letter. Search games in a system view's Y menu, or Confirm on the
+search field over a long list, opens the on-screen keys; B there deletes, and
+over the results it clears the search. Confirm on a game or a Continue title starts it. Up from Home's top row
 reaches the header. In the v1 release scope, Settings is the only Home header
 route and Back at the Home root keeps Home open. Show all cores adds the
 Library and Systems routes. Library Down

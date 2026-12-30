@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/fogcast"
@@ -15,6 +16,7 @@ import (
 )
 
 type fakeGamesPlaces struct {
+	chosen    []protocol.System
 	places    []fogcast.GamesPlace
 	drives    []usbgames.Drive
 	forgotten []string
@@ -55,7 +57,7 @@ func (f *fakeGamesPlaces) SystemBIOSFiles(protocol.System, protocol.SystemBIOSPa
 }
 
 func (f *fakeGamesPlaces) ListGamesPlaces() (fogcast.GamesPlaces, error) {
-	return fogcast.GamesPlaces{Places: f.places, Offers: []string{}}, nil
+	return fogcast.GamesPlaces{Places: f.places, Offers: []string{}, Chosen: f.chosen}, nil
 }
 
 func (f *fakeGamesPlaces) AddGamesPlace(path string) (fogcast.GamesPlaces, error) {
@@ -63,7 +65,8 @@ func (f *fakeGamesPlaces) AddGamesPlace(path string) (fogcast.GamesPlaces, error
 		return fogcast.GamesPlaces{}, fogcast.ErrGamesPlace
 	}
 	f.places = append(f.places, fogcast.GamesPlace{Path: path, State: "waiting", Systems: []fogcast.GamesPlaceMatched{
-		{MatchedFolder: systems.MatchedFolder{System: "nes", Path: "NES", Files: 3}, RootID: "library-nes"}}})
+		{MatchedFolder: systems.MatchedFolder{System: "nes", Path: "NES", Files: 3}, RootID: "library-nes"}},
+		Left: []systems.LeftFolder{{Path: "Mixed"}}})
 	return f.ListGamesPlaces()
 }
 
@@ -75,15 +78,34 @@ func (f *fakeGamesPlaces) RemoveGamesPlace(_ context.Context, path string) error
 	return nil
 }
 
+func (f *fakeGamesPlaces) ScanGamesPlace(_ context.Context, path string) error {
+	if len(f.places) == 0 || f.places[0].Path != path {
+		return fogcast.ErrUnknownGamesPlace
+	}
+	f.places[0].State = "listing"
+	return nil
+}
+
+func (f *fakeGamesPlaces) IgnoreGamesFolder(path string) error {
+	f.places[0].Left = slices.DeleteFunc(f.places[0].Left, func(left systems.LeftFolder) bool { return f.places[0].Path+"/"+left.Path == path })
+	return nil
+}
+
+func (f *fakeGamesPlaces) SetGamesFoldersAutomatic(_ context.Context, system protocol.System, automatic bool) error {
+	if system != "nes" {
+		return fogcast.ErrGamesSystem
+	}
+	f.chosen = nil
+	if !automatic {
+		f.chosen = []protocol.System{system}
+	}
+	return nil
+}
+
 func gamesPlacesClient(t *testing.T, service any) *hostclient.Client {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/library/places", func(w http.ResponseWriter, r *http.Request) { handleGamesPlaces(w, r, service) })
-	mux.HandleFunc("GET /api/v1/library/usb-drives", func(w http.ResponseWriter, r *http.Request) { handleUSBGameDrives(w, r, service) })
-	mux.HandleFunc("POST /api/v1/library/usb-drives/{id}", func(w http.ResponseWriter, r *http.Request) { handleUseUSBGameDrive(w, r, service) })
-	mux.HandleFunc("DELETE /api/v1/library/usb-drives/{id}", func(w http.ResponseWriter, r *http.Request) { handleForgetUSBGameDrive(w, r, service) })
-	mux.HandleFunc("GET /api/v1/library/browse", func(w http.ResponseWriter, r *http.Request) { handleBrowseGamesFolder(w, r, service) })
-	mux.HandleFunc("GET /api/v1/library/bios-folders", func(w http.ResponseWriter, r *http.Request) { handleBIOSFolders(w, r, service) })
+	registerGamesPlaces(mux, service)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	return hostclient.NewClient(server.URL, server.Client())
@@ -154,6 +176,24 @@ func TestGamesPlacesAreAddedListedAndRemoved(t *testing.T) {
 	}
 	if err := client.RemoveGamesPlace(ctx, "/other"); status(err) != http.StatusNotFound {
 		t.Errorf("removing another folder: %v", err)
+	}
+	if list, err := client.ScanGamesPlace(ctx, drive); err != nil || list.Places[0].State != "listing" {
+		t.Errorf("scan: %+v %v", list, err)
+	}
+	if _, err := client.ScanGamesPlace(ctx, "/other"); status(err) != http.StatusNotFound {
+		t.Errorf("scanning another folder: %v", err)
+	}
+	if list, err := client.IgnoreGamesFolder(ctx, drive+"/Mixed"); err != nil || len(list.Places[0].Left) != 0 {
+		t.Errorf("ignore: %+v %v", list, err)
+	}
+	if list, err := client.SetGamesFoldersAutomatic(ctx, "nes", false); err != nil || !slices.Equal(list.Chosen, []string{"nes"}) {
+		t.Errorf("chosen: %+v %v", list, err)
+	}
+	if list, err := client.SetGamesFoldersAutomatic(ctx, "nes", true); err != nil || len(list.Chosen) != 0 {
+		t.Errorf("automatic: %+v %v", list, err)
+	}
+	if _, err := client.SetGamesFoldersAutomatic(ctx, "nope", true); status(err) != http.StatusBadRequest {
+		t.Errorf("an unknown system: %v", err)
 	}
 	if err := client.RemoveGamesPlace(ctx, drive); err != nil {
 		t.Fatal(err)

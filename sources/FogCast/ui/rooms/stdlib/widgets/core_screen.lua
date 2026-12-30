@@ -7,6 +7,7 @@
 return function()
 local systems = require "systems"
 local families = require "families"
+local search_keys = require "search_keys"
 local selected_core = room.initial_core_id or ""
 
 local nav = store.get("navigation", {})
@@ -132,6 +133,8 @@ local games = {}
 --   built_in: core id -> true when the host fills its firmware; nil until
 --     the host answers a hardware read
 local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = {}, letters = {}, seek = nil, row_at = {}, generation = 0}
+-- games_folders opens Settings › Games folders on this model's systems.
+lst.games_folders = function() library.games_folders(spec().systems or {}) end
 -- cart_systems is the systems whose scanned cartridges the selected model
 -- lists: set only for a kit core that boots one cartridge image. Its games
 -- are the library's rows of those systems (the folders the kit scans), not
@@ -151,13 +154,25 @@ lst.cart_systems = function()
   local played = spec().systems
   return (played and played[1]) and played or nil
 end
+-- The search of the list, also in lst:
+--   query: the search text as typed; asked: the text the list was read
+--     with, "" for every title. query_due is when a changed text is next
+--     looked up (a pause in typing)
+--   typing, key_i: whether the on-screen keys are up, and the focused key
+--   searchable: true once the model has more titles than the screen shows
+--   before: the game under the cursor when the search began
+lst.query, lst.asked, lst.query_due, lst.before = "", "", nil, nil
+lst.typing, lst.key_i, lst.searchable = false, 1, false
+-- has_titles is true when the model has games, also while a search of them
+-- finds none.
+lst.has_titles = function() return lst.asked ~= "" or (lst.title_total or 0) > 0 end
 -- package_core is the selected model's installed kit core when it starts
 -- on its own: no library entry names it, it boots no cartridge, and it is
 -- not one to set up first: a core the host starts from an entry, or one whose
 -- firmware file the user chooses in setup.
 lst.package_core = function()
   local k = lst.kit_cores and lst.kit_cores[selected_core]
-  if not k or k.cartridge or (lst.machine_rows[selected_core] or {})[1] or (lst.title_total or 0) > 0 then return nil end
+  if not k or k.cartridge or (lst.machine_rows[selected_core] or {})[1] or lst.has_titles() then return nil end
   if lst.built_in and (families.host_starts(k, lst.built_in) or k.needs == "firmware") then return nil end
   return k
 end
@@ -167,7 +182,7 @@ end
 lst.firmware_core = function()
   local k = lst.kit_cores and lst.kit_cores[selected_core]
   if not k or k.launchable or k.needs ~= "firmware" or not (lst.built_in and lst.built_in[selected_core]) then return nil end
-  if (lst.machine_rows[selected_core] or {})[1] or (lst.title_total or 0) > 0 then return nil end
+  if (lst.machine_rows[selected_core] or {})[1] or lst.has_titles() then return nil end
   return k
 end
 local game_i, scroll, scroll_pending = 1, 0, true
@@ -568,14 +583,22 @@ local function remember()
   local game_id = game and game.id or chosen
   if game_id ~= "" then chosen = game_id end
   family_variants[home_family] = selected_core
-  -- at is the game's place, so the list reopens on its window.
-  core_choices[selected_core] = {game_id = game_id, at = game and game_i or (core_choices[selected_core] or {}).at}
+  if lst.asked == "" then
+    -- at is the game's place, so the list reopens on its window.
+    core_choices[selected_core] = {game_id = game_id, at = game and game_i or (core_choices[selected_core] or {}).at}
+  elseif game then
+    -- Its place among the results says nothing about the whole list, so
+    -- the list reopens through its title's letter.
+    core_choices[selected_core] = {game_id = game_id, letter = lst.bucket(game.title)}
+  end
   store.set("navigation", {
     family_variants = family_variants, core_choices = core_choices,
     core_id = selected_core,
   })
 end
+-- A search lists titles alone, without the computer on its own.
 local function machine_count()
+  if lst.asked ~= "" then return 0 end
   return #(lst.machine_rows[selected_core] or {})
 end
 local function title_count()
@@ -655,6 +678,7 @@ local function read_hardware()
       live = nil
       hardware_unavailable = true
     end
+    if lst.query ~= "" then lst.sync_modal() end
     if live and live.state == "active" and live.game_id and live.game_id ~= "" and
         not lst.row_at[live.game_id] and not (lst.running and lst.running.id == live.game_id) then
       local id = live.game_id
@@ -675,6 +699,12 @@ local function play_state()
   local s = session.state()
   if s and s ~= "" then return s end
   return ""
+end
+-- sync_modal takes B and Y from the launcher while the menu or the keys are
+-- up. A search takes B too, to clear it, except over a running game, where
+-- B and Y keep their usual work.
+lst.sync_modal = function()
+  room.modal(menu ~= nil or lst.typing or (lst.query ~= "" and play_state() ~= "active"))
 end
 -- One scan per paint: the panel, its buttons and the right column all ask.
 local painting, painted_running = false, nil
@@ -715,7 +745,7 @@ local function readiness()
   if game and game.firmware_required and not game.firmware_ready then
     return "Unavailable", "Needs its firmware files before it can start."
   end
-  if c or game then return "Ready", "" end
+  if c or game or lst.asked ~= "" then return "Ready", "" end
   local installed = lst.kit_cores and lst.kit_cores[selected_core]
   if installed and installed.needs == "firmware" and not (lst.built_in or {})[selected_core] and not lst.firmware_in_bios(installed) then
     return "Unavailable", "Needs its firmware files before it can start."
@@ -726,7 +756,7 @@ local function readiness()
     return "Looking…", files == "" and "Reading its games folder." or "Reading its games folder: " .. files .. "."
   end
   if family().arcade then return "No games yet", "Add a game file to play." end
-  if lst.cart_systems() then return "No games yet", "Add games to its folder in Settings › Games folders." end
+  if lst.cart_systems() then return "No games yet", "Pick a folder with its games, or see where FES looks." end
   return "Unavailable", "Not set up on this FES yet."
 end
 
@@ -738,6 +768,9 @@ local function choose_core(core_id)
   selected_core = core_id
   chosen = (core_choices[core_id] or {}).game_id or ""
   message = library_error
+  -- A search is of one model's games.
+  lst.query, lst.asked, lst.query_due, lst.before, lst.searchable = "", "", nil, nil, false
+  lst.sync_modal()
   -- The machine rows of every model are here; the titles are read for
   -- this model as its windows are wanted.
   open_list(core_choices[core_id])
@@ -761,7 +794,8 @@ local function launch(game)
     -- The game it was meant for is kept with the press: the sought game's
     -- id while the list looks for it, so a row that takes its place (a
     -- rescan removed it) is never started instead.
-    if not library_loaded or lst.seek then
+    -- A changed search has no such row: prev_games is false.
+    if (not library_loaded or lst.seek) and lst.prev_games ~= false then
       local was = (lst.prev_games or {})[game_i]
       lst.start_pending = {i = game_i, id = lst.seek and lst.seek.id or (was and was.id)}
     end
@@ -869,6 +903,9 @@ local function menu_items()
   local game = focused()
   local known = selected_core ~= ""
   local out = {}
+  if lst.searchable or lst.query ~= "" then
+    out[#out + 1] = {id = "find", label = "Search games", enabled = true, fn = function() lst.start_typing() end}
+  end
   out[#out + 1] = {id = "about", label = "About the " .. model_name(spec()), enabled = known, fn = function()
     menu, about_top = "about", 0
     if about_core ~= selected_core then about_entry, about_core = nil, selected_core end
@@ -935,16 +972,19 @@ local function menu_items()
       end
     end
   end
+  if (spec().systems or {})[1] and not family().arcade then
+    out[#out + 1] = {id = "games_folders", label = "Games folders", enabled = play_state() ~= "active", fn = function() menu = nil lst.games_folders() end}
+  end
   return out
 end
 local function close_menu()
   menu = nil
-  room.modal(false)
+  lst.sync_modal()
   rev = rev + 1
 end
 local function open_menu()
   menu, menu_i = "items", 1
-  room.modal(true)
+  lst.sync_modal()
   rev = rev + 1
 end
 
@@ -1035,8 +1075,11 @@ local function left_buttons()
   if running_game() then
     out[#out + 1] = {id = "stop", label = "Stop the " .. name, enabled = true, fn = function() if live then session.stop(live) end end}
     out[#out + 1] = {id = "start", label = "Return to play", enabled = true, primary = true, fn = function() session.resume() end}
+  elseif game_count() == 0 and lst.asked ~= "" then
+    -- A search that found nothing leaves nothing to start or set up.
+    out[#out + 1] = {id = "start", label = "Start", enabled = false, primary = true}
   elseif game_count() == 0 and lst.cart_systems() then
-    out[#out + 1] = {id = "start", label = lst.looking and "Looking…" or "No games yet", enabled = false, primary = true}
+    out[#out + 1] = {id = "start", label = lst.looking and "Looking…" or "Games folders", enabled = not lst.looking and library_loaded, primary = true, fn = lst.games_folders}
   elseif (lst.package_core() or lst.firmware_core()) and not hardware_unavailable and state ~= "active" then
     local k = lst.package_core() or lst.firmware_core()
     local can = k.launchable or (library_loaded and lst.firmware_core() ~= nil)
@@ -1318,14 +1361,37 @@ lst.arcade_needs = function()
   return name .. " plays these MAME zips. Add any of them to Arcade on the games page: " .. table.concat(files, ", ")
 end
 
+-- search_field is the search text's row over the list. Confirm on it opens
+-- the on-screen keys.
+lst.search_field = function(x, y, w)
+  bevel(x, y, w, 15, T.label_bar, true)
+  local line = lst.query .. (lst.typing and "_" or "")
+  if line == "" then
+    text("Search these games", x + 6, y, 8, ink(T.secondary, "label_bar", true), w - 12, BODY)
+  else
+    text(line, x + 6, y, 8, ink(T.text, "label_bar"), w - 12, BODY)
+  end
+  if focus == "search" and not menu and not lst.typing then focus_mark(x, y, w, 15) end
+  control("search", x, y, w, 15, true, function() lst.start_typing() end)
+end
+
 local function games_list()
   local x, w, y = right_x(), W - right_x() - 8, games_y
   local titles = title_count()
   local count = titles == 1 and "1 in your library" or (titles .. " in your library")
   if lst.looking and titles > 0 then count = count .. ", looking for more" end
+  if lst.asked ~= "" then count = titles .. " found" end
   text("GAMES FOR " .. (family().arcade and "" or "THE ") .. string.upper(model_name(spec())), x, y, 8, ink(T.secondary, "background", true), w - 110, TITLE)
-  text(library_loaded and count or "Reading your library…", x + w, y - 3, 8, ink(T.secondary, "background", true), 0, BODY, "right")
+  text(library_loaded and count or (lst.asked ~= "" and "Searching…" or "Reading your library…"), x + w, y - 3, 8, ink(T.secondary, "background", true), 0, BODY, "right")
   y = y + 11
+  -- A list that fits on the screen needs no search.
+  if library_loaded and lst.asked == "" then
+    lst.searchable = game_count() > math.floor((bottom_y() - y + ROW_GAP) / (ROW_H + ROW_GAP))
+  end
+  if lst.searchable or lst.query ~= "" or lst.typing then
+    lst.search_field(x, y, w)
+    y = y + 20
+  end
   visible_games = math.max(1, math.floor((bottom_y() - y + ROW_GAP) / (ROW_H + ROW_GAP)))
   if scroll_pending then scroll, scroll_pending = 0, false end
   keep_visible()
@@ -1334,6 +1400,7 @@ local function games_list()
     -- already explains how to play. Core setup cannot add games for it.
     local k = lst.package_core()
     local line = library_error ~= "" and library_error or
+      (lst.asked ~= "" and (library_loaded and "No titles match." or " ")) or
       (k and k.needs == "unsupported" and "No games to start here.") or
       (library_loaded and lst.looking and "Looking for " .. model_name(spec()) .. " games. They show here as FES finds them.") or
       (library_loaded and family().arcade and lst.arcade_needs()) or
@@ -1376,6 +1443,7 @@ end
 
 -- The footer's legend for what A does here.
 local function confirm_word()
+  if focus == "search" and not menu then return "Search" end
   if menu then return "Choose" end
   if focus == "drive" or focus:sub(1, 6) == "drive:" then
     local noun = media_noun(focused())
@@ -1399,16 +1467,22 @@ local function footer()
   rect(0, H - 17, W, 1, T.secondary)
   rect(0, H - 16, W, 16, T.footer_bar)
   local parts = {}
-  local a = confirm_word()
+  local a = lst.typing and "Type" or confirm_word()
   if a ~= "" then parts[#parts + 1] = {"A " .. a} end
-  if menu then
+  if lst.typing then
+    parts[#parts + 1] = {lst.query == "" and "B Close" or "B Delete", "key_back"}
+  elseif menu then
     parts[#parts + 1] = {"Y Close", "menu"}
     parts[#parts + 1] = {menu == "about" and "B Menu" or "B Close", "menu_back"}
   else
     parts[#parts + 1] = {"Y Menu", "menu"}
     if #variants() > 1 then parts[#parts + 1] = {"LB/RB Model"} end
     if focus == "game" and title_count() > visible_games then parts[#parts + 1] = {"X A-Z"} end
-    parts[#parts + 1] = {"B Back", "back"}
+    if lst.query ~= "" and play_state() ~= "active" then
+      parts[#parts + 1] = {"B Clear search", "clear_search"}
+    else
+      parts[#parts + 1] = {"B Back", "back"}
+    end
   end
   local x = 8
   for _, p in ipairs(parts) do
@@ -1495,8 +1569,42 @@ local function menu_panel()
   if about_top + about_shown < about_rows then text("▼", x + w - 14, y + h - 12, 8, ink(T.highlight, "raised"), 0, "pixel") end
 end
 
+-- The on-screen keys lie over the lower part of the list, so the first
+-- results stay in view. Their two halves are parts of their own, drawn once
+-- when the keys come up; only the focused key changes after that.
+lst.keys_parts = {{rows = {}, controls = {}, sig = ""}, {rows = {}, controls = {}, sig = ""}}
+-- keys_box is where the keys lie, then a key's width, height and gap.
+lst.keys_box = function()
+  local x, w, kh, gap = right_x(), W - right_x() - 8, 14, 2
+  local h = #search_keys.ROWS * (kh + gap) + kh + 8
+  return x, H - 20 - h, w, h, math.floor((w - 8 - gap * (search_keys.COLUMNS - 1)) / search_keys.COLUMNS), kh, gap
+end
+lst.keys_rows = function(half)
+  if not lst.typing then return end
+  local bx, by, bw, box_h, kw, kh, gap = lst.keys_box()
+  if half == 1 then bevel(bx, by, bw, box_h) end
+  local fill, color = T.label_bar, ink(T.text, "label_bar")
+  for i, key in ipairs(search_keys.keys()) do
+    if (key.row <= 2) == (half == 1) then
+      local x, y, w = bx + 4 + key.col * (kw + gap), by + 4 + (key.row - 1) * (kh + gap), key.span * (kw + gap) - gap
+      rect(x, y, w, kh, fill)
+      text(key.label, x, y + 3, 8, color, w, "pixel", "center")
+      hit("key:" .. i, x, y, w, kh)
+    end
+  end
+end
+lst.key_focus = function()
+  local key = search_keys.keys()[lst.key_i]
+  local bx, by, _, _, kw, kh, gap = lst.keys_box()
+  local x, y, w = bx + 4 + key.col * (kw + gap), by + 4 + (key.row - 1) * (kh + gap), key.span * (kw + gap) - gap
+  select_bar(x, y, w, kh)
+  text(key.label, x, y + 3, 8, ink(T.on_accent, "highlight"), w, "pixel", "center")
+  outline(x - 2, y - 2, w + 4, kh + 4, 1, T.text)
+end
+
 local function top_rows()
   footer()
+  if lst.typing then lst.key_focus() end
   if menu then menu_panel() end
 end
 
@@ -1524,7 +1632,7 @@ local function upper_sig()
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
     tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
-    tostring(lst.package_core()), tostring(lst.firmware_core()), tostring(lst.looking), lst.files or 0, room.width, room.height, icon_state(),
+    tostring(lst.package_core()), tostring(lst.firmware_core()), tostring(lst.looking), lst.files or 0, tostring(lst.asked ~= ""), room.width, room.height, icon_state(),
   }, "|")
 end
 local function build(part, sig, fn)
@@ -1541,7 +1649,7 @@ local function head_rows()
 end
 local function present()
   local n = 0
-  for _, part in ipairs({head, upper, lower, listing, top}) do
+  for _, part in ipairs({head, upper, lower, listing, lst.keys_parts[1], lst.keys_parts[2], top}) do
     for i = 1, #part.rows do n = n + 1 cmds[n] = part.rows[i] end
   end
   for i = #cmds, n + 1, -1 do cmds[i] = nil end
@@ -1550,7 +1658,7 @@ end
 
 local function scene_same()
   if room.width ~= held_w or room.height ~= held_h then return false end
-  if rev ~= held_rev then return false end
+  if rev ~= held_rev or lst.key_i ~= lst.held_key then return false end
   if session.state() ~= held_session then return false end
   if (room.overlay and true or false) ~= held_overlay then return false end
   if icon_state() ~= held_icon then return false end
@@ -1558,7 +1666,7 @@ local function scene_same()
 end
 local function remember_scene()
   held_w, held_h = room.width, room.height
-  held_rev = rev
+  held_rev, lst.held_key = rev, lst.key_i
   held_overlay = overlay
   held_session = session.state()
   held_icon = icon_state()
@@ -1573,15 +1681,19 @@ local function refresh()
   local menu_at = menu and (menu .. menu_i) or ""
   local ls = rev .. (overlay and "|overlay" or "") .. "|" .. (menu and "" or focus)
   -- The footer's glyphs change with the pad in use.
-  local ts = rev .. "|" .. focus .. "|" .. menu_at .. "|" .. room.hint("A  B  X  Y  LB/RB")
+  local ts = rev .. "|" .. focus .. "|" .. menu_at .. "|" .. lst.key_i .. "|" .. room.hint("A  B  X  Y  LB/RB")
   -- The list follows the drive part, which places it.
   local function gs() return ls .. "|" .. games_y end
+  local ks = lst.typing and (W .. "|" .. H .. "|" .. scale .. (overlay and "|overlay" or "")) or ""
+  local keys1, keys2 = lst.keys_parts[1], lst.keys_parts[2]
   local stale = (head.sig ~= hs and 1 or 0) + (upper.sig ~= us and 1 or 0) + (lower.sig ~= ls and 1 or 0) +
-    (listing.sig ~= gs() and 1 or 0) + (top.sig ~= ts and 1 or 0)
+    (listing.sig ~= gs() and 1 or 0) + (keys1.sig ~= ks and 1 or 0) + (keys2.sig ~= ks and 1 or 0) + (top.sig ~= ts and 1 or 0)
   if head.sig ~= hs then build(head, hs, head_rows)
   elseif upper.sig ~= us then build(upper, us, machine_panel)
   elseif lower.sig ~= ls then build(lower, ls, drive_part)
   elseif listing.sig ~= gs() then build(listing, gs(), games_list)
+  elseif keys1.sig ~= ks then build(keys1, ks, function() lst.keys_rows(1) end)
+  elseif keys2.sig ~= ks then build(keys2, ks, function() lst.keys_rows(2) end)
   elseif top.sig ~= ts then build(top, ts, top_rows) end
   if stale > 1 and room.presented and gfx.reuse() then return end
   -- Nothing presented to keep: finish the picture in this draw.
@@ -1589,6 +1701,8 @@ local function refresh()
   if upper.sig ~= us then build(upper, us, machine_panel) end
   if lower.sig ~= ls then build(lower, ls, drive_part) end
   if listing.sig ~= gs() then build(listing, gs(), games_list) end
+  if keys1.sig ~= ks then build(keys1, ks, function() lst.keys_rows(1) end) end
+  if keys2.sig ~= ks then build(keys2, ks, function() lst.keys_rows(2) end) end
   if top.sig ~= ts then build(top, ts, top_rows) end
   present()
   remember_scene()
@@ -1643,6 +1757,7 @@ read_window = function(p)
   local q = {platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
     editions = true, limit = lst.PAGE, offset = p * lst.PAGE}
   if cart then q = {platforms = cart, core_ids = family().arcade and {core} or nil, sort = "title", editions = true, limit = lst.PAGE, offset = p * lst.PAGE} end
+  if lst.asked ~= "" then q.q = lst.asked end
   library.window(q, function(page, err)
     if generation ~= lst.generation then return end
     library_loaded = true
@@ -1688,7 +1803,9 @@ read_window = function(p)
         if not pending.id and pending.i == game_i and focused() then launch(focused()) end
       end
     end
-    if game_count() == 0 and (focus == "game" or focus == "drive" or focus == "next_disk") then focus = "start" end
+    if game_count() == 0 and (focus == "game" or focus == "drive" or focus == "next_disk") then
+      focus = lst.asked ~= "" and "search" or "start"
+    end
     rev = rev + 1
   end)
 end
@@ -1751,9 +1868,9 @@ open_list = function(choice, find)
   local m = machine_count()
   local at = choice and tonumber(choice.at)
   lst.seek = find
-  if not lst.seek and chosen ~= "" then lst.seek = {id = chosen, left = 2} end
+  if not lst.seek and chosen ~= "" then lst.seek = {id = chosen, left = 2, letter = choice and choice.letter} end
   game_i = (at and at >= 1) and math.floor(at) or (m + 1)
-  for i, g in ipairs(lst.machine_rows[selected_core] or {}) do
+  for i, g in ipairs(m > 0 and lst.machine_rows[selected_core] or {}) do
     lst.row_at[g.id] = i
     games[i] = g
   end
@@ -1765,6 +1882,82 @@ open_list = function(choice, find)
   rev = rev + 1
   -- selected_core is final here, including for an opening by game.
   firmware_info(true)
+end
+
+-- run_query reads the list again for the search text. Results open on their
+-- first title. With the search gone the list opens on game: back, the one
+-- under the cursor when the search began, unless another is named.
+lst.run_query = function(game)
+  lst.query_due = nil
+  if lst.query == lst.asked then return end
+  -- The running game may not be among the rows read next.
+  lst.running = running_game() or lst.running
+  if lst.asked == "" then lst.before = focused() end
+  lst.asked = lst.query
+  lst.start_pending = nil
+  if lst.asked ~= "" then
+    chosen = ""
+    open_list()
+  else
+    game = game or lst.before
+    lst.before = nil
+    chosen = game and game.id or ""
+    open_list(nil, game and {id = game.id, left = 2, letter = game.core_entry_kind ~= "machine" and lst.bucket(game.title) or nil})
+  end
+  lst.prev_games = false
+end
+lst.set_query = function(value)
+  if value == lst.query then return end
+  lst.query = value
+  -- Look up after a short pause, so each key does not ask the host.
+  lst.query_due = room.time + 0.3
+end
+lst.start_typing = function()
+  menu, focus = nil, "search"
+  lst.typing, lst.key_i = true, 1
+  room.text_input(true)
+  lst.sync_modal()
+  rev = rev + 1
+end
+lst.stop_typing = function()
+  lst.typing = false
+  room.text_input(false)
+  lst.run_query()
+  lst.sync_modal()
+  -- Results still being read take the focus; none hands it back.
+  if game_count() > 0 or not library_loaded then focus, right_focus = "game", "game" end
+  rev = rev + 1
+end
+-- clear_search lists every title again, on the result under the cursor.
+lst.clear_search = function()
+  local game = focused()
+  lst.query = ""
+  lst.run_query(game)
+  lst.sync_modal()
+  focus, right_focus = "game", "game"
+  rev = rev + 1
+end
+lst.press_key = function(k)
+  if k.action == "done" then return lst.stop_typing() end
+  lst.set_query(k.action == "delete" and search_keys.delete(lst.query) or search_keys.add(lst.query, k.text or ""))
+end
+lst.typing_input = function(cmd)
+  local dx = cmd == "left" and -1 or cmd == "right" and 1 or 0
+  local dy = cmd == "up" and -1 or cmd == "down" and 1 or 0
+  if dx ~= 0 or dy ~= 0 then
+    -- rev stays, so a move over the keys does not draw the list again.
+    lst.key_i = search_keys.move(lst.key_i, dx, dy)
+    return true
+  end
+  if cmd == "select" then lst.press_key(search_keys.keys()[lst.key_i])
+  elseif cmd == "text_done" then lst.stop_typing()
+  elseif cmd == "backspace" then lst.set_query(search_keys.delete(lst.query))
+  elseif cmd == "back" then
+    -- B deletes; with nothing left it puts the keys away.
+    if lst.query == "" then lst.stop_typing() else lst.set_query(search_keys.delete(lst.query)) end
+  end
+  rev = rev + 1
+  return true
 end
 
 -- load_library reads every model's machine entry (the computer on its own),
@@ -1856,7 +2049,7 @@ lst.read_scan = function(scan, err)
   lst.looking, lst.files = looking, files
   if not played then return end
   if lst.found_core ~= core then lst.found_core, lst.found = core, looking and 0 or found end
-  if found ~= lst.found and library_loaded and (not looking or (lst.title_total or 0) == 0) then
+  if found ~= lst.found and library_loaded and (not looking or not lst.has_titles()) then
     lst.found = found
     load_library()
   end
@@ -1877,6 +2070,7 @@ function update()
     rev = rev + 1
     read_hardware()
   end
+  if lst.query_due and room.time >= lst.query_due then lst.run_query() end
   if room.time - last_hw >= 15 then
     last_hw = room.time
     read_hardware()
@@ -1903,7 +2097,7 @@ local function activate(id)
   if not c then return false end
   if not menu then set_focus(id) end
   if c.enabled then c.fn() end
-  if not menu then room.modal(false) end
+  lst.sync_modal()
   rev = rev + 1
   remember()
   return true
@@ -1935,11 +2129,16 @@ local function menu_activate()
   local it = menu_items()[menu_i]
   if not it then return end
   if it.enabled then it.fn() end
-  if not menu then room.modal(false) end
+  lst.sync_modal()
   rev = rev + 1
   remember()
 end
 function on_hover(id)
+  if lst.typing then
+    local k = tonumber(id:match("^key:(%d+)$") or "")
+    if k then lst.key_i = k end
+    return
+  end
   local target, apply = pointer(id)
   if target == "model" then return end
   if target == "menu_item" then
@@ -1951,6 +2150,19 @@ function on_hover(id)
   set_focus(target)
 end
 function on_activate(id)
+  if lst.typing then
+    -- With the keys up, only they answer.
+    local k = tonumber(id:match("^key:(%d+)$") or "")
+    if k and search_keys.keys()[k] then
+      lst.key_i = k
+      lst.typing_input("select")
+    elseif id == "key_back" then lst.typing_input("back") end
+    return
+  end
+  if id == "clear_search" then
+    lst.clear_search()
+    return
+  end
   if id == "menu" then
     if menu then close_menu() else open_menu() end
     return
@@ -2052,10 +2264,23 @@ function lst.jump_letter()
   return true
 end
 
+-- Typed text from a keyboard, while the on-screen keys are up.
+function on_text(value)
+  if not lst.typing then return end
+  lst.set_query(search_keys.add(lst.query, value))
+  rev = rev + 1
+end
+
 function on_input(cmd)
+  if lst.typing then return lst.typing_input(cmd) end
   if menu then return menu_input(cmd) end
   if cmd == "details" then
     open_menu()
+    return true
+  end
+  -- B reaches the room only while a search has it (sync_modal).
+  if cmd == "back" and lst.query ~= "" then
+    lst.clear_search()
     return true
   end
   if cmd == "filter_prev" or cmd == "filter_next" then
@@ -2071,6 +2296,8 @@ function on_input(cmd)
   if cmd ~= "left" and cmd ~= "right" and cmd ~= "up" and cmd ~= "down" and cmd ~= "tab" and cmd ~= "tab_prev" then
     return false
   end
+  -- The results are on their way; a move has nothing to move over yet.
+  if lst.asked ~= "" and focus == "game" and not library_loaded then return true end
   if not has_control(focus) then
     set_focus(has_control("game") and game_count() > 0 and "game" or "start")
     return true
@@ -2082,6 +2309,7 @@ function on_input(cmd)
     if has_control("model") then order[#order + 1] = "model" end
     for _, id in ipairs(left) do order[#order + 1] = id end
     for _, c in ipairs(lower.controls) do order[#order + 1] = c.id end
+    if has_control("search") then order[#order + 1] = "search" end
     if game_count() > 0 then order[#order + 1] = "game" end
     local i = index_of(order, focus) or 1
     set_focus(order[(i - 1 + (cmd == "tab" and 1 or -1)) % #order + 1])
@@ -2098,10 +2326,17 @@ function on_input(cmd)
     elseif cmd == "down" then set_focus(left[li + 1] or focus)
     elseif cmd == "right" then
       local to = right_focus
-      if to == "game" and game_count() == 0 then to = "drive" end
+      if to == "game" and game_count() == 0 then to = has_control("search") and "search" or "drive" end
       if not has_control(to) then to = has_control("drive") and "drive" or "game" end
       if has_control(to) then set_focus(to) end
     end
+  elseif focus == "search" then
+    local last = lower.controls[#lower.controls]
+    if cmd == "left" then set_focus("start")
+    elseif cmd == "up" then
+      local to = last and last.id or top_stop()
+      if to then set_focus(to) end
+    elseif cmd == "down" and game_count() > 0 then set_focus("game") end
   elseif focus == "game" then
     if cmd == "left" then set_focus("start")
     elseif cmd == "up" then
@@ -2111,8 +2346,8 @@ function on_input(cmd)
         rev = rev + 1
         remember()
       else
-        local last = lower.controls[#lower.controls]
-        if last then set_focus(last.id) end
+        local last = has_control("search") and "search" or (lower.controls[#lower.controls] or {}).id
+        if last then set_focus(last) end
       end
     elseif cmd == "down" and game_i < game_count() then
       game_i = game_i + 1
@@ -2129,6 +2364,7 @@ function on_input(cmd)
         if to then set_focus(to) end
       elseif cmd == "down" then
         if di < #lower.controls then set_focus(lower.controls[di + 1].id)
+        elseif has_control("search") then set_focus("search")
         elseif game_count() > 0 then set_focus("game") end
       elseif cmd == "left" then set_focus("start") end
     end

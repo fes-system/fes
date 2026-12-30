@@ -131,8 +131,8 @@ foreach {label source sink minimum maximum} {
     gp_request {gp_crossing|request_payload[*]} {gp_crossing|core_gpo[*]} 17 32
     gp_reply {gp_crossing|reply_payload[*]} {gp_crossing|gpi[*]} 17 32
     file_count {file_burst|count_a[*] file_burst|count_b[*]} {file_burst|held_a[*] file_burst|held_b[*]} 22 22
-    capture_desc {capture|desc_eof capture|desc_bank capture|desc_y[*] capture|desc_w[*] capture|desc_h[*] capture|desc_beats[*]}
-        {capture|rd_eof capture|rd_bank capture|rd_y[*] capture|rd_w[*] capture|rd_h[*] capture|rd_beats[*]} 30 39
+    capture_desc {capture|desc_eof capture|desc_bank capture|desc_y[*] capture|desc_w[*] capture|desc_h[*] capture|desc_beats[*] capture|desc_interlaced capture|desc_field}
+        {capture|rd_eof capture|rd_bank capture|rd_y[*] capture|rd_w[*] capture|rd_h[*] capture|rd_beats[*] capture|rd_interlaced capture|rd_field} 30 39
     picture_size {capture|pic_w_r[*] capture|pic_h_r[*]} {transport|picture_q[*]} 18 24
     audio_sample {core_signed core_left[*] core_right[*] core_mix[*]} {signed_q left_q[*] right_q[*] mix_q[*]} 35 35
     aspect {aspect|core_shape[*]} {aspect|shape_q[*]} 28 28
@@ -148,6 +148,17 @@ foreach {label source sink minimum maximum} {
     set captures [get_registers -nowarn $patterns]
     set launch_size [get_collection_size $launches]
     set capture_size [get_collection_size $captures]
+    # Interlace and field are optional on progressive ports. Account for
+    # only the actual extra launch registers, keeping the original 30..39
+    # check on the rest of the descriptor.
+    if {$label eq "capture_desc"} {
+        foreach flag {desc_interlaced desc_field} {
+            set flag_count [get_collection_size [get_registers -nowarn "${base}|capture|${flag}"]]
+            if {$flag_count > 1} {error "DE25 capture $flag duplicated"}
+            incr minimum $flag_count
+            incr maximum $flag_count
+        }
+    }
     if {$launch_size < $minimum || $launch_size > $maximum ||
         $capture_size < $minimum || $capture_size > 64} {
         error "DE25 MiSTer shell held $label bundle endpoints changed ($launch_size -> $capture_size)"

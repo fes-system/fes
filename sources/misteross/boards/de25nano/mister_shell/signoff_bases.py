@@ -94,7 +94,7 @@ PICTURE_SIZE = ('Machine to transport: the picture size. fes_mister_capture.v ho
                 'only while the two-stage picture_valid_sync is high. The bundle is bounded to 10 ns '
                 'of flight and skew.')
 CAPTURE_DESC = ('Core to machine: held line descriptor bundle (desc_eof, desc_bank, desc_y, desc_w, '
-                'desc_h, desc_beats). fes_mister_capture.v loads desc_* after any M20K write settles and '
+                'desc_h, desc_beats, desc_interlaced, desc_field). fes_mister_capture.v loads desc_* after any M20K write settles and '
                 'only flips wr_toggle afterward, holding desc_* until machine_clk finishes streaming '
                 'the line and flips rd_ack back. Bounded to 10 ns net/data/skew/max delay, with -hold 1 '
                 'because the core IOPLL clock tree arrives 3-5 ns after CLOCK1_50.')
@@ -232,12 +232,14 @@ BASES = (
     {**crossing('CDC-50003', 'gp-request', reg('gp_crossing|request_payload[*]'), reg('gp_crossing|core_gpo[*]'),
                 (SYS, CORE), 1, BUNDLE_SDC, GP_REQUEST), 'minimum': 0},
     crossing('CDC-50001', 'capture-desc',
-             '(?:%s|%s|%s|%s|%s|%s)' % (reg('capture|desc_eof'), reg('capture|desc_bank'),
+             '(?:%s|%s|%s|%s|%s|%s|%s|%s)' % (reg('capture|desc_eof'), reg('capture|desc_bank'),
                                         reg('capture|desc_y[*]'), reg('capture|desc_w[*]'),
-                                        reg('capture|desc_h[*]'), reg('capture|desc_beats[*]')),
-             '(?:%s|%s|%s|%s|%s|%s)' % (reg('capture|rd_eof'), reg('capture|rd_bank'),
+                                        reg('capture|desc_h[*]'), reg('capture|desc_beats[*]'),
+                                        reg('capture|desc_interlaced'), reg('capture|desc_field')),
+             '(?:%s|%s|%s|%s|%s|%s|%s|%s)' % (reg('capture|rd_eof'), reg('capture|rd_bank'),
                                         reg('capture|rd_y[*]'), reg('capture|rd_w[*]'),
-                                        reg('capture|rd_h[*]'), reg('capture|rd_beats[*]')),
+                                        reg('capture|rd_h[*]'), reg('capture|rd_beats[*]'),
+                                        reg('capture|rd_interlaced'), reg('capture|rd_field')),
              (CORE, MACHINE), None, BUNDLE_SDC, CAPTURE_DESC),
     crossing('CDC-50001', 'picture-size', '(?:%s|%s)' % (reg('capture|pic_w_r[*]'), reg('capture|pic_h_r[*]')),
              reg('transport|picture_q[*]'), (MACHINE, SYS), 20, BUNDLE_SDC, PICTURE_SIZE),
