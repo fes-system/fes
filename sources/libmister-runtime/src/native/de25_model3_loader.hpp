@@ -31,6 +31,7 @@ struct Model3Header {
 	std::uint32_t version = 0;
 	std::uint32_t input_mode = 0;
 	std::uint32_t stepping = 0;
+	std::uint32_t encryption_key = 0;
 	std::uint32_t init_sys_p1 = 0xFFFFFFFFu;
 	std::uint32_t init_sys_b1 = 0x000000FFu;
 	std::uint32_t init_adc_lo = 0x80808080u;

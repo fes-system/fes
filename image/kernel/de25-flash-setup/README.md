@@ -27,6 +27,8 @@ Replacing unknown contents has run only in tests so far, not on a board.
   The first block of a firmware copy may also be left blank.
 - The order is: new main image, copy 1, copies 2 to 4. Copy 1's first block is made
   blank first and written last, so after a cut copy 1 is whole or plainly unusable.
+  Contents without the factory's FPGA design erase its place at 2 MiB last, when
+  nothing on the flash names it any more. The user's copy on the card still has it.
 - The installer accepts the known factory contents, read twice, or a change of its own
   that was cut off. That must look as our order of writing leaves it: new blocks, at
   most one damaged one, then old ones. Without a new block it needs the note in

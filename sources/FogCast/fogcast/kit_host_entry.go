@@ -24,6 +24,53 @@ import (
 // kit host imports a local cartridge into its library.
 const maxLocalCartridgeBytes = 8 << 20
 
+// KitHostEntryFrom is KitHostEntry on the first of packageIDs that can start
+// the game. The launcher lists the installed cores that play the game's system,
+// with the player's choice first; only the host knows which of them take the
+// game's file. When none does, the first says why.
+func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gameID string) (catalog.CoreEntry, error) {
+	if len(packageIDs) == 0 {
+		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+	}
+	packageID := packageIDs[0]
+	if len(packageIDs) > 1 && gameID != "" {
+		game, err := s.Game(ctx, gameID)
+		if err != nil {
+			return catalog.CoreEntry{}, err
+		}
+		for _, id := range packageIDs {
+			// A package that can't be read must not stop the others.
+			pkg, err := s.installedCoreInspection(ctx, id)
+			if err == nil && takesFolderGame(pkg.Descriptor, game) {
+				packageID = id
+				break
+			}
+		}
+	}
+	return s.KitHostEntry(ctx, packageID, gameID)
+}
+
+// takesFolderGame reports whether the package takes the kind of file that a
+// scanned game is.
+func takesFolderGame(descriptor corepackage.Descriptor, game catalog.Game) bool {
+	if game.System == protocol.AmigaCD32Platform {
+		return protocol.StartsFromCD(descriptor)
+	}
+	if corepackage.TakesCartridge(descriptor) {
+		return true
+	}
+	name := game.RelativePath
+	if game.Kind == catalog.SourceKindZIP {
+		name = strings.ReplaceAll(game.Fingerprint.ZIPMember, `\`, "/")
+	}
+	extension := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
+	if game.System == amigaSystem && isWHDLoadPackage(extension) {
+		return runsWHDLoad(descriptor)
+	}
+	_, ok := protocol.FolderMediaFor(descriptor, extension)
+	return ok
+}
+
 // KitHostEntry resolves a kit-local package and an optional scanned cartridge
 // for it into a durable host entry. The caller supplies identities, never file
 // paths, and picks the package: the launcher knows which installed core plays

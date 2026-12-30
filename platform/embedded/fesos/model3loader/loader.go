@@ -275,6 +275,22 @@ func (l *Loader) writeSpan(ctx context.Context, dstAddr uint32, img io.ReaderAt,
 	return nil
 }
 
+// ValidateHeader checks that a parsed FESM3R1 stream uses only the Step 1.0/1.5
+// unencrypted modes currently implemented by the bare-metal FesOS Model 3 loader
+// (full Step 2.0/2.1, AnalogGun, and 315-5881 parity is tracked in #1715 / #1667).
+func ValidateHeader(hdr model3.Header) error {
+	if hdr.Stepping != model3.Stepping10 && hdr.Stepping != model3.Stepping15 {
+		return fmt.Errorf("model3loader: unsupported Model 3 stepping %d on FesOS", hdr.Stepping)
+	}
+	if hdr.EncryptionKey != 0 {
+		return errors.New("model3loader: 315-5881 encrypted Model 3 streams are not supported on FesOS")
+	}
+	if hdr.InputMode > model3.InputModeVehicleShiftUpDown {
+		return fmt.Errorf("model3loader: unsupported Model 3 input mode %d on FesOS", hdr.InputMode)
+	}
+	return nil
+}
+
 // LoadImage runs while guest_hold == 1: verifies M3H1/M3L1, stops the guest,
 // selects stepping, clears RAM, streams every FESM3R1 region (+ mirror),
 // verifies readback, initializes Backup RAM, and seeds default inputs.
@@ -285,6 +301,9 @@ func (l *Loader) LoadImage(ctx context.Context, hdr model3.Header, img io.Reader
 	expected := int64(model3.HeaderSize) + hdr.PayloadSize()
 	if imgSize != expected {
 		return fmt.Errorf("model3loader: image size %d does not match header size %d", imgSize, expected)
+	}
+	if err := ValidateHeader(hdr); err != nil {
+		return err
 	}
 
 	l.mu.Lock()

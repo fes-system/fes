@@ -207,6 +207,33 @@ func TestLoaderLifecycleMirrorsAndPersistence(t *testing.T) {
 		t.Fatalf("expected Step 1.5 rejection, got %v", err)
 	}
 
+	// Unsupported steppings, encrypted streams, and AnalogGun input mode rejected before any MMIO writes.
+	for _, tc := range []struct {
+		name string
+		mod  func(*model3.Header)
+		want string
+	}{
+		{"step20", func(h *model3.Header) { h.Stepping = model3.Stepping20 }, "stepping 2"},
+		{"step21", func(h *model3.Header) { h.Stepping = model3.Stepping21 }, "stepping 3"},
+		{"encrypted", func(h *model3.Header) { h.EncryptionKey = 0x29222ac8 }, "encrypted"},
+		{"analog_gun", func(h *model3.Header) { h.InputMode = model3.InputModeAnalogGun }, "input mode 6"},
+	} {
+		badHdr := hdr
+		tc.mod(&badHdr)
+		badImg := buildTestImage(badHdr, payload)
+		if err := ValidateHeader(badHdr); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s ValidateHeader got %v, want substring %q", tc.name, err, tc.want)
+		}
+		hwBad := newMockModel3HW(true)
+		loaderBad := New(hwBad.batch, nil)
+		if err := loaderBad.LoadImage(ctx, badHdr, bytes.NewReader(badImg), int64(len(badImg)), nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s LoadImage got %v, want substring %q", tc.name, err, tc.want)
+		}
+		if len(hwBad.regs) != 0 || hwBad.cfg != 0 {
+			t.Fatalf("%s touched MMIO before rejecting: regs=%v cfg=%#x", tc.name, hwBad.regs, hwBad.cfg)
+		}
+	}
+
 	// Readback mismatch rejected.
 	hwCorrupt := newMockModel3HW(true)
 	hwCorrupt.corruptRead = true
