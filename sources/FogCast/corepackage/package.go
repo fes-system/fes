@@ -71,9 +71,10 @@ type Descriptor struct {
 	// Source is a core's licence and corresponding-source notice when its
 	// source is not the build repository, as for a MiSTer port (ADR 0011).
 	Source *Source `toml:"source,omitempty" json:"source,omitempty"`
-	// Media and Firmware declare format-6 media and firmware slots (ADR 0016).
+	// Media, Firmware, and CPU declare format-6 slots (ADR 0016, ADR 0020).
 	Media    *MediaDeclaration    `toml:"media,omitempty" json:"media,omitempty"`
 	Firmware *FirmwareDeclaration `toml:"firmware,omitempty" json:"firmware,omitempty"`
+	CPU      *CPUDeclaration      `toml:"cpu,omitempty" json:"cpu,omitempty"`
 }
 
 // Source names the licence of a core's compiled files, the repository and

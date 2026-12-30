@@ -17,8 +17,8 @@ func EncodeFormat2Manifest(d Descriptor) ([]byte, error) {
 	if d.Format != 2 {
 		return nil, errors.New("core package: format-2 builder requires format 2")
 	}
-	if d.ROM != nil || d.ROMMap != nil || len(d.ROMs) != 0 || d.StaticExpansion != nil || d.Media != nil || d.Firmware != nil {
-		return nil, errors.New("core package: format 2 cannot carry ROM, static-expansion, media, or firmware fields")
+	if d.ROM != nil || d.ROMMap != nil || len(d.ROMs) != 0 || d.StaticExpansion != nil || d.Media != nil || d.Firmware != nil || d.CPU != nil {
+		return nil, errors.New("core package: format 2 cannot carry ROM, static-expansion, media, firmware, or cpu fields")
 	}
 	return encodeBaseManifest(d)
 }
@@ -146,6 +146,8 @@ func encodeBaseManifest(d Descriptor) ([]byte, error) {
 			}
 		}
 	}
+
+	writeCPUTOML(&b, d.CPU)
 
 	encoded := []byte(b.String())
 	if len(encoded) > MaxManifestSize {

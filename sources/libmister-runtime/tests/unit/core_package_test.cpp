@@ -795,6 +795,63 @@ void TestFormat6DeclarativeSlots()
 		mister::native::OpenedCorePackage bad_pkg;
 		assert(!open_format(6, extra, &bad_pkg).ok());
 	}
+
+	// Format-6 [cpu] slot declarations (ADR 0020) require de25_nano target.
+	auto open_de25_format = [&](int format, const std::string& extra, mister::native::OpenedCorePackage* opened) {
+		TempDirectory package = PackageFromFixture("valid-basic");
+		std::string manifest = ReadFile(package.path + "/manifest.toml");
+		const auto pos = manifest.find("format = 2");
+		assert(pos != std::string::npos);
+		manifest.replace(pos, 10, "format = " + std::to_string(format));
+		const auto plat = manifest.find("platform = \"de10_nano\"");
+		assert(plat != std::string::npos);
+		manifest.replace(plat, 22, "platform = \"de25_nano\"");
+		const auto dev = manifest.find("device = \"5CSEBA6U23I7\"");
+		assert(dev != std::string::npos);
+		manifest.replace(dev, 23, "device = \"A5EB013BB23BE4SCS\"");
+		manifest += extra;
+		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+		package.entries.erase(package.entries.begin());
+		package.Add("manifest.toml", manifest);
+		return mister::native::OpenCorePackage(package.path, "", opened);
+	};
+
+	const std::string valid_cpu =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"off\"\n"
+		"\n[cpu.slots.eff0]\nmode = \"pipeline\"\n"
+		"routines = [\"fes.routine.usb_input\", \"fes.routine.ata_paged\", \"fes.routine.audio_fifo\"]\n"
+		"max_step_us = 250\n";
+	mister::native::OpenedCorePackage cpu_pkg;
+	assert(open_de25_format(6, valid_cpu, &cpu_pkg).ok());
+	assert(cpu_pkg.descriptor.has_cpu && cpu_pkg.descriptor.cpu.abi == "fes.appcore.v1");
+	assert(cpu_pkg.descriptor.cpu.has_slots && cpu_pkg.descriptor.cpu.slots.has_perf0 && cpu_pkg.descriptor.cpu.slots.has_eff0);
+	const auto resolved = mister::ResolveCoreCpuTopology(cpu_pkg.descriptor);
+	std::string slot_name;
+	assert(resolved.FindRoutineSlot("fes.routine.hdmi_scanout", &slot_name) && slot_name == "perf1");
+	assert(!resolved.HasRoutine("fes.routine.hdmi_helper"));
+	assert(resolved.FindRoutineSlot("fes.routine.ata_paged", &slot_name) && slot_name == "eff0");
+	assert(resolved.eff0.max_step_us == 250);
+
+	// Format 2 and DE10 must reject [cpu].
+	mister::native::OpenedCorePackage cpu_bad;
+	assert(!open_de25_format(2, valid_cpu, &cpu_bad).ok());
+	assert(!open_format(6, "\n[cpu]\nabi = \"fes.appcore.v1\"\n", &cpu_bad).ok());
+
+	const std::string bad_cpus[] = {
+		"\n[cpu]\nabi = \"fes.appcore.v2\"\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots]\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"fes.routine.hdmi_scanout\"\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.eff0]\nmode = \"pipeline\"\nroutines = [\"fes.routine.hdmi_helper\"]\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.perf1]\nmode = \"off\"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"fes.routine.hdmi_helper\"\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.eff0]\nmode = \"pipeline\"\nroutines = [\"fes.routine.usb_input\"]\nmax_step_us = 9\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.eff0]\nmode = \"pipeline\"\nroutines = [\"fes.routine.usb_input\"]\nmax_step_us = 2001\n",
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n[cpu.slots.perf0]\nmode = \"off\"\nroutine = \"fes.routine.audio_fifo\"\n",
+	};
+	for (const std::string& extra : bad_cpus) {
+		mister::native::OpenedCorePackage bad_pkg;
+		assert(!open_de25_format(6, extra, &bad_pkg).ok());
+	}
 }
 
 void TestMissingOrNonTableCoreIsRejectedWithoutChangingResult()

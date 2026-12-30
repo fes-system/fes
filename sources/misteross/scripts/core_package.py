@@ -148,7 +148,7 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
         fields,
         {"format", "core", "target", "payload", "abi", "interfaces", "build"} |
         ({"rom"} if format_version == 3 else {"roms", "rom_map"} if format_version == 4 else set()),
-        {"source", "media", "firmware"} if format_version == 6 else {"source"},
+        {"source", "media", "firmware", "cpu"} if format_version == 6 else {"source"},
         "manifest",
     )
     if format_version == 6:
@@ -177,6 +177,8 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
     nano = format_version in (2, 3, 6) and target["platform"] == "de25_nano" and target["device"] == "A5EB013BB23BE4SCS"
     if not cyclone_v and not nano:
         raise PackageError("unsupported core package target")
+    if format_version == 6 and "cpu" in root:
+        validate_cpu(root["cpu"], target["platform"], target["device"], PackageError)
 
     payload_fields = _exact_dict(root["payload"], {"file", "size", "sha256"}, set(), "payload")
     if payload_fields["file"] != "core.rbf":
@@ -849,7 +851,126 @@ def encode_format6_tables(root: dict, toml_string) -> list[str]:
                 if fobj.get("candidates"):
                     lines.append("candidates = [" + ", ".join(toml_string(c) for c in fobj["candidates"]) + "]")
                 lines.append("sizes = [" + ", ".join(str(sz) for sz in fobj["sizes"]) + "]")
+    if "cpu" in root:
+        cpu = root["cpu"]
+        lines.extend(["", "[cpu]", f"abi = {toml_string(cpu['abi'])}"])
+        slots = cpu.get("slots")
+        if slots:
+            for name in ("perf1", "perf0", "eff0"):
+                if name not in slots:
+                    continue
+                slot = slots[name]
+                lines.extend(["", f"[cpu.slots.{name}]", f"mode = {toml_string(slot['mode'])}"])
+                if slot["mode"] == "exclusive":
+                    lines.append(f"routine = {toml_string(slot['routine'])}")
+                elif slot["mode"] == "pipeline":
+                    lines.append("routines = [" + ", ".join(toml_string(r) for r in slot["routines"]) + "]")
+                    if "max_step_us" in slot:
+                        lines.append(f"max_step_us = {slot['max_step_us']}")
     return lines
+
+
+APP_CORE_ABI = "fes.appcore.v1"
+VALID_CPU_SLOT_NAMES = ("perf1", "perf0", "eff0")
+VALID_CPU_SLOT_MODES = {"off", "exclusive", "pipeline"}
+ROUTINE_HDMI_SCANOUT = "fes.routine.hdmi_scanout"
+ROUTINE_HDMI_HELPER = "fes.routine.hdmi_helper"
+ROUTINE_USB_INPUT = "fes.routine.usb_input"
+ROUTINE_AUDIO_FIFO = "fes.routine.audio_fifo"
+VALID_BUILTIN_ROUTINES = {
+    ROUTINE_HDMI_SCANOUT,
+    ROUTINE_HDMI_HELPER,
+    ROUTINE_USB_INPUT,
+    ROUTINE_AUDIO_FIFO,
+    "fes.routine.ata_paged",
+    "fes.routine.atapi_cd",
+}
+MAX_PIPELINE_ROUTINES = 8
+MIN_PIPELINE_STEP_US = 10
+MAX_PIPELINE_STEP_US = 2000
+
+
+def _slot_has_routine(slot: dict, routine: str) -> bool:
+    if slot["mode"] == "exclusive":
+        return slot["routine"] == routine
+    if slot["mode"] == "pipeline":
+        return routine in slot["routines"]
+    return False
+
+
+def validate_cpu(value: object, platform: str, device: str, err_cls=ValueError) -> dict:
+    if platform != "de25_nano" or device != "A5EB013BB23BE4SCS":
+        raise err_cls("cpu declaration requires de25_nano target")
+    cpu = _f6_exact_keys(value, {"abi"}, {"slots"}, "cpu", err_cls)
+    if cpu["abi"] != APP_CORE_ABI:
+        raise err_cls(f"unsupported cpu.abi {cpu['abi']!r}")
+    declared: dict[str, dict] = {}
+    if "slots" in cpu:
+        slots = _f6_exact_keys(cpu["slots"], set(), set(VALID_CPU_SLOT_NAMES), "cpu.slots", err_cls)
+        if not slots:
+            raise err_cls("cpu.slots must declare at least one slot")
+        for name in VALID_CPU_SLOT_NAMES:
+            if name not in slots:
+                continue
+            field = f"cpu.slots.{name}"
+            slot = _f6_exact_keys(slots[name], {"mode"}, {"routine", "routines", "max_step_us"}, field, err_cls)
+            mode = slot["mode"]
+            if not isinstance(mode, str) or mode not in VALID_CPU_SLOT_MODES:
+                raise err_cls(f"invalid {field}.mode")
+            if mode == "off":
+                for forbidden in ("routine", "routines", "max_step_us"):
+                    if forbidden in slot:
+                        raise err_cls(f"{field} mode off cannot specify {forbidden}")
+            elif mode == "exclusive":
+                if "routine" not in slot or not isinstance(slot["routine"], str) or slot["routine"] not in VALID_BUILTIN_ROUTINES:
+                    raise err_cls(f"invalid {field}.routine")
+                for forbidden in ("routines", "max_step_us"):
+                    if forbidden in slot:
+                        raise err_cls(f"{field} mode exclusive cannot specify {forbidden}")
+            elif mode == "pipeline":
+                if "routine" in slot:
+                    raise err_cls(f"{field} mode pipeline cannot specify routine")
+                routines = slot.get("routines")
+                if not isinstance(routines, list) or not 1 <= len(routines) <= MAX_PIPELINE_ROUTINES:
+                    raise err_cls(f"{field}.routines must contain 1 through {MAX_PIPELINE_ROUTINES} entries")
+                seen: set[str] = set()
+                for r in routines:
+                    if not isinstance(r, str) or r not in VALID_BUILTIN_ROUTINES:
+                        raise err_cls(f"invalid {field}.routines entry {r!r}")
+                    if r == ROUTINE_HDMI_HELPER:
+                        raise err_cls(f"{field}.routines cannot include {ROUTINE_HDMI_HELPER}")
+                    if r in seen:
+                        raise err_cls(f"duplicate {field}.routines entry {r!r}")
+                    seen.add(r)
+                if "max_step_us" in slot:
+                    _check_int(slot["max_step_us"], f"{field}.max_step_us", MIN_PIPELINE_STEP_US, MAX_PIPELINE_STEP_US, err_cls)
+            declared[name] = slot
+
+    perf1 = declared.get("perf1", {"mode": "exclusive", "routine": ROUTINE_HDMI_SCANOUT})
+    eff0 = declared.get("eff0", {"mode": "pipeline", "routines": [ROUTINE_USB_INPUT, ROUTINE_AUDIO_FIFO]})
+    if "perf0" in declared:
+        perf0 = declared["perf0"]
+    elif _slot_has_routine(perf1, ROUTINE_HDMI_SCANOUT) or _slot_has_routine(eff0, ROUTINE_HDMI_SCANOUT):
+        perf0 = {"mode": "exclusive", "routine": ROUTINE_HDMI_HELPER}
+    else:
+        perf0 = {"mode": "off"}
+
+    seen_global: dict[str, str] = {}
+    has_scanout = False
+    has_helper = False
+    for name, slot in (("perf1", perf1), ("perf0", perf0), ("eff0", eff0)):
+        rlist = [slot["routine"]] if slot["mode"] == "exclusive" else slot.get("routines", [])
+        for r in rlist:
+            if r in seen_global:
+                raise err_cls(f"routine {r} assigned to both {seen_global[r]} and {name}")
+            seen_global[r] = name
+            if r == ROUTINE_HDMI_SCANOUT:
+                has_scanout = True
+            if r == ROUTINE_HDMI_HELPER:
+                has_helper = True
+    if has_helper and not has_scanout:
+        raise err_cls(f"{ROUTINE_HDMI_HELPER} requires {ROUTINE_HDMI_SCANOUT} on another slot")
+    return cpu
 
 
 if __name__ == "__main__":

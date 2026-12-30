@@ -1742,8 +1742,400 @@ bool IsCortexA76Cpu(int cpu)
 	return implementer == 0x41u && part == 0xD0Bu;
 }
 
+bool IsCortexA55Cpu(int cpu)
+{
+	char path[96];
+	std::snprintf(path, sizeof(path),
+		"/sys/devices/system/cpu/cpu%d/regs/identification/midr_el1", cpu);
+	std::FILE* f = std::fopen(path, "r");
+	if (!f) return false;
+	char buf[64] = {};
+	const std::size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+	std::fclose(f);
+	if (n == 0) return false;
+	char* end = nullptr;
+	const unsigned long long midr = std::strtoull(buf, &end, 0);
+	if (end == buf) return false;
+	const unsigned implementer = static_cast<unsigned>((midr >> 24) & 0xFFull);
+	const unsigned part = static_cast<unsigned>((midr >> 4) & 0xFFFull);
+	// ARM Ltd (0x41) Cortex-A55 (0xD05)
+	return implementer == 0x41u && part == 0xD05u;
+}
+
 } // namespace
 #endif
+
+namespace {
+
+bool SlotRunsRoutine(const CoreCpuSlot& slot, const char* routine)
+{
+	if (!routine) return false;
+	if (slot.mode == "exclusive") return slot.routine == routine;
+	if (slot.mode == "pipeline") {
+		return std::find(slot.routines.begin(), slot.routines.end(), routine) != slot.routines.end();
+	}
+	return false;
+}
+
+bool HidContainsUsage(const std::array<std::uint8_t, 8>& report, std::uint8_t usage)
+{
+	for (std::size_t i = 2; i < report.size(); ++i) {
+		if (report[i] == usage) return true;
+	}
+	return false;
+}
+
+bool IsHdmiRoutine(const std::string& routine)
+{
+	return routine == "fes.routine.hdmi_scanout" || routine == "fes.routine.hdmi_helper";
+}
+
+} // namespace
+
+ResolvedLinuxCpuSlots MapLinuxAppCoreSlots(const std::vector<LinuxCpuSlotEntry>& available)
+{
+	ResolvedLinuxCpuSlots out;
+	if (available.empty()) return out;
+
+	std::vector<int> a76_cpus;
+	std::vector<int> nonzero_a55_cpus;
+	const int os_cpu = available.front().cpu;
+	for (const auto& entry : available) {
+		if (entry.cpu < 0) continue;
+		if (entry.is_cortex_a76) a76_cpus.push_back(entry.cpu);
+		if (entry.is_cortex_a55 && entry.cpu != 0 && (available.size() == 1u || entry.cpu != os_cpu)) {
+			nonzero_a55_cpus.push_back(entry.cpu);
+		}
+	}
+	std::sort(a76_cpus.begin(), a76_cpus.end());
+	std::sort(nonzero_a55_cpus.begin(), nonzero_a55_cpus.end());
+
+	if (!a76_cpus.empty() || !nonzero_a55_cpus.empty()) {
+		if (!a76_cpus.empty()) out.perf1_cpu = a76_cpus.back();
+		if (a76_cpus.size() >= 2u) out.perf0_cpu = a76_cpus[a76_cpus.size() - 2u];
+		if (!nonzero_a55_cpus.empty()) out.eff0_cpu = nonzero_a55_cpus.front();
+		return out;
+	}
+
+	if (available.size() == 1u) {
+		out.perf1_cpu = available.front().cpu;
+		return out;
+	}
+	out.perf1_cpu = available.back().cpu;
+	if (available.size() >= 3u) out.perf0_cpu = available[available.size() - 2u].cpu;
+	if (available.size() >= 4u) out.eff0_cpu = available[available.size() - 3u].cpu;
+	return out;
+}
+
+ResolvedLinuxCpuSlots DetectLinuxAppCoreSlots()
+{
+	std::vector<LinuxCpuSlotEntry> entries;
+#if defined(__linux__)
+	cpu_set_t available_cpus;
+	CPU_ZERO(&available_cpus);
+	if (sched_getaffinity(0, sizeof(available_cpus), &available_cpus) == 0) {
+		for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+			if (!CPU_ISSET(cpu, &available_cpus)) continue;
+			LinuxCpuSlotEntry e;
+			e.cpu = cpu;
+			e.is_cortex_a76 = IsCortexA76Cpu(cpu);
+			e.is_cortex_a55 = IsCortexA55Cpu(cpu);
+			entries.push_back(e);
+		}
+	}
+#endif
+	return MapLinuxAppCoreSlots(entries);
+}
+
+CpuHdmiSlotPolicy ResolveLinuxCpuHdmiSlotPolicy(
+	const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots)
+{
+	const ResolvedCoreCpuTopology topo = ResolveCoreCpuTopology(descriptor);
+	struct NamedSlot {
+		const char* name;
+		const CoreCpuSlot* slot;
+		int cpu;
+	};
+	const std::array<NamedSlot, 3> slots = {{
+		{"perf1", &topo.perf1, hw_slots.perf1_cpu},
+		{"perf0", &topo.perf0, hw_slots.perf0_cpu},
+		{"eff0", &topo.eff0, hw_slots.eff0_cpu},
+	}};
+
+	int scanout_idx = -1;
+	int helper_idx = -1;
+	for (int i = 0; i < static_cast<int>(slots.size()); ++i) {
+		if (scanout_idx < 0 && SlotRunsRoutine(*slots[static_cast<std::size_t>(i)].slot, "fes.routine.hdmi_scanout")) {
+			scanout_idx = i;
+		}
+		if (helper_idx < 0 && SlotRunsRoutine(*slots[static_cast<std::size_t>(i)].slot, "fes.routine.hdmi_helper")) {
+			helper_idx = i;
+		}
+	}
+
+	CpuHdmiSlotPolicy policy;
+	if (scanout_idx < 0) {
+		policy.enabled = false;
+		policy.primary_cpu = -1;
+		policy.allow_helper = false;
+		policy.helper_cpu = -1;
+		return policy;
+	}
+
+	policy.enabled = true;
+	policy.primary_cpu = slots[static_cast<std::size_t>(scanout_idx)].cpu;
+	if (helper_idx >= 0 && helper_idx != scanout_idx) {
+		const int candidate = slots[static_cast<std::size_t>(helper_idx)].cpu;
+		policy.allow_helper = true;
+		policy.helper_cpu = (candidate >= 0 && candidate != policy.primary_cpu) ? candidate : -1;
+	} else {
+		policy.allow_helper = false;
+		policy.helper_cpu = -1;
+	}
+	return policy;
+}
+
+CpuHdmiSlotPolicy ResolveLinuxCpuHdmiSlotPolicy(const CoreDescriptor& descriptor)
+{
+	return ResolveLinuxCpuHdmiSlotPolicy(descriptor, DetectLinuxAppCoreSlots());
+}
+
+LinuxAppCoreSlotSession::~LinuxAppCoreSlotSession()
+{
+	Stop();
+}
+
+void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor)
+{
+	Start(descriptor, DetectLinuxAppCoreSlots());
+}
+
+void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots)
+{
+	Stop();
+	const ResolvedCoreCpuTopology topo = ResolveCoreCpuTopology(descriptor);
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		stop_requested_ = false;
+		has_usb_input_ = false;
+		work_epoch_ = 0;
+		pending_events_.clear();
+		snapshot_ = {};
+		snapshot_.armed = true;
+	}
+
+	auto maybe_add = [&](const char* name, const CoreCpuSlot& cfg, int cpu) {
+		if (cfg.mode == "off") return;
+		auto worker = std::make_unique<SlotWorker>();
+		worker->name = name;
+		worker->mode = cfg.mode;
+		worker->max_step_us = cfg.max_step_us;
+		worker->cpu = cpu;
+		if (cfg.mode == "exclusive") {
+			if (!cfg.routine.empty() && !IsHdmiRoutine(cfg.routine)) {
+				worker->routines.push_back(cfg.routine);
+			}
+		} else if (cfg.mode == "pipeline") {
+			for (const auto& r : cfg.routines) {
+				if (!r.empty() && !IsHdmiRoutine(r)) worker->routines.push_back(r);
+			}
+		}
+		if (worker->routines.empty()) return;
+		for (const auto& r : worker->routines) {
+			if (r == "fes.routine.usb_input") {
+				std::lock_guard<std::mutex> lock(mu_);
+				has_usb_input_ = true;
+				break;
+			}
+		}
+		SlotWorker* raw = worker.get();
+		raw->running.store(true, std::memory_order_release);
+		raw->thread = std::thread(&LinuxAppCoreSlotSession::RunSlot, this, raw);
+		slots_.push_back(std::move(worker));
+	};
+
+	maybe_add("perf1", topo.perf1, hw_slots.perf1_cpu);
+	maybe_add("perf0", topo.perf0, hw_slots.perf0_cpu);
+	maybe_add("eff0", topo.eff0, hw_slots.eff0_cpu);
+}
+
+void LinuxAppCoreSlotSession::Stop()
+{
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		stop_requested_ = true;
+		has_usb_input_ = false;
+		pending_events_.clear();
+	}
+	cv_.notify_all();
+	for (auto& slot : slots_) {
+		if (slot && slot->thread.joinable()) slot->thread.join();
+		if (slot) slot->running.store(false, std::memory_order_release);
+	}
+	slots_.clear();
+}
+
+void LinuxAppCoreSlotSession::PushUsbKeyboard(const std::array<std::uint8_t, 8>& report)
+{
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		if (!has_usb_input_) return;
+		PendingEvent ev;
+		ev.kind = PendingEvent::Kind::keyboard;
+		ev.report = report;
+		pending_events_.push_back(ev);
+		++work_epoch_;
+	}
+	cv_.notify_all();
+}
+
+void LinuxAppCoreSlotSession::PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons)
+{
+	if (pad_index >= 4u) return;
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		if (!has_usb_input_) return;
+		PendingEvent ev;
+		ev.kind = PendingEvent::Kind::gamepad;
+		ev.pad_index = pad_index;
+		ev.buttons = buttons;
+		pending_events_.push_back(ev);
+		++work_epoch_;
+	}
+	cv_.notify_all();
+}
+
+void LinuxAppCoreSlotSession::ArmInputChords(bool armed)
+{
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		if (!has_usb_input_) return;
+		PendingEvent ev;
+		ev.kind = PendingEvent::Kind::arm;
+		ev.buttons = armed ? 1u : 0u;
+		pending_events_.push_back(ev);
+		++work_epoch_;
+	}
+	cv_.notify_all();
+}
+
+void LinuxAppCoreSlotSession::NotifyWork()
+{
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		++work_epoch_;
+	}
+	cv_.notify_all();
+}
+
+LinuxAppCoreSlotSession::InputSnapshot LinuxAppCoreSlotSession::ReadInputSnapshot() const
+{
+	std::lock_guard<std::mutex> lock(mu_);
+	return snapshot_;
+}
+
+std::vector<LinuxAppCoreSlotSession::SlotTelemetry> LinuxAppCoreSlotSession::Telemetry() const
+{
+	std::vector<SlotTelemetry> out;
+	out.reserve(slots_.size());
+	for (const auto& slot : slots_) {
+		if (!slot) continue;
+		SlotTelemetry t;
+		t.slot_name = slot->name;
+		t.mode = slot->mode;
+		t.cpu = slot->cpu;
+		t.running = slot->running.load(std::memory_order_acquire);
+		t.steps = slot->steps.load(std::memory_order_acquire);
+		t.idle_waits = slot->idle_waits.load(std::memory_order_acquire);
+		out.push_back(std::move(t));
+	}
+	return out;
+}
+
+bool LinuxAppCoreSlotSession::StepUsbInput()
+{
+	std::lock_guard<std::mutex> lock(mu_);
+	if (pending_events_.empty()) return false;
+	for (const auto& ev : pending_events_) {
+		switch (ev.kind) {
+		case PendingEvent::Kind::keyboard:
+			snapshot_.kbd_hid = ev.report;
+			if (snapshot_.armed) {
+				if ((ev.report[0] & 0x11u) != 0 && (ev.report[0] & 0x44u) != 0 &&
+					HidContainsUsage(ev.report, 0x29u)) {
+					snapshot_.armed = false;
+					snapshot_.chord_flags |= kChordReturn;
+				}
+				if (HidContainsUsage(ev.report, 0x45u)) {
+					snapshot_.armed = false;
+					snapshot_.chord_flags |= kChordOverlay;
+				}
+			}
+			break;
+		case PendingEvent::Kind::gamepad:
+			if (ev.pad_index < snapshot_.pad_buttons.size()) {
+				snapshot_.pad_buttons[ev.pad_index] = ev.buttons;
+				if (ev.pad_index + 1u > snapshot_.pad_count) {
+					snapshot_.pad_count = ev.pad_index + 1u;
+				}
+			}
+			break;
+		case PendingEvent::Kind::arm:
+			snapshot_.armed = ev.buttons != 0;
+			if (snapshot_.armed) snapshot_.chord_flags = 0;
+			break;
+		}
+		++snapshot_.seq;
+	}
+	pending_events_.clear();
+	return true;
+}
+
+bool LinuxAppCoreSlotSession::StepRoutine(const std::string& routine)
+{
+	if (routine == "fes.routine.usb_input") return StepUsbInput();
+	// audio_fifo / noop stay idle until a ring source is attached.
+	return false;
+}
+
+void LinuxAppCoreSlotSession::RunSlot(SlotWorker* slot)
+{
+#if defined(__linux__)
+	if (slot->cpu >= 0 && slot->cpu < CPU_SETSIZE) {
+		cpu_set_t available_cpus;
+		CPU_ZERO(&available_cpus);
+		if (sched_getaffinity(0, sizeof(available_cpus), &available_cpus) == 0 &&
+			CPU_ISSET(slot->cpu, &available_cpus)) {
+			cpu_set_t mask;
+			CPU_ZERO(&mask);
+			CPU_SET(slot->cpu, &mask);
+			(void)pthread_setaffinity_np(pthread_self(), sizeof(mask), &mask);
+		}
+	}
+#endif
+	std::uint64_t seen_epoch = 0;
+	for (;;) {
+		{
+			std::lock_guard<std::mutex> lock(mu_);
+			if (stop_requested_) break;
+			seen_epoch = work_epoch_;
+		}
+		bool did_work = false;
+		for (const auto& r : slot->routines) {
+			if (StepRoutine(r)) {
+				slot->steps.fetch_add(1u, std::memory_order_release);
+				did_work = true;
+			}
+		}
+		if (!did_work) {
+			std::unique_lock<std::mutex> lock(mu_);
+			slot->idle_waits.fetch_add(1u, std::memory_order_release);
+			cv_.wait(lock, [&] { return stop_requested_ || work_epoch_ != seen_epoch; });
+			if (stop_requested_) break;
+		}
+	}
+	slot->running.store(false, std::memory_order_release);
+}
 
 Error CpuHdmiWorker::InitOverlayStorageLocked(bool initial_visible)
 {
@@ -1945,10 +2337,15 @@ MenuRect CpuHdmiWorker::Picture() const
 }
 
 Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdmiBackend> backend,
-	CpuHdmiStatus* result, bool initial_overlay_visible, CpuHdmiNdsLayout nds_layout)
+	CpuHdmiStatus* result, bool initial_overlay_visible, CpuHdmiNdsLayout nds_layout,
+	const CpuHdmiSlotPolicy* slot_policy)
 {
 	if (!backend || !result)
 		return {ErrorCode::invalid_request, "CPU HDMI requires backend and status output", "menu"};
+	if (slot_policy && !slot_policy->enabled) {
+		return {ErrorCode::unsupported_interface,
+			"core package [cpu] topology does not allocate fes.routine.hdmi_scanout", "menu"};
+	}
 	if (running_.load(std::memory_order_acquire))
 		return {ErrorCode::busy, "CPU HDMI presenter is already running", "menu"};
 	if (thread_.joinable()) thread_.join();
@@ -1983,7 +2380,19 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 				highest = cpu;
 				if (IsCortexA76Cpu(cpu)) a76_cpus.push_back(cpu);
 			}
-			if (a76_cpus.size() >= 2u && normalized.crt != CpuHdmiCrtMode::none) {
+			const bool allow_helper = !slot_policy || slot_policy->allow_helper;
+			if (slot_policy && slot_policy->primary_cpu >= 0 &&
+				slot_policy->primary_cpu < CPU_SETSIZE &&
+				CPU_ISSET(slot_policy->primary_cpu, &available_cpus)) {
+				normalized.cpu = slot_policy->primary_cpu;
+				if (allow_helper && normalized.crt != CpuHdmiCrtMode::none &&
+					slot_policy->helper_cpu >= 0 &&
+					slot_policy->helper_cpu < CPU_SETSIZE &&
+					CPU_ISSET(slot_policy->helper_cpu, &available_cpus) &&
+					slot_policy->helper_cpu != normalized.cpu) {
+					helper_cpu = slot_policy->helper_cpu;
+				}
+			} else if (a76_cpus.size() >= 2u && allow_helper && normalized.crt != CpuHdmiCrtMode::none) {
 				normalized.cpu = a76_cpus.back();
 				helper_cpu = a76_cpus[a76_cpus.size() - 2u];
 			} else if (!a76_cpus.empty()) {
@@ -1993,6 +2402,8 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 			}
 		}
 	}
+#else
+	(void)slot_policy;
 #endif
 
 	CpuHdmiMapping mapping;

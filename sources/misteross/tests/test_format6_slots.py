@@ -134,6 +134,53 @@ class Format6SlotsTests(unittest.TestCase):
                 with self.assertRaises(mod.PackageError):
                     mod.encode_manifest(fields)
 
+    def test_format6_cpu_slots_roundtrip_and_rejections(self):
+        for mod in (de25_cp, std_cp):
+            with self.subTest(module=mod.__name__):
+                fields = _base_manifest(6)
+                fields["cpu"] = {
+                    "abi": "fes.appcore.v1",
+                    "slots": {
+                        "perf0": {"mode": "off"},
+                        "eff0": {
+                            "mode": "pipeline",
+                            "routines": ["fes.routine.usb_input", "fes.routine.ata_paged", "fes.routine.audio_fifo"],
+                            "max_step_us": 250,
+                        },
+                    },
+                }
+                encoded = mod.encode_manifest(fields)
+                parsed = tomllib.loads(encoded.decode("utf-8"))
+                self.assertEqual(parsed["cpu"], fields["cpu"])
+
+                # Format 2 with [cpu] must fail.
+                f2 = _base_manifest(2)
+                f2["cpu"] = fields["cpu"]
+                with self.assertRaises(mod.PackageError):
+                    mod.encode_manifest(f2)
+
+                # DE10 with [cpu] must fail.
+                de10 = _base_manifest(6)
+                de10["target"] = {"platform": "de10_nano", "device": "5CSEBA6U23I7", "programming_profile": "de10-linux-v1"}
+                de10["cpu"] = {"abi": "fes.appcore.v1"}
+                with self.assertRaises(mod.PackageError):
+                    mod.encode_manifest(de10)
+
+                # Empty slots, duplicate routine, helper in pipeline, orphaned helper, bad step_us.
+                bad_cpus = [
+                    {"abi": "fes.appcore.v2"},
+                    {"abi": "fes.appcore.v1", "slots": {}},
+                    {"abi": "fes.appcore.v1", "slots": {"perf0": {"mode": "exclusive", "routine": "fes.routine.hdmi_scanout"}}},
+                    {"abi": "fes.appcore.v1", "slots": {"eff0": {"mode": "pipeline", "routines": ["fes.routine.hdmi_helper"]}}},
+                    {"abi": "fes.appcore.v1", "slots": {"perf1": {"mode": "off"}, "perf0": {"mode": "exclusive", "routine": "fes.routine.hdmi_helper"}}},
+                    {"abi": "fes.appcore.v1", "slots": {"eff0": {"mode": "pipeline", "routines": ["fes.routine.usb_input"], "max_step_us": 5}}},
+                ]
+                for bad in bad_cpus:
+                    bad_fields = _base_manifest(6)
+                    bad_fields["cpu"] = bad
+                    with self.assertRaises(mod.PackageError, msg=repr(bad)):
+                        mod.encode_manifest(bad_fields)
+
     def test_port_toml_accepts_media_and_firmware(self):
         raw = """
 version = 1
