@@ -20,6 +20,22 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+class CaptureFieldTests(unittest.TestCase):
+    def test_field_source_and_writer(self):
+        stub = ("    wire capture_running, pvr_vblank, field_start, capture_busy;\n"
+                "    fes_de25_dreamcast_system console (\n"
+                "        .pvr_field_number(),\n        .pvr_vblank(pvr_vblank)\n    );\n")
+        generated = cpu_capture.connect_capture_field(stub + cpu_capture.capture_rtl(managed.dreamcast.instance))
+        cpu_capture.verify_capture_field(generated)
+        for original, broken in (("    wire pvr_field_number;\n", ""),
+                                 (".pvr_field_number(pvr_field_number)", ".pvr_field_number()"),
+                                 (".field_number(pvr_field_number)", ".field_number(pvr_vblank)")):
+            with self.subTest(original=original):
+                self.assertEqual(generated.count(original), 1)
+                with self.assertRaisesRegex(ValueError, "PVR field"):
+                    cpu_capture.verify_capture_field(generated.replace(original, broken))
+
+
 class WriteResponseStorageTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()

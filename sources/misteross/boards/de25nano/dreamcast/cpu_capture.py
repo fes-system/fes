@@ -275,6 +275,21 @@ def check_wave_phy(project):
         raise ValueError("Dreamcast CPU HDMI wave SDRAM timing changed")
 
 
+def connect_capture_field(text):
+    """Keep actual field parity even when the writer retries a dropped capture."""
+    timing = "    wire capture_running, pvr_vblank, field_start, capture_busy;\n"
+    text = replace_once(text, timing, timing + "    wire pvr_field_number;\n")
+    return replace_once(text, "        .pvr_field_number(),\n",
+                        "        .pvr_field_number(pvr_field_number),\n")
+
+
+def verify_capture_field(text):
+    if (text.count("    wire pvr_field_number;\n") != 1 or
+            instance_ports(text, "console").get("pvr_field_number") != "pvr_field_number" or
+            instance_ports(text, "capture_writer").get("field_number") != "pvr_field_number"):
+        raise ValueError("Dreamcast capture field must come from the PVR field output")
+
+
 def stage_board(dc, scanout, staging):
     """Select CPU scanout and preserve the measured wave memory timing."""
     one = scanout.replace_once
@@ -309,6 +324,8 @@ def stage_board(dc, scanout, staging):
     text, count = re.subn(pattern, lambda _: capture_rtl(dc.instance), text)
     if count != 1:
         raise ValueError("Dreamcast expected one native scanout endpoint")
+    text = connect_capture_field(text)
+    verify_capture_field(text)
     top.write_text(text)
     system = staging / (dc.SYSTEM + ".sv")
     system.write_text(system_with_running(system.read_text(), one))
@@ -337,6 +354,7 @@ def stage_board(dc, scanout, staging):
 
 def verify_generated(dc, scanout, hps, project):
     """Check writer/control pins, both clocks and return path through the generated fabric."""
+    verify_capture_field((project / "dreamcast/de25nano_dreamcast.sv").read_text())
     wiring = instance_ports((project / "golden_top.v").read_text(), "soc_inst")
     pins = {logical_pin(name): name for name in sidecar_ports()}
     if {name: net for name, net in wiring.items() if name.startswith("fes_dc_capture_")} != pins:
