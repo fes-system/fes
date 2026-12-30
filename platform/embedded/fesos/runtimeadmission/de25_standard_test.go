@@ -292,6 +292,27 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 		t.Fatalf("pc-floppy-adf without drives got %s want unsupported_interface", got)
 	}
 
+	// fes.media.pc-floppy-tracks lets those drives take raw tracks too. It is
+	// optional, adds no capability and needs fes.media.pc-floppy-adf.
+	tracks := adf
+	tracks.Interfaces = append(slices.Clone(adf.Interfaces), corepackage.Interface{ID: protocol.PcFloppyTracksInterfaceID, Major: 1})
+	if err := CheckDE25StandardComputerContract(tracks); err != nil {
+		t.Fatalf("pc-floppy-tracks: %v", err)
+	}
+	if _, tracksCaps, ok := DE25StandardCoreDescriptorCapabilities(tracks); !ok || tracksCaps != caps {
+		t.Fatalf("pc-floppy-tracks capabilities %#x, want %#x", tracksCaps, caps)
+	}
+	for _, bad := range [][]corepackage.Interface{
+		append(slices.Clone(adf.Interfaces), corepackage.Interface{ID: protocol.PcFloppyTracksInterfaceID, Major: 1, Required: true}),
+		append(slices.Clone(pcp5.Interfaces), corepackage.Interface{ID: protocol.PcFloppyTracksInterfaceID, Major: 1}),
+	} {
+		d := adf
+		d.Interfaces = bad
+		if got := ErrorCode(CheckDE25StandardComputerContract(d)); got != "unsupported_interface" {
+			t.Fatalf("pc-floppy-tracks got %s want unsupported_interface", got)
+		}
+	}
+
 	// fes.fabric.de25-ata-paged-large raises the paged disk's limit. It is
 	// optional, adds no capability and needs the paged disk.
 	large := pcp5

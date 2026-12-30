@@ -689,11 +689,11 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 	var media hostclient.CoreMedia
 	var disks []importedDisk
 	admit := func(name string, size int64) error {
-		if size < min || size > max {
+		if !isMediaPick && (size < min || size > max) {
 			return fmt.Errorf("Choose a regular file of %d–%d bytes", min, max)
 		}
 		if isMediaPick && !admitSetupMedia(capMatched, name, size) {
-			return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capMatched), capMatched.MinBytes, capMatched.MaxBytes)
+			return fmt.Errorf("Choose %s", setupMediaText(capMatched))
 		}
 		return nil
 	}
@@ -729,14 +729,14 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 			}
 			content, size = bytes.NewReader(data), int64(len(data))
 		}
-		if size < min || size > max {
+		if !isMediaPick && (size < min || size > max) {
 			return fmt.Errorf("Choose a regular file of %d–%d bytes", min, max)
 		}
 		if !isMediaPick && !slices.Contains(romSizes, size) {
 			return fmt.Errorf("Choose a ROM file of %s bytes", protocol.ROMFileSizeText(strings.TrimPrefix(pick, "rom:"), max))
 		}
 		if isMediaPick && !admitSetupMedia(capMatched, name, size) {
-			return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capMatched), capMatched.MinBytes, capMatched.MaxBytes)
+			return fmt.Errorf("Choose %s", setupMediaText(capMatched))
 		}
 		media, err = a.importSetupMedia(ctx, role, size, content)
 		disks = []importedDisk{{MediaID: media.MediaID, Name: name}}

@@ -2170,6 +2170,8 @@ is a failed launch and follows existing library-slot Stop/recovery. A `fes.compu
 Amiga's DF0: and DF1:, and both take an ADF of exactly 901,120 bytes and no PC
 disk: selection, launch, live insertion and their messages all follow the
 declaration. Since either drive reads any ADF, one disk cannot be writable in both.
+The optional `fes.media.pc-floppy-tracks` 1.0 admits a second size, an image of
+raw tracks, which `internal/amigatracks` makes from an `.ipf` during import.
 `POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
 and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
 dispatch is driven solely by the runtime's observed interface for that unit (or

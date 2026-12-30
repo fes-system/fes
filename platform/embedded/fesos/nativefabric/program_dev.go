@@ -55,7 +55,10 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	abi := protocol.RuntimeContract{ID: id.ABI, Major: id.Major, Minor: id.Minor}
 	hasGeom := hasProtocolInterface(ifaces, protocol.AtariStFloppyGeometryInterface().ID)
 	hasAtaPaged := hasProtocolInterface(ifaces, runtimeadmission.DE25AtaPagedInterfaceID)
-	adf := hasProtocolInterface(ifaces, protocol.PcFloppyAdfInterfaceID)
+	floppies := protocol.PcDisks
+	if hasProtocolInterface(ifaces, protocol.PcFloppyAdfInterfaceID) {
+		floppies = protocol.AdfDisks
+	}
 
 	var units []protocol.MediaUnitStatus
 	if id.ABI == runtimeadmission.DE25CoreV2ABIID && desc.Format == 6 && desc.Media != nil {
@@ -92,7 +95,7 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 		}
 	} else {
 		for _, c := range ifaces {
-			units = append(units, buildMediaUnitStatuses(c, abi, hasGeom, hasAtaPaged, adf, mediaUnits)...)
+			units = append(units, buildMediaUnitStatuses(c, abi, hasGeom, hasAtaPaged, floppies, mediaUnits)...)
 		}
 	}
 	sort.Slice(units, func(i, j int) bool { return units[i].Unit < units[j].Unit })
@@ -196,7 +199,7 @@ func (s *ProgramService) prShellPackageStatus() (*protocol.CorePackageStatus, bo
 	hasAtaPaged := hasProtocolInterface(cps.ActiveInterfaces, runtimeadmission.DE25AtaPagedInterfaceID)
 	for _, iface := range cps.ActiveInterfaces {
 		if iface.ID == cg.FesComputerInterfaceMediaAtaDiskID {
-			cps.MediaUnits = append(cps.MediaUnits, buildMediaUnitStatuses(iface, cps.ABI, false, hasAtaPaged, false, states)...)
+			cps.MediaUnits = append(cps.MediaUnits, buildMediaUnitStatuses(iface, cps.ABI, false, hasAtaPaged, protocol.PcDisks, states)...)
 		}
 	}
 	if disk.persistent && protocol.PersistentMediaStatusValid(cps) {
@@ -282,7 +285,7 @@ func persistentMediaStatus(st programMediaUnitState) *protocol.MediaDataStatus {
 func buildMediaUnitStatuses(
 	iface protocol.RuntimeInterface,
 	abi protocol.RuntimeContract,
-	hasSTGeom, hasAtaPaged, adf bool,
+	hasSTGeom, hasAtaPaged bool, floppies protocol.FloppyDisks,
 	states [cg.FesCoreMediaUnitCount]programMediaUnitState,
 ) []protocol.MediaUnitStatus {
 	unitState := func(u uint8) string {
@@ -418,7 +421,7 @@ func buildMediaUnitStatuses(
 		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
 			return nil
 		}
-		minB, maxB := protocol.PcFloppyLimits(adf)
+		minB, maxB := protocol.PcFloppyLimits(floppies)
 		return []protocol.MediaUnitStatus{
 			{
 				Unit:        protocol.PcFloppyUnitA,
@@ -905,8 +908,8 @@ func (t controllableProgramTarget) InsertMedia(ctx context.Context, size int64, 
 	}
 	unit, _ := protocol.MediaUnit(st.CorePackage, binding.Unit)
 	if unit.Interface.ID == cg.FesComputerInterfaceMediaPcFloppyID {
-		if adf := protocol.PcFloppyUnitAdf(unit); !protocol.PcFloppyDriveReads(binding.Unit, size, adf) {
-			return st, protocol.PcFloppySizeError(binding.Unit, size, adf)
+		if disks := protocol.LiveFloppyDisks(st.CorePackage, unit); !protocol.PcFloppyDriveReads(binding.Unit, size, disks) {
+			return st, protocol.PcFloppySizeError(binding.Unit, size, disks)
 		}
 	}
 	if unit.Interface.ID == cg.FesComputerInterfaceMediaAtapiCdID {

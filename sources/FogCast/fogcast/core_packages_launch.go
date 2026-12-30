@@ -72,7 +72,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				hardDisk, machine.Disk = source, &source.disk
 				budget = max(budget, HardDiskImportBudget(source.disk.Size))
 			case protocol.PcFloppyUnit(slot.Unit) && slot.Role == protocol.FloppyRole && protocol.DeclaresPcFloppy(descriptor):
-				source, err := s.readLaunchFloppy(ctx, slot, protocol.DeclaresPcFloppyAdf(descriptor))
+				source, err := s.readLaunchFloppy(ctx, slot, protocol.DeclaredFloppyDisks(descriptor))
 				if err != nil {
 					return nil, 0, err
 				}
