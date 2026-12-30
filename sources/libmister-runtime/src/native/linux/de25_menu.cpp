@@ -24,6 +24,7 @@ namespace mister { namespace native {
 namespace {
 using namespace generated;
 constexpr std::uint32_t kAbi=3,kRevoked=1,kExposed=2,kUncertain=4,kPending=8,kNoSlot=~std::uint32_t(0),kBlackFrames=2;
+constexpr std::uint32_t kAllocationRetryMs=50,kAllocationWaitMs=5000;
 constexpr std::uint32_t kDiagnosticsVersion=1,kDiagnosticsValid=1;
 constexpr std::uint32_t kRetirementVersion=1,kRetirementValid=1;
 static_assert(sizeof(De25MenuRetirement)==96,"retirement layout differs");
@@ -99,7 +100,12 @@ public:
   *out=std::uint32_t(result);return {};
  }
  Error Allocate(int* fd) override {
-  *fd=ioctl(owner_,FES_DE25_DMA_OWNER_ALLOC,0UL);return *fd<0?Io("DE25 allocation"):Error{};
+  *fd=ioctl(owner_,FES_DE25_DMA_OWNER_ALLOC,0UL);
+  if(*fd>=0)return {};
+  const bool pages_in_use=errno==ENOMEM;
+  Error e=Io("DE25 allocation");
+  if(pages_in_use)e.code=ErrorCode::busy;
+  return e;
  }
  Error OwnerInfo(bool* present,De25MenuGrant* out) override {
   fes_de25_dma_info raw{};
@@ -410,6 +416,19 @@ Error LinuxDe25Menu::Bind(const std::array<std::uint32_t,4>& expected,std::uint6
  if(session_control==this)return Invalid("DE25 session control must be a separate GP endpoint");
  return BindLocked(expected,d,session_control);
 }
+// The contiguous pages can be lent out to a file being written, for example
+// right after an update is installed. The kernel then answers ENOMEM and keeps
+// nothing, so asking again a little later is safe and usually succeeds.
+Error LinuxDe25Menu::AllocateGrant(std::uint64_t d) {
+ const std::uint64_t give_up=std::min(d,clock_.NowMs()+kAllocationWaitMs);
+ Error e=operations_->Allocate(&grant_);
+ while(e.code==ErrorCode::busy&&clock_.NowMs()+kAllocationRetryMs<give_up) {
+  operations_->WaitMs(kAllocationRetryMs);
+  e=operations_->Allocate(&grant_);
+ }
+ if(e.code==ErrorCode::busy)e.code=ErrorCode::io_failed;
+ return e;
+}
 Error LinuxDe25Menu::BindLocked(const std::array<std::uint32_t,4>& expected,std::uint64_t d,MenuDisplay* session_control) {
  if(grant_>=0||revoke_failed_)return Failed("DE25 allocation must retire before another bind");
  if(!(expected[0]|expected[1]|expected[2]|expected[3]))return Invalid("DE25 MENU requires a selected nonzero build identity");
@@ -424,7 +443,7 @@ Error LinuxDe25Menu::BindLocked(const std::array<std::uint32_t,4>& expected,std:
  info_={};submitted_=completed_=0;submitted_slot_=completed_slot_=0;
  activated_=bootstrapped_=exposure_possible_=reap_done_=faulted_=recoverable_underflow_=false;
  configuration_wait_=configuration_timeout_=configuration_retired_=false;
- e=operations_->Allocate(&grant_);if(e.ok())e=Deadline(d);
+ e=AllocateGrant(d);if(e.ok())e=Deadline(d);
  if(!e.ok())return Fault(e);
  if(grant_<0)return Fault(Failed("DE25 owner returned no allocation"));
  e=operations_->Info(grant_,&info_);if(e.ok())e=Deadline(d);if(e.ok())e=Validate(info_);
