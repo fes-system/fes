@@ -1989,6 +1989,12 @@ foreach c $::CALLS {puts $c}
             f"; -from [get_registers {{{prefix}capture|desc_eof {prefix}capture|desc_bank {prefix}capture|desc_y[*]}}] -to [get_registers {{{prefix}capture|rd_eof}}] ; "
             "Max delay for this path exists but no min delay was set. ; ;\n"
         )
+        descriptor = next(b for b in signoff_bases.BASES if b["name"] == "capture-desc")
+        for flag in ("field", "interlaced"):
+            for index, side in enumerate(("desc", "rd")):
+                endpoint = f"capture|{side}_{flag}"
+                self.assertIn(endpoint, sdc_text)
+                self.assertRegex(prefix + endpoint, descriptor["match"][index])
         with_capture = audio_bases + [b for b in signoff_bases.BASES if b["name"] == "capture-desc-max-delay-no-min"]
         entries = mf.review(cdc + tmc19 + capture, sdc_text, with_capture, mf.PORT_POLICY)
         by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}

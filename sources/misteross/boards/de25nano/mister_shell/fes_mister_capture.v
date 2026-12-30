@@ -236,8 +236,8 @@ module fes_mister_capture #(
     reg [9:0] rd_y = 10'd0;
     reg [9:0] rd_w = 10'd0, rd_h = 10'd0;
     reg [6:0] rd_beats = 7'd0;
-    reg       rd_interlaced = 1'b0;
-    reg       rd_field = 1'b0;
+    (* preserve, dont_merge *) reg rd_interlaced = 1'b0;
+    (* preserve, dont_merge *) reg rd_field = 1'b0;
     reg [6:0] rd_fetch_beat = 7'd0;
     reg [6:0] rd_out_beat = 7'd0;
 
