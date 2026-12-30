@@ -316,6 +316,7 @@ func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = ""
+	s.planScanRetriesLocked(unfinishedRoots(report))
 	s.favoriteCopies.look()
 	return true
 }
@@ -345,6 +346,7 @@ func (s *Service) finishAsyncLibraryScanError(generation int64, err error) {
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = msg
+	s.planScanRetriesLocked(s.owedRootsLocked(err))
 }
 
 func (s *Service) recordSyncScanStatus(report catalog.ScanReport) {

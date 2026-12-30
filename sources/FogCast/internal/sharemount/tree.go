@@ -109,20 +109,31 @@ func (t *smbTree) connect(ctx context.Context) (*smb2.Share, net.Conn, int, erro
 	if err != nil {
 		stop()
 		conn.Close()
-		return nil, nil, 0, ErrLogin
+		return nil, nil, 0, loginError(err)
 	}
 	mnt, err := sess.Mount(t.share.Name)
 	if !stop() || err != nil {
 		_ = sess.Logoff()
 		conn.Close()
 		if err != nil {
-			return nil, nil, 0, ErrLogin
+			return nil, nil, 0, loginError(err)
 		}
 		return nil, nil, 0, dctx.Err()
 	}
 	t.conn, t.sess, t.mnt = conn, sess, mnt
 	t.gen++
 	return mnt, conn, t.gen, nil
+}
+
+// loginError tells a server that refused the account or share from one that
+// went away before it answered.
+func loginError(err error) error {
+	var broke *smb2.TransportError
+	var network net.Error
+	if errors.As(err, &broke) || errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return ErrLogin
 }
 
 // drop forgets the session of generation gen, if it is still the current one.

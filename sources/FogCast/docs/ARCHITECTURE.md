@@ -7476,6 +7476,16 @@ folders the stopped scan had not finished are read after it, in the same scan
 generation. The folder-watch poll gives way the same way and reads its folders
 at its next poll. Until one scan has succeeded, every folder is still owed a
 scan. The report and status keep the last result of folders a scan leaves out.
+
+A share or drive that goes away while it is read ends the scan of its folders:
+they are `offline`, or in error when only part of a folder failed, and keep the
+games found so far. The host then goes on by itself
+(`fogcast/library_scan_retry.go`). After 5 s, then at doubling intervals up to a
+minute, it looks whether an offline folder can be listed again, and scans it as
+soon as it can. A folder that answers but failed, or that has files which could not
+be read, is scanned again at doubling intervals up to 10 minutes, at most eight
+times, because a damaged file stays unreadable. Neither is done for a folder FES
+has no permission to read.
 A share's folder listing carries every file's size and date, so the mount
 answers for those files from it for 30 s (`internal/sharemount/listing_cache.go`);
 it asks the server about a file no listing names, or one opened since.
@@ -7502,8 +7512,8 @@ Folders the player added stay, and ones the player took out of the library are n
 added again. While a place is being listed, folders matched by name are added after
 a second and then at doubling intervals up to 15 s. Only a place read to the end
 takes folders away; one that fails, or is empty where it held folders before, is
-`offline`, keeps its games, and is tried again after a minute, then at doubling
-intervals up to half an hour. Listing waits while a performance test has the kit.
+`offline`, keeps its games, and is tried again after 10 s, then at doubling
+intervals up to half an hour, and as soon as a games folder that was away answers. Listing waits while a performance test has the kit.
 The places, the folders FES added and those left out are in `places.json`, and the
 last whole listing of each place in `index.json`, both in
 `/run/fogcast/fesdata3/games-places` on a kit and `games-places` beside the catalog
