@@ -58,8 +58,8 @@ SHARED_FILES = ("fes_cdi_core.sv", "fes_de25_hps_window_capture.v", "fes_de25_ra
 # guards with the DE25 reset, from ../machine/window_guard.py); the CD drive's
 # unit and the sound's record in the window are shared with pc386.
 WINDOW_FILES = ("fes_de25_hps_window.v", "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v")
-CD_UNIT = "sources/misteross/cores/fes-common/rtl/pc386_atapi_media.sv"
-RECORD = "sources/misteross/cores/fes-common/rtl/pc386_native_pcm.sv"
+CD_UNIT = "sources/misteross/cores/fes-pc386/rtl/pc386_atapi_media.sv"
+RECORD = "sources/misteross/cores/fes-pc386/rtl/pc386_native_pcm.sv"
 LOCAL_FILES = ("fes_de25_cdi_standard.v", "fes_de25_cdi_standard_hw.tcl", "cdi-clocks.sdc",
                "machine_pll.ip", "signoff_bases.py", "build.py")
 SOURCES = ({BOARD + "cdi/" + name for name in LOCAL_FILES} |

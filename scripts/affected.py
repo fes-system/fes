@@ -594,8 +594,6 @@ SHARED_RTL = {
     'fes_display_plane.v': ('application', 'pc286', 'pc386', 'pcp5'),
     'fes_dma8237.sv': ('pcxt', 'pc386', 'pcp5'),
     'fes_display_cdc.v': ('application', 'pc286', 'pc386', 'pcp5', 'cdi'),
-    'pc386_atapi_media.sv': ('pc386', 'pcp5', 'cdi'),
-    'pc386_native_pcm.sv': ('pc386', 'pcp5', 'cdi'),
 }
 # These i386 audit, oracle, corpus, RTL-check and timing helpers use the
 # existing FPGA software classification. The pc386 CPU profile reporter is
@@ -833,8 +831,6 @@ def fpga_cores(path):
             return ('pcxt', 'pc286'), 'PC/XT DOS disk and PC286 real-mode bootstrap fixture'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
-        if parts[1:] == ('fes-common', 'sim', 'native_pcm_tb.cpp'):
-            return ('pc386',), 'HPS window sound record bench'
         if parts[1:] == ('fes-common', 'sim', 'machine_model_tb.sv'):
             return ('application',), 'family model setting bench'
         if parts[1:4] == ('fes-pc386', 'firmware', 'fes_at'):
@@ -848,6 +844,10 @@ def fpga_cores(path):
                 ('rtl', 'pc386_ram.sv'), ('rtl', 'pc386_rtc.sv'), ('sim', 'pc386.vlt'),
                 ('sim', 'pc386_verilator_5054.vlt')):
             return ('pc286', 'pc386', 'pcp5'), 'AT motherboard and ISA simulation inputs'
+        if parts[1:] == ('fes-pc386', 'rtl', 'pc386_atapi_media.sv'):
+            return ('pc386', 'pcp5', 'cdi'), 'AT ATAPI CD unit, also the CD-i shell\'s unit 3'
+        if parts[1:] == ('fes-pc386', 'rtl', 'pc386_native_pcm.sv'):
+            return ('pc386', 'pcp5', 'cdi'), 'AT sound record in the HPS window, also the CD-i shell\'s'
         if (parts[1] == 'fes-pc386' and (parts[2] in ('rtl', 'vendor', 'firmware')
                 or parts[2:] == ('sim', 'system_tb.cpp'))):
             return ('pc386', 'pcp5'), 'AT motherboard hardware, firmware and system testbench'
@@ -961,7 +961,7 @@ BENCH_INPUTS = {
         'fes_68070_i2c.sv', 'fes_68070_dma.sv')) | frozenset('boards/de25nano/shared-rtl/' + name for name in (
         'fes_de25_hps_window.v', 'fes_de25_window_arbiter.v', 'fes_de25_window_unpack.v')) | {
         'boards/de25nano/machine/window_guard.py',
-        COMMON + 'rtl/pc386_atapi_media.sv', COMMON + 'rtl/pc386_native_pcm.sv'},
+        'cores/fes-pc386/rtl/pc386_atapi_media.sv', 'cores/fes-pc386/rtl/pc386_native_pcm.sv'},
 }
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {
