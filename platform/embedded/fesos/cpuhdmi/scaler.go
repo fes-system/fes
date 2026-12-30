@@ -176,6 +176,9 @@ func align64(p *byte) uintptr {
 // overlay lock. The producer may reuse its previous buffer as soon as the
 // next SetOverlay returns, even if a stripe is still waiting for capture.
 func (s *Scaler) prepareOverlay(v *OverlayView) *OverlayView {
+	if v == nil {
+		return nil
+	}
 	if s.overlayPixels == nil {
 		s.overlayPixels = make([]uint32, OutWidth*OutHeight)
 		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.overlayPixels[0]), uintptr(len(s.overlayPixels))*4)
@@ -183,7 +186,13 @@ func (s *Scaler) prepareOverlay(v *OverlayView) *OverlayView {
 	s.overlayView = *v
 	s.overlayView.Pixels = uintptr(unsafe.Pointer(&s.overlayPixels[0]))
 	s.overlayView.StrideWords = OutWidth
-	if v.StrideWords == 0 || v.StrideWords == OutWidth {
+	if v.Pixels == 0 {
+		clear(s.overlayPixels)
+		s.overlayView.LeftNonEmpty = false
+		s.overlayView.RightNonEmpty = false
+		s.overlayView.CenterNonEmpty = false
+		clear(s.overlayView.RowCenterNonEmpty[:])
+	} else if v.StrideWords == 0 || v.StrideWords == OutWidth {
 		src := smp.ResolveCpuHdmiPointer(uint64(v.Pixels))
 		copy(s.overlayPixels, unsafe.Slice((*uint32)(src), len(s.overlayPixels)))
 	} else {
@@ -192,18 +201,40 @@ func (s *Scaler) prepareOverlay(v *OverlayView) *OverlayView {
 			copy(s.overlayPixels[y*OutWidth:], unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(src)), OutWidth))
 		}
 	}
-	// The NEON kernel processes 960 pixels per row. Composite the two
-	// extra side strips over black so none of its padding shows through.
-	picture := v.picture()
-	if picture.Dy() < PictureHeight {
+	// The NEON kernel processes 960 pixels per row. Composite any extra
+	// side strips over black so none of its clamped edge padding shows through.
+	picture := s.overlayView.picture()
+	if picture.Dx() < PictureWidth || picture.Dy() < PictureHeight {
 		s.overlayView.CenterNonEmpty = true
-		for y := range picture.Dy() {
-			row := s.overlayPixels[y*OutWidth:][:OutWidth]
-			for x := PictureLeft; x < picture.Min.X; x++ {
-				row[x] |= 0xff000000
-				row[OutWidth-1-x] |= 0xff000000
+		if picture.Dx() < PictureWidth {
+			for y := picture.Min.Y; y < picture.Max.Y; y++ {
+				row := s.overlayPixels[y*OutWidth:][:OutWidth]
+				for x := PictureLeft; x < picture.Min.X; x++ {
+					row[x] |= 0xff000000
+				}
+				for x := picture.Max.X; x < PictureLeft+PictureWidth; x++ {
+					row[x] |= 0xff000000
+				}
+				s.overlayView.RowCenterNonEmpty[y] = 1
 			}
-			s.overlayView.RowCenterNonEmpty[y] = 1
+		}
+		if picture.Min.Y > 0 {
+			for y := 0; y < picture.Min.Y; y++ {
+				row := s.overlayPixels[y*OutWidth:][:OutWidth]
+				for x := PictureLeft; x < PictureLeft+PictureWidth; x++ {
+					row[x] |= 0xff000000
+				}
+				s.overlayView.RowCenterNonEmpty[y] = 1
+			}
+		}
+		if picture.Max.Y < PictureHeight {
+			for y := picture.Max.Y; y < PictureHeight; y++ {
+				row := s.overlayPixels[y*OutWidth:][:OutWidth]
+				for x := PictureLeft; x < PictureLeft+PictureWidth; x++ {
+					row[x] |= 0xff000000
+				}
+				s.overlayView.RowCenterNonEmpty[y] = 1
+			}
 		}
 	}
 	return &s.overlayView
@@ -321,7 +352,7 @@ func (s *Scaler) ScaleBand(
 		return nil
 	}
 	picture := overlay.picture()
-	if picture.Dy() < PictureHeight && overlay != &s.overlayView {
+	if (picture.Dx() < PictureWidth || picture.Dy() < PictureHeight) && overlay != &s.overlayView {
 		overlay = s.prepareOverlay(overlay)
 	}
 	if picture.Dy() < PictureHeight && oyEnd > picture.Dy() {

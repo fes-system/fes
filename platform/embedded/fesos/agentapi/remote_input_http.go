@@ -18,9 +18,10 @@ import (
 
 // RemoteInputSpec configures one attached remote input bridge session.
 type RemoteInputSpec struct {
-	Session uint64
-	Token   []byte
-	Core    string
+	Session  uint64
+	Token    []byte
+	Core     string
+	NDSTouch *protocol.RuntimeInputIdentity
 }
 
 // LocalKeyboardBinding identifies the local runtime instance and active
@@ -76,12 +77,17 @@ func newRemoteInputMux(
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/input/attach", auth.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Session uint64 `json:"session"`
-			Token   string `json:"token"`
-			Core    string `json:"core"`
+			Session  uint64                        `json:"session"`
+			Token    string                        `json:"token"`
+			Core     string                        `json:"core"`
+			NDSTouch *protocol.RuntimeInputIdentity `json:"nds_touch,omitempty"`
 		}
 		if !decodeRemoteInputJSON(w, r, 8<<10, &req) {
 			writeProtocolBadRequest(w, "input attach requires one valid lease object")
+			return
+		}
+		if req.NDSTouch != nil && (req.NDSTouch.Kind != protocol.RuntimeInputDescribed || req.NDSTouch.Validate() != nil) {
+			writeProtocolBadRequest(w, "DS touch binding is invalid")
 			return
 		}
 		leaseToken, err := hex.DecodeString(req.Token)
@@ -90,9 +96,10 @@ func newRemoteInputMux(
 			return
 		}
 		binding, err := ctrl.Attach(r.Context(), RemoteInputSpec{
-			Session: req.Session,
-			Token:   leaseToken,
-			Core:    req.Core,
+			Session:  req.Session,
+			Token:    leaseToken,
+			Core:     req.Core,
+			NDSTouch: req.NDSTouch,
 		})
 		if err != nil {
 			writeRemoteInputUnavailable(w)

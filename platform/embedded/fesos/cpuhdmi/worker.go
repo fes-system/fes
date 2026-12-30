@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
@@ -275,6 +277,20 @@ type Worker struct {
 	rawWaiters     []chan frameCaptureResult
 	displayWaiters []chan frameCaptureResult
 	autoWaiters    []chan frameCaptureResult
+
+	ndsLayout atomic.Uint32
+}
+
+// Picture returns the active 1280x720 destination rectangle for the presented frame.
+func (w *Worker) Picture() image.Rectangle {
+	switch NDSLayout(w.ndsLayout.Load()) {
+	case NDSLayoutStacked:
+		return image.Rect(400, 0, 880, 720)
+	case NDSLayoutSideBySide:
+		return image.Rect(160, 180, 1120, 540)
+	default:
+		return image.Rect(PictureLeft, 0, PictureLeft+PictureWidth, PictureHeight)
+	}
 }
 
 // NewWorker creates a Worker in the idle state.
@@ -371,6 +387,7 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	w.stopReq.Store(false)
 	w.running = true
 	w.doneCh = doneCh
+	w.ndsLayout.Store(uint32(cfg.NDSLayout))
 	w.startAt = w.now()
 	w.status = Status{
 		State:              "running",
@@ -417,11 +434,16 @@ func (w *Worker) Stop(ctx context.Context) error {
 func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]uint32, scaler *Scaler, deint *deinterlacer, doneCh chan struct{}) {
 	cropSupported := true
 	cropArmed := false
+	var ndsArranged []uint32
 	defer func() {
 		w.mu.Lock()
 		w.running = false
 		w.mu.Unlock()
+		w.ndsLayout.Store(uint32(NDSLayoutNone))
 		w.drainFrameWaiters(ErrCaptureStopped)
+		if ndsArranged != nil {
+			smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]))
+		}
 		if cropArmed {
 			_ = w.backend.SetScanoutCrop(false)
 		}
@@ -538,7 +560,13 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			}
 			if gotRaw {
 				fulfillWaiters(rawBatch, rawFrame, nil)
-				fulfillWaiters(autoBatch, rawFrame, nil)
+				if len(autoBatch) > 0 {
+					autoFrame := rawFrame
+					if cfg.NDSLayout == NDSLayoutStacked && rawFrame.Width == 2*NDSWidth && rawFrame.Height == NDSHeight {
+						autoFrame = stackNDSPanelsRGB24(rawFrame)
+					}
+					fulfillWaiters(autoBatch, autoFrame, nil)
+				}
 			} else {
 				fulfillWaiters(rawBatch, CapturedFrame{}, errors.New("cpuhdmi: raw frame unavailable or raced"))
 				if len(autoBatch) > 0 {
@@ -563,7 +591,21 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		if latestOvSeq != overlayGenSeen {
 			w.ovMu.Lock()
 			if w.ovVisible && w.ovHasFrame {
-				activeOverlay = scaler.prepareOverlay(&w.ovView)
+				ov := w.ovView
+				if cfg.NDSLayout == NDSLayoutStacked {
+					ov.Picture = image.Rect(400, 0, 880, 720)
+				} else if cfg.NDSLayout == NDSLayoutSideBySide {
+					ov.Picture = image.Rect(160, 180, 1120, 540)
+				}
+				activeOverlay = scaler.prepareOverlay(&ov)
+			} else if cfg.NDSLayout != NDSLayoutNone {
+				var maskView OverlayView
+				if cfg.NDSLayout == NDSLayoutStacked {
+					maskView.Picture = image.Rect(400, 0, 880, 720)
+				} else {
+					maskView.Picture = image.Rect(160, 180, 1120, 540)
+				}
+				activeOverlay = scaler.prepareOverlay(&maskView)
 			} else {
 				activeOverlay = nil
 			}
@@ -697,7 +739,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 
 		capSeenNS := nowNS()
-		useCrop, err := ensureCropArmed(activeOverlay == nil)
+		useCrop, err := ensureCropArmed(activeOverlay == nil && cfg.NDSLayout == NDSLayoutNone)
 		if err != nil {
 			failureMessage = err.Error()
 			break
@@ -744,10 +786,53 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 
 		scaleSrc := mapping.CaptureSlots[frame.slotIndex]
 		scaleStride := capStride
+		scaleW := frame.width
 		scaleH := frame.height
 		scaleFmt := frame.format
 		scalePal := activePalette
-		if frame.interlaced && frame.height <= deinterlaceMaxFieldHeight {
+		if cfg.NDSLayout != NDSLayoutNone && frame.width == 2*NDSWidth && frame.height == NDSHeight && frame.format == FormatRGB565 {
+			panelW := NDSWidth
+			if cfg.NDSLayout == NDSLayoutSideBySide {
+				panelW = 2 * NDSWidth
+			}
+			panelH := 2 * NDSHeight
+			panelStride := uint64(panelW / 2)
+			needWords := int(panelStride) * panelH
+			if len(ndsArranged) != needWords {
+				if ndsArranged != nil {
+					smp.UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]))
+				}
+				ndsArranged = make([]uint32, needWords)
+				smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&ndsArranged[0]), uintptr(needWords)*4)
+			} else if cfg.NDSLayout == NDSLayoutSideBySide {
+				clear(ndsArranged)
+			}
+			srcWords := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(uint64(scaleSrc))), int(capStride)*NDSHeight)
+			if cfg.NDSLayout == NDSLayoutStacked {
+				for y := 0; y < NDSHeight; y++ {
+					copy(ndsArranged[y*int(panelStride):(y+1)*int(panelStride)], srcWords[y*int(capStride):y*int(capStride)+int(panelStride)])
+					copy(ndsArranged[(y+NDSHeight)*int(panelStride):(y+NDSHeight+1)*int(panelStride)], srcWords[y*int(capStride)+int(panelStride):y*int(capStride)+2*int(panelStride)])
+				}
+			} else {
+				for y := 0; y < NDSHeight; y++ {
+					dstRow := (y + NDSHeight/2) * int(panelStride)
+					copy(ndsArranged[dstRow:dstRow+int(panelStride)], srcWords[y*int(capStride):y*int(capStride)+int(panelStride)])
+				}
+			}
+			scaleSrc = uintptr(unsafe.Pointer(&ndsArranged[0]))
+			scaleStride = panelStride
+			scaleW = panelW
+			scaleH = panelH
+			if activeOverlay == nil {
+				var maskView OverlayView
+				if cfg.NDSLayout == NDSLayoutStacked {
+					maskView.Picture = image.Rect(400, 0, 880, 720)
+				} else {
+					maskView.Picture = image.Rect(160, 180, 1120, 540)
+				}
+				activeOverlay = scaler.prepareOverlay(&maskView)
+			}
+		} else if frame.interlaced && frame.height <= deinterlaceMaxFieldHeight {
 			if overlayOnlyRefresh && deint.wovenH > 0 && deint.lastSeq == frame.sequence &&
 				deint.wovenW == frame.width {
 				scaleSrc = deint.wovenBase()
@@ -795,7 +880,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		if cfg.Mode == ModeFrame || overlayOnlyRefresh || frame.interlaced {
 			if err := scaler.ScaleBand(
 				scaleSrc, scaleStride,
-				frame.width, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
+				scaleW, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
 				mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
 				0, PictureHeight, needPillarboxes, activeOverlay,
 			); err != nil {

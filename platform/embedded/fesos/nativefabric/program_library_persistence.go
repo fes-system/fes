@@ -14,6 +14,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
+	"github.com/fes-system/fes/platform/embedded/fesos/ndsloader"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -951,6 +952,86 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 			}
 		} else if protocol.DeclaresModel3(desc) {
 			return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 launch requires a staged FESM3R1 image", Phase: "admission"}
+		}
+
+		if machine.NDSCard != nil {
+			if !protocol.DeclaresNDS(desc) {
+				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare Nintendo DS loader", Phase: "request"}
+			}
+			card := machine.NDSCard
+			if !card.Valid() {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "invalid Nintendo DS card binding", Phase: "request"}
+			}
+			probe, err := store.ProbeDiskImage(lctx, card.SHA256)
+			if err != nil {
+				return apiErrorFromStore(err, "")
+			}
+			if !probe.Staged {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "DS card image is not staged on the kit", Phase: "admission"}
+			}
+			if !protocol.AdmitNDSCardSize(probe.Size) {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "DS card image size is invalid", Phase: "admission"}
+			}
+			verifiedSize, err := store.VerifyStagedDiskImage(lctx, card.SHA256)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "DS card image is not staged on the kit", Phase: "admission"}
+				}
+				if errors.Is(err, packagestore.ErrDigestMismatch) {
+					return &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: "staged DS card image was corrupt and removed", Phase: "admission"}
+				}
+				return apiErrorFromStore(err, "")
+			}
+			ra, _, closer, err := store.OpenStagedDiskImage(lctx, card.SHA256)
+			if err != nil {
+				return apiErrorFromStore(err, "")
+			}
+			hdrBuf := make([]byte, cg.FesDe25NdsLoaderCardMinBytes)
+			_, readErr := ra.ReadAt(hdrBuf, 0)
+			_ = closer.Close()
+			if readErr != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "read DS header: " + readErr.Error(), Phase: "admission"}
+			}
+			if err := ndsloader.ValidateHeader(hdrBuf, verifiedSize); err != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "admission"}
+			}
+			launch := &StagedNDSLaunch{
+				CardPath:   store.DiskImagePath(card.SHA256),
+				CardSHA256: card.SHA256,
+				CardSize:   verifiedSize,
+				SaveBytes:  card.SaveBytes,
+			}
+			if card.System != (protocol.NDSSystem{}) {
+				loadSys := func(sha string, want int64, label string) ([]byte, *protocol.APIError) {
+					data, sysErr := store.ReadStagedDiskImage(lctx, sha, want)
+					if sysErr != nil {
+						if errors.Is(sysErr, fs.ErrNotExist) {
+							return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: label + " is not staged on the kit", Phase: "admission"}
+						}
+						if errors.Is(sysErr, packagestore.ErrDigestMismatch) {
+							return nil, &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: "staged " + label + " was corrupt and removed", Phase: "admission"}
+						}
+						return nil, apiErrorFromStore(sysErr, "")
+					}
+					if int64(len(data)) != want {
+						return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Message: label + " size is invalid", Phase: "admission"}
+					}
+					return data, nil
+				}
+				var apiErr *protocol.APIError
+				if launch.BIOS7, apiErr = loadSys(card.System.BIOS7, protocol.NDSBIOS7Bytes, "DS ARM7 BIOS"); apiErr != nil {
+					return apiErr
+				}
+				if launch.BIOS9, apiErr = loadSys(card.System.BIOS9, protocol.NDSBIOS9Bytes, "DS ARM9 BIOS"); apiErr != nil {
+					return apiErr
+				}
+				if launch.Firmware, apiErr = loadSys(card.System.Firmware, protocol.NDSFirmwareBytes, "DS firmware"); apiErr != nil {
+					return apiErr
+				}
+			}
+			opts.NDS = launch
+		} else if protocol.DeclaresNDS(desc) {
+			return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "DS launch requires a staged card image", Phase: "admission"}
 		}
 		return nil
 	})

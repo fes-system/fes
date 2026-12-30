@@ -56,6 +56,10 @@ type GamesFolder struct {
 	Files   int    `json:"files"`
 	// Usable is how many of Files are of a kind FES can sort into a system.
 	Usable int `json:"usable"`
+	// More: the folder holds at least Files files; the host stopped counting.
+	More bool `json:"more,omitempty"`
+	// NoCore names the system the folder is for when FES has no core for it.
+	NoCore string `json:"no_core,omitempty"`
 	// Uncounted: the host ran out of time to count this folder.
 	Uncounted bool `json:"uncounted,omitempty"`
 }

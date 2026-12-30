@@ -231,8 +231,24 @@ func TestFileSorterTellsWhatFESCanSort(t *testing.T) {
 		{"/s/Amiga", "a.adf", false}, {"/s/Amiga", "a.zip", false}, {"/s/Amiga", "a.NES", true}, {"/s/Amiga", "a.bin", true},
 		{"/s/NES", "a.zip", true}, {"/s/nes/A-F", "a.ZIP", true}, {"/s/NES", "a.7z", false}, {"/s/NES", "a.txt", false},
 	} {
-		if got := sorter.Usable(c.dir)(c.name); got != c.want {
+		if got := sorter.Usable(sorter.Named(c.dir))(c.name); got != c.want {
 			t.Errorf("%s in %s: usable = %v", c.name, c.dir, got)
+		}
+	}
+}
+
+// A system named here as one without a core must not be one FES plays.
+func TestNoCoreSystemIsNoSystemFESPlays(t *testing.T) {
+	for label, names := range noCoreFolders {
+		for _, name := range names {
+			if sys, ok := folderNameSystem(name, SuggestionSystems()); ok {
+				t.Errorf("%s (%s) is %s's folder", name, label, sys)
+			}
+		}
+	}
+	for name, want := range map[string]string{"Sony - PlayStation 3": "PlayStation 3", "nintendo 3ds": "Nintendo 3DS", "Sony PlayStation": "", "NES": "", "Music": ""} {
+		if got := NoCoreSystem(name); got != want {
+			t.Errorf("NoCoreSystem(%q) = %q, want %q", name, got, want)
 		}
 	}
 }

@@ -60,7 +60,7 @@ func importedImage(size int64, body io.Reader) (int64, io.Reader, error) {
 	}
 	image, err := amigatracks.FromIPF(data)
 	if err != nil {
-		return 0, nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "request", Message: err.Error()}
+		return 0, nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "request", Message: err.Error(), ForUser: true}
 	}
 	return int64(len(image)), bytes.NewReader(image), nil
 }

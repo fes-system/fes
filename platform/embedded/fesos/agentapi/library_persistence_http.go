@@ -234,8 +234,12 @@ func (h *devHandler) handleDiskImageStage(w http.ResponseWriter, r *http.Request
 		writeProtocolBadRequest(w, "disk image request requires one image digest")
 		return
 	}
-	if !exactDevContentType(r, "application/octet-stream") || !protocol.AdmitStagedDiskImageSize(r.ContentLength) {
-		writeProtocolBadRequest(w, "disk image upload requires a raw image of 1 to 2048 MiB in whole sectors")
+	validSize := protocol.AdmitStagedDiskImageSize(r.ContentLength)
+	if roles := r.Header.Values(protocol.ImageRoleHeader); len(roles) != 0 {
+		validSize = len(roles) == 1 && roles[0] == string(protocol.NDSPlatform) && protocol.AdmitNDSCardSize(r.ContentLength)
+	}
+	if !exactDevContentType(r, "application/octet-stream") || !validSize {
+		writeProtocolBadRequest(w, "disk image upload requires a valid image size and role")
 		return
 	}
 	ctrl, ok := h.dev.(DiskImageStageController)

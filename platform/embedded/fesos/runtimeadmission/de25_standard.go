@@ -30,6 +30,7 @@ const (
 	DE25HPSWindowInterfaceID         = "fes.fabric.de25-hps-window"
 	DE25AtaPagedInterfaceID          = "fes.fabric.de25-ata-paged"
 	DE25Model3LoaderInterfaceID      = protocol.Model3LoaderInterface
+	DE25NDSLoaderInterfaceID         = protocol.NDSLoaderInterface
 	DE25StaticBusInterfaceID         = "fes.expansion.zx81-bus"
 	DE25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3"
 	DE25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos"
@@ -116,6 +117,7 @@ var de25MachineInterfaces = []DE25MachineInterface{
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaAtapiCdID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{DE25HPSWindowInterfaceID}, Window: true},
 	{Contract: DE25StandardInterface{ID: protocol.SaveMemoryInterfaceID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{c.FesComputerInterfaceMediaAtapiCdID}, Window: true},
 	{Contract: DE25StandardInterface{ID: DE25Model3LoaderInterfaceID, Major: 1, Minor: 0, Required: true}, Extends: []string{c.FesComputerInterfaceMemoryHpsDdrID, DE25HPSWindowInterfaceID}, Window: true},
+	{Contract: DE25StandardInterface{ID: DE25NDSLoaderInterfaceID, Major: 1, Minor: 0, Required: true}, Extends: []string{c.FesComputerInterfaceMemoryHpsDdrID, DE25HPSWindowInterfaceID}, Window: true},
 }
 
 // DE25MachineInterfaces returns the registered DE25 standard machine contracts.
@@ -306,6 +308,11 @@ func DeclaresDE25HPSWindow(d corepackage.Descriptor) bool {
 // DeclaresDE25Model3Loader reports whether the descriptor requires fes.fabric.de25-model3-loader 1.0.
 func DeclaresDE25Model3Loader(d corepackage.Descriptor) bool {
 	return declaresRequiredV10(d, DE25Model3LoaderInterfaceID)
+}
+
+// DeclaresDE25NDSLoader reports whether the descriptor requires fes.fabric.de25-nds-loader 1.0.
+func DeclaresDE25NDSLoader(d corepackage.Descriptor) bool {
+	return declaresRequiredV10(d, DE25NDSLoaderInterfaceID)
 }
 
 func declaresRequiredV10(d corepackage.Descriptor, id string) bool {
