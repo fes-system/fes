@@ -200,6 +200,19 @@ func TestDiskHoldsItsFiles(t *testing.T) {
 
 // A partition above 50 MB needs more bitmap blocks than the root points to,
 // and files on both sides of the root.
+func TestOnlyALargeFolderGetsMoreBuffers(t *testing.T) {
+	for files, want := range map[int]int{3: 30, 1000: 30, 3600: 3630, 5000: 4000} {
+		var list []diskFile
+		for i := range files {
+			list = append(list, bytesFile(fmt.Sprintf("Game/data/%d", i), nil))
+		}
+		_, image := buildDisk(t, list, 0)
+		if got := int(binary.BigEndian.Uint32(image[blockSize+128+4*11:])); got != want {
+			t.Errorf("%d files: %d buffers, want %d", files, got, want)
+		}
+	}
+}
+
 func TestLargeDisk(t *testing.T) {
 	want := map[string][]byte{"a": pattern(40_000_000, 1), "b": pattern(30_000_000, 2)}
 	_, image := buildDisk(t, []diskFile{bytesFile("a", want["a"]), bytesFile("b", want["b"])}, 0)

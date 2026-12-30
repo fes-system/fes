@@ -131,6 +131,22 @@ func (n *diskNode) add(path []string, file *diskFile) (int, error) {
 	return added + more, err
 }
 
+// buffers is how many blocks the Amiga keeps of the partition. AmigaDOS finds
+// a name by reading the headers before it in its hash chain, so a folder with
+// thousands of files needs them all kept, or each name reads dozens again. The
+// buffers take the game's memory, about 550 bytes each.
+func (n *diskNode) buffers() int {
+	const usual, largeFolder, most = 30, 1000, 4000
+	count := usual
+	if len(n.children) > largeFolder {
+		count = min(len(n.children)+usual, most)
+	}
+	for _, child := range n.children {
+		count = max(count, child.buffers())
+	}
+	return count
+}
+
 func (d *diskImage) size() int64 { return int64(d.blocks+cylinderBlocks) * blockSize }
 
 func (d *diskImage) take() int {
@@ -324,7 +340,7 @@ func (d *diskImage) writeRigidDisk(w io.WriterAt) error {
 	copy(part[36:], "\x03DH0")
 	for i, v := range []int{
 		16, blockSize / 4, 0, diskHeads, 1, diskSectors, reserved, 0, 0,
-		1, cylinders - 1, 30, 0, 0x1fe00, 0x7ffffffe, 0, dosType,
+		1, cylinders - 1, d.root.buffers(), 0, 0x1fe00, 0x7ffffffe, 0, dosType,
 	} {
 		part.long(128+4*i, v)
 	}
