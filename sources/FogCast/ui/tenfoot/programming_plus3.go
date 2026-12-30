@@ -88,10 +88,10 @@ func (p programmingPanel) drawPlus3Keyboard(k ProgrammingKeyboard, picture image
 	drawRoundRect(dev, image.Rect(978, 167, 1262, 340), 6, plus3Bed)
 	drawRoundRect(dev, image.Rect(981, 170, 1259, 337), 4, gfx.RGB(39, 41, 47))
 	for i, c := range [...]gfx.Color{gfx.RGB(224, 66, 65), gfx.RGB(249, 200, 66), gfx.RGB(66, 190, 117), p.accent} {
-		y := 377 + i*10
-		fillRectI(dev, image.Rect(1014, y, 1226, y+10), c)
+		y := 406 + i*7
+		fillRectI(dev, image.Rect(1014, y, 1226, y+7), c)
 	}
-	p.text(1120, 436, 220, 17, "FLOPPY DISC DRIVE", ivory, 0)
+	p.text(1120, 453, 220, 17, "FLOPPY DISC DRIVE", ivory, 0)
 
 	top := picture.Max.Y
 	drawRoundRect(dev, image.Rect(41, top+7, 1239, top+235), 7, plus3Bed)

@@ -101,13 +101,18 @@ func drawProgrammingKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gp
 
 func (p programmingPanel) drawReadout(picture image.Rectangle, label, legend string) {
 	cx := (picture.Max.X + menudisplay.Width) / 2
-	bottom := picture.Max.Y
-	if p.variant == "spectrum-plus3" {
-		bottom -= 47
+	// Leave room for the C64 power lamp and the +3 drive stripes.
+	// The dark inset keeps the shortcut legible on light cases, too.
+	top := picture.Max.Y - 96
+	switch {
+	case p.machine == "c64":
+		top = 390
+	case p.variant == "spectrum-plus3":
+		top = 344
 	}
-	w := menudisplay.Width - picture.Max.X - 30
-	p.text(cx, bottom-79, w, 18, "F12   Menu", p.lit, 0)
-	p.text(cx, bottom-51, w, 17, "Ctrl+Alt+F12   Full screen", p.accent, 0)
+	drawRoundRect(p.dev, image.Rect(cx-115, top, cx+115, top+54), 6, gfx.RGB(24, 26, 32))
+	p.text(cx, top+15, 222, 18, "F12   Menu", p.lit, 0)
+	p.text(cx, top+39, 222, 17, "Ctrl+Alt+F12   Full screen", p.accent, 0)
 	if p.machine != "spectrum" && label == "" {
 		label = "—"
 	}
