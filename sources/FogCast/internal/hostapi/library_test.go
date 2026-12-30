@@ -1229,3 +1229,20 @@ func TestFilteredCoreIdentitiesInspectOnlyReturnedPackagesForNDS(t *testing.T) {
 		}
 	}
 }
+
+// A scanned game names its file, so two copies of one game in two folders
+// can be told apart; a core entry has no file.
+func TestGamesListNamesAScannedGamesFile(t *testing.T) {
+	service := &queryCaptureFake{page: catalog.Page{Games: []catalog.Game{
+		{ID: "gb-pocket", Title: "Pocket", System: protocol.System("gb"), Kind: catalog.SourceKindRaw, RelativePath: "Handheld/Pocket (USA).gb", State: catalog.SourceStateAvailable, RootOnline: true},
+		{ID: "core-zx81", Title: "ZX81", System: catalog.CorePlatform, Kind: catalog.SourceKindCorePackage, RelativePath: "core-zx81", State: catalog.SourceStateAvailable, RootOnline: true},
+	}}}
+	response := serve(t, hostapi.New(service), http.MethodGet, "/api/v1/games")
+	if response.Code != http.StatusOK {
+		t.Fatal(response.Body.String())
+	}
+	body := response.Body.String()
+	if !strings.Contains(body, `"file_name":"Pocket (USA).gb"`) || strings.Count(body, `"file_name"`) != 1 {
+		t.Fatalf("file names: %s", body)
+	}
+}

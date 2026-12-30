@@ -221,7 +221,7 @@ module fes_de25_cdi_standard #(
         else crop_960_sys <= cpu_hdmi_crop_sync[1] && cpu_hdmi_owns_sync[1];
     end
 
-    wire         cap_line_we, cap_frame_done;
+    wire         cap_line_we, cap_frame_done, cap_frame_interlaced, cap_frame_field;
     wire [9:0]   cap_line_y, cap_frame_width, cap_frame_height;
     wire [7:0]   cap_line_beat, cap_frame_beats;
     wire [127:0] cap_line_data;
@@ -241,6 +241,7 @@ module fes_de25_cdi_standard #(
         .cap_line_data(cap_line_data), .cap_frame_done(cap_frame_done),
         .cap_frame_width(cap_frame_width), .cap_frame_height(cap_frame_height),
         .cap_frame_beats(cap_frame_beats),
+        .cap_frame_interlaced(cap_frame_interlaced), .cap_frame_field(cap_frame_field),
         .audio_left(audio_left), .audio_right(audio_right), .display_request(display_request),
         .display_opcode(display_opcode), .display_index(display_index), .display_argument(display_argument),
         .display_response_valid(display_mux_response_valid),
@@ -306,6 +307,7 @@ module fes_de25_cdi_standard #(
         .line_data(cap_line_data), .frame_done(cap_frame_done),
         .frame_width(cap_frame_width), .frame_height(cap_frame_height),
         .frame_beats(cap_frame_beats), .frame_meta(1'b0),
+        .frame_interlaced(cap_frame_interlaced), .frame_field(cap_frame_field),
         .active_meta(), .pal_beat(), .pal_data(128'd0),
         .beacon_valid(beacon_valid), .beacon_word(beacon_word),
         .clocks(machine_clocks),

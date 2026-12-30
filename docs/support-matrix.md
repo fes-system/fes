@@ -53,6 +53,7 @@ Tiers are derived from role and media signals in the JSON and an owned-RTL activ
 | `m68000` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/m68000/README.md) |
 | `m68020` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/m68020/README.md) |
 | `m68882` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/m68882/README.md) |
+| `fast68k` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/fast68k/README.md) |
 | `arm` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/arm/README.md) |
 | `fes_sdram` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/sdram/README.md) |
 | `fes_clock` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/clock/README.md) |
