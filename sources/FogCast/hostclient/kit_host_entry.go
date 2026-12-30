@@ -12,8 +12,8 @@ import (
 
 // PrepareLocalCoreEntry resolves a local package and an optional scanned
 // cartridge for it to a host entry. The host takes the first of packageIDs
-// that can start the game.
-func (c *Client) PrepareLocalCoreEntry(ctx context.Context, packageIDs []string, gameID string) (CoreEntry, error) {
+// that can start the game, with anyCopy from any of the game's copies.
+func (c *Client) PrepareLocalCoreEntry(ctx context.Context, packageIDs []string, gameID string, anyCopy bool) (CoreEntry, error) {
 	packageIDs = packageIDs[:min(len(packageIDs), protocol.MaxLocalCoreEntryPackages)]
 	if len(packageIDs) == 0 || slices.ContainsFunc(packageIDs, func(id string) bool { return protocol.ValidateDigest(id) != nil }) || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
 		return CoreEntry{}, fmt.Errorf("invalid package or game identity")
@@ -22,7 +22,8 @@ func (c *Client) PrepareLocalCoreEntry(ctx context.Context, packageIDs []string,
 	request := struct {
 		PackageIDs []string `json:"package_ids"`
 		GameID     string   `json:"game_id"`
-	}{packageIDs, gameID}
+		AnyCopy    bool     `json:"any_copy,omitempty"`
+	}{packageIDs, gameID, anyCopy}
 	if err := c.libraryOperation().doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/local-core-entry", request, &entry, http.StatusOK); err != nil {
 		return CoreEntry{}, err
 	}

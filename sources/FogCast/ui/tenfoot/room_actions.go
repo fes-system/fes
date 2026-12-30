@@ -156,7 +156,7 @@ func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
 	}
 	coreID = strings.TrimSpace(coreID)
 	if packageID, ok := a.cartridgePackageLocked(coreID, game.System); ok {
-		a.startKitHostEntryLocked([]string{packageID}, game.ID, game.Title, game.NeedsDiscPreparation())
+		a.startKitHostEntryLocked([]string{packageID}, game.ID, game.Title, game.NeedsDiscPreparation(), false)
 		return
 	}
 	a.rereadCoresForCartridgeLocked(game, coreID)
@@ -200,7 +200,7 @@ func (a *App) rereadCoresForCartridgeLocked(game hostclient.Game, coreID string)
 			a.status = "No " + systemLabel(game.System) + " core is installed."
 			return
 		}
-		a.startKitHostEntryLocked([]string{packageID}, game.ID, game.Title, game.NeedsDiscPreparation())
+		a.startKitHostEntryLocked([]string{packageID}, game.ID, game.Title, game.NeedsDiscPreparation(), false)
 	}()
 }
 
@@ -222,7 +222,7 @@ func (a *App) launchCoreFromRoomLocked(packageID, label string) {
 	if label == "" {
 		label = "the core"
 	}
-	a.startKitHostEntryLocked([]string{packageID}, "", label, false)
+	a.startKitHostEntryLocked([]string{packageID}, "", label, false, false)
 }
 
 func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expectedPackageID string) {

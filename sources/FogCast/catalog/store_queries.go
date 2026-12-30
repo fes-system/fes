@@ -502,8 +502,16 @@ func (s *Store) GamesInGroup(ctx context.Context, groupKey string, limit int) ([
 	return s.queryGames(ctx, query+` LIMIT ?`, groupKey, limit)
 }
 
+// releaseSQL is what GameReleases lists one release of: a system's games
+// folders. Their files with one game_key are copies of one game, also when
+// their names give them different group keys ("3D_Pool.adf" and
+// "3D Pool (Europe).zip"). A core entry is one machine's, an arcade set names
+// its own core and a DS card is set up by file, so those keep their group_key.
+const releaseSQL = `CASE WHEN g.source_kind IN ('raw', 'zip') AND g.system NOT IN ('arcade', 'nds') THEN g.system ELSE g.group_key END`
+
 // GameReleases lists one game's releases across systems: the preferred
-// variant of each group_key sharing gameKey, with the group's variant count.
+// variant of each release (releaseSQL) sharing gameKey, with its group's
+// variant count.
 // Bare-machine core entries are omitted when title releases exist for gameKey,
 // and returned only when gameKey matches no non-machine releases (matching
 // ProgramBackend).
@@ -525,7 +533,7 @@ func (s *Store) GameReleases(ctx context.Context, gameKey string, preferredRegio
 func (s *Store) gameReleasesByPredicate(ctx context.Context, gameKey string, preferredRegions []string, entryFilter string) ([]Game, error) {
 	rankSQL, rankArgs := regionCaseSQL(preferredRegions, "g.region")
 	query := `SELECT ` + selectGameColumns + `, ranked.variant_count FROM (SELECT g.game_id,
-		ROW_NUMBER() OVER (PARTITION BY g.group_key ORDER BY ` + playableFirstSQL + `, ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, ` + nearFirstSQL + `, g.game_id) AS rn,
+		ROW_NUMBER() OVER (PARTITION BY ` + releaseSQL + ` ORDER BY ` + playableFirstSQL + `, ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, ` + nearFirstSQL + `, g.game_id) AS rn,
 		COUNT(*) OVER (PARTITION BY g.group_key) AS variant_count
 		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
 		WHERE g.game_key = ? AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
@@ -536,6 +544,20 @@ func (s *Store) gameReleasesByPredicate(ctx context.Context, gameKey string, pre
 	ORDER BY g.system, lower(g.canonical_title), g.group_key
 	LIMIT ?`
 	args := append(append([]any{}, rankArgs...), gameKey, MaxVariantLimit)
+	return s.queryGames(ctx, query, args...)
+}
+
+// GameCopies lists the files of one system's games folders that hold the game
+// gameKey and can start now, in the order GameReleases prefers them.
+func (s *Store) GameCopies(ctx context.Context, system protocol.System, gameKey string, preferredRegions []string) ([]Game, error) {
+	rankSQL, args := regionCaseSQL(preferredRegions, "g.region")
+	query := `SELECT ` + selectGameColumns + `, 1
+		FROM games AS g JOIN libraries AS l ON l.id = g.library_id
+		WHERE g.game_key = ? AND g.system = ? AND g.source_kind IN ('raw', 'zip')
+		AND g.source_state = ? AND ` + onlineSQL + `
+		ORDER BY ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, ` + nearFirstSQL + `, g.game_id
+		LIMIT ?`
+	args = append(append([]any{gameKey, system, SourceStateAvailable}, args...), MaxVariantLimit)
 	return s.queryGames(ctx, query, args...)
 }
 

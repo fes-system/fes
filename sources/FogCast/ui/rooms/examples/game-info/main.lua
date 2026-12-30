@@ -213,16 +213,6 @@ function draw()
         end
         if r.game.source_kind == "zip" then label = label .. " · ZIP" end
       end
-      -- One game in two folders gives two rows on the same core: the file
-      -- name tells them apart.
-      if r.game.file_name and r.game.system ~= "nds" then
-        for _, other in ipairs(rows) do
-          if other ~= r and other.core_id == r.core_id and other.game.id ~= r.game.id then
-            label = label .. " · " .. r.game.file_name
-            break
-          end
-        end
-      end
       local under = i == sel and "highlight" or "raised"
       local word = (r.ready and "● " or "○ ") .. r.word
       local from_x = tx + rw - 12 - retro.measure(grid, word, 8)
