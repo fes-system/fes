@@ -98,7 +98,7 @@ struct Reference {
         unsigned level = (lod >> 2) & 15;
         double q = 1.;
         unsigned format = (mode_t >> 8) & 15;
-        if ((mode_t&1) && (format==1 || format==3)) {
+        if ((mode_t&1) && (format==1 || format==3 || format==5)) {
             q = tex_w.start + tex_w.dx*u + tex_w.dy*v;
             double gradient = std::max({std::abs(st[0].dx), std::abs(st[0].dy),
                                          std::abs(st[1].dx), std::abs(st[1].dy)});
@@ -168,6 +168,16 @@ struct Reference {
                     image[2*surface+i] = regs[0x130/4];
                     ++pixels;
                 }
+                if (!fill && (mode & 2)) {
+                    unsigned other = regs[0x148/4] & 0xffffff;
+                    if ((path & 3) == 1) {
+                        double u = path & (1<<26) ? p.x-a.x : x-std::floor(a.x);
+                        double w = path & (1<<26) ? p.y-a.y : y-std::floor(a.y);
+                        other = 0;
+                        for (unsigned shift : {0,8,16}) other |= sample(u,w,shift)<<shift;
+                    }
+                    if (other == (regs[0x134/4]&0xffffff)) continue;
+                }
                 if (!fill && (mode & 16)) {
                     double dx = path & (1<<26) ? p.x-a.x : x-std::floor(a.x);
                     double dy = path & (1<<26) ? p.y-a.y : y-std::floor(a.y);
@@ -182,6 +192,8 @@ struct Reference {
                             incoming = std::min(65535,-e*4096 + 8192 - int(f*8192));
                         }
                     }
+                    if (mode & 0x10000)
+                        incoming = std::clamp(incoming + int(int16_t(regs[0x130/4])), 0, 65535);
                     auto& stored = image[2*surface+i];
                     bool pass[] = {false, incoming<stored, incoming==stored, incoming<=stored,
                                    incoming>stored, incoming!=stored, incoming>=stored, true};
@@ -194,7 +206,11 @@ struct Reference {
                 if (!(mode & 0x200)) continue;
                 bool use_color1 = fill || (path & 0x1ff03) == 2;
                 uint32_t colour = regs[(use_color1 ? 0x148 : 0x144)/4];
-                if (!use_color1 && (path & 0x4010) != 0x4010) {
+                if (!use_color1 && (path & 0x4010) == 0x4010 && (regs[0x10c/4] & 16)) {
+                    int alpha = regs[0x144/4] >> 24;
+                    if (!alpha && ((regs[0x10c/4]>>8)&255)==0x51) continue;
+                    colour = blend_rgb(colour,alpha,image[buffer*surface+i],x,y);
+                } else if (!use_color1 && (path & 0x4010) != 0x4010) {
                     const bool adjust = path & (1 << 26);
                     double u = adjust ? p.x - a.x : x - std::floor(a.x);
                     double w = adjust ? p.y - a.y : y - std::floor(a.y);
@@ -213,7 +229,7 @@ struct Reference {
                                 colour |= c << shift;
                             }
                             if (regs[0x10c/4] & 16) {
-                                int alpha = path&0x1000000 ? int(std::clamp(opacity.start+u*opacity.dx+w*opacity.dy,0.,255.)) : 255;
+                                int alpha = path&0x20 ? int(regs[0x144/4] >> 24) : path&0x1000000 ? int(std::clamp(opacity.start+u*opacity.dx+w*opacity.dy,0.,255.)) : 255;
                                 if (((regs[0x10c/4]>>8)&255)==0x51 && !alpha) continue;
                                 colour = blend_rgb(colour,alpha,image[buffer*surface+i],x,y);
                             }

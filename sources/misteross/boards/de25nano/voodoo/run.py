@@ -196,8 +196,8 @@ def main():
     parser.add_argument("--records", type=int, help="number of raw BAR writes to replay")
     args = parser.parse_args()
     if args.bar is not None:
-        if args.records is None or not 1 <= args.records <= 4*1024*1024:
-            parser.error("--bar requires --records between 1 and 4194304")
+        if args.records is None or not 1 <= args.records <= 8*1024*1024:
+            parser.error("--bar requires --records between 1 and 8388608")
     elif args.records is not None:
         parser.error("--records requires --bar")
     if verilator_tools.lease_required() and not verilator_tools.held_verilator_lease():

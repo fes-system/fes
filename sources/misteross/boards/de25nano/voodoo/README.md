@@ -197,8 +197,8 @@ all eight Z comparisons. RGB and depth writes have independent masks.
 Enable Z testing for triangle depth writes. The Z cache holds one 16-pixel
 beat per span and invalidates on draw start. W buffering uses a signed
 2.30 reciprocal plane and encodes depth with four exponent bits and
-twelve mantissa bits. Nonzero depth bias and constant comparison sources
-remain unsupported. A bottom origin requires fbiInit3 to specify row 479.
+twelve mantissa bits. A signed 16-bit zaColor bias saturates after depth
+conversion. Constant comparison sources remain unsupported. A bottom origin requires fbiInit3 to specify row 479.
 The floating vertex decoder accepts Glide's 2^19 snap bias.
 
 TMU0 supports A8, P8, RGB565, intensity and YIQ. The configuration sense
@@ -206,9 +206,12 @@ mode reports one revision-1 TMU. Packed RGB565 uses two texels per word.
 For square and 2:1 byte textures, levels 7 and 8 mask unused bytes and
 reserve at least one dword per level. YIQ expands via the selected NCC
 table before filtering. Blending includes source alpha, saturated addition
-and destination-colour modulation for the tested paths.
+and destination-colour modulation for the tested paths. Exact chroma
+keying compares Color1 or the filtered texture colour before modulation
+and suppresses both colour and depth writes. The local Color0 path can
+supply constant RGB and alpha for source-alpha blending.
 
-Intensity and YIQ support perspective division. Two parallel radix-4
+P8, intensity and YIQ support perspective division. Two parallel radix-4
 dividers take 33 clocks per projected sample. Nonpositive reciprocal W
 maps to zero coordinates. The integer mip estimate uses the largest
 absolute S/T gradient component divided by reciprocal W and clamps to
@@ -235,7 +238,7 @@ Other tile counts reject depth writes. Restore 10 tiles before Z rendering.
 The wide probe does not change the colour surfaces, raster or scanout.
 This models linear storage without SST-1 physical bank aliasing.
 
-LFB reads, other LFB and texture formats, fog, chroma key, stipple, alpha testing
+LFB reads, other LFB and texture formats, fog, chroma ranges, stipple, alpha testing
 and other active combine modes are outside this subset. Inactive state,
 video timing, inactive initialization and unused table writes retain their
 place in the stream but have no display or memory-controller side effects.
@@ -433,7 +436,7 @@ to a new private file. Never publish traces or game media.
        python3 boards/de25nano/voodoo/run.py --bar /private/guest.bar --records 2048
    ```
 
-   Raw replay reads only the requested prefix (1 to 4,194,304 writes).
+   Raw replay reads only the requested prefix (1 to 8,388,608 writes).
    The bench rejects a bad address, partial mask or short read and
    preserves zero-based record numbers. Both normal and stalled runs
    compare colour, auxiliary and texture storage against the C++ model

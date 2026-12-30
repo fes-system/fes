@@ -127,7 +127,12 @@ module fes_sst1 (
 
     logic [2:0][15:0] vx, vy;
     logic [2:0][23:0] colour, dc_dx, dc_dy;
-    logic [23:0] color0, color1;
+    logic [23:0] color0, color1, key;
+    logic [7:0] alpha0;
+    logic chroma, key_source_ok, alpha_from_color0;
+    assign tex.chroma = chroma;
+    assign tex.key = key;
+    assign tex.other = color1;
     logic [15:0] depth;
     logic [9:0] left, right, low_y, high_y;
     logic fog, bad_alpha, constant_rgb, use_color1, subpixel, bad_path, bad_test, bad_target;
@@ -152,7 +157,8 @@ module fes_sst1 (
     wire local_rgb = data[16:8] == 9'h061 && !data[7];
     wire iterated = data[16:8] == 0 && data[1:0] == 0;
     wire direct_color1 = data[16:8] == 0 && data[1:0] == 2;
-    wire shaded_texture = data[25:0] == 26'h1420019 || data[25:0] == 26'h1422409;
+    wire shaded_texture = data[25:0] == 26'h1420019 || data[25:0] == 26'h1422409 ||
+                          data[25:0] == 26'h1422429;
     wire texture_path = data[25:17] == 0 && !data[7] && (data[3:0] == 5 || data[3:0] == 1) &&
                         (data[16:8] == 0 || (data[16:8] == 9'h024 && data[4]));
     // The TMU stores real texture bytes in the upper half of the 8 MiB
@@ -174,7 +180,7 @@ module fes_sst1 (
     logic s_wider, eight_bit, packed_rgb, sample_format, paletted, sequential, perspective, local_texel, lod_supported;
     wire [3:0] level = upload && !rendering ? addr[20:17] : lod[5:2];
     assign tex.level = level;
-    assign tex.projected = perspective && (yiq || intensity);
+    assign tex.projected = perspective && (yiq || intensity || paletted);
     assign tex.max_level = lod[11:8];
     assign tex.aspect = aspect;
     assign tex.s_wider = s_wider;
@@ -203,7 +209,7 @@ module fes_sst1 (
                        (lod[5:0] != lod[11:6] || (perspective && !(&unit_w))));
     wire unsupported_triangle = bad_path || fog || bad_alpha || bad_test ||
                                 (tex.enable ? bad_sample : (tex.blend && !iter_alpha)) ||
-                                (z_test && bias && depth != 0) ||
+                                (chroma && !key_source_ok) ||
                                 $signed(vy[0]) > $signed(vy[1]) || $signed(vy[1]) > $signed(vy[2]);
     // Keep passive setup writes in order. Catch holes in the register map
     // and writes to the read-only performance counters. Some initialization
@@ -329,6 +335,11 @@ module fes_sst1 (
             aspect <= 0;
             texbase <= 0;
             color0 <= 0;
+            alpha0 <= 0;
+            key <= 0;
+            chroma <= 0;
+            key_source_ok <= 0;
+            alpha_from_color0 <= 0;
             color1 <= 0;
             depth <= 0;
             remap <= 0;
@@ -414,7 +425,9 @@ module fes_sst1 (
                     COLORPATH: begin
                         tex_enable <= data[27];
                         pass_rgb <= data[16:0] == 1;
-                        iter_alpha <= data[25:0] == 26'h142610a;
+                        iter_alpha <= data[25:0] inside {26'h142610a,26'h142613a};
+                        alpha_from_color0 <= data[6:5] == 1;
+                        key_source_ok <= data[1:0] == 2 || (data[27] && data[1:0] == 1);
                         modulate <= data[10];
                         shade_rgb <= shaded_texture && !data[4];
                         shade_alpha <= shaded_texture;
@@ -446,14 +459,16 @@ module fes_sst1 (
                         bad_target <= data[15] || data[18] || (data[8] && data[11]);
                         z_test <= data[4];
                         z_function <= data[7:5];
-                        bad_test <= data[1] || data[2] || data[13] ||
+                        chroma <= data[1];
+                        bad_test <= data[2] || data[13] ||
                                     (data[4] && (data[20] || data[21])) ||
                                     (data[10] && !data[4]);
                     end
                     CLIP_X: {left,right} <= {data[25:16],data[9:0]};
                     CLIP_Y: {low_y,high_y} <= {data[25:16],data[9:0]};
                     ZACOLOR: depth <= data[15:0];
-                    COLOR0: color0 <= data[23:0];
+                    'h134: key <= data[23:0];
+                    COLOR0: {alpha0,color0} <= data;
                     COLOR1: color1 <= data[23:0];
                     INIT3: begin
                         remap <= data[0];
@@ -491,6 +506,7 @@ module fes_sst1 (
         .low_y(clip || is_clear ? low_y : 10'd0), .high_y(clip || is_clear ? high_y : 10'd480),
         .vx, .vy, .colour, .dc_dx, .dc_dy, .flat_rgb((is_clear || use_color1) ? color1 :
             sense ? 24'h000001 : color0), .depth,
+        .bias, .alpha_from_color0, .alpha0,
         .z_plane, .w_plane, .alpha_plane, .w_test, .bottom_origin, .z_test, .z_function, .tex, .invalidate(posting && mem_ready), .busy(rendering),
         .mem_valid(draw_valid), .mem_read(draw_read), .mem_ready, .mem_idle,
         .mem_rvalid, .mem_rdata, .mem_addr(draw_addr), .mem_data(draw_data), .mem_be(draw_be)

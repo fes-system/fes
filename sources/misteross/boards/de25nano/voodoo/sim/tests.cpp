@@ -69,7 +69,7 @@ static void bar_test() {
         throw std::runtime_error("accepted invalid BAR stream");
     };
     reject(0);
-    reject(4194305);
+    reject(8388609);
     reject(3);
     word(20,0xffff);
     reject(2);
@@ -216,6 +216,30 @@ static void projected_test() {
     // Switch tables while the same texel is cached.
     s.insert(s.end(),{{0xb54,255}, {0x300,0x8c261121}, {0x100,0}});
     verify(s,0xffff);
+}
+
+static void keyed_palette_test() {
+    // At reciprocal W=1/2, projected S selects green entry 255.
+    // Keyed texels must preserve depth as well as colour.
+    Stream s = {{0x110,0x146fa}, {0x104,0x0d422429}, {0x134,0x00ff00},
+                {0x130,0xfff0}, {0xb34,0xffff0000}, {0xb50,0xff00ff00},
+                {0x300,0x8c2615c9}, {0x800000,0xfffefffe},
+                {0x88,0}, {0x8c,0}, {0x90,ieee(4)}, {0x94,0},
+                {0x98,0}, {0x9c,ieee(4)}, {0xa4,ieee(255)},
+                {0xbc,ieee(.5)}, {0xb4,ieee(.5)}, {0x100,0}};
+    auto verify = [&](unsigned colour, unsigned depth) {
+        Bench b;
+        b.run(s);
+        b.require_success(s);
+        verify_pixels(s,b);
+        check(b.ram.fb[surface]==colour && b.ram.fb[2*surface]==depth,
+              "projected palette, chroma rejection or signed bias");
+    };
+    verify(untouched,untouched);
+    s.insert(s.end(),{{0x134,0xff0000}, {0x100,0}});
+    verify(0x07e0,4080);
+    s.insert(s.end(),{{0x130,0x8000}, {0x100,0}});
+    verify(0x07e0,0);
 }
 
 static void tmu_probe_test() {
@@ -549,6 +573,7 @@ void selftest() {
     depth_lfb_test();
     blended_test();
     projected_test();
+    keyed_palette_test();
     tmu_probe_test();
     color1_test();
     edge_test();

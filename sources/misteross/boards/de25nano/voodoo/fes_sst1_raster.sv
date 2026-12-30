@@ -12,6 +12,8 @@ module fes_sst1_raster (
     input  logic [2:0][31:0] z_plane,
     input  logic [2:0][31:0] w_plane,
     input  logic [2:0][23:0] alpha_plane,
+    input  logic bias, alpha_from_color0,
+    input  logic [7:0] alpha0,
     input  logic z_test, w_test, bottom_origin,
     input  logic [2:0] z_function,
     input  fes_sst1_pkg::texture_t tex,
@@ -60,7 +62,7 @@ module fes_sst1_raster (
     wire [9:0] first_row = bottom_origin ? 10'd479-y0 : y0;
     wire [15:0] first_line = {6'b0,first_row} * 16'd40;
     wire [15:0] z_base = SURFACE * 16'd2;
-    logic wr_valid, sampled, transparent;
+    logic wr_valid, sampled, transparent, keyed;
     logic [15:0] wr_addr;
     logic [22:5] rd_addr;
     logic [31:0] wr_be;
@@ -87,7 +89,10 @@ module fes_sst1_raster (
         return {exponent,~mantissa} + 16'd1;
     endfunction
     wire signed [49:0] w_value;
-    wire [15:0] incoming = w_test ? w_depth(w_value) : z_value < 0 ? 16'd0 : |z_value[48:32] ? 16'hffff : z_value[31:16];
+    wire [15:0] raw_depth = w_test ? w_depth(w_value) : z_value < 0 ? 16'd0 : |z_value[48:32] ? 16'hffff : z_value[31:16];
+    wire signed [17:0] adjusted = $signed({2'b00,raw_depth}) + $signed({{2{depth[15]}},depth});
+    wire [15:0] incoming = !bias ? raw_depth : adjusted[17] ? 16'd0 :
+                           adjusted[16] ? 16'hffff : adjusted[15:0];
     wire [15:0] stored = z_data[16*x[3:0] +: 16];
     wire z_pass = !z_test || (incoming < stored ? z_function[0] :
                               incoming == stored ? z_function[1] : z_function[2]);
@@ -152,8 +157,9 @@ module fes_sst1_raster (
     fes_sst1_texture sampler (
         .clk, .reset, .start, .invalidate, .multiply(state == MULTIPLY), .load(state == LOAD),
         .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
-        .tex, .colour(flat_rgb), .iter_rgb, .iter_alpha(alpha), .sample(sample_needed && !wr_valid && mem_idle),
-        .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent,
+        .tex, .colour(flat_rgb), .iter_rgb(constant_rgb ? flat_rgb : iter_rgb),
+        .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !wr_valid && mem_idle),
+        .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent, .keyed,
         .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(mem_ready),
         .rd_rvalid(mem_rvalid && !z_wait), .rd_data(mem_rdata)
     );
@@ -219,11 +225,11 @@ module fes_sst1_raster (
         with_enable = enables;
         with_z = z_pixels;
         with_z_enable = z_enables;
-        if (&covered && z_pass) begin
+        if (&covered && z_pass && !keyed) begin
             with_z[16*x[3:0] +: 16] = incoming;
             with_z_enable[2*x[3:0] +: 2] = 2'b11;
         end
-        if (&covered && z_pass && !(combine_pixel && transparent)) begin
+        if (&covered && z_pass && !keyed && !(combine_pixel && transparent)) begin
             with_pixel[16*x[3:0] +: 16] = rgb565(combine_pixel ? texture_rgb : constant_rgb ? flat_rgb :
                 {shade[0],shade[1],shade[2]}, dither, x[1:0], y[1:0]);
             with_enable[2*x[3:0] +: 2] = 2'b11;

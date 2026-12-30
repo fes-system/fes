@@ -31,7 +31,7 @@ struct Capture {
 // The DOSBox-X tap has no header, RLE or length. Bound the requested
 // prefix independently of the size of the private file that follows it.
 inline Capture read_bar(std::istream& input, uint32_t limit) {
-    check(limit && limit <= 4*1024*1024, "BAR replay needs 1..4194304 records");
+    check(limit && limit <= 8*1024*1024, "BAR replay needs 1..8388608 records");
     Capture trace;
     std::array<unsigned char,12> buf{};
     while (trace.records < limit) {

@@ -12,7 +12,7 @@ module fes_sst1_texture (
     input  logic [15:0] dest,
     input  logic [3:0] lane,
     input  logic [1:0] y,
-    output logic done, transparent,
+    output logic done, transparent, keyed,
     output logic [23:0] rgb,
     output logic rd_valid,
     output logic [22:5] rd_addr,
@@ -161,6 +161,8 @@ module fes_sst1_texture (
     wire [2:0][7:0] expanded = {background[15:11],background[15:13],
         background[10:5],background[10:9],background[4:0],background[4:2]};
     wire [2:0] dither = tex.subtract_dither ? fes_sst1_pkg::threshold(lane[1:0],y) : 0;
+    // Compare the filtered texel before local colour modulation.
+    assign keyed = tex.chroma && (tex.enable ? texel : tex.other) == tex.key;
     assign transparent = tex.blend && tex.factors == 8'h51 && alpha == 0;
 
     function automatic logic [11:0] lerp(input logic [7:0] a,b, input logic [3:0] f);

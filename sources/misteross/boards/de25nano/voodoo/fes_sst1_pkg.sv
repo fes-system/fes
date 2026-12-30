@@ -2,6 +2,8 @@
 // the TMU's 4 MiB window. S and T are signed 14.18 in level-zero texels.
 package fes_sst1_pkg;
     typedef struct packed {
+        logic chroma;
+        logic [23:0] key, other;
         logic paletted, palette_write, rgb565;
         logic yiq, intensity, ncc_select, ncc_write, projected, shade_rgb, shade_alpha;
         logic [4:0] ncc_addr;
