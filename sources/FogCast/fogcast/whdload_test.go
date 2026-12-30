@@ -163,7 +163,11 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	}
 	a1200 := pkg
 	pkg = old
-	refused("Turrican", "Kickstart 2.0")
+	refused("Turrican", "Amiga 1200")
+	pkg = importAmigaHardDiskPackage(t, s, "fes.amiga-4000-fast")
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: "fes.amiga-4000-fast", PackageID: pkg}}, nil
+	}
 	refused("Turrican", "Amiga 1200")
 
 	// With both installed, the host takes the one that runs WHDLoad, also when
