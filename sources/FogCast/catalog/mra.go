@@ -854,8 +854,10 @@ func (z *arcadeZips) inLibrary(ctx context.Context, name string) iter.Seq[string
 			if ctx.Err() != nil {
 				return
 			}
-			file := path.Join(folders[0], name)
-			if info, err := z.root.Stat(file); err == nil && info.Mode().IsRegular() && !yield(file) {
+			exact := path.Join(folders[0], name)
+			info, err := z.root.Stat(exact)
+			found := err == nil && info.Mode().IsRegular()
+			if found && !yield(exact) {
 				return
 			}
 			entries, _, err := listing.list(folders[0])
@@ -863,12 +865,34 @@ func (z *arcadeZips) inLibrary(ctx context.Context, name string) iter.Seq[string
 				continue
 			}
 			for _, entry := range entries {
+				if file := path.Join(folders[0], entry.Name()); !found && entry.Type().IsRegular() &&
+					strings.EqualFold(entry.Name(), name) && !yield(file) {
+					return
+				}
 				if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
 					folders = append(folders, path.Join(folders[0], entry.Name()))
 				}
 			}
 		}
 	}
+}
+
+var mraCRCs = regexp.MustCompile(`(?i)\scrc\s*=\s*"([0-9a-f]{1,8})"`)
+
+// holdsPartOf reports whether the zip called file has a ROM that mra names by
+// its CRC, as readDevice asks of a device's zip.
+func (z *arcadeZips) holdsPartOf(mra []byte, file string) bool {
+	reader, err := z.open("/" + file)
+	if err != nil {
+		return false
+	}
+	for _, match := range mraCRCs.FindAllSubmatch(mra, -1) {
+		crc := uint32(cNumber(string(match[1]), 16))
+		if slices.ContainsFunc(reader.File, func(member *zip.File) bool { return crc != 0 && member.CRC32 == crc }) {
+			return true
+		}
+	}
+	return false
 }
 
 // find is the regular file at name, whose own name may differ in letter case:

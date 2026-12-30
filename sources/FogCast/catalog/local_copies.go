@@ -137,6 +137,7 @@ func GameFiles(root Root, game Game) ([]GameFile, error) {
 	switch game.System {
 	case protocol.ArcadePlatform:
 		zips := newArcadeZips(directory, folder)
+		defer zips.Close()
 		mra := []byte(nil)
 		if builtin := builtinArcade(own); builtin != nil {
 			zips.selected, mra = own, builtin.mra
@@ -150,8 +151,10 @@ func GameFiles(root Root, game Game) ([]GameFile, error) {
 					add(file)
 				} else if IsArcadeDeviceZIP(name) {
 					for file := range zips.inLibrary(context.Background(), path.Base(name)) {
-						add(file)
-						break
+						if zips.holdsPartOf(mra, file) {
+							add(file)
+							break
+						}
 					}
 				}
 			}

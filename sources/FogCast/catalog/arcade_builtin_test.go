@@ -186,12 +186,13 @@ func TestArcadeDeviceZipIsFoundWhereItIs(t *testing.T) {
 		}
 		_ = image.Close()
 	}
-	inLibrary := filepath.Join(root, "0.202", "bios-devices", "qsound.zip")
+	inLibrary := filepath.Join(root, "0.202", "bios-devices", "QSOUND.ZIP")
+	writeArcadeZip(t, filepath.Join(root, "old", "qsound.zip"), zipMember{"old", []byte("another")})
 	writeArcadeZip(t, filepath.Join(bios, "QSound.zip"), zipMember{"old", []byte("another")})
 	writeArcadeZip(t, inLibrary, zipMember{"q", chip})
 	open("elsewhere in the library")
 	files, err := GameFiles(Root{Path: root}, Game{System: protocol.ArcadePlatform, RelativePath: "fes-test.zip"})
-	if err != nil || len(files) != 2 || files[1].Name != "0.202/bios-devices/qsound.zip" {
+	if err != nil || len(files) != 2 || files[1].Name != "0.202/bios-devices/QSOUND.ZIP" {
 		t.Fatalf("files to copy: %v, %v", files, err)
 	}
 	if err := os.Remove(inLibrary); err != nil {
