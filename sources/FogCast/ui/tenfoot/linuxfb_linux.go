@@ -28,6 +28,15 @@ func decodeNativeEvent(b []byte) (uint16, uint16, int32) {
 	return binary.NativeEndian.Uint16(tail), binary.NativeEndian.Uint16(tail[2:]), int32(binary.NativeEndian.Uint32(tail[4:]))
 }
 
+func appendNativeEvent(b []byte, typ, code uint16, value int32) []byte {
+	b = append(b, make([]byte, nativeEventSize)...)
+	tail := b[len(b)-8:]
+	binary.NativeEndian.PutUint16(tail, typ)
+	binary.NativeEndian.PutUint16(tail[2:], code)
+	binary.NativeEndian.PutUint32(tail[4:], uint32(value))
+	return b
+}
+
 func runFramebuffer(ctx context.Context, opts Options) error {
 	dev, err := gfx.OpenLinuxFB(opts.Framebuffer)
 	if err != nil {
