@@ -102,6 +102,9 @@ func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Pre
 		return catalog.CoreMedia{}, whdloadError(whdloadUnreadable, err)
 	}
 	files, err := s.whdloadSystemFiles(game, s.SystemBIOSFolders(system))
+	if err != nil && s.awaitShareBIOS(ctx) {
+		files, err = s.whdloadSystemFiles(game, s.SystemBIOSFolders(system))
+	}
 	if err != nil {
 		return catalog.CoreMedia{}, err
 	}

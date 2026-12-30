@@ -4657,8 +4657,11 @@ Engine's. `SystemBIOSFolders` gives each system's folders: the card and USB
 drives before shares, and in each the games folders' own `BIOS` before shared
 ones. A file lying directly in a shared folder counts only when a slot names
 it or its contents are a known PlayStation, Mega CD or System Card image. The
-folders on shares are listed in the background and that list is used for 30 s;
-a launch waits at most 5 s for it, then goes on with the card's own files.
+folders on shares are listed in the background and that list is used for 30 s.
+A menu waits at most 5 s for it, then goes on with the card's own files. A game
+that still lacks its firmware waits for the same read until 30 s after it
+began, and then takes the firmware last chosen for that core (`catalog.CoreFirmware`). The
+launch box asks for a file only when neither has one.
 
 When several files fit, the host looks inside them (`fogcast/bios_choice.go`).
 A PlayStation or Mega CD game gets the BIOS of its disc's region
