@@ -112,12 +112,18 @@ func (ins *nativeInputs) heldKeysIOCTL() func(int, uintptr, []byte) (int, error)
 	return nativeKeyboardBitmapIOCTL
 }
 
-// resyncPad carries on after the kernel dropped a pad's reports. It asks
-// where the pad's keys and axes are now and queues, as the pad would have
-// reported them, the keys that changed and every axis. Asking takes the key
-// events still queued, so the events already read are older than the answer
-// and go too.
+// resyncPad carries on after the kernel dropped a pad's reports. It reads off
+// what is still queued, asks where the pad's keys and axes are now, and
+// queues, as the pad would have reported them, the keys that changed and
+// every axis. What was queued is older than the answer: played after it, a
+// stick push would come behind the button pressed after it.
 func (ins *nativeInputs) resyncPad(in *nativeInput) bool {
+	var old [nativeEventSize * 64]byte
+	for reads := 0; reads < 64; reads++ {
+		if n, err := unix.Read(in.fd, old[:]); n <= 0 || err != nil {
+			break
+		}
+	}
 	keys, err := nativeKeyboardBitmap(in.fd, true, ins.heldKeysIOCTL())
 	if err != nil {
 		return false

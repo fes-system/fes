@@ -62,10 +62,14 @@ func TestPadSurvivesDroppedEvents(t *testing.T) {
 	}
 	poll([3]int32{1, 311, 1}, [3]int32{3, 17, 1}, [3]int32{0, 0, 0})
 	want("before", CmdFilterNext, CmdDown)
-	// Lost: the shoulder and Down came up, and Right went down. The queued
-	// press of the other shoulder is older than the answer.
+	// Lost: the shoulder and Down came up, and Right went down. What is
+	// still queued, more than one read of it, is older than the answer.
 	hat[16], hat[17] = 1, 0
-	poll([3]int32{0, 3, 0}, [3]int32{1, 310, 1}, [3]int32{0, 0, 0})
+	old := [][3]int32{{0, 3, 0}, {1, 310, 1}, {0, 0, 0}}
+	for i := 0; i < 100; i++ {
+		old = append(old, [3]int32{3, 17, -1}, [3]int32{0, 0, 0})
+	}
+	poll(old...)
 	want("after", CmdRight)
 	// Lost: another shoulder press, still held.
 	hat[16] = 0
