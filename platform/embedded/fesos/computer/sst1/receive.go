@@ -37,7 +37,8 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 	}
 	var total uint64
 	var producer *Producer
-	var targetSet, back, packed565 bool
+	var targetSet, back, packed565, packedDepth bool
+	tiles := uint32(10)
 	buf := make([]byte, 12*Capacity)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -56,7 +57,7 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 		}
 		// Validate a complete batch before issuing any part of it. Pack in
 		// place, retaining the exact address (including chip selectors).
-		var needsInterlock bool
+		var needsInterlock, needsDepth bool
 		for i := uint32(0); i < count; i++ {
 			rec := b[i*12:][:12]
 			a := binary.LittleEndian.Uint32(rec)
@@ -69,10 +70,16 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 			case mask != 0xffffffff:
 				reason = "partial write"
 			case a >= 0x400000 && a < 0x800000:
-				if !packed565 || (a-0x400000)/2048 >= 480 || a%2048 >= 1280 {
+				width, height := uint32(640), uint32(480)
+				if packedDepth && tiles == 13 {
+					width, height = 800, 600
+				}
+				if (!packed565 && !(packedDepth && (tiles == 10 || tiles == 13))) ||
+					(a-0x400000)/2048 >= height || a%2048 >= 2*width {
 					reason = "unsupported linear framebuffer write"
 				}
-				needsInterlock = true
+				needsInterlock = needsInterlock || packed565
+				needsDepth = needsDepth || packedDepth
 			case a >= 0xa00000 && a < 0xe00000:
 				reason = "absent texture unit"
 			case a < 0x400000 && (a&0x3c00 == 0 || a&0x400 != 0):
@@ -82,6 +89,9 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 					back = v&0x4000 != 0
 				case 0x114:
 					packed565 = v&^0xd0 == 0
+					packedDepth = v&^0xd0 == 15
+				case 0x214:
+					tiles = v >> 4 & 15
 				case 0x80, 0x100, 0x124:
 					if !targetSet || (!back && a&1023 != 0x124) {
 						reason = "unsafe draw target"
@@ -122,12 +132,15 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 				defer func() { producer.io = nil }()
 				// Older images share the feeder identity but cannot
 				// suspend scanout. Never post part of a protected batch.
-				if needsInterlock {
+				if needsInterlock || needsDepth {
 					state, e := producer.check()
 					if e != nil {
 						return e
 					}
-					if state&64 == 0 {
+					if needsDepth && state&128 == 0 {
+						return fmt.Errorf("%w: no packed depth support", ErrRecord)
+					}
+					if needsInterlock && state&64 == 0 {
 						return fmt.Errorf("%w: no front-buffer interlock", ErrRecord)
 					}
 				}

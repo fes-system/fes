@@ -214,6 +214,15 @@ the back buffer or clear it for the front. Bits 7 and 6 select the read
 buffer and have no write effect. Leave all other bits clear. The aperture
 uses 2048 bytes per row. Only aligned pairs inside 640×480 are accepted.
 
+For direct packed depth writes set bits 3 to 0 to 15. Both halfwords
+write the auxiliary surface, independent of front/back selection and
+colour masks. The 2048-byte aperture row maps to a 640-pixel Z row by
+default (fbiInit1 bits 7 to 4 equal 10). With 13 tiles, initialization
+can probe 800×600 using an 832-pixel Z pitch at the same auxiliary base.
+Other tile counts reject depth writes. Restore 10 tiles before Z rendering.
+The wide probe does not change the colour surfaces, raster or scanout.
+This models linear storage without SST-1 physical bank aliasing.
+
 LFB reads, other LFB and texture formats, general perspective division, mip
 selection, fog, chroma key, stipple, alpha testing
 and other active combine modes are outside this subset. Inactive state,
@@ -293,7 +302,7 @@ loaded package and build. Never probe an unknown FPGA configuration.
 | 8 | Write | Stage an aligned 24-bit BAR byte offset |
 | 12 | Write | Commit its 32-bit data |
 | 16 | Write | Write 1 after the first complete batch to begin draining |
-| 16 | Read | Bits 0 to 5 are ready, running, partial pair, fault, busy, front index. Bit 6 advertises front-write interlocking and packed LFB writes |
+| 16 | Read | Bits 0 to 5 are ready, running, partial pair, fault, busy, front index. Bit 6 advertises front-write interlocking and packed RGB565 writes. Bit 7 advertises packed depth writes |
 | 20 | Read | Records accepted since reset, modulo 2³² |
 | 24 | Read | Records delivered to the card FIFO, modulo 2³² |
 | 28 | Read | Card status |
@@ -367,12 +376,16 @@ one decimal count after the card drains. SSH backpressure can slow the guest.
 
    A Tomb Raider startup capture reached six packed depth writes
    (lfbMode 0x8f) before its first triangle. One pair starts at (798,599),
-   outside the current 640x480 surface. Later draws used formats 3 and 1
+   within the 13-tile depth layout. Direct card replay passed the first
+   227 writes, including all twelve LFB probes. The first triangle
+   (record 227, fbzColorPath 0x2) stopped the renderer. The live receiver
+   also rejects this front triangle. Later draws used formats 3 and 1
    (intensity and YIQ) with perspective enabled. See the [SST-1
    specification](https://vgamuseum.info/images/doc/3dfx/voodoo_graphics.pdf),
    pages 47 and 65. Full game replay remains unsupported. The pinned development image
-   includes the front interlock. The receiver checks bit 6 before
-   sending protected batches. Update the package and build identities
+   includes the front interlock. Both receivers require bit 6 before
+   sending protected colour batches and bit 7 before depth writes.
+   The pinned image predates bit 7. Update the package and build identities
    only after a new managed build passes timing and seal checks.
 
    To find the first unsupported write in the card RTL, use the queue

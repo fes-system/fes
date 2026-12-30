@@ -361,6 +361,15 @@ static void live(const std::string& path, bool fifty) {
         b.until([&]{return b.display.frames==7 && b.capture.frames==7;}, "front never resumed");
         check(!b.display.amber && !b.display.red && b.ram.rendered==before+19201 &&
               b.ram.first==614400 && !(bus.get(16)&16), "front clear or LFB drain");
+        check(bus.get(16)&128, "missing packed depth capability");
+        post(0x214,0xd8);
+        post(0x114,0x8f);
+        post(0x52be3c,0x1234abcd);
+        post(0x214,0xa8);
+        b.until([&]{return b.ram.rendered==before+19202 && !(bus.get(16)&16);}, "depth probe drain");
+        constexpr unsigned at = 1228800 + 2*(599*832+798);
+        check(b.ram.bytes.at(at)==0xcd && b.ram.bytes.at(at+1)==0xab &&
+              b.ram.bytes.at(at+2)==0x34 && b.ram.bytes.at(at+3)==0x12, "depth AXI address or lanes");
         check(bus.write(8,0x480) && !bus.write(12,0), "aliased front triangle");
     } else {
         check(bus.write(8,0x128) && !bus.write(12,0), "immediate swap");

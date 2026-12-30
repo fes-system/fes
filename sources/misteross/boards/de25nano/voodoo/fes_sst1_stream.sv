@@ -54,7 +54,7 @@ module fes_sst1_stream (
         case (address)
             0: readdata <= 32'h31545353; // SST1
             4: readdata <= {20'd0,credits};
-            16: readdata <= {25'd0,1'b1,status[10],status[9] || used != 0 || partial,
+            16: readdata <= {24'd0,2'b11,status[10],status[9] || used != 0 || partial,
                              failed || error,partial,running,active};
             20: readdata <= accepted;
             24: readdata <= issued;

@@ -125,11 +125,21 @@ module fes_sst1 (
     logic clip, dither, rgb, aux, draw_back;
     // Packed RGB565 uses a 1024-pixel PCI stride. Store only visible
     // pairs in the 40-beat rows used by raster and scanout.
-    logic lfb_back, lfb_valid, front_pending;
+    logic lfb_back, lfb_valid, lfb_depth, front_pending;
+    logic [3:0] tiles_x;
     wire lfb = addr[23:22] == 1;
     wire [10:0] lfb_y = addr[21:11];
-    wire [15:0] lfb_line = ((front ^ lfb_back) ? 16'd19200 : 16'd0) +
-                           ({5'd0,lfb_y} << 5) + ({5'd0,lfb_y} << 3) + {10'd0,addr[10:5]};
+    // Keep Z at the raster's fixed base. The initialization probe uses
+    // 13 tiles (832 pixels of pitch), crossing the 16-bit beat boundary.
+    wire wide_z = lfb_depth && tiles_x == 13;
+    wire outside_lfb = wide_z ? (lfb_y >= 600 || addr[10:1] >= 800) :
+                                (lfb_y >= 480 || addr[10:1] >= 640);
+    wire [16:0] lfb_base = lfb_depth ? 17'd38400 :
+                           ((front ^ lfb_back) ? 17'd19200 : 17'd0);
+    wire [16:0] row_y = {6'd0,lfb_y};
+    wire [16:0] lfb_line = lfb_base + (row_y << 5) +
+                           (wide_z ? (row_y << 4) + (row_y << 2) : (row_y << 3)) +
+                           {11'd0,addr[10:5]};
     wire local_rgb = data[16:8] == 9'h061 && !data[7];
     wire iterated = data[16:8] == 0 && data[1:0] == 0;
     wire texture_path = data[25:17] == 0 && !data[7] && data[3:0] == 5 &&
@@ -170,7 +180,8 @@ module fes_sst1 (
     // TMU #3 is absent. Glide uses this aperture for a chip-select fence.
     // Unsupported texture and LFB writes stop at the offending transaction.
     wire unsupported = addr[1:0] != 0 || (addr[23:22] != 0 && addr[23:21] != 3'b111 && !upload && !lfb) ||
-                       (lfb && (!lfb_valid || lfb_y >= 480 || addr[10:1] >= 640)) ||
+                       (lfb && (!lfb_valid || outside_lfb || (lfb_depth && !wide_z && tiles_x != 10))) ||
+                       (tiles_x == 13 && ((fill && aux) || (triangle && z_test))) ||
                        (addr[23:22] == 0 && !register_ok) ||
                        (upload && bad_load) ||
                        (parameter_write && ((fbi && (coord || channel || z_channel)) || (tmu && st)) &&
@@ -179,7 +190,7 @@ module fes_sst1 (
     // Request exclusive front access before issue and retain it through
     // the final write response, even after the FIFO head has advanced.
     wire needs_front = available && !dirty && !unsupported &&
-                       (((fill || triangle) && !draw_back) || (lfb && !lfb_back));
+                       (((fill || triangle) && !draw_back) || (lfb && !lfb_depth && !lfb_back));
     assign front_request = needs_front || front_pending;
     wire issue = available && !dirty && (!needs_front || front_grant);
     always_ff @(posedge clk) begin
@@ -201,7 +212,7 @@ module fes_sst1 (
             held <= 0;
         end else if (posting) held <= 1;
         else if (issue && lfb && !unsupported) begin
-            upload_line <= {2'b0,lfb_line};
+            upload_line <= {1'b0,lfb_line};
             upload_data <= {8{data}};
             upload_be <= 32'hf << {addr[4:2],2'b0};
         end else if (collect) begin
@@ -260,6 +271,8 @@ module fes_sst1 (
             remap <= 0;
             lfb_back <= 0;
             lfb_valid <= 0;
+            lfb_depth <= 0;
+            tiles_x <= 10;
             left <= 0;
             right <= 0;
             low_y <= 0;
@@ -337,10 +350,13 @@ module fes_sst1 (
                         blend <= data[4];
                         bad_alpha <= data[0] || (data[4] && data[15:8] != 8'h51);
                     end
+                    'h214: tiles_x <= data[7:4];
                     'h114: begin
                         lfb_back <= data[4];
                         // Read-buffer selection does not affect writes.
-                        lfb_valid <= (data & 32'hffffff2f) == 0;
+                        lfb_depth <= data[3:0] == 15;
+                        lfb_valid <= (data & 32'hffffff2f) == 0 ||
+                                     (data & 32'hffffff2f) == 15;
                     end
                     FBZMODE: begin
                         {clip,dither,rgb,aux,draw_back} <= {data[0],data[8],data[9],data[10],data[14]};

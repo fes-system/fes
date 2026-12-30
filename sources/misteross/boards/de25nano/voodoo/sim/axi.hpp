@@ -7,6 +7,7 @@
 #include <deque>
 
 constexpr unsigned width = 640, height = 480, surface = width * height;
+constexpr unsigned fb_words = 2 * surface + 13 * 64 * 600;
 constexpr uint16_t untouched = 0x5a5a;
 using Memory = std::vector<uint16_t>;
 constexpr unsigned bank = 4 * 1024 * 1024;
@@ -19,7 +20,7 @@ struct Axi {
         bool read = false;
     };
 
-    Memory fb = Memory(3 * surface, untouched);
+    Memory fb = Memory(fb_words, untouched);
     Textures texture = Textures(bank, 0xa5);
     std::deque<Beat> replies;
     Beat active, stalled;

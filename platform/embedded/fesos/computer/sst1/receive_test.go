@@ -77,6 +77,45 @@ func TestStreamInterruption(t *testing.T) {
 	}
 }
 
+func TestPackedDepth(t *testing.T) {
+	const all = 0xffffffff
+	data := packet(2, 0x614, 0xd8, all, 0x514, 0x8f, all,
+		2, 0x52be3c, 0xabcd0123, all, 0x214, 0xa8, all, 0)
+	for _, enabled := range []bool{false, true} {
+		f := fresh()
+		f.state |= 64
+		if enabled {
+			f.state |= 128
+		}
+		n, err := Receive(t.Context(), bytes.NewReader(data), func(use func(IO) error) error {
+			if f.accepted == 4 {
+				f.state &^= 16
+				f.issued = 4
+			}
+			return use(f)
+		})
+		if enabled {
+			if err != nil || n != 4 || f.accepted != 4 {
+				t.Fatal(n, err, f.writes)
+			}
+		} else if !errors.Is(err, ErrRecord) || f.accepted != 2 {
+			t.Fatal(n, err, f.writes)
+		}
+	}
+	for _, bad := range [][]byte{
+		packet(2, 0x114, 15, all, 0x52be3c, 0, all),
+		packet(3, 0x214, 0xd0, all, 0x114, 15, all, 0x52be40, 0, all),
+		packet(3, 0x214, 0xd0, all, 0x114, 15, all, 0x52c000, 0, all),
+		packet(3, 0xa14, 0xd0, all, 0x114, 15, all, 0x52be3c, 0, all),
+		packet(3, 0x214, 0xb0, all, 0x114, 15, all, 0x400000, 0, all),
+	} {
+		_, err := Receive(t.Context(), bytes.NewReader(bad), func(func(IO) error) error { t.Fatal("touched bus"); return nil })
+		if !errors.Is(err, ErrRecord) {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestFrontInterlock(t *testing.T) {
 	const all = 0xffffffff
 	data := packet(3, 0x510, 0x201, all, 0x524, 0, all, 0x514, 0x80, all,

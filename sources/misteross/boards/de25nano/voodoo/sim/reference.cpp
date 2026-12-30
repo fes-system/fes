@@ -48,7 +48,7 @@ uint16_t pack(uint32_t colour, int x, int y, bool dither) {
 }
 
 struct Reference {
-    Memory image = Memory(3 * surface, untouched);
+    Memory image = Memory(fb_words, untouched);
     Textures texture = Textures(bank, 0xa5);
     unsigned pixels = 0, front = 0, uploads = 0;
     Point v[3]{};
@@ -192,7 +192,10 @@ struct Reference {
         if (w.addr >= 0x400000 && w.addr < 0x800000) {
             unsigned pixel = (w.addr - 0x400000) / 2;
             unsigned buffer = front ^ ((regs[0x114/4] >> 4) & 1);
-            unsigned i = buffer*surface + pixel/1024*width + pixel%1024;
+            bool depth = (regs[0x114/4] & 15) == 15;
+            unsigned tiles = (regs[0x214/4] >> 4) & 15;
+            unsigned pitch = depth && tiles == 13 ? 13*64 : width;
+            unsigned i = (depth ? 2 : buffer)*surface + pixel/1024*pitch + pixel%1024;
             image.at(i) = w.data;
             image.at(i+1) = w.data >> 16;
             pixels += 2;

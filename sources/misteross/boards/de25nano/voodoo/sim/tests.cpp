@@ -93,6 +93,23 @@ static void fifo_test() {
     check(b.high_water == 64 && b.host_stalls && !b.ram.beats, "FIFO did not fill, stall and drain");
 }
 
+static void depth_lfb_test() {
+    Stream s = {{0x614,0xd8}, {0x514,0x8f}, {0x432100,0x1234dead},
+                {0x52be3c,0xabcd0123}, {0x128,0}, {0x214,0xa8},
+                {0x114,0x1f}, {0x432100,0x56789abc}, {0x400000,0x43210000}};
+    for (bool stress : {false,true}) {
+        Bench b;
+        b.run(s,stress);
+        b.require_success(s);
+        verify_pixels(s,b);
+        const auto z = b.ram.fb.begin()+2*surface;
+        unsigned last = 599*832+798;
+        check(z[0]==0 && z[1]==0x4321 && z[100*640+128]==0x9abc &&
+              z[100*832+128]==0xdead && z[last-1]==untouched && z[last]==0x0123 &&
+              z[last+1]==0xabcd && z[last+2]==untouched, "packed depth stride or lanes");
+    }
+}
+
 static void lfb_test() {
     Stream s = {{0x110,0}, {0x514,0x80}, {0x432100,0x1234dead}};
     for (unsigned i=0; i<8; ++i)
@@ -122,7 +139,7 @@ static void clear_test() {
     check(b.front() == 1 && b.ram.beats == 3*4*14 && b.ram.pixels == 3*38*14 && b.ram.stalls,
           "clear, swap or mask count");
     check(b.ram.aw_first && b.ram.w_first, "both AXI write channel orders must occur");
-    Memory expected(3 * surface, untouched);
+    Memory expected(fb_words, untouched);
     for (unsigned y = 5; y < 19; ++y)
         for (unsigned x = 13; x < 51; ++x) {
             unsigned i = width*y + x;
@@ -234,6 +251,9 @@ static void palette_depth_test() {
         {0x104,0x08000005}, {0xb34,0xffff0000}, {0xb50,0xff00ff00},
         {0x300,0x0c2615c0}, {0x800000,0xfffefffe},
         {8,0}, {12,0}, {16,64*16}, {20,0}, {24,0}, {28,32*16},
+        // An LFB pair overrides the clear. Z=100 fails against 50 and
+        // Z=101 passes against 150, even with outstanding AXI writes.
+        {0x114,0x8f}, {0x400000,(150<<16)|50},
         {0x110,0x4631}, {0x2c,100<<12}, {0x4c,1<<12}, {0x80,0},
         {0x34,1<<18}, {0xac,ieee(115)}, {0xcc,0}, {0x100,0},
         {0x128,0}
@@ -242,6 +262,8 @@ static void palette_depth_test() {
     b.run(s);
     b.require_success(s);
     verify_pixels(s,b);
+    check(b.ram.fb[2*surface]==50 && b.ram.fb[2*surface+1]==101 &&
+          b.ram.fb[surface]==0 && b.ram.fb[surface+1]==0xf800, "LFB to raster depth visibility");
     check(b.ram.fb[surface+15]==0xf800 && b.ram.fb[surface+16]==0x07e0 &&
           b.ram.fb[2*surface+15]==115 && b.ram.fb[2*surface+16]==115,
           "P8 equal-depth rejection or Z write");
@@ -397,6 +419,11 @@ static void swap_test() {
 
 static void fault_test() {
     for (Stream s : std::initializer_list<Stream>{
+             {{0x214,0xd0}, {0x110,0x400}, {0x124,0}},
+             {{0x214,0xd0}, {0x110,0x431}, {0x80,0}},
+             {{0x114,0x8f}, {0x52be3c,1}}, {{0x214,0xd0}, {0x114,15}, {0x52be40,1}},
+             {{0x214,0xd0}, {0x114,15}, {0x52c000,1}}, {{0x214,0xb0}, {0x114,15}, {0x400000,1}},
+             {{0x214,0xd0}, {0x114,0}, {0x52be3c,1}}, {{0x114,0x10f}, {0x400000,1}},
              {{0x114,0}, {0x400500,1}}, {{0x114,0}, {0x4f0000,1}},
              {{0x114,0x100}, {0x400000,1}}, {{0x114,5}, {0x400000,1}},
              {{0x914,0}, {0x400000,1}}, {{0x401000, 1}}, {{0x800000, 0}}, {{0x12, 0}}, {{0x88, ieee(2048)}},
@@ -423,6 +450,7 @@ void selftest() {
     fifo_test();
     clear_test();
     lfb_test();
+    depth_lfb_test();
     edge_test();
     gradient_test();
     span_test();
@@ -432,5 +460,5 @@ void selftest() {
     reset_test();
     swap_test();
     fault_test();
-    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, thin spans, LFB, A8, P8, Z tests, AXI, reset, swaps, faults PASS\n";
+    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, thin spans, RGB+Z LFB, A8, P8, Z tests, AXI, reset, swaps, faults PASS\n";
 }
