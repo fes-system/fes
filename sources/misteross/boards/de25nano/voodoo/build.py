@@ -17,8 +17,8 @@ FEED_OFFSET = 0x10340
 MINIMAL_SCANOUT = True
 MODELS = {"default": None}
 # Local copies keep reset and credit gating near their raster consumers.
-ASSIGNMENTS = (("MAX_FANOUT", "256", "replay|card_reset"),
-               ("MAX_FANOUT", "256", "replay|card_ready"))
+ASSIGNMENTS = (("MAX_FANOUT", "64", "replay|card_reset"),
+               ("MAX_FANOUT", "64", "replay|card_ready"))
 FPGA_DDR_REFERENCE = False
 # Reserve the HVIO reference pin for the machine PLL. Use its output for
 # both the 256-bit AXI port and the calibration status reader.

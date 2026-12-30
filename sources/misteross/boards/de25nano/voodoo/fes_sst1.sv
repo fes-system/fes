@@ -242,7 +242,20 @@ module fes_sst1 (
     wire collect = valid && !fault && !rendering && upload && !unsupported && !held &&
                    (!dirty || (upload_line == {1'b1,destination[21:5]} && !(&upload_be)));
     wire posting = dirty && !collect;
-    assign take = collect || (issue && (!upload || unsupported));
+    // Hold a validated register command at the FIFO head for one cycle.
+    // Register the enables locally so memory credit and legality checks
+    // do not gate every setup register, table entry and raster launch.
+    // Swaps still retire on the selected retrace. Bulk writes bypass
+    // this stage to keep the line collector running at one word per tick.
+    logic staged, write_fbi, write_tmu, launch;
+    wire stage = issue && !staged && !unsupported && addr[23:22] == 0 && !swap;
+    always_ff @(posedge clk) begin
+        staged <= !reset && stage;
+        write_fbi <= !reset && stage && fbi;
+        write_tmu <= !reset && stage && tmu;
+        launch <= !reset && stage && (fill || triangle);
+    end
+    assign take = staged || collect || (issue && !stage && (!upload || unsupported));
     always_ff @(posedge clk) begin
         if (reset || (posting && mem_ready)) begin
             upload_be <= 0;
@@ -262,16 +275,15 @@ module fes_sst1 (
             end
         end
     end
-    wire execute = take && !unsupported;
     assign tex.ncc_addr = reg_addr[6:2] - 5'd9;
     assign tex.ncc_data = data;
-    assign tex.ncc_write = execute && tmu && reg_addr >= 'h324 && reg_addr <= 'h380 &&
+    assign tex.ncc_write = write_tmu && reg_addr >= 'h324 && reg_addr <= 'h380 &&
                            !tex.palette_write;
     assign tex.paletted = paletted;
-    assign tex.palette_write = execute && tmu && reg_addr >= 'h334 && reg_addr <= 'h350 && data[31];
+    assign tex.palette_write = write_tmu && reg_addr >= 'h334 && reg_addr <= 'h350 && data[31];
     assign tex.palette_index = {data[30:24],reg_addr[2] ^ 1'b1};
     assign tex.palette_rgb = data[23:0];
-    wire commit_swap = execute && swap;
+    wire commit_swap = issue && swap && !unsupported;
     wire accept_swap = host_valid && host_ready && incoming_swap;
 
     always_ff @(posedge clk) begin
@@ -340,7 +352,7 @@ module fes_sst1 (
                 retraces <= 0;
             end else if (retrace && !(&retraces)) retraces <= retraces + 1'b1;
 
-            if (execute && tmu) begin
+            if (write_tmu) begin
                 if (parameter_write && st) begin
                     case (slot[4:3])
                         1: st_start[slot[1]] <= fixed_value;
@@ -379,7 +391,7 @@ module fes_sst1 (
                     default: ;
                 endcase
             end
-            if (execute && fbi) begin
+            if (write_fbi) begin
                 if (parameter_write) begin
                     if (coord) begin
                         if (slot[0]) vy[slot[2:1]-1'b1] <= fixed_value[15:0];
@@ -456,7 +468,7 @@ module fes_sst1 (
 
     // The head advances when the draw starts. Save its two command bits;
     // setup registers are locked until the last memory response drains.
-    always_ff @(posedge clk) if (execute && (triangle || fill)) begin
+    always_ff @(posedge clk) if (launch) begin
         draw_fill <= fill;
         negative <= data[31];
     end
@@ -473,7 +485,7 @@ module fes_sst1 (
     assign mem_data = posting ? upload_data : draw_data;
     assign mem_be = posting ? upload_be : draw_be;
     fes_sst1_raster raster (
-        .clk, .reset, .start(execute && (triangle || fill)), .fill(is_clear), .negative,
+        .clk, .reset, .start(launch), .fill(is_clear), .negative,
         .back(front ^ draw_back), .aux, .rgb, .dither, .subpixel, .constant_rgb(constant_rgb || sense),
         .left(clip || is_clear ? left : 10'd0), .right(clip || is_clear ? right : 10'd640),
         .low_y(clip || is_clear ? low_y : 10'd0), .high_y(clip || is_clear ? high_y : 10'd480),
