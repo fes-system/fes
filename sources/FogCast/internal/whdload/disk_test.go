@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -240,7 +241,7 @@ func TestLargeFolderIsFoundInFewReads(t *testing.T) {
 
 // A partition above 50 MB needs more bitmap blocks than the root points to,
 // and files on both sides of the root.
-func TestOnlyALargeFolderGetsMoreBuffers(t *testing.T) {
+func TestOnlyALargeFolderGetsBuffersAndANote(t *testing.T) {
 	for files, want := range map[int]int{3: 30, 1000: 30, 3600: 3630, 5000: 4000} {
 		var list []diskFile
 		for i := range files {
@@ -249,6 +250,9 @@ func TestOnlyALargeFolderGetsMoreBuffers(t *testing.T) {
 		_, image := buildDisk(t, list, 0)
 		if got := int(binary.BigEndian.Uint32(image[blockSize+128+4*11:])); got != want {
 			t.Errorf("%d files: %d buffers, want %d", files, got, want)
+		}
+		if note := strings.Contains((&Game{files: list}).startup(), "Echo"); note != (files > largeFolder) {
+			t.Errorf("%d files: note %v", files, note)
 		}
 	}
 }

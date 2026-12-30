@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 )
@@ -60,6 +61,7 @@ type diskNode struct {
 type diskImage struct {
 	root    diskNode
 	blocks  int // in the partition
+	buffers int
 	bitmaps []int
 	extras  []int // extension blocks of the bitmap pointers
 	free    int   // the next block to give out
@@ -68,7 +70,7 @@ type diskImage struct {
 
 // newDiskImage plans an image with files and spare bytes of free space.
 func newDiskImage(files []diskFile, spare int64) (*diskImage, error) {
-	d := &diskImage{}
+	d := &diskImage{buffers: diskBuffers(files)}
 	needed := int64(0)
 	for i := range files {
 		file := &files[i]
@@ -131,20 +133,30 @@ func (n *diskNode) add(path []string, file *diskFile) (int, error) {
 	return added + more, err
 }
 
-// buffers is how many blocks the Amiga keeps of the partition. AmigaDOS finds
-// a name by reading the headers before it in its hash chain, so a folder with
-// thousands of files needs them all kept, or each name reads dozens again. The
-// buffers take the game's memory, about 550 bytes each.
-func (n *diskNode) buffers() int {
-	const usual, largeFolder, most = 30, 1000, 4000
-	count := usual
-	if len(n.children) > largeFolder {
-		count = min(len(n.children)+usual, most)
+// largeFolder is how many files in one folder make a game slow to start.
+const largeFolder = 1000
+
+// largestFolder is how many files the fullest folder holds.
+func largestFolder(files []diskFile) int {
+	folders, largest := map[string]int{}, 0
+	for _, file := range files {
+		folder := upperName(path.Dir(file.path))
+		folders[folder]++
+		largest = max(largest, folders[folder])
 	}
-	for _, child := range n.children {
-		count = max(count, child.buffers())
+	return largest
+}
+
+// diskBuffers is how many blocks the Amiga keeps of the partition. AmigaDOS
+// finds a name by reading the headers before it in its hash chain, so a folder
+// with thousands of files needs them all kept, or each name reads dozens again.
+// The buffers take the game's memory, about 550 bytes each.
+func diskBuffers(files []diskFile) int {
+	const usual, most = 30, 4000
+	if n := largestFolder(files); n > largeFolder {
+		return min(n+usual, most)
 	}
-	return count
+	return usual
 }
 
 func (d *diskImage) size() int64 { return int64(d.blocks+cylinderBlocks) * blockSize }
@@ -343,7 +355,7 @@ func (d *diskImage) writeRigidDisk(w io.WriterAt) error {
 	copy(part[36:], "\x03DH0")
 	for i, v := range []int{
 		16, blockSize / 4, 0, diskHeads, 1, diskSectors, reserved, 0, 0,
-		1, cylinders - 1, d.root.buffers(), 0, 0x1fe00, 0x7ffffffe, 0, dosType,
+		1, cylinders - 1, d.buffers, 0, 0x1fe00, 0x7ffffffe, 0, dosType,
 	} {
 		part.long(128+4*i, v)
 	}
