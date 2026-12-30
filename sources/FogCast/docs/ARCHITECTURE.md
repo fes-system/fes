@@ -4605,8 +4605,14 @@ A Linux kit host (`fogcast-kit host`, which adds `-content-listen :8080`) and
 the bare-metal DE25 FesOS runtime (`platform/embedded/fesos/contentpage`,
 wired in `cmd/fpgaload/tenfoot.go`) serve the same web page on the LAN for
 adding, replacing and deleting games on the card from a browser
-(`sources/FogCast/contentpage` holds the shared HTML page `content_page.html`
-and constants used by both `internal/hostapi/content_page.go` and FesOS).
+(`sources/FogCast/contentpage` holds the shared pure-Go HTML page
+`content_page.html`, constants, PIN/session/CSRF `Auth` (`auth.go`), HTTP
+router (`router.go`, registering optional routes only when non-nil), and
+maintenance handlers (`maintenance.go`), shared by both DE25 Linux
+`internal/hostapi/content_page.go` and DE25 FesOS
+`platform/embedded/fesos/contentpage/` under ADR 0019. OS-specific adapters
+retain only storage/library operations, BIOS/share handlers on Linux, and
+on-kit maintenance callbacks and `network.HTTPServer` binding on FesOS).
 On Linux, `-content-listen` is refused outside kit mode; if the port cannot be
 bound the host runs on without the page. The page is for a game console on a
 home network, so its protection is proportionate: a six-digit PIN from
@@ -4753,14 +4759,17 @@ core session (`409 BUSY`), report abandoned `.fes-upload-*.part` files via
 `POST /api/cleanup`. On bare-metal FesOS, `GET /api/state` may also report
 `maintenance` capability booleans (`screenshot`, `dmesg`, `backup`, `restore`),
 enabling the **Maintenance** tab in `content_page.html` (hidden on Linux
-FogCast where `maintenance` is omitted). All four endpoints require the same
-PIN session cookie and `X-FES-Content: 1` header:
+FogCast where `maintenance` is omitted). All four endpoints are served by the shared `contentpage.MaintenanceHandler`
+behind `contentpage.Auth` (requiring the same PIN session cookie and
+`X-FES-Content: 1` header; FesOS always mounts the handler so unconfigured
+callbacks answer `501 NOT_IMPLEMENTED`, while Linux omits it):
 `GET /api/maintenance/screenshot` (`image/png`, `nosniff`, fetched as a `blob:`
 URL preview), `GET /api/maintenance/dmesg` (`text/plain`, optional `?lines=N`
-default 200 capped at 2000), `GET /api/maintenance/backup` (`application/zip`
-built by `shell.BuildBackupArchive`), and `POST /api/maintenance/restore`
-(optional `?dry_run=1`, verified by `shell.RestoreBackupArchive` up to
-`shell.MaxBackupArchiveSize`). An upload needs a
+default 200 capped at `contentpage.MaxDmesgLines` = 2000),
+`GET /api/maintenance/backup` (`application/zip` built by
+`shell.BuildBackupArchive`), and `POST /api/maintenance/restore` (optional
+`?dry_run=1`, verified by `shell.RestoreBackupArchive` up to
+`contentpage.MaxBackupArchiveSize`). An upload needs a
 `Content-Length` that leaves 64 MiB free on the card, a plain file name with
 one of the system's extensions (or ZIP, or a disc track type for cue/gdi
 systems), and goes to the system's first library folder, made if it is
