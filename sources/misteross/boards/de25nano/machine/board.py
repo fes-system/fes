@@ -502,6 +502,11 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
             "add_connection fes_machine_clk.out_clk fes_scanout.machine_clk"),
     ):
         script = replace_once(script, before, after)
+    if hasattr(spec, "FEED_OFFSET"):
+        # Platform Designer bridges the HPS master into the machine clock domain.
+        script = replace_once(script, conn_before, conn_before + "\n"
+            "add_connection pb_cpu_0.m0 fes_scanout.feed\n"
+            f"set_connection_parameter_value pb_cpu_0.m0/fes_scanout.feed baseAddress {spec.FEED_OFFSET:#x}")
     conduits = ("audio", "sdram") if board_sdram(spec) else ("audio",)
     anchor = "add_interface fes_scanout_mem avalon start\n"
     exports = "".join(f"add_interface fes_scanout_{name} conduit end\n"
@@ -751,7 +756,9 @@ def verify(spec, output, scanout, hps, display):
         raise ValueError("generated machine audio conduit differs")
     connections = {(c.get("kind"), c.get("start"), c.get("end")): c for c in tree.findall("connection")}
     is_window = has_window(spec, model)
-    for kind, start, end, value in (
+    extra = (("avalon", "subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout.feed",
+              spec.FEED_OFFSET),) if hasattr(spec, "FEED_OFFSET") else ()
+    for kind, start, end, value in extra + (
         ("clock", "subsys_periph_periph_clk.out_clk", "subsys_periph_fes_scanout.clk_sys", 100000000),
         ("clock", "subsys_periph_fes_pixel_clk.out_clk", "subsys_periph_fes_scanout.pixel_clk", 74250000),
         ("clock", "subsys_periph_fes_machine_clk.out_clk", "subsys_periph_fes_scanout.machine_clk", clocks(spec, model)[0]),

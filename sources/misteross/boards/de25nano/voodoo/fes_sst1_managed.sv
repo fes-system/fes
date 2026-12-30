@@ -1,9 +1,15 @@
-// A single-shot replay has two users of the same LPDDR4 AXI port. The
-// player owns it through the last response and retrace. Only then can the
-// display read the published surface. A hold drains both before restarting.
+// Boot from ROM, then let the live producer render to the back surface
+// while the display reads the front. Hold drains both before restarting.
 module fes_sst1_managed #(
     parameter logic [6:0] WINDOW = 0
 ) (
+    input  wire [4:0] feed_address,
+    input  wire feed_read, feed_write,
+    input  wire [3:0] feed_byteenable,
+    input  wire [31:0] feed_writedata,
+    output wire [31:0] feed_readdata,
+    output wire feed_readdatavalid, feed_writeresponsevalid, feed_waitrequest,
+    output wire [1:0] feed_response,
     input  logic clk, reset, hold, calibrated, controller_ready,
     input  logic [1:0] media_state, write_enable,
     input  logic [15:0] write_addr, write_data,
@@ -50,7 +56,24 @@ module fes_sst1_managed #(
     logic [23:0] host_addr;
     logic [31:0] host_data;
     assign failed = port_lost || scan_fault || mem_fault || fault || (!halted && invalid);
-    assign done = !halted && complete;
+    logic published;
+    always_ff @(posedge clk) begin
+        if (reset || halted) published <= 0;
+        else if (complete) published <= 1;
+    end
+    assign done = !halted && published;
+    wire live_valid;
+    wire [23:0] live_addr;
+    wire [31:0] live_data;
+    fes_sst1_stream stream (
+        .clk, .reset, .hold(halted), .published, .failed, .status,
+        .address(feed_address), .read(feed_read), .write(feed_write),
+        .byteenable(feed_byteenable), .writedata(feed_writedata),
+        .readdata(feed_readdata), .readdatavalid(feed_readdatavalid),
+        .writeresponsevalid(feed_writeresponsevalid), .waitrequest(feed_waitrequest),
+        .response(feed_response), .valid(live_valid), .ready(host_ready),
+        .addr(live_addr), .data(live_data)
+    );
     fes_sst1_cartridge cartridge (
         .clk, .reset, .media_state, .write_enable, .write_addr, .write_data, .fetch, .index,
         .length, .invalid, .addr(host_addr), .data(host_data)
@@ -63,7 +86,20 @@ module fes_sst1_managed #(
     logic card_arvalid, card_rready, scan_arvalid, scan_rready;
     logic [29:0] card_araddr, scan_araddr;
     logic [7:0] card_arlen;
-    wire reading = done || !scan_idle;
+    // Both clients have at most one read outstanding. Reserve the port
+    // on presentation (even under AR stalls) until the last response.
+    // The display gets first choice between bursts. AW/W/B remain independent.
+    logic locked, scan_owner;
+    wire reading = locked ? scan_owner : scan_arvalid;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            locked <= 0;
+            scan_owner <= 0;
+        end else if (!locked && arvalid) begin
+            locked <= 1;
+            scan_owner <= scan_arvalid;
+        end else if (rready && rvalid && rlast) locked <= 0;
+    end
     assign arvalid = reading ? scan_arvalid : card_arvalid;
     assign araddr = reading ? scan_araddr : card_araddr;
     assign arlen = reading ? 8'd7 : card_arlen;
@@ -71,7 +107,8 @@ module fes_sst1_managed #(
 
     fes_sst1_de25 #(.WINDOW(WINDOW)) card (
         .clk, .reset(card_reset), .memory_ready(ready && !halted && !port_lost), .vblank,
-        .host_valid, .host_ready, .host_addr, .host_data,
+        .host_valid(published ? live_valid : host_valid), .host_ready,
+        .host_addr(published ? live_addr : host_addr), .host_data(published ? live_data : host_data),
         .status, .fault, .mem_fault, .drained, .fault_addr,
         .awaddr, .awlen, .awvalid, .wvalid, .wlast, .bready, .wdata, .wstrb,
         .awready, .wready, .bvalid, .bresp,

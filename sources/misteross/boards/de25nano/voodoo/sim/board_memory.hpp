@@ -54,6 +54,8 @@ struct Lpddr {
     bool bad_r = false, short_r = false, bad_b = false;
     unsigned cycle = 0, seed = 0x3df12345, address = 0, remaining = 0, due = 0;
     unsigned bursts = 0, rendered = 0, returned = 0, first = 0;
+    bool scanning = false, overlap = false;
+    std::vector<unsigned> surfaces;
     bool ar_held = false, aw_held = false, w_held = false;
     unsigned old_ar = 0, old_len = 0, old_aw = 0, old_mask = 0;
     std::array<uint32_t, 8> old_data{};
@@ -78,6 +80,7 @@ struct Lpddr {
 
     void sample(const Dut& d) {
         ++cycle;
+        if (remaining && scanning && (aw || w || !writes.empty())) overlap = true;
         if (aw_held) check(d.fpga_ddr_awvalid && d.fpga_ddr_awaddr == old_aw, "dropped AW");
         if (ar_held) check(d.fpga_ddr_arvalid && d.fpga_ddr_araddr == old_ar &&
                            d.fpga_ddr_arlen == old_len, "changed AR");
@@ -102,13 +105,13 @@ struct Lpddr {
             ++rendered;
         }
         if (d.fpga_ddr_awvalid && d.fpga_ddr_awready) {
-            check(!aw && !remaining && !d.fpga_ddr_awlen && !(old_aw & 31) && old_aw < bytes.size(),
+            check(!aw && (!remaining || scanning) && !d.fpga_ddr_awlen && !(old_aw & 31) && old_aw < bytes.size(),
                   "invalid or overlapping AW");
             pending.addr = old_aw;
             aw = true;
         }
         if (d.fpga_ddr_wvalid && d.fpga_ddr_wready) {
-            check(!w && !remaining && d.fpga_ddr_wlast && old_mask, "invalid or overlapping W");
+            check(!w && (!remaining || scanning) && d.fpga_ddr_wlast && old_mask, "invalid or overlapping W");
             std::copy_n(&d.fpga_ddr_wdata[0], 8, pending.data.begin());
             pending.mask = old_mask;
             w = true;
@@ -120,11 +123,15 @@ struct Lpddr {
             check(writes.size() <= 8, "too many outstanding writes");
         }
         if (d.fpga_ddr_arvalid && d.fpga_ddr_arready) {
-            check(idle() && (old_len == 0 || old_len == 7) && !(old_ar & 31) &&
+            check((old_len == 7 ? !remaining : idle() && old_len == 0) && !(old_ar & 31) &&
                   (old_ar & 4095) + 32*(old_len+1) <= 4096 && old_ar < bytes.size(),
                   "invalid AR or read overtook a write");
-            if (old_len == 7) {
-                if (bursts % 2400 == 0) first = old_ar;
+            scanning = old_len == 7;
+            if (scanning) {
+                if (bursts % 2400 == 0) {
+                    first = old_ar;
+                    surfaces.push_back(first);
+                }
                 check((first == 0 || first == 614400) && old_ar == first + (bursts%2400)*256,
                       "wrong display surface or row address");
                 ++bursts;

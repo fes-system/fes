@@ -21,7 +21,7 @@ foreach file {fes_de25_computer_transport.v fes_gp_crossing.v
 foreach file {fes_core_mailbox.v fes_de25_min_session_display.v fes_menu_control.v
     fes_sst1_pkg.sv fes_sst1_fifo.sv fes_sst1_plane.sv fes_sst1_texture.sv
     fes_sst1_raster.sv fes_sst1.sv fes_sst1_de25.sv fes_sst1_sequencer.sv
-    fes_sst1_cartridge.sv fes_sst1_scanout.sv fes_sst1_managed.sv} {
+    fes_sst1_cartridge.sv fes_sst1_stream.sv fes_sst1_scanout.sv fes_sst1_managed.sv} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }
 foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
@@ -45,6 +45,7 @@ set_interface_property reset synchronousEdges DEASSERT
 add_interface_port reset scanout_reset_n reset_n Input 1
 foreach {name prefix clock reset bits span} {
     computer computer_ clk_sys system_reset 5 32
+    feed feed_ machine_clk machine_reset 5 32
     window window_ clk_sys system_reset 6 64
     avs scanout_ clk_sys reset 7 128
 } {

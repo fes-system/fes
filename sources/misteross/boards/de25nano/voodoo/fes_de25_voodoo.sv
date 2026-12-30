@@ -6,6 +6,13 @@
 module fes_de25_voodoo #(
     parameter [127:0] BUILD_ID = 128'd0
 ) (
+    input  wire [4:0] feed_address,
+    input  wire feed_read, feed_write,
+    input  wire [3:0] feed_byteenable,
+    input  wire [31:0] feed_writedata,
+    output wire [31:0] feed_readdata,
+    output wire feed_readdatavalid, feed_writeresponsevalid, feed_waitrequest,
+    output wire [1:0] feed_response,
     input  wire        clk_sys,
     input  wire        machine_clk,
     input  wire        pixel_clk,
@@ -265,6 +272,9 @@ module fes_de25_voodoo #(
     assign audio_sample = !exec_reset && gamepad_buttons[4] ?
                           (clocks[15] ? 16'sd1024 : -16'sd1024) : 16'sd0;
     fes_sst1_managed replay (
+        .feed_address, .feed_read, .feed_write, .feed_byteenable, .feed_writedata,
+        .feed_readdata, .feed_readdatavalid, .feed_writeresponsevalid,
+        .feed_waitrequest, .feed_response,
         .clk(machine_clk), .reset(!machine_reset_n),
         .hold(exec_reset || mailbox_reset || gamepad_buttons[4]),
         .calibrated(fpga_ddr_calibrated), .controller_ready(fpga_ddr_controller_ready),

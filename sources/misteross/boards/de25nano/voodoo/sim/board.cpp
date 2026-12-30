@@ -3,6 +3,7 @@
 // Compare both external outputs with the independent standalone render.
 #include "board_memory.hpp"
 #include <iostream>
+#include "../stream.hpp"
 
 struct Display {
     unsigned h = 0, v = 0, frames = 0, lines = 0;
@@ -53,6 +54,8 @@ struct Board {
     Window capture;
     Display display;
     const Frame frame;
+    const Frame* other = nullptr;
+    const Frame& visible() const { return other && !ram.first ? *other : frame; }
     unsigned machine_phase = 0, pixel_phase = 0;
     bool toggle = false;
     explicit Board(const std::string& path) : frame(path) {}
@@ -69,7 +72,7 @@ struct Board {
                 capture.drive(d, ram);
             } else if (d.machine_reset_n) {
                 ram.sample(d);
-                capture.sample(d, ram.cycle, frame);
+                capture.sample(d, ram.cycle, visible());
             }
             d.machine_clk ^= 1;
         }
@@ -79,7 +82,7 @@ struct Board {
         }
         d.clk_sys ^= 1;
         d.eval();
-        if (p && d.pixel_clk && d.pixel_reset_n) display.sample(d, ram, frame);
+        if (p && d.pixel_clk && d.pixel_reset_n) display.sample(d, ram, visible());
     }
     void step(unsigned n) { while (n--) tick(); }
 
@@ -256,11 +259,93 @@ static void failure(const std::string& image, const std::string& mode) {
     std::cout << "PASS board " << mode << '\n';
 }
 
+// The generated interconnect crosses to machine_clk. Drive the actual
+// destination port here, with a producer gap between MMIO transfers.
+struct FeedBus {
+    Board& b;
+    bool access(unsigned offset, bool write, uint32_t& word, unsigned mask = 15) {
+        auto& d = b.d;
+        b.step(19);
+        while (d.machine_clk) b.tick();
+        d.feed_address = offset;
+        d.feed_read = !write;
+        d.feed_write = write;
+        d.feed_byteenable = mask;
+        d.feed_writedata = word;
+        d.eval();
+        check(!d.feed_waitrequest, "feed stalled");
+        while (!d.machine_clk) b.tick();
+        check(write ? d.feed_writeresponsevalid : d.feed_readdatavalid, "missing feed response");
+        bool ok = d.feed_response == 0;
+        if (!write) word = d.feed_readdata;
+        d.feed_read = d.feed_write = 0;
+        d.eval();
+        return ok;
+    }
+    bool read(unsigned offset, uint32_t& word) { return access(offset, false, word); }
+    bool write(unsigned offset, uint32_t word) { return access(offset, true, word); }
+    uint32_t get(unsigned offset) {
+        uint32_t value = 0;
+        check(read(offset, value), "read rejected");
+        return value;
+    }
+};
+
+static void live(const std::string& path, bool fifty) {
+    auto dir = path.substr(0, path.find_last_of('/')+1);
+    auto clear = load_file(dir+"clear.sst"), triangle = load_file(dir+"triangle.sst");
+    Board b(path);
+    Frame second(dir+"clear.ppm");
+    b.other = &second;
+    b.reset(fifty);
+    FeedBus bus{b};
+    check(bus.get(0)==sst1::identity && bus.get(4)==0, "feed active in reset");
+    b.start();
+    b.until([&]{return b.ram.bursts>50;}, "no scanout");
+    check(bus.get(4)==2048, "wrong initial credit");
+    Bytes stream;
+    for (int n=0; n<2; ++n) {
+        stream.insert(stream.end(),clear.begin(),clear.end());
+        stream.insert(stream.end(),triangle.begin(),triangle.end());
+    }
+    sst1::Producer<FeedBus> feeder(bus);
+    size_t i=0, full=0, pauses=0;
+    while (i<stream.size()) {
+        size_t sent;
+        check(feeder.post(stream.data()+i,stream.size()-i,sent), "live upload failed");
+        if (!i) check(sent==16384, "wrong prefill");
+        if (!sent) ++full;
+        i+=sent;
+        if (!sent || i==16384) {
+            b.step(50000); // 250 us interruption
+            check(++pauses<600,"producer stuck");
+        }
+    }
+    bool idle=false;
+    for (int n=0;n<800 && !idle;++n) {
+        b.step(25000);
+        check(feeder.drained(idle),"producer fault");
+    }
+    check(idle && full && bus.get(4)==2048 && bus.get(24)==stream.size()/8, "bad delivery count");
+    b.until([&]{return b.display.frames>=5 && b.capture.frames>=5;}, "missing live frames");
+    check(!b.display.amber && !b.display.red && b.ram.overlap &&
+          b.ram.surfaces==std::vector<unsigned>({614400,0,614400,0,614400}), "live swap sequence");
+    check(bus.write(8,0x128) && !bus.write(12,0) && (bus.get(16)&8), "immediate swap");
+    check(!feeder.drained(idle),"sticky fault not detected");
+    b.command(4,0,16);
+    b.step(100);
+    check(!bus.get(20) && !bus.get(24) && !bus.get(4) && !(bus.get(16)&15),"hold did not clear stream");
+    std::cout << "PASS live " << (fifty?50:60) << " Hz: " << i/8
+              << " writes, " << full << " full polls, five native and HDMI frames\n";
+}
+
 int main(int argc, char** argv) try {
     check(argc == 3 || argc == 4, "usage: board FRAME.ppm [built-in|faults|FILE.sst] [50|60]");
     if (argc == 4) check(std::string(argv[3]) == "50" || std::string(argv[3]) == "60", "bad video rate");
     std::string image = argv[1], mode = argv[2];
-    if (mode == "faults") {
+    if (mode == "live") {
+        live(image, argc == 4 && std::string(argv[3]) == "50");
+    } else if (mode == "faults") {
         interrupted(image);
         for (auto test : {"partial", "padding", "write-error", "read-error", "short-read"})
             failure(image, test);

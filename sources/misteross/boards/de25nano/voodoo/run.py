@@ -182,6 +182,8 @@ def main():
         subprocess.run([board, out / "triangle.ppm", mode], check=True, timeout=180)
     check_cartridge(board, out / "triangle.hex", out / "triangle.ppm")
     check_cartridge(board, out / "clear.hex", out / "clear.ppm", fifty=True)
+    for rate in ("50", "60"):
+        subprocess.run([board, out / "triangle.ppm", "live", rate], check=True, timeout=180)
     if args.captures:
         for name, (prefix, digest, image_digest) in CAPTURES.items():
             src = args.captures / (name + ".bin")

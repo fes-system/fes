@@ -13,6 +13,7 @@ COMPONENT = "fes_de25_voodoo"
 SDC = BOARD + "voodoo/voodoo-clocks.sdc"
 BOARD_SDRAM = False
 WINDOW = True
+FEED_OFFSET = 0x10340
 MINIMAL_SCANOUT = True
 MODELS = {"default": None}
 ASSIGNMENTS = ()
@@ -36,7 +37,7 @@ FPGA_DDR_HZ = machine.MACHINE_HZ
 
 CARD = ("fes_sst1_pkg.sv", "fes_sst1_fifo.sv", "fes_sst1_plane.sv", "fes_sst1_texture.sv",
         "fes_sst1_raster.sv", "fes_sst1.sv", "fes_sst1_de25.sv", "fes_sst1_sequencer.sv",
-        "fes_sst1_cartridge.sv", "fes_sst1_scanout.sv", "fes_sst1_managed.sv")
+        "fes_sst1_cartridge.sv", "fes_sst1_stream.sv", "fes_sst1_scanout.sv", "fes_sst1_managed.sv")
 LOCAL = CARD + (COMPONENT + ".sv", COMPONENT + "_hw.tcl")
 SHARED = ("fes_de25_raw_capture_dyn.v", "fes_de25_hps_window_capture.v")
 SOURCES = (
@@ -99,4 +100,4 @@ def record_parameters(root):
     return {"signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1",
             "window_purpose": "raw-video", "render_memory": "fpga-lpddr4-b",
             "frame_format": "FV56", "frame_width": 640, "frame_height": 480,
-            "replay_words": 8192}
+            "replay_words": 8192, "feed_offset": FEED_OFFSET, "feed_words": 2048}
