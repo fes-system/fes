@@ -148,6 +148,17 @@ foreach {label source sink minimum maximum} {
     set captures [get_registers -nowarn $patterns]
     set launch_size [get_collection_size $launches]
     set capture_size [get_collection_size $captures]
+    # Interlace and field are optional on progressive ports. Account for
+    # only the actual extra launch registers, keeping the original 30..39
+    # check on the rest of the descriptor.
+    if {$label eq "capture_desc"} {
+        foreach flag {desc_interlaced desc_field} {
+            set flag_count [get_collection_size [get_registers -nowarn "${base}|capture|${flag}"]]
+            if {$flag_count > 1} {error "DE25 capture $flag duplicated"}
+            incr minimum $flag_count
+            incr maximum $flag_count
+        }
+    }
     if {$launch_size < $minimum || $launch_size > $maximum ||
         $capture_size < $minimum || $capture_size > 64} {
         error "DE25 MiSTer shell held $label bundle endpoints changed ($launch_size -> $capture_size)"
