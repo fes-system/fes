@@ -12,6 +12,7 @@ type Game struct {
 	Kind               string      `json:"kind,omitempty"`
 	ID                 string      `json:"id"`
 	Title              string      `json:"title"`
+	FileName           string      `json:"file_name,omitempty"`
 	System             string      `json:"system"`
 	CoreID             string      `json:"core_id,omitempty"`
 	ArcadeCore         string      `json:"arcade_core,omitempty"` // the core an arcade game's MRA names
@@ -55,6 +56,11 @@ type Game struct {
 	// that is not ready blocks launch like an unready single expansion.
 	SlotExpansions []SlotExpansion `json:"slot_expansions,omitempty"`
 	FirmwareReady  bool            `json:"firmware_ready,omitempty"`
+	// FavoriteCopy says how it stands with a favourite's copy on the card:
+	// ready, copying, waiting, no_space or failed, "" for a game that gets
+	// none. Only a single game's row has it.
+	FavoriteCopy        string `json:"favorite_copy,omitempty"`
+	FavoriteCopyPercent int    `json:"favorite_copy_percent,omitempty"`
 	// ReadyHere is Phase 2 Ready for this shell. Nil means the mesh
 	// ensure seam is off and LaunchBlock stays composition. A false
 	// pointer is Unavailable (or Checking while a slot is mid-pull).
@@ -521,8 +527,10 @@ type GameListQuery struct {
 	Cursor string
 	Limit  int
 	// Platforms keeps the games of any of these systems; none keeps all.
-	Platforms     []string
-	CoreIDs       []string
+	Platforms []string
+	CoreIDs   []string
+	// CoreSystems are systems whose folder games CoreIDs also keeps.
+	CoreSystems   []string
 	CoreEntryKind string
 	// HomeFamily is a room-local request for bounded machine and title reads.
 	HomeFamily     bool

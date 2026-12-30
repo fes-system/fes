@@ -79,9 +79,6 @@ func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
 		return
 	}
 	if a.launch.Phase == "launching" || a.sessionStopOfferedLocked() || a.developmentLoadingLocked() {
-		if a.session.State == "active" && a.colecoSessionLocked() && a.roomDuringPlay {
-			a.status = colecoCartridgeSessionStatus
-		}
 		return
 	}
 	// Firmware import and other catalog blocks do not claim the kit.

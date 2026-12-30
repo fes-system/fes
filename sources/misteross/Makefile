@@ -85,6 +85,7 @@ help:
 		"  sim-fes-arm     Test the shared ARM and Thumb processor" \
 		"  sim-fes-m68020  Test the shared 68EC020 and 68EC030" \
 		"  sim-fes-m68882  Test the shared 68882 on the shared 68030" \
+		"  sim-fes-fast68k Test the shared fast 680x0" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-voodoo  Check SST-1 posted writes, drawing and swaps without a guest" \
@@ -216,6 +217,11 @@ sim-fes-m68020:
 sim-fes-m68882:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/m68882 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68882"
+
+.PHONY: sim-fes-fast68k
+sim-fes-fast68k:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/fast68k test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-fast68k"
 
 .PHONY: sim-fes-sdram sim-fes-sdram-smoke
 sim-fes-sdram:

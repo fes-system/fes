@@ -35,6 +35,7 @@ func (s *Service) openNetworkShares(ctx context.Context) error {
 	manager.OnMount = func() { _, _ = s.StartLibraryScan(context.Background()) }
 	s.networkShares = manager
 	manager.Start(ctx)
+	s.startFavoriteCopies(kitFavoriteCopiesDir)
 	return nil
 }
 

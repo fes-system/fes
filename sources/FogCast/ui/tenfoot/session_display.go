@@ -356,7 +356,7 @@ func (a *App) beginSessionDisplayLocked(target protocol.SessionDisplay, openTape
 				a.kickSessionPollLocked()
 				return
 			}
-			if !(openTape && a.beginColecoCartridgeControlsLocked()) {
+			if !(openTape && a.beginCartridgeControlsLocked()) {
 				a.openPlayingHardwareRoomLocked()
 			}
 			if !a.roomDuringPlay {

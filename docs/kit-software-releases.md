@@ -293,6 +293,12 @@ bundle by hand or after a channel change, waits in Settings > Updates >
 Kit software, where Select installs it. Activations from the catalog record the
 requester `catalog-updater` (Select) or `catalog-updater-auto`.
 
+A kit with the file `/media/fat/fogcast/pool-updates` takes neither software nor
+an OS image by itself; Settings still installs both. The shared DE25 test kits
+have it, because only the
+[test pool's updater](ops/kit-provisioning.md#de25-test-kits-follow-main) moves
+them. A test of automatic updates must remove the file and put it back.
+
 ## Activation and recovery
 
 Queueing does not stop, take over or expire the current owner's session. That

@@ -9,7 +9,7 @@ description: >-
   capability bit and requires fes.memory.hps-ddr 1.0 and
   fes.fabric.de25-hps-window 1.0.
 major: 1
-minor: 2
+minor: 3
 constants:
   - {name: FesDe25Model3LoaderPeripheralOffset, value: 0x10440}
   - {name: FesDe25Model3LoaderSpan, value: 0x40}
@@ -60,5 +60,6 @@ constants:
   - {name: FesDe25Model3LoaderInputModeSoccer, value: 3}
   - {name: FesDe25Model3LoaderInputModeVehicleShift4, value: 4}
   - {name: FesDe25Model3LoaderInputModeVehicleShiftUpDown, value: 5}
+  - {name: FesDe25Model3LoaderInputModeAnalogGun, value: 6}
   - {name: FesDe25Model3LoaderStepping10, value: 0}
   - {name: FesDe25Model3LoaderStepping15, value: 1}

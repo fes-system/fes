@@ -82,7 +82,7 @@ chmod +x "$selector"
 
 # The corruption and multi-package tests below need these explicit fixtures;
 # they must not depend on which cores the bootstrap image happens to ship.
-package_ids=fes.menu,fes.pong,fes.zx81,fes.coleco,fes.c64,fes.spectrum,fes.ramtest,fes.atari-st
+package_ids=fes.menu,fes.pong,fes.zx81,fes.c64,fes.spectrum,fes.ramtest,fes.atari-st
 package_words=$(printf '%s' "$package_ids" | tr ',' ' ')
 package_count=$(printf '%s' "$package_ids" | awk -F, '{print NF}')
 package_id_for() {
@@ -92,7 +92,6 @@ package_id_for() {
     fes.menu) package_id=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ;;
     fes.pong) package_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
     fes.zx81) package_id=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
-    fes.coleco) package_id=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc ;;
     fes.c64) package_id=2222222222222222222222222222222222222222222222222222222222222222 ;;
     fes.spectrum) package_id=3333333333333333333333333333333333333333333333333333333333333333 ;;
     *) return 1 ;;
@@ -141,8 +140,6 @@ EOF
       export FES_PONG_PACKAGE_DIR=$package FES_PONG_PACKAGE_SELECTION=$selection ;;
     fes.zx81)
       export FES_ZX81_PACKAGE_DIR=$package FES_ZX81_PACKAGE_SELECTION=$selection ;;
-    fes.coleco)
-      export FES_COLECO_PACKAGE_DIR=$package FES_COLECO_PACKAGE_SELECTION=$selection ;;
     fes.c64)
       export FES_C64_PACKAGE_DIR=$package FES_C64_PACKAGE_SELECTION=$selection ;;
     fes.spectrum)
@@ -278,7 +275,7 @@ if FES_PACKAGE_IDS='fes.pong,fes.unknown' "$repo/scripts/native-extra-cores.sh" 
   echo 'package-only validator accepted an unknown package ID' >&2
   exit 1
 fi
-if FES_PACKAGE_IDS='fes.pong,,fes.coleco' "$repo/scripts/native-extra-cores.sh" validate; then
+if FES_PACKAGE_IDS='fes.pong,,fes.c64' "$repo/scripts/native-extra-cores.sh" validate; then
   echo 'package-only validator accepted an empty package ID' >&2
   exit 1
 fi
@@ -337,7 +334,6 @@ grep -Fq 'FES_PACKAGE_IDS' "$repo/Makefile"
 for variable in FES_MENU_PACKAGE_DIR FES_MENU_PACKAGE_SELECTION \
   FES_PONG_PACKAGE_DIR FES_PONG_PACKAGE_SELECTION \
   FES_ZX81_PACKAGE_DIR FES_ZX81_PACKAGE_SELECTION \
-  FES_COLECO_PACKAGE_DIR FES_COLECO_PACKAGE_SELECTION \
   FES_C64_PACKAGE_DIR FES_C64_PACKAGE_SELECTION \
   FES_RAMTEST_PACKAGE_DIR FES_RAMTEST_PACKAGE_SELECTION \
   FES_ATARI_ST_PACKAGE_DIR FES_ATARI_ST_PACKAGE_SELECTION \
@@ -353,8 +349,6 @@ make -s -C "$repo" -n NATIVE_RUNTIME_MODE=package-only \
   FES_PONG_PACKAGE_SELECTION="$fixture/pong.package-selection.toml" \
   FES_ZX81_PACKAGE_DIR="$fixture/zx81-package" \
   FES_ZX81_PACKAGE_SELECTION="$fixture/zx81.package-selection.toml" \
-  FES_COLECO_PACKAGE_DIR="$fixture/coleco-package" \
-  FES_COLECO_PACKAGE_SELECTION="$fixture/coleco.package-selection.toml" \
   FES_C64_PACKAGE_DIR="$fixture/c64-package" \
   FES_C64_PACKAGE_SELECTION="$fixture/c64.package-selection.toml" \
   FES_SPECTRUM_PACKAGE_DIR="$fixture/spectrum-package" \
