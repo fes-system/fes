@@ -373,7 +373,7 @@ func (a *App) updateAllCompatibleLocked() {
 			)
 			switch target.kind {
 			case "core":
-				job, err = svc.UpdateCore(ctx, target.sourceID, target.targetID)
+				job, err = svc.InstallCore(ctx, target.sourceID, target.targetID)
 			case "room":
 				job, err = svc.InstallRoom(ctx, target.sourceID, target.targetID)
 			case "theme":

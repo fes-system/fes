@@ -2600,7 +2600,12 @@ as the computer on its own. The model's titles come from `library.window`
 window, read as the list scrolls; at most six windows are kept, around the
 focus. The count is the window's total, so a model with any number of titles
 lists and counts all of them. X jumps the list to the next letter that has
-titles, from the window's `letter_offsets`. The list reopens on the place
+titles, from the window's `letter_offsets`. A search (the field over a list
+longer than the screen, or Search games in the Y menu) reads the same windows
+with `q`, so it covers every title, not only the rows read. While its results
+show, the room holds `room.modal`, so B clears the search, except over a
+running game. `stdlib/search_keys.lua` holds the on-screen keys' layout and
+edits for Home and this view. The list reopens on the place
 and game last chosen for the model. A row's second line is worked out
 when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
@@ -5086,8 +5091,8 @@ release-plan scopes and board-specific acceptance are independent of this
 visibility.
 **Show all cores**, available through Settings, `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1`, adds the remaining families in catalog
-presentation order. A held-back core the player installed from Get More is
-listed without it. The host Library remains complete in either scope.
+presentation order. A held-back core that is installed is listed
+without it. The host Library remains complete in either scope.
 
 The families and their per-core copy (mark, model, media hints, drive,
 facts) come from each installed core's saved catalog entry: Tenfoot passes
@@ -5103,6 +5108,12 @@ icon (a kit with no catalog store, or before the download) draws its mark.
 A presentation without a `mark` (MiSTer ports have none yet) gets the core
 id's short name, upper-cased and at most four letters (`mister.nes` reads NES),
 as `families.extra_cores` already does. The system view repaints its machine panel when that icon arrives.
+
+A family has one tile until two or more of its models are installed; then each
+installed model has its own, with or without games, named by its catalog label
+and opening the system view on that model (`families.installed_models`, read
+from the `kit.cores` shelf). The models share their games, so each tile shows
+the family's count. A reload keeps the tiles until the shelf has answered.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
@@ -7209,10 +7220,10 @@ index names none of the offered cores, so that card keeps listing every core.
 
 Home, recents, the core library and rooms opened without Show all cores ask
 these entries which cores to list (`coreinfo.Store.Listed`): a core whose saved
-entry says `v1` or `v2` (`Released`), and a held-back core the player installed
-from Get More, whose entry has `chosen` set. Update all and
-`RecordInstalledCores` keep `chosen` as it is and never set it; removing the
-core clears it. Install, removal and refresh each change an entry in one step
+entry says `v1` or `v2` (`Released`), and a held-back core that is installed, whose entry
+has `installed` set. An install sets it, `RecordInstalledCores` sets it for
+every installed core that has an entry, and removing the core clears it.
+Install, removal and refresh each change an entry in one step
 (`Store.Update`), and a refresh leaves an entry alone when an install or
 removal wrote it meanwhile. FesOS keeps the same rule in `nativecatalog`. A
 core with no entry is held back. A Tenfoot with no catalog store (no preferences directory, or a FesOS
