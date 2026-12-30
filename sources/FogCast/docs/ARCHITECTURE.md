@@ -2767,8 +2767,11 @@ tracks open `SDL_Gamepad` handles (`P1..P4`) with SDL player index/LED updates
 and release-gated profile reloads (hiding raw step-by-step learning); both
 expose a per-pad **Settings** (`Select+Start` / `Guide`) option in **Settings ›
 Controllers** that defaults to `Select+Start` in menus on pads with no Guide
-button (`SELECT+START settings` footer hints). It is another client of the public host API, not a second launch
-path:
+button (`SELECT+START settings` footer hints). When the evdev loop reads a mapped pad or a mouse so late that the
+kernel drops events (`SYN_DROPPED`), it keeps the device open and goes on from
+the keys and axes the kernel reports now (`resyncPad`); a keyboard or a pad
+without a mapping is closed and found again by the next scan. The launcher is
+another client of the public host API, not a second launch path:
 
 ```text
 Native SDL3 UI
