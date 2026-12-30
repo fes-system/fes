@@ -348,6 +348,9 @@ func (b *ProgramBackend) snapshot() map[string]any {
 			}
 		}
 		wire["core_package"] = pkg
+		if sys := b.service.MisterDirectSystem(); sys != "" {
+			wire["media_system"] = sys
+		}
 		b.describeC64Disk(v, pkg, wire)
 		b.describeStandardMedia(v, wire)
 	}
