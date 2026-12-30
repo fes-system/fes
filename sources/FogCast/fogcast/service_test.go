@@ -555,6 +555,10 @@ type fakeServicePreparer struct {
 	prepare  func(context.Context, catalog.Root, catalog.Game) (*romsource.Prepared, error)
 }
 
+func (f *fakeServicePreparer) Disks(_ catalog.Root, game catalog.Game) ([]catalog.Game, error) {
+	return []catalog.Game{game}, nil
+}
+
 func (f *fakeServicePreparer) Prepare(ctx context.Context, root catalog.Root, game catalog.Game) (*romsource.Prepared, error) {
 	f.calls++
 	if f.prepare != nil {

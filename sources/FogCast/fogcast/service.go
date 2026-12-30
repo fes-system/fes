@@ -55,6 +55,7 @@ type debugServiceScanner interface {
 
 type servicePreparer interface {
 	Prepare(context.Context, catalog.Root, catalog.Game) (*romsource.Prepared, error)
+	Disks(catalog.Root, catalog.Game) ([]catalog.Game, error)
 }
 
 type serviceClient interface {

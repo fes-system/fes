@@ -606,7 +606,9 @@ func (s Scanner) collectRootCandidates(
 		}
 		// Older software took no WHDLoad package with more than
 		// defaultMaxZIPEntries files, so such a zip is looked at again.
-		again := packages && previous[relativePath].Reason == reasonZIPTooManyEntries
+		// It took no zip with several disks either.
+		again := packages && previous[relativePath].Reason == reasonZIPTooManyEntries ||
+			previous[relativePath].Reason == reasonZIPMultipleROMs && holdsDiskImages(extensions)
 		if !again && reuseUnchangedSource(previous, sourceKind, relativePath, info, &candidate) {
 			candidate.Kind = sourceKind
 			if m3Set == nil || candidate.State != SourceStateAvailable {
@@ -960,6 +962,7 @@ func classifyZIP(source io.ReaderAt, sourceSize int64, extensions map[string]str
 	}
 
 	var selected *zip.File
+	several, mixed := false, false
 	for _, member := range reader.File {
 		if member.Flags&1 != 0 {
 			invalidateZIP(candidate, reasonZIPEncrypted)
@@ -977,10 +980,22 @@ func classifyZIP(source io.ReaderAt, sourceSize int64, extensions map[string]str
 			continue
 		}
 		if selected != nil {
+			several = true
+			mixed = mixed || !strings.EqualFold(extension, filepath.Ext(selected.Name))
+			continue
+		}
+		selected = member
+	}
+	if several {
+		var disks []*zip.File
+		if !mixed {
+			disks = ZIPDisks(reader.File, filepath.Ext(selected.Name))
+		}
+		if len(disks) == 0 {
 			invalidateZIP(candidate, reasonZIPMultipleROMs)
 			return
 		}
-		selected = member
+		selected = disks[0]
 	}
 	if selected == nil {
 		invalidateZIP(candidate, reasonZIPNoROM)

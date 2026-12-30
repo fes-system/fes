@@ -188,7 +188,24 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 	if err := archiver.Close(); err != nil {
 		t.Fatal(err)
 	}
+	var setZIP bytes.Buffer
+	archiver = zip.NewWriter(&setZIP)
+	for _, d := range []struct {
+		name string
+		fill byte
+	}{{"Set/Game (Disk 2).adf", 2}, {"Set/Game (Data Disk).adf", 0}, {"Set/readme.txt", 1}, {"Set/Game (Disk 1).adf", 1}, {"Set/Game (Save Disk).adf", 0}} {
+		if member, err = archiver.Create(d.name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := member.Write(bytes.Repeat([]byte{d.fill}, int(protocol.AdfBytes))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archiver.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for path, data := range map[string][]byte{
+		filepath.Join(root.Path, "set.zip"):      setZIP.Bytes(),
 		filepath.Join(root.Path, "lemmings.adf"): make([]byte, protocol.AdfBytes),
 		filepath.Join(root.Path, "lotus.zip"):    zipped.Bytes(),
 		filepath.Join(bios, "a600.rom"):          other,
@@ -228,8 +245,8 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
 	}
 	games, err := store.Games(ctx)
-	if err != nil || len(games) != 2 {
-		t.Fatalf("games=%+v err=%v, want the plain and the zipped disk", games, err)
+	if err != nil || len(games) != 3 {
+		t.Fatalf("games=%+v err=%v, want the plain disk, the zipped one and the zipped set", games, err)
 	}
 	for _, game := range games {
 		entry, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID)
@@ -242,6 +259,19 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 		}
 		if game.RelativePath == "lotus.zip" && m.MediaID != fmt.Sprintf("%x", sha256.Sum256(disk)) {
 			t.Fatalf("zipped disk=%+v, want the image inside", m)
+		}
+		if game.RelativePath == "set.zip" {
+			id := func(fill byte) string {
+				return fmt.Sprintf("%x", sha256.Sum256(bytes.Repeat([]byte{fill}, int(protocol.AdfBytes))))
+			}
+			// The two blank disks are one.
+			more := []catalog.SetMedia{{MediaID: id(2), MediaName: "Game (Disk 2).adf"}, {MediaID: id(0), MediaName: "Game (Data Disk).adf"}}
+			if m.MediaID != id(1) || m.Name != "Game (Disk 1).adf" || !slices.Equal(m.More, more) {
+				t.Fatalf("zipped set=%+v", m)
+			}
+			if again, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID); err != nil || again.GameID != entry.GameID {
+				t.Fatalf("a second start made %+v, %v", again, err)
+			}
 		}
 		bound, err := s.CoreEntryROM(ctx, entry.GameID, "machine-rom")
 		if err != nil || bound.MediaID != fmt.Sprintf("%x", sha256.Sum256(own)) {
