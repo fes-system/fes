@@ -956,7 +956,8 @@ def board_top(directory, core, extras, *, managed=False, live_video=False, aica_
             "clk": "CLOCK0_50", "cap_clk": "~CLOCK0_50", "reset": "!wave_reset_n",
             "ready": "sdram_phy_initialized",
             **{name: "sdram_" + name for name in SDRAM_PHY if name not in ("phy_initialized", "phy_busy")},
-            "stop": "1'b0", "busy": "sdram_phy_busy",
+            # Audio uses the default refresh scheduler at all times.
+            "stop": "1'b0", "refresh_allow": "1'b1", "refresh_owed": "", "busy": "sdram_phy_busy",
             **{role: "DRAM_" + pin for role, pin in (
                 ("dram_clk", "CLK"), ("dram_cke", "CKE"), ("dram_ba", "BA"),
                 ("dram_cs_n", "CS_n"), ("dram_ras_n", "RAS_n"), ("dram_cas_n", "CAS_n"), ("dram_we_n", "WE_n"))},

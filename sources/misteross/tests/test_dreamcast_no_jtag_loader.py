@@ -39,9 +39,9 @@ WET_SYSTEM = dict(board_loader=True, board_gdrom=True, menu_controller=True, hps
 # Staging only. The ordinary wet wrappers have AXI read lengths but no City write gather.
 # Key each pair (board top, guest system) by the presence of the JTAG master.
 WET_WRAPPERS = {
-    True: ("daf302e6d1afa3059fea58ab8721e1df4191531c848a1b4ee89d84939585c5d7",
+    True: ("44a2e5b8540f6337ca11bbdaea3081ca9b7e33bb20e9317efd94251ba7d0d971",
            "42b50e966d01fe9f37a6f2dad63ee8a0f87f5ba04054aefe8ee9dc12d4ec77f8"),
-    False: ("49e154d9c0cfb9cfc70afd033bfa789e0255e877cf85c4d0f371c636a5690925",
+    False: ("e9dfe107daacf7b4c06c4c2c4307063e2dfa9d4d34362d3c6cea4c788cf96789",
             "5b611cd58a88957956c50ee3dda1d16f8d22783ddc8023df7ebee4921d773d92"),
 }
 

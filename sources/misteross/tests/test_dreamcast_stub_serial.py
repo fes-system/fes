@@ -314,14 +314,19 @@ class DreamcastStubSerialTests(unittest.TestCase):
                 signoff.verify_reviewed_source(project, "dreamcast/fes_sh7091_dmac.sv",
                                                city.BURST_RTL[city.SH4 + "fes_sh7091_dmac.sv"])
                 signoff.verify_reviewed_source(project, "dreamcast/" + build.PROJECT + ".sv",
-                                               "cdc75ef62629967fd7df1120c625fe0611f910d8c5067e6cbd454e2d1952e910")
+                                               "90135cf448e9495b26d770f7469d9d1b377e646a1be0849f51321c509cce5340")
                 wrapper = project / "dreamcast" / (build.PROJECT + ".sv")
                 original = wrapper.read_bytes()
                 waits = (b",\n                     .T_RCD_PS(22500), .T_RP_PS(22500), .T_RAS_PS(45000),"
                          b"\n                     .T_RC_PS(67500), .T_RRD_PS(15000)")
                 self.assertEqual(original.count(waits), 1)
-                # Reconstruct the prior wrapper from just the declaration and console connection.
-                prior = original.replace(b"    wire pvr_field_number;\n", b"").replace(
+                # Retain the checked pre-refresh wrapper as well as the pre-field revision.
+                refresh = b"        .refresh_allow(1'b1),\n        .refresh_owed(),\n"
+                self.assertEqual(original.count(refresh), 1)
+                before_refresh = original.replace(refresh, b"")
+                self.assertEqual(sha256(before_refresh).hexdigest(),
+                                 "cdc75ef62629967fd7df1120c625fe0611f910d8c5067e6cbd454e2d1952e910")
+                prior = before_refresh.replace(b"    wire pvr_field_number;\n", b"").replace(
                     b".pvr_field_number(pvr_field_number),", b".pvr_field_number(),")
                 self.assertEqual(sha256(prior).hexdigest(),
                                  "81e9547613825565574862c96dc9118059f443e67dd6f02e6957beb5d5505671")
