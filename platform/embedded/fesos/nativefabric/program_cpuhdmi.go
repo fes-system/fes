@@ -15,6 +15,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -186,6 +187,9 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 					}
 				}
 			}
+		}
+		if !isPRShell && runtimeadmission.DeclaresDE25NDSLoader(p.activeDesc) {
+			cfg.NDSLayout = cpuhdmi.NDSLayoutStacked
 		}
 		if err := p.startCpuHdmiLocked(ctx, view, isPRShell, cfg); err != nil {
 			return protocol.CpuHdmiStatus{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "display"}

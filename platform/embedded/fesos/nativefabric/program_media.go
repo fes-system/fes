@@ -752,6 +752,42 @@ func (p *programService) setupStandardCore(
 		p.model3Saved = saved
 		p.model3GameID = p.launchOptions.GameID
 	}
+	if p.launchOptions != nil && p.launchOptions.NDS != nil {
+		if p.window == nil {
+			return errors.New("native program service: DS requires an open HPS window")
+		}
+		nds := p.launchOptions.NDS
+		loader, loadErr := openNDSLoader(p.computer.port, p.kickWatchdog, p.wallClockNow)
+		if loadErr != nil {
+			return loadErr
+		}
+		var saved []byte
+		if !p.skipPersistence && p.store != nil && p.launchOptions.GameID != "" {
+			var pErr error
+			saved, pErr = p.store.LoadNDSBackup(ctx, p.launchOptions.GameID, nds.CardSHA256, nds.SaveBytes)
+			if pErr != nil {
+				return pErr
+			}
+		}
+		ra, sz, closer, openErr := p.store.OpenStagedDiskImage(ctx, nds.CardSHA256)
+		if openErr != nil {
+			return openErr
+		}
+		ndsStart := p.limits.Now()
+		ndsErr := loader.LoadImage(ctx, ra, sz, nds.SaveBytes, nds.Firmware, nds.BIOS7, nds.BIOS9, saved)
+		_ = closer.Close()
+		now := p.limits.Now()
+		if !now.Before(ndsStart) {
+			o.DiskElapsedNS += int64(now.Sub(ndsStart))
+			*last = now
+		}
+		if ndsErr != nil {
+			return ndsErr
+		}
+		p.ndsLoader = loader
+		p.ndsGameID = p.launchOptions.GameID
+		p.ndsCardSHA256 = nds.CardSHA256
+	}
 
 	if sample != nil {
 		var held computer.FetchActivity
@@ -759,6 +795,9 @@ func (p *programService) setupStandardCore(
 			p.model3Loader = nil
 			p.model3Saved = nil
 			p.model3GameID = ""
+			p.ndsLoader = nil
+			p.ndsGameID = ""
+			p.ndsCardSHA256 = ""
 			if p.pc386NetServer != nil {
 				p.pc386NetServer.Stop()
 				p.pc386NetServer = nil
@@ -773,6 +812,9 @@ func (p *programService) setupStandardCore(
 			p.model3Loader = nil
 			p.model3Saved = nil
 			p.model3GameID = ""
+			p.ndsLoader = nil
+			p.ndsGameID = ""
+			p.ndsCardSHA256 = ""
 			if p.pc386NetServer != nil {
 				p.pc386NetServer.Stop()
 				p.pc386NetServer = nil

@@ -254,3 +254,23 @@ func captureDisplayFrameRGB24(mapping Mapping, slot uint8, cropped bool, seq uin
 		RGB24:         rgb,
 	}, nil
 }
+
+// stackNDSPanelsRGB24 rearranges a 512x192 side-by-side DS capture into a 256x384 stacked frame.
+func stackNDSPanelsRGB24(raw CapturedFrame) CapturedFrame {
+	const panelRow = NDSWidth * 3
+	srcStride := int(raw.Stride)
+	if int(raw.Width) != 2*NDSWidth || int(raw.Height) != NDSHeight || len(raw.RGB24) < srcStride*NDSHeight {
+		return raw
+	}
+	stacked := make([]byte, panelRow*2*NDSHeight)
+	for y := 0; y < NDSHeight; y++ {
+		copy(stacked[y*panelRow:(y+1)*panelRow], raw.RGB24[y*srcStride:y*srcStride+panelRow])
+		copy(stacked[(y+NDSHeight)*panelRow:(y+NDSHeight+1)*panelRow], raw.RGB24[y*srcStride+panelRow:y*srcStride+2*panelRow])
+	}
+	out := raw
+	out.Width = NDSWidth
+	out.Height = 2 * NDSHeight
+	out.Stride = panelRow
+	out.RGB24 = stacked
+	return out
+}

@@ -435,6 +435,57 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 	if got := ErrorCode(CheckDE25StandardComputerContract(noWinM3)); got != "unsupported_interface" {
 		t.Fatalf("model3 without HPS window got %s want unsupported_interface", got)
 	}
+
+	ndsBase := func(format int64) corepackage.Descriptor {
+		var ifaces []corepackage.Interface
+		for _, s := range de25StandardShell {
+			ifaces = append(ifaces, corepackage.Interface{ID: s.ID, Major: int64(s.Major), Minor: int64(s.Minor), Required: s.Required})
+		}
+		ifaces = append(ifaces,
+			corepackage.Interface{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25NDSLoaderInterfaceID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25NativeCaptureID, Major: 1, Minor: 0, Required: false},
+		)
+		return corepackage.Descriptor{
+			Format: format,
+			Core:   corepackage.Core{ID: protocol.NDSCore, Name: "Nintendo DS", Version: "1.0.0", Description: "NDS"},
+			Target: corepackage.Target{
+				Platform:           de25gen.De25NanoProgrammingPlatform,
+				Device:             de25gen.De25NanoProgrammingDevice,
+				ProgrammingProfile: DE25LinuxComputerProfile,
+			},
+			Payload:    corepackage.Payload{File: "core.rbf", Size: 1024, SHA256: strings.Repeat("a", 64)},
+			ABI:        corepackage.Contract{ID: c.FesComputerABIID, Major: 1, Minor: 0},
+			Interfaces: ifaces,
+			Build: corepackage.Build{
+				ID:           "0123456789abcdef0123456789abcdef",
+				Repository:   "https://example.invalid/fes.git",
+				Revision:     strings.Repeat("b", 40),
+				RecipeSHA256: strings.Repeat("c", 64),
+				Toolchain:    "quartus-pro 26.3",
+			},
+		}
+	}
+	for _, format := range []int64{2, 6} {
+		desc := ndsBase(format)
+		if !DeclaresDE25NDSLoader(desc) || !protocol.DeclaresNDS(desc) {
+			t.Fatalf("format %d NDS descriptor not recognized", format)
+		}
+		if err := CheckDE25StandardComputerContract(desc); err != nil {
+			t.Fatalf("CheckDE25StandardComputerContract(nds format %d) failed: %v", format, err)
+		}
+	}
+	noWinNDS := ndsBase(2)
+	noWinNDS.Interfaces = append(noWinNDS.Interfaces[:len(de25StandardShell)+1], noWinNDS.Interfaces[len(de25StandardShell)+2:]...)
+	if got := ErrorCode(CheckDE25StandardComputerContract(noWinNDS)); got != "unsupported_interface" {
+		t.Fatalf("nds without HPS window got %s want unsupported_interface", got)
+	}
+	noMemNDS := ndsBase(2)
+	noMemNDS.Interfaces = append(noMemNDS.Interfaces[:len(de25StandardShell)], noMemNDS.Interfaces[len(de25StandardShell)+1:]...)
+	if got := ErrorCode(CheckDE25StandardComputerContract(noMemNDS)); got != "unsupported_interface" {
+		t.Fatalf("nds without HPS DDR got %s want unsupported_interface", got)
+	}
 }
 
 func misterShellDescriptor(minor int64, withMedia, withCapture bool) corepackage.Descriptor {
