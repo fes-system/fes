@@ -199,7 +199,8 @@ as a hierarchy reference only.
 Confirm on a selected Ready item plays directly. On Home,
 Y opens Game info for the focused game and Up from the top row reaches the
 header routes; X jumps the shelf, and the system view's games, to the next
-first letter. Left/Right moves within each row. Prompts describe the focused
+first letter. In the system view, Up from the first game reaches the search
+field, and B clears a search before it leaves the view. Left/Right moves within each row. Prompts describe the focused
 action.
 
 Action focus captures item, package, media, expansion selection, readiness intent,
