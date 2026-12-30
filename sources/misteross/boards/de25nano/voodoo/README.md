@@ -196,7 +196,7 @@ The FBI interpolates signed 20.12 Z, saturates to 16 bits and implements
 all eight Z comparisons. RGB and depth writes have independent masks.
 Enable Z testing for triangle depth writes. The Z cache holds one 16-pixel
 beat per span and invalidates on draw start. W buffering uses a signed
-2.30 reciprocal plane and encodes depth with four exponent bits and
+8.30 reciprocal plane and encodes depth with four exponent bits and
 twelve mantissa bits. A signed 16-bit zaColor bias saturates after depth
 conversion. Constant comparison sources remain unsupported. A bottom origin requires fbiInit3 to specify row 479.
 The floating vertex decoder accepts Glide's 2^19 snap bias.
@@ -212,7 +212,10 @@ and suppresses both colour and depth writes. The local Color0 path can
 supply constant RGB and alpha for source-alpha blending.
 
 P8, intensity and YIQ support perspective division. Two parallel radix-4
-dividers take 33 clocks per projected sample. Nonpositive reciprocal W
+dividers take 8 clocks when both scaled quotient magnitudes fit
+in 16 bits and 34 otherwise. Floating-point S and T use signed
+16.18 planes. Fixed BAR writes retain the original 14.18 and 2.30
+encodings and sign extend into the wider planes. Nonpositive reciprocal W
 maps to zero coordinates. The integer mip estimate uses the largest
 absolute S/T gradient component divided by reciprocal W and clamps to
 the programmed range. It omits fractional LOD, bias and trilinear filtering.

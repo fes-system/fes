@@ -63,7 +63,7 @@ module fes_sst1 (
     wire [5:0] free_slots = used == 0 ? 6'd63 : -used[5:0];
     wire fes_sst1_pkg::texture_t tex;
     logic tex_enable, modulate, blend, subtract_dither, bilinear, clamp_s, clamp_t;
-    logic [1:0][31:0] st_start, st_dx, st_dy;
+    logic [1:0][33:0] st_start, st_dx, st_dy;
     logic config_sense, pass_rgb;
     wire sense = config_sense && tex_enable && pass_rgb;
     assign tex.enable = tex_enable && !sense;
@@ -107,21 +107,27 @@ module fes_sst1 (
     logic [2:0][31:0] z_plane;
     logic z_test;
     logic [2:0] z_function;
-    logic [2:0][31:0] w_plane;
+    logic [2:0][37:0] w_plane;
     logic [2:0][23:0] alpha_plane;
     logic w_test, bias, bottom_origin, origin_479, iter_alpha;
     wire w_channel = slot >= 8 && slot[2:0] == 7;
     wire st = slot >= 8 && (slot[2:0] == 5 || slot[2:0] == 6);
-    // Convert binary32 to signed 12.4, 12.12, 20.12 or 14.18, truncating
+    // Convert binary32 to signed 12.4, 12.12 or 20.12, truncating
     // magnitude towards zero. Smaller values (including denormals) give 0.
     wire [7:0] exponent = data[30:23];
-    wire [7:0] shift = (coord ? 8'd154 : w_channel ? 8'd128 : st ? 8'd140 : 8'd146) - exponent;
+    wire [7:0] shift = (coord ? 8'd154 : 8'd146) - exponent;
     wire [31:0] magnitude = shift >= 32 ? 0 : {1'b1,data[22:0],8'd0} >> shift[4:0];
     wire [31:0] fixed_value = !addr[7] ? data : data[31] ? -magnitude : magnitude;
+    // Float setup can exceed the fixed BAR encodings. Preserve the
+    // extra integer bits through interpolation and perspective division.
+    wire [7:0] wide_shift = (w_channel ? 8'd134 : 8'd146) - exponent;
+    wire [37:0] wide_mag = wide_shift >= 38 ? 0 : {1'b1,data[22:0],14'd0} >> wide_shift[5:0];
+    wire [37:0] wide_value = !addr[7] ? {{6{data[31]}},data} : data[31] ? -wide_mag : wide_mag;
     // Glide snaps coordinates by adding 2^19 before submitting the float.
     wire snapped = coord && data[31:16] == 16'h4900;
     wire out_of_range = snapped ? 1'b0 : z_channel ? exponent >= 146 && data != 32'hc9000000 :
-                             st ? exponent >= 140 && data != 32'hc6000000 :
+                             st ? exponent >= 142 && data != 32'hc7000000 :
+                             w_channel ? exponent >= 134 && data != 32'hc3000000 :
                              channel ? exponent >= 146 :
                              exponent >= 138 && data != 32'hc5000000;
 
@@ -164,7 +170,7 @@ module fes_sst1 (
     // The TMU stores real texture bytes in the upper half of the 8 MiB
     // memory window. Loading uses the address LOD, sampling uses tLOD.
     logic [2:0] unit_w;
-    logic [2:0][31:0] tmu_w;
+    logic [2:0][37:0] tmu_w;
     logic yiq, intensity, ncc_select, shade_rgb, shade_alpha;
     logic [7:0] factors;
     assign tex.w = tmu_w;
@@ -227,7 +233,7 @@ module fes_sst1 (
                        (tiles_x == 13 && ((fill && aux) || (triangle && z_test))) ||
                        (addr[23:22] == 0 && !register_ok) ||
                        (upload && bad_load) ||
-                       (parameter_write && ((fbi && (coord || channel || z_channel)) || (tmu && st)) &&
+                       (parameter_write && ((fbi && (coord || channel || z_channel)) || (tmu && st) || ((fbi || tmu) && w_channel)) &&
                         addr[7] && out_of_range) ||
                        ((triangle || fill) && (bad_target || (bottom_origin && !origin_479))) || (triangle && unsupported_triangle);
     // Request exclusive front access before issue and retain it through
@@ -366,13 +372,13 @@ module fes_sst1 (
             if (write_tmu) begin
                 if (parameter_write && st) begin
                     case (slot[4:3])
-                        1: st_start[slot[1]] <= fixed_value;
-                        2: st_dx[slot[1]] <= fixed_value;
-                        3: st_dy[slot[1]] <= fixed_value;
+                        1: st_start[slot[1]] <= wide_value[33:0];
+                        2: st_dx[slot[1]] <= wide_value[33:0];
+                        3: st_dy[slot[1]] <= wide_value[33:0];
                         default: ;
                     endcase
                 end else if (parameter_write && slot >= 8 && slot[2:0] == 7) begin
-                    tmu_w[slot[4:3]-1'b1] <= fixed_value;
+                    tmu_w[slot[4:3]-1'b1] <= wide_value;
                     if (slot[4:3] == 1) unit_w[0] <= data == (addr[7] ? 32'h3f800000 : 32'h40000000);
                     else unit_w[slot[4:3]-1'b1] <= addr[7] ? data[30:0] == 0 : data == 0;
                 end else case (reg_addr)
@@ -408,7 +414,7 @@ module fes_sst1 (
                         if (slot[0]) vy[slot[2:1]-1'b1] <= fixed_value[15:0];
                         else vx[slot[2:1]-1'b1] <= fixed_value[15:0];
                     end else if (w_channel) begin
-                        w_plane[slot[4:3]-1'b1] <= fixed_value;
+                        w_plane[slot[4:3]-1'b1] <= wide_value;
                     end else if (slot[2:0] == 4) begin
                         alpha_plane[slot[4:3]-1'b1] <= fixed_value[23:0];
                     end else if (z_channel) begin

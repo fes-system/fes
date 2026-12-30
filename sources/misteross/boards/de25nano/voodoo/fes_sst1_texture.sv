@@ -25,60 +25,66 @@ module fes_sst1_texture (
     assign done = state == DONE;
     assign rd_valid = state == REQUEST;
 
-    logic signed [49:0] plane [2];
+    logic signed [51:0] plane [2];
     for (genvar n = 0; n < 2; n++) begin : g_st
-        fes_sst1_plane #(.BITS(32)) iterator (
+        fes_sst1_plane #(.BITS(34)) iterator (
             .clk, .multiply, .load, .advance, .next_row, .stride,
             .x_offset, .y_offset, .base(tex.start[n]), .dx(tex.dx[n]),
             .dy(tex.dy[n]), .value(plane[n])
         );
     end
 
-    // Project the two signed S/W and T/W planes with a shared Q2.30
+    // Project the two signed S/W and T/W planes with a shared Q8.30
     // reciprocal-W divisor. Two quotient bits per clock, rounded down.
-    wire signed [49:0] reciprocal;
-    fes_sst1_plane #(.BITS(32)) w_iterator (
+    wire signed [55:0] reciprocal;
+    fes_sst1_plane #(.BITS(38)) w_iterator (
         .clk, .multiply, .load, .advance, .next_row, .stride,
         .x_offset, .y_offset, .base(tex.w[0]), .dx(tex.w[1]), .dy(tex.w[2]), .value(reciprocal)
     );
-    function automatic logic [31:0] magnitude(input logic [31:0] x);
-        return x[31] ? -x : x;
+    function automatic logic [33:0] magnitude(input logic [33:0] x);
+        return x[33] ? -x : x;
     endfunction
-    function automatic logic [31:0] larger(input logic [31:0] a,b);
+    function automatic logic [33:0] larger(input logic [33:0] a,b);
         return a > b ? a : b;
     endfunction
     // Estimate footprint by the largest gradient component, in texels.
-    wire [31:0] gradient = larger(larger(magnitude(tex.dx[0]),magnitude(tex.dx[1])),
+    wire [33:0] gradient = larger(larger(magnitude(tex.dx[0]),magnitude(tex.dx[1])),
                                    larger(magnitude(tex.dy[0]),magnitude(tex.dy[1])));
     logic [3:0] selected, mip_level;
     always_comb begin
         selected = tex.level;
         for (int j=1; j<=8; j++)
             if (j > int'(tex.level) && j <= int'(tex.max_level) &&
-                {10'd0,gradient,16'd0} >= ({8'b0,reciprocal} << j)) selected = 4'(j);
+                {14'd0,gradient,16'd0} >= ({8'b0,reciprocal} << j)) selected = 4'(j);
     end
     logic [5:0] rounds;
-    logic [57:0] divisor, remainder [2];
-    logic [65:0] dividend [2];
+    logic [63:0] divisor, remainder [2];
+    logic [67:0] dividend [2];
     logic [31:0] quotient [2];
     logic signed [31:0] projected [2];
+    // If both quotients fit in 16 bits, the first 52 dividend bits
+    // are already the remainder. Skip their 26 zero quotient digits.
+    wire [63:0] denominator = {8'b0,reciprocal} << selected;
+    wire [51:0] absolute [2];
+    wire short_divide = {12'b0,absolute[0]} < denominator && {12'b0,absolute[1]} < denominator;
     for (genvar n=0; n<2; n++) begin : g_divide
-        wire [59:0] trial = {remainder[n],dividend[n][65:64]};
-        wire [59:0] twice = {1'b0,divisor,1'b0};
-        wire [59:0] half_step = trial >= twice ? trial - twice : trial;
-        wire [59:0] once = {2'b0,divisor};
+        assign absolute[n] = plane[n][51] ? -plane[n] : plane[n];
+        wire [65:0] trial = {remainder[n],dividend[n][67:66]};
+        wire [65:0] twice = {1'b0,divisor,1'b0};
+        wire [65:0] half_step = trial >= twice ? trial - twice : trial;
+        wire [65:0] once = {2'b0,divisor};
         always_ff @(posedge clk) begin
             if (state==IDLE && sample) begin
-                dividend[n] <= {(plane[n][49] ? -plane[n] : plane[n]),16'b0};
+                dividend[n] <= short_divide ? 0 : {absolute[n],16'b0};
                 quotient[n] <= 0;
-                remainder[n] <= 0;
+                remainder[n] <= short_divide ? {12'b0,absolute[n]} : 0;
             end else if (state==DIVIDE) begin
                 dividend[n] <= dividend[n] << 2;
                 quotient[n] <= {quotient[n][29:0],trial >= twice,half_step >= once};
-                remainder[n] <= 58'(half_step >= once ? half_step - once : half_step);
+                remainder[n] <= 64'(half_step >= once ? half_step - once : half_step);
             end
         end
-        assign projected[n] = reciprocal <= 0 ? 0 : plane[n][49] ?
+        assign projected[n] = reciprocal <= 0 ? 0 : plane[n][51] ?
                               -quotient[n] - {31'd0,|remainder[n]} : quotient[n];
     end
     function automatic logic [16:0] offset(input logic [3:0] level,input logic [1:0] aspect);
@@ -202,8 +208,8 @@ module fes_sst1_texture (
                 v <= 32'(plane[1] >>> (6'd18 + {2'd0,tex.level})) - (tex.bilinear ? 8 : 0);
                 tap <= 0;
                 mip_level <= selected;
-                divisor <= {8'b0,reciprocal} << selected;
-                rounds <= 33;
+                divisor <= denominator;
+                rounds <= short_divide ? 8 : 34;
                 state <= tex.projected ? DIVIDE : ADDRESS;
             end
             DIVIDE: begin

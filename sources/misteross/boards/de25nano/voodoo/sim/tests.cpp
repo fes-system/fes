@@ -240,6 +240,11 @@ static void keyed_palette_test() {
     verify(0x07e0,4080);
     s.insert(s.end(),{{0x130,0x8000}, {0x100,0}});
     verify(0x07e0,0);
+    // The title path exceeds both fixed BAR fields. S/W = 255,
+    // clamped to the last texel. Large reciprocal W encodes depth 0.
+    s.insert(s.end(),{{0x8000fc,0xff000000}, {0xb50,0xff0000ff}, {0x130,0}, {0xbc,ieee(80)},
+                      {0xb4,ieee(20400)}, {0x100,0}});
+    verify(0x001f,0);
 }
 
 static void tmu_probe_test() {
@@ -548,7 +553,7 @@ static void fault_test() {
              {{0x114,0x100}, {0x400000,1}}, {{0x114,5}, {0x400000,1}},
              {{0x914,0}, {0x400000,1}}, {{0x401000, 1}}, {{0x800000, 0}}, {{0x12, 0}}, {{0x88, ieee(2048)}},
              {{0x004, 0}}, {{0x084, 0}}, {{0x20013c, 1}}, {{0x3fc, 1}}, {{0x150, 0}},
-             {{0xa0, 0x7fc00000}}, {{0x110, 0x100218}, {0x80, 0}},
+             {{0xb4, ieee(32768)}}, {{0xbc, ieee(128)}}, {{0xa0, 0x7fc00000}}, {{0x110, 0x100218}, {0x80, 0}},
              {{0x104, 1u<<27}, {0x80, 0}}, {{0x108, 1}, {0x100, 0}},
              {{0x110, 0x20201}, {0x124, 0}}, {{0x0c, 16}, {0x80, 0}}}) {
         size_t expected = s.size();

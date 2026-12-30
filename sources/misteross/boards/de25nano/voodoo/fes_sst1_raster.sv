@@ -10,7 +10,7 @@ module fes_sst1_raster (
     input  logic [23:0] flat_rgb,
     input  logic [15:0] depth,
     input  logic [2:0][31:0] z_plane,
-    input  logic [2:0][31:0] w_plane,
+    input  logic [2:0][37:0] w_plane,
     input  logic [2:0][23:0] alpha_plane,
     input  logic bias, alpha_from_color0,
     input  logic [7:0] alpha0,
@@ -77,10 +77,10 @@ module fes_sst1_raster (
     logic signed [49:0] z_value;
     wire [15:0] z_beat = beat - colour_base + z_base;
     // Encode reciprocal W as leading zero count plus inverted mantissa.
-    function automatic logic [15:0] w_depth(input logic signed [49:0] value);
+    function automatic logic [15:0] w_depth(input logic signed [55:0] value);
         logic [3:0] exponent;
         logic [11:0] mantissa;
-        if (|value[49:34]) return 0;
+        if (|value[55:34]) return 0;
         if (!(|value[33:18])) return 16'hffff;
         exponent = 0;
         for (int j=0; j<16; j++) if (value[j+18]) exponent = 4'(15-j);
@@ -88,7 +88,7 @@ module fes_sst1_raster (
         if (exponent == 15 && mantissa == 0) return 16'hffff;
         return {exponent,~mantissa} + 16'd1;
     endfunction
-    wire signed [49:0] w_value;
+    wire signed [55:0] w_value;
     wire [15:0] raw_depth = w_test ? w_depth(w_value) : z_value < 0 ? 16'd0 : |z_value[48:32] ? 16'hffff : z_value[31:16];
     wire signed [17:0] adjusted = $signed({2'b00,raw_depth}) + $signed({{2{depth[15]}},depth});
     wire [15:0] incoming = !bias ? raw_depth : adjusted[17] ? 16'd0 :
@@ -140,7 +140,7 @@ module fes_sst1_raster (
         end
     end
 
-    fes_sst1_plane #(.BITS(32)) w_iterator (
+    fes_sst1_plane #(.BITS(38)) w_iterator (
         .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
         .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
         .base(w_plane[0]), .dx(w_plane[1]), .dy(w_plane[2]), .value(w_value)

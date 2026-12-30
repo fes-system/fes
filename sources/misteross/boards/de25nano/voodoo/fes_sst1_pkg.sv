@@ -1,5 +1,5 @@
 // Texture descriptor. All addresses are byte offsets in
-// the TMU's 4 MiB window. S and T are signed 14.18 in level-zero texels.
+// the TMU's 4 MiB window. S and T are signed 16.18 in level-zero texels.
 package fes_sst1_pkg;
     typedef struct packed {
         logic chroma;
@@ -9,7 +9,7 @@ package fes_sst1_pkg;
         logic [4:0] ncc_addr;
         logic [31:0] ncc_data;
         logic [7:0] factors;
-        logic [2:0][31:0] w;
+        logic [2:0][37:0] w;
         logic [3:0] max_level;
         logic [1:0] aspect;
         logic s_wider;
@@ -19,7 +19,7 @@ package fes_sst1_pkg;
         logic bilinear, clamp_s, clamp_t;
         logic [3:0] level, log_width, log_height;
         logic [21:0] base;
-        logic [1:0][31:0] start, dx, dy;
+        logic [1:0][33:0] start, dx, dy;
     } texture_t;
 
     // Sum of the preceding square 8-bit levels in bytes. For a rectangle
