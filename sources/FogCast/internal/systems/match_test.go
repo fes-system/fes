@@ -329,3 +329,61 @@ func TestSameFolder(t *testing.T) {
 		}
 	}
 }
+
+// Names that collections, MiSTer and other launchers give the systems'
+// folders.
+func TestFolderNamesOfEverySystem(t *testing.T) {
+	sorter := allSystemsSorter()
+	for sys, names := range map[protocol.System][]string{
+		protocol.SystemMegaDrive: {"Genesis", "genesis", "Sega Genesis", "MegaDrive", "Mega Drive", "Mega-Drive", "mega_drive", "Sega Mega Drive", "MD",
+			"Sega Mega Drive - Genesis", "Sega - Mega Drive - Genesis", "Sega Genesis (Mega Drive)", "Genesis & Mega Drive", "Genesis ROMs", "Sega Genesis (USA)", "MD Games", "megadrivejapan"},
+		protocol.SystemSNES: {"SNES", "Super NES", "Super Nintendo", "Nintendo - Super Nintendo Entertainment System", "Super Famicom", "SFC", "Nintendo Super Famicom",
+			"SNES - Super Famicom", "Super Nintendo (SNES)", "SNES (Europe)"},
+		protocol.SystemNES:             {"NES", "Nintendo Entertainment System", "Nintendo - Nintendo Entertainment System", "Famicom", "Nintendo - Famicom", "Family Computer", "NES (Famicom)", "NES-Famicom"},
+		protocol.SystemGameBoy:         {"GB", "Game Boy", "GAMEBOY", "Nintendo - Game Boy", "Nintendo Game Boy", "Game Boy (GB)", "SGB"},
+		protocol.SystemGameBoyColor:    {"GBC", "Game Boy Color", "gameboycolor", "Nintendo - Game Boy Color", "Game Boy Color (GBC)", "Game Boy Colour"},
+		protocol.SystemGBA:             {"GBA", "Game Boy Advance", "Nintendo - Game Boy Advance", "GBA Roms"},
+		protocol.N64Platform:           {"N64", "Nintendo 64", "Nintendo - Nintendo 64", "Nintendo 64 (N64)"},
+		protocol.NDSPlatform:           {"NDS", "Nintendo DS", "Nintendo - Nintendo DS"},
+		protocol.SystemSMS:             {"SMS", "Master System", "mastersystem", "Sega Master System", "Sega - Master System - Mark III", "Sega Mark III"},
+		protocol.SystemGameGear:        {"GG", "Game Gear", "gamegear", "Sega - Game Gear", "Sega Game Gear"},
+		protocol.MegaCDPlatform:        {"Sega CD", "segacd", "Mega CD", "MegaCD", "Sega - Mega-CD - Sega CD", "Sega Mega-CD", "Sega CD (Mega CD)"},
+		protocol.Sega32XPlatform:       {"32X", "Sega 32X", "sega32x", "S32X", "Sega - 32X", "Mega Drive 32X", "Genesis 32X"},
+		protocol.SystemPCE:             {"PC Engine", "pcengine", "PCE", "TurboGrafx-16", "TurboGrafx 16", "TGFX16", "TG16", "NEC - PC Engine - TurboGrafx 16", "NEC PC Engine", "PC Engine (TurboGrafx-16)", "TurboGrafx-16 & PC Engine"},
+		protocol.PceCDPlatform:         {"PC Engine CD", "pcenginecd", "TGFX16-CD", "TurboGrafx-CD", "NEC - PC Engine CD - TurboGrafx-CD", "TurboGrafx-16 CD", "tg-cd", "PC Engine CD-ROM"},
+		protocol.NeoGeoPlatform:        {"NEOGEO", "Neo Geo", "Neo-Geo", "SNK - Neo Geo", "Neo Geo AES", "Neo Geo MVS", "Neo Geo (MVS & AES)"},
+		protocol.DreamcastPlatform:     {"Dreamcast", "Sega Dreamcast", "Sega - Dreamcast"},
+		protocol.SystemAtari2600:       {"Atari2600", "Atari 2600", "Atari - 2600", "Atari VCS", "Atari 2600 (VCS)"},
+		protocol.SystemAtari7800:       {"Atari7800", "Atari 7800", "Atari - 7800"},
+		protocol.SystemColecoVision:    {"Coleco", "ColecoVision", "Coleco - ColecoVision"},
+		protocol.SystemSG1000:          {"SG1000", "SG-1000", "Sega SG-1000", "Sega - SG-1000"},
+		protocol.SystemAtariLynx:       {"AtariLynx", "Lynx", "Atari - Lynx", "Atari Lynx"},
+		protocol.SystemWonderSwan:      {"WonderSwan", "Bandai - WonderSwan", "wswan"},
+		protocol.SystemWonderSwanColor: {"WonderSwanColor", "WonderSwan Color", "Bandai - WonderSwan Color", "wswanc"},
+		protocol.SystemIntellivision:   {"Intellivision", "Mattel - Intellivision", "Mattel Intellivision", "intv"},
+		"ngp":                          {"NGP", "NGPC", "Neo Geo Pocket", "SNK - Neo Geo Pocket", "SNK - Neo Geo Pocket Color", "Neo Geo Pocket & Neo Geo Pocket Color"},
+		"psp":                          {"PSP", "PlayStation Portable", "Sony - PlayStation Portable"},
+		"saturn":                       {"Saturn", "Sega Saturn", "Sega - Saturn", "Saturn (Japan)"},
+		protocol.PsxPlatform:           {"PSX", "PS1", "PlayStation", "Sony PlayStation", "Sony - PlayStation", "PlayStation 1", "PSOne", "Sony PlayStation (PSX)"},
+		"arcade":                       {"Arcade", "_Arcade", "MAME", "FBNeo", "Arcade (MAME)", "CPS1", "CPS-2"},
+		"zx81":                         {"ZX81", "Sinclair ZX81", "Sinclair - ZX 81", "ZX80", "TS1000"},
+		"spectrum":                     {"Spectrum", "ZX Spectrum", "zxspectrum", "Sinclair - ZX Spectrum", "Sinclair ZX Spectrum 48K"},
+		"atari-st":                     {"AtariST", "Atari ST", "Atari - ST"},
+		"c64":                          {"C64", "Commodore 64", "Commodore - 64", "Commodore C64", "Commodore 64 (C64)"},
+		"amiga":                        {"Amiga", "Commodore Amiga", "Commodore - Amiga", "Minimig", "Amiga 500", "amiga1200"},
+		"amiga-cd32":                   {"Amiga CD32", "CD32", "Commodore Amiga CD32", "amigacd32"},
+		"pcxt":                         {"PCXT", "DOS", "MS-DOS", "PC DOS", "AO486", "DOS Games"},
+	} {
+		for _, name := range names {
+			if got, _ := sorter.system(name); got != sys {
+				t.Errorf("%q is for %q, want %q", name, got, sys)
+			}
+		}
+	}
+	for _, name := range []string{"", "Games", "ROMs", "USA", "Japan (Europe)", "Sega", "Nintendo", "Atari", "Atari 5200", "Atari Jaguar", "Nintendo 3DS", "Nintendo DSi",
+		"Virtual Boy", "PlayStation 2", "PS3", "Sony PlayStation 3", "PC-FX", "PC Windows", "Vectrex", "Wii", "GameCube", "Action Games", "Genesis Manuals", "Mega Man", "Sega CD BIOS"} {
+		if got, ok := sorter.system(name); ok {
+			t.Errorf("%q is for %q, want none", name, got)
+		}
+	}
+}
