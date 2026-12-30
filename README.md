@@ -26,8 +26,7 @@ In short:
   ([how](docs/native-core-repos.md)). Ports (`mister.*`) are pinned forks on
   the DE25 MiSTer shell ([porter guide](docs/mister-ports.md)).
 - **[fes-distribution](https://github.com/fes-system/fes-distribution) lists
-  what ships.** It takes over the pins, catalog spec and nightly qualification
-  that fes still has a copy of
+  what ships.** It holds the pins, catalog spec and nightly qualification
   ([ADR 0015](docs/adr/0015-fes-is-a-leaf-distribution-repository.md)).
 - **Playable cores come from the signed catalog.** An image has only the OS,
   kit software and MENU.
