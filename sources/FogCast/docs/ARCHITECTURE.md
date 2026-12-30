@@ -7550,7 +7550,8 @@ that makes the picked folder a games place (a system's folder picked for
 Change folder is saved as it is), a button for the first folder in `offers`,
 on-screen keys for a share's address or login, a screen with the files seen
 and games found so far (Continue and B both leave FES to it), and a Found screen of games per
-system marked Ready or Needs the core, with what FES could not use and why.
+system marked Ready or Needs the core, with what FES could not use and why;
+its focus starts on the button that goes on.
 Its "Not now" runs the `setup_skip_systems` launcher action, which goes on
 past Pick your systems. The
 `library.save_folders` write is accepted only from that compiled-in example
