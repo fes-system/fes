@@ -450,7 +450,10 @@ fits measure the card in isolation. The managed `fes.voodoo` machine shares
 the FPGA LPDDR4 B port between replay and read-only scanout. Once the card
 drains, a dual-clock line buffer feeds 720p HDMI, while the HPS window
 receives native 640×480 RGB565 capture. The default triangle and optional
-ROM-load input use the same sequencer.
+ROM-load input use the same sequencer. After boot, the HPS can post
+additional BAR writes to a private 16 KiB staging ring at peripheral
+offset `0x10340`. The two AXI readers arbitrate between bursts while the
+renderer writes the back buffer and swaps on retrace.
 
 The standard ZX81 machine/control/capture is `cores/fes-zx81/rtl/fes_zx81_core.v`.
 The DE10 `top.v` supplies its clocks, HPS GP transport, HDMI, audio serializer,

@@ -114,6 +114,24 @@ def offline_rom(exe, out):
     expect_rejection(exe, "at most 8192", "--trace", overflow, "--rom-out", out / "oversized.hex")
 
 
+def live_texture(exe, out):
+    # Self-contained tile stream. It must compete with scanout for reads.
+    commands = [(0x110, 0x4201), (0x118, 640), (0x11c, 480), (0x148, 0x263e58),
+                (0x124, 0), (0x104, 0x0c000005), (0x30c, 0), (0x304, 20 + 20*64),
+                (0x300, 0x80000200)]
+    for y in range(8):
+        for x in (0, 4):
+            value = sum(((x + i + y*8)*4) << (8*i) for i in range(4))
+            commands.append((0x8a0000 + y*512 + x, value))
+    commands += [(0x300, 0x0c261200), (8, 160*16), (12, 144*16), (16, 480*16),
+                 (20, 144*16), (24, 160*16), (28, 336*16), (0x54, 2 << 18),
+                 (0x78, 2 << 18), (0x80, 0), (0x128, 1)]
+    src, rom = out / "tile.bin", out / "tile.hex"
+    write_capture(src, [(a, d, 1) for a, d in commands])
+    replay_rom(exe, src, rom, out / "tile.ppm")
+    (out / "tile.sst").write_bytes(cartridge(rom))
+
+
 def compile_sim(cmd, log):
     with log.open("w") as f:
         result = subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, timeout=300)
@@ -182,6 +200,7 @@ def main():
         subprocess.run([board, out / "triangle.ppm", mode], check=True, timeout=180)
     check_cartridge(board, out / "triangle.hex", out / "triangle.ppm")
     check_cartridge(board, out / "clear.hex", out / "clear.ppm", fifty=True)
+    live_texture(exe, out)
     for rate in ("50", "60"):
         subprocess.run([board, out / "triangle.ppm", "live", rate], check=True, timeout=180)
     if args.captures:

@@ -3,7 +3,7 @@
 Drive `fes_sst1_de25` with the **32-bit writes a driver makes to an SST-1 card**.
 A host feeds offsets and data through a 64-entry FIFO. The card owns the
 registers, triangle setup, texture sampling, pixel operations and buffer swaps.
-This lets a testbench, a future HPS feeder or a guest PCI bridge use the same
+This lets a testbench, the HPS feeder or a guest PCI bridge use the same
 hardware interface. A [single-shot ROM player](fes_sst1_player.sv) can drive
 the FIFO entirely in hardware. The [managed machine](fes_de25_voodoo.sv)
 uses that sequencer, native LPDDR4 B, raw frame capture and HDMI. Neither
@@ -219,7 +219,7 @@ Use Stop before changing the cartridge.
 
 The machine clock (52.22 MHz) drives the card, the FPGA LPDDR4 B AXI port
 and the AXI4-Lite calibration reader. Both ports use the same reset.
-The display takes the port after replay and all responses complete.
+The display begins reading after boot replay and all responses complete.
 It fetches five bursts of eight 256-bit beats per row, returning the same
 RGB565 pixels to native 640×480 capture and a two-line buffer for the
 74.25 MHz display clock. The 960×720 image is centred in 1280×720. The
@@ -257,6 +257,53 @@ python3 boards/de25nano/voodoo/compare.py build/sim/de25-voodoo/triangle.ppm fra
 Record the active package and session around the capture and verify the
 serial-bound baseline and menu after Stop. A simulated frame comparison
 alone cannot confirm physical memory calibration or HDMI output.
+
+### Live HPS feeder
+
+After the boot stream drains, a session owner can send further .sst records
+through the private 32-byte Avalon slave at peripheral offset `0x10340`.
+Platform Designer bridges it to the machine clock. This is separate from
+the GP mailbox and the capture grant. It is present only on this version
+of the Voodoo development component. Bind it only after matching the
+loaded package and build. Never probe an unknown FPGA configuration.
+
+| Byte offset | Direction | Meaning |
+|---|---|---|
+| 0 | Read | Identity `0x31545353` |
+| 4 | Read | Free record count, 0 to 2048 |
+| 8 | Write | Stage an aligned 24-bit BAR byte offset |
+| 12 | Write | Commit its 32-bit data |
+| 16 | Write | Write 1 after the first complete batch to begin draining |
+| 16 | Read | Bits 0 to 5 are ready, running, partial pair, fault, busy, front index |
+| 20 | Read | Records accepted since reset, modulo 2³² |
+| 24 | Read | Records delivered to the card FIFO, modulo 2³² |
+| 28 | Read | Card status |
+
+Use the [C++ producer](stream.hpp) or the
+[Go producer](../../../../../platform/embedded/fesos/computer/sst1/stream.go)
+with ordered, bounded 32-bit MMIO operations relative to this slave.
+Both use one producer per session. Wait for ready, then post a buffer of
+little-endian records. Advance by the byte count returned. On a short
+write, yield and retry only the unconsumed suffix with a caller deadline.
+The first call can prefill 16 KiB. Subsequent batches stream through the
+same ring into the 64-entry card FIFO. Poll drained for a GPU fence.
+The final swap may precede the next native capture.
+
+Set fbzMode bit 14 before the first live draw and use retrace-synchronised
+swaps (swap command bit 0 set). The display has priority between AXI read
+bursts. The selected reader keeps its grant through stalls and RLAST.
+Writes to the back surface proceed independently. Hold stops admission
+and discards staged records, then drains outstanding memory traffic before
+reset. A release plays the boot scene again. Discard the producer on a
+hold, session change or bus error. A malformed, overflowing or unsafe
+write returns a slave error and stops the feed until reset.
+
+The portable drivers are for owners of an existing device mapping.
+There is no network register-write endpoint or automatic streaming from
+FogCast. Ordinary cartridge launches remain one-shot. The queued bench
+drives the machine-side slave, checks changing scenes on both outputs,
+and exercises FIFO wrap, a 250 µs producer pause, texture reads during
+scanout, rejected front clears, unsynchronised swaps and restart.
 
 ## Standalone DE25 fit
 

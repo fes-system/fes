@@ -54,7 +54,7 @@ struct Lpddr {
     bool bad_r = false, short_r = false, bad_b = false;
     unsigned cycle = 0, seed = 0x3df12345, address = 0, remaining = 0, due = 0;
     unsigned bursts = 0, rendered = 0, returned = 0, first = 0;
-    bool scanning = false, overlap = false;
+    bool scanning = false, overlap = false, concurrent_reads = false;
     std::vector<unsigned> surfaces;
     bool ar_held = false, aw_held = false, w_held = false;
     unsigned old_ar = 0, old_len = 0, old_aw = 0, old_mask = 0;
@@ -127,6 +127,7 @@ struct Lpddr {
                   (old_ar & 4095) + 32*(old_len+1) <= 4096 && old_ar < bytes.size(),
                   "invalid AR or read overtook a write");
             scanning = old_len == 7;
+            if (!scanning && bursts%2400) concurrent_reads = true;
             if (scanning) {
                 if (bursts % 2400 == 0) {
                     first = old_ar;

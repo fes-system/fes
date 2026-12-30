@@ -294,8 +294,9 @@ struct FeedBus {
 static void live(const std::string& path, bool fifty) {
     auto dir = path.substr(0, path.find_last_of('/')+1);
     auto clear = load_file(dir+"clear.sst"), triangle = load_file(dir+"triangle.sst");
+    if (fifty) clear=load_file(dir+"tile.sst");
     Board b(path);
-    Frame second(dir+"clear.ppm");
+    Frame second(dir+(fifty?"tile.ppm":"clear.ppm"));
     b.other = &second;
     b.reset(fifty);
     FeedBus bus{b};
@@ -313,7 +314,7 @@ static void live(const std::string& path, bool fifty) {
     while (i<stream.size()) {
         size_t sent;
         check(feeder.post(stream.data()+i,stream.size()-i,sent), "live upload failed");
-        if (!i) check(sent==16384, "wrong prefill");
+        if (!i) check(sent==std::min<size_t>(16384,stream.size()), "wrong prefill");
         if (!sent) ++full;
         i+=sent;
         if (!sent || i==16384) {
@@ -326,11 +327,17 @@ static void live(const std::string& path, bool fifty) {
         b.step(25000);
         check(feeder.drained(idle),"producer fault");
     }
-    check(idle && full && bus.get(4)==2048 && bus.get(24)==stream.size()/8, "bad delivery count");
+    check(idle && (fifty ? b.ram.concurrent_reads : full!=0) && bus.get(4)==2048 && bus.get(24)==stream.size()/8, "bad delivery count");
     b.until([&]{return b.display.frames>=5 && b.capture.frames>=5;}, "missing live frames");
     check(!b.display.amber && !b.display.red && b.ram.overlap &&
           b.ram.surfaces==std::vector<unsigned>({614400,0,614400,0,614400}), "live swap sequence");
-    check(bus.write(8,0x128) && !bus.write(12,0) && (bus.get(16)&8), "immediate swap");
+    if (fifty) {
+        check(bus.write(8,0x110) && bus.write(12,0x201) &&
+              bus.write(8,0x524) && !bus.write(12,0), "aliased front clear");
+    } else {
+        check(bus.write(8,0x128) && !bus.write(12,0), "immediate swap");
+    }
+    check((bus.get(16)&8) && !bus.get(4), "missing protocol error");
     check(!feeder.drained(idle),"sticky fault not detected");
     b.command(4,0,16);
     b.step(100);

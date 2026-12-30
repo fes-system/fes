@@ -96,6 +96,9 @@ class ReplayFitTests(unittest.TestCase):
         self.assertLess(wrapper.index(b"wire [1:0] cal_rresp;"), wrapper.index(b".rdata_calibrated("))
         self.assertIn(b"cal_rdata[0] && cal_rresp == 2'b00", wrapper)
         tcl = files[build.COMPONENT + "_hw.tcl"].decode()
+        self.assertIn("feed feed_ machine_clk machine_reset 5 32", tcl)
+        self.assertEqual(build.FEED_OFFSET, 0x10340)
+        self.assertEqual(build.record_parameters(None)["feed_words"], 2048)
         for name in build.CARD:
             self.assertIn(name, files)
             self.assertEqual(tcl.count(name), 1)
