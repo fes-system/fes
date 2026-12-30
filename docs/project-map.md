@@ -148,7 +148,7 @@ starts there.
 
 DE25 board directories under `sources/misteross/boards/de25nano/` include
 `hdmi_pr_shell`, `mister_shell`, `c64`, `pcxt`, `pc386`,
-`pcp5`, `ramtest`, `cdi`, `dreamcast` and the shared scanout/HPS/machine trees.
+`pcp5`, `ramtest`, `dreamcast` and the shared scanout/HPS/machine trees.
 
 ## Terms used in the guides
 

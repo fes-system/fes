@@ -3,13 +3,13 @@ kind: fabric
 id: fes.fabric.de25-model3-loader
 description: >-
   Host loader bridge, control/status register page, Bank B layout, and FESM3R1
-  stream constants for Sega Model 3 Step 1.0 and Step 1.5 DE25-Nano cores. Connects the HPS
+  stream constants for Sega Model 3 Step 1.0, Step 1.5, and Step 2.0 DE25-Nano cores. Connects the HPS
   LWH2F cursor bridge (m3_hps_loader_bridge) at pb_cpu_0 offset 0x10440 to
   m3_de25_loader and LPDDR4 Bank B. Manifest-only required interface: grants no
   capability bit and requires fes.memory.hps-ddr 1.0 and
   fes.fabric.de25-hps-window 1.0.
 major: 1
-minor: 3
+minor: 4
 constants:
   - {name: FesDe25Model3LoaderPeripheralOffset, value: 0x10440}
   - {name: FesDe25Model3LoaderSpan, value: 0x40}
@@ -39,6 +39,7 @@ constants:
   - {name: FesDe25Model3LoaderInputAdcHiOffset, value: 0xA0}
   - {name: FesDe25Model3LoaderCfgOffset, value: 0xA8}
   - {name: FesDe25Model3LoaderCfgStep15, value: 0x01}
+  - {name: FesDe25Model3LoaderCfgStep20, value: 0x02}
   - {name: FesDe25Model3LoaderCmdRun, value: 0x52554E21}
   - {name: FesDe25Model3LoaderCmdStop, value: 0x53544F50}
   - {name: FesDe25Model3LoaderCmdClr, value: 0x434C5221}
@@ -63,3 +64,4 @@ constants:
   - {name: FesDe25Model3LoaderInputModeAnalogGun, value: 6}
   - {name: FesDe25Model3LoaderStepping10, value: 0}
   - {name: FesDe25Model3LoaderStepping15, value: 1}
+  - {name: FesDe25Model3LoaderStepping20, value: 2}

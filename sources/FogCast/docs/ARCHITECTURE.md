@@ -704,7 +704,7 @@ validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game
 After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
 persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted
-(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5 and failing admission if
+(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5 or bit 1 for Step 2.0 and failing admission if
 readback does not latch it), calls `StartGuest` with saved EEPROM preload after
 `exec_hold` releases, drives live `EncodeModel3Input` updates (VF3, Soccer
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Racing
@@ -3244,6 +3244,9 @@ playable game session. Stop uses the ordinary session Stop-to-idle path.
 Coleco BIOS import is a title-specific overlay: rooms/library Confirm on a
 missing firmware requirement opens a local file picker, imports the media and
 binds it to the title's named ROM requirement. This does not claim the kit.
+The picker's footer follows the focused row: a folder says "open" (A and the
+details button both open it), the parent row "up a folder", and only a file
+row offers "import" and "info".
 Mid-session ZX81 Load-tape is another overlay: while an
 active session can take a `.p` tape (`fes.media.zx81-tape` on `fes.computer`,
 or `fes.media.blob` on `fes.simple-computer`), Y opens a `.p` picker that

@@ -1,12 +1,12 @@
 {
   "source": {
     "repository": "fes-system/fes",
-    "runtime_base_commit": "2a9c9739a59487004d0d81b4ebf610007e244510",
-    "note": "The base identifies the preceding runtime before minor 3 added FesDe25Model3LoaderInputModeAnalogGun (6). This oracle pins the complete constant set and generated C++ header independently of regeneration.",
-    "header_sha256": "8c6cba33bab224c2f47a707df020b43e8ab388ce2a8ac8db3f0aa8b1f7c6610e"
+    "runtime_base_commit": "ca94e160218cec32b043b0648e8b716b3c3591e6",
+    "note": "The base identifies the preceding runtime before minor 4 added FesDe25Model3LoaderCfgStep20 (2) and FesDe25Model3LoaderStepping20 (2). This oracle pins the complete constant set and generated C++ header independently of regeneration.",
+    "header_sha256": "1a9a9a9d5d4d069434a9f7a1a80dddfdaf9a0c72588822734b7d14eca8065d34"
   },
   "fabric_major": 1,
-  "fabric_minor": 3,
+  "fabric_minor": 4,
   "constants": {
     "FesDe25Model3LoaderPeripheralOffset": 66624,
     "FesDe25Model3LoaderSpan": 64,
@@ -36,6 +36,7 @@
     "FesDe25Model3LoaderInputAdcHiOffset": 160,
     "FesDe25Model3LoaderCfgOffset": 168,
     "FesDe25Model3LoaderCfgStep15": 1,
+    "FesDe25Model3LoaderCfgStep20": 2,
     "FesDe25Model3LoaderCmdRun": 1381322273,
     "FesDe25Model3LoaderCmdStop": 1398034256,
     "FesDe25Model3LoaderCmdClr": 1129075233,
@@ -59,6 +60,7 @@
     "FesDe25Model3LoaderInputModeVehicleShiftUpDown": 5,
     "FesDe25Model3LoaderInputModeAnalogGun": 6,
     "FesDe25Model3LoaderStepping10": 0,
-    "FesDe25Model3LoaderStepping15": 1
+    "FesDe25Model3LoaderStepping15": 1,
+    "FesDe25Model3LoaderStepping20": 2
   }
 }
