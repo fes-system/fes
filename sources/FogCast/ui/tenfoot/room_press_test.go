@@ -184,7 +184,7 @@ func TestPreparingAGameShowsTheLaunchBox(t *testing.T) {
 	waitFor(t, app, "games shelf", func(s Snapshot) bool { return roomTextHas(s, "JETPAC") })
 	app.mu.Lock()
 	app.kitHost = true
-	app.startKitHostEntryLocked([]string{strings.Repeat("a", 64)}, "manic-miner", "Manic Miner", false)
+	app.startKitHostEntryLocked([]string{strings.Repeat("a", 64)}, "manic-miner", "Manic Miner", false, false)
 	app.mu.Unlock()
 	s := app.Snapshot()
 	if box := launchOverlayCopy(s); !box.Visible || box.Title != "Manic Miner" || box.Hint != "" {
