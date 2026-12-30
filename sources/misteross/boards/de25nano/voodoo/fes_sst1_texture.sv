@@ -1,4 +1,4 @@
-// One TMU, fixed LOD, A8 texels. A sample stalls the FBI at the current
+// One TMU, fixed LOD, A8 or P8 texels. A sample stalls the FBI at the current
 // pixel. Tagged 32-byte lines retain neighboring taps. The destination
 // line is separate and valid only within a triangle (each lane visited once).
 module fes_sst1_texture (
@@ -18,7 +18,7 @@ module fes_sst1_texture (
     input  logic rd_ready, rd_rvalid,
     input  logic [255:0] rd_data
 );
-    typedef enum logic [3:0] {IDLE, ADDRESS, LOOKUP, REQUEST, RESPONSE, TAP,
+    typedef enum logic [3:0] {IDLE, ADDRESS, LOOKUP, REQUEST, RESPONSE, TAP, RESOLVE,
         FILTER_X, FILTER_Y, MODULATE, BACKGROUND, COMBINE, DONE} state_t;
     state_t state;
     assign done = state == DONE;
@@ -59,8 +59,26 @@ module fes_sst1_texture (
     logic [15:0] last_dest;
     logic have_dest;
     logic [255:0] dest_data;
-    logic [7:0] alpha, taps [4];
-    logic [11:0] top, bottom;
+    // Cache indices, not expanded colours. A palette change between
+    // triangles is immediately visible even when all taps hit the cache.
+    (* ramstyle = "M20K" *) logic [23:0] palette [256];
+    logic [255:0] defined_entries;
+    logic [23:0] entry;
+    logic [7:0] index_q;
+    wire [7:0] index = cache[slot][8*byte_index +: 8];
+    always_ff @(posedge clk) begin
+        if (reset) defined_entries <= 0;
+        else if (tex.palette_write) begin
+            palette[tex.palette_index] <= tex.palette_rgb;
+            defined_entries[tex.palette_index] <= 1;
+        end
+        entry <= palette[index];
+        index_q <= index;
+    end
+    wire [23:0] resolved = tex.paletted ? (defined_entries[index_q] ? entry : 24'd0) : {3{index_q}};
+    logic [2:0][7:0] taps [4], texel;
+    wire [7:0] alpha = tex.paletted ? 8'hff : texel[0];
+    logic [2:0][11:0] top, bottom;
     logic [2:0][7:0] source;
     wire [15:0] background = dest_data[16*lane +: 16];
     wire [2:0][7:0] expanded = {background[15:11],background[15:13],
@@ -71,7 +89,9 @@ module fes_sst1_texture (
     function automatic logic [11:0] lerp(input logic [7:0] a,b, input logic [3:0] f);
         return a * (12'd16 - {8'b0,f}) + b * f;
     endfunction
-    wire [15:0] filtered = top * (16'd16 - {12'b0,v[3:0]}) + bottom * v[3:0];
+    wire [2:0][15:0] filtered;
+    for (genvar n=0; n<3; n++)
+        assign filtered[n] = top[n] * (16'd16 - {12'b0,v[3:0]}) + bottom[n] * v[3:0];
 
     // Component order is B, G, R from the least significant byte.
     function automatic logic [7:0] scale(input logic [7:0] c,a);
@@ -117,26 +137,29 @@ module fes_sst1_texture (
                     state <= COMBINE;
                 end
             end
-            TAP: begin
-                taps[tap] <= cache[slot][8*byte_index +: 8];
+            TAP: state <= RESOLVE;
+            RESOLVE: begin
+                taps[tap] <= resolved;
                 tap <= tap + 1'b1;
                 if (!tex.bilinear) begin
-                    alpha <= cache[slot][8*byte_index +: 8];
+                    texel <= resolved;
                     state <= MODULATE;
                 end else state <= (&tap) ? FILTER_X : ADDRESS;
             end
             FILTER_X: begin
-                top <= lerp(taps[0],taps[1],u[3:0]);
-                bottom <= lerp(taps[2],taps[3],u[3:0]);
+                for (int i=0; i<3; i++) begin
+                    top[i] <= lerp(taps[0][i],taps[1][i],u[3:0]);
+                    bottom[i] <= lerp(taps[2][i],taps[3][i],u[3:0]);
+                end
                 state <= FILTER_Y;
             end
             FILTER_Y: begin
-                alpha <= 8'(filtered >> 8);
+                for (int i=0; i<3; i++) texel[i] <= filtered[i][15:8];
                 state <= MODULATE;
             end
             MODULATE: begin
                 for (int i=0; i<3; i++)
-                    source[i] <= tex.modulate ? scale(colour[8*i +: 8],alpha) : alpha;
+                    source[i] <= tex.modulate ? scale(colour[8*i +: 8],texel[i]) : texel[i];
                 state <= BACKGROUND;
             end
             BACKGROUND: begin

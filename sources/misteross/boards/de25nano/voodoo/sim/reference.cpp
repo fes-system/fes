@@ -52,7 +52,8 @@ struct Reference {
     Textures texture = Textures(bank, 0xa5);
     unsigned pixels = 0, front = 0, uploads = 0;
     Point v[3]{};
-    Plane rgb[3]{}, st[2]{};
+    Plane rgb[3]{}, st[2]{}, z{};
+    uint32_t palette[256]{};
     uint32_t regs[256]{};
     uint32_t mode_t = 0, lod = 0, base = 0;
 
@@ -70,13 +71,17 @@ struct Reference {
         return (offset + y*w + x) % bank;
     }
 
-    int sample(double u, double v) const {
+    int sample(double u, double v, unsigned shift=0) const {
+        auto lookup = [&](unsigned addr) -> int {
+            auto i = texture[addr];
+            return ((mode_t >> 8) & 15) == 5 ? (palette[i] >> shift) & 255 : i;
+        };
         unsigned level = (lod >> 2) & 15;
         auto coordinate = [&](Plane p) {
             return (p.start + p.dx*u + p.dy*v) / (1 << level);
         };
         double s = coordinate(st[0]), t = coordinate(st[1]);
-        if (!(mode_t & 2)) return texture[address(level, std::floor(s), std::floor(t))];
+        if (!(mode_t & 2)) return lookup(address(level, std::floor(s), std::floor(t)));
         s -= .5;
         t -= .5;
         int x = std::floor(s), y = std::floor(t);
@@ -84,7 +89,7 @@ struct Reference {
         int sum = 0;
         for (int j = 0; j < 2; ++j)
             for (int i = 0; i < 2; ++i)
-                sum += texture[address(level, x+i, y+j)] * (i ? a : 16-a) * (j ? b : 16-b);
+                sum += lookup(address(level, x+i, y+j)) * (i ? a : 16-a) * (j ? b : 16-b);
         return sum / 256;
     }
 
@@ -129,6 +134,19 @@ struct Reference {
                     image[2*surface+i] = regs[0x130/4];
                     ++pixels;
                 }
+                if (!fill && (mode & 16)) {
+                    double dx = path & (1<<26) ? p.x-a.x : x-std::floor(a.x);
+                    double dy = path & (1<<26) ? p.y-a.y : y-std::floor(a.y);
+                    int incoming = std::clamp(z.start+dx*z.dx+dy*z.dy, 0., 65535.);
+                    auto& stored = image[2*surface+i];
+                    bool pass[] = {false, incoming<stored, incoming==stored, incoming<=stored,
+                                   incoming>stored, incoming!=stored, incoming>=stored, true};
+                    if (!pass[(mode>>5)&7]) continue;
+                    if (mode & 0x400) {
+                        stored = incoming;
+                        ++pixels;
+                    }
+                }
                 if (!(mode & 0x200)) continue;
                 uint32_t colour = regs[(fill ? 0x148 : 0x144)/4];
                 if (!fill && (path & 0x4010) != 0x4010) {
@@ -136,9 +154,18 @@ struct Reference {
                     double u = adjust ? p.x - a.x : x - std::floor(a.x);
                     double w = adjust ? p.y - a.y : y - std::floor(a.y);
                     if (path & (1<<27)) {
-                        int alpha = sample(u,w);
-                        if (!alpha && (regs[0x10c/4] & 16)) continue;
-                        colour = combine(alpha, image[buffer*surface+i], x, y);
+                        if (((mode_t>>8)&15)==5) {
+                            colour = 0;
+                            for (unsigned shift : {0,8,16}) {
+                                int c = sample(u,w,shift);
+                                if (path & 0x400) c = c*(1+((regs[0x144/4]>>shift)&255))/256;
+                                colour |= c << shift;
+                            }
+                        } else {
+                            int alpha = sample(u,w);
+                            if (!alpha && (regs[0x10c/4] & 16)) continue;
+                            colour = combine(alpha, image[buffer*surface+i], x, y);
+                        }
                     } else {
                         colour = 0;
                         for (auto plane : rgb) {
@@ -175,6 +202,8 @@ struct Reference {
         unsigned chips = (w.addr >> 10) & 15;
         bool fbi = !chips || (chips & 1), tmu = !chips || (chips & 2);
         unsigned r = w.addr & 0x3ff;
+        if (tmu && r>=0x334 && r<=0x350 && (w.data>>31))
+            palette[((w.data>>23)&254) + ((r-0x334)/4)%2] = w.data & 0xffffff;
         if (tmu && r == 0x300) mode_t = w.data;
         if (tmu && r == 0x304) lod = w.data;
         if (tmu && r == 0x30c) base = w.data;
@@ -197,9 +226,10 @@ struct Reference {
         unsigned channel = grouped ? index/3 : index%8;
         unsigned field = grouped ? index%3 : index/8;
         bool is_st = tmu && (channel == 5 || channel == 6);
-        if (!is_st && (!fbi || channel >= 3)) return;
-        Plane& plane = is_st ? st[channel-5] : rgb[channel];
-        double value = parameter(w.data, r >= 128, is_st ? 18 : 12);
+        if (!is_st && (!fbi || channel > 3)) return;
+        Plane& plane = is_st ? st[channel-5] : channel==3 ? z : rgb[channel];
+        double value = channel==3 && r<128 ? int32_t(w.data)/4096. :
+                       parameter(w.data, r >= 128, is_st ? 18 : 12);
         if (field == 0) plane.start = value;
         if (field == 1) plane.dx = value;
         if (field == 2) plane.dy = value;

@@ -1,7 +1,10 @@
-// Single-level alpha texture descriptor. All addresses are byte offsets in
+// Single-level 8-bit texture descriptor. All addresses are byte offsets in
 // the TMU's 4 MiB window. S and T are signed 14.18 in level-zero texels.
 package fes_sst1_pkg;
     typedef struct packed {
+        logic paletted, palette_write;
+        logic [7:0] palette_index;
+        logic [23:0] palette_rgb;
         logic enable, modulate, blend, subtract_dither;
         logic bilinear, clamp_s, clamp_t;
         logic [3:0] level, log_width, log_height;

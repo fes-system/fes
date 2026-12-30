@@ -192,6 +192,46 @@ static void span_test() {
     }
 }
 
+static void palette_depth_test() {
+    // Red and green palette entries 254/255. The second triangle
+    // replaces only the right half of the first one's depth gradient.
+    Stream s = {
+        {0x110,0x4601}, {0x118,32}, {0x11c,8}, {0x130,65535}, {0x124,0},
+        {0x104,0x08000005}, {0xb34,0xffff0000}, {0xb50,0xff00ff00},
+        {0x300,0x0c2615c0}, {0x800000,0xfffefffe},
+        {8,0}, {12,0}, {16,64*16}, {20,0}, {24,0}, {28,32*16},
+        {0x110,0x4631}, {0x2c,100<<12}, {0x4c,1<<12}, {0x80,0},
+        {0x34,1<<18}, {0xac,ieee(115)}, {0xcc,0}, {0x100,0},
+        {0x128,0}
+    };
+    Bench b;
+    b.run(s);
+    b.require_success(s);
+    verify_pixels(s,b);
+    check(b.ram.fb[surface+15]==0xf800 && b.ram.fb[surface+16]==0x07e0 &&
+          b.ram.fb[2*surface+15]==115 && b.ram.fb[2*surface+16]==115,
+          "P8 equal-depth rejection or Z write");
+    // Rewrite the cached odd entry to blue. Interpolate the palette
+    // colours halfway between red and blue, leaving depth untouched.
+    s.insert(s.end(), {{0x128,0}, {0x338,0xff0000ff}, {0x300,0x0c2615c6},
+                       {0x110,0x42f1}, {0x80,0}});
+    Bench filtered;
+    filtered.run(s);
+    filtered.require_success(s);
+    verify_pixels(s,filtered);
+    check(filtered.ram.fb[surface]==0x780f, "P8 cache or filtering");
+    for (unsigned f=0; f<8; ++f) {
+        auto commands = s;
+        commands.insert(commands.end(), {{0x110,0x4411|(f<<5)}, {0x21c,1},
+            {0x200044,115<<12}, {0x200048,static_cast<unsigned>(-1024)},
+            {0x20004c,4096}, {0x80,0}});
+        Bench test;
+        test.run(commands);
+        test.require_success(commands);
+        verify_pixels(commands,test);
+    }
+}
+
 static void texture_test() {
     // Level 5 is 8x8, with a wrapping base. Alternate sparse and
     // sequential download modes. Four texels per little-endian word.
@@ -327,7 +367,7 @@ static void fault_test() {
              {{0x114,0x100}, {0x400000,1}}, {{0x114,5}, {0x400000,1}},
              {{0x914,0}, {0x400000,1}}, {{0x401000, 1}}, {{0x800000, 0}}, {{0x12, 0}}, {{0x88, ieee(2048)}},
              {{0x004, 0}}, {{0x084, 0}}, {{0x20013c, 1}}, {{0x3fc, 1}}, {{0x150, 0}},
-             {{0xa0, 0x7fc00000}}, {{0x110, 0x210}, {0x80, 0}},
+             {{0xa0, 0x7fc00000}}, {{0x110, 0x218}, {0x80, 0}},
              {{0x104, 1u<<27}, {0x80, 0}}, {{0x108, 1}, {0x100, 0}},
              {{0x110, 0x20201}, {0x124, 0}}, {{0x0c, 16}, {0x80, 0}}}) {
         size_t expected = s.size();
@@ -352,9 +392,10 @@ void selftest() {
     gradient_test();
     span_test();
     texture_test();
+    palette_depth_test();
     axi_test();
     reset_test();
     swap_test();
     fault_test();
-    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, thin spans, A8, AXI, reset, swaps, faults PASS\n";
+    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, thin spans, LFB, A8, P8, Z tests, AXI, reset, swaps, faults PASS\n";
 }

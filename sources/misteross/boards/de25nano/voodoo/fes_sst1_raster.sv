@@ -9,6 +9,9 @@ module fes_sst1_raster (
     input  logic [2:0][23:0] colour, dc_dx, dc_dy,
     input  logic [23:0] flat_rgb,
     input  logic [15:0] depth,
+    input  logic [2:0][31:0] z_plane,
+    input  logic z_test,
+    input  logic [2:0] z_function,
     input  fes_sst1_pkg::texture_t tex,
     input  logic invalidate,
     output logic busy,
@@ -59,12 +62,26 @@ module fes_sst1_raster (
     logic [23:0] texture_rgb;
     logic [2:0] covered;
     wire [15:0] beat = line + {10'd0,x[9:4]};
-    wire sample_needed = state == SCAN && tex.enable && &covered;
-    wire advance = !wr_valid || mem_ready;
-    wire pixel_ready = !sample_needed || sampled;
+    // Test a lane before sampling the texture. A triangle visits each
+    // pixel once, so a single tagged Z beat suffices for the current span.
+    logic z_cached, z_wait, z_pending, texture_read;
+    logic [15:0] z_tag, z_write_addr;
+    logic [255:0] z_data, z_pixels, with_z, z_write_data;
+    logic signed [49:0] z_value;
+    wire [15:0] z_beat = beat - colour_base + z_base;
+    wire [15:0] incoming = z_value < 0 ? 16'd0 : |z_value[48:32] ? 16'hffff : z_value[31:16];
+    wire [15:0] stored = z_data[16*x[3:0] +: 16];
+    wire z_pass = !z_test || (incoming < stored ? z_function[0] :
+                              incoming == stored ? z_function[1] : z_function[2]);
+    wire z_miss = state == SCAN && z_test && &covered && (!z_cached || z_tag != z_beat);
+    wire z_read = z_miss && !z_wait && !wr_valid && mem_idle;
+    wire sample_needed = state == SCAN && tex.enable && &covered && !z_miss && z_pass;
+    wire advance = !z_pending && (!wr_valid || mem_ready);
+    wire pixel_ready = !z_miss && (!sample_needed || sampled);
     wire scan = state == SCAN && advance && pixel_ready;
     assign mem_valid = wr_valid || mem_read;
-    assign mem_addr = mem_read ? rd_addr : {2'b0,wr_addr};
+    assign mem_read = z_read || texture_read;
+    assign mem_addr = z_read ? {2'b0,z_beat} : texture_read ? rd_addr : {2'b0,wr_addr};
     assign mem_be = mem_read ? '1 : wr_be;
     logic [2:0] past, miss4, miss16, miss64;
     wire [1:0] stride = state == CLEAR ? 2'd2 :
@@ -79,13 +96,32 @@ module fes_sst1_raster (
     wire signed [16:0] cy = subpixel ? sample_y - $signed(vy[0]) :
         $signed({3'b0,y,4'd0}) - $signed({vy[0][15:4],4'b0});
 
+    fes_sst1_plane #(.BITS(32)) z_iterator (
+        .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
+        .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .base(z_plane[0]), .dx(z_plane[1]), .dy(z_plane[2]), .value(z_value)
+    );
+    always_ff @(posedge clk) begin
+        if (reset || start) begin
+            z_cached <= 0;
+            z_wait <= 0;
+        end else if (z_read && mem_ready) begin
+            z_tag <= z_beat;
+            z_wait <= 1;
+        end else if (z_wait && mem_rvalid) begin
+            z_cached <= 1;
+            z_wait <= 0;
+            z_data <= mem_rdata;
+        end
+    end
+
     fes_sst1_texture sampler (
         .clk, .reset, .start, .invalidate, .multiply(state == MULTIPLY), .load(state == LOAD),
         .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
         .tex, .colour(flat_rgb), .sample(sample_needed && !wr_valid && mem_idle),
         .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent,
-        .rgb(texture_rgb), .rd_valid(mem_read), .rd_addr, .rd_ready(mem_ready),
-        .rd_rvalid(mem_rvalid), .rd_data(mem_rdata)
+        .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(mem_ready),
+        .rd_rvalid(mem_rvalid && !z_wait), .rd_data(mem_rdata)
     );
     logic [2:0][7:0] shade;
     for (genvar n = 0; n < 3; n++) begin : g_planes
@@ -145,7 +181,9 @@ module fes_sst1_raster (
     always_comb begin
         with_pixel = pixels;
         with_enable = enables;
-        if (&covered && !(tex.enable && transparent)) begin
+        with_z = z_pixels;
+        if (&covered && z_pass && !(tex.enable && transparent)) begin
+            with_z[16*x[3:0] +: 16] = incoming;
             with_pixel[16*x[3:0] +: 16] = rgb565(tex.enable ? texture_rgb : constant_rgb ? flat_rgb :
                 {shade[0],shade[1],shade[2]}, dither, x[1:0], y[1:0]);
             with_enable[2*x[3:0] +: 2] = 2'b11;
@@ -160,13 +198,20 @@ module fes_sst1_raster (
         if (reset) begin
             state <= IDLE;
             wr_valid <= 0;
+            z_pending <= 0;
+        end else if (z_pending && mem_ready) begin
+            // The colour beat just transferred. Keep its exact strobes
+            // for the corresponding depth write through independent stalls.
+            z_pending <= 0;
+            wr_addr <= z_write_addr;
+            mem_data <= z_write_data;
         end else if (advance) begin
             wr_valid <= 0;
             if (pixel_ready) case (state)
-                IDLE: if (start && x0 < x1 && y0 < y1 && (rgb || (fill && aux))) begin
+                IDLE: if (start && x0 < x1 && y0 < y1 && (rgb || aux)) begin
                     state <= fill ? CLEAR : MULTIPLY;
                     clear_z <= !rgb;
-                    line <= first_line + (rgb ? colour_base : z_base);
+                    line <= first_line + (fill && !rgb ? z_base : colour_base);
                     x <= fill ? {x0[9:4],4'b0} : x0;
                     first_x <= fill ? {x0[9:4],4'b0} : x0;
                     end_x <= x1;
@@ -180,13 +225,17 @@ module fes_sst1_raster (
                 SCAN, CLEAR: begin
                     if (state == CLEAR || &x[3:0] || last_x) begin
                         wr_valid <= state == CLEAR || |with_enable;
-                        wr_addr <= beat;
-                        mem_data <= state == CLEAR ? {4{pattern}} : with_pixel;
+                        z_pending <= state == SCAN && rgb && aux && |with_enable;
+                        z_write_addr <= z_beat;
+                        z_write_data <= with_z;
+                        wr_addr <= state == SCAN && !rgb ? z_beat : beat;
+                        mem_data <= state == CLEAR ? {4{pattern}} : rgb ? with_pixel : with_z;
                         wr_be <= state == CLEAR ? clear_enable : with_enable;
                         pixels <= '0;
                         enables <= '0;
                     end else begin
                         pixels <= with_pixel;
+                        z_pixels <= with_z;
                         enables <= with_enable;
                     end
                     if (last_x) begin
