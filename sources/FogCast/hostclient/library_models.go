@@ -12,6 +12,7 @@ type Game struct {
 	Kind               string      `json:"kind,omitempty"`
 	ID                 string      `json:"id"`
 	Title              string      `json:"title"`
+	FileName           string      `json:"file_name,omitempty"`
 	System             string      `json:"system"`
 	CoreID             string      `json:"core_id,omitempty"`
 	ArcadeCore         string      `json:"arcade_core,omitempty"` // the core an arcade game's MRA names

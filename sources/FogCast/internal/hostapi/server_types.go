@@ -7,8 +7,11 @@ import (
 )
 
 type gameResult struct {
-	ID                 string              `json:"id"`
-	Title              string              `json:"title"`
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// FileName is a scanned game's file name in its games folder, so two
+	// copies of one game in two folders can be told apart.
+	FileName           string              `json:"file_name,omitempty"`
 	System             protocol.System     `json:"system"`
 	CoreID             string              `json:"core_id,omitempty"`
 	ArcadeCore         string              `json:"arcade_core,omitempty"` // the core an arcade game's MRA names
