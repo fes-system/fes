@@ -56,6 +56,13 @@ module fes_sst1_tb (
         .in_ready, .in_addr(host_addr), .in_data(host_data),
         .out_valid, .out_ready(sink_ready), .out_addr(addr), .out_data(data), .used
     );
+    // A group jump must neither discard a covered sample nor carry a
+    // partial output beat into the next word. Row ends flush separately.
+    always @(posedge clk) if (!reset && board.card.raster.scan && board.card.raster.stride != 0) begin
+        assert (!(&board.card.raster.covered));
+        if (!board.card.raster.last_x) assert (board.card.raster.enables == 0);
+    end
+
     assign host_ready = fifo_only ? in_ready : card_ready;
     assign issued = fifo_only ? (out_valid && sink_ready) : board.card.take;
     assign issued_addr = fifo_only ? addr : board.card.addr;

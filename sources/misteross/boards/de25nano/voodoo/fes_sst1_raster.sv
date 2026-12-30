@@ -66,9 +66,10 @@ module fes_sst1_raster (
     assign mem_valid = wr_valid || mem_read;
     assign mem_addr = mem_read ? rd_addr : {2'b0,wr_addr};
     assign mem_be = mem_read ? '1 : wr_be;
-    logic [2:0] past, miss;
-    wire skip_beat = state == SCAN && x[3:0] == 0 && |miss;
-    wire [9:0] step = state == CLEAR || skip_beat ? 10'd16 : 10'd1;
+    logic [2:0] past, miss4, miss16, miss64;
+    wire [1:0] stride = state == CLEAR ? 2'd2 :
+                        |miss64 ? 2'd3 : |miss16 ? 2'd2 : |miss4 ? 2'd1 : 2'd0;
+    wire [9:0] step = 10'd1 << {stride,1'b0};
     wire last_x = x + step >= end_x || (state == SCAN && |past);
     wire last_y = y + 1'b1 >= end_y;
     wire signed [16:0] sample_x = $signed({3'b0,x,4'd8});
@@ -80,7 +81,7 @@ module fes_sst1_raster (
 
     fes_sst1_texture sampler (
         .clk, .reset, .start, .invalidate, .multiply(state == MULTIPLY), .load(state == LOAD),
-        .advance(scan), .next_row(last_x), .skip_beat, .x_offset(cx), .y_offset(cy),
+        .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
         .tex, .colour(flat_rgb), .sample(sample_needed && !wr_valid && mem_idle),
         .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent,
         .rgb(texture_rgb), .rd_valid(mem_read), .rd_addr, .rd_ready(mem_ready),
@@ -96,23 +97,26 @@ module fes_sst1_raster (
         wire signed [34:0] distance;
         fes_sst1_plane edge_plane (
             .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-            .advance(scan), .next_row(last_x), .skip_beat,
+            .advance(scan), .next_row(last_x), .stride,
             .x_offset(sample_x - $signed(vx[n])), .y_offset(sample_y - $signed(vy[n])),
             .base(17'd0), .dx, .dy, .value(distance)
         );
         // Bias shared edges only at exact pixel-centre ties (top/left rule).
         assign covered[n] = distance > 0 || (distance == 0 && (dx > 0 || (dx == 0 && dy > 0)));
-        // An edge is linear along a row. If both endpoints are strictly
-        // outside that same edge we can skip 16 samples. If the distance
-        // cannot increase, flush the partial beat and end the row now.
-        wire signed [34:0] ahead = distance + (35'(dx) <<< 8);
-        assign miss[n] = distance < 0 && ahead < 0;
+        // A linear edge strictly excludes every sample between two
+        // negative distances. Keep exact ties for the top-left test.
+        // For dx > 0 all preceding pixels on this row were outside too,
+        // so jumps can cross beat boundaries with no strobes buffered.
+        // For dx <= 0, past ends the row and flushes any partial beat.
+        assign miss4[n] = distance < 0 && distance + (35'(dx) <<< 6) < 0;
+        assign miss16[n] = distance < 0 && distance + (35'(dx) <<< 8) < 0;
+        assign miss64[n] = distance < 0 && distance + (35'(dx) <<< 10) < 0;
         assign past[n] = distance < 0 && dx <= 0;
 
         wire signed [41:0] c;
         fes_sst1_plane #(.BITS(24)) channel (
             .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-            .advance(scan), .next_row(last_x), .skip_beat, .x_offset(cx), .y_offset(cy),
+            .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
             .base(colour[n]), .dx(dc_dx[n]), .dy(dc_dy[n]), .value(c)
         );
         assign shade[n] = c < 0 ? 8'd0 : c >= (255 << 16) ? 8'd255 : c[23:16];

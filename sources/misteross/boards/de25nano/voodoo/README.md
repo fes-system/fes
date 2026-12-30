@@ -31,6 +31,7 @@ with `run --stay`. The offline suite needs Verilator, Python 3.11 or newer
 and a C++17 compiler. It covers
 trace decoding and malformed files, FIFO wrap and saturation, clipped RGB
 and depth clears, two triangles sharing pixel centres, 64 gradient cases,
+thin triangles across all 16 starting lanes with both windings,
 A8 download and filtering, texture replacement, independent AXI stalls,
 response errors, a reset during a stalled write, retrace intervals, pending
 swaps and faults. It needs no external ROM, network or guest OS.
@@ -171,6 +172,14 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   bench models this region with an AXI memory sink.
 
 ## Drawing limits
+
+The rasterizer skips empty spans of 4, 16 or 64 pixels when the same
+linear edge excludes both sample positions strictly. It advances edge,
+colour and S/T planes together. An increasing edge that still excludes
+the current pixel has excluded the whole row so far. This lets a jump
+cross a 256-bit word boundary even when the row starts on an odd lane.
+A non-increasing edge outside the triangle ends the row and flushes any
+partial word. A clear still writes one 16-pixel word per accepted beat.
 
 The FBI takes Y-sorted signed 12.4 vertices, signed 12.12 colour planes
 and 14.18 S/T planes, or their binary32 register equivalents. Conversion

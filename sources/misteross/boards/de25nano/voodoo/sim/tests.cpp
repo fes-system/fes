@@ -148,6 +148,35 @@ static void gradient_test() {
     check(b.triangles == 64 && b.ram.pixels > 120000 && b.host_stalls, "gradient workload");
 }
 
+static void span_test() {
+    // At every possible starting lane, the long edge advances exactly
+    // 21 pixels per row and passes through a sample centre on every row.
+    // The width tapers from six pixels to zero. Alternate winding.
+    Stream s = {{0x110, 0x301}, {0x104, 1u << 26}, {0x118, 640}, {0x11c, 480},
+                {0x20, 7*4096}, {0x24, 64*4096}, {0x28, 240*4096},
+                {0x40, 1517}, {0x48, uint32_t(-1265)}, {0x64, 4*4096}};
+    for (unsigned x = 0; x < 16; ++x) {
+        const unsigned y = 29*x;
+        const bool reverse = x & 1;
+        s.insert(s.end(), {
+            {8, (reverse ? x+6 : x)*16}, {12, y*16},
+            {16, (reverse ? x : x+6)*16}, {20, y*16},
+            {24, (x+588)*16}, {28, (y+28)*16}, {0x80, reverse ? 0x80000000u : 0u}
+        });
+    }
+    for (bool stress : {false, true}) {
+        Bench b;
+        b.run(s, stress);
+        b.require_success(s);
+        verify_pixels(s, b);
+        check(b.ram.pixels == 16*98, "thin triangles lost an edge or a partial beat");
+        // Even the longest empty prefix fits in nine 64-pixel jumps,
+        // three 16s, three fours and four single steps. Allow the covered
+        // samples and setup, drain and command overhead in the average.
+        if (!stress) check(b.cycles < 16*28*32, "empty spans did not advance in groups");
+    }
+}
+
 static void texture_test() {
     // Level 5 is 8x8, with a wrapping base. Alternate sparse and
     // sequential download modes. Four texels per little-endian word.
@@ -173,6 +202,20 @@ static void texture_test() {
     check(point.uploads == 17 && point.ram.texture.at(0x154c4) == 255 && point.ram.tex_reads &&
           !point.ram.dst_reads && point.ram.fb[0] == 0 && point.ram.fb[3] == 0xffff &&
           point.ram.fb[4] == 0xffff && point.ram.fb[width+4] == 0x8410, "A8 addressing, cache or point sample");
+
+    // Changing S and T along a thin triangle makes a skipped group of
+    // 4, 16 or 64 samples visible even with this small texture.
+    Stream thin = s;
+    thin.insert(thin.end(), {
+        {0x118, 640}, {0x11c, 64}, {0x300, 0x0c261200},
+        {8, 3*16}, {12, 16*16}, {16, 9*16}, {20, 16*16}, {24, 591*16}, {28, 44*16},
+        {0x54, 3 << 18}, {0x58, 5 << 18}, {0x80, 0}
+    });
+    Bench sampled;
+    sampled.run(thin);
+    sampled.require_success(thin);
+    verify_pixels(thin, sampled);
+    check(sampled.ram.pixels == point.ram.pixels + 98, "thin texture coverage");
 
     // A unit W plane is valid with perspective correction enabled.
     // Bilinear sampling crosses texture edges in both wrap and clamp modes.
@@ -289,10 +332,11 @@ void selftest() {
     clear_test();
     edge_test();
     gradient_test();
+    span_test();
     texture_test();
     axi_test();
     reset_test();
     swap_test();
     fault_test();
-    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, A8, AXI, reset, swaps, faults PASS\n";
+    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, thin spans, A8, AXI, reset, swaps, faults PASS\n";
 }

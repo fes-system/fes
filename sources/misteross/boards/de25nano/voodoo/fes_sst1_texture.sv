@@ -2,7 +2,8 @@
 // pixel. Tagged 32-byte lines retain neighboring taps. The destination
 // line is separate and valid only within a triangle (each lane visited once).
 module fes_sst1_texture (
-    input  logic clk, reset, start, invalidate, multiply, load, advance, next_row, skip_beat,
+    input  logic clk, reset, start, invalidate, multiply, load, advance, next_row,
+    input  logic [1:0] stride,
     input  logic signed [16:0] x_offset, y_offset,
     input  fes_sst1_pkg::texture_t tex,
     input  logic [23:0] colour,
@@ -26,7 +27,7 @@ module fes_sst1_texture (
     logic signed [49:0] plane [2];
     for (genvar n = 0; n < 2; n++) begin : g_st
         fes_sst1_plane #(.BITS(32)) iterator (
-            .clk, .multiply, .load, .advance, .next_row, .skip_beat,
+            .clk, .multiply, .load, .advance, .next_row, .stride,
             .x_offset, .y_offset, .base(tex.start[n]), .dx(tex.dx[n]),
             .dy(tex.dy[n]), .value(plane[n])
         );
