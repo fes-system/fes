@@ -949,6 +949,9 @@ one, or a zip of the game's files (one with a `.slave` in it). A package may be
 up to 128 MiB (`romsource.MaxPackageBytes`), not the 32 MiB of ordinary files. For these the
 host makes a small bootable hard disk image with the game, WHDLoad and the one
 Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
+A game with more than 1,000 files in one folder takes minutes to start, so its
+image gives AmigaDOS enough buffers for that folder and says on the screen that
+it is loading.
 WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
 BIOS folder, loose or in their archives (`WHDLoad_usr.lha`, `skick346.lha`). The
 same files always give the same image, so a game keeps its entry and its saves;
