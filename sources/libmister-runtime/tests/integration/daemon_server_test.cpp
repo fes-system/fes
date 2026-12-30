@@ -481,6 +481,25 @@ void TestIncompleteAndOversizedRequestsAreInvalidThenClose()
 	}
 }
 
+#if defined(__linux__)
+void TestSst1StatusKeepsProtocolShape()
+{
+	Fixture f;
+	f.Start();
+	mister::daemon::Controller controller(f.runtime, "test-version");
+	const char lease[] = R"({"protocol":2,"operation":"sst1_status"})";
+	Contains(HandleRequest(controller, lease), "\"ok\":false");
+	f.hardware.core_info.declared_core = f.hardware.core_info.descriptor.core.id = "fes.voodoo";
+	assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+	const auto admission = HandleRequest(controller, lease);
+	Contains(admission, "\"ok\":true");
+	assert(admission == HandleRequest(controller, kStatus));
+	assert(admission.find("sst1_lease") == std::string::npos);
+	assert(f.runtime.Stop().ok());
+	Contains(HandleRequest(controller, lease), "\"ok\":false");
+}
+#endif
+
 void TestIdleStopAcknowledgesSaveAdmissionFailure()
 {
 	Fixture fixture;
@@ -1826,6 +1845,9 @@ int main()
  TestMenuGrantAndSlotExchange();
  TestMenuBlitterGrantTakesCpuCommitsUntilAList();
  TestMenuPreparationDeadlineAndCommitDisconnect();
+#if defined(__linux__)
+	TestSst1StatusKeepsProtocolShape();
+#endif
 	TestIdleStopAcknowledgesSaveAdmissionFailure();
 	TestStartupStatusReturnsIdle();
 	TestOneRequestGetsOneNewlineResponseAndEof();

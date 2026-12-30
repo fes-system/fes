@@ -497,7 +497,7 @@ to a new private file. Never publish traces or game media.
    absolute path in the SSH command. FesOS includes `sst1-receive` in
    the DE25 developer SSH shell with the native program service.
    The Linux helper takes an exclusive lock on `/run/fes-sst1.lock`
-   before reading runtime status. It requires the runtime's `sst1_lease`
+   before reading runtime status. It requires the runtime's `sst1_status`
    acknowledgement, maps the device once and checks the runtime identity
    again at completion. The runtime rejects stop and replacement while
    leased. A queued hardware fault waits for the receiver to exit. Terminate

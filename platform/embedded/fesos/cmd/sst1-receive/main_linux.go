@@ -49,7 +49,11 @@ func bind(generation uint64, acquiring bool) (string, error) {
 	if err := c.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
 		return "", err
 	}
-	_, e = fmt.Fprintln(c, `{"protocol":2,"operation":"status"}`)
+	request := `{"protocol":2,"operation":"status"}`
+	if acquiring {
+		request = `{"protocol":2,"operation":"sst1_status"}`
+	}
+	_, e = fmt.Fprintln(c, request)
 	if e != nil {
 		return "", e
 	}
@@ -59,7 +63,6 @@ func bind(generation uint64, acquiring bool) (string, error) {
 	}
 	var s struct {
 		OK         bool
-		Lease      bool `json:"sst1_lease"`
 		State      string
 		Generation uint64
 		Instance   string `json:"runtime_instance"`
@@ -74,7 +77,7 @@ func bind(generation uint64, acquiring bool) (string, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return "", err
 	}
-	if !s.OK || (acquiring && !s.Lease) || s.Instance == "" || s.State != "running_development" || s.Active.Package != sst1.BridgePackage || s.Active.Descriptor.Core.ID != "fes.voodoo" || s.Active.Observed.Build != sst1.BridgeBuild || s.Generation != generation || generation == 0 {
+	if !s.OK || s.Instance == "" || s.State != "running_development" || s.Active.Package != sst1.BridgePackage || s.Active.Descriptor.Core.ID != "fes.voodoo" || s.Active.Observed.Build != sst1.BridgeBuild || s.Generation != generation || generation == 0 {
 		return "", sst1.ErrSession
 	}
 	return s.Instance, nil

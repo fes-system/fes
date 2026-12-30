@@ -68,7 +68,7 @@ checks the same ordering and is absent from production archives.
 
 The Linux DE25 SST-1 diagnostic receiver holds an exclusive advisory lock
 on `/run/fes-sst1.lock` from before its status request until after unmap.
-The protocol 2 status response includes `sst1_lease: true` only for an
+The protocol 2 `sst1_status` request succeeds only for an
 admissible running Voodoo generation. Stop and replacement probe the lock
 under the lifecycle mutex before setting busy. A later receiver cannot
 obtain an admissible snapshot during the mutation. The runtime defers

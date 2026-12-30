@@ -1065,7 +1065,6 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 	AppendActivePackage(&output, status);
 	AppendMenuDisplay(&output, status.menu_display);
 	AppendMenuFrame(&output, menu_frame);
-	if (status.sst1_lease_available) output.Append(",\"sst1_lease\":true");
 	output.Append(",\"runtime_instance\":");
 	if (status.runtime_instance.empty()) output.Append("null");
 	else AppendQuoted(&output, status.runtime_instance);

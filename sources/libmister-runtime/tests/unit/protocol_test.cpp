@@ -210,6 +210,9 @@ void TestProtocol2GoldenRequestsAndResponses()
 	Request request;
 	assert(Parse(lines[0], &request).ok());
 	assert(request.protocol == 2 && request.operation == Operation::status);
+	assert(Parse(R"({"protocol":2,"operation":"sst1_status"})", &request).ok());
+	assert(request.operation == Operation::sst1_status);
+	assert(!Parse(R"({"protocol":2,"operation":"sst1_status","extra":0})", &request).ok());
 	assert(Parse(lines[2], &request).ok());
 	assert(request.operation == Operation::inspect_core);
 	assert(request.package_path ==

@@ -81,6 +81,14 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
  case Operation::menu_frame_begin:
  case Operation::menu_frame_commit:
   result={ErrorCode::invalid_request,"menu frame requires its own connection exchange","request"};break;
+	case Operation::sst1_status: {
+		// Only the private lease holder asks for this admission snapshot.
+		// Preserve the exact protocol 2 response schema for every client.
+		const auto observed = runtime_.status();
+		if (!observed.sst1_lease_available)
+			return Respond(request.protocol, {ErrorCode::busy, "SST-1 session unavailable", "validate"});
+		return EncodeResponse(request.protocol, true, observed, version_);
+	}
 	case Operation::status:
 		// Every status request paces the idle display's liveness re-read.
 		// The server runs it only once this reply has been sent, so a client

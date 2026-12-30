@@ -314,6 +314,7 @@ Error ParseSimpleLifecycle(const json::Value& root, const std::string& operation
 	const char* const fields[] = {"protocol", "operation"};
 	if (!HasOnly(root, fields, 2, &error)) return error;
 	parsed->operation = Operation::status;
+	if (operation == "sst1_status") parsed->operation = Operation::sst1_status;
 	if (operation == "stop") parsed->operation = Operation::stop;
 	if (operation == "stop_dreamcast") parsed->operation = Operation::stop_dreamcast;
 	if (operation == "recover_idle") parsed->operation = Operation::recover_idle;
@@ -999,7 +1000,7 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseDisplayEdid(root, parsed);
 	if (operation == "menu_audio")
 		return ParseMenuAudio(root, parsed);
-	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
+	if (operation == "status" || operation == "sst1_status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
 		return ParseSimpleLifecycle(root, operation, parsed);
 	if (operation == "load_parts_core" || operation == "load_parts_library_core" ||
 		operation == "inspect_parts_core")
