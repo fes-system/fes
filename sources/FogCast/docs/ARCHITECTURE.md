@@ -3231,6 +3231,9 @@ playable game session. Stop uses the ordinary session Stop-to-idle path.
 Coleco BIOS import is a title-specific overlay: rooms/library Confirm on a
 missing firmware requirement opens a local file picker, imports the media and
 binds it to the title's named ROM requirement. This does not claim the kit.
+The picker's footer follows the focused row: a folder says "open" (A and the
+details button both open it), the parent row "up a folder", and only a file
+row offers "import" and "info".
 Mid-session ZX81 Load-tape is another overlay: while an
 active session can take a `.p` tape (`fes.media.zx81-tape` on `fes.computer`,
 or `fes.media.blob` on `fes.simple-computer`), Y opens a `.p` picker that
