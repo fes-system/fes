@@ -7327,9 +7327,11 @@ over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 `catalog-sources.json` (protecting `org.fes.official` and
 `org.fes.experimental`). For host-backed sessions (`!client.paired`),
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
-and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
-and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
-`ready` to register the detected folder atomically via `PATCH /api/v1/library/settings`
+and `catalog.add_folder`) for `example.catalog` (`Get More`) when a newly installed core
+transitions to `ready`. On a kit the folders are the ones the host matched in its games
+places (`placedCoreFolders`), elsewhere `systems.MatchSuggestedFolders` scans local search
+roots. The room says which of them the library has already, and prompts for another, such
+as one the player took out, to register it atomically via `PATCH /api/v1/library/settings`
 (`add_library`). Both Tenfoot folder onboarding (`addSuggestedCoreFolder`) and the
 kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized under
 `fogcast.Service`'s library-settings lock instead of read-modify-writing the full
