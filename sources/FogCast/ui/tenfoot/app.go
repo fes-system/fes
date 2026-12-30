@@ -474,8 +474,12 @@ type App struct {
 	tapePickerAtRoots      bool
 	tapePickerBusy         bool
 	tapePickerOpenedDirect bool
-	// diskChangeBusy is a core screen Next disk in flight.
-	diskChangeBusy     bool
+	// diskChangeBusy is a Next disk in flight, from the core screen or Shift+F12.
+	diskChangeBusy bool
+	// diskNotice is what Shift+F12 did, shown over the machine picture until
+	// diskNoticeUntil.
+	diskNotice         string
+	diskNoticeUntil    time.Time
 	tapePickerUnit     uint8
 	tapePickerSlots    map[uint8]*tapePickerSlotState
 	tapePickerIndex    int

@@ -358,7 +358,11 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 							break
 						}
 					}
-					events = append(events, input.Event{Key: "home"})
+					key := "home"
+					if edge.Usage == 0x45 && edge.Modifiers&0x22 != 0 {
+						key = "shift-f12"
+					}
+					events = append(events, input.Event{Key: key})
 					break
 				}
 			}

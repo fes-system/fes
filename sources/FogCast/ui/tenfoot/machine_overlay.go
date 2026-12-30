@@ -194,6 +194,9 @@ func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 	if !s.Active && !(a.mediaControlsDirect && a.roomOverlayLocked() && a.sessionReturnDisplayLocked().Visible) {
 		return s
 	}
+	if s.Active && time.Now().Before(a.diskNoticeUntil) {
+		s.Notice = a.diskNotice
+	}
 	s.Machine = a.surroundCaseLocked()
 	if s.Active {
 		s.Pad = a.surroundPadLocked(s.Machine)

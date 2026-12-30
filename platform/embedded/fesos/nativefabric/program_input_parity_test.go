@@ -104,6 +104,16 @@ func TestProgramInputParityKeyboardEventsMouseAndMediaPicker(t *testing.T) {
 		t.Fatalf("expected F12 to emit CmdHome, got %+v", frame.Commands)
 	}
 
+	// Shift+F12 asks for the next disk instead.
+	src.keys([8]byte{0x02, 0, 0x45, 0, 0, 0, 0, 0}, [8]byte{})
+	frame, err = plat.Next(ctx)
+	if err != nil {
+		t.Fatalf("Next Shift+F12 failed: %v", err)
+	}
+	if len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdNextDisk {
+		t.Fatalf("expected Shift+F12 to emit CmdNextDisk, got %+v", frame.Commands)
+	}
+
 	// 3. Press Ctrl+Alt+M (modifiers 0x05 = LCtrl|LAlt, usage 0x10 = M) -> emits CmdHome.
 	src.keys([8]byte{0x05, 0, 0x10, 0, 0, 0, 0, 0}, [8]byte{})
 	frame, err = plat.Next(ctx)

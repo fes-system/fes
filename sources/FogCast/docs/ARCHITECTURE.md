@@ -6621,6 +6621,15 @@ room on the host window and uses the host live-media route without a kit
 session-display transition. When a kit-local core owns input, F12 requests
 local Stop instead. F12 on the idle menu does nothing.
 
+Shift+F12 during play puts in the next disk of the running title's set and
+leaves the machine on screen (`nextSessionDiskLocked`): the first live drive
+whose title has a set takes the disk after the one in it, after the last one
+the first again. It uses the media picker's own change (`putSetDisk`). With
+the surround shown, a notice over the machine picture names the disk for four
+seconds; with it off the change is silent. A title without a set opens the
+menu as F12 does. Neither key reaches the core. FesOS, which reads the keyboard
+itself, sends the same `CmdNextDisk`.
+
 For an active host session with no available playing room, F12
 stops the session and releases the kit lease. Ctrl+Home takes the same Stop
 route; plain Home is forwarded to the core. A pad's Guide button also requests
