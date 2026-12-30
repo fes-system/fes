@@ -29,13 +29,14 @@ const maxLocalCartridgeBytes = 8 << 20
 // with the player's choice first; only the host knows which of them take the
 // game's file. When none does, the first says why. With anyCopy the player
 // chose the game and not a file: a core that can't start gameID may start
-// another copy of it, also when a copy turns out to be unusable. When none
-// can be prepared, the best one says why.
+// another copy of it, and a copy that can't be prepared gives way to the next
+// copy and then to the next core. When all fail, the first says why.
 func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gameID string, anyCopy bool) (catalog.CoreEntry, error) {
 	if len(packageIDs) == 0 {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
-	packageID, fitting := packageIDs[0], []string{gameID}
+	type start struct{ packageID, gameID string }
+	var starts []start
 	if (len(packageIDs) > 1 || anyCopy) && gameID != "" {
 		game, err := s.Game(ctx, gameID)
 		if err != nil {
@@ -51,21 +52,22 @@ func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gam
 			if err != nil {
 				continue
 			}
-			var taken []string
 			for _, file := range copies {
 				if takesFolderGame(pkg.Descriptor, file) {
-					taken = append(taken, file.ID)
+					starts = append(starts, start{id, file.ID})
 				}
 			}
-			if len(taken) > 0 {
-				packageID, fitting = id, taken
+			if len(starts) > 0 && !anyCopy {
 				break
 			}
 		}
 	}
+	if len(starts) == 0 {
+		starts = []start{{packageIDs[0], gameID}}
+	}
 	var firstErr error
-	for _, id := range fitting {
-		entry, err := s.KitHostEntry(ctx, packageID, id)
+	for _, try := range starts {
+		entry, err := s.KitHostEntry(ctx, try.packageID, try.gameID)
 		if err == nil {
 			return entry, nil
 		}

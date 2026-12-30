@@ -215,12 +215,15 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	if _, err := s.KitHostEntryFrom(ctx, []string{old}, games["Turrican"].ID, false); err == nil {
 		t.Error("a chosen WHDLoad file was exchanged for another copy")
 	}
-	// A copy that can't be used gives way to the next one on the same Amiga.
+	// A copy that can't be used gives way to the next one, on the same Amiga
+	// or on the next.
 	write(filepath.Join(root.Path, "Turrican_.adf"), make([]byte, 1000))
 	disk = scan()["Turrican_"].ID
-	entry, err := s.KitHostEntryFrom(ctx, []string{a1200, old}, disk, true)
-	if err != nil || entry.PackageID != a1200 || len(entry.Media) != 1 || entry.Media[0].Role != protocol.HardDiskRole {
-		t.Errorf("with a broken floppy: entry=%+v err=%v", entry, err)
+	for _, offered := range [][]string{{a1200, old}, {old, a1200}} {
+		entry, err := s.KitHostEntryFrom(ctx, offered, disk, true)
+		if err != nil || entry.PackageID != a1200 || len(entry.Media) != 1 || entry.Media[0].Role != protocol.HardDiskRole {
+			t.Errorf("with a broken floppy, offered %v: entry=%+v err=%v", offered, entry, err)
+		}
 	}
 	if _, err := s.KitHostEntryFrom(ctx, []string{old}, disk, true); err == nil {
 		t.Error("a broken floppy started")

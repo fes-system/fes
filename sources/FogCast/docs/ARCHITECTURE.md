@@ -4353,7 +4353,7 @@ page offers only its chosen model. Play also sends `any_copy`, because the playe
 chose a game and not a file: the host tries every copy of it in the system's
 games folders on the first core before the next one (`Service.gameCopies`,
 WHDLoad packages last), and one that can't be prepared gives way to the next
-copy that core takes. A system page starts the file the player chose. A refusal shows in the launch box.
+copy, then to the next core. A system page starts the file the player chose. A refusal shows in the launch box.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image or loads a
 tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
