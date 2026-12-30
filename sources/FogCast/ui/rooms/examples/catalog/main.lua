@@ -163,8 +163,11 @@ end
 
 -- Get More draws its own status and button legend (destination_panel =
 -- "none") and publishes no destination, so Confirm and Y reach the room.
+-- Every change of the games-found window ends here too: while it is open, it
+-- is a menu of the room's own, so Back closes it and not the page.
 local function publish_destination()
   destination.clear()
+  room.modal(onboarding ~= nil)
 end
 
 local process_ready_queue
