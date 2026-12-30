@@ -156,6 +156,10 @@ the manifest's blocks, and makes a directory. `build.py managed-factory --flash-
 DIR` puts it into the image. Without that option an image has no part of the setup:
 the flash contents are not in this repository.
 
+`--design` is the `build.json` of the FPGA design that the contents were made from.
+`bundle.json` keeps its FES commit, and `scripts/de25_sources_archive.py` packs FES at
+that commit too. Both refuse a directory that names none.
+
 All FES kernels have the same version name, so Linux would load this driver into any
 of them. `Kbuild` therefore puts the build ID of the kernel it builds against (the hash
 of `/sys/kernel/notes`) into the driver. That needs the full build tree of the image's
