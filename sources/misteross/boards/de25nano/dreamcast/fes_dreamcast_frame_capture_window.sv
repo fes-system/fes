@@ -8,7 +8,7 @@ module fes_dreamcast_frame_capture_window (
     output logic [2:0] fault_port,
     output logic fault_no_grant, fault_outside,
 
-    input  logic frame_start, fb_enable, scanout_239_enable,
+    input  logic frame_start, fb_enable, scanout_239_enable, field_number,
     input  logic [1:0] fb_depth,
     input  logic [29:0] fb_size,
     input  logic [23:0] fb_address,
@@ -66,7 +66,7 @@ module fes_dreamcast_frame_capture_window (
 
     fes_dreamcast_frame_export capture (
         .clk, .reset(!reset_n), .hold(stop_capture), .window_idle,
-        .frame_start, .fb_enable, .scanout_239_enable,
+        .frame_start, .fb_enable, .scanout_239_enable, .field_number,
         .fb_depth, .fb_size, .fb_address, .scanout_latch, .capture_busy, .capture_drop, .capture_fault,
         .memory_read, .memory_address, .memory_beats_after_first, .memory_ready, .memory_fault, .memory_pixels,
         .avm_write, .avm_address, .avm_burstcount(win_burstcount), .avm_writedata(win_writedata),

@@ -37,10 +37,16 @@ type Prepared struct {
 	beforePathUnlink func(*os.Root, string) error
 }
 
+// PreparedReader reads prepared content, also out of order.
+type PreparedReader interface {
+	io.ReadCloser
+	io.ReaderAt
+}
+
 // Open returns prepared content. Normal Preparer values use an owned bounded
 // snapshot; legacy path-backed values are verified against their held staging
 // identity.
-func (p *Prepared) Open() (io.ReadCloser, error) {
+func (p *Prepared) Open() (PreparedReader, error) {
 	if p == nil {
 		return nil, errors.New("open prepared ROM staging file")
 	}
@@ -185,6 +191,15 @@ func (r *snapshotReadCloser) Read(buffer []byte) (int, error) {
 	return r.reader.Read(buffer)
 }
 
+func (r *snapshotReadCloser) ReadAt(buffer []byte, offset int64) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return 0, fs.ErrClosed
+	}
+	return r.reader.ReadAt(buffer, offset)
+}
+
 func (r *snapshotReadCloser) Close() error {
 	r.once.Do(func() {
 		r.mu.Lock()
@@ -209,6 +224,13 @@ func (p *Prepared) releaseSnapshotReader() {
 	}
 }
 
+// MaxPackageBytes bounds a WHDLoad package, which is held in memory while the
+// host makes a hard disk image from it. It is about twice the largest package
+// known (Beneath a Steel Sky's CD32 version, 67 MB).
+const MaxPackageBytes int64 = 128 << 20
+
+// Preparer reads catalogued files, up to MaxBytes each, and WHDLoad packages
+// up to MaxPackageBytes.
 type Preparer struct {
 	StagingRoot string
 	MaxBytes    int64
@@ -301,12 +323,21 @@ func (p Preparer) maximumBytes() (int64, error) {
 	}
 }
 
+// isPackage reports whether a game's file of this type is a WHDLoad package:
+// an LhA archive, or a zip that the scan listed as a whole.
+func isPackage(game catalog.Game, extension string) bool {
+	return game.System == "amiga" && (extension == "zip" || extension == "lha" || extension == "lzh")
+}
+
 func (p Preparer) prepareRaw(ctx context.Context, game catalog.Game, source *verifiedSource, maximum int64) (*Prepared, error) {
-	if source.info.Size() < 1 || source.info.Size() > maximum {
-		return nil, preparationError(game.ID, protocol.CodeSourceUnavailable, nil)
-	}
 	extension, err := normalizedExtension(game.RelativePath)
 	if err != nil {
+		return nil, preparationError(game.ID, protocol.CodeSourceUnavailable, nil)
+	}
+	if isPackage(game, extension) {
+		maximum = MaxPackageBytes
+	}
+	if source.info.Size() < 1 || source.info.Size() > maximum {
 		return nil, preparationError(game.ID, protocol.CodeSourceUnavailable, nil)
 	}
 	return p.stream(ctx, game.ID, source, source.file, source.info.Size(), extension, maximum, protocol.CodeSourceUnavailable)
@@ -340,11 +371,14 @@ func (p Preparer) prepareZIP(ctx context.Context, game catalog.Game, source *ver
 	if selected.FileInfo().IsDir() || selected.Flags&1 != 0 {
 		return nil, preparationError(game.ID, protocol.CodeInvalidArchive, nil)
 	}
-	if game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > maximum {
-		return nil, preparationError(game.ID, protocol.CodeInvalidArchive, nil)
-	}
 	extension, err := normalizedExtension(selected.Name)
 	if err != nil {
+		return nil, preparationError(game.ID, protocol.CodeInvalidArchive, nil)
+	}
+	if isPackage(game, extension) {
+		maximum = MaxPackageBytes
+	}
+	if game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > maximum {
 		return nil, preparationError(game.ID, protocol.CodeInvalidArchive, nil)
 	}
 	openMember := p.openZIPMember
@@ -376,6 +410,7 @@ func (p Preparer) stream(ctx context.Context, gameID string, source *verifiedSou
 	}
 
 	var snapshot bytes.Buffer
+	snapshot.Grow(int(min(expectedSize, maximum)))
 	hash := sha256.New()
 	limited := io.LimitReader(&contextReader{ctx: ctx, reader: reader}, maximum+1)
 	written, copyErr := io.Copy(io.MultiWriter(&snapshot, hash), limited)
@@ -402,7 +437,7 @@ func (p Preparer) stream(ctx context.Context, gameID string, source *verifiedSou
 		return nil, preparationError(gameID, protocol.CodeSourceUnavailable, err)
 	}
 	content := protocol.ContentIdentity{SHA256: fmt.Sprintf("%x", hash.Sum(nil)), Size: written, Extension: extension}
-	if err := protocol.ValidateContentIdentity(content); err != nil {
+	if err := protocol.ValidateContentKey(content.Key()); err != nil { // its size is checked above
 		return nil, preparationError(gameID, readCode, nil)
 	}
 	return &Prepared{Content: content, data: snapshot.Bytes()}, nil
@@ -457,7 +492,7 @@ func (p Preparer) streamStaged(ctx context.Context, gameID string, source *verif
 		}
 	}
 	content := protocol.ContentIdentity{SHA256: fmt.Sprintf("%x", hash.Sum(nil)), Size: written, Extension: extension}
-	if err := protocol.ValidateContentIdentity(content); err != nil {
+	if err := protocol.ValidateContentKey(content.Key()); err != nil { // its size is checked above
 		return nil, preparationError(gameID, readCode, nil)
 	}
 	if err := staged.file.Sync(); err != nil {

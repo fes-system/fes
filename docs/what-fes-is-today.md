@@ -110,7 +110,6 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.pc386` | 386 and 486-class PC | both | Catalog |
 | `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
 | `fes.pc286` | 286 PC | DE10 | Held back, experimental |
-| `fes.coleco` | ColecoVision | DE10 | Held back |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
 | `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development. You supply the player's ROMs |
@@ -125,6 +124,11 @@ System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
 Apple II packages left both catalogs on 28 December; the other two were never in
 one.
 
+Our own ColecoVision core (`fes.coleco`, DE10-Nano only) was removed on 29
+December 2026, after the MiSTer port `mister.colecovision` had played ten games
+on the DE25-Nano. Commit `e4b6ccd3` still has its source. Its DE10 package stays
+in both catalogs until it is taken out there.
+
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older
 packages, one per model.
@@ -132,7 +136,8 @@ packages, one per model.
 In development, with no registered recipe and in no published catalog:
 
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
-  development package that plays GDI discs; compatibility testing is under way.
+  development package that plays GDI discs; compatibility testing is under way
+  ([tested software](../sources/misteross/boards/de25nano/dreamcast/tested-software.md)).
 - **Amiga** ([fes-amiga](https://github.com/fes-system/fes-amiga)): A500, A500+,
   A600, A1200 and CD32, PAL and NTSC. All ten have DE25 development packages that
   have run games on kits, and those with disks have started Workbench from floppy
@@ -141,7 +146,7 @@ In development, with no registered recipe and in no published catalog:
   lists the titles, and the
   [board page](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
   says what is untried.
-- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 Step 1.0 package that runs Virtua Fighter 3 and Sega Bass Fishing Deluxe with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43).
+- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 package that runs Step 1.0 (*Virtua Fighter 3*, *Virtua Fighter 3 Team Battle*, *Sega Bass Fishing Deluxe*) and Step 1.5 (*Virtua Striker 2*, *Scud Race*, *Scud Race Plus*, *Le Mans 24*, *The Lost World: Jurassic Park*) with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43); DE25 FesOS parity (ADR 0018) is tracked in [#1715](https://github.com/fes-system/fes/issues/1715) / [#1667](https://github.com/fes-system/fes/issues/1667).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. Both guest processors run on the
   [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).
@@ -171,14 +176,14 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-The three experimental Capcom ports share one JTFRAME revision. On DE25
-Linux the catalog lists CPS-1, CPS-1.5 and CPS-2 by default once they qualify.
-Each has its own package and uses matching JTCPS1,
-JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
-CPS-2 also need the QSound data named by the MRA.
+DE25 Linux lists four experimental JTFRAME ports by default once their
+packages qualify for nightly. CPS-1, CPS-1.5, CPS-2 and Sega System 16B
+share one source revision. Each has a separate package.
 
-DE25 Linux can also load a JTS16B MRA and its matching arcade set for the
-experimental Sega System 16B port. The kit test uses Golden Axe (set 6, US).
+Use your own arcade ROM sets and the matching JTCPS1, JTCPS15, JTCPS2
+or JTS16B MRA files. CPS-1.5 and CPS-2 also need the QSound data named
+by the MRA. On System 16B the optional **Board status** setting shows
+startup progress and memory checks on the native video output.
 [FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
 tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 
@@ -200,10 +205,11 @@ tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
-| `mister.colecovision` | ColecoVision and SG-1000 | held-back |
+| `mister.colecovision` | ColecoVision and SG-1000 | v2 |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
+| `mister.jts16b` | Sega System 16B | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 

@@ -365,3 +365,22 @@ assert(#c.credits == 2 and c.credits[2] == "Sorgelig")
 		t.Fatal(err)
 	}
 }
+
+// An installed core with a newer build listed reads "Update" on its row, and
+// the bar names the same thing A does.
+func TestCatalogLegendSaysUpdateForAnUpdateRow(t *testing.T) {
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{
+		Sources: []CatalogSourceItem{{ID: "official", Label: "FES Official", Channel: "stable", Official: true}},
+		Cores: []CatalogCoreItem{{SourceID: "official", CoreID: "fes.zx81", Label: "Sinclair ZX81", CoreClass: "computer", Origin: "fes-native",
+			Standing: "tier1", Version: "2.0.0", Size: 1024, Status: "ready", Installed: true, UpdateAvailable: true}},
+	}}
+	inst := newRoom(t, examplePack(t, "example.catalog"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(inst.Close)
+	f := stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Sinclair ZX81") })
+	if text := frameText(f); !strings.Contains(text, "A Update") || strings.Contains(text, "A Reinstall") {
+		t.Fatalf("Get More legend for an update row:\n%s", text)
+	}
+}

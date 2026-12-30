@@ -187,10 +187,14 @@ progress{width:100%;height:1.5rem}
 {{if .Working}}
 <p class="warn"><strong>Do not switch the board off.</strong></p>
 <p>{{.Step}}</p><progress max="100" value="{{.Percent}}">{{.Percent}}%</progress>
-{{else if eq .State "factory" "interrupted" "restored" "broken"}}
+{{else if or .CanInstall (eq .State "factory" "interrupted" "restored" "broken")}}
 {{if eq .State "factory"}}
 <p>This board still has its factory start-up memory (flash). FES needs to change it once.
 The old contents are saved on the card first.</p>
+{{else if eq .State "unknown"}}
+<p>The start-up memory (flash) of this board holds something this setup does not know: most likely other software for this board put it there. FES can replace it.</p>
+<p>All the old contents are saved on the card first, in the folder fes. <strong>The other software may not start any more afterwards.</strong> If you want to keep it, don't press the button: switch the board off and take the card out.</p>
+<p class="warn">If the power fails during this change, the board might only start again after a repair over its USB cable.</p>
 {{else if eq .State "interrupted"}}
 <p>The change was cut off before it finished. It goes on by itself.</p>
 {{else if eq .State "restored"}}
@@ -201,14 +205,14 @@ The old contents are saved on the card first.</p>
 {{if .CanInstall}}
 <p>While it runs, the light marked HPS_LED on the board blinks fast. Do not switch the board off or press its buttons until this page says it is done: it might not start again.</p>
 <form method="post" action="/start"><input type="hidden" name="token" value="{{.Token}}">
-<button type="submit">{{if eq .State "factory"}}Set up this board{{else}}Try again{{end}}</button></form>
+<button type="submit">{{if eq .State "factory"}}Set up this board{{else if eq .State "unknown"}}Replace this flash{{else}}Try again{{end}}</button></form>
 {{end}}
 {{else if eq .State "installed"}}
 <p><strong>Done and checked.</strong> Switch the board's power off, then on again. A restart without switching off is not enough.</p>
 {{else if eq .State "no-reply"}}
 <p class="warn">The board's flash stopped answering, so nothing more can be done now. If a change was running, the board might not start again after it is switched off. Leave it on and ask for help.</p>
 {{else if eq .State "unknown"}}
-<p>The flash of this board holds something this setup does not know. Nothing was changed, and FES can't set it up by itself.</p>
+<p>The flash of this board holds something this setup does not know. Nothing was changed.</p>
 {{else}}
 <p>Checking the board. This takes a minute or two, and nothing is changed. The page goes on by itself.</p>
 {{if .Step}}<p>{{.Step}}</p>{{end}}<progress max="100" value="{{.Percent}}">{{.Percent}}%</progress>

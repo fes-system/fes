@@ -24,8 +24,10 @@ import (
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
 	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/pc386net"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -100,6 +102,11 @@ func (s *ProgramService) MediaUnits() []ProgramMediaUnit {
 	}
 	if p.view.State != ProgramRunning {
 		return nil
+	}
+	// Dreamcast binds its read-only tracks at launch, outside the swappable
+	// computer slots. A BIOS-only session has no bound tracks.
+	if p.view.Identity.CoreID == protocol.DreamcastCore && len(p.activeTrackPaths) != 0 {
+		return []ProgramMediaUnit{{Unit: 0, Mounted: true, Format: packagestore.DreamcastGDIFormat}}
 	}
 	out := make([]ProgramMediaUnit, 0, len(p.mediaUnits))
 	for u := uint8(0); u < uint8(len(p.mediaUnits)); u++ {
@@ -687,10 +694,75 @@ func (p *programService) setupStandardCore(
 		}
 		p.mpu401Server = mpuSvc
 	}
+	if p.launchOptions != nil && p.launchOptions.Net != nil && p.launchOptions.Net.Mode != "off" {
+		stopMpu := func() {
+			if p.mpu401Server != nil {
+				p.mpu401Server.Stop()
+				p.mpu401Server = nil
+			}
+		}
+		if p.window == nil {
+			stopMpu()
+			return errors.New("native program service: pc386-net requires an open HPS window")
+		}
+		host := p.currentPC386NetHost()
+		if host == nil {
+			stopMpu()
+			return errors.New("native program service: pc386-net requires an active host network")
+		}
+		netSvc, netErr := pc386net.OpenFromWindow(p.window, *p.launchOptions.Net, host)
+		if netErr != nil {
+			stopMpu()
+			return netErr
+		}
+		p.pc386NetServer = netSvc
+	}
+	if p.launchOptions != nil && p.launchOptions.Model3 != nil {
+		if p.window == nil {
+			return errors.New("native program service: Model 3 requires an open HPS window")
+		}
+		loader, loadErr := openModel3Loader(p.computer.port, p.kickWatchdog)
+		if loadErr != nil {
+			return loadErr
+		}
+		var saved *model3loader.Persistence
+		if !p.skipPersistence && p.store != nil && p.launchOptions.GameID != "" {
+			var pErr error
+			saved, pErr = p.store.LoadModel3Persistence(ctx, p.launchOptions.GameID)
+			if pErr != nil {
+				return pErr
+			}
+		}
+		ra, sz, closer, openErr := p.store.OpenStagedDiskImage(ctx, p.launchOptions.Model3.SHA256)
+		if openErr != nil {
+			return openErr
+		}
+		m3Start := p.limits.Now()
+		m3Err := loader.LoadImage(ctx, p.launchOptions.Model3.Header, ra, sz, saved)
+		_ = closer.Close()
+		now := p.limits.Now()
+		if !now.Before(m3Start) {
+			o.DiskElapsedNS += int64(now.Sub(m3Start))
+			*last = now
+		}
+		if m3Err != nil {
+			return m3Err
+		}
+		p.model3Loader = loader
+		p.model3Saved = saved
+		p.model3GameID = p.launchOptions.GameID
+	}
 
 	if sample != nil {
 		var held computer.FetchActivity
 		if err := sample(&held); err != nil {
+			p.model3Loader = nil
+			p.model3Saved = nil
+			p.model3GameID = ""
+			if p.pc386NetServer != nil {
+				p.pc386NetServer.Stop()
+				p.pc386NetServer = nil
+			}
 			if p.mpu401Server != nil {
 				p.mpu401Server.Stop()
 				p.mpu401Server = nil
@@ -698,6 +770,13 @@ func (p *programService) setupStandardCore(
 			return err
 		}
 		if held != o.Held {
+			p.model3Loader = nil
+			p.model3Saved = nil
+			p.model3GameID = ""
+			if p.pc386NetServer != nil {
+				p.pc386NetServer.Stop()
+				p.pc386NetServer = nil
+			}
 			if p.mpu401Server != nil {
 				p.mpu401Server.Stop()
 				p.mpu401Server = nil

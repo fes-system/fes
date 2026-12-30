@@ -261,6 +261,8 @@ RULES = [
     # kit_software.py stages bundled objects for the host. Its catalog
     # objects can also be installed separately on an existing system.
     ('scripts/bundled_firmware.py', 'overlay', 'kit-go+host'),
+    # kit_software.py compiles this reader into the kit software bundle.
+    ('scripts/pc386_native_capture_reader.c', 'overlay', 'kit-go+host'),
     ('sources/misteross/toolchain.lock', 'overlay', 'core:ALL'),
     ('sources/misteross/toolchains/*.lock', 'overlay', 'core:{lock}'),
     # The shared SDRAM controller's packaged consumers (#2451): the DE10 RAM
@@ -280,12 +282,6 @@ RULES = [
     ('sources/misteross/scripts/build_fes_splash*', 'full', 'image-splash'),
     # Video parts ship as separate part archives the overlay cannot attest.
     ('sources/misteross/scripts/*video_part*', 'full', 'video-part'),
-    # Expansion archives are independent of the core packages an overlay loads.
-    # The full-image plan escalates the change; the archive still needs its own
-    # build and artifact-specific validation (the default image does not ship it).
-    ('sources/misteross/scripts/*slot_card*', 'full', 'expansion-archive'),
-    ('sources/misteross/scripts/build_coleco_bus_diagnostic.py', 'full', 'expansion-archive'),
-    ('sources/misteross/scripts/build_coleco_sgm.py', 'full', 'expansion-archive'),
     # fes.pcp5 and fes.cdi are registered only for de25-nano in
     # config/core-recipes.toml, so their deployed RTL routes to a DE25 core.
     ('sources/misteross/cores/fes-pcp5/**', 'overlay', 'core:de25-pcp5'),

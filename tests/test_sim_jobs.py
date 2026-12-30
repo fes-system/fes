@@ -198,9 +198,6 @@ class SimJobsTests(unittest.TestCase):
         pcxt_full = sim_jobs.expand_targets(["pcxt"], [], tier="full")
         self.assertEqual(sim_jobs.plan_parallelism(pcxt_full, 16, 56 * gib), (4, 4))
 
-        coleco_full = sim_jobs.expand_targets(["coleco"], [], tier="full")
-        self.assertEqual(sim_jobs.plan_parallelism(coleco_full, 16, 56 * gib), (8, 2))
-
         self.assertEqual(sim_jobs.plan_parallelism(["sim-fes-pong"], 16, 56 * gib), (1, 16))
 
     def test_remote_script_enforces_shared_deadline_and_persists_heartbeat_and_result(self):

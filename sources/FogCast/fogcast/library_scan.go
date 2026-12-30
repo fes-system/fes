@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
@@ -295,6 +296,7 @@ func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = ""
+	s.favoriteCopies.look()
 	return true
 }
 
@@ -497,7 +499,7 @@ func (s *Service) resolveSuggestionSearchRoots(explicit []string, configured []c
 			// A network share answers every listing slowly, and the folder
 			// above a share's games folder is often a whole collection:
 			// suggestions don't search there.
-			if onNetworkShare(lib.Path) {
+			if catalog.OnNetworkShare(lib.Path) {
 				continue
 			}
 			if dir := filepath.Dir(filepath.Clean(lib.Path)); dir != "" && dir != "." {
@@ -528,12 +530,6 @@ func (s *Service) resolveSuggestionSearchRoots(explicit []string, configured []c
 		out = append(out, clean)
 	}
 	return out
-}
-
-// onNetworkShare reports whether path is inside the network share mounts.
-func onNetworkShare(path string) bool {
-	clean := filepath.Clean(path)
-	return clean == kitNetworkShareMountDir || strings.HasPrefix(clean, kitNetworkShareMountDir+string(filepath.Separator))
 }
 
 func sameFileInSlice(infos []os.FileInfo, target os.FileInfo) bool {
@@ -567,8 +563,12 @@ type GamesFolderPlan struct {
 	Root     string               `json:"root"`
 	Systems  []GamesFolderPlanned `json:"systems"`
 	Unplaced int                  `json:"unplaced"`
-	// TimedOut: the host ran out of time listing the folder, and the plan
-	// holds only what it read.
+	// Unknown counts files of a type no system reads, and LeftTypes names
+	// the commonest types among those and the unplaced ones.
+	Unknown   int      `json:"unknown"`
+	LeftTypes []string `json:"left_types"`
+	// TimedOut: the folder stopped answering, and the plan holds only what
+	// was read by then.
 	TimedOut bool `json:"timed_out,omitempty"`
 }
 
@@ -584,9 +584,15 @@ type GamesFolderPlanned struct {
 	AlreadyAdded bool            `json:"already_added"`
 }
 
-// planFolderBudget bounds how long PlanGamesFolder lists folders; it stays
-// under the launcher's wait (hostclient's launch timeout, 60 s).
-const planFolderBudget = 40 * time.Second
+// PlanFilesSeen is how many files the plan of root under way has seen, and
+// whether there is one.
+func (s *Service) PlanFilesSeen(root string) (int, bool) {
+	seen, ok := s.planFiles.Load(filepath.Clean(strings.TrimSpace(root)))
+	if !ok {
+		return 0, false
+	}
+	return int(seen.(*atomic.Int64).Load()), true
+}
 
 // PlanGamesFolder sorts one games folder into systems, by folder name and
 // then by file type, without changing anything. root must be an absolute
@@ -602,6 +608,28 @@ func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolder
 	if info, err := os.Stat(clean); err != nil || !info.IsDir() {
 		return GamesFolderPlan{}, canonicalError(protocol.CodeSourceUnavailable, nil)
 	}
+	order, exts := gameFileTypes()
+	seen := new(atomic.Int64)
+	s.planFiles.Store(clean, seen)
+	defer s.planFiles.CompareAndDelete(clean, seen)
+	plan := systems.PlanFolder(ctx, clean, order, exts, defaultSuggestionMaxCount, func(files int) { seen.Store(int64(files)) })
+	configured := s.libraryRootsSnapshot()
+	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced,
+		Unknown: plan.Unknown, LeftTypes: append([]string{}, plan.LeftTypes...), TimedOut: plan.TimedOut}
+	for _, p := range plan.Systems {
+		added := false
+		if info, err := os.Stat(p.Path); err == nil {
+			added = matchesConfiguredRoot(configured, p.System, filepath.Clean(p.Path), info)
+		}
+		out.Systems = append(out.Systems, GamesFolderPlanned{System: p.System, Path: p.Path, RelPath: p.RelPath,
+			GameCount: p.GameCount, Loose: p.Loose, AlreadyAdded: added})
+	}
+	return out, nil
+}
+
+// gameFileTypes is the systems FES sorts a games folder into, in the order
+// it tries them, and the file types of each.
+func gameFileTypes() ([]protocol.System, map[protocol.System][]string) {
 	registry := catalog.DefaultPlatforms()
 	order := systems.SuggestionSystems()
 	exts := make(map[protocol.System][]string, len(order))
@@ -615,20 +643,5 @@ func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolder
 		}
 		sort.Strings(exts[sys])
 	}
-	// A share answers each listing slowly: plan what can be read in time,
-	// so the launcher's request gets an answer.
-	planCtx, cancel := context.WithTimeout(ctx, planFolderBudget)
-	defer cancel()
-	plan := systems.PlanFolder(planCtx, clean, order, exts, defaultSuggestionMaxCount)
-	configured := s.libraryRootsSnapshot()
-	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced, TimedOut: plan.TimedOut}
-	for _, p := range plan.Systems {
-		added := false
-		if info, err := os.Stat(p.Path); err == nil {
-			added = matchesConfiguredRoot(configured, p.System, filepath.Clean(p.Path), info)
-		}
-		out.Systems = append(out.Systems, GamesFolderPlanned{System: p.System, Path: p.Path, RelPath: p.RelPath,
-			GameCount: p.GameCount, Loose: p.Loose, AlreadyAdded: added})
-	}
-	return out, nil
+	return order, exts
 }

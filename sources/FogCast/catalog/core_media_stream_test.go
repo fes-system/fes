@@ -570,6 +570,44 @@ func TestCoreMediaStreamReportsCleanupFailureAfterCommit(t *testing.T) {
 	assertMediaTemps(t, temp, 0)
 }
 
+// The temporary directory is in RAM on a kit, so a large image doesn't pass
+// through it, neither when it is imported nor when it is read.
+func TestLargeCoreMediaStaysOutOfTheTemporaryDirectory(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	ctx := context.Background()
+	s, _ := mediaTestStore(t)
+	const size = memorySnapshotBytes + 512
+	body := &checkedReader{Reader: &patternMediaReader{remaining: size}, check: func() { assertMediaTemps(t, temp, 0) }}
+	media, _, err := s.ImportHardDiskMediaStream(ctx, size, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, reader, err := s.OpenCoreMedia(ctx, media.MediaID)
+	if err != nil || got != media {
+		t.Fatalf("open: %+v %v", got, err)
+	}
+	assertMediaTemps(t, temp, 0)
+	hash := sha256.New()
+	if n, err := io.Copy(hash, reader); err != nil || n != size || fmt.Sprintf("%x", hash.Sum(nil)) != media.MediaID {
+		t.Fatalf("read %d bytes, %v", n, err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertMediaTemps(t, s.mediaDirectory, 0)
+}
+
+type checkedReader struct {
+	io.Reader
+	check func()
+}
+
+func (r *checkedReader) Read(p []byte) (int, error) {
+	r.check()
+	return r.Reader.Read(p)
+}
+
 func TestCoreMediaSnapshotCloseReportsFailureAndStillUnlinks(t *testing.T) {
 	temp := t.TempDir()
 	t.Setenv("TMPDIR", temp)

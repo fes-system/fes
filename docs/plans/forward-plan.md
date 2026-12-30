@@ -128,8 +128,9 @@ A tier is a quality bar. Release scope is a separate choice: a release lists
 a named subset of the tier 1 cells, and nothing below tier 1.
 
 Tier 1 set on DE10 (decided): ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386. v1 ships the first four, as its plan says; PC/XT is tier 1 by quality
-and is scoped to the release after v1. Coleco
-is tier 2 once it meets the port; Pong and RAM Tester are utilities and demos, outside the ladder.
+and is scoped to the release after v1. Pong and RAM Tester are utilities and demos, outside the ladder.
+The native ColecoVision core left the ladder on 29 December 2026, when Deano chose the
+MiSTer port instead; ports have no quality tier here.
 
 On 20 November 2026, Deano judged the remaining #1494 pin-timing uncertainty
 non-blocking for DE10 pc386 tier 1. #1494 stays open; this disposition is not a

@@ -16,6 +16,11 @@ type desktopProfile struct {
 }
 
 var desktopProfiles = map[string]desktopProfile{
+	"psx":           {"psx", "PlayStation", gfx.RGB(202, 204, 205), gfx.RGB(139, 144, 149)},
+	"segacd":        {"segacd", "MEGA-CD", gfx.RGB(55, 56, 62), gfx.RGB(19, 20, 26)},
+	"cdi":           {"cdi", "CD-i", gfx.RGB(66, 72, 76), gfx.RGB(27, 31, 34)},
+	"dreamcast":     {"dreamcast", "Dreamcast", gfx.RGB(248, 246, 236), gfx.RGB(192, 190, 181)},
+	"amiga-cd32":    {"cd32", "CD32", gfx.RGB(74, 76, 82), gfx.RGB(27, 28, 34)},
 	"atari-st":      {"atari-st", "520ST", gfx.RGB(201, 205, 206), gfx.RGB(145, 151, 154)},
 	"pcxt":          {"pcxt", "XT", gfx.RGB(218, 205, 179), gfx.RGB(171, 159, 137)},
 	"pc286":         {"pc", "286", gfx.RGB(218, 205, 179), gfx.RGB(171, 159, 137)},
@@ -28,6 +33,12 @@ var desktopProfiles = map[string]desktopProfile{
 }
 
 func desktopCase(id string) string {
+	switch id {
+	case protocol.MisterPsxCore:
+		return "psx"
+	case protocol.MisterMegaCDCore:
+		return "segacd"
+	}
 	key := strings.TrimSuffix(canonicalOverrideSystemKey(id), "-ntsc")
 	if key == "amiga-1200-030" || key == "amiga-1200-030-fpu" {
 		return "amiga-1200"
@@ -52,6 +63,14 @@ func desktopSlot(machine string, unit uint8, iface protocol.RuntimeContract) (in
 		if unit == protocol.PcxtFloppyUnit && iface == protocol.PcxtFloppyInterface() {
 			return 0, desktopDrive{"pc-525", "A:"}
 		}
+	case "cdi":
+		if unit == protocol.AtapiCdUnit && iface == protocol.AtapiCdInterface() {
+			return 2, desktopDrive{"cdi-disc", "CD-i"}
+		}
+	case "cd32":
+		if unit == protocol.AtapiCdUnit && iface == protocol.AtapiCdInterface() {
+			return 2, desktopDrive{"cd32-disc", "CD"}
+		}
 	case "pc":
 		if unit == protocol.AtapiCdUnit && iface == protocol.AtapiCdInterface() {
 			return 2, desktopDrive{"cd-rom", "CD-ROM"}
@@ -72,7 +91,7 @@ func desktopSlot(machine string, unit uint8, iface protocol.RuntimeContract) (in
 	return 0, desktopDrive{}
 }
 
-func desktopDrives(s hostclient.SessionResult, machine string) (drives [3]desktopDrive) {
+func desktopDrives(s hostclient.SessionResult, machine string, system protocol.System) (drives [3]desktopDrive) {
 	if len(s.CorePackage.MediaUnits) > 0 {
 		for _, u := range hostclient.LiveMediaUnits(s.CorePackage) {
 			if u.State == protocol.MediaUnitReady {
@@ -84,12 +103,28 @@ func desktopDrives(s hostclient.SessionResult, machine string) (drives [3]deskto
 		}
 		return
 	}
+	// The host retains the scanned game ID for a direct disc launch. Its
+	// system prefix distinguishes Sega CD from 32X on the same core.
+	// A bare package or a firmware upload alone is not a mounted disc.
+	if len(s.MountedMedia) == 0 && !s.MediaEjected && s.State == "active" {
+		switch {
+		case machine == "psx" && system == protocol.PsxPlatform:
+			drives[0] = desktopDrive{"psx-disc", "CD-ROM"}
+		case machine == "segacd" && system == protocol.MegaCDPlatform:
+			drives[0] = desktopDrive{"segacd-disc", "MEGA-CD"}
+		}
+	}
 	for _, u := range s.MountedMedia {
 		if !u.Mounted {
 			continue
 		}
 		var iface protocol.RuntimeContract
 		switch u.Format {
+		case "dreamcast-gdi":
+			if machine == "dreamcast" && u.Unit == 0 {
+				drives[0] = desktopDrive{"gd-rom", "GD-ROM"}
+			}
+			continue
 		case "atari-st-floppy":
 			iface = protocol.AtariStFloppyInterface()
 		case "pcxt-floppy":
@@ -119,6 +154,8 @@ func drawDesktopPanel(dev gfx.Device, s SurroundSnapshot, cx int, right bool) {
 	}
 	profile := desktopProfiles[s.Machine]
 	switch profile.family {
+	case "dreamcast", "cd32", "psx", "segacd", "cdi":
+		ink = drawDiscConsole(dev, profile, cx, right)
 	case "atari-st":
 		// Sloping banks of deep louvers and the silver 520ST nameplate.
 		vents := shapeMask("st-vents", 104, 140, func(r *vector.Rasterizer) {
@@ -147,7 +184,7 @@ func drawDesktopPanel(dev gfx.Device, s SurroundSnapshot, cx int, right bool) {
 		}
 		if !right {
 			caseLegend(dev, cx, 575, "AMIGA", 25, ink)
-			for i, c := range [...]gfx.Color{gfx.RGB(214, 55, 47), gfx.RGB(243, 138, 49), gfx.RGB(242, 198, 54), gfx.RGB(68, 153, 95), gfx.RGB(44, 126, 180)} {
+			for i, c := range amigaStripe {
 				box(-45+i*18, 586, 18, 6, c)
 			}
 			caseLegend(dev, cx, 629, profile.model, 26, ink)
@@ -183,3 +220,5 @@ func drawDesktopPanel(dev gfx.Device, s SurroundSnapshot, cx int, right bool) {
 		y += 148
 	}
 }
+
+var amigaStripe = [...]gfx.Color{gfx.RGB(214, 55, 47), gfx.RGB(243, 138, 49), gfx.RGB(242, 198, 54), gfx.RGB(68, 153, 95), gfx.RGB(44, 126, 180)}

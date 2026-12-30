@@ -18,6 +18,7 @@ func TestIsModel3Set(t *testing.T) {
 		"vf3.zip", "VF3TB.ZIP", "vf3.zip#vf3tb", "bassdx.zip", "bassdx.zip#getbassur", "getbass.zip",
 		"vs2.zip#vs215", "vs2.zip#vs215o", "vs298.zip#vs29815", "vs2v991.zip#vs29915", "vs215.zip",
 		"scud.zip", "scud.zip#scudau", "scud.zip#scuddx", "scud.zip#scudplus", "scud.zip#scudplusa", "lemans24.zip",
+		"lostwsga.zip", "lostwsga.zip#lostwsgp",
 	} {
 		if !IsModel3Set(okName) {
 			t.Errorf("IsModel3Set(%q) = false, want true", okName)
@@ -331,6 +332,52 @@ func TestModel3MergedStep15RacingScanAndOpen(t *testing.T) {
 		}
 		if hdr.Stepping != model3.Stepping15 || hdr.InputMode != tc.mode || hdr.InitSysP1 != tc.initP1 || hdr.InitAdcLo != model3.VehicleInitAdcLo {
 			t.Fatalf("%s header = (step=%d, mode=%d, p1=0x%08x, adcLo=0x%08x)", tc.relPath, hdr.Stepping, hdr.InputMode, hdr.InitSysP1, hdr.InitAdcLo)
+		}
+	}
+}
+
+func TestModel3MergedStep15LostWorldScanAndOpen(t *testing.T) {
+	romDir := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms"
+	if _, err := os.Stat(filepath.Join(romDir, "lostwsga.zip")); err != nil {
+		t.Skipf("real ROM lostwsga.zip absent: %v", err)
+	}
+	ctx := context.Background()
+	store := openScannerStore(t)
+	root := Root{ID: "m3-lostworld", System: protocol.Model3Platform, Path: romDir}
+	if _, err := (Scanner{Store: store, Platforms: DefaultPlatforms()}).Scan(ctx, []Root{root}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatalf("Games: %v", err)
+	}
+	byPath := map[string]Game{}
+	for _, g := range games {
+		byPath[g.RelativePath] = g
+	}
+	for _, relPath := range []string{"lostwsga.zip", "lostwsga.zip#lostwsgp"} {
+		g, ok := byPath[relPath]
+		if !ok || g.Kind != SourceKindRaw || g.State != SourceStateAvailable {
+			t.Fatalf("missing/invalid %s: %+v (ok=%v)", relPath, g, ok)
+		}
+		img, err := OpenModel3(ctx, romDir, relPath)
+		if err != nil {
+			t.Fatalf("OpenModel3(%s): %v", relPath, err)
+		}
+		hdrBuf := make([]byte, model3.HeaderSize)
+		_, readErr := io.ReadFull(img, hdrBuf)
+		_ = img.Close()
+		if readErr != nil {
+			t.Fatalf("read header %s: %v", relPath, readErr)
+		}
+		hdr, err := model3.ParseHeader(hdrBuf)
+		if err != nil {
+			t.Fatalf("ParseHeader(%s): %v", relPath, err)
+		}
+		if hdr.Stepping != model3.Stepping15 || hdr.InputMode != model3.InputModeAnalogGun ||
+			hdr.InitSysP1 != model3.AnalogGunInitSysP1 || hdr.InitAdcLo != model3.AnalogGunInitAdcLo {
+			t.Fatalf("%s header = (step=%d, mode=%d, p1=0x%08x, adcLo=0x%08x)",
+				relPath, hdr.Stepping, hdr.InputMode, hdr.InitSysP1, hdr.InitAdcLo)
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/internal/usbgames"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // Games places: the USB drives a kit uses for games, and browsing the
@@ -34,6 +35,9 @@ func registerGamesPlaces(mux *http.ServeMux, service Service) {
 	})
 	mux.HandleFunc("GET /api/v1/library/browse", func(w http.ResponseWriter, r *http.Request) {
 		handleBrowseGamesFolder(w, r, service)
+	})
+	mux.HandleFunc("GET /api/v1/library/bios-folders", func(w http.ResponseWriter, r *http.Request) {
+		handleBIOSFolders(w, r, service)
 	})
 }
 
@@ -136,4 +140,24 @@ func handleBrowseGamesFolder(w http.ResponseWriter, r *http.Request, service any
 		return
 	}
 	writeJSON(w, http.StatusOK, listing)
+}
+
+// handleBIOSFolders answers GET /api/v1/library/bios-folders?system=<system>:
+// the folders the host takes that system's BIOS files from.
+func handleBIOSFolders(w http.ResponseWriter, r *http.Request, service any) {
+	query := r.URL.Query()
+	if err := rejectBody(w, r); err != nil || len(query) != 1 || len(query["system"]) != 1 || query.Get("system") == "" {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "give one system")
+		return
+	}
+	bios, ok := service.(contentBIOSFolders)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "this host has no BIOS folders")
+		return
+	}
+	folders := bios.SystemBIOSFolders(protocol.System(query.Get("system")))
+	if folders == nil {
+		folders = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"folders": folders})
 }

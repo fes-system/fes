@@ -154,7 +154,7 @@ func (a *App) sessionSnapshotLocked() SessionSnapshot {
 		GameID:              a.session.GameID,
 		Title:               title,
 		System:              a.session.System,
-		Coleco:              a.colecoSessionLocked(),
+		CartridgeSwap:       a.cartridgeSwapOfferedLocked(),
 		Execution:           a.session.Execution,
 		Media:               a.session.Media,
 		InputState:          inputState,

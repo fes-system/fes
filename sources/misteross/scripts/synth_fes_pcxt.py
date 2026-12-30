@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from build_fes_coleco_socket_v2 import authenticate_tools
+from build_fes_pcxt import authenticate_tools
 from sim_fes_pcxt import SOURCES, CPU_SOURCES, CPU_MUX_MAP, CHIPSET_SOURCES, DISPLAY_SOURCES, VIDEO_SOURCES, MEMORY_SOURCES, verify_cpu_sources, verify_vendor, vendor_dir, CHIP_VENDORS, cpu_roms
 
 ROOT = Path(__file__).resolve().parents[1]

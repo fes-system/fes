@@ -237,6 +237,41 @@ func TestReadyCountsBuiltInFirmwareAndFolderGames(t *testing.T) {
 	}
 }
 
+// Firmware in a system's BIOS folder counts: the host starts the machine
+// with the first file there of its package's firmware size, so Ready does
+// not ask for it. Another size, or another system's folder, still asks.
+func TestReadyCountsFirmwareInTheBIOSFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		sizes map[string][]int64
+		asks  bool
+	}{
+		{"file of its size in c64/BIOS", map[string][]int64{"c64": {20480}}, false},
+		{"another size only", map[string][]int64{"c64": {512}}, true},
+		{"another system's folder", map[string][]int64{"zx81": {20480}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &homeServices{biosSizes: tc.sizes}
+			local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware", FirmwareSize: 20480}}}
+			r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+				Services: svc, Local: local, ReleaseOnly: true, Released: testReleased,
+				Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+			})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			f := stepUntil(t, r, func(f Frame) bool {
+				text := frameText(f)
+				return strings.Contains(text, "of 1 on this FES\n") && !strings.Contains(text, "Checking")
+			})
+			if got := strings.Contains(frameText(f), "needs your firmware files"); got != tc.asks {
+				t.Fatalf("firmware ask = %v, want %v:\n%s", got, tc.asks, frameText(f))
+			}
+		})
+	}
+}
+
 // Two machines that start the same scanned games each show them; the total
 // counts them once.
 func TestReadyCountsGamesTwoMachinesPlayOnce(t *testing.T) {

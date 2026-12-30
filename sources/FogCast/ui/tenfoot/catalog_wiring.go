@@ -23,6 +23,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/catalogmanager"
+	"github.com/fes-system/fes/sources/software/internal/kitdev"
 	"github.com/fes-system/fes/sources/software/internal/kitquiet"
 	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -246,6 +247,9 @@ func (a *App) configureCatalogService(opts Options) {
 				}
 			}
 			var firstErr error
+			if a.coreInfo != nil {
+				firstErr = a.coreInfo.Unchoose(coreID)
+			}
 			for _, pkgID := range pkgIDs {
 				err := a.client.RemoveTargetCorePackage(ctx, pkgID)
 				if err == nil {
@@ -898,6 +902,9 @@ const (
 	quietRecheck = time.Minute
 )
 
+// poolUpdates is replaced in tests.
+var poolUpdates = kitdev.PoolUpdates
+
 type launcherKitSoftware struct {
 	updater catalogmanager.SoftwareUpdater
 	// tried holds the entries this launcher already installed on its own.
@@ -972,6 +979,9 @@ func (l *launcherKitSoftware) followChannel(ctx context.Context) {
 }
 
 func (l *launcherKitSoftware) checkOnce(ctx context.Context) {
+	if poolUpdates() {
+		return
+	}
 	offer, err := l.updater.Offer(ctx, true)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: kit software check: %v\n", err)

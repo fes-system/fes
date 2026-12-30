@@ -268,7 +268,7 @@ class RecipeRegistryTest(unittest.TestCase):
 
     def assert_existing_descriptors(self):
         self.assertTrue(
-            {"fes.pong", "fes.coleco", "fes.pcxt-dos"}
+            {"fes.pong", "fes.ramtest", "fes.pcxt-dos"}
             <= recipes.FORMAT2_RECIPES.keys())
         expected = {
             "fes.pong": {
@@ -280,14 +280,14 @@ class RecipeRegistryTest(unittest.TestCase):
                 "package_dir_env": "FES_PONG_PACKAGE_DIR",
                 "package_selection_env": "FES_PONG_PACKAGE_SELECTION",
             },
-            "fes.coleco": {
-                "producer_script": "scripts/build_fes_coleco_socket_v2.py",
-                "producer_module": "scripts.build_fes_coleco_socket_v2",
-                "lock_path": "cores/fes-coleco/toolchain.lock",
-                "selection_filename": "fes-coleco.package-selection.toml",
-                "authenticate": "authenticate_tools",
-                "package_dir_env": "FES_COLECO_PACKAGE_DIR",
-                "package_selection_env": "FES_COLECO_PACKAGE_SELECTION",
+            "fes.ramtest": {
+                "producer_script": "scripts/build_fes_ramtest.py",
+                "producer_module": "scripts.build_fes_ramtest",
+                "lock_path": "cores/fes-ramtest/toolchain.lock",
+                "selection_filename": "fes-ramtest.package-selection.toml",
+                "authenticate": "_authenticate_tools",
+                "package_dir_env": "FES_RAMTEST_PACKAGE_DIR",
+                "package_selection_env": "FES_RAMTEST_PACKAGE_SELECTION",
             },
         }
         for core_id, fields in expected.items():
@@ -306,12 +306,12 @@ class RecipeRegistryTest(unittest.TestCase):
             self.assertEqual(recipe.quartus_role, {
                 "fes.pong": "check only when a twin exists"}.get(core_id, "bring-up/check oracle"))
         pong = recipes.recipe_for("fes.pong")
-        coleco = recipes.recipe_for("fes.coleco")
-        for core_id in ("fes.pong", "fes.coleco"):
+        ramtest = recipes.recipe_for("fes.ramtest")
+        for core_id in ("fes.pong", "fes.ramtest"):
             self.assertEqual(recipes.recipe_for(core_id).lock_path,
                              f"cores/fes-{core_id.removeprefix('fes.')}/toolchain.lock")
-        self.assertNotEqual(pong.lock_path, coleco.lock_path)
-        self.assertEqual(pong.cache_root, coleco.cache_root)
+        self.assertNotEqual(pong.lock_path, ramtest.lock_path)
+        self.assertEqual(pong.cache_root, ramtest.cache_root)
         with self.assertRaisesRegex(ValueError, "unknown format-2 recipe"):
             recipes.recipe_for("fes.unknown")
 
@@ -323,8 +323,8 @@ class RecipeRegistryTest(unittest.TestCase):
             "native-integration-dev"), ("fes.pong", "fes.pcxt-dos"))
         self.assertEqual(build.selected_packages({}, "native-dev"), ())
         self.assertEqual(build.selected_packages(
-            {"fpga_packages": [{"core_id": "fes.coleco"}]},
-            "native-integration-dev"), ("fes.coleco",))
+            {"fpga_packages": [{"core_id": "fes.ramtest"}]},
+            "native-integration-dev"), ("fes.ramtest",))
         cases = (
             ({"fpga_packages": [{"core_id": "fes.unknown"}]}, "unknown"),
             ({"fpga_packages": [{"core_id": "fes.pong"}, {"core_id": "fes.pong"}]}, "duplicate"),
@@ -515,17 +515,7 @@ class RecipeDataTest(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.load_document(document)
 
-    def test_video_recipe_selects_same_variant_for_record_and_build(self):
-        recipe = recipes.recipe_for("fes.coleco")
-        self.assertEqual(recipe.producer_arguments, ("--native-video-socket",))
-        self.assertEqual(dict(recipe.producer_options), {"native_video": True})
-        document = self.document()
-        coleco = next(entry for entry in document["recipes"] if entry["core_id"] == "fes.coleco")
-        self.assertNotIn("producer_arguments", coleco)
-        coleco["producer_arguments"] = ["--video-socket"]
-        with self.assertRaisesRegex(ValueError, "disagree"):
-            self.load_document(document)
-        self.assertEqual(recipe.video_profiles, ("direct", "scanlines"))
+    def test_recipe_rejects_unsafe_producer_arguments(self):
         for field, value in (("producer_options", {"execution": "override"}),
                              ("producer_options", {"video_socket": []}),
                              ("producer_arguments", "--video-socket"),
@@ -547,12 +537,12 @@ class RecipeDataTest(unittest.TestCase):
 
         def load(value, profiles=("direct", "scanlines")):
             document = self.document()
-            coleco = next(row for row in document["recipes"] if row["core_id"] == "fes.coleco")
-            coleco.update(video_part=value, video_profiles=list(profiles))
+            ramtest = next(row for row in document["recipes"] if row["core_id"] == "fes.ramtest")
+            ramtest.update(video_part=value, video_profiles=list(profiles))
             return self.load_document(document)
 
-        self.assertEqual(load(part)["fes.coleco"].video_part, part)
-        self.assertIsNone(recipes.recipe_for("fes.coleco").video_part)
+        self.assertEqual(load(part)["fes.ramtest"].video_part, part)
+        self.assertIsNone(recipes.recipe_for("fes.ramtest").video_part)
         for change in ({"adapter": "os.path"}, {"adapter": "scripts/x.py"}, {"producer": "../x.py"},
                        {"output": "/tmp/x"}, {"shell_output": "build/../x"}, {"map": "fes.example"},
                        {"shell_members": ["../x.json"]}, {"shell_members": ["a.json", "a.json"]},
@@ -651,7 +641,7 @@ class RecipeResolverTest(unittest.TestCase):
 
     def test_each_descriptor_dispatches_its_producer_with_explicit_cache_root(self):
         module = self.module()
-        for core_id in ("fes.pong", "fes.coleco"):
+        for core_id in ("fes.pong", "fes.ramtest"):
             with self.subTest(core_id=core_id), tempfile.TemporaryDirectory() as temporary:
                 source = Path(temporary)
                 recipe = recipes.recipe_for(core_id)
@@ -696,7 +686,7 @@ class RecipeResolverTest(unittest.TestCase):
 
     def test_canonical_record_passes_cache_root_and_keeps_hip_identity(self):
         module = self.module()
-        recipe = recipes.recipe_for("fes.coleco")
+        recipe = recipes.recipe_for("fes.ramtest")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
             payload = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
@@ -717,7 +707,7 @@ class RecipeResolverTest(unittest.TestCase):
 
     def test_resolver_uses_descriptor_core_id_and_selection_filename(self):
         module = self.module()
-        recipe = recipes.recipe_for("fes.coleco")
+        recipe = recipes.recipe_for("fes.ramtest")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
             store = source / "build/packages"
@@ -734,7 +724,7 @@ class RecipeResolverTest(unittest.TestCase):
             payload_sha = __import__("hashlib").sha256(b"payload").hexdigest()
             inspected = {
                 "package_id": identity,
-                "manifest": {"core": {"id": "fes.coleco"},
+                "manifest": {"core": {"id": "fes.ramtest"},
                              "payload": {"sha256": payload_sha},
                              "build": {"revision": "c" * 40}},
                 "manifest_sha256": __import__("hashlib").sha256(b"manifest").hexdigest(),
@@ -746,8 +736,8 @@ class RecipeResolverTest(unittest.TestCase):
                  patch.object(module, "_build_package", side_effect=AssertionError("unexpected build")):
                 resolved = module.resolve_core_package(
                     source, "d" * 40, selection_path, recipe=recipe)
-            self.assertEqual(resolved["inputs"]["selection"]["core_id"], "fes.coleco")
-            self.assertEqual(selection_path.name, "fes-coleco.package-selection.toml")
+            self.assertEqual(resolved["inputs"]["selection"]["core_id"], "fes.ramtest")
+            self.assertEqual(selection_path.name, "fes-ramtest.package-selection.toml")
             self.assertTrue(selection_path.is_file())
 
     def test_package_miss_builds_selected_producer_once_and_reuse_builds_none(self):

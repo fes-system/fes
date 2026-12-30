@@ -583,7 +583,8 @@ local function legend(tab, sel)
       if active_job_for("core", sel.core_id) then
         y = "Y Cancel"
       elseif sel.status == "ready" then
-        a = sel.installed and "A Reinstall" or "A Install"
+        -- The row says "Update" when a newer build is listed: A installs it.
+        a = sel.update_available and "A Update" or (sel.installed and "A Reinstall" or "A Install")
         if sel.installed and snap.can_remove_core then y = "Y Remove" end
       end
     elseif tab == "themes" then

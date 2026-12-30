@@ -22,10 +22,13 @@ type HardwareSnapshot struct {
 	Packages []ComputerPackage `json:"packages,omitempty"`
 	// BuiltInFirmware lists cores whose installed package's firmware the
 	// host fills by default, so they need no firmware from the user.
-	BuiltInFirmware    []string       `json:"built_in_firmware,omitempty"`
-	Session            *SessionResult `json:"session,omitempty"`
-	SessionError       string         `json:"session_error,omitempty"`
-	ExpansionSelection *bool          `json:"expansion_selection,omitempty"`
+	BuiltInFirmware []string `json:"built_in_firmware,omitempty"`
+	// BIOSSizes is the size of each file in each system's BIOS folders,
+	// which the host takes a package's firmware from at launch.
+	BIOSSizes          map[string][]int64 `json:"bios_sizes,omitempty"`
+	Session            *SessionResult     `json:"session,omitempty"`
+	SessionError       string             `json:"session_error,omitempty"`
+	ExpansionSelection *bool              `json:"expansion_selection,omitempty"`
 }
 
 // ShelfComputer is a host catalog computer Home can launch with session.launch.
@@ -99,18 +102,19 @@ type CoreExpansionPresentation struct {
 // host request. Local setup readiness does not assert target readiness.
 func (c *Client) Hardware(ctx context.Context) (HardwareSnapshot, error) {
 	var wire struct {
-		Machines           []HardwareMachine `json:"machines"`
-		Computers          []ShelfComputer   `json:"computers"`
-		Packages           []ComputerPackage `json:"packages"`
-		BuiltInFirmware    []string          `json:"built_in_firmware"`
-		Session            json.RawMessage   `json:"session"`
-		SessionError       string            `json:"session_error"`
-		ExpansionSelection *bool             `json:"expansion_selection"`
+		Machines           []HardwareMachine  `json:"machines"`
+		Computers          []ShelfComputer    `json:"computers"`
+		Packages           []ComputerPackage  `json:"packages"`
+		BuiltInFirmware    []string           `json:"built_in_firmware"`
+		BIOSSizes          map[string][]int64 `json:"bios_sizes"`
+		Session            json.RawMessage    `json:"session"`
+		SessionError       string             `json:"session_error"`
+		ExpansionSelection *bool              `json:"expansion_selection"`
 	}
 	if err := c.getJSON(ctx, "/api/v1/library/hardware", &wire); err != nil {
 		return HardwareSnapshot{}, err
 	}
-	result := HardwareSnapshot{Machines: wire.Machines, Computers: wire.Computers, Packages: wire.Packages, BuiltInFirmware: wire.BuiltInFirmware, SessionError: wire.SessionError, ExpansionSelection: wire.ExpansionSelection}
+	result := HardwareSnapshot{Machines: wire.Machines, Computers: wire.Computers, Packages: wire.Packages, BuiltInFirmware: wire.BuiltInFirmware, BIOSSizes: wire.BIOSSizes, SessionError: wire.SessionError, ExpansionSelection: wire.ExpansionSelection}
 	if result.Machines == nil {
 		result.Machines = []HardwareMachine{}
 	}

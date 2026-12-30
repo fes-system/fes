@@ -136,6 +136,20 @@ The clock source remains unchanged. The SMMUv3 changes described below are
 source-bound and default off. No timing, DMA translation or hardware qualification
 check is waived.
 
+## Bluetooth events through a USB hub
+
+The profile also patches the `dwc2` USB host driver. A Bluetooth adapter is a
+full speed device behind the board's high speed hub, so each packet needs a
+start split and then a complete split that fetches it. For interrupt endpoints
+the hub keeps the packet for a few microframes only. `dwc2` needs an interrupt
+handled within 125 us for each step, and when it is late the packet is gone.
+`btusb` then reads the following HCI events from the wrong place, and command
+replies or flow control credits go missing.
+
+The patched driver runs the adapter's HCI event endpoint with bulk splits,
+whose result the hub holds until it is fetched. A timer keeps the endpoint to
+its polling interval. Other interrupt endpoints are unchanged.
+
 ## Checked SDM containment candidate
 
 `--sdm-containment` explicitly enables `CONFIG_FES_DE25_SDM_CONTAINMENT`;

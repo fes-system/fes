@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,8 +72,17 @@ func TestTowerCartridgeLaunch(t *testing.T) {
 	cd.Descriptor.Firmware.Slots = cd.Descriptor.Firmware.Slots[:1]
 	cd.PackageID = "cd-only"
 	s.corePackages = directCDPackages{list: []corepackage.Inspection{cd}}
+	s.roots = nil
 	if s.PlatformLaunchable("32x") {
-		t.Fatal("no firmware configured")
+		t.Fatal("neither firmware nor a games folder is set")
+	}
+	// A games folder is enough: the launch names the boot ROMs that are missing.
+	s.roots = []catalog.Root{root}
+	if !s.PlatformLaunchable("32x") {
+		t.Fatal("32X unavailable with a games folder")
+	}
+	if media, _, err := s.readDirectCD(ctx, game.ID, port.Descriptor); err == nil || media != nil || !strings.Contains(err.Error(), "32x_g_bios.bin") {
+		t.Fatalf("launch without boot ROMs: %v", err)
 	}
 	s.misterBootROMs = map[string]string{"sega32xcart": firmware}
 	if !s.PlatformLaunchable("32x") || !protocol.IsDirectMediaPlatform("32x") {

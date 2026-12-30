@@ -19,7 +19,6 @@ version = 1
 [cores]
 "fes.menu" = ["cores/fes-menu", "cores/fes-splash"]
 "fes.pong" = ["cores/fes-pong"]
-"fes.coleco" = ["cores/fes-coleco"]
 "fes.pcxt-dos" = ["cores/fes-pcxt"]
 "fes.ramtest" = ["cores/fes-ramtest"]
 "fes.pc286" = ["cores/fes-pc286", "cores/fes-pc386/firmware/fes_at"]

@@ -55,10 +55,9 @@ of the current tree.
    #277). The repository-level `sources/misteross/toolchain.lock` also pins
    Mistral `8fcc4cb4` and nextpnr `9128800f`, deliberately before nextpnr
    #172. No registered OSS lock matches it.
-   The six registered OSS locks select newer nextpnr commits.
+   The five registered OSS locks select newer nextpnr commits.
    Atari ST pins `5fe55f3d` (nextpnr #276, #910). Menu pins
-   `1eecf877`, Pong pins `552ba246` (#887),
-   Spectrum pins `bd7a1c0d` (#1001) and Coleco pins `bec82e36`.
+   `1eecf877`, Pong pins `552ba246` (#887) and Spectrum pins `bd7a1c0d` (#1001).
    [C64](validation/2026-12-27-c64-timing-playbook/summary.md) and RAM
    Tester pin `219c260e`. RAM Tester's read-hold gate uses the AD20
    forwarder's early bound and the 0 pF late bounds from nextpnr #343. The ZX81 family, PC/XT and pc386
@@ -75,12 +74,12 @@ of the current tree.
 3. Registered M10K is synchronous. No core under `sources/misteross/cores`
    sets `CFG_ASYNC_READ(1)`. Do not reintroduce it.
 4. The Z80 product CPU is `fes_z80_nmos` at native cadence. `fes_z80_fast` is
-   a diagnostic variant. Coleco, ZX81 and Spectrum use the
+   a diagnostic variant. ZX81 and Spectrum use the
    shared NMOS variant. The C64 and the 1541 use the first-party
    `cpu6502`. The first-party 68000 is `m68000`. Atari ST uses it
    and new cores do too. The first-party 68EC020 is `m68020`, and its
-   FPU is `m68882`. Do not add a
-   third Z80 or 68000.
+   FPU is `m68882`. `fast68k` runs 68040 programs as fast as the DE25 allows and copies
+   no real part's timing. Do not add a third Z80 or 68000.
 5. One display pipeline: machine source, then an optional video part, then the
    shared display plane, then the HDMI pins. [The display pipeline](display-pipeline.md)
    is the design and lists which shells have each stage.
@@ -88,22 +87,19 @@ of the current tree.
      Pong and RAM test. The optimizer-generated
      scaler is that module. Do not force video parts onto these shells.
    - A machine shell that emits a raster source uses linked Direct/Scanlines
-     parts and does not own HDMI timing. Coleco native is the standard: no
-     built-in Direct fallback; a missing or invalid part blocks launch.
-     Atari ST's built-in Direct fallback is a migration aid, not the end state.
+     parts and does not own HDMI timing. The end state has no built-in Direct
+     fallback: a missing or invalid part blocks launch. Atari ST's built-in
+     fallback is a migration aid.
    - Launcher overlays and surrounds use `fes.video.session-display`, the
      shared `fes_display_plane` after the part. It is not a video part. The
-     ZX81 family, Spectrum models, C64 (PAL/NTSC), Coleco native and pc386 have
+     ZX81 family, Spectrum models, C64 (PAL/NTSC) and pc386 have
      it; each other shell moves in its own change.
    - Splash remains the pinned idle bitstream. Menu scanout does not replace
      it until its own acceptance gate.
 6. An external ROM uses a sealed ROM map. Format 3 is that shape: ZX81,
    C64, Spectrum and Atari ST. Format 4 carries more than
-   one ROM source. The factory Coleco package (`fes.coleco` 1.5.0) is format 4:
-   an 8 KiB BIOS at `0x0000-0x1fff` plus one exact 16 KiB cartridge, mirrored
-   at `0x8000`. Pad a shorter cart with `0xff`. Format 2 remains for ROM-less
-   packages. The Coleco MegaCart development producer also uses format 4. It
-   is not a third cartridge mechanism to copy.
+   one ROM source; no core here builds it today. Format 2 remains for ROM-less
+   packages.
 7. Functional identity is 2. Factory producers use audited per-producer source
    closures. A producer moved onto the shared lock adopts an audited closure
    in the same change if it does not have one.
@@ -116,7 +112,7 @@ of the current tree.
 The bootstrap image installs `fes.menu` only (#919, 20 October 2026).
 Playable offerings are catalog installations through the core library, and
 `config/core-library.toml` registers them with a standing: supported
-(`fes.pong`, `fes.zx81`, `fes.coleco`, `fes.ramtest`), experimental
+(`fes.pong`, `fes.zx81`, `fes.ramtest`), experimental
 (`fes.spectrum`, `fes.atari-st`, `fes.c64`,
 `fes.pcxt-dos`, `fes.pc386`).
 Registration is not acceptance, and no playable package is in the image.
@@ -128,7 +124,6 @@ are unchanged.
 | `fes.menu` | Idle scanout. Not a game. Splash is still the product idle fallback. | Current lock: `cores/fes-menu/toolchain.lock`. | No factory-image acceptance of this bitstream. |
 | `fes.pong` 1.1.0 | ROM-less game. Settings and best rally persist. The [10 Oct kit B load](validation/2026-10-10-optimizer-video-area.md) showed the field and Stop. | `cores/fes-pong/toolchain.lock`, single-PLL gate, optimizer scaler. | That note is a bounded video/Stop check, not gameplay or image acceptance. |
 | `fes.zx81` 2.0.0 | ZX81, ZX80, TS1000 and TS1500 by setting. Most complete 8-bit machine in the library: live `.p` tape, BASIC SAVE to a library cassette, session display. The registered Quartus package has no expansion socket until #1875; the advisory nextpnr shell keeps bus 2.0. The [2 Oct image diagnostic](validation/2026-10-02-zx81-session-display.md) showed cassette swap with BASIC kept. | `fes.computer` 1.1, `fes_z80_nmos`, sync M10K, shared display plane, format 3. Registered lock: `cores/fes-zx81/quartus.lock` (Quartus Lite). `cores/fes-zx81/toolchain.lock` is the advisory nextpnr lane and the ROM-database pin. | The 2 Oct note covers the earlier opaque plane and does not accept a shared-pin seal. The 1.6.0 display plane, physical keyboard, expansion and audio are not accepted. Completed SAVE images still need a stored library cassette. |
-| `fes.coleco` 1.5.0 | Reduced ColecoVision. Native video parts are mandatory. Optional SGM. An 8 KiB BIOS at `0x0000-0x1fff` plus one exact 16 KiB cartridge mirrored at `0x8000`, padded with `0xff`. Launcher overlay and surround through the session display. | `fes.application` 1.0, native video parts, shared display plane after the part, sync M10K, format 4. Current lock: `cores/fes-coleco/toolchain.lock`. | Shared NMOS Z80 awaits fresh timing and kit qualification. Not retail-complete. The 3 Oct note does not accept these bytes. The 1.4.0 display plane is not accepted on a kit. The BIOS and cartridge address map of 1.5.0 (archive DeanoC/fes#1120) booted the BIOS title screen and the Donkey Kong cartridge screen on kit A, as an overlay with no gameplay keys. |
 | `fes.spectrum` 1.0.0 | ZX Spectrum 48K, 128K/+2, +2A/+3 and Pentagon 128 by setting. Experimental library package (DE10 tier 1, v1 scope); no longer in the image. Bundled Amstrad ROMs cover 48K, 128K and +3 (`docs/bundled-firmware.md`); Pentagon firmware stays user-supplied. | `fes.computer` 1.1, `fes_z80_nmos` with ULA clock stretching, session display plane, turbo tape 2.0 played from HPS DDR port 1 (`fes_media_ddr`), snapshots, +3/TR-DOS disks, sync M10K, format 3. Current lock: `cores/fes-spectrum/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bd7a1c0d`). | The [8 Nov game acceptance](validation/2026-11-08-spectrum-game-acceptance/summary.md) (#1530) passed on kit B with the four one-model packages and does not accept this one (joysticks and 128K AY music exercised; Manic Miner key-collection remained inconclusive). Expansion remains untested on hardware; later seals need their own kit evidence. |
 | `fes.ramtest` 1.1.0 | SDRAM and HPS DDR tester. Supported library utility using the OSS 100 MHz variant; not in the bootstrap image. | Current lock: `cores/fes-ramtest/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bec82e36`). | The OSS 130 MHz package was removed; 100 MHz is the only sealed rate. No exact-image hardware acceptance. |
 | `fes.atari-st` 0.2.0 | Library standing experimental (DE10 tier 1, v1 scope); no longer in the image. GEM, mouse, writable geometry-aware disks, video parts and [8 Nov game acceptance](validation/2026-11-08-atari-st-main-package/summary.md) have passed on named artifacts. | Video parts, sync M10K, format 3. Current lock: `cores/fes-atari-st/toolchain.lock` (Yosys `a4f4f071`, nextpnr `5fe55f3d`). | Built-in Direct fallback remains; no session-display plane yet (in-play disk swap waits on #946). Borders, later demo sections, audio fidelity and release-package HIL (#1354) stay open. |
@@ -145,8 +140,8 @@ Splash is `sources/misteross/sealed/fes-splash.rbf`:
 
 What a person can use, with those evidence limits: ZX81, Spectrum, C64 (PAL),
 Atari ST, PC/XT and pc386 are the DE10 tier 1 machines (v1 ships the first
-four; PC/XT and pc386 are v2). Coleco is a held-back
-tier 2 candidate; Pong and RAM Tester are utilities/demos.
+four; PC/XT and pc386 are v2). Pong and RAM Tester are
+utilities/demos.
 
 ## Retirement order
 
@@ -181,7 +176,7 @@ Compared to the repository-level pin (Yosys `a4f4f071`, Mistral `8fcc4cb4`,
 nextpnr `9128800f`), the
 registered OSS locks pin newer nextpnr commits: Menu (`1eecf877`), Pong
 (`552ba246`), Atari ST (`5fe55f3d`,
-#910), Spectrum (`bd7a1c0d`), C64 / RAM Tester (`219c260e`) and Coleco (`bec82e36`).
+#910), Spectrum (`bd7a1c0d`) and C64 / RAM Tester (`219c260e`).
 Every toolchain lock pins that same Yosys. Registered DE10 ZX81-family, PC/XT
 and pc386 recipes select their `quartus.lock` (Quartus Lite 17.0.2), with
 ZX81's nextpnr lock (`1eecf877`) advisory and PC/XT's unregistered diagnostic
@@ -194,15 +189,14 @@ are shown in `config/core-recipes.toml`.
 | --- | --- | --- | --- |
 | 1 | `fes.c64` | `cores/fes-c64/toolchain.lock` (nextpnr `219c260e`, recorded pin `9128800f`) | The recorded CUDA package `1d599353eaef5502…` (build `6f865fddebe62184…`) predates the per-core lock layout. Supporting evidence: a HIP build of archive DeanoC/fes#749 head `8b713d5d5716f47bfbc58582957e77ade4878565` on the same commits (Yosys `5391eeb1`, Mistral `8fcc4cb4`, nextpnr `9128800f`), on Powerboat's RX 7900 XTX, package `22ecf46827b3f57b55f7b5e5187167c7177bf29dc931870721aba629639a9dbf`, build `4c90ff27c072d8fbfa81366f2bd7d9a1`, timing system 54.51/52.22, pixel 82.79/74.25, audio 215.33/12.29. The kit B HIL (archive DeanoC/fes#749) showed BASIC READY and clean video. The 6 Oct kit note does not accept the CUDA bytes. Keyboard transposition (archive DeanoC/fes#750) is unrelated. |
 | 2 | `fes.atari-st` | `cores/fes-atari-st/toolchain.lock` (nextpnr `5fe55f3d` since #910, own cache slot) | Factory. The October kit notes do not accept a shared-pin seal. |
-| 3 | `fes.coleco` | `cores/fes-coleco/toolchain.lock` (Yosys `a4f4f071`, nextpnr `bec82e36`: current main includes #296 and #299 and retains #289, #290 and #292, own cache slot) | Factory, cart fence, native video. `toolchains/coleco-expansion.lock` moved onto the shared pin with the socket diagnostic and is not a second selected lock. |
-| 4 | `fes.spectrum` | `cores/fes-spectrum/toolchain.lock` (nextpnr main `bd7a1c0d`) | Same multi-region cart support. The file started at the shared commits. |
-| 5 | `fes.zx81` | Registered: `cores/fes-zx81/quartus.lock` (Quartus Lite 17.0.2, no expansion socket until #1875). Advisory: `cores/fes-zx81/toolchain.lock` (nextpnr `1eecf877` since #936) | The advisory nextpnr shell keeps bus 2.0 and session display. The 2 Oct note does not accept a shared-pin seal. |
+| 3 | `fes.spectrum` | `cores/fes-spectrum/toolchain.lock` (nextpnr main `bd7a1c0d`) | Same multi-region cart support. The file started at the shared commits. |
+| 4 | `fes.zx81` | Registered: `cores/fes-zx81/quartus.lock` (Quartus Lite 17.0.2, no expansion socket until #1875). Advisory: `cores/fes-zx81/toolchain.lock` (nextpnr `1eecf877` since #936) | The advisory nextpnr shell keeps bus 2.0 and session display. The 2 Oct note does not accept a shared-pin seal. |
 
 The recipe `lock_path` selects each per-core file, and its producer
-authenticates that file. Pong, ZX81, RAM Tester and Coleco have moved
+authenticates that file. Pong, ZX81 and RAM Tester have moved
 their nextpnr pins forward under the per-pin timer tracker (#876). Atari ST
 uses nextpnr `5fe55f3d` for its F0/F1 boundary route-through map (#910). Spectrum uses `bd7a1c0d` and C64 uses `219c260e`.
-Both check the F0/F1 map from #276. Coleco uses `bec82e36` and the shared Yosys `a4f4f071`.
+Both check the F0/F1 map from #276.
 
 OSS never closed 130 MHz, and the 130 MHz OSS package and its timing
 diagnostic have been removed; `cores/fes-ramtest/toolchain.lock` now seals the
@@ -212,7 +206,7 @@ pin.
 
 ### 3. One Z80
 
-Coleco, ZX81 and Spectrum use `fes_z80_nmos`. Each machine
+ZX81 and Spectrum use `fes_z80_nmos`. Each machine
 needs separate timing and kit qualification.
 
 Preserve each machine's existing cadence and interrupt wiring. Do not switch
@@ -221,7 +215,7 @@ a product recipe to `fes_z80_fast` to make timing easier.
 ### 4. Display end state
 
 Remove the Atari ST built-in Direct fallback only after the factory path
-already requires the linked part, matching Coleco. An uncomposed ST shell
+already requires the linked part. An uncomposed ST shell
 then blocks launch.
 
 Do not retrofit video parts onto ZX81, Spectrum or C64
@@ -230,15 +224,7 @@ in the same change as a pin move or a CPU swap. Those shells still own
 shell. Adding the display plane to a shell is separate from adding a part
 socket.
 
-### 5. Coleco cartridge shape
-
-The factory Coleco recipe is format 4: an 8 KiB BIOS at `0x0000-0x1fff`, one
-exact 16 KiB cartridge mirrored at `0x8000` and one sealed map. Short carts
-are padded with `0xff`. The MegaCart development lane also uses format 4. It
-must not become a third cartridge interface that the image can select by
-accident.
-
-### 6. Image
+### 5. Image
 
 Do not add C64 to the factory image as a side
 effect of a pin move or a CPU swap. Promotion is its own acceptance gate.

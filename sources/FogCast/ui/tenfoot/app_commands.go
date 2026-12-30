@@ -247,7 +247,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			}
 			return
 		case CmdSearch, CmdDetails:
-			if a.sessionLiveMediaOfferedLocked() || (!a.roomDuringPlay && a.colecoCartridgeOfferedLocked()) {
+			if a.sessionLiveMediaOfferedLocked() || (!a.roomDuringPlay && a.cartridgeSwapOfferedLocked()) {
 				a.openTapePickerLocked()
 			}
 			return

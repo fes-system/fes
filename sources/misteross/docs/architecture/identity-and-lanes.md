@@ -4,7 +4,7 @@ Part of [Current build architecture](../architecture.md).
 
 ## Functional input identity
 
-Pong, ZX81 and Coleco use functional
+Pong and ZX81 use functional
 identity 2 exclusively. Both Python and CLI entrypoints default to 2 and reject
 other identity versions. Native oracle/diagnostic records without the design-v1
 policy retain their legacy identity semantics. Normal source-closed producers
@@ -13,8 +13,8 @@ fes.pcxt-dos and managed DE25 Dreamcast use design-v2 (below). Design-input
 changes receive new embedded IDs; packaging/toolchain-only changes retain the
 design ID. Existing artifacts and caches are never relabelled or deleted.
 ZX81, C64, Spectrum and Atari ST use format 3 to seal
-one ROM map. The factory Coleco package and its MegaCart development producer
-use format 4 for two ordered ROM sources and one sealed map. ROM-less producers
+one ROM map. Format 4 carries two ordered ROM sources and one sealed map; no
+core here builds it today. ROM-less producers
 keep format 2.
 The DE10 pc386 package carries an optional format-2 `source` table for its
 FES AT and Super VGA BIOS. The notice identifies the build's exact source
@@ -149,10 +149,7 @@ and must force-build every affected core before merge. No timing, seal or HIL
 gate is relaxed by the identity split.
 
 The package exporter and inspector also recognize format 4 with two ordered ROM
-requirements and one sealed map. The factory Coleco recipe selects
-`scripts/build_fes_coleco_socket_v2.py` with native video; it requires an exact
-8 KiB `coleco-bios` and 16 KiB `coleco-cart`. The Coleco MegaCart development
-producer (`scripts/build_fes_coleco_megacart.py`) also emits format 4. Which
+requirements and one sealed map. Which
 format a new core uses, and when an older format is retired, is
 [core alignment](../../../../docs/core-alignment.md).
 
@@ -233,7 +230,7 @@ KFD topology, kernel, executable bytes (including the Yosys ABC9 helper
 `yosys-abc`), dynamic-library bytes and installed tool support data. Missing
 ABC or required Intel ALM support files reject the functional lane.
 Only a single routing device is supported in this lane; use
-`--identity-version 2 --gpu-devices 0` for Coleco/ZX81, optionally with
+`--identity-version 2 --gpu-devices 0` for ZX81, optionally with
 `--best-fmax`, or `--identity-version 2 --gpu-device 0` for Pong. Those
 flags size or label the request. They do not pin the lease. Execution
 inputs are rechecked before sealing and their full description is retained in
@@ -262,7 +259,7 @@ table and a `cores/<core>/toolchain.lock`, and each lock pins its own
 nextpnr. Before a producer records its recipe or routes, `scripts/pnr_recipe.py`
 reads the authenticated binary's `--help` and matches the complete sorted CLI
 option-name set to a reviewed schema. The 96-option set has 56 recipe flags,
-the 105-option set has 65, and Coleco's current 107-option set has 67. Their
+the 105-option set has 65, and the 107-option set has 67. Their
 source declarations are in `common/kernel/command.cc` and `mistral/main.cc`.
 Schema lookup uses the option
 set, so a moving PR head remains eligible when its option set is unchanged.
@@ -284,7 +281,7 @@ from a newer pin.
 The 107-option schema adds `phase-related-harmonic-clocks` and
 `mistral-ff-reset-reference`, both explicitly defaulting off. The former enables
 phase-related harmonic clock analysis; the latter enables the bounded FF reset
-recovery reference. Neither option is sent for Coleco's default recipe.
+recovery reference. No default recipe sends either option.
 
 To register a nextpnr pin, compare the exact candidate commit with a classified
 ancestor. Compare `--help` from the candidate binary and audit option
@@ -309,16 +306,14 @@ The `0a253257` schema review is recorded in the
 
 Each lock resolves to the shared installs of the tools it pins. Menu and ZX81 pin
 nextpnr `1eecf877` (ZX81 fes#936; Menu moved when its blitter took DSP
-multipliers), Pong's lock pins `552ba246` (fes#887), and Coleco's pins Yosys `a4f4f071` with nextpnr `bec82e36`
-(current main includes #296 and #299, retaining #289, #290, #292); each
+multipliers), and Pong's lock pins `552ba246` (fes#887); each
 of those nextpnr pins is its own install. Atari ST (fes#910) pins nextpnr
 `5fe55f3d` for nextpnr #276's F0/F1 boundary `$ROUTETHRU` map. Spectrum and C64 pin
 nextpnr main `bd7a1c0d`, which contains #276 as merged and keeps that map.
-Coleco keeps the F0/F1 map on `bec82e36`. The nine
+The
 per-core locks that differ from `toolchain.lock` each have their own slot. The
 Atari ST video-part producer
-authenticates the ST lock and validates the same map. The Coleco development
-shell remains on `9128800f` and validates its C/D map. The other three
+authenticates the ST lock and validates the same map. The other
 per-core locks remain byte copies of `toolchain.lock` on nextpnr `9128800f`,
 so those cores share that slot.
 Placement seeds and weights, clock checks, routing mode, GPU binding,
@@ -576,20 +571,6 @@ single-PLL configuration and board ports.
 
 ### Shared application audio
 
-Coleco also declares `fes.audio.pcm-s16-stereo-48k` and capability bit 4.
-Its shared `fes_sn76489.sv` consumes a one-cycle write strobe, chip-clock enable
-and data byte; console address decoding stays in `coleco_machine.sv`. Three
-10-bit tone dividers and a TI 15-bit noise register feed a signed 16-bit mono
-mix with 2 dB attenuation steps, duplicated into stereo. The programmable
-interface follows the [TI SN76489AN data sheet](https://map.grauw.nl/resources/sound/texas_instruments_sn76489an.pdf).
-The level table and latch/data approach reuse an earlier Master System implementation
-from misteross commit `6f56a8f`; Coleco uses TI SN76489A noise feedback/output
-delay and a period-zero reload of 1024, following the hardware-verified
-[MAME chip implementation](https://github.com/mamedev/mame/blob/master/src/devices/sound/sn76496.cpp).
-A fractional enable produces an
-average 3,579,545 Hz chip clock from the 52.224 MHz system clock. This preserves
-audio pitch independently of the reduced machine's CPU/video cadence.
-
 `fes_audio_output.v` connects system-domain signed stereo samples to the
 existing audio-domain serializer. A request/acknowledge handshake captures and
 holds both words together; only handshake bits pass through synchronizers.
@@ -598,21 +579,11 @@ frame; the completed snapshot becomes a later output frame (bounded latency,
 not an audio FIFO). HOLD synchronizes into the audio domain and substitutes
 zero, while PLL unlock gates data immediately and resets framing. Transfer
 state survives lock loss to avoid interpreting a stale acknowledgement as a
-new sample. V11 reaches two qualified PLL sites, so Coleco uses a shared fractional
-417.792 MHz VCO for system 52.224 MHz (C8) and audio 12.288 MHz (C34), plus
-the separate video PLL. The shared `fes_z80_ce.sv` supplies Coleco
-with alternating CPU half-cycle enables at an exact average
-3,579,545 Hz, independently of the 52.224 MHz transport and reset. Its phase
-error stays below one system clock.
-The TMS9918 logical raster now uses its independent fractional 60 Hz enable.
-HDMI video timing stays 74.25 MHz and audio stays 48 kHz.
-The producer checks all three timing domains and each audio output pad before
-packaging.
+new sample.
 
-`make sim-fes-coleco-audio` checks tone periods, attenuation, noise, coherent
-asynchronous stereo transfer, serial padding, hold and lock loss. The existing
-machine tests execute Z80 PSG OUT instructions in both memory timing models.
-These are host simulations, not proof of audible HDMI output on a receiver.
+`make sim-fes-audio-output` checks coherent
+asynchronous stereo transfer, serial padding, hold and lock loss.
+This is a host simulation, not proof of audible HDMI output on a receiver.
 
 `cores/fes-common/rtl/fes_audio_i2s.v` consumes signed 16-bit stereo PCM in its
 12.288 MHz audio domain. It emits 3.072 MHz BCLK, 48 kHz LRCLK, 32-bit slots,
@@ -664,8 +635,7 @@ Registered FES producers select compiler pins from their corresponding
 commit and build configuration, not one per lock, so locks that pin the same
 Yosys or Verilator share it: Menu and ZX81 (nextpnr `1eecf877`), Pong
 (`552ba246`), Atari ST (`5fe55f3d`),
-Spectrum (`bd7a1c0d`), C64 and RAM Tester (`219c260e`) and Coleco (Yosys `a4f4f071` with nextpnr
-`bec82e36`) differ only in the installs those pins name.
+Spectrum (`bd7a1c0d`), and C64 and RAM Tester (`219c260e`) differ only in the installs those pins name.
 Producers select that cache only through an explicit `--cache-root` argument or the Make
 `CACHE_ROOT=` variable. Ambient `FES_TOOLCHAIN_CACHE_ROOT` is not a policy
 selector for registered producers. HIP (`gpu-router=HIP`,
@@ -681,10 +651,8 @@ GPU-router OFF for generic OSS experiments. `make toolchain` and
 forms; Make clears `MAKEFLAGS`/`MFLAGS` for those producer recipes. Omitting
 `--cache-root` / `CACHE_ROOT` selects the local HIP install that the
 producer's own `make toolchain-fes-<core>` target writes without a cache
-(`build/toolchain/fes-<core>`, or `build/toolchain/zx81-expansion` and
-`build/toolchain/fes-coleco-socket-v2`), so a core whose lock moves never reads
-another lock's tools. The
-Quartus Coleco recipe is oracle-only. The ZX81 family's Quartus Lite
+(`build/toolchain/fes-<core>`, or `build/toolchain/zx81-expansion`), so a core whose lock moves never reads
+another lock's tools. The ZX81 family's Quartus Lite
 recipe is its registered producer, and its nextpnr build is advisory. No
 Quartus recipe is a nextpnr fallback.
 For a shared cache, the same `CACHE_ROOT=/absolute/cache` spelling selects
@@ -860,7 +828,8 @@ splices BASIC into the programmed bitstream.
 
 The single-socket `expansion` Go path admits the versioned ZX81 full-height socket or
 the Coleco CPU-bus rectangle `(1769, 32, 2806, 1034)`, selected by the exact
-slot/map pair. A Coleco manifest may also declare
+slot/map pair. The Coleco side serves the published package; its core left
+this tree. A Coleco manifest may also declare
 `fes.coleco.response-boundary/4`: exactly two fixed shell-response CRAM
 coordinates and each cart bit's resulting value. The linker requires both
 bits to change as declared, applies them with the socket overlay and rejects
@@ -892,55 +861,22 @@ multi-socket cards.
 
 ### Video parts
 
-The native-pixel prototype is a separate internal fabric,
-`fes.fabric.video.native-pixels` 1.0. `coleco_native_video.v` emits one
-indexed4 active pixel after the registered VDP reads settle; it owns no frame
-RAM or HDMI timing. `fes_native_cdc.v` transfers a held token from the 52.224
-MHz machine clock to the 74.25 MHz output clock. It reports an overrun as an
-invalid token and retains the latest undelivered HOLD control. The generic
-`fes_native_video.v` owns packed double-buffer capture, complete-frame
-publication at output frame boundaries, centered 2x scaling, and optional
-scanlines. Its packed RAM read address is combinational; scanout registers the
-returned pixel and matching raster metadata. The separate PC/XT adapter uses
-three banks and registers both the packed address and each bank's local RAM
-read before bank/palette selection, with matching metadata latency.
-Source pauses repeat the last complete frame. HOLD keeps HDMI
-timing running, mutes RGB and aborts incoming/pending frames.
+The Coleco core that brought video parts in has left this tree. The linker, the
+runtime and FogCast still admit its two layouts for the published package.
 
-`make sim-fes-native-video` exercises the consumer and clock crossing;
-`make sim-fes-coleco-native` exercises the actual registered Coleco VDP source.
-`make synth-fes-native-video CACHE_ROOT=/absolute/cache` runs authenticated
-locked diagnostic synthesis of both effects, verifies 48 M10Ks and one RAM
-clock, and records source hashes/tool identity beneath
-`build/synth/fes-native-video/`. This accepts working-tree sources; it supplies
-no placement, timing, sealed-package or hardware evidence.
-The optional `FES_COLECO_NATIVE_VIDEO_DEV` top-level branch instantiates the
-native consumer inline, with `FES_NATIVE_SCANLINES` selecting its effect.
-The inline path remains a host simulation prototype. The separate native
-producer and admission path use the wider closed layout below;
-FES factory package selection uses that native layout. Native physical
-linking requires fresh exact-shell placement, containment and timing evidence;
-the raster reservation has only 16 M10Ks and cannot hold native frame capture. The
-[native contract](../../../mister-packages/docs/video-parts.md#native-active-pixels)
-defines token validation and the initial geometry/encoding. Future RGB,
-CRT and DDR profiles require separate implementation and evidence.
-
-The first video-parts layout is `fes.coleco-video.parts/1`. It reserves a
+The first layout is `fes.coleco-video.parts/1`. It reserves a
 Coleco bus 2.0 socket at placement columns 24–28, rows 1–19, and a video
 socket at columns 24–28, rows 23–38. Their half-open CRAM rectangles are
 `(1769,32,2806,1800)` and `(1769,1800,2806,3442)`. The video-socket
 shell declares optional `fes.fabric.video.raster-rgb888` 1.0; it retains the
 fixed-720p60 external interface and the base package's GP capabilities and
-BUILD_ID during composition. Select `video_socket=True` or `--video-socket`
-for this raster lane. The standalone producer default remains the CPU-only socket.
+BUILD_ID during composition.
 
 The native layout is `fes.coleco-native-video.parts/1`, selected by
 the optional `fes.fabric.video.native-pixels` 1.0 package marker. Its video map
 is `fes.coleco-native-video.socket/1`, at placement columns 5–38, rows 23–38,
 with the wider half-open CRAM fence `(124,1800,3906,3442)`. The CPU bus 2.0
-socket retains `(1769,32,2806,1800)`. The sealed native producer is selected by
-`native_video=True` or `--native-video-socket`; it cannot also select the raster
-socket. The native marker version fixes 256×192 TMS9918 Index4 source pixels.
+socket retains `(1769,32,2806,1800)`. The native marker version fixes 256×192 TMS9918 Index4 source pixels.
 The shell owns the source adapter, clock crossing, clocks and HDMI/audio
 delivery; a required direct or scanline video part owns frame capture and
 720p timing/output. A vacant native socket has no built-in output. The sealed
@@ -949,34 +885,14 @@ pins, reports a 512×384 picture at (384, 168), and declares required
 `fes.memory.hps-ddr`, `fes.video.session-display` and
 `fes.fabric.video.display-plane` 1.0. Direct and Scanlines stay inside the
 fence and do not see launcher pixels. These
-assets use the existing archive grammar and exact-shell bindings. FES selects
-this producer for factory publication; FogCast resolves the household preference
+assets use the existing archive grammar and exact-shell bindings. FogCast resolves the household preference
 against matching installed parts. A missing selected part cannot fall back to
 the vacant native shell. Older raster packages retain their existing behavior.
 
-The native shell tries the ten seeds `3,4,5,1,2,6,7,8,9,10` at HeAP timing
-weight 2000, then the same seeds at weight 1000 if needed. The bounded search
-stops at the first complete route meeting all three clock requirements, with a
-600-second limit per attempt. The CPU-only and raster variants retain their
-ten-seed, weight-2000 search. The ordered weights, mode, attempt budget and
-timeout enter the build identity; route evidence records the selected seed
-and weight. This fallback does not establish timing margin for a later build.
-
-The native producer proves every FF/RAM clock traces through only transparent
-buffers to the declared input buffer, then normalizes all clock pins to that
-boundary before frozen import. The locked importer reconnects every traced
-clock alias, including both ports of an SDP M10K.
-RAM modes, write enables and data paths remain identical. `cart-synth.json`
-retains the original synthesis output; the build summary binds both netlist
-hashes and clock-pin counts. Routed validation still requires every active
-part clock pin to use `pixel_clk` before a part can be published.
 Native composition checks every decoded CRAM bit against its exact rectangle
 and copies every in-fence change. It uses no legacy whole-column exclusions:
 those columns also contain real routing bits used by the wider native part.
-The producer independently requires its preview to match the entire routed
-CRAM, and the target Go linker applies the same strict rectangle. Frame CRCs
-are regenerated by the codecs. Existing raster/CPU composition policy remains
-unchanged.
+Frame CRCs are regenerated by the codecs.
 
 The [shared fabric contract](../../../mister-packages/docs/video-parts.md)
 defines RGB888, DE/HS/VS, pixel enable, start-of-frame, end-of-line, HOLD
@@ -987,14 +903,13 @@ entire raster word. A vacant socket selects the equally delayed machine
 raster; a linked direct or scanline part asserts response CE to select its
 output. Audio follows the existing machine path.
 
-`build_video_part.py` builds each part against the exact sealed shell,
+The core's own producer (`build_<family>_video_part.py`) builds each part against the exact sealed shell,
 adapting its public RTL interface to the compiler's packed cartridge ports.
 It checks timing, clock ownership, the original configuration header and
 every changed CRAM bit before publishing an archive. Pixel clock coverage
 anchors lie inside the video fence; CPU anchors remain frozen. Part outputs
 retain logic drivers through separate synthesis, avoiding input/output alias
-collapse during packed-port merge. This uses the locked Coleco compiler
-without a new compiler ABI.
+collapse during packed-port merge.
 
 `ComposePartsContext` requires one video part and permits one Coleco bus 2.0
 expansion. It validates both against the original shell, rejects duplicate
@@ -1042,7 +957,7 @@ A closed, faulted, unlocked or reset-held plane returns the machine word
 unchanged. Losing lock or missing a pixel while visible is a scanout fault.
 `make sim-fes-display-plane` checks exact passthrough, the blend at alpha 255,
 128, 64 and 0 (saturating), the fixed latency, lock/relock and fault return.
-The ZX81, Spectrum models and native Coleco shells currently use the plane;
+The ZX81 and Spectrum models currently use the plane;
 [the display pipeline](../../../../docs/display-pipeline.md) lists the other
 current and planned core paths.
 

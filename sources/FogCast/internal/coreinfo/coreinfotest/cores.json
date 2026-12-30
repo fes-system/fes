@@ -137,7 +137,6 @@
    "mark": "COLECO",
    "media": "Linked cartridge",
    "hint": "Select the cartridge ROM in system setup.",
-   "room": "example.coleco-arcade",
    "maker": "Coleco",
    "year": "1982"
   }
