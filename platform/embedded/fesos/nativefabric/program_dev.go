@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sort"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/atapicd"
@@ -1033,6 +1034,14 @@ func (t controllableProgramTarget) ClearLiveMedia(ctx context.Context, binding p
 	return t.Status(), nil
 }
 
+// The DE25 has 256 MiB of Go RAM including the image and runtime. Leave
+// room for display capture, network buffers and the return to MENU even when
+// the cartridge meets the separate container and FPGA SDRAM limits.
+func cartridgeFitsHeap(inUse uint64, size int64) bool {
+	const budget = 160 << 20
+	return size > 0 && size <= budget && inUse <= budget-uint64(size)
+}
+
 func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
@@ -1062,6 +1071,25 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if !binding.AcceptsSize(st, size) {
 		return st, protocol.DevelopmentMediaRequestError()
 	}
+	if !t.backend.cartridgeUpload.TryLock() {
+		return st, &protocol.APIError{Code: protocol.CodeBusy, Message: "cartridge upload in progress", Phase: "request"}
+	}
+	defer t.backend.cartridgeUpload.Unlock()
+	// Collect outside the delivery frame so even a failed transfer releases
+	// the entire cartridge before MENU capture or the next upload.
+	if size > maxDevAtapiCdRAMBytes {
+		runtime.GC()
+		var mem runtime.MemStats
+		runtime.ReadMemStats(&mem)
+		if !cartridgeFitsHeap(mem.HeapInuse, size) {
+			return st, &protocol.APIError{Code: protocol.CodeCacheFull, Message: "insufficient RAM to stage cartridge", Phase: "request"}
+		}
+		defer runtime.GC()
+	}
+	return t.deliverCartridge(ctx, size, r, binding, st, neoGeo)
+}
+
+func (t controllableProgramTarget) deliverCartridge(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding, st protocol.Status, neoGeo bool) (protocol.Status, *protocol.APIError) {
 	var data []byte
 	var err error
 	if size > maxDevAtapiCdRAMBytes {

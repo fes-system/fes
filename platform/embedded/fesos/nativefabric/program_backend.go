@@ -78,6 +78,7 @@ func (b *ProgramBackend) activePlay(v ProgramServiceStatus) programPlay {
 // normal package-admission profile. The service still preflights every load.
 // No filesystem access is needed to read the cached catalog while SD is held.
 type ProgramBackend struct {
+	cartridgeUpload sync.Mutex // bound staging memory before taking operation
 	operation       sync.Mutex
 	pollMu          sync.Mutex
 	pollDone        chan struct{}

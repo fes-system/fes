@@ -469,7 +469,9 @@ func (d *Driver) opDeadline(ctx context.Context, minTimeout time.Duration) time.
 }
 
 func (d *Driver) poll(ctx context.Context, deadline time.Time, phase string, fn func() (bool, error)) error {
-	last := d.limits.Now()
+	// GP usually acknowledges immediately. Only sample the clock for a
+	// pending poll. FileIO also checks the overall deadline at each block.
+	var last time.Time
 	for {
 		done, err := fn()
 		if err != nil {
@@ -482,7 +484,7 @@ func (d *Driver) poll(ctx context.Context, deadline time.Time, phase string, fn 
 			return err
 		}
 		now := d.limits.Now()
-		if now.Before(last) {
+		if !last.IsZero() && now.Before(last) {
 			return fmt.Errorf("%w: backwards clock during %s", computer.ErrLimit, phase)
 		}
 		if !now.Before(deadline) {
@@ -632,7 +634,12 @@ func (d *Driver) exchange(ctx context.Context, target uint8, req []uint16, deadl
 	default:
 		return nil, fmt.Errorf("%w: unknown GP target %d", ErrProtocol, target)
 	}
-	resp := make([]uint16, 0, len(req))
+	// FileIO is write-only. Check both ACK edges but avoid a second
+	// cartridge worth of short-lived reply buffers.
+	var resp []uint16
+	if target != targetFileIO {
+		resp = make([]uint16, 0, len(req))
+	}
 	if err := withBatch(d.io, func(io IO) error {
 		original := d.gpo
 		selected := (original &^ ownedGpoMask) | selectMask
@@ -657,7 +664,9 @@ func (d *Driver) exchange(ctx context.Context, target uint8, req []uint16, deadl
 				observed, err = awaitAck(true)
 			}
 			if err == nil {
-				resp = append(resp, uint16(observed))
+				if target != targetFileIO {
+					resp = append(resp, uint16(observed))
+				}
 				err = d.writeGPO(ctx, io, low, deadline)
 			}
 			if err == nil {

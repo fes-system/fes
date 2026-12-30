@@ -917,3 +917,10 @@ func TestCartridgeSessionSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestCartridgeHeapBudget(t *testing.T) {
+	if !cartridgeFitsHeap(64<<20, 96<<20) || cartridgeFitsHeap(64<<20, 96<<20+1) ||
+		cartridgeFitsHeap(161<<20, 1) || cartridgeFitsHeap(0, 161<<20) {
+		t.Fatal("cartridge staging did not preserve MENU and capture headroom")
+	}
+}
