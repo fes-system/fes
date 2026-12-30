@@ -543,6 +543,27 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             with self.subTest(old=old), self.assertRaises(BuildError):
                 bank.topology(self.reports)
 
+    def test_split_enable_mapping_keeps_twenty_direct_reset_loads(self):
+        path = self.reports / 'topology.tsv'
+        data = bank.PORT_BRIDGE + 'wr_reg_writedata'
+        rows = [line for line in path.read_text().splitlines()
+                if not line.startswith(f'out\t{bank.PORT}[1]\t{data}')]
+        direct = (0, 1, 2, 3, 4, 6, 9, 10, 12, 13, 14, 15, 17, 20, 21, 23, 24, 25, 28, 30)
+        rows.extend(f'out\t{bank.PORT}[1]\t{data}[{bit}]' for bit in direct)
+        for bit, (lanes, copies) in bank.PORT_SPLIT_ENABLE_GROUPS.items():
+            src = f'{data}[{bit}]~ENA_dff'
+            rows.append(f'out\t{bank.PORT}[1]\t{src}')
+            rows.extend(f'enable\t{src}\t{n}' for n in bank.enable_consumers(bit, lanes, copies))
+        original = '\n'.join(rows) + '\n'
+        path.write_text(original)
+        bank.topology(self.reports)
+        for old, new in (('wr_reg_writedata[21]\n', 'wr_reg_writedata[22]\n'),
+                         ('cmd_writedata[29]~DUPLICATE', 'cmd_writedata[30]~DUPLICATE'),
+                         ('wr_reg_writedata[31]~.comb', 'wr_reg_writedata[30]~.comb')):
+            path.write_text(original.replace(old, new))
+            with self.subTest(old=old), self.assertRaises(BuildError):
+                bank.topology(self.reports)
+
     def test_require_timed_representatives_and_correct_release_types(self):
         report = self.reports / 'paths.tsv'
         original = report.read_text()
