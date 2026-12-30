@@ -167,7 +167,7 @@ func (a *App) refreshTapePickerRootsLocked(status string) {
 }
 
 func (a *App) corePickerPurposeLocked() string {
-	if strings.HasPrefix(a.coreLibrary.PickID, "rom:") {
+	if strings.HasPrefix(a.coreLibrary.PickID, "rom:") || a.coreLibrary.HardwareMode == biosFileMode {
 		return "bios"
 	}
 	return "media"

@@ -10,7 +10,7 @@ import (
 )
 
 func TestSortBIOSFolderKnowsWhoseBIOSEachFolderHolds(t *testing.T) {
-	root := planTree(t, "PSX/scph5501.bin", "Neo Geo/sp-s2.sp1", "Sinclair/ZX81/zx81.rom", "C64/C64 Forever/kernal.rom",
+	root := filesTree(t, "PSX/scph5501.bin", "Neo Geo/sp-s2.sp1", "Sinclair/ZX81/zx81.rom", "C64/C64 Forever/kernal.rom",
 		"PC Engine CD/syscard3.pce", "Genesis/32x_m_bios.bin", "NES/disksys.rom", "FDS/disksys.rom", "Unheard Of/x.bin", ".hidden/PSX/x.bin", "loose.bin")
 	got, err := SortBIOSFolder(root, os.ReadDir)
 	if err != nil {

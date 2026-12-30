@@ -248,7 +248,7 @@ func (a *App) configureCatalogService(opts Options) {
 			}
 			var firstErr error
 			if a.coreInfo != nil {
-				firstErr = a.coreInfo.Unchoose(coreID)
+				firstErr = a.coreInfo.Uninstalled(coreID)
 			}
 			for _, pkgID := range pkgIDs {
 				err := a.client.RemoveTargetCorePackage(ctx, pkgID)
@@ -309,6 +309,11 @@ func (a *App) configureCatalogService(opts Options) {
 		searchOverrides := append([]string(nil), opts.CatalogFolderSearchRoots...)
 		adapter.DetectFolders = func(ctx context.Context, system string, suggested []string, extensions []string) ([]rooms.CatalogFolderMatch, error) {
 			return a.detectSuggestedCoreFolders(ctx, system, suggested, extensions, searchOverrides)
+		}
+		if opts.KitHost {
+			adapter.DetectFolders = func(ctx context.Context, system string, _, _ []string) ([]rooms.CatalogFolderMatch, error) {
+				return a.placedCoreFolders(ctx, system)
+			}
 		}
 		adapter.AddFolder = func(ctx context.Context, system, path string) error {
 			return a.addSuggestedCoreFolder(ctx, system, path)
@@ -522,6 +527,29 @@ func (c *catalogSourcesAdapter) persistLocked() error {
 	return saveCatalogSources(c.sourcesPath, c.mgr.Sources())
 }
 
+// placedCoreFolders is a system's folders in the games places. The host
+// knows them already, so no disk or share is read for it. One that is not in
+// the library is one the player took out.
+func (a *App) placedCoreFolders(ctx context.Context, system string) ([]rooms.CatalogFolderMatch, error) {
+	places, err := a.client.GamesPlaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []rooms.CatalogFolderMatch
+	for _, place := range places.Places {
+		for _, match := range place.Systems {
+			if match.System != system || match.Files == 0 {
+				continue
+			}
+			path := filepath.Join(place.Path, filepath.FromSlash(match.Path))
+			out = append(out, rooms.CatalogFolderMatch{Path: path, Label: settingsFolderPlace(path), System: system,
+				GameCount: match.Files, AlreadyAdded: match.RootID != ""})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].GameCount > out[j].GameCount })
+	return out, nil
+}
+
 func (a *App) detectSuggestedCoreFolders(ctx context.Context, system string, suggested []string, extensions []string, searchOverrides []string) ([]rooms.CatalogFolderMatch, error) {
 	if a == nil || a.client == nil || a.client.paired {
 		return nil, nil
@@ -608,6 +636,8 @@ func (a *App) addSuggestedCoreFolder(ctx context.Context, system, path string) e
 			System: system,
 			Root:   cleanPath,
 		},
+		// Answer once saved: the scan of a big share takes minutes.
+		ScanInBackground: true,
 	})
 	if err != nil {
 		return err

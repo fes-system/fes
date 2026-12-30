@@ -76,7 +76,27 @@ function on_resume()
   count_games()
 end
 
-function update() F.update() end
+-- Setup goes on while the games folders are still being read, so the page
+-- follows the scan: a system says how far it is, and the counts are read
+-- again when it ends.
+local scan_due, scan_running = 0, false
+local function watch_scan()
+  if library == nil or library.scan_status == nil or room.time < scan_due then return end
+  scan_due = math.huge
+  library.scan_status(function(scan, err)
+    if err or not scan then return end
+    local ended = scan_running and not scan.running
+    scan_running = scan.running == true
+    if scan_running then scan_due = room.time + 3 end
+    if scan_running or ended then F.library_scan(scan) end
+    if ended then on_resume() end
+  end)
+end
+
+function update()
+  F.update()
+  watch_scan()
+end
 
 function on_input(cmd)
   if cmd == "left" or cmd == "up" then

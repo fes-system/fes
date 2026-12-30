@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -182,52 +181,3 @@ func TestLibraryScanAndSuggestionsRoutes(t *testing.T) {
 }
 
 var _ = catalog.Root{}
-
-type folderPlanFakeService struct {
-	launcherService
-	gotRoot string
-	err     error
-}
-
-func (s *folderPlanFakeService) PlanGamesFolder(_ context.Context, root string) (fogcast.GamesFolderPlan, error) {
-	s.gotRoot = root
-	if s.err != nil {
-		return fogcast.GamesFolderPlan{}, s.err
-	}
-	return fogcast.GamesFolderPlan{Root: root, Unplaced: 3, Systems: []fogcast.GamesFolderPlanned{
-		{System: protocol.SystemNES, Path: root + "/NES", RelPath: "NES", GameCount: 12},
-	}}, nil
-}
-
-func (s *folderPlanFakeService) PlanFilesSeen(root string) (int, bool) {
-	return 1698, root == "/media/usb0/games"
-}
-
-func TestGamesFolderPlanRoute(t *testing.T) {
-	service := &folderPlanFakeService{}
-	handler := hostapi.New(service)
-	got := serve(t, handler, http.MethodGet, "/api/v1/library/folder-plan?root=%2Fmedia%2Fusb0%2Fgames")
-	if got.Code != http.StatusOK || service.gotRoot != "/media/usb0/games" {
-		t.Fatalf("plan = %d %s (root %q)", got.Code, got.Body.String(), service.gotRoot)
-	}
-	var plan fogcast.GamesFolderPlan
-	if err := json.Unmarshal(got.Body.Bytes(), &plan); err != nil || plan.Unplaced != 3 || len(plan.Systems) != 1 || plan.Systems[0].GameCount != 12 {
-		t.Fatalf("plan body = %s (%v)", got.Body.String(), err)
-	}
-	for _, path := range []string{"/api/v1/library/folder-plan", "/api/v1/library/folder-plan?root=", "/api/v1/library/folder-plan?root=/a&root=/b", "/api/v1/library/folder-plan?root=/a&system=nes"} {
-		if rec := serve(t, handler, http.MethodGet, path); rec.Code != http.StatusBadRequest {
-			t.Fatalf("%s = %d", path, rec.Code)
-		}
-	}
-	progress := serve(t, handler, http.MethodGet, "/api/v1/library/folder-plan/progress?root=/media/usb0/games")
-	if progress.Code != http.StatusOK || strings.TrimSpace(progress.Body.String()) != `{"files":1698,"running":true}` {
-		t.Fatalf("progress = %d %s", progress.Code, progress.Body.String())
-	}
-	if rec := serve(t, handler, http.MethodGet, "/api/v1/library/folder-plan/progress"); rec.Code != http.StatusBadRequest {
-		t.Fatalf("progress without a folder = %d", rec.Code)
-	}
-	service.err = &protocol.APIError{Code: protocol.CodeSourceUnavailable}
-	if rec := serve(t, handler, http.MethodGet, "/api/v1/library/folder-plan?root=/gone"); rec.Code != http.StatusNotFound {
-		t.Fatalf("missing folder = %d", rec.Code)
-	}
-}

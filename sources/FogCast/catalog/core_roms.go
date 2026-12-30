@@ -32,6 +32,21 @@ func (s *Store) CoreEntryROM(ctx context.Context, gameID, romID string) (CoreEnt
 	return result, err
 }
 
+// CoreFirmware is the media last chosen for romID, sourceSize bytes long, in
+// any title of coreID, or "". The rowid orders the choices: selectCoreEntryROM
+// writes a changed choice as a new row.
+func (s *Store) CoreFirmware(ctx context.Context, coreID, romID string, sourceSize int64) (string, error) {
+	var mediaID string
+	err := s.db.QueryRowContext(ctx, `SELECT r.media_id FROM core_entry_roms r
+		JOIN core_entries e ON e.game_id = r.game_id
+		WHERE e.core_id = ? AND r.rom_id = ? AND r.source_size = ?
+		ORDER BY r.rowid DESC LIMIT 1`, coreID, romID, sourceSize).Scan(&mediaID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return mediaID, err
+}
+
 // SelectCoreEntryROM binds an existing immutable binary to an exact package and
 // named requirement. The expected digest prevents overwriting concurrent edits.
 func (s *Store) SelectCoreEntryROM(ctx context.Context, gameID, packageID, romID string, sourceSize int64, expected, mediaID string) (CoreEntryROM, error) {
@@ -91,6 +106,12 @@ func (s *Store) selectCoreEntryROM(ctx context.Context, gameID, packageID, romID
 		}
 		if media.Size != sourceSize {
 			return CoreEntryROM{}, ErrInvalidCoreROM
+		}
+		if current != "" && current != mediaID {
+			// A new row makes this the core's latest choice (CoreFirmware).
+			if _, err = tx.ExecContext(ctx, `DELETE FROM core_entry_roms WHERE game_id=? AND rom_id=?`, gameID, romID); err != nil {
+				return CoreEntryROM{}, err
+			}
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO core_entry_roms(game_id,package_id,rom_id,media_id,source_size) VALUES(?,?,?,?,?) ON CONFLICT(game_id,rom_id) DO UPDATE SET package_id=excluded.package_id,media_id=excluded.media_id,source_size=excluded.source_size`, gameID, packageID, romID, mediaID, sourceSize)
 		result = CoreEntryROM{GameID: gameID, PackageID: packageID, ROMID: romID, MediaID: mediaID, SourceSize: sourceSize}

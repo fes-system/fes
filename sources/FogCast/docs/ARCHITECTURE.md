@@ -981,6 +981,8 @@ Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
 A game with more than 1,000 files in one folder takes minutes to start, so its
 image gives AmigaDOS enough buffers for that folder and says on the screen that
 it is loading.
+The A4000 with FES's fast 680x0 (`fes.amiga-4000-fast`) refuses them: with a
+68040 WHDLoad needs Commodore's `68040.library`, which the image doesn't have.
 WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
 BIOS folder, loose or in their archives (`WHDLoad_usr.lha`, `skick346.lha`). The
 same files always give the same image, so a game keeps its entry and its saves;
@@ -2607,7 +2609,12 @@ as the computer on its own. The model's titles come from `library.window`
 window, read as the list scrolls; at most six windows are kept, around the
 focus. The count is the window's total, so a model with any number of titles
 lists and counts all of them. X jumps the list to the next letter that has
-titles, from the window's `letter_offsets`. The list reopens on the place
+titles, from the window's `letter_offsets`. A search (the field over a list
+longer than the screen, or Search games in the Y menu) reads the same windows
+with `q`, so it covers every title, not only the rows read. While its results
+show, the room holds `room.modal`, so B clears the search, except over a
+running game. `stdlib/search_keys.lua` holds the on-screen keys' layout and
+edits for Home and this view. The list reopens on the place
 and game last chosen for the model. A row's second line is worked out
 when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
@@ -2995,7 +3002,14 @@ theme, draw on the same `retro` grid through the stdlib `setup` module, and rout
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
-`letter_offsets` every `library.window` page returns; Search on GAMES reads
+`letter_offsets` every `library.window` page returns; the shelf reads
+`library.window` in blocks of 60 games, one at a time, holds the rows around
+the page shown and reads ahead three pages the way the player turns, so a page
+turn draws from the rows held, and a game not read yet is a blank tile
+published as unresolved. A block that no longer holds the page shown is
+cancelled for one that does, a failed one is asked again after 2 s, and one
+that reports another total rereads the shelf. `library.releases` for the page
+shown is asked once the player has stopped turning for 0.25 s; Search on GAMES reads
 `library.window{q = text}`, and Game info's X sets a favourite through
 `library.set_favorite`). Room text entry: while a room has called
 `room.text_input(true)`, `App.textEntryOpenLocked` is true (unless a launcher
@@ -4351,7 +4365,14 @@ unchanged ready health does not poll inventory. Suspended Home rooms refresh
 both sources when resumed, preserving their instance and selection. Core and
 local cartridge selections are resolved into host
 catalog entries through `POST /api/v1/library/local-core-entry`, then use the
-host session launch and Stop paths. Every request names the installed package.
+host session launch and Stop paths. Every request names the installed packages
+to try (`package_ids`), best first. The host uses the first that takes the
+game's file (`Service.KitHostEntryFrom`): a WHDLoad game skips an Amiga with
+Kickstart 1.3, for example. Play offers every installed core of the game's
+system, with the one highlighted in Game Info's Play on list first; a system
+page offers only its chosen model. A refusal shows in the launch box; for a
+WHDLoad game it names an installed Amiga that can start it, or else the one to
+install.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image or loads a
 tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
@@ -4372,7 +4393,9 @@ rows by `system`, not core entries) and starts the focused one on the chosen mod
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
 that core's package. If tenfoot does not know that core yet (it was installed
 after tenfoot last read its inventory), that Start reads the inventory again
-and then starts the game; a refusal shows in the view's footer. A
+and then starts the game. A refusal shows in the launch box with the host's
+reason, where retry prepares the same game from the same core packages again;
+with no room open it shows in the status line. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
 read, as after a Get More update) makes tenfoot read the kit inventory and
 prepare the entry once more, in the same press, with the package that core
@@ -4643,8 +4666,11 @@ Engine's. `SystemBIOSFolders` gives each system's folders: the card and USB
 drives before shares, and in each the games folders' own `BIOS` before shared
 ones. A file lying directly in a shared folder counts only when a slot names
 it or its contents are a known PlayStation, Mega CD or System Card image. The
-folders on shares are listed in the background and that list is used for 30 s;
-a launch waits at most 5 s for it, then goes on with the card's own files.
+folders on shares are listed in the background and that list is used for 30 s.
+A menu waits at most 5 s for it, then goes on with the card's own files. A game
+that still lacks its firmware waits for the same read until 30 s after it
+began, and then takes the firmware last chosen for that core (`catalog.CoreFirmware`). The
+launch box asks for a file only when neither has one.
 
 When several files fit, the host looks inside them (`fogcast/bios_choice.go`).
 A PlayStation or Mega CD game gets the BIOS of its disc's region
@@ -4654,6 +4680,10 @@ own `BIOS` that FES does not recognise is used as it is. PC Engine CD games
 get System Card 3 before 2 and 1. The BIOS is part of a Mega CD disc's
 identity, so another BIOS means another set of saves. `GET
 /api/v1/library/bios-folders?system=` (host-local) lists a system's folders;
+`GET /api/v1/library/bios` lists the BIOS files the installed cores take with
+the ones found, and `reading` while shares are still being listed; `PUT
+/api/v1/library/bios?core=&name=` keeps a file the player picked on the TV as
+the part it is, by name, then size, then what is missing;
 the firmware picker searches them too, ZIPs included, and the games page
 shows what they hold where the system's own folder has nothing.
 
@@ -5079,8 +5109,8 @@ release-plan scopes and board-specific acceptance are independent of this
 visibility.
 **Show all cores**, available through Settings, `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1`, adds the remaining families in catalog
-presentation order. A held-back core the player installed from Get More is
-listed without it. The host Library remains complete in either scope.
+presentation order. A held-back core that is installed is listed
+without it. The host Library remains complete in either scope.
 
 The families and their per-core copy (mark, model, media hints, drive,
 facts) come from each installed core's saved catalog entry: Tenfoot passes
@@ -5096,6 +5126,12 @@ icon (a kit with no catalog store, or before the download) draws its mark.
 A presentation without a `mark` (MiSTer ports have none yet) gets the core
 id's short name, upper-cased and at most four letters (`mister.nes` reads NES),
 as `families.extra_cores` already does. The system view repaints its machine panel when that icon arrives.
+
+A family has one tile until two or more of its models are installed; then each
+installed model has its own, with or without games, named by its catalog label
+and opening the system view on that model (`families.installed_models`, read
+from the `kit.cores` shelf). The models share their games, so each tile shows
+the family's count. A reload keeps the tiles until the shelf has answered.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
@@ -7202,10 +7238,10 @@ index names none of the offered cores, so that card keeps listing every core.
 
 Home, recents, the core library and rooms opened without Show all cores ask
 these entries which cores to list (`coreinfo.Store.Listed`): a core whose saved
-entry says `v1` or `v2` (`Released`), and a held-back core the player installed
-from Get More, whose entry has `chosen` set. Update all and
-`RecordInstalledCores` keep `chosen` as it is and never set it; removing the
-core clears it. Install, removal and refresh each change an entry in one step
+entry says `v1` or `v2` (`Released`), and a held-back core that is installed, whose entry
+has `installed` set. An install sets it, `RecordInstalledCores` sets it for
+every installed core that has an entry, and removing the core clears it.
+Install, removal and refresh each change an entry in one step
 (`Store.Update`), and a refresh leaves an entry alone when an install or
 removal wrote it meanwhile. FesOS keeps the same rule in `nativecatalog`. A
 core with no entry is held back. A Tenfoot with no catalog store (no preferences directory, or a FesOS
@@ -7349,9 +7385,11 @@ over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 `catalog-sources.json` (protecting `org.fes.official` and
 `org.fes.experimental`). For host-backed sessions (`!client.paired`),
 `RoomsAdapter` also implements `rooms.CatalogFolderOnboarding` (`catalog.detect_folders`
-and `catalog.add_folder`), scanning local search roots via `systems.MatchSuggestedFolders`
-and prompting in `example.catalog` (`Get More`) when a newly installed core transitions to
-`ready` to register the detected folder atomically via `PATCH /api/v1/library/settings`
+and `catalog.add_folder`) for `example.catalog` (`Get More`) when a newly installed core
+transitions to `ready`. On a kit the folders are the ones the host matched in its games
+places (`placedCoreFolders`), elsewhere `systems.MatchSuggestedFolders` scans local search
+roots. The room says which of them the library has already, and prompts for another, such
+as one the player took out, to register it atomically via `PATCH /api/v1/library/settings`
 (`add_library`). Both Tenfoot folder onboarding (`addSuggestedCoreFolder`) and the
 kit LAN content page (`ContentPage.systemFolder`) use `add_library` serialized under
 `fogcast.Service`'s library-settings lock instead of read-modify-writing the full
@@ -7392,7 +7430,8 @@ Embedded
 `atari-st`, `c64`, `amiga`, `pcxt`) as browse/scan platforms (`LaunchSystem: ""`,
 `FolderAlias: ""`) with canonical MiSTer/FES aliases in `extraFolderAliases` and
 `systems.ComputerFamilies`. `catalog.Scanner.ScanWithProgress` streams
-`ScanProgress` events during root traversal without holding SQLite write locks,
+`ScanProgress` events during root traversal, holding SQLite write locks only for
+short saves,
 and `catalog.RootReport.Unrecognised` counts non-hidden, non-symlink regular
 files whose extensions match neither `.zip`, the configured system's extensions,
 nor companion files referenced by `.cue`/`.gdi` sheets. `fogcast.Service`
@@ -7409,6 +7448,24 @@ library as it was leaves it. Home reads it through `library.scan_status` every
 3 s while it is open and rereads its lists when it moves, so games uploaded from
 the games page appear without leaving Home.
 
+The scan status has `listing` and `listing_files` while a games place is listed for
+the first time. Folders may still turn up there, so Home and the system view say
+that FES is looking for games, not `No games yet`.
+
+The scanner saves a folder's new and changed games while it reads it
+(`catalog/scanner_save.go`): first after about a second, then at intervals that
+double up to 15 s, and once more when a scan is stopped or fails, so the next
+one does not open those files again. Such a save only adds and updates; games a
+folder no longer has are marked missing once it is read to the end. Each save
+moves `library_revision`. Arcade and Model 3 folders are saved whole at the
+end, because which of their files are games is only known then. A file that
+could not be read is tried again at every scan; other reasons for leaving a
+file out hold until the file changes. While folders are read, Home reads its
+games list again and counts again only the systems the scan found games for;
+the core screen and setup's last page say that FES is looking, with the files
+read so far, instead of `No games yet`, and an empty core screen lists the first
+games as they are saved and all of them when its folders are done.
+
 Library settings and scans have separate admissions, so saving settings never
 waits for a scan (`fogcast/library_scan_scope.go`). A save that changes the
 games folders scans only the folders that were added, moved or given another
@@ -7419,11 +7476,72 @@ folders the stopped scan had not finished are read after it, in the same scan
 generation. The folder-watch poll gives way the same way and reads its folders
 at its next poll. Until one scan has succeeded, every folder is still owed a
 scan. The report and status keep the last result of folders a scan leaves out.
+A share's folder listing carries every file's size and date, so the mount
+answers for those files from it for 30 s (`internal/sharemount/listing_cache.go`);
+it asks the server about a file no listing names, or one opened since.
 The scanner lists a folder by names and types only (`catalog/scanner_listing.go`)
 and looks up just the files it takes: `os.Root` listings look up every entry,
 one round trip a file on a network share.
+On a network share it opens eight files at once (`catalog/scanner_ahead.go`),
+in no fixed order, so the games saved while a folder is read come in the order
+they were settled. There it doesn't open a game file that is not an archive: its
+name and size are all a scan keeps, and starting the game opens and checks it.
 
-`GET /api/v1/library/folder-plan?root=<folder>` (`PlanGamesFolder`, also host-local, `hostclient.PlanGamesFolder`) sorts one games folder holding many systems without changing anything (`systems.PlanFolder`): a folder itself named for a system (one of its folder aliases) is that system's folder; otherwise each system's folders by its folder aliases, as suggestions match them (`sameFolder` ignores case, spaces, hyphens and a maker's name in front, so `Neo Geo` and `Sony - PlayStation` match; a system may have several folders, directly in the folder or in its `Games` or `ROMs`; when all are in `Games`, the rest of the folder is not looked through), then loose files by a file type only one system reads, which plan the root itself as that system's games folder (`loose`). Archives (`.zip`, `.7z`) and types several systems read count as `unplaced` unless a folder name places them; files of a type no system reads count as `unknown` (papers and pictures kept beside games left out), and `left_types` names up to three of the commonest types among both, so the games screen can say why a folder gave no games; a `BIOS` folder, hidden entries and links are skipped, and the walk outside matched folders stops after 20,000 entries. Each folder is listed once, and a plan has no time limit while the folder keeps answering: `GET /api/v1/library/folder-plan/progress?root=<folder>` (`hostclient.PlanFilesSeen`) gives the number of files seen so far. When one listing or lookup gives no answer for 25 s, or the caller ends its request, the host lists no more: the plan then covers what was read, says `timed_out`, and never plans a whole root. `hostclient.PlanGamesFolder` waits until the plan answers or its context ends. Adding the planned folders is the caller's job, with the library settings route. File servers for network-share games folders: `GET /api/v1/library/shares` (`internal/hostapi/library_shares.go`, host-local) listens for about two seconds for `_smb._tcp` mDNS answers and NetBIOS node status answers to a broadcast for `*` (`internal/smbdiscover`), merged by IPv4 address with the name each gave; `POST /api/v1/library/shares/list` `{address, username, password, domain}` lists a server's folder shares (not names ending in `$`, printers or pipes) for that account, an empty username being the guest account, and keeps no password (`hostclient.FindShareServers`, `ListShares`). Network-share games folders (`internal/sharemount`, `fogcast/network_shares.go`): a kit host mounts each remembered SMB share read-only through FUSE at `/run/fogcast/shares/<id>`, so scanning and game starts read ordinary files. It calls mount(2) itself on `/dev/fuse` (no fusermount, no kernel SMB client), keeps one SMB session per share and opens a new one when it breaks, mounts without READDIRPLUS (otherwise the kernel looks up every file a listing names, one SMB call each), and makes the folder only while mounted, so a scan of an unmounted share marks its roots offline instead of finding them empty. The shares and their passwords live in `/run/fogcast/fesdata3/network-shares/shares.json` (0600, FESDATA3 keeps permissions); these are kit-mode facts, not config keys, so an older host still reads the config. At start and every minute after, the host mounts the remembered shares that are not mounted and rescans after each. DE25 cards made before the kernel had FUSE built in have no `/dev/fuse`; kit software updates never change the kernel, so `GET /api/v1/library/network-shares` reports `supported: false` there and adding a share answers 501 `NETWORK_SHARES_UNSUPPORTED`. Host-local routes: `GET /api/v1/library/network-shares`, `POST` `{server, share, username, password, domain}` (mounts first, remembers only on success: 201, 403 `SHARE_LOGIN_FAILED`, 502 `SOURCE_UNAVAILABLE`), `DELETE /api/v1/library/network-shares/{id}` (games folders inside stay and show offline). `hostclient.ListNetworkShares`, `AddNetworkShare`, `RemoveNetworkShare`. USB games drives (`internal/usbgames`, `fogcast/usb_games.go`): a kit host remembers the USB volumes (by UUID) chosen for games in `/run/fogcast/fesdata3/usb-games/drives.json` and, looking every 5 s with the storage package's `lsblk` discovery, mounts each read-only at `/run/fogcast/usb/<uuid>` while it is plugged in (a volume the BIOS & media browser already mounted is bound there too, so games folders keep one path); a drive pulled out is unmounted lazily and its folder removed, so a scan marks its roots offline, and one plugged back in is mounted again and the library rescans. Host-local routes: `GET /api/v1/library/usb-drives` (plugged-in drives and games drives), `POST /api/v1/library/usb-drives/{id}` (mount and remember, 201; 404 when not plugged in), `DELETE /api/v1/library/usb-drives/{id}`, and `GET /api/v1/library/browse?path=<folder>`, which lists a folder's folders with how many folders and files each holds directly (hidden entries left out, counts stop at 5000; `usable` is how many of the files FES can sort into a system: a type some system reads, or a zip in a folder named for a system, itself or above it) so the TV can walk to a games folder with a pad; it counts eight folders at a time for up to 20 s, then lists the rest `uncounted` (a share answers each count a few round trips later), and `hostclient.BrowseGamesFolder` waits up to the launch timeout (60 s); it answers only inside the card's games folder, the share and USB mount folders and `/run/fogcast/drives` (400 elsewhere, links included). All answer 501 on a host that is not a kit. `hostclient.USBGameDrives`, `UseUSBGameDrive`, `ForgetUSBGameDrive`, `BrowseGamesFolder`. In `ui/rooms`,
+It also lists folders before the walk reaches them, eight at a time and up to 64
+ahead (`catalog/scanner_folders_ahead.go`), since a disc library has a folder for
+each game. Such a library is walked twice; the listings of the first walk, up to
+50,000 entries, serve the second.
+
+Games places (`fogcast/games_places.go`) are folders the player gives FES once: a
+drive, a share, or a folder on one, with any number of systems in it. On a kit the
+card's games folder is always one. The API host lists every place at start, when a
+share or drive is mounted, and at each `POST /api/v1/library/scan`, and keeps
+the library's games folders in step: a matched folder is added under an id made
+from its system and path, and one that FES added and that holds no more games goes.
+Folders the player added stay, and ones the player took out of the library are not
+added again. While a place is being listed, folders matched by name are added after
+a second and then at doubling intervals up to 15 s. Only a place read to the end
+takes folders away; one that fails, or is empty where it held folders before, is
+`offline`, keeps its games, and is tried again after a minute, then at doubling
+intervals up to half an hour. Listing waits while a performance test has the kit.
+The places, the folders FES added and those left out are in `places.json`, and the
+last whole listing of each place in `index.json`, both in
+`/run/fogcast/fesdata3/games-places` on a kit and `games-places` beside the catalog
+elsewhere. At start that listing is matched first, so a new version of FES that
+knows another system or file type adds its folders before the place is read, or
+while it is away. On a kit without a place of the player's own, each folder that
+holds several of its games folders becomes one, once (`adopted` in `places.json`):
+it was set up before there were places.
+`GET /api/v1/library/places` gives each place's state, files,
+matched systems, the folders left (`left`, with their commonest file types) and
+those of systems without a core (`no_core`), and in `offers` the folders that hold
+several of the player's own games folders; `POST {path}` adds a place and
+`DELETE ?path=` removes one with the folders FES added from it (host-local;
+`hostclient.GamesPlaces`, `AddGamesPlace`, `RemoveGamesPlace`).
+
+The player overrides that per system or folder. `PUT
+/api/v1/library/places/systems/{system}` `{automatic: false}` makes a system's
+folders the player's own to pick: the ones FES added stay, none are added, and the
+system is in the answer's `chosen`; `true` adds what the places hold again, also
+folders taken out before. `POST /api/v1/library/places/ignore` `{path}` leaves a
+folder out for every system, and `POST /api/v1/library/places/scan` `{path}` lists
+one place again and scans the games folders in it. All three answer with the places
+(`hostclient.SetGamesFoldersAutomatic`, `IgnoreGamesFolder`, `ScanGamesPlace`). A
+folder the player ignored or gave a system is no longer in `left`.
+
+A place is listed eight folders at a time into a `systems.FolderIndex`, the number
+of files of each type per folder (`internal/systems/folder_index.go`); hidden
+folders, links, BIOS, Manuals, Saves and folders of systems without a core are not
+entered. `FileSorter.MatchFolders` (`internal/systems/match.go`) sorts it. A folder
+named for a system at any depth is that system's, with all below it; a folder
+further down named for another system is that one's only when it holds files that
+only the inner system reads, or lies directly inside with zips and a name longer
+than three letters, since titles and initials often equal a system's name. Outside
+those, a type only one system reads (`.nes`) matches the lowest folder that holds all
+such files, unless the scan of it would also read zips or shared types there. A
+scan leaves the other games folders inside a folder out, and hidden folders.
+
+File servers for network-share games folders: `GET /api/v1/library/shares` (`internal/hostapi/library_shares.go`, host-local) listens for about two seconds for `_smb._tcp` mDNS answers and NetBIOS node status answers to a broadcast for `*` (`internal/smbdiscover`), merged by IPv4 address with the name each gave; `POST /api/v1/library/shares/list` `{address, username, password, domain}` lists a server's folder shares (not names ending in `$`, printers or pipes) for that account, an empty username being the guest account, and keeps no password (`hostclient.FindShareServers`, `ListShares`). Network-share games folders (`internal/sharemount`, `fogcast/network_shares.go`): a kit host mounts each remembered SMB share read-only through FUSE at `/run/fogcast/shares/<id>`, so scanning and game starts read ordinary files. It calls mount(2) itself on `/dev/fuse` (no fusermount, no kernel SMB client), keeps one SMB session per share and opens a new one when it breaks, mounts without READDIRPLUS (otherwise the kernel looks up every file a listing names, one SMB call each), and makes the folder only while mounted, so a scan of an unmounted share marks its roots offline instead of finding them empty. The shares and their passwords live in `/run/fogcast/fesdata3/network-shares/shares.json` (0600, FESDATA3 keeps permissions); these are kit-mode facts, not config keys, so an older host still reads the config. At start and every minute after, the host mounts the remembered shares that are not mounted and rescans after each. DE25 cards made before the kernel had FUSE built in have no `/dev/fuse`; kit software updates never change the kernel, so `GET /api/v1/library/network-shares` reports `supported: false` there and adding a share answers 501 `NETWORK_SHARES_UNSUPPORTED`. Host-local routes: `GET /api/v1/library/network-shares`, `POST` `{server, share, username, password, domain}` (mounts first, remembers only on success: 201, 403 `SHARE_LOGIN_FAILED`, 502 `SOURCE_UNAVAILABLE`), `DELETE /api/v1/library/network-shares/{id}` (games folders inside stay and show offline). `hostclient.ListNetworkShares`, `AddNetworkShare`, `RemoveNetworkShare`. USB games drives (`internal/usbgames`, `fogcast/usb_games.go`): a kit host remembers the USB volumes (by UUID) chosen for games in `/run/fogcast/fesdata3/usb-games/drives.json` and, looking every 5 s with the storage package's `lsblk` discovery, mounts each read-only at `/run/fogcast/usb/<uuid>` while it is plugged in (a volume the BIOS & media browser already mounted is bound there too, so games folders keep one path); a drive pulled out is unmounted lazily and its folder removed, so a scan marks its roots offline, and one plugged back in is mounted again and the library rescans. Host-local routes: `GET /api/v1/library/usb-drives` (plugged-in drives and games drives), `POST /api/v1/library/usb-drives/{id}` (mount and remember, 201; 404 when not plugged in), `DELETE /api/v1/library/usb-drives/{id}`, and `GET /api/v1/library/browse?path=<folder>`, which lists a folder's folders with how many folders each holds directly and how many files it and all folders below it hold (hidden entries and `BIOS` folders left out; `no_core` names a well-known system FES has no core for, such as a PlayStation 3 folder, which is not counted below its own level and has nothing `usable`; `usable` is how many of the files FES can sort into a system: a type some system reads, or a zip in a folder named for a system, itself or above it) so the TV can walk to a games folder with a pad; it lists eight folders at a time (`fogcast/browse_counts.go`), all the shown ones first: those not listed within 20 s are `uncounted`, and after 3 s it goes no deeper and marks a folder it has not counted whole with `more`, so its counts are the least it holds (a share answers each listing a few round trips later), and `hostclient.BrowseGamesFolder` waits up to the launch timeout (60 s); it answers only inside the card's games folder, the share and USB mount folders and `/run/fogcast/drives` (400 elsewhere, links included). All answer 501 on a host that is not a kit. `hostclient.USBGameDrives`, `UseUSBGameDrive`, `ForgetUSBGameDrive`, `BrowseGamesFolder`. In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,
 `library.save_folders`, `library.start_scan`, and `library.scan_status`, used by
 the built-in first-run room `example.setup-folders` (the guided path's Games
@@ -7432,22 +7550,23 @@ step in `ui/tenfoot/setup.go` `setupSteps`, after `start` and before
 implemented by Tenfoot's `roomServices` over the host-local routes above)
 adds `library.network_shares`, `library.find_servers`, `library.list_shares`
 (a server that refuses the account answers `{login_needed = true}` rather
-than an error), `library.usb_drives`, `library.browse` and
-`library.plan_folder` (no time limit; `library.plan_progress` gives the files
-seen so far, which the room shows, and `library.cancel_plan()`, B in the room,
-or opening another folder stops it and the host stops listing), and the
-writes `library.add_share` and `library.use_usb`, accepted only from that
-same built-in room. The launcher saves the planned folders with
-`scan_in_background` on `PATCH /api/v1/library/settings`, so the host
-answers once saved and the room follows the scan's progress; suggestions
-never search above a games folder on a network share.
+than an error), `library.usb_drives`, `library.browse` and `library.places`, and the writes
+`library.add_share`, `library.use_usb` and `library.add_place`, accepted only
+from that same built-in room. A place is `ready` only once the folders found
+in it are in the library and their scan has started, so the room follows
+`library.places` and then `library.scan_status` until neither has work left.
+`library.save_folders` saves with `scan_in_background` on
+`PATCH /api/v1/library/settings`, so the host answers once saved;
+suggestions never search above a games folder on a network share.
 `room.qr(text)` (`ui/rooms/api_qr.go`, `rsc.io/qr`) returns a QR code's
 modules as rows of `0`/`1` for the room to draw. The room shows three cards
 (the games page with its QR code, address, PIN and the games found so far;
 the found file servers and added shares; the USB drives), a folder picker
-that sorts the picked folder with `library.plan_folder` and saves the
-planned system folders, on-screen keys for a share's address or login,
-and a Found screen of games per system marked Ready or Needs the core.
+that makes the picked folder a games place (a system's folder picked for
+Change folder is saved as it is), a button for the first folder in `offers`,
+on-screen keys for a share's address or login, a screen with the files seen
+and games found so far (Continue and B both leave FES to it), and a Found screen of games per
+system marked Ready or Needs the core, with what FES could not use and why.
 Its "Not now" runs the `setup_skip_systems` launcher action, which goes on
 past Pick your systems. The
 `library.save_folders` write is accepted only from that compiled-in example
@@ -7458,15 +7577,24 @@ its own host settings path. The allowlisted `"games_folders"` launcher action
 (`ui/rooms/destination.go`,
 `ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
 (`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
-`on_resume()` on close; that action focuses the first folder of the system
-the Found screen row names. Settings › Games folders opens on **Add games**,
+`on_resume()` on close. Opened for a system (`openRoomGamesFoldersLocked`), from
+the Found screen's row or with `library.games_folders(systems)` from the system
+view's menu and its empty games list, it shows that system alone: who picks its
+folders (Automatic, or only the player), its folders, the ones FES found but does
+not use, and **Add a folder**, which opens the games screen with only
+`replace_system` set. Settings › Games folders opens on **Add games**,
 which opens the same `example.setup-folders` room over Home outside setup
 (`room.setup.id` empty, so the header names the screen instead of the setup
 tabs and `room.setup_status()` is kept fresh for the games page address and
 PIN). Outside setup its Skip and Continue buttons become **Done**, the
 allowlisted `"games_places_done"` launcher action, and Found screen rows
 publish no destination; Done and B both close the room and reopen Settings ›
-Games folders on Add games. Below Add games, one row per folder FES reads,
+Games folders on Add games. Below Add games come the games places
+(`ui/tenfoot/settings_places.go`), each with its systems and files and the choices
+Rescan and Remove, a row for each folder in `offers`, and up to eight folders FES
+could not sort, most files first, to give a system or ignore. The page reads the
+places every second while one is being listed, otherwise every five, and reads the
+games folders again when FES changed them. Then one row per folder FES reads,
 named by its place (this FES's card under `/media/fat/games`, a network share
 under `/run/fogcast/shares`, a USB drive under `/run/fogcast/usb`) with the
 scan's word on that folder (matched by root id). A on a folder shows its

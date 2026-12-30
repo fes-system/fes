@@ -60,7 +60,7 @@ Tiers are derived from role and media signals in the JSON and an owned-RTL activ
 
 ## Release scope
 
-The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. A held-back core that the player installs from Get More is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.
+The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. A held-back core that is installed is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.
 
 - **v1:** none in fes; the v1 families are in their own repositories
 - **v2:** `fes.pcxt-dos`, `fes.pc386`

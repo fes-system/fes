@@ -769,7 +769,7 @@ struct CapturedAudioChunk {
 struct CapturedFrame {
 	Error error;
 	std::string source;         // "raw", "display", or "menu"
-	std::string capture_format; // "fvc1", "fv56", "fvi1", "fv24", or "bgrx8888"
+	std::string capture_format; // "fvc1", "fv56", "fvi1", "fv24", "fvd1", or "bgrx8888"
 	std::uint32_t width = 0;
 	std::uint32_t height = 0;
 	std::uint32_t stride = 0;   // width * 3 (packed rgb24)

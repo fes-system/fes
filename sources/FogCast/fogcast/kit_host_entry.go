@@ -24,6 +24,53 @@ import (
 // kit host imports a local cartridge into its library.
 const maxLocalCartridgeBytes = 8 << 20
 
+// KitHostEntryFrom is KitHostEntry on the first of packageIDs that can start
+// the game. The launcher lists the installed cores that play the game's system,
+// with the player's choice first; only the host knows which of them take the
+// game's file. When none does, the first says why.
+func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gameID string) (catalog.CoreEntry, error) {
+	if len(packageIDs) == 0 {
+		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+	}
+	packageID := packageIDs[0]
+	if len(packageIDs) > 1 && gameID != "" {
+		game, err := s.Game(ctx, gameID)
+		if err != nil {
+			return catalog.CoreEntry{}, err
+		}
+		for _, id := range packageIDs {
+			// A package that can't be read must not stop the others.
+			pkg, err := s.installedCoreInspection(ctx, id)
+			if err == nil && takesFolderGame(pkg.Descriptor, game) {
+				packageID = id
+				break
+			}
+		}
+	}
+	return s.KitHostEntry(ctx, packageID, gameID)
+}
+
+// takesFolderGame reports whether the package takes the kind of file that a
+// scanned game is.
+func takesFolderGame(descriptor corepackage.Descriptor, game catalog.Game) bool {
+	if game.System == protocol.AmigaCD32Platform {
+		return protocol.StartsFromCD(descriptor)
+	}
+	if corepackage.TakesCartridge(descriptor) {
+		return true
+	}
+	name := game.RelativePath
+	if game.Kind == catalog.SourceKindZIP {
+		name = strings.ReplaceAll(game.Fingerprint.ZIPMember, `\`, "/")
+	}
+	extension := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
+	if game.System == amigaSystem && isWHDLoadPackage(extension) {
+		return runsWHDLoad(descriptor)
+	}
+	_, ok := protocol.FolderMediaFor(descriptor, extension)
+	return ok
+}
+
 // KitHostEntry resolves a kit-local package and an optional scanned cartridge
 // for it into a durable host entry. The caller supplies identities, never file
 // paths, and picks the package: the launcher knows which installed core plays
@@ -379,8 +426,9 @@ func (s *Service) importPrepared(ctx context.Context, prepared *romsource.Prepar
 // games page puts a package's firmware file: the first plain file there of
 // exactly the firmware's size, and for an Amiga the Kickstart that starts the
 // model, zipped or not (amigaFirmware). An entry that has firmware, or a package with
-// bundled firmware, keeps what it has. With no such file the entry asks for
-// one when it starts, as before.
+// bundled firmware, keeps what it has. With no such file the entry gets the
+// firmware the player last chose for the same core, and with none it asks for
+// a file when it starts.
 func (s *Service) kitHostFolderFirmware(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, system protocol.System) error {
 	req := descriptor.ROM
 	if system == "" || req == nil || req.Role != protocol.FirmwareRole || req.SourceSize < 1 {
@@ -393,35 +441,50 @@ func (s *Service) kitHostFolderFirmware(ctx context.Context, entry catalog.CoreE
 	if err != nil || current.MediaID != "" {
 		return err
 	}
+	mediaID, ok := s.folderFirmware(ctx, entry.CoreID, system, req.SourceSize)
+	if !ok && s.awaitShareBIOS(ctx) {
+		mediaID, ok = s.folderFirmware(ctx, entry.CoreID, system, req.SourceSize)
+	}
+	if !ok {
+		// The player chose a file for another game on this machine before.
+		store, isStore := s.catalog.(interface {
+			CoreFirmware(context.Context, string, string, int64) (string, error)
+		})
+		if !isStore {
+			return nil
+		}
+		if mediaID, err = store.CoreFirmware(ctx, entry.CoreID, req.ID, req.SourceSize); err != nil || mediaID == "" {
+			return err
+		}
+	}
+	_, err = s.SelectCoreEntryROM(ctx, entry.GameID, entry.PackageID, req.ID, "", mediaID)
+	return err
+}
+
+// folderFirmware stores the firmware of size bytes that coreID takes from the
+// BIOS folders of system as core media.
+func (s *Service) folderFirmware(ctx context.Context, coreID string, system protocol.System, size int64) (string, bool) {
 	dirs := s.SystemBIOSFolders(system)
-	if own, ok := amigaKickstartsFor(entry.CoreID); ok {
-		for _, rom := range amigaFirmware(own, dirs, req.SourceSize) {
+	if own, ok := amigaKickstartsFor(coreID); ok {
+		for _, rom := range amigaFirmware(own, dirs, size) {
 			data, err := rom.data()
 			if err != nil {
 				continue
 			}
-			media, _, err := s.ImportCoreMedia(ctx, rom.size, bytes.NewReader(data))
-			if err != nil {
-				continue
+			if media, _, err := s.ImportCoreMedia(ctx, rom.size, bytes.NewReader(data)); err == nil {
+				return media.MediaID, true
 			}
-			_, err = s.SelectCoreEntryROM(ctx, entry.GameID, entry.PackageID, req.ID, "", media.MediaID)
-			return err
 		}
-		return nil
+		return "", false
 	}
-	var files []string
 	for _, dir := range dirs {
-		files = append(files, sizedBIOSFiles(dir, []int64{req.SourceSize})...)
-	}
-	for _, path := range files {
-		mediaID, ok := s.importBIOSFile(ctx, path, req.SourceSize)
-		if !ok {
-			continue
+		for _, path := range sizedBIOSFiles(dir, []int64{size}) {
+			if mediaID, ok := s.importBIOSFile(ctx, path, size); ok {
+				return mediaID, true
+			}
 		}
-		_, err := s.SelectCoreEntryROM(ctx, entry.GameID, entry.PackageID, req.ID, "", mediaID)
-		return err
 	}
-	return nil
+	return "", false
 }
 
 // importBIOSFile stores path, which must still be size bytes, as core media.

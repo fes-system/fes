@@ -375,10 +375,6 @@ func (f *fakeUpdatesCatalogSvc) InstallCore(_ context.Context, sourceID, coreID 
 	return job, nil
 }
 
-func (f *fakeUpdatesCatalogSvc) UpdateCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
-	return f.InstallCore(ctx, sourceID, coreID)
-}
-
 func (f *fakeUpdatesCatalogSvc) RemoveCore(_ context.Context, _ string) error { return nil }
 
 func (f *fakeUpdatesCatalogSvc) InstallRoom(_ context.Context, sourceID, roomID string) (rooms.CatalogJobItem, error) {
@@ -1172,6 +1168,13 @@ func TestUpdateAllSaysWhatItLeavesOut(t *testing.T) {
 	app.osImage = fakeOSImage{}
 	app.mu.Unlock()
 	openUpdatesSection(t, app, "update-all")
+	// Opening the section asks for both views; an answer that comes later
+	// would replace the ones set below.
+	waitSnapshot(t, app, func(Snapshot) bool {
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		return app.kitSoftwareHaveView && app.osImageHaveView
+	})
 
 	for _, tc := range []struct{ name, software, image, want string }{
 		{"current", "current", "current", "It doesn't update FES software or the system image"},

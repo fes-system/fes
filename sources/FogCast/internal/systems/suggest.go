@@ -64,6 +64,36 @@ var extraFolderAliases = map[protocol.System][]string{
 	"pcxt":                         {"PCXT", "PC DOS", "MS-DOS", "DOS", "AO486"},
 }
 
+// noCoreFolders are the folder names of well-known systems that are too
+// large for FES's boards, by label. Collections hold them beside the systems
+// FES plays, and some of their file types (an .iso) are ones FES reads.
+var noCoreFolders = map[string][]string{
+	"PlayStation 2":    {"PS2", "PlayStation 2"},
+	"PlayStation 3":    {"PS3", "PlayStation 3"},
+	"PlayStation 4":    {"PS4", "PlayStation 4"},
+	"PlayStation Vita": {"PSVita", "PS Vita", "PlayStation Vita"},
+	"Nintendo 3DS":     {"3DS", "Nintendo 3DS"},
+	"GameCube":         {"GameCube", "GC", "NGC"},
+	"Wii":              {"Wii"},
+	"Wii U":            {"Wii U"},
+	"Switch":           {"Switch"},
+	"Xbox":             {"Xbox", "Microsoft Xbox"},
+	"Xbox 360":         {"Xbox 360", "Microsoft Xbox 360"},
+}
+
+// NoCoreSystem names the system a folder called name is for when it is a
+// well-known one that FES has no core for, and is "" otherwise.
+func NoCoreSystem(name string) string {
+	for label, folders := range noCoreFolders {
+		for _, folder := range folders {
+			if sameFolder(name, folder) {
+				return label
+			}
+		}
+	}
+	return ""
+}
+
 // makerPrefixes are the makers that collections put before a system's name
 // ("Sony PlayStation", "Nintendo - Game Boy").
 var makerPrefixes = []string{"nintendo", "sega", "sony", "atari", "commodore", "sinclair", "snk", "nec", "bandai", "mattel", "coleco"}
@@ -207,51 +237,32 @@ func MatchExistingFolders(rootDir string, system protocol.System, extra []string
 	return matched
 }
 
+// listOnce keeps the listings of one search: every alias looks through the
+// same few folders.
+type listOnce map[string][]os.DirEntry
+
+func (l listOnce) ReadDir(dir string) ([]os.DirEntry, error) {
+	if entries, ok := l[dir]; ok {
+		return entries, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err == nil {
+		l[dir] = entries
+	}
+	return entries, err
+}
+
 // MatchSuggestedFolders inspects rootDir for existing immediate and nested
 // directories (including MiSTer-style games/<folder> layouts and caller-supplied
 // relative paths in extra) matching system case-insensitively, counting
 // matching game files up to maxCount.
 func MatchSuggestedFolders(rootDir string, system protocol.System, extra []string, extensions []string, maxCount int) []FolderMatch {
-	return matchSuggestedFolders(listOnce{osFolders{}, map[string][]os.DirEntry{}}, rootDir, system, extra, extensions, maxCount)
-}
-
-// folderReader lists folders and looks up paths. PlanFolder passes one that
-// reads each folder once and stops waiting when its time runs out;
-// MatchSuggestedFolders reads the disk directly.
-type folderReader interface {
-	ReadDir(dir string) ([]os.DirEntry, error)
-	Stat(path string) (os.FileInfo, error)
-}
-
-type osFolders struct{}
-
-func (osFolders) ReadDir(dir string) ([]os.DirEntry, error) { return os.ReadDir(dir) }
-func (osFolders) Stat(path string) (os.FileInfo, error)     { return os.Stat(path) }
-
-// listOnce keeps the listings of one search: every alias looks through the
-// same few folders.
-type listOnce struct {
-	folderReader
-	listed map[string][]os.DirEntry
-}
-
-func (l listOnce) ReadDir(dir string) ([]os.DirEntry, error) {
-	if entries, ok := l.listed[dir]; ok {
-		return entries, nil
-	}
-	entries, err := l.folderReader.ReadDir(dir)
-	if err == nil {
-		l.listed[dir] = entries
-	}
-	return entries, err
-}
-
-func matchSuggestedFolders(fsys folderReader, rootDir string, system protocol.System, extra []string, extensions []string, maxCount int) []FolderMatch {
+	listed := listOnce{}
 	rootDir = strings.TrimSpace(rootDir)
 	if rootDir == "" {
 		return nil
 	}
-	rootInfo, err := fsys.Stat(rootDir)
+	rootInfo, err := os.Stat(rootDir)
 	if err != nil || !rootInfo.IsDir() {
 		return nil
 	}
@@ -268,7 +279,7 @@ func matchSuggestedFolders(fsys folderReader, rootDir string, system protocol.Sy
 	var seenInfos []os.FileInfo
 	seenPaths := make(map[string]struct{})
 	for _, segments := range candidates {
-		for _, found := range resolveRelDirs(fsys, rootDir, segments) {
+		for _, found := range resolveRelDirs(listed, rootDir, segments) {
 			if _, dup := seenPaths[found.path]; dup {
 				continue
 			}
@@ -280,7 +291,7 @@ func matchSuggestedFolders(fsys folderReader, rootDir string, system protocol.Sy
 			matches = append(matches, FolderMatch{
 				Path:      found.path,
 				RelPath:   found.rel,
-				GameCount: countMatchingGames(fsys, found.path, extSet, maxCount, 0),
+				GameCount: countMatchingGames(listed, found.path, extSet, maxCount, 0),
 			})
 		}
 	}
@@ -362,12 +373,12 @@ type relDir struct {
 // resolveRelDirs lists the folders under rootDir that segments name, however
 // they are spelled (sameFolder): both "Neo Geo" and "NeoGeo" when both are
 // there. Links are not followed, and hidden folders don't count.
-func resolveRelDirs(fsys folderReader, rootDir string, segments []string) []relDir {
+func resolveRelDirs(listed listOnce, rootDir string, segments []string) []relDir {
 	dirs := []relDir{{path: filepath.Clean(rootDir)}}
 	for _, segment := range segments {
 		var next []relDir
 		for _, dir := range dirs {
-			entries, err := fsys.ReadDir(dir.path)
+			entries, err := listed.ReadDir(dir.path)
 			if err != nil {
 				continue
 			}
@@ -381,7 +392,7 @@ func resolveRelDirs(fsys folderReader, rootDir string, segments []string) []relD
 	}
 	out := dirs[:0]
 	for _, dir := range dirs {
-		if info, err := fsys.Stat(dir.path); err == nil && info.IsDir() {
+		if info, err := os.Stat(dir.path); err == nil && info.IsDir() {
 			dir.info = info
 			out = append(out, dir)
 		}
@@ -410,11 +421,11 @@ func normalizeExtensions(extensions []string) map[string]struct{} {
 	return out
 }
 
-func countMatchingGames(fsys folderReader, dir string, extSet map[string]struct{}, maxCount, depth int) int {
+func countMatchingGames(listed listOnce, dir string, extSet map[string]struct{}, maxCount, depth int) int {
 	if maxCount <= 0 {
 		return 0
 	}
-	entries, err := fsys.ReadDir(dir)
+	entries, err := listed.ReadDir(dir)
 	if err != nil {
 		return 0
 	}
@@ -426,7 +437,7 @@ func countMatchingGames(fsys folderReader, dir string, extSet map[string]struct{
 		}
 		if e.IsDir() {
 			if depth < 2 {
-				count += countMatchingGames(fsys, filepath.Join(dir, name), extSet, maxCount-count, depth+1)
+				count += countMatchingGames(listed, filepath.Join(dir, name), extSet, maxCount-count, depth+1)
 				if count >= maxCount {
 					return maxCount
 				}

@@ -597,14 +597,22 @@ func (a *App) knownGameLocked(id string) (hostclient.Game, bool) {
 	return a.room.CachedGame(id)
 }
 
-// setErrorFrom puts err in the launch box: the host's own words when the
-// host refused the request, without "host API 400 CODE: ", else err's text.
+// hostWords is the host's own message when the host refused the request,
+// without "host API 400 CODE: ", else err's text.
+func hostWords(err error) string {
+	var hostErr *hostclient.HTTPStatusError
+	if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
+		return strings.TrimSpace(hostErr.Message)
+	}
+	return err.Error()
+}
+
+// setErrorFrom puts err in the launch box, in hostWords.
 func (l *LaunchSnapshot) setErrorFrom(err error) {
-	l.ErrorMessage = err.Error()
+	l.ErrorMessage = hostWords(err)
 	var hostErr *hostclient.HTTPStatusError
 	if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
 		l.HTTPStatus = hostErr.StatusCode
 		l.ErrorCode = hostErr.Code
-		l.ErrorMessage = strings.TrimSpace(hostErr.Message)
 	}
 }

@@ -140,7 +140,7 @@ func TestAmigaFirmwareTakesTheModelsKickstart(t *testing.T) {
 }
 
 func TestEveryAmigaModelHasItsKickstart(t *testing.T) {
-	for _, coreID := range []string{"fes.amiga", "fes.amiga-500plus", "fes.amiga-600", "fes.amiga-1200", "fes.amiga-1200-030", "fes.amiga-4000"} {
+	for _, coreID := range []string{"fes.amiga", "fes.amiga-500plus", "fes.amiga-600", "fes.amiga-1200", "fes.amiga-1200-030", "fes.amiga-4000", "fes.amiga-4000-fast"} {
 		if len(amigaKickstarts[coreID]) == 0 {
 			t.Errorf("no Kickstart known for %s", coreID)
 		}
@@ -320,5 +320,38 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 		if _, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID); !errors.As(err, &refused) || !refused.ForUser || !strings.Contains(refused.Message, "can't play IPF disks") {
 			t.Fatalf("%s: %v, want a message for the person", game.RelativePath, err)
 		}
+	}
+}
+
+// Settings calls a model ready only with a file that a launch would take: a
+// Kickstart known to be another model's does not count, nor is it accepted.
+func TestAnotherAmigasKickstartDoesNotCount(t *testing.T) {
+	rom := func(seed byte) []byte { return append(bytes.Repeat([]byte{seed}, 1023), seed+1) }
+	sum := func(data []byte) string { return fmt.Sprintf("%x", sha1.Sum(data)) }
+	saved := amigaKickstarts
+	amigaKickstarts = map[string][]string{"fes.amiga-600": {sum(rom(1))}, "fes.amiga-1200": {sum(rom(2))}}
+	t.Cleanup(func() { amigaKickstarts = saved })
+	root := catalog.Root{ID: "amiga", System: amigaSystem, Path: t.TempDir()}
+	s := &Service{roots: []catalog.Root{root}, rootsByID: map[string]catalog.Root{root.ID: root}}
+	dir := filepath.Join(root.Path, catalog.BIOSFolder)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a600.rom"), rom(1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for coreID, want := range map[string]int{"fes.amiga-600": 1, "fes.amiga-1200": 0, "fes.amiga-1200-ntsc": 0} {
+		if files, ok := s.AmigaFirmwareFiles(coreID, amigaSystem, 1024); !ok || len(files) != want {
+			t.Errorf("%s: %v %v, want %d files", coreID, files, ok, want)
+		}
+		if got := s.ForAnotherAmiga(coreID, rom(1)); got != (want == 0) {
+			t.Errorf("%s: the A600's Kickstart is another model's = %v", coreID, got)
+		}
+		if s.ForAnotherAmiga(coreID, rom(9)) {
+			t.Errorf("%s: an unknown Kickstart is refused", coreID)
+		}
+	}
+	if _, ok := s.AmigaFirmwareFiles("fes.c64", "c64", 1024); ok {
+		t.Error("a C64 has Kickstarts")
 	}
 }

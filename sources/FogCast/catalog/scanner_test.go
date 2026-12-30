@@ -544,7 +544,7 @@ func TestScannerZIPClassificationUsesOnlyCentralDirectory(t *testing.T) {
 	}
 }
 
-func TestScannerRollsBackRootWhenTraversalCannotComplete(t *testing.T) {
+func TestScannerKeepsWhatItReadWhenTraversalCannotComplete(t *testing.T) {
 	ctx := context.Background()
 	rootPath := t.TempDir()
 	mustWriteScannerFile(t, filepath.Join(rootPath, "original.sfc"), []byte("original"))
@@ -564,11 +564,11 @@ func TestScannerRollsBackRootWhenTraversalCannotComplete(t *testing.T) {
 	if _, err := scanner.Scan(ctx, []Root{root}); err == nil || !strings.Contains(err.Error(), "injected traversal failure") {
 		t.Fatalf("Scan(traversal failure) error = %v", err)
 	}
-	if got := scannerGamePaths(scannerGames(t, store)); !reflect.DeepEqual(got, []string{"original.sfc"}) {
-		t.Fatalf("games after rolled-back scan = %v, want original only", got)
+	if got := scannerGamePaths(scannerGames(t, store)); !reflect.DeepEqual(got, []string{"new.sfc", "original.sfc"}) {
+		t.Fatalf("games after an unfinished scan = %v, want both", got)
 	}
 	if game := scannerGameByPath(t, store, "original.sfc"); !game.RootOnline || game.State != SourceStateAvailable {
-		t.Fatalf("rolled-back scan changed existing game: %+v", game)
+		t.Fatalf("unfinished scan changed existing game: %+v", game)
 	}
 }
 

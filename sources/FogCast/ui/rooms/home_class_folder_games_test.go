@@ -4,7 +4,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
@@ -24,14 +23,12 @@ func TestHomeClassFilterListsFolderGames(t *testing.T) {
 	for _, cmd := range []string{"left", "left", "down", "down", "down", "down", "down"} {
 		r.Input(cmd)
 	}
-	f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Handhelds") && frameHas(f, folder.Title) })
-	var asked *hostclient.GameListQuery
-	for _, q := range svc.windows() {
-		if len(q.Query.CoreIDs) > 0 {
-			asked = &q.Query
-		}
-	}
-	if asked == nil || !slices.Contains(asked.CoreIDs, "mister.gameboy") || !slices.Contains(asked.CoreSystems, "gb") {
-		t.Fatalf("class filter asked %+v:\n%s", asked, frameText(f))
-	}
+	// The list of the class passed on the way holds the same game, so wait for
+	// the question itself.
+	stepUntil(t, r, func(f Frame) bool {
+		return frameHas(f, "Handhelds") && frameHas(f, folder.Title) &&
+			slices.ContainsFunc(svc.windows(), func(q GameWindowQuery) bool {
+				return slices.Contains(q.Query.CoreIDs, "mister.gameboy") && slices.Contains(q.Query.CoreSystems, "gb")
+			})
+	})
 }
