@@ -337,14 +337,15 @@ func (a *App) importSystemMediaLocked(path string) {
 	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.expectedMediaForUnit(unit)
 	manager := a.driveManagerLocked()
 	var entry hostclient.CoreEntry
-	// A file named as one disk of a set brings the rest of its folder's set.
 	var members []FirmwarePickerRow
 	if holdsDiskSet(role) {
-		members = diskSetMembers(s.Files, path)
+		members = pickedDiskSet(s.Files, path)
 	}
 	if members != nil {
-		a.coreLibraryAsyncDisksLocked(len(members), func(ctx context.Context) error {
-			disks, err := a.importDiskFiles(ctx, manager, role, members, func(name string, size int64) error {
+		var disks []importedDisk
+		a.coreLibraryAsyncDisksLocked(diskSetBudget(members), func(ctx context.Context) error {
+			var err error
+			disks, err = a.importDiskFiles(ctx, manager, role, members, func(name string, size int64) error {
 				if !admitSetupMedia(capability, name, size) {
 					return fmt.Errorf("choose %s", setupMediaText(capability))
 				}
@@ -361,7 +362,9 @@ func (a *App) importSystemMediaLocked(path string) {
 		}, func() {
 			a.systemMediaSavedLocked(entry)
 			w := setWord(role)
-			s.Status = fmt.Sprintf("All %d %ss of the set saved; %s 1 goes in at the next start. Back returns to the room.", len(members), w, w)
+			if len(disks) > 1 {
+				s.Status = fmt.Sprintf("All %d %ss of the set saved; %s 1 goes in at the next start. Back returns to the room.", len(disks), w, w)
+			}
 		})
 		return
 	}

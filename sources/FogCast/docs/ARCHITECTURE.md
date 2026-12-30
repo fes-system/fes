@@ -2634,6 +2634,10 @@ The `hard-disk` role uses the existing ATA import and purpose-specific storage
 read APIs for sector-aligned images of 1 MiB to under 128 GiB, including launcher files and
 saved local/host drives. Its transfer budget covers reading and uploading the
 disk; ordinary media retain their 32 MiB limit and existing timeout.
+A zip picked for a floppy, disk or tape unit is unpacked by the launcher, which
+imports each image in it that fits the unit and saves them as the game's set of
+at most 16, the disk that starts the game first (`ui/tenfoot/disk_zip.go`). The
+picker of a running machine takes a zip with one image.
 **Expansion sockets** reads the package's declared physical topology and saved
 slot choices. Exact-package/socket archive import and fitting are separate;
 selection checks the previous card. Library metadata shows selected cards
