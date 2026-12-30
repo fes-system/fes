@@ -89,7 +89,7 @@ func (a *openAhead) work() {
 		for len(a.queue) == 0 && !a.closed {
 			a.more.Wait()
 		}
-		if a.closed {
+		if a.closed || a.ctx.Err() != nil {
 			a.mu.Unlock()
 			return
 		}
