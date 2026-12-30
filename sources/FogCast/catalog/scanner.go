@@ -906,34 +906,28 @@ func (s Scanner) collectSkippedCompanions(ctx context.Context, walk func(fs.FS, 
 	if err != nil {
 		return skipped, err
 	}
-	named := make([][]string, len(sheets))
+	var found sync.Mutex
 	err = eachAhead(ctx, openers, len(sheets), func(i int) {
 		source, err := heldRoot.directory.Open(sheets[i])
 		if err != nil {
 			return
 		}
-		defer source.Close()
-		named[i] = ReferencedMediaNames(pathpkg.Base(sheets[i]), source)
-	})
-	for i, relativePath := range sheets {
-		directory := pathpkg.Dir(relativePath)
-		for _, name := range named[i] {
-			companion := name
-			if directory != "." {
-				companion = pathpkg.Join(directory, name)
-			}
-			normalized, err := NormalizeRelativePath(companion)
-			if err != nil {
+		names := ReferencedMediaNames(pathpkg.Base(sheets[i]), source)
+		_ = source.Close()
+		for _, name := range names {
+			companion, err := NormalizeRelativePath(pathpkg.Join(pathpkg.Dir(sheets[i]), name))
+			if err != nil || ctx.Err() != nil {
 				continue
 			}
-			skipped.paths[normalized] = struct{}{}
-			info, err := heldRoot.directory.Lstat(normalized)
-			if err != nil || info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
-				continue
+			info, err := heldRoot.directory.Lstat(companion)
+			found.Lock()
+			skipped.paths[companion] = struct{}{}
+			if err == nil && info.Mode().IsRegular() {
+				skipped.infos = append(skipped.infos, info)
 			}
-			skipped.infos = append(skipped.infos, info)
+			found.Unlock()
 		}
-	}
+	})
 	return skipped, err
 }
 
