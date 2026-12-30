@@ -12,7 +12,7 @@ Every Verilator build and simulation on a listed build host goes through the Ver
 
 Nobody touches Deano's harness (~/harnesses on Powerboat) or its processes.
 
-DE25 dual-OS parity ([ADR 0018](docs/adr/0018-de25-dual-os-parity.md)): DE25 FesOS and DE25 Linux are co-equal first-class OS targets. Every new DE25 feature, core loader/runtime interface, or user flow must be implemented on both OSes (in the same PR, or paired with an explicit tracked parity PR/issue before closing the feature). Do not widen the gap between DE25 Linux and DE25 FesOS.
+DE25 dual-OS parity ([ADR 0018](docs/adr/0018-de25-dual-os-parity.md)): DE25 FesOS and DE25 Linux are co-equal first-class OS targets. Every new DE25 feature, core loader/runtime interface, or user flow must be implemented on both OSes (in the same PR, or paired with an explicit tracked parity PR/issue before closing the feature). Do not widen the gap between DE25 Linux and DE25 FesOS. Under [ADR 0019](docs/adr/0019-shared-go-de25-runtime-and-flows.md), new DE25 runtime loaders and Phase 2 flows should target shared pure-Go packages behind thin OS-driver/store interfaces rather than duplicating logic across C++ and Go.
 
 A core's locked nextpnr is only its last known good, not a required pin. If a newer nextpnr closes that core's timing, move the lock forward instead of changing RTL to fit the old version. Timing and seal checks still apply.
 
