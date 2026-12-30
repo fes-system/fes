@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	rag "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"

@@ -8,7 +8,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/board/arm64map"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 const model3Base = uint64(0x20000000) + uint64(cg.FesDe25Model3LoaderPeripheralOffset)

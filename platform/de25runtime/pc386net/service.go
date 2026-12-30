@@ -14,9 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
-	"github.com/fes-system/fes/platform/embedded/fesos/network"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -54,6 +53,9 @@ type UDPSocket interface {
 	SendTo(ctx context.Context, dst netip.AddrPort, payload []byte) error
 	Close() error
 }
+
+// ErrNetworkPaused is returned by HostNet UDP sends while the host IP stack is paused.
+var ErrNetworkPaused = errors.New("pc386net: host network paused")
 
 // HostNet abstracts the host IP stack for Service (real *network.Interface on
 // DE25 FesOS, or an in-memory fake in unit tests).
@@ -465,7 +467,7 @@ func (s *Service) sendUDPTo(sock UDPSocket, to IpxEndpoint, data []byte) {
 	ctx, cancel := context.WithTimeout(s.ctx, udpSendTimeout)
 	err := sock.SendTo(ctx, netip.AddrPortFrom(netip.AddrFrom4(to.IP), to.Port), data)
 	cancel()
-	if errors.Is(err, network.ErrPaused) {
+	if errors.Is(err, ErrNetworkPaused) {
 		return
 	}
 }
@@ -881,7 +883,7 @@ func (s *Service) workerMain() {
 			ctx, cancel := context.WithTimeout(s.ctx, udpSendTimeout)
 			err := s.udpSock.SendTo(ctx, netip.AddrPortFrom(netip.AddrFrom4(s.remoteEP.IP), s.remoteEP.Port), req)
 			cancel()
-			if errors.Is(err, network.ErrPaused) {
+			if errors.Is(err, ErrNetworkPaused) {
 				s.nextIpxRegMs = nowMs + 50
 			} else {
 				s.nextIpxRegMs = nowMs + ipxRegRetryMs

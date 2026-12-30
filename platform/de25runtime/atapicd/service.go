@@ -11,8 +11,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 )
 
 const (

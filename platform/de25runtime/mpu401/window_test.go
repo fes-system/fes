@@ -9,7 +9,7 @@ import (
 	"time"
 	"unsafe"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 func readU64(buf []byte, off uint32) uint64 {

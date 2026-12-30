@@ -11,7 +11,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 func makeISO(sectors uint32, tag byte) []byte {

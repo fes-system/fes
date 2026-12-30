@@ -12,7 +12,7 @@ import (
 	"path"
 	"sync"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // DeltaVolume is the minimal filesystem subset required for copy-on-write

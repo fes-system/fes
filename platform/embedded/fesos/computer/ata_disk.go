@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // IsInvalidState reports whether err is a clean protocol InvalidState rejection

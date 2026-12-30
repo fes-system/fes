@@ -4,7 +4,7 @@ package atapicd
 import (
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // The CD-DA half of the control page. The service fills a ring of raw audio

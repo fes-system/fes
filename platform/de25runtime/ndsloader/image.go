@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 const (
