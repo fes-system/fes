@@ -1085,6 +1085,52 @@
       "quality_tier": null
     },
     {
+      "id": "fast68k",
+      "label": "`fast68k`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/fast68k"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared CPU. Each consumer qualifies it in its own build.",
+      "features": "Not a system package. First-party pipelined 680x0 that runs a Motorola 68040's integer programs, with its MMU and two 16 KB caches. No FPU and not cycle-exact.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/fast68k`, checked by `make -C sources/misteross sim-fes-fast68k`. No toolchain lock of its own. Only simulated so far; an Amiga 4000 in fes-system/fes-amiga is being built on it. Each consumer needs its own timing and hardware qualification.",
+      "evidence": [
+        "sources/misteross/cores/fes-common/rtl/fast68k/README.md",
+        "docs/core-alignment.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
+    },
+    {
       "id": "arm",
       "label": "`arm`",
       "tier": "shared",
@@ -1329,7 +1375,7 @@
   "de25_tier1": {
     "note": [
       "Forward-plan phase 4: DE25-Nano stays board tier 2 until its shell hosts every tier 1 machine and its image passes update and recovery on hardware. Each tier 1 core ID has its own DE25 state, separate from its DE10 tier.",
-      "A cell is sealed only when its exact package SHA-256 is recorded with an in-repo JSON smoke receipt for that core and package on a Kit D25 board, J8G or CBL (`kit_serial`, `core_id`, `package_sha256`, `verdict` PASS), so a rebuilt or resealed package starts again at builds. Earlier kit runs listed without a receipt predate those receipts. A smoke is not conformance or a game corpus, and update and recovery on DE25 hardware is still open."
+      "A cell is sealed only when its exact package SHA-256 is recorded with an in-repo JSON smoke receipt for that core and package on a DE25 kit (`kit_serial`, `core_id`, `package_sha256`, `verdict` PASS), so a rebuilt or resealed package starts again at builds. Earlier kit runs listed without a receipt predate those receipts. A smoke is not conformance or a game corpus, and update and recovery on DE25 hardware is still open. The live DE25 pool is described in docs/ops/shared-kits-and-powerboat.md."
     ],
     "states": [
       {

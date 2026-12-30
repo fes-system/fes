@@ -302,9 +302,6 @@ func drawRoomChoice(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	if snap.Room.Destination.Choice == rooms.ChoiceBackend {
 		title = rooms.BackendChoiceAction
 	}
-	if snap.Room.ID == colecoArcadeRoomID && snap.Room.DuringPlay && snap.Session.State == "active" && snap.Session.Coleco {
-		title = colecoRunningDestinationAction
-	}
 	l := retroLookFor(snap)
 	drawRetroWindow(dev, snap, labels, used, l, rectI{panel.X, panel.Y, panel.W, panel.H}, "rchoice-title", title, false)
 	drawRetroListRows(dev, labels, used, l, panel, "rchoice", len(rows), snap.Room.Choice.Index, func(idx int) string {

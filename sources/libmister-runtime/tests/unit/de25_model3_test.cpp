@@ -488,7 +488,13 @@ int main()
 		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 		assert(h.input_mode == FesDe25Model3LoaderInputModeVehicleShiftUpDown);
 
-		WriteLE32(hdr.data() + 12, 6u);
+		WriteLE32(hdr.data() + 12, FesDe25Model3LoaderInputModeAnalogGun);
+		WriteLE32(hdr.data() + 16, 0xFFFFFFFFu);
+		WriteLE32(hdr.data() + 24, 0x80808080u);
+		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		assert(h.input_mode == FesDe25Model3LoaderInputModeAnalogGun);
+
+		WriteLE32(hdr.data() + 12, 7u);
 		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 
 		// Pure encoding: VehicleShift4 idle + gears 0..4 + pedals/steering/VR1..VR4.
@@ -603,6 +609,37 @@ int main()
 		assert(p1_byte() == 0xAFu);
 		unlink(vpath.c_str());
 		rmdir(vdir.c_str());
+	}
+
+	// 6. Analog gun input mode (The Lost World): P1/P2 coin/start/trigger/reload and 4-axis ADC.
+	{
+		const auto gun_idle = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeAnalogGun, 0x5AFFFFFFu, 0x80808080u, 0x80808080u,
+			0, 0, 0, 0);
+		assert(gun_idle.sys_p1 == 0x5AFFFFFFu);
+		assert(gun_idle.adc_lo == 0x80808080u);
+
+		const auto gun_stick = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeAnalogGun, 0x5AFFFFFFu, 0x80808080u, 0x80808080u,
+			0x80u | 0x40u | 0x10u | 0x20u, 0x40u | 0x80u | kModel3InputR | kModel3InputL | 0x04u | 0x02u,
+			-64, 64);
+		assert((gun_stick.sys_p1 & 0xFFu) == 0xCCu);         // Coin1/2 + Start1/2 low
+		assert(((gun_stick.sys_p1 >> 8) & 0xFFu) == 0xFCu);  // P1 Shoot(b0) + Reload(b1) low
+		assert(((gun_stick.sys_p1 >> 16) & 0xFFu) == 0xFCu); // P2 Shoot(b0) + Reload(b1) low
+		assert(((gun_stick.sys_p1 >> 24) & 0xFFu) == 0x5Au); // DSW preserved
+		assert((gun_stick.adc_lo & 0xFFu) == 64u);           // P1 X (-64 -> 64)
+		assert(((gun_stick.adc_lo >> 8) & 0xFFu) == 192u);   // P1 Y (+64 -> 192)
+		assert(((gun_stick.adc_lo >> 16) & 0xFFu) == 0u);    // P2 X (Left -> 0)
+		assert(((gun_stick.adc_lo >> 24) & 0xFFu) == 255u);  // P2 Y (Down -> 255)
+
+		const auto gun_dpad = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeAnalogGun, 0xFFFFFFFFu, 0x80808080u, 0x80808080u,
+			0x08u | 0x01u | kModel3InputR, 0x08u | 0x01u, 0, 0);
+		assert(((gun_dpad.sys_p1 >> 8) & 0xFFu) == 0xFEu);   // P1 R -> Shoot(b0)
+		assert((gun_dpad.adc_lo & 0xFFu) == 255u);           // P1 X (Right -> 255)
+		assert(((gun_dpad.adc_lo >> 8) & 0xFFu) == 0u);      // P1 Y (Up -> 0)
+		assert(((gun_dpad.adc_lo >> 16) & 0xFFu) == 255u);   // P2 X (Right -> 255)
+		assert(((gun_dpad.adc_lo >> 24) & 0xFFu) == 0u);     // P2 Y (Up -> 0)
 	}
 
 	std::printf("de25_model3_test: PASS\n");

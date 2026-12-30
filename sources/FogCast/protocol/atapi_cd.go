@@ -2,7 +2,9 @@ package protocol
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -50,6 +52,12 @@ func AtapiCdInterface() RuntimeContract {
 func DeclaresAtapiCd(descriptor corepackage.Descriptor) bool {
 	return descriptor.ABI.ID == ComputerABIID && descriptor.ABI.Major == 1 && descriptor.ABI.Minor == 1 &&
 		declaresRequired(descriptor, AtapiCdInterface())
+}
+
+// StartsFromCD reports a console whose games are CDs: a CD drive, and no
+// hard disk that it would start from instead.
+func StartsFromCD(descriptor corepackage.Descriptor) bool {
+	return DeclaresAtapiCd(descriptor) && !DeclaresAtaDisk(descriptor)
 }
 
 // SaveMemoryInterfaceID is a core's save memory, kept per game and disc
@@ -586,6 +594,47 @@ func OpenCueDiscStream(plan *CueDiscPlan) (io.ReadCloser, error) {
 		reader:  io.MultiReader(readers...),
 		closers: closers,
 	}, nil
+}
+
+// SourceKey identifies the disc without reading all of it: its track table, and
+// the name, size, change time and first bytes of each file.
+func (p *CueDiscPlan) SourceKey() (string, error) {
+	hash := sha256.New()
+	hash.Write(p.Header[:])
+	for _, f := range p.Files {
+		if err := addDiscSource(hash, f.Path); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// ISOSourceKey is the SourceKey of a disc that is one plain image.
+func ISOSourceKey(path string) (string, error) {
+	hash := sha256.New()
+	if err := addDiscSource(hash, path); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// discSourceHeadBytes reaches past an ISO's volume descriptors, which hold its
+// name and date.
+const discSourceHeadBytes = 64 << 10
+
+func addDiscSource(hash io.Writer, path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(hash, "\n%q %d %d\n", info.Name(), info.Size(), info.ModTime().UnixNano())
+	_, err = io.Copy(hash, io.LimitReader(file, discSourceHeadBytes))
+	return err
 }
 
 type multiReadCloser struct {

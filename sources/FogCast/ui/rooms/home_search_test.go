@@ -75,6 +75,19 @@ type favouriteServices struct {
 	homeServices
 	mu  sync.Mutex
 	set map[string]bool
+	// copies are the states of a favourite's copy, one for each look.
+	copies []string
+}
+
+func (s *favouriteServices) Game(ctx context.Context, id string) (hostclient.Game, error) {
+	game, err := s.homeServices.Game(ctx, id)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.set[id] && len(s.copies) > 0 {
+		game.Favorite, game.FavoriteCopy, game.FavoriteCopyPercent = true, s.copies[0], 40
+		s.copies = s.copies[1:]
+	}
+	return game, err
 }
 
 func (s *favouriteServices) SetFavorite(_ context.Context, id string, on bool) error {
@@ -119,4 +132,48 @@ func TestGameInfoXTogglesFavourite(t *testing.T) {
 		on, ok := svc.favourite("t1")
 		return ok && !on && frameHas(f, "X Favourite")
 	})
+}
+
+// Game info follows the copy of a network share's favourite to the card.
+func TestGameInfoFollowsTheFavouritesCopy(t *testing.T) {
+	svc := &favouriteServices{copies: []string{"waiting", "copying", "ready"}}
+	g := titleEntry("t1", "fes.zx81")
+	g.Title = "Mazogs"
+	svc.games = []hostclient.Game{g}
+	r := newRoom(t, examplePack(t, "example.game-info"), Options{
+		Services: svc, Width: 1280, Height: 720, InitialGameID: "t1",
+		StorePath: filepath.Join(t.TempDir(), "info.state.json"),
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Mazogs") && frameHas(f, "X Favourite") })
+	r.Input("sort")
+	for _, want := range []string{"Will be copied to the card.", "Copying to the card, 40%", "Copied to the card."} {
+		stepUntil(t, r, func(f Frame) bool { return frameHas(f, want) })
+	}
+}
+
+// Right from Search's filter with nothing typed keeps the highlight on the
+// filter: the empty shelf has no game to take it.
+func TestHomeEmptySearchKeepsTheHighlightOnTheFilter(t *testing.T) {
+	opts, _ := scaleOptions(t, 1280, 720)
+	r := newRoom(t, examplePack(t, "example.home"), opts)
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "1-10 of 4000") })
+	r.Input("left")
+	r.Input("up")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Type a title to find it on every system.") })
+	if d := r.Destination(); d.Label != "Search" {
+		t.Fatalf("Search's filter = %+v", d)
+	}
+	r.Input("right")
+	r.Step(r.last)
+	if d := r.Destination(); d.Label != "Search" {
+		t.Fatalf("right from an empty Search moved the highlight to %+v", d)
+	}
 }

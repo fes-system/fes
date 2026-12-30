@@ -1,6 +1,6 @@
 # HIL plan
 
-DE25 is part of the normal development and HIL process. Discovered DE25 kits (e.g. J8G, CBL, and any newly added `de25-<SERIAL>-STATUS.md` kits) use the same claim, lock, exact-head result, restore, and recovery rules as DE10 kits A and B. Each kit has its own serial-bound baseline. DE25 work stays on the DE25 pool (`kit_target() == "D25"`, the legacy DE25-pool wire token) and on Quartus Pro 26.3. It never falls back to a DE10 kit. Kit claims, restore and the capture switch are in [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Per-kit restore is in [the DE25 kit HIL guide](de25-kit-hil.md).
+DE25 is part of the normal development and HIL process. The live DE25 pool (lab kits J8G and CBL, plus any kits that joined by themselves) uses the same claim, lock, exact-head result, restore, and recovery rules as DE10 kits A and B. Each kit has its own serial-bound baseline. DE25 work stays on the DE25 pool (`kit_target() == "D25"`, the legacy DE25-pool wire token) and on Quartus Pro 26.3. It never falls back to a DE10 kit. Kit claims, restore, capabilities and the live list are in [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Per-kit restore is in [the DE25 kit HIL guide](de25-kit-hil.md).
 
 The planner's `kit_types` is `DE10`, `DE25`, or both. `kit_targets` lists those types and the historical individual names (`A`, `B`, `D25`) so older readers that match those strings still see them. Any kit of the named type can run the job.
 
@@ -30,7 +30,9 @@ Each changed path gets a class and a component:
   `mister-agent`, `fogcast-tenfoot`, other FogCast Go), a host binary
   (`host:fogcast-api`, `host:fogcast`) or a core package (`core:<name>`,
   `core:ALL`). `cmd/fogcast-api` is `kit-go+host`: the bundle ships it as
-  `bin/fogcast-kit`, the kit's FogCast host.
+  `bin/fogcast-kit`, the kit's FogCast host. The native capture reader
+  `scripts/pc386_native_capture_reader.c` is the same overlay: `kit_software.py`
+  compiles it into the kit software bundle.
 - [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) runs on
   both `core:c64` and `core:de25-c64`. Test the exact 36 KiB firmware through
   each package's normal launch path with no saved ROM choice. A smoke with
@@ -57,8 +59,9 @@ Each changed path gets a class and a component:
   code is labelled `core:de25-ALL`.
   A missing or held DE25 kit leaves HIL open and never falls back to A or B.
   DE25 HIL is a normal exact-head merge gate. Physical HDMI jobs default to
-  J8G; CBL has no usable HDMI capture. Claim and capture routing:
-  [kit provisioning](ops/kit-provisioning.md).
+  J8G, the only DE25 kit with HDMI capture. Network frame capture works on
+  any DE25 kit running the FES runtime. Claim and capture routing:
+  [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md).
   MENU uses volatile `fogcast core-load`; DE25 machines use
   package import and launch.
   PASS requires visible capture from

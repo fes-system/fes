@@ -17,6 +17,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/model3"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -701,6 +702,9 @@ func validateLibraryMachineRequest(m protocol.LibraryMachineBinding) bool {
 	if !protocol.ValidMediaGameID(m.GameID) || len(m.Floppies) > 2 {
 		return false
 	}
+	if m.Model3Image != "" {
+		return m.Valid()
+	}
 	if len(m.Floppies) == 2 && m.Floppies[0].Unit == m.Floppies[1].Unit {
 		return false
 	}
@@ -896,6 +900,57 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 				}
 				opts.Net = &normNet
 			}
+		}
+
+		if machine.Model3Image != "" {
+			if !protocol.DeclaresModel3(desc) {
+				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare Sega Model 3 loader", Phase: "request"}
+			}
+			probe, err := store.ProbeDiskImage(lctx, machine.Model3Image)
+			if err != nil {
+				return apiErrorFromStore(err, "")
+			}
+			if !probe.Staged {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 image is not staged on the kit", Phase: "admission"}
+			}
+			if !protocol.AdmitModel3Size(probe.Size) {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 image size is invalid", Phase: "admission"}
+			}
+			verifiedSize, err := store.VerifyStagedDiskImage(lctx, machine.Model3Image)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 image is not staged on the kit", Phase: "admission"}
+				}
+				if errors.Is(err, packagestore.ErrDigestMismatch) {
+					return &protocol.APIError{Code: protocol.CodeDigestMismatch, Message: "staged Model 3 image was corrupt and removed", Phase: "admission"}
+				}
+				return apiErrorFromStore(err, "")
+			}
+			ra, _, closer, err := store.OpenStagedDiskImage(lctx, machine.Model3Image)
+			if err != nil {
+				return apiErrorFromStore(err, "")
+			}
+			hdrBuf := make([]byte, model3.HeaderSize)
+			_, readErr := ra.ReadAt(hdrBuf, 0)
+			_ = closer.Close()
+			if readErr != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "read Model 3 header: " + readErr.Error(), Phase: "admission"}
+			}
+			hdr, parseErr := model3.ParseHeader(hdrBuf)
+			if parseErr != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: parseErr.Error(), Phase: "admission"}
+			}
+			if int64(model3.HeaderSize)+hdr.PayloadSize() != verifiedSize {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 image payload length does not match header", Phase: "admission"}
+			}
+			opts.Model3 = &StagedModel3Launch{
+				Path:   store.DiskImagePath(machine.Model3Image),
+				Size:   verifiedSize,
+				SHA256: machine.Model3Image,
+				Header: hdr,
+			}
+		} else if protocol.DeclaresModel3(desc) {
+			return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 launch requires a staged FESM3R1 image", Phase: "admission"}
 		}
 		return nil
 	})

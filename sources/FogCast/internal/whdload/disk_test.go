@@ -198,6 +198,46 @@ func TestDiskHoldsItsFiles(t *testing.T) {
 	}
 }
 
+// Finding a name in a folder of thousands of files takes few reads of the
+// image: the kit reads it in pieces of 64 KiB and keeps 16 of them.
+func TestLargeFolderIsFoundInFewReads(t *testing.T) {
+	const piece, kept = 64 << 10, 16
+	var files []diskFile
+	for i := range 3600 {
+		files = append(files, bytesFile(fmt.Sprintf("Game/data/%d.vmd", i*7), nil))
+	}
+	d, image := buildDisk(t, files, 0)
+	var cache []int
+	reads := 0
+	header := func(block int) diskBlock {
+		at := (block + cylinderBlocks) * blockSize
+		i := slices.Index(cache, at/piece)
+		if i >= 0 {
+			cache = slices.Delete(cache, i, i+1)
+		} else {
+			reads++
+		}
+		cache = append(cache, at/piece)
+		cache = cache[max(0, len(cache)-kept):]
+		return diskBlock(image[at : at+blockSize])
+	}
+	folder := d.root.children[0].children[0]
+	for _, file := range folder.children {
+		at := int(binary.BigEndian.Uint32(header(folder.block)[24+4*hashName(file.name):]))
+		for at != 0 && at != file.block {
+			at = int(binary.BigEndian.Uint32(header(at)[496:]))
+		}
+		if at == 0 {
+			t.Fatalf("%s is not in its chain", file.name)
+		}
+		header(at)
+	}
+	if reads > 2*len(files) {
+		t.Errorf("%d reads to find %d files", reads, len(files))
+	}
+	t.Logf("%d reads to find %d files", reads, len(files))
+}
+
 // A partition above 50 MB needs more bitmap blocks than the root points to,
 // and files on both sides of the root.
 func TestLargeDisk(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -71,7 +72,7 @@ func (s *Service) queryContinue(ctx context.Context, query catalog.Query) (catal
 		GamesInGroup(context.Context, string, int) ([]catalog.Game, error)
 	})
 	for _, game := range games {
-		if !matchesCoreEntryGameID(game, coreEntryGameIDs) {
+		if !matchesCoreEntryGameID(game, coreEntryGameIDs, query.CoreSystems) {
 			continue
 		}
 		if query.ByGame {
@@ -129,8 +130,11 @@ func (s *Service) matchingCoreEntryGameIDs(ctx context.Context, coreIDs []string
 	return gameIDs, nil
 }
 
-func matchesCoreEntryGameID(game catalog.Game, coreEntryGameIDs map[string]struct{}) bool {
+func matchesCoreEntryGameID(game catalog.Game, coreEntryGameIDs map[string]struct{}, coreSystems []protocol.System) bool {
 	if coreEntryGameIDs == nil {
+		return true
+	}
+	if slices.Contains(coreSystems, game.System) {
 		return true
 	}
 	_, ok := coreEntryGameIDs[game.ID]
@@ -140,7 +144,7 @@ func matchesCoreEntryGameID(game catalog.Game, coreEntryGameIDs map[string]struc
 func recentEdition(ctx context.Context, playedID string, games []catalog.Game, query catalog.Query, coreEntryGameIDs map[string]struct{}) (catalog.Game, bool) {
 	surviving := make([]catalog.Game, 0, len(games))
 	for _, game := range games {
-		if matchesCoreEntryGameID(game, coreEntryGameIDs) && catalog.MatchesQueryFilters(game, query) {
+		if matchesCoreEntryGameID(game, coreEntryGameIDs, query.CoreSystems) && catalog.MatchesQueryFilters(game, query) {
 			surviving = append(surviving, game)
 		}
 	}
@@ -292,7 +296,7 @@ func (s *Service) queryRecents(ctx context.Context, query catalog.Query) (catalo
 	filtered := make([]catalog.Game, 0, len(games))
 	seenGroups := map[string]struct{}{}
 	for _, game := range games {
-		if !matchesCoreEntryGameID(game, coreEntryGameIDs) {
+		if !matchesCoreEntryGameID(game, coreEntryGameIDs, query.CoreSystems) {
 			continue
 		}
 		if query.ByGame {

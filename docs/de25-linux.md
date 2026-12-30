@@ -15,8 +15,9 @@ into the separate `BOARD=de25-nano` release/card assembly stage:
 | **Managed factory candidate** | `build.py managed-factory` | Managed base + `mister-runtime`, sealed DE25 `fes.menu`, factory software bundle | Uninstalled factory rootfs/bundle candidate with bound `boot.json` / `qemu-smoke.log` (`card_assembly: not-run`) |
 | **Release & bootable SD card** | `make release` / `bootstrap` / `appliance-media` with `APPLIANCE_BOARD=de25-nano APPLIANCE_FACTORY=...` (`APPLIANCE_VENDOR_BOOT=...` for cards; [appliance-releases.md](appliance-releases.md#de25-factory-selection)) | Verified managed factory (including its bound boot log), pinned vendor boot files, AArch64 `fes-boot` | Complete 2 GiB FAT + 32 MiB read-only bootstrap ext4 card image for a DE25 kit |
 
-- **Kit operations & exact-head HIL:** DE25 kits are interchangeable and
-  discovered from `~/kit-status/de25-<SERIAL>-STATUS.md`. See
+- **Kit operations & exact-head HIL:** DE25 kits are interchangeable. The
+  live pool (lab kits and kits that joined by themselves) is described in
+  [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). See also
   [kit provisioning](ops/kit-provisioning.md),
   [the DE25 kit HIL guide](de25-kit-hil.md) and
   [DE25 Linux platform acceptance](design/de25-linux-platform.md).

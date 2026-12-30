@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -26,6 +25,7 @@ var amigaKickstarts = map[string][]string{
 	"fes.amiga-1200":     {kickstart31A1200, kickstart30A1200},
 	"fes.amiga-1200-030": {kickstart31A1200, kickstart30A1200},
 	"fes.amiga-4000":     {kickstart31A4000, kickstart30A4000},
+	"fes.amiga-cd32":     {firmwareCD32},
 }
 
 const (
@@ -39,13 +39,16 @@ const (
 	kickstart30A4000 = "f0b4e9e29e12218c2d5bd7020e4e785297d91fd7" // 39.106, A4000
 	kickstart31A4000 = "5fe04842d04a489720f0f4bb0e46948199406f49" // 40.68, A4000
 	kickstart31CD32  = "3525be8887f79b5929e017b42380a79edfee542d" // 40.60, CD32
+	firmwareCD32     = "06807db3181637455f4d46582d9972afec8956d9" // the CD32's two ROMs, joined
 	extendedROMCD32  = "5bef3d628ce59cc02a66e6e4ae0da48f60e78f7f" // CD32 extended ROM
 )
 
-var otherAmigaROMs = []string{kickstart31CD32, extendedROMCD32}
+// cd32ROMs are the two that make up firmwareCD32, in their order.
+var cd32ROMs = [2]string{kickstart31CD32, extendedROMCD32}
 
 const (
-	amigaSystem = protocol.System("amiga")
+	amigaCD32FirmwareBytes = 1 << 20
+	amigaSystem            = protocol.System("amiga")
 	// amigaROMFileMax is well above the largest Kickstart, 1 MiB, zipped or
 	// not. Larger files in the folder are not read.
 	amigaROMFileMax = 4 << 20
@@ -61,7 +64,8 @@ func amigaKickstartsFor(coreID string) ([]string, bool) {
 // amigaROM is one ROM image that a file in a BIOS folder holds.
 type amigaROM struct {
 	path  string
-	index int // among amigaROMImages of the file
+	index int       // among amigaROMImages of the file
+	next  *amigaROM // a second ROM that follows this one
 	size  int64
 	sum   string
 	plain bool // the image is the file as it is
@@ -73,10 +77,17 @@ type amigaROM struct {
 // model is left out.
 func amigaFirmware(own, dirs []string, size int64) []amigaROM {
 	fits := make([][]amigaROM, len(own))
+	var kickstarts, extended []amigaROM // the CD32's, in files of their own
 	var unknown []amigaROM
 	for _, dir := range dirs {
 		roms := amigaROMs(dir)
 		for _, rom := range roms {
+			switch rom.sum {
+			case cd32ROMs[0]:
+				kickstarts = append(kickstarts, rom)
+			case cd32ROMs[1]:
+				extended = append(extended, rom)
+			}
 			if rom.size != size {
 				continue
 			}
@@ -89,11 +100,18 @@ func amigaFirmware(own, dirs []string, size int64) []amigaROM {
 			}
 		}
 	}
+	if i := slices.Index(own, firmwareCD32); i >= 0 && len(kickstarts) > 0 && len(extended) > 0 {
+		joined := kickstarts[0]
+		joined.next = &extended[0]
+		if joined.size += joined.next.size; joined.size == size {
+			fits[i] = append(fits[i], joined)
+		}
+	}
 	return append(slices.Concat(fits...), unknown...)
 }
 
 func knownAmigaROM(sum string) bool {
-	if slices.Contains(otherAmigaROMs, sum) {
+	if slices.Contains(cd32ROMs[:], sum) {
 		return true
 	}
 	for _, images := range amigaKickstarts {
@@ -108,29 +126,21 @@ func knownAmigaROM(sum string) bool {
 // again only when its size or time changes: the folder may be on a slow share
 // and the menu asks often.
 func amigaROMs(dir string) []amigaROM {
-	entries, err := os.ReadDir(dir) // sorted by name
-	if err != nil {
-		return nil
-	}
 	var out []amigaROM
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") {
+	for _, file := range listBIOSDir(dir) { // sorted by name
+		if file.size > amigaROMFileMax {
 			continue
 		}
-		path := filepath.Join(dir, entry.Name())
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > amigaROMFileMax {
-			continue
-		}
+		path := file.path
 		amigaROMCache.Lock()
 		read, ok := amigaROMCache.files[path]
 		amigaROMCache.Unlock()
-		if !ok || read.size != info.Size() || !read.modified.Equal(info.ModTime()) {
+		if !ok || read.size != file.size || !read.modified.Equal(file.modified) {
 			images, plain, err := amigaROMImages(path)
 			if err != nil {
 				continue
 			}
-			read = amigaROMFile{size: info.Size(), modified: info.ModTime()}
+			read = amigaROMFile{size: file.size, modified: file.modified}
 			for i, image := range images {
 				sum := sha1.Sum(image)
 				read.roms = append(read.roms, amigaROM{
@@ -165,7 +175,11 @@ func (r amigaROM) data() ([]byte, error) {
 	}
 	if r.index < len(images) {
 		if sum := sha1.Sum(images[r.index]); hex.EncodeToString(sum[:]) == r.sum {
-			return images[r.index], nil
+			if r.next == nil {
+				return images[r.index], nil
+			}
+			rest, err := r.next.data()
+			return append(images[r.index], rest...), err
 		}
 	}
 	return nil, os.ErrNotExist

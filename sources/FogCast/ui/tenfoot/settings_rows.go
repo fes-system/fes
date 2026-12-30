@@ -861,6 +861,11 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "open system shell", "Local console (no SSH/network)", leave)
 	case "storage-space", "storage-media", "storage-page":
 		return backWord(kind) + " " + leave
+	case "storage-favorite-copies":
+		if a.storage.copies != nil && a.storage.copies.Enabled {
+			return settingsActionHint(kind, "stop copying favourites", "", leave)
+		}
+		return settingsActionHint(kind, "copy favourites to the card", "", leave)
 	case "storage-page-pin":
 		if a.storage.page.PINRequired != nil && *a.storage.page.PINRequired {
 			return settingsActionHint(kind, "turn the PIN off", "", leave)
@@ -882,6 +887,12 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsActionHint(kind, "expand data partition", "", leave)
 		}
 		return backWord(kind) + " " + leave
+	}
+	if strings.HasPrefix(id, storageSavedRowPrefix) {
+		if a.settingsConfirm == id {
+			return settingsActionHint(kind, "delete this program", "Up/Down cancel", leave)
+		}
+		return settingsActionHint(kind, "delete", "", leave)
 	}
 	return settingsDefaultHint(kind, leave)
 }

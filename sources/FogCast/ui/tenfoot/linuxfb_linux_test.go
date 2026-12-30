@@ -1032,16 +1032,16 @@ func pollNative(t *testing.T, events ...[]byte) (*nativeInputs, func(*App)) {
 	}
 }
 
-func TestSessionGuideKeepsColecoRoomAndCartridgeActionsDistinct(t *testing.T) {
+func TestSessionGuideKeepsRoomAndCartridgeActionsDistinct(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		session SessionSnapshot
 		want    Command
 	}{
-		{name: "Coleco play opens cartridge picker", session: SessionSnapshot{Coleco: true, HardwareRoom: true}, want: CmdSearch},
-		{name: "Coleco room keeps its room picker", session: SessionSnapshot{Coleco: true, HardwareRoom: true, ControlsOpen: true}, want: CmdHome},
+		{name: "cartridge play opens cartridge picker", session: SessionSnapshot{CartridgeSwap: true, HardwareRoom: true}, want: CmdSearch},
+		{name: "open room keeps its room picker", session: SessionSnapshot{CartridgeSwap: true, HardwareRoom: true, ControlsOpen: true}, want: CmdHome},
 		{name: "other media room opens normally", session: SessionSnapshot{HardwareRoom: true}, want: CmdHome},
-		{name: "no room leaves Guide alone", session: SessionSnapshot{Coleco: true}, want: CmdNone},
+		{name: "no room leaves Guide alone", session: SessionSnapshot{CartridgeSwap: true}, want: CmdNone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := sessionGuideCommand(tc.session); got != tc.want {

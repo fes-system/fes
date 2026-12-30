@@ -62,7 +62,22 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	system := protocol.System("")
 	role, mediaID, mediaName, romID := "", "", "", ""
 	unit := uint8(0)
+	disc := false
 	if gameID != "" {
+		game, err := s.Game(ctx, gameID)
+		if err != nil {
+			return catalog.CoreEntry{}, err
+		}
+		if disc = game.System == protocol.AmigaCD32Platform; disc {
+			// The disc stays in its folder: the kit gets a copy ahead of the
+			// launch, and the launch finds the disc by the entry's source.
+			if !protocol.StartsFromCD(pkg.Descriptor) || !game.RootOnline || game.State != catalog.SourceStateAvailable {
+				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+			}
+			title, system = game.Title, game.System
+		}
+	}
+	if gameID != "" && !disc {
 		cartridge := corepackage.TakesCartridge(pkg.Descriptor)
 		limit := int64(maxLocalCartridgeBytes)
 		if !cartridge {
@@ -73,7 +88,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 				limit = max(limit, medium.MaxBytes)
 			}
 			if startsWHDLoad(pkg.Descriptor) {
-				limit = max(limit, protocol.MaxContentBytes)
+				limit = max(limit, romsource.MaxPackageBytes)
 			}
 			if limit == 0 {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
@@ -90,7 +105,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > limit || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > limit)) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
-		root, ok := s.libraryRoot(game.LibraryID)
+		root, game, ok := s.gameSource(game)
 		if !ok {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeROMNotFound, nil)
 		}
@@ -239,7 +254,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		if occupied {
 			continue
 		}
-		kit := &catalog.KitHostEntryIdentity{Identity: identity, SourceGameID: gameID}
+		kit := &catalog.KitHostEntryIdentity{Identity: identity, SourceGameID: gameID, FolderDisc: disc}
 		if romID != "" {
 			kit.ROMID = romID
 			kit.ROMMediaID = mediaID

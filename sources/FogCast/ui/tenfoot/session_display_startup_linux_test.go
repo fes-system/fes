@@ -39,7 +39,7 @@ func (s *startupReads) StartupStatus(context.Context) (menudisplay.StartupStatus
 func startupApp(t *testing.T) *App {
 	t.Helper()
 	app := newTestApp(nil, 1280, 720)
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, colecoArcadeRoomID, "function load() end\nfunction draw() end")}), "")
+	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, systemRoomID, "function load() end\nfunction draw() end")}), "")
 	app.SetMenuDisplay(&gfx.MenuDisplay{})
 	app.mu.Lock()
 	app.localCores = &fakeLocalCores{}
@@ -55,8 +55,7 @@ func startupApp(t *testing.T) *App {
 }
 func startupSession() hostclient.SessionResult {
 	s := kitDisplaySession()
-	s.System = string(protocol.SystemColecoVision)
-	s.CorePackage.CoreID = colecoCoreID
+	s.CorePackage.CoreID = "fes.example-console"
 	return s
 }
 func startupObserved(s hostclient.SessionResult, available bool, focus string) menudisplay.StartupStatus {
@@ -385,7 +384,7 @@ func TestStartupFrameVerifierRejectsChangedIncarnationAndIdentity(t *testing.T) 
 	}
 }
 
-func TestStartupFocusedNonColecoWaitsForDelayedPackage(t *testing.T) {
+func TestStartupFocusedWaitsForDelayedPackage(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/v1/core-packages/") {
