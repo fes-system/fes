@@ -14,6 +14,8 @@ import (
 type GamesPlaces struct {
 	Places []GamesPlace `json:"places"`
 	Offers []string     `json:"offers"`
+	// Chosen are the systems FES adds no folders for by itself.
+	Chosen []string `json:"chosen"`
 }
 
 // GamesPlace is one games place and what FES found in it. State is "waiting",
@@ -73,6 +75,28 @@ func (c *Client) AddGamesPlace(ctx context.Context, path string) (GamesPlaces, e
 // RemoveGamesPlace forgets a place and the games folders FES added from it.
 func (c *Client) RemoveGamesPlace(ctx context.Context, path string) error {
 	return c.doJSONStatuses(ctx, http.MethodDelete, "/api/v1/library/places?path="+url.QueryEscape(path), nil, nil, http.StatusNoContent)
+}
+
+// ScanGamesPlace lists a place again and scans the games folders in it.
+func (c *Client) ScanGamesPlace(ctx context.Context, path string) (GamesPlaces, error) {
+	return c.changeGamesPlaces(ctx, http.MethodPost, "scan", map[string]string{"path": path})
+}
+
+// IgnoreGamesFolder leaves a folder in a place out for every system.
+func (c *Client) IgnoreGamesFolder(ctx context.Context, path string) (GamesPlaces, error) {
+	return c.changeGamesPlaces(ctx, http.MethodPost, "ignore", map[string]string{"path": path})
+}
+
+// SetGamesFoldersAutomatic says whether FES adds the folders it finds for a
+// system, or only the player does.
+func (c *Client) SetGamesFoldersAutomatic(ctx context.Context, system string, automatic bool) (GamesPlaces, error) {
+	return c.changeGamesPlaces(ctx, http.MethodPut, "systems/"+url.PathEscape(system), map[string]bool{"automatic": automatic})
+}
+
+func (c *Client) changeGamesPlaces(ctx context.Context, method, what string, body any) (GamesPlaces, error) {
+	var result GamesPlaces
+	err := c.doJSONStatuses(ctx, method, "/api/v1/library/places/"+what, body, &result, http.StatusOK)
+	return result, err
 }
 
 // USBGameDrive is a plugged-in USB drive or one the kit uses for games.

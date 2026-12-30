@@ -236,6 +236,10 @@ type App struct {
 	settingsScanInFlight      bool
 	settingsScanQueued        bool
 	settingsScanPollAt        time.Time
+	settingsPlaces            settingsPlacesState
+	settingsFolderSystems     []string // Settings › Games folders shows these systems alone
+	gamesPlacesSystems        []string // the same, while the games screen is open from there
+	gamesPlacesFromRoom       bool
 	settingsFocusSystem       string // a room's Change folder, focused once the folders arrive
 	gamesPlacesFromSettings   bool   // the games screen came from Settings › Games folders
 	// settingsFolderOpen is the games folder whose choices (Change folder,
@@ -451,24 +455,24 @@ type App struct {
 	firmwarePickerOpen       bool
 	// pickerLibrariesAt is when a file picker last read the host's games
 	// folders (refreshPickerLibrariesLocked).
-	pickerLibrariesAt time.Time
-	firmwareCard             firmwareCardState
-	firmwareCardSeen         map[string]bool
-	setup                    setupState  // first-run setup (setup.go)
-	setupPairingBusy         atomic.Bool // a setup Bluetooth pairing call runs
-	firmwarePickerAtRoots    bool
-	firmwarePickerBusy       bool
-	firmwarePickerIndex      int
-	firmwarePickerGen        int
-	firmwarePickerPath       string
-	firmwarePickerStatus     string
-	firmwarePickerRows       []FirmwarePickerRow
-	firmwarePickerGame       hostclient.Game
-	tapePickerOpen           bool
-	tapePickerAtSlots        bool
-	tapePickerAtRoots        bool
-	tapePickerBusy           bool
-	tapePickerOpenedDirect   bool
+	pickerLibrariesAt      time.Time
+	firmwareCard           firmwareCardState
+	firmwareCardSeen       map[string]bool
+	setup                  setupState  // first-run setup (setup.go)
+	setupPairingBusy       atomic.Bool // a setup Bluetooth pairing call runs
+	firmwarePickerAtRoots  bool
+	firmwarePickerBusy     bool
+	firmwarePickerIndex    int
+	firmwarePickerGen      int
+	firmwarePickerPath     string
+	firmwarePickerStatus   string
+	firmwarePickerRows     []FirmwarePickerRow
+	firmwarePickerGame     hostclient.Game
+	tapePickerOpen         bool
+	tapePickerAtSlots      bool
+	tapePickerAtRoots      bool
+	tapePickerBusy         bool
+	tapePickerOpenedDirect bool
 	// diskChangeBusy is a core screen Next disk in flight.
 	diskChangeBusy     bool
 	tapePickerUnit     uint8
@@ -899,8 +903,8 @@ func (a *App) padProfile(guid string) (inputmap.Profile, error) {
 }
 
 // coreReleased reports whether the default (not "all cores") view lists a
-// core: its recorded catalog entry puts it in a planned release, or the player
-// installed it from Get More. A core with no entry is held back. An app with no catalog store (no preferences
+// core: its recorded catalog entry puts it in a planned release, or says it is
+// installed. A core with no entry is held back. An app with no catalog store (no preferences
 // directory, or a TamaGo card staged with no core records) cannot know, so it
 // lists every core.
 func (a *App) coreReleased(coreID string) bool {

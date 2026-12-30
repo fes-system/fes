@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1310,8 +1311,8 @@ func TestCoreScreenListsTheGamesOfEachSystemACorePlays(t *testing.T) {
 	}
 }
 
-// With no cartridges in its folder, a cartridge console asks for games
-// rather than offering to set up a bare machine.
+// With no cartridges in its folder, a cartridge console opens its
+// games folders rather than offering to set up a bare machine.
 func TestCoreScreenCartridgeConsoleWithNoGamesAsksForGames(t *testing.T) {
 	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true}}}
 	r := loadCoreScreen(t, &fakeServices{}, "", "fes.sms", Options{Local: local})
@@ -1320,8 +1321,8 @@ func TestCoreScreenCartridgeConsoleWithNoGamesAsksForGames(t *testing.T) {
 		t.Fatalf("cartridge console with no games:\n%s", frameText(f))
 	}
 	r.Input("select")
-	if acts := r.TakeActions(); len(acts) != 0 {
-		t.Fatalf("Start with no games = %+v", acts)
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionGamesFolders || !slices.Equal(acts[0].Systems, []string{"sms"}) {
+		t.Fatalf("Games folders with no games = %+v", acts)
 	}
 }
 

@@ -43,7 +43,8 @@ Other launchers and backends start Home directly.
 Settings (GUIDE or `o`) opens on its sections, in the v1 order (#1349). A
 section is listed only when it has rows; Controllers appears while at least one pad is attached.
 
-- **Games folders:** BIOS & media drives, per-family computer folders (`zx81`,
+- **Games folders:** Add games, the places FES looks through with **Rescan** and
+  **Remove**, the folders it could not sort, BIOS & media drives, per-family computer folders (`zx81`,
   `spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing,
   `X` removal, **Scan** for one folder, and live `Rescan all folders` progress, plus manual library
   roots where the host launcher edits them (#1346).

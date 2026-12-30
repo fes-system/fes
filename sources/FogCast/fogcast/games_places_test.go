@@ -233,6 +233,79 @@ func TestGamesPlaceLeavesThePlayersChoicesAlone(t *testing.T) {
 	f.want(all, []string{"megadrive:Sonic", "megadrive:Streets", "nes:Mario", "snes:Zelda"})
 }
 
+// For a system the player picks folders for, FES adds none; for the others it
+// goes on, and handing the system back finds its folders again.
+func TestGamesPlaceAddsNoFoldersForAChosenSystem(t *testing.T) {
+	f := newPlacesFixture(t, "NES/Mario.nes", "SNES/Zelda.sfc")
+	if err := f.SetGamesFoldersAutomatic(t.Context(), "nope", false); !errors.Is(err, ErrGamesSystem) {
+		t.Fatalf("an unknown system: %v", err)
+	}
+	f.add(f.drive)
+	f.want([]string{"NES=nes", "SNES=snes"}, []string{"nes:Mario", "snes:Zelda"})
+	if err := f.SetGamesFoldersAutomatic(t.Context(), "nes", false); err != nil {
+		t.Fatal(err)
+	}
+	f.write("Famicom/Kirby.nes", "Genesis/Sonic.md")
+	f.rescan()
+	f.want([]string{"Genesis=megadrive", "NES=nes", "SNES=snes"}, []string{"megadrive:Sonic", "nes:Mario", "snes:Zelda"})
+	if list, _ := f.ListGamesPlaces(); !slices.Equal(list.Chosen, []protocol.System{"nes"}) {
+		t.Fatalf("chosen = %v", list.Chosen)
+	}
+
+	// The folder is the player's now, so it stays when its place goes.
+	without := slices.DeleteFunc(f.LibrarySettings().Libraries, func(root catalog.Root) bool { return root.System != "megadrive" })
+	if err := f.PatchLibrarySettings(t.Context(), LibraryConfigPatch{Libraries: &without}); err != nil {
+		t.Fatal(err)
+	}
+	f.want([]string{"Genesis=megadrive"}, []string{"megadrive:Sonic"})
+	if err := f.SetGamesFoldersAutomatic(t.Context(), "nes", true); err != nil {
+		t.Fatal(err)
+	}
+	f.want([]string{"Famicom=nes", "Genesis=megadrive", "NES=nes"}, []string{"megadrive:Sonic", "nes:Kirby", "nes:Mario"})
+}
+
+// A folder FES can't sort is no longer listed once the player ignores it or
+// gives it a system, and scanning its place finds what is new.
+func TestGamesPlaceFoldersThePlayerSorts(t *testing.T) {
+	f := newPlacesFixture(t, "NES/Mario.nes", "Mixed/a.7z", "Other/b.7z")
+	left := func() []string {
+		list, _ := f.ListGamesPlaces()
+		out := []string{}
+		for _, folder := range list.Places[0].Left {
+			out = append(out, folder.Path)
+		}
+		slices.Sort(out)
+		return out
+	}
+	f.add(f.drive)
+	f.want([]string{"NES=nes"}, []string{"nes:Mario"})
+	if got := left(); !slices.Equal(got, []string{"Mixed", "Other"}) {
+		t.Fatalf("not sorted: %v", got)
+	}
+	if err := f.IgnoreGamesFolder(filepath.Join(f.drive, "Mixed")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.IgnoreGamesFolder(filepath.Dir(f.drive)); !errors.Is(err, ErrGamesPlace) {
+		t.Fatalf("ignoring a folder outside: %v", err)
+	}
+	roots := append(f.LibrarySettings().Libraries, catalog.Root{System: "snes", Path: filepath.Join(f.drive, "Other")})
+	if err := f.PatchLibrarySettings(t.Context(), LibraryConfigPatch{Libraries: &roots}); err != nil {
+		t.Fatal(err)
+	}
+	if got := left(); len(got) != 0 {
+		t.Fatalf("not sorted: %v", got)
+	}
+
+	f.write("NES/Kirby.nes", "Genesis/Sonic.md")
+	if err := f.ScanGamesPlace(t.Context(), "/elsewhere"); !errors.Is(err, ErrUnknownGamesPlace) {
+		t.Fatalf("scanning another folder: %v", err)
+	}
+	if err := f.ScanGamesPlace(t.Context(), f.drive); err != nil {
+		t.Fatal(err)
+	}
+	f.want([]string{"Genesis=megadrive", "NES=nes", "Other=snes"}, []string{"megadrive:Sonic", "nes:Kirby", "nes:Mario"})
+}
+
 func TestGamesPlacesOfferTheFolderAroundThePlayersOwn(t *testing.T) {
 	f := newPlacesFixture(t, "Games/NES/Mario.nes", "Games/SNES/Zelda.sfc", "Other/Genesis/a.md")
 	var roots []catalog.Root

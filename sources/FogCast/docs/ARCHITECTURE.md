@@ -2600,7 +2600,12 @@ as the computer on its own. The model's titles come from `library.window`
 window, read as the list scrolls; at most six windows are kept, around the
 focus. The count is the window's total, so a model with any number of titles
 lists and counts all of them. X jumps the list to the next letter that has
-titles, from the window's `letter_offsets`. The list reopens on the place
+titles, from the window's `letter_offsets`. A search (the field over a list
+longer than the screen, or Search games in the Y menu) reads the same windows
+with `q`, so it covers every title, not only the rows read. While its results
+show, the room holds `room.modal`, so B clears the search, except over a
+running game. `stdlib/search_keys.lua` holds the on-screen keys' layout and
+edits for Home and this view. The list reopens on the place
 and game last chosen for the model. A row's second line is worked out
 when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
@@ -5079,8 +5084,8 @@ release-plan scopes and board-specific acceptance are independent of this
 visibility.
 **Show all cores**, available through Settings, `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1`, adds the remaining families in catalog
-presentation order. A held-back core the player installed from Get More is
-listed without it. The host Library remains complete in either scope.
+presentation order. A held-back core that is installed is listed
+without it. The host Library remains complete in either scope.
 
 The families and their per-core copy (mark, model, media hints, drive,
 facts) come from each installed core's saved catalog entry: Tenfoot passes
@@ -5096,6 +5101,12 @@ icon (a kit with no catalog store, or before the download) draws its mark.
 A presentation without a `mark` (MiSTer ports have none yet) gets the core
 id's short name, upper-cased and at most four letters (`mister.nes` reads NES),
 as `families.extra_cores` already does. The system view repaints its machine panel when that icon arrives.
+
+A family has one tile until two or more of its models are installed; then each
+installed model has its own, with or without games, named by its catalog label
+and opening the system view on that model (`families.installed_models`, read
+from the `kit.cores` shelf). The models share their games, so each tile shows
+the family's count. A reload keeps the tiles until the shelf has answered.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 system view (`example.core`); a catalog `presentation.room` is not read. It opens with a machine entry's
@@ -7202,10 +7213,10 @@ index names none of the offered cores, so that card keeps listing every core.
 
 Home, recents, the core library and rooms opened without Show all cores ask
 these entries which cores to list (`coreinfo.Store.Listed`): a core whose saved
-entry says `v1` or `v2` (`Released`), and a held-back core the player installed
-from Get More, whose entry has `chosen` set. Update all and
-`RecordInstalledCores` keep `chosen` as it is and never set it; removing the
-core clears it. Install, removal and refresh each change an entry in one step
+entry says `v1` or `v2` (`Released`), and a held-back core that is installed, whose entry
+has `installed` set. An install sets it, `RecordInstalledCores` sets it for
+every installed core that has an entry, and removing the core clears it.
+Install, removal and refresh each change an entry in one step
 (`Store.Update`), and a refresh leaves an entry alone when an install or
 removal wrote it meanwhile. FesOS keeps the same rule in `nativecatalog`. A
 core with no entry is held back. A Tenfoot with no catalog store (no preferences directory, or a FesOS
@@ -7412,6 +7423,10 @@ library as it was leaves it. Home reads it through `library.scan_status` every
 3 s while it is open and rereads its lists when it moves, so games uploaded from
 the games page appear without leaving Home.
 
+The scan status has `listing` and `listing_files` while a games place is listed for
+the first time. Folders may still turn up there, so Home and the system view say
+that FES is looking for games, not `No games yet`.
+
 The scanner saves a folder's new and changed games while it reads it
 (`catalog/scanner_save.go`): first after about a second, then at intervals that
 double up to 15 s, and once more when a scan is stopped or fails, so the next
@@ -7479,6 +7494,16 @@ several of the player's own games folders; `POST {path}` adds a place and
 `DELETE ?path=` removes one with the folders FES added from it (host-local;
 `hostclient.GamesPlaces`, `AddGamesPlace`, `RemoveGamesPlace`).
 
+The player overrides that per system or folder. `PUT
+/api/v1/library/places/systems/{system}` `{automatic: false}` makes a system's
+folders the player's own to pick: the ones FES added stay, none are added, and the
+system is in the answer's `chosen`; `true` adds what the places hold again, also
+folders taken out before. `POST /api/v1/library/places/ignore` `{path}` leaves a
+folder out for every system, and `POST /api/v1/library/places/scan` `{path}` lists
+one place again and scans the games folders in it. All three answer with the places
+(`hostclient.SetGamesFoldersAutomatic`, `IgnoreGamesFolder`, `ScanGamesPlace`). A
+folder the player ignored or gave a system is no longer in `left`.
+
 A place is listed eight folders at a time into a `systems.FolderIndex`, the number
 of files of each type per folder (`internal/systems/folder_index.go`); hidden
 folders, links, BIOS, Manuals, Saves and folders of systems without a core are not
@@ -7528,15 +7553,24 @@ its own host settings path. The allowlisted `"games_folders"` launcher action
 (`ui/rooms/destination.go`,
 `ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
 (`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
-`on_resume()` on close; that action focuses the first folder of the system
-the Found screen row names. Settings › Games folders opens on **Add games**,
+`on_resume()` on close. Opened for a system (`openRoomGamesFoldersLocked`), from
+the Found screen's row or with `library.games_folders(systems)` from the system
+view's menu and its empty games list, it shows that system alone: who picks its
+folders (Automatic, or only the player), its folders, the ones FES found but does
+not use, and **Add a folder**, which opens the games screen with only
+`replace_system` set. Settings › Games folders opens on **Add games**,
 which opens the same `example.setup-folders` room over Home outside setup
 (`room.setup.id` empty, so the header names the screen instead of the setup
 tabs and `room.setup_status()` is kept fresh for the games page address and
 PIN). Outside setup its Skip and Continue buttons become **Done**, the
 allowlisted `"games_places_done"` launcher action, and Found screen rows
 publish no destination; Done and B both close the room and reopen Settings ›
-Games folders on Add games. Below Add games, one row per folder FES reads,
+Games folders on Add games. Below Add games come the games places
+(`ui/tenfoot/settings_places.go`), each with its systems and files and the choices
+Rescan and Remove, a row for each folder in `offers`, and up to eight folders FES
+could not sort, most files first, to give a system or ignore. The page reads the
+places every second while one is being listed, otherwise every five, and reads the
+games folders again when FES changed them. Then one row per folder FES reads,
 named by its place (this FES's card under `/media/fat/games`, a network share
 under `/run/fogcast/shares`, a USB drive under `/run/fogcast/usb`) with the
 scan's word on that folder (matched by root id). A on a folder shows its
