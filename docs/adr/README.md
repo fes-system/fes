@@ -32,3 +32,4 @@ This directory records lasting architectural and project-structure decisions for
 | [0017](0017-experimental-cores-feed.md) | Experimental Cores Have Their Own Feed, Updated per Core | Accepted |
 | [0018](0018-de25-dual-os-parity.md) | Maintain Dual-OS Parity on DE25-Nano (FesOS and Linux) | Accepted |
 | [0019](0019-shared-go-de25-runtime-and-flows.md) | Unify DE25 Runtime and Flows in Shared Pure Go | Accepted |
+| [0020](0020-de25-appcore-hybrid-execution.md) | Core-Allocatable DE25 App Cores and Tight-Coupled Hybrid Execution (`fes.appcore.v1`) | Accepted |
