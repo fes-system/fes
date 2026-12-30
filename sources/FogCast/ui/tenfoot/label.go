@@ -319,25 +319,6 @@ func layoutLabel(face font.Face, display string, maxWidth, sizePx int) (gpuTextu
 	return label, true
 }
 
-func fitLabel(face font.Face, text string, maxWidth int) string {
-	if font.MeasureString(face, text).Ceil() <= maxWidth {
-		return text
-	}
-	runes := []rune(text)
-	ellipsis := "..."
-	for len(runes) > 0 {
-		if len(runes) == 1 {
-			return string(runes)
-		}
-		runes = runes[:len(runes)-1]
-		candidate := string(runes) + ellipsis
-		if font.MeasureString(face, candidate).Ceil() <= maxWidth {
-			return candidate
-		}
-	}
-	return ""
-}
-
 func labelHasRealGlyph(r rune) bool {
 	labelMu.Lock()
 	defer labelMu.Unlock()

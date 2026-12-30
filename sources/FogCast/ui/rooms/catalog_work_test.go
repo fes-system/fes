@@ -69,7 +69,7 @@ func testCatalogRoomDraws(t *testing.T, early bool) {
 			t.Errorf("%s: a draw used %d instructions, ceiling %d", what, m, ceiling)
 		}
 		// 1.25 times what a draw that copies every part takes.
-		const settled = 1950
+		const settled = 1600
 		n := 0
 		for _, c := range got {
 			if c > settled {
@@ -116,6 +116,34 @@ func testCatalogRoomDraws(t *testing.T, early bool) {
 	if !strings.Contains(frameText(f), "Computer number 2") {
 		t.Error("a job's progress left its row out")
 	}
+	// An install that fails puts its error on the status line. It is far
+	// wider than the screen, and cutting it to fit on every draw closed the
+	// room on a DE25.
+	svc.mu.Lock()
+	svc.snap.Jobs = nil
+	svc.mu.Unlock()
+	for range 40 {
+		r.Input("up")
+	}
+	for range 3 {
+		r.Input("down") // off the tabs, past the filters, to row 2
+	}
+	r.Input("select")
+	stepUntil(t, r, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.installed) == 1
+	})
+	svc.mu.Lock()
+	svc.snap.Jobs = []CatalogJobItem{{ID: "job-1", Kind: "core", TargetID: strings.Split(svc.installed[0], ":")[2], Label: "Computer", Phase: "failed", Error: strings.Repeat("the kit did not answer ", 30)}}
+	svc.mu.Unlock()
+	r.Input("sort")
+	r.work.calls = nil
+	f = stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "didn't install") })
+	if !strings.Contains(frameText(f), "the kit did not answer the kit") {
+		t.Errorf("the error is not on screen:\n%s", frameText(f))
+	}
+	draws("long error", 3)
 }
 
 // A busy FES can need more than the draw budget for a full page. That page

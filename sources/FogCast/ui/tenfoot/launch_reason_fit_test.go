@@ -10,6 +10,7 @@ import (
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -79,7 +80,7 @@ func TestWrapLabelFitsTheLabelFace(t *testing.T) {
 	}
 	for _, line := range lines[:3] {
 		labelMu.Lock()
-		fit := fitLabel(labelFace(launchReasonSize), line, 300)
+		fit := gfx.FitFace(labelFace(launchReasonSize), line, 300)
 		labelMu.Unlock()
 		if fit != line {
 			t.Fatalf("%q is drawn as %q", line, fit)
