@@ -56,6 +56,14 @@ module fes_sst1_stream (
     // on reset/hold and cannot accept records again until boot completes.
     // Delay clear alongside the event taps, masking stale reads immediately.
     (* preserve, dont_merge *) logic clear_bank = 1;
+    // A snapshot represents the counters through the request edge, one
+    // cycle behind the raw events. Register the enable locally. A back-to-
+    // back first read bypasses the bank while it captures those same words.
+    (* preserve, dont_merge *) logic capture_bank = 0;
+    logic [4:0] cursor;
+    wire latch = read && !write && &byteenable && address == 8;
+    wire next_word = read && !write && &byteenable && address == 12;
+    wire [31:0] sample_word = cursor < 5'd23 ? snapshot[cursor] : 0;
     logic [N-1:0] count;
     wire render, dirty, idle, present, retrace_wait, front_wait, swapped, empty;
     wire clear, drain, scanning, advance, z_miss, fast_ready, pixel_ready;
@@ -92,13 +100,14 @@ module fes_sst1_stream (
         conflict <= scan_conflict;
         delivered <= valid && ready;
         clear_bank <= reset || hold || !published;
+        capture_bank <= latch && active;
+        if (!active) cursor <= 5'd23;
+        else if (latch) cursor <= 0;
+        else if (next_word && cursor < 5'd23) cursor <= cursor + 1'b1;
         for (int i=0; i<N; i++) begin
             if (clear_bank) cycles[i] <= 0;
             else if (count[i]) cycles[i] <= cycles[i] + 1'b1;
-            if (clear_bank) snapshot[i] <= 0;
-            else if (read && !bad && address == 8) snapshot[i] <= cycles[i];
-            else if (read && !bad && address == 12)
-                snapshot[i] <= i == N-1 ? 32'd0 : snapshot[(i+1)%N];
+            if (capture_bank) snapshot[i] <= cycles[i];
         end
     end
 
@@ -115,7 +124,7 @@ module fes_sst1_stream (
             0: readdata <= 32'h31545353; // SST1
             4: readdata <= {20'd0,credits};
             8: readdata <= 32'h31504617; // v1, 23 words
-            12: readdata <= active && !clear_bank ? snapshot[0] : 0;
+            12: readdata <= active && !clear_bank ? (capture_bank ? cycles[0] : sample_word) : 0;
             16: readdata <= {23'd0,3'b111,status[10],status[9] || used != 0 || partial,
                              failed || error,partial,running,active};
             20: readdata <= accepted;
