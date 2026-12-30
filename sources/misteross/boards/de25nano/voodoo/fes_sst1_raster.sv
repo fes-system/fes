@@ -70,13 +70,21 @@ module fes_sst1_raster (
     // The writer can advance one more beat while AXI is stalled. Keep
     // the older beat stable until accepted, ahead of any pending read.
     logic held;
+    // Keep a local copy of the writer state at the interpolation planes.
+    // The wide beat registers and plane accumulators otherwise share a
+    // single enable path across the rasterizer.
+    (* preserve, dont_merge *) logic plane_held, plane_valid, plane_z;
     logic [15:0] held_addr;
     logic [31:0] held_be;
     logic [255:0] held_data;
     always_ff @(posedge clk) begin
-        if (reset || write_ready) held <= 0;
+        if (reset || write_ready) begin
+            held <= 0;
+            plane_held <= 0;
+        end
         else if (!held && wr_valid) begin
             held <= 1;
+            plane_held <= 1;
             {held_addr,held_be,held_data} <= {wr_addr,wr_be,wr_data};
         end
     end
@@ -158,6 +166,13 @@ module fes_sst1_raster (
     wire pixel_ready = !z_miss && fast_ready &&
                        (fast || (!fast_busy && (!sample_needed || sampled)));
     wire scan = state == SCAN && advance && pixel_ready;
+    wire plane_step = state == SCAN && !plane_z && (!plane_valid || !plane_held) && pixel_ready;
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!reset) begin
+        assert ({plane_z,plane_valid,plane_held} == {z_pending,wr_valid,held});
+        assert (plane_step == scan);
+    end
+    // synthesis translate_on
     assign mem_valid = held || wr_valid || mem_read;
     assign mem_read = z_read || texture_read || fast_read;
     assign mem_addr = fast_read ? {1'b1,fast_address} : z_read ? {2'b0,z_beat} : texture_read ? rd_addr : {2'b0,held ? held_addr : wr_addr};
@@ -178,7 +193,7 @@ module fes_sst1_raster (
 
     fes_sst1_plane #(.BITS(32)) z_iterator (
         .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-        .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .advance(plane_step), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
         .base(z_plane[0]), .dx(z_plane[1]), .dy(z_plane[2]), .value(z_value)
     );
     always_ff @(posedge clk) begin
@@ -202,13 +217,13 @@ module fes_sst1_raster (
 
     fes_sst1_plane #(.BITS(38)) w_iterator (
         .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-        .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .advance(plane_step), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
         .base(w_plane[0]), .dx(w_plane[1]), .dy(w_plane[2]), .value(w_value)
     );
     wire signed [41:0] a;
     fes_sst1_plane #(.BITS(24)) alpha_iterator (
         .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-        .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .advance(plane_step), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
         .base(alpha_plane[0]), .dx(alpha_plane[1]), .dy(alpha_plane[2]), .value(a)
     );
     wire [7:0] alpha = a < 0 ? 8'd0 : a >= (255 << 16) ? 8'd255 : a[23:16];
@@ -216,7 +231,7 @@ module fes_sst1_raster (
     wire [23:0] iter_rgb = {shade[0],shade[1],shade[2]};
     fes_sst1_texture sampler (
         .clk, .reset, .start, .invalidate, .multiply(state == MULTIPLY), .load(state == LOAD),
-        .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .advance(plane_step), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
         .tex, .colour(flat_rgb), .iter_rgb(constant_rgb ? flat_rgb : iter_rgb),
         .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !fast && !fast_busy && !retire && !wr_valid && idle),
         .projectable, .denom, .s_fixed, .t_fixed,
@@ -233,7 +248,7 @@ module fes_sst1_raster (
         wire signed [34:0] distance;
         fes_sst1_plane edge_plane (
             .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-            .advance(scan), .next_row(last_x), .stride,
+            .advance(plane_step), .next_row(last_x), .stride,
             .x_offset(sample_x - $signed(vx[n])), .y_offset(sample_y - $signed(vy[n])),
             .base(17'd0), .dx, .dy, .value(distance)
         );
@@ -252,7 +267,7 @@ module fes_sst1_raster (
         wire signed [41:0] c;
         fes_sst1_plane #(.BITS(24)) channel (
             .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-            .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+            .advance(plane_step), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
             .base(colour[n]), .dx(dc_dx[n]), .dy(dc_dy[n]), .value(c)
         );
         assign shade[n] = c < 0 ? 8'd0 : c >= (255 << 16) ? 8'd255 : c[23:16];
@@ -311,6 +326,8 @@ module fes_sst1_raster (
     logic [31:0] z_enables, with_z_enable, z_write_be;
     wire colour_beat = rgb && |with_enable;
     wire depth_beat = aux && |with_z_enable;
+    wire post_beat = state == CLEAR || colour_beat || depth_beat;
+    wire post_both = state != CLEAR && colour_beat && depth_beat;
     logic [63:0] pattern;
     always_comb begin
         with_pixel = pixels;
@@ -335,22 +352,28 @@ module fes_sst1_raster (
         if (reset) begin
             state <= IDLE;
             wr_valid <= 0;
+            plane_valid <= 0;
             z_pending <= 0;
+            plane_z <= 0;
         end else if (z_pending && !held) begin
             // Zero source alpha may leave colour unchanged while updating
             // depth. Retain the independent depth strobes across stalls.
             wr_be <= z_write_be;
             z_pending <= 0;
+            plane_z <= 0;
             wr_addr <= z_write_addr;
             wr_data <= z_write_data;
         end else if (advance) begin
             wr_valid <= 0;
+            plane_valid <= 0;
             // Issuing a scan step and retiring its colour/depth strobes
             // are independent. Drain the final token before going idle.
             if (retire || state == CLEAR) begin
                 if (state == CLEAR || out_pixel.flush) begin
-                    wr_valid <= state == CLEAR || colour_beat || depth_beat;
-                    z_pending <= state != CLEAR && colour_beat && depth_beat;
+                    wr_valid <= post_beat;
+                    plane_valid <= post_beat;
+                    z_pending <= post_both;
+                    plane_z <= post_both;
                     z_write_be <= with_z_enable;
                     z_write_addr <= out_z;
                     z_write_data <= with_z;
