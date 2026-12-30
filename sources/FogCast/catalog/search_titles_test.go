@@ -22,6 +22,7 @@ func TestQueryTextLooksInTitlesOnly(t *testing.T) {
 		"snes-super-tennis-1943acebad00":  "Super Tennis",
 		"snes-1943-kai-00aa11bb22cc":      "1943 Kai",
 		"snes-pok-mon-stadium-0123456789": "Pokémon Stadium",
+		"snes-d-j-vu-de1234567890":        "Déjà Vu",
 		"snes-snes-test-0a0a0a0a0a0a":     "SNES Test",
 	} {
 		mustObserve(t, session, candidate(id, title, title+".sfc", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA), catalog.ChangeAdded)
@@ -39,6 +40,11 @@ func TestQueryTextLooksInTitlesOnly(t *testing.T) {
 		{"tennis super", []string{"Super Tennis"}},
 		{"pokemon", []string{"Pokémon Stadium"}},
 		{"POKÉ", []string{"Pokémon Stadium"}},
+		{"de", []string{"Déjà Vu"}},
+		{"vu deja", []string{"Déjà Vu"}},
+		{"déjà", []string{"Déjà Vu"}},
+		{"de1234", nil},
+		{"vu de1234", nil},
 		{"enni", []string{"Super Tennis"}},
 		{"%", nil},
 	} {

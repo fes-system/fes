@@ -3,13 +3,17 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
+	"modernc.org/sqlite"
 )
 
 const selectGames = `
@@ -77,6 +81,51 @@ func searchIdentitySQL(gameAlias string) string {
 // find unrelated games by it.
 func searchTitlesSQL(gameAlias string) string {
 	return "replace(" + gameAlias + ".search_text, " + searchIdentitySQL(gameAlias) + ", ' ')"
+}
+
+// hasWordsSQL names the SQL function hasWords. It is registered with the
+// driver, so every connection has it.
+const hasWordsSQL = "fes_has_words"
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction(hasWordsSQL, 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, _ := args[0].(string)
+		query, _ := args[1].(string)
+		return hasWords(text, query), nil
+	})
+}
+
+// hasWords reports whether text holds every word of query. Both are folded;
+// accents are ignored, as they are in games_fts.
+func hasWords(text, query string) bool {
+	text = stripAccents(text)
+	for _, token := range searchTokens(query) {
+		if !strings.Contains(text, stripAccents(token)) {
+			return false
+		}
+	}
+	return true
+}
+
+func stripAccents(value string) string {
+	if isASCII(value) {
+		return value
+	}
+	return strings.Map(func(character rune) rune {
+		if unicode.Is(unicode.Mn, character) {
+			return -1
+		}
+		return character
+	}, norm.NFD.String(value))
+}
+
+func isASCII(value string) bool {
+	for index := 0; index < len(value); index++ {
+		if value[index] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func foldSearchText(value string) string {
@@ -288,14 +337,9 @@ func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 		args = append(args, like)
 		if tokens := searchTokens(folded); len(tokens) > 0 {
 			// The index finds words in any order and without their accents. It
-			// also holds the ID and system, so a word found there counts only
-			// when the titles have it too.
-			builder.WriteString(" OR (" + gameAlias + ".rowid IN (SELECT rowid FROM games_fts WHERE games_fts MATCH ?)")
-			args = append(args, ftsMatchQuery(tokens))
-			for _, token := range tokens {
-				builder.WriteString(" AND (instr(" + titles + ", ?) > 0 OR instr(" + searchIdentitySQL(gameAlias) + ", ?) = 0)")
-				args = append(args, token, token)
-			}
+			// also holds the ID and system, so the titles must have each word.
+			builder.WriteString(" OR (" + gameAlias + ".rowid IN (SELECT rowid FROM games_fts WHERE games_fts MATCH ?) AND " + hasWordsSQL + "(" + titles + ", ?)")
+			args = append(args, ftsMatchQuery(tokens), folded)
 			builder.WriteString(")")
 		}
 		builder.WriteString(")")
