@@ -45,6 +45,9 @@ func TestBottomBarShowsAScanWhileItRuns(t *testing.T) {
 	fh.scan.Running = true
 	fh.scan.Roots[0].State, fh.scan.Roots[0].Checked = "scanning", 412
 	app := openPlacesApp(t, fh)
+	app.mu.Lock()
+	app.background.pollAt = time.Time{}
+	app.mu.Unlock()
 	const line = "Reading games: 412 files"
 	snap := waitFor(t, app, "the scan", func(s Snapshot) bool { return s.Background.Line == line })
 	writeHomeScreenshot(t, snap, "background-work")

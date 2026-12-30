@@ -142,10 +142,6 @@ func TestLiveCoreSettingsGameOverridesAndBack(t *testing.T) {
 	option := protocol.CoreOption{ID: id, Label: "Palette", Page: "Video", Values: []string{"Normal", "Arcade", "Soft"}, Value: 1, CoreValue: &one}
 	var writes []protocol.CoreOptionsRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/library/scan" { // the bottom bar's own question
-			http.NotFound(w, r)
-			return
-		}
 		var req protocol.CoreOptionsRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Valid() {
 			t.Errorf("bad settings request: %+v %v", req, err)
