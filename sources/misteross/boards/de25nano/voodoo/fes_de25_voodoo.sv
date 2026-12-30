@@ -276,14 +276,18 @@ module fes_de25_voodoo #(
     // board reset, never the software-controlled replay hold.
     (* preserve, dont_merge *) logic [42:0] feed_request, feed_command;
     (* preserve, dont_merge *) logic [32:0] feed_reply, feed_result;
-    logic feed_tag, feed_taken, feed_ack, feed_done;
+    (* preserve, dont_merge *) logic feed_tag = 0, feed_ack = 0;
+    logic feed_taken, feed_done;
+    // Keep reset muxes out of both synchronizer chains. After board
+    // reset let two fresh samples replace any old toggle before use.
+    logic [1:0] feed_sys_ready, feed_machine_ready;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    logic [1:0] feed_request_sync, feed_reply_sync;
+    logic [1:0] feed_request_sync = 0, feed_reply_sync = 0;
     logic feed_pending, feed_return, feed_is_write;
     wire feed_stall, feed_rvalid, feed_wvalid;
     wire [31:0] feed_value;
     wire [1:0] feed_code;
-    assign feed_waitrequest = !reset_n || feed_tag != feed_done;
+    assign feed_waitrequest = !reset_n || !feed_sys_ready[1] || feed_tag != feed_done;
     assign feed_writeresponsevalid = feed_return && feed_is_write;
     assign feed_readdatavalid = feed_return && !feed_is_write;
     assign feed_response = {feed_result[32],1'b0};
@@ -297,14 +301,15 @@ module fes_de25_voodoo #(
         if (!reset_n) begin
             feed_tag <= 0;
             feed_done <= 0;
-            feed_reply_sync <= 0;
+            feed_sys_ready <= 0;
         end else begin
+            feed_sys_ready <= {feed_sys_ready[0],1'b1};
             if ((feed_read || feed_write) && !feed_waitrequest) begin
                 feed_request <= {feed_read,feed_write,feed_address,feed_byteenable,feed_writedata};
                 feed_is_write <= feed_write;
                 feed_tag <= !feed_tag;
             end
-            if (feed_reply_sync[1] != feed_done) begin
+            if (feed_sys_ready[1] && feed_reply_sync[1] != feed_done) begin
                 feed_result <= feed_reply;
                 feed_done <= feed_reply_sync[1];
                 feed_return <= 1;
@@ -318,9 +323,10 @@ module fes_de25_voodoo #(
             feed_taken <= 0;
             feed_ack <= 0;
             feed_pending <= 0;
-            feed_request_sync <= 0;
+            feed_machine_ready <= 0;
         end else begin
-            if (feed_request_sync[1] != feed_taken) begin
+            feed_machine_ready <= {feed_machine_ready[0],1'b1};
+            if (feed_machine_ready[1] && feed_request_sync[1] != feed_taken) begin
                 feed_command <= feed_request;
                 feed_taken <= feed_request_sync[1];
                 feed_pending <= 1;
