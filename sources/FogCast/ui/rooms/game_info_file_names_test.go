@@ -29,6 +29,10 @@ func TestGameInfoNamesTheFileOfAGameInTwoFolders(t *testing.T) {
 	if !frameHas(f, "Pocket Quest (USA).gb") {
 		t.Fatalf("one row names no file:\n%s", frameText(f))
 	}
+	// The file name leads the row, so a long machine name can't cut it off.
+	if !frameHas(f, "pocket-copy.gb · ") {
+		t.Fatalf("the file name does not lead its row:\n%s", frameText(f))
+	}
 
 	svc.releases["pocket"] = []hostclient.Game{first}
 	svc.games = []hostclient.Game{first}

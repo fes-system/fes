@@ -7532,8 +7532,8 @@ each arcade set offers only its own core; else every core whose catalog
 `system` is the release's system) and remembers the core last picked per
 system in the room's store. A scanned game's row carries `file_name` (the
 base name of its path in its games folder); when one game sits in two
-folders, so two of Game info's rows name the same core, each row adds its
-file name.
+folders, so two of Game info's rows name the same core, each row starts
+with its file name (first, so a long machine name can't cut it off).
 
 ### Managed native pc386 recordings
 

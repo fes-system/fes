@@ -213,11 +213,12 @@ function draw()
         if r.game.source_kind == "zip" then label = label .. " · ZIP" end
       end
       -- One game in two folders gives two rows on the same core: the file
-      -- name tells them apart.
+      -- name tells them apart. It goes first, because a long machine name
+      -- would cut it off at the end of the row.
       if r.game.file_name and r.game.system ~= "nds" then
         for _, other in ipairs(rows) do
           if other ~= r and other.core_id == r.core_id and other.game.id ~= r.game.id then
-            label = label .. " · " .. r.game.file_name
+            label = r.game.file_name .. " · " .. label
             break
           end
         end
