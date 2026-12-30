@@ -3,6 +3,8 @@
 // initialization, are serialized here. Status is a live sideband read.
 module fes_sst1 (
     input  logic clk, reset, vblank,
+    input logic front_grant,
+    output logic front_request,
     input  logic host_valid,
     output logic host_ready,
     input  logic [23:0] host_addr,
@@ -54,7 +56,7 @@ module fes_sst1 (
     wire swap_due = !data[0] || (retrace && retraces >= data[8:1]);
     logic [255:0] upload_data;
     logic [31:0] upload_be;
-    logic [21:5] upload_line;
+    logic [22:5] upload_line;
     logic held;
     wire dirty = |upload_be;
     wire busy = used != 0 || rendering || !mem_idle || dirty;
@@ -115,6 +117,13 @@ module fes_sst1 (
     logic [9:0] left, right, low_y, high_y;
     logic fog, bad_alpha, constant_rgb, subpixel, bad_path, bad_test, bad_target;
     logic clip, dither, rgb, aux, draw_back;
+    // Packed RGB565 uses a 1024-pixel PCI stride. Store only visible
+    // pairs in the 40-beat rows used by raster and scanout.
+    logic lfb_back, lfb_valid, front_pending;
+    wire lfb = addr[23:22] == 1;
+    wire [10:0] lfb_y = addr[21:11];
+    wire [15:0] lfb_line = ((front ^ lfb_back) ? 16'd19200 : 16'd0) +
+                           ({5'd0,lfb_y} << 5) + ({5'd0,lfb_y} << 3) + {10'd0,addr[10:5]};
     wire local_rgb = data[16:8] == 9'h061 && !data[7];
     wire iterated = data[16:8] == 0 && data[1:0] == 0;
     wire texture_path = data[25:17] == 0 && !data[7] && data[3:0] == 5 &&
@@ -154,26 +163,43 @@ module fes_sst1 (
                        (reg_addr >= TEXMODE && reg_addr <= 'h380);
     // TMU #3 is absent. Glide uses this aperture for a chip-select fence.
     // Unsupported texture and LFB writes stop at the offending transaction.
-    wire unsupported = addr[1:0] != 0 || (addr[23:22] != 0 && addr[23:21] != 3'b111 && !upload) ||
+    wire unsupported = addr[1:0] != 0 || (addr[23:22] != 0 && addr[23:21] != 3'b111 && !upload && !lfb) ||
+                       (lfb && (!lfb_valid || lfb_y >= 480 || addr[10:1] >= 640)) ||
                        (addr[23:22] == 0 && !register_ok) ||
                        (upload && bad_load) ||
                        (parameter_write && ((fbi && (coord || channel)) || (tmu && st)) &&
                         addr[7] && out_of_range) ||
                        ((triangle || fill) && bad_target) || (triangle && unsupported_triangle);
+    // Request exclusive front access before issue and retain it through
+    // the final write response, even after the FIFO head has advanced.
+    wire needs_front = available && !dirty && !unsupported &&
+                       (((fill || triangle) && !draw_back) || (lfb && !lfb_back));
+    assign front_request = needs_front || front_pending;
+    wire issue = available && !dirty && (!needs_front || front_grant);
+    always_ff @(posedge clk) begin
+        if (reset) front_pending <= 0;
+        else if (needs_front && front_grant) front_pending <= 1;
+        else if (!rendering && !dirty && mem_idle) front_pending <= 0;
+    end
+
     // Merge consecutive 32-bit downloads hitting the same 32-byte line.
     // Flush on a full line, a gap, any other operation, or an address
     // change. Once offered to memory, never modify a stalled beat.
     wire collect = valid && !fault && !rendering && upload && !unsupported && !held &&
-                   (!dirty || (upload_line == destination[21:5] && !(&upload_be)));
+                   (!dirty || (upload_line == {1'b1,destination[21:5]} && !(&upload_be)));
     wire posting = dirty && !collect;
-    assign take = collect || (available && !dirty && (!upload || unsupported));
+    assign take = collect || (issue && (!upload || unsupported));
     always_ff @(posedge clk) begin
         if (reset || (posting && mem_ready)) begin
             upload_be <= 0;
             held <= 0;
         end else if (posting) held <= 1;
-        else if (collect) begin
-            upload_line <= destination[21:5];
+        else if (issue && lfb && !unsupported) begin
+            upload_line <= {2'b0,lfb_line};
+            upload_data <= {8{data}};
+            upload_be <= 32'hf << {addr[4:2],2'b0};
+        end else if (collect) begin
+            upload_line <= {1'b1,destination[21:5]};
             upload_data[32*destination[4:2] +: 32] <= data;
             upload_be[4*destination[4:2] +: 4] <= 4'hf;
         end
@@ -219,6 +245,8 @@ module fes_sst1 (
             color1 <= 0;
             depth <= 0;
             remap <= 0;
+            lfb_back <= 0;
+            lfb_valid <= 0;
             left <= 0;
             right <= 0;
             low_y <= 0;
@@ -293,6 +321,11 @@ module fes_sst1 (
                         blend <= data[4];
                         bad_alpha <= data[0] || (data[4] && data[15:8] != 8'h51);
                     end
+                    'h114: begin
+                        lfb_back <= data[4];
+                        // Read-buffer selection does not affect writes.
+                        lfb_valid <= (data & 32'hffffff2f) == 0;
+                    end
                     FBZMODE: begin
                         {clip,dither,rgb,aux,draw_back} <= {data[0],data[8],data[9],data[10],data[14]};
                         subtract_dither <= data[19];
@@ -327,7 +360,7 @@ module fes_sst1 (
     logic [31:0] draw_be;
     assign mem_valid = !reset && (draw_valid || posting);
     assign mem_read = !reset && draw_read;
-    assign mem_addr = posting ? {1'b1,upload_line} : draw_addr;
+    assign mem_addr = posting ? upload_line : draw_addr;
     assign mem_data = posting ? upload_data : draw_data;
     assign mem_be = posting ? upload_be : draw_be;
     fes_sst1_raster raster (

@@ -105,8 +105,18 @@ module fes_sst1_managed #(
     assign arlen = reading ? 8'd7 : card_arlen;
     assign rready = reading ? scan_rready : card_rready;
 
+    // VS rising is after the last visible row. Skip complete frames for
+    // front writes. VS falling launches the next scanout only if released.
+    logic paused, prev_vs;
+    wire front_request;
+    always_ff @(posedge clk) begin
+        prev_vs <= vblank;
+        if (reset || halted || !published) paused <= 0;
+        else if (vblank && !prev_vs) paused <= front_request;
+    end
     fes_sst1_de25 #(.WINDOW(WINDOW)) card (
-        .clk, .reset(card_reset), .memory_ready(ready && !halted && !port_lost), .vblank,
+        .clk, .reset(card_reset), .front_request,
+        .front_grant(!published || (paused && scan_idle)), .memory_ready(ready && !halted && !port_lost), .vblank,
         .host_valid(published ? live_valid : host_valid), .host_ready,
         .host_addr(published ? live_addr : host_addr), .host_data(published ? live_data : host_data),
         .status, .fault, .mem_fault, .drained, .fault_addr,
@@ -116,7 +126,7 @@ module fes_sst1_managed #(
         .arready(!reading && arready), .rvalid(!reading && rvalid), .rlast, .rresp, .rdata
     );
     fes_sst1_scanout #(.WINDOW(WINDOW)) display (
-        .clk, .reset, .enable(done), .front(status[10]), .failed,
+        .clk, .reset, .enable(done && !paused), .front(status[10]), .failed,
         .pixel_clk, .pixel_reset_n, .pixel_hs, .pixel_vs, .vblank, .de, .rgb, .underflow,
         .idle(scan_idle), .fault(scan_fault),
         .arvalid(scan_arvalid), .araddr(scan_araddr), .arready(reading && arready),

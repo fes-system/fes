@@ -53,7 +53,7 @@ struct Board {
     Lpddr ram;
     Window capture;
     Display display;
-    const Frame frame;
+    Frame frame;
     const Frame* other = nullptr;
     const Frame& visible() const { return other && !ram.first ? *other : frame; }
     unsigned machine_phase = 0, pixel_phase = 0;
@@ -339,8 +339,29 @@ static void live(const std::string& path, bool fifty) {
     check(!b.display.amber && !b.display.red && b.ram.overlap &&
           b.ram.surfaces==std::vector<unsigned>({614400,0,614400,0,614400}), "live swap sequence");
     if (fifty) {
-        check(bus.write(8,0x110) && bus.write(12,0x201) &&
-              bus.write(8,0x524) && !bus.write(12,0), "aliased front clear");
+        b.until([&]{return b.ram.bursts>5*2400+200;}, "no active row");
+        auto post = [&](unsigned a, unsigned v) {
+            check(bus.write(8,a) && bus.write(12,v), "front write rejected");
+        };
+        check(bus.get(16)&64, "missing front interlock capability");
+        unsigned before = b.ram.rendered;
+        post(0x110,0x201);
+        post(0x118,640);
+        post(0x11c,480);
+        post(0x148,0);
+        post(0x524,0);
+        post(0x114,0);
+        post(0x432100,0x07e0f800);
+        b.until([&]{return b.display.frames==6 && b.capture.frames==6;}, "torn front frame");
+        check(b.ram.rendered==before, "front write during active scanout");
+        b.display.skipped=6*2400;
+        std::fill(b.frame.rgb.begin(),b.frame.rgb.end(),0);
+        b.frame.rgb[3*(100*640+128)]=255;
+        b.frame.rgb[3*(100*640+129)+1]=255;
+        b.until([&]{return b.display.frames==7 && b.capture.frames==7;}, "front never resumed");
+        check(!b.display.amber && !b.display.red && b.ram.rendered==before+19201 &&
+              b.ram.first==614400 && !(bus.get(16)&16), "front clear or LFB drain");
+        check(bus.write(8,0x480) && !bus.write(12,0), "aliased front triangle");
     } else {
         check(bus.write(8,0x128) && !bus.write(12,0), "immediate swap");
     }

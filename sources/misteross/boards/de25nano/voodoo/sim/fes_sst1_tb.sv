@@ -43,8 +43,10 @@ module fes_sst1_tb (
         .busy(status[9]), .failed(fault || mem_fault), .done(rom_done)
     );
 
+    wire unused_front_request;
     fes_sst1_de25 board (
-        .clk, .reset, .memory_ready, .vblank, .host_valid(play ? rom_valid : host_valid && !fifo_only),
+        .clk, .reset, .memory_ready, .vblank,
+        .front_grant(1'b1), .front_request(unused_front_request), .host_valid(play ? rom_valid : host_valid && !fifo_only),
         .host_ready(card_ready), .host_addr(play ? rom_addr : host_addr), .host_data(play ? rom_data : host_data),
         .status, .fault, .mem_fault, .drained, .fault_addr,
         .awaddr, .araddr, .awlen, .arlen, .awvalid, .wvalid, .wlast, .arvalid,

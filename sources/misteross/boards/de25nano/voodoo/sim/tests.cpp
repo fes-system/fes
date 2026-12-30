@@ -59,6 +59,21 @@ static void fifo_test() {
     check(b.high_water == 64 && b.host_stalls && !b.ram.beats, "FIFO did not fill, stall and drain");
 }
 
+static void lfb_test() {
+    Stream s = {{0x110,0}, {0x514,0x80}, {0x432100,0x1234dead}};
+    for (unsigned i=0; i<8; ++i)
+        s.push_back({0x400000+4*i, 0x12340000+i});
+    s.insert(s.end(), {{0x114,0x10}, {0x400000+479*2048+1276,0xabcd0123},
+                       {0x128,0}, {0x114,0}, {0x400000,0x07e0f800}});
+    Bench b;
+    b.run(s);
+    b.require_success(s);
+    verify_pixels(s,b);
+    check(b.ram.fb[100*640+128]==0xdead && b.ram.fb[100*640+129]==0x1234 &&
+          b.ram.fb[surface]==0xf800 && b.ram.fb[surface+1]==0x07e0 &&
+          b.ram.fb[2*surface-1]==0xabcd, "LFB stride, lanes or swap");
+}
+
 static void clear_test() {
     Stream commands = {
         {0x110, 0x4601}, {0x118, (13 << 16) | 51}, {0x11c, (5 << 16) | 19},
@@ -308,7 +323,9 @@ static void swap_test() {
 
 static void fault_test() {
     for (Stream s : std::initializer_list<Stream>{
-             {{0x401000, 1}}, {{0x800000, 0}}, {{0x12, 0}}, {{0x88, ieee(2048)}},
+             {{0x114,0}, {0x400500,1}}, {{0x114,0}, {0x4f0000,1}},
+             {{0x114,0x100}, {0x400000,1}}, {{0x114,5}, {0x400000,1}},
+             {{0x914,0}, {0x400000,1}}, {{0x401000, 1}}, {{0x800000, 0}}, {{0x12, 0}}, {{0x88, ieee(2048)}},
              {{0x004, 0}}, {{0x084, 0}}, {{0x20013c, 1}}, {{0x3fc, 1}}, {{0x150, 0}},
              {{0xa0, 0x7fc00000}}, {{0x110, 0x210}, {0x80, 0}},
              {{0x104, 1u<<27}, {0x80, 0}}, {{0x108, 1}, {0x100, 0}},
@@ -330,6 +347,7 @@ void selftest() {
     parser_test();
     fifo_test();
     clear_test();
+    lfb_test();
     edge_test();
     gradient_test();
     span_test();

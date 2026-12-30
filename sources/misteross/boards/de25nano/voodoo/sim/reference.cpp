@@ -162,6 +162,15 @@ struct Reference {
             ++uploads;
             return;
         }
+        if (w.addr >= 0x400000 && w.addr < 0x800000) {
+            unsigned pixel = (w.addr - 0x400000) / 2;
+            unsigned buffer = front ^ ((regs[0x114/4] >> 4) & 1);
+            unsigned i = buffer*surface + pixel/1024*width + pixel%1024;
+            image.at(i) = w.data;
+            image.at(i+1) = w.data >> 16;
+            pixels += 2;
+            return;
+        }
         if (w.addr >= 0x400000) return;
         unsigned chips = (w.addr >> 10) & 15;
         bool fbi = !chips || (chips & 1), tmu = !chips || (chips & 2);

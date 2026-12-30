@@ -5,6 +5,8 @@ module fes_sst1_de25 #(
     parameter logic [6:0] WINDOW = 0  // 8 MiB region in the 1 GiB bank
 ) (
     input  logic clk, reset, memory_ready, vblank,
+    input logic front_grant,
+    output logic front_request,
     input  logic host_valid,
     output logic host_ready,
     input  logic [23:0] host_addr,
@@ -28,7 +30,7 @@ module fes_sst1_de25 #(
     wire running = memory_ready && !reset && !mem_fault;
     assign host_ready = running && input_ready;
     fes_sst1 card (
-        .clk, .reset, .vblank, .host_valid(host_valid && running), .host_ready(input_ready),
+        .clk, .reset, .vblank, .front_request, .front_grant, .host_valid(host_valid && running), .host_ready(input_ready),
         .host_addr, .host_data, .status, .fault, .fault_addr, .mem_valid, .mem_read,
         .mem_ready, .mem_idle, .mem_rvalid, .mem_rdata(rdata), .mem_addr, .mem_data, .mem_be
     );

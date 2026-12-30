@@ -28,9 +28,9 @@ module fes_sst1_stream (
     wire full = used == 2048;
     wire fbi = offset[23:22] == 0 && (offset[13:10] == 0 || offset[10]);
     wire [9:0] reg_addr = offset[9:0];
-    wire draw = reg_addr == 'h080 || reg_addr == 'h100 || reg_addr == 'h124;
-    // Once scanout owns the front surface, require explicit back-buffer
-    // targeting before a draw and wait for retrace on every swap.
+    wire draw = reg_addr == 'h080 || reg_addr == 'h100;
+    // Front fills use the card's scanout interlock. Keep triangles on
+    // the back surface and require retrace on every swap.
     wire unsafe_command = fbi && ((draw && !back) || (reg_addr == 'h128 && !writedata[0]));
     wire begin_pair = address == 8 && !partial && !full &&
                       writedata[31:24] == 0 && writedata[1:0] == 0;
@@ -54,7 +54,7 @@ module fes_sst1_stream (
         case (address)
             0: readdata <= 32'h31545353; // SST1
             4: readdata <= {20'd0,credits};
-            16: readdata <= {26'd0,status[10],status[9] || used != 0 || partial,
+            16: readdata <= {25'd0,1'b1,status[10],status[9] || used != 0 || partial,
                              failed || error,partial,running,active};
             20: readdata <= accepted;
             24: readdata <= issued;
