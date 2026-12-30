@@ -24,6 +24,7 @@ const (
 
 	Stepping10 uint32 = 0
 	Stepping15 uint32 = 1
+	Stepping20 uint32 = 2
 
 	BankBFixedCromOffset    uint32 = 0x00800000
 	BankBFixedCromSize      uint32 = 8 << 20
@@ -174,7 +175,7 @@ func validateHeader(h Header) error {
 		h.InputMode != InputModeAnalogGun {
 		return fmt.Errorf("unsupported model3 input mode %d", h.InputMode)
 	}
-	if h.Stepping != Stepping10 && h.Stepping != Stepping15 {
+	if h.Stepping != Stepping10 && h.Stepping != Stepping15 && h.Stepping != Stepping20 {
 		return fmt.Errorf("unsupported model3 stepping %d", h.Stepping)
 	}
 	if len(h.Regions) == 0 || len(h.Regions) > MaxRegions {
