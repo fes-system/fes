@@ -2,6 +2,7 @@
 #pragma once
 #include "axi.hpp"
 #include <fstream>
+#include <functional>
 #include <sstream>
 
 inline std::string hexword(uint32_t value) {
@@ -15,6 +16,8 @@ struct Bench {
     Axi ram;
     size_t accepted = 0, issued = 0;
     unsigned cycles = 0, triangles = 0, fills = 0, uploads = 0;
+    std::function<void()> before_swap;
+    unsigned swaps = 0, last_check = 0;
     unsigned high_water = 0, host_stalls = 0;
     uint32_t rng = 0x6353a0c1;
     bool offering = false;
@@ -56,7 +59,7 @@ struct Bench {
     // the dequeue against the source stream, independently of memory data.
     void tick(const Stream& stream, bool blank, bool ready, bool sink, unsigned latency,
               bool offer = true) {
-        if (++cycles > 100'000'000) throw std::runtime_error("replay timeout");
+        if (++cycles - last_check > 100'000'000 || cycles > 1'500'000'000) throw std::runtime_error("replay timeout");
         dut.clk = 0;
         dut.host_valid = !dut.rom_length && accepted < stream.size() && (offering || offer);
         if (dut.host_valid) {
@@ -85,6 +88,11 @@ struct Bench {
                 if (a < 0x400000 && (!chips || (chips & 1))) {
                     triangles += (a & 1023) == 0x80 || (a & 1023) == 0x100;
                     fills += (a & 1023) == 0x124;
+                    if ((a & 1023) == 0x128 && before_swap) {
+                        before_swap();
+                        last_check = cycles;
+                        ++swaps;
+                    }
                 }
             }
             ++issued;
@@ -151,4 +159,5 @@ struct Bench {
     }
 };
 
+void replay_bar(const Stream& stream, Bench& b, bool stress);
 void verify_pixels(const Stream& stream, const Bench& b);

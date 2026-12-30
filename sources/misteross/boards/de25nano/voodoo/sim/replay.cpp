@@ -84,9 +84,12 @@ int main(int argc, char** argv) try {
     const char* args[] = {argv[0], config.c_str()};
     Verilated::commandArgs(rom_in.empty() ? 1 : 2, args);
     Bench baseline(fifo), stalled(fifo, rom_in.empty() ? 0 : trace.writes.size());
-    baseline.run(trace.writes, false);
-    baseline.require_success(trace.writes);
-    if (!fifo) verify_pixels(trace.writes, baseline);
+    if (bar && !fifo) replay_bar(trace.writes,baseline,false);
+    else {
+        baseline.run(trace.writes, false);
+        baseline.require_success(trace.writes);
+        if (!fifo) verify_pixels(trace.writes, baseline);
+    }
     if (!rom_in.empty()) {
         // Start, interrupt a blocked transfer and restart from word zero.
         stalled.dut.memory_ready = 0;
@@ -94,8 +97,11 @@ int main(int argc, char** argv) try {
         check(stalled.offering && !stalled.accepted, "ROM ignored calibration");
         stalled.reset();
     }
-    stalled.run(trace.writes, true);
-    stalled.require_success(trace.writes);
+    if (bar && !fifo) replay_bar(trace.writes,stalled,true);
+    else {
+        stalled.run(trace.writes, true);
+        stalled.require_success(trace.writes);
+    }
     check(baseline.ram.fb == stalled.ram.fb && baseline.ram.texture == stalled.ram.texture &&
           baseline.ram.beats == stalled.ram.beats && baseline.uploads == stalled.uploads &&
           baseline.ram.tex_reads == stalled.ram.tex_reads && baseline.ram.dst_reads == stalled.ram.dst_reads &&
@@ -112,6 +118,7 @@ int main(int argc, char** argv) try {
               << " records=" << (limit ? limit : trace.records) << "/" << trace.records
               << " writes=" << stalled.issued << "/" << trace.total
               << " fifo_peak=" << stalled.high_water << " host_stalls=" << stalled.host_stalls;
+    if (bar && !fifo) std::cout << " swaps=" << stalled.swaps;
     if (!fifo) std::cout << " triangles=" << stalled.triangles << " fills=" << stalled.fills
                          << " uploads=" << stalled.uploads << " upload_beats=" << stalled.ram.upload_beats
                          << " tex_reads=" << stalled.ram.tex_reads

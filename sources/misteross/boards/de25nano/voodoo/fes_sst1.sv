@@ -64,7 +64,9 @@ module fes_sst1 (
     wire fes_sst1_pkg::texture_t tex;
     logic tex_enable, modulate, blend, subtract_dither, bilinear, clamp_s, clamp_t;
     logic [1:0][31:0] st_start, st_dx, st_dy;
-    assign tex.enable = tex_enable;
+    logic config_sense, pass_rgb;
+    wire sense = config_sense && tex_enable && pass_rgb;
+    assign tex.enable = tex_enable && !sense;
     assign tex.modulate = modulate;
     assign tex.blend = blend;
     assign tex.subtract_dither = subtract_dither;
@@ -95,7 +97,7 @@ module fes_sst1 (
                23: slot = 13; 24: slot = 21; 25: slot = 29; // S, T and W
                26: slot = 14; 27: slot = 22; 28: slot = 30;
                29: slot = 15; 30: slot = 23; 31: slot = 31;
-               default: slot = 12; // A inactive
+               20: slot = 12; 21: slot = 20; default: slot = 28; // A
             endcase
         end
     end
@@ -105,15 +107,22 @@ module fes_sst1 (
     logic [2:0][31:0] z_plane;
     logic z_test;
     logic [2:0] z_function;
+    logic [2:0][31:0] w_plane;
+    logic [2:0][23:0] alpha_plane;
+    logic w_test, bias, bottom_origin, origin_479, iter_alpha;
+    wire w_channel = slot >= 8 && slot[2:0] == 7;
     wire st = slot >= 8 && (slot[2:0] == 5 || slot[2:0] == 6);
     // Convert binary32 to signed 12.4, 12.12, 20.12 or 14.18, truncating
     // magnitude towards zero. Smaller values (including denormals) give 0.
     wire [7:0] exponent = data[30:23];
-    wire [7:0] shift = (coord ? 8'd154 : st ? 8'd140 : 8'd146) - exponent;
+    wire [7:0] shift = (coord ? 8'd154 : w_channel ? 8'd128 : st ? 8'd140 : 8'd146) - exponent;
     wire [31:0] magnitude = shift >= 32 ? 0 : {1'b1,data[22:0],8'd0} >> shift[4:0];
     wire [31:0] fixed_value = !addr[7] ? data : data[31] ? -magnitude : magnitude;
-    wire out_of_range = z_channel ? exponent >= 146 && data != 32'hc9000000 :
+    // Glide snaps coordinates by adding 2^19 before submitting the float.
+    wire snapped = coord && data[31:16] == 16'h4900;
+    wire out_of_range = snapped ? 1'b0 : z_channel ? exponent >= 146 && data != 32'hc9000000 :
                              st ? exponent >= 140 && data != 32'hc6000000 :
+                             channel ? exponent >= 146 :
                              exponent >= 138 && data != 32'hc5000000;
 
     logic [2:0][15:0] vx, vy;
@@ -143,31 +152,58 @@ module fes_sst1 (
     wire local_rgb = data[16:8] == 9'h061 && !data[7];
     wire iterated = data[16:8] == 0 && data[1:0] == 0;
     wire direct_color1 = data[16:8] == 0 && data[1:0] == 2;
-    wire texture_path = data[25:17] == 0 && !data[7] && data[3:0] == 5 &&
+    wire shaded_texture = data[25:0] == 26'h1420019 || data[25:0] == 26'h1422409;
+    wire texture_path = data[25:17] == 0 && !data[7] && (data[3:0] == 5 || data[3:0] == 1) &&
                         (data[16:8] == 0 || (data[16:8] == 9'h024 && data[4]));
     // The TMU stores real texture bytes in the upper half of the 8 MiB
     // memory window. Loading uses the address LOD, sampling uses tLOD.
     logic [2:0] unit_w;
+    logic [2:0][31:0] tmu_w;
+    logic yiq, intensity, ncc_select, shade_rgb, shade_alpha;
+    logic [7:0] factors;
+    assign tex.w = tmu_w;
+    assign tex.yiq = yiq;
+    assign tex.intensity = intensity;
+    assign tex.ncc_select = ncc_select;
+    assign tex.shade_rgb = shade_rgb;
+    assign tex.shade_alpha = shade_alpha;
+    assign tex.factors = factors;
     logic [18:0] texbase;
     logic [11:0] lod;
     logic [1:0] aspect;
-    logic s_wider, eight_bit, paletted, sequential, perspective, local_texel, lod_supported;
+    logic s_wider, eight_bit, packed_rgb, sample_format, paletted, sequential, perspective, local_texel, lod_supported;
     wire [3:0] level = upload && !rendering ? addr[20:17] : lod[5:2];
     assign tex.level = level;
-    assign tex.log_width = 4'd8 - level - (s_wider ? 4'd0 : {2'b0,aspect});
-    assign tex.log_height = 4'd8 - level - (s_wider ? {2'b0,aspect} : 4'd0);
-    assign tex.base = {texbase,3'b0} + {5'd0,(fes_sst1_pkg::mip_offset(level) >> aspect)};
-    wire shape_ok = level <= 6 && tex.log_width >= 2 && tex.log_width <= 8 && tex.log_height <= 8;
-    wire [7:0] load_s = sequential ? addr[7:0] : {addr[8:3],2'b00};
+    assign tex.projected = perspective && (yiq || intensity);
+    assign tex.max_level = lod[11:8];
+    assign tex.aspect = aspect;
+    assign tex.s_wider = s_wider;
+    wire [3:0] major = 4'd8 - level;
+    wire [3:0] minor = major > {2'b0,aspect} ? major - {2'b0,aspect} : 4'd0;
+    assign tex.log_width = s_wider ? major : minor;
+    assign tex.log_height = s_wider ? minor : major;
+    assign tex.rgb565 = packed_rgb;
+    // The final 2x1 level still occupies a full dword.
+    wire [16:0] mip = level == 8 && aspect == 1 ? 17'h0aaac :
+                      fes_sst1_pkg::mip_offset(level) >> aspect;
+    assign tex.base = {texbase,3'b0} + ({5'd0,mip} << packed_rgb);
+    wire shape_ok = (level <= 6 && tex.log_width >= 2 && major >= {2'b0,aspect}) ||
+                    (!packed_rgb && level <= 8 && aspect <= 1);
+    wire [7:0] load_s = packed_rgb ? addr[8:1] : sequential ? addr[7:0] : {addr[8:3],2'b00};
     wire [7:0] load_t = addr[16:9];
-    wire [21:0] destination = tex.base + ({14'b0,load_t} << tex.log_width) + {14'b0,load_s};
-    wire bad_load = !eight_bit || !lod_supported || !shape_ok || |destination[1:0] ||
-                    (sequential ? addr[8] : addr[2]) ||
+    wire [21:0] destination = tex.base + ((({14'b0,load_t} << tex.log_width) + {14'b0,load_s}) << packed_rgb);
+    wire [3:0] load_mask = packed_rgb || tex.log_width >= 2 ? 4'hf :
+                           tex.log_width == 1 ? 4'h3 : 4'h1;
+    wire bad_load = !(eight_bit || packed_rgb) || !lod_supported || !shape_ok ||
+                    (!packed_rgb && (sequential ? addr[8] : addr[2])) ||
                     (load_s >> tex.log_width) != 0 || (load_t >> tex.log_height) != 0;
-    wire bad_sample = !eight_bit || !local_texel || !lod_supported || !shape_ok ||
-                      lod[1:0] != 0 || lod[5:0] != lod[11:6] || (perspective && !(&unit_w));
+    wire bad_sample = !sample_format || !local_texel || !lod_supported || !shape_ok ||
+                      lod[1:0] != 0 || lod[7:6] != 0 ||
+                      (tex.projected ? (aspect > 1 || lod[11:8] < level || lod[11:8] > 8) :
+                       (lod[5:0] != lod[11:6] || (perspective && !(&unit_w))));
     wire unsupported_triangle = bad_path || fog || bad_alpha || bad_test ||
-                                (tex.enable ? bad_sample : tex.blend) ||
+                                (tex.enable ? bad_sample : (tex.blend && !iter_alpha)) ||
+                                (z_test && bias && depth != 0) ||
                                 $signed(vy[0]) > $signed(vy[1]) || $signed(vy[1]) > $signed(vy[2]);
     // Keep passive setup writes in order. Catch holes in the register map
     // and writes to the read-only performance counters. Some initialization
@@ -187,7 +223,7 @@ module fes_sst1 (
                        (upload && bad_load) ||
                        (parameter_write && ((fbi && (coord || channel || z_channel)) || (tmu && st)) &&
                         addr[7] && out_of_range) ||
-                       ((triangle || fill) && bad_target) || (triangle && unsupported_triangle);
+                       ((triangle || fill) && (bad_target || (bottom_origin && !origin_479))) || (triangle && unsupported_triangle);
     // Request exclusive front access before issue and retain it through
     // the final write response, even after the FIFO head has advanced.
     wire needs_front = available && !dirty && !unsupported &&
@@ -218,11 +254,19 @@ module fes_sst1 (
             upload_be <= 32'hf << {addr[4:2],2'b0};
         end else if (collect) begin
             upload_line <= {1'b1,destination[21:5]};
-            upload_data[32*destination[4:2] +: 32] <= data;
-            upload_be[4*destination[4:2] +: 4] <= 4'hf;
+            for (int j=0; j<4; j++) begin
+                if (load_mask[j]) begin
+                    upload_data[8*(destination[4:0]+5'(j)) +: 8] <= data[8*j +: 8];
+                    upload_be[destination[4:0]+5'(j)] <= 1'b1;
+                end
+            end
         end
     end
     wire execute = take && !unsupported;
+    assign tex.ncc_addr = reg_addr[6:2] - 5'd9;
+    assign tex.ncc_data = data;
+    assign tex.ncc_write = execute && tmu && reg_addr >= 'h324 && reg_addr <= 'h380 &&
+                           !tex.palette_write;
     assign tex.paletted = paletted;
     assign tex.palette_write = execute && tmu && reg_addr >= 'h334 && reg_addr <= 'h350 && data[31];
     assign tex.palette_index = {data[30:24],reg_addr[2] ^ 1'b1};
@@ -242,6 +286,9 @@ module fes_sst1 (
             vy <= '0;
             colour <= '0;
             z_plane <= '0;
+            w_plane <= '0;
+            alpha_plane <= '0;
+            {w_test,bias,bottom_origin,origin_479,iter_alpha} <= 0;
             z_test <= 0;
             z_function <= 0;
             dc_dx <= '0;
@@ -251,6 +298,7 @@ module fes_sst1 (
             fog <= 0;
             bad_alpha <= 0;
             tex_enable <= 0;
+            {config_sense,pass_rgb,packed_rgb,sample_format} <= 0;
             modulate <= 0;
             blend <= 0;
             subtract_dither <= 0;
@@ -262,6 +310,8 @@ module fes_sst1 (
             clamp_t <= 0;
             {eight_bit,paletted,sequential,perspective,local_texel,s_wider} <= 0;
             unit_w <= 3'b110;
+            tmu_w <= '0;
+            {yiq,intensity,ncc_select,shade_rgb,shade_alpha,factors} <= 0;
             lod <= 0;
             lod_supported <= 1;
             aspect <= 0;
@@ -299,19 +349,24 @@ module fes_sst1 (
                         default: ;
                     endcase
                 end else if (parameter_write && slot >= 8 && slot[2:0] == 7) begin
-                    // A unit W plane is exact without a perspective divider.
+                    tmu_w[slot[4:3]-1'b1] <= fixed_value;
                     if (slot[4:3] == 1) unit_w[0] <= data == (addr[7] ? 32'h3f800000 : 32'h40000000);
                     else unit_w[slot[4:3]-1'b1] <= addr[7] ? data[30:0] == 0 : data == 0;
                 end else case (reg_addr)
                     TEXMODE: begin
-                        eight_bit <= data[11:8] == 2 || data[11:8] == 5;
+                        eight_bit <= data[11:8] inside {4'd1,4'd2,4'd3,4'd5};
+                        packed_rgb <= data[11:8] == 10;
+                        sample_format <= data[11:8] inside {4'd1,4'd2,4'd3,4'd5,4'd10};
+                        yiq <= data[11:8] == 1;
+                        intensity <= data[11:8] == 3;
+                        ncc_select <= data[5];
                         paletted <= data[11:8] == 5;
                         sequential <= data[31];
                         perspective <= data[0];
                         bilinear <= data[1];
                         {clamp_t,clamp_s} <= data[7:6];
                         // Local RGB and alpha, identical min/mag filters.
-                        local_texel <= data[30:12] == 19'h0c261 && data[2] == data[1] && !data[4];
+                        local_texel <= (data[30:12] == 19'h0c261 || (data[30:12] == 19'h08241 && data[11:8] == 10)) && data[2] == data[1] && !data[4];
                     end
                     TLOD: begin
                         lod <= data[11:0];
@@ -319,6 +374,7 @@ module fes_sst1 (
                         s_wider <= data[20];
                         lod_supported <= !data[19] && data[27:24] == 0;
                     end
+                    'h320: config_sense <= data[18];
                     TEXBASE: texbase <= data[18:0];
                     default: ;
                 endcase
@@ -328,6 +384,10 @@ module fes_sst1 (
                     if (coord) begin
                         if (slot[0]) vy[slot[2:1]-1'b1] <= fixed_value[15:0];
                         else vx[slot[2:1]-1'b1] <= fixed_value[15:0];
+                    end else if (w_channel) begin
+                        w_plane[slot[4:3]-1'b1] <= fixed_value;
+                    end else if (slot[2:0] == 4) begin
+                        alpha_plane[slot[4:3]-1'b1] <= fixed_value[23:0];
                     end else if (z_channel) begin
                         z_plane[slot[4:3]-1'b1] <= fixed_value;
                     end else if (channel) begin
@@ -341,8 +401,12 @@ module fes_sst1 (
                 end else case (reg_addr)
                     COLORPATH: begin
                         tex_enable <= data[27];
+                        pass_rgb <= data[16:0] == 1;
+                        iter_alpha <= data[25:0] == 26'h142610a;
                         modulate <= data[10];
-                        bad_path <= data[27] ? !texture_path : !(local_rgb || iterated || direct_color1);
+                        shade_rgb <= shaded_texture && !data[4];
+                        shade_alpha <= shaded_texture;
+                        bad_path <= data[27] ? !(texture_path || shaded_texture) : !(local_rgb || iterated || direct_color1);
                         subpixel <= data[26];
                         constant_rgb <= (local_rgb && data[4]) || direct_color1;
                         use_color1 <= direct_color1 && !data[27];
@@ -350,7 +414,8 @@ module fes_sst1 (
                     FOGMODE: fog <= data[0];
                     ALPHAMODE: begin
                         blend <= data[4];
-                        bad_alpha <= data[0] || (data[4] && data[15:8] != 8'h51);
+                        factors <= data[15:8];
+                        bad_alpha <= data[0] || (data[4] && !(data[15:8] inside {8'h51,8'h44,8'h02}));
                     end
                     'h214: tiles_x <= data[7:4];
                     'h114: begin
@@ -363,11 +428,14 @@ module fes_sst1 (
                     FBZMODE: begin
                         {clip,dither,rgb,aux,draw_back} <= {data[0],data[8],data[9],data[10],data[14]};
                         subtract_dither <= data[19];
-                        bad_target <= data[15] || data[17] || data[18] || (data[8] && data[11]);
+                        bottom_origin <= data[17];
+                        w_test <= data[3];
+                        bias <= data[16];
+                        bad_target <= data[15] || data[18] || (data[8] && data[11]);
                         z_test <= data[4];
                         z_function <= data[7:5];
                         bad_test <= data[1] || data[2] || data[13] ||
-                                    (data[4] && (data[3] || data[16] || data[20] || data[21])) ||
+                                    (data[4] && (data[20] || data[21])) ||
                                     (data[10] && !data[4]);
                     end
                     CLIP_X: {left,right} <= {data[25:16],data[9:0]};
@@ -375,7 +443,10 @@ module fes_sst1 (
                     ZACOLOR: depth <= data[15:0];
                     COLOR0: color0 <= data[23:0];
                     COLOR1: color1 <= data[23:0];
-                    INIT3: remap <= data[0];
+                    INIT3: begin
+                        remap <= data[0];
+                        origin_479 <= data[31:22] == 479;
+                    end
                     NOP: ; // Ordered with all writes and the memory drain.
                     default: ; // Inactive tables, video timing and TMU state.
                 endcase
@@ -403,11 +474,12 @@ module fes_sst1 (
     assign mem_be = posting ? upload_be : draw_be;
     fes_sst1_raster raster (
         .clk, .reset, .start(execute && (triangle || fill)), .fill(is_clear), .negative,
-        .back(front ^ draw_back), .aux, .rgb, .dither, .subpixel, .constant_rgb,
+        .back(front ^ draw_back), .aux, .rgb, .dither, .subpixel, .constant_rgb(constant_rgb || sense),
         .left(clip || is_clear ? left : 10'd0), .right(clip || is_clear ? right : 10'd640),
         .low_y(clip || is_clear ? low_y : 10'd0), .high_y(clip || is_clear ? high_y : 10'd480),
-        .vx, .vy, .colour, .dc_dx, .dc_dy, .flat_rgb((is_clear || use_color1) ? color1 : color0), .depth,
-        .z_plane, .z_test, .z_function, .tex, .invalidate(posting && mem_ready), .busy(rendering),
+        .vx, .vy, .colour, .dc_dx, .dc_dy, .flat_rgb((is_clear || use_color1) ? color1 :
+            sense ? 24'h000001 : color0), .depth,
+        .z_plane, .w_plane, .alpha_plane, .w_test, .bottom_origin, .z_test, .z_function, .tex, .invalidate(posting && mem_ready), .busy(rendering),
         .mem_valid(draw_valid), .mem_read(draw_read), .mem_ready, .mem_idle,
         .mem_rvalid, .mem_rdata, .mem_addr(draw_addr), .mem_data(draw_data), .mem_be(draw_be)
     );

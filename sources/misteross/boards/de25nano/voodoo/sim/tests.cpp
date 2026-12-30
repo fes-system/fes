@@ -156,6 +156,90 @@ static uint32_t ieee(float value) {
     return bits;
 }
 
+static void blended_test() {
+    // Red at alpha 128 over blue. Switch to an intensity map for
+    // saturated addition and destination-colour modulation.
+    Stream s = {{0x110,0x4201}, {0x118,4}, {0x11c,4}, {0x148,255}, {0x124,0},
+                {8,0}, {12,0}, {16,64}, {20,0}, {24,0}, {28,64},
+                {0x104,0x0542610a}, {0x10c,0x45110}, {0x20,255<<12}, {0x30,128<<12}, {0x80,0}};
+    auto verify = [](const Stream& commands, unsigned pixel) {
+        Bench b;
+        b.run(commands);
+        b.require_success(commands);
+        verify_pixels(commands,b);
+        check(b.ram.fb[surface]==pixel && b.ram.fb[surface+3]==31 &&
+              b.ram.dst_reads, "destination blend or coverage");
+    };
+    verify(s,0x800f);
+    s.insert(s.end(),{{0x104,0x0d420019}, {0x300,0x8c261300}, {0x800000,0x80808080},
+                      {0x10c,0x44410}, {0x80,0}});
+    verify(s,0xfc1f);
+    s.insert(s.end(),{{0x10c,0x40210}, {0x80,0}});
+    verify(s,0x8210);
+    // The left lane has zero alpha. Both lanes must update depth even
+    // though only the right lane writes colour.
+    s.insert(s.end(),{{0x10c,0x45110}, {0x110,0x46f1},
+                      {0x2c,123<<12}, {0x30,0}, {0x50,255<<12}, {0x104,0x0142610a}, {0x80,0}});
+    Bench mixed;
+    mixed.run(s);
+    mixed.require_success(s);
+    verify_pixels(s,mixed);
+    check(mixed.ram.fb[surface]==0x8210 && mixed.ram.fb[surface+1]==0xf800 &&
+          mixed.ram.fb[2*surface]==123 && mixed.ram.fb[2*surface+1]==123, "transparent Z strobes");
+}
+
+static void projected_test() {
+    // At W reciprocal 1/2, S/W=1/2 selects S=1. The second sample
+    // wraps -1/2 down to texel 255. Check the last row after inversion.
+    Stream s = {{0x21c,479u<<22}, {0x110,0x246f8}, {0x104,0x0d420019},
+                {0x300,0x8c261301}, {0x800000,0x0000ff00}, {0x8000fc,0x80000000},
+                {0x88,ieee(524288)}, {0x8c,ieee(524288)}, {0x90,ieee(524292)},
+                {0x94,ieee(524288)}, {0x98,ieee(524288)}, {0x9c,ieee(524292)},
+                {0xbc,ieee(.5)}, {0xb4,ieee(.5)}, {0x100,0}};
+    auto verify = [](const Stream& commands, unsigned expected) {
+        Bench b;
+        b.run(commands);
+        b.require_success(commands);
+        verify_pixels(commands,b);
+        check(b.ram.fb[2*surface-width]==expected && b.ram.fb[3*surface-width]==4096 &&
+              b.ram.fb[surface]==untouched, "projected texel, inverted row or W depth");
+    };
+    verify(s,0xffff);
+    s.insert(s.end(),{{0xb4,ieee(-.25)}, {0x100,0}});
+    verify(s,0x8410);
+    // Gradient 1 / 0.5 selects the second mip. The NCC sample is
+    // Y=128, I adds 200 to red, Q subtracts 200 from blue.
+    s.insert(s.end(),{{0x300,0x8c261101}, {0x304,0x100}, {0x820000,0x06060606},
+                      {0xb24,128}, {0xb38,200<<18}, {0xb4c,312},
+                      {0xb4,0}, {0xd4,ieee(1)}, {0x100,0}});
+    verify(s,0xfc00);
+    // Switch tables while the same texel is cached.
+    s.insert(s.end(),{{0xb54,255}, {0x300,0x8c261121}, {0x100,0}});
+    verify(s,0xffff);
+}
+
+static void tmu_probe_test() {
+    Stream s = {{0x110,0x300}, {0x104,0x08000001}, {0xb20,1<<18}, {0x300,0xd00},
+                {8,0}, {12,0}, {16,576}, {20,0}, {24,0}, {28,576}, {0x80,0},
+                {0xb20,0}, {0x110,0x4200}, {0x300,0x8241a00}, {0x30c,0x40000},
+                {0x800000,0x07e0f800}, {0x800004,0x001fffff}, {0x54,1<<18}, {0x80,0},
+                {0x30c,0}, {0x300,0x80000100}, {0x8e0000,0xaaaa1234},
+                {0x8e0200,0xbbbb5678}, {0x900000,0xcccccc9a},
+                {0x30c,0x20000}, {0x304,0x300808}, {0x300,0x80000300},
+                {0x8e0000,0x1234abcd}, {0x900000,0xaabbccdd}};
+    Bench b;
+    b.run(s);
+    b.require_success(s);
+    verify_pixels(s,b);
+    unsigned sum=0;
+    for (unsigned y=0;y<4;y++) for (unsigned x=0;x<4;x++) sum+=b.ram.fb[y*width+x];
+    check(sum==2 && b.ram.fb[surface]==0xf800 && b.ram.fb[surface+1]==0x07e0 &&
+          b.ram.fb[surface+2]==0xffff && b.ram.fb[surface+3]==0x001f, "TMU configuration or RGB565");
+    const auto& t=b.ram.texture;
+    check(t[0x15550]==0x34 && t[0x15552]==0x78 && t[0x15554]==0x9a && t[0x15555]==0xa5 &&
+          t[0x10aaa8]==0xcd && t[0x10aaaa]==0xa5 && t[0x10aaac]==0xdd, "small mip strobes");
+}
+
 static void color1_test() {
     Stream s = {{0x110,0x300}, {0x104,2}, {0x144,0x00ff00}, {0x148,0xff0000},
                 {8,0}, {12,0}, {16,576}, {20,0}, {24,0}, {28,576}, {0x480,0},
@@ -440,7 +524,7 @@ static void fault_test() {
              {{0x114,0x100}, {0x400000,1}}, {{0x114,5}, {0x400000,1}},
              {{0x914,0}, {0x400000,1}}, {{0x401000, 1}}, {{0x800000, 0}}, {{0x12, 0}}, {{0x88, ieee(2048)}},
              {{0x004, 0}}, {{0x084, 0}}, {{0x20013c, 1}}, {{0x3fc, 1}}, {{0x150, 0}},
-             {{0xa0, 0x7fc00000}}, {{0x110, 0x218}, {0x80, 0}},
+             {{0xa0, 0x7fc00000}}, {{0x110, 0x100218}, {0x80, 0}},
              {{0x104, 1u<<27}, {0x80, 0}}, {{0x108, 1}, {0x100, 0}},
              {{0x110, 0x20201}, {0x124, 0}}, {{0x0c, 16}, {0x80, 0}}}) {
         size_t expected = s.size();
@@ -463,6 +547,9 @@ void selftest() {
     clear_test();
     lfb_test();
     depth_lfb_test();
+    blended_test();
+    projected_test();
+    tmu_probe_test();
     color1_test();
     edge_test();
     gradient_test();
@@ -473,5 +560,5 @@ void selftest() {
     reset_test();
     swap_test();
     fault_test();
-    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, thin spans, RGB+Z LFB, A8, P8, Z tests, AXI, reset, swaps, faults PASS\n";
+    std::cout << "SST-1 capture, FIFO, RGB+Z fill, shared edges, 64 gradients, thin spans, RGB+Z LFB, A8, P8, RGB565, YIQ, intensity, projection, blends, Z/W tests, AXI, reset, swaps, faults PASS\n";
 }

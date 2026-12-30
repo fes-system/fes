@@ -215,7 +215,7 @@ def main():
     compile_sim(cmd, out / "build.log")
     exe = out / ("V" + TOP)
     if args.bar is not None:
-        subprocess.run([exe, "--bar", args.bar, "--records", str(args.records)], check=True, timeout=180)
+        subprocess.run([exe, "--bar", args.bar, "--records", str(args.records)], check=True, timeout=3600)
         return
     board = board_sim(args.verilator, out)
     if args.trace:

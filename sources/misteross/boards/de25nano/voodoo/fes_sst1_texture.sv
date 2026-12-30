@@ -1,4 +1,4 @@
-// One TMU, fixed LOD, A8 or P8 texels. A sample stalls the FBI at the current
+// One TMU with byte and RGB565 texels. A sample stalls the FBI at the current
 // pixel. Tagged 32-byte lines retain neighboring taps. The destination
 // line is separate and valid only within a triangle (each lane visited once).
 module fes_sst1_texture (
@@ -6,7 +6,8 @@ module fes_sst1_texture (
     input  logic [1:0] stride,
     input  logic signed [16:0] x_offset, y_offset,
     input  fes_sst1_pkg::texture_t tex,
-    input  logic [23:0] colour,
+    input  logic [23:0] colour, iter_rgb,
+    input  logic [7:0] iter_alpha,
     input  logic sample,
     input  logic [15:0] dest,
     input  logic [3:0] lane,
@@ -19,7 +20,7 @@ module fes_sst1_texture (
     input  logic [255:0] rd_data
 );
     typedef enum logic [3:0] {IDLE, ADDRESS, LOOKUP, REQUEST, RESPONSE, TAP, RESOLVE,
-        FILTER_X, FILTER_Y, MODULATE, BACKGROUND, COMBINE, DONE} state_t;
+        FILTER_X, FILTER_Y, MODULATE, BACKGROUND, COMBINE, DONE, DIVIDE, PROJECT} state_t;
     state_t state;
     assign done = state == DONE;
     assign rd_valid = state == REQUEST;
@@ -32,6 +33,63 @@ module fes_sst1_texture (
             .dy(tex.dy[n]), .value(plane[n])
         );
     end
+
+    // Project the two signed S/W and T/W planes with a shared Q2.30
+    // reciprocal-W divisor. Two quotient bits per clock, rounded down.
+    wire signed [49:0] reciprocal;
+    fes_sst1_plane #(.BITS(32)) w_iterator (
+        .clk, .multiply, .load, .advance, .next_row, .stride,
+        .x_offset, .y_offset, .base(tex.w[0]), .dx(tex.w[1]), .dy(tex.w[2]), .value(reciprocal)
+    );
+    function automatic logic [31:0] magnitude(input logic [31:0] x);
+        return x[31] ? -x : x;
+    endfunction
+    function automatic logic [31:0] larger(input logic [31:0] a,b);
+        return a > b ? a : b;
+    endfunction
+    // Estimate footprint by the largest gradient component, in texels.
+    wire [31:0] gradient = larger(larger(magnitude(tex.dx[0]),magnitude(tex.dx[1])),
+                                   larger(magnitude(tex.dy[0]),magnitude(tex.dy[1])));
+    logic [3:0] selected, mip_level;
+    always_comb begin
+        selected = tex.level;
+        for (int j=1; j<=8; j++)
+            if (j > int'(tex.level) && j <= int'(tex.max_level) &&
+                {10'd0,gradient,16'd0} >= ({8'b0,reciprocal} << j)) selected = 4'(j);
+    end
+    logic [5:0] rounds;
+    logic [57:0] divisor, remainder [2];
+    logic [65:0] dividend [2];
+    logic [31:0] quotient [2];
+    logic signed [31:0] projected [2];
+    for (genvar n=0; n<2; n++) begin : g_divide
+        wire [59:0] trial = {remainder[n],dividend[n][65:64]};
+        wire [59:0] twice = {1'b0,divisor,1'b0};
+        wire [59:0] half_step = trial >= twice ? trial - twice : trial;
+        wire [59:0] once = {2'b0,divisor};
+        always_ff @(posedge clk) begin
+            if (state==IDLE && sample) begin
+                dividend[n] <= {(plane[n][49] ? -plane[n] : plane[n]),16'b0};
+                quotient[n] <= 0;
+                remainder[n] <= 0;
+            end else if (state==DIVIDE) begin
+                dividend[n] <= dividend[n] << 2;
+                quotient[n] <= {quotient[n][29:0],trial >= twice,half_step >= once};
+                remainder[n] <= 58'(half_step >= once ? half_step - once : half_step);
+            end
+        end
+        assign projected[n] = reciprocal <= 0 ? 0 : plane[n][49] ?
+                              -quotient[n] - {31'd0,|remainder[n]} : quotient[n];
+    end
+    function automatic logic [16:0] offset(input logic [3:0] level,input logic [1:0] aspect);
+        return level == 8 && aspect == 1 ? 17'h0aaac : fes_sst1_pkg::mip_offset(level) >> aspect;
+    endfunction
+    wire [3:0] major = 4'd8 - mip_level;
+    wire [3:0] minor = major > {2'b0,tex.aspect} ? major - {2'b0,tex.aspect} : 4'd0;
+    wire [3:0] log_w = tex.projected ? (tex.s_wider ? major : minor) : tex.log_width;
+    wire [3:0] log_h = tex.projected ? (tex.s_wider ? minor : major) : tex.log_height;
+    wire [21:0] base = tex.base + (tex.projected ?
+        {5'd0,offset(mip_level,tex.aspect)-offset(tex.level,tex.aspect)} : 22'd0);
 
     // Signed texel coordinates with four fraction bits. Bilinear taps
     // straddle a texel centre. Clamp or wrap each neighbor independently.
@@ -47,9 +105,9 @@ module fes_sst1_texture (
         if (clamp && integer_pos > $signed({21'd0,mask})) return mask;
         return integer_pos[7:0] & mask;
     endfunction
-    wire [7:0] s = index_of(u[31:4],tap[0],tex.clamp_s,tex.log_width);
-    wire [7:0] t = index_of(v[31:4],tap[1],tex.clamp_t,tex.log_height);
-    wire [21:0] location = tex.base + ({14'b0,t} << tex.log_width) + {14'b0,s};
+    wire [7:0] s = index_of(u[31:4],tap[0],tex.clamp_s,log_w);
+    wire [7:0] t = index_of(v[31:4],tap[1],tex.clamp_t,log_h);
+    wire [21:0] location = base + ((({14'b0,t} << log_w) + {14'b0,s}) << tex.rgb565);
     logic [4:0] byte_index;
     // Agilex 5 MLABs store the shallow, wide array. The entire physical
     // line address is tagged so unaligned texture bases cannot alias.
@@ -65,6 +123,7 @@ module fes_sst1_texture (
     logic [255:0] defined_entries;
     logic [23:0] entry;
     logic [7:0] index_q;
+    logic [15:0] word_q;
     wire [7:0] index = cache[slot][8*byte_index +: 8];
     always_ff @(posedge clk) begin
         if (reset) defined_entries <= 0;
@@ -74,17 +133,35 @@ module fes_sst1_texture (
         end
         entry <= palette[index];
         index_q <= index;
+        word_q <= cache[slot][16*byte_index[4:1] +: 16];
     end
-    wire [23:0] resolved = tex.paletted ? (defined_entries[index_q] ? entry : 24'd0) : {3{index_q}};
+    logic [31:0] ncc [24];
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            for (int j=0; j<24; j++) ncc[j] <= 0;
+        end else if (tex.ncc_write) ncc[tex.ncc_addr] <= tex.ncc_data;
+    end
+    wire [4:0] table_base = tex.ncc_select ? 5'd12 : 5'd0;
+    wire [7:0] luminance = ncc[table_base+{3'b0,index_q[7:6]}][8*index_q[5:4] +: 8];
+    wire [23:0] decoded;
+    for (genvar n=0; n<3; n++) begin : g_ncc
+        wire signed [8:0] i = ncc[table_base+5'd4+{3'b0,index_q[3:2]}][9*n +: 9];
+        wire signed [8:0] q = ncc[table_base+5'd8+{3'b0,index_q[1:0]}][9*n +: 9];
+        wire signed [10:0] sum = $signed({3'd0,luminance}) + 11'(i) + 11'(q);
+        assign decoded[n*8 +: 8] = sum < 0 ? 8'd0 : sum > 255 ? 8'hff : sum[7:0];
+    end
+    wire [23:0] resolved = tex.yiq ? decoded : tex.rgb565 ? {word_q[15:11],word_q[15:13],
+        word_q[10:5],word_q[10:9],word_q[4:0],word_q[4:2]} : tex.paletted ? (defined_entries[index_q] ? entry : 24'd0) : {3{index_q}};
     logic [2:0][7:0] taps [4], texel;
-    wire [7:0] alpha = tex.paletted ? 8'hff : texel[0];
+    wire [7:0] alpha = !tex.enable || tex.shade_alpha ? iter_alpha :
+                       (tex.paletted || tex.rgb565 || tex.yiq || tex.intensity) ? 8'hff : texel[0];
     logic [2:0][11:0] top, bottom;
     logic [2:0][7:0] source;
     wire [15:0] background = dest_data[16*lane +: 16];
     wire [2:0][7:0] expanded = {background[15:11],background[15:13],
         background[10:5],background[10:9],background[4:0],background[4:2]};
     wire [2:0] dither = tex.subtract_dither ? fes_sst1_pkg::threshold(lane[1:0],y) : 0;
-    assign transparent = tex.blend && alpha == 0;
+    assign transparent = tex.blend && tex.factors == 8'h51 && alpha == 0;
 
     function automatic logic [11:0] lerp(input logic [7:0] a,b, input logic [3:0] f);
         return a * (12'd16 - {8'b0,f}) + b * f;
@@ -102,6 +179,9 @@ module fes_sst1_texture (
         logic [7:0] dst;
         logic [15:0] value;
         dst = bg > {5'd0,d} ? bg - {5'd0,d} : 8'd0;
+        if (tex.factors == 8'h44)
+            return {1'b0,fg}+{1'b0,dst} > 9'd255 ? 8'hff : fg+dst;
+        if (tex.factors == 8'h02) return 8'((16'(fg) * (16'(dst)+1'b1)) >> 8);
         value = fg * (16'd1 + {8'b0,a}) + dst * (16'd256 - {8'b0,a});
         return 8'(value >> 8);
     endfunction
@@ -112,10 +192,25 @@ module fes_sst1_texture (
             if (reset || invalidate) valid <= 0;
             have_dest <= 0;
         end else case (state)
-            IDLE: if (sample && tex.enable) begin
+            IDLE: if (sample && !tex.enable) begin
+                source <= iter_rgb;
+                state <= BACKGROUND;
+            end else if (sample) begin
                 u <= 32'(plane[0] >>> (6'd18 + {2'd0,tex.level})) - (tex.bilinear ? 8 : 0);
                 v <= 32'(plane[1] >>> (6'd18 + {2'd0,tex.level})) - (tex.bilinear ? 8 : 0);
                 tap <= 0;
+                mip_level <= selected;
+                divisor <= {8'b0,reciprocal} << selected;
+                rounds <= 33;
+                state <= tex.projected ? DIVIDE : ADDRESS;
+            end
+            DIVIDE: begin
+                rounds <= rounds - 1'b1;
+                if (rounds == 1) state <= PROJECT;
+            end
+            PROJECT: begin
+                u <= projected[0] - (tex.bilinear ? 8 : 0);
+                v <= projected[1] - (tex.bilinear ? 8 : 0);
                 state <= ADDRESS;
             end
             ADDRESS: begin
@@ -160,11 +255,11 @@ module fes_sst1_texture (
             end
             MODULATE: begin
                 for (int i=0; i<3; i++)
-                    source[i] <= tex.modulate ? scale(colour[8*i +: 8],texel[i]) : texel[i];
+                    source[i] <= tex.modulate ? scale(tex.shade_rgb ? iter_rgb[8*i +: 8] : colour[8*i +: 8],texel[i]) : texel[i];
                 state <= BACKGROUND;
             end
             BACKGROUND: begin
-                if (!tex.blend || alpha == 0 || alpha == 255) begin
+                if (!tex.blend || (tex.factors == 8'h51 && (alpha == 0 || alpha == 255))) begin
                     rgb <= source;
                     state <= DONE;
                 end else if (have_dest && last_dest == dest) state <= COMBINE;

@@ -10,7 +10,9 @@ module fes_sst1_raster (
     input  logic [23:0] flat_rgb,
     input  logic [15:0] depth,
     input  logic [2:0][31:0] z_plane,
-    input  logic z_test,
+    input  logic [2:0][31:0] w_plane,
+    input  logic [2:0][23:0] alpha_plane,
+    input  logic z_test, w_test, bottom_origin,
     input  logic [2:0] z_function,
     input  fes_sst1_pkg::texture_t tex,
     input  logic invalidate,
@@ -45,15 +47,18 @@ module fes_sst1_raster (
     wire [9:0] xmax = larger(bound(vx[0],640,1), larger(bound(vx[1],640,1), bound(vx[2],640,1)));
     wire [9:0] x0 = fill ? left : larger(left, xmin);
     wire [9:0] x1 = smaller(right, fill ? 10'd640 : xmax);
-    wire [9:0] y0 = fill ? low_y : larger(low_y, bound(vy[0],480,0));
-    wire [9:0] y1 = smaller(high_y, fill ? 10'd480 : bound(vy[2],480,1));
+    wire [9:0] lo = bottom_origin ? 10'd480 - smaller(high_y,480) : low_y;
+    wire [9:0] hi = bottom_origin ? 10'd480 - smaller(low_y,480) : high_y;
+    wire [9:0] y0 = fill ? lo : larger(lo, bound(vy[0],480,0));
+    wire [9:0] y1 = smaller(hi, fill ? 10'd480 : bound(vy[2],480,1));
 
     logic [9:0] x, y, first_x, end_x, end_y;
     logic clear_z;
     logic [15:0] line;
     localparam logic [15:0] SURFACE = 16'd19200; // 40 beats per row, 480 rows
     wire [15:0] colour_base = back ? SURFACE : 16'd0;
-    wire [15:0] first_line = {6'b0,y0} * 16'd40;
+    wire [9:0] first_row = bottom_origin ? 10'd479-y0 : y0;
+    wire [15:0] first_line = {6'b0,first_row} * 16'd40;
     wire [15:0] z_base = SURFACE * 16'd2;
     logic wr_valid, sampled, transparent;
     logic [15:0] wr_addr;
@@ -69,13 +74,27 @@ module fes_sst1_raster (
     logic [255:0] z_data, z_pixels, with_z, z_write_data;
     logic signed [49:0] z_value;
     wire [15:0] z_beat = beat - colour_base + z_base;
-    wire [15:0] incoming = z_value < 0 ? 16'd0 : |z_value[48:32] ? 16'hffff : z_value[31:16];
+    // Encode reciprocal W as leading zero count plus inverted mantissa.
+    function automatic logic [15:0] w_depth(input logic signed [49:0] value);
+        logic [3:0] exponent;
+        logic [11:0] mantissa;
+        if (|value[49:34]) return 0;
+        if (!(|value[33:18])) return 16'hffff;
+        exponent = 0;
+        for (int j=0; j<16; j++) if (value[j+18]) exponent = 4'(15-j);
+        mantissa = 12'(value[33:0] >> (6'd21 - {2'b0,exponent}));
+        if (exponent == 15 && mantissa == 0) return 16'hffff;
+        return {exponent,~mantissa} + 16'd1;
+    endfunction
+    wire signed [49:0] w_value;
+    wire [15:0] incoming = w_test ? w_depth(w_value) : z_value < 0 ? 16'd0 : |z_value[48:32] ? 16'hffff : z_value[31:16];
     wire [15:0] stored = z_data[16*x[3:0] +: 16];
     wire z_pass = !z_test || (incoming < stored ? z_function[0] :
                               incoming == stored ? z_function[1] : z_function[2]);
     wire z_miss = state == SCAN && z_test && &covered && (!z_cached || z_tag != z_beat);
     wire z_read = z_miss && !z_wait && !wr_valid && mem_idle;
-    wire sample_needed = state == SCAN && tex.enable && &covered && !z_miss && z_pass;
+    wire combine_pixel = tex.enable || tex.blend;
+    wire sample_needed = state == SCAN && combine_pixel && &covered && !z_miss && z_pass;
     wire advance = !z_pending && (!wr_valid || mem_ready);
     wire pixel_ready = !z_miss && (!sample_needed || sampled);
     wire scan = state == SCAN && advance && pixel_ready;
@@ -116,15 +135,28 @@ module fes_sst1_raster (
         end
     end
 
+    fes_sst1_plane #(.BITS(32)) w_iterator (
+        .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
+        .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .base(w_plane[0]), .dx(w_plane[1]), .dy(w_plane[2]), .value(w_value)
+    );
+    wire signed [41:0] a;
+    fes_sst1_plane #(.BITS(24)) alpha_iterator (
+        .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
+        .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .base(alpha_plane[0]), .dx(alpha_plane[1]), .dy(alpha_plane[2]), .value(a)
+    );
+    wire [7:0] alpha = a < 0 ? 8'd0 : a >= (255 << 16) ? 8'd255 : a[23:16];
+    logic [2:0][7:0] shade;
+    wire [23:0] iter_rgb = {shade[0],shade[1],shade[2]};
     fes_sst1_texture sampler (
         .clk, .reset, .start, .invalidate, .multiply(state == MULTIPLY), .load(state == LOAD),
         .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
-        .tex, .colour(flat_rgb), .sample(sample_needed && !wr_valid && mem_idle),
+        .tex, .colour(flat_rgb), .iter_rgb, .iter_alpha(alpha), .sample(sample_needed && !wr_valid && mem_idle),
         .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent,
         .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(mem_ready),
         .rd_rvalid(mem_rvalid && !z_wait), .rd_data(mem_rdata)
     );
-    logic [2:0][7:0] shade;
     for (genvar n = 0; n < 3; n++) begin : g_planes
         localparam int M = (n+1)%3;
         wire signed [16:0] h = $signed(vx[M]) - $signed(vx[n]);
@@ -178,14 +210,21 @@ module fes_sst1_raster (
     // final group. A colour/depth clear covers a whole beat in one cycle.
     logic [255:0] pixels, with_pixel;
     logic [31:0] enables, with_enable, clear_enable;
+    logic [31:0] z_enables, with_z_enable, z_write_be;
+    wire colour_beat = rgb && |with_enable;
+    wire depth_beat = aux && |with_z_enable;
     logic [63:0] pattern;
     always_comb begin
         with_pixel = pixels;
         with_enable = enables;
         with_z = z_pixels;
-        if (&covered && z_pass && !(tex.enable && transparent)) begin
+        with_z_enable = z_enables;
+        if (&covered && z_pass) begin
             with_z[16*x[3:0] +: 16] = incoming;
-            with_pixel[16*x[3:0] +: 16] = rgb565(tex.enable ? texture_rgb : constant_rgb ? flat_rgb :
+            with_z_enable[2*x[3:0] +: 2] = 2'b11;
+        end
+        if (&covered && z_pass && !(combine_pixel && transparent)) begin
+            with_pixel[16*x[3:0] +: 16] = rgb565(combine_pixel ? texture_rgb : constant_rgb ? flat_rgb :
                 {shade[0],shade[1],shade[2]}, dither, x[1:0], y[1:0]);
             with_enable[2*x[3:0] +: 2] = 2'b11;
         end
@@ -201,8 +240,9 @@ module fes_sst1_raster (
             wr_valid <= 0;
             z_pending <= 0;
         end else if (z_pending && mem_ready) begin
-            // The colour beat just transferred. Keep its exact strobes
-            // for the corresponding depth write through independent stalls.
+            // Zero source alpha may leave colour unchanged while updating
+            // depth. Retain the independent depth strobes across stalls.
+            wr_be <= z_write_be;
             z_pending <= 0;
             wr_addr <= z_write_addr;
             mem_data <= z_write_data;
@@ -220,29 +260,33 @@ module fes_sst1_raster (
                     end_y <= y1;
                     pixels <= '0;
                     enables <= '0;
+                    z_enables <= '0;
                 end
                 MULTIPLY: state <= LOAD;
                 LOAD: state <= SCAN;
                 SCAN, CLEAR: begin
                     if (state == CLEAR || &x[3:0] || last_x) begin
-                        wr_valid <= state == CLEAR || |with_enable;
-                        z_pending <= state == SCAN && rgb && aux && |with_enable;
+                        wr_valid <= state == CLEAR || colour_beat || depth_beat;
+                        z_pending <= state == SCAN && colour_beat && depth_beat;
+                        z_write_be <= with_z_enable;
                         z_write_addr <= z_beat;
                         z_write_data <= with_z;
-                        wr_addr <= state == SCAN && !rgb ? z_beat : beat;
-                        mem_data <= state == CLEAR ? {4{pattern}} : rgb ? with_pixel : with_z;
-                        wr_be <= state == CLEAR ? clear_enable : with_enable;
+                        wr_addr <= state == SCAN && !colour_beat ? z_beat : beat;
+                        mem_data <= state == CLEAR ? {4{pattern}} : colour_beat ? with_pixel : with_z;
+                        wr_be <= state == CLEAR ? clear_enable : colour_beat ? with_enable : with_z_enable;
+                        z_enables <= '0;
                         pixels <= '0;
                         enables <= '0;
                     end else begin
                         pixels <= with_pixel;
                         z_pixels <= with_z;
+                        z_enables <= with_z_enable;
                         enables <= with_enable;
                     end
                     if (last_x) begin
                         x <= first_x;
                         y <= y + 1'b1;
-                        line <= line + 16'd40;
+                        line <= bottom_origin ? line - 16'd40 : line + 16'd40;
                         if (last_y) begin
                             if (state == CLEAR && !clear_z && aux) begin
                                 clear_z <= 1;

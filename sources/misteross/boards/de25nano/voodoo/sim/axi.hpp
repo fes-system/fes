@@ -54,8 +54,7 @@ struct Axi {
             for (unsigned i = 0; i < 8; ++i) {
                 unsigned mask = (b.mask >> (4*i)) & 15;
                 if (!mask) continue;
-                if (mask != 15) throw std::runtime_error("partial texture dword");
-                for (unsigned j = 0; j < 4; ++j) texture[b.addr-bank + 4*i+j] = b.data[i] >> (8*j);
+                for (unsigned j = 0; j < 4; ++j) if (mask & (1u<<j)) texture[b.addr-bank + 4*i+j] = b.data[i] >> (8*j);
             }
             return;
         }

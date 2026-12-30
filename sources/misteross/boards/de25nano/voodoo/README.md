@@ -32,7 +32,7 @@ and a C++17 compiler. It covers
 trace decoding and malformed files, FIFO wrap and saturation, clipped RGB
 and depth clears, two triangles sharing pixel centres, 64 gradient cases,
 thin triangles across all 16 starting lanes with both windings,
-A8 and P8 filtering, Z comparisons, LFB writes, independent AXI stalls,
+A8 and P8 filtering, RGB565, intensity, NCC decoding, Z/W comparisons, LFB writes, independent AXI stalls,
 response errors, a reset during a stalled write, retrace intervals, pending
 swaps and faults. It needs no external ROM, network or guest OS.
 
@@ -195,13 +195,25 @@ each subpixel-corrected triangle.
 The FBI interpolates signed 20.12 Z, saturates to 16 bits and implements
 all eight Z comparisons. RGB and depth writes have independent masks.
 Enable Z testing for triangle depth writes. The Z cache holds one 16-pixel
-beat per span and invalidates on draw start. W buffering, depth bias and
-constant comparison sources remain unsupported.
+beat per span and invalidates on draw start. W buffering uses a signed
+2.30 reciprocal plane and encodes depth with four exponent bits and
+twelve mantissa bits. Nonzero depth bias and constant comparison sources
+remain unsupported. A bottom origin requires fbiInit3 to specify row 479.
+The floating vertex decoder accepts Glide's 2^19 snap bias.
 
-TMU0 supports A8 and P8, a fixed integer mip level from 0 through 6 with width at
-least four texels, normal or sequential downloads, wrap or clamp, point
-or bilinear filtering, direct or colour-modulated output, and source-alpha
-blending. The S/T planes may be affine or use a constant unit W.
+TMU0 supports A8, P8, RGB565, intensity and YIQ. The configuration sense
+mode reports one revision-1 TMU. Packed RGB565 uses two texels per word.
+For square and 2:1 byte textures, levels 7 and 8 mask unused bytes and
+reserve at least one dword per level. YIQ expands via the selected NCC
+table before filtering. Blending includes source alpha, saturated addition
+and destination-colour modulation for the tested paths.
+
+Intensity and YIQ support perspective division. Two parallel radix-4
+dividers take 33 clocks per projected sample. Nonpositive reciprocal W
+maps to zero coordinates. The integer mip estimate uses the largest
+absolute S/T gradient component divided by reciprocal W and clamps to
+the programmed range. It omits fractional LOD, bias and trilinear filtering.
+Other formats require fixed LOD and affine coordinates or unit W.
 Both minification and magnification must use the same filter. Upload valid
 texture data before drawing. P8 uses NCC0 I/Q writes at 0x334 through
 0x350 with bit 31 set. Bits 30 through 24 and the register parity select
@@ -223,10 +235,9 @@ Other tile counts reject depth writes. Restore 10 tiles before Z rendering.
 The wide probe does not change the colour surfaces, raster or scanout.
 This models linear storage without SST-1 physical bank aliasing.
 
-LFB reads, other LFB and texture formats, general perspective division, mip
-selection, fog, chroma key, stipple, alpha testing
+LFB reads, other LFB and texture formats, fog, chroma key, stipple, alpha testing
 and other active combine modes are outside this subset. Inactive state,
-video timing, hardware initialization and non-palette table writes retain their
+video timing, inactive initialization and unused table writes retain their
 place in the stream but have no display or memory-controller side effects.
 There is no general register readback, performance-counter or PCI emulation.
 
@@ -377,13 +388,19 @@ one decimal count after the card drains. SSH backpressure can slow the guest.
    A Tomb Raider startup capture reached six packed depth writes
    (lfbMode 0x8f) before its first triangle. One pair starts at (798,599),
    within the 13-tile depth layout. The first triangle (record 227)
-   selects Color1 with fbzColorPath 0x2 and targets the front surface. Later draws used formats 3 and 1
+   selects Color1 with fbzColorPath 0x2 and targets the front surface.
+   Later draws used formats 3 and 1
    (intensity and YIQ) with perspective enabled. See the [SST-1
    specification](https://vgamuseum.info/images/doc/3dfx/voodoo_graphics.pdf),
-   pages 47 and 65. Full game replay remains unsupported. The pinned development image
+   pages 47 and 65, and the [Glide initialization probes](https://sources.debian.org/src/glide/2002.04.10ds1-12/glide2x/sst1/init/initvg/info.c).
+   DOSBox-X supplies guest reads during capture. A write replay cannot
+   establish boot or gameplay with the FPGA as the only card.
+
+   The pinned development image
    includes the front interlock. Both receivers require bit 6 before
    sending protected colour batches and bit 7 before depth writes.
-   Front triangles also require bit 8. The pinned image predates bits 7 and 8. Update the package and build identities
+   Front triangles also require bit 8. The pinned image predates bits
+   7 and 8. Update the package and build identities
    only after a new managed build passes timing and seal checks.
 
    To find the first unsupported write in the card RTL, use the queue
@@ -392,14 +409,17 @@ one decimal count after the card drains. SSH backpressure can slow the guest.
    length no larger than the number of complete records in the file.
 
    ```sh
-   python3 scripts/verilator_jobs.py run --stay --jobs 2 --label sst1-bar -- \
+   python3 scripts/verilator_jobs.py run --stay --jobs 2 --cap-minutes 65 --label sst1-bar -- \
        python3 boards/de25nano/voodoo/run.py --bar /private/guest.bar --records 2048
    ```
 
    Raw replay reads only the requested prefix (1 to 4,194,304 writes).
    The bench rejects a bad address, partial mask or short read and
-   preserves zero-based record numbers. A successful draw must agree
-   with the reference and the stalled run. It produces no cartridge or
+   preserves zero-based record numbers. Both normal and stalled runs
+   compare colour, auxiliary and texture storage against the C++ model
+   at every swap and at final drain. The 100-million-cycle watchdog
+   applies between checks with an overall 1.5-billion-cycle ceiling
+   per run and a one-hour wall limit. It produces no cartridge or
    image. This tests the card directly. The live bridge also enforces
    scanout safety and session ownership. Keep failure logs private.
 

@@ -1,8 +1,16 @@
-// Single-level 8-bit texture descriptor. All addresses are byte offsets in
+// Texture descriptor. All addresses are byte offsets in
 // the TMU's 4 MiB window. S and T are signed 14.18 in level-zero texels.
 package fes_sst1_pkg;
     typedef struct packed {
-        logic paletted, palette_write;
+        logic paletted, palette_write, rgb565;
+        logic yiq, intensity, ncc_select, ncc_write, projected, shade_rgb, shade_alpha;
+        logic [4:0] ncc_addr;
+        logic [31:0] ncc_data;
+        logic [7:0] factors;
+        logic [2:0][31:0] w;
+        logic [3:0] max_level;
+        logic [1:0] aspect;
+        logic s_wider;
         logic [7:0] palette_index;
         logic [23:0] palette_rgb;
         logic enable, modulate, blend, subtract_dither;
@@ -22,6 +30,8 @@ package fes_sst1_pkg;
             4: return 17'h15400;
             5: return 17'h15500;
             6: return 17'h15540;
+            7: return 17'h15550;
+            8: return 17'h15554;
             default: return 0;
         endcase
     endfunction
