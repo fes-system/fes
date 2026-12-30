@@ -130,8 +130,8 @@ class ParentWorkflowTests(unittest.TestCase):
         nightly = path.read_text()
         report = nightly.split('  report:\n', 1)[1]
         self.assertEqual(workflow_events(path), {'schedule', 'workflow_dispatch'})
-        self.assertIn('needs: [regression, native-plan, native-simulation, qualification]', report)
-        self.assertIn("needs.regression.result == 'failure' ||", report)
+        self.assertIn('needs: [regression]', report)
+        self.assertIn("needs.regression.result == 'failure'", report)
         # Labels are not set up on fes-system/fes; filing must not depend on one it lacks.
         self.assertNotIn('lane:lander', report)
         long = {target for simulation in LONG_SIMULATIONS.values() for target in simulation.targets}
@@ -154,42 +154,19 @@ class ParentWorkflowTests(unittest.TestCase):
         # Farm machines are for builds.
         self.assertNotIn('self-hosted', workflow)
 
-    def test_qualification_requires_per_family_simulations_and_frozen_main(self):
+    def test_fes_nightly_leaves_qualification_to_the_distribution(self):
+        # ADR 0015: fes-system/fes-distribution qualifies the pinned cores and
+        # reads this nightly's producers and simulations at its fes pin.
         root = Path(__file__).resolve().parents[1] / '.github/workflows'
         nightly = (root / 'nightly.yml').read_text()
-        job = nightly.split('  qualification:\n', 1)[1].split('  report:\n', 1)[0]
-        for text in ("vars.FES_LOCAL_RUNNERS == 'true'",
-                     "github.ref == 'refs/heads/main'", "needs.regression.outputs.producers_sha == github.sha",
-                     "ref: ${{ github.sha }}", 'actions: read', 'python3 -m scripts.nightly_simulations',
-                     "environment: pcxt-nightly-main", 'cancel-in-progress: false', '--sha "$GITHUB_SHA"'):
-            self.assertIn(text, job)
-        # Sealed outputs are read-only, so the stale tree is made writable before removal.
-        self.assertLess(job.index('chmod -R u+w -- qualification'), job.index('rm -rf -- qualification'))
-        self.assertLess(job.index('rm -rf -- qualification'), job.index('path: qualification'))
+        for job in ('  qualification:\n', '  native-plan:\n', '  native-simulation:\n'):
+            self.assertNotIn(job, nightly)
+        self.assertIn('  regression:\n', nightly)
         workflow = (root / 'check.yml').read_text()
         output = workflow.split('      producers_sha: ${{ needs.plan', 1)[1].split('\n', 1)[0]
         for text in ("needs.plan.outputs.sim_tier == 'full'", "needs.fpga-producer.result == 'success'"):
             self.assertIn(text, output)
         self.assertNotIn('fpga-simulation', output)
-
-    def test_pinned_native_families_simulate_on_their_assembled_trees(self):
-        nightly = (Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml').read_text()
-        plan = nightly.split('  native-plan:\n', 1)[1].split('  native-simulation:\n', 1)[0]
-        sims = nightly.split('  native-simulation:\n', 1)[1].split('  qualification:\n', 1)[0]
-        qualification = nightly.split('  qualification:\n', 1)[1].split('  report:\n', 1)[0]
-        self.assertIn('python3 scripts/native_core.py simulations', plan)
-        self.assertIn('name: native-simulation (${{ matrix.simulation }}, ${{ matrix.target }})', sims)
-        self.assertIn('needs: [regression, native-plan]', sims)
-        self.assertIn("!cancelled() && needs.native-plan.result == 'success'", sims)
-        self.assertIn('fetch-depth: 0', sims)
-        self.assertIn('name: fes-simulation-compiler', sims)
-        self.assertIn('python3 scripts/native_core.py assemble --repo "$FAMILY_REPO" --commit "$FAMILY_COMMIT"', sims)
-        self.assertIn('make -C "$RUNNER_TEMP/assembled/sources/misteross" $TARGETS', sims)
-        self.assertIn('persist-credentials: false', sims)
-        self.assertIn('needs: [regression, native-plan, native-simulation]', qualification)
-        self.assertIn('--native-matrix "$native"', qualification)
-        self.assertIn("needs.native-plan.result == 'success' && needs.native-plan.outputs.matrix || '[]'",
-                      qualification)
 
     def test_host_workflow_delegates_build_and_ui_selection_and_keeps_test_shards(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/check.yml').read_text()

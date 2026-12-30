@@ -19,7 +19,7 @@ import (
 // ("vf3.zip", "subdir/vf3tb.zip") or a merged clone selector
 // ("vf3.zip#vf3tb", "vs2.zip#vs215", "subdir/bassdx.zip#getbassur"). For merged
 // selectors, clone must list the parent zip's base name as its Parent (which may
-// be an unsupported Step 2.0 merged container such as "vs2.zip").
+// be an unsupported Step 2.0 merged container such as "vs298.zip").
 func SplitModel3Path(relPath string) (string, *model3.Set) {
 	zipRel, cloneName, hasClone := strings.Cut(relPath, "#")
 	if !strings.EqualFold(path.Ext(zipRel), ".zip") {

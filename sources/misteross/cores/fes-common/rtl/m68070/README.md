@@ -5,7 +5,7 @@ instruction set with the 68070's own exception stack frames. It is original
 RTL. It does not instantiate, translate or include FX68K or any other 68000
 core. The Atari ST uses the separate, cycle-accurate [`m68000`](../m68000/README.md),
 which has the original part's pins, timing and stack frames. This engine is
-written for the [CD-i core](../../../fes-cdi/README.md).
+written for the [CD-i core](https://github.com/fes-system/fes-cdi/blob/main/cores/fes-cdi/README.md).
 
 `fes_68070` is the whole part: that CPU with its on-chip side,
 `fes_68070_onchip`, which holds the address decode, the interrupt control,

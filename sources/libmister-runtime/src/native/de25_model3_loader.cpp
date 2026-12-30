@@ -185,7 +185,8 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 		h.input_mode != FesDe25Model3LoaderInputModeAnalogGun)
 		return {ErrorCode::invalid_request, "unsupported model3 input mode", "admission"};
 	if (h.stepping != FesDe25Model3LoaderStepping10 &&
-		h.stepping != FesDe25Model3LoaderStepping15)
+		h.stepping != FesDe25Model3LoaderStepping15 &&
+		h.stepping != FesDe25Model3LoaderStepping20)
 		return {ErrorCode::invalid_request, "unsupported model3 stepping", "admission"};
 	if (count == 0 || count > FesDe25Model3LoaderStreamMaxRegions)
 		return {ErrorCode::invalid_request, "model3 region count out of range", "admission"};
@@ -661,16 +662,25 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 
 	// Configure hardware stepping before clearing RAM and launching.
 	const auto& h = image.header();
-	const std::uint32_t cfg = (h.stepping == FesDe25Model3LoaderStepping15)
-		? FesDe25Model3LoaderCfgStep15 : 0u;
+	std::uint32_t cfg = 0u;
+	if (h.stepping == FesDe25Model3LoaderStepping15) {
+		cfg = FesDe25Model3LoaderCfgStep15;
+	} else if (h.stepping == FesDe25Model3LoaderStepping20) {
+		cfg = FesDe25Model3LoaderCfgStep20;
+	}
 	err = RegWrite(FesDe25Model3LoaderCfgOffset, cfg);
 	if (!err.ok()) return err;
-	if (h.stepping == FesDe25Model3LoaderStepping15) {
+	if (cfg != 0u) {
 		std::uint32_t cfg_rb = 0;
 		err = RegRead(FesDe25Model3LoaderCfgOffset, &cfg_rb);
 		if (!err.ok()) return err;
-		if ((cfg_rb & FesDe25Model3LoaderCfgStep15) == 0u)
-			return {ErrorCode::unsupported_target, "loaded Model 3 core does not support Step 1.5", "admission"};
+		if ((cfg_rb & cfg) != cfg) {
+			return {ErrorCode::unsupported_target,
+				(h.stepping == FesDe25Model3LoaderStepping20)
+					? "loaded Model 3 core does not support Step 2.0"
+					: "loaded Model 3 core does not support Step 1.5",
+				"admission"};
+		}
 	}
 
 	// Trigger hardware RAM clear and wait for completion.

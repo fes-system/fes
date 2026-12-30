@@ -585,7 +585,7 @@
       "router": "DE25-Nano development source targeting Agilex 5.",
       "quartus": "Quartus Pro 26.3 diagnostic fits measure the lean AT motherboard and the Pentium-class execution engine.",
       "features": "Verilator exercises the U/V integer engine, x87, cache and AT devices. Single-precision floating-point stores and instruction-pair samples are checked against the Pentium-level Bochs reference.",
-      "notes": "The registered DE25 Quartus Pro 26.3 recipe `fes.pcp5` uses `boards/de25nano/producers/build_pcp5_package.py` and seals the development package: the lean AT motherboard with the P5 at 72.87 MHz, with pc386's reviewed signoff bases plus the P5's TMC-20602 hierarchy and FLP-40006 x87 advisories (#38). The recipe pins fitter seed 2; the producer default seed is 11 unless `--seed` names another. It has no library entry. A complete Quake timedemo on PCP5 hardware is pending. The measured 486DX control belongs to fes.pc386.",
+      "notes": "The registered DE25 Quartus Pro 26.3 recipe `fes.pcp5` uses `boards/de25nano/producers/build_pcp5_package.py` and seals the development package: the lean AT motherboard with the P5 at 76.42 MHz, with pc386's reviewed signoff bases plus the P5's TMC-20602 hierarchy and FLP-40006 x87 advisories (#38). The recipe pins fitter seed 2; the producer default seed is 11 unless `--seed` names another. It has no library entry. A complete Quake timedemo on PCP5 hardware is pending. The measured 486DX control belongs to fes.pc386.",
       "evidence": [
         "sources/misteross/cores/fes-pcp5/README.md",
         "sources/misteross/boards/de25nano/pcp5/README.md"
@@ -610,52 +610,6 @@
         "hil_scope": null,
         "open_issues": [],
         "media_gen": "diagnostic",
-        "image_role": "none",
-        "catalog_standing": null
-      },
-      "quality_tier": null
-    },
-    {
-      "id": "cdi",
-      "label": "CD-i 490 (DE25 development package)",
-      "tier": "bring-up",
-      "covers": [
-        "fes-cdi"
-      ],
-      "paths": [],
-      "recipe": false,
-      "library_standing": null,
-      "in_bootstrap_image": false,
-      "oss_lock": null,
-      "board": "none",
-      "router": "DE25-Nano development source targeting Agilex 5.",
-      "quartus": "Quartus Pro 26.3. `boards/de25nano/producers/build_cdi_package.py` seals the development package with timing met and its sign-off findings reviewed. The registered DE25 recipe `fes.cdi` uses it for builds and kit tests.",
-      "features": "The first-party SCC68070, MCD212 picture, MCD221 CD and sound, clock and non-volatile RAM, and the Digital Video board (MPEG-1 video and Layer II sound), with memory in board SDRAM. The disc is `fes.media.atapi-cd`. Input: `fes.mouse.relative` and `fes.gamepad.ports`, as the player's two pointing devices. No light gun, CD audio discs or saved non-volatile RAM.",
-      "notes": "Written from the parts' documents; the board is the Philips CDI 490. Development builds have run ten CD-i titles on DE25-Nano kits, watched and not played: those builds had no pointer. It has no library entry. No Philips ROM is in the repository; the user supplies the 640 KiB firmware at launch.",
-      "evidence": [
-        "sources/misteross/cores/fes-cdi/README.md",
-        "sources/misteross/boards/de25nano/cdi/README.md"
-      ],
-      "oss_note": "Agilex 5 uses Quartus Pro.",
-      "tier_role": "bring-up",
-      "family": null,
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": null,
-        "last_rtl_sha": null,
-        "last_rtl_subject": null,
-        "last_host_change": null,
-        "last_host_sha": null,
-        "last_host_subject": null,
-        "last_hil_pass": null,
-        "hil_note": null,
-        "hil_scope": null,
-        "open_issues": [],
-        "media_gen": "none",
         "image_role": "none",
         "catalog_standing": null
       },
@@ -869,9 +823,9 @@
       "oss_lock": null,
       "board": "none",
       "router": "No place-and-route producer.",
-      "quartus": "No Quartus flow of its own. Quartus Pro compiles it in the CD-i build.",
+      "quartus": "No Quartus flow of its own. Quartus Pro compiles it in the CD-i build (fes-cdi).",
       "features": "Not a system package. The SCC68070: a 68000-compatible CPU written for this part, with its interrupt logic, timer, UART, I²C master and DMA controller. No MMU.",
-      "notes": "Shared RTL under `cores/fes-common/rtl/m68070`, checked by `make -C sources/misteross sim-fes-m68070`. The CPU ran in lockstep against a reference interpreter. The CD-i is its one consumer.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/m68070`, checked by `make -C sources/misteross sim-fes-m68070`. The CPU ran in lockstep against a reference interpreter. The CD-i, in fes-cdi, is its one consumer.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/m68070/README.md"
       ],

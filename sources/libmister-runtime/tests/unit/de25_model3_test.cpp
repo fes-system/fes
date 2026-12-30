@@ -40,6 +40,7 @@ public:
 	std::uint32_t adc_hi = 0x80808080u;
 	std::uint32_t cfg = 0;
 	bool supports_step15 = true;
+	bool supports_step20 = true;
 	bool fail_backup_write = false;
 	std::uint32_t eep_ctrl = 0;
 	std::uint32_t eep_wdata = 0;
@@ -108,7 +109,11 @@ private:
 		case FesDe25Model3LoaderInputSysB1Offset: return sys_b1;
 		case FesDe25Model3LoaderInputAdcLoOffset: return adc_lo;
 		case FesDe25Model3LoaderInputAdcHiOffset: return adc_hi;
-		case FesDe25Model3LoaderCfgOffset: return supports_step15 ? cfg : 0u;
+		case FesDe25Model3LoaderCfgOffset: {
+			const std::uint32_t mask = (supports_step15 ? FesDe25Model3LoaderCfgStep15 : 0u) |
+				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u);
+			return cfg & mask;
+		}
 		case FesDe25Model3LoaderEepDataOffset: return eeprom[eep_ctrl & 0x3Fu];
 		default: return 0;
 		}
@@ -134,7 +139,12 @@ private:
 		case FesDe25Model3LoaderInputSysB1Offset: sys_b1 = v; break;
 		case FesDe25Model3LoaderInputAdcLoOffset: adc_lo = v; break;
 		case FesDe25Model3LoaderInputAdcHiOffset: adc_hi = v; break;
-		case FesDe25Model3LoaderCfgOffset: cfg = supports_step15 ? (v & FesDe25Model3LoaderCfgStep15) : 0u; break;
+		case FesDe25Model3LoaderCfgOffset: {
+			const std::uint32_t mask = (supports_step15 ? FesDe25Model3LoaderCfgStep15 : 0u) |
+				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u);
+			cfg = v & mask;
+			break;
+		}
 		case FesDe25Model3LoaderEepDataOffset: eep_wdata = v & 0xFFFFu; break;
 		case FesDe25Model3LoaderEepCtrlOffset:
 			eep_ctrl = v;
@@ -286,7 +296,11 @@ int main()
 		assert(h.stepping == FesDe25Model3LoaderStepping15);
 		assert(h.input_mode == FesDe25Model3LoaderInputModeSoccer);
 
-		WriteLE32(hdr.data() + 36, 2u);
+		WriteLE32(hdr.data() + 36, FesDe25Model3LoaderStepping20);
+		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		assert(h.stepping == FesDe25Model3LoaderStepping20);
+
+		WriteLE32(hdr.data() + 36, 3u);
 		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 
 		// Step 1.5 stream against core supporting 0xA8 succeeds and latches bit 0.
@@ -311,9 +325,28 @@ int main()
 		// Step 1.5 stream against Step 1.0-only core (CFG reads back 0) fails cleanly.
 		FakeModel3Bridge bridge_old;
 		bridge_old.supports_step15 = false;
+		bridge_old.supports_step20 = false;
 		De25Model3Loader loader_old(bridge_old, clock);
 		assert(!loader_old.LoadImage(s15_img, 500).ok());
 
+		// Step 2.0 stream against Step 2.0-capable core latches bit 1; Step 1.5-only core fails cleanly.
+		const std::string s20_path = s15_dir + "/vs2.fesm3";
+		std::vector<std::uint8_t> s20(s15);
+		WriteLE32(s20.data() + 36, FesDe25Model3LoaderStepping20);
+		const int fd20 = open(s20_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		assert(fd20 >= 0);
+		assert(write(fd20, s20.data(), s20.size()) == static_cast<ssize_t>(s20.size()));
+		close(fd20);
+		De25Model3Image s20_img;
+		assert(s20_img.Open(s20_path).ok());
+		assert(loader_ok.LoadImage(s20_img, 500).ok());
+		assert(bridge_ok.cfg == FesDe25Model3LoaderCfgStep20);
+		FakeModel3Bridge bridge_s15_only;
+		bridge_s15_only.supports_step20 = false;
+		De25Model3Loader loader_s15_only(bridge_s15_only, clock);
+		assert(!loader_s15_only.LoadImage(s20_img, 500).ok());
+
+		unlink(s20_path.c_str());
 		unlink(s15_path.c_str());
 		rmdir(s15_dir.c_str());
 	}

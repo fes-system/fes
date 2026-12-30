@@ -568,7 +568,7 @@ func (p *programService) setupStandardCore(
 		}
 	} else if len(program.disk) != 0 && program.media1Format == packagestore.PcFloppyFormat {
 		driveUnit, ok := protocol.PcFloppyDrive(int64(len(program.disk)))
-		if protocol.DeclaresPcFloppyAdf(program.descriptor) {
+		if protocol.DeclaredFloppyDisks(program.descriptor).Amiga() {
 			driveUnit, ok = protocol.PcFloppyUnitA, true
 		}
 		if !ok {
@@ -834,10 +834,12 @@ func loadUnitMedia(ctx context.Context, c *computer.Computer, unit uint8, format
 	}
 }
 
-// adfFloppies reports a machine whose floppy drives hold Amiga disks.
-func (p *programService) adfFloppies() bool {
-	return p.plan != nil && p.plan.state != nil && p.plan.state.program != nil &&
-		protocol.DeclaresPcFloppyAdf(p.plan.state.program.descriptor)
+// floppyDisks returns the disks that the machine's floppy drives take.
+func (p *programService) floppyDisks() protocol.FloppyDisks {
+	if p.plan == nil || p.plan.state == nil || p.plan.state.program == nil {
+		return protocol.PcDisks
+	}
+	return protocol.DeclaredFloppyDisks(p.plan.state.program.descriptor)
 }
 
 func pcFloppyWindowOffset(unit uint8) uint64 {
@@ -1052,9 +1054,9 @@ func insertPCFloppyLocked(ctx context.Context, p *programService, c *computer.Co
 	if p.window == nil || c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy == 0 || !protocol.PcFloppyUnit(unit) {
 		return computer.ErrArgument
 	}
-	adf := p.adfFloppies()
-	if !protocol.PcFloppyDriveReads(unit, int64(len(data)), adf) {
-		return fmt.Errorf("%w: %s", computer.ErrArgument, protocol.PcFloppySizeError(unit, int64(len(data)), adf).Message)
+	disks := p.floppyDisks()
+	if !protocol.PcFloppyDriveReads(unit, int64(len(data)), disks) {
+		return fmt.Errorf("%w: %s", computer.ErrArgument, protocol.PcFloppySizeError(unit, int64(len(data)), disks).Message)
 	}
 	pf, _ := protocol.PcFloppyFormatFor(int64(len(data)))
 	if baseSHA == "" {
@@ -1367,7 +1369,7 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 		p.viewMu.Unlock()
 		if other.mounted && other.persistent && !other.writeProtected &&
 			other.gameID == libBinding.GameID && other.baseSHA256 == libBinding.BaseMediaID {
-			return fmt.Errorf("%w: disk is already writable in %s", packagestore.ErrIncompatibleData, protocol.PcFloppyDriveName(otherUnit, p.adfFloppies()))
+			return fmt.Errorf("%w: disk is already writable in %s", packagestore.ErrIncompatibleData, protocol.PcFloppyDriveName(otherUnit, p.floppyDisks()))
 		}
 	}
 	baseSHA := sha256HexBytes(data)

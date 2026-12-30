@@ -4,9 +4,9 @@
 
 Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.
 
-Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).
+Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` in fes-system/fes-distribution and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).
 
-Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).
+Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml).
 
 ## Legend
 
@@ -43,7 +43,6 @@ Tiers are derived from role and media signals in the JSON and an owned-RTL activ
 | pc286 | Bring-up | Quartus | — | DOS, VGA, keys, ATA, speaker | [README](../sources/misteross/cores/fes-pc286/README.md) |
 | pc386 | Bring-up | Quartus | Quartus | disk, keys, mouse, HDMI | [README](../sources/misteross/cores/fes-pc386/README.md) |
 | PCP5 (DE25 diagnostic) | Bring-up | — | Quartus | U/V, x87, AT sim | [README](../sources/misteross/cores/fes-pcp5/README.md) |
-| CD-i 490 (DE25 development package) | Bring-up | — | Quartus | — | [README](../sources/misteross/cores/fes-cdi/README.md) |
 | `fes_i386_cpu` | Shared | — | — | — | [design](../sources/misteross/docs/i386-cpu-design.md) |
 | SH-4 / SH7091 | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/sh4/README.md) |
 | Dreamcast Holly | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/holly/README.md) |

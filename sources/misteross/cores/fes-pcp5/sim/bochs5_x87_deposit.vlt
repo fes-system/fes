@@ -1,0 +1,9 @@
+`verilator_config
+// The compare and fp32 benches write these x87 registers directly. Marking them
+// writable makes the next eval() recompute the logic that reads them; otherwise
+// it keeps the old operand (pair_second, for one) until the following clock.
+public_flat_rw -module "pcp5_fp" -var "bank_a"
+public_flat_rw -module "pcp5_fp" -var "bank_b"
+public_flat_rw -module "pcp5_fp" -var "register_class"
+public_flat_rw -module "pcp5_fp" -var "valid"
+public_flat_rw -module "pcp5_fp" -var "c1"

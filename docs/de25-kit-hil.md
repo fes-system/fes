@@ -280,11 +280,7 @@ change.
 
 #### CD-i
 
-A pull request that changes `cores/fes-cdi`, `boards/de25nano/cdi`,
-`build_cdi_package.py` or `shared-rtl/fes_cdi_core.sv` seals `fes.cdi` and tests
-it on a DE25 kit. A change to only its other shared RTL, such as the 68070 in
-`fes-common`, seals the smoke core as any shared change does; name `fes.cdi` in
-the seal selection to build the CD-i.
+The CD-i is built from [fes-cdi](https://github.com/fes-system/fes-cdi); a kit tests it when its pin moves.
 
 Nothing of Philips' or of a disc is in the repository or the package. The kit
 host supplies both: the 490's 640 KiB firmware from the smoke driver's ROM table

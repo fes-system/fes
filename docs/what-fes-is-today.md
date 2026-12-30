@@ -11,7 +11,7 @@ This is the only overview page that lists cores and ports. The
 [project map](project-map.md) link here instead of keeping their own lists.
 CI (`scripts/check_doc_links.py`) fails when a core in
 [config/core-recipes.toml](../config/core-recipes.toml) or a port in
-[config/cores.toml](../config/cores.toml) is missing from this page, or a
+[config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) is missing from this page, or a
 port's release scope here is wrong. The rest is prose: a change that makes a
 sentence wrong updates it in the same PR.
 
@@ -58,10 +58,8 @@ The move out of fes is under way, not finished:
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
   repositories.
 - The other families are still under `sources/misteross/cores/`.
-- fes still has its own `config/cores.toml`, catalog spec and nightly
-  qualification. They are deleted here once fes-distribution's nightly has
-  proved itself ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
-  Until then the fes-distribution copy of the catalog spec is the current one.
+- The pins, catalog spec and nightly qualification live only in
+  fes-distribution ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
 
 CPUs and other parts that several cores use live in
 `sources/misteross/cores/fes-common`, and a new general-purpose CPU starts
@@ -112,7 +110,7 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.pc286` | 286 PC | DE10 | Held back, experimental |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
-| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development. You supply the player's ROMs |
+| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development; built from fes-cdi. You supply the player's ROMs |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
 
 Boards are the ones with a registered recipe. "Held back" means the kit lists
@@ -146,7 +144,7 @@ In development, with no registered recipe and in no published catalog:
   lists the titles, and the
   [board page](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
   says what is untried.
-- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 package that runs Step 1.0 (*Virtua Fighter 3*, *Virtua Fighter 3 Team Battle*, *Sega Bass Fishing Deluxe*) and Step 1.5 (*Virtua Striker 2*, *Scud Race*, *Scud Race Plus*, *Le Mans 24*, *The Lost World: Jurassic Park*) with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43); DE25 FesOS parity (ADR 0018) is tracked in [#1715](https://github.com/fes-system/fes/issues/1715) / [#1667](https://github.com/fes-system/fes/issues/1667).
+- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 package that runs Step 1.0 (*Virtua Fighter 3*, *Virtua Fighter 3 Team Battle*, *Sega Bass Fishing Deluxe*), Step 1.5 (*Virtua Striker 2*, *Scud Race*, *Scud Race Plus*, *Le Mans 24*, *The Lost World: Jurassic Park*), and Step 2.0 (*Virtua Striker 2*) with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43); DE25 FesOS parity (ADR 0018) is tracked in [#1715](https://github.com/fes-system/fes/issues/1715) / [#1667](https://github.com/fes-system/fes/issues/1667).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. Both guest processors run on the
   [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).

@@ -277,7 +277,7 @@ func importAndArmUnit(ctx context.Context, client *Client, prior hostclient.Sess
 	if err != nil {
 		return hostclient.SessionResult{}, false, err
 	}
-	if media.Size != size || !admitSessionUnitMedia(prior.CorePackage, unit, name, media.Size) {
+	if !protocol.ImportedAs(size, media.Size) || !admitSessionUnitMedia(prior.CorePackage, unit, name, media.Size) {
 		return hostclient.SessionResult{}, false, sessionUnitMediaAdmissionError(prior.CorePackage, unit)
 	}
 	if hostclient.CartridgeSwapCapable(prior.CorePackage) {

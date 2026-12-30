@@ -786,7 +786,7 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 			if !protocol.DeclaresPcFloppy(desc) {
 				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare PC floppy drives", Phase: "request"}
 			}
-			adf := protocol.DeclaresPcFloppyAdf(desc)
+			disks := protocol.DeclaredFloppyDisks(desc)
 			seenWritable := make(map[string]struct{})
 			floppies := make([]StagedFloppyLaunch, 0, len(machine.Floppies))
 			for _, f := range machine.Floppies {
@@ -797,8 +797,8 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 				if !probe.Staged {
 					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "floppy image is not staged on the kit", Phase: "admission"}
 				}
-				if !protocol.PcFloppyDriveReads(f.Unit, probe.Size, adf) {
-					return protocol.PcFloppySizeError(f.Unit, probe.Size, adf)
+				if !protocol.PcFloppyDriveReads(f.Unit, probe.Size, disks) {
+					return protocol.PcFloppySizeError(f.Unit, probe.Size, disks)
 				}
 				if !f.WriteProtected {
 					if _, dup := seenWritable[f.SHA256]; dup {
@@ -977,8 +977,8 @@ func (t controllableProgramTarget) InsertLibraryMedia(ctx context.Context, size 
 	}
 	unit, _ := protocol.MediaUnit(st.CorePackage, b.Unit)
 	if unit.Interface.ID == cg.FesComputerInterfaceMediaPcFloppyID {
-		if adf := protocol.PcFloppyUnitAdf(unit); !protocol.PcFloppyDriveReads(b.Unit, size, adf) {
-			return st, protocol.PcFloppySizeError(b.Unit, size, adf)
+		if disks := protocol.LiveFloppyDisks(st.CorePackage, unit); !protocol.PcFloppyDriveReads(b.Unit, size, disks) {
+			return st, protocol.PcFloppySizeError(b.Unit, size, disks)
 		}
 	}
 	data, err := readExactMedia(ctx, size, r)

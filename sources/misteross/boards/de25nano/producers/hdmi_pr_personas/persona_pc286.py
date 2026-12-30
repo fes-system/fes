@@ -81,12 +81,13 @@ def source_roots() -> set[str]:
         *source_closure.imports("test_fes_i386_test386", _common.MISTEROSS),
         f"{_PC386_DIR}/toolchain.lock",
         f"{_PC386_DIR}/rtl",
+        "boards/de25nano/machine/window_guard.py",
         "boards/de25nano/pc386/derive.py",
         "boards/de25nano/pc386/pc386_de25_ata_paged.sv",
         "boards/de25nano/pc386/generated/fes_de25_ata_paged.vh",
-        "boards/de25nano/pc386/fes_de25_hps_window.v",
-        "boards/de25nano/pc386/fes_de25_window_arbiter.v",
-        "boards/de25nano/pc386/fes_de25_window_unpack.v",
+        "boards/de25nano/shared-rtl/fes_de25_hps_window.v",
+        "boards/de25nano/shared-rtl/fes_de25_window_arbiter.v",
+        "boards/de25nano/shared-rtl/fes_de25_window_unpack.v",
         "boards/de25nano/shared-rtl/generated/fes_de25_hps_window.vh",
         f"{_COMMON_DIR}/vendor/kf8253",
         f"{_COMMON_DIR}/vendor/kf8259",
@@ -448,14 +449,15 @@ def stage_sources(project: Path, output: Path) -> str:
     shutil.copyfile(rom_hex, dst / "pc286-rom.hex")
     shutil.copyfile(rom_hex, project / "pc286-rom.hex")
 
-    guard_derived, _ = derive.retarget_window_guard(
+    window = load(BOARD / "machine/window_guard.py", "explore_window_guard")
+    guard_derived, _ = window.retarget_window_guard(
         (misteross_root / _COMMON_DIR / "rtl/fes_hps_ddr_guard.v").read_bytes()
     )
     (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
     for src_path in (
-        BOARD / "pc386/fes_de25_hps_window.v",
-        BOARD / "pc386/fes_de25_window_arbiter.v",
-        BOARD / "pc386/fes_de25_window_unpack.v",
+        BOARD / "shared-rtl/fes_de25_hps_window.v",
+        BOARD / "shared-rtl/fes_de25_window_arbiter.v",
+        BOARD / "shared-rtl/fes_de25_window_unpack.v",
         BOARD / "shared-rtl/generated/fes_de25_hps_window.vh",
         misteross_root / _COMMON_DIR / "generated/fes_application.vh",
         SHELL_RTL / "persona_pc286_wrapper.v",

@@ -103,6 +103,7 @@ var de25OnlyCores = map[string]bool{
 	"fes.amiga-4000": true, "fes.amiga-4000-ntsc": true,
 	"fes.amiga-4000-fast": true, "fes.amiga-4000-fast-ntsc": true,
 	"fes.amiga-cd32": true, "fes.amiga-cd32-ntsc": true,
+	"fes.amiga-next": true,
 	// Sega Model 3 Step 1.0 (fes-system/fes-model3).
 	"fes.model3": true,
 	"fes.nds":    true,

@@ -704,7 +704,7 @@ validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game
 After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
 persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted
-(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5 and failing admission if
+(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5 or bit 1 for Step 2.0 and failing admission if
 readback does not latch it), calls `StartGuest` with saved EEPROM preload after
 `exec_hold` releases, drives live `EncodeModel3Input` updates (VF3, Soccer
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Racing
@@ -949,6 +949,9 @@ one, or a zip of the game's files (one with a `.slave` in it). A package may be
 up to 128 MiB (`romsource.MaxPackageBytes`), not the 32 MiB of ordinary files. For these the
 host makes a small bootable hard disk image with the game, WHDLoad and the one
 Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
+A game with more than 1,000 files in one folder takes minutes to start, so its
+image gives AmigaDOS enough buffers for that folder and says on the screen that
+it is loading.
 WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
 BIOS folder, loose or in their archives (`WHDLoad_usr.lha`, `skick346.lha`). The
 same files always give the same image, so a game keeps its entry and its saves;
@@ -2167,6 +2170,8 @@ is a failed launch and follows existing library-slot Stop/recovery. A `fes.compu
 Amiga's DF0: and DF1:, and both take an ADF of exactly 901,120 bytes and no PC
 disk: selection, launch, live insertion and their messages all follow the
 declaration. Since either drive reads any ADF, one disk cannot be writable in both.
+The optional `fes.media.pc-floppy-tracks` 1.0 admits a second size, an image of
+raw tracks, which `internal/amigatracks` makes from an `.ipf` during import.
 `POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
 and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
 dispatch is driven solely by the runtime's observed interface for that unit (or
@@ -3228,6 +3233,9 @@ playable game session. Stop uses the ordinary session Stop-to-idle path.
 Coleco BIOS import is a title-specific overlay: rooms/library Confirm on a
 missing firmware requirement opens a local file picker, imports the media and
 binds it to the title's named ROM requirement. This does not claim the kit.
+The picker's footer follows the focused row: a folder says "open" (A and the
+details button both open it), the parent row "up a folder", and only a file
+row offers "import" and "info".
 Mid-session ZX81 Load-tape is another overlay: while an
 active session can take a `.p` tape (`fes.media.zx81-tape` on `fes.computer`,
 or `fes.media.blob` on `fes.simple-computer`), Y opens a `.p` picker that

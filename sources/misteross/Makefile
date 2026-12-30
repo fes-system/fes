@@ -93,7 +93,6 @@ help:
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-m68070  Test the original SCC68070 CPU and its on-chip units" \
-		"  sim-fes-cdi     Test the CD-i processor and system controller" \
 		"  build-fes-pong  Seal FES Pong (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  sim-fes-computer-mailbox  Replay the fes.computer golden exchanges against the shared endpoint" \
 		"  sim-fes-pcxt  Test the PC/XT ISA fabric, waits, IRQ and DMA transactions" \
@@ -240,20 +239,10 @@ sim-fes-de25-clktest:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/clktest/sim.py
 
-.PHONY: sim-fes-de25-cdi
-sim-fes-de25-cdi:
-	$(require_local_sim)
-	$(PYTHON) boards/de25nano/cdi/sim.py
-
 .PHONY: sim-fes-m68070
 sim-fes-m68070:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_m68070.py --verilator "$(VERILATOR)"
-
-.PHONY: sim-fes-cdi
-sim-fes-cdi:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_cdi.py --verilator "$(VERILATOR)"
 
 sim-fes-clock:
 	$(require_local_sim)

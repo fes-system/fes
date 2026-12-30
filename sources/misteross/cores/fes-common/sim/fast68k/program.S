@@ -104,7 +104,7 @@ t5: .word   0xA123
 r5: framed  0x0028, t5
     test    6
     move.l  #r6,resume
-t6: .word   0xF200, 0
+t6: .word   0xFA00, 0
 r6: framed  0x002C, t6
     test    7                       | BKPT without an answer
     move.l  #r7,resume
@@ -172,13 +172,13 @@ r15: framed 0x0020, t15
     test    16
     move.w  %ccr,%d0
     want    l, 0, count
-    test    58                      | FSAVE is privileged even without an FPU, FMOVE is only line F
+    test    58                      | FSAVE is privileged, another coprocessor only line F
     move.l  #r58,resume
 t58: .short 0xF310
 r58: framed 0x0020, t58
     clr.l   count
     move.l  #r58b,resume
-t58b: .short 0xF200, 0x0000
+t58b: .short 0xFA00, 0x0000
 r58b: framed 0x002C, t58b
     test    17                      | back to supervisor through a trap's frame
     lea     super,%a0

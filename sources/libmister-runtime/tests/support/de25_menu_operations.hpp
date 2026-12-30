@@ -52,7 +52,13 @@ struct Operations final : De25MenuOperations {
   ++owner_infos;if(info_error)return {ErrorCode::io_failed,"retained metadata unavailable","menu"};
   *present=retained;*out=state;if(wrong_build)++out->build_id[2];if(wrong_generation)++out->generation;return {};
  }
- Error Allocate(int* out) override {assert(!allocated&&!grant_open);++allocations;allocated=grant_open=true;Reset();*out=100;return {};}
+ // Refusals to come, and the code each one carries.
+ int allocation_refusals=0;ErrorCode refusal=ErrorCode::busy;
+ Error Allocate(int* out) override {
+  assert(!allocated&&!grant_open);++allocations;
+  if(allocation_refusals){--allocation_refusals;*out=-1;return {refusal,"DE25 allocation: Cannot allocate memory","menu"};}
+  allocated=grant_open=true;Reset();*out=100;return {};
+ }
  Error Info(int fd,De25MenuGrant* out) override {
   assert(fd==100&&grant_open);++infos;
   if(info_error)return {ErrorCode::io_failed,"cached metadata unavailable","menu"};

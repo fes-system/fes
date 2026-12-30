@@ -59,7 +59,6 @@ HIGHLIGHTS = {
     'fes.pc286': 'DOS, VGA, keys, ATA, speaker',
     'fes.pc386': 'disk, keys, mouse, HDMI',
     'pcp5': 'U/V, x87, AT sim',
-    'cdi': '—',
     'i386': '—',
     'sh4': '—',
     'holly': '—',
@@ -86,7 +85,6 @@ DETAILS = {
     'fes.pc286': ('sources/misteross/cores/fes-pc286/README.md', 'README'),
     'fes.pc386': ('sources/misteross/cores/fes-pc386/README.md', 'README'),
     'pcp5': ('sources/misteross/cores/fes-pcp5/README.md', 'README'),
-    'cdi': ('sources/misteross/cores/fes-cdi/README.md', 'README'),
     'i386': ('sources/misteross/docs/i386-cpu-design.md', 'design'),
     'sh4': ('sources/misteross/cores/fes-common/rtl/sh4/README.md', 'README'),
     'holly': ('sources/misteross/cores/fes-common/rtl/holly/README.md', 'README'),
@@ -433,10 +431,10 @@ def de25_recipe_ids(root: Path) -> tuple[set[str], dict[str, set[str]]]:
 
 
 def de25_cell(rows: list[dict], core_ids: set[str]) -> str:
-    # The PCP5 and CD-i matrix rows are keyed `pcp5` and `cdi`; the registered
-    # DE25 recipes are `fes.pcp5` and `fes.cdi`. Treat those as the same cell so
-    # the human table matches the recipe registry.
-    aliases = {'pcp5': 'fes.pcp5', 'cdi': 'fes.cdi'}
+    # The PCP5 matrix row is keyed `pcp5`; the registered DE25 recipe is
+    # `fes.pcp5`. Treat those as the same cell so the human table matches the
+    # recipe registry.
+    aliases = {'pcp5': 'fes.pcp5'}
     available = [
         row['id'] for row in rows
         if row['id'] in core_ids or aliases.get(row['id']) in core_ids
@@ -461,9 +459,9 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         'Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.',
         '',
-        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).',
+        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` in fes-system/fes-distribution and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).',
         '',
-        'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).',
+        'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml).',
         '',
         '## Legend',
         '',
