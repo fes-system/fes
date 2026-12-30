@@ -1178,7 +1178,7 @@ class FpgaDdrTest(unittest.TestCase):
         self.assertEqual([(b["rule"], b["count"], b["minimum"]) for b in bases], [("TMC-20021", 1, 0)])
         row = ["-to [get_registers {fpga_ddr|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}]",
                "Min delay for this path exists but no max delay was set.",
-               "EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc:334 (from IP)"]
+               "EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_57dosrq.sdc:334 (from IP)"]
         def hits(cells):
             return [b["name"] for b in signoff_bases.BASES if b["rule"] == "TMC-20021" and
                     all(re.fullmatch(pattern, cells[column]) for column, pattern in b["match"].items())]

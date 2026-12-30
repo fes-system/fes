@@ -20,18 +20,20 @@ ROOT=HERE.parents[4]
 BOARD='sources/misteross/boards/de25nano/'
 LOCAL=('build.py','scan.v','endpoint.v','sdram.v','sdram_endpoint.v',
        'fes_de25_ramtest_hw.tcl','fes_de25_sdram_ramtest_hw.tcl',
-       'emif-b.tcl','integrate.tcl','clocks.sdc',
+       'integrate.tcl','clocks.sdc',
        'generated/fes_de25_ramtest.vh','generated/fes_de25_ramtest.hpp')
 # Our reader of the LPDDR4B controller's calibration status, and where it reads.
 CALIBRATION=BOARD+'mister_shell/fes_mister_lpddr_calibration.v'
 CALIBRATION_STATUS="27'h5000400"
+# The FPGA's own memory: a system that ip/lpddr4b.tcl makes, in a folder of its name.
+LPDDR4B=(BOARD+'ip/lpddr4b.py',BOARD+'ip/lpddr4b.tcl')
+MEMORY='ramtest_b'
+# What the Dreamcast takes from the vendor.
 VENDOR_PREFIX='Demonstration/FPGA/RTL_LPDDR4_AXI4_Test/'
-MEMORY_FILES=('EMIF_Qsys.qsys',
+VENDOR_FILES=('EMIF_Qsys.qsys',
     *('ip/EMIF_Qsys/'+n+'.ip' for n in ('EMIF_Qsys_clock_bridge_0',
        'EMIF_Qsys_emif_io96b_lpddr4_0','EMIF_Qsys_emif_ddr4a_0',
-       'EMIF_Qsys_iopll_0','EMIF_Qsys_reset_in')))
-# What the Dreamcast takes: its sealed builder still uses the vendor's reader.
-VENDOR_FILES=(*MEMORY_FILES,'axil_driver_calibration.sv')
+       'EMIF_Qsys_iopll_0','EMIF_Qsys_reset_in')),'axil_driver_calibration.sv')
 # The memory system's exports and the board pins that they connect to.
 LPDDR4B_PINS={
     'mem_mem_cs':'LPDDR4B_CS_n','mem_mem_ca':'LPDDR4B_CA','mem_mem_cke':'LPDDR4B_CKE',
@@ -63,7 +65,7 @@ def capture(revision=None):
     names=ast.literal_eval(declarations[0])
     if not isinstance(names,tuple) or any(not isinstance(n,str) or Path(n).is_absolute() or '..' in Path(n).parts for n in names):
         raise ValueError('unsafe HPS source closure')
-    paths={BOARD+'hps/'+n for n in names}|{BOARD+'build.py',BOARD+'quartus.lock'}|{BOARD+'ramtest/'+n for n in LOCAL}|{CALIBRATION}
+    paths={BOARD+'hps/'+n for n in names}|{BOARD+'build.py',BOARD+'quartus.lock'}|{BOARD+'ramtest/'+n for n in LOCAL}|{CALIBRATION,*LPDDR4B}
     return {p:read(p) for p in sorted(paths)}
 
 def replace_once(source,before,after):
@@ -96,40 +98,26 @@ def prepare(archive,output=None,revision=None):
     if sha(data)!=hps.lock()['archive']['sha256']:raise ValueError('vendor archive differs from lock')
     retained=output/'vendor.zip';retained.write_bytes(data)
     directory=hps.prepare_project(retained,output/'hps');project=directory/'project'
-    with zipfile.ZipFile(retained) as z:
-        if any(z.namelist().count(VENDOR_PREFIX+n)!=1 for n in MEMORY_FILES):raise ValueError('vendor RAM reference changed')
-        vendor={n:z.read(VENDOR_PREFIX+n) for n in MEMORY_FILES}
-    emif=project/'ramtest_b';emif.mkdir()
-    metadata={}
-    for name,data in vendor.items():
-        if name.endswith(('.ip','.qsys')):
-            count=data.count(b'A5EB013BB23BE4SR1')
-            if count==0:raise ValueError('vendor SCS correction anchor changed: '+name)
-            data=data.replace(b'A5EB013BB23BE4SR1',b'A5EB013BB23BE4SCS')
-            metadata[name]={'r1_to_scs_occurrences':count,'derived_sha256':sha(data)}
-        p=emif/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
+    memory=project/MEMORY;memory.mkdir()
+    lpddr4b=load(snapshot/LPDDR4B[0],'ramtest_retained_lpddr4b')
+    (memory/lpddr4b.SCRIPT).write_bytes(sources[LPDDR4B[1]])
     local=project/'fes_mailbox'
     for name in LOCAL:
-        if name in ('build.py','emif-b.tcl','integrate.tcl'):continue
+        if name in ('build.py','integrate.tcl'):continue
         p=local/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(sources[BOARD+'ramtest/'+name])
     (local/Path(CALIBRATION).name).write_bytes(sources[CALIBRATION])
     header=sources[BOARD+'ramtest/generated/fes_de25_ramtest.vh'].decode()
     fingerprint=sha(json.dumps({'source_sha256':{n:sha(d) for n,d in sources.items()},
         'archive_sha256':sha(retained.read_bytes()),'hps_fpga_hz':100000000,'sdram_hz':50000000},sort_keys=True).encode())[:32]
-    compose(project,emif,local,hps,sources,vendor,header,fingerprint)
+    compose(project,local,hps,sources,header,fingerprint,lpddr4b.ip_files(MEMORY))
     inputs=json.loads((directory/'inputs.json').read_text());inputs.pop('base_revision',None);inputs.update(selected)
     inputs['functional_snapshot_sha256']={n:sha(d) for n,d in sources.items()}
-    inputs['ramtest']={'build_id':fingerprint,'vendor_reference_sha256':{n:sha(d) for n,d in vendor.items()},
-        'device_metadata_repairs':metadata,'hps_fpga_hz':100000000,'sdram_hz':50000000,
+    inputs['ramtest']={'build_id':fingerprint,'hps_fpga_hz':100000000,'sdram_hz':50000000,
         'physical_mmio':'not-established','runtime_admission':'closed','hps_memory_requires_kernel_grant':True,
         'hps_destructive_enabled':False,
         'source_files_sha256':{n:sha((local/n).read_bytes()) for n in LOCAL if (local/n).is_file()},
         'prepared_qsf_sha256':sha((project/'golden_top.qsf').read_bytes()),
         'prepared_top_sha256':sha((project/'golden_top.v').read_bytes())}
-    b_ip=emif_b_ip(emif/'EMIF_Qsys.qsys')
-    inputs['ramtest']['emif_b_source']=str((emif/b_ip).relative_to(project))
-    inputs['ramtest']['emif_b_physical_parameters']={n:v for n,v in hps.module_parameters(emif/b_ip).items()
-        if n.startswith(('MEM_','PHY_'))}
     (directory/'inputs.json').write_text(json.dumps(inputs,indent=2,sort_keys=True)+'\n')
     return output,hps
 
@@ -146,10 +134,7 @@ def emif_b_ip(system):
     if path.is_absolute() or '..' in path.parts:raise ValueError('unsafe FPGA DDR source path')
     return path
 
-def compose(project,emif,local,hps,sources,vendor,header,fingerprint):
-    emif_script=sources[BOARD+'ramtest/emif-b.tcl'].decode()
-    emif_script=emif_script.replace('@EMIF_SOURCE@',hps.tcl_word(emif/'EMIF_Qsys.qsys'))
-    emif_script=emif_script.replace('@EMIF_SYSTEM@',hps.tcl_word(emif/'ramtest_b.qsys'))
+def compose(project,local,hps,sources,header,fingerprint,memory_ip):
     script=(project/'integrate-mailbox.tcl').read_text()
     extra=sources[BOARD+'ramtest/integrate.tcl'].decode()
     for name in ('HPS','FPGA','SDRAM'):
@@ -186,9 +171,6 @@ set_connection_parameter_value subsys_debug.fpga_m_master/subsys_periph.pb_cpu_0
     script=replace_once(script,anchor,exports+anchor)
     script=replace_once(script,'subsys_debug.fpga_m_master/subsys_periph.pb_cpu_0_s0 baseAddress 0x0',
         'subsys_debug.fpga_m_master/subsys_periph.pb_cpu_0_s0 baseAddress '+hex(constant(header,'JTAG_BRIDGE_BASE')))
-    # Catalog discovery happens at qsys-script startup. Save the new B system
-    # in a separate invocation before the root design instantiates it.
-    (project/'prepare-emif-b.tcl').write_text(emif_script)
     (project/'integrate-mailbox.tcl').write_text(script)
     compose_top(project,hps)
     qsf_source=(project/'golden_top.qsf').read_text()
@@ -203,11 +185,9 @@ set_connection_parameter_value subsys_debug.fpga_m_master/subsys_periph.pb_cpu_0
             f'set_global_assignment -name VERILOG_FILE fes_mailbox/{Path(CALIBRATION).name}\n'
             'set_global_assignment -name SEARCH_PATH fes_mailbox\n'
             'set_global_assignment -name SDC_FILE fes_mailbox/clocks.sdc\n')
-        # Existing generic instances retain logical-view IP files. Unlike newly
-        # added instances, Platform Designer does not register these in QSF.
-        for ip in (emif_b_ip(emif/'EMIF_Qsys.qsys'),Path('ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip')):
-            if not (emif/ip).is_file():raise ValueError('missing selected vendor DDR IP: '+str(ip))
-            qsf.write('set_global_assignment -name IP_FILE '+str((emif/ip).relative_to(project))+'\n')
+        # The script that makes this system registers nothing in the project.
+        for ip in memory_ip:
+            qsf.write(f'set_global_assignment -name IP_FILE {MEMORY}/{ip}\n')
 
 def compose_top(project,hps):
     top=(project/'golden_top.v').read_text()
@@ -256,13 +236,16 @@ def generate(output,hps,tool,version):
     (directory/'quartus-version.txt').write_text(version+'\n')
     qsys=tool.parents[2]/'qsys/bin/qsys-script'
     hps.create_systems(project,qsys)
-    for script,log in [('prepare-emif-b.tcl','emif-b-integration.log'),
-                       ('integrate-mailbox.tcl','integration.log')]:
-        hps.run_logged([qsys,'--quartus-project=golden_top',
-            '--search-path=custom_ip/**/*,fes_mailbox,ramtest_b,ramtest_b/**/*,$','--script='+script],
-            project,directory/log)
-        if re.search(r'\bError:',(directory/log).read_text()):
-            raise ValueError('Platform Designer reported errors; retained '+str(directory/log))
+    # Catalog discovery happens at qsys-script startup, so the memory's system is
+    # made before the root design instantiates it.
+    lpddr4b=load(output/'functional-source'/LPDDR4B[0],'ramtest_retained_lpddr4b')
+    hps.run_logged(lpddr4b.command(qsys,project/MEMORY,MEMORY,100000000),project/MEMORY,directory/'emif-b.log')
+    lpddr4b.check(project/MEMORY,MEMORY)
+    hps.run_logged([qsys,'--quartus-project=golden_top',
+        '--search-path=custom_ip/**/*,fes_mailbox,ramtest_b,ramtest_b/**/*,$','--script=integrate-mailbox.tcl'],
+        project,directory/'integration.log')
+    if re.search(r'\bError:',(directory/'integration.log').read_text()):
+        raise ValueError('Platform Designer reported errors; retained '+str(directory/'integration.log'))
     generator=tool.with_name('quartus_ipgenerate')
     hps.run_logged([generator,'--clear_ip_generation_dirs','golden_top'],project,directory/'clear-generation.log')
     hps.run_logged([generator,'--generate_project_ip_files','--synthesis=verilog','golden_top'],project,directory/'ip-generation.log')
@@ -272,6 +255,7 @@ def generate(output,hps,tool,version):
     vendor=json.loads((directory/'vendor-inputs.json').read_text())
     for name,expected in vendor['source_sha256'].items():
         if name.startswith('software/') and hps.digest(project/name)!=expected:raise ValueError('changed vendor boot data: '+name)
+    lpddr4b.check(project/MEMORY,MEMORY)
     record=hps.verify_mailbox_handoff(project);record['ddr_probe']=hps.verify_probe_handoff(project)
     # Detailed memory routes and clock/geometry review are bound before compile.
     record['ramtest']=verify_generated(project,hps)
@@ -279,10 +263,6 @@ def generate(output,hps,tool,version):
 
 def verify_generated(project,hps):
     inputs=json.loads((project.parent/'inputs.json').read_text())
-    expected=inputs['ramtest']['emif_b_physical_parameters']
-    actual=hps.module_parameters(project/inputs['ramtest']['emif_b_source'])
-    if not expected or any(actual.get(k)!=v for k,v in expected.items()):
-        raise ValueError('generation changed FPGA DDR memory/PHY parameters')
     tree=ET.parse(project/'qsys_top/qsys_top.sopcinfo')
     modules={m.get('path'):m for m in tree.findall('module')}
     connections={(c.get('kind'),c.get('start'),c.get('end')):c for c in tree.findall('connection')}
@@ -366,7 +346,6 @@ def verify_generated(project,hps):
         raise ValueError('RAM tester physical top changed during generation')
     return {'endpoints':endpoints,'peripheral_slave_map':regions,
         'jtag_slave_map':jtag_map,'memory_master_data_bits':128,'controller_data_bits':256,
-        'emif_b_preserved_physical_parameters':len(inputs['ramtest']['emif_b_physical_parameters']),
         'physical_acceptance':'not-run'}
 
 def main(argv=None):

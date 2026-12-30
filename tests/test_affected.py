@@ -377,7 +377,7 @@ class AffectedTests(unittest.TestCase):
                             ('producers/build_machine_package.py', ['de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
                             ('machine/board.py', ['de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
                             ('machine/machine_pll.ip', ['pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['de25-ramtest', 'sh4']),
+                            ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['sh4']),
                             ('shared-rtl/fes_pcxt_core.v', ['pcxt']),
                             ('shared-rtl/generated/fes_firmware_upload.vh', ['pc386', 'pcp5', 'pcxt']),
                             ('shared-rtl/fes_firmware_upload.v', ['pc386', 'pcp5', 'pcxt']),

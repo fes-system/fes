@@ -7319,7 +7319,8 @@ and an OS image trial is still confirmed. **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
 ready compatible core, room, and theme updates via **Update all compatible**
 (with nothing queued yet it checks first, and the status line ends on what the
-check found or why it failed),
+check found or why it failed; its description says that it leaves out FES software and
+the system image, and names whichever of them has an update),
 and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
 over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to
