@@ -566,6 +566,17 @@ and retains the staged file while its drive worker serves data and audio.
 
 On DE25, CUE and CHD use the same `FESPCD2` stream with the private media
 extension `pcd`. Its digest covers the track table, System Card and sectors.
+For a DE25 PC Engine CUE with audio FLAGS PRE or INDEX 02 and later,
+the low byte of the little-endian count at offset 8 holds the track count.
+The next byte counts eight-byte position records after the last track
+and before the card. Their first word stores the binary index, one-based
+track, and PRE in bits 7:0, 15:8, and 16. The second word is the absolute
+sector. INDEX 00 comes from the existing gap field. The mixed-disc
+directory holds at most 28 transitions including gaps. The digest includes
+the records. Earlier readers reject this extended count. Ordinary streams
+stay byte-for-byte identical. The DE10, Mega CD and PSX readers keep their
+existing cue restrictions.
+
 For a single data track, `catalog.OpenPceISO` reads whole 2048-byte sectors.
 The host sends the System Card to slot 0 as a `FESBOOT1` prefix before the
 ISO and sets the extension to `iso`. As for a cartridge with boot firmware,

@@ -2134,6 +2134,32 @@ void TestPceDisc()
 	assert(!open(cooked, iso_id, false, true)->ReadSd(0, 0, 512, &block).ok());
 	assert(!open(raw, raw_id, true, true)->ReadSd(0, 9, 512, &block).ok());
 
+	// PRE on track 1 and a second index. Carry both pregaps as INDEX 00.
+	Bytes positions = raw;
+	positions[9] = 2;
+	positions.insert(positions.begin() + 40, 16, 0);
+	PutLe32(&positions, 40, 0x10101);
+	PutLe32(&positions, 44, 1);
+	PutLe32(&positions, 48, 0x10102);
+	PutLe32(&positions, 52, 2);
+	auto indexed = open(positions, digest(positions), true);
+	Bytes directory(512);
+	assert(indexed && indexed->ReadSd(0, 0, 512, &directory).ok());
+	Bytes expected(512);
+	PutLe32(&expected, 0, 0x02000005);
+	PutLe32(&expected, 4, 0x03000001);
+	PutLe32(&expected, 8, 0x81000004);
+	PutLe32(&expected, 400, 0x80000000);
+	PutLe32(&expected, 404, 0x81000001);
+	PutLe32(&expected, 408, 0x82000002);
+	PutLe32(&expected, 412, 3);
+	assert(directory == expected);
+	assert(indexed->ReadSd(0, 9, 512, &block).ok() && block[0] == 1);
+	for (auto field : {9, 40, 41, 44, 48, 49, 50, 52}) {
+		auto broken = positions;
+		broken[field] = 0xff;
+		assert(!open(broken, digest(broken), true));
+	}
 	auto disc = open(raw, raw_id, true);
 	assert(disc && disc->size() == 512 + 5 * 4096);
 	Bytes toc(512, 0);

@@ -63,7 +63,7 @@ RawCdFile::~RawCdFile()
 
 Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::string& path, std::uint32_t size,
 	const std::string& digest, Clock& clock, std::uint64_t deadline,
-	std::vector<std::uint8_t>* bios, std::unique_ptr<RawCdFile>* output, const RawCdBoot* boot)
+	std::vector<std::uint8_t>* bios, std::unique_ptr<RawCdFile>* output, const RawCdBoot* boot, bool allow_positions)
 {
 	const Error invalid{ErrorCode::invalid_request, "invalid raw CD disc", "request"};
 	std::unique_ptr<RawCdFile> disc;
@@ -92,7 +92,12 @@ Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::stri
 		}
 		base = prefix.size() + boot->payload_bytes;
 	}
-	const auto count = Little32(header.data() + 8);
+	// Only the DE25 PCD consumer accepts an extended track table. All
+	// other callers continue to require a plain 32-bit count in 1..99.
+	const auto table = Little32(header.data() + 8);
+	const auto extra = allow_positions ? table >> 8 : 0u;
+	if (extra > 28) return invalid;
+	const auto count = allow_positions ? table & 255u : table;
 	const auto sectors = Little32(header.data() + 12);
 	disc.reset(new RawCdFile(sectors));
 	disc->raw_fd_ = fd;
@@ -102,7 +107,7 @@ Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::stri
 		disc->boot_.resize(boot->payload_bytes);
 		if (!ReadAt(fd, disc->boot_.data(), disc->boot_.size(), boot->header.size())) return invalid;
 	}
-	const std::uint32_t bios_offset = base + header.size() + count * 12;
+	const std::uint32_t bios_offset = base + header.size() + count * 12 + extra * 8;
 	disc->raw_offset_ = bios_offset + bios_bytes;
 	if (size != disc->raw_offset_ + sectors * kRawSectorBytes)
 		return invalid;
@@ -115,6 +120,48 @@ Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::stri
 		if (gap > start || start >= sectors || mode > 1 ||
 			(i == 0 ? gap != 0 : gap <= disc->tracks_.back().start)) return invalid;
 		disc->tracks_.push_back({gap, start, mode == 1});
+	}
+	if (extra) {
+		// Directory words 100..127 contain the transitions. INDEX 00
+		// already has an address in the track table. The other records
+		// name an explicit INDEX 01 with PRE or consecutive later indexes.
+		unsigned next = 0;
+		std::array<std::uint8_t, 8> mark{};
+		for (unsigned i = 0; i < count; ++i) {
+			const auto& track = disc->tracks_[i];
+			const auto end = i + 1 == count ? sectors : disc->tracks_[i + 1].pregap;
+			const bool gap = track.pregap < track.start;
+			if (gap) disc->positions_.push_back({i + 1, track.pregap, 0, false});
+			unsigned previous = 1;
+			auto last_lba = track.start;
+			bool emphasis = false;
+			while (next < extra) {
+				if (!ReadAt(fd, mark.data(), mark.size(), bios_offset - (extra - next) * 8))
+					return invalid;
+				const auto tag = Little32(mark.data());
+				const auto number = (tag >> 8) & 255;
+				const auto index = tag & 255;
+				const auto address = Little32(mark.data() + 4);
+				if (number > i + 1) break;
+				if (number != i + 1 || (tag >> 17) || index > 99 || address >= end)
+					return invalid;
+				const bool pre = (tag & 0x10000) != 0;
+				if (index == 1) {
+					if (!pre || track.data || emphasis || previous != 1 || address != track.start)
+						return invalid;
+					emphasis = true;
+					if (gap) disc->positions_.back().emphasis = true;
+				} else if (index != previous + 1 || address <= last_lba || pre != emphasis) {
+					return invalid;
+				}
+				disc->positions_.push_back({number, address, std::uint8_t(index), pre});
+				previous = index;
+				last_lba = address;
+				++next;
+			}
+			if (disc->positions_.size() > 28) return invalid;
+		}
+		if (next != extra) return invalid;
 	}
 	bios->resize(bios_bytes);
 	if (!ReadAt(fd, bios->data(), bios_bytes, bios_offset)) return invalid;
