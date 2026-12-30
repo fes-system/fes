@@ -281,9 +281,20 @@ func (a *App) HandleLocalPad(e remoteinput.Event, now time.Time) bool {
 // cores before MiSTer ports, then by core id. It returns that core's selected
 // package.
 func (a *App) cartridgeCoreLocked(system string) (string, bool) {
+	packages := a.cartridgeCoresLocked(system, "")
+	if len(packages) == 0 {
+		return "", false
+	}
+	return packages[0], true
+}
+
+// cartridgeCoresLocked is the packages of all such cores in that order, with
+// chosen, the core id the player chose, before the others. The host starts the
+// game on the first that takes its file.
+func (a *App) cartridgeCoresLocked(system, chosen string) []string {
 	system = strings.ToLower(strings.TrimSpace(system))
 	if system == "" || !a.localInstallKnown {
-		return "", false
+		return nil
 	}
 	type pick struct {
 		id, pkg string
@@ -299,16 +310,20 @@ func (a *App) cartridgeCoreLocked(system string) (string, bool) {
 			picks = append(picks, pick{id, pkg, port})
 		}
 	}
-	if len(picks) == 0 {
-		return "", false
-	}
 	sort.Slice(picks, func(i, j int) bool {
+		if a, b := picks[i].id == chosen, picks[j].id == chosen; a != b {
+			return a
+		}
 		if picks[i].port != picks[j].port {
 			return !picks[i].port
 		}
 		return picks[i].id < picks[j].id
 	})
-	return picks[0].pkg, true
+	packages := make([]string, len(picks))
+	for i, p := range picks {
+		packages[i] = p.pkg
+	}
+	return packages
 }
 
 // cartridgePackageLocked is the selected package of one installed cartridge
