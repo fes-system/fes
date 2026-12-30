@@ -169,6 +169,8 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   combine before posting. Lane zero is the lowest address. `mem_idle`
   includes completion of write responses. The simulation makes writes
   visible only on a successful B response.
+  The card registers read data and valid together. The bus drains on the
+  final handshake. The renderer consumes that beat one clock later.
 * The lower 4 MiB hold two linear 640×480 RGB565 surfaces and a 16-bit
   auxiliary surface at byte offsets 0, 614400 and 1228800. The upper 4 MiB
   hold TMU0 data. The managed board uses FPGA LPDDR4 B. The standalone
@@ -194,11 +196,19 @@ each subpixel-corrected triangle.
 
 The FBI interpolates signed 20.12 Z, saturates to 16 bits and implements
 all eight Z comparisons. RGB and depth writes have independent masks.
-Enable Z testing for triangle depth writes. The Z cache holds one 16-pixel
-beat per span and invalidates on draw start. After a full depth clear,
-a 19,200-bit map identifies beats still equal to the clear value. The
-first write to any lane marks the beat dirty. Partial depth clears and
-external writes invalidate tracking. All depth writes still reach LPDDR4.
+Enable Z testing for triangle depth writes. The active span keeps one
+16-pixel beat. After a full depth clear, a 4,096-line direct-mapped cache
+retains 128 KiB of depth data between triangles. Each entry has a 4-bit
+tag. A 19,200-bit map gives the clear value priority over old tags until
+a triangle writes that beat. Partial depth clears and external writes
+disable both shortcuts until the next full depth clear.
+
+Each scan flush queues its original 16 depths. The matching retirement
+merges lanes that passed the depth and colour tests, preserving untouched
+lanes even when the projected sampler runs behind the scan. Empty flushes
+pop the queue too. All masked updates still go to LPDDR4. Tag conflicts
+fall back to the ordered memory path. The simulation checks redraws,
+partial masks, clear transitions and collisions exactly 4,096 beats apart.
 
 W buffering uses a signed
 8.30 reciprocal plane and encodes depth with four exponent bits and
@@ -476,7 +486,7 @@ to a new private file. Never publish traces or game media.
    establish boot or gameplay with the FPGA as the only card.
 
    The Linux and FesOS receivers pin the managed development image built
-   from `927847ce0`. It advertises all three capabilities. Both receivers
+   from `9f9c95c7b`. It advertises all three capabilities. Both receivers
    require bit 6 before sending protected colour batches and bit 7 before
    depth writes. Front triangles also require bit 8. Update the package
    and build identities only after a new managed build passes timing
