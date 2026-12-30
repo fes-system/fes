@@ -122,3 +122,44 @@ func TestFoldersAheadStopsWithTheScan(t *testing.T) {
 	}
 	traversal.ahead.stop()
 }
+
+// A folder replaced after it was listed ahead ends the walk, like one replaced
+// before it is opened: its old listing would mark games as gone.
+func TestFolderReplacedAfterItWasListedAheadStopsTheWalk(t *testing.T) {
+	for name, replaced := range map[string]string{"the folder": "A/Disc 00", "the one around it": "A"} {
+		t.Run(name, func(t *testing.T) {
+			root := foldersTree(t)
+			traversal := newScannerTraversalFS(t.Context(), root)
+			traversal.ahead = newFoldersAhead(t.Context(), 2, traversal.list)
+			defer traversal.ahead.stop()
+			for _, folder := range []string{".", "A"} {
+				if _, err := traversal.ReadDir(folder); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, folder := range []string{"A", "A/Disc 00"} {
+				info, err := root.Lstat(folder)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := traversal.rememberDirectory(folder, fs.FileInfoToDirEntry(info)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			traversal.ahead.mu.Lock()
+			listed := traversal.ahead.known["A/Disc 00"].done
+			traversal.ahead.mu.Unlock()
+			<-listed
+
+			if err := root.Rename(replaced, "moved"); err != nil {
+				t.Fatal(err)
+			}
+			if err := root.MkdirAll("A/Disc 00", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if entries, err := traversal.ReadDir("A/Disc 00"); err == nil {
+				t.Fatalf("listing of the folder that was there before: %v", entries)
+			}
+		})
+	}
+}
