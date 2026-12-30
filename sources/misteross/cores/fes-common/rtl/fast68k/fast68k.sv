@@ -67,9 +67,9 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
     // The window was read for a short index word: read it again.
     wire wrong_len = win_v && !given && !slow && step == 0 && 4'(len) != win_len;
     logic [31:0] fall; assign fall = {pc + 31'(win_len), 1'b0};
-    fast68k_decode dec (.w(head), .x('{ext[0], ext[1], ext[2]}), .pc({pc, 1'b0}), .fall, .step, .eat, .next(du_next), .u(du), .more, .target, .direct);
     logic [31:0] du_next, du_disp; always_ff @(posedge clk) if (issue_f) du_disp <= du.disp;
     assign du_next = du_disp + 32'd4;
+    fast68k_decode dec (.w(head), .x('{ext[0], ext[1], ext[2]}), .pc({pc, 1'b0}), .fall, .step, .eat, .next(du_next), .u(du), .more, .target, .direct);
     logic mark_in;
     always_comb begin
         mark_in = 1'b0; mark_at = 3'd0;

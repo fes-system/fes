@@ -93,8 +93,9 @@ module fast68k_fpu import fast68k_pkg::*; (
 
     // Queue and registers ---------------------------------------------------------------------------
     localparam int W = $bits(ins_t) + $bits(fnum_t);
-    (* ramstyle = "MLAB, no_rw_check" *) logic [W-1:0] queue [16];
-    (* ramstyle = "MLAB, no_rw_check" *) fnum_t ra [8]; (* ramstyle = "MLAB, no_rw_check" *) fnum_t rb [8];
+    // A word can be read in the clock after its write, when the chip is still writing it. So no "no_rw_check" here.
+    (* ramstyle = "MLAB" *) logic [W-1:0] queue [16];
+    (* ramstyle = "MLAB" *) fnum_t ra [8]; (* ramstyle = "MLAB" *) fnum_t rb [8];
     logic [3:0] wp, rp; logic [4:0] waiting; logic [3:0] flying; logic [7:0] busy;       // waiting: from W to the registers
     wire empty = wp == rp;
     wire go = h.v && (h.mem || !busy[h.src]) && !((h.dy || h.wr) && busy[h.dst]) && (!x.v || leave);
