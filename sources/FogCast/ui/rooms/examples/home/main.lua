@@ -98,6 +98,10 @@ end
 local area = "shelf"
 local filter_i, shelf_i, continue_i = 2, 1, 1
 local rail_action_i = nil
+-- parked is set while Home keeps the focus off an empty shelf, and touched
+-- once the player has pressed or pointed at something: from then on games
+-- that arrive no longer move the focus.
+local parked, touched = false, false
 
 -- Search state: the text, whether the keys are up, the focused key, and
 -- when a changed text is next looked up (a pause in typing).
@@ -386,6 +390,22 @@ local function lose_game()
   publish()
 end
 
+-- settle_focus keeps the focus where it can be seen: an empty shelf has
+-- nothing to highlight. A Home the player has not touched yet parks it on
+-- the banner or Continue row, or else the filter rail, and gives it back to
+-- the shelf when games arrive. Later it goes to the rail and stays there.
+local function settle_focus()
+  if page.loading then return end
+  local waiting = parked and not touched
+  if #page.games > 0 then
+    if waiting then area = "shelf" end
+    parked = false
+  elseif area == "shelf" or waiting then
+    parked = true
+    area = not touched and (banner or #continue > 0) and "continue" or "rail"
+  end
+end
+
 -- follow_game finds the game named ident after a reread put it on another
 -- page. A game sits among the games of its title's letter, so the look
 -- reads that letter's rows, then shows the page that holds it on the grid
@@ -436,6 +456,7 @@ function load_page(offset, keep)
     -- No text yet asks nothing: the shelf says what to do.
     page = { games = {}, total = 0, offset = 0, want = 0, loading = false, err = nil }
     shelf_i = 1
+    settle_focus()
     publish()
     return
   end
@@ -478,6 +499,7 @@ function load_page(offset, keep)
       if type(keep) == "string" then return lose_game() end
       return follow_game(kept_ident, kept_game and kept_game.title, gen)
     end
+    settle_focus()
     publish()
   end)
 end
@@ -496,6 +518,7 @@ local function load_continue()
     continue_i = index_of_ident(continue, kept_ident) or continue_i
     continue_i = math.max(1, math.min(continue_i, #continue))
     if area == "continue" and #continue == 0 and not banner then area = "shelf" end
+    settle_focus()
     publish()
   end)
 end
@@ -677,7 +700,11 @@ end
 local function move_games(dx, dy)
   if area == "continue" then
     if dy < 0 then in_menu = true return true end
-    if dy > 0 then area = "shelf" return true end
+    if dy > 0 then
+      area = "shelf"
+      settle_focus()
+      return true
+    end
     if not banner then continue_i = math.max(1, math.min(#continue, continue_i + dx)) end
     return true
   end
@@ -962,6 +989,7 @@ function on_text(text)
 end
 
 function on_input(cmd)
+  touched = true
   -- The player acting stops a look for a moved game: they chose instead.
   page.following = nil
   if typing then return typing_input(cmd) end
@@ -1008,6 +1036,7 @@ end
 -- after on_activate, so a click on a tab or rail leaves focus on that tab's
 -- rail, which publishes nothing playable. Hovering a tab does nothing.
 local function focus_hit(id, activate)
+  touched = true
   -- Pointing stops a look for a moved game, as a press does.
   page.following = nil
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")

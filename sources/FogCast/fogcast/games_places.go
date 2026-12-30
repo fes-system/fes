@@ -100,6 +100,8 @@ type placesState struct {
 	Automatic map[string]placedFolder `json:"automatic,omitempty"`
 	// LeftOut are the folders the player took out of the library.
 	LeftOut []placedFolder `json:"left_out,omitempty"`
+	// Adopted is set once a kit has made places of the games folders it had.
+	Adopted bool `json:"adopted,omitempty"`
 }
 
 type placedFolder struct {
@@ -251,6 +253,15 @@ func (p *gamesPlaces) run(ctx context.Context) {
 	// What was listed before is matched at once: this version of FES may
 	// know a system or a file type that the last one did not.
 	sorter := gameFileSorter()
+	p.mu.Lock()
+	adopt := p.fixed != "" && !p.state.Adopted
+	p.mu.Unlock()
+	if adopt {
+		roots := p.service.libraryRootsSnapshot()
+		p.mu.Lock()
+		_ = p.adoptLocked(roots)
+		p.mu.Unlock()
+	}
 	p.mu.Lock()
 	paths := p.pathsLocked()
 	p.mu.Unlock()
@@ -627,17 +638,41 @@ func (p *gamesPlaces) status(roots []catalog.Root) GamesPlaces {
 		}
 		out.Places = append(out.Places, place)
 	}
+	out.Offers = append(out.Offers, p.offersLocked(roots)...)
+	return out
+}
+
+// offersLocked are the folders that hold several of the games folders in
+// roots and are in no place yet.
+func (p *gamesPlaces) offersLocked(roots []catalog.Root) []string {
+	var offers []string
 	above := map[string]int{}
 	for _, root := range roots {
 		up := filepath.Dir(root.Path)
-		if p.placeOfLocked(root.Path) != "" || up == filepath.Dir(up) {
+		if p.placeOfLocked(root.Path) != "" || up == filepath.Dir(up) || up == catalog.NetworkShareMountDir || up == catalog.USBGamesMountDir {
 			continue
 		}
 		if above[up]++; above[up] == 2 {
-			out.Offers = append(out.Offers, up)
+			offers = append(offers, up)
 		}
 	}
-	return out
+	return offers
+}
+
+// adoptLocked makes places of the folders that the games folders of an FES
+// without places sit in. Its setup sorted the folder the player picked and
+// kept only the games folders found that day. It is done once, so that a
+// place the player removes stays removed.
+func (p *gamesPlaces) adoptLocked(roots []catalog.Root) error {
+	p.state.Adopted = true
+	if len(p.state.Places) != 0 {
+		return p.saveLocked()
+	}
+	offers := p.offersLocked(roots)
+	p.state.Places = slices.DeleteFunc(slices.Clone(offers), func(path string) bool {
+		return slices.ContainsFunc(offers, func(other string) bool { return other != path && insideFolder(other, path) })
+	})
+	return p.saveLocked()
 }
 
 // changeLibraryRoots changes the library's games folders as change says, on
