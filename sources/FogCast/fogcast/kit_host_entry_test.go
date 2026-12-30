@@ -730,6 +730,9 @@ func TestKitHostEntryKeepsFirmwareThePersonPicked(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root.Path, "st-two.st"), bytes.Repeat([]byte{1}, int(protocol.AtariStFloppyBytes)), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root.Path, "st-three.st"), bytes.Repeat([]byte{2}, int(protocol.AtariStFloppyBytes)), 0600); err != nil {
+		t.Fatal(err)
+	}
 	archive, firmware := hardwareZX81ContractFixture(t, true, false, "fes.computer", "fes.media.atari-st-floppy", strings.Repeat("5", 40))
 	store := s.catalog.(*catalog.Store)
 	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
@@ -748,13 +751,15 @@ func TestKitHostEntryKeepsFirmwareThePersonPicked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var disk, second catalog.Game
+	var disk, second, third catalog.Game
 	for _, g := range games {
 		switch g.RelativePath {
 		case "st-one.st":
 			disk = g
 		case "st-two.st":
 			second = g
+		case "st-three.st":
+			third = g
 		}
 	}
 	entry, err := s.KitHostEntry(ctx, pkg.PackageID, disk.ID)
@@ -782,5 +787,23 @@ func TestKitHostEntryKeepsFirmwareThePersonPicked(t *testing.T) {
 	}
 	if bound, err := s.CoreEntryROM(ctx, other.GameID, pkg.Descriptor.ROM.ID); err != nil || bound.MediaID != media.MediaID {
 		t.Fatalf("the second game's firmware=%+v err=%v", bound, err)
+	}
+	// A new choice for the first game counts from then on, although the
+	// second game took the old one later.
+	changed := bytes.Clone(firmware)
+	changed[0] ^= 0xff
+	newer, _, err := s.ImportCoreMedia(ctx, int64(len(changed)), bytes.NewReader(changed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectCoreEntryROM(ctx, entry.GameID, pkg.PackageID, pkg.Descriptor.ROM.ID, media.MediaID, newer.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	last, err := s.KitHostEntry(ctx, pkg.PackageID, third.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound, err := s.CoreEntryROM(ctx, last.GameID, pkg.Descriptor.ROM.ID); err != nil || bound.MediaID != newer.MediaID {
+		t.Fatalf("the third game's firmware=%+v err=%v", bound, err)
 	}
 }
