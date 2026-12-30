@@ -16,14 +16,14 @@ import (
 // drives, browsing and games places.
 type fakeGamesPlaces struct {
 	fakeFolderServices
-	shares      hostclient.NetworkShares
-	servers     []hostclient.ShareServer
-	shareNames  map[string][]string // server address -> share names
-	loginFor    string              // a server that wants a name and password
-	added       []string
-	drives      []hostclient.USBGameDrive
-	used        []string
-	folders     map[string]hostclient.GamesFolderListing
+	shares     hostclient.NetworkShares
+	servers    []hostclient.ShareServer
+	shareNames map[string][]string // server address -> share names
+	loginFor   string              // a server that wants a name and password
+	added      []string
+	drives     []hostclient.USBGameDrive
+	used       []string
+	folders    map[string]hostclient.GamesFolderListing
 	// finds is what FES finds in a place, by path, once it has been asked
 	// for the places listingFor times; the scan is foundScan's then.
 	finds       map[string]hostclient.GamesPlace
