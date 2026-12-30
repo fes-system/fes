@@ -922,7 +922,9 @@ Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream is
 the file alone and the core keeps its built-in firmware. A `mister-snes-chip`
 slot is one of the SNES's NEC DSP chips: `fogcast/snes_chip.go` reads the
 cartridge's header, sends the file only with a game that has the chip, and
-refuses that game without it. The user reads why: the refusal is made of the
+refuses that game without it. A `mister-snes-chip-optional` slot does the
+same when the user supplies a file, but lets the game launch with no prefix
+so the core runs its built-in clean replacement when no file is present. The user reads why: the refusal is made of the
 host's own fixed text and marked `APIError.ForUser`, so `SafeTargetDiagnostic`
 (launch) and `writeCoreLibraryError` (library) pass it instead of the general
 wording, and `fogcastcli` prints an admission refusal's message as the host

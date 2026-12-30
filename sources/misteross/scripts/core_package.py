@@ -646,7 +646,7 @@ MAX_FIRMWARE_CANDIDATE_LEN = 128
 
 VALID_MEDIA_KINDS = frozenset({"cartridge", "disk", "floppy", "hard_disk", "disc", "cassette", "romset"})
 VALID_MEDIA_TRANSPORTS = frozenset({"rom-load", "removable", "block", "mister-ioctl", "mister-sd"})
-VALID_FIRMWARE_DELIVERIES = frozenset({"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack", "mister-snes-chip"})
+VALID_FIRMWARE_DELIVERIES = frozenset({"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack", "mister-snes-chip", "mister-snes-chip-optional"})
 
 _F6_IDENT_RE = re.compile(r"[a-z][a-z0-9_.-]{0,95}\Z")
 _EXT_RE = re.compile(r"\.[a-z0-9]{1,15}\Z")

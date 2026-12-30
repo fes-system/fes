@@ -548,7 +548,7 @@ static Error ParseFirmware(const toml::table& root, CoreFirmwareDeclaration* fir
 	if (slots_val == nullptr || !slots_val->is_array()) return Invalid("firmware.slots must be an array");
 	const auto& slots = slots_val->as_array(std::nothrow);
 	if (slots.empty() || slots.size() > 8) return Invalid("firmware.slots must contain 1 through 8 slots");
-	static const std::set<std::string> kDeliveries = {"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack", "mister-snes-chip"};
+	static const std::set<std::string> kDeliveries = {"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack", "mister-snes-chip", "mister-snes-chip-optional"};
 	std::set<std::string> seen_slots;
 	for (const toml::value& item : slots) {
 		if (!item.is_table()) return Invalid("firmware slot must be a table");

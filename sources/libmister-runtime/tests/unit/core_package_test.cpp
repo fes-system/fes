@@ -770,6 +770,11 @@ void TestFormat6DeclarativeSlots()
 		"\n[[firmware.slots.files]]\nrole = \"dsp1\"\ntarget_index = 128\ncandidates = [\"dsp1.rom\"]\nsizes = [8192, 10240]\n";
 	assert(open_format(6, chip_slot, &chip).ok() && chip.descriptor.firmware.slots[0].delivery == "mister-snes-chip");
 
+	mister::native::OpenedCorePackage chip_opt;
+	const std::string chip_opt_slot = "\n[[firmware.slots]]\nid = \"snes_dsp1b\"\nrequired = false\ndelivery = \"mister-snes-chip-optional\"\n"
+		"\n[[firmware.slots.files]]\nrole = \"dsp1b\"\ntarget_index = 128\ncandidates = [\"dsp1b.rom\"]\nsizes = [8192, 10240]\n";
+	assert(open_format(6, chip_opt_slot, &chip_opt).ok() && chip_opt.descriptor.firmware.slots[0].delivery == "mister-snes-chip-optional");
+
 	// Format 6 without media/firmware is also allowed.
 	mister::native::OpenedCorePackage bare;
 	assert(open_format(6, "", &bare).ok() && !bare.descriptor.has_media && !bare.descriptor.has_firmware);
