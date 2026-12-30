@@ -132,14 +132,7 @@ local games = {}
 --     the machine rows; a core with no library entry starts from its package
 --   built_in: core id -> true when the host fills its firmware; nil until
 --     the host answers a hardware read
---   query: the search text as typed; asked: the text the list was read
---     with, "" for every title. query_due is when a changed text is next
---     looked up (a pause in typing)
---   typing, key_i: whether the on-screen keys are up, and the focused key
---   searchable: true once the model has more titles than the screen shows
---   before: the game under the cursor when the search began
-local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = {}, letters = {}, seek = nil, row_at = {}, generation = 0,
-  query = "", asked = "", query_due = nil, typing = false, key_i = 1, searchable = false, before = nil}
+local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = {}, letters = {}, seek = nil, row_at = {}, generation = 0}
 -- cart_systems is the systems whose scanned cartridges the selected model
 -- lists: set only for a kit core that boots one cartridge image. Its games
 -- are the library's rows of those systems (the folders the kit scans), not
@@ -159,6 +152,15 @@ lst.cart_systems = function()
   local played = spec().systems
   return (played and played[1]) and played or nil
 end
+-- The search of the list, also in lst:
+--   query: the search text as typed; asked: the text the list was read
+--     with, "" for every title. query_due is when a changed text is next
+--     looked up (a pause in typing)
+--   typing, key_i: whether the on-screen keys are up, and the focused key
+--   searchable: true once the model has more titles than the screen shows
+--   before: the game under the cursor when the search began
+lst.query, lst.asked, lst.query_due, lst.before = "", "", nil, nil
+lst.typing, lst.key_i, lst.searchable = false, 1, false
 -- has_titles is true when the model has games, also while a search of them
 -- finds none.
 lst.has_titles = function() return lst.asked ~= "" or (lst.title_total or 0) > 0 end
