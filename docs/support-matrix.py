@@ -37,8 +37,9 @@ QUARTUS_PRIMARY = 'Quartus (primary, policy)'
 DE25_CELL = 'Quartus-only (policy)'
 # Forward-plan cell states, in order (docs/plans/forward-plan.md, "The matrix is data").
 DE25_STATES = ('none', 'builds', 'sealed', 'kit-accepted', 'released')
-# The DE25 kits by USB serial: de25-j8g and de25-cbl. A receipt from either
-# is a Kit D25 receipt (Deano 2026-12-07).
+# Lab DE25 kits by USB serial: de25-j8g and de25-cbl. A receipt from either
+# is a Kit D25 receipt (Deano 2026-12-07). This checker list still names
+# only those lab serials; joined-kit receipts are a separate code change.
 DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
 # Tier 1 cores whose baseline declares a write or save path, so their DE25
 # acceptance must show a save round-trip: PC/XT disk Save and pc386 `fes.persistence.words`.

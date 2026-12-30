@@ -525,8 +525,10 @@ shares with PR runs, and the pool picks the kit, claims it and releases it. A
 cell that needs physical HDMI gets the kit the capture switch points at (J8G
 unless `DE25_HDMI_SWITCH` says otherwise); network-video and no-video cells
 can run on any eligible kit. `hil.video` set to `false` marks a no-video cell.
-A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, `A`,
-`B`); the pool refuses a named DE25 kit that cannot do the cell's video. A
+A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, a
+joined kit's short name or `NET` serial, `A`, `B`); the pool refuses a
+named DE25 kit that cannot do the cell's video. The live DE25 list is in
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). A
 digest-specific run directory retains the raw kit evidence and verified sealed
 package for retries.
 

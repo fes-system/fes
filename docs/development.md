@@ -463,8 +463,10 @@ for ordinary diagnostics; coordinate disruptive deployment, service replacement
 or reboot separately.
 
 Route DE25 package, runtime, board, image and FesOS changes to any DE25 kit
-using the [DE25 kit HIL guide](de25-kit-hil.md) and
-[kit provisioning](ops/kit-provisioning.md). Physical HDMI jobs default to J8G.
+in the live pool using the [DE25 kit HIL guide](de25-kit-hil.md) and
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Physical HDMI
+jobs default to J8G. Network frame capture works on any DE25 kit running
+the FES runtime.
 Route DE10 paths to any DE10 kit. DE25 remains Quartus Pro 26.3 only, running on either
 Powerboat or `fes-build-3090` under the shared
 [Quartus lease](design/quartus-hosts.md) (`quartus_jobs.py pick` / `remote`).

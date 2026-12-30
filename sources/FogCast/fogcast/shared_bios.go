@@ -23,11 +23,13 @@ import (
 // games are in.
 
 // biosAlso are systems whose BIOS files people keep in another system's
-// folder: the Mega CD and the 32X are add-ons of the Mega Drive.
+// folder: the Mega CD and the 32X are add-ons of the Mega Drive, and the CD32
+// is an Amiga.
 var biosAlso = map[protocol.System][]protocol.System{
-	protocol.MegaCDPlatform:  {protocol.SystemMegaDrive},
-	protocol.Sega32XPlatform: {protocol.MegaCDPlatform, protocol.SystemMegaDrive},
-	protocol.PceCDPlatform:   {protocol.SystemPCE},
+	protocol.AmigaCD32Platform: {amigaSystem},
+	protocol.MegaCDPlatform:    {protocol.SystemMegaDrive},
+	protocol.Sega32XPlatform:   {protocol.MegaCDPlatform, protocol.SystemMegaDrive},
+	protocol.PceCDPlatform:     {protocol.SystemPCE},
 }
 
 // biosPlaces is where BIOS files can be: roots are games folders, whose own
@@ -271,7 +273,7 @@ func biosFileSizes(system protocol.System, dir string) []int64 {
 	for _, file := range listBIOSDir(dir) {
 		out = append(out, file.size)
 	}
-	if system == amigaSystem {
+	if system == amigaSystem || system == protocol.AmigaCD32Platform {
 		// Kickstarts also count when they are zipped or stored twice.
 		for _, rom := range amigaROMs(dir) {
 			if knownAmigaROM(rom.sum) {
@@ -362,9 +364,18 @@ func (s *Service) sharedBIOSRoots() []string {
 // "Ready" rather than "needs your firmware" when the file is already there.
 func (s *Service) SystemBIOSFileSizes() map[protocol.System][]int64 {
 	near, far := s.biosPlaces()
-	out := near.read(true).sizes
-	for system, sizes := range s.shareBIOS(far, false).sizes {
+	card, shares := near.read(true), s.shareBIOS(far, false)
+	out := card.sizes
+	for system, sizes := range shares.sizes {
 		out[system] = append(out[system], sizes...)
+	}
+	// A CD32's two ROMs count as one, also when they lie in different folders.
+	var cd32 []string
+	for _, index := range []biosIndex{card, shares} {
+		cd32 = append(append(cd32, index.folders[protocol.AmigaCD32Platform]...), index.folders[amigaSystem]...)
+	}
+	if len(amigaFirmware([]string{firmwareCD32}, cd32, amigaCD32FirmwareBytes)) > 0 {
+		out[protocol.AmigaCD32Platform] = append(out[protocol.AmigaCD32Platform], amigaCD32FirmwareBytes)
 	}
 	for system := range out {
 		slices.Sort(out[system])
