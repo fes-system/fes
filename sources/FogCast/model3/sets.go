@@ -783,7 +783,7 @@ var (
 		},
 		"lamachin": {
 			Name: "lamachin", Title: "L.A. Machineguns: Rage of the Machines (Japan)",
-			Stepping: Stepping21, EncryptionKey: 0x292a2bc5, InputMode: InputModeAnalogGunStd, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			Stepping: Stepping21, EncryptionKey: 0x292a2bc5, InputMode: InputModeAnalogGunStd, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
 			FixedCrom:      [4]ROM{{"epr-21486.20", 2 << 20, 0x64de433f}, {"epr-21485.19", 2 << 20, 0xf68f7703}, {"epr-21484.18", 2 << 20, 0x58102168}, {"epr-21483.17", 2 << 20, 0x940637c2}},
 			BankedCromAt:   lamachinBanksAt,
 			VROM:           lamachinVROM,
@@ -860,7 +860,7 @@ var (
 		},
 		"von2": {
 			Name: "von2", Title: "Cyber Troopers Virtual-On Oratorio Tangram (USA, Revision B)",
-			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
 			FixedCrom:      [4]ROM{{"epr-20686b.20", 2 << 20, 0x3ea4de9f}, {"epr-20685b.19", 2 << 20, 0xae82cb35}, {"epr-20684b.18", 2 << 20, 0x1fc15431}, {"epr-20683b.17", 2 << 20, 0x59d9c974}},
 			BankedCromAt:   von2BanksAt,
 			VROM:           von2VROM,
@@ -870,7 +870,7 @@ var (
 		},
 		"von2a": {
 			Name: "von2a", Title: "Cyber Troopers Virtual-On Oratorio Tangram (USA, Revision A)", Parent: "von2",
-			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
 			FixedCrom:      [4]ROM{{"epr-20686a.20", 2 << 20, 0x63e17bf5}, {"epr-20685a.19", 2 << 20, 0xdc07c404}, {"epr-20684a.18", 2 << 20, 0xc84f7f23}, {"epr-20683a.17", 2 << 20, 0x16b202e9}},
 			BankedCromAt:   von2BanksAt,
 			VROM:           von2VROM,
@@ -880,7 +880,7 @@ var (
 		},
 		"von2o": {
 			Name: "von2o", Title: "Cyber Troopers Virtual-On Oratorio Tangram (USA)", Parent: "von2",
-			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
 			FixedCrom:      [4]ROM{{"epr-20686.20", 2 << 20, 0xe1b0ff65}, {"epr-20685.19", 2 << 20, 0x0664c568}, {"epr-20684.18", 2 << 20, 0x5d40fedb}, {"epr-20683.17", 2 << 20, 0xbb21aea7}},
 			BankedCromAt:   von2BanksAt,
 			VROM:           von2VROM,
@@ -890,7 +890,7 @@ var (
 		},
 		"von254g": {
 			Name: "von254g", Title: "Cyber Troopers Virtual-On Oratorio Tangram (Japan, 5.4g)", Parent: "von2",
-			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
 			FixedCrom:      [4]ROM{{"epr-21791.20", 2 << 20, 0xd0bb3ca3}, {"epr-21790.19", 2 << 20, 0x2ae1efd3}, {"epr-21789.18", 2 << 20, 0x3069108f}, {"epr-21788.17", 2 << 20, 0x97066bcf}},
 			BankedCromAt:   von2BanksAt,
 			VROM:           von2VROM,
@@ -909,8 +909,13 @@ var (
 		},
 		"magtruck": {
 			Name: "magtruck", Title: "Magical Truck Adventure (Export)",
-			Stepping: Stepping21, EncryptionKey: 0x29266e45, InputMode: InputModeMagTruck, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
-			Patches:        []CromPatch{{Offset: 0x14B25C, Value: 0x38600001}},
+			Stepping: Stepping21, EncryptionKey: 0x29266e45, InputMode: InputModeMagTruck, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
+			// 0x14B254 / 0x14B25C: stub 8251 rx_poll (called only by boot CountryCheck at 0x00174C)
+			// so CountryCheck receives Export code 0x01 without spinning on tied-off MIDI RX.
+			Patches: []CromPatch{
+				{Offset: 0x14B254, Value: 0x60000000},
+				{Offset: 0x14B25C, Value: 0x38600001},
+			},
 			FixedCrom:      [4]ROM{{"epr-21434.20", 2 << 20, 0x18f8626a}, {"epr-21436.19", 2 << 20, 0x22bcbca3}, {"epr-21433.18", 2 << 20, 0xb3b124fa}, {"epr-21435.17", 2 << 20, 0x9b169446}},
 			BankedCromAt:   magtruckBanksAt,
 			VROM:           magtruckVROM,

@@ -63,7 +63,7 @@ const (
 	VehicleInitAdcLo            uint32 = 0x00000080
 	AnalogGunInitSysP1          uint32 = 0xFFFFFFFF
 	AnalogGunInitAdcLo          uint32 = DefaultAdcLo
-	StdStep2InitSysP1           uint32 = 0x7FFFFFFF // in_dsw=0x7F (Supermodel ReadInputs 0x18; avoids Ocean Hunter interlace artifact)
+	StdStep2InitSysP1           uint32 = 0x7FFFFFFF // in_dsw=0x7F for AM2 Step 2.x sets (avoids Ocean Hunter interlace artifact; non-AM2 SDK sets use VF3InitSysP1 so DSW bit 7 does not disable PPC HID0[ICE]/MSR[IR])
 
 	headerRegionsOffset = 64
 	regionDescBytes     = 16

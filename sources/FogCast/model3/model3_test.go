@@ -759,19 +759,43 @@ func TestStep2xRealROMsAndPatches(t *testing.T) {
 		}
 		_ = zr.Close()
 	}
+	for _, name := range []string{"fvipers2", "fvipers2o", "lamachin", "von2", "von2a", "von2o", "von254g", "magtruck"} {
+		if got := LookupSet(name).InitSysP1; got != VF3InitSysP1 {
+			t.Fatalf("%s InitSysP1 = 0x%08x, want 0x%08x", name, got, VF3InitSysP1)
+		}
+	}
+	for _, name := range []string{"oceanhun", "oceanhuna", "eca", "ecaj", "ecau", "ecap", "harley", "harleya", "skichamp"} {
+		if got := LookupSet(name).InitSysP1; got != StdStep2InitSysP1 {
+			t.Fatalf("%s InitSysP1 = 0x%08x, want 0x%08x", name, got, StdStep2InitSysP1)
+		}
+	}
 	for _, tc := range []struct {
 		name       string
 		wantRegs   int
+		wantP1     uint32
 		wantSndLen uint32
 		wantBnkLen uint32
-		patchOff   int
-		patchWant  []byte
+		patches    []struct {
+			off  int
+			want []byte
+		}
 	}{
-		{"oceanhun", 6, BankBSoundSamplesMaxSize, BankBBankedCromMaxSize, -1, nil},
-		{"eca", 6, BankBSoundSamplesMaxSize, BankBBankedCromSize, 0x4A45E4, []byte{0x60, 0x00, 0x00, 0x00}},
-		{"harley", 6, BankBSoundSamplesMaxSize, BankBBankedCromSize, -1, nil},
-		{"skichamp", 6, BankBSoundSamplesSize, BankBBankedCromSize, -1, nil},
-		{"magtruck", 6, BankBSoundSamplesMaxSize, BankBBankedCromSize, 0x14B25C, []byte{0x38, 0x60, 0x00, 0x01}},
+		{"oceanhun", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromMaxSize, nil},
+		{"lamachin", 6, VF3InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, nil},
+		{"eca", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
+			off  int
+			want []byte
+		}{{0x4A45E4, []byte{0x60, 0x00, 0x00, 0x00}}}},
+		{"harley", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, nil},
+		{"von2", 6, VF3InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, nil},
+		{"skichamp", 6, StdStep2InitSysP1, BankBSoundSamplesSize, BankBBankedCromSize, nil},
+		{"magtruck", 6, VF3InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
+			off  int
+			want []byte
+		}{
+			{0x14B254, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x14B25C, []byte{0x38, 0x60, 0x00, 0x01}},
+		}},
 	} {
 		parent := tc.name
 		if s := LookupSet(tc.name); s.Parent != "" {
@@ -790,12 +814,15 @@ func TestStep2xRealROMsAndPatches(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s ParseHeader: %v", tc.name, err)
 		}
+		if hdr.InitSysP1 != tc.wantP1 {
+			t.Fatalf("%s header InitSysP1 = 0x%08x, want 0x%08x", tc.name, hdr.InitSysP1, tc.wantP1)
+		}
 		if len(hdr.Regions) != tc.wantRegs || hdr.Regions[4].ByteLen != tc.wantSndLen || hdr.Regions[5].ByteLen != tc.wantBnkLen {
 			t.Fatalf("%s layout mismatch: %+v", tc.name, hdr.Regions)
 		}
-		if tc.patchOff >= 0 {
-			if got := built.Sections[0][tc.patchOff : tc.patchOff+4]; !bytes.Equal(got, tc.patchWant) {
-				t.Fatalf("%s patch 0x%06X = %x, want %x", tc.name, tc.patchOff, got, tc.patchWant)
+		for _, p := range tc.patches {
+			if got := built.Sections[0][p.off : p.off+4]; !bytes.Equal(got, p.want) {
+				t.Fatalf("%s patch 0x%06X = %x, want %x", tc.name, p.off, got, p.want)
 			}
 		}
 	}
