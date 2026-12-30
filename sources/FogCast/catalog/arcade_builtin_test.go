@@ -160,9 +160,10 @@ func TestBuiltinArcadeZipIsReadWhereItIs(t *testing.T) {
 	_ = image.Close()
 }
 
-// A zip the library lacks comes from the BIOS folders, and one that is in
-// neither is named although the game's own zip is there.
-func TestArcadeDeviceZipComesFromABIOSFolder(t *testing.T) {
+// A sound chip's zip may be in a BIOS folder or anywhere in the library, and
+// one of another MAME version is passed over. When none has the ROM the zip is
+// named, although the game's own is there.
+func TestArcadeDeviceZipIsFoundWhereItIs(t *testing.T) {
 	chip, program := []byte("chip"), []byte("program")
 	games := builtinArcadeGames()
 	games["fes-test.zip"] = &builtinArcadeGame{title: "Test", zips: []string{"fes-test.zip"}, mra: fmt.Appendf(nil,
@@ -177,22 +178,45 @@ func TestArcadeDeviceZipComesFromABIOSFolder(t *testing.T) {
 	if !errors.As(err, &missing) || !slices.Equal(missing.Zips, []string{"qsound.zip"}) {
 		t.Fatalf("without the chip's zip: %v", err)
 	}
-	writeArcadeZip(t, filepath.Join(bios, "QSound.zip"), zipMember{"q", chip})
-	image, err := OpenArcade(context.Background(), root, "fes-test.zip", "mister.test", false, folders)
-	if err != nil {
+	open := func(where string) {
+		t.Helper()
+		image, err := OpenArcade(context.Background(), root, "fes-test.zip", "mister.test", false, folders)
+		if err != nil {
+			t.Fatalf("%s: %v", where, err)
+		}
+		_ = image.Close()
+	}
+	inLibrary := filepath.Join(root, "0.202", "bios-devices", "qsound.zip")
+	writeArcadeZip(t, filepath.Join(bios, "QSound.zip"), zipMember{"old", []byte("another")})
+	writeArcadeZip(t, inLibrary, zipMember{"q", chip})
+	open("elsewhere in the library")
+	files, err := GameFiles(Root{Path: root}, Game{System: protocol.ArcadePlatform, RelativePath: "fes-test.zip"})
+	if err != nil || len(files) != 2 || files[1].Name != "0.202/bios-devices/qsound.zip" {
+		t.Fatalf("files to copy: %v, %v", files, err)
+	}
+	if err := os.Remove(inLibrary); err != nil {
 		t.Fatal(err)
 	}
-	_ = image.Close()
+	writeArcadeZip(t, filepath.Join(bios, "QSound.zip"), zipMember{"q", chip})
+	open("in a BIOS folder")
 }
 
-// FES_ARCADE_ROMS is a folder of MAME set zips, FES_ARCADE_BIOS one of device
-// zips such as qsound.zip.
+// FES_ARCADE_ROMS is a library with MAME set zips in any of its folders.
 func TestBuiltinArcadeGamesReadRealSets(t *testing.T) {
 	roms := os.Getenv("FES_ARCADE_ROMS")
 	if roms == "" {
-		t.Skip("set FES_ARCADE_ROMS to a folder of MAME set zips")
+		t.Skip("set FES_ARCADE_ROMS to a library with MAME set zips")
 	}
-	bios := func() []string { return []string{os.Getenv("FES_ARCADE_BIOS")} }
+	sets := map[string]string{}
+	if err := filepath.WalkDir(roms, func(file string, entry os.DirEntry, err error) error {
+		if err == nil && IsBuiltinArcadeGame(entry.Name()) {
+			relative, _ := filepath.Rel(roms, file)
+			sets[strings.ToLower(entry.Name())] = filepath.ToSlash(relative)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	seen := map[*builtinArcadeGame]bool{}
 	for _, game := range builtinArcadeGames() {
 		if seen[game] {
@@ -200,15 +224,17 @@ func TestBuiltinArcadeGamesReadRealSets(t *testing.T) {
 		}
 		seen[game] = true
 		t.Run(game.title, func(t *testing.T) {
+			t.Parallel()
 			core, err := mraCoreID(decodeMRA(game.mra))
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, name := range game.zips {
-				if _, err := os.Stat(filepath.Join(roms, name)); err != nil {
+				file := sets[name]
+				if file == "" {
 					continue
 				}
-				image, err := OpenArcade(context.Background(), roms, name, core, true, bios)
+				image, err := OpenArcade(context.Background(), roms, file, core, true, nil)
 				if err != nil {
 					t.Fatalf("%s: %v", name, err)
 				}

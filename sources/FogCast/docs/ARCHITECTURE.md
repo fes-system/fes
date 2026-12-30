@@ -903,8 +903,9 @@ can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
 the listed zips before matching by name, checks a supplied `asm_md5` on the
-interleaved bytes, then applies patches within the ROM. A zip that the library
-lacks is looked up by name in the arcade BIOS folders (`Service.arcadeBIOSFolders`). It sends no address
+interleaved bytes, then applies patches within the ROM. `qsound.zip`, which
+many games share, may be anywhere in the library or in an arcade BIOS folder
+(`Service.arcadeBIOSFolders`); one of another MAME version is passed over. It sends no address
 to the kit. Other direct DDR loads are refused.
 A bound CPS-2 library game can carry 64 MiB in total, including the FESMRA1
 header and all downloads. Other arcade streams retain the 32 MiB limit.

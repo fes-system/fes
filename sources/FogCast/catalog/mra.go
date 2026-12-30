@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"iter"
 	"os"
 	"path"
 	"regexp"
@@ -151,9 +152,9 @@ func decodeMRA(data []byte) *xml.Decoder {
 //
 // The MAME zips are looked up as MiSTer lays them out: in a mame folder (or
 // hbmame, for a zip named with that path) beside the MRA or in any folder
-// above it up to the library root. A zip beside the MRA serves too. One that is
-// in none of these is looked up in the folders biosFolders names, where people
-// keep the zips of MAME devices; it is nil or called at most once.
+// above it up to the library root. A zip beside the MRA serves too. The zip
+// of a chip many boards share (arcadeDeviceZips) may be anywhere in the library,
+// or in one of the folders biosFolders names; that is nil or called at most once.
 func OpenArcade(ctx context.Context, libraryRoot, mraPath, coreID string, turn bool, biosFolders func() []string) (*PceCDImage, error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
@@ -720,7 +721,7 @@ type arcadeZips struct {
 	exactCRC bool
 	// selected is the zip the person launched, read from its own path.
 	selected string
-	// biosFolders are searched, by full path, for a zip the library lacks.
+	// biosFolders are folders, by full path, that can hold a device's zip.
 	biosFolders func() []string
 }
 
@@ -755,16 +756,14 @@ func (z *arcadeZips) open(name string) (*zip.Reader, error) {
 	opened := &arcadeZip{}
 	z.opened[name] = opened
 	found, info := z.locate(name)
-	var file *os.File
-	if info != nil {
-		if file, opened.err = z.root.Open(found); opened.err != nil {
-			return nil, opened.err
-		}
-	} else if file, info = z.openInBIOSFolders(name); file != nil {
-		found = name
-	} else {
+	if info == nil {
 		opened.err = fmt.Errorf("%s: %w", strings.TrimPrefix(name, "/"), os.ErrNotExist)
 		return nil, opened.err
+	}
+	file, err := z.root.Open(found)
+	if err != nil {
+		opened.err = err
+		return nil, err
 	}
 	opened.file = file
 	opened.reader, opened.err = zip.NewReader(file, info.Size())
@@ -794,28 +793,82 @@ func (z *arcadeZips) locate(name string) (string, os.FileInfo) {
 	return "", nil
 }
 
-// openInBIOSFolders opens the zip called name in the first BIOS folder that
-// has it, or returns nil.
-func (z *arcadeZips) openInBIOSFolders(name string) (*os.File, os.FileInfo) {
-	if z.biosFolders == nil || strings.Contains(name, "/") {
-		return nil, nil
-	}
-	for _, folder := range z.biosFolders() {
-		root, err := os.OpenRoot(folder)
+// readDevice reads a part of an arcadeDeviceZips zip that is not beside the
+// games: from the BIOS folders, or anywhere else in the library. MAME changed
+// what some of these zips hold, so one without the part is passed over.
+func (z *arcadeZips) readDevice(ctx context.Context, name string, part arcadePart, limit int) ([]byte, bool) {
+	read := func(root *os.Root, name string) ([]byte, bool) {
+		file, err := root.Open(name)
 		if err != nil {
-			continue
+			return nil, false
 		}
-		var file *os.File
-		found, info := findArcadeZIP(root, name)
-		if info != nil {
-			file, err = root.Open(found)
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return nil, false
 		}
-		_ = root.Close()
-		if file != nil && err == nil {
-			return file, info
+		reader, err := zip.NewReader(file, info.Size())
+		if err != nil {
+			return nil, false
+		}
+		member := arcadeMember(reader, part)
+		if member == nil || part.crc != 0 && member.CRC32 != part.crc {
+			return nil, false
+		}
+		data, err := readArcadeMember(ctx, member, part, limit)
+		return data, err == nil
+	}
+	if z.biosFolders != nil {
+		for _, folder := range z.biosFolders() {
+			root, err := os.OpenRoot(folder)
+			if err != nil {
+				continue
+			}
+			var data []byte
+			found, info := findArcadeZIP(root, name)
+			ok := info != nil
+			if ok {
+				data, ok = read(root, found)
+			}
+			_ = root.Close()
+			if ok {
+				return data, true
+			}
 		}
 	}
-	return nil, nil
+	for file := range z.inLibrary(ctx, name) {
+		if data, ok := read(z.root, file); ok {
+			return data, true
+		}
+	}
+	return nil, false
+}
+
+// inLibrary yields every file called name in the library, those in the fewest
+// folders first. It asks each folder for the name and lists one only to go
+// deeper, since a MAME folder on a network share can hold 14,000 files.
+func (z *arcadeZips) inLibrary(ctx context.Context, name string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		listing := newScannerTraversalFS(ctx, z.root)
+		for folders := []string{"."}; len(folders) > 0; folders = folders[1:] {
+			if ctx.Err() != nil {
+				return
+			}
+			file := path.Join(folders[0], name)
+			if info, err := z.root.Stat(file); err == nil && info.Mode().IsRegular() && !yield(file) {
+				return
+			}
+			entries, _, err := listing.list(folders[0])
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+					folders = append(folders, path.Join(folders[0], entry.Name()))
+				}
+			}
+		}
+	}
 }
 
 // find is the regular file at name, whose own name may differ in letter case:
@@ -869,6 +922,13 @@ func (z *arcadeZips) read(ctx context.Context, names []string, part arcadePart, 
 			}
 			if fallback == nil {
 				fallback = member
+			}
+		}
+	}
+	for _, name := range names {
+		if name = path.Base(strings.TrimSpace(name)); IsArcadeDeviceZIP(name) {
+			if data, ok := z.readDevice(ctx, name, part, limit); ok {
+				return data, nil
 			}
 		}
 	}

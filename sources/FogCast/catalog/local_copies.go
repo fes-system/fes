@@ -145,8 +145,14 @@ func GameFiles(root Root, game Game) ([]GameFile, error) {
 		}
 		for _, match := range mraZIPs.FindAllSubmatch(mraComment.ReplaceAll(mra, nil), -1) {
 			for _, name := range strings.Split(string(match[1]), "|") {
-				if file, info := zips.locate(strings.TrimSpace(name)); info != nil {
+				name = strings.TrimSpace(name)
+				if file, info := zips.locate(name); info != nil {
 					add(file)
+				} else if IsArcadeDeviceZIP(name) {
+					for file := range zips.inLibrary(context.Background(), path.Base(name)) {
+						add(file)
+						break
+					}
 				}
 			}
 		}
