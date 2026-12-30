@@ -29,13 +29,14 @@ module fes_sst1_de25 #(
     logic [22:5] mem_addr;
     logic [255:0] mem_data;
     logic [31:0] mem_be;
+    logic [255:0] response_data;
     wire running = memory_ready && !reset && !mem_fault;
     assign host_ready = running && input_ready;
     fes_sst1 card (
         .card_events,
         .clk, .reset, .vblank, .front_request, .front_grant, .host_valid(host_valid && running), .host_ready(input_ready),
         .host_addr, .host_data, .status, .fault, .fault_addr, .mem_valid, .mem_read,
-        .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdata(rdata), .mem_addr, .mem_data, .mem_be
+        .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdata(response_data), .mem_addr, .mem_data, .mem_be
     );
 
     // Each accepted write consumes a credit until its B response, including
@@ -62,7 +63,7 @@ module fes_sst1_de25 #(
     wire space = writes < 8 && (!aw_pending || awready) && (!w_pending || wready);
     // A soft hold lowers memory_ready to block admission. Keep every accepted
     // AW/W/AR and its response live until the host can safely reset the card.
-    assign drained = writes == 0 && !ar_pending && !response_pending;
+    assign drained = writes == 0 && !ar_pending && !response_pending && !mem_rvalid;
     // The card suppresses mem_valid during reset. Do not route reset
     // through the independent write-credit path to every plane enable.
     // Give the rasterizer independent write credit. A read decision
@@ -73,14 +74,20 @@ module fes_sst1_de25 #(
     wire push = mem_valid && mem_ready && !mem_read;
     wire retire = bvalid && bready;
     wire response = rvalid && rready;
-    assign mem_rvalid = response && rlast && rresp == 0 && !mem_fault;
+    // Terminate the reset-qualified AXI response at this boundary. The
+    // renderer receives data and valid together on the next clock. Keep
+    // the slot reserved through delivery, including during a soft drain.
+    always_ff @(posedge clk) begin
+        response_data <= rdata;
+        mem_rvalid <= !bus_reset && response && rlast && rresp == 0 && !mem_fault;
+    end
     wire accept_read = mem_valid && mem_ready && mem_read;
     assign port_events = {read_busy, accept_read, push, mem_valid && !mem_ready,
                           writes != 0, accept_read && mem_addr[22]};
     always_ff @(posedge clk) begin
         if (bus_reset) read_busy <= 0;
         else if (accept_read) read_busy <= 1;
-        else if (response && rlast) read_busy <= 0;
+        else if (mem_rvalid || (response && rlast && (rresp != 0 || mem_fault))) read_busy <= 0;
     end
     // Publish idle from next-cycle credit counts. A simultaneous new
     // write keeps the port busy even when the last B response retires.
@@ -88,7 +95,7 @@ module fes_sst1_de25 #(
     // past it. Sample errors on the same edge as the final response.
     wire bad_response = (retire && bresp != 0) || (response && (!rlast || rresp != 0));
     wire writes_done = !push && (writes == 0 || (writes == 1 && retire));
-    wire reads_done = !accept_read && (!read_busy || (response && rlast));
+    wire reads_done = !accept_read && (!read_busy || mem_rvalid);
     logic idle_ok;
     always_ff @(posedge clk) begin
         if (bus_reset) idle_ok <= 1;
@@ -97,7 +104,7 @@ module fes_sst1_de25 #(
     assign mem_idle = memory_ready && idle_ok;
     // synthesis translate_off
     always_ff @(posedge clk) if (!bus_reset) begin
-        assert (read_busy == (ar_pending || response_pending));
+        assert (read_busy == (ar_pending || response_pending || mem_rvalid));
         assert (idle_ok == (drained && !mem_fault));
     end
     always_ff @(posedge clk) if (reset) assert (!mem_valid);
