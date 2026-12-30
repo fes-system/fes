@@ -74,7 +74,11 @@ module fes_sst1_managed #(
     wire live_valid;
     wire [23:0] live_addr;
     wire [31:0] live_data;
+    wire [14:0] card_events;
+    wire [5:0] port_events;
+    wire scan_conflict;
     fes_sst1_stream stream (
+        .card_events, .port_events, .scan_conflict,
         .clk, .reset, .hold(halted), .published, .failed, .status,
         .address(feed_address), .read(feed_read), .write(feed_write),
         .byteenable(feed_byteenable), .writedata(feed_writedata),
@@ -109,6 +113,7 @@ module fes_sst1_managed #(
             scan_owner <= scan_arvalid;
         end else if (rready && rvalid && rlast) locked <= 0;
     end
+    assign scan_conflict = reading && card_arvalid;
     assign arvalid = reading ? scan_arvalid : card_arvalid;
     assign araddr = reading ? scan_araddr : card_araddr;
     assign arlen = reading ? 8'd7 : card_arlen;
@@ -124,6 +129,7 @@ module fes_sst1_managed #(
         else if (vblank && !prev_vs) paused <= front_request;
     end
     fes_sst1_de25 #(.WINDOW(WINDOW)) card (
+        .card_events, .port_events,
         .clk, .reset(card_reset), .port_reset(reset), .front_request,
         .front_grant(!published || (paused && scan_idle)), .memory_ready(card_ready), .vblank,
         .host_valid(!halted && (published ? live_valid : host_valid)), .host_ready,

@@ -6,6 +6,9 @@
 module fes_sst1_stream (
     input logic clk, reset, hold, published, failed,
     input logic [31:0] status,
+    input logic [14:0] card_events,
+    input logic [5:0] port_events,
+    input logic scan_conflict,
     input logic [4:0] address,
     input logic read, write,
     input logic [3:0] byteenable,
@@ -38,10 +41,63 @@ module fes_sst1_stream (
     wire start = address == 16 && writedata == 1 && !partial;
     wire bad = byteenable != 15 || (read && write) ||
                (write && !(active && (begin_pair || end_pair || start))) ||
-               (read && !(address == 0 || address == 4 || address == 16 ||
+               (read && !(address == 0 || address == 4 || address == 8 || address == 12 || address == 16 ||
                           address == 20 || address == 24 || address == 28));
     assign waitrequest = reset;
     assign valid = active && running && head;
+    // Read +8 to latch all counters, then +12 repeatedly. No write to
+    // the BAR, FIFO or command parser. Differences are modulo 2^32.
+    localparam integer N = 23;
+    logic [31:0] cycles [0:N-1], snapshot [0:N-1];
+    logic [14:0] card;
+    logic [5:0] port;
+    logic conflict, delivered, enabled;
+    logic [N-1:0] count;
+    wire render, dirty, idle, present, retrace_wait, front_wait, swapped, empty;
+    wire clear, drain, scanning, advance, z_miss, fast_ready, pixel_ready;
+    assign {render, dirty, idle, present, retrace_wait, front_wait, swapped, empty,
+            clear, drain, scanning, advance, z_miss, fast_ready, pixel_ready} = card;
+
+    // Slots 1..13 partition slot 0. First blocking condition wins.
+    // The remaining events overlap, including reads hidden by raster work.
+    always_comb begin
+        count = '0;
+        count[0] = 1;
+        if (!render) begin
+            if (dirty || !idle) count[1] = 1;
+            else if (!present && empty) count[2] = 1;
+            else if (present && retrace_wait) count[3] = 1;
+            else if (present && front_wait) count[4] = 1;
+            else count[5] = 1;
+        end else if (clear) count[6] = 1;
+        else if (drain) count[7] = 1;
+        else if (!scanning) count[8] = 1;
+        else if (!advance) count[9] = 1;
+        else if (z_miss) count[10] = 1;
+        else if (!fast_ready) count[11] = 1;
+        else if (!pixel_ready) count[12] = 1;
+        else count[13] = 1;
+        count[19:14] = port;
+        count[20] = conflict;
+        count[21] = delivered;
+        count[22] = swapped;
+    end
+    always_ff @(posedge clk) begin
+        card <= card_events;
+        port <= port_events;
+        conflict <= scan_conflict;
+        delivered <= valid && ready;
+        enabled <= !reset && !hold && published;
+        for (int i=0; i<N; i++) begin
+            if (reset || hold) cycles[i] <= 0;
+            else if (enabled && count[i]) cycles[i] <= cycles[i] + 1'b1;
+            if (reset || hold) snapshot[i] <= 0;
+            else if (read && !bad && address == 8) snapshot[i] <= cycles[i];
+            else if (read && !bad && address == 12)
+                snapshot[i] <= i == N-1 ? 32'd0 : snapshot[(i+1)%N];
+        end
+    end
+
     wire push = write && !bad && end_pair;
     wire pop = valid && ready;
     wire fetch = (!head || pop) && used > {11'd0,head};
@@ -54,6 +110,8 @@ module fes_sst1_stream (
         case (address)
             0: readdata <= 32'h31545353; // SST1
             4: readdata <= {20'd0,credits};
+            8: readdata <= 32'h31504617; // v1, 23 words
+            12: readdata <= snapshot[0];
             16: readdata <= {23'd0,3'b111,status[10],status[9] || used != 0 || partial,
                              failed || error,partial,running,active};
             20: readdata <= accepted;

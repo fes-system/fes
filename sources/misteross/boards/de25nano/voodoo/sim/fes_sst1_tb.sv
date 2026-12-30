@@ -48,7 +48,7 @@ module fes_sst1_tb (
         .clk, .reset, .memory_ready, .vblank, .port_reset(reset),
         .front_grant(1'b1), .front_request(unused_front_request), .host_valid(play ? rom_valid : host_valid && !fifo_only),
         .host_ready(card_ready), .host_addr(play ? rom_addr : host_addr), .host_data(play ? rom_data : host_data),
-        .status, .fault, .mem_fault, .drained, .fault_addr,
+        .card_events(), .port_events(), .status, .fault, .mem_fault, .drained, .fault_addr,
         .awaddr, .araddr, .awlen, .arlen, .awvalid, .wvalid, .wlast, .arvalid,
         .rready, .bready, .wdata, .wstrb, .awready, .wready, .arready,
         .rvalid, .rlast, .bvalid, .bresp, .rresp, .rdata

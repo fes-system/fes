@@ -335,6 +335,12 @@ static void live(const std::string& path, bool fifty) {
         check(feeder.drained(idle),"producer fault");
     }
     check(idle && (fifty ? b.ram.concurrent_reads : full!=0) && bus.get(4)==2048 && bus.get(24)==stream.size()/8, "bad delivery count");
+    check(bus.get(8)==0x31504617, "missing performance snapshot");
+    uint32_t counters[23], partition = 0;
+    for (auto& value : counters) value = bus.get(12);
+    for (int j=1; j<=13; ++j) partition += counters[j];
+    check(partition == counters[0] && counters[0] && counters[17] && counters[21]==stream.size()/8 &&
+          counters[22]==4 && !bus.get(12), "inconsistent performance snapshot");
     b.until([&]{return b.display.frames>=5 && b.capture.frames>=5;}, "missing live frames");
     check(!b.display.amber && !b.display.red && b.ram.overlap &&
           b.ram.surfaces==std::vector<unsigned>({614400,0,614400,0,614400}), "live swap sequence");

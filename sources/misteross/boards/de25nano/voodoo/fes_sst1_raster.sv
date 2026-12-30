@@ -19,6 +19,7 @@ module fes_sst1_raster (
     input  fes_sst1_pkg::texture_t tex,
     input  logic invalidate,
     output logic busy,
+    output wire [6:0] raster_events,
     output logic mem_valid, mem_read,
     input  logic read_ready, write_ready, mem_idle, mem_rvalid,
     input  logic [255:0] mem_rdata,
@@ -165,6 +166,9 @@ module fes_sst1_raster (
                 (!sample_needed || projectable);
     wire pixel_ready = !z_miss && fast_ready &&
                        (fast || (!fast_busy && (!sample_needed || sampled)));
+    // Passive taps. The feeder registers these before classifying stalls.
+    assign raster_events = {state == CLEAR, state == DRAIN, state == SCAN,
+                            advance, z_miss, fast_ready, pixel_ready};
     wire scan = state == SCAN && advance && pixel_ready;
     wire plane_step = state == SCAN && !plane_z && (!plane_valid || !plane_held) && pixel_ready;
     // synthesis translate_off

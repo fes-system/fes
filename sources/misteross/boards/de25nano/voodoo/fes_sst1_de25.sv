@@ -12,6 +12,8 @@ module fes_sst1_de25 #(
     input  logic [23:0] host_addr,
     input  logic [31:0] host_data,
     output logic [31:0] status,
+    output wire [14:0] card_events,
+    output wire [5:0] port_events,
     output logic fault, mem_fault, drained,
     output logic [23:0] fault_addr,
     output logic [29:0] awaddr, araddr,
@@ -30,6 +32,7 @@ module fes_sst1_de25 #(
     wire running = memory_ready && !reset && !mem_fault;
     assign host_ready = running && input_ready;
     fes_sst1 card (
+        .card_events,
         .clk, .reset, .vblank, .front_request, .front_grant, .host_valid(host_valid && running), .host_ready(input_ready),
         .host_addr, .host_data, .status, .fault, .fault_addr, .mem_valid, .mem_read,
         .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdata(rdata), .mem_addr, .mem_data, .mem_be
@@ -72,6 +75,8 @@ module fes_sst1_de25 #(
     wire response = rvalid && rready;
     assign mem_rvalid = response && rlast && rresp == 0 && !mem_fault;
     wire accept_read = mem_valid && mem_ready && mem_read;
+    assign port_events = {read_busy, accept_read, push, mem_valid && !mem_ready,
+                          writes != 0, accept_read && mem_addr[22]};
     always_ff @(posedge clk) begin
         if (bus_reset) read_busy <= 0;
         else if (accept_read) read_busy <= 1;
