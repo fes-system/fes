@@ -188,6 +188,12 @@ var table = []Row{
 		Extensions: []string{".adf", ".lha"}, Capability: CapabilityCatalog,
 	},
 	{
+		// The CD32's cores belong to the Amiga's family.
+		PlatformID: "amiga-cd32", Label: "Amiga CD32",
+		Tags:       []string{"cpu:m68k", "class:console"},
+		Extensions: []string{".cue", ".iso"}, Capability: CapabilityCatalog, PlayedBy: "amiga",
+	},
+	{
 		PlatformID: "pcxt", Label: "PC/XT",
 		Tags:       []string{"cpu:8088", "class:computer"},
 		Extensions: []string{".img", ".ima"}, Capability: CapabilityCatalog,
@@ -214,14 +220,24 @@ func Lookup(id protocol.System) (Row, bool) {
 // Played lists the systems whose games a core plays: its own, then each system
 // that names it in PlayedBy and whose file types are all among extensions, the
 // ones the core's catalog entry lists. A Game Boy core that takes .gbc files
-// plays Game Boy Color games too.
+// plays Game Boy Color games too. A core that takes another system's files and
+// none of its own system's plays only the other: a CD32 is an Amiga without a
+// floppy drive.
 func Played(system protocol.System, extensions []string) []protocol.System {
 	if system == "" {
 		return nil
 	}
 	played := []protocol.System{system}
 	takes := normalizeExtensions(extensions)
+	own := false
 	for _, row := range table {
+		if row.PlatformID == system {
+			for ext := range normalizeExtensions(row.Extensions) {
+				if _, ok := takes[ext]; ok {
+					own = true
+				}
+			}
+		}
 		if row.PlayedBy != system || len(row.Extensions) == 0 {
 			continue
 		}
@@ -234,6 +250,9 @@ func Played(system protocol.System, extensions []string) []protocol.System {
 		if all {
 			played = append(played, row.PlatformID)
 		}
+	}
+	if !own && len(played) > 1 {
+		return played[1:]
 	}
 	return played
 }

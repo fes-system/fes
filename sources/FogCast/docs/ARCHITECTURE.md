@@ -621,6 +621,14 @@ by digest and size, without a body. The kit's own menu requests this copy with
 to the launch; other launches make the copy themselves. See
 [PlayStation discs](core-package-library.md#playstation-discs).
 
+A disc in an `amiga-cd32` games folder is copied to the same store in the same
+way, as a plain ISO or as the FESCD01 image of a CUE. Its title is a kit host
+entry without media: the catalog keeps the scanned disc's id beside the entry
+(`core_entry_folder_discs`), also after an edit, and the launch binds the kit's
+copy to the machine's CD drive (`folderDisc`). The other Amigas
+have no CD drive in their packages, so `systems.Played` gives them no CD32 discs,
+and gives the CD32 no floppies.
+
 The `neogeo` library launches `.neo` cartridges and MAME Neo Geo set zips
 the same way, on the installed `mister.neogeo` package (DE25 MiSTer shell).
 The scanner lists a zip named after a set in MAME's `neogeo.cpp` (for
@@ -932,7 +940,9 @@ where the games page puts it). Most Amiga Kickstarts have one size, so there a
 known image goes by its SHA-1 to the model it starts, and is never taken for
 another model (`fogcast/amiga_kickstart.go`). The host takes such an image also
 from a zip, from a zip of the machine's two ROM chips, and from a file that
-holds a 256 KiB image twice. An Amiga with a hard disk and Kickstart 2.0 or
+holds a 256 KiB image twice. A CD32's firmware is two files, its Kickstart and
+its extended ROM, which the host joins; they may lie in a BIOS
+folder of the CD32 or of the other Amigas. An Amiga with a hard disk and Kickstart 2.0 or
 newer also starts WHDLoad packages from its games folder: a `.lha`, a zip with
 one, or a zip of the game's files (one with a `.slave` in it). For these the
 host makes a small bootable hard disk image with the game, WHDLoad and the one
@@ -7263,7 +7273,12 @@ Stable and Nightly (Experimental holds test images only and is not offered;
 the same page turns the built-in `org.fes.experimental` source on or off. That
 source lists untested builds of single cores, ignores the update channel, and
 can't be removed; an installed core is updated only from the source it came
-from ([ADR 0017](../../../docs/adr/0017-experimental-cores-feed.md)). **Settings ›
+from ([ADR 0017](../../../docs/adr/0017-experimental-cores-feed.md)). Kit software
+and the OS image follow the channel by themselves (`launcherKitSoftware` and
+`launcherOSImage`, a check soon after start and then hourly). While
+`/media/fat/fogcast/pool-updates` exists (`kitdev.PoolUpdates`), neither checks,
+because only the test pool updates that kit; installing from Settings still works,
+and an OS image trial is still confirmed. **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
 ready compatible core, room, and theme updates via **Update all compatible**
 (with nothing queued yet it checks first, and the status line ends on what the
