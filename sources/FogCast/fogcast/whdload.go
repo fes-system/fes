@@ -73,7 +73,11 @@ func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Pre
 	if err != nil {
 		return catalog.CoreMedia{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
-	defer os.Remove(temporary.Name())
+	// Without its name the file goes when it is closed, also in a crash. A
+	// system that keeps an open file's name removes it at the end.
+	if os.Remove(temporary.Name()) != nil {
+		defer os.Remove(temporary.Name())
+	}
 	defer temporary.Close()
 	if err := image.Write(temporary); err != nil {
 		return catalog.CoreMedia{}, whdloadError("This WHDLoad game can't be started: " + err.Error() + ".")

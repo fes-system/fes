@@ -5690,7 +5690,14 @@ transaction; SHA identity, declared length and cancellation are checked before
 atomic metadata/chunk publication. Schema 8 stores new objects in 64 KiB chunks,
 retaining schema 7 inline objects. Reads verify contiguous chunk order, size and
 digest; launch receives a verified private snapshot, never a live database
-cursor. Failed imports and closed snapshots remove temporary files. Backups
+cursor. A snapshot of up to 64 MiB is a file in the temporary directory, which
+is in RAM on a kit. A larger one (a hard disk or CD image) is a file in
+`<catalog>.media`, beside the database, so importing or launching such an image
+needs that directory to be writable and the image's size free on its disk for
+as long as the snapshot is open. Making the image of a WHDLoad game takes the
+same again beside the database. Failed imports and closed snapshots remove
+temporary files. Those outside the temporary directory lose their name as soon
+as they are open, where the system allows it, so a crash leaves none. Backups
 still cover a single catalog database, not a second persistent asset directory.
 Interrupted import reads preserve cancellation and deadline errors through the
 service boundary rather than classifying them as invalid media.

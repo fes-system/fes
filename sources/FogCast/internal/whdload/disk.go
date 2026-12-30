@@ -218,12 +218,15 @@ func (d *diskImage) write(w io.WriterAt) error {
 }
 
 func (d *diskImage) writeChildren(w io.WriterAt, parent *diskNode) error {
-	for _, n := range parent.children {
-		n.block = d.take()
-	}
-	// Each hash chain runs in ascending block order.
+	// Each hash chain's headers lie together, in ascending block order. The
+	// Amiga reads a chain to find a name, and the kit reads the image in
+	// pieces of 64 KiB and keeps only a few: with a chain spread over a folder
+	// of thousands of files, every name took many reads.
+	chains := slices.Clone(parent.children)
+	slices.SortStableFunc(chains, func(a, b *diskNode) int { return hashName(a.name) - hashName(b.name) })
 	last := map[int]*diskNode{}
-	for _, n := range parent.children {
+	for _, n := range chains {
+		n.block = d.take()
 		slot := hashName(n.name)
 		if previous := last[slot]; previous != nil {
 			previous.next = n.block
