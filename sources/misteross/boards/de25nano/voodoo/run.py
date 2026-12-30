@@ -73,7 +73,7 @@ def check_cartridge(board, rom, image, *, fifty=False):
 
 def write_capture(src, commands):
     header = struct.pack("<16I", 0x564f4f44, 1, 1, 4, 4, 1, 0, 0, 0, 0, 0, len(commands), 0, 0, 0, 0)
-    src.write_bytes(header + b"".join(struct.pack("<6I", 0, 0, 0, a, d & 0xffffffff, n)
+    src.write_bytes(header + b"".join(struct.pack("<6I", 0, 0, min(a >> 22, 2)*2, a, d & 0xffffffff, n)
                                       for a, d, n in commands))
 
 
