@@ -174,6 +174,7 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 	h.init_adc_hi = ReadLE32(bytes + 28);
 	const std::uint32_t count = ReadLE32(bytes + 32);
 	h.stepping = ReadLE32(bytes + 36);
+	h.encryption_key = ReadLE32(bytes + 40);
 	if (h.version != FesDe25Model3LoaderStreamVersion)
 		return {ErrorCode::invalid_request, "unsupported model3 stream version", "admission"};
 	if (h.input_mode != FesDe25Model3LoaderInputModeVf3 &&
@@ -186,11 +187,12 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 		return {ErrorCode::invalid_request, "unsupported model3 input mode", "admission"};
 	if (h.stepping != FesDe25Model3LoaderStepping10 &&
 		h.stepping != FesDe25Model3LoaderStepping15 &&
-		h.stepping != FesDe25Model3LoaderStepping20)
+		h.stepping != FesDe25Model3LoaderStepping20 &&
+		h.stepping != FesDe25Model3LoaderStepping21)
 		return {ErrorCode::invalid_request, "unsupported model3 stepping", "admission"};
 	if (count == 0 || count > FesDe25Model3LoaderStreamMaxRegions)
 		return {ErrorCode::invalid_request, "model3 region count out of range", "admission"};
-	for (std::size_t i = 40; i < kHeaderRegionsOffset; ++i) {
+	for (std::size_t i = 44; i < kHeaderRegionsOffset; ++i) {
 		if (bytes[i] != 0)
 			return {ErrorCode::invalid_request, "model3 header has non-zero padding", "admission"};
 	}
@@ -660,13 +662,15 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 		std::this_thread::sleep_for(kPollSleep);
 	}
 
-	// Configure hardware stepping before clearing RAM and launching.
+	// Configure hardware stepping and 315-5881 security key before clearing RAM and launching.
 	const auto& h = image.header();
 	std::uint32_t cfg = 0u;
 	if (h.stepping == FesDe25Model3LoaderStepping15) {
 		cfg = FesDe25Model3LoaderCfgStep15;
 	} else if (h.stepping == FesDe25Model3LoaderStepping20) {
 		cfg = FesDe25Model3LoaderCfgStep20;
+	} else if (h.stepping == FesDe25Model3LoaderStepping21) {
+		cfg = FesDe25Model3LoaderCfgStep21;
 	}
 	err = RegWrite(FesDe25Model3LoaderCfgOffset, cfg);
 	if (!err.ok()) return err;
@@ -675,10 +679,24 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 		err = RegRead(FesDe25Model3LoaderCfgOffset, &cfg_rb);
 		if (!err.ok()) return err;
 		if ((cfg_rb & cfg) != cfg) {
+			const char* msg = "loaded Model 3 core does not support Step 1.5";
+			if (h.stepping == FesDe25Model3LoaderStepping21) {
+				msg = "loaded Model 3 core does not support Step 2.1";
+			} else if (h.stepping == FesDe25Model3LoaderStepping20) {
+				msg = "loaded Model 3 core does not support Step 2.0";
+			}
+			return {ErrorCode::unsupported_target, msg, "admission"};
+		}
+	}
+	err = RegWrite(FesDe25Model3LoaderSecKeyOffset, h.encryption_key);
+	if (!err.ok()) return err;
+	if (h.encryption_key != 0u) {
+		std::uint32_t sec_rb = 0;
+		err = RegRead(FesDe25Model3LoaderSecKeyOffset, &sec_rb);
+		if (!err.ok()) return err;
+		if (sec_rb != h.encryption_key) {
 			return {ErrorCode::unsupported_target,
-				(h.stepping == FesDe25Model3LoaderStepping20)
-					? "loaded Model 3 core does not support Step 2.0"
-					: "loaded Model 3 core does not support Step 1.5",
+				"loaded Model 3 core does not support 315-5881 security board",
 				"admission"};
 		}
 	}
@@ -703,6 +721,21 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 	const bool restore_backup = saved && saved->has_backup_ram;
 	if (!restore_backup) {
 		err = WriteBackupRam(nullptr, deadline_ms);
+		if (!err.ok()) return err;
+	}
+	// Clear the volatile 128 KiB 315-5881 Security RAM window for encrypted titles.
+	if (h.encryption_key != 0u) {
+		static_assert((FesDe25Model3LoaderSecurityRamOffset | FesDe25Model3LoaderSecurityRamBytes) % 4 == 0,
+			"Security RAM must use whole Bank B words");
+		err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, FesDe25Model3LoaderSecurityRamOffset);
+		if (!err.ok()) return err;
+		for (std::size_t off = 0; off < FesDe25Model3LoaderSecurityRamBytes; off += 4) {
+			if ((off & 0xFFFFu) == 0 && clock_.NowMs() >= deadline_ms)
+				return {ErrorCode::io_failed, "timed out clearing Model 3 Security RAM", "transport"};
+			err = mmio_.Write32(FesDe25Model3LoaderDataOffset, 0u);
+			if (!err.ok()) return err;
+		}
+		err = WaitBridgeIdle(deadline_ms, nullptr);
 		if (!err.ok()) return err;
 	}
 
