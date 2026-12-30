@@ -66,6 +66,19 @@ func (s *Store) Search(ctx context.Context, query string) ([]Game, error) {
 	return s.queryGames(ctx, selectGames+` WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id) AND g.search_text LIKE '%' || ? || '%' ESCAPE '\' ORDER BY lower(g.title), g.game_id`, escapeLIKE(foldedQuery))
 }
 
+// searchIdentitySQL is the part of a row's search_text that names its ID and
+// system (dumpSearchDocument).
+func searchIdentitySQL(gameAlias string) string {
+	return "(' ' || lower(" + gameAlias + ".game_id) || ' ' || lower(" + gameAlias + ".system))"
+}
+
+// searchTitlesSQL is the rest of search_text: the titles and aliases a player
+// searches. An ID ends in hex digits, so a search for "1943" or "ace" would
+// find unrelated games by it.
+func searchTitlesSQL(gameAlias string) string {
+	return "replace(" + gameAlias + ".search_text, " + searchIdentitySQL(gameAlias) + ", ' ')"
+}
+
 func foldSearchText(value string) string {
 	return norm.NFC.String(cases.Fold().String(norm.NFC.String(value)))
 }
@@ -270,13 +283,22 @@ func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 		if folded == foldSearchText(SeededActRaiserAlias) {
 			seedClause = " OR lower(" + gameAlias + ".canonical_title) = 'actraiser'"
 		}
-		if match := ftsMatchQuery(folded); match != "" {
-			builder.WriteString(" AND (" + gameAlias + ".rowid IN (SELECT rowid FROM games_fts WHERE games_fts MATCH ?) OR " + gameAlias + ".search_text LIKE '%' || ? || '%' ESCAPE '\\'" + seedClause + ")")
-			args = append(args, match, like)
-		} else {
-			builder.WriteString(" AND (" + gameAlias + ".search_text LIKE '%' || ? || '%' ESCAPE '\\'" + seedClause + ")")
-			args = append(args, like)
+		titles := searchTitlesSQL(gameAlias)
+		builder.WriteString(" AND (" + titles + " LIKE '%' || ? || '%' ESCAPE '\\'" + seedClause)
+		args = append(args, like)
+		if tokens := searchTokens(folded); len(tokens) > 0 {
+			// The index finds words in any order and without their accents. It
+			// also holds the ID and system, so a word found there counts only
+			// when the titles have it too.
+			builder.WriteString(" OR (" + gameAlias + ".rowid IN (SELECT rowid FROM games_fts WHERE games_fts MATCH ?)")
+			args = append(args, ftsMatchQuery(tokens))
+			for _, token := range tokens {
+				builder.WriteString(" AND (instr(" + titles + ", ?) > 0 OR instr(" + searchIdentitySQL(gameAlias) + ", ?) = 0)")
+				args = append(args, token, token)
+			}
+			builder.WriteString(")")
 		}
+		builder.WriteString(")")
 	}
 	return builder.String(), args
 }
