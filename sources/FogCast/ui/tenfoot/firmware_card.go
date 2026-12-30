@@ -321,11 +321,23 @@ func (c firmwareCardContent) withAddFile() firmwareCardContent {
 func dropUnneededFirmware(models []firmwareCardModel, installed []localcores.Core) {
 	for i := range models {
 		for _, core := range installed {
-			if core.CoreID == models[i].CoreID && core.Needs != "firmware" {
+			if core.CoreID == models[i].CoreID && takesNoFirmware(core) {
 				models[i].FirmwareFile = ""
 			}
 		}
 	}
+}
+
+// takesNoFirmware reports whether an installed package is known to take no
+// firmware file. Needs names only the first thing that stops a local launch:
+// a missing video part hides a firmware need, and an unavailable core is not
+// described at all.
+func takesNoFirmware(core localcores.Core) bool {
+	switch core.Needs {
+	case "firmware", "parts", "unavailable":
+		return false
+	}
+	return core.FirmwareSize == 0
 }
 
 // markFirmwareInBIOS marks each model whose installed package's firmware has

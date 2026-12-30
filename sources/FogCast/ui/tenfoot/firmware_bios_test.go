@@ -268,3 +268,22 @@ func TestSettingsFirmwareRowOfACoreThatTakesNoFile(t *testing.T) {
 		t.Fatal("Close must return to Settings")
 	}
 }
+
+// Only a package known to take no file counts as built in.
+func TestTakesNoFirmware(t *testing.T) {
+	for _, tc := range []struct {
+		core localcores.Core
+		want bool
+	}{
+		{localcores.Core{Needs: "unsupported"}, true},
+		{localcores.Core{}, true},
+		{localcores.Core{Needs: "firmware", FirmwareSize: 8192}, false},
+		{localcores.Core{Needs: "unsupported", FirmwareSize: 8192}, false},
+		{localcores.Core{Needs: "parts"}, false}, // may hide a firmware need
+		{localcores.Core{Needs: "unavailable"}, false},
+	} {
+		if got := takesNoFirmware(tc.core); got != tc.want {
+			t.Errorf("%+v: %v", tc.core, got)
+		}
+	}
+}

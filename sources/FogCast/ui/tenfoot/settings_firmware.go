@@ -76,7 +76,7 @@ func (f settingsFirmware) installedOf(cores []string) []string {
 // needsNone reports whether core's installed package takes no firmware file,
 // such as a ZX81 with its ROM in the bitstream (dropUnneededFirmware).
 func (f settingsFirmware) needsNone(core string) bool {
-	return slices.ContainsFunc(f.Installed, func(c localcores.Core) bool { return c.CoreID == core && c.Needs != "firmware" })
+	return slices.ContainsFunc(f.Installed, func(c localcores.Core) bool { return c.CoreID == core && takesNoFirmware(c) })
 }
 
 func (a *App) fetchSettingsFirmwareLocked() {
