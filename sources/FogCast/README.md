@@ -196,7 +196,7 @@ and content selection; the MiSTer is a small, directly controlled target.
 
 
 - Thousands of catalogued games across the systems in
-  `internal/systems/table.go`.
+  `systems/table.go`.
 - Real FPGA game launches on the designated MiSTer Pi.
 - Target `GET /v1/health` reports sealed `artifacts` from the installed
   `build-inputs` record (and appliance boot ticket when present). Host

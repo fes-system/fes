@@ -18,7 +18,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
 	"github.com/fes-system/fes/sources/software/internal/kitquiet"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 

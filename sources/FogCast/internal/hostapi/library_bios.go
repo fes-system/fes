@@ -13,7 +13,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fes-system/fes/sources/software/internal/romfiles"
+	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 

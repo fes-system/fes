@@ -366,7 +366,7 @@ titles by search (`q`) at load rather than hard-coding ids; `pong` and core
 entries are the stable exceptions.
 
 Platform `tags` classify hardware (`cpu:z80`, `vdp:tms9918-family`,
-`handheld`, ...) from `internal/systems/table.go`; they also appear in
+`handheld`, ...) from `systems/table.go`; they also appear in
 `GET /api/v1/platforms`.
 
 ### `destination`

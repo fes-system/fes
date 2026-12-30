@@ -536,7 +536,7 @@ Tenfoot (`fogcast-tenfoot`), kit launcher, or `fogcast launch|status|stop`
 ```
 
 The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
-`internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
+`internal/httpapi`, and `internal/misterruntime`. `systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
 
 For a `dc` library, a GDI or GD-ROM CHD selects the single installed Dreamcast
@@ -4416,7 +4416,7 @@ or `protocol.FolderMedia`, a computer's cassette unit such as the ZX81's `.p`
 and `.o` or the Spectrum's tapes and snapshots, and its first disk drive, such
 as the Atari ST's `.st` or the C64's `.d64`) and which plays the game's
 system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
-`internal/systems` names that one in `PlayedBy` when the core's catalog
+`systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
 core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
 same list as `systems` in `room.core_presentations()`. When no installed core matches, tenfoot refreshes its inventory at most
@@ -4655,7 +4655,7 @@ to catalog system), and the host joins it with the installed packages' firmware
 ROMs (`[rom]` and `[[roms]]` with role `firmware`): for each core on an offered
 system, `GET /api/state` `bios` lists the sizes the core takes
 (`protocol.ROMFileSizes`), the fitting files already in the system's
-`<games folder>/BIOS/` folder (`internal/romfiles`, which also accepts a ZIP
+`<games folder>/BIOS/` folder (`romfiles`, exported under ADR 0019 with `FindFS`/`ReadFS` alongside `systems`'s `SortBIOSFolderFS`/`IndexFS` so DE25 Linux and DE25 FesOS share one pure-Go implementation over `fs.FS`; also accepts a ZIP
 holding exactly one fitting file), and the free firmware FES uses instead when
 there is one (`BundledFirmware` `fits_installed`). `PUT /api/bios`
 (`core`, `rom`, `name`, optional `replace=1`) writes one file there. A plain
@@ -7404,7 +7404,7 @@ Embedded
 `kitpackages`, and `catalogmanager` stay excluded from bare-metal images.
 
 ### Computer-family games folders, unrecognised scan counts, and async scan
-`internal/systems` registers the six computer families (`zx81`, `spectrum`,
+`systems` registers the six computer families (`zx81`, `spectrum`,
 `atari-st`, `c64`, `amiga`, `pcxt`) as browse/scan platforms (`LaunchSystem: ""`,
 `FolderAlias: ""`) with canonical MiSTer/FES aliases in `extraFolderAliases` and
 `systems.ComputerFamilies`. `catalog.Scanner.ScanWithProgress` streams
@@ -7488,7 +7488,7 @@ the library's games folders in step: a matched folder is added under an id made
 from its system and path, and one that FES added and that holds no more games goes.
 A folder's name counts in any case and spelling, with a maker in front, with words
 such as `ROMs` or `(USA)` around it, or made of several names of one system
-(`Sega Genesis (Mega Drive)`); the names are in `internal/systems/suggest.go`.
+(`Sega Genesis (Mega Drive)`); the names are in `systems/suggest.go`.
 Folders the player added stay, and ones the player took out of the library are not
 added again. While a place is being listed, folders matched by name are added after
 a second and then at doubling intervals up to 15 s. Only a place read to the end
@@ -7521,9 +7521,9 @@ one place again and scans the games folders in it. All three answer with the pla
 folder the player ignored or gave a system is no longer in `left`.
 
 A place is listed eight folders at a time into a `systems.FolderIndex`, the number
-of files of each type per folder (`internal/systems/folder_index.go`); hidden
+of files of each type per folder (`systems/folder_index.go`); hidden
 folders, links, BIOS, Manuals, Saves and folders of systems without a core are not
-entered. `FileSorter.MatchFolders` (`internal/systems/match.go`) sorts it. A folder
+entered. `FileSorter.MatchFolders` (`systems/match.go`) sorts it. A folder
 named for a system at any depth is that system's, with all below it; a folder
 further down named for another system is that one's only when it holds files that
 only the inner system reads, or lies directly inside with zips and a name longer
@@ -7659,7 +7659,7 @@ preloads bounded shared-SD assets into RAM while the card is owned:
 - **Themes** (`ReadStartupThemes`): loads `fesdata3/themes` overridden by `fogcast/state/FogCast/themes` via `theme.ListInstalledFS`, passed to `App.SetInstalledThemes` before `App.SetPreferenceStore`.
 - **Artwork & Thumbnails** (`ReadStartupArtwork`, `LoadStartupThumbCache`, `ProgramThumbCache`): discovers bounded sidecar covers under `fesdata3/games/...` and `fesdata3/artwork/...` served by `ProgramBackend` (`GET /api/v1/presentation/games/{id}` and `GET /api/v1/presentation/artwork/{handle}`), and preloads cached `<handle>_<W>x<H>.png` covers from `fesdata3/catalog-cache/thumbnails` and `fogcast/state/FogCast/catalog-cache/thumbnails` into a bounded RAM LRU `ArtworkThumbCache` (`App.SetThumbCache`).
 
-`internal/systems/suggest.go` maps core extensions to library folder suggestions.
+`systems/suggest.go` maps core extensions to library folder suggestions.
 
 ### Windowed game queries
 Large game-core libraries paginate server-side rather than fetching full lists

@@ -10,7 +10,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/internal/usbgames"
 	"github.com/fes-system/fes/sources/software/protocol"
 )

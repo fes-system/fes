@@ -14,14 +14,14 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/fogcast"
-	"github.com/fes-system/fes/sources/software/internal/romfiles"
+	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // The games page's BIOS part lists, for each installed core that takes a
 // firmware ROM, which file it takes and which files of that size are in the
 // system's BIOS folder, and takes uploads into that folder. The launcher's
-// Set up system page offers those files (internal/romfiles walks the
+// Set up system page offers those files (romfiles walks the
 // system's library folder); it does not pick one by itself, so the page says
 // a file is on this FES, not that it is in use. The library scan skips the
 // folder, so a BIOS is never listed as a game.
