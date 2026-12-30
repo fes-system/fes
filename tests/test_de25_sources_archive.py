@@ -9,7 +9,7 @@ from unittest import mock
 
 from scripts import de25_sources_archive as sources
 
-IMAGE, KERNEL, KIT = 'a' * 40, 'b' * 40, 'c' * 40
+IMAGE, KERNEL, KIT, FLASH = 'a' * 40, 'b' * 40, 'c' * 40, 'd' * 40
 MANIFEST = '"PACKAGE","VERSION","LICENSE"\n'
 
 
@@ -25,6 +25,7 @@ class SourcesArchiveTest(unittest.TestCase):
         core.mkdir(parents=True)
         (factory / 'kernel').mkdir()
         (factory / 'factory.json').write_text(json.dumps({'fes_revision': IMAGE}))
+        (factory / 'base-inputs.json').write_text('{}')
         (factory / 'kernel/kernel-build.json').write_text(json.dumps({'fes_revision': KERNEL}))
         (factory / 'artifacts/artifacts.json').write_text(json.dumps({'provenance': {'fogcast': KIT, 'runtime': KIT}}))
         (core / 'manifest.toml').write_text(f'[build]\nrepository = "{repository}"\nrevision = "{IMAGE}"\n')
@@ -33,6 +34,23 @@ class SourcesArchiveTest(unittest.TestCase):
     def test_names_every_commit_the_image_was_built_from(self):
         self.assertEqual(sources.fes_revisions(self.factory()), {
             IMAGE: ['image', 'Menu core'], KERNEL: ['Linux kernel'], KIT: ['kit software', 'runtime']})
+
+    def test_names_the_commit_of_the_boot_flash_contents(self):
+        factory = self.factory()
+        (factory / 'base-inputs.json').write_text(json.dumps({'flash_setup': {}}))
+        with self.assertRaises(FileNotFoundError):
+            sources.fes_revisions(factory)
+        (factory / 'flash-setup').mkdir()
+        bundle = factory / 'flash-setup/bundle.json'
+        bundle.write_text(json.dumps({'format': 2, 'design_fes_revision': FLASH}))
+        self.assertEqual(sources.fes_revisions(factory)[FLASH], ['boot flash contents'])
+        bundle.write_text(json.dumps({'format': 2, 'design_fes_revision': KERNEL}))
+        self.assertEqual(sources.fes_revisions(factory)[KERNEL], ['Linux kernel', 'boot flash contents'])
+        bundle.write_text(json.dumps({'format': 1}))
+        for inputs in ({'flash_setup': {}}, {}):
+            (factory / 'base-inputs.json').write_text(json.dumps(inputs))
+            with self.subTest(inputs), self.assertRaisesRegex(ValueError, 'no source commit recorded for boot flash'):
+                sources.fes_revisions(factory)
 
     def test_refuses_a_menu_core_from_another_repository(self):
         with self.assertRaisesRegex(ValueError, 'Menu core was not built from'):

@@ -140,7 +140,7 @@ func TestAmigaFirmwareTakesTheModelsKickstart(t *testing.T) {
 }
 
 func TestEveryAmigaModelHasItsKickstart(t *testing.T) {
-	for _, coreID := range []string{"fes.amiga", "fes.amiga-500plus", "fes.amiga-600", "fes.amiga-1200", "fes.amiga-1200-030", "fes.amiga-4000"} {
+	for _, coreID := range []string{"fes.amiga", "fes.amiga-500plus", "fes.amiga-600", "fes.amiga-1200", "fes.amiga-1200-030", "fes.amiga-4000", "fes.amiga-4000-fast"} {
 		if len(amigaKickstarts[coreID]) == 0 {
 			t.Errorf("no Kickstart known for %s", coreID)
 		}
