@@ -309,14 +309,25 @@ func NewFileSorter(order []protocol.System, extensions map[protocol.System][]str
 	return s
 }
 
-// Usable returns a test for the names of the files in dir: true when a
-// system reads the file's type, or for a zip when dir or a folder above it
-// is named for a system (a zip's own name says nothing about its system).
-func (s FileSorter) Usable(dir string) func(name string) bool {
+// Names reports whether a folder called name is named for a system.
+func (s FileSorter) Names(name string) bool {
+	_, named := folderNameSystem(name, s.order)
+	return named
+}
+
+// Named reports whether dir or a folder above it is named for a system.
+func (s FileSorter) Named(dir string) bool {
 	named := false
 	for d := filepath.Clean(dir); !named && d != filepath.Dir(d); d = filepath.Dir(d) {
-		_, named = folderNameSystem(filepath.Base(d), s.order)
+		named = s.Names(filepath.Base(d))
 	}
+	return named
+}
+
+// Usable returns a test for file names: true when a system reads the file's
+// type, or for a zip when its folder or one above it is named for a system
+// (a zip's own name says nothing about its system).
+func (s FileSorter) Usable(named bool) func(name string) bool {
 	return func(name string) bool {
 		ext := strings.ToLower(filepath.Ext(name))
 		if archiveExt[ext] {
