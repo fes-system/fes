@@ -20,6 +20,7 @@
 #include <cerrno>
 #if defined(__linux__)
 #include <sys/mman.h>
+#include <sys/file.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #endif
@@ -44,6 +45,44 @@ struct Fixture {
 };
 
 bool WaitForState(mister::Runtime&, State);
+
+#if defined(__linux__)
+void TestSst1Lease()
+{
+	char path[] = "/tmp/fes-sst1-lock-XXXXXX";
+	const int fd = mkstemp(path);
+	assert(fd >= 0 && !setenv("FES_TEST_SST1_LOCK", path, 1));
+	{
+		Fixture f;
+		const std::string id(64, 'a');
+		f.hardware.core_info.declared_core = f.hardware.core_info.descriptor.core.id = "fes.voodoo";
+		assert(f.runtime.Start().ok());
+		assert(!f.runtime.status().sst1_lease_available);
+		assert(f.runtime.LoadCore("/package", id).ok());
+		assert(!flock(fd, LOCK_EX | LOCK_NB));
+		const auto before = f.runtime.status();
+		assert(before.sst1_lease_available);
+		assert(f.runtime.Stop().code == ErrorCode::busy);
+		assert(f.runtime.RecoverIdle().code == ErrorCode::busy);
+		assert(f.runtime.LoadCore("/package", id).code == ErrorCode::busy);
+		assert(f.runtime.status().generation == before.generation);
+		mister_test::FakeHardware other;
+		other.supported.programming_profiles.push_back("de25-core-v2");
+		mister::Runtime restart(other, f.log);
+		assert(restart.Start().code == ErrorCode::busy);
+		f.hardware.ReportFault(before.generation, {ErrorCode::io_failed, "input fault"});
+		std::this_thread::sleep_for(std::chrono::milliseconds(60));
+		assert(!f.runtime.status().sst1_lease_available);
+		assert(f.runtime.status().state == State::running_development);
+		close(fd);
+		assert(WaitForState(f.runtime, State::idle));
+		assert(f.runtime.LoadCore("/package", id).ok());
+		assert(f.runtime.Stop().ok());
+	}
+	unsetenv("FES_TEST_SST1_LOCK");
+	unlink(path);
+}
+#endif
 
 void TestDreamcastWipLifecycle()
 {
@@ -3784,6 +3823,7 @@ int main(int argc, char** argv)
 	if (argc > 1 && std::string(argv[1]) == "--persistent-video") return CaptureTestReader(argc,argv);
 	if (argc > 1 && std::string(argv[1]) == "--de25-window-fd") return CaptureDe25TestReader(argc, argv);
 	if (argc == 2 && std::string(argv[1]) == "--capture-daemon") return CaptureTestDaemon();
+	TestSst1Lease();
 	TestNativeCaptureLifecycle();
 	TestDe25NativeCaptureClocks();
 	TestCoreNativeFrame();

@@ -11,16 +11,40 @@ type sst1Platform interface {
 	WithSST1Batch(func(computer.IO) error) error
 }
 
-// WithSST1Batch serializes only the live MMIO burst against stop/reprogram.
-func (s *ProgramService) WithSST1Batch(ctx context.Context, generation uint64, use func(sst1.IO) error) error {
+// WithSST1Session reserves the running card across wire reads without
+// holding the operation mutex or a live bridge mapping while waiting.
+func (s *ProgramService) WithSST1Session(ctx context.Context, generation uint64, run func(sst1.Batch) error) error {
+	p, v, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	if run == nil || !p.validSST1(v, generation) {
+		p.operation.Unlock()
+		return sst1.ErrSession
+	}
+	if !p.sst1Writer.CompareAndSwap(nil, &generation) {
+		p.operation.Unlock()
+		return ErrProgramBusy
+	}
+	p.operation.Unlock()
+	defer p.sst1Writer.Store(nil)
+	return run(func(use func(sst1.IO) error) error { return s.withSST1Batch(ctx, &generation, use) })
+}
+
+func (p *programService) validSST1(v ProgramServiceStatus, generation uint64) bool {
+	return v.State == ProgramRunning && !v.Held && v.Generation == generation && generation != 0 &&
+		v.Identity.CoreID == "fes.voodoo" && v.Identity.PackageID == sst1.BridgePackage &&
+		v.Identity.BuildID == sst1.BridgeBuild && !p.closed && p.computer != nil && p.computer.port != nil
+}
+
+// Keep bridge ownership and generation checks local to each mapped burst.
+func (s *ProgramService) withSST1Batch(ctx context.Context, owner *uint64, use func(sst1.IO) error) error {
 	p, v, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer p.operation.Unlock()
-	if v.State != ProgramRunning || v.Held || v.Generation != generation || generation == 0 ||
-		v.Identity.CoreID != "fes.voodoo" || v.Identity.PackageID != sst1.BridgePackage ||
-		v.Identity.BuildID != sst1.BridgeBuild || p.closed || p.computer == nil || p.computer.port == nil || use == nil {
+	if owner == nil || p.sst1Writer.Load() != owner || !p.validSST1(v, *owner) || use == nil {
 		return sst1.ErrSession
 	}
 	port := p.computer.port

@@ -2,6 +2,10 @@
 
 Hardware-supported package paths: 0.
 
+The DE25 Voodoo receiver uses a session lease for private development
+replay. Host tests cover concurrent stop, replacement, recovery, startup
+and fault handling. This adds no production package support.
+
 DE25 Linux host tests check that CPS-1, CPS-1.5 and CPS-2 require a nonempty
 program ROM at index 0. CPS-1.5 tests cover two-button controls, coin/start
 input and saved EEPROM settings after MRA defaults. CPS-2 tests cover

@@ -496,9 +496,15 @@ to a new private file. Never publish traces or game media.
    runtime socket and permission to map the fixed device page. Use its
    absolute path in the SSH command. FesOS includes `sst1-receive` in
    the DE25 developer SSH shell with the native program service.
-   Keep the session exclusive and do not hold, stop or reprogram it
-   until the sender exits. The Linux helper checks generation before
-   every batch but cannot lock the runtime against outside reprogramming.
+   The Linux helper takes an exclusive lock on `/run/fes-sst1.lock`
+   before reading runtime status. It requires the runtime's `sst1_lease`
+   acknowledgement, maps the device once and checks the runtime identity
+   again at completion. The runtime rejects stop and replacement while
+   leased. A queued hardware fault waits for the receiver to exit. Terminate
+   a disconnected receiver before attempting recovery. FesOS reserves
+   the same generation through the program service, mapping each MMIO
+   burst separately so network waits never hold the programming mutex.
+   Both receivers retain FIFO credits and accepted-write checks throughout.
 
    ```bash
    set -o pipefail

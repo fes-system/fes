@@ -26,30 +26,51 @@ func TestSST1Batch(t *testing.T) {
 	}}
 	service := &ProgramService{state: p}
 	use := func(sst1.IO) error { return nil }
-	if err := service.WithSST1Batch(t.Context(), 6, use); !errors.Is(err, sst1.ErrSession) {
+	send := func(g uint64, fn func(sst1.IO) error) error {
+		return service.WithSST1Session(t.Context(), g, func(batch sst1.Batch) error { return batch(fn) })
+	}
+	if err := send(6, use); !errors.Is(err, sst1.ErrSession) {
 		t.Fatal(err)
 	}
 	p.view.Held = true
-	if err := service.WithSST1Batch(t.Context(), 7, use); !errors.Is(err, sst1.ErrSession) {
+	if err := send(7, use); !errors.Is(err, sst1.ErrSession) {
 		t.Fatal(err)
 	}
 	p.view.Held = false
 	p.view.Identity.BuildID = ""
-	if err := service.WithSST1Batch(t.Context(), 7, use); !errors.Is(err, sst1.ErrSession) {
+	if err := send(7, use); !errors.Is(err, sst1.ErrSession) {
 		t.Fatal(err)
 	}
 	p.view.Identity.BuildID = sst1.BridgeBuild
 	if cpu.batches != 0 {
 		t.Fatal("mapped stale session")
 	}
-	if err := service.WithSST1Batch(t.Context(), 7, use); err != nil || cpu.batches != 1 {
+	var saved sst1.Batch
+	lease := func(batch sst1.Batch) error {
+		saved = batch
+		session := ProgramSession{service: p, generation: 7}
+		if _, err := service.Return(t.Context(), session); !errors.Is(err, ErrProgramBusy) {
+			t.Fatal(err)
+		}
+		if err := service.Execution(t.Context(), session, false); !errors.Is(err, ErrProgramBusy) {
+			t.Fatal(err)
+		}
+		if err := service.WithSST1Session(t.Context(), 7, func(sst1.Batch) error { return nil }); !errors.Is(err, ErrProgramBusy) {
+			t.Fatal(err)
+		}
+		return batch(use)
+	}
+	if err := service.WithSST1Session(t.Context(), 7, lease); err != nil || p.sst1Writer.Load() != nil || cpu.batches != 1 {
 		t.Fatal(err)
 	}
-	if err := service.WithSST1Batch(t.Context(), 7, func(sst1.IO) error { return sst1.ErrSession }); !errors.Is(err, sst1.ErrSession) || port.retired {
+	if err := service.WithSST1Session(t.Context(), 7, func(sst1.Batch) error { return saved(use) }); !errors.Is(err, sst1.ErrSession) {
+		t.Fatal("expired callback", err)
+	}
+	if err := send(7, func(sst1.IO) error { return sst1.ErrSession }); !errors.Is(err, sst1.ErrSession) || port.retired {
 		t.Fatal(err)
 	}
 	cpu.macGen++
-	if err := service.WithSST1Batch(t.Context(), 7, use); err == nil || !port.retired || cpu.batches != 2 {
+	if err := send(7, use); err == nil || !port.retired || cpu.batches != 2 {
 		t.Fatal("stale network scope")
 	}
 }

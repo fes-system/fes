@@ -8,13 +8,10 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"sync/atomic"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer/sst1"
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
 )
-
-var sst1Busy atomic.Bool
 
 func sst1Commands(deps programShellDeps) []shell.Command {
 	if deps.service == nil || deps.devMode == nil {
@@ -29,17 +26,17 @@ func sst1Commands(deps programShellDeps) []shell.Command {
 			if err != nil || gen == 0 {
 				return 2
 			}
-			if !sst1Busy.CompareAndSwap(false, true) {
-				fmt.Fprintln(errOut, "SST-1 busy")
-				return 1
-			}
-			defer sst1Busy.Store(false)
-			n, err := sst1.Receive(ctx, in, out, func(use func(sst1.IO) error) error {
-				mode, err := deps.devMode.Get(ctx)
-				if err != nil || !mode.Enabled {
-					return sst1.ErrSession
-				}
-				return deps.service.WithSST1Batch(ctx, gen, use)
+			var n uint64
+			err = deps.service.WithSST1Session(ctx, gen, func(batch sst1.Batch) error {
+				var receiveErr error
+				n, receiveErr = sst1.Receive(ctx, in, out, func(use func(sst1.IO) error) error {
+					mode, e := deps.devMode.Get(ctx)
+					if e != nil || !mode.Enabled {
+						return sst1.ErrSession
+					}
+					return batch(use)
+				})
+				return receiveErr
 			})
 			if err != nil {
 				fmt.Fprintln(errOut, err)

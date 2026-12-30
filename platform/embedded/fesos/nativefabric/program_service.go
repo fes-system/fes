@@ -103,6 +103,7 @@ type ProgramService struct{ state *programService }
 
 type programService struct {
 	operation      sync.Mutex
+	sst1Writer     atomic.Pointer[uint64]
 	storageMu      sync.Mutex
 	presentMu      sync.Mutex
 	presentDone    chan struct{}
@@ -1224,6 +1225,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		return ComputerObservation{}, err
 	}
 	defer p.operation.Unlock()
+	if p.sst1Writer.Load() != nil {
+		return ComputerObservation{}, ErrProgramBusy
+	}
 	if !p.session(view, session) {
 		return ComputerObservation{}, ErrProgramSession
 	}
@@ -1872,6 +1876,9 @@ func (s *ProgramService) controlService(ctx context.Context, session ProgramSess
 		return err
 	}
 	defer p.operation.Unlock()
+	if running != nil && p.sst1Writer.Load() != nil {
+		return ErrProgramBusy
+	}
 	if !p.session(view, session) {
 		return ErrProgramSession
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"time"
 )
 
@@ -117,6 +118,7 @@ func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (
 		}
 		pending := b[:count*8]
 		deadline := time.Now().Add(10 * time.Second)
+		emptyPolls := 0
 		for {
 			if err := ctx.Err(); err != nil {
 				return total, err
@@ -188,7 +190,15 @@ func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (
 			if count != 0 && len(pending) == 0 {
 				break
 			}
-			if sent == 0 {
+			// A short FIFO stall is often over before the scheduler can
+			// wake a timer. Yield between bounded probes, outside the MMIO
+			// scope. Back off on a long wait or while draining the card.
+			if sent != 0 {
+				emptyPolls = 0
+			} else if count != 0 && emptyPolls < 64 {
+				emptyPolls++
+				runtime.Gosched()
+			} else {
 				time.Sleep(50 * time.Microsecond)
 			}
 		}

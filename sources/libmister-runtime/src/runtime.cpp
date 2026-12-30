@@ -32,8 +32,16 @@
 #include <utility>
 #if defined(__linux__)
 #include <sys/random.h>
+#include <sys/file.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cstdlib>
 #elif defined(__APPLE__)
 #include <sys/random.h>
+#include <sys/file.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cstdlib>
 #include <unistd.h>
 #endif
 
@@ -44,6 +52,28 @@ namespace {
 // menu configure. Only a menu frame being drawn or presented is waited out;
 // every other busy reason still rejects immediately after the wait returns.
 constexpr std::chrono::milliseconds kMenuFrameMutationWait(2000);
+
+// The private DE25 producer takes LOCK_EX before asking for status and
+// keeps it until after unmapping. Probe under mutex_ before setting busy_.
+// A producer racing after the probe cannot obtain an admissible snapshot
+// until the mutation ends, when it must match the new generation.
+bool Sst1WriterPresent()
+{
+#if defined(__linux__)
+	const char* path = "/run/fes-sst1.lock";
+#ifdef MISTER_RUNTIME_TESTING
+	path = std::getenv("FES_TEST_SST1_LOCK");
+	if (!path) return false;
+#endif
+	const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0) return errno != ENOENT;
+	const bool held = flock(fd, LOCK_SH | LOCK_NB) != 0;
+	close(fd);
+	return held;
+#else
+	return false;
+#endif
+}
 
 Error Busy(const char* message)
 {
@@ -407,7 +437,10 @@ public:
 		bool rejected = false;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
-			if (busy_ || started_) {
+			const auto& profiles = status_.capabilities.programming_profiles;
+			// A replacement daemon must not program MENU over a surviving writer.
+			if (busy_ || started_ || (std::find(profiles.begin(), profiles.end(),
+					"de25-core-v2") != profiles.end() && Sst1WriterPresent())) {
 				rejection = {"start", "", "", "validate",
 					Busy("runtime already started")};
 				rejected = true;
@@ -796,11 +829,21 @@ public:
   condition_.notify_all();return error;
  }
 
+	bool RunningSst1() const
+	{
+		return status_.state == State::running_development &&
+			status_.active_package.descriptor.core.id == "fes.voodoo";
+	}
+
 	Status status() const
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
 		Status result = status_;
 		result.runtime_instance = instance_;
+#if defined(__linux__)
+		result.sst1_lease_available = RunningSst1() && !busy_ && !stopping_ &&
+			!pending_fault_generation_ && active_generation_ == status_.generation;
+#endif
 		// The core may change its picture's shape while it runs.
 		const auto& geometry = result.menu_display.geometry;
 		if (cpu_hdmi_active_ && result.menu_display.session && geometry.width >= CpuHdmiScaler::kOutWidth &&
@@ -865,6 +908,8 @@ public:
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			WaitForMenuFrame(lock);
+			if (RunningSst1() && Sst1WriterPresent())
+				return Busy("SST-1 receiver owns this session");
 			if (((dreamcast || (composition && composition->has_static_selection)) && status_.state != State::idle) || busy_ || !started_ || next_generation_ == std::numeric_limits<std::uint64_t>::max() || status_.state == State::starting ||
 				status_.state == State::reboot_required) {
 				rejection = {"load_core", "", "", "validate",
@@ -2688,6 +2733,8 @@ public:
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			WaitForMenuFrame(lock);
+			if (RunningSst1() && Sst1WriterPresent())
+				return Busy("SST-1 receiver owns this session");
 			if (busy_ || pending_fault_generation_ != 0 || !started_) {
 				immediate = {"stop", status_.system, status_.core, "validate",
 					Busy("runtime mutation is busy")};
@@ -3248,6 +3295,12 @@ public:
 					return stopping_ || (!busy_ && !faults_.empty());
 				});
 				if (stopping_) return;
+				// Recovery can program MENU too. Keep the fault pending and
+				// reject new leases until the existing writer closes its fd.
+				if (RunningSst1() && pending_fault_generation_ && Sst1WriterPresent()) {
+					condition_.wait_for(lock, std::chrono::milliseconds(25));
+					continue;
+				}
 				fault = std::move(faults_.front());
 				faults_.pop_front();
 				if (fault.generation == 0 ||

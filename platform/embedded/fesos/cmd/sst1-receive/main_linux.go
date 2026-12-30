@@ -1,8 +1,8 @@
 //go:build linux && arm64
 
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Private diagnostic for one leased Linux development session. The caller
-// owns the kit and excludes reprogramming until the command exits.
+// Private diagnostic for one leased Linux development session. The runtime
+// checks the writer lock under its lifecycle mutex before retiring the core.
 package main
 
 import (
@@ -40,7 +40,7 @@ func (b bus) Write32(off, val uint32) error {
 	return errors.New("bad write")
 }
 
-func bind(generation uint64) (string, error) {
+func bind(generation uint64, acquiring bool) (string, error) {
 	c, e := net.DialTimeout("unix", "/run/mister-runtime.sock", 2*time.Second)
 	if e != nil {
 		return "", e
@@ -59,6 +59,7 @@ func bind(generation uint64) (string, error) {
 	}
 	var s struct {
 		OK         bool
+		Lease      bool `json:"sst1_lease"`
 		State      string
 		Generation uint64
 		Instance   string `json:"runtime_instance"`
@@ -73,7 +74,7 @@ func bind(generation uint64) (string, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return "", err
 	}
-	if !s.OK || s.Instance == "" || s.State != "running_development" || s.Active.Package != sst1.BridgePackage || s.Active.Descriptor.Core.ID != "fes.voodoo" || s.Active.Observed.Build != sst1.BridgeBuild || s.Generation != generation || generation == 0 {
+	if !s.OK || (acquiring && !s.Lease) || s.Instance == "" || s.State != "running_development" || s.Active.Package != sst1.BridgePackage || s.Active.Descriptor.Core.ID != "fes.voodoo" || s.Active.Observed.Build != sst1.BridgeBuild || s.Generation != generation || generation == 0 {
 		return "", sst1.ErrSession
 	}
 	return s.Instance, nil
@@ -103,19 +104,11 @@ func run() error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return err
 	}
-	instance, e := bind(gen)
+	// Acquire before the status snapshot. An older daemon cannot acknowledge
+	// this interlock. Defers unmap the window before releasing the file.
+	instance, e := bind(gen, true)
 	if e != nil {
 		return e
-	}
-	verify := func() error {
-		now, err := bind(gen)
-		if err != nil {
-			return err
-		}
-		if now != instance {
-			return sst1.ErrSession
-		}
-		return nil
 	}
 	f, e := os.OpenFile("/dev/mem", os.O_RDWR|syscall.O_SYNC, 0)
 	if e != nil {
@@ -131,16 +124,17 @@ func run() error {
 	b := bus(view[base&4095 : base&4095+sst1.Span])
 
 	n, err := sst1.Receive(context.Background(), os.Stdin, os.Stdout, func(use func(sst1.IO) error) error {
-		if err := verify(); err != nil {
-			return err
-		}
 		return use(b)
 	})
 	if err != nil {
 		return err
 	}
-	if err := verify(); err != nil {
+	now, err := bind(gen, false)
+	if err != nil {
 		return err
+	}
+	if now != instance {
+		return sst1.ErrSession
 	}
 	_, err = fmt.Fprintln(os.Stdout, n)
 	return err

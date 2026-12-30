@@ -66,6 +66,16 @@ owner and DMA ABI3 are required before capabilities are exposed. Unknown or
 malformed properties fail before preparation. The test-only factory overload
 checks the same ordering and is absent from production archives.
 
+The Linux DE25 SST-1 diagnostic receiver holds an exclusive advisory lock
+on `/run/fes-sst1.lock` from before its status request until after unmap.
+The protocol 2 status response includes `sst1_lease: true` only for an
+admissible running Voodoo generation. Stop and replacement probe the lock
+under the lifecycle mutex before setting busy. A later receiver cannot
+obtain an admissible snapshot during the mutation. The runtime defers
+fault retirement until the lock closes and checks for surviving writers
+before DE25 startup. Neither the hardware maintenance lease nor FIFO
+credit checks are replaced by this lock.
+
 One production wrapper owns the selected board's adapters and one NativeHardware.
 DE25 constructs no Cyclone V manager, fixed DDR window, GP client or Linux I2C.
 A window machine's guest memory is instead a kernel-owner window

@@ -684,6 +684,7 @@ struct Status {
 	CoreData core_data;
 	std::uint64_t generation = 0;
 	Error error;
+	bool sst1_lease_available = false;
 };
 
 // The widest controller snapshot any port takes: Up, Down, Left, Right, A, B,
