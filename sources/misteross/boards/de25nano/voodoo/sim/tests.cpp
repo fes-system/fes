@@ -278,8 +278,8 @@ static void pipelined_palette_test() {
 }
 
 static void cleared_depth_test() {
-    // Look up a full clear without reading DRAM. Only the three touched
-    // beats in this 4x4 right triangle should need fetching on redraw.
+    // Full clear and three partially written lines all survive redraw.
+    // A lower depth overwrites the same lanes. Equal depth then fails.
     Stream s = {{0x110,0x4611}, {0x118,640}, {0x11c,480}, {0x130,65535}, {0x124,0},
                 {0x110,0x4631}, {0x2c,100<<12},
                 {8,0}, {12,0}, {16,64}, {20,0}, {24,0}, {28,64}, {0x80,0}};
@@ -292,11 +292,25 @@ static void cleared_depth_test() {
     };
     verify(0);
     s.push_back({0x80,0});
+    verify(0);
+    s.insert(s.end(),{{0x2c,50<<12}, {0x80,0}, {0x80,0}});
+    verify(0);
+    // A wider triangle must see the preserved clear value in untouched lanes.
+    s.insert(s.end(),{{0x2c,80<<12}, {16,128}, {0x80,0}, {16,64}});
+    verify(0);
+    // 102 rows plus 256 pixels is exactly 4096 beats. Evict the
+    // original triangle and require three refills on the return visit.
+    auto saved = s;
+    s.insert(s.end(),{{8,4096}, {12,1632}, {16,4160}, {20,1632}, {24,4096}, {28,1696},
+                      {0x80,0}, {8,0}, {12,0}, {16,64}, {20,0}, {24,0}, {28,64}, {0x80,0}});
     verify(3);
+    s = saved;
+    s.insert(s.end(),{{0x130,500}, {0x124,0}, {0x80,0}});
+    verify(0);
     s.insert(s.end(),{{0x124,0}, {0x114,0x8f}, {0x400000,0}, {0x80,0}});
-    verify(6);
+    verify(3);
     s.insert(s.end(),{{0x118,2}, {0x11c,2}, {0x124,0}, {0x118,640}, {0x11c,480}, {0x80,0}});
-    verify(9);
+    verify(6);
 }
 
 static void tmu_probe_test() {

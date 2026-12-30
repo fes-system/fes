@@ -146,7 +146,28 @@ module fes_sst1_raster (
     logic lookup_valid;
     always_ff @(posedge clk) lookup_valid <= !reset && state == SCAN;
     wire checked_z = lookup_valid && lookup_tag == z_beat;
-    wire cleared_z = tracked && checked_z && fresh;
+    // Direct-mapped write-through Z cache. A full clear starts a new
+    // epoch without clearing tag RAM. Only beats dirtied since that clear
+    // can hit, and each such write installed its own complete tagged line.
+    // Uploads and partial clears disable both the map and cache together.
+    (* ramstyle = "M20K, no_rw_check" *) logic [259:0] z_lines [4096];
+    logic [255:0] line_data;
+    logic [3:0] line_tag;
+    logic install, collision;
+    logic [15:0] install_addr;
+    logic [255:0] updated, original;
+    logic [15:0] modified;
+    logic [255:0] merged;
+    for (genvar lane=0; lane<16; lane++)
+        assign merged[16*lane +: 16] = modified[lane] ?
+            updated[16*lane +: 16] : original[16*lane +: 16];
+    always_ff @(posedge clk) begin
+        if (install) z_lines[install_addr[11:0]] <= {install_addr[15:12],merged};
+        {line_tag,line_data} <= z_lines[z_beat[11:0]];
+        collision <= install && install_addr[11:0] == z_beat[11:0];
+    end
+    wire line_hit = !collision && line_tag == z_beat[15:12];
+    wire local_z = tracked && checked_z && (fresh || line_hit);
     logic retire, reject, skip_colour;
     logic fast_busy, fast_valid, fast_ready, fast_request, projectable;
     logic [43:0] denom, s_fixed, t_fixed;
@@ -156,7 +177,7 @@ module fes_sst1_raster (
     // The TMU and Z fetches share a single read slot. Give the stalled
     // filter priority and always retire a pending write first.
     wire fast_read = fast_request && !z_wait && !wr_valid && idle;
-    wire z_read = z_miss && (!tracked || (checked_z && !fresh)) && !fast_request && !z_wait && !wr_valid && idle;
+    wire z_read = z_miss && (!tracked || (checked_z && !fresh && !line_hit)) && !fast_request && !z_wait && !wr_valid && idle;
     wire combine_pixel = tex.enable || tex.blend;
     wire sample_needed = state == SCAN && combine_pixel && &covered && !z_miss && z_pass;
     wire advance = !z_pending && (!wr_valid || !held);
@@ -204,10 +225,10 @@ module fes_sst1_raster (
         if (reset || start) begin
             z_cached <= 0;
             z_wait <= 0;
-        end else if (z_miss && cleared_z) begin
+        end else if (z_miss && local_z) begin
             z_cached <= 1;
             z_tag <= z_beat;
-            z_data <= {16{clear_depth}};
+            z_data <= fresh ? {16{clear_depth}} : line_data;
         end else if (z_read && read_ready) begin
             z_cached <= 0; // New tag is not valid until its response arrives.
             z_tag <= z_beat;
@@ -332,6 +353,40 @@ module fes_sst1_raster (
     wire depth_beat = aux && |with_z_enable;
     wire post_beat = state == CLEAR || colour_beat || depth_beat;
     wire post_both = state != CLEAR && colour_beat && depth_beat;
+
+    // The projected sampler can delay retirement past subsequent Z
+    // lookups. Queue the original line at each flush, including flushes
+    // with no passing pixels, and pop in token order. The pipeline holds
+    // fewer than 32 tokens. Only a retiring masked depth write installs.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [255:0] originals [32];
+    logic [4:0] put, get;
+    wire save_line = scan && token.flush;
+    wire finish_line = advance && retire && out_pixel.flush;
+    always_ff @(posedge clk) begin
+        if (reset || start) begin
+            put <= 0;
+            get <= 0;
+        end else begin
+            if (save_line) begin
+                originals[put] <= z_data;
+                put <= put + 1'b1;
+            end
+            if (finish_line) get <= get + 1'b1;
+        end
+        install <= !reset && tracked && finish_line && depth_beat;
+        original <= originals[get];
+        updated <= with_z;
+        install_addr <= out_z;
+        for (int i=0; i<16; i++) modified[i] <= with_z_enable[2*i];
+    end
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!reset) begin
+        if (save_line) assert (put + 5'd1 != get);
+        if (finish_line) assert (put != get);
+        if (state == IDLE) assert (put == get);
+        if (install) assert (install_addr >= z_base && install_addr < z_base + SURFACE);
+    end
+    // synthesis translate_on
     logic [63:0] pattern;
     always_comb begin
         with_pixel = pixels;
