@@ -111,6 +111,30 @@ proc nds_review {output} {
     close $timing
 }
 
+# Physical duplicates can acquire a different ordinal on each fit. Record
+# the actual connected input pins so the receipt checks their source.
+proc nds_mode_copies {output} {
+    load_package atoms
+    read_atom_netlist -type cmp
+    set stream [open [file join $output mode-copies.tsv] w]
+    set base {soc_inst|subsys_periph|fes_scanout|fes_scanout|session|loader|dsi_memory}
+    foreach_in_collection atom [get_atom_nodes -matching "${base}~*Duplicate*"] {
+        set name [get_atom_node_info -node $atom -key NAME]
+        set suffix [string range $name [string length $base] end]
+        if {![regexp {^~(DUPLICATE)?_Duplicate(_[1-9][0-9]*)?$} $suffix]} continue
+        if {[get_atom_node_info -node $atom -key TYPE] ne "FF"} {error "unexpected type for $name"}
+        foreach i [get_atom_iports -node $atom] {
+            set driver [get_atom_port_info -node $atom -port_id $i -type iport -key fanin]
+            if {![llength $driver]} continue
+            if {[llength $driver] != 2} {error "ambiguous input at $name"}
+            set pin [get_atom_port_info -node $atom -port_id $i -type iport -key type]
+            set from [get_atom_node_info -node [lindex $driver 0] -key NAME]
+            puts $stream [join [list $name $pin $from] "\t"]
+        }
+    }
+    close $stream
+}
+
 cd [lindex $quartus(args) 0]
 project_open golden_top
 create_timing_netlist
@@ -118,4 +142,5 @@ read_sdc
 update_timing_netlist
 nds_review [lindex $quartus(args) 1]
 delete_timing_netlist
+nds_mode_copies [lindex $quartus(args) 1]
 project_close

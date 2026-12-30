@@ -64,6 +64,7 @@ def pcm_reports(directory, bits):
 
 
 def fixture(directory, retimed=False, size_loads=None):
+    (directory / "mode-copies.tsv").write_text("")
     edges, paths = [], []
 
     def path(role, source, target, clock, latch=None, reset=False):
@@ -159,7 +160,7 @@ class BankTests(unittest.TestCase):
 lassign $argv query project
 set quartus(args) [list $project $project]
 foreach name {load_package project_open create_timing_netlist update_timing_netlist
-              set_operating_conditions delete_timing_netlist project_close} {
+              set_operating_conditions delete_timing_netlist project_close read_atom_netlist get_atom_nodes} {
     proc $name args {}
 }
 proc read_sdc {} {uplevel 1 {set pins(board) keep; set clear_pins(board) keep}}
@@ -243,6 +244,21 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
         for missing in actual:
             with self.subTest(missing=missing), self.assertRaisesRegex(BuildError, 'missing numerical'):
                 bank.require_timing(actual - {missing})
+
+    def test_numbered_mode_copy_requires_its_fitted_clock_and_data(self):
+        node = bank.MODE_LATCH + '~DUPLICATE_Duplicate_11'
+        drc = ('; TMC-20602 - Endpoint tension ; Low ; 1 ; 0 ; tags ;\n'
+               'Status: Failed\n; TMC-20602 - Endpoint tension ;\n'
+               f'; Register Name ; Waived ;\n; {node} ; ;\n')
+        path = self.reports / 'mode-copies.tsv'
+        valid = f'{node}\tD\t{bank.MODE_LATCH}~DUPLICATE.comb\n{node}\tCLK\tpll_inst|iopll_0|tennm_ph2_iopll\n'
+        path.write_text(valid)
+        self.assertEqual(bank.mode_copies(drc, self.reports), [node])
+        for pins in ('', valid.replace('~DUPLICATE.comb', '~.comb'), valid.replace('pll_inst', 'wrong_pll'),
+                     valid + valid.splitlines(True)[0], valid + f'{node}\tSCLR\tunexpected\n'):
+            path.write_text(pins)
+            with self.subTest(pins=pins), self.assertRaises(BuildError):
+                bank.mode_copies(drc, self.reports)
 
     def test_scanner_row_stays_outside_the_bank_review(self):
         result = bank.review(self.fit, self.reports)

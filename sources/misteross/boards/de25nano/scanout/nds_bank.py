@@ -58,7 +58,7 @@ PCM_CHECKS = {
     'hold': ('Min Delay Exception', '48: set_min_delay', '0.000'),
     'data': ('Max Delay Exception (Datapath Only)', '45: set_data_delay', '10.000'),
 }
-REPORTS = {'topology.tsv', 'paths.tsv', *(f'calibration-{i}.rpt' for i in range(4)),
+REPORTS = {'topology.tsv', 'paths.tsv', 'mode-copies.tsv', *(f'calibration-{i}.rpt' for i in range(4)),
            *(f'pcm-{i}-{kind}.rpt' for i in range(4) for kind in PCM_CHECKS)}
 # Compiled paths, including the derived board wrapper that checks AXI-Lite
 # RRESP and connects the port reset to EMIF independently of guest reset.
@@ -476,6 +476,38 @@ def require_clean_release(drc):
             'missing, failing or waived LNT-30010')
 
 
+MODE_LATCH = SESSION + 'loader|dsi_memory'
+MODE_COPY = re.compile(re.escape(MODE_LATCH) + r'~(?:DUPLICATE)?_Duplicate(?:_[1-9][0-9]*)?')
+
+
+def mode_copies(drc, reports):
+    """Match placement-only mode replicas to the clock and D pin in CMP."""
+    pins = {}
+    for node, pin, source in rows(reports, 'mode-copies.tsv', 3):
+        require(MODE_COPY.fullmatch(node), 'unexpected mode-copy atom')
+        ports = pins.setdefault(node, {})
+        require(pin not in ports, 'duplicate mode-copy pin')
+        ports[pin] = source
+    summary = re.findall(r'^; TMC-20602 - [^;]+;\s*(Critical|High|Medium|Low|Info)\s*;\s*' +
+                         machine_findings.COUNT + r'\s*;', drc, re.M)
+    if not summary:
+        require('; TMC-20602 - ' not in drc, 'missing endpoint-tension summary')
+        return []
+    require(len(summary) == 1 and summary[0][0] == 'Low', 'changed endpoint-tension severity')
+    count = machine_findings.count(summary[0][1])
+    if not count:
+        return []
+    _, detail = machine_findings.table(drc, 'TMC-20602')
+    require(len(detail) == count, 'incomplete endpoint-tension detail')
+    names = sorted({row[0] for row in detail if MODE_COPY.fullmatch(row[0])})
+    for node in names:
+        duplicate = node.startswith(MODE_LATCH + '~DUPLICATE_')
+        driver = MODE_LATCH + ('~DUPLICATE.comb' if duplicate else '~.comb')
+        require(pins.get(node) == {'CLK': 'pll_inst|iopll_0|tennm_ph2_iopll', 'D': driver},
+                'missing or changed physical mode-copy pins for ' + node)
+    return names
+
+
 def review(directory, reports):
     project = Path(directory) / PROJECT
     synthesized = synthesis_report(project)
@@ -483,6 +515,7 @@ def review(directory, reports):
     drc = (project / 'output_files/golden_top.tq.drc.signoff.rpt').read_text()
     require_clean_release(drc)
     coverage = review_reports(reports)
+    coverage['mode_copies'] = mode_copies(drc, reports)
     findings = []
     for rule, severity, row in [('CDC-50002', 'High', CDC_ROW), ('TMC-20021', 'Medium', IP_ROW)]:
         summary = re.findall(r'^; ' + rule + r' - [^;]+;\s*' + severity + r'\s*;\s*(\d+)\s*;\s*(\d+)\s*;', drc, re.M)
