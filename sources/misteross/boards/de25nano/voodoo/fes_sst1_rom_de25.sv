@@ -28,7 +28,7 @@ module fes_sst1_rom_de25 #(
     );
     wire unused_front_request;
     fes_sst1_de25 #(.WINDOW(WINDOW)) board (
-        .clk, .reset, .memory_ready, .vblank,
+        .clk, .reset, .memory_ready, .vblank, .port_reset(reset),
         .front_grant(1'b1), .front_request(unused_front_request), .host_valid, .host_ready, .host_addr, .host_data,
         .status, .fault, .mem_fault, .drained, .fault_addr, .awaddr, .araddr, .awlen, .arlen,
         .awvalid, .wvalid, .wlast, .arvalid, .rready, .bready, .wdata, .wstrb,

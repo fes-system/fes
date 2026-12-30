@@ -4,7 +4,7 @@
 module fes_sst1_de25 #(
     parameter logic [6:0] WINDOW = 0  // 8 MiB region in the 1 GiB bank
 ) (
-    input  logic clk, reset, memory_ready, vblank,
+    input  logic clk, reset, port_reset, memory_ready, vblank,
     input logic front_grant,
     output logic front_request,
     input  logic host_valid,
@@ -43,11 +43,14 @@ module fes_sst1_de25 #(
     assign awlen = 0;
     assign arlen = 0;
     assign wlast = 1;
-    assign awvalid = aw_pending && !reset;
-    assign wvalid = w_pending && !reset;
-    assign bready = writes != 0 && !reset;
-    assign arvalid = ar_pending && !reset;
-    assign rready = response_pending && !reset;
+    // Port reset cancels the shared bus immediately. The managed
+    // renderer reset is registered and can also follow a soft drain.
+    wire bus_reset = port_reset || reset;
+    assign awvalid = aw_pending && !bus_reset;
+    assign wvalid = w_pending && !bus_reset;
+    assign bready = writes != 0 && !bus_reset;
+    assign arvalid = ar_pending && !bus_reset;
+    assign rready = response_pending && !bus_reset;
 
     wire read_busy = ar_pending || response_pending;
     wire space = writes < 8 && (!aw_pending || awready) && (!w_pending || wready);
@@ -62,7 +65,7 @@ module fes_sst1_de25 #(
     assign mem_rvalid = response && rlast && rresp == 0 && !mem_fault;
 
     always_ff @(posedge clk) begin
-        if (reset) begin
+        if (bus_reset) begin
             aw_pending <= 0;
             w_pending <= 0;
             writes <= 0;

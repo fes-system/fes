@@ -36,7 +36,16 @@ module fes_sst1_managed #(
     logic stopping, ready, port_lost;
     logic drained, scan_idle, fault, mem_fault, scan_fault, invalid;
     wire halted = hold || stopping;
-    wire card_reset = reset || (halted && drained && scan_idle);
+    // Keep the high-fanout renderer controls local to machine_clk.
+    // Hold closes the host FIFO immediately. A beat accepted on that
+    // edge is counted before stopping can qualify the drain. Keep the
+    // AXI port on the board reset, independent of this registered reset.
+    logic card_reset = 1, card_ready = 0;
+    always_ff @(posedge clk) begin
+        card_reset <= reset || (stopping && drained && scan_idle);
+        card_ready <= !reset && !hold && !stopping && calibrated &&
+                      controller_ready && !port_lost;
+    end
     always_ff @(posedge clk) begin
         if (reset) begin
             stopping <= 1;
@@ -79,7 +88,7 @@ module fes_sst1_managed #(
         .length, .invalid, .addr(host_addr), .data(host_data)
     );
     fes_sst1_sequencer player (
-        .clk, .reset(card_reset || halted), .length, .busy(status[9] || !drained), .failed,
+        .clk, .reset(reset || card_reset || halted), .length, .busy(status[9] || !drained), .failed,
         .fetch, .index, .host_valid, .host_ready, .done(complete)
     );
 
@@ -115,9 +124,9 @@ module fes_sst1_managed #(
         else if (vblank && !prev_vs) paused <= front_request;
     end
     fes_sst1_de25 #(.WINDOW(WINDOW)) card (
-        .clk, .reset(card_reset), .front_request,
-        .front_grant(!published || (paused && scan_idle)), .memory_ready(ready && !halted && !port_lost), .vblank,
-        .host_valid(published ? live_valid : host_valid), .host_ready,
+        .clk, .reset(card_reset), .port_reset(reset), .front_request,
+        .front_grant(!published || (paused && scan_idle)), .memory_ready(card_ready), .vblank,
+        .host_valid(!halted && (published ? live_valid : host_valid)), .host_ready,
         .host_addr(published ? live_addr : host_addr), .host_data(published ? live_data : host_data),
         .status, .fault, .mem_fault, .drained, .fault_addr,
         .awaddr, .awlen, .awvalid, .wvalid, .wlast, .bready, .wdata, .wstrb,
