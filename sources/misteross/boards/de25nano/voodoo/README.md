@@ -300,11 +300,93 @@ hold, session change or bus error. A malformed, overflowing or unsafe
 write returns a slave error and stops the feed until reset.
 
 The portable drivers are for owners of an existing device mapping.
-There is no network register-write endpoint or automatic streaming from
-FogCast. Ordinary cartridge launches remain one-shot. The queued bench
+The SSH bridge below requires an explicit sender. FogCast does not
+automatically stream writes. Ordinary cartridge launches remain one-shot. The queued bench
 drives the peripheral-side slave, checks changing scenes on both outputs,
 and exercises FIFO wrap, a 250 µs producer pause, texture reads during
 scanout, rejected front clears, unsynchronised swaps and restart.
+
+### Live DOSBox-X PCI bridge
+
+The optional host adapter mirrors writes at DOSBox-X's software Voodoo
+handler. The guest still reads the software card. Its clock, PCI
+configuration and framebuffer can diverge from the FPGA. Use this path
+for development on an exclusively leased board. There is no new listener.
+An authenticated, non-PTY SSH exec session carries the records and returns
+one decimal count after the card drains. SSH backpressure can slow the guest.
+
+1. In a separate scratch checkout of DOSBox-X at
+   `468fb44ad41c7a7a93b1ecac0ca826d992a20eef`, apply the tap before building.
+   From this directory, with `DBX` set to the absolute checkout path, run
+
+   ```sh
+   python3 dosbox_sst1.py "$DBX"
+   (cd "$DBX" && ./autogen.sh && ./configure --enable-sdl2 --disable-opengl && make -j4)
+   ```
+
+   Use `enable pci bus=true` under `[dosbox]`, and `voodoo_card=software`,
+   `voodoo_maxmem=false`, `glide=false` under `[voodoo]`. The tap is off
+   unless `FES_SST1_FD3` is set. Use a private DOS directory and media.
+   To inspect a workload such as the DOS 3DFX Tomb Raider executable,
+   start with a local capture. Redirect descriptor 3 separately from logs.
+
+   ```sh
+   umask 077
+   FES_SST1_FD3=1 "$DBX/src/dosbox-x" -conf guest.conf 3>guest.bar
+   python3 sst1_send.py --inspect <guest.bar
+   ```
+
+   The raw file contains ordered little-endian uint32 triples of BAR byte
+   offset, value and mask. Writes can contain private texture data. Keep
+   the file local. Inspection reports zero-based write indices and counts,
+   without exercising the hardware. Tomb Raider startup includes front
+   clears and LFB probes and later uses paletted textures and depth tests.
+   It cannot currently run on this renderer. The bridge never silently
+   drops these commands.
+
+2. For a supported DOS smoke test place a generated `triangle.sst` in a
+   private work folder as `scene.sst`. With `VOODOO` pointing to this
+   source directory, assemble the diagnostic in the work folder.
+
+   ```sh
+   as --32 -o pci.o "$VOODOO/sst1_pci.S"
+   ld -m elf_i386 -Ttext 0x100 --oformat binary -o pci.com pci.o
+   ```
+
+   Run only in DOSBox-X with `core=normal`, XMS and EMS off and a fresh
+   real-mode DOS environment. Put `pci.com` then `exit` in the autoexec
+   section after mounting the folder and switching to its drive.
+   It checks the emulated PCI ID and default BAR, then posts the records.
+   This diagnostic accepts up to 7,500 records.
+
+3. Start the development package with the built-in triangle. Obtain the
+   active generation from the program session. Both receivers require
+   the exact package and build in [receive.go](../../../../../platform/embedded/fesos/computer/sst1/receive.go).
+   Linux uses the private helper built from `platform/embedded/fesos`
+   with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./cmd/sst1-receive`.
+   Stage it temporarily on the leased kit. It requires the development
+   runtime socket and permission to map the fixed device page. Use its
+   absolute path in the SSH command. FesOS includes `sst1-receive` in
+   the DE25 developer SSH shell with the native program service.
+   Keep the session exclusive and do not hold, stop or reprogram it
+   until the sender exits. The Linux helper checks generation before
+   every batch but cannot lock the runtime against outside reprogramming.
+
+   ```bash
+   set -o pipefail
+   FES_SST1_FD3=1 "$DBX/src/dosbox-x" -conf guest.conf 3>&1 1>&2 |
+     python3 sst1_send.py ssh -T "$KIT" "$RECEIVER" "$GENERATION"
+   ```
+
+   Use the authorized kit SSH wrapper where required. For a captured
+   stream replace the emulator pipeline with `<guest.bar` on the sender.
+   The wire begins with ASCII `FES1`. Each little-endian uint32 count
+   (1 to 2048) precedes that many raw triples. A zero count requests
+   a drain and receipt. Truncation, partial writes, live front draws,
+   immediate swaps and LFB writes fail the stream. Other unsupported
+   rendering state can still fault the card after submission. Restart
+   the core between streams and after any failure. A drain receipt proves
+   retirement only. Check native captures to verify the final image.
 
 ## Standalone DE25 fit
 

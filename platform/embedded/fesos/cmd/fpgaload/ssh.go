@@ -1590,6 +1590,7 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 	}
 
 	return shell.Config{
+        ExtraCommands: sst1Commands(deps),
 		FS:       vfs,
 		Hostname: board.Name,
 		Username: username,

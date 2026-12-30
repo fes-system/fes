@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package sst1
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+)
+
+// Bind the private aperture to the timing-admitted development image.
+// Earlier fes.voodoo packages have no feed slave.
+const (
+	BridgePackage = "f62ba36396c2508a443e72884bd949dc7094071f4090075e3dcdc1890b94df95"
+	BridgeBuild   = "11ca214520f59cef5d4e7ff58432fcac"
+)
+
+var ErrWire = errors.New("invalid SST-1 stream")
+
+// Batch validates the active session and provides ordered, bounded MMIO
+// for the duration of use only. Never hold the programming lock across I/O
+// from the network, sleeping for credit, or waiting for the next frame.
+type Batch func(use func(IO) error) error
+
+// Receive consumes FES1, then little-endian uint32 record counts and
+// address/data/mask triples. A zero count explicitly ends the stream.
+// An interrupted session must be restarted from the boot scene.
+func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
+	var header [4]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return 0, err
+	}
+	if string(header[:]) != "FES1" {
+		return 0, ErrWire
+	}
+	var total uint64
+	var producer *Producer
+	var back bool
+	buf := make([]byte, 12*Capacity)
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		if _, err := io.ReadFull(r, header[:]); err != nil {
+			return total, err
+		}
+		count := binary.LittleEndian.Uint32(header[:])
+		if count > Capacity || (count == 0 && total == 0) {
+			return total, ErrWire
+		}
+		b := buf[:count*12]
+		if _, err := io.ReadFull(r, b); err != nil {
+			return total, err
+		}
+		// Validate a complete batch before issuing any part of it. Pack in
+		// place, retaining the exact address (including chip selectors).
+		for i := uint32(0); i < count; i++ {
+			rec := b[i*12:][:12]
+			a := binary.LittleEndian.Uint32(rec)
+			v := binary.LittleEndian.Uint32(rec[4:])
+			mask := binary.LittleEndian.Uint32(rec[8:])
+			reason := ""
+			switch {
+			case a&0xff000003 != 0:
+				reason = "invalid BAR offset"
+			case mask != 0xffffffff:
+				reason = "partial write"
+			case a >= 0x400000 && a < 0x800000:
+				reason = "linear framebuffer"
+			case a >= 0xa00000 && a < 0xe00000:
+				reason = "absent texture unit"
+			case a < 0x400000 && (a&0x3c00 == 0 || a&0x400 != 0):
+				switch a & 1023 {
+				case 0x110:
+					back = v&0x4000 != 0
+				case 0x80, 0x100, 0x124:
+					if !back {
+						reason = "front-buffer draw"
+					}
+				case 0x128:
+					if v&1 == 0 {
+						reason = "unsynchronised swap"
+					}
+				}
+			}
+			if reason != "" {
+				return total, fmt.Errorf("%w at record %d BAR %#x data %#x mask %#x: %s", ErrRecord, total+uint64(i), a, v, mask, reason)
+			}
+			copy(b[i*8:], rec[:8])
+		}
+		pending := b[:count*8]
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if err := ctx.Err(); err != nil {
+				return total, err
+			}
+			if time.Now().After(deadline) {
+				return total, context.DeadlineExceeded
+			}
+			var sent int
+			var drained bool
+			err := batch(func(bus IO) error {
+				var err error
+				if producer == nil {
+					producer, err = Open(bus)
+					if err != nil {
+						return err
+					}
+				} else {
+					producer.io = bus
+				}
+				defer func() { producer.io = nil }()
+				if count == 0 {
+					drained, err = producer.Drained()
+				} else {
+					sent, err = producer.Post(pending)
+				}
+				return err
+			})
+			total += uint64(sent / 8)
+			if err != nil {
+				return total, fmt.Errorf("after %d submitted records: %w", total, err)
+			}
+			if drained {
+				return total, nil
+			}
+			pending = pending[sent:]
+			if count != 0 && len(pending) == 0 {
+				break
+			}
+			if sent == 0 {
+				time.Sleep(50 * time.Microsecond)
+			}
+		}
+	}
+}
