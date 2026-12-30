@@ -21,6 +21,19 @@ def digest(data):
 
 
 class CaptureFieldTests(unittest.TestCase):
+    def test_playable_scanout_keeps_both_raster_modes(self):
+        scanout = managed.menu.scanout(managed.ROOT)
+        original = (managed.ROOT / "boards/de25nano/scanout/fes_de25_min_scanout.v").read_text()
+        compact = cpu_capture.compact_scanout(scanout, original)
+        for signal in ("mode_50_sys", "mode_50_pix", "mode_active_sync", "line_end_pix"):
+            self.assertEqual([line for line in compact.splitlines() if signal in line],
+                             [line for line in original.splitlines() if signal in line])
+        latch = "if (frame_end_pix) mode_50_pix <= mode_50_sync[1];"
+        self.assertIn(latch, compact)
+        self.assertIn("GRANT_END_LIMIT", compact)
+        with self.assertRaisesRegex(ValueError, "scanout template"):
+            cpu_capture.compact_scanout(scanout, original.replace(latch, ""))
+
     def test_field_source_and_writer(self):
         stub = ("    wire capture_running, pvr_vblank, field_start, capture_busy;\n"
                 "    fes_de25_dreamcast_system console (\n"
