@@ -697,8 +697,6 @@ def fpga_cores(path):
                 return ('menu', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 local display, menu, standard machine and Dreamcast consumers'
             if name == 'fes_menu_control.v':
                 return ('menu', 'pcxt', 'pc386', 'pcp5', 'cdi'), 'DE25 local display, menu and standard machine consumers'
-            if name == 'fes_cdi_core.sv':
-                return ('cdi',), 'DE25 CD-i machine shell'
             if name in ('fes_de25_hps_window_capture.v', 'fes_de25_raw_capture_dyn.v'):
                 return ('pcxt', 'cdi'), 'DE25 HPS DDR video capture consumers'
             if name in ('fes_de25_hps_window.v', 'fes_de25_window_arbiter.v', 'fes_de25_window_unpack.v',

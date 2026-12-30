@@ -3,7 +3,7 @@
 version = 1
 # In-tree native family files (ADR 0013): their recipe rows live beside the
 # family's cores and are read as part of this registry.
-families = []
+families = ["sources/misteross/cores/fes-cdi/fes/core.toml"]
 
 [[recipes]]
 core_id = "fes.menu"
@@ -479,28 +479,4 @@ version = "26.3.0"
 edition = "pro"
 device_family = "agilex5"
 seeds = [2]
-threads = 2
-
-# No Philips ROM or disc is in the package or the repository: the user supplies
-# the 490's firmware at launch.
-[[recipes]]
-core_id = "fes.cdi"
-board = "de25-nano"
-toolchain = "quartus"
-front_end = "quartus-pro"
-identity_version = 2
-producer_script = "boards/de25nano/producers/build_cdi_package.py"
-producer_module = "boards.de25nano.producers.build_cdi_package"
-authenticate = "_authenticate_tools"
-lock_path = "boards/de25nano/quartus.lock"
-selection_filename = "fes-cdi.package-selection.toml"
-package_dir_env = "FES_CDI_PACKAGE_DIR"
-package_selection_env = "FES_CDI_PACKAGE_SELECTION"
-quartus_role = "DE25 CD-i 490 package producer"
-
-[recipes.quartus]
-version = "26.3.0"
-edition = "pro"
-device_family = "agilex5"
-seeds = [1]
 threads = 2

@@ -53,14 +53,14 @@ MACHINE_FILES = ("cdi_490.sv", "cdi_core.sv", "cdi_memory.sv", "cdi_machine.sv",
 CPU_FILES = ("fes_68070.sv", "fes_68070_onchip.sv", "fes_68070_dma.sv", "fes_68070_i2c.sv",
              "fes_68070_uart.sv", "fes_68070_timer.sv", "fes_68070_cpu.sv")
 SDRAM_FILES = ("fes_sdram.v", "fes_sdram_de25.v")
-SHARED_FILES = ("fes_cdi_core.sv", "fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
+SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
 # The window's ports are the DE25 window and arbiter of ../shared-rtl (its
 # guards with the DE25 reset, from ../machine/window_guard.py); the CD drive's
 # unit and the sound's record in the window are shared with pc386.
 WINDOW_FILES = ("fes_de25_hps_window.v", "fes_de25_window_arbiter.v", "fes_de25_window_unpack.v")
 CD_UNIT = "sources/misteross/cores/fes-pc386/rtl/pc386_atapi_media.sv"
 RECORD = "sources/misteross/cores/fes-pc386/rtl/pc386_native_pcm.sv"
-LOCAL_FILES = ("fes_de25_cdi_standard.v", "fes_de25_cdi_standard_hw.tcl", "cdi-clocks.sdc",
+LOCAL_FILES = ("fes_cdi_core.sv", "fes_de25_cdi_standard.v", "fes_de25_cdi_standard_hw.tcl", "cdi-clocks.sdc",
                "machine_pll.ip", "signoff_bases.py", "build.py")
 SOURCES = ({BOARD + "cdi/" + name for name in LOCAL_FILES} |
            {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
@@ -88,7 +88,7 @@ def component_files(sources):
     """The machine's own component files; the board adds the shared shell."""
     window = board.module(sources, BOARD + "machine/window_guard.py", "cdi_selected_window_guard")
     files = {name: sources[BOARD + "cdi/" + name] for name in
-             ("fes_de25_cdi_standard.v", "fes_de25_cdi_standard_hw.tcl")}
+             ("fes_cdi_core.sv", "fes_de25_cdi_standard.v", "fes_de25_cdi_standard_hw.tcl")}
     for name in SHARED_FILES:
         files[name] = sources[BOARD + "shared-rtl/" + name]
     for name in MACHINE_FILES:

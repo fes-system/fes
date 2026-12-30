@@ -280,8 +280,8 @@ change.
 
 #### CD-i
 
-A pull request that changes `cores/fes-cdi`, `boards/de25nano/cdi`,
-`build_cdi_package.py` or `shared-rtl/fes_cdi_core.sv` seals `fes.cdi` and tests
+A pull request that changes `cores/fes-cdi`, `boards/de25nano/cdi`
+or `build_cdi_package.py` seals `fes.cdi` and tests
 it on a DE25 kit. A change to only its other shared RTL, such as the 68070 in
 `fes-common`, seals the smoke core as any shared change does; name `fes.cdi` in
 the seal selection to build the CD-i.

@@ -24,7 +24,7 @@ def sources():
     return {path: (REPO / path).read_bytes() for path in build.SOURCES}
 
 
-class Component(unittest.TestCase):
+class Derivations(unittest.TestCase):
     def test_every_file_the_component_names_is_staged(self):
         files, _ = build.component_files(sources())
         staged = set(files) | {name for name in build.board.SHELL_FILES} | {
@@ -46,7 +46,7 @@ class Component(unittest.TestCase):
             self.assertEqual(found, [value], key)
 
     def test_the_capture_phase_is_the_read_sample_s(self):
-        core = (BOARD / "shared-rtl/fes_cdi_core.sv").read_text()
+        core = (HERE / "fes_cdi_core.sv").read_text()
         clk = int(re.search(r"SDRAM_CLK_PS = (\d+)", core).group(1))
         cas = int(re.search(r"SDRAM_CAS = (\d+)", core).group(1))
         sample = int(re.search(r"SDRAM_READ_SAMPLE_PS = (\d+)", core).group(1))
