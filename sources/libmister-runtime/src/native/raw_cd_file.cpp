@@ -96,12 +96,11 @@ Error RawCdFile::Open(const char* magic, std::size_t bios_bytes, const std::stri
 	// other callers continue to require a plain 32-bit count in 1..99.
 	const auto table = Little32(header.data() + 8);
 	const auto extra = allow_positions ? table >> 8 : 0u;
-	if (extra > 28) return invalid;
 	const auto count = allow_positions ? table & 255u : table;
 	const auto sectors = Little32(header.data() + 12);
 	disc.reset(new RawCdFile(sectors));
 	disc->raw_fd_ = fd;
-	if (!count || count > 99 || !sectors || sectors > kMaxLba || size > kRawCdMaximumBytes)
+	if (extra > 28 || !count || count > 99 || !sectors || sectors > kMaxLba || size > kRawCdMaximumBytes)
 		return invalid;
 	if (base) {
 		disc->boot_.resize(boot->payload_bytes);

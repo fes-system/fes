@@ -2135,6 +2135,9 @@ void TestPceDisc()
 	assert(!open(raw, raw_id, true, true)->ReadSd(0, 9, 512, &block).ok());
 
 	// PRE on track 1 and a second index. Carry both pregaps as INDEX 00.
+	Bytes over_capacity = raw;
+	over_capacity[9] = 29;
+	assert(!open(over_capacity, digest(over_capacity), true));
 	Bytes positions = raw;
 	positions[9] = 2;
 	positions.insert(positions.begin() + 40, 16, 0);
