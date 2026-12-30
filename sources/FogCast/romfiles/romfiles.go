@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -71,6 +72,116 @@ func Find(ctx context.Context, root string, sizes []int64) []File {
 		return strings.ToLower(filepath.Base(found[i].Path)) < strings.ToLower(filepath.Base(found[j].Path))
 	})
 	return found
+}
+
+// FindFS lists regular files under root in fsys matching sizes, or ZIP files
+// holding exactly one such file. Paths in the returned Files use slashes.
+func FindFS(ctx context.Context, fsys fs.FS, root string, sizes []int64) []File {
+	if len(sizes) == 0 {
+		return nil
+	}
+	cleanRoot := "."
+	if root != "" {
+		cleanRoot = path.Clean(strings.TrimPrefix(root, "/"))
+	}
+	var found []File
+	seen := 0
+	_ = fs.WalkDir(fsys, cleanRoot, func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil || seen >= maxSearchFiles || len(found) >= maxFound {
+			return fs.SkipAll
+		}
+		if err != nil {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") && p != cleanRoot {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		seen++
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		fits := slices.Contains(sizes, info.Size())
+		if IsZIP(p) {
+			fits = zipFitsFS(fsys, p, info.Size(), sizes)
+		}
+		if fits {
+			found = append(found, File{Path: p, Size: info.Size()})
+		}
+		return nil
+	})
+	sort.Slice(found, func(i, j int) bool {
+		return strings.ToLower(path.Base(found[i].Path)) < strings.ToLower(path.Base(found[j].Path))
+	})
+	return found
+}
+
+// ReadFS reads a plain ROM or single matching member of a ZIP from fsys,
+// validating size against sizes and storage.MaxFileBytes.
+func ReadFS(fsys fs.FS, name string, sizes []int64) ([]byte, error) {
+	if len(sizes) == 0 {
+		return nil, errors.New("no accepted ROM sizes")
+	}
+	clean := path.Clean(strings.TrimPrefix(name, "/"))
+	f, err := fsys.Open(clean)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	size := info.Size()
+	if size < 1 || size > storage.MaxFileBytes {
+		return nil, errors.New("this file is too big")
+	}
+	if IsZIP(clean) {
+		return FromZIP(f, size, sizes)
+	}
+	if !slices.Contains(sizes, size) {
+		return nil, errors.New("this file is the wrong size")
+	}
+	data := make([]byte, size)
+	if _, err := io.ReadFull(f, data); err != nil {
+		return nil, fmt.Errorf("couldn't read this file: %w", err)
+	}
+	return data, nil
+}
+
+func zipFitsFS(fsys fs.FS, p string, size int64, sizes []int64) bool {
+	if size < 1 || size > storage.MaxFileBytes {
+		return false
+	}
+	f, err := fsys.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if ra, ok := f.(io.ReaderAt); ok {
+		r, err := zip.NewReader(ra, size)
+		if err != nil {
+			return false
+		}
+		_, err = member(r, sizes)
+		return err == nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, size+1))
+	if err != nil || int64(len(raw)) != size {
+		return false
+	}
+	r, err := zip.NewReader(bytes.NewReader(raw), size)
+	if err != nil {
+		return false
+	}
+	_, err = member(r, sizes)
+	return err == nil
 }
 
 // IsZIP reports whether name has a ZIP file's extension.

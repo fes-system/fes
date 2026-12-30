@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 )
 
 // DefaultFolderWatchInterval is the host poll interval for SMB-backed

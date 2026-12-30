@@ -83,9 +83,11 @@ type Indexer struct {
 	// OnFiles, when set, gets the number of files seen after each listing.
 	OnFiles func(int)
 
-	ctx  context.Context
-	stop context.CancelFunc
-	root string
+	ctx     context.Context
+	stop    context.CancelFunc
+	root    string
+	readDir func(string) ([]fs.DirEntry, error)
+	join    func(root, rel string) string
 
 	mu      sync.Mutex
 	wake    *sync.Cond
@@ -106,12 +108,35 @@ type indexJob struct {
 // share needs, but when one gives no answer for indexStallLimit, fails, or
 // ctx ends, no more are listed and the index is not Complete.
 func (x *Indexer) Index(ctx context.Context, root string) FolderIndex {
+	clean := filepath.Clean(root)
+	return x.indexWith(ctx, clean, indexReadDir, func(r, rel string) string {
+		return filepath.Join(r, filepath.FromSlash(rel))
+	}, x.Sorter.Named(clean))
+}
+
+// IndexFS lists every folder of root inside an fs.FS using slash-separated
+// paths, sharing the same rules and bounds as Index.
+func (x *Indexer) IndexFS(ctx context.Context, fsys fs.FS, root string) FolderIndex {
+	clean := cleanFSRoot(root)
+	return x.indexWith(ctx, clean, func(d string) ([]fs.DirEntry, error) {
+		return fs.ReadDir(fsys, d)
+	}, func(r, rel string) string {
+		if rel == "" {
+			return r
+		}
+		return path.Join(r, rel)
+	}, x.Sorter.Named(clean))
+}
+
+func (x *Indexer) indexWith(ctx context.Context, root string, readDir func(string) ([]fs.DirEntry, error), join func(string, string) string, inSystem bool) FolderIndex {
 	x.mu.Lock()
 	x.ctx, x.stop = context.WithCancel(ctx)
 	defer x.stop()
-	x.root = filepath.Clean(root)
+	x.root = root
+	x.readDir = readDir
+	x.join = join
 	x.wake = sync.NewCond(&x.mu)
-	x.queue = []indexJob{{inSystem: x.Sorter.Named(x.root)}}
+	x.queue = []indexJob{{inSystem: inSystem}}
 	x.open = 1
 	x.mu.Unlock()
 	ended := context.AfterFunc(x.ctx, func() {
@@ -164,7 +189,7 @@ func (x *Indexer) work() {
 		if x.Before != nil {
 			x.Before(x.ctx)
 		}
-		entries, err := x.list(filepath.Join(x.root, filepath.FromSlash(job.path)))
+		entries, err := x.list(x.join(x.root, job.path))
 		if errors.Is(err, fs.ErrPermission) && job.path != "" {
 			entries, err = nil, nil // A folder FES may not read holds no games for it.
 		}
@@ -226,7 +251,7 @@ func (x *Indexer) list(dir string) ([]os.DirEntry, error) {
 		err     error
 	}
 	done := make(chan result, 1)
-	read := indexReadDir
+	read := x.readDir
 	go func() {
 		entries, err := read(dir)
 		done <- result{entries, err}

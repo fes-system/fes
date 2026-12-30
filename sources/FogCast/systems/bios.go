@@ -1,7 +1,9 @@
 package systems
 
 import (
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,20 +35,41 @@ func IsCollectionFolderName(name string) bool { return isCollectionFolder(name) 
 // system's folder comes before the folders inside it, which count as well
 // (C64/C64 Forever). readDir is os.ReadDir, or a caller's own.
 func SortBIOSFolder(dir string, readDir func(string) ([]os.DirEntry, error)) (map[protocol.System][]string, error) {
+	return sortBIOSFolder(dir, readDir, filepath.Join, filepath.Base)
+}
+
+// SortBIOSFolderFS classifies subfolders of dir inside an fs.FS using
+// slash-separated paths, matching SortBIOSFolder rules for both Linux
+// os.DirFS and bare-metal FesOS filesystems (ext4, FAT, USB, SMB).
+func SortBIOSFolderFS(fsys fs.FS, dir string) (map[protocol.System][]string, error) {
+	clean := cleanFSRoot(dir)
+	return sortBIOSFolder(clean, func(d string) ([]fs.DirEntry, error) {
+		return fs.ReadDir(fsys, d)
+	}, path.Join, path.Base)
+}
+
+func cleanFSRoot(root string) string {
+	if root == "" {
+		return "."
+	}
+	return path.Clean(strings.TrimPrefix(root, "/"))
+}
+
+func sortBIOSFolder(dir string, readDir func(string) ([]fs.DirEntry, error), join func(...string) string, base func(string) string) (map[protocol.System][]string, error) {
 	entries, err := readDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	out := map[protocol.System][]string{}
-	add := func(path string) bool {
-		owners := biosFolderSystems(filepath.Base(path))
+	add := func(p string) bool {
+		owners := biosFolderSystems(base(p))
 		if len(owners) == 0 {
 			return false
 		}
-		paths := []string{path}
-		inside, _ := readDir(path)
+		paths := []string{p}
+		inside, _ := readDir(p)
 		for _, name := range folderNames(inside) {
-			paths = append(paths, filepath.Join(path, name))
+			paths = append(paths, join(p, name))
 		}
 		for _, system := range owners {
 			out[system] = append(out[system], paths...)
@@ -54,13 +77,13 @@ func SortBIOSFolder(dir string, readDir func(string) ([]os.DirEntry, error)) (ma
 		return true
 	}
 	for _, name := range folderNames(entries) {
-		path := filepath.Join(dir, name)
-		if add(path) {
+		p := join(dir, name)
+		if add(p) {
 			continue
 		}
-		inside, _ := readDir(path)
-		for _, name := range folderNames(inside) {
-			add(filepath.Join(path, name))
+		inside, _ := readDir(p)
+		for _, sub := range folderNames(inside) {
+			add(join(p, sub))
 		}
 	}
 	return out, nil

@@ -279,7 +279,7 @@ DE10-Nano uses a dual-core ARM Cortex-A9 with CPU-rastered Tenfoot frames. Handl
    - **Quick filter chips:** `All` · `Favorites` · `Played` · `Has Save` · `Folders` (preserves user subfolder structure such as `Homebrew`, `Japan`, `Translated`).
    - **Optional edition collapsing:** Collapse multi-region/revision filenames such as `Game (USA)` / `Game (Europe)` / `Game (Rev A)` into one catalog entry and reuse FES's existing **`Needs a choice`** picker ([`ux/README.md`](../ux/README.md#understand-readiness)) to choose a region/revision.
 3. **Smooth post-install onboarding:**
-   Immediately after installing a game core (for example `mister.gameboy`), FogCast checks connected USB/SD/SMB roots against `media_profile.suggested_folders` and [`internal/systems/table.go`](../../sources/FogCast/internal/systems/table.go) aliases (`games/Gameboy`, `games/gb`, `games/Genesis`, `games/SMS`) and prompts: *"Found 142 games in `games/Gameboy` — Scan now?"*
+   Immediately after installing a game core (for example `mister.gameboy`), FogCast checks connected USB/SD/SMB roots against `media_profile.suggested_folders` and [`systems/table.go`](../../sources/FogCast/systems/table.go) aliases (`games/Gameboy`, `games/gb`, `games/Genesis`, `games/SMS`) and prompts: *"Found 142 games in `games/Gameboy` — Scan now?"*
 4. **Lazy, pre-scaled cover thumbnails:**
    Titles render immediately with system-colored fallback cards. A bounded background worker fetches/downscales cover art to exact display size into `FESDATA3/catalog-cache` so full-resolution PNG decoding never stalls frame pacing or moves focus under the user.
 

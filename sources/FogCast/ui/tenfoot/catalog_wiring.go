@@ -25,7 +25,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/catalogmanager"
 	"github.com/fes-system/fes/sources/software/internal/kitdev"
 	"github.com/fes-system/fes/sources/software/internal/kitquiet"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
