@@ -62,7 +62,14 @@ module fes_sst1_tb (
     // partial output beat into the next word. Row ends flush separately.
     always @(posedge clk) if (!reset && board.card.raster.scan && board.card.raster.stride != 0) begin
         assert (!(&board.card.raster.covered));
-        if (!board.card.raster.last_x) assert (board.card.raster.enables == 0);
+    end
+    // The accumulator now belongs to the retiring pixel, which can
+    // precede the current scan position by multiple spans.
+    logic [15:0] previous_beat;
+    always @(posedge clk) if (!reset && board.card.raster.retire && board.card.raster.advance) begin
+        if (|board.card.raster.enables || |board.card.raster.z_enables)
+            assert (previous_beat == board.card.raster.out_pixel.beat);
+        previous_beat <= board.card.raster.out_pixel.beat;
     end
 
     assign host_ready = fifo_only ? in_ready : card_ready;

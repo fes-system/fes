@@ -277,6 +277,28 @@ static void pipelined_palette_test() {
     verify_pixels(s,b);
 }
 
+static void cleared_depth_test() {
+    // Look up a full clear without reading DRAM. Only the three touched
+    // beats in this 4x4 right triangle should need fetching on redraw.
+    Stream s = {{0x110,0x4611}, {0x118,640}, {0x11c,480}, {0x130,65535}, {0x124,0},
+                {0x110,0x4631}, {0x2c,100<<12},
+                {8,0}, {12,0}, {16,64}, {20,0}, {24,0}, {28,64}, {0x80,0}};
+    auto verify = [&](unsigned reads) {
+        Bench b;
+        b.run(s);
+        b.require_success(s);
+        verify_pixels(s,b);
+        check(b.ram.dst_reads==reads, "cleared Z beat tracking");
+    };
+    verify(0);
+    s.push_back({0x80,0});
+    verify(3);
+    s.insert(s.end(),{{0x124,0}, {0x114,0x8f}, {0x400000,0}, {0x80,0}});
+    verify(6);
+    s.insert(s.end(),{{0x118,2}, {0x11c,2}, {0x124,0}, {0x118,640}, {0x11c,480}, {0x80,0}});
+    verify(9);
+}
+
 static void tmu_probe_test() {
     Stream s = {{0x110,0x300}, {0x104,0x08000001}, {0xb20,1<<18}, {0x300,0xd00},
                 {8,0}, {12,0}, {16,576}, {20,0}, {24,0}, {28,576}, {0x80,0},
@@ -610,6 +632,7 @@ void selftest() {
     projected_test();
     keyed_palette_test();
     pipelined_palette_test();
+    cleared_depth_test();
     tmu_probe_test();
     color1_test();
     edge_test();

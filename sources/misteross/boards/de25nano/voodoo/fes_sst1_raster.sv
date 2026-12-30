@@ -97,6 +97,32 @@ module fes_sst1_raster (
     wire z_pass = !z_test || (incoming < stored ? z_function[0] :
                               incoming == stored ? z_function[1] : z_function[2]);
     wire z_miss = state == SCAN && z_test && &covered && (!z_cached || z_tag != z_beat);
+    // One bit per 32-byte Z beat. A full clear establishes every bit
+    // before the next triangle can start. Later depth writes dirty the
+    // affected beat, even for one lane. Invalidate on external uploads
+    // (including LFB writes) and never assume power-up memory contents.
+    (* ramstyle = "M20K, no_rw_check" *) logic cleared [19200];
+    logic tracked, fresh;
+    logic [15:0] clear_depth, lookup_tag;
+    wire [14:0] lookup_index = 15'(z_beat - z_base);
+    wire [14:0] write_index = 15'(wr_addr - z_base);
+    always_ff @(posedge clk) begin
+        if (reset || invalidate) tracked <= 0;
+        else if (start && fill && aux) begin
+            tracked <= x0 == 0 && x1 == 640 && y0 == 0 && y1 == 480;
+            clear_depth <= depth;
+        end
+        if (wr_valid && mem_ready && wr_addr >= z_base)
+            cleared[write_index] <= fill;
+        if (state == SCAN) begin
+            lookup_tag <= z_beat;
+            fresh <= cleared[lookup_index];
+        end
+    end
+    logic lookup_valid;
+    always_ff @(posedge clk) lookup_valid <= !reset && state == SCAN;
+    wire checked_z = lookup_valid && lookup_tag == z_beat;
+    wire cleared_z = tracked && checked_z && fresh;
     logic fast_busy, fast_valid, fast_miss, fast_request, projectable;
     logic [43:0] denom, s_fixed, t_fixed;
     logic [16:0] fast_address;
@@ -105,7 +131,7 @@ module fes_sst1_raster (
     // The TMU and Z fetches share a single read slot. Give the stalled
     // filter priority and always retire a pending write first.
     wire fast_read = fast_request && !z_wait && !wr_valid && mem_idle;
-    wire z_read = z_miss && !fast_miss && !z_wait && !wr_valid && mem_idle;
+    wire z_read = z_miss && (!tracked || (checked_z && !fresh)) && !fast_miss && !z_wait && !wr_valid && mem_idle;
     wire combine_pixel = tex.enable || tex.blend;
     wire sample_needed = state == SCAN && combine_pixel && &covered && !z_miss && z_pass;
     wire advance = !z_pending && (!wr_valid || mem_ready);
@@ -142,6 +168,10 @@ module fes_sst1_raster (
         if (reset || start) begin
             z_cached <= 0;
             z_wait <= 0;
+        end else if (z_miss && cleared_z) begin
+            z_cached <= 1;
+            z_tag <= z_beat;
+            z_data <= {16{clear_depth}};
         end else if (z_read && mem_ready) begin
             z_cached <= 0; // New tag is not valid until its response arrives.
             z_tag <= z_beat;

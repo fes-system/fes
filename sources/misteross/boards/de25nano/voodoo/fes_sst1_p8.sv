@@ -82,17 +82,21 @@ module fes_sst1_p8 (
     // The aligned row pitch is eight beats. Adjacent rows use distinct
     // sets, and adjacent columns either share a beat or use distinct sets.
     // One fill updates every read port. A miss retries the same four taps.
-    (* ramstyle = "MLAB" *) logic [272:0] cache [32];
-    logic [31:0] present;
-    logic [4:0] slot [4], lane [4];
+    (* ramstyle = "M20K, no_rw_check" *) logic [272:0] cache [512];
+    logic [511:0] present;
+    logic [8:0] slot [4];
+    logic [4:0] lane [4];
     logic [16:0] tag [4];
     logic [3:0] missing;
-    logic waiting;
+    logic waiting, refill;
     wire [1:0] first = missing[0] ? 0 : missing[1] ? 1 : missing[2] ? 2 : 3;
-    assign miss = needed[8] && |missing;
-    assign request = miss && !waiting;
+    assign miss = needed[8] && (refill || |missing);
+    assign request = miss && !waiting && !refill;
     assign address = tag[first];
     always_ff @(posedge clk) begin
+        // Ignore the mixed-port read during a fill. Read the held
+        // addresses again before using any of the four outputs.
+        refill <= !reset && waiting && response;
         if (reset || invalidate) begin
             waiting <= 0;
             present <= 0;
@@ -116,13 +120,15 @@ module fes_sst1_p8 (
     for (genvar i=0; i<4; i++) begin : g_read
         wire [7:0] x = coord[0][i%2];
         wire [7:0] y = coord[1][i/2];
-        wire [272:0] line = cache[slot[i]];
+        wire [8:0] set_index = {y[5:0],x[7:5]};
+        logic [272:0] line;
+        always_ff @(posedge clk) line <= cache[step ? set_index : slot[i]];
         assign missing[i] = !present[slot[i]] || line[272:256] != tag[i];
         logic [7:0] index;
         logic [23:0] entry;
         logic known;
         always_ff @(posedge clk) if (step) begin
-            slot[i] <= {y[2:0],x[6:5]};
+            slot[i] <= set_index;
             lane[i] <= x[4:0];
             tag[i] <= base + {6'b0,y,x[7:5]};
             index <= line[8*lane[i] +: 8];
