@@ -304,7 +304,8 @@ under a per-slot `TTBR0_EL1` L3 page table:
 | `hps_window_mem` slice | `RW` | `Normal-NC`, `UXN=1`, `PXN=1` | Never outside `[offset, offset+bytes)` |
 | `coherent_mem` (Phase 4) | `RW` | `Normal-WB ISH`, `UXN=1`, `PXN=1` | SMMU/firewall-bounded `F2H` arena |
 | `mmio_core` (`0x2002_0000` 64 KiB) | `RW` | `Device-nGnRE`, `UXN=1`, `PXN=1` | Core-private registers only |
-| `scanout_slots[2]` (`perf1` presenter) | `RW` | `Normal-NC`, `UXN=1`, `PXN=1` | Pixel buffers only; no DMA CSRs |
+| `scanout_slots[2]` (`perf1` presenter) | `RW` (back slot only) / **Unmapped** (overlay active) | `Normal-NC`, `UXN=1`, `PXN=1` | Published front slot revoked until scanout retires it; both slots host-only while any Tenfoot overlay is visible |
+| `presenter_staging` (`perf1` presenter, overlay active) | `RW` | `Normal-NC`, `UXN=1`, `PXN=1` | Uncomposited frame source read by host `OverlayView` compositor and `/v1/display/frame?source=raw` |
 | `capture_slots[3]`, `raster_beacon` (`perf1` presenter) | `RO` | `Normal-NC`, `UXN=1`, `PXN=1` | Read-only capture + beacon words |
 | Go RAM, Tenfoot, SDHCI, XGMAC, GICD, `0x2001_0300..0x2001_0700`, EL3 | **Unmapped** | `EL1-only` | Wild pointer faults cleanly into slot `EL1` vector |
 
@@ -357,20 +358,32 @@ static inline void fes_jit_publish_range(const fes_routine_ctx_t *ctx,
 ### 5.3 Custom `perf1` Scanout Presenters (`scanout_role = "presenter"`)
 
 When `perf1` specifies `scanout_role = "presenter"`:
-- The harness maps `scanout_slots[0..1]` (`Normal-NC`, pixel bytes only) and optional
-  read-only `capture_slots[0..2]` + `raster_beacon`. Scanout DMA address and guard
-  CSRs stay `EL1-only`.
+- Scanout DMA address and guard CSRs remain `EL1-only`, and optional `capture_slots[0..2]`
+  + `raster_beacon` are mapped read-only.
+- **Unspoofable buffer ownership:** The custom presenter may never write into a scanout
+  buffer that hardware DMA is actively scanning out or that contains a host-composited
+  Tenfoot overlay:
+  - **Overlay inactive (zero-copy double-buffered path):** The harness grants `EL0` `RW`
+    permission solely to the current back slot (`scanout_slots[back]`). Inside
+    `FES_SVC_SCANOUT_PRESENT`, the host validates `slot_index == back`, executes `DSB SY`,
+    atomically revokes `EL0` write access to that slot (switching its L3 PTE to `RO`/unmapped
+    with `TLBI`), flips the hardware scanout slot, and grants `EL0` `RW` on the retired
+    slot only after hardware scanout completes (`displayed_sequence` advances).
+  - **Overlay visible, docked, or focused (host-only output path):** The host revokes
+    `EL0` write access on **both** hardware `scanout_slots[0..1]` (`EL1-only` on FesOS;
+    unmapped from `fes-appcore-host` on DE25 Linux). The presenter writes its uncomposited
+    frame into a separate `Normal-NC` `presenter_staging` buffer; inside
+    `FES_SVC_SCANOUT_PRESENT`, the host copies and NEON-composites `presenter_staging`
+    with `OverlayView` into the host-only back `scanout_slot` and publishes it.
 - The presenter renders `1280×720` (or packed `960×720` when
   `ctx->host->viewport->crop_960_allowed == 1`) and calls
   `ctx->host->scanout_present(slot_index, crop_960)` (`FES_SVC_SCANOUT_PRESENT`).
-- Inside `EL1` (or Linux `mister-agent`), the host validates `slot_index` in `{0, 1}`,
-  executes `DSB SY`, automatically runs the NEON `OverlayView` composite when Tenfoot
-  is visible/docked/focused (the custom presenter cannot bypass or spoof Tenfoot),
-  and flips the hardware scanout slot.
+  Writing to a revoked slot faults cleanly into the slot's `EL1` handler without corrupting
+  the displayed Tenfoot UI.
 - Network frame capture (`/v1/display/frame`) continues to work: `source=display`
-  reads the published scanout slot; `source=raw` reads `capture_slots` (or the
-  presenter's declared unscaled raw staging buffer when no FPGA capture window is
-  used) so automated OCR always reads unscaled, pre-scaler frames.
+  reads the host-owned front scanout slot; `source=raw` reads `capture_slots` (or the
+  uncomposited `presenter_staging` buffer when no FPGA capture window is used) so
+  automated OCR always reads unscaled, pre-scaler frames.
 
 ### 5.4 Lifecycle, Cooperative Fuse & Fail-Closed `Stop`
 
