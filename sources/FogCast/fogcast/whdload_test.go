@@ -157,12 +157,13 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(s.storageDir, "fogcast-whdload-*")); len(left) != 0 {
 		t.Errorf("temporary files stay: %v", left)
 	}
-	old := importAmigaHardDiskPackage(t, s, "fes.amiga")
-	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
-		return []localcores.Core{{CoreID: "fes.amiga", PackageID: old}}, nil
+	for coreID, reason := range map[string]string{"fes.amiga": "Kickstart 2.0", "fes.amiga-4000-fast": "on this Amiga"} {
+		pkg = importAmigaHardDiskPackage(t, s, coreID)
+		s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+			return []localcores.Core{{CoreID: coreID, PackageID: pkg}}, nil
+		}
+		refused("Turrican", reason)
 	}
-	pkg = old
-	refused("Turrican", "Kickstart 2.0")
 }
 
 // importAmigaHardDiskPackage installs a package with a hard disk and floppy

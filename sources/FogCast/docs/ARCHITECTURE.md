@@ -970,6 +970,8 @@ Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
 A game with more than 1,000 files in one folder takes minutes to start, so its
 image gives AmigaDOS enough buffers for that folder and says on the screen that
 it is loading.
+The A4000 with FES's fast 680x0 (`fes.amiga-4000-fast`) refuses them: with a
+68040 WHDLoad needs Commodore's `68040.library`, which the image doesn't have.
 WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
 BIOS folder, loose or in their archives (`WHDLoad_usr.lha`, `skick346.lha`). The
 same files always give the same image, so a game keeps its entry and its saves;
