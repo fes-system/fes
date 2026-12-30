@@ -27,10 +27,13 @@ module fes_sst1_rom_de25 #(
         .busy(status[9] || !drained), .failed(fault || mem_fault), .done
     );
     wire unused_front_request;
+    wire [14:0] unused_card_events;
+    wire [5:0] unused_port_events;
     fes_sst1_de25 #(.WINDOW(WINDOW)) board (
         .clk, .reset, .memory_ready, .vblank, .port_reset(reset),
         .front_grant(1'b1), .front_request(unused_front_request), .host_valid, .host_ready, .host_addr, .host_data,
-        .card_events(), .port_events(), .status, .fault, .mem_fault, .drained, .fault_addr, .awaddr, .araddr, .awlen, .arlen,
+        .card_events(unused_card_events), .port_events(unused_port_events),
+        .status, .fault, .mem_fault, .drained, .fault_addr, .awaddr, .araddr, .awlen, .arlen,
         .awvalid, .wvalid, .wlast, .arvalid, .rready, .bready, .wdata, .wstrb,
         .awready, .wready, .arready, .rvalid, .rlast, .bvalid, .bresp, .rresp, .rdata
     );
