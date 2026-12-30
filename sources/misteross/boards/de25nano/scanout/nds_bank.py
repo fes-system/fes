@@ -179,6 +179,33 @@ PORT_WAIT_BITS = {0, 2, 3, 5, 9, 10, 18, 22}
 PORT_BLOCK = re.compile(re.escape(PORT + '[1]') + r'~BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff')
 
 
+
+# Routed Signal Match cartridge fit. Each enable drives the bypassed lanes
+# and the command copies listed here. Bit 21 reaches the command through
+# a registered block input. Bit 29 retains its own direct reset path.
+PORT_ENABLE_GROUPS = {
+    4: ((4, 23), (23,)),
+    6: ((2, 6, 18, 24), (2, 6, 24)),
+    7: ((5, 7, 27, 31), (7,)),
+    8: ((3, 8, 14, 22), (3, 22)),
+    9: ((0, 9, 10, 12), (10,)),
+    11: ((11, 13, 15, 16), (11, 13, 15)),
+    19: ((19, 20, 25, 30), (19, 20, 30)),
+    21: ((21,), ()),
+    26: ((1, 17, 26, 28), (1, 26, 28)),
+}
+
+
+def enable_consumers(bit, lanes, duplicates):
+    consumers = {f'wr_reg_writedata[{lane}]~.comb' for lane in lanes}
+    if bit == 21:
+        consumers.add('wr_reg_writedata[21]~BLOCK_INPUT_MUX_PASSTHROUGH_X73_Y48_N0_I3_dff')
+    else:
+        consumers.update(f'cmd_writedata[{lane}]' for lane in lanes)
+    consumers.update(f'cmd_writedata[{lane}]~DUPLICATE' for lane in duplicates)
+    return {PORT_BRIDGE + node for node in consumers}
+
+
 def topology(directory):
     edges = {}
     for role, node, other in rows(directory, 'topology.tsv', 3):
@@ -214,7 +241,6 @@ def topology(directory):
     controller = fanin - {SECOND}
     require(SECOND in fanin and controller and all(n.startswith(ARCH) for n in controller),
             'missing or non-EMIF controller ready')
-    require(not edges, 'unexpected topology edges')
     cal, hdmi, port = (loads[s + '[1]'] for s in (CAL, CONFIG, PORT))
     require(LEVEL in cal and any(n.startswith(CAL_IP) for n in cal) and
             all(n.startswith((READER, CAL_IP)) for n in cal), 'nonlocal or missing calibration loads')
@@ -234,8 +260,19 @@ def topology(directory):
         require(routes == ROUTER_SPLIT, 'changed Avalon router block input or R4 companion')
     data = PORT_BRIDGE + 'wr_reg_writedata'
     direct = set(range(32)) - PORT_WAIT_BITS if PORT_WAIT in port else range(32)
+    if any(n.startswith(data) and n.endswith('~ENA_dff') for n in port):
+        enables = {f'{data}[{bit}]~ENA_dff' for bit in PORT_ENABLE_GROUPS}
+        require(PORT_WAIT not in port and {n for n in port if n.startswith(data)} ==
+                enables | {data + '[29]'}, 'changed Avalon write-enable reset paths')
+        for bit, (lanes, duplicates) in PORT_ENABLE_GROUPS.items():
+            require(take('enable', f'{data}[{bit}]~ENA_dff') == enable_consumers(bit, lanes, duplicates),
+                    'changed Avalon write-enable fanout')
+        direct_nodes = enables | {data + '[29]'}
+    else:
+        direct_nodes = {f'{data}[{i}]' for i in direct}
+    require(not edges, 'unexpected topology edges')
     require(PORT_BRIDGE + 'wr_reg_waitrequest' in port and
-            {n for n in port if n.startswith(data)} == {f'{data}[{i}]' for i in direct},
+            {n for n in port if n.startswith(data)} == direct_nodes,
             'changed Avalon write-data release paths')
     return links, loads, controller
 

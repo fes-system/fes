@@ -53,6 +53,13 @@ proc nds_review {output} {
     foreach node [list $meta $second $ready] {
         nds_edges $inventory in $node [get_fanins [nds_fitted $node] -synch]
     }
+    set port_release [nds_fitted {fpga_ddr|bank|port_reset|sync_regs[1]}]
+    foreach_in_collection n [get_fanouts $port_release] {
+        set name [get_node_info -name $n]
+        if {[regexp {^soc_inst\|subsys_periph\|pb_cpu_0\|altera_avalon_mm_bridge_inst\|wr_reg_writedata\[[0-9]+\]~ENA_dff$} $name]} {
+            nds_edges $inventory enable $name [get_fanouts $n]
+        }
+    }
     close $inventory
 
     set timing [open [file join $output paths.tsv] w]

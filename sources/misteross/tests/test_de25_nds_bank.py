@@ -521,6 +521,28 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             with self.subTest(line=changed), self.assertRaises(BuildError):
                 bank.review_reports(self.reports)
 
+    def test_avalon_enable_fanout_requires_the_whole_reviewed_mapping(self):
+        path = self.reports / 'topology.tsv'
+        data = bank.PORT_BRIDGE + 'wr_reg_writedata'
+        rows = [line for line in path.read_text().splitlines()
+                if not line.startswith(f'out\t{bank.PORT}[1]\t{data}')]
+        def source(bit):
+            return f'{data}[{bit}]~ENA_dff'
+        rows.append(f'out\t{bank.PORT}[1]\t{data}[29]')
+        for bit, (lanes, copies) in bank.PORT_ENABLE_GROUPS.items():
+            rows.append(f'out\t{bank.PORT}[1]\t{source(bit)}')
+            for n in bank.enable_consumers(bit, lanes, copies):
+                rows.append(f'enable\t{source(bit)}\t{n}')
+        original = '\n'.join(rows) + '\n'
+        path.write_text(original)
+        bank.topology(self.reports)
+        for old, new in (('[29]', '[28]'), ('[6]~ENA_dff', '[7]~ENA_dff'),
+                         ('cmd_writedata[23]~DUPLICATE', 'cmd_writedata[24]~DUPLICATE'),
+                         ('X73_Y48', 'X74_Y48')):
+            path.write_text(original.replace(old, new))
+            with self.subTest(old=old), self.assertRaises(BuildError):
+                bank.topology(self.reports)
+
     def test_require_timed_representatives_and_correct_release_types(self):
         report = self.reports / 'paths.tsv'
         original = report.read_text()
