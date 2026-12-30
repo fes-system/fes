@@ -42,6 +42,10 @@ type heldConfirm struct {
 // destinationItem names what is selected, not its state, so that a held
 // Confirm can tell whether it is still the same item.
 func destinationItem(d rooms.Destination) string {
+	if d.Kind == rooms.KindFamily {
+		// The check itself fills in a system's core and machine.
+		return strings.Join([]string{string(d.Kind), d.Label, d.RoomID}, "\x00")
+	}
 	return strings.Join([]string{string(d.Kind), d.Label, d.GameID, d.RoomID, d.PackageID, d.Query, d.Platform}, "\x00")
 }
 

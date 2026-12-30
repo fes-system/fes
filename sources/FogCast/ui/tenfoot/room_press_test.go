@@ -27,6 +27,19 @@ func holdReply(h *roomHost, path string) *atomic.Bool {
 	return held
 }
 
+// admitComputer makes the host list a machine for one core, as it does for a
+// computer the player has set up.
+func admitComputer(h *roomHost, coreID string) {
+	rest := h.server.Config.Handler
+	h.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/hardware" {
+			_, _ = fmt.Fprintf(w, `{"machines":[],"computers":[{"game_id":"machine","title":"Machine","core_id":%q,"ready":true}]}`, coreID)
+			return
+		}
+		rest.ServeHTTP(w, r)
+	})
+}
+
 func startOnSystems(t *testing.T, host *roomHost) *App {
 	t.Helper()
 	host.games = newHomeGames()
@@ -56,6 +69,7 @@ func TestPressAfterComingBackToHomeIsCarriedOut(t *testing.T) {
 	for _, click := range []bool{false, true} {
 		t.Run(fmt.Sprintf("click=%v", click), func(t *testing.T) {
 			host := newRoomHost(t)
+			admitComputer(host, "fes.zx81")
 			held := holdReply(host, "/api/v1/library/hardware")
 			defer held.Store(false)
 			app := startOnSystems(t, host)
@@ -106,6 +120,7 @@ func TestPressWhileCheckingIsCarriedOut(t *testing.T) {
 	for _, move := range []bool{false, true} {
 		t.Run(fmt.Sprintf("move=%v", move), func(t *testing.T) {
 			host := newRoomHost(t)
+			admitComputer(host, "fes.zx81")
 			held := holdReply(host, "/api/v1/library/hardware")
 			held.Store(true)
 			defer held.Store(false)
