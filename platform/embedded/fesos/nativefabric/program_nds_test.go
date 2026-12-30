@@ -349,6 +349,34 @@ func TestNDSAdmissionInputTouchAndBackup(t *testing.T) {
 		t.Fatalf("expected pen release on stream close, got %#x", hw.touch)
 	}
 
+	// Focusing launcher display while CPU-HDMI is running lifts a held pen
+	// and ignores subsequent pen-down reports until focus is released.
+	if err := r.f.s.SetNDSTouch(ctx, touchTarget, 500, 500, true); err != nil {
+		t.Fatalf("SetNDSTouch down before focus: %v", err)
+	}
+	if hw.touch&cg.FesDe25NdsLoaderPenDown == 0 {
+		t.Fatalf("expected pen down before focus, got %#x", hw.touch)
+	}
+	r.f.s.state.sessionDisplay.mu.Lock()
+	r.f.s.state.sessionDisplay.picture = stdimage.Rect(400, 0, 880, 720)
+	r.f.s.state.sessionDisplay.mu.Unlock()
+	sdBind := protocol.DevelopmentMediaBinding{PackageID: pkgID, Generation: touchTarget.Generation}
+	if apiErr := r.f.s.SetSessionDisplay(ctx, protocol.SessionDisplayFocused, sdBind); apiErr != nil {
+		t.Fatalf("SetSessionDisplay(focused): %+v", apiErr)
+	}
+	if hw.touch != 0 {
+		t.Fatalf("expected pen release on CPU-HDMI focus, got %#x", hw.touch)
+	}
+	if err := r.f.s.SetNDSTouch(ctx, touchTarget, 500, 500, true); err != nil {
+		t.Fatalf("SetNDSTouch while focused: %v", err)
+	}
+	if hw.touch != 0 {
+		t.Fatalf("expected pen-down ignored while focused, got %#x", hw.touch)
+	}
+	if apiErr := r.f.s.SetSessionDisplay(ctx, protocol.SessionDisplayClosed, sdBind); apiErr != nil {
+		t.Fatalf("SetSessionDisplay(closed): %+v", apiErr)
+	}
+
 	// Untouched 0xFF backup creates no file on Stop.
 	if _, stopErr := target.Stop(ctx); stopErr != nil {
 		t.Fatal(stopErr)

@@ -327,6 +327,9 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 		}
 		p.sessionDisplay.mu.Unlock()
 		p.cpuHdmi.mu.Unlock()
+		if target == protocol.SessionDisplayFocused && p.ndsLoader != nil {
+			_ = p.ndsLoader.SetTouch(0, 0, false)
+		}
 		return nil
 	}
 
@@ -377,7 +380,7 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 	}
 	p.sessionDisplay.mu.Unlock()
 	p.cpuHdmi.mu.Unlock()
-	if target == protocol.SessionDisplayFocused && p.ndsLoader != nil {
+	if apiErr == nil && target == protocol.SessionDisplayFocused && p.ndsLoader != nil {
 		_ = p.ndsLoader.SetTouch(0, 0, false)
 	}
 	if apiErr != nil {
