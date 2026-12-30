@@ -675,15 +675,17 @@ display plane alongside the normal session display and binding checks.
 Sega Model 3 Step 1.0 and Step 1.5 sets follow the same MAME zip pattern under the
 `model3` catalog platform (`protocol.Model3Platform`, `catalog/model3.go`).
 `model3` (`sources/FogCast/model3`) holds the Step 1.0 set table (`vf3`,
-`vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`) and the
+`vf3a`, `vf3c`, `vf3tb`, `bassdx`, `getbass`, `getbassdx`, `getbassur`), the
 Step 1.5 *Virtua Striker 2* (`vs215`, `vs215o`, `vs29815`, `vs29915`),
 *Scud Race* / *Scud Race Plus* (`scud`, `scudau`, `scuddx`, `scuddxo`,
 `scudplus`, `scudplusa`), *Le Mans 24* (`lemans24`), and *The Lost World:
-Jurassic Park* (`lostwsga`, `lostwsgp`) sets, and
+Jurassic Park* (`lostwsga`, `lostwsgp`) sets, Step 2.0 (`vs2`, encrypted `vs298`),
+and Step 2.1 (encrypted `vs2v991`, `vs299`, `vs299a`, `vs299j`) sets, and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
-mode, stepping at offset `36..40` where `0` is Step 1.0 and `1` is Step 1.5,
-initial `M3L1` input/ADC registers, and 4-byte-aligned non-overlapping region
-descriptors with optional mirror offsets). `Set.BuildFromZIPs` also supports
+mode, stepping at offset `36..40` where `0` is Step 1.0, `1` is Step 1.5,
+`2` is Step 2.0, and `3` is Step 2.1, optional 32-bit `315-5881` encryption key
+at offset `40..44`, initial `M3L1` input/ADC registers, and 4-byte-aligned
+non-overlapping region descriptors with optional mirror offsets). `Set.BuildFromZIPs` also supports
 optional 32-bit big-endian fixed-CROM patches (`CromPatch`, applied at
 `fixed[0x600000 + Offset]`, used for Twin *Scud Race* `LINK ID = SINGLE`
 defaults and *Le Mans 24* `SetCROMBank` `cmpw` / standalone comm-mode /
@@ -692,7 +694,7 @@ defaults and *Le Mans 24* `SetCROMBank` `cmpw` / standalone comm-mode /
 supported `.zip` sets as raw games titled from the set table, and also emits
 merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
 metadata contains every ROM required by a clone (including unsupported Step 2.0
-merged containers such as `vs2.zip`, `vs298.zip`, and `vs2v991.zip` without
+merged containers such as `von2.zip` without
 listing the unsupported parent itself, and suppressing duplicates if a
 standalone `<clone>.zip` is present in the same directory). `RemoveScannedGame`
 returns `ErrScannedGameShared` for merged clone rows and parent archives that own
@@ -715,8 +717,8 @@ validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game
 After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
 persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted
-(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5 or bit 1 for Step 2.0 and failing admission if
-readback does not latch it), calls `StartGuest` with saved EEPROM preload after
+(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5, bit 1 for Step 2.0, or bit 2 for Step 2.1, programming `SEC_KEY` `0xAC` and zeroing the 128 KiB Security RAM window at `0x01020000` for encrypted titles, and failing admission if
+readback does not latch), calls `StartGuest` with saved EEPROM preload after
 `exec_hold` releases, drives live `EncodeModel3Input` updates (VF3, Soccer
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Racing
 `InputModeVehicleShift4` with analog steering/throttle/brake, `VR1..VR4`, and
@@ -4340,7 +4342,12 @@ unchanged ready health does not poll inventory. Suspended Home rooms refresh
 both sources when resumed, preserving their instance and selection. Core and
 local cartridge selections are resolved into host
 catalog entries through `POST /api/v1/library/local-core-entry`, then use the
-host session launch and Stop paths. Every request names the installed package.
+host session launch and Stop paths. Every request names the installed packages
+to try (`package_ids`), best first. The host uses the first that takes the
+game's file (`Service.KitHostEntryFrom`): a WHDLoad game skips an Amiga with
+Kickstart 1.3, for example. Play offers every installed core of the game's
+system, with the one highlighted in Game Info's Play on list first; a system
+page offers only its chosen model. A refusal shows in the launch box.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image or loads a
 tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
@@ -4361,7 +4368,9 @@ rows by `system`, not core entries) and starts the focused one on the chosen mod
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
 that core's package. If tenfoot does not know that core yet (it was installed
 after tenfoot last read its inventory), that Start reads the inventory again
-and then starts the game; a refusal shows in the view's footer. A
+and then starts the game. A refusal shows in the launch box with the host's
+reason, where retry prepares the same game from the same core packages again;
+with no room open it shows in the status line. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
 read, as after a Get More update) makes tenfoot read the kit inventory and
 prepare the entry once more, in the same press, with the package that core
