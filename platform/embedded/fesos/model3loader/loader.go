@@ -288,6 +288,11 @@ func ValidateHeader(hdr model3.Header) error {
 	if hdr.InputMode > model3.InputModeVehicleShiftUpDown {
 		return fmt.Errorf("model3loader: unsupported Model 3 input mode %d on FesOS", hdr.InputMode)
 	}
+	for _, r := range hdr.Regions {
+		if r.BankBOffset >= cg.FesDe25Model3LoaderBankBBytes || r.MirrorOffset >= cg.FesDe25Model3LoaderBankBBytes {
+			return errors.New("model3loader: 64 MiB VROM Model 3 streams are not supported on FesOS")
+		}
+	}
 	return nil
 }
 

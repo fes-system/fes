@@ -21,6 +21,11 @@ const (
 	InputModeVehicleShift4      uint32 = 4
 	InputModeVehicleShiftUpDown uint32 = 5
 	InputModeAnalogGun          uint32 = 6
+	InputModeAnalogGunStd       uint32 = 7
+	InputModeHarley             uint32 = 8
+	InputModeTwinStick          uint32 = 9
+	InputModeSki                uint32 = 10
+	InputModeMagTruck           uint32 = 11
 
 	Stepping10 uint32 = 0
 	Stepping15 uint32 = 1
@@ -31,14 +36,18 @@ const (
 	BankBFixedCromSize      uint32 = 8 << 20
 	BankBVromOffset         uint32 = 0x04000000
 	BankBVromSize           uint32 = 32 << 20
+	BankBVromHiOffset       uint32 = 0x20000000
+	BankBVromMaxSize        uint32 = 64 << 20
 	BankBSoundPrgOffset     uint32 = 0x06200000
 	BankBSoundPrgSize       uint32 = 512 << 10
 	BankBSoundSamplesOffset uint32 = 0x07000000
 	BankBSoundSamplesMirror uint32 = 0x07800000
 	BankBSoundSamplesSize   uint32 = 8 << 20
+	BankBSoundSamplesMaxSize uint32 = 16 << 20
 	BankBBankedCromOffset   uint32 = 0x08000000
 	BankBBankedCromMirror   uint32 = 0x0C000000
 	BankBBankedCromSize     uint32 = 64 << 20
+	BankBBankedCromMaxSize  uint32 = 128 << 20
 
 	DefaultSysB1 uint32 = 0x000000FF
 	DefaultAdcLo uint32 = 0x80808080
@@ -54,6 +63,7 @@ const (
 	VehicleInitAdcLo            uint32 = 0x00000080
 	AnalogGunInitSysP1          uint32 = 0xFFFFFFFF
 	AnalogGunInitAdcLo          uint32 = DefaultAdcLo
+	StdStep2InitSysP1           uint32 = 0x7FFFFFFF // in_dsw=0x7F (Supermodel ReadInputs 0x18; avoids Ocean Hunter interlace artifact)
 
 	headerRegionsOffset = 64
 	regionDescBytes     = 16
@@ -173,10 +183,7 @@ func validateHeader(h Header) error {
 	if h.Version != Version {
 		return fmt.Errorf("unsupported model3 stream version %d", h.Version)
 	}
-	if h.InputMode != InputModeVF3 && h.InputMode != InputModeBass &&
-		h.InputMode != InputModeBassUpright && h.InputMode != InputModeSoccer &&
-		h.InputMode != InputModeVehicleShift4 && h.InputMode != InputModeVehicleShiftUpDown &&
-		h.InputMode != InputModeAnalogGun {
+	if h.InputMode > InputModeMagTruck {
 		return fmt.Errorf("unsupported model3 input mode %d", h.InputMode)
 	}
 	if h.Stepping != Stepping10 && h.Stepping != Stepping15 && h.Stepping != Stepping20 && h.Stepping != Stepping21 {
@@ -192,8 +199,10 @@ func validateHeader(h Header) error {
 			return fmt.Errorf("model3 Bank B offset 0x%08x is not 4-byte aligned", base)
 		}
 		end := uint64(base) + uint64(size)
-		if end > MaxImageBytes {
-			return fmt.Errorf("model3 region [0x%08x..0x%08x) exceeds 256 MiB Bank B", base, end)
+		inLow := end <= MaxImageBytes
+		inHi := base >= BankBVromHiOffset && end <= uint64(BankBVromHiOffset)+uint64(BankBVromSize)
+		if !inLow && !inHi {
+			return fmt.Errorf("model3 region [0x%08x..0x%08x) exceeds Bank B or upper VROM window", base, end)
 		}
 		for _, s := range used {
 			if uint64(base) < s.end && s.start < end {

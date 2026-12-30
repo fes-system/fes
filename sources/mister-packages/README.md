@@ -139,8 +139,8 @@ pc386 paravirtualized networking (I/O `0x300`–`0x30F`, IRQ 10,
 shared between the DE25 RTL bridge and the runtime transport.
 
 [`fes.fabric.de25-model3-loader`](packages/fabric/fes_fabric_de25_model3_loader.yaml)
-(1.5, backward-compatible with 1.0 through 1.4 packages) defines the HPS LWH2F cursor bridge
-(`0x10440`), `M3L1` control/input/EEPROM registers, Bank B Backup RAM and `315-5881` Security RAM layout,
+(1.6, backward-compatible with 1.0 through 1.5 packages) defines the HPS LWH2F cursor bridge
+(`0x10440`), `M3L1` control/input/EEPROM registers, Bank B Backup RAM, `315-5881` Security RAM, and upper 32 MiB VROM window layout,
 and `FESM3R1` stream constants for Sega Model 3 Step 1.0, Step 1.5, Step 2.0, and Step 2.1 DE25-Nano
 cores. Minor version 1.1 adds `CFG` (`0xA8`, bit 0 `FesDe25Model3LoaderCfgStep15`),
 stepping values (`FesDe25Model3LoaderStepping10 = 0`, `FesDe25Model3LoaderStepping15 = 1`
@@ -156,6 +156,11 @@ Minor version 1.5 adds `FesDe25Model3LoaderCfgStep21 = 0x04`,
 `FesDe25Model3LoaderSecurityRamOffset = 0x01020000`, and
 `FesDe25Model3LoaderSecurityRamBytes = 0x00020000` for Step 2.1 and `315-5881`
 encrypted 32 MiB-VROM titles (*Virtua Striker 2 '98*, *Virtua Striker 2 '99.1* / *'99*).
+Minor version 1.6 adds `FesDe25Model3LoaderCfgVrom64 = 0x08`,
+`FesDe25Model3LoaderCfgSki = 0x10`, `FesDe25Model3LoaderBankBVromHiOffset = 0x20000000`,
+`FesDe25Model3LoaderBankBVromHiBytes = 0x02000000`, and input modes
+`FesDe25Model3LoaderInputModeAnalogGunStd = 7`, `Harley = 8`, `TwinStick = 9`,
+`Ski = 10`, and `MagTruck = 11` for 64 MiB-VROM non-MPEG Step 2.0 / 2.1 titles.
 Existing 1.0 packages remain valid for Step 1.0 streams (`stepping = 0`). It
 supplies matching C++ and Go constants; a package declares it as a required
 manifest interface alongside `fes.memory.hps-ddr` 1.0 and

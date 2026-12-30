@@ -344,6 +344,16 @@ func TestModel3AdmissionLoadInputAndPersistence(t *testing.T) {
 			InitSysP1: model3.AnalogGunInitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.AnalogGunInitAdcLo, InitAdcHi: model3.DefaultAdcHi,
 			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
 		}},
+		{"step20-vrom64", model3.Header{
+			Version: model3.Version, InputMode: model3.InputModeVF3, Stepping: model3.Stepping15,
+			InitSysP1: model3.VF3InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
+			Regions: []model3.Region{{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(payload))}},
+		}},
+		{"step20-ski", model3.Header{
+			Version: model3.Version, InputMode: model3.InputModeSki, Stepping: model3.Stepping15,
+			InitSysP1: model3.StdStep2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
+			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
+		}},
 	} {
 		hb, err := model3.EncodeHeader(tc.hdr)
 		if err != nil {
