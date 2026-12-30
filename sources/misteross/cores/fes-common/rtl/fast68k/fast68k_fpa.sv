@@ -54,7 +54,7 @@ module fast68k_fpa import fast68k_pkg::*; #(parameter int TAG = 8) (
         if (q.z || q.i) q.m = '0;
         if (op == P_INT && sp) begin                                 // the integer itself
             if (b.n) q.m = isz == 2'd0 ? 64'({b.m[63], 1'b1, b.m[61:56]}) : isz == 2'd1 ? 64'({b.m[63], 1'b1, b.m[61:48]}) : 64'({b.m[63], 1'b1, b.m[61:32]});
-            else if (b.i) q.m = 64'((isz == 2'd0 ? 32'h7F : isz == 2'd1 ? 32'h7FFF : 32'h7FFFFFFF) + 32'(b.s));
+            else if (b.i) q.m = (isz == 2'd0 ? 64'h7F : isz == 2'd1 ? 64'h7FFF : 64'h7FFFFFFF) + 64'(b.s);
         end
     end
     wire to_div = (op == P_DIV || op == P_SQRT) && !sp;
