@@ -28,6 +28,12 @@
 // 128-bit beat, pixel 0 in the low word. Each field is a frame of its own:
 // its width and height are the previous field's, so the first field after a
 // change is not sent. Interlaced pictures are sent a field at a time.
+// The MCD212 keeps 240 or 280 active lines in both fields; interlace adds
+// one blanked line after the even field's active window. This shell counts
+// lines from one active-window end to the next, so the extra line is
+// measured with the following field. Successive counts that differ by one
+// mark the capture interlaced. The longer count belongs to the odd field,
+// whose predecessor was the longer even field.
 //
 // The sound. cdi_490's two channels are held between its samples; the board
 // serializes them at 48 kHz, so 37.8 and 18.9 kHz ADPCM and the board's
@@ -76,6 +82,8 @@ module fes_cdi_core #(
     output reg  [9:0]   cap_frame_width = 10'd0,
     output reg  [9:0]   cap_frame_height = 10'd0,
     output reg  [7:0]   cap_frame_beats = 8'd0,
+    output reg          cap_frame_interlaced = 1'b0,
+    output reg          cap_frame_field = 1'b0,
     output wire signed [15:0] audio_left,
     output wire signed [15:0] audio_right,
     output wire         display_request,
@@ -288,8 +296,15 @@ module fes_cdi_core #(
     reg        hblank_q = 1'b1, vblank_q = 1'b1;
     reg [9:0]  x = 10'd0, y = 10'd0;
     reg [9:0]  width = 10'd0;
+    reg [9:0]  field_lines = 10'd0;
+    reg [9:0]  prev_field_lines = 10'd0;
+    reg        saw_field_lines = 1'b0;
     reg [95:0] pixels = 96'd0;
     wire       shown = pixel_ce && !hblank && !vblank;
+    wire       line_ended = hblank && !hblank_q;
+    wire [9:0] field_lines_now = line_ended ? field_lines + 10'd1 : field_lines;
+    wire       field_pair = saw_field_lines && ((field_lines_now == prev_field_lines + 10'd1) ||
+                                                (prev_field_lines == field_lines_now + 10'd1));
     always @(posedge clk) begin
         hblank_q <= hblank;
         vblank_q <= vblank;
@@ -298,6 +313,11 @@ module fes_cdi_core #(
         if (machine_reset) begin
             x <= 10'd0;
             y <= 10'd0;
+            field_lines <= 10'd0;
+            prev_field_lines <= 10'd0;
+            saw_field_lines <= 1'b0;
+            cap_frame_interlaced <= 1'b0;
+            cap_frame_field <= 1'b0;
         end else begin
             if (shown) begin
                 pixels <= {8'h00, red, green, blue, pixels[95:32]};
@@ -309,18 +329,40 @@ module fes_cdi_core #(
                     cap_line_data <= {8'h00, red, green, blue, pixels};
                 end
             end
-            if (hblank && !hblank_q && !vblank) begin
-                // A line has ended.
-                if (x != 10'd0) y <= y + 10'd1;
-                if (y == 10'd0) width <= x;
-                x <= 10'd0;
+            if (line_ended) begin
+                field_lines <= field_lines + 10'd1;
+                if (!vblank) begin
+                    // A shown line has ended.
+                    if (x != 10'd0) y <= y + 10'd1;
+                    if (y == 10'd0) width <= x;
+                    x <= 10'd0;
+                end
+            end
+            if (!vblank && vblank_q && cap_frame_interlaced) begin
+                // Next field starts: toggle published parity so the live
+                // capture of this field matches the field being scanned.
+                cap_frame_field <= ~cap_frame_field;
             end
             if (vblank && !vblank_q) begin
-                // A field has ended.
+                // A field has ended. Active height stays 240 or 280; the
+                // extra interlaced line is in blanking, so classify from
+                // the total line count.
                 cap_frame_done <= 1'b1;
                 cap_frame_width <= width;
                 cap_frame_height <= y;
                 cap_frame_beats <= width[9:2];
+                if (field_pair) begin
+                    cap_frame_interlaced <= 1'b1;
+                    // The count includes the previous field's trailing
+                    // blank line, so the longer count is the odd field.
+                    cap_frame_field <= field_lines_now > prev_field_lines;
+                end else if (saw_field_lines && field_lines_now == prev_field_lines) begin
+                    cap_frame_interlaced <= 1'b0;
+                    cap_frame_field <= 1'b0;
+                end
+                prev_field_lines <= field_lines_now;
+                saw_field_lines <= 1'b1;
+                field_lines <= 10'd0;
                 y <= 10'd0;
                 x <= 10'd0;
             end

@@ -29,6 +29,18 @@ type settingsStorageState struct {
 	// copies are the favourites kept on the card, nil on a host without
 	// network shares.
 	copies *hostclient.FavoriteCopies
+	// programs are the ZX81 programs SAVE kept, newest first.
+	programs []hostclient.SavedProgram
+	// deleting is the saved program being deleted, "" when none.
+	deleting string
+}
+
+// storageSavedRowPrefix starts a saved program's row ID; the rest is
+// "<game id>/<media id>".
+const storageSavedRowPrefix = "storage-saved-"
+
+func storageSavedRowID(program hostclient.SavedProgram) string {
+	return storageSavedRowPrefix + program.GameID + "/" + program.MediaID
 }
 
 // settingsStorageAvailableLocked lists Storage only where this launcher edits
@@ -73,6 +85,18 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 			Description: "Copies FES keeps itself: ROMs and disks you chose in a system's Set up, and saved programs. Games in your games folders are not counted here."},
 		{ID: "storage-unused", Label: "Files nothing uses", Value: unused,
 			Description: "Copies FES keeps that no game or system uses any more. A removes them; your games folders are not touched."},
+	}
+	for _, program := range st.programs {
+		id := storageSavedRowID(program)
+		value := fmt.Sprintf("%s  ·  %s", program.Machine, formatStorageSize(program.Size))
+		switch {
+		case st.deleting == id:
+			value = "deleting…"
+		case a.settingsConfirm == id:
+			value = a.padHintLocked("A again to delete it")
+		}
+		rows = append(rows, SettingsRow{ID: id, Label: program.Name, Value: value,
+			Description: "A program you saved on the " + program.Machine + " with SAVE. A deletes it, after you press A once more to confirm; the cassette list no longer offers it."})
 	}
 	if st.loaded && st.usage.DataPartition != nil && (st.usage.DataPartition.CanExpand || st.usage.DataPartition.BlockedReason != "") {
 		dp := st.usage.DataPartition
@@ -281,12 +305,14 @@ func (a *App) refreshSettingsStorageLocked() {
 		if got, err := client.FavoriteCopies(ctx); err == nil {
 			copies = &got
 		}
+		// A host without saved programs answers 404: no rows.
+		programs, _ := client.SavedPrograms(ctx)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.storage.gen != gen {
 			return
 		}
-		a.storage.page, a.storage.copies = page, copies
+		a.storage.page, a.storage.copies, a.storage.programs = page, copies, programs
 		a.storage.loading = false
 		if err != nil {
 			a.storage.failed = true
@@ -329,6 +355,59 @@ func (a *App) removeUnusedMediaLocked() {
 		}
 		a.storage.loaded, a.storage.failed, a.storage.usage = true, false, result.Storage
 		a.settingsStatus = fmt.Sprintf("Removed %s (%s). New imports reuse the space.", storageItems(result.DeletedObjects), formatStorageSize(result.DeletedBytes))
+		a.status = a.settingsStatus
+	}()
+}
+
+// deleteSavedProgramLocked asks once, then deletes the saved program on the
+// row: its cassette-list entry, and its file when nothing else uses it.
+func (a *App) deleteSavedProgramLocked(id string) {
+	st := &a.storage
+	if st.busy || st.expanding || st.deleting != "" || !a.settingsStorageAvailableLocked() {
+		return
+	}
+	var program hostclient.SavedProgram
+	found := false
+	for _, p := range st.programs {
+		if storageSavedRowID(p) == id {
+			program, found = p, true
+			break
+		}
+	}
+	if !found {
+		return
+	}
+	if a.settingsConfirm != id {
+		a.settingsConfirm = id
+		return
+	}
+	a.settingsConfirm = ""
+	st.deleting = id
+	st.gen++
+	gen, client, ctx := st.gen, a.client, a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		result, err := client.DeleteSavedProgram(ctx, program)
+		var programs []hostclient.SavedProgram
+		if err == nil {
+			programs, _ = client.SavedPrograms(ctx)
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.storage.deleting = ""
+		if a.storage.gen != gen {
+			return
+		}
+		if err != nil {
+			a.settingsStatus = "Couldn't delete " + program.Name + ". Stop play and retry."
+			a.status = a.settingsStatus
+			return
+		}
+		a.storage.loaded, a.storage.failed, a.storage.usage = true, false, result.Storage
+		a.storage.programs = programs
+		a.settingsStatus = "Deleted " + program.Name + "."
 		a.status = a.settingsStatus
 	}()
 }

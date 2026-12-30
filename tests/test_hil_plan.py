@@ -134,6 +134,14 @@ class HilPlanTest(unittest.TestCase):
                 mixed = planner.plan([path, 'image/buildroot/config'], texts={})
                 self.assertEqual(mixed['decision'], 'FULL_IMAGE')
 
+    def test_native_capture_reader_is_kit_software_overlay(self):
+        planner = hil_module()
+        row = planner.classify_path('scripts/pc386_native_capture_reader.c')
+        self.assertEqual(row['class'], 'overlay')
+        self.assertEqual(row['component'], 'kit-go+host')
+        self.assertEqual(planner.plan(['scripts/pc386_native_capture_reader.c'], texts={})['decision'],
+                         'OVERLAY kit-go+host')
+
     def test_unknown_ds_fixture_script_still_requires_image_checks(self):
         plan = hil_module().plan(['scripts/de25_nds_fixture_alt.py'], texts={})
         self.assertEqual(plan['decision'], 'FULL_IMAGE')

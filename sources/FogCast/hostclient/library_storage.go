@@ -3,6 +3,7 @@ package hostclient
 import (
 	"context"
 	"net/http"
+	"net/url"
 )
 
 // DataPartitionStatus reports whether the appliance data partition (FESDATA3)
@@ -69,6 +70,34 @@ func (c *Client) ExpandDataPartition(ctx context.Context) (DataPartitionExpandRe
 func (c *Client) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, error) {
 	var result UnusedMediaCleanup
 	err := c.libraryOperation().doJSON(ctx, http.MethodPost, "/api/v1/library/storage/unused-media/cleanup", nil, &result)
+	return result, err
+}
+
+// SavedProgram is a program the ZX81's SAVE kept on this host.
+type SavedProgram struct {
+	GameID    string `json:"game_id"`
+	MediaID   string `json:"media_id"`
+	Name      string `json:"name"`
+	Machine   string `json:"machine"`
+	Size      int64  `json:"size"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// SavedPrograms lists every saved ZX81 program, newest first.
+func (c *Client) SavedPrograms(ctx context.Context) ([]SavedProgram, error) {
+	var result struct {
+		Programs []SavedProgram `json:"programs"`
+	}
+	err := c.getJSON(ctx, "/api/v1/library/storage/zx81-saves", &result)
+	return result.Programs, err
+}
+
+// DeleteSavedProgram forgets one saved program and frees its file when
+// nothing else uses it.
+func (c *Client) DeleteSavedProgram(ctx context.Context, program SavedProgram) (UnusedMediaCleanup, error) {
+	var result UnusedMediaCleanup
+	path := "/api/v1/library/storage/zx81-saves/" + url.PathEscape(program.GameID) + "/" + url.PathEscape(program.MediaID)
+	err := c.libraryOperation().doJSON(ctx, http.MethodDelete, path, nil, &result)
 	return result, err
 }
 
