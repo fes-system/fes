@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Types of the fast 680x0: micro-operations, and what an opcode is before anything else is known about it.
 package fast68k_pkg;
+    // A number in the FPU has class bits, a biased exponent of 18 bits and 64 bits of significand with the top bit set, also for
+    // what is denormal in memory.
+    typedef struct packed {logic s, z, i, n; logic signed [17:0] e; logic [63:0] m;} fnum_t;      // zero, infinity, NaN
+    typedef enum logic [2:0] {P_ADD, P_MUL, P_PASS, P_DIV, P_SQRT, P_INT, P_CMP} fop_t;            // b is the source; ADD and CMP: a + b
     // The first 32 are done by the ALU in one clock. The others go to the unit beside it (fast68k_slow).
     typedef enum logic [5:0] {A_MOVE, A_ADD, A_SUB, A_CMP, A_AND, A_OR, A_EOR, A_NOT, A_NEG, A_EXTW, A_EXTL, A_EXTBL, A_SWAP,
         A_ASL, A_LSL, A_LSR, A_ASR, A_ROL, A_ROR, A_BTST, A_BCHG, A_BCLR, A_BSET, A_SCC, A_DBCC,

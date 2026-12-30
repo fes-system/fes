@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // fast68k_fpa for its test, with plain wires.
-module fpa_top import fast68k_fpa_pkg::*; (
+module fpa_top import fast68k_pkg::*; (
     input  logic clk, rst, start, input logic [2:0] op, input logic [1:0] prec, mode, isz, input logic keep, input logic [5:0] tag,
     input  logic [3:0] ak, bk, input logic signed [17:0] ae, be, input logic [63:0] am, bm,          // s z i n
     output logic ready, ready_div, done, output logic [3:0] rk, output logic signed [17:0] re, output logic [63:0] rm, output logic [5:0] exc, r_tag

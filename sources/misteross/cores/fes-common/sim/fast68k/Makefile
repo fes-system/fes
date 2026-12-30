@@ -96,10 +96,10 @@ float: $(SIM) $(IMAGES)/dense.bin
 	$(call runs,PLAIN,$(IMAGES)/float,,$(FPU)/compare.py)
 	$(call runs,PAGED_FPU,$(IMAGES)/float,$(IMAGES)/fast-paging.bin,$(FPU)/compare.py)
 
-$(BUILD)/fpa/Vfpa_top: $(addprefix $(RTL)/, fast68k_fpa.sv) fpa_top.sv fpa_tb.cpp
+$(BUILD)/fpa/Vfpa_top: $(addprefix $(RTL)/, fast68k_pkg.sv fast68k_fpa.sv) fpa_top.sv fpa_tb.cpp
 	@mkdir -p $(BUILD)
 	$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --x-assign unique --x-initial unique --no-timing -Wno-fatal -Wno-lint -Wno-style -Werror-UNOPTFLAT \
-		--top-module fpa_top -CFLAGS "-O2 -std=c++17" --Mdir $(BUILD)/fpa $(RTL)/fast68k_fpa.sv fpa_top.sv $(abspath fpa_tb.cpp) \
+		--top-module fpa_top -CFLAGS "-O2 -std=c++17" --Mdir $(BUILD)/fpa $(RTL)/fast68k_pkg.sv $(RTL)/fast68k_fpa.sv fpa_top.sv $(abspath fpa_tb.cpp) \
 		> $(BUILD)/fpa.log || { tail -40 $(BUILD)/fpa.log; exit 1; }
 fpa: $(BUILD)/fpa/Vfpa_top $(IMAGES)/dense.bin
 	$< $(IMAGES)/fpa.txt

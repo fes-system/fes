@@ -5,15 +5,7 @@
 // Multiplication has its product after stage 5. An operation may start in every clock in which `ready` is high; division and
 // square root also want `ready_div`. A result that turns out to be denormal goes through a second time with the right shift, and
 // a third time to be normalised if it is for a register. So results can come out of order: `tag` says whose they are.
-//
-// A number has a sign, class bits, a biased exponent of 18 bits and 64 bits of significand with the top bit set, also for
-// what is denormal in memory.
-package fast68k_fpa_pkg;
-    typedef struct packed {logic s, z, i, n; logic signed [17:0] e; logic [63:0] m;} fnum_t;      // zero, infinity, NaN
-    typedef enum logic [2:0] {P_ADD, P_MUL, P_PASS, P_DIV, P_SQRT, P_INT, P_CMP} fop_t;            // b is the source; ADD and CMP: a + b
-endpackage
-
-module fast68k_fpa import fast68k_fpa_pkg::*; #(parameter int TAG = 8) (
+module fast68k_fpa import fast68k_pkg::*; #(parameter int TAG = 8) (
     input  logic        clk, rst,
     input  logic        start, input fop_t op,
     input  logic [1:0]  prec, mode,                                  // 0 extended, 1 single, 2 double; nearest, zero, down, up

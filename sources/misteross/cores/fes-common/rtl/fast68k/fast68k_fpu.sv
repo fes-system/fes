@@ -8,7 +8,7 @@
 //
 // With an exception enabled in FPCR one instruction runs at a time (serial), and the next one takes the exception (pend). An
 // instruction left to software is only captured, for the state frame that the 68040's support library reads.
-module fast68k_fpu import fast68k_pkg::*, fast68k_fpa_pkg::*; (
+module fast68k_fpu import fast68k_pkg::*; (
     input  logic        clk, rst,
     input  logic        p_v, input fk_t p_k, input logic [19:0] p_i, input logic [31:0] p_d, input logic [31:1] p_pc,
     input  logic        start, input logic [19:0] g_i, output logic done, output logic [31:0] res, output logic trap,
