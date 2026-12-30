@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -321,6 +323,61 @@ func TestGamesPlacesRefuseWhatIsNoFolder(t *testing.T) {
 	f.want([]string{"NES=nes"}, []string{"nes:Mario", "nes:b"})
 	if list, _ := f.ListGamesPlaces(); len(list.Places) != 1 || list.Places[0].Path != f.drive {
 		t.Fatalf("places = %+v", list)
+	}
+}
+
+// A folder picked on a share or drive that is gone by then is kept, and
+// read once it is back.
+func TestGamesPlacesKeepAFolderPickedOnAShareThatIsGone(t *testing.T) {
+	retry := placeRetry
+	placeRetry = 20 * time.Millisecond
+	f := newPlacesFixture(t, "NES/Mario.nes")
+	t.Cleanup(func() { _ = f.Service.Close(); placeRetry = retry })
+	folder := filepath.Join(f.drive, "Games")
+	var mounted atomic.Bool
+	f.gamesPlaces.remote = func(path string) (bool, bool) { return insideFolder(f.drive, path), mounted.Load() }
+
+	if _, err := f.AddGamesPlace(filepath.Join(t.TempDir(), "gone")); !errors.Is(err, ErrGamesPlace) {
+		t.Errorf("a folder on no share: %v", err)
+	}
+	mounted.Store(true)
+	if _, err := f.AddGamesPlace(folder); !errors.Is(err, ErrGamesPlace) {
+		t.Errorf("a folder that is not on the mounted share: %v", err)
+	}
+	mounted.Store(false)
+	f.add(folder)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		list, err := f.ListGamesPlaces()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Places) == 1 && list.Places[0].Path == folder && list.Places[0].State == "offline" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("places = %+v", list.Places)
+		}
+	}
+	f.write("Games/SNES/Zelda.sfc")
+	mounted.Store(true)
+	f.want([]string{"Games/SNES=snes"}, []string{"snes:Zelda"})
+}
+
+// What a look at a folder on a mounted share answers says if it is gone.
+func TestAGamesPlaceIsAwayWhenItsShareCannotBeRead(t *testing.T) {
+	for _, test := range []struct {
+		remembered, mounted bool
+		err                 error
+		away                bool
+	}{
+		{true, true, syscall.EIO, true}, {true, true, syscall.ENOTCONN, true}, {true, false, syscall.ENOENT, true},
+		{true, true, syscall.ENOENT, false}, {true, true, syscall.EACCES, false}, {true, true, syscall.ENOTDIR, false},
+		{false, false, syscall.EIO, false},
+	} {
+		p := &gamesPlaces{remote: func(string) (bool, bool) { return test.remembered, test.mounted }}
+		if got := p.away("/share/Games", &os.PathError{Op: "stat", Path: "/share/Games", Err: test.err}); got != test.away {
+			t.Errorf("%+v: away = %v", test, got)
+		}
 	}
 }
 

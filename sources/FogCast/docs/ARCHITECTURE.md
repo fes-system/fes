@@ -7513,7 +7513,8 @@ modules as rows of `0`/`1` for the room to draw. The room shows three cards
 (the games page with its QR code, address, PIN and the games found so far;
 the found file servers and added shares; the USB drives), a folder picker
 that makes the picked folder a games place (a system's folder picked for
-Change folder is saved as it is), a button for the first folder in `offers`,
+Change folder is saved as it is; one on a remembered share or drive that is
+away is kept and read once it is back), a button for the first folder in `offers`,
 on-screen keys for a share's address or login, a screen with the files seen
 and games found so far (Continue and B both leave FES to it), and a Found screen of games per
 system marked Ready or Needs the core, with what FES could not use and why.
