@@ -32,6 +32,9 @@ const (
 	CaptureStrideWordsIndex8 = 200
 	CaptureStrideWordsBGR888 = 600
 
+	NDSWidth  = 256
+	NDSHeight = 192
+
 	CaptureMagicBGRX   uint32 = 0x31435646 // "FVC1"
 	CaptureMagicRGB565 uint32 = 0x36355646 // "FV56"
 	CaptureMagicIndex8 uint32 = 0x31495646 // "FVI1"
@@ -261,15 +264,25 @@ type CapturedFrame struct {
 	RGB24         []byte
 }
 
+// NDSLayout selects dual-panel DS LCD arrangement for CPU-HDMI presentation and auto capture.
+type NDSLayout uint8
+
+const (
+	NDSLayoutNone NDSLayout = iota
+	NDSLayoutStacked
+	NDSLayoutSideBySide
+)
+
 // Config configures CpuHdmiWorker capture polling, scaling, and scanout pacing.
 type Config struct {
-	Mode     PresentMode
-	Scale    ScaleMode
-	CRT      CRTMode
-	Stripes  uint32
-	PollUS   uint32
-	CPU      int
-	Realtime bool
+	Mode      PresentMode
+	Scale     ScaleMode
+	CRT       CRTMode
+	Stripes   uint32
+	PollUS    uint32
+	CPU       int
+	Realtime  bool
+	NDSLayout NDSLayout
 }
 
 // DefaultConfig returns the default production CPU-HDMI runtime settings.
@@ -295,6 +308,13 @@ func (c Config) normalized() Config {
 	}
 	if out.PollUS == 0 {
 		out.PollUS = 250
+	}
+	if out.NDSLayout != NDSLayoutNone {
+		// Keep both panels as complete nearest-neighbor captures without blending across their seam.
+		out.Mode = ModeFrame
+		out.Scale = ScaleNearest
+		out.CRT = CRTNone
+		out.Stripes = 1
 	}
 	return out
 }
@@ -324,6 +344,8 @@ func ProgrammingPicture(coreID string) image.Rectangle {
 		// 2× PAL's 384×272 raster. Keep the same keyboard position for
 		// 384×247 NTSC and let the vertical filter fit the full frame.
 		return image.Rect(256, 0, 1024, 544)
+	case "fes.nds":
+		return image.Rect(400, 0, 880, 720)
 	}
 	return image.Rectangle{}
 }
@@ -331,7 +353,7 @@ func ProgrammingPicture(coreID string) image.Rectangle {
 func (v *OverlayView) picture() image.Rectangle {
 	if v != nil && v.Pixels != 0 {
 		switch v.Picture {
-		case ProgrammingPicture("fes.spectrum"), ProgrammingPicture("fes.zx81"), ProgrammingPicture("fes.c64"):
+		case ProgrammingPicture("fes.spectrum"), ProgrammingPicture("fes.zx81"), ProgrammingPicture("fes.c64"), ProgrammingPicture("fes.nds"), image.Rect(160, 180, 1120, 540):
 			return v.Picture
 		}
 	}

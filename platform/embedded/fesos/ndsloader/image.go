@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package ndsloader
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+
+	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+)
+
+const (
+	bios7Offset = int(cg.FesDe25NdsLoaderBios7Base - cg.FesDe25NdsLoaderRamBase)
+	bios9Offset = int(cg.FesDe25NdsLoaderBios9Base - cg.FesDe25NdsLoaderRamBase)
+	ramImageLen = bios9Offset + int(cg.FesDe25NdsLoaderBios9Bytes)
+)
+
+// SaveKind maps a backup byte capacity to the loader's media selector code.
+func SaveKind(capacity uint32) (uint32, error) {
+	switch capacity {
+	case 512:
+		return cg.FesDe25NdsLoaderSaveKind512, nil
+	case 8192:
+		return cg.FesDe25NdsLoaderSaveKind8192, nil
+	case 65536:
+		return cg.FesDe25NdsLoaderSaveKind65536, nil
+	case 262144:
+		return cg.FesDe25NdsLoaderSaveKind262144, nil
+	case 524288:
+		return cg.FesDe25NdsLoaderSaveKind524288, nil
+	case 1048576:
+		return cg.FesDe25NdsLoaderSaveKind1048576, nil
+	default:
+		return 0, fmt.Errorf("ndsloader: unsupported backup size %d", capacity)
+	}
+}
+
+type touchAxis struct {
+	adc1, adc2     int
+	pixel1, pixel2 int
+}
+
+// BootImage holds the direct-entry RAM/BIOS staging buffer and calibrated ADC tables.
+type BootImage struct {
+	RAM  []byte
+	ADCX [Width]uint16
+	ADCY [Height]uint16
+}
+
+func readWord(data []byte, at int) uint32 {
+	return binary.LittleEndian.Uint32(data[at : at+4])
+}
+
+func storeWord(data []byte, at int, value uint32, lanes uint) {
+	for i := uint(0); i < 4; i++ {
+		if (lanes>>i)&1 != 0 {
+			data[at+int(i)] = byte(value >> (8 * i))
+		}
+	}
+}
+
+// ValidateHeader verifies NTR header bounds, executable entry ranges, and non-overlap.
+func ValidateHeader(header []byte, size int64) error {
+	if len(header) < int(cg.FesDe25NdsLoaderCardMinBytes) || size < int64(cg.FesDe25NdsLoaderCardMinBytes) {
+		return errors.New("ndsloader: short NTR header")
+	}
+	if size > int64(cg.FesDe25NdsLoaderCardMaxBytes) {
+		return errors.New("ndsloader: image larger than 512 MiB")
+	}
+	a9Start, a9End, err := programRange(header, uint64(size), 0x20, false)
+	if err != nil {
+		return err
+	}
+	a7Start, a7End, err := programRange(header, uint64(size), 0x30, true)
+	if err != nil {
+		return err
+	}
+	if a9End > a7Start && a7End > a9Start {
+		return errors.New("ndsloader: overlapping ARM9/ARM7 programs")
+	}
+	return nil
+}
+
+func programRange(rom []byte, size uint64, field int, sub bool) (uint64, uint64, error) {
+	at := uint64(readWord(rom, field))
+	pc := uint64(readWord(rom, field+4))
+	dest := uint64(readWord(rom, field+8))
+	n := uint64(readWord(rom, field+12))
+	if at < 512 || at > size || n == 0 || n > size-at {
+		return 0, 0, errors.New("ndsloader: bad program extent")
+	}
+	width := uint64(4)
+	if pc&1 != 0 {
+		width = 2
+	}
+	if dest&3 != 0 || (pc&2 != 0 && width != 2) || (pc&^1) < dest || (pc&^1)+width > dest+n {
+		return 0, 0, errors.New("ndsloader: invalid executable entry")
+	}
+	if (dest >> 24) == 2 {
+		off := dest & 0x3fffff
+		if off >= 0x3ff800 || n > 0x3ff800-off {
+			return 0, 0, errors.New("ndsloader: main RAM segment exceeds usable RAM")
+		}
+		return off, off + n, nil
+	}
+	if !sub || dest < 0x037f8000 || dest >= 0x03810000 || n > 0x03810000-dest {
+		return 0, 0, errors.New("ndsloader: unsupported load address")
+	}
+	return 0x400000, 0x418000, nil
+}
+
+func readExactAt(r io.ReaderAt, off int64, dst []byte) error {
+	if len(dst) == 0 {
+		return nil
+	}
+	n, err := r.ReadAt(dst, off)
+	if err != nil && !(err == io.EOF && n == len(dst)) {
+		return err
+	}
+	if n != len(dst) {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func userSettingsGeneration(data []byte, base int) int {
+	record := readWord(data, base+0x70)
+	counter := int(record & 0xffff)
+	if counter > 127 {
+		return -1
+	}
+	var crc uint16 = 0xffff
+	for i := 0; i < 0x70; i++ {
+		crc ^= uint16(data[base+i])
+		for bit := 0; bit < 8; bit++ {
+			if crc&1 != 0 {
+				crc = (crc >> 1) ^ 0xa001
+			} else {
+				crc >>= 1
+			}
+		}
+	}
+	if crc == uint16(record>>16) {
+		return counter
+	}
+	return -1
+}
+
+func (b *BootImage) defaultProfile() {
+	for i := 0; i < 0x70; i++ {
+		b.RAM[0x3ffc80+i] = 0
+	}
+	storeWord(b.RAM, 0x3ffc80, 0x01000005, 15)
+	storeWord(b.RAM, 0x3ffc84, 0x00460001, 15)
+	storeWord(b.RAM, 0x3ffc88, 0x00530045, 15)
+	b.RAM[0x3ffc9a] = 3
+	storeWord(b.RAM, 0x3ffcd8, 0x01000100, 15)
+	storeWord(b.RAM, 0x3ffcdc, 0x0ee40101, 15)
+	storeWord(b.RAM, 0x3ffce0, 0xbfff0e5c, 15)
+	b.RAM[0x3ffce4] = 1
+	b.captureCalibration()
+}
+
+func (b *BootImage) applyFirmwareProfile(firmware []byte) error {
+	if len(firmware) != int(cg.FesDe25NdsLoaderFirmwareBytes) {
+		return errors.New("ndsloader: expected 256 KiB DS firmware")
+	}
+	base := int(readWord(firmware, 0x20)&0xffff) * 8
+	if base+0x174 > len(firmware) {
+		return errors.New("ndsloader: invalid user profile location")
+	}
+	storeWord(b.RAM, 0x3ff868, uint32(base), 15)
+	storeWord(b.RAM, 0x3ff874, readWord(firmware, 0x26), 3)
+	first := userSettingsGeneration(firmware, base)
+	second := userSettingsGeneration(firmware, base+256)
+	bad := first < 0 && second < 0
+	if bad {
+		storeWord(b.RAM, 0x3ff864, 1, 15)
+		b.defaultProfile()
+		return nil
+	}
+	storeWord(b.RAM, 0x3ff864, 0, 15)
+	if first < 0 || second == ((first+1)&127) {
+		base += 256
+	}
+	copy(b.RAM[0x3ffc80:0x3ffc80+0x70], firmware[base:base+0x70])
+	b.captureCalibration()
+	return nil
+}
+
+func (b *BootImage) captureCalibration() {
+	const base = 0x3ffcd8
+	var axes [2]touchAxis
+	for i := 0; i < 2; i++ {
+		axes[i] = touchAxis{
+			adc1:   int(readWord(b.RAM, base+2*i) & 4095),
+			adc2:   int(readWord(b.RAM, base+6+2*i) & 4095),
+			pixel1: int(b.RAM[base+4+i]) - 1,
+			pixel2: int(b.RAM[base+10+i]) - 1,
+		}
+	}
+	calc := func(axis int, c touchAxis, pixel int) uint16 {
+		if c.pixel1 == c.pixel2 {
+			scale := 14
+			if axis == 1 {
+				scale = 18
+			}
+			v := 256 + pixel*scale
+			if v < 0 {
+				return 0
+			}
+			if v > 4095 {
+				return 4095
+			}
+			return uint16(v)
+		}
+		raw := c.adc1 + (pixel-c.pixel1)*(c.adc2-c.adc1)/(c.pixel2-c.pixel1)
+		if raw < 0 {
+			return 0
+		}
+		if raw > 4095 {
+			return 4095
+		}
+		return uint16(raw)
+	}
+	for x := 0; x < Width; x++ {
+		b.ADCX[x] = calc(0, axes[0], x)
+	}
+	for y := 0; y < Height; y++ {
+		b.ADCY[y] = calc(1, axes[1], y)
+	}
+}
+
+// BuildBootImage constructs the direct-entry DS RAM/BIOS image and calibrated ADC tables.
+// Optional firmware, bios7, and bios9 may be empty for direct boot.
+func BuildBootImage(card io.ReaderAt, size int64, firmware, bios7, bios9 []byte) (*BootImage, error) {
+	if card == nil {
+		return nil, errors.New("ndsloader: missing card reader")
+	}
+	if size < int64(cg.FesDe25NdsLoaderCardMinBytes) {
+		return nil, errors.New("ndsloader: short NTR header")
+	}
+	if size > int64(cg.FesDe25NdsLoaderCardMaxBytes) {
+		return nil, errors.New("ndsloader: image larger than 512 MiB")
+	}
+	var rom [512]byte
+	if err := readExactAt(card, 0, rom[:]); err != nil {
+		return nil, err
+	}
+	if err := ValidateHeader(rom[:], size); err != nil {
+		return nil, err
+	}
+	img := &BootImage{RAM: make([]byte, ramImageLen)}
+	for _, field := range []int{0x20, 0x30} {
+		at := int64(readWord(rom[:], field))
+		dest := readWord(rom[:], field+8)
+		n := int(readWord(rom[:], field+12))
+		if (dest >> 24) == 2 {
+			off := int(dest & 0x3fffff)
+			if err := readExactAt(card, at, img.RAM[off:off+n]); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if dest < 0x03800000 {
+			shared := int(0x03800000 - dest)
+			if shared > n {
+				shared = n
+			}
+			off := 0x410000 + int(dest&0x7fff)
+			if err := readExactAt(card, at, img.RAM[off:off+shared]); err != nil {
+				return nil, err
+			}
+			at += int64(shared)
+			dest += uint32(shared)
+			n -= shared
+		}
+		if n > 0 {
+			off := 0x400000 + int(dest&65535)
+			if err := readExactAt(card, at, img.RAM[off:off+n]); err != nil {
+				return nil, err
+			}
+		}
+	}
+	copy(img.RAM[0x3ffe00:0x3ffe00+0x170], rom[:0x170])
+	copy(img.RAM[0x3ff900:0x3ff900+len(boot9)], boot9[:])
+	copy(img.RAM[0x3ffa00:0x3ffa00+len(boot7)], boot7[:])
+	storeWord(img.RAM, 0x3ffc40, 1, 3)
+
+	exponent := rom[0x14]
+	mib := uint64(8)
+	if exponent >= 6 && exponent <= 12 {
+		mib = uint64(1) << (exponent - 3)
+	}
+	for (mib << 20) < uint64(size) {
+		mib *= 2
+	}
+	code := mib - 1
+	if mib > 128 {
+		code = 0x100 - mib/256
+	}
+	chipID := uint32((code << 8) | 0xc2)
+	idWord := (readWord(rom[:], 0x6c) << 16) | (readWord(rom[:], 0x15c) >> 16)
+	for _, base := range []int{0x3ff800, 0x3ffc00} {
+		storeWord(img.RAM, base, chipID, 15)
+		storeWord(img.RAM, base+4, chipID, 15)
+		storeWord(img.RAM, base+8, idWord, 15)
+	}
+	storeWord(img.RAM, 0x3ff860, readWord(rom[:], 0x38), 15)
+	storeWord(img.RAM, 0x3ff868, 0x3fe00, 15)
+	storeWord(img.RAM, 0x3ff880, 7, 15)
+	storeWord(img.RAM, 0x3ff884, 6, 15)
+	img.defaultProfile()
+
+	if len(bios7) > 0 {
+		if len(bios7) != int(cg.FesDe25NdsLoaderBios7Bytes) {
+			return nil, errors.New("ndsloader: wrong ARM7 BIOS size")
+		}
+		copy(img.RAM[bios7Offset:bios7Offset+len(bios7)], bios7)
+	}
+	if len(bios9) > 0 {
+		if len(bios9) != int(cg.FesDe25NdsLoaderBios9Bytes) {
+			return nil, errors.New("ndsloader: wrong ARM9 BIOS size")
+		}
+		copy(img.RAM[bios9Offset:bios9Offset+len(bios9)], bios9)
+	}
+	if len(firmware) > 0 {
+		if err := img.applyFirmwareProfile(firmware); err != nil {
+			return nil, err
+		}
+	}
+	return img, nil
+}

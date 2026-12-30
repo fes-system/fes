@@ -361,3 +361,52 @@ func TestCaptureFrameDisplaySequenceMatchesPublishedFrame(t *testing.T) {
 		})
 	}
 }
+
+func TestNDSStackedCaptureAndPictureRect(t *testing.T) {
+	// Verify config normalization enforces frame+nearest+crtNone+stripes=1.
+	cfg := Config{Mode: ModeBeam, Scale: ScaleBilinear, CRT: CRTFull, Stripes: 8, NDSLayout: NDSLayoutStacked}.normalized()
+	if cfg.Mode != ModeFrame || cfg.Scale != ScaleNearest || cfg.CRT != CRTNone || cfg.Stripes != 1 {
+		t.Fatalf("normalized NDS config = %+v", cfg)
+	}
+
+	// Verify stackNDSPanelsRGB24 splits 512x192 into stacked 256x384.
+	raw := CapturedFrame{
+		Source:        "raw",
+		CaptureFormat: "fv56",
+		Width:         2 * NDSWidth,
+		Height:        NDSHeight,
+		Stride:        2 * NDSWidth * 3,
+		Sequence:      7,
+		RGB24:         make([]byte, 2*NDSWidth*NDSHeight*3),
+	}
+	for y := 0; y < NDSHeight; y++ {
+		topOff := y * int(raw.Stride)
+		raw.RGB24[topOff], raw.RGB24[topOff+1], raw.RGB24[topOff+2] = 0xAA, 0x11, 0x22
+		botOff := topOff + NDSWidth*3
+		raw.RGB24[botOff], raw.RGB24[botOff+1], raw.RGB24[botOff+2] = 0x33, 0xBB, 0xCC
+	}
+	stacked := stackNDSPanelsRGB24(raw)
+	if stacked.Width != NDSWidth || stacked.Height != 2*NDSHeight || stacked.Stride != NDSWidth*3 || stacked.Sequence != 7 {
+		t.Fatalf("stacked meta mismatch: %+v", stacked)
+	}
+	if stacked.RGB24[0] != 0xAA || stacked.RGB24[1] != 0x11 || stacked.RGB24[2] != 0x22 {
+		t.Fatalf("top panel origin mismatch: %x", stacked.RGB24[:3])
+	}
+	botStart := NDSHeight * NDSWidth * 3
+	if stacked.RGB24[botStart] != 0x33 || stacked.RGB24[botStart+1] != 0xBB || stacked.RGB24[botStart+2] != 0xCC {
+		t.Fatalf("bottom panel origin mismatch: %x", stacked.RGB24[botStart:botStart+3])
+	}
+
+	var w Worker
+	if got := w.Picture(); got.Dx() != PictureWidth || got.Dy() != PictureHeight {
+		t.Fatalf("default Picture() = %v", got)
+	}
+	w.ndsLayout.Store(uint32(NDSLayoutStacked))
+	if got := w.Picture(); got.Min.X != 400 || got.Min.Y != 0 || got.Max.X != 880 || got.Max.Y != 720 {
+		t.Fatalf("stacked Picture() = %v", got)
+	}
+	w.ndsLayout.Store(uint32(NDSLayoutSideBySide))
+	if got := w.Picture(); got.Min.X != 160 || got.Min.Y != 180 || got.Max.X != 1120 || got.Max.Y != 540 {
+		t.Fatalf("side-by-side Picture() = %v", got)
+	}
+}
