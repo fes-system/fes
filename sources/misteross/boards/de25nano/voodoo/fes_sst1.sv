@@ -13,7 +13,7 @@ module fes_sst1 (
     output logic fault,
     output logic [23:0] fault_addr,
     output logic mem_valid, mem_read,
-    input  logic mem_ready, write_ready, mem_idle, mem_rvalid,
+    input  logic read_ready, write_ready, mem_idle, mem_rvalid,
     input  logic [255:0] mem_rdata,
     output logic [22:5] mem_addr,
     output logic [255:0] mem_data,
@@ -269,7 +269,7 @@ module fes_sst1 (
     end
     assign take = staged || collect || (issue && !stage && (!upload || unsupported));
     always_ff @(posedge clk) begin
-        if (reset || (posting && mem_ready)) begin
+        if (reset || (posting && write_ready)) begin
             upload_be <= 0;
             held <= 0;
         end else if (posting) held <= 1;
@@ -513,8 +513,8 @@ module fes_sst1 (
         .vx, .vy, .colour, .dc_dx, .dc_dy, .flat_rgb((is_clear || use_color1) ? color1 :
             sense ? 24'h000001 : color0), .depth,
         .bias, .alpha_from_color0, .alpha0,
-        .z_plane, .w_plane, .alpha_plane, .w_test, .bottom_origin, .z_test, .z_function, .tex, .invalidate(posting && mem_ready), .busy(rendering),
-        .mem_valid(draw_valid), .mem_read(draw_read), .mem_ready, .write_ready, .mem_idle,
+        .z_plane, .w_plane, .alpha_plane, .w_test, .bottom_origin, .z_test, .z_function, .tex, .invalidate(posting && write_ready), .busy(rendering),
+        .mem_valid(draw_valid), .mem_read(draw_read), .read_ready, .write_ready, .mem_idle,
         .mem_rvalid, .mem_rdata, .mem_addr(draw_addr), .mem_data(draw_data), .mem_be(draw_be)
     );
 endmodule

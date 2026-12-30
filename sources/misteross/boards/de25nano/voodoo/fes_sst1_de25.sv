@@ -23,7 +23,7 @@ module fes_sst1_de25 #(
     input  logic [1:0] bresp, rresp,
     input  logic [255:0] rdata
 );
-    logic mem_valid, mem_read, mem_ready, write_ready, mem_idle, mem_rvalid, input_ready;
+    logic mem_valid, mem_read, mem_ready, read_ready, write_ready, mem_idle, mem_rvalid, input_ready;
     logic [22:5] mem_addr;
     logic [255:0] mem_data;
     logic [31:0] mem_be;
@@ -32,7 +32,7 @@ module fes_sst1_de25 #(
     fes_sst1 card (
         .clk, .reset, .vblank, .front_request, .front_grant, .host_valid(host_valid && running), .host_ready(input_ready),
         .host_addr, .host_data, .status, .fault, .fault_addr, .mem_valid, .mem_read,
-        .mem_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdata(rdata), .mem_addr, .mem_data, .mem_be
+        .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdata(rdata), .mem_addr, .mem_data, .mem_be
     );
 
     // Each accepted write consumes a credit until its B response, including
@@ -65,7 +65,8 @@ module fes_sst1_de25 #(
     // Give the rasterizer independent write credit. A read decision
     // must not feed back through mem_ready into every plane register.
     assign write_ready = memory_ready && !mem_fault && !read_busy && space;
-    assign mem_ready = mem_read ? memory_ready && !mem_fault && !read_busy && writes == 0 : write_ready;
+    assign read_ready = memory_ready && !mem_fault && !read_busy && writes == 0;
+    assign mem_ready = mem_read ? read_ready : write_ready;
     wire push = mem_valid && mem_ready && !mem_read;
     wire retire = bvalid && bready;
     wire response = rvalid && rready;

@@ -20,7 +20,7 @@ module fes_sst1_raster (
     input  logic invalidate,
     output logic busy,
     output logic mem_valid, mem_read,
-    input  logic mem_ready, write_ready, mem_idle, mem_rvalid,
+    input  logic read_ready, write_ready, mem_idle, mem_rvalid,
     input  logic [255:0] mem_rdata,
     output logic [22:5] mem_addr,
     output logic [255:0] mem_data,
@@ -112,7 +112,7 @@ module fes_sst1_raster (
             tracked <= x0 == 0 && x1 == 640 && y0 == 0 && y1 == 480;
             clear_depth <= depth;
         end
-        if (wr_valid && mem_ready && wr_addr >= z_base)
+        if (wr_valid && write_ready && wr_addr >= z_base)
             cleared[write_index] <= fill;
         if (state == SCAN) begin
             lookup_tag <= z_beat;
@@ -123,6 +123,7 @@ module fes_sst1_raster (
     always_ff @(posedge clk) lookup_valid <= !reset && state == SCAN;
     wire checked_z = lookup_valid && lookup_tag == z_beat;
     wire cleared_z = tracked && checked_z && fresh;
+    logic retire, reject, skip_colour;
     logic fast_busy, fast_valid, fast_ready, fast_request, projectable;
     logic [43:0] denom, s_fixed, t_fixed;
     logic [16:0] fast_address;
@@ -172,7 +173,7 @@ module fes_sst1_raster (
             z_cached <= 1;
             z_tag <= z_beat;
             z_data <= {16{clear_depth}};
-        end else if (z_read && mem_ready) begin
+        end else if (z_read && read_ready) begin
             z_cached <= 0; // New tag is not valid until its response arrives.
             z_tag <= z_beat;
             z_wait <= 1;
@@ -201,10 +202,10 @@ module fes_sst1_raster (
         .clk, .reset, .start, .invalidate, .multiply(state == MULTIPLY), .load(state == LOAD),
         .advance(scan), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
         .tex, .colour(flat_rgb), .iter_rgb(constant_rgb ? flat_rgb : iter_rgb),
-        .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !fast && !fast_busy && !wr_valid && mem_idle),
+        .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !fast && !fast_busy && !retire && !wr_valid && mem_idle),
         .projectable, .denom, .s_fixed, .t_fixed,
         .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent, .keyed,
-        .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(mem_ready),
+        .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(read_ready),
         .rd_rvalid(mem_rvalid && !z_wait), .rd_data(mem_rdata)
     );
     for (genvar n = 0; n < 3; n++) begin : g_planes
@@ -249,15 +250,27 @@ module fes_sst1_raster (
         .shade(!tex.modulate ? 24'hffffff : tex.shade_rgb ? iter_rgb : flat_rgb),
         .palette_rgb(tex.palette_rgb), .palette_write(tex.palette_write), .palette_index(tex.palette_index),
         .pixel(token), .busy(fast_busy), .ready(fast_ready), .valid(fast_valid),
-        .request(fast_request), .address(fast_address), .accepted(fast_read && mem_ready),
+        .request(fast_request), .address(fast_address), .accepted(fast_read && read_ready),
         .response(mem_rvalid && !z_wait), .data(mem_rdata), .result(delayed),
         .texel(fast_texel), .rgb(fast_rgb)
     );
-    wire fes_sst1_pkg::pixel_t out_pixel = fast_valid ? delayed : token;
-    wire retire = fast_valid || (scan && !fast);
-    wire reject = fast_valid ? tex.chroma && fast_texel == tex.key : keyed;
-    wire [23:0] shaded = fast_valid ? fast_rgb : combine_pixel ? texture_rgb :
-                         constant_rgb ? flat_rgb : iter_rgb;
+    // Register the selected pixel before expanding the lane into two
+    // 256-bit beats. Hold it over a stalled write or a second depth beat.
+    // The serial sampler waits for this slot to drain before reading
+    // destination colour, just as it waits for outstanding writes.
+    fes_sst1_pkg::pixel_t out_pixel;
+    logic [23:0] shaded;
+    always_ff @(posedge clk) begin
+        if (reset) retire <= 0;
+        else if (advance) begin
+            retire <= fast_valid || (scan && !fast);
+            out_pixel <= fast_valid ? delayed : token;
+            reject <= fast_valid ? tex.chroma && fast_texel == tex.key : keyed;
+            skip_colour <= combine_pixel && transparent;
+            shaded <= fast_valid ? fast_rgb : combine_pixel ? texture_rgb :
+                      constant_rgb ? flat_rgb : iter_rgb;
+        end
+    end
     wire [15:0] out_z = out_pixel.beat - colour_base + z_base;
 
     // Ordered 4x4 RGB565 quantisation. Keep black and white exact.
@@ -291,7 +304,7 @@ module fes_sst1_raster (
         if (out_pixel.emit_pixel && !reject) begin
             with_z[16*out_pixel.lane +: 16] = out_pixel.depth;
             with_z_enable[2*out_pixel.lane +: 2] = 2'b11;
-            if (!(combine_pixel && transparent)) begin
+            if (!skip_colour) begin
                 with_pixel[16*out_pixel.lane +: 16] = rgb565(shaded,dither,out_pixel.lane[1:0],out_pixel.row);
                 with_enable[2*out_pixel.lane +: 2] = 2'b11;
             end
@@ -307,7 +320,7 @@ module fes_sst1_raster (
             state <= IDLE;
             wr_valid <= 0;
             z_pending <= 0;
-        end else if (z_pending && mem_ready) begin
+        end else if (z_pending && write_ready) begin
             // Zero source alpha may leave colour unchanged while updating
             // depth. Retain the independent depth strobes across stalls.
             wr_be <= z_write_be;
@@ -368,7 +381,7 @@ module fes_sst1_raster (
                         end
                     end else x <= x + step;
                 end
-                DRAIN: if (!fast_busy && !mem_valid && mem_idle) state <= IDLE;
+                DRAIN: if (!fast_busy && !retire && !mem_valid && mem_idle) state <= IDLE;
                 default: state <= IDLE;
             endcase
         end
