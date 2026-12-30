@@ -14,8 +14,8 @@ import (
 // Bind the private aperture to the timing-admitted development image.
 // Earlier fes.voodoo packages have no feed slave.
 const (
-	BridgePackage = "d36b3c9234445c5ba8d74c7eeb5e87adfdb2b7af6b56160cb9ccb5f5b40768c0"
-	BridgeBuild   = "e9da0b0af23de61575535ef0828965ed"
+	BridgePackage = "a0413460345ad30353349b8630e8c96b133bbad9a31d14f4615b8363a031985c"
+	BridgeBuild   = "16f47e5d580674f6325822f7e713f2fa"
 )
 
 var ErrWire = errors.New("invalid SST-1 stream")
@@ -30,6 +30,7 @@ type Batch func(use func(IO) error) error
 // An interrupted session must be restarted from the boot scene.
 // FES2 also accepts a status request (count 0xffffffff). Order it
 // behind all earlier writes at FIFO entry, without draining the raster.
+// Count 0xfffffffe drains the card and returns a performance snapshot.
 func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (uint64, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
@@ -53,7 +54,8 @@ func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (
 		}
 		count := binary.LittleEndian.Uint32(header[:])
 		query := live && count == 0xffffffff
-		if query {
+		snapshot := live && count == SnapshotRequest
+		if query || snapshot {
 			count = 0
 		} else if count > Capacity || (count == 0 && total == 0) {
 			return total, ErrWire
@@ -129,6 +131,7 @@ func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (
 			var sent int
 			var ready bool
 			var status uint32
+			var counters [CounterCount * 4]byte
 			err := batch(func(bus IO) error {
 				var err error
 				if producer == nil {
@@ -163,6 +166,9 @@ func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (
 				}
 				if count == 0 {
 					ready, err = producer.Drained()
+					if err == nil && ready && snapshot {
+						return producer.snapshot(&counters)
+					}
 				} else {
 					sent, err = producer.Post(pending)
 				}
@@ -173,13 +179,17 @@ func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (
 				return total, fmt.Errorf("after %d submitted records: %w", total, err)
 			}
 			if ready {
-				if query {
-					binary.LittleEndian.PutUint32(header[:], status)
-					n, err := replies.Write(header[:])
+				if query || snapshot {
+					reply := counters[:]
+					if query {
+						binary.LittleEndian.PutUint32(header[:], status)
+						reply = header[:]
+					}
+					n, err := replies.Write(reply)
 					if err != nil {
 						return total, err
 					}
-					if n != 4 {
+					if n != len(reply) {
 						return total, io.ErrShortWrite
 					}
 					break

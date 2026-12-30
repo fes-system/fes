@@ -332,6 +332,8 @@ loaded package and build. Never probe an unknown FPGA configuration.
 |---|---|---|
 | 0 | Read | Identity `0x31545353` |
 | 4 | Read | Free record count, 0 to 2048 |
+| 8 | Read | Snapshot all counters and return version and length `0x31504617` |
+| 12 | Read | Pop one 32-bit word from the frozen snapshot, zero after word 23 |
 | 8 | Write | Stage an aligned 24-bit BAR byte offset |
 | 12 | Write | Commit its 32-bit data |
 | 16 | Write | Write 1 after the first complete batch to begin draining |
@@ -367,6 +369,41 @@ automatically stream writes. Ordinary cartridge launches remain one-shot. The qu
 drives the peripheral-side slave, checks changing scenes on both outputs,
 and exercises FIFO wrap, a 250 µs producer pause, texture reads during
 scanout, front clears, interlocked front triangles, unsynchronised swaps and restart.
+
+### Hardware counters
+
+On Linux and FesOS, FES2 count `0xfffffffe` waits for drain and returns
+23 little-endian uint32 words. The receiver checks the hardware version
+and session before returning a sample. Reading a snapshot leaves the
+address/data staging registers alone. Counters start after publication,
+reset on hold and wrap after about 82 seconds at 470/9 MHz. Subtract
+successive snapshots modulo 2³² over intervals shorter than that.
+
+| Word | Meaning |
+|---|---|
+| 0 | Machine clocks |
+| 1–5 | Outside raster, in priority order, upload or memory tail, empty command FIFO, retrace wait, front access wait, other command work including FIFO refill |
+| 6–8 | Raster clear, drain, setup |
+| 9–13 | Scan in priority order, writer blocked or pending Z write, Z miss, fast filter backpressure, remaining sample wait, advancing |
+| 14–19 | Texture read admissions, clocks with unfinished writes, request stalled clocks, admitted write beats, admitted read beats, clocks with a reserved read slot |
+| 20–22 | Card read address blocked by display ownership in clocks, FIFO deliveries, committed swaps |
+
+Words 1–13 partition word 0. First blocker wins, so a Z miss can hide a
+filter stall. Words 14–22 overlap the partition. Pending writes and reads
+can overlap useful raster work. Empty FIFO time includes any host pause
+between snapshots. Scan advancement counts steps including rejected pixels.
+
+Build the [on-kit timer](../../../../../platform/embedded/fesos/cmd/sst1-bench/main.go)
+alongside the receiver from `platform/embedded/fesos` with
+`GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/sst1-bench`.
+On a leased development kit with the correct package already running,
+pipe a private BAR capture ending on a swap to
+`sst1-bench /path/to/sst1-receive GENERATION`. The timer reads at most
+96 MiB into RAM, warms up through the preceding swap, then measures
+40 continuous swaps. After a fresh boot scene, append `profile` for one
+snapshot per swap. This adds a drain and host round trip per frame.
+Both modes check the cycle sum, delivery count, swap count and final
+receipt. Verify the raw frame separately.
 
 ### Live DOSBox-X PCI bridge
 
@@ -439,7 +476,7 @@ to a new private file. Never publish traces or game media.
    establish boot or gameplay with the FPGA as the only card.
 
    The Linux and FesOS receivers pin the managed development image built
-   from `59da8335a`. It advertises all three capabilities. Both receivers
+   from `927847ce0`. It advertises all three capabilities. Both receivers
    require bit 6 before sending protected colour batches and bit 7 before
    depth writes. Front triangles also require bit 8. Update the package
    and build identities only after a new managed build passes timing

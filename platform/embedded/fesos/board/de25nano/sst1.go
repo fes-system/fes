@@ -34,7 +34,7 @@ func (p *sst1Port) Read32(offset uint32) (uint32, error) {
 		return 0, errors.New("DE25: invalid SST-1 read")
 	}
 	switch offset {
-	case 0x00, 0x04, 0x10, 0x14, 0x18, 0x1c:
+	case 0x00, 0x04, 0x08, 0x0c, 0x10, 0x14, 0x18, 0x1c:
 		return load32(uintptr(sst1Base) + uintptr(offset)), nil
 	}
 	return 0, errors.New("DE25: invalid SST-1 read")

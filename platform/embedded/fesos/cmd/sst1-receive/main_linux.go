@@ -26,7 +26,7 @@ type bus []byte
 
 func (b bus) Read32(off uint32) (uint32, error) {
 	switch off {
-	case 0, 4, 16, 20, 24, 28:
+	case 0, 4, 8, 12, 16, 20, 24, 28:
 		return atomic.LoadUint32((*uint32)(unsafe.Pointer(&b[off]))), nil
 	}
 	return 0, errors.New("bad read")

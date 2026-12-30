@@ -160,3 +160,29 @@ func (p *Producer) Status() (uint32, bool, error) {
 	}
 	return status, true, nil
 }
+
+const (
+	SnapshotRequest = 0xfffffffe
+	CounterCount    = 23
+)
+
+// Read the frozen bank only while the producer owns a drained session.
+// Discard the whole sample if the aperture or session changes during readout.
+func (p *Producer) snapshot(dst *[CounterCount * 4]byte) error {
+	id, err := p.io.Read32(8)
+	if err != nil {
+		return err
+	}
+	if id != 0x31504600|CounterCount {
+		return ErrSession
+	}
+	for i := 0; i < CounterCount; i++ {
+		v, e := p.io.Read32(12)
+		if e != nil {
+			return e
+		}
+		binary.LittleEndian.PutUint32(dst[i*4:], v)
+	}
+	_, err = p.check()
+	return err
+}

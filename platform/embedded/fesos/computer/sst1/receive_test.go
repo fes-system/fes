@@ -206,3 +206,68 @@ func TestLiveStatus(t *testing.T) {
 		t.Fatalf("read failure %v, replies %x", err, replies.Bytes())
 	}
 }
+
+type counterBus struct {
+	*fake
+	version, index uint32
+}
+
+func (c *counterBus) Read32(a uint32) (uint32, error) {
+	switch a {
+	case 8:
+		c.index = 0
+		return c.version, nil
+	case 12:
+		c.index++
+		if c.index == c.fail {
+			return 0, errBus
+		}
+		return c.index, nil
+	}
+	return c.fake.Read32(a)
+}
+
+func TestCounterSnapshot(t *testing.T) {
+	data := packet(1, 0x120, 0, 0xffffffff, SnapshotRequest, 0)
+	copy(data, "FES2")
+	for _, test := range []struct {
+		id, fail uint32
+		want     error
+	}{{0x31504617, 99, nil}, {0, 99, ErrSession}, {0x31504617, 11, errBus}} {
+		f := &counterBus{fake: fresh(), version: test.id}
+		f.fail = test.fail
+		var replies bytes.Buffer
+		calls := 0
+		n, err := Receive(t.Context(), bytes.NewReader(data), &replies, func(use func(IO) error) error {
+			calls++
+			if calls == 2 {
+				f.state |= 16
+			}
+			if calls == 3 {
+				if f.index != 0 {
+					t.Fatal("read counters before drain")
+				}
+				f.state &^= 16
+				f.issued = f.accepted
+			}
+			return use(f)
+		})
+		if n != 1 || !errors.Is(err, test.want) {
+			t.Fatalf("writes=%d error=%v", n, err)
+		}
+		if err != nil {
+			if replies.Len() != 0 {
+				t.Fatal("partial snapshot")
+			}
+			continue
+		}
+		if calls != 4 || replies.Len() != CounterCount*4 {
+			t.Fatalf("calls=%d bytes=%d", calls, replies.Len())
+		}
+		for i := 1; i <= CounterCount; i++ {
+			if binary.LittleEndian.Uint32(replies.Next(4)) != uint32(i) {
+				t.Fatal(i)
+			}
+		}
+	}
+}
