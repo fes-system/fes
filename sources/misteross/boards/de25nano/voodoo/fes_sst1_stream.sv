@@ -51,7 +51,11 @@ module fes_sst1_stream (
     logic [31:0] cycles [0:N-1], snapshot [0:N-1];
     logic [14:0] card;
     logic [5:0] port;
-    logic conflict, delivered, enabled;
+    logic conflict, delivered;
+    // Keep board reset off both wide banks. The feeder drops published
+    // on reset/hold and cannot accept records again until boot completes.
+    // Delay clear alongside the event taps, masking stale reads immediately.
+    (* preserve, dont_merge *) logic clear_bank = 1;
     logic [N-1:0] count;
     wire render, dirty, idle, present, retrace_wait, front_wait, swapped, empty;
     wire clear, drain, scanning, advance, z_miss, fast_ready, pixel_ready;
@@ -87,11 +91,11 @@ module fes_sst1_stream (
         port <= port_events;
         conflict <= scan_conflict;
         delivered <= valid && ready;
-        enabled <= !reset && !hold && published;
+        clear_bank <= reset || hold || !published;
         for (int i=0; i<N; i++) begin
-            if (reset || hold) cycles[i] <= 0;
-            else if (enabled && count[i]) cycles[i] <= cycles[i] + 1'b1;
-            if (reset || hold) snapshot[i] <= 0;
+            if (clear_bank) cycles[i] <= 0;
+            else if (count[i]) cycles[i] <= cycles[i] + 1'b1;
+            if (clear_bank) snapshot[i] <= 0;
             else if (read && !bad && address == 8) snapshot[i] <= cycles[i];
             else if (read && !bad && address == 12)
                 snapshot[i] <= i == N-1 ? 32'd0 : snapshot[(i+1)%N];
@@ -111,7 +115,7 @@ module fes_sst1_stream (
             0: readdata <= 32'h31545353; // SST1
             4: readdata <= {20'd0,credits};
             8: readdata <= 32'h31504617; // v1, 23 words
-            12: readdata <= snapshot[0];
+            12: readdata <= active && !clear_bank ? snapshot[0] : 0;
             16: readdata <= {23'd0,3'b111,status[10],status[9] || used != 0 || partial,
                              failed || error,partial,running,active};
             20: readdata <= accepted;
