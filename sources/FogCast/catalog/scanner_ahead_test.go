@@ -51,8 +51,11 @@ func TestScannerStopsWithFilesOpenedAhead(t *testing.T) {
 		mustWriteScannerZIP(t, filepath.Join(root.Path, fmt.Sprintf("%02d.zip", i)), "a.sfc")
 	}
 	ctx, stop := context.WithCancel(t.Context())
-	var opened, open atomic.Int32
+	var opened, late, open atomic.Int32
 	scanner := Scanner{Store: openScannerStore(t), openers: 8, openFile: func(root *os.Root, name string) (scannerSourceFile, error) {
+		if ctx.Err() != nil {
+			late.Add(1)
+		}
 		if opened.Add(1) == 30 {
 			stop()
 		}
@@ -66,8 +69,9 @@ func TestScannerStopsWithFilesOpenedAhead(t *testing.T) {
 	if left := open.Load(); left != 0 {
 		t.Errorf("the scan ended with %d files open", left)
 	}
-	if n := opened.Load(); n > 40 {
-		t.Errorf("%d files opened after the scan was stopped at 30", n)
+	// Each of the eight may have been about to open one.
+	if n := late.Load(); n > 8 {
+		t.Errorf("%d files opened after the scan was stopped", n)
 	}
 	if kept := savedScannerGames(t, scanner.Store, SourceStateAvailable); kept == 0 {
 		t.Error("the stopped scan kept none of its games")
