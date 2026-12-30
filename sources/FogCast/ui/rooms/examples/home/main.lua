@@ -224,7 +224,7 @@ local function publish_game(game)
     return
   end
   if not game then
-    destination.set{ kind = "unresolved", label = "No games here yet" }
+    destination.set{ kind = "unresolved", label = "No games here yet", status = "No games here yet." }
     return
   end
   local rows = releases[game.game_key or ""]
@@ -272,10 +272,13 @@ local function publish()
   end
   if tab == 2 then
     local t = shown[wall_i]
-    if in_rail then
+    if #shown == 0 then
+      destination.set{
+        kind = "unresolved", label = CLASSES[class_i].label,
+        status = F.settled() and "Nothing here yet. Get More has systems to install." or "Checking what's on this FES…",
+      }
+    elseif in_rail then
       destination.set{ kind = "unresolved", label = CLASSES[class_i].label }
-    elseif not t then
-      destination.set{ kind = "unresolved", label = "No machines in " .. CLASSES[class_i].label }
     elseif t.family then
       F.publish(t.family)
     elseif t.action then
@@ -309,7 +312,10 @@ local function publish()
       local f = FILTERS[rail_action_i]
       destination.set{ kind = "action", action = f.action, label = f.label, status = f.status, explain = f.explain }
     else
-      destination.set{ kind = "unresolved", label = FILTERS[filter_i].label }
+      destination.set{
+        kind = "unresolved", label = FILTERS[filter_i].label,
+        status = #page.games == 0 and "No games here yet." or nil,
+      }
     end
     return
   end
@@ -1169,6 +1175,7 @@ function on_input(cmd)
     if area == "rail" then
       if rail_action_i then return false end
       if FILTERS[filter_i].id == "search" then return start_typing() end
+      if #page.games == 0 and not page.loading then return false end
       area = "shelf"
       publish()
       return true

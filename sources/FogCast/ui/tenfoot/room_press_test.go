@@ -171,6 +171,33 @@ func TestRefusedPressIsShownOnHome(t *testing.T) {
 	}
 }
 
+// An empty group of systems, or an empty filter, says so when A is pressed.
+func TestPressOnAnEmptyListSaysSo(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		to   []Command
+		want string
+	}{
+		{"systems", []Command{CmdFilterNext, CmdLeft, CmdDown, CmdDown}, "Nothing here yet. Get More has systems to install."},
+		{"games", []Command{CmdLeft, CmdDown, CmdDown, CmdDown, CmdDown, CmdDown}, "No games here yet."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, _ := startNewHome(t, 1280, 720)
+			waitFor(t, app, "games shelf", func(s Snapshot) bool { return roomTextHas(s, "JETPAC") && roomTextHas(s, "Ready") })
+			for _, cmd := range tc.to {
+				app.HandleCommand(cmd, time.Now())
+				time.Sleep(20 * time.Millisecond)
+				app.Tick(time.Now())
+			}
+			settle(app)
+			app.HandleCommand(CmdSelect, time.Now())
+			if s := app.Snapshot(); s.Room.Answer != tc.want {
+				t.Fatalf("answer %q, want %q", s.Room.Answer, tc.want)
+			}
+		})
+	}
+}
+
 // While a game is prepared the buttons wait, so the launch box is up from
 // the press on, not only once the launch starts.
 func TestPreparingAGameShowsTheLaunchBox(t *testing.T) {
