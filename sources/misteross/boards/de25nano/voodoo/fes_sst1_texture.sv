@@ -90,8 +90,9 @@ module fes_sst1_texture (
         return a * (12'd16 - {8'b0,f}) + b * f;
     endfunction
     wire [2:0][15:0] filtered;
-    for (genvar n=0; n<3; n++)
+    for (genvar n=0; n<3; n++) begin : g_filter
         assign filtered[n] = top[n] * (16'd16 - {12'b0,v[3:0]}) + bottom[n] * v[3:0];
+    end
 
     // Component order is B, G, R from the least significant byte.
     function automatic logic [7:0] scale(input logic [7:0] c,a);
