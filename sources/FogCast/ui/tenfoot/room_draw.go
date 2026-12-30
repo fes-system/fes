@@ -427,7 +427,9 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 				drawFESLabel(dev, labels, used, "nopanel-status", snap.Room.OffsetX+16, snap.Room.OffsetY+snap.Room.Height-footer+12, width, 18, line)
 				return
 			}
-			drawRetroFooterStatus(dev, labels, used, snap, line)
+			drawRetroFooterStatus(dev, labels, used, snap, line, false)
+		} else if snap.Background.Line != "" {
+			drawRetroFooterStatus(dev, labels, used, snap, snap.Background.Line, true)
 		}
 		return
 	}
@@ -564,22 +566,32 @@ func roomErrorHint(room RoomSnapshot, kind InputKind) string {
 // drawRetroFooterStatus puts the launcher's status on the right of the
 // room's own retro footer bar (stdlib retro.footer: the bottom 16 logical
 // pixels of the integer-scaled grid), clear of the button legend on its
-// left, in the theme's footer colours.
-func drawRetroFooterStatus(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, snap Snapshot, line string) {
+// left, in the theme's footer colours. working puts the running blocks of
+// background work before it.
+func drawRetroFooterStatus(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, snap Snapshot, line string, working bool) {
 	w, h := snap.Room.Width, snap.Room.Height
 	scale := max(1, min(w/512, h/300))
 	gh := h / scale
 	bandY := snap.Room.OffsetY + (h-gh*scale)/2 + (gh-16)*scale
 	bandH := 16 * scale
 	size := min(18, bandH-4)
-	maxW := w/2 - 24
+	blocksW := 0
+	if working {
+		blocksW = backgroundBlocksWidth(scale)
+	}
+	maxW := w/2 - 24 - blocksW
 	textW := min(gfx.MeasureText(line, size)+4, maxW)
 	right := snap.Room.OffsetX + w - 8*scale
 	th := drawTheme(snap)
-	fillRect(dev, float32(right-textW-8), float32(bandY), float32(textW+8+8*scale), float32(bandH), th.FooterBar.R, th.FooterBar.G, th.FooterBar.B, 255)
+	fillRect(dev, float32(right-textW-blocksW-8), float32(bandY), float32(textW+blocksW+8+8*scale), float32(bandH), th.FooterBar.R, th.FooterBar.G, th.FooterBar.B, 255)
 	ink := gfx.RGB(16, 16, 24)
 	if int(th.FooterBar.R)*299+int(th.FooterBar.G)*587+int(th.FooterBar.B)*114 < 128*1000 {
 		ink = gfx.RGB(240, 240, 248)
+	}
+	if working {
+		off := ink
+		off.A = 80
+		drawBackgroundBlocks(dev, right-textW-blocksW, bandY+(bandH-4*scale)/2, scale, snap.Background.Lit, ink, off)
 	}
 	drawTintedLabel(dev, labels, used, "nopanel-status", right-textW, bandY+(bandH-size)/2, textW, size, ink, line)
 }

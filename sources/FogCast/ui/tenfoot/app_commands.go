@@ -314,6 +314,7 @@ func (a *App) Tick(now time.Time) Command {
 	a.tickLearnLocked(now)
 	a.pollSettingsScanLocked(now)
 	a.pollSettingsPlacesLocked(now)
+	a.tickBackgroundWorkLocked(now)
 	a.syncSurroundLocked()
 	a.syncCpuHdmiLocked()
 	// Stop drains a shown plane, so its frames fail without a display fault.

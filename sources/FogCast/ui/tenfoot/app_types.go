@@ -122,6 +122,7 @@ type Snapshot struct {
 	Attract             AttractSnapshot
 	SafeAreaPct         float64
 	Settings            SettingsSnapshot
+	Background          BackgroundWorkSnapshot
 	OSK                 shared.OSKSnapshot
 	Health              HealthSnapshot
 	KitLease            KitLeaseSnapshot
