@@ -27,14 +27,14 @@ func TestKitHostStartsAFolderGameWithTheUpdatedCore(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/library/local-core-entry":
 			var req struct {
-				PackageID string `json:"package_id"`
-				GameID    string `json:"game_id"`
+				PackageIDs []string `json:"package_ids"`
+				GameID     string   `json:"game_id"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			mu.Lock()
-			prepared = append(prepared, req.PackageID)
+			prepared = append(prepared, req.PackageIDs[0])
 			mu.Unlock()
-			if req.PackageID != newPackage {
+			if req.PackageIDs[0] != newPackage {
 				w.WriteHeader(http.StatusConflict)
 				_, _ = w.Write([]byte(`{"error":{"code":"STALE_REVISION","message":"the package is no longer selected"}}`))
 				return
@@ -61,7 +61,7 @@ func TestKitHostStartsAFolderGameWithTheUpdatedCore(t *testing.T) {
 	app.localCores = &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", PackageID: newPackage}}}
 	app.localInstalled = map[string]string{"fes.zx81": oldPackage}
 	app.localInstallKnown = true
-	app.startKitHostEntryLocked(oldPackage, "guess-number", "Guess Number", false)
+	app.startKitHostEntryLocked([]string{oldPackage}, "guess-number", "Guess Number", false)
 	app.mu.Unlock()
 	select {
 	case gameID := <-launched:

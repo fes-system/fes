@@ -1365,9 +1365,10 @@ end
 
 local function folder_detail(f)
   if f.uncounted then return "" end -- the share took too long to count it
+  if f.no_core then return "FES has no core for it" end
   local files, usable = f.files or 0, f.usable or 0
   if files > 0 then
-    local words = plural(files, "file")
+    local words = f.more and (thousands(files) .. "+ files") or plural(files, "file")
     -- A new folder for one system takes that system's files as they are.
     if usable == files or replacing() then return words end
     return words .. "  ·  " .. (usable == 0 and "FES can't sort these" or ("FES can sort " .. thousands(usable)))

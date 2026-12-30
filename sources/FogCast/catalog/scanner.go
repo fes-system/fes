@@ -47,7 +47,11 @@ type ScanProgress struct {
 	State        string
 	Checked      int
 	Unrecognised int
-	Report       *RootReport
+	// Games counts the playable games found so far. Saved says that this
+	// event follows a save of some of them to the library.
+	Games  int
+	Saved  bool
+	Report *RootReport
 }
 
 type Scanner struct {
@@ -61,6 +65,7 @@ type Scanner struct {
 	walkDir  func(fs.FS, string, fs.WalkDirFunc) error
 	lstat    func(string) (fs.FileInfo, error)
 	openFile func(*os.Root, string) (scannerSourceFile, error)
+	now      func() time.Time
 }
 
 // ScanWithProgress runs Scan while streaming ScanProgress events to onProgress.
@@ -375,11 +380,15 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 			})
 		}
 	}
-	candidates, checked, unrecognised, err := s.collectRootCandidates(ctx, walk, lstat, openFile, traversal, heldRoot, root, extensions, maximumZIPEntries, skipped, previous, progressFn)
+	saver := s.newScanSaver(root, previous)
+	candidates, checked, unrecognised, err := s.collectRootCandidates(ctx, walk, lstat, openFile, traversal, heldRoot, root, extensions, maximumZIPEntries, skipped, previous, saver, progressFn)
 	if err != nil {
 		if !heldRoot.matchesConfiguredPath(root.Path) {
 			offlineReport, offlineErr := s.Store.MarkRootOffline(ctx, root, reasonRootOffline)
 			return offlineReport, checked, offlineErr
+		}
+		if saveErr := saver.keep(ctx, candidates); saveErr != nil && s.Debug != nil {
+			s.Debug(fmt.Sprintf("scan root %s: keep an unfinished scan's games: %v", root.ID, saveErr))
 		}
 		return RootReport{}, 0, fmt.Errorf("scan root %q: %w", root.ID, err)
 	}
@@ -411,6 +420,7 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 		return RootReport{}, 0, err
 	}
 	report.Unrecognised = unrecognised
+	saver.count(&report)
 	return report, checked, nil
 }
 
@@ -426,6 +436,7 @@ func (s Scanner) collectRootCandidates(
 	maximumZIPEntries int,
 	skipped skippedCompanions,
 	previous map[string]sourceIndex,
+	saver *scanSaver,
 	onProgress func(checked, unrecognised int),
 ) ([]Candidate, int, int, error) {
 	var candidates []Candidate
@@ -440,6 +451,9 @@ func (s Scanner) collectRootCandidates(
 			return walkErr
 		}
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := saver.save(ctx, candidates, checked, unrecognised); err != nil {
 			return err
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
@@ -760,6 +774,9 @@ func reuseUnchangedSource(previous map[string]sourceIndex, kind SourceKind, rela
 	if !ok || prev.Kind != kind {
 		return false
 	}
+	if readFailed(prev.Reason) {
+		return false // It may read now: the disk or share may be back.
+	}
 	if prev.Fingerprint.SourceSize != info.Size() || prev.Fingerprint.ModifiedNS != info.ModTime().UnixNano() {
 		return false
 	}
@@ -944,7 +961,7 @@ const maxWHDLoadZIPEntries = 1<<16 - 1
 func classifyZIP(source io.ReaderAt, sourceSize int64, extensions map[string]struct{}, maximumEntries int, candidate *Candidate) {
 	reader, err := zip.NewReader(source, sourceSize)
 	if err != nil {
-		invalidateZIP(candidate, reasonZIPCorrupt)
+		invalidateZIP(candidate, zipFailureReason(err))
 		return
 	}
 
