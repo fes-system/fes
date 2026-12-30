@@ -518,8 +518,8 @@ func TestSetupGamesSaysWhatItCannotUse(t *testing.T) {
 			share + "/Amiga": {Path: share + "/Amiga", Files: 3696},
 		},
 		plans: map[string]hostclient.GamesFolderPlan{
-			share + "/Amiga": {Root: share + "/Amiga", Unplaced: 2648, Unknown: 1048, LeftTypes: []string{".zip", ".adf", ".adz"}},
-			share: {Root: share, Unplaced: 2648, Unknown: 1048, LeftTypes: []string{".zip", ".adf", ".adz"}, Systems: []hostclient.GamesFolderPlanned{
+			share + "/Amiga": {Root: share + "/Amiga", Unplaced: 3696, LeftTypes: []string{".zip", ".adf", ".adz"}},
+			share: {Root: share, Unplaced: 3696, LeftTypes: []string{".zip", ".adf", ".adz"}, Systems: []hostclient.GamesFolderPlanned{
 				{System: "nes", Path: share + "/Mixed", GameCount: 40},
 			}},
 		},
