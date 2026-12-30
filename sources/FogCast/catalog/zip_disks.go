@@ -11,7 +11,7 @@ import (
 
 // diskImageExtensions are the types of files that are one disk of a game that
 // may come on several.
-var diskImageExtensions = []string{".adf", ".d64"}
+var diskImageExtensions = []string{".adf", ".ipf", ".d64"}
 
 func holdsDiskImages(extensions map[string]struct{}) bool {
 	return slices.ContainsFunc(diskImageExtensions, func(e string) bool { _, ok := extensions[e]; return ok })

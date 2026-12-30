@@ -38,6 +38,7 @@ func TestScanTakesAZipWithSeveralDisks(t *testing.T) {
 	c64 := Root{ID: "c64", System: "c64", Path: t.TempDir()}
 	for path, data := range map[string][]byte{
 		filepath.Join(amiga.Path, "set.zip"):   pack("Game/Game (Disk 2).adf", "__MACOSX/Game/._Game (Disk 1).adf", "Game/Game (Disk 1).ADF", "read.me"),
+		filepath.Join(amiga.Path, "ipf.zip"):   pack("Game (Disk 2).ipf", "Game (Disk 1).ipf"),
 		filepath.Join(amiga.Path, "many.zip"):  pack(many...),
 		filepath.Join(amiga.Path, "mixed.zip"): pack("Game.adf", "Game.lha"),
 		filepath.Join(c64.Path, "sides.zip"):   pack("Game (Disk B).d64", "Game (Disk A).d64"),
@@ -51,7 +52,7 @@ func TestScanTakesAZipWithSeveralDisks(t *testing.T) {
 		if _, err := (Scanner{Store: store}).Scan(ctx, []Root{amiga, c64}); err != nil {
 			t.Fatal(err)
 		}
-		for path, want := range map[string]string{"set.zip": "Game/Game (Disk 1).ADF", "sides.zip": "Game (Disk A).d64"} {
+		for path, want := range map[string]string{"ipf.zip": "Game (Disk 1).ipf", "set.zip": "Game/Game (Disk 1).ADF", "sides.zip": "Game (Disk A).d64"} {
 			if game := scannerGameByPath(t, store, path); game.State != SourceStateAvailable || game.Kind != SourceKindZIP || game.Fingerprint.ZIPMember != want {
 				t.Fatalf("%s = %+v, want it to start from %s", path, game, want)
 			}
@@ -63,9 +64,11 @@ func TestScanTakesAZipWithSeveralDisks(t *testing.T) {
 		}
 	}
 	scan()
-	if _, err := store.db.ExecContext(ctx, `UPDATE games SET source_state = ?, reason = ?, zip_member = '', zip_size = 0, zip_crc32 = 0 WHERE relative_path = 'set.zip'`,
-		SourceStateInvalid, reasonZIPMultipleROMs); err != nil {
-		t.Fatal(err)
+	for path, reason := range map[string]string{"set.zip": reasonZIPMultipleROMs, "ipf.zip": reasonZIPNoROM} {
+		if _, err := store.db.ExecContext(ctx, `UPDATE games SET source_state = ?, reason = ?, zip_member = '', zip_size = 0, zip_crc32 = 0 WHERE relative_path = ?`,
+			SourceStateInvalid, reason, path); err != nil {
+			t.Fatal(err)
+		}
 	}
 	scan()
 }
