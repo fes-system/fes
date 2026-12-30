@@ -137,11 +137,31 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
             if (pending_word)
                 forward_word <= 1'b1;
         end
-        if (lookup || pending_word)
-            retired_data <= rdata;
     end
     assign forward_dirty = pending_line || retired_dirty;
+
+    // A prepared hit can open the port for the next lookup late in
+    // this cycle. Sample the data unconditionally and let only one
+    // enable bit wait for that decision. On a pause, keep the last
+    // selected word through CHECK, even across a different store.
+    logic [31:0] recent_data, held_data;
+    logic retain_word;
+    always_ff @(posedge clk) begin
+        recent_data <= rdata;
+        retain_word <= lookup || pending_word;
+        if (retain_word)
+            held_data <= recent_data;
+    end
+    assign retired_data = retain_word ? recent_data : held_data;
 `ifdef VERILATOR
+    logic [31:0] expected_retired;
+    always @(posedge clk) begin
+        if (lookup || pending_word)
+            expected_retired <= rdata;
+        if (!reset && !invalidate_all && forward_word)
+            assert (retired_data == expected_retired);
+    end
+
     always @(posedge clk) if (!reset && !invalidate_all) begin
         if (finish_store)
             assert (state == IDLE && write_dirty && dirty_value &&
