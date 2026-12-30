@@ -17,8 +17,8 @@ FREE before the hold; it re-issues that FREE heading. Otherwise verify the kit's
 baseline and pass the evidence with --verified. A write takes the kit's ledger
 locks without waiting and refuses if any kit lock is held by a running job.
 
-A hold on a joined kit also covers the same board after a clean install, although
-the kit then has another ID and network address: see kit_join.py.
+While a held joined kit is silent, no new kit joins the pool, because it may be
+the same board after a clean install: see kit_join.py.
 """
 from __future__ import annotations
 

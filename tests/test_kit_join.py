@@ -25,7 +25,6 @@ TARGET = "376d5779-20bc-472d-aa51-a918d0aec229"
 MAC = "02:63:08:25:44:61"
 ADDRESS = "192.168.10.13"
 NEW_TARGET = "d35f9beb-6969-4f16-841a-1334e70d31d5"
-BOARD, OTHER_BOARD = "0123456789abcdef", "fedcba9876543210"
 
 
 def answer(target: str) -> bytes:
@@ -45,7 +44,7 @@ class Kit:
         self.machine, self.mac, self.boot = "aarch64", MAC, "boot-1"
         self.image, self.software, self.kernel = "a" * 64, "b" * 64, "6.12"
         self.state, self.lease = "idle", "free"
-        self.target, self.board_id = TARGET, ""
+        self.target = TARGET
 
     def native(self) -> str:
         return f"boot_id={self.boot}\n\nkernel={self.kernel}\n\nmac={self.mac}\n\nmounts\n/dev/loop0 / ext4 ro 0 0\n"
@@ -53,7 +52,7 @@ class Kit:
     def output(self) -> str:
         parts = {
             "machine": self.machine + "\n", "dev_mode": json.dumps(self.mode), "target_id": self.target + "\n",
-            "board_id": self.board_id, "kit_sw": self.software + "\n",
+            "kit_sw": self.software + "\n",
             "health": json.dumps({"ready": True, "boot_id": self.boot, "artifacts": {"image_sha256": self.image}}),
             "status": json.dumps({"state": self.state}), "lease": json.dumps({"state": self.lease}),
             "native": self.native(),
@@ -96,10 +95,10 @@ class KitJoinTest(unittest.TestCase):
             self.assertEqual(kit_join.run({self.kit.target: address, **others}), 0)
         return out.getvalue()
 
-    def set_up_again(self, board_id: str) -> None:
-        """The same board after a clean install: everything but the board ID is new."""
+    def set_up_again(self) -> None:
+        """The same board after a clean install: everything it reports is new."""
         self.kit = Kit()
-        self.kit.target, self.kit.mac, self.kit.board_id = NEW_TARGET, "02:93:68:dd:ee:96", board_id
+        self.kit.target, self.kit.mac = NEW_TARGET, "02:93:68:dd:ee:96"
         self.kit.boot, self.kit.image, self.kit.software = "boot-9", "d" * 64, "e" * 64
 
     def pool_files(self) -> list[str]:
@@ -261,83 +260,30 @@ class KitJoinTest(unittest.TestCase):
         pool._append_status(self.status, "\n## KIT D25 HELD — test\n")
         self.assertIn("its status file holds it", self.join())
 
-    def test_a_hold_stays_on_the_board_after_a_clean_install(self) -> None:
-        self.kit.board_id = BOARD
+    def test_no_new_kit_joins_while_a_held_one_is_silent(self) -> None:
         self.join()
         files = self.pool_files()
-        pool._append_status(self.status, "\n## KIT D25 HELD (de25-461) — owner deano; reason mine; until none; held now.\n")
-        old = json.loads(self.record_file.read_text())
-        self.set_up_again(BOARD)
-        self.assertIn("it is de25-461 set up again; its status file holds it", self.join("192.168.10.160"))
-        self.assertEqual(self.pool_files(), files)
+        pool._append_status(self.status, "\n## KIT D25 HELD — test\n")
+        self.set_up_again()
+        self.assertIn("it may be de25-461 set up again", self.join())
         self.assertEqual(list(pool.discover_boards()), ["NET254461"])
+        self.assertEqual(self.pool_files(), files)
         self.assertEqual(self.job(joined_kits=True)[0], 3)
-        self.assertEqual((self.root / "joined/461").read_text(), "192.168.10.160\n")
-        record = json.loads(self.record_file.read_text())
-        self.assertEqual((record["target_id"], record["mac"], record["joined"]["mac"]), (NEW_TARGET, self.kit.mac, self.kit.mac))
-        self.assertEqual(record["kit_sw"], old["kit_sw"])
-        self.assertIn("left as it is: its status file holds it", self.join("192.168.10.160"))
         pool._append_status(self.status, "\n## KIT D25 FREE (baseline verified) — released\n")
-        self.assertIn("refreshed", self.join("192.168.10.160"))
-        self.assertEqual(self.job(joined_kits=True)[0], 0)
-        self.assertEqual(self.pool_files(), files)
-
-    def test_a_free_kit_keeps_its_name_after_a_clean_install(self) -> None:
-        self.kit.board_id = BOARD
-        self.join()
-        self.set_up_again(BOARD)
-        self.assertIn("it is de25-461 set up again; refreshed", self.join())
-        self.assertEqual(list(pool.discover_boards()), ["NET254461"])
-        self.assertEqual(self.job(joined_kits=True)[0], 0)
-
-    def test_a_held_kit_gets_its_board_id_on_record(self) -> None:
-        self.join()
-        self.assertNotIn("board_id", json.loads(self.record_file.read_text()))
-        pool._append_status(self.status, "\n## KIT D25 HELD — test\n")
-        self.kit.board_id = BOARD
-        self.assertIn("its status file holds it", self.join())
-        self.assertEqual(json.loads(self.record_file.read_text())["board_id"], BOARD)
-        self.kit.board_id = ""  # not read this time: the record keeps it
-        self.join()
-        self.assertEqual(json.loads(self.record_file.read_text())["board_id"], BOARD)
-
-    def test_without_board_ids_no_new_kit_joins_while_a_held_one_is_silent(self) -> None:
-        self.join()
-        pool._append_status(self.status, "\n## KIT D25 HELD — test\n")
-        for board_id in ("", BOARD, "0" * 16, "not an ID"):
-            with self.subTest(board_id):
-                self.set_up_again(board_id)
-                self.assertIn("it may be de25-461 set up again", self.join())
-                self.assertEqual(list(pool.discover_boards()), ["NET254461"])
-        # The held kit answers too, so this is another one. It has its own address, which here gives the same answer.
-        self.assertIn("de25-e96", self.join(**{TARGET: "8.8.8.8"}) + str(pool.discover_boards()["NETDDEE96"]["kit_id"]))
-
-    def test_another_board_joins_beside_a_silent_held_one(self) -> None:
-        self.kit.board_id = BOARD
-        self.join()
-        pool._append_status(self.status, "\n## KIT D25 HELD — test\n")
-        self.set_up_again(OTHER_BOARD)
         self.assertIn("joined the pool", self.join())
+
+    def test_a_new_kit_joins_beside_a_held_one_that_answers(self) -> None:
+        self.join()
+        pool._append_status(self.status, "\n## KIT D25 HELD — test\n")
+        self.set_up_again()
+        # The held kit is announced too; its address here is not a private one, so nobody asks it.
+        self.assertIn("joined the pool", self.join(**{TARGET: "8.8.8.8"}))
         self.assertEqual(sorted(pool.discover_boards()), ["NET254461", "NETDDEE96"])
 
     def test_a_silent_kit_that_is_not_held_stops_nobody(self) -> None:
         self.join()
-        self.set_up_again("")
+        self.set_up_again()
         self.assertIn("joined the pool", self.join())
-
-    def test_two_kits_with_one_board_id_and_a_moved_card_stay_out(self) -> None:
-        self.kit.board_id = BOARD
-        self.join()
-        before = self.record_file.read_text()
-        first = self.kit
-        self.set_up_again(BOARD)
-        self.assertIn("it has the board ID of de25-461", self.join(**{TARGET: "8.8.8.8"}))
-        self.kit = first
-        self.kit.board_id = OTHER_BOARD
-        self.assertIn("its card is in another board", self.join())
-        (self.root / "answer").write_text(self.kit.output())
-        self.assertIn("its card is in another board", self.job(joined_kits=True)[1])
-        self.assertEqual(self.record_file.read_text(), before)
 
 
 if __name__ == "__main__":
