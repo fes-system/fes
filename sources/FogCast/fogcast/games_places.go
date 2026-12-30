@@ -268,7 +268,7 @@ func (p *gamesPlaces) run(ctx context.Context) {
 		p.mu.Unlock()
 		p.apply(ctx, path, matches, nil)
 	}
-	for {
+	for ctx.Err() == nil {
 		path, wait := p.next()
 		if path != "" {
 			p.list(ctx, path, sorter)
