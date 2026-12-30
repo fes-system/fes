@@ -396,11 +396,8 @@ func TestPlanGamesFolderSortsOneFolder(t *testing.T) {
 	if p := got["nes"]; p.Path != root || !p.Loose || p.GameCount != 1 {
 		t.Fatalf("nes = %+v", p)
 	}
-	if plan.Unplaced != 1 {
-		t.Fatalf("unplaced = %d", plan.Unplaced)
-	}
-	if plan.Unknown != 1 || !slices.Equal(plan.LeftTypes, []string{".7z", ".unknown"}) {
-		t.Fatalf("unknown = %d, left types %v", plan.Unknown, plan.LeftTypes)
+	if plan.Unplaced != 2 || !slices.Equal(plan.LeftTypes, []string{".7z", ".unknown"}) {
+		t.Fatalf("unplaced = %d, left types %v", plan.Unplaced, plan.LeftTypes)
 	}
 	for _, bad := range []string{"", "relative", "/"} {
 		if _, err := service.PlanGamesFolder(context.Background(), bad); err == nil {

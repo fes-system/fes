@@ -551,7 +551,7 @@ end
 
 -- The files a plan found no system for: "3,696 files (.zip, .adf)", or nil.
 local function left_files(plan)
-  local n = (plan.unplaced or 0) + (plan.unknown or 0)
+  local n = plan.unplaced or 0
   if n == 0 then return nil end
   return plural(n, "file") .. " (" .. table.concat(plan.left_types or {}, ", ") .. ")"
 end

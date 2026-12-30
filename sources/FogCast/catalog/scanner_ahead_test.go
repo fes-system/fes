@@ -92,7 +92,7 @@ func TestScannerStopsLookingUpCompanions(t *testing.T) {
 		defer stop()
 		return fs.WalkDir(fsys, root, each)
 	}
-	skipped, err := Scanner{}.collectSkippedCompanions(ctx, walk, newScannerTraversalFS(ctx, held.directory), held, map[string]struct{}{".cue": {}}, 1)
+	skipped, err := Scanner{}.collectSkippedCompanions(ctx, walk, newScannerTraversalFS(ctx, held.directory), held, Scanner{}.foldersLeftOut(Root{Path: directory}), map[string]struct{}{".cue": {}}, 1)
 	if !errors.Is(err, context.Canceled) || len(skipped.paths) != 0 {
 		t.Fatalf("%d files looked up, %v", len(skipped.paths), err)
 	}

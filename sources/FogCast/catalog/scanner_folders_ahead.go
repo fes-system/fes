@@ -23,6 +23,7 @@ const (
 type foldersAhead struct {
 	ctx     context.Context
 	list    func(string) ([]fs.DirEntry, fs.FileInfo, error)
+	leftOut func(string) bool // folders the walk does not enter
 	workers sync.WaitGroup
 
 	mu     sync.Mutex
@@ -44,8 +45,8 @@ type folderAhead struct {
 	err     error
 }
 
-func newFoldersAhead(ctx context.Context, listers int, list func(string) ([]fs.DirEntry, fs.FileInfo, error)) *foldersAhead {
-	a := &foldersAhead{ctx: ctx, list: list, known: make(map[string]*folderAhead)}
+func newFoldersAhead(ctx context.Context, listers int, list func(string) ([]fs.DirEntry, fs.FileInfo, error), leftOut func(string) bool) *foldersAhead {
+	a := &foldersAhead{ctx: ctx, list: list, leftOut: leftOut, known: make(map[string]*folderAhead)}
 	a.more = sync.NewCond(&a.mu)
 	for range listers {
 		a.workers.Go(a.work)
@@ -117,7 +118,7 @@ func (a *foldersAhead) folder(name string) ([]fs.DirEntry, fs.FileInfo, error) {
 	for i := len(folder.entries) - 1; i >= 0; i-- {
 		entry := folder.entries[i]
 		inside := pathpkg.Join(name, entry.Name())
-		if !entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 || a.known[inside] != nil {
+		if !entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 || a.known[inside] != nil || a.leftOut(inside) {
 			continue
 		}
 		a.known[inside] = &folderAhead{done: make(chan struct{})}

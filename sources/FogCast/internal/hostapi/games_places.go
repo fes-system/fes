@@ -23,7 +23,17 @@ type gamesPlacesService interface {
 	BrowseGamesFolder(context.Context, string) (fogcast.GamesFolderListing, error)
 }
 
+// gamesPlaceSettings are the folders FES keeps looking through for games.
+type gamesPlaceSettings interface {
+	ListGamesPlaces() (fogcast.GamesPlaces, error)
+	AddGamesPlace(string) (fogcast.GamesPlaces, error)
+	RemoveGamesPlace(context.Context, string) error
+}
+
 func registerGamesPlaces(mux *http.ServeMux, service Service) {
+	mux.HandleFunc("/api/v1/library/places", func(w http.ResponseWriter, r *http.Request) {
+		handleGamesPlaces(w, r, service)
+	})
 	mux.HandleFunc("GET /api/v1/library/usb-drives", func(w http.ResponseWriter, r *http.Request) {
 		handleUSBGameDrives(w, r, service)
 	})
@@ -51,14 +61,66 @@ func gamesPlaces(w http.ResponseWriter, service any) (gamesPlacesService, bool) 
 
 func writeGamesPlaceError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, fogcast.ErrUSBGamesUnavailable):
+	case errors.Is(err, fogcast.ErrUSBGamesUnavailable), errors.Is(err, fogcast.ErrNoGamesPlaces):
 		writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", err.Error())
-	case errors.Is(err, usbgames.ErrUnknownDrive), errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, usbgames.ErrUnknownDrive), errors.Is(err, fs.ErrNotExist), errors.Is(err, fogcast.ErrUnknownGamesPlace):
 		writeError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
-	case errors.Is(err, fogcast.ErrBrowseOutside):
+	case errors.Is(err, fogcast.ErrBrowseOutside), errors.Is(err, fogcast.ErrGamesPlace), errors.Is(err, fogcast.ErrFixedGamesPlace):
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 	default:
 		writeError(w, http.StatusBadGateway, "SOURCE_UNAVAILABLE", err.Error())
+	}
+}
+
+// handleGamesPlaces answers /api/v1/library/places: GET lists the games
+// places and what FES found in each, POST {path} adds one, and
+// DELETE ?path= removes one.
+func handleGamesPlaces(w http.ResponseWriter, r *http.Request, service any) {
+	places, ok := service.(gamesPlaceSettings)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", fogcast.ErrNoGamesPlaces.Error())
+		return
+	}
+	query := r.URL.Query()
+	var body struct {
+		Path string `json:"path"`
+	}
+	bad := func(message string) { writeError(w, http.StatusBadRequest, "BAD_REQUEST", message) }
+	switch r.Method {
+	case http.MethodGet:
+		if err := rejectBody(w, r); err != nil || len(query) != 0 {
+			bad("listing games places takes no parameters")
+			return
+		}
+		list, err := places.ListGamesPlaces()
+		if err != nil {
+			writeGamesPlaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, list)
+	case http.MethodPost:
+		if err := decodeSingleJSON(w, r, &body); err != nil {
+			return
+		}
+		list, err := places.AddGamesPlace(body.Path)
+		if err != nil {
+			writeGamesPlaceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, list)
+	case http.MethodDelete:
+		if err := rejectBody(w, r); err != nil || len(query) != 1 || len(query["path"]) != 1 {
+			bad("give the one games place to remove")
+			return
+		}
+		if err := places.RemoveGamesPlace(r.Context(), query.Get("path")); err != nil {
+			writeGamesPlaceError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.Header().Set("Allow", "GET, POST, DELETE")
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use GET, POST or DELETE")
 	}
 }
 

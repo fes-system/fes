@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -110,8 +111,12 @@ func rootStatusFromReport(report catalog.RootReport) LibraryScanRoot {
 }
 
 // StartLibraryScan starts an asynchronous scan of the configured library roots,
-// or returns the active scan status if one is already running.
+// or returns the active scan status if one is already running. The games
+// places are listed again too, which can add and remove roots.
 func (s *Service) StartLibraryScan(ctx context.Context) (LibraryScanStatus, error) {
+	if s.gamesPlaces != nil {
+		s.gamesPlaces.refresh()
+	}
 	return s.startLibraryScan(ctx, libraryScanScope{all: true})
 }
 
@@ -570,15 +575,13 @@ func matchesConfiguredRoot(configured []catalog.Root, system protocol.System, cl
 }
 
 // GamesFolderPlan is what one games folder holding many systems holds (see
-// systems.PlanFolder): the folder each system's games are in, and how many
+// systems.MatchFolders): the folder each system's games are in, and how many
 // files FES could not place.
 type GamesFolderPlan struct {
 	Root     string               `json:"root"`
 	Systems  []GamesFolderPlanned `json:"systems"`
 	Unplaced int                  `json:"unplaced"`
-	// Unknown counts files of a type no system reads, and LeftTypes names
-	// the commonest types among those and the unplaced ones.
-	Unknown   int      `json:"unknown"`
+	// LeftTypes names the commonest types among the unplaced files.
 	LeftTypes []string `json:"left_types"`
 	// TimedOut: the folder stopped answering, and the plan holds only what
 	// was read by then.
@@ -621,22 +624,32 @@ func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolder
 	if info, err := os.Stat(clean); err != nil || !info.IsDir() {
 		return GamesFolderPlan{}, canonicalError(protocol.CodeSourceUnavailable, nil)
 	}
-	order, exts := gameFileTypes()
+	sorter := gameFileSorter()
 	seen := new(atomic.Int64)
 	s.planFiles.Store(clean, seen)
 	defer s.planFiles.CompareAndDelete(clean, seen)
-	plan := systems.PlanFolder(ctx, clean, order, exts, defaultSuggestionMaxCount, func(files int) { seen.Store(int64(files)) })
+	index := (&systems.Indexer{Sorter: sorter, OnFiles: func(files int) { seen.Store(int64(files)) }}).Index(ctx, clean)
+	matches := sorter.MatchFolders(clean, index)
 	configured := s.libraryRootsSnapshot()
-	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced,
-		Unknown: plan.Unknown, LeftTypes: append([]string{}, plan.LeftTypes...), TimedOut: plan.TimedOut}
-	for _, p := range plan.Systems {
-		added := false
-		if info, err := os.Stat(p.Path); err == nil {
-			added = matchesConfiguredRoot(configured, p.System, filepath.Clean(p.Path), info)
+	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(matches.Systems)), LeftTypes: []string{}, TimedOut: !index.Complete}
+	for _, left := range matches.Left {
+		out.Unplaced += left.Files
+		for _, ext := range left.Types {
+			if len(out.LeftTypes) < 3 && !slices.Contains(out.LeftTypes, ext) {
+				out.LeftTypes = append(out.LeftTypes, ext)
+			}
 		}
-		out.Systems = append(out.Systems, GamesFolderPlanned{System: p.System, Path: p.Path, RelPath: p.RelPath,
-			GameCount: p.GameCount, Loose: p.Loose, AlreadyAdded: added})
 	}
+	for _, m := range matches.Systems {
+		path := filepath.Join(clean, filepath.FromSlash(m.Path))
+		added := false
+		if info, err := os.Stat(path); err == nil {
+			added = matchesConfiguredRoot(configured, m.System, path, info)
+		}
+		out.Systems = append(out.Systems, GamesFolderPlanned{System: m.System, Path: path, RelPath: m.Path,
+			GameCount: m.Files, Loose: m.Loose, AlreadyAdded: added})
+	}
+	sort.SliceStable(out.Systems, func(i, j int) bool { return out.Systems[i].GameCount > out.Systems[j].GameCount })
 	return out, nil
 }
 

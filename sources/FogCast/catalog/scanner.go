@@ -61,7 +61,10 @@ type Scanner struct {
 	MaxZIPEntries int
 	Debug         func(string)
 	OnProgress    func(ScanProgress)
-	admit         func(context.Context) (func(), error)
+	// Configured, when set, gives every games folder of the library. A
+	// games folder inside another is read for its own system alone.
+	Configured func() []Root
+	admit      func(context.Context) (func(), error)
 
 	walkDir  func(fs.FS, string, fs.WalkDirFunc) error
 	lstat    func(string) (fs.FileInfo, error)
@@ -377,12 +380,13 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 			openers = shareOpeners
 		}
 	}
+	leftOut := s.foldersLeftOut(root)
 	if openers > 1 {
-		traversal.ahead = newFoldersAhead(ctx, openers, traversal.list)
+		traversal.ahead = newFoldersAhead(ctx, openers, traversal.list, leftOut)
 		traversal.ahead.walksAgain(!companionSkipWalk(extensions))
 		defer traversal.ahead.stop()
 	}
-	skipped, err := s.collectSkippedCompanions(ctx, walk, traversal, heldRoot, extensions, openers)
+	skipped, err := s.collectSkippedCompanions(ctx, walk, traversal, heldRoot, leftOut, extensions, openers)
 	if err != nil {
 		return RootReport{}, 0, err
 	}
@@ -399,7 +403,7 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 		}
 	}
 	saver := s.newScanSaver(root, previous)
-	candidates, checked, unrecognised, err := s.collectRootCandidates(ctx, walk, lstat, openFile, traversal, heldRoot, root, extensions, maximumZIPEntries, skipped, previous, openers, saver, progressFn)
+	candidates, checked, unrecognised, err := s.collectRootCandidates(ctx, walk, lstat, openFile, traversal, heldRoot, root, leftOut, extensions, maximumZIPEntries, skipped, previous, openers, saver, progressFn)
 	if err != nil {
 		if !heldRoot.matchesConfiguredPath(root.Path) {
 			offlineReport, offlineErr := s.Store.MarkRootOffline(ctx, root, reasonRootOffline)
@@ -450,6 +454,7 @@ func (s Scanner) collectRootCandidates(
 	traversal *scannerTraversalFS,
 	heldRoot *scannerRoot,
 	root Root,
+	leftOut func(string) bool,
 	extensions map[string]struct{},
 	maximumZIPEntries int,
 	skipped skippedCompanions,
@@ -499,7 +504,7 @@ func (s Scanner) collectRootCandidates(
 			return nil
 		}
 		if entry.IsDir() {
-			if IsBIOSFolder(fsPath) {
+			if leftOut(fsPath) {
 				return fs.SkipDir
 			}
 			return traversal.rememberDirectory(fsPath, entry)
@@ -874,7 +879,7 @@ func companionSkipWalk(extensions map[string]struct{}) bool {
 	return !ok
 }
 
-func (s Scanner) collectSkippedCompanions(ctx context.Context, walk func(fs.FS, string, fs.WalkDirFunc) error, traversal *scannerTraversalFS, heldRoot *scannerRoot, extensions map[string]struct{}, openers int) (skippedCompanions, error) {
+func (s Scanner) collectSkippedCompanions(ctx context.Context, walk func(fs.FS, string, fs.WalkDirFunc) error, traversal *scannerTraversalFS, heldRoot *scannerRoot, leftOut func(string) bool, extensions map[string]struct{}, openers int) (skippedCompanions, error) {
 	skipped := skippedCompanions{paths: make(map[string]struct{})}
 	if companionSkipWalk(extensions) {
 		return skipped, nil
@@ -894,7 +899,7 @@ func (s Scanner) collectSkippedCompanions(ctx context.Context, walk func(fs.FS, 
 			return nil
 		}
 		if entry.IsDir() {
-			if IsBIOSFolder(fsPath) {
+			if leftOut(fsPath) {
 				return fs.SkipDir
 			}
 			return traversal.rememberDirectory(fsPath, entry)
@@ -1117,6 +1122,23 @@ func invalidateZIP(candidate *Candidate, reason string) {
 // BIOS is never listed as a broken game; the launcher's ROM finder still
 // looks in it.
 const BIOSFolder = "BIOS"
+
+// foldersLeftOut tells which folders a scan of root does not enter, by their
+// path below it: its BIOS folder, hidden folders, and the other games folders
+// inside it.
+func (s Scanner) foldersLeftOut(root Root) func(string) bool {
+	inside := map[string]bool{}
+	if s.Configured != nil {
+		for _, other := range s.Configured() {
+			if rel, err := filepath.Rel(root.Path, other.Path); err == nil && rel != "." && filepath.IsLocal(rel) {
+				inside[filepath.ToSlash(rel)] = true
+			}
+		}
+	}
+	return func(fsPath string) bool {
+		return IsBIOSFolder(fsPath) || inside[fsPath] || fsPath != "." && strings.HasPrefix(pathpkg.Base(fsPath), ".")
+	}
+}
 
 // IsBIOSFolder reports whether fsPath, relative to a library root, is that
 // root's BIOS folder (any letter case).

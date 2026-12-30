@@ -635,6 +635,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	closers = append(closers, runCloser{label: "service cleanup", close: fogcastService.Close})
 	watchCtx, watchCancel := context.WithCancel(ctx)
 	watchDone := make(chan struct{})
+	if places, ok := fogcastService.(interface{ StartGamesPlaces(context.Context) }); ok {
+		places.StartGamesPlaces(watchCtx)
+	}
 	go func() {
 		defer close(watchDone)
 		if *kitMode {

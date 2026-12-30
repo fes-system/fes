@@ -69,7 +69,7 @@ func TestFoldersAreListedAhead(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 		defer func() { mu.Lock(); running--; mu.Unlock() }()
 		return traversal.list(name)
-	})
+	}, Scanner{}.foldersLeftOut(Root{}))
 	defer traversal.ahead.stop()
 	traversal.ahead.walksAgain(true)
 	for i := range 2 {
@@ -100,7 +100,7 @@ func TestFoldersAheadStopsWithTheScan(t *testing.T) {
 			<-answer
 		}
 		return traversal.list(name)
-	})
+	}, Scanner{}.foldersLeftOut(Root{}))
 	if _, err := traversal.ReadDir("."); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestFolderReplacedAfterItWasListedAheadStopsTheWalk(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := foldersTree(t)
 			traversal := newScannerTraversalFS(t.Context(), root)
-			traversal.ahead = newFoldersAhead(t.Context(), 2, traversal.list)
+			traversal.ahead = newFoldersAhead(t.Context(), 2, traversal.list, Scanner{}.foldersLeftOut(Root{}))
 			defer traversal.ahead.stop()
 			for _, folder := range []string{".", "A"} {
 				if _, err := traversal.ReadDir(folder); err != nil {
