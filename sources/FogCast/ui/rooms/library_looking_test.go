@@ -71,6 +71,19 @@ func TestCoreScreenSaysNoGamesOnceTheScanFoundNone(t *testing.T) {
 	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "No games yet") })
 }
 
+// While FES lists a new games place there is no folder to scan yet, but the
+// system's folder may still turn up there.
+func TestCoreScreenLooksWhileAPlaceIsListed(t *testing.T) {
+	svc := &scanningServices{}
+	svc.setScan(1, hostclient.LibraryScanStatus{Listing: true, ListingFiles: 5678})
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "fes.sms", Options{Local: local})
+	t.Cleanup(r.Close)
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "Looking…") && frameHas(r.Frame(), "5,678") })
+	svc.setScan(1, hostclient.LibraryScanStatus{})
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "No games yet") })
+}
+
 // Home lists the games a scan has found while it goes on, and all of them
 // once it ends.
 func TestHomeShowsGamesWhileAScanRuns(t *testing.T) {

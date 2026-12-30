@@ -36,6 +36,8 @@ func (a *App) applyRoomActionsLocked() {
 			a.openSystemExpansionsLocked(act)
 		case rooms.ActionFirmwareInfo:
 			a.openFirmwareCardLocked(act)
+		case rooms.ActionGamesFolders:
+			a.openRoomGamesFoldersLocked(act.Systems...)
 		case rooms.ActionLaunch:
 			a.launchFromRoomWithPackageLocked(act.GameID, act.PackageID, act.ExpectedPackageID)
 		case rooms.ActionLaunchCartridge:

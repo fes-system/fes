@@ -737,6 +737,9 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsRemoveHint(kind, "set agent", "Left/Right clear", leave)
 		}
 	}
+	if row, arg, ok := parseSettingsPlaceRowID(id); ok {
+		return a.settingsPlaceHintLocked(kind, id, row, arg, leave)
+	}
 	if _, choice, ok := parseSettingsFolderChoiceID(id); ok {
 		switch {
 		case choice == settingsFolderSystem && a.settingsLibrariesDirty:

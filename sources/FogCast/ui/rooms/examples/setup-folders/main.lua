@@ -252,11 +252,12 @@ local function share_items()
 end
 
 -- Settings › Games folders › Change folder: the games folder this screen
--- picks a new place for, or nil.
+-- picks a new place for, or nil. Without an id it picks one more folder for
+-- that system.
 local function replacing()
   local st = room.setup_status() or {}
-  if (st.replace_id or "") == "" then return nil end
-  return { id = st.replace_id, system = st.replace_system or "", root = st.replace_root or "" }
+  if (st.replace_system or "") == "" then return nil end
+  return { id = st.replace_id or "", system = st.replace_system or "", root = st.replace_root or "" }
 end
 
 local function drive_items()
@@ -359,7 +360,7 @@ local function screen_buttons()
   if screen == "found" then return found_buttons() end
   if screen == "scanning" then return { in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE } end
   if screen == "browse" then
-    return { { label = replacing() and "Use this folder instead" or "Use this folder", op = "use" }, { label = "Back", op = "back" } }
+    return { { label = (replacing() or {}).id ~= "" and replacing() and "Use this folder instead" or "Use this folder", op = "use" }, { label = "Back", op = "back" } }
   end
   if screen == "shares" then return { { label = "Back", op = "back" } } end
   return {}
@@ -1466,8 +1467,8 @@ function draw()
   if screen == "ways" then
     local r = replacing()
     local label = r and system_label(r.system) or ""
-    y = S.title(g, r and retro.fit(g, "A NEW FOLDER FOR " .. string.upper(label), w) or "WHERE ARE YOUR GAMES?", x, y, w)
-    local intro = r and ("Pick the folder that holds your " .. label .. " games, on a network share, a USB drive or this FES's card. FES reads it instead of " .. place_name(r.root) .. ".")
+    y = S.title(g, r and retro.fit(g, (r.id ~= "" and "A NEW FOLDER FOR " or "ADD A FOLDER FOR ") .. string.upper(label), w) or "WHERE ARE YOUR GAMES?", x, y, w)
+    local intro = r and ("Pick the folder that holds your " .. label .. " games, on a network share, a USB drive or this FES's card. " .. (r.id ~= "" and "FES reads it instead of " .. place_name(r.root) .. "." or "FES takes every file there it can for that system."))
       or "Use any of these, as many as you like. FES sorts games by system itself and only reads your folders; it never moves or changes files."
     y = S.text(g, note ~= "" and note or intro, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
     local gap = 8

@@ -527,6 +527,20 @@ func (p *gamesPlaces) rootsChanged(previous, next []catalog.Root) {
 	}
 }
 
+// firstListing reports whether a place is being listed that never was to the
+// end, and the files found there so far.
+func (p *gamesPlaces) firstListing() (listing bool, files int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, path := range p.pathsLocked() {
+		if _, listed := p.listed[path]; !listed && p.liveLocked(path).state == "listing" {
+			listing = true
+			files += p.live[path].files
+		}
+	}
+	return listing, files
+}
+
 // scan lists one place again.
 func (p *gamesPlaces) scan(path string) error {
 	p.mu.Lock()

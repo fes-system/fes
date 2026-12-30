@@ -35,6 +35,10 @@ type LibraryScanStatus struct {
 	Roots       []LibraryScanRoot `json:"roots"`
 	// LibraryRevision moves whenever the games the library lists change.
 	LibraryRevision int64 `json:"library_revision"`
+	// Listing is set while the host lists a games place for the first time,
+	// with ListingFiles files so far.
+	Listing      bool `json:"listing,omitempty"`
+	ListingFiles int  `json:"listing_files,omitempty"`
 }
 
 // LibraryFolderSuggestion describes a host-discovered folder suggestion for a

@@ -626,9 +626,11 @@ local function watch_library()
     library_reading = false
     if err or type(scan) ~= "table" or scan.library_revision == nil then return end
     local moved = library_seen ~= nil and library_seen ~= scan.library_revision
-    local ended = library_scanning and not scan.running
+    -- FES may still be looking for the folders to scan.
+    local busy = scan.running or scan.listing
+    local ended = library_scanning and not busy
     library_seen = scan.library_revision
-    if not scan.running then
+    if not busy then
       library_scanning = false
       if ended then F.library_scan(scan) end
       if moved or (ended and library_partial) then on_resume() end
