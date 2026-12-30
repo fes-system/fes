@@ -362,7 +362,7 @@ one decimal count after the card drains. SSH backpressure can slow the guest.
    without exercising the hardware. Tomb Raider startup includes front
    clears and LFB probes and later uses paletted textures and depth tests.
    Full game replay remains unsupported. The pinned development image
-   predates the new front interlock. The receiver checks bit 6 before
+   includes the front interlock. The receiver checks bit 6 before
    sending protected batches. Update the package and build identities
    only after a new managed build passes timing and seal checks.
 
