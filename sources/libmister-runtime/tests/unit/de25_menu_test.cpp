@@ -22,6 +22,19 @@ void Start(LinuxDe25Menu& m,Operations& o) {
  assert(m.Bind(build,o.clock.now+100).ok());assert(m.Activate(true,false).ok());
  assert(m.Configure(o.clock.now+100).ok());assert(m.Enable(o.clock.now+100).ok());
 }
+void AllocationWaitsForPagesInUse() {
+ {Operations o;LinuxDe25Menu m(o.clock,o);o.allocation_refusals=5;
+  assert(m.Bind(build,10000).ok()&&o.allocations==6&&o.clock.now==250);
+  assert(m.Activate(true,false).ok()&&m.Configure(10000).ok()&&m.Enable(10000).ok()&&m.Revoke().ok());}
+ {Operations o;LinuxDe25Menu m(o.clock,o);o.allocation_refusals=1000;
+  const Error e=m.Bind(build,10000);
+  assert(e.code==ErrorCode::io_failed&&e.message=="DE25 allocation: Cannot allocate memory");
+  assert(o.clock.now>4000&&o.clock.now<=5000&&!o.allocated&&!o.grant_open);}
+ {Operations o;LinuxDe25Menu m(o.clock,o);o.allocation_refusals=1000;
+  assert(m.Bind(build,120).code==ErrorCode::io_failed&&o.clock.now<120);}
+ {Operations o;LinuxDe25Menu m(o.clock,o);o.allocation_refusals=1;o.refusal=ErrorCode::io_failed;
+  assert(!m.Bind(build,10000).ok()&&o.allocations==1&&o.clock.now==0);}
+}
 void Complete(LinuxDe25Menu& m,Operations& o,std::uint32_t sequence) {
  MenuDisplayInfo info;
  do {assert(m.ReadInfo(o.clock.now+100,&info).ok());} while(info.pending);
@@ -768,4 +781,4 @@ void EdidComesFromTheBoundScanoutOnly() {
  assert(m.Revoke().ok());o.edid_offered=true;
  assert(m.ReadEdid(&edid).code==ErrorCode::unsupported_interface);
 }
-int main(){EdidComesFromTheBoundScanoutOnly();RefreshIsRememberedAndAppliedToEveryAllocation();RefreshOnA60HzCoreDoesNotStopIt();VerifyDisplayedSlot();ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();MisterShellSessionBindsTheDisplayPlane();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();TransientUnderflowRecoverabilityAndFailClosed();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();ShareErrorDetailReportsAllocationState();}
+int main(){AllocationWaitsForPagesInUse();EdidComesFromTheBoundScanoutOnly();RefreshIsRememberedAndAppliedToEveryAllocation();RefreshOnA60HzCoreDoesNotStopIt();VerifyDisplayedSlot();ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();MisterShellSessionBindsTheDisplayPlane();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();TransientUnderflowRecoverabilityAndFailClosed();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();ShareErrorDetailReportsAllocationState();}
