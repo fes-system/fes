@@ -93,31 +93,36 @@ module fast68k_fpu import fast68k_pkg::*; (
 
     // Queue and registers ---------------------------------------------------------------------------
     localparam int W = $bits(ins_t) + $bits(fnum_t);
-    // A word can be read in the clock after its write, when the chip is still writing it. So no "no_rw_check" here.
-    (* ramstyle = "MLAB" *) logic [W-1:0] queue [16];
-    (* ramstyle = "MLAB" *) fnum_t ra [8]; (* ramstyle = "MLAB" *) fnum_t rb [8];
-    logic [3:0] wp, rp; logic [4:0] waiting; logic [3:0] flying; logic [7:0] busy;       // waiting: from W to the registers
+    // The chip still writes a word of its small memories in the clock after the edge, so such a read may give anything: the queue
+    // leaves that clock out (written), and the registers, which can't wait, are flip-flops.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [W-1:0] queue [16];
+    (* ramstyle = "logic" *) fnum_t regs [8];
+    logic [3:0] wp, rp, written; logic [4:0] waiting; logic [3:0] flying; logic [7:0] busy;       // waiting: from W to the registers
     wire empty = wp == rp;
-    wire go = h.v && (h.mem || !busy[h.src]) && !((h.dy || h.wr) && busy[h.dst]) && (!x.v || leave);
     logic leave, clearing; logic [2:0] clr;
+    wire go = h.v && (h.mem || !busy[h.src]) && !((h.dy || h.wr) && busy[h.dst]) && (!x.v || leave);
     wire bypass = i3.v && empty && (!h.v || go);
     always_ff @(posedge clk) if (i3.v && !bypass) queue[wp] <= {i3, n3};
     always_ff @(posedge clk) begin
         if (i3.v && !bypass) wp <= wp + 4'd1;
         if (!h.v || go) begin
-            if (!empty) begin {h, qh} <= queue[rp]; rp <= rp + 4'd1; end else begin h <= i3; qh <= n3; end
+            if (empty) begin h <= i3; qh <= n3; end else begin
+                {h, qh} <= queue[rp];
+                if (written == rp) h.v <= 1'b0; else rp <= rp + 4'd1;
+            end
         end
+        written <= wp;
         waiting <= waiting + 5'(p_v && p_k inside {FK_GO, FK_RAW, FK_CAP}) + 5'(again) - 5'(go);
         full <= waiting >= 5'd6;                                     // six more may be between RR and here
-        if (rst) begin wp <= '0; rp <= '0; h.v <= 1'b0; waiting <= '0; full <= 1'b0; end
+        if (rst) begin wp <= '0; rp <= '0; written <= '0; h.v <= 1'b0; waiting <= '0; full <= 1'b0; end
     end
     // What EX wants is read when nothing else wants the registers.
     logic g_read; logic [19:0] gi; wire [2:0] raddr = g_read ? gi[9:7] : h.src;
     fnum_t xa, xb; logic we; logic [2:0] wa; fnum_t wd;
     always_ff @(posedge clk) begin
-        if (we) begin ra[wa] <= wd; rb[wa] <= wd; end
+        if (we) regs[wa] <= wd;
     end
-    wire fnum_t src_q = ra[raddr]; wire fnum_t dst_q = rb[h.dst];
+    wire fnum_t src_q = regs[raddr]; wire fnum_t dst_q = regs[h.dst];
 
     // Into the arithmetic, or straight to the register if a move has nothing to round.
     typedef struct packed {logic out, wr, cmp; logic [2:0] dst; logic [6:0] id;} tag_t;
@@ -132,12 +137,13 @@ module fast68k_fpu import fast68k_pkg::*; (
     end
     wire quick = x.v && x.op == P_PASS && !x.cap && (x.raw || (x.test ? !(xb.n && !xb.m[62]) : plain(xb, x.prec)));
     wire slow = x.v && !quick && !x.cap;
+    logic g_wants;
     wire x_start = slow && ready && !g_wants && (ready_div || !(x.op inside {P_DIV, P_SQRT}));
     logic cap_done;
     assign leave = quick ? !r_done && !clearing : x.cap ? cap_done : x_start;
     // EX's side of it
     typedef enum logic [2:0] {G_IDLE, G_WAIT, G_LOOK, G_RUN, G_PACK} gst_t;
-    gst_t g; fnum_t o; logic g_start, g_wants; logic [7:0] ox; logic bs;
+    gst_t g; fnum_t o; logic g_start; logic [7:0] ox; logic bs;
     wire [2:0] fmt = gi[12:10]; wire g_int = fmt inside {3'd0, 3'd4, 3'd6};
     assign g_start = g == G_RUN && g_wants && ready;
     tag_t g_tag; assign g_tag = '{out: 1'b1, wr: 1'b0, cmp: 1'b0, dst: 3'd0, id: 7'd0};
@@ -181,8 +187,8 @@ module fast68k_fpu import fast68k_pkg::*; (
     endfunction
     logic [7:0] fx; logic fnew; fnum_t fv;                            // what just finished
     assign fnew = r_reg || (q_go && !x.raw); assign fx = r_reg ? rx : 8'd0; assign fv = r_reg ? r : xs;
-    wire mine = r_reg ? last_ok && r_tag.id == last_id : !x_old;
     logic x_old;                                                      // x waited longer than a younger FMOVE to memory took
+    wire mine = r_reg ? last_ok && r_tag.id == last_id : !x_old;
     always_ff @(posedge clk) if (rst || !x.v || leave) x_old <= 1'b0; else if (out_commit) x_old <= 1'b1;
     logic mine_cc; logic [6:0] cc_id; assign mine_cc = !r_reg || r_tag.id == cc_id;
     always_ff @(posedge clk) begin
