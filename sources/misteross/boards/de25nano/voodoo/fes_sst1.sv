@@ -505,6 +505,10 @@ module fes_sst1 (
     assign mem_addr = posting ? upload_line : draw_addr;
     assign mem_data = posting ? upload_data : draw_data;
     assign mem_be = posting ? upload_be : draw_be;
+    // A following draw must pass through the registered launch stage,
+    // so invalidate on the clock after an upload leaves the collector.
+    logic invalidate;
+    always_ff @(posedge clk) invalidate <= !reset && posting && write_ready;
     fes_sst1_raster raster (
         .clk, .reset, .start(launch), .fill(is_clear), .negative,
         .back(front ^ draw_back), .aux, .rgb, .dither, .subpixel, .constant_rgb(constant_rgb || sense),
@@ -513,7 +517,7 @@ module fes_sst1 (
         .vx, .vy, .colour, .dc_dx, .dc_dy, .flat_rgb((is_clear || use_color1) ? color1 :
             sense ? 24'h000001 : color0), .depth,
         .bias, .alpha_from_color0, .alpha0,
-        .z_plane, .w_plane, .alpha_plane, .w_test, .bottom_origin, .z_test, .z_function, .tex, .invalidate(posting && write_ready), .busy(rendering),
+        .z_plane, .w_plane, .alpha_plane, .w_test, .bottom_origin, .z_test, .z_function, .tex, .invalidate, .busy(rendering),
         .mem_valid(draw_valid), .mem_read(draw_read), .read_ready, .write_ready, .mem_idle,
         .mem_rvalid, .mem_rdata, .mem_addr(draw_addr), .mem_data(draw_data), .mem_be(draw_be)
     );

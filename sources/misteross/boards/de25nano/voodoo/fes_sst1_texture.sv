@@ -22,7 +22,7 @@ module fes_sst1_texture (
     input  logic [255:0] rd_data
 );
     typedef enum logic [3:0] {IDLE, ADDRESS, LOOKUP, REQUEST, RESPONSE, TAP, RESOLVE,
-        FILTER_X, FILTER_Y, MODULATE, BACKGROUND, COMBINE, DONE, DIVIDE, PROJECT} state_t;
+        FILTER_X, FILTER_Y, MODULATE, BACKGROUND, COMBINE, DONE, DIVIDE, PROJECT, PREPARE} state_t;
     state_t state;
     assign done = state == DONE;
     assign rd_valid = state == REQUEST;
@@ -83,7 +83,7 @@ module fes_sst1_texture (
         wire [65:0] half_step = trial >= twice ? trial - twice : trial;
         wire [65:0] once = {2'b0,divisor};
         always_ff @(posedge clk) begin
-            if (state==IDLE && sample) begin
+            if (state==PREPARE) begin
                 dividend[n] <= short_divide ? 0 : {absolute[n],16'b0};
                 quotient[n] <= 0;
                 remainder[n] <= short_divide ? {12'b0,absolute[n]} : 0;
@@ -209,10 +209,11 @@ module fes_sst1_texture (
             if (reset || invalidate) valid <= 0;
             have_dest <= 0;
         end else case (state)
-            IDLE: if (sample && !tex.enable) begin
+            IDLE: if (sample) state <= PREPARE;
+            PREPARE: if (!tex.enable) begin
                 source <= iter_rgb;
                 state <= BACKGROUND;
-            end else if (sample) begin
+            end else begin
                 u <= 32'(plane[0] >>> (6'd18 + {2'd0,tex.level})) - (tex.bilinear ? 8 : 0);
                 v <= 32'(plane[1] >>> (6'd18 + {2'd0,tex.level})) - (tex.bilinear ? 8 : 0);
                 tap <= 0;
