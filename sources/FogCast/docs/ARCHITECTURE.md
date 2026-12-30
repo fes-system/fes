@@ -7423,6 +7423,10 @@ library as it was leaves it. Home reads it through `library.scan_status` every
 3 s while it is open and rereads its lists when it moves, so games uploaded from
 the games page appear without leaving Home.
 
+The scan status has `listing` and `listing_files` while a games place is listed for
+the first time. Folders may still turn up there, so Home and the system view say
+that FES is looking for games, not `No games yet`.
+
 The scanner saves a folder's new and changed games while it reads it
 (`catalog/scanner_save.go`): first after about a second, then at intervals that
 double up to 15 s, and once more when a scan is stopped or fails, so the next
@@ -7490,6 +7494,16 @@ several of the player's own games folders; `POST {path}` adds a place and
 `DELETE ?path=` removes one with the folders FES added from it (host-local;
 `hostclient.GamesPlaces`, `AddGamesPlace`, `RemoveGamesPlace`).
 
+The player overrides that per system or folder. `PUT
+/api/v1/library/places/systems/{system}` `{automatic: false}` makes a system's
+folders the player's own to pick: the ones FES added stay, none are added, and the
+system is in the answer's `chosen`; `true` adds what the places hold again, also
+folders taken out before. `POST /api/v1/library/places/ignore` `{path}` leaves a
+folder out for every system, and `POST /api/v1/library/places/scan` `{path}` lists
+one place again and scans the games folders in it. All three answer with the places
+(`hostclient.SetGamesFoldersAutomatic`, `IgnoreGamesFolder`, `ScanGamesPlace`). A
+folder the player ignored or gave a system is no longer in `left`.
+
 A place is listed eight folders at a time into a `systems.FolderIndex`, the number
 of files of each type per folder (`internal/systems/folder_index.go`); hidden
 folders, links, BIOS, Manuals, Saves and folders of systems without a core are not
@@ -7538,15 +7552,24 @@ its own host settings path. The allowlisted `"games_folders"` launcher action
 (`ui/rooms/destination.go`,
 `ui/tenfoot/room_destination.go`) opens Tenfoot **Settings › Games folders**
 (`ui/tenfoot/settings_folders.go`) over the room and resumes the room with
-`on_resume()` on close; that action focuses the first folder of the system
-the Found screen row names. Settings › Games folders opens on **Add games**,
+`on_resume()` on close. Opened for a system (`openRoomGamesFoldersLocked`), from
+the Found screen's row or with `library.games_folders(systems)` from the system
+view's menu and its empty games list, it shows that system alone: who picks its
+folders (Automatic, or only the player), its folders, the ones FES found but does
+not use, and **Add a folder**, which opens the games screen with only
+`replace_system` set. Settings › Games folders opens on **Add games**,
 which opens the same `example.setup-folders` room over Home outside setup
 (`room.setup.id` empty, so the header names the screen instead of the setup
 tabs and `room.setup_status()` is kept fresh for the games page address and
 PIN). Outside setup its Skip and Continue buttons become **Done**, the
 allowlisted `"games_places_done"` launcher action, and Found screen rows
 publish no destination; Done and B both close the room and reopen Settings ›
-Games folders on Add games. Below Add games, one row per folder FES reads,
+Games folders on Add games. Below Add games come the games places
+(`ui/tenfoot/settings_places.go`), each with its systems and files and the choices
+Rescan and Remove, a row for each folder in `offers`, and up to eight folders FES
+could not sort, most files first, to give a system or ignore. The page reads the
+places every second while one is being listed, otherwise every five, and reads the
+games folders again when FES changed them. Then one row per folder FES reads,
 named by its place (this FES's card under `/media/fat/games`, a network share
 under `/run/fogcast/shares`, a USB drive under `/run/fogcast/usb`) with the
 scan's word on that folder (matched by root id). A on a folder shows its

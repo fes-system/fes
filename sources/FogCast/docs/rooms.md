@@ -341,7 +341,8 @@ lands on whole screen pixels. Gradients are shared between rooms (at most
 | `library.folders_state(fn(state, err))` | `{libraries, suggestions, scan}` when the launcher provides `FolderScanServices` (host-local launchers). |
 | `library.save_folders(roots, fn(result, err))` | saves `{id, system, root}` rows and returns `{libraries}`; only the embedded `example.setup-folders` room can call it. Settings › Games folders saves through Tenfoot. |
 | `library.start_scan(fn(scan, err))` | starts an async library scan and returns `{generation, running, started_at, completed_at, error, roots, by_system}`. |
-| `library.scan_status(fn(scan, err))` | polls the current or most recent scan status. |
+| `library.scan_status(fn(scan, err))` | polls the current or most recent scan status. `listing` is set, with `listing_files` so far, while a games place is listed for the first time. |
+| `library.games_folders(systems)` | opens Settings › Games folders on those systems (`{"gb", "gbc"}`) and resumes the room when it closes. |
 
 Home-family response conversion runs in batches; the callback still receives
 one complete result. With `home_family` and `count_only` set, the worker

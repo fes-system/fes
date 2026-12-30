@@ -133,6 +133,8 @@ local games = {}
 --   built_in: core id -> true when the host fills its firmware; nil until
 --     the host answers a hardware read
 local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = {}, letters = {}, seek = nil, row_at = {}, generation = 0}
+-- games_folders opens Settings › Games folders on this model's systems.
+lst.games_folders = function() library.games_folders(spec().systems or {}) end
 -- cart_systems is the systems whose scanned cartridges the selected model
 -- lists: set only for a kit core that boots one cartridge image. Its games
 -- are the library's rows of those systems (the folders the kit scans), not
@@ -754,7 +756,7 @@ local function readiness()
     return "Looking…", files == "" and "Reading its games folder." or "Reading its games folder: " .. files .. "."
   end
   if family().arcade then return "No games yet", "Add a game file to play." end
-  if lst.cart_systems() then return "No games yet", "Add games to its folder in Settings › Games folders." end
+  if lst.cart_systems() then return "No games yet", "Pick a folder with its games, or see where FES looks." end
   return "Unavailable", "Not set up on this FES yet."
 end
 
@@ -970,6 +972,9 @@ local function menu_items()
       end
     end
   end
+  if (spec().systems or {})[1] and not family().arcade then
+    out[#out + 1] = {id = "games_folders", label = "Games folders", enabled = play_state() ~= "active", fn = function() menu = nil lst.games_folders() end}
+  end
   return out
 end
 local function close_menu()
@@ -1074,7 +1079,7 @@ local function left_buttons()
     -- A search that found nothing leaves nothing to start or set up.
     out[#out + 1] = {id = "start", label = "Start", enabled = false, primary = true}
   elseif game_count() == 0 and lst.cart_systems() then
-    out[#out + 1] = {id = "start", label = lst.looking and "Looking…" or "No games yet", enabled = false, primary = true}
+    out[#out + 1] = {id = "start", label = lst.looking and "Looking…" or "Games folders", enabled = not lst.looking and library_loaded, primary = true, fn = lst.games_folders}
   elseif (lst.package_core() or lst.firmware_core()) and not hardware_unavailable and state ~= "active" then
     local k = lst.package_core() or lst.firmware_core()
     local can = k.launchable or (library_loaded and lst.firmware_core() ~= nil)

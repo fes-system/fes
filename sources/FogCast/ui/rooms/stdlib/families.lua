@@ -265,6 +265,8 @@ end
 
 -- What a library scan is doing for some systems: whether it still reads
 -- their games folders, the files it has read there and the games it found.
+-- While FES lists a games place for the first time, any system's folder may
+-- still turn up there.
 function M.scan_of(scan, played)
   local looking, checked, found = false, 0, 0
   for _, id in ipairs(played or {}) do
@@ -273,6 +275,9 @@ function M.scan_of(scan, played)
       if scan.running and (row.state == "scanning" or row.state == "waiting") then looking = true end
       checked, found = checked + (row.checked or 0), found + (row.games or 0)
     end
+  end
+  if scan and scan.listing and played and played[1] then
+    looking, checked = true, math.max(checked, scan.listing_files or 0)
   end
   return looking, checked, found
 end
