@@ -295,7 +295,10 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 			p.ndsCardSHA256 = ""
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
-		if p.cpuHdmiBackendOpen != nil {
+		canAutoHDMI := p.cpuHdmiBackendOpen != nil ||
+			(p.loader != nil && p.loader.boot != nil && p.loader.boot.readerMemoryRegion != nil &&
+				p.computer != nil && p.computer.port != nil && p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0)
+		if canAutoHDMI {
 			cfg := cpuhdmi.DefaultConfig()
 			cfg.NDSLayout = cpuhdmi.NDSLayoutStacked
 			p.cpuHdmi.mu.Lock()

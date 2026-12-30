@@ -492,12 +492,7 @@ func (s *ProgramService) SessionDisplayPicture() stdimage.Rectangle {
 	running := w != nil && w.Status().State == "running"
 	p.cpuHdmi.mu.Unlock()
 	if running {
-		return stdimage.Rect(
-			smp.CpuHdmiPictureLeft,
-			0,
-			smp.CpuHdmiPictureLeft+smp.CpuHdmiPictureWidth,
-			smp.CpuHdmiOutHeight,
-		)
+		return w.Picture()
 	}
 	p.sessionDisplay.mu.Lock()
 	defer p.sessionDisplay.mu.Unlock()

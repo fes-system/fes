@@ -351,9 +351,13 @@ func ProgrammingPicture(coreID string) image.Rectangle {
 }
 
 func (v *OverlayView) picture() image.Rectangle {
-	if v != nil && v.Pixels != 0 {
+	if v != nil {
 		switch v.Picture {
-		case ProgrammingPicture("fes.spectrum"), ProgrammingPicture("fes.zx81"), ProgrammingPicture("fes.c64"), ProgrammingPicture("fes.nds"), image.Rect(160, 180, 1120, 540):
+		case ProgrammingPicture("fes.spectrum"), ProgrammingPicture("fes.zx81"), ProgrammingPicture("fes.c64"):
+			if v.Pixels != 0 {
+				return v.Picture
+			}
+		case ProgrammingPicture("fes.nds"), image.Rect(160, 180, 1120, 540):
 			return v.Picture
 		}
 	}

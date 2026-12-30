@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	stdimage "image"
 	"net"
 	"strings"
 	"sync"
@@ -261,6 +262,12 @@ func TestNDSAdmissionInputTouchAndBackup(t *testing.T) {
 		t.Fatalf("expected CodeBadRequest without NDSCard, got %+v", apiErr)
 	}
 
+	// Register mock CPU-HDMI backend before launch so NDS auto-starts stacked CPU-HDMI.
+	fb := newTestCaptureBackend(t)
+	r.f.s.state.cpuHdmiBackendOpen = func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error) {
+		return fb, nil
+	}
+
 	// Stage card and launch direct boot.
 	if _, err := store.StageDiskImage(ctx, cardSHA, int64(len(card)), bytes.NewReader(card)); err != nil {
 		t.Fatal(err)
@@ -270,6 +277,9 @@ func TestNDSAdmissionInputTouchAndBackup(t *testing.T) {
 		NDSCard: &protocol.NDSCard{SHA256: cardSHA, SaveBytes: 512},
 	}); apiErr != nil {
 		t.Fatalf("LoadLibraryMachineCore(nds): %+v", apiErr)
+	}
+	if got := r.f.s.SessionDisplayPicture(); got != stdimage.Rect(400, 0, 880, 720) {
+		t.Fatalf("SessionDisplayPicture() = %v want (400,0)-(880,720)", got)
 	}
 
 	sess := ProgramSession{service: r.f.s.state, generation: r.f.s.Status().Generation}
@@ -282,24 +292,6 @@ func TestNDSAdmissionInputTouchAndBackup(t *testing.T) {
 	if hw.keys != 1 {
 		t.Fatalf("keys=%#x want 1", hw.keys)
 	}
-
-	// Wire a running CPU-HDMI worker stub so SetNDSTouch maps stacked coords.
-	fb := newTestCaptureBackend(t)
-	w := cpuhdmi.NewWorker(nil, fb)
-	cfg := cpuhdmi.DefaultConfig()
-	cfg.NDSLayout = cpuhdmi.NDSLayoutStacked
-	if err := w.Start(ctx, cfg); err != nil {
-		t.Fatal(err)
-	}
-	r.f.s.state.cpuHdmi.mu.Lock()
-	r.f.s.state.cpuHdmi.worker = w
-	r.f.s.state.cpuHdmi.mu.Unlock()
-	defer func() {
-		_ = w.Stop(context.Background())
-		r.f.s.state.cpuHdmi.mu.Lock()
-		r.f.s.state.cpuHdmi.worker = nil
-		r.f.s.state.cpuHdmi.mu.Unlock()
-	}()
 
 	touchTarget := protocol.RuntimeInputIdentity{
 		Kind:            protocol.RuntimeInputDescribed,

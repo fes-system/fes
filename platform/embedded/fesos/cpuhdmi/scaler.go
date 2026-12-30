@@ -176,22 +176,23 @@ func align64(p *byte) uintptr {
 // overlay lock. The producer may reuse its previous buffer as soon as the
 // next SetOverlay returns, even if a stripe is still waiting for capture.
 func (s *Scaler) prepareOverlay(v *OverlayView) *OverlayView {
+	if v == nil {
+		return nil
+	}
 	if s.overlayPixels == nil {
 		s.overlayPixels = make([]uint32, OutWidth*OutHeight)
 		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.overlayPixels[0]), uintptr(len(s.overlayPixels))*4)
 	}
-	if v == nil || v.Pixels == 0 {
-		clear(s.overlayPixels)
-		s.overlayView = OverlayView{
-			Pixels:      uintptr(unsafe.Pointer(&s.overlayPixels[0])),
-			StrideWords: OutWidth,
-		}
-		return &s.overlayView
-	}
 	s.overlayView = *v
 	s.overlayView.Pixels = uintptr(unsafe.Pointer(&s.overlayPixels[0]))
 	s.overlayView.StrideWords = OutWidth
-	if v.StrideWords == 0 || v.StrideWords == OutWidth {
+	if v.Pixels == 0 {
+		clear(s.overlayPixels)
+		s.overlayView.LeftNonEmpty = false
+		s.overlayView.RightNonEmpty = false
+		s.overlayView.CenterNonEmpty = false
+		clear(s.overlayView.RowCenterNonEmpty[:])
+	} else if v.StrideWords == 0 || v.StrideWords == OutWidth {
 		src := smp.ResolveCpuHdmiPointer(uint64(v.Pixels))
 		copy(s.overlayPixels, unsafe.Slice((*uint32)(src), len(s.overlayPixels)))
 	} else {
@@ -202,7 +203,7 @@ func (s *Scaler) prepareOverlay(v *OverlayView) *OverlayView {
 	}
 	// The NEON kernel processes 960 pixels per row. Composite any extra
 	// side strips over black so none of its clamped edge padding shows through.
-	picture := v.picture()
+	picture := s.overlayView.picture()
 	if picture.Dx() < PictureWidth || picture.Dy() < PictureHeight {
 		s.overlayView.CenterNonEmpty = true
 		if picture.Dx() < PictureWidth {
