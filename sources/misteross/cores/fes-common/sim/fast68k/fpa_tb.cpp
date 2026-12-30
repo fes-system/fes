@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
             else {
                 if (!(k & 7) && !(m >> 63)) { if (!kept[t->r_tag]) printf("not normalised: "); else while (!(m >> 63)) m <<= 1, e--; }
                 if (k & 4) e = 0, m = 0; else if (k & 3) e = 0x7FFF; else if (e < 0) m = -e > 63 ? 0 : m >> -e, e = 0; r = (u128)(k >> 3) << 79 | (u128)e << 64 | m; }
-            const int exc = w.op == 6 ? (t->exc >> 5) << 6 : (t->exc >> 5 & 1) * 64 | (t->exc & 31) << 1;
+            const int exc = (t->exc >> 5 & 1) * 64 | (t->exc & 31) << 1;
             n++; if (r != w.x || exc != w.exc) { if (wrong++ < 12) printf("%s    got %04x%016llx %02x\n", w.line.c_str(), (unsigned)(r >> 64), (unsigned long long)r, exc); }
         }
     }

@@ -169,13 +169,13 @@ module fast68k_fpa import fast68k_fpa_pkg::*; #(parameter int TAG = 8) (
                 operr <= bad_int; inex <= any9 && !bad_int; r.m <= bad_int ? 64'(limit - 32'(!c9.s)) : neg;
             end else if (none9 && !tiny9) begin r.z <= 1'b1; r.m <= '0; r.s <= c9.op == P_CMP ? c9.s : c9.mode == 2'd2; end   // the difference of two equal numbers
             else begin
-                inex <= any9 || c9.ix; unfl <= tiny9 || c9.un;
+                inex <= c9.op != P_CMP && (any9 || c9.ix); unfl <= tiny9 || c9.un;
                 if (tiny9 && m9 == 0) r.z <= 1'b1;
                 else if (tiny9 && !m9[63] && !m9[64] && !c9.keep) begin              // for a register: once more, only to normalise it
                     done <= 1'b0; norm <= c9.v; nc.again <= 1'b0; nc.fix <= 1'b0; nc.op <= P_PASS; nc.prec <= 2'd0; nc.wide <= 1'b1; nc.un <= 1'b1; nc.ix <= any9;
                 end
                 if (over) begin
-                    ovfl <= 1'b1; inex <= any9;
+                    ovfl <= c9.op != P_CMP; inex <= c9.op != P_CMP && any9;
                     if (to_inf) begin r.i <= 1'b1; r.m <= '0; end
                     else begin r.e <= highest(c9.prec, c9.wide); r.m <= c9.prec == 2'd1 ? {24'hFFFFFF, 40'd0} : c9.prec == 2'd2 ? {{53{1'b1}}, 11'd0} : '1; end
                 end

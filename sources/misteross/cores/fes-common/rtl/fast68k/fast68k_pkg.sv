@@ -6,10 +6,13 @@ package fast68k_pkg;
         A_ASL, A_LSL, A_LSR, A_ASR, A_ROL, A_ROR, A_BTST, A_BCHG, A_BCLR, A_BSET, A_SCC, A_DBCC,
         A_MULU = 6'd32, A_MULS, A_MULL, A_MULLS, A_MULQ, A_MULQS, A_MULHI,     // Q: the 64-bit product; MULHI: its upper half
         A_DIVUW, A_DIVSW, A_DIVUL, A_DIVSL, A_DIVUQ, A_DIVSQ, A_REM,           // Q: the latch has the dividend's upper half
-        A_LATCH, A_ADDX, A_SUBX, A_NEGX, A_ABCD, A_SBCD, A_NBCD, A_ROXL, A_ROXR, A_TAS, A_PACK, A_UNPK, A_CHK, A_CMP2, A_BF, A_BFLO} alu_t;
+        A_LATCH, A_ADDX, A_SUBX, A_NEGX, A_ABCD, A_SBCD, A_NBCD, A_ROXL, A_ROXR, A_TAS, A_PACK, A_UNPK, A_CHK, A_CMP2, A_BF, A_BFLO, A_FPU} alu_t;          // FPU: a number, condition or register from there
     typedef enum logic [1:0] {S_REG, S_IMM, S_MEM, S_AG} src_t;      // S_AG: the address adder's result
     typedef enum logic [2:0] {B_NONE, B_COND, B_ALWAYS, B_IND, B_DBCC} br_t;
-    typedef enum logic [2:0] {T_NONE, T_UNIT, T_COND, T_FETCH, T_AGAIN} trap_t;     // the slow unit says so; the condition; always
+    typedef enum logic [2:0] {T_NONE, T_UNIT, T_COND, T_FETCH, T_AGAIN, T_FP} trap_t;     // the slow unit says so; the condition; always; an FPU exception that waited
+    // For the FPU, in W: a long word of an operand; the last one and the command; the same for FMOVEM; a control register; the result
+    // of an earlier step counts now; an instruction for software; a long word of a state frame.
+    typedef enum logic [2:0] {FK_NONE, FK_DATA, FK_GO, FK_RAW, FK_CTL, FK_COMMIT, FK_CAP, FK_FRAME} fk_t;
     // Registers 16 to 23 are the micro-operations' own.
     localparam logic [4:0] TMP = 5'd16, T1 = 5'd17, T2 = 5'd18, T3 = 5'd19, T4 = 5'd20, T5 = 5'd21, EAT = 5'd22;
     typedef struct packed {
@@ -30,8 +33,9 @@ package fast68k_pkg;
         br_t         br; logic [3:0] cc;
         logic        call, ret, dumb;                                // dumb: the branch cache does not learn it
         trap_t       tr;
+        fk_t         fk; logic fc, fx;                               // fc: the condition is the FPU's; fx: takes its waiting exception
     } uop_t;
-    typedef enum logic [2:0] {X_NONE, X_DATA, X_FETCH, X_DIV0, X_CHK, X_TRAPV, X_ODD, X_AGAIN} exc_t;
+    typedef enum logic [3:0] {X_NONE, X_DATA, X_FETCH, X_DIV0, X_CHK, X_TRAPV, X_ODD, X_AGAIN, X_FP} exc_t;
 
     // Where an access goes: its bytes lie in one or two long words. Rows of the cache for the one at an address that
     // is 0 modulo 8 (e) and the one at 4 (o); the pages of the first byte and of four bytes further.
@@ -43,8 +47,28 @@ package fast68k_pkg;
     typedef enum logic [2:0] {C_FLUSHV, C_PTESTR, C_PTESTW, C_PUSH, C_INV} cmd_t;
 
     typedef enum logic [4:0] {K_ILL, K_FAST, K_MOVE, K_MOVEP, K_CHK2, K_CAS, K_CAS2, K_MOVES, K_IMMSR, K_FROMSR, K_TOSR, K_LINKL, K_BKPT,
-        K_MOVEM, K_TRAP, K_USP, K_RESET, K_STOP, K_RTE, K_TRAPCC, K_RTR, K_MOVEC, K_PACK, K_BF, K_LINEA, K_LINEF, K_MMU, K_CACHE, K_MOVE16, K_EXC, K_START} kind_t;
+        K_MOVEM, K_TRAP, K_USP, K_RESET, K_STOP, K_RTE, K_TRAPCC, K_RTR, K_MOVEC, K_PACK, K_BF, K_LINEA, K_LINEF, K_MMU, K_CACHE, K_MOVE16, K_EXC, K_START, K_FP} kind_t;
     // K_FAST and K_MOVE go through the decoder; if their address is too complex for it, and for all the others, the sequencer.
+    // The arithmetic instructions that a 68040 has in hardware.
+    function automatic logic hw(input logic [6:0] o);
+        hw = o inside {7'h00, 7'h04, 7'h18, 7'h1A, 7'h20, 7'h22, 7'h23, 7'h28, 7'h38, 7'h3A, 7'h40, 7'h41, 7'h44, 7'h45, 7'h58, 7'h5A, 7'h5C, 7'h5E,
+                       7'h60, 7'h62, 7'h63, 7'h64, 7'h66, 7'h67, 7'h68, 7'h6C};
+    endfunction
+    // Those that a 68882 has besides, which software does on a 68040.
+    function automatic logic by_software(input logic [6:0] o);
+        by_software = o inside {7'h01, 7'h02, 7'h03, 7'h06, 7'h08, 7'h09, 7'h0A, 7'h0C, 7'h0D, 7'h0E, 7'h0F, 7'h10, 7'h11, 7'h12, 7'h14, 7'h15, 7'h16, 7'h19,
+                         7'h1C, 7'h1D, 7'h1E, 7'h1F, 7'h21, 7'h24, 7'h25, 7'h26, 7'h27, [7'h30:7'h37]};
+    endfunction
+    // The FPU instructions that the decoder does, from their second word c and the address in the first.
+    function automatic logic fp_easy(input logic [15:0] c, input logic [5:0] ea);
+        logic fits; fits = c[12:10] != 3'd3 && c[12:10] != 3'd7 && (ea[5:3] != 3'd0 || !(c[12:10] inside {3'd2, 3'd5}));
+        case (c[15:13])
+            3'd0: fp_easy = ea == 6'd0 && hw(c[6:0]);
+            3'd2: fp_easy = fits && hw(c[6:0]);
+            3'd3: fp_easy = fits && !(ea[5:3] == 3'd7 && ea[2:1] != 2'd0);
+            default: fp_easy = 1'b0;
+        endcase
+    endfunction
     function automatic kind_t kind(input logic [15:0] w);
         logic dn, an, m7, any, data, memalt, dalt, control, ctlalt, imm; logic [1:0] ss; logic [2:0] m, r;
         m = w[5:3]; r = w[2:0]; ss = w[7:6];
@@ -111,7 +135,9 @@ package fast68k_pkg;
                     else kind = dn || (w[10:8] == 0 || w[10:8] == 1 || w[10:8] == 3 || w[10:8] == 5 ? control : ctlalt) ? K_BF : K_ILL;
                 end
             4'hF: kind = w[11:8] == 4'h4 && w[4:3] != 0 ? K_CACHE : w[11:5] == 7'b0101_000 || w[11:3] == 9'b0101_01001 || w[11:3] == 9'b0101_01101 ? K_MMU :
-                    w[11:6] == 6'b0110_00 && w[5:3] <= 3'd4 ? K_MOVE16 : K_LINEF;
+                    w[11:6] == 6'b0110_00 && w[5:3] <= 3'd4 ? K_MOVE16 :
+                    w[11:9] == 3'd1 && (w[8:6] == 3'd0 ? any : w[8:6] == 3'd1 ? dalt || an || (m7 && r >= 2 && r <= 4) : w[8:7] == 2'd1 ? !w[5] :
+                        w[8:6] == 3'd4 ? ctlalt || m == 3'd4 : w[8:6] == 3'd5 && (control || m == 3'd3)) ? K_FP : K_LINEF;
             default: kind = K_ILL;
         endcase
     endfunction
@@ -124,6 +150,7 @@ package fast68k_pkg;
             default: ea_words = 2'd0;
         endcase
     endfunction
+    function automatic logic m_an(input logic [5:0] ea); m_an = ea[5:3] == 3'd1; endfunction
     // Kept beside each word in the instruction cache: the words in an instruction that starts here, or 0 if it is the
     // sequencer's. Bit 3: an index word follows, which may ask for more.
     function automatic logic [3:0] predecode(input logic [15:0] w);
@@ -144,8 +171,9 @@ package fast68k_pkg;
             4'h6: begin n = w[7:0] == 8'h00 ? 3'd2 : w[7:0] == 8'hFF ? 3'd3 : 3'd1; ix = 1'b0; end
             4'h7: ix = 1'b0;
             4'hE: if (w[7:6] == 2'd3) n = 3'd1 + 3'(ea_words(ea, 1'b0)); else ix = 1'b0;
+            4'hF: if (w[7]) begin n = w[6] ? 3'd3 : 3'd2; ix = 1'b0; end else n = 3'd2 + 3'(ea_words(ea, 1'b0));
             default: n = 3'd1 + 3'(ea_words(ea, w[7:6] == 2'd2 || (w[8:6] == 3'd7 && w[15:12] != 4'h8 && w[15:12] != 4'hC)));
         endcase
-        predecode = k == K_FAST || k == K_MOVE ? {ix, n} : 4'd0;
+        predecode = k == K_FAST || k == K_MOVE || (k == K_FP && (w[8:7] == 2'd1 || (w[8:6] == 3'd0 && !(m_an(ea) || ea == 6'o74)))) ? {ix, n} : 4'd0;
     endfunction
 endpackage

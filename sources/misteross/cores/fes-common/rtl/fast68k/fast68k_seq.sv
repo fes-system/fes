@@ -29,7 +29,9 @@ module fast68k_seq import fast68k_pkg::*; (
     // Memory unit
     output mmu_t        mmu, output logic ic_on,
     output logic        cmd, output cmd_t cmd_op, output logic [1:0] cmd_scope, output logic [31:0] cmd_at, output logic cmd_s, input logic cmd_done, input logic [31:0] cmd_sr,
-    output logic        ic_clear, input logic ic_clearing
+    output logic        ic_clear, input logic ic_clearing,
+    // FPU
+    input  logic        fp_idle, fp_serial, fp_pend, input logic [7:0] fp_vec, input logic [1:0] fp_frame, output logic fp_taken
 );
     typedef enum logic [4:0] {S_IDLE, S_OP, S_PRE, S_EA, S_EAL, S_BD, S_BDL, S_OD, S_ODL, S_EAP, S_EAU, S_EAU2, S_RUN, S_PUT, S_MLOAD, S_MDST, S_MWORD, S_FETCH} state_t;
     state_t s, er;
@@ -83,6 +85,35 @@ module fast68k_seq import fast68k_pkg::*; (
         5'd14: fw = eea;
         default: fw = '0;
     endcase
+    // FPU instructions. An operand is fmask's items of fper long words each; fper is 0 if there is none.
+    logic [7:0] fmask; logic [1:0] fper, fwd; logic [6:0] ftot; logic [4:0] fidx;
+    wire [15:0] fc = sx[0]; wire [2:0] ff = fc[12:10];
+    wire fgen = op[8:6] == 3'd0, fcond = op[8:6] == 3'd1;
+    wire fnear = op[5:3] inside {3'd2, 3'd3, 3'd4}, freg = op[5:4] == 2'd0, fimm = op[5:0] == 6'o74;
+    wire fout = fc[15:13] == 3'd3, fctl = fc[15:14] == 2'd2, fmm = fc[15:14] == 2'd3;
+    wire fin_mem = fc[15:13] == 3'd2 && ff != 3'd7;                  // a source operand; 7 is FMOVECR
+    wire fpacked = (fin_mem && ff == 3'd3 && hw(fc[6:0])) || (fout && ff[1:0] == 2'd3);
+    wire fsoft = fpacked || (fc[15:13] == 3'd2 && ff == 3'd7) || (!fc[15] && !fc[13] && !hw(fc[6:0]));
+    wire [1:0] fsz = fctl || fmm ? 2'd2 : ff == 3'd4 ? 2'd1 : ff == 3'd6 ? 2'd0 : 2'd2;
+    wire [2:0] flong = fmm || ff inside {3'd2, 3'd3, 3'd7} ? 3'd3 : !fctl && ff == 3'd5 ? 3'd2 : 3'd1;
+    logic fbad;
+    always_comb begin
+        fbad = 1'b0;
+        case (fc[15:13])
+            3'd0: fbad = !hw(fc[6:0]) && !by_software(fc[6:0]);
+            3'd1: fbad = 1'b1;
+            3'd2: fbad = ff != 3'd7 && ((!hw(fc[6:0]) && !by_software(fc[6:0])) || op[5:3] == 3'd1 || (freg && flong != 3'd1));
+            3'd3: fbad = op[5:3] == 3'd1 || (freg && flong != 3'd1) || (op[5:3] == 3'd7 && op[2:0] > 3'd1);
+            3'd4: fbad = freg && (ff & (ff - 3'd1)) != 0 || (op[5:3] == 3'd1 && ff != 3'd1);
+            3'd5: fbad = freg && (ff & (ff - 3'd1)) != 0 || (op[5:3] == 3'd1 && ff != 3'd1) || (op[5:3] == 3'd7 && op[2:0] > 3'd1);
+            3'd6: fbad = freg || op[5:3] == 3'd4 || fimm;
+            default: fbad = freg || op[5:3] == 3'd3 || (op[5:3] == 3'd7 && op[2:0] > 3'd1);
+        endcase
+    end
+    logic [2:0] fitem; always_comb begin fitem = 3'd0; for (int i = 7; i >= 0; i--) if (fmask[i]) fitem = 3'(i); end
+    wire flast = fwd + 2'd1 >= fper; wire fend = flast && (fmask & (fmask - 8'd1)) == 0;
+    logic [3:0] fbits; always_comb begin fbits = '0; for (int i = 0; i < 8; i++) fbits += 4'(fmask[i]); end
+    wire [7:0] flist = fc[11] ? t0[7:0] : fc[7:0];
     // Uops -----------------------------------------------------------------------------------
     logic go;                                                          // the phase is over
     logic [4:0] nph; logic fin;                                        // the next one; the instruction is over (its last micro-operation goes)
@@ -98,12 +129,15 @@ module fast68k_seq import fast68k_pkg::*; (
     wire predec = op[5:3] == 3'd4, post = op[5:3] == 3'd3;
     wire near = op[5:3] inside {3'd2, 3'd3, 3'd4, 3'd5};             // MOVEM: addresses that need no EAT
     task automatic m_at(input logic [31:0] d); u.bv = 1'b1; u.bt = !near || copied; u.base = op[2:0]; u.disp = d; endtask
+    task automatic f_at(input logic [31:0] d); u.bv = 1'b1; u.bt = !fnear; u.base = op[2:0]; u.disp = d; endtask
     logic m16_src, m16_dst; logic [2:0] m16_ay;                          // MOVE16: which side is a register
     assign m16_src = op[5] || !op[3]; assign m16_dst = op[5] || op[3]; assign m16_ay = op[5] ? sx[0][14:12] : op[2:0];
     wire [31:0] abs16 = {sx[0], sx[1][15:4], 4'd0};
     logic [2:0] mp_i; assign mp_i = ph[3:1];
     wire [2:0] mp_n = op[6] ? 3'd4 : 3'd2;
     wire [5:0] mp_sh = {3'(mp_n - 3'd1 - mp_i), 3'd0};
+    // Not written in the ternary below: Verilator 5.020 sign-extends a joined pair there, over the fields above imm.
+    logic [31:0] fimm_v; assign fimm_v[31:16] = fsz == 2'd2 ? sx[1] : 16'd0; assign fimm_v[15:0] = fsz == 2'd2 ? sx[2] : sx[1];
     wire [31:0] sxd = 32'(signed'(sx[0]));
     always_comb begin
         u = '0; uv = 1'b0; nph = ph + 5'd1; fin = 1'b0; go = 1'b0; pop = 1'b0;
@@ -310,13 +344,77 @@ module fast68k_seq import fast68k_pkg::*; (
                     end
                     default: begin uv = 1'b1; an(m16_ay, 32'd16); u.ua = m16_ay; u.upd = 1'b1; fin = 1'b1; end
                 endcase
+                K_FP: case (ph)
+                    5'd0: begin
+                        go = (fgen && !fsoft && !fctl && !fmm && !fp_serial) || (drained && fp_idle);
+                        nph = fgen ? 5'd1 : op[8:6] == 3'd4 ? 5'd20 : op[8:6] == 3'd5 ? 5'd24 : op[5:3] == 3'd1 || (op[5:3] == 3'd7 && op[2:0] >= 3'd2) ? 5'd15 : 5'd14;
+                    end
+                    // An operand, or registers
+                    5'd1: if (fmm && fc[11]) begin uv = 1'b1; move(S_REG, {2'b00, fc[6:4]}, TMP); end else begin go = 1'b1; nph = 5'd2; end
+                    5'd2: go = drained || !(fmm && fc[11]);
+                    5'd3: begin go = 1'b1; nph = 5'd11; end
+                    5'd11: begin go = 1'b1; nph = fsoft && !freg && !fimm && (fin_mem || fout) ? 5'd9 : 5'd4; end
+                    5'd9: begin uv = 1'b1; f_at(mad); move(S_AG, 5'd0, T1); nph = 5'd4; end               // its address for the frame
+                    5'd4:
+                        if (fimm && (fin_mem || fctl)) begin go = 1'b1; nph = 5'd8; end                        // two words come through the queue
+                        else if (fmask == 0) begin go = 1'b1; nph = 5'd5; end
+                        else begin
+                            uv = 1'b1; nph = fend ? 5'd5 : 5'd4; u.sz = fsz; u.wl = 1'b1; u.op = A_MOVE; u.imm = {14'd0, fout ? fwd : 2'd0, fc};
+                            if (!freg) f_at(mad);
+                            if (fin_mem || ((fctl || fmm) && !fc[13])) begin
+                                u.a = freg ? S_REG : S_MEM; u.ra = {1'b0, op[3:0]}; u.ld = !freg;
+                                u.fk = !flast ? FK_DATA : fctl ? FK_CTL : fmm ? FK_RAW : fsoft ? FK_CAP : FK_GO;
+                                if (fctl) u.imm = 32'(fitem); if (fmm) u.imm = {22'd0, fitem, 7'd0};
+                            end else if (fsoft || !fc[14] && !fc[15]) begin u.fk = fsoft ? FK_CAP : FK_GO; nph = 5'd5; u.bv = 1'b0; u.disp = '0; end
+                            else begin                                 // to memory or an integer register
+                                u.op = A_FPU; u.st = !freg; if (fout && fend) u.fk = FK_COMMIT;
+                                if (fctl) u.imm = {12'd0, 4'd8, 13'd0, fitem}; if (fmm) u.imm = {12'd0, 2'b01, fwd, 6'd0, fitem, 7'd0};
+                                if (freg) begin u.wr = 1'b1; u.rd = {1'b0, op[3:0]}; end
+                            end
+                        end
+                    5'd8: begin uv = 1'b1; move(S_IMM, 5'd0, TMP); u.imm = fimm_v; nph = 5'd10; end
+                    5'd10: begin
+                        uv = 1'b1; nph = fend ? 5'd5 : 5'd4; u.sz = 2'd2; u.wl = 1'b1; u.a = S_REG; u.ra = TMP; u.imm = fctl ? 32'(fitem) : {16'd0, fc};
+                        u.fk = !flast ? FK_DATA : fctl ? FK_CTL : fsoft ? FK_CAP : FK_GO;
+                    end
+                    5'd5: begin
+                        uv = 1'b1; an(op[2:0], predec ? -32'(ftot) : 32'(ftot)); u.ua = op[2:0]; u.upd = (post || predec) && (fc[14] || fc[15]);
+                        fin = !fsoft && !(fctl && !fc[13]); nph = fsoft ? 5'd6 : 5'd12;
+                    end
+                    5'd6: go = drained && fp_idle;                     // software goes on with it
+                    5'd12: begin go = drained; nph = 5'd17; end        // the control register is what the next instruction sees
+                    // Conditions
+                    5'd14: begin
+                        uv = 1'b1; fin = 1'b1; u.op = A_FPU; u.sz = 2'd0; u.imm = {12'd0, 4'd13, 11'd0, fc[4:0]}; u.fk = FK_COMMIT; u.tr = T_UNIT;
+                        if (op[5:3] == 0) begin u.b = S_REG; u.rb = {2'b00, op[2:0]}; u.wr = 1'b1; u.rd = u.rb; end else begin ea_at('0); u.st = 1'b1; end
+                    end
+                    5'd15: begin uv = 1'b1; move(S_REG, 5'd0, TMP); u.op = A_FPU; u.imm = {12'd0, 4'd12, 11'd0, fc[4:0]}; u.fk = FK_COMMIT; u.tr = T_UNIT; end
+                    5'd16: begin go = drained; nph = op[5:3] == 3'd1 && !t0[0] ? 5'd18 : 5'd17; end
+                    5'd17: begin uv = 1'b1; fin = 1'b1; end
+                    5'd18: begin uv = 1'b1; u.op = A_ADD; u.sz = 2'd1; u.a = S_IMM; u.imm = 32'hFFFF; u.b = S_REG; u.rb = {2'b00, op[2:0]}; u.wr = 1'b1; u.rd = u.rb; end
+                    5'd19: begin uv = 1'b1; move(S_REG, {2'b00, op[2:0]}, TMP); nph = 5'd30; end
+                    5'd30: begin go = drained; nph = &t0[15:0] ? 5'd17 : 5'd31; end
+                    5'd31: begin uv = 1'b1; fin = 1'b1; jump(S_IMM, 5'd0, {pc, 1'b0} + 32'd4 + 32'(signed'(sx[1]))); end
+                    // FSAVE
+                    5'd20: go = 1'b1;
+                    5'd21: begin uv = 1'b1; f_at(mad); u.op = A_FPU; u.sz = 2'd2; u.st = 1'b1; u.imm = {12'd0, 4'd9, 11'd0, fidx}; nph = fp_frame == 0 || fidx == 5'd24 ? 5'd22 : 5'd21; end
+                    5'd22: begin uv = 1'b1; fin = 1'b1; an(op[2:0], -32'(ftot)); u.ua = op[2:0]; u.upd = predec; u.op = A_MOVE; u.fk = FK_FRAME; u.imm = 32'd29; end
+                    // FRESTORE
+                    5'd24: begin uv = 1'b1; f_at('0); load(2'd2, TMP); end
+                    5'd25: go = drained;
+                    5'd26: go = 1'b1;
+                    5'd27: begin uv = 1'b1; u.fk = FK_FRAME; u.imm = 32'd28; nph = ftot == 7'd4 ? 5'd29 : 5'd28; end
+                    5'd28: begin uv = 1'b1; f_at(mad); u.op = A_MOVE; u.sz = 2'd2; u.wl = 1'b1; u.a = S_MEM; u.ld = 1'b1; u.fk = FK_FRAME; u.imm = 32'(fidx); nph = fidx == 5'd24 ? 5'd29 : 5'd28; end
+                    5'd29: begin uv = 1'b1; fin = 1'b1; an(op[2:0], 32'(ftot)); u.ua = op[2:0]; u.upd = post; u.fk = FK_FRAME; u.imm = t0[31:24] == 0 ? 32'd30 : 32'd31; end
+                    default: ;
+                endcase
                 K_START: begin
                     uv = 1'b1;
                     if (ph == 0) begin load(2'd2, 5'd15); end
                     else begin u.disp = 32'd4; jump(S_MEM, 5'd0, 32'd0); u.ld = 1'b1; fin = 1'b1; end
                 end
                 K_EXC: case (ph)
-                    5'd0: begin go = drained; nph = fmt == 4'd7 ? 5'd2 : fmt == 4'd2 ? 5'd15 : 5'd16; end
+                    5'd0: begin go = drained; nph = fmt == 4'd7 ? 5'd2 : fmt == 4'd2 || fmt == 4'd3 ? 5'd15 : 5'd16; end
                     5'd1: ;
                     5'd15: begin uv = 1'b1; push(2'd2, eat); end
                     5'd16: begin uv = 1'b1; push(2'd1, {16'd0, fmt, 2'b00, vec, 2'b00}); end
@@ -361,7 +459,7 @@ module fast68k_seq import fast68k_pkg::*; (
         npre <= n; pi <= '0; em <= mode; esz <= sz; er <= then; s <= n != 0 ? S_PRE : ea ? S_EA : then; want_ea <= ea;
     endtask
     always_ff @(posedge clk) begin
-        a7_we <= 1'b0; ccr_we <= 1'b0; ic_clear <= 1'b0; ipl_q <= ipl; reset_out <= 1'b0;
+        a7_we <= 1'b0; ccr_we <= 1'b0; fp_taken <= 1'b0; ic_clear <= 1'b0; ipl_q <= ipl; reset_out <= 1'b0;
         if (ipl == 3'd7 && ipl_q != 3'd7) nmi <= 1'b1;
         if (cmd && cmd_done) begin cmd <= 1'b0; if (cmd_op == C_PTESTR || cmd_op == C_PTESTW) mmusr <= cmd_sr; end
         // Trace: what was on when the instruction began.
@@ -382,7 +480,7 @@ module fast68k_seq import fast68k_pkg::*; (
                 end
             S_OP: begin
                 k <= kd; ph <= '0; mask <= '0; mad <= op[5:3] != 3'd4 ? 32'd0 : op[6] ? -32'd4 : -32'd2; mdst <= 1'b0; mmem <= 1'b0; copied <= 1'b0; s <= S_RUN;
-                if (!sup && (kd inside {K_MOVES, K_TOSR, K_IMMSR, K_FROMSR, K_USP, K_RESET, K_STOP, K_RTE, K_MOVEC, K_MMU, K_CACHE} || (kd == K_LINEF && op[8:7] == 2'b10 && op[11:9] != 0)) &&
+                if (!sup && (kd inside {K_MOVES, K_TOSR, K_IMMSR, K_FROMSR, K_USP, K_RESET, K_STOP, K_RTE, K_MOVEC, K_MMU, K_CACHE} || (kd inside {K_LINEF, K_FP} && op[8:7] == 2'b10 && op[11:9] != 0)) &&
                     !(kd == K_TOSR && !op[9]) && !(kd == K_IMMSR && !op[6]) && !(kd == K_FROMSR && op[9])) except(8'd8, 4'd0, pc);
                 else case (kd)
                     K_ILL, K_BKPT: except(8'd4, 4'd0, pc);
@@ -410,6 +508,9 @@ module fast68k_seq import fast68k_pkg::*; (
                     K_TRAPCC: words(op[15:12] == 4'h4 || op[2:0] == 3'd4 ? 2'd0 : op[2:0] == 3'd2 ? 2'd1 : 2'd2, 1'b0, op[5:0], 2'd2, S_RUN);
                     K_BF: words(2'd1, !dn, op[5:0], 2'd2, S_RUN);
                     K_MOVE16: words(op[5] ? 2'd1 : 2'd2, 1'b0, op[5:0], 2'd2, S_RUN);
+                    K_FP: if (op[8:6] == 3'd1) words(op[5:3] == 3'd1 || op[5:0] == 6'o72 ? 2'd2 : op[5:0] == 6'o73 ? 2'd3 : 2'd1, 1'b0, op[5:0], 2'd0, S_RUN);
+                          else if (op[8:6] == 3'd0) words(2'd1, 1'b0, op[5:0], 2'd2, S_RUN);
+                          else words(2'd0, !(op[5:3] inside {3'd2, 3'd3, 3'd4}), op[5:0], 2'd2, S_RUN);
                     default: ;
                 endcase
             end
@@ -505,6 +606,42 @@ module fast68k_seq import fast68k_pkg::*; (
                     K_CACHE: if (ph == 5'd1 && go) begin
                         cmd <= op[6]; cmd_at <= t0; cmd_scope <= op[4:3]; cmd_op <= op[5] ? C_PUSH : C_INV; ic_clear <= op[7];
                     end
+                    K_FP: begin
+                        if (uack && ph inside {5'd4, 5'd10, 5'd21, 5'd28}) begin
+                            mad <= mad + 32'd4; fidx <= fidx + 5'd1; fwd <= flast ? 2'd0 : fwd + 2'd1; if (flast) fmask <= fmask & (fmask - 8'd1);
+                        end
+                        if (go) case (ph)
+                            5'd0:
+                                if (fp_pend && (fgen || fcond)) begin except(fp_vec, 4'd0, pc); fp_taken <= 1'b1; end
+                                else if (fgen && fbad) except(8'd11, 4'd0, pc);
+                                else begin
+                                    fwd <= '0;
+                                    if (fgen ? !freg && !fnear && !fimm && (fc[14] || fc[15]) && !(fc[15:13] == 3'd2 && ff == 3'd7) : nph == 5'd14 && op[5:3] != 0) words(2'd0, 1'b1, op[5:0], fgen ? 2'd2 : 2'd0, S_RUN);
+                                end
+                            5'd2: begin
+                                // The lowest bit goes first, to or from the lowest address: FP0, or FPCR.
+                                for (int i = 0; i < 8; i++) fmask[i] <= fctl ? (i < 3 && (ff[2 - (i & 3) & 3] || (ff == 0 && i == 2))) : fmm ? (fc[12] ? flist[7 - i] : flist[i]) : i == 0;
+                                fper <= fctl ? 2'd1 : fmm ? 2'd3 : flong[1:0];
+                            end
+                            5'd3: ftot <= fctl ? {1'b0, fbits, 2'b00} : fmm ? {1'b0, fbits, 2'b00} + {fbits, 3'b000} : fsz == 2'd0 ? 7'd1 + 7'(op[2:0] == 3'd7) : fsz == 2'd1 ? 7'd2 : {2'b00, flong, 2'b00};
+                            5'd11: mad <= predec ? -32'(ftot) : 32'd0;
+                            5'd4: if (fimm && (fin_mem || fctl)) begin s <= S_PRE; er <= S_RUN; want_ea <= 1'b0; pi <= 2'd1; npre <= fsz == 2'd2 ? 2'd3 : 2'd2; end
+                            5'd6: begin
+                                if (fpacked) except(8'd55, fout ? 4'd3 : 4'd0, npc); else except(8'd11, 4'd2, npc);
+                                eat <= !freg && !fimm && (fin_mem || fout) ? t1 : 32'd0; tr_after <= tmode[1]; epc_i <= pc;
+                            end
+                            5'd16: if (op[5:3] != 3'd1 && t0[0]) begin except(8'd7, 4'd2, npc); eat <= {pc, 1'b0}; tr_after <= tmode[1]; epc_i <= pc; end
+                            5'd20: begin
+                                fidx <= fp_frame == 2'd1 ? 5'd12 : 5'd0; ftot <= fp_frame == 2'd0 ? 7'd4 : fp_frame == 2'd1 ? 7'd52 : 7'd100;
+                                mad <= !predec ? 32'd0 : fp_frame == 2'd0 ? -32'd4 : fp_frame == 2'd1 ? -32'd52 : -32'd100;
+                            end
+                            5'd26: begin
+                                ftot <= t0[31:24] == 0 ? 7'd4 : 7'(t0[22:16]) + 7'd4; fidx <= 5'd25 - t0[22:18]; mad <= 32'd4;
+                                if (t0[31:24] != 0 && !(t0[31:25] == 7'h20 && t0[23:16] inside {8'h00, 8'h28, 8'h30, 8'h60})) except(8'd14, 4'd0, pc);
+                            end
+                            default: ;
+                        endcase
+                    end
                     K_EXC: if (go) begin
                         if (ph == 5'd0) begin
                             osr <= sr; new_sr({2'b00, 1'b1, m, 1'b0, irq_x ? lvl : im, 8'd0});
@@ -534,12 +671,13 @@ module fast68k_seq import fast68k_pkg::*; (
                     X_ODD: begin vec <= 8'd3; epc <= rpc; eat <= {wx_npc, 1'b0}; tr_after <= 1'b0; end
                     X_DIV0: vec <= 8'd5;
                     X_CHK: vec <= 8'd6;
+                    X_FP: begin vec <= fp_pend ? fp_vec : 8'd48; fmt <= 4'd0; epc <= rpc; tr_after <= 1'b0; fp_taken <= 1'b1; end   // before the instruction
                     default: vec <= 8'd7;
                 endcase
             end
         end
         if (rst) begin
-            s <= S_RUN; k <= K_START; ph <= '0; halted <= 1'b0; exc_p <= 1'b0; tr_due <= 1'b0; tr_after <= 1'b0; in_exc <= 1'b1; nmi <= 1'b0; tmode <= '0; irq_x <= 1'b0; cmd <= 1'b0; nw <= 4'd1; rcount <= '0;
+            s <= S_RUN; k <= K_START; ph <= '0; halted <= 1'b0; exc_p <= 1'b0; tr_due <= 1'b0; tr_after <= 1'b0; in_exc <= 1'b1; nmi <= 1'b0; tmode <= '0; irq_x <= 1'b0; cmd <= 1'b0; nw <= 4'd1; rcount <= '0; fp_taken <= 1'b0;
             tr <= '0; sup <= 1'b1; m <= 1'b0; im <= 3'd7; vbr <= '0; cacr <= '0; tc <= '0; itt0 <= '0; itt1 <= '0; dtt0 <= '0; dtt1 <= '0; sfc <= '0; dfc <= '0;
         end
     end
