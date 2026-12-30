@@ -38,6 +38,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	}
 	a.traceInputLocked(cmd, now)
 	a.noteActivityLocked(now)
+	a.clearRoomPressLocked()
 	if a.sessionDisplayBusy {
 		if cmd == CmdStop {
 			a.startStopLocked()
@@ -231,7 +232,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			a.resumeRoomSessionLocked()
 			return
 		}
-		a.handleRoomLocked(cmd)
+		a.pressRoomLocked(func() { a.handleRoomLocked(cmd) })
 		return
 	}
 	if a.sessionStopOfferedLocked() {

@@ -107,6 +107,7 @@ func (a *App) Snapshot() Snapshot {
 		PowerAction:         a.powerAction,
 		Covers:              covers,
 		Launch:              a.launch,
+		Prepare:             a.kitHostPrepare,
 		Gamepads:            a.gamepads,
 		Keyboards:           a.keyboards,
 		Mice:                a.mice,

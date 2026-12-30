@@ -208,13 +208,13 @@ func TestShelfComputerRequiresZX81LinkerAndValidSelectedMedia(t *testing.T) {
 	}
 }
 
-func TestShelfComputerRequiresNativeVideoAdmission(t *testing.T) {
+func TestShelfComputerRequiresSupportedVideoSocket(t *testing.T) {
 	ctx := context.Background()
 	archive, _ := apple2LibraryPackageFixture(t, false, func(text string) string {
 		text = strings.ReplaceAll(text, `id = "fes.apple2"`, `id = "fes.c64"`)
-		return text + fmt.Sprintf("\n[[interfaces]]\nid = %q\nmajor = 1\nminor = 0\nrequired = false\n", expansion.NativeVideoSlot)
+		return text + fmt.Sprintf("\n[[interfaces]]\nid = %q\nmajor = 1\nminor = 0\nrequired = false\n", expansion.VideoSlot)
 	})
-	s, _, entry, inspection := newCoreEntryLaunchFixture(t, archive, "C64 native video", time.Minute)
+	s, _, entry, inspection := newCoreEntryLaunchFixture(t, archive, "C64 video socket", time.Minute)
 	media := bytes.Repeat([]byte{0}, 143360)
 	asset, _, err := s.ImportCoreMedia(ctx, int64(len(media)), bytes.NewReader(media))
 	if err != nil {
@@ -223,12 +223,12 @@ func TestShelfComputerRequiresNativeVideoAdmission(t *testing.T) {
 	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", protocol.DiskRole, asset.MediaID); err != nil {
 		t.Fatal(err)
 	}
-	if !hasVideoSocket(inspection) || !requiresVideoPart(inspection) {
-		t.Fatalf("fixture did not declare required native video: %+v", inspection.Descriptor.Interfaces)
+	if !hasVideoSocket(inspection) {
+		t.Fatalf("fixture did not declare a video socket: %+v", inspection.Descriptor.Interfaces)
 	}
 	listed, _, err := s.ShelfComputers(ctx)
 	if err != nil || len(listed) != 1 || listed[0].Ready {
-		t.Fatalf("native-video computer without an admitted video part looked ready: %+v err=%v", listed, err)
+		t.Fatalf("computer with an unsupported video socket looked ready: %+v err=%v", listed, err)
 	}
 }
 

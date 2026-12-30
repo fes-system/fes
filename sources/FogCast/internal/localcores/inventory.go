@@ -346,7 +346,7 @@ func FromInspection(inspection corepackage.Inspection, path string) Core {
 	return Core{FirmwareSize: firmwareSize, CoreID: d.Core.ID, PackageID: inspection.PackageID, Name: d.Core.Name,
 		ABI: d.ABI.ID, Needs: needs, Block: block, Launchable: launchable,
 		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d) || len(protocol.FolderMedia(d)) > 0 || protocol.StartsFromCD(d),
-		VideoParts: descriptorHas(d, expansion.VideoSlot, expansion.NativeVideoSlot),
+		VideoParts: descriptorHas(d, expansion.VideoSlot),
 		CPUPicture: descriptorHas(d, "fes.capture.pc386-native", "fes.capture.de25-native"),
 		MIDI:       protocol.DeclaresPc386Machine(d), installPath: path}
 }
@@ -421,13 +421,6 @@ func plainKeyboardTypes(d corepackage.Descriptor) bool {
 }
 
 func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable bool) {
-	// Native pixel shells have no built-in output even though the fabric socket
-	// itself is an optional interface. Local launches do not compose video parts.
-	for _, iface := range d.Interfaces {
-		if iface.ID == "fes.fabric.video.native-pixels" {
-			return "parts", "Needs a video part", false
-		}
-	}
 	// The package alone cannot start a DS session. The paired launcher
 	// supplies both a scanned card and its backup capacity.
 	if protocol.DeclaresNDS(d) {

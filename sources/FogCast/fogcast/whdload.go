@@ -45,6 +45,35 @@ func runsWHDLoad(descriptor corepackage.Descriptor) bool {
 	return startsWHDLoad(descriptor) && model != "fes.amiga" && model != "fes.amiga-4000-fast"
 }
 
+// whdloadModels are the Amigas to suggest for WHDLoad, best first. A package
+// names every model just "Amiga".
+var whdloadModels = []struct{ corePrefix, name string }{
+	{"fes.amiga-1200", "Amiga 1200"},
+	{"fes.amiga-4000", "Amiga 4000"},
+	{"fes.amiga-600", "Amiga 600"},
+	{"fes.amiga-500plus", "Amiga 500 Plus"},
+}
+
+// installedWHDLoadModel is the name of the best installed model that runs
+// WHDLoad, or "".
+func (s *Service) installedWHDLoadModel(ctx context.Context) string {
+	cores, err := s.KitHostCores(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, model := range whdloadModels {
+		for _, core := range cores {
+			if !strings.HasPrefix(core.CoreID, model.corePrefix) || core.Block == "Hardware unavailable" {
+				continue
+			}
+			if pkg, err := s.installedCoreInspection(ctx, core.PackageID); err == nil && runsWHDLoad(pkg.Descriptor) {
+				return model.name
+			}
+		}
+	}
+	return ""
+}
+
 // isWHDLoadPackage reports whether a prepared file with extension is one. The
 // scan lists a zip as a whole only when it holds a WHDLoad game's files; from
 // any other zip it takes the one disk or archive inside.
@@ -57,7 +86,11 @@ func isWHDLoadPackage(extension string) bool {
 // the game's system, and stores it as core media.
 func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Prepared, system protocol.System, descriptor corepackage.Descriptor) (catalog.CoreMedia, error) {
 	if !runsWHDLoad(descriptor) {
-		return catalog.CoreMedia{}, whdloadError("WHDLoad games can't start on this Amiga. Use the Amiga 1200, which Get More can install.", nil)
+		use := "Use the Amiga 1200, which Get More can install."
+		if name := s.installedWHDLoadModel(ctx); name != "" {
+			use = "Use the installed " + name + "."
+		}
+		return catalog.CoreMedia{}, whdloadError("WHDLoad games can't start on this Amiga. "+use, nil)
 	}
 	reader, err := prepared.Open()
 	if err != nil {
@@ -69,6 +102,9 @@ func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Pre
 		return catalog.CoreMedia{}, whdloadError(whdloadUnreadable, err)
 	}
 	files, err := s.whdloadSystemFiles(game, s.SystemBIOSFolders(system))
+	if err != nil && s.awaitShareBIOS(ctx) {
+		files, err = s.whdloadSystemFiles(game, s.SystemBIOSFolders(system))
+	}
 	if err != nil {
 		return catalog.CoreMedia{}, err
 	}

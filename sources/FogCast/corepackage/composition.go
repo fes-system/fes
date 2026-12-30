@@ -336,28 +336,24 @@ func adoptComposition(handle *os.Root, staged *Staged) error {
 
 func compositionShell(inspection Inspection, payload []byte) (expansion.Shell, error) {
 	d := inspection.Descriptor
-	var slot string
 	var slotMajor int
 	for _, i := range d.Interfaces {
-		if i.ID == expansion.Slot || i.ID == expansion.ColecoSlot {
+		if i.ID == expansion.Slot {
 			if i.Required || i.Minor != 0 ||
 				(i.Major != 1 && i.Major != 2) {
 				return expansion.Shell{}, errors.New("composition requires a supported optional expansion bus")
 			}
-			if slot != "" {
+			if slotMajor != 0 {
 				return expansion.Shell{}, errors.New("composition requires exactly one expansion bus")
 			}
-			slot = i.ID
 			slotMajor = int(i.Major)
 		}
 	}
-	if slot == "" {
+	if slotMajor == 0 {
 		return expansion.Shell{}, errors.New("composition requires exactly one expansion bus")
 	}
 	abi := "fes.simple-computer"
-	if slot == expansion.ColecoSlot {
-		abi = "fes.application"
-	} else if slot == expansion.Slot && d.ABI.ID == "fes.computer" {
+	if d.ABI.ID == "fes.computer" {
 		// Current ZX81 shells use fes.computer. Installed packages stay on fes.simple-computer.
 		abi = "fes.computer"
 	}
@@ -365,7 +361,7 @@ func compositionShell(inspection Inspection, payload []byte) (expansion.Shell, e
 		(abi != "fes.computer" && (d.ABI.Major != 1 || d.ABI.Minor != 0)) {
 		return expansion.Shell{}, errors.New("composition bus does not match a supported package ABI")
 	}
-	return expansion.Shell{PackageID: inspection.PackageID, BuildID: d.Build.ID, Payload: payload, Slot: slot, SlotMajor: slotMajor}, nil
+	return expansion.Shell{PackageID: inspection.PackageID, BuildID: d.Build.ID, Payload: payload, Slot: expansion.Slot, SlotMajor: slotMajor}, nil
 }
 
 // ValidateExpansionArchive binds an expansion to its sealed package and declared

@@ -40,8 +40,6 @@ type CoreEntryVideo struct {
 	Choices          []CoreVideoChoice `json:"choices"`
 }
 
-const missingDirectVideoPartMessage = "native video shell requires a matching Direct video part for this exact core package"
-
 func defaultVideoProfile(profile string) string {
 	if profile == "" {
 		return "direct"
@@ -76,7 +74,7 @@ func (s *Service) ImportCoreVideoPart(ctx context.Context, size int64, body io.R
 		return catalog.CoreVideoPart{}, videoPartUnavailable()
 	}
 	asset, err := expansion.ReadAsset(bytes.NewReader(data))
-	if err != nil || (asset.Manifest.Slot != expansion.VideoSlot && asset.Manifest.Slot != expansion.NativeVideoSlot) {
+	if err != nil || asset.Manifest.Slot != expansion.VideoSlot {
 		return catalog.CoreVideoPart{}, videoPartUnavailable()
 	}
 	_, base, err := s.readInstalledCore(ctx, asset.Manifest.ShellPackageID)
@@ -103,16 +101,7 @@ func (s *Service) CoreVideoParts(ctx context.Context) ([]catalog.CoreVideoPart, 
 
 func hasVideoSocket(inspection corepackage.Inspection) bool {
 	for _, i := range inspection.Descriptor.Interfaces {
-		if i.ID == expansion.VideoSlot || i.ID == expansion.NativeVideoSlot {
-			return true
-		}
-	}
-	return false
-}
-
-func requiresVideoPart(inspection corepackage.Inspection) bool {
-	for _, i := range inspection.Descriptor.Interfaces {
-		if i.ID == expansion.NativeVideoSlot {
+		if i.ID == expansion.VideoSlot {
 			return true
 		}
 	}
@@ -152,7 +141,7 @@ func (s *Service) videoCandidates(ctx context.Context, inspection corepackage.In
 }
 
 // videoCandidateAssets returns the parts a candidate links with: the video
-// part plus the title's ST slot cards or selected CPU expansion. inspection
+// part plus the title's ST slot cards. inspection
 // and base are the entry's installed package.
 func (s *Service) videoCandidateAssets(ctx context.Context, entry catalog.CoreEntry, inspection corepackage.Inspection, base []byte, candidate catalog.CoreVideoPart) ([]expansion.Asset, error) {
 	store, ok := s.catalog.(coreVideoCatalog)
@@ -164,26 +153,12 @@ func (s *Service) videoCandidateAssets(ctx context.Context, entry catalog.CoreEn
 		return nil, videoPartError(err)
 	}
 	assets := []expansion.Asset{asset}
-	if asset.Manifest.Map == expansion.AtariStVideoMap {
-		if store, ok := s.catalog.(coreSlotExpansionCatalog); ok {
-			cards, _, err := s.readSlotCards(ctx, store, entry, inspection, base)
-			if err != nil {
-				return nil, err
-			}
-			assets = append(assets, cards...)
-		}
-	} else if cpu, ok := s.catalog.(coreExpansionCatalog); ok {
-		selected, err := cpu.CoreEntryExpansion(ctx, entry.GameID)
+	if store, ok := s.catalog.(coreSlotExpansionCatalog); ok {
+		cards, _, err := s.readSlotCards(ctx, store, entry, inspection, base)
 		if err != nil {
-			return nil, expansionError(err)
+			return nil, err
 		}
-		if selected.ExpansionID != "" {
-			part, err := cpu.ReadCoreExpansion(ctx, selected.ExpansionID)
-			if err != nil {
-				return nil, expansionError(err)
-			}
-			assets = append(assets, part)
-		}
+		assets = append(assets, cards...)
 	}
 	return assets, nil
 }
@@ -218,9 +193,6 @@ func (s *Service) videoEntryCandidate(ctx context.Context, inspection corepackag
 		return catalog.CoreVideoPart{}, false, err
 	}
 	candidate, found := chooseVideoCandidate(candidates, s.LibrarySettings().VideoProfile)
-	if !found && requiresVideoPart(inspection) {
-		return catalog.CoreVideoPart{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: missingDirectVideoPartMessage}
-	}
 	return candidate, found, nil
 }
 
@@ -261,15 +233,14 @@ func (s *Service) CoreEntryVideo(ctx context.Context, gameID string) (CoreEntryV
 	if err != nil {
 		return CoreEntryVideo{}, err
 	}
-	builtin := !requiresVideoPart(inspection)
 	value := CoreEntryVideo{GameID: gameID, PackageID: entry.PackageID, PreferredProfile: s.LibrarySettings().VideoProfile,
-		EffectiveProfile: "direct", Builtin: builtin, Choices: []CoreVideoChoice{}}
+		EffectiveProfile: "direct", Builtin: true, Choices: []CoreVideoChoice{}}
 	for _, profile := range []string{"direct", "scanlines"} {
 		label := "Direct"
 		if profile == "scanlines" {
 			label = "Scanlines"
 		}
-		choice := CoreVideoChoice{Profile: profile, Label: label, Available: profile == "direct" && builtin}
+		choice := CoreVideoChoice{Profile: profile, Label: label, Available: profile == "direct"}
 		if candidate, found := candidates[profile]; found {
 			choice.PartID = candidate.PartID
 			_, err := s.composeVideoCandidate(ctx, entry, inspection, base, candidate)
@@ -356,7 +327,7 @@ func (s *Service) ImportCorePackageWithVideoParts(ctx context.Context, archive [
 		}
 		asset, err := expansion.ReadAsset(bytes.NewReader(upload.Archive))
 		if err != nil || asset.Manifest.ShellPackageID != staged.PackageID ||
-			(asset.Manifest.Slot != expansion.VideoSlot && asset.Manifest.Slot != expansion.NativeVideoSlot) {
+			asset.Manifest.Slot != expansion.VideoSlot {
 			return corepackage.Inspection{}, false, videoPartUnavailable()
 		}
 		if _, err := corepackage.ComposePartsArchive(ctx, canonical, []expansion.Asset{asset}); err != nil {

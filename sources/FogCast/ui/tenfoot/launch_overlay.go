@@ -18,13 +18,16 @@ type LaunchOverlayCopy struct {
 	Title   string
 	Phase   string
 	Reason  string
-	Hint    string
+	Hint    string // empty while no button does anything
 	Elapsed string
 }
 
 func launchOverlayVisible(snap Snapshot) bool {
 	if !snap.Room.Open || snap.GPUParked {
 		return false
+	}
+	if preparing(snap) {
+		return true
 	}
 	switch snap.Launch.Phase {
 	case "launching", "error", "host":
@@ -34,9 +37,20 @@ func launchOverlayVisible(snap Snapshot) bool {
 	}
 }
 
+func preparing(snap Snapshot) bool { return !snap.Prepare.StartedAt.IsZero() }
+
 func launchOverlayCopy(snap Snapshot) LaunchOverlayCopy {
 	if !launchOverlayVisible(snap) {
 		return LaunchOverlayCopy{}
+	}
+	if preparing(snap) {
+		return LaunchOverlayCopy{
+			Visible: true,
+			Heading: "Getting ready",
+			Title:   snap.Prepare.Title,
+			Phase:   snap.Prepare.Line,
+			Elapsed: formatLaunchElapsed(snap.Prepare.StartedAt),
+		}
 	}
 	failed := snap.Launch.Phase == "error" || snap.Launch.Phase == "host"
 	copy := LaunchOverlayCopy{
@@ -56,8 +70,6 @@ func launchOverlayCopy(snap Snapshot) LaunchOverlayCopy {
 			copy.Phase = ""
 		}
 		copy.Hint = launchOverlayFailHint(snap.Affinity)
-	} else {
-		copy.Hint = launchOverlayBusyHint(snap.Affinity)
 	}
 	return copy
 }
@@ -137,10 +149,6 @@ func launchOverlayReasonLines(reason string, panelW int) []string {
 	return wrapLabel(reason, launchReasonSize, panelW-40, launchReasonMaxLines)
 }
 
-func launchOverlayBusyHint(kind InputKind) string {
-	return "launch in progress  " + backWord(kind) + " stays here  " + settingsWord(kind) + " settings"
-}
-
 func launchOverlayFailHint(kind InputKind) string {
 	return selectWord(kind) + " retry  " + backWord(kind) + " back to room  " + settingsWord(kind) + " settings"
 }
@@ -189,7 +197,7 @@ func (a *App) retryLaunchOverlayLocked() {
 	if start := a.launch.kitHostRetry; start != nil {
 		if !a.hostAwaitStatus && !a.sessionStopOfferedLocked() {
 			a.dismissLaunchOverlayLocked()
-			a.startKitHostEntryLocked(start.packages, start.gameID, start.label, start.disc)
+			a.startKitHostEntryLocked(start.packages, start.gameID, start.label, start.disc, start.anyCopy)
 		}
 		return
 	}

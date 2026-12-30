@@ -25,7 +25,7 @@ machine source ─► video part (Direct | Scanlines) ─► display plane ─�
 
 | Stage | Owner | Clock | Contract |
 | --- | --- | --- | --- |
-| Machine source | Core shell | System clock, crossed to the pixel clock | `fes.fabric.video.native-pixels` or `fes.fabric.video.raster-rgb888` request |
+| Machine source | Core shell | System clock, crossed to the pixel clock | `fes.fabric.video.raster-rgb888` request |
 | Video part | Linked part archive | 74.25 MHz pixel clock | Part response word: RGB888, DE, HS, VS, CE |
 | Display plane | Shell, shared `fes_display_plane` | 74.25 MHz pixel clock | `fes.fabric.video.display-plane` 1.0 behind `fes.video.session-display` 1.0 |
 | HDMI pins | Shell | 74.25 MHz pixel clock | `fes.video.fixed-720p60` |

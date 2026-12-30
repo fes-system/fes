@@ -1686,7 +1686,6 @@ std::vector<std::string> ComputerResponseFixtures()
 	status.capabilities.rom_linking = 1;
 	status.capabilities.abis = {
 		{"fes.application", 1, 0, {{"fes.audio.pcm-s16-stereo-48k", 1, 0},
-			{"fes.expansion.coleco-bus", 1, 0},
 			{"fes.gamepad", 1, 0}, {"fes.gamepad.ports", 1, 0}, {"fes.keypad.ports", 1, 0},
 			{"fes.media.blob", 1, 0}, {"fes.media.blob-stream", 1, 0},
 			{"fes.memory.hps-ddr", 1, 0}, {"fes.video.fixed-720p60", 1, 0}}},
@@ -2026,17 +2025,21 @@ void TestSessionDisplayRequestAndBoundStatus()
 
 std::vector<std::string> PartsResponseFixtures() {
  Status status;status.state=State::running_development;status.execution=Execution::development;
- status.core="fes.coleco";status.generation=1;status.core_data.mode="volatile";
+ status.core="fes.atari-st";status.generation=1;status.core_data.mode="volatile";
  status.active_package.package_id=std::string(64,'a');
- auto& d=status.active_package.descriptor;d=FixtureDescriptor();d.core.id=status.core;d.abi={"fes.application",1,0};
- d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.coleco-bus",2,0,false},{"fes.fabric.video.raster-rgb888",1,0,false}};
+ auto& d=status.active_package.descriptor;d=FixtureDescriptor();d.format=3;d.core.id=status.core;d.abi={"fes.computer",1,0};
+ d.rom.id="atari-st-firmware";d.rom.role="firmware";d.rom.source_size=196608;d.rom.file="rom-map.json";d.rom.size=3;d.rom.sha256=std::string(64,'e');
+ d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.atari-st-bus",1,0,false},{"fes.fabric.video.raster-rgb888",1,0,false}};
  status.active_package.observed={d.abi,d.build.id};
  status.capabilities.programming_profiles={"development-contained-v1","fes-gp-v1"};
- status.capabilities.abis={{"fes.application",1,0,{{"fes.video.fixed-720p60",1,0}}}};
+ status.capabilities.abis={{"fes.computer",1,0,{{"fes.video.fixed-720p60",1,0}}}};
+ status.capabilities.rom_linking=1;
  status.capabilities.active_interfaces={{"fes.video.fixed-720p60",1,0}};
- auto& c=status.active_package.composition;c.package_id=status.active_package.package_id;c.layout="fes.coleco-video.parts/1";
+ auto& c=status.active_package.composition;c.package_id=status.active_package.package_id;c.layout="fes.atari-st-video.parts/1";
  c.shell_sha256=d.payload.sha256;c.payload_sha256=std::string(64,'d');c.payload_size=40408;
  c.parts={{"video",std::string(64,'c')}};
+ auto& link=status.active_package.rom_link;link.rom_id=d.rom.id;link.map_sha256=d.rom.sha256;link.source_sha256=std::string(64,'f');
+ link.source_size=d.rom.source_size;link.programmed_sha256=std::string(64,'1');link.programmed_size=50000;
  std::vector<std::string> output;
  for(bool with_cpu:{false,true}) {
   if(with_cpu)c.parts.insert(c.parts.begin(),{"expansion",std::string(64,'b')});
@@ -2071,54 +2074,35 @@ void TestLibraryDiskProtocol()
  const auto encoded=mister::daemon::EncodeResponse(2,true,status,"test");assert(encoded.find("\"persistence\":{\"mode\":\"persistent\"")!=std::string::npos);
 }
 
-void TestDeveloperPartsProtocol() {
+void TestVideoPartsProtocol() {
  const std::string a(64,'a'),b(64,'b'),c(64,'c');
  const std::string tuple="{\"composition_id\":\""+a+"\",\"package_id\":\""+a+
-  "\",\"layout\":\"fes.coleco-video.parts/1\",\"parts\":[{\"role\":\"video\",\"part_id\":\""+b+
+  "\",\"layout\":\"fes.atari-st-video.parts/1\",\"parts\":[{\"role\":\"video\",\"part_id\":\""+b+
   "\"}],\"shell_sha256\":\""+b+"\",\"payload_sha256\":\""+c+"\",\"payload_size\":40408}";
- const auto request=[&](const std::string& operation) {
-  return "{\"protocol\":2,\"operation\":\""+operation+"\",\"package_path\":\"/tmp/p\",\"package_id\":\""+a+
-   "\",\"parts\":[{\"role\":\"video\",\"path\":\"/tmp/v\"}],\"payload_path\":\"/tmp/l/linked.rbf\",\"composition\":"+tuple+"}";
- };
- Request parsed;assert(Parse(request("load_parts_core"),&parsed).ok());
- std::string st=request("load_rom_composed_core");const std::string old="fes.coleco-video.parts/1";st.replace(st.find(old),old.size(),"fes.atari-st-video.parts/1");
- st.insert(st.size()-1,",\"programmed_path\":\"/tmp/rom/programmed.rbf\",\"rom_link\":{\"rom_id\":\"atari-st-firmware\",\"map_sha256\":\""+a+"\",\"source_sha256\":\""+b+"\",\"source_size\":196608,\"programmed_sha256\":\""+c+"\",\"programmed_size\":50000}");
- assert(Parse(st,&parsed).ok()&&parsed.operation==Operation::load_rom_composed_core&&parsed.composition_request.parts.size()==1&&parsed.composition_request.composition.layout=="fes.atari-st-video.parts/1"&&parsed.rom_link.source_size==196608);
- assert(!Parse(request("load_rom_composed_core"),&parsed).ok());auto invalidst=st;invalidst.insert(invalidst.size()-1,",\"expansions\":[]");assert(!Parse(invalidst,&parsed).ok());invalidst=st;invalidst.replace(invalidst.find("fes.atari-st-video.parts/1"),25,"fes.atari-st-video.parts/2");assert(!Parse(invalidst,&parsed).ok());
- assert(Parse(request("load_parts_core"),&parsed).ok());
-
- assert(parsed.operation==mister::daemon::Operation::load_parts_core&&parsed.data_root.empty()&&parsed.composition_request.parts.size()==1);
- assert(Parse(request("inspect_parts_core"),&parsed).ok());
- assert(parsed.operation==mister::daemon::Operation::inspect_parts_core);
- std::string persistent=request("load_parts_core");persistent.insert(1,"\"data_root\":\"/tmp/data\",");
- assert(!Parse(persistent,&parsed).ok());
- assert(!Parse(request("load_parts_library_core"),&parsed).ok());
- std::string library=request("load_parts_library_core");library.insert(1,"\"data_root\":\"/tmp/data\",");
- assert(Parse(library,&parsed).ok());
- assert(parsed.operation==mister::daemon::Operation::load_parts_library_core&&parsed.data_root=="/tmp/data");
- library.replace(library.find("/tmp/data"),9,"relative");assert(!Parse(library,&parsed).ok());
- assert(!Parse(request("load_composed_core"),&parsed).ok());
- std::string unknown=request("load_parts_core");
- unknown.replace(unknown.find("\"role\":\"video\""),14,"\"role\":\"other\"");assert(!Parse(unknown,&parsed).ok());
+ const std::string plain="\"protocol\":2,\"package_path\":\"/tmp/p\",\"package_id\":\""+a+
+  "\",\"parts\":[{\"role\":\"video\",\"path\":\"/tmp/v\"}],\"payload_path\":\"/tmp/l/linked.rbf\",\"composition\":"+tuple;
+ const std::string st="{\"operation\":\"load_rom_composed_core\","+plain+
+  ",\"programmed_path\":\"/tmp/rom/programmed.rbf\",\"rom_link\":{\"rom_id\":\"atari-st-firmware\",\"map_sha256\":\""+a+
+  "\",\"source_sha256\":\""+b+"\",\"source_size\":196608,\"programmed_sha256\":\""+c+"\",\"programmed_size\":50000}}";
+ Request parsed;
+ assert(Parse(st,&parsed).ok()&&parsed.operation==Operation::load_rom_composed_core&&parsed.composition_request.parts.size()==1&&
+  parsed.composition_request.composition.layout=="fes.atari-st-video.parts/1"&&parsed.rom_link.source_size==196608);
+ for (const auto& edit : std::vector<std::pair<std::string,std::string>>{
+  {"fes.atari-st-video.parts/1","fes.atari-st-video.parts/2"},{"fes.atari-st-video.parts/1","fes.coleco-video.parts/1"},
+  {"\"role\":\"video\"","\"role\":\"other\""},{"\"protocol\":2","\"protocol\":2,\"expansions\":[]"}}) {
+  auto bad=st;bad.replace(bad.find(edit.first),edit.first.size(),edit.second);assert(!Parse(bad,&parsed).ok());
+ }
+ // Parts need their firmware link, and the operations without one are gone.
+ for (const auto* operation : {"load_rom_composed_core","load_composed_core","load_parts_core","inspect_parts_core","load_parts_library_core"})
+  assert(!Parse("{\"operation\":\""+std::string(operation)+"\","+plain+"}",&parsed).ok());
  mister::Status status;status.state=mister::State::running_development;status.execution=mister::Execution::development;
  status.active_package.package_id=a;status.active_package.composition.id=a;status.active_package.composition.package_id=a;
- status.active_package.composition.layout="fes.coleco-video.parts/1";status.active_package.composition.parts={{"video",b}};
+ status.active_package.composition.layout="fes.atari-st-video.parts/1";status.active_package.composition.parts={{"video",b}};
  status.active_package.composition.shell_sha256=b;status.active_package.composition.payload_sha256=c;status.active_package.composition.payload_size=40408;
  const std::string encoded=mister::daemon::EncodeResponse(2,true,status,"test");
  assert(encoded.find("\"parts\":[{\"role\":\"video\",\"part_id\":")!=std::string::npos);
+ assert(encoded.find("\"layout\":\"fes.atari-st-video.parts/1\"")!=std::string::npos);
  assert(encoded.find("\"expansion_id\":")==std::string::npos);
- for (const auto& operation:{"load_parts_core","inspect_parts_core","load_parts_library_core"}) {
-  std::string native=request(operation);
-  native.replace(native.find("fes.coleco-video.parts/1"),24,"fes.coleco-native-video.parts/1");
-  if (std::string(operation)=="load_parts_library_core") native.insert(1,"\"data_root\":\"/tmp/data\",");
-  assert(Parse(native,&parsed).ok());
-  assert(parsed.composition_request.composition.layout=="fes.coleco-native-video.parts/1");
-  native.replace(native.find("native-video.parts/1"),20,"native-video.parts/2");
-  assert(!Parse(native,&parsed).ok());
- }
- status.active_package.composition.layout="fes.coleco-native-video.parts/1";
- const std::string native_encoded=mister::daemon::EncodeResponse(2,true,status,"test");
- assert(native_encoded.find("\"layout\":\"fes.coleco-native-video.parts/1\"")!=std::string::npos);
 }
 
 // inspect_media_data and discard_media_data name one saved record.
@@ -2375,7 +2359,7 @@ int main(int argc, char** argv)
  TestCpuHdmiProtocolParsingAndEncoding();
  TestHdmiPrShellProtocolParsingAndEncoding();
  TestMediaDataRecordProtocol();
- TestDeveloperPartsProtocol();
+ TestVideoPartsProtocol();
  TestLibraryDiskProtocol();
  TestSessionDisplayRequestAndBoundStatus();
  TestRetiredProtocolRejected();

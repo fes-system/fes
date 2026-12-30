@@ -424,6 +424,7 @@ type de25CpuHdmiBackend struct {
 	comp                sessionDisplayEndpoint
 	window              *hpswindow.Window
 	capSlice            []byte
+	direct              []byte
 	scanBytes           []byte
 	scanSess            *scanout.SessionScanout
 	scanCfg             scanout.SessionScanoutConfig
@@ -493,6 +494,10 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 	if err != nil {
 		return nil, err
 	}
+	direct, err := p.window.GrantSlice(cpuhdmi.DirectWindowOffset, cpuhdmi.DirectWindowBytes)
+	if err != nil {
+		return nil, err
+	}
 	buildID, err := BuildWords(view.Identity.BuildID)
 	if err != nil {
 		return nil, err
@@ -503,6 +508,7 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 		comp:      p.computer.SessionDisplay(),
 		window:    p.window,
 		capSlice:  capSlice,
+		direct:    direct,
 		scanBytes: boot.readerMemoryRegion.Bytes[:cg.FesDe25ScanoutAllocationBytes],
 		order:     orderFn,
 		limits:    p.limits,
@@ -536,6 +542,9 @@ func (b *de25CpuHdmiBackend) Open() (cpuhdmi.Mapping, error) {
 	}
 	b.scanSess = sess
 	var m cpuhdmi.Mapping
+	if len(b.direct) != 0 {
+		m.DirectFrames = uintptr(unsafe.Pointer(&b.direct[0]))
+	}
 	for i := 0; i < cpuhdmi.CaptureSlotCount; i++ {
 		m.CaptureSlots[i] = uintptr(unsafe.Pointer(&b.capSlice[i*cpuhdmi.CaptureSlotBytes]))
 	}

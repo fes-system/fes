@@ -25,9 +25,6 @@ func TestLaunchOverlayCopyUsesRealPhasesWithoutPercent(t *testing.T) {
 	if got.Phase != "launching Donkey Kong" || strings.Contains(got.Phase, "%") {
 		t.Fatalf("invented progress %q", got.Phase)
 	}
-	if !strings.Contains(got.Hint, "launch in progress") {
-		t.Fatalf("busy hint %q", got.Hint)
-	}
 
 	base.Session.Progress = "transferring cartridge"
 	if phase := launchOverlayCopy(base).Phase; phase != "transferring cartridge" {
@@ -130,7 +127,7 @@ func TestRoomConfirmShowsLaunchOverlayAndDropsDuplicatePost(t *testing.T) {
 	if copy.Phase == "" || strings.Contains(copy.Phase, "%") {
 		t.Fatalf("honest phase %q", copy.Phase)
 	}
-	if !strings.Contains(snap.HeaderHint(), "launch in progress") {
+	if snap.HeaderHint() != "" {
 		t.Fatalf("hint %q", snap.HeaderHint())
 	}
 	if h.launchCount() != 0 {

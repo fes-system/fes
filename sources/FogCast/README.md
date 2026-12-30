@@ -47,20 +47,16 @@ and content selection; the MiSTer is a small, directly controlled target.
 - Household video preference selects **Direct** or **Scanlines** for the next
   library launch. Tenfoot Settings (via the library settings API) saves the preference; **Manage FPGA library** (Tenfoot Settings → Systems)
   imports video parts and shows the resolved choice for the exact package.
-  `fogcast video-part-install direct|scanlines PATH` snapshots a raster
-  (`fes.fabric.video.raster-rgb888`) or native-pixel
-  (`fes.fabric.video.native-pixels`) `.fexp` and posts it to that same host
+  `fogcast video-part-install direct|scanlines PATH` snapshots a
+  `fes.fabric.video.raster-rgb888` `.fexp` and posts it to that same host
   import; the host composes the archive against the installed sealed shell
   before storage.
-  A missing Scanlines part falls back to a matching Direct part. Native pixel
-  shells require a linked video part; raster shells retain built-in Direct as
-  their final fallback. An installed selected part that fails admission
-  requires repair. Marked Coleco shells, including the format-4 BIOS and 16 KiB
-  cartridge shell, link one video part with an optional CPU expansion, retaining the shell identity
-  and fixed 720p output. The target independently links the selected bytes.
-  The separate `go run ./cmd/fes-parts` developer path remains volatile. See
-  [library video preferences](docs/ARCHITECTURE.md#library-video-preferences) and
-  [developer parts](docs/ARCHITECTURE.md#developer-video-parts).
+  A missing Scanlines part falls back to a matching Direct part, then to the
+  shell's built-in Direct. An installed selected part that fails admission
+  requires repair. Only the Atari ST has video parts: its shell links one video
+  part with an optional CPU expansion, retaining the shell identity and fixed
+  720p output. The target independently links the selected bytes. See
+  [library video preferences](docs/ARCHITECTURE.md#library-video-preferences).
 
 - Tenfoot ships the GAMES / SYSTEMS **Home**, **Game info** and the
   **system view** (`example.core`) for navigation, plus internal **System

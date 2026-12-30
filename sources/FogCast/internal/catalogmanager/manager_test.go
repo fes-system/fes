@@ -605,37 +605,43 @@ func (r *recordingVideoInstaller) InstallAndSelect(_ context.Context, _ string, 
 }
 
 func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
-	packed, err := os.ReadFile("../../corepackage/testdata/expansion-shell.rbf.gz")
-	if err != nil {
-		t.Fatal(err)
+	read := func(name string) []byte {
+		t.Helper()
+		packed, err := os.ReadFile("../../../misteross/expansion/testdata/rom/" + name + ".gz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		gr, err := gzip.NewReader(bytes.NewReader(packed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer gr.Close()
+		data, err := io.ReadAll(gr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
 	}
-	gr, err := gzip.NewReader(bytes.NewReader(packed))
-	if err != nil {
-		t.Fatal(err)
-	}
-	payload, err := io.ReadAll(gr)
-	_ = gr.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	payloadSum := sha256.Sum256(payload)
+	payload, mapping, firmware := read("blank.rbf"), read("map.json"), read("ramp.rom")
+	payloadSum, mapSum := sha256.Sum256(payload), sha256.Sum256(mapping)
 	payloadSHA := hex.EncodeToString(payloadSum[:])
-	manifest, err := os.ReadFile("../../corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml")
+	manifest, err := os.ReadFile("../../corepackage/testdata/core-bundle-v3/manifests/valid-basic.toml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.ReplaceAll(string(manifest), "fes.simple-game", "fes.application")
-	text = strings.ReplaceAll(text, "fes.pong", "fes.coleco")
-	text = strings.ReplaceAll(text, "version = \"0.1.0\"", "version = \"0.1.0\"\nsystem = \"coleco\"")
-	text = strings.ReplaceAll(text, "size = 12", fmt.Sprintf("size = %d", len(payload)))
-	text = strings.ReplaceAll(text, "e7bbf8fe5ebdebeef7f2e70638a0a3494f22ab977e1506386010705a3d43adf1", payloadSHA)
-	text += "\n[[interfaces]]\nid = \"fes.expansion.coleco-bus\"\nmajor = 2\nminor = 0\nrequired = false\n\n[[interfaces]]\nid = \"fes.fabric.video.raster-rgb888\"\nmajor = 1\nminor = 0\nrequired = false\n"
+	text := strings.NewReplacer("fes.simple-game", "fes.computer", "fes.pong", "fes.atari-st",
+		"version = \"0.1.0\"", "version = \"0.1.0\"\nsystem = \"atari-st\"",
+		"source_size = 1024", fmt.Sprintf("source_size = %d", len(firmware)),
+		"\nsize = 12\n", fmt.Sprintf("\nsize = %d\n", len(payload)), "e7bbf8fe5ebdebeef7f2e70638a0a3494f22ab977e1506386010705a3d43adf1", payloadSHA,
+		"\nsize = 72424\n", fmt.Sprintf("\nsize = %d\n", len(mapping)), "6dee28d88fbd574c21abc83e2b2a24ebc5c4685215cfd363ee122f6f01ba33fe", hex.EncodeToString(mapSum[:]),
+	).Replace(string(manifest))
+	text += "\n[[interfaces]]\nid = \"fes.expansion.atari-st-bus\"\nmajor = 1\nminor = 0\nrequired = false\n\n[[interfaces]]\nid = \"fes.fabric.video.raster-rgb888\"\nmajor = 1\nminor = 0\nrequired = false\n"
 
 	var tarBuf bytes.Buffer
 	for _, item := range []struct {
 		name string
 		data []byte
-	}{{"manifest.toml", []byte(text)}, {"core.rbf", payload}} {
+	}{{"manifest.toml", []byte(text)}, {"core.rbf", payload}, {"rom-map.json", mapping}} {
 		h := make([]byte, 512)
 		copy(h, item.name)
 		copy(h[100:], "0000644\x00")
@@ -673,7 +679,7 @@ func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
 		CartSize:       int64(len(payload)),
 		Device:         expansion.Device,
 		Format:         1,
-		Map:            expansion.ColecoVideoMap,
+		Map:            expansion.AtariStVideoMap,
 		RecipeSHA256:   strings.Repeat("a", 64),
 		Revision:       strings.Repeat("c", 40),
 		ShellBuildID:   staged.Descriptor.Build.ID,
@@ -719,9 +725,9 @@ func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	entry := corecatalog.CoreV2{
 		CoreID:    staged.Descriptor.Core.ID,
-		System:    "coleco",
-		FamilyID:  "coleco",
-		Label:     "ColecoVision",
+		System:    "atari-st",
+		FamilyID:  "atari-st",
+		Label:     "Atari ST",
 		CoreClass: corecatalog.ClassConsole,
 		Origin:    corecatalog.OriginFESNative,
 		Standing:  corecatalog.StandingTier1,

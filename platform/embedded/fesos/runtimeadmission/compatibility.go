@@ -103,7 +103,6 @@ const (
 	displayPlane = "fes.fabric.video.display-plane"
 	rasterSocket = "fes.fabric.video.raster-rgb888"
 	nativeSocket = "fes.fabric.video.native-pixels"
-	colecoBus    = "fes.expansion.coleco-bus"
 	apple2Bus    = "fes.expansion.apple2-bus"
 	c64Bus       = "fes.expansion.c64-bus"
 	atariBus     = "fes.expansion.atari-st-bus"
@@ -111,11 +110,6 @@ const (
 )
 
 func current(i corepackage.Interface) bool { return i.Major == 1 && i.Minor == 0 }
-func colecoVideoShell(d corepackage.Descriptor) bool {
-	return d.Core.ID == "fes.coleco" && (d.Format == 2 || d.Format == 4 && len(d.ROMs) == 2 &&
-		d.ROMs[0].Role == "firmware" && d.ROMs[0].SourceSize == 8192 &&
-		d.ROMs[1].Role == "cartridge" && d.ROMs[1].SourceSize == 16384)
-}
 func planePair(display, plane bool) error {
 	if display != plane {
 		return incompatible("session display and shared display plane must be declared together")
@@ -143,18 +137,10 @@ func checkContract(d corepackage.Descriptor) error {
 	if nanoComputerProfile(d) && !nanoComputerROM(d) {
 		return reject("unsupported_abi", "native Nano computer requires ABI 1.0 and one held firmware ROM")
 	}
-	sockets, native := 0, false
 	for _, i := range d.Interfaces {
-		if i.ID == rasterSocket || i.ID == nativeSocket {
-			sockets++
-			native = native || i.ID == nativeSocket
+		if i.ID == nativeSocket {
+			return incompatible("native video socket is not supported")
 		}
-	}
-	if sockets > 1 {
-		return incompatible("video fabric socket declarations must be unique")
-	}
-	if native && (d.ABI.ID != g.FesApplicationABIID || d.ABI.Major != 1 || !colecoVideoShell(d)) {
-		return incompatible("native video socket requires a Coleco application shell")
 	}
 	if d.Format == 4 || d.Format == 3 && d.ROM.Role == "cartridge" {
 		for _, i := range d.Interfaces {
@@ -282,7 +268,7 @@ func applicationContract(d corepackage.Descriptor) error {
 		return reject("unsupported_abi", "unsupported application ABI or system declaration")
 	}
 	video, blob, stream, menu, blitter, ddr := false, false, false, false, false, false
-	gamepad, ports, keypad, display, plane, socket, bus := false, false, false, false, false, false, false
+	gamepad, ports, keypad, display, plane := false, false, false, false, false
 	for _, i := range d.Interfaces {
 		if i.ID == displayPlane {
 			if !i.Required || !current(i) {
@@ -291,14 +277,9 @@ func applicationContract(d corepackage.Descriptor) error {
 			plane = true
 			continue
 		}
-		if i.ID == rasterSocket || i.ID == nativeSocket {
-			if i.Required || !current(i) {
-				return incompatible("video socket must be optional at version 1.0")
-			}
-			socket = true
-			continue
+		if i.ID == rasterSocket {
+			return incompatible("application ABI has no video socket")
 		}
-		bus = bus || i.ID == colecoBus && i.Major == 2 && i.Minor == 0 && !i.Required
 		known := false
 		switch i.ID {
 		case g.FesApplicationInterfaceGamepadID, g.FesApplicationInterfaceGamepadPortsID,
@@ -342,9 +323,6 @@ func applicationContract(d corepackage.Descriptor) error {
 		case g.FesApplicationInterfaceKeypadPortsID:
 			keypad = true
 		}
-	}
-	if socket && (!colecoVideoShell(d) || !bus) {
-		return incompatible("video socket requires a Coleco bus-2 developer shell")
 	}
 	if blitter && !menu {
 		return incompatible("menu blitter requires menu display")

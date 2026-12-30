@@ -1,8 +1,8 @@
 package fogcast
 
 import (
-	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/fes-system/fes/sources/fpga/expansion"
@@ -30,8 +30,8 @@ func (c *countingVideoReadinessCatalog) ReadCoreVideoPart(ctx context.Context, i
 
 func TestVideoReadinessMatchesExactShellAndCurrentProfile(t *testing.T) {
 	ctx := context.Background()
-	raw, assets := libraryVideoFixtureLayout(t, expansion.ColecoNativeVideoLayout)
-	s, _, entry, _ := newCoreEntryLaunchFixture(t, raw, "Native video")
+	raw, _, assets := libraryVideoFixture(t)
+	s, _, entry, _ := newCoreEntryLaunchFixture(t, raw, "Video")
 	second, err := s.CreateCoreEntry(ctx, "Second title", entry.PackageID)
 	if err != nil {
 		t.Fatal(err)
@@ -54,17 +54,22 @@ func TestVideoReadinessMatchesExactShellAndCurrentProfile(t *testing.T) {
 			t.Fatalf("listing reread shared video part: lists=%d reads=%d", store.lists, store.reads)
 		}
 	}
-	check(false)
-	// A part installed for a different shell cannot make this title ready.
-	raster, foreign := libraryVideoFixture(t)
-	if _, _, err := s.ImportCorePackage(ctx, int64(len(raster)), bytes.NewReader(raster)); err != nil {
+	// The shell draws Direct itself, whatever is installed or preferred.
+	check(true)
+	scanlines := importVideoFixture(t, s, assets[1], "scanlines")
+	check(true)
+	foreign := assets[1].Manifest
+	foreign.ShellPackageID, foreign.RecipeSHA256 = strings.Repeat("f", 64), strings.Repeat("9", 64)
+	part, err := expansion.NewAsset(foreign, assets[1].Cart)
+	if err != nil {
 		t.Fatal(err)
 	}
-	importVideoFixture(t, s, foreign[0], "direct")
-	check(false)
-	scanlines := importVideoFixture(t, s, assets[1], "scanlines")
-	// A Scanlines part does not replace explicitly selected Direct.
-	check(false)
+	if _, err := store.Store.ImportCoreVideoPart(ctx, part, "direct"); err != nil {
+		t.Fatal(err)
+	}
+	// A damaged part for a different shell cannot affect this title.
+	store.damaged = part.ID
+	check(true)
 	profile := "scanlines"
 	if err := s.PatchLibrarySettings(ctx, LibraryConfigPatch{VideoProfile: &profile}); err != nil {
 		t.Fatal(err)
@@ -79,34 +84,4 @@ func TestVideoReadinessMatchesExactShellAndCurrentProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(true)
-}
-
-func TestVideoReadinessBuiltinAndDirectFallback(t *testing.T) {
-	ctx := context.Background()
-	for _, tc := range []struct {
-		layout  string
-		builtin bool
-	}{
-		{expansion.ColecoVideoLayout, true},
-		{expansion.ColecoNativeVideoLayout, false},
-	} {
-		t.Run(tc.layout, func(t *testing.T) {
-			raw, assets := libraryVideoFixtureLayout(t, tc.layout)
-			s, _, entry, _ := newCoreEntryLaunchFixture(t, raw, "Fallback")
-			profile := "scanlines"
-			if err := s.PatchLibrarySettings(ctx, LibraryConfigPatch{VideoProfile: &profile}); err != nil {
-				t.Fatal(err)
-			}
-			check := func(want bool) {
-				t.Helper()
-				got, err := s.CoreCompositions(ctx, []string{entry.GameID})
-				if err != nil || got[entry.GameID].VideoRequired != true || got[entry.GameID].VideoReady != want {
-					t.Fatalf("composition=%+v err=%v, want video=%v", got[entry.GameID], err, want)
-				}
-			}
-			check(tc.builtin)
-			importVideoFixture(t, s, assets[0], "direct")
-			check(true)
-		})
-	}
 }

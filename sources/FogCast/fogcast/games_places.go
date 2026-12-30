@@ -47,7 +47,7 @@ const (
 var (
 	placeFirstMatch = time.Second
 	placeMatchLimit = 15 * time.Second
-	placeRetry      = time.Minute
+	placeRetry      = 10 * time.Second
 	placeRetryLimit = 30 * time.Minute
 )
 
@@ -328,6 +328,18 @@ func (p *gamesPlaces) refresh() {
 	p.mu.Lock()
 	for _, path := range p.pathsLocked() {
 		p.dueLocked(path)
+	}
+	p.mu.Unlock()
+	p.wake()
+}
+
+// retryOffline lists the places that could not be read again now.
+func (p *gamesPlaces) retryOffline() {
+	p.mu.Lock()
+	for _, path := range p.pathsLocked() {
+		if live := p.liveLocked(path); live.state == "offline" {
+			live.due = time.Now()
+		}
 	}
 	p.mu.Unlock()
 	p.wake()

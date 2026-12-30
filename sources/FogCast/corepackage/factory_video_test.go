@@ -15,12 +15,9 @@ import (
 )
 
 func factoryVideoFixture(t *testing.T) (string, []byte, FactoryVideoIndex) {
-	return factoryVideoFixtureLayout(t, expansion.ColecoVideoLayout)
-}
-
-func factoryVideoFixtureLayout(t *testing.T, layout string) (string, []byte, FactoryVideoIndex) {
 	t.Helper()
-	pkg, assets := developerPartsFixtureLayout(t, layout)
+	in := stVideoROMFixture(t)
+	pkg, assets := in.Package, in.Parts
 	root := filepath.Join(t.TempDir(), "core-video-parts")
 	id := assets[0].Manifest.ShellPackageID
 	if err := os.MkdirAll(filepath.Join(root, id), 0o755); err != nil {
@@ -59,14 +56,7 @@ func factoryVideoFixtureLayout(t *testing.T, layout string) (string, []byte, Fac
 }
 
 func TestFactoryVideoTreeAdmitsExactBytesAndCatalogReference(t *testing.T) {
-	for _, layout := range []string{expansion.ColecoVideoLayout, expansion.ColecoNativeVideoLayout} {
-		t.Run(layout, func(t *testing.T) { testFactoryVideoTreeAdmitsExactBytesAndCatalogReference(t, layout) })
-	}
-}
-
-func testFactoryVideoTreeAdmitsExactBytesAndCatalogReference(t *testing.T, layout string) {
-	t.Helper()
-	root, shell, index := factoryVideoFixtureLayout(t, layout)
+	root, shell, index := factoryVideoFixture(t)
 	set, err := ReadFactoryVideoParts(context.Background(), root, func(ctx context.Context, id string) ([]byte, error) {
 		if id != index.Packages[0].PackageID {
 			t.Fatal("unexpected shell resolution")
@@ -101,10 +91,7 @@ func testFactoryVideoTreeAdmitsExactBytesAndCatalogReference(t *testing.T, layou
 		t.Fatal("wrong part admitted")
 	}
 	manifest := part.Asset.Manifest
-	manifest.Slot, manifest.Map = expansion.NativeVideoSlot, expansion.ColecoNativeVideoMap
-	if layout == expansion.ColecoNativeVideoLayout {
-		manifest.Slot, manifest.Map = expansion.VideoSlot, expansion.ColecoVideoMap
-	}
+	manifest.Slot, manifest.Map, manifest.SlotIndex = expansion.AtariStSlot, expansion.AtariStMap, 1
 	crossed, err := expansion.NewAsset(manifest, part.Asset.Cart)
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +102,7 @@ func testFactoryVideoTreeAdmitsExactBytesAndCatalogReference(t *testing.T, layou
 	}
 	ref.PartID, ref.ArchiveSize, ref.ArchiveSHA256 = crossed.ID, int64(archive.Len()), fmt.Sprintf("%x", sha256.Sum256(archive.Bytes()))
 	if _, err := AdmitFactoryVideoPart(context.Background(), part.PackageID, ref, archive.Bytes(), shell); err == nil {
-		t.Fatal("crossed source contract admitted with valid shell identities")
+		t.Fatal("cartridge card admitted as a video part")
 	}
 }
 

@@ -39,7 +39,7 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 			draw: drawLaunchOverlay,
 			set: func(snap *Snapshot) string {
 				snap.Room.Open = true
-				snap.Launch.Phase = "launching"
+				snap.Launch.Phase = "error"
 				return launchOverlayCopy(*snap).Hint
 			},
 		},
@@ -195,23 +195,5 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestCheckingPromptUsesTheConnectedPadGlyphs(t *testing.T) {
-	families := []struct {
-		name   string
-		family gfx.PromptFamily
-	}{
-		{name: "PlayStation", family: gfx.PromptPlayStation},
-		{name: "Nintendo", family: gfx.PromptNintendo},
-	}
-	for _, family := range families {
-		t.Run(family.name, func(t *testing.T) {
-			snap := Snapshot{Affinity: InputGamepad, Prompts: NewPadPrompts(family.family, nil)}
-			if got, want := waitAckCopy(snap), "Still checking. Press "+snap.padHint("A")+" again once it has finished."; got != want {
-				t.Fatalf("checking prompt = %q, want %q", got, want)
-			}
-		})
 	}
 }

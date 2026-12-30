@@ -198,7 +198,7 @@ func adoptROMInput(handle *os.Root, staged *Staged) error {
 		if linkErr != nil {
 			return linkErr
 		}
-		inspection, programmed, bundle, parts = linked.inspection, linked.programmed, linked.bundle, linked.parts
+		inspection, programmed, bundle = linked.inspection, linked.programmed, linked.bundle
 		links := linked.identity
 		identity = links
 		staged.ROMLinks = &links

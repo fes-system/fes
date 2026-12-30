@@ -426,6 +426,8 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.handleSettingsLibraryEntryLocked(cmd, index)
 		} else if index, ok := parseSettingsFirmwareRowID(id); ok && cmd == CmdSelect {
 			a.openSettingsFirmwareCardLocked(index)
+		} else if system, ok := strings.CutPrefix(id, settingsSystemBIOSRowPrefix); ok && cmd == CmdSelect {
+			a.openSystemBIOSCardLocked(system)
 		} else if addr, ok := parseSettingsBluetoothDeviceRowID(id); ok && cmd == CmdSelect {
 			a.handleSettingsBluetoothDeviceLocked(id, addr)
 		}

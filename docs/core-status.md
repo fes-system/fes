@@ -123,15 +123,14 @@ Physical NMOS pin equivalence remains open.
 FES builds the matching Direct/Scanlines pair and retains its exact-shell
 inventory separately from the canonical package. Normal catalog Install imports
 both companions. FogCast stores the household video preference and normal
-library Play composes that choice with the title's optional Coleco bus 2.0
-expansion before download. Missing Scanlines may fall back to a valid installed
-Direct part. Native shells have no built-in Direct fallback; an unavailable or
-invalid selected output blocks launch. Older installed raster shells retain
-built-in Direct output and cannot use native parts. Settings changes affect the
-next launch, preserving the running generation. Format-3/4 video parts,
-additional source standards, settings overlays, CRT/DDR and audio parts remain
-subsequent work.
+library Play composes that choice with the title's optional CPU expansion before
+download. Missing Scanlines may fall back to a valid installed Direct part, and
+then to the shell's built-in Direct; an invalid selected part blocks launch.
+Settings changes affect the next launch, preserving the running generation. The
+Atari ST is the only core with video parts.
 
+The records below are from our own ColecoVision core, which brought video parts
+in and was removed on 29 December 2026.
 Hardware evidence applies only to the artifacts it names. The earlier raster
 [host seal](validation/2026-10-02-video-parts-seal.md),
 [developer Kit 2 diagnostic](validation/2026-10-02-video-parts-kit2-hil.md),

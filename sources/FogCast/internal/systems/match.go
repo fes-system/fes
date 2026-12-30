@@ -69,11 +69,13 @@ type FileSorter struct {
 	order  []protocol.System
 	owners map[string][]protocol.System
 	names  map[string]protocol.System // by folderKey of a folder name
+	// parts are each system's names, the folderKey of each.
+	parts map[protocol.System][]string
 }
 
 // NewFileSorter sorts for the systems in order, with each one's file types.
 func NewFileSorter(order []protocol.System, extensions map[protocol.System][]string) FileSorter {
-	s := FileSorter{order: order, owners: map[string][]protocol.System{}, names: map[string]protocol.System{}}
+	s := FileSorter{order: order, owners: map[string][]protocol.System{}, names: map[string]protocol.System{}, parts: map[protocol.System][]string{}}
 	for _, sys := range order {
 		for ext := range normalizeExtensions(extensions[sys]) {
 			s.owners[ext] = append(s.owners[ext], sys)
@@ -82,6 +84,7 @@ func NewFileSorter(order []protocol.System, extensions map[protocol.System][]str
 			// A longer one ("Timex/TS1000") has its last name as an alias too.
 			if key := folderKey(alias); !strings.Contains(alias, "/") && s.names[key] == "" {
 				s.names[key] = sys
+				s.parts[sys] = append(s.parts[sys], key)
 			}
 		}
 	}
@@ -128,10 +131,55 @@ func (s FileSorter) reads(sys protocol.System, ext string) bool {
 	return slices.Contains(s.owners[ext], sys)
 }
 
-// system is the system that a folder called name is named for, as sameFolder
-// compares names.
+// system is the system that a folder called name is named for: as sameFolder
+// compares names, with words of a collection around it ("SNES ROMs"), or by
+// several of the system's names ("Sega Genesis (Mega Drive)").
 func (s FileSorter) system(name string) (protocol.System, bool) {
 	key := folderKey(name)
+	if sys, ok := s.named(key); ok {
+		return sys, true
+	}
+	short := key
+	for cut := true; cut; {
+		cut = false
+		for _, word := range setWords {
+			if rest, ok := strings.CutSuffix(short, word); ok {
+				short, cut = rest, true
+			}
+		}
+	}
+	if sys, ok := s.named(short); ok {
+		return sys, true
+	}
+	for _, sys := range s.order {
+		if madeOf(short, s.parts[sys], false) {
+			return sys, true
+		}
+	}
+	return "", false
+}
+
+// madeOf reports whether key is one of names, or several, with nothing but
+// makers and setWords between them. held says that one came before key;
+// initials of two letters say something only then.
+func madeOf(key string, names []string, held bool) bool {
+	if key == "" {
+		return held
+	}
+	follows := func(words []string, shortest int, holds bool) bool {
+		return slices.ContainsFunc(words, func(word string) bool {
+			rest, ok := strings.CutPrefix(key, word)
+			return ok && len(word) >= shortest && madeOf(rest, names, holds)
+		})
+	}
+	shortest := 3
+	if held {
+		shortest = 1 // "Game Boy (GB)"
+	}
+	return follows(names, shortest, true) || follows(makerPrefixes, 1, held) || follows(setWords, 1, held)
+}
+
+func (s FileSorter) named(key string) (protocol.System, bool) {
 	if sys, ok := s.names[key]; ok {
 		return sys, true
 	}

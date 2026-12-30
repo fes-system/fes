@@ -178,7 +178,7 @@ not take a port that frees up later. It drives the menu wherever a pad with a
 port would, including the room shown during play. Every pad event
 carries its port as `Player`, so a `fes.gamepad.ports` core sees two players
 and the kit's Select+Start stop needs both buttons on the same pad. Use two pads
-with the current `fes.coleco` package for an independent-player hardware check.
+with the ColecoVision port for an independent-player hardware check.
 A package that declares `fes.joystick.keyboard-matrix` (the Master System)
 takes its joystick through the keyboard matrix: mister-agent turns both pads'
 directions and A into that one joystick, so both pads steer the same player. A core with only the single-pad `fes.gamepad` interface (Pong)

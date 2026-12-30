@@ -300,6 +300,9 @@ func (s *Service) SetDebug(debug func(string)) {
 func (s *Service) StopReading() {
 	s.scanMu.Lock()
 	s.closing = true
+	if s.scanRetryTimer != nil {
+		s.scanRetryTimer.Stop()
+	}
 	cancelScan := s.scanCancel
 	s.scanCancel = nil
 	s.scanMu.Unlock()

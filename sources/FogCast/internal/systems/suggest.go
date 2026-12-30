@@ -27,41 +27,41 @@ type FolderMatch struct {
 // inside another.
 var extraFolderAliases = map[protocol.System][]string{
 	protocol.SystemMegaDrive:       {"Genesis", "MegaDrive", "MD", "Mega Drive Genesis"},
-	protocol.SystemSNES:            {"SNES", "SFC", "Super Nintendo", "Super NES", "Super Famicom", "Super Nintendo Entertainment System"},
-	protocol.SystemNES:             {"NES", "FC", "Famicom", "Nintendo Entertainment System"},
-	protocol.SystemGameBoy:         {"GB", "GameBoy"},
-	protocol.SystemGameBoyColor:    {"GBC", "Game Boy Color"},
+	protocol.SystemSNES:            {"SNES", "SFC", "Super Nintendo", "Super NES", "Super Famicom", "Super Nintendo Entertainment System", "Super Nintendo Family Computer"},
+	protocol.SystemNES:             {"NES", "FC", "Famicom", "Nintendo Entertainment System", "Family Computer"},
+	protocol.SystemGameBoy:         {"GB", "GameBoy", "SGB", "Super Game Boy"},
+	protocol.SystemGameBoyColor:    {"GBC", "Game Boy Color", "GameBoyColour"},
 	protocol.SystemGBA:             {"GBA", "Game Boy Advance"},
 	protocol.N64Platform:           {"N64", "Nintendo 64"},
 	protocol.NDSPlatform:           {"NDS", "Nintendo DS"},
-	protocol.SystemSMS:             {"SMS", "MasterSystem", "Master System Mark III"},
+	protocol.SystemSMS:             {"SMS", "MasterSystem", "Master System Mark III", "Mark III"},
 	protocol.SystemGameGear:        {"GameGear", "GG"},
-	protocol.MegaCDPlatform:        {"Sega CD", "Mega CD", "Mega CD Sega CD"},
-	protocol.Sega32XPlatform:       {"32X", "S32X"},
-	protocol.SystemPCE:             {"TGFX16", "PCE", "PC Engine", "TurboGrafx 16", "TG16", "PC Engine TurboGrafx 16"},
-	protocol.PceCDPlatform:         {"PC Engine CD", "PCE CD", "TurboGrafx CD", "TGFX16 CD", "PC Engine CD TurboGrafx CD"},
-	protocol.NeoGeoPlatform:        {"NeoGeo", "Neo Geo AES", "Neo Geo MVS"},
+	protocol.MegaCDPlatform:        {"Sega CD", "Mega CD", "Mega CD Sega CD", "MCD"},
+	protocol.Sega32XPlatform:       {"32X", "S32X", "Super 32X", "Mega 32X", "Genesis 32X", "Mega Drive 32X"},
+	protocol.SystemPCE:             {"TGFX16", "PCE", "PC Engine", "TurboGrafx 16", "TG16", "PC Engine TurboGrafx 16", "TurboGrafx"},
+	protocol.PceCDPlatform:         {"PC Engine CD", "PCE CD", "TurboGrafx CD", "TGFX16 CD", "PC Engine CD TurboGrafx CD", "PC Engine CD ROM", "TurboGrafx 16 CD", "TG16 CD", "TG CD", "PC Engine Duo", "Turbo Duo"},
+	protocol.NeoGeoPlatform:        {"NeoGeo", "Neo Geo AES", "Neo Geo MVS", "AES", "MVS"},
 	protocol.DreamcastPlatform:     {"Dreamcast"},
-	protocol.SystemAtari2600:       {"Atari2600", "A2600"},
-	protocol.SystemAtari7800:       {"Atari7800", "A7800"},
+	protocol.SystemAtari2600:       {"Atari2600", "A2600", "VCS", "2600"},
+	protocol.SystemAtari7800:       {"Atari7800", "A7800", "7800"},
 	protocol.SystemColecoVision:    {"ColecoVision", "Coleco"},
 	protocol.SystemSG1000:          {"SG-1000"},
 	protocol.SystemAtariLynx:       {"AtariLynx", "Lynx"},
-	protocol.SystemWonderSwan:      {"WonderSwan", "WS"},
-	protocol.SystemWonderSwanColor: {"WonderSwan Color", "WSC"},
-	protocol.SystemIntellivision:   {"Intellivision"},
+	protocol.SystemWonderSwan:      {"WonderSwan", "WS", "WSwan"},
+	protocol.SystemWonderSwanColor: {"WonderSwan Color", "WSC", "WSwanC", "WonderSwan Colour"},
+	protocol.SystemIntellivision:   {"Intellivision", "INTV"},
 	"ngp":                          {"Neo Geo Pocket", "NGP", "Neo Geo Pocket Color", "NGPC"},
 	"psp":                          {"PSP", "PlayStation Portable"},
 	"saturn":                       {"Saturn"},
-	protocol.PsxPlatform:           {"PSX", "PlayStation", "PS1"},
-	"arcade":                       {"Arcade", "_Arcade", "MAME"},
+	protocol.PsxPlatform:           {"PSX", "PlayStation", "PS1", "PlayStation 1", "PS One"},
+	"arcade":                       {"Arcade", "_Arcade", "MAME", "FBNeo", "Final Burn Neo", "FB Alpha", "CPS", "CPS1", "CPS2"},
 	"zx81":                         {"ZX81", "ZX80", "TS1000", "TS1500", "Timex/TS1000", "Timex/TS1500", "Sinclair/ZX81", "Sinclair/ZX80", "Sinclair/TS1000", "Sinclair/TS1500"},
-	"spectrum":                     {"Spectrum", "ZX Spectrum", "Sinclair/Spectrum", "Sinclair/ZX Spectrum"},
-	"atari-st":                     {"AtariST", "ST"},
+	"spectrum":                     {"Spectrum", "ZX Spectrum", "Sinclair/Spectrum", "Sinclair/ZX Spectrum", "ZX Spectrum 48K", "ZX Spectrum 128K"},
+	"atari-st":                     {"AtariST", "ST", "STE", "Atari ST STE"},
 	"c64":                          {"C64", "Commodore 64"},
-	"amiga":                        {"Amiga", "Minimig"},
+	"amiga":                        {"Amiga", "Minimig", "Amiga 500", "Amiga 1200", "Amiga OCS", "Amiga AGA"},
 	"amiga-cd32":                   {"Amiga CD32", "CD32"},
-	"pcxt":                         {"PCXT", "PC DOS", "MS-DOS", "DOS", "AO486"},
+	"pcxt":                         {"PCXT", "PC DOS", "MS-DOS", "DOS", "AO486", "PC XT", "IBM PC"},
 }
 
 // noCoreFolders are the folder names of well-known systems that are too
@@ -94,6 +94,10 @@ func NoCoreSystem(name string) string {
 	return ""
 }
 
+// setWords are words that collections add to a system's name ("Genesis ROMs",
+// "SNES (USA)").
+var setWords = []string{"roms", "romset", "games", "collection", "usa", "europe", "japan"}
+
 // makerPrefixes are the makers that collections put before a system's name
 // ("Sony PlayStation", "Nintendo - Game Boy").
 var makerPrefixes = []string{"nintendo", "sega", "sony", "atari", "commodore", "sinclair", "snk", "nec", "bandai", "mattel", "coleco"}
@@ -103,7 +107,7 @@ var makerPrefixes = []string{"nintendo", "sega", "sony", "atari", "commodore", "
 func folderKey(name string) string {
 	return strings.Map(func(r rune) rune {
 		switch r {
-		case ' ', '-', '_', '.':
+		case ' ', '-', '_', '.', ',', '&', '+', '(', ')', '[', ']':
 			return -1
 		}
 		return r

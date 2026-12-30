@@ -388,6 +388,10 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 	}
 	skipped, err := s.collectSkippedCompanions(ctx, walk, traversal, heldRoot, leftOut, extensions, openers)
 	if err != nil {
+		if ctx.Err() == nil && !heldRoot.answers() {
+			offlineReport, offlineErr := s.Store.MarkRootOffline(ctx, root, reasonRootOffline)
+			return offlineReport, 0, offlineErr
+		}
 		return RootReport{}, 0, err
 	}
 	if traversal.ahead != nil {
@@ -411,6 +415,11 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 		}
 		if saveErr := saver.keep(ctx, candidates); saveErr != nil && s.Debug != nil {
 			s.Debug(fmt.Sprintf("scan root %s: keep an unfinished scan's games: %v", root.ID, saveErr))
+		}
+		// A share that went away is still mounted, but can't be listed.
+		if ctx.Err() == nil && !heldRoot.answers() {
+			offlineReport, offlineErr := s.Store.MarkRootOffline(ctx, root, reasonRootOffline)
+			return offlineReport, checked, offlineErr
 		}
 		return RootReport{}, 0, fmt.Errorf("scan root %q: %w", root.ID, err)
 	}
@@ -442,6 +451,12 @@ func (s Scanner) scanRoot(ctx context.Context, root Root, heldRoot *scannerRoot,
 		return RootReport{}, 0, err
 	}
 	report.Unrecognised = unrecognised
+	report.Unread = skipped.unread
+	for _, candidate := range candidates {
+		if readFailed(candidate.Reason) {
+			report.Unread++
+		}
+	}
 	saver.count(&report)
 	return report, checked, nil
 }
@@ -829,6 +844,9 @@ func isHiddenRelativePath(relativePath string) bool {
 type skippedCompanions struct {
 	paths map[string]struct{}
 	infos []os.FileInfo
+	// unread counts the sheets that could not be opened, whose tracks show
+	// as games of their own.
+	unread int
 }
 
 func (s skippedCompanions) contains(relativePath string, info os.FileInfo) bool {
@@ -925,6 +943,9 @@ func (s Scanner) collectSkippedCompanions(ctx context.Context, walk func(fs.FS, 
 	err = eachAhead(ctx, openers, len(sheets), func(i int) {
 		source, err := heldRoot.directory.Open(sheets[i])
 		if err != nil {
+			found.Lock()
+			skipped.unread++
+			found.Unlock()
 			return
 		}
 		names := ReferencedMediaNames(pathpkg.Base(sheets[i]), source)
@@ -953,6 +974,17 @@ func (r *scannerRoot) matchesConfiguredPath(path string) bool {
 	}
 	openedInfo, err := r.directory.Stat(".")
 	return err == nil && openedInfo.IsDir() && os.SameFile(r.info, openedInfo)
+}
+
+// answers reports whether the root can still be listed.
+func (r *scannerRoot) answers() bool {
+	folder, err := r.directory.Open(".")
+	if err != nil {
+		return false
+	}
+	defer folder.Close()
+	_, err = folder.Readdirnames(1)
+	return err == nil || errors.Is(err, io.EOF)
 }
 
 func openVerifiedCandidate(root *os.Root, relativePath string, expected fs.FileInfo, openFile func(*os.Root, string) (scannerSourceFile, error)) (scannerSourceFile, fs.FileInfo, error) {

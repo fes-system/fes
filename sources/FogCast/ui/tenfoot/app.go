@@ -361,10 +361,10 @@ type App struct {
 	roomDuringPlay      bool
 	mediaControlsDirect bool
 	roomSessionNotice   string
-	// roomWaitAck is a Confirm received while the selected destination was
-	// still Checking. It is shown, never queued, and clears once the
-	// destination is no longer Checking.
-	roomWaitAck bool
+	// roomAnswer and roomHeld are the last press on the room: what the
+	// launcher said back, and a Confirm waiting for its item to be checked.
+	roomAnswer roomAnswer
+	roomHeld   heldConfirm
 	// frameTrace records frame timings on the kit display loop (nil elsewhere).
 	frameTrace *frameTrace
 	// frameLua is the room Step from the Tick in progress. Tick clears it,
@@ -585,6 +585,7 @@ type App struct {
 	nativeUIActionNext                uint64
 	nativeUIActions                   map[uint64]nativeKeyboardUIAction
 	kitHostPreparing                  bool
+	kitHostPrepare                    PrepareSnapshot // what kitHostPreparing prepares
 	hostLaunchPending                 func()
 	hostPresentsPaused                bool
 	hostAwaitStatus                   bool
@@ -628,6 +629,8 @@ type App struct {
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
 	settingsFirmware settingsFirmware
+	// biosFiles is the host's list of BIOS files, on an FES.
+	biosFiles biosFilesState
 	// Settings › Updates live snapshot, Update all compatible, and custom sources wizard.
 	updatesSnap             rooms.CatalogSnapshot
 	updatesHaveSnap         bool

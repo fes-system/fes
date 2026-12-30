@@ -130,8 +130,8 @@ func TestUnknownKitStatusNamesTheHeadline(t *testing.T) {
 	if d.Status != machineStatusUnknown || c.Headline != machineStatusUnknown || c.Headline == "Can't play here" || !strings.Contains(c.Explain, "Wait for your FES") {
 		t.Fatalf("unknown headline dest=%+v readiness=%+v", d, c)
 	}
-	if libraryDetailHint(InputGamepad, 0, d) != "B back  Y search  GUIDE settings" {
-		t.Fatalf("unknown status offers an action: %q", libraryDetailHint(InputGamepad, 0, d))
+	if detailHint(InputGamepad, 0, d) != "B back  GUIDE settings" {
+		t.Fatalf("unknown status offers an action: %q", detailHint(InputGamepad, 0, d))
 	}
 }
 

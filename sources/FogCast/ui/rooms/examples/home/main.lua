@@ -107,11 +107,24 @@ local parked, touched = false, false
 -- Search state: the text, whether the keys are up, the focused key, and
 -- when a changed text is next looked up (a pause in typing).
 local query, typing, key_i, query_due = "", false, 1, nil
--- want is the offset last asked for: page turns made before that page
--- arrives count from it, so a held direction keeps turning.
-local page = { games = {}, total = 0, offset = 0, want = 0, loading = true, err = nil }
+-- page is what the shelf shows. games[i] is false while its row is not read:
+-- the shelf draws a blank tile there, so the tiles always turn with the
+-- cursor and a title is never shown at another game's place.
+local page = { games = {}, total = 0, offset = 0, loading = true, err = nil }
+-- rows holds the games read around the page (rows[1] is the library's first
+-- game). A host with a large library takes a second for any read, so Home
+-- reads BLOCK rows at a time and keeps AHEAD pages ready the way the player
+-- turns. dir is that way; reading is the block on its way; retry_due is when
+-- to ask again after an error.
+local BLOCK, BEHIND, AHEAD = 60, 2, 3
+local rows, dir, reading, retry_due = {}, 1, nil, nil
+local cancel_page = nil
 local continue = {}
 local window_gen = 0
+-- releases_due is when to ask where the shown games play: once the player
+-- stops turning pages, not for each page passed.
+local RELEASES_AFTER = 0.25
+local releases_due = nil
 local releases = {}    -- game_key -> play_on rows (nil while loading)
 
 -- SYSTEMS state.
@@ -206,6 +219,10 @@ local function unavailable_word(rows)
 end
 
 local function publish_game(game)
+  if not game and (page.loading or #page.games > 0) then
+    destination.set{ kind = "unresolved", label = "Checking the library…" }
+    return
+  end
   if not game then
     destination.set{ kind = "unresolved", label = "No games here yet" }
     return
@@ -431,67 +448,192 @@ local function follow_game(ident, title, gen)
   look(from)
 end
 
--- load_page reads a page of the shelf. keep rereads the page shown and
--- keeps the selected game selected, following it to another page when the
--- reread moved it there. keep may name the game (its ident) to select.
+local function load_page_releases()
+  releases_due = nil
+  for _, game in ipairs(page.games) do
+    if game then load_releases(game) end
+  end
+end
+
+-- show_page puts the page at offset on the shelf from the rows held.
+local function show_page(offset)
+  local n = per_page()
+  if offset >= page.total then offset = n * math.floor(math.max(0, page.total - 1) / n) end
+  page.offset, page.games = offset, {}
+  -- Only the shown page's Play-on rows are kept, so paging through a large
+  -- library does not hold every game's releases.
+  local kept = {}
+  for i = 1, math.min(n, page.total - offset) do
+    local game = rows[offset + i] or false
+    page.games[i] = game
+    if game then
+      local key = game.game_key or ""
+      kept[key] = releases[key]
+    end
+  end
+  releases = kept
+  shelf_i = math.max(1, math.min(shelf_i, #page.games))
+end
+
+local function hold_rows(p)
+  for i, game in ipairs(p.games or {}) do rows[(p.offset or 0) + i] = game end
+end
+
+local function cancel_block()
+  if reading then reading.cancel() end
+  reading = nil
+end
+
+-- wanted_block is the offset of the next block to read: the shown page
+-- first, then the pages the player is turning to. nil when all are held.
+local function wanted_block()
+  local n = per_page()
+  if dir > 0 then
+    for i = page.offset + 1, math.min(page.total, page.offset + n * (1 + AHEAD)) do
+      if not rows[i] then return i - 1, i end
+    end
+    return nil
+  end
+  for i = math.min(page.total, page.offset + n), math.max(1, page.offset - n * AHEAD + 1), -1 do
+    if not rows[i] then return math.max(0, i - BLOCK), i end
+  end
+  return nil
+end
+
+-- fetch reads the next block wanted, one at a time. A block on its way that
+-- does not hold the page now shown is given up for one that does.
+local function fetch()
+  if page.loading then return end
+  local from, missing = wanted_block()
+  if not from then return end
+  if reading then
+    local shown = missing > page.offset and missing <= page.offset + #page.games
+    if not shown or (missing > reading.from and missing <= reading.from + BLOCK) then return end
+    cancel_block()
+  end
+  local q = window_query(from, BLOCK)
+  if not q then return end
+  local block = { from = from }
+  reading, retry_due = block, nil
+  block.cancel = library.window(q, function(p, err)
+    if reading ~= block then return end
+    reading = nil
+    -- Another count means the library changed: its rows have moved.
+    if not err and p and p.total ~= page.total then return load_page(page.offset, true) end
+    if err or not p or #(p.games or {}) == 0 then
+      retry_due = room.time + 2
+      return
+    end
+    hold_rows(p)
+    local far = BLOCK * 2
+    for i in pairs(rows) do
+      if i < page.offset - far or i > page.offset + far then rows[i] = nil end
+    end
+    for _, game in ipairs(page.games) do
+      if not game then
+        show_page(page.offset)
+        if not releases_due then load_page_releases() end
+        publish()
+        break
+      end
+    end
+    fetch()
+  end)
+end
+
+-- turn_page shows the page at offset at once, with game sel selected.
+local function turn_page(offset, sel)
+  dir = offset < page.offset and -1 or 1
+  shelf_i = sel
+  show_page(math.max(0, offset))
+  releases_due = room.time + RELEASES_AFTER
+  fetch()
+end
+
+-- load_page reads the shelf afresh, with the pages around offset. keep
+-- rereads the page shown and keeps the selected game selected, following it
+-- to another page when the reread moved it there. keep may name the game
+-- (its ident) to select.
 function load_page(offset, keep)
   window_gen = window_gen + 1
   local gen = window_gen
+  if cancel_page then cancel_page() end
+  cancel_page = nil
+  cancel_block()
+  retry_due = nil
   -- A follow's own page keeps nothing playable until it has selected the
   -- game; any other read ends a follow.
   page.following = type(keep) == "string" and keep or nil
   local f = FILTERS[filter_i]
-  local q = window_query(offset)
+  local q = window_query(math.max(0, offset - BEHIND * per_page()), BLOCK)
   if not q then
     -- No text yet asks nothing: the shelf says what to do.
-    page = { games = {}, total = 0, offset = 0, want = 0, loading = false, err = nil }
-    shelf_i = 1
+    page = { games = {}, total = 0, offset = 0, loading = false, err = nil }
+    rows, shelf_i = {}, 1
     settle_focus()
     publish()
     return
   end
-  page.loading, page.want, page.jump = true, q.offset, nil
-  library.window(q, function(p, err)
+  page.loading = true
+  cancel_page = library.window(q, function(p, err)
     if gen ~= window_gen then return end
+    cancel_page = nil
+    page.loading = false
     if type(keep) == "string" and page.following ~= keep then
       -- The player chose on the page shown while the look ran: keep it.
-      page.loading, page.want = false, page.offset
-      return
+      return fetch()
     end
     page.following = nil
-    -- The game selected when the answer comes: the player may have moved
-    -- while it was on its way.
+    local games, from = (p and p.games) or {}, (p and p.offset) or 0
+    local total = (p and p.total) or 0
+    -- The player may have turned pages while a reread was on its way.
+    local at = keep == true and page.offset or offset
+    if at ~= offset and at < total and (at < from or math.min(at + per_page(), total) > from + #games) then
+      return load_page(at, true)
+    end
+    -- The game selected when the answer comes, for the same reason.
     local kept_game = page.games[shelf_i]
     local kept_ident = type(keep) == "string" and keep or (keep and game_ident(kept_game)) or nil
-    page.loading = false
     page.err = err
-    page.games = (p and p.games) or {}
-    page.total = (p and p.total) or 0
-    page.offset = (p and p.offset) or 0
-    page.want = page.offset
+    page.total = total
     page.letters = (p and p.letter_offsets) or {}
     -- The letter index belongs to this filter; a jump waits for the index
     -- of the filter now shown.
     page.letters_filter = f.id
+    rows = {}
+    if p then hold_rows(p) end
+    show_page(at)
     local found = index_of_ident(page.games, kept_ident)
-    shelf_i = found or shelf_i
-    shelf_i = math.max(1, math.min(shelf_i, #page.games))
-    -- Only the shown page's Play-on rows are kept, so paging through a
-    -- large library does not hold every game's releases.
-    local kept = {}
-    for _, game in ipairs(page.games) do
-      local key = game.game_key or ""
-      kept[key] = releases[key]
+    if found then
+      shelf_i = found
+    elseif kept_ident then
+      -- On another page of the rows just read: turn to it.
+      local i = index_of_ident(games, kept_ident)
+      if i then
+        local place, n, base = from + i - 1, per_page(), page.offset
+        show_page(math.max(0, base + n * math.floor((place - base) / n)))
+        found = place - page.offset + 1
+        shelf_i = found
+      end
     end
-    releases = kept
-    for _, game in ipairs(page.games) do load_releases(game) end
+    load_page_releases()
     if kept_ident and not found and not err then
       if type(keep) == "string" then return lose_game() end
       return follow_game(kept_ident, kept_game and kept_game.title, gen)
     end
+    fetch()
     settle_focus()
     publish()
   end)
+end
+
+-- pick_filter shows another filter's games. The old filter's leave the shelf
+-- at once.
+local function pick_filter(n)
+  filter_i, shelf_i, dir = n, 1, 1
+  page = { games = {}, total = 0, offset = 0, loading = true, err = nil }
+  rows = {}
+  load_page(0)
 end
 
 local function load_continue()
@@ -686,6 +828,11 @@ function update()
   F.update()
   watch_library()
   if refresh_dev() then publish() end
+  if releases_due and room.time >= releases_due then load_page_releases() end
+  if retry_due and room.time >= retry_due then
+    retry_due = nil
+    fetch()
+  end
   if query_due and room.time >= query_due then
     query_due = nil
     shelf_i = 1
@@ -727,7 +874,8 @@ local function move_games(dx, dy)
     if dx > 0 then
       -- An empty shelf has nothing to highlight (an empty Search, a class
       -- with no games): the highlight stays on the filter.
-      if #page.games == 0 then return true end
+      -- One still being read may have games: the answer decides.
+      if #page.games == 0 and not page.loading then return true end
       rail_action_i = nil
       area = "shelf"
       return true
@@ -744,29 +892,26 @@ local function move_games(dx, dy)
         rail_action_i = next_i
       else
         rail_action_i = nil
-        if next_i ~= filter_i then
-          filter_i, shelf_i = next_i, 1
-          load_page(0)
-        end
+        if next_i ~= filter_i then pick_filter(next_i) end
       end
     end
     return true
   end
+  -- Still moving: more pages may be turned.
+  if releases_due then releases_due = room.time + RELEASES_AFTER end
   local s = shelf_geom(g())
   local col, row = (shelf_i - 1) % s.cols, math.floor((shelf_i - 1) / s.cols)
   if dx < 0 and col == 0 then
-    if page.want > 0 then
-      load_page(page.want - per_page())
-      shelf_i = shelf_i + s.cols - 1
+    if page.offset > 0 then
+      turn_page(page.offset - per_page(), shelf_i + s.cols - 1)
     else
       area = "rail"
     end
     return true
   end
   if dx > 0 and col == s.cols - 1 then
-    if page.want + per_page() < page.total then
-      load_page(page.want + per_page())
-      shelf_i = shelf_i - s.cols + 1
+    if page.offset + per_page() < page.total then
+      turn_page(page.offset + per_page(), shelf_i - s.cols + 1)
     end
     return true
   end
@@ -887,19 +1032,23 @@ end
 local function jump_letter()
   if page.letters_filter ~= FILTERS[filter_i].id then return true end
   local letters = page.letters or {}
-  -- While a jump's page loads, the next press counts from that letter.
   local game = page.games[shelf_i]
-  local from = (page.loading and page.jump) or (game and letter_of(game.title)) or "#"
-  local at = 1
+  local from = game and letter_of(game.title)
+  local at, best = 1, -1
   for i, l in ipairs(LETTERS) do
-    if l == from then at = i end
+    -- A game not read yet is of the last letter that starts at or before it.
+    local first = letters[l]
+    if from and l == from then
+      at = i
+    elseif not from and first and first < page.offset + shelf_i and first > best then
+      at, best = i, first
+    end
   end
   for step = 1, #LETTERS do
     local l = LETTERS[(at - 1 + step) % #LETTERS + 1]
     if letters[l] then
-      area, shelf_i = "shelf", 1
-      load_page(letters[l])
-      page.jump = l
+      area = "shelf"
+      turn_page(letters[l], 1)
       publish()
       return true
     end
@@ -919,8 +1068,7 @@ end
 local function start_typing()
   tab, in_menu, area, rail_action_i = 1, false, "rail", nil
   if FILTERS[filter_i].id ~= "search" then
-    filter_i = 1
-    load_page(0)
+    pick_filter(1)
   end
   typing = true
   room.text_input(true)
@@ -1004,6 +1152,15 @@ function on_input(cmd)
     publish()
     return handled
   end
+  if cmd == "details" and tab == 1 and area == "shelf" and not in_menu and page.games[shelf_i] and not page.following then
+    open_info(page.games[shelf_i])
+    return true
+  end
+  if tab == 2 and cmd == "select" and in_rail and not in_menu and #shown > 0 then
+    in_rail = false
+    publish()
+    return true
+  end
   if tab == 1 and cmd == "select" and not in_menu then
     if area == "shelf" then
       open_info(page.games[shelf_i])
@@ -1052,12 +1209,9 @@ local function focus_hit(id, activate)
       rail_action_i = n
     else
       rail_action_i = nil
-      if n ~= filter_i then
-        filter_i, shelf_i = n, 1
-        load_page(0)
-      end
+      if n ~= filter_i then pick_filter(n) end
     end
-  elseif kind == "cover" and page.games[n] then
+  elseif kind == "cover" and page.games[n] ~= nil then
     area, shelf_i = "shelf", n
   elseif kind == "continue" and continue[n] then
     area, continue_i = "continue", n
@@ -1221,6 +1375,12 @@ local function draw_cover(grid, game, i, x, y, w, h)
   hit(grid, "cover:" .. i, x, y, w, h)
 end
 
+-- A tile whose game is still being read.
+local function draw_blank(grid, i, x, y, w, h)
+  retro.bevel(grid, x, y, w, h, { fill = th().label_bar, inset = true })
+  hit(grid, "cover:" .. i, x, y, w, h)
+end
+
 local function filter_y(grid, i)
   if FILTERS[i] and FILTERS[i].action then
     return grid.h - 42
@@ -1242,6 +1402,32 @@ local function draw_filters(grid)
     retro.text(grid, f.label, 18, y, { color = t.on_accent, on = i == sel_i and "highlight" or "raised" })
     hit(grid, "filter:" .. i, 12, y - 2, 104, 16)
   end
+end
+
+-- The footer names only the buttons that do something where the focus is.
+local function legend()
+  local words = {}
+  local function add(word) words[#words + 1] = word end
+  if in_menu then
+    add("A Open")
+  elseif tab == 2 then
+    if #shown > 0 then add(in_rail and "A Show systems" or "A Open") end
+  elseif area == "continue" then
+    add(banner and "A Finish setup" or "A Play")
+    if not banner then add("Y Info") end
+  elseif area == "rail" then
+    if rail_action_i then add("A Open " .. FILTERS[rail_action_i].label)
+    elseif FILTERS[filter_i].id == "search" then add("A Type a title")
+    elseif #page.games > 0 then add("A Show games") end
+  elseif page.games[shelf_i] then
+    local rows = releases[page.games[shelf_i].game_key or ""]
+    local ready = #ready_rows(rows)
+    add(ready == 0 and "A Open" or (#rows == 1 and "A Play" or "A Choose"))
+    add("Y Info")
+  end
+  if tab == 1 and not in_menu and #page.games > 0 and page.letters_filter == FILTERS[filter_i].id and next(page.letters or {}) then add("X A-Z") end
+  add("LB/RB Menu")
+  return table.concat(words, "  ")
 end
 
 local function draw_games(grid)
@@ -1275,10 +1461,14 @@ local function draw_games(grid)
     local x, y = s.x + col * (s.cw + s.gap), s.y + row * (s.ch + s.gap)
     -- A cover is a gfx.segment run, keyed by its place, its game and
     -- whether the cover image has loaded (box art until then).
-    local im = game.id and image.cover(game.id)
+    local im = game and game.id and image.cover(game.id)
     if im and not im.ready and not im.err then painted.covers[#painted.covers + 1] = im end
-    local key = "cover|" .. i .. "|" .. tostring(game.id) .. "|" .. (im and im.ready and "i" or "")
-    gfx.segment(key, draw_cover, grid, game, i, x, y, s.cw, s.ch)
+    if game then
+      local key = "cover|" .. i .. "|" .. tostring(game.id) .. "|" .. (im and im.ready and "i" or "")
+      gfx.segment(key, draw_cover, grid, game, i, x, y, s.cw, s.ch)
+    else
+      gfx.segment("blank|" .. i, draw_blank, grid, i, x, y, s.cw, s.ch)
+    end
     if area == "shelf" and i == shelf_i and not in_menu and not typing and not page.following then focus(grid, x, y, s.cw, s.ch) end
   end
   -- Info line: title, year, readiness word and one chip per system. The
@@ -1301,6 +1491,8 @@ local function draw_games(grid)
       retro.text(grid, chip, cx + 3, iy + 16, { face = "pixel", color = t.bevel_light, on = t.bevel_dark })
       cx = cx + w + 4
     end
+  elseif game == false and not typing then
+    retro.text(grid, "Checking the library…", s.x + 6, iy + 2, { color = t.secondary, on = "label_bar", dim = true })
   end
   local total = page.total > 0 and string.format("  %d-%d of %d", page.offset + 1, page.offset + #page.games, page.total) or ""
   if typing then
@@ -1308,11 +1500,7 @@ local function draw_games(grid)
     footer(grid, "A Type  B Delete  DONE or Enter Finish" .. total, painted.name)
     return
   end
-  if area == "rail" and not in_menu and rail_action_i then
-    footer(grid, "A Open Workbench   LB/RB Menu   B Back", painted.name)
-    return
-  end
-  footer(grid, "A Play  Y Info  X A-Z  LB/RB Menu  B Back" .. total, painted.name)
+  footer(grid, legend() .. total, painted.name)
 end
 
 -- A game count line in w: all of it, or else the number alone. Text cut short
@@ -1421,7 +1609,7 @@ local function draw_systems(grid)
   if last and top + last.y + TILE_H - wall_top > bottom then
     retro.text(grid, "▼", grid.w - 14, bottom - 10, { face = "pixel", color = t.highlight, on = "background" })
   end
-  footer(grid, "A Open   Y Info   LB/RB Menu   B Back", painted.name)
+  footer(grid, legend(), painted.name)
 end
 
 local function unchanged(name)
