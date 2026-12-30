@@ -4342,7 +4342,12 @@ unchanged ready health does not poll inventory. Suspended Home rooms refresh
 both sources when resumed, preserving their instance and selection. Core and
 local cartridge selections are resolved into host
 catalog entries through `POST /api/v1/library/local-core-entry`, then use the
-host session launch and Stop paths. Every request names the installed package.
+host session launch and Stop paths. Every request names the installed packages
+to try (`package_ids`), best first. The host uses the first that takes the
+game's file (`Service.KitHostEntryFrom`): a WHDLoad game skips an Amiga with
+Kickstart 1.3, for example. Play offers every installed core of the game's
+system, with the one highlighted in Game Info's Play on list first; a system
+page offers only its chosen model. A refusal shows in the launch box.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image or loads a
 tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
@@ -4363,7 +4368,9 @@ rows by `system`, not core entries) and starts the focused one on the chosen mod
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
 that core's package. If tenfoot does not know that core yet (it was installed
 after tenfoot last read its inventory), that Start reads the inventory again
-and then starts the game; a refusal shows in the view's footer. A
+and then starts the game. A refusal shows in the launch box with the host's
+reason, where retry prepares the same game from the same core packages again;
+with no room open it shows in the status line. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
 read, as after a Get More update) makes tenfoot read the kit inventory and
 prepare the entry once more, in the same press, with the package that core
@@ -7425,6 +7432,9 @@ folders the stopped scan had not finished are read after it, in the same scan
 generation. The folder-watch poll gives way the same way and reads its folders
 at its next poll. Until one scan has succeeded, every folder is still owed a
 scan. The report and status keep the last result of folders a scan leaves out.
+A share's folder listing carries every file's size and date, so the mount
+answers for those files from it for 30 s (`internal/sharemount/listing_cache.go`);
+it asks the server about a file no listing names, or one opened since.
 The scanner lists a folder by names and types only (`catalog/scanner_listing.go`)
 and looks up just the files it takes: `os.Root` listings look up every entry,
 one round trip a file on a network share.

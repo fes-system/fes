@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,8 +51,9 @@ func (a *App) resolveKitHostSessionTitleLocked() {
 // startKitHostEntryLocked prepares a host-owned machine or cartridge entry
 // before using the normal host session path. The room lock is never held while
 // content is imported or the host checks the package.
-// disc says that the game's disc is copied to the kit first.
-func (a *App) startKitHostEntryLocked(packageID, gameID, label string, disc bool) {
+// packages is the installed packages to offer the host, best first; it starts
+// the first that takes the game. disc says that the game's disc is copied to the kit first.
+func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, disc bool) {
 	if a.hostAwaitStatus || a.kitHostPreparing || a.launch.Phase == "launching" || a.sessionStopOfferedLocked() {
 		return
 	}
@@ -61,7 +63,10 @@ func (a *App) startKitHostEntryLocked(packageID, gameID, label string, disc bool
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	coreID := a.installedCoreOfPackageLocked(packageID)
+	coreIDs := make([]string, len(packages))
+	for i, id := range packages {
+		coreIDs[i] = a.installedCoreOfPackageLocked(id)
+	}
 	cores := a.localCores
 	go func() {
 		var err error
@@ -73,13 +78,13 @@ func (a *App) startKitHostEntryLocked(packageID, gameID, label string, disc bool
 		}
 		var entry hostclient.CoreEntry
 		if err == nil {
-			entry, err = a.client.PrepareLocalCoreEntry(ctx, packageID, gameID)
+			entry, err = a.client.PrepareLocalCoreEntry(ctx, packages, gameID)
 		}
 		if isStaleRevision(err) {
-			// The core changed since the menu read the kit's inventory (Get
+			// A core changed since the menu read the kit's inventory (Get
 			// More updated it): start the same game once with the package
 			// that is installed now, so the press that asked for it starts it.
-			if next := currentPackageOfCore(ctx, cores, coreID); next != "" && next != packageID {
+			if next := currentPackages(ctx, cores, coreIDs); len(next) > 0 && !slices.Equal(next, packages) {
 				entry, err = a.client.PrepareLocalCoreEntry(ctx, next, gameID)
 			}
 		}
@@ -106,8 +111,25 @@ func (a *App) startKitHostEntryLocked(packageID, gameID, label string, disc bool
 			a.status = "The core for " + label + " changed. Press Play again."
 			return
 		}
-		a.status = "Could not prepare " + label + ": " + err.Error()
+		if a.room == nil {
+			a.status = "Could not prepare " + label + ": " + hostWords(err)
+			return
+		}
+		// The launch box has room for the whole reason; the status line cuts it.
+		a.status = ""
+		a.bumpSessionGenLocked()
+		a.launch = LaunchSnapshot{GameID: gameID, Title: label, Phase: "error", Message: "could not prepare the game",
+			kitHostRetry: &kitHostStart{packages, gameID, label, disc}}
+		a.launch.setErrorFrom(err)
 	}()
+}
+
+// kitHostStart is what startKitHostEntryLocked was asked to start, for retry in
+// the launch box.
+type kitHostStart struct {
+	packages      []string
+	gameID, label string
+	disc          bool
 }
 
 // watchKitHostDisc shows how far the copy of a disc is until done closes.
@@ -153,22 +175,26 @@ func (a *App) installedCoreOfPackageLocked(packageID string) string {
 	return ""
 }
 
-// currentPackageOfCore reads the kit inventory and returns coreID's selected
-// package, or "" when it can't tell.
-func currentPackageOfCore(ctx context.Context, cores rooms.LocalCores, coreID string) string {
-	if cores == nil || coreID == "" {
-		return ""
+// currentPackages reads the kit inventory and returns the packages now
+// selected for coreIDs, in that order, without cores that are gone.
+func currentPackages(ctx context.Context, cores rooms.LocalCores, coreIDs []string) []string {
+	if cores == nil {
+		return nil
 	}
 	listed, err := cores.List(ctx)
 	if err != nil {
-		return ""
+		return nil
 	}
-	for _, core := range listed {
-		if strings.TrimSpace(core.CoreID) == coreID {
-			return strings.TrimSpace(core.PackageID)
+	var packages []string
+	for _, id := range coreIDs {
+		for _, core := range listed {
+			if pkg := strings.TrimSpace(core.PackageID); id != "" && pkg != "" && strings.TrimSpace(core.CoreID) == id {
+				packages = append(packages, pkg)
+				break
+			}
 		}
 	}
-	return ""
+	return packages
 }
 
 // completeHostLaunchHandoff starts a pending host launch after the menu display is paused.
