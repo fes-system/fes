@@ -396,12 +396,12 @@ one decimal count after the card drains. SSH backpressure can slow the guest.
    DOSBox-X supplies guest reads during capture. A write replay cannot
    establish boot or gameplay with the FPGA as the only card.
 
-   The pinned development image
-   includes the front interlock. Both receivers require bit 6 before
-   sending protected colour batches and bit 7 before depth writes.
-   Front triangles also require bit 8. The pinned image predates bits
-   7 and 8. Update the package and build identities
-   only after a new managed build passes timing and seal checks.
+   The Linux and FesOS receivers pin the managed development image built
+   from `4e011e7a5`. It advertises all three capabilities. Both receivers
+   require bit 6 before sending protected colour batches and bit 7 before
+   depth writes. Front triangles also require bit 8. Update the package
+   and build identities only after a new managed build passes timing
+   and seal checks.
 
    To find the first unsupported write in the card RTL, use the queue
    on the machine holding the private capture. From `sources/misteross`
