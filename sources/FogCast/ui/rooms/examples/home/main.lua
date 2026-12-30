@@ -610,9 +610,13 @@ end
 
 -- Games added or removed while Home is open (from the games page on a
 -- phone, or a rescan) move the host's library revision; Home rereads its
--- lists when it does, as it does on coming back from a game.
+-- lists when it does, as it does on coming back from a game. A scan that is
+-- still reading folders moves it again and again: then only the games list
+-- and the counts of the systems it reads are read again, until it ends.
 local LIBRARY_EVERY = 3
 local library_due, library_seen, library_reading = nil, nil, false
+-- A scan runs, and it changed the library while it ran.
+local library_scanning, library_partial = false, false
 local function watch_library()
   if library_reading or library.scan_status == nil then return end
   if library_due and room.time < library_due then return end
@@ -621,9 +625,22 @@ local function watch_library()
   library.scan_status(function(scan, err)
     library_reading = false
     if err or type(scan) ~= "table" or scan.library_revision == nil then return end
-    local seen = library_seen
+    local moved = library_seen ~= nil and library_seen ~= scan.library_revision
+    local ended = library_scanning and not scan.running
     library_seen = scan.library_revision
-    if seen ~= nil and seen ~= library_seen then on_resume() end
+    if not scan.running then
+      library_scanning = false
+      if ended then F.library_scan(scan) end
+      if moved or (ended and library_partial) then on_resume() end
+      library_partial = false
+      return
+    end
+    library_scanning = true
+    F.library_scan(scan)
+    if moved then
+      library_partial = true
+      load_page(page.offset, true)
+    end
   end)
 end
 
@@ -1226,7 +1243,7 @@ local function draw_games(grid)
     if query_due then msg = "Searching…" end
     retro.text(grid, msg, s.x, s.y + 8, { color = t.secondary, on = "background", dim = true, max_w = s.w })
   elseif #page.games == 0 then
-    retro.text(grid, "No games here yet.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
+    retro.text(grid, library_scanning and "Looking for games…" or "No games here yet.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
     -- Skipped setup is the usual reason on a new kit: say how to fix it.
     if banner and FILTERS[filter_i].id == "all" then
       local hy = s.y + 24
@@ -1287,6 +1304,7 @@ local function count_in(grid, line, w)
   if retro.measure(grid, line, 8, "pixel") <= w then return line end
   line = string.gsub(line, " yet$", "")
   if retro.measure(grid, line, 8, "pixel") <= w then return line end
+  if string.find(line, "^Looking") then return "Looking…" end
   return string.match(line, "^%d+%+?") or "0"
 end
 

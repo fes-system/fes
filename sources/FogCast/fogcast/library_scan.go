@@ -44,8 +44,8 @@ type LibraryScanStatus struct {
 	CompletedAt string            `json:"completed_at,omitempty"`
 	Error       string            `json:"error,omitempty"`
 	Roots       []LibraryScanRoot `json:"roots"`
-	// LibraryRevision moves when a scan adds, updates or loses games, or a
-	// game is removed. It does not move for a scan that found no change.
+	// LibraryRevision moves when a scan adds, updates or loses games, also
+	// while it is still reading a folder, or a game is removed. It does not move for a scan that found no change.
 	LibraryRevision int64 `json:"library_revision"`
 }
 
@@ -250,6 +250,12 @@ func (s *Service) applyAsyncScanProgress(generation int64, p catalog.ScanProgres
 			}
 			s.scanStatus.Roots[i] = updated
 			return
+		}
+		if p.Saved {
+			s.libraryRevision++
+		}
+		if p.Games > 0 {
+			s.scanStatus.Roots[i].Games = p.Games
 		}
 		if p.State != "" {
 			s.scanStatus.Roots[i].State = p.State

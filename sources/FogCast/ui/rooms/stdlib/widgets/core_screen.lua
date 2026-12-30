@@ -721,6 +721,10 @@ local function readiness()
     return "Unavailable", "Needs its firmware files before it can start."
   end
   -- A cartridge console needs no set-up: only games in its folder.
+  if lst.looking then
+    local files = families.files_line(lst.files or 0)
+    return "Looking…", files == "" and "Reading its games folder." or "Reading its games folder: " .. files .. "."
+  end
   if family().arcade then return "No games yet", "Add a game file to play." end
   if lst.cart_systems() then return "No games yet", "Add games to its folder in Settings › Games folders." end
   return "Unavailable", "Not set up on this FES yet."
@@ -729,6 +733,7 @@ end
 local function choose_core(core_id)
   if core_id == selected_core or not in_view(core_id) then return end
   lst.start_pending = nil
+  lst.looking, lst.scan_due = nil, 0
   remember()
   selected_core = core_id
   chosen = (core_choices[core_id] or {}).game_id or ""
@@ -1031,7 +1036,7 @@ local function left_buttons()
     out[#out + 1] = {id = "stop", label = "Stop the " .. name, enabled = true, fn = function() if live then session.stop(live) end end}
     out[#out + 1] = {id = "start", label = "Return to play", enabled = true, primary = true, fn = function() session.resume() end}
   elseif game_count() == 0 and lst.cart_systems() then
-    out[#out + 1] = {id = "start", label = "No games yet", enabled = false, primary = true}
+    out[#out + 1] = {id = "start", label = lst.looking and "Looking…" or "No games yet", enabled = false, primary = true}
   elseif (lst.package_core() or lst.firmware_core()) and not hardware_unavailable and state ~= "active" then
     local k = lst.package_core() or lst.firmware_core()
     local can = k.launchable or (library_loaded and lst.firmware_core() ~= nil)
@@ -1317,6 +1322,7 @@ local function games_list()
   local x, w, y = right_x(), W - right_x() - 8, games_y
   local titles = title_count()
   local count = titles == 1 and "1 in your library" or (titles .. " in your library")
+  if lst.looking and titles > 0 then count = count .. ", looking for more" end
   text("GAMES FOR " .. (family().arcade and "" or "THE ") .. string.upper(model_name(spec())), x, y, 8, ink(T.secondary, "background", true), w - 110, TITLE)
   text(library_loaded and count or "Reading your library…", x + w, y - 3, 8, ink(T.secondary, "background", true), 0, BODY, "right")
   y = y + 11
@@ -1329,6 +1335,7 @@ local function games_list()
     local k = lst.package_core()
     local line = library_error ~= "" and library_error or
       (k and k.needs == "unsupported" and "No games to start here.") or
+      (library_loaded and lst.looking and "Looking for " .. model_name(spec()) .. " games. They show here as FES finds them.") or
       (library_loaded and family().arcade and lst.arcade_needs()) or
       (library_loaded and ("No " .. model_name(spec()) .. " games yet. Set it up to add one.") or "")
     for i, l in ipairs(wrap(line, w)) do text(l, x, y + 2 + (i - 1) * 14, 8, ink(T.text, "background"), w, BODY) end
@@ -1517,7 +1524,7 @@ local function upper_sig()
     tostring(game and game.launchable), tostring(game and game.firmware_required and not game.firmware_ready),
     tostring(game ~= nil), tostring(hardware_unavailable), tostring(library_loaded), tostring(game_count()),
     tostring(c and c.ready), c and c.unavailable_reason or "", tostring(overlay),
-    tostring(lst.package_core()), tostring(lst.firmware_core()), room.width, room.height, icon_state(),
+    tostring(lst.package_core()), tostring(lst.firmware_core()), tostring(lst.looking), lst.files or 0, room.width, room.height, icon_state(),
   }, "|")
 end
 local function build(part, sig, fn)
@@ -1831,6 +1838,30 @@ local function load_library()
   end)
 end
 
+-- watch_scan follows the library scan every 3 s for a model that lists the
+-- games of its folders. An empty list is read again as soon as the scan has
+-- found games for it; one with games is read again once, when the scan is
+-- done with those folders, so that it does not move under the player.
+lst.scan_due = 0
+lst.watch_scan = function()
+  lst.scan_due = math.huge
+  library.scan_status(lst.read_scan)
+end
+lst.read_scan = function(scan, err)
+  lst.scan_due = room.time + 3
+  if err or not scan then return end
+  local core, played = selected_core, lst.cart_systems()
+  local looking, files, found = families.scan_of(scan, played)
+  if looking ~= lst.looking or files ~= lst.files then rev = rev + 1 end
+  lst.looking, lst.files = looking, files
+  if not played then return end
+  if lst.found_core ~= core then lst.found_core, lst.found = core, looking and 0 or found end
+  if found ~= lst.found and library_loaded and (not looking or (lst.title_total or 0) == 0) then
+    lst.found = found
+    load_library()
+  end
+end
+
 function load()
   last_hw = room.time
   read_hardware()
@@ -1850,6 +1881,7 @@ function update()
     last_hw = room.time
     read_hardware()
   end
+  if room.time >= lst.scan_due then lst.watch_scan() end
 end
 
 function on_resume()

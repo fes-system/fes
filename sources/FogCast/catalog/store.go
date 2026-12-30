@@ -458,6 +458,34 @@ func (x *ScanSession) Observe(ctx context.Context, candidate Candidate) (Change,
 	return change, nil
 }
 
+// Pause saves what the session observed and ends it, with the rest of the root
+// still to be read: games it did not observe stay as they are.
+func (x *ScanSession) Pause(ctx context.Context) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.finished {
+		return errors.New("catalog scan session is already finished")
+	}
+	if err := x.finish(ctx); err != nil {
+		_, err = x.terminate(err)
+		return err
+	}
+	return nil
+}
+
+func (x *ScanSession) finish(ctx context.Context) error {
+	if _, err := x.tx.ExecContext(ctx,
+		"UPDATE libraries SET online = 1, last_error = '' WHERE id = ?", x.root.ID,
+	); err != nil {
+		return fmt.Errorf("mark root %q online: %w", x.root.ID, err)
+	}
+	if err := x.tx.Commit(); err != nil {
+		return fmt.Errorf("commit scan for root %q: %w", x.root.ID, err)
+	}
+	x.finished = true
+	return nil
+}
+
 func (x *ScanSession) Complete(ctx context.Context) (RootReport, error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -476,15 +504,9 @@ func (x *ScanSession) Complete(ctx context.Context) (RootReport, error) {
 	); err != nil {
 		return x.terminate(fmt.Errorf("mark missing games for root %q: %w", x.root.ID, err))
 	}
-	if _, err := x.tx.ExecContext(ctx,
-		"UPDATE libraries SET online = 1, last_error = '' WHERE id = ?", x.root.ID,
-	); err != nil {
-		return x.terminate(fmt.Errorf("mark root %q online: %w", x.root.ID, err))
+	if err := x.finish(ctx); err != nil {
+		return x.terminate(err)
 	}
-	if err := x.tx.Commit(); err != nil {
-		return x.terminate(fmt.Errorf("commit scan for root %q: %w", x.root.ID, err))
-	}
-	x.finished = true
 	return x.report, nil
 }
 
