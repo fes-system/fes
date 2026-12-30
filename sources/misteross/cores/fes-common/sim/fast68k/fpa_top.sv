@@ -8,7 +8,7 @@ module fpa_top import fast68k_fpa_pkg::*; (
     fnum_t a, b, r;
     assign a = '{s: ak[3], z: ak[2], i: ak[1], n: ak[0], e: ae, m: am};
     assign b = '{s: bk[3] ^ (op == 3'd6 && !bk[0]), z: bk[2], i: bk[1], n: bk[0], e: be, m: bm};     // CMP adds the negated source
-    fast68k_fpa #(.TAG(6)) u(.clk, .rst, .start, .op(fop_t'(op)), .prec, .mode, .wide(1'b0), .isz, .a, .b, .keep, .tag, .ready, .ready_div, .done, .r, .r_tag,
+    fast68k_fpa #(.TAG(6)) u(.clk, .rst, .start, .op(fop_t'(op)), .prec(prec == 2'd3 ? 2'd1 : prec), .mode, .wide(prec == 2'd3), .isz, .a, .b, .keep, .tag, .ready, .ready_div, .done, .r, .r_tag,
         .snan(exc[5]), .operr(exc[4]), .ovfl(exc[3]), .unfl(exc[2]), .dz(exc[1]), .inex(exc[0]));
     assign rk = {r.s, r.z, r.i, r.n}; assign re = r.e; assign rm = r.m;
 endmodule

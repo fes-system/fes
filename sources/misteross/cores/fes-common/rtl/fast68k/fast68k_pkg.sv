@@ -51,13 +51,13 @@ package fast68k_pkg;
     // K_FAST and K_MOVE go through the decoder; if their address is too complex for it, and for all the others, the sequencer.
     // The arithmetic instructions that a 68040 has in hardware.
     function automatic logic hw(input logic [6:0] o);
-        hw = o inside {7'h00, 7'h04, 7'h18, 7'h1A, 7'h20, 7'h22, 7'h23, 7'h28, 7'h38, 7'h3A, 7'h40, 7'h41, 7'h44, 7'h45, 7'h58, 7'h5A, 7'h5C, 7'h5E,
+        hw = o inside {7'h00, 7'h04, 7'h18, 7'h1A, 7'h20, 7'h22, 7'h23, 7'h24, 7'h27, 7'h28, 7'h38, 7'h3A, 7'h40, 7'h41, 7'h44, 7'h45, 7'h58, 7'h5A, 7'h5C, 7'h5E,
                        7'h60, 7'h62, 7'h63, 7'h64, 7'h66, 7'h67, 7'h68, 7'h6C};
     endfunction
     // Those that a 68882 has besides, which software does on a 68040.
     function automatic logic by_software(input logic [6:0] o);
         by_software = o inside {7'h01, 7'h02, 7'h03, 7'h06, 7'h08, 7'h09, 7'h0A, 7'h0C, 7'h0D, 7'h0E, 7'h0F, 7'h10, 7'h11, 7'h12, 7'h14, 7'h15, 7'h16, 7'h19,
-                         7'h1C, 7'h1D, 7'h1E, 7'h1F, 7'h21, 7'h24, 7'h25, 7'h26, 7'h27, [7'h30:7'h37]};
+                         7'h1C, 7'h1D, 7'h1E, 7'h1F, 7'h21, 7'h25, 7'h26, [7'h30:7'h37]};
     endfunction
     // The FPU instructions that the decoder does, from their second word c and the address in the first.
     function automatic logic fp_easy(input logic [15:0] c, input logic [5:0] ea);

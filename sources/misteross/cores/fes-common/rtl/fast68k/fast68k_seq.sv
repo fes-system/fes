@@ -405,7 +405,7 @@ module fast68k_seq import fast68k_pkg::*; (
                     5'd26: go = 1'b1;
                     5'd27: begin uv = 1'b1; u.fk = FK_FRAME; u.imm = 32'd28; nph = ftot == 7'd4 ? 5'd29 : 5'd28; end
                     5'd28: begin uv = 1'b1; f_at(mad); u.op = A_MOVE; u.sz = 2'd2; u.wl = 1'b1; u.a = S_MEM; u.ld = 1'b1; u.fk = FK_FRAME; u.imm = 32'(fidx); nph = fidx == 5'd24 ? 5'd29 : 5'd28; end
-                    5'd29: begin uv = 1'b1; fin = 1'b1; an(op[2:0], 32'(ftot)); u.ua = op[2:0]; u.upd = post; u.fk = FK_FRAME; u.imm = t0[31:24] == 0 ? 32'd30 : 32'd31; end
+                    5'd29: begin uv = 1'b1; nph = 5'd12; an(op[2:0], 32'(ftot)); u.ua = op[2:0]; u.upd = post; u.fk = FK_FRAME; u.imm = t0[31:24] == 0 ? 32'd30 : 32'd31; end
                     default: ;
                 endcase
                 K_START: begin

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Random operands for fast68k_fpa and what must come out, from the exact model of the 68882's tests.
 
-fpa_vectors.py OUT COUNT SEED. Needs mpmath. A line: operation, precision, mode, size, a, b, result, exceptions.
+fpa_vectors.py OUT COUNT SEED. Needs mpmath. A line: operation, precision (3: FSGL), mode, size, a, b, result, exceptions.
 """
 import pathlib, random, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "m68882"))
@@ -44,7 +44,8 @@ def main(path, count, seed):
             if op == INT:
                 data, exc = store((B, W, L)[size], b, 0, mode); x = int.from_bytes(data, "big")
             else:
-                out = arithmetic(CODE[op], unpack(b), a, prec, mode); x, exc = out["result"], out["exc"]
+                if op in (MUL, DIV) and r.randrange(5) == 0: prec = 3    # FSGLMUL and FSGLDIV
+                out = arithmetic(CODE[op] + 4 * (prec == 3), unpack(b), a, prec % 3, mode); x, exc = out["result"], out["exc"]
                 if op == CMP: x, exc = out["cc"] & 13, exc & SNAN        # the infinity bit is always clear
             f.write(f"{op} {prec} {mode} {size} {a:020x} {b:020x} {x:020x} {exc:02x}\n")
 

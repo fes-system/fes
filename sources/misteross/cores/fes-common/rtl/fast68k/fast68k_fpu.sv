@@ -26,7 +26,7 @@ module fast68k_fpu import fast68k_pkg::*, fast68k_fpa_pkg::*; (
     endfunction
 
     // An instruction on its way ---------------------------------------------------------------------
-    typedef struct packed {logic v; fop_t op; logic [1:0] prec; logic mem; logic [2:0] src, dst; logic dy, wr, neg, abs, test, raw, cap;} ins_t;
+    typedef struct packed {logic v; fop_t op; logic [1:0] prec; logic mem; logic [2:0] src, dst; logic dy, wr, neg, abs, test, sgl, raw, cap;} ins_t;
     function automatic ins_t instruction(input logic [15:0] c, input fk_t k);
         logic [6:0] o; instruction = '0; instruction.v = 1'b1;
         o = c[6] ? {1'b0, c[5:3], 1'b0, c[1:0]} : c[6:0]; if (c[6] && c[5:0] inside {6'h01, 6'h05}) o = 7'h04;
@@ -37,6 +37,8 @@ module fast68k_fpu import fast68k_pkg::*, fast68k_fpa_pkg::*; (
             7'h20: begin instruction.op = P_DIV; instruction.dy = 1'b1; end
             7'h22: begin instruction.op = P_ADD; instruction.dy = 1'b1; end
             7'h23: begin instruction.op = P_MUL; instruction.dy = 1'b1; end
+            7'h24: begin instruction.op = P_DIV; instruction.dy = 1'b1; instruction.sgl = 1'b1; end
+            7'h27: begin instruction.op = P_MUL; instruction.dy = 1'b1; instruction.sgl = 1'b1; end
             7'h28: begin instruction.op = P_ADD; instruction.dy = 1'b1; instruction.neg = 1'b1; end
             7'h38: begin instruction.op = P_CMP; instruction.dy = 1'b1; instruction.neg = 1'b1; instruction.wr = 1'b0; end
             7'h3A: begin instruction.op = P_PASS; instruction.test = 1'b1; instruction.wr = 1'b0; end
@@ -51,7 +53,8 @@ module fast68k_fpu import fast68k_pkg::*, fast68k_fpa_pkg::*; (
         end
     endfunction
     logic [95:0] lat; ins_t i1, i2, i3, h, x; logic [2:0] f1; logic [15:0] cmdreg;
-    logic again; logic [79:0] et;                                    // FRESTORE: the captured instruction is to run after all
+    logic again; logic [79:0] et;                                    // FRESTORE: the captured instruction is to run after all, with the operand of the frame
+                                                                     // and its destination as it is in the registers: a frame for packed decimal has no destination
     always_ff @(posedge clk) begin
         i1 <= '0;
         if (p_v && p_k inside {FK_DATA, FK_GO, FK_RAW, FK_CAP}) lat <= {lat[63:0], p_d};
@@ -139,7 +142,7 @@ module fast68k_fpu import fast68k_pkg::*, fast68k_fpa_pkg::*; (
     tag_t g_tag; assign g_tag = '{out: 1'b1, wr: 1'b0, cmp: 1'b0, dst: 3'd0, id: 7'd0};
     assign x_tag = '{out: 1'b0, wr: x.wr, cmp: x.op == P_CMP, dst: x.dst, id: id};
     fast68k_fpa #(.TAG($bits(tag_t))) fpa (.clk, .rst, .start(x_start || g_start), .op(!g_wants ? x.op : g_int ? P_INT : P_PASS),
-        .prec(!g_wants ? (x.test ? 2'd0 : x.prec) : fmt == 3'd1 ? 2'd1 : fmt == 3'd5 ? 2'd2 : 2'd0), .mode(fpcr[5:4]), .wide(!g_wants && x.test), .isz(fmt == 3'd6 ? 2'd0 : fmt == 3'd4 ? 2'd1 : 2'd2),
+        .prec(!g_wants ? (x.test ? 2'd0 : x.sgl ? 2'd1 : x.prec) : fmt == 3'd1 ? 2'd1 : fmt == 3'd5 ? 2'd2 : 2'd0), .mode(fpcr[5:4]), .wide(!g_wants && (x.test || x.sgl)), .isz(fmt == 3'd6 ? 2'd0 : fmt == 3'd4 ? 2'd1 : 2'd2),
         .a(xa), .b(g_wants ? o : xs), .keep(g_wants), .tag(g_wants ? g_tag : x_tag), .ready, .ready_div, .done(r_done), .r, .r_tag, .snan, .operr, .ovfl, .unfl, .dz, .inex);
     wire [7:0] rx = {1'b0, snan, operr, ovfl, unfl, dz, inex, 1'b0};
     wire r_reg = r_done && !r_tag.out;                               // an instruction's result
@@ -200,6 +203,7 @@ module fast68k_fpu import fast68k_pkg::*, fast68k_fpa_pkg::*; (
         if (p_v && p_k != FK_FRAME) used <= 1'b1;
         // Left to software
         if (x.v && x.cap && cap_done) begin
+            exc <= {1'b0, cmdreg[15:13] == 3'd3 && xb.n && !xb.m[62], 6'd0}; last_ok <= 1'b0;
             frame <= cmdreg[15:13] != 3'd3 && !(x.mem && cmdreg[12:10] == 3'd3 && hw(cmdreg[6:0])) ? 2'd1 : 2'd2; e1 <= x.mem && cmdreg[12:10] == 3'd3;
             et <= image(xb); ft <= image(xa); stag <= kindof(xb); dtag <= kindof(xa);
             if (x.mem && cmdreg[12:10] == 3'd3) begin et <= {lat[79:64], lat[63:0]}; ft[31:0] <= lat[95:64]; end       // packed decimal, as it came

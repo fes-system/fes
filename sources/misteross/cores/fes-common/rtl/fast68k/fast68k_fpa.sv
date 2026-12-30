@@ -109,7 +109,8 @@ module fast68k_fpa import fast68k_fpa_pkg::*; #(parameter int TAG = 8) (
     // The product: operands in stage 1, then the multiplier's own registers.
     logic [63:0] ma, mb; logic [127:0] p2, p3, p4; logic signed [17:0] me1, me2, me3, me4; logic ms1, ms2, ms3, ms4;
     always_ff @(posedge clk) begin
-        ma <= a.m; mb <= b.m; p2 <= ma * mb; p3 <= p2; p4 <= p3;
+        ma <= {a.m[63:40], wide ? 40'd0 : a.m[39:0]}; mb <= {b.m[63:40], wide ? 40'd0 : b.m[39:0]};         // FSGLMUL takes 24 bits of each
+        p2 <= ma * mb; p3 <= p2; p4 <= p3;
         me1 <= a.e + b.e - BIAS + 18'sd1; ms1 <= ps; me2 <= me1; ms2 <= ms1; me3 <= me2; ms3 <= ms2; me4 <= me3; ms4 <= ms3;
     end
     // Stage 5: 68 bits, the top one for a carry. The lowest bit is sticky.

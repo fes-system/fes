@@ -266,7 +266,7 @@ module fast68k import fast68k_pkg::*; #(parameter bit PREDICT = 1'b1, parameter 
         x_b <= n.u.b == S_MEM ? n_load : n.u.b == S_IMM ? n.u.imm : n_latched ? n_lb : opb_r;
         x_sz <= n.u.wl ? 2'd2 : n.u.sz;
         x_plain <= n.u.a == S_MEM && n.u.op == A_MOVE && n.u.wl; x_slow <= n.u.op[5];
-        md_go <= n.u.op[5] && (!n_fault || n_late); md_busy <= 1'b0; md_kept <= 1'b0;
+        md_go <= n.u.op[5] && (!n_fault || n_late || (n.u.st && n.last && !n.u.ld)); md_busy <= 1'b0; md_kept <= 1'b0;
       end else begin md_busy <= 1'b1; md_kept <= md_kept || (md_done && md_busy); end
       if (rst) x.v <= 1'b0;                                          // even if it waits: a unit that was reset is never done
     end
