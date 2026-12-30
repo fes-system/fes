@@ -53,6 +53,7 @@ const (
 	FesDe25Model3LoaderInputModeSoccer             uint32 = 0x3
 	FesDe25Model3LoaderInputModeVehicleShift4      uint32 = 0x4
 	FesDe25Model3LoaderInputModeVehicleShiftUpDown uint32 = 0x5
+	FesDe25Model3LoaderInputModeAnalogGun          uint32 = 0x6
 	FesDe25Model3LoaderStepping10                  uint32 = 0x0
 	FesDe25Model3LoaderStepping15                  uint32 = 0x1
 )
