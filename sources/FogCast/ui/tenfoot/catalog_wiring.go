@@ -248,7 +248,7 @@ func (a *App) configureCatalogService(opts Options) {
 			}
 			var firstErr error
 			if a.coreInfo != nil {
-				firstErr = a.coreInfo.Unchoose(coreID)
+				firstErr = a.coreInfo.Uninstalled(coreID)
 			}
 			for _, pkgID := range pkgIDs {
 				err := a.client.RemoveTargetCorePackage(ctx, pkgID)
@@ -636,6 +636,8 @@ func (a *App) addSuggestedCoreFolder(ctx context.Context, system, path string) e
 			System: system,
 			Root:   cleanPath,
 		},
+		// Answer once saved: the scan of a big share takes minutes.
+		ScanInBackground: true,
 	})
 	if err != nil {
 		return err

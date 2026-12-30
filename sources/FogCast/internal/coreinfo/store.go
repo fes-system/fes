@@ -229,7 +229,7 @@ func (s *Store) Released(coreID string) bool {
 }
 
 // Listed reports whether a launcher lists a core by default: one in a planned
-// release, or one the player installed from Get More.
+// release, or a held-back one that is installed.
 func (s *Store) Listed(coreID string) bool {
 	if s.Released(coreID) {
 		return true
@@ -238,19 +238,19 @@ func (s *Store) Listed(coreID string) bool {
 		return false
 	}
 	e, ok, err := s.Get(coreID)
-	return err == nil && ok && e.Chosen
+	return err == nil && ok && e.Installed
 }
 
-// Unchoose records that the player removed a core, so a held-back one is no
+// Uninstalled records that a core was removed, so a held-back one is no
 // longer listed. A core with no entry has nothing to change.
-func (s *Store) Unchoose(coreID string) error {
+func (s *Store) Uninstalled(coreID string) error {
 	var readErr error
 	err := s.Update(coreID, func(e Entry, ok bool, err error) (Entry, bool) {
 		readErr = err
-		if err != nil || !ok || !e.Chosen {
+		if err != nil || !ok || !e.Installed {
 			return Entry{}, false
 		}
-		e.Chosen = false
+		e.Installed = false
 		return e, true
 	})
 	return errors.Join(readErr, err)

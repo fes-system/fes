@@ -253,7 +253,12 @@ func TestSetupSystemsStepInstallsFromTheCatalog(t *testing.T) {
 	assertSetupTextClearOfButtons(t, snap)
 	writeHomeScreenshot(t, snap, "setup-systems")
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "Installing", func(s Snapshot) bool { return roomTextHas(s, "Carry on") })
+	// The screen changes before the installs are queued.
+	waitFor(t, app, "Installing", func(s Snapshot) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return roomTextHas(s, "Carry on") && len(svc.installed) >= 6
+	})
 	svc.mu.Lock()
 	if len(svc.installed) != 6 || slices.Contains(svc.installed, "core:official:fes.c64") || slices.Contains(svc.installed, "core:official:fes.pentagon") {
 		t.Errorf("installed %v", svc.installed)

@@ -904,8 +904,8 @@ func (a *App) padProfile(guid string) (inputmap.Profile, error) {
 }
 
 // coreReleased reports whether the default (not "all cores") view lists a
-// core: its recorded catalog entry puts it in a planned release, or the player
-// installed it from Get More. A core with no entry is held back. An app with no catalog store (no preferences
+// core: its recorded catalog entry puts it in a planned release, or says it is
+// installed. A core with no entry is held back. An app with no catalog store (no preferences
 // directory, or a TamaGo card staged with no core records) cannot know, so it
 // lists every core.
 func (a *App) coreReleased(coreID string) bool {

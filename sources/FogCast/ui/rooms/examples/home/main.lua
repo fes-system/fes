@@ -26,6 +26,7 @@
 -- opens Settings as everywhere. The kit name is at the footer's right end.
 
 local retro = require "retro"
+local search_keys = require "search_keys"
 local systems = require "systems"
 local F = require "families"
 local play_on = require "play_on"
@@ -98,21 +99,14 @@ end
 local area = "shelf"
 local filter_i, shelf_i, continue_i = 2, 1, 1
 local rail_action_i = nil
+-- parked is set while Home keeps the focus off an empty shelf, and touched
+-- once the player has pressed or pointed at something: from then on games
+-- that arrive no longer move the focus.
+local parked, touched = false, false
 
 -- Search state: the text, whether the keys are up, the focused key, and
 -- when a changed text is next looked up (a pause in typing).
-local SEARCH_MAX = 40
 local query, typing, key_i, query_due = "", false, 1, nil
-local KEY_ROWS = { "ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ0123", "456789-'.&" }
-local KEYS = {}
-for r, row in ipairs(KEY_ROWS) do
-  for c = 1, #row do
-    KEYS[#KEYS + 1] = { label = string.sub(row, c, c), text = string.sub(row, c, c), row = r, col = c - 1, span = 1 }
-  end
-end
-KEYS[#KEYS + 1] = { label = "SPACE", text = " ", row = 5, col = 0, span = 4 }
-KEYS[#KEYS + 1] = { label = "DELETE", action = "delete", row = 5, col = 4, span = 3 }
-KEYS[#KEYS + 1] = { label = "DONE", action = "done", row = 5, col = 7, span = 3 }
 -- want is the offset last asked for: page turns made before that page
 -- arrives count from it, so a held direction keeps turning.
 local page = { games = {}, total = 0, offset = 0, want = 0, loading = true, err = nil }
@@ -386,6 +380,22 @@ local function lose_game()
   publish()
 end
 
+-- settle_focus keeps the focus where it can be seen: an empty shelf has
+-- nothing to highlight. A Home the player has not touched yet parks it on
+-- the banner or Continue row, or else the filter rail, and gives it back to
+-- the shelf when games arrive. Later it goes to the rail and stays there.
+local function settle_focus()
+  if page.loading then return end
+  local waiting = parked and not touched
+  if #page.games > 0 then
+    if waiting then area = "shelf" end
+    parked = false
+  elseif area == "shelf" or waiting then
+    parked = true
+    area = not touched and (banner or #continue > 0) and "continue" or "rail"
+  end
+end
+
 -- follow_game finds the game named ident after a reread put it on another
 -- page. A game sits among the games of its title's letter, so the look
 -- reads that letter's rows, then shows the page that holds it on the grid
@@ -436,6 +446,7 @@ function load_page(offset, keep)
     -- No text yet asks nothing: the shelf says what to do.
     page = { games = {}, total = 0, offset = 0, want = 0, loading = false, err = nil }
     shelf_i = 1
+    settle_focus()
     publish()
     return
   end
@@ -478,6 +489,7 @@ function load_page(offset, keep)
       if type(keep) == "string" then return lose_game() end
       return follow_game(kept_ident, kept_game and kept_game.title, gen)
     end
+    settle_focus()
     publish()
   end)
 end
@@ -496,6 +508,7 @@ local function load_continue()
     continue_i = index_of_ident(continue, kept_ident) or continue_i
     continue_i = math.max(1, math.min(continue_i, #continue))
     if area == "continue" and #continue == 0 and not banner then area = "shelf" end
+    settle_focus()
     publish()
   end)
 end
@@ -528,20 +541,19 @@ local function add_origin(list, name)
   if name ~= "FES" and list[#list] == "FES" then table.insert(list, #list, name) else list[#list + 1] = name end
 end
 
+-- A tile per family, core and action, sorted. split_tiles makes the wall's
+-- tiles from them.
+local grouped = {}
+
 local function rebuild_tiles()
-  tiles = {}
+  local tiles = {}
   for _, f in ipairs(F.list) do
     local ids = {}
-    local origins = {}
-    for _, v in ipairs(f.variants) do
-      ids[#ids + 1] = v.id
-      local row = systems.by_id[v.id]
-      add_origin(origins, row and row.origin_name)
-    end
+    for _, v in ipairs(f.variants) do ids[#ids + 1] = v.id end
     local maker, class = maker_of(ids)
     -- Every listed family shows, as on the cover Home: the default
     -- families stay on the wall (Unavailable) until a model is installed.
-    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", origins = origins, models = #f.variants, key = tile_key(maker, f.label) }
+    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", models = #f.variants, key = tile_key(maker, f.label) }
   end
   local consoles, arcades = F.extra_cores()
   for _, c in ipairs(consoles) do
@@ -568,8 +580,24 @@ local function rebuild_tiles()
   end
   table.sort(keys)
   for i, k in ipairs(keys) do tiles[i] = by_key[k] end
-  counts = {}
-  for _, t in ipairs(tiles) do counts[t.class] = (counts[t.class] or 0) + 1 end
+  grouped = tiles
+end
+
+-- split_tiles gives each model of a family with two or more installed a tile
+-- of its own, where the family's tile was.
+local function split_tiles()
+  tiles, counts = {}, {}
+  for _, t in ipairs(grouped) do
+    local models = t.models > 1 and F.installed_models(t.family)
+    if models then
+      for _, m in ipairs(models) do
+        tiles[#tiles + 1] = { family = m, group = t.label, label = m.label, maker = t.maker, class = t.class, models = 1 }
+      end
+    else
+      tiles[#tiles + 1] = t
+    end
+    counts[t.class] = (counts[t.class] or 0) + (models and #models or 1)
+  end
 end
 
 local function refresh_shown()
@@ -579,21 +607,29 @@ local function refresh_shown()
     if t.class == CLASSES[class_i].id then shown[#shown + 1] = t end
   end
   wall_i, wall_top = 1, 0
+  if not focused then return end
+  -- Without a tile of its name, the first of its family: the family was
+  -- split into models or folded into one tile.
+  local own, near
   for i, t in ipairs(shown) do
-    if focused and t.label == focused.label then wall_i = i end
+    if t.label == focused.label then own = i end
+    if not near and (t.group or t.label) == (focused.group or focused.label) then near = i end
   end
+  wall_i = own or near or 1
 end
 
 -- Each kit, hardware and library answer lands here. The wall is rebuilt
--- only when the families, the kit's extra cores or the catalog changed;
--- readiness and counts are read live when drawn.
-local tiles_generation, wall_generation = nil, 0
+-- only when the families, their installed models, the kit's extra cores or
+-- the catalog changed; readiness and counts are read live when drawn.
+local tiles_generation, models_generation, wall_generation = nil, nil, 0
 local function families_changed()
   local classes = refresh_classes()
-  if classes or F.generation ~= tiles_generation then
-    tiles_generation = F.generation
+  local regroup = classes or F.generation ~= tiles_generation
+  if regroup or F.models_generation ~= models_generation then
+    tiles_generation, models_generation = F.generation, F.models_generation
     wall_generation = wall_generation + 1
-    rebuild_tiles()
+    if regroup then rebuild_tiles() end
+    split_tiles()
     refresh_shown()
   end
   publish()
@@ -679,7 +715,11 @@ end
 local function move_games(dx, dy)
   if area == "continue" then
     if dy < 0 then in_menu = true return true end
-    if dy > 0 then area = "shelf" return true end
+    if dy > 0 then
+      area = "shelf"
+      settle_focus()
+      return true
+    end
     if not banner then continue_i = math.max(1, math.min(#continue, continue_i + dx)) end
     return true
   end
@@ -902,48 +942,23 @@ local function stop_typing()
   return true
 end
 
-local function delete_char()
-  -- Remove the last character, not the last byte of one.
-  local cut = #query
-  while cut > 1 and string.byte(query, cut) >= 0x80 and string.byte(query, cut) < 0xC0 do cut = cut - 1 end
-  set_query(string.sub(query, 1, cut - 1))
-end
+local function delete_char() set_query(search_keys.delete(query)) end
 
 local function press_key(k)
   if k.action == "done" then return stop_typing() end
   if k.action == "delete" then delete_char() return true end
-  if #query < SEARCH_MAX then set_query(query .. k.text) end
+  set_query(search_keys.add(query, k.text))
   return true
 end
 
--- The key above or below: the one in that row whose span covers this
--- key's first column.
-local function key_move(dx, dy)
-  local k = KEYS[key_i]
-  if dx ~= 0 then
-    for i, o in ipairs(KEYS) do
-      if o.row == k.row and (dx > 0 and o.col == k.col + k.span or dx < 0 and o.col + o.span == k.col) then
-        key_i = i
-        return
-      end
-    end
-    return
-  end
-  local row = k.row + dy
-  for i, o in ipairs(KEYS) do
-    if o.row == row and k.col >= o.col and k.col < o.col + o.span then
-      key_i = i
-      return
-    end
-  end
-end
+local function key_move(dx, dy) key_i = search_keys.move(key_i, dx, dy) end
 
 local function typing_input(cmd)
   if cmd == "left" then key_move(-1, 0)
   elseif cmd == "right" then key_move(1, 0)
   elseif cmd == "up" then key_move(0, -1)
   elseif cmd == "down" then key_move(0, 1)
-  elseif cmd == "select" then press_key(KEYS[key_i])
+  elseif cmd == "select" then press_key(search_keys.keys()[key_i])
   elseif cmd == "text_done" then return stop_typing()
   elseif cmd == "backspace" then delete_char()
   elseif cmd == "back" then
@@ -957,13 +972,12 @@ end
 
 function on_text(text)
   if not typing then return end
-  local room_left = SEARCH_MAX - #query
-  if room_left <= 0 then return end
-  set_query(query .. string.sub(text, 1, room_left))
+  set_query(search_keys.add(query, text))
   publish()
 end
 
 function on_input(cmd)
+  touched = true
   -- The player acting stops a look for a moved game: they chose instead.
   page.following = nil
   if typing then return typing_input(cmd) end
@@ -1010,14 +1024,15 @@ end
 -- after on_activate, so a click on a tab or rail leaves focus on that tab's
 -- rail, which publishes nothing playable. Hovering a tab does nothing.
 local function focus_hit(id, activate)
+  touched = true
   -- Pointing stops a look for a moved game, as a press does.
   page.following = nil
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
   if typing then
-    if kind ~= "key" or not KEYS[n] then return false end
+    if kind ~= "key" or not search_keys.keys()[n] then return false end
     key_i = n
-    if activate then press_key(KEYS[n]) end
+    if activate then press_key(search_keys.keys()[n]) end
     publish()
     return true
   end
@@ -1131,7 +1146,7 @@ end
 local function keys_geom(grid)
   local s = shelf_geom(grid)
   local kh, gap = 14, 2
-  local h = #KEY_ROWS * (kh + gap) + kh + 8
+  local h = #search_keys.ROWS * (kh + gap) + kh + 8
   local kw = math.floor((s.w - 8 - gap * 9) / 10)
   return { x = s.x, y = grid.h - 24 - h, w = s.w, h = h, kw = kw, kh = kh, gap = gap }
 end
@@ -1140,7 +1155,7 @@ local function draw_keys(grid)
   local t = th()
   local k = keys_geom(grid)
   retro.bevel(grid, k.x, k.y, k.w, k.h)
-  for i, key in ipairs(KEYS) do
+  for i, key in ipairs(search_keys.keys()) do
     local x = k.x + 4 + key.col * (k.kw + k.gap)
     local y = k.y + 4 + (key.row - 1) * (k.kh + k.gap)
     local w = key.span * k.kw + (key.span - 1) * k.gap
@@ -1318,8 +1333,13 @@ local function tile_body(grid, L, i, y, accent, games)
   retro.rect(grid, x + 2, y + 2, tw - 4, 10, accent)
   if tile.lines_w ~= tw then
     tile.lines, tile.lines_w = retro.wrap(grid, tile.label, tw - 8, t.body_face, 2), tw
-    tile.from = tile.origins and table.concat(tile.origins, "+") or ""
-    if tile.from ~= "" and tile.origins[2] and retro.measure(grid, tile.from, 8, "pixel") > tw - 8 then tile.from = tile.origins[1] .. "+" end
+    local origins = {}
+    for _, v in ipairs(tile.family and tile.family.variants or {}) do
+      local row = systems.by_id[v.id]
+      add_origin(origins, row and row.origin_name)
+    end
+    tile.from = table.concat(origins, "+")
+    if origins[2] and retro.measure(grid, tile.from, 8, "pixel") > tw - 8 then tile.from = origins[1] .. "+" end
   end
   if tile.from ~= "" then
     retro.text(grid, tile.from, x + 4, y + 3, { face = "pixel", color = t.text, on = accent, max_w = tw - 8 })
@@ -1348,7 +1368,7 @@ local function icon_key(family)
 end
 
 -- A tile is a gfx.segment run, so a draw copies the tiles that did not
--- change (a full wall is about 9,000 instructions to draw). The key names
+-- change (a full wall is about 18,000 instructions to draw). The key names
 -- the tile (class and wall generation), its place, game count and exact
 -- icon. Focus blinks, so it is drawn outside the run.
 local function draw_tile(grid, L, i, y, accent)

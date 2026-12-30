@@ -324,6 +324,58 @@ func TestGamesPlacesOfferTheFolderAroundThePlayersOwn(t *testing.T) {
 	}
 }
 
+// An FES set up before there were places kept the folders its setup sorted:
+// the first start makes a place of the folder they sit in, so games for a
+// core installed later are there too. It does so once.
+func TestGamesPlacesAdoptTheFolderAroundTheFirstSetupsOwn(t *testing.T) {
+	f := newPlacesFixture(t, "Games/NES/Quest.nes", "Games/SNES/Star.sfc", "Games/Amiga/Turrican.adf")
+	own := []catalog.Root{{System: "nes", Path: filepath.Join(f.drive, "Games/NES")}, {System: "snes", Path: filepath.Join(f.drive, "Games/SNES")}}
+	if err := f.PatchLibrarySettings(t.Context(), LibraryConfigPatch{Libraries: &own}); err != nil {
+		t.Fatal(err)
+	}
+	restart := func(fixed string) {
+		t.Helper()
+		if err := f.Service.Close(); err != nil {
+			t.Fatal(err)
+		}
+		service, err := Open(context.Background(), f.paths, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if service.gamesPlaces, err = readGamesPlaces(service, service.gamesPlaces.dir, fixed); err != nil {
+			t.Fatal(err)
+		}
+		f.Service = service
+		service.StartGamesPlaces(context.Background())
+	}
+	// FES may have run with places before it did this: the file is there then.
+	f.gamesPlaces.mu.Lock()
+	err := f.gamesPlaces.saveLocked()
+	f.gamesPlaces.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := t.TempDir()
+	restart(card)
+	f.want([]string{"Games/Amiga=amiga", "Games/NES=nes", "Games/SNES=snes"}, []string{"amiga:Turrican", "nes:Quest", "snes:Star"})
+	if err := f.RemoveGamesPlace(t.Context(), filepath.Join(f.drive, "Games")); err != nil {
+		t.Fatal(err)
+	}
+	restart(card)
+	f.want([]string{"Games/NES=nes", "Games/SNES=snes"}, []string{"nes:Quest", "snes:Star"})
+}
+
+func TestGamesPlacesNeverOfferTheFolderOfAllShares(t *testing.T) {
+	p := &gamesPlaces{}
+	offers := p.offersLocked([]catalog.Root{
+		{System: "nes", Path: catalog.NetworkShareMountDir + "/a"}, {System: "snes", Path: catalog.NetworkShareMountDir + "/b"},
+		{System: "nes", Path: catalog.USBGamesMountDir + "/a"}, {System: "snes", Path: catalog.USBGamesMountDir + "/b"},
+	})
+	if len(offers) != 0 {
+		t.Fatalf("offers = %q", offers)
+	}
+}
+
 func TestGamesPlacesRefuseWhatIsNoFolder(t *testing.T) {
 	f := newPlacesFixture(t, "NES/Mario.nes", "NES/A/b.nes")
 	for _, bad := range []string{"", "relative", "/", filepath.Join(f.drive, "gone"), filepath.Join(f.drive, "NES", "Mario.nes")} {
@@ -374,7 +426,7 @@ func (f *placesFixture) listedFiles() int {
 // A host that stops while it tries an offline place again stops at once.
 func TestGamesPlacesStopWhileAnOfflinePlaceIsDue(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "gone")
-	p := &gamesPlaces{fixed: missing, quiet: func() bool { return false }, live: map[string]*livePlace{missing: {state: "offline", due: time.Now()}}, again: map[string]bool{}}
+	p := &gamesPlaces{fixed: missing, state: placesState{Adopted: true}, quiet: func() bool { return false }, live: map[string]*livePlace{missing: {state: "offline", due: time.Now()}}, again: map[string]bool{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	done := make(chan struct{})
