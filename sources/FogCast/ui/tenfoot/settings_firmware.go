@@ -157,13 +157,15 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 	}
 	var names []string
 	seen := map[string]bool{}
-	builtIn, own := 0, 0
+	builtIn, own, lacking := 0, 0, 0
 	for _, core := range cores {
-		if a.ownFirmwareLocked(core) {
-			own++
-		}
 		fw, ok := bundledForModel(a.settingsFirmware.Bundled, firmwareCardModel{CoreID: core})
 		if !ok {
+			if a.ownFirmwareLocked(core) {
+				own++
+			} else if a.lacksFirmwareLocked(core) {
+				lacking++
+			}
 			continue
 		}
 		builtIn++
@@ -173,7 +175,9 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 		}
 	}
 	switch {
-	case builtIn == 0 && own > 0:
+	case own > 0 && lacking > 0:
+		return fmt.Sprintf("Ready for %d of %d models", builtIn+own, builtIn+own+lacking)
+	case own > 0:
 		return "Ready  ·  your own files"
 	case builtIn == 0:
 		return "Needs your files"
@@ -208,7 +212,7 @@ func (a *App) settingsFirmwareSummaryLocked() string {
 		switch value := a.settingsFirmwareValueLocked(family.Cores); {
 		case value == "Needs your files":
 			needs = append(needs, family.Label)
-		case strings.HasPrefix(value, "Built in for "):
+		case strings.HasPrefix(value, "Built in for "), strings.HasPrefix(value, "Ready for "):
 			partial++
 		}
 	}

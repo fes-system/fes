@@ -105,6 +105,16 @@ func (p *ContentPage) addBIOS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "WRONG_FILE", err.Error())
 		return
 	}
+	if amiga, ok := p.service.(contentAmigaBIOS); ok {
+		for _, file := range files {
+			if file.need.part == nil && !slices.ContainsFunc(needs, func(need contentBIOSNeed) bool {
+				return slices.Contains(need.sizes, int64(len(file.data))) && !amiga.ForAnotherAmiga(need.coreID, file.data)
+			}) {
+				writeError(w, http.StatusBadRequest, "WRONG_FILE", "this Kickstart is for an Amiga model that isn't installed; nothing was changed")
+				return
+			}
+		}
+	}
 	var names []string
 	for _, file := range files {
 		if code, status, message := p.keepBIOS(r.Context(), file); code != "" {

@@ -18,6 +18,25 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
+// amigaBIOSFake is a host for which a Kickstart of zeros starts the A1200 and
+// one of fours an Amiga that isn't installed.
+type amigaBIOSFake struct {
+	*contentBIOSFake
+	dir string
+}
+
+func (f *amigaBIOSFake) AmigaFirmwareFiles(coreID string, _ protocol.System, _ int64) ([]string, bool) {
+	files, _ := filepath.Glob(filepath.Join(f.dir, "*.rom"))
+	if coreID != "fes.amiga-1200" || len(files) == 0 {
+		return []string{}, strings.HasPrefix(coreID, "fes.amiga")
+	}
+	return []string{filepath.Base(files[0])}, true
+}
+
+func (f *amigaBIOSFake) ForAnotherAmiga(coreID string, data []byte) bool {
+	return data[0] == 4 || coreID != "fes.amiga-1200"
+}
+
 // The TV hands the host a file for a system, and the host finds out which of
 // its BIOS files that is.
 func TestBIOSHandlerKeepsAPickedFileAsTheRightPart(t *testing.T) {
@@ -39,9 +58,9 @@ func TestBIOSHandlerKeepsAPickedFileAsTheRightPart(t *testing.T) {
 		}
 		roots = append(roots, catalog.Root{ID: system, System: protocol.System(system), Path: dirs[system]})
 	}
-	fake := &contentBIOSFake{contentFake: &contentFake{libraries: roots}, packages: []fogcast.InstalledCorePackage{
+	fake := &amigaBIOSFake{contentBIOSFake: &contentBIOSFake{contentFake: &contentFake{libraries: roots}, packages: []fogcast.InstalledCorePackage{
 		pkg(protocol.MisterN64Core, "N64", 0), pkg("mister.neogeo", "Neo Geo", 0),
-		pkg("fes.amiga-600", "Amiga 600", 512<<10), pkg("fes.amiga-1200", "Amiga 1200", 512<<10)}}
+		pkg("fes.amiga-600", "Amiga 600", 512<<10), pkg("fes.amiga-1200", "Amiga 1200", 512<<10)}}, dir: filepath.Join(dirs["amiga"], "BIOS")}
 	page, err := NewContentPage(t.Context(), fake, games, "")
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +106,10 @@ func TestBIOSHandlerKeepsAPickedFileAsTheRightPart(t *testing.T) {
 	if code, body := put("Kickstart 3.1.zip", zipHolding(t, "kick31.rom", 512<<10), "fes.amiga-600", "fes.amiga-1200"); code != http.StatusOK || !slices.Equal(kept("amiga"), []string{"kick31.rom"}) {
 		t.Fatalf("kickstart = %d %s, kept %v", code, body, kept("amiga"))
 	}
+	// That one starts the A1200 only, and a Kickstart for neither is refused.
+	if code, body := put("a4000.rom", bytes.Repeat([]byte{4}, 512<<10), "fes.amiga-600", "fes.amiga-1200"); code != http.StatusBadRequest || !strings.Contains(body, "isn't installed") || len(kept("amiga")) != 1 {
+		t.Fatalf("another model's Kickstart = %d %s, kept %v", code, body, kept("amiga"))
+	}
 	if code, _ := put("../x.rom", make([]byte, 2048), protocol.MisterN64Core); code != http.StatusBadRequest {
 		t.Fatalf("path in name = %d", code)
 	}
@@ -106,7 +129,7 @@ func TestBIOSHandlerKeepsAPickedFileAsTheRightPart(t *testing.T) {
 	for _, item := range list.BIOS {
 		have[item.CoreID+"/"+item.ROMID] = len(item.Files)
 	}
-	for key, want := range map[string]int{protocol.MisterN64Core + "/ntsc": 1, protocol.MisterN64Core + "/pal": 1, "mister.neogeo/system": 1, "mister.neogeo/lo": 0, "fes.amiga-1200/machine-rom": 1} {
+	for key, want := range map[string]int{protocol.MisterN64Core + "/ntsc": 1, protocol.MisterN64Core + "/pal": 1, "mister.neogeo/system": 1, "mister.neogeo/lo": 0, "fes.amiga-1200/machine-rom": 1, "fes.amiga-600/machine-rom": 0} {
 		if have[key] != want {
 			t.Errorf("%s has %d files, want %d (all: %v)", key, have[key], want, have)
 		}

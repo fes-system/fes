@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -121,6 +120,14 @@ func (a *App) ownFirmwareLocked(core string) bool {
 	})
 }
 
+// lacksFirmwareLocked reports whether core is installed and FES has no file
+// of the player's for it.
+func (a *App) lacksFirmwareLocked(core string) bool {
+	return !a.ownFirmwareLocked(core) && slices.ContainsFunc(a.biosFiles.List.Files, func(f hostclient.BIOSFile) bool {
+		return f.CoreID == core && !f.Auto
+	})
+}
+
 // systemBIOSCardLocked is the card of a system whose BIOS the host reads
 // from the BIOS folder: each file, and whether FES has it.
 func (a *App) systemBIOSCardLocked(spec protocol.SystemBIOS) firmwareCardContent {
@@ -207,7 +214,7 @@ func (a *App) openBIOSFilePickerLocked() {
 func biosPlaceRows(libraries []hostclient.LibraryRoot) []FirmwarePickerRow {
 	var rows []FirmwarePickerRow
 	for _, library := range libraries {
-		for _, mounts := range []string{catalog.NetworkShareMountDir, catalog.USBGamesMountDir} {
+		for _, mounts := range []string{kitShareMountDir, kitUSBGamesDir} {
 			rel, err := filepath.Rel(mounts, filepath.Clean(library.Root))
 			if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 				continue
@@ -241,7 +248,7 @@ func (a *App) openBIOSFolderLocked(path string) {
 				at = i
 			}
 		}
-		if parent := filepath.Dir(path); parent == catalog.NetworkShareMountDir || parent == catalog.USBGamesMountDir {
+		if parent := filepath.Dir(path); parent == kitShareMountDir || parent == kitUSBGamesDir {
 			rows[0].Path = "" // back to the list of places
 		}
 		s.Files, s.Path, s.Index = rows, filepath.Clean(path), at

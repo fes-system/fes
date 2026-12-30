@@ -225,3 +225,20 @@ func TestFirmwareCardButtonsAreAllReachable(t *testing.T) {
 		}
 	}
 }
+
+// A family is Ready only when every installed model has its file.
+func TestSettingsFirmwareCountsTheModelsThatHaveAFile(t *testing.T) {
+	file := func(core string, names ...string) hostclient.BIOSFile {
+		return hostclient.BIOSFile{CoreID: core, Files: names}
+	}
+	a := &App{settingsFirmware: settingsFirmware{Known: true}}
+	a.biosFiles.List.Files = []hostclient.BIOSFile{file("fes.amiga-600", "a600.rom"), file("fes.amiga-1200")}
+	cores := []string{"fes.amiga-600", "fes.amiga-1200", "fes.amiga-4000"} // the last isn't installed
+	if got := a.settingsFirmwareValueLocked(cores); got != "Ready for 1 of 2 models" {
+		t.Errorf("one of two = %q", got)
+	}
+	a.biosFiles.List.Files[1] = file("fes.amiga-1200", "a1200.rom")
+	if got := a.settingsFirmwareValueLocked(cores); got != "Ready  ·  your own files" {
+		t.Errorf("both = %q", got)
+	}
+}

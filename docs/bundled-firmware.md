@@ -325,8 +325,8 @@ the separate digest for compare-and-swap. A real saved selection remains in
 `media_id`.
 
 Settings › Firmware lists each v1 family as Built in, Ready (a file of the
-player's own is in a BIOS folder) or Needs your files, and opens the family's
-card. The systems whose BIOS the host reads by itself (Neo Geo, N64,
+player's own is in a BIOS folder; for the Amigas, one that starts that model)
+or Needs your files, and opens the family's card. The systems whose BIOS the host reads by itself (Neo Geo, N64,
 PlayStation and so on) have a row and a card too, which shows each file as
 found or missing and adds one the same way. While network folders are still
 being read the card says so instead of calling a file missing. Home family tiles route into each family's
