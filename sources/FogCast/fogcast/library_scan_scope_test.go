@@ -223,6 +223,19 @@ func TestSaveDuringTheFirstScanGoesFirst(t *testing.T) {
 	scan.ends()
 }
 
+// The first games folder of a library is read once, and one added before any
+// scan leaves the others for after it.
+func TestFirstScanReadsEachFolderOnce(t *testing.T) {
+	scan := newStepScan(t)
+	added := catalog.Root{ID: "d", System: protocol.SystemNES, Path: t.TempDir()}
+	scan.save(scan.a, scan.b, scan.c, added)
+	scan.reads(added)
+	scan.reads(scan.a)
+	scan.reads(scan.b)
+	scan.reads(scan.c)
+	scan.ends()
+}
+
 func TestScanOneFolder(t *testing.T) {
 	scan := newStepScan(t)
 	scan.all()

@@ -126,7 +126,15 @@ func (s *Service) startLibraryScan(ctx context.Context, scope libraryScanScope) 
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	s.libraryMu.RLock()
-	configured, scannedBefore := len(s.roots) > 0, s.lastScanOK
+	configured := len(s.roots) > 0
+	var unread libraryScanScope // the other roots, while none has a result yet
+	if !s.lastScanOK && !scope.all {
+		for _, root := range s.roots {
+			if !scope.reads(root.ID) {
+				unread.rootIDs = append(unread.rootIDs, root.ID)
+			}
+		}
+	}
 	s.libraryMu.RUnlock()
 
 	s.scanMu.Lock()
@@ -159,9 +167,8 @@ func (s *Service) startLibraryScan(ctx context.Context, scope libraryScanScope) 
 		s.scanMu.Unlock()
 		return snapshot, nil
 	}
-	if !scannedBefore && s.interruptScan == nil {
-		// No root has a result yet: read the others after these.
-		s.scanQueue.rest.all = true
+	if s.interruptScan == nil {
+		s.scanQueue.rest = s.scanQueue.rest.plus(unread)
 	}
 	bgCtx, cancel := context.WithCancel(context.Background())
 	s.scanActive = true
