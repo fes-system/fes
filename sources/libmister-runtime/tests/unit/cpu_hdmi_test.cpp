@@ -2732,6 +2732,189 @@ void TestNdsPanels()
 	}
 }
 
+void TestAppCoreLinuxSlotMappingAndPolicy()
+{
+	using mister::CoreCpuDeclaration;
+	using mister::CoreCpuSlot;
+	using mister::CoreDescriptor;
+	using mister::CpuHdmiSlotPolicy;
+	using mister::LinuxCpuSlotEntry;
+	using mister::MapLinuxAppCoreSlots;
+	using mister::ResolveLinuxCpuHdmiSlotPolicy;
+	using mister::ResolvedLinuxCpuSlots;
+
+	// DE25-Nano Agilex 5 topology: CPU 0 (A55 os), CPU 1 (A55 eff0), CPU 2 (A76 perf0), CPU 3 (A76 perf1).
+	const ResolvedLinuxCpuSlots de25 = MapLinuxAppCoreSlots({
+		{0, false, true},
+		{1, false, true},
+		{2, true, false},
+		{3, true, false},
+	});
+	assert(de25.perf1_cpu == 3 && de25.perf0_cpu == 2 && de25.eff0_cpu == 1);
+
+	// Generic 4-core host without MIDR A76/A55 identification.
+	const ResolvedLinuxCpuSlots x86_4 = MapLinuxAppCoreSlots({
+		{0, false, false},
+		{1, false, false},
+		{2, false, false},
+		{3, false, false},
+	});
+	assert(x86_4.perf1_cpu == 3 && x86_4.perf0_cpu == 2 && x86_4.eff0_cpu == 1);
+
+	const ResolvedLinuxCpuSlots x86_2 = MapLinuxAppCoreSlots({{0, false, false}, {1, false, false}});
+	assert(x86_2.perf1_cpu == 1 && x86_2.perf0_cpu == -1 && x86_2.eff0_cpu == -1);
+
+	const ResolvedLinuxCpuSlots x86_1 = MapLinuxAppCoreSlots({{0, false, false}});
+	assert(x86_1.perf1_cpu == 0 && x86_1.perf0_cpu == -1 && x86_1.eff0_cpu == -1);
+
+	// Default descriptor allocates dual HDMI (perf1 primary, perf0 helper).
+	CoreDescriptor def_desc;
+	const CpuHdmiSlotPolicy def_pol = ResolveLinuxCpuHdmiSlotPolicy(def_desc, de25);
+	assert(def_pol.enabled && def_pol.primary_cpu == 3 && def_pol.allow_helper && def_pol.helper_cpu == 2);
+
+	// Single-HDMI override (perf0 = off) suppresses helper even on dual-A76.
+	CoreDescriptor single_desc;
+	single_desc.format = 6;
+	single_desc.has_cpu = true;
+	single_desc.cpu.abi = "fes.appcore.v1";
+	single_desc.cpu.has_slots = true;
+	single_desc.cpu.slots.has_perf1 = true;
+	single_desc.cpu.slots.perf1 = {"exclusive", "fes.routine.hdmi_scanout", {}, 0};
+	single_desc.cpu.slots.has_perf0 = true;
+	single_desc.cpu.slots.perf0 = {"off", "", {}, 0};
+	const CpuHdmiSlotPolicy single_pol = ResolveLinuxCpuHdmiSlotPolicy(single_desc, de25);
+	assert(single_pol.enabled && single_pol.primary_cpu == 3 && !single_pol.allow_helper && single_pol.helper_cpu == -1);
+
+	// Relocated HDMI scanout onto eff0.
+	CoreDescriptor eff0_desc;
+	eff0_desc.format = 6;
+	eff0_desc.has_cpu = true;
+	eff0_desc.cpu.abi = "fes.appcore.v1";
+	eff0_desc.cpu.has_slots = true;
+	eff0_desc.cpu.slots.has_perf1 = true;
+	eff0_desc.cpu.slots.perf1 = {"off", "", {}, 0};
+	eff0_desc.cpu.slots.has_perf0 = true;
+	eff0_desc.cpu.slots.perf0 = {"off", "", {}, 0};
+	eff0_desc.cpu.slots.has_eff0 = true;
+	eff0_desc.cpu.slots.eff0 = {"exclusive", "fes.routine.hdmi_scanout", {}, 0};
+	const CpuHdmiSlotPolicy eff0_pol = ResolveLinuxCpuHdmiSlotPolicy(eff0_desc, de25);
+	assert(eff0_pol.enabled && eff0_pol.primary_cpu == 1 && !eff0_pol.allow_helper && eff0_pol.helper_cpu == -1);
+
+	// All-off override disables CPU-HDMI.
+	CoreDescriptor off_desc;
+	off_desc.format = 6;
+	off_desc.has_cpu = true;
+	off_desc.cpu.abi = "fes.appcore.v1";
+	off_desc.cpu.has_slots = true;
+	off_desc.cpu.slots.has_perf1 = true;
+	off_desc.cpu.slots.perf1 = {"off", "", {}, 0};
+	off_desc.cpu.slots.has_perf0 = true;
+	off_desc.cpu.slots.perf0 = {"off", "", {}, 0};
+	off_desc.cpu.slots.has_eff0 = true;
+	off_desc.cpu.slots.eff0 = {"off", "", {}, 0};
+	const CpuHdmiSlotPolicy off_pol = ResolveLinuxCpuHdmiSlotPolicy(off_desc, de25);
+	assert(!off_pol.enabled && !off_pol.allow_helper && off_pol.primary_cpu == -1 && off_pol.helper_cpu == -1);
+}
+
+void TestWorkerRespectsCpuHdmiSlotPolicy()
+{
+	mister::CpuHdmiSlotPolicy disabled;
+	disabled.enabled = false;
+	disabled.allow_helper = false;
+	disabled.primary_cpu = -1;
+	disabled.helper_cpu = -1;
+
+	FakeCaptureRig rig;
+	auto fake = std::make_unique<FakeCpuHdmiBackend>(rig);
+	CpuHdmiWorker worker;
+	CpuHdmiRequest req;
+	req.action = CpuHdmiAction::start;
+	req.mode = CpuHdmiDeliveryMode::frame;
+	req.scale = CpuHdmiScaleMode::nearest;
+	req.crt = CpuHdmiCrtMode::none;
+	CpuHdmiStatus st;
+	const Error err = worker.Start(req, std::move(fake), &st, false, mister::CpuHdmiNdsLayout::none, &disabled);
+	assert(!err.ok() && err.code == ErrorCode::unsupported_interface);
+	assert(!worker.Running());
+
+	// Single-HDMI policy with CRTFull must start cleanly with allow_helper=false and match reference output.
+	mister::CpuHdmiSlotPolicy single;
+	single.enabled = true;
+	single.primary_cpu = -1;
+	single.allow_helper = false;
+	single.helper_cpu = -1;
+
+	FakeCaptureRig rig2;
+	auto fake2 = std::make_unique<FakeCpuHdmiBackend>(rig2);
+
+	CpuHdmiRequest req2;
+	req2.action = CpuHdmiAction::start;
+	req2.mode = CpuHdmiDeliveryMode::frame;
+	req2.scale = CpuHdmiScaleMode::bilinear;
+	req2.crt = CpuHdmiCrtMode::crt_full;
+	req2.stripes = 4;
+	req2.cpu = -1;
+	req2.realtime = false;
+	req2.poll_us = 100;
+	const Error err2 = worker.Start(req2, std::move(fake2), &st, false, mister::CpuHdmiNdsLayout::none, &single);
+	assert(err2.ok());
+	rig2.PublishCapture(0, 1, 320, 240, 0x102030u);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	while (worker.Status().frames_presented == 0 && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	assert(worker.Status().frames_presented >= 1u);
+	assert(worker.Stop().state == "stopped");
+}
+
+void TestLinuxAppCoreSlotSessionPipelineAndInputChords()
+{
+	mister::CoreDescriptor desc;
+	desc.format = 6;
+	desc.has_cpu = true;
+	desc.cpu.abi = "fes.appcore.v1";
+	desc.cpu.has_slots = true;
+	desc.cpu.slots.has_eff0 = true;
+	desc.cpu.slots.eff0 = {"pipeline", "", {"fes.routine.usb_input", "fes.routine.audio_fifo"}, 100};
+
+	mister::LinuxAppCoreSlotSession session;
+	session.Start(desc, mister::ResolvedLinuxCpuSlots{-1, -1, -1});
+	session.ArmInputChords(true);
+	session.PushUsbGamepad(0, 0x15u);
+	session.PushUsbKeyboard({0x00, 0x00, 0x04, 0, 0, 0, 0, 0});
+
+	auto wait_for = [&](auto pred) {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (std::chrono::steady_clock::now() < deadline) {
+			if (pred()) return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return pred();
+	};
+	assert(wait_for([&] {
+		const auto snap = session.ReadInputSnapshot();
+		return snap.pad_count == 1u && snap.pad_buttons[0] == 0x15u && snap.kbd_hid[2] == 0x04u && snap.armed;
+	}));
+
+	session.PushUsbKeyboard({0x00, 0x00, 0x45, 0, 0, 0, 0, 0}); // F12
+	assert(wait_for([&] {
+		const auto snap = session.ReadInputSnapshot();
+		return !snap.armed && (snap.chord_flags & mister::LinuxAppCoreSlotSession::kChordOverlay) != 0;
+	}));
+
+	session.ArmInputChords(true);
+	session.PushUsbKeyboard({0x05, 0x00, 0x29, 0, 0, 0, 0, 0}); // Ctrl+Alt+Esc
+	assert(wait_for([&] {
+		const auto snap = session.ReadInputSnapshot();
+		return !snap.armed && (snap.chord_flags & mister::LinuxAppCoreSlotSession::kChordReturn) != 0;
+	}));
+
+	const auto tel = session.Telemetry();
+	assert(tel.size() == 1u && tel[0].slot_name == "eff0" && tel[0].steps >= 1u);
+	session.Stop();
+	assert(session.Telemetry().empty());
+}
+
 int main()
 {
 	TestScalerModesAndResolutions();
@@ -2761,6 +2944,9 @@ int main()
 	TestActiveBoxCrop960BitExactAndWorkerTransitions();
 	TestQueueFrameCaptureFormatsAndCoalescing();
 	TestDisplayCaptureLeavesThePresenterAlone();
+	TestAppCoreLinuxSlotMappingAndPolicy();
+	TestWorkerRespectsCpuHdmiSlotPolicy();
+	TestLinuxAppCoreSlotSessionPipelineAndInputChords();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

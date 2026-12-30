@@ -369,6 +369,7 @@ public:
 				cpu_hdmi_active_ = false;
 				cpu_hdmi_overlay_visible_ = false;
 			}
+			appcore_slots_.Stop();
 			faults_.clear();
 		}
 		condition_.notify_all();
@@ -1159,8 +1160,11 @@ public:
 					}), interfaces.end());
 			}
 			activated.error = {};
+			if (result.error.ok() && info.descriptor.target.platform == "de25_nano") {
+				appcore_slots_.Start(info.descriptor);
+			}
 			auto_start_cpu_hdmi =
-				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
+				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();
 			busy_ = !result.error.ok() || auto_start_cpu_hdmi;
 		}
 		if (!result.error.ok())
@@ -2109,6 +2113,7 @@ public:
 		std::string pkg_id, system_name, core_name;
 		std::unique_ptr<CpuHdmiBackend> backend;
 		CpuHdmiNdsLayout nds_layout = CpuHdmiNdsLayout::none;
+		CpuHdmiSlotPolicy slot_policy;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			if (!caller_holds_busy) WaitForMenuFrame(lock);
@@ -2150,6 +2155,12 @@ public:
 				release_if_held();
 				return {ErrorCode::unsupported_target,
 					"active package does not support DE25 CPU HDMI capture path", "menu"};
+			}
+			slot_policy = ResolveLinuxCpuHdmiSlotPolicy(status_.active_package.descriptor);
+			if (!slot_policy.enabled) {
+				release_if_held();
+				return {ErrorCode::unsupported_interface,
+					"core package [cpu] topology does not allocate fes.routine.hdmi_scanout", "menu"};
 			}
 			overlay_was_open = status_.menu_display.available;
 			open_display = !hardware_.menu_display().available;
@@ -2211,7 +2222,7 @@ public:
 			}
 			opened_hw_display = true;
 		}
-		const Error started = cpu_hdmi_.Start(request, std::move(backend), result, overlay_was_open, nds_layout);
+		const Error started = cpu_hdmi_.Start(request, std::move(backend), result, overlay_was_open, nds_layout, &slot_policy);
 		if (!started.ok() && (opened_hw_display || cleanup_previous) && !overlay_was_open)
 			(void)hardware_.SetSessionDisplay(false, false);
 		{
@@ -2265,6 +2276,11 @@ public:
 		return desc.target.platform == "de25_nano" && has_session && HasCaptureInterface(ifaces);
 	}
 
+	bool AllowsCpuHdmiByTopologyLocked() const
+	{
+		return ResolveLinuxCpuHdmiSlotPolicy(status_.active_package.descriptor).enabled;
+	}
+
 	void MaybeAutoStartCpuHdmi(std::uint64_t generation, bool caller_holds_busy = false)
 	{
 		std::string system_name, core_name;
@@ -2273,7 +2289,7 @@ public:
 			if ((!caller_holds_busy && busy_) || !started_ || stopping_ || pending_fault_generation_ ||
 				status_.state != State::running_development ||
 				status_.generation != generation || cpu_hdmi_active_ ||
-				!SupportsCpuHdmiLocked()) {
+				!SupportsCpuHdmiLocked() || !AllowsCpuHdmiByTopologyLocked()) {
 				if (caller_holds_busy) {
 					busy_ = false;
 					condition_.notify_all();
@@ -2506,7 +2522,10 @@ public:
 						}
 						RecomputeComputerPersistence();
 						hdmi_pr_shell_persona_running_ = true;
-						auto_start_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
+						if (status_.active_package.descriptor.target.platform == "de25_nano") {
+							appcore_slots_.Start(status_.active_package.descriptor);
+						}
+						auto_start_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();
 					} else {
 						RetireCoreGeneration();
 						pending_fault_generation_ = 0;
@@ -2581,7 +2600,7 @@ public:
 					status_.error = res.error;
 					hdmi_pr_shell_persona_running_ = prev_persona_running;
 					if (prev_persona_running) {
-						restore_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
+						restore_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();
 					}
 				}
 				busy_ = restore_cpu_hdmi;
@@ -2861,6 +2880,7 @@ public:
 			cpu_hdmi_active_request_ = CpuHdmiRequest{};
 			preparation_.reset();
 		}
+		appcore_slots_.Stop();
 		active_generation_ = 0;
 		keyboard_snapshots_.clear();
 		keyboard_generation_ = 0;
@@ -3353,6 +3373,7 @@ public:
 	AudioTap audio_tap_;
 	bool audio_tap_active_ = false;
 	CpuHdmiWorker cpu_hdmi_;
+	LinuxAppCoreSlotSession appcore_slots_;
 	bool cpu_hdmi_active_ = false;
 	bool cpu_hdmi_overlay_visible_ = false;
 	CpuHdmiRequest cpu_hdmi_active_request_;

@@ -348,6 +348,7 @@ func (inspection Inspection) Clone() Inspection {
 	}
 	descriptor.Media = cloneMediaDeclaration(descriptor.Media)
 	descriptor.Firmware = cloneFirmwareDeclaration(descriptor.Firmware)
+	descriptor.CPU = cloneCPUDeclaration(descriptor.CPU)
 	inspection.Descriptor = descriptor
 	return inspection
 }

@@ -64,8 +64,10 @@ type Pool struct {
 	stacks  []uintptr
 	pending []uint64
 	active   []bool
+	leased   []bool
 	booted   []bool
-	closed          bool
+	closed   bool
+	activeSlots *SlotSession
 	rgbaArgs        RGBAToXRGBArgs
 	rgbaDualArgs    RGBAToXRGBDualArgs
 	overlayConvArgs CpuHdmiOverlayConvertArgs
@@ -93,6 +95,7 @@ func NewPool(backend Backend) (*Pool, error) {
 		stacks:          stacks,
 		pending:         make([]uint64, len(slots)),
 		active:          make([]bool, len(slots)),
+		leased:          make([]bool, len(slots)),
 		booted:          make([]bool, len(slots)),
 		bootTimeout:     defaultBootTimeout,
 		shutdownTimeout: defaultShutdownTimeout,
@@ -342,7 +345,7 @@ func (p *Pool) parallelBandsLocked(totalRows, minRowsPerWorker int, makeJob func
 
 	online := make([]int, 0, len(p.slots))
 	for i, slot := range p.slots {
-		if slot.state.Load() == StateOnline {
+		if slot.state.Load() == StateOnline && !p.leased[i] {
 			online = append(online, i)
 		}
 	}
@@ -477,7 +480,7 @@ func (p *Pool) pickDualWorkerLocked() int {
 	a76 := make([]int, 0, len(p.slots))
 	online := make([]int, 0, len(p.slots))
 	for i, slot := range p.slots {
-		if slot.state.Load() != StateOnline {
+		if slot.state.Load() != StateOnline || p.leased[i] {
 			continue
 		}
 		online = append(online, i)
@@ -502,7 +505,7 @@ func (p *Pool) pickWorkerPairLocked() (int, int) {
 	a76 := make([]int, 0, len(p.slots))
 	others := make([]int, 0, len(p.slots))
 	for i, slot := range p.slots {
-		if slot.state.Load() != StateOnline {
+		if slot.state.Load() != StateOnline || p.leased[i] {
 			continue
 		}
 		if IsCortexA76(atomic.LoadUint64(&slot.midr)) {
@@ -560,6 +563,12 @@ func (p *Pool) ConvertRGBAToXRGBDual(srcBase uintptr, srcStride int, dstBase uin
 func (p *Pool) Shutdown() error {
 	if p == nil {
 		return nil
+	}
+	p.mu.Lock()
+	sess := p.activeSlots
+	p.mu.Unlock()
+	if sess != nil {
+		_ = sess.Stop()
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

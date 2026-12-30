@@ -335,6 +335,44 @@ void AppendDescriptor(BoundedOutput* output, const CoreDescriptor& descriptor)
 		}
 		output->Append("]}");
 	}
+	if (descriptor.has_cpu) {
+		output->Append(",\"cpu\":{\"abi\":");
+		AppendQuoted(output, descriptor.cpu.abi);
+		if (descriptor.cpu.has_slots) {
+			output->Append(",\"slots\":{");
+			bool first_slot = true;
+			auto emit_slot = [&](const char* name, bool present, const CoreCpuSlot& s) {
+				if (!present) return;
+				if (!first_slot) output->Append(',');
+				first_slot = false;
+				output->Append('"');
+				output->Append(name);
+				output->Append("\":{\"mode\":");
+				AppendQuoted(output, s.mode);
+				if (s.mode == "exclusive") {
+					output->Append(",\"routine\":");
+					AppendQuoted(output, s.routine);
+				} else if (s.mode == "pipeline") {
+					output->Append(",\"routines\":[");
+					for (std::size_t k = 0; k < s.routines.size(); ++k) {
+						if (k != 0) output->Append(',');
+						AppendQuoted(output, s.routines[k]);
+					}
+					output->Append("]");
+					if (s.max_step_us != 0) {
+						output->Append(",\"max_step_us\":");
+						output->Append(std::to_string(s.max_step_us));
+					}
+				}
+				output->Append("}");
+			};
+			emit_slot("perf1", descriptor.cpu.slots.has_perf1, descriptor.cpu.slots.perf1);
+			emit_slot("perf0", descriptor.cpu.slots.has_perf0, descriptor.cpu.slots.perf0);
+			emit_slot("eff0", descriptor.cpu.slots.has_eff0, descriptor.cpu.slots.eff0);
+			output->Append("}");
+		}
+		output->Append("}");
+	}
 	output->Append("}");
 }
 

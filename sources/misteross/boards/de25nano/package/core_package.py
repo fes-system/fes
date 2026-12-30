@@ -157,7 +157,7 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
         {"format", "core", "target", "payload", "abi", "interfaces", "build"} |
         ({"rom"} if format_version == 3 else {"roms", "rom_map"} if format_version == 4 else
          {"static_expansion"} if format_version == 5 else set()),
-        {"source", "media", "firmware"} if format_version == 6 else {"source"},
+        {"source", "media", "firmware", "cpu"} if format_version == 6 else {"source"},
         "manifest",
     )
     if format_version == 6:
@@ -185,6 +185,8 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
         raise PackageError("target must match a supported board and its exact device")
     if target["platform"] == "de25_nano" and format_version not in (2, 3, 5, 6):
         raise PackageError("DE25 packages require format 2, 3, 5 or 6; Cyclone V ROM maps are unsupported")
+    if format_version == 6 and "cpu" in root:
+        format6_slots.validate_cpu(root["cpu"], target["platform"], target["device"], PackageError)
     if format_version == 5:
         if target["platform"] != "de25_nano" or target["programming_profile"] != "de25-linux-static-computer-v1":
             raise PackageError("format 5 requires the exact DE25 static profile")

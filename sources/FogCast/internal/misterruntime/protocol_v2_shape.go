@@ -508,8 +508,63 @@ func validateFirmwareShape(raw json.RawMessage) error {
 	})
 }
 
+func validateCPUShape(raw json.RawMessage) error {
+	cpu, err := exactRawObject(raw, []string{"abi"}, []string{"slots"})
+	if err != nil {
+		return err
+	}
+	if err := requireRawKinds(cpu, map[string]rawKind{"abi": rawString}); err != nil {
+		return err
+	}
+	slotsRaw, hasSlots := cpu["slots"]
+	if !hasSlots {
+		return nil
+	}
+	slots, err := exactRawObject(slotsRaw, nil, []string{"perf1", "perf0", "eff0"})
+	if err != nil {
+		return err
+	}
+	if len(slots) == 0 {
+		return errInvalidRuntimeResponse
+	}
+	for _, name := range []string{"perf1", "perf0", "eff0"} {
+		slotRaw, present := slots[name]
+		if !present {
+			continue
+		}
+		fields, err := exactRawObject(slotRaw, []string{"mode"}, []string{"routine", "routines", "max_step_us"})
+		if err != nil {
+			return err
+		}
+		if err := requireRawKinds(fields, map[string]rawKind{"mode": rawString}); err != nil {
+			return err
+		}
+		if _, ok := fields["routine"]; ok {
+			if err := requireRawKind(fields["routine"], rawString); err != nil {
+				return err
+			}
+		}
+		if _, ok := fields["routines"]; ok {
+			if err := requireRawKind(fields["routines"], rawArray); err != nil {
+				return err
+			}
+			if err := eachRaw(fields["routines"], func(v json.RawMessage) error {
+				return requireRawKind(v, rawString)
+			}); err != nil {
+				return err
+			}
+		}
+		if _, ok := fields["max_step_us"]; ok {
+			if err := requireRawKind(fields["max_step_us"], rawUnsigned); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func validateDescriptorShape(raw json.RawMessage) error {
-	descriptor, err := exactRawObject(raw, []string{"format", "core", "target", "payload", "abi", "interfaces", "build"}, []string{"rom", "roms", "rom_map", "static_expansion", "source", "media", "firmware"})
+	descriptor, err := exactRawObject(raw, []string{"format", "core", "target", "payload", "abi", "interfaces", "build"}, []string{"rom", "roms", "rom_map", "static_expansion", "source", "media", "firmware", "cpu"})
 	if err != nil {
 		return err
 	}
@@ -543,7 +598,8 @@ func validateDescriptorShape(raw json.RawMessage) error {
 	}
 	media, hasMedia := descriptor["media"]
 	firmware, hasFirmware := descriptor["firmware"]
-	if format != 6 && (hasMedia || hasFirmware) {
+	cpu, hasCPU := descriptor["cpu"]
+	if format != 6 && (hasMedia || hasFirmware || hasCPU) {
 		return errInvalidRuntimeResponse
 	}
 	if hasMedia {
@@ -553,6 +609,11 @@ func validateDescriptorShape(raw json.RawMessage) error {
 	}
 	if hasFirmware {
 		if err := validateFirmwareShape(firmware); err != nil {
+			return err
+		}
+	}
+	if hasCPU {
+		if err := validateCPUShape(cpu); err != nil {
 			return err
 		}
 	}

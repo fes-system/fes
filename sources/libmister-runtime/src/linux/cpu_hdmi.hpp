@@ -316,6 +316,108 @@ private:
 	Job job_;
 };
 
+struct LinuxCpuSlotEntry {
+	int cpu = -1;
+	bool is_cortex_a76 = false;
+	bool is_cortex_a55 = false;
+};
+
+struct ResolvedLinuxCpuSlots {
+	int perf1_cpu = -1;
+	int perf0_cpu = -1;
+	int eff0_cpu = -1;
+};
+
+struct CpuHdmiSlotPolicy {
+	bool enabled = true;
+	int primary_cpu = -1;
+	bool allow_helper = true;
+	int helper_cpu = -1;
+};
+
+ResolvedLinuxCpuSlots MapLinuxAppCoreSlots(const std::vector<LinuxCpuSlotEntry>& available);
+ResolvedLinuxCpuSlots DetectLinuxAppCoreSlots();
+CpuHdmiSlotPolicy ResolveLinuxCpuHdmiSlotPolicy(
+	const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots);
+CpuHdmiSlotPolicy ResolveLinuxCpuHdmiSlotPolicy(const CoreDescriptor& descriptor);
+
+// Manages non-HDMI DE25 App Core slot worker threads (eff0, perf0, perf1)
+// running exclusive or cooperative pipeline loops for built-in routines.
+class LinuxAppCoreSlotSession {
+public:
+	static constexpr std::uint32_t kChordReturn = 1u << 0;
+	static constexpr std::uint32_t kChordOverlay = 1u << 1;
+
+	struct InputSnapshot {
+		std::uint64_t seq = 0;
+		bool armed = true;
+		std::uint32_t chord_flags = 0;
+		std::uint32_t pad_count = 0;
+		std::array<std::uint32_t, 4> pad_buttons{};
+		std::array<std::uint8_t, 8> kbd_hid{};
+	};
+
+	struct SlotTelemetry {
+		std::string slot_name;
+		std::string mode;
+		int cpu = -1;
+		bool running = false;
+		std::uint64_t steps = 0;
+		std::uint64_t idle_waits = 0;
+	};
+
+	LinuxAppCoreSlotSession() = default;
+	~LinuxAppCoreSlotSession();
+
+	LinuxAppCoreSlotSession(const LinuxAppCoreSlotSession&) = delete;
+	LinuxAppCoreSlotSession& operator=(const LinuxAppCoreSlotSession&) = delete;
+
+	void Start(const CoreDescriptor& descriptor);
+	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots);
+	void Stop();
+
+	void PushUsbKeyboard(const std::array<std::uint8_t, 8>& report);
+	void PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons);
+	void ArmInputChords(bool armed);
+	void NotifyWork();
+
+	InputSnapshot ReadInputSnapshot() const;
+	std::vector<SlotTelemetry> Telemetry() const;
+
+private:
+	struct PendingEvent {
+		enum class Kind : std::uint8_t { keyboard, gamepad, arm };
+		Kind kind = Kind::arm;
+		std::uint32_t pad_index = 0;
+		std::uint32_t buttons = 0;
+		std::array<std::uint8_t, 8> report{};
+	};
+
+	struct SlotWorker {
+		std::string name;
+		std::string mode;
+		std::vector<std::string> routines;
+		std::uint32_t max_step_us = 0;
+		int cpu = -1;
+		std::atomic<bool> running{false};
+		std::atomic<std::uint64_t> steps{0};
+		std::atomic<std::uint64_t> idle_waits{0};
+		std::thread thread;
+	};
+
+	void RunSlot(SlotWorker* slot);
+	bool StepRoutine(const std::string& routine);
+	bool StepUsbInput();
+
+	mutable std::mutex mu_;
+	std::condition_variable cv_;
+	bool stop_requested_ = false;
+	std::uint64_t work_epoch_ = 0;
+	std::vector<PendingEvent> pending_events_;
+	InputSnapshot snapshot_;
+	std::vector<std::unique_ptr<SlotWorker>> slots_;
+};
+
 class CpuHdmiWorker {
 public:
 	CpuHdmiWorker() = default;
@@ -326,7 +428,8 @@ public:
 
 	Error Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdmiBackend> backend,
 		CpuHdmiStatus* result, bool initial_overlay_visible = false,
-		CpuHdmiNdsLayout nds_layout = CpuHdmiNdsLayout::none);
+		CpuHdmiNdsLayout nds_layout = CpuHdmiNdsLayout::none,
+		const CpuHdmiSlotPolicy* slot_policy = nullptr);
 	CpuHdmiStatus Status() const;
 	CpuHdmiStatus Stop();
 	bool Running() const;

@@ -102,9 +102,11 @@ func ComputeScanlineGain(oy, srcH, dstH int) uint8 {
 }
 
 // Scaler caches axis lookup tables and aligned per-worker scratch buffers
-// to dispatch single- and dual-worker NEON CPU-HDMI scaling through smp.Pool.
+// to dispatch single- and dual-worker NEON CPU-HDMI scaling through smp.Pool
+// (or a leased smp.SlotSession when [cpu] slot allocation is active).
 type Scaler struct {
-	pool *smp.Pool
+	pool     *smp.Pool
+	slotSess *smp.SlotSession
 
 	cachedW       int
 	cachedH       int
@@ -146,6 +148,13 @@ func NewScaler(pool *smp.Pool) *Scaler {
 	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawA[0]), uintptr(len(s.scratchRawA)))
 	smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.scratchRawB[0]), uintptr(len(s.scratchRawB)))
 	return s
+}
+
+// SetSlotSession binds scaler band execution to a leased App Core SlotSession (ADR 0020).
+func (s *Scaler) SetSlotSession(sess *smp.SlotSession) {
+	if s != nil {
+		s.slotSess = sess
+	}
 }
 
 // Close releases host buffer registrations (no-op on bare-metal FesOS).
@@ -414,6 +423,24 @@ func (s *Scaler) ScaleBand(
 		palPinned = unsafe.Pointer(&palette[0])
 		smp.RegisterCpuHdmiHostBuffer(palPinned, uintptr(len(palette))*4)
 		defer smp.UnregisterCpuHdmiHostBuffer(palPinned)
+	}
+
+	if s.slotSess != nil {
+		if !s.slotSess.HasHDMIScanout() {
+			return smp.ErrHDMISlotDisabled
+		}
+		rows := oyEnd - oyBegin
+		if rows >= 48 && s.slotSess.HasHDMIHelper() {
+			mid := oyBegin + rows/2
+			bandA := s.buildScaleArgs(srcBase, srcStrideWords, srcW, mode, crt, format, palPtr,
+				dstBase, dstStrideWords, dstXOffset, oyBegin, mid, pillarboxes, overlay, s.scratchA)
+			bandB := s.buildScaleArgs(srcBase, srcStrideWords, srcW, mode, crt, format, palPtr,
+				dstBase, dstStrideWords, dstXOffset, mid, oyEnd, pillarboxes, overlay, s.scratchB)
+			return s.slotSess.ScaleCpuHdmiBands(bandA, bandB)
+		}
+		bandA := s.buildScaleArgs(srcBase, srcStrideWords, srcW, mode, crt, format, palPtr,
+			dstBase, dstStrideWords, dstXOffset, oyBegin, oyEnd, pillarboxes, overlay, s.scratchA)
+		return s.slotSess.ScaleCpuHdmiBands(bandA, nil)
 	}
 
 	if s.pool == nil {

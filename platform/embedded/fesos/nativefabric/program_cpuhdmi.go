@@ -18,12 +18,14 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type programCpuHdmi struct {
 	mu            sync.Mutex
 	worker        *cpuhdmi.Worker
+	slotSess      *smp.SlotSession
 	overlayBufs   [2][]uint32
 	overlaySlot   int
 	overlayMask   [cpuhdmi.OutHeight]uint8
@@ -171,30 +173,36 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 			return protocol.CpuHdmiStatus{}, protocol.CpuHdmiIdentityError()
 		}
 		view = lockedView
-		p.cpuHdmi.mu.Lock()
-		defer p.cpuHdmi.mu.Unlock()
-		if !isPRShell {
-			p.sessionDisplay.mu.Lock()
-			prevDirect := p.sessionDisplay.direct
-			p.sessionDisplay.direct = nil
-			p.sessionDisplay.mu.Unlock()
-			if prevDirect != nil {
-				if closeErr := prevDirect.Close(ctx); closeErr != nil {
-					return protocol.CpuHdmiStatus{}, &protocol.APIError{
-						Code:    protocol.CodeUnavailable,
-						Message: closeErr.Error(),
-						Phase:   "display",
-					}
+	var prDesc corepackage.Descriptor
+	if isPRShell {
+		p.viewMu.Lock()
+		prDesc = p.prShellDesc
+		p.viewMu.Unlock()
+	}
+	p.cpuHdmi.mu.Lock()
+	defer p.cpuHdmi.mu.Unlock()
+	if !isPRShell {
+		p.sessionDisplay.mu.Lock()
+		prevDirect := p.sessionDisplay.direct
+		p.sessionDisplay.direct = nil
+		p.sessionDisplay.mu.Unlock()
+		if prevDirect != nil {
+			if closeErr := prevDirect.Close(ctx); closeErr != nil {
+				return protocol.CpuHdmiStatus{}, &protocol.APIError{
+					Code:    protocol.CodeUnavailable,
+					Message: closeErr.Error(),
+					Phase:   "display",
 				}
 			}
 		}
-		if !isPRShell && runtimeadmission.DeclaresDE25NDSLoader(p.activeDesc) {
-			cfg.NDSLayout = cpuhdmi.NDSLayoutStacked
-		}
-		if err := p.startCpuHdmiLocked(ctx, view, isPRShell, cfg); err != nil {
-			return protocol.CpuHdmiStatus{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "display"}
-		}
-		return toProtocolCpuHdmiStatus(p.cpuHdmi.worker.Status()), nil
+	}
+	if !isPRShell && runtimeadmission.DeclaresDE25NDSLoader(p.activeDesc) {
+		cfg.NDSLayout = cpuhdmi.NDSLayoutStacked
+	}
+	if err := p.startCpuHdmiLocked(ctx, view, isPRShell, cfg, prDesc); err != nil {
+		return protocol.CpuHdmiStatus{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "display"}
+	}
+	return toProtocolCpuHdmiStatus(p.cpuHdmi.worker.Status()), nil
 
 	default:
 		return protocol.CpuHdmiStatus{}, protocol.CpuHdmiRequestError()
@@ -250,9 +258,36 @@ func (p *programService) presentOverlayLocked(frame *stdimage.RGBA, picture stdi
 	return nil
 }
 
+func cpuSlotConfigFromCorePackage(s corepackage.CPUSlotDescriptor) smp.SlotConfig {
+	switch s.Mode {
+	case corepackage.CPUSlotModeExclusive:
+		return smp.SlotConfig{Mode: smp.SlotModeExclusive, Routines: []string{s.Routine}}
+	case corepackage.CPUSlotModePipeline:
+		return smp.SlotConfig{
+			Mode:      smp.SlotModePipeline,
+			Routines:  append([]string(nil), s.Routines...),
+			MaxStepUS: uint64(s.MaxStepUS),
+		}
+	default:
+		return smp.SlotConfig{Mode: smp.SlotModeOff}
+	}
+}
+
+func topologyFromDescriptor(desc corepackage.Descriptor) smp.TopologyConfig {
+	res := corepackage.ResolveCPUTopology(desc)
+	return smp.TopologyConfig{
+		Perf1: cpuSlotConfigFromCorePackage(res.Perf1),
+		Perf0: cpuSlotConfigFromCorePackage(res.Perf0),
+		Eff0:  cpuSlotConfigFromCorePackage(res.Eff0),
+	}
+}
+
 // startCpuHdmiLocked starts the same presentation worker for automatic
 // Dreamcast launch and for a requested display configuration.
-func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramServiceStatus, isPRShell bool, cfg cpuhdmi.Config) error {
+func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramServiceStatus, isPRShell bool, cfg cpuhdmi.Config, prDesc ...corepackage.Descriptor) error {
+	var createdWorker bool
+	var createdSlotSess bool
+	var openedBackend cpuhdmi.Backend
 	if p.cpuHdmi.worker == nil {
 		var (
 			backend cpuhdmi.Backend
@@ -274,7 +309,36 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 		if bErr != nil {
 			return bErr
 		}
+		openedBackend = backend
+		if p.workerPool != nil && p.cpuHdmi.slotSess == nil {
+			desc := p.activeDesc
+			if isPRShell {
+				if len(prDesc) > 0 {
+					desc = prDesc[0]
+				} else {
+					desc = corepackage.Descriptor{}
+				}
+			}
+			topo := topologyFromDescriptor(desc)
+			sess, sErr := p.workerPool.AcquireSlotSession(topo)
+			if sErr != nil && !errors.Is(sErr, smp.ErrSlotsActive) {
+				backend.Close()
+				return sErr
+			}
+			if sErr == nil {
+				if !sess.HasHDMIScanout() {
+					_ = sess.Stop()
+					backend.Close()
+					return smp.ErrHDMISlotDisabled
+				}
+				p.cpuHdmi.slotSess = sess
+				createdSlotSess = true
+			}
+		}
 		w := cpuhdmi.NewWorker(p.workerPool, backend)
+		if p.cpuHdmi.slotSess != nil {
+			w.SetSlotSession(p.cpuHdmi.slotSess)
+		}
 		if p.cpuHdmi.hasOverlay {
 			ov := p.cpuHdmi.lastView
 			w.SetOverlay(&ov)
@@ -282,8 +346,19 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 			w.SetOverlay(nil)
 		}
 		p.cpuHdmi.worker = w
+		createdWorker = true
 	}
 	if err := p.cpuHdmi.worker.Start(ctx, cfg); err != nil {
+		if createdWorker {
+			p.cpuHdmi.worker = nil
+			if openedBackend != nil {
+				openedBackend.Close()
+			}
+		}
+		if createdSlotSess && p.cpuHdmi.slotSess != nil {
+			_ = p.cpuHdmi.slotSess.Stop()
+			p.cpuHdmi.slotSess = nil
+		}
 		return err
 	}
 	p.cpuHdmi.lastConfig = cfg
@@ -313,11 +388,19 @@ func (p *programService) stopCpuHdmi(ctx context.Context) error {
 		return nil
 	}
 	p.cpuHdmi.worker = nil
+	sess := p.cpuHdmi.slotSess
+	p.cpuHdmi.slotSess = nil
 	p.cpuHdmi.forgetOverlayLocked()
 	p.cpuHdmi.hasLastConfig = false
 	bufs := p.cpuHdmi.overlayBufs
 	p.cpuHdmi.overlayBufs = [2][]uint32{}
 	p.cpuHdmi.mu.Unlock()
+
+	if sess != nil {
+		if err := sess.Stop(); err != nil {
+			return err
+		}
+	}
 
 	for _, b := range bufs {
 		if len(b) > 0 {
@@ -701,8 +784,14 @@ func (p *programService) activeCpuHdmiConfig() (cpuhdmi.Config, bool) {
 }
 
 func (p *programService) startPRShellCpuHdmiLocked(ctx context.Context, cfg cpuhdmi.Config) error {
+	p.viewMu.Lock()
+	prDesc := p.prShellDesc
+	p.viewMu.Unlock()
 	p.cpuHdmi.mu.Lock()
 	defer p.cpuHdmi.mu.Unlock()
+	var createdWorker bool
+	var createdSlotSess bool
+	var openedBackend cpuhdmi.Backend
 	if p.cpuHdmi.worker == nil {
 		openFn := p.prShellCpuHdmiBackendOpen
 		if openFn == nil {
@@ -712,7 +801,28 @@ func (p *programService) startPRShellCpuHdmiLocked(ctx context.Context, cfg cpuh
 		if err != nil {
 			return err
 		}
+		openedBackend = backend
+		if p.workerPool != nil && p.cpuHdmi.slotSess == nil {
+			topo := topologyFromDescriptor(prDesc)
+			sess, sErr := p.workerPool.AcquireSlotSession(topo)
+			if sErr != nil && !errors.Is(sErr, smp.ErrSlotsActive) {
+				backend.Close()
+				return sErr
+			}
+			if sErr == nil {
+				if !sess.HasHDMIScanout() {
+					_ = sess.Stop()
+					backend.Close()
+					return smp.ErrHDMISlotDisabled
+				}
+				p.cpuHdmi.slotSess = sess
+				createdSlotSess = true
+			}
+		}
 		w := cpuhdmi.NewWorker(p.workerPool, backend)
+		if p.cpuHdmi.slotSess != nil {
+			w.SetSlotSession(p.cpuHdmi.slotSess)
+		}
 		if p.cpuHdmi.hasOverlay {
 			ov := p.cpuHdmi.lastView
 			w.SetOverlay(&ov)
@@ -720,9 +830,19 @@ func (p *programService) startPRShellCpuHdmiLocked(ctx context.Context, cfg cpuh
 			w.SetOverlay(nil)
 		}
 		p.cpuHdmi.worker = w
+		createdWorker = true
 	}
 	if err := p.cpuHdmi.worker.Start(ctx, cfg); err != nil {
-		p.cpuHdmi.worker = nil
+		if createdWorker {
+			p.cpuHdmi.worker = nil
+			if openedBackend != nil {
+				openedBackend.Close()
+			}
+		}
+		if createdSlotSess && p.cpuHdmi.slotSess != nil {
+			_ = p.cpuHdmi.slotSess.Stop()
+			p.cpuHdmi.slotSess = nil
+		}
 		return err
 	}
 	p.cpuHdmi.lastConfig = cfg
