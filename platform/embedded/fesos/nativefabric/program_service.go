@@ -1765,12 +1765,16 @@ func (s *ProgramService) loadMisterShellMedia(ctx context.Context, session Progr
 		}
 		resolve = next.resolveMisterOptions
 	}
-	if err := p.pauseNetwork(ctx); err != nil {
-		return err
+	// Long Neo Geo downloads can outlast the client's lease if the MAC is
+	// stopped for all of FileIO. Each GP exchange already uses the checked
+	// MiSTer batch aperture. Keep renewals running only in that live scope.
+	if view.Identity.CoreID != protocol.MisterNeoGeoCore || !p.computer.port.liveMisterFileIO() {
+		if err := p.pauseNetwork(ctx); err != nil {
+			return err
+		}
+		defer p.finishNetwork(&result)
 	}
-	defer p.finishNetwork(&result)
-	// FileIO clocks every word through GP while normal network polling
-	// is paused. Bound the total transfer independently of each GP ACK.
+	// Bound the total transfer independently of each GP ACK.
 	const mib = 1 << 20
 	maxSeconds := 150
 	if view.Identity.CoreID == protocol.MisterNeoGeoCore && len(data) > maxDevAtapiCdRAMBytes {

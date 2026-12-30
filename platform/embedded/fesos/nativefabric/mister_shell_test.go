@@ -862,6 +862,25 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	}
 }
 
+func TestLiveMisterFileIORequiresActiveBatchScope(t *testing.T) {
+	port := &computerIO{misterShell: true, misterShellBatch: &misterShellCPU{}}
+	if port.liveMisterFileIO() {
+		t.Fatal("unscoped FileIO")
+	}
+	port.c64MACGeneration = 1
+	if !port.liveMisterFileIO() {
+		t.Fatal("cannot service network during scoped FileIO")
+	}
+	port.retired = true
+	if port.liveMisterFileIO() {
+		t.Fatal("retired scope")
+	}
+	port.retired, port.misterShellBatch = false, nil
+	if port.liveMisterFileIO() {
+		t.Fatal("unbatched FileIO")
+	}
+}
+
 func TestDE25MisterShellScopedMACReceipt(t *testing.T) {
 	want := maccontrol.Receipt{Owner: 42, Generation: 7}
 	menu := &programServiceMenu{

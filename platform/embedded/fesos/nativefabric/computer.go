@@ -158,6 +158,11 @@ type misterShellBatchPlatform interface {
 	WithMisterShellBatch(uint64, func(computer.IO) error) error
 }
 
+func (c *computerIO) liveMisterFileIO() bool {
+	active, retired := c.scopedState()
+	return active && !retired && c.misterShell && c.misterShellBatch != nil
+}
+
 func (c *computerIO) WithMisterShellBatch(send func(computer.IO) error) error {
 	if c.misterShellBatch == nil {
 		return send(c)

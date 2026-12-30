@@ -406,6 +406,8 @@ func (d *Driver) download(ctx context.Context, entry FileEntry, size int, deadli
 		_, sendErr = d.exchange(ctx, targetFileIO, words, deadline)
 		if sendErr == nil && d.mediaProgress != nil {
 			d.mediaProgress()
+			// Give the network worker a turn between completed GP batches.
+			d.limits.Yield()
 		}
 	}
 	// Always terminate the download even after a failed chunk so the core closes FileIO.
