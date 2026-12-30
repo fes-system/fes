@@ -186,6 +186,13 @@ func (a *App) retryLaunchOverlayLocked() {
 		}
 		return
 	}
+	if start := a.launch.kitHostRetry; start != nil {
+		if !a.hostAwaitStatus && !a.sessionStopOfferedLocked() {
+			a.dismissLaunchOverlayLocked()
+			a.startKitHostEntryLocked(start.packageID, start.gameID, start.label, start.disc)
+		}
+		return
+	}
 	dest := rooms.Destination{}
 	if a.room != nil {
 		dest = a.roomDestinationLocked()
@@ -225,6 +232,7 @@ func (a *App) dismissLaunchOverlayLocked() {
 		return
 	}
 	a.launch.ndsRetry = nil
+	a.launch.kitHostRetry = nil
 	a.launch.roomGame = ""
 	a.launch.Title = ""
 	a.launch.Phase = "idle"

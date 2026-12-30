@@ -106,8 +106,24 @@ func (a *App) startKitHostEntryLocked(packageID, gameID, label string, disc bool
 			a.status = "The core for " + label + " changed. Press Play again."
 			return
 		}
-		a.status = "Could not prepare " + label + ": " + err.Error()
+		if a.room == nil {
+			a.status = "Could not prepare " + label + ": " + hostWords(err)
+			return
+		}
+		// The launch box has room for the whole reason; the status line cuts it.
+		a.status = ""
+		a.bumpSessionGenLocked()
+		a.launch = LaunchSnapshot{GameID: gameID, Title: label, Phase: "error", Message: "could not prepare the game",
+			kitHostRetry: &kitHostStart{packageID, gameID, label, disc}}
+		a.launch.setErrorFrom(err)
 	}()
+}
+
+// kitHostStart is what startKitHostEntryLocked was asked to start, for retry in
+// the launch box.
+type kitHostStart struct {
+	packageID, gameID, label string
+	disc                     bool
 }
 
 // watchKitHostDisc shows how far the copy of a disc is until done closes.

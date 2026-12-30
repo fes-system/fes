@@ -114,7 +114,7 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 		t.Helper()
 		_, err := s.KitHostEntry(ctx, pkg, games[title].ID)
 		var api *protocol.APIError
-		if !errors.As(err, &api) || !strings.Contains(api.Message, want) {
+		if !errors.As(err, &api) || !api.ForUser || !strings.Contains(api.Message, want) {
 			t.Fatalf("%s: err = %v, want one about %s", title, err, want)
 		}
 	}

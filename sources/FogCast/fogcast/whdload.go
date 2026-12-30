@@ -50,7 +50,7 @@ func isWHDLoadPackage(extension string) bool {
 func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Prepared, system protocol.System, descriptor corepackage.Descriptor) (catalog.CoreMedia, error) {
 	if model := strings.TrimSuffix(descriptor.Core.ID, "-ntsc"); model == "fes.amiga" {
 		// Its Kickstart 1.3 can't run WHDLoad.
-		return catalog.CoreMedia{}, whdloadError("WHDLoad games need an Amiga with Kickstart 2.0 or newer, such as the Amiga 1200.")
+		return catalog.CoreMedia{}, whdloadError("WHDLoad games need an Amiga with Kickstart 2.0 or newer, such as the Amiga 1200.", nil)
 	}
 	reader, err := prepared.Open()
 	if err != nil {
@@ -59,7 +59,7 @@ func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Pre
 	defer reader.Close() // the image takes the game's files from it
 	game, err := whdload.Open(reader, prepared.Content.Size)
 	if err != nil {
-		return catalog.CoreMedia{}, whdloadError("This WHDLoad game can't be read: " + err.Error() + ".")
+		return catalog.CoreMedia{}, whdloadError(whdloadUnreadable, err)
 	}
 	files, err := s.whdloadSystemFiles(game, s.SystemBIOSFolders(system))
 	if err != nil {
@@ -67,7 +67,7 @@ func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Pre
 	}
 	image, err := game.Image(files)
 	if err != nil {
-		return catalog.CoreMedia{}, whdloadError("This WHDLoad game can't be started: " + err.Error() + ".")
+		return catalog.CoreMedia{}, whdloadError(whdloadNoImage, err)
 	}
 	temporary, err := os.CreateTemp(s.storageDir, "fogcast-whdload-*")
 	if err != nil {
@@ -80,7 +80,7 @@ func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Pre
 	}
 	defer temporary.Close()
 	if err := image.Write(temporary); err != nil {
-		return catalog.CoreMedia{}, whdloadError("This WHDLoad game can't be started: " + err.Error() + ".")
+		return catalog.CoreMedia{}, whdloadError(whdloadNoImage, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return catalog.CoreMedia{}, err
@@ -109,12 +109,12 @@ func (s *Service) whdloadSystemFiles(game *whdload.Game, dirs []string) ([]whdlo
 		}
 	}
 	if system.Loader == nil {
-		return nil, whdloadError("WHDLoad is missing. Put WHDLoad_usr.lha from whdload.de in the BIOS folder of your Amiga games.")
+		return nil, whdloadError("WHDLoad is missing. Put WHDLoad_usr.lha from whdload.de in the BIOS folder of your Amiga games.", nil)
 	}
 	files := []whdload.SystemFile{{Path: "C/WHDLoad", Data: system.Loader}}
 	names, err := game.Kickstarts()
 	if err != nil {
-		return nil, whdloadError("This WHDLoad game can't be read: " + err.Error() + ".")
+		return nil, whdloadError(whdloadUnreadable, err)
 	}
 	known := slices.DeleteFunc(slices.Clone(names), func(name string) bool { return whdloadKickstarts[name] == "" })
 	if len(known) == 0 {
@@ -139,7 +139,7 @@ func (s *Service) whdloadSystemFiles(game *whdload.Game, dirs []string) ([]whdlo
 			}
 		}
 	}
-	return nil, whdloadError(fmt.Sprintf("This game needs %s. Put it in the BIOS folder of your Amiga games.", missing))
+	return nil, whdloadError(fmt.Sprintf("This game needs %s. Put it in the BIOS folder of your Amiga games.", missing), nil)
 }
 
 func addWHDLoadFile(system *whdload.System, path string) error {
@@ -155,6 +155,13 @@ func addWHDLoadFile(system *whdload.System, path string) error {
 	return system.Add(filepath.Base(path), file, info.Size())
 }
 
-func whdloadError(message string) error {
-	return &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: message}
+// whdloadError refuses a game in words the player gets to read. The message
+// holds no text from the game's file or the system: that goes in cause.
+func whdloadError(message string, cause error) error {
+	return &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true, Message: message, Cause: safeContextError(cause)}
 }
+
+const (
+	whdloadUnreadable = "This WHDLoad game can't be read. Its file may be damaged."
+	whdloadNoImage    = "FES can't make a hard disk for this WHDLoad game. It may be too large or damaged."
+)
