@@ -50,6 +50,40 @@ static void parser_test() {
     }
 }
 
+static void bar_test() {
+    std::string bytes(24, char(0xff));
+    auto word = [&](int offset, uint32_t v) {
+        for (int i=0; i<4; ++i) bytes[offset+i] = char(v>>(8*i));
+    };
+    word(0,0x114);
+    word(4,0x10);
+    word(12,0x432100);
+    word(16,0x1234dead);
+    std::istringstream input(bytes);
+    auto trace = read_bar(input,2);
+    check(trace.total==2 && trace.writes[1].record==1 && trace.writes[1].addr==0x432100 &&
+          trace.writes[1].data==0x1234dead, "BAR byte order");
+    auto reject = [&](unsigned count) {
+        std::istringstream bad(bytes);
+        try { read_bar(bad,count); } catch (const std::runtime_error&) { return; }
+        throw std::runtime_error("accepted invalid BAR stream");
+    };
+    reject(0);
+    reject(4194305);
+    reject(3);
+    word(20,0xffff);
+    reject(2);
+    std::istringstream prefix(bytes);
+    check(read_bar(prefix,1).total==1 && prefix.tellg()==12, "BAR prefix overread");
+    word(20,0xffffffff);
+    word(12,0x400001);
+    reject(2);
+    word(12,0x1000000);
+    reject(2);
+    bytes.pop_back();
+    reject(2);
+}
+
 static void fifo_test() {
     Stream writes;
     for (unsigned i = 0; i < 8192; ++i)
@@ -385,6 +419,7 @@ static void fault_test() {
 
 void selftest() {
     parser_test();
+    bar_test();
     fifo_test();
     clear_test();
     lfb_test();

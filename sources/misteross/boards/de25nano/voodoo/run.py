@@ -192,7 +192,14 @@ def main():
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("--captures", type=Path, help="directory containing test02/04/16/28.bin")
     inputs.add_argument("--trace", type=Path, help="verify a local v1 trace and export a .sst cartridge")
+    inputs.add_argument("--bar", type=Path, help="replay a private DOSBox-X tap prefix")
+    parser.add_argument("--records", type=int, help="number of raw BAR writes to replay")
     args = parser.parse_args()
+    if args.bar is not None:
+        if args.records is None or not 1 <= args.records <= 4*1024*1024:
+            parser.error("--bar requires --records between 1 and 4194304")
+    elif args.records is not None:
+        parser.error("--records requires --bar")
     if verilator_tools.lease_required() and not verilator_tools.held_verilator_lease():
         parser.error("run through scripts/verilator_jobs.py on this host")
     out = args.build_dir.resolve()
@@ -207,6 +214,9 @@ def main():
            *[HERE / "sim" / name for name in ("replay.cpp", "reference.cpp", "tests.cpp")]]
     compile_sim(cmd, out / "build.log")
     exe = out / ("V" + TOP)
+    if args.bar is not None:
+        subprocess.run([exe, "--bar", args.bar, "--records", str(args.records)], check=True, timeout=180)
+        return
     board = board_sim(args.verilator, out)
     if args.trace:
         with args.trace.open("rb") as src:

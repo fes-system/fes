@@ -33,14 +33,18 @@ int main(int argc, char** argv) try {
     std::string path, image, rom_in, rom_out;
     unsigned limit = 0, buffer = 0;
     bool explicit_buffer = false;
-    bool fifo = false;
+    bool fifo = false, bar = false;
     for (int i = 1; i < argc; ++i) {
         const std::string flag = argv[i];
         auto arg = [&]() {
             check(++i < argc, "missing argument for " + flag);
             return std::string(argv[i]);
         };
-        if (flag == "--trace") path = arg();
+        if (flag == "--trace" || flag == "--bar") {
+            check(path.empty(),"multiple capture inputs");
+            bar = flag == "--bar";
+            path = arg();
+        }
         else if (flag == "--fifo-only") fifo = true;
         else if (flag == "--rom-in") rom_in = arg();
         else if (flag == "--rom-out") rom_out = arg();
@@ -55,6 +59,7 @@ int main(int argc, char** argv) try {
         else throw std::runtime_error("unknown flag " + flag);
     }
     bool rom = !rom_in.empty() || !rom_out.empty();
+    check(!bar || (limit && !rom && image.empty()), "use --bar FILE --records N [--fifo-only]");
     check(!path.empty() && buffer <= 1 && (!fifo || (image.empty() && !rom)) &&
           (!explicit_buffer || !image.empty()) && (rom_in.empty() || rom_out.empty()) &&
           (rom_out.empty() || image.empty()),
@@ -67,7 +72,7 @@ int main(int argc, char** argv) try {
         check(!std::filesystem::equivalent(rom_in, image), "image would overwrite the ROM");
     std::ifstream in(path, std::ios::binary);
     check(in.good(), "could not open capture " + path);
-    auto trace = read_capture(in, limit, fifo);
+    auto trace = bar ? read_bar(in, limit) : read_capture(in, limit, fifo);
     auto words = rom ? pack_rom(trace.writes) : std::string();
     if (!rom_in.empty()) {
         std::ifstream src(rom_in, std::ios::binary);

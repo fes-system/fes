@@ -28,6 +28,28 @@ struct Capture {
     uint32_t total = 0;
 };
 
+// The DOSBox-X tap has no header, RLE or length. Bound the requested
+// prefix independently of the size of the private file that follows it.
+inline Capture read_bar(std::istream& input, uint32_t limit) {
+    check(limit && limit <= 4*1024*1024, "BAR replay needs 1..4194304 records");
+    Capture trace;
+    std::array<unsigned char,12> buf{};
+    while (trace.records < limit) {
+        const auto i = trace.records;
+        auto invalid = [i](const char* reason) {
+            throw std::runtime_error(std::string(reason) + " at record " + std::to_string(i));
+        };
+        if (!input.read(reinterpret_cast<char*>(buf.data()),buf.size())) invalid("short BAR capture");
+        auto addr = le32(buf.data());
+        if (addr & 0xff000003) invalid("invalid BAR offset");
+        if (le32(buf.data()+8) != 0xffffffff) invalid("partial BAR write");
+        trace.writes.push_back({addr,le32(buf.data()+4),i});
+        ++trace.records;
+    }
+    trace.total = trace.records;
+    return trace;
+}
+
 inline Capture read_capture(std::istream& input, uint32_t limit, bool fifo_only = false) {
     std::array<unsigned char, 64> buf;
     auto read = [&](size_t n) {

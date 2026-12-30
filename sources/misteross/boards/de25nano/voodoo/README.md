@@ -359,12 +359,38 @@ one decimal count after the card drains. SSH backpressure can slow the guest.
    The raw file contains ordered little-endian uint32 triples of BAR byte
    offset, value and mask. Writes can contain private texture data. Keep
    the file local. Inspection reports zero-based write indices and counts,
-   without exercising the hardware. Tomb Raider startup includes front
-   clears and LFB probes and later uses paletted textures and depth tests.
-   Full game replay remains unsupported. The pinned development image
+   without exercising the hardware. The modes table groups LFB writes by
+   lfbMode and TMU0 uploads and texture-enabled draws by format number.
+   It tracks chip selects and treats missing or partial mode writes as
+   unknown. Perspective counts reflect the enable bit alone. These counts
+   describe submitted commands, including those after a renderer fault.
+
+   A Tomb Raider startup capture reached six packed depth writes
+   (lfbMode 0x8f) before its first triangle. One pair starts at (798,599),
+   outside the current 640x480 surface. Later draws used formats 3 and 1
+   (intensity and YIQ) with perspective enabled. See the [SST-1
+   specification](https://vgamuseum.info/images/doc/3dfx/voodoo_graphics.pdf),
+   pages 47 and 65. Full game replay remains unsupported. The pinned development image
    includes the front interlock. The receiver checks bit 6 before
    sending protected batches. Update the package and build identities
    only after a new managed build passes timing and seal checks.
+
+   To find the first unsupported write in the card RTL, use the queue
+   on the machine holding the private capture. From `sources/misteross`
+   run the following command with an absolute capture path and a prefix
+   length no larger than the number of complete records in the file.
+
+   ```sh
+   python3 scripts/verilator_jobs.py run --stay --jobs 2 --label sst1-bar -- \
+       python3 boards/de25nano/voodoo/run.py --bar /private/guest.bar --records 2048
+   ```
+
+   Raw replay reads only the requested prefix (1 to 4,194,304 writes).
+   The bench rejects a bad address, partial mask or short read and
+   preserves zero-based record numbers. A successful draw must agree
+   with the reference and the stalled run. It produces no cartridge or
+   image. This tests the card directly. The live bridge also enforces
+   scanout safety and session ownership. Keep failure logs private.
 
 2. For a supported DOS smoke test place a generated `triangle.sst` in a
    private work folder as `scene.sst`. With `VOODOO` pointing to this

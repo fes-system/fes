@@ -29,6 +29,22 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["counts"]["immediate_swap"], 1)
         self.assertEqual(result["counts"]["triangle"], 1)
 
+    def test_mode_profile(self):
+        words = [(0x514, 0x8f), (0x914, 0), (0x432100, 123),
+                 (0xb00, 0x501), (0x700, 0), (0x800000, 456),
+                 (0x104, 1 << 27), (0x100, 0), (0x880, 0), (0x80, 0),
+                 (0x104, 0), (0x80, 0)]
+        raw = b"".join(stream.RECORD.pack(a, v, 0xffffffff) for a, v in words)
+        result = stream.inspect(io.BytesIO(raw + stream.RECORD.pack(0x300, 0, 0xff)
+                                           + stream.RECORD.pack(0x800004, 0, 0xffffffff)))
+        self.assertEqual(result["modes"]["lfb_mode"], {"0x8f": dict(first=2, count=1)})
+        self.assertEqual(result["modes"]["upload_format"], {
+            "5": dict(first=5, count=1), "unknown": dict(first=13, count=1)})
+        self.assertEqual(result["modes"]["draw_format"], {"5": dict(first=7, count=2)})
+        self.assertEqual(result["counts"]["perspective_enabled"], 2)
+        for key in ("lfb", "texture"):
+            self.assertNotIn("value", result["first"][key])
+
     def test_receipt(self):
         raw = struct.pack("<III", 0x120, 0, 0xffffffff)
         peer = "import sys; assert sys.stdin.buffer.read()==%r; print(1)" % (

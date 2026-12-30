@@ -31,36 +31,62 @@ def inspect(source):
     counts = collections.Counter()
     first = {}
     back = False
+    lfb_mode = tex_mode = color_path = None
+    modes = {}
+
+    def mode(group, key, index):
+        entry = modes.setdefault(group, {}).setdefault(key, dict(first=index, count=0))
+        entry["count"] += 1
     for data in batches(source):
         for addr, value, mask in RECORD.iter_unpack(data):
             i = counts["records"]
             counts["records"] += 1
             def note(key):
                 counts[key] += 1
-                first.setdefault(key, dict(record=i, address=hex(addr), value=hex(value), mask=hex(mask)))
+                if key not in first:
+                    first[key] = dict(record=i, address=hex(addr), mask=hex(mask))
+                    if addr < 0x400000:
+                        first[key]["value"] = hex(value)
             if mask != 0xffffffff:
                 note("partial")
             if addr & 0xff000003:
                 note("invalid")
             elif 0x400000 <= addr < 0x800000:
                 note("lfb")
+                mode("lfb_mode", "unknown" if lfb_mode is None else hex(lfb_mode), i)
             elif 0x800000 <= addr < 0xa00000:
                 note("texture")
+                mode("upload_format", "unknown" if tex_mode is None else str(tex_mode >> 8 & 15), i)
             elif 0xa00000 <= addr < 0xe00000:
                 note("absent_tmu")
-            elif addr < 0x400000 and (not addr & 0x3c00 or addr & 0x400):
+            elif addr < 0x400000:
                 reg = addr & 1023
-                if reg == 0x110:
+                chips = addr >> 10 & 15
+                full = value if mask == 0xffffffff else None
+                if reg == 0x300 and (not chips or chips & 2):
+                    tex_mode = full
+                if chips and not chips & 1:
+                    continue
+                if reg == 0x114:
+                    lfb_mode = full
+                elif reg == 0x104:
+                    color_path = full
+                elif reg == 0x110:
                     back = bool(value & 0x4000)
                 elif reg in (0x80, 0x100, 0x124):
                     note("fill" if reg == 0x124 else "triangle")
+                    if reg != 0x124 and color_path is not None and color_path & (1 << 27):
+                        note("textured_triangle")
+                        mode("draw_format", "unknown" if tex_mode is None else str(tex_mode >> 8 & 15), i)
+                        if tex_mode is not None and tex_mode & 1:
+                            note("perspective_enabled")
                     if not back:
                         note("front_draw")
                 elif reg == 0x128:
                     note("swap")
                     if not value & 1:
                         note("immediate_swap")
-    return dict(counts=counts, first=first)
+    return dict(counts=counts, first=first, modes=modes)
 
 
 def transfer(source, command):
