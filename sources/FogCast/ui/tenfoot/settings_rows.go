@@ -766,7 +766,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "details", "", leave)
 	}
 	if strings.HasPrefix(id, settingsSystemBIOSRowPrefix) {
-		return backWord(kind) + " " + leave
+		return settingsActionHint(kind, "details", "", leave)
 	}
 	if _, ok := parseSettingsBluetoothDeviceRowID(id); ok {
 		if a.settingsConfirm == id {

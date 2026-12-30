@@ -623,6 +623,8 @@ type App struct {
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
 	settingsFirmware settingsFirmware
+	// biosFiles is the host's list of BIOS files, on an FES.
+	biosFiles biosFilesState
 	// Settings › Updates live snapshot, Update all compatible, and custom sources wizard.
 	updatesSnap             rooms.CatalogSnapshot
 	updatesHaveSnap         bool

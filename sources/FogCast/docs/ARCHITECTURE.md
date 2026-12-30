@@ -4654,6 +4654,10 @@ own `BIOS` that FES does not recognise is used as it is. PC Engine CD games
 get System Card 3 before 2 and 1. The BIOS is part of a Mega CD disc's
 identity, so another BIOS means another set of saves. `GET
 /api/v1/library/bios-folders?system=` (host-local) lists a system's folders;
+`GET /api/v1/library/bios` lists the BIOS files the installed cores take with
+the ones found, and `reading` while shares are still being listed; `PUT
+/api/v1/library/bios?core=&name=` keeps a file the player picked on the TV as
+the part it is, by name, then size, then what is missing;
 the firmware picker searches them too, ZIPs included, and the games page
 shows what they hold where the system's own folder has nothing.
 
