@@ -22,12 +22,12 @@ module fes_sst1_p8 (
     assign valid = pending[12];
     wire step = advance && !miss;
     // The pixel and shade are only needed at the output. A circular delay
-    // uses two shallow memories instead of shifting wide buses each clock.
+    // keeps the read and write positions thirteen entries apart.
     logic [3:0] ptr;
-    (* ramstyle = "MLAB" *) fes_sst1_pkg::pixel_t pixels [16];
-    (* ramstyle = "MLAB" *) logic [23:0] shades [16];
-    assign result = pixels[ptr-4'd13];
-    wire [23:0] local_colour = shades[ptr-4'd13];
+    localparam int WIDTH = $bits(fes_sst1_pkg::pixel_t) + 24;
+    (* ramstyle = "MLAB, no_rw_check" *) logic [WIDTH-1:0] attributes [16];
+    logic [23:0] local_colour;
+    assign {result,local_colour} = attributes[ptr-4'd13];
     always_ff @(posedge clk) begin
         if (reset) begin
             pending <= 0;
@@ -36,8 +36,7 @@ module fes_sst1_p8 (
         end else if (step) begin
             pending <= {pending[11:0],push};
             needed <= {needed[7:0],push && sample};
-            pixels[ptr] <= pixel;
-            shades[ptr] <= shade;
+            attributes[ptr] <= {pixel,shade};
             ptr <= ptr + 1'b1;
         end
     end
@@ -64,16 +63,22 @@ module fes_sst1_p8 (
             wire [45:0] trial = {rem[j],2'b0};
             wire [45:0] twice = {1'b0,den[j],1'b0};
             wire [45:0] once = {2'b0,den[j]};
-            wire [45:0] half_step = trial >= twice ? trial-twice : trial;
+            wire [46:0] high = {1'b0,trial} - {1'b0,twice};
+            wire [45:0] half_step = high[46] ? trial : high[45:0];
+            wire [46:0] low = {1'b0,half_step} - {1'b0,once};
+            // synthesis translate_off
+            always_ff @(posedge clk) if (!reset && needed[j])
+                assert (low[46] || low[45:44] == 0);
+            // synthesis translate_on
             always_ff @(posedge clk) if (step) begin
-                rem[j+1] <= 44'(half_step >= once ? half_step-once : half_step);
-                quotient[j+1] <= {quotient[j][9:0],trial >= twice,half_step >= once};
+                rem[j+1] <= low[46] ? half_step[43:0] : low[43:0];
+                quotient[j+1] <= {quotient[j][9:0],!high[46],!low[46]};
             end
         end
         wire [11:0] q = quotient[6];
         always_ff @(posedge clk) if (step) begin
-            coord[n][0] <= q < 8 ? 0 : q[11:4] - {7'b0,!q[3]};
-            coord[n][1] <= q >= 4088 ? 255 : q[11:4] + {7'b0,q[3]};
+            coord[n][0] <= q < 8 ? 8'd0 : 8'(q[11:4] - {7'b0,!q[3]});
+            coord[n][1] <= q >= 4088 ? 8'd255 : 8'(q[11:4] + {7'b0,q[3]});
             frac[n][0] <= q[3:0] ^ 4'd8;
             for (int j=1; j<5; j++) frac[n][j] <= frac[n][j-1];
         end
@@ -83,7 +88,10 @@ module fes_sst1_p8 (
     // sets, and adjacent columns either share a beat or use distinct sets.
     // One fill updates every read port. A miss retries the same four taps.
     (* ramstyle = "M20K, no_rw_check" *) logic [272:0] cache [512];
-    logic [511:0] present;
+    // Only the row-valid bits need reset. On first allocation replace
+    // the whole 16-bit row, ignoring its uninitialised contents.
+    logic [31:0] rows;
+    (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] present [32];
     logic [8:0] slot [4];
     logic [4:0] lane [4];
     logic [16:0] tag [4];
@@ -93,28 +101,27 @@ module fes_sst1_p8 (
     assign miss = needed[8] && (refill || |missing);
     assign request = miss && !waiting && !refill;
     assign address = tag[first];
+    wire [4:0] row = slot[first][8:4];
+    wire [15:0] previous = rows[row] ? present[row] : 16'b0;
     always_ff @(posedge clk) begin
         // Ignore the mixed-port read during a fill. Read the held
         // addresses again before using any of the four outputs.
         refill <= !reset && waiting && response;
         if (reset || invalidate) begin
             waiting <= 0;
-            present <= 0;
+            rows <= 0;
         end else if (accepted) waiting <= 1;
         else if (waiting && response) begin
             waiting <= 0;
-            present[slot[first]] <= 1;
+            rows[row] <= 1;
+            present[row] <= previous | (16'd1 << slot[first][3:0]);
             cache[slot[first]] <= {address,data};
         end
     end
     logic [255:0] defined_entries;
-    (* ramstyle = "M20K" *) logic [23:0] palette [256];
     always_ff @(posedge clk) begin
         if (reset) defined_entries <= 0;
-        else if (palette_write) begin
-            palette[palette_index] <= palette_rgb;
-            defined_entries[palette_index] <= 1;
-        end
+        else if (palette_write) defined_entries[palette_index] <= 1;
     end
     logic [2:0][7:0] tap [4];
     for (genvar i=0; i<4; i++) begin : g_read
@@ -123,16 +130,23 @@ module fes_sst1_p8 (
         wire [8:0] set_index = {y[5:0],x[7:5]};
         logic [272:0] line;
         always_ff @(posedge clk) line <= cache[step ? set_index : slot[i]];
-        assign missing[i] = !present[slot[i]] || line[272:256] != tag[i];
+        assign missing[i] = !rows[slot[i][8:4]] || !present[slot[i][8:4]][slot[i][3:0]] ||
+                            line[272:256] != tag[i];
+        // One synchronous read port per neighbour. Palette writes occur
+        // only between triangles, so read-during-write data is unused.
+        (* ramstyle = "M20K, no_rw_check" *) logic [23:0] palette [256];
         logic [7:0] index;
         logic [23:0] entry;
         logic known;
+        always_ff @(posedge clk) begin
+            if (palette_write) palette[palette_index] <= palette_rgb;
+            if (step) entry <= palette[index];
+        end
         always_ff @(posedge clk) if (step) begin
             slot[i] <= set_index;
             lane[i] <= x[4:0];
             tag[i] <= base + {6'b0,y,x[7:5]};
             index <= line[8*lane[i] +: 8];
-            entry <= palette[index];
             known <= defined_entries[index];
         end
         assign tap[i] = known ? entry : 0;

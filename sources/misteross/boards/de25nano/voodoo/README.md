@@ -195,7 +195,12 @@ each subpixel-corrected triangle.
 The FBI interpolates signed 20.12 Z, saturates to 16 bits and implements
 all eight Z comparisons. RGB and depth writes have independent masks.
 Enable Z testing for triangle depth writes. The Z cache holds one 16-pixel
-beat per span and invalidates on draw start. W buffering uses a signed
+beat per span and invalidates on draw start. After a full depth clear,
+a 19,200-bit map identifies beats still equal to the clear value. The
+first write to any lane marks the beat dirty. Partial depth clears and
+external writes invalidate tracking. All depth writes still reach LPDDR4.
+
+W buffering uses a signed
 8.30 reciprocal plane and encodes depth with four exponent bits and
 twelve mantissa bits. A signed 16-bit zaColor bias saturates after depth
 conversion. Constant comparison sources remain unsupported. A bottom origin requires fbiInit3 to specify row 479.
@@ -211,7 +216,18 @@ keying compares Color1 or the filtered texture colour before modulation
 and suppresses both colour and depth writes. The local Color0 path can
 supply constant RGB and alpha for source-alpha blending.
 
-P8, intensity and YIQ support perspective division. Two parallel radix-4
+For opaque bilinear P8 draws, the [pipelined sampler](fes_sst1_p8.sv)
+accepts one scan step per advancing clock. It handles clamped 256×256
+textures with a 32-byte aligned base, fixed level zero and perspective
+coordinates within the 8.4 texel range. Six radix-4 stages compute both
+coordinates. A 512-line cache supplies four palette indices in parallel.
+The cache stores indices so palette edits take effect without refilling.
+A miss or blocked write freezes the pipeline, including the lane, beat
+address, depth and colour that travel with each step. The final pixel
+retires before the next triangle starts.
+
+Other projected P8 samples drain the pipeline and use the same general
+sampler as intensity and YIQ. Its two parallel radix-4
 dividers take 8 clocks when both scaled quotient magnitudes fit
 in 16 bits and 34 otherwise. Floating-point S and T use signed
 16.18 planes. Fixed BAR writes retain the original 14.18 and 2.30
@@ -448,6 +464,13 @@ to a new private file. Never publish traces or game media.
    per run and a one-hour wall limit. It produces no cartridge or
    image. This tests the card directly. The live bridge also enforces
    scanout safety and session ownership. Keep failure logs private.
+
+   The per-swap `interval` counts clocks since the previous check.
+   Exclude the first interval when it includes initial uploads, and
+   exclude the final drain when measuring frame intervals. At 52.22 MHz
+   the 16 ms budget is about 835,500 clocks. The direct bench pulses
+   vblank every 8,192 clocks to measure work without a full display
+   wait. The managed board honours the real retrace interval.
 
 2. For a supported DOS smoke test place a generated `triangle.sst` in a
    private work folder as `scene.sst`. With `VOODOO` pointing to this
