@@ -64,6 +64,36 @@ var extraFolderAliases = map[protocol.System][]string{
 	"pcxt":                         {"PCXT", "PC DOS", "MS-DOS", "DOS", "AO486"},
 }
 
+// noCoreFolders are the folder names of well-known systems that are too
+// large for FES's boards, by label. Collections hold them beside the systems
+// FES plays, and some of their file types (an .iso) are ones FES reads.
+var noCoreFolders = map[string][]string{
+	"PlayStation 2":    {"PS2", "PlayStation 2"},
+	"PlayStation 3":    {"PS3", "PlayStation 3"},
+	"PlayStation 4":    {"PS4", "PlayStation 4"},
+	"PlayStation Vita": {"PSVita", "PS Vita", "PlayStation Vita"},
+	"Nintendo 3DS":     {"3DS", "Nintendo 3DS"},
+	"GameCube":         {"GameCube", "GC", "NGC"},
+	"Wii":              {"Wii"},
+	"Wii U":            {"Wii U"},
+	"Switch":           {"Switch"},
+	"Xbox":             {"Xbox", "Microsoft Xbox"},
+	"Xbox 360":         {"Xbox 360", "Microsoft Xbox 360"},
+}
+
+// NoCoreSystem names the system a folder called name is for when it is a
+// well-known one that FES has no core for, and is "" otherwise.
+func NoCoreSystem(name string) string {
+	for label, folders := range noCoreFolders {
+		for _, folder := range folders {
+			if sameFolder(name, folder) {
+				return label
+			}
+		}
+	}
+	return ""
+}
+
 // makerPrefixes are the makers that collections put before a system's name
 // ("Sony PlayStation", "Nintendo - Game Boy").
 var makerPrefixes = []string{"nintendo", "sega", "sony", "atari", "commodore", "sinclair", "snk", "nec", "bandai", "mattel", "coleco"}
