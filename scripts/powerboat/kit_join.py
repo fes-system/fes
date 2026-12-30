@@ -23,6 +23,7 @@ import argparse
 import datetime
 import fcntl
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -34,11 +35,15 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 
 import de25_pool as pool
 
 
 DEFAULT_ADDRESS_DIR = Path("/home/deano/lander-hilq/kits/joined")
+DEFAULT_FOGCAST_SETTINGS_URL = "http://127.0.0.1:8787/api/v1/library/settings"
+FOGCAST_TIMEOUT_SECONDS = 3.0
 SERVICE = "_fogcast._tcp.local"
 BROWSE_SECONDS = 3.0
 KIT_SECONDS = 30
@@ -51,7 +56,7 @@ RESERVED_SHORTS = {"A", "B", "D25", "J8G", "CBL"}
 STATE_KEYS = ("image_sha256", "kit_sw", "boot_id", "baseline_state_sha256")
 
 # The native block is the same text as in hil-de25-core.sh's snapshot.py, whose
-# SHA-256 the restore check compares with the record. The token stays on the kit.
+# SHA-256 the restore check compares with the record. Never put the token in native or records.
 PROBE = r"""
 part() { printf '\n@@%s\n' "$1"; }
 api() { curl -fsS -m 10 -H "Authorization: Bearer $token" "http://127.0.0.1:8182$1"; }
@@ -60,6 +65,7 @@ part machine; uname -m
 part dev_mode; cat /media/fat/fogcast/dev-mode.json 2>/dev/null
 part target_id; cat /media/fat/fogcast/target-id
 part kit_sw; basename "$(readlink -f /run/fogcast/software/current)"
+part agent_token; printf '%s\n' "$token"
 part health; api /v1/health
 part status; api /v1/status
 part lease; api /v1/kit/lease
@@ -245,6 +251,180 @@ def renew(board: dict) -> str:
     return ", ".join(_update_record(board, old, {key: seen[key] for key in STATE_KEYS}))
 
 
+def _valid_agent_token(value: str | None) -> str | None:
+    """Return a 64-char lowercase hex agent token, or None."""
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned if SHA256_RE.fullmatch(cleaned) else None
+
+
+def _public_target(entry: dict) -> dict:
+    """Copy a target dict without agent or read-only agent_configured fields."""
+    return {k: v for k, v in entry.items() if k not in ("agent", "agent_configured")}
+
+
+def _fogcast_diag(message: str, token: str | None = None) -> None:
+    """Print a non-secret FogCast diagnostic line."""
+    if token and token in message:
+        message = message.replace(token, "<redacted>")
+    print(f"kit_join: {message}", flush=True)
+
+
+def _plan_fogcast_targets(
+    existing: list[dict],
+    target_id: str,
+    name: str,
+    target_address: str,
+    token: str | None,
+) -> tuple[list[dict] | None, str | None]:
+    """Compute the updated FogCast targets list, or None if no PATCH is needed.
+
+    Returns (updated_targets, skip_reason).
+    """
+    idx_id = next((i for i, e in enumerate(existing) if isinstance(e, dict) and e.get("target_id") == target_id), None)
+    idx_name = next((i for i, e in enumerate(existing) if isinstance(e, dict) and e.get("name") == name), None)
+
+    if idx_id is not None:
+        entry = existing[idx_id]
+        needs_token = entry.get("agent_configured") is False
+        matches = (
+            entry.get("name") == name
+            and entry.get("address") == target_address
+            and entry.get("enabled") is True
+            and not needs_token
+            and (idx_name is None or idx_name == idx_id)
+        )
+        if matches:
+            return None, None
+        if needs_token and not token:
+            return None, "fogcast target add skipped: missing or invalid agent token"
+        updated = {
+            **_public_target(entry),
+            "name": name,
+            "target_id": target_id,
+            "address": target_address,
+            "enabled": True,
+        }
+        if needs_token and token:
+            updated["agent"] = token
+        new_targets = []
+        for i, item in enumerate(existing):
+            if not isinstance(item, dict):
+                continue
+            if i == idx_id:
+                new_targets.append(updated)
+            elif i == idx_name:
+                continue  # Drop stale entry with the same name to avoid a duplicate-name rejection.
+            else:
+                new_targets.append(_public_target(item))
+        return new_targets, None
+
+    if not token:
+        return None, "fogcast target add skipped: missing or invalid agent token"
+
+    if idx_name is not None:
+        entry = existing[idx_name]
+        updated = {
+            **_public_target(entry),
+            "name": name,
+            "target_id": target_id,
+            "address": target_address,
+            "enabled": True,
+            "agent": token,
+        }
+        new_targets = [
+            updated if i == idx_name else _public_target(item)
+            for i, item in enumerate(existing)
+            if isinstance(item, dict)
+        ]
+        return new_targets, None
+
+    new_targets = [_public_target(item) for item in existing if isinstance(item, dict)]
+    new_targets.append({
+        "name": name,
+        "target_id": target_id,
+        "address": target_address,
+        "enabled": True,
+        "agent": token,
+    })
+    return new_targets, None
+
+
+def _fogcast_request(
+    url: str,
+    open_url,
+    timeout: float,
+    valid_token: str | None,
+    *,
+    method: str = "GET",
+    payload: bytes | None = None,
+) -> bytes | None:
+    """Perform a FogCast settings HTTP request, printing a non-secret diagnostic on error."""
+    headers = {"Accept": "application/json"}
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=payload, headers=headers, method=method)
+    try:
+        with open_url(req, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as error:
+        _fogcast_diag(f"fogcast target add failed: HTTP {error.code}", valid_token)
+    except TimeoutError:
+        _fogcast_diag("fogcast target add failed: timeout", valid_token)
+    except urllib.error.URLError as error:
+        reason = error.reason
+        detail = type(reason).__name__ if isinstance(reason, BaseException) else str(reason)
+        _fogcast_diag(f"fogcast target add failed: {detail}", valid_token)
+    except (OSError, http.client.HTTPException) as error:
+        _fogcast_diag(f"fogcast target add failed: {type(error).__name__}", valid_token)
+    return None
+
+
+def ensure_fogcast_target(
+    target_id: str,
+    name: str,
+    address: str,
+    token: str | None,
+    *,
+    settings_url: str | None = None,
+    opener=None,
+    timeout: float = FOGCAST_TIMEOUT_SECONDS,
+) -> bool:
+    """Best-effort registration of a joined DE25 kit in the local FogCast host."""
+    url = settings_url or os.environ.get("FOGCAST_SETTINGS_URL") or DEFAULT_FOGCAST_SETTINGS_URL
+    open_url = opener or urllib.request.urlopen
+    valid_token = _valid_agent_token(token)
+    target_address = address if "://" in address else f"http://{address}:8182"
+
+    raw = _fogcast_request(url, open_url, timeout, valid_token, method="GET")
+    if raw is None:
+        return False
+    try:
+        settings = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        _fogcast_diag("fogcast target add failed: invalid JSON", valid_token)
+        return False
+
+    if not isinstance(settings, dict) or not isinstance(settings.get("targets"), list):
+        _fogcast_diag("fogcast target add failed: unexpected settings response", valid_token)
+        return False
+
+    new_targets, skip_reason = _plan_fogcast_targets(
+        settings["targets"], target_id, name, target_address, valid_token
+    )
+    if skip_reason:
+        _fogcast_diag(skip_reason, valid_token)
+        return False
+    if new_targets is None:
+        return True
+
+    payload = json.dumps({"targets": new_targets}).encode("utf-8")
+    return _fogcast_request(
+        url, open_url, timeout, valid_token, method="PATCH", payload=payload
+    ) is not None
+
+
 def join(target_id: str, address: str, old: dict | None) -> str:
     """Add or refresh one kit. Returns what changed, or ""."""
     seen = read_state(probe(address), target_id)
@@ -261,14 +441,17 @@ def join(target_id: str, address: str, old: dict | None) -> str:
         raise Unusable(f"the short name {short} is taken")
 
     fds = []
+    token = None
     try:
         for lock in board["locks"]:
             lock.parent.mkdir(parents=True, exist_ok=True)
             fds.append(os.open(lock, os.O_RDWR | os.O_CREAT, 0o664))
             fcntl.flock(fds[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
         # A job may have come and gone since the kit was read.
-        if read_state(probe(address), target_id) != seen:
+        parts = probe(address)
+        if read_state(parts, target_id) != seen:
             raise Unusable("it changed while it was read")
+        token = _valid_agent_token(parts.get("agent_token"))
         now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         status = board["status"]
         heading = pool._last_heading(status) if status.is_file() else ""
@@ -285,19 +468,23 @@ def join(target_id: str, address: str, old: dict | None) -> str:
             address=address, mac=mac, capabilities=["ssh"],
             joined={"mac": mac, "since": old["joined"].get("since") if old else now})
         if heading and free:
-            return "refreshed " + ", ".join(changed) if changed else ""
-        # The pool uses the kit as soon as this says FREE, so it comes last.
-        line = f"\n## {board['free_marker']} — {board['kit_id']}; {'back in its recorded state' if heading else 'joined'} {now}.\n"
-        if status.is_file():
-            pool._append_status(status, line)
+            outcome = "refreshed " + ", ".join(changed) if changed else ""
         else:
-            _write(status, f"# DE25 kit {short} at {address}, joined by kit_join.py\n{line}")
-        return "is free again" if heading else "joined the pool"
+            # The pool uses the kit as soon as this says FREE, so it comes last.
+            line = f"\n## {board['free_marker']} — {board['kit_id']}; {'back in its recorded state' if heading else 'joined'} {now}.\n"
+            if status.is_file():
+                pool._append_status(status, line)
+            else:
+                _write(status, f"# DE25 kit {short} at {address}, joined by kit_join.py\n{line}")
+            outcome = "is free again" if heading else "joined the pool"
     except BlockingIOError as error:
         raise Unusable("a job has it") from error
     finally:
         for fd in reversed(fds):
             os.close(fd)
+
+    ensure_fogcast_target(target_id, board["kit_id"], address, token)
+    return outcome
 
 
 def run(found: dict[str, str]) -> int:
