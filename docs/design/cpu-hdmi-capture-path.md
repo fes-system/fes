@@ -59,6 +59,14 @@ flowchart LR
    - `LinuxDe25Menu::PollScanout` (`src/native/linux/de25_menu.cpp`) calls `Refresh(deadline)` (`FES_DE25_DMA_POLL` ioctl only), bypassing per-poll GP `ReadInfo` mailbox transactions while still updating `MenuDisplayInfo`.
    - `Hardware::PresentMenuSlotPaced` (`src/native/hardware.cpp`) shares `PresentMenuSlotInternal` with `PresentMenuSlot`, parameterizing poll sleep (`poll_us` clamped to `10..5000` us, default `100` us) and using `PollScanout`.
 
+5. **Direct frames (`FVD1`)**:
+   - A core that keeps a 1280x720 true-colour picture of its own doesn't send it through the 2 MiB slots, which hold at most `800 x 600`. The picture stays where the core draws it, and the slot carries only a trailer that says where that is. The CPU copies it 1:1 to scanout, with the Tenfoot overlay over it; scaling, CRT effects and rotation don't apply.
+   - Trailer: word `[0]` the sequence, committed last; word `[1]` and the progress words `[6..7]` zero; word `[4]` the magic `0x31445646` (`FVD1`); word `[12]` the picture's byte offset in the window; word `[13]` its stride in bytes; word `[14]` `(720 << 16) | 1280`; word `[15]` zero.
+   - The pixels are `BGRX8888`. The whole picture lies in window offsets `0x08000000-0x0FFFFFFF`, and offset and stride are multiples of 64 bytes. A trailer that breaks any of this is ignored. `fes.fabric.de25-ata-paged` keeps its page at the start of the same range, so a core with both puts its picture above that page.
+   - The core commits a trailer to the next slot whenever the picture may have changed, at most once per shown frame. A still picture needs none. For a page flip it commits the new offset. It may draw into a picture that is being copied; that tears as it would on a graphics card.
+   - Captured frames and direct frames share the slots and one rising sequence, so a core switches between them by what it commits next.
+   - `raw` network captures return the picture as `fvd1`. Linux and standalone FesOS cores have this path; PR-shell personas on FesOS don't. Kit software from before it ignores the magic and keeps the last captured picture.
+
 ### Worker Threading, Lifecycle Ownership, and CLI / Protocol 2 Control
 
 - **CPU affinity & scheduling**:

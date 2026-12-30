@@ -3,7 +3,7 @@
 `fes.simple-computer` 1.0 packages can declare required `fes.memory.hps-ddr`
 1.0 (capability bit 8) and `fes.video.session-display` 1.0 (bit 9);
 `fes.computer` 1.0 packages use bits 12 and 13, and `fes.application` 1.0
-machines, such as the Coleco native shell, use bits 8 and 11. The display
+machines use bits 8 and 11. The display
 requires DDR and the ABI's existing fixed video interface. These capabilities do not change the
 ABI version, tag, transport, keyboard or media contracts of packages that omit
 them. A declared operational capability must be required at exactly version

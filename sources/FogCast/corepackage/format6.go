@@ -8,15 +8,15 @@ import (
 )
 
 const (
-	MaxMediaSlots          = 8
-	MaxMediaSlotBytes      = 943_718_400 // matches PceCDMaxBytes
-	MaxMediaSlotExtensions = 32
-	MaxFirmwareSlots       = 8
-	MaxFirmwareFiles       = 8
-	MaxFirmwareExtensions  = 16
-	MaxFirmwareCandidates  = 8
-	MaxFirmwareSizes       = 8
-	MaxFirmwareFileBytes   = 16 << 20
+	MaxMediaSlots           = 8
+	MaxMediaSlotBytes       = 943_718_400 // matches PceCDMaxBytes
+	MaxMediaSlotExtensions  = 32
+	MaxFirmwareSlots        = 8
+	MaxFirmwareFiles        = 8
+	MaxFirmwareExtensions   = 16
+	MaxFirmwareCandidates   = 8
+	MaxFirmwareSizes        = 8
+	MaxFirmwareFileBytes    = 16 << 20
 	MaxFirmwareCandidateLen = 128
 )
 
@@ -31,7 +31,7 @@ var (
 	firmwareFileOpt   = []string{"candidates"}
 	validMediaKinds   = map[string]bool{"cartridge": true, "disk": true, "floppy": true, "hard_disk": true, "disc": true, "cassette": true, "romset": true}
 	validMediaTrans   = map[string]bool{"rom-load": true, "removable": true, "block": true, "mister-ioctl": true, "mister-sd": true}
-	validFWDeliveries = map[string]bool{"rom-link": true, "rom-load": true, "mister-ioctl": true, "mister-neogeo-pack": true, "mister-snes-chip": true}
+	validFWDeliveries = map[string]bool{"rom-link": true, "rom-load": true, "mister-ioctl": true, "mister-neogeo-pack": true, "mister-snes-chip": true, "mister-snes-chip-optional": true}
 )
 
 // MediaDeclaration declares a format-6 core's media slots (ADR 0016).

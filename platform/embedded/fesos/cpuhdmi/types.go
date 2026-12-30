@@ -184,6 +184,8 @@ const (
 	FormatRGB565
 	FormatIndex8
 	FormatBGR888
+	// FormatDirect is copied as it is; the scaler never sees it.
+	FormatDirect
 )
 
 func CaptureStrideWords(format CaptureFormat) uint64 {
@@ -232,6 +234,8 @@ func CaptureFormatFromMagic(magic uint32) (CaptureFormat, bool) {
 		return FormatRGB565, true
 	case CaptureMagicIndex8:
 		return FormatIndex8, true
+	case CaptureMagicDirect:
+		return FormatDirect, true
 	default:
 		return FormatBGRX8888, false
 	}
@@ -246,6 +250,8 @@ func CaptureFormatName(format CaptureFormat) string {
 		return "fvi1"
 	case FormatRGB565:
 		return "fv56"
+	case FormatDirect:
+		return "fvd1"
 	default:
 		return "fvc1"
 	}
@@ -435,6 +441,9 @@ type ScanoutInfo struct {
 type Mapping struct {
 	CaptureSlots [CaptureSlotCount]uintptr
 	ScanoutSlots [ScanoutSlotCount]uintptr
+	// DirectFrames is window offset DirectWindowOffset, or 0 where a backend
+	// has no direct frames.
+	DirectFrames uintptr
 }
 
 // Backend abstracts memory access, display scanout flips, and GP crop controls

@@ -1013,28 +1013,6 @@ func TestSessionLifecycleAndFailures(t *testing.T) {
 			},
 		},
 		{
-			id:      "coleco",
-			coreID:  "fes.coleco",
-			system:  "coleco",
-			hwID:    0xc003000d,
-			abiTag:  rag.FesApplicationABITag,
-			wantABI: rag.FesApplicationABIID,
-			caps: uint32(rag.FesApplicationCapabilityVideoFixed720p60 |
-				rag.FesApplicationCapabilityMediaBlob |
-				rag.FesApplicationCapabilityMediaBlobStream |
-				rag.FesApplicationCapabilityAudioPcmS16Stereo48k |
-				rag.FesApplicationCapabilityGamepadPorts |
-				rag.FesApplicationCapabilityKeypadPorts),
-			wantIfaces: []string{
-				rag.FesApplicationInterfaceVideoFixed720p60ID,
-				rag.FesApplicationInterfaceMediaBlobID,
-				rag.FesApplicationInterfaceMediaBlobStreamID,
-				rag.FesApplicationInterfaceAudioPcmS16Stereo48kID,
-				rag.FesApplicationInterfaceGamepadPortsID,
-				rag.FesApplicationInterfaceKeypadPortsID,
-			},
-		},
-		{
 			id:      "sms",
 			coreID:  "fes.sms",
 			system:  "sms",

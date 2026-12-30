@@ -71,6 +71,25 @@ func (a *App) HandlePlayHIDScancode(name string, usage uint8, down bool, now tim
 	return a.handlePlayHIDScancode(-1, name, usage, down, now)
 }
 
+// Use the source's physical keys before guest remapping. Suppress repeats
+// until the matching F12 release, even if the modifiers come up first.
+func (a *App) playProgrammingShortcut(source int, name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	held := func(key string) bool {
+		k := physicalPlayKey{source: source, key: key}
+		return a.playKeyHeld[k] && !a.playKeySuppressed[k]
+	}
+	if !(held("hid:e0") || held("hid:e4") || held("ctrl")) || !(held("hid:e2") || held("hid:e6") || held("alt")) || !a.toggleRunningProgrammingLocked() {
+		return false
+	}
+	if a.playKeySuppressed == nil {
+		a.playKeySuppressed = make(map[physicalPlayKey]bool)
+	}
+	a.playKeySuppressed[physicalPlayKey{source: source, key: playHeldKey(name, hidKeyboardF12)}] = true
+	return true
+}
+
 // source identifies a physical keyboard: SDL instance ID or native evdev fd.
 // Legacy callers without a device identity use -1.
 func (a *App) handlePlayHIDScancode(source int, name string, usage uint8, down bool, now time.Time) bool {
@@ -94,6 +113,9 @@ func (a *App) handlePlayHIDScancode(source int, name string, usage uint8, down b
 		return true
 	}
 	if a.consumePlayEscape(name) {
+		return true
+	}
+	if usage == hidKeyboardF12 && down && a.playProgrammingShortcut(source, name) {
 		return true
 	}
 	if mediaSelectorKey(name, usage) {

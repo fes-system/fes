@@ -195,7 +195,6 @@ RULES = [
     ('sources/FogCast/cmd/fes-kit-bundle/**', 'overlay', 'host:fes-kit-bundle'),
     ('sources/FogCast/cmd/target-image-lock/**', 'overlay', 'host:target-image-lock'),
     # Built on request but not installed by the kit image or software bundle.
-    ('sources/FogCast/cmd/fes-parts/**', 'none', None),
     ('sources/FogCast/cmd/fes-catalog-publish/**', 'none', None),
     # Regenerates the committed licenses/kit-software-notices.txt; the bundle
     # ships that file, which the FogCast rule below classifies.

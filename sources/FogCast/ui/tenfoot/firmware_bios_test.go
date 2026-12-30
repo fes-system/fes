@@ -1,0 +1,244 @@
+package tenfoot
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+)
+
+// biosHost is an FES with a Neo Geo and an N64 that keeps the BIOS files it
+// is given.
+type biosHost struct {
+	mu      sync.Mutex
+	files   []hostclient.BIOSFile
+	reading bool
+	added   []string
+}
+
+func (h *biosHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/v1/library/settings":
+		_ = json.NewEncoder(w).Encode(map[string]any{"selected_target": "kit", "targets": []map[string]any{{"name": "kit"}}})
+	case "GET /api/v1/library/firmware/bundled":
+		_ = json.NewEncoder(w).Encode(map[string]any{"firmware": []any{}})
+	case "GET /api/v1/library/bios":
+		_ = json.NewEncoder(w).Encode(hostclient.BIOSFiles{Files: h.files, Reading: h.reading})
+	case "PUT /api/v1/library/bios":
+		name := r.URL.Query().Get("name")
+		data, _ := io.ReadAll(r.Body)
+		if len(data) != 2048 {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "WRONG_FILE", "message": "this file is the wrong size"}})
+			return
+		}
+		h.added = append(h.added, strings.Join(r.URL.Query()["core"], ",")+":"+name)
+		for i := range h.files {
+			if h.files[i].ROMID == "ntsc" {
+				h.files[i].Files = []string{"boot.rom"}
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"names": []string{"boot.rom"}})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func biosApp(t *testing.T, host *biosHost) *App {
+	t.Helper()
+	host.files = []hostclient.BIOSFile{
+		{CoreID: "mister.neogeo", Core: "Neo Geo", System: "neogeo", ROMID: "system", Label: "System ROM (MVS or AES)", Names: []string{"sp-s2.sp1", "neo-epo.sp1"}, Files: []string{"sp-s2.sp1"}, Auto: true},
+		{CoreID: "mister.neogeo", Core: "Neo Geo", System: "neogeo", ROMID: "lo", Label: "LO ROM", Names: []string{"000-lo.lo"}, Files: []string{"000-lo.lo"}, Auto: true},
+		{CoreID: "mister.neogeo", Core: "Neo Geo", System: "neogeo", ROMID: "sfix", Label: "SFIX ROM", Names: []string{"sfix.sfix"}, Files: []string{"sfix.sfix"}, Auto: true},
+		{CoreID: "mister.n64", Core: "N64", System: "n64", ROMID: "ntsc", Label: "NTSC boot ROM", Names: []string{"boot.rom", "pif.ntsc.rom"}, Files: []string{}, Auto: true},
+		{CoreID: "mister.n64", Core: "N64", System: "n64", ROMID: "pal", Label: "PAL boot ROM, for PAL games", Names: []string{"boot1.rom", "pif.pal.rom"}, Files: []string{}, Auto: true, Optional: true},
+	}
+	server := httptest.NewServer(host)
+	t.Cleanup(server.Close)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app.SetKitDisplay("fes-kit-native")
+	app.kitHost = true
+	app.coreInfo = coreinfo.FromRecords([]corecatalog.CoreRecord{
+		{Core: corecatalog.CoreV2{CoreID: "mister.neogeo", System: "neogeo", Label: "Neo Geo", ReleaseScope: corecatalog.ReleaseV2}},
+		{Core: corecatalog.CoreV2{CoreID: "mister.n64", System: "n64", Label: "N64", ReleaseScope: corecatalog.ReleaseV2}},
+	})
+	app.ctx = t.Context()
+	return app
+}
+
+func openFirmwareSection(t *testing.T, app *App) {
+	t.Helper()
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	app.openSettingsLocked()
+	app.openSettingsSectionLocked(settingsSectionFirmware)
+}
+
+func pickRow(t *testing.T, app *App, name string) {
+	t.Helper()
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	i := slices.IndexFunc(app.coreLibrary.Files, func(r FirmwarePickerRow) bool { return r.Name == name })
+	if i < 0 {
+		t.Fatalf("no %q in %+v", name, app.coreLibrary.Files)
+	}
+	app.coreLibrary.Index = i
+}
+
+// The N64 row opens, says what is missing, and takes a file picked with the
+// pad alone; the card then shows it.
+func TestSettingsFirmwareAddsAMissingBIOSFile(t *testing.T) {
+	host := &biosHost{}
+	app := biosApp(t, host)
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "BIOS"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, size := range map[string]int{"pifdata.bin": 2048, "readme.txt": 5} {
+		if err := os.WriteFile(filepath.Join(root, "BIOS", name), make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	openFirmwareSection(t, app)
+	waitSnapshot(t, app, func(Snapshot) bool {
+		return settingsRowByID(t, app, "system-bios-neogeo").Value == "Ready  ·  your own BIOS" && settingsRowByID(t, app, "system-bios-n64").Value == "Needs your files"
+	})
+	saveSettingsShot(t, app.Snapshot(), "firmware-page")
+
+	focusSettingsRow(t, app, "system-bios-neogeo", now)
+	app.HandleCommand(CmdSelect, now)
+	card := app.Snapshot().FirmwareCard
+	if !card.Open || card.Content.Title != "The Neo Geo BIOS is ready" || card.Focus != 0 {
+		t.Fatalf("Neo Geo card = %+v", card)
+	}
+	saveSettingsShot(t, app.Snapshot(), "firmware-neogeo-ready")
+	app.HandleCommand(CmdSelect, now)
+	if snap := app.Snapshot(); snap.FirmwareCard.Open || !snap.Settings.Open {
+		t.Fatal("Close must return to Settings")
+	}
+
+	focusSettingsRow(t, app, "system-bios-n64", now)
+	app.HandleCommand(CmdSelect, now)
+	card = app.Snapshot().FirmwareCard
+	if body := strings.Join(card.Content.Body, "\n"); !strings.Contains(body, "NTSC boot ROM: missing (boot.rom or pif.ntsc.rom)") || !strings.Contains(body, "optional") {
+		t.Fatalf("N64 card = %q", body)
+	}
+	if card.Content.buttons()[card.Focus] != firmwareAddFile {
+		t.Fatalf("a missing file must start on Add a file: %+v", card)
+	}
+	saveSettingsShot(t, app.Snapshot(), "firmware-n64-missing")
+	app.HandleCommand(CmdSelect, now)
+	if snap := app.Snapshot(); !snap.CoreLibrary.Open || !strings.Contains(snap.CoreLibrary.Title, "N64") {
+		t.Fatalf("picker = %+v", snap.CoreLibrary)
+	}
+	app.mu.Lock()
+	app.coreLibraryDirLocked(root)
+	app.mu.Unlock()
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.CoreLibrary.Path == root })
+	// The folder opens on its BIOS folder.
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.CoreLibrary.Path == filepath.Join(root, "BIOS") })
+	saveSettingsShot(t, app.Snapshot(), "firmware-pick-file")
+
+	// A refused file says why and stays on the list.
+	pickRow(t, app, "readme.txt")
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.CoreLibrary.Status == "This file is the wrong size" })
+	pickRow(t, app, "pifdata.bin")
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return !s.CoreLibrary.Open && s.FirmwareCard.Open && s.FirmwareCard.Content.Title == "The N64 BIOS is ready"
+	})
+	host.mu.Lock()
+	added := host.added
+	host.mu.Unlock()
+	if !slices.Equal(added, []string{"mister.n64:pifdata.bin"}) {
+		t.Fatalf("added %v", added)
+	}
+	app.HandleCommand(CmdBack, now)
+	if snap := app.Snapshot(); snap.FirmwareCard.Open || !snap.Settings.Open || settingsRowByID(t, app, "system-bios-n64").Value != "Ready  ·  your own BIOS" {
+		t.Fatalf("after adding: %+v", settingsRowByID(t, app, "system-bios-n64"))
+	}
+}
+
+// While FES still reads a slow share, a BIOS is not called missing.
+func TestSettingsFirmwareSaysItIsStillLooking(t *testing.T) {
+	host := &biosHost{reading: true}
+	app := biosApp(t, host)
+	now := time.Now()
+	openFirmwareSection(t, app)
+	waitSnapshot(t, app, func(Snapshot) bool {
+		return settingsRowByID(t, app, "system-bios-n64").Value == "Looking in your folders…"
+	})
+	focusSettingsRow(t, app, "system-bios-n64", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool { return strings.HasPrefix(s.FirmwareCard.Content.Title, "Looking for your N64") })
+}
+
+// Every button of the card works with the d-pad and A, and with a click.
+func TestFirmwareCardButtonsAreAllReachable(t *testing.T) {
+	app := biosApp(t, &biosHost{})
+	now := time.Now()
+	open := func() {
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		app.coreLibrary.Open = false
+		app.firmwareCard = firmwareCardState{Open: true, Family: "amiga", FamilyLabel: "Amiga", CoreID: "fes.amiga", CoreIDs: []string{"fes.amiga"},
+			Content: firmwareCardContent{Title: "The Amiga needs your firmware", Primary: "Close", Secondary: firmwareAddFile, Extra: "Set up system"}}
+	}
+	open()
+	saveSettingsShot(t, app.Snapshot(), "firmware-amiga")
+	app.HandleCommand(CmdRight, now)
+	app.HandleCommand(CmdSelect, now)
+	if snap := app.Snapshot(); !snap.CoreLibrary.Open || !strings.Contains(snap.CoreLibrary.Title, "Amiga") {
+		t.Fatalf("Right, A did not add a file: %+v", snap.CoreLibrary)
+	}
+	app.HandleCommand(CmdBack, now)
+	if snap := app.Snapshot(); snap.CoreLibrary.Open || !snap.FirmwareCard.Open {
+		t.Fatal("B on the list of places must return to the card")
+	}
+	for i := range 3 {
+		open()
+		// The pointer moves first, which switches the prompts to the mouse's.
+		app.PointerMove(app.screen.Width/2, app.screen.Height/2, now)
+		r := firmwareCardButtonRects(app.Snapshot())[i]
+		app.PointerClick(r.X+r.W/2, r.Y+r.H/2, now)
+		app.mu.Lock()
+		card, library, mode := app.firmwareCard.Open, app.coreLibrary.Open, app.coreLibrary.HardwareMode
+		app.mu.Unlock()
+		if card != (i == 1) || library != (i > 0) || library && (mode == biosFileMode) != (i == 1) {
+			t.Fatalf("click on button %d: card %v, library %v %q", i, card, library, mode)
+		}
+	}
+}
+
+// A family is Ready only when every installed model has its file.
+func TestSettingsFirmwareCountsTheModelsThatHaveAFile(t *testing.T) {
+	file := func(core string, names ...string) hostclient.BIOSFile {
+		return hostclient.BIOSFile{CoreID: core, Files: names}
+	}
+	a := &App{settingsFirmware: settingsFirmware{Known: true}}
+	a.biosFiles.List.Files = []hostclient.BIOSFile{file("fes.amiga-600", "a600.rom"), file("fes.amiga-1200")}
+	cores := []string{"fes.amiga-600", "fes.amiga-1200", "fes.amiga-4000"} // the last isn't installed
+	if got := a.settingsFirmwareValueLocked(cores); got != "Ready for 1 of 2 models" {
+		t.Errorf("one of two = %q", got)
+	}
+	a.biosFiles.List.Files[1] = file("fes.amiga-1200", "a1200.rom")
+	if got := a.settingsFirmwareValueLocked(cores); got != "Ready  ·  your own files" {
+		t.Errorf("both = %q", got)
+	}
+}

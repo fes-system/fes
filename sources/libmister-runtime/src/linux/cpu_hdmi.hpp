@@ -19,6 +19,8 @@ struct CpuHdmiMapping {
 	const volatile std::uint32_t* capture_slots[3] = {nullptr, nullptr, nullptr};
 	const volatile std::uint32_t* capture_trailers[3] = {nullptr, nullptr, nullptr};
 	std::uint32_t* scanout_slots[2] = {nullptr, nullptr};
+	// The part of the core's window that a direct frame (FVD1) may lie in.
+	const volatile std::uint32_t* direct_frames = nullptr;
 };
 
 // The session chooses a layout from its admitted DS loader contract.
@@ -79,6 +81,7 @@ enum class CpuHdmiCaptureFormat : std::uint8_t {
 	rgb565 = 1,   // FV56: 16-bit packed RGB565 pixels, 400-word (1600-byte) row stride
 	index8 = 2,   // FVI1: 8-bit VGA DAC indices, 200-word (800-byte) stride + 1 KiB LUT
 	bgr888 = 3,  // FV24: packed BGR triples, 600-word (2400-byte) row stride
+	direct = 4,  // FVD1: 1280x720 BGRX, read where the core keeps it; the scaler never sees it
 };
 
 // L1-line-buffered nearest/bilinear scaler from FVC1/FV56/FVI1/FV24 capture
@@ -131,6 +134,7 @@ public:
 	// so a shape wider than 16:9 is shown at 16:9.
 	static unsigned PictureWidthForShape(unsigned arx, unsigned ary);
 	void SetPictureWidth(unsigned width);
+	unsigned PictureWidth() const { return picture_width_; }
 	// Whether the picture fits the 960 columns that cropped scanout packs.
 	bool FitsCrop() const { return picture_width_ <= kPictureWidth; }
 
@@ -140,6 +144,9 @@ public:
 		std::uint32_t* dst, unsigned dst_stride_words,
 		unsigned oy_begin, unsigned oy_end);
 	static void FillCroppedBlack(std::uint32_t* dst);
+	// Copies a picture that already has the output's size, with the overlay over it.
+	void CopyFullFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+		std::uint32_t* dst, const CpuHdmiOverlayView* overlay);
 
 	// Turns a whole captured frame into `out`, bgrx8888 with no gap between its
 	// rows. A quarter turn swaps the width and the height. Not for none.

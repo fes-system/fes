@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,6 +42,7 @@ func TestABIOSFolderBesideTheGamesFolderServesEverySystem(t *testing.T) {
 	writePSXBIOS(t, filepath.Join(bios, "PSX", "scph5500.bin"), "3.0 09/09/96 J")
 	writePSXBIOS(t, filepath.Join(bios, "PSX", "scph5501.bin"), "3.0 11/18/96 A")
 	writeSized(t, filepath.Join(bios, "PSX", "notes.txt"), 10)
+	writeSized(t, filepath.Join(bios, "MAME devices", "qsound.zip"), 100)
 	elsewhere := t.TempDir() // the Neo Geo games on the card
 	s := &Service{roots: []catalog.Root{
 		{ID: "psx", System: protocol.PsxPlatform, Path: filepath.Join(games, "Sony PlayStation")},
@@ -51,6 +53,9 @@ func TestABIOSFolderBesideTheGamesFolderServesEverySystem(t *testing.T) {
 	}
 	if got := s.psxBIOSFile(); got != filepath.Join(bios, "PSX", "scph5501.bin") {
 		t.Fatalf("psxBIOSFile = %q, want the American one", got)
+	}
+	if got := s.arcadeBIOSFolders(); !slices.Equal(got, []string{filepath.Join(bios, "MAME devices"), bios}) {
+		t.Fatalf("arcadeBIOSFolders = %q", got)
 	}
 	sizes := s.SystemBIOSFileSizes()
 	if !slices.Equal(sizes["c64"], []int64{20480}) || !slices.Equal(sizes[protocol.PsxPlatform], []int64{10, 512 << 10}) {
@@ -205,5 +210,17 @@ func TestABIOSOnAShareIsChosenFromItsListing(t *testing.T) {
 	}
 	if got := sizedBIOSFiles(dir, []int64{5}); !slices.Equal(got, []string{dir + "/notes.txt"}) {
 		t.Fatalf("sized files = %q", got)
+	}
+}
+
+// A share whose server is off holds up the games that lack firmware together,
+// until sharedBIOSLaunchWait after its read began.
+func TestAGameWaitsForAShareThatDoesNotAnswerOnlyOnce(t *testing.T) {
+	s := &Service{}
+	s.shareBIOSFolders.reading = make(chan struct{})
+	s.shareBIOSFolders.began = time.Now().Add(-sharedBIOSLaunchWait)
+	start := time.Now()
+	if s.awaitShareBIOS(context.Background()) || time.Since(start) > time.Second {
+		t.Fatalf("waited %v", time.Since(start))
 	}
 }

@@ -25,7 +25,7 @@ func TestPrepareLocalCoreEntry(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(CoreEntry{GameID: "fpga-game", PackageID: pkg, CoreID: "fes.sms"})
 	}))
 	defer server.Close()
-	entry, err := NewClient(server.URL, server.Client()).PrepareLocalCoreEntry(context.Background(), []string{pkg}, "sms-game")
+	entry, err := NewClient(server.URL, server.Client()).PrepareLocalCoreEntry(context.Background(), []string{pkg}, "sms-game", false)
 	if err != nil || entry.GameID != "fpga-game" {
 		t.Fatalf("entry=%+v err=%v", entry, err)
 	}
@@ -36,7 +36,7 @@ func TestPrepareLocalCoreEntryNeedsAPackage(t *testing.T) {
 		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 	}))
 	defer server.Close()
-	if _, err := NewClient(server.URL, server.Client()).PrepareLocalCoreEntry(context.Background(), nil, "sms-game"); err == nil {
+	if _, err := NewClient(server.URL, server.Client()).PrepareLocalCoreEntry(context.Background(), nil, "sms-game", false); err == nil {
 		t.Fatal("asked the host for a cartridge entry without a package")
 	}
 }
@@ -47,7 +47,7 @@ func TestPrepareLocalCoreEntryRefusesAnotherPackage(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(CoreEntry{GameID: "fpga-game", PackageID: strings.Repeat("b", 64), CoreID: "mister.nes"})
 	}))
 	defer server.Close()
-	if _, err := NewClient(server.URL, server.Client()).PrepareLocalCoreEntry(context.Background(), []string{pkg}, "nes-game"); err == nil {
+	if _, err := NewClient(server.URL, server.Client()).PrepareLocalCoreEntry(context.Background(), []string{pkg}, "nes-game", false); err == nil {
 		t.Fatal("accepted an entry for another package")
 	}
 }

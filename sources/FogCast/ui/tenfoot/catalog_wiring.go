@@ -321,28 +321,9 @@ func (a *App) configureCatalogService(opts Options) {
 	}
 
 	a.SetCatalogService(adapter)
-	backfillCtx, stopBackfill := context.WithTimeout(context.Background(), coreInfoBackfillTimeout)
+	stopBackfill := func() {}
 	if a.coreInfo != nil {
-		// Record entries for cores installed before entries were kept, so
-		// release scope is right without first opening the catalog room.
-		// A kit host's inventory is set up after this, and either listing
-		// can fail while the target starts, so retry until it answers.
-		kitHost := opts.KitHost
-		go func() {
-			defer stopBackfill()
-			for {
-				installed, platform, err := a.installedCoresForCoreInfo(backfillCtx, adapter, kitHost)
-				if err == nil {
-					adapter.RecordInstalledCores(backfillCtx, installed, platform)
-					return
-				}
-				select {
-				case <-backfillCtx.Done():
-					return
-				case <-time.After(coreInfoBackfillRetry):
-				}
-			}
-		}()
+		stopBackfill = a.startCoreInfoBackfill(adapter, opts.KitHost)
 	}
 	sourcesSvc := &catalogSourcesAdapter{
 		mgr:         mgr,
@@ -886,6 +867,36 @@ const (
 	coreInfoBackfillTimeout = 5 * time.Minute
 	coreInfoBackfillRetry   = 5 * time.Second
 )
+
+// startCoreInfoBackfill records, in the background, entries for cores
+// installed before entries were kept, so release scope is right without first
+// opening the catalog room. A kit host's inventory is set up after this, and
+// either listing can fail while the target starts, so it retries until it
+// answers. The returned stop waits for the last write.
+func (a *App) startCoreInfoBackfill(adapter *catalogmanager.RoomsAdapter, kitHost bool) (stop func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), coreInfoBackfillTimeout)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		for {
+			installed, platform, err := a.installedCoresForCoreInfo(ctx, adapter, kitHost)
+			if err == nil {
+				adapter.RecordInstalledCores(ctx, installed, platform)
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(coreInfoBackfillRetry):
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
 
 // installedCoresForCoreInfo lists installed cores (core id to package id)
 // and the target platform. A kit host reads its own inventory and leaves the

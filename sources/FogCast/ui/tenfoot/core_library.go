@@ -65,6 +65,9 @@ type coreLibraryState struct {
 	// Shelf is a computer's disk shelf (Atari ST or PC/XT), shown when
 	// HardwareMode is "disk-shelf".
 	Shelf diskShelfState
+	// BIOSCores are the cores a BIOS file is being picked for, when
+	// HardwareMode is biosFileMode.
+	BIOSCores []string
 }
 
 func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
@@ -190,7 +193,9 @@ func (a *App) coreLibrarySnapshotLocked() FirmwarePickerSnapshot {
 	if s.Ref != nil {
 		title = "Set up " + a.coreInfo.Name(s.Ref.CoreID, s.Label)
 	}
-	if s.PickID != "" {
+	if s.HardwareMode == biosFileMode {
+		title = "Add a file for the " + s.Label
+	} else if s.PickID != "" {
 		if strings.HasPrefix(s.PickID, "media:") && s.Setup != nil {
 			if cap, ok := findSetupMediaCap(s.Setup.Capabilities.Media, s.PickID); ok {
 				title = "Choose " + mediaCapabilitySlotLabel(cap)
@@ -409,6 +414,16 @@ func (a *App) handleCoreLibraryLocked(cmd Command) {
 		if cmd == CmdBack && s.HardwareMode == "disk-shelf" && a.diskShelfBackLocked() {
 			return
 		}
+		if s.HardwareMode == biosFileMode {
+			// Up a folder, and from the list of places back to the card.
+			if cmd == CmdBack && s.Path != "" && len(s.Files) > 0 && s.Files[0].Kind == firmwarePickerKindParent {
+				a.coreLibraryDirLocked(s.Files[0].Path)
+				return
+			}
+			s.Open = false
+			s.Gen++
+			return
+		}
 		if s.PickID != "" {
 			s.PickID = ""
 			s.Files = nil
@@ -602,6 +617,10 @@ func (a *App) coreLibraryDirLocked(path string) {
 		a.loadDrivePickerDirLocked(path, "core")
 		return
 	}
+	if a.coreLibrary.HardwareMode == biosFileMode {
+		a.openBIOSFolderLocked(path)
+		return
+	}
 	rows, err := listFirmwarePickerDir(path)
 	if err != nil {
 		a.coreLibrary.Status = err.Error()
@@ -635,6 +654,10 @@ func (a *App) submitCoreLibraryOSKLocked() {
 }
 func (a *App) importCoreLibraryFileLocked(path string) {
 	s := &a.coreLibrary
+	if s.HardwareMode == biosFileMode {
+		a.addBIOSFileLocked(path)
+		return
+	}
 	if s.HardwareMode == "system-media" {
 		a.importSystemMediaLocked(path)
 		return

@@ -488,7 +488,15 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 	status = snap.padHint(status)
 	kitName := strings.TrimSpace(snap.Settings.KitName)
 	kitW := 0
-	if kitName != "" {
+	if work := snap.Background.Line; work != "" {
+		blocksW := backgroundBlocksWidth(s)
+		kitW = retroMeasure(work, bodySize, pal.bodyFace) + blocksW + 16*s
+		x := lay.Footer.X + lay.Footer.W - kitW + 8*s
+		off := pal.textLight
+		off.A = 80
+		drawBackgroundBlocks(dev, x, lay.Footer.Y+(lay.Footer.H-4*s)/2, s, snap.Background.Lit, pal.textLight, off)
+		drawRetroLine(dev, labels, used, "", x+blocksW, lay.Footer.Y+2*s, kitW-blocksW-8*s, bodySize, pal.bodyFace, pal.textLight, work)
+	} else if kitName != "" {
 		kitW = retroMeasure(kitName, titleSize, pal.titleFace) + 16*s
 		drawRetroLine(dev, labels, used, "", lay.Footer.X+lay.Footer.W-kitW+8*s, lay.Footer.Y+(lay.Footer.H-8*s)/2, kitW-8*s, titleSize, pal.titleFace, pal.headerInk(), kitName)
 	}

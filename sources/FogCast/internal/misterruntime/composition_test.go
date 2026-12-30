@@ -32,47 +32,6 @@ func compositionResponse(t *testing.T) (Protocol2Response, expansion.Composition
 	return r, c
 }
 
-func TestColecoComposedStatusRequiresMatchingOptionalBus(t *testing.T) {
-	response, _ := compositionResponse(t)
-	response.ActivePackage.Descriptor.ABI.ID = "fes.application"
-	response.ActivePackage.Observed.ABI.ID = "fes.application"
-	response.Capabilities.ABIs[0].ID = "fes.application"
-	response.ActivePackage.Descriptor.Interfaces[2].ID = "fes.expansion.coleco-bus"
-	if !validProtocol2Response(response) {
-		t.Fatal("Coleco composition rejected")
-	}
-	response.ActivePackage.Descriptor.Interfaces[2].ID = "fes.expansion.zx81-bus"
-	if validProtocol2Response(response) {
-		t.Fatal("Coleco composition accepted with ZX81 socket")
-	}
-	response.ActivePackage.Descriptor.Interfaces[2].ID = "fes.expansion.coleco-bus"
-	response.ActivePackage.Descriptor.Interfaces = append(response.ActivePackage.Descriptor.Interfaces,
-		corepackage.Interface{ID: "fes.expansion.zx81-bus", Major: 1, Minor: 0, Required: false})
-	if validProtocol2Response(response) {
-		t.Fatal("Coleco composition accepted with both sockets")
-	}
-}
-
-func TestColecoV2ComposedStatusRequiresVersionedSocket(t *testing.T) {
-	response, _ := compositionResponse(t)
-	response.ActivePackage.Descriptor.ABI.ID = "fes.application"
-	response.ActivePackage.Observed.ABI.ID = "fes.application"
-	response.Capabilities.ABIs[0].ID = "fes.application"
-	interfaceV2 := &response.ActivePackage.Descriptor.Interfaces[2]
-	interfaceV2.ID, interfaceV2.Major = "fes.expansion.coleco-bus", 2
-	if !validProtocol2Response(response) {
-		t.Fatal("Coleco v2 composition rejected")
-	}
-	interfaceV2.Major = 1
-	if !validProtocol2Response(response) {
-		t.Fatal("existing Coleco v1 composition rejected")
-	}
-	interfaceV2.Major = 3
-	if validProtocol2Response(response) {
-		t.Fatal("unsupported Coleco socket version accepted")
-	}
-}
-
 func TestZX81V2ComposedStatusRequiresVersionedSocket(t *testing.T) {
 	response, _ := compositionResponse(t)
 	bus := &response.ActivePackage.Descriptor.Interfaces[2]

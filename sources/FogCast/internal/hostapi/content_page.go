@@ -634,6 +634,9 @@ func (p *ContentPage) upload(w http.ResponseWriter, r *http.Request) {
 	if query.Get("system") == string(protocol.ArcadePlatform) && !catalog.IsArcadeGame(name) {
 		result["note"] = name + " is not a game FES knows, so it will not be listed on its own. " +
 			"Add the .mra file of a game that uses it."
+		if catalog.IsArcadeDeviceZIP(name) {
+			result["note"] = name + " is not a game: it holds a sound chip's ROM that some games need, and is used with them."
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }

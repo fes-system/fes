@@ -548,7 +548,7 @@ static Error ParseFirmware(const toml::table& root, CoreFirmwareDeclaration* fir
 	if (slots_val == nullptr || !slots_val->is_array()) return Invalid("firmware.slots must be an array");
 	const auto& slots = slots_val->as_array(std::nothrow);
 	if (slots.empty() || slots.size() > 8) return Invalid("firmware.slots must contain 1 through 8 slots");
-	static const std::set<std::string> kDeliveries = {"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack", "mister-snes-chip"};
+	static const std::set<std::string> kDeliveries = {"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack", "mister-snes-chip", "mister-snes-chip-optional"};
 	std::set<std::string> seen_slots;
 	for (const toml::value& item : slots) {
 		if (!item.is_table()) return Invalid("firmware slot must be a table");
@@ -1221,22 +1221,9 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 			return CompatibilityError(ErrorCode::unsupported_interface, "incomplete MiSTer cartridge contract");
 		return {};
 	}
-	unsigned video_socket_count = 0;
-	bool native_pixels_socket = false;
-	for (const auto& interface : descriptor.interfaces) {
-		if (interface.id == "fes.fabric.video.raster-rgb888" ||
-			interface.id == "fes.fabric.video.native-pixels") {
-			++video_socket_count;
-			native_pixels_socket |= interface.id == "fes.fabric.video.native-pixels";
-		}
-	}
-	if (video_socket_count > 1)
-		return CompatibilityError(ErrorCode::unsupported_interface,
-			"video fabric socket declarations must be unique");
-	if (native_pixels_socket && (descriptor.abi.id != FesApplicationABIID ||
-		descriptor.abi.major != 1 || !ColecoVideoShell(descriptor)))
-		return CompatibilityError(ErrorCode::unsupported_interface,
-			"native video fabric socket requires a Coleco application shell");
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == "fes.fabric.video.native-pixels")
+			return CompatibilityError(ErrorCode::unsupported_interface, "native video fabric socket is not supported");
 	// Linked cartridges arrive in CRAM and have no later media commit. These
 	// mailbox contracts keep Start reset-held, so accepting them would publish
 	// a running session whose core never executes. Firmware ROMs may still use
@@ -1259,7 +1246,6 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				"unsupported FES application ABI or system declaration");
 		bool video = false, blob = false, stream = false, menu = false, blitter = false, ddr = false, audio = false;
 		bool gamepad = false, ports = false, keypad = false, display = false, plane = false;
-		bool video_socket = false, coleco_bus = false;
 		for (const auto& interface : descriptor.interfaces) {
 			if (interface.id == kDisplayPlaneInterfaceID) {
 				if (!interface.required || interface.major != 1 || interface.minor != 0)
@@ -1267,15 +1253,8 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				plane = true;
 				continue;
 			}
-			if (interface.id == "fes.fabric.video.raster-rgb888" ||
-				interface.id == "fes.fabric.video.native-pixels") {
-				if (interface.required || interface.major != 1 || interface.minor != 0)
-					return CompatibilityError(ErrorCode::unsupported_interface, "video fabric socket must be optional at version 1.0");
-				video_socket = true;
-				continue;
-			}
-			if (interface.id == "fes.expansion.coleco-bus" && interface.major == 2 &&
-				interface.minor == 0 && !interface.required) coleco_bus = true;
+			if (interface.id == "fes.fabric.video.raster-rgb888")
+				return CompatibilityError(ErrorCode::unsupported_interface, "application ABI has no video fabric socket");
 			const bool known = interface.id == FesApplicationInterfaceGamepadID ||
 				interface.id == FesApplicationInterfaceGamepadPortsID ||
 				interface.id == FesApplicationInterfaceKeypadPortsID ||
@@ -1311,8 +1290,6 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 			if (interface.id == FesApplicationInterfaceGamepadPortsID) ports = true;
 			if (interface.id == FesApplicationInterfaceKeypadPortsID) keypad = true;
 		}
-		if (video_socket && (!ColecoVideoShell(descriptor) || !coleco_bus))
-			return CompatibilityError(ErrorCode::unsupported_interface, "video fabric socket requires the Coleco bus-2 developer shell");
 		if (blitter && !menu)
 			return CompatibilityError(ErrorCode::unsupported_interface, "menu blitter requires the menu display");
 		// The idle MENU's display and a running machine's session plane are

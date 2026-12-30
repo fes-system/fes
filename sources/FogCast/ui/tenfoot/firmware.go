@@ -265,14 +265,22 @@ func (a *App) firmwarePickerSizeTextLocked() string {
 
 func (a *App) firmwarePickerTitleLocked() string {
 	if a.entryFirmwarePickerLocked() {
-		return "Import package firmware"
+		return "Firmware for the " + a.coreInfo.Name(a.firmwarePickerGame.CoreID, "machine")
 	}
 	return firmwarePickerTitle
 }
 
 func (a *App) firmwarePickerPromptLocked() string {
 	if a.entryFirmwarePickerLocked() {
-		return fmt.Sprintf("Choose a %s-byte firmware ROM for this title.", a.firmwarePickerSizeTextLocked())
+		file := a.coreInfo.FirmwareFile(a.firmwarePickerGame.CoreID)
+		if file == "" {
+			file = "a firmware file"
+		}
+		prompt := fmt.Sprintf("Choose %s (%s bytes).", file, a.firmwarePickerSizeTextLocked())
+		if a.kitHost {
+			prompt = "Not in your BIOS folders. " + prompt
+		}
+		return prompt
 	}
 	return "Firmware requirement is unavailable. Refresh the library."
 }

@@ -44,6 +44,13 @@ type contentBIOSFolders interface {
 	SystemBIOSFolders(protocol.System) []string
 }
 
+// contentAmigaBIOS tells which file starts which Amiga: Kickstarts of several
+// models have one size (fogcast.Service).
+type contentAmigaBIOS interface {
+	AmigaFirmwareFiles(coreID string, system protocol.System, size int64) ([]string, bool)
+	ForAnotherAmiga(coreID string, data []byte) bool
+}
+
 type contentBIOS struct {
 	CoreID string          `json:"core_id"`
 	Core   string          `json:"core"`
@@ -224,6 +231,13 @@ func (p *ContentPage) biosState(ctx context.Context) ([]contentBIOS, error) {
 				for _, file := range romfiles.Find(ctx, item.Folder, need.sizes) {
 					item.Files = append(item.Files, filepath.Base(file.Path))
 				}
+			}
+		}
+		if amiga, ok := p.service.(contentAmigaBIOS); ok && need.part == nil {
+			if files, ok := amiga.AmigaFirmwareFiles(need.coreID, need.system, slices.Max(need.sizes)); ok {
+				item.Files = files
+				out = append(out, item)
+				continue
 			}
 		}
 		if folders, ok := p.service.(contentBIOSFolders); ok && len(item.Files) == 0 {

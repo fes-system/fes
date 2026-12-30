@@ -437,7 +437,7 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 	}
 	// OpenCoreMedia returns a verified private snapshot, not a live SQL cursor.
 	entryMedia := &coreEntryMedia{ReadCloser: reader, mediaID: id, size: size, stream: capability.Interface == protocol.MediaStreamInterface(), extension: protocol.MediaExtension(name), unit: capability.Unit}
-	withBoot, err := withMisterBootROMs(descriptor, s.misterBootFiles(descriptor), entryMedia)
+	withBoot, err := withMisterBootROMs(descriptor, s.awaitMisterBootFiles(ctx, descriptor, entryMedia.extension), entryMedia)
 	if err != nil {
 		return nil, errors.Join(err, entryMedia.Close())
 	}

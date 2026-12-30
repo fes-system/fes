@@ -114,7 +114,7 @@ func TestScannerTraversesIncrementallyWithoutFollowingSymlinks(t *testing.T) {
 		t.Fatalf("Scan(first): %v", err)
 	}
 	wantFirst := ScanReport{Roots: []RootReport{
-		{RootID: "snes-main", System: protocol.SystemSNES, Added: 4, Invalid: 2, Unrecognised: 1},
+		{RootID: "snes-main", System: protocol.SystemSNES, Added: 4, Invalid: 2, Unrecognised: 1, Unread: 2},
 		{RootID: "snes-offline", System: protocol.SystemSNES, Offline: true, Reason: reasonRootOffline},
 	}}
 	if !reflect.DeepEqual(first, wantFirst) {
@@ -157,7 +157,7 @@ func TestScannerTraversesIncrementallyWithoutFollowingSymlinks(t *testing.T) {
 		t.Fatalf("Scan(second): %v", err)
 	}
 	wantSecond := ScanReport{Roots: []RootReport{
-		{RootID: "snes-main", System: protocol.SystemSNES, Updated: 1, Unchanged: 2, Invalid: 2, Missing: 1, Unrecognised: 1},
+		{RootID: "snes-main", System: protocol.SystemSNES, Updated: 1, Unchanged: 2, Invalid: 2, Missing: 1, Unrecognised: 1, Unread: 2},
 	}}
 	if !reflect.DeepEqual(second, wantSecond) {
 		t.Fatalf("second report = %+v, want %+v", second, wantSecond)

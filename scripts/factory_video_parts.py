@@ -35,9 +35,8 @@ SHELL_MEMBERS = ("manifest.toml", "core.rbf", "routed.json", "socket.qsf",
 PART_MEMBERS = ("build-summary.json", "timing.json", "cart.json",
                 "cart-routed.json", "route.log", "cram-diff.json")
 ST_MAP = "fes.atari-st-video.socket/1"
-NATIVE_MAP = "fes.coleco-native-video.socket/1"
-VIDEO_INTERFACES = {"fes.fabric.video.raster-rgb888": "fes.coleco-video.socket/1",
-                    "fes.fabric.video.native-pixels": NATIVE_MAP}
+VIDEO_SOCKET = "fes.fabric.video.raster-rgb888"
+ST_BUS = {"id": "fes.expansion.atari-st-bus", "major": 1, "minor": 0, "required": False}
 
 
 class MissingVideoShell(ValueError):
@@ -45,41 +44,28 @@ class MissingVideoShell(ValueError):
 
 
 def video_shell_profile(fields):
-    """Admit the closed descriptor markers used by catalog and core-dev shells."""
+    """Admit the closed Atari ST shell that catalog and core-dev builds use."""
     interfaces = fields.get("interfaces", [])
     if not isinstance(interfaces, list) or any(not isinstance(row, dict)
             or not isinstance(row.get("id"), str) for row in interfaces):
         raise ValueError("video shell interfaces must be an array of tables")
-    markers = [row for row in interfaces if row.get("id") in VIDEO_INTERFACES]
+    markers = [row for row in interfaces if row.get("id") == VIDEO_SOCKET]
     if not markers:
         return None
-    core, abi = fields.get("core"), fields.get("abi")
-    st = isinstance(core, dict) and core.get("id") == "fes.atari-st"
-    coleco = isinstance(core, dict) and core.get("id") == "fes.coleco"
-    expected_abi = "fes.computer" if st else "fes.application"
-    rom = fields.get("rom")
-    coleco_format = type(fields.get("format")) is int and (
-        fields["format"] == 2 or (
-            fields["format"] == 4 and fields.get("roms") == [
-                {"id": "coleco-bios", "role": "firmware", "source_size": 8192, "source_offset": 0},
-                {"id": "coleco-cart", "role": "cartridge", "source_size": 16384, "source_offset": 8192}]))
-    if (len(markers) != 1 or not (st or coleco)
-            or (st and (type(fields.get("format")) is not int or fields["format"] != 3))
-            or (coleco and not coleco_format)
-            or abi != {"id": expected_abi, "major": 1, "minor": 0}
+    core, abi, rom = fields.get("core"), fields.get("abi"), fields.get("rom")
+    if (len(markers) != 1 or not isinstance(core, dict) or core.get("id") != "fes.atari-st"
+            or type(fields.get("format")) is not int or fields["format"] != 3
+            or abi != {"id": "fes.computer", "major": 1, "minor": 0}
             or type(abi.get("major")) is not int or type(abi.get("minor")) is not int
-            or (st and (markers[0]["id"] != "fes.fabric.video.raster-rgb888"
-                or not isinstance(rom, dict)
-                or rom.get("role") != "firmware"
-                or {"id": "fes.expansion.atari-st-bus", "major": 1, "minor": 0,
-                    "required": False} not in interfaces))):
-        raise ValueError("factory video requires an exact Coleco application or ST firmware shell profile")
+            or not isinstance(rom, dict) or rom.get("role") != "firmware"
+            or ST_BUS not in interfaces):
+        raise ValueError("factory video requires an exact ST firmware shell profile")
     marker = markers[0]
-    if (marker != {"id": marker["id"], "major": 1, "minor": 0, "required": False}
+    if (marker != {"id": VIDEO_SOCKET, "major": 1, "minor": 0, "required": False}
             or type(marker.get("major")) is not int or type(marker.get("minor")) is not int
             or marker.get("required") is not False):
         raise ValueError("factory video requires an exact optional version-1.0 profile marker")
-    return ST_MAP if st else VIDEO_INTERFACES[marker["id"]]
+    return ST_MAP
 
 
 def canonical(value):

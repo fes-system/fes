@@ -88,11 +88,7 @@ containment; older source revisions are retained as original provenance.
 
 For offline composition, run `expansion/cmd/fes-parts-link` with `-shell`,
 `-package-id`, `-build-id`, `-video`, optional `-expansion`, and `-output`.
-For a contained developer transfer, FogCast's `cmd/fes-parts` packages the
-base and selected parts for the target's parts inspect/load routes. See
-[FogCast development](../../FogCast/docs/DEVELOPMENT.md). An inspect does
-not program hardware; a load follows the existing designated-kit lease and
-physical lifecycle. FogCast's library video preference selects the installed
+FogCast's library video preference selects the installed
 direct or scanline part for its exact package and can combine it with a matching
 CPU expansion. Audio follows the shell's existing machine path.
 

@@ -97,6 +97,7 @@ type Snapshot struct {
 	PowerAction string
 	Covers      map[string]*image.RGBA
 	Launch      LaunchSnapshot
+	Prepare     PrepareSnapshot
 	Gamepads    int
 	Keyboards   int
 	Mice        int
@@ -121,6 +122,7 @@ type Snapshot struct {
 	Attract             AttractSnapshot
 	SafeAreaPct         float64
 	Settings            SettingsSnapshot
+	Background          BackgroundWorkSnapshot
 	OSK                 shared.OSKSnapshot
 	Health              HealthSnapshot
 	KitLease            KitLeaseSnapshot

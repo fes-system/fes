@@ -263,8 +263,13 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Continue")
 	})
 	app.HandleCommand(CmdSelect, time.Now())
+	// The button that goes on has the focus; the systems are above it.
 	waitFor(t, app, "Found screen", func(s Snapshot) bool {
-		return roomTextHas(s, "FES FOUND 12 GAMES") && s.Room.Destination.LauncherAction == "games_folders" && s.Room.Destination.System == "spectrum"
+		return roomTextHas(s, "FES FOUND 12 GAMES") && strings.HasPrefix(s.Room.Destination.LauncherAction, "setup_")
+	})
+	app.HandleCommand(CmdUp, time.Now())
+	waitFor(t, app, "a system's folder", func(s Snapshot) bool {
+		return s.Room.Destination.LauncherAction == "games_folders" && s.Room.Destination.System == "spectrum"
 	})
 	app.HandleCommand(CmdSelect, time.Now())
 	waitSnapshot(t, app, func(s Snapshot) bool {

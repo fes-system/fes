@@ -34,7 +34,7 @@ func snapshotVideoPart(path string) ([]byte, expansion.Asset, error) {
 		return invalid()
 	}
 	asset, err := expansion.ReadAsset(bytes.NewReader(data))
-	if err != nil || (asset.Manifest.Slot != expansion.VideoSlot && asset.Manifest.Slot != expansion.NativeVideoSlot) {
+	if err != nil || asset.Manifest.Slot != expansion.VideoSlot {
 		return invalid()
 	}
 	return data, asset, nil

@@ -51,6 +51,9 @@ func (a *App) corePickerRootsLocked() []FirmwarePickerRow {
 	if a.kitHost {
 		roots = slices.DeleteFunc(roots, func(r FirmwarePickerRow) bool { return r.Kind == firmwarePickerKindOSK })
 	}
+	if s.HardwareMode == biosFileMode {
+		return append(biosPlaceRows(a.hostSettings.Libraries), roots...)
+	}
 	rom, ok := s.pickedROM()
 	if !ok {
 		return roots

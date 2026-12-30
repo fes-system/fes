@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,6 +56,13 @@ func (s *Service) systemBIOSDir(system protocol.System, configured string) strin
 	if configured != "" {
 		return configured
 	}
+	dir, _ := s.findSystemBIOSDir(system)
+	return dir
+}
+
+// findSystemBIOSDir is systemBIOSDir without a setting, and whether that
+// folder holds every required part.
+func (s *Service) findSystemBIOSDir(system protocol.System) (string, bool) {
 	spec, _ := protocol.SystemBIOSFor(system)
 	folders := s.SystemBIOSFolders(system)
 	for _, dir := range append(slices.Clone(folders), s.sharedBIOSRoots()...) {
@@ -66,13 +74,45 @@ func (s *Service) systemBIOSDir(system protocol.System, configured string) strin
 			}
 		}
 		if complete {
-			return dir
+			return dir, true
 		}
 	}
 	if len(folders) > 0 {
-		return folders[0]
+		return folders[0], false
 	}
-	return ""
+	return "", false
+}
+
+// awaitSystemBIOS is called before a launch looks for system's BIOS: when a
+// required part is neither set nor found, and a network share is still being
+// read, it waits for that (awaitShareBIOS), so a BIOS that is there is not
+// called missing. Optional parts are not waited for.
+func (s *Service) awaitSystemBIOS(ctx context.Context, system protocol.System) {
+	found := true
+	switch system {
+	case protocol.NeoGeoPlatform:
+		found = s.neoGeoBIOS != "" || s.hasSystemBIOSDir(system)
+	case protocol.N64Platform:
+		found = s.n64Boot != "" || s.hasSystemBIOSDir(system)
+	case protocol.NDSPlatform:
+		found = s.ndsSystemDir != "" || s.hasSystemBIOSDir(system)
+	case protocol.PsxPlatform:
+		found = s.psxBIOSFile() != ""
+	case protocol.MegaCDPlatform:
+		found = s.megaCDBIOSFile() != ""
+	case protocol.PceCDPlatform:
+		found = s.pceCDSystemCardFile() != ""
+	case protocol.DreamcastPlatform:
+		found = s.dreamcastBIOSFile() != ""
+	}
+	if !found {
+		s.awaitShareBIOS(ctx)
+	}
+}
+
+func (s *Service) hasSystemBIOSDir(system protocol.System) bool {
+	_, complete := s.findSystemBIOSDir(system)
+	return complete
 }
 
 // systemBIOSFile is configured, else the best fitting file in system's BIOS
@@ -238,10 +278,26 @@ func (s *Service) misterBootFiles(descriptor corepackage.Descriptor, systems ...
 	return out
 }
 
+// awaitMisterBootFiles is misterBootFiles for a launch of a file with
+// extension. When a boot ROM that this file requires is not found and a
+// network share is still being read, it waits for that and looks once more.
+func (s *Service) awaitMisterBootFiles(ctx context.Context, descriptor corepackage.Descriptor, extension string, systems ...protocol.System) map[string]string {
+	files := s.misterBootFiles(descriptor, systems...)
+	for _, slot := range declaredMisterBootSlots(descriptor) {
+		if slot.Required && userBootSlot(slot) && files[slot.ID] == "" && slotMatchesExtension(slot, extension) {
+			if s.awaitShareBIOS(ctx) {
+				files = s.misterBootFiles(descriptor, systems...)
+			}
+			break
+		}
+	}
+	return files
+}
+
 // userBootSlot reports whether slot is a file of the user's that the host
 // sends ahead of a game.
 func userBootSlot(slot corepackage.FirmwareSlotDescriptor) bool {
-	return slot.Delivery == "mister-ioctl" || slot.Delivery == snesChipDelivery
+	return slot.Delivery == "mister-ioctl" || isSNESChipDelivery(slot.Delivery)
 }
 
 // findMisterBootSlot is the file (one-file slot) or folder (several files)

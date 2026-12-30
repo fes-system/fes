@@ -72,12 +72,11 @@ func TestSTVideoROMClientRetainsBothReceiptsAndExactRequestShape(t *testing.T) {
 	}
 	for _, mutate := range []func(*Protocol2Response){
 		func(r *Protocol2Response) {
-			r.ActivePackage.PartsComposition.Layout = expansion.ColecoVideoLayout
-			r.ActivePackage.PartsComposition.ID, _ = expansion.PartsCompositionID(c.PackageID, expansion.ColecoVideoLayout, c.Parts, c.PayloadSHA256)
+			r.ActivePackage.PartsComposition.Layout = "fes.other-video.parts/1"
 		},
 		func(r *Protocol2Response) { r.ActivePackage.ROMLink = nil },
 		func(r *Protocol2Response) {
-			r.ActivePackage.Descriptor.Interfaces[len(r.ActivePackage.Descriptor.Interfaces)-1].ID = expansion.NativeVideoSlot
+			r.ActivePackage.Descriptor.Interfaces[len(r.ActivePackage.Descriptor.Interfaces)-1].ID = "fes.fabric.video.other"
 		},
 		func(r *Protocol2Response) { r.ActivePackage.PartsComposition.PayloadSHA256 = strings.Repeat("9", 64) },
 	} {

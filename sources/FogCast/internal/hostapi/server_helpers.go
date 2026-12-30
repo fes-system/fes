@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"path"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -214,9 +213,6 @@ func publicGame(game catalog.Game) gameResult {
 	}
 	if result.VariantCount <= 0 {
 		result.VariantCount = 1
-	}
-	if game.Kind == catalog.SourceKindRaw || game.Kind == catalog.SourceKindZIP {
-		result.FileName = path.Base(game.RelativePath)
 	}
 	return result
 }
