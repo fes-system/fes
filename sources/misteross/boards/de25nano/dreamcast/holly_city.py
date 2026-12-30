@@ -480,7 +480,7 @@ BURST_STRIP_LENGTH_CPU_HDMI_SOURCES = {
 BURST_TILE_SORT_CPU_HDMI_SOURCES = {
     **BURST_STRIP_LENGTH_CPU_HDMI_SOURCES,
     HOLLY + "fes_holly_region.sv": "a521c54ec2dde8dd6a7c9631492fd14e34d1fef19c0c38550efe1542b545b4e9",
-    HOLLY + "fes_holly_ta.sv": "d39622f60c090e602384e603aba843d26db514a53f49933eace592a0bb975408",
+    HOLLY + "fes_holly_ta.sv": "fa78574c3816b9c1a47754028917565c91272ecc93b314148143305d297de6a5",
 }
 PREVIOUS_BURST_SOURCE_VARIANTS = (
     BURST_TILE_SORT_CPU_HDMI_SOURCES,
@@ -507,11 +507,12 @@ PREVIOUS_BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d156
 # inventory. The buffered machine also binds the new cache and bus sources.
 BURST_RTL = {
     **PREVIOUS_BURST_RTL,
+    HOLLY + "fes_holly_bin.sv": "717ba8dd05c8c332203d8271181766f6e63bd019094e1bcc275542617b1daa40",
     HOLLY + "narrow_vote_pipe.sv": "ca7545815d62b183f4fde654ce5303dc43171b3a71c91a54703e9e2f897d677b",
     HOLLY + "fes_holly_ta.sv": BURST_TILE_SORT_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
     HOLLY + "fes_holly_framebuffer.sv": "d8847d655b4c241fd6ff1856778e4bb9babe654721cd9dc47bdc54cfd0a2335e",
-    BOARD + "fes_dreamcast_frame_export.sv": "40b8824b247f9928404b653f6b25d99298fca35c22ee7e28f268778242e24fa0",
-    BOARD + "fes_dreamcast_frame_capture_window.sv": "a4ca6ea219f7cf9b8df7a6b3c3335788b0199b81bd3ee3f461ad41b3442c7624",
+    BOARD + "fes_dreamcast_frame_export.sv": "251212e7e6f6d60350dd0c3f754ba3b4dc3038bcb2602bb761f65f08dca9598b",
+    BOARD + "fes_dreamcast_frame_capture_window.sv": "072e169fb448b746ae2c2ea04ee0c6c4becfaf74b730cdc2f3e80c8dbc656a5c",
     SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",
     SH4 + "wet_voice_mixer.sv": "e49458e94d7f7f37590c144ccabf0f7672140b76320e5043fcfe09a95d8c5ae0",
     BOARD + "fes_aica_wave_lookahead.sv": "17e8bb65bb512419106de450df798c596681ae26888c9be7ee4aa1b5fbfd7268",
@@ -527,11 +528,11 @@ BURST_RTL = {
     HOLLY + "fes_holly_quad_lod.sv": "7b026f4ee6de1a71e528c4d3fcf03f43806293a92e50e1f6cae037ea8f7fd5d1",
     HOLLY + "fes_holly_modifier_clip.sv": "1a169180b07f9321a3c0b9acc3426e8b505889e7326ed4080660ebd8b1f507b1",
     HOLLY + "fes_holly_modifier_clip_memo.sv": "6212aa62f3088206eb5e36e669e22e3b296f326f34f83186106356ac6dc3d224",
-    HOLLY + "fes_holly_region.sv": "d911ba8d88973c4674e2e3b637ecd6b86f0feb6739686f2e4cfd3511abcb25b1",
+    HOLLY + "fes_holly_region.sv": "4e0a500f7de75a3b12bbf8a41be7082e6014ad4dc07c7923a3d8121f61150f4e",
     HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",
     HOLLY + "fes_holly_texture_cache.sv": "32b0f843f41b59a2b8457bd9bf5d11c67b64fcf7dfd45a2294e240fe3f2567c2",
     HOLLY + "fes_holly_shadow_bits.sv": "828ebc9641cf97da2c9d41c2779c3fa4f7cd7f99d02659a28ec87cf132f3f8ec",
-    HOLLY + "fes_holly_tile.sv": "94fdf04c2bfe45770e1d7e4897b7c5cab7282d61477a3b4fe08058f174d11751",
+    HOLLY + "fes_holly_tile.sv": "94afe62c05a0e98d6c750b58d27cf37ec89962d03d46b2cbf4063ef58b25e0be",
     HOLLY + "fes_holly_triangle.sv": "d342b198391bc6a2a8dc2fa3d2c6ef0f70c9c54de00e15c44157496bd469f069",
     HOLLY + "holly_depth_raster.sv": "3d4573367f606c950620025d281e0c5239fbc4df0ff25a0933aa9f349ddc82c1",
     HOLLY + "holly_footprints.sv": "81abdfb6b5eade4fa4972fa37705463ba4a99d1e58a358ccaf86560e7e1cdcdd",
@@ -539,7 +540,7 @@ BURST_RTL = {
     SH4 + "fes_dreamcast_g1.sv": "5aaccdc43c4d5b0fec12fcca8480c96b63994b229e1e0af5a9f4981482b48d00",
     SH4 + "fes_dreamcast_sort_dma.sv": "586a5142e432a9dd370cebc737ff2d0da8eec2f81adddd820538ec40de8cf184",
     SH4 + "fes_dreamcast_sq_stage.sv": "a3c5641bd6a0ee141770febb41b874054f3a0a43799d2cf4722adcdcf29e5936",
-    SH4 + "fes_sh4.sv": "e6447e410562543da5aec734e6ace4c8e6db57c3c0e55f99e2a80fc34eaced1f",
+    SH4 + "fes_sh4.sv": "e4fcd0373e2edba088c99b8e042538d49b1b0fa93b431ab4f201fa7f01960b11",
     SH4 + "fes_sh4_bram_system.sv": "2dd46d911d2f1430daf499c51a79fb8740b29ae18d0fa73202a428e984418aae",
     SH4 + "fes_sh4_dcache.sv": "22b7fa1170c4190e533b11925b17374e1715a50e58ab751f021e13a547d617ec",
     SH4 + "fes_sh4_fp_arithmetic.sv": "18661338c9badc5a43948da08e8378e9fe6f6929a57404752bb2ca794ac0fcda",
@@ -556,11 +557,11 @@ BURST_RTL = {
 BURST_CPU_HDMI_SOURCES = {
     **MAIN_CPU_HDMI_SOURCES,
     **BURST_RTL,
-    BOARD + "cpu_capture.py": "e5e126d45d7a8b3e9e950f784f2da592649b2a29cf1a93e7f6621d1454ad248e",
+    BOARD + "cpu_capture.py": "0a0ce09bff283f6ab3ee143828854ea3d9a496eeaf65465757d0bb3e6d3527a1",
     BOARD + SAMPLER_PATCH: BURST_SAMPLER_PATCH_SHA256,
-    BOARD + "build.py": "059c868c4e9e763686fcc943093f6c83719e5d33c0bae80139fe5fd4bad8f013",
+    BOARD + "build.py": "d8400b19d259460243868436efb11a6242d87d6b0fe3e5cba825ac0bcdd880b8",
 }
-BURST_SYSTEM_SHA256 = "511775cba1dc67ee2af52ad6351f5619bc7c5fcdcb063431920980e9170a132a"
+BURST_SYSTEM_SHA256 = "e35e14b5c6e381bd966c029c3cb9930fe5818dcf47e569e34adbea52d3ae46d1"
 BURST_SOURCE_VARIANTS = (BURST_CPU_HDMI_SOURCES, *PREVIOUS_BURST_SOURCE_VARIANTS)
 MMU_SERIAL_SOURCE_VARIANTS = (*BURST_SOURCE_VARIANTS, MAIN_CPU_HDMI_SOURCES, CPU_HDMI_TIMING_SOURCES, MMU_SERIAL_COMPARISON_SOURCES)
 

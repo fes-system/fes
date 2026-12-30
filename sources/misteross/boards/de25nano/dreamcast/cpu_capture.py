@@ -87,12 +87,14 @@ def sidecar_ports():
 
 def capture_rtl(instance):
     view = {"clk": "clk", "reset_n": "fabric_reset_n",
+            "monitor_tick": "monitor_tick", "monitor_pcm": "monitor_pcm",
             "frame_start": "field_start || capture_retry",
             "fb_enable": "pvr_fb_read_control[0] && !capture_suppress", "scanout_239_enable": "scanout_239_enable",
             "fb_depth": "pvr_fb_read_control[3:2]", "fb_size": "pvr_fb_read_size[29:0]",
             "fb_address": "pvr_fb_read_address", "field_number": "pvr_field_number",
             "scanout_latch": "scanout_latch",
             "capture_busy": "capture_busy", "capture_drop": "", "capture_fault": "capture_write_error",
+            "video_fault": "video_copy_fault",
             "memory_read": "video_read", "memory_address": "video_address",
             "memory_beats_after_first": "video_beats_after_first", "memory_ready": "video_ready",
             "memory_fault": "video_fault", "memory_pixels": "video_pixels", "win_read": ""}
@@ -223,12 +225,15 @@ CAPTURE_PORTS = """,
 # Observe writes before the memory adapter can combine or retire them.
 # A field request still expires its predecessor even when held for rendering.
 CAPTURE_HISTORY = """
-    wire skip_repeat, defer_capture;
+    wire skip_repeat, defer_capture, retry_capture, expire_capture;
     assign capture_running = running;
-    assign capture_suppress = skip_repeat || defer_capture;
+    // A disabled field request expires an open source without opening another.
+    assign capture_suppress = skip_repeat || defer_capture || expire_capture;
+    assign capture_retry = retry_capture || expire_capture;
     fes_dreamcast_field_history field_history (
-        .clk(clk), .reset(reset || !running || !memory_ready),
-        .interrupted(capture_interrupted || holly_scene_fault || loader_valid || pvr_soft_reset[1]),
+        .clk(clk),
+        .reset(reset || !running || !memory_ready || holly_scene_fault || loader_valid || pvr_soft_reset[1]),
+        .interrupted(capture_interrupted),
         .fb_address(pvr_fb_read_address), .fb_size(pvr_fb_read_size[29:0]),
         .fb_depth(pvr_fb_read_control[3:2]), .fb_enable(pvr_fb_read_control[0]),
         .field_number(pvr_field_number), .scanout_latch(scanout_latch),
@@ -238,7 +243,7 @@ CAPTURE_HISTORY = """
         .writer(framebuffer_write), .linear(core_pvr_mem_address[24]),
         .address(core_pvr_mem_address[22:2]),
         .field_start(capture_start), .vblank(pvr_vblank),
-        .defer_capture(defer_capture), .retry_capture(capture_retry), .skip_repeat(skip_repeat)
+        .defer_capture, .retry_capture, .skip_repeat, .expire_capture
     );
 """
 
@@ -285,12 +290,16 @@ def stage_board(dc, scanout, staging):
     text = dc.header(dc.PROJECT, old_ports | sidecar_ports()) + text.split(");\n", 1)[1]
     anchor = "    wire scanout_latch, scanout_239_enable;\n"
     text = one(text, anchor, anchor +
+               "    wire video_copy_fault;\n    wire monitor_tick;\n    wire [31:0] monitor_pcm;\n"
                "    wire capture_running, pvr_vblank, field_start, capture_busy;\n"
                "    wire capture_suppress, capture_retry;\n    reg capture_transfer_fault;\n")
+    text = one(text, "        .rate_overflow(rate_overflow)\n",
+               "        .monitor_tick(monitor_tick),\n        .monitor_pcm(monitor_pcm),\n"
+               "        .rate_overflow(rate_overflow)\n")
     anchor = "        .scanout_latch(scanout_latch),\n        .scanout_239_enable(scanout_239_enable),\n"
     text = one(text, anchor, anchor +
                "        .capture_running(capture_running),\n"
-               "        .capture_interrupted(capture_hold || capture_transfer_fault ||\n"
+               "        .capture_interrupted(capture_hold || video_copy_fault ||\n"
                "                             (capture_busy && field_start)),\n"
                "        .capture_start(field_start),\n"
                "        .capture_suppress(capture_suppress),\n"

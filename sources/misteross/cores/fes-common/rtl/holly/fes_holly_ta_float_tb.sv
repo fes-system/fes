@@ -13,9 +13,9 @@ module fes_holly_ta_float_tb;
     wire [2:0] unused_list;
     wire [7:0][15:0] unused_vx, unused_vy;
     wire [7:0] unused_finite_vertex;
-    wire [1:0] unused_user_clip_mode;
-    wire [5:0] unused_user_xmin, unused_user_xmax;
-    wire [3:0] unused_user_ymin, unused_user_ymax;
+    wire [1:0] user_clip_mode;
+    wire [5:0] user_xmin, user_xmax;
+    wire [3:0] user_ymin, user_ymax;
     wire [4:0] list_done;
     wire unused_modifier_valid, unused_modifier_end;
     wire [31:0] unused_modifier_isp;
@@ -24,8 +24,7 @@ module fes_holly_ta_float_tb;
         .finite_vertex(unused_finite_vertex),
         .modifier_header_valid(unused_modifier_valid), .modifier_list_end(unused_modifier_end),
         .modifier_header_isp(unused_modifier_isp), .modifier_header_clip(unused_modifier_clip),
-        .user_clip_mode(unused_user_clip_mode), .user_xmin(unused_user_xmin),
-        .user_xmax(unused_user_xmax), .user_ymin(unused_user_ymin), .user_ymax(unused_user_ymax), .*);
+        .*);
 
     localparam logic [31:0] ISP = 32'hc8800000, TSP = 32'h2009a4e4, TCW = 32'h880d3650;
     localparam logic [31:0] X = 32'h41800000, Y = 32'h42000000, Z = 32'h3f800000;
@@ -163,6 +162,21 @@ module fes_holly_ta_float_tb;
         end
     endtask
 
+    task automatic empty_intensity_header();
+        init_list(0);
+        packet('{32'h20000000, 0, 0, 0, 0, 0, 19, 14});
+        // Outtrigger sends a textured intensity header with no vertices.
+        // Its face alpha resembles a clip command selecting just row 6.
+        packet('{32'h808e002c, 0, 0, 0, 0, 0, 0, 0});
+        packet('{32'h3f800000, 32'h3f800000, 32'h3f800000, 32'h3f800000,
+                 0, 32'h3ee66666, 32'h3ee66666, 32'h3ee66666});
+        packet('{32'h808e000a, ISP, TSP, TCW, 0, 0, 0, 0});
+        assert (idle && textured && user_clip_mode == 2 &&
+                user_xmin == 0 && user_xmax == 19 && user_ymin == 0 && user_ymax == 14)
+            else $fatal(1, "empty header changed clip to x=%0d..%0d y=%0d..%0d",
+                        user_xmin, user_xmax, user_ymin, user_ymax);
+    endtask
+
     task automatic reuse_face();
         init_list(1);
         // Flat intensity with offset has a second header. An intervening
@@ -272,6 +286,7 @@ module fes_holly_ta_float_tb;
             packet('{j == 2 ? 32'hf0000000 : 32'he0000000, X,Y,Z,U,V,32'hfe686868,0});
         assert (strip_valid && strip_size == 3 && textured && isp[31:29] == 0);
         short_strips();
+        empty_intensity_header();
         reuse_face();
         group_length();
         $display("Holly split float TA UV32/UV16, face colour reuse and reset PASS");

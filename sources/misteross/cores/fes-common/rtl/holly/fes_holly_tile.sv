@@ -159,7 +159,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         logic [3:0] blend_mode;
         localparam logic [3:0] SRC_ALPHA_ONE = 1, ZERO_INV_SRC_COLOR = 2, ONE_SRC_ALPHA = 3,
             ZERO_SRC_COLOR = 4, ZERO_ZERO = 5, ONE_DST_ALPHA = 6, INV_DST_INV_SRC = 7,
-            SECONDARY_LOAD = 8, SECONDARY_ADD = 9, SECONDARY_SOURCE = 10;
+            SECONDARY_LOAD = 8, SECONDARY_ADD = 9, SECONDARY_SOURCE = 10, ONE_ONE = 11;
 
         // A tile clear invalidates four accumulators per clock. Keep
         // their colours in one scalar store and forward the new mask
@@ -519,11 +519,11 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         wire [8:0] dst_alpha = draw_bank ? dst_alpha1 : dst_alpha0;
         assign source_factor = blend_mode == SECONDARY_SOURCE ?
                                (lanes[address[1:0]] ? secondary_alpha : 9'd0) :
-                               (blend_mode inside {ONE_SRC_ALPHA, ONE_DST_ALPHA, SECONDARY_LOAD,
+                               (blend_mode inside {ONE_SRC_ALPHA, ONE_DST_ALPHA, ONE_ONE, SECONDARY_LOAD,
                                                    SECONDARY_ADD}) ? 9'd256 : alpha;
         assign destination_factor = blend_mode == ONE_SRC_ALPHA ? alpha :
                                     blend_mode == SECONDARY_LOAD ? 9'd0 :
-                                    (blend_mode inside {SRC_ALPHA_ONE, SECONDARY_ADD}) ? 9'd256 : inverse_alpha;
+                                    (blend_mode inside {SRC_ALPHA_ONE, ONE_ONE, SECONDARY_ADD}) ? 9'd256 : inverse_alpha;
 
         always_ff @(posedge clk) begin
             if (accepted) begin

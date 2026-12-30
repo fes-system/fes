@@ -52,10 +52,14 @@ module fes_holly_bin (
     logic [23:0] limit_isp, limit_ol, origin, first_isp;
     // Holly §3.7.3.4.3 reserves the aligned OL limit for a shared
     // terminator. Only use it above the ascending initial blocks and
-    // outside the ISP allocation. Descending lists retain their guard.
+    // outside the ISP allocation.
     wire limit_reserved = !sizes[20] && limit_ol[4:0] == 0 &&
                           limit_ol >= base_cursor &&
                           (limit_ol < first_isp || limit_ol > limit_isp);
+    // A descending pool can already be exhausted at LIST_INIT. If its
+    // limit aliases an initial block, writing a shared marker there
+    // would overwrite another tile. Keep this tile's existing end word.
+    wire limit_in_heads = sizes[20] && limit_ol >= heads[0] && limit_ol < base_cursor;
     assign size_code = 2'(sizes >> (4 * (state == INIT_LIST ? init_list : list)));
     // A list's allocation size is fixed throughout a tile initialization or
     // strip walk. Capture it before either starts driving the scene port.
@@ -343,7 +347,11 @@ module fes_holly_bin (
             // this tile's excess pointer, not the rest of the strip.
             END_LIMIT: if (ready) state <= LINK_LIMIT;
             LINK_LIMIT: if (ready) state <= ADVANCE;
-            LINK: if (!valid) state <= limit_reserved ? END_LIMIT : FAILED;
+            LINK: if (!valid) begin
+                if (limit_reserved) state <= END_LIMIT;
+                else if (limit_in_heads && !new_block[23]) state <= ADVANCE;
+                else state <= FAILED;
+            end
             else if (ready) begin
                 next_opb <= new_cursor;
                 progress <= 1;

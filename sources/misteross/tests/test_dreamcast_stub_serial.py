@@ -314,15 +314,40 @@ class DreamcastStubSerialTests(unittest.TestCase):
                 signoff.verify_reviewed_source(project, "dreamcast/fes_sh7091_dmac.sv",
                                                city.BURST_RTL[city.SH4 + "fes_sh7091_dmac.sv"])
                 signoff.verify_reviewed_source(project, "dreamcast/" + build.PROJECT + ".sv",
-                                               "417b8f6d892aae44566cd628eb3a83947cb8b99cc5c1af0196e07c0710df495c")
+                                               "81e9547613825565574862c96dc9118059f443e67dd6f02e6957beb5d5505671")
                 wrapper = project / "dreamcast" / (build.PROJECT + ".sv")
                 original = wrapper.read_bytes()
                 waits = (b",\n                     .T_RCD_PS(22500), .T_RP_PS(22500), .T_RAS_PS(45000),"
                          b"\n                     .T_RC_PS(67500), .T_RRD_PS(15000)")
                 self.assertEqual(original.count(waits), 1)
-                # Undo only the field selection wiring before comparing the
-                # shared PHY settings to the previous native scanout.
                 prior = original
+                # Keep the sticky host alarm separate from the video-only
+                # pulse that interrupts field history. Undo only this wiring
+                # and the PCM monitor to recover the prior video-only board.
+                for new, old in (
+                    (b"    wire video_copy_fault;\n", b""),
+                    (b"        .video_fault(video_copy_fault),\n", b""),
+                    (b".capture_interrupted(capture_hold || video_copy_fault ||",
+                     b".capture_interrupted(capture_hold || capture_transfer_fault ||"),
+                ):
+                    self.assertEqual(prior.count(new), 1)
+                    prior = prior.replace(new, old)
+                self.assertEqual(sha256(prior).hexdigest(),
+                                 "cc3cbe13e5b86b981725659d9d726a90a7b922c15a0dece5549f7f0982afa6fb")
+                signals = b"    wire monitor_tick;\n    wire [31:0] monitor_pcm;\n"
+                ports = b"        .monitor_tick(monitor_tick),\n        .monitor_pcm(monitor_pcm),\n"
+                self.assertEqual(prior.count(signals), 1)
+                self.assertEqual(prior.count(ports), 2)
+                prior = prior.replace(signals, b"").replace(ports, b"")
+                self.assertEqual(sha256(prior).hexdigest(),
+                                 "79b8c24de5ef91b901d3293a06321405b18f1f632431959e034f83e2fc5a2ea0")
+                field = b"        .field_number(pvr_field_number),\n"
+                self.assertEqual(prior.count(field), 1)
+                prior = prior.replace(field, b"")
+                self.assertEqual(sha256(prior).hexdigest(),
+                                 "417b8f6d892aae44566cd628eb3a83947cb8b99cc5c1af0196e07c0710df495c")
+                # Undo field selection before comparing the shared PHY
+                # settings to the previous native scanout.
                 for new, previous in (
                     (b"    wire capture_running, pvr_vblank, field_start, capture_busy;\n"
                      b"    wire capture_suppress, capture_retry;\n    reg capture_transfer_fault;\n",

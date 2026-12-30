@@ -41,6 +41,7 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0)
                 .CLOCK0_50(sdram_clk), .ninit_done(sdram_reset), .clk,
                 .pcm_reset(reset), .pcm_valid, .pcm_left, .pcm_right,
                 .HDMI_MCLK(mclk), .HDMI_SCLK(bclk), .HDMI_LRCLK(lrclk), .HDMI_I2S(i2s),
+                .monitor_tick(), .monitor_pcm(),
                 .rate_underflow(underflow), .rate_overflow(overflow)
             );
 

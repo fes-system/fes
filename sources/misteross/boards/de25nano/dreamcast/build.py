@@ -319,7 +319,10 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     // policy. No read is sent to the FIFO and store queue traffic is unchanged.
     wire polygon_read = (ext_mem_addr[28:26] == 3'b100) &&
                         (ext_mem_addr[24:23] == 2'b00) && !(|ext_mem_wstrb);
-    wire local_zero = select_disabled_ocr || polygon_read;
+    // No device answers reads in this P0 mirror of Area 7. As in Flycast,
+    // return zero. Keep the operand RAM window and P4 registers distinct.
+    wire area7_read = ext_mem_addr[31:26] == 6'b001111 && !(|ext_mem_wstrb);
+    wire local_zero = select_disabled_ocr || polygon_read || area7_read;
     reg local_zero_rvalid;
     always @(posedge clk)
         local_zero_rvalid <= !reset && core_ext_mem_valid &&

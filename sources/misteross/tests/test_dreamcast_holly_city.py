@@ -239,8 +239,9 @@ class HollyCityTest(unittest.TestCase):
         sources = self.burst_sources()
         path = holly_city.BOARD + "fes_dreamcast_frame_export.sv"
         self.assertIs(holly_city.soul_combat_sources(sources), holly_city.BURST_CPU_HDMI_SOURCES)
-        # Each parent on its own lacks part of the combined implementation.
-        for digest in ("6f5b994709523cb52014811d1887abc99f9390ad7b90b527e0ad4bd5318f3f36",
+        # Reject the prior buffered exporter and both of its parents.
+        for digest in ("6209d960cb9369f30a81bdc2063a8b4b37e254319792421fff4613725ed29497",
+                       "6f5b994709523cb52014811d1887abc99f9390ad7b90b527e0ad4bd5318f3f36",
                        "b6c256305e75d3ca8b76b49676dc2f780961660e8b7c47ed397e8b0d7aead30f"):
             with self.subTest(digest=digest):
                 mixed = sources | {path: digest}
@@ -284,21 +285,98 @@ class HollyCityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "burst renderer source set"):
                     holly_city.record_fields(mixed, preserve_ta_reset=True)
 
+    @staticmethod
+    def _wet_system(directory):
+        build.prepare_system(directory, build.GDROM_RTC, board_loader=True, board_gdrom=True,
+                             menu_controller=True, hps_boot=True, native_aica=True, aica_sdram=True,
+                             aica_audio=True, aica_wet_dsp=True, aica_wave_service=True,
+                             jtag_loader=False, marvel_trace=True, write_gather=True)
+        return (directory / holly_city.SYSTEM_RTL).read_text()
+
+    @unittest.skipUnless(shutil.which("verilator") and shutil.which("c++"), "Verilator and C++ required")
+    def test_area7_read_on_the_playable_bus(self):
+        with TemporaryDirectory() as work:
+            directory = Path(work)
+            wrapper = self._wet_system(directory)
+            # Exercise the generated decode and return mux with the board's unused port tied low.
+            start = wrapper.index("    wire select_ram =")
+            end = wrapper.index("\n", wrapper.index("    assign core_ext_mem_rdata =", start))
+            tb = directory / "read_tb.sv"
+            tb.write_text("""
+module read_tb;
+    bit clk, reset, core_ext_mem_valid;
+    bit [31:0] ext_mem_addr;
+    bit [3:0] ext_mem_wstrb;
+    wire ext_mem_ready = 0, ext_mem_rvalid = 0;
+    wire [31:0] ext_mem_rdata = '1;
+    wire ext_mem_valid, core_ext_mem_ready, core_ext_mem_rvalid, core_ext_mem_r_last;
+    wire [31:0] core_ext_mem_rdata;
+""" + wrapper[start:end] + """
+    assign system_ready = 0;
+    assign system_rvalid = 0;
+    assign gd_pio_ready = 0;
+    assign gd_pio_rvalid = 0;
+
+    task automatic tick;
+        #1; clk = 1; #1; clk = 0; #1;
+    endtask
+    task automatic read_zero(input logic [31:0] addr);
+        ext_mem_addr = addr;
+        core_ext_mem_valid = 1;
+        #1;
+        assert (core_ext_mem_ready && !ext_mem_valid) else $fatal(1, "unanswered %h", addr);
+        tick();
+        assert (core_ext_mem_rvalid && core_ext_mem_r_last && core_ext_mem_rdata == 0);
+    endtask
+    initial begin
+        reset = 1;
+        tick();
+        reset = 0;
+        assert (!core_ext_mem_rvalid);
+        // Confidential Mission reads a flags word at +4, then the type at +0.
+        read_zero(32'h3f800004);
+        read_zero(32'h3f800000);
+        read_zero(32'h3c000000);
+        read_zero(32'h3ffffffc);
+        core_ext_mem_valid = 0;
+        tick();
+        assert (!core_ext_mem_rvalid);
+        core_ext_mem_valid = 1;
+        ext_mem_addr = 32'h3f800004;
+        ext_mem_wstrb = 4'hf;
+        tick();
+        assert (!core_ext_mem_ready && ext_mem_valid && !core_ext_mem_rvalid);
+        ext_mem_wstrb = 0;
+        ext_mem_addr = 32'h3bfffffc;
+        tick();
+        assert (!core_ext_mem_ready && ext_mem_valid && !core_ext_mem_rvalid);
+        ext_mem_addr = 32'hff800004;
+        tick();
+        assert (!core_ext_mem_ready && ext_mem_valid && !core_ext_mem_rvalid);
+        read_zero(32'h7c000000);
+        read_zero(32'h10000000);
+        reset = 1;
+        tick();
+        assert (!core_ext_mem_rvalid);
+        $finish;
+    end
+endmodule
+""")
+            subprocess.run(["verilator", "-j", "2", "--binary", "--assert", "--timing", "--top-module",
+                            "read_tb", tb.name], cwd=directory, check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([directory / "obj_dir/Vread_tb"], cwd=directory, check=True)
+
     def test_wet_row_beat_wrapper(self):
         with TemporaryDirectory() as work:
             directory = Path(work)
-            build.prepare_system(directory, build.GDROM_RTC, board_loader=True, board_gdrom=True,
-                                 menu_controller=True, hps_boot=True, native_aica=True, aica_sdram=True,
-                                 aica_audio=True, aica_wet_dsp=True, aica_wave_service=True,
-                                 jtag_loader=False, marvel_trace=True, write_gather=True)
-            original = (directory / holly_city.SYSTEM_RTL).read_text()
+            original = self._wet_system(directory)
             expected = holly_city.board_source_hashes(self.burst_sources(), hps_only_loader=True)
             self.assertIn(".trace_gather_b()", original)
             self.assertEqual(sha256(original.encode()).hexdigest(), expected[holly_city.SYSTEM_RTL])
             wrapper = cpu_capture.system_with_running(original, cpu_capture.replace_once)
             self.assertEqual(cpu_capture.original_system(wrapper, cpu_capture.replace_once), original)
             self.assertEqual(sha256(wrapper.encode()).hexdigest(),
-                             "b8e44c8500bcce64ea4dc9de949fb273cbd5daab7deacc97c86c1f067d4155f3")
+                             "5d4749c2d272b2adc8aa65c43a3f24e9b46aa0c08ce9a046ea8f1ccb9305af81")
             for port in ("framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat"):
                 self.assertEqual(wrapper.count(f".{port}({port})"), 2)
 

@@ -108,7 +108,7 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
             traced.mkdir()
             build.prepare_system(traced, build.GDROM_RTC, **WET_SYSTEM, jtag_loader=False, marvel_trace=True)
             self.assertEqual(sha256((traced / name).read_bytes()).hexdigest(),
-                             "9b57008bcd2341145c16fdc1bdbc4808b8b99d81552954b7c092f93368ca5a03")
+                             "8bb94b35995ec1443a73a9d471cc256904421415282d0067c28ca305222a1b09")
             self.assertNotIn(b".trace_gather_b(", (traced / name).read_bytes())
             self.assertEqual(sha256((build.HERE / "build.py").read_bytes()).hexdigest(),
                              city.BURST_CPU_HDMI_SOURCES[city.BOARD + "build.py"])

@@ -528,6 +528,20 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         expect_stop(3, 3);
         assert (dut.gpr[1] == 5 && retire_count == 3) else $fatal(1, "Jump slot did not retire");
 
+        // SH7091 also accepts a zero word as a NOP, including in a JMP slot.
+        image = '{default:32'hfffd_fffd};
+        emit('h00, 'he30c); // MOV #0x0c,R3
+        emit('h02, 'h0018); // SETT
+        emit('h04, 'h0000);
+        emit('h06, 'h432b); // JMP @R3
+        emit('h08, 'h0000);
+        emit('h0c, 'h7301); // ADD #1,R3
+        emit('h0e, 'h0001); // Reserved
+        start_bus();
+        expect_stop(1, 'h0e);
+        assert (retire_count == 6 && dut.gpr[3] == 13 && dut.t)
+            else $fatal(1, "Zero word changed state or interrupted the jump");
+
         // A forwarded condition must be sampled before the slot changes T.
         // On the untaken path both the slot and the next op stay sequential.
         image = '{default:32'hfffd_fffd};

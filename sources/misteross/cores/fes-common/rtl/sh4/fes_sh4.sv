@@ -456,7 +456,7 @@ module fes_sh4 #(
     // the opcode. This runs beside the full decoder and exception logic.
     function automatic logic simple_opcode(input logic [15:0] insn);
         case (insn[15:12])
-            4'h0: return insn[11:0] == 12'h009 || insn[7:0] == 8'h29 ||
+            4'h0: return (insn[11:0] inside {12'h000,12'h009}) || insn[7:0] == 8'h29 ||
                          (insn[3:0] == 2 && (insn[7] || insn[7:4] <= 4)) ||
                          (insn[3:0] == 10 && (insn[7:4] inside {0,1,2,3,5,6,15}));
             4'h2: return insn[3:2] == 2'b10;
@@ -817,7 +817,8 @@ module fes_sh4 #(
     // detailed controls independently.
     function automatic op_t static_operation(input logic [15:0] insn);
         casez (insn)
-            16'h0009: return NOP;
+            // SH7091 treats the undocumented zero word as a NOP too.
+            16'h0000, 16'h0009: return NOP;
             16'h001b: return SLEEP;
             16'h0008, 16'h0018: return SET_T;
             16'h000b: return RETURN_OP;
@@ -898,6 +899,18 @@ module fes_sh4 #(
         if (instruction_capture)
             held_op <= fetch_op;
     assign resolved_op = in_stage(stage, DECODE) ? held_op : fetch_op;
+    // The early store path already knows the opcode class. Select just
+    // its width bits in parallel, without waiting for the full size mux.
+    logic store_longword;
+    always_comb begin
+        case (dec_ir[15:12])
+            4'h0, 4'h2: store_longword = dec_ir[1:0] == 2'b10;
+            4'h1, 4'h4: store_longword = 1'b1; // MOV.L displacement, STC.L and STS.L
+            4'hc:       store_longword = dec_ir[9:8] == 2'b10;
+            4'hf:       store_longword = !fpscr[20]; // FMOV with SZ clear
+            default:    store_longword = 1'b0;
+        endcase
+    end
 `ifdef VERILATOR
     // Compare the held class to the actual retained word, and the integer
     // encodings to the secondary decoder on every accepted decode.
@@ -1438,7 +1451,7 @@ module fes_sh4 #(
             op_load <= !fp_format_error && resolved_op == LOAD;
             // Keep the opcode and width compares off the next issue enable.
             // Bank availability and protection still use the live request.
-            op_long_store <= !fp_format_error && resolved_op == STORE && dec_size == LONGWORD;
+            op_long_store <= !fp_format_error && resolved_op == STORE && store_longword;
             op_vector <= !fp_format_error && resolved_op == FLOAT_VECTOR;
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
@@ -2714,7 +2727,7 @@ gapc_cpu_roles gapc_roles (
     // These are the non-memory instructions allowed during a line fill.
     function automatic logic refill_candidate(input logic [15:0] insn);
         case (insn[15:12])
-            4'h0: return (insn[11:0] inside {12'h009,12'h019,12'h048,12'h058}) ||
+            4'h0: return (insn[11:0] inside {12'h000,12'h009,12'h019,12'h048,12'h058}) ||
                         (insn[7:0] inside {8'h29,8'h3a,8'hfa}) ||
                         (insn[3:0] == 2 && (insn[7] || insn[7:4] <= 4));
             4'h2: return insn[3:0] >= 7 && insn[3:0] <= 13;
