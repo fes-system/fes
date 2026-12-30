@@ -403,16 +403,20 @@ func TestPreparedRemoveRetainsExactAndDecoyAtUnlinkBoundary(t *testing.T) {
 
 func TestPrepareRawRejectsInvalidSizesAndCleansStaging(t *testing.T) {
 	tests := []struct {
-		name string
-		size int64
+		name   string
+		file   string
+		system protocol.System
+		size   int64
 	}{
-		{name: "zero", size: 0},
-		{name: "over protocol maximum", size: protocol.MaxContentBytes + 1},
+		{name: "zero", file: "game.sfc", system: protocol.SystemSNES, size: 0},
+		{name: "over protocol maximum", file: "game.sfc", system: protocol.SystemSNES, size: protocol.MaxContentBytes + 1},
+		{name: "Amiga disk over protocol maximum", file: "game.adf", system: "amiga", size: protocol.MaxContentBytes + 1},
+		{name: "WHDLoad package over its maximum", file: "game.zip", system: "amiga", size: MaxPackageBytes + 1},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			library := t.TempDir()
-			source := filepath.Join(library, "game.sfc")
+			source := filepath.Join(library, test.file)
 			file, err := os.Create(source)
 			if err != nil {
 				t.Fatal(err)
@@ -423,7 +427,8 @@ func TestPrepareRawRejectsInvalidSizesAndCleansStaging(t *testing.T) {
 			if err := file.Close(); err != nil {
 				t.Fatal(err)
 			}
-			root, game := catalogFixture(t, library, "game.sfc", catalog.SourceKindRaw, "", 0, 0, 0)
+			root, game := catalogFixture(t, library, test.file, catalog.SourceKindRaw, "", 0, 0, 0)
+			root.System, game.System = test.system, test.system
 			staging := t.TempDir()
 
 			_, err = (Preparer{StagingRoot: staging, MaxBytes: protocol.MaxContentBytes}).Prepare(context.Background(), root, game)

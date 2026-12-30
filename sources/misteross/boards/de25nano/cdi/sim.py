@@ -22,9 +22,9 @@ import scripts.sim_fes_sdram as sdram  # noqa: E402
 sys.path.insert(0, str(ROOT / "scripts"))
 import verilator_config  # noqa: E402
 import importlib.util  # noqa: E402
-_spec = importlib.util.spec_from_file_location("pc386_derive", BOARD / "pc386/derive.py")
-pc386_derive = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(pc386_derive)
+_spec = importlib.util.spec_from_file_location("de25_window_guard", BOARD / "machine/window_guard.py")
+window_guard = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(window_guard)
 WAIVERS = ("WIDTH", "TIMESCALEMOD", "MULTIDRIVEN", "INITIALDLY", "ALWCOMBORDER", "UNOPTFLAT",
            "BLKANDNBLK", "CASEINCOMPLETE", "CASEOVERLAP", "PINCONNECTEMPTY", "DECLFILENAME",
            "UNUSEDSIGNAL", "UNUSEDPARAM", "SYNCASYNCNET", "IMPLICITSTATIC", "VARHIDDEN", "CASEX",
@@ -36,13 +36,13 @@ def sources(output):
     (output / "generated/fes_de25_hps_window.vh").write_bytes(
         (BOARD / "shared-rtl/generated/fes_de25_hps_window.vh").read_bytes())
     guard = output / "fes_hps_ddr_guard.v"
-    guard.write_bytes(pc386_derive.retarget_window_guard((COMMON / "rtl/fes_hps_ddr_guard.v").read_bytes())[0])
+    guard.write_bytes(window_guard.retarget_window_guard((COMMON / "rtl/fes_hps_ddr_guard.v").read_bytes())[0])
     return [HERE / "cdi_standard_bench.sv", HERE / "fes_de25_cdi_standard.v", SHARED / "fes_de25_computer_transport.v",
             SHARED / "fes_cdi_core.sv", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
             SHARED / "fes_computer_mailbox.v", SHARED / "fes_menu_control.v",
             SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture_dyn.v",
-            BOARD / "pc386/fes_de25_hps_window.v", BOARD / "pc386/fes_de25_window_arbiter.v",
-            BOARD / "pc386/fes_de25_window_unpack.v", cdi.RTL / "cdi_disc_ring.sv",
+            SHARED / "fes_de25_hps_window.v", SHARED / "fes_de25_window_arbiter.v",
+            SHARED / "fes_de25_window_unpack.v", cdi.RTL / "cdi_disc_ring.sv",
             ROOT / "cores/fes-pc386/rtl/pc386_atapi_media.sv", cdi.RUNTIME / "native/atapi_cd.cpp",
             ROOT / "cores/fes-pc386/rtl/pc386_native_pcm.sv", cdi.RUNTIME / "linux/audio_tap.cpp",
             BOARD / "shared-rtl/fes_de25_hps_window_control.v", guard,
@@ -55,7 +55,7 @@ def sources(output):
 
 def includes(output):
     return [output, COMMON / "generated", COMMON / "rtl", SHARED, SHARED / "generated",
-            BOARD / "scanout", BOARD / "scanout/generated", BOARD / "pc386"]
+            BOARD / "scanout", BOARD / "scanout/generated"]
 
 
 def plain_verilog(sources, output):

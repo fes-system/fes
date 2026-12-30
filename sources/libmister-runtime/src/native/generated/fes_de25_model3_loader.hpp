@@ -61,6 +61,7 @@ constexpr std::uint32_t FesDe25Model3LoaderInputModeBassUpright = 0x2u;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeSoccer = 0x3u;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeVehicleShift4 = 0x4u;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeVehicleShiftUpDown = 0x5u;
+constexpr std::uint32_t FesDe25Model3LoaderInputModeAnalogGun = 0x6u;
 constexpr std::uint32_t FesDe25Model3LoaderStepping10 = 0x0u;
 constexpr std::uint32_t FesDe25Model3LoaderStepping15 = 0x1u;
 

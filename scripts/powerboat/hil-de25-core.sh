@@ -1,7 +1,8 @@
 #!/bin/bash
-# Exact-head HIL on a DE25 kit, J8G (HILQ kit D25) or CBL: claim both of its locks,
-# isolate the host DB, smoke the package,
-# and release FREE only after native restore and a structured MENU-up marker.
+# Exact-head HIL on a DE25 kit from the live pool (lab kit or a kit that
+# joined by itself): claim both of its locks, isolate the host DB, smoke
+# the package, and release FREE only after native restore and a structured
+# MENU-up marker.
 set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)

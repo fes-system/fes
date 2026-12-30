@@ -361,8 +361,8 @@ func (a *App) sessionLiveMediaOfferedLocked() bool {
 	return a.session.State == "active" && hostclient.RemovableMediaCapable(a.session.CorePackage) && a.liveControlsOfferedLocked()
 }
 
-func (a *App) colecoCartridgeOfferedLocked() bool {
-	return a.session.State == "active" && a.colecoSessionLocked() && a.liveControlsOfferedLocked() &&
+func (a *App) cartridgeSwapOfferedLocked() bool {
+	return a.session.State == "active" && a.liveControlsOfferedLocked() &&
 		hostclient.CartridgeSwapCapable(a.session.CorePackage)
 }
 
@@ -440,7 +440,7 @@ func (a *App) openTapePickerUnitLocked(unit uint8, directUnit bool) {
 			return
 		}
 	}
-	a.beginColecoCartridgeControlsLocked()
+	a.beginCartridgeControlsLocked()
 	a.releasePlayHIDLocked()
 	a.suppressHeldPlayKeysLocked()
 	a.closeFirmwarePickerLocked()

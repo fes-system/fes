@@ -279,6 +279,9 @@ type KitHostEntryIdentity struct {
 	ROMID         string
 	ROMMediaID    string
 	ROMSourceSize int64
+	// FolderDisc says that SourceGameID is a disc which the entry starts from
+	// its games folder.
+	FolderDisc bool
 }
 
 // CreateKitHostEntry atomically creates its provenance and optional ROM binding.
@@ -468,6 +471,11 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO kit_host_entries(identity,game_id,source_game_id) VALUES (?,?,?)`, kit.Identity, gameID, kit.SourceGameID); err != nil {
 			return CoreEntry{}, err
+		}
+		if kit.FolderDisc {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_folder_discs(game_id,source_game_id) VALUES (?,?)`, gameID, kit.SourceGameID); err != nil {
+				return CoreEntry{}, err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

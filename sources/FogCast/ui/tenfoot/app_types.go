@@ -36,7 +36,7 @@ type SessionSnapshot struct {
 	GameID            string
 	Title             string
 	System            string
-	Coleco            bool // System or active Coleco bus identifies this session.
+	CartridgeSwap     bool // The linked cartridge can be changed by a new load.
 	Execution         string
 	Media             string
 	InputState        string

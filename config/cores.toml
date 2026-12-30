@@ -81,7 +81,7 @@ release_scope = "v2"
 core_id = "mister.neogeo"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NeoGeo_MiSTer"
-commit = "1f05f410539447a3ed276b7df0ec5e00c5d0aba6"
+commit = "bd67d50f903254e9b7f0be7a38d596cfb282cb72"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -169,7 +169,7 @@ release_scope = "v2"
 core_id = "mister.megacd"
 origin = "mister-port"
 repo = "https://github.com/fes-system/MegaCD_MiSTer"
-commit = "2b75f20524ee515dd23ccb6dc0dbb4c4f554e808"
+commit = "67709f2354c556f0a72f0b374277c9e2016541b7"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -179,13 +179,13 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/ColecoVision_MiSTer"
 commit = "805009d019a93e5b06693a5ccb8fe60b49f1f7ae"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.jtcps1"
 origin = "mister-port"
 repo = "https://github.com/fes-system/jtcores"
-commit = "9521c6c8a375c48892dea6b88d12b82fd2c67bfe"
+commit = "e0ec3331f4c2a831695684046fc041678ad1aa5a"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -193,7 +193,7 @@ release_scope = "v2"
 core_id = "mister.jtcps15"
 origin = "mister-port"
 repo = "https://github.com/fes-system/jtcores"
-commit = "9521c6c8a375c48892dea6b88d12b82fd2c67bfe"
+commit = "e0ec3331f4c2a831695684046fc041678ad1aa5a"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -201,7 +201,15 @@ release_scope = "v2"
 core_id = "mister.jtcps2"
 origin = "mister-port"
 repo = "https://github.com/fes-system/jtcores"
-commit = "9521c6c8a375c48892dea6b88d12b82fd2c67bfe"
+commit = "e0ec3331f4c2a831695684046fc041678ad1aa5a"
+boards = ["de25-nano"]
+release_scope = "v2"
+
+[[cores]]
+core_id = "mister.jts16b"
+origin = "mister-port"
+repo = "https://github.com/fes-system/jtcores"
+commit = "e0ec3331f4c2a831695684046fc041678ad1aa5a"
 boards = ["de25-nano"]
 release_scope = "v2"
 

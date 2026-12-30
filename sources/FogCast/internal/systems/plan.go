@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,8 +19,14 @@ type FolderPlan struct {
 	Systems []PlannedFolder
 	// Unplaced counts game files whose type more than one system reads,
 	// outside every folder a system's name matched (a .bin or .zip at the
-	// top, say). Capped like the counts.
+	// top, say).
 	Unplaced int
+	// Unknown counts the files outside every matched folder whose type no
+	// system reads, papers and pictures that come with games left out.
+	// LeftTypes lists the types of the unplaced and unknown files, the
+	// commonest first, at most leftTypesLimit.
+	Unknown   int
+	LeftTypes []string
 	// TimedOut is set when a folder stopped answering, or ctx ended, before
 	// every folder was listed: the plan holds what was read by then.
 	TimedOut bool
@@ -40,6 +47,16 @@ type PlannedFolder struct {
 // about the system.
 var archiveExt = map[string]bool{".zip": true, ".7z": true}
 
+// leftTypesLimit is how many file types FolderPlan.LeftTypes names.
+const leftTypesLimit = 3
+
+// companionExt are papers, pictures and lists kept beside games: never a
+// game FES left out.
+var companionExt = map[string]bool{
+	"": true, ".txt": true, ".nfo": true, ".diz": true, ".pdf": true, ".htm": true, ".html": true, ".xml": true, ".dat": true,
+	".json": true, ".url": true, ".ini": true, ".db": true, ".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".bmp": true,
+}
+
 // planWalkLimit bounds the entries PlanFolder reads in each matched folder
 // and in the rest of the tree, so a huge share answers quickly; counts stop
 // at maxCount.
@@ -49,9 +66,14 @@ const planWalkLimit = 20000
 // system's folder aliases, as games-folder suggestions match them), then
 // by file type: a file only one system reads belongs to that system (an
 // archive never does). extensions
-// lists each system's file types; systems are tried in order and the first
-// folder that matches a system wins. A folder named BIOS, hidden entries and
+// lists each system's file types. Every folder that matches a system is one
+// of its folders ("PSX" and "Sony PlayStation" both); a folder two systems
+// match goes to the first in order. A folder named BIOS, hidden entries and
 // links are skipped.
+//
+// When the systems' folders are inside a games folder of root (a drive with
+// Games beside BIOS, Manuals and the like), only that games folder is looked
+// through for files no folder name places.
 //
 // Each folder is listed once. Listing a big share takes as long as it
 // takes, but once ctx ends, or one listing gives no answer for
@@ -76,16 +98,15 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 			owners[ext] = append(owners[ext], sys)
 		}
 	}
-	// Pass 1: the first folder whose name matches each system. A folder
+	// Pass 1: the folders whose names match each system. A folder
 	// counts when it holds that system's files or archives (a zipped
 	// collection is still that system's games).
 	folderOf := map[string]protocol.System{}
-	folderAt := map[protocol.System]int{}
+	collections := map[string]bool{}
 	// A folder that is itself named for a system (NES, picked from inside
 	// a collection) is that system's games folder.
 	if sys, ok := folderNameSystem(filepath.Base(root), order); ok {
 		folderOf[root] = sys
-		folderAt[sys] = 0
 		plan.Systems = append(plan.Systems, PlannedFolder{System: sys, Path: root})
 		order = nil // no folder below it is another system's
 	}
@@ -98,9 +119,12 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 				continue
 			}
 			folderOf[m.Path] = sys
-			folderAt[sys] = len(plan.Systems)
 			plan.Systems = append(plan.Systems, PlannedFolder{System: sys, Path: m.Path, RelPath: m.RelPath})
-			break
+			top, _, nested := strings.Cut(m.RelPath, "/")
+			if !nested || !isCollectionFolder(top) {
+				top = ""
+			}
+			collections[filepath.Join(root, top)] = true
 		}
 	}
 	// Pass 2: every file once. Inside a matched folder it is that
@@ -111,7 +135,7 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 	// reads them, so they still count against adding a whole root.
 	type file struct {
 		ext     string
-		folder  protocol.System // "" outside every matched folder
+		folder  string // "" outside every matched folder
 		ignored bool
 	}
 	var files []file
@@ -119,9 +143,9 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 	// the rest of the tree with another, so one huge folder can't hide the
 	// others' games. A walk that stops early only rules out adding a whole
 	// root.
-	seen := map[protocol.System]int{}
-	var walk func(dir string, depth int, in protocol.System, ignored bool)
-	walk = func(dir string, depth int, in protocol.System, ignored bool) {
+	seen := map[string]int{}
+	var walk func(dir string, depth int, in string, ignored bool)
+	walk = func(dir string, depth int, in string, ignored bool) {
 		entries, err := fsys.ReadDir(dir)
 		if err != nil {
 			return
@@ -155,10 +179,19 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		}
 	}
 	if _, named := folderOf[root]; !named {
-		walk(root, 0, "", false)
+		if len(collections) == 0 || collections[root] {
+			walk(root, 0, "", false)
+		} else {
+			// The rest of root is not looked at, so adding all of it for
+			// one system is ruled out.
+			truncated = true
+			for dir := range collections {
+				walk(dir, 0, "", false)
+			}
+		}
 	}
-	for path, sys := range folderOf {
-		walk(path, 0, sys, false)
+	for path := range folderOf {
+		walk(path, 0, path, false)
 	}
 	reads := func(sys protocol.System, ext string) bool {
 		for _, owner := range owners[ext] {
@@ -168,24 +201,30 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		}
 		return false
 	}
-	inFolder := map[protocol.System]int{}
+	inFolder, inSystem := map[string]int{}, map[protocol.System]int{}
 	loose := map[protocol.System]int{}
-	unplaced := 0
+	unplaced, unknown := 0, 0
+	left := map[string]int{}
 	for _, f := range files {
 		if f.ignored {
 			continue
 		}
 		switch systems := owners[f.ext]; {
 		case f.folder != "":
-			if f.ext == ".zip" || reads(f.folder, f.ext) {
+			if sys := folderOf[f.folder]; f.ext == ".zip" || reads(sys, f.ext) {
 				inFolder[f.folder]++
+				inSystem[sys]++
 			}
 		case archiveExt[f.ext], len(systems) > 1:
 			// A zip may hold any system's game, and a shared type names
 			// no system: only a folder name places them.
 			unplaced++
+			left[f.ext]++
 		case len(systems) == 1:
 			loose[systems[0]]++
+		case !companionExt[f.ext]:
+			unknown++
+			left[f.ext]++
 		}
 	}
 	// A system's loose games are added by adding the whole root for it.
@@ -200,7 +239,7 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 			return false
 		}
 		for _, f := range files {
-			if f.folder == sys {
+			if f.folder != "" && folderOf[f.folder] == sys {
 				continue
 			}
 			if f.ext == ".zip" || reads(sys, f.ext) && (f.folder != "" || f.ignored || len(owners[f.ext]) > 1) {
@@ -210,7 +249,7 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		return true
 	}
 	for i := range plan.Systems {
-		plan.Systems[i].GameCount = min(inFolder[plan.Systems[i].System], maxCount)
+		plan.Systems[i].GameCount = min(inFolder[plan.Systems[i].Path], maxCount)
 	}
 	for _, sys := range order {
 		n := loose[sys]
@@ -219,14 +258,15 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		}
 		if !safeRoot(sys) {
 			unplaced += n
+			for _, f := range files {
+				if f.folder == "" && !f.ignored && len(owners[f.ext]) == 1 && owners[f.ext][0] == sys && !archiveExt[f.ext] {
+					left[f.ext]++
+				}
+			}
 			continue
 		}
-		whole := PlannedFolder{System: sys, Path: root, GameCount: min(n+inFolder[sys], maxCount), Loose: true}
-		if i, ok := folderAt[sys]; ok {
-			plan.Systems[i] = whole
-		} else {
-			plan.Systems = append(plan.Systems, whole)
-		}
+		whole := PlannedFolder{System: sys, Path: root, GameCount: min(n+inSystem[sys], maxCount), Loose: true}
+		plan.Systems = append(slices.DeleteFunc(plan.Systems, func(p PlannedFolder) bool { return p.System == sys }), whole)
 	}
 	kept := plan.Systems[:0]
 	for _, p := range plan.Systems {
@@ -235,9 +275,55 @@ func PlanFolder(ctx context.Context, root string, order []protocol.System, exten
 		}
 	}
 	plan.Systems = kept
-	plan.Unplaced = min(unplaced, maxCount)
+	plan.Unplaced, plan.Unknown = unplaced, unknown
+	for ext := range left {
+		plan.LeftTypes = append(plan.LeftTypes, ext)
+	}
+	sort.Slice(plan.LeftTypes, func(i, j int) bool {
+		a, b := plan.LeftTypes[i], plan.LeftTypes[j]
+		if left[a] != left[b] {
+			return left[a] > left[b]
+		}
+		return a < b
+	})
+	plan.LeftTypes = plan.LeftTypes[:min(len(plan.LeftTypes), leftTypesLimit)]
 	sort.SliceStable(plan.Systems, func(i, j int) bool { return plan.Systems[i].GameCount > plan.Systems[j].GameCount })
 	return plan
+}
+
+// A FileSorter tells whether FES could use a file from its name and folder
+// alone, as PlanFolder sorts it.
+type FileSorter struct {
+	order  []protocol.System
+	owners map[string]bool
+}
+
+// NewFileSorter sorts for the systems in order, with each one's file types.
+func NewFileSorter(order []protocol.System, extensions map[protocol.System][]string) FileSorter {
+	s := FileSorter{order: order, owners: map[string]bool{}}
+	for _, sys := range order {
+		for ext := range normalizeExtensions(extensions[sys]) {
+			s.owners[ext] = true
+		}
+	}
+	return s
+}
+
+// Usable returns a test for the names of the files in dir: true when a
+// system reads the file's type, or for a zip when dir or a folder above it
+// is named for a system (a zip's own name says nothing about its system).
+func (s FileSorter) Usable(dir string) func(name string) bool {
+	named := false
+	for d := filepath.Clean(dir); !named && d != filepath.Dir(d); d = filepath.Dir(d) {
+		_, named = folderNameSystem(filepath.Base(d), s.order)
+	}
+	return func(name string) bool {
+		ext := strings.ToLower(filepath.Ext(name))
+		if archiveExt[ext] {
+			return named && ext == ".zip"
+		}
+		return s.owners[ext]
+	}
 }
 
 // folderNameSystem is the first system in order with name as one of its
@@ -246,7 +332,7 @@ func folderNameSystem(name string, order []protocol.System) (protocol.System, bo
 	for _, sys := range order {
 		for _, alias := range SuggestedFolders(sys, nil) {
 			segs, ok := parseSafeRelSegments(alias)
-			if ok && len(segs) == 1 && strings.EqualFold(segs[0], name) {
+			if ok && len(segs) == 1 && sameFolder(name, segs[0]) {
 				return sys, true
 			}
 		}

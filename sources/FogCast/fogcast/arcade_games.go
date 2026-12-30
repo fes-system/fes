@@ -115,7 +115,7 @@ func (s *Service) arcadeGameIDs(ctx context.Context, coreIDs []string) ([]string
 		got, ok := s.arcade.games[game.ID]
 		if (!ok || got.Size != size || got.Modified != modified) &&
 			(game.RootOnline || catalog.IsBuiltinArcadeGame(game.RelativePath)) {
-			root, found := s.libraryRoot(game.LibraryID)
+			root, _, found := s.gameSource(game)
 			if !found {
 				continue
 			}

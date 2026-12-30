@@ -24,8 +24,6 @@ def producer_inputs(name):
     module = importlib.import_module('scripts.' + name)
     if name == 'build_fes_ramtest':
         inputs = module.inputs_for(100)
-    elif name == 'build_fes_coleco_socket_v2':
-        inputs = module.video_profile(native_video=True)[2]
     elif hasattr(module, 'PINNED_INPUTS'):
         inputs = module.PINNED_INPUTS
     else:
@@ -37,7 +35,7 @@ def required(name, root=ROOT):
     module = importlib.import_module('scripts.' + name)
     inputs = producer_inputs(name)
     for attr in ('RECIPE', 'ABI_DEFINITION', 'CONTRACT', 'TOOLCHAIN_LOCK',
-                 'MENU_TOOLCHAIN_LOCK', 'SOCKET_TOOLCHAIN_LOCK', 'COLECO_TOOLCHAIN_LOCK'):
+                 'MENU_TOOLCHAIN_LOCK', 'SOCKET_TOOLCHAIN_LOCK'):
         value = getattr(module, attr, None)
         if isinstance(value, str) and (root / value).is_file():
             inputs.add(value)

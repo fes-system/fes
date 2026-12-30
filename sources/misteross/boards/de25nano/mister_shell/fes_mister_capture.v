@@ -14,6 +14,7 @@ module fes_mister_capture #(
     input  wire [7:0]   vga_r,
     input  wire [7:0]   vga_g,
     input  wire [7:0]   vga_b,
+    input  wire         vga_f1,
     input  wire         machine_clk,
     input  wire         reset,
     output reg          line_we = 1'b0,
@@ -24,6 +25,8 @@ module fes_mister_capture #(
     output reg  [9:0]   frame_width = 10'd0,
     output reg  [9:0]   frame_height = 10'd0,
     output reg  [6:0]   frame_beats = 7'd0,
+    output reg          frame_interlaced = 1'b0,
+    output reg          frame_field = 1'b0,
     output wire         picture_valid,
     output wire [11:0]  picture_width,
     output wire [11:0]  picture_height
@@ -59,6 +62,10 @@ module fes_mister_capture #(
     reg        geom_valid = 1'b0;
     reg [9:0]  latched_w = 10'd0, latched_h = 10'd0;
     reg [6:0]  latched_beats = 7'd0;
+    reg        saw_field = 1'b0;
+    reg        prev_f1 = 1'b0;
+    reg        latched_f1 = 1'b0;
+    reg        latched_interlaced = 1'b0;
     reg        frame_bad = 1'b0;
     reg        saw_overflow = 1'b0;
 
@@ -73,6 +80,8 @@ module fes_mister_capture #(
     (* preserve, dont_merge *) reg [9:0]  desc_w = 10'd0;
     (* preserve, dont_merge *) reg [9:0]  desc_h = 10'd0;
     (* preserve, dont_merge *) reg [6:0]  desc_beats = 7'd0;
+    (* preserve, dont_merge *) reg        desc_interlaced = 1'b0;
+    (* preserve, dont_merge *) reg        desc_field = 1'b0;
 
     wire [15:0] px16 = {vga_r[7:3], vga_g[7:2], vga_b[7:3]};
     wire        vblank_gap = (width_seen != 10'd0) && (gap > {3'd0, width_seen, 1'b0});
@@ -117,6 +126,10 @@ module fes_mister_capture #(
             latched_w <= 10'd0;
             latched_h <= 10'd0;
             latched_beats <= 7'd0;
+            saw_field <= 1'b0;
+            prev_f1 <= 1'b0;
+            latched_f1 <= 1'b0;
+            latched_interlaced <= 1'b0;
             frame_bad <= 1'b0;
             saw_overflow <= 1'b0;
             line_commit_pending <= 1'b0;
@@ -129,6 +142,8 @@ module fes_mister_capture #(
             desc_w <= 10'd0;
             desc_h <= 10'd0;
             desc_beats <= 7'd0;
+            desc_interlaced <= 1'b0;
+            desc_field <= 1'b0;
         end else begin
             wr_ack_sync <= {wr_ack_sync[0], rd_ack};
 
@@ -142,6 +157,8 @@ module fes_mister_capture #(
                 desc_w <= latched_w;
                 desc_h <= latched_h;
                 desc_beats <= latched_beats;
+                desc_interlaced <= latched_interlaced;
+                desc_field <= latched_f1;
                 wr_toggle <= ~wr_toggle;
                 wr_bank <= ~wr_bank;
             end
@@ -151,6 +168,10 @@ module fes_mister_capture #(
                 if (vga_de) begin
                     gap <= 14'd0;
                     if (first_pixel) begin
+                        latched_f1 <= vga_f1;
+                        latched_interlaced <= saw_field && (vga_f1 != prev_f1);
+                        prev_f1 <= vga_f1;
+                        saw_field <= 1'b1;
                         if (next_geom_ok) begin
                             latched_w <= width_seen;
                             latched_h <= lines;
@@ -215,6 +236,8 @@ module fes_mister_capture #(
     reg [9:0] rd_y = 10'd0;
     reg [9:0] rd_w = 10'd0, rd_h = 10'd0;
     reg [6:0] rd_beats = 7'd0;
+    reg       rd_interlaced = 1'b0;
+    reg       rd_field = 1'b0;
     reg [6:0] rd_fetch_beat = 7'd0;
     reg [6:0] rd_out_beat = 7'd0;
 
@@ -245,6 +268,8 @@ module fes_mister_capture #(
             rd_w <= 10'd0;
             rd_h <= 10'd0;
             rd_beats <= 7'd0;
+            rd_interlaced <= 1'b0;
+            rd_field <= 1'b0;
             rd_fetch_beat <= 7'd0;
             rd_out_beat <= 7'd0;
             line_we <= 1'b0;
@@ -254,6 +279,8 @@ module fes_mister_capture #(
             frame_width <= 10'd0;
             frame_height <= 10'd0;
             frame_beats <= 7'd0;
+            frame_interlaced <= 1'b0;
+            frame_field <= 1'b0;
             pic_valid_r <= 1'b0;
             pic_w_r <= 10'd0;
             pic_h_r <= 10'd0;
@@ -286,6 +313,8 @@ module fes_mister_capture #(
                         rd_w <= desc_w;
                         rd_h <= desc_h;
                         rd_beats <= desc_beats;
+                        rd_interlaced <= desc_interlaced;
+                        rd_field <= desc_field;
                         rd_fetch_beat <= 7'd0;
                         rd_out_beat <= 7'd0;
                         rd_state <= RD_PRIME;
@@ -299,6 +328,8 @@ module fes_mister_capture #(
                     frame_width <= rd_w;
                     frame_height <= rd_h;
                     frame_beats <= rd_beats;
+                    frame_interlaced <= rd_interlaced;
+                    frame_field <= rd_field;
                     line_y <= rd_y;
                     line_beat <= 7'd0;
                     line_we <= (rd_beats != 7'd0);

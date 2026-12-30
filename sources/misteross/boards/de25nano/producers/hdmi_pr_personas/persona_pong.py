@@ -32,7 +32,7 @@ SHELL_FILES = ("persona_pong_wrapper.v",)
 
 def source_roots() -> set[str]:
     return {
-        "boards/de25nano/pc386/derive.py",
+        "boards/de25nano/machine/window_guard.py",
         "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
         "boards/de25nano/shared-rtl/fes_de25_raw_capture.v",
         "cores/pong/rtl/pong_game.sv",
@@ -93,8 +93,8 @@ def stage_sources(project: Path, output: Path) -> str:
     (dst / "fes_gp.v").write_bytes(
         retarget_fes_gp_sync_reset((ROOT / "sources/misteross/cores/fes-pong/rtl/fes_gp.v").read_bytes())
     )
-    pc386_derive = _common.load(BOARD / "pc386/derive.py", "explore_pc386_derive_pong")
-    guard_derived, _ = pc386_derive.retarget_window_guard(
+    window = _common.load(BOARD / "machine/window_guard.py", "explore_window_guard_pong")
+    guard_derived, _ = window.retarget_window_guard(
         (common_rtl / "fes_hps_ddr_guard.v").read_bytes()
     )
     (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)

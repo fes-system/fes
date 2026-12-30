@@ -391,6 +391,9 @@ func TestSettingsFoldersScansOneFolderDuringAScan(t *testing.T) {
 	focusSettingsRow(t, app, folderRowBySystem(t, app, "c64").ID, now)
 	app.HandleCommand(CmdSelect, now)
 	focusSettingsRow(t, app, settingsFolderChoiceID(0, settingsFolderScan), now)
+	if hint := app.Snapshot().Settings.Hint; !strings.Contains(hint, "scan this folder") || strings.Contains(hint, "remove") {
+		t.Fatalf("hint on Scan = %q", hint)
+	}
 	app.HandleCommand(CmdSelect, now)
 	waitSnapshot(t, app, func(Snapshot) bool {
 		fh.mu.Lock()

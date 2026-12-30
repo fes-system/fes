@@ -206,6 +206,16 @@ Families share parts through fes, never through each other's repositories
   moves `fes_ref`, and that PR's CI checks it.
 - MiSTer ports keep the CPUs of their upstream.
 
+The DE25's three-port HPS DDR window is board code, so it is in
+`boards/de25nano/shared-rtl` (`fes_de25_hps_window.v`, its arbiter and its
+unpacker), and `boards/de25nano/machine/window_guard.py` derives its guard. The
+CD drive unit and the sound record that use it are `pc386_atapi_media.sv` and
+`pc386_native_pcm.sv`, still in `cores/fes-pc386/rtl`: their paths are part of the
+DE10 pc386's build ID, and a new ID can make its fit miss timing. They move when
+the PC family does. A family whose HDMI+PR persona
+loads `retarget_window_guard` from `boards/de25nano/pc386/derive.py` loads it from
+`window_guard.py` in the change that moves its `fes_ref` past this one.
+
 The first part moved under this rule is the
 [68000](../sources/misteross/cores/fes-common/rtl/m68000/README.md), which was
 written for the Amiga.
@@ -326,6 +336,11 @@ The Atari ST followed the same steps into
 The shared 68000 and the YM2149 stay in `cores/fes-common`. Host code stays in
 fes: the floppy geometry, blank-disk and firmware support, the catalog rows and
 the runtime descriptors.
+
+Its `tests/test_atari_st_video_parts.py` still imports `video_boundary_fixture`
+and `add_boundary_route_throughs` from fes's `tests/test_video_parts_build.py`,
+which left with our own ColecoVision core. Copy the two helpers into the family
+repository in the change that moves its `fes_ref` past that removal.
 
 ## The ZX81
 

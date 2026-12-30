@@ -10,51 +10,73 @@ import (
 
 func TestCardBackup(t *testing.T) {
 	factory, _, _ := fixture(t)
-	card := Card{filepath.Join(t.TempDir(), "fes", "factory-flash.bin")}
-	if _, err := card.Load(digest(factory)); err == nil {
+	card := Card{filepath.Join(t.TempDir(), "fes")}
+	path := filepath.Join(card.Directory, factoryName)
+	if _, err := card.Load(factoryName, digest(factory)); err == nil {
 		t.Fatal("loaded a missing copy")
 	}
-	if err := card.Save(factory, digest(factory)); err != nil {
+	if err := card.Save(factoryName, factory, digest(factory)); err != nil {
 		t.Fatal(err)
 	}
-	before, _ := os.Stat(card.Path)
-	if err := card.Save(factory, digest(factory)); err != nil {
+	before, _ := os.Stat(path)
+	if err := card.Save(factoryName, factory, digest(factory)); err != nil {
 		t.Fatal(err)
 	}
-	if after, _ := os.Stat(card.Path); !os.SameFile(before, after) {
+	if after, _ := os.Stat(path); !os.SameFile(before, after) {
 		t.Fatal("an intact copy was written again")
 	}
 	damaged := append([]byte{factory[0] ^ 1}, factory[1:]...)
-	if err := os.WriteFile(card.Path, damaged, 0o644); err != nil {
+	if err := os.WriteFile(path, damaged, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := card.Load(digest(factory)); err == nil {
+	if _, err := card.Load(factoryName, digest(factory)); err == nil {
 		t.Fatal("loaded a damaged copy")
 	}
-	if err := card.Save(factory, digest(factory)); err != nil {
+	if err := card.Save(factoryName, factory, digest(factory)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := card.Load(digest(factory)); err != nil {
+	if _, err := card.Load(factoryName, digest(factory)); err != nil {
 		t.Fatal(err)
 	}
-	if err := card.Save(damaged, digest(factory)); err == nil {
+	if err := card.Save(factoryName, damaged, digest(factory)); err == nil {
 		// The intact copy from before satisfies the caller, which is right.
-		if _, err := card.Load(digest(factory)); err != nil {
+		if _, err := card.Load(factoryName, digest(factory)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := (Card{"/dev/null/x/y"}).Save(factory, digest(factory)); err == nil {
+	if err := (Card{"/dev/null/x"}).Save(factoryName, factory, digest(factory)); err == nil {
 		t.Fatal("saved to nowhere")
+	}
+	// A second kind of contents gets its own file and leaves the factory's alone.
+	if found := card.Unknown(); len(found) != 0 {
+		t.Fatal(found)
+	}
+	sha := digest(damaged)
+	if err := card.Save(unknownName(sha), damaged, sha); err != nil {
+		t.Fatal(err)
+	}
+	if found := card.Unknown(); len(found) != 1 || found[0] != sha {
+		t.Fatal(found)
+	}
+	if _, err := card.Load(factoryName, digest(factory)); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestTakeRequest(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "FLASH-SETUP.TXT")
-	take := func(want bool) {
+	take := func(install bool, replace ...bool) {
+		want := Request{Install: install, Replace: len(replace) > 0}
 		t.Helper()
 		if got, err := TakeRequest(path); got != want || err != nil {
 			t.Fatal(got, err)
 		}
+	}
+	if got, err := ReadRequest(path); got != (Request{}) || err != nil {
+		t.Fatal(got, err)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("reading the answers made the file")
 	}
 	take(false) // makes the file
 	take(false) // and its example is not an answer
@@ -65,6 +87,9 @@ func TestTakeRequest(t *testing.T) {
 	yes := strings.Replace(string(text), "INSTALL = no", "install=YES ", 1)
 	if err := os.WriteFile(path, []byte(yes), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := ReadRequest(path); !got.Install || got.Replace || err != nil {
+		t.Fatal(got, err)
 	}
 	take(true)
 	take(false) // one yes starts one change
@@ -83,6 +108,26 @@ func TestTakeRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	take(false)
+
+	// An older file gets the second question, unless it says something that counts.
+	text, _ = os.ReadFile(path)
+	if !strings.Contains(string(text), "REPLACE = no") {
+		t.Fatalf("%s", text)
+	}
+	yes = strings.Replace(string(text), "REPLACE = no", "REPLACE = yes", 1)
+	if err := os.WriteFile(path, []byte(yes), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	take(false, true)
+	take(false)
+	old := "INSTALL = no\r\nLast result: " + started + "\r\n"
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	take(false)
+	if !Pending(path) {
+		t.Fatal("an unfinished change was forgotten")
+	}
 }
 
 func TestBlink(t *testing.T) {

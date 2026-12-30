@@ -10261,11 +10261,31 @@ void TestModel3VehicleAnalogInputDelivery()
 		return ((m3_bridge.sys_p1 >> 8) & 0xFFu) == 0x9Fu;
 	}));
 
-	// 3. VF3 (digital fighter): analog_stick stays false and stick deflection maps to D-pad Up+Left.
+	// 3. AnalogGun: analog stick delivers P1 X/Y without triggering digital fighter bits.
+	const std::string gun_path = write_stream(
+		"lostwsga.fesm3", FesDe25Model3LoaderInputModeAnalogGun,
+		FesDe25Model3LoaderStepping15, 0xFFFFFFFFu, 0x80808080u);
+	launch(gun_path, 3);
+	device.Push({InputControl::horizontal, -16384});
+	device.Push({InputControl::vertical, 16384});
+	device.Push({InputControl::synchronize, 0});
+	assert(m3_bridge.WaitFor([&] {
+		return (m3_bridge.adc_lo & 0xFFu) == 64u &&
+			((m3_bridge.adc_lo >> 8) & 0xFFu) == 192u &&
+			((m3_bridge.adc_lo >> 16) & 0xFFu) == 0x80u &&
+			((m3_bridge.adc_lo >> 24) & 0xFFu) == 0x80u;
+	}));
+	device.Push({InputControl::a, 1});
+	device.Push({InputControl::synchronize, 0});
+	assert(m3_bridge.WaitFor([&] {
+		return ((m3_bridge.sys_p1 >> 8) & 0xFFu) == 0xFEu;
+	}));
+
+	// 4. VF3 (digital fighter): analog_stick stays false and stick deflection maps to D-pad Up+Left.
 	const std::string vf3_path = write_stream(
 		"vf3.fesm3", FesDe25Model3LoaderInputModeVf3,
 		0u, 0xFFFFFFFFu, 0x80808080u);
-	launch(vf3_path, 3);
+	launch(vf3_path, 4);
 	device.Push({InputControl::horizontal, -20480});
 	device.Push({InputControl::vertical, -20480});
 	device.Push({InputControl::synchronize, 0});

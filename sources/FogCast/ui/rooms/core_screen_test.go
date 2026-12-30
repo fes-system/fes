@@ -1362,6 +1362,36 @@ func TestCoreScreenSetsUpACoreTheHostStarts(t *testing.T) {
 	}
 }
 
+// A computer whose own firmware file is in its system's BIOS folder is ready:
+// the host takes the file at launch, so the page doesn't ask for it.
+func TestCoreScreenTakesFirmwareFromTheBIOSFolder(t *testing.T) {
+	c64 := localcores.Core{CoreID: "fes.c64", PackageID: coreZXID, Name: "C64", ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware", FirmwareSize: 20480}
+	presented := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "fes.c64", FamilyID: "c64", Label: "Commodore 64", System: "c64",
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".d64", ".prg"}},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Commodore 64", Media: "Disk .d64"}}}
+	}
+	for _, tc := range []struct {
+		name  string
+		sizes map[string][]int64
+		asks  bool
+	}{
+		{"file of its size in c64/BIOS", map[string][]int64{"c64": {20480}}, false},
+		{"another size only", map[string][]int64{"c64": {512}}, true},
+		{"another system's folder", map[string][]int64{"zx81": {20480}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &homeServices{biosSizes: tc.sizes}
+			r := loadCoreScreen(t, svc, "", c64.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{c64}}, CorePresentations: presented})
+			f := stepUntil(t, r, coreScreenSettled)
+			f = stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Needs its firmware files") == tc.asks })
+			if frameHas(f, "Needs its firmware files") != tc.asks {
+				t.Fatalf("firmware ask = %v:\n%s", !tc.asks, frameText(f))
+			}
+		})
+	}
+}
+
 // A core whose firmware the host has needs no setup: Start launches it, and
 // setup stays in the menu for a ROM of the player's own.
 func TestCoreScreenStartsACoreWithBuiltInFirmware(t *testing.T) {
