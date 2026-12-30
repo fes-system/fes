@@ -26,7 +26,7 @@ type ROM struct {
 	CRC  uint32
 }
 
-// Set describes a supported Sega Model 3 Step 1.0 or Step 1.5 MAME ROM set.
+// Set describes a supported Sega Model 3 Step 1.0, Step 1.5, or Step 2.0 MAME ROM set.
 type Set struct {
 	Name         string
 	Title        string
@@ -323,6 +323,15 @@ var (
 			SoundPrg:     bassSoundPrg,
 			SoundSamples: bassSoundSamples,
 		},
+		"vs2": {
+			Name: "vs2", Title: "Virtua Striker 2 (Step 2.0)",
+			Stepping: Stepping20, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-20470.20", 1 << 20, 0x2f62b292}, {"epr-20469.19", 1 << 20, 0x9d7521f6}, {"epr-20468.18", 1 << 20, 0xf0f0b6ea}, {"epr-20467.17", 1 << 20, 0x25d7ae73}},
+			BankedCrom:   vs2Banks,
+			VROM:         vs2VROM,
+			SoundPrg:     vs2SoundPrg,
+			SoundSamples: vs2SoundSamples,
+		},
 		"vs215": {
 			Name: "vs215", Title: "Virtua Striker 2 (Step 1.5)", Parent: "vs2",
 			Stepping: Stepping15, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
@@ -602,25 +611,37 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		}
 	}
 
-	// Build fixed_crom (8 MiB: banked[0:6 MiB] + 4 x 512 KiB boot/CROM chips at 0x600000).
+	// Build fixed_crom (8 MiB: banked[0:fixedBase] + 4 fixed CROM chips at fixedBase).
+	cromSize := int(s.FixedCrom[0].Size) * 4
+	if cromSize <= 0 || cromSize > int(BankBFixedCromSize) || cromSize%4 != 0 {
+		return nil, fmt.Errorf("model3 set %s has invalid fixed CROM size %d", s.Name, cromSize)
+	}
+	fixedWindow := cromSize
+	if fixedWindow < (2 << 20) {
+		fixedWindow = 2 << 20
+	}
+	fixedBase := int(BankBFixedCromSize) - fixedWindow
 	fixed := make([]byte, BankBFixedCromSize)
-	copy(fixed[:6<<20], banked[:6<<20])
+	copy(fixed[:fixedBase], banked[:fixedBase])
 	for ci, rom := range s.FixedCrom {
+		if rom.Size != s.FixedCrom[0].Size {
+			return nil, fmt.Errorf("model3 set %s has mismatched fixed CROM chip size for %s", s.Name, rom.Name)
+		}
 		data, err := readROM(rom)
 		if err != nil {
 			return nil, err
 		}
 		for i := 0; i < len(data); i += 2 {
-			off := 0x600000 + (i/2)*8 + ci*2
+			off := fixedBase + (i/2)*8 + ci*2
 			fixed[off] = data[i+1]
 			fixed[off+1] = data[i]
 		}
 	}
 	for _, p := range s.Patches {
-		if p.Offset%4 != 0 || uint64(p.Offset)+4 > 0x200000 {
+		if p.Offset%4 != 0 || uint64(p.Offset)+4 > uint64(fixedWindow) {
 			return nil, fmt.Errorf("model3 set %s has invalid CROM patch offset 0x%x", s.Name, p.Offset)
 		}
-		binary.BigEndian.PutUint32(fixed[0x600000+p.Offset:0x600000+p.Offset+4], p.Value)
+		binary.BigEndian.PutUint32(fixed[fixedBase+int(p.Offset):fixedBase+int(p.Offset)+4], p.Value)
 	}
 
 	// Build vrom (32 MiB: 16 x 2 MiB chips, stride=32 chunk=2, NO byte-swap).

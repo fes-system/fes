@@ -438,18 +438,19 @@ Host tests use synthetic media, mock registers and simulated display
 devices. No firmware or game is bundled. Timing, sealing and a DE25
 run with verified restore remain open for the DS package.
 
-### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1 / 1.2 / 1.3)
+### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1 / 1.2 / 1.3 / 1.4)
 
 DE25 standard-computer packages declaring required
 `fes.fabric.de25-model3-loader` `1.x` alongside `fes.memory.hps-ddr` 1.0 and
 `fes.fabric.de25-hps-window` 1.0 are served by `De25Model3Loader` over a
 dedicated `LinuxMmio` instance mapped to `m3_hps_loader_bridge`
 (`0x20010440`). Protocol 2 `load_model3_core` validates `FESM3R1` stream
-headers (including `stepping` at offset `36..40`: `0` = Step 1.0, `1` = Step 1.5),
-programs `M3L1` `CFG` (`0xA8`, bit 0 `step15`) before clearing and populating
-Bank B while `guest_hold` is asserted, and refuses Step 1.5 streams cleanly
-with `unsupported_target` if `CFG` readback does not latch bit 0 (existing 1.0
-and 1.1 packages remain accepted). It starts the guest after
+headers (including `stepping` at offset `36..40`: `0` = Step 1.0, `1` = Step 1.5,
+`2` = Step 2.0),
+programs `M3L1` `CFG` (`0xA8`, bit 0 `step15`, bit 1 `step20`) before clearing and populating
+Bank B while `guest_hold` is asserted, and refuses Step 1.5 or Step 2.0 streams cleanly
+with `unsupported_target` if `CFG` readback does not latch the requested bit (existing 1.0
+through 1.3 packages remain accepted). It starts the guest after
 `FesGpCoreDriver::Start` releases `exec_hold`, maps live controller/analog
 inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`,
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass,
