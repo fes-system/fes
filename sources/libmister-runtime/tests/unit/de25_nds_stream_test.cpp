@@ -44,6 +44,43 @@ void TestAdmission() {
     Reject([&] { Image alias(card, 512); });
 }
 
+void TestDsiPrograms() {
+    Card card;
+    card.bytes.resize(0x2200);
+    card.bytes[0x12] = 2;
+    card.bytes[0x1c] = 1;
+    auto image = [&] {
+        return nds::BootImage(card.file_size(), [&](size_t at, uint8_t* out, size_t count) {
+            assert(card.ReadExact(at, out, count).ok());
+        });
+    };
+    Put(card.bytes,0x1c0,0x1800);
+    Put(card.bytes,0x1c8,0x02c00000);
+    Put(card.bytes,0x1cc,4);
+    Put(card.bytes,0x1800,0xa9a9);
+    Put(card.bytes,0x1d0,0x1900);
+    Put(card.bytes,0x1d8,0x03080000);
+    Put(card.bytes,0x1dc,4);
+    Put(card.bytes,0x1900,0xa7a7);
+    Put(card.bytes,0x180,0x81);
+    Put(card.bytes,0x1a0,0x00900080);
+    auto boot = image();
+    assert(boot.extended.size() == 3);
+    assert(boot.extended[0].offset == 0x1c00000 && Get(boot.extended[0].bytes,0) == 0xa9a9);
+    assert(boot.extended[1].offset == 0x440000 && Get(boot.extended[1].bytes,0) == 0xa7a7);
+    assert(boot.extended[2].offset == 0x1ffc000 && Get(boot.extended[2].bytes,0x3c40) == 1);
+    Put(card.bytes,0x180,0x80);
+    Reject(image);
+    Put(card.bytes,0x1d8,0x02c00000);
+    Reject(image);
+    Put(card.bytes,0x1d8,0x02c00004);
+    Put(card.bytes,0x1dc,0xfffffffcu);
+    Reject(image);
+    Put(card.bytes,0x1dc,4);
+    card.bytes[0x1c] |= 2;
+    Reject(image);
+}
+
 void TestCardCapacity() {
     // The guest occupies just the header and two words. Exercise large
     // file extents without allocating or reading unused ROM padding.
@@ -210,6 +247,7 @@ void TestStream(unsigned tail) {
 
 int main() {
     TestAdmission();
+    TestDsiPrograms();
     TestCardCapacity();
     TestTouchCalibration();
     for (unsigned tail = 0; tail < 4; ++tail) TestStream(tail);

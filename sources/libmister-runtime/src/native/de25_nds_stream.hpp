@@ -120,6 +120,10 @@ public:
                 std::fill(block.begin()+n, block.begin()+aligned, 0xff);
                 transfer(FesDe25NdsLoaderCardBase+offset, block, 0, aligned);
             }
+            // Loading the cartridge header clears DSi memory. Stage the
+            // extended programs and handoff records after that clear drains.
+            for (const auto& region : boot.extended)
+                transfer(FesDe25NdsLoaderRamBase+region.offset, region.bytes, 0, region.bytes.size());
             budget();
             check(read(FesDe25NdsLoaderProgressOffset) == size &&
                   read(FesDe25NdsLoaderStatusOffset) == (staging | FesDe25NdsLoaderStatusLoaded),
