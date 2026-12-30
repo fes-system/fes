@@ -7368,7 +7368,8 @@ Embedded
 `atari-st`, `c64`, `amiga`, `pcxt`) as browse/scan platforms (`LaunchSystem: ""`,
 `FolderAlias: ""`) with canonical MiSTer/FES aliases in `extraFolderAliases` and
 `systems.ComputerFamilies`. `catalog.Scanner.ScanWithProgress` streams
-`ScanProgress` events during root traversal without holding SQLite write locks,
+`ScanProgress` events during root traversal, holding SQLite write locks only for
+short saves,
 and `catalog.RootReport.Unrecognised` counts non-hidden, non-symlink regular
 files whose extensions match neither `.zip`, the configured system's extensions,
 nor companion files referenced by `.cue`/`.gdi` sheets. `fogcast.Service`
@@ -7384,6 +7385,20 @@ scan counts once), and when a scanned game is removed; a scan that finds the
 library as it was leaves it. Home reads it through `library.scan_status` every
 3 s while it is open and rereads its lists when it moves, so games uploaded from
 the games page appear without leaving Home.
+
+The scanner saves a folder's new and changed games while it reads it
+(`catalog/scanner_save.go`): first after about a second, then at intervals that
+double up to 15 s, and once more when a scan is stopped or fails, so the next
+one does not open those files again. Such a save only adds and updates; games a
+folder no longer has are marked missing once it is read to the end. Each save
+moves `library_revision`. Arcade and Model 3 folders are saved whole at the
+end, because which of their files are games is only known then. A file that
+could not be read is tried again at every scan; other reasons for leaving a
+file out hold until the file changes. While folders are read, Home reads its
+games list again and counts again only the systems the scan found games for;
+the core screen and setup's last page say `Looking for games` with the files
+read so far instead of `No games yet`, and an empty core screen lists the first
+games as they are saved and all of them when its folders are done.
 
 Library settings and scans have separate admissions, so saving settings never
 waits for a scan (`fogcast/library_scan_scope.go`). A save that changes the

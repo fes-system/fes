@@ -610,9 +610,13 @@ end
 
 -- Games added or removed while Home is open (from the games page on a
 -- phone, or a rescan) move the host's library revision; Home rereads its
--- lists when it does, as it does on coming back from a game.
+-- lists when it does, as it does on coming back from a game. A scan that is
+-- still reading folders moves it again and again: then only the games list
+-- and the counts of the systems it reads are read again, until it ends.
 local LIBRARY_EVERY = 3
 local library_due, library_seen, library_reading = nil, nil, false
+-- A scan runs, and it changed the library while it ran.
+local library_scanning, library_partial = false, false
 local function watch_library()
   if library_reading or library.scan_status == nil then return end
   if library_due and room.time < library_due then return end
@@ -621,9 +625,22 @@ local function watch_library()
   library.scan_status(function(scan, err)
     library_reading = false
     if err or type(scan) ~= "table" or scan.library_revision == nil then return end
-    local seen = library_seen
+    local moved = library_seen ~= nil and library_seen ~= scan.library_revision
+    local ended = library_scanning and not scan.running
     library_seen = scan.library_revision
-    if seen ~= nil and seen ~= library_seen then on_resume() end
+    if not scan.running then
+      library_scanning = false
+      if ended then F.library_scan(scan) end
+      if moved or (ended and library_partial) then on_resume() end
+      library_partial = false
+      return
+    end
+    library_scanning = true
+    F.library_scan(scan)
+    if moved then
+      library_partial = true
+      load_page(page.offset, true)
+    end
   end)
 end
 

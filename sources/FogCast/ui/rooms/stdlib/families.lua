@@ -259,10 +259,47 @@ function M.title_count(f)
   return n, more
 end
 
+-- What a library scan is doing for some systems: whether it still reads
+-- their games folders, the files it has read there and the games it found.
+function M.scan_of(scan, played)
+  local looking, checked, found = false, 0, 0
+  for _, id in ipairs(played or {}) do
+    local row = scan and scan.by_system and scan.by_system[id]
+    if row then
+      if scan.running and (row.state == "scanning" or row.state == "waiting") then looking = true end
+      checked, found = checked + (row.checked or 0), found + (row.games or 0)
+    end
+  end
+  return looking, checked, found
+end
+
+-- "1,234 files so far", or "" before the first one.
+function M.files_line(checked)
+  if checked == 0 then return "" end
+  local digits = tostring(checked):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+  return digits .. (checked == 1 and " file so far" or " files so far")
+end
+
+local library_scan = nil -- the scan as Home last read it
+local found_by = {}      -- family id -> games the scan had found then
+
+function M.looking(f)
+  local played = {}
+  for _, v in ipairs(f.variants) do
+    for _, id in ipairs(v.systems or {}) do played[#played + 1] = id end
+  end
+  return M.scan_of(library_scan, played)
+end
+
 -- The family's game count line, or nil while it is unknown.
 function M.games(f)
   local n, more = M.title_count(f)
-  if n == 0 and not more then return "No games yet" end
+  if n == 0 and not more then
+    local looking, checked = M.looking(f)
+    if not looking then return "No games yet" end
+    local files = M.files_line(checked)
+    return "Looking for games…" .. (files ~= "" and " " .. files or "")
+  end
   return n and count_line(n, more)
 end
 
@@ -348,6 +385,8 @@ function M.publish(f)
     headline = M.games(f) or "Ready to open"
     if f.arcade then
       explain = headline == "No games yet" and "Open it to see which game file it needs." or "Open it to choose a game."
+    elseif headline and headline:find("^Looking for games") then
+      explain = "They show here as FES finds them."
     elseif headline == "No games yet" then
       explain = #f.variants == 1 and "Open it to start, or add games in Settings." or "Open it to choose a model, or add games in Settings."
     else
@@ -677,6 +716,21 @@ end
 
 function M.reload()
   start_reload(true)
+end
+
+-- Home hands over the library scan as it reads it. While a scan runs, only
+-- the families it found games for are counted again, and their last count
+-- stays until the new one is in; Home reloads everything once it ends.
+function M.library_scan(scan)
+  library_scan = scan
+  for _, req in ipairs(requests) do
+    if req.systems and not req.cancel and not req.due then
+      local looking, _, found = M.scan_of(scan, req.systems)
+      if looking and found ~= (found_by[req.family.id] or 0) then query_cartridges(req, library_generation) end
+      found_by[req.family.id] = found
+    end
+  end
+  on_change()
 end
 
 -- An install started in Get More can end after the player is back on Home,
