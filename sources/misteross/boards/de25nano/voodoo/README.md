@@ -222,8 +222,8 @@ textures with a 32-byte aligned base, fixed level zero and perspective
 coordinates within the 8.4 texel range. Six radix-4 stages compute both
 coordinates. A 512-line cache supplies four palette indices in parallel.
 The cache stores indices so palette edits take effect without refilling.
-A miss or blocked write freezes the pipeline, including the lane, beat
-address, depth and colour that travel with each step. The final pixel
+Two-entry queues isolate projection, filtering and beat packing. Each stage holds the lane, beat
+address, depth and colour until the next stage accepts them. The final pixel
 retires before the next triangle starts.
 
 Other projected P8 samples drain the pipeline and use the same general

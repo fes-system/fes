@@ -13,7 +13,7 @@ module fes_sst1 (
     output logic fault,
     output logic [23:0] fault_addr,
     output logic mem_valid, mem_read,
-    input  logic mem_ready, mem_idle, mem_rvalid,
+    input  logic mem_ready, write_ready, mem_idle, mem_rvalid,
     input  logic [255:0] mem_rdata,
     output logic [22:5] mem_addr,
     output logic [255:0] mem_data,
@@ -514,7 +514,7 @@ module fes_sst1 (
             sense ? 24'h000001 : color0), .depth,
         .bias, .alpha_from_color0, .alpha0,
         .z_plane, .w_plane, .alpha_plane, .w_test, .bottom_origin, .z_test, .z_function, .tex, .invalidate(posting && mem_ready), .busy(rendering),
-        .mem_valid(draw_valid), .mem_read(draw_read), .mem_ready, .mem_idle,
+        .mem_valid(draw_valid), .mem_read(draw_read), .mem_ready, .write_ready, .mem_idle,
         .mem_rvalid, .mem_rdata, .mem_addr(draw_addr), .mem_data(draw_data), .mem_be(draw_be)
     );
 endmodule

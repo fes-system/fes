@@ -37,7 +37,7 @@ memory = load("mister_shell/fpga_ddr.py", "voodoo_emif")
 board = memory.Board(machine, load("ramtest/build.py", "voodoo_ramtest"))
 FPGA_DDR_HZ = machine.MACHINE_HZ
 
-CARD = ("fes_sst1_pkg.sv", "fes_sst1_fifo.sv", "fes_sst1_plane.sv", "fes_sst1_p8.sv", "fes_sst1_texture.sv",
+CARD = ("fes_sst1_pkg.sv", "fes_sst1_fifo.sv", "fes_sst1_plane.sv", "fes_sst1_slice.sv", "fes_sst1_p8.sv", "fes_sst1_texture.sv",
         "fes_sst1_raster.sv", "fes_sst1.sv", "fes_sst1_de25.sv", "fes_sst1_sequencer.sv",
         "fes_sst1_cartridge.sv", "fes_sst1_stream.sv", "fes_sst1_scanout.sv", "fes_sst1_managed.sv")
 LOCAL = CARD + (COMPONENT + ".sv", COMPONENT + "_hw.tcl")

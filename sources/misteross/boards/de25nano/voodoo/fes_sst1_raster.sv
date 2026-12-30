@@ -20,7 +20,7 @@ module fes_sst1_raster (
     input  logic invalidate,
     output logic busy,
     output logic mem_valid, mem_read,
-    input  logic mem_ready, mem_idle, mem_rvalid,
+    input  logic mem_ready, write_ready, mem_idle, mem_rvalid,
     input  logic [255:0] mem_rdata,
     output logic [22:5] mem_addr,
     output logic [255:0] mem_data,
@@ -123,7 +123,7 @@ module fes_sst1_raster (
     always_ff @(posedge clk) lookup_valid <= !reset && state == SCAN;
     wire checked_z = lookup_valid && lookup_tag == z_beat;
     wire cleared_z = tracked && checked_z && fresh;
-    logic fast_busy, fast_valid, fast_miss, fast_request, projectable;
+    logic fast_busy, fast_valid, fast_ready, fast_request, projectable;
     logic [43:0] denom, s_fixed, t_fixed;
     logic [16:0] fast_address;
     logic [23:0] fast_rgb, fast_texel;
@@ -131,15 +131,15 @@ module fes_sst1_raster (
     // The TMU and Z fetches share a single read slot. Give the stalled
     // filter priority and always retire a pending write first.
     wire fast_read = fast_request && !z_wait && !wr_valid && mem_idle;
-    wire z_read = z_miss && (!tracked || (checked_z && !fresh)) && !fast_miss && !z_wait && !wr_valid && mem_idle;
+    wire z_read = z_miss && (!tracked || (checked_z && !fresh)) && !fast_request && !z_wait && !wr_valid && mem_idle;
     wire combine_pixel = tex.enable || tex.blend;
     wire sample_needed = state == SCAN && combine_pixel && &covered && !z_miss && z_pass;
-    wire advance = !z_pending && (!wr_valid || mem_ready);
+    wire advance = !z_pending && (!wr_valid || write_ready);
     wire fast = tex.enable && tex.paletted && tex.projected && tex.bilinear &&
                 tex.clamp_s && tex.clamp_t && !tex.blend && tex.level == 0 &&
                 tex.max_level == 0 && tex.aspect == 0 && tex.base[4:0] == 0 &&
                 (!sample_needed || projectable);
-    wire pixel_ready = !z_miss && !fast_miss &&
+    wire pixel_ready = !z_miss && fast_ready &&
                        (fast || (!fast_busy && (!sample_needed || sampled)));
     wire scan = state == SCAN && advance && pixel_ready;
     assign mem_valid = wr_valid || mem_read;
@@ -248,13 +248,13 @@ module fes_sst1_raster (
         .divisor(denom), .s(s_fixed), .t(t_fixed), .base(tex.base[21:5]),
         .shade(!tex.modulate ? 24'hffffff : tex.shade_rgb ? iter_rgb : flat_rgb),
         .palette_rgb(tex.palette_rgb), .palette_write(tex.palette_write), .palette_index(tex.palette_index),
-        .pixel(token), .busy(fast_busy), .miss(fast_miss), .valid(fast_valid),
+        .pixel(token), .busy(fast_busy), .ready(fast_ready), .valid(fast_valid),
         .request(fast_request), .address(fast_address), .accepted(fast_read && mem_ready),
         .response(mem_rvalid && !z_wait), .data(mem_rdata), .result(delayed),
         .texel(fast_texel), .rgb(fast_rgb)
     );
     wire fes_sst1_pkg::pixel_t out_pixel = fast_valid ? delayed : token;
-    wire retire = (fast_valid && !fast_miss) || (scan && !fast);
+    wire retire = fast_valid || (scan && !fast);
     wire reject = fast_valid ? tex.chroma && fast_texel == tex.key : keyed;
     wire [23:0] shaded = fast_valid ? fast_rgb : combine_pixel ? texture_rgb :
                          constant_rgb ? flat_rgb : iter_rgb;

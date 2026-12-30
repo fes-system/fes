@@ -1,6 +1,6 @@
 // One projected P8 pixel per advancing clock. The rasterizer passes a token
 // for every scan step, including uncovered lanes that flush a partial beat.
-// Freeze all stages together on a cache miss or output backpressure.
+// Registered queues separate projection, filtering and beat packing.
 module fes_sst1_p8 (
     input logic clk, reset, invalidate, advance, push, sample,
     input logic [43:0] divisor, s, t,
@@ -9,43 +9,72 @@ module fes_sst1_p8 (
     input logic palette_write,
     input logic [7:0] palette_index,
     input fes_sst1_pkg::pixel_t pixel,
-    output logic busy, miss, valid, request,
+    output logic busy, ready, valid, request,
     output logic [16:0] address,
     input logic accepted, response,
     input logic [255:0] data,
     output fes_sst1_pkg::pixel_t result,
     output logic [23:0] texel, rgb
 );
-    logic [12:0] pending;
-    logic [8:0] needed;
-    assign busy = |pending;
-    assign valid = pending[12];
-    wire step = advance && !miss;
-    // The pixel and shade are only needed at the output. A circular delay
-    // keeps the read and write positions thirteen entries apart.
-    logic [3:0] ptr;
-    localparam int WIDTH = $bits(fes_sst1_pkg::pixel_t) + 24;
-    (* ramstyle = "MLAB, no_rw_check" *) logic [WIDTH-1:0] attributes [16];
-    logic [23:0] local_colour;
-    assign {result,local_colour} = attributes[ptr-4'd13];
+    localparam int ATTR = $bits(fes_sst1_pkg::pixel_t) + 24;
+    logic [6:0] pending, needed;
+    logic [2:0] ptr;
+    (* ramstyle = "MLAB, no_rw_check" *) logic [ATTR-1:0] attributes [8];
+    wire [ATTR-1:0] projected = attributes[ptr-3'd7];
+    logic [1:0][11:0] uv, position;
+    logic [ATTR-1:0] metadata;
+    logic queued, textured, miss, output_ready;
+    wire step = output_ready && !miss;
+    // Projection and filtering have independent enables. Neither the
+    // cache tag comparison nor the AXI credits drive the divider stages.
+    fes_sst1_slice #(.WIDTH(ATTR+25)) coordinates (
+        .clk, .reset, .in_valid(pending[6]), .in_ready(ready),
+        .in_data({projected,uv,needed[6]}), .out_valid(queued),
+        .out_ready(step), .out_data({metadata,position,textured})
+    );
     always_ff @(posedge clk) begin
         if (reset) begin
             pending <= 0;
             needed <= 0;
             ptr <= 0;
-        end else if (step) begin
-            pending <= {pending[11:0],push};
-            needed <= {needed[7:0],push && sample};
+        end else if (ready) begin
+            pending <= {pending[5:0],push};
+            needed <= {needed[5:0],push && sample};
             attributes[ptr] <= {pixel,shade};
             ptr <= ptr + 1'b1;
         end
     end
+    logic [5:0] active;
+    logic [1:0] lookup;
+    logic [2:0] head;
+    (* ramstyle = "MLAB, no_rw_check" *) logic [ATTR-1:0] colours [8];
+    logic [23:0] local_colour, filtered_rgb, modulated;
+    fes_sst1_pkg::pixel_t target;
+    assign {target,local_colour} = colours[head-3'd6];
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            active <= 0;
+            lookup <= 0;
+            head <= 0;
+        end else if (step) begin
+            active <= {active[4:0],queued};
+            lookup <= {lookup[0],queued && textured};
+            colours[head] <= metadata;
+            head <= head + 1'b1;
+        end
+    end
+    fes_sst1_slice #(.WIDTH(ATTR+24)) output_pixels (
+        .clk, .reset, .in_valid(active[5] && !miss), .in_ready(output_ready),
+        .in_data({target,filtered_rgb,modulated}), .out_valid(valid),
+        .out_ready(advance), .out_data({result,texel,rgb})
+    );
+    assign busy = |pending || queued || |active || valid;
 
     // Clamped 256-square textures need only 8.4 bits. For positive W,
     // floor(plane * 65536 / W) saturates at either edge before filtering.
     // Two restoring steps per stage, sharing W across both axes.
     logic [43:0] den [7];
-    always_ff @(posedge clk) if (step) begin
+    always_ff @(posedge clk) if (ready) begin
         den[0] <= divisor;
         for (int j=1; j<7; j++) den[j] <= den[j-1];
     end
@@ -55,7 +84,7 @@ module fes_sst1_p8 (
         wire [43:0] value = n == 0 ? s : t;
         logic [43:0] rem [7];
         logic [11:0] quotient [7];
-        always_ff @(posedge clk) if (step) begin
+        always_ff @(posedge clk) if (ready) begin
             rem[0] <= value;
             quotient[0] <= 0;
         end
@@ -70,12 +99,13 @@ module fes_sst1_p8 (
             always_ff @(posedge clk) if (!reset && needed[j])
                 assert (low[46] || low[45:44] == 0);
             // synthesis translate_on
-            always_ff @(posedge clk) if (step) begin
+            always_ff @(posedge clk) if (ready) begin
                 rem[j+1] <= low[46] ? half_step[43:0] : low[43:0];
                 quotient[j+1] <= {quotient[j][9:0],!high[46],!low[46]};
             end
         end
-        wire [11:0] q = quotient[6];
+        assign uv[n] = quotient[6];
+        wire [11:0] q = position[n];
         always_ff @(posedge clk) if (step) begin
             coord[n][0] <= q < 8 ? 8'd0 : 8'(q[11:4] - {7'b0,!q[3]});
             coord[n][1] <= q >= 4088 ? 8'd255 : 8'(q[11:4] + {7'b0,q[3]});
@@ -98,7 +128,7 @@ module fes_sst1_p8 (
     logic [3:0] missing;
     logic waiting, refill;
     wire [1:0] first = missing[0] ? 0 : missing[1] ? 1 : missing[2] ? 2 : 3;
-    assign miss = needed[8] && (refill || |missing);
+    assign miss = lookup[1] && (refill || |missing);
     assign request = miss && !waiting && !refill;
     assign address = tag[first];
     wire [4:0] row = slot[first][8:4];
@@ -162,7 +192,7 @@ module fes_sst1_p8 (
             bottom <= tap[2][c]*(12'd16-{8'b0,fx}) + tap[3][c]*fx;
             component <= filtered;
         end
-        assign texel[8*c +: 8] = component;
-        assign rgb[8*c +: 8] = 8'((16'(component)*(16'(local_colour[8*c +: 8])+1'b1)) >> 8);
+        assign filtered_rgb[8*c +: 8] = component;
+        assign modulated[8*c +: 8] = 8'((16'(component)*(16'(local_colour[8*c +: 8])+1'b1)) >> 8);
     end
 endmodule
