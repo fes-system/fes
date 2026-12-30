@@ -4486,7 +4486,16 @@ by later imports and the file does not shrink. Tenfoot's Settings → Storage
 calls these routes. `DELETE /api/v1/library/storage/unused-media/{id}` removes
 one object by its media ID (the SHA-256 of its bytes) under the same rule: an
 object in use or imported in the last 15 minutes is refused as `BUSY` (409),
-an unknown one as `ROM_NOT_FOUND` (404). FesOS doesn't serve it. None of them are exposed by the paired-launcher or source
+an unknown one as `ROM_NOT_FOUND` (404). FesOS doesn't serve it.
+`GET /api/v1/library/storage/zx81-saves` lists every program a ZX81 SAVE kept
+(`zx81_saves`), newest first, with its machine's title, and `DELETE
+/api/v1/library/storage/zx81-saves/{game_id}/{media_id}` forgets one under the
+same lifecycle admission: the row goes, and its bytes go in the same
+transaction when nothing else references them and they are past the 15-minute
+import grace (otherwise they stay for unused-media cleanup). An unknown save is
+`ROM_NOT_FOUND` (404). Settings › Storage shows one row per saved program
+(machine and size); A asks once more on the row and only the second A deletes
+it. None of them are exposed by the paired-launcher or source
 listeners.
 
 ### Kit games page
@@ -7430,8 +7439,8 @@ Settings › Firmware lists, after the catalog families, each system in
 `protocol.SystemBIOSes` whose core is installed (`system-bios-<system>`), with
 the files the host reads from its games folder's `BIOS` folder and the games
 page's address. Settings › Storage names its rows by what they hold (Card
-space, Files FES keeps, Files nothing uses, Data partition, Games page, Games
-page PIN), each with its own words. A row's own description, where it has one,
+space, Files FES keeps, Files nothing uses, one row per saved ZX81 program,
+Data partition, Games page, Games page PIN), each with its own words. A row's own description, where it has one,
 replaces the section's in the left pane.
 
 `example.catalog` (**Get More**) draws in the retro look with
