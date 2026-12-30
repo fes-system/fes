@@ -7440,6 +7440,11 @@ in no fixed order, so the games saved while a folder is read come in the order
 they were settled. There it doesn't open a game file that is not an archive: its
 name and size are all a scan keeps, and starting the game opens and checks it.
 
+It also lists folders before the walk reaches them, eight at a time and up to 64
+ahead (`catalog/scanner_folders_ahead.go`), since a disc library has a folder for
+each game. Such a library is walked twice; the listings of the first walk, up to
+50,000 entries, serve the second.
+
 Games places (`fogcast/games_places.go`) are folders the player gives FES once: a
 drive, a share, or a folder on one, with any number of systems in it. On a kit the
 card's games folder is always one. The API host lists every place at start, when a
