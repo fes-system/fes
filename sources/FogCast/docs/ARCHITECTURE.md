@@ -7423,6 +7423,9 @@ folders the stopped scan had not finished are read after it, in the same scan
 generation. The folder-watch poll gives way the same way and reads its folders
 at its next poll. Until one scan has succeeded, every folder is still owed a
 scan. The report and status keep the last result of folders a scan leaves out.
+A share's folder listing carries every file's size and date, so the mount
+answers for those files from it for 30 s (`internal/sharemount/listing_cache.go`);
+it asks the server about a file no listing names, or one opened since.
 The scanner lists a folder by names and types only (`catalog/scanner_listing.go`)
 and looks up just the files it takes: `os.Root` listings look up every entry,
 one round trip a file on a network share.
