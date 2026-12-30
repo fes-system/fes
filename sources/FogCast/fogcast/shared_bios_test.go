@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,5 +206,17 @@ func TestABIOSOnAShareIsChosenFromItsListing(t *testing.T) {
 	}
 	if got := sizedBIOSFiles(dir, []int64{5}); !slices.Equal(got, []string{dir + "/notes.txt"}) {
 		t.Fatalf("sized files = %q", got)
+	}
+}
+
+// A share whose server is off holds up the games that lack firmware together,
+// until sharedBIOSLaunchWait after its read began.
+func TestAGameWaitsForAShareThatDoesNotAnswerOnlyOnce(t *testing.T) {
+	s := &Service{}
+	s.shareBIOSFolders.reading = make(chan struct{})
+	s.shareBIOSFolders.began = time.Now().Add(-sharedBIOSLaunchWait)
+	start := time.Now()
+	if s.awaitShareBIOS(context.Background()) || time.Since(start) > time.Second {
+		t.Fatalf("waited %v", time.Since(start))
 	}
 }

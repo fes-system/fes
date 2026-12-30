@@ -636,6 +636,13 @@ func TestKitHostEntryLoadsAScannedDisk(t *testing.T) {
 // where the games page puts it, and keeps the entry once it has firmware:
 // the next start must not make a second entry that asks again.
 func TestKitHostEntryTakesFirmwareFromTheBIOSFolder(t *testing.T) {
+	t.Run("beside the games", func(t *testing.T) { testKitHostEntryBIOSFolder(t, false) })
+	// The read of a share's BIOS folders takes longer than a menu waits.
+	// The game waits for it, and doesn't ask for a file that is there.
+	t.Run("on a slow share", func(t *testing.T) { testKitHostEntryBIOSFolder(t, true) })
+}
+
+func testKitHostEntryBIOSFolder(t *testing.T, slowShare bool) {
 	ctx := context.Background()
 	s, _ := catalogServiceFixture(t)
 	s.kitHost = true
@@ -645,10 +652,14 @@ func TestKitHostEntryTakesFirmwareFromTheBIOSFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive, firmware := hardwareZX81ContractFixture(t, true, false, "fes.computer", "fes.media.atari-st-floppy", strings.Repeat("4", 40))
-	if err := os.MkdirAll(filepath.Join(root.Path, catalog.BIOSFolder), 0700); err != nil {
+	bios := filepath.Join(root.Path, catalog.BIOSFolder)
+	if slowShare {
+		bios = t.TempDir()
+	}
+	if err := os.MkdirAll(bios, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root.Path, catalog.BIOSFolder, "machine.rom"), firmware, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(bios, "machine.rom"), firmware, 0600); err != nil {
 		t.Fatal(err)
 	}
 	store := s.catalog.(*catalog.Store)
@@ -678,6 +689,19 @@ func TestKitHostEntryTakesFirmwareFromTheBIOSFolder(t *testing.T) {
 			disk = g
 		}
 	}
+	if slowShare {
+		s.roots = append(s.roots, catalog.Root{ID: "share", System: root.System, Path: catalog.NetworkShareMountDir + "/nas/Games/Atari ST"})
+		_, far := s.biosPlaces()
+		c, reading := &s.shareBIOSFolders, make(chan struct{})
+		c.reading, c.began = reading, time.Now().Add(-sharedBIOSWait)
+		time.AfterFunc(100*time.Millisecond, func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.key, c.at, c.reading = far.key(), time.Now(), nil
+			c.index = biosIndex{folders: map[protocol.System][]string{root.System: {bios}}}
+			close(reading)
+		})
+	}
 	entry, err := s.KitHostEntry(ctx, pkg.PackageID, disk.ID)
 	if err != nil {
 		t.Fatalf("entry=%+v err=%v", entry, err)
@@ -693,7 +717,7 @@ func TestKitHostEntryTakesFirmwareFromTheBIOSFolder(t *testing.T) {
 }
 
 // Firmware the person picks when a folder game first starts stays with the
-// game's entry: the next start uses it and asks nothing.
+// game's entry, and serves the machine's other games: no start asks again.
 func TestKitHostEntryKeepsFirmwareThePersonPicked(t *testing.T) {
 	ctx := context.Background()
 	s, _ := catalogServiceFixture(t)
@@ -701,6 +725,9 @@ func TestKitHostEntryKeepsFirmwareThePersonPicked(t *testing.T) {
 	s.uploadTimeout = time.Minute
 	root := catalog.Root{ID: "atari-st", System: protocol.System("atari-st"), Path: t.TempDir()}
 	if err := os.WriteFile(filepath.Join(root.Path, "st-one.st"), make([]byte, protocol.AtariStFloppyBytes), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root.Path, "st-two.st"), bytes.Repeat([]byte{1}, int(protocol.AtariStFloppyBytes)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	archive, firmware := hardwareZX81ContractFixture(t, true, false, "fes.computer", "fes.media.atari-st-floppy", strings.Repeat("5", 40))
@@ -721,10 +748,13 @@ func TestKitHostEntryKeepsFirmwareThePersonPicked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var disk catalog.Game
+	var disk, second catalog.Game
 	for _, g := range games {
-		if g.RelativePath == "st-one.st" {
+		switch g.RelativePath {
+		case "st-one.st":
 			disk = g
+		case "st-two.st":
+			second = g
 		}
 	}
 	entry, err := s.KitHostEntry(ctx, pkg.PackageID, disk.ID)
@@ -744,5 +774,13 @@ func TestKitHostEntryKeepsFirmwareThePersonPicked(t *testing.T) {
 	}
 	if bound, err := s.CoreEntryROM(ctx, again.GameID, pkg.Descriptor.ROM.ID); err != nil || bound.MediaID != media.MediaID {
 		t.Fatalf("firmware=%+v err=%v", bound, err)
+	}
+	// The next game on the same machine takes it too.
+	other, err := s.KitHostEntry(ctx, pkg.PackageID, second.ID)
+	if err != nil || other.GameID == entry.GameID {
+		t.Fatalf("other=%+v err=%v", other, err)
+	}
+	if bound, err := s.CoreEntryROM(ctx, other.GameID, pkg.Descriptor.ROM.ID); err != nil || bound.MediaID != media.MediaID {
+		t.Fatalf("the second game's firmware=%+v err=%v", bound, err)
 	}
 }

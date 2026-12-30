@@ -32,6 +32,20 @@ func (s *Store) CoreEntryROM(ctx context.Context, gameID, romID string) (CoreEnt
 	return result, err
 }
 
+// CoreFirmware is the media that the newest title of coreID with a selection
+// for romID, sourceSize bytes long, uses, or "".
+func (s *Store) CoreFirmware(ctx context.Context, coreID, romID string, sourceSize int64) (string, error) {
+	var mediaID string
+	err := s.db.QueryRowContext(ctx, `SELECT r.media_id FROM core_entry_roms r
+		JOIN core_entries e ON e.game_id = r.game_id JOIN games g ON g.game_id = r.game_id
+		WHERE e.core_id = ? AND r.rom_id = ? AND r.source_size = ?
+		ORDER BY g.first_seen_ns DESC, g.game_id LIMIT 1`, coreID, romID, sourceSize).Scan(&mediaID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return mediaID, err
+}
+
 // SelectCoreEntryROM binds an existing immutable binary to an exact package and
 // named requirement. The expected digest prevents overwriting concurrent edits.
 func (s *Store) SelectCoreEntryROM(ctx context.Context, gameID, packageID, romID string, sourceSize int64, expected, mediaID string) (CoreEntryROM, error) {
