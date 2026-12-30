@@ -458,6 +458,14 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 	if _, err := w.Write(okPayload); err != nil {
 		t.Fatal(err)
 	}
+	vPayload := make([]byte, 2<<20)
+	vw, err := zw.CreateHeader(&zip.FileHeader{Name: "v.bin", Method: zip.Deflate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vw.Write(vPayload); err != nil {
+		t.Fatal(err)
+	}
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -466,6 +474,7 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := ROM{Name: "r.bin", Size: int64(len(okPayload)), CRC: crc32.ChecksumIEEE(okPayload)}
+	vROM := ROM{Name: "v.bin", Size: int64(len(vPayload)), CRC: crc32.ChecksumIEEE(vPayload)}
 	synth := &Set{
 		Name: "synth-race", Title: "Synthetic Race",
 		Stepping: Stepping15, InputMode: InputModeVehicleShiftUpDown,
@@ -477,7 +486,7 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 		Patches:      []CromPatch{{Offset: 0x0D8C4C, Value: 0x00000002}},
 	}
 	for i := range synth.VROM {
-		synth.VROM[i] = r
+		synth.VROM[i] = vROM
 	}
 	built, err := synth.BuildFromZIPs(context.Background(), []*zip.Reader{zr})
 	if err != nil {
