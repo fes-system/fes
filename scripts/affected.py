@@ -687,7 +687,9 @@ def fpga_cores(path):
             # The ramtest producer suite tests it; the Dreamcast build loads it.
             return ('de25-ramtest', 'sh4'), 'DE25 bank B EMIF helpers, shared with the Dreamcast build'
         if parts[2:] == ('ramtest', 'emif-b.tcl'):
-            return ('sh4',), 'DE25 bank B EMIF of the Dreamcast build'
+            return (), 'DE25 bank B EMIF that fes-nds reads; no consumer here'
+        if parts[2:] == ('mister_shell', 'fes_mister_lpddr_calibration.v'):
+            return ('de25-ramtest', 'sh4'), 'DE25 bank B calibration reader, shared with the RAM tester and Dreamcast'
         if len(parts) >= 4 and parts[2] == 'shared-rtl':
             name = parts[3]
             if name in ('fes_menu_reader.v', 'fes_menu_video.v'):
