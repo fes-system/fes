@@ -357,7 +357,7 @@ end
 local function screen_buttons()
   if screen == "ways" then return way_buttons() end
   if screen == "found" then return found_buttons() end
-  if screen == "scanning" then return { in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE } end
+  if screen == "scanning" then return { in_setup() and { label = "Continue", action = "setup_continue" } or DONE } end
   if screen == "browse" then
     return { { label = replacing() and "Use this folder instead" or "Use this folder", op = "use" }, { label = "Back", op = "back" } }
   end
@@ -1444,8 +1444,10 @@ local function looking_words()
   if not being_listed(place) then
     return "FES is reading the folders you picked. A big collection takes a while; you can go on, and it carries on by itself."
   end
-  local files = place.files or 0
-  return "Finding the systems in " .. place_name(place.path) .. "…  " .. (files > 0 and (thousands(files) .. (files == 1 and " file" or " files") .. " so far.  ") or "") .. "You can go on; FES carries on by itself."
+  local files, so_far = place.files or 0, {}
+  if #(place.systems or {}) > 0 then so_far[1] = plural(#place.systems, "system folder") end
+  if files > 0 then so_far[#so_far + 1] = plural(files, "file") end
+  return "Finding the systems in " .. place_name(place.path) .. "…  " .. (#so_far > 0 and (table.concat(so_far, ", ") .. " so far.  ") or "") .. "You can go on; FES carries on by itself."
 end
 
 local function reuse_key()
