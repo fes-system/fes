@@ -2913,6 +2913,24 @@ void TestLinuxAppCoreSlotSessionPipelineAndInputChords()
 	assert(tel.size() == 1u && tel[0].slot_name == "eff0" && tel[0].steps >= 1u);
 	session.Stop();
 	assert(session.Telemetry().empty());
+
+	// Without an active usb_input consumer, enqueues must be no-ops (no unbounded queue growth).
+	session.PushUsbGamepad(0, 0x33u);
+	session.PushUsbKeyboard({0x00, 0x00, 0x05, 0, 0, 0, 0, 0});
+	mister::CoreDescriptor no_usb;
+	no_usb.format = 6;
+	no_usb.has_cpu = true;
+	no_usb.cpu.abi = "fes.appcore.v1";
+	no_usb.cpu.has_slots = true;
+	no_usb.cpu.slots.has_eff0 = true;
+	no_usb.cpu.slots.eff0 = {"pipeline", "", {"fes.routine.audio_fifo"}, 100};
+	session.Start(no_usb, mister::ResolvedLinuxCpuSlots{-1, -1, -1});
+	session.PushUsbGamepad(0, 0x77u);
+	session.PushUsbKeyboard({0x05, 0x00, 0x29, 0, 0, 0, 0, 0});
+	std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	const auto no_usb_snap = session.ReadInputSnapshot();
+	assert(no_usb_snap.armed && no_usb_snap.pad_count == 0u && no_usb_snap.chord_flags == 0u);
+	session.Stop();
 }
 
 int main()

@@ -1917,6 +1917,7 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 	{
 		std::lock_guard<std::mutex> lock(mu_);
 		stop_requested_ = false;
+		has_usb_input_ = false;
 		work_epoch_ = 0;
 		pending_events_.clear();
 		snapshot_ = {};
@@ -1940,6 +1941,13 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 			}
 		}
 		if (worker->routines.empty()) return;
+		for (const auto& r : worker->routines) {
+			if (r == "fes.routine.usb_input") {
+				std::lock_guard<std::mutex> lock(mu_);
+				has_usb_input_ = true;
+				break;
+			}
+		}
 		SlotWorker* raw = worker.get();
 		raw->running.store(true, std::memory_order_release);
 		raw->thread = std::thread(&LinuxAppCoreSlotSession::RunSlot, this, raw);
@@ -1956,6 +1964,8 @@ void LinuxAppCoreSlotSession::Stop()
 	{
 		std::lock_guard<std::mutex> lock(mu_);
 		stop_requested_ = true;
+		has_usb_input_ = false;
+		pending_events_.clear();
 	}
 	cv_.notify_all();
 	for (auto& slot : slots_) {
@@ -1969,6 +1979,7 @@ void LinuxAppCoreSlotSession::PushUsbKeyboard(const std::array<std::uint8_t, 8>&
 {
 	{
 		std::lock_guard<std::mutex> lock(mu_);
+		if (!has_usb_input_) return;
 		PendingEvent ev;
 		ev.kind = PendingEvent::Kind::keyboard;
 		ev.report = report;
@@ -1983,6 +1994,7 @@ void LinuxAppCoreSlotSession::PushUsbGamepad(std::uint32_t pad_index, std::uint3
 	if (pad_index >= 4u) return;
 	{
 		std::lock_guard<std::mutex> lock(mu_);
+		if (!has_usb_input_) return;
 		PendingEvent ev;
 		ev.kind = PendingEvent::Kind::gamepad;
 		ev.pad_index = pad_index;
@@ -1997,6 +2009,7 @@ void LinuxAppCoreSlotSession::ArmInputChords(bool armed)
 {
 	{
 		std::lock_guard<std::mutex> lock(mu_);
+		if (!has_usb_input_) return;
 		PendingEvent ev;
 		ev.kind = PendingEvent::Kind::arm;
 		ev.buttons = armed ? 1u : 0u;

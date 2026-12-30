@@ -412,6 +412,7 @@ private:
 	mutable std::mutex mu_;
 	std::condition_variable cv_;
 	bool stop_requested_ = false;
+	bool has_usb_input_ = false;
 	std::uint64_t work_epoch_ = 0;
 	std::vector<PendingEvent> pending_events_;
 	InputSnapshot snapshot_;
