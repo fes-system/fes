@@ -2,15 +2,11 @@ package hostapi
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"math/big"
 	"net/http"
 	"os"
 	"path"
@@ -39,9 +35,6 @@ import (
 const (
 	contentSessionCookie = contentpage.SessionCookie
 	contentHeader        = contentpage.Header
-	contentPINTries      = 10
-	contentSessionTTL    = 12 * time.Hour
-	contentMaxSessions   = 32
 	// contentReserveBytes is left free on the card after an upload, so the
 	// catalog, saves and the host's own state still have room.
 	contentReserveBytes = contentpage.ReserveBytes
@@ -74,9 +67,9 @@ type ContentPage struct {
 	// choice in memory only.
 	settingsPath string
 
-	mu     sync.Mutex
-	pin    string
-	pinOff bool
+	auth *contentpage.Auth
+
+	mu sync.Mutex
 	// offered are the systems the kit's installed cores play, as the
 	// launcher last sent them; offeredKnown is false until it has.
 	offered      []protocol.System
@@ -84,10 +77,6 @@ type ContentPage struct {
 	// coreSystems maps installed core ids to the system their catalog
 	// entry names, as the launcher sent them, for the BIOS part.
 	coreSystems map[string]protocol.System
-	failures    int
-	sessions    map[string]time.Time
-	// tries serializes wrong PINs, so the delay applies to all of them.
-	tries sync.Mutex
 
 	// publishMu makes the no-overwrite check and the rename one step, and
 	// makes adding a system's library one read-modify-write, among this
@@ -109,18 +98,21 @@ func NewContentPage(ctx context.Context, service ContentPageService, gamesRoot, 
 	if service == nil || !filepath.IsAbs(gamesRoot) {
 		return nil, errors.New("content page needs the host service and an absolute games folder")
 	}
-	pin, err := newContentPIN()
-	if err != nil {
-		return nil, err
-	}
-	p := &ContentPage{service: service, gamesRoot: filepath.Clean(gamesRoot), pin: pin,
-		settingsPath: settingsPath, sessions: map[string]time.Time{}, scanCtx: ctx}
+	pinOff := false
 	if settings, err := readContentPageSettings(settingsPath); err == nil {
-		p.pinOff = !settings.PINRequired
+		pinOff = !settings.PINRequired
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		fmt.Fprintf(os.Stderr, "fogcast-api: content page settings: %v; asking for the PIN\n", err)
 	}
-	return p, nil
+	auth, err := contentpage.NewAuth(contentpage.AuthConfig{
+		FailureDelay: func() time.Duration { return contentPageFailureDelay },
+		PINOff:       pinOff,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &ContentPage{service: service, gamesRoot: filepath.Clean(gamesRoot), auth: auth,
+		settingsPath: settingsPath, scanCtx: ctx}, nil
 }
 
 // ContentPageSettings is the saved choice: whether the page asks for the PIN.
@@ -159,10 +151,7 @@ func (p *ContentPage) SetPINRequired(required bool) error {
 			return fmt.Errorf("save the games page PIN choice: %w", err)
 		}
 	}
-	if required && p.pinOff {
-		p.sessions = map[string]time.Time{}
-	}
-	p.pinOff = !required
+	p.auth.SetPINRequired(required)
 	return nil
 }
 
@@ -206,14 +195,6 @@ func (p *ContentPage) pageSystems() []protocol.System {
 		}
 	}
 	return result
-}
-
-func newContentPIN() (string, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
-	if err != nil {
-		return "", fmt.Errorf("content page PIN: %w", err)
-	}
-	return fmt.Sprintf("%06d", n.Int64()), nil
 }
 
 // SetPort records the port the page is served on. Until it is set the kit's
@@ -269,7 +250,7 @@ func (p *ContentPage) LoopbackHandler() http.Handler {
 			}
 		}
 		p.mu.Lock()
-		info := ContentPageInfo{Port: p.port, PIN: p.pin, PINRequired: !p.pinOff}
+		info := ContentPageInfo{Port: p.port, PIN: p.auth.PIN(), PINRequired: p.auth.PINRequired()}
 		p.mu.Unlock()
 		if info.Port == 0 {
 			writeError(w, http.StatusNotFound, "CONTENT_PAGE_UNAVAILABLE", "the content page is not running")
@@ -281,133 +262,17 @@ func (p *ContentPage) LoopbackHandler() http.Handler {
 
 // Handler serves the page and its API on the LAN listener.
 func (p *ContentPage) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", contentpage.CSP)
-		w.Header().Set("X-Frame-Options", "DENY")
-		_, _ = w.Write(contentpage.HTML)
+	return contentpage.NewHandler(p.auth, contentpage.Routes{
+		State:            p.state,
+		Upload:           p.upload,
+		UploadBIOS:       p.uploadBIOS,
+		DeleteGame:       p.deleteGame,
+		Cleanup:          p.cleanup,
+		FindShareServers: p.findShareServers,
+		ListShares:       p.listShares,
+		AddShare:         p.addShare,
+		RemoveShare:      p.removeShare,
 	})
-	mux.HandleFunc("POST /api/login", p.login)
-	mux.HandleFunc("POST /api/logout", p.authorized(p.logout))
-	mux.HandleFunc("GET /api/state", p.authorized(p.state))
-	mux.HandleFunc("PUT /api/upload", p.authorized(p.upload))
-	mux.HandleFunc("PUT /api/bios", p.authorized(p.uploadBIOS))
-	mux.HandleFunc("DELETE /api/games/{id}", p.authorized(p.deleteGame))
-	mux.HandleFunc("POST /api/cleanup", p.authorized(p.cleanup))
-	mux.HandleFunc("GET /api/shares/servers", p.authorized(p.findShareServers))
-	mux.HandleFunc("POST /api/shares/list", p.authorized(p.listShares))
-	mux.HandleFunc("POST /api/shares", p.authorized(p.addShare))
-	mux.HandleFunc("DELETE /api/shares/{id}", p.authorized(p.removeShare))
-	return noStore(mux)
-}
-
-// authorized needs a live session cookie and, on every request, the custom
-// header a cross-site form or link cannot send.
-func (p *ContentPage) authorized(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(contentHeader) != "1" {
-			writeError(w, http.StatusForbidden, "FORBIDDEN", "request is missing the content page header")
-			return
-		}
-		if p.pinRequired() {
-			cookie, err := r.Cookie(contentSessionCookie)
-			if err != nil || !p.validSession(cookie.Value) {
-				writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "enter the PIN shown on the TV")
-				return
-			}
-		}
-		next(w, r)
-	}
-}
-
-func (p *ContentPage) pinRequired() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return !p.pinOff
-}
-
-func (p *ContentPage) validSession(token string) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	expires, ok := p.sessions[token]
-	if !ok {
-		return false
-	}
-	if time.Now().After(expires) {
-		delete(p.sessions, token)
-		return false
-	}
-	return true
-}
-
-func (p *ContentPage) login(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get(contentHeader) != "1" {
-		writeError(w, http.StatusForbidden, "FORBIDDEN", "request is missing the content page header")
-		return
-	}
-	var body struct {
-		PIN string `json:"pin"`
-	}
-	if decodeSingleJSON(w, r, &body) != nil {
-		return
-	}
-	p.tries.Lock()
-	defer p.tries.Unlock()
-	p.mu.Lock()
-	ok := len(body.PIN) == len(p.pin) && subtle.ConstantTimeCompare([]byte(body.PIN), []byte(p.pin)) == 1
-	if !ok {
-		p.failures++
-		if p.failures >= contentPINTries {
-			if pin, err := newContentPIN(); err == nil {
-				p.pin = pin
-				p.failures = 0
-			}
-		}
-		p.mu.Unlock()
-		time.Sleep(contentPageFailureDelay)
-		writeError(w, http.StatusUnauthorized, "WRONG_PIN", "that PIN is not the one on the TV")
-		return
-	}
-	p.failures = 0
-	now := time.Now()
-	for token, expires := range p.sessions {
-		if now.After(expires) {
-			delete(p.sessions, token)
-		}
-	}
-	if len(p.sessions) >= contentMaxSessions {
-		var oldest string
-		for token, expires := range p.sessions {
-			if oldest == "" || expires.Before(p.sessions[oldest]) {
-				oldest = token
-			}
-		}
-		delete(p.sessions, oldest)
-	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		p.mu.Unlock()
-		writeError(w, http.StatusInternalServerError, "INTERNAL", "could not start a session")
-		return
-	}
-	token := hex.EncodeToString(raw)
-	p.sessions[token] = now.Add(contentSessionTTL)
-	p.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: contentSessionCookie, Value: token, Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, MaxAge: int(contentSessionTTL / time.Second)})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (p *ContentPage) logout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(contentSessionCookie); err == nil {
-		p.mu.Lock()
-		delete(p.sessions, cookie.Value)
-		p.mu.Unlock()
-	}
-	http.SetCookie(w, &http.Cookie{Name: contentSessionCookie, Value: "", Path: "/", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, MaxAge: -1})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 type contentSystem struct {
@@ -460,7 +325,7 @@ func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
 			folders[root.System] = root.Path
 		}
 	}
-	state := contentState{Storage: storage, Systems: []contentSystem{}, Games: []contentGame{}, PINOff: !p.pinRequired()}
+	state := contentState{Storage: storage, Systems: []contentSystem{}, Games: []contentGame{}, PINOff: !p.auth.PINRequired()}
 	platforms := catalog.DefaultPlatforms()
 	for _, system := range p.pageSystems() {
 		platform, _ := platforms.Lookup(system)
