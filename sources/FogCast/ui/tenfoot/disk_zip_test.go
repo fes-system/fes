@@ -178,6 +178,27 @@ func TestAZipThatFitsNoDriveChangesNothing(t *testing.T) {
 	}
 }
 
+// Zips that are numbered as one set may together hold too many disks.
+func TestZipsOfOneSetTogetherHoldASetAtMost(t *testing.T) {
+	a, host := zipSetupApp(t)
+	var rows []FirmwarePickerRow
+	for part := 1; part <= 2; part++ {
+		var members []string
+		for i := range maxSetDisks/2 + 1 {
+			members = append(members, fmt.Sprintf("Part %d (Disk %d).ipf", part, i+1))
+		}
+		name := fmt.Sprintf("Game (Disk %d).zip", part)
+		rows = append(rows, FirmwarePickerRow{Name: name, Path: zipOf(t, name, members...), Kind: firmwarePickerKindFile})
+	}
+	a.coreLibrary.Files = rows
+	status := pickCoreLibraryFile(t, a, rows[0].Path)
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if slot, _ := host.entry.Slot(protocol.PcFloppyUnitA); slot.MediaID != strings.Repeat("b", 64) || !strings.Contains(status, "more disks") {
+		t.Fatalf("slot %+v status %q", slot, status)
+	}
+}
+
 func TestANewGameKeepsTheFloppiesOfAZip(t *testing.T) {
 	a, _ := zipSetupApp(t)
 	a.coreLibrary.HardwareMode = ""
