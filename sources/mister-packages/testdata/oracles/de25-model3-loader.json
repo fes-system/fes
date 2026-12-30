@@ -1,12 +1,12 @@
 {
   "source": {
     "repository": "fes-system/fes",
-    "runtime_base_commit": "ca94e160218cec32b043b0648e8b716b3c3591e6",
-    "note": "The base identifies the preceding runtime before minor 4 added FesDe25Model3LoaderCfgStep20 (2) and FesDe25Model3LoaderStepping20 (2). This oracle pins the complete constant set and generated C++ header independently of regeneration.",
-    "header_sha256": "1a9a9a9d5d4d069434a9f7a1a80dddfdaf9a0c72588822734b7d14eca8065d34"
+    "runtime_base_commit": "0aa3c16ae9ad0a0f2f390a80a702bace70bf406e",
+    "note": "The base identifies the preceding runtime before minor 5 added FesDe25Model3LoaderCfgStep21 (4), FesDe25Model3LoaderSecKeyOffset (172), FesDe25Model3LoaderSecurityRamOffset (16908288), FesDe25Model3LoaderSecurityRamBytes (131072), and FesDe25Model3LoaderStepping21 (3). This oracle pins the complete constant set and generated C++ header independently of regeneration.",
+    "header_sha256": "fc618989a1250f74e0b2510dd43211c58b07547ff52998ea5ffc2a43b962322e"
   },
   "fabric_major": 1,
-  "fabric_minor": 4,
+  "fabric_minor": 5,
   "constants": {
     "FesDe25Model3LoaderPeripheralOffset": 66624,
     "FesDe25Model3LoaderSpan": 64,
@@ -37,6 +37,8 @@
     "FesDe25Model3LoaderCfgOffset": 168,
     "FesDe25Model3LoaderCfgStep15": 1,
     "FesDe25Model3LoaderCfgStep20": 2,
+    "FesDe25Model3LoaderCfgStep21": 4,
+    "FesDe25Model3LoaderSecKeyOffset": 172,
     "FesDe25Model3LoaderCmdRun": 1381322273,
     "FesDe25Model3LoaderCmdStop": 1398034256,
     "FesDe25Model3LoaderCmdClr": 1129075233,
@@ -48,6 +50,8 @@
     "FesDe25Model3LoaderBankBBytes": 268435456,
     "FesDe25Model3LoaderBackupRamOffset": 16777216,
     "FesDe25Model3LoaderBackupRamBytes": 131072,
+    "FesDe25Model3LoaderSecurityRamOffset": 16908288,
+    "FesDe25Model3LoaderSecurityRamBytes": 131072,
     "FesDe25Model3LoaderEepromWords": 64,
     "FesDe25Model3LoaderStreamHeaderBytes": 4096,
     "FesDe25Model3LoaderStreamMaxRegions": 16,
@@ -61,6 +65,7 @@
     "FesDe25Model3LoaderInputModeAnalogGun": 6,
     "FesDe25Model3LoaderStepping10": 0,
     "FesDe25Model3LoaderStepping15": 1,
-    "FesDe25Model3LoaderStepping20": 2
+    "FesDe25Model3LoaderStepping20": 2,
+    "FesDe25Model3LoaderStepping21": 3
   }
 }

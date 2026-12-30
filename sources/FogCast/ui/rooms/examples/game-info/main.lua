@@ -27,7 +27,8 @@ local function publish()
   local r = rows and rows[sel]
   if r then
     local title = r.game.setup_label and r.game.title or game.title
-    destination.set{ kind = "game", label = title, game_id = r.game.id, system = r.system, kicker = r.label }
+    destination.set{ kind = "game", label = title, game_id = r.game.id, system = r.system, kicker = r.label,
+      core_id = r.game.kit_cartridge and r.core_id or nil }
     return
   end
   local status = rows == nil and "Checking where it plays…" or "Unavailable"

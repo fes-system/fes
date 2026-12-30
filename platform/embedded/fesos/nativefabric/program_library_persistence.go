@@ -13,6 +13,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
 	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/ndsloader"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
@@ -943,6 +944,9 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 			}
 			if int64(model3.HeaderSize)+hdr.PayloadSize() != verifiedSize {
 				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Model 3 image payload length does not match header", Phase: "admission"}
+			}
+			if err := model3loader.ValidateHeader(hdr); err != nil {
+				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: err.Error(), Phase: "admission"}
 			}
 			opts.Model3 = &StagedModel3Launch{
 				Path:   store.DiskImagePath(machine.Model3Image),

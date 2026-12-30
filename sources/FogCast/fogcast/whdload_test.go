@@ -114,7 +114,7 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 		t.Helper()
 		_, err := s.KitHostEntry(ctx, pkg, games[title].ID)
 		var api *protocol.APIError
-		if !errors.As(err, &api) || !strings.Contains(api.Message, want) {
+		if !errors.As(err, &api) || !api.ForUser || !strings.Contains(api.Message, want) {
 			t.Fatalf("%s: err = %v, want one about %s", title, err, want)
 		}
 	}
@@ -161,8 +161,31 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
 		return []localcores.Core{{CoreID: "fes.amiga", PackageID: old}}, nil
 	}
+	a1200 := pkg
 	pkg = old
 	refused("Turrican", "Kickstart 2.0")
+	refused("Turrican", "Amiga 1200")
+
+	// With both installed, the host takes the one that runs WHDLoad, also when
+	// the player's choice, the first, can't.
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: "fes.amiga", PackageID: old}, {CoreID: "fes.amiga-1200", PackageID: a1200}}, nil
+	}
+	for _, offered := range [][]string{{old, a1200}, {a1200, old}, {a1200}} {
+		entry, err := s.KitHostEntryFrom(ctx, offered, games["Turrican"].ID)
+		if err != nil || entry.PackageID != a1200 {
+			t.Errorf("offered %v: entry=%+v err=%v", offered, entry, err)
+		}
+	}
+	// A floppy starts on the first of them.
+	write(filepath.Join(root.Path, "Floppy.adf"), make([]byte, 901120))
+	floppy := scan()["Floppy"].ID
+	for _, offered := range [][]string{{old, a1200}, {a1200, old}} {
+		entry, err := s.KitHostEntryFrom(ctx, offered, floppy)
+		if err != nil || entry.PackageID != offered[0] {
+			t.Errorf("floppy offered %v: entry=%+v err=%v", offered, entry, err)
+		}
+	}
 }
 
 // importAmigaHardDiskPackage installs a package with a hard disk and floppy

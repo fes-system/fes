@@ -469,18 +469,18 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 		if !a.kitHost {
 			a.status = "Play on your FES to start this core."
 		} else {
-			a.startKitHostEntryLocked(dest.PackageID, "", dest.Label, false)
+			a.startKitHostEntryLocked([]string{dest.PackageID}, "", dest.Label, false)
 		}
 		return true
 	case rooms.ConfirmLaunchKitCartridge:
 		if game, ok := dest.Game(); ok {
 			if a.kitHost {
-				packageID, ok := a.cartridgeCoreLocked(game.System)
-				if !ok {
+				packages := a.cartridgeCoresLocked(game.System, dest.CoreID)
+				if len(packages) == 0 {
 					a.status = "No " + systemLabel(game.System) + " core is installed."
 					return true
 				}
-				a.startKitHostEntryLocked(packageID, game.ID, game.Title, game.NeedsDiscPreparation())
+				a.startKitHostEntryLocked(packages, game.ID, game.Title, game.NeedsDiscPreparation())
 			} else {
 				a.startLaunchGameLocked(game)
 			}
