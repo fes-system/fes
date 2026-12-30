@@ -63,7 +63,7 @@ module fes_sst1_de25 #(
     wire space = writes < 8 && (!aw_pending || awready) && (!w_pending || wready);
     // A soft hold lowers memory_ready to block admission. Keep every accepted
     // AW/W/AR and its response live until the host can safely reset the card.
-    assign drained = writes == 0 && !ar_pending && !response_pending && !mem_rvalid;
+    assign drained = writes == 0 && !ar_pending && !response_pending;
     // The card suppresses mem_valid during reset. Do not route reset
     // through the independent write-credit path to every plane enable.
     // Give the rasterizer independent write credit. A read decision
@@ -75,8 +75,9 @@ module fes_sst1_de25 #(
     wire retire = bvalid && bready;
     wire response = rvalid && rready;
     // Terminate the reset-qualified AXI response at this boundary. The
-    // renderer receives data and valid together on the next clock. Keep
-    // the slot reserved through delivery, including during a soft drain.
+    // renderer receives data and valid together on the next clock.
+    // AXI credits and drained still follow the last bus handshake.
+    // Rendering stays busy until the requesting unit consumes the beat.
     always_ff @(posedge clk) begin
         response_data <= rdata;
         mem_rvalid <= !bus_reset && response && rlast && rresp == 0 && !mem_fault;
@@ -87,7 +88,7 @@ module fes_sst1_de25 #(
     always_ff @(posedge clk) begin
         if (bus_reset) read_busy <= 0;
         else if (accept_read) read_busy <= 1;
-        else if (mem_rvalid || (response && rlast && (rresp != 0 || mem_fault))) read_busy <= 0;
+        else if (response && rlast) read_busy <= 0;
     end
     // Publish idle from next-cycle credit counts. A simultaneous new
     // write keeps the port busy even when the last B response retires.
@@ -95,7 +96,7 @@ module fes_sst1_de25 #(
     // past it. Sample errors on the same edge as the final response.
     wire bad_response = (retire && bresp != 0) || (response && (!rlast || rresp != 0));
     wire writes_done = !push && (writes == 0 || (writes == 1 && retire));
-    wire reads_done = !accept_read && (!read_busy || mem_rvalid);
+    wire reads_done = !accept_read && (!read_busy || (response && rlast));
     logic idle_ok;
     always_ff @(posedge clk) begin
         if (bus_reset) idle_ok <= 1;
@@ -104,7 +105,7 @@ module fes_sst1_de25 #(
     assign mem_idle = memory_ready && idle_ok;
     // synthesis translate_off
     always_ff @(posedge clk) if (!bus_reset) begin
-        assert (read_busy == (ar_pending || response_pending || mem_rvalid));
+        assert (read_busy == (ar_pending || response_pending));
         assert (idle_ok == (drained && !mem_fault));
     end
     always_ff @(posedge clk) if (reset) assert (!mem_valid);
