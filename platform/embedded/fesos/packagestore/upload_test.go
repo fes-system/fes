@@ -280,6 +280,13 @@ func TestParseUploadedCoreFormatsAndRetainUploaded(t *testing.T) {
 	if _, err := ParseUploadedCore(ctx, int64(len(stPkg)), bytes.NewReader(stPkg)); err == nil || !strings.Contains(err.Error(), "ROM input") {
 		t.Fatalf("expected raw format-3 upload rejection, got %v", err)
 	}
+	inspected, err := ParseInspectedCore(ctx, int64(len(stPkg)), bytes.NewReader(stPkg))
+	if err != nil || inspected.Archive == nil || inspected.Archive.Inspection().Descriptor.Format != 3 {
+		t.Fatalf("ParseInspectedCore(raw format 3) = %+v, %v", inspected, err)
+	}
+	if _, err := store.RetainUploaded(ctx, inspected); err == nil {
+		t.Fatal("a format-3 package without its ROM can be launched")
+	}
 	tampered := bytes.Clone(romInputBytes)
 	tampered[len(tampered)-1200] ^= 0xff
 	if _, err := ParseUploadedCore(ctx, int64(len(tampered)), bytes.NewReader(tampered)); err == nil {
