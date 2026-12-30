@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -109,6 +110,42 @@ func amigaFirmware(own, dirs []string, size int64) []amigaROM {
 		}
 	}
 	return append(slices.Concat(fits...), unknown...)
+}
+
+// AmigaFirmwareFiles names the files in system's BIOS folders that coreID can
+// start with, the one a launch takes first; false for a core that is not an
+// Amiga, where every file of the right size fits.
+func (s *Service) AmigaFirmwareFiles(coreID string, system protocol.System, size int64) ([]string, bool) {
+	own, ok := amigaKickstartsFor(coreID)
+	if !ok {
+		return nil, false
+	}
+	names := []string{}
+	for _, rom := range amigaFirmware(own, s.SystemBIOSFolders(system), size) {
+		if name := filepath.Base(rom.path); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, true
+}
+
+// ForAnotherAmiga reports whether data is a known Kickstart that coreID, an
+// Amiga, does not start with.
+func (s *Service) ForAnotherAmiga(coreID string, data []byte) bool {
+	own, ok := amigaKickstartsFor(coreID)
+	if !ok {
+		return false
+	}
+	known := false
+	for _, image := range withHalf(data) {
+		digest := sha1.Sum(image)
+		sum := hex.EncodeToString(digest[:])
+		if slices.Contains(own, sum) {
+			return false
+		}
+		known = known || knownAmigaROM(sum)
+	}
+	return known
 }
 
 func knownAmigaROM(sum string) bool {

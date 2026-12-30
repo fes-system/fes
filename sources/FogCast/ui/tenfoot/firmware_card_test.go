@@ -504,20 +504,16 @@ func TestFirmwareCardActionsFitThePanel(t *testing.T) {
 				r := firmwareCardRect(snap)
 				inner := r.W - 2*firmwareCardPad*l.s
 				p := planFirmwareCard(snap, c64, inner, l)
-				primary := firmwareCardButtonWidth(snap, l, selectWord(kind), c64.Primary)
-				secondary := firmwareCardButtonWidth(snap, l, detailsWord(kind), c64.Secondary)
-				inset := firmwareCardButtonInset * l.s
-				switch p.buttonRows {
-				case 1:
-					if inset+primary+8*l.s+secondary > inner {
-						t.Fatalf("one row of actions is %d px, wider than the card's %d", inset+primary+8*l.s+secondary, inner)
+				if len(p.buttons) != 2 {
+					t.Fatalf("%d actions, want 2", len(p.buttons))
+				}
+				for i, b := range p.buttons {
+					if firmwareCardButtonInset*l.s+b.X+b.W > inner || b.Y+b.H > p.buttonsHeight(l) {
+						t.Fatalf("action %d at %+v leaves the card's %d x %d", i, b, inner, p.buttonsHeight(l))
 					}
-				case 2:
-					if inset+max(primary, secondary) > inner {
-						t.Fatalf("stacked action is %d px, wider than the card's %d", inset+max(primary, secondary), inner)
-					}
-				default:
-					t.Fatalf("%d rows of actions", p.buttonRows)
+				}
+				if p.buttons[1].X < p.buttons[0].W && p.buttons[1].Y < p.buttons[0].H {
+					t.Fatalf("actions overlap: %+v", p.buttons)
 				}
 			})
 		}
