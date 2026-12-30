@@ -12,12 +12,12 @@ import (
 func TestBrowseFolderListsFoldersInsideTheGamesPlacesOnly(t *testing.T) {
 	base := t.TempDir()
 	other := t.TempDir()
-	for _, dir := range []string{"NES", "Mega Drive/Sonic", "Mega Drive/bios", "PS3", ".hidden"} {
+	for _, dir := range []string{"NES", "Mega Drive/Sonic", "Mega Drive/bios", "PS3/Set", ".hidden"} {
 		if err := os.MkdirAll(filepath.Join(base, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{"PS3/game.iso", "NES/a.nes", "NES/b.nes", "Mega Drive/c.md", "loose.zip", "Mega Drive/Sonic/s.md", "Mega Drive/Sonic/s.zip", "Mega Drive/Sonic/s.txt", "Mega Drive/bios/b.md"} {
+	for _, file := range []string{"PS3/game.iso", "PS3/Set/two.iso", "NES/a.nes", "NES/b.nes", "Mega Drive/c.md", "loose.zip", "Mega Drive/Sonic/s.md", "Mega Drive/Sonic/s.zip", "Mega Drive/Sonic/s.txt", "Mega Drive/bios/b.md"} {
 		if err := os.WriteFile(filepath.Join(base, file), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}

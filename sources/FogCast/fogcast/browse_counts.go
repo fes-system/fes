@@ -96,9 +96,6 @@ func countFolders(ctx context.Context, entries []GamesFolderEntry, sorter system
 		if c.left == 0 || ctx.Err() != nil || deepOver && c.tops == 0 {
 			for i := range c.entries {
 				c.entries[i].More = !c.entries[i].Uncounted && c.open[i] > 0
-				if c.entries[i].NoCore != "" {
-					c.entries[i].Usable = 0
-				}
 			}
 			copy(entries, c.entries)
 			c.ended = true
@@ -163,6 +160,12 @@ func (c *folderCounter) list(folder countedFolder) {
 			return false
 		}
 		at := &c.entries[folder.entry]
+		if at.NoCore != "" {
+			// Nothing in it plays: leave the time to the other folders.
+			at.Folders += len(below)
+			at.Files += files
+			return true
+		}
 		at.Files += files
 		at.Usable += sortable
 		if folder.top {

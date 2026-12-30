@@ -69,7 +69,7 @@ func TestSetupGamesShowsWhyAFolderGaveNoGames(t *testing.T) {
 			"/api/v1/library/settings":       `{"libraries":[]}`,
 			"/api/v1/library/scan":           `{"generation":3,"roots":[]}`,
 			"/api/v1/library/browse": `{"path":"` + share + `","files":0,"usable":0,"folders":[{"name":"Amiga","path":"` + share + `/Amiga","files":3696,"usable":0},` +
-				`{"name":"Mixed","path":"` + share + `/Mixed","files":2052,"usable":1040},{"name":"NES","path":"` + share + `/NES","files":412,"usable":412},{"name":"PS3","path":"` + share + `/PS3","files":7037,"usable":0,"more":true,"no_core":"PlayStation 3"}]}`,
+				`{"name":"Mixed","path":"` + share + `/Mixed","files":2052,"usable":1040},{"name":"NES","path":"` + share + `/NES","files":412,"usable":412,"more":true},{"name":"PS3","path":"` + share + `/PS3","files":7037,"usable":0,"no_core":"PlayStation 3"}]}`,
 			"/api/v1/library/folder-plan": `{"root":"` + share + `","systems":[],"unplaced":2648,"unknown":1048,"left_types":[".zip",".adf",".adz"]}`,
 		}
 		app := startFirstRunWithHost(t, host, t.TempDir(), size[0], size[1])
@@ -82,8 +82,8 @@ func TestSetupGamesShowsWhyAFolderGaveNoGames(t *testing.T) {
 		app.HandleCommand(CmdUp, time.Now())
 		app.HandleCommand(CmdSelect, time.Now())
 		snap := waitFor(t, app, "the folders", func(s Snapshot) bool {
-			return roomTextIs(s, "3,696 files  ·  FES can't sort these") && roomTextIs(s, "2,052 files  ·  FES can sort 1,040") && roomTextIs(s, "412 files") &&
-				roomTextIs(s, "7,037+ files  ·  no FES core for it")
+			return roomTextIs(s, "3,696 files  ·  FES can't sort these") && roomTextIs(s, "2,052 files  ·  FES can sort 1,040") && roomTextIs(s, "412+ files") &&
+				roomTextIs(s, "FES has no core for it")
 		})
 		writeHomeScreenshot(t, snap, "setup-folders-unsorted")
 		for range 4 {

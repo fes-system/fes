@@ -80,7 +80,8 @@ type GamesFolderEntry struct {
 	// least Files files.
 	More bool `json:"more,omitempty"`
 	// NoCore names the system the folder is named for when FES has no core
-	// for it ("PlayStation 3"); Usable is then 0.
+	// for it ("PlayStation 3"); Files is then what it holds directly, and
+	// Usable 0.
 	NoCore string `json:"no_core,omitempty"`
 	// Uncounted is set when the listing ran out of time before it had
 	// counted this folder; the counts are then 0.
