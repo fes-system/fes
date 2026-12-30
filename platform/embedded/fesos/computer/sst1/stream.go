@@ -140,3 +140,23 @@ func (p *Producer) Drained() (bool, error) {
 	}
 	return state&16 == 0 && issued == p.count, nil
 }
+
+// Status samples the card only after all posted records have entered
+// its FIFO. A busy card can return a valid sample before it drains.
+func (p *Producer) Status() (uint32, bool, error) {
+	if _, err := p.check(); err != nil {
+		return 0, false, err
+	}
+	issued, err := p.io.Read32(24)
+	if err != nil || issued != p.count {
+		return 0, false, err
+	}
+	status, err := p.io.Read32(28)
+	if err != nil {
+		return 0, false, err
+	}
+	if _, err = p.check(); err != nil {
+		return 0, false, err
+	}
+	return status, true, nil
+}

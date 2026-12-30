@@ -36,7 +36,7 @@ func TestReceive(t *testing.T) {
 	}
 	const all = 0xffffffff
 	data := packet(2, 0x510, 0x4000, all, 0x124, 0, all, 1, 0x128, 1, all, 0)
-	n, err := Receive(t.Context(), iotest.OneByteReader(bytes.NewReader(data)), batch)
+	n, err := Receive(t.Context(), iotest.OneByteReader(bytes.NewReader(data)), nil, batch)
 	if err != nil || n != 3 || calls != 6 || len(f.writes) != 7 || f.writes[0][1] != 0x510 || f.writes[5][1] != 0x128 {
 		t.Fatalf("sent %d, calls %d, %v, %v", n, calls, f.writes, err)
 	}
@@ -50,7 +50,7 @@ func TestWireErrors(t *testing.T) {
 		packet(1, 0xa00000, 0, 0xffffffff), packet(1, 0x128, 0, 0xffffffff),
 		packet(2, 0x910, 0x4000, 0xffffffff, 0x124, 0, 0xffffffff),
 	} {
-		_, err := Receive(t.Context(), bytes.NewReader(data), func(func(IO) error) error {
+		_, err := Receive(t.Context(), bytes.NewReader(data), nil, func(func(IO) error) error {
 			t.Fatalf("accessed hardware on %x", data)
 			return nil
 		})
@@ -64,15 +64,15 @@ func TestStreamInterruption(t *testing.T) {
 	data := packet(1, 0x120, 0, 0xffffffff)
 	f := fresh()
 	send := func(fn func(IO) error) error { return fn(f) }
-	if n, err := Receive(t.Context(), bytes.NewReader(data), send); n != 1 || !errors.Is(err, io.EOF) {
+	if n, err := Receive(t.Context(), bytes.NewReader(data), nil, send); n != 1 || !errors.Is(err, io.EOF) {
 		t.Fatal(n, err)
 	}
-	if _, err := Receive(t.Context(), bytes.NewReader(data), send); !errors.Is(err, ErrSession) {
+	if _, err := Receive(t.Context(), bytes.NewReader(data), nil, send); !errors.Is(err, ErrSession) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := Receive(ctx, bytes.NewReader(data), send); !errors.Is(err, context.Canceled) {
+	if _, err := Receive(ctx, bytes.NewReader(data), nil, send); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
@@ -87,7 +87,7 @@ func TestPackedDepth(t *testing.T) {
 		if enabled {
 			f.state |= 128
 		}
-		n, err := Receive(t.Context(), bytes.NewReader(data), func(use func(IO) error) error {
+		n, err := Receive(t.Context(), bytes.NewReader(data), nil, func(use func(IO) error) error {
 			if f.accepted == 4 {
 				f.state &^= 16
 				f.issued = 4
@@ -109,7 +109,7 @@ func TestPackedDepth(t *testing.T) {
 		packet(3, 0xa14, 0xd0, all, 0x114, 15, all, 0x52be3c, 0, all),
 		packet(3, 0x214, 0xb0, all, 0x114, 15, all, 0x400000, 0, all),
 	} {
-		_, err := Receive(t.Context(), bytes.NewReader(bad), func(func(IO) error) error { t.Fatal("touched bus"); return nil })
+		_, err := Receive(t.Context(), bytes.NewReader(bad), nil, func(func(IO) error) error { t.Fatal("touched bus"); return nil })
 		if !errors.Is(err, ErrRecord) {
 			t.Fatal(err)
 		}
@@ -122,7 +122,7 @@ func TestFrontTriangles(t *testing.T) {
 	for _, caps := range []uint32{64, 256, 320} {
 		f := fresh()
 		f.state |= caps
-		n, err := Receive(t.Context(), bytes.NewReader(data), func(use func(IO) error) error {
+		n, err := Receive(t.Context(), bytes.NewReader(data), nil, func(use func(IO) error) error {
 			if f.accepted == 3 {
 				f.state &^= 16
 				f.issued = 3
@@ -148,7 +148,7 @@ func TestFrontInterlock(t *testing.T) {
 		if enabled {
 			f.state |= 64
 		}
-		n, err := Receive(t.Context(), bytes.NewReader(data), func(use func(IO) error) error {
+		n, err := Receive(t.Context(), bytes.NewReader(data), nil, func(use func(IO) error) error {
 			if f.accepted == 4 {
 				f.state &^= 16
 				f.issued = 4
@@ -169,9 +169,40 @@ func TestFrontInterlock(t *testing.T) {
 		packet(2, 0x114, 0, all, 0x400500, 0, all),
 		packet(2, 0x114, 0, all, 0x4f0000, 0, all),
 	} {
-		_, err := Receive(t.Context(), bytes.NewReader(bad), func(func(IO) error) error { t.Fatal("touched bus"); return nil })
+		_, err := Receive(t.Context(), bytes.NewReader(bad), nil, func(func(IO) error) error { t.Fatal("touched bus"); return nil })
 		if !errors.Is(err, ErrRecord) {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestLiveStatus(t *testing.T) {
+	const query = 0xffffffff
+	data := packet(query, 1, 0x120, 0, 0xffffffff, query, 0)
+	copy(data, "FES2")
+	f := fresh()
+	calls := 0
+	var replies bytes.Buffer
+	n, err := Receive(t.Context(), iotest.OneByteReader(bytes.NewReader(data)), &replies, func(use func(IO) error) error {
+		calls++
+		switch calls {
+		case 3:
+			f.state |= 16 // accepted but not issued
+		case 4:
+			f.issued = f.accepted // issued, still busy
+		case 5:
+			f.state &^= 16
+		}
+		return use(f)
+	})
+	if err != nil || n != 1 || calls != 5 || !bytes.Equal(replies.Bytes(), packet(0x1ffff23f, 0x1ffff23f)[4:]) {
+		t.Fatalf("writes=%d calls=%d replies=%x err=%v", n, calls, replies.Bytes(), err)
+	}
+	f = fresh()
+	f.fail = 28
+	replies.Reset()
+	_, err = Receive(t.Context(), bytes.NewReader(data), &replies, func(use func(IO) error) error { return use(f) })
+	if !errors.Is(err, errBus) || replies.Len() != 0 {
+		t.Fatalf("read failure %v, replies %x", err, replies.Bytes())
 	}
 }

@@ -27,12 +27,15 @@ type Batch func(use func(IO) error) error
 // Receive consumes FES1, then little-endian uint32 record counts and
 // address/data/mask triples. A zero count explicitly ends the stream.
 // An interrupted session must be restarted from the boot scene.
-func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
+// FES2 also accepts a status request (count 0xffffffff). Order it
+// behind all earlier writes at FIFO entry, without draining the raster.
+func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (uint64, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return 0, err
 	}
-	if string(header[:]) != "FES1" {
+	live := string(header[:]) == "FES2" && replies != nil
+	if !live && string(header[:]) != "FES1" {
 		return 0, ErrWire
 	}
 	var total uint64
@@ -48,7 +51,10 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 			return total, err
 		}
 		count := binary.LittleEndian.Uint32(header[:])
-		if count > Capacity || (count == 0 && total == 0) {
+		query := live && count == 0xffffffff
+		if query {
+			count = 0
+		} else if count > Capacity || (count == 0 && total == 0) {
 			return total, ErrWire
 		}
 		b := buf[:count*12]
@@ -119,7 +125,8 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 				return total, context.DeadlineExceeded
 			}
 			var sent int
-			var drained bool
+			var ready bool
+			var status uint32
 			err := batch(func(bus IO) error {
 				var err error
 				if producer == nil {
@@ -148,8 +155,12 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 						return fmt.Errorf("%w: no front-buffer interlock", ErrRecord)
 					}
 				}
+				if query {
+					status, ready, err = producer.Status()
+					return err
+				}
 				if count == 0 {
-					drained, err = producer.Drained()
+					ready, err = producer.Drained()
 				} else {
 					sent, err = producer.Post(pending)
 				}
@@ -159,7 +170,18 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 			if err != nil {
 				return total, fmt.Errorf("after %d submitted records: %w", total, err)
 			}
-			if drained {
+			if ready {
+				if query {
+					binary.LittleEndian.PutUint32(header[:], status)
+					n, err := replies.Write(header[:])
+					if err != nil {
+						return total, err
+					}
+					if n != 4 {
+						return total, io.ErrShortWrite
+					}
+					break
+				}
 				return total, nil
 			}
 			pending = pending[sent:]

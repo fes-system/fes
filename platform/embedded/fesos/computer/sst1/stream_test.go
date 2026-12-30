@@ -28,6 +28,8 @@ func (f *fake) Read32(a uint32) (uint32, error) {
 		return f.accepted, nil
 	case 24:
 		return f.issued, nil
+	case 28:
+		return 0x1ffff23f, nil
 	}
 	panic(a)
 }

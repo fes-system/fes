@@ -348,12 +348,32 @@ scanout, front clears, interlocked front triangles, unsynchronised swaps and res
 
 ### Live DOSBox-X PCI bridge
 
-The optional host adapter mirrors writes at DOSBox-X's software Voodoo
-handler. The guest still reads the software card. Its clock, PCI
-configuration and framebuffer can diverge from the FPGA. Use this path
-for development on an exclusively leased board. There is no new listener.
-An authenticated, non-PTY SSH exec session carries the records and returns
-one decimal count after the card drains. SSH backpressure can slow the guest.
+The host adapter can mirror writes or return FPGA status to DOSBox-X.
+Use it only on an exclusively leased board with the matching receiver.
+Both modes use a dedicated non-PTY SSH exec session. The guest still
+uses the software card for PCI configuration, non-status register reads
+and LFB reads. Keep the software card enabled.
+
+For live status, instrument the guest as below, then run this launcher
+from the Voodoo directory instead of redirecting FD 3. Replace the
+transport with the authorized SSH wrapper for the leased kit.
+
+```sh
+python3 sst1_live.py --poll-us 250 ssh -T host sst1-receive 7 -- "$DBX/src/dosbox-x" -conf guest.conf
+```
+
+The example assumes generation 7. Use the actual generation of the
+running session. A private socket connects the guest to the launcher.
+The receiver accepts FES2 with the same batches as FES1. Count
+`0xffffffff` requests one little-endian 32-bit card status word at
+offset 28 after all earlier writes have entered the FIFO. It can still
+report a busy raster. A zero count requests the final drain receipt.
+The launcher reports physical queries and software reads separately.
+By default every status read goes to hardware. Optional `--poll-us`
+permits reuse for 1 to 1000 microseconds until the next write.
+`--swaps N` exits the guest after the Nth swap command. Use it with
+a disposable guest directory. `--capture PATH` saves the raw writes
+to a new private file. Never publish traces or game media.
 
 1. In a separate scratch checkout of DOSBox-X at
    `468fb44ad41c7a7a93b1ecac0ca826d992a20eef`, apply the tap before building.
