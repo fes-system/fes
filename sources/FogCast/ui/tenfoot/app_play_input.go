@@ -101,7 +101,13 @@ func (a *App) handlePlayHIDScancode(source int, name string, usage uint8, down b
 		// a folder that has no .p files, so it is never forwarded. With no
 		// media selector to open, F12 opens the running room as Home does,
 		// which the surround hint advertises (#1132). With no room either,
-		// F12 stops the session (#1561).
+		// F12 stops the session (#1561). Shift+F12 puts in the next disk.
+		a.mu.Lock()
+		next := a.playShiftHeldLocked() && a.nextSessionDiskLocked(down)
+		a.mu.Unlock()
+		if next {
+			return true
+		}
 		if !a.openRunningMediaSelector(down, now) {
 			a.handlePlayingMenuKey(down, now)
 		}

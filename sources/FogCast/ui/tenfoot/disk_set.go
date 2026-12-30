@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -58,6 +59,103 @@ func (a *App) changeSessionDiskLocked(unit uint8, mediaID, name string) {
 			a.room.Resume()
 		}
 	}()
+}
+
+const diskNoticeTime = 4 * time.Second
+
+func (a *App) setDiskNoticeLocked(text string) {
+	a.status, a.diskNotice, a.diskNoticeUntil = text, text, time.Now().Add(diskNoticeTime)
+}
+
+// nextSessionDiskLocked is Shift+F12 during play: the first drive whose title
+// has a disk set takes the disk after the one in it, after the last one the
+// first again. The machine keeps the screen and its input. With no set to step
+// through it opens the menu as F12 does. It reports whether it took the key;
+// without a machine that can change its media, or with the
+// launcher open, the key is a plain F12.
+func (a *App) nextSessionDiskLocked(down bool) bool {
+	if !a.sessionLiveMediaOfferedLocked() || a.client == nil || a.stopPhase == "stopping" || a.retryStopLock ||
+		a.roomDuringPlay || a.sessionDisplayBusy || a.sessionDisplayUncertain || a.tapePickerOpen || a.firmwarePickerOpen {
+		return false
+	}
+	if !down || a.diskChangeBusy || a.tapePickerBusy {
+		return true
+	}
+	a.diskChangeBusy = true
+	client, prior := a.client, a.session
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.setDiskNoticeLocked("Changing the disk…")
+	go func() {
+		disk, found := nextSetDisk(ctx, client, prior)
+		var result hostclient.SessionResult
+		var err error
+		if found {
+			result, err = putSetDisk(ctx, client, prior, disk.Unit, disk.SetMediaID, disk.SetMediaName)
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.diskChangeBusy = false
+		if !samePlayHIDSession(a.session, prior) {
+			a.diskNotice = ""
+			return
+		}
+		switch {
+		case err != nil:
+			if !protocol.LiveMediaNoChange(err) {
+				a.clearCachedSessionUnitNameLocked(disk.Unit)
+			}
+			a.setDiskNoticeLocked(liveMediaStatusMessage(err))
+		case !found:
+			// No set to step through: choose the disk in the menu instead.
+			a.diskNotice, a.status = "", ""
+			a.handleCommandLocked(CmdHome, time.Now())
+		default:
+			a.applySessionLocked(result)
+			position, _, _ := strings.Cut(disk.Name, " · ")
+			a.setDiskNoticeLocked(position + " is in.")
+		}
+	}()
+	return true
+}
+
+// nextSetDisk finds the disk that follows the one in the first drive with a
+// disk set. found is false when no drive has one, when the disk in the drive is
+// not part of its title's set, and when the set can't be read.
+func nextSetDisk(parent context.Context, client *Client, session hostclient.SessionResult) (TapePickerRow, bool) {
+	if session.GameID == "" {
+		return TapePickerRow{}, false
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	entry, err := client.CoreEntry(ctx, session.GameID)
+	if err != nil {
+		return TapePickerRow{}, false
+	}
+	units := []uint8{0}
+	if live := hostclient.LiveMediaUnits(session.CorePackage); len(live) > 0 {
+		units = units[:0]
+		for _, u := range live {
+			units = append(units, u.Unit)
+		}
+	}
+	for _, unit := range units {
+		if rows, next := sessionSetDiskRows(entry, session, unit); next >= 0 {
+			return rows[next], true
+		}
+	}
+	return TapePickerRow{}, false
+}
+
+// sessionSetDiskRows is setDiskRows for the disk the session has in unit.
+func sessionSetDiskRows(entry hostclient.CoreEntry, session hostclient.SessionResult, unit uint8) ([]TapePickerRow, int) {
+	inDriveID := ""
+	if u, ok := sessionMediaUnit(session.CorePackage, unit); ok && u.Persistence != nil {
+		inDriveID = u.Persistence.BaseMediaID
+	}
+	return setDiskRows(entry, unit, inDriveID, session.MediaNameForUnit(unit))
 }
 
 // putSetDisk puts one library disk of the running game's set in its drive. A
@@ -388,11 +486,7 @@ func (a *App) fetchSetDisks(parent context.Context, gen int, session hostclient.
 	if err != nil || !a.tapePickerOpen || a.tapePickerGen != gen {
 		return
 	}
-	inDriveID := ""
-	if u, ok := sessionMediaUnit(a.session.CorePackage, unit); ok && u.Persistence != nil {
-		inDriveID = u.Persistence.BaseMediaID
-	}
-	rows, next := setDiskRows(entry, unit, inDriveID, a.session.MediaNameForUnit(unit))
+	rows, next := sessionSetDiskRows(entry, a.session, unit)
 	if len(rows) == 0 {
 		return
 	}

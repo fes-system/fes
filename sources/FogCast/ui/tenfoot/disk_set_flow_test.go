@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -262,4 +263,62 @@ func TestMediaPickerListsTheRunningSetOnASpectrumDeck(t *testing.T) {
 	if !found {
 		t.Fatalf("tape 1 is not marked in the drive: %+v", snap.TapePicker.Rows)
 	}
+}
+
+func startTapeSet(t *testing.T, more ...hostclient.SetMedia) (*tapeHost, *App) {
+	t.Helper()
+	h := newTapeHost(t)
+	h.spectrumTape = true
+	h.mediaName = "Game (Tape 1 of 2).tap"
+	h.setEntry = &hostclient.CoreEntry{GameID: "fpga-zx81", CoreID: "fes.spectrum", PackageID: h.pkg, Media: []hostclient.SlotMedia{{
+		Unit: 0, Role: "cassette", MediaID: strings.Repeat("1", 64), Name: "Game (Tape 1 of 2).tap", More: more,
+	}}}
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+	launchTitle(app, h.zx81())
+	waitFor(t, app, "running", func(s Snapshot) bool { return s.Session.State == "active" })
+	return h, app
+}
+
+func holdShift(app *App) {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.playKeyHeld == nil {
+		app.playKeyHeld = map[physicalPlayKey]bool{}
+	}
+	app.playKeyHeld[physicalPlayKey{source: -1, key: playHeldKey("", 0xe1)}] = true
+}
+
+// Shift+F12 steps through the title's set without opening the menu, and starts
+// again after the last one.
+func TestShiftF12PutsInTheNextDisk(t *testing.T) {
+	h, app := startTapeSet(t, hostclient.SetMedia{MediaID: strings.Repeat("2", 64), MediaName: "Game (Tape 2 of 2).tap"})
+	holdShift(app)
+	for i, want := range []string{"Tape 2 of 2", "Tape 1 of 2"} {
+		app.HandlePlayHIDScancode("f12", hidKeyboardF12, true, time.Now())
+		app.HandlePlayHIDScancode("f12", hidKeyboardF12, false, time.Now())
+		waitFor(t, app, want, func(Snapshot) bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			return !app.diskChangeBusy && app.diskNotice == want+" is in." && app.session.MediaName == "Game ("+want+").tap"
+		})
+		if s := app.Snapshot(); s.TapePicker.Open || s.Room.DuringPlay {
+			t.Fatal("the menu opened")
+		}
+		h.mu.Lock()
+		if h.replaces != i+1 {
+			t.Fatalf("%d changes after press %d", h.replaces, i+1)
+		}
+		h.mu.Unlock()
+	}
+}
+
+func TestShiftF12WithoutASetOpensTheMenu(t *testing.T) {
+	dir := t.TempDir()
+	app := startEmptyZX81Kit(t, dir)
+	holdShift(app)
+	app.HandlePlayHIDScancode("f12", hidKeyboardF12, true, time.Now())
+	assertEmptyLibrarySelector(t, app, dir)
 }

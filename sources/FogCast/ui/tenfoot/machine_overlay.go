@@ -191,6 +191,9 @@ func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 	if !s.Active && !(a.mediaControlsDirect && a.roomOverlayLocked() && a.sessionReturnDisplayLocked().Visible) {
 		return s
 	}
+	if s.Active && time.Now().Before(a.diskNoticeUntil) {
+		s.Notice = a.diskNotice
+	}
 	s.Machine = a.surroundCaseLocked()
 	if _, ok := desktopProfiles[s.Machine]; ok {
 		s.Drives = desktopDrives(a.session, s.Machine, a.directSystemLocked())
