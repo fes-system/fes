@@ -281,6 +281,10 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 			return
 		}
 		content, ok := firmwareCardCopy(label, a.firmwareSetupAction(coreID), models, bundled, action.FirstUse)
+		if !ok && !action.FirstUse && a.settingsOpen {
+			content, ok = firmwareCardContent{Kicker: label + " firmware", Primary: "Close", Title: "Built-in firmware",
+				Body: []string{"The " + label + " has its firmware built in. There is nothing to add."}}, true
+		}
 		if !ok {
 			if !action.FirstUse {
 				a.status = label + " has its firmware built in. There is nothing to add."

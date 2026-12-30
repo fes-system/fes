@@ -3,9 +3,11 @@ package tenfoot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -53,6 +55,28 @@ type settingsFirmware struct {
 	Known   bool
 	Err     bool
 	Bundled []protocol.BundledFirmware
+	// Installed are the cores on this FES, or nil when they are not known.
+	Installed []localcores.Core
+}
+
+// installedOf is the installed ones of cores, or all of them when none is.
+func (f settingsFirmware) installedOf(cores []string) []string {
+	var out []string
+	for _, id := range cores {
+		if slices.ContainsFunc(f.Installed, func(c localcores.Core) bool { return c.CoreID == id }) {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return cores
+	}
+	return out
+}
+
+// needsNone reports whether core's installed package takes no firmware file,
+// such as a ZX81 with its ROM in the bitstream (dropUnneededFirmware).
+func (f settingsFirmware) needsNone(core string) bool {
+	return slices.ContainsFunc(f.Installed, func(c localcores.Core) bool { return c.CoreID == core && c.Needs != "firmware" })
 }
 
 func (a *App) fetchSettingsFirmwareLocked() {
@@ -67,17 +91,21 @@ func (a *App) fetchSettingsFirmwareLocked() {
 	if parent == nil {
 		parent = context.Background()
 	}
-	client := a.client
+	client, local := a.client, a.localCores
 	go func() {
 		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 		defer cancel()
 		bundled, err := client.BundledFirmware(ctx)
+		var installed []localcores.Core
+		if local != nil {
+			installed, _ = local.List(ctx) // without it a row goes by the catalog alone
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.settingsGen != gen {
 			return
 		}
-		a.settingsFirmware = settingsFirmware{Known: true, Err: err != nil, Bundled: bundled}
+		a.settingsFirmware = settingsFirmware{Known: true, Err: err != nil, Bundled: bundled, Installed: installed}
 	}()
 }
 
@@ -158,7 +186,12 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 	var names []string
 	seen := map[string]bool{}
 	builtIn, own, lacking := 0, 0, 0
+	cores = a.settingsFirmware.installedOf(cores)
 	for _, core := range cores {
+		if a.settingsFirmware.needsNone(core) {
+			builtIn++
+			continue
+		}
 		fw, ok := bundledForModel(a.settingsFirmware.Bundled, firmwareCardModel{CoreID: core})
 		if !ok {
 			if a.ownFirmwareLocked(core) {

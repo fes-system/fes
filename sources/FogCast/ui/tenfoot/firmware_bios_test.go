@@ -16,6 +16,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
 // biosHost is an FES with a Neo Geo and an N64 that keeps the BIOS files it
@@ -240,5 +241,30 @@ func TestSettingsFirmwareCountsTheModelsThatHaveAFile(t *testing.T) {
 	a.biosFiles.List.Files[1] = file("fes.amiga-1200", "a1200.rom")
 	if got := a.settingsFirmwareValueLocked(cores); got != "Ready  ·  your own files" {
 		t.Errorf("both = %q", got)
+	}
+}
+
+// A core with its ROM in the bitstream takes no file: its row says so, and
+// opens a card that says the same.
+func TestSettingsFirmwareRowOfACoreThatTakesNoFile(t *testing.T) {
+	app := biosApp(t, &biosHost{})
+	app.coreInfo = coreinfo.FromRecords([]corecatalog.CoreRecord{
+		{Core: corecatalog.CoreV2{CoreID: "fes.zx80", Label: "ZX80", FamilyID: "zx81", ReleaseScope: corecatalog.ReleaseV2, MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "a 4 KiB ZX80 ROM"},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Sinclair ZX81"}}},
+		{Core: corecatalog.CoreV2{CoreID: "fes.zx81", Label: "ZX81", FamilyID: "zx81", ReleaseScope: corecatalog.ReleaseV2, MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "an 8 KiB ZX81 BASIC ROM"},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Sinclair ZX81"}}},
+	})
+	app.localCores = &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx80", Needs: "unsupported"}}}
+	now := time.Now()
+	openFirmwareSection(t, app)
+	waitSnapshot(t, app, func(Snapshot) bool { return settingsRowByID(t, app, "firmware-0").Value == "Built in" })
+	focusSettingsRow(t, app, "firmware-0", now)
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.FirmwareCard.Open && strings.Contains(strings.Join(s.FirmwareCard.Content.Body, " "), "nothing to add")
+	})
+	app.HandleCommand(CmdSelect, now)
+	if s := app.Snapshot(); s.FirmwareCard.Open || !s.Settings.Open {
+		t.Fatal("Close must return to Settings")
 	}
 }
