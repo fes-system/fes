@@ -21,7 +21,7 @@ module fes_sst1_stream (
     (* ramstyle = "M20K" *) logic [55:0] ram [2048];
     logic [10:0] rd, wr;
     logic [11:0] used;
-    logic head, running, partial, error, back;
+    logic head, running, partial, error, target_set;
     logic [23:0] offset;
     logic [31:0] accepted, issued;
     wire active = published && !hold && !reset && !failed && !error;
@@ -29,9 +29,9 @@ module fes_sst1_stream (
     wire fbi = offset[23:22] == 0 && (offset[13:10] == 0 || offset[10]);
     wire [9:0] reg_addr = offset[9:0];
     wire draw = reg_addr == 'h080 || reg_addr == 'h100;
-    // Front fills use the card's scanout interlock. Keep triangles on
-    // the back surface and require retrace on every swap.
-    wire unsafe_command = fbi && ((draw && !back) || (reg_addr == 'h128 && !writedata[0]));
+    // The card holds front triangles and fills until scanout is idle.
+    // Require explicit target setup before a triangle and retrace on swap.
+    wire unsafe_command = fbi && ((draw && !target_set) || (reg_addr == 'h128 && !writedata[0]));
     wire begin_pair = address == 8 && !partial && !full &&
                       writedata[31:24] == 0 && writedata[1:0] == 0;
     wire end_pair = address == 12 && partial && !full && !unsafe_command;
@@ -54,7 +54,7 @@ module fes_sst1_stream (
         case (address)
             0: readdata <= 32'h31545353; // SST1
             4: readdata <= {20'd0,credits};
-            16: readdata <= {24'd0,2'b11,status[10],status[9] || used != 0 || partial,
+            16: readdata <= {23'd0,3'b111,status[10],status[9] || used != 0 || partial,
                              failed || error,partial,running,active};
             20: readdata <= accepted;
             24: readdata <= issued;
@@ -73,7 +73,7 @@ module fes_sst1_stream (
             error <= 0;
             accepted <= 0;
             issued <= 0;
-            back <= 0;
+            target_set <= 0;
         end else begin
             if (write && bad) error <= 1;
             if (write && !bad && start) running <= 1;
@@ -85,7 +85,7 @@ module fes_sst1_stream (
                 partial <= 0;
                 wr <= wr + 1'b1;
                 accepted <= accepted + 1'b1;
-                if (fbi && reg_addr == 'h110) back <= writedata[14];
+                if (fbi && reg_addr == 'h110) target_set <= 1'b1;
             end
             if (pop) issued <= issued + 1'b1;
             if (fetch) rd <= rd + 1'b1;

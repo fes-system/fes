@@ -156,6 +156,18 @@ static uint32_t ieee(float value) {
     return bits;
 }
 
+static void color1_test() {
+    Stream s = {{0x110,0x300}, {0x104,2}, {0x144,0x00ff00}, {0x148,0xff0000},
+                {8,0}, {12,0}, {16,576}, {20,0}, {24,0}, {28,576}, {0x480,0},
+                {0x110,0x4200}, {0x104,0x613a}, {0x80,0}};
+    Bench b;
+    b.run(s);
+    b.require_success(s);
+    verify_pixels(s,b);
+    check(b.ram.fb[0]==0xf800 && b.ram.fb[surface]==0x07e0 &&
+          b.ram.fb[36]==untouched, "Color1 front triangle or Color0 restore");
+}
+
 static void edge_test() {
     // The diagonal of the 32x32 square passes exactly through pixel centres.
     // Both command signs, mixed float/fixed inputs, FBI and TMU chip masks.
@@ -451,6 +463,7 @@ void selftest() {
     clear_test();
     lfb_test();
     depth_lfb_test();
+    color1_test();
     edge_test();
     gradient_test();
     span_test();

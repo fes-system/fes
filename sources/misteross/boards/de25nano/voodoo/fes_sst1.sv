@@ -121,7 +121,7 @@ module fes_sst1 (
     logic [23:0] color0, color1;
     logic [15:0] depth;
     logic [9:0] left, right, low_y, high_y;
-    logic fog, bad_alpha, constant_rgb, subpixel, bad_path, bad_test, bad_target;
+    logic fog, bad_alpha, constant_rgb, use_color1, subpixel, bad_path, bad_test, bad_target;
     logic clip, dither, rgb, aux, draw_back;
     // Packed RGB565 uses a 1024-pixel PCI stride. Store only visible
     // pairs in the 40-beat rows used by raster and scanout.
@@ -142,6 +142,7 @@ module fes_sst1 (
                            {11'd0,addr[10:5]};
     wire local_rgb = data[16:8] == 9'h061 && !data[7];
     wire iterated = data[16:8] == 0 && data[1:0] == 0;
+    wire direct_color1 = data[16:8] == 0 && data[1:0] == 2;
     wire texture_path = data[25:17] == 0 && !data[7] && data[3:0] == 5 &&
                         (data[16:8] == 0 || (data[16:8] == 9'h024 && data[4]));
     // The TMU stores real texture bytes in the upper half of the 8 MiB
@@ -246,7 +247,7 @@ module fes_sst1 (
             dc_dx <= '0;
             dc_dy <= '0;
             {clip,dither,rgb,aux,draw_back} <= 0;
-            {bad_target,bad_test,bad_path,subpixel,constant_rgb} <= 0;
+            {bad_target,bad_test,bad_path,subpixel,constant_rgb,use_color1} <= 0;
             fog <= 0;
             bad_alpha <= 0;
             tex_enable <= 0;
@@ -341,9 +342,10 @@ module fes_sst1 (
                     COLORPATH: begin
                         tex_enable <= data[27];
                         modulate <= data[10];
-                        bad_path <= data[27] ? !texture_path : !(local_rgb || iterated);
+                        bad_path <= data[27] ? !texture_path : !(local_rgb || iterated || direct_color1);
                         subpixel <= data[26];
-                        constant_rgb <= local_rgb && data[4];
+                        constant_rgb <= (local_rgb && data[4]) || direct_color1;
+                        use_color1 <= direct_color1 && !data[27];
                     end
                     FOGMODE: fog <= data[0];
                     ALPHAMODE: begin
@@ -404,7 +406,7 @@ module fes_sst1 (
         .back(front ^ draw_back), .aux, .rgb, .dither, .subpixel, .constant_rgb,
         .left(clip || is_clear ? left : 10'd0), .right(clip || is_clear ? right : 10'd640),
         .low_y(clip || is_clear ? low_y : 10'd0), .high_y(clip || is_clear ? high_y : 10'd480),
-        .vx, .vy, .colour, .dc_dx, .dc_dy, .flat_rgb(is_clear ? color1 : color0), .depth,
+        .vx, .vy, .colour, .dc_dx, .dc_dy, .flat_rgb((is_clear || use_color1) ? color1 : color0), .depth,
         .z_plane, .z_test, .z_function, .tex, .invalidate(posting && mem_ready), .busy(rendering),
         .mem_valid(draw_valid), .mem_read(draw_read), .mem_ready, .mem_idle,
         .mem_rvalid, .mem_rdata, .mem_addr(draw_addr), .mem_data(draw_data), .mem_be(draw_be)

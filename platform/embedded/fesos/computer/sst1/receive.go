@@ -57,7 +57,7 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 		}
 		// Validate a complete batch before issuing any part of it. Pack in
 		// place, retaining the exact address (including chip selectors).
-		var needsInterlock, needsDepth bool
+		var needsInterlock, needsDepth, frontTriangle bool
 		for i := uint32(0); i < count; i++ {
 			rec := b[i*12:][:12]
 			a := binary.LittleEndian.Uint32(rec)
@@ -93,10 +93,11 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 				case 0x214:
 					tiles = v >> 4 & 15
 				case 0x80, 0x100, 0x124:
-					if !targetSet || (!back && a&1023 != 0x124) {
+					if !targetSet {
 						reason = "unsafe draw target"
 					}
 					needsInterlock = needsInterlock || !back
+					frontTriangle = frontTriangle || (!back && a&1023 != 0x124)
 				case 0x128:
 					if v&1 == 0 {
 						reason = "unsynchronised swap"
@@ -136,6 +137,9 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 					state, e := producer.check()
 					if e != nil {
 						return e
+					}
+					if frontTriangle && state&256 == 0 {
+						return fmt.Errorf("%w: no front triangle support", ErrRecord)
 					}
 					if needsDepth && state&128 == 0 {
 						return fmt.Errorf("%w: no packed depth support", ErrRecord)

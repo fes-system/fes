@@ -187,7 +187,7 @@ partial word. A clear still writes one 16-pixel word per accepted beat.
 The FBI takes Y-sorted signed 12.4 vertices, signed 12.12 colour planes
 and 14.18 S/T planes, or their binary32 register equivalents. Conversion
 truncates toward zero. It evaluates pixel centres with a top-left tie rule,
-flat or iterated colour, optional subpixel adjustment and a 4×4 ordered
+flat Color0, direct Color1 or iterated colour, optional subpixel adjustment and a 4×4 ordered
 RGB565 dither. Coverage, dither, filter precision and rounding are model
 choices pending a silicon comparison. Resend the starting parameters for
 each subpixel-corrected triangle.
@@ -302,7 +302,7 @@ loaded package and build. Never probe an unknown FPGA configuration.
 | 8 | Write | Stage an aligned 24-bit BAR byte offset |
 | 12 | Write | Commit its 32-bit data |
 | 16 | Write | Write 1 after the first complete batch to begin draining |
-| 16 | Read | Bits 0 to 5 are ready, running, partial pair, fault, busy, front index. Bit 6 advertises front-write interlocking and packed RGB565 writes. Bit 7 advertises packed depth writes |
+| 16 | Read | Bits 0 to 5 are ready, running, partial pair, fault, busy, front index. Bit 6 advertises front-write interlocking and packed RGB565 writes. Bit 7 advertises packed depth writes. Bit 8 permits interlocked front triangles |
 | 20 | Read | Records accepted since reset, modulo 2³² |
 | 24 | Read | Records delivered to the card FIFO, modulo 2³² |
 | 28 | Read | Card status |
@@ -317,8 +317,8 @@ The first call can prefill 16 KiB. Subsequent batches stream through the
 same ring into the 64-entry card FIFO. Poll drained for a GPU fence.
 The final swap may precede the next native capture.
 
-Set fbzMode before live draws. Bit 14 must be set for live triangles.
-Front clears and front LFB writes pause scanout at retrace and can blank
+Set fbzMode before live draws. Bit 14 selects the back surface.
+Front triangles, clears and colour LFB writes pause scanout at retrace and can blank
 whole display frames until the writes drain. Use retrace-synchronised
 swaps (swap command bit 0 set). The display has priority between AXI read
 bursts. The selected reader keeps its grant through stalls and RLAST.
@@ -333,7 +333,7 @@ The SSH bridge below requires an explicit sender. FogCast does not
 automatically stream writes. Ordinary cartridge launches remain one-shot. The queued bench
 drives the peripheral-side slave, checks changing scenes on both outputs,
 and exercises FIFO wrap, a 250 µs producer pause, texture reads during
-scanout, front clears, rejected front triangles, unsynchronised swaps and restart.
+scanout, front clears, interlocked front triangles, unsynchronised swaps and restart.
 
 ### Live DOSBox-X PCI bridge
 
@@ -376,16 +376,14 @@ one decimal count after the card drains. SSH backpressure can slow the guest.
 
    A Tomb Raider startup capture reached six packed depth writes
    (lfbMode 0x8f) before its first triangle. One pair starts at (798,599),
-   within the 13-tile depth layout. Direct card replay passed the first
-   227 writes, including all twelve LFB probes. The first triangle
-   (record 227, fbzColorPath 0x2) stopped the renderer. The live receiver
-   also rejects this front triangle. Later draws used formats 3 and 1
+   within the 13-tile depth layout. The first triangle (record 227)
+   selects Color1 with fbzColorPath 0x2 and targets the front surface. Later draws used formats 3 and 1
    (intensity and YIQ) with perspective enabled. See the [SST-1
    specification](https://vgamuseum.info/images/doc/3dfx/voodoo_graphics.pdf),
    pages 47 and 65. Full game replay remains unsupported. The pinned development image
    includes the front interlock. Both receivers require bit 6 before
    sending protected colour batches and bit 7 before depth writes.
-   The pinned image predates bit 7. Update the package and build identities
+   Front triangles also require bit 8. The pinned image predates bits 7 and 8. Update the package and build identities
    only after a new managed build passes timing and seal checks.
 
    To find the first unsupported write in the card RTL, use the queue
@@ -443,7 +441,7 @@ one decimal count after the card drains. SSH backpressure can slow the guest.
    stream replace the emulator pipeline with `<guest.bar` on the sender.
    The wire begins with ASCII `FES1`. Each little-endian uint32 count
    (1 to 2048) precedes that many raw triples. A zero count requests
-   a drain and receipt. Truncation, partial writes, live front triangles,
+   a drain and receipt. Truncation, partial writes, missing capabilities,
    immediate swaps and unsupported LFB writes fail the stream. Other unsupported
    rendering state can still fault the card after submission. Restart
    the core between streams and after any failure. A drain receipt proves

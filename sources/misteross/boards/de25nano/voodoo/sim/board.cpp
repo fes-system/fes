@@ -350,27 +350,33 @@ static void live(const std::string& path, bool fifty) {
         post(0x11c,480);
         post(0x148,0);
         post(0x524,0);
+        check(bus.get(16)&256, "missing front triangle support");
+        post(0x104,2);
+        post(0x148,0xff0000);
+        post(8,0); post(12,0); post(16,32); post(20,0); post(24,0); post(28,32);
+        post(0x480,0);
         post(0x114,0);
         post(0x432100,0x07e0f800);
         b.until([&]{return b.display.frames==6 && b.capture.frames==6;}, "torn front frame");
         check(b.ram.rendered==before, "front write during active scanout");
         b.display.skipped=6*2400;
         std::fill(b.frame.rgb.begin(),b.frame.rgb.end(),0);
+        b.frame.rgb[0]=255;
         b.frame.rgb[3*(100*640+128)]=255;
         b.frame.rgb[3*(100*640+129)+1]=255;
         b.until([&]{return b.display.frames==7 && b.capture.frames==7;}, "front never resumed");
-        check(!b.display.amber && !b.display.red && b.ram.rendered==before+19201 &&
+        check(!b.display.amber && !b.display.red && b.ram.rendered==before+19202 &&
               b.ram.first==614400 && !(bus.get(16)&16), "front clear or LFB drain");
         check(bus.get(16)&128, "missing packed depth capability");
         post(0x214,0xd8);
         post(0x114,0x8f);
         post(0x52be3c,0x1234abcd);
         post(0x214,0xa8);
-        b.until([&]{return b.ram.rendered==before+19202 && !(bus.get(16)&16);}, "depth probe drain");
+        b.until([&]{return b.ram.rendered==before+19203 && !(bus.get(16)&16);}, "depth probe drain");
         constexpr unsigned at = 1228800 + 2*(599*832+798);
         check(b.ram.bytes.at(at)==0xcd && b.ram.bytes.at(at+1)==0xab &&
               b.ram.bytes.at(at+2)==0x34 && b.ram.bytes.at(at+3)==0x12, "depth AXI address or lanes");
-        check(bus.write(8,0x480) && !bus.write(12,0), "aliased front triangle");
+        check(bus.write(8,0x528) && !bus.write(12,0), "aliased immediate swap");
     } else {
         check(bus.write(8,0x128) && !bus.write(12,0), "immediate swap");
     }

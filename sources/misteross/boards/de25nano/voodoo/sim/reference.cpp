@@ -148,8 +148,9 @@ struct Reference {
                     }
                 }
                 if (!(mode & 0x200)) continue;
-                uint32_t colour = regs[(fill ? 0x148 : 0x144)/4];
-                if (!fill && (path & 0x4010) != 0x4010) {
+                bool use_color1 = fill || (path & 0x1ff03) == 2;
+                uint32_t colour = regs[(use_color1 ? 0x148 : 0x144)/4];
+                if (!use_color1 && (path & 0x4010) != 0x4010) {
                     const bool adjust = path & (1 << 26);
                     double u = adjust ? p.x - a.x : x - std::floor(a.x);
                     double w = adjust ? p.y - a.y : y - std::floor(a.y);

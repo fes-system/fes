@@ -116,6 +116,29 @@ func TestPackedDepth(t *testing.T) {
 	}
 }
 
+func TestFrontTriangles(t *testing.T) {
+	const all = 0xffffffff
+	data := packet(3, 0x510, 0x300, all, 0x480, 0, all, 0x100, 0, all, 0)
+	for _, caps := range []uint32{64, 256, 320} {
+		f := fresh()
+		f.state |= caps
+		n, err := Receive(t.Context(), bytes.NewReader(data), func(use func(IO) error) error {
+			if f.accepted == 3 {
+				f.state &^= 16
+				f.issued = 3
+			}
+			return use(f)
+		})
+		if caps == 320 {
+			if err != nil || n != 3 {
+				t.Fatal(n, err, f.writes)
+			}
+		} else if !errors.Is(err, ErrRecord) || len(f.writes) != 0 {
+			t.Fatal(n, err, f.writes)
+		}
+	}
+}
+
 func TestFrontInterlock(t *testing.T) {
 	const all = 0xffffffff
 	data := packet(3, 0x510, 0x201, all, 0x524, 0, all, 0x514, 0x80, all,
@@ -141,7 +164,7 @@ func TestFrontInterlock(t *testing.T) {
 		}
 	}
 	for _, bad := range [][]byte{
-		packet(2, 0x110, 0x201, all, 0x80, 0, all),
+		packet(1, 0x80, 0, all),
 		packet(2, 0x114, 0x100, all, 0x432100, 0, all),
 		packet(2, 0x114, 0, all, 0x400500, 0, all),
 		packet(2, 0x114, 0, all, 0x4f0000, 0, all),
