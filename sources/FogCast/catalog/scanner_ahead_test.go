@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -70,6 +71,30 @@ func TestScannerStopsWithFilesOpenedAhead(t *testing.T) {
 	}
 	if kept := savedScannerGames(t, scanner.Store, SourceStateAvailable); kept == 0 {
 		t.Error("the stopped scan kept none of its games")
+	}
+}
+
+// A scan that is stopped looks up no more of the files its sheets name.
+func TestScannerStopsLookingUpCompanions(t *testing.T) {
+	directory := t.TempDir()
+	var tracks strings.Builder
+	for i := range 2000 {
+		fmt.Fprintf(&tracks, "FILE \"%04d.bin\" BINARY\n", i)
+	}
+	mustWriteScannerFile(t, filepath.Join(directory, "a.cue"), []byte(tracks.String()))
+	held, err := openScannerRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.directory.Close()
+	ctx, stop := context.WithCancel(t.Context())
+	walk := func(fsys fs.FS, root string, each fs.WalkDirFunc) error {
+		defer stop()
+		return fs.WalkDir(fsys, root, each)
+	}
+	skipped, err := Scanner{}.collectSkippedCompanions(ctx, walk, newScannerTraversalFS(ctx, held.directory), held, map[string]struct{}{".cue": {}}, 1)
+	if !errors.Is(err, context.Canceled) || len(skipped.paths) != 0 {
+		t.Fatalf("%d files looked up, %v", len(skipped.paths), err)
 	}
 }
 

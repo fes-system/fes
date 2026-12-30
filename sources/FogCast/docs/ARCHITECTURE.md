@@ -7418,6 +7418,10 @@ it asks the server about a file no listing names, or one opened since.
 The scanner lists a folder by names and types only (`catalog/scanner_listing.go`)
 and looks up just the files it takes: `os.Root` listings look up every entry,
 one round trip a file on a network share.
+On a network share it opens eight files at once (`catalog/scanner_ahead.go`),
+in no fixed order, so the games saved while a folder is read come in the order
+they were settled. There it doesn't open a game file that is not an archive: its
+name and size are all a scan keeps, and starting the game opens and checks it.
 
 Games places (`fogcast/games_places.go`) are folders the player gives FES once: a
 drive, a share, or a folder on one, with any number of systems in it. On a kit the
