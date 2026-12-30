@@ -103,6 +103,7 @@ func (s *Service) scanNow(ctx context.Context, scope libraryScanScope) (catalog.
 	s.scanMu.Unlock()
 	defer s.endScanRound()
 	report, err := s.scanRoots(ctx, round, scope, nil)
+	s.planScanRetriesAfter(report, err)
 	if err != nil {
 		if ctx.Err() != nil {
 			return catalog.ScanReport{}, ctx.Err()

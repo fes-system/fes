@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -53,6 +54,22 @@ func (s *brokenScanner) stays(t *testing.T, scans int) {
 	time.Sleep(100 * time.Millisecond)
 	if n := s.count(); n != scans {
 		t.Fatalf("%d scans, want %d", n, scans)
+	}
+}
+
+// reads waits until the folder id was read by a scan that came after the first ones.
+func (s *brokenScanner) reads(t *testing.T, id string, after int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		s.mu.Lock()
+		read := slices.ContainsFunc(s.scans[after:], func(ids []string) bool { return slices.Contains(ids, id) })
+		s.mu.Unlock()
+		if read {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s was not read again: %v", id, s.scans)
+		}
 	}
 }
 
@@ -144,4 +161,52 @@ func TestAFolderFESMayNotReadIsNotReadAgain(t *testing.T) {
 	start(t, service)
 	scanner.waitFor(t, 1)
 	scanner.stays(t, 1)
+}
+
+func TestAFolderThatIsAwayOutlastsAnotherFoldersFailure(t *testing.T) {
+	for _, failure := range []error{errors.New("input/output error"), os.ErrPermission} {
+		service, scanner, roots := newBrokenScan(t, func(n int, roots []catalog.Root) (catalog.ScanReport, error) {
+			report := wholeReport(roots)
+			switch n {
+			case 1:
+				report.Roots[0].Offline = true
+			case 2:
+				return catalog.ScanReport{}, failure
+			}
+			return report, nil
+		})
+		away := roots[0].Path
+		if err := os.Remove(away); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.Scan(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.StartLibraryRootScan(t.Context(), "b"); err != nil {
+			t.Fatal(err)
+		}
+		scanner.waitFor(t, 2)
+		if err := os.Mkdir(away, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		scanner.reads(t, "a", 2)
+	}
+}
+
+func TestAScanThatIsWaitedForIsFollowedUpToo(t *testing.T) {
+	service, scanner, _ := newBrokenScan(t, func(n int, roots []catalog.Root) (catalog.ScanReport, error) {
+		report := wholeReport(roots)
+		switch n {
+		case 1:
+			return catalog.ScanReport{}, errors.New("input/output error")
+		case 2:
+			report.Roots[0].Unread = 1
+		}
+		return report, nil
+	})
+	if _, err := service.Scan(t.Context()); err == nil {
+		t.Fatal("the first scan did not fail")
+	}
+	scanner.waitFor(t, 3)
+	scanner.stays(t, 3)
 }

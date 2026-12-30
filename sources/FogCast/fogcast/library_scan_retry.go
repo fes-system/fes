@@ -76,9 +76,13 @@ func unfinishedRoots(report catalog.ScanReport) map[string]bool {
 }
 
 // owedRootsLocked are the folders to read again after a scan that failed
-// with err. The caller holds scanMu.
+// with err: those it had to read, and those that waited for it already. The
+// caller holds scanMu.
 func (s *Service) owedRootsLocked(err error) map[string]bool {
 	owed := map[string]bool{}
+	for id, retry := range s.scanRetries {
+		owed[id] = retry.away && !s.scanQueue.reads(id)
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, fs.ErrPermission) {
 		return owed
 	}
@@ -88,6 +92,21 @@ func (s *Service) owedRootsLocked(err error) map[string]bool {
 		}
 	}
 	return owed
+}
+
+// planScanRetriesAfter follows a scan that its caller waited for. A
+// background scan that waits behind it plans when it ends.
+func (s *Service) planScanRetriesAfter(report catalog.ScanReport, err error) {
+	s.scanMu.Lock()
+	defer s.scanMu.Unlock()
+	if s.scanActive {
+		return
+	}
+	if err != nil {
+		s.planScanRetriesLocked(s.owedRootsLocked(err))
+	} else {
+		s.planScanRetriesLocked(unfinishedRoots(report))
+	}
 }
 
 func (s *Service) armScanRetryLocked() {
@@ -109,13 +128,13 @@ func (s *Service) armScanRetryLocked() {
 // retryUnfinishedRoots reads the folders that are due and answer again. The
 // scan plans what comes after it.
 func (s *Service) retryUnfinishedRoots() {
+	if !s.beginCatalogScan() {
+		return
+	}
+	defer s.endCatalogScan()
 	var due []catalog.Root
 	configured := s.libraryRootsSnapshot()
 	s.scanMu.Lock()
-	if s.closing {
-		s.scanMu.Unlock()
-		return
-	}
 	now := time.Now()
 	for id, retry := range s.scanRetries {
 		i := slices.IndexFunc(configured, func(root catalog.Root) bool { return root.ID == id })
