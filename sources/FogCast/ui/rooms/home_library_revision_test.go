@@ -189,7 +189,7 @@ func TestHomeFollowStopsWhenThePlayerPoints(t *testing.T) {
 	r.Hover(fmt.Sprintf("cover:%d", last))
 
 	svc.holdAfter(1) // the reread answers, every later window waits
-	svc.setLibrary(2, append(pageOfGames("c0", 0, 3), pageOfGames("c", 10, 60)...)...)
+	svc.setLibrary(2, append(pageOfGames("c0", 0, 70), pageOfGames("c", 10, 60)...)...)
 	stepHomeRetryUntil(t, r, func() bool { return r.Destination().Label == "Finding your game" })
 	r.Hover("cover:1")
 	if got := r.Destination().Label; got != "c000" {
@@ -257,8 +257,8 @@ func TestHomeFollowKeepsNothingPlayableUntilThePageArrives(t *testing.T) {
 	r.Hover(fmt.Sprintf("cover:%d", last))
 	want := r.Destination().Label
 
-	svc.holdAfter(2) // the reread and the look answer, the game's page waits
-	svc.setLibrary(2, append(pageOfGames("c0", 0, 3), pageOfGames("c", 10, 60)...)...)
+	svc.holdAfter(3) // the reread and two looks answer, the game's page waits
+	svc.setLibrary(2, append(pageOfGames("c0", 0, 70), pageOfGames("c", 10, 60)...)...)
 	stepHomeRetryUntil(t, r, func() bool { return r.Destination().Label == "Finding your game" })
 	stepHomeRetryFor(t, r, 10)
 	if got := r.Destination().Label; got != "Finding your game" {
@@ -266,4 +266,83 @@ func TestHomeFollowKeepsNothingPlayableUntilThePageArrives(t *testing.T) {
 	}
 	svc.release()
 	stepHomeRetryUntil(t, r, func() bool { return r.Destination().Label == want })
+}
+
+// emptyHome opens Home on a library with no games.
+func emptyHome(t *testing.T, setup Setup) (*Instance, *revisionServices) {
+	t.Helper()
+	svc := &revisionServices{}
+	svc.setLibrary(1)
+	r := newRoom(t, examplePack(t, "example.home"), Options{
+		Width: 1280, Height: 720, Services: svc, Setup: setup,
+		StorePath: filepath.Join(t.TempDir(), "home.state.json"),
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "No games here yet.") })
+	return r, svc
+}
+
+// onFilter reports that the focus is on the filter rail at label: the rail
+// publishes the filter's name and nothing playable.
+func onFilter(r *Instance, label string) bool {
+	d := r.Destination()
+	return d.Kind == "unresolved" && d.Label == label
+}
+
+func pressHome(t *testing.T, r *Instance, cmd string) {
+	t.Helper()
+	r.Input(cmd)
+	stepHomeRetryFor(t, r, 1)
+}
+
+// An empty shelf has nothing to highlight, so a Home with no games opens on
+// the filter rail and the first press moves something.
+func TestHomeWithNoGamesOpensOnTheFilters(t *testing.T) {
+	r, _ := emptyHome(t, Setup{})
+	if !onFilter(r, "All") {
+		t.Fatalf("empty Home opened on %+v, want the All filter", r.Destination())
+	}
+	pressHome(t, r, "down")
+	if !onFilter(r, "Favourites") {
+		t.Fatalf("the first Down led to %+v, want Favourites", r.Destination())
+	}
+}
+
+// Games that arrive while Home is open take the focus as if they had been
+// there from the start, but not from a player who has already moved it.
+func TestHomeFocusWhenTheFirstGamesArrive(t *testing.T) {
+	for _, pressed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pressed=%v", pressed), func(t *testing.T) {
+			r, svc := emptyHome(t, Setup{})
+			if pressed {
+				pressHome(t, r, "down")
+				pressHome(t, r, "up")
+			}
+			svc.setLibrary(2, scannedGame("alpha", "nes"), scannedGame("bravo", "nes"))
+			stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "of 2") })
+			stepHomeRetryFor(t, r, 5)
+			if pressed && !onFilter(r, "All") {
+				t.Fatalf("new games moved the player's focus to %+v", r.Destination())
+			}
+			if !pressed && r.Destination().Label != "alpha" {
+				t.Fatalf("focus is on %+v, want the first game", r.Destination())
+			}
+		})
+	}
+}
+
+// With setup unfinished and no games, Home opens on the banner; Down from it
+// skips the empty shelf.
+func TestHomeWithNoGamesOpensOnTheSetupBanner(t *testing.T) {
+	r, _ := emptyHome(t, Setup{Unfinished: true})
+	if got := r.Destination().LauncherAction; got != "setup_resume" {
+		t.Fatalf("empty Home opened on %+v, want the setup banner", r.Destination())
+	}
+	pressHome(t, r, "down")
+	if !onFilter(r, "All") {
+		t.Fatalf("Down from the banner led to %+v, want the All filter", r.Destination())
+	}
 }

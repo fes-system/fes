@@ -359,15 +359,19 @@ destination panel, which were removed. Captures are in the
   first letter.
 - **SYSTEMS.** A class rail (Computers, Consoles, Handhelds, Arcade,
   Utilities) with counts, and a wall of machine tiles grouped by maker under
-  headings. A tile names the machine and its game count, and the band across
+  headings. Every installed machine is here, with or without games: a family
+  with two or more models installed has a tile per model. A tile names the machine and its game count, and the band across
   its top names the project its cores come from (FES, MiSTer, JTCORES; a "+"
   after the name says there are more). Where the words don't fit, the count
   is the number alone; it is never cut short. The wall turns whole pages as focus moves.
 - **System view.** Every machine opens the same screen: the model row
   (LB/RB), a machine card badged with the project the core comes from, readiness and up to five
   facts over one Start button, the drive row, and every game for the model,
-  read 50 at a time as the list scrolls, with X jumping by letter. Y opens the
-  menu: About (facts, origin and catalog credits), Firmware, Expansions, Your
+  read 50 at a time as the list scrolls, with X jumping by letter. A list
+  longer than the screen has a search field over it, also reached with Search
+  games under Y from anywhere in the list. It opens the same on-screen keys as
+  Home's Search, and B clears the results back to the whole list. Y opens the
+  menu: Search games, About (facts, origin and catalog credits), Firmware, Expansions, Your
   disks and Add a disk.
 - **Readiness.** The shelf and Play on list use the four names (Checking,
   Ready, Needs a choice, Unavailable) with a mark beside the word, so colour

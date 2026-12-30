@@ -210,7 +210,7 @@ func TestNewHomeShowsFinishSetupAfterSkip(t *testing.T) {
 	waitFor(t, app, "new Home with the banner", func(s Snapshot) bool {
 		return s.Room.ID == "example.home" && roomTextHas(s, "Setup isn't finished")
 	})
-	app.HandleCommand(CmdUp, time.Now())
+	// Home without games puts the focus there by itself.
 	waitFor(t, app, "banner focused", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "setup_resume" })
 	app.HandleCommand(CmdSelect, time.Now())
 	waitRoom(t, app, "example.setup-controllers")

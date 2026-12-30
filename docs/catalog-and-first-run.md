@@ -39,9 +39,8 @@ at publish time. Archives are staged beside the spec; they are not
 committed.
 
 Tenfoot shows a core by default when its saved catalog entry says `v1`
-or `v2`, and any core the player installs from Get More, until they remove
-it. Other held-back cores appear only under Show all cores.
-A bulk update does not count as installing. A core with no catalog entry is
+or `v2`, and any installed core that has an entry, until it is removed. Other
+held-back cores appear only under Show all cores. A core with no catalog entry is
 held back.
 
 ### What `official.toml` lists today

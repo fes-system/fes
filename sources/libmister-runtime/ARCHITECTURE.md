@@ -2349,7 +2349,8 @@ pending.
 
 `Runtime::CaptureFrame(FrameCaptureSource, CapturedFrame*)` provides a unified
 read-only RGB24 frame capture path for `auto`, `raw` (zero scaling, CRT, or
-overlay overhead for `FVC1`, `FV56`, `FVI1`, and `FV24` capture buffers), and
+overlay overhead for `FVC1`, `FV56`, `FVI1`, and `FV24` capture buffers and `FVD1`
+[direct frames](../../docs/design/cpu-hdmi-capture-path.md)), and
 `display` (presented `960x720`/`1280x720` scanout slot or idle/active `MENU`
 display slot via `Hardware::CaptureMenuFrame`). `CpuHdmiWorker::QueueFrameCapture`
 coalesces concurrent waiters (up to 16), serves static screens directly from

@@ -28,11 +28,29 @@ type gamesPlaceSettings interface {
 	ListGamesPlaces() (fogcast.GamesPlaces, error)
 	AddGamesPlace(string) (fogcast.GamesPlaces, error)
 	RemoveGamesPlace(context.Context, string) error
+	ScanGamesPlace(context.Context, string) error
+	IgnoreGamesFolder(string) error
+	SetGamesFoldersAutomatic(context.Context, protocol.System, bool) error
 }
 
-func registerGamesPlaces(mux *http.ServeMux, service Service) {
+func registerGamesPlaces(mux *http.ServeMux, service any) {
 	mux.HandleFunc("/api/v1/library/places", func(w http.ResponseWriter, r *http.Request) {
 		handleGamesPlaces(w, r, service)
+	})
+	mux.HandleFunc("POST /api/v1/library/places/scan", func(w http.ResponseWriter, r *http.Request) {
+		handleGamesPlaceChange(w, r, service, func(places gamesPlaceSettings, change gamesPlaceChange) error {
+			return places.ScanGamesPlace(r.Context(), change.Path)
+		})
+	})
+	mux.HandleFunc("POST /api/v1/library/places/ignore", func(w http.ResponseWriter, r *http.Request) {
+		handleGamesPlaceChange(w, r, service, func(places gamesPlaceSettings, change gamesPlaceChange) error {
+			return places.IgnoreGamesFolder(change.Path)
+		})
+	})
+	mux.HandleFunc("PUT /api/v1/library/places/systems/{system}", func(w http.ResponseWriter, r *http.Request) {
+		handleGamesPlaceChange(w, r, service, func(places gamesPlaceSettings, change gamesPlaceChange) error {
+			return places.SetGamesFoldersAutomatic(r.Context(), protocol.System(r.PathValue("system")), change.Automatic)
+		})
 	})
 	mux.HandleFunc("GET /api/v1/library/usb-drives", func(w http.ResponseWriter, r *http.Request) {
 		handleUSBGameDrives(w, r, service)
@@ -65,7 +83,7 @@ func writeGamesPlaceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", err.Error())
 	case errors.Is(err, usbgames.ErrUnknownDrive), errors.Is(err, fs.ErrNotExist), errors.Is(err, fogcast.ErrUnknownGamesPlace):
 		writeError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
-	case errors.Is(err, fogcast.ErrBrowseOutside), errors.Is(err, fogcast.ErrGamesPlace), errors.Is(err, fogcast.ErrFixedGamesPlace):
+	case errors.Is(err, fogcast.ErrBrowseOutside), errors.Is(err, fogcast.ErrGamesPlace), errors.Is(err, fogcast.ErrFixedGamesPlace), errors.Is(err, fogcast.ErrGamesSystem):
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 	default:
 		writeError(w, http.StatusBadGateway, "SOURCE_UNAVAILABLE", err.Error())
@@ -122,6 +140,37 @@ func handleGamesPlaces(w http.ResponseWriter, r *http.Request, service any) {
 		w.Header().Set("Allow", "GET, POST, DELETE")
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use GET, POST or DELETE")
 	}
+}
+
+// gamesPlaceChange is the body of the calls that change what FES does with a
+// place: path for scan and ignore, automatic for a system.
+type gamesPlaceChange struct {
+	Path      string `json:"path"`
+	Automatic bool   `json:"automatic"`
+}
+
+// handleGamesPlaceChange makes one change and answers with the places as
+// they are then.
+func handleGamesPlaceChange(w http.ResponseWriter, r *http.Request, service any, apply func(gamesPlaceSettings, gamesPlaceChange) error) {
+	places, ok := service.(gamesPlaceSettings)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", fogcast.ErrNoGamesPlaces.Error())
+		return
+	}
+	var change gamesPlaceChange
+	if err := decodeSingleJSON(w, r, &change); err != nil {
+		return
+	}
+	err := apply(places, change)
+	var list fogcast.GamesPlaces
+	if err == nil {
+		list, err = places.ListGamesPlaces()
+	}
+	if err != nil {
+		writeGamesPlaceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 // handleUSBGameDrives answers GET /api/v1/library/usb-drives.

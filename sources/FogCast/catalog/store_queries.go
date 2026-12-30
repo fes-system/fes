@@ -3,13 +3,17 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
+	"modernc.org/sqlite"
 )
 
 const selectGames = `
@@ -64,6 +68,64 @@ func (s *Store) Search(ctx context.Context, query string) ([]Game, error) {
 		return s.Games(ctx)
 	}
 	return s.queryGames(ctx, selectGames+` WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id) AND g.search_text LIKE '%' || ? || '%' ESCAPE '\' ORDER BY lower(g.title), g.game_id`, escapeLIKE(foldedQuery))
+}
+
+// searchIdentitySQL is the part of a row's search_text that names its ID and
+// system (dumpSearchDocument).
+func searchIdentitySQL(gameAlias string) string {
+	return "(' ' || lower(" + gameAlias + ".game_id) || ' ' || lower(" + gameAlias + ".system))"
+}
+
+// searchTitlesSQL is the rest of search_text: the titles and aliases a player
+// searches. An ID ends in hex digits, so a search for "1943" or "ace" would
+// find unrelated games by it.
+func searchTitlesSQL(gameAlias string) string {
+	return "replace(" + gameAlias + ".search_text, " + searchIdentitySQL(gameAlias) + ", ' ')"
+}
+
+// hasWordsSQL names the SQL function hasWords. It is registered with the
+// driver, so every connection has it.
+const hasWordsSQL = "fes_has_words"
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction(hasWordsSQL, 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, _ := args[0].(string)
+		query, _ := args[1].(string)
+		return hasWords(text, query), nil
+	})
+}
+
+// hasWords reports whether text holds every word of query. Both are folded;
+// accents are ignored, as they are in games_fts.
+func hasWords(text, query string) bool {
+	text = stripAccents(text)
+	for _, token := range searchTokens(query) {
+		if !strings.Contains(text, stripAccents(token)) {
+			return false
+		}
+	}
+	return true
+}
+
+func stripAccents(value string) string {
+	if isASCII(value) {
+		return value
+	}
+	return strings.Map(func(character rune) rune {
+		if unicode.Is(unicode.Mn, character) {
+			return -1
+		}
+		return character
+	}, norm.NFD.String(value))
+}
+
+func isASCII(value string) bool {
+	for index := 0; index < len(value); index++ {
+		if value[index] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func foldSearchText(value string) string {
@@ -270,13 +332,17 @@ func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 		if folded == foldSearchText(SeededActRaiserAlias) {
 			seedClause = " OR lower(" + gameAlias + ".canonical_title) = 'actraiser'"
 		}
-		if match := ftsMatchQuery(folded); match != "" {
-			builder.WriteString(" AND (" + gameAlias + ".rowid IN (SELECT rowid FROM games_fts WHERE games_fts MATCH ?) OR " + gameAlias + ".search_text LIKE '%' || ? || '%' ESCAPE '\\'" + seedClause + ")")
-			args = append(args, match, like)
-		} else {
-			builder.WriteString(" AND (" + gameAlias + ".search_text LIKE '%' || ? || '%' ESCAPE '\\'" + seedClause + ")")
-			args = append(args, like)
+		titles := searchTitlesSQL(gameAlias)
+		builder.WriteString(" AND (" + titles + " LIKE '%' || ? || '%' ESCAPE '\\'" + seedClause)
+		args = append(args, like)
+		if tokens := searchTokens(folded); len(tokens) > 0 {
+			// The index finds words in any order and without their accents. It
+			// also holds the ID and system, so the titles must have each word.
+			builder.WriteString(" OR (" + gameAlias + ".rowid IN (SELECT rowid FROM games_fts WHERE games_fts MATCH ?) AND " + hasWordsSQL + "(" + titles + ", ?)")
+			args = append(args, ftsMatchQuery(tokens), folded)
+			builder.WriteString(")")
 		}
+		builder.WriteString(")")
 	}
 	return builder.String(), args
 }

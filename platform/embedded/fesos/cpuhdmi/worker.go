@@ -30,6 +30,10 @@ type capturedFrame struct {
 	format     CaptureFormat
 	interlaced bool
 	fieldOdd   bool
+
+	// Where a direct frame lies.
+	pixels      uintptr
+	strideWords uint64
 }
 
 type captureProgress struct {
@@ -128,7 +132,7 @@ func readInProgressFormat(b Backend, slot int, token uint32) CaptureFormat {
 	return FormatBGRX8888
 }
 
-func chooseNewestFrame(b Backend, initial *[CaptureSlotCount]uint32, lastPresented uint32) (capturedFrame, bool) {
+func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32) (capturedFrame, bool) {
 	var best capturedFrame
 	found := false
 	for i := 0; i < CaptureSlotCount; i++ {
@@ -145,6 +149,13 @@ func chooseNewestFrame(b Backend, initial *[CaptureSlotCount]uint32, lastPresent
 		dims := b.ReadTrailerWord(i, trailerDimsWord)
 		fmtVal, ok := CaptureFormatFromMagic(b.ReadTrailerWord(i, trailerMagicWord))
 		if !ok {
+			continue
+		}
+		if fmtVal == FormatDirect {
+			direct := capturedFrame{slotIndex: i, sequence: seq, format: fmtVal}
+			if readDirectFrame(b, mapping, i, &direct) {
+				best, found = direct, true
+			}
 			continue
 		}
 		w, h, interlaced, fieldOdd := ParseCaptureDims(dims)
@@ -166,8 +177,8 @@ func chooseNewestFrame(b Backend, initial *[CaptureSlotCount]uint32, lastPresent
 	return best, found
 }
 
-func chooseStripeCandidate(b Backend, initial *[CaptureSlotCount]uint32, lastPresented uint32) (frame capturedFrame, seenProgress bool, found bool) {
-	if newest, ok := chooseNewestFrame(b, initial, lastPresented); ok {
+func chooseStripeCandidate(b Backend, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32) (frame capturedFrame, seenProgress bool, found bool) {
+	if newest, ok := chooseNewestFrame(b, mapping, initial, lastPresented); ok {
 		frame = newest
 		found = true
 	}
@@ -279,6 +290,7 @@ type Worker struct {
 	autoWaiters    []chan frameCaptureResult
 
 	ndsLayout atomic.Uint32
+	direct    atomic.Bool // the shown picture fills the screen
 }
 
 // Picture returns the active 1280x720 destination rectangle for the presented frame.
@@ -289,6 +301,9 @@ func (w *Worker) Picture() image.Rectangle {
 	case NDSLayoutSideBySide:
 		return image.Rect(160, 180, 1120, 540)
 	default:
+		if w.direct.Load() {
+			return image.Rect(0, 0, OutWidth, OutHeight)
+		}
 		return image.Rect(PictureLeft, 0, PictureLeft+PictureWidth, PictureHeight)
 	}
 }
@@ -388,6 +403,7 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	w.running = true
 	w.doneCh = doneCh
 	w.ndsLayout.Store(uint32(cfg.NDSLayout))
+	w.direct.Store(false)
 	w.startAt = w.now()
 	w.status = Status{
 		State:              "running",
@@ -550,7 +566,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 					}
 				}
 				var zeroInit [CaptureSlotCount]uint32
-				if newest, ok := chooseNewestFrame(w.backend, &zeroInit, 0); ok {
+				if newest, ok := chooseNewestFrame(w.backend, &mapping, &zeroInit, 0); ok {
 					if cf, ok := captureRawFrameRGB24(w.backend, mapping, newest, nil); ok {
 						rawFrame = cf
 						gotRaw = true
@@ -617,9 +633,9 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		var frame capturedFrame
 		var seenProgress, found bool
 		if cfg.Mode == ModeFrame {
-			frame, found = chooseNewestFrame(w.backend, &initial, lastPresented)
+			frame, found = chooseNewestFrame(w.backend, &mapping, &initial, lastPresented)
 		} else {
-			frame, seenProgress, found = chooseStripeCandidate(w.backend, &initial, lastPresented)
+			frame, seenProgress, found = chooseStripeCandidate(w.backend, &mapping, &initial, lastPresented)
 		}
 
 		_ = raster.update(w.backend, nowNS())
@@ -650,7 +666,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			// of a 480i session, do not stripe a live field. Keep the
 			// newest committed field so a capture that has already
 			// started cannot hide the field that just finished.
-			frame, found = chooseNewestFrame(w.backend, &initial, lastPresented)
+			frame, found = chooseNewestFrame(w.backend, &mapping, &initial, lastPresented)
 		}
 		if !found {
 			serviceFrameWaiters(hasActiveSlot)
@@ -739,7 +755,9 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 
 		capSeenNS := nowNS()
-		useCrop, err := ensureCropArmed(activeOverlay == nil && cfg.NDSLayout == NDSLayoutNone)
+		direct := frame.format == FormatDirect
+		w.direct.Store(direct)
+		useCrop, err := ensureCropArmed(activeOverlay == nil && cfg.NDSLayout == NDSLayoutNone && !direct)
 		if err != nil {
 			failureMessage = err.Error()
 			break
@@ -748,7 +766,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		// Switch layouts and update the keyboard on a back slot. Normal
 		// surrounds retain their existing direct beam path.
 		dockChanged := (activeSlotDocked || activeOverlay.picture().Dy() < PictureHeight) && lastRenderedOvGen != overlayGenSeen
-		useBeamDirect := cfg.Mode == ModeBeam && !overlayOnlyRefresh && hasActiveSlot && raster.active &&
+		useBeamDirect := cfg.Mode == ModeBeam && !overlayOnlyRefresh && !direct && hasActiveSlot && raster.active &&
 			useCrop == activeSlotCropped && !dockChanged
 		var targetSlot uint8
 		if useBeamDirect {
@@ -877,8 +895,10 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			lastInterlaced = false
 		}
 
-		if cfg.Mode == ModeFrame || overlayOnlyRefresh || frame.interlaced {
-			if err := scaler.ScaleBand(
+		if cfg.Mode == ModeFrame || overlayOnlyRefresh || frame.interlaced || direct {
+			if direct {
+				copyDirectFrame(frame.pixels, frame.strideWords, mapping.ScanoutSlots[targetSlot], activeOverlay)
+			} else if err := scaler.ScaleBand(
 				scaleSrc, scaleStride,
 				scaleW, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
 				mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
@@ -917,7 +937,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			activeSlotCropped = useCrop
 			activeSlotDocked = activeOverlay.picture().Dy() < PictureHeight
 			lastScanoutPoll = w.now()
-			if useCrop {
+			if useCrop || direct {
 				slotPillarboxVersion[targetSlot] = 0
 			} else {
 				slotPillarboxVersion[targetSlot] = pillarboxVersion
