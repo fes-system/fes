@@ -158,9 +158,10 @@ module fes_sst1_raster (
     logic [255:0] updated, original;
     logic [15:0] modified;
     logic [255:0] merged;
-    for (genvar lane=0; lane<16; lane++)
+    for (genvar lane=0; lane<16; lane++) begin : g_merge_z
         assign merged[16*lane +: 16] = modified[lane] ?
             updated[16*lane +: 16] : original[16*lane +: 16];
+    end
     always_ff @(posedge clk) begin
         if (install) z_lines[install_addr[11:0]] <= {install_addr[15:12],merged};
         {line_tag,line_data} <= z_lines[z_beat[11:0]];
