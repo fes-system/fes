@@ -37,10 +37,12 @@ func startsWHDLoad(descriptor corepackage.Descriptor) bool {
 	return amiga && protocol.DeclaresAtaDisk(descriptor)
 }
 
-// runsWHDLoad reports whether the package can also run it: the Kickstart 1.3 of
-// the plain Amiga can't.
+// runsWHDLoad reports whether the package can also run it. The Kickstart 1.3 of
+// the plain Amiga can't. A 68040 needs Commodore's 68040.library for it, which
+// the image doesn't have.
 func runsWHDLoad(descriptor corepackage.Descriptor) bool {
-	return startsWHDLoad(descriptor) && strings.TrimSuffix(descriptor.Core.ID, "-ntsc") != "fes.amiga"
+	model := strings.TrimSuffix(descriptor.Core.ID, "-ntsc")
+	return startsWHDLoad(descriptor) && model != "fes.amiga" && model != "fes.amiga-4000-fast"
 }
 
 // isWHDLoadPackage reports whether a prepared file with extension is one. The
@@ -55,7 +57,7 @@ func isWHDLoadPackage(extension string) bool {
 // the game's system, and stores it as core media.
 func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Prepared, system protocol.System, descriptor corepackage.Descriptor) (catalog.CoreMedia, error) {
 	if !runsWHDLoad(descriptor) {
-		return catalog.CoreMedia{}, whdloadError("WHDLoad games need an Amiga with Kickstart 2.0 or newer. Use the Amiga 1200, which Get More can install.", nil)
+		return catalog.CoreMedia{}, whdloadError("WHDLoad games can't start on this Amiga. Use the Amiga 1200, which Get More can install.", nil)
 	}
 	reader, err := prepared.Open()
 	if err != nil {
