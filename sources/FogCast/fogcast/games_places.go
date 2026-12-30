@@ -100,6 +100,8 @@ type placesState struct {
 	Automatic map[string]placedFolder `json:"automatic,omitempty"`
 	// LeftOut are the folders the player took out of the library.
 	LeftOut []placedFolder `json:"left_out,omitempty"`
+	// Adopted is set once a kit has made places of the games folders it had.
+	Adopted bool `json:"adopted,omitempty"`
 }
 
 type placedFolder struct {
@@ -126,7 +128,6 @@ type gamesPlaces struct {
 	dir     string
 	fixed   string // the card's games folder on a kit, else ""
 	quiet   func() bool
-	adopt   bool // the first start with places on a kit
 
 	mu     sync.Mutex
 	state  placesState
@@ -163,9 +164,6 @@ func readGamesPlaces(s *Service, dir, fixed string) (*gamesPlaces, error) {
 		listed: map[string]listedPlace{}, live: map[string]*livePlace{}, again: map[string]bool{}, kick: make(chan struct{}, 1)}
 	if err := readPlacesFile(filepath.Join(dir, gamesPlacesFile), &p.state); err != nil {
 		return nil, err
-	}
-	if _, err := os.Stat(filepath.Join(dir, gamesPlacesFile)); errors.Is(err, fs.ErrNotExist) {
-		p.adopt = fixed != ""
 	}
 	// The index can be read from the places again.
 	if err := readPlacesFile(filepath.Join(dir, gamesPlacesIndex), &p.listed); err != nil || p.listed == nil {
@@ -255,12 +253,13 @@ func (p *gamesPlaces) run(ctx context.Context) {
 	// What was listed before is matched at once: this version of FES may
 	// know a system or a file type that the last one did not.
 	sorter := gameFileSorter()
-	if p.adopt {
+	p.mu.Lock()
+	adopt := p.fixed != "" && !p.state.Adopted
+	p.mu.Unlock()
+	if adopt {
 		roots := p.service.libraryRootsSnapshot()
 		p.mu.Lock()
-		if len(p.state.Places) == 0 {
-			_ = p.adoptLocked(roots)
-		}
+		_ = p.adoptLocked(roots)
 		p.mu.Unlock()
 	}
 	p.mu.Lock()
@@ -647,8 +646,13 @@ func (p *gamesPlaces) offersLocked(roots []catalog.Root) []string {
 
 // adoptLocked makes places of the folders that the games folders of an FES
 // without places sit in. Its setup sorted the folder the player picked and
-// kept only the games folders found that day.
+// kept only the games folders found that day. It is done once, so that a
+// place the player removes stays removed.
 func (p *gamesPlaces) adoptLocked(roots []catalog.Root) error {
+	p.state.Adopted = true
+	if len(p.state.Places) != 0 {
+		return p.saveLocked()
+	}
 	offers := p.offersLocked(roots)
 	p.state.Places = slices.DeleteFunc(slices.Clone(offers), func(path string) bool {
 		return slices.ContainsFunc(offers, func(other string) bool { return other != path && insideFolder(other, path) })

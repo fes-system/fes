@@ -275,7 +275,11 @@ func TestGamesPlacesAdoptTheFolderAroundTheFirstSetupsOwn(t *testing.T) {
 		f.Service = service
 		service.StartGamesPlaces(context.Background())
 	}
-	if err := os.Remove(filepath.Join(f.gamesPlaces.dir, gamesPlacesFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// FES may have run with places before it did this: the file is there then.
+	f.gamesPlaces.mu.Lock()
+	err := f.gamesPlaces.saveLocked()
+	f.gamesPlaces.mu.Unlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	card := t.TempDir()
@@ -349,7 +353,7 @@ func (f *placesFixture) listedFiles() int {
 // A host that stops while it tries an offline place again stops at once.
 func TestGamesPlacesStopWhileAnOfflinePlaceIsDue(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "gone")
-	p := &gamesPlaces{fixed: missing, quiet: func() bool { return false }, live: map[string]*livePlace{missing: {state: "offline", due: time.Now()}}, again: map[string]bool{}}
+	p := &gamesPlaces{fixed: missing, state: placesState{Adopted: true}, quiet: func() bool { return false }, live: map[string]*livePlace{missing: {state: "offline", due: time.Now()}}, again: map[string]bool{}}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	done := make(chan struct{})
