@@ -1392,6 +1392,8 @@ public:
 	Runtime(Hardware&, LogSink&, const std::string& test_instance,
 		const std::string& test_capture_reader = {});
 	void SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBackend>()> factory);
+	void ReadAppCoreInputForTest(bool* armed, std::uint32_t* chord_flags,
+		std::uint32_t* pad0_buttons, std::array<std::uint8_t, 8>* kbd_hid) const;
 #endif
 	~Runtime();
 	Runtime(const Runtime&) = delete;

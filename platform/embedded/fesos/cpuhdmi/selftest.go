@@ -255,6 +255,8 @@ func SelfTestOnHardware(pool *smp.Pool) (SelfTestResult, error) {
 	res.CasesPassed++ // 4a
 
 	clear(dstHW)
+	clear(dstRef)
+	smp.ExecuteCpuHdmiCompositeBandScalar(&compArgsRef)
 	if err := sess.CompositeOverlayBand(&compArgsHW); err != nil {
 		stopSess()
 		return res, fmt.Errorf("cpuhdmi selftest slot composite: %w", err)

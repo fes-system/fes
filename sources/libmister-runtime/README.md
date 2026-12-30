@@ -771,6 +771,26 @@ software-first path has host, sanitizer, QEMU, and standalone `/tmp` Kit D25
 (`de25-j8g`) Cortex-A76 benchmark coverage; managed Kit D25 (`de25-j8g`)
 exact-artifact acceptance remains pending.
 
+For DE25 Format-6 packages declaring `[cpu]` (`abi = "fes.appcore.v1"`,
+ADR 0020 Phase 1), `ResolveCoreCpuTopology` resolves the three core-allocatable
+App Core slots (`perf1`, `perf0`, `eff0`) across modes `off`, `exclusive`, and
+`pipeline` and built-in routines `fes.routine.hdmi_scanout`,
+`fes.routine.hdmi_helper`, `fes.routine.usb_input`, `fes.routine.audio_fifo`,
+`fes.routine.ata_paged`, and `fes.routine.atapi_cd`. Without `[cpu]`, the
+implicit default keeps `perf1 = hdmi_scanout`, `perf0 = hdmi_helper`, and
+`eff0 = [usb_input, audio_fifo]`. When a package omits
+`fes.routine.hdmi_scanout`, `AllowsCpuHdmiByTopologyLocked` suppresses
+`CpuHdmiWorker` auto-start; when `perf0` is `off` or omits
+`fes.routine.hdmi_helper`, `ResolveLinuxCpuHdmiSlotPolicy` disables the second
+Cortex-A76 helper thread and keeps single-core CPU-HDMI scaling.
+`LinuxAppCoreSlotSession` starts non-HDMI slot threads mapped to the resolved
+`perf1`/`perf0`/`eff0` CPUs and receives live `SetController` and
+`SetKeyboardHid` snapshots (including queued `ServiceKeyboard` updates) to
+update its USB input snapshot and reserved chord flags (`Ctrl+Alt+Escape`,
+`F12`). Host unit tests cover schema/topology resolution, CPU-HDMI slot policy,
+and live input mirroring; exact-package DE25 Linux and bare-metal FesOS kit
+qualification remains pending.
+
 For `pc386` packages declaring `fes.pc386.machine` `1.0`, `TsfMpu401Sink`
 (backed by vendored MIT-licensed TinySoundFont in `third_party/tinysoundfont/`)
 plugs into `Mpu401Service` to synthesize General MIDI at 48 kHz stereo (`-3.0 dB`,

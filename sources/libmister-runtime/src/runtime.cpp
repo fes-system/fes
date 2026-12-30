@@ -1338,6 +1338,8 @@ public:
 		}
 		const Error error = axes ? hardware_.SetAnalogController(port, buttons, *axes) :
 			hardware_.SetController(port, buttons, keypad);
+		if (error.ok())
+			appcore_slots_.PushUsbGamepad(port, static_cast<std::uint32_t>(buttons));
 		// Invalid snapshots and absent interfaces cannot mutate the fabric. A
 		// failed exchange may have applied half a snapshot: retire this generation
 		// through the same one-shot input fault cleanup used by evdev delivery.
@@ -1625,6 +1627,8 @@ public:
 			busy_ = true;
 		}
 		const Error error = hardware_.SetKeyboardHid(rows);
+		if (error.ok())
+			MirrorKeyboardHidToAppCore(rows);
 		// A failed row exchange may have applied part of the snapshot. Retire this
 		// generation through the one-shot input fault cleanup, as for controllers.
 		if (!error.ok() && error.code != ErrorCode::invalid_request &&
@@ -2017,6 +2021,15 @@ public:
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
 		cpu_hdmi_factory_ = std::move(factory);
+	}
+	void ReadAppCoreInputForTest(bool* armed, std::uint32_t* chord_flags,
+		std::uint32_t* pad0_buttons, std::array<std::uint8_t, 8>* kbd_hid) const
+	{
+		const auto snap = appcore_slots_.ReadInputSnapshot();
+		if (armed) *armed = snap.armed;
+		if (chord_flags) *chord_flags = snap.chord_flags;
+		if (pad0_buttons) *pad0_buttons = snap.pad_buttons[0];
+		if (kbd_hid) *kbd_hid = snap.kbd_hid;
 	}
 #endif
 
@@ -2868,6 +2881,24 @@ public:
 		}
 	}
 
+	void MirrorKeyboardHidToAppCore(const KeyboardHidRows& rows)
+	{
+		using namespace native::generated;
+		std::array<std::uint8_t, 8> report{};
+		report[0] = static_cast<std::uint8_t>(
+			rows[FesComputerKeyboardModifierRow] & FesComputerKeyboardModifierMask);
+		std::size_t out_idx = 2;
+		for (unsigned row = 0; row < FesComputerKeyboardUsageRows && out_idx < report.size(); ++row) {
+			const std::uint16_t bits = rows[row];
+			if (!bits) continue;
+			for (unsigned bit = 0; bit < 16 && out_idx < report.size(); ++bit) {
+				if ((bits >> bit) & 1u)
+					report[out_idx++] = static_cast<std::uint8_t>(row * 16u + bit);
+			}
+		}
+		appcore_slots_.PushUsbKeyboard(report);
+	}
+
 	// All callers hold mutex_. Reap before another owner can reuse the FPGA or its DDR.
 	void RetireCoreGeneration()
 	{
@@ -3170,6 +3201,8 @@ public:
 				keyboard_steps_ = 0;
 				lock.unlock();
 				error = hardware_.SetKeyboardHid(rows);
+				if (error.ok())
+					MirrorKeyboardHidToAppCore(rows);
 				pending = error.ok() && hardware_.KeyboardPending();
 				if (!error.ok() && error.code != ErrorCode::invalid_request &&
 					error.code != ErrorCode::unsupported_interface)
@@ -3393,6 +3426,11 @@ Runtime::Runtime(Hardware& hardware, LogSink& log, const std::string& test_insta
 void Runtime::SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBackend>()> factory)
 {
 	impl_->SetCpuHdmiBackendFactory(std::move(factory));
+}
+void Runtime::ReadAppCoreInputForTest(bool* armed, std::uint32_t* chord_flags,
+	std::uint32_t* pad0_buttons, std::array<std::uint8_t, 8>* kbd_hid) const
+{
+	impl_->ReadAppCoreInputForTest(armed, chord_flags, pad0_buttons, kbd_hid);
 }
 #endif
 

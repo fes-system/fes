@@ -213,7 +213,14 @@ var (
 	appHelperMB   CpuHdmiHelperMailbox
 	appPrimaryMB  CpuHdmiPrimaryMailbox
 	appUSBCtx     [2]uint64 // [0]=&appInputFeed, [1]=&appInputSnap
+	appInputNotify atomic.Pointer[func()]
 )
+
+func notifyAppInput() {
+	if fn := appInputNotify.Load(); fn != nil && *fn != nil {
+		(*fn)()
+	}
+}
 
 // AppSlotStatus captures live telemetry for one leased App Core slot.
 type AppSlotStatus struct {
@@ -323,6 +330,10 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 	appPrimaryMB = CpuHdmiPrimaryMailbox{}
 	appUSBCtx[0] = uint64(uintptr(unsafe.Pointer(&appInputFeed)))
 	appUSBCtx[1] = uint64(uintptr(unsafe.Pointer(&appInputSnap)))
+	if p.backend != nil {
+		notifyFn := p.backend.SendEvent
+		appInputNotify.Store(&notifyFn)
+	}
 
 	for sid := SlotID(0); sid < SlotCount; sid++ {
 		cfg := sess.cfgBySlot[sid]
@@ -439,6 +450,7 @@ func (r *InputFeedRing) PushKeyboard(rep [8]byte) bool {
 		data: rep,
 	}
 	r.head.Store(head + 1)
+	notifyAppInput()
 	return true
 }
 
@@ -458,6 +470,7 @@ func (r *InputFeedRing) PushPad(padIdx uint32, buttons uint32) bool {
 		buttons: buttons,
 	}
 	r.head.Store(head + 1)
+	notifyAppInput()
 	return true
 }
 
@@ -477,6 +490,7 @@ func (r *InputFeedRing) SetArmed(armed bool) bool {
 		buttons: flag,
 	}
 	r.head.Store(head + 1)
+	notifyAppInput()
 	return true
 }
 
@@ -785,6 +799,7 @@ func (s *SlotSession) Stop() error {
 		}
 	}
 	if s.pool.activeSlots == s {
+		appInputNotify.Store(nil)
 		s.pool.activeSlots = nil
 	}
 	s.pool.mu.Unlock()

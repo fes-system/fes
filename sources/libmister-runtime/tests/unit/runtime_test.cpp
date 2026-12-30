@@ -4454,6 +4454,46 @@ int main(int argc, char** argv)
 
 		(void)pr_probe.CaptureAndWaitForMap(&pr.runtime, shell_idle_map.first);
 	}
+
+	// Verify live DE25 SetController and SetKeyboardHid updates mirror into LinuxAppCoreSlotSession.
+	{
+		Fixture f;
+		UseComputerPackage(f.hardware);
+		f.hardware.core_info.descriptor.target.platform = "de25_nano";
+		Start(f);
+		const std::string id(64, 'a');
+		assert(f.runtime.LoadCore("/packages/apple2", id).ok());
+		const auto active = f.runtime.status();
+		assert(f.runtime.SetController(id, active.generation, 0, 0x15u, 0).ok());
+		mister::KeyboardHidRows key_a{};
+		key_a[0] = static_cast<std::uint16_t>(1u << 4); // HID usage 0x04 ('a')
+		assert(f.runtime.SetKeyboardHid(active.runtime_instance, id, active.generation, key_a).ok());
+
+		bool armed = true;
+		std::uint32_t chord_flags = 0;
+		std::uint32_t pad0_buttons = 0;
+		std::array<std::uint8_t, 8> kbd_hid{};
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+		while (std::chrono::steady_clock::now() < deadline) {
+			f.runtime.ReadAppCoreInputForTest(&armed, &chord_flags, &pad0_buttons, &kbd_hid);
+			if (pad0_buttons == 0x15u && kbd_hid[2] == 0x04) break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		assert(armed && pad0_buttons == 0x15u && kbd_hid[2] == 0x04);
+
+		mister::KeyboardHidRows chord{};
+		chord[8] = 0x05;                                // LCtrl + LAlt
+		chord[2] = static_cast<std::uint16_t>(1u << 9); // HID usage 0x29 (Escape)
+		assert(f.runtime.SetKeyboardHid(active.runtime_instance, id, active.generation, chord).ok());
+		const auto chord_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+		while (std::chrono::steady_clock::now() < chord_deadline) {
+			f.runtime.ReadAppCoreInputForTest(&armed, &chord_flags, &pad0_buttons, &kbd_hid);
+			if (!armed && (chord_flags & 1u) != 0) break;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		assert(!armed && (chord_flags & 1u) != 0 && kbd_hid[0] == 0x05 && kbd_hid[2] == 0x29);
+		assert(f.runtime.Stop().ok());
+	}
 #endif
 	puts("runtime_test: all groups passed");
 	return 0;

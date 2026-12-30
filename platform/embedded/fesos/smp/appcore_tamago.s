@@ -387,7 +387,7 @@ usb_kbd_return:
 	MOVWU	0x0c(R3), R11
 	ORR	$1, R11			// InputChordReturn
 	MOVW	R11, 0x0c(R3)
-	B	usb_next
+	B	usb_kbd_check_f12
 
 usb_kbd_overlay:
 	MOVW	ZR, 0x08(R3)		// snap.Armed = 0

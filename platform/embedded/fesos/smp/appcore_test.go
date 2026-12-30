@@ -116,9 +116,21 @@ func TestSlotSessionDefaultAndSingleHDMIAndLeaseSkip(t *testing.T) {
 		t.Fatalf("expected CPU 0 fallback while all workers leased")
 	}
 
-	// Feed pad + keyboard + Ctrl+Alt+Escape chord to eff0 usb_input.
+	// Feed pad + keyboard + Ctrl+Alt+Escape chord to eff0 usb_input and verify SEV wakeups.
+	sendEventsBefore := func() int {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.sendEvents
+	}
+	ev0 := sendEventsBefore()
 	sess.InputFeed().PushPad(0, 0x15)
+	if got := sendEventsBefore(); got != ev0+1 {
+		t.Fatalf("PushPad sendEvents=%d, want %d", got, ev0+1)
+	}
 	sess.InputFeed().PushKeyboard([8]byte{0x00, 0x00, 0x04}) // 'a'
+	if got := sendEventsBefore(); got != ev0+2 {
+		t.Fatalf("PushKeyboard sendEvents=%d, want %d", got, ev0+2)
+	}
 	deadline := time.Now().Add(200 * time.Millisecond)
 	var snap InputSnapshot
 	for time.Now().Before(deadline) {
@@ -142,6 +154,117 @@ func TestSlotSessionDefaultAndSingleHDMIAndLeaseSkip(t *testing.T) {
 	}
 	if snap.Armed != 0 || snap.ChordFlags&InputChordReturn == 0 {
 		t.Fatalf("chord did not disarm guest input: %+v", snap)
+	}
+	evArm := sendEventsBefore()
+	sess.InputFeed().SetArmed(true)
+	if got := sendEventsBefore(); got != evArm+1 {
+		t.Fatalf("SetArmed sendEvents=%d, want %d", got, evArm+1)
+	}
+	deadline = time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		snap = sess.InputSnapshot()
+		if snap.Armed == 1 && snap.ChordFlags == 0 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if snap.Armed != 1 || snap.ChordFlags != 0 {
+		t.Fatalf("SetArmed(true) did not re-arm snapshot: %+v", snap)
+	}
+
+	// Verify SlotSession overlay conversion and compositing match scalar reference.
+	rgba := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	argbSlot := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	argbRef := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	var maskSlot, maskRef [CpuHdmiOutHeight]uint8
+	rgba[3*CpuHdmiOutWidth+12] = 0x80332211
+	rgba[25*CpuHdmiOutWidth+500] = 0x40ABCDEF
+	rgbaPtr := unsafe.Pointer(&rgba[0])
+	argbSlotPtr := unsafe.Pointer(&argbSlot[0])
+	argbRefPtr := unsafe.Pointer(&argbRef[0])
+	maskSlotPtr := unsafe.Pointer(&maskSlot[0])
+	maskRefPtr := unsafe.Pointer(&maskRef[0])
+	var sumRef [4]uint32
+	sumRefPtr := unsafe.Pointer(&sumRef[0])
+	RegisterCpuHdmiHostBuffer(rgbaPtr, uintptr(len(rgba))*4)
+	RegisterCpuHdmiHostBuffer(argbSlotPtr, uintptr(len(argbSlot))*4)
+	RegisterCpuHdmiHostBuffer(argbRefPtr, uintptr(len(argbRef))*4)
+	RegisterCpuHdmiHostBuffer(maskSlotPtr, uintptr(len(maskSlot)))
+	RegisterCpuHdmiHostBuffer(maskRefPtr, uintptr(len(maskRef)))
+	RegisterCpuHdmiHostBuffer(sumRefPtr, unsafe.Sizeof(sumRef))
+	defer func() {
+		UnregisterCpuHdmiHostBuffer(rgbaPtr)
+		UnregisterCpuHdmiHostBuffer(argbSlotPtr)
+		UnregisterCpuHdmiHostBuffer(argbRefPtr)
+		UnregisterCpuHdmiHostBuffer(maskSlotPtr)
+		UnregisterCpuHdmiHostBuffer(maskRefPtr)
+		UnregisterCpuHdmiHostBuffer(sumRefPtr)
+	}()
+	lSlot, rSlot, cSlot, err := sess.ConvertRGBAToPremultARGB(uintptr(rgbaPtr), CpuHdmiOutWidth*4, uintptr(argbSlotPtr), CpuHdmiOutWidth*4, &maskSlot)
+	if err != nil {
+		t.Fatalf("ConvertRGBAToPremultARGB: %v", err)
+	}
+	convRef := CpuHdmiOverlayConvertArgs{
+		Src:        uint64(uintptr(rgbaPtr)),
+		Dst:        uint64(uintptr(argbRefPtr)),
+		SrcStride:  CpuHdmiOutWidth * 4,
+		DstStride:  CpuHdmiOutWidth * 4,
+		RowMaskOut: uint64(uintptr(maskRefPtr)),
+		SummaryOut: uint64(uintptr(sumRefPtr)),
+		Width:      CpuHdmiOutWidth,
+		Height:     CpuHdmiOutHeight,
+	}
+	registerCpuHdmiHostValue(unsafe.Pointer(&convRef), unsafe.Sizeof(convRef))
+	defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&convRef))
+	ExecuteCpuHdmiOverlayConvertScalar(&convRef)
+	if lSlot != (sumRef[0] != 0) || rSlot != (sumRef[1] != 0) || cSlot != (sumRef[2] != 0) || maskSlot != maskRef {
+		t.Fatalf("slot overlay convert summary/mask mismatch")
+	}
+	if argbSlot[3*CpuHdmiOutWidth+12] != argbRef[3*CpuHdmiOutWidth+12] ||
+		argbSlot[25*CpuHdmiOutWidth+500] != argbRef[25*CpuHdmiOutWidth+500] {
+		t.Fatalf("slot overlay convert pixel mismatch")
+	}
+
+	game := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	dstSlot := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	dstRef := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	game[160] = 0x006060a0
+	gamePtr := unsafe.Pointer(&game[0])
+	dstSlotPtr := unsafe.Pointer(&dstSlot[0])
+	dstRefPtr := unsafe.Pointer(&dstRef[0])
+	RegisterCpuHdmiHostBuffer(gamePtr, uintptr(len(game))*4)
+	RegisterCpuHdmiHostBuffer(dstSlotPtr, uintptr(len(dstSlot))*4)
+	RegisterCpuHdmiHostBuffer(dstRefPtr, uintptr(len(dstRef))*4)
+	defer func() {
+		UnregisterCpuHdmiHostBuffer(gamePtr)
+		UnregisterCpuHdmiHostBuffer(dstSlotPtr)
+		UnregisterCpuHdmiHostBuffer(dstRefPtr)
+	}()
+	// Re-register maskSlotPtr because ConvertRGBAToPremultARGB unregisters rowMask on return.
+	RegisterCpuHdmiHostBuffer(maskSlotPtr, uintptr(len(maskSlot)))
+	compArgs := CpuHdmiCompositeBandArgs{
+		Game:               uint64(uintptr(gamePtr)),
+		Overlay:            uint64(uintptr(argbSlotPtr)),
+		Dst:                uint64(uintptr(dstSlotPtr)),
+		RowMask:            uint64(uintptr(maskSlotPtr)),
+		GameStrideWords:    CpuHdmiOutWidth,
+		OverlayStrideWords: CpuHdmiOutWidth,
+		DstStrideWords:     CpuHdmiOutWidth,
+		DstXOffset:         160,
+		OyBegin:            0,
+		OyEnd:              CpuHdmiOutHeight,
+		Flags:              CpuHdmiCompositeDoPillarboxes | CpuHdmiCompositeLeftNonEmpty | CpuHdmiCompositeRightNonEmpty,
+	}
+	if err := sess.CompositeOverlayBand(&compArgs); err != nil {
+		t.Fatalf("CompositeOverlayBand: %v", err)
+	}
+	compRef := compArgs
+	compRef.Dst = uint64(uintptr(dstRefPtr))
+	registerCpuHdmiHostValue(unsafe.Pointer(&compRef), unsafe.Sizeof(compRef))
+	defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&compRef))
+	ExecuteCpuHdmiCompositeBandScalar(&compRef)
+	if dstSlot[160] != dstRef[160] || dstSlot[3*CpuHdmiOutWidth+12] != dstRef[3*CpuHdmiOutWidth+12] {
+		t.Fatalf("slot composite mismatch: slot=%#x ref=%#x", dstSlot[160], dstRef[160])
 	}
 
 	// Calling ScaleCpuHdmiBands with nil bandA is safe; real band scaling runs through peer mailbox.
