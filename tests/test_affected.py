@@ -778,7 +778,7 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/rtl/m68020/m68020.sv': {'m68020', 'm68882'},
             'cores/fes-common/sim/m68020/images.tar.xz': {'m68020', 'm68882', 'fast68k'},
             'cores/fes-common/rtl/m68882/m68882.sv': {'m68882'},
-            'cores/fes-common/sim/m68882/fpu.S': {'m68882'},
+            'cores/fes-common/sim/m68882/fpu.S': {'m68882', 'fast68k'},
             'cores/fes-common/rtl/fast68k/fast68k.sv': {'fast68k'},
             'cores/fes-common/sim/fast68k/bench.cpp': {'fast68k'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'application', 'pcxt'},

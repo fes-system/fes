@@ -810,7 +810,9 @@ def fpga_cores(path):
             return ('fast68k',), 'shared fast 680x0 and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] == 'rtl' and parts[3] == 'm68020':
             return ('m68020', 'm68882'), 'shared 68EC020 and 68EC030, their bench and that of the 68882'
-        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'm68882':
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] == 'sim' and parts[3] == 'm68882':
+            return ('m68882', 'fast68k'), 'bench of the shared 68882, whose model the fast 680x0 is checked with too'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] == 'rtl' and parts[3] == 'm68882':
             return ('m68882',), 'shared 68882 and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
             name = '/'.join(parts[2:])
@@ -943,7 +945,8 @@ BENCH_INPUTS = {
         'm68020_pkg.sv', 'm68030.sv', 'm68030_bus.sv', 'm68030_clocks.sv', 'm68030_mmu.sv', 'm68030_ram.sv',
         'm680x0.sv')),
     'fast68k': frozenset(COMMON + 'rtl/fast68k/' + name for name in (
-        'fast68k.sv', 'fast68k_alu.sv', 'fast68k_decode.sv', 'fast68k_front.sv', 'fast68k_mem.sv',
+        'fast68k.sv', 'fast68k_alu.sv', 'fast68k_decode.sv', 'fast68k_fpa.sv', 'fast68k_fpu.sv',
+        'fast68k_front.sv', 'fast68k_mem.sv',
         'fast68k_pkg.sv', 'fast68k_ram.sv', 'fast68k_seq.sv', 'fast68k_slow.sv')),
     'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',
                         COMMON + 'sim/sdram/fes_sdram_chip.v', COMMON + 'sim/sdram/fes_sdram_bench.v'}),
