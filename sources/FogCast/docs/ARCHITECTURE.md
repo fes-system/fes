@@ -4648,6 +4648,10 @@ A menu waits at most 5 s for it, then goes on with the card's own files. A game
 that still lacks its firmware waits for the same read until 30 s after it
 began, and then takes the firmware last chosen for that core (`catalog.CoreFirmware`). The
 launch box asks for a file only when neither has one.
+Games the host opens itself (Neo Geo, N64, PlayStation, Mega CD, PC Engine CD,
+Dreamcast, Nintendo DS, 32X) and MiSTer ports with a required boot ROM wait for
+that read too before a launch says that the BIOS is missing
+(`awaitSystemBIOS`, `awaitMisterBootFiles`). Optional parts are not waited for.
 
 When several files fit, the host looks inside them (`fogcast/bios_choice.go`).
 A PlayStation or Mega CD game gets the BIOS of its disc's region
