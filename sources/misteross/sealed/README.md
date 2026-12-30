@@ -30,7 +30,7 @@ digests here and in the FES pin.
 | Field | Value |
 | --- | --- |
 | Source recipe | `python3 sources/misteross/boards/de25nano/splash/build.py build --vendor-archive <zip> --output <dir>` (`de25-hps-first-pure-fpga-splash-v1`, 720p60 ADV7513 HDMI, idle clocked 256-bit SMMU `f2sdram` terminated by `fes_de25_f2sdram_idle` for `#878`) |
-| Sealed | FES `907c48045a31b7d13a241bd5c9d98a0606c660b9` (Issue #879; its reports pass [`timing_signoff.py`](../boards/de25nano/splash/timing_signoff.py); `TRWU8J8G` loaded it in U-Boot from FAT once, 2026-12-30, showed the splash, then started Linux and its Menu; the U-Boot and panic resets of #878 were run on the previous seal `4e3da9d8`, not on this one) |
+| Sealed | FES `907c48045a31b7d13a241bd5c9d98a0606c660b9` (Issue #879; its reports pass [`timing_signoff.py`](../boards/de25nano/splash/timing_signoff.py); on `TRWU8J8G`, 2026-12-30, U-Boot loaded it from FAT and the board then started Linux and its Menu in each case of #878: a normal start, a U-Boot reset with the splash loaded again, the same reset without loading it again, and a Linux panic with its automatic restart, one run each; the splash was on HDMI every time it was loaded) |
 | sha256 | `4ae003a2ced0e61e15b51dcbd40b59d9ae26aa533f15e3ce65b87353d156a636` |
 | size | 1073152 |
 | Provenance | `sealed/fes-de25-splash.build-summary.json` |
