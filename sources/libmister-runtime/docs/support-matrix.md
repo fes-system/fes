@@ -447,10 +447,10 @@ dedicated `LinuxMmio` instance mapped to `m3_hps_loader_bridge`
 (`0x20010440`). Protocol 2 `load_model3_core` validates `FESM3R1` stream
 headers (including `stepping` at offset `36..40`: `0` = Step 1.0, `1` = Step 1.5,
 `2` = Step 2.0),
-programs `M3L1` `CFG` (`0xA8`, bit 0 `step15`, bit 1 `step20`) before clearing and populating
-Bank B while `guest_hold` is asserted, and refuses Step 1.5 or Step 2.0 streams cleanly
-with `unsupported_target` if `CFG` readback does not latch the requested bit (existing 1.0
-through 1.3 packages remain accepted). It starts the guest after
+programs `M3L1` `CFG` (`0xA8`, bit 0 `step15`, bit 1 `step20`, bit 2 `step21`) and `SEC_KEY` (`0xAC`, unconditionally written so unencrypted loads clear it to `0`) before clearing and populating
+Bank B while `guest_hold` is asserted, zeroes the volatile 128 KiB `315-5881` Security RAM window (`0x01020000..0x0103FFFF`) for encrypted streams, and refuses Step 1.5, Step 2.0, Step 2.1, or encrypted streams cleanly
+with `unsupported_target` if readback does not latch (existing 1.0
+through 1.4 packages remain accepted). It starts the guest after
 `FesGpCoreDriver::Start` releases `exec_hold`, maps live controller/analog
 inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`,
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass,

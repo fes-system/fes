@@ -39,8 +39,11 @@ public:
 	std::uint32_t adc_lo = 0x80808080u;
 	std::uint32_t adc_hi = 0x80808080u;
 	std::uint32_t cfg = 0;
+	std::uint32_t sec_key = 0;
 	bool supports_step15 = true;
 	bool supports_step20 = true;
+	bool supports_step21 = true;
+	bool supports_sec5881 = true;
 	bool fail_backup_write = false;
 	std::uint32_t eep_ctrl = 0;
 	std::uint32_t eep_wdata = 0;
@@ -111,9 +114,12 @@ private:
 		case FesDe25Model3LoaderInputAdcHiOffset: return adc_hi;
 		case FesDe25Model3LoaderCfgOffset: {
 			const std::uint32_t mask = (supports_step15 ? FesDe25Model3LoaderCfgStep15 : 0u) |
-				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u);
+				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u) |
+				(supports_step21 ? FesDe25Model3LoaderCfgStep21 : 0u);
 			return cfg & mask;
 		}
+		case FesDe25Model3LoaderSecKeyOffset:
+			return supports_sec5881 ? sec_key : 0u;
 		case FesDe25Model3LoaderEepDataOffset: return eeprom[eep_ctrl & 0x3Fu];
 		default: return 0;
 		}
@@ -141,10 +147,14 @@ private:
 		case FesDe25Model3LoaderInputAdcHiOffset: adc_hi = v; break;
 		case FesDe25Model3LoaderCfgOffset: {
 			const std::uint32_t mask = (supports_step15 ? FesDe25Model3LoaderCfgStep15 : 0u) |
-				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u);
+				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u) |
+				(supports_step21 ? FesDe25Model3LoaderCfgStep21 : 0u);
 			cfg = v & mask;
 			break;
 		}
+		case FesDe25Model3LoaderSecKeyOffset:
+			if (supports_sec5881) sec_key = v;
+			break;
 		case FesDe25Model3LoaderEepDataOffset: eep_wdata = v & 0xFFFFu; break;
 		case FesDe25Model3LoaderEepCtrlOffset:
 			eep_ctrl = v;
@@ -300,7 +310,18 @@ int main()
 		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 		assert(h.stepping == FesDe25Model3LoaderStepping20);
 
-		WriteLE32(hdr.data() + 36, 3u);
+		WriteLE32(hdr.data() + 36, FesDe25Model3LoaderStepping21);
+		WriteLE32(hdr.data() + 40, 0x29222AC8u);
+		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		assert(h.stepping == FesDe25Model3LoaderStepping21);
+		assert(h.encryption_key == 0x29222AC8u);
+
+		hdr[44] = 1u;
+		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		hdr[44] = 0u;
+		WriteLE32(hdr.data() + 40, 0u);
+
+		WriteLE32(hdr.data() + 36, 4u);
 		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 
 		// Step 1.5 stream against core supporting 0xA8 succeeds and latches bit 0.
@@ -346,6 +367,56 @@ int main()
 		De25Model3Loader loader_s15_only(bridge_s15_only, clock);
 		assert(!loader_s15_only.LoadImage(s20_img, 500).ok());
 
+		// Step 2.1 + 315-5881 security key latch, Security RAM clear, refusal, and key clear.
+		const std::string s21_path = s15_dir + "/vs2v991.fesm3";
+		std::vector<std::uint8_t> s21(s15);
+		WriteLE32(s21.data() + 36, FesDe25Model3LoaderStepping21);
+		WriteLE32(s21.data() + 40, 0x29234E96u);
+		const int fd21 = open(s21_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		assert(fd21 >= 0);
+		assert(write(fd21, s21.data(), s21.size()) == static_cast<ssize_t>(s21.size()));
+		close(fd21);
+		De25Model3Image s21_img;
+		assert(s21_img.Open(s21_path).ok());
+
+		// Populate Backup RAM, Security RAM, and sentinel past Security RAM.
+		constexpr auto sec_base = FesDe25Model3LoaderSecurityRamOffset;
+		constexpr auto sec_size = FesDe25Model3LoaderSecurityRamBytes;
+		bridge_ok.bank_b[FesDe25Model3LoaderBackupRamOffset] = 0x13579BDFu;
+		bridge_ok.bank_b[sec_base] = 0xDEADBEEFu;
+		bridge_ok.bank_b[sec_base + sec_size - 4] = 0xCAFEBABEu;
+		bridge_ok.bank_b[sec_base + sec_size] = 0x55AA55AAu;
+		Model3Persistence s21_save;
+		s21_save.has_backup_ram = true;
+		s21_save.backup_ram[0] = 0x42u;
+		assert(loader_ok.LoadImage(s21_img, 500, &s21_save).ok());
+		assert(bridge_ok.cfg == FesDe25Model3LoaderCfgStep21);
+		assert(bridge_ok.sec_key == 0x29234E96u);
+		assert((bridge_ok.bank_b.at(FesDe25Model3LoaderBackupRamOffset) & 0xFFu) == 0x42u);
+		for (std::uint32_t off = 0; off < sec_size; off += 4)
+			assert(bridge_ok.bank_b.at(sec_base + off) == 0u);
+		assert(bridge_ok.bank_b.at(sec_base + sec_size) == 0x55AA55AAu);
+
+		// Missing Step 2.1 support refused.
+		FakeModel3Bridge bridge_no_s21;
+		bridge_no_s21.supports_step21 = false;
+		De25Model3Loader loader_no_s21(bridge_no_s21, clock);
+		const Error err_s21 = loader_no_s21.LoadImage(s21_img, 500);
+		assert(!err_s21.ok() && err_s21.message.find("Step 2.1") != std::string::npos);
+
+		// Missing 315-5881 security board support refused.
+		FakeModel3Bridge bridge_no_sec;
+		bridge_no_sec.supports_sec5881 = false;
+		De25Model3Loader loader_no_sec(bridge_no_sec, clock);
+		const Error err_sec = loader_no_sec.LoadImage(s21_img, 500);
+		assert(!err_sec.ok() && err_sec.message.find("315-5881") != std::string::npos);
+
+		// Unencrypted reload clears SEC_KEY back to 0.
+		assert(loader_ok.LoadImage(s20_img, 500).ok());
+		assert(bridge_ok.cfg == FesDe25Model3LoaderCfgStep20);
+		assert(bridge_ok.sec_key == 0u);
+
+		unlink(s21_path.c_str());
 		unlink(s20_path.c_str());
 		unlink(s15_path.c_str());
 		rmdir(s15_dir.c_str());

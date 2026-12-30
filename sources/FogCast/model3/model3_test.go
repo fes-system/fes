@@ -107,7 +107,7 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 	if _, err := EncodeHeader(badMode); err == nil {
 		t.Fatal("expected error for unsupported input mode 7")
 	}
-	// Accept Step 2.0 header round-trip and reject unknown stepping 3.
+	// Accept Step 2.0 and Step 2.1 + EncryptionKey header round-trip and reject unknown stepping 4.
 	s20 := soc
 	s20.Stepping = Stepping20
 	s20Raw, err := EncodeHeader(s20)
@@ -118,15 +118,31 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 	if err != nil || s20Got.Stepping != Stepping20 {
 		t.Fatalf("Soccer/Step20 round-trip = %+v, err=%v", s20Got, err)
 	}
+	s21 := soc
+	s21.Stepping = Stepping21
+	s21.EncryptionKey = 0x29222ac8
+	s21Raw, err := EncodeHeader(s21)
+	if err != nil {
+		t.Fatalf("EncodeHeader(Soccer/Step21): %v", err)
+	}
+	s21Got, err := ParseHeader(s21Raw)
+	if err != nil || s21Got.Stepping != Stepping21 || s21Got.EncryptionKey != 0x29222ac8 {
+		t.Fatalf("Soccer/Step21 round-trip = %+v, err=%v", s21Got, err)
+	}
+	badRes := append([]byte(nil), s21Raw...)
+	badRes[44] = 1
+	if _, err := ParseHeader(badRes); err == nil {
+		t.Fatal("expected error for non-zero reserved byte at offset 44")
+	}
 	badStep := soc
-	badStep.Stepping = 3
+	badStep.Stepping = 4
 	if _, err := EncodeHeader(badStep); err == nil {
-		t.Fatal("expected error for unsupported stepping 3")
+		t.Fatal("expected error for unsupported stepping 4")
 	}
 	badStepRaw := append([]byte(nil), socRaw...)
-	badStepRaw[36] = 3
+	badStepRaw[36] = 4
 	if _, err := ParseHeader(badStepRaw); err == nil {
-		t.Fatal("expected error for unsupported stepping byte 3")
+		t.Fatal("expected error for unsupported stepping byte 4")
 	}
 	// Reject bad magic
 	bad := append([]byte(nil), raw...)
@@ -160,7 +176,8 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 func TestLookupSet(t *testing.T) {
 	for _, name := range []string{
 		"vf3", "vf3.zip", "VF3TB.ZIP", "bassdx", "getbass.zip", "getbassdx", "getbassur",
-		"vs2", "vs2.zip", "vs215", "vs215o.zip", "vs29815", "vs29915",
+		"vs2", "vs2.zip", "vs215", "vs215o.zip", "vs298", "vs298.zip", "vs29815",
+		"vs2v991", "vs2v991.zip", "vs299", "vs299a", "vs299j", "vs29915",
 		"scud", "scud.zip", "scudau", "scuddx", "scuddxo", "scudplus", "scudplusa", "lemans24", "lemans24.zip",
 	} {
 		if LookupSet(name) == nil {
@@ -168,10 +185,30 @@ func TestLookupSet(t *testing.T) {
 		}
 	}
 	if LookupSet("daytona2.zip") != nil {
-		t.Error("expected daytona2.zip (Step 2.0/2.1) to be unsupported")
+		t.Error("expected daytona2.zip (64 MiB VROM) to be unsupported")
 	}
-	if s := LookupSet("vs2.zip"); s == nil || s.Stepping != Stepping20 || s.InputMode != InputModeSoccer {
-		t.Fatalf("LookupSet(vs2.zip) = %+v, want Step 2.0 Soccer", s)
+	if LookupSet("von2.zip") != nil {
+		t.Error("expected von2.zip (64 MiB VROM) to be unsupported")
+	}
+	if s := LookupSet("vs2.zip"); s == nil || s.Stepping != Stepping20 || s.EncryptionKey != 0 || s.InputMode != InputModeSoccer {
+		t.Fatalf("LookupSet(vs2.zip) = %+v, want Step 2.0 unencrypted Soccer", s)
+	}
+	if s := LookupSet("vs298.zip"); s == nil || s.Stepping != Stepping20 || s.EncryptionKey != 0x29234e96 || s.InputMode != InputModeSoccer {
+		t.Fatalf("LookupSet(vs298.zip) = %+v, want Step 2.0 encrypted Soccer", s)
+	}
+	if s := LookupSet("vs2v991.zip"); s == nil || s.Stepping != Stepping21 || s.EncryptionKey != 0x29222ac8 || s.InputMode != InputModeSoccer {
+		t.Fatalf("LookupSet(vs2v991.zip) = %+v, want Step 2.1 encrypted Soccer", s)
+	}
+	v99Clones := MergedClones("vs2v991.zip")
+	if len(v99Clones) != 4 || v99Clones[0].Name != "vs299" || v99Clones[1].Name != "vs29915" ||
+		v99Clones[2].Name != "vs299a" || v99Clones[3].Name != "vs299j" {
+		t.Fatalf("MergedClones(vs2v991.zip) = %+v", v99Clones)
+	}
+	for _, name := range []string{"vs299", "vs299a", "vs299j"} {
+		s := LookupSet(name)
+		if s.Stepping != Stepping21 || s.EncryptionKey != 0x29222ac8 || s.InputMode != InputModeSoccer {
+			t.Fatalf("%s = %+v, want Step 2.1 key 0x29222ac8 Soccer", name, s)
+		}
 	}
 	vs2Clones := MergedClones("vs2.zip")
 	if len(vs2Clones) != 2 || vs2Clones[0].Name != "vs215" || vs2Clones[1].Name != "vs215o" {
