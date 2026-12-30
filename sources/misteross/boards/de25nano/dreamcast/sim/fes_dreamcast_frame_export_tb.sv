@@ -49,7 +49,7 @@ module fes_dreamcast_frame_export_tb (
         .fault_clear, .window_idle, .fault_port, .fault_no_grant, .fault_outside,
         .frame_start(frame_start || retry_capture),
         .fb_enable(fb_enable && !(defer_capture || skip_repeat)),
-        .scanout_239_enable, .fb_depth, .fb_size, .fb_address,
+        .scanout_239_enable, .field_number, .fb_depth, .fb_size, .fb_address,
         .scanout_latch, .capture_busy, .capture_drop, .capture_fault,
         .memory_read, .memory_address, .memory_beats_after_first, .memory_ready, .memory_fault, .memory_pixels,
         .win_write(avm_write), .win_read, .win_address, .win_burstcount(avm_burstcount),
