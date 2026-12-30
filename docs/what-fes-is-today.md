@@ -110,7 +110,7 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.pc286` | 286 PC | DE10 | Held back, experimental |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
-| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development. You supply the player's ROMs |
+| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development; built from fes-cdi. You supply the player's ROMs |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
 
 Boards are the ones with a registered recipe. "Held back" means the kit lists

@@ -62,6 +62,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	system := protocol.System("")
 	role, mediaID, mediaName, romID := "", "", "", ""
 	unit := uint8(0)
+	var more []catalog.SetMedia // the other disks of its set
 	disc := false
 	if gameID != "" {
 		game, err := s.Game(ctx, gameID)
@@ -86,6 +87,9 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			limit = 0
 			for _, medium := range protocol.FolderMedia(pkg.Descriptor) {
 				limit = max(limit, medium.MaxBytes)
+				if slices.Contains(medium.Extensions, ".ipf") {
+					limit = max(limit, protocol.IpfMaxBytes)
+				}
 			}
 			if startsWHDLoad(pkg.Descriptor) {
 				limit = max(limit, romsource.MaxPackageBytes)
@@ -101,8 +105,12 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		if game.System == catalog.CorePlatform || (game.Kind != catalog.SourceKindRaw && game.Kind != catalog.SourceKindZIP) || !game.RootOnline || game.State != catalog.SourceStateAvailable {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
+		zipLimit := limit
+		if !cartridge {
+			zipLimit *= catalog.MaxCoreEntryDisks // a zip may hold a set
+		}
 		if game.Fingerprint.SourceSize < 1 || (game.Kind == catalog.SourceKindRaw && game.Fingerprint.SourceSize > limit) ||
-			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > limit || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > limit)) {
+			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > zipLimit || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > limit)) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		root, game, ok := s.gameSource(game)
@@ -135,11 +143,25 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			// disk drive, under its file name, which picks the model that
 			// loads it (a ZX80 .o).
 			medium, ok := protocol.FolderMediaFor(pkg.Descriptor, prepared.Content.Extension)
-			if !ok || prepared.Content.Size < medium.MinBytes || prepared.Content.Size > medium.MaxBytes {
+			if !ok && strings.EqualFold(prepared.Content.Extension, "ipf") {
+				return catalog.CoreEntry{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true,
+					Message: "This version of the Amiga can't play IPF disks. Update it in Get More."}
+			}
+			if !ok || !folderMediumTakes(pkg.Descriptor, medium, prepared.Content.Extension, prepared.Content.Size) {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 			}
 			role, unit = medium.Role, *medium.Unit
 			mediaName = cartridgeFileName(game, prepared.Content.Extension, role)
+			disks, err := s.preparer.Disks(root, game)
+			if err != nil {
+				return catalog.CoreEntry{}, err
+			}
+			if len(disks) > 1 {
+				mediaName = zipDiskName(disks[0])
+				if more, err = s.importMoreDisks(ctx, root, disks[1:], mediaID, pkg.Descriptor, medium); err != nil {
+					return catalog.CoreEntry{}, err
+				}
+			}
 		} else if req := pkg.Descriptor.ROM; req != nil && req.Role == "cartridge" {
 			if req.SourceSize != prepared.Content.Size {
 				return catalog.CoreEntry{}, romAdmissionError()
@@ -169,7 +191,11 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	digest := sha256.Sum256([]byte(packageID + "\x00" + gameID + "\x00" + mediaID))
+	source := packageID + "\x00" + gameID + "\x00" + mediaID
+	for _, disk := range more {
+		source += "\x00" + disk.MediaID
+	}
+	digest := sha256.Sum256([]byte(source))
 	identity := fmt.Sprintf("%x", digest)
 	entry, found, err := store.KitHostEntry(ctx, identity)
 	if err != nil {
@@ -177,7 +203,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	}
 	var entryMedia []catalog.SlotMedia
 	if entryMediaID != "" {
-		entryMedia = []catalog.SlotMedia{{Unit: unit, Role: role, MediaID: entryMediaID, Name: mediaName}}
+		entryMedia = []catalog.SlotMedia{{Unit: unit, Role: role, MediaID: entryMediaID, Name: mediaName, More: more}}
 	}
 	if found {
 		matches := entry.CoreID == pkg.Descriptor.Core.ID && entry.PackageID == packageID && sameSlotMediaSelection(entry.Media, entryMedia) && !entry.FirmwareRequired
@@ -292,6 +318,44 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	return catalog.CoreEntry{}, canonicalError(protocol.CodeStaleRevision, nil)
 }
 
+// importMoreDisks stores the disks of a zipped set after its first, whose ID
+// is first. Equal disks, such as blank ones for saves, are one in the library,
+// and a set holds each once.
+func (s *Service) importMoreDisks(ctx context.Context, root catalog.Root, disks []catalog.Game, first string, descriptor corepackage.Descriptor, medium protocol.CoreMediaCapability) ([]catalog.SetMedia, error) {
+	var more []catalog.SetMedia
+	for _, disk := range disks {
+		if !folderMediumTakes(descriptor, medium, path.Ext(disk.Fingerprint.ZIPMember), disk.Fingerprint.ZIPSize) {
+			return nil, canonicalError(protocol.CodeBadRequest, nil)
+		}
+		prepared, err := s.preparer.Prepare(ctx, root, disk)
+		if err != nil {
+			return nil, err
+		}
+		media, err := s.importPrepared(ctx, prepared)
+		if err := errors.Join(err, prepared.Remove()); err != nil {
+			return nil, err
+		}
+		if media.MediaID != first && !slices.Contains(catalog.SetMediaIDs(more), media.MediaID) {
+			more = append(more, catalog.SetMedia{MediaID: media.MediaID, MediaName: zipDiskName(disk)})
+		}
+	}
+	return more, nil
+}
+
+// folderMediumTakes reports whether medium of a package takes a file from a
+// games folder with this extension and size.
+func folderMediumTakes(descriptor corepackage.Descriptor, medium protocol.CoreMediaCapability, extension string, size int64) bool {
+	if medium.Role == protocol.FloppyRole {
+		return protocol.AdmitPcFloppyFile(*medium.Unit, "disk."+strings.TrimPrefix(extension, "."), size, protocol.DeclaredFloppyDisks(descriptor))
+	}
+	return size >= medium.MinBytes && size <= medium.MaxBytes
+}
+
+// zipDiskName is the name of one disk of a zipped set.
+func zipDiskName(disk catalog.Game) string {
+	return path.Base(strings.ReplaceAll(disk.Fingerprint.ZIPMember, `\`, "/"))
+}
+
 // importPrepared stores a prepared file as core media.
 func (s *Service) importPrepared(ctx context.Context, prepared *romsource.Prepared) (catalog.CoreMedia, error) {
 	reader, err := prepared.Open()
@@ -302,7 +366,9 @@ func (s *Service) importPrepared(ctx context.Context, prepared *romsource.Prepar
 	if err := errors.Join(err, reader.Close()); err != nil {
 		return catalog.CoreMedia{}, err
 	}
-	if media.MediaID != prepared.Content.SHA256 {
+	// The library keeps an IPF file as raw tracks.
+	tracks := strings.EqualFold(prepared.Content.Extension, "ipf") && media.Size == protocol.TrackImageBytes
+	if media.MediaID != prepared.Content.SHA256 && !tracks {
 		return catalog.CoreMedia{}, canonicalError(protocol.CodeInternal, nil)
 	}
 	return media, nil

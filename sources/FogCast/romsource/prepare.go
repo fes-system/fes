@@ -312,6 +312,37 @@ func (p Preparer) Prepare(ctx context.Context, root catalog.Root, game catalog.G
 	return prepared, nil
 }
 
+// Disks is game once for each disk of its set in its zip, the one it starts
+// from first. Each can be prepared. A game that is one file is itself.
+func (p Preparer) Disks(root catalog.Root, game catalog.Game) ([]catalog.Game, error) {
+	if game.Kind != catalog.SourceKindZIP {
+		return []catalog.Game{game}, nil
+	}
+	source, err := p.openVerifiedSource(root.Path, game.RelativePath, game.Fingerprint)
+	if err != nil {
+		return nil, preparationError(game.ID, protocol.CodeSourceUnavailable, safeSourceCause(err))
+	}
+	defer source.close()
+	reader, err := zip.NewReader(source.file, source.info.Size())
+	if err != nil {
+		return nil, preparationError(game.ID, protocol.CodeInvalidArchive, safeArchiveCause(err))
+	}
+	disks := catalog.ZIPDisks(reader.File, filepath.Ext(game.Fingerprint.ZIPMember))
+	if len(disks) < 2 {
+		return []catalog.Game{game}, nil
+	}
+	out := make([]catalog.Game, 0, len(disks))
+	for _, disk := range disks {
+		if disk.UncompressedSize64 > uint64(protocol.MaxContentBytes) {
+			return nil, preparationError(game.ID, protocol.CodeInvalidArchive, nil)
+		}
+		one := game
+		one.Fingerprint.ZIPMember, one.Fingerprint.ZIPSize, one.Fingerprint.ZIPCRC32 = disk.Name, int64(disk.UncompressedSize64), disk.CRC32
+		out = append(out, one)
+	}
+	return out, nil
+}
+
 func (p Preparer) maximumBytes() (int64, error) {
 	switch {
 	case p.MaxBytes < 0:

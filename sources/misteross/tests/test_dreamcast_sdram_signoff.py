@@ -114,7 +114,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         vendor = signoff.ARCH + 'lock_sync_inst|'
         d0, d1 = vendor + 'dreg[0]', vendor + 'dreg[1]'
         rows = {(cal, 'OUT'): {signoff.CAL_READY},
-                (cal, 'IN'): {reset, clock, signoff.CAL + 'r_cal_done_rst_n'},
+                (cal, 'IN'): {reset, clock, signoff.CAL + 'calibrated'},
                 (signoff.CAL_READY, 'IN'): {cal, reset, clock},
                 (ctl, 'IN'): {clock, reset, d1}, (ctl, 'OUT'): {c1, c1 + '~DUPLICATE'},
                 (c1, 'IN'): {clock, reset, ctl}, (c1 + '~DUPLICATE', 'IN'): {clock, reset, ctl},
@@ -141,7 +141,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         trace = {(source, f'{scope}{name}[{bit}]') for source, name, bit in sinks}
         stages = {(emif_input, d0), (d0, d1), (d1, c0), (rst, c0), (c0, c1), (cal0, cal1)}
         inputs = {emif_input: {clk, rst}, d0: {clk, rst, emif_input}, d1: {clk, rst, d0},
-                  c0: {clk, rst, d1}, c1: {clk, rst, c0}, cal0: {clk, rst, s.CAL + 'r_cal_done_rst_n'},
+                  c0: {clk, rst, d1}, c1: {clk, rst, c0}, cal0: {clk, rst, s.CAL + 'calibrated'},
                   cal1: {clk, rst, cal0}}
         edges = {(node, 'IN', peer) for node, peers in inputs.items() for peer in peers}
         edges.update((source, 'OUT', sink) for source, sink in stages | trace)
@@ -484,13 +484,14 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             qsf.write_text(base_qsf)
             # Other derived wrapper hashes are validated with real staged
             # files in the generator preflight. Use tiny bytes for tampering
-            # controls without a dependency on the locked vendor archive.
+            # controls instead of a whole project.
+            content = lambda name: f'<ip>{name}</ip>'.encode()
             checked = set(signoff.AICA_AUDIO_WRAPPERS) | {
                 'dreamcast/fes_holly_texture.sv', 'dreamcast/fes_holly_texture_cache.sv'}
             digests = {name: signoff.a.sha(project / name) if name == generated
-                       else hashlib.sha256(name.encode()).hexdigest() for name in checked}
+                       else hashlib.sha256(content(name)).hexdigest() for name in checked}
             for name in checked - {generated}:
-                (project / name).write_bytes(name.encode())
+                (project / name).write_bytes(content(name))
             flags = dict(gdrom=True, live_video=True, wip=True, native_aica=True,
                          aica_sdram=True, aica_audio=True, source_inputs=captured)
             with patch.dict(signoff.AICA_AUDIO_WRAPPERS, digests):

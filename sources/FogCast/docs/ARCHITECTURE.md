@@ -566,6 +566,17 @@ and retains the staged file while its drive worker serves data and audio.
 
 On DE25, CUE and CHD use the same `FESPCD2` stream with the private media
 extension `pcd`. Its digest covers the track table, System Card and sectors.
+For a DE25 PC Engine CUE with audio FLAGS PRE or INDEX 02 and later,
+the low byte of the little-endian count at offset 8 holds the track count.
+The next byte counts eight-byte position records after the last track
+and before the card. Their first word stores the binary index, one-based
+track, and PRE in bits 7:0, 15:8, and 16. The second word is the absolute
+sector. INDEX 00 comes from the existing gap field. The mixed-disc
+directory holds at most 28 transitions including gaps. The digest includes
+the records. Earlier readers reject this extended count. Ordinary streams
+stay byte-for-byte identical. The DE10, Mega CD and PSX readers keep their
+existing cue restrictions.
+
 For a single data track, `catalog.OpenPceISO` reads whole 2048-byte sectors.
 The host sends the System Card to slot 0 as a `FESBOOT1` prefix before the
 ISO and sets the extension to `iso`. As for a cartridge with boot firmware,
@@ -937,7 +948,14 @@ they take are one selection. A scanned cartridge goes in the slot that lists
 its type. A scanned cassette goes in the computer's tape unit, and a scanned
 disk in its first removable disk drive (`protocol.FolderMediaFor`; not a hard
 disk, CD or PC 386 floppy), within the unit's size bounds and under its file
-name, which also picks the model that loads it (a ZX80 `.o`). A package whose machine needs firmware takes it from the BIOS
+name, which also picks the model that loads it (a ZX80 `.o`). A zip with several
+disk images of one type (`.adf`, `.ipf` or `.d64`, at most 16) is one game: it starts
+from the disk whose name says so (`protocol.CompareDiskNames`), and the entry
+keeps the others as its set (`catalog.ZIPDisks`, `romsource.Preparer.Disks`). An
+IPF disk needs an Amiga package with `fes.media.pc-floppy-tracks`; an older one
+refuses it with a message that says so. A
+zip with several files of any other type is not used. A package whose machine
+needs firmware takes it from the BIOS
 folder of the game's system (the first plain file of the firmware's exact size,
 where the games page puts it). Most Amiga Kickstarts have one size, so there a
 known image goes by its SHA-1 to the model it starts, and is never taken for
@@ -2636,6 +2654,10 @@ The `hard-disk` role uses the existing ATA import and purpose-specific storage
 read APIs for sector-aligned images of 1 MiB to under 128 GiB, including launcher files and
 saved local/host drives. Its transfer budget covers reading and uploading the
 disk; ordinary media retain their 32 MiB limit and existing timeout.
+A zip picked for a floppy, disk or tape unit is unpacked by the launcher, which
+imports each image in it that fits the unit and saves them as the game's set of
+at most 16, the disk that starts the game first (`ui/tenfoot/disk_zip.go`). The
+picker of a running machine takes a zip with one image.
 **Expansion sockets** reads the package's declared physical topology and saved
 slot choices. Exact-package/socket archive import and fitting are separate;
 selection checks the previous card. Library metadata shows selected cards
@@ -7310,7 +7332,8 @@ and an OS image trial is still confirmed. **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
 ready compatible core, room, and theme updates via **Update all compatible**
 (with nothing queued yet it checks first, and the status line ends on what the
-check found or why it failed),
+check found or why it failed; its description says that it leaves out FES software and
+the system image, and names whichever of them has an update),
 and exposes **Settings › Updates › Catalog sources** (`CatalogSourcesService`
 over `catalogmanager.Manager`) to add (three-step OSK for name, URL/path, and
 64-hex Ed25519 key), toggle, and remove custom feeds persisted atomically to

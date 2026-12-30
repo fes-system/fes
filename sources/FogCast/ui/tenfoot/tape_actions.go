@@ -1,6 +1,7 @@
 package tenfoot
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -270,10 +271,32 @@ func importAndArmUnit(ctx context.Context, client *Client, prior hostclient.Sess
 		return hostclient.SessionResult{}, false, err
 	}
 	defer file.Close()
+	var content io.Reader = file
+	if opensSessionUnitZip(prior.CorePackage, unit, name) {
+		disks, err := readZipDisks(file, size, func(name string, size int64) error {
+			if !admitSessionUnitMedia(prior.CorePackage, unit, name, size) {
+				return sessionUnitMediaAdmissionError(prior.CorePackage, unit)
+			}
+			return nil
+		})
+		if err != nil {
+			return hostclient.SessionResult{}, false, err
+		}
+		if len(disks) > 1 {
+			return hostclient.SessionResult{}, false, fmt.Errorf("This zip holds %d images. Stop the game and choose the zip in its setup, and every one is offered here.", len(disks))
+		}
+		if len(disks) == 1 {
+			data, err := disks[0].read()
+			if err != nil {
+				return hostclient.SessionResult{}, false, err
+			}
+			content, size, name = bytes.NewReader(data), disks[0].Size, disks[0].Name
+		}
+	}
 	if !admitSessionUnitMedia(prior.CorePackage, unit, name, size) {
 		return hostclient.SessionResult{}, false, sessionUnitMediaAdmissionError(prior.CorePackage, unit)
 	}
-	media, err := client.ImportCoreMedia(ctx, size, io.LimitReader(file, size))
+	media, err := client.ImportCoreMedia(ctx, size, io.LimitReader(content, size))
 	if err != nil {
 		return hostclient.SessionResult{}, false, err
 	}

@@ -331,7 +331,7 @@ records why ports are forks behind one versioned shell. The contract is
   [`fpga_ddr.py`](fpga_ddr.py) then builds the shell with
   [`fes_mister_lpddr.v`](fes_mister_lpddr.v) in place of `fes_mister_ddram`.
   It is an AXI4 manager, 256 bits wide, in the core's own `DDRAM_CLK`, wired
-  straight to the vendor's memory controller in the board top
+  straight to the memory controller in the board top
   ([`fes_mister_lpddr_board.v`](fes_mister_lpddr_board.v)), so a read crosses
   no clock and no interconnect. A read waits only for earlier writes to the
   same beats, and a write only for earlier reads of them. The core's port is
