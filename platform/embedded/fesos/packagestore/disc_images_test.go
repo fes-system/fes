@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -127,5 +128,96 @@ func TestDiscImageProbeStageOpenAndTempStream(t *testing.T) {
 	}
 	if err := closer.Close(); err != nil {
 		t.Fatalf("temp Close: %v", err)
+	}
+}
+
+type tinyChunkReader struct {
+	data  []byte
+	chunk int
+}
+
+func (r *tinyChunkReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := r.chunk
+	if n > len(p) {
+		n = len(p)
+	}
+	if n > len(r.data) {
+		n = len(r.data)
+	}
+	copy(p[:n], r.data[:n])
+	r.data = r.data[n:]
+	return n, nil
+}
+
+type countingStreamFile struct {
+	storagepolicy.StreamWriteFile
+	sizes []int
+}
+
+func (f *countingStreamFile) Write(p []byte) (int, error) {
+	f.sizes = append(f.sizes, len(p))
+	return f.StreamWriteFile.Write(p)
+}
+
+type countingStreamFS struct {
+	*writableMemFS
+	files []*countingStreamFile
+}
+
+func (c *countingStreamFS) OpenWriteStream(ctx context.Context, name string) (storagepolicy.StreamWriteFile, error) {
+	sf, err := c.writableMemFS.OpenWriteStream(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	wrapped := &countingStreamFile{StreamWriteFile: sf}
+	c.files = append(c.files, wrapped)
+	return wrapped, nil
+}
+
+func TestDiscImageStreamCoalescesSmallReads(t *testing.T) {
+	ctx := context.Background()
+	base := newWritableMemFS(64 << 20)
+	cfs := &countingStreamFS{writableMemFS: base}
+	lease := &uploadTestLease{r: sdcontrol.Receipt{Owner: 12, Generation: 2, Active: true, Prepared: true}}
+	store, err := New(cfs, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetLibraryDataRoots(FESData3CoreDataRoot, FESData3MediaDataRoot, FESData3StagedDiskImagesRoot); err != nil {
+		t.Fatal(err)
+	}
+	disc := make([]byte, 300<<10)
+	for i := range disc {
+		disc[i] = byte(i*31 + 7)
+	}
+	sum := sha256.Sum256(disc)
+	wantSHA := hex.EncodeToString(sum[:])
+	source := strings.Repeat("c", 64)
+
+	staged, err := store.StageDiscImage(ctx, source, int64(len(disc)), &tinyChunkReader{data: disc, chunk: 1460})
+	if err != nil || !staged.Staged || staged.SHA256 != wantSHA || staged.Size != int64(len(disc)) {
+		t.Fatalf("StageDiscImage=%+v err=%v", staged, err)
+	}
+	if len(cfs.files) != 1 {
+		t.Fatalf("expected 1 stream write file, got %d", len(cfs.files))
+	}
+	gotSizes := cfs.files[0].sizes
+	if len(gotSizes) > 3 || len(gotSizes) < 3 || gotSizes[0] != 128<<10 || gotSizes[1] != 128<<10 || gotSizes[2] != 44<<10 {
+		t.Fatalf("unexpected coalesced Write sizes: %v (want [131072 131072 45056])", gotSizes)
+	}
+	ra, closer, err := store.OpenStagedDiscImage(ctx, wantSHA, int64(len(disc)))
+	if err != nil {
+		t.Fatalf("OpenStagedDiscImage: %v", err)
+	}
+	defer closer.Close()
+	got := make([]byte, len(disc))
+	if _, err := ra.ReadAt(got, 0); err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("ReadAt: %v", err)
+	}
+	if !bytes.Equal(got, disc) {
+		t.Fatal("coalesced staged disc bytes mismatch")
 	}
 }

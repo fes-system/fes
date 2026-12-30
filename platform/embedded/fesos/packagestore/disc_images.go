@@ -197,27 +197,50 @@ func (s *Store) stageDiscStreamToTempLocked(
 			}
 		}
 	}()
+	const discStageWriteBytes = 128 << 10
 	hash := sha256.New()
-	chunk := make([]byte, 64<<10)
+	chunk := make([]byte, discStageWriteBytes)
 	var total, sinceSync int64
+	buffered := 0
 	stalled := 0
+	flushChunk := func() error {
+		if buffered == 0 {
+			return nil
+		}
+		_, _ = hash.Write(chunk[:buffered])
+		if _, writeErr := sf.Write(chunk[:buffered]); writeErr != nil {
+			return s.mapStorageWriteErrLocked(writeErr)
+		}
+		sinceSync += int64(buffered)
+		buffered = 0
+		if sinceSync >= stagedDiskSyncInterval {
+			sinceSync = 0
+			if syncErr := sf.Sync(); syncErr != nil {
+				return s.mapStorageWriteErrLocked(syncErr)
+			}
+		}
+		return nil
+	}
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", errors.Join(ErrTransferFailed, ctxErr)
 		}
-		n, readErr := io.LimitReader(body, size+1-total).Read(chunk)
+		remaining := size + 1 - total
+		dst := chunk[buffered:]
+		if int64(len(dst)) > remaining {
+			dst = dst[:remaining]
+		}
+		n, readErr := body.Read(dst)
 		if n > 0 {
 			stalled = 0
-			_, _ = hash.Write(chunk[:n])
-			if _, writeErr := sf.Write(chunk[:n]); writeErr != nil {
-				return "", s.mapStorageWriteErrLocked(writeErr)
-			}
+			buffered += n
 			total += int64(n)
-			sinceSync += int64(n)
-			if sinceSync >= stagedDiskSyncInterval {
-				sinceSync = 0
-				if syncErr := sf.Sync(); syncErr != nil {
-					return "", s.mapStorageWriteErrLocked(syncErr)
+			if total > size {
+				return "", ErrDigestMismatch
+			}
+			if buffered == len(chunk) {
+				if err := flushChunk(); err != nil {
+					return "", err
 				}
 			}
 		} else if readErr == nil {
@@ -235,9 +258,9 @@ func (s *Store) stageDiscStreamToTempLocked(
 			}
 			return "", errors.Join(ErrTransferFailed, readErr)
 		}
-		if total > size {
-			return "", ErrDigestMismatch
-		}
+	}
+	if err := flushChunk(); err != nil {
+		return "", err
 	}
 	if total < size {
 		return "", ErrTransferFailed
