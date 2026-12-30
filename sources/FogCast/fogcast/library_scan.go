@@ -5,10 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
@@ -565,85 +563,6 @@ func matchesConfiguredRoot(configured []catalog.Root, system protocol.System, cl
 		}
 	}
 	return false
-}
-
-// GamesFolderPlan is what one games folder holding many systems holds (see
-// systems.MatchFolders): the folder each system's games are in, and how many
-// files FES could not place.
-type GamesFolderPlan struct {
-	Root     string               `json:"root"`
-	Systems  []GamesFolderPlanned `json:"systems"`
-	Unplaced int                  `json:"unplaced"`
-	// LeftTypes names the commonest types among the unplaced files.
-	LeftTypes []string `json:"left_types"`
-	// TimedOut: the folder stopped answering, and the plan holds only what
-	// was read by then.
-	TimedOut bool `json:"timed_out,omitempty"`
-}
-
-// GamesFolderPlanned is one system's part of a GamesFolderPlan. Path is the
-// folder to add as that system's games folder; Loose says the games sit in
-// the root by a file type only that system reads.
-type GamesFolderPlanned struct {
-	System       protocol.System `json:"system"`
-	Path         string          `json:"path"`
-	RelPath      string          `json:"rel_path"`
-	GameCount    int             `json:"game_count"`
-	Loose        bool            `json:"loose"`
-	AlreadyAdded bool            `json:"already_added"`
-}
-
-// PlanFilesSeen is how many files the plan of root under way has seen, and
-// whether there is one.
-func (s *Service) PlanFilesSeen(root string) (int, bool) {
-	seen, ok := s.planFiles.Load(filepath.Clean(strings.TrimSpace(root)))
-	if !ok {
-		return 0, false
-	}
-	return int(seen.(*atomic.Int64).Load()), true
-}
-
-// PlanGamesFolder sorts one games folder into systems, by folder name and
-// then by file type, without changing anything. root must be an absolute
-// folder; the caller adds the planned folders as games folders.
-func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolderPlan, error) {
-	if err := ctx.Err(); err != nil {
-		return GamesFolderPlan{}, err
-	}
-	clean := filepath.Clean(strings.TrimSpace(root))
-	if clean == "" || !filepath.IsAbs(clean) || clean == "/" || blockprobe.Skips(clean) {
-		return GamesFolderPlan{}, canonicalError(protocol.CodeBadRequest, nil)
-	}
-	if info, err := os.Stat(clean); err != nil || !info.IsDir() {
-		return GamesFolderPlan{}, canonicalError(protocol.CodeSourceUnavailable, nil)
-	}
-	sorter := gameFileSorter()
-	seen := new(atomic.Int64)
-	s.planFiles.Store(clean, seen)
-	defer s.planFiles.CompareAndDelete(clean, seen)
-	index := (&systems.Indexer{Sorter: sorter, OnFiles: func(files int) { seen.Store(int64(files)) }}).Index(ctx, clean)
-	matches := sorter.MatchFolders(clean, index)
-	configured := s.libraryRootsSnapshot()
-	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(matches.Systems)), LeftTypes: []string{}, TimedOut: !index.Complete}
-	for _, left := range matches.Left {
-		out.Unplaced += left.Files
-		for _, ext := range left.Types {
-			if len(out.LeftTypes) < 3 && !slices.Contains(out.LeftTypes, ext) {
-				out.LeftTypes = append(out.LeftTypes, ext)
-			}
-		}
-	}
-	for _, m := range matches.Systems {
-		path := filepath.Join(clean, filepath.FromSlash(m.Path))
-		added := false
-		if info, err := os.Stat(path); err == nil {
-			added = matchesConfiguredRoot(configured, m.System, path, info)
-		}
-		out.Systems = append(out.Systems, GamesFolderPlanned{System: m.System, Path: path, RelPath: m.Path,
-			GameCount: m.Files, Loose: m.Loose, AlreadyAdded: added})
-	}
-	sort.SliceStable(out.Systems, func(i, j int) bool { return out.Systems[i].GameCount > out.Systems[j].GameCount })
-	return out, nil
 }
 
 // gameFileTypes is the systems FES sorts a games folder into, in the order

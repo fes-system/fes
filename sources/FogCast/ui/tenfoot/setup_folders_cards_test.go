@@ -18,6 +18,7 @@ func TestSetupGamesCardsKeepTheirTextInside(t *testing.T) {
 			"/api/v1/library/network-shares": `{"supported":true,"shares":[{"id":"a","server":"192.168.10.5","share":"Games","path":"/run/fogcast/shares/a","mounted":true}]}`,
 			"/api/v1/library/shares":         `{"servers":[{"name":"DEANOS-NAS-WITH-A-LONG-NAME","address":"192.168.10.5"},{"name":"PLEX","address":"192.168.10.9"},{"name":"BACKUP","address":"192.168.10.11"}]}`,
 			"/api/v1/library/usb-drives":     `{"drives":[{"id":"x","label":"SANDISK ULTRA FIT 128GB","present":true},{"id":"y","label":"KINGSTON","present":true}]}`,
+			"/api/v1/library/places":         `{"places":[],"offers":["/run/fogcast/shares/a"]}`,
 			"/api/v1/library/settings":       `{"libraries":[{"id":"l1","system":"psx","root":"/media/fat/games/PSX"}]}`,
 			"/api/v1/library/scan":           `{"generation":3,"roots":[{"system":"psx","state":"done","games":1234},{"system":"megadrive","state":"done","games":845},{"system":"snes","state":"done","games":712},{"system":"nes","state":"done","games":40}]}`,
 		}
@@ -70,7 +71,7 @@ func TestSetupGamesShowsWhyAFolderGaveNoGames(t *testing.T) {
 			"/api/v1/library/scan":           `{"generation":3,"roots":[]}`,
 			"/api/v1/library/browse": `{"path":"` + share + `","files":0,"usable":0,"folders":[{"name":"Amiga","path":"` + share + `/Amiga","files":3696,"usable":0},` +
 				`{"name":"Mixed","path":"` + share + `/Mixed","files":2052,"usable":1040},{"name":"NES","path":"` + share + `/NES","files":412,"usable":412,"more":true},{"name":"PS3","path":"` + share + `/PS3","files":7037,"usable":0,"no_core":"PlayStation 3"}]}`,
-			"/api/v1/library/folder-plan": `{"root":"` + share + `","systems":[],"unplaced":2648,"unknown":1048,"left_types":[".zip",".adf",".adz"]}`,
+			"/api/v1/library/places": `{"places":[{"path":"` + share + `","state":"ready","files":3696,"systems":[],"no_core":[],"left":[{"path":"Amiga","files":3696,"types":[".zip",".adf",".adz"]}]}],"offers":[]}`,
 		}
 		app := startFirstRunWithHost(t, host, t.TempDir(), size[0], size[1])
 		app.SetKitDisplay("fes-kit-native")
@@ -90,7 +91,7 @@ func TestSetupGamesShowsWhyAFolderGaveNoGames(t *testing.T) {
 			app.HandleCommand(CmdDown, time.Now())
 		}
 		app.HandleCommand(CmdSelect, time.Now())
-		snap = waitFor(t, app, "why nothing was added", func(s Snapshot) bool { return roomTextHas(s, "Nothing added:") })
+		snap = waitFor(t, app, "why nothing was added", func(s Snapshot) bool { return roomTextHas(s, "No games added:") })
 		writeHomeScreenshot(t, snap, "setup-folders-nothing-added")
 		var words []string
 		for _, op := range snap.Room.Frame.Ops {

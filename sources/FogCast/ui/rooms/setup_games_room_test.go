@@ -3,9 +3,9 @@ package rooms
 import (
 	"context"
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
@@ -13,7 +13,7 @@ import (
 )
 
 // fakeGamesPlaces is a kit host for the games step: folders, shares, USB
-// drives, browsing and one-folder sorting.
+// drives, browsing and games places.
 type fakeGamesPlaces struct {
 	fakeFolderServices
 	shares      hostclient.NetworkShares
@@ -24,15 +24,15 @@ type fakeGamesPlaces struct {
 	drives      []hostclient.USBGameDrive
 	used        []string
 	folders     map[string]hostclient.GamesFolderListing
-	plans       map[string]hostclient.GamesFolderPlan
-	planned     []string
+	// finds is what FES finds in a place, by path, once it has been asked
+	// for the places listingFor times; the scan is foundScan's then.
+	finds       map[string]hostclient.GamesPlace
+	foundScan   *hostclient.LibraryScanStatus
+	listingFor  int
+	placed      []string
+	places      hostclient.GamesPlaces
 	gotUsername string
 	gotPassword string
-	// slowPlan makes a plan wait until its request ends; planStopped
-	// is closed then.
-	slowPlan    bool
-	planFiles   int
-	planStopped chan struct{}
 }
 
 func (f *fakeGamesPlaces) ListNetworkShares(context.Context) (hostclient.NetworkShares, error) {
@@ -96,25 +96,39 @@ func (f *fakeGamesPlaces) BrowseGamesFolder(_ context.Context, path string) (hos
 	return listing, nil
 }
 
-func (f *fakeGamesPlaces) PlanGamesFolder(ctx context.Context, root string) (hostclient.GamesFolderPlan, error) {
-	f.mu.Lock()
-	f.planned = append(f.planned, root)
-	slow, plan := f.slowPlan, f.plans[root]
-	f.mu.Unlock()
-	if slow {
-		<-ctx.Done()
-		close(f.planStopped)
-		return hostclient.GamesFolderPlan{}, ctx.Err()
-	}
-	return plan, nil
-}
-
-// PlanFilesSeen counts up while the plan waits.
-func (f *fakeGamesPlaces) PlanFilesSeen(context.Context, string) (int, error) {
+func (f *fakeGamesPlaces) GamesPlaces(context.Context) (hostclient.GamesPlaces, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.planFiles += 1698
-	return f.planFiles, nil
+	out := hostclient.GamesPlaces{Places: append([]hostclient.GamesPlace{}, f.places.Places...), Offers: f.places.Offers}
+	for i, place := range out.Places {
+		if place.State != "listing" {
+			continue
+		}
+		if f.listingFor > 0 {
+			f.listingFor--
+			f.places.Places[i].Files += 1698
+			continue
+		}
+		found := f.finds[place.Path]
+		found.Path = place.Path
+		if found.State == "" {
+			found.State = "ready"
+		}
+		f.places.Places[i], out.Places[i] = found, found
+		if f.foundScan != nil {
+			f.scan = *f.foundScan
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeGamesPlaces) AddGamesPlace(_ context.Context, path string) (hostclient.GamesPlaces, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.placed = append(f.placed, path)
+	f.places.Places = append([]hostclient.GamesPlace{}, append(f.places.Places, hostclient.GamesPlace{Path: path, State: "listing", Files: 1698})...)
+	f.places.Offers = nil
+	return hostclient.GamesPlaces{Places: append([]hostclient.GamesPlace{}, f.places.Places...)}, nil
 }
 
 func gamesRoom(t *testing.T, svc Services) *Instance {
@@ -196,22 +210,25 @@ func TestSetupGamesPicksAShareFolderAndShowsWhatWasFound(t *testing.T) {
 				{Name: "Spectrum", Path: "/run/fogcast/shares/Games/Spectrum", Files: 220, Usable: 220},
 			}},
 		},
-		plans: map[string]hostclient.GamesFolderPlan{
-			"/run/fogcast/shares/Games": {Root: "/run/fogcast/shares/Games", Systems: []hostclient.GamesFolderPlanned{
-				{System: "nes", Path: "/run/fogcast/shares/Games/NES", GameCount: 412},
-				{System: "spectrum", Path: "/run/fogcast/shares/Games/Spectrum", GameCount: 220},
+		finds: map[string]hostclient.GamesPlace{
+			"/run/fogcast/shares/Games": {Files: 632, Systems: []hostclient.GamesPlaceSystem{
+				{System: "nes", Path: "NES", Files: 412, RootID: "nes"},
+				{System: "spectrum", Path: "Spectrum", Files: 220, RootID: "spectrum"},
 			}},
 		},
 	}
-	svc.saveScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{
+	svc.foundScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{
 		{System: "nes", State: "done", Games: 412},
 		{System: "spectrum", State: "done", Games: 220, Unrecognised: 3},
 	}}
 	r := gamesRoom(t, svc)
 	waitText(t, r, "NAS\n")
-	// Meanwhile a phone adds games through the games page.
+	// The library as it is once FES has added the systems it finds.
 	svc.mu.Lock()
-	svc.settings.Libraries = []hostclient.LibraryRoot{{ID: "phone", System: "spectrum", Root: "/media/fat/games/Spectrum"}}
+	svc.settings.Libraries = []hostclient.LibraryRoot{
+		{ID: "phone", System: "spectrum", Root: "/media/fat/games/Spectrum"},
+		{ID: "nes", System: "nes", Root: "/run/fogcast/shares/Games/NES"},
+	}
 	svc.mu.Unlock()
 	press(t, r, "up") // to the network share card
 	if d := r.Destination(); d.Set() {
@@ -228,21 +245,21 @@ func TestSetupGamesPicksAShareFolderAndShowsWhatWasFound(t *testing.T) {
 	press(t, r, "down")
 	press(t, r, "down")
 	press(t, r, "select")
-	text = waitText(t, r, "FES FOUND 632 GAMES")
-	for _, want := range []string{"412 games  ·  NAS › Games › NES\n", "Not sorted\n", "3 files FES couldn't place\n"} {
+	text = waitText(t, r, "FES FOUND 632 GAMES", "412 games  ·  NAS › Games › NES\n")
+	for _, want := range []string{"Not sorted\n", "3 files FES couldn't place\n"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("found screen missing %q:\n%s", want, text)
 		}
 	}
 	svc.mu.Lock()
-	saved := svc.savedRoots
+	saved, placed := svc.savedRoots, svc.placed
 	added := svc.added
 	svc.mu.Unlock()
 	if len(added) != 1 || added[0] != "192.168.10.5/Games" {
 		t.Fatalf("added shares = %v", added)
 	}
-	if len(saved) != 1 || len(saved[0]) != 3 || saved[0][0].Root != "/media/fat/games/Spectrum" || saved[0][1].Root != "/run/fogcast/shares/Games/NES" {
-		t.Fatalf("saved roots = %+v", saved)
+	if len(saved) != 0 || !slices.Equal(placed, []string{"/run/fogcast/shares/Games"}) {
+		t.Fatalf("places = %v, saved roots = %+v", placed, saved)
 	}
 	// The NES core is installed in the test presentations; a system with
 	// no installed core offers Get the missing systems.
@@ -378,13 +395,13 @@ func TestGamesScreenChangesOneFolder(t *testing.T) {
 	})
 	svc.mu.Lock()
 	saved := svc.savedRoots[0]
-	planned := svc.planned
+	placed := svc.placed
 	svc.mu.Unlock()
 	if len(saved) != 2 || saved[0].Root != "/media/fat/games/NES" || saved[1].ID != "psx" || saved[1].System != "psx" || saved[1].Root != "/run/fogcast/usb/u1/PSX" {
 		t.Fatalf("saved = %+v", saved)
 	}
-	if len(planned) != 0 {
-		t.Fatalf("a changed folder needs no plan, planned %v", planned)
+	if len(placed) != 0 {
+		t.Fatalf("a changed folder is no new place, got %v", placed)
 	}
 	stepUntil(t, r, func(Frame) bool {
 		for _, a := range r.TakeActions() {
@@ -400,13 +417,11 @@ func TestSetupGamesNamesASystemByItsFamily(t *testing.T) {
 	svc := &fakeGamesPlaces{
 		shares: hostclient.NetworkShares{Supported: false},
 		drives: []hostclient.USBGameDrive{{ID: "stick", Label: "SANDISK", Present: true}},
-		plans: map[string]hostclient.GamesFolderPlan{
-			"/run/fogcast/usb/stick": {Root: "/run/fogcast/usb/stick", Systems: []hostclient.GamesFolderPlanned{
-				{System: "zx81", Path: "/run/fogcast/usb/stick/ZX81", GameCount: 5},
-			}},
+		finds: map[string]hostclient.GamesPlace{
+			"/run/fogcast/usb/stick": {Files: 5, Systems: []hostclient.GamesPlaceSystem{{System: "zx81", Path: "ZX81", Files: 5}}},
 		},
 	}
-	svc.saveScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "zx81", State: "done", Games: 5}}}
+	svc.foundScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "zx81", State: "done", Games: 5}}}
 	// No ZX81 is installed yet (games come before systems), so the name
 	// comes from the catalog, which lists the TS1000 first; both are the
 	// ZX81 family.
@@ -432,54 +447,19 @@ func TestSetupGamesNamesASystemByItsFamily(t *testing.T) {
 	}
 }
 
-// Opening a folder while the one above it is still being sorted stops that
-// plan, and the folder opens: on a share the plan would hold it up.
-func TestSetupGamesOpensAFolderWhileThePlanAboveIsWaiting(t *testing.T) {
+// A big folder shows how many files FES has seen. B goes back to the cards
+// while FES carries on, and the button there returns to the progress.
+func TestSetupGamesFollowsABigFolderAndLeavesItRunning(t *testing.T) {
+	const share = "/run/fogcast/shares/NES"
 	svc := &fakeGamesPlaces{
-		shares:      hostclient.NetworkShares{Supported: true},
-		servers:     []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
-		shareNames:  map[string][]string{"192.168.10.5": {"Games"}},
-		slowPlan:    true,
-		planStopped: make(chan struct{}),
-		folders: map[string]hostclient.GamesFolderListing{
-			"/run/fogcast/shares/Games": {Path: "/run/fogcast/shares/Games", Folders: []hostclient.GamesFolder{
-				{Name: "NES", Path: "/run/fogcast/shares/Games/NES", Files: 412, Usable: 412},
-			}},
-			"/run/fogcast/shares/Games/NES": {Path: "/run/fogcast/shares/Games/NES", Folders: []hostclient.GamesFolder{
-				{Name: "Hacks", Path: "/run/fogcast/shares/Games/NES/Hacks", Files: 3, Usable: 3},
-			}},
-		},
+		shares:     hostclient.NetworkShares{Supported: true},
+		servers:    []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
+		shareNames: map[string][]string{"192.168.10.5": {"NES"}},
+		listingFor: 1 << 20,
+		finds:      map[string]hostclient.GamesPlace{share: {Files: 9000, Systems: []hostclient.GamesPlaceSystem{{System: "nes", Files: 9000}}}},
+		foundScan:  &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "nes", State: "done", Games: 9000}}},
 	}
-	r := gamesRoom(t, svc)
-	waitText(t, r, "NAS\n")
-	press(t, r, "up")
-	press(t, r, "select")
-	waitText(t, r, "SHARES ON NAS", "Games\n")
-	press(t, r, "select")
-	waitText(t, r, "PICK A FOLDER ON NAS", "NES\n")
-	press(t, r, "down")
-	press(t, r, "select") // Use this folder: the plan waits
-	waitText(t, r, "Looking through")
-	press(t, r, "up")
-	press(t, r, "select") // open NES
-	waitText(t, r, "Hacks\n")
-	select {
-	case <-svc.planStopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the plan of the folder above kept running")
-	}
-}
-
-// A big folder shows how many files FES has seen, and B stops it and stays
-// in the folder.
-func TestSetupGamesCountsABigFolderAndBStopsIt(t *testing.T) {
-	svc := &fakeGamesPlaces{
-		shares:      hostclient.NetworkShares{Supported: true},
-		servers:     []hostclient.ShareServer{{Name: "NAS", Address: "192.168.10.5"}},
-		shareNames:  map[string][]string{"192.168.10.5": {"NES"}},
-		slowPlan:    true,
-		planStopped: make(chan struct{}),
-	}
+	svc.scan = hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{{System: "nes", State: "done", Games: 3}}}
 	r := gamesRoom(t, svc)
 	waitText(t, r, "NAS\n")
 	press(t, r, "up")
@@ -487,15 +467,66 @@ func TestSetupGamesCountsABigFolderAndBStopsIt(t *testing.T) {
 	waitText(t, r, "SHARES ON NAS", "NES\n")
 	press(t, r, "select")
 	waitText(t, r, "PICK A FOLDER ON NAS")
-	press(t, r, "select") // Use this folder: the plan waits
-	waitText(t, r, "1,698 files so far", "B stops.")
+	press(t, r, "select") // Use this folder
+	waitText(t, r, "LOOKING THROUGH YOUR GAMES", "Finding the systems in NAS › NES…", "1,698 files so far")
 	waitText(t, r, "3,396 files so far")
 	press(t, r, "back")
-	waitText(t, r, "Stopped. Nothing was added.", "PICK A FOLDER ON NAS")
-	select {
-	case <-svc.planStopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the plan kept running")
+	waitText(t, r, "WHERE ARE YOUR GAMES?")
+	press(t, r, "down") // past the share just added
+	press(t, r, "down")
+	press(t, r, "select") // Continue
+	waitText(t, r, "LOOKING THROUGH YOUR GAMES")
+	svc.mu.Lock()
+	svc.listingFor = 0
+	svc.mu.Unlock()
+	waitText(t, r, "FES FOUND 9,000 GAMES")
+}
+
+// Folders picked one at a time that sit in one folder: the cards offer
+// that folder as a place.
+func TestSetupGamesOffersTheWholeFolder(t *testing.T) {
+	const share = "/run/fogcast/shares/a"
+	svc := &fakeGamesPlaces{
+		shares: hostclient.NetworkShares{Supported: true, Shares: []hostclient.NetworkShare{{ID: "a", Server: "192.168.10.5", Share: "Games", Path: share, Mounted: true}}},
+		places: hostclient.GamesPlaces{Offers: []string{share}},
+	}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "Use all of 192.168.10.5 › Games\n")
+	for range 3 {
+		r.Input("right")
+	}
+	press(t, r, "select")
+	stepUntil(t, r, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return slices.Equal(svc.placed, []string{share})
+	})
+	text := waitText(t, r, "There are no game files in", "WHERE ARE YOUR GAMES?")
+	if strings.Contains(text, "Use all of") {
+		t.Fatalf("still offered:\n%s", text)
+	}
+}
+
+// A share that stops answering part way keeps what FES found, and says so.
+func TestSetupGamesSaysThatAPlaceStoppedAnswering(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares: hostclient.NetworkShares{Supported: false},
+		drives: []hostclient.USBGameDrive{{ID: "stick", Label: "SANDISK", Present: true}},
+		finds: map[string]hostclient.GamesPlace{
+			"/run/fogcast/usb/stick": {State: "offline", Files: 5, Systems: []hostclient.GamesPlaceSystem{{System: "nes", Path: "NES", Files: 5}}},
+		},
+		foundScan: &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "nes", State: "done", Games: 5}}},
+	}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "SANDISK\n")
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "PICK A FOLDER ON SANDISK", "This folder is empty.")
+	press(t, r, "down")
+	press(t, r, "select")
+	text := waitText(t, r, "FES FOUND 5 GAMES")
+	if flat := strings.Join(strings.Fields(text), " "); !strings.Contains(flat, "SANDISK stopped answering part way; FES goes on when it is back.") {
+		t.Fatalf("found screen:\n%s", text)
 	}
 }
 
@@ -517,14 +548,14 @@ func TestSetupGamesSaysWhatItCannotUse(t *testing.T) {
 			}},
 			share + "/Amiga": {Path: share + "/Amiga", Files: 3696},
 		},
-		plans: map[string]hostclient.GamesFolderPlan{
-			share + "/Amiga": {Root: share + "/Amiga", Unplaced: 3696, LeftTypes: []string{".zip", ".adf", ".adz"}},
-			share: {Root: share, Unplaced: 3696, LeftTypes: []string{".zip", ".adf", ".adz"}, Systems: []hostclient.GamesFolderPlanned{
-				{System: "nes", Path: share + "/Mixed", GameCount: 40},
-			}},
+		finds: map[string]hostclient.GamesPlace{
+			share + "/Amiga": {Files: 3696, Left: []hostclient.GamesPlaceLeft{{Path: "", Files: 3696, Types: []string{".zip", ".adf", ".adz"}}}},
+			share: {Files: 3748, Systems: []hostclient.GamesPlaceSystem{{System: "nes", Path: "Mixed", Files: 40}},
+				Left:   []hostclient.GamesPlaceLeft{{Path: "Amiga", Files: 3696, Types: []string{".zip", ".adf", ".adz"}}, {Path: "NES", System: "nes", Files: 12, Types: []string{".7z"}}},
+				NoCore: []hostclient.GamesPlaceNoCore{{Path: "PS3", Name: "PlayStation 3"}}},
 		},
 	}
-	svc.saveScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "nes", State: "done", Games: 40}}}
+	svc.foundScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{System: "nes", State: "done", Games: 40}}}
 	r := gamesRoom(t, svc)
 	waitText(t, r, "NAS\n")
 	press(t, r, "up")
@@ -536,16 +567,10 @@ func TestSetupGamesSaysWhatItCannotUse(t *testing.T) {
 	waitText(t, r, "No folders here, 3,696 files.")
 	press(t, r, "down")
 	press(t, r, "select")
-	text := waitText(t, r, "Nothing added:")
+	text := waitText(t, r, "No games added:")
 	if flat := strings.Join(strings.Fields(text), " "); !strings.Contains(flat, "FES can't tell the system of 3,696 files (.zip, .adf, .adz) in NAS › Games › Amiga.") ||
 		!strings.Contains(flat, "ZIPs need a folder named for a system FES knows, like NES.") {
 		t.Fatalf("folder with no games:\n%s", text)
-	}
-	svc.mu.Lock()
-	saved := len(svc.savedRoots)
-	svc.mu.Unlock()
-	if saved != 0 {
-		t.Fatalf("saved %d times", saved)
 	}
 	press(t, r, "back")
 	waitText(t, r, "52 files")
@@ -553,7 +578,8 @@ func TestSetupGamesSaysWhatItCannotUse(t *testing.T) {
 	press(t, r, "down")
 	press(t, r, "select")
 	text = waitText(t, r, "FES FOUND 40 GAMES")
-	if flat := strings.Join(strings.Fields(text), " "); !strings.Contains(flat, "FES left out 3,696 files (.zip, .adf, .adz) in NAS › Games") {
+	if flat := strings.Join(strings.Fields(text), " "); !strings.Contains(flat, "FES left out 3,696 files (.zip, .adf, .adz) in NAS › Games: it can't tell their system. FES can't read .7z files for") ||
+		!strings.Contains(flat, "FES has no core yet for PlayStation 3.") {
 		t.Fatalf("found screen:\n%s", text)
 	}
 }

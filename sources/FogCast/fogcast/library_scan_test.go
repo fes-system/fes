@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -358,55 +357,6 @@ func TestAsyncScanCleanupDoesNotClearNewerGeneration(t *testing.T) {
 		t.Fatal("stale finishAsyncLibraryScanSuccess mutated active generation")
 	}
 	close(scanner.release)
-}
-
-// One games folder sorts into its systems' folders and loose files, and
-// marks a system's folder that is already a games folder.
-func TestPlanGamesFolderSortsOneFolder(t *testing.T) {
-	root := t.TempDir()
-	spectrumDir := filepath.Join(root, "Spectrum")
-	for rel, data := range map[string]string{"Spectrum/manic.tzx": "tzx", "SNES/mario.sfc": "sfc", "zelda.nes": "nes", "other.7z": "7z", "disk.unknown": "?"} {
-		path := filepath.Join(root, rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	service := newService(
-		Config{Libraries: []catalog.Root{{ID: "lib-spectrum", System: "spectrum", Path: spectrumDir}}, RequestTimeout: time.Second, UploadTimeout: 2 * time.Second},
-		Paths{Staging: t.TempDir()}, &fakeServiceCatalog{}, &blockingProgressScanner{}, &fakeServicePreparer{}, &fakeServiceClient{},
-	)
-	defer service.Close()
-	plan, err := service.PlanGamesFolder(context.Background(), root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[protocol.System]GamesFolderPlanned{}
-	for _, p := range plan.Systems {
-		got[p.System] = p
-	}
-	if p := got["spectrum"]; p.Path != spectrumDir || !p.AlreadyAdded || p.Loose {
-		t.Fatalf("spectrum = %+v (plan %+v)", p, plan)
-	}
-	if p := got["snes"]; p.Path != filepath.Join(root, "SNES") || p.AlreadyAdded {
-		t.Fatalf("snes = %+v", p)
-	}
-	if p := got["nes"]; p.Path != root || !p.Loose || p.GameCount != 1 {
-		t.Fatalf("nes = %+v", p)
-	}
-	if plan.Unplaced != 2 || !slices.Equal(plan.LeftTypes, []string{".7z", ".unknown"}) {
-		t.Fatalf("unplaced = %d, left types %v", plan.Unplaced, plan.LeftTypes)
-	}
-	for _, bad := range []string{"", "relative", "/"} {
-		if _, err := service.PlanGamesFolder(context.Background(), bad); err == nil {
-			t.Fatalf("root %q planned", bad)
-		}
-	}
-	if _, err := service.PlanGamesFolder(context.Background(), filepath.Join(root, "gone")); err == nil {
-		t.Fatal("missing folder planned")
-	}
 }
 
 // The library revision moves for a scan that adds, updates or newly loses

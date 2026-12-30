@@ -304,16 +304,16 @@ func (s roomServices) BrowseGamesFolder(ctx context.Context, path string) (hostc
 	return s.client.BrowseGamesFolder(ctx, path)
 }
 
-func (s roomServices) PlanFilesSeen(ctx context.Context, root string) (int, error) {
+func (s roomServices) GamesPlaces(ctx context.Context) (hostclient.GamesPlaces, error) {
 	if !s.hostFolderAPIAllowed() {
-		return 0, errNoHostClient
+		return hostclient.GamesPlaces{}, errNoHostClient
 	}
-	return s.client.PlanFilesSeen(ctx, root)
+	return s.client.GamesPlaces(ctx)
 }
 
-func (s roomServices) PlanGamesFolder(ctx context.Context, root string) (hostclient.GamesFolderPlan, error) {
+func (s roomServices) AddGamesPlace(ctx context.Context, path string) (hostclient.GamesPlaces, error) {
 	if !s.hostFolderAPIAllowed() {
-		return hostclient.GamesFolderPlan{}, errNoHostClient
+		return hostclient.GamesPlaces{}, errNoHostClient
 	}
-	return s.client.PlanGamesFolder(ctx, root)
+	return s.client.AddGamesPlace(ctx, path)
 }
