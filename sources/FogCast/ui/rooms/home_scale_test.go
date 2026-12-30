@@ -299,7 +299,7 @@ func TestHomeAtScale(t *testing.T) {
 		"async":     5100,  // 4086: a kit shelf of 150 cores, 85 with cartridges
 		"update":    6050,  // 4847
 		"draw":      12400, // 9921: a wall page drawn afresh
-		"on_input":  910,   // 728
+		"on_input":  1375,  // 1097: a page turn onto rows already read
 		"on_resume": 3400,  // 2704
 		"check":     40,    // 26
 	}

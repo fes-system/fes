@@ -189,7 +189,7 @@ func TestHomeFollowStopsWhenThePlayerPoints(t *testing.T) {
 	r.Hover(fmt.Sprintf("cover:%d", last))
 
 	svc.holdAfter(1) // the reread answers, every later window waits
-	svc.setLibrary(2, append(pageOfGames("c0", 0, 3), pageOfGames("c", 10, 60)...)...)
+	svc.setLibrary(2, append(pageOfGames("c0", 0, 70), pageOfGames("c", 10, 60)...)...)
 	stepHomeRetryUntil(t, r, func() bool { return r.Destination().Label == "Finding your game" })
 	r.Hover("cover:1")
 	if got := r.Destination().Label; got != "c000" {
@@ -257,8 +257,8 @@ func TestHomeFollowKeepsNothingPlayableUntilThePageArrives(t *testing.T) {
 	r.Hover(fmt.Sprintf("cover:%d", last))
 	want := r.Destination().Label
 
-	svc.holdAfter(2) // the reread and the look answer, the game's page waits
-	svc.setLibrary(2, append(pageOfGames("c0", 0, 3), pageOfGames("c", 10, 60)...)...)
+	svc.holdAfter(3) // the reread and two looks answer, the game's page waits
+	svc.setLibrary(2, append(pageOfGames("c0", 0, 70), pageOfGames("c", 10, 60)...)...)
 	stepHomeRetryUntil(t, r, func() bool { return r.Destination().Label == "Finding your game" })
 	stepHomeRetryFor(t, r, 10)
 	if got := r.Destination().Label; got != "Finding your game" {
