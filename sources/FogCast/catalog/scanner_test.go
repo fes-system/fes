@@ -21,6 +21,51 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
+// A zip of a WHDLoad game's files may hold more files than other zips, and
+// one that older software refused for that is looked at again.
+func TestScanTakesAWHDLoadZIPWithManyFiles(t *testing.T) {
+	ctx := context.Background()
+	root := Root{ID: "amiga", System: "amiga", Path: t.TempDir()}
+	pack := func(files int) []byte {
+		var out bytes.Buffer
+		w := zip.NewWriter(&out)
+		for i := range files {
+			name := fmt.Sprintf("Game/%d", i)
+			if i == 0 {
+				name = "Game/Game.Slave"
+			}
+			if _, err := w.Create(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	mustWriteScannerFile(t, filepath.Join(root.Path, "most.zip"), pack(maxWHDLoadZIPEntries))
+	mustWriteScannerFile(t, filepath.Join(root.Path, "over.zip"), pack(maxWHDLoadZIPEntries+1))
+	store := openScannerStore(t)
+	scan := func() {
+		t.Helper()
+		if _, err := (Scanner{Store: store}).Scan(ctx, []Root{root}); err != nil {
+			t.Fatal(err)
+		}
+		if game := scannerGameByPath(t, store, "most.zip"); game.State != SourceStateAvailable || game.Kind != SourceKindRaw {
+			t.Fatalf("most.zip = %+v", game)
+		}
+		if game := scannerGameByPath(t, store, "over.zip"); game.Reason != reasonZIPTooManyEntries {
+			t.Fatalf("over.zip = %+v", game)
+		}
+	}
+	scan()
+	if _, err := store.db.ExecContext(ctx, `UPDATE games SET source_kind = ?, source_state = ?, reason = ? WHERE relative_path = 'most.zip'`,
+		SourceKindZIP, SourceStateInvalid, reasonZIPTooManyEntries); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+}
+
 func TestScannerTraversesIncrementallyWithoutFollowingSymlinks(t *testing.T) {
 	ctx := context.Background()
 	rootPath := t.TempDir()

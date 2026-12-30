@@ -1,9 +1,12 @@
 """Kit families. Kits of one type are interchangeable.
 
-DE10-Nano kits are A and B. DE25-Nano kits are J8G (serial TRWU8J8G) and
-CBL (serial TRWU8CBL), and those that joined the pool by themselves
-(scripts/powerboat/kit_join.py), whose serial is NET and six digits of their
-network address. A receipt from any kit of the required type satisfies that type. DE10 and DE25 are not substitutes for each other.
+DE10-Nano kits are A and B. The DE25-Nano pool is the lab kits J8G
+(serial TRWU8J8G) and CBL (serial TRWU8CBL), plus any kits that joined
+by themselves (scripts/powerboat/kit_join.py), whose serial is NET and
+six hex digits of their network address. More joined kits can appear or
+leave; the live list is on Powerboat, not in this file. A receipt from
+any kit of the required type satisfies that type. DE10 and DE25 are not
+substitutes for each other.
 
 The HIL planner's ``kit_targets`` lists the type name and the historical
 individual names (A, B, D25) so readers that still match those strings keep

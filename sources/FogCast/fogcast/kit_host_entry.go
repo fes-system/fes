@@ -88,7 +88,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 				limit = max(limit, medium.MaxBytes)
 			}
 			if startsWHDLoad(pkg.Descriptor) {
-				limit = max(limit, protocol.MaxContentBytes)
+				limit = max(limit, romsource.MaxPackageBytes)
 			}
 			if limit == 0 {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)

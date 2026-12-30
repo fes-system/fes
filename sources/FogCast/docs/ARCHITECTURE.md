@@ -944,7 +944,8 @@ holds a 256 KiB image twice. A CD32's firmware is two files, its Kickstart and
 its extended ROM, which the host joins; they may lie in a BIOS
 folder of the CD32 or of the other Amigas. An Amiga with a hard disk and Kickstart 2.0 or
 newer also starts WHDLoad packages from its games folder: a `.lha`, a zip with
-one, or a zip of the game's files (one with a `.slave` in it). For these the
+one, or a zip of the game's files (one with a `.slave` in it). A package may be
+up to 128 MiB (`romsource.MaxPackageBytes`), not the 32 MiB of ordinary files. For these the
 host makes a small bootable hard disk image with the game, WHDLoad and the one
 Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
 WHDLoad and the Kickstart's `.RTB` table are the user's own and come from the
@@ -7273,7 +7274,12 @@ Stable and Nightly (Experimental holds test images only and is not offered;
 the same page turns the built-in `org.fes.experimental` source on or off. That
 source lists untested builds of single cores, ignores the update channel, and
 can't be removed; an installed core is updated only from the source it came
-from ([ADR 0017](../../../docs/adr/0017-experimental-cores-feed.md)). **Settings ›
+from ([ADR 0017](../../../docs/adr/0017-experimental-cores-feed.md)). Kit software
+and the OS image follow the channel by themselves (`launcherKitSoftware` and
+`launcherOSImage`, a check soon after start and then hourly). While
+`/media/fat/fogcast/pool-updates` exists (`kitdev.PoolUpdates`), neither checks,
+because only the test pool updates that kit; installing from Settings still works,
+and an OS image trial is still confirmed. **Settings ›
 Updates** fetches live catalog update counts asynchronously, supports queueing all
 ready compatible core, room, and theme updates via **Update all compatible**
 (with nothing queued yet it checks first, and the status line ends on what the

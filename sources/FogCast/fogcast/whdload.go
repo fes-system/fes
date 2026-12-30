@@ -1,9 +1,7 @@
 package fogcast
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -58,11 +56,8 @@ func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Pre
 	if err != nil {
 		return catalog.CoreMedia{}, err
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, prepared.Content.Size+1))
-	if err := errors.Join(err, reader.Close()); err != nil {
-		return catalog.CoreMedia{}, err
-	}
-	game, err := whdload.Open(bytes.NewReader(data), int64(len(data)))
+	defer reader.Close() // the image takes the game's files from it
+	game, err := whdload.Open(reader, prepared.Content.Size)
 	if err != nil {
 		return catalog.CoreMedia{}, whdloadError("This WHDLoad game can't be read: " + err.Error() + ".")
 	}
