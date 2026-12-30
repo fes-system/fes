@@ -144,6 +144,10 @@ module fes_sst1_p8 (
         else if (waiting && response) begin
             waiting <= 0;
             rows[row] <= 1;
+        end
+        // Reset and invalidation discard the entire row directory above.
+        // A coincident response can write RAM, but cannot publish a line.
+        if (waiting && response) begin
             present[row] <= previous | (16'd1 << slot[first][3:0]);
             cache[slot[first]] <= {address,data};
         end

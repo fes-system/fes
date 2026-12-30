@@ -182,10 +182,14 @@ module fes_sst1_raster (
     wire combine_pixel = tex.enable || tex.blend;
     wire sample_needed = state == SCAN && combine_pixel && &covered && !z_miss && z_pass;
     wire advance = !z_pending && (!wr_valid || !held);
-    wire fast = tex.enable && tex.paletted && tex.projected && tex.bilinear &&
+    // The texture shape is fixed throughout a draw. Decode it during
+    // setup so upload address selection cannot drive every plane enable.
+    logic fast_mode;
+    always_ff @(posedge clk) if (state == MULTIPLY)
+        fast_mode <= tex.enable && tex.paletted && tex.projected && tex.bilinear &&
                 tex.clamp_s && tex.clamp_t && !tex.blend && tex.level == 0 &&
-                tex.max_level == 0 && tex.aspect == 0 && tex.base[4:0] == 0 &&
-                (!sample_needed || projectable);
+                tex.max_level == 0 && tex.aspect == 0 && tex.base[4:0] == 0;
+    wire fast = fast_mode && (!sample_needed || projectable);
     wire pixel_ready = !z_miss && fast_ready &&
                        (fast || (!fast_busy && (!sample_needed || sampled)));
     // Passive taps. The feeder registers these before classifying stalls.
