@@ -21,9 +21,11 @@ type SurroundSnapshot struct {
 	// Paused is the pad button that ends the game's own pause ("l"), or empty.
 	Paused string
 	// Machine selects case art. Medium identifies inserted media, not drive activity.
-	Machine string
-	Medium  string
-	Drives  [3]desktopDrive
+	Machine              string
+	Medium               string
+	Drives               [3]desktopDrive
+	ProgrammingAvailable bool
+	Pad                  SurroundPad
 }
 
 // surroundShownLocked draws the surround while the machine has input on a

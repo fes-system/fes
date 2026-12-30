@@ -192,6 +192,9 @@ func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 		return s
 	}
 	s.Machine = a.surroundCaseLocked()
+	if s.Active {
+		s.Pad = a.surroundPadLocked(s.Machine)
+	}
 	if _, ok := desktopProfiles[s.Machine]; ok {
 		s.Drives = desktopDrives(a.session, s.Machine, a.directSystemLocked())
 	} else {
@@ -211,8 +214,15 @@ func (a *App) SetGuestKeyTap(tap func(context.Context, string, uint64, uint8, ui
 	a.guestKeyTap = tap
 }
 
-// GuestKeyboardAvailable lets a local controller reserve a menu gesture
-// only for a running machine with a playable keyboard.
+// PadMenuAvailable gates the native Select hold on the same live controls
+// as Home. A disk-only machine can have a picker without a guest keyboard.
+func (a *App) PadMenuAvailable() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.sessionKeypadLocked() && a.playingHardwareRoomAvailableLocked()
+}
+
+// GuestKeyboardAvailable reports a running machine with a playable keyboard.
 func (a *App) GuestKeyboardAvailable() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -282,7 +292,7 @@ func (a *App) handleGuestKeyboardLocked(cmd Command) {
 	case CmdBack, CmdHome, CmdLayoutCycle:
 		a.resumeRoomSessionLocked()
 		return
-	case CmdSortCycle:
+	case CmdSortCycle, CmdTab:
 		if a.guestKeyboard.Busy {
 			return
 		}

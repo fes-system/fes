@@ -155,3 +155,14 @@ func TestProgrammingKeysConcurrentSampling(t *testing.T) {
 		t.Fatalf("lost press: %x", seen)
 	}
 }
+
+func TestProgrammingXReachesGuest(t *testing.T) {
+	f, p, src := guestKeyFixture(t)
+	v := f.s.Status()
+	src.keys([8]byte{0, 0, 0x1b}, [8]byte{})
+	multiNext(t, p, "plain X")
+	_, pressed, _ := p.ProgrammingKeys(v.Identity.PackageID, v.Generation)
+	if pressed[1]&(1<<11) == 0 {
+		t.Fatal("guest lost X")
+	}
+}
