@@ -15,15 +15,19 @@ import (
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
+func partsStatus() protocol.Status {
+	id := strings.Repeat("a", 64)
+	c := expansion.PartsComposition{PackageID: id, Layout: expansion.AtariStVideoLayout, Parts: []expansion.PartSelection{{Role: "video", PartID: strings.Repeat("c", 64)}}, ShellSHA256: strings.Repeat("d", 64), PayloadSHA256: strings.Repeat("e", 64), PayloadSize: 40408}
+	c.ID, _ = expansion.PartsCompositionID(c.PackageID, c.Layout, c.Parts, c.PayloadSHA256)
+	return protocol.Status{State: protocol.StateActive, Development: true, CorePackage: &protocol.CorePackageStatus{PackageID: id, Generation: 7, ABI: protocol.RuntimeContract{ID: "fes.computer", Major: 1}, BuildID: strings.Repeat("b", 32), PersistenceMode: "volatile", ActiveInterfaces: []protocol.RuntimeInterface{{ID: "fes.video.fixed-720p60", Major: 1}}, PartsComposition: &c}}
+}
+
 func TestSTROMPartsClientUsesOrdinaryLibraryLoadAndRejectsMixedReceipts(t *testing.T) {
-	for _, name := range []string{"paired", "persistent disk", "persistent disk without parts", "bad disk revision", "read-only disk", "missing ROM", "wrong ABI", "foreign layout", "wrong identity", "persistent without disk", "persistent without disk or parts", "ROM-less parts endpoint"} {
+	for _, name := range []string{"paired", "persistent disk", "persistent disk without parts", "bad disk revision", "read-only disk", "missing ROM", "wrong ABI", "foreign layout", "wrong identity", "persistent without disk", "persistent without disk or parts"} {
 		t.Run(name, func(t *testing.T) {
-			status := libraryPartsStatus()
+			status := partsStatus()
 			value := status.CorePackage
-			value.ABI = protocol.RuntimeContract{ID: "fes.computer", Major: 1}
 			c := value.PartsComposition
-			c.Layout = expansion.AtariStVideoLayout
-			c.ID, _ = expansion.PartsCompositionID(c.PackageID, c.Layout, c.Parts, c.PayloadSHA256)
 			value.ROMLink = &corepackage.ROMLinkIdentity{ROMID: "atari-st-firmware", Role: "firmware", MapSHA256: strings.Repeat("a", 64), SourceSHA256: strings.Repeat("b", 64), SourceSize: 192 << 10, ProgrammedSHA256: strings.Repeat("f", 64), ProgrammedSize: 50000}
 			if name == "persistent disk" || name == "persistent disk without parts" || name == "bad disk revision" || name == "read-only disk" {
 				value.PersistenceMode = "persistent"
@@ -42,8 +46,7 @@ func TestSTROMPartsClientUsesOrdinaryLibraryLoadAndRejectsMixedReceipts(t *testi
 			case "wrong ABI":
 				value.ABI.ID = "fes.application"
 			case "foreign layout":
-				c.Layout = expansion.ColecoVideoLayout
-				c.ID, _ = expansion.PartsCompositionID(c.PackageID, c.Layout, c.Parts, c.PayloadSHA256)
+				c.Layout = "fes.other-video.parts/1"
 			case "wrong identity":
 				c.PayloadSHA256 = strings.Repeat("9", 64)
 			case "persistent without disk":
@@ -58,9 +61,6 @@ func TestSTROMPartsClientUsesOrdinaryLibraryLoadAndRejectsMixedReceipts(t *testi
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				want := "/v1/library/core/load"
-				if name == "ROM-less parts endpoint" {
-					want = "/v1/library/core/parts"
-				}
 				if r.URL.Path != want || r.Header.Get("X-FogCast-Package-ID") != value.PackageID {
 					t.Error("wrong ordinary library request", r.URL)
 				}
@@ -69,12 +69,7 @@ func TestSTROMPartsClientUsesOrdinaryLibraryLoadAndRejectsMixedReceipts(t *testi
 			defer server.Close()
 			base, _ := url.Parse(server.URL)
 			client := targetclient.NewClient(base, "secret", server.Client())
-			var err error
-			if name == "ROM-less parts endpoint" {
-				_, err = client.LoadLibraryPartsCore(context.Background(), 5, strings.NewReader("input"), value.PackageID)
-			} else {
-				_, err = client.LoadLibraryCore(context.Background(), 5, strings.NewReader("input"), value.PackageID)
-			}
+			_, err := client.LoadLibraryCore(context.Background(), 5, strings.NewReader("input"), value.PackageID)
 			if (err == nil) != (name == "paired" || name == "persistent disk" || name == "persistent disk without parts") || calls != 1 {
 				t.Fatalf("error=%v calls=%d", err, calls)
 			}

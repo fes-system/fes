@@ -5945,83 +5945,6 @@ host-side backoff refusal, not every possible Stop failure, and is not itself a
 hardware acceptance claim.
 
 
-## Developer video parts
-
-The separate developer parts path admits a format-2 `fes.coleco`
-`fes.application` 1.0 package, or a format-4 shell with exact 8 KiB firmware
-and 16 KiB cartridge ROMs, with optional `fes.expansion.coleco-bus` 2.0 and
-exactly one optional video marker: `fes.fabric.video.raster-rgb888` 1.0 selects
-`fes.coleco-video.parts/1`, while `fes.fabric.video.native-pixels` 1.0 selects
-`fes.coleco-native-video.parts/1`. Native version 1 fixes the source at
-256×192 TMS9918 palette indices; it requires a linked part to capture frames
-and generate output. The fabric markers have no GP capability bit. The shell
-keeps its fixed 720p video and declared audio/input interfaces, GP BUILD_ID and
-package identity. Both closed layouts require one video part; one Coleco bus-2
-expansion may also occupy its separate socket. Each asset binds the exact
-sealed shell package, payload hash and BUILD_ID. Admission rejects simultaneous
-source markers, raster/native part mixing and mismatched receipt layouts.
-
-From `sources/FogCast`, prepare the operator's selected parts offline:
-
-```sh
-go run ./cmd/fes-parts -package /absolute/path/shell.fcore \
-  -video /absolute/path/direct.fexp -out /absolute/path/parts.tar
-# Add -expansion /absolute/path/card.fexp to select a CPU expansion too.
-```
-
-The command creates a private file and prints its composition identity. It
-selects the layout from the sealed package marker and never contacts or claims
-a kit. The file contains canonical `parts.json`,
-`package.tar`, ascending `part-expansion.tar` when present, `part-video.tar`,
-and `linked.rbf`. The target recomputes all linked bytes and the typed
-composition identity; uploaded linked bytes are comparison evidence.
-
-POST the bounded file as `application/octet-stream` to
-`/v1/development/core/parts/inspect` for read-only native admission, then
-`/v1/development/core/parts` for activation with the existing kit lease. Both
-require the ordinary agent bearer credential. Neither accepts query paths or
-`X-FogCast-Package-ID` library context. Inspection reports the exact base
-descriptor and composition with `persistence_mode: volatile`, and leaves the
-active machine unchanged. Activation uses the existing coordinator and physical
-replacement lifecycle through local protocol-2 `load_parts_core`; inspection
-uses `inspect_parts_core`. Active status exposes `core_package.parts_composition`
-with layout, sorted role/part identities and programmed payload digest/size.
-
-Private part companions remain owned with their base publication. Restart
-adoption independently recomposes their bytes before recognizing an active
-parts tuple. Generation reconciliation compares the complete parts tuple, so a
-lost response cannot confirm a different video selection. The production CPU
-expansion route does not accept this transport.
-
-Both native and raster video use the factory catalog and household profile
-selection described below. A native shell has no built-in direct output:
-library Play must link a valid selected video part before target mutation.
-The [native Kit 2 diagnostic](../../../docs/validation/2026-10-03-native-video-parts-kit2.md)
-records exact developer Direct/Scanlines compositions, fresh video/audio
-captures and Stop/relaunch. It does not qualify native factory/profile selection
-or an appliance image.
-
-Library video selection uses the separate `/v1/library/core/parts` route with
-one exact `X-FogCast-Package-ID`, a bounded octet-stream body, bearer
-credential, existing kit lease and update exclusion. `LoadLibraryPartsCore`
-retains library context through the coordinator and adapter. The agent admits
-the selected parts independently, inspects the base core-data namespace even
-for a composed load, then sends local protocol-2 `load_parts_library_core`
-with the fixed core-data root. Native admission repeats the namespace check
-before programming. A durable namespace cannot be replaced by a candidate
-without its persistence contract. This closed Coleco parts lane remains
-volatile; its exact parts tuple, persistence mode and generation are checked
-on response reconciliation and retained on restart adoption. Developer routes
-continue to reject library headers and remain explicitly volatile.
-Host preference and availability selection is described in
-[Library video preferences](#library-video-preferences).
-
-Both layouts keep fixed 720p output. Native parts capture and buffer source
-frames; raster parts process the shell's timed pixels. Profile selection adds
-no runtime output-mode switching, CRT, overlay, audio processing or
-hot-reconfiguration capability. Host tests establish software coverage; hardware acceptance remains
-separate for exact shell, part, runtime and image artifacts.
-
 ## Library video preferences
 
 The household `[library].video_profile` setting accepts `direct` or `scanlines`
@@ -6039,8 +5962,8 @@ chunk store. Schema 17 adds a separate inventory with one part per exact
 `(shell_package_id, profile)`. Reimporting the same part/profile is idempotent;
 a different part at that mapping conflicts rather than replacing it. The
 profile is household metadata outside the immutable part manifest. Imports
-accept archives up to 32 MiB in total, require the matching closed native or
-raster video socket 1.0 and map,
+accept archives up to 32 MiB in total, require the `fes.fabric.video.raster-rgb888`
+socket 1.0 and its Atari ST map,
 validate archive identities, and fully compose against the installed sealed
 shell before storage. Reads recheck the archive, part identity and shell
 binding. Video imports do not enter CPU expansion inventory.
@@ -6053,47 +5976,39 @@ binding. Video imports do not enter CPU expansion inventory.
 
 `fogcast video-part-install direct|scanlines PATH` is the CLI for that import.
 It snapshots a regular `.fexp` within the same byte bound before opening HTTP.
-The local check accepts `fes.fabric.video.raster-rgb888` and
-`fes.fabric.video.native-pixels`; any other socket returns `BAD_REQUEST` and
-is not uploaded. The accepted bytes are posted as `application/octet-stream`
+The local check accepts only `fes.fabric.video.raster-rgb888`; any other
+socket returns `BAD_REQUEST` and is not uploaded. The accepted bytes are posted as `application/octet-stream`
 to `POST /api/v1/library/video-parts/{profile}`.
-`fogcast.ImportCoreVideoPart` reads the body again, requires one of those
-sockets, loads the installed sealed shell named by the archive, and composes
+`fogcast.ImportCoreVideoPart` reads the body again, requires that socket, loads the installed sealed shell named by the archive, and composes
 the part against that shell before `catalog.ImportCoreVideoPart` stores it.
-Storage still requires socket 1.0 and the matching closed native or raster
-map. A lost response is not replayed. Success requires the returned part
+Storage still requires socket 1.0 and the Atari ST map. A lost response is not replayed. Success requires the returned part
 identity, shell package and profile to match the snapshot.
 
 `fogcast/core_video.go` considers only parts for the entry's exact installed
-package and declared video socket. The closed Coleco shell contract admits
-format 2 or format 4 with exact 8 KiB firmware and 16 KiB cartridge ROMs, and
-rejects mixed markers and unsupported versions even without installed parts.
+package and declared video socket. The closed shell contract is the Atari ST's:
+format 3, `fes.computer`, a firmware ROM, the ST bus and one raster marker.
+Repeated markers and unsupported versions are rejected even without installed
+parts.
 If the preferred Scanlines profile is absent, selection uses an installed Direct
-part for that same shell. A native shell without that fallback rejects launch;
-it cannot launch its vacant base. A valid selected Scanlines part works without
-Direct installed, while selecting Direct requires its own matching part.
-Raster shells retain built-in Direct as their final missing-part fallback;
+part for that same shell. A valid selected Scanlines part works without
+Direct installed. The shell's built-in Direct is the final missing-part fallback;
 a core without a video socket uses its built-in output. An installed part selected by
 either preference or fallback must pass integrity and composition checks with
 the entry's selected CPU expansion; failure blocks launch before a target
 mutation. The read-only resolution reports preferred and effective profiles,
 part identity, built-in output, fallback reason and availability for each
-choice. When a native selection has no matching part, it reports
-`builtin: false`, omits `part_id`, and marks the effective choice unavailable
-with its reason. The library panel displays that unavailable output without
-claiming a built-in fallback. Absence of an installed part means unavailable, without asserting that
+choice. Absence of an installed part means unavailable, without asserting that
 the core has insufficient LUTs or routing capacity. Successful composition
 checks the part's actual changes against the exact frozen shell and its reserved
 region.
 
 Library launch uses the existing lifecycle admission and fully links the video
-part and optional Coleco bus-2 expansion before dispatch through the library
-parts route described above. The host recognizes the confirmed application ABI
-as `fpga_native` and binds the complete parts tuple, programmed digest and
-generation to the library session. The shell package, BUILD_ID, fixed video and
-audio/input contracts remain those of the sealed base. This selection path
-accepts the same two closed Coleco layouts as the developer path, including a
-format-4 layout with exact 8 KiB firmware and 16 KiB cartridge ROMs.
+part and optional CPU expansion before dispatch. The agent receives the parts
+beside the package and its firmware in the ROM-linked core load, recomposes them
+independently and sends local protocol-2 `load_rom_composed_core`. The host
+binds the complete parts tuple, programmed digest and generation to the library
+session. The shell package, BUILD_ID, fixed video and audio/input contracts
+remain those of the sealed base.
 
 ## Described-core persistent data
 

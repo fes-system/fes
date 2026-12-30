@@ -312,19 +312,6 @@ var zx81Socket = socketPolicy{Slot, Map, 1769, 32, 2806, cramHeight}
 
 // The v2 signal contract retains the v1 physical CRAM rectangle.
 var zx81SocketV2 = socketPolicy{Slot, MapV2, 1769, 32, 2806, cramHeight}
-var colecoSocket = socketPolicy{ColecoSlot, ColecoMap, 1769, 32, 2806, 1034}
-var colecoSocketV2 = socketPolicy{ColecoSlot, ColecoMapV2, 1769, 32, 2806, 1800}
-
-const colecoResponseBoundaryContract = "fes.coleco.response-boundary/4"
-
-type cramCoordinate struct {
-	x, y int
-}
-
-var colecoResponseBoundaryCoordinates = []cramCoordinate{
-	{x: 3332, y: 803},
-	{x: 3333, y: 802},
-}
 
 // apple2Sockets is the fes.apple2-bus.slots/1 shell layout: four sockets
 // stacked in placement columns 24-28 at rows 1-18, 21-38, 41-58 and 61-78.
@@ -360,10 +347,6 @@ func policyFor(slot, mapping string) (socketPolicy, error) {
 		return zx81Socket, nil
 	case slot == Slot && mapping == MapV2:
 		return zx81SocketV2, nil
-	case slot == ColecoSlot && mapping == ColecoMap:
-		return colecoSocket, nil
-	case slot == ColecoSlot && mapping == ColecoMapV2:
-		return colecoSocketV2, nil
 	default:
 		return socketPolicy{}, errors.New("unsupported expansion target, socket or version")
 	}
@@ -372,8 +355,6 @@ func policyFor(slot, mapping string) (socketPolicy, error) {
 func supportedSocketVersion(slot, mapping string, major int) bool {
 	return (slot == Slot && mapping == Map && major == 1) ||
 		(slot == Slot && mapping == MapV2 && major == 2) ||
-		(slot == ColecoSlot && mapping == ColecoMap && major == 1) ||
-		(slot == ColecoSlot && mapping == ColecoMapV2 && major == 2) ||
 		(slot == Apple2Slot && mapping == Apple2Map && major == 1) ||
 		(slot == SpectrumSlot && mapping == SpectrumMap && major == 1) ||
 		(slot == C64Slot && mapping == C64Map && major == 1) ||
@@ -417,10 +398,12 @@ func Link(shell, cart []byte) ([]byte, error) {
 
 // LinkContext is the cancellable expansion linker.
 func LinkContext(ctx context.Context, shell, cart []byte) ([]byte, error) {
-	return linkContextWithPolicy(ctx, shell, cart, zx81Socket, nil)
+	return linkContextWithPolicy(ctx, shell, cart, zx81Socket)
 }
 
-func linkContextWithPolicy(ctx context.Context, shell, cart []byte, policy socketPolicy, boundaryPatch *BoundaryPatch) ([]byte, error) {
+// linkContextWithPolicy overlays a socket that spans the whole CRAM height, as
+// both ZX81 maps do. Any other change is outside the socket.
+func linkContextWithPolicy(ctx context.Context, shell, cart []byte, policy socketPolicy) ([]byte, error) {
 	base, err := loadFramesContext(ctx, shell)
 	if err != nil {
 		return nil, fmt.Errorf("shell: %w", err)
@@ -432,59 +415,24 @@ func linkContextWithPolicy(ctx context.Context, shell, cart []byte, policy socke
 	if !bytes.Equal(base.header, addition.header) {
 		return nil, errors.New("cart changes shell ORAM/PRAM header")
 	}
-	patchBits := make(map[cramCoordinate]int)
-	if boundaryPatch != nil {
-		for _, patch := range boundaryPatch.Bits {
-			patchBits[cramCoordinate{x: patch.X, y: patch.Y}] = patch.Value
-		}
-	}
 	for x := 0; x < cramWidth; x++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		before := base.frames[x*frameBytes : (x+1)*frameBytes]
 		after := addition.frames[x*frameBytes : (x+1)*frameBytes]
-		if policy.y1 == cramHeight && policy.inside(x, 32) {
+		if policy.inside(x, 32) {
 			copy(before, after)
 			continue
 		}
 		if crcCompanionColumn(x) || bytes.Equal(before, after) {
 			continue
 		}
-		changed := false
 		for y := 32; y < cramHeight; y++ {
 			pos := frameBit(y)
-			mask := byte(1 << (pos % 8))
-			if (before[pos/8]^after[pos/8])&mask != 0 {
-				if policy.inside(x, y) {
-					before[pos/8] = (before[pos/8] &^ mask) | (after[pos/8] & mask)
-					changed = true
-					continue
-				}
-				coordinate := cramCoordinate{x: x, y: y}
-				declaredValue, allowed := patchBits[coordinate]
-				if !allowed {
-					return nil, fmt.Errorf("cart changes CRAM outside socket at %d,%d", x, y)
-				}
-				value := 0
-				if after[pos/8]&mask != 0 {
-					value = 1
-				}
-				if declaredValue != value {
-					return nil, fmt.Errorf("response boundary patch value differs from manifest at %d,%d", x, y)
-				}
-				before[pos/8] = (before[pos/8] &^ mask) | (after[pos/8] & mask)
-				delete(patchBits, coordinate)
-				changed = true
+			if (before[pos/8]^after[pos/8])&byte(1<<(pos%8)) != 0 {
+				return nil, fmt.Errorf("cart changes CRAM outside socket at %d,%d", x, y)
 			}
-		}
-		if changed {
-			refreshFrameChecksums(before, x)
-		}
-	}
-	if len(patchBits) != 0 {
-		for coordinate := range patchBits {
-			return nil, fmt.Errorf("declared response boundary patch did not change CRAM bit at %d,%d", coordinate.x, coordinate.y)
 		}
 	}
 	packed, err := compressContext(ctx, base.frames)

@@ -324,17 +324,6 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if inspection.Descriptor.Format == 5 {
 			return s.staticCoreLaunchSource(ctx, entry, inspection, data)
 		}
-		parts, err := s.composeVideoEntry(ctx, entry, inspection, data)
-		if err != nil {
-			return coreLoadSource{}, err
-		}
-		if parts != nil {
-			transport, err := parts.Write(ctx)
-			if err != nil {
-				return coreLoadSource{}, videoPartUnavailable()
-			}
-			return coreLoadSource{size: int64(len(transport)), body: bytes.NewReader(transport), entry: &entry, partsComposition: &parts.Composition}, nil
-		}
 		slots, err := s.composeSlotEntry(ctx, entry, inspection, data)
 		if err != nil {
 			return coreLoadSource{}, err

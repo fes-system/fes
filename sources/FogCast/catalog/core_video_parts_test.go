@@ -23,7 +23,7 @@ func catalogVideoAsset(t *testing.T, packageID string, payload byte) expansion.A
 	cart := bytes.Repeat([]byte{payload}, CoreMediaChunkBytes+5000)
 	asset, err := expansion.NewAsset(expansion.Manifest{
 		CartSHA256: fmt.Sprintf("%x", sha256.Sum256(cart)), CartSize: int64(len(cart)),
-		Device: expansion.Device, Format: 1, Map: expansion.ColecoVideoMap,
+		Device: expansion.Device, Format: 1, Map: expansion.AtariStVideoMap,
 		RecipeSHA256: strings.Repeat("b", 64), Revision: strings.Repeat("c", 40),
 		ShellBuildID: strings.Repeat("d", 32), ShellPackageID: packageID,
 		ShellSHA256: strings.Repeat("e", 64), Slot: expansion.VideoSlot, SlotMajor: 1,
@@ -78,13 +78,6 @@ func TestCoreVideoPartStoragePersistsWithoutCPUInventory(t *testing.T) {
 	directA := catalogVideoAsset(t, pkgA, 0x11)
 	scanlinesA := catalogVideoAsset(t, pkgA, 0x22)
 	directB := catalogVideoAsset(t, pkgB, 0x11)
-	manifest := directB.Manifest
-	manifest.Slot, manifest.Map = expansion.NativeVideoSlot, expansion.ColecoNativeVideoMap
-	var err error
-	directB, err = expansion.NewAsset(manifest, directB.Cart)
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := []CoreVideoPart{
 		{PartID: directA.ID, PackageID: pkgA, Profile: "direct"},
 		{PartID: scanlinesA.ID, PackageID: pkgA, Profile: "scanlines"},
@@ -215,7 +208,7 @@ func TestCoreVideoPartRejectsInvalidImports(t *testing.T) {
 		"ID":       func(asset *expansion.Asset, _ *string) { asset.ID = strings.Repeat("f", 64) },
 		"payload":  func(asset *expansion.Asset, _ *string) { asset.Cart[0] ^= 1 },
 		"manifest": func(asset *expansion.Asset, _ *string) { asset.ManifestBytes = append(asset.ManifestBytes, '\n') },
-		"socket":   func(asset *expansion.Asset, _ *string) { asset.Manifest.Map = expansion.ColecoMapV2 },
+		"socket":   func(asset *expansion.Asset, _ *string) { asset.Manifest.Map = expansion.AtariStMap },
 		"slot index": func(asset *expansion.Asset, _ *string) {
 			asset.Manifest.SlotIndex = 1
 		},

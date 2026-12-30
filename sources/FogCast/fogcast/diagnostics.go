@@ -32,9 +32,6 @@ func SafeTargetDiagnostic(remote *protocol.APIError) (message, phase string) {
 	}
 	switch remote.Code {
 	case protocol.CodeBadRequest:
-		if (remote.Phase == "request" || remote.Phase == "admission") && remote.Message == missingDirectVideoPartMessage {
-			return "Install a matching Direct video part for this core package before launch.", "admission"
-		}
 		if (remote.Phase == "request" || remote.Phase == "admission") && remote.Message == romAdmissionMessage {
 			return "Select a matching firmware or ROM file for this core package before launch.", "admission"
 		}

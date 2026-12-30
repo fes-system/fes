@@ -78,7 +78,7 @@ func TestSlotSocketsAreDisjoint(t *testing.T) {
 	if len(sockets) != 4 || sockets[0] != 2 || sockets[1] != 4 || sockets[2] != 5 || sockets[3] != 7 {
 		t.Fatalf("sockets = %v", sockets)
 	}
-	if SlotSockets(Slot, Map) != nil || SlotSockets(ColecoSlot, ColecoMapV2) != nil {
+	if SlotSockets(Slot, Map) != nil || SlotSockets(Slot, MapV2) != nil {
 		t.Fatal("single-socket maps must not report slot sockets")
 	}
 	for _, a := range sockets {
@@ -180,7 +180,7 @@ func TestComposeSlotsRejects(t *testing.T) {
 		t.Fatal("accepted a card for a different shell")
 	}
 	wrongBus := shell
-	wrongBus.Slot = ColecoSlot
+	wrongBus.Slot = Slot
 	if err := AdmitSlots(wrongBus, nil); err == nil {
 		t.Fatal("accepted a single-socket shell")
 	}
