@@ -468,7 +468,7 @@ func TestSetupGamesFollowsABigFolderAndLeavesItRunning(t *testing.T) {
 	press(t, r, "select")
 	waitText(t, r, "PICK A FOLDER ON NAS")
 	press(t, r, "select") // Use this folder
-	waitText(t, r, "LOOKING THROUGH YOUR GAMES", "Finding the systems in NAS › NES…", "1,698 files so far")
+	waitText(t, r, "LOOKING THROUGH YOUR GAMES", "Finding the systems in NAS › NES…", "1,698 files so far", "Continue\n")
 	waitText(t, r, "3,396 files so far")
 	press(t, r, "back")
 	waitText(t, r, "WHERE ARE YOUR GAMES?")
