@@ -353,6 +353,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 					if p.cfg.App != nil {
 						p.cfg.App.NoteInput(tenfoot.InputKeyboard, 0)
 						if edge.Usage == 0x45 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0 && p.cfg.App.ToggleRunningProgramming() {
+							p.kbRows = [9]uint16{}
 							p.kbArmed = false
 							break
 						}

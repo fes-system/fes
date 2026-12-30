@@ -268,3 +268,22 @@ func TestProgrammingHintSurvivesMouse(t *testing.T) {
 		t.Fatal("lost programming hint")
 	}
 }
+
+func TestProgrammingShortcutPhysicalSource(t *testing.T) {
+	_, app, _ := newSurroundKit(t, programmingSession("spectrum"))
+	programmingTestApp(app)
+	waitFor(t, app, "playing", func(s Snapshot) bool { return s.Surround.Active && app.coreOwnsPadInput() })
+	now := time.Now()
+	app.consumeSuppressedPlayKeyFrom(3, "ctrl", 0xe0, true)
+	app.consumeSuppressedPlayKeyFrom(4, "alt", 0xe2, true)
+	if app.playProgrammingShortcut(3, "f12") {
+		t.Fatal("combined different keyboards")
+	}
+	app.consumeSuppressedPlayKeyFrom(3, "alt", 0xe6, true)
+	for _, down := range []bool{true, true, false} {
+		if !app.handlePlayHIDScancode(3, "f12", hidKeyboardF12, down, now) {
+			t.Fatal("F12 escaped")
+		}
+	}
+	waitFor(t, app, "one toggle", func(s Snapshot) bool { return s.Programming.Machine == "spectrum" && app.coreOwnsPadInput() })
+}

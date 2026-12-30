@@ -53,6 +53,10 @@ func (a *App) programmingAvailableLocked() bool {
 func (a *App) ToggleRunningProgramming() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.toggleRunningProgrammingLocked()
+}
+
+func (a *App) toggleRunningProgrammingLocked() bool {
 	if a.roomDuringPlay || a.sessionDisplayBusy || a.displayShuttingDown || a.stopPhase == "stopping" || a.retryStopLock || !a.programmingAvailableLocked() {
 		return false
 	}

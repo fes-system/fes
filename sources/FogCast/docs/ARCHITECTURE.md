@@ -164,7 +164,15 @@ family artwork applies when there is no model-specific case. Changing
 a preference for the next launch leaves the current case alone. Artwork
 does not enable input, media controls or Programming mode.
 
-On DE25, `SetProgrammingKeyboard` connects the active CPU-HDMI viewport
+On DE25 Linux and FesOS, hold the button mapped to Select alone for one
+second to open the running controls or live disk picker. The Amiga surround
+shows the first player's mapped fire buttons. In the focused guest keyboard,
+Tab returns to media or setup and Esc resumes play. X is a guest key during
+play. Ctrl+Alt+F12 toggles the dock while playing when a programming picture
+is available. Plain F12 opens the menu. Linux evdev, SDL and FesOS route the
+chord, with the normal F12 action when the compositor lacks the dock.
+
+On DE25 FesOS, `SetProgrammingKeyboard` connects the active CPU-HDMI viewport
 and a local snapshot of accepted keyboard reports. The focused keyboard
 offers **Programming** with F or gamepad Y when both services and HID are
 available. Returning to play leaves the session plane shown with machine
