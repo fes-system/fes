@@ -7510,7 +7510,10 @@ release with the installed cores that run it (a core-package release's own
 last read it (`fogcast.Service.ArcadeCoreOf`, no file read per request), so
 each arcade set offers only its own core; else every core whose catalog
 `system` is the release's system) and remembers the core last picked per
-system in the room's store.
+system in the room's store. A scanned game's row carries `file_name` (the
+base name of its path in its games folder); when one game sits in two
+folders, so two of Game info's rows name the same core, each row adds its
+file name.
 
 ### Managed native pc386 recordings
 
