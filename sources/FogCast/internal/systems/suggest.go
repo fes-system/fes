@@ -2,7 +2,9 @@ package systems
 
 import (
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -19,36 +21,135 @@ type FolderMatch struct {
 	GameCount int
 }
 
+// extraFolderAliases are the names people and collections give a system's
+// folder. sameFolder ignores case, spaces, hyphens and a maker's name in
+// front, so one spelling of each is enough. A name with a slash is a folder
+// inside another.
 var extraFolderAliases = map[protocol.System][]string{
-	protocol.SystemMegaDrive:       {"Genesis", "MegaDrive", "MD"},
-	protocol.SystemSNES:            {"SNES", "SFC"},
-	protocol.SystemNES:             {"NES", "FC"},
-	protocol.SystemGameBoy:         {"GB", "GameBoy"},
-	protocol.SystemGameBoyColor:    {"GBC", "Game Boy Color"},
+	protocol.SystemMegaDrive:       {"Genesis", "MegaDrive", "MD", "Mega Drive Genesis"},
+	protocol.SystemSNES:            {"SNES", "SFC", "Super Nintendo", "Super NES", "Super Famicom", "Super Nintendo Entertainment System", "Super Nintendo Family Computer"},
+	protocol.SystemNES:             {"NES", "FC", "Famicom", "Nintendo Entertainment System", "Family Computer"},
+	protocol.SystemGameBoy:         {"GB", "GameBoy", "SGB", "Super Game Boy"},
+	protocol.SystemGameBoyColor:    {"GBC", "Game Boy Color", "GameBoyColour"},
 	protocol.SystemGBA:             {"GBA", "Game Boy Advance"},
-	protocol.NDSPlatform:           {"NDS"},
-	protocol.SystemSMS:             {"SMS", "MasterSystem"},
+	protocol.N64Platform:           {"N64", "Nintendo 64"},
+	protocol.NDSPlatform:           {"NDS", "Nintendo DS"},
+	protocol.SystemSMS:             {"SMS", "MasterSystem", "Master System Mark III", "Mark III"},
 	protocol.SystemGameGear:        {"GameGear", "GG"},
-	protocol.SystemPCE:             {"TGFX16", "PCE", "PC Engine"},
-	protocol.SystemAtari2600:       {"Atari2600", "A2600"},
-	protocol.SystemAtari7800:       {"Atari7800", "A7800"},
+	protocol.MegaCDPlatform:        {"Sega CD", "Mega CD", "Mega CD Sega CD", "MCD"},
+	protocol.Sega32XPlatform:       {"32X", "S32X", "Super 32X", "Mega 32X", "Genesis 32X", "Mega Drive 32X"},
+	protocol.SystemPCE:             {"TGFX16", "PCE", "PC Engine", "TurboGrafx 16", "TG16", "PC Engine TurboGrafx 16", "TurboGrafx"},
+	protocol.PceCDPlatform:         {"PC Engine CD", "PCE CD", "TurboGrafx CD", "TGFX16 CD", "PC Engine CD TurboGrafx CD", "PC Engine CD ROM", "TurboGrafx 16 CD", "TG16 CD", "TG CD", "PC Engine Duo", "Turbo Duo"},
+	protocol.NeoGeoPlatform:        {"NeoGeo", "Neo Geo AES", "Neo Geo MVS", "AES", "MVS"},
+	protocol.DreamcastPlatform:     {"Dreamcast"},
+	protocol.SystemAtari2600:       {"Atari2600", "A2600", "VCS", "2600"},
+	protocol.SystemAtari7800:       {"Atari7800", "A7800", "7800"},
 	protocol.SystemColecoVision:    {"ColecoVision", "Coleco"},
-	protocol.SystemSG1000:          {"SG-1000", "SG1000"},
+	protocol.SystemSG1000:          {"SG-1000"},
 	protocol.SystemAtariLynx:       {"AtariLynx", "Lynx"},
-	protocol.SystemWonderSwan:      {"WonderSwan", "WS"},
-	protocol.SystemWonderSwanColor: {"WonderSwan Color", "WSC"},
-	protocol.SystemIntellivision:   {"Intellivision"},
+	protocol.SystemWonderSwan:      {"WonderSwan", "WS", "WSwan"},
+	protocol.SystemWonderSwanColor: {"WonderSwan Color", "WSC", "WSwanC", "WonderSwan Colour"},
+	protocol.SystemIntellivision:   {"Intellivision", "INTV"},
+	"ngp":                          {"Neo Geo Pocket", "NGP", "Neo Geo Pocket Color", "NGPC"},
+	"psp":                          {"PSP", "PlayStation Portable"},
 	"saturn":                       {"Saturn"},
-	"psx":                          {"PSX", "PlayStation"},
-	"arcade":                       {"Arcade", "_Arcade"},
-	"zx81":                         {"ZX81", "ZX80", "TS1000", "TS1500", "Sinclair ZX81"},
-	"spectrum":                     {"Spectrum", "ZXSpectrum", "ZX Spectrum", "ZX-Spectrum"},
-	"atari-st":                     {"AtariST", "Atari ST", "ST"},
-	"c64":                          {"C64", "Commodore 64", "Commodore64"},
-	"pcxt":                         {"PCXT", "PC-XT", "PC XT", "DOS", "AO486"},
+	protocol.PsxPlatform:           {"PSX", "PlayStation", "PS1", "PlayStation 1", "PS One"},
+	"arcade":                       {"Arcade", "_Arcade", "MAME", "FBNeo", "Final Burn Neo", "FB Alpha", "CPS", "CPS1", "CPS2"},
+	"zx81":                         {"ZX81", "ZX80", "TS1000", "TS1500", "Timex/TS1000", "Timex/TS1500", "Sinclair/ZX81", "Sinclair/ZX80", "Sinclair/TS1000", "Sinclair/TS1500"},
+	"spectrum":                     {"Spectrum", "ZX Spectrum", "Sinclair/Spectrum", "Sinclair/ZX Spectrum", "ZX Spectrum 48K", "ZX Spectrum 128K"},
+	"atari-st":                     {"AtariST", "ST", "STE", "Atari ST STE"},
+	"c64":                          {"C64", "Commodore 64"},
+	"amiga":                        {"Amiga", "Minimig", "Amiga 500", "Amiga 1200", "Amiga OCS", "Amiga AGA"},
+	"amiga-cd32":                   {"Amiga CD32", "CD32"},
+	"pcxt":                         {"PCXT", "PC DOS", "MS-DOS", "DOS", "AO486", "PC XT", "IBM PC"},
 }
 
-var defaultComputerFamilies = []protocol.System{"zx81", "spectrum", "atari-st", "c64", "pcxt"}
+// noCoreFolders are the folder names of well-known systems that are too
+// large for FES's boards, by label. Collections hold them beside the systems
+// FES plays, and some of their file types (an .iso) are ones FES reads.
+var noCoreFolders = map[string][]string{
+	"PlayStation 2":    {"PS2", "PlayStation 2"},
+	"PlayStation 3":    {"PS3", "PlayStation 3"},
+	"PlayStation 4":    {"PS4", "PlayStation 4"},
+	"PlayStation Vita": {"PSVita", "PS Vita", "PlayStation Vita"},
+	"Nintendo 3DS":     {"3DS", "Nintendo 3DS"},
+	"GameCube":         {"GameCube", "GC", "NGC"},
+	"Wii":              {"Wii"},
+	"Wii U":            {"Wii U"},
+	"Switch":           {"Switch"},
+	"Xbox":             {"Xbox", "Microsoft Xbox"},
+	"Xbox 360":         {"Xbox 360", "Microsoft Xbox 360"},
+}
+
+// NoCoreSystem names the system a folder called name is for when it is a
+// well-known one that FES has no core for, and is "" otherwise.
+func NoCoreSystem(name string) string {
+	for label, folders := range noCoreFolders {
+		for _, folder := range folders {
+			if sameFolder(name, folder) {
+				return label
+			}
+		}
+	}
+	return ""
+}
+
+// setWords are words that collections add to a system's name ("Genesis ROMs",
+// "SNES (USA)").
+var setWords = []string{"roms", "romset", "games", "collection", "usa", "europe", "japan"}
+
+// makerPrefixes are the makers that collections put before a system's name
+// ("Sony PlayStation", "Nintendo - Game Boy").
+var makerPrefixes = []string{"nintendo", "sega", "sony", "atari", "commodore", "sinclair", "snk", "nec", "bandai", "mattel", "coleco"}
+
+// folderKey is a folder name in lower case without spaces and the marks
+// that spellings of one name differ in.
+func folderKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '-', '_', '.', ',', '&', '+', '(', ')', '[', ']':
+			return -1
+		}
+		return r
+	}, strings.ToLower(name))
+}
+
+// sameFolder reports whether a folder called name is the one alias names.
+func sameFolder(name, alias string) bool {
+	key, want := folderKey(name), folderKey(alias)
+	if key == "" || want == "" {
+		return false
+	}
+	if key == want {
+		return true
+	}
+	for _, maker := range makerPrefixes {
+		if rest, ok := strings.CutPrefix(key, maker); ok && rest == want {
+			return true
+		}
+	}
+	return false
+}
+
+// collectionFolders are the folders that hold a folder for each system.
+var collectionFolders = []string{"games", "roms"}
+
+var defaultComputerFamilies = []protocol.System{"zx81", "spectrum", "atari-st", "c64", "amiga", "pcxt"}
+
+// computerFamilyLabels names the computer families, which the platform table
+// does not list (their cores load their own media).
+var computerFamilyLabels = map[protocol.System]string{
+	"zx81": "ZX81", "spectrum": "ZX Spectrum", "atari-st": "Atari ST", "c64": "Commodore 64", "amiga": "Amiga", "pcxt": "PC/XT",
+}
+
+// Label is a system's display name ("Atari ST" for atari-st, "Master System"
+// for sms), or "" when the system is not known here.
+func Label(id protocol.System) string {
+	if row, ok := Lookup(id); ok && row.Label != "" {
+		return row.Label
+	}
+	return computerFamilyLabels[id]
+}
 
 // ComputerFamilies returns the ordered default computer-family system IDs for
 // games-folder suggestions.
@@ -140,33 +241,32 @@ func MatchExistingFolders(rootDir string, system protocol.System, extra []string
 	return matched
 }
 
+// listOnce keeps the listings of one search: every alias looks through the
+// same few folders.
+type listOnce map[string][]os.DirEntry
+
+func (l listOnce) ReadDir(dir string) ([]os.DirEntry, error) {
+	if entries, ok := l[dir]; ok {
+		return entries, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err == nil {
+		l[dir] = entries
+	}
+	return entries, err
+}
+
 // MatchSuggestedFolders inspects rootDir for existing immediate and nested
 // directories (including MiSTer-style games/<folder> layouts and caller-supplied
 // relative paths in extra) matching system case-insensitively, counting
 // matching game files up to maxCount.
 func MatchSuggestedFolders(rootDir string, system protocol.System, extra []string, extensions []string, maxCount int) []FolderMatch {
-	return matchSuggestedFolders(osFolders{}, rootDir, system, extra, extensions, maxCount)
-}
-
-// folderReader lists folders and looks up paths. PlanFolder passes one that
-// reads each folder once and stops waiting when its time runs out;
-// MatchSuggestedFolders reads the disk directly.
-type folderReader interface {
-	ReadDir(dir string) ([]os.DirEntry, error)
-	Stat(path string) (os.FileInfo, error)
-}
-
-type osFolders struct{}
-
-func (osFolders) ReadDir(dir string) ([]os.DirEntry, error) { return os.ReadDir(dir) }
-func (osFolders) Stat(path string) (os.FileInfo, error)     { return os.Stat(path) }
-
-func matchSuggestedFolders(fsys folderReader, rootDir string, system protocol.System, extra []string, extensions []string, maxCount int) []FolderMatch {
+	listed := listOnce{}
 	rootDir = strings.TrimSpace(rootDir)
 	if rootDir == "" {
 		return nil
 	}
-	rootInfo, err := fsys.Stat(rootDir)
+	rootInfo, err := os.Stat(rootDir)
 	if err != nil || !rootInfo.IsDir() {
 		return nil
 	}
@@ -183,32 +283,21 @@ func matchSuggestedFolders(fsys folderReader, rootDir string, system protocol.Sy
 	var seenInfos []os.FileInfo
 	seenPaths := make(map[string]struct{})
 	for _, segments := range candidates {
-		absPath, relPath, info, ok := resolveRelDirCaseInsensitive(fsys, rootDir, segments)
-		if !ok {
-			continue
-		}
-		cleanAbs := filepath.Clean(absPath)
-		if _, dup := seenPaths[cleanAbs]; dup {
-			continue
-		}
-		same := false
-		for _, prev := range seenInfos {
-			if os.SameFile(prev, info) {
-				same = true
-				break
+		for _, found := range resolveRelDirs(listed, rootDir, segments) {
+			if _, dup := seenPaths[found.path]; dup {
+				continue
 			}
+			if slices.ContainsFunc(seenInfos, func(prev os.FileInfo) bool { return os.SameFile(prev, found.info) }) {
+				continue
+			}
+			seenPaths[found.path] = struct{}{}
+			seenInfos = append(seenInfos, found.info)
+			matches = append(matches, FolderMatch{
+				Path:      found.path,
+				RelPath:   found.rel,
+				GameCount: countMatchingGames(listed, found.path, extSet, maxCount, 0),
+			})
 		}
-		if same {
-			continue
-		}
-		seenPaths[cleanAbs] = struct{}{}
-		seenInfos = append(seenInfos, info)
-		count := countMatchingGames(fsys, cleanAbs, extSet, maxCount, 0)
-		matches = append(matches, FolderMatch{
-			Path:      cleanAbs,
-			RelPath:   relPath,
-			GameCount: count,
-		})
 	}
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].GameCount != matches[j].GameCount {
@@ -239,11 +328,18 @@ func buildSuggestedRelCandidates(suggestions []string) [][]string {
 			continue
 		}
 		add(segs)
-		if len(segs) == 1 && !strings.EqualFold(segs[0], "games") {
-			add([]string{"games", segs[0]})
+		if isCollectionFolder(segs[0]) {
+			continue
+		}
+		for _, collection := range collectionFolders {
+			add(append([]string{collection}, segs...))
 		}
 	}
 	return out
+}
+
+func isCollectionFolder(name string) bool {
+	return slices.ContainsFunc(collectionFolders, func(c string) bool { return strings.EqualFold(c, name) })
 }
 
 func parseSafeRelSegments(raw string) ([]string, bool) {
@@ -273,40 +369,39 @@ func parseSafeRelSegments(raw string) ([]string, bool) {
 	return out, len(out) > 0
 }
 
-func resolveRelDirCaseInsensitive(fsys folderReader, rootDir string, segments []string) (string, string, os.FileInfo, bool) {
-	cur := rootDir
-	actualSegs := make([]string, 0, len(segments))
-	var lastInfo os.FileInfo
-	for _, seg := range segments {
-		entries, err := fsys.ReadDir(cur)
-		if err != nil {
-			return "", "", nil, false
-		}
-		var found string
-		for _, e := range entries {
-			if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {
+type relDir struct {
+	path, rel string
+	info      os.FileInfo
+}
+
+// resolveRelDirs lists the folders under rootDir that segments name, however
+// they are spelled (sameFolder): both "Neo Geo" and "NeoGeo" when both are
+// there. Links are not followed, and hidden folders don't count.
+func resolveRelDirs(listed listOnce, rootDir string, segments []string) []relDir {
+	dirs := []relDir{{path: filepath.Clean(rootDir)}}
+	for _, segment := range segments {
+		var next []relDir
+		for _, dir := range dirs {
+			entries, err := listed.ReadDir(dir.path)
+			if err != nil {
 				continue
 			}
-			if strings.EqualFold(e.Name(), seg) {
-				found = e.Name()
-				break
+			for _, e := range entries {
+				if e.Type()&os.ModeSymlink == 0 && e.IsDir() && !strings.HasPrefix(e.Name(), ".") && sameFolder(e.Name(), segment) {
+					next = append(next, relDir{path: filepath.Join(dir.path, e.Name()), rel: path.Join(dir.rel, e.Name())})
+				}
 			}
 		}
-		if found == "" {
-			return "", "", nil, false
-		}
-		cur = filepath.Join(cur, found)
-		info, err := fsys.Stat(cur)
-		if err != nil || !info.IsDir() {
-			return "", "", nil, false
-		}
-		lastInfo = info
-		actualSegs = append(actualSegs, found)
+		dirs = next
 	}
-	if lastInfo == nil {
-		return "", "", nil, false
+	out := dirs[:0]
+	for _, dir := range dirs {
+		if info, err := os.Stat(dir.path); err == nil && info.IsDir() {
+			dir.info = info
+			out = append(out, dir)
+		}
 	}
-	return cur, strings.Join(actualSegs, "/"), lastInfo, true
+	return out
 }
 
 func normalizeExtensions(extensions []string) map[string]struct{} {
@@ -330,11 +425,11 @@ func normalizeExtensions(extensions []string) map[string]struct{} {
 	return out
 }
 
-func countMatchingGames(fsys folderReader, dir string, extSet map[string]struct{}, maxCount, depth int) int {
+func countMatchingGames(listed listOnce, dir string, extSet map[string]struct{}, maxCount, depth int) int {
 	if maxCount <= 0 {
 		return 0
 	}
-	entries, err := fsys.ReadDir(dir)
+	entries, err := listed.ReadDir(dir)
 	if err != nil {
 		return 0
 	}
@@ -346,7 +441,7 @@ func countMatchingGames(fsys folderReader, dir string, extSet map[string]struct{
 		}
 		if e.IsDir() {
 			if depth < 2 {
-				count += countMatchingGames(fsys, filepath.Join(dir, name), extSet, maxCount-count, depth+1)
+				count += countMatchingGames(listed, filepath.Join(dir, name), extSet, maxCount-count, depth+1)
 				if count >= maxCount {
 					return maxCount
 				}

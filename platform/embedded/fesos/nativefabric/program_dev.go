@@ -55,7 +55,10 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	abi := protocol.RuntimeContract{ID: id.ABI, Major: id.Major, Minor: id.Minor}
 	hasGeom := hasProtocolInterface(ifaces, protocol.AtariStFloppyGeometryInterface().ID)
 	hasAtaPaged := hasProtocolInterface(ifaces, runtimeadmission.DE25AtaPagedInterfaceID)
-	adf := hasProtocolInterface(ifaces, protocol.PcFloppyAdfInterfaceID)
+	floppies := protocol.PcDisks
+	if hasProtocolInterface(ifaces, protocol.PcFloppyAdfInterfaceID) {
+		floppies = protocol.AdfDisks
+	}
 
 	var units []protocol.MediaUnitStatus
 	if id.ABI == runtimeadmission.DE25CoreV2ABIID && desc.Format == 6 && desc.Media != nil {
@@ -92,7 +95,7 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 		}
 	} else {
 		for _, c := range ifaces {
-			units = append(units, buildMediaUnitStatuses(c, abi, hasGeom, hasAtaPaged, adf, mediaUnits)...)
+			units = append(units, buildMediaUnitStatuses(c, abi, hasGeom, hasAtaPaged, floppies, mediaUnits)...)
 		}
 	}
 	sort.Slice(units, func(i, j int) bool { return units[i].Unit < units[j].Unit })
@@ -196,7 +199,7 @@ func (s *ProgramService) prShellPackageStatus() (*protocol.CorePackageStatus, bo
 	hasAtaPaged := hasProtocolInterface(cps.ActiveInterfaces, runtimeadmission.DE25AtaPagedInterfaceID)
 	for _, iface := range cps.ActiveInterfaces {
 		if iface.ID == cg.FesComputerInterfaceMediaAtaDiskID {
-			cps.MediaUnits = append(cps.MediaUnits, buildMediaUnitStatuses(iface, cps.ABI, false, hasAtaPaged, false, states)...)
+			cps.MediaUnits = append(cps.MediaUnits, buildMediaUnitStatuses(iface, cps.ABI, false, hasAtaPaged, protocol.PcDisks, states)...)
 		}
 	}
 	if disk.persistent && protocol.PersistentMediaStatusValid(cps) {
@@ -282,7 +285,7 @@ func persistentMediaStatus(st programMediaUnitState) *protocol.MediaDataStatus {
 func buildMediaUnitStatuses(
 	iface protocol.RuntimeInterface,
 	abi protocol.RuntimeContract,
-	hasSTGeom, hasAtaPaged, adf bool,
+	hasSTGeom, hasAtaPaged bool, floppies protocol.FloppyDisks,
 	states [cg.FesCoreMediaUnitCount]programMediaUnitState,
 ) []protocol.MediaUnitStatus {
 	unitState := func(u uint8) string {
@@ -418,7 +421,7 @@ func buildMediaUnitStatuses(
 		if abi.Minor < uint16(cg.FesComputerExtendedAbiMinor) {
 			return nil
 		}
-		minB, maxB := protocol.PcFloppyLimits(adf)
+		minB, maxB := protocol.PcFloppyLimits(floppies)
 		return []protocol.MediaUnitStatus{
 			{
 				Unit:        protocol.PcFloppyUnitA,
@@ -648,136 +651,6 @@ func (t controllableProgramTarget) LoadLibraryCore(ctx context.Context, size int
 	return t.loadUploaded(ctx, size, r, packageID, true, LibraryLaunchOptions{Persistent: true})
 }
 
-func readExactPartsBundle(ctx context.Context, size int64, r io.Reader) (corepackage.PartsBundle, *protocol.APIError) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if size < 1 || size > corepackage.MaxPartsArchiveSize || r == nil {
-		return corepackage.PartsBundle{}, &protocol.APIError{
-			Code:    protocol.CodeInvalidArchive,
-			Message: "invalid parts archive size",
-			Phase:   "admission",
-		}
-	}
-	data, err := readExactMedia(ctx, size, r)
-	if err != nil {
-		return corepackage.PartsBundle{}, &protocol.APIError{
-			Code:    protocol.CodeInvalidArchive,
-			Message: err.Error(),
-			Phase:   "admission",
-		}
-	}
-	bundle, err := corepackage.ReadPartsBundle(ctx, data)
-	if err != nil {
-		return corepackage.PartsBundle{}, &protocol.APIError{
-			Code:    protocol.CodeInvalidArchive,
-			Message: err.Error(),
-			Phase:   "admission",
-		}
-	}
-	return bundle, nil
-}
-
-func checkPartsBundleCompatibility(ctx context.Context, bundle corepackage.PartsBundle) (corepackage.Inspection, *protocol.APIError) {
-	archive, err := corepackage.RetainArchive(ctx, int64(len(bundle.Package)), bytes.NewReader(bundle.Package))
-	if err != nil {
-		return corepackage.Inspection{}, &protocol.APIError{
-			Code:    protocol.CodeInvalidArchive,
-			Message: err.Error(),
-			Phase:   "admission",
-		}
-	}
-	insp := archive.Inspection()
-	compat, err := runtimeadmission.NewDE25Compatibility()
-	if err != nil {
-		return corepackage.Inspection{}, &protocol.APIError{
-			Code:    protocol.CodeUnavailable,
-			Message: err.Error(),
-			Phase:   "compatibility",
-		}
-	}
-	if err := compat.CheckArchive(archive, insp.PackageID); err != nil {
-		return corepackage.Inspection{}, apiErrorFromAdmission(err)
-	}
-	return insp, nil
-}
-
-func (t programTarget) InspectPartsCore(ctx context.Context, size int64, r io.Reader) (protocol.PartsInspection, *protocol.APIError) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if t.service != nil {
-		releaseBulk := t.service.BeginBulkTransfer()
-		defer releaseBulk()
-	}
-	bundle, apiErr := readExactPartsBundle(ctx, size, r)
-	if apiErr != nil {
-		return protocol.PartsInspection{}, apiErr
-	}
-	insp, apiErr := checkPartsBundleCompatibility(ctx, bundle)
-	if apiErr != nil {
-		return protocol.PartsInspection{}, apiErr
-	}
-	return protocol.PartsInspection{
-		Core: protocol.CoreInspection{
-			PackageID:  insp.PackageID,
-			Descriptor: insp.Descriptor,
-			Compatible: true,
-		},
-		Composition:     bundle.Composition,
-		PersistenceMode: "volatile",
-	}, nil
-}
-
-func (t controllableProgramTarget) LoadPartsCore(ctx context.Context, size int64, r io.Reader) (protocol.Status, *protocol.APIError) {
-	return t.loadPartsUploaded(ctx, size, r, "")
-}
-
-func (t controllableProgramTarget) LoadLibraryPartsCore(ctx context.Context, size int64, r io.Reader, packageID string) (protocol.Status, *protocol.APIError) {
-	return t.loadPartsUploaded(ctx, size, r, packageID)
-}
-
-func (t controllableProgramTarget) loadPartsUploaded(ctx context.Context, size int64, r io.Reader, expectedPkgID string) (protocol.Status, *protocol.APIError) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if t.backend == nil || t.service == nil {
-		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
-	}
-	releaseBulk := t.service.BeginBulkTransfer()
-	defer releaseBulk()
-	if err := t.backend.lockOperation(ctx); err != nil {
-		return t.Status(), apiBusyOrLockError(err)
-	}
-	defer t.backend.operation.Unlock()
-	if t.backend.hasPendingLaunch() || t.backend.inputFault != nil {
-		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "native target is busy or input faulted"}
-	}
-	v := t.service.Status()
-	if v.Owner != t.owner || v.State != ProgramReady {
-		return t.Status(), &protocol.APIError{Code: protocol.CodeBusy, Message: "target is not idle"}
-	}
-	bundle, apiErr := readExactPartsBundle(ctx, size, r)
-	if apiErr != nil {
-		return t.Status(), apiErr
-	}
-	if expectedPkgID != "" && bundle.Composition.PackageID != expectedPkgID {
-		return t.Status(), &protocol.APIError{
-			Code:    protocol.CodeBadRequest,
-			Message: "uploaded parts package identity differs from X-FogCast-Package-ID",
-			Phase:   "admission",
-		}
-	}
-	if _, apiErr := checkPartsBundleCompatibility(ctx, bundle); apiErr != nil {
-		return t.Status(), apiErr
-	}
-	return t.Status(), &protocol.APIError{
-		Code:    protocol.CodeUnsupportedOperation,
-		Message: "parts composition is not supported on DE25",
-		Phase:   "compatibility",
-	}
-}
-
 func apiBusyOrLockError(err error) *protocol.APIError {
 	if errors.Is(err, ErrProgramBusy) {
 		return &protocol.APIError{Code: protocol.CodeBusy, Message: "another native operation is active"}
@@ -905,8 +778,8 @@ func (t controllableProgramTarget) InsertMedia(ctx context.Context, size int64, 
 	}
 	unit, _ := protocol.MediaUnit(st.CorePackage, binding.Unit)
 	if unit.Interface.ID == cg.FesComputerInterfaceMediaPcFloppyID {
-		if adf := protocol.PcFloppyUnitAdf(unit); !protocol.PcFloppyDriveReads(binding.Unit, size, adf) {
-			return st, protocol.PcFloppySizeError(binding.Unit, size, adf)
+		if disks := protocol.LiveFloppyDisks(st.CorePackage, unit); !protocol.PcFloppyDriveReads(binding.Unit, size, disks) {
+			return st, protocol.PcFloppySizeError(binding.Unit, size, disks)
 		}
 	}
 	if unit.Interface.ID == cg.FesComputerInterfaceMediaAtapiCdID {

@@ -50,7 +50,7 @@ class HilPlanTest(unittest.TestCase):
                          'NO_DEPLOY_CHANGE')
         self.assertEqual(planner.plan(['sources/misteross/tools/source_view_extra.py'], texts={})['decision'],
                          'FULL_IMAGE')
-        core = 'sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'
+        core = 'sources/misteross/cores/fes-pong/rtl/top.v'
         self.assertEqual(planner.plan([tool, core], texts={})['decision'],
                          planner.plan([core], texts={})['decision'])
 
@@ -133,6 +133,14 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual(result['rows'][0]['class'], 'none')
                 mixed = planner.plan([path, 'image/buildroot/config'], texts={})
                 self.assertEqual(mixed['decision'], 'FULL_IMAGE')
+
+    def test_native_capture_reader_is_kit_software_overlay(self):
+        planner = hil_module()
+        row = planner.classify_path('scripts/pc386_native_capture_reader.c')
+        self.assertEqual(row['class'], 'overlay')
+        self.assertEqual(row['component'], 'kit-go+host')
+        self.assertEqual(planner.plan(['scripts/pc386_native_capture_reader.c'], texts={})['decision'],
+                         'OVERLAY kit-go+host')
 
     def test_unknown_ds_fixture_script_still_requires_image_checks(self):
         plan = hil_module().plan(['scripts/de25_nds_fixture_alt.py'], texts={})
@@ -393,7 +401,6 @@ class HilPlanTest(unittest.TestCase):
             row = plan.classify_path(f'sources/FogCast/cmd/{command}/main.go')
             self.assertEqual(row['class'], 'none', command)
         # Optional standalone tools are not installed by the image or bundle.
-        self.assertEqual(plan.classify_path('sources/FogCast/cmd/fes-parts/main.go')['class'], 'none')
         self.assertEqual(plan.classify_path('sources/FogCast/cmd/fes-catalog-publish/main.go')['class'], 'none')
         self.assertEqual(plan.classify_path('sources/FogCast/internal/catalogpublish/publish.go')['class'], 'none')
 
@@ -478,53 +485,6 @@ class HilPlanTest(unittest.TestCase):
         components = set(json.loads(result.stdout)['components'])
         self.assertIn('core:ramtest', components)
         self.assertNotIn('core:ramtest-quartus', components)
-        # An expansion archive imports each remaining -oss producer, so the
-        # plan escalates them; their own rule still names the deployed core.
-        row = hil_module().classify_path('sources/misteross/scripts/build_fes_coleco_oss.py')
-        self.assertEqual(row['component'], 'core:coleco')
-        # The selected Coleco producer escalates through its video-part import,
-        # but its own rule must still name the deployed core.
-        row = hil_module().classify_path('sources/misteross/scripts/build_fes_coleco_socket_v2.py')
-        self.assertEqual(row['component'], 'core:coleco')
-
-    def test_expansion_archives_and_their_inputs_require_full_plan(self):
-        plan = hil_module()
-        scripts = 'sources/misteross/scripts/'
-        texts = plan.script_texts()
-        producers = (
-            'build_coleco_bus_diagnostic.py',
-            'build_coleco_sgm.py',
-        )
-        for name in producers:
-            with self.subTest(producer=name):
-                result = plan.plan([scripts + name], texts)
-                self.assertEqual(result['decision'], 'FULL_IMAGE')
-                self.assertEqual(result['rows'][0]['component'], 'expansion-archive')
-
-        for path in (
-            'cores/fes-coleco/expansions/diagnostic.v',
-            'cores/fes-coleco/expansions/sgm_ay.v',
-        ):
-            with self.subTest(source=path):
-                result = plan.plan(['sources/misteross/' + path], texts)
-                self.assertEqual(result['decision'], 'FULL_IMAGE')
-                self.assertIn(' <- ', result['rows'][0]['rule'])
-
-        toolchain_lock = 'sources/misteross/toolchain.lock'
-        lock_consumers = plan.expansion_input_consumers(toolchain_lock, texts)
-        self.assertEqual(
-            {row['path'] for row in lock_consumers},
-            {scripts + 'build_coleco_bus_diagnostic.py', scripts + 'build_coleco_sgm.py'},
-        )
-        result = plan.plan([toolchain_lock], texts)
-        self.assertEqual(result['decision'], 'FULL_IMAGE')
-        self.assertEqual(result['rows'][0]['component'], 'expansion-archive')
-        self.assertIn(' <- ' + scripts + 'build_coleco_bus_diagnostic.py',
-                      result['rows'][0]['rule'])
-
-        # An ordinary core producer and documentation must not match the new rules.
-        self.assertEqual(plan.classify_path(scripts + 'build_fes_ramtest_oss.py')['class'], 'overlay')
-        self.assertEqual(plan.classify_path('docs/hil-plan.md')['class'], 'none')
 
     def test_inventory_exposes_all_shared_package_consumers(self):
         planner = hil_module()
@@ -600,12 +560,6 @@ class HilPlanTest(unittest.TestCase):
         modules = plan.script_modules(texts)
         self.assertEqual([item for module in modules.values() for item in module.unresolved], [])
         imports = [('build_fes_menu_package', 'build_fes_menu'),
-                   ('build_fes_coleco_socket_dev', 'build_fes_coleco_oss'),
-                   ('build_fes_coleco_socket_v2', 'build_fes_coleco_oss'),
-                   ('build_fes_coleco_socket_v2', 'video_parts'),
-                   ('build_fes_coleco_socket_v2', 'native_video_parts'),
-                   ('build_fes_coleco_megacart', 'build_fes_coleco_oss'),
-                   ('build_fes_coleco_megacart', 'build_fes_coleco_socket_v2'),
                    ('build_fes_splash', 'build_fes_pong'),
                    ('build_fes_splash', 'fes_de10nano_evidence')]
         for importer, imported in imports:
@@ -658,9 +612,8 @@ class HilPlanTest(unittest.TestCase):
         plan = hil_module()
         texts = plan.script_texts()
         scripts = 'sources/misteross/scripts/'
-        # The splash imports build_fes_pong and fes_de10nano_evidence; a video-part
-        # producer imports build_fes_coleco_oss.
-        for name in ('build_fes_pong.py', 'fes_de10nano_evidence.py', 'build_fes_coleco_oss.py'):
+        # The splash imports build_fes_pong and fes_de10nano_evidence.
+        for name in ('build_fes_pong.py', 'fes_de10nano_evidence.py'):
             with self.subTest(script=name):
                 self.assertEqual(plan.plan([scripts + name], texts)['decision'], 'FULL_IMAGE')
         result = plan.plan([scripts + 'build_fes_menu.py'], texts)
@@ -721,9 +674,6 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(plan.plan([target], texts)['decision'], 'OVERLAY core:beta')
 
     def test_video_part_inputs_force_full_image(self):
-        result = run('classify', '--paths-file',
-                     self.path_file('sources/misteross/cores/fes-common/rtl/fes_video_part_direct.v'), '--json')
-        self.assertEqual(json.loads(result.stdout)['decision'], 'FULL_IMAGE')
         self.git_repo([])
         scripts = self.repo / 'sources/misteross/scripts'
         scripts.mkdir(parents=True)
@@ -924,14 +874,6 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(pcp5['kit_targets'], kit_names('DE25'))
         self.assertEqual(planner.plan([
             'sources/misteross/cores/fes-pcp5/sim/pcp5_tb.cpp'], texts={})['decision'], 'NO_DEPLOY_CHANGE')
-        for path in ('cores/fes-cdi/rtl/cdi_core.sv', 'boards/de25nano/cdi/cdi-clocks.sdc',
-                     'boards/de25nano/producers/build_cdi_package.py', 'boards/de25nano/shared-rtl/fes_cdi_core.sv'):
-            cdi = planner.plan(['sources/misteross/' + path], texts={})
-            self.assertEqual(cdi['decision'], 'OVERLAY core:de25-cdi', path)
-            self.assertEqual(cdi['kit_types'], ['DE25'])
-        for path in ('cores/fes-cdi/sim/cdi_main.cpp', 'boards/de25nano/cdi/sim.py', 'boards/de25nano/cdi/README.md'):
-            self.assertEqual(planner.plan(['sources/misteross/' + path], texts={})['decision'],
-                             'NO_DEPLOY_CHANGE', path)
         for de10_path, expected in (
                 ('sources/misteross/boards/fes-c64/producers/build_package.py', 'OVERLAY core:ALL'),
                 ('sources/misteross/cores/fes-nes/rtl/nes.sv', 'OVERLAY core:nes'),
@@ -1260,7 +1202,6 @@ class HilPlanTest(unittest.TestCase):
         required = {item['command'] for item in result['command_evidence']}
         self.assertTrue({'fes-boot', 'fes-kit-software', 'fes-kit-data'} <= required, required)
         self.assertNotIn('target-image-lock', required)
-        self.assertNotIn('fes-parts', {item['command'] for item in result['advisory_commands']})
         self.assertIn(path, result['go_graph_unverified'])
 
     def test_go_source_under_docs_or_testdata_is_not_assumed_documentation(self):
@@ -1289,7 +1230,7 @@ class HilPlanTest(unittest.TestCase):
                 self.assertEqual(result['decision'], 'COMMAND_EVIDENCE_REQUIRED')
                 self.assertIn(name, {item['command'] for item in result['command_evidence']})
                 self.assertNotEqual(result['deployment_decision'], 'FULL_IMAGE')
-        for name in ('fes-parts', 'fes-catalog-publish', 'fes-spectrum-disk', 'fes-spectrum-restore'):
+        for name in ('fes-catalog-publish', 'fes-spectrum-disk', 'fes-spectrum-restore'):
             with self.subTest(command=name):
                 path = f'sources/FogCast/cmd/{name}/main.go'
                 result = planner.plan([path], texts={}, go_graph_changes=[])

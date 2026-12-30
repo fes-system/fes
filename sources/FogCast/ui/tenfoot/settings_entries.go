@@ -385,7 +385,7 @@ func (a *App) saveSettingsLibrariesLocked() {
 	}
 	libraries := cloneLibraryRoots(a.settingsDraftLibraries)
 	a.settingsFoldersChanged = true
-	a.patchSettingsAndScanLocked(hostclient.LibrarySettingsPatch{Libraries: &libraries})
+	a.patchSettingsAndScanLocked(hostclient.LibrarySettingsPatch{Libraries: &libraries, ScanInBackground: true})
 }
 
 func (a *App) settingsOSKOpenLocked() bool {

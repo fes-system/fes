@@ -144,6 +144,9 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 	}
 
 	strideWords := CaptureStrideWords(frame.format)
+	if frame.format == FormatDirect {
+		base, strideWords = frame.pixels, frame.strideWords
+	}
 	w, h := frame.width, frame.height
 	rgb := make([]byte, w*h*3)
 
@@ -180,7 +183,7 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 				dst[x*3+1] = byte((g6 << 2) | (g6 >> 4))
 				dst[x*3+2] = byte((b5 << 3) | (b5 >> 2))
 			}
-		default: // FormatBGRX8888 ("fvc1")
+		default: // FormatBGRX8888 ("fvc1") and FormatDirect ("fvd1")
 			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), w)
 			for x := 0; x < w; x++ {
 				px := words[x]
@@ -253,4 +256,24 @@ func captureDisplayFrameRGB24(mapping Mapping, slot uint8, cropped bool, seq uin
 		MonotonicNS:   monoclock.NowNS(),
 		RGB24:         rgb,
 	}, nil
+}
+
+// stackNDSPanelsRGB24 rearranges a 512x192 side-by-side DS capture into a 256x384 stacked frame.
+func stackNDSPanelsRGB24(raw CapturedFrame) CapturedFrame {
+	const panelRow = NDSWidth * 3
+	srcStride := int(raw.Stride)
+	if int(raw.Width) != 2*NDSWidth || int(raw.Height) != NDSHeight || len(raw.RGB24) < srcStride*NDSHeight {
+		return raw
+	}
+	stacked := make([]byte, panelRow*2*NDSHeight)
+	for y := 0; y < NDSHeight; y++ {
+		copy(stacked[y*panelRow:(y+1)*panelRow], raw.RGB24[y*srcStride:y*srcStride+panelRow])
+		copy(stacked[(y+NDSHeight)*panelRow:(y+NDSHeight+1)*panelRow], raw.RGB24[y*srcStride+panelRow:y*srcStride+2*panelRow])
+	}
+	out := raw
+	out.Width = NDSWidth
+	out.Height = 2 * NDSHeight
+	out.Stride = panelRow
+	out.RGB24 = stacked
+	return out
 }

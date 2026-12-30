@@ -603,6 +603,8 @@ public:
 	Floppy floppies[2];
 	// fes.media.pc-floppy-adf: both drives take the Amiga geometry alone.
 	bool floppy_adf = false;
+	// fes.media.pc-floppy-tracks: and raw tracks.
+	bool floppy_tracks = false;
 
 	unsigned verify_reads = 1;
 	bool ata_paged = false;
@@ -758,6 +760,7 @@ private:
 			for (const auto& format : formats)
 				known |= !floppy_adf && format[0] == w[2] && format[1] == w[3] && format[2] == arg;
 			known |= floppy_adf && w[2] == 80 && w[3] == 2 && arg == 11;
+			known |= floppy_tracks && w[2] == 84 && w[3] == 2 && arg == 32;
 			bad = !known || w[2] * w[3] * arg != (w[0] | std::uint64_t(w[1]) << 16);
 		}
 		if (word == 7) bad = arg & ~1u;

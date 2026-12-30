@@ -49,7 +49,7 @@ readiness and recorded play history use separate labels or shapes.
 
 | State | Meaning and Confirm outcome |
 | --- | --- |
-| Checking | Requirements are resolving. Acknowledge Confirm; never queue a launch for a later selection. |
+| Checking | Requirements are resolving. Acknowledge Confirm and carry it out once the item is checked, only while it is still selected; never for a later selection. |
 | Ready | The current setup can launch the selected option. Confirm plays. |
 | Needs a choice | More than one viable edition exists. Choose explicitly and retain a valid preference. |
 | Unavailable | Explain the concrete requirement and supported remedy. A missing Coleco BIOS can open its import picker; other blocks retain Details and Back. |

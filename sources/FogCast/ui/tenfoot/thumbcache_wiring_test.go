@@ -192,6 +192,11 @@ func TestCatalogFolderOnboardingWiringAndPairedIsolation(t *testing.T) {
 				settings.Libraries = *patch.Libraries
 			}
 			if patch.AddLibrary != nil {
+				if !patch.ScanInBackground {
+					http.Error(w, "the answer would wait for the whole scan", http.StatusBadRequest)
+					mu.Unlock()
+					return
+				}
 				settings.Libraries = append(settings.Libraries, hostclient.LibraryRoot{
 					ID:     fmt.Sprintf("%s-%d", patch.AddLibrary.System, len(settings.Libraries)+1),
 					System: patch.AddLibrary.System,

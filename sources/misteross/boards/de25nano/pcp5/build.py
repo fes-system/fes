@@ -4,7 +4,7 @@
 The board is fit_boot.py's lean AT motherboard: the standard DE25 pc386 board
 (../pc386/build.py) with the 486DX's CPU and physical read cache replaced by
 the P5 (cores/fes-pcp5), the EMS board stubbed (lean.py), at
-the package's machine clock (clocks.PACKAGE_PROFILE: C0 = 43, 72.868217 MHz,
+the package's machine clock (clocks.PACKAGE_PROFILE: C0=41, 76.422764 MHz,
 with the high-clock RTL). Everything else
 is pc386's: the HPS DDR window, native capture, firmware, response FIFO storage,
 SDC and synchronizer assignments, staged by the same derivations. The
@@ -153,7 +153,7 @@ def component_files(sources, model=None):
                                      derivations=derivations)
 
     with clocks.select(pc, PROFILE), patch.object(pc, "machine_netlist", netlist):
-        files, derived = pc.component_files(sources, AT_MODEL)
+        files, derived = pc.component_files(sources, AT_MODEL, mlab_to_m20k=False)
     files, derived = fit_boot.add_core(files, derived, core, derivations, classification=CLASSIFICATION)
     derived["pc386_system.v"].update(model=MODEL, clock_profile=PROFILE,
                                      engine_sources_sha256={name: fit_shell.sha(data) for name, data in core.items()},

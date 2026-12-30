@@ -39,7 +39,11 @@ public:
 	std::uint32_t adc_lo = 0x80808080u;
 	std::uint32_t adc_hi = 0x80808080u;
 	std::uint32_t cfg = 0;
+	std::uint32_t sec_key = 0;
 	bool supports_step15 = true;
+	bool supports_step20 = true;
+	bool supports_step21 = true;
+	bool supports_sec5881 = true;
 	bool fail_backup_write = false;
 	std::uint32_t eep_ctrl = 0;
 	std::uint32_t eep_wdata = 0;
@@ -108,7 +112,14 @@ private:
 		case FesDe25Model3LoaderInputSysB1Offset: return sys_b1;
 		case FesDe25Model3LoaderInputAdcLoOffset: return adc_lo;
 		case FesDe25Model3LoaderInputAdcHiOffset: return adc_hi;
-		case FesDe25Model3LoaderCfgOffset: return supports_step15 ? cfg : 0u;
+		case FesDe25Model3LoaderCfgOffset: {
+			const std::uint32_t mask = (supports_step15 ? FesDe25Model3LoaderCfgStep15 : 0u) |
+				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u) |
+				(supports_step21 ? FesDe25Model3LoaderCfgStep21 : 0u);
+			return cfg & mask;
+		}
+		case FesDe25Model3LoaderSecKeyOffset:
+			return supports_sec5881 ? sec_key : 0u;
 		case FesDe25Model3LoaderEepDataOffset: return eeprom[eep_ctrl & 0x3Fu];
 		default: return 0;
 		}
@@ -134,7 +145,16 @@ private:
 		case FesDe25Model3LoaderInputSysB1Offset: sys_b1 = v; break;
 		case FesDe25Model3LoaderInputAdcLoOffset: adc_lo = v; break;
 		case FesDe25Model3LoaderInputAdcHiOffset: adc_hi = v; break;
-		case FesDe25Model3LoaderCfgOffset: cfg = supports_step15 ? (v & FesDe25Model3LoaderCfgStep15) : 0u; break;
+		case FesDe25Model3LoaderCfgOffset: {
+			const std::uint32_t mask = (supports_step15 ? FesDe25Model3LoaderCfgStep15 : 0u) |
+				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u) |
+				(supports_step21 ? FesDe25Model3LoaderCfgStep21 : 0u);
+			cfg = v & mask;
+			break;
+		}
+		case FesDe25Model3LoaderSecKeyOffset:
+			if (supports_sec5881) sec_key = v;
+			break;
 		case FesDe25Model3LoaderEepDataOffset: eep_wdata = v & 0xFFFFu; break;
 		case FesDe25Model3LoaderEepCtrlOffset:
 			eep_ctrl = v;
@@ -286,7 +306,22 @@ int main()
 		assert(h.stepping == FesDe25Model3LoaderStepping15);
 		assert(h.input_mode == FesDe25Model3LoaderInputModeSoccer);
 
-		WriteLE32(hdr.data() + 36, 2u);
+		WriteLE32(hdr.data() + 36, FesDe25Model3LoaderStepping20);
+		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		assert(h.stepping == FesDe25Model3LoaderStepping20);
+
+		WriteLE32(hdr.data() + 36, FesDe25Model3LoaderStepping21);
+		WriteLE32(hdr.data() + 40, 0x29222AC8u);
+		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		assert(h.stepping == FesDe25Model3LoaderStepping21);
+		assert(h.encryption_key == 0x29222AC8u);
+
+		hdr[44] = 1u;
+		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		hdr[44] = 0u;
+		WriteLE32(hdr.data() + 40, 0u);
+
+		WriteLE32(hdr.data() + 36, 4u);
 		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 
 		// Step 1.5 stream against core supporting 0xA8 succeeds and latches bit 0.
@@ -311,9 +346,78 @@ int main()
 		// Step 1.5 stream against Step 1.0-only core (CFG reads back 0) fails cleanly.
 		FakeModel3Bridge bridge_old;
 		bridge_old.supports_step15 = false;
+		bridge_old.supports_step20 = false;
 		De25Model3Loader loader_old(bridge_old, clock);
 		assert(!loader_old.LoadImage(s15_img, 500).ok());
 
+		// Step 2.0 stream against Step 2.0-capable core latches bit 1; Step 1.5-only core fails cleanly.
+		const std::string s20_path = s15_dir + "/vs2.fesm3";
+		std::vector<std::uint8_t> s20(s15);
+		WriteLE32(s20.data() + 36, FesDe25Model3LoaderStepping20);
+		const int fd20 = open(s20_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		assert(fd20 >= 0);
+		assert(write(fd20, s20.data(), s20.size()) == static_cast<ssize_t>(s20.size()));
+		close(fd20);
+		De25Model3Image s20_img;
+		assert(s20_img.Open(s20_path).ok());
+		assert(loader_ok.LoadImage(s20_img, 500).ok());
+		assert(bridge_ok.cfg == FesDe25Model3LoaderCfgStep20);
+		FakeModel3Bridge bridge_s15_only;
+		bridge_s15_only.supports_step20 = false;
+		De25Model3Loader loader_s15_only(bridge_s15_only, clock);
+		assert(!loader_s15_only.LoadImage(s20_img, 500).ok());
+
+		// Step 2.1 + 315-5881 security key latch, Security RAM clear, refusal, and key clear.
+		const std::string s21_path = s15_dir + "/vs2v991.fesm3";
+		std::vector<std::uint8_t> s21(s15);
+		WriteLE32(s21.data() + 36, FesDe25Model3LoaderStepping21);
+		WriteLE32(s21.data() + 40, 0x29234E96u);
+		const int fd21 = open(s21_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		assert(fd21 >= 0);
+		assert(write(fd21, s21.data(), s21.size()) == static_cast<ssize_t>(s21.size()));
+		close(fd21);
+		De25Model3Image s21_img;
+		assert(s21_img.Open(s21_path).ok());
+
+		// Populate Backup RAM, Security RAM, and sentinel past Security RAM.
+		constexpr auto sec_base = FesDe25Model3LoaderSecurityRamOffset;
+		constexpr auto sec_size = FesDe25Model3LoaderSecurityRamBytes;
+		bridge_ok.bank_b[FesDe25Model3LoaderBackupRamOffset] = 0x13579BDFu;
+		bridge_ok.bank_b[sec_base] = 0xDEADBEEFu;
+		bridge_ok.bank_b[sec_base + sec_size - 4] = 0xCAFEBABEu;
+		bridge_ok.bank_b[sec_base + sec_size] = 0x55AA55AAu;
+		Model3Persistence s21_save;
+		s21_save.has_backup_ram = true;
+		s21_save.backup_ram[0] = 0x42u;
+		assert(loader_ok.LoadImage(s21_img, 500, &s21_save).ok());
+		assert(bridge_ok.cfg == FesDe25Model3LoaderCfgStep21);
+		assert(bridge_ok.sec_key == 0x29234E96u);
+		assert((bridge_ok.bank_b.at(FesDe25Model3LoaderBackupRamOffset) & 0xFFu) == 0x42u);
+		for (std::uint32_t off = 0; off < sec_size; off += 4)
+			assert(bridge_ok.bank_b.at(sec_base + off) == 0u);
+		assert(bridge_ok.bank_b.at(sec_base + sec_size) == 0x55AA55AAu);
+
+		// Missing Step 2.1 support refused.
+		FakeModel3Bridge bridge_no_s21;
+		bridge_no_s21.supports_step21 = false;
+		De25Model3Loader loader_no_s21(bridge_no_s21, clock);
+		const Error err_s21 = loader_no_s21.LoadImage(s21_img, 500);
+		assert(!err_s21.ok() && err_s21.message.find("Step 2.1") != std::string::npos);
+
+		// Missing 315-5881 security board support refused.
+		FakeModel3Bridge bridge_no_sec;
+		bridge_no_sec.supports_sec5881 = false;
+		De25Model3Loader loader_no_sec(bridge_no_sec, clock);
+		const Error err_sec = loader_no_sec.LoadImage(s21_img, 500);
+		assert(!err_sec.ok() && err_sec.message.find("315-5881") != std::string::npos);
+
+		// Unencrypted reload clears SEC_KEY back to 0.
+		assert(loader_ok.LoadImage(s20_img, 500).ok());
+		assert(bridge_ok.cfg == FesDe25Model3LoaderCfgStep20);
+		assert(bridge_ok.sec_key == 0u);
+
+		unlink(s21_path.c_str());
+		unlink(s20_path.c_str());
 		unlink(s15_path.c_str());
 		rmdir(s15_dir.c_str());
 	}
@@ -488,7 +592,13 @@ int main()
 		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 		assert(h.input_mode == FesDe25Model3LoaderInputModeVehicleShiftUpDown);
 
-		WriteLE32(hdr.data() + 12, 6u);
+		WriteLE32(hdr.data() + 12, FesDe25Model3LoaderInputModeAnalogGun);
+		WriteLE32(hdr.data() + 16, 0xFFFFFFFFu);
+		WriteLE32(hdr.data() + 24, 0x80808080u);
+		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
+		assert(h.input_mode == FesDe25Model3LoaderInputModeAnalogGun);
+
+		WriteLE32(hdr.data() + 12, 7u);
 		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 
 		// Pure encoding: VehicleShift4 idle + gears 0..4 + pedals/steering/VR1..VR4.
@@ -603,6 +713,37 @@ int main()
 		assert(p1_byte() == 0xAFu);
 		unlink(vpath.c_str());
 		rmdir(vdir.c_str());
+	}
+
+	// 6. Analog gun input mode (The Lost World): P1/P2 coin/start/trigger/reload and 4-axis ADC.
+	{
+		const auto gun_idle = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeAnalogGun, 0x5AFFFFFFu, 0x80808080u, 0x80808080u,
+			0, 0, 0, 0);
+		assert(gun_idle.sys_p1 == 0x5AFFFFFFu);
+		assert(gun_idle.adc_lo == 0x80808080u);
+
+		const auto gun_stick = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeAnalogGun, 0x5AFFFFFFu, 0x80808080u, 0x80808080u,
+			0x80u | 0x40u | 0x10u | 0x20u, 0x40u | 0x80u | kModel3InputR | kModel3InputL | 0x04u | 0x02u,
+			-64, 64);
+		assert((gun_stick.sys_p1 & 0xFFu) == 0xCCu);         // Coin1/2 + Start1/2 low
+		assert(((gun_stick.sys_p1 >> 8) & 0xFFu) == 0xFCu);  // P1 Shoot(b0) + Reload(b1) low
+		assert(((gun_stick.sys_p1 >> 16) & 0xFFu) == 0xFCu); // P2 Shoot(b0) + Reload(b1) low
+		assert(((gun_stick.sys_p1 >> 24) & 0xFFu) == 0x5Au); // DSW preserved
+		assert((gun_stick.adc_lo & 0xFFu) == 64u);           // P1 X (-64 -> 64)
+		assert(((gun_stick.adc_lo >> 8) & 0xFFu) == 192u);   // P1 Y (+64 -> 192)
+		assert(((gun_stick.adc_lo >> 16) & 0xFFu) == 0u);    // P2 X (Left -> 0)
+		assert(((gun_stick.adc_lo >> 24) & 0xFFu) == 255u);  // P2 Y (Down -> 255)
+
+		const auto gun_dpad = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeAnalogGun, 0xFFFFFFFFu, 0x80808080u, 0x80808080u,
+			0x08u | 0x01u | kModel3InputR, 0x08u | 0x01u, 0, 0);
+		assert(((gun_dpad.sys_p1 >> 8) & 0xFFu) == 0xFEu);   // P1 R -> Shoot(b0)
+		assert((gun_dpad.adc_lo & 0xFFu) == 255u);           // P1 X (Right -> 255)
+		assert(((gun_dpad.adc_lo >> 8) & 0xFFu) == 0u);      // P1 Y (Up -> 0)
+		assert(((gun_dpad.adc_lo >> 16) & 0xFFu) == 255u);   // P2 X (Right -> 255)
+		assert(((gun_dpad.adc_lo >> 24) & 0xFFu) == 0u);     // P2 Y (Up -> 0)
 	}
 
 	std::printf("de25_model3_test: PASS\n");

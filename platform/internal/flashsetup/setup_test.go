@@ -23,8 +23,12 @@ var (
 	oldMain = []int{512, 513, 514}
 )
 
-// Four for the main image, three for copy 1 and six for the others.
-const allWrites = 13
+// Four for the main image, three for copy 1 and six for the others. Contents
+// without the factory's main image erase that one last, in three more.
+const (
+	allWrites    = 13
+	allWithErase = allWrites + 3
+)
 
 func fill(image []byte, block int, seed byte) {
 	for i := range at(image, block) {
@@ -33,6 +37,12 @@ func fill(image []byte, block int, seed byte) {
 }
 
 func fixture(t testing.TB) (factory, target []byte, manifest string) {
+	t.Helper()
+	return layout(t, false)
+}
+
+// layout also makes the contents without the factory's main image.
+func layout(t testing.TB, eraseOldMain bool) (factory, target []byte, manifest string) {
 	t.Helper()
 	factory = bytes.Repeat([]byte{0xff}, flashSize)
 	for _, c := range copies {
@@ -50,18 +60,25 @@ func fixture(t testing.TB) (factory, target []byte, manifest string) {
 		fill(target, c, 5)
 		fill(target, c+1, 6)
 	}
-	part := func(headerLast bool, blocks ...int) Part {
-		p := Part{HeaderLast: headerLast}
+	part := func(headerLast bool, first, end int, blocks ...int) Part {
+		p := Part{HeaderLast: headerLast, First: first, End: end}
 		for _, b := range blocks {
 			p.Blocks = append(p.Blocks, ManifestBlock{b, digest(at(factory, b))})
 		}
 		return p
 	}
-	raw, err := json.Marshal(Manifest{1, digest(factory), digest(target), []Part{
-		part(false, newMain...),
-		part(true, 1, 0),
-		part(false, 128, 129, 256, 257, 384, 385),
-	}})
+	parts := []Part{
+		part(false, 1024, 1030, newMain...),
+		part(true, 0, 128, 1, 0),
+		part(false, 128, 512, 128, 129, 256, 257, 384, 385),
+	}
+	if eraseOldMain {
+		for _, b := range oldMain {
+			copy(at(target, b), blank)
+		}
+		parts = append(parts, part(false, 512, 838, oldMain...))
+	}
+	raw, err := json.Marshal(Manifest{2, digest(factory), digest(target), parts})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +99,7 @@ type simFlash struct {
 	readErr    func(block int) error
 	badWrites  []int
 	everyWrite func()
+	before     map[int][]byte // what the driver saw before its first change; a restart forgets it
 }
 
 func (f *simFlash) ReadBlock(block int, to []byte) error {
@@ -95,14 +113,21 @@ func (f *simFlash) ReadBlock(block int, to []byte) error {
 }
 
 func (f *simFlash) WriteBlock(block int, data []byte) error {
-	// The same rule as the driver's table.
-	if !bytes.Equal(data, at(f.factory, block)) && !bytes.Equal(data, at(f.target, block)) && !(block == 0 && bytes.Equal(data, blank)) || bytes.Equal(at(f.factory, block), at(f.target, block)) {
-		f.badWrites = append(f.badWrites, block)
-		return syscall.EPERM
-	}
 	now := at(f.image, block)
 	if bytes.Equal(now, data) {
 		return nil
+	}
+	// The same rule as the driver's.
+	if !bytes.Equal(data, at(f.factory, block)) && !bytes.Equal(data, at(f.target, block)) && !(block == 0 && bytes.Equal(data, blank)) &&
+		(f.before[block] == nil || !bytes.Equal(data, f.before[block])) {
+		f.badWrites = append(f.badWrites, block)
+		return syscall.EPERM
+	}
+	if f.before == nil {
+		f.before = map[int][]byte{}
+	}
+	if f.before[block] == nil {
+		f.before[block] = bytes.Clone(now)
 	}
 	f.writes++
 	for phase := range 4 {
@@ -132,22 +157,30 @@ func (f *simFlash) WriteBlock(block int, data []byte) error {
 }
 
 type memBackup struct {
+	name    string
 	data    []byte
 	saveErr error
 }
 
-func (b *memBackup) Load(sha string) ([]byte, error) {
-	if b.data == nil || digest(b.data) != sha {
+func (b *memBackup) Unknown() []string {
+	if b.data == nil || b.name == factoryName {
+		return nil
+	}
+	return []string{digest(b.data)}
+}
+
+func (b *memBackup) Load(name, sha string) ([]byte, error) {
+	if b.data == nil || name != b.name || digest(b.data) != sha {
 		return nil, errors.New("no copy")
 	}
 	return bytes.Clone(b.data), nil
 }
 
-func (b *memBackup) Save(data []byte, sha string) error {
+func (b *memBackup) Save(name string, data []byte, sha string) error {
 	if b.saveErr != nil {
 		return b.saveErr
 	}
-	b.data = bytes.Clone(data)
+	b.name, b.data = name, bytes.Clone(data)
 	return nil
 }
 
@@ -161,7 +194,7 @@ func newSetup(t testing.TB, flash Flash, backup Backup, target []byte, manifest 
 	return s
 }
 
-func install(s *Setup) (state State, err error, cut bool) {
+func install(s *Setup, replace bool) (state State, err error, cut bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			if _, ok := r.(powerCut); !ok {
@@ -170,7 +203,7 @@ func install(s *Setup) (state State, err error, cut bool) {
 			cut = true
 		}
 	}()
-	state, err = s.Install()
+	state, err = s.Install(replace)
 	return state, err, false
 }
 
@@ -217,19 +250,26 @@ func TestInstall(t *testing.T) {
 	if state, err := s.Check(); state != Factory || err != nil || flash.writes != 0 {
 		t.Fatal(state, err, flash.writes)
 	}
-	if state, err := s.Install(); state != Installed || err != nil || !bytes.Equal(flash.image, target) {
+	if state, err := s.Install(false); state != Installed || err != nil || !bytes.Equal(flash.image, target) {
 		t.Fatal(state, err)
 	}
 	writes := flash.writes
-	if state, err := s.Install(); state != Installed || err != nil || flash.writes != writes {
+	if state, err := s.Install(false); state != Installed || err != nil || flash.writes != writes {
 		t.Fatal("a second run must change nothing", state, err)
 	}
 }
 
 func TestPowerCutAtEveryStep(t *testing.T) {
-	factory, target, manifest := fixture(t)
-	for write := 1; write <= allWrites; write++ {
+	t.Run("factory main image stays", func(t *testing.T) { cutAtEveryStep(t, false, allWrites) })
+	t.Run("factory main image erased last", func(t *testing.T) { cutAtEveryStep(t, true, allWithErase) })
+}
+
+func cutAtEveryStep(t *testing.T, eraseOldMain bool, last int) {
+	factory, target, manifest := layout(t, eraseOldMain)
+	for write := 1; write <= last; write++ {
 		for phase := range 4 {
+			// A last block that stays empty is complete once it is erased.
+			whole := write == last && (phase == 3 || eraseOldMain && phase >= 1)
 			t.Run(fmt.Sprintf("write %d phase %d", write, phase), func(t *testing.T) {
 				t.Parallel()
 				flash := &simFlash{image: bytes.Clone(factory), factory: factory, target: target, cutAt: write, cutPhase: phase}
@@ -242,24 +282,28 @@ func TestPowerCutAtEveryStep(t *testing.T) {
 					}
 				}
 				backup := &memBackup{}
-				if _, _, cut := install(newSetup(t, flash, backup, target, manifest)); !cut {
+				if _, _, cut := install(newSetup(t, flash, backup, target, manifest), false); !cut {
 					t.Fatal("no cut")
 				}
 				s := newSetup(t, flash, backup, target, manifest)
-				if look, err := s.Look(); err != nil || look != Unsure && !(write == allWrites && phase == 3 && look == Installed) {
+				if look, err := s.Look(); err != nil || look != Unsure && !(whole && look == Installed) {
 					t.Fatal("quick look:", look, err)
+				}
+				s.Resume = true // the note on the card, made before the first write
+				if whole != bytes.Equal(flash.image, target) {
+					t.Fatal("complete too early or too late")
 				}
 				state, err := s.Check()
 				want := Interrupted
 				if write == 1 && phase < 2 {
 					want = Factory // the first block was empty before too
-				} else if write == allWrites && phase == 3 {
+				} else if whole {
 					want = Installed
 				}
 				if state != want || err != nil {
 					t.Fatal(state, err)
 				}
-				if state, err := s.Install(); state != Installed || err != nil || !bytes.Equal(flash.image, target) {
+				if state, err := s.Install(false); state != Installed || err != nil || !bytes.Equal(flash.image, target) {
 					t.Fatal(state, err)
 				}
 			})
@@ -270,8 +314,8 @@ func TestPowerCutAtEveryStep(t *testing.T) {
 func TestInterruptedWithoutBackupGoesOn(t *testing.T) {
 	factory, target, manifest := fixture(t)
 	flash := &simFlash{image: bytes.Clone(factory), factory: factory, target: target, cutAt: 5, cutPhase: 2}
-	install(newSetup(t, flash, &memBackup{}, target, manifest))
-	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(); state != Installed || err != nil {
+	install(newSetup(t, flash, &memBackup{}, target, manifest), false)
+	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(false); state != Installed || err != nil {
 		t.Fatal(state, err)
 	}
 }
@@ -287,11 +331,11 @@ func TestFailedWriteRestores(t *testing.T) {
 			return nil
 		}
 		s := newSetup(t, flash, &memBackup{}, target, manifest)
-		if state, err := s.Install(); state != Restored || !errors.Is(err, syscall.EILSEQ) || !bytes.Equal(flash.image, factory) {
+		if state, err := s.Install(false); state != Restored || !errors.Is(err, syscall.EILSEQ) || !bytes.Equal(flash.image, factory) {
 			t.Fatal(block, state, err)
 		}
 		flash.fail = nil
-		if state, err := s.Install(); state != Installed || err != nil {
+		if state, err := s.Install(false); state != Installed || err != nil {
 			t.Fatal("try again:", state, err)
 		}
 	}
@@ -314,11 +358,11 @@ func TestPowerCutDuringRestore(t *testing.T) {
 			}
 		}
 		backup := &memBackup{}
-		if _, _, cut := install(newSetup(t, flash, backup, target, manifest)); !cut {
+		if _, _, cut := install(newSetup(t, flash, backup, target, manifest), false); !cut {
 			t.Fatal("no cut", write)
 		}
 		flash.fail = nil
-		if state, err := newSetup(t, flash, backup, target, manifest).Install(); state != Installed || err != nil {
+		if state, err := newSetup(t, flash, backup, target, manifest).Install(false); state != Installed || err != nil {
 			t.Fatal(write, state, err)
 		}
 	}
@@ -333,7 +377,7 @@ func TestOneBadWriteIsRetried(t *testing.T) {
 		}
 		return nil
 	}
-	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(); state != Installed || err != nil {
+	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(false); state != Installed || err != nil {
 		t.Fatal(state, err)
 	}
 }
@@ -349,11 +393,11 @@ func TestRestoreFailsThenTryAgain(t *testing.T) {
 	}
 	backup := &memBackup{}
 	s := newSetup(t, flash, backup, target, manifest)
-	if state, err := s.Install(); state != Broken || err == nil {
+	if state, err := s.Install(false); state != Broken || err == nil {
 		t.Fatal(state, err)
 	}
 	flash.fail = nil
-	if state, err := s.Install(); state != Installed || err != nil {
+	if state, err := s.Install(false); state != Installed || err != nil {
 		t.Fatal(state, err)
 	}
 }
@@ -367,7 +411,7 @@ func TestNoReplyStopsAtOnce(t *testing.T) {
 		}
 		return nil
 	}
-	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(); state != NoReply || err == nil || flash.writes != 6 {
+	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(false); state != NoReply || err == nil || flash.writes != 6 {
 		t.Fatal(state, err, flash.writes)
 	}
 }
@@ -456,8 +500,12 @@ func TestSavedContents(t *testing.T) {
 			t.Error(file, state, err, s.FPGAFirst())
 		}
 		if state == Unknown {
-			if state, err := s.Install(); state != Unknown || err == nil || flash.writes != 0 {
+			if state, err := s.Install(false); state != Unknown || err == nil || flash.writes != 0 {
 				t.Error(file, state, err, flash.writes)
+			}
+			flash.factory, flash.target = target, target
+			if state, err := s.Install(true); state != Installed || err != nil || flash.badWrites != nil {
+				t.Error(file, "replace:", state, err, flash.badWrites)
 			}
 		}
 		t.Log(filepath.Base(file), state)
@@ -472,20 +520,38 @@ func TestRefusals(t *testing.T) {
 		return image
 	}
 	for name, image := range map[string][]byte{
-		"one bit outside the change": change(func(i []byte) { i[oldMain[1]*blockSize+9] ^= 1 }),
-		"one bit in empty space":     change(func(i []byte) { i[flashSize-1] ^= 1 }),
-		"two foreign blocks":         change(func(i []byte) { fill(i, copies[0], 90); fill(i, copies[1], 90) }),
-		"empty flash":                bytes.Repeat([]byte{0xff}, flashSize),
+		"one bit outside the change":  change(func(i []byte) { i[oldMain[1]*blockSize+9] ^= 1 }),
+		"one bit in empty space":      change(func(i []byte) { i[flashSize-1] ^= 1 }),
+		"two foreign blocks":          change(func(i []byte) { fill(i, copies[0], 90); fill(i, copies[1], 90) }),
+		"one foreign block in copy 1": change(func(i []byte) { fill(i, copies[0]+1, 90) }),
+		"one foreign block, no note":  change(func(i []byte) { fill(i, newMain[0], 90) }),
+		"our copies without our main image": change(func(i []byte) {
+			copy(i[:oldMain[0]*blockSize], target)
+			fill(i, copies[0]+1, 90)
+		}),
+		"our main image and half a copy 1 that looks whole": change(func(i []byte) {
+			copy(i[newMain[0]*blockSize:], target[newMain[0]*blockSize:])
+			copy(at(i, 1), at(target, 1))
+		}),
+		"half our main image and a blank copy 1": change(func(i []byte) {
+			copy(at(i, newMain[0]), at(target, newMain[0]))
+			copy(at(i, 0), blank)
+		}),
+		"our main image with a hole": change(func(i []byte) {
+			copy(i[newMain[0]*blockSize:], target[newMain[0]*blockSize:])
+			copy(at(i, newMain[1]), blank)
+		}),
+		"empty flash": bytes.Repeat([]byte{0xff}, flashSize),
 	} {
 		flash := &simFlash{image: image, factory: factory, target: target}
-		if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(); state != Unknown || err == nil || flash.writes != 0 {
+		if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(false); state != Unknown || err == nil || flash.writes != 0 {
 			t.Fatal(name, state, err, flash.writes)
 		}
 	}
 
 	flash := &simFlash{image: bytes.Clone(factory), factory: factory, target: target}
 	backup := &memBackup{saveErr: syscall.ENOSPC}
-	if state, err := newSetup(t, flash, backup, target, manifest).Install(); state != Factory || !errors.Is(err, syscall.ENOSPC) || flash.writes != 0 {
+	if state, err := newSetup(t, flash, backup, target, manifest).Install(false); state != Factory || !errors.Is(err, syscall.ENOSPC) || flash.writes != 0 {
 		t.Fatal("full card:", state, err, flash.writes)
 	}
 
@@ -495,7 +561,7 @@ func TestRefusals(t *testing.T) {
 		}
 		return nil
 	}
-	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(); state != Unknown || err == nil || flash.writes != 0 {
+	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(false); state != Unknown || err == nil || flash.writes != 0 {
 		t.Fatal("read error:", state, err)
 	}
 
@@ -510,14 +576,14 @@ func TestRefusals(t *testing.T) {
 		}
 		return nil
 	}
-	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(); state != Unknown || err == nil || flash.writes != 0 {
+	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(false); state != Unknown || err == nil || flash.writes != 0 {
 		t.Fatal("unstable reads:", state, err)
 	}
 
 	if _, err := New(strings.NewReader(manifest), factory); err == nil {
 		t.Fatal("wrong new contents accepted")
 	}
-	if _, err := New(strings.NewReader(`{"format":2}`), target); err == nil {
+	if _, err := New(strings.NewReader(`{"format":1}`), target); err == nil {
 		t.Fatal("unknown format accepted")
 	}
 }

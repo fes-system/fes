@@ -20,8 +20,8 @@ func (a *App) prepareDisc(ctx context.Context, gameID string, dispatch func()) {
 	if err != nil {
 		a.bumpSessionGenLocked()
 		a.launch.Phase = "error"
-		a.launch.Message = "could not prepare the disc: " + err.Error()
-		a.launch.ErrorMessage = err.Error()
+		a.launch.Message = "could not prepare the disc: " + hostWords(err)
+		a.launch.setErrorFrom(err)
 		return
 	}
 	a.launch.Message = "starting the game"
@@ -56,5 +56,9 @@ func (a *App) launchingLocked(gameID string) bool {
 }
 
 func discProgressMessage(done, total int64) string {
-	return fmt.Sprintf("preparing the disc  %d%%", min(done, total)*100/total)
+	return "preparing the disc  " + discPercent(done, total)
+}
+
+func discPercent(done, total int64) string {
+	return fmt.Sprintf("%d%%", min(done, total)*100/total)
 }

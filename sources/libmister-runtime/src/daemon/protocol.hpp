@@ -28,9 +28,6 @@ enum class Operation {
 	capture_frame,
 	capture_audio,
 	load_composed_core,
-	load_parts_core,
-	load_parts_library_core,
-	inspect_parts_core,
 	load_rom_core,
 	load_rom_library_core,
 	load_rom_composed_core,
@@ -92,6 +89,8 @@ struct Request {
 	Pc386CdImage cd_image;
 	bool has_midi = false;
 	Pc386MidiConfig midi;
+	bool has_net = false;
+	Pc386NetConfig net;
 	bool has_serial = false;
 	Pc386SerialConfig serial;
 	std::uint64_t keyboard_matrix = 0;

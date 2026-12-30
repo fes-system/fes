@@ -86,7 +86,7 @@ func (c *Client) importCoreMedia(ctx context.Context, path string, size int64, c
 	if err := json.Unmarshal(body, &media); err != nil {
 		return CoreMedia{}, fmt.Errorf("core media: %w", err)
 	}
-	if protocol.ValidateDigest(media.MediaID) != nil || media.Size != size {
+	if protocol.ValidateDigest(media.MediaID) != nil || !protocol.ImportedAs(size, media.Size) {
 		return CoreMedia{}, fmt.Errorf("core media identity or size is invalid")
 	}
 	return media, nil
@@ -147,6 +147,22 @@ func (c *Client) CatalogFirmware(ctx context.Context) (map[string]string, error)
 	for _, sf := range list.SoundFonts {
 		if sf.Catalog {
 			out[sf.ID] = sf.Version
+		}
+	}
+	return out, nil
+}
+
+// FirmwareCores is the cores the host holds a ROM image for, bundled with
+// the kit software or installed from the catalog.
+func (c *Client) FirmwareCores(ctx context.Context) (map[string]bool, error) {
+	list, err := c.bundledObjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, fw := range list.Firmware {
+		if fw.CoreID != "" {
+			out[fw.CoreID] = true
 		}
 	}
 	return out, nil

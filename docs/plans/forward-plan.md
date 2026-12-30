@@ -9,9 +9,10 @@ says where the live tree is and what remains.
 
 FES is a two-board platform with a catalog on top.
 
-- **DE25-Nano** is the primary board. Bare-metal FesOS is the intended
-  primary OS; DE25 Linux is the backup until the ADR 0004 exit gate
-  ([ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)).
+- **DE25-Nano** is the primary board. Bare-metal FesOS and DE25 Linux are
+  co-equal first-class OSes with mandatory dual-OS parity for new features
+  ([ADR 0018](../adr/0018-de25-dual-os-parity.md), superseding
+  [ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)).
 - **DE10-Nano** is the lite option and stays supported. Nightly
   qualification still builds and kit-tests DE10 cells. The parent `make` default is still the DE10
   package-only image.
@@ -75,13 +76,13 @@ watchdog, bring up a network.
 Today that surface has three implementations:
 
 1. DE10 Linux (Buildroot, ARMv7).
-2. DE25 Linux (Buildroot + Terasic BSP, AArch64), the backup path.
-3. DE25 FesOS (`platform/embedded/`), the primary path.
+2. DE25 Linux (Buildroot + Terasic BSP, AArch64), co-equal DE25 OS.
+3. DE25 FesOS (`platform/embedded/`), co-equal DE25 OS.
 
-ADR 0004's exit gate is unchanged: FesOS must pass this contract's
-conformance test and automated DE25 kit HIL. After that, DE25 Linux narrows
-to recovery and hardware validation, and a release has two OS platforms:
-DE10 Linux and DE25 FesOS.
+Under [ADR 0018](../adr/0018-de25-dual-os-parity.md) (superseding
+[ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)), DE25 Linux and
+DE25 FesOS stay at parity as co-equal first-class OSes; every new DE25 feature
+must land on both OSes, and DE25 Linux is not narrowed to recovery-only.
 
 ## Release cadence for software and cores
 
@@ -127,8 +128,9 @@ A tier is a quality bar. Release scope is a separate choice: a release lists
 a named subset of the tier 1 cells, and nothing below tier 1.
 
 Tier 1 set on DE10 (decided): ZX81 family, Spectrum family, C64, Atari ST, PC/XT and pc386. v1 ships the first four, as its plan says; PC/XT is tier 1 by quality
-and is scoped to the release after v1. Coleco
-is tier 2 once it meets the port; Pong and RAM Tester are utilities and demos, outside the ladder.
+and is scoped to the release after v1. Pong and RAM Tester are utilities and demos, outside the ladder.
+The native ColecoVision core left the ladder on 29 December 2026, when Deano chose the
+MiSTer port instead; ports have no quality tier here.
 
 On 20 November 2026, Deano judged the remaining #1494 pin-timing uncertainty
 non-blocking for DE10 pc386 tier 1. #1494 stays open; this disposition is not a
@@ -222,10 +224,10 @@ What remains for a tagged public release is recorded on current
 
 | Phase | Work | Exit |
 | --- | --- | --- |
-| Now | Keep DE10 nightly cells green. Keep DE25 FesOS, Linux backup, HDMI+PR personas and MiSTer ports moving. | Main stays releasable on both boards. |
+| Now | Keep DE10 nightly cells green. Keep DE25 FesOS and DE25 Linux in parity, plus HDMI+PR personas and MiSTer ports moving. | Main stays releasable on both boards. |
 | Split | ADR 0013 + ADR 0015: fes becomes a leaf; families, ports and the ship list leave fes. | A core change needs no fes PR unless it needs a new platform interface. |
 | Catalog | ADR 0014 firmware entries, first-run install of cores and system files. | A fresh kit reaches play from the catalog alone. |
-| FesOS primary | ADR 0004 exit gate. | DE25 FesOS is the DE25 OS; Linux is recovery. |
+| Dual-OS parity | ADR 0018 core, flow, and driver parity. | DE25 FesOS and DE25 Linux stay at parity as co-equal OSes. |
 | v1 | The DE25 shell hosts every tier 1 machine; update and recovery pass on hardware; the four families reach tier 1 on the DE25. | A DE25-led release, with the DE10 lite set from the same catalog generation. |
 
 ## Decisions
@@ -235,7 +237,7 @@ The November 2026 decisions that still bind are recorded in the ADRs:
 1. Fresh organization repositories ([ADR 0005](../adr/0005-new-org-fresh-repositories.md), [ADR 0006](../adr/0006-platform-monorepo-and-satellite-repositories.md)).
 2. Signed catalog releases, ABI lock, channels, signing keys ([ADR 0007](../adr/0007-core-release-is-a-signed-catalog-entry.md)–[ADR 0010](../adr/0010-signing-key-hierarchy.md)).
 3. Tenfoot is the sole interactive UI ([ADR 0003](../adr/0003-tenfoot-sole-interactive-ui.md)).
-4. DE25 FesOS primary, Linux backup ([ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)).
+4. DE25 dual-OS parity for FesOS and Linux ([ADR 0018](../adr/0018-de25-dual-os-parity.md), superseding [ADR 0004](../adr/0004-de25-fesos-primary-linux-backup.md)).
 5. MiSTer ports as pinned forks ([ADR 0011](../adr/0011-mister-ports-as-forks.md)).
 6. OS images follow update channels ([ADR 0012](../adr/0012-os-images-follow-update-channels.md)).
 7. Native cores in family repositories ([ADR 0013](../adr/0013-native-cores-in-family-repositories.md)).

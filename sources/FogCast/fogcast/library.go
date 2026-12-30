@@ -25,12 +25,16 @@ func (s *Service) SetFavorite(ctx context.Context, gameID string, favorite bool)
 	if s.users == nil {
 		return canonicalError(protocol.CodeInternal, nil)
 	}
-	return userMutationError(s.users.MutateGame(ctx, func(m *libraryuser.GameMutation) error {
+	err := userMutationError(s.users.MutateGame(ctx, func(m *libraryuser.GameMutation) error {
 		if _, err := s.Game(ctx, gameID); err != nil {
 			return err
 		}
 		return m.SetFavorite(ctx, gameID, favorite)
 	}))
+	if err == nil && s.favoriteCopies != nil {
+		s.favoriteCopies.favoriteChanged(gameID, favorite)
+	}
+	return err
 }
 
 func userMutationError(err error) error {

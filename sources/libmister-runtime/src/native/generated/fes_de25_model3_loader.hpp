@@ -40,6 +40,9 @@ constexpr std::uint32_t FesDe25Model3LoaderInputAdcLoOffset = 0x9cu;
 constexpr std::uint32_t FesDe25Model3LoaderInputAdcHiOffset = 0xa0u;
 constexpr std::uint32_t FesDe25Model3LoaderCfgOffset = 0xa8u;
 constexpr std::uint32_t FesDe25Model3LoaderCfgStep15 = 0x1u;
+constexpr std::uint32_t FesDe25Model3LoaderCfgStep20 = 0x2u;
+constexpr std::uint32_t FesDe25Model3LoaderCfgStep21 = 0x4u;
+constexpr std::uint32_t FesDe25Model3LoaderSecKeyOffset = 0xacu;
 constexpr std::uint32_t FesDe25Model3LoaderCmdRun = 0x52554e21u;
 constexpr std::uint32_t FesDe25Model3LoaderCmdStop = 0x53544f50u;
 constexpr std::uint32_t FesDe25Model3LoaderCmdClr = 0x434c5221u;
@@ -51,6 +54,8 @@ constexpr std::uint32_t FesDe25Model3LoaderStatusAxiFault = 0x4u;
 constexpr std::uint32_t FesDe25Model3LoaderBankBBytes = 0x10000000u;
 constexpr std::uint32_t FesDe25Model3LoaderBackupRamOffset = 0x1000000u;
 constexpr std::uint32_t FesDe25Model3LoaderBackupRamBytes = 0x20000u;
+constexpr std::uint32_t FesDe25Model3LoaderSecurityRamOffset = 0x1020000u;
+constexpr std::uint32_t FesDe25Model3LoaderSecurityRamBytes = 0x20000u;
 constexpr std::uint32_t FesDe25Model3LoaderEepromWords = 0x40u;
 constexpr std::uint32_t FesDe25Model3LoaderStreamHeaderBytes = 0x1000u;
 constexpr std::uint32_t FesDe25Model3LoaderStreamMaxRegions = 0x10u;
@@ -61,8 +66,11 @@ constexpr std::uint32_t FesDe25Model3LoaderInputModeBassUpright = 0x2u;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeSoccer = 0x3u;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeVehicleShift4 = 0x4u;
 constexpr std::uint32_t FesDe25Model3LoaderInputModeVehicleShiftUpDown = 0x5u;
+constexpr std::uint32_t FesDe25Model3LoaderInputModeAnalogGun = 0x6u;
 constexpr std::uint32_t FesDe25Model3LoaderStepping10 = 0x0u;
 constexpr std::uint32_t FesDe25Model3LoaderStepping15 = 0x1u;
+constexpr std::uint32_t FesDe25Model3LoaderStepping20 = 0x2u;
+constexpr std::uint32_t FesDe25Model3LoaderStepping21 = 0x3u;
 
 } // namespace generated
 } // namespace native

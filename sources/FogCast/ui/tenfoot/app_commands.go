@@ -38,6 +38,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	}
 	a.traceInputLocked(cmd, now)
 	a.noteActivityLocked(now)
+	a.clearRoomPressLocked()
 	if a.sessionDisplayBusy {
 		if cmd == CmdStop {
 			a.startStopLocked()
@@ -231,7 +232,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			a.resumeRoomSessionLocked()
 			return
 		}
-		a.handleRoomLocked(cmd)
+		a.pressRoomLocked(func() { a.handleRoomLocked(cmd) })
 		return
 	}
 	if a.sessionStopOfferedLocked() {
@@ -247,7 +248,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			}
 			return
 		case CmdSearch, CmdDetails:
-			if a.sessionLiveMediaOfferedLocked() || (!a.roomDuringPlay && a.colecoCartridgeOfferedLocked()) {
+			if a.sessionLiveMediaOfferedLocked() || (!a.roomDuringPlay && a.cartridgeSwapOfferedLocked()) {
 				a.openTapePickerLocked()
 			}
 			return
@@ -312,6 +313,8 @@ func (a *App) Tick(now time.Time) Command {
 	a.tickSessionPadLocked(now)
 	a.tickLearnLocked(now)
 	a.pollSettingsScanLocked(now)
+	a.pollSettingsPlacesLocked(now)
+	a.tickBackgroundWorkLocked(now)
 	a.syncSurroundLocked()
 	a.syncCpuHdmiLocked()
 	// Stop drains a shown plane, so its frames fail without a display fault.

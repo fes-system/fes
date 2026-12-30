@@ -19,12 +19,12 @@ class CombinedBuildTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.hps = B.load(B.HERE.parent / "hps/test_build.py", "combined_hps_fixtures")
         display_tests = B.load(B.HERE.parent / "display/test_build.py", "combined_display_fixtures")
+        self.ip_file = display_tests.ip_file
         fixture = display_tests.DisplayBuildTests()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
         self.sources = B.capture()
         self.files = self.hps.vendor_files()
-        self.files["golden_top.qsf"] += fixture.baseline.split(b"\n", 1)[1]
         self.archive = self.root / "vendor.zip"
         with zipfile.ZipFile(self.archive, "w") as z:
             for name, data in self.files.items():
@@ -40,6 +40,33 @@ class CombinedBuildTests(unittest.TestCase):
         with mock.patch.object(B, "capture", return_value=self.sources):
             return B.prepare(self.archive, mode, self.root / mode, revision)
 
+    def test_makes_the_checked_pixel_pll_before_the_systems(self):
+        for wrong in (False, True):
+            self.root = Path(tempfile.mkdtemp(dir=self.temp.name))
+            output, hps, display = self.prepare()
+            directory, steps = output / "hps", []
+            local = directory / "project/fes_combined"
+            self.assertFalse((local / "sys_pll.ip").exists())
+            expected = json.loads((directory / "inputs.json").read_text())["combined_display"]["pixel_pll_parameters"]
+            def make(argv, cwd, log, env):
+                steps.append("pll")
+                self.assertEqual(argv, [Path("/q/qsys/bin/qsys-script"), "--quartus-project=none",
+                    "--cmd=set folder {%s}; set files {sys_pll}" % local, "--script=%s/ip_files.tcl" % local])
+                self.assertEqual((local / "ip_files.tcl").read_bytes(), self.sources[B.IP_FILES])
+                data = self.ip_file(expected)
+                (local / "sys_pll.ip").write_bytes(data.replace(b">74.25<", b">75.0<") if wrong else data)
+            def systems(directory, tool, version):
+                steps.append("systems")
+                (directory / "generation.json").write_text("{}")
+            with mock.patch.object(hps, "run_logged", side_effect=make), \
+                 mock.patch.object(hps, "generate_project", side_effect=systems):
+                if wrong:
+                    with self.assertRaisesRegex(ValueError, "gui_output_clock_frequency0"):
+                        B.generate(output, hps, display, Path("/q/quartus/bin/quartus_sh"), "test")
+                else:
+                    B.generate(output, hps, display, Path("/q/quartus/bin/quartus_sh"), "test")
+            self.assertEqual(steps, ["pll"] if wrong else ["pll", "systems"])
+
     def test_prepares_both_real_modes_preserving_hps_and_explicit_inactive_ack(self):
         for mode in ("idle", "menu-pattern"):
             output, hps, _ = self.prepare(mode)
@@ -49,8 +76,6 @@ class CombinedBuildTests(unittest.TestCase):
             self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", top)
             selected_pattern = str(int(mode == "menu-pattern"))
             self.assertIn(".MENU_PATTERN(1'b" + selected_pattern, top)
-            self.assertEqual((project / self.hps.HPS).read_bytes(), self.files[self.hps.HPS])
-            self.assertEqual((project / self.hps.EMIF).read_bytes(), self.files[self.hps.EMIF])
             self.assertEqual((project / self.hps.BOOT).read_bytes(), self.files[self.hps.BOOT])
             self.assertIn("fes_ddr_probe.avm", (project / "integrate-mailbox.tcl").read_text())
             self.assertNotIn("agilex_reset_release", (project / "fes_combined/video.v").read_text())
@@ -86,11 +111,11 @@ class CombinedBuildTests(unittest.TestCase):
         self.assertEqual(inputs["prepared_combined_qsf_sha256"], B.sha(qsf.encode()))
 
     def test_pin_change_fails_closed(self):
-        self.files["golden_top.qsf"] = self.files["golden_top.qsf"].replace(b"PIN_TEST0", b"PIN_WRONG")
-        # Build another archive with this changed GHRD while retaining display pins.
+        # Our pins must be those of the vendor's HDMI example.
         with zipfile.ZipFile(self.archive) as z:
             entries = {name: z.read(name) for name in z.namelist()}
-        entries[self.hps.PREFIX + "golden_top.qsf"] = self.files["golden_top.qsf"]
+        name = "Demonstration/FPGA/HDMI_ASx4/golden_top.qsf"
+        entries[name] = entries[name].replace(b"PIN_DJ24", b"PIN_WRONG")
         before = B.sha(self.archive.read_bytes()).encode()
         with zipfile.ZipFile(self.archive, "w") as z:
             for name, data in entries.items(): z.writestr(name, data)

@@ -1,5 +1,7 @@
 # DE25-Nano Dreamcast
 
+See [tested-software.md](tested-software.md) for the retail compatibility ledger on the sealed `#1033` CPU HDMI development package.
+
 ## CPU HDMI core
 
 The Linux launcher uses an independently sealed format-2 `fes.dreamcast`
@@ -22,7 +24,8 @@ Set `VENDOR_ARCHIVE` to the pinned DE25 resource ZIP if it lives elsewhere.
 The default output is
 `out/de25-dreamcast/project-playable/managed/combined/hps`.
 Inspect `inputs.json` there and the files under `project/dreamcast`.
-Staging is offline. The project identity is for inspection only.
+Staging is offline: a build makes the memory's system, the audio clock and
+the reset file with Quartus, from [`../ip`](../ip), before it generates the IP. The project identity is for inspection only.
 
 For a Linux and FesOS library build, run the following from a clean,
 committed checkout with a fresh `BUILD_DIR`. Set `QUARTUS_LICENSE_FILE`
@@ -293,7 +296,6 @@ dimensions, pixel depth, field number, and source stride. It samples the
 display registers in the Holly clock domain and reads VRAM through the
 loader's read-only window at `0x02000000–0x027fffff`.
 
-Set `VENDOR_ARCHIVE` to the locked Terasic ZIP if it is stored elsewhere.
 The board build keeps the generated project, version, Quartus logs and reports
 under `BUILD_DIR`. Use TimeQuest's setup and hold results for the clock target.
 
@@ -1022,7 +1024,7 @@ path. The WIP package stages firmware through the HPS and does not use JTAG.
 
 The fixed wet profile still compiles the bank B JTAG-to-Avalon master.
 `--no-jtag-loader`, valid only with `--wet-wip-profile`, omits that master:
-`prepare-emif.tcl` does not source `loader-jtag.tcl`, the project does not
+the build does not run `loader-jtag.tcl`, the project does not
 assign `jtag.sdc`, and the wrapper connects the HPS boot stager straight to
 the loader. The build record carries `dreamcast_loader_host` so the design
 identity differs from the sealed profile. This variant fits and must meet

@@ -472,15 +472,7 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 		if err != nil {
 			return protocol.Status{}, err
 		}
-		if selected.partsComposition != nil && selected.romID == "" {
-			parts, ok := client.(interface {
-				LoadLibraryPartsCore(context.Context, int64, io.Reader, string) (protocol.Status, error)
-			})
-			if !ok {
-				return protocol.Status{}, corePackageRequestFailure(canonicalError(protocol.CodeUnsupportedOperation, nil))
-			}
-			status, err = parts.LoadLibraryPartsCore(ctx, size, content, selected.entry.PackageID)
-		} else if selected.staticComposition != nil || selected.composition != nil || (selected.slotComposition != nil && selected.romID == "") {
+		if selected.staticComposition != nil || selected.composition != nil || (selected.slotComposition != nil && selected.romID == "") {
 			composed, ok := client.(interface {
 				LoadComposedCore(context.Context, int64, io.Reader, string) (protocol.Status, error)
 			})
@@ -527,6 +519,7 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 				if err := s.prepareLaunchMidi(ctx, client, selected.entry.CoreID, selected.machine); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
+				s.prepareLaunchNet(selected.machine)
 				s.prepareLaunchSerial(selected.machine)
 			}
 			status, err = machine.LoadLibraryMachineCore(ctx, size, content, selected.entry.PackageID, *selected.machine)

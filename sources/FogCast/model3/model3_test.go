@@ -90,20 +90,59 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 	if err != nil || vudGot.InputMode != InputModeVehicleShiftUpDown || vudGot.InitSysP1 != VehicleShiftUpDownInitSysP1 {
 		t.Fatalf("VehicleShiftUpDown round-trip = %+v, err=%v", vudGot, err)
 	}
+	gun := v4
+	gun.InputMode = InputModeAnalogGun
+	gun.InitSysP1 = AnalogGunInitSysP1
+	gun.InitAdcLo = AnalogGunInitAdcLo
+	gunRaw, err := EncodeHeader(gun)
+	if err != nil {
+		t.Fatalf("EncodeHeader(AnalogGun): %v", err)
+	}
+	gunGot, err := ParseHeader(gunRaw)
+	if err != nil || gunGot.InputMode != InputModeAnalogGun || gunGot.InitSysP1 != AnalogGunInitSysP1 || gunGot.InitAdcLo != AnalogGunInitAdcLo {
+		t.Fatalf("AnalogGun round-trip = %+v, err=%v", gunGot, err)
+	}
 	badMode := v4
-	badMode.InputMode = 6
+	badMode.InputMode = 7
 	if _, err := EncodeHeader(badMode); err == nil {
-		t.Fatal("expected error for unsupported input mode 6")
+		t.Fatal("expected error for unsupported input mode 7")
+	}
+	// Accept Step 2.0 and Step 2.1 + EncryptionKey header round-trip and reject unknown stepping 4.
+	s20 := soc
+	s20.Stepping = Stepping20
+	s20Raw, err := EncodeHeader(s20)
+	if err != nil {
+		t.Fatalf("EncodeHeader(Soccer/Step20): %v", err)
+	}
+	s20Got, err := ParseHeader(s20Raw)
+	if err != nil || s20Got.Stepping != Stepping20 {
+		t.Fatalf("Soccer/Step20 round-trip = %+v, err=%v", s20Got, err)
+	}
+	s21 := soc
+	s21.Stepping = Stepping21
+	s21.EncryptionKey = 0x29222ac8
+	s21Raw, err := EncodeHeader(s21)
+	if err != nil {
+		t.Fatalf("EncodeHeader(Soccer/Step21): %v", err)
+	}
+	s21Got, err := ParseHeader(s21Raw)
+	if err != nil || s21Got.Stepping != Stepping21 || s21Got.EncryptionKey != 0x29222ac8 {
+		t.Fatalf("Soccer/Step21 round-trip = %+v, err=%v", s21Got, err)
+	}
+	badRes := append([]byte(nil), s21Raw...)
+	badRes[44] = 1
+	if _, err := ParseHeader(badRes); err == nil {
+		t.Fatal("expected error for non-zero reserved byte at offset 44")
 	}
 	badStep := soc
-	badStep.Stepping = 2
+	badStep.Stepping = 4
 	if _, err := EncodeHeader(badStep); err == nil {
-		t.Fatal("expected error for unsupported stepping 2")
+		t.Fatal("expected error for unsupported stepping 4")
 	}
 	badStepRaw := append([]byte(nil), socRaw...)
-	badStepRaw[36] = 2
+	badStepRaw[36] = 4
 	if _, err := ParseHeader(badStepRaw); err == nil {
-		t.Fatal("expected error for unsupported stepping byte 2")
+		t.Fatal("expected error for unsupported stepping byte 4")
 	}
 	// Reject bad magic
 	bad := append([]byte(nil), raw...)
@@ -137,7 +176,8 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 func TestLookupSet(t *testing.T) {
 	for _, name := range []string{
 		"vf3", "vf3.zip", "VF3TB.ZIP", "bassdx", "getbass.zip", "getbassdx", "getbassur",
-		"vs215", "vs215o.zip", "vs29815", "vs29915",
+		"vs2", "vs2.zip", "vs215", "vs215o.zip", "vs298", "vs298.zip", "vs29815",
+		"vs2v991", "vs2v991.zip", "vs299", "vs299a", "vs299j", "vs29915",
 		"scud", "scud.zip", "scudau", "scuddx", "scuddxo", "scudplus", "scudplusa", "lemans24", "lemans24.zip",
 	} {
 		if LookupSet(name) == nil {
@@ -145,10 +185,30 @@ func TestLookupSet(t *testing.T) {
 		}
 	}
 	if LookupSet("daytona2.zip") != nil {
-		t.Error("expected daytona2.zip (Step 2.0/2.1) to be unsupported")
+		t.Error("expected daytona2.zip (64 MiB VROM) to be unsupported")
 	}
-	if LookupSet("vs2.zip") != nil {
-		t.Error("expected bare vs2.zip (Step 2.0 parent) to stay unsupported")
+	if LookupSet("von2.zip") != nil {
+		t.Error("expected von2.zip (64 MiB VROM) to be unsupported")
+	}
+	if s := LookupSet("vs2.zip"); s == nil || s.Stepping != Stepping20 || s.EncryptionKey != 0 || s.InputMode != InputModeSoccer {
+		t.Fatalf("LookupSet(vs2.zip) = %+v, want Step 2.0 unencrypted Soccer", s)
+	}
+	if s := LookupSet("vs298.zip"); s == nil || s.Stepping != Stepping20 || s.EncryptionKey != 0x29234e96 || s.InputMode != InputModeSoccer {
+		t.Fatalf("LookupSet(vs298.zip) = %+v, want Step 2.0 encrypted Soccer", s)
+	}
+	if s := LookupSet("vs2v991.zip"); s == nil || s.Stepping != Stepping21 || s.EncryptionKey != 0x29222ac8 || s.InputMode != InputModeSoccer {
+		t.Fatalf("LookupSet(vs2v991.zip) = %+v, want Step 2.1 encrypted Soccer", s)
+	}
+	v99Clones := MergedClones("vs2v991.zip")
+	if len(v99Clones) != 4 || v99Clones[0].Name != "vs299" || v99Clones[1].Name != "vs29915" ||
+		v99Clones[2].Name != "vs299a" || v99Clones[3].Name != "vs299j" {
+		t.Fatalf("MergedClones(vs2v991.zip) = %+v", v99Clones)
+	}
+	for _, name := range []string{"vs299", "vs299a", "vs299j"} {
+		s := LookupSet(name)
+		if s.Stepping != Stepping21 || s.EncryptionKey != 0x29222ac8 || s.InputMode != InputModeSoccer {
+			t.Fatalf("%s = %+v, want Step 2.1 key 0x29222ac8 Soccer", name, s)
+		}
 	}
 	vs2Clones := MergedClones("vs2.zip")
 	if len(vs2Clones) != 2 || vs2Clones[0].Name != "vs215" || vs2Clones[1].Name != "vs215o" {
@@ -432,6 +492,63 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestVS2Step20Build(t *testing.T) {
+	romPath := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms/vs2.zip"
+	if !fileExists(romPath) {
+		t.Skipf("real ROM %s absent", romPath)
+	}
+	zr, err := zip.OpenReader(romPath)
+	if err != nil {
+		t.Fatalf("open %s: %v", romPath, err)
+	}
+	defer zr.Close()
+	built, err := LookupSet("vs2").BuildFromZIPs(context.Background(), []*zip.Reader{&zr.Reader})
+	if err != nil {
+		t.Fatalf("vs2 BuildFromZIPs: %v", err)
+	}
+	hdr, err := ParseHeader(built.Header)
+	if err != nil {
+		t.Fatalf("vs2 ParseHeader: %v", err)
+	}
+	if hdr.Stepping != Stepping20 || hdr.InputMode != InputModeSoccer {
+		t.Fatalf("vs2 header stepping/mode = (%d, %d), want (%d, %d)", hdr.Stepping, hdr.InputMode, Stepping20, InputModeSoccer)
+	}
+	if len(built.Sections[0]) != int(BankBFixedCromSize) {
+		t.Fatalf("vs2 fixed_crom len = %d, want %d", len(built.Sections[0]), BankBFixedCromSize)
+	}
+	rstVec := built.Sections[0][0x700100:0x700104]
+	if bytes.Equal(rstVec, []byte{0, 0, 0, 0}) {
+		t.Fatalf("vs2 reset vector @ 0x700100 is zero")
+	}
+	t.Logf("vs2 reset vector @ 0xFFF00100 = %x", rstVec)
+}
+
+func TestVS298CromPatch(t *testing.T) {
+	romPath := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms/vs298.zip"
+	if !fileExists(romPath) {
+		t.Skipf("real ROM %s absent", romPath)
+	}
+	zr, err := zip.OpenReader(romPath)
+	if err != nil {
+		t.Fatalf("open %s: %v", romPath, err)
+	}
+	defer zr.Close()
+	built, err := LookupSet("vs298").BuildFromZIPs(context.Background(), []*zip.Reader{&zr.Reader})
+	if err != nil {
+		t.Fatalf("vs298 BuildFromZIPs: %v", err)
+	}
+	hdr, err := ParseHeader(built.Header)
+	if err != nil {
+		t.Fatalf("vs298 ParseHeader: %v", err)
+	}
+	if hdr.Stepping != Stepping20 || hdr.EncryptionKey != 0x29234e96 {
+		t.Fatalf("vs298 header stepping/key = (%d, 0x%08x), want (%d, 0x29234e96)", hdr.Stepping, hdr.EncryptionKey, Stepping20)
+	}
+	if got := built.Sections[0][0x6AFC1C : 0x6AFC1C+4]; !bytes.Equal(got, []byte{0x60, 0x00, 0x00, 0x00}) {
+		t.Fatalf("vs298 patch 0x6AFC1C = %x, want 60000000", got)
 	}
 }
 

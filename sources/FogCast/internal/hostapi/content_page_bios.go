@@ -37,6 +37,20 @@ type ContentBIOSService interface {
 	BundledFirmware(context.Context) (protocol.BundledFirmwareList, error)
 }
 
+// contentBIOSFolders tells what the host finds in every BIOS folder, the
+// shared ones beside the games folders included (fogcast.Service).
+type contentBIOSFolders interface {
+	SystemBIOSFiles(protocol.System, protocol.SystemBIOSPart) []string
+	SystemBIOSFolders(protocol.System) []string
+}
+
+// contentAmigaBIOS tells which file starts which Amiga: Kickstarts of several
+// models have one size (fogcast.Service).
+type contentAmigaBIOS interface {
+	AmigaFirmwareFiles(coreID string, system protocol.System, size int64) ([]string, bool)
+	ForAnotherAmiga(coreID string, data []byte) bool
+}
+
 type contentBIOS struct {
 	CoreID string          `json:"core_id"`
 	Core   string          `json:"core"`
@@ -47,7 +61,8 @@ type contentBIOS struct {
 	Sizes []int64 `json:"sizes"`
 	// Folder is where uploads go ("" until the system has a games folder).
 	Folder string `json:"folder,omitempty"`
-	// Files are the fitting files already in Folder.
+	// Files are the fitting files already in Folder, else those in another
+	// BIOS folder the host reads.
 	Files []string `json:"files"`
 	// BuiltIn names the free firmware FES uses when none of the person's
 	// own is chosen.
@@ -215,6 +230,28 @@ func (p *ContentPage) biosState(ctx context.Context) ([]contentBIOS, error) {
 			} else {
 				for _, file := range romfiles.Find(ctx, item.Folder, need.sizes) {
 					item.Files = append(item.Files, filepath.Base(file.Path))
+				}
+			}
+		}
+		if amiga, ok := p.service.(contentAmigaBIOS); ok && need.part == nil {
+			if files, ok := amiga.AmigaFirmwareFiles(need.coreID, need.system, slices.Max(need.sizes)); ok {
+				item.Files = files
+				out = append(out, item)
+				continue
+			}
+		}
+		if folders, ok := p.service.(contentBIOSFolders); ok && len(item.Files) == 0 {
+			if need.part != nil {
+				if files := folders.SystemBIOSFiles(need.system, *need.part); len(files) > 0 {
+					item.Files = append(item.Files, filepath.Base(files[0]))
+				}
+			} else {
+				for _, dir := range folders.SystemBIOSFolders(need.system) {
+					for _, file := range romfiles.Find(ctx, dir, need.sizes) {
+						if name := filepath.Base(file.Path); !slices.Contains(item.Files, name) {
+							item.Files = append(item.Files, name)
+						}
+					}
 				}
 			}
 		}

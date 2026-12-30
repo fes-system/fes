@@ -243,7 +243,7 @@ func (r *Instance) SetOverlay(on bool) {
 }
 
 // coreShown reports whether the room lists a core: every core unless
-// ReleaseOnly, then a planned release core, a user-installed external core
+// ReleaseOnly, then a core Released reports, an external core
 // (mister.* / community.*), or the core the room was opened for.
 func (r *Instance) coreShown(coreID string) bool {
 	return !r.opts.ReleaseOnly || (r.opts.Released != nil && r.opts.Released(coreID)) ||

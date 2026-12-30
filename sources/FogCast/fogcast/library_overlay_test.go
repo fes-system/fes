@@ -310,7 +310,9 @@ func TestLibrarySettingsSerializesPublicationWithTriggeredScan(t *testing.T) {
 	}
 }
 
-func TestLibrarySettingsWaitsForInFlightScanBeforePublication(t *testing.T) {
+// A save does not wait for a scan under way, which can take minutes. The
+// scan of the new root still starts only once the other scan has ended.
+func TestLibrarySettingsPublishDuringAnInFlightScan(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		scan func(*Service) (catalog.ScanReport, error)
@@ -352,11 +354,11 @@ func TestLibrarySettingsWaitsForInFlightScanBeforePublication(t *testing.T) {
 			case roots := <-scanner.started:
 				t.Fatalf("settings scan started before the in-flight scan completed: %#v", roots)
 			case err := <-settingsDone:
-				t.Fatalf("settings completed before the in-flight scan: %v", err)
+				t.Fatalf("a patch that scans answered before its scan: %v", err)
 			case <-time.After(150 * time.Millisecond):
 			}
-			if got := service.LibrarySettings().Libraries; !reflect.DeepEqual(got, []catalog.Root{oldRoot}) {
-				t.Fatalf("libraries published during old-root scan = %#v", got)
+			if got := service.LibrarySettings().Libraries; !reflect.DeepEqual(got, []catalog.Root{newRoot}) {
+				t.Fatalf("libraries during old-root scan = %#v", got)
 			}
 
 			close(scanner.releaseFirst)
@@ -376,7 +378,7 @@ func TestLibrarySettingsWaitsForInFlightScanBeforePublication(t *testing.T) {
 	}
 }
 
-func TestLibrarySettingsCancellationWhileScanHoldsAdmission(t *testing.T) {
+func TestLibrarySettingsSaveWhileAScanRuns(t *testing.T) {
 	for _, method := range []string{"set", "patch"} {
 		t.Run(method, func(t *testing.T) {
 			root := catalog.Root{ID: "root-old", System: protocol.SystemSNES, Path: t.TempDir()}
@@ -399,7 +401,7 @@ func TestLibrarySettingsCancellationWhileScanHoldsAdmission(t *testing.T) {
 			}()
 			<-scanStarted
 
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx := context.Background()
 			settingsDone := make(chan error, 1)
 			go func() {
 				if method == "set" {
@@ -411,17 +413,11 @@ func TestLibrarySettingsCancellationWhileScanHoldsAdmission(t *testing.T) {
 			}()
 			select {
 			case err := <-settingsDone:
-				t.Fatalf("settings returned before cancellation: %v", err)
-			case <-time.After(20 * time.Millisecond):
-			}
-			cancel()
-			select {
-			case err := <-settingsDone:
-				if !errors.Is(err, context.Canceled) {
-					t.Fatalf("settings error = %v, want context.Canceled", err)
+				if err != nil {
+					t.Fatalf("settings: %v", err)
 				}
-			case <-time.After(250 * time.Millisecond):
-				t.Fatal("canceled settings remained blocked behind scan")
+			case <-time.After(5 * time.Second):
+				t.Fatal("settings waited for the scan")
 			}
 
 			close(releaseScan)
@@ -955,11 +951,11 @@ func TestSuggestionsDoNotSearchAboveANetworkShareFolder(t *testing.T) {
 	service := &Service{}
 	local := t.TempDir()
 	got := service.resolveSuggestionSearchRoots(nil, []catalog.Root{
-		{ID: "share", System: protocol.SystemNES, Path: kitNetworkShareMountDir + "/abc/Games/NES"},
+		{ID: "share", System: protocol.SystemNES, Path: catalog.NetworkShareMountDir + "/abc/Games/NES"},
 		{ID: "local", System: protocol.SystemNES, Path: filepath.Join(local, "NES")},
 	})
 	for _, root := range got {
-		if onNetworkShare(root) {
+		if catalog.OnNetworkShare(root) {
 			t.Fatalf("search roots = %v", got)
 		}
 	}

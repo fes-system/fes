@@ -615,17 +615,8 @@ sealed package id stays the admitted package. Library loads
 explicitly bind durable core data; development loads remain volatile. Failed
 save publication retains session ownership and captured data for retry.
 
-Developer Coleco parts admission distinguishes raster RGB and native indexed
-video sockets by their sealed marker, map and layout. The native 1.0 socket
-fixes a 256 by 192 four-bit TMS9918 palette source and requires a video part;
-inspection alone does not authorize an uncomposed package load. These admission
-and lifecycle guards have host test coverage. The [native factory Kit 2 record](../../docs/validation/2026-10-03-native-video-factory-kit2.md)
-accepts the named `6ed1dad4` image, Direct/Scanlines parts and open ROMs through
-normal library Play, including optional SGM, captured audio and Stop/relaunch.
-
 Hardware-supported package paths: 0.
-General package qualification remains pending; the bounded Coleco acceptance
-above covers only its named artifacts and operations. The historical
+General package qualification remains pending. The historical
 [Mega Drive baseline](../FogCast/docs/hardware/native-megadrive-baseline.md)
 records a retired path and does not validate the current package artifacts.
 
@@ -794,6 +785,21 @@ or unreadable. Host unit tests (`mpu401_tsf_test`, `protocol_test`,
 `native_hardware_test`) pass; exact-head DE10/DE25 software HIL runs against
 the merged PR #692 MPU-401 `.fcore` packages.
 
+For DE25 `pc386` packages declaring optional `fes.fabric.pc386-net` `1.0`,
+`Pc386NetService` services the paravirtualized Ethernet frame ring
+(`0x300`–`0x30F`, IRQ 10, HPS DDR window `[0x025A0000, 0x025C0000)`, 16-slot TX
+and RX rings, paired with the Crynwr DOS packet driver `FESPKT.COM`).
+`load_library_core` accepts an optional
+`"net": {"mode": "off"|"nat"|"ipx_client"|"ipx_server"|"udp_l2", "remote": string, "listen_port": uint16, "mac": string}`
+object. Mode `nat` provides user-mode ARP, DHCP (`10.0.2.15/24`, router
+`10.0.2.2`, DNS proxy `10.0.2.3`), ICMP echo (local + unprivileged
+`SOCK_DGRAM` `IPPROTO_ICMP` fallback), and non-blocking UDP/TCP NAT flows.
+Modes `ipx_client` and `ipx_server` speak the wire-compatible DOSBox `IPXNET`
+UDP protocol across Ethernet II (`0x8137`), raw Novell 802.3, and 802.2 LLC
+frames; `udp_l2` tunnels raw Ethernet frames over UDP. Host unit tests
+(`pc386_net_test`, `pc386_net_service_test`, `protocol_test`,
+`production_hardware_test`) and Verilator co-sim (`net_bridge_tb`) pass;
+exact-head DE25 kit HIL (`FESPKT.COM` + `NETTEST.COM`) is pending.
 For DE25 `pc386` packages declaring the optional `fes.fabric.pc386-serial` `1.0`
 interface (64 KiB persistent non-cacheable RW window at `0x02580000..0x0258FFFF`),
 `Pc386SerialWindow` (lock-free TX/RX ring and modem-line view), `HayesModem`

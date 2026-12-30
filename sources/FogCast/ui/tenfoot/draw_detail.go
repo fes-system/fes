@@ -224,6 +224,12 @@ func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 	}
 	lineY := metaY + 28
 	bottom := y + h - 8
+	if snap.Room.NoPanel && snap.Detail.Open {
+		// The pane covers the room's own legend.
+		hintY := y + h - 34
+		drawFESLabel(dev, labels, used, "d-hint", x+pad, hintY, w-pad-330, 18, snap.HeaderHint())
+		bottom = hintY - 8
+	}
 	// Readiness comes before history and editorial text. Every later row
 	// consumes the space it actually draws, within the same pane boundary.
 	lineY += drawDetailReadiness(dev, labels, used, x+pad, lineY, textW, bottom, snap.DetailPlay)

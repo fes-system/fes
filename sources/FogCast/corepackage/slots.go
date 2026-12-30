@@ -38,7 +38,7 @@ type SlotCompositionBundle struct {
 }
 
 // slotCompositionShell admits the indexed slot bus of a supported fes.computer
-// shell. The single-socket ZX81 and Coleco buses never qualify.
+// shell. The single-socket ZX81 bus never qualifies.
 func slotCompositionShell(inspection Inspection, payload []byte) (expansion.Shell, error) {
 	d := inspection.Descriptor
 	if !SupportedComputerABI(d.ABI) {
@@ -52,7 +52,7 @@ func slotCompositionShell(inspection Inspection, payload []byte) (expansion.Shel
 				return expansion.Shell{}, errors.New("slot composition requires one optional slot bus 1.0")
 			}
 			found = i.ID
-		case expansion.Slot, expansion.ColecoSlot:
+		case expansion.Slot:
 			return expansion.Shell{}, errors.New("slot composition shell must not declare a single-socket bus")
 		}
 	}

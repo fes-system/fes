@@ -3,6 +3,7 @@ package hostapi
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
@@ -10,7 +11,7 @@ import (
 )
 
 type kitHostEntryService interface {
-	KitHostEntry(context.Context, string, string) (catalog.CoreEntry, error)
+	KitHostEntryFrom(context.Context, []string, string, bool) (catalog.CoreEntry, error)
 }
 
 func registerKitHostEntry(mux *http.ServeMux, service Service) {
@@ -36,13 +37,16 @@ func registerKitHostEntry(mux *http.ServeMux, service Service) {
 	})
 	mux.HandleFunc("POST /api/v1/library/local-core-entry", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			PackageID string `json:"package_id"`
-			GameID    string `json:"game_id"`
+			PackageIDs []string `json:"package_ids"`
+			GameID     string   `json:"game_id"`
+			AnyCopy    bool     `json:"any_copy"`
 		}
 		if decodeSingleJSON(w, r, &req) != nil {
 			return
 		}
-		if protocol.ValidateDigest(req.PackageID) != nil || (req.GameID != "" && protocol.ValidateGameID(req.GameID) != nil) {
+		if len(req.PackageIDs) == 0 || len(req.PackageIDs) > protocol.MaxLocalCoreEntryPackages ||
+			slices.ContainsFunc(req.PackageIDs, func(id string) bool { return protocol.ValidateDigest(id) != nil }) ||
+			(req.GameID != "" && protocol.ValidateGameID(req.GameID) != nil) {
 			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid package or game identity")
 			return
 		}
@@ -51,7 +55,7 @@ func registerKitHostEntry(mux *http.ServeMux, service Service) {
 			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "kit host entry unavailable")
 			return
 		}
-		entry, err := s.KitHostEntry(r.Context(), req.PackageID, req.GameID)
+		entry, err := s.KitHostEntryFrom(r.Context(), req.PackageIDs, req.GameID, req.AnyCopy)
 		if err != nil {
 			writeCoreLibraryError(w, err)
 			return

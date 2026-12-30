@@ -456,7 +456,7 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if records, err := corecatalog.DecodeCoreRecords(cached); err != nil || len(records) != 1 || records[0].PackageID != fcoreIns.PackageID {
+	if records, err := corecatalog.DecodeCoreRecords(cached); err != nil || len(records) != 1 || records[0].PackageID != fcoreIns.PackageID || !records[0].Installed {
 		t.Fatalf("cached install records = %+v, err=%v", records, err)
 	}
 
@@ -475,6 +475,12 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	// RemoveCore delegates cleanly.
 	if err := svc.RemoveCore(context.Background(), "fes.zx81"); err != nil {
 		t.Fatal(err)
+	}
+	// Only the core that is still installed says so.
+	for _, r := range gotRecords {
+		if r.Installed != (r.Core.CoreID == "fes.c64") {
+			t.Fatalf("after removal, record = %+v", r)
+		}
 	}
 
 	// Install valid room ZIP -> unpacked, validated, persisted, callback invoked.
@@ -616,7 +622,7 @@ func TestCoreOptionsRefreshAndOfflineRestart(t *testing.T) {
 	c.Compatibility.RequiredInterfaces = []corecatalog.InterfaceContract{{ID: "fes.pcxt.machine", Major: 1}}
 	cores.installed[c.CoreID] = ins.PackageID
 	staged := []corecatalog.CoreRecord{
-		{Core: c, SourceID: "local-test", PackageID: ins.PackageID},
+		{Core: c, SourceID: "local-test", PackageID: ins.PackageID, Installed: true},
 		{Core: corecatalog.CoreV2{CoreID: "fes.zx81"}, SourceID: "builtin"},
 	}
 	c.Options = &coreoptions.Schema{
@@ -687,5 +693,25 @@ func TestCoreOptionsRefreshAndOfflineRestart(t *testing.T) {
 	defer replaced.Close()
 	if records != nil || replaced.coreRecords[c.CoreID].Core.Options != nil {
 		t.Fatal("cached settings for a replaced package displaced staged metadata")
+	}
+}
+
+// A staged held-back core is listed with no network, cache or matching
+// catalog entry: the record is marked from the installed inventory.
+func TestInstalledStagedCoresAreMarkedOffline(t *testing.T) {
+	cores := newMemCoreStore()
+	cores.installed["fes.amiga"] = strings.Repeat("a", 64)
+	var records []corecatalog.CoreRecord
+	svc := New(context.Background(), Config{
+		Cores: cores,
+		InitialCoreRecords: []corecatalog.CoreRecord{
+			{SourceID: "official", PackageID: strings.Repeat("b", 64), Core: corecatalog.CoreV2{CoreID: "fes.amiga", ReleaseScope: corecatalog.ReleaseHeldBack}},
+			{SourceID: "official", Core: corecatalog.CoreV2{CoreID: "fes.amiga-1200", ReleaseScope: corecatalog.ReleaseHeldBack}},
+		},
+		OnCoreRecordsChanged: func(next []corecatalog.CoreRecord) { records = next },
+	})
+	defer svc.Close()
+	if len(records) != 2 || !records[0].Installed || records[1].Installed {
+		t.Fatalf("records = %+v", records)
 	}
 }

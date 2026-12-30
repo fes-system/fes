@@ -3,13 +3,17 @@
 
 DE25 kits are equivalent (Deano, 2026-12-10, fes#133): boards are discovered
 dynamically from ``DE25_KIT_STATUS_DIR`` (default ``/home/deano/kit-status``)
-using ``de25-<SERIAL>-STATUS.md`` files, and the first free capable board is
-used. The one difference is HDMI capture. DE25 kits share a single physical
-HDMI switch. Capture defaults to J8G (``TRWU8J8G``): video jobs and jobs that
-do not declare ``needs_video`` go to the capture kit and wait for it. ``--kit``
+using ``de25-<SERIAL>-STATUS.md`` files for lab kits and
+``joined-de25-<SERIAL>-STATUS.md`` files for kits that joined by themselves.
+The live pool is the lab kits J8G and CBL plus any joined kits; more can
+join or leave. The first free capable board is used. HDMI capture is only
+on J8G (``TRWU8J8G``). DE25 kits share a single physical HDMI switch.
+Capture defaults to J8G: video jobs and jobs that do not declare
+``needs_video`` go to the capture kit and wait for it. ``--kit``
 on a non-capture kit with video is refused while capture is elsewhere. Jobs
 that declare ``needs_video`` = no prefer a free kit without capture, leaving
-the capture kit free for video. Record a moved switch with
+the capture kit free for video. Network frame capture works on any DE25 kit
+running the FES runtime. Record a moved switch with
 ``DE25_HDMI_SWITCH=<SHORT|SERIAL>``, or a one-word file ``DE25_HDMI_SWITCH``
 next to this module. A video job is never put on a kit without capture.
 
@@ -163,7 +167,7 @@ def has_serial_console(name: str, boards: Mapping[str, dict] | None = None) -> b
 
 
 def kit_status_dir(override: str | os.PathLike | None = None) -> Path:
-    """Directory storing ``de25-<SERIAL>-STATUS.md`` ledger files."""
+    """Directory storing lab ``de25-<SERIAL>-STATUS.md`` and joined ``joined-de25-<SERIAL>-STATUS.md`` ledgers."""
     if override is not None:
         return Path(override)
     raw = os.environ.get("DE25_KIT_STATUS_DIR")
@@ -242,7 +246,8 @@ def _build_board(serial: str, status_dir: Path,
 
 
 def discover_boards(status_dir: str | os.PathLike | None = None) -> dict[str, dict]:
-    """Discover DE25 boards from ``de25-<SERIAL>-STATUS.md`` files in ``status_dir``.
+    """Discover DE25 boards from lab ``de25-<SERIAL>-STATUS.md`` and joined
+    ``joined-de25-<SERIAL>-STATUS.md`` files in ``status_dir``.
 
     When neither ``status_dir`` nor ``DE25_KIT_STATUS_DIR`` is set and
     ``DEFAULT_KIT_STATUS_DIR`` does not exist (for example in host unit tests),

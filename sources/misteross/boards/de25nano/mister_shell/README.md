@@ -78,8 +78,11 @@ records why ports are forks behind one versioned shell. The contract is
   `fes_de25_raw_capture_dyn` and the HPS DDR capture window
   (`fes.fabric.de25-hps-window` / `fes.capture.de25-native`) so Cortex-A76 CPU
   HDMI scales, applies Screen FX/CRT, and composites overlays onto
-  `fes_de25_min_scanout`. `MENU_CONTROL(index=1)` handles presenter
-  suppression and `960x720` crop control.
+  `fes_de25_min_scanout`. The capture stamps trailer bits 10 and 11 from
+  `VGA_F1` once that bit toggles across fields, so interlaced cores publish
+  field parity and progressive cores keep the historical dims word.
+  `MENU_CONTROL(index=1)` handles presenter suppression and `960x720` crop
+  control.
 - **Picture shape (1.8).** `fes_mister_aspect.v` moves the core's `VIDEO_ARX`
   and `VIDEO_ARY` together from `CLK_VIDEO` to the peripheral clock, and the
   ASPECT register holds them (`ARX` in bits 28:16, `ARY` in 12:0) with
@@ -328,7 +331,7 @@ records why ports are forks behind one versioned shell. The contract is
   [`fpga_ddr.py`](fpga_ddr.py) then builds the shell with
   [`fes_mister_lpddr.v`](fes_mister_lpddr.v) in place of `fes_mister_ddram`.
   It is an AXI4 manager, 256 bits wide, in the core's own `DDRAM_CLK`, wired
-  straight to the vendor's memory controller in the board top
+  straight to the memory controller in the board top
   ([`fes_mister_lpddr_board.v`](fes_mister_lpddr_board.v)), so a read crosses
   no clock and no interconnect. A read waits only for earlier writes to the
   same beats, and a write only for earlier reads of them. The core's port is

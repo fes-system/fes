@@ -41,7 +41,8 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	case protocol.MegaCDPlatform:
 		core, profile, name, bios = protocol.MisterMegaCDCore, protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOSFile()
 	case protocol.Sega32XPlatform:
-		core, profile, name, bios, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", s.sega32xBootROMs(), "cartridge"
+		// The launch names any of its boot ROMs that is missing.
+		core, profile, name, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", "cartridge"
 	case protocol.NeoGeoPlatform:
 		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOSDir(), "cartridge"
 	case protocol.N64Platform:
@@ -53,7 +54,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	case protocol.PsxPlatform:
 		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOSFile()
 	}
-	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform {
+	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform && game.System != protocol.Sega32XPlatform {
 		if _, ok := protocol.SystemBIOSFor(game.System); ok {
 			return directCDSelection{}, MissingSystemBIOS(game.System)
 		}
@@ -64,7 +65,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 		return directCDSelection{}, canonicalError(protocol.CodeROMNotFound, nil)
 	}
 	if game.System == protocol.ArcadePlatform {
-		root, ok := s.libraryRoot(game.LibraryID)
+		root, game, ok := s.gameSource(game)
 		if !ok {
 			return directCDSelection{}, canonicalError(protocol.CodeROMNotFound, nil)
 		}
@@ -208,7 +209,7 @@ func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*cat
 		if err != nil {
 			return nil, err
 		}
-		root, ok := s.libraryRoot(game.LibraryID)
+		root, game, ok := s.gameSource(game)
 		if !ok || root.System != protocol.DreamcastPlatform || game.System != root.System || game.Kind != catalog.SourceKindRaw || !game.RootOnline || game.State != catalog.SourceStateAvailable || !directMediaFile(game) {
 			return nil, canonicalError(protocol.CodeROMNotFound, nil)
 		}
@@ -226,7 +227,7 @@ func (s *Service) readModel3(ctx context.Context, id string) (*catalog.PceCDImag
 	if err != nil {
 		return nil, err
 	}
-	root, ok := s.libraryRoot(game.LibraryID)
+	root, game, ok := s.gameSource(game)
 	if !ok || root.System != protocol.Model3Platform || game.System != root.System ||
 		game.Kind != catalog.SourceKindRaw || !game.RootOnline || game.State != catalog.SourceStateAvailable ||
 		!directMediaFile(game) {
@@ -244,7 +245,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	if err != nil {
 		return nil, "", err
 	}
-	root, ok := s.libraryRoot(game.LibraryID)
+	root, game, ok := s.gameSource(game)
 	if !ok || !protocol.IsDirectMediaPlatform(root.System) || game.System != root.System ||
 		game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
 		!game.RootOnline || !directMediaFile(game) {
@@ -253,6 +254,9 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	open, bios, what := catalog.OpenPceCD, s.pceCDSystemCardFile(), "CD disc and BIOS"
 	switch game.System {
 	case protocol.PceCDPlatform:
+		if de25PCE(core) {
+			open = catalog.OpenPceCDPositions
+		}
 		if pceISO(game) {
 			if !de25PCE(core) {
 				return nil, "", directCDPackageError("select the DE25 PC Engine package for a data ISO")
@@ -263,7 +267,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 			return nil, "", directCDPackageError("select a PC Engine CD package")
 		}
 	case protocol.MegaCDPlatform:
-		open, bios = catalog.OpenMegaCD, s.megaCDBIOSFile()
+		open, bios = catalog.OpenMegaCD, s.discBIOSFile(game.System, s.megaCDBIOS, root.Path, game.RelativePath)
 	case protocol.Sega32XPlatform:
 		if !towerCartridgePort(core) {
 			return nil, "", directCDPackageError("the installed Mega-CD package cannot load 32X cartridges")
@@ -327,6 +331,9 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	}
 	image, err := open(ctx, root.Path, game.RelativePath, bios)
 	if err != nil {
+		if missing := missingArcadeZips(err); missing != nil {
+			return nil, "", missing
+		}
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 			Message: "could not prepare " + what + ": " + err.Error(), Cause: err}
 	}

@@ -11,10 +11,10 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 | --- | --- | --- |
 | Port metadata: core id, project, system, label, class, media, presentation, credits, declared interfaces, licence default and overrides | the fork's `fes/port.toml` | porter |
 | Per-file licence record and SPDX expression | the fork's `fes/licenses.json`, written by the scan | porter (generated) |
-| Pin: fork, commit on `fes`, board, release scope | [config/cores.toml](../config/cores.toml) | reviewed PR here |
+| Pin: fork, commit on `fes`, board, release scope | [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) | reviewed PR in fes-system/fes-distribution |
 | Generic DE25 producer | `sources/misteross/boards/de25nano/producers/build_mister_port_package.py` | FES |
 | Licence scan and gate | `sources/misteross/scripts/port_licenses.py` | FES |
-| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v8` | FES |
+| Fork CI, weekly upstream sync, pin PR | reusable `.github/workflows/port-ci.yml`, `port-sync.yml`, `port-pin.yml`, called from the fork at tag `port-workflows-v9` | FES |
 
 ## Steps
 
@@ -126,10 +126,12 @@ merge base with `master` is the upstream commit the catalog names. A merged
 A pinned port is a DE25 cell. The farm builds it with Quartus Pro 26.3
 against the MiSTer shell, qualifies it on a DE25 kit, and publishes it
 like any other core. Pins live in
-[config/cores.toml](../config/cores.toml). Native `fes.*` recipes are
+[config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml). Native `fes.*` recipes are
 not listed there.
 
-### Pins on `main`
+### Pins
+
+The current pins are in the distribution repository's `config/cores.toml`; fes lists none.
 
 The registry is the list: a port is one `[[cores]]` row with
 `origin = "mister-port"`, `boards = ["de25-nano"]`, its fork, the pinned
@@ -142,11 +144,12 @@ Neo Geo launches `.neo` cartridges and MAME set zips only with the user's own
 BIOS: the `BIOS` folder of the Neo Geo games folder, which the games page fills
 from MAME's `neogeo.zip`, or FogCast `[firmware] neogeo_bios`; FES never ships the BIOS.
 
-`config/catalog-v2/official.toml` lists native `fes.*` cores. A
+The distribution's `config/catalog-v2/official.toml` lists native `fes.*` cores. A
 qualified port's catalog row comes from the fork's `fes/port.toml` at
 the pin (`scripts/cores.py`, `scripts/nightly_catalog.py`). Tenfoot
 Home, first-run setup and the core catalog show `v1`
-and `v2` cores by default. **Show all cores** adds `held-back` cores.
+and `v2` cores by default, and any installed core that has a catalog entry.
+**Show all cores** adds the other `held-back` cores.
 
 ### Shell version
 
@@ -217,21 +220,22 @@ keeps the crossing's constraint in `fes/port.sdc` either way.
 
 ### Check, pin and sync
 
-Forks call the reusable workflows at tag `port-workflows-v8`:
+Forks call the reusable workflows at tag `port-workflows-v9`:
 
 | Workflow | Role |
 | --- | --- |
 | `.github/workflows/port-ci.yml` | Validate `fes/port.toml`, licence gate, `mister_shell/build.py check --port .` |
 | `.github/workflows/port-sync.yml` | Weekly upstream mirror; open a PR from `master` into `fes` |
-| `.github/workflows/port-pin.yml` | On push to `fes`, open a draft fes PR that moves the pin |
+| `.github/workflows/port-pin.yml` | On push to `fes`, open a draft PR in fes-system/fes-distribution that moves the pin (tag `port-workflows-v9` or later) |
 
-`port-ci.yml` defaults `fes_ref` to `port-workflows-v8`. Sync needs
+`port-ci.yml` defaults `fes_ref` to `port-workflows-v9`. Sync needs
 `FES_PORT_BOT_TOKEN` so port CI runs on its PRs. Pin needs
-`FES_PIN_TOKEN`. Merge a sync PR with a merge commit.
+`FES_PIN_TOKEN` with write access to fes-system/fes-distribution. Merge a sync PR with a merge commit.
 
-When a newer pin PR opens here, `.github/workflows/replaced-pins.yml` closes the
-bot's older ones for the same fork. A pin PR stays open if anyone but the bot
-committed to it, or if it has a lane label.
+When a newer pin PR opens in fes-distribution, its `replaced-pins.yml` runs
+`scripts/replaced_pins.py` from the pinned fes and closes the bot's older ones
+for the same fork. A pin PR stays open if anyone but the bot committed to it,
+or if it has a lane label.
 
 Every pin needs its own package and its own kit test. The package's build
 identity covers the port's commit and its `fes/` tables, and it is compiled into
@@ -243,7 +247,7 @@ the package and the kit test. The kit queue does not test pin PRs. Whoever
 merged the fork PR does these, marks the pin PR ready and adds `lane:lander`, or
 says in it that the pin waits for the port's next change.
 
-In this repository:
+From a fes checkout, with `FES_DISTRIBUTION` naming a fes-distribution checkout:
 
 ```sh
 python3 scripts/cores.py check

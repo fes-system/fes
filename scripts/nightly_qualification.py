@@ -50,6 +50,9 @@ DE25_CORE_PATH = "scripts/powerboat/hil-de25-core.sh"
 DE25_MENU_SMOKE_PATH = "scripts/powerboat/hil-de25-menu.py"
 DE25_NDS_SMOKE_INPUTS = ("scripts/de25_nds_fixture.py", "scripts/powerboat/de25_nds_smoke/main.go",
                          "scripts/powerboat/de25_nds_smoke/buttons.S")
+DE25_ARCADE_SMOKE_INPUTS = ("scripts/powerboat/de25_hil_games.py",
+                            "scripts/powerboat/de25_arcade_fixtures.py", "config/de25-hil-games.toml")
+DE25_RUSHN_SMOKE_INPUTS = ("scripts/powerboat/de25_hil_games.py", "config/de25-hil-games.toml")
 MENU_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-menu-smoke.py"
 ADMISSION_WORKER_PATH = "scripts/powerboat/nightly-release-admit.py"
 ADMISSION_POLICY_PATHS = (
@@ -345,6 +348,10 @@ def hil_requirements(recipe):
                 adapters += DE25_NDS_SMOKE_INPUTS
             elif recipe.core_id == "fes.pcxt-dos":
                 adapters += PCXT_PROGRAM_INPUTS
+            elif recipe.core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"):
+                adapters += DE25_ARCADE_SMOKE_INPUTS
+            elif recipe.core_id == "mister.rshnatk":
+                adapters += DE25_RUSHN_SMOKE_INPUTS
         if recipe.board == "de10-nano" and recipe.core_id == "fes.menu":
             adapters += (MENU_SMOKE_ADAPTER_PATH,)
         requirements["smoke_adapters"] = source_identities(adapters)
@@ -827,14 +834,11 @@ _AUDIO = ("application",)
 SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
-    "fes.coleco": ("coleco", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
-    # The CD-i with its 68070 and the shared SDRAM controller.
-    "fes.cdi": ("cdi", "m68070", "sdram", *_AUDIO),
     "fes.spectrum": ("spectrum", "z80", *_AUDIO),
 }
 BOARD_SIMULATION_FAMILIES = {

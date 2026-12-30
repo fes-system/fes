@@ -826,18 +826,6 @@ public:
 		return {};
 	}
 
-	Error InspectPartsCore(const std::string& directory, const std::string& id,
-		const CoreCompositionRequest& request, CorePackageInspection* output)
-	{
-		if (!output || !ValidAbsolutePath(directory) || !ValidPackageId(id) || request.parts.empty())
-			return Invalid("invalid developer parts inspection request");
-		std::unique_ptr<AdmittedCorePackage> admitted;
-		Error error = hardware_.AdmitCoreComposition(directory, id, request, &admitted);
-		if (error.ok()) error = hardware_.InspectCorePackage(directory, id, output);
-		Log("inspect_parts_core", "", "", error.ok() ? "admission" : error.phase, error);
-		return error;
-	}
-
 	Error LoadCore(const std::string& directory, const std::string& expected_package_id,
 		const std::string& data_root = "", const CoreCompositionRequest* composition = nullptr,
 		const std::string& programmed_path = "", const std::string& programmed_sha256 = "", const CoreROMLink* rom_link = nullptr,
@@ -849,7 +837,8 @@ public:
 		const Pc386MidiConfig* midi = nullptr,
 		const Model3LaunchFiles* model3 = nullptr,
 		const NdsLaunchFiles* nds = nullptr,
-		const Pc386SerialConfig* serial = nullptr)
+		const Pc386SerialConfig* serial = nullptr,
+		const Pc386NetConfig* net = nullptr)
 	{
 		if (composition && composition->has_static_selection &&
 			(!programmed_path.empty() || rom_link || rom_links || initial_media || !game_id.empty() || disk ||
@@ -996,6 +985,8 @@ public:
 				prepared = hardware_.PreparePc386Midi(package.get(), *midi);
 			if (prepared.ok() && serial != nullptr)
 				prepared = hardware_.PreparePc386Serial(package.get(), *serial);
+			if (prepared.ok() && net != nullptr)
+				prepared = hardware_.PreparePc386Net(package.get(), *net);
 			if (!prepared.ok()) {
 				{
 					std::lock_guard<std::mutex> lock(mutex_);
@@ -3499,10 +3490,11 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 	const std::vector<InitialComputerMedia>* floppies,
 	const Pc386CdImage* cd_image,
 	const Pc386MidiConfig* midi,
-	const Pc386SerialConfig* serial)
+	const Pc386SerialConfig* serial,
+	const Pc386NetConfig* net)
 {
 	if (!ValidAbsolutePath(root)) return Invalid("invalid core-data root");
-	if (initial_media && (disk || floppies || cd_image || midi || serial || game_id.empty() || initial_media->binding.game_id != game_id))
+	if (initial_media && (disk || floppies || cd_image || midi || serial || net || game_id.empty() || initial_media->binding.game_id != game_id))
 		return Invalid("initial_media game_id must match request game_id");
 	const Error disks = CheckLaunchDisks(game_id, disk, floppies, cd_image);
 	if (!disks.ok()) return disks;
@@ -3522,14 +3514,22 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 		if (serial->mode == "tcp_listen" && (!serial->remote.empty() || serial->listen_port == 0))
 			return Invalid("serial mode 'tcp_listen' requires listen_port and forbids remote");
 	}
-	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi, nullptr, nullptr, serial);
-}
-Error Runtime::LoadLibraryPartsCore(const std::string& directory, const std::string& id,
-	const std::string& root, const CoreCompositionRequest& request)
-{
-	if (!ValidAbsolutePath(root) || request.parts.empty() || request.composition.parts.empty())
-		return Invalid("library parts require a core-data root and parts composition");
-	return impl_->LoadCore(directory, id, root, &request);
+	if (net) {
+		if (net->mode != "off" && net->mode != "nat" &&
+			net->mode != "ipx_client" && net->mode != "ipx_server" && net->mode != "udp_l2")
+			return Invalid("net mode must be one of: off, nat, ipx_client, ipx_server, udp_l2");
+		if (net->mode == "off" && (!net->remote.empty() || net->listen_port != 0 || !net->mac.empty()))
+			return Invalid("net mode 'off' cannot set remote, listen_port, or mac");
+		if (net->mode == "nat" && (!net->remote.empty() || net->listen_port != 0))
+			return Invalid("net mode 'nat' cannot set remote or listen_port");
+		if (net->mode == "ipx_client" && (net->remote.empty() || net->listen_port != 0))
+			return Invalid("net mode 'ipx_client' requires remote and forbids listen_port");
+		if (net->mode == "ipx_server" && (!net->remote.empty() || net->listen_port == 0))
+			return Invalid("net mode 'ipx_server' requires listen_port and forbids remote");
+		if (net->mode == "udp_l2" && (net->remote.empty() || net->listen_port == 0))
+			return Invalid("net mode 'udp_l2' requires remote and listen_port");
+	}
+	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi, nullptr, nullptr, serial, net);
 }
 Error Runtime::LoadROMCore(const std::string& directory, const std::string& id,
 	const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media)
@@ -3637,11 +3637,6 @@ Error Runtime::InspectCore(const std::string& directory,
 	const std::string& expected_package_id, CorePackageInspection* output)
 {
 	return impl_->InspectCore(directory, expected_package_id, output);
-}
-Error Runtime::InspectPartsCore(const std::string& directory, const std::string& id,
-	const CoreCompositionRequest& request, CorePackageInspection* output)
-{
-	return impl_->InspectPartsCore(directory, id, request, output);
 }
 Error Runtime::SetController(const std::string& package_id, std::uint64_t generation,
 	std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad)

@@ -15,6 +15,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -186,6 +187,9 @@ func (s *ProgramService) CpuHdmi(ctx context.Context, req protocol.CpuHdmiReques
 					}
 				}
 			}
+		}
+		if !isPRShell && runtimeadmission.DeclaresDE25NDSLoader(p.activeDesc) {
+			cfg.NDSLayout = cpuhdmi.NDSLayoutStacked
 		}
 		if err := p.startCpuHdmiLocked(ctx, view, isPRShell, cfg); err != nil {
 			return protocol.CpuHdmiStatus{}, &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "display"}
@@ -420,6 +424,7 @@ type de25CpuHdmiBackend struct {
 	comp                sessionDisplayEndpoint
 	window              *hpswindow.Window
 	capSlice            []byte
+	direct              []byte
 	scanBytes           []byte
 	scanSess            *scanout.SessionScanout
 	scanCfg             scanout.SessionScanoutConfig
@@ -489,6 +494,10 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 	if err != nil {
 		return nil, err
 	}
+	direct, err := p.window.GrantSlice(cpuhdmi.DirectWindowOffset, cpuhdmi.DirectWindowBytes)
+	if err != nil {
+		return nil, err
+	}
 	buildID, err := BuildWords(view.Identity.BuildID)
 	if err != nil {
 		return nil, err
@@ -499,6 +508,7 @@ func defaultOpenDE25CpuHdmiBackend(_ context.Context, p *programService, view Pr
 		comp:      p.computer.SessionDisplay(),
 		window:    p.window,
 		capSlice:  capSlice,
+		direct:    direct,
 		scanBytes: boot.readerMemoryRegion.Bytes[:cg.FesDe25ScanoutAllocationBytes],
 		order:     orderFn,
 		limits:    p.limits,
@@ -532,6 +542,9 @@ func (b *de25CpuHdmiBackend) Open() (cpuhdmi.Mapping, error) {
 	}
 	b.scanSess = sess
 	var m cpuhdmi.Mapping
+	if len(b.direct) != 0 {
+		m.DirectFrames = uintptr(unsafe.Pointer(&b.direct[0]))
+	}
 	for i := 0; i < cpuhdmi.CaptureSlotCount; i++ {
 		m.CaptureSlots[i] = uintptr(unsafe.Pointer(&b.capSlice[i*cpuhdmi.CaptureSlotBytes]))
 	}

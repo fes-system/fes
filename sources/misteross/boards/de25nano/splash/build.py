@@ -26,10 +26,12 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 # Installs the Quartus lease's launch guard for this process.
 from scripts import quartus_tools  # noqa: F401, E402
+from boards.de25nano.splash import timing_signoff  # noqa: E402
 ROOT = MISTEROSS.parents[1]
 BOARD = "sources/misteross/boards/de25nano/"
 HPS = BOARD + "hps/"
 DISPLAY = BOARD + "display/"
+IP_FILES = BOARD + "ip/ip_files.tcl"
 SCANOUT = BOARD + "scanout/"
 SPLASH = BOARD + "splash/"
 HPS_IP = "hps_subsys/ip/hps_subsys/agilex_hps.ip"
@@ -108,11 +110,14 @@ def capture(revision: str | None = None) -> dict[str, bytes]:
             "sources/misteross/scripts/qsys_java.py",
         }
         | {DISPLAY + name for name in ("build.py", "vendor.lock.toml")}
-        | {SCANOUT + name for name in ("fes_de25_scanout_hdmi_config.v", "linux_dma.py")}
+        | {IP_FILES}
+        | {SCANOUT + name for name in ("fes_de25_scanout_hdmi_config.v", "linux_dma.py",
+                                     "async_inputs.py", "vendor_reference.py")}
         | {
             SPLASH + name
             for name in (
                 "build.py",
+                "timing_signoff.py",
                 "fes_de25_splash_board.v",
                 "fes_de25_f2sdram_idle.v",
                 "fes_de25_f2sdram_idle_hw.tcl",
@@ -156,9 +161,6 @@ fes_de25_splash_board fes_video_inst (
 
 
 def configure_splash_qsys(project: Path, hps, dma) -> None:
-    original = hps.module_parameters(project / HPS_IP)
-    if any(original.get(name) != values["before"] for name, values in SPLASH_HPS_PARAMETERS.items()):
-        raise ValueError("DE25 splash vendor HPS parameters differ")
     child = hps.tcl_word(project / "hps_subsys/hps_subsys.qsys")
     prefix = "load_system " + child + "\nload_component agilex_hps\n"
     for name, values in SPLASH_HPS_PARAMETERS.items():
@@ -302,7 +304,6 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
     ):
         raise ValueError("GHRD and selected display pin/IO assignments differ")
 
-    pll, pll_repair = display.retarget_pll(vendor["sys_pll.ip"])
     configure_splash_qsys(project, hps, dma)
     debug_constraints = dma.retire_managed_jtag_constraints(project)
 
@@ -313,7 +314,7 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
         "fes_de25_f2sdram_idle.v": sources[SPLASH + "fes_de25_f2sdram_idle.v"],
         "fes_de25_f2sdram_idle_hw.tcl": sources[SPLASH + "fes_de25_f2sdram_idle_hw.tcl"],
         "fes_splash_core.v": sources["sources/misteross/cores/fes-splash/rtl/fes_splash_core.v"],
-        "sys_pll.ip": pll,
+        "ip_files.tcl": sources[IP_FILES],
         "clocks.sdc": sources[SPLASH + "clocks.sdc"],
         "fes_de25_scanout_hdmi_config.v": sources[SCANOUT + "fes_de25_scanout_hdmi_config.v"],
     }
@@ -358,9 +359,8 @@ def prepare(archive: Path, output: Path | None = None, revision: str | None = No
         "hps_initialization": "HPS FIRST",
         "source_sha256": {name: sha(data) for name, data in files.items()},
         "vendor_source_sha256": {name: sha(data) for name, data in vendor.items()},
-        "reviewed_pll_device_repair": pll_repair,
         "reviewed_debug_constraints": debug_constraints,
-        "pixel_pll_parameters": display.pll_parameters(pll),
+        "pixel_pll_parameters": display.expected_pll(vendor["sys_pll.ip"]),
         "pixel_clock_hz": 74250000,
         "prepared_top_before_sha256": sha(original_top),
         "prepared_top_after_sha256": sha(top.read_bytes()),
@@ -510,6 +510,11 @@ def generate(output: Path, hps, display, tool: Path, version: str) -> dict:
     if not qsys.is_file() or not os.access(qsys, os.X_OK):
         raise ValueError("configured Quartus installation has no qsys/bin/qsys-script")
     (directory / "quartus-version.txt").write_text(version + "\n")
+    inputs = json.loads((directory / "inputs.json").read_text())
+    hps.run_logged(display.ip_file_command(qsys, project / "fes_splash", "sys_pll"),
+                   project, directory / "pixel-pll.log", env=os.environ.copy())
+    display.check_ip_file(project / "fes_splash/sys_pll.ip", inputs["splash"]["pixel_pll_parameters"])
+    hps.create_systems(project, qsys)
     hps.run_logged(
         [
             qsys,
@@ -536,9 +541,8 @@ def generate(output: Path, hps, display, tool: Path, version: str) -> dict:
     canonical["after_ip_generation"] = hps.canonical_parent_slaves(project)
     canonical["sub_ip_order"] = hps.canonical_sub_ip_order(project)
 
-    inputs = json.loads((directory / "inputs.json").read_text())
     changes = {}
-    for name, expected in inputs["vendor_hps_emif_parameters"].items():
+    for name, expected in hps.created_hps_parameters(directory).items():
         actual = hps.module_parameters(project / name)
         delta = {
             key: {"before": value, "after": actual.get(key)}
@@ -580,6 +584,16 @@ def generate(output: Path, hps, display, tool: Path, version: str) -> dict:
     return handoff
 
 
+def accept_timing(directory: Path) -> None:
+    """Refuse a fit that misses timing or has an unreviewed finding, before any .core.rbf exists."""
+    review = timing_signoff.verify(directory / "project/output_files")
+    (directory / "timing-signoff.json").write_text(json.dumps(review, indent=2, sort_keys=True) + "\n")
+    path = directory / "build.json"
+    record = json.loads(path.read_text())
+    record["timing_acceptance"] = review["policy"]
+    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("project", "generate", "build"))
@@ -610,6 +624,7 @@ def main(argv: list[str] | None = None) -> int:
                     != expected_pll
                 ):
                     raise ValueError("compile changed selected pixel PLL parameters")
+                accept_timing(directory)
                 phases = hps.linux_configuration_artifacts(
                     directory, tool, artifact, hps_initialization="HPS FIRST"
                 )

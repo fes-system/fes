@@ -7,6 +7,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -38,6 +39,14 @@ func (a *App) machineArtLocked() string {
 			return "spectrum"
 		}
 	}
+	// The Sega tower also accepts cartridge games.
+	if p.CoreID == protocol.MisterMegaCDCore && a.directSystemLocked() == protocol.Sega32XPlatform {
+		return ""
+	}
+	// PC and Amiga share a floppy interface. Prefer the actual model.
+	if id := desktopCase(p.CoreID); id != "" {
+		return id
+	}
 	family := a.overlayCoreLocked().FamilyID
 	if family == "" {
 		family = p.CoreID
@@ -46,7 +55,7 @@ func (a *App) machineArtLocked() string {
 	case "c64", "spectrum":
 		return key
 	}
-	return ""
+	return desktopCase(family)
 }
 
 // SetRunningMachineModel supplies the model applied at launch, including
@@ -166,13 +175,28 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 	return ""
 }
 
+func (a *App) directSystemLocked() protocol.System {
+	p := a.session.CorePackage
+	if p == nil {
+		return ""
+	}
+	if system := a.directMedia.For(p.PackageID, p.Generation); system != "" {
+		return system
+	}
+	return sessiondisplayipc.DirectSystem(p.CoreID, a.session.GameID)
+}
+
 func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 	s := SurroundSnapshot{Active: a.surroundShownLocked()}
 	if !s.Active && !(a.mediaControlsDirect && a.roomOverlayLocked() && a.sessionReturnDisplayLocked().Visible) {
 		return s
 	}
 	s.Machine = a.surroundCaseLocked()
-	s.Medium = mountedArt(a.session, s.Machine)
+	if _, ok := desktopProfiles[s.Machine]; ok {
+		s.Drives = desktopDrives(a.session, s.Machine, a.directSystemLocked())
+	} else {
+		s.Medium = mountedArt(a.session, s.Machine)
+	}
 	if a.nativeSessionPicture != nil {
 		s.Picture = a.nativeSessionPicture()
 	}
@@ -217,7 +241,11 @@ func (a *App) guestKeyboardMachineLocked() string {
 	if canonicalOverrideSystemKey(a.session.CorePackage.CoreID) == "zx81" && !a.programmingPictureLocked().Empty() {
 		return "zx81"
 	}
-	return a.machineArtLocked()
+	switch machine := a.machineArtLocked(); machine {
+	case "spectrum", "c64":
+		return machine
+	}
+	return ""
 }
 
 func (a *App) openGuestKeyboardLocked() {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -69,13 +70,16 @@ func (s *Service) SetLibrarySettings(ctx context.Context, next LibraryConfig) er
 	if err != nil {
 		return err
 	}
-	defer releaseSettings()
+	release := sync.OnceFunc(releaseSettings)
+	defer release()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	s.targetMu.Lock()
 	s.libraryMu.Lock()
+	previousRoots := append([]catalog.Root(nil), s.roots...)
 	rootsChanged, err := s.setLibrarySettingsLocked(next)
+	changedRoots := changedLibraryRoots(previousRoots, s.roots)
 	hook := s.settingsTargetHook
 	s.settingsTargetHook = nil
 	s.libraryMu.Unlock()
@@ -86,8 +90,12 @@ func (s *Service) SetLibrarySettings(ctx context.Context, next LibraryConfig) er
 	if err != nil {
 		return err
 	}
+	if rootsChanged && s.gamesPlaces != nil {
+		s.gamesPlaces.rootsChanged(previousRoots, s.libraryRootsSnapshot())
+	}
+	release()
 	if rootsChanged {
-		_, err = s.scanLocked(ctx)
+		_, err = s.scanNow(ctx, changedRoots)
 	}
 	return err
 }
@@ -106,7 +114,8 @@ func (s *Service) PatchLibrarySettings(ctx context.Context, patch LibraryConfigP
 	if err != nil {
 		return err
 	}
-	defer releaseSettings()
+	release := sync.OnceFunc(releaseSettings)
+	defer release()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -167,7 +176,9 @@ func (s *Service) PatchLibrarySettings(ctx context.Context, patch LibraryConfigP
 			return canonicalError(protocol.CodeBadRequest, nil)
 		}
 	}
+	previousRoots := append([]catalog.Root(nil), s.roots...)
 	rootsChanged, err := s.setLibrarySettingsLocked(next)
+	changedRoots := changedLibraryRoots(previousRoots, s.roots)
 	hook := s.settingsTargetHook
 	s.settingsTargetHook = nil
 	s.libraryMu.Unlock()
@@ -178,12 +189,17 @@ func (s *Service) PatchLibrarySettings(ctx context.Context, patch LibraryConfigP
 	if err != nil {
 		return err
 	}
+	if rootsChanged && s.gamesPlaces != nil {
+		s.gamesPlaces.rootsChanged(previousRoots, s.libraryRootsSnapshot())
+	}
+	// Saved: a scan can take minutes, and the next save must not wait for it.
+	release()
 	if rootsChanged && patch.ScanInBackground {
-		_, err = s.StartLibraryScan(context.WithoutCancel(ctx))
+		_, err = s.startLibraryScan(context.WithoutCancel(ctx), changedRoots)
 		return err
 	}
 	if rootsChanged {
-		_, err = s.scanLocked(ctx)
+		_, err = s.scanNow(ctx, changedRoots)
 	}
 	return err
 }

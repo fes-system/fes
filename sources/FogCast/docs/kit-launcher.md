@@ -43,9 +43,10 @@ Other launchers and backends start Home directly.
 Settings (GUIDE or `o`) opens on its sections, in the v1 order (#1349). A
 section is listed only when it has rows; Controllers appears while at least one pad is attached.
 
-- **Games folders:** BIOS & media drives, per-family computer folders (`zx81`,
+- **Games folders:** Add games, the places FES looks through with **Rescan** and
+  **Remove**, the folders it could not sort, BIOS & media drives, per-family computer folders (`zx81`,
   `spectrum`, `atari-st`, `c64`, `pcxt`) with host suggestions, OSK editing,
-  `X` removal, and live `Rescan all folders` progress, plus manual library
+  `X` removal, **Scan** for one folder, and live `Rescan all folders` progress, plus manual library
   roots where the host launcher edits them (#1346).
 - **Firmware:** one row per v1 family, Built in (with the firmware's name) or
   Needs your files, from the host's bundled firmware list. A opens that
@@ -177,7 +178,7 @@ not take a port that frees up later. It drives the menu wherever a pad with a
 port would, including the room shown during play. Every pad event
 carries its port as `Player`, so a `fes.gamepad.ports` core sees two players
 and the kit's Select+Start stop needs both buttons on the same pad. Use two pads
-with the current `fes.coleco` package for an independent-player hardware check.
+with the ColecoVision port for an independent-player hardware check.
 A package that declares `fes.joystick.keyboard-matrix` (the Master System)
 takes its joystick through the keyboard matrix: mister-agent turns both pads'
 directions and A into that one joystick, so both pads steer the same player. A core with only the single-pad `fes.gamepad` interface (Pong)

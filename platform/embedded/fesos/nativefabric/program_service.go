@@ -27,8 +27,12 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
+	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
+	"github.com/fes-system/fes/platform/embedded/fesos/ndsloader"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/pc386net"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -152,6 +156,15 @@ type programService struct {
 	misterShellDriver *mistershell.Driver
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
+	mpu401Server   *mpu401.Service
+	pc386NetServer *pc386net.Service
+	pc386NetHost   atomic.Pointer[func() pc386net.HostNet]
+	model3Loader   *model3loader.Loader
+	model3Saved    *model3loader.Persistence
+	model3GameID   string
+	ndsLoader      *ndsloader.Loader
+	ndsGameID      string
+	ndsCardSHA256  string
 	saveMemory     *saveMemory
 
 	prShellStore          *prshell.Store
@@ -182,8 +195,10 @@ type programService struct {
 	pendingZX81Frozen    bool
 	pendingMu            sync.Mutex
 	pendingFlushMu       sync.Mutex
-	pendingCoreCaptures  []pendingCoreCapture
-	pendingMediaCaptures []pendingMediaCapture
+	pendingCoreCaptures   []pendingCoreCapture
+	pendingMediaCaptures  []pendingMediaCapture
+	pendingModel3Captures []pendingModel3Capture
+	pendingNDSCaptures    []pendingNDSCapture
 	mediaUnits           [cg.FesCoreMediaUnitCount]programMediaUnitState
 	skipPersistence   bool
 	devMode           bool
@@ -217,6 +232,13 @@ type StagedCDLaunch struct {
 	SHA256 string
 }
 
+// StagedMidiLaunch carries per-launch MPU-401 synth enablement and an optional
+// pre-parsed SoundFont admitted before the FPGA is quiesced or reprogrammed.
+type StagedMidiLaunch struct {
+	Enabled   bool
+	SoundFont *mpu401.SoundFont
+}
+
 // LibraryLaunchOptions supplies optional persistent library bindings for uploaded core launches.
 type LibraryLaunchOptions struct {
 	Persistent bool
@@ -224,6 +246,34 @@ type LibraryLaunchOptions struct {
 	ATADisk    *StagedATADiskLaunch
 	Floppies   []StagedFloppyLaunch
 	CD         *StagedCDLaunch
+	Midi       *StagedMidiLaunch
+	Net        *protocol.NetSettings
+	Model3     *StagedModel3Launch
+	NDS        *StagedNDSLaunch
+}
+
+// SetPC386NetHost registers the dynamic host-network provider for DE25 pc386
+// paravirt Ethernet launches. Passing nil clears the provider.
+func (s *ProgramService) SetPC386NetHost(provider func() pc386net.HostNet) {
+	if s == nil || s.state == nil {
+		return
+	}
+	if provider == nil {
+		s.state.pc386NetHost.Store(nil)
+		return
+	}
+	s.state.pc386NetHost.Store(&provider)
+}
+
+func (p *programService) currentPC386NetHost() pc386net.HostNet {
+	if p == nil {
+		return nil
+	}
+	fn := p.pc386NetHost.Load()
+	if fn == nil || *fn == nil {
+		return nil
+	}
+	return (*fn)()
 }
 
 type pendingCoreCapture struct {
@@ -298,12 +348,16 @@ func (p *programService) flushPendingPersistenceLocked(ctx context.Context) erro
 	p.pendingMu.Lock()
 	cores := append([]pendingCoreCapture(nil), p.pendingCoreCaptures...)
 	media := append([]pendingMediaCapture(nil), p.pendingMediaCaptures...)
+	m3 := append([]pendingModel3Capture(nil), p.pendingModel3Captures...)
+	nds := append([]pendingNDSCapture(nil), p.pendingNDSCaptures...)
 	p.pendingMu.Unlock()
-	if len(cores) == 0 && len(media) == 0 {
+	if len(cores) == 0 && len(media) == 0 && len(m3) == 0 && len(nds) == 0 {
 		return nil
 	}
 	var remCores []pendingCoreCapture
 	var remMedia []pendingMediaCapture
+	var remM3 []pendingModel3Capture
+	var remNDS []pendingNDSCapture
 	var firstErr error
 	for _, c := range cores {
 		var saveErr error
@@ -328,11 +382,31 @@ func (p *programService) flushPendingPersistenceLocked(ctx context.Context) erro
 			}
 		}
 	}
+	for _, c := range m3 {
+		saveErr := p.store.SaveModel3Persistence(ctx, c.gameID, c.saved)
+		if saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+			remM3 = append(remM3, c)
+			if firstErr == nil {
+				firstErr = saveErr
+			}
+		}
+	}
+	for _, c := range nds {
+		saveErr := p.store.SaveNDSBackup(ctx, c.gameID, c.cardSHA256, c.data)
+		if saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+			remNDS = append(remNDS, c)
+			if firstErr == nil {
+				firstErr = saveErr
+			}
+		}
+	}
 	p.pendingMu.Lock()
 	p.pendingCoreCaptures = remCores
 	p.pendingMediaCaptures = remMedia
+	p.pendingModel3Captures = remM3
+	p.pendingNDSCaptures = remNDS
 	p.pendingMu.Unlock()
-	if len(remCores) == 0 && len(remMedia) == 0 {
+	if len(remCores) == 0 && len(remMedia) == 0 && len(remM3) == 0 && len(remNDS) == 0 {
 		p.viewMu.Lock()
 		if p.view.State == ProgramReady {
 			p.view.Error = ""
@@ -544,7 +618,7 @@ func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
 	if p.coreV2Active {
 		return p.coreV2Capabilities&cg.FesCoreCapabilityInputGamepad != 0
 	}
-	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.view.Identity.CoreID == protocol.DreamcastCore
+	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.model3Loader != nil || p.ndsLoader != nil || p.view.Identity.CoreID == protocol.DreamcastCore || p.view.Identity.CoreID == protocol.Model3Core || p.view.Identity.CoreID == protocol.NDSCore
 }
 
 // KeyboardUsesEvents reports whether the active running session accepts keyboard
@@ -713,6 +787,26 @@ func (p *programService) fail(err error) error {
 		_ = p.ataServer.Stop(ctx)
 		cancel()
 		p.ataServer = nil
+	}
+	if p.model3Loader != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, stopErr := p.stopModel3(ctx, false)
+		err = errors.Join(err, stopErr)
+		cancel()
+	}
+	if p.ndsLoader != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, _, stopErr := p.stopNDS(ctx, false)
+		err = errors.Join(err, stopErr)
+		cancel()
+	}
+	if p.pc386NetServer != nil {
+		p.pc386NetServer.Stop()
+		p.pc386NetServer = nil
+	}
+	if p.mpu401Server != nil {
+		p.mpu401Server.Stop()
+		p.mpu401Server = nil
 	}
 	if p.atapiCdServer != nil {
 		p.atapiCdServer.Stop()
@@ -976,8 +1070,11 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	execTimeout := controlTimeout
 	if prog := plan.state.program; prog != nil && prog.standardCore && (len(prog.firmware) > 0 || len(prog.tape) > 0 || len(prog.disk) > 0 ||
-		(p.launchOptions != nil && (p.launchOptions.ATADisk != nil || len(p.launchOptions.Floppies) > 0 || p.launchOptions.CD != nil))) {
+		(p.launchOptions != nil && (p.launchOptions.ATADisk != nil || len(p.launchOptions.Floppies) > 0 || p.launchOptions.CD != nil || p.launchOptions.Model3 != nil))) {
 		execTimeout = 30 * time.Second
+		if p.launchOptions != nil && p.launchOptions.Model3 != nil {
+			execTimeout = 120 * time.Second
+		}
 		if len(prog.tape) > 0 {
 			if tb, tbErr := standardMediaTransferBudget(prog.media0Format, len(prog.tape), p.limits.Timeout); tbErr == nil && tb+controlTimeout > execTimeout {
 				execTimeout = tb + controlTimeout
@@ -1162,6 +1259,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.publish(view)
 	finishTimeout := 5 * time.Second
 	if !p.skipPersistence {
+		if p.model3Loader != nil || p.ndsLoader != nil {
+			finishTimeout = 30 * time.Second
+		}
 		for u := 0; u <= 2; u++ {
 			if p.mediaUnits[u].mounted && !p.mediaUnits[u].writeProtected {
 				finishTimeout = 30 * time.Second
@@ -1203,6 +1303,27 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		data    []byte
 	}
 	var capturedCanonical [cg.FesCoreMediaUnitCount]capturedCanonicalMedia
+	var capturedModel3GameID string
+	var capturedModel3Saved *model3loader.Persistence
+	var capturedNDSGameID string
+	var capturedNDSCardSHA string
+	var capturedNDSBackup []byte
+	// Model 3 requires execution to remain outside reset while capturing EEPROM.
+	if p.model3Loader != nil {
+		var stopErr error
+		capturedModel3GameID, capturedModel3Saved, stopErr = p.stopModel3(control, true)
+		if stopErr != nil {
+			return ComputerObservation{}, p.fail(stopErr)
+		}
+	}
+	// DS requires execution and the HPS window grant to remain live while draining backup RAM.
+	if p.ndsLoader != nil {
+		var stopErr error
+		capturedNDSGameID, capturedNDSCardSHA, capturedNDSBackup, stopErr = p.stopNDS(control, true)
+		if stopErr != nil {
+			return ComputerObservation{}, p.fail(stopErr)
+		}
+	}
 	if p.computer != nil && !p.closed {
 		if m := p.computer.MisterShell(); m != nil {
 			if qErr := m.Quiesce(control); qErr != nil {
@@ -1356,6 +1477,14 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		}
 		p.ataServer = nil
 	}
+	if p.pc386NetServer != nil {
+		p.pc386NetServer.Stop()
+		p.pc386NetServer = nil
+	}
+	if p.mpu401Server != nil {
+		p.mpu401Server.Stop()
+		p.mpu401Server = nil
+	}
 	if p.atapiCdServer != nil {
 		p.atapiCdServer.Stop()
 		p.atapiCdServer = nil
@@ -1489,6 +1618,28 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				}
 			}
 		}
+		if capturedModel3Saved != nil && capturedModel3GameID != "" {
+			if saveErr := p.store.SaveModel3Persistence(control, capturedModel3GameID, capturedModel3Saved); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+					return observed, p.fail(errors.Join(saveErr, leaseErr))
+				}
+				p.enqueuePendingModel3Capture(capturedModel3GameID, capturedModel3Saved)
+				if firstSaveErr == nil {
+					firstSaveErr = saveErr
+				}
+			}
+		}
+		if len(capturedNDSBackup) > 0 && capturedNDSGameID != "" && capturedNDSCardSHA != "" {
+			if saveErr := p.store.SaveNDSBackup(control, capturedNDSGameID, capturedNDSCardSHA, capturedNDSBackup); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+					return observed, p.fail(errors.Join(saveErr, leaseErr))
+				}
+				p.enqueuePendingNDSCapture(capturedNDSGameID, capturedNDSCardSHA, capturedNDSBackup)
+				if firstSaveErr == nil {
+					firstSaveErr = saveErr
+				}
+			}
+		}
 		view.State = ProgramReady
 		if firstSaveErr != nil {
 			view.Error = firstSaveErr.Error()
@@ -1513,6 +1664,12 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				if len(capturedMedia[u]) > 0 && capturedMediaKeys[u] != "" {
 					_ = p.store.SaveMedia(control, capturedMediaKeys[u], capturedMedia[u])
 				}
+			}
+			if capturedModel3Saved != nil && capturedModel3GameID != "" {
+				_ = p.store.SaveModel3Persistence(control, capturedModel3GameID, capturedModel3Saved)
+			}
+			if len(capturedNDSBackup) > 0 && capturedNDSGameID != "" && capturedNDSCardSHA != "" {
+				_ = p.store.SaveNDSBackup(control, capturedNDSGameID, capturedNDSCardSHA, capturedNDSBackup)
 			}
 			if err := p.store.Quiesce(); err != nil {
 				return observed, p.fail(err)
@@ -1623,6 +1780,18 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 				return nil
 			}
 			return d.pad(dreamcastInput(mask, stick), nil)
+		}
+		if p.model3Loader != nil {
+			if port > 1 {
+				return nil
+			}
+			return p.model3Loader.ApplyController(port, mask, stick)
+		}
+		if p.ndsLoader != nil {
+			if port > 1 {
+				return nil
+			}
+			return p.ndsLoader.ApplyController(port, mask)
 		}
 		if m := p.computer.MisterShell(); m != nil {
 			if port != 0 {

@@ -1,10 +1,12 @@
 package fogcast
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -15,11 +17,131 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romsource"
 )
 
 // maxLocalCartridgeBytes bounds source and prepared cartridge bytes when the
 // kit host imports a local cartridge into its library.
 const maxLocalCartridgeBytes = 8 << 20
+
+// KitHostEntryFrom is KitHostEntry on the first of packageIDs that can start
+// the game. The launcher lists the installed cores that play the game's system,
+// with the player's choice first; only the host knows which of them take the
+// game's file. When none does, the first says why. With anyCopy the player
+// chose the game and not a file: a core that can't start gameID may start
+// another copy of it, and a copy that can't be prepared gives way to the next
+// copy and then to the next core. When all fail, the first says why.
+func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gameID string, anyCopy bool) (catalog.CoreEntry, error) {
+	if len(packageIDs) == 0 {
+		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+	}
+	type start struct{ packageID, gameID string }
+	var starts []start
+	if (len(packageIDs) > 1 || anyCopy) && gameID != "" {
+		game, err := s.Game(ctx, gameID)
+		if err != nil {
+			return catalog.CoreEntry{}, err
+		}
+		copies := []catalog.Game{game}
+		if anyCopy {
+			copies = s.gameCopies(ctx, game)
+		}
+		for _, id := range packageIDs {
+			// A package that can't be read must not stop the others.
+			pkg, err := s.installedCoreInspection(ctx, id)
+			if err != nil {
+				continue
+			}
+			for _, file := range copies {
+				if takesFolderGame(pkg.Descriptor, file) {
+					starts = append(starts, start{id, file.ID})
+				}
+			}
+			if len(starts) > 0 && !anyCopy {
+				break
+			}
+		}
+	}
+	if len(starts) == 0 {
+		starts = []start{{packageIDs[0], gameID}}
+	}
+	var firstErr error
+	for _, try := range starts {
+		entry, err := s.KitHostEntry(ctx, try.packageID, try.gameID)
+		if err == nil {
+			return entry, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return catalog.CoreEntry{}, firstErr
+}
+
+// gameCopies is game and the other files of its system that hold the same
+// game, best first. WHDLoad packages come last: they need more from the BIOS
+// folder than a disk does. A disc stays as it is, because the launcher has
+// copied that one to the kit.
+func (s *Service) gameCopies(ctx context.Context, game catalog.Game) []catalog.Game {
+	copies := []catalog.Game{game}
+	lister, ok := s.catalog.(interface {
+		GameCopies(context.Context, protocol.System, string, []string) ([]catalog.Game, error)
+	})
+	if !ok || game.GameKey == "" || game.System == protocol.AmigaCD32Platform {
+		return copies
+	}
+	others, err := lister.GameCopies(ctx, game.System, game.GameKey, s.currentPreferredRegions())
+	if err != nil {
+		return copies // the chosen file can still start
+	}
+	for _, other := range others {
+		if other.ID != game.ID {
+			copies = append(copies, other)
+		}
+	}
+	var disks, packages []catalog.Game
+	for _, file := range copies {
+		if isWHDLoadGame(file) {
+			packages = append(packages, file)
+		} else {
+			disks = append(disks, file)
+		}
+	}
+	return append(disks, packages...)
+}
+
+// folderGameExtension is the type of a scanned game's file, in lower case and
+// without the dot: of the file inside for a ZIP.
+func folderGameExtension(game catalog.Game) string {
+	name := game.RelativePath
+	if game.Kind == catalog.SourceKindZIP {
+		name = strings.ReplaceAll(game.Fingerprint.ZIPMember, `\`, "/")
+	}
+	return strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
+}
+
+func isWHDLoadGame(game catalog.Game) bool {
+	return game.System == amigaSystem && isWHDLoadPackage(folderGameExtension(game))
+}
+
+// takesFolderGame reports whether the package takes the kind of file that a
+// scanned game is.
+func takesFolderGame(descriptor corepackage.Descriptor, game catalog.Game) bool {
+	if game.System == protocol.AmigaCD32Platform {
+		return protocol.StartsFromCD(descriptor)
+	}
+	if corepackage.TakesCartridge(descriptor) {
+		return true
+	}
+	if isWHDLoadGame(game) {
+		return runsWHDLoad(descriptor)
+	}
+	_, ok := protocol.FolderMediaFor(descriptor, folderGameExtension(game))
+	return ok
+}
 
 // KitHostEntry resolves a kit-local package and an optional scanned cartridge
 // for it into a durable host entry. The caller supplies identities, never file
@@ -56,10 +178,44 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeStaleRevision, nil)
 	}
 	title := pkg.Descriptor.Core.Name
+	system := protocol.System("")
 	role, mediaID, mediaName, romID := "", "", "", ""
+	unit := uint8(0)
+	var more []catalog.SetMedia // the other disks of its set
+	disc := false
 	if gameID != "" {
-		if !corepackage.TakesCartridge(pkg.Descriptor) {
-			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+		game, err := s.Game(ctx, gameID)
+		if err != nil {
+			return catalog.CoreEntry{}, err
+		}
+		if disc = game.System == protocol.AmigaCD32Platform; disc {
+			// The disc stays in its folder: the kit gets a copy ahead of the
+			// launch, and the launch finds the disc by the entry's source.
+			if !protocol.StartsFromCD(pkg.Descriptor) || !game.RootOnline || game.State != catalog.SourceStateAvailable {
+				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+			}
+			title, system = game.Title, game.System
+		}
+	}
+	if gameID != "" && !disc {
+		cartridge := corepackage.TakesCartridge(pkg.Descriptor)
+		limit := int64(maxLocalCartridgeBytes)
+		if !cartridge {
+			// A tape or disk may be larger than any cartridge: bound it by
+			// the package's largest folder medium, and by its own unit below.
+			limit = 0
+			for _, medium := range protocol.FolderMedia(pkg.Descriptor) {
+				limit = max(limit, medium.MaxBytes)
+				if slices.Contains(medium.Extensions, ".ipf") {
+					limit = max(limit, protocol.IpfMaxBytes)
+				}
+			}
+			if startsWHDLoad(pkg.Descriptor) {
+				limit = max(limit, romsource.MaxPackageBytes)
+			}
+			if limit == 0 {
+				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+			}
 		}
 		game, err := s.Game(ctx, gameID)
 		if err != nil {
@@ -68,11 +224,15 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		if game.System == catalog.CorePlatform || (game.Kind != catalog.SourceKindRaw && game.Kind != catalog.SourceKindZIP) || !game.RootOnline || game.State != catalog.SourceStateAvailable {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
-		if game.Fingerprint.SourceSize < 1 || (game.Kind == catalog.SourceKindRaw && game.Fingerprint.SourceSize > maxLocalCartridgeBytes) ||
-			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > maxLocalCartridgeBytes || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > maxLocalCartridgeBytes)) {
+		zipLimit := limit
+		if !cartridge {
+			zipLimit *= catalog.MaxCoreEntryDisks // a zip may hold a set
+		}
+		if game.Fingerprint.SourceSize < 1 || (game.Kind == catalog.SourceKindRaw && game.Fingerprint.SourceSize > limit) ||
+			(game.Kind == catalog.SourceKindZIP && (game.Fingerprint.SourceSize > zipLimit || game.Fingerprint.ZIPSize < 1 || game.Fingerprint.ZIPSize > limit)) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
-		root, ok := s.libraryRoot(game.LibraryID)
+		root, game, ok := s.gameSource(game)
 		if !ok {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeROMNotFound, nil)
 		}
@@ -81,26 +241,47 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			return catalog.CoreEntry{}, err
 		}
 		defer prepared.Remove()
-		if prepared.Content.Size < 1 || prepared.Content.Size > maxLocalCartridgeBytes {
+		if prepared.Content.Size < 1 || prepared.Content.Size > limit {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
-		reader, err := prepared.Open()
+		packaged := !cartridge && startsWHDLoad(pkg.Descriptor) && isWHDLoadPackage(prepared.Content.Extension)
+		var media catalog.CoreMedia
+		if packaged {
+			media, err = s.importWHDLoadGame(ctx, prepared, game.System, pkg.Descriptor)
+		} else {
+			media, err = s.importPrepared(ctx, prepared)
+		}
 		if err != nil {
 			return catalog.CoreEntry{}, err
 		}
-		media, _, err := s.ImportCoreMedia(ctx, prepared.Content.Size, reader)
-		closeErr := reader.Close()
-		if err != nil {
-			return catalog.CoreEntry{}, err
-		}
-		if closeErr != nil {
-			return catalog.CoreEntry{}, closeErr
-		}
-		if media.MediaID != prepared.Content.SHA256 {
-			return catalog.CoreEntry{}, canonicalError(protocol.CodeInternal, nil)
-		}
-		title, mediaID = game.Title, media.MediaID
-		if req := pkg.Descriptor.ROM; req != nil && req.Role == "cartridge" {
+		title, mediaID, system = game.Title, media.MediaID, game.System
+		if packaged {
+			role, unit = protocol.HardDiskRole, protocol.AtaDiskUnit
+		} else if !cartridge {
+			// A tape goes in the package's tape unit and a disk in its first
+			// disk drive, under its file name, which picks the model that
+			// loads it (a ZX80 .o).
+			medium, ok := protocol.FolderMediaFor(pkg.Descriptor, prepared.Content.Extension)
+			if !ok && strings.EqualFold(prepared.Content.Extension, "ipf") {
+				return catalog.CoreEntry{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true,
+					Message: "This version of the Amiga can't play IPF disks. Update it in Get More."}
+			}
+			if !ok || !folderMediumTakes(pkg.Descriptor, medium, prepared.Content.Extension, prepared.Content.Size) {
+				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
+			}
+			role, unit = medium.Role, *medium.Unit
+			mediaName = cartridgeFileName(game, prepared.Content.Extension, role)
+			disks, err := s.preparer.Disks(root, game)
+			if err != nil {
+				return catalog.CoreEntry{}, err
+			}
+			if len(disks) > 1 {
+				mediaName = zipDiskName(disks[0])
+				if more, err = s.importMoreDisks(ctx, root, disks[1:], mediaID, pkg.Descriptor, medium); err != nil {
+					return catalog.CoreEntry{}, err
+				}
+			}
+		} else if req := pkg.Descriptor.ROM; req != nil && req.Role == "cartridge" {
 			if req.SourceSize != prepared.Content.Size {
 				return catalog.CoreEntry{}, romAdmissionError()
 			}
@@ -110,7 +291,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			if !ok {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 			}
-			mediaName = cartridgeFileName(game, prepared.Content.Extension)
+			mediaName = cartridgeFileName(game, prepared.Content.Extension, "blob")
 		}
 	}
 	title = kitHostEntryTitle(title, pkg.Descriptor.Core.ID)
@@ -129,7 +310,11 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	digest := sha256.Sum256([]byte(packageID + "\x00" + gameID + "\x00" + mediaID))
+	source := packageID + "\x00" + gameID + "\x00" + mediaID
+	for _, disk := range more {
+		source += "\x00" + disk.MediaID
+	}
+	digest := sha256.Sum256([]byte(source))
 	identity := fmt.Sprintf("%x", digest)
 	entry, found, err := store.KitHostEntry(ctx, identity)
 	if err != nil {
@@ -137,7 +322,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	}
 	var entryMedia []catalog.SlotMedia
 	if entryMediaID != "" {
-		entryMedia = []catalog.SlotMedia{{Unit: 0, Role: role, MediaID: entryMediaID, Name: mediaName}}
+		entryMedia = []catalog.SlotMedia{{Unit: unit, Role: role, MediaID: entryMediaID, Name: mediaName, More: more}}
 	}
 	if found {
 		matches := entry.CoreID == pkg.Descriptor.Core.ID && entry.PackageID == packageID && sameSlotMediaSelection(entry.Media, entryMedia) && !entry.FirmwareRequired
@@ -146,9 +331,14 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			if err != nil {
 				return catalog.CoreEntry{}, err
 			}
-			if romID != "" {
+			switch {
+			case romID != "":
 				matches = binding.PackageID == packageID && binding.ROMID == romID && binding.MediaID == mediaID
-			} else {
+			case pkg.Descriptor.ROM.Role == protocol.FirmwareRole:
+				// Firmware the person gave the machine completes the entry; it
+				// is not another game. Launch checks it fits the package.
+				matches = true
+			default:
 				matches = binding.MediaID == "" || binding.BundledDefault
 			}
 		}
@@ -158,7 +348,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			return store.NameKitHostEntryMedia(ctx, identity, entry.GameID, mediaName)
 		}
 		if matches {
-			return entry, nil
+			return entry, s.kitHostFolderFirmware(ctx, entry, pkg.Descriptor, system)
 		}
 		// The user changed this entry. Keep it, and retire only our own
 		// mapping before preparing a separate entry for the old identity.
@@ -209,7 +399,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		if occupied {
 			continue
 		}
-		kit := &catalog.KitHostEntryIdentity{Identity: identity, SourceGameID: gameID}
+		kit := &catalog.KitHostEntryIdentity{Identity: identity, SourceGameID: gameID, FolderDisc: disc}
 		if romID != "" {
 			kit.ROMID = romID
 			kit.ROMMediaID = mediaID
@@ -242,18 +432,154 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			return catalog.CoreEntry{}, err
 		}
 
-		return entry, nil
+		return entry, s.kitHostFolderFirmware(ctx, entry, pkg.Descriptor, system)
 	}
 	return catalog.CoreEntry{}, canonicalError(protocol.CodeStaleRevision, nil)
+}
+
+// importMoreDisks stores the disks of a zipped set after its first, whose ID
+// is first. Equal disks, such as blank ones for saves, are one in the library,
+// and a set holds each once.
+func (s *Service) importMoreDisks(ctx context.Context, root catalog.Root, disks []catalog.Game, first string, descriptor corepackage.Descriptor, medium protocol.CoreMediaCapability) ([]catalog.SetMedia, error) {
+	var more []catalog.SetMedia
+	for _, disk := range disks {
+		if !folderMediumTakes(descriptor, medium, path.Ext(disk.Fingerprint.ZIPMember), disk.Fingerprint.ZIPSize) {
+			return nil, canonicalError(protocol.CodeBadRequest, nil)
+		}
+		prepared, err := s.preparer.Prepare(ctx, root, disk)
+		if err != nil {
+			return nil, err
+		}
+		media, err := s.importPrepared(ctx, prepared)
+		if err := errors.Join(err, prepared.Remove()); err != nil {
+			return nil, err
+		}
+		if media.MediaID != first && !slices.Contains(catalog.SetMediaIDs(more), media.MediaID) {
+			more = append(more, catalog.SetMedia{MediaID: media.MediaID, MediaName: zipDiskName(disk)})
+		}
+	}
+	return more, nil
+}
+
+// folderMediumTakes reports whether medium of a package takes a file from a
+// games folder with this extension and size.
+func folderMediumTakes(descriptor corepackage.Descriptor, medium protocol.CoreMediaCapability, extension string, size int64) bool {
+	if medium.Role == protocol.FloppyRole {
+		return protocol.AdmitPcFloppyFile(*medium.Unit, "disk."+strings.TrimPrefix(extension, "."), size, protocol.DeclaredFloppyDisks(descriptor))
+	}
+	return size >= medium.MinBytes && size <= medium.MaxBytes
+}
+
+// zipDiskName is the name of one disk of a zipped set.
+func zipDiskName(disk catalog.Game) string {
+	return path.Base(strings.ReplaceAll(disk.Fingerprint.ZIPMember, `\`, "/"))
+}
+
+// importPrepared stores a prepared file as core media.
+func (s *Service) importPrepared(ctx context.Context, prepared *romsource.Prepared) (catalog.CoreMedia, error) {
+	reader, err := prepared.Open()
+	if err != nil {
+		return catalog.CoreMedia{}, err
+	}
+	media, _, err := s.ImportCoreMedia(ctx, prepared.Content.Size, reader)
+	if err := errors.Join(err, reader.Close()); err != nil {
+		return catalog.CoreMedia{}, err
+	}
+	// The library keeps an IPF file as raw tracks.
+	tracks := strings.EqualFold(prepared.Content.Extension, "ipf") && media.Size == protocol.TrackImageBytes
+	if media.MediaID != prepared.Content.SHA256 && !tracks {
+		return catalog.CoreMedia{}, canonicalError(protocol.CodeInternal, nil)
+	}
+	return media, nil
+}
+
+// kitHostFolderFirmware gives a folder game's entry the package's firmware
+// from the BIOS folder of the game's system (catalog.BIOSFolder), where the
+// games page puts a package's firmware file: the first plain file there of
+// exactly the firmware's size, and for an Amiga the Kickstart that starts the
+// model, zipped or not (amigaFirmware). An entry that has firmware, or a package with
+// bundled firmware, keeps what it has. With no such file the entry gets the
+// firmware the player last chose for the same core, and with none it asks for
+// a file when it starts.
+func (s *Service) kitHostFolderFirmware(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, system protocol.System) error {
+	req := descriptor.ROM
+	if system == "" || req == nil || req.Role != protocol.FirmwareRole || req.SourceSize < 1 {
+		return nil
+	}
+	if _, ok := s.bundledFirmwareFor(entry.CoreID, req); ok {
+		return nil
+	}
+	current, err := s.CoreEntryROM(ctx, entry.GameID, req.ID)
+	if err != nil || current.MediaID != "" {
+		return err
+	}
+	mediaID, ok := s.folderFirmware(ctx, entry.CoreID, system, req.SourceSize)
+	if !ok && s.awaitShareBIOS(ctx) {
+		mediaID, ok = s.folderFirmware(ctx, entry.CoreID, system, req.SourceSize)
+	}
+	if !ok {
+		// The player chose a file for another game on this machine before.
+		store, isStore := s.catalog.(interface {
+			CoreFirmware(context.Context, string, string, int64) (string, error)
+		})
+		if !isStore {
+			return nil
+		}
+		if mediaID, err = store.CoreFirmware(ctx, entry.CoreID, req.ID, req.SourceSize); err != nil || mediaID == "" {
+			return err
+		}
+	}
+	_, err = s.SelectCoreEntryROM(ctx, entry.GameID, entry.PackageID, req.ID, "", mediaID)
+	return err
+}
+
+// folderFirmware stores the firmware of size bytes that coreID takes from the
+// BIOS folders of system as core media.
+func (s *Service) folderFirmware(ctx context.Context, coreID string, system protocol.System, size int64) (string, bool) {
+	dirs := s.SystemBIOSFolders(system)
+	if own, ok := amigaKickstartsFor(coreID); ok {
+		for _, rom := range amigaFirmware(own, dirs, size) {
+			data, err := rom.data()
+			if err != nil {
+				continue
+			}
+			if media, _, err := s.ImportCoreMedia(ctx, rom.size, bytes.NewReader(data)); err == nil {
+				return media.MediaID, true
+			}
+		}
+		return "", false
+	}
+	for _, dir := range dirs {
+		for _, path := range sizedBIOSFiles(dir, []int64{size}) {
+			if mediaID, ok := s.importBIOSFile(ctx, path, size); ok {
+				return mediaID, true
+			}
+		}
+	}
+	return "", false
+}
+
+// importBIOSFile stores path, which must still be size bytes, as core media.
+func (s *Service) importBIOSFile(ctx context.Context, path string, size int64) (string, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer file.Close()
+	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() != size {
+		return "", false
+	}
+	media, _, err := s.ImportCoreMedia(ctx, size, file)
+	return media.MediaID, err == nil
 }
 
 // cartridgeFileName is the name a scanned file goes to the core under, which
 // tells a MiSTer core the file's type (a ZIP's is its member's), or empty when
 // the name can't be kept.
-func cartridgeFileName(game catalog.Game, extension string) string {
+func cartridgeFileName(game catalog.Game, extension, role string) string {
 	name := path.Base(game.RelativePath)
 	name = strings.TrimSuffix(name, path.Ext(name)) + "." + extension
-	if !catalog.AdmitSlotMediaName("blob", name) {
+	if !catalog.AdmitSlotMediaName(role, name) {
 		return ""
 	}
 	return name

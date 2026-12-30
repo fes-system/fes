@@ -86,10 +86,6 @@ _BOARD_DIR_ALIASES = {
 _CORE_DIR_ALIASES = {
     'fes-pcxt': 'fes.pcxt-dos',
 }
-# A file outside those directories that is one core's own.
-_FILE_OWNERS = {
-    'boards/de25nano/shared-rtl/fes_cdi_core.sv': 'fes.cdi',
-}
 
 # Runs in a fresh interpreter with only one checkout's `sources/misteross` on
 # sys.path: the repository's `scripts` package and misteross's `scripts`
@@ -321,8 +317,7 @@ def _owners(recipes):
     for directory, core_id in _CORE_DIR_ALIASES.items():
         if core_id in recipes:
             cores[directory] = _primary_id(recipes, core_id)
-    files = {path: _primary_id(recipes, core_id) for path, core_id in _FILE_OWNERS.items() if core_id in recipes}
-    return board, cores, {**producers, **files}
+    return board, cores, producers
 
 
 def _explicit_broad(row):

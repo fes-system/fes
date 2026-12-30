@@ -8,7 +8,7 @@ catalog entry, runtime launch profile, boot image or automatic programming step.
 | Bank | Capacity and route | Diagnostic clock | Ownership boundary |
 | --- | --- | --- | --- |
 | HPS LPDDR4 A | 1 GiB physical bank, preserved GHRD F2SDRAM adapter | 100 MHz fabric | Destructive engine disabled in the board top; staged kernel grant/binding remains future work |
-| FPGA LPDDR4 B | 1 GiB, Terasic RTL LPDDR4 example's B EMIF | 100 MHz fabric, vendor memory/PHY configuration | Destructive standalone diagnostic; calibration and controller-ready must both assert |
+| FPGA LPDDR4 B | 1 GiB, Altera's EMIF as [`ip/lpddr4b.tcl`](../ip/lpddr4b.tcl) sets it up | 100 MHz fabric | Destructive standalone diagnostic; calibration and controller-ready must both assert |
 | Board SDRAM | 128 MiB, two 64 MiB chip selects, custom 16-bit controller | Fixed 50 MHz | Destructive standalone diagnostic; waits for controller initialization |
 
 The SDRAM controller follows the locked package's
@@ -52,17 +52,15 @@ locked vendor ZIP, and records hashes in `hps/inputs.json`. Its 128-bit build ID
 binds those selected inputs, the vendor archive and diagnostic clock choices.
 The expected ID for the JTAG controller is `ramtest.build_id` in that receipt.
 
-The pinned rev. B resource package supplies the GHRD and
-`Demonstration/FPGA/RTL_LPDDR4_AXI4_Test/`. Preparation retains vendor source
-hashes and records R1-to-SCS device metadata corrections on private copies. It
-selects the B controller by the actual `emif_lpddr4b` logical-view mapping,
-preserves its memory/PHY parameters, and reuses the vendor B pin/export map
-and calibration helper. It preserves HPS/EMIF and boot inputs. This SCS target
+[`ip/lpddr4b.tcl`](../ip/lpddr4b.tcl) makes the FPGA memory's system from the
+installed Quartus's own IP, and the build accepts only the reviewed controller
+file (`ip/lpddr4b.py`). The pinned rev. B resource package supplies the HPS
+boot inputs, which the build preserves. This SCS target
 does not qualify an R1-marked board. No DE10 HPS windows, PLLs, addon SDRAM
 wiring or existing-core acceptance are inherited.
 
 The retained B recipe sets `MEM_OPERATING_FREQ_MHZ=1066.667` and
-`PHY_REFCLK_FREQ_MHZ=166.6667`. Those vendor parameters are preserved;
+`PHY_REFCLK_FREQ_MHZ=166.6667`;
 this lane makes no advertised-rate or maximum-bandwidth claim.
 
 Generation retains the separate B-system integration log, root integration

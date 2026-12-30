@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -54,6 +55,7 @@ func TestMountAgainstARealServer(t *testing.T) {
 		}
 	}
 	same()
+	manyListings(t, share)
 	if restart := os.Getenv("FES_SMB_TEST_RESTART"); restart != "" {
 		f, err := os.Open(filepath.Join(dir, "NES/big.nes"))
 		if err != nil {
@@ -71,4 +73,24 @@ func TestMountAgainstARealServer(t *testing.T) {
 		time.Sleep(attrTimeout)
 		same()
 	}
+}
+
+// manyListings lists folders at the same time, more than the session has
+// credits for.
+func manyListings(t *testing.T, share Share) {
+	t.Helper()
+	remote := newSMBTree(share)
+	defer remote.Close()
+	var listers sync.WaitGroup
+	for range 64 {
+		listers.Go(func() {
+			for range 20 {
+				if _, err := remote.ReadDir(context.Background(), ""); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	listers.Wait()
 }

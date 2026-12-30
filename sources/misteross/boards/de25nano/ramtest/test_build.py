@@ -24,15 +24,6 @@ class RamtestBuildTests(unittest.TestCase):
         self.fixture = B.load(B.HERE.parent / "hps/test_build.py", "ramtest_hps_fixture")
         self.sources = B.capture()
         self.files = self.fixture.vendor_files()
-        ip = "ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0.ip"
-        self.vendor = {name: self.fixture.component_xml((("device", "A5EB013BB23BE4SR1"),
-            ("MEM_DENSITY", "8192"), ("PHY_REFCLK_FREQ_MHZ", "100.0"))) for name in B.VENDOR_FILES}
-        self.vendor["EMIF_Qsys.qsys"] = (
-            f'<system xmlns:a="{self.fixture.ALTERA}" xmlns:i="{self.fixture.IP}">'
-            '<a:module><a:entity_info><i:library>emif_lpddr4b</i:library></a:entity_info>'
-            f'<i:parameter parameterId="logicalView"><i:value>{ip}</i:value></i:parameter>'
-            '</a:module><device>A5EB013BB23BE4SR1</device></system>').encode()
-        self.vendor["axil_driver_calibration.sv"] = b'module axil_driver_calibration; endmodule\n'
         self.archive = self.root / "vendor.zip"
         self.write_archive()
 
@@ -40,8 +31,6 @@ class RamtestBuildTests(unittest.TestCase):
         with zipfile.ZipFile(self.archive, "w") as output:
             for name, data in self.files.items():
                 output.writestr(self.fixture.PREFIX + name, data)
-            for name, data in self.vendor.items():
-                output.writestr(B.VENDOR_PREFIX + name, data)
         lock = (f'format = 1\nboard = "de25-nano"\ndevice = "{self.fixture.BUILD.DEVICE}"\n'
             '[archive]\nurl = "https://example.invalid/vendor.zip"\nfile = "vendor.zip"\n'
             f'prefix = "{self.fixture.PREFIX}"\nsha256 = "{B.sha(self.archive.read_bytes())}"\n')
@@ -59,30 +48,30 @@ class RamtestBuildTests(unittest.TestCase):
         self.assertEqual(inputs["ramtest"]["physical_mmio"], "not-established")
         self.assertEqual(inputs["ramtest"]["runtime_admission"], "closed")
         self.assertTrue(inputs["ramtest"]["hps_memory_requires_kernel_grant"])
-        self.assertEqual((project / self.fixture.HPS).read_bytes(), self.files[self.fixture.HPS])
-        self.assertEqual((project / self.fixture.EMIF).read_bytes(), self.files[self.fixture.EMIF])
         self.assertEqual((project / self.fixture.BOOT).read_bytes(), self.files[self.fixture.BOOT])
         script = (project / "integrate-mailbox.tcl").read_text()
         self.assertIn("subsys_periph.fes_ramtest_hps_mem subsys_hps.f2sdram_adapter_axi4_sub", script)
         self.assertIn("subsys_periph.fes_ramtest_fpga_mem ramtest_b.emif_lpddr4b_s0_axi4", script)
         self.assertIn("subsys_debug.fpga_m_master/subsys_periph.pb_cpu_0_s0 baseAddress 0x100000", script)
-        self.assertTrue((project / "prepare-emif-b.tcl").is_file())
         qsf=(project/'golden_top.qsf').read_text()
-        for name in ('EMIF_Qsys_emif_ddr4a_0','EMIF_Qsys_reset_in'):
-            self.assertIn('set_global_assignment -name IP_FILE ramtest_b/ip/EMIF_Qsys/'+name+'.ip',qsf)
+        for name in ('EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0','EMIF_Qsys/EMIF_Qsys_reset_in',
+                     'ramtest_b/ramtest_b_fabric100','ramtest_b/ramtest_b_control50'):
+            self.assertEqual(qsf.count('set_global_assignment -name IP_FILE ramtest_b/ip/'+name+'.ip\n'),1)
+        self.assertEqual((project/'ramtest_b/lpddr4b.tcl').read_bytes(),self.sources[B.BOARD+'ip/lpddr4b.tcl'])
         self.assertIn("\n`define ENABLE_LPDDR4B", (project / "golden_top.v").read_text())
         self.assertIn(".fes_ramtest_b_ref_clk_clk(LPDDR4B_REFCLK_p)", (project / "golden_top.v").read_text())
         self.assertIn(".h2f_warm_reset_handshake_reset_ack (1'b1)", (project / "golden_top.v").read_text())
         self.assertIn(".fes_ramtest_hps_calibration_calibrated(1'b0)", (project / "golden_top.v").read_text())
         self.assertIn(".fes_ramtest_hps_calibration_ready(1'b0)", (project / "golden_top.v").read_text())
+        top = (project / "golden_top.v").read_text()
+        self.assertEqual(top.count("fes_mister_lpddr_calibration fes_ram_calibration("), 1)
+        self.assertIn("assign fes_ram_cal_araddr=27'h5000400", top)
+        self.assertIn("set_global_assignment -name VERILOG_FILE fes_mailbox/fes_mister_lpddr_calibration.v\n", qsf)
+        self.assertEqual((project / "fes_mailbox/fes_mister_lpddr_calibration.v").read_bytes(),
+                         self.sources[B.CALIBRATION])
         self.assertEqual(len(inputs["ramtest"]["build_id"]), 32)
         for name, expected in inputs["ramtest"]["source_files_sha256"].items():
             self.assertEqual(hps.digest(project / "fes_mailbox" / name), expected)
-        for name, expected in inputs["ramtest"]["vendor_reference_sha256"].items():
-            self.assertEqual(expected, B.sha(self.vendor[name]))
-        original = self.vendor["ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0.ip"]
-        self.assertEqual((project / inputs["ramtest"]["emif_b_source"]).read_bytes(),
-                         original.replace(b"A5EB013BB23BE4SR1", b"A5EB013BB23BE4SCS"))
 
     def test_selected_git_blobs_ignore_later_rtl_lock_and_definition_edits(self):
         repository = self.root / "repository"
@@ -127,16 +116,6 @@ class RamtestBuildTests(unittest.TestCase):
         top = (B.HERE.parent / "hps/golden_top.v").read_text()
         bank = top.split("`ifdef ENABLE_LPDDR4B", 1)[1].split("`endif", 1)[0]
         self.assertEqual(sorted(re.findall(r"\bLPDDR4B_\w+", bank)), sorted(B.LPDDR4B_PINS.values()))
-
-    def test_controller_selection_rejects_missing_duplicate_and_escaped_sources(self):
-        path = self.root / "controller.qsys"
-        original = self.vendor["EMIF_Qsys.qsys"]
-        for value in (original.replace(b"emif_lpddr4b", b"other"),
-                      original.replace(b"</system>", original[original.index(b"<a:module>"):original.index(b"</a:module>")+11] + b"</system>"),
-                      original.replace(b"ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0.ip", b"../outside.ip")):
-            path.write_bytes(value)
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                B.emif_b_ip(path)
 
     def handoff(self, project):
         tree = self.fixture.handoff_tree()
@@ -254,11 +233,39 @@ class RamtestBuildTests(unittest.TestCase):
             with self.subTest(xml=ET.tostring(changed.getroot())), self.assertRaises(ValueError):
                 B.verify_generated(project, hps)
         tree.write(path)
-        inputs = json.loads((project.parent / "inputs.json").read_text())
-        source = project / inputs["ramtest"]["emif_b_source"]
-        source.write_bytes(source.read_bytes().replace(b">8192<", b">4096<"))
-        with self.assertRaisesRegex(ValueError, "memory/PHY parameters"):
-            B.verify_generated(project, hps)
+
+    def test_accepts_only_the_complete_system_with_the_reviewed_controller(self):
+        memory = B.load(B.HERE.parent / "ip/lpddr4b.py", "ramtest_test_lpddr4b")
+        folder = self.root / "system_b"
+        for name in ("system_b.qsys", *memory.ip_files("system_b")):
+            path = folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+        controller = folder / memory.CONTROLLER
+        xml = '<a:c xmlns:a="A" xmlns:b="B"><b:rate>1066.667</b:rate></a:c>'
+        controller.write_text(xml)
+        with self.assertRaisesRegex(ValueError, "reviewed settings"):
+            memory.check(folder, "system_b")
+        with mock.patch.object(memory, "CONTROLLER_SHA256", B.sha(ET.canonicalize(xml).encode())):
+            memory.check(folder, "system_b")
+            # Quartus writes the namespace declarations in either order.
+            controller.write_text(xml.replace('xmlns:a="A" xmlns:b="B"', 'xmlns:b="B" xmlns:a="A"'))
+            memory.check(folder, "system_b")
+            controller.write_text(xml.replace("1066.667", "1066.668"))
+            with self.assertRaisesRegex(ValueError, "reviewed settings"):
+                memory.check(folder, "system_b")
+            controller.write_text(xml)
+            extra = folder / "ip/EMIF_Qsys/other.ip"
+            extra.write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, "other IP files"):
+                memory.check(folder, "system_b")
+            extra.unlink()
+            for name in ("system_b.qsys", memory.RESET):
+                data = (folder / name).read_bytes()
+                (folder / name).unlink()
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "made no LPDDR4 system"):
+                    memory.check(folder, "system_b")
+                (folder / name).write_bytes(data)
 
     def test_generation_rejects_mutated_selected_rtl_and_physical_top(self):
         project, hps = self.prepare()

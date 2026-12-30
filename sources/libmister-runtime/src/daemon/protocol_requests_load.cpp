@@ -3,6 +3,7 @@
 
 #include "daemon/protocol_internal.hpp"
 #include "native/pc386_serial.hpp"
+#include "native/pc386_net.hpp"
 
 #include <utility>
 
@@ -178,6 +179,40 @@ Error ParseLibrarySerial(const json::Value& serial, Request* parsed)
 	return {};
 }
 
+Error ParseLibraryNet(const json::Value& net, Request* parsed)
+{
+	Error error;
+	const char* keys[] = {"mode", "remote", "listen_port", "mac"};
+	if (net.type != json::Type::object || !HasOnly(net, keys, 4, &error))
+		return Invalid("invalid net configuration");
+	Pc386NetConfig cfg;
+	const std::string* mode = nullptr;
+	if (!StringMember(net, "mode", &mode, &error))
+		return error;
+	cfg.mode = *mode;
+	if (const auto* remote = Find(net, "remote")) {
+		if (remote->type != json::Type::string)
+			return Invalid("net.remote must be string");
+		cfg.remote = remote->string_value;
+	}
+	if (const auto* port = Find(net, "listen_port")) {
+		if (!BoundedInteger(port, 0, 65535))
+			return Invalid("net.listen_port must be 0..65535");
+		cfg.listen_port = static_cast<std::uint16_t>(port->integer_value);
+	}
+	if (const auto* mac = Find(net, "mac")) {
+		if (mac->type != json::Type::string)
+			return Invalid("net.mac must be string");
+		cfg.mac = mac->string_value;
+	}
+	std::string err;
+	if (!native::ValidatePc386NetConfig(cfg, &err))
+		return Invalid(err);
+	parsed->net = std::move(cfg);
+	parsed->has_net = true;
+	return {};
+}
+
 Error ParseLibraryAtaDisk(const json::Value& root, const json::Value& disk, Request* parsed)
 {
 	// The prepared base image of a fes.media.ata-disk package and its
@@ -314,37 +349,6 @@ Error ParseSingleExpansionPathsAndTuple(const json::Value& root, const std::stri
 Error ParseAtaDisk(const json::Value& root, const json::Value& disk, Request* parsed)
 {
 	return ParseLibraryAtaDisk(root, disk, parsed);
-}
-
-Error ParsePartsCoreRequest(const json::Value& root, const std::string& operation, Request* parsed)
-{
-	Error error;
-	const bool library = operation == "load_parts_library_core";
-	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
-		"parts", "payload_path", "composition", "data_root"};
-	if (!HasOnly(root, fields, library ? 8 : 7, &error)) return error;
-	if (library) {
-		const std::string* data_root = nullptr;
-		if (!StringMember(root, "data_root", &data_root, &error)) return error;
-		if (!Path(*data_root)) return Invalid("invalid library parts core-data root");
-		parsed->data_root = *data_root;
-	}
-	const std::string *path = nullptr, *id = nullptr, *payload = nullptr;
-	if (!StringMember(root, "package_path", &path, &error) ||
-		!StringMember(root, "package_id", &id, &error) ||
-		!StringMember(root, "payload_path", &payload, &error))
-		return error;
-	if (!Path(*path) || !Path(*payload) || !PackageID(*id))
-		return Invalid("invalid developer parts paths or package identity");
-	error = ReadPartsComposition(root, *id, &parsed->composition_request);
-	if (!error.ok()) return error;
-	parsed->composition_request.payload_path = *payload;
-	parsed->package_path = *path;
-	parsed->package_id = *id;
-	parsed->operation = library ? Operation::load_parts_library_core :
-		operation == "load_parts_core" ?
-		Operation::load_parts_core : Operation::inspect_parts_core;
-	return {};
 }
 
 Error ParseComposedCoreRequest(const json::Value& root, const std::string&, Request* parsed)
@@ -689,14 +693,14 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 	if (update && machine + pcxt_machine + machine_model > 1)
 		return Invalid("settings update carries one machine layout");
 	const bool load = operation == "load_library_core";
-	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies") || Find(root, "cd_image") || Find(root, "midi") || Find(root, "serial")))
-		return Invalid("library load cannot combine initial_media with ata_disk, floppies, cd_image, midi or serial");
+	if (load && Find(root, "initial_media") && (Find(root, "ata_disk") || Find(root, "floppies") || Find(root, "cd_image") || Find(root, "midi") || Find(root, "serial") || Find(root, "net")))
+		return Invalid("library load cannot combine initial_media with ata_disk, floppies, cd_image, midi, serial or net");
 	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
 		"data_root", "game_id", update ? "expected_revision" : "ata_disk",
 		machine_model ? "machine_model" : pcxt_machine ? "pcxt_machine" : machine ? "machine" : "paddle_speed"};
 	const char* const load_fields[] = {"protocol", "operation", "package_path", "package_id",
-		"data_root", "game_id", "ata_disk", "floppies", "cd_image", "midi", "serial", "initial_media"};
-	if (!(load ? HasOnly(root, load_fields, 12, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
+		"data_root", "game_id", "ata_disk", "floppies", "cd_image", "midi", "serial", "net", "initial_media"};
+	if (!(load ? HasOnly(root, load_fields, 13, &error) : HasOnly(root, fields, update ? 8 : 6, &error)))
 		return error;
 	if (const auto* initial = Find(root, "initial_media")) {
 		error = ParseLibraryInitialMedia(*initial, parsed);
@@ -718,6 +722,10 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 		error = ParseLibrarySerial(*serial, parsed);
 		if (!error.ok()) return error;
 	}
+	if (const auto* net = Find(root, "net")) {
+		error = ParseLibraryNet(*net, parsed);
+		if (!error.ok()) return error;
+	}
 	if (const auto* disk = Find(root, "ata_disk")) {
 		error = ParseLibraryAtaDisk(root, *disk, parsed);
 		if (!error.ok()) return error;
@@ -728,7 +736,7 @@ Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& 
 		parsed->game_id = game->string_value;
 	}
 	if (parsed->has_initial_media &&
-		(parsed->game_id.empty() || parsed->initial_media.binding.game_id != parsed->game_id))
+		(parsed->has_net || parsed->game_id.empty() || parsed->initial_media.binding.game_id != parsed->game_id))
 		return Invalid("initial_media game_id must match request game_id");
 	const std::string *path = nullptr, *id = nullptr, *data_root = nullptr;
 	if (!StringMember(root, "package_path", &path, &error) ||

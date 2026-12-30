@@ -92,6 +92,10 @@ Under `<output>/hps/`:
 - `inputs.json`, `vendor-inputs.json`, `hps-emif-parameter-review.json`,
   `generation.json`, `phase-artifacts.json`, and `build.json`: source closure,
   vendor hash, parameter review, and compile/phase digests.
+- `timing-signoff.json`: every timing check with its slack, and the reviewed
+  Design Assistant findings. `build` stops before it writes a `.core.rbf` when a
+  timing check fails or a finding other than the four in
+  [`timing_signoff.py`](timing_signoff.py) appears.
 
 ## Connection to `--boot-splash` and Linux boot media
 

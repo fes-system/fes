@@ -135,8 +135,8 @@ func TestMisterBootROMsComeFromTheGamesFolder(t *testing.T) {
 	if got := s.misterBootFiles(tower)["sega32xcart"]; got != "" {
 		t.Fatalf("half a 32X set = %q", got)
 	}
-	if s.sega32xBootROMs() != bios || !s.PlatformLaunchable(protocol.Sega32XPlatform) {
-		t.Fatal("32X not launchable with a BIOS folder")
+	if !s.PlatformLaunchable(protocol.Sega32XPlatform) {
+		t.Fatal("32X not launchable with a games folder")
 	}
 	writeSized(t, filepath.Join(bios, "32X_S_BIOS.BIN"), 1024)
 	if got := s.misterBootFiles(tower)["sega32xcart"]; got != bios {

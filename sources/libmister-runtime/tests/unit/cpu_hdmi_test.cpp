@@ -243,6 +243,22 @@ struct FakeCaptureRig {
 		__atomic_store_n(&trailer0[9], 0x52415354u, __ATOMIC_RELEASE); // "RAST"
 	}
 
+	// A direct frame: the slot has only the trailer.
+	void CommitDirect(unsigned slot, std::uint32_t seq, std::uint32_t offset, std::uint32_t stride,
+		unsigned w = 1280, unsigned h = 720)
+	{
+		auto* trailer = capture_mem.data() + slot * kCaptureSlotWords + kCaptureTrailerWordOffset;
+		__atomic_store_n(&trailer[0], 0u, __ATOMIC_RELEASE);
+		trailer[1] = 0;
+		trailer[6] = trailer[7] = 0;
+		trailer[4] = 0x31445646u; // "FVD1"
+		trailer[12] = offset;
+		trailer[13] = stride;
+		trailer[14] = (h << 16) | w;
+		__atomic_store_n(&trailer[0], seq, __ATOMIC_RELEASE);
+	}
+
+	std::vector<std::uint32_t> direct_mem; // from window offset 0x08000000
 	std::atomic<std::uint32_t> poll_underflows{0};
 	std::atomic<unsigned> poll_calls{0};
 	bool support_crop = false;
@@ -268,6 +284,7 @@ public:
 		}
 		for (unsigned i = 0; i < 2; ++i)
 			mapping->scanout_slots[i] = rig_.scanout_mem.data() + i * kScanoutSlotWords;
+		if (!rig_.direct_mem.empty()) mapping->direct_frames = rig_.direct_mem.data();
 		rig_.opened.store(true);
 		rig_.closed.store(false);
 		return {};
@@ -1032,7 +1049,7 @@ void TestLinuxBackendTogglesPresenterSuppression()
 			cap_fd = memfd_create("cpu-hdmi-cap-test", MFD_CLOEXEC);
 			scan_fd = memfd_create("cpu-hdmi-scan-test", MFD_CLOEXEC);
 			assert(cap_fd >= 0 && scan_fd >= 0);
-			assert(ftruncate(cap_fd, 0x01600000) == 0);
+			assert(ftruncate(cap_fd, 0x10000000) == 0);
 			assert(ftruncate(scan_fd, 0x00800000) == 0);
 		}
 		~FakeLinuxHardware() override
@@ -1085,6 +1102,10 @@ void TestLinuxBackendTogglesPresenterSuppression()
 	assert(backend->Open(&map).ok());
 	assert(hw.current);
 	assert((hw.history == std::vector<bool>{true}));
+	// Direct frames are read from the upper half of the core's window.
+	const std::uint32_t mark = 0x00ABCDEFu;
+	assert(pwrite(hw.cap_fd, &mark, sizeof(mark), 0x08001000) == sizeof(mark));
+	assert(map.direct_frames && map.direct_frames[0x1000 / 4] == mark);
 	assert(backend->RefreshHz() == 60u);
 	hw.refresh_hz = 50;
 	assert(backend->RefreshHz() == 50u); // the raster estimate follows the live rate
@@ -2408,6 +2429,94 @@ void TestWorkerFollowsThePictureShape()
 	}
 }
 
+// A core's own 1280x720 picture is copied as it is, whatever the scaling, and
+// the core can go back and forth between it and its captured picture.
+void TestWorkerDirectFrames()
+{
+	constexpr std::uint32_t kBegin = 0x08000000u;
+	constexpr unsigned kStride = 1344; // words
+	for (CpuHdmiDeliveryMode mode : {CpuHdmiDeliveryMode::frame, CpuHdmiDeliveryMode::stripe, CpuHdmiDeliveryMode::beam}) {
+		FakeCaptureRig rig;
+		rig.support_crop = true;
+		rig.rotation.store(CpuHdmiRotation::none);
+		rig.direct_mem.resize(2u * 0x00400000u / 4u);
+		for (std::size_t i = 0; i < rig.direct_mem.size(); ++i)
+			rig.direct_mem[i] = static_cast<std::uint32_t>(i * 2654435761u); // the top byte is not alpha
+		if (mode == CpuHdmiDeliveryMode::beam) rig.SetRasterBeacon(1, 730);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = mode;
+		req.stripes = 8;
+		req.scale = CpuHdmiScaleMode::bilinear;
+		req.crt = CpuHdmiCrtMode::scanlines;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+		std::uint32_t sequence = 0;
+		auto wait = [&] {
+			for (int i = 0; i < 1000 && worker.Status().last_source_sequence < sequence; ++i)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			assert(worker.Status().last_source_sequence == sequence);
+		};
+		auto show_captured = [&] {
+			++sequence;
+			rig.PublishCapture(sequence % 3u, sequence, 320, 240, 0x00102030u);
+			rig.SetCaptureProgress(sequence % 3u, sequence, true, 320, 240, 240);
+			wait();
+			assert(rig.last_presented_crop.load());
+			assert(worker.Picture().x == 160 && worker.Picture().w == 960);
+		};
+		auto show_direct = [&](std::uint32_t offset) {
+			++sequence;
+			rig.CommitDirect(sequence % 3u, sequence, kBegin + offset, kStride * 4u);
+			wait();
+			assert(!rig.last_presented_crop.load());
+			assert(worker.Picture().x == 0 && worker.Picture().w == 1280 && worker.Picture().h == 720);
+			const std::uint32_t* out = rig.scanout_mem.data() + (rig.back_slot.load() ^ 1u) * kScanoutSlotWords;
+			for (unsigned y = 0; y < 720; ++y)
+				for (unsigned x = 0; x < 1280; ++x)
+					assert(out[y * 1280 + x] == (rig.direct_mem[offset / 4 + y * kStride + x] | 0xFF000000u));
+		};
+		show_captured();
+		show_direct(0);
+		show_direct(0x00400000u); // a page flip
+		std::future<mister::CapturedFrame> raw;
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::raw, &raw).ok());
+		const auto r = raw.get();
+		assert(r.error.ok() && r.capture_format == "fvd1" && r.width == 1280 && r.height == 720 && r.sequence == sequence);
+		const std::uint32_t last = rig.direct_mem[0x00400000u / 4 + 719 * kStride + 1279];
+		assert(static_cast<unsigned char>(r.rgb24[1280 * 720 * 3 - 1]) == (last & 0xFFu));
+		assert(static_cast<unsigned char>(r.rgb24[1280 * 720 * 3 - 3]) == ((last >> 16) & 0xFFu));
+		show_captured();
+		show_direct(64);
+
+		// Descriptions that would read outside the region, or of another size, are ignored.
+		const unsigned presented = worker.Status().frames_presented;
+		struct Bad { std::uint32_t offset, stride; unsigned w, h; };
+		for (const Bad& bad : {Bad{0, 5120, 1280, 720}, Bad{kBegin + 4, 5120, 1280, 720}, Bad{kBegin, 5056, 1280, 720},
+				Bad{kBegin, 5124, 1280, 720}, Bad{0x10000000u - 5120u * 719u, 5120, 1280, 720},
+				Bad{kBegin, 0xFFFFFFC0u, 1280, 720}, Bad{0xFFFFFFC0u, 5120, 1280, 720}, Bad{kBegin, 5120, 800, 600}})
+			rig.CommitDirect((sequence + 1u) % 3u, sequence + 1u, bad.offset, bad.stride, bad.w, bad.h),
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(worker.Status().frames_presented == presented && worker.Status().state == "running");
+		assert(worker.Stop().state == "stopped");
+	}
+
+	// The overlay lies over the whole picture.
+	std::vector<std::uint32_t> src(1280 * 720), ov(1280 * 720, 0u), out(1280 * 720);
+	for (std::size_t i = 0; i < src.size(); ++i) src[i] = static_cast<std::uint32_t>(i * 2654435761u);
+	for (unsigned x = 0; x < 1280; ++x) {
+		ov[100 * 1280 + x] = 0x80402010u;
+		if (x < 160) ov[200 * 1280 + x] = 0xFF010203u;
+	}
+	CpuHdmiOverlayView view;
+	CpuHdmiScaler::AnalyzeOverlay(ov.data(), 1280, &view);
+	CpuHdmiScaler().CopyFullFrame(src.data(), 1280, out.data(), &view);
+	for (std::size_t i = 0; i < out.size(); ++i) assert(out[i] == ReferenceCompositePixel(src[i], ov[i]));
+}
+
 void TestRotatedFrames()
 {
 	CpuHdmiScaler scaler;
@@ -2645,6 +2754,7 @@ int main()
 	TestPackedBgr888Capture();
 	TestPictureShapes();
 	TestWorkerFollowsThePictureShape();
+	TestWorkerDirectFrames();
 	TestRotatedFrames();
 	TestWorkerTurnsThePicture();
 	TestNdsPanels();

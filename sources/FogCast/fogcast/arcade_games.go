@@ -71,6 +71,15 @@ func (a *arcadeCores) replaceLocked(games map[string]arcadeCore) {
 	}
 }
 
+// ArcadeCoreOf is the core an arcade game's MRA names, as last read; "" when
+// it has not been read. It reads no file.
+func (s *Service) ArcadeCoreOf(gameID string) string {
+	s.arcade.mu.Lock()
+	defer s.arcade.mu.Unlock()
+	s.arcade.loadLocked()
+	return s.arcade.games[gameID].Core
+}
+
 // rememberArcadeCores reads the MRAs a scan found, while their library is
 // online.
 func (s *Service) rememberArcadeCores(ctx context.Context) {
@@ -106,7 +115,7 @@ func (s *Service) arcadeGameIDs(ctx context.Context, coreIDs []string) ([]string
 		got, ok := s.arcade.games[game.ID]
 		if (!ok || got.Size != size || got.Modified != modified) &&
 			(game.RootOnline || catalog.IsBuiltinArcadeGame(game.RelativePath)) {
-			root, found := s.libraryRoot(game.LibraryID)
+			root, _, found := s.gameSource(game)
 			if !found {
 				continue
 			}

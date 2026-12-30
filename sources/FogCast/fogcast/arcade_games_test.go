@@ -66,12 +66,36 @@ func TestWindowListsAnArcadeCoresOwnGames(t *testing.T) {
 	expect(arcade, "mister.pengo")
 	expect(nil, "mister.timepilot", "Time Pilot") // Home's Arcade filter names no system.
 	expect([]protocol.System{catalog.CorePlatform}, "mister.timepilot")
+	// Each game names its own core, for Play on.
+	coreOf := func(title string) string {
+		t.Helper()
+		page, err := store.QueryGames(ctx, catalog.Query{Platforms: arcade, Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, game := range page.Games {
+			if game.Title == title {
+				return s.ArcadeCoreOf(game.ID)
+			}
+		}
+		t.Fatalf("no game %q", title)
+		return ""
+	}
+	if got := coreOf("Arkanoid"); got != "mister.arkanoid" {
+		t.Fatalf("Arkanoid's core %q", got)
+	}
+	if got := coreOf("Time Pilot"); got != "mister.timepilot" {
+		t.Fatalf("Time Pilot's core %q", got)
+	}
 
 	// A changed MRA is read again.
 	write("Arkanoid.mra", "Pengo", start.Add(time.Minute))
 	scan()
 	expect(arcade, "mister.arkanoid")
 	expect(arcade, "mister.pengo", "Arkanoid")
+	if got := coreOf("Arkanoid"); got != "mister.pengo" {
+		t.Fatalf("Arkanoid's core after its MRA changed %q", got)
+	}
 }
 
 // The host starts while an arcade library is offline: its games stay with

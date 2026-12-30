@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +25,12 @@ type firmwareCardContent struct {
 	Footnote  []string
 	Primary   string
 	Secondary string
+	// Extra is a third action, "" for none. AddFirst starts on the button
+	// that adds a file, because one is missing.
+	Extra    string
+	AddFirst bool
+	// TakesFile is set when a model here starts with a file of the player's.
+	TakesFile bool
 	// LicenceView is the Licence page: notices, sources and licence text.
 	LicenceView []string
 }
@@ -36,6 +43,32 @@ type firmwareCardState struct {
 	Family, FamilyLabel, CoreID          string
 	Content                              firmwareCardContent
 	Scroll                               int
+	// Focus is the button A presses, an index into Content.buttons.
+	Focus int
+	// System is set on the card of a system whose BIOS the host reads by
+	// itself. CoreIDs are the cores a file is added for, and Action opened
+	// the card.
+	System  protocol.System
+	CoreIDs []string
+	Action  rooms.Action
+}
+
+// buttons are the card's actions in the order the pad moves over them.
+func (c firmwareCardContent) buttons() []string {
+	out := []string{c.Primary}
+	for _, label := range []string{c.Secondary, c.Extra} {
+		if label != "" {
+			out = append(out, label)
+		}
+	}
+	return out
+}
+
+func (c firmwareCardContent) firstFocus() int {
+	if c.AddFirst {
+		return max(0, slices.Index(c.buttons(), firmwareAddFile))
+	}
+	return 0
 }
 
 // FirmwareCardSnapshot is the renderer's copy of the card.
@@ -43,6 +76,7 @@ type FirmwareCardSnapshot struct {
 	Open        bool
 	LicenceView bool
 	Scroll      int
+	Focus       int
 	Content     firmwareCardContent
 }
 
@@ -52,27 +86,43 @@ type firmwareCardModel struct {
 	// model's firmware, from the core's saved catalog entry. A model with
 	// neither this nor bundled firmware gets no card.
 	FirmwareFile string
+	// Systems are the systems the model's core plays, whose BIOS folders the
+	// host takes its firmware from at launch. InBIOS is true when one of
+	// them holds a file of the firmware's size.
+	Systems []protocol.System
+	InBIOS  bool
 }
 
 // firmwareCardCopy builds the card for a family from the host's bundled
 // list. ok is false when the family has no firmware to explain.
 func firmwareCardCopy(familyLabel, setupAction string, models []firmwareCardModel, bundled []protocol.BundledFirmware, firstUse bool) (firmwareCardContent, bool) {
 	var builtIn []protocol.BundledFirmware
-	var builtInLabels, needs []string
+	var builtInLabels, needs, inBIOS []string
 	for _, m := range models {
 		if fw, ok := bundledForModel(bundled, m); ok {
 			builtIn = append(builtIn, fw)
 			builtInLabels = append(builtInLabels, m.Label)
 			continue
 		}
-		if file := strings.TrimSpace(m.FirmwareFile); file != "" {
+		file := strings.TrimSpace(m.FirmwareFile)
+		switch {
+		case file != "" && m.InBIOS:
+			inBIOS = append(inBIOS, m.Label)
+		case file != "":
 			needs = append(needs, m.Label+" needs "+file+".")
 		}
 	}
 	if len(builtIn) == 0 && len(needs) == 0 {
-		return firmwareCardContent{}, false
+		if len(inBIOS) == 0 || firstUse {
+			return firmwareCardContent{}, false
+		}
+		// The person's own file is in the BIOS folder already: the host
+		// takes it at launch, so there is nothing to do.
+		return firmwareCardContent{Kicker: familyLabel + " firmware", Primary: "Close", Secondary: setupAction, TakesFile: true,
+			Title: "Firmware from your BIOS folder",
+			Body:  []string{"The " + familyLabel + " starts with the firmware file in your BIOS folder. There is nothing to add."}}, true
 	}
-	c := firmwareCardContent{Kicker: familyLabel + " firmware", Primary: "Close"}
+	c := firmwareCardContent{Kicker: familyLabel + " firmware", Primary: "Close", TakesFile: len(needs) > 0, AddFirst: len(needs) > 0}
 	if firstUse {
 		c.Kicker = "First time on the " + familyLabel
 		c.Primary = "Continue to " + familyLabel
@@ -86,10 +136,13 @@ func firmwareCardCopy(familyLabel, setupAction string, models []firmwareCardMode
 		c.Body = append(c.Body, "Every "+familyLabel+" model here starts with firmware that comes with FES, so there is nothing to add: "+strings.Join(builtInLabels, ", ")+".")
 	case len(builtIn) == 0:
 		c.Title = "The " + familyLabel + " needs your firmware"
-		c.Body = append(c.Body, "FES can't include this firmware. Put your own file on a USB drive or the SD card, then choose it in "+familyLabel+" › "+setupAction+".")
+		c.Body = append(c.Body, "FES can't include this firmware. Put your own file in the BIOS folder inside the "+familyLabel+" games folder (the games page has a BIOS part for it), or choose it in "+familyLabel+" › "+setupAction+".")
 	default:
 		c.Title = "Built-in firmware for most models"
 		c.Body = append(c.Body, "Firmware for "+strings.Join(builtInLabels, ", ")+" comes with FES. FES can't include the rest; choose your own file for them in "+familyLabel+" › "+setupAction+".")
+	}
+	if len(needs) > 0 && len(inBIOS) > 0 {
+		c.Body = append(c.Body, "Found in your BIOS folder for "+strings.Join(inBIOS, ", ")+".")
 	}
 	c.Body = append(c.Body, needs...)
 	seen := map[string]bool{}
@@ -111,6 +164,9 @@ func firmwareCardCopy(familyLabel, setupAction string, models []firmwareCardMode
 	if len(builtIn) > 0 {
 		c.Secondary = "Licence"
 		c.Footnote = append(c.Footnote, "Prefer your own firmware? Choose it in "+familyLabel+" › "+setupAction+".")
+		if len(needs) == 0 {
+			c.Extra = setupAction
+		}
 	} else {
 		c.Secondary = setupAction
 	}
@@ -165,11 +221,13 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 	if len(coreIDs) == 0 {
 		coreIDs = []string{action.CoreID}
 	}
+	coreIDs = slices.Clone(coreIDs)
 	models := make([]firmwareCardModel, 0, len(coreIDs))
 	for _, id := range coreIDs {
-		models = append(models, firmwareCardModel{CoreID: id, Label: a.coreInfo.Name(id, ""), FirmwareFile: a.coreInfo.FirmwareFile(id)})
+		played, _ := a.cartridgeSystemsLocked(id)
+		models = append(models, firmwareCardModel{CoreID: id, Label: a.coreInfo.Name(id, ""), FirmwareFile: a.coreInfo.FirmwareFile(id), Systems: played})
 	}
-	setup := a.firmwareSetupAction(action.CoreID)
+	coreID := action.CoreID
 	a.firmwareCard.Gen++
 	gen := a.firmwareCard.Gen
 	parent := a.ctx
@@ -186,7 +244,22 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 			// Read now, not at startup: the core may have been installed since.
 			var installed []localcores.Core
 			if installed, err = cores.List(ctx); err == nil {
+				// Only what is installed can be set up here.
+				isInstalled := func(id string) bool {
+					return slices.ContainsFunc(installed, func(c localcores.Core) bool { return c.CoreID == id })
+				}
+				if slices.ContainsFunc(coreIDs, isInstalled) {
+					models = slices.DeleteFunc(models, func(m firmwareCardModel) bool { return !isInstalled(m.CoreID) })
+					coreIDs = slices.DeleteFunc(coreIDs, func(id string) bool { return !isInstalled(id) })
+					if !isInstalled(coreID) {
+						coreID = coreIDs[0]
+					}
+				}
 				dropUnneededFirmware(models, installed)
+				// A failed read only loses the BIOS folder hint.
+				if hw, hwErr := a.client.Hardware(ctx); hwErr == nil {
+					markFirmwareInBIOS(models, installed, hw.BIOSSizes)
+				}
 			}
 		}
 		a.mu.Lock()
@@ -203,18 +276,39 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 		if err != nil {
 			if !action.FirstUse {
 				a.status = "Firmware details are unavailable: " + err.Error()
+				a.settingsStatus = a.status
 			}
 			return
 		}
-		content, ok := firmwareCardCopy(label, setup, models, bundled, action.FirstUse)
+		content, ok := firmwareCardCopy(label, a.firmwareSetupAction(coreID), models, bundled, action.FirstUse)
 		if !ok {
 			if !action.FirstUse {
-				a.status = label + " has no separate firmware to add."
+				a.status = label + " has its firmware built in. There is nothing to add."
+				a.settingsStatus = a.status
 			}
 			return
 		}
-		a.firmwareCard = firmwareCardState{Open: true, Gen: gen, FirstUse: action.FirstUse, Family: family, FamilyLabel: label, CoreID: action.CoreID, Content: content}
+		if a.kitHost {
+			content = content.withAddFile()
+		}
+		a.firmwareCard = firmwareCardState{Open: true, Gen: gen, FirstUse: action.FirstUse, Family: family, FamilyLabel: label, CoreID: coreID, Content: content,
+			Focus: content.firstFocus(), CoreIDs: coreIDs, Action: action}
 	}()
+}
+
+// withAddFile offers to add a file from the card where the host uses one the
+// player adds: it takes its own built-in firmware before any file, so a
+// family with nothing else keeps only its setup action.
+func (c firmwareCardContent) withAddFile() firmwareCardContent {
+	if !c.TakesFile {
+		return c
+	}
+	if c.Secondary == "Licence" {
+		c.Extra = firmwareAddFile
+	} else {
+		c.Secondary, c.Extra = firmwareAddFile, c.Secondary
+	}
+	return c
 }
 
 // dropUnneededFirmware clears the file of each model whose installed package
@@ -225,6 +319,24 @@ func dropUnneededFirmware(models []firmwareCardModel, installed []localcores.Cor
 		for _, core := range installed {
 			if core.CoreID == models[i].CoreID && core.Needs != "firmware" {
 				models[i].FirmwareFile = ""
+			}
+		}
+	}
+}
+
+// markFirmwareInBIOS marks each model whose installed package's firmware has
+// a file of its size in a BIOS folder of a system the model plays: the host
+// takes that file at launch (kitHostFolderFirmware).
+func markFirmwareInBIOS(models []firmwareCardModel, installed []localcores.Core, sizes map[string][]int64) {
+	for i := range models {
+		for _, core := range installed {
+			if core.CoreID != models[i].CoreID || core.FirmwareSize <= 0 {
+				continue
+			}
+			for _, system := range models[i].Systems {
+				if slices.Contains(sizes[string(system)], core.FirmwareSize) {
+					models[i].InBIOS = true
+				}
 			}
 		}
 	}
@@ -241,13 +353,13 @@ func (a *App) firmwareCardSnapshotLocked() FirmwareCardSnapshot {
 	if !a.firmwareCard.Open {
 		return FirmwareCardSnapshot{}
 	}
-	return FirmwareCardSnapshot{Open: true, LicenceView: a.firmwareCard.LicenceView, Scroll: a.firmwareCard.Scroll, Content: a.firmwareCard.Content}
+	return FirmwareCardSnapshot{Open: true, LicenceView: a.firmwareCard.LicenceView, Scroll: a.firmwareCard.Scroll, Focus: a.firmwareCard.Focus, Content: a.firmwareCard.Content}
 }
 
-// handleFirmwareCardLocked: A continues and records the family as seen; B
-// leaves the workbench without recording it, so the card shows on the next
-// opening; Y opens the licence page, or system setup when the family has no
-// built-in firmware.
+// handleFirmwareCardLocked: the d-pad moves over the buttons and A presses
+// one. The first continues and records the family as seen; B leaves the
+// workbench without recording it, so the card shows on the next opening; Y
+// presses the second button from anywhere.
 func (a *App) handleFirmwareCardLocked(cmd Command) {
 	card := &a.firmwareCard
 	if card.LicenceView {
@@ -260,14 +372,24 @@ func (a *App) handleFirmwareCardLocked(cmd Command) {
 			card.Scroll = max(0, card.Scroll-10)
 		case CmdRight:
 			card.Scroll = min(max(0, len(card.Content.LicenceView)-1), card.Scroll+10)
-		case CmdBack, CmdDetails, CmdSelect:
+		case CmdBack, CmdDetails, CmdSearch, CmdSelect:
 			card.LicenceView = false
 			card.Scroll = 0
 		}
 		return
 	}
+	buttons := card.Content.buttons()
+	card.Focus = min(max(card.Focus, 0), len(buttons)-1)
 	switch cmd {
+	case CmdLeft, CmdUp, CmdTabPrev:
+		card.Focus = (card.Focus + len(buttons) - 1) % len(buttons)
+	case CmdRight, CmdDown, CmdTab:
+		card.Focus = (card.Focus + 1) % len(buttons)
 	case CmdSelect:
+		if card.Focus > 0 {
+			a.pressFirmwareCardLocked(buttons[card.Focus])
+			return
+		}
 		if card.FirstUse {
 			a.markFirmwareCardSeenLocked(card.Family)
 		}
@@ -278,25 +400,33 @@ func (a *App) handleFirmwareCardLocked(cmd Command) {
 		if firstUse && a.room != nil {
 			a.leaveRoomLocked()
 		}
-	case CmdDetails:
-		switch card.Content.Secondary {
-		case "Licence":
-			card.LicenceView = true
-			card.Scroll = 0
-		default:
-			if !strings.HasPrefix(card.Content.Secondary, "Set up ") {
-				return
-			}
-			coreID, firstUse, family := card.CoreID, card.FirstUse, card.Family
-			if firstUse {
-				a.markFirmwareCardSeenLocked(family)
-			}
-			a.closeFirmwareCardLocked()
-			if a.session.State != "active" {
-				// From Settings › Firmware, system setup replaces Settings.
-				a.closeSettingsLocked()
-				a.openInstalledCoreSetupLocked(coreID)
-			}
+	// A pad's Y arrives as CmdSearch, the keyboard's I as CmdDetails.
+	case CmdDetails, CmdSearch:
+		a.pressFirmwareCardLocked(card.Content.Secondary)
+	}
+}
+
+// pressFirmwareCardLocked runs a button other than the first.
+func (a *App) pressFirmwareCardLocked(label string) {
+	card := &a.firmwareCard
+	switch {
+	case label == "Licence":
+		card.LicenceView = true
+		card.Scroll = 0
+	case label == firmwareAddFile:
+		a.openBIOSFilePickerLocked()
+	case strings.HasPrefix(label, "Set up "):
+		coreID, firstUse, family := card.CoreID, card.FirstUse, card.Family
+		if firstUse {
+			a.markFirmwareCardSeenLocked(family)
+		}
+		a.closeFirmwareCardLocked()
+		if a.session.State != "active" {
+			// From Settings › Firmware, system setup replaces Settings.
+			a.closeSettingsLocked()
+			a.openInstalledCoreSetupLocked(coreID)
+		} else {
+			a.status = "Stop the running machine first, then set up the system."
 		}
 	}
 }
@@ -371,17 +501,50 @@ type firmwareCardPlan struct {
 	title          []string
 	body, licences [][]string
 	notes          [][]string
-	// buttonRows is 2 when the two actions do not fit side by side: the
-	// secondary then goes under the primary.
+	// buttons are the actions, placed from the first one's corner. One that
+	// does not fit beside the one before it starts a new row.
+	buttons    []rectI
 	buttonRows int
+}
+
+func layoutFirmwareCardButtons(snap Snapshot, l retroLook, c firmwareCardContent, inner int) []rectI {
+	var out []rectI
+	x, y, room := 0, 0, inner-firmwareCardButtonInset*l.s
+	for i, label := range c.buttons() {
+		// Focus changes a button's prompt, so each is as wide as its widest.
+		w := firmwareCardButtonWidth(snap, l, selectWord(snap.Affinity), label)
+		if i == 1 {
+			w = max(w, firmwareCardButtonWidth(snap, l, detailsWord(snap.Affinity), label))
+		}
+		w = min(w, room)
+		if x > 0 && x+w > room {
+			x, y = 0, y+(firmwareCardButtonH+8)*l.s
+		}
+		out = append(out, rectI{X: x, Y: y, W: w, H: firmwareCardButtonH * l.s})
+		// The focus mark takes the inset left of each button.
+		x += w + firmwareCardButtonInset*l.s
+	}
+	return out
+}
+
+// firmwareCardButtonRects are the actions' places on the screen.
+func firmwareCardButtonRects(snap Snapshot) []rectI {
+	l := retroLookFor(snap)
+	r := firmwareCardRect(snap)
+	p := planFirmwareCard(snap, snap.FirmwareCard.Content, r.W-2*firmwareCardPad*l.s, l)
+	x, y := r.X+(firmwareCardPad+firmwareCardButtonInset)*l.s, r.Y+r.H-firmwareCardPad*l.s-p.buttonsHeight(l)
+	for i := range p.buttons {
+		p.buttons[i].X += x
+		p.buttons[i].Y += y
+	}
+	return p.buttons
 }
 
 func planFirmwareCard(snap Snapshot, c firmwareCardContent, inner int, l retroLook) firmwareCardPlan {
 	title, body := l.pal.titleFace, l.pal.bodyFace
-	p := firmwareCardPlan{title: gfx.WrapTextWeight(strings.ToUpper(c.Title), l.px(firmwareCardTitle, title), inner, 2, title), buttonRows: 1}
-	if c.Secondary != "" && firmwareCardButtonInset*l.s+firmwareCardButtonWidth(snap, l, selectWord(snap.Affinity), c.Primary)+8*l.s+firmwareCardButtonWidth(snap, l, detailsWord(snap.Affinity), c.Secondary) > inner {
-		p.buttonRows = 2
-	}
+	p := firmwareCardPlan{title: gfx.WrapTextWeight(strings.ToUpper(c.Title), l.px(firmwareCardTitle, title), inner, 2, title)}
+	p.buttons = layoutFirmwareCardButtons(snap, l, c, inner)
+	p.buttonRows = 1 + p.buttons[len(p.buttons)-1].Y/((firmwareCardButtonH+8)*l.s)
 	wrap := func(text string, width, lines int) []string {
 		return gfx.WrapTextWeight(text, l.px(firmwareCardText, body), width, lines, body)
 	}
@@ -517,41 +680,39 @@ func drawFirmwareCard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextur
 	for _, lines := range p.notes {
 		paragraph(lines, l.dim, 2*s)
 	}
-	bx, by := cx+firmwareCardButtonInset*s, y+h-pad-p.buttonsHeight(l)
-	primaryW := firmwareCardButton(dev, snap, labels, used, l, bx, by, selectWord(snap.Affinity), c.Primary, true)
-	if c.Secondary != "" {
-		sx, sy := bx+primaryW+8*s, by
-		if p.buttonRows == 2 {
-			sx, sy = bx, by+(firmwareCardButtonH+8)*s
+	labelsOf := c.buttons()
+	for i, rect := range firmwareCardButtonRects(snap) {
+		prompt := ""
+		switch {
+		case i == card.Focus:
+			prompt = selectWord(snap.Affinity)
+		case i == 1:
+			prompt = detailsWord(snap.Affinity)
 		}
-		firmwareCardButton(dev, snap, labels, used, l, sx, sy, detailsWord(snap.Affinity), c.Secondary, false)
+		firmwareCardButton(dev, snap, labels, used, l, rect, prompt, labelsOf[i], i == card.Focus)
 	}
 }
 
-// firmwareCardButton draws one action with its prompt and returns its width:
-// the primary on the selection bar with the focus frame, as the system
-// view's buttons, the other a raised bevel.
-func firmwareCardButton(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, l retroLook, x, y int, prompt, label string, primary bool) int {
+// firmwareCardButton draws one action with its prompt: the focused one on
+// the selection bar with the focus frame, as the system view's buttons, the
+// others a raised bevel.
+func firmwareCardButton(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, l retroLook, r rectI, prompt, label string, focused bool) {
 	s, pal := l.s, l.pal
-	text := firmwareCardButtonText(snap, prompt, label)
+	x, y, w, h := r.X, r.Y, r.W, r.H
 	size := firmwareCardText * s
-	w := min(firmwareCardButtonWidth(snap, l, prompt, label), firmwareCardMaxButtonW(snap, l))
-	h := firmwareCardButtonH * s
-	r := rectI{x, y, w, h}
 	ink := l.ink
-	if primary {
+	if focused {
 		drawRetroGradient(dev, r, pal.hiTop, pal.hiBot, max(2, min(firmwareCardButtonH, 8)))
 		ink = l.primaryInk
 	} else {
 		drawRetroBevel(dev, r, pal.panel, pal.bevelLight, pal.bevelDark, s, false)
 	}
 	th := gfx.TextHeightWeight(l.px(firmwareCardText, pal.titleFace), pal.titleFace)
-	drawRetroLine(dev, labels, used, "", x+8*s, y+(h-th)/2, w-16*s, size, pal.titleFace, ink, text)
-	if primary {
+	drawRetroLine(dev, labels, used, "", x+8*s, y+(h-th)/2, w-16*s, size, pal.titleFace, ink, firmwareCardButtonText(snap, prompt, label))
+	if focused {
 		loungeOutline(dev, x-2*s, y-2*s, w+4*s, h+4*s, s, pal.textLight)
 		drawRetroLine(dev, labels, used, "", x-11*s, y+(h-th)/2, 10*s, size, gfx.WeightPixel, pal.hiTop, "▶")
 	}
-	return w
 }
 
 func firmwareCardButtonText(snap Snapshot, prompt, label string) string {
@@ -562,11 +723,4 @@ func firmwareCardButtonText(snap Snapshot, prompt, label string) string {
 // in the pixel face with the button's padding.
 func firmwareCardButtonWidth(snap Snapshot, l retroLook, prompt, label string) int {
 	return retroMeasure(firmwareCardButtonText(snap, prompt, label), firmwareCardText*l.s, l.pal.titleFace) + 16*l.s
-}
-
-// firmwareCardMaxButtonW is the widest a button may be: the card's inner
-// width after the ▶ inset. A longer label is cut to fit.
-func firmwareCardMaxButtonW(snap Snapshot, l retroLook) int {
-	r := firmwareCardRect(snap)
-	return r.W - 2*firmwareCardPad*l.s - firmwareCardButtonInset*l.s
 }

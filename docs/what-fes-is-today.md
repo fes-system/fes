@@ -11,7 +11,7 @@ This is the only overview page that lists cores and ports. The
 [project map](project-map.md) link here instead of keeping their own lists.
 CI (`scripts/check_doc_links.py`) fails when a core in
 [config/core-recipes.toml](../config/core-recipes.toml) or a port in
-[config/cores.toml](../config/cores.toml) is missing from this page, or a
+[config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) is missing from this page, or a
 port's release scope here is wrong. The rest is prose: a change that makes a
 sentence wrong updates it in the same PR.
 
@@ -42,7 +42,7 @@ from two places:
 | `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
 | [fes-pce](https://github.com/fes-system/fes-pce) | Original GPL-2.0-or-later PC Engine components and a DE25 port on the `fes` branch |
-| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for the experimental Capcom CPS-1, CPS-1.5 and CPS-2 ports |
+| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for Capcom CPS-1, CPS-1.5, CPS-2 and Sega System 16B |
 | [website](https://github.com/fes-system/website) | fes-system.org |
 
 The move out of fes is under way, not finished:
@@ -58,10 +58,8 @@ The move out of fes is under way, not finished:
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
   repositories.
 - The other families are still under `sources/misteross/cores/`.
-- fes still has its own `config/cores.toml`, catalog spec and nightly
-  qualification. They are deleted here once fes-distribution's nightly has
-  proved itself ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
-  Until then the fes-distribution copy of the catalog spec is the current one.
+- The pins, catalog spec and nightly qualification live only in
+  fes-distribution ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
 
 CPUs and other parts that several cores use live in
 `sources/misteross/cores/fes-common`, and a new general-purpose CPU starts
@@ -82,12 +80,12 @@ There are three operating-system images:
 | Image | State |
 | --- | --- |
 | DE10-Nano Linux | Published on nightly |
-| DE25-Nano Linux | Published on nightly. The backup path once FesOS is ready, and what the published DE25 image runs until then |
-| DE25-Nano FesOS | FES's own bare-metal OS, and the primary one ([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Nightly Contract 5 HIL qualifies `de25-nano.fesos` on Powerboat |
+| DE25-Nano Linux | Published on nightly. Co-equal first-class DE25 OS alongside FesOS ([ADR 0018](adr/0018-de25-dual-os-parity.md)) |
+| DE25-Nano FesOS | FES's own bare-metal OS, co-equal first-class DE25 OS alongside DE25 Linux ([ADR 0018](adr/0018-de25-dual-os-parity.md), superseding [ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). Nightly Contract 5 HIL qualifies `de25-nano.fesos` on Powerboat |
 
-FesOS takes over when it passes the OS contract and automated kit tests
-([forward plan](plans/forward-plan.md#contract-5-the-os-contract)). Do not say
-that it has already replaced Linux.
+Both DE25 OSes are maintained at parity under [ADR 0018](adr/0018-de25-dual-os-parity.md)
+(new DE25 features land on both, and existing gaps are tracked in the
+[dual-OS parity plan](plans/forward-plan.md)). Neither replaces the other.
 
 There is no public SD card image yet. A new card means a
 [source build](bootable-media.md).
@@ -110,10 +108,9 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.pc386` | 386 and 486-class PC | both | Catalog |
 | `fes.pcp5` | Pentium-class PC | DE25 | Nightly catalog |
 | `fes.pc286` | 286 PC | DE10 | Held back, experimental |
-| `fes.coleco` | ColecoVision | DE10 | Held back |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
-| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development. You supply the player's ROMs |
+| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development; built from fes-cdi. You supply the player's ROMs |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
 
 Boards are the ones with a registered recipe. "Held back" means the kit lists
@@ -125,6 +122,11 @@ System (`fes.sms`) and SG-1000 (`fes.sg1000`) cores were removed on 27 December
 Apple II packages left both catalogs on 28 December; the other two were never in
 one.
 
+Our own ColecoVision core (`fes.coleco`, DE10-Nano only) was removed on 29
+December 2026, after the MiSTer port `mister.colecovision` had played ten games
+on the DE25-Nano. Commit `e4b6ccd3` still has its source. Its DE10 package
+left both catalogs the same day.
+
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older
 packages, one per model.
@@ -132,7 +134,8 @@ packages, one per model.
 In development, with no registered recipe and in no published catalog:
 
 - **Dreamcast** (`sources/misteross/boards/de25nano/dreamcast`) has a DE25
-  development package that plays GDI discs; compatibility testing is under way.
+  development package that plays GDI discs; compatibility testing is under way
+  ([tested software](../sources/misteross/boards/de25nano/dreamcast/tested-software.md)).
 - **Amiga** ([fes-amiga](https://github.com/fes-system/fes-amiga)): A500, A500+,
   A600, A1200 and CD32, PAL and NTSC. All ten have DE25 development packages that
   have run games on kits, and those with disks have started Workbench from floppy
@@ -141,7 +144,7 @@ In development, with no registered recipe and in no published catalog:
   lists the titles, and the
   [board page](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
   says what is untried.
-- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 Step 1.0 package that runs Virtua Fighter 3 and Sega Bass Fishing Deluxe with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43).
+- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 package that runs Step 1.0 (*Virtua Fighter 3*, *Virtua Fighter 3 Team Battle*, *Sega Bass Fishing Deluxe*), Step 1.5 (*Virtua Striker 2*, *Scud Race*, *Scud Race Plus*, *Le Mans 24*, *The Lost World: Jurassic Park*), Step 2.0 (*Virtua Striker 2*, encrypted *Virtua Striker 2 '98*), and Step 2.1 (encrypted *Virtua Striker 2 '99.1* / *'99*) with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43); DE25 FesOS parity (ADR 0018) is tracked in [#1715](https://github.com/fes-system/fes/issues/1715) / [#1667](https://github.com/fes-system/fes/issues/1667).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. Both guest processors run on the
   [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).
@@ -171,11 +174,16 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-The three experimental Capcom ports share one JTFRAME revision. On DE25
-Linux the catalog lists CPS-1, CPS-1.5 and CPS-2 by default once they qualify.
-Each has its own package and uses matching JTCPS1,
-JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
-CPS-2 also need the QSound data named by the MRA.
+DE25 Linux lists four experimental JTFRAME ports by default once their
+packages qualify for nightly. CPS-1, CPS-1.5, CPS-2 and Sega System 16B
+share one source revision. Each has a separate package.
+
+Use your own arcade ROM sets and the matching JTCPS1, JTCPS15, JTCPS2
+or JTS16B MRA files. CPS-1.5 and CPS-2 also need the QSound data named
+by the MRA. On System 16B the optional **Board status** setting shows
+startup progress and memory checks on the native video output.
+[FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
+tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 
 | Core id | Machine | Release scope |
 | --- | --- | --- |
@@ -195,10 +203,11 @@ CPS-2 also need the QSound data named by the MRA.
 | `mister.pacman` | Pac-Man arcade | v2 |
 | `mister.n64` | Nintendo 64 | v2 |
 | `mister.megacd` | Mega-CD / Sega CD | held-back |
-| `mister.colecovision` | ColecoVision and SG-1000 | held-back |
+| `mister.colecovision` | ColecoVision and SG-1000 | v2 |
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
+| `mister.jts16b` | Sega System 16B | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 

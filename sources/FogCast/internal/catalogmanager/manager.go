@@ -505,7 +505,7 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 	if m.coreInfo == nil {
 		return nil
 	}
-	if err := m.coreInfo.Put(coreinfo.Entry{SourceID: sourceID, PackageID: packageID, Core: entry}); err != nil {
+	if err := m.coreInfo.Put(coreinfo.Entry{SourceID: sourceID, PackageID: packageID, Installed: true, Core: entry}); err != nil {
 		return fmt.Errorf("catalog manager: core installed but its catalog entry was not recorded: %w", err)
 	}
 	return nil
@@ -519,6 +519,7 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 // refreshed from its own source. For another package, or an unrecorded core, a
 // source that lists the exact package wins, then the recorded source, then the
 // first loaded index with a matching entry (see corecatalog.InstalledEntry).
+// A recorded core that no loaded index names is still marked installed.
 func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string]string, platform string) error {
 	if m.coreInfo == nil || len(installed) == 0 {
 		return nil
@@ -532,6 +533,18 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 		if err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		if have && !existing.Installed {
+			marked := existing
+			marked.Installed = true
+			current, err := m.refreshCoreInfo(existing, true, marked)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			if err != nil || !current {
+				continue
+			}
+			existing = marked
 		}
 		from := ""
 		if have {
@@ -550,10 +563,13 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 			if !ok {
 				continue
 			}
-			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Core: entry}
+			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Installed: true, Core: entry}
 			if !have || !reflect.DeepEqual(existing, next) {
-				if err := m.coreInfo.Put(next); err != nil {
+				current, err := m.refreshCoreInfo(existing, have, next)
+				if err != nil {
 					errs = append(errs, err)
+				}
+				if err != nil || !current {
 					break
 				}
 			}
@@ -565,6 +581,17 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// refreshCoreInfo saves next over the entry it was worked out from. When an
+// install or removal has written the core's entry since, that newer entry
+// stays and current is false.
+func (m *Manager) refreshCoreInfo(from coreinfo.Entry, had bool, next coreinfo.Entry) (current bool, err error) {
+	err = m.coreInfo.Update(next.Core.CoreID, func(now coreinfo.Entry, ok bool, readErr error) (coreinfo.Entry, bool) {
+		current = readErr == nil && ok == had && reflect.DeepEqual(now, from)
+		return next, current
+	})
+	return current, err
 }
 
 // sourceListing is the loaded source that lists this exact package of a core,

@@ -135,6 +135,15 @@ func TestSetupMediaRowsIncludeDeclaredCassetteAndDisk(t *testing.T) {
 	if admitSetupMedia(protocol.CoreMediaCapability{MinBytes: 1, MaxBytes: 32, Extensions: []string{".d64"}}, "tape.tap", 16) {
 		t.Fatal("wrong media format offered")
 	}
+	drive := protocol.PcFloppyUnitA
+	amiga := protocol.CoreMediaCapability{Role: protocol.FloppyRole, Unit: &drive, MinBytes: protocol.AdfBytes, MaxBytes: protocol.TrackImageBytes,
+		Extensions: protocol.PcFloppyExtensions(protocol.AmigaDisks)}
+	if !admitSetupMedia(amiga, "Game.ipf", 700000) || !admitSetupMedia(amiga, "Game.adf", protocol.AdfBytes) || admitSetupMedia(amiga, "Game.adf", 700000) {
+		t.Fatal("an Amiga drive's files")
+	}
+	if text := setupMediaText(amiga); text != "floppy DF0: · .adf / .ipf: an IPF file, or an ADF of 901120 bytes" {
+		t.Fatal(text)
+	}
 }
 
 func TestSystemMediaClearAndImportUseDestinationUnit(t *testing.T) {

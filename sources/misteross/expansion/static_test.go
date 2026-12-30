@@ -103,7 +103,7 @@ func TestStaticAssetsOwnPartialMetadataAndRefuseInvalidDialects(t *testing.T) {
 		"format1-with-partial": func(m *Manifest) { m.Format = 1 },
 		"CycloneV":             func(m *Manifest) { m.Device = Device },
 		"CRAM-map":             func(m *Manifest) { m.Map = MapV2 },
-		"wrong-bus":            func(m *Manifest) { m.Slot = ColecoSlot },
+		"wrong-bus":            func(m *Manifest) { m.Slot = C64Slot },
 		"old-bus":              func(m *Manifest) { m.SlotMajor = 1 },
 		"multiple-slots":       func(m *Manifest) { m.SlotIndex = 1 },
 		"missing-partial":      func(m *Manifest) { m.Partial = nil },

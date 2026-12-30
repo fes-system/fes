@@ -416,6 +416,19 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertNotIn("RESTORE_INCOMPLETE", ledger.read_text())
         self.assertIn("FREE (baseline verified)", ledger.read_text().rstrip().splitlines()[-1])
 
+    def test_de25_kit_library_newer_than_the_software_holds_the_cell(self):
+        _, error, _, ledger = self.run_real_pool('''#!/bin/bash
+mkdir -p "$5/out"
+echo "needs software: the kit games library is catalog schema 35; kit software from 36f84dec7b1a opens schema 33 at most" > "$5/out/needs-software.txt"
+echo NEEDSSOFTWARE > "$5/verdict"
+exit 3
+''')
+        self.assertIsInstance(error, worker.NeedsImage)
+        self.assertIn("catalog schema 35", str(error))
+        self.assertIn("kit CBL left unchanged", str(error))
+        self.assertNotIn("RESTORE_INCOMPLETE", ledger.read_text())
+        self.assertIn("FREE (baseline verified)", ledger.read_text().rstrip().splitlines()[-1])
+
     def test_result_is_kept_when_the_farm_hangs_up(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.pc386")
         self.set_status("CBL", "## KIT D25 FREE")

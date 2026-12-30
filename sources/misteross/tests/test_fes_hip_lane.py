@@ -12,9 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from scripts import build_fes_coleco_oss, build_fes_pong, toolchain_cache
+from scripts import build_fes_pong, toolchain_cache
 from tests import test_build_fes_pong as pong_test_support
-from scripts.build_fes_coleco_oss import COLECO_TOOLCHAIN_LOCK
 from scripts.build_fes_pong import AuthenticatedTool, BuildError, build_commands, create_build_record
 from scripts.lockfile import load_lock
 from tests.test_build_fes_pong import (
@@ -87,7 +86,7 @@ def write_local_tools(
 
 class ProducerLaneTests(unittest.TestCase):
     """What every producer on the GPU lane does. A core family runs these over its own."""
-    producers = (build_fes_pong, build_fes_coleco_oss)
+    producers = (build_fes_pong,)
     # Producer -> its lock, its repository-local toolchain and the target that builds it.
     local_toolchains = {
         build_fes_pong: (build_fes_pong.TOOLCHAIN_LOCK, build_fes_pong.TOOLCHAIN_ROOT, "toolchain-fes-pong"),
@@ -95,12 +94,10 @@ class ProducerLaneTests(unittest.TestCase):
     toolchain_targets = {
         "fes.menu": "toolchain-fes-menu",
         "fes.pong": "toolchain-fes-pong",
-        "fes.coleco": "toolchain-fes-coleco",
         "fes.ramtest": "toolchain-fes-ramtest",
     }
     make_producers = (
         ("build-fes-pong", "scripts/build_fes_pong.py"),
-        ("build-fes-coleco", "scripts/build_fes_coleco_socket_v2.py"),
     )
 
     def test_producer_cli_defaults_functional_identity_and_rejects_v1(self):
@@ -313,7 +310,7 @@ class FesHipLaneTests(unittest.TestCase):
             self.assertEqual(authenticated["yosys"].path, install / "yosys")
             self.assertFalse(authenticated["yosys"].path.is_relative_to(request.cache_root))
 
-    def test_root_and_coleco_share_the_hip_installs(self) -> None:
+    def test_only_nextpnr_takes_the_gpu_lane(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory) / "cache"
             cache.mkdir(mode=0o700)
@@ -326,17 +323,11 @@ class FesHipLaneTests(unittest.TestCase):
                     ROOT, ROOT / "toolchain.lock", cache_root=cache,
                     gpu_router=HIP, hip_architectures=HIP_ARCHITECTURES,
                 )
-                coleco = toolchain_cache.request_from_environment(
-                    ROOT, ROOT / COLECO_TOOLCHAIN_LOCK, cache_root=cache,
-                    gpu_router=HIP, hip_architectures=HIP_ARCHITECTURES,
-                )
                 off = toolchain_cache.request_from_environment(
                     ROOT, ROOT / "toolchain.lock", cache_root=cache,
                     gpu_router="OFF", hip_architectures=HIP_ARCHITECTURES,
                 )
-            self.assertEqual(COLECO_TOOLCHAIN_LOCK, "toolchain.lock")
-            self.assertEqual(toolchain_cache.tool_keys(pong), toolchain_cache.tool_keys(coleco))
-            # Only nextpnr takes the GPU lane; the OFF lane shares the rest.
+            # The OFF lane shares the other tools.
             hip_keys, off_keys = toolchain_cache.tool_keys(pong), toolchain_cache.tool_keys(off)
             self.assertNotEqual(hip_keys.pop("nextpnr"), off_keys.pop("nextpnr"))
             self.assertEqual(hip_keys, off_keys)
@@ -444,7 +435,6 @@ class FesHipLaneTests(unittest.TestCase):
         self.assertIn("FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201'", result.stdout)
         self.assertIn("scripts/bootstrap.sh", result.stdout)
         self.assertNotIn("toolchains/registered-memory.lock", result.stdout)
-        self.assertNotIn("build/toolchain/fes-coleco", result.stdout)
         makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
         self.assertRegex(makefile, r"\.PHONY:.*\btoolchain-fes\b")
         self.assertIn("toolchain-fes  Build the repository-local HIP toolchain from toolchain.lock", makefile)
@@ -455,7 +445,7 @@ class FesHipLaneTests(unittest.TestCase):
 
 
 class CudaLaneConfigurationTests(unittest.TestCase):
-    producers = ("build_fes_coleco_socket_v2",)  # a core family runs these over its own
+    producers = ("build_fes_pong",)  # a core family runs these over its own
 
     def test_cuda_producers_authenticate_the_default_cuda_architectures(self) -> None:
         import importlib

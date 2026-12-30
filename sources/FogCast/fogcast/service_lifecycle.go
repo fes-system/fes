@@ -209,6 +209,12 @@ func Open(ctx context.Context, paths Paths, httpClient *http.Client) (*Service, 
 		}
 		return fail("retire superseded mapped libraries", err)
 	}
+	if err := service.openGamesPlaces(); err != nil {
+		if view, ok := service.corePackages.(*kitpackages.View); ok {
+			view.Close()
+		}
+		return fail("open games places", err)
+	}
 	service.startTargetMonitor()
 	return service, nil
 }
@@ -251,8 +257,10 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		misterBootROMs:           config.Firmware.Mister,
 		midiEnabled:              config.Midi.Enabled,
 		midiSoundFont:            config.Midi.SoundFont,
+		net:                      config.Net,
 		serial:                   config.Serial,
 		catalogAdmission:         make(chan struct{}, 1),
+		scanAdmission:            make(chan struct{}, 1),
 	}
 	if len(service.targets) == 0 {
 		enabled := strings.TrimSpace(config.BaseURL) != "" && strings.TrimSpace(config.Token) != ""
@@ -264,7 +272,11 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		service.pairedTargetClients[service.selectedTarget] = client
 	}
 	service.pairedTargetConfigs = append([]TargetConfig(nil), service.targets...)
+	if scanner, ok := scanner.(*catalog.Scanner); ok {
+		scanner.Configured = service.libraryRootsSnapshot
+	}
 	service.catalogAdmission <- struct{}{}
+	service.scanAdmission <- struct{}{}
 	scanner.SetAdmissionGate(service.acquireCatalogAdmission)
 	for _, option := range options {
 		if option != nil {
@@ -282,14 +294,44 @@ func (s *Service) SetDebug(debug func(string)) {
 	}
 }
 
+// StopReading ends the scans and lets go of the network shares, so a share
+// that answers slowly or not at all can't hold up the host's stop. Requests
+// that read from a share fail.
+func (s *Service) StopReading() {
+	s.scanMu.Lock()
+	s.closing = true
+	if s.scanRetryTimer != nil {
+		s.scanRetryTimer.Stop()
+	}
+	cancelScan := s.scanCancel
+	s.scanCancel = nil
+	s.scanMu.Unlock()
+	if cancelScan != nil {
+		cancelScan()
+	}
+	if s.gamesPlaces != nil {
+		s.gamesPlaces.halt()
+	}
+	if s.favoriteCopies != nil {
+		s.favoriteCopies.stop()
+	}
+	if s.networkShares != nil {
+		_ = s.networkShares.Close()
+	}
+	if s.gamesPlaces != nil {
+		s.gamesPlaces.wait()
+	}
+	if s.favoriteCopies != nil {
+		<-s.favoriteCopies.done // it uses the catalog, which closes next
+	}
+}
+
 func (s *Service) Close() error {
 	s.closeOnce.Do(func() {
 		if view, ok := s.corePackages.(*kitpackages.View); ok {
 			view.Close()
 		}
-		if s.networkShares != nil {
-			_ = s.networkShares.Close()
-		}
+		s.StopReading()
 		if s.usbGames != nil {
 			_ = s.usbGames.Close()
 		}
@@ -299,14 +341,6 @@ func (s *Service) Close() error {
 		s.cancelTargetLookup()
 		if s.monitorDone != nil {
 			<-s.monitorDone
-		}
-		s.scanMu.Lock()
-		s.closing = true
-		cancelScan := s.scanCancel
-		s.scanCancel = nil
-		s.scanMu.Unlock()
-		if cancelScan != nil {
-			cancelScan()
 		}
 		var first error
 		if s.closeKitLeases != nil {

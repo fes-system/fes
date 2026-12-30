@@ -14,7 +14,7 @@ func (v View) pattern() []time.Duration {
 		return []time.Duration{short, short}
 	case v.State == Installed:
 		return []time.Duration{long, 0}
-	case v.State == Factory || v.State == Interrupted:
+	case v.State == Factory || v.State == Interrupted || v.State == Unknown && v.CanInstall:
 		return []time.Duration{long, long}
 	case v.State == "":
 		return []time.Duration{short, 2 * long}

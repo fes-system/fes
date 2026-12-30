@@ -174,6 +174,7 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 	h.init_adc_hi = ReadLE32(bytes + 28);
 	const std::uint32_t count = ReadLE32(bytes + 32);
 	h.stepping = ReadLE32(bytes + 36);
+	h.encryption_key = ReadLE32(bytes + 40);
 	if (h.version != FesDe25Model3LoaderStreamVersion)
 		return {ErrorCode::invalid_request, "unsupported model3 stream version", "admission"};
 	if (h.input_mode != FesDe25Model3LoaderInputModeVf3 &&
@@ -181,14 +182,17 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 		h.input_mode != FesDe25Model3LoaderInputModeBassUpright &&
 		h.input_mode != FesDe25Model3LoaderInputModeSoccer &&
 		h.input_mode != FesDe25Model3LoaderInputModeVehicleShift4 &&
-		h.input_mode != FesDe25Model3LoaderInputModeVehicleShiftUpDown)
+		h.input_mode != FesDe25Model3LoaderInputModeVehicleShiftUpDown &&
+		h.input_mode != FesDe25Model3LoaderInputModeAnalogGun)
 		return {ErrorCode::invalid_request, "unsupported model3 input mode", "admission"};
 	if (h.stepping != FesDe25Model3LoaderStepping10 &&
-		h.stepping != FesDe25Model3LoaderStepping15)
+		h.stepping != FesDe25Model3LoaderStepping15 &&
+		h.stepping != FesDe25Model3LoaderStepping20 &&
+		h.stepping != FesDe25Model3LoaderStepping21)
 		return {ErrorCode::invalid_request, "unsupported model3 stepping", "admission"};
 	if (count == 0 || count > FesDe25Model3LoaderStreamMaxRegions)
 		return {ErrorCode::invalid_request, "model3 region count out of range", "admission"};
-	for (std::size_t i = 40; i < kHeaderRegionsOffset; ++i) {
+	for (std::size_t i = 44; i < kHeaderRegionsOffset; ++i) {
 		if (bytes[i] != 0)
 			return {ErrorCode::invalid_request, "model3 header has non-zero padding", "admission"};
 	}
@@ -425,6 +429,43 @@ Model3InputWords EncodeModel3Input(
 			(static_cast<std::uint32_t>(accel) << 8) |
 			(static_cast<std::uint32_t>(brake) << 16) |
 			(static_cast<std::uint32_t>(ch3) << 24);
+	} else if (input_mode == FesDe25Model3LoaderInputModeAnalogGun) {
+		// Positional analog gun mapping (e.g. The Lost World: Jurassic Park).
+		// DE25 FesOS parity tracked in fes-system/fes#1715 / #1667 (ADR 0018).
+		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2 (active-low)
+		//   in_p1/p2:  b0=Shoot/Trigger (A or R), b1=Reload (B or L) (active-low)
+		//   adc_lo:    ch0=P1 X, ch1=P1 Y, ch2=P2 X, ch3=P2 Y (0x00..0xFF, 0x80 center)
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u); // P1 Select -> Coin1
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u); // P1 Start -> Start1
+		if (p2_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x02u); // P2 Select -> Coin2
+		if (p2_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x20u); // P2 Start -> Start2
+		if (p1_buttons & (0x10u | kModel3InputR)) p1 &= static_cast<std::uint8_t>(~0x01u); // P1 Shoot
+		if (p1_buttons & (0x20u | kModel3InputL)) p1 &= static_cast<std::uint8_t>(~0x02u); // P1 Reload
+		if (p2_buttons & (0x10u | kModel3InputR)) p2 &= static_cast<std::uint8_t>(~0x01u); // P2 Shoot
+		if (p2_buttons & (0x20u | kModel3InputL)) p2 &= static_cast<std::uint8_t>(~0x02u); // P2 Reload
+
+		std::uint8_t p1_x = static_cast<std::uint8_t>(base_adc_lo & 0xFFu);
+		if (stick_x != 0) p1_x = StickToAdc(stick_x);
+		else if (p1_buttons & 0x04u) p1_x = 0x00u; // Left
+		else if (p1_buttons & 0x08u) p1_x = 0xFFu; // Right
+
+		std::uint8_t p1_y = static_cast<std::uint8_t>((base_adc_lo >> 8) & 0xFFu);
+		if (stick_y != 0) p1_y = StickToAdc(stick_y);
+		else if (p1_buttons & 0x01u) p1_y = 0x00u; // Up
+		else if (p1_buttons & 0x02u) p1_y = 0xFFu; // Down
+
+		std::uint8_t p2_x = static_cast<std::uint8_t>((base_adc_lo >> 16) & 0xFFu);
+		if (p2_buttons & 0x04u) p2_x = 0x00u;
+		else if (p2_buttons & 0x08u) p2_x = 0xFFu;
+
+		std::uint8_t p2_y = static_cast<std::uint8_t>((base_adc_lo >> 24) & 0xFFu);
+		if (p2_buttons & 0x01u) p2_y = 0x00u;
+		else if (p2_buttons & 0x02u) p2_y = 0xFFu;
+
+		out.adc_lo = static_cast<std::uint32_t>(p1_x) |
+			(static_cast<std::uint32_t>(p1_y) << 8) |
+			(static_cast<std::uint32_t>(p2_x) << 16) |
+			(static_cast<std::uint32_t>(p2_y) << 24);
 	} else {
 		// VF3 active-low 315-5649 mapping:
 		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2
@@ -621,18 +662,43 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 		std::this_thread::sleep_for(kPollSleep);
 	}
 
-	// Configure hardware stepping before clearing RAM and launching.
+	// Configure hardware stepping and 315-5881 security key before clearing RAM and launching.
 	const auto& h = image.header();
-	const std::uint32_t cfg = (h.stepping == FesDe25Model3LoaderStepping15)
-		? FesDe25Model3LoaderCfgStep15 : 0u;
+	std::uint32_t cfg = 0u;
+	if (h.stepping == FesDe25Model3LoaderStepping15) {
+		cfg = FesDe25Model3LoaderCfgStep15;
+	} else if (h.stepping == FesDe25Model3LoaderStepping20) {
+		cfg = FesDe25Model3LoaderCfgStep20;
+	} else if (h.stepping == FesDe25Model3LoaderStepping21) {
+		cfg = FesDe25Model3LoaderCfgStep21;
+	}
 	err = RegWrite(FesDe25Model3LoaderCfgOffset, cfg);
 	if (!err.ok()) return err;
-	if (h.stepping == FesDe25Model3LoaderStepping15) {
+	if (cfg != 0u) {
 		std::uint32_t cfg_rb = 0;
 		err = RegRead(FesDe25Model3LoaderCfgOffset, &cfg_rb);
 		if (!err.ok()) return err;
-		if ((cfg_rb & FesDe25Model3LoaderCfgStep15) == 0u)
-			return {ErrorCode::unsupported_target, "loaded Model 3 core does not support Step 1.5", "admission"};
+		if ((cfg_rb & cfg) != cfg) {
+			const char* msg = "loaded Model 3 core does not support Step 1.5";
+			if (h.stepping == FesDe25Model3LoaderStepping21) {
+				msg = "loaded Model 3 core does not support Step 2.1";
+			} else if (h.stepping == FesDe25Model3LoaderStepping20) {
+				msg = "loaded Model 3 core does not support Step 2.0";
+			}
+			return {ErrorCode::unsupported_target, msg, "admission"};
+		}
+	}
+	err = RegWrite(FesDe25Model3LoaderSecKeyOffset, h.encryption_key);
+	if (!err.ok()) return err;
+	if (h.encryption_key != 0u) {
+		std::uint32_t sec_rb = 0;
+		err = RegRead(FesDe25Model3LoaderSecKeyOffset, &sec_rb);
+		if (!err.ok()) return err;
+		if (sec_rb != h.encryption_key) {
+			return {ErrorCode::unsupported_target,
+				"loaded Model 3 core does not support 315-5881 security board",
+				"admission"};
+		}
 	}
 
 	// Trigger hardware RAM clear and wait for completion.
@@ -655,6 +721,21 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 	const bool restore_backup = saved && saved->has_backup_ram;
 	if (!restore_backup) {
 		err = WriteBackupRam(nullptr, deadline_ms);
+		if (!err.ok()) return err;
+	}
+	// Clear the volatile 128 KiB 315-5881 Security RAM window for encrypted titles.
+	if (h.encryption_key != 0u) {
+		static_assert((FesDe25Model3LoaderSecurityRamOffset | FesDe25Model3LoaderSecurityRamBytes) % 4 == 0,
+			"Security RAM must use whole Bank B words");
+		err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, FesDe25Model3LoaderSecurityRamOffset);
+		if (!err.ok()) return err;
+		for (std::size_t off = 0; off < FesDe25Model3LoaderSecurityRamBytes; off += 4) {
+			if ((off & 0xFFFFu) == 0 && clock_.NowMs() >= deadline_ms)
+				return {ErrorCode::io_failed, "timed out clearing Model 3 Security RAM", "transport"};
+			err = mmio_.Write32(FesDe25Model3LoaderDataOffset, 0u);
+			if (!err.ok()) return err;
+		}
+		err = WaitBridgeIdle(deadline_ms, nullptr);
 		if (!err.ok()) return err;
 	}
 

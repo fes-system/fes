@@ -241,4 +241,4 @@ def main():
     print(f"{len(t.tests)} tests")
 
 
-main()
+if __name__ == "__main__": main()

@@ -103,7 +103,7 @@ def verify_hps_inputs(project: Path) -> None:
     hps = load_hps(proof_root(project) / "functional-source/sources/misteross/boards/de25nano/hps/build.py")
     preserved = json.loads((project.parent / "inputs.json").read_bytes())
     changes = {}
-    for name, expected in preserved["vendor_hps_emif_parameters"].items():
+    for name, expected in hps.created_hps_parameters(project.parent).items():
         actual = hps.module_parameters(project / name)
         delta = {key: {"before": value, "after": actual.get(key)}
                  for key, value in expected.items() if actual.get(key) != value}
@@ -534,7 +534,7 @@ def capture() -> dict:
     hps = load_hps(BOARD.parent / "hps/build.py")
     paths = [BOARD / name for name in SOURCE_NAMES]
     paths += [BOARD.parent / "hps" / name for name in hps.SOURCES]
-    paths += [BOARD.parent / "build.py"]
+    paths += [BOARD.parent / "build.py", BOARD.parent / "quartus.lock"]
     files = {p.relative_to(repository).as_posix(): p.read_bytes() for p in paths}
     committed = True
     for name, data in files.items():
@@ -700,6 +700,7 @@ def generate_hps(project: Path, tools: dict[str, Path], version: str) -> None:
     hps = load_hps(snapshot / "sources/misteross/boards/de25nano/hps/build.py")
     install = tools["quartus_sh"].parents[2]
     qsys = install / "qsys/bin/qsys-script"
+    hps.create_systems(project, qsys)
     run([str(qsys), "--quartus-project=golden_top",
          "--search-path=custom_ip/**/*,fes_mailbox,fes_link,$", "--script=integrate-mailbox.tcl"],
         project, "hps-integration.log")

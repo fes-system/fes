@@ -651,15 +651,17 @@ def build_verdict_payload(
 
 def _paced_core_upload(body: bytes, timeout: float):
     # FesOS advertises a three-MSS receive window. A burst after a core
-    # switch can leave the sender waiting for a window update. Keep each
-    # write below half that window and allow the kit to drain between writes.
+    # switch can leave the sender waiting for a window update. A 2 KiB
+    # write spans two segments and still stalled on the 386 after PC XT.
+    # Stay below one Ethernet MSS and allow the kit to drain each segment.
+    chunk = 1200
     deadline = time.monotonic() + timeout
-    for offset in range(0, len(body), 2048):
+    for offset in range(0, len(body), chunk):
         if offset:
-            time.sleep(0.002)
+            time.sleep(0.004)
         if time.monotonic() >= deadline:
             raise TimeoutError("FesOS core upload timed out")
-        yield body[offset:offset + 2048]
+        yield body[offset:offset + chunk]
 
 
 class Runner:

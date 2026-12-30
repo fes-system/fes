@@ -58,6 +58,9 @@ type CatalogCoreItem struct {
 	// for it, installed with the core.
 	FirmwareFile string
 	Firmware     []CatalogFirmwareItem
+	// FirmwareOnKit says the kit already holds a system file for this core
+	// (from its kit software or the catalog), so the person brings none.
+	FirmwareOnKit bool
 }
 
 // CatalogFirmwareItem is one firmware image or disk the catalog serves for
@@ -421,6 +424,7 @@ func (r *Instance) catalogSnapshotTable(snap CatalogSnapshot) *lua.LTable {
 		row.RawSetString("update_available", lua.LBool(c.UpdateAvailable))
 		row.RawSetString("artifact_kind", lua.LString(c.ArtifactKind))
 		row.RawSetString("firmware_file", lua.LString(c.FirmwareFile))
+		row.RawSetString("firmware_on_kit", lua.LBool(c.FirmwareOnKit))
 		firmware := L.NewTable()
 		for _, fw := range c.Firmware {
 			item := L.NewTable()

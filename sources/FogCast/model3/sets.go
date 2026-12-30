@@ -26,21 +26,22 @@ type ROM struct {
 	CRC  uint32
 }
 
-// Set describes a supported Sega Model 3 Step 1.0 or Step 1.5 MAME ROM set.
+// Set describes a supported Sega Model 3 Step 1.0, Step 1.5, Step 2.0, or Step 2.1 MAME ROM set.
 type Set struct {
-	Name         string
-	Title        string
-	Parent       string
-	Stepping     uint32
-	InputMode    uint32
-	InitSysP1    uint32
-	InitAdcLo    uint32
-	FixedCrom    [4]ROM // order: .20, .19, .18, .17 (stride=8, chunk=2, byte-swapped)
-	BankedCrom   [][4]ROM
-	VROM         [16]ROM // order: .26..41 (stride=32, chunk=2, unswapped)
-	SoundPrg     ROM         // raw .21 (up to 512 KiB, zero-padded)
-	SoundSamples [2]ROM      // raw .22 + .24 (2 x 4 MiB)
-	Patches      []CromPatch // optional 32-bit fixed CROM patches
+	Name          string
+	Title         string
+	Parent        string
+	Stepping      uint32
+	EncryptionKey uint32
+	InputMode     uint32
+	InitSysP1     uint32
+	InitAdcLo     uint32
+	FixedCrom     [4]ROM // order: .20, .19, .18, .17 (stride=8, chunk=2, byte-swapped)
+	BankedCrom    [][4]ROM
+	VROM          [16]ROM // order: .26..41 (stride=32, chunk=2, unswapped)
+	SoundPrg      ROM         // raw .21 (up to 512 KiB, zero-padded)
+	SoundSamples  [2]ROM      // raw .22 + .24 (2 x 4 MiB)
+	Patches       []CromPatch // optional 32-bit fixed CROM patches
 }
 
 // BuiltStream holds the encoded FESM3R1 header and its ordered payload sections.
@@ -187,6 +188,34 @@ var (
 	vs2SoundPrg     = ROM{"epr-19807.21", 512 << 10, 0x9641cbaf}
 	vs2SoundSamples = [2]ROM{{"mpr-19785.22", 4 << 20, 0xe7d190e3}, {"mpr-19786.24", 4 << 20, 0xb08d889b}}
 
+	vs298Banks = [][4]ROM{
+		{{"mpr-20894.4", 4 << 20, 0x09c065cc}, {"mpr-20893.3", 4 << 20, 0x5c83dcaa}, {"mpr-20892.2", 4 << 20, 0x8e5d3fe7}, {"mpr-20891.1", 4 << 20, 0x9ecb0b39}},
+		vs2Banks[1],
+		{{"mpr-20898.12", 4 << 20, 0x94040d37}, {"mpr-20897.11", 4 << 20, 0xc5cf067a}, {"mpr-20896.10", 4 << 20, 0xbf1cbd5e}, {"mpr-20895.9", 4 << 20, 0x9b51cbf5}},
+		{{"mpr-20902.16", 4 << 20, 0xf4d3ff3a}, {"mpr-20901.15", 4 << 20, 0x3492ddc8}, {"mpr-20900.14", 4 << 20, 0x7a38b571}, {"mpr-20899.13", 4 << 20, 0x65422425}},
+	}
+	vs298SoundPrg     = ROM{"epr-20921.21", 512 << 10, 0x30f032a7}
+	vs298SoundSamples = [2]ROM{{"mpr-20903.22", 4 << 20, 0xe343e131}, {"mpr-20904.24", 4 << 20, 0x21a91b84}}
+
+	vs299Banks = [][4]ROM{
+		{{"mpr-21500.4", 4 << 20, 0x8c43964b}, {"mpr-21499.3", 4 << 20, 0x2cc4c1f1}, {"mpr-21498.2", 4 << 20, 0x4f53d6e0}, {"mpr-21497.1", 4 << 20, 0x8ea759a1}},
+		{{"mpr-21504.8", 4 << 20, 0x7aae557e}, {"mpr-21503.7", 4 << 20, 0xc9e1de6b}, {"mpr-21502.6", 4 << 20, 0x921486be}, {"mpr-21501.5", 4 << 20, 0x08bc2185}},
+		{{"mpr-21508.12", 4 << 20, 0x2e8f798e}, {"mpr-21507.11", 4 << 20, 0x1d8eb68b}, {"mpr-21506.10", 4 << 20, 0x2c1477c7}, {"mpr-21505.9", 4 << 20, 0xe169ff72}},
+		{{"mpr-21512.16", 4 << 20, 0x7cb2b05c}, {"mpr-21511.15", 4 << 20, 0x5ad9660c}, {"mpr-21510.14", 4 << 20, 0xf47489a4}, {"mpr-21509.13", 4 << 20, 0x9a65e6b4}},
+	}
+	vs299VROM = [16]ROM{
+		{"mpr-21515.26", 2 << 20, 0x8ce9910b}, {"mpr-21516.27", 2 << 20, 0x8971a753},
+		{"mpr-21517.28", 2 << 20, 0x55a4533b}, {"mpr-21518.29", 2 << 20, 0x4134026c},
+		{"mpr-21519.30", 2 << 20, 0xef6757de}, {"mpr-21520.31", 2 << 20, 0xc53be8cc},
+		{"mpr-21521.32", 2 << 20, 0xabb501dc}, {"mpr-21522.33", 2 << 20, 0xe3b79973},
+		{"mpr-21523.34", 2 << 20, 0xfe4d1eac}, {"mpr-21524.35", 2 << 20, 0x8633b6e9},
+		{"mpr-21525.36", 2 << 20, 0x3c490167}, {"mpr-21526.37", 2 << 20, 0x5fe5f9b0},
+		{"mpr-21527.38", 2 << 20, 0x10d0fe7e}, {"mpr-21528.39", 2 << 20, 0x4e346a6c},
+		{"mpr-21529.40", 2 << 20, 0x9a731a00}, {"mpr-21530.41", 2 << 20, 0x78400d5e},
+	}
+	vs299SoundPrg     = ROM{"epr-21539a.21", 512 << 10, 0xa1d3e00e}
+	vs299SoundSamples = [2]ROM{{"mpr-21513.22", 4 << 20, 0xcca1cc00}, {"mpr-21514.24", 4 << 20, 0x6cedd292}}
+
 	scudVROM = [16]ROM{
 		{"mpr-19672.26", 2 << 20, 0x588c29fd}, {"mpr-19673.27", 2 << 20, 0x156abaa9},
 		{"mpr-19674.28", 2 << 20, 0xc7b0f98c}, {"mpr-19675.29", 2 << 20, 0xff113396},
@@ -228,6 +257,24 @@ var (
 	}
 	scudplusSoundPrg     = ROM{"epr-20096a.21", 512 << 10, 0x0fef288b}
 	scudplusSoundSamples = [2]ROM{scudSoundSamples[0], {"mpr-20101.24", 4 << 20, 0x66d1e31f}}
+
+	lostwsgaBanks = [][4]ROM{
+		{{"mpr-19921.4", 4 << 20, 0x9af3227f}, {"mpr-19920.3", 4 << 20, 0x8df33574}, {"mpr-19919.2", 4 << 20, 0xff119949}, {"mpr-19918.1", 4 << 20, 0x95b690e9}},
+		{{"mpr-19925.8", 4 << 20, 0xcfa4bb49}, {"mpr-19924.7", 4 << 20, 0x4ee3ddc5}, {"mpr-19923.6", 4 << 20, 0xed515cb2}, {"mpr-19922.5", 4 << 20, 0x4dfd7fc6}},
+		{{"mpr-19929.12", 4 << 20, 0x16491f63}, {"mpr-19928.11", 4 << 20, 0x9afd5d4a}, {"mpr-19927.10", 4 << 20, 0x0c96ef11}, {"mpr-19926.9", 4 << 20, 0x05a232e0}},
+		{{"mpr-19933.16", 4 << 20, 0x8e2acd3b}, {"mpr-19932.15", 4 << 20, 0x04389385}, {"mpr-19931.14", 4 << 20, 0x448a5007}, {"mpr-19930.13", 4 << 20, 0xb598c2f2}},
+	}
+	lostwsgaVROM = [16]ROM{
+		{"mpr-19902.26", 2 << 20, 0x178bd471}, {"mpr-19903.27", 2 << 20, 0xfe575871},
+		{"mpr-19904.28", 2 << 20, 0x57971d7d}, {"mpr-19905.29", 2 << 20, 0x6fa122ee},
+		{"mpr-19906.30", 2 << 20, 0xa5b16dd9}, {"mpr-19907.31", 2 << 20, 0x84a425cd},
+		{"mpr-19908.32", 2 << 20, 0x7702aa7c}, {"mpr-19909.33", 2 << 20, 0x8fca65f9},
+		{"mpr-19910.34", 2 << 20, 0x1ef585e2}, {"mpr-19911.35", 2 << 20, 0xca26a48d},
+		{"mpr-19912.36", 2 << 20, 0xffe000e0}, {"mpr-19913.37", 2 << 20, 0xc003049e},
+		{"mpr-19914.38", 2 << 20, 0x3c21a953}, {"mpr-19915.39", 2 << 20, 0xfd0f2a2b},
+		{"mpr-19916.40", 2 << 20, 0x10b0c52e}, {"mpr-19917.41", 2 << 20, 0x3035833b},
+	}
+	lostwsgaSoundSamples = [2]ROM{{"mpr-19934.22", 4 << 20, 0xc7d8e194}, {"mpr-19935.24", 4 << 20, 0x91c1b618}}
 
 	setsByName = map[string]*Set{
 		"vf3": {
@@ -305,6 +352,15 @@ var (
 			SoundPrg:     bassSoundPrg,
 			SoundSamples: bassSoundSamples,
 		},
+		"vs2": {
+			Name: "vs2", Title: "Virtua Striker 2 (Step 2.0)",
+			Stepping: Stepping20, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-20470.20", 1 << 20, 0x2f62b292}, {"epr-20469.19", 1 << 20, 0x9d7521f6}, {"epr-20468.18", 1 << 20, 0xf0f0b6ea}, {"epr-20467.17", 1 << 20, 0x25d7ae73}},
+			BankedCrom:   vs2Banks,
+			VROM:         vs2VROM,
+			SoundPrg:     vs2SoundPrg,
+			SoundSamples: vs2SoundSamples,
+		},
 		"vs215": {
 			Name: "vs215", Title: "Virtua Striker 2 (Step 1.5)", Parent: "vs2",
 			Stepping: Stepping15, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
@@ -323,42 +379,72 @@ var (
 			SoundPrg:     vs2SoundPrg,
 			SoundSamples: vs2SoundSamples,
 		},
+		"vs298": {
+			Name: "vs298", Title: "Virtua Striker 2 '98 (Step 2.0)",
+			Stepping: Stepping20, EncryptionKey: 0x29234e96, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			// 0x2AFC1C (0x6AFC1C from CROM base / CPU 0x0AFC1C): Sega's code executes bl 0x00FC78
+			// into the middle of the JTAG ASIC-ID check, printing ERROR (00) UNKNOWN ERROR CODE
+			// with LR=0x0000FC84. Match Supermodel's Games.xml NOP patch.
+			Patches:      []CromPatch{{Offset: 0x2AFC1C, Value: 0x60000000}},
+			FixedCrom:    [4]ROM{{"epr-20920.20", 1 << 20, 0x428d05fc}, {"epr-20919.19", 1 << 20, 0x7a0713d2}, {"epr-20918.18", 1 << 20, 0x0e9cdc5b}, {"epr-20917.17", 1 << 20, 0xc3bbb270}},
+			BankedCrom:   vs298Banks,
+			VROM:         vs2VROM,
+			SoundPrg:     vs298SoundPrg,
+			SoundSamples: vs298SoundSamples,
+		},
 		"vs29815": {
 			Name: "vs29815", Title: "Virtua Striker 2 '98 (Step 1.5)", Parent: "vs298",
 			Stepping: Stepping15, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
-			FixedCrom: [4]ROM{{"epr-20912.20", 512 << 10, 0xcd2c0538}, {"epr-20911.19", 512 << 10, 0xacb8fd97}, {"epr-20910.18", 512 << 10, 0xdc75a2e3}, {"epr-20909.17", 512 << 10, 0x3dff0d7e}},
-			BankedCrom: [][4]ROM{
-				{{"mpr-20894.4", 4 << 20, 0x09c065cc}, {"mpr-20893.3", 4 << 20, 0x5c83dcaa}, {"mpr-20892.2", 4 << 20, 0x8e5d3fe7}, {"mpr-20891.1", 4 << 20, 0x9ecb0b39}},
-				vs2Banks[1],
-				{{"mpr-20898.12", 4 << 20, 0x94040d37}, {"mpr-20897.11", 4 << 20, 0xc5cf067a}, {"mpr-20896.10", 4 << 20, 0xbf1cbd5e}, {"mpr-20895.9", 4 << 20, 0x9b51cbf5}},
-				{{"mpr-20902.16", 4 << 20, 0xf4d3ff3a}, {"mpr-20901.15", 4 << 20, 0x3492ddc8}, {"mpr-20900.14", 4 << 20, 0x7a38b571}, {"mpr-20899.13", 4 << 20, 0x65422425}},
-			},
+			FixedCrom:    [4]ROM{{"epr-20912.20", 512 << 10, 0xcd2c0538}, {"epr-20911.19", 512 << 10, 0xacb8fd97}, {"epr-20910.18", 512 << 10, 0xdc75a2e3}, {"epr-20909.17", 512 << 10, 0x3dff0d7e}},
+			BankedCrom:   vs298Banks,
 			VROM:         vs2VROM,
-			SoundPrg:     ROM{"epr-20921.21", 512 << 10, 0x30f032a7},
-			SoundSamples: [2]ROM{{"mpr-20903.22", 4 << 20, 0xe343e131}, {"mpr-20904.24", 4 << 20, 0x21a91b84}},
+			SoundPrg:     vs298SoundPrg,
+			SoundSamples: vs298SoundSamples,
+		},
+		"vs2v991": {
+			Name: "vs2v991", Title: "Virtua Striker 2 '99.1 (Export, USA, Revision B)",
+			Stepping: Stepping21, EncryptionKey: 0x29222ac8, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-21538b.20", 1 << 20, 0xb3f0ce2a}, {"epr-21537b.19", 1 << 20, 0xa8b3fa5c}, {"epr-21536b.18", 1 << 20, 0x1f2bd190}, {"epr-21535b.17", 1 << 20, 0x76c5fa8e}},
+			BankedCrom:   vs299Banks,
+			VROM:         vs299VROM,
+			SoundPrg:     vs299SoundPrg,
+			SoundSamples: vs299SoundSamples,
+		},
+		"vs299": {
+			Name: "vs299", Title: "Virtua Striker 2 '99 (Export, USA)", Parent: "vs2v991",
+			Stepping: Stepping21, EncryptionKey: 0x29222ac8, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-21538.20", 1 << 20, 0x02df6ac8}, {"epr-21537.19", 1 << 20, 0xfb37dc16}, {"epr-21536.18", 1 << 20, 0x9af2b0d5}, {"epr-21535.17", 1 << 20, 0x976a00bf}},
+			BankedCrom:   vs299Banks,
+			VROM:         vs299VROM,
+			SoundPrg:     vs299SoundPrg,
+			SoundSamples: vs299SoundSamples,
+		},
+		"vs299a": {
+			Name: "vs299a", Title: "Virtua Striker 2 '99 (Export, USA, Revision A)", Parent: "vs2v991",
+			Stepping: Stepping21, EncryptionKey: 0x29222ac8, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-21538a.20", 1 << 20, 0x42beba70}, {"epr-21537a.19", 1 << 20, 0xf72a8f2f}, {"epr-21536a.18", 1 << 20, 0x95d49d6e}, {"epr-21535a.17", 1 << 20, 0x8e4ec341}},
+			BankedCrom:   vs299Banks,
+			VROM:         vs299VROM,
+			SoundPrg:     vs299SoundPrg,
+			SoundSamples: vs299SoundSamples,
+		},
+		"vs299j": {
+			Name: "vs299j", Title: "Virtua Striker 2 '99.1 (Japan, Revision B)", Parent: "vs2v991",
+			Stepping: Stepping21, EncryptionKey: 0x29222ac8, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			FixedCrom:    [4]ROM{{"epr-21553b.20", 1 << 20, 0x4f280a56}, {"epr-21552b.19", 1 << 20, 0xdb31eaf6}, {"epr-21551b.18", 1 << 20, 0x0bbc40f7}, {"epr-21550b.17", 1 << 20, 0xc508e488}},
+			BankedCrom:   vs299Banks,
+			VROM:         vs299VROM,
+			SoundPrg:     vs299SoundPrg,
+			SoundSamples: vs299SoundSamples,
 		},
 		"vs29915": {
 			Name: "vs29915", Title: "Virtua Striker 2 '99.1 (Step 1.5)", Parent: "vs2v991",
 			Stepping: Stepping15, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
-			FixedCrom: [4]ROM{{"epr-21534b.20", 512 << 10, 0xf38c3e61}, {"epr-21533b.19", 512 << 10, 0x7b1c05a1}, {"epr-21532b.18", 512 << 10, 0xbbeaa8c2}, {"epr-21531b.17", 512 << 10, 0x62de9df5}},
-			BankedCrom: [][4]ROM{
-				{{"mpr-21500.4", 4 << 20, 0x8c43964b}, {"mpr-21499.3", 4 << 20, 0x2cc4c1f1}, {"mpr-21498.2", 4 << 20, 0x4f53d6e0}, {"mpr-21497.1", 4 << 20, 0x8ea759a1}},
-				{{"mpr-21504.8", 4 << 20, 0x7aae557e}, {"mpr-21503.7", 4 << 20, 0xc9e1de6b}, {"mpr-21502.6", 4 << 20, 0x921486be}, {"mpr-21501.5", 4 << 20, 0x08bc2185}},
-				{{"mpr-21508.12", 4 << 20, 0x2e8f798e}, {"mpr-21507.11", 4 << 20, 0x1d8eb68b}, {"mpr-21506.10", 4 << 20, 0x2c1477c7}, {"mpr-21505.9", 4 << 20, 0xe169ff72}},
-				{{"mpr-21512.16", 4 << 20, 0x7cb2b05c}, {"mpr-21511.15", 4 << 20, 0x5ad9660c}, {"mpr-21510.14", 4 << 20, 0xf47489a4}, {"mpr-21509.13", 4 << 20, 0x9a65e6b4}},
-			},
-			VROM: [16]ROM{
-				{"mpr-21515.26", 2 << 20, 0x8ce9910b}, {"mpr-21516.27", 2 << 20, 0x8971a753},
-				{"mpr-21517.28", 2 << 20, 0x55a4533b}, {"mpr-21518.29", 2 << 20, 0x4134026c},
-				{"mpr-21519.30", 2 << 20, 0xef6757de}, {"mpr-21520.31", 2 << 20, 0xc53be8cc},
-				{"mpr-21521.32", 2 << 20, 0xabb501dc}, {"mpr-21522.33", 2 << 20, 0xe3b79973},
-				{"mpr-21523.34", 2 << 20, 0xfe4d1eac}, {"mpr-21524.35", 2 << 20, 0x8633b6e9},
-				{"mpr-21525.36", 2 << 20, 0x3c490167}, {"mpr-21526.37", 2 << 20, 0x5fe5f9b0},
-				{"mpr-21527.38", 2 << 20, 0x10d0fe7e}, {"mpr-21528.39", 2 << 20, 0x4e346a6c},
-				{"mpr-21529.40", 2 << 20, 0x9a731a00}, {"mpr-21530.41", 2 << 20, 0x78400d5e},
-			},
-			SoundPrg:     ROM{"epr-21539a.21", 512 << 10, 0xa1d3e00e},
-			SoundSamples: [2]ROM{{"mpr-21513.22", 4 << 20, 0xcca1cc00}, {"mpr-21514.24", 4 << 20, 0x6cedd292}},
+			FixedCrom:    [4]ROM{{"epr-21534b.20", 512 << 10, 0xf38c3e61}, {"epr-21533b.19", 512 << 10, 0x7b1c05a1}, {"epr-21532b.18", 512 << 10, 0xbbeaa8c2}, {"epr-21531b.17", 512 << 10, 0x62de9df5}},
+			BankedCrom:   vs299Banks,
+			VROM:         vs299VROM,
+			SoundPrg:     vs299SoundPrg,
+			SoundSamples: vs299SoundSamples,
 		},
 		"scud": {
 			Name: "scud", Title: "Scud Race (Export, Twin/DX)",
@@ -464,6 +550,34 @@ var (
 			SoundPrg:     ROM{"epr-19891.21", 512 << 10, 0xc3ecd448},
 			SoundSamples: [2]ROM{{"mpr-19869.22", 4 << 20, 0xea1ef1cc}, {"mpr-19870.24", 4 << 20, 0x49c70296}},
 		},
+		"lostwsga": {
+			Name: "lostwsga", Title: "The Lost World: Jurassic Park (Japan, Revision A)",
+			Stepping: Stepping15, InputMode: InputModeAnalogGun, InitSysP1: AnalogGunInitSysP1, InitAdcLo: AnalogGunInitAdcLo,
+			// 0x1374F4: Sega's original stwbrx copy-loop bug (add r4,r4,r4 -> addi r4,r4,4, matching MAME init_lostwsga).
+			// 0x13B4FC: skip NetBoard 0xC0000000 RAM probe so it does not clobber 53C810A SCNTL0..3.
+			Patches: []CromPatch{
+				{Offset: 0x1374F4, Value: 0x38840004},
+				{Offset: 0x13B4FC, Value: 0x4E800020},
+			},
+			FixedCrom:    [4]ROM{{"epr-19936a.20", 512 << 10, 0x2f1ca664}, {"epr-19937a.19", 512 << 10, 0x9dbf5712}, {"epr-19938a.18", 512 << 10, 0x38afe27a}, {"epr-19939a.17", 512 << 10, 0x8788b939}},
+			BankedCrom:   lostwsgaBanks,
+			VROM:         lostwsgaVROM,
+			SoundPrg:     ROM{"epr-19940.21", 512 << 10, 0xb06ffe5f},
+			SoundSamples: lostwsgaSoundSamples,
+		},
+		"lostwsgp": {
+			Name: "lostwsgp", Title: "The Lost World: Jurassic Park (Location Test)", Parent: "lostwsga",
+			Stepping: Stepping15, InputMode: InputModeAnalogGun, InitSysP1: AnalogGunInitSysP1, InitAdcLo: AnalogGunInitAdcLo,
+			Patches: []CromPatch{
+				{Offset: 0x12DD6C, Value: 0x38840004},
+				{Offset: 0x131D74, Value: 0x4E800020},
+			},
+			FixedCrom:    [4]ROM{{"ic20.20", 512 << 10, 0x50a5fd1d}, {"ic19.19", 512 << 10, 0xacf71d38}, {"ic18.18", 512 << 10, 0xa62df14c}, {"ic17.17", 512 << 10, 0x9e94afdb}},
+			BankedCrom:   lostwsgaBanks,
+			VROM:         lostwsgaVROM,
+			SoundPrg:     ROM{"ic21.21", 512 << 10, 0x78af6bee},
+			SoundSamples: lostwsgaSoundSamples,
+		},
 	}
 )
 
@@ -556,25 +670,37 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		}
 	}
 
-	// Build fixed_crom (8 MiB: banked[0:6 MiB] + 4 x 512 KiB boot/CROM chips at 0x600000).
+	// Build fixed_crom (8 MiB: banked[0:fixedBase] + 4 fixed CROM chips at fixedBase).
+	cromSize := int(s.FixedCrom[0].Size) * 4
+	if cromSize <= 0 || cromSize > int(BankBFixedCromSize) || cromSize%4 != 0 {
+		return nil, fmt.Errorf("model3 set %s has invalid fixed CROM size %d", s.Name, cromSize)
+	}
+	fixedWindow := cromSize
+	if fixedWindow < (2 << 20) {
+		fixedWindow = 2 << 20
+	}
+	fixedBase := int(BankBFixedCromSize) - fixedWindow
 	fixed := make([]byte, BankBFixedCromSize)
-	copy(fixed[:6<<20], banked[:6<<20])
+	copy(fixed[:fixedBase], banked[:fixedBase])
 	for ci, rom := range s.FixedCrom {
+		if rom.Size != s.FixedCrom[0].Size {
+			return nil, fmt.Errorf("model3 set %s has mismatched fixed CROM chip size for %s", s.Name, rom.Name)
+		}
 		data, err := readROM(rom)
 		if err != nil {
 			return nil, err
 		}
 		for i := 0; i < len(data); i += 2 {
-			off := 0x600000 + (i/2)*8 + ci*2
+			off := fixedBase + (i/2)*8 + ci*2
 			fixed[off] = data[i+1]
 			fixed[off+1] = data[i]
 		}
 	}
 	for _, p := range s.Patches {
-		if p.Offset%4 != 0 || uint64(p.Offset)+4 > 0x200000 {
+		if p.Offset%4 != 0 || uint64(p.Offset)+4 > uint64(fixedWindow) {
 			return nil, fmt.Errorf("model3 set %s has invalid CROM patch offset 0x%x", s.Name, p.Offset)
 		}
-		binary.BigEndian.PutUint32(fixed[0x600000+p.Offset:0x600000+p.Offset+4], p.Value)
+		binary.BigEndian.PutUint32(fixed[fixedBase+int(p.Offset):fixedBase+int(p.Offset)+4], p.Value)
 	}
 
 	// Build vrom (32 MiB: 16 x 2 MiB chips, stride=32 chunk=2, NO byte-swap).
@@ -618,13 +744,14 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		initAdcLo = DefaultAdcLo
 	}
 	hdr := Header{
-		Version:   Version,
-		InputMode: s.InputMode,
-		Stepping:  s.Stepping,
-		InitSysP1: s.InitSysP1,
-		InitSysB1: DefaultSysB1,
-		InitAdcLo: initAdcLo,
-		InitAdcHi: DefaultAdcHi,
+		Version:       Version,
+		InputMode:     s.InputMode,
+		Stepping:      s.Stepping,
+		EncryptionKey: s.EncryptionKey,
+		InitSysP1:     s.InitSysP1,
+		InitSysB1:     DefaultSysB1,
+		InitAdcLo:     initAdcLo,
+		InitAdcHi:     DefaultAdcHi,
 		Regions: []Region{
 			{BankBOffset: BankBFixedCromOffset, ByteLen: BankBFixedCromSize},
 			{BankBOffset: BankBVromOffset, ByteLen: BankBVromSize},

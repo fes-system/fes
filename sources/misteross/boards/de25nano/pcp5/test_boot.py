@@ -82,7 +82,7 @@ class BootTests(unittest.TestCase):
         pc = boot.pc
         dx = boot.fit.MODEL
         base = (boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()
-        for name, profile, hz, mhz in (('c43', clocks.C43, 72868217, b'72.868217'),):
+        for name, profile, hz, mhz in (('c41', clocks.C41, 76422764, b'76.422764'),):
             with self.subTest(profile=name), clocks.select(pc, name) as rung:
                 self.assertEqual(pc.MODELS[dx], 'PCP5_HIGH_CLOCK')
                 self.assertEqual(rung['clock'], pc.VCO / profile['c0'])
@@ -104,7 +104,7 @@ class BootTests(unittest.TestCase):
         # profile takes the mailboxes; bring-up keeps the fabric crossings.
         self.assertIn('min(10.0, (floor($machine_period * 1000.0) - 1.0) / 1000.0)',
                       (boot.HERE.parent / 'pc386/pc386-clocks.sdc').read_text())
-        expected = {'bringup': (None, False), 'c43': ('PCP5_HIGH_CLOCK', True),
+        expected = {'bringup': (None, False), 'c41': ('PCP5_HIGH_CLOCK', True),
                     'target100': ('PCP5_HIGH_CLOCK', True), 'performance': (None, False)}
         for name, gates in expected.items():
             with self.subTest(profile=name):
@@ -173,9 +173,10 @@ class BootTests(unittest.TestCase):
             sim_files = {path.name: path for path in sim.sources(directory / "simulation")}
             self.assertLess(list(sim_files).index("pcp5_fp.sv"), list(sim_files).index("pcp5_exec.sv"))
             pc = fit.pc
-            names = ("machine", "system", "at_core", "ata", "rtc", "vga", "vga_scanout", "uart", "port2")
+            names = ("machine", "system", "at_core", "ata", "rtc", "vga", "vga_scanout", "uart", "io", "port2")
             keys = [pc.DERIVE, pc.BOARD + "pc386/pc386_de25_ata_paged.sv",
                     pc.BOARD + "pc386/pc386_uart_bridge.sv",
+                    pc.BOARD + "pc386/pc386_net_bridge.sv",
                     pc.MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v",
                     *(pc.MISTEROSS + f"cores/fes-pc386/rtl/pc386_{name}.sv" for name in names)]
             sources = {k: (fit.MODULE.parents[1] / k).read_bytes() for k in keys}
@@ -206,7 +207,8 @@ class BootTests(unittest.TestCase):
                               lean_configure=lean.configure, elaborate=elaborate, derivations=digests)
             self.assertEqual(set(digests), {"pc386_system.sv", "pc386_machine.sv", "pc386_rtc.sv",
                                             "pc386_at_core.sv", "pc386_ata.sv",
-                                            "pc386_uart.sv", "pc386_port2.sv", "pc386_uart_bridge.sv",
+                                            "pc386_uart.sv", "pc386_io.sv", "pc386_port2.sv",
+                                            "pc386_uart_bridge.sv", "pc386_net_bridge.sv",
                                             "fes_computer_storage.v", "pc386_de25_ata_paged.sv",
                                             "pc386_vga.sv", "pc386_vga_scanout.sv"})
 
@@ -281,7 +283,7 @@ class BootTests(unittest.TestCase):
             output.mkdir()
             args = SimpleNamespace(
                 revision="HEAD", vendor_archive=temp_dir / "vendor.tgz",
-                cache_root=temp_dir / "cache", output=output, seed=2, replay=None, clock="c43",
+                cache_root=temp_dir / "cache", output=output, seed=2, replay=None, clock="c41",
             )
 
             def fake_prepare(prepared_spec, archive, out, revision=None, model=None, **_):
@@ -302,19 +304,37 @@ class BootTests(unittest.TestCase):
                     path.write_text(json.dumps(record))
                 return out, None, None, None
 
-            with clocks.select(pc, "c43"), \
+            with clocks.select(pc, "c41"), \
                     patch.object(pc, "authenticate_front_end"), \
                     patch.object(pc, "component_files", return_value=(
                         {"fes_de25_pc386_standard.v": standard_v, "fes_de25_pc386_standard_hw.tcl": b""},
                         {"pc386_system.v": {}},
                     )), \
                     patch.object(board, "prepare", side_effect=fake_prepare):
-                boot.stage(args, "c43", None)
+                boot.stage(args, "c41", None)
 
             receipt = json.loads((output / "shell-fit.json").read_text())
-        self.assertEqual(receipt["clock_profile"], "c43")
+        self.assertEqual(receipt["clock_profile"], "c41")
         cdc_info = observed["derived"]["fes_display_cdc.v"]
         self.assertNotEqual(cdc_info["sha256"], cdc_info["upstream_sha256"])
+
+    def test_pcp5_component_files_disables_mlab_to_m20k(self):
+        from boards.de25nano.pcp5 import build as pcp5_build
+
+        fake_boot = {"core": {}, "connect": None, "bus": b"", "adaptor": b"", "lean_source": b"",
+                     "lean_configure": None, "fp_derivations": {}}
+        seen = []
+
+        def fake_component_files(sources, model=None, *, mlab_to_m20k=None):
+            seen.append((model, mlab_to_m20k))
+            return {"pc386_system.v": b""}, {"pc386_system.v": {}}
+
+        with patch.object(pcp5_build, "boot_selection", return_value=fake_boot), \
+                patch.object(pcp5_build, "video_mailboxes", return_value=None), \
+                patch.object(pcp5_build.pc, "component_files", side_effect=fake_component_files), \
+                patch.object(pcp5_build.fit_boot, "add_core", side_effect=lambda files, derived, *a, **kw: (files, derived)):
+            pcp5_build.component_files({}, pcp5_build.MODEL)
+        self.assertEqual(seen, [(pcp5_build.AT_MODEL, False)])
 
 
 if __name__ == "__main__":

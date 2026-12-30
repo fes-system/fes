@@ -413,15 +413,13 @@ class ScanoutBuildTests(unittest.TestCase):
         self.assertNotIn("reviewed_menu_ram_hint_repair", inputs["combined_display"])
         # Preserve the original HPS producer files and its receipt: the new
         # producer must not overwrite fes_mailbox/build.py or integrate.tcl.
-        # golden_top.v is the project's top, which this producer edits.
+        # golden_top.v and golden_top.qsf are the project's own, which this producer edits.
         for name, value in inputs["source_sha256"].items():
-            if name != "golden_top.v":
+            if name not in hps.PROJECT_FILES:
                 self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
         for name, value in inputs["scanout"]["source_sha256"].items():
             self.assertEqual(hps.digest(project / "fes_mailbox" / name), value)
         self.assertIn("scanout_build.py", inputs["scanout"]["source_sha256"])
-        self.assertEqual((project / self.fixture.hps.HPS).read_bytes(), self.fixture.files[self.fixture.hps.HPS])
-        self.assertEqual((project / self.fixture.hps.EMIF).read_bytes(), self.fixture.files[self.fixture.hps.EMIF])
         self.assertEqual((project / self.fixture.hps.BOOT).read_bytes(), self.fixture.files[self.fixture.hps.BOOT])
 
     def test_guard_sits_before_pixel_crossing_on_independent_system_clock_and_reset(self):
@@ -527,7 +525,8 @@ class ScanoutBuildTests(unittest.TestCase):
         directory = output / "combined/hps"
         (directory / "generation.json").write_text("{}\n")
         pll = directory / "project/fes_combined/sys_pll.ip"
-        pll.write_bytes(pll.read_bytes().replace(b">74.25<", b">73.0<"))
+        parameters = json.loads((directory / "inputs.json").read_text())["combined_display"]["pixel_pll_parameters"]
+        pll.write_bytes(self.fixture.ip_file({**parameters, "gui_output_clock_frequency0": "73.0"}))
         def compile_stub(*args):
             (directory / "build.json").write_text("{}\n")
             return directory / "project/output_files/golden_top.sof"
@@ -558,6 +557,8 @@ class ScanoutBuildTests(unittest.TestCase):
         artifact = project / "output_files/golden_top.sof"
         artifact.parent.mkdir()
         artifact.write_bytes(b"synthetic-not-a-bitstream")
+        parameters = json.loads((directory / "inputs.json").read_text())["combined_display"]["pixel_pll_parameters"]
+        (project / "fes_combined/sys_pll.ip").write_bytes(self.fixture.ip_file(parameters))
         def compile_stub(*args):
             (directory / "build.json").write_text("{}\n")
             return artifact

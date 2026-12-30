@@ -32,25 +32,14 @@ func (s *Service) LocalShelfNotice(ctx context.Context) string {
 	if !ok {
 		return ""
 	}
-	games, err := s.Games(ctx)
+	counts, err := s.catalog.ShelfCounts(ctx)
 	if err != nil {
 		return ""
 	}
-	return shelfNotice(report, games)
+	return shelfNotice(report, counts)
 }
 
-func shelfNotice(report catalog.ScanReport, games []catalog.Game) string {
-	user := 0
-	allUserOffline := true
-	for _, game := range games {
-		if game.LibraryID == catalog.BuiltinLibraryID || game.Kind == catalog.SourceKindBuiltin {
-			continue
-		}
-		user++
-		if game.RootOnline {
-			allUserOffline = false
-		}
-	}
+func shelfNotice(report catalog.ScanReport, counts catalog.ShelfCounts) string {
 	roots := 0
 	offlineRoots := 0
 	for _, root := range report.Roots {
@@ -60,15 +49,15 @@ func shelfNotice(report catalog.ScanReport, games []catalog.Game) string {
 		}
 	}
 	allRootsOffline := roots > 0 && offlineRoots == roots
-	if user > 0 && (allRootsOffline || allUserOffline) {
+	if counts.User > 0 && (allRootsOffline || counts.Online == 0) {
 		return ShelfOffline
 	}
 	// Built-in rows are a shelf. The empty and missing sentences are only
 	// for a catalog that has no rows at all.
-	if len(games) == 0 && allRootsOffline {
+	if counts.Total == 0 && allRootsOffline {
 		return ShelfMissing
 	}
-	if len(games) == 0 {
+	if counts.Total == 0 {
 		return ShelfEmpty
 	}
 	return ""

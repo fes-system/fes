@@ -244,6 +244,36 @@ func TestCatalogRoomOnboardsDetectedGameFolderAfterInstallReady(t *testing.T) {
 	stepUntil(t, inst, func(f Frame) bool { return !strings.Contains(frameText(f), "Games found for") })
 }
 
+// Games found before the core was installed are in the library: the room
+// says so, and asks nothing.
+func TestCatalogRoomSaysThatGamesAreThereAlready(t *testing.T) {
+	svc := &fakeOnboardingCatalogSvc{
+		fakeCatalogSvc: &fakeCatalogSvc{snap: CatalogSnapshot{
+			CanOnboardFolders: true,
+			Cores:             []CatalogCoreItem{{SourceID: "official", CoreID: "mister.gameboy", System: "gb", Label: "Game Boy", CoreClass: "handheld", Version: "1.0", Status: "ready"}},
+			Jobs:              []CatalogJobItem{{ID: "job-gb", Kind: "core", TargetID: "mister.gameboy", Label: "Game Boy", Phase: "installing"}},
+		}},
+		foldersByCore: map[string][]CatalogFolderMatch{
+			"mister.gameboy": {{Path: "/media/usb0/GB", Label: "USB drive › GB", System: "gb", GameCount: 18, AlreadyAdded: true}},
+		},
+	}
+	inst := newRoom(t, examplePack(t, "example.catalog"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Game Boy") })
+	svc.mu.Lock()
+	svc.snap.Jobs[0].Phase = "ready"
+	svc.mu.Unlock()
+	inst.Step(time.Now().Add(400 * time.Millisecond))
+	f := stepUntil(t, inst, func(f Frame) bool {
+		return strings.Contains(frameText(f), "Game Boy installed. Your games for it are in the library: USB drive › GB (18 files)")
+	})
+	if strings.Contains(frameText(f), "Games found for") {
+		t.Fatal("asked about a folder that is in the library")
+	}
+}
+
 func TestCatalogRoomQueuesMultipleReadyCoresForOnboarding(t *testing.T) {
 	pack := examplePack(t, "example.catalog")
 	svc := &fakeOnboardingCatalogSvc{
@@ -363,5 +393,24 @@ assert(c.upstream_commit == "` + upstream + `")
 assert(#c.credits == 2 and c.credits[2] == "Sorgelig")
 `); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An installed core with a newer build listed reads "Update" on its row, and
+// the bar names the same thing A does.
+func TestCatalogLegendSaysUpdateForAnUpdateRow(t *testing.T) {
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{
+		Sources: []CatalogSourceItem{{ID: "official", Label: "FES Official", Channel: "stable", Official: true}},
+		Cores: []CatalogCoreItem{{SourceID: "official", CoreID: "fes.zx81", Label: "Sinclair ZX81", CoreClass: "computer", Origin: "fes-native",
+			Standing: "tier1", Version: "2.0.0", Size: 1024, Status: "ready", Installed: true, UpdateAvailable: true}},
+	}}
+	inst := newRoom(t, examplePack(t, "example.catalog"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(inst.Close)
+	f := stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Sinclair ZX81") })
+	if text := frameText(f); !strings.Contains(text, "A Update") || strings.Contains(text, "A Reinstall") {
+		t.Fatalf("Get More legend for an update row:\n%s", text)
 	}
 }

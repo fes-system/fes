@@ -149,7 +149,8 @@ var (
 )
 
 // New loads optional persisted sources, room digests and core metadata.
-// OnCoreRecordsChanged may run here when the cache matches installed packages.
+// OnCoreRecordsChanged may run here when the cache matches installed packages
+// or an installed core's record was not marked yet.
 func New(ctx context.Context, cfg Config) *Service {
 	if ctx == nil {
 		ctx = context.Background()
@@ -771,6 +772,7 @@ func (s *Service) updateCoreRecordLocked(r corecatalog.CoreRecord, installed str
 		return false
 	}
 	prev := s.coreRecords[r.Core.CoreID]
+	r.Installed = true
 	if prev.PackageID == installed && prev.SourceID != "" && prev.SourceID != r.SourceID {
 		return false
 	}
@@ -781,19 +783,10 @@ func (s *Service) updateCoreRecordLocked(r corecatalog.CoreRecord, installed str
 	return true
 }
 
-// The cache supplements staged records only for the selected package. A
-// staged record matched by platform alone cannot grant settings to a kit.
+// loadCoreRecords adds the cached records and marks every installed core's
+// record, so a staged or no longer published core is listed offline too.
 func (s *Service) loadCoreRecords(ctx context.Context) {
-	if s.cfg.Files == nil || s.cfg.Cores == nil {
-		return
-	}
-	raw, err := s.cfg.Files.ReadFile(ctx, coreRecordsRelPath)
-	if err != nil {
-		return
-	}
-	records, err := corecatalog.DecodeCoreRecords(raw)
-	if err != nil {
-		s.logf("ignoring cached core records: %v", err)
+	if s.cfg.Cores == nil {
 		return
 	}
 	installed, err := s.cfg.Cores.InstalledCores(ctx)
@@ -801,14 +794,39 @@ func (s *Service) loadCoreRecords(ctx context.Context) {
 		return
 	}
 	changed := false
-	for _, r := range records {
+	for _, r := range s.cachedCoreRecords(ctx) {
 		if s.updateCoreRecordLocked(r, installed[r.Core.CoreID]) {
+			changed = true
+		}
+	}
+	for id, r := range s.coreRecords {
+		if installed[id] != "" && !r.Installed {
+			r.Installed = true
+			s.coreRecords[id] = r
 			changed = true
 		}
 	}
 	if changed && s.cfg.OnCoreRecordsChanged != nil {
 		s.cfg.OnCoreRecordsChanged(s.sortedCoreRecordsLocked())
 	}
+}
+
+// The cache supplements staged records only for the selected package. A
+// staged record matched by platform alone cannot grant settings to a kit.
+func (s *Service) cachedCoreRecords(ctx context.Context) []corecatalog.CoreRecord {
+	if s.cfg.Files == nil {
+		return nil
+	}
+	raw, err := s.cfg.Files.ReadFile(ctx, coreRecordsRelPath)
+	if err != nil {
+		return nil
+	}
+	records, err := corecatalog.DecodeCoreRecords(raw)
+	if err != nil {
+		s.logf("ignoring cached core records: %v", err)
+		return nil
+	}
+	return records
 }
 
 // A failed cache write cannot undo a successful install. Publish the exact
@@ -985,6 +1003,7 @@ func (s *Service) InstallCore(ctx context.Context, sourceID, coreID string) (roo
 		s.coreRecords[target.CoreID] = corecatalog.CoreRecord{
 			SourceID:  sourceID,
 			PackageID: ins.PackageID,
+			Installed: true,
 			Core:      target,
 		}
 		s.mu.Unlock()
@@ -998,7 +1017,21 @@ func (s *Service) RemoveCore(ctx context.Context, coreID string) error {
 	if s == nil || s.cfg.Cores == nil {
 		return errors.New("core removal is unavailable on this kit")
 	}
-	return s.cfg.Cores.RemoveCore(ctx, coreID)
+	if err := s.cfg.Cores.RemoveCore(ctx, coreID); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	r := s.coreRecords[coreID]
+	wasInstalled := r.Installed
+	if wasInstalled {
+		r.Installed = false
+		s.coreRecords[coreID] = r
+	}
+	s.mu.Unlock()
+	if wasInstalled {
+		s.publishCoreRecords()
+	}
+	return nil
 }
 
 // InstallRoom implements rooms.CatalogService.

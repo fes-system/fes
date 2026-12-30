@@ -65,12 +65,6 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(sp.parse_selection('fes.pcp5', recipes), [('fes.pcp5', None)])
         self.assertEqual(sp.slug('fes.pcp5', None), 'fes.pcp5')
 
-    def test_cdi_recipe_builds_its_one_model_with_quartus_alone(self):
-        recipes = sp.registered()
-        self.assertEqual(recipes['fes.cdi'].front_end, 'quartus-pro')
-        self.assertEqual(recipes['fes.cdi'].quartus['seeds'], [1])  # the producer's default, which the sealer uses
-        self.assertEqual(sp.parse_selection('fes.cdi@cdi490', recipes), [('fes.cdi', 'cdi490')])
-
     def test_a_non_pro_recipe_is_refused(self):
         recipe = sp.registered()['fes.menu']
         for bad in (
@@ -398,8 +392,6 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
         self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/pcxt/build.py']), 'de25:pr')
         self.assertEqual(hilq.kit_target(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'D25')
         self.assertEqual(hilq.de25_producer(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'de25:pr')
-        cdi = ['sources/misteross/cores/fes-cdi/rtl/cdi_core.sv']
-        self.assertEqual((hilq.kit_target(cdi), hilq.de25_producer(cdi)), ('D25', 'de25:pr'))
         self.assertEqual(hilq.de25_producer([], ['core:de25-pc386', 'core:de25-pcxt']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:pr')
         self.assertIsNone(hilq.de25_producer(['sources/FogCast/internal/zx81machine/rom.go']))
@@ -676,7 +668,6 @@ def scope_head():
         'fes.pcxt-dos': {'xt': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
         'fes.pcp5': {None: ids()},
-        'fes.cdi': {'cdi490': ids()},
     })
 
 
@@ -722,18 +713,6 @@ class PrScopeTests(unittest.TestCase):
         self.assertEqual(jobs[0]['producer_script'], 'boards/de25nano/producers/build_pcp5_package.py')
         self.assertEqual(scope['selection'], [('fes.pcp5', None)])
         self.assertFalse(scope['capped'])
-
-    def test_a_cdi_change_plans_the_cdi_package(self):
-        for path in ('cores/fes-cdi/rtl/cdi_core.sv', 'boards/de25nano/cdi/build.py',
-                     'boards/de25nano/producers/build_cdi_package.py', 'boards/de25nano/shared-rtl/fes_cdi_core.sv'):
-            path = 'sources/misteross/' + path
-            self.assertEqual(sp.pr_probe_ids([path], self.recipes, 'fes.menu'), {'fes.cdi'}, path)
-            jobs, scope = self.jobs([path])
-            self.assertEqual([(j['core_id'], j['model'], j['slug'], j['package_core_id'], j['producer_script'])
-                              for j in jobs],
-                             [('fes.cdi', 'cdi490', 'fes.cdi-cdi490', 'fes.cdi',
-                               'boards/de25nano/producers/build_cdi_package.py')], path)
-            self.assertFalse(scope['capped'])
 
     def test_a_named_model_is_the_only_model(self):
         jobs, _ = self.jobs(['sources/misteross/boards/de25nano/pc386/486dx/top.v'])

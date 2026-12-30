@@ -47,20 +47,16 @@ and content selection; the MiSTer is a small, directly controlled target.
 - Household video preference selects **Direct** or **Scanlines** for the next
   library launch. Tenfoot Settings (via the library settings API) saves the preference; **Manage FPGA library** (Tenfoot Settings → Systems)
   imports video parts and shows the resolved choice for the exact package.
-  `fogcast video-part-install direct|scanlines PATH` snapshots a raster
-  (`fes.fabric.video.raster-rgb888`) or native-pixel
-  (`fes.fabric.video.native-pixels`) `.fexp` and posts it to that same host
+  `fogcast video-part-install direct|scanlines PATH` snapshots a
+  `fes.fabric.video.raster-rgb888` `.fexp` and posts it to that same host
   import; the host composes the archive against the installed sealed shell
   before storage.
-  A missing Scanlines part falls back to a matching Direct part. Native pixel
-  shells require a linked video part; raster shells retain built-in Direct as
-  their final fallback. An installed selected part that fails admission
-  requires repair. Marked Coleco shells, including the format-4 BIOS and 16 KiB
-  cartridge shell, link one video part with an optional CPU expansion, retaining the shell identity
-  and fixed 720p output. The target independently links the selected bytes.
-  The separate `go run ./cmd/fes-parts` developer path remains volatile. See
-  [library video preferences](docs/ARCHITECTURE.md#library-video-preferences) and
-  [developer parts](docs/ARCHITECTURE.md#developer-video-parts).
+  A missing Scanlines part falls back to a matching Direct part, then to the
+  shell's built-in Direct. An installed selected part that fails admission
+  requires repair. Only the Atari ST has video parts: its shell links one video
+  part with an optional CPU expansion, retaining the shell identity and fixed
+  720p output. The target independently links the selected bytes. See
+  [library video preferences](docs/ARCHITECTURE.md#library-video-preferences).
 
 - Tenfoot ships the GAMES / SYSTEMS **Home**, **Game info** and the
   **system view** (`example.core`) for navigation, plus internal **System
@@ -82,7 +78,8 @@ and content selection; the MiSTer is a small, directly controlled target.
   alongside the firmware ROM. PC 386 has quality tier 1
   on DE10 with documented gameplay timing exceptions; launcher visibility
   does not change its release scope or establish acceptance on other boards.
-  **Show all cores** adds the held-back families. Release-plan classifications
+  An installed core is listed even when it is held back; **Show all cores**
+  adds the other held-back families. Release-plan classifications
   stay separate from launcher visibility.
 
 - The shared **System setup** groups related
@@ -184,18 +181,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   saved earlier as `blob` still launches on the tape unit when the current
   package declares only cassette. `POST /api/v1/session/launch` with its
   `game_id` programs the package and attaches keyboard input. Library FES
-  cores with a recognized play ABI (including ZX81 `fes.computer` 1.0
-  and Coleco `fes.application` 1.0) are ordinary `fpga_native` play sessions, not
+  cores with a recognized play ABI (including ZX81 `fes.computer` 1.0) are ordinary `fpga_native` play sessions, not
   Diagnostic `fpga_development`. That development label is the no-ABI
   fallback and the explicit LoadDevelopmentRBF path. Development package
-  loads remain volatile. Factory Coleco format-4 packages link the BIOS and
-  cartridge into the RBF at launch and do not expose a live media unit. Home
-  and F12 during Coleco play open the Coleco Arcade title selector over the
-  running session; another cartridge can be launched after Stop. This route
-  does not open the ZX81 workbench or imply hot swapping. The native-pixel
-  shell also needs its matching Direct or Scanlines video part, so the local
-  core shelf reports incomplete display setup until the part is composed
-  through the library.
+  loads remain volatile.
 
 - Development media upload for an active described `fes.simple-computer` package
   with `fes.media.blob`: `fogcast --api http://127.0.0.1:8797 core-media PATH`
@@ -362,10 +351,9 @@ and content selection; the MiSTer is a small, directly controlled target.
 - A separate reproducible `native-dev` image that packages the native runtime,
   native agent backend, one locked idle RBF and a selected set of validated
   format-2, format-3, or format-4 packages (`fes.menu`, `fes.pong`,
-  `fes.zx81`, `fes.coleco`, `fes.spectrum`, and
+  `fes.zx81`, `fes.spectrum`, and
   `fes.ramtest`, `fes.atari-st`) through the closed package selection described
-  in [the development guide](docs/DEVELOPMENT.md). The factory `fes.coleco`
-  package uses format 4. The earlier Mega Drive image lane
+  in [the development guide](docs/DEVELOPMENT.md). The earlier Mega Drive image lane
   is retired; its dated hardware record is the
   [native Mega Drive baseline](docs/hardware/native-megadrive-baseline.md).
 

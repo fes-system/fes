@@ -340,6 +340,9 @@ func TestWorkshopLaunchDoesNotOverwriteAChangedPackageSelection(t *testing.T) {
 
 type roomHost struct {
 	mu sync.Mutex
+	// selectRefusal, when set, is the 400 body a package selection
+	// (PUT /api/v1/library/core-entries/{game}) answers.
+	selectRefusal string
 	// noCovers answers every presentation read with 404, so rooms draw
 	// their own box art.
 	noCovers bool
@@ -482,7 +485,17 @@ func newRoomHost(t *testing.T) *roomHost {
 			if limit <= 0 || offset+limit > total {
 				limit = total - offset
 			}
-			_ = json.NewEncoder(w).Encode(hostclient.GameWindowPage{Games: rows[offset : offset+limit], Total: total, Offset: offset})
+			letters := map[string]int{}
+			for i, game := range rows {
+				letter := "#"
+				if c := strings.ToUpper(game.Title + " ")[:1]; c >= "A" && c <= "Z" {
+					letter = c
+				}
+				if _, ok := letters[letter]; !ok {
+					letters[letter] = i
+				}
+			}
+			_ = json.NewEncoder(w).Encode(hostclient.GameWindowPage{Games: rows[offset : offset+limit], Total: total, Offset: offset, LetterOffsets: letters})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/releases":
 			key := r.URL.Query().Get("game_key")
 			h.mu.Lock()
@@ -627,8 +640,15 @@ func newRoomHost(t *testing.T) *roomHost {
 			_, _ = io.WriteString(w, `{}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/content-page" && h.contentPage != "":
 			_, _ = io.WriteString(w, h.contentPage)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/library/places" && h.replies[r.URL.Path] != "":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, h.replies[r.URL.Path])
 		case r.Method == http.MethodGet && h.replies[r.URL.Path] != "":
 			_, _ = io.WriteString(w, h.replies[r.URL.Path])
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/v1/library/core-entries/") && h.selectRefusal != "":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, h.selectRefusal)
 		default:
 			http.NotFound(w, r)
 		}

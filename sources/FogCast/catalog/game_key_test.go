@@ -163,3 +163,39 @@ func TestGameReleasesBareMachineFallback(t *testing.T) {
 	}
 	assertGameIDs(t, tetrisReleases, []string{"snes-tetris-usa"})
 }
+
+// Files of one system that hold one game are one release, whatever their names
+// look like; an arcade set keeps its own.
+func TestGameReleasesListsAGameOncePerSystem(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	scan := func(system protocol.System, candidates ...catalog.Candidate) {
+		t.Helper()
+		session, err := store.BeginRootScan(ctx, catalog.Root{ID: string(system), System: system, Path: "/games/" + string(system)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range candidates {
+			c.System = system
+			mustObserve(t, session, c, catalog.ChangeAdded)
+		}
+		mustComplete(t, session)
+	}
+	scan("amiga",
+		candidate("amiga-adf", "3D_Pool", "3D_Pool.adf", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA),
+		candidate("amiga-zip", "3D Pool (Europe)", "3D Pool (Europe).zip", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA),
+		candidate("amiga-broken", "3D-Pool (USA)", "3D-Pool (USA).zip", catalog.SourceKindRaw, catalog.SourceStateInvalid, fingerprintA))
+	scan("arcade",
+		candidate("arcade-a", "3D Pool", "a.mra", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA),
+		candidate("arcade-b", "3D_Pool", "b.mra", catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA))
+	releases, err := store.GameReleases(ctx, "3d pool", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGameIDs(t, releases, []string{"amiga-zip", "arcade-a", "arcade-b"})
+	copies, err := store.GameCopies(ctx, "amiga", "3d pool", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGameIDs(t, copies, []string{"amiga-zip", "amiga-adf"})
+}

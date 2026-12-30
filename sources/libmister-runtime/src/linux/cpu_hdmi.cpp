@@ -67,6 +67,14 @@ constexpr std::uint32_t kCaptureMagic = 0x31435646u;       // FVC1 (BGRX8888)
 constexpr std::uint32_t kCaptureMagicRgb565 = 0x36355646u; // FV56 (RGB565)
 constexpr std::uint32_t kCaptureMagicBgr888 = 0x34325646u; // FV24 (packed BGR888)
 constexpr std::uint32_t kCaptureMagicIndex8 = 0x31495646u; // FVI1 (INDEX8 + 1 KiB palette)
+// FVD1: the slot holds only the trailer. The picture, always 1280x720 BGRX8888, stays
+// where the core keeps it, in the upper half of its window.
+constexpr std::uint32_t kCaptureMagicDirect = 0x31445646u;
+constexpr std::uint32_t kDirectBegin = 0x08000000u;
+constexpr std::uint32_t kDirectBytes = 0x08000000u;
+constexpr std::size_t kDirectOffsetWord = 12;          // TRAILER + 6: byte offset in the window
+constexpr std::size_t kDirectStrideWord = 13;          // bytes
+constexpr std::size_t kDirectDimsWord = 14;            // (height << 16) | width
 constexpr std::size_t kProgressLoWord = 6;             // TRAILER + 3
 constexpr std::size_t kProgressHiWord = 7;
 constexpr std::size_t kBeaconWord = 8;                 // slot 0 TRAILER + 4
@@ -262,6 +270,9 @@ bool CaptureFormatFromMagic(std::uint32_t magic, CpuHdmiCaptureFormat* out)
 	case kCaptureMagicIndex8:
 		if (out) *out = CpuHdmiCaptureFormat::index8;
 		return true;
+	case kCaptureMagicDirect:
+		if (out) *out = CpuHdmiCaptureFormat::direct;
+		return true;
 	default:
 		return false;
 	}
@@ -304,7 +315,26 @@ struct CapturedFrameMeta {
 	bool in_progress = false;
 	unsigned write_line = 0;
 	CpuHdmiCaptureFormat format = CpuHdmiCaptureFormat::bgrx8888;
+	const volatile std::uint32_t* pixels = nullptr;
+	unsigned stride_words = 0;
 };
+
+bool ReadDirectFrame(const CpuHdmiMapping& mapping, const volatile std::uint32_t* trailer,
+	CapturedFrameMeta* out)
+{
+	const std::uint32_t offset = trailer[kDirectOffsetWord];
+	const std::uint32_t stride = trailer[kDirectStrideWord];
+	constexpr unsigned w = CpuHdmiScaler::kOutWidth, h = CpuHdmiScaler::kOutHeight;
+	if (!mapping.direct_frames || trailer[kDirectDimsWord] != ((h << 16) | w) ||
+		offset % 64u != 0 || stride % 64u != 0 || stride < w * 4u || stride > kDirectBytes / h ||
+		offset < kDirectBegin || offset - kDirectBegin > kDirectBytes - stride * h)
+		return false;
+	out->width = w;
+	out->height = out->write_line = h;
+	out->pixels = mapping.direct_frames + (offset - kDirectBegin) / 4u;
+	out->stride_words = stride / 4u;
+	return true;
+}
 
 const char* CaptureFormatName(CpuHdmiCaptureFormat format)
 {
@@ -312,6 +342,7 @@ const char* CaptureFormatName(CpuHdmiCaptureFormat format)
 	case CpuHdmiCaptureFormat::index8: return "fvi1";
 	case CpuHdmiCaptureFormat::rgb565: return "fv56";
 	case CpuHdmiCaptureFormat::bgr888: return "fv24";
+	case CpuHdmiCaptureFormat::direct: return "fvd1";
 	case CpuHdmiCaptureFormat::bgrx8888:
 	default: return "fvc1";
 	}
@@ -335,14 +366,26 @@ bool ChooseNewestFrame(const CpuHdmiMapping& mapping, std::uint32_t initial[3],
 		const std::uint32_t dims = trailer[1];
 		CpuHdmiCaptureFormat fmt = CpuHdmiCaptureFormat::bgrx8888;
 		if (!CaptureFormatFromMagic(trailer[4], &fmt)) continue;
-		const unsigned w = dims & 0xFFFFu;
-		const unsigned h = dims >> 16;
+		if (fmt == CpuHdmiCaptureFormat::direct) {
+			CapturedFrameMeta direct;
+			if (nds || !ReadDirectFrame(mapping, trailer, &direct)) continue;
+			direct.slot_index = i;
+			direct.sequence = seq;
+			direct.format = fmt;
+			newest = direct;
+			found = true;
+			continue;
+		}
+		// Trailer word 1: bits 9:0 width, bit 10 interlaced, bit 11 field
+		// odd, bits 25:16 height. Older bitstreams leave the flag bits zero.
+		const unsigned w = dims & 0x3FFu;
+		const unsigned h = (dims >> 16) & 0x3FFu;
 		if (w == 0 || w > CpuHdmiScaler::kMaxSourceWidth ||
 			h == 0 || h > CpuHdmiScaler::kMaxSourceHeight)
 			continue;
 		if (nds && (fmt != CpuHdmiCaptureFormat::rgb565 || w != 2 * kNdsWidth || h != kNdsHeight))
 			continue;
-		newest = {i, seq, w, h, false, h, fmt};
+		newest = {i, seq, w, h, false, h, fmt, mapping.capture_slots[i], CaptureStrideWordsForFormat(fmt)};
 		found = true;
 	}
 	if (found) *out = newest;
@@ -380,7 +423,8 @@ bool ChooseStripeCandidate(const CpuHdmiMapping& mapping, std::uint32_t initial[
 			? committed_fmt
 			: ReadInProgressFormat(trailer, prog.token);
 		best = {i, prog.token, prog.width, prog.height, !completed,
-			completed ? prog.height : prog.write_line, fmt};
+			completed ? prog.height : prog.write_line, fmt,
+			mapping.capture_slots[i], CaptureStrideWordsForFormat(fmt)};
 		found = true;
 	}
 	if (found) *out = best;
@@ -404,10 +448,20 @@ public:
 		if (cap_fd < 0) return {ErrorCode::io_failed, "capture window descriptor missing", "capture"};
 		void* cap_map = mmap(nullptr, kCaptureViewBytes, PROT_READ, MAP_SHARED,
 			cap_fd, static_cast<off_t>(kCaptureWindowOffset));
-		close(cap_fd);
-		if (cap_map == MAP_FAILED)
+		if (cap_map == MAP_FAILED) {
+			close(cap_fd);
 			return {ErrorCode::io_failed, "failed to map capture slots", "capture"};
+		}
 		capture_view_ = cap_map;
+
+		direct_view_ = mmap(nullptr, kDirectBytes, PROT_READ, MAP_SHARED, cap_fd,
+			static_cast<off_t>(kDirectBegin));
+		close(cap_fd);
+		if (direct_view_ == MAP_FAILED) {
+			direct_view_ = nullptr;
+			Close();
+			return {ErrorCode::io_failed, "failed to map direct frames", "capture"};
+		}
 
 		int scan_fd = -1;
 		error = hardware_.ShareMenuWindow(&scan_fd);
@@ -440,6 +494,7 @@ public:
 			mapping->scanout_slots[i] = reinterpret_cast<std::uint32_t*>(
 				scan_bytes + static_cast<std::size_t>(i) * kScanoutSlotBytes);
 		}
+		mapping->direct_frames = static_cast<const volatile std::uint32_t*>(direct_view_);
 		presenter_suppressed_ = true;
 		error = hardware_.SetCpuHdmiPresenterSuppressed(true);
 		if (!error.ok()) {
@@ -467,6 +522,10 @@ public:
 		if (capture_view_) {
 			(void)munmap(capture_view_, kCaptureViewBytes);
 			capture_view_ = nullptr;
+		}
+		if (direct_view_) {
+			(void)munmap(direct_view_, kDirectBytes);
+			direct_view_ = nullptr;
 		}
 #endif
 	}
@@ -506,6 +565,7 @@ private:
 	Hardware& hardware_;
 #if defined(__linux__)
 	void* capture_view_ = nullptr;
+	void* direct_view_ = nullptr;
 	void* scanout_view_ = nullptr;
 	bool presenter_suppressed_ = false;
 #endif
@@ -1231,6 +1291,20 @@ void CpuHdmiScaler::FillCroppedBlack(std::uint32_t* dst)
 	if (!dst) return;
 	const std::size_t count = static_cast<std::size_t>(kPictureWidth) * kPictureHeight;
 	for (std::size_t i = 0; i < count; ++i) dst[i] = kOpaqueAlphaMask;
+}
+
+void CpuHdmiScaler::CopyFullFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+	std::uint32_t* dst, const CpuHdmiOverlayView* overlay)
+{
+	for (unsigned y = 0; y < kOutHeight; ++y) {
+		LoadCaptureRow(src + static_cast<std::size_t>(y) * src_stride_words, out_row_scratch_, kOutWidth);
+		std::uint32_t* dst_row = dst + static_cast<std::size_t>(y) * kOutStrideWords;
+		if (OverlayOnCanvasRow(overlay, y, kOutWidth))
+			CompositeOverlayRowAndStore(out_row_scratch_,
+				overlay->pixels + static_cast<std::size_t>(y) * overlay->stride_words, dst_row, kOutWidth);
+		else
+			WriteOverlayOverBlackRow(out_row_scratch_, dst_row, kOutWidth);
+	}
 }
 
 void CpuHdmiScaler::ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
@@ -2163,11 +2237,8 @@ void DisplayFrameRgb24(const std::uint32_t* pixels, bool cropped, std::string* o
 bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta& frame,
 	std::string* out)
 {
-	const volatile std::uint32_t* slot = mapping.capture_slots[frame.slot_index];
 	const volatile std::uint32_t* trailer = mapping.capture_trailers[frame.slot_index];
-	if (!slot || !trailer || frame.width == 0 || frame.width > CpuHdmiScaler::kMaxSourceWidth ||
-		frame.height == 0 || frame.height > CpuHdmiScaler::kMaxSourceHeight)
-		return false;
+	if (!frame.pixels || !trailer) return false;
 
 	const std::uint32_t seq_before = LoadTrailerSequence(trailer);
 	if (seq_before != frame.sequence) return false;
@@ -2177,15 +2248,14 @@ bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta
 		return false;
 
 	alignas(64) std::uint32_t palette[256]{};
-	alignas(64) std::uint32_t row_buf[CpuHdmiScaler::kMaxSourceWidth]{};
-	const unsigned src_stride = CaptureStrideWordsForFormat(frame.format);
+	alignas(64) std::uint32_t row_buf[CpuHdmiScaler::kOutWidth]{};
 	if (frame.format == CpuHdmiCaptureFormat::index8) {
-		LoadCapturePalette(slot, palette);
+		LoadCapturePalette(frame.pixels, palette);
 	}
 
 	out->resize(static_cast<std::size_t>(frame.width) * frame.height * 3u);
 	for (unsigned y = 0; y < frame.height; ++y) {
-		const volatile std::uint32_t* src_row = slot + static_cast<std::size_t>(y) * src_stride;
+		const volatile std::uint32_t* src_row = frame.pixels + static_cast<std::size_t>(y) * frame.stride_words;
 		char* dst = &(*out)[static_cast<std::size_t>(y) * frame.width * 3u];
 		switch (frame.format) {
 		case CpuHdmiCaptureFormat::index8: {
@@ -2228,6 +2298,7 @@ bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta
 			break;
 		}
 		case CpuHdmiCaptureFormat::bgrx8888:
+		case CpuHdmiCaptureFormat::direct:
 		default: {
 			LoadCaptureRow(src_row, row_buf, frame.width);
 			for (unsigned x = 0; x < frame.width; ++x) {
@@ -2498,6 +2569,8 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	if (nds) scaler.SetPictureWidth(Picture().w);
 	auto follow_picture_shape = [&]() {
 		if (nds) return;
+		// After a direct frame, the core's shape counts again.
+		if (picture_width_.load() != scaler.PictureWidth()) picture_width_.store(scaler.PictureWidth());
 		const std::uint64_t now = NowNs();
 		if (last_shape_ns != 0 && now - last_shape_ns < kShapePollNs) return;
 		last_shape_ns = now;
@@ -2562,7 +2635,8 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 						raw_frame.width = kNdsWidth;
 						raw_frame.height = 2 * kNdsHeight;
 						raw_frame.stride = kNdsWidth * 3;
-					} else if (rotation != CpuHdmiRotation::none && !auto_batch.empty()) {
+					} else if (rotation != CpuHdmiRotation::none && raw_meta.format != CpuHdmiCaptureFormat::direct &&
+						!auto_batch.empty()) {
 						TurnFrameRgb24(rotation, &raw_frame);
 					}
 					FulfillWaiters(auto_batch, raw_frame);
@@ -2727,12 +2801,15 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		}
 		const std::uint64_t cap_seen_ns = NowNs();
 
-		follow_picture_shape();
-		whole_frame = request.mode == CpuHdmiDeliveryMode::frame || rotation != CpuHdmiRotation::none;
+		// A direct frame is complete, and already has the output's size.
+		const bool direct = frame.format == CpuHdmiCaptureFormat::direct;
+		if (direct) picture_width_.store(CpuHdmiScaler::kOutWidth);
+		else follow_picture_shape();
+		whole_frame = direct || request.mode == CpuHdmiDeliveryMode::frame || rotation != CpuHdmiRotation::none;
 		if (whole_frame && frame.in_progress) continue;
 		bool use_crop = false;
 		const Error crop_err = ensure_crop_armed(
-			active_overlay == nullptr && scaler.FitsCrop(), &use_crop);
+			active_overlay == nullptr && !direct && scaler.FitsCrop(), &use_crop);
 		if (!crop_err.ok()) {
 			failure_message = crop_err.message;
 			break;
@@ -2766,11 +2843,11 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		const unsigned dst_stride =
 			use_crop ? CpuHdmiScaler::kPictureWidth : CpuHdmiScaler::kOutStrideWords;
 		const bool need_pillarboxes =
-			!use_crop && scaler.FitsCrop() && (slot_pillarbox_version[target_slot] != pillarbox_version);
+			!use_crop && !direct && scaler.FitsCrop() && (slot_pillarbox_version[target_slot] != pillarbox_version);
 		// A cropped or 1280-wide picture leaves this slot without pillarboxes.
 		const std::uint64_t drawn_pillarbox_version =
-			(!use_crop && scaler.FitsCrop()) ? pillarbox_version : 0;
-		const unsigned cap_stride = CaptureStrideWordsForFormat(frame.format);
+			(!use_crop && !direct && scaler.FitsCrop()) ? pillarbox_version : 0;
+		const unsigned cap_stride = frame.stride_words;
 		if (frame.format == CpuHdmiCaptureFormat::index8) {
 			if (overlay_only_refresh) {
 				std::memcpy(frame_palette, last_frame_palette, sizeof(frame_palette));
@@ -2782,7 +2859,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		const std::uint32_t* active_palette =
 			(frame.format == CpuHdmiCaptureFormat::index8) ? frame_palette : nullptr;
 
-		const volatile std::uint32_t* picture_src = mapping.capture_slots[frame.slot_index];
+		const volatile std::uint32_t* picture_src = frame.pixels;
 		unsigned picture_stride = cap_stride, picture_w = frame.width, picture_h = frame.height;
 		CpuHdmiCaptureFormat picture_format = frame.format;
 		if (nds) {
@@ -2802,7 +2879,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 						arranged.data() + (y + kNdsHeight / 2) * picture_stride, picture_stride);
 			}
 			picture_src = arranged.data();
-		} else if (rotation != CpuHdmiRotation::none) {
+		} else if (!direct && rotation != CpuHdmiRotation::none) {
 			scaler.RotateFrame(picture_src, cap_stride, frame.width, frame.height, frame.format,
 				active_palette, rotation, &arranged);
 			picture_src = arranged.data();
@@ -2838,7 +2915,13 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		};
 
 		if (whole_frame) {
-			scale_band_maybe_dual(0u, CpuHdmiScaler::kPictureHeight);
+			if (direct) {
+				scaler.CopyFullFrame(frame.pixels, frame.stride_words,
+					mapping.scanout_slots[target_slot], active_overlay);
+				WindowWriteFence();
+			} else {
+				scale_band_maybe_dual(0u, CpuHdmiScaler::kPictureHeight);
+			}
 
 			const volatile std::uint32_t* frame_trailer =
 				mapping.capture_trailers[frame.slot_index];
@@ -3065,12 +3148,12 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				const std::uint64_t scale_s0 = NowNs();
 				if (chosen_b >= 0 && helper.Active()) {
 					BeamStripeState& st_b = plan[static_cast<unsigned>(chosen_b)];
-					helper.Dispatch(mapping.capture_slots[frame.slot_index],
+					helper.Dispatch(frame.pixels,
 						cap_stride, frame.width, frame.height,
 						request.scale, request.crt, mapping.scanout_slots[target_slot],
 						dst_stride, st_b.oy_begin, st_b.oy_end, need_pillarboxes,
 						frame.sequence, active_overlay, frame.format, active_palette);
-					scaler.ScaleBandEx(mapping.capture_slots[frame.slot_index],
+					scaler.ScaleBandEx(frame.pixels,
 						cap_stride, frame.width, frame.height,
 						request.scale, request.crt, mapping.scanout_slots[target_slot],
 						dst_stride, st_a.oy_begin, st_a.oy_end, need_pillarboxes,

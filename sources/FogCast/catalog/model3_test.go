@@ -16,14 +16,16 @@ import (
 func TestIsModel3Set(t *testing.T) {
 	for _, okName := range []string{
 		"vf3.zip", "VF3TB.ZIP", "vf3.zip#vf3tb", "bassdx.zip", "bassdx.zip#getbassur", "getbass.zip",
-		"vs2.zip#vs215", "vs2.zip#vs215o", "vs298.zip#vs29815", "vs2v991.zip#vs29915", "vs215.zip",
+		"vs2.zip", "vs2.zip#vs215", "vs2.zip#vs215o", "vs298.zip", "vs298.zip#vs29815",
+		"vs2v991.zip", "vs2v991.zip#vs299", "vs2v991.zip#vs299a", "vs2v991.zip#vs299j", "vs2v991.zip#vs29915", "vs215.zip",
 		"scud.zip", "scud.zip#scudau", "scud.zip#scuddx", "scud.zip#scudplus", "scud.zip#scudplusa", "lemans24.zip",
+		"lostwsga.zip", "lostwsga.zip#lostwsgp",
 	} {
 		if !IsModel3Set(okName) {
 			t.Errorf("IsModel3Set(%q) = false, want true", okName)
 		}
 	}
-	for _, badName := range []string{"vf3.bin", "daytona2.zip", "vs2.zip", "vs298.zip", "vs2v991.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815", "scud.zip#vf3tb"} {
+	for _, badName := range []string{"vf3.bin", "daytona2.zip", "von2.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815", "scud.zip#vf3tb"} {
 		if IsModel3Set(badName) {
 			t.Errorf("IsModel3Set(%q) = true, want false", badName)
 		}
@@ -242,10 +244,65 @@ func TestModel3MergedStep15VS2ScanAndOpen(t *testing.T) {
 	for _, g := range games {
 		byPath[g.RelativePath] = g
 	}
-	// Unsupported Step 2.0 parent archives must NOT be listed themselves.
-	for _, badParent := range []string{"vs2.zip", "vs298.zip", "vs2v991.zip"} {
+	// Step 2.0/2.1 parents vs2.zip, vs298.zip, and vs2v991.zip are now supported; 64 MiB-VROM parents must NOT be listed.
+	for _, badParent := range []string{"daytona2.zip", "von2.zip"} {
 		if g, ok := byPath[badParent]; ok {
 			t.Fatalf("unsupported parent %s should not be scanned: %+v", badParent, g)
+		}
+	}
+	if g, ok := byPath["vs2.zip"]; !ok || g.Kind != SourceKindRaw || g.State != SourceStateAvailable {
+		t.Fatalf("missing/invalid vs2.zip: %+v (ok=%v)", g, ok)
+	}
+	vs2Img, err := OpenModel3(ctx, romDir, "vs2.zip")
+	if err != nil {
+		t.Fatalf("OpenModel3(vs2.zip): %v", err)
+	}
+	vs2HdrBuf := make([]byte, model3.HeaderSize)
+	_, vs2ReadErr := io.ReadFull(vs2Img, vs2HdrBuf)
+	_ = vs2Img.Close()
+	if vs2ReadErr != nil {
+		t.Fatalf("read header vs2.zip: %v", vs2ReadErr)
+	}
+	vs2Hdr, err := model3.ParseHeader(vs2HdrBuf)
+	if err != nil {
+		t.Fatalf("ParseHeader(vs2.zip): %v", err)
+	}
+	if vs2Hdr.Stepping != model3.Stepping20 || vs2Hdr.EncryptionKey != 0 || vs2Hdr.InputMode != model3.InputModeSoccer {
+		t.Fatalf("vs2.zip header = (step=%d, key=0x%08x, mode=%d), want Step 2.0 unencrypted Soccer", vs2Hdr.Stepping, vs2Hdr.EncryptionKey, vs2Hdr.InputMode)
+	}
+	encCases := []struct {
+		relPath string
+		step    uint32
+		key     uint32
+	}{
+		{"vs298.zip", model3.Stepping20, 0x29234e96},
+		{"vs2v991.zip", model3.Stepping21, 0x29222ac8},
+		{"vs2v991.zip#vs299", model3.Stepping21, 0x29222ac8},
+		{"vs2v991.zip#vs299a", model3.Stepping21, 0x29222ac8},
+		{"vs2v991.zip#vs299j", model3.Stepping21, 0x29222ac8},
+	}
+	for _, tc := range encCases {
+		g, ok := byPath[tc.relPath]
+		if !ok || g.Kind != SourceKindRaw || g.State != SourceStateAvailable {
+			t.Fatalf("missing/invalid %s: %+v (ok=%v)", tc.relPath, g, ok)
+		}
+		img, err := OpenModel3(ctx, romDir, tc.relPath)
+		if err != nil {
+			t.Fatalf("OpenModel3(%s): %v", tc.relPath, err)
+		}
+		hdrBuf := make([]byte, model3.HeaderSize)
+		_, readErr := io.ReadFull(img, hdrBuf)
+		_ = img.Close()
+		if readErr != nil {
+			t.Fatalf("read header %s: %v", tc.relPath, readErr)
+		}
+		hdr, err := model3.ParseHeader(hdrBuf)
+		if err != nil {
+			t.Fatalf("ParseHeader(%s): %v", tc.relPath, err)
+		}
+		if hdr.Stepping != tc.step || hdr.EncryptionKey != tc.key || hdr.InputMode != model3.InputModeSoccer {
+			t.Fatalf("%s header = (step=%d, key=0x%08x, mode=%d), want (step=%d, key=0x%08x, Soccer)",
+				tc.relPath, hdr.Stepping, hdr.EncryptionKey, hdr.InputMode, tc.step, tc.key)
 		}
 	}
 	for _, relPath := range []string{"vs2.zip#vs215", "vs2.zip#vs215o", "vs298.zip#vs29815", "vs2v991.zip#vs29915"} {
@@ -331,6 +388,52 @@ func TestModel3MergedStep15RacingScanAndOpen(t *testing.T) {
 		}
 		if hdr.Stepping != model3.Stepping15 || hdr.InputMode != tc.mode || hdr.InitSysP1 != tc.initP1 || hdr.InitAdcLo != model3.VehicleInitAdcLo {
 			t.Fatalf("%s header = (step=%d, mode=%d, p1=0x%08x, adcLo=0x%08x)", tc.relPath, hdr.Stepping, hdr.InputMode, hdr.InitSysP1, hdr.InitAdcLo)
+		}
+	}
+}
+
+func TestModel3MergedStep15LostWorldScanAndOpen(t *testing.T) {
+	romDir := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms"
+	if _, err := os.Stat(filepath.Join(romDir, "lostwsga.zip")); err != nil {
+		t.Skipf("real ROM lostwsga.zip absent: %v", err)
+	}
+	ctx := context.Background()
+	store := openScannerStore(t)
+	root := Root{ID: "m3-lostworld", System: protocol.Model3Platform, Path: romDir}
+	if _, err := (Scanner{Store: store, Platforms: DefaultPlatforms()}).Scan(ctx, []Root{root}); err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil {
+		t.Fatalf("Games: %v", err)
+	}
+	byPath := map[string]Game{}
+	for _, g := range games {
+		byPath[g.RelativePath] = g
+	}
+	for _, relPath := range []string{"lostwsga.zip", "lostwsga.zip#lostwsgp"} {
+		g, ok := byPath[relPath]
+		if !ok || g.Kind != SourceKindRaw || g.State != SourceStateAvailable {
+			t.Fatalf("missing/invalid %s: %+v (ok=%v)", relPath, g, ok)
+		}
+		img, err := OpenModel3(ctx, romDir, relPath)
+		if err != nil {
+			t.Fatalf("OpenModel3(%s): %v", relPath, err)
+		}
+		hdrBuf := make([]byte, model3.HeaderSize)
+		_, readErr := io.ReadFull(img, hdrBuf)
+		_ = img.Close()
+		if readErr != nil {
+			t.Fatalf("read header %s: %v", relPath, readErr)
+		}
+		hdr, err := model3.ParseHeader(hdrBuf)
+		if err != nil {
+			t.Fatalf("ParseHeader(%s): %v", relPath, err)
+		}
+		if hdr.Stepping != model3.Stepping15 || hdr.InputMode != model3.InputModeAnalogGun ||
+			hdr.InitSysP1 != model3.AnalogGunInitSysP1 || hdr.InitAdcLo != model3.AnalogGunInitAdcLo {
+			t.Fatalf("%s header = (step=%d, mode=%d, p1=0x%08x, adcLo=0x%08x)",
+				relPath, hdr.Stepping, hdr.InputMode, hdr.InitSysP1, hdr.InitAdcLo)
 		}
 	}
 }

@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
 )
 
 const (
@@ -67,6 +69,7 @@ type TapePickerSnapshot struct {
 	Busy         bool
 	Hint         string
 	Medium       string // artwork for the particular drive under the cursor
+	DriveLabel   string
 	Device       string // catalog model and optional drive name
 	KeyboardHint string
 }
@@ -141,7 +144,7 @@ func listTapePickerDir(p *hostclient.SessionCorePackage, unit uint8, path string
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		if !admitSessionUnitMedia(p, unit, name, info.Size()) {
+		if !listsSessionUnitFile(p, unit, name, info.Size()) {
 			continue
 		}
 		files = append(files, TapePickerRow{
@@ -273,7 +276,7 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 			title = tapePickerTitle + " · " + hostclient.LiveMediaUnitLabel(u)
 		}
 	}
-	var medium, device string
+	var medium, device, driveLabel string
 	keys := ""
 	hint := tapePickerHint(a.affinity.current.Kind)
 	if a.mediaControlsDirect {
@@ -282,6 +285,10 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 	if a.mediaControlsDirect && a.roomOverlayLocked() && samePlayHIDSession(a.session, a.tapePickerSession) {
 		if u, ok := sessionMediaUnit(a.session.CorePackage, unit); ok {
 			medium = mediumArt(u.Interface)
+			if medium == "" {
+				_, drive := desktopSlot(a.machineArtLocked(), u.Unit, u.Interface)
+				medium, driveLabel = drive.medium, drive.label
+			}
 			if medium != "" {
 				current = currentUnitMediaLabel(a.session, unit)
 				core := a.overlayCoreLocked()
@@ -305,6 +312,7 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 	}
 	return TapePickerSnapshot{
 		Medium:       medium,
+		DriveLabel:   driveLabel,
 		Device:       device,
 		KeyboardHint: keys,
 		Open:         true,
@@ -355,8 +363,8 @@ func (a *App) sessionLiveMediaOfferedLocked() bool {
 	return a.session.State == "active" && hostclient.RemovableMediaCapable(a.session.CorePackage) && a.liveControlsOfferedLocked()
 }
 
-func (a *App) colecoCartridgeOfferedLocked() bool {
-	return a.session.State == "active" && a.colecoSessionLocked() && a.liveControlsOfferedLocked() &&
+func (a *App) cartridgeSwapOfferedLocked() bool {
+	return a.session.State == "active" && a.liveControlsOfferedLocked() &&
 		hostclient.CartridgeSwapCapable(a.session.CorePackage)
 }
 
@@ -371,6 +379,21 @@ func admitSessionUnitMedia(p *hostclient.SessionCorePackage, unit uint8, name st
 		return hostclient.AdmitCartridge(p, name, size)
 	}
 	return hostclient.AdmitUnitMedia(p, unit, name, size)
+}
+
+// listsSessionUnitFile is a file the selector shows for unit: one it can use,
+// or a zip that may hold one.
+func listsSessionUnitFile(p *hostclient.SessionCorePackage, unit uint8, name string, size int64) bool {
+	return admitSessionUnitMedia(p, unit, name, size) || opensSessionUnitZip(p, unit, name) && size <= storage.MaxFileBytes
+}
+
+// opensSessionUnitZip reports a zip for a disk drive or a cassette deck.
+func opensSessionUnitZip(p *hostclient.SessionCorePackage, unit uint8, name string) bool {
+	if !romfiles.IsZIP(name) || hostclient.CartridgeSwapCapable(p) {
+		return false
+	}
+	u, ok := sessionMediaUnit(p, unit)
+	return ok && u.Interface != protocol.AtapiCdInterface()
 }
 
 func sessionUnitMediaAdmissionError(p *hostclient.SessionCorePackage, unit uint8) *protocol.APIError {
@@ -434,7 +457,7 @@ func (a *App) openTapePickerUnitLocked(unit uint8, directUnit bool) {
 			return
 		}
 	}
-	a.beginColecoCartridgeControlsLocked()
+	a.beginCartridgeControlsLocked()
 	a.releasePlayHIDLocked()
 	a.suppressHeldPlayKeysLocked()
 	a.closeFirmwarePickerLocked()

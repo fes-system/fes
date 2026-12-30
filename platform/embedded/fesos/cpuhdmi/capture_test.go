@@ -4,6 +4,7 @@ package cpuhdmi
 import (
 	"context"
 	"errors"
+	"image"
 	"testing"
 	"time"
 	"unsafe"
@@ -359,5 +360,111 @@ func TestCaptureFrameDisplaySequenceMatchesPublishedFrame(t *testing.T) {
 				t.Fatalf("expected pixel 112233 at x=%d, got %x", PictureLeft, disp.RGB24[centerOff:centerOff+3])
 			}
 		})
+	}
+}
+
+func TestNDSStackedCaptureAndPictureRect(t *testing.T) {
+	// Verify config normalization enforces frame+nearest+crtNone+stripes=1.
+	cfg := Config{Mode: ModeBeam, Scale: ScaleBilinear, CRT: CRTFull, Stripes: 8, NDSLayout: NDSLayoutStacked}.normalized()
+	if cfg.Mode != ModeFrame || cfg.Scale != ScaleNearest || cfg.CRT != CRTNone || cfg.Stripes != 1 {
+		t.Fatalf("normalized NDS config = %+v", cfg)
+	}
+
+	// Verify stackNDSPanelsRGB24 splits 512x192 into stacked 256x384.
+	raw := CapturedFrame{
+		Source:        "raw",
+		CaptureFormat: "fv56",
+		Width:         2 * NDSWidth,
+		Height:        NDSHeight,
+		Stride:        2 * NDSWidth * 3,
+		Sequence:      7,
+		RGB24:         make([]byte, 2*NDSWidth*NDSHeight*3),
+	}
+	for y := 0; y < NDSHeight; y++ {
+		topOff := y * int(raw.Stride)
+		raw.RGB24[topOff], raw.RGB24[topOff+1], raw.RGB24[topOff+2] = 0xAA, 0x11, 0x22
+		botOff := topOff + NDSWidth*3
+		raw.RGB24[botOff], raw.RGB24[botOff+1], raw.RGB24[botOff+2] = 0x33, 0xBB, 0xCC
+	}
+	stacked := stackNDSPanelsRGB24(raw)
+	if stacked.Width != NDSWidth || stacked.Height != 2*NDSHeight || stacked.Stride != NDSWidth*3 || stacked.Sequence != 7 {
+		t.Fatalf("stacked meta mismatch: %+v", stacked)
+	}
+	if stacked.RGB24[0] != 0xAA || stacked.RGB24[1] != 0x11 || stacked.RGB24[2] != 0x22 {
+		t.Fatalf("top panel origin mismatch: %x", stacked.RGB24[:3])
+	}
+	botStart := NDSHeight * NDSWidth * 3
+	if stacked.RGB24[botStart] != 0x33 || stacked.RGB24[botStart+1] != 0xBB || stacked.RGB24[botStart+2] != 0xCC {
+		t.Fatalf("bottom panel origin mismatch: %x", stacked.RGB24[botStart:botStart+3])
+	}
+
+	var w Worker
+	if got := w.Picture(); got.Dx() != PictureWidth || got.Dy() != PictureHeight {
+		t.Fatalf("default Picture() = %v", got)
+	}
+	w.ndsLayout.Store(uint32(NDSLayoutStacked))
+	if got := w.Picture(); got.Min.X != 400 || got.Min.Y != 0 || got.Max.X != 880 || got.Max.Y != 720 {
+		t.Fatalf("stacked Picture() = %v", got)
+	}
+	w.ndsLayout.Store(uint32(NDSLayoutSideBySide))
+	if got := w.Picture(); got.Min.X != 160 || got.Min.Y != 180 || got.Max.X != 1120 || got.Max.Y != 540 {
+		t.Fatalf("side-by-side Picture() = %v", got)
+	}
+
+	// Verify Scaler.ScaleBand with synthetic maskView (Pixels: 0) masks side strips
+	// to opaque black and places top (red) above bottom (blue) inside x=400..879.
+	const srcStride = NDSWidth / 2
+	srcWords := make([]uint32, srcStride*2*NDSHeight)
+	const red565 = uint32(0xF800)
+	const blue565 = uint32(0x001F)
+	for y := 0; y < 2*NDSHeight; y++ {
+		px := red565
+		if y >= NDSHeight {
+			px = blue565
+		}
+		word := px | (px << 16)
+		for x := 0; x < srcStride; x++ {
+			srcWords[y*srcStride+x] = word
+		}
+	}
+	dst := make([]uint32, OutWidth*OutHeight)
+	srcPtr := unsafe.Pointer(&srcWords[0])
+	dstPtr := unsafe.Pointer(&dst[0])
+	smp.RegisterCpuHdmiHostBuffer(srcPtr, uintptr(len(srcWords))*4)
+	defer smp.UnregisterCpuHdmiHostBuffer(srcPtr)
+	smp.RegisterCpuHdmiHostBuffer(dstPtr, uintptr(len(dst))*4)
+	defer smp.UnregisterCpuHdmiHostBuffer(dstPtr)
+
+	scaler := NewScaler(nil)
+	defer scaler.Close()
+	maskView := OverlayView{Picture: image.Rect(400, 0, 880, 720)}
+	if err := scaler.ScaleBand(
+		uintptr(srcPtr), srcStride, NDSWidth, 2*NDSHeight,
+		ScaleNearest, CRTNone, FormatRGB565, nil,
+		uintptr(dstPtr), OutWidth, PictureLeft,
+		0, PictureHeight, true, &maskView,
+	); err != nil {
+		t.Fatalf("ScaleBand(stacked NDS): %v", err)
+	}
+	for _, x := range []int{160, 399, 880, 1119} {
+		for _, y := range []int{0, 180, 360, 719} {
+			if px := dst[y*OutWidth+x] & 0x00FFFFFF; px != 0 {
+				t.Fatalf("side strip (%d,%d) = %#06x want black", x, y, px)
+			}
+		}
+	}
+	for _, x := range []int{400, 640, 879} {
+		for _, y := range []int{0, 180, 359} {
+			px := dst[y*OutWidth+x]
+			if r, b := (px>>16)&0xFF, px&0xFF; r < 0xF0 || b > 0x0F {
+				t.Fatalf("top panel (%d,%d) = %#08x want red", x, y, px)
+			}
+		}
+		for _, y := range []int{360, 540, 719} {
+			px := dst[y*OutWidth+x]
+			if r, b := (px>>16)&0xFF, px&0xFF; b < 0xF0 || r > 0x0F {
+				t.Fatalf("bottom panel (%d,%d) = %#08x want blue", x, y, px)
+			}
+		}
 	}
 }

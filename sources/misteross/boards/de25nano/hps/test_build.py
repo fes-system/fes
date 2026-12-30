@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -30,6 +31,7 @@ HPS = "hps_subsys/ip/hps_subsys/agilex_hps.ip"
 EMIF = "hps_subsys/ip/qsys_top/emif_io96b_hps.ip"
 BOOT = "software/u-boot/spl/u-boot-spl-dtb.hex"
 PLL = "ip/pll.ip"
+ADAPTER = "hps_subsys/ip/hps_subsys/f2sdram_adapter.ip"
 
 def parameter(name, value):
     return (f'<ipxact:parameter parameterId="{name}" type="string">'
@@ -58,19 +60,6 @@ def component_xml(root_parameters, nested_parameters=None):
 
 def vendor_files():
     return {
-        "golden_top.qsf": ('set_global_assignment -name DEVICE A5EB013BB23BE4SCS\n' +
-            ''.join(f'set_location_assignment PIN_{pin} -to LED[{index}]\n'
-                    f'set_instance_assignment -name IO_STANDARD "1.1-V" -to LED[{index}]\n'
-                    for index, pin in ((0, "DF35"), (1, "DJ32"), (2, "DN22"), (7, "DP30")))).encode(),
-        "qsys_top.qsys": b'<system name="qsys_top"/>\n',
-        "hps_subsys/hps_subsys.qsys": b'<system name="hps_subsys"/>\n',
-        "peripheral_subsys/peripheral_subsys.qsys": (
-            '<system xmlns:ip="' + IP + '"><ip:addressSpace><ip:name>pb_cpu_0.m0</ip:name><ip:segments>' +
-            ''.join(f'<ip:segment><ip:name>{name}</ip:name><ip:addressOffset>{hex(base)}</ip:addressOffset>'
-                    f'<ip:range>{hex(span)}</ip:range></ip:segment>' for name, base, span in
-                    (("sysid.control_slave", 0x10000, 8), ("button_pio.s1", 0x10060, 16),
-                     ("dipsw_pio.s1", 0x10070, 16), ("led_pio.s1", 0x10080, 16))) +
-            '</ip:segments></ip:addressSpace></system>').encode(),
         "ghrd_timing.sdc": (
             b'# 50MHz board input clock, 150MHz for EMIF refclk\n'
             b'create_clock -name MAIN_CLOCK -period 20 [get_ports CLOCK2_50]\n'
@@ -83,6 +72,25 @@ def vendor_files():
             b'set_false_path -from * -to [get_ports {LEDR[*]}]\n'
             b'set_false_path -from fpga_reset_n_debounced -to {soc_inst|rst_controller_*|altera_reset_synchronizer_int_chain[1]}\n'),
         "jtag.sdc": b'# Retained vendor JTAG timing contract.\n',
+        BOOT: b'00112233445566778899aabbccddeeff\n',
+        "software/hps_debug/hps_wipe.s": b'// Retained vendor boot/debug source.\n',
+        "custom_ip/f2sdram_adapter/f2sdram_adapter_hw.tcl": b'# Retained custom IP description.\n',
+        "custom_ip/f2sdram_adapter/f2sdram_adapter.sv": b'module f2sdram_adapter; endmodule\n',
+    }
+
+
+def system_files():
+    """What create.tcl makes, reduced to what the builder reads."""
+    return {
+        "qsys_top.qsys": b'<system name="qsys_top"/>\n',
+        "hps_subsys/hps_subsys.qsys": b'<system name="hps_subsys"/>\n',
+        "peripheral_subsys/peripheral_subsys.qsys": (
+            '<system xmlns:ip="' + IP + '"><ip:addressSpace><ip:name>pb_cpu_0.m0</ip:name><ip:segments>' +
+            ''.join(f'<ip:segment><ip:name>{name}</ip:name><ip:addressOffset>{hex(base)}</ip:addressOffset>'
+                    f'<ip:range>{hex(span)}</ip:range></ip:segment>' for name, base, span in
+                    (("sysid.control_slave", 0x10000, 8), ("button_pio.s1", 0x10060, 16),
+                     ("dipsw_pio.s1", 0x10070, 16), ("led_pio.s1", 0x10080, 16))) +
+            '</ip:segments></ip:addressSpace></system>').encode(),
         HPS: component_xml((("device", BUILD.DEVICE), ("H2F_Width", "128"),
                             ("LWH2F_Width", "32"))),
         PLL: component_xml((("gui_reference_clock_frequency", "50.0"),
@@ -91,11 +99,15 @@ def vendor_files():
             ("PHY_REFCLK_FREQ_MHZ", "166.6666"),
             ("PHY_REFCLK_FREQ_MHZ_AUTOSET_EN", "false"),
             ("MEM_CHANNEL_CS_WIDTH", "1"))),
-        BOOT: b'00112233445566778899aabbccddeeff\n',
-        "software/hps_debug/hps_wipe.s": b'// Retained vendor boot/debug source.\n',
-        "custom_ip/f2sdram_adapter/f2sdram_adapter_hw.tcl": b'# Retained custom IP description.\n',
-        "custom_ip/f2sdram_adapter/f2sdram_adapter.sv": b'module f2sdram_adapter; endmodule\n',
+        ADAPTER: component_xml((("DATA_WIDTH", "256"),)),
     }
+
+
+def write_systems(project, changed=None):
+    for name, data in {**system_files(), **(changed or {})}.items():
+        path = Path(project) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
 
 
 def handoff_tree():
@@ -230,15 +242,17 @@ class HpsBuildTests(unittest.TestCase):
         # Model source edits or a checkout advancing after the driver captures
         # its revision. Neither the lock, offset, script nor RTL may come from it.
         for name in ("fes_de25_mailbox.v", "generated/fes_de25_mailbox.vh",
-                     "integrate.tcl", "vendor.lock.toml", "golden_top.v", "fes_de25_top_reset.v", "fes_de25_top.sdc",
+                     "integrate.tcl", "vendor.lock.toml", "golden_top.v", "golden_top.qsf", "fes_de25_top_reset.v", "fes_de25_top.sdc",
                      "fes_de25_ddr_probe.v", "fes_de25_ddr_probe_hw.tcl", "generated/fes_de25_ddr_probe.vh"):
             (hps / name).write_text("later working-tree input; must never be selected\n")
         output = self.root / "frozen-project"
         with mock.patch.object(BUILD, "ROOT", repository), mock.patch.object(BUILD, "HERE", hps):
             BUILD.prepare_project(archive, output, revision)
         for name, data in original.items():
-            folder = output / "project" / ("" if name == "golden_top.v" else "fes_mailbox")
-            self.assertEqual((folder / name).read_bytes(), data, name)
+            folder = output / "project" / ("" if name in BUILD.PROJECT_FILES else "fes_mailbox")
+            actual = (folder / name).read_bytes()
+            # The build adds its own settings to the project file.
+            self.assertEqual(actual[:len(data)] if name == "golden_top.qsf" else actual, data, name)
         inputs = json.loads((output / "inputs.json").read_text())
         self.assertEqual(inputs["fes_revision"], revision)
         self.assertEqual(inputs["source_classification"], "committed")
@@ -309,11 +323,13 @@ class HpsBuildTests(unittest.TestCase):
         self.assertNotIn("fes_revision", inputs)
 
     def test_extracts_locked_sources_and_excludes_cached_generation(self):
-        # golden_top.v is ours; the vendor's may not be passed on.
+        # golden_top.v and golden_top.qsf are ours. Platform Designer makes the systems' HDL again.
         excluded = (
             "output_files/stale.v", "dni/stale.qsys", "db/stale.ip",
             "incremental_db/stale.v", "greybox_tmp/stale.v", "ip/core/synth/stale.v",
             "ip/core/core.sopcinfo", "hps_subsys/hps_subsys.qsys.legacy", "golden_top.v",
+            "qsys_top.qsys", "jtag_subsys/jtag_subsys.qsys", HPS, EMIF, PLL,
+            "golden_top.qsf", "hps_subsys/hps_subsys/synth/hps_subsys.v", "jtag_subsys/jtag_subsys/jtag_subsys_bb.v",
         )
         archive, selected, files = self.archive(extras=tuple(
             (name, b"do not import cached compiler bytes", stat.S_IFREG | 0o644)
@@ -349,7 +365,7 @@ class HpsBuildTests(unittest.TestCase):
             ("linked.v", stat.S_IFLNK | 0o777),
             ("pipe.v", stat.S_IFIFO | 0o600),
             ("socket.v", stat.S_IFSOCK | 0o600),
-            ("golden_top.qsf", stat.S_IFREG | 0o644),
+            ("jtag.sdc", stat.S_IFREG | 0o644),
         )
         for index, (name, mode) in enumerate(cases):
             with self.subTest(member=name):
@@ -359,15 +375,15 @@ class HpsBuildTests(unittest.TestCase):
         self.assertFalse((self.root / "escaped.v").exists())
 
     def test_missing_required_vendor_input_is_rejected(self):
-        archive, selected, _ = self.archive(missing=("hps_subsys/hps_subsys.qsys",))
-        with self.assertRaisesRegex(ValueError, "missing hps_subsys/hps_subsys.qsys"):
+        archive, selected, _ = self.archive(missing=("custom_ip/f2sdram_adapter/f2sdram_adapter_hw.tcl",))
+        with self.assertRaisesRegex(ValueError, "missing custom_ip/f2sdram_adapter/f2sdram_adapter_hw.tcl"):
             BUILD.extract_vendor(archive, self.root / "missing", selected)
 
     def test_preparation_preserves_hps_boot_bytes_and_refuses_existing_outputs(self):
         archive, selected, files = self.archive()
         output = self.prepare(archive, selected)
         project = output / "project"
-        for name in (HPS, EMIF, PLL, BOOT, "software/hps_debug/hps_wipe.s", "jtag.sdc"):
+        for name in (BOOT, "software/hps_debug/hps_wipe.s", "jtag.sdc"):
             self.assertEqual((project / name).read_bytes(), files[name], name)
         vendor = json.loads((output / "vendor-inputs.json").read_text())
         for name, data in files.items():
@@ -409,7 +425,7 @@ class HpsBuildTests(unittest.TestCase):
         top = (project / "golden_top.v").read_bytes()
         self.assertEqual(top, (HERE / "golden_top.v").read_bytes())
         self.assertNotIn("golden_top.v", json.loads((output / "vendor-inputs.json").read_text())["source_sha256"])
-        for name in ("qsys_top.qsys", "peripheral_subsys/peripheral_subsys.qsys", HPS, EMIF, PLL, BOOT):
+        for name in (BOOT, "jtag.sdc"):
             self.assertEqual((project / name).read_bytes(), files[name], name)
         qsf = (project / "golden_top.qsf").read_text()
         self.assertIn("VERILOG_FILE fes_mailbox/fes_de25_top_reset.v", qsf)
@@ -425,40 +441,104 @@ class HpsBuildTests(unittest.TestCase):
                            ".emif_hps_emif_ref_clk_0_clk (LPDDR4A_REFCLK_p)", "negedge top_reset_n"):
             self.assertEqual(top.count(connection), 1, connection)
 
-    def test_changed_pll_led_or_duplicate_clock_contract_fails_closed(self):
-        original = vendor_files()
-        cases = (
-            {PLL: original[PLL].replace(b">50.0<", b">48.0<")},
-            {PLL: original[PLL].replace(b">100.0<", b">125.0<")},
-            {PLL: original[PLL].replace(b">true<", b">false<")},
-            {"golden_top.qsf": original["golden_top.qsf"].replace(b"PIN_DF35", b"PIN_AB1")},
-            {"golden_top.qsf": original["golden_top.qsf"].replace(b'"1.1-V"', b'"1.2-V"')},
-            {"ghrd_timing.sdc": original["ghrd_timing.sdc"].replace(b"-name MAIN_CLOCK", b"-name OTHER_CLOCK")},
-        )
-        for index, changed in enumerate(cases):
-            with self.subTest(change=index):
-                archive, selected, _ = self.archive(changed=changed)
-                with self.assertRaisesRegex(ValueError, "contract changed"):
-                    self.prepare(archive, selected, self.root / ("contract-change-" + str(index)))
+    def test_changed_duplicate_clock_contract_fails_closed(self):
+        original = vendor_files()["ghrd_timing.sdc"]
+        archive, selected, _ = self.archive(changed={
+            "ghrd_timing.sdc": original.replace(b"-name MAIN_CLOCK", b"-name OTHER_CLOCK")})
+        with self.assertRaisesRegex(ValueError, "contract changed"):
+            self.prepare(archive, selected)
 
-    def test_changed_nested_emif_reference_frequency_is_rejected(self):
-        original = vendor_files()
-        for index, value in enumerate((original[EMIF].replace(b">166.6666<", b">200.0<"),
-                                       original[EMIF].replace(b">false<", b">true<"))):
+    def create(self, output, changed=None):
+        """Run create_systems with files in place of what qsys-script makes."""
+        def script(argv, directory, log, env=None):
+            self.assertIn("--script=fes_mailbox/create.tcl", argv)
+            write_systems(directory, changed)
+
+        with mock.patch.object(BUILD, "run_logged", side_effect=script):
+            BUILD.create_systems(output / "project", Path("qsys-script"))
+
+    def test_systems_come_from_our_script_only(self):
+        archive, selected, _ = self.archive()
+        output = self.prepare(archive, selected)
+        project = output / "project"
+        self.assertEqual([path for path in project.rglob("*") if path.suffix in (".qsys", ".ip")], [])
+        self.assertEqual((project / "fes_mailbox/create.tcl").read_bytes(), (HERE / "create.tcl").read_bytes())
+        self.create(output)
+        with self.assertRaisesRegex(ValueError, "already has"):
+            self.create(output)
+
+    def test_our_script_makes_every_system_and_ip_file_of_the_project(self):
+        script = (HERE / "create.tcl").read_text().replace("$periph_ip", "ip/peripheral_subsys")
+        made, folder = {"ip/pll.ip"}, ""
+        script = script.replace("$jtag_ip/$master.ip", "$master.ip").replace("$jtag_ip", "ip/jtag_subsys")
+        for line in script.splitlines():
+            if match := re.match(r"start_system (\S+)", line):
+                made.add(match[1])
+                folder = match[1].rpartition("/")[0]
+            elif match := re.match(r"component \S+ (ip/\S+\.ip)", line):
+                name = match[1].replace("$translator", "ace5lite_cache_coherency_translator_0")
+                made.add((folder + "/" if folder else "") + name)
+        for master in re.search(r"foreach master \{([^}]+)\}", script)[1].split():
+            made.add(f"jtag_subsys/ip/jtag_subsys/{master}.ip")
+        listed = re.findall(r"^set_global_assignment -name (?:QSYS_FILE|IP_FILE) (\S+)$",
+                            (HERE / "golden_top.qsf").read_text(), re.M)
+        self.assertEqual(sorted(made), sorted(listed))
+
+    def test_changed_device_or_led_pin_in_our_project_file_fails_closed(self):
+        archive, selected, _ = self.archive()
+        sources = BUILD.fes_sources()
+        for index, (before, after, message) in enumerate((
+                (b"A5EB013BB23BE4SCS", b"A5EB013BB23BE4SR1", "device differs"),
+                (b"PIN_DF35 -to LED[0]", b"PIN_AB1 -to LED[0]", "LED pin contract changed"),
+                (b'"1.1-V" -to LED[7]', b'"1.2-V" -to LED[7]', "LED pin contract changed"))):
+            changed = {**sources, "golden_top.qsf": sources["golden_top.qsf"].replace(before, after)}
+            changed["vendor.lock.toml"] = b""
+            self.assertNotEqual(changed["golden_top.qsf"], sources["golden_top.qsf"])
+            with self.subTest(change=before), mock.patch.object(BUILD, "fes_sources", return_value=changed), \
+                    mock.patch.object(BUILD, "lock", return_value=selected), \
+                    self.assertRaisesRegex(ValueError, message):
+                BUILD.prepare_project(archive, self.root / ("project-change-" + str(index)))
+
+    def test_our_project_file_places_every_port_of_our_top(self):
+        text = (HERE / "golden_top.qsf").read_text()
+        location = re.findall(r'^set_location_assignment PIN_(\w+) -to (\S+)$', text, re.M)
+        standard = re.findall(r'^set_instance_assignment -name IO_STANDARD "[^"]+" -to (\S+)$', text, re.M)
+        ports = [port for _, port in location]
+        self.assertEqual(len({pin for pin, _ in location}), len(location))
+        self.assertEqual(sorted(set(ports)), sorted(ports))
+        self.assertEqual(sorted(standard), sorted(ports))
+        top = (HERE / "golden_top.v").read_text()
+        for name in {re.sub(r"\[\d+\]$", "", port) for port in ports}:
+            self.assertRegex(top, r"\b" + name + r"\b")
+
+    def test_created_clocks_that_differ_from_the_constraints_are_rejected(self):
+        original = system_files()
+        for index, (name, before, after, message) in enumerate((
+                (PLL, b">50.0<", b">48.0<", "clock contract"),
+                (PLL, b">100.0<", b">125.0<", "clock contract"),
+                (PLL, b">true<", b">false<", "clock contract"),
+                (EMIF, b">166.6666<", b">200.0<", "reference frequency"),
+                (EMIF, b">false<", b">true<", "reference frequency"))):
             with self.subTest(change=index):
-                archive, selected, _ = self.archive(changed={EMIF: value})
-                with self.assertRaisesRegex(ValueError, "reference frequency changed"):
-                    self.prepare(archive, selected, self.root / ("changed-" + str(index)))
+                archive, selected, _ = self.archive()
+                output = self.prepare(archive, selected, self.root / ("clock-" + str(index)))
+                changed = original[name].replace(before, after)
+                self.assertNotEqual(changed, original[name])
+                with self.assertRaisesRegex(ValueError, message):
+                    self.create(output, {name: changed})
+                self.assertFalse((output / "systems.json").exists())
 
     def test_parameter_inventory_includes_packaged_emif_ddr_settings(self):
         archive, selected, _ = self.archive()
         output = self.prepare(archive, selected)
-        inventory = BUILD.module_parameters(output / "project" / EMIF)
+        self.create(output)
+        recorded = BUILD.created_hps_parameters(output)
+        self.assertEqual(set(recorded), {HPS, ADAPTER, EMIF})
+        inventory = recorded[EMIF]
+        self.assertEqual(inventory, BUILD.module_parameters(output / "project" / EMIF))
         self.assertEqual(inventory["SYSINFO_DEVICE"], BUILD.DEVICE)
         self.assertEqual(inventory["submodule/emif_0_lpddr4/MEM_CHANNEL_CS_WIDTH"], "1")
         self.assertEqual(inventory["submodule/emif_0_lpddr4/PHY_REFCLK_FREQ_MHZ"], "166.6666")
-        recorded = json.loads((output / "inputs.json").read_text())
-        self.assertEqual(recorded["vendor_hps_emif_parameters"][EMIF], inventory)
 
     def scanout_handoff(self):
         tree = handoff_tree()
@@ -665,6 +745,8 @@ class HpsBuildTests(unittest.TestCase):
                     # Only the parameter-review gate is under test. No fake
                     # Quartus result or successful compiler evidence is emitted.
                     Path(log).write_text("test-injected parameter mutation\n")
+                    if "--script=fes_mailbox/create.tcl" in argv:
+                        write_systems(directory)
                     if "--generate_project_ip_files" in argv:
                         path = Path(directory) / name
                         tree = ET.parse(path)
@@ -695,6 +777,8 @@ class HpsBuildTests(unittest.TestCase):
 
                 def injected_generation(argv, directory, log, env=None):
                     Path(log).write_text("test parameter/boot review stage\n")
+                    if "--script=fes_mailbox/create.tcl" in argv:
+                        write_systems(directory)
                     if "--generate_project_ip_files" in argv:
                         self.write_handoff(Path(directory))
                         if mutate_boot:

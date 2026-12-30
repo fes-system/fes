@@ -3,7 +3,7 @@
 from hashlib import sha256
 import re
 import shutil
-from zipfile import ZipFile
+import xml.etree.ElementTree as ET
 
 
 POLICY = "aica-dry-i2s-stereo-v1"
@@ -15,29 +15,34 @@ STATUS = ("pcm_overrun", "rate_underflow", "rate_overflow")
 PCM = {"pcm_reset": ("output", ""), "pcm_valid": ("output", ""), "pcm_overrun": ("output", ""),
        "pcm_left": ("output", "[15:0]"), "pcm_right": ("output", "[15:0]")}
 HDMI_CONFIG = "fes_de25_scanout_hdmi_config.v"
-VENDOR_PLL = "Demonstration/FPGA/HDMI_ASx4/av_pll.ip"
+# The 12.288 MHz audio clock that ../ip/ip_files.tcl makes, as canonical XML:
+# Quartus sometimes swaps the file's two namespace declarations.
+PLL_SHA256 = "08b685f472b01669f845eb52db61848880419630fd0317ae1aa2b5855e9f6444"
 
 
-def pll_bytes(archive, display):
-    with ZipFile(archive) as source:
-        if source.namelist().count(VENDOR_PLL) != 1:
-            raise ValueError("missing or duplicate Terasic audio PLL")
-        pll = source.read(VENDOR_PLL)
-    parameters = display.pll_parameters(pll)
+def pll_digest(path):
+    try:
+        return sha256(ET.canonicalize(from_file=path).encode()).hexdigest()
+    except ET.ParseError:
+        return None
+
+
+def check_pll(path, display):
+    """The made audio PLL is the reviewed one."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("missing or linked audio PLL")
+    parameters = display.pll_parameters(path.read_bytes())
     expected = {"gui_reference_clock_frequency": "50.0", "gui_number_of_clocks": "1",
                 "gui_output_clock_frequency0": "12.288", "gui_use_locked": "true", "gui_use_coreclk": "false",
                 "gui_phase_shift0": "0.0", "gui_duty_cycle0": "50.0",
-                "system_info_device_component": "A5EB013BB23BE4SR1"}
+                "system_info_device_component": "A5EB013BB23BE4SCS"}
     if any(parameters.get(key) != value for key, value in expected.items()):
-        raise ValueError("Terasic audio PLL contract changed")
-    device = b"<ipxact:value>A5EB013BB23BE4SR1</ipxact:value>"
-    if pll.count(device) != 2:
-        raise ValueError("Terasic audio PLL retarget metadata changed")
-    return pll.replace(device, b"<ipxact:value>A5EB013BB23BE4SCS</ipxact:value>")
+        raise ValueError("audio PLL contract changed")
+    if pll_digest(path) != PLL_SHA256:
+        raise ValueError("audio PLL differs from its reviewed settings")
 
 
-def stage(directory, archive, display, here, shared_rtl):
-    (directory / "av_pll.ip").write_bytes(pll_bytes(archive, display))
+def stage(directory, here, shared_rtl):
     for name in RTL:
         shutil.copyfile((shared_rtl if name == "fes_audio_i2s.v" else here) / name, directory / name)
 

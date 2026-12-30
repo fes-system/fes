@@ -11,6 +11,8 @@
 #include "native/artifacts.hpp"
 #include "native/atapi_cd.hpp"
 #include "native/mpu401_tsf.hpp"
+#include "native/pc386_net.hpp"
+#include "native/pc386_net_service.hpp"
 #include "native/pc386_serial_service.hpp"
 #include "native/sha256.hpp"
 #include "native/core_driver.hpp"
@@ -219,12 +221,6 @@ bool HasSessionDisplay(const CoreDescriptor& descriptor) {
    interface.required&&interface.major==1&&interface.minor==0)return true;
  return false;
 }
-bool HasNativeVideoSocket(const CoreDescriptor& descriptor)
-{
-	for (const auto& interface : descriptor.interfaces)
-		if (interface.id == "fes.fabric.video.native-pixels") return true;
-	return false;
-}
 } // namespace
 
 #if defined(MISTER_RUNTIME_TESTING)
@@ -417,7 +413,8 @@ InputRecipe Model3GamepadRecipe(std::uint32_t input_mode)
 	recipe.analog_stick = (input_mode == generated::FesDe25Model3LoaderInputModeBass ||
 		input_mode == generated::FesDe25Model3LoaderInputModeBassUpright ||
 		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShift4 ||
-		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShiftUpDown);
+		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShiftUpDown ||
+		input_mode == generated::FesDe25Model3LoaderInputModeAnalogGun);
 	return recipe;
 }
 
@@ -466,6 +463,7 @@ public:
 	MediaDiskRecord save_memory_record_;
 	Pc386MidiConfig launch_midi_;
 	std::unique_ptr<Mpu401Sink> launch_midi_sink_;
+	Pc386NetConfig launch_net_;
 	Pc386SerialConfig launch_serial_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
 	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
@@ -498,6 +496,8 @@ NativeHardware::~NativeHardware()
 	SetFaultSink(nullptr);
 	StopSerialService();
 	ForgetPc386Cd();
+	StopMpu401Service();
+	StopNetService();
 	ForgetAtaDisk();
 	if (input_open_) (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	// The driver is owned by the production adapter and outlives this
@@ -1082,6 +1082,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			}
 			StopAtapiCdService();
 			StopMpu401Service();
+			StopNetService();
 			StopSerialService();
 			if (early.error.ok()) {
 				early.error = ReleaseHpsWindow(operation, system, core, true, deadline);
@@ -1101,6 +1102,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			// Retire it before the menu can reap the allocation.
 			StopAtapiCdService();
 			StopMpu401Service();
+			StopNetService();
 			StopSerialService();
 			const Error released = ReleaseHpsWindow(operation, system, core);
 			if (!released.ok()) {
@@ -1137,6 +1139,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		log_.Write({operation, system, core, "driver_quiesce", driver.error});
 		StopAtapiCdService();
 		StopMpu401Service();
+		StopNetService();
 		StopSerialService();
 		if (driver.error.ok()) {
 			driver.error = ReleaseHpsWindow(operation, system, core, true, deadline);
@@ -1178,9 +1181,6 @@ Error NativeHardware::AdmitCorePackageInternal(const std::string& directory,
 		(!for_composition || !fpga_.SupportsStaticComposition()))
 		error = {ErrorCode::unsupported_programming_profile,
 			"static startup requires an owned two-image composition backend", "admission"};
-	if (error.ok() && HasNativeVideoSocket(opened.descriptor) && !for_composition)
-		error = {ErrorCode::unsupported_interface,
-			"native video shell requires a video parts composition", "admission"};
 	if (error.ok() && RequiresHpsDdr(opened.descriptor) && !HpsDdrAvailable())
 		error = BootHpsDdrLayoutError();
 	if (error.ok() && HasSessionDisplay(opened.descriptor) && (!menu_display_ || !menu_window_))
@@ -1761,7 +1761,6 @@ Capabilities NativeHardware::capabilities() const
 		application.major = generated::FesApplicationABIMajor;
 		application.minor = generated::FesApplicationABIMinor;
 		application.interfaces = {
-			{"fes.expansion.coleco-bus", 1, 0},
 			{generated::FesApplicationInterfaceAudioPcmS16Stereo48kID, 1, 0},
 			{generated::FesApplicationInterfaceGamepadID, 1, 0},
 			{generated::FesApplicationInterfaceGamepadPortsID, 1, 0},
@@ -2896,6 +2895,8 @@ void NativeHardware::ReportPc386Floppies(std::vector<MediaUnitCapability>* units
 		unit.interface = {generated::FesComputerInterfaceMediaPcFloppyID,
 			generated::FesComputerInterfaceMediaPcFloppyMajor,
 			generated::FesComputerInterfaceMediaPcFloppyMinor};
+		// Raw tracks are the declared interface's business: the limits stay an
+		// ADF's, which older software knows.
 		unit.min_bytes = driver->PcFloppyAdf() ? kAdfFloppyBytes : generated::FesComputerPcFloppyMinBytes;
 		unit.max_bytes = driver->PcFloppyAdf() ? kAdfFloppyBytes : generated::FesComputerPcFloppyMaxBytes;
 		unit.chunk_bytes = generated::FesComputerPcFloppySectorBytes;
@@ -3043,16 +3044,18 @@ namespace {
 // The formats fes.media.pc-floppy admits, and which of pc386's drives reads
 // each: A: is a 3.5" 1.44M drive, B: a 5.25" 1.2M one (docs/design/
 // pc386-removable-media.md, D11). A machine that declares
-// fes.media.pc-floppy-adf reads Amiga disks in both drives and nothing else.
+// fes.media.pc-floppy-adf reads Amiga disks in both drives and nothing else,
+// and with fes.media.pc-floppy-tracks images of raw tracks too.
 struct Pc386FloppyFormat { std::uint32_t bytes; std::uint16_t cylinders, heads, sectors; std::uint8_t drives; };
-constexpr std::uint8_t kDriveA = 1, kDriveB = 2, kDrivesAdf = 4;
+constexpr std::uint8_t kDriveA = 1, kDriveB = 2, kDrivesAdf = 4, kDrivesTracks = 8;
 const Pc386FloppyFormat kPc386FloppyFormats[] = {
 	{163840, 40, 1, 8, kDriveB}, {184320, 40, 1, 9, kDriveB}, {327680, 40, 2, 8, kDriveB},
 	{368640, 40, 2, 9, kDriveB}, {737280, 80, 2, 9, kDriveA}, {901120, 80, 2, 11, kDrivesAdf}, {1228800, 80, 2, 15, kDriveB},
-	{1474560, 80, 2, 18, kDriveA}, {1720320, 80, 2, 21, kDriveA}, {2949120, 80, 2, 36, 0}};
+	{1474560, 80, 2, 18, kDriveA}, {1720320, 80, 2, 21, kDriveA}, {2752512, 84, 2, 32, kDrivesTracks},
+	{2949120, 80, 2, 36, 0}};
 // The format of an image this machine's drive reads, or none.
-const Pc386FloppyFormat* Pc386FloppyFormatFor(std::uint32_t bytes, std::uint8_t unit, bool adf) {
-	const std::uint8_t drive = adf ? kDrivesAdf :
+const Pc386FloppyFormat* Pc386FloppyFormatFor(std::uint32_t bytes, std::uint8_t unit, bool adf, bool tracks) {
+	const std::uint8_t drive = adf ? kDrivesAdf | (tracks ? kDrivesTracks : 0) :
 		unit == generated::FesComputerPcFloppyUnitA ? kDriveA : kDriveB;
 	for (const auto& format : kPc386FloppyFormats)
 		if (format.bytes == bytes && (format.drives & drive)) return &format;
@@ -3092,7 +3095,7 @@ Error NativeHardware::InsertPc386ReadOnlyFloppy(std::uint8_t unit, const std::st
 {
 	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
 	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
-	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf());
+	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf(), driver->PcFloppyTracks());
 	if (!format)
 		return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "request"};
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
@@ -3153,7 +3156,8 @@ Error NativeHardware::PreparePc386Floppies(AdmittedCorePackage* package,
 	for (const auto& floppy : floppies) {
 		const std::uint8_t unit = floppy.binding.unit;
 		if ((unit != generated::FesComputerPcFloppyUnitA && unit != generated::FesComputerPcFloppyUnitB) ||
-			!Pc386FloppyFormatFor(floppy.size, unit, De25Declares(descriptor, kDe25PcFloppyAdfInterfaceID)))
+			!Pc386FloppyFormatFor(floppy.size, unit, De25Declares(descriptor, kDe25PcFloppyAdfInterfaceID),
+				De25Declares(descriptor, kDe25PcFloppyTracksInterfaceID)))
 			return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "admission"};
 		const MediaDataIdentity identity{descriptor.core.id, floppy.binding.game_id, floppy.binding.base_media_id,
 			kPc386FloppyNamespaceUnit};
@@ -3207,7 +3211,7 @@ Error NativeHardware::InsertPc386Floppy(std::uint8_t unit, const std::string& pa
 {
 	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
 	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
-	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf());
+	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf(), driver->PcFloppyTracks());
 	if (!format)
 		return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "request"};
 	MediaDataIdentity identity{active_context_.descriptor->core.id, binding.game_id, binding.base_media_id,
@@ -3426,6 +3430,14 @@ void NativeHardware::StopSerialService()
 	}
 }
 
+void NativeHardware::StopNetService()
+{
+	if (net_service_) {
+		net_service_->Stop();
+		net_service_.reset();
+	}
+}
+
 Error StartMpu401WithSink(DiskWindow* disk_window, LogSink& log,
 	std::unique_ptr<Mpu401Service>& mpu401_service, const Pc386MidiConfig& midi,
 	std::unique_ptr<Mpu401Sink> prepared_sink)
@@ -3507,6 +3519,30 @@ Error NativeHardware::PreparePc386Serial(AdmittedCorePackage* package, const Pc3
 Error NativeHardware::StartPc386Mpu401(const Pc386MidiConfig& midi)
 {
 	return StartMpu401WithSink(disk_window_, log_, mpu401_service_, midi, nullptr);
+}
+
+namespace {
+constexpr char kPc386NetInterfaceID[] = "fes.fabric.pc386-net";
+bool DeclaresPc386NetInterface(const CoreDescriptor& descriptor)
+{
+	return std::any_of(descriptor.interfaces.begin(), descriptor.interfaces.end(),
+		[](const CoreInterface& i) { return i.id == kPc386NetInterfaceID && i.major == 1; });
+}
+} // namespace
+
+Error NativeHardware::PreparePc386Net(AdmittedCorePackage* package, const Pc386NetConfig& net)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	std::string err;
+	if (!ValidatePc386NetConfig(net, &err)) {
+		return {ErrorCode::invalid_request, err, "admission"};
+	}
+	if (!net.mode.empty() && net.mode != "off" && !DeclaresPc386NetInterface(admitted->opened_.descriptor)) {
+		return {ErrorCode::unsupported_interface, "package declares no fes.fabric.pc386-net 1.x", "admission"};
+	}
+	admitted->launch_net_ = net;
+	return {};
 }
 
 void NativeHardware::ForgetPc386Cd()
@@ -4147,11 +4183,6 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		 admitted->profile_ != ProgrammingProfile::de25_linux_static_computer_v1))
 		return {{ErrorCode::unsupported_programming_profile,
 			"static startup requires the enabled owned two-image backend", "admission"},false,""};
-	if (HasNativeVideoSocket(admitted->opened_.descriptor) &&
-		(!admitted->composition_ ||
-		admitted->composition_->info.layout != "fes.coleco-native-video.parts/1"))
-		return {{ErrorCode::unsupported_interface,
-			"native video shell requires a video parts composition", "admission"}, false, ""};
  const bool menu=HasMenu(admitted->opened_.descriptor);
  const bool session_display=HasSessionDisplay(admitted->opened_.descriptor);
  const bool dreamcast_window=HasDe25DreamcastWindow(admitted->opened_.descriptor);
@@ -4424,6 +4455,16 @@ HardwareResult NativeHardware::LoadCoreInternal(
 				identified.observed_core, "pc386_serial", error});
 			if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
 			serial_service_ = std::move(svc);
+		}
+		if (!admitted->launch_net_.mode.empty() && admitted->launch_net_.mode != "off" &&
+			DeclaresPc386NetInterface(admitted->opened_.descriptor)) {
+			StopNetService();
+			std::unique_ptr<Pc386NetService> svc(new Pc386NetService);
+			error = svc->Start(disk_window_, admitted->launch_net_);
+			log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+				identified.observed_core, "pc386_net", error});
+			if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+			net_service_ = std::move(svc);
 		}
 	}
 	if (admitted->dreamcast_) {
@@ -4787,6 +4828,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		log_.Write({"start", "", "", "driver_quiesce", driver.error});
 		StopAtapiCdService();
 		StopMpu401Service();
+		StopNetService();
 		StopSerialService();
 		if (driver.error.ok()) {
 			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
@@ -4801,6 +4843,7 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		// The idle image replaces a window machine as a core does.
 		StopAtapiCdService();
 		StopMpu401Service();
+		StopNetService();
 		StopSerialService();
 		const Error blocked = ReleaseHpsWindow("start", "", "");
 		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};

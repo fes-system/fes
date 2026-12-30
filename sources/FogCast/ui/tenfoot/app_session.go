@@ -79,9 +79,6 @@ func (a *App) startGameLocked(game hostclient.Game, plan launchPlan) {
 		return
 	}
 	if a.launch.Phase == "launching" || a.sessionStopOfferedLocked() || a.developmentLoadingLocked() {
-		if a.session.State == "active" && a.colecoSessionLocked() && a.roomDuringPlay {
-			a.status = colecoCartridgeSessionStatus
-		}
 		return
 	}
 	// Firmware import and other catalog blocks do not claim the kit.
@@ -211,7 +208,7 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 			a.launch.Phase = "error"
 			a.launchLeaseRefusal = false
 			a.launch.Message = "package selection failed: " + err.Error()
-			a.launch.ErrorMessage = err.Error()
+			a.launch.setErrorFrom(err)
 			return
 		}
 		a.mu.Lock()
@@ -244,7 +241,7 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 		a.launch.Phase = "error"
 		a.launchLeaseRefusal = false
 		a.launch.Message = "launch failed: " + err.Error()
-		a.launch.ErrorMessage = err.Error()
+		a.launch.setErrorFrom(err)
 		if msg := strings.TrimSpace(result.ErrorMessage); msg != "" {
 			// The host's own words, without "host API 400 CODE: ".
 			a.launch.HTTPStatus = result.HTTPStatus
@@ -598,4 +595,24 @@ func (a *App) knownGameLocked(id string) (hostclient.Game, bool) {
 		return hostclient.Game{}, false
 	}
 	return a.room.CachedGame(id)
+}
+
+// hostWords is the host's own message when the host refused the request,
+// without "host API 400 CODE: ", else err's text.
+func hostWords(err error) string {
+	var hostErr *hostclient.HTTPStatusError
+	if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
+		return strings.TrimSpace(hostErr.Message)
+	}
+	return err.Error()
+}
+
+// setErrorFrom puts err in the launch box, in hostWords.
+func (l *LaunchSnapshot) setErrorFrom(err error) {
+	l.ErrorMessage = hostWords(err)
+	var hostErr *hostclient.HTTPStatusError
+	if errors.As(err, &hostErr) && strings.TrimSpace(hostErr.Message) != "" {
+		l.HTTPStatus = hostErr.StatusCode
+		l.ErrorCode = hostErr.Code
+	}
 }
