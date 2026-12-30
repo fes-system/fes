@@ -296,9 +296,13 @@ func holdShift(app *App) {
 func TestShiftF12PutsInTheNextDisk(t *testing.T) {
 	h, app := startTapeSet(t, hostclient.SetMedia{MediaID: strings.Repeat("2", 64), MediaName: "Game (Tape 2 of 2).tap"})
 	holdShift(app)
-	for i, want := range []string{"Tape 2 of 2", "Tape 1 of 2"} {
-		app.HandlePlayHIDScancode("f12", hidKeyboardF12, true, time.Now())
-		app.HandlePlayHIDScancode("f12", hidKeyboardF12, false, time.Now())
+	for i, want := range []string{"Tape 2 of 2", "Tape 1 of 2", "Tape 2 of 2"} {
+		if i < 2 {
+			app.HandlePlayHIDScancode("f12", hidKeyboardF12, true, time.Now())
+			app.HandlePlayHIDScancode("f12", hidKeyboardF12, false, time.Now())
+		} else { // FesOS sends the command
+			app.Press(CommandFromKey("shift-f12"), time.Now())
+		}
 		waitFor(t, app, want, func(Snapshot) bool {
 			app.mu.Lock()
 			defer app.mu.Unlock()

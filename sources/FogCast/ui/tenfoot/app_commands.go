@@ -48,6 +48,12 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		a.beginSessionDisplayLocked(a.sessionReturnDisplayLocked(), false)
 		return
 	}
+	if cmd == CmdNextDisk {
+		if a.nextSessionDiskLocked(true) {
+			return
+		}
+		cmd = CmdHome
+	}
 	if a.guestKeyboard.Machine != "" {
 		a.handleGuestKeyboardLocked(cmd)
 		return

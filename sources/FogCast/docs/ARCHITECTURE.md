@@ -6651,7 +6651,8 @@ whose title has a set takes the disk after the one in it, after the last one
 the first again. It uses the media picker's own change (`putSetDisk`). With
 the surround shown, a notice over the machine picture names the disk for four
 seconds; with it off the change is silent. A title without a set opens the
-menu as F12 does. Neither key reaches the core.
+menu as F12 does. Neither key reaches the core. FesOS, which reads the keyboard
+itself, sends the same `CmdNextDisk`.
 
 For an active host session with no available playing room, F12
 stops the session and releases the kit lease. Ctrl+Home takes the same Stop
