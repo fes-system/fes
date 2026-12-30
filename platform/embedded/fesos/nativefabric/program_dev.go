@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/atapicd"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
@@ -131,10 +132,14 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 		Gamepad:            gamepad,
 	}
 	if id.ABI == runtimeadmission.DE25MisterShellABIID && hasProtocolInterface(ifaces, protocol.MediaStreamInterface().ID) {
+		maxBytes := uint32(protocol.MaxMediaStreamBytes + protocol.MaxMisterBootOverheadBytes)
+		if id.CoreID == protocol.MisterPsxCore || id.CoreID == protocol.MisterMegaCDCore {
+			maxBytes = uint32(protocol.PceCDMaxBytes)
+		}
 		cps.MediaStream = &protocol.MediaStreamCapability{
 			Interface:  protocol.MediaStreamInterface(),
 			MinBytes:   1,
-			MaxBytes:   uint32(protocol.MaxMediaStreamBytes + protocol.MaxMisterBootOverheadBytes),
+			MaxBytes:   maxBytes,
 			ChunkBytes: 512,
 		}
 	}
@@ -905,15 +910,10 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
+	releaseBulk := t.service.BeginBulkTransfer()
+	defer releaseBulk()
 	if !binding.Valid() || (binding.GameID != "" && !binding.Stream) || size < 1 {
 		return t.Status(), protocol.DevelopmentMediaRequestError()
-	}
-	if size > maxDevAtapiCdRAMBytes {
-		return t.Status(), &protocol.APIError{
-			Code:    protocol.CodeCacheFull,
-			Message: fmt.Sprintf("development media upload %d bytes exceeds %d MiB RAM limit", size, maxDevAtapiCdRAMBytes>>20),
-			Phase:   "request",
-		}
 	}
 	st := t.Status()
 	if !binding.Matches(st) {
@@ -924,6 +924,27 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	}
 	if !binding.AcceptsSize(st, size) {
 		return st, protocol.DevelopmentMediaRequestError()
+	}
+
+	coreID := st.CorePackage.CoreID
+	if binding.Stream && coreID == protocol.MisterPsxCore {
+		return t.loadStreamedOpticalDisc(ctx, size, r, binding, true)
+	}
+	if binding.Stream && coreID == protocol.MisterMegaCDCore {
+		if binding.Extension == "32x" {
+			return t.loadStreamed32XCartridge(ctx, size, r, binding)
+		}
+		if strings.HasPrefix(binding.GameID, string(protocol.MegaCDPlatform)+"-") || binding.Staged || size > maxDevAtapiCdRAMBytes {
+			return t.loadStreamedOpticalDisc(ctx, size, r, binding, false)
+		}
+	}
+
+	if size > maxDevAtapiCdRAMBytes {
+		return st, &protocol.APIError{
+			Code:    protocol.CodeCacheFull,
+			Message: fmt.Sprintf("development media upload %d bytes exceeds %d MiB RAM limit", size, maxDevAtapiCdRAMBytes>>20),
+			Phase:   "request",
+		}
 	}
 	data, err := readExactMedia(ctx, size, r)
 	if err != nil {
@@ -957,6 +978,126 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 			return t.service.LoadMisterShellMedia(ctx, t.backend.session, data)
 		}
 		return t.service.loadMisterShellMedia(ctx, t.backend.session, cartridge, binding)
+	}); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+		}
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) loadStreamedOpticalDisc(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding, psx bool) (protocol.Status, *protocol.APIError) {
+	if binding.GameID == "" || binding.BaseMediaID == "" {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "optical disc launch requires a bound library game", Phase: "request"}
+	}
+	store, unlock, storeErr := t.lockLibraryStore()
+	if storeErr != nil {
+		return t.Status(), storeErr
+	}
+	var ra io.ReaderAt
+	var closer io.Closer
+	var err error
+	if binding.Staged {
+		ra, closer, err = store.OpenStagedDiscImage(ctx, binding.BaseMediaID, size)
+	} else {
+		ra, closer, err = store.StageTempDiscStream(ctx, size, r)
+	}
+	unlock()
+	if err != nil {
+		if binding.Staged {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "game disc is not staged on the kit", Phase: "admission"}
+		}
+		return t.Status(), apiErrorFromStore(err, protocol.DiskImageStorageFullMessage)
+	}
+	magic := mistershell.MegaCdDiscMagic
+	biosBytes := mistershell.MegaCdBiosBytes
+	var boot *mistershell.RawCDBoot
+	if psx {
+		magic = mistershell.PsxDiscMagic
+		biosBytes = mistershell.PsxBiosBytes
+	} else {
+		p := t.service.state
+		p.viewMu.Lock()
+		desc := p.activeDesc
+		p.viewMu.Unlock()
+		boot = mistershell.MegaCdBoot(desc)
+	}
+	bios, disc, err := mistershell.OpenRawCD(ctx, magic, biosBytes, ra, closer, size, binding.BaseMediaID, boot)
+	if err != nil {
+		if binding.Staged && errors.Is(err, computer.ErrArgument) {
+			if st, unl, sErr := t.lockLibraryStore(); sErr == nil {
+				_ = st.RemoveStagedDiskImage(ctx, binding.BaseMediaID)
+				unl()
+			}
+		}
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+	}
+	tracks := disc.Tracks()
+	validTracks := len(tracks) > 0 && tracks[0].Data && (psx || tracks[0].Start == 0)
+	if !validTracks {
+		_ = disc.Close()
+		msg := "Sega CD requires a Mode 1 boot track at LBA zero"
+		if psx {
+			msg = "PSX requires a raw disc with a data track first"
+		}
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: msg, Phase: "request"}
+	}
+	cleanup := func() { _ = disc.Close() }
+	if err := t.backend.lockOperation(ctx); err != nil {
+		cleanup()
+		return t.Status(), apiBusyOrLockError(err)
+	}
+	defer t.backend.unlockAndPublish()
+
+	st := t.Status()
+	if !binding.Matches(st) {
+		cleanup()
+		return st, protocol.DevelopmentMediaIdentityError()
+	}
+	if err := t.backend.withInputPaused(ctx, func() error {
+		if psx {
+			return t.service.loadMisterPsxDisc(ctx, t.backend.session, bios, disc, binding, cleanup)
+		}
+		return t.service.loadMisterMegaCdDisc(ctx, t.backend.session, bios, disc, binding, cleanup)
+	}); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+		}
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) loadStreamed32XCartridge(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	if binding.GameID == "" || binding.BaseMediaID == "" || size > mistershell.Sega32XStreamBytes {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "32X requires a bound cartridge and its firmware slot", Phase: "request"}
+	}
+	p := t.service.state
+	p.viewMu.Lock()
+	desc := p.activeDesc
+	p.viewMu.Unlock()
+	if !mistershell.Is32XCartridgeDescriptor(desc) {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "32X requires a bound cartridge and its firmware slot", Phase: "request"}
+	}
+	data, err := readExactMedia(ctx, size, r)
+	if err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+	}
+	if _, _, err := mistershell.Validate32XCartridge(data, binding.BaseMediaID); err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+	}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
+	}
+	defer t.backend.unlockAndPublish()
+
+	st := t.Status()
+	if !binding.Matches(st) {
+		return st, protocol.DevelopmentMediaIdentityError()
+	}
+	if err := t.backend.withInputPaused(ctx, func() error {
+		return t.service.loadMister32XCartridge(ctx, t.backend.session, data, binding)
 	}); err != nil {
 		if errors.Is(err, computer.ErrArgument) {
 			return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}

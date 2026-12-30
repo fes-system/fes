@@ -308,6 +308,7 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 		valid = offset&3 == 0 && offset <= cg.FesMisterShellAudioCapPopOffset
 		writeAllowed = offset == cg.FesMisterShellControlOffset || offset == cg.FesMisterShellGpoOffset ||
 			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset ||
+			offset == cg.FesMisterShellFileDataOffset || offset == cg.FesMisterShellFileCommitOffset ||
 			offset == cg.FesMisterShellAudioCapCsrOffset
 	}
 	if c.retired || !valid || (write && !writeAllowed) {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -107,12 +108,14 @@ func newDevMux(
 		mux.Handle("POST /v1/library/media/records", h.authenticate(http.HandlerFunc(h.handleInspectMediaRecords)))
 		mux.Handle("POST /v1/library/media/record/export", h.authenticate(http.HandlerFunc(h.handleExportMediaRecord)))
 		mux.Handle("POST /v1/library/disk-images/probe", h.authenticate(http.HandlerFunc(h.handleDiskImageProbe)))
+		mux.Handle("POST /v1/library/disc-images/probe", h.authenticate(http.HandlerFunc(h.handleDiscImageProbe)))
 		mux.Handle("POST /v1/library/soundfonts/probe", h.authenticate(http.HandlerFunc(h.handleSoundFontProbe)))
 		if !readOnly {
 			mux.Handle("POST /v1/development/core", h.authenticate(http.HandlerFunc(h.handleLoadCore)))
 			mux.Handle("POST /v1/library/core/load", h.authenticate(http.HandlerFunc(h.handleLoadLibraryCore)))
 			mux.Handle("POST /v1/library/core/settings", h.authenticate(http.HandlerFunc(h.handleUpdateCoreSettings)))
 			mux.Handle("POST /v1/library/disk-images", h.authenticate(http.HandlerFunc(h.handleDiskImageStage)))
+			mux.Handle("POST /v1/library/disc-images", h.authenticate(http.HandlerFunc(h.handleDiscImageStage)))
 			mux.Handle("POST /v1/library/soundfonts", h.authenticate(http.HandlerFunc(h.handleSoundFontStage)))
 			mux.Handle("POST /v1/library/media/insert", h.authenticate(http.HandlerFunc(h.handleInsertLibraryMedia)))
 			mux.Handle("POST /v1/library/media/save", h.authenticate(http.HandlerFunc(h.handleSaveMedia)))
@@ -329,6 +332,7 @@ func (h *devHandler) handleDevelopmentMedia(w http.ResponseWriter, r *http.Reque
 	extendDevDeadlines(w, devUploadDeadline)
 	binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
 	limit := protocol.MaxDevelopmentMediaBytes
+	size := r.ContentLength
 	binding.Stream = r.URL.Path == "/v1/development/media-stream"
 	if binding.Stream {
 		games, bases := r.Header.Values(protocol.MediaGameHeader), r.Header.Values(protocol.MediaBaseHeader)
@@ -343,10 +347,16 @@ func (h *devHandler) handleDevelopmentMedia(w http.ResponseWriter, r *http.Reque
 			binding.Extension = extensions[0]
 			valid = valid && len(extensions) == 1 && binding.Extension != "" && binding.Valid()
 		}
+		if staged := r.Header.Values(protocol.StagedMediaHeader); len(staged) != 0 {
+			var err error
+			size, err = strconv.ParseInt(staged[0], 10, 64)
+			binding.Staged = true
+			valid = valid && len(staged) == 1 && err == nil && r.ContentLength == 0 && binding.Valid()
+		}
 		limit = binding.StreamTransportLimit()
 	}
 	if !valid || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
-		r.ContentLength < 1 || r.ContentLength > limit {
+		size < 1 || size > limit {
 		writeProtocolError(w, http.StatusBadRequest, protocol.DevelopmentMediaRequestError())
 		return
 	}
@@ -355,8 +365,11 @@ func (h *devHandler) handleDevelopmentMedia(w http.ResponseWriter, r *http.Reque
 		writeProtocolUnsupported(w)
 		return
 	}
+	if binding.Stream && !binding.Staged && size > protocol.MaxMediaStreamBytes {
+		extendDevDeadlines(w, diskImageUploadBudget(size))
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	status, apiErr := media.LoadDevelopmentMedia(r.Context(), r.ContentLength, r.Body, binding)
+	status, apiErr := media.LoadDevelopmentMedia(r.Context(), size, r.Body, binding)
 	if apiErr != nil {
 		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 		return

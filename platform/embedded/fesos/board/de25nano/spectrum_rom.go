@@ -112,6 +112,7 @@ func (p *misterShellBatchPort) Write32(offset, value uint32) error {
 	switch offset {
 	case g.FesMisterShellControlOffset, g.FesMisterShellGpoOffset,
 		g.FesMisterShellDisplayOffset, g.FesMisterShellFaultOffset,
+		g.FesMisterShellFileDataOffset, g.FesMisterShellFileCommitOffset,
 		g.FesMisterShellAudioCapCsrOffset:
 		store32(spectrumROMBase+uintptr(offset), value)
 		return nil

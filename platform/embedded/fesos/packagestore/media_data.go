@@ -23,6 +23,8 @@ const (
 	LayoutPc386Floppy   = "fes.pc386-floppy.image"
 	LayoutZx81Tape      = "fes.zx81-tape.image"
 	LayoutSaveMemory    = "fes.save-memory.image"
+	LayoutPsxMemcard    = "mister.psx.memcard"
+	LayoutMegaCdBram    = "mister.megacd.bram"
 
 	magicAtariSt = "FESDISK1"
 	magicC64     = "FESD6410"
@@ -30,6 +32,11 @@ const (
 	magicPc386   = "FES386F1"
 	magicZx81    = "FESTAPE1"
 	magicSaveMem = "FESSAVM1"
+	magicPsxCard = "FESPSMC1"
+	magicMegaCd  = "FESMCBR1"
+
+	psxMemcardBytes  = 128 << 10
+	megaCdBramBytes  = 8 << 10
 
 	maxMediaDataRecordBytes = 4 << 20
 )
@@ -48,6 +55,20 @@ type DecodedMediaRecord struct {
 	Minor    uint16
 	Payload  []byte
 	Revision string
+}
+
+func checkLayoutCoreID(layoutID, coreID string) error {
+	switch layoutID {
+	case LayoutPsxMemcard:
+		if coreID != protocol.MisterPsxCore {
+			return fmt.Errorf("%w: PSX memory card identity mismatch", ErrIncompatibleData)
+		}
+	case LayoutMegaCdBram:
+		if coreID != protocol.MisterMegaCDCore {
+			return fmt.Errorf("%w: Sega CD backup identity mismatch", ErrIncompatibleData)
+		}
+	}
+	return nil
 }
 
 func mediaEnvelopeSpec(layoutID string, payloadLen int) (magic string, minor uint16, err error) {
@@ -77,6 +98,16 @@ func mediaEnvelopeSpec(layoutID string, payloadLen int) (magic string, minor uin
 			return "", 0, fmt.Errorf("%w: invalid media-data payload size", ErrCorruptData)
 		}
 		return magicPc386, 0, nil
+	case LayoutPsxMemcard:
+		if payloadLen != psxMemcardBytes {
+			return "", 0, fmt.Errorf("%w: invalid PSX memory card size", ErrCorruptData)
+		}
+		return magicPsxCard, 0, nil
+	case LayoutMegaCdBram:
+		if payloadLen != megaCdBramBytes {
+			return "", 0, fmt.Errorf("%w: invalid Mega-CD backup size", ErrCorruptData)
+		}
+		return magicMegaCd, 0, nil
 	case LayoutAtariStFloppy:
 		if !protocol.AdmitAtariStFloppySize(int64(payloadLen)) {
 			return "", 0, fmt.Errorf("%w: invalid media-data payload size", ErrCorruptData)
@@ -101,6 +132,9 @@ func EncodeMediaDataRecord(id protocol.MediaRecordIdentity, layoutID string, pay
 	}
 	magic, minor, err := mediaEnvelopeSpec(layoutID, len(payload))
 	if err != nil {
+		return nil, err
+	}
+	if err := checkLayoutCoreID(layoutID, id.CoreID); err != nil {
 		return nil, err
 	}
 	out := make([]byte, 0, 148+len(layoutID)+len(payload))
@@ -145,8 +179,15 @@ func DecodeMediaDataRecord(raw []byte, id protocol.MediaRecordIdentity) (Decoded
 		layoutID = LayoutPc386Floppy
 	case magicAtariSt:
 		layoutID = LayoutAtariStFloppy
+	case magicPsxCard:
+		layoutID = LayoutPsxMemcard
+	case magicMegaCd:
+		layoutID = LayoutMegaCdBram
 	default:
 		return DecodedMediaRecord{}, fmt.Errorf("%w: invalid media-data envelope or size", ErrCorruptData)
+	}
+	if err := checkLayoutCoreID(layoutID, id.CoreID); err != nil {
+		return DecodedMediaRecord{}, err
 	}
 	checksum := sha256.Sum256(raw[:len(raw)-32])
 	if !bytes.Equal(checksum[:], raw[len(raw)-32:]) {

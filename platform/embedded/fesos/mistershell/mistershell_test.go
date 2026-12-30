@@ -48,9 +48,11 @@ type fakeShellIO struct {
 	fault   uint32
 	uart    []uint32
 
-	wide   bool
-	config string
-	mask   uint16
+	wide     bool
+	config   string
+	mask     uint16
+	sdStatus func() [4]uint16
+	sdReply  [4]uint16
 
 	userCmds   [][]uint16
 	fileCmds   [][]uint16
@@ -77,6 +79,10 @@ type fakeShellIO struct {
 	audioCapOverflow bool
 	audioCapFIFO     []uint32
 	audioCapClears   int
+
+	burstBank    []uint16
+	burstCommits int
+	userBurst    int
 }
 
 func newFakeShellIO(config string, wide bool) *fakeShellIO {
@@ -84,7 +90,7 @@ func newFakeShellIO(config string, wide bool) *fakeShellIO {
 		id:               g.FesMisterShellIdentity,
 		version:          g.FesMisterShellVersion,
 		gpo:              g.FesMisterShellGpCoreIdStrobeMask,
-		status:           g.FesMisterShellStatusVideoReady,
+		status:           g.FesMisterShellStatusVideoReady | g.FesMisterShellStatusFileReady,
 		wide:             wide,
 		config:           config,
 		displayRejectMap: map[uint32]uint16{},
@@ -170,6 +176,29 @@ func (f *fakeShellIO) Write32(offset, value uint32) error {
 			f.audioCapOverflow = false
 		}
 		return nil
+	case g.FesMisterShellFileDataOffset:
+		if f.activeTarget == "file" && f.failChunk > 0 && len(f.curCmd) == 1 && f.curCmd[0] == 0x54 && len(f.burstBank) == 0 {
+			f.chunkCount++
+			if f.chunkCount == f.failChunk {
+				return errors.New("injected file chunk bus error")
+			}
+		}
+		f.burstBank = append(f.burstBank, uint16(value), uint16(value>>16))
+		return nil
+	case g.FesMisterShellFileCommitOffset:
+		n := int(value)
+		if n > len(f.burstBank) {
+			f.fault |= g.FesMisterShellFaultFile
+			f.burstBank = nil
+			return nil
+		}
+		f.curCmd = append(f.curCmd, f.burstBank[:n]...)
+		f.burstBank = nil
+		f.burstCommits++
+		if f.activeTarget == "user" {
+			f.userBurst++
+		}
+		return nil
 	default:
 		return errors.New("unexpected write offset")
 	}
@@ -216,17 +245,26 @@ func (f *fakeShellIO) writeGpoLocked(value uint32) error {
 		word := uint16(value & g.FesMisterShellGpDataMask)
 		f.curCmd = append(f.curCmd, word)
 		resp := word
-		if target == "user" && len(f.curCmd) >= 2 {
-			switch f.curCmd[0] {
-			case 0x14:
-				idx := len(f.curCmd) - 2
-				if idx < len(f.config) {
-					resp = uint16(f.config[idx])
-				} else {
-					resp = 0
+		if target == "user" {
+			if f.curCmd[0] == uioSdStatus && f.sdStatus != nil {
+				if len(f.curCmd) == 1 {
+					f.sdReply = f.sdStatus()
 				}
-			case 0x2e:
-				resp = f.mask
+				if len(f.curCmd) <= len(f.sdReply) {
+					resp = f.sdReply[len(f.curCmd)-1]
+				}
+			} else if len(f.curCmd) >= 2 {
+				switch f.curCmd[0] {
+				case 0x14:
+					idx := len(f.curCmd) - 2
+					if idx < len(f.config) {
+						resp = uint16(f.config[idx])
+					} else {
+						resp = 0
+					}
+				case 0x2e:
+					resp = f.mask
+				}
 			}
 		}
 		if target == "file" && f.failChunk > 0 && f.curCmd[0] == 0x54 && len(f.curCmd) == 2 {

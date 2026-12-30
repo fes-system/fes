@@ -599,12 +599,13 @@ The `segacd` library shares disc preparation and streaming. It resolves
 the installed `mister.megacd` package and combines its disc with the
 configured `firmware.mega_cd_bios` before sending it to the target.
 A launch can see one `mister-megacd-v1` package for DE10 and one
-`de25-mister-shell-v1` package for DE25 Linux (shell ABI 1.6 or newer).
-The launch snapshot keeps the installed IDs. With both packages present,
-FogCast queries the kit bound after placement and requires one matching
-programming profile. On either board the runtime binds the `FESMCD1`
-stream to the game and selects its Mega-CD drive and internal backup
-protocol. An unbound stream is rejected.
+`de25-mister-shell-v1` package for DE25 Linux or FesOS (shell ABI 1.6 or
+newer). The launch snapshot keeps the installed IDs. With both packages
+present, FogCast queries the kit bound after placement and requires one
+matching programming profile. On either board, and on DE25 FesOS via
+`platform/embedded/fesos/mistershell` (`LoadMegaCd`, `mister.megacd.bram`),
+the runtime binds the `FESMCD1` stream to the game and selects its Mega-CD
+drive and internal backup protocol. An unbound stream is rejected.
 
 A format-6 DE25 shell package can declare the optional `sega32x` firmware
 slot. Setting `firmware.mister.sega32x` to a local folder, or putting the
@@ -629,13 +630,24 @@ must accept media extensions so the runtime can select the cartridge
 bus. This mode needs no CD BIOS and has no cartridge saves.
 
 The `psx` library does the same for the `mister.psx` port behind the DE25
-MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
+MiSTer shell (`de25-mister-shell-v1`) on both DE25 Linux and DE25 FesOS
+(`platform/embedded/fesos/mistershell.Driver.LoadPsxDisc`,
+`mister.psx.memcard`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
 Unlike the other CD systems, a PSX disc is unpacked only once. The host asks the
 kit for it by a source key made from the disc's files and BIOS, and streams it
 to the kit's `disk-images` store only when the kit has none; that store keeps
 the four most recently used images. The launch then activates the stored image
-by digest and size, without a body. The kit's own menu requests this copy with
+by digest and size, without a body (`X-FogCast-Staged-Media`). On DE25 FesOS,
+`nativefabric` serves `/v1/library/disc-images/probe` and
+`/v1/library/disc-images` through `packagestore` and publishes the active
+mounted optical or 32X platform (`psx`, `segacd`, or `32x`) in the session
+status JSON as `media_system` while keeping `media_units` empty.
+`hostclient.DecodeSession` decodes `media_system` (allowing only `""`, `psx`,
+`segacd`, and `32x`) into `SessionResult.MediaSystem`, and Tenfoot's
+`directSystemLocked()` prefers `SessionResult.MediaSystem` after any local
+direct-media binding so mounted `CD-ROM` and `MEGA-CD` badges appear while
+`32x` stays on the generic case. The kit's own menu requests this copy with
 `POST /api/v1/session/disc` and shows its progress before it hands the display
 to the launch; other launches make the copy themselves. See
 [PlayStation discs](core-package-library.md#playstation-discs).

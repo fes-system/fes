@@ -183,6 +183,9 @@ func (a *App) directSystemLocked() protocol.System {
 	if system := a.directMedia.For(p.PackageID, p.Generation); system != "" {
 		return system
 	}
+	if a.session.MediaSystem != "" {
+		return a.session.MediaSystem
+	}
 	return sessiondisplayipc.DirectSystem(p.CoreID, a.session.GameID)
 }
 
