@@ -21,7 +21,7 @@ make verify-media
 ```
 
 The normal FES package route uses each core's registered producer: the
-authenticated HIP/nextpnr producers for Pong and Coleco, and Quartus Lite for
+authenticated HIP/nextpnr producer for Pong, and Quartus Lite for
 the ZX81 family and PC/XT ([Quartus-built cores](design/quartus-cores.md)).
 The integrated path selects exactly one producer per core and board; it does
 not yet choose between OSS and Quartus variants of one core. Other Quartus
@@ -448,7 +448,7 @@ card, verify all of the following before releasing the lease:
   source revision, recipe or cold receipt.
 - `/media/fat` is writable and the loop-mounted root is read-only.
 - The selected `fes.menu` package appears at idle and returns after Stop with
-  a fresh display generation. `fes.pong`, `fes.zx81` and `fes.coleco` each launch
+  a fresh display generation. `fes.pong` and `fes.zx81` each launch
   through the normal host API and report the expected package identity. Use
   the package-runtime smoke target for this
   check; it does not substitute for separate input, video, audio or persistence

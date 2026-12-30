@@ -416,7 +416,7 @@ func sessionGuideCommand(session SessionSnapshot) Command {
 	if !session.HardwareRoom {
 		return CmdNone
 	}
-	if session.Coleco && !session.ControlsOpen {
+	if session.CartridgeSwap && !session.ControlsOpen {
 		return CmdSearch
 	}
 	return CmdHome

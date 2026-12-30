@@ -127,8 +127,7 @@ merged PR #72 (`6916e9d233b2649ef504216b871ff481f7d50d26` onto
 `0fad53a75a0218941c417ec6bb58bdede9070987`). It adds `--fes-scaffold` /
 `--fes-cart` cart merge, `FES_RESERVED_BEL` / `FES_RESERVED_RECT` QSF,
 occupancy-only PIP checks, and slot-aware halo routing. Pair it with
-Yosys `ec34fcf3`. Mistral stays `b28e30a`. Coleco keeps
-the core-local nextpnr `0fad53a7` slot.
+Yosys `ec34fcf3`. Mistral stays `b28e30a`.
 
 That pin sits on `0fad53a75a0218941c417ec6bb58bdede9070987`,
 merged PR #71 (`fb24298a1b6f17b706033684459b78b9614a02f1`,

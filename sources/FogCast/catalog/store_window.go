@@ -71,7 +71,7 @@ func (s *Store) QueryWindow(ctx context.Context, wq WindowQuery) (WindowPage, er
 		ranked, rankedArgs := rankedGamesSQL(normalized)
 		query, args = `SELECT COALESCE(NULLIF(g.canonical_title, ''), g.title), g.game_id, ranked.variant_count`+ranked+groupedOrderSQL(normalized), rankedArgs
 	} else {
-		filters, filterArgs := gameFilterSQL(normalized, "g", "l")
+		filters, filterArgs := gameFilterSQL(normalized, "g")
 		query, args = `SELECT g.title, g.game_id, 1 FROM games AS g JOIN libraries AS l ON l.id = g.library_id`+filters+fileOrderSQL(normalized.Sort), filterArgs
 	}
 	rows, err := s.db.QueryContext(ctx, query, args...)

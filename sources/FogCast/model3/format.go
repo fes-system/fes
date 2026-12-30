@@ -20,6 +20,7 @@ const (
 	InputModeSoccer             uint32 = 3
 	InputModeVehicleShift4      uint32 = 4
 	InputModeVehicleShiftUpDown uint32 = 5
+	InputModeAnalogGun          uint32 = 6
 
 	Stepping10 uint32 = 0
 	Stepping15 uint32 = 1
@@ -49,6 +50,8 @@ const (
 	VehicleShift4InitSysP1      uint32 = 0xFFFFAFFF
 	VehicleShiftUpDownInitSysP1 uint32 = 0xFFFFFFFF
 	VehicleInitAdcLo            uint32 = 0x00000080
+	AnalogGunInitSysP1          uint32 = 0xFFFFFFFF
+	AnalogGunInitAdcLo          uint32 = DefaultAdcLo
 
 	headerRegionsOffset = 64
 	regionDescBytes     = 16
@@ -167,7 +170,8 @@ func validateHeader(h Header) error {
 	}
 	if h.InputMode != InputModeVF3 && h.InputMode != InputModeBass &&
 		h.InputMode != InputModeBassUpright && h.InputMode != InputModeSoccer &&
-		h.InputMode != InputModeVehicleShift4 && h.InputMode != InputModeVehicleShiftUpDown {
+		h.InputMode != InputModeVehicleShift4 && h.InputMode != InputModeVehicleShiftUpDown &&
+		h.InputMode != InputModeAnalogGun {
 		return fmt.Errorf("unsupported model3 input mode %d", h.InputMode)
 	}
 	if h.Stepping != Stepping10 && h.Stepping != Stepping15 {

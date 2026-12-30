@@ -419,7 +419,8 @@ InputRecipe Model3GamepadRecipe(std::uint32_t input_mode)
 	recipe.analog_stick = (input_mode == generated::FesDe25Model3LoaderInputModeBass ||
 		input_mode == generated::FesDe25Model3LoaderInputModeBassUpright ||
 		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShift4 ||
-		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShiftUpDown);
+		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShiftUpDown ||
+		input_mode == generated::FesDe25Model3LoaderInputModeAnalogGun);
 	return recipe;
 }
 

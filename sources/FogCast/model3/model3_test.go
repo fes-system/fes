@@ -90,10 +90,22 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 	if err != nil || vudGot.InputMode != InputModeVehicleShiftUpDown || vudGot.InitSysP1 != VehicleShiftUpDownInitSysP1 {
 		t.Fatalf("VehicleShiftUpDown round-trip = %+v, err=%v", vudGot, err)
 	}
+	gun := v4
+	gun.InputMode = InputModeAnalogGun
+	gun.InitSysP1 = AnalogGunInitSysP1
+	gun.InitAdcLo = AnalogGunInitAdcLo
+	gunRaw, err := EncodeHeader(gun)
+	if err != nil {
+		t.Fatalf("EncodeHeader(AnalogGun): %v", err)
+	}
+	gunGot, err := ParseHeader(gunRaw)
+	if err != nil || gunGot.InputMode != InputModeAnalogGun || gunGot.InitSysP1 != AnalogGunInitSysP1 || gunGot.InitAdcLo != AnalogGunInitAdcLo {
+		t.Fatalf("AnalogGun round-trip = %+v, err=%v", gunGot, err)
+	}
 	badMode := v4
-	badMode.InputMode = 6
+	badMode.InputMode = 7
 	if _, err := EncodeHeader(badMode); err == nil {
-		t.Fatal("expected error for unsupported input mode 6")
+		t.Fatal("expected error for unsupported input mode 7")
 	}
 	badStep := soc
 	badStep.Stepping = 2

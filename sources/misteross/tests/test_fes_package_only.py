@@ -11,7 +11,7 @@ from tests.producer_fixture import clean_module, EXECUTION
 ROOT = Path(__file__).resolve().parents[1]
 
 class PackageOnlyTests(unittest.TestCase):
-    producers = ('pong', 'coleco_oss')  # a core family runs these over its own
+    producers = ('pong',)  # a core family runs these over its own
 
     @classmethod
     def setUpClass(cls):

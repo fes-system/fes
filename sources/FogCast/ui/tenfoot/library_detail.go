@@ -59,9 +59,6 @@ type readinessCopy struct {
 }
 
 func detailReadiness(d rooms.Destination) readinessCopy {
-	if d.Status == colecoRunningDestinationStatus {
-		return readinessCopy{State: loungeStateUnavailable, Headline: d.Status, Explain: d.Action}
-	}
 	c := readinessCopy{State: readinessName(d.Availability)}
 	switch d.Kind {
 	case rooms.KindCore:

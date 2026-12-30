@@ -389,6 +389,52 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 	if got := ErrorCode(CheckDE25StandardComputerContract(lowCdABI)); got != "unsupported_abi" {
 		t.Fatalf("atapi-cd with ABI 1.0 got %s want unsupported_abi", got)
 	}
+
+	// fes.fabric.de25-model3-loader admission on Format 2 and Format 6 packages.
+	m3Base := func(format int64) corepackage.Descriptor {
+		ifaces := make([]corepackage.Interface, 0, len(de25StandardShell)+3)
+		for _, s := range de25StandardShell {
+			ifaces = append(ifaces, corepackage.Interface{ID: s.ID, Major: int64(s.Major), Minor: int64(s.Minor), Required: s.Required})
+		}
+		ifaces = append(ifaces,
+			corepackage.Interface{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+			corepackage.Interface{ID: DE25Model3LoaderInterfaceID, Major: 1, Minor: 0, Required: true},
+		)
+		return corepackage.Descriptor{
+			Format: format,
+			Core:   corepackage.Core{ID: protocol.Model3Core, Name: "Sega Model 3", Version: "1.0.0", Description: "Model 3"},
+			Target: corepackage.Target{
+				Platform:           de25gen.De25NanoProgrammingPlatform,
+				Device:             de25gen.De25NanoProgrammingDevice,
+				ProgrammingProfile: DE25LinuxComputerProfile,
+			},
+			Payload:    corepackage.Payload{File: "core.rbf", Size: 1024, SHA256: strings.Repeat("a", 64)},
+			ABI:        corepackage.Contract{ID: c.FesComputerABIID, Major: 1, Minor: 0},
+			Interfaces: ifaces,
+			Build: corepackage.Build{
+				ID:           "0123456789abcdef0123456789abcdef",
+				Repository:   "https://example.invalid/fes.git",
+				Revision:     strings.Repeat("b", 40),
+				RecipeSHA256: strings.Repeat("c", 64),
+				Toolchain:    "quartus-pro 26.3",
+			},
+		}
+	}
+	for _, format := range []int64{2, 6} {
+		desc := m3Base(format)
+		if !DeclaresDE25Model3Loader(desc) || !protocol.DeclaresModel3(desc) {
+			t.Fatalf("format %d Model 3 descriptor not recognized", format)
+		}
+		if err := CheckDE25StandardComputerContract(desc); err != nil {
+			t.Fatalf("CheckDE25StandardComputerContract(model3 format %d) failed: %v", format, err)
+		}
+	}
+	noWinM3 := m3Base(2)
+	noWinM3.Interfaces = append(noWinM3.Interfaces[:len(noWinM3.Interfaces)-2], noWinM3.Interfaces[len(noWinM3.Interfaces)-1])
+	if got := ErrorCode(CheckDE25StandardComputerContract(noWinM3)); got != "unsupported_interface" {
+		t.Fatalf("model3 without HPS window got %s want unsupported_interface", got)
+	}
 }
 
 func misterShellDescriptor(minor int64, withMedia, withCapture bool) corepackage.Descriptor {

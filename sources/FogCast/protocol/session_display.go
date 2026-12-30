@@ -157,6 +157,13 @@ func (b DevelopmentMediaBinding) MatchesSessionDisplay(s Status) bool {
 	if liveBlobCapable(s.CorePackage) || liveComputerZx81TapeCapable(s.CorePackage) || model3Display(s.CorePackage) {
 		return true
 	}
+	// CD-only computers such as CD-i have no unit 0. Validate their
+	// single ATAPI drive without bypassing a PC's primary disk checks.
+	if len(s.CorePackage.MediaUnits) == 1 {
+		if cd, ok := MediaUnit(s.CorePackage, AtapiCdUnit); ok && cd.Interface == AtapiCdInterface() {
+			return true
+		}
+	}
 	unit, ok := MediaUnit(s.CorePackage, 0)
 	if !ok {
 		return false

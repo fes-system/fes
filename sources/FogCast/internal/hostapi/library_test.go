@@ -490,11 +490,12 @@ func TestGamesListSendsDumpFieldsAndParsesQueryFacets(t *testing.T) {
 		Revision: "a", DumpFlags: "", GroupKey: "snes\x1fsonic", VariantCount: 2, Year: "1991",
 		System: protocol.SystemSNES, Kind: catalog.SourceKindRaw, State: catalog.SourceStateAvailable, RootOnline: true,
 	}}}}
-	response := serve(t, hostapi.New(service), http.MethodGet, "/api/v1/games?region=usa&hide_prerelease=1&sort=year&grouped=1&core_id=fes.zx81&core_id=fes.c64")
+	response := serve(t, hostapi.New(service), http.MethodGet, "/api/v1/games?region=usa&hide_prerelease=1&sort=year&grouped=1&core_id=fes.zx81&core_id=fes.c64&core_system=c64")
 	if response.Code != http.StatusOK {
 		t.Fatal(response.Body.String())
 	}
-	if service.last.Region != "usa" || !service.last.HidePrerelease || service.last.Sort != catalog.SortYear || !service.last.Grouped || strings.Join(service.last.CoreIDs, ",") != "fes.zx81,fes.c64" {
+	if service.last.Region != "usa" || !service.last.HidePrerelease || service.last.Sort != catalog.SortYear || !service.last.Grouped || strings.Join(service.last.CoreIDs, ",") != "fes.zx81,fes.c64" ||
+		len(service.last.CoreSystems) != 1 || service.last.CoreSystems[0] != "c64" {
 		t.Fatalf("query = %#v", service.last)
 	}
 	if !strings.Contains(response.Body.String(), `"canonical_title":"Sonic"`) || !strings.Contains(response.Body.String(), `"variant_count":2`) {
@@ -1226,5 +1227,22 @@ func TestFilteredCoreIdentitiesInspectOnlyReturnedPackagesForNDS(t *testing.T) {
 		if g.LaunchBlock() != hostclient.LaunchBrowseOnly {
 			t.Fatalf("expected alternate-ID DS entry browse-only: %+v", g)
 		}
+	}
+}
+
+// A scanned game names its file, so two copies of one game in two folders
+// can be told apart; a core entry has no file.
+func TestGamesListNamesAScannedGamesFile(t *testing.T) {
+	service := &queryCaptureFake{page: catalog.Page{Games: []catalog.Game{
+		{ID: "gb-pocket", Title: "Pocket", System: protocol.System("gb"), Kind: catalog.SourceKindRaw, RelativePath: "Handheld/Pocket (USA).gb", State: catalog.SourceStateAvailable, RootOnline: true},
+		{ID: "core-zx81", Title: "ZX81", System: catalog.CorePlatform, Kind: catalog.SourceKindCorePackage, RelativePath: "core-zx81", State: catalog.SourceStateAvailable, RootOnline: true},
+	}}}
+	response := serve(t, hostapi.New(service), http.MethodGet, "/api/v1/games")
+	if response.Code != http.StatusOK {
+		t.Fatal(response.Body.String())
+	}
+	body := response.Body.String()
+	if !strings.Contains(body, `"file_name":"Pocket (USA).gb"`) || strings.Count(body, `"file_name"`) != 1 {
+		t.Fatalf("file names: %s", body)
 	}
 }

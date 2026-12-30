@@ -737,7 +737,17 @@ type contentBIOSFake struct {
 	*contentFake
 	packages []fogcast.InstalledCorePackage
 	bundled  protocol.BundledFirmwareList
+	shared   string // a file in a shared BIOS folder
 }
+
+func (f *contentBIOSFake) SystemBIOSFiles(protocol.System, protocol.SystemBIOSPart) []string {
+	if f.shared == "" {
+		return nil
+	}
+	return []string{f.shared}
+}
+
+func (f *contentBIOSFake) SystemBIOSFolders(protocol.System) []string { return nil }
 
 func (f *contentBIOSFake) CorePackages(context.Context) ([]fogcast.InstalledCorePackage, error) {
 	return f.packages, nil
@@ -981,5 +991,42 @@ func TestContentPageListsThePlayStationBIOSTheHostReads(t *testing.T) {
 	bios, err := page.biosState(t.Context())
 	if err != nil || len(bios) != 1 || !bios[0].Auto || bios[0].ROMID != "bios" || len(bios[0].Files) != 1 {
 		t.Fatalf("bios = %+v err=%v", bios, err)
+	}
+
+	// With nothing in its own folder, the page names what the host found in
+	// a BIOS folder shared by all systems.
+	if err := os.RemoveAll(filepath.Join(psxDir, catalog.BIOSFolder)); err != nil {
+		t.Fatal(err)
+	}
+	fake.shared = "/run/fogcast/shares/a/BIOS/PSX/scph5501.bin"
+	bios, err = page.biosState(t.Context())
+	if err != nil || len(bios) != 1 || !slices.Equal(bios[0].Files, []string{"scph5501.bin"}) {
+		t.Fatalf("shared bios = %+v err=%v", bios, err)
+	}
+}
+
+// Network shares and USB games drives are read-only, so uploads go to the
+// card, into a folder made for them when the system has none there.
+func TestContentPageUploadsToTheCardWhenASystemIsOnAShare(t *testing.T) {
+	games := t.TempDir()
+	fake := &contentFake{libraries: []catalog.Root{
+		{ID: "nes-nas", System: protocol.SystemNES, Path: catalog.NetworkShareMountDir + "/a/Games/NES"},
+		{ID: "nes-usb", System: protocol.SystemNES, Path: catalog.USBGamesMountDir + "/b/NES"},
+		{ID: "snes-nas", System: protocol.SystemSNES, Path: catalog.NetworkShareMountDir + "/a/Games/SNES"},
+		{ID: "snes-card", System: protocol.SystemSNES, Path: filepath.Join(games, "SNES")},
+	}}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for system, want := range map[protocol.System]string{protocol.SystemNES: "nes", protocol.SystemSNES: "SNES"} {
+		for range 2 {
+			if folder, err := page.systemFolder(t.Context(), system); err != nil || folder != filepath.Join(games, want) {
+				t.Fatalf("%s folder = %q, %v", system, folder, err)
+			}
+		}
+	}
+	if len(fake.libraries) != 5 {
+		t.Fatalf("libraries = %+v", fake.libraries)
 	}
 }

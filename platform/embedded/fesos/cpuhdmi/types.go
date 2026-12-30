@@ -38,17 +38,25 @@ const (
 	CaptureMagicBGR888 uint32 = 0x34325646 // "FV24"
 	RasterBeaconMagic  uint32 = 0x52415354 // "RAST"
 
-	trailerSeqWord    = 0
-	trailerDimsWord   = 1
-	trailerMagicWord  = 4
-	progressLoWord    = 6
-	progressHiWord    = 7
-	beaconWord        = 8
-	beaconMagicWord   = 9
-	formatTokenWord   = 10
-	formatMagicWord   = 11
-	rasterTotalLines  = 750
-	beamHazardTimeout = 25 * time.Millisecond
+	trailerSeqWord  = 0
+	trailerDimsWord = 1
+
+	// CaptureDimsWidthMask extracts the 10-bit width from trailer word 1.
+	// Writers store width in bits 9:0 and height in bits 25:16. Bits 10 and
+	// 11 carry interlaced and field parity; older bitstreams leave them zero.
+	CaptureDimsWidthMask  = 0x3FF
+	CaptureDimsHeightMask = 0x3FF
+	CaptureDimsInterlaced = 1 << 10
+	CaptureDimsFieldOdd   = 1 << 11
+	trailerMagicWord      = 4
+	progressLoWord        = 6
+	progressHiWord        = 7
+	beaconWord            = 8
+	beaconMagicWord       = 9
+	formatTokenWord       = 10
+	formatMagicWord       = 11
+	rasterTotalLines      = 750
+	beamHazardTimeout     = 25 * time.Millisecond
 
 	ScanoutSlotCount = 2
 	ScanoutSlotBytes = 4 << 20
@@ -186,6 +194,29 @@ func CaptureStrideWords(format CaptureFormat) uint64 {
 	default:
 		return CaptureStrideWordsBGRX
 	}
+}
+
+// ParseCaptureDims unpacks trailer word 1. Zero flag bits mean progressive,
+// matching every bitstream that predates interlaced capture metadata.
+func ParseCaptureDims(dims uint32) (width, height int, interlaced, fieldOdd bool) {
+	width = int(dims & CaptureDimsWidthMask)
+	height = int((dims >> 16) & CaptureDimsHeightMask)
+	interlaced = dims&CaptureDimsInterlaced != 0
+	fieldOdd = dims&CaptureDimsFieldOdd != 0
+	return width, height, interlaced, fieldOdd
+}
+
+// PackCaptureDims builds trailer word 1. Progressive frames leave the flag
+// bits clear so the packed value matches the historical (height<<16)|width.
+func PackCaptureDims(width, height int, interlaced, fieldOdd bool) uint32 {
+	dims := uint32(width&CaptureDimsWidthMask) | uint32(height&CaptureDimsHeightMask)<<16
+	if interlaced {
+		dims |= CaptureDimsInterlaced
+		if fieldOdd {
+			dims |= CaptureDimsFieldOdd
+		}
+	}
+	return dims
 }
 
 func CaptureFormatFromMagic(magic uint32) (CaptureFormat, bool) {
