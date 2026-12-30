@@ -18,10 +18,12 @@ import (
 type kitEntryService struct {
 	fakeService
 	packageID, gameID string
+	anyCopy           bool
 }
 
-func (s *kitEntryService) KitHostEntryFrom(_ context.Context, pkgs []string, game string) (catalog.CoreEntry, error) {
+func (s *kitEntryService) KitHostEntryFrom(_ context.Context, pkgs []string, game string, anyCopy bool) (catalog.CoreEntry, error) {
 	s.packageID, s.gameID = strings.Join(pkgs, " "), game
+	s.anyCopy = anyCopy
 	return catalog.CoreEntry{GameID: "fpga-game", CoreID: "fes.sms", PackageID: pkgs[0]}, nil
 }
 func TestKitHostEntryAPIRejectsPathsAndPassesIdentities(t *testing.T) {
@@ -34,7 +36,7 @@ func TestKitHostEntryAPIRejectsPathsAndPassesIdentities(t *testing.T) {
 	}{
 		{`{"package_ids":[],"game_id":"sms-game"}`, http.StatusBadRequest},
 		{`{"package_ids":["` + pkg + `",""],"game_id":"sms-game"}`, http.StatusBadRequest},
-		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"sms-game"}`, http.StatusOK},
+		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"sms-game","any_copy":true}`, http.StatusOK},
 		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"../game"}`, http.StatusBadRequest},
 		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"sms-game","path":"/tmp/game"}`, http.StatusBadRequest},
 	} {
@@ -46,8 +48,8 @@ func TestKitHostEntryAPIRejectsPathsAndPassesIdentities(t *testing.T) {
 			t.Fatalf("%s: status %d body %s", tc.body, w.Code, w.Body.String())
 		}
 	}
-	if service.packageID != pkg+" "+other || service.gameID != "sms-game" {
-		t.Fatalf("resolved %q %q", service.packageID, service.gameID)
+	if service.packageID != pkg+" "+other || service.gameID != "sms-game" || !service.anyCopy {
+		t.Fatalf("resolved %q %q %v", service.packageID, service.gameID, service.anyCopy)
 	}
 }
 

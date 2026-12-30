@@ -31,7 +31,7 @@ func TestKitHostRefusalShowsInTheLaunchBox(t *testing.T) {
 	openOverworldRoom(t, app)
 	app.mu.Lock()
 	app.kitHost = true
-	app.startKitHostEntryLocked([]string{strings.Repeat("a", 64)}, "amiga-1943", "1943", false)
+	app.startKitHostEntryLocked([]string{strings.Repeat("a", 64)}, "amiga-1943", "1943", false, false)
 	app.mu.Unlock()
 	failed := func(s Snapshot) bool { return launchOverlayCopy(s).Failed }
 	copy := launchOverlayCopy(waitFor(t, app, "refusal", failed))

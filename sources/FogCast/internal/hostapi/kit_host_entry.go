@@ -11,7 +11,7 @@ import (
 )
 
 type kitHostEntryService interface {
-	KitHostEntryFrom(context.Context, []string, string) (catalog.CoreEntry, error)
+	KitHostEntryFrom(context.Context, []string, string, bool) (catalog.CoreEntry, error)
 }
 
 func registerKitHostEntry(mux *http.ServeMux, service Service) {
@@ -39,6 +39,7 @@ func registerKitHostEntry(mux *http.ServeMux, service Service) {
 		var req struct {
 			PackageIDs []string `json:"package_ids"`
 			GameID     string   `json:"game_id"`
+			AnyCopy    bool     `json:"any_copy"`
 		}
 		if decodeSingleJSON(w, r, &req) != nil {
 			return
@@ -54,7 +55,7 @@ func registerKitHostEntry(mux *http.ServeMux, service Service) {
 			writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "kit host entry unavailable")
 			return
 		}
-		entry, err := s.KitHostEntryFrom(r.Context(), req.PackageIDs, req.GameID)
+		entry, err := s.KitHostEntryFrom(r.Context(), req.PackageIDs, req.GameID, req.AnyCopy)
 		if err != nil {
 			writeCoreLibraryError(w, err)
 			return

@@ -27,27 +27,85 @@ const maxLocalCartridgeBytes = 8 << 20
 // KitHostEntryFrom is KitHostEntry on the first of packageIDs that can start
 // the game. The launcher lists the installed cores that play the game's system,
 // with the player's choice first; only the host knows which of them take the
-// game's file. When none does, the first says why.
-func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gameID string) (catalog.CoreEntry, error) {
+// game's file. When none does, the first says why. With anyCopy the player
+// chose the game and not a file: a core that can't start gameID may start
+// another copy of it.
+func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gameID string, anyCopy bool) (catalog.CoreEntry, error) {
 	if len(packageIDs) == 0 {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	packageID := packageIDs[0]
-	if len(packageIDs) > 1 && gameID != "" {
+	if (len(packageIDs) > 1 || anyCopy) && gameID != "" {
 		game, err := s.Game(ctx, gameID)
 		if err != nil {
 			return catalog.CoreEntry{}, err
 		}
+		copies := []catalog.Game{game}
+		if anyCopy {
+			copies = s.gameCopies(ctx, game)
+		}
+	offered:
 		for _, id := range packageIDs {
 			// A package that can't be read must not stop the others.
 			pkg, err := s.installedCoreInspection(ctx, id)
-			if err == nil && takesFolderGame(pkg.Descriptor, game) {
-				packageID = id
-				break
+			if err != nil {
+				continue
+			}
+			for _, file := range copies {
+				if takesFolderGame(pkg.Descriptor, file) {
+					packageID, gameID = id, file.ID
+					break offered
+				}
 			}
 		}
 	}
 	return s.KitHostEntry(ctx, packageID, gameID)
+}
+
+// gameCopies is game and the other files of its system that hold the same
+// game, best first. WHDLoad packages come last: they need more from the BIOS
+// folder than a disk does. A disc stays as it is, because the launcher has
+// copied that one to the kit.
+func (s *Service) gameCopies(ctx context.Context, game catalog.Game) []catalog.Game {
+	copies := []catalog.Game{game}
+	lister, ok := s.catalog.(interface {
+		GameCopies(context.Context, protocol.System, string, []string) ([]catalog.Game, error)
+	})
+	if !ok || game.GameKey == "" || game.System == protocol.AmigaCD32Platform {
+		return copies
+	}
+	others, err := lister.GameCopies(ctx, game.System, game.GameKey, s.currentPreferredRegions())
+	if err != nil {
+		return copies // the chosen file can still start
+	}
+	for _, other := range others {
+		if other.ID != game.ID {
+			copies = append(copies, other)
+		}
+	}
+	var disks, packages []catalog.Game
+	for _, file := range copies {
+		if isWHDLoadGame(file) {
+			packages = append(packages, file)
+		} else {
+			disks = append(disks, file)
+		}
+	}
+	return append(disks, packages...)
+}
+
+// folderGameExtension is the type of a scanned game's file, in lower case and
+// without the dot: of the file inside for a ZIP.
+func folderGameExtension(game catalog.Game) string {
+	name := game.RelativePath
+	if game.Kind == catalog.SourceKindZIP {
+		name = strings.ReplaceAll(game.Fingerprint.ZIPMember, `\`, "/")
+	}
+	return strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
+}
+
+func isWHDLoadGame(game catalog.Game) bool {
+	return game.System == amigaSystem && isWHDLoadPackage(folderGameExtension(game))
 }
 
 // takesFolderGame reports whether the package takes the kind of file that a
@@ -59,15 +117,10 @@ func takesFolderGame(descriptor corepackage.Descriptor, game catalog.Game) bool 
 	if corepackage.TakesCartridge(descriptor) {
 		return true
 	}
-	name := game.RelativePath
-	if game.Kind == catalog.SourceKindZIP {
-		name = strings.ReplaceAll(game.Fingerprint.ZIPMember, `\`, "/")
-	}
-	extension := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
-	if game.System == amigaSystem && isWHDLoadPackage(extension) {
+	if isWHDLoadGame(game) {
 		return runsWHDLoad(descriptor)
 	}
-	_, ok := protocol.FolderMediaFor(descriptor, extension)
+	_, ok := protocol.FolderMediaFor(descriptor, folderGameExtension(game))
 	return ok
 }
 

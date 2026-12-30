@@ -501,7 +501,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
-	app.startKitHostEntryLocked([]string{packageID}, "cartridge", "Game", false)
+	app.startKitHostEntryLocked([]string{packageID}, "cartridge", "Game", false, false)
 	app.mu.Unlock()
 	select {
 	case <-started:
@@ -509,7 +509,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		t.Fatal("host preparation did not start")
 	}
 	app.mu.Lock()
-	app.startKitHostEntryLocked([]string{packageID}, "cartridge", "Game", false)
+	app.startKitHostEntryLocked([]string{packageID}, "cartridge", "Game", false, false)
 	app.mu.Unlock()
 	close(release)
 	select {
@@ -559,7 +559,7 @@ func TestKitHostCopiesTheDiscBeforeItsEntry(t *testing.T) {
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
-	app.startKitHostEntryLocked([]string{strings.Repeat("b", 64)}, "cd32-disc", "Disc", true)
+	app.startKitHostEntryLocked([]string{strings.Repeat("b", 64)}, "cd32-disc", "Disc", true, false)
 	app.mu.Unlock()
 	status := ""
 	for deadline := time.Now().Add(testwait.Timeout); !strings.Contains(status, "42%") && time.Now().Before(deadline); time.Sleep(time.Millisecond) {

@@ -4349,7 +4349,10 @@ to try (`package_ids`), best first. The host uses the first that takes the
 game's file (`Service.KitHostEntryFrom`): a WHDLoad game skips an Amiga with
 Kickstart 1.3, for example. Play offers every installed core of the game's
 system, with the one highlighted in Game Info's Play on list first; a system
-page offers only its chosen model. A refusal shows in the launch box.
+page offers only its chosen model. Play also sends `any_copy`, because the player
+chose a game and not a file: the host tries every copy of it in the system's
+games folders on the first core before the next one (`Service.gameCopies`,
+WHDLoad packages last). A system page starts the file the player chose. A refusal shows in the launch box.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image or loads a
 tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
@@ -7635,10 +7638,10 @@ release with the installed cores that run it (a core-package release's own
 last read it (`fogcast.Service.ArcadeCoreOf`, no file read per request), so
 each arcade set offers only its own core; else every core whose catalog
 `system` is the release's system) and remembers the core last picked per
-system in the room's store. A scanned game's row carries `file_name` (the
-base name of its path in its games folder); when one game sits in two
-folders, so two of Game info's rows name the same core, each row adds its
-file name.
+system in the room's store. Files of one
+system with the same `game_key` ("3D_Pool.adf", "3D Pool (Europe).zip") are one
+release, so Play on has one row per machine; arcade sets and DS cards keep
+theirs. The system's own list still shows every file.
 
 ### Managed native pc386 recordings
 

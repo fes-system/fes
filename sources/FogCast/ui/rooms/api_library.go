@@ -606,9 +606,6 @@ func (r *Instance) gameRow(g hostclient.Game, withVariants bool) *lua.LTable {
 	t.RawSetString("core_entry_kind", lua.LString(g.CoreEntryKind))
 	t.RawSetString("title", lua.LString(g.Title))
 	t.RawSetString("system", lua.LString(g.System))
-	if g.FileName != "" {
-		t.RawSetString("file_name", lua.LString(g.FileName))
-	}
 	if g.GameKey != "" {
 		t.RawSetString("game_key", lua.LString(g.GameKey))
 	}
