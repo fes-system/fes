@@ -1243,7 +1243,7 @@ local function draw_games(grid)
     if query_due then msg = "Searching…" end
     retro.text(grid, msg, s.x, s.y + 8, { color = t.secondary, on = "background", dim = true, max_w = s.w })
   elseif #page.games == 0 then
-    retro.text(grid, "No games here yet.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
+    retro.text(grid, library_scanning and "Looking for games…" or "No games here yet.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
     -- Skipped setup is the usual reason on a new kit: say how to fix it.
     if banner and FILTERS[filter_i].id == "all" then
       local hy = s.y + 24
@@ -1304,6 +1304,7 @@ local function count_in(grid, line, w)
   if retro.measure(grid, line, 8, "pixel") <= w then return line end
   line = string.gsub(line, " yet$", "")
   if retro.measure(grid, line, 8, "pixel") <= w then return line end
+  if string.find(line, "^Looking") then return "Looking…" end
   return string.match(line, "^%d+%+?") or "0"
 end
 

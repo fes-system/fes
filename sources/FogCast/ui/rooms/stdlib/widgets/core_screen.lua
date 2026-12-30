@@ -721,7 +721,10 @@ local function readiness()
     return "Unavailable", "Needs its firmware files before it can start."
   end
   -- A cartridge console needs no set-up: only games in its folder.
-  if lst.looking then return "Looking for games", families.files_line(lst.files or 0) end
+  if lst.looking then
+    local files = families.files_line(lst.files or 0)
+    return "Looking…", files == "" and "Reading its games folder." or "Reading its games folder: " .. files .. "."
+  end
   if family().arcade then return "No games yet", "Add a game file to play." end
   if lst.cart_systems() then return "No games yet", "Add games to its folder in Settings › Games folders." end
   return "Unavailable", "Not set up on this FES yet."

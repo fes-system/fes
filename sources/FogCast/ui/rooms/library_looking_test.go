@@ -43,7 +43,7 @@ func TestCoreScreenFollowsTheScanOfItsGamesFolder(t *testing.T) {
 	r := loadCoreScreen(t, svc, "", "fes.sms", Options{Local: local})
 	t.Cleanup(r.Close)
 	stepHomeRetryUntil(t, r, func() bool {
-		return frameHas(r.Frame(), "Looking for games") && frameHas(r.Frame(), "1,234 files so far")
+		return frameHas(r.Frame(), "Looking…") && frameHas(r.Frame(), "1,234")
 	})
 	if f := r.Frame(); frameHas(f, "No games yet") || frameHas(f, "Set it up") {
 		t.Fatalf("a scan is running, but the screen says:\n%s", frameText(f))
@@ -66,7 +66,7 @@ func TestCoreScreenSaysNoGamesOnceTheScanFoundNone(t *testing.T) {
 	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true}}}
 	r := loadCoreScreen(t, svc, "", "fes.sms", Options{Local: local})
 	t.Cleanup(r.Close)
-	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "Looking for games") })
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "Looking…") })
 	svc.setScan(1, smsScan("done", 9, 0))
 	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "No games yet") })
 }
@@ -85,7 +85,7 @@ func TestHomeShowsGamesWhileAScanRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.Close)
-	stepHomeRetryFor(t, r, 80)
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "Looking for games") })
 	svc.setScan(2, smsScan("scanning", 20, 2), scannedGame("alpha", "sms"), scannedGame("bravo", "sms"))
 	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "of 2") })
 	svc.setScan(3, smsScan("done", 30, 3), scannedGame("alpha", "sms"), scannedGame("bravo", "sms"), scannedGame("charlie", "sms"))

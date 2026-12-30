@@ -7396,8 +7396,8 @@ end, because which of their files are games is only known then. A file that
 could not be read is tried again at every scan; other reasons for leaving a
 file out hold until the file changes. While folders are read, Home reads its
 games list again and counts again only the systems the scan found games for;
-the core screen and setup's last page say `Looking for games` with the files
-read so far instead of `No games yet`, and an empty core screen lists the first
+the core screen and setup's last page say that FES is looking, with the files
+read so far, instead of `No games yet`, and an empty core screen lists the first
 games as they are saved and all of them when its folders are done.
 
 Library settings and scans have separate admissions, so saving settings never

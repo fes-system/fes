@@ -65,6 +65,7 @@ func TestAsyncLibraryScanLifecycleAndIdempotency(t *testing.T) {
 		started: make(chan struct{}),
 		release: make(chan struct{}),
 		progresses: []catalog.ScanProgress{
+			{RootID: "lib-spectrum", System: "spectrum", State: "scanning", Checked: 2, Games: 1, Saved: true},
 			{RootID: "lib-spectrum", System: "spectrum", State: "scanning", Checked: 4, Unrecognised: 1},
 		},
 		report: catalog.ScanReport{Roots: []catalog.RootReport{
@@ -108,6 +109,9 @@ func TestAsyncLibraryScanLifecycleAndIdempotency(t *testing.T) {
 	}
 
 	mid := service.LibraryScanStatus()
+	if mid.LibraryRevision != 1 || mid.Roots[0].Games != 1 {
+		t.Fatalf("a save during the scan left revision %d and %d games, want 1 and 1", mid.LibraryRevision, mid.Roots[0].Games)
+	}
 	if !mid.Running || mid.Roots[0].State != "scanning" || mid.Roots[0].Checked != 4 || mid.Roots[0].Unrecognised != 1 {
 		t.Fatalf("unexpected mid-scan progress: %+v", mid)
 	}
