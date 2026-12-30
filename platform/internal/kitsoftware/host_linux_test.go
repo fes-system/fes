@@ -3,9 +3,12 @@ package kitsoftware
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -172,6 +175,60 @@ func TestActivationHealthRetriesHostBeforeLauncherReadiness(t *testing.T) {
 	}
 	if c.host == first {
 		t.Fatal("activation health did not restart host")
+	}
+}
+
+// A writer outside the process group can keep the supervisor's log pipe
+// open even after the host has been killed and reaped. Hold a copy here
+// instead of orphaning a detached helper to the test runner's PID 1.
+func TestHostExitWithOpenLogWriter(t *testing.T) {
+	for _, action := range []string{"stop", "restart"} {
+		t.Run(action, func(t *testing.T) {
+			dir := t.TempDir()
+			logs, err := OpenSupervisorLog(filepath.Join(dir, SupervisorLogName), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer logs.Close()
+			c := &ProcessController{RunDir: dir, Output: logs, active: "accepted",
+				hostPlan: &hostPlan{path: "/bin/sleep", args: []string{"60"}}}
+			defer func() { _ = c.Stop(context.Background()) }()
+			if err := c.superviseHostLocked(); err != nil {
+				t.Fatal(err)
+			}
+			host := c.host
+			pid := host.cmd.Process.Pid
+			writer, err := os.OpenFile(fmt.Sprintf("/proc/%d/fd/1", pid), os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer writer.Close()
+			if action == "stop" {
+				err := c.Stop(context.Background())
+				assertProcessGone(t, pid)
+				if err != nil || c.host != nil || c.Active() != "" {
+					t.Fatalf("stop after host reap: %v, host=%p active=%q", err, c.host, c.Active())
+				}
+				return
+			}
+			if err := host.cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-host.done:
+			case <-time.After(StopKillGrace):
+				assertProcessGone(t, pid)
+				t.Fatal("host reaped but exit notification still waiting for log EOF")
+			}
+			var exit *exec.ExitError
+			if !errors.As(host.err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("lost host exit status: %v", host.err)
+			}
+			c.hostRestart = time.Time{}
+			if err := c.superviseHostLocked(); err != nil || c.host == host || c.host == nil {
+				t.Fatalf("host replacement failed: %v", err)
+			}
+		})
 	}
 }
 

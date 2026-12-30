@@ -61,7 +61,7 @@ func TestKitHostStartsAFolderGameWithTheUpdatedCore(t *testing.T) {
 	app.localCores = &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", PackageID: newPackage}}}
 	app.localInstalled = map[string]string{"fes.zx81": oldPackage}
 	app.localInstallKnown = true
-	app.startKitHostEntryLocked(oldPackage, "guess-number", "Guess Number")
+	app.startKitHostEntryLocked(oldPackage, "guess-number", "Guess Number", false)
 	app.mu.Unlock()
 	select {
 	case gameID := <-launched:
