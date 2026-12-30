@@ -2,7 +2,7 @@
 
 The native fabric session owns a single drive for the lifetime of the
 Dreamcast core. It supplies tracks checked by the shared
-[`ParseGDI`](../../../../sources/FogCast/dreamcast/gdi.go), read-only track
+[`ParseGDI`](../../../sources/FogCast/dreamcast/gdi.go), read-only track
 handles and access to the GD-ROM mailbox. The drive reads one sector at a
 time. Track offsets allow several tracks to share a file. With an empty tray
 the BIOS can still read drive status and request the no-medium sense data.
@@ -24,11 +24,11 @@ The session must stop polling before closing its files or releasing the bus.
 The drive handles PIO, DMA, the offline modem's boot tests and an empty G2
 expansion port. It requires the FPGA's native AICA. PLAY, pause, resume,
 repeat and Q subcode use the 75 Hz disc clock. On this HPS boot profile
-the [loader](../../../../sources/misteross/boards/de25nano/dreamcast/fes_dreamcast_hps_boot.sv)
+the [loader](../../../sources/misteross/boards/de25nano/dreamcast/fes_dreamcast_hps_boot.sv)
 owns writes at offsets `0x34` and `0x38` during play, even when GD status
 advertises a PCM FIFO. CD audio tracks are silent. FPGA AICA synthesis is
 independent of this limitation.
 
 From `platform/embedded/fesos`, run `GOWORK=off go test ./dreamcast` for
 host-only protocol tests with synthetic media. They exercise the same
-mailbox interface as the [Linux drive](../../../../sources/libmister-runtime/src/native/dreamcast/gdrom_host.h).
+mailbox interface as the [Linux drive](../../../sources/libmister-runtime/src/native/dreamcast/gdrom_host.h).
