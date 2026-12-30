@@ -7458,6 +7458,9 @@ card's games folder is always one. The API host lists every place at start, when
 share or drive is mounted, and at each `POST /api/v1/library/scan`, and keeps
 the library's games folders in step: a matched folder is added under an id made
 from its system and path, and one that FES added and that holds no more games goes.
+A folder's name counts in any case and spelling, with a maker in front, with words
+such as `ROMs` or `(USA)` around it, or made of several names of one system
+(`Sega Genesis (Mega Drive)`); the names are in `internal/systems/suggest.go`.
 Folders the player added stay, and ones the player took out of the library are not
 added again. While a place is being listed, folders matched by name are added after
 a second and then at doubling intervals up to 15 s. Only a place read to the end
