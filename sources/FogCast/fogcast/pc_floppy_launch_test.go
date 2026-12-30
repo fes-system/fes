@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"github.com/fes-system/fes/sources/software/internal/amigatracks"
+	"github.com/fes-system/fes/sources/software/amigatracks"
 	"hash/crc32"
 	"io"
 	"os"

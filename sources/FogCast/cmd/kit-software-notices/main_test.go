@@ -56,7 +56,7 @@ func TestNoticeCarriesAritmCorrespondingSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := os.ReadFile(filepath.Join(root, "internal/zx81tapes/source/aritm-zx81.bas"))
+	source, err := os.ReadFile(filepath.Join(root, "zx81tapes/source/aritm-zx81.bas"))
 	if err != nil {
 		t.Fatal(err)
 	}
