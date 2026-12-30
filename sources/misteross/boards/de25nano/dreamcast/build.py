@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 MISTEROSS = HERE.parents[2]
@@ -17,6 +16,7 @@ if str(MISTEROSS) not in sys.path:
 
 from scripts.quartus_tools import quartus_lease  # noqa: E402
 from boards.de25nano.dreamcast import aica_live_trace, audio, gdrom_copy_publish, holly_city, holly_gouraud, holly_reciprocal  # noqa: E402
+from boards.de25nano.ip import lpddr4b as LPDDR4B  # noqa: E402
 
 RTL = MISTEROSS / "cores/fes-common/rtl"
 PROJECT = "de25nano_dreamcast"
@@ -110,6 +110,44 @@ LIVE_VIDEO = {
 GDROM_RTC = 2427285600
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
+# The board's FPGA-only LPDDR4: a system that ../ip/lpddr4b.tcl makes, and our
+# reader of its calibration status.
+MEMORY = "dreamcast_emif_b"
+MEMORY_HZ = 100_000_000
+# What the JTAG loader host adds to that system.
+LOADER_SCRIPT = "loader-jtag.tcl"
+LOADER_IP = f"ip/{MEMORY}/{MEMORY}_loader_jtag.ip"
+CALIBRATION = "fes_mister_lpddr_calibration"
+CALIBRATION_STATUS = "27'h5000400"
+_AXI = {"addr": "[29:0]", "burst": "[1:0]", "id": "[6:0]", "len": "[7:0]", "lock": "", "qos": "[3:0]",
+        "size": "[2:0]", "valid": "", "user": "[13:0]", "prot": "[2:0]"}
+MEMORY_PORTS = {
+    "fabric100_clk": ("input", ""), "control50_clk": ("input", ""), "reset_reset_n": ("input", ""),
+    **{PREFIX + name: spec for name, spec in {
+        "ref_clk_clk": ("input", ""),
+        **{f"s0_axi4_{channel}{name}": ("input", width) for channel in ("aw", "ar") for name, width in _AXI.items()},
+        "s0_axi4_awready": ("output", ""), "s0_axi4_arready": ("output", ""),
+        "s0_axi4_wdata": ("input", "[255:0]"), "s0_axi4_wstrb": ("input", "[31:0]"),
+        "s0_axi4_wlast": ("input", ""), "s0_axi4_wvalid": ("input", ""), "s0_axi4_wready": ("output", ""),
+        "s0_axi4_bready": ("input", ""), "s0_axi4_bid": ("output", "[6:0]"), "s0_axi4_bresp": ("output", "[1:0]"),
+        "s0_axi4_bvalid": ("output", ""),
+        "s0_axi4_rready": ("input", ""), "s0_axi4_rdata": ("output", "[255:0]"), "s0_axi4_rid": ("output", "[6:0]"),
+        "s0_axi4_rlast": ("output", ""), "s0_axi4_rresp": ("output", "[1:0]"), "s0_axi4_rvalid": ("output", ""),
+        "s0_axi4_ctrl_ready_reset_n": ("output", ""), "s0_axi4lite_reset_n_reset_n": ("input", ""),
+        **{f"s0_axi4lite_{channel}{name}": spec for channel in ("aw", "ar") for name, spec in (
+            ("addr", ("input", "[26:0]")), ("prot", ("input", "[2:0]")),
+            ("valid", ("input", "")), ("ready", ("output", "")))},
+        "s0_axi4lite_wdata": ("input", "[31:0]"), "s0_axi4lite_wstrb": ("input", "[3:0]"),
+        "s0_axi4lite_wvalid": ("input", ""), "s0_axi4lite_wready": ("output", ""),
+        "s0_axi4lite_bready": ("input", ""), "s0_axi4lite_bresp": ("output", "[1:0]"),
+        "s0_axi4lite_bvalid": ("output", ""),
+        "s0_axi4lite_rready": ("input", ""), "s0_axi4lite_rdata": ("output", "[31:0]"),
+        "s0_axi4lite_rresp": ("output", "[1:0]"), "s0_axi4lite_rvalid": ("output", ""),
+        "mem_mem_cs": ("output", ""), "mem_mem_ca": ("output", "[5:0]"), "mem_mem_cke": ("output", ""),
+        "mem_mem_dq": ("inout", "[31:0]"), "mem_mem_dqs_t": ("inout", "[3:0]"),
+        "mem_mem_dqs_c": ("inout", "[3:0]"), "mem_mem_dmi": ("inout", "[3:0]"),
+        "mem_ck_mem_ck_t": ("output", ""), "mem_ck_mem_ck_c": ("output", ""),
+        "mem_reset_n_mem_reset_n": ("output", ""), "oct_oct_rzqin": ("input", "")}.items()}}
 OVERRIDE = {"ext_mem_valid", "ext_mem_ready", "ext_mem_rvalid", "ext_mem_rdata",
             "ext_mem_read_line", "ext_mem_r_last", "ext_mem_pair", "ext_mem_first",
             "ext_mem_bundle", "ext_mem_victim", "ext_mem_preview", "ext_mem_narrow",
@@ -732,11 +770,11 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     return exposed_core, {**extras, **host_ports, **media}
 
 
-def board_top(directory, core, extras, vendor, *, managed=False, live_video=False, aica_sdram=False,
+def board_top(directory, core, extras, *, managed=False, live_video=False, aica_sdram=False,
               aica_audio=False, wet_audio_ref=False):
     if wet_audio_ref and not (managed and aica_audio):
         raise ValueError("the wet audio reference requires managed Dreamcast audio")
-    emif = ports(vendor["EMIF_Qsys/EMIF_Qsys_bb.v"])
+    emif = MEMORY_PORTS
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
     lpddr = {PREFIX + name: pin for name, pin in ramtest.LPDDR4B_PINS.items()}
     physical = {"CLOCK0_50": ("input", "")}
@@ -891,8 +929,9 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
                   lite_prefix + "reset_n_reset_n": "calibration_reset_n",
                   axi_prefix + "ctrl_ready_reset_n": "controller_ready", **lpddr,
                   **{"loader_" + name.removeprefix("host_"): name for name in extras if name.startswith("host_")}}
-    cal_ports = {"axil_driver_clk": "CLOCK0_50", "axil_driver_rst_n": "calibration_reset_n",
-                 "cal_done_rst_n": "calibrated"}
+    # The calibration port is only ever read, at one address: the rest is tied off.
+    cal_ports = {"clk": "CLOCK0_50", "reset_n": "calibration_reset_n", "calibrated": "calibrated",
+                 "rdata_calibrated": "cal_rdata[0]"}
     for name, (direction, width) in emif.items():
         if name in emif_ports:
             continue
@@ -902,12 +941,17 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
                 emif_ports[name] = addr_constants.get(field, "axi_" + field)
             else:
                 emif_ports[name] = "'0" if direction == "input" else ""
-        elif name.startswith(lite_prefix) and field_for_lite(name, lite_prefix):
+        elif name.startswith(lite_prefix):
             field = name.removeprefix(lite_prefix)
-            signal = "cal_" + field
-            text += wire(signal, (direction, width))
-            emif_ports[name] = signal
-            cal_ports["axil_driver_" + field] = signal
+            if field in ("arvalid", "arready", "rdata", "rvalid", "rready"):
+                text += wire("cal_" + field, (direction, width))
+                emif_ports[name] = "cal_" + field
+                if field != "rdata":
+                    cal_ports[field] = "cal_" + field
+            elif field == "araddr":
+                emif_ports[name] = CALIBRATION_STATUS
+            else:
+                emif_ports[name] = "'0" if direction == "input" else ""
     if live_video:
         # Keep the existing guest write channel and route only the AXI AR/R
         # handshakes through the framebuffer reader's arbiter.
@@ -947,16 +991,28 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
             "pixel_clk": "video_pixel_clk", "hdmi_vs": "video_vs", "pixel_stream_ready": "video_stream_ready",
             "video_select": "guest_video_select", "video_de": "guest_video_de", "video_rgb": "guest_video_rgb",
         })
-    if len(cal_ports) != 22:
-        raise ValueError(f"Unexpected calibration AXI-Lite port count {len(cal_ports)}")
-    text += instance("dreamcast_emif_b", "memory", emif_ports)
-    text += instance("axil_driver_calibration", "calibration", cal_ports, " #(.AXIL_DRIVER_ADDRESS_WIDTH(27))")
+    text += instance(MEMORY, "memory", emif_ports)
+    text += instance(CALIBRATION, "calibration", cal_ports)
     (directory / (PROJECT + ".sv")).write_text(text + "endmodule\n")
     return physical, virtual, media
 
 
-def field_for_lite(name, prefix):
-    return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
+def make_ip(hps, qsys, directory, logs, *, reset_release=False, aica_audio=False, jtag_loader=True):
+    """Make the memory's system and the IP files that prepare() left to the installed Quartus."""
+    display = load(HERE.parent / "display/build.py", "de25_display_tools")
+    names = [*(("agilex_reset_release",) if reset_release else ()), *(("av_pll",) if aica_audio else ())]
+    if names:
+        hps.run_logged(display.ip_file_command(qsys, directory, *names), directory, logs / "ip-files.log")
+    if aica_audio:
+        audio.check_pll(directory / "av_pll.ip", display)
+    hps.run_logged(LPDDR4B.command(qsys, directory, MEMORY, MEMORY_HZ), directory, logs / "emif-generation.log")
+    LPDDR4B.check(directory, MEMORY)
+    if jtag_loader:
+        command = LPDDR4B.command(qsys, directory, MEMORY, MEMORY_HZ)
+        command[-1] = "--script=" + str(directory.resolve() / LOADER_SCRIPT)
+        hps.run_logged(command, directory, logs / "loader-generation.log")
+        if not (directory / LOADER_IP).is_file():
+            raise ValueError("Platform Designer made no JTAG loader for the LPDDR4 system")
 
 
 def machine_pll_bytes(pll, display):
@@ -980,7 +1036,7 @@ def icache_validity_record(digest):
     return {ICACHE_VALIDITY_KEY: ICACHE_VALIDITY_POLICY, ICACHE_VALIDITY_SHA_KEY: digest}
 
 
-def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
+def prepare(directory, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
             mmu_cam_m20k=False, mmu_off=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False,
             aica_live_trace_ram=False, wet_audio_ref=False, city_renderer=False, jtag_loader=True, lean_telemetry=False, no_user_break=False, stub_serial=False):
@@ -1013,11 +1069,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         raise ValueError("GAPC requires the private managed boot project")
     if aica_audio and not (managed and hps_boot and live_video and aica_sdram):
         raise ValueError("Live AICA audio needs the managed boot, video, and board SDRAM profile")
-    ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
     hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
     display = load(HERE.parent / "display/build.py", "de25_display_tools")
-    if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
-        raise ValueError("Vendor archive differs from the locked DE25 reference")
     core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
                                   board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
                                   hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram,
@@ -1025,37 +1078,18 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
                                   gapc_diagnostic=gapc_diagnostic,
                                   **({"marvel_trace": True, "write_gather": city_renderer} if lean_telemetry else {}),
                                   **({} if jtag_loader else {"jtag_loader": False}))
-    with ZipFile(archive) as source:
-        vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
-            *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
     # Reuse the board's two-output, zero-phase I/O PLL wrapper and update
     # its requested frequencies and exported interface metadata together.
     (directory / "machine_pll.ip").write_bytes(
         machine_pll_bytes((HERE.parent / "machine/machine_pll.ip").read_bytes(), display))
-    for name in (*ramtest.VENDOR_FILES, "agilex_reset_release.ip"):
-        output = directory / name
-        output.parent.mkdir(parents=True, exist_ok=True)
-        data = vendor_bytes[name]
-        if name.endswith((".ip", ".qsys")):
-            data = data.replace(b"A5EB013BB23BE4SR1", b"A5EB013BB23BE4SCS")
-        if name == "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip":
-            # The IP's clock metadata must match the replacement fabric clock.
-            if data.count(b">310000000<") != 1 or data.count(b"&gt;310000000&lt;") != 1:
-                raise ValueError("Vendor reset clock metadata changed")
-            data = data.replace(b">310000000<", b">100000000<")
-            data = data.replace(b"&gt;310000000&lt;", b"&gt;100000000&lt;")
-        output.write_bytes(data)
-    script = (HERE.parent / "ramtest/emif-b.tcl").read_text()
+    for name in (LPDDR4B.SCRIPT, "ip_files.tcl"):
+        shutil.copyfile(HERE.parent / "ip" / name, directory / name)
     if jtag_loader:
-        script = script.replace("save_system @EMIF_SYSTEM@", "source loader-jtag.tcl\nsave_system @EMIF_SYSTEM@")
-        shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
-    script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
-    (directory / "prepare-emif.tcl").write_text(script)
-    physical, virtual, media = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
-                                  managed=managed, live_video=live_video, aica_sdram=aica_sdram, aica_audio=aica_audio,
+        shutil.copyfile(HERE / LOADER_SCRIPT, directory / LOADER_SCRIPT)
+    physical, virtual, media = board_top(directory, core, extras, managed=managed, live_video=live_video, aica_sdram=aica_sdram, aica_audio=aica_audio,
                                   wet_audio_ref=wet_audio_ref)
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv", PVR_TABLES + ".sv",
-             "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
+             "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", CALIBRATION + ".v"]
     if board_gdrom:
         for module in (GDROM, AICA_TRACE, MENU_CONTROLLER, *((HPS_BOOT,) if hps_boot else ())):
             name = module + ".sv"
@@ -1095,13 +1129,14 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
             files.append(name)
             shutil.copyfile(HERE / name, directory / name)
     if aica_audio:
-        audio.stage(directory, archive, display, HERE, RTL)
+        audio.stage(directory, HERE, RTL)
         files.extend(audio.RTL)
     shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
     shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
     shutil.copyfile(HERE / (LOADER + ".sv"), directory / (LOADER + ".sv"))
     shutil.copyfile(HERE / (PVR_TABLES + ".sv"), directory / (PVR_TABLES + ".sv"))
     shutil.copyfile(HERE.parent / "hps/fes_de25_top_reset.v", directory / "fes_de25_top_reset.v")
+    shutil.copyfile(HERE.parent / "mister_shell" / (CALIBRATION + ".v"), directory / (CALIBRATION + ".v"))
     shutil.copyfile(HERE / "clocks.sdc", directory / "clocks.sdc")
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$",
                            (RTL / "sh4" / (CORE + ".qsf")).read_text(), re.M)
@@ -1128,14 +1163,13 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     if city_renderer:
         holly_city.stage_assets(directory, RTL / "holly")
     pins = []
-    for line in vendor_bytes["golden_top.qsf"].decode().splitlines():
+    for line in (HERE.parent / "hps/golden_top.qsf").read_text().splitlines():
         match = re.search(r" -to (\w+)(?:\[\d+\])?(?:\s|$)", line)
         if match and match[1] in physical:
             pins.append(line)
     if not all(any(re.search(rf" -to {pin}(?:\[|\s|$)", line) for line in pins)
                for pin in physical if pin != "ninit_done"):
         raise ValueError("Missing pinned DE25 LPDDR4 pin assignments")
-    b_ip = ramtest.emif_b_ip(directory / "EMIF_Qsys.qsys")
     qsf = [
         'set_global_assignment -name FAMILY "Agilex 5"',
         'set_global_assignment -name DEVICE A5EB013BB23BE4SCS',
@@ -1147,7 +1181,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         'set_global_assignment -name SDC_FILE clocks.sdc',
         'set_global_assignment -name QSYS_FILE dreamcast_emif_b.qsys',
         *(f'set_global_assignment -name IP_FILE {name}' for name in
-          ("machine_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
+          ("machine_pll.ip", "agilex_reset_release.ip", *LPDDR4B.ip_files(MEMORY),
+           *((LOADER_IP,) if jtag_loader else ()))),
         *(["set_global_assignment -name IP_FILE av_pll.ip"] if aica_audio else []),
         *([MMU_CAM_MACRO] if mmu_cam_m20k else []),
         *([MMU_OFF_MACRO] if mmu_off else []),
@@ -1173,8 +1208,6 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     (directory / (PROJECT + ".qsf")).write_text("\n".join(qsf) + "\n")
     (directory / (PROJECT + ".qpf")).write_text(f'PROJECT_REVISION = "{PROJECT}"\n')
     (directory / "inputs.json").write_text(json.dumps({
-        "vendor_sha256": hps.digest(archive),
-        "reference": ramtest.VENDOR_PREFIX,
         **({"sh4_mmu_cam_storage": MMU_CAM_POLICY} if mmu_cam_m20k else {}),
         **({MMU_OFF_KEY: MMU_OFF_POLICY} if mmu_off else {}),
         **(icache_validity_record(sha256((directory / ICACHE_VALIDITY_RTL).read_bytes()).hexdigest())
@@ -1190,9 +1223,9 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         **({NO_USER_BREAK_KEY: NO_USER_BREAK_POLICY} if no_user_break else {}),
         **({STUB_SERIAL_KEY: STUB_SERIAL_POLICY} if stub_serial else {}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
-                          for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl",
-                                       *(("loader-jtag.tcl",) if jtag_loader else ()),
-                                       "machine_pll.ip", PROJECT + ".qsf", *(("av_pll.ip",) if aica_audio else ()),
+                          for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", LPDDR4B.SCRIPT, "ip_files.tcl",
+                                       *((LOADER_SCRIPT,) if jtag_loader else ()),
+                                       "machine_pll.ip", PROJECT + ".qsf",
                                        *((HOLLY_RECIPROCAL_ROM,) if holly_stream_reciprocal else ()),
                                        *((HOLLY_GOURAUD_ROM,) if holly_gouraud_reciprocal else ()),
                                        *((*holly_city.RTL, *holly_city.IP_INPUTS, holly_city.VIEWPORT)
@@ -1205,7 +1238,6 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("sim", "project", "build"))
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--vendor-archive", type=Path)
     parser.add_argument("--quartus-root", default="/data/altera_pro/26.3/quartus")
     parser.add_argument("--rtc-power-on-seconds", type=int, default=0,
                         help="Initial AICA RTC value for simulation, in seconds since 1950-01-01")
@@ -1245,20 +1277,14 @@ def main():
         parser.error("--board-gdrom is only supported in simulation")
     if args.rtc_power_on_seconds:
         parser.error("--rtc-power-on-seconds is only supported in simulation")
-    if args.vendor_archive is None:
-        parser.error("--vendor-archive is required for a board project")
     output.mkdir(parents=True, exist_ok=False)
-    hps, _, _ = prepare(output, args.vendor_archive)
+    hps, _, _ = prepare(output)
     if args.action == "build":
         with quartus_lease("pro", label=PROJECT):
             tools = load(HERE.parent / "build.py", "de25_quartus_tools")
             tool, version = tools.locate_quartus(args.quartus_root)
             (output / "quartus-version.txt").write_text(version + "\n")
-            hps.run_logged([tool.parents[2] / "qsys/bin/qsys-script",
-                            f"--quartus-project={PROJECT}", "--script=prepare-emif.tcl"],
-                           output, output / "emif-generation.log")
-            if not (output / "dreamcast_emif_b.qsys").is_file():
-                raise ValueError("Platform Designer did not produce the B system")
+            make_ip(hps, tool.parents[2] / "qsys/bin/qsys-script", output, output, reset_release=True)
             hps.run_logged([tool.with_name("quartus_ipgenerate"), "--generate_project_ip_files",
                             "--synthesis=verilog", PROJECT], output, output / "ip-generation.log")
             hps.run_logged([tool, "--flow", "compile", PROJECT], output, output / "compile.log")

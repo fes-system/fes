@@ -354,7 +354,10 @@ tracks over HDMI and returned to native MENU on Stop.
 
 The DE25 Linux port (`mister.fes-pce`) takes a bound ISO or a mixed-mode
 `FESPCD2` stream up to 900 MiB, including the user's 256 KiB System Card.
-Mixed mode requires a core advertising `PCD` on SD slot 0. No CD backup RAM
+Mixed mode requires a core advertising `PCD` on SD slot 0. DE25 CUE launches
+can carry PRE and later indexes with a matching host and drive. The
+directory accepts at most 28 supplemental transitions including pregaps.
+PRE describes the Q control flag. It does not apply audio de-emphasis. No CD backup RAM
 is exported. Host tests in `de25_mister_shell_test` and `native_hardware_test`
 cover the binding and file limits, a card download and read-only mount
 under reset, track table, pregap, data and audio reads, and rejection of

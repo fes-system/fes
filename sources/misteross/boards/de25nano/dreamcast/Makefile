@@ -23,7 +23,7 @@ RUNTIME := $(abspath ../../../../libmister-runtime)
 
 .PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-arm-spsr test-aica-mixer test-aica-wet test-aica-wet-arm test-aica-wave-service test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
 project:
-	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
+	$(PYTHON) build.py project --output "$(BUILD)/project"
 
 fit:
 	mkdir -p "$(BUILD)"
@@ -31,7 +31,7 @@ fit:
 	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro --stay \
 		--label de25-dreamcast-lpddr4 --cap-minutes 35 -- \
 		$(PYTHON) build.py build --output "$(BUILD)/fit" \
-		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)"
+		--quartus-root "$(QUARTUS_ROOTDIR)"
 
 # Seed and module options come from managed.py's checked wet profile.
 # Keep these flags together for offline staging and the licensed producer.
