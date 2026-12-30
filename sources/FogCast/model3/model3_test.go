@@ -526,6 +526,32 @@ func TestVS2Step20Build(t *testing.T) {
 	t.Logf("vs2 reset vector @ 0xFFF00100 = %x", rstVec)
 }
 
+func TestVS298CromPatch(t *testing.T) {
+	romPath := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms/vs298.zip"
+	if !fileExists(romPath) {
+		t.Skipf("real ROM %s absent", romPath)
+	}
+	zr, err := zip.OpenReader(romPath)
+	if err != nil {
+		t.Fatalf("open %s: %v", romPath, err)
+	}
+	defer zr.Close()
+	built, err := LookupSet("vs298").BuildFromZIPs(context.Background(), []*zip.Reader{&zr.Reader})
+	if err != nil {
+		t.Fatalf("vs298 BuildFromZIPs: %v", err)
+	}
+	hdr, err := ParseHeader(built.Header)
+	if err != nil {
+		t.Fatalf("vs298 ParseHeader: %v", err)
+	}
+	if hdr.Stepping != Stepping20 || hdr.EncryptionKey != 0x29234e96 {
+		t.Fatalf("vs298 header stepping/key = (%d, 0x%08x), want (%d, 0x29234e96)", hdr.Stepping, hdr.EncryptionKey, Stepping20)
+	}
+	if got := built.Sections[0][0x6AFC1C : 0x6AFC1C+4]; !bytes.Equal(got, []byte{0x60, 0x00, 0x00, 0x00}) {
+		t.Fatalf("vs298 patch 0x6AFC1C = %x, want 60000000", got)
+	}
+}
+
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil

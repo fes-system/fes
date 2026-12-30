@@ -382,6 +382,10 @@ var (
 		"vs298": {
 			Name: "vs298", Title: "Virtua Striker 2 '98 (Step 2.0)",
 			Stepping: Stepping20, EncryptionKey: 0x29234e96, InputMode: InputModeSoccer, InitSysP1: VS2InitSysP1,
+			// 0x2AFC1C (0x6AFC1C from CROM base / CPU 0x0AFC1C): Sega's code executes bl 0x00FC78
+			// into the middle of the JTAG ASIC-ID check, printing ERROR (00) UNKNOWN ERROR CODE
+			// with LR=0x0000FC84. Match Supermodel's Games.xml NOP patch.
+			Patches:      []CromPatch{{Offset: 0x2AFC1C, Value: 0x60000000}},
 			FixedCrom:    [4]ROM{{"epr-20920.20", 1 << 20, 0x428d05fc}, {"epr-20919.19", 1 << 20, 0x7a0713d2}, {"epr-20918.18", 1 << 20, 0x0e9cdc5b}, {"epr-20917.17", 1 << 20, 0xc3bbb270}},
 			BankedCrom:   vs298Banks,
 			VROM:         vs2VROM,
