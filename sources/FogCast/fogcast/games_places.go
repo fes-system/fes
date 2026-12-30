@@ -389,9 +389,12 @@ func (p *gamesPlaces) list(ctx context.Context, path string, sorter systems.File
 		live.state, live.err, live.due, live.retry = "ready", nil, time.Time{}, 0
 		live.files, live.matches = index.Files(), matches
 	} else {
-		listed := p.listed[path]
 		live.state, live.err = "offline", indexer.Err()
-		live.files, live.matches = listed.Index.Files(), sorter.MatchFolders(path, listed.Index)
+		// Keep showing the last whole listing, or without one, this one.
+		live.files, live.matches = index.Files(), matches
+		if listed, ok := p.listed[path]; ok {
+			live.files, live.matches = listed.Index.Files(), sorter.MatchFolders(path, listed.Index)
+		}
 		live.retry = min(max(2*live.retry, placeRetry), placeRetryLimit)
 		live.due = time.Now().Add(live.retry)
 	}
