@@ -936,9 +936,11 @@ its type. A scanned cassette goes in the computer's tape unit, and a scanned
 disk in its first removable disk drive (`protocol.FolderMediaFor`; not a hard
 disk, CD or PC 386 floppy), within the unit's size bounds and under its file
 name, which also picks the model that loads it (a ZX80 `.o`). A zip with several
-disk images of one type (`.adf` or `.d64`, at most 16) is one game: it starts
+disk images of one type (`.adf`, `.ipf` or `.d64`, at most 16) is one game: it starts
 from the disk whose name says so (`protocol.CompareDiskNames`), and the entry
-keeps the others as its set (`catalog.ZIPDisks`, `romsource.Preparer.Disks`). A
+keeps the others as its set (`catalog.ZIPDisks`, `romsource.Preparer.Disks`). An
+IPF disk needs an Amiga package with `fes.media.pc-floppy-tracks`; an older one
+refuses it with a message that says so. A
 zip with several files of any other type is not used. A package whose machine
 needs firmware takes it from the BIOS
 folder of the game's system (the first plain file of the firmware's exact size,

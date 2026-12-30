@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -204,7 +205,22 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 	if err := archiver.Close(); err != nil {
 		t.Fatal(err)
 	}
+	var tracksZIP bytes.Buffer
+	archiver = zip.NewWriter(&tracksZIP)
+	for i, name := range []string{"Protected (Disk 1).ipf", "Protected (Disk 2).ipf"} {
+		if member, err = archiver.Create(name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := member.Write(ipfFixture(1, uint32(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archiver.Close(); err != nil {
+		t.Fatal(err)
+	}
 	for path, data := range map[string][]byte{
+		filepath.Join(root.Path, "tracks.ipf"):   ipfFixture(1, 0),
+		filepath.Join(root.Path, "tracks.zip"):   tracksZIP.Bytes(),
 		filepath.Join(root.Path, "set.zip"):      setZIP.Bytes(),
 		filepath.Join(root.Path, "lemmings.adf"): make([]byte, protocol.AdfBytes),
 		filepath.Join(root.Path, "lotus.zip"):    zipped.Bytes(),
@@ -225,7 +241,7 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 		`id = "fes.gamepad"`, `id = "fes.keyboard"`, "size = 12", fmt.Sprintf("size = %d", len(payload)),
 		"e7bbf8fe5ebdebeef7f2e70638a0a3494f22ab977e1506386010705a3d43adf1", fmt.Sprintf("%x", sha256.Sum256(payload)),
 		"format = 2", "format = 3").Replace(string(manifest))
-	for _, id := range []string{protocol.PcFloppyInterface().ID, protocol.PcFloppyAdfInterfaceID} {
+	for _, id := range []string{protocol.PcFloppyInterface().ID, protocol.PcFloppyAdfInterfaceID, protocol.PcFloppyTracksInterfaceID} {
 		text += "\n[[interfaces]]\nid = \"" + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n"
 	}
 	text += fmt.Sprintf("\n[rom]\nid = \"machine-rom\"\nrole = \"firmware\"\nsource_size = %d\nfile = \"rom-map.json\"\nsize = %d\nsha256 = \"%x\"\n", len(own), len(mapping), sha256.Sum256(mapping))
@@ -245,8 +261,8 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
 	}
 	games, err := store.Games(ctx)
-	if err != nil || len(games) != 3 {
-		t.Fatalf("games=%+v err=%v, want the plain disk, the zipped one and the zipped set", games, err)
+	if err != nil || len(games) != 5 {
+		t.Fatalf("games=%+v err=%v, want two plain disks, a zipped one and two zipped sets", games, err)
 	}
 	for _, game := range games {
 		entry, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID)
@@ -254,11 +270,21 @@ func TestKitHostEntryStartsAnAmigaDisk(t *testing.T) {
 			t.Fatalf("%s: entry=%+v err=%v", game.RelativePath, entry, err)
 		}
 		m := entry.Media[0]
-		if m.Unit != protocol.PcFloppyUnitA || m.Role != protocol.FloppyRole || !strings.HasSuffix(m.Name, ".adf") {
+		if m.Unit != protocol.PcFloppyUnitA || m.Role != protocol.FloppyRole || path.Ext(m.Name) != map[bool]string{true: ".ipf", false: ".adf"}[strings.HasPrefix(game.RelativePath, "tracks")] {
 			t.Fatalf("%s: media=%+v", game.RelativePath, m)
 		}
 		if game.RelativePath == "lotus.zip" && m.MediaID != fmt.Sprintf("%x", sha256.Sum256(disk)) {
 			t.Fatalf("zipped disk=%+v, want the image inside", m)
+		}
+		if m.Name == "tracks.ipf" || game.RelativePath == "tracks.zip" {
+			// The library holds raw tracks, made from the file. Those of
+			// the two fixtures in the zip are equal.
+			if media, err := s.CoreMedia(ctx, m.MediaID); err != nil || media.Size != protocol.TrackImageBytes {
+				t.Fatalf("%s: media=%+v err=%v", game.RelativePath, media, err)
+			}
+			if game.RelativePath == "tracks.zip" && m.Name != "Protected (Disk 1).ipf" {
+				t.Fatalf("zipped tracks=%+v", m)
+			}
 		}
 		if game.RelativePath == "set.zip" {
 			id := func(fill byte) string {
