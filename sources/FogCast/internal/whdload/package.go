@@ -254,7 +254,7 @@ func (g *Game) startup() string {
 	// WHDLoad goes through all the files first, with nothing on the screen.
 	wait := ""
 	if largestFolder(g.files) > largeFolder {
-		wait = "Echo \"Loading. This game has very many files and takes some minutes.\"\n"
+		wait = "Echo \"Loading. This game has many files and takes some minutes.\"\n"
 	}
 	return "FailAt 21\nStack 16384\nCD SYS:Game\n" + wait + command + "\n"
 }
