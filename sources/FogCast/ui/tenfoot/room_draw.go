@@ -236,6 +236,7 @@ func drawRoom(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuText
 	dev.SetBlend(gfx.BlendAlpha)
 	drawRoomDestination(dev, snap, labels, used)
 	drawRoomChrome(dev, snap, labels, used)
+	drawRoomAnswer(dev, snap, labels, used)
 }
 
 func drawRoomDestination(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -285,7 +286,7 @@ func drawRoomDestination(dev gfx.Device, snap Snapshot, labels map[string]gpuTex
 	}
 	action := strings.TrimSpace(d.Action)
 	if snap.Room.WaitAck {
-		action = waitAckCopy(snap)
+		action = waitAckCopy
 	}
 	if action != "" {
 		drawLabel(dev, labels, used, "rd-action", x+pad, y+88, w-2*pad, 16, action)
@@ -518,16 +519,9 @@ func drawLaunchOverlay(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 			drawLabel(dev, labels, used, fmt.Sprintf("launch-ov-reason-%d", i), x+20, bodyY+i*launchReasonStep, panelW-40, launchReasonSize, line)
 		}
 	}
-	hint := strings.TrimSpace(copy.Hint)
-	if hint == "" {
-		if copy.Failed {
-			hint = launchOverlayFailHint(snap.Affinity)
-		} else {
-			hint = launchOverlayBusyHint(snap.Affinity)
-		}
+	if copy.Hint != "" {
+		drawLabel(dev, labels, used, "launch-ov-hint", x+20, y+panelH-28, panelW-40, 14, snap.padHint(copy.Hint))
 	}
-	hint = snap.padHint(hint)
-	drawLabel(dev, labels, used, "launch-ov-hint", x+20, y+panelH-28, panelW-40, 14, hint)
 }
 
 func drawRoomError(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {

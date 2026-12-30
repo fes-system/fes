@@ -45,8 +45,10 @@ type RoomSnapshot struct {
 	// NoPanel is a room that draws its own copy and actions, with no FES
 	// destination panel.
 	NoPanel bool
-	// WaitAck acknowledges a Confirm received while Checking.
+	// WaitAck acknowledges a Confirm held while its item is Checking.
 	WaitAck bool
+	// Answer is what the launcher says back to the last press.
+	Answer string
 	// ErrHome means the failed room is the root Home, so Back reopens Home.
 	ErrHome bool
 	// HomeRetry is the 1-based automatic Home reopen waiting, or 0.

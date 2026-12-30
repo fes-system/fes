@@ -224,7 +224,7 @@ func (a *App) reopenSetupStepLocked() {
 	a.closeFirmwareCardLocked()
 	a.closeRoomOverlaysLocked()
 	inst.Discard()
-	a.roomWaitAck = false
+	a.clearRoomPressLocked()
 	a.roomFrame = rooms.Frame{}
 	a.loadRoomLocked(fresh)
 }

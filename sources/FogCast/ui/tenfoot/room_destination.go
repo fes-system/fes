@@ -298,9 +298,9 @@ func (a *App) handleRoomLocked(cmd Command) {
 			a.openTapePickerLocked()
 			return
 		}
-		// A room that publishes nothing has no details to show; Y is its
-		// own (the system view's menu).
-		if !a.roomDestinationLocked().Set() && a.room.Input("details") {
+		// A selection the launcher can't act on (a menu, a game with several
+		// versions) has no details of its own here; Y is the room's.
+		if d := a.roomDestinationLocked(); d.Confirm() == rooms.ConfirmNone && a.room.Input("details") {
 			a.applyRoomActionsLocked()
 			return
 		}
@@ -325,10 +325,11 @@ func (a *App) handleRoomLocked(cmd Command) {
 		a.leaveRoomLocked()
 		return
 	}
-	_ = a.room.Input(roomCommandName(cmd))
+	handled := a.room.Input(roomCommandName(cmd))
 	a.applyRoomActionsLocked()
-	if a.room == nil {
-		return
+	if !handled && cmd == CmdSelect && a.room != nil && a.status == "" {
+		// Nothing here can be confirmed: say what the room says about it.
+		a.status = a.roomDestinationLocked().Status
 	}
 }
 
@@ -411,13 +412,13 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 	}
 	switch dest.Confirm() {
 	case rooms.ConfirmWait:
-		// Acknowledge and wait. A queued Confirm could start whatever item
-		// the finished list focuses, which the player has not seen.
+		// Say so and keep the press for this item. It does not carry over
+		// to whatever a finished list focuses, which the player has not seen.
 		a.status = dest.Status
 		if a.status == "" {
 			a.status = rooms.CheckingStatus
 		}
-		a.roomWaitAck = true
+		a.holdRoomConfirmLocked(dest)
 		return true
 	case rooms.ConfirmChoose:
 		a.openRoomChoiceLocked(dest)
