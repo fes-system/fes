@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "de25_nds_bootstrap.hpp"
+#include "de25_nds_aes_ctr.hpp"
 #include "generated/fes_de25_nds_loader.hpp"
 #include <algorithm>
 #include <array>
@@ -52,6 +53,7 @@ struct BootImage {
 
     struct Region { uint32_t offset; Bytes bytes; };
     std::vector<Region> extended;
+    Bytes initial_public_save;
 
     template<class Read>
     BootImage(uint64_t size, Read read) {
@@ -182,7 +184,21 @@ private:
 
     template<class Read>
     void prepare_twl(const Bytes& h, uint64_t size, Read& read, uint32_t chip_id) {
-        check(!(h[0x1c] & 2), "DSi cartridge requires protected program sections");
+        // The FES development title explicitly identifies its public test key
+        // and supplies independent initial counters. Retail images do not use
+        // this format. Each keyed section is decrypted once before bank mapping.
+        constexpr char magic[] = "FES-CTR-TITLE-01";
+        const bool test_title = h[0x12] == 3 && word(h,0x234) == 0x30004 &&
+            word(h,0x230) == 0x4b465345 && !std::memcmp(h.data()+0x380, magic, 16);
+        check(!(h[0x1c] & 2) || test_title, "DSi cartridge requires protected program sections");
+        if (test_title) {
+            check(h[0x1c] == 3 && word(h,0x238) == 65536 && !word(h,0x23c),
+                  "invalid test title save or section flags");
+            uint32_t at = word(h,0x3b0);
+            check(at >= 4096 && uint64_t(at)+65536 == size, "invalid initial public save extent");
+            initial_public_save.resize(65536);
+            read(at, initial_public_save.data(), initial_public_save.size());
+        }
         std::vector<std::pair<uint32_t,uint32_t>> occupied = {{0x3ff800,0x400000}, {0x1ffc000,0x2000000}};
         for (unsigned field : {0x20,0x30}) {
             auto range = program_range(h,size,field,field == 0x30);
@@ -192,20 +208,36 @@ private:
         }
         for (unsigned field : {0x1c0,0x1d0}) {
             uint32_t at = word(h,field), dest = word(h,field+8), n = word(h,field+12);
+            if (test_title) check(n != 0, "missing encrypted title section");
             if (!(h[0x1c] & 1) || !n) continue;
             check(at >= 4096 && at <= size && n <= size-at && !(dest & 3) &&
                   !(n & 3) && uint64_t(dest)+n <= 0x04000000, "bad DSi program extent");
+            Bytes plaintext;
+            const uint32_t section_start = at;
+            if (test_title) {
+                check(n <= (16u << 20) && uint64_t(at)+n <= word(h,0x3b0),
+                      "invalid encrypted section extent");
+                plaintext.resize(n);
+                read(at,plaintext.data(),n);
+                constexpr uint8_t test_key[] = "FES-CTR-TEST-001";
+                tiny_aes::AES_ctx cipher;
+                tiny_aes::AES_init_ctx_iv(&cipher, test_key, h.data()+(field == 0x1c0 ? 0x390 : 0x3a0));
+                tiny_aes::AES_CTR_xcrypt_buffer(&cipher,plaintext.data(),n);
+            }
             while (n) {
                 uint32_t off = twl_offset(h,dest,field == 0x1d0);
                 uint32_t count = std::min(n, 0x8000u-(dest & 0x7fffu));
                 for (auto range : occupied)
                     check(off+count <= range.first || range.second <= off, "overlapping DSi program");
                 occupied.emplace_back(off,off+count);
-                if (off < 0x400000) read(at,ram.data()+off,count);
+                uint8_t* output;
+                if (off < 0x400000) output = ram.data()+off;
                 else {
                     extended.push_back({off, Bytes(count)});
-                    read(at,extended.back().bytes.data(),count);
+                    output = extended.back().bytes.data();
                 }
+                if (test_title) std::copy_n(plaintext.data()+(at-section_start),count,output);
+                else read(at,output,count);
                 n -= count;
                 dest += count;
                 at += count;
