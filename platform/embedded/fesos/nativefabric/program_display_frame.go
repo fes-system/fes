@@ -7,6 +7,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
+	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -94,6 +95,10 @@ func (s *ProgramService) captureFrameFromWorker(
 			Phase:   "capture",
 		}
 	}
+	return protocolFrame(cf, before)
+}
+
+func protocolFrame(cf cpuhdmi.CapturedFrame, before displayFrameIdentity) (protocol.CapturedFrame, uint64, *protocol.APIError) {
 	return protocol.CapturedFrame{
 		Meta: protocol.DisplayFrameMetadata{
 			Source:        cf.Source,
@@ -112,8 +117,47 @@ func (s *ProgramService) captureFrameFromWorker(
 	}, cf.MonotonicNS, nil
 }
 
-// CaptureFrame returns a read-only raw, display, or idle MENU RGB24 snapshot
-// without taking the program lifecycle mutex (s.state.operation).
+// A fes.core 2.0 machine can own HDMI directly. Hold its window across
+// a single slot copy without opening or reconfiguring the display plane.
+func (s *ProgramService) captureCoreFrame(ctx context.Context, view ProgramServiceStatus) (protocol.CapturedFrame, uint64, *protocol.APIError) {
+	p := s.state
+	busy := &protocol.APIError{Code: protocol.CodeBusy, Message: "no stable native frame yet", Phase: "capture"}
+	if (ctx != nil && ctx.Err() != nil) || !p.operation.TryLock() {
+		return protocol.CapturedFrame{}, 0, busy
+	}
+	defer p.operation.Unlock()
+	current := s.Status()
+	if current.State != ProgramRunning || current.Generation != view.Generation || current.Identity != view.Identity {
+		return protocol.CapturedFrame{}, 0, busy
+	}
+	p.viewMu.Lock()
+	desc := p.activeDesc
+	p.viewMu.Unlock()
+	if !descriptorDeclaresInterface(desc, runtimeadmission.DE25NativeCaptureID) ||
+		!descriptorDeclaresInterface(desc, runtimeadmission.DE25HPSWindowInterfaceID) {
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
+			Code: protocol.CodeUnsupportedOperation, Message: "core does not declare native capture", Phase: "capture",
+		}
+	}
+	if p.window == nil || p.window.Config().Generation != view.Generation {
+		return protocol.CapturedFrame{}, 0, busy
+	}
+	slots, err := p.window.GrantSlice(cpuhdmi.CaptureWindowOffset, cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes)
+	if err != nil {
+		return protocol.CapturedFrame{}, 0, &protocol.APIError{
+			Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "capture",
+		}
+	}
+	reader := &de25CpuHdmiBackend{window: p.window, capSlice: slots}
+	frame, ok := cpuhdmi.CaptureNativeFrame(reader, reader.captureMapping())
+	if !ok {
+		return protocol.CapturedFrame{}, 0, busy
+	}
+	return protocolFrame(frame, displayFrameIdentity{coreID: view.Identity.CoreID,
+		packageID: view.Identity.PackageID, generation: view.Generation, valid: true})
+}
+
+// CaptureFrame returns a read-only raw, display, or idle MENU RGB24 snapshot.
 func (s *ProgramService) CaptureFrame(ctx context.Context, source string, menuCapture agentapi.MenuFrameCapturer) (protocol.CapturedFrame, *protocol.APIError) {
 	frame, _, apiErr := s.CaptureFrameMonotonic(ctx, source, menuCapture)
 	return frame, apiErr
@@ -160,9 +204,14 @@ func (s *ProgramService) CaptureFrameMonotonic(ctx context.Context, source strin
 			Phase:   "capture",
 		}
 	case ProgramRunning:
+		id := view.Identity
+		if id.ProgrammingProfile == runtimeadmission.DE25CoreV2Profile && id.ABI == runtimeadmission.DE25CoreV2ABIID &&
+			id.Major == 2 && id.Minor == 0 && source != protocol.DisplayFrameSourceDisplay {
+			return s.captureCoreFrame(ctx, view)
+		}
 		return protocol.CapturedFrame{}, 0, &protocol.APIError{
 			Code:    protocol.CodeUnsupportedOperation,
-			Message: "active core does not run CPU-HDMI capture",
+			Message: "active core does not expose this capture source",
 			Phase:   "capture",
 		}
 	case ProgramReady:

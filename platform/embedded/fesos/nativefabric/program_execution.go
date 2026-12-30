@@ -10,8 +10,10 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 )
 
 var ErrProgramExecution = errors.New("native program service: instruction-fetch observation failed")
@@ -403,6 +405,13 @@ func (p *programService) startCoreV2Execution(
 		span := min(win.Config().Span, uint64(64<<10))
 		if err := win.ZeroGuestMemory(0, span); err != nil {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+		// FesOS reuses this arena. Retire the last session's capture
+		// slots under execution hold, before any new sequence can commit.
+		if descriptorDeclaresInterface(program.descriptor, runtimeadmission.DE25NativeCaptureID) {
+			if err := win.ZeroGuestMemory(cpuhdmi.CaptureWindowOffset, cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes); err != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+			}
 		}
 	}
 	if program != nil && v2.Capabilities()&cg.FesCoreCapabilityPersistState != 0 && !p.skipPersistence && p.store != nil {

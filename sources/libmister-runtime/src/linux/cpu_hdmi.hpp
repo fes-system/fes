@@ -63,6 +63,10 @@ public:
 
 std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware);
 
+// The caller keeps the active HPS grant alive until the copy returns.
+// This only maps the capture slots. The FPGA keeps driving the display.
+Error CaptureNativeFrame(Hardware& hardware, CapturedFrame* result);
+
 // Optional CPU-side premultiplied ARGB8888 UI overlay snapshot (1280x720).
 struct CpuHdmiOverlayView {
 	const std::uint32_t* pixels = nullptr;

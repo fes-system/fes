@@ -1858,6 +1858,13 @@ public:
                 if (cpu_hdmi_active_) {
                     const Error err = cpu_hdmi_.QueueFrameCapture(source, &queued);
                     if (!err.ok()) return err;
+                } else if (SupportsCoreCaptureLocked()) {
+                    if (source == FrameCaptureSource::display)
+                        return {ErrorCode::unsupported_target, "FPGA scanout exposes only native frames", "capture"};
+                    if (busy_) return Busy("native capture during core transition");
+                    // Keep the grant pinned against Stop and replacement for
+                    // one bounded copy. Never wait here for a frame to arrive.
+                    return CaptureNativeFrame(hardware_, result);
                 } else if (status_.active_package.descriptor.core.id == "fes.menu" &&
                     status_.menu_display.available) {
                     if (source == FrameCaptureSource::raw)
@@ -2264,6 +2271,18 @@ public:
 		condition_.notify_all();
 		if (!started.ok()) Log("cpu_hdmi", system_name, core_name, "start", started);
 		return started;
+	}
+
+	bool SupportsCoreCaptureLocked() const
+	{
+		const auto& desc = status_.active_package.descriptor;
+		const auto& ifaces = status_.capabilities.active_interfaces;
+		return desc.target.platform == "de25_nano" && desc.target.programming_profile == "de25-core-v2" &&
+			desc.abi.id == native::generated::FesCoreABIID && desc.abi.major == 2 && desc.abi.minor == 0 &&
+			RequiresInterface(desc, "fes.fabric.de25-hps-window") &&
+			std::any_of(ifaces.begin(), ifaces.end(), [](const SupportedInterface& item) {
+				return item.id == De25NativeCaptureID && item.major == 1 && item.minor == 0;
+			});
 	}
 
 	bool SupportsCpuHdmiLocked() const

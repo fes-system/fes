@@ -310,6 +310,7 @@ std::string Controller::CaptureFrame(const Request& request, int* fd)
 {
     *fd = -1;
 #ifdef __linux__
+    const auto before = runtime_.status();
     CapturedFrame frame;
     auto error = runtime_.CaptureFrame(request.capture_source, &frame);
     if (!error.ok()) return Respond(request.protocol, error);
@@ -341,8 +342,17 @@ std::string Controller::CaptureFrame(const Request& request, int* fd)
     reply.byte_count = static_cast<std::uint32_t>(frame.rgb24.size());
     reply.sequence = frame.sequence;
     reply.monotonic_ns = frame.monotonic_ns;
+    // The response supplies the package and generation to the frame API.
+    // Never tag pixels copied before Stop or replacement with a new owner.
+    const auto observed = runtime_.status();
+    if (observed.state != before.state || observed.generation != before.generation ||
+        observed.active_package.package_id != before.active_package.package_id) {
+        close(image);
+        return Respond(request.protocol, {ErrorCode::busy, "core changed during frame capture", "capture"});
+    }
     *fd = image;
-    return Respond(request.protocol, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
+    return EncodeResponse(request.protocol, true, observed, version_, nullptr, nullptr, nullptr, nullptr,
+                          nullptr, nullptr, nullptr, &reply);
 #else
     (void)request;
     return Respond(request.protocol, {ErrorCode::unsupported_target, "DE25 capture requires Linux", "capture"});

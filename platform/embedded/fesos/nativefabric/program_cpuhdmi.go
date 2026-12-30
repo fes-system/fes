@@ -531,14 +531,19 @@ func (b *de25CpuHdmiBackend) Open() (cpuhdmi.Mapping, error) {
 		return cpuhdmi.Mapping{}, err
 	}
 	b.scanSess = sess
-	var m cpuhdmi.Mapping
-	for i := 0; i < cpuhdmi.CaptureSlotCount; i++ {
-		m.CaptureSlots[i] = uintptr(unsafe.Pointer(&b.capSlice[i*cpuhdmi.CaptureSlotBytes]))
-	}
+	m := b.captureMapping()
 	for i := 0; i < cpuhdmi.ScanoutSlotCount; i++ {
 		m.ScanoutSlots[i] = uintptr(unsafe.Pointer(&b.scanBytes[i*cpuhdmi.ScanoutSlotBytes]))
 	}
 	return m, nil
+}
+
+func (b *de25CpuHdmiBackend) captureMapping() cpuhdmi.Mapping {
+	var m cpuhdmi.Mapping
+	for i := range m.CaptureSlots {
+		m.CaptureSlots[i] = uintptr(unsafe.Pointer(&b.capSlice[i*cpuhdmi.CaptureSlotBytes]))
+	}
+	return m
 }
 
 func (b *de25CpuHdmiBackend) Close() {

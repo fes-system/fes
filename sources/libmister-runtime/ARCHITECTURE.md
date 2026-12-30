@@ -2348,6 +2348,15 @@ coalesces concurrent waiters (up to 16), serves static screens directly from
 `CLOCK_MONOTONIC` `monotonic_ns`, matching `capture_audio`) for `mister-agent`'s
 `/v1/display/frame` and `/v1/display/stream` endpoints.
 
+On `de25-core-v2` with active `fes.capture.de25-native` 1.0, the FPGA
+can own HDMI. In the absence of a CPU presenter, `raw` and `auto` take
+one snapshot of the newest committed HPS slot. The runtime keeps the
+grant live during the copy, maps only the three capture slots read-only
+and rechecks sequence and format before returning. A missing or unstable
+frame yields busy. The daemon checks the package and generation again
+before attaching metadata. No display slot is mapped, presenter suppressed
+or HDMI configuration changed. `display` is unavailable in this mode.
+
 Idle DE25 MENU also exposes its validated, all-black initial scanout at logical
 sequence `0`; the adapter's two physical bootstrap frames are intentionally
 hidden from the logical sequence. Capture verifies scanout health and returns

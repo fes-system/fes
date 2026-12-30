@@ -393,7 +393,7 @@ public:
 	~LinuxCpuHdmiBackend() override { Close(); }
 	std::uint32_t RefreshHz() const override { return hardware_.DisplayRefreshHz(); }
 
-	Error Open(CpuHdmiMapping* mapping) override
+	Error OpenCapture(CpuHdmiMapping* mapping)
 	{
 #if defined(__linux__)
 		if (!mapping) return {ErrorCode::invalid_request, "missing CPU HDMI mapping output", "menu"};
@@ -409,6 +409,25 @@ public:
 			return {ErrorCode::io_failed, "failed to map capture slots", "capture"};
 		capture_view_ = cap_map;
 
+		auto* cap_bytes = static_cast<const volatile std::uint8_t*>(capture_view_);
+		for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
+			const auto* slot_base = cap_bytes + static_cast<std::size_t>(i) * kCaptureSlotBytes;
+			mapping->capture_slots[i] = reinterpret_cast<const volatile std::uint32_t*>(slot_base);
+			mapping->capture_trailers[i] = reinterpret_cast<const volatile std::uint32_t*>(
+				slot_base + kCaptureTrailerOffset);
+		}
+		return {};
+#else
+		(void)mapping;
+		return {ErrorCode::unsupported_target, "DE25 capture requires Linux", "capture"};
+#endif
+	}
+
+	Error Open(CpuHdmiMapping* mapping) override
+	{
+#if defined(__linux__)
+		Error error = OpenCapture(mapping);
+		if (!error.ok()) return error;
 		int scan_fd = -1;
 		error = hardware_.ShareMenuWindow(&scan_fd);
 		if (!error.ok()) {
@@ -428,14 +447,7 @@ public:
 		}
 		scanout_view_ = scan_map;
 
-		auto* cap_bytes = static_cast<const volatile std::uint8_t*>(capture_view_);
 		auto* scan_bytes = static_cast<std::uint8_t*>(scanout_view_);
-		for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
-			const auto* slot_base = cap_bytes + static_cast<std::size_t>(i) * kCaptureSlotBytes;
-			mapping->capture_slots[i] = reinterpret_cast<const volatile std::uint32_t*>(slot_base);
-			mapping->capture_trailers[i] = reinterpret_cast<const volatile std::uint32_t*>(
-				slot_base + kCaptureTrailerOffset);
-		}
 		for (unsigned i = 0; i < kScanoutSlotCount; ++i) {
 			mapping->scanout_slots[i] = reinterpret_cast<std::uint32_t*>(
 				scan_bytes + static_cast<std::size_t>(i) * kScanoutSlotBytes);
@@ -2203,9 +2215,10 @@ bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta
 		case CpuHdmiCaptureFormat::rgb565: {
 			const unsigned packed_words = (frame.width + 1u) >> 1;
 			LoadCaptureRow(src_row, row_buf, packed_words);
-			const auto* px16 = reinterpret_cast<const std::uint16_t*>(row_buf);
 			for (unsigned x = 0; x < frame.width; ++x) {
-				const std::uint16_t v = px16[x];
+				// FV56 packs the left pixel low. Read the uint32_t array
+				// through its declared type even when the copy is inlined.
+				const std::uint32_t v = row_buf[x >> 1] >> ((x & 1u) * 16u);
 				const std::uint32_t r5 = (v >> 11) & 0x1Fu;
 				const std::uint32_t g6 = (v >> 5) & 0x3Fu;
 				const std::uint32_t b5 = v & 0x1Fu;
@@ -2248,6 +2261,19 @@ bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta
 		out->clear();
 		return false;
 	}
+	return true;
+}
+
+bool CopyNativeFrame(const CpuHdmiMapping& mapping, const CapturedFrameMeta& meta, CapturedFrame* frame)
+{
+	if (!CaptureRawFrameRgb24(mapping, meta, &frame->rgb24)) return false;
+	frame->source = "raw";
+	frame->capture_format = CaptureFormatName(meta.format);
+	frame->width = meta.width;
+	frame->height = meta.height;
+	frame->stride = meta.width * 3u;
+	frame->sequence = meta.sequence;
+	frame->monotonic_ns = CaptureMonotonicNs();
 	return true;
 }
 
@@ -2315,6 +2341,22 @@ std::int32_t BeamSafetyMargin(std::uint32_t est_v, unsigned oy_begin, unsigned o
 }
 
 } // namespace
+
+Error CaptureNativeFrame(Hardware& hardware, CapturedFrame* result)
+{
+	LinuxCpuHdmiBackend reader(hardware);
+	CpuHdmiMapping mapping;
+	const Error opened = reader.OpenCapture(&mapping);
+	if (!opened.ok()) return opened;
+	// Each DE25 kernel allocation starts zeroed. The producer clears the
+	// sequence while filling a slot, then publishes it after the last row.
+	std::uint32_t initial[kCaptureSlotCount]{};
+	CapturedFrameMeta meta;
+	if (!ChooseNewestFrame(mapping, initial, 0, &meta) ||
+		!CopyNativeFrame(mapping, meta, result))
+		return {ErrorCode::busy, "no stable native frame yet", "capture"};
+	return {};
+}
 
 void CpuHdmiWorker::BeginSlotWrite(std::uint8_t slot)
 {
@@ -2540,14 +2582,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			}
 			if (have_raw) {
 				CapturedFrame raw_frame;
-				if (CaptureRawFrameRgb24(mapping, raw_meta, &raw_frame.rgb24)) {
-					raw_frame.source = "raw";
-					raw_frame.capture_format = CaptureFormatName(raw_meta.format);
-					raw_frame.width = raw_meta.width;
-					raw_frame.height = raw_meta.height;
-					raw_frame.stride = raw_meta.width * 3u;
-					raw_frame.sequence = raw_meta.sequence;
-					raw_frame.monotonic_ns = CaptureMonotonicNs();
+				if (CopyNativeFrame(mapping, raw_meta, &raw_frame)) {
 					raw_race_retries = 0;
 					FulfillWaiters(raw_batch, raw_frame);
 					// A viewer that does not ask for the core's own frame gets

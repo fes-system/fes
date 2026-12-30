@@ -167,7 +167,8 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   visible only on a successful B response.
 * The lower 4 MiB hold two linear 640×480 RGB565 surfaces and a 16-bit
   auxiliary surface at byte offsets 0, 614400 and 1228800. The upper 4 MiB
-  hold TMU0 data. All transfers go to a simulated AXI memory sink today.
+  hold TMU0 data. The managed board uses FPGA LPDDR4 B. The standalone
+  bench models this region with an AXI memory sink.
 
 ## Drawing limits
 
@@ -229,6 +230,9 @@ With the timing-admitted package on a [claimed DE25 kit](../../../../../docs/de2
 use a [private FogCast host](../../../../../docs/run-a-core.md). A core entry
 with no media runs the built-in triangle. For a trace, import the `.sst` with
 `core-media-install` and bind its media ID to unit 0, role `cartridge`.
+For raw capture, use a Linux runtime or FesOS build with native frame
+readback for `de25-core-v2`. FPGA scanout stays in control of HDMI. An
+older runtime can launch the core yet reject the raw frame request.
 Compare direct capture to the matching output of `run.py` with FFmpeg
 installed. This checks all 307,200 native RGB565 values without resizing.
 

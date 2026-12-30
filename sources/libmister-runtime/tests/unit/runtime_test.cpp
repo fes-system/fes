@@ -2201,6 +2201,74 @@ void TestFesCoreOverlaySessionDisplay()
 	}
 }
 
+#if defined(__linux__)
+void TestCoreNativeFrame()
+{
+	using mister::FrameCaptureSource;
+	Fixture f;
+	auto& desc = f.hardware.core_info.descriptor;
+	desc.abi = {"fes.core", 2, 0};
+	desc.target.platform = "de25_nano";
+	desc.target.programming_profile = "de25-core-v2";
+	desc.interfaces = {
+		{"fes.video.scanout", 1, 0, true}, {"fes.video.overlay", 1, 0, true},
+		{"fes.fabric.video.display-plane", 1, 0, true}, {"fes.fabric.de25-scanout", 1, 3, true},
+		{"fes.memory.hps-ddr", 1, 0, true}, {"fes.fabric.de25-hps-window", 1, 0, true},
+	};
+	f.hardware.supported.abis = {{"fes.core", 2, 0, {
+		{"fes.video.scanout", 1, 0}, {"fes.video.overlay", 1, 0},
+		{"fes.fabric.video.display-plane", 1, 0}, {"fes.fabric.de25-scanout", 1, 3},
+		{"fes.memory.hps-ddr", 1, 0}, {"fes.fabric.de25-hps-window", 1, 0},
+	}}};
+	const int fd = memfd_create("runtime-core-window", MFD_CLOEXEC);
+	assert(fd >= 0 && ftruncate(fd, 0x01020000) == 0);
+	f.hardware.duplicate_native_capture_window = [&](int* out) {
+		*out = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+		assert(*out >= 0);
+		return mister::Error{};
+	};
+	assert(f.runtime.Start().ok());
+	assert(f.runtime.LoadCore("/core", std::string(64, 'c')).ok());
+	mister::CapturedFrame frame;
+	assert(f.runtime.CaptureFrame(FrameCaptureSource::raw, &frame).code == ErrorCode::unsupported_target);
+	assert(f.runtime.Stop().ok());
+	desc.interfaces.push_back({"fes.capture.de25-native", 1, 0, false});
+	assert(f.runtime.LoadCore("/core", std::string(64, 'd')).ok());
+	assert(f.runtime.CaptureFrame(FrameCaptureSource::display, &frame).code == ErrorCode::unsupported_target);
+	assert(f.runtime.CaptureFrame(FrameCaptureSource::raw, &frame).code == ErrorCode::busy);
+	// A slot commits after its pixels. The newest slot wins across wrap.
+	auto put = [fd](off_t at, std::uint32_t value) {
+		assert(pwrite(fd, &value, 4, at) == 4);
+	};
+	const off_t base = 0xa00000, slot = 0x200000, trailer = slot - 64;
+	for (int i = 0; i < 3; ++i) {
+		const auto at = base + slot*i + trailer;
+		put(at+4, 0x00020002);
+		put(at+16, 0x36355646);
+		put(at, 0);
+	}
+	put(base+trailer, 0xffffffffu);
+	put(base+slot, 0x07e0f800u);
+	put(base+slot+1600, 0xffff001fu);
+	put(base+slot+trailer, 1);
+	// Ignore an in-progress third slot, then an impossible geometry.
+	for (auto source : {FrameCaptureSource::raw, FrameCaptureSource::auto_select}) {
+		assert(f.runtime.CaptureFrame(source, &frame).ok());
+		assert(frame.source == "raw" && frame.capture_format == "fv56");
+		assert(frame.sequence == 1 && frame.monotonic_ns > 0);
+		assert(frame.width == 2 && frame.height == 2 && frame.stride == 6);
+		assert(frame.rgb24 == std::string("\xff\0\0\0\xff\0\0\0\xff\xff\xff\xff", 12));
+		put(base+2*slot+trailer+4, 0xffff0002);
+		put(base+2*slot+trailer, 2);
+	}
+	assert(!f.runtime.status().menu_display.available);
+	assert(f.runtime.Stop().ok());
+	assert(f.runtime.CaptureFrame(FrameCaptureSource::raw, &frame).code == ErrorCode::unsupported_target);
+	assert(frame.rgb24.empty());
+	close(fd);
+}
+#endif
+
 void TestSessionDisplayBindingsFocusAndFrameRevocation()
 {
  Fixture f;const std::string id(64,'a');StartSessionDisplayFixture(f,id);
@@ -3718,6 +3786,7 @@ int main(int argc, char** argv)
 	if (argc == 2 && std::string(argv[1]) == "--capture-daemon") return CaptureTestDaemon();
 	TestNativeCaptureLifecycle();
 	TestDe25NativeCaptureClocks();
+	TestCoreNativeFrame();
 #else
 	(void)argc; (void)argv;
 #endif

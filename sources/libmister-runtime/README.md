@@ -672,6 +672,12 @@ payload limits separately so raw streams and game payloads past 32 MiB stay
 refused. This path has host software coverage only and adds no hardware
 acceptance claim.
 
+On `de25-core-v2`, a core that drives HDMI in the FPGA can also publish raw
+frames to the HPS window. When `fes.capture.de25-native` 1.0 is active,
+`capture_frame` with source `raw` or `auto` reads the last completed native
+frame without enabling CPU HDMI. Use physical HDMI capture to verify the
+scaled output on this path.
+
 For `fes.core` 2.0 (`de25-core-v2`), `FesGpCoreDriver` also implements the full
 primitive set: `KEYBOARD_MODE` discovery (preferring HID rows when both mode
 bits are set, routing `ServiceKeyboard` with `fes.core` event/status opcodes on

@@ -117,6 +117,17 @@ func fulfillWaiters(waiters []chan frameCaptureResult, frame CapturedFrame, err 
 	}
 }
 
+// CaptureNativeFrame copies the newest committed slot without starting a
+// presenter. The caller holds the grant throughout this non-waiting read.
+func CaptureNativeFrame(b Backend, mapping Mapping) (CapturedFrame, bool) {
+	var initial [CaptureSlotCount]uint32
+	frame, ok := chooseNewestFrame(b, &initial, 0)
+	if !ok {
+		return CapturedFrame{}, false
+	}
+	return captureRawFrameRGB24(b, mapping, frame, nil)
+}
+
 func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palette *[256]uint32) (CapturedFrame, bool) {
 	if frame.slotIndex < 0 || frame.slotIndex >= CaptureSlotCount || frame.width <= 0 || frame.height <= 0 {
 		return CapturedFrame{}, false

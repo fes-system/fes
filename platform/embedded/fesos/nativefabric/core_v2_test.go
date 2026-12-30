@@ -4,6 +4,7 @@ package nativefabric
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"hash/crc32"
@@ -13,16 +14,20 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	eg "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
@@ -354,6 +359,78 @@ func (c *coreV2CPU) WritePhysical32(address uint64, value uint32) error {
 }
 
 func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
+	testCoreV2Launch(t, false)
+}
+
+func TestDE25CoreV2NativeCapture(t *testing.T) {
+	testCoreV2Launch(t, true)
+}
+
+func configureCoreCapture(t *testing.T, svc *ProgramService) []byte {
+	t.Helper()
+	mem := &fakeWindowMem{buf: make([]byte, cpuhdmi.CaptureWindowOffset+cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes)}
+	slots := mem.buf[cpuhdmi.CaptureWindowOffset:]
+	ptr := unsafe.Pointer(&slots[0])
+	smp.RegisterCpuHdmiHostBuffer(ptr, uintptr(len(slots)))
+	t.Cleanup(func() { smp.UnregisterCpuHdmiHostBuffer(ptr) })
+	// A previous session may have left valid trailers in all three slots.
+	for i := 0; i < cpuhdmi.CaptureSlotCount; i++ {
+		publishCoreFrame(slots[i*cpuhdmi.CaptureSlotBytes:], uint32(80+i))
+	}
+	io := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := svc.SetHPSWindowOpener(func(ctx context.Context, gen, span uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(io, mem, hpswindow.GrantConfig{Base: 0x20000000, Span: uint64(len(mem.buf)), Generation: gen})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return slots
+}
+
+func publishCoreFrame(slot []byte, seq uint32) {
+	binary.LittleEndian.PutUint32(slot, 0x07e0f800)
+	binary.LittleEndian.PutUint32(slot[4*cpuhdmi.CaptureStrideWordsRGB565:], 0xffff001f)
+	trailer := slot[cpuhdmi.CaptureTrailerOffset:]
+	binary.LittleEndian.PutUint32(trailer[4:], 2<<16|2)
+	binary.LittleEndian.PutUint32(trailer[16:], cpuhdmi.CaptureMagicRGB565)
+	binary.LittleEndian.PutUint32(trailer, seq)
+}
+
+func checkCoreCapture(t *testing.T, ctx context.Context, svc *ProgramService, client *targetclient.Client, slots []byte, gen uint64) {
+	t.Helper()
+	if _, e := svc.CaptureFrame(ctx, protocol.DisplayFrameSourceRaw, nil); e == nil || e.Code != protocol.CodeBusy {
+		t.Fatalf("previous generation's frames must be retired on load: %v", e)
+	}
+	publishCoreFrame(slots, ^uint32(0))
+	publishCoreFrame(slots[cpuhdmi.CaptureSlotBytes:], 1)
+	publishCoreFrame(slots[2*cpuhdmi.CaptureSlotBytes:], 0)
+	svc.state.operation.Lock()
+	_, busy := svc.CaptureFrame(ctx, protocol.DisplayFrameSourceRaw, nil)
+	svc.state.operation.Unlock()
+	if busy == nil || busy.Code != protocol.CodeBusy {
+		t.Fatalf("read during transition: %v", busy)
+	}
+	for _, source := range []string{protocol.DisplayFrameSourceRaw, protocol.DisplayFrameSourceAuto} {
+		frame, err := client.CaptureFrame(ctx, protocol.DisplayFrameOptions{Source: source, Format: protocol.DisplayFrameFormatRaw})
+		if err != nil {
+			t.Fatalf("capture %s: %v", source, err)
+		}
+		m := frame.Meta
+		if m.Generation != gen || m.PackageID != svc.Status().Identity.PackageID || m.Source != protocol.DisplayFrameSourceRaw ||
+			m.Width != 2 || m.Height != 2 || m.Stride != 6 || m.Sequence != 1 ||
+			!bytes.Equal(frame.Data, []byte{255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255}) {
+			t.Fatalf("capture %s: %+v pixels=%x", source, m, frame.Data)
+		}
+	}
+	if _, e := svc.CaptureFrame(ctx, protocol.DisplayFrameSourceDisplay, nil); e == nil || e.Code != protocol.CodeUnsupportedOperation {
+		t.Fatalf("raw capture cannot supply scaled display pixels: %v", e)
+	}
+}
+
+func testCoreV2Launch(t *testing.T, capture bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
@@ -403,6 +480,15 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 			RecipeSHA256: strings.Repeat("c", 64),
 			Toolchain:    "quartus-pro 26.3",
 		},
+	}
+	var captureSlots []byte
+	if capture {
+		desc.Interfaces = append(desc.Interfaces,
+			corepackage.Interface{ID: cg.FesCoreInterfaceMemoryHpsDdrID, Major: 1, Required: true},
+			corepackage.Interface{ID: runtimeadmission.DE25HPSWindowInterfaceID, Major: 1, Required: true},
+			corepackage.Interface{ID: runtimeadmission.DE25NativeCaptureID, Major: 1},
+		)
+		captureSlots = configureCoreCapture(t, r.f.s)
 	}
 	fcoreBytes, insp, err := corepackage.BuildFormat6Archive(desc, payload)
 	if err != nil {
@@ -456,6 +542,11 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 	if ep.holds < 1 || ep.runs != 1 {
 		t.Fatalf("expected Hold then Run during launch, got holds=%d runs=%d", ep.holds, ep.runs)
 	}
+	if capture {
+		checkCoreCapture(t, ctx, r.f.s, client, captureSlots, st.CorePackage.Generation)
+	} else if _, e := r.f.s.CaptureFrame(ctx, protocol.DisplayFrameSourceRaw, nil); e == nil || e.Code != protocol.CodeUnsupportedOperation {
+		t.Fatalf("native capture without an interface: %v", e)
+	}
 	sess := ProgramSession{r.f.s.state, st.CorePackage.Generation}
 	if r.f.s.Capabilities(sess) != 0 {
 		t.Fatalf("expected fes.computer Capabilities(core-v2) == 0, got %#x", r.f.s.Capabilities(sess))
@@ -474,6 +565,12 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 	}
 	if ep.holds < 2 {
 		t.Fatalf("expected Hold on Stop, got holds=%d", ep.holds)
+	}
+	if capture {
+		if _, e := r.f.s.CaptureFrame(ctx, protocol.DisplayFrameSourceRaw, nil); e == nil {
+			t.Fatal("returned core pixels after stop")
+		}
+		return
 	}
 
 	// Second launch with initial unit-0 cartridge media (1024 bytes).
