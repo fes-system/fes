@@ -7467,7 +7467,9 @@ last whole listing of each place in `index.json`, both in
 `/run/fogcast/fesdata3/games-places` on a kit and `games-places` beside the catalog
 elsewhere. At start that listing is matched first, so a new version of FES that
 knows another system or file type adds its folders before the place is read, or
-while it is away. `GET /api/v1/library/places` gives each place's state, files,
+while it is away. A kit with no `places.json` yet was set up before there were
+places: each folder that holds several of its games folders becomes one, once.
+`GET /api/v1/library/places` gives each place's state, files,
 matched systems, the folders left (`left`, with their commonest file types) and
 those of systems without a core (`no_core`), and in `offers` the folders that hold
 several of the player's own games folders; `POST {path}` adds a place and

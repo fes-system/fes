@@ -608,6 +608,8 @@ func (a *App) addSuggestedCoreFolder(ctx context.Context, system, path string) e
 			System: system,
 			Root:   cleanPath,
 		},
+		// Answer once saved: the scan of a big share takes minutes.
+		ScanInBackground: true,
 	})
 	if err != nil {
 		return err
