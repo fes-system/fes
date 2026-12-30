@@ -12,6 +12,13 @@ to date, and so does the pool just before a job gets the kit. A kit whose last
 job could not restore it stays out of the pool until its state matches the
 record again.
 
+A clean install gives a kit a new target ID, a new network address and so a new
+name. Only the board ID (the FPGA's own chip ID) stays the same. A kit that shows
+the board ID of a joined kit takes over that kit's record, name and ledger, with
+any hold in it. A kit reports it in ``/run/fogcast/board-id``, 16 lowercase hex
+digits. Without board IDs nobody can tell a new kit from a held one that was set
+up again, so no new kit joins while a held joined kit is silent.
+
 This never writes to a kit, and never touches a kit registered by hand. The pool
 reads developer mode and hold itself before every job, so a kit that is held,
 off or out of developer mode needs no change here.
@@ -46,6 +53,7 @@ TARGET_ID_RE = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 MAC_RE = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 RECORD_RE = re.compile(r"current-restore-de25(-[A-Za-z0-9]+)?\.json")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
+BOARD_ID_RE = re.compile(r"(?!0{16}|f{16})[0-9a-f]{16}")
 # The names kssh knows by itself, and the DE10 kits' names.
 RESERVED_SHORTS = {"A", "B", "D25", "J8G", "CBL"}
 STATE_KEYS = ("image_sha256", "kit_sw", "boot_id", "baseline_state_sha256")
@@ -59,6 +67,7 @@ token=$(grep '^token' /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs)
 part machine; uname -m
 part dev_mode; cat /media/fat/fogcast/dev-mode.json 2>/dev/null
 part target_id; cat /media/fat/fogcast/target-id
+part board_id; cat /run/fogcast/board-id 2>/dev/null
 part kit_sw; basename "$(readlink -f /run/fogcast/software/current)"
 part health; api /v1/health
 part status; api /v1/status
@@ -176,7 +185,10 @@ def read_state(parts: dict[str, str], target_id: str) -> dict:
         "baseline_state_sha256": hashlib.sha256(native.encode()).hexdigest(),
         "mac": fields.get("mac", ""),
         "native": native,
+        "board_id": "",
     }
+    if BOARD_ID_RE.fullmatch(board_id := parts.get("board_id", "").strip()):
+        state["board_id"] = board_id
     if not (SHA256_RE.fullmatch(state["image_sha256"]) and SHA256_RE.fullmatch(state["kit_sw"])
             and MAC_RE.fullmatch(state["mac"]) and fields.get("boot_id") == state["boot_id"]):
         raise Unusable("its image, software, network or boot identity is missing")
@@ -196,6 +208,34 @@ def _records() -> dict[str, dict]:
         if isinstance(record, dict) and record.get("target_id"):
             records[record["target_id"]] = record
     return records
+
+
+def _ledger_holds(status: Path) -> bool:
+    heading = pool._last_heading(status) if status.is_file() else ""
+    return bool(re.search(r"\bKIT \S+ (HELD|HOLD)\b", heading))
+
+
+def _check_same_kit(old: dict, seen: dict) -> None:
+    if old["joined"].get("mac") != seen["mac"]:
+        raise Unusable(f"its network address {seen['mac']} is not the recorded {old['joined'].get('mac')}")
+    if old.get("board_id") and seen["board_id"] and old["board_id"] != seen["board_id"]:
+        raise Unusable(f"its card is in another board: {seen['board_id']} is not the recorded {old['board_id']}")
+
+
+def _earlier_record(seen: dict, records: dict[str, dict], found: dict[str, str]) -> dict | None:
+    """The record this unknown kit had before it was set up again, or None for a new kit."""
+    same = [record for record in records.values() if seen["board_id"] and record.get("board_id") == seen["board_id"]]
+    if same:
+        if len(same) > 1 or not isinstance(same[0].get("joined"), dict) or same[0]["target_id"] in found:
+            raise Unusable(f"it has the board ID of {', '.join(str(record.get('kit_id')) for record in same)}")
+        return same[0]
+    for record in records.values():
+        if (isinstance(record.get("joined"), dict) and record["target_id"] not in found
+                and not (seen["board_id"] and record.get("board_id"))
+                and _ledger_holds(pool.kit_status_dir() / f"joined-de25-{record.get('serial')}-STATUS.md")):
+            raise Unusable(f"it may be {record.get('kit_id')} set up again, which is held and silent, "
+                           "and the two cannot be told apart without board IDs")
+    return None
 
 
 def _write(path: Path, text: str) -> None:
@@ -240,18 +280,21 @@ def renew(board: dict) -> str:
     """
     old = json.loads(Path(board["restore_baseline"]).read_text())
     seen = read_state(probe(old["address"]), old["target_id"])
-    if old["joined"].get("mac") != seen["mac"]:
-        raise Unusable(f"its network address {seen['mac']} is not the recorded {old['joined'].get('mac')}")
+    _check_same_kit(old, seen)
     return ", ".join(_update_record(board, old, {key: seen[key] for key in STATE_KEYS}))
 
 
-def join(target_id: str, address: str, old: dict | None) -> str:
+def join(target_id: str, address: str, records: dict[str, dict], found: dict[str, str]) -> str:
     """Add or refresh one kit. Returns what changed, or ""."""
     seen = read_state(probe(address), target_id)
+    old = records.get(target_id)
+    again = ""
+    if old is not None:
+        _check_same_kit(old, seen)
+    elif (old := _earlier_record(seen, records, found)) is not None:
+        again = f"it is {old['kit_id']} set up again; "
     state = {key: seen[key] for key in STATE_KEYS}
     mac = seen["mac"]
-    if old is not None and old["joined"].get("mac") != mac:
-        raise Unusable(f"its network address {mac} is not the recorded {old['joined'].get('mac')}")
     # A kit cannot read its board's USB serial number, so it gets one from its MAC.
     serial = old["serial"] if old else "NET" + mac.replace(":", "")[-6:].upper()
     boards = pool.discover_boards()
@@ -273,26 +316,33 @@ def join(target_id: str, address: str, old: dict | None) -> str:
         status = board["status"]
         heading = pool._last_heading(status) if status.is_file() else ""
         free = not heading or pool._heading_free(board, heading)
-        if re.search(r"\bKIT \S+ (HELD|HOLD)\b", heading):
-            raise Unusable("its status file holds it")
-        if not free and _differs(old or {}, state, seen["native"]):
-            raise Unusable("its last job left it in another state than the record")
         address_file = Path(os.environ.get("DE25_JOINED_DIR") or DEFAULT_ADDRESS_DIR) / short
+        board_id = {"board_id": seen["board_id"]} if seen["board_id"] else {}
+        if old is not None and (again or (board_id and old.get("board_id") != seen["board_id"])):
+            # Who the kit is goes on record even while it is held; its state does not.
+            old = {**old, **board_id, "target_id": target_id, "address": address, "mac": mac,
+                   "joined": {**old["joined"], "mac": mac}}
+            _write(Path(board["restore_baseline"]), json.dumps(old, indent=2, sort_keys=True) + "\n")
+            _write(address_file, address + "\n")
+        if _ledger_holds(status):
+            raise Unusable(again + "its status file holds it")
+        if not free and _differs(old or {}, state, seen["native"]):
+            raise Unusable(again + "its last job left it in another state than the record")
         if not address_file.is_file() or address_file.read_text().strip() != address:
             _write(address_file, address + "\n")
         changed = _update_record(
             board, old, state, schema=1, kit_id=board["kit_id"], serial=serial, target_id=target_id,
             address=address, mac=mac, capabilities=["ssh"],
-            joined={"mac": mac, "since": old["joined"].get("since") if old else now})
+            joined={"mac": mac, "since": old["joined"].get("since") if old else now}, **board_id)
         if heading and free:
-            return "refreshed " + ", ".join(changed) if changed else ""
+            return again + "refreshed " + ", ".join(changed) if changed else ""
         # The pool uses the kit as soon as this says FREE, so it comes last.
         line = f"\n## {board['free_marker']} — {board['kit_id']}; {'back in its recorded state' if heading else 'joined'} {now}.\n"
         if status.is_file():
             pool._append_status(status, line)
         else:
             _write(status, f"# DE25 kit {short} at {address}, joined by kit_join.py\n{line}")
-        return "is free again" if heading else "joined the pool"
+        return again + "is free again" if heading else "joined the pool"
     except BlockingIOError as error:
         raise Unusable("a job has it") from error
     finally:
@@ -302,14 +352,14 @@ def join(target_id: str, address: str, old: dict | None) -> str:
 
 def run(found: dict[str, str]) -> int:
     """One pass over the announced kits. Trouble with one kit does not stop the others."""
-    records = _records()
     failed = 0
     for target_id, address in sorted(found.items()):
+        records = _records()  # the kit before this one may have taken over a record
         old = records.get(target_id)
         if (old is not None and not isinstance(old.get("joined"), dict)) or not ipaddress.ip_address(address).is_private:
             continue
         try:
-            result = join(target_id, address, old)
+            result = join(target_id, address, records, found)
         except Unusable as reason:
             result = f"left as it is: {reason}"
         except (OSError, ValueError, KeyError) as error:
