@@ -4349,7 +4349,9 @@ to try (`package_ids`), best first. The host uses the first that takes the
 game's file (`Service.KitHostEntryFrom`): a WHDLoad game skips an Amiga with
 Kickstart 1.3, for example. Play offers every installed core of the game's
 system, with the one highlighted in Game Info's Play on list first; a system
-page offers only its chosen model. A refusal shows in the launch box.
+page offers only its chosen model. A refusal shows in the launch box; for a
+WHDLoad game it names an installed Amiga that can start it, or else the one to
+install.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image or loads a
 tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
