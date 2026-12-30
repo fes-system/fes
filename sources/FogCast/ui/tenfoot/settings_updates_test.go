@@ -1172,6 +1172,13 @@ func TestUpdateAllSaysWhatItLeavesOut(t *testing.T) {
 	app.osImage = fakeOSImage{}
 	app.mu.Unlock()
 	openUpdatesSection(t, app, "update-all")
+	// Opening the section asks for both views; an answer that comes later
+	// would replace the ones set below.
+	waitSnapshot(t, app, func(Snapshot) bool {
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		return app.kitSoftwareHaveView && app.osImageHaveView
+	})
 
 	for _, tc := range []struct{ name, software, image, want string }{
 		{"current", "current", "current", "It doesn't update FES software or the system image"},
