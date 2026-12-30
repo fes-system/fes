@@ -142,7 +142,7 @@ lst.firmware_in_bios = function(k)
   local size = k and k.firmware_size
   if not size or not lst.bios_sizes then return false end
   for _, system in ipairs(spec().systems or {}) do
-    if (lst.bios_sizes[system] or {})[size] then return true end
+    if (lst.bios_sizes[system] or {})[tostring(size)] then return true end
   end
   return false
 end

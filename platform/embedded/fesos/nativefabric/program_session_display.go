@@ -327,6 +327,9 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 		}
 		p.sessionDisplay.mu.Unlock()
 		p.cpuHdmi.mu.Unlock()
+		if target == protocol.SessionDisplayFocused && p.ndsLoader != nil {
+			_ = p.ndsLoader.SetTouch(0, 0, false)
+		}
 		return nil
 	}
 
@@ -377,6 +380,9 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 	}
 	p.sessionDisplay.mu.Unlock()
 	p.cpuHdmi.mu.Unlock()
+	if apiErr == nil && target == protocol.SessionDisplayFocused && p.ndsLoader != nil {
+		_ = p.ndsLoader.SetTouch(0, 0, false)
+	}
 	if apiErr != nil {
 		fmt.Printf("FES_NATIVE_SESSION_DISPLAY_ERR visible=%t focus=%s code=%s err=%s\n", target.Visible, target.Focus, apiErr.Code, apiErr.Message)
 	}
@@ -489,12 +495,7 @@ func (s *ProgramService) SessionDisplayPicture() stdimage.Rectangle {
 	running := w != nil && w.Status().State == "running"
 	p.cpuHdmi.mu.Unlock()
 	if running {
-		return stdimage.Rect(
-			smp.CpuHdmiPictureLeft,
-			0,
-			smp.CpuHdmiPictureLeft+smp.CpuHdmiPictureWidth,
-			smp.CpuHdmiOutHeight,
-		)
+		return w.Picture()
 	}
 	p.sessionDisplay.mu.Lock()
 	defer p.sessionDisplay.mu.Unlock()

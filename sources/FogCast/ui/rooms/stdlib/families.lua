@@ -129,7 +129,7 @@ local kit_rows = nil   -- core_id -> kit.cores row
 local kit_error = false
 local machines = nil   -- core_id -> admitted host computer
 local built_in = {}    -- core_id -> true when the host fills its firmware
-local bios_sizes = {}  -- system -> size -> true: files in that system's BIOS folder
+local bios_sizes = {}  -- system -> size as text -> true: files in that system's BIOS folder
 local hardware_loaded = false
 local host_answered = false -- the last hardware read reached the host
 local titles = nil     -- family id -> number of titles
@@ -162,7 +162,7 @@ local function in_bios(kit_row, variant)
   local size = kit_row.firmware_size
   if not size then return false end
   for _, system in ipairs(variant.systems or {}) do
-    if (bios_sizes[system] or {})[size] then return true end
+    if (bios_sizes[system] or {})[tostring(size)] then return true end
   end
   return false
 end
