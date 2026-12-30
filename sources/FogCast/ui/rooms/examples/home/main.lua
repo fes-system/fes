@@ -508,12 +508,12 @@ local function fetch()
   block.cancel = library.window(q, function(p, err)
     if reading ~= block then return end
     reading = nil
+    -- Another count means the library changed: its rows have moved.
+    if not err and p and p.total ~= page.total then return load_page(page.offset, true) end
     if err or not p or #(p.games or {}) == 0 then
       retry_due = room.time + 2
       return
     end
-    -- Another count means the library changed: its rows have moved.
-    if p.total ~= page.total then return load_page(page.offset, true) end
     hold_rows(p)
     local far = BLOCK * 2
     for i in pairs(rows) do

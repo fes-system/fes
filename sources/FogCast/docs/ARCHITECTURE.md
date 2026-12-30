@@ -2988,7 +2988,14 @@ theme, draw on the same `retro` grid through the stdlib `setup` module, and rout
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
-`letter_offsets` every `library.window` page returns; Search on GAMES reads
+`letter_offsets` every `library.window` page returns; the shelf reads
+`library.window` in blocks of 60 games, one at a time, holds the rows around
+the page shown and reads ahead three pages the way the player turns, so a page
+turn draws from the rows held, and a game not read yet is a blank tile
+published as unresolved. A block that no longer holds the page shown is
+cancelled for one that does, a failed one is asked again after 2 s, and one
+that reports another total rereads the shelf. `library.releases` for the page
+shown is asked once the player has stopped turning for 0.25 s; Search on GAMES reads
 `library.window{q = text}`, and Game info's X sets a favourite through
 `library.set_favorite`). Room text entry: while a room has called
 `room.text_input(true)`, `App.textEntryOpenLocked` is true (unless a launcher
