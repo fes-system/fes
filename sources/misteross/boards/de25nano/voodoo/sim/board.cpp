@@ -371,7 +371,7 @@ static void live(const std::string& path, bool fifty) {
     b.step(100);
     check(!bus.get(20) && !bus.get(24) && !bus.get(4) && !(bus.get(16)&15),"hold did not clear stream");
     std::cout << "PASS live " << (fifty?50:60) << " Hz: " << i/8
-              << " writes, " << full << " full polls, five native and HDMI frames\n";
+              << " writes, " << full << " full polls, initial five native and HDMI frames\n";
 }
 
 int main(int argc, char** argv) try {

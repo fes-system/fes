@@ -106,6 +106,7 @@ module fes_sst1_raster (
             z_cached <= 0;
             z_wait <= 0;
         end else if (z_read && mem_ready) begin
+            z_cached <= 0; // New tag is not valid until its response arrives.
             z_tag <= z_beat;
             z_wait <= 1;
         end else if (z_wait && mem_rvalid) begin

@@ -114,6 +114,29 @@ def offline_rom(exe, out):
     expect_rejection(exe, "at most 8192", "--trace", overflow, "--rom-out", out / "oversized.hex")
 
 
+def palette_depth(exe, board, out):
+    # Two intersecting depth planes. Palette replacement changes the
+    # second triangle without invalidating the cached checkerboard.
+    commands = [(0x110, 0x4601), (0x118, 640), (0x11c, 480), (0x148, 0x102038),
+                (0x130, 65535), (0x124, 0), (0x114, 0x10), (0x432100, 0x07e0f800),
+                (0x104, 0x0c000005), (0x304, 20 + 20*64), (0x300, 0x80000500)]
+    for y in range(8):
+        for x in (0, 4):
+            commands.append((0x8a0000 + y*512 + x, 0x01000100 if y%2 else 0x00010001))
+    commands += [(0x300, 0x0c261506), (0x110, 0x4731), (0x54, 2 << 18), (0x78, 2 << 18),
+                 (0x334, 0x800855cc), (0x338, 0x805dfbe5),
+                 (8, 112*16), (12, 96*16), (16, 480*16), (20, 96*16),
+                 (24, 288*16), (28, 400*16), (0x2c, 200<<12), (0x4c, 1<<12), (0x80, 0),
+                 (0x334, 0x80cf2455), (0x338, 0x80ffbf40),
+                 (8, 360*16), (12, 64*16), (16, 168*16), (20, 352*16),
+                 (24, 544*16), (28, 352*16), (0x2c, 400<<12), (0x4c, 0),
+                 (0x80, 1<<31), (0x128, 1)]
+    src, rom, image = (out / ("palette-depth." + ext) for ext in ("bin", "hex", "ppm"))
+    write_capture(src, [(a, d, 1) for a, d in commands])
+    replay_rom(exe, src, rom, image)
+    check_cartridge(board, rom, image)
+
+
 def live_texture(exe, out):
     # Self-contained tile stream. It must compete with scanout for reads.
     commands = [(0x110, 0x4201), (0x118, 640), (0x11c, 480), (0x148, 0x263e58),
@@ -200,6 +223,7 @@ def main():
         subprocess.run([board, out / "triangle.ppm", mode], check=True, timeout=180)
     check_cartridge(board, out / "triangle.hex", out / "triangle.ppm")
     check_cartridge(board, out / "clear.hex", out / "clear.ppm", fifty=True)
+    palette_depth(exe, board, out)
     live_texture(exe, out)
     for rate in ("50", "60"):
         subprocess.run([board, out / "triangle.ppm", "live", rate], check=True, timeout=180)

@@ -32,7 +32,7 @@ and a C++17 compiler. It covers
 trace decoding and malformed files, FIFO wrap and saturation, clipped RGB
 and depth clears, two triangles sharing pixel centres, 64 gradient cases,
 thin triangles across all 16 starting lanes with both windings,
-A8 download and filtering, texture replacement, independent AXI stalls,
+A8 and P8 filtering, Z comparisons, LFB writes, independent AXI stalls,
 response errors, a reset during a stalled write, retrace intervals, pending
 swaps and faults. It needs no external ROM, network or guest OS.
 
@@ -139,6 +139,9 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   `host_ready` accepts the write. Register mirrors, per-chip masks and the
   `fbiInit3[0]` grouped parameter map are decoded in the card. The absent
   TMU3 aperture accepts the documented synchronization writes.
+  With no concurrent scanout, tie `front_grant` high. Otherwise wait for
+  `front_request`, stop display reads at retrace and grant exclusive
+  access until the request drops after the final memory response.
 * `status` exposes current FIFO space, active-low retrace, engine and card
   busy, displayed buffer and pending swaps. The external memory FIFO field
   reads empty. A swap waits for previous writes to drain and optionally for
@@ -175,7 +178,7 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
 
 The rasterizer skips empty spans of 4, 16 or 64 pixels when the same
 linear edge excludes both sample positions strictly. It advances edge,
-colour and S/T planes together. An increasing edge that still excludes
+colour, Z and S/T planes together. An increasing edge that still excludes
 the current pixel has excluded the whole row so far. This lets a jump
 cross a 256-bit word boundary even when the row starts on an odd lane.
 A non-increasing edge outside the triangle ends the row and flushes any
@@ -189,17 +192,32 @@ RGB565 dither. Coverage, dither, filter precision and rounding are model
 choices pending a silicon comparison. Resend the starting parameters for
 each subpixel-corrected triangle.
 
-TMU0 supports A8, a fixed integer mip level from 0 through 6 with width at
+The FBI interpolates signed 20.12 Z, saturates to 16 bits and implements
+all eight Z comparisons. RGB and depth writes have independent masks.
+Enable Z testing for triangle depth writes. The Z cache holds one 16-pixel
+beat per span and invalidates on draw start. W buffering, depth bias and
+constant comparison sources remain unsupported.
+
+TMU0 supports A8 and P8, a fixed integer mip level from 0 through 6 with width at
 least four texels, normal or sequential downloads, wrap or clamp, point
 or bilinear filtering, direct or colour-modulated output, and source-alpha
 blending. The S/T planes may be affine or use a constant unit W.
 Both minification and magnification must use the same filter. Upload valid
-texture data before drawing.
+texture data before drawing. P8 uses NCC0 I/Q writes at 0x334 through
+0x350 with bit 31 set. Bits 30 through 24 and the register parity select
+the entry. Lookup precedes filtering. Undefined entries resolve to black.
+The generated `palette-depth.sst` exercises palette replacement and two
+intersecting Z planes over an RGB565 background.
 
-LFB access, other texture formats, general perspective division, mip
-selection, depth-tested triangles, fog, chroma key, stipple, alpha testing
+Program lfbMode (0x114) before any packed RGB565 write. Set bit 4 for
+the back buffer or clear it for the front. Bits 7 and 6 select the read
+buffer and have no write effect. Leave all other bits clear. The aperture
+uses 2048 bytes per row. Only aligned pairs inside 640×480 are accepted.
+
+LFB reads, other LFB and texture formats, general perspective division, mip
+selection, fog, chroma key, stipple, alpha testing
 and other active combine modes are outside this subset. Inactive state,
-video timing, hardware initialization and lookup-table writes retain their
+video timing, hardware initialization and non-palette table writes retain their
 place in the stream but have no display or memory-controller side effects.
 There is no general register readback, performance-counter or PCI emulation.
 
@@ -275,7 +293,7 @@ loaded package and build. Never probe an unknown FPGA configuration.
 | 8 | Write | Stage an aligned 24-bit BAR byte offset |
 | 12 | Write | Commit its 32-bit data |
 | 16 | Write | Write 1 after the first complete batch to begin draining |
-| 16 | Read | Bits 0 to 5 are ready, running, partial pair, fault, busy, front index |
+| 16 | Read | Bits 0 to 5 are ready, running, partial pair, fault, busy, front index. Bit 6 advertises front-write interlocking and packed LFB writes |
 | 20 | Read | Records accepted since reset, modulo 2³² |
 | 24 | Read | Records delivered to the card FIFO, modulo 2³² |
 | 28 | Read | Card status |
@@ -290,7 +308,9 @@ The first call can prefill 16 KiB. Subsequent batches stream through the
 same ring into the 64-entry card FIFO. Poll drained for a GPU fence.
 The final swap may precede the next native capture.
 
-Set fbzMode bit 14 before the first live draw and use retrace-synchronised
+Set fbzMode before live draws. Bit 14 must be set for live triangles.
+Front clears and front LFB writes pause scanout at retrace and can blank
+whole display frames until the writes drain. Use retrace-synchronised
 swaps (swap command bit 0 set). The display has priority between AXI read
 bursts. The selected reader keeps its grant through stalls and RLAST.
 Writes to the back surface proceed independently. Hold stops admission
@@ -304,7 +324,7 @@ The SSH bridge below requires an explicit sender. FogCast does not
 automatically stream writes. Ordinary cartridge launches remain one-shot. The queued bench
 drives the peripheral-side slave, checks changing scenes on both outputs,
 and exercises FIFO wrap, a 250 µs producer pause, texture reads during
-scanout, rejected front clears, unsynchronised swaps and restart.
+scanout, front clears, rejected front triangles, unsynchronised swaps and restart.
 
 ### Live DOSBox-X PCI bridge
 
@@ -341,8 +361,10 @@ one decimal count after the card drains. SSH backpressure can slow the guest.
    the file local. Inspection reports zero-based write indices and counts,
    without exercising the hardware. Tomb Raider startup includes front
    clears and LFB probes and later uses paletted textures and depth tests.
-   It cannot currently run on this renderer. The bridge never silently
-   drops these commands.
+   Full game replay remains unsupported. The pinned development image
+   predates the new front interlock. The receiver checks bit 6 before
+   sending protected batches. Update the package and build identities
+   only after a new managed build passes timing and seal checks.
 
 2. For a supported DOS smoke test place a generated `triangle.sst` in a
    private work folder as `scene.sst`. With `VOODOO` pointing to this
@@ -382,8 +404,8 @@ one decimal count after the card drains. SSH backpressure can slow the guest.
    stream replace the emulator pipeline with `<guest.bar` on the sender.
    The wire begins with ASCII `FES1`. Each little-endian uint32 count
    (1 to 2048) precedes that many raw triples. A zero count requests
-   a drain and receipt. Truncation, partial writes, live front draws,
-   immediate swaps and LFB writes fail the stream. Other unsupported
+   a drain and receipt. Truncation, partial writes, live front triangles,
+   immediate swaps and unsupported LFB writes fail the stream. Other unsupported
    rendering state can still fault the card after submission. Restart
    the core between streams and after any failure. A drain receipt proves
    retirement only. Check native captures to verify the final image.

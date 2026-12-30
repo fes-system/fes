@@ -37,7 +37,7 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 	}
 	var total uint64
 	var producer *Producer
-	var back bool
+	var targetSet, back, packed565 bool
 	buf := make([]byte, 12*Capacity)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -56,6 +56,7 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 		}
 		// Validate a complete batch before issuing any part of it. Pack in
 		// place, retaining the exact address (including chip selectors).
+		var needsInterlock bool
 		for i := uint32(0); i < count; i++ {
 			rec := b[i*12:][:12]
 			a := binary.LittleEndian.Uint32(rec)
@@ -68,17 +69,24 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 			case mask != 0xffffffff:
 				reason = "partial write"
 			case a >= 0x400000 && a < 0x800000:
-				reason = "linear framebuffer"
+				if !packed565 || (a-0x400000)/2048 >= 480 || a%2048 >= 1280 {
+					reason = "unsupported linear framebuffer write"
+				}
+				needsInterlock = true
 			case a >= 0xa00000 && a < 0xe00000:
 				reason = "absent texture unit"
 			case a < 0x400000 && (a&0x3c00 == 0 || a&0x400 != 0):
 				switch a & 1023 {
 				case 0x110:
+					targetSet = true
 					back = v&0x4000 != 0
+				case 0x114:
+					packed565 = v&^0xd0 == 0
 				case 0x80, 0x100, 0x124:
-					if !back {
-						reason = "front-buffer draw"
+					if !targetSet || (!back && a&1023 != 0x124) {
+						reason = "unsafe draw target"
 					}
+					needsInterlock = needsInterlock || !back
 				case 0x128:
 					if v&1 == 0 {
 						reason = "unsynchronised swap"
@@ -112,6 +120,17 @@ func Receive(ctx context.Context, r io.Reader, batch Batch) (uint64, error) {
 					producer.io = bus
 				}
 				defer func() { producer.io = nil }()
+				// Older images share the feeder identity but cannot
+				// suspend scanout. Never post part of a protected batch.
+				if needsInterlock {
+					state, e := producer.check()
+					if e != nil {
+						return e
+					}
+					if state&64 == 0 {
+						return fmt.Errorf("%w: no front-buffer interlock", ErrRecord)
+					}
+				}
 				if count == 0 {
 					drained, err = producer.Drained()
 				} else {

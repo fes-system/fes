@@ -106,7 +106,7 @@ module fes_sst1 (
     logic z_test;
     logic [2:0] z_function;
     wire st = slot >= 8 && (slot[2:0] == 5 || slot[2:0] == 6);
-    // Convert binary32 to signed 12.4, 12.12 or 14.18, truncating
+    // Convert binary32 to signed 12.4, 12.12, 20.12 or 14.18, truncating
     // magnitude towards zero. Smaller values (including denormals) give 0.
     wire [7:0] exponent = data[30:23];
     wire [7:0] shift = (coord ? 8'd154 : st ? 8'd140 : 8'd146) - exponent;

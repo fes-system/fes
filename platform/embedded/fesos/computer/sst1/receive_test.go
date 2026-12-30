@@ -76,3 +76,40 @@ func TestStreamInterruption(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFrontInterlock(t *testing.T) {
+	const all = 0xffffffff
+	data := packet(3, 0x510, 0x201, all, 0x524, 0, all, 0x514, 0x80, all,
+		1, 0x432100, 0x1234dead, all, 0)
+	for _, enabled := range []bool{false, true} {
+		f := fresh()
+		if enabled {
+			f.state |= 64
+		}
+		n, err := Receive(t.Context(), bytes.NewReader(data), func(use func(IO) error) error {
+			if f.accepted == 4 {
+				f.state &^= 16
+				f.issued = 4
+			}
+			return use(f)
+		})
+		if enabled {
+			if err != nil || n != 4 || f.writes[7][1] != 0x432100 {
+				t.Fatal(n, err, f.writes)
+			}
+		} else if !errors.Is(err, ErrRecord) || len(f.writes) != 0 {
+			t.Fatal(n, err, f.writes)
+		}
+	}
+	for _, bad := range [][]byte{
+		packet(2, 0x110, 0x201, all, 0x80, 0, all),
+		packet(2, 0x114, 0x100, all, 0x432100, 0, all),
+		packet(2, 0x114, 0, all, 0x400500, 0, all),
+		packet(2, 0x114, 0, all, 0x4f0000, 0, all),
+	} {
+		_, err := Receive(t.Context(), bytes.NewReader(bad), func(func(IO) error) error { t.Fatal("touched bus"); return nil })
+		if !errors.Is(err, ErrRecord) {
+			t.Fatal(err)
+		}
+	}
+}
