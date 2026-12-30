@@ -119,17 +119,17 @@ func TestDiskShelfRoutes(t *testing.T) {
 	}
 	calls := len(s.calls)
 	for path, body := range map[string]string{
-		base:                                  `{"title":" ","package_id":"` + pkg + `"}`,
-		base + "?x=1":                         `{"title":"Work","package_id":"abc"}`,
-		base + "/work-disk/copy":              `{"title":"Spare","expected_revision":""}`,
-		base + "/work-disk/copy?x=1":          `{}`,
-		base + "/work-disk/revert":            `{"expected_revision":"abc"}`,
-		base + "/work-disk/revert?x=1":        `{"title":"Spare"}`,
-		base + "/work-disk/rename":            `{"title":"Letters"}`,
-		base + "/work-disk/delete":            `{}`,
-		base + "/-bad/delete":                 `{"expected_revision":""}`,
-		base + "/work-disk/delete?x=1":        `{"expected_revision":"","extra":1}`,
-		"/api/v1/library/disk-shelves/Fes.ST": `{"title":"Work","package_id":"` + pkg + `"}`,
+		base:                                                   `{"title":" ","package_id":"` + pkg + `"}`,
+		base + "?x=1":                                          `{"title":"Work","package_id":"abc"}`,
+		base + "/work-disk/copy":                               `{"title":"Spare","expected_revision":""}`,
+		base + "/work-disk/copy?x=1":                           `{}`,
+		base + "/work-disk/revert":                             `{"expected_revision":"abc"}`,
+		base + "/work-disk/revert?x=1":                         `{"title":"Spare"}`,
+		base + "/work-disk/rename":                             `{"title":"Letters"}`,
+		base + "/work-disk/delete":                             `{}`,
+		base + "/-bad/delete":                                  `{"expected_revision":""}`,
+		base + "/work-disk/delete?x=1":                         `{"expected_revision":"","extra":1}`,
+		"/api/v1/library/disk-shelves/Fes.ST":                  `{"title":"Work","package_id":"` + pkg + `"}`,
 		"/api/v1/library/disk-shelves/Fes.ST/work-disk/delete": `{"expected_revision":""}`,
 	} {
 		if response := mediaRequest(handler, "POST", path, body, "application/json"); response.Code != 400 {

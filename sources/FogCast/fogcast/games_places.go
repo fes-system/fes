@@ -55,6 +55,7 @@ var (
 	ErrGamesPlace        = errors.New("a games place must be a whole path to a folder that FES can open")
 	ErrUnknownGamesPlace = errors.New("that is not one of the games places")
 	ErrFixedGamesPlace   = errors.New("the card's own games folder always stays")
+	ErrGamesSystem       = errors.New("FES finds no games folders for that system")
 	ErrNoGamesPlaces     = errors.New("this host keeps no games places")
 )
 
@@ -64,6 +65,9 @@ type GamesPlaces struct {
 	// Offers are folders that hold several of the player's own games folders
 	// and are in no place yet.
 	Offers []string `json:"offers"`
+	// Chosen are the systems for which the player picks every folder: FES
+	// adds none for them.
+	Chosen []protocol.System `json:"chosen"`
 }
 
 // GamesPlace is one games place and what FES found in it.
@@ -98,8 +102,11 @@ type placesState struct {
 	Places []string `json:"places"`
 	// Automatic are the games folders FES added by itself, by id.
 	Automatic map[string]placedFolder `json:"automatic,omitempty"`
-	// LeftOut are the folders the player took out of the library.
+	// LeftOut are the folders the player took out of the library. One
+	// without a system is left out for all of them.
 	LeftOut []placedFolder `json:"left_out,omitempty"`
+	// Chosen are the systems FES adds no folders for.
+	Chosen []protocol.System `json:"chosen,omitempty"`
 }
 
 type placedFolder struct {
@@ -366,7 +373,7 @@ func (p *gamesPlaces) list(ctx context.Context, path string, sorter systems.File
 		case <-timer.C:
 			matches := sorter.MatchFolders(path, indexer.Snapshot())
 			if p.show(path, live, matches) {
-				p.apply(ctx, path, matches, nil)
+				_ = p.apply(ctx, path, matches, nil)
 			}
 			every = min(2*every, placeMatchLimit)
 			timer.Reset(every)
@@ -388,7 +395,7 @@ func (p *gamesPlaces) list(ctx context.Context, path string, sorter systems.File
 		_ = p.saveIndexLocked()
 		live.files, live.matches = index.Files(), matches
 		p.mu.Unlock()
-		p.apply(ctx, path, matches, func(folder placedFolder) bool {
+		_ = p.apply(ctx, path, matches, func(folder placedFolder) bool {
 			rel, err := filepath.Rel(path, folder.Path)
 			return err == nil && sorter.Holds(index, filepath.ToSlash(rel), folder.System)
 		})
@@ -428,8 +435,8 @@ func (p *gamesPlaces) show(path string, live *livePlace, matches systems.FolderM
 // apply adds the matched folders to the library's games folders. With holds,
 // which tells whether a folder still has games, the place was read to the
 // end, and folders FES added that have none left go.
-func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.FolderMatches, holds func(placedFolder) bool) {
-	_ = p.service.changeLibraryRoots(ctx, func(roots []catalog.Root) ([]catalog.Root, error) {
+func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.FolderMatches, holds func(placedFolder) bool) error {
+	return p.service.changeLibraryRoots(ctx, func(roots []catalog.Root) ([]catalog.Root, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if !slices.Contains(p.pathsLocked(), place) {
@@ -444,7 +451,7 @@ func (p *gamesPlaces) apply(ctx context.Context, place string, matches systems.F
 		}
 		for _, match := range matches.Systems {
 			folder := placedFolder{match.System, filepath.Join(place, filepath.FromSlash(match.Path))}
-			if p.placeOfLocked(folder.Path) != place || p.coveredLocked(roots, folder, match.Loose) != "" || p.leftOutLocked(folder) {
+			if p.placeOfLocked(folder.Path) != place || p.coveredLocked(roots, folder, match.Loose) != "" || p.leftOutLocked(folder) || slices.Contains(p.state.Chosen, folder.System) {
 				continue
 			}
 			roots = assignLibraryRootIDs(append(roots, catalog.Root{System: folder.System, Path: folder.Path}))
@@ -487,7 +494,7 @@ func (p *gamesPlaces) coveredLocked(roots []catalog.Root, folder placedFolder, l
 
 func (p *gamesPlaces) leftOutLocked(folder placedFolder) bool {
 	return slices.ContainsFunc(p.state.LeftOut, func(out placedFolder) bool {
-		return out.System == folder.System && insideFolder(out.Path, folder.Path)
+		return (out.System == "" || out.System == folder.System) && insideFolder(out.Path, folder.Path)
 	})
 }
 
@@ -508,7 +515,9 @@ func (p *gamesPlaces) rootsChanged(previous, next []catalog.Root) {
 		changed = true
 	}
 	kept := slices.DeleteFunc(slices.Clone(p.state.LeftOut), func(out placedFolder) bool {
-		return slices.ContainsFunc(next, func(root catalog.Root) bool { return root.System == out.System && root.Path == out.Path })
+		return slices.ContainsFunc(next, func(root catalog.Root) bool {
+			return (out.System == "" || out.System == root.System) && out.Path == root.Path
+		})
 	})
 	if len(kept) != len(p.state.LeftOut) {
 		p.state.LeftOut, changed = kept, true
@@ -516,6 +525,62 @@ func (p *gamesPlaces) rootsChanged(previous, next []catalog.Root) {
 	if changed {
 		_ = p.saveLocked()
 	}
+}
+
+// scan lists one place again.
+func (p *gamesPlaces) scan(path string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !slices.Contains(p.pathsLocked(), path) {
+		return ErrUnknownGamesPlace
+	}
+	p.dueLocked(path)
+	p.wake()
+	return nil
+}
+
+// ignore leaves a folder in a place out for every system.
+func (p *gamesPlaces) ignore(path string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	folder := placedFolder{Path: path}
+	if p.placeOfLocked(path) == "" {
+		return ErrGamesPlace
+	}
+	if p.leftOutLocked(folder) {
+		return nil
+	}
+	p.state.LeftOut = append(p.state.LeftOut, folder)
+	return p.saveLocked()
+}
+
+// setAutomatic says whether FES adds the folders it finds for a system. When
+// it no longer does, the ones it added stay, as the player's own.
+func (p *gamesPlaces) setAutomatic(ctx context.Context, system protocol.System, automatic bool) error {
+	p.mu.Lock()
+	p.state.Chosen = slices.DeleteFunc(slices.Clone(p.state.Chosen), func(chosen protocol.System) bool { return chosen == system })
+	if automatic {
+		p.state.LeftOut = slices.DeleteFunc(slices.Clone(p.state.LeftOut), func(out placedFolder) bool { return out.System == system })
+	} else {
+		p.state.Chosen = append(p.state.Chosen, system)
+		for id, folder := range p.state.Automatic {
+			if folder.System == system {
+				delete(p.state.Automatic, id)
+			}
+		}
+	}
+	err := p.saveLocked()
+	found := map[string]systems.FolderMatches{}
+	for _, path := range p.pathsLocked() {
+		found[path] = p.liveLocked(path).matches
+	}
+	p.mu.Unlock()
+	if err == nil && automatic {
+		for path, matches := range found {
+			err = errors.Join(err, p.apply(ctx, path, matches, nil))
+		}
+	}
+	return err
 }
 
 func (p *gamesPlaces) add(path string) error {
@@ -597,11 +662,11 @@ func (p *gamesPlaces) forgetLocked() {
 func (p *gamesPlaces) status(roots []catalog.Root) GamesPlaces {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	out := GamesPlaces{Places: []GamesPlace{}, Offers: []string{}}
+	out := GamesPlaces{Places: []GamesPlace{}, Offers: []string{}, Chosen: append([]protocol.System{}, p.state.Chosen...)}
 	for _, path := range p.pathsLocked() {
 		live := p.liveLocked(path)
 		place := GamesPlace{Path: path, Fixed: path == p.fixed, State: live.state, Files: live.files,
-			Systems: []GamesPlaceMatched{}, Left: append([]systems.LeftFolder{}, live.matches.Left...), NoCore: append([]systems.NoCoreFolder{}, live.matches.NoCore...)}
+			Systems: []GamesPlaceMatched{}, Left: []systems.LeftFolder{}, NoCore: append([]systems.NoCoreFolder{}, live.matches.NoCore...)}
 		if live.state == "offline" && live.err != nil {
 			place.Error = live.err.Error()
 		}
@@ -612,6 +677,13 @@ func (p *gamesPlaces) status(roots []catalog.Root) GamesPlaces {
 		for _, match := range live.matches.Systems {
 			folder := placedFolder{match.System, filepath.Join(path, filepath.FromSlash(match.Path))}
 			place.Systems = append(place.Systems, GamesPlaceMatched{MatchedFolder: match, RootID: p.coveredLocked(roots, folder, match.Loose)})
+		}
+		for _, left := range live.matches.Left {
+			folder := placedFolder{Path: filepath.Join(path, filepath.FromSlash(left.Path))}
+			// Not one the player ignores, or gave a system.
+			if !p.leftOutLocked(folder) && !slices.ContainsFunc(roots, func(root catalog.Root) bool { return root.Path == folder.Path }) {
+				place.Left = append(place.Left, left)
+			}
 		}
 		out.Places = append(out.Places, place)
 	}
@@ -682,6 +754,48 @@ func (s *Service) RemoveGamesPlace(ctx context.Context, path string) error {
 		return ErrNoGamesPlaces
 	}
 	return s.gamesPlaces.remove(ctx, path)
+}
+
+// ScanGamesPlace lists one place again and scans the games folders in it.
+func (s *Service) ScanGamesPlace(ctx context.Context, path string) error {
+	if s.gamesPlaces == nil {
+		return ErrNoGamesPlaces
+	}
+	if err := s.gamesPlaces.scan(path); err != nil {
+		return err
+	}
+	var scope libraryScanScope
+	for _, root := range s.libraryRootsSnapshot() {
+		if insideFolder(path, root.Path) {
+			scope.rootIDs = append(scope.rootIDs, root.ID)
+		}
+	}
+	if scope.empty() {
+		return nil
+	}
+	_, err := s.startLibraryScan(ctx, scope)
+	return err
+}
+
+// IgnoreGamesFolder leaves a folder in a games place out: FES neither lists
+// it as not sorted nor adds it for a system.
+func (s *Service) IgnoreGamesFolder(path string) error {
+	if s.gamesPlaces == nil {
+		return ErrNoGamesPlaces
+	}
+	return s.gamesPlaces.ignore(filepath.Clean(path))
+}
+
+// SetGamesFoldersAutomatic says whether FES adds the folders it finds for a
+// system by itself, or the player picks every one.
+func (s *Service) SetGamesFoldersAutomatic(ctx context.Context, system protocol.System, automatic bool) error {
+	if s.gamesPlaces == nil {
+		return ErrNoGamesPlaces
+	}
+	if !slices.Contains(systems.SuggestionSystems(), system) {
+		return ErrGamesSystem
+	}
+	return s.gamesPlaces.setAutomatic(ctx, system, automatic)
 }
 
 func gameFileSorter() systems.FileSorter {
