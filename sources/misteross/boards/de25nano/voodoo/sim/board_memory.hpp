@@ -169,7 +169,9 @@ struct Window {
                 memory.at(offset+i) = d.win_writedata[i/4] >> (8*(i%4));
         if ((offset % slot) == slot-64 && le32(&memory[offset])) {
             auto p = &memory[offset];
-            check(le32(p+4) == (480u<<16 | 640u) && le32(p+16) == 0x36355646 && le32(p+24) == le32(p),
+            // Width word bits 10 and 11 are the interlace and odd-field flags.
+            check(le32(p+4) == (480u<<16 | 640u), "expected progressive 640x480 capture");
+            check(le32(p+16) == 0x36355646 && le32(p+24) == le32(p),
                   "invalid FV56 commit, format or sequence");
             auto data = &memory[offset - (slot-64)];
             for (unsigned y = 0; y < 480; ++y)

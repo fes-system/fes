@@ -310,6 +310,7 @@ module fes_de25_voodoo #(
         .clk(machine_clk), .reset(p0_reset), .line_we, .line_y({1'b0,line_y}),
         .line_beat, .line_data, .frame_done,
         .frame_width(10'd640), .frame_height(10'd480), .frame_beats(7'd80),
+        .frame_interlaced(1'b0), .frame_field(1'b0),
         .frame_meta(2'd0), .active_meta(), .pal_beat(), .pal_data(128'd0),
         .beacon_valid(1'b0), .beacon_word(32'd0), .clocks,
         .avm_address(p0_address), .avm_burstcount(p0_burstcount),
