@@ -91,7 +91,7 @@ shoulder buttons that are not Back / Home / Settings are passed through:
 | A / South | `select` |
 | B / East | `back` |
 | X / West | `sort` |
-| Y / North | `details` (launcher opens the shared game-info panel; not delivered as `search`). A room with no published destination is offered `details` first (the system view opens its menu); while `room.modal(true)`, Y and Back go to the room |
+| Y / North | `details` (launcher opens the shared game-info panel; not delivered as `search`). A selection with nothing to confirm (no destination, or an `unresolved` one that is not Checking) is offered to the room as `details` first (the system view opens its menu, Home opens Game info); while `room.modal(true)`, Y and Back go to the room |
 | LB / RB | `filter_prev` / `filter_next` |
 | Select / View / `BACK` | `layout_cycle` |
 | Start / Menu | `quit` (launcher; not a room action) |

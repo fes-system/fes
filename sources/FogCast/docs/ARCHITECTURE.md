@@ -2623,8 +2623,8 @@ source, upstream and credits), Firmware, Expansions for the ZX81 family
 (`example.hardware`), Your disks for a family with a disk shelf whose drive
 writes, and Add a disk or tape to the focused game. While the menu is open the
 room calls `room.modal(true)`, so the launcher delivers Back and Y to it
-(`rooms.Instance.Modal`) and they close the menu in place; Y in any room that
-publishes no destination is offered to the room as `details` first. The
+(`rooms.Instance.Modal`) and they close the menu in place; Y on a
+selection with nothing to confirm is offered to the room as `details` first. The
 view has no launcher footer (`destination_panel = "none"`) and draws its own
 button legend. It keeps the standing first-use firmware request, its
 stale-query generations and its staged paint (one part rebuilt per draw), and
@@ -2678,6 +2678,13 @@ Disabled actions are sunk rather than faded. The rooms get the whole content
 box; `roomFooterStatus` gives the system and hardware rooms
 `hardwareRoomStatus` (session, health, lease and media feedback such as Tape
 armed), drawn on the right of the retro footer bar.
+
+Every press on a room runs through `pressRoomLocked` (`room_answer.go`): the
+reason it leaves in the status line is shown above the footer of a room
+without the destination panel, so a refusal is never only in the status line.
+A Confirm on an item still being checked is held there and carried out by
+`tickHeldConfirmLocked`. While the kit prepares a game (`kitHostPreparing`)
+input waits and the launch box says "Getting ready".
 
 Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit

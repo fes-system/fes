@@ -337,6 +337,10 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 		a.activatePointerHitLocked(hit, now)
 		return
 	}
+	if a.kitHostPreparing {
+		// Buttons wait while a game is prepared, and so do clicks.
+		return
+	}
 	if a.gpuParked {
 		hit := a.hitTestLocked(x, y)
 		if hit.Kind == PointerHardwareRoom {
@@ -362,6 +366,7 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 		}
 		return
 	}
+	a.clearRoomPressLocked()
 	a.applyPointerFocusLocked(hit)
 	a.activatePointerHitLocked(hit, now)
 }
@@ -377,6 +382,7 @@ func (a *App) pointerSnapshotLocked() Snapshot {
 		GPUParked:      a.gpuParked,
 		Session:        a.sessionSnapshotLocked(),
 		Launch:         a.launch,
+		Prepare:        a.kitHostPrepare,
 		Attract:        AttractSnapshot{Active: a.attractActive},
 		Settings:       a.settingsSnapshotLocked(),
 		OSK:            a.oskSnapshotLocked(),
@@ -458,7 +464,7 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		return
 	case PointerDetail:
 		if a.room != nil && a.detailOpen {
-			a.applyRoomDestinationConfirmLocked()
+			a.pressRoomLocked(func() { a.applyRoomDestinationConfirmLocked() })
 		}
 	case PointerCarousel:
 		a.stepCarouselLocked(1)
@@ -496,14 +502,16 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		}
 		if a.room != nil && hit.KeyID != "" && a.room.Err() == nil {
 			a.roomStartup = roomStartup{}
-			a.room.Activate(hit.KeyID)
-			a.applyRoomActionsLocked()
-			if a.room != nil {
-				a.applyRoomDestinationConfirmLocked()
-			}
+			a.pressRoomLocked(func() {
+				a.room.Activate(hit.KeyID)
+				a.applyRoomActionsLocked()
+				if a.room != nil {
+					a.applyRoomDestinationConfirmLocked()
+				}
+			})
 		}
 	case PointerRoomDestination:
-		a.openRoomDetailsLocked()
+		a.pressRoomLocked(a.openRoomDetailsLocked)
 	case PointerBackdrop:
 		a.pointerBackdropLocked(now)
 	}

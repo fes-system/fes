@@ -107,13 +107,6 @@ func skipFailedCarousel(ids []string, failed func(string) bool, index int) int {
 	return stepCarousel(ids, failed, index, 1)
 }
 
-func detailHint(count int) string {
-	if count > 1 {
-		return "A launch  B back  LEFT/RIGHT screenshots  GUIDE settings"
-	}
-	return "A launch  B back  GUIDE settings"
-}
-
 func (a *App) closeDetailLocked() {
 	a.closeNDSSetupLocked()
 	a.detailRemoveID = ""
@@ -290,10 +283,7 @@ func (a *App) evictShotsLocked() {
 func (a *App) detailSnapshotLocked() DetailSnapshot {
 	ids := a.focusDetailLocked().ScreenshotIDs
 	index := clampCarouselIndex(a.carouselIndex, len(ids))
-	hint := detailHintFor(a.affinity.current.Kind, len(ids))
-	if a.room == nil {
-		hint = libraryDetailHint(a.affinity.current.Kind, len(ids), a.detailPlayLocked())
-	}
+	hint := detailHint(a.affinity.current.Kind, len(ids), a.detailPlayLocked())
 	nds := a.canSetUpNDSLocked()
 	picker := a.ndsSetup.view(a.affinity.current.Kind, a.roomDetail.Title)
 	if nds {
