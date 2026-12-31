@@ -30,10 +30,7 @@ module fes_ia32_divide (
 
     always_ff @(posedge clk) begin
         done <= 0;
-        if (reset) begin
-            phase <= IDLE;
-            fault <= 0;
-        end else case (phase)
+        case (phase)
             IDLE: if (start) begin
                 pair <= dividend;
                 den <= divisor;
@@ -81,8 +78,21 @@ module fes_ia32_divide (
             end
             default: phase <= IDLE;
         endcase
+        // Abort through the control registers only. The next accepted
+        // start replaces both operands and signs before use. Keeping reset
+        // out of the datapath enables avoids gating the wide recurrence.
+        if (reset) begin
+            phase <= IDLE;
+            done <= 0;
+            fault <= 0;
+        end
     end
     // synthesis translate_off
+    logic was_reset;
+    always_ff @(posedge clk) begin
+        was_reset <= reset;
+        if (was_reset) assert (!busy && !done && !fault);
+    end
     always_ff @(posedge clk) if (!reset) begin
         if (start) assert (!busy);
         if (phase == RUN) assert (left != 0 && pair[63:32] < den);

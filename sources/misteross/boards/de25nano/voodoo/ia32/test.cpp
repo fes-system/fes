@@ -22,7 +22,7 @@ static void check(bool ok, const char* message) {
 
 static void test(const Bytes& code, Word fault, const std::vector<Write>& expected = {},
                  Word flags = 0x202, bool check_replacements = false,
-                 unsigned expected_decodes = 0) {
+                 unsigned expected_decodes = 0, unsigned abort_division = 0) {
     constexpr Word entry = 0x10001e;
     std::vector<Word> ram(1u << 23);
     check(!code.empty() && code.size() < 65536, "bad fixture");
@@ -49,15 +49,22 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
     bool store = false;
     std::array<Word, 8> payload{};
     Write held{};
+    unsigned visits = 0, reset_at = 100001;
     for (unsigned t = 0; t < 100000; ++t) {
         u.clk = 0;
-        u.reset = t < 4;
-        u.start = t == 5;
+        u.reset = t < 4 || t == reset_at;
+        u.start = t == 5 || t == reset_at + 1;
+        if (abort_division) u.initial_regs[1] = t > reset_at ? 7 : 3;
         u.ack = 0;
         u.bar_ready = 0;
         u.bar_done = t % 7 == 0;
         u.stop_after_post = fault == 0 && posts + 1 == expected.size();
         u.eval();
+        if (abort_division && u.retire && u.pc == entry + 10 && ++visits == 2)
+            reset_at = t + abort_division;
+        if (t == reset_at)
+            check(u.pc == entry + 12 && !u.retire && !u.request && !u.posted,
+                  "reset did not hit an in-flight division");
         if (fault == 0 && posts == expected.size()) {
             check(!u.running && !u.request && !u.posted && !u.retire && !u.fault,
                   "executed beyond final accepted post");
@@ -65,6 +72,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
         }
         decodes += !u.reset && u.fetched;
         if (u.fault) {
+            if (abort_division) check(t > reset_at + 1, "did not restart after division");
             if (expected_decodes)
                 check(decodes == expected_decodes, "unexpected decode-cache misses");
             if (u.fault != fault || posts != expected.size())
@@ -240,6 +248,14 @@ int main(int argc, char** argv) {
         {184, 0x40000000}, {188, 0x55555555}, {192, 0x3fd55555}, {196, 0x20}, {0x128, 1}
     }, 0x202, true);
     divisions();
+    // The second pass hits in the decode cache. Abort at issue, in the
+    // recurrence and on its last and result cycles. Restart with ECX=7.
+    constexpr Word dividend = 0xfffffff1u;
+    for (unsigned delay : {1u, 4u, 19u, 20u}) {
+        test({0xbb,2,0,0,0, 0xb8,0xf1,0xff,0xff,0xff, 0x31,0xd2, 0xf7,0xf1,
+              0x4b,0x75,0xf4, 0xa3,4,0,0,0xd0, 0x89,0x15,8,0,0,0xd0, 0x0f,0x0b},
+             2, {{4,dividend/7}, {8,dividend%7}}, 0x202, false, 0, delay);
+    }
     decode_conflicts();
     packed_operands();
     // Both posts see backpressure. Stop only when the second transfers.
