@@ -40,7 +40,14 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
     logic [6:0] reply_index;
     logic reply_pause;
     int requests, lines;
+    logic c2_look_valid, c2_look_last;
+    logic [31:0] c2_look_data;
+    assert property (@(posedge clk) disable iff(reset)
+        c2_look_valid && device_ready |=> device_valid && device_write &&
+        {device_last,device_wdata} == $past({c2_look_last,c2_look_data}));
     fes_sh7091_dmac #(.LINE_READS(1)) dma (
+        .c2_look_valid, .c2_look_last, .c2_look_data,
+        .mem_quartet(1'b0), .mem_rest(96'd0),
         .ddt_valid, .ddt_kind, .ddt_command, .ddt_ready,
         .device_valid, .device_write, .device_last, .device_unit_done(unused_device_unit_done), .device_channel, .device_mask,
         .device_wdata, .device_ready, .device_rdata,
@@ -53,16 +60,22 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         .mem_unit_read(dma_line), .mem_r_last,
         .mem_wstrb(dma_wstrb), .mem_rvalid(dma_rvalid), .mem_rdata, .trace_channel2(unused_trace_channel2)
     );
-    logic unused_read_line, sq_posted, abort = 0;
+    logic unused_early, unused_held_line, unused_read_line, sq_posted, abort = 0;
+    logic cpu_store_ready;
+    always @(posedge clk) if (!reset && cpu_valid && |cpu_wstrb)
+        assert (cpu_ready == cpu_store_ready);
+
     fes_sh7091_bus #(.POST_TA_SQ(1)) arbiter (
         // Match the system CPU's interlock. A newer access can be
         // offered by the core but cannot reach arbitration during POST.
         .sq_tap_index, .sq_tap_data, .dma_line, .mem_dma_line,
-        .clk, .reset, .abort, .cpu_valid(cpu_valid && !sq_posted), .cpu_lock, .cpu_sq, .sq_posted, .cpu_read_line(1'b0), .cpu_addr, .cpu_wdata,
-        .cpu_rmask(4'hf), .cpu_wstrb, .cpu_ready, .cpu_rvalid, .dma_valid, .dma_burst,
+        .clk, .reset, .abort, .cpu_valid(cpu_valid && !sq_posted), .cpu_nonlocal_valid(cpu_valid && !sq_posted), .cpu_lock, .cpu_sq, .sq_posted, .cpu_read_line(1'b0), .cpu_line_store(1'b0), .cpu_addr, .cpu_wdata,
+        .cpu_rmask(4'hf), .cpu_wstrb, .cpu_ready, .cpu_store_ready, .cpu_rvalid, .dma_valid, .dma_burst,
         .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb, .dma_ready, .dma_rvalid,
         .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask,
-        .mem_wstrb, .mem_ready, .mem_post_ready(mem_ready), .mem_rvalid, .mem_r_last, .mem_read_line(unused_read_line)
+        .mem_wstrb, .mem_ready, .mem_allow_read(1'b0), .cpu_line_intent(1'b0),
+        .mem_early(unused_early), .mem_held_line(unused_held_line),
+        .mem_post_ready(mem_ready), .mem_send_ready(mem_ready), .mem_rvalid, .mem_r_last, .mem_read_line(unused_read_line)
     );
 
     always @(posedge clk) begin
@@ -151,6 +164,8 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
             assert (cycles < 64) else $fatal(1, "CPU write stalled at %h", address);
         end while (!cpu_ready);
         assert (!dma_ready);
+        if (cpu_sq && address[28:23] inside {6'h20,6'h24})
+            assert (cycles == 1 && !mem_valid);
         @(negedge clk);
         cpu_valid = 0;
     endtask
@@ -327,7 +342,7 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         write_reg('h0c, 'h5404);
 
         // Before the first grant there is no irrevocable packet.
-        // Abort before selection and while selected, then make sure
+        // Abort at presentation and across a second arbitration edge.
         // the next packet cannot inherit a word or a tap cursor.
         mem_ready = 0;
         cpu_sq = 1;
@@ -336,8 +351,11 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
             cpu_addr = 32'h1000_0100;
             cpu_wstrb = 4'hf;
             queue[0] = cpu_wdata;
-            if (before_grant != 0) @(negedge clk);
             abort = 1;
+            if (before_grant != 0) begin
+                @(negedge clk);
+                assert (!cpu_ready && !mem_valid && !sq_posted);
+            end
             #1;
             assert (!cpu_ready && !mem_valid && !sq_posted);
             @(negedge clk);

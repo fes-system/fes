@@ -69,7 +69,7 @@ func (a *App) applyRoomActionsLocked() {
 			a.goToPlaceLocked(act.Place)
 			return
 		case rooms.ActionOpenRoom:
-			a.openNestedRoomLocked(act.RoomID, act.InitialGameID, act.InitialCoreID)
+			a.openNestedRoomLocked(act.RoomID, act.InitialGameID, roomModel{coreID: act.InitialCoreID})
 			return
 		case rooms.ActionBack:
 			if a.roomDuringPlay {

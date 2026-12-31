@@ -63,7 +63,41 @@ module fes_holly_sort_tb;
     wire [2:0] unused_caption_size_u, unused_caption_size_v;
     wire unused_color_clamp;
     wire [1:0] unused_omitted_rows;
+    wire unused_p_prime;
+    wire unused_p_window;
+    wire unused_p_six;
+    wire unused_p_held;
+    wire [5:0] unused_p_x;
+    wire [5:0] unused_p_y;
+    wire unused_line_step;
+    wire [22:4] demand_line;
+    always @(posedge clk) if (!reset && valid) assert (demand_line == address[22:4]);
+    wire unused_lead;
+    wire signed [33:0] unused_p_screen;
+    wire [2:0][25:0] tile_adjusted_x, tile_adjusted_y;
+    wire tile_adjusted_bad;
+    // Compare the registered local vertices to a full-width translation.
+    logic [2:0] clamped;
+    for (genvar n=0;n<3;n++) begin : translated
+        wire signed [27:0] lx=28'($signed(triangle[26*n+:26])) -
+            (unused_wide ? $signed({11'b0,tile_x,11'b0}) : $signed({3'b0,tile_x,19'b0}));
+        wire signed [27:0] ly=28'($signed(triangle[78+26*n+:26])) -
+            (unused_wide ? $signed({11'b0,tile_y,11'b0}) : $signed({3'b0,tile_y,19'b0}));
+        assign clamped[n]=(lx < -28'sd33554432) || (ly < -28'sd33554432);
+        always_ff @(posedge clk) if (!reset && draw) begin
+            assert(tile_adjusted_x[n]==(lx < -28'sd33554432 ? 26'h2000000 : lx[25:0]));
+            assert(tile_adjusted_y[n]==(ly < -28'sd33554432 ? 26'h2000000 : ly[25:0]));
+        end
+    end
+    always_ff @(posedge clk) if (!reset && draw) assert(tile_adjusted_bad==(|clamped));
     fes_holly_region #(.TAG_LANES(4)) dut(
+        .demand_line, .lead_index('0), .p_commit('0), .p_coord('0), .p_resume('0),
+        .p_block_live('0), .p_shadow('0), .p_object('0), .p_block('0),
+        .p_idx('0), .p_skip('0), .p_mask('0), .p_rdata('0),
+        .p_record('0), .p_slot('0), .p_prime(unused_p_prime), .p_window(unused_p_window),
+        .p_six(unused_p_six), .p_held(unused_p_held), .p_x(unused_p_x), .p_y(unused_p_y),
+        .tile_adjusted_x, .tile_adjusted_y, .tile_adjusted_bad,
+        .line_step(unused_line_step), .lead(unused_lead), .p_screen(unused_p_screen),
         .discard_parity(2'b00), .omitted_rows(unused_omitted_rows),
         .shadow_roster_valid(1'b1), .shadow_scope_count('0), .shadow_lookup_valid(1'b0),
         .shadow_lookup_start('0), .shadow_lookup_end('0), .shadow_lookup_exclude(1'b0),

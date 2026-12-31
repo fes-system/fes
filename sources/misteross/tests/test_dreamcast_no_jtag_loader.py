@@ -39,10 +39,10 @@ WET_SYSTEM = dict(board_loader=True, board_gdrom=True, menu_controller=True, hps
 # Staging only. The ordinary wet wrappers have AXI read lengths but no City write gather.
 # Key each pair (board top, guest system) by the presence of the JTAG master.
 WET_WRAPPERS = {
-    True: ("daf302e6d1afa3059fea58ab8721e1df4191531c848a1b4ee89d84939585c5d7",
-           "4dc6f3e3ee2d5ee458f3a151655646dc5926c57871ce71847959e2d12b9a44bd"),
-    False: ("49e154d9c0cfb9cfc70afd033bfa789e0255e877cf85c4d0f371c636a5690925",
-            "8b56dcbb60bff909a43459f8c76399349d90ab4b5a91078155c13b2789f21c4c"),
+    True: ("44a2e5b8540f6337ca11bbdaea3081ca9b7e33bb20e9317efd94251ba7d0d971",
+           "42b50e966d01fe9f37a6f2dad63ee8a0f87f5ba04054aefe8ee9dc12d4ec77f8"),
+    False: ("e9dfe107daacf7b4c06c4c2c4307063e2dfa9d4d34362d3c6cea4c788cf96789",
+            "5b611cd58a88957956c50ee3dda1d16f8d22783ddc8023df7ebee4921d773d92"),
 }
 
 
@@ -108,7 +108,7 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
             traced.mkdir()
             build.prepare_system(traced, build.GDROM_RTC, **WET_SYSTEM, jtag_loader=False, marvel_trace=True)
             self.assertEqual(sha256((traced / name).read_bytes()).hexdigest(),
-                             "9b57008bcd2341145c16fdc1bdbc4808b8b99d81552954b7c092f93368ca5a03")
+                             "300dac05c8423ae6ba01d8888f42ea1997d77c2c0e668355625a43be5a7de929")
             self.assertNotIn(b".trace_gather_b(", (traced / name).read_bytes())
             self.assertEqual(sha256((build.HERE / "build.py").read_bytes()).hexdigest(),
                              city.BURST_CPU_HDMI_SOURCES[city.BOARD + "build.py"])

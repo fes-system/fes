@@ -18,7 +18,8 @@ import (
 
 type fakeFPGA struct {
 	verifyErr error
-	leaseErr  error
+	leaseErr         error
+	sawLeaseDeadline bool
 	stageErr  error
 	applyErr  error
 	removeErr error
@@ -38,7 +39,8 @@ func newFakeFPGA() *fakeFPGA {
 }
 
 func (f *fakeFPGA) VerifyBoardModel() error         { return f.verifyErr }
-func (f *fakeFPGA) AcquireLease(context.Context) error {
+func (f *fakeFPGA) AcquireLease(ctx context.Context) error {
+	_, f.sawLeaseDeadline = ctx.Deadline()
 	if f.leaseErr != nil {
 		return f.leaseErr
 	}
@@ -379,5 +381,26 @@ func TestEnginePartialOverlayFailureLatchesRebootRequired(t *testing.T) {
 	}
 	if !fpga.leased {
 		t.Fatal("expected FPGA lease to stay held when overlay rollback fails")
+	}
+}
+
+func TestAcquireLeaseHasDeadline(t *testing.T) {
+	fpga := newFakeFPGA()
+	fpga.leaseErr = context.DeadlineExceeded
+	eng, err := New(Config{
+		FPGA:           fpga,
+		SkipBoardCheck: true,
+		ReadFile:       func(string) ([]byte, error) { return []byte("rbf"), nil },
+		BuildOverlay:   func() ([]byte, error) { return []byte("dtbo"), nil },
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	resp := eng.LoadDevelopmentRBF(context.Background(), "/tmp/test.rbf")
+	if !fpga.sawLeaseDeadline {
+		t.Fatal("expected AcquireLease to receive a context with a deadline")
+	}
+	if resp.OK || resp.Error == nil || resp.Error.Code != "busy" {
+		t.Fatalf("expected busy error on lease deadline, got %+v", resp)
 	}
 }

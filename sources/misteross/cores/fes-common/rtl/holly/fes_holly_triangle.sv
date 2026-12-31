@@ -1,6 +1,9 @@
 // Generates covered fragments for one tile. Vertices use signed 12.14 or
 // 18.8 tile-local coordinates, with unsigned 32-bit reciprocal depth.
 module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE_OR_RESOLVE = 0) (
+    input  logic p_fire, p_lane_ready,
+    output logic p_available,p_setup,p_pending,p_xy_valid,p_xy_pair,
+    output logic [4:0] p_xy_x,p_xy_y,
     input  logic clk, reset, visibility_rows, discard_rows,
     input  logic [1:0] drop_rows,
     input  logic tri_valid, clip_rows, skip_depth, wide_coordinates, repeat_span,
@@ -34,11 +37,23 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         ROW_BOUNDS, ROW_OFFSET, ROW_START, WALK
     } state_t;
     state_t state;
+    // A clipped visibility triangle uses no interpolated attributes.
+    // Once its scanner finishes, the XY cursor can drain the existing
+    // span list independently of the foreground resolve setup DSPs.
+    logic p_suffix,p_spans;
+    logic [4:0] p_xy_last;
+    wire p_steal=p_fire && state==WALK;
+    wire walking=state==WALK || p_suffix;
+    logic signed [26:0] p_step [3];
+    logic [2:0] p_tie;
+    logic p_wide;
+    assign p_available=!reset && (state==IDLE || (state==WALK && skip_depth));
+
 
     logic signed [2:0][25:0] vx, vy;
     logic wide, flat_depth;
     logic [2:0][31:0] vz;
-    logic signed [26:0] dx [3], dy [3], ox [3], oy [3];
+    logic signed [26:0] dx [3], dy [3], ox [2], oy [2];
     (* multstyle = "dsp" *) logic signed [53:0] products_x [3], products_y [3];
     (* multstyle = "dsp" *) logic signed [53:0] area_a, area_b;
     typedef logic signed [54:0] setup_edge_t;
@@ -126,13 +141,23 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
     // 60-bit prefix is smaller than the divisor, independently of low bytes.
     wire short_prefix_fits = !(|quotient[81:57]) &&
                              quotient[56:30] < divided_area[34:8];
+    // With external depth, each retained result belongs to one row.
+    // The setup can overwrite the next triangle while the row retires.
+    // Capture the same increment and scale for every foreground row.
+    wire latch_row = state == DEPTH_PRODUCTS && coefficient == 0 && !p_setup;
     always_ff @(posedge clk)
-        if (state == DEPTH_PRODUCTS && coefficient == 0)
+        if (latch_row) begin
             large_area <= |area[46:35];
+            p_wide <= wider_weights;
+            p_tie <= top_left;
+        end
+    // The overlap path only starts alongside a textured resolve or
+    // visibility draw. The live area remains reserved on an untextured
+    // foreground draw through the last Gouraud numerator request.
     assign triangle_area = large_area ? live_divided_area : area[34:0];
-    assign tri_ready = state == IDLE && !reset;
-    assign fragment_valid = state == WALK && (&covered) && !reset;
-    assign advance = state == WALK && (!fragment_valid || fragment_ready);
+    assign tri_ready = state == IDLE && !p_suffix && !reset;
+    assign fragment_valid = walking && (&covered) && !reset;
+    assign advance = walking && (!fragment_valid || fragment_ready);
     logic [9:0] first_pixel;
     logic [4:0] last_x;
     wire signed [26:0] center_x = wide ? $signed({16'b0,first_pixel[4:0],1'b1,5'b0}) :
@@ -146,12 +171,15 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
     // While walking a resolve, use the idle setup DSPs to evaluate the
     // pending span. The origin must be stable through all three arithmetic
     // stages, and the renderer must still own this exact primitive.
-    wire prepare = DIRECT_SPANS && skip_depth && (state == WALK || state == IDLE);
+    wire prepare = DIRECT_SPANS && !p_suffix && !p_fire && skip_depth && (state == WALK || state == IDLE);
     logic [2:0] prepared;
     logic reversed, resident;
     always_ff @(posedge clk) begin
         if (state == ORIENT) reversed <= area[46];
-        if (reset || (state == IDLE && tri_valid && !reuse_span)) resident <= 0;
+        // Only position setup is shared with the speculative page.
+        // On return the sampler may still own this tag, but its edge
+        // origin cache has been overwritten. Require a fresh origin.
+        if (reset || p_fire || (state == IDLE && tri_valid && !reuse_span)) resident <= 0;
         else if (state == ORIENT && keep_triangle && skip_depth) resident <= 1;
         if (reset || !prepare || span_first != first_pixel) prepared <= 0;
         else prepared <= {prepared[1:0],1'b1};
@@ -228,12 +256,61 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
     // while stage two publishes Y. Freeze at the final issued row.
     logic coarse_valid;
 
-    wire issue_row = span_mode && scanning && !(coarse_valid && scan_y == last_row);
+    // Stage two shares the row search hardware with stage one. A
+    // dropped row leaves its slot free for the neighboring row. If
+    // both parities are live, hold the next issue until completion.
+    // A coarse result always follows an issue on the previous clock.
+    // The omission mask is fixed throughout the scan. When consuming
+    // and issuing together, the new result belongs to the opposite row.
+    logic omit_result, omit_any;
+    always_ff @(posedge clk) begin
+        omit_result <= drop_rows[scan_y[0] ^ coarse_valid];
+        omit_any <= |drop_rows;
+    end
+    wire issue_row = span_mode && scanning && !(coarse_valid &&
+                     (scan_y == last_row || !DIRECT_SPANS || !omit_any));
+    wire finish_x = coarse_valid && (!DIRECT_SPANS || !omit_result);
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        DIRECT_SPANS && coarse_valid |-> scanning && span_mode &&
+        omit_result == drop_rows[scan_y[0]] && omit_any == (|drop_rows));
+`endif
     wire row_found = (DIRECT_SPANS || span_mode) ? coarse_valid : !(|move_left) && !(|move_right);
     wire [5:0] lower01 = lower[0] > lower[1] ? lower[0] : lower[1];
     wire [5:0] upper01 = upper[0] < upper[1] ? upper[0] : upper[1];
     wire [5:0] left_x = lower01 > lower[2] ? lower01 : lower[2];
     wire [5:0] end_x = upper01 < upper[2] ? upper01 : upper[2];
+    // Direct spans compare the last column of each prefix, not its count.
+    // One increment then gives the first column, and none the last.
+    logic [4:0] prefix_last [3];
+    logic [2:0] prefix_live, rising;
+    wire [5:0] lead0 = rising[0] && prefix_live[0] ? {1'b1,prefix_last[0]} : 6'd0;
+    wire [5:0] lead1 = rising[1] && prefix_live[1] ? {1'b1,prefix_last[1]} : 6'd0;
+    wire [5:0] lead2 = rising[2] && prefix_live[2] ? {1'b1,prefix_last[2]} : 6'd0;
+    wire [5:0] lead01 = lead0 > lead1 ? lead0 : lead1;
+    wire [5:0] lead = lead01 > lead2 ? lead01 : lead2;
+    wire [4:0] direct_left = lead[4:0] + 5'(lead[5]);
+    wire [4:0] tail0 = prefix_last[0] | {5{rising[0]}};
+    wire [4:0] tail1 = prefix_last[1] | {5{rising[1]}};
+    wire [4:0] tail2 = prefix_last[2] | {5{rising[2]}};
+    wire [4:0] tail01 = tail0 < tail1 ? tail0 : tail1;
+    wire [4:0] direct_last = tail01 < tail2 ? tail01 : tail2;
+    // Each live rising edge must leave a column before the
+    // earliest falling edge and within the tile.
+    wire [2:0] active_start = rising & prefix_live;
+    wire direct_live = &(rising | prefix_live) &&
+        (!active_start[0] || (prefix_last[0] < tail01 && prefix_last[0] < tail2)) &&
+        (!active_start[1] || (prefix_last[1] < tail01 && prefix_last[1] < tail2)) &&
+        (!active_start[2] || prefix_last[2] < tail01);
+    wire [4:0] row_first = DIRECT_SPANS ? direct_left : left_x[4:0];
+    wire [4:0] row_last = DIRECT_SPANS ? direct_last : end_x[4:0] - 1'b1;
+    wire row_live = DIRECT_SPANS ? direct_live : left_x < end_x;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && DIRECT_SPANS && scanning && finish_x) begin
+        assert (direct_live == (left_x < end_x));
+        if (direct_live) assert (row_first == left_x[4:0] && row_last == end_x[4:0] - 1'b1);
+    end
+`endif
     logic [11:0] row_bounds [32];
     wire [5:0] row_left, row_end;
     assign {row_left,row_end} = row_bounds[fragment_y];
@@ -242,7 +319,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
     logic [4:0] offset_x;
     plane_t depth_offset;
     assign mip_area = area;
-    assign mip_setup_valid = state == DEPTH_PRODUCTS && coefficient == 0;
+    assign mip_setup_valid = !p_setup && state == DEPTH_PRODUCTS && coefficient == 0;
     wire end_row = clip_rows ? (fragment_x == last_x ||
                                 (fragment_pair && (fragment_x | 5'd1) == last_x)) : new_row;
     // scan_y is the first row not yet written. Consume older rows without
@@ -353,21 +430,21 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         if (long_coords) return (|y[24:11]) ? 5'd31 : y[10:6];
         return (|y[24:19]) ? 5'd31 : y[18:14];
     endfunction
-    wire [4:0] min0 = containing_row(tri_y[0][25:6],wide_coordinates);
-    wire [4:0] min1 = containing_row(tri_y[1][25:6],wide_coordinates);
-    wire [4:0] min2 = containing_row(tri_y[2][25:6],wide_coordinates);
-    wire [4:0] min01 = min0 < min1 ? min0 : min1;
+    wire [4:0] row0 = containing_row(tri_y[0][25:6],wide_coordinates);
+    wire [4:0] row1 = containing_row(tri_y[1][25:6],wide_coordinates);
+    wire [4:0] row2 = containing_row(tri_y[2][25:6],wide_coordinates);
+    wire order01 = row0 < row1;
+    wire [4:0] min01 = order01 ? row0 : row1;
+    wire [4:0] max01 = order01 ? row1 : row0;
+    // No scan is live when a triangle loads, so take both limits then.
     always_ff @(posedge clk)
-        if (tri_valid && tri_ready) first_scan_y <= min01 < min2 ? min01 : min2;
-
-    wire [4:0] y0 = containing_row(vy[0][25:6], wide);
-    wire [4:0] y1 = containing_row(vy[1][25:6], wide);
-    wire [4:0] y2 = containing_row(vy[2][25:6], wide);
-    wire [4:0] upper_y = y0 > y1 ? y0 : y1;
+        if (tri_valid && (tri_ready || p_fire)) begin
+            first_scan_y <= min01 < row2 ? min01 : row2;
+            last_row <= max01 > row2 ? max01 : row2;
+        end
 
     always_ff @(posedge clk) begin
         coarse_valid <= !reset && issue_row;
-        if (state == EDGE_DELTA) last_row <= upper_y > y2 ? upper_y : y2;
         // Park the scan coordinates at the origin between triangles.
         if (!scanning) scan_y <= span_mode ? first_scan_y : 0;
         else if (row_found) scan_y <= scan_y + 1'b1;
@@ -383,27 +460,108 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
     // Append only non-empty rows. Counts include the full value 32.
     // Once published, each span is immutable until the next triangle.
     logic [5:0] produced, consumed;
-    // Seeds and endpoints are published together, then consumed
-    // under the same index. A single entry occupies four 40-bit slices.
+    // Row origins (direct coverage) or fragment seeds (legacy)
+    // travel with both endpoints. A slot occupies four 40-bit slices.
     (* ramstyle = "M20K" *) logic [155:0] spans [32];
     wire [4:0] span_y, span_x, span_last;
     wire [2:0][46:0] seed, next_seed;
     assign {seed,span_y,span_x,span_last} = spans[consumed[4:0]];
-    wire omit_this_span = DIRECT_SPANS && drop_rows[scan_y[0]];
-    wire publish_span = scanning && span_mode && row_found && left_x < end_x && !omit_this_span;
+    wire omit_this_span = DIRECT_SPANS && omit_result;
+    wire publish_span = scanning && span_mode && row_found && row_live && !omit_this_span;
     wire span_pending = produced != consumed;
-    wire take_span = span_mode && span_pending &&
-        (state == ROW_BOUNDS || (advance && end_row));
+    // Select the data path before downstream grants. A held edge
+    // neither consumes a new span nor writes its accumulator.
+    wire seed_edge = !p_setup && !p_spans && span_mode && span_pending &&
+                     (state == ROW_BOUNDS || (walking && end_row));
+    wire take_span = seed_edge && (state == ROW_BOUNDS || advance);
+    // In direct mode the only paired walks consume the exact intersection
+    // of three half-plane intervals. Select the step from the endpoints,
+    // before waiting for vertex interpolation or fragment acceptance.
+    function automatic logic [1:0] progress(input logic [4:0] pos, tail,
+                                            input logic dual);
+        logic pair_here;
+        pair_here = dual && !pos[0] && pos<tail;
+        return {pos==tail || (pair_here && (pos | 5'd1)==tail), pair_here};
+    endfunction
+    logic [1:0] step_plan;
+    wire normal_walk = walking && !p_suffix && !skip_depth && !p_setup && !p_spans;
     always_ff @(posedge clk) begin
-        if (reset || state == ORIENT) begin
+        if (reset) step_plan <= 0;
+        else if (take_span)
+            step_plan <= progress(span_x,span_last,VIS_PAIR && visibility_rows);
+        else if (!normal_walk)
+            step_plan <= 0;
+        else if (advance)
+            step_plan <= progress(fragment_x+(fragment_pair ? 5'd2 : 5'd1),last_x,row_pair_enabled);
+    end
+    wire pair_offer = !reset && step_plan[0];
+    wire predict_end = step_plan[1] && !(reset && step_plan[0]);
+    wire seed_offer = walking ? span_pending && predict_end : state==ROW_BOUNDS;
+    wire [4:0] count_offer = seed_offer ? span_x :
+        !walking ? 5'd0 : pair_offer ? 5'd2 : 5'd1;
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!reset && DIRECT_SPANS) begin
+        if (row_pair_enabled && walking) assert (&covered);
+        if (walking) assert (fragment_pair == pair_offer);
+        if (walking || take_span) assert (seed_offer == seed_edge);
+        if (normal_walk)
+            assert (step_plan==progress(fragment_x,last_x,row_pair_enabled));
+    end
+`endif
+    wire p_pop=p_xy_valid && p_lane_ready;
+    assign p_xy_pair=!p_xy_x[0] && p_xy_x<p_xy_last;
+    wire p_endrow=p_xy_x==p_xy_last || (p_xy_pair && (p_xy_x+1'b1)==p_xy_last);
+    wire p_take=p_spans && span_pending && (!p_xy_valid || (p_pop&&p_endrow));
+    assign p_pending=p_setup || p_xy_valid || (p_spans && span_pending);
+    always_ff @(posedge clk) begin
+        if(reset) begin
+            p_setup<=0;
+            p_spans<=0;
+            p_suffix<=0;
+            p_xy_valid<=0;
+        end else begin
+            if(p_fire) p_setup<=1;
+            else if((state==ORIENT && !keep_triangle) || (state==ROW_BOUNDS && !scanning))
+                p_setup<=0;
+            if(state==ORIENT && p_setup && keep_triangle) p_spans<=1;
+            else if (!p_pending) p_spans<=0;
+            if(p_take) begin
+                p_xy_x<=span_x;
+                p_xy_y<=span_y;
+                p_xy_last<=span_last;
+                p_xy_valid<=1;
+            end else if(p_pop) begin
+                if(p_endrow) p_xy_valid<=0;
+                else p_xy_x<=p_xy_x+(p_xy_pair?5'd2:5'd1);
+            end
+            // The foreground resolve has a single row. Retain the live
+            // edge slopes and precision, not a second geometry engine.
+            if(p_steal) begin
+                p_suffix<=!(advance && fragment_x==last_x);
+            end else if(p_suffix && advance && fragment_x==last_x) p_suffix<=0;
+        end
+    end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff(reset) p_fire |-> !p_pending && p_available && tri_valid && !repeat_span);
+    assert property (@(posedge clk) disable iff (reset)
+        p_fire |=> vx==$past(tri_x) && vy==$past(tri_y) && cull==$past(cull_mode));
+    assert property (@(posedge clk) disable iff (reset)
+        p_suffix && !p_steal && tri_valid && state==IDLE |-> p_fire);
+    assert property (@(posedge clk) disable iff(reset) p_steal |-> skip_depth && !fragment_pair && !p_suffix);
+    assert property (@(posedge clk) disable iff(reset) p_take |-> span_x<=span_last && consumed<produced && !take_span);
+    assert property (@(posedge clk) disable iff(reset) p_xy_valid && !p_lane_ready |=> p_xy_valid && $stable({p_xy_x,p_xy_y,p_xy_pair}));
+    assert property (@(posedge clk) disable iff(reset) p_suffix |-> !row_pair_enabled && !repeat_span && !tri_ready);
+`endif
+    always_ff @(posedge clk) begin
+        if (reset || (state == ORIENT && !p_spans)) begin
             produced <= 0;
             consumed <= 0;
         end else begin
             if (publish_span) begin
-                spans[produced[4:0]] <= {next_seed,scan_y,left_x[4:0],end_x[4:0]-1'b1};
+                spans[produced[4:0]] <= {next_seed,scan_y,row_first,row_last};
                 produced <= produced + 1'b1;
             end
-            if (take_span) consumed <= consumed + 1'b1;
+            if (take_span || p_take) consumed <= consumed + 1'b1;
         end
     end
 `ifdef VERILATOR
@@ -415,11 +573,36 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         DIRECT_SPANS && take_span |-> !drop_rows[span_y[0]]);
     assert property (@(posedge clk) disable iff (reset)
         DIRECT_SPANS && scanning && span_mode |-> drop_rows != 2'b11);
+    assert property (@(posedge clk) disable iff (reset)
+        DIRECT_SPANS && scanning && $past(scanning && !reset) |-> $stable(drop_rows));
 `endif
 
+    // Translating the offset by the edge vector leaves its cross
+    // product unchanged. Evaluate edges 0 and 2 at their common
+    // endpoint 0, with the original vertex deltas and orientation.
+    for (genvar v = 0; v < 2; v++) begin : offsets
+        always_ff @(posedge clk) if (state == EDGE_DELTA || prepare) begin
+            ox[v] <= center_x - 27'($signed(vx[v]));
+            oy[v] <= center_y - 27'($signed(vy[v]));
+        end
+    end
     for (genvar i = 0; i < 3; ++i) begin : edges
         localparam int NEXT = (i + 1) % 3;
+        localparam int ENDPOINT = i == 2 ? 0 : i;
         localparam int OPPOSITE = (i + 2) % 3;
+        // The three differences and their opposites are consumed on
+        // different setup edges. Swapping the operand signs ahead of one
+        // adder gives next - current, or current - next when reversed.
+        // Vertices are held through ORIENT.
+        wire reverse_x = state == ORIENT;
+        wire reverse_y = state == EDGE_COEFFICIENTS;
+        wire [27:0] x_delta = {{vx[NEXT][25],vx[NEXT]} ^ {27{reverse_x}},1'b1} +
+                              {{vx[i][25],vx[i]} ^ {27{!reverse_x}},1'b1};
+        wire [27:0] y_delta = {{vy[NEXT][25],vy[NEXT]} ^ {27{reverse_y}},1'b1} +
+                              {{vy[i][25],vy[i]} ^ {27{!reverse_y}},1'b1};
+        wire unused_delta = &{1'b0,x_delta[0],y_delta[0]};
+        wire signed [26:0] slope_x = x_delta[27:1];
+        wire signed [26:0] slope_y = y_delta[27:1];
 
         // Balanced around binary limb boundaries; all inputs to the
         // small signed multipliers are exactly representable in 18 bits.
@@ -439,8 +622,12 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         endfunction
         assign mip_dx[OPPOSITE] = edge_dx[i][27:0];
         assign mip_dy[OPPOSITE] = edge_dy[i][27:0];
-        assign fragment_weights[OPPOSITE] = large_area ? scale_weight(edge_value[i][46:6]) : edge_value[i][34:0];
-        assign covered[i] = !edge_value[i][46] && (edge_value[i] != 0 || top_left[i]);
+        wire slope_wide=DIRECT_SPANS ? p_wide : wider_weights;
+        wire step_tie=DIRECT_SPANS ? p_tie[i] : top_left[i];
+        wire edge_t step_dx=edge_t'(p_step[i]);
+        always_ff @(posedge clk) if(latch_row) p_step[i]<=edge_dx_narrow[i];
+        assign fragment_weights[OPPOSITE] = large_area ?
+            (slope_wide?edge_value[i][46:12]:edge_value[i][40:6]) : edge_value[i][34:0];
 `ifdef VERILATOR
         edge_t next_x_edge;
         assign next_x_edge = edge_value[i] + edge_dx[i];
@@ -449,7 +636,17 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         // The narrow per-pixel slopes are sign-extended coordinate deltas.
         // Keep their low bits so the three oriented gradients still sum to
         // zero. The origin and wide-coordinate path keep their existing scale.
-        assign depth_origin_fits[i] = edge_row[i][46:34] == {13{edge_row[i][34]}};
+        // The direct scanner owns the origin after ORIENT. Remember
+        // the sign-fit bit of the last raw value so that public area
+        // normalization remains exact, including stalls between spans.
+        logic fits_at_origin, using_probe;
+        wire fits_now = edge_row[i][46:34] == {13{edge_row[i][34]}};
+        always_ff @(posedge clk) begin
+            if (state == ORIENT) fits_at_origin <= fits_now;
+            if (state == ORIENT || state == EDGE_COEFFICIENTS || prepare)
+                using_probe <= state == ORIENT;
+        end
+        assign depth_origin_fits[i] = DIRECT_SPANS && using_probe ? fits_at_origin : fits_now;
         assign oriented_origin_fits[i] = origin_fits_after_orient(edge_row[i], area[46]);
         // ORIENT sets all origins together. A resident span uses the
         // saved winding after setup has already normalized the area.
@@ -459,14 +656,31 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         // offset is live on a given orientation edge.
         wire orient_resolve = !DIRECT_SPANS || skip_depth;
         wire decrement = orient_resolve ? orient_negative : !top_left[i];
-        wire edge_t adjusted = edge_row[i] - edge_t'(decrement);
-        wire edge_t oriented = adjusted ^ {47{orient_negative}};
+        // On the direct path the signed increment and the exclusive
+        // edge bias use the same sum. Row steps never coincide with a
+        // fresh origin or its orientation.
+        wire direct_step = DIRECT_SPANS && scanning &&
+            (finish_x || (!coarse_valid && drop_rows[scan_y[0]]));
+        wire edge_t next_row = finish_x && (DIRECT_SPANS ? omit_any : (|drop_rows)) ? edge_dy[i] <<< 1 : edge_dy[i];
+        // Complement the origin ahead of the adder when the winding
+        // reverses: ~(row - 1) is ~row + 1.
+        wire flip_row = !direct_step && area[46];
+        wire edge_t adjustment = direct_step ? next_row : {47{decrement && !area[46]}};
+        wire [47:0] adjusted_sum = {edge_row[i] ^ {47{flip_row}},1'b1} +
+                                   {adjustment,flip_row && decrement};
+        wire unused_adjusted = adjusted_sum[0];
+        wire edge_t adjusted = edge_t'(adjusted_sum[47:1]);
+`ifdef VERILATOR
+        always@(posedge clk) if (!reset && DIRECT_SPANS && scanning)
+            assert(!(prepare || reuse_span || state==ORIENT || state==EDGE_COEFFICIENTS));
+`endif
         wire edge_t setup_weight = coefficient == 0 ? edge_row[i] :
                                     coefficient == 1 ? edge_dx[i] : edge_dy[i];
         assign weight[i] = (precise_depth || full_gradient) ?
                            setup_weight[34:0] : scale_weight(setup_weight[46:6]);
 
-        edge_t probe;
+        edge_t legacy_probe;
+        wire edge_t probe = DIRECT_SPANS ? edge_row[i] : legacy_probe;
         // A prefix of the 5-bit row X times a signed 27-bit edge delta
         // fits in 32 bits. Preserve signed extension at the shared sum.
         logic signed [31:0] edge_offset;
@@ -476,34 +690,74 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         wire flipped = area[46];
         wire falling = flipped ? edge_dx[i] > 0 : edge_dx[i] < 0;
         // Fold the exclusive-edge bias before winding/reflection.
-        wire edge_t biased_origin = DIRECT_SPANS ? adjusted :
-            edge_row[i] - edge_t'(!top_left[i]);
+        wire edge_t biased_origin = edge_row[i] - edge_t'(!top_left[i]);
+`ifdef VERILATOR
+        wire edge_t oriented = (edge_row[i] + {47{decrement}}) ^ {47{orient_negative}};
+`endif
         wire edge_t initial_probe = biased_origin ^ {47{flipped ^ falling}};
-        // For a negative origin, find the largest x <= 31 with
-        // x * stride <= ~probe. Saturation is exact since the largest
-        // stride is 2^26 - 1. Zero stride naturally selects all 32.
-        wire [30:0] limit = &probe[45:31] ? ~probe[30:0] : '1;
-        wire [31:0] step_x = {6'b0, stride_narrow[25:0]};
-        wire [31:0] sub16 = {1'b0, limit} - (step_x << 4);
-        wire [30:0] rem16 = sub16[31] ? limit : sub16[30:0];
-        wire [31:0] sub8 = {1'b0, rem16} - (step_x << 3);
-        logic [30:0] rem8;
+        // For a negative search value, find the last x <= 31 with
+        // x * stride <= ~search_value. Saturation is exact since the
+        // largest stride is 2^26 - 1. A zero stride returns 32.
+        // Reflect falling edges at search so direct spans can advance
+        // using the same signed Y gradient as the depth calculation.
+        wire edge_t search_value=probe ^ {47{DIRECT_SPANS && edge_dx[i][46]}};
+        wire [30:0] limit = &search_value[45:31] ? ~search_value[30:0] : '1;
+        logic signed [31:0] rem8;
         logic [1:0] hi;
-        logic negative;
+        logic prefix_negative;
+        // The first pass finds floor(limit / (8 * stride)), capped
+        // at 3. The second pass finds the last three bits using the
+        // same adders. Neither pass restores: a negative remainder adds
+        // the next multiple instead of subtracting it. A remainder past
+        // the cap is at least 8 * stride, so all three bits are set.
+        // A zero stride therefore returns 32.
+        wire signed [31:0] basis = finish_x ? rem8 : $signed({3'b0,limit[30:2]});
+`ifdef VERILATOR
+        wire [25:0] step_x = stride_narrow[25:0];
+        always@(posedge clk) if (!reset && scanning) begin
+            assert(stride_narrow==27'(edge_dx[i][46] ? -edge_dx[i] : edge_dx[i]));
+            assert(row_delta_narrow==27'((flipped ^ falling) ? -edge_dy[i] : edge_dy[i]));
+        end
+`endif
+        // The slope keeps its sign. Subtracting abs(slope) adds a falling
+        // slope and subtracts a rising one, so no magnitude is stored.
+        wire falls = edge_dx_narrow[i][26];
+        function automatic logic signed [31:0] trial(input logic signed [31:0] value,
+                                                     input logic signed [28:0] multiple, input logic add);
+            logic [32:0] sum;
+            sum = {value,1'b1} + {32'(multiple) ^ {32{!add}},!add};
+            return 32'(sum >> 1);
+        endfunction
+        wire signed [31:0] sub4 = trial(basis,{edge_dx_narrow[i],2'd0},(finish_x && rem8[31]) ^ falls);
+        wire signed [31:0] sub2 = trial(sub4,{edge_dx_narrow[i][26],edge_dx_narrow[i],1'b0},sub4[31] ^ falls);
+        wire signed [31:0] sub1 = trial(sub2,29'(edge_dx_narrow[i]),sub2[31] ^ falls);
+        wire unused_trial = &{1'b0,sub1[30:0]};
         always_ff @(posedge clk) begin
             if (issue_row) begin
-                negative <= probe[46];
-                hi <= {~sub16[31], ~sub8[31]};
-                rem8 <= sub8[31] ? rem16 : sub8[30:0];
+                prefix_negative <= search_value[46];
+                hi <= {~sub4[31],~sub2[31]};
+                rem8 <= {sub2[29:0],limit[1:0]};
             end
         end
-        wire [31:0] sub4 = {1'b0, rem8} - (step_x << 2);
-        wire [30:0] rem4 = sub4[31] ? rem8 : sub4[30:0];
-        wire [31:0] sub2 = {1'b0, rem4} - (step_x << 1);
-        wire [30:0] rem2 = sub2[31] ? rem4 : sub2[30:0];
-        wire [5:0] fine = negative ?
-            {1'b0, hi, ~sub4[31], ~sub2[31], ({1'b0, rem2} >= step_x)} + 6'd1 : 6'd0;
+        wire [5:0] fine = prefix_negative ?
+            {1'b0,hi,~sub4[31],~sub2[31],~sub1[31]} + 6'd1 : 6'd0;
+`ifdef VERILATOR
+        logic [5:0] old_x;
+        always_ff @(posedge clk) begin
+            if (issue_row) begin
+                if (!search_value[46]) old_x<=0;
+                else if (limit >= ({5'd0,step_x} << 5) || step_x == 0) old_x<=6'd32;
+                else old_x<=6'(limit / {5'd0,step_x})+1'b1;
+            end
+            if (!reset && finish_x) assert(fine==old_x);
+            if (!reset && finish_x && issue_row)
+                assert(DIRECT_SPANS && drop_rows[~scan_y[0]]);
+        end
+`endif
         wire [5:0] transition_x = (DIRECT_SPANS || span_mode) ? fine : boundary[i];
+        assign prefix_last[i] = {hi,~sub4[31],~sub2[31],~sub1[31]};
+        assign prefix_live[i] = prefix_negative;
+        assign rising[i] = !edge_dx[i][46];
         assign lower[i] = edge_dx[i][46] ? 6'd0 : transition_x;
         assign upper[i] = edge_dx[i][46] ? transition_x : 6'd32;
         assign move_right[i] = boundary[i] < 32 && probe[46];
@@ -534,16 +788,22 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
             end
         end
         `endif
-        // The coverage probe already steps the edge origin once per
-        // issued row. Undo its sign convention for the accepted span.
-        // Recover the excluded-edge bias in the low carry of the sum.
-        wire signed [31:0] x_term = edge_dx_narrow[i] * $signed({1'b0,left_x[4:0]});
-        edge_t span_origin;
+        // Direct spans retain the signed origin. Other scanners store
+        // a reflection for descending slopes. Restore any reflection
+        // before removing the excluded-edge bias in the low carry.
+        wire [4:0] seed_x = DIRECT_SPANS ? span_x : left_x[4:0];
+        wire signed [31:0] x_term = edge_dx_narrow[i] * $signed({1'b0,seed_x});
+        edge_t delayed_origin;
         always_ff @(posedge clk) begin
             if (issue_row)
-                span_origin <= probe ^ {47{edge_dx[i][46]}};
+                delayed_origin <= probe;
         end
-        assign next_seed[i] = span_origin + edge_t'(x_term) + edge_t'(!top_left[i]);
+        wire edge_t span_origin=DIRECT_SPANS ? probe : delayed_origin ^ {47{edge_dx[i][46]}};
+        // Preserve the signed row origin through the span FIFO. The
+        // physical X step and tie remain owned by this walker through
+        // its final row. Resolve suffixes do not queue coverage spans.
+        assign next_seed[i] = DIRECT_SPANS ? span_origin :
+            span_origin + edge_t'(x_term) + edge_t'(!top_left[i]);
 `ifdef VERILATOR
         edge_t edge_check;
         always_ff @(posedge clk) begin
@@ -560,27 +820,95 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         wire edge_t walk_b = state == ROW_OFFSET ? (offset_bits[4] ? edge_dx[i] : '0) :
                        y_successor ? edge_dy[i] : start_row_value ? row_offset_term :
                        fragment_pair ? edge_dx[i] <<< 1 : edge_dx[i];
-        wire edge_t walked = DIRECT_SPANS ?
-            edge_value[i] + (fragment_pair ? edge_dx[i] <<< 1 : edge_dx[i]) :
-            walk_a + walk_b;
+        // Resolves and queued spans are mutually exclusive sources.
+        // A resolver starts at the oriented origin. Form its two's
+        // complement in the same adder as the first pixel of a span.
+        wire orient_edge = (state==ORIENT && orient_resolve && !p_setup) || reuse_span;
+        // A resident span can only be reused in IDLE. Compute its oriented
+        // origin before the command arrives, but retain the exact write gate.
+        // A pending suffix still owns the walker even when the setup is idle.
+        wire orient_data = (state==ORIENT && orient_resolve && !p_setup) ||
+                           (state==IDLE && !p_suffix);
+`ifdef VERILATOR
+        always @(posedge clk) if (!reset && DIRECT_SPANS &&
+            (advance || take_span || orient_edge || state==ROW_OFFSET))
+            assert (orient_data == orient_edge);
+`endif
+        wire seed_data = DIRECT_SPANS ? seed_offer : seed_edge;
+        wire edge_t first_value = seed_data ? edge_t'(seed[i]) :
+            orient_data ? edge_row[i] ^ {47{orient_negative}} : edge_value[i];
+        // A span starts at x, a pair advances by two, and a
+        // scalar advances by one. The row latch owns every slope
+        // even while a younger triangle starts its setup.
+        (* multstyle = "dsp" *) wire signed [31:0] span_term =
+            $signed(p_step[i]) * $signed({1'b0,count_offer});
+        wire edge_t delta = edge_t'(span_term);
+`ifdef VERILATOR
+        always@(posedge clk) if (DIRECT_SPANS && (advance || take_span || orient_edge)) begin
+            assert(seed_data == seed_edge);
+            assert(delta==(seed_edge ? edge_t'(x_term) :
+                orient_edge ? 47'sd0 : fragment_pair ? step_dx <<< 1 : step_dx));
+        end
+`endif
+        wire carry_in = (seed_data && !step_tie) || (orient_data && orient_negative);
+        wire [47:0] advanced = {first_value,1'b1} + {delta,carry_in};
+        wire unused_low = advanced[0];
+        wire edge_t walked = DIRECT_SPANS ? edge_t'(advanced[47:1]) : walk_a + walk_b;
+        if (DIRECT_SPANS) begin : edge_test
+            // Keep the zero test with the accumulator. Winding and
+            // its tie rule can still change after loading the origin.
+            logic nonzero;
+            // If the low word sums to zero, its carry is the OR
+            // of the operands' sign bits. Delta is sign-extended, so
+            // only a nonnegative delta with carry needs high ones.
+            wire high_ones = first_value[31] && !delta[31];
+            wire next_nonzero = (|walked[31:0]) || first_value[46:32] != {15{high_ones}};
+            always_ff @(posedge clk) if (orient_edge || take_span || advance)
+                nonzero <= next_nonzero;
+            assign covered[i] = !edge_value[i][46] && (nonzero || step_tie);
+`ifdef VERILATOR
+            always_ff @(posedge clk) if (!reset) begin
+                if (walking) assert (nonzero == (edge_value[i] != 0));
+                if (orient_edge || take_span || advance) assert (next_nonzero == (walked != 0));
+            end
+`endif
+        end else begin : scalar_test
+            assign covered[i] = !edge_value[i][46] && (edge_value[i] != 0 || step_tie);
+        end
+`ifdef VERILATOR
+        always@(posedge clk) if (!reset && DIRECT_SPANS && (take_span || advance))
+            assert(seed_edge == take_span);
+        always@(posedge clk) if (!reset && DIRECT_SPANS && take_span) begin
+            assert(step_dx==edge_dx[i] && step_tie==top_left[i]);
+            assert(!(p_setup || p_spans || p_steal || p_suffix));
+        end
+`endif
         always_ff @(posedge clk) begin
-            // Both increments are invariant under winding normalization.
-            // They can track the edge coefficients without a stage enable.
-            stride_narrow <= 27'(edge_dx[i][46] ? -edge_dx[i] : edge_dx[i]);
-            row_delta_narrow <= 27'((flipped ^ falling) ? -edge_dy[i] : edge_dy[i]);
+            // The product inputs retain their original deltas until this
+            // scanner has finished. The raw X slope equals -dy. Select
+            // between its two signs without a second negation. For a
+            // horizontal edge only the orientation determines the Y step.
+`ifdef VERILATOR
+            if (!reset && (state==EDGE_COEFFICIENTS || state==ORIENT))
+                assert (slope_x == (reverse_x ? -dx[i] : dx[i]) && slope_y == (reverse_y ? -dy[i] : dy[i]));
+`endif
+            if (state==ORIENT) begin
+                stride_narrow <= dy[i][26] ? edge_dx_narrow[i] : dy[i];
+                row_delta_narrow <= (flipped ^ falling) ? slope_x : dx[i];
+            end
             if (!scanning) begin
                 boundary[i] <= 0;
-                probe <= initial_probe;
-            end else if (DIRECT_SPANS || span_mode) begin
-                if (issue_row) probe <= probe + row_delta;
+                legacy_probe <= initial_probe;
+            end else if (span_mode) begin
+                if (issue_row) legacy_probe <= probe + row_delta;
             end else begin
                 if (move_right[i]) begin
-                    probe <= probe_step;
+                    legacy_probe <= probe_step;
                     boundary[i] <= boundary[i] + (first_scan ? 6'd8 : 6'd1);
                 end else if (move_left[i]) begin
-                    probe <= probe_delta[46:0];
+                    legacy_probe <= probe_delta[46:0];
                     boundary[i] <= boundary[i] - 1'b1;
-                end else if (row_found) probe <= probe_step;
+                end else if (row_found) legacy_probe <= probe_step;
             end
             if (state == ORIENT) edge_offset <= 0;
             else if (change_offset) edge_offset <= row_left == 0 ? '0 : 32'(edge_dx[i]);
@@ -594,47 +922,46 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
             state == ROW_OFFSET |-> walked[46:32] == {15{walked[31]}});
 `endif
 
-        // The two negations write the same register on disjoint
-        // edges. Put operand selection before the single negator.
-        wire orient_reverse = state == ORIENT && area[46];
-        wire signed [26:0] flip_dx_operand = orient_reverse ? edge_dx_narrow[i] : dy[i];
         always_ff @(posedge clk) begin
-            if (state == EDGE_COEFFICIENTS || orient_reverse)
-                edge_dx_narrow[i] <= -flip_dx_operand;
-            if (state == EDGE_DELTA) begin
-                dx[i] <= 27'($signed(vx[NEXT])) - 27'($signed(vx[i]));
-                dy[i] <= 27'($signed(vy[NEXT])) - 27'($signed(vy[i]));
+            // The raw X slope is -dy. Reversed winding restores dy.
+            if (state == EDGE_COEFFICIENTS || (state == ORIENT && area[46])) begin
+                edge_dx_narrow[i] <= slope_y;
+                edge_dy_narrow[i] <= slope_x;
             end
-            if (state == EDGE_DELTA || prepare) begin
-                ox[i] <= center_x - 27'($signed(vx[i]));
-                oy[i] <= center_y - 27'($signed(vy[i]));
+            if (state == EDGE_DELTA) begin
+                dx[i] <= slope_x;
+                dy[i] <= slope_y;
             end
             if (state == EDGE_PRODUCTS || prepare) begin
-                products_x[i] <= dx[i] * oy[i];
-                products_y[i] <= dy[i] * ox[i];
+                products_x[i] <= dx[i] * oy[ENDPOINT];
+                products_y[i] <= dy[i] * ox[ENDPOINT];
             end
             if (state == EDGE_COEFFICIENTS || prepare) begin
                 setup_edge_t unscaled_origin;
                 unscaled_origin = setup_edge_t'(products_x[i]) - setup_edge_t'(products_y[i]);
-                // Row storage is idle until ORIENT and also carries the
-                // oriented origin to the first DEPTH_PRODUCTS edge.
+                // Direct coverage reuses the register after ORIENT.
+                // The internal depth engine retains the interpolant.
                 edge_row[i] <= wide ? edge_t'(unscaled_origin >>> 6) : edge_t'(unscaled_origin >>> 14);
             end
             if (state == EDGE_COEFFICIENTS) begin
-                edge_dy_narrow[i] <= dx[i];
                 // Y grows down; top and left edges include pixels on the edge.
                 top_left[i] <= dy[i] < 0 || (dy[i] == 0 && dx[i] > 0);
             end
             if (state == ORIENT) begin
                 if (area[46]) begin
-                    edge_dy_narrow[i] <= 27'(-edge_dy[i]);
                     top_left[i] <= !top_left[i];
                 end
-                if (!DIRECT_SPANS) edge_row[i] <= oriented;
             end
-            if ((state == ORIENT && orient_resolve) || reuse_span) begin
-                edge_value[i] <= oriented;
+            if (state == ORIENT || direct_step)
+                edge_row[i] <= adjusted;
+            if (orient_edge)
+                edge_value[i] <= DIRECT_SPANS ? walked : adjusted;
+`ifdef VERILATOR
+            if (!reset && DIRECT_SPANS && orient_edge) begin
+                assert(!(advance || take_span || seed_edge || direct_step));
+                assert(walked==oriented);
             end
+`endif
 `ifdef VERILATOR
             if (reuse_span) begin
                 setup_edge_t exact_origin;
@@ -644,7 +971,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
             end
 `endif
             if (step_y) edge_row[i] <= walked;
-            if (take_span) edge_value[i] <= seed[i];
+            if (take_span) edge_value[i] <= DIRECT_SPANS ? walked : edge_t'(seed[i]);
             else if (start_row_value || advance || empty_row) edge_value[i] <= walked;
         end
     end
@@ -758,16 +1085,21 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
             row_pair_enabled <= 0;
         end else begin
             if (prepare) first_pixel <= span_first;
+            if((p_suffix || p_steal) && advance) fragment_x<=fragment_x+1'b1;
+            // The previous textured row can still be active while the shared
+            // setup returns to IDLE and starts another visibility primitive.
+            if ((state==IDLE || p_steal) && tri_valid) begin
+                wide <= wide_coordinates;
+                cull <= cull_mode;
+                first_pixel <= span_first;
+                if (!p_fire) last_x <= span_last_x;
+                vx <= tri_x;
+                vy <= tri_y;
+                vz <= tri_depth;
+                row_pair_enabled <= 0;
+            end
             case (state)
                 IDLE: if (tri_valid) begin
-                    wide <= wide_coordinates;
-                    cull <= cull_mode;
-                    first_pixel <= span_first;
-                    last_x <= span_last_x;
-                    vx <= tri_x;
-                    vy <= tri_y;
-                    vz <= tri_depth;
-                    row_pair_enabled <= 0;
                     if (reuse_span) begin
                         state <= WALK;
                         {fragment_y,fragment_x} <= first_pixel;
@@ -779,7 +1111,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
                 ORIENT: begin
                     coefficient <= 0;
                     offset_x <= 0;
-                    {fragment_y,fragment_x} <= first_pixel;
+                    if(!p_setup) {fragment_y,fragment_x} <= first_pixel;
                     state <= keep_triangle ? DEPTH_PRODUCTS : IDLE;
                 end
                 DEPTH_PRODUCTS: begin
@@ -788,16 +1120,16 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
                     else state <= DEPTH_SUM;
                 end
                 DEPTH_SUM: state <= DIVIDE_LOAD;
-                DIVIDE_LOAD: state <= flat_depth || depth_numerator == 0 ? DIVIDE_SAVE : DIVIDE_PREFIX;
+                DIVIDE_LOAD: state <= EXTERNAL_DEPTH || flat_depth || depth_numerator == 0 ? DIVIDE_SAVE : DIVIDE_PREFIX;
                 DIVIDE_PREFIX: state <= DIVIDE;
-                DIVIDE: if (divide_step == 0)
+                DIVIDE: if (EXTERNAL_DEPTH || divide_step == 0)
                     state <= DIVIDE_SAVE;
                 DIVIDE_SAVE: begin
                     coefficient <= coefficient + 1'b1;
                     state <= coefficient == 2 ? (clip_rows ? ROW_BOUNDS : WALK) : DEPTH_PRODUCTS;
                 end
                 ROW_BOUNDS: if (DIRECT_SPANS || span_mode) begin
-                    if (!span_pending && !scanning) state <= IDLE;
+                    if ((!span_pending || p_setup) && !scanning) state <= IDLE;
                 end else if (row_available) begin
                     if (empty_row) begin
                         fragment_y <= fragment_y + 1'b1;
@@ -830,7 +1162,8 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
                     if (offset_count == 0) state <= ROW_START;
                 end
                 ROW_START: state <= WALK;
-                WALK: if (advance) begin
+                WALK: if (p_steal) state <= EDGE_DELTA;
+                else if (advance) begin
                     fragment_x <= fragment_x + (fragment_pair ? 5'd2 : 5'd1);
                     if (skip_depth && fragment_x == last_x) state <= IDLE;
                     else if (end_row && (DIRECT_SPANS || span_mode)) begin

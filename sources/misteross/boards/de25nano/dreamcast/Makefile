@@ -245,12 +245,12 @@ test-aica-i2s:
 	mkdir -p "$(BUILD)/aica-i2s"
 	$(VERILATOR) $(WAVE_SDRAM_FLAGS) "-GMIX_AUDIO=1'b1" "-GI2S_AUDIO=1'b1" --Mdir "$(BUILD)/aica-i2s" \
 		$(WAVE_SDRAM_SRC) $(AICA_SRC) fes_dreamcast_audio.sv fes_dreamcast_audio_rate.sv \
-		"$(SH4)/../fes_audio_i2s.v" sim/av_pll.sv
+		"$(abspath $(SH4)/../fes_audio_i2s.v)" sim/av_pll.sv
 	"$(BUILD)/aica-i2s/Vfes_dreamcast_wave_sdram_tb"
 	mkdir -p "$(BUILD)/aica-audio-cdc"
-	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-BLKSEQ -Wno-UNUSEDSIGNAL -Wno-SYNCASYNCNET \
+	$(VERILATOR) $(VERILATOR_WAIVERS) $(WAVE_FIXTURE) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-BLKSEQ -Wno-UNUSEDSIGNAL -Wno-SYNCASYNCNET \
 		--top-module aica_audio_cdc_tb --Mdir "$(BUILD)/aica-audio-cdc" \
-		sim/aica_audio_cdc_tb.sv fes_dreamcast_audio.sv fes_dreamcast_audio_rate.sv "$(SH4)/../fes_audio_i2s.v" sim/av_pll.sv
+		sim/aica_audio_cdc_tb.sv fes_dreamcast_audio.sv fes_dreamcast_audio_rate.sv "$(abspath $(SH4)/../fes_audio_i2s.v)" sim/av_pll.sv
 	"$(BUILD)/aica-audio-cdc/Vaica_audio_cdc_tb"
 
 # Asset-free GAPC aperture, related-domain packet, and host-reader checks.

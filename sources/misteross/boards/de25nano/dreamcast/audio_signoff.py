@@ -20,7 +20,7 @@ BCLK = 'dreamcast_i2s_bclk'
 BOUT = BCLK+'_output'
 MODELS = {'Slow fix4 100C Model','Slow fix4 0C Model','Slow fix4a 0C Model','Fast fix4 0C Model'}
 SDC = '6aa40edf79d7b1860c9abd3cdf86c918f1b2994e34142d68cc6a4057afefae56'
-RTL = '9269839922a6f255b6af4b5e54d6d76b1c2af862d0efabc1e74ef2ac1393aede'
+RTL = '66176b3d48f0eb9a18480a938c1eeac848ff1ea47b047a7d01b8cd056150f6be'
 LOCK = ('lock_source[0]','lock_source[1]','lock_meta','lock_sync')
 CDC = [('request','request_meta',MCLK,SRC),('acknowledge','ack_meta',SRC,MCLK),
      ('source_hold','hold_meta',SRC,MCLK)]+[(f'held_sample[{b}]',f'pcm[{b}]',SRC,MCLK) for b in range(32)]

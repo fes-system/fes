@@ -7,7 +7,7 @@ module fes_dreamcast_sq_stage (
     input logic [28:5] in_line,
     input logic [31:0] in_data,
     output logic in_ready, order_block,
-    output logic out_valid, out_last,
+    output logic out_valid, out_last, out_more,
     output logic [28:0] out_address,
     input logic read_next,
     output logic [31:0] read_data,
@@ -43,6 +43,16 @@ module fes_dreamcast_sq_stage (
 `endif
     assign out_valid = !reset && !ta_reset && committed != 0;
     assign out_last = &read_lane;
+    // Keep an entire committed successor in the ordered path. Neither
+    // an incoming packet nor a partial tail can supply this guarantee.
+    assign out_more = |committed[SLOT_BITS:1];
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset || ta_reset)
+        out_valid && out_ready && out_last && out_more |=> out_valid &&
+        read_lane == 0 && selected_source == SQ);
+    assert property (@(posedge clk) disable iff (reset || ta_reset)
+        out_more |-> committed >= 2 && (!ordered_access || order_block));
+`endif
     assign out_address = {line_address[read_slot], read_lane, 2'b00};
     logic [31:0] head_data, following_data;
     assign read_data = read_next ? following_data : head_data;

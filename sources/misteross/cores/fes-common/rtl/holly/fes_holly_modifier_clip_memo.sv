@@ -113,23 +113,40 @@ module fes_holly_modifier_clip_memo #(
         if(rd_en) memory_q <= keys[memory_address];
     end
 
-    typedef struct packed {logic [2:0][25:0] x,y; logic [2:0][31:0] q;} payload_t;
-    (* ramstyle = "M20K, no_rw_check" *) payload_t values[512];
+    // The child checks the entire fan against the inclusive physical
+    // viewport before asserting valid. Each stored coordinate is thus
+    // nonnegative and no larger than TILES times 2^19. Include the
+    // endpoint when a dimension is an exact power of two.
+    localparam int XW = TILES_X >= 32 ? 25 : 19 + $clog2(TILES_X+1);
+    localparam int YW = TILES_Y >= 32 ? 25 : 19 + $clog2(TILES_Y+1);
+    typedef struct packed {logic [2:0][XW-1:0] x;
+                           logic [2:0][YW-1:0] y;
+                           logic [2:0][31:0] q;} payload_t;
+    payload_t value_d;
+    assign value_d.q=child_q;
+    typedef struct packed {logic [1:0] count; payload_t data;} entry_t;
+    (* ramstyle = "M20K, no_rw_check" *) entry_t values[512];
     payload_t value_q;
     // The slot is invalidated on ENGINE_START. Stage each new triangle
     // through that same RAM so hits and misses share one output path.
     // Longer fans reuse the slot without publishing any entry. The count
     // RAM encodes invalid, empty, single and pair as 0, 1, 2 and 3.
+`ifdef VERILATOR
+    // Keep an independent publication-time count for a hit-path check.
     logic [1:0] entries [256];
+`endif
     logic [8:0] clear_index;
     wire clearing = !clear_index[8];
     wire publish = state == WRITE_ENTRY && final_word;
     always_ff @(posedge clk) begin
         if (reset) clear_index <= 0;
         else if (clearing) clear_index <= clear_index + 1'b1;
+`ifdef VERILATOR
         if (!reset && (clearing || state == ENGINE_START || publish))
             entries[clearing ? clear_index[7:0] : slot] <= publish ? emitted+1'b1 : 0;
-        if (start || state == NEXT_SLOT) cached <= entries[read_slot];
+        if (!reset && (state==KEY_FIRST || (state==HIT_EMIT && !second)))
+            assert(cached==entries[slot]);
+`endif
     end
 
     // The child holds the whole triangle until the consumer accepts it.
@@ -148,10 +165,38 @@ module fes_holly_modifier_clip_memo #(
     wire value_rden = !reset && ((state == KEY_CHECK && final_word && key_match && cached[1]) ||
                                 fetch_second || read_child);
     wire value_offset = read_child ? emitted[0] : fetch_second;
+    // Slot zero carries both the count and the first triangle. No lookup
+    // can observe an in-progress fill. A nonfinal first triangle predicts
+    // a pair. A longer fan overwrites slot zero with an invalid entry,
+    // a failure invalidates it, and an empty fill publishes count one.
+    // The second hit uses only the payload and its explicit second flag.
+    wire count_read = !reset && (start || state == NEXT_SLOT);
+    wire failed_fill = state == ENGINE && child_done && child_failed;
+    wire empty_fill = !reset && publish && emitted==0;
+    wire clear_entry = !reset && (clearing || state==ENGINE_START || failed_fill);
+    wire [1:0] new_count = empty_fill ? 2'd1 :
+                           value_wren && emitted==0 ? (child_last ? 2'd2 : 2'd3) : 2'd0;
+    wire [8:0] write_index = {clearing ? clear_index[7:0] : slot, value_wren && emitted[0]};
+    wire [8:0] read_index = count_read ? {read_slot,1'b0} : {slot,value_offset};
+    wire packed_write = clear_entry || empty_fill || value_wren;
+    wire packed_read = count_read || value_rden;
+    logic [1:0] lookup_count, held_count;
+    assign cached = state==KEY_FIRST ? lookup_count : held_count;
     always_ff @(posedge clk) begin
-        if (value_wren) values[{slot,emitted[0]}] <= {child_x,child_y,child_q};
-        if (value_rden) value_q <= values[{slot,value_offset}];
+        if (packed_write) values[write_index] <= {new_count,value_d};
+        if (packed_read) {lookup_count,value_q} <= values[read_index];
+        if (state==KEY_FIRST) held_count <= lookup_count;
     end
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!reset) begin
+        assert(!(packed_write && packed_read));
+        assert(!(count_read && value_rden));
+        assert(!(clear_entry && (empty_fill || value_wren)));
+        if (value_wren && emitted==1) assert(values[{slot,1'b0}].count==2'd3);
+        if (publish && emitted!=0)
+            assert(values[{slot,1'b0}].count==emitted+1'b1);
+    end
+`endif
 
     wire memo_emit = !reset && state == HIT_EMIT;
     wire staged_emit = !reset && present_child;
@@ -159,8 +204,16 @@ module fes_holly_modifier_clip_memo #(
     assign out_valid = memo_emit || staged_emit;
     assign out_last = (memo_emit && (cached == 2 || second)) || (staged_emit && child_last);
     // The consumer samples the payload only on the valid/ready handshake.
-    assign out_x = value_q.x;
-    assign out_y = value_q.y;
+    for (genvar i=0;i<3;i++) begin: coordinate
+        assign value_d.x[i] = child_x[i][XW-1:0];
+        assign value_d.y[i] = child_y[i][YW-1:0];
+        assign out_x[i] = 26'(value_q.x[i]);
+        assign out_y[i] = 26'(value_q.y[i]);
+`ifdef VERILATOR
+        assert property (@(posedge clk) disable iff(reset) value_wren |->
+            26'(value_d.x[i])==child_x[i] && 26'(value_d.y[i])==child_y[i]);
+`endif
+    end
     assign out_q = value_q.q;
     // FINISH describes the registered result. The region controller
     // discards it on cancellation before advancing to the next object.
@@ -284,7 +337,7 @@ module fes_holly_modifier_clip_memo #(
     assert property (@(posedge clk) disable iff (reset)
         read_child || present_child |-> state == ENGINE && child_valid && !child_done && entries[slot] == 0);
     assert property (@(posedge clk) disable iff (reset)
-        present_child |-> !read_child && value_q == {child_x,child_y,child_q});
+        present_child |-> !read_child && {out_x,out_y,out_q} == {child_x,child_y,child_q});
     assert property (@(posedge clk) disable iff (reset)
         value_wren |=> read_child);
     assert property (@(posedge clk) disable iff (reset)

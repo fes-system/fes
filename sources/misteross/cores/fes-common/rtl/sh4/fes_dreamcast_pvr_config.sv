@@ -104,10 +104,14 @@ module fes_dreamcast_pvr_config (
         if (render_write)
             render_register[render_word] <= render_data;
 
+        // The command and read-only slots never write the renderer RAM.
+        // Keep a validity flag only for words that can be stored.
         if (reset)
             render_valid <= 0;
         else if (render_write)
-            render_valid[render_word] <= 1;
+            for (int n = 0; n < 128; n++)
+                if (render_mask(7'(n)) != 0 && render_word == 7'(n))
+                    render_valid[n] <= 1;
     end
 
     always_ff @(posedge clk) begin

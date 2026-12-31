@@ -3,6 +3,8 @@ module aica_audio_cdc_tb;
     bit clk, refclk, pll_reset = 1, pcm_reset = 1;
     bit pcm_valid;
     logic signed [15:0] pcm_left, pcm_right;
+    wire monitor_tick;
+    wire [31:0] monitor_pcm;
     wire mclk, bclk, lrclk, i2s, underflow, overflow;
     bit last_lrclk, have_left;
     bit allow_first = 1, allow_second, allow_third;
@@ -16,8 +18,16 @@ module aica_audio_cdc_tb;
         .CLOCK0_50(refclk), .ninit_done(pll_reset), .clk, .pcm_reset,
         .pcm_valid, .pcm_left, .pcm_right,
         .HDMI_MCLK(mclk), .HDMI_SCLK(bclk), .HDMI_LRCLK(lrclk), .HDMI_I2S(i2s),
+        .monitor_tick, .monitor_pcm,
         .rate_underflow(underflow), .rate_overflow(overflow)
     );
+
+    logic [31:0] tapped;
+    always @(posedge clk) begin
+        assert (monitor_tick == dut.source_take);
+        if (monitor_tick) tapped <= {monitor_pcm[15:0], monitor_pcm[31:16]};
+    end
+    always @(negedge clk) assert (tapped == dut.held_sample);
 
     // Alternate exact 44.1 kHz intervals on the real transport input so the
     // request and acknowledge are live when either clock domain is reset.
