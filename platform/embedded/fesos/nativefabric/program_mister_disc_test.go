@@ -20,7 +20,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
-	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"

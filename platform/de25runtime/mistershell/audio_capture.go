@@ -4,7 +4,7 @@ package mistershell
 
 import (
 	g "github.com/fes-system/fes/platform/de25runtime/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 )
 
 // ReadAudioCapturePCM performs a non-blocking drain of interleaved 48 kHz stereo

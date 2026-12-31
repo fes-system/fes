@@ -9,7 +9,7 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	g "github.com/fes-system/fes/platform/de25runtime/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 )
 
 func TestDriverReadAudioCapturePCM(t *testing.T) {

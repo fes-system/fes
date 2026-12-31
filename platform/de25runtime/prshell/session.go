@@ -10,10 +10,26 @@ import (
 
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
+
+// SessionScanoutInfo captures one coherent hardware snapshot from fes_de25_scanout.
+type SessionScanoutInfo struct {
+	Configured        bool
+	Enabled           bool
+	Pending           bool
+	Quiesced          bool
+	Faulted           bool
+	DisplayReady      bool
+	AcceptedSequence  uint32
+	DisplayedSequence uint32
+	DisplayedSlot     uint8
+	Underflows        uint32
+	HardwareErrors    uint32
+	SubmitUS          uint32
+	ScanoutWaitUS     uint32
+}
 
 // WallClockFloor is returned when the platform clock has not yet synced (matching FesGp WallClockSyncedFloor).
 var WallClockFloor = time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
@@ -28,8 +44,8 @@ type FPGABackend interface {
 // ScanoutBackend owns the persistent 720p60 fes_de25_scanout endpoint across PR swaps.
 type ScanoutBackend interface {
 	Start(ctx context.Context, buildWords [4]uint32) error
-	PollScanout(ctx context.Context) (scanout.SessionScanoutInfo, error)
-	PublishSlot(ctx context.Context, slot uint8) (scanout.SessionScanoutInfo, error)
+	PollScanout(ctx context.Context) (SessionScanoutInfo, error)
+	PublishSlot(ctx context.Context, slot uint8) (SessionScanoutInfo, error)
 	Revoke(ctx context.Context) error
 }
 
@@ -392,24 +408,24 @@ func (s *Session) StopToIdle(ctx context.Context) (protocol.HdmiPrShellStatus, e
 }
 
 // PollScanout returns a coherent telemetry snapshot from persistent fes_de25_scanout.
-func (s *Session) PollScanout(ctx context.Context) (scanout.SessionScanoutInfo, error) {
+func (s *Session) PollScanout(ctx context.Context) (SessionScanoutInfo, error) {
 	if s == nil {
-		return scanout.SessionScanoutInfo{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
+		return SessionScanoutInfo{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
 	}
 	s.mu.Lock()
 	active := s.active && s.scanoutActive
 	sc := s.scanout
 	s.mu.Unlock()
 	if !active || sc == nil {
-		return scanout.SessionScanoutInfo{}, fmt.Errorf("%w: persistent HDMI scanout is not active", ErrInvalidRequest)
+		return SessionScanoutInfo{}, fmt.Errorf("%w: persistent HDMI scanout is not active", ErrInvalidRequest)
 	}
 	return sc.PollScanout(ctx)
 }
 
 // PublishScanoutSlot flips the persistent HDMI scanout backbuffer while idle.
-func (s *Session) PublishScanoutSlot(ctx context.Context, slot uint8) (scanout.SessionScanoutInfo, error) {
+func (s *Session) PublishScanoutSlot(ctx context.Context, slot uint8) (SessionScanoutInfo, error) {
 	if s == nil {
-		return scanout.SessionScanoutInfo{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
+		return SessionScanoutInfo{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
 	}
 	s.mu.Lock()
 	poisoned := s.poisoned
@@ -417,10 +433,10 @@ func (s *Session) PublishScanoutSlot(ctx context.Context, slot uint8) (scanout.S
 	sc := s.scanout
 	s.mu.Unlock()
 	if poisoned {
-		return scanout.SessionScanoutInfo{}, fmt.Errorf("%w: persistent HDMI+PR session is poisoned", ErrPoisoned)
+		return SessionScanoutInfo{}, fmt.Errorf("%w: persistent HDMI+PR session is poisoned", ErrPoisoned)
 	}
 	if !active || sc == nil {
-		return scanout.SessionScanoutInfo{}, fmt.Errorf("%w: persistent HDMI scanout is not active", ErrInvalidRequest)
+		return SessionScanoutInfo{}, fmt.Errorf("%w: persistent HDMI scanout is not active", ErrInvalidRequest)
 	}
 	return sc.PublishSlot(ctx, slot)
 }

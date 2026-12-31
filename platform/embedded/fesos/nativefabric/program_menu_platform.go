@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
