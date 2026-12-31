@@ -427,10 +427,9 @@ static void span_test() {
         b.require_success(s);
         verify_pixels(s, b);
         check(b.ram.pixels == 16*98, "thin triangles lost an edge or a partial beat");
-        // Even the longest empty prefix fits in nine 64-pixel jumps,
-        // three 16s, three fours and four single steps. Allow the covered
-        // samples and setup, drain and command overhead in the average.
-        if (!stress) check(b.cycles < 16*28*32, "span setup exceeded cycle budget");
+        // Bound setup, covered samples, drain and command overhead
+        // independently of the hundreds of clipped pixels per row.
+        if (!stress) check(b.cycles < 16*28*20, "span setup exceeded cycle budget");
     }
 }
 
@@ -568,6 +567,13 @@ static void axi_test() {
     verify_pixels(rows,aligned);
     check(aligned.ram.beats == 195 && aligned.ram.bursts == 25 &&
           aligned.ram.full_bursts == 20, "partial and full AXI bursts");
+
+    Bench pressure;
+    pressure.run(rows);
+    pressure.require_success(rows);
+    verify_pixels(rows,pressure);
+    check(pressure.ram.stalls && pressure.ram.bursts == 25 &&
+          pressure.ram.full_bursts == 20, "W stalls fragmented clear bursts");
 
     // Stop input while a short run is still collecting. Its W channel
     // may finish before AW. The accepted prefix must drain in isolation.

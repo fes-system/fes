@@ -66,7 +66,10 @@ module fes_sst1_de25 #(
     // address/response phase. Keep RREADY and the drain check off the
     // raster advance path. A malformed burst still owns the slot to RLAST.
     logic read_busy;
-    wire space = put != {~get[4],get[3:0]};
+    // Reserve room for a full aligned group before starting the next
+    // one. Otherwise every W stall in a full ring fragments the stream.
+    wire [4:0] used = put - get;
+    wire space = used <= 8 || (used < 16 && collecting && previous[7:5] != 7);
     wire buffered = collecting || publish != issue;
     wire launch = publish != issue && writes < 8 &&
                   (!aw_pending || awready) && (!w_pending || (wready && wlast));
