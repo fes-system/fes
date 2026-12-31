@@ -10,7 +10,7 @@ import (
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
-	rag "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
+	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"

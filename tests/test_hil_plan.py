@@ -195,16 +195,30 @@ class HilPlanTest(unittest.TestCase):
 
     def test_retained_archive_api_is_used_only_by_bare_metal_fesos(self):
         import re
-        pattern = re.compile(r'\bcorepackage\.(?:Archive|RetainArchive)\b')
-        callers = []
+        retain_pattern = re.compile(r'\bcorepackage\.RetainArchive\b')
+        archive_pattern = re.compile(r'\bcorepackage\.Archive\b')
+        retainers = []
+        archive_refs = []
         for root in (ROOT / 'sources', ROOT / 'platform'):
             for path in root.rglob('*.go'):
                 if path.name.endswith('_test.go') or 'vendor' in path.parts:
                     continue
-                if pattern.search(path.read_text()):
-                    callers.append(path.relative_to(ROOT).as_posix())
-        self.assertTrue(callers)
-        self.assertTrue(all(path.startswith('platform/embedded/fesos/') for path in callers), callers)
+                rel = path.relative_to(ROOT).as_posix()
+                text = path.read_text()
+                if retain_pattern.search(text):
+                    retainers.append(rel)
+                if archive_pattern.search(text):
+                    archive_refs.append(rel)
+        self.assertTrue(retainers)
+        self.assertTrue(all(path.startswith('platform/embedded/fesos/') for path in retainers), retainers)
+        self.assertTrue(archive_refs)
+        # runtimeadmission moved to shared platform/de25runtime (ADR 0019) and
+        # only accepts *corepackage.Archive from callers without retaining it.
+        allowed_archive_prefixes = (
+            'platform/embedded/fesos/',
+            'platform/de25runtime/runtimeadmission/',
+        )
+        self.assertTrue(all(path.startswith(allowed_archive_prefixes) for path in archive_refs), archive_refs)
 
     def test_catalog_metadata_does_not_require_deployment(self):
         planner = hil_module()

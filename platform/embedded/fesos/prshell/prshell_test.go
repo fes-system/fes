@@ -19,7 +19,7 @@ import (
 	"time"
 
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
-	rag "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
+	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
 	"github.com/fes-system/fes/sources/software/corepackage"

@@ -2,13 +2,13 @@
 
 `fabricmodel.Controller` is the off-board executable state-machine model of the
 runtime FPGA lifecycle boundary. It runs in host Go tests and as `cmd/fabric`
-on QEMU `virt` beneath [modelbackend](../modelbackend/README.md) and
-`configcheck` ([sdm.ConfigModel](../sdm/README.md#configuration-protocol-model)).
-On DE25-Nano hardware, [nativefabric](../nativefabric/README.md) and EL3 BL31
-([firmware/](../../firmware/README.md)) implement the real containment path;
-see [../../ARCHITECTURE.md](../../ARCHITECTURE.md).
+on QEMU `virt` beneath [modelbackend](../../embedded/fesos/modelbackend/README.md) and
+`configcheck` ([sdm.ConfigModel](../../embedded/fesos/sdm/README.md#configuration-protocol-model)).
+On DE25-Nano hardware, [nativefabric](../../embedded/fesos/nativefabric/README.md) and EL3 BL31
+([firmware/](../../embedded/firmware/README.md)) implement the real containment path;
+see [../../embedded/ARCHITECTURE.md](../../embedded/ARCHITECTURE.md).
 
-- **Called by:** [modelbackend](../modelbackend/README.md), `configcheck`,
+- **Called by:** [modelbackend](../../embedded/fesos/modelbackend/README.md), `configcheck`,
   `cmd/fabric`, and host `-race` tests.
 - **Delegates to:** caller-supplied monotonic clock, explicit backend
   `Completion` tokens, and optional [runtimeadmission](../runtimeadmission/README.md)
@@ -43,7 +43,7 @@ flowchart LR
 ## Verification
 
 Runs 13 lifecycle invariant checks, 6
-[SDM protocol model checks](../sdm/README.md#configuration-protocol-model),
+[SDM protocol model checks](../../embedded/fesos/sdm/README.md#configuration-protocol-model),
 and 6 injected `nativefabric` endpoint checks in both host `-race` tests and
 the QEMU `fabric` CI suite:
 

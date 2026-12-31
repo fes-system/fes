@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-package computer
+package packagestore_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,19 +16,299 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
 	"github.com/fes-system/fes/platform/embedded/fesos/internal/launchertest"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
+
+type rtlIO struct {
+	input  io.WriteCloser
+	output *bufio.Reader
+	writes int
+}
+
+func (r *rtlIO) call(format string, args ...any) ([]uint64, error) {
+	if _, err := fmt.Fprintf(r.input, format+"\n", args...); err != nil {
+		return nil, err
+	}
+	line, err := r.output.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 3 || fields[0] != "R" || fields[1] != "1" {
+		return nil, fmt.Errorf("Avalon model: %q", line)
+	}
+	values := make([]uint64, len(fields)-2)
+	for i, field := range fields[2:] {
+		values[i], err = strconv.ParseUint(field, 16, 64)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return values, nil
+}
+
+func (r *rtlIO) Read32(offset uint32) (uint32, error) {
+	v, err := r.call("read %x", offset)
+	if err != nil {
+		return 0, err
+	}
+	if len(v) != 1 {
+		return 0, computer.ErrProtocol
+	}
+	return uint32(v[0]), nil
+}
+
+func (r *rtlIO) Write32(offset, word uint32) error {
+	r.writes++
+	_, err := r.call("write %x %x", offset, word)
+	return err
+}
+
+type spectrumSource struct {
+	identity computer.Identity
+	archive  []byte
+	linked   *corepackage.LinkedArchive
+	image    []byte
+}
+
+func spectrum48Source(t *testing.T, firmware []byte) spectrumSource {
+	t.Helper()
+	root := "../../../../sources/FogCast/corepackage/testdata/core-bundle-v3"
+	buildID := os.Getenv("FES_SPECTRUM48_BUILD_ID")
+	if buildID == "" {
+		buildID = "00112233445566778899aabbccddeeff"
+	}
+	dir := t.TempDir()
+	for destination, source := range map[string]string{
+		"manifest.toml": "manifests/valid-nano-upload-16384.toml",
+		"core.rbf":      "payloads/fes-fixture.rbf",
+		"rom-map.json":  "maps/valid-nano-upload-16384.json",
+	} {
+		data, err := os.ReadFile(filepath.Join(root, source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if destination == "manifest.toml" {
+			data = []byte(strings.NewReplacer(
+				"fes.pong", "fes.spectrum",
+				"fes-gp-v1", "de25-native-spectrum48-v1",
+				"fes.simple-game", "fes.computer",
+				"0123456789abcdef0123456789abcdef", buildID,
+			).Replace(string(data)) + `
+[[interfaces]]
+id = "fes.media.spectrum-tape"
+major = 2
+minor = 0
+required = true
+`)
+		}
+		if err := os.WriteFile(filepath.Join(dir, destination), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := corepackage.CanonicalArchive(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	archive, err := corepackage.RetainArchive(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := archive.Inspection()
+	d := info.Descriptor
+	rawControls, err := os.ReadFile(os.Getenv("FES_SPECTRUM48_CONTROLS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var controls struct {
+		Format        int    `json:"format"`
+		Scope         string `json:"scope"`
+		Build         string `json:"build_id"`
+		Payload       string `json:"payload_sha256"`
+		FirmwareBytes int64  `json:"firmware_bytes"`
+		Computer      struct {
+			Offset       uint32 `json:"peripheral_offset"`
+			Span         uint32 `json:"span"`
+			FetchCount   uint32 `json:"fetch_count_offset"`
+			FetchAddress uint32 `json:"fetch_address_offset"`
+		} `json:"computer"`
+		Display struct {
+			Offset  uint32 `json:"peripheral_offset"`
+			Span    uint32 `json:"span"`
+			Stop    uint32 `json:"stop_command"`
+			Status  uint32 `json:"status_offset"`
+			Drained uint32 `json:"drained_mask"`
+			Retired uint32 `json:"retired_mask"`
+			Base    uint32 `json:"grant_base"`
+			Bytes   uint32 `json:"grant_bytes"`
+		} `json:"display_reader"`
+	}
+	if err := json.Unmarshal(rawControls, &controls); err != nil {
+		t.Fatal(err)
+	}
+	if controls.Format != 1 || controls.Scope != "de25-native-spectrum48-controls-v1" ||
+		controls.Build != d.Build.ID || controls.Payload != d.Payload.SHA256 ||
+		controls.FirmwareBytes != d.ROM.SourceSize ||
+		controls.Computer.Offset != g.FesDe25ComputerPeripheralOffset || controls.Computer.Span != g.FesDe25ComputerSpan ||
+		controls.Computer.FetchCount != g.FesDe25ComputerFetchCountOffset || controls.Computer.FetchAddress != g.FesDe25ComputerFetchAddressOffset ||
+		controls.Display.Offset != g.FesDe25ScanoutPeripheralOffset || controls.Display.Span != g.FesDe25ScanoutSpan ||
+		controls.Display.Stop != g.FesDe25ScanoutCommandStop || controls.Display.Status != g.FesDe25ScanoutStatusOffset ||
+		controls.Display.Drained != g.FesDe25ScanoutStatusDrained ||
+		controls.Display.Retired != 0x80000000 || controls.Display.Base != 0x95000000 ||
+		controls.Display.Bytes != g.FesDe25ScanoutAllocationBytes {
+		t.Fatal("generated control maps differ from package or driver")
+	}
+	compat, err := runtimeadmission.NewNanoComputerCompatibility()
+	if err != nil || compat.CheckArchive(archive, info.PackageID) == nil {
+		t.Fatal("the prototype package must stay refused by normal native admission", err)
+	}
+	if !corepackage.FirmwareUpload(d) || d.ROM.SourceSize != 16384 {
+		t.Fatal("fixture lost the format-3 firmware upload contract")
+	}
+	if _, err := archive.LinkROMs(ctx, []corepackage.ROMSource{{ID: d.ROM.ID, Role: "firmware", Data: firmware[:8192]}}); err == nil {
+		t.Fatal("short ROM accepted")
+	}
+	linked, err := archive.LinkROMs(ctx, []corepackage.ROMSource{{ID: d.ROM.ID, Role: "firmware", Data: firmware}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := linked.Receipt()
+	if receipt.PackageID != info.PackageID || receipt.ROMLink == nil || !receipt.ROMLink.ValidFor(d) ||
+		receipt.ROMLink.ProgrammedSHA256 != d.Payload.SHA256 {
+		t.Fatal("retained ROM receipt differs from the descriptor")
+	}
+	reader, err := linked.Source(d.ROM.ID, "firmware")
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := io.ReadAll(io.LimitReader(reader, d.ROM.SourceSize+1))
+	sum := sha256.Sum256(image)
+	if err != nil || int64(len(image)) != d.ROM.SourceSize || hex.EncodeToString(sum[:]) != receipt.ROMLink.SourceSHA256 {
+		t.Fatal("retained ROM differs from the receipt", err)
+	}
+	var identity computer.Identity
+	identity.Capabilities = g.FesComputerCapabilityVideoFixed720p60 |
+		g.FesComputerCapabilityKeyboardHid | g.FesComputerCapabilityGamepadPorts |
+		g.FesComputerCapabilityAudioPcmS16Stereo48k | g.FesComputerCapabilityMediaSpectrumTape |
+		g.FesComputerCapabilityVideoSessionDisplay
+	build, err := hex.DecodeString(d.Build.ID)
+	if err != nil || len(build) != len(identity.Build) {
+		t.Fatal("invalid build identity", err)
+	}
+	copy(identity.Build[:], build)
+	return spectrumSource{identity: identity, archive: raw, linked: linked, image: image}
+}
+
+type spectrumMailbox struct {
+	*rtlIO
+	finish func() error
+}
+
+type spectrumDisplay struct {
+	*rtlIO
+	replyAfterStop bool
+	stopped        bool
+}
+
+func (s *spectrumDisplay) Read32(offset uint32) (uint32, error) {
+	reply, err := s.call("display-read %x", offset)
+	if err != nil {
+		return 0, err
+	}
+	if len(reply) != 1 {
+		return 0, computer.ErrProtocol
+	}
+	return uint32(reply[0]), nil
+}
+
+func (s *spectrumDisplay) Write32(offset, word uint32) error {
+	_, err := s.call("display-write %x %x", offset, word)
+	if err != nil || offset != g.FesDe25ScanoutCommandOffset || word != g.FesDe25ScanoutCommandStop {
+		return err
+	}
+	s.stopped = true
+	if s.replyAfterStop {
+		status, err := s.Read32(g.FesDe25ScanoutStatusOffset)
+		if err != nil {
+			return err
+		}
+		if status&g.FesDe25ScanoutStatusDrained != 0 {
+			return errors.New("scanout reported drained with replies still withheld")
+		}
+		_, err = s.call("display-reply")
+		return err
+	}
+	return nil
+}
+
+func startSpectrumMailbox(t *testing.T, executable string) *spectrumMailbox {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	cmd := exec.CommandContext(ctx, executable, "--native-mailbox")
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	finish := sync.OnceValue(func() error {
+		defer cancel()
+		_ = input.Close()
+		return cmd.Wait()
+	})
+	t.Cleanup(func() {
+		if err := finish(); err != nil {
+			t.Error(err)
+		}
+	})
+	return &spectrumMailbox{rtlIO: &rtlIO{input: input, output: bufio.NewReader(output)}, finish: finish}
+}
+
+func checkSpectrumTapePlayback(ctx context.Context, mailbox *spectrumMailbox) error {
+	for i := 0; i < 200; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := mailbox.call("advance %x", 100000); err != nil {
+			return err
+		}
+		result, err := mailbox.call("tape-result")
+		if err != nil || len(result) != 1 {
+			return fmt.Errorf("read Spectrum tape result: %v, %v", result, err)
+		}
+		if result[0] == 0xa53c817e {
+			return nil
+		}
+	}
+	return errors.New("Spectrum diagnostic did not decode the cassette bytes into RAM")
+}
 
 // The test host models reconfiguration and keeps each RTL process private to
 // one play. Tenfoot uses its normal HTTP client; all machine operations reach
@@ -35,10 +317,10 @@ import (
 type spectrumTestHost struct {
 	mu            sync.Mutex
 	mailboxes     []*spectrumMailbox
-	identity      Identity
+	identity      computer.Identity
 	store         *packagestore.Store
 	request       packagestore.Request
-	computer      *Computer
+	computer      *computer.Computer
 	active        map[string]any
 	launches      int
 	returns       int
@@ -58,9 +340,9 @@ func (h *spectrumTestHost) launch(ctx context.Context, flight string) error {
 	if raw := selection.Tape(); len(raw) != 0 {
 		if selection.TapeFormat() != packagestore.SpectrumTapeFormat ||
 			!protocol.DeclaresSpectrumTape(selection.Inspection().Descriptor) {
-			return ErrArgument
+			return computer.ErrArgument
 		}
-		tape, err = protocol.ConvertSpectrumTape(raw, MaxInitialSpectrumTapeBytes)
+		tape, err = protocol.ConvertSpectrumTape(raw, computer.MaxInitialSpectrumTapeBytes)
 		if err != nil {
 			return err
 		}
@@ -77,7 +359,7 @@ func (h *spectrumTestHost) launch(ctx context.Context, flight string) error {
 	linked := retained.Linked()
 	rom := retained.Inspection().Descriptor.ROM
 	if linked == nil || rom == nil || rom.SourceSize != 16<<10 {
-		return ErrArgument
+		return computer.ErrArgument
 	}
 	reader, err := linked.Source(rom.ID, rom.Role)
 	if err != nil {
@@ -88,11 +370,11 @@ func (h *spectrumTestHost) launch(ctx context.Context, flight string) error {
 		return err
 	}
 	if int64(len(firmware)) != rom.SourceSize {
-		return ErrArgument
+		return computer.ErrArgument
 	}
 	mailbox := h.mailboxes[h.launches]
-	limits := Limits{Timeout: 15 * time.Second, MaxPolls: 512, Now: time.Now, Yield: func() {}}
-	c, err := Open(ctx, mailbox, limits, h.identity)
+	limits := computer.Limits{Timeout: 15 * time.Second, MaxPolls: 512, Now: time.Now, Yield: func() {}}
+	c, err := computer.Open(ctx, mailbox, limits, h.identity)
 	if err != nil {
 		return err
 	}
@@ -157,7 +439,7 @@ func (h *spectrumTestHost) launch(ctx context.Context, flight string) error {
 
 func (h *spectrumTestHost) stop(ctx context.Context) error {
 	if h.retired {
-		return ErrRetired
+		return computer.ErrRetired
 	}
 	if h.computer == nil {
 		return nil
@@ -172,8 +454,6 @@ func (h *spectrumTestHost) stop(ctx context.Context) error {
 	if !display.stopped {
 		return errors.New("display STOP missing")
 	}
-	// TF-A re-observes the retired reader after the nonsecure display and
-	// execution hold. The test host resumes the modeled lease only thereafter.
 	if _, err := mailbox.call("check-secure-display-stop 5"); err != nil {
 		h.retired, h.active = true, nil
 		return err
@@ -183,7 +463,6 @@ func (h *spectrumTestHost) stop(ctx context.Context) error {
 		h.active = nil
 		return err
 	}
-	// The next FPGA configuration uses a fresh simulator process.
 	if err := mailbox.finish(); err != nil {
 		h.retired, h.active = true, nil
 		return fmt.Errorf("finish retired Spectrum simulation: %w", err)
@@ -213,7 +492,7 @@ func (h *spectrumTestHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ID string `json:"game_id"`
 		}
 		if json.NewDecoder(r.Body).Decode(&request) != nil || request.ID != game.ID {
-			err = ErrArgument
+			err = computer.ErrArgument
 		} else {
 			err = h.launch(r.Context(), r.Header.Get("X-FogCast-Flight-Id"))
 		}
@@ -282,7 +561,6 @@ func testSpectrum48Tenfoot(t *testing.T, executable string, source spectrumSourc
 	host := &spectrumTestHost{identity: source.identity, store: store, request: request}
 	server := httptest.NewServer(host)
 	defer server.Close()
-	// Bound each complete off-board scenario independently of the operations.
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	app := tenfoot.NewApp(tenfoot.NewClient(server.URL, server.Client()), 640, 480)
@@ -341,14 +619,12 @@ func testSpectrum48Tenfoot(t *testing.T, executable string, source spectrumSourc
 	if failReturn {
 		mailbox := host.mailboxes[launches-1]
 		writes := mailbox.writes
-		if !errors.Is(host.computer.Run(ctx), ErrRetired) || mailbox.writes != writes {
+		if !errors.Is(host.computer.Run(ctx), computer.ErrRetired) || mailbox.writes != writes {
 			t.Fatal("uncertain drain allowed another GP mutation")
 		}
 	}
 }
 
-// The file-backed disk records post-containment IO independently of the package
-// store's bookkeeping. The lease models transitions only, not the firmware proof.
 type spectrumFATLease struct {
 	block.Device
 	receipt                        sdcontrol.Receipt

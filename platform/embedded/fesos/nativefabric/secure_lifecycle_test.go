@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 )

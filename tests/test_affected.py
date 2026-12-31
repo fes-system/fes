@@ -1156,8 +1156,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
 
 
     def test_native_computer_has_no_shipped_core_consumer(self):
-        for path in ('platform/embedded/fesos/computer/computer.go',
-                     'platform/embedded/fesos/computer/testdata/probe.cpp',
+        for path in ('platform/de25runtime/computer/computer.go',
+                     'platform/de25runtime/computer/testdata/probe.cpp',
                      'sources/mister-packages/packages/fabric/fes_fabric_embedded_computer.yaml',
                      'sources/mister-packages/testdata/oracles/fes-embedded-computer.json'):
             with self.subTest(path=path):

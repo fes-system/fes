@@ -2,8 +2,8 @@
 package runtimeadmission
 
 import (
-	n "github.com/fes-system/fes/platform/embedded/fesos/board/de25nano/generated"
-	de25gen "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/de25generated"
+	n "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/embeddedgenerated"
+	de25gen "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/de25generated"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 

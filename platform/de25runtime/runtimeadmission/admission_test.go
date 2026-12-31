@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 func fixture(t *testing.T, mutate func(string) string) *corepackage.Archive {
 	t.Helper()
-	base := "../../../../sources/FogCast/corepackage/testdata/core-bundle-v2"
+	base := "../../../sources/FogCast/corepackage/testdata/core-bundle-v2"
 	manifest, err := os.ReadFile(filepath.Join(base, "manifests/valid-basic.toml"))
 	if err != nil {
 		t.Fatal(err)

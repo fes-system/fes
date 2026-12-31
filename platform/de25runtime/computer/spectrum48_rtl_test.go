@@ -20,7 +20,7 @@ import (
 	"time"
 
 	g "github.com/fes-system/fes/platform/de25runtime/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -34,7 +34,7 @@ type spectrumSource struct {
 
 func spectrum48Source(t *testing.T, firmware []byte) spectrumSource {
 	t.Helper()
-	root := "../../../../sources/FogCast/corepackage/testdata/core-bundle-v3"
+	root := "../../../sources/FogCast/corepackage/testdata/core-bundle-v3"
 	buildID := os.Getenv("FES_SPECTRUM48_BUILD_ID")
 	if buildID == "" {
 		buildID = "00112233445566778899aabbccddeeff"
