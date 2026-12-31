@@ -215,17 +215,22 @@ class PortFindingsTests(unittest.TestCase):
 
         wide = (416, '2', node, '')
         narrow = (384, '1.9', node, '')
-        for port, expected, other in (('mister.megacd', wide, narrow), ('mister.fes-pce', narrow, wide),
-                                      ('mister.megacd-test', narrow, wide)):
+        for port, expected, other in (('mister.megacd', wide, narrow), ('mister.saturn', wide, narrow),
+                                      ('mister.fes-pce', narrow, wide), ('mister.megacd-test', narrow, wide),
+                                      ('mister.saturn-test', narrow, wide)):
             [entry] = findings(port, [expected])
             self.assertEqual(entry['violations'], 1)
+            if expected == wide:
+                [used] = [g for g in entry['groups'] if g['rows']]
+                self.assertEqual(used['name'], f'ddram-{port.removeprefix("mister.")}-command')
             for rows in ([other], [narrow, wide], [expected, expected], [(expected[0], other[1], node, '')]):
                 with self.subTest(port=port, rows=rows), self.assertRaises(m.BuildError):
                     findings(port, rows)
         for changed in ((417, '2', node, ''), (416, '2', node.replace('cmd_fifo', 'wdata_fifo'), ''),
                         (416, '2', node.replace('ddram|', 'emu|ddram|'), ''), (416, '2', node, 'yes')):
-            with self.subTest(row=changed), self.assertRaises(m.BuildError):
-                findings('mister.megacd', [changed])
+            for port in ('mister.megacd', 'mister.saturn'):
+                with self.subTest(port=port, row=changed), self.assertRaises(m.BuildError):
+                    findings(port, [changed])
 
     def test_the_copy_must_be_the_table_the_record_pinned(self):
         import hashlib
