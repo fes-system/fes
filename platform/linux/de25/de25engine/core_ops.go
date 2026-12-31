@@ -190,7 +190,9 @@ func (e *Engine) LoadCore(ctx context.Context, req Request) Response {
 			Phase:   "programming",
 		})
 	}
-	if err := e.cfg.FPGA.AcquireLease(ctx); err != nil {
+	leaseCtx, leaseCancel := context.WithTimeout(ctx, defaultLeaseTimeout)
+	defer leaseCancel()
+	if err := e.cfg.FPGA.AcquireLease(leaseCtx); err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "busy",
 			Message: fmt.Sprintf("acquire FPGA lease: %v", err),
