@@ -1250,6 +1250,27 @@ func TestCoreScreenListsAndStartsACartridgeConsolesFolderGames(t *testing.T) {
 	}
 }
 
+// A folder game's file is what its drive takes at the start, so the drive
+// row names it and offers no choice that Confirm would not answer.
+func TestCoreScreenOffersNoDiskChoiceForAFolderGame(t *testing.T) {
+	svc := &fakeServices{games: []hostclient.Game{{ID: "zx81-alpha", Title: "Alpha Rally", System: "zx81", RootOnline: true, State: "available"}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "fes.zx81", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if frameHas(f, "Nothing chosen") {
+		t.Fatalf("the drive does not name the folder game:\n%s", frameText(f))
+	}
+	r.Input("up")
+	f = stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && !frameHas(f, "A Start") })
+	if frameHas(f, "Choose a") {
+		t.Fatalf("the drive offers a choice:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 0 {
+		t.Fatalf("drive row acted: %+v", acts)
+	}
+}
+
 // A ZX81 that starts the tapes in its games folder names its drive a
 // cassette, as its catalog row says ("Cassette .p"), not a cartridge.
 func TestCoreScreenNamesAFolderTapeMachinesDriveACassette(t *testing.T) {

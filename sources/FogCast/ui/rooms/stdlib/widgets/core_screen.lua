@@ -879,6 +879,8 @@ local function start_disk(game)
 end
 local function drive_name(game)
   if start_disk(game) then return start_disk(game) end
+  -- A folder game's file goes in when it starts.
+  if game and game.cartridge_core then return title_of(game) end
   local slot = game and game.media and game.media[1]
   if not game or not slot or not slot.media_id or slot.media_id == "" then return nil end
   if game.core_entry_kind ~= "machine" then return title_of(game) end
@@ -893,9 +895,13 @@ end
 local function media_noun(game)
   return string.lower(media_word(game or {}) ~= "" and media_word(game) or ((spec().media or ""):match("^%a+") or "media"))
 end
+-- A running machine's drive takes another disk whatever started it. Choosing
+-- one for the next start needs a library entry to keep it in, which a game
+-- from a folder does not have: its file is the disk.
 local function can_change_media(game)
-  return game and game.package_id and game.package_id ~= "" and
-    ((this_machine() and live.removable_available) or (play_state() == "idle" and not hardware_unavailable))
+  if not game then return false end
+  if this_machine() then return live.removable_available end
+  return (game.package_id or "") ~= "" and play_state() == "idle" and not hardware_unavailable
 end
 
 -- The Y menu's entries for the selected model.
@@ -1448,6 +1454,8 @@ local function confirm_word()
   if focus == "search" and not menu then return "Search" end
   if menu then return "Choose" end
   if focus == "drive" or focus:sub(1, 6) == "drive:" then
+    local drive = find_control(focus)
+    if not (drive and drive.enabled) then return "" end
     local noun = media_noun(focused())
     if focus:sub(1, 6) == "drive:" then
       local unit = tonumber(focus:sub(7))
