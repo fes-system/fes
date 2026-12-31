@@ -519,6 +519,19 @@ ssh -T "$KIT" "$RECEIVER" "$GENERATION" <guest.fes4 >receipt.bin
 sst1-bench guest <receipt.bin >timing.json
 ```
 
+To verify a run, allow FD3 recording to continue past the checkpoint
+through all guest swaps. On the host, feed the same swap number and
+original recording to the offline report tool.
+
+```bash
+sst1-bench guest guest.bar "$SWAP" <receipt.bin >checked.json
+```
+
+This checks the count and both signatures of every guest swap, including
+warm-up. A short reference or mismatch stops the report. The output
+field `reference_checked` distinguishes a matching reference from a
+timing-only run. Keep the recording and checkpoint on the private LAN.
+
 Default timing supplies 60 ticks per wall-clock second. A game waiting
 two ticks per frame will target 30 frames/s. For a separate throughput
 run pack a new file with `--throughput`. This supplies two ticks at

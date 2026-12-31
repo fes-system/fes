@@ -29,7 +29,7 @@ func TestGuestReceipt(t *testing.T) {
 	}
 	var b bytes.Buffer
 	data := wire(end)
-	if err := reportGuest(bytes.NewReader(data), &b); err != nil {
+	if err := reportGuest(bytes.NewReader(data), &b, nil, 0); err != nil {
 		t.Fatal(err)
 	}
 	var got map[string]any
@@ -47,14 +47,43 @@ func TestGuestReceipt(t *testing.T) {
 	for _, k := range []int{0, 2, 21, 22, 23, 31} {
 		bad := end
 		bad[k]++
-		if reportGuest(bytes.NewReader(wire(bad)), io.Discard) == nil {
+		if reportGuest(bytes.NewReader(wire(bad)), io.Discard, nil, 0) == nil {
 			t.Fatalf("bad counter %d accepted", k)
 		}
 	}
 	for _, bad := range [][]byte{nil, data[:len(data)-1], data[4*sst1.GuestCounterCount:], append(data, 0)} {
-		if reportGuest(bytes.NewReader(bad), io.Discard) == nil {
+		if reportGuest(bytes.NewReader(bad), io.Discard, nil, 0) == nil {
 			t.Fatal("bad receipt accepted")
 		}
+	}
+}
+
+func TestReference(t *testing.T) {
+	var buf bytes.Buffer
+	for _, w := range [][2]uint32{
+		{0x128, 1}, {0x928, 1}, {0x128, 1}, // two setup swaps, one TMU-only write
+		{0x400128, 0x1234}, {0x928, 0x5678}, {0x528, 1},
+		{0x128, 1}, {0x128, 0}, // second guest swap and unused tail
+	} {
+		if err := binary.Write(&buf, binary.LittleEndian, [3]uint32{w[0], w[1], 0xffffffff}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data := buf.Bytes()
+	markers := [][3]uint32{{3, 0x479f28, 0xe4dc0a4e}, {1, 0x129, 0x1280001}}
+	if err := checkReference(bytes.NewReader(data), 2, markers); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{36, 40, 44, 64, 76} {
+		corrupt := bytes.Clone(data)
+		corrupt[n] ^= 1
+		if checkReference(bytes.NewReader(corrupt), 2, markers) == nil {
+			t.Fatal("damaged reference accepted", n)
+		}
+	}
+	if checkReference(bytes.NewReader(data[:83]), 2, markers) == nil ||
+		checkReference(bytes.NewReader(data), 1, markers) == nil {
+		t.Fatal("wrong reference extent accepted")
 	}
 }
 

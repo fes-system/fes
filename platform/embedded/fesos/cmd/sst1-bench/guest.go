@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/bits"
 	"strconv"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer/sst1"
@@ -37,10 +38,44 @@ func guestDelta(a, b guestBank) (map[string]uint32, error) {
 	return frame, nil
 }
 
+// Check the count and both signatures of each CPU frame against a separate
+// FD3 recording. The FPGA never receives this part of the recording.
+func checkReference(r io.Reader, skip int, markers [][3]uint32) error {
+	var record [12]byte
+	var count, a, b uint32
+	for i := 0; i < len(markers); {
+		if _, err := io.ReadFull(r, record[:]); err != nil {
+			return fmt.Errorf("reference before guest swap %d: %w", i+1, err)
+		}
+		addr := binary.LittleEndian.Uint32(record[:])
+		if skip > 0 {
+			if isSwap(addr) {
+				skip--
+			}
+			continue
+		}
+		if addr >= 1<<24 || addr&3 != 0 || binary.LittleEndian.Uint32(record[8:]) != 0xffffffff {
+			return fmt.Errorf("unsupported reference write at guest swap %d", i+1)
+		}
+		value := binary.LittleEndian.Uint32(record[4:])
+		count++
+		a = bits.RotateLeft32(a, 5) ^ addr ^ value
+		b = bits.RotateLeft32(b, 11) + (value ^ bits.RotateLeft32(addr, 16))
+		if isSwap(addr) {
+			if markers[i] != [3]uint32{count, a, b} {
+				return fmt.Errorf("reference count or checksum mismatch at guest swap %d", i+1)
+			}
+			i++
+			count, a, b = 0, 0, 0
+		}
+	}
+	return nil
+}
+
 // Parse the binary stdout of either sst1-receive implementation off the kit.
 // The card commits a snapshot at presentation. CPU counters refer to the
 // corresponding swap write, which can run ahead through the posted FIFO.
-func reportGuest(in io.Reader, out io.Writer) error {
+func reportGuest(in io.Reader, out io.Writer, reference io.Reader, start int) error {
 	const bytes = sst1.GuestCounterCount * 4
 	const limit = sst1.MaxSwaps*bytes + 11 // decimal uint32 receipt and newline
 	raw, err := io.ReadAll(io.LimitReader(in, limit+1))
@@ -97,8 +132,14 @@ func reportGuest(in io.Reader, out io.Writer) error {
 		return fmt.Errorf("missing timed frames or wrong receipt")
 	}
 	const cpuPerMS = 125000
+	if reference != nil {
+		if err := checkReference(reference, start, markers); err != nil {
+			return err
+		}
+	}
 	return json.NewEncoder(out).Encode(map[string]any{
-		"setup_swaps": setup, "steady_frames": len(frames), "steady_writes": cur[31] - markers[0][0],
+		"reference_checked": reference != nil,
+		"setup_swaps":       setup, "steady_frames": len(frames), "steady_writes": cur[31] - markers[0][0],
 		"steady_instructions": instructions, "interval_cycles": intervals,
 		"fps": float64(len(frames)) * 470e6 / (float64(total) * 9), "dma_work": dmaWork(frames),
 		"cpu_mean_ms": float64(cpu) / (float64(len(frames)) * cpuPerMS), "cpu_peak_ms": float64(peakCPU) / cpuPerMS,

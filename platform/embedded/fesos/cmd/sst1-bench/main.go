@@ -82,6 +82,10 @@ func summarizeWork(samples []map[string]uint32, elapsed, idle string, clockKHz, 
 	return result
 }
 
+func isSwap(a uint32) bool {
+	return a < 0x400000 && a&1023 == 0x128 && (a&0x3c00 == 0 || a&0x400 != 0)
+}
+
 func split(data []byte, frames int) ([]int, error) {
 	if len(data)%12 != 0 {
 		return nil, fmt.Errorf("truncated capture")
@@ -89,7 +93,7 @@ func split(data []byte, frames int) ([]int, error) {
 	var ends []int
 	for i := 0; i < len(data); i += 12 {
 		a := binary.LittleEndian.Uint32(data[i:])
-		if a < 0x400000 && a&1023 == 0x128 && (a&0x3c00 == 0 || a&0x400 != 0) {
+		if isSwap(a) {
 			ends = append(ends, i+12)
 		}
 	}
@@ -114,8 +118,23 @@ func post(w io.Writer, b []byte) error {
 }
 
 func run(args []string) error {
-	if len(args) == 1 && args[0] == "guest" {
-		return reportGuest(os.Stdin, os.Stdout)
+	if len(args) > 0 && args[0] == "guest" {
+		if len(args) == 1 {
+			return reportGuest(os.Stdin, os.Stdout, nil, 0)
+		}
+		if len(args) != 3 {
+			return fmt.Errorf("usage: sst1-bench guest [REFERENCE.bar CHECKPOINT_SWAP] < receipt.bin")
+		}
+		start, err := strconv.Atoi(args[2])
+		if err != nil || start < 2 {
+			return fmt.Errorf("invalid checkpoint swap")
+		}
+		ref, err := os.Open(args[1])
+		if err != nil {
+			return err
+		}
+		defer ref.Close()
+		return reportGuest(os.Stdin, os.Stdout, bufio.NewReaderSize(ref, 128*1024), start)
 	}
 	dma := len(args) >= 3 && args[2] == "dma"
 	frames := defaultFrames
@@ -126,7 +145,7 @@ func run(args []string) error {
 		}
 		frames = n
 	} else if len(args) != 2 && !(len(args) == 3 && (args[2] == "profile" || dma)) {
-		return fmt.Errorf("usage: sst1-bench RECEIVER GENERATION [profile | dma [FRAMES]] < capture.bar\n       sst1-bench guest < receipt.bin")
+		return fmt.Errorf("usage: sst1-bench RECEIVER GENERATION [profile | dma [FRAMES]] < capture.bar\n       sst1-bench guest [REFERENCE.bar CHECKPOINT_SWAP] < receipt.bin")
 	}
 	const limit = 96 << 20
 	data, err := io.ReadAll(io.LimitReader(os.Stdin, limit+1))
