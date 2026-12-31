@@ -1095,6 +1095,10 @@ def validate_cpu(value: object, platform: str, device: str, err_cls=ValueError, 
                 uses_custom = True
     if has_helper and not has_scanout:
         raise err_cls(f"{ROUTINE_HDMI_HELPER} requires {ROUTINE_HDMI_SCANOUT} on another slot")
+    if perf1.get("scanout_role") == "presenter" and (has_scanout or has_helper):
+        raise err_cls(
+            f"perf1 scanout_role presenter cannot be combined with {ROUTINE_HDMI_SCANOUT} or {ROUTINE_HDMI_HELPER}"
+        )
 
     if uses_custom and "binary" not in cpu:
         raise err_cls("cpu.binary is required when any slot uses a custom: routine")
@@ -1130,6 +1134,14 @@ def validate_cpu(value: object, platform: str, device: str, err_cls=ValueError, 
                     raise err_cls(f"invalid cpu.binary.jit_exec_slots entry {es!r}")
                 if es in seen_exec:
                     raise err_cls(f"duplicate cpu.binary.jit_exec_slots entry {es!r}")
+                target_slot = slot_map[es]
+                target_routines = (
+                    [target_slot["routine"]]
+                    if target_slot["mode"] == "exclusive"
+                    else target_slot.get("routines", [])
+                )
+                if not any(_is_custom_routine(r) for r in target_routines):
+                    raise err_cls(f"cpu.binary.jit_exec_slots entry {es!r} must run a custom: routine")
                 seen_exec.add(es)
         elif "jit_exec_slots" in b and b["jit_exec_slots"]:
             raise err_cls("cpu.binary.jit_exec_slots is forbidden when jit_bytes == 0")

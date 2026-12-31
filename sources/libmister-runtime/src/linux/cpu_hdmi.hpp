@@ -3,12 +3,15 @@
 
 #include "libmister-runtime/runtime.h"
 #include "linux/appcore_host.hpp"
+#include "native/ata_disk.hpp"
+#include "native/media_data.hpp"
 
 #include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -59,6 +62,13 @@ public:
 	{
 		(void)crop_960;
 		return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
+	}
+	virtual Error DuplicateCaptureWindow(int* fd, std::uint64_t* offset_bytes, std::uint64_t* view_bytes)
+	{
+		(void)fd;
+		(void)offset_bytes;
+		(void)view_bytes;
+		return {ErrorCode::unsupported_interface, "CPU HDMI capture window unsupported", "capture"};
 	}
 	virtual CpuHdmiPicture Picture() { return {}; }
 	virtual std::uint32_t RefreshHz() const { return 60u; }
@@ -344,10 +354,55 @@ CpuHdmiSlotPolicy ResolveLinuxCpuHdmiSlotPolicy(const CoreDescriptor& descriptor
 
 // Manages non-HDMI DE25 App Core slot worker threads (eff0, perf0, perf1)
 // running exclusive or cooperative pipeline loops for built-in routines.
+// Returns true iff the descriptor targets de25_nano format 6 and assigns at
+// least one active CPU slot to a custom: app-core routine.
+bool HasCustomAppCoreRoutines(const CoreDescriptor& descriptor);
+
 class LinuxAppCoreSlotSession {
 public:
 	static constexpr std::uint32_t kChordReturn = 1u << 0;
 	static constexpr std::uint32_t kChordOverlay = 1u << 1;
+
+	struct PreparedMediaUnit {
+		enum class Kind : std::uint8_t { fd, memory_ro, durable_record, ata_delta };
+
+		std::uint32_t unit = 0;
+		Kind kind = Kind::fd;
+		int fd = -1;
+		std::uint64_t size = 0;
+		std::uint64_t max_bytes = 0;
+		bool writable = false;
+		bool dirty = false;
+		std::vector<unsigned char> base_bytes;
+		std::vector<unsigned char> buffer;
+		std::unique_ptr<native::MediaDataFile> durable_file;
+		native::MediaDiskRecord durable_record;
+		native::MediaDataLayout durable_layout = native::MediaDataLayout::atari_st;
+		std::unique_ptr<native::AtaBaseImage> ata_base;
+		std::unique_ptr<native::AtaDeltaFile> ata_delta_file;
+		native::AtaDiskDelta ata_delta;
+		native::MediaDataIdentity ata_identity;
+		std::map<std::uint32_t, std::vector<unsigned char>> ata_dirty_chunks;
+
+		PreparedMediaUnit() = default;
+		~PreparedMediaUnit();
+		PreparedMediaUnit(const PreparedMediaUnit&) = delete;
+		PreparedMediaUnit& operator=(const PreparedMediaUnit&) = delete;
+		PreparedMediaUnit(PreparedMediaUnit&& other) noexcept;
+		PreparedMediaUnit& operator=(PreparedMediaUnit&& other) noexcept;
+	};
+
+	static Error PrepareReadOnlyMediaUnit(std::uint32_t unit, const std::string& path,
+		std::uint64_t expected_size, const std::string& expected_sha256,
+		PreparedMediaUnit* out);
+	static Error PrepareLibraryMediaUnit(const CoreDescriptor& descriptor,
+		std::uint32_t unit, const std::string& path, std::uint32_t size,
+		const std::string& data_root, const MediaDataBinding& binding,
+		PreparedMediaUnit* out);
+	static Error PrepareAtaMediaUnit(const std::string& core_id,
+		const std::string& game_id, std::uint32_t unit, const AtaDiskImage& disk,
+		PreparedMediaUnit* out);
+	static Error RefreshPreparedMediaUnit(PreparedMediaUnit* prepared);
 
 	struct InputSnapshot {
 		std::uint64_t seq = 0;
@@ -355,6 +410,7 @@ public:
 		std::uint32_t chord_flags = 0;
 		std::uint32_t pad_count = 0;
 		std::array<std::uint32_t, 4> pad_buttons{};
+		std::array<std::array<std::int16_t, 6>, 4> pad_axes{};
 		std::array<std::uint8_t, 8> kbd_hid{};
 	};
 
@@ -377,11 +433,40 @@ public:
 	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots);
 	void Start(const CoreDescriptor& descriptor, const std::vector<std::uint8_t>& appcore_elf);
 	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
-		const std::vector<std::uint8_t>& appcore_elf);
+		const std::vector<std::uint8_t>& appcore_elf,
+		std::unique_ptr<CpuHdmiBackend> presenter_backend = nullptr);
+	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
+		const std::vector<std::uint8_t>& appcore_elf,
+		std::unique_ptr<CpuHdmiBackend> presenter_backend,
+		std::vector<PreparedMediaUnit> initial_media);
 	void Stop();
 
+	// Phase 3 custom perf1 presenter surface (unspoofable host-only scanout).
+	bool HasCustomPresenter() const { return has_custom_presenter_.load(std::memory_order_acquire); }
+	Error DupOverlayFd(int* fd) const;
+	Error OverlayBackSlot(std::uint8_t* slot) const;
+	Error PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info);
+	void SetOverlayVisible(bool visible);
+	Error QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result);
+	linux_os::AppCoreHostProcess* StartCustomPresenterForTest(
+		std::unique_ptr<CpuHdmiBackend> presenter_backend,
+		linux_os::AppCoreHostTestCase test_case,
+		std::vector<PreparedMediaUnit> initial_media = {});
+	bool InitMediaArenaForTest(std::size_t bytes);
+	std::uint8_t* SharedArenaForTest() const { return shared_parent_map_; }
+
+	Error BindMediaUnit(std::uint32_t unit, const std::string& path, bool writable, std::uint64_t max_bytes = 0);
+	Error InstallPreparedMediaUnit(PreparedMediaUnit&& unit);
+	Error FlushMediaUnit(std::uint32_t unit);
+	Error FlushMediaUnits();
+	void ReportDurableMedia(std::vector<MediaUnitCapability>* units) const;
+	void CloseAllMediaUnits();
+	void UnbindMediaUnit(std::uint32_t unit);
+	int ServiceMediaRingOnce();
+
 	void PushUsbKeyboard(const std::array<std::uint8_t, 8>& report);
-	void PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons);
+	void PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons,
+		const std::array<std::int16_t, 6>* axes = nullptr);
 	void ArmInputChords(bool armed);
 	void NotifyWork();
 
@@ -394,6 +479,8 @@ private:
 		Kind kind = Kind::arm;
 		std::uint32_t pad_index = 0;
 		std::uint32_t buttons = 0;
+		bool has_axes = false;
+		std::array<std::int16_t, 6> axes{};
 		std::array<std::uint8_t, 8> report{};
 	};
 
@@ -412,6 +499,14 @@ private:
 	void RunSlot(SlotWorker* slot);
 	bool StepRoutine(const std::string& routine);
 	bool StepUsbInput();
+	void PublishInputSnapshotLocked();
+	void RunMediaLoop();
+	Error FlushUnitLocked(PreparedMediaUnit& unit);
+	void CloseAllMediaUnitsLocked();
+	void RunPresenterLoop();
+	void UpdatePresenterViewportLocked();
+	void CleanupPresenterAndJITLocked();
+	void FulfillPresenterFrameCapture(FrameCaptureSource source, CapturedFrame* out);
 
 	mutable std::mutex mu_;
 	std::condition_variable cv_;
@@ -422,6 +517,48 @@ private:
 	InputSnapshot snapshot_;
 	std::vector<std::unique_ptr<SlotWorker>> slots_;
 	std::vector<std::unique_ptr<linux_os::AppCoreHostProcess>> custom_hosts_;
+
+	// Phase 3 session-wide inter-slot shared arena memfd (shared across all custom workers).
+	int shared_memfd_ = -1;
+	std::uint8_t* shared_parent_map_ = nullptr;
+	std::size_t shared_bytes_ = 0;
+
+	// Production MediaRing service thread & bound host media units.
+	mutable std::mutex media_mu_;
+	std::condition_variable media_cv_;
+	std::atomic<bool> media_stop_{false};
+	std::thread media_thread_;
+	std::map<std::uint32_t, PreparedMediaUnit> media_units_;
+
+	// Phase 3 session-wide dual-alias JIT backing memfd (zeroed on Stop).
+	int jit_memfd_ = -1;
+	std::uint8_t* jit_parent_map_ = nullptr;
+	std::size_t jit_bytes_ = 0;
+
+	// Phase 3 custom perf1 presenter state (host owns hardware scanout exclusively).
+	std::atomic<bool> has_custom_presenter_{false};
+	mutable std::mutex presenter_mu_;
+	std::unique_ptr<CpuHdmiBackend> presenter_backend_;
+	CpuHdmiMapping presenter_mapping_;
+	linux_os::AppCoreHostProcess* presenter_host_ = nullptr;
+	int presenter_slots_fd_ = -1;
+	std::uint8_t* presenter_slots_map_ = nullptr;
+	int presenter_overlay_fd_ = -1;
+	std::uint8_t* presenter_overlay_map_ = nullptr;
+	std::unique_ptr<std::uint32_t[]> presenter_overlay_bufs_[3];
+	CpuHdmiOverlayView presenter_overlay_views_[3];
+	int presenter_front_ov_idx_ = -1;
+	bool presenter_overlay_visible_ = false;
+	std::uint8_t presenter_ov_front_slot_ = 0;
+	std::uint8_t presenter_hw_front_slot_ = 0;
+	std::uint8_t presenter_last_raw_slot_ = 0;
+	bool presenter_has_raw_ = false;
+	bool presenter_last_cropped_ = false;
+	bool presenter_crop_allowed_ = true;
+	std::uint32_t presenter_disp_seq_ = 0;
+	std::thread presenter_thread_;
+	std::atomic<bool> presenter_stop_{false};
+	std::unique_ptr<CpuHdmiScaler, void (*)(CpuHdmiScaler*)> presenter_scaler_{nullptr, [](CpuHdmiScaler*){}};
 };
 
 class CpuHdmiWorker {

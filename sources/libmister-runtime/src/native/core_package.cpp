@@ -820,10 +820,32 @@ static Error ParseCpu(const toml::table& root, const CoreTarget& target,
 	}
 	if (has_helper && !has_scanout)
 		return Invalid("fes.routine.hdmi_helper requires fes.routine.hdmi_scanout on another slot");
+	if (resolved.perf1.scanout_role == "presenter" && (has_scanout || has_helper))
+		return Invalid("perf1 scanout_role presenter cannot be combined with fes.routine.hdmi_scanout or fes.routine.hdmi_helper");
 	if (uses_custom && !out.has_binary)
 		return Invalid("cpu.binary required when any slot uses custom:");
 	if (!uses_custom && out.has_binary)
 		return Invalid("cpu.binary forbidden when no slot uses custom:");
+	if (out.has_binary) {
+		for (const auto& es : out.binary.jit_exec_slots) {
+			const CoreCpuSlot* target = nullptr;
+			for (const auto& entry : all) {
+				if (es == entry.first) { target = entry.second; break; }
+			}
+			bool has_custom = false;
+			if (target != nullptr) {
+				if (target->mode == "exclusive") {
+					has_custom = IsCustomAppCoreRoutine(target->routine);
+				} else if (target->mode == "pipeline") {
+					for (const auto& r : target->routines) {
+						if (IsCustomAppCoreRoutine(r)) { has_custom = true; break; }
+					}
+				}
+			}
+			if (!has_custom)
+				return Invalid("cpu.binary.jit_exec_slots entry must run a custom: routine");
+		}
+	}
 	if (Field(*table, "fpga_coupling") != nullptr) {
 		const toml::table* ft = nullptr;
 		if (!(error = TableField(*table, "fpga_coupling", &ft)).ok()) return error;

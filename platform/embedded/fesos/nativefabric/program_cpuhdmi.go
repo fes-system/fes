@@ -23,17 +23,18 @@ import (
 )
 
 type programCpuHdmi struct {
-	mu            sync.Mutex
-	worker        *cpuhdmi.Worker
-	slotSess      *smp.SlotSession
-	overlayBufs   [2][]uint32
-	overlaySlot   int
-	overlayMask   [cpuhdmi.OutHeight]uint8
-	hasOverlay    bool
-	lastView      cpuhdmi.OverlayView
-	lastRevision  uint64
-	hasLastConfig bool
-	lastConfig    cpuhdmi.Config
+	mu               sync.Mutex
+	worker           *cpuhdmi.Worker
+	slotSess         *smp.SlotSession
+	presenterAdapter *de25PresenterAdapter
+	overlayBufs      [2][]uint32
+	overlaySlot      int
+	overlayMask      [cpuhdmi.OutHeight]uint8
+	hasOverlay       bool
+	lastView         cpuhdmi.OverlayView
+	lastRevision     uint64
+	hasLastConfig    bool
+	lastConfig       cpuhdmi.Config
 }
 
 func (s *ProgramService) activeCpuHdmiTarget(view ProgramServiceStatus, binding protocol.DevelopmentMediaBinding) (cps *protocol.CorePackageStatus, isPRShell bool, ok bool) {
@@ -318,6 +319,71 @@ func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiC
 	if desc.CPU != nil && desc.CPU.Binary != nil {
 		topo.ScratchBytes = uint64(desc.CPU.Binary.ScratchBytes)
 		topo.SharedBytes = uint64(desc.CPU.Binary.SharedBytes)
+		topo.JITBytes = uint64(desc.CPU.Binary.JITBytes)
+		for _, es := range desc.CPU.Binary.JITExecSlots {
+			switch es {
+			case "eff0":
+				topo.JITExecSlots[smp.SlotEff0] = true
+			case "perf0":
+				topo.JITExecSlots[smp.SlotPerf0] = true
+			case "perf1":
+				topo.JITExecSlots[smp.SlotPerf1] = true
+			}
+		}
+	}
+	var adapter *de25PresenterAdapter
+	if desc.CPU != nil && desc.CPU.Slots != nil && desc.CPU.Slots.Perf1 != nil &&
+		desc.CPU.Slots.Perf1.ScanoutRole == corepackage.ScanoutRolePresenter {
+		topo.Perf1ScanoutPresenter = true
+		if p.window != nil && p.loader != nil && p.loader.boot != nil &&
+			p.loader.boot.readerMemoryRegion != nil &&
+			uint64(len(p.loader.boot.readerMemoryRegion.Bytes)) >= uint64(cg.FesDe25ScanoutAllocationBytes) &&
+			p.loader.boot.menuMemory.ArenaBytes >= uint64(cg.FesDe25ScanoutAllocationBytes) &&
+			p.loader.boot.menuMemory.BusBase != 0 && p.computer != nil {
+			scanBytes := p.loader.boot.readerMemoryRegion.Bytes[:cg.FesDe25ScanoutAllocationBytes]
+			topo.PresenterScanoutSlots[0] = uintptr(unsafe.Pointer(&scanBytes[0]))
+			topo.PresenterScanoutSlots[1] = uintptr(unsafe.Pointer(&scanBytes[cpuhdmi.ScanoutSlotBytes]))
+			if capSlice, capErr := p.window.GrantSlice(cpuhdmi.CaptureWindowOffset, cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes); capErr == nil {
+				for i := 0; i < cpuhdmi.CaptureSlotCount; i++ {
+					topo.PresenterCaptureSlots[i] = uintptr(unsafe.Pointer(&capSlice[i*cpuhdmi.CaptureSlotBytes]))
+				}
+			}
+			if cpu, ok := p.loader.boot.cpu.(CPUTransport); ok {
+				if view := sViewFromService(p); view.Identity.BuildID != "" {
+					if buildID, err := BuildWords(view.Identity.BuildID); err == nil {
+						scanBase := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25ScanoutPeripheralOffset)
+						nowFn, yieldFn, timeout, maxPolls := p.scanoutLimits()
+						var orderFn func()
+						if p.loader.boot.readerMemoryRegion.OrderFrameStores != nil {
+							rawOrder := p.loader.boot.readerMemoryRegion.OrderFrameStores
+							orderFn = func() { _ = rawOrder() }
+						}
+						cand := &de25PresenterAdapter{
+							comp:   p.computer.SessionDisplay(),
+							order:  orderFn,
+							limits: p.limits,
+							scanCfg: scanout.SessionScanoutConfig{
+								IO:          scanoutCPUIO{cpu: cpu, base: scanBase},
+								BuildID:     buildID,
+								GrantBase:   uint64(p.loader.boot.menuMemory.BusBase),
+								GrantSpan:   cg.FesDe25ScanoutAllocationBytes,
+								Generation:  view.Generation,
+								OrderStores: orderFn,
+								Now:         nowFn,
+								Yield:       yieldFn,
+								Timeout:     timeout,
+								MaxPolls:    maxPolls,
+								Output:      &scanout.HDMIOutput,
+							},
+						}
+						if err := cand.Open(); err == nil {
+							adapter = cand
+							topo.PresenterBackend = adapter
+						}
+					}
+				}
+			}
+		}
 	}
 	if desc.CPU != nil && desc.CPU.FPGACoupling != nil {
 		topo.MMIOCore64K = desc.CPU.FPGACoupling.MMIOAperture == corepackage.MMIOApertureCore64K
@@ -329,7 +395,129 @@ func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiC
 	sess, err := p.workerPool.AcquireSlotSession(topo)
 	if err == nil {
 		p.cpuHdmi.slotSess = sess
+		p.cpuHdmi.presenterAdapter = adapter
+	} else if adapter != nil {
+		adapter.Close()
 	}
+}
+
+type de25PresenterAdapter struct {
+	comp                sessionDisplayEndpoint
+	scanSess            *scanout.SessionScanout
+	scanCfg             scanout.SessionScanoutConfig
+	order               func()
+	limits              computer.Limits
+	enabledDisplay      bool
+	presenterSuppressed bool
+}
+
+func (a *de25PresenterAdapter) opCtx() (context.Context, context.CancelFunc) {
+	to := a.limits.Timeout
+	if to <= 0 {
+		to = time.Second
+	}
+	return context.WithTimeout(context.Background(), to)
+}
+
+func (a *de25PresenterAdapter) Open() error {
+	ctx, cancel := a.opCtx()
+	defer cancel()
+	if a.comp != nil {
+		info, err := a.comp.ReadSessionDisplayInfo(ctx)
+		if err != nil {
+			return err
+		}
+		if info.Faulted {
+			return errors.New("presenter scanout: session display faulted")
+		}
+		if !info.Configured {
+			if err := a.comp.ConfigureSessionDisplay(ctx); err != nil {
+				return err
+			}
+		}
+		if !info.Enabled || info.Quiesced {
+			if err := a.comp.EnableSessionDisplay(ctx); err != nil {
+				return err
+			}
+			a.enabledDisplay = true
+		}
+	}
+	sess, err := scanout.OpenSessionScanout(a.scanCfg)
+	if err != nil {
+		a.Close()
+		return err
+	}
+	a.scanSess = sess
+	if a.comp != nil {
+		if err := a.comp.SetSessionDisplayPresenterSuppressed(ctx, true); err != nil {
+			a.Close()
+			return err
+		}
+		a.presenterSuppressed = true
+	}
+	return nil
+}
+
+func (a *de25PresenterAdapter) Close() {
+	if a.presenterSuppressed && a.comp != nil {
+		a.presenterSuppressed = false
+		ctx, cancel := a.opCtx()
+		_ = a.comp.SetSessionDisplayPresenterSuppressed(ctx, false)
+		cancel()
+	}
+	if a.scanSess != nil {
+		ctx, cancel := a.opCtx()
+		_ = a.scanSess.Stop(ctx)
+		cancel()
+		a.scanSess = nil
+	}
+	if a.enabledDisplay && a.comp != nil {
+		a.enabledDisplay = false
+		ctx, cancel := a.opCtx()
+		_, _ = a.comp.QuiesceSessionDisplay(ctx)
+		cancel()
+	}
+}
+
+func (a *de25PresenterAdapter) BackSlot() (uint8, error) {
+	if a.scanSess == nil {
+		return 0, errors.New("presenter scanout closed")
+	}
+	return a.scanSess.BackSlot(), nil
+}
+
+func (a *de25PresenterAdapter) PublishScanoutSlot(slot uint8) (uint32, error) {
+	if a.scanSess == nil {
+		return 0, errors.New("presenter scanout closed")
+	}
+	ctx, cancel := a.opCtx()
+	defer cancel()
+	info, err := a.scanSess.Publish(ctx, slot)
+	if err != nil {
+		return 0, err
+	}
+	return info.DisplayedSequence, nil
+}
+
+func (a *de25PresenterAdapter) SetScanoutCrop(crop960 bool) error {
+	if a.comp == nil {
+		return nil
+	}
+	ctx, cancel := a.opCtx()
+	defer cancel()
+	return a.comp.SetSessionDisplayScanoutCrop(ctx, crop960)
+}
+
+func (a *de25PresenterAdapter) OrderStores() {
+	if a.order != nil {
+		a.order()
+	}
+}
+
+func sViewFromService(p *programService) ProgramServiceStatus {
+	p.viewMu.Lock()
+	defer p.viewMu.Unlock()
+	return p.view
 }
 
 func (p *programService) feedAppCoreKeyboard(rep [8]byte) {
@@ -488,6 +676,8 @@ func (p *programService) stopCpuHdmi(ctx context.Context) error {
 	p.cpuHdmi.worker = nil
 	sess := p.cpuHdmi.slotSess
 	p.cpuHdmi.slotSess = nil
+	presAdapter := p.cpuHdmi.presenterAdapter
+	p.cpuHdmi.presenterAdapter = nil
 	p.cpuHdmi.forgetOverlayLocked()
 	p.cpuHdmi.hasLastConfig = false
 	bufs := p.cpuHdmi.overlayBufs
@@ -496,8 +686,14 @@ func (p *programService) stopCpuHdmi(ctx context.Context) error {
 
 	if sess != nil {
 		if err := sess.Stop(); err != nil {
+			if presAdapter != nil {
+				presAdapter.Close()
+			}
 			return err
 		}
+	}
+	if presAdapter != nil {
+		presAdapter.Close()
 	}
 
 	for _, b := range bufs {

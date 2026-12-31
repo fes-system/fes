@@ -56,6 +56,9 @@ func TestAppCoreStructOffsets(t *testing.T) {
 		{"entryOnIRQ", unsafe.Offsetof(c.entryOnIRQ), 0x4c8},
 		{"el1Callee", unsafe.Offsetof(c.el1Callee), 0x508},
 		{"stopPagePtr", unsafe.Offsetof(c.stopPagePtr), 0x568},
+		{"isPresenter", unsafe.Offsetof(c.isPresenter), 0x570},
+		{"svcPresents", unsafe.Offsetof(c.svcPresents), 0x578},
+		{"presenterMBAddr", unsafe.Offsetof(c.presenterMBAddr), 0x580},
 	}
 	for _, tc := range ctrlChecks {
 		if tc.got != tc.want {
@@ -102,6 +105,17 @@ func TestAppCoreStructOffsets(t *testing.T) {
 		unsafe.Offsetof(pmb.helperMBAddr) != 0x20 || unsafe.Offsetof(pmb.opKind) != 0x28 ||
 		unsafe.Offsetof(pmb.doneSeq) != 0x40 || unsafe.Offsetof(pmb.result) != 0x48 {
 		t.Fatalf("CpuHdmiPrimaryMailbox layout mismatch")
+	}
+
+	var prmb AppPresenterMailbox
+	if unsafe.Offsetof(prmb.reqSeq) != 0x00 || unsafe.Offsetof(prmb.doneSeq) != 0x08 ||
+		unsafe.Offsetof(prmb.slotIndex) != 0x10 || unsafe.Offsetof(prmb.crop960) != 0x18 ||
+		unsafe.Offsetof(prmb.backSlot) != 0x20 || unsafe.Offsetof(prmb.cropAllowed) != 0x28 ||
+		unsafe.Offsetof(prmb.overlayActive) != 0x30 || unsafe.Offsetof(prmb.result) != 0x38 ||
+		unsafe.Offsetof(prmb.l2TableAddr) != 0x40 || unsafe.Offsetof(prmb.slotL2Desc) != 0x48 ||
+		unsafe.Offsetof(prmb.hwScanoutSlots) != 0x68 || unsafe.Offsetof(prmb.stagingAddr) != 0x78 ||
+		unsafe.Offsetof(prmb.compArgs) != 0x80 || unsafe.Offsetof(prmb.didComposite) != 0xc8 {
+		t.Fatalf("AppPresenterMailbox layout mismatch")
 	}
 }
 
@@ -347,4 +361,132 @@ func TestSlotSessionDefaultAndSingleHDMIAndLeaseSkip(t *testing.T) {
 		t.Fatalf("Shutdown: %v", err)
 	}
 	b.wg.Wait()
+}
+
+type fakeHostPresenterBackend struct {
+	back uint8
+	seq  uint32
+}
+
+func (b *fakeHostPresenterBackend) BackSlot() (uint8, error) { return b.back, nil }
+func (b *fakeHostPresenterBackend) PublishScanoutSlot(slot uint8) (uint32, error) {
+	b.back = slot ^ 1
+	b.seq++
+	return b.seq, nil
+}
+func (b *fakeHostPresenterBackend) SetScanoutCrop(bool) error { return nil }
+func (b *fakeHostPresenterBackend) OrderStores()              {}
+
+func TestCustomPresenterOverlayAndCapture(t *testing.T) {
+	k := KernelCpuHdmiCompositeFullFrame()
+	b := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(k.Entry): k,
+	})
+	pool, err := NewPool(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = pool.Shutdown()
+		b.wg.Wait()
+	}()
+	if n, err := pool.Start(DE25NanoTargets(0)); err != nil || n != 3 {
+		t.Fatalf("Start=(%d, %v)", n, err)
+	}
+
+	slot0 := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	slot1 := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	ovBuf := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	for i := range slot0 {
+		slot0[i] = 0x00102030
+	}
+	ovBuf[0] = 0xFF0000FF // opaque blue at (0,0)
+	ovBuf[CpuHdmiOutWidth+CpuHdmiPictureLeft+5] = 0x80800000
+	pinSlice(t, slot0)
+	pinSlice(t, slot1)
+	pinSlice(t, ovBuf)
+
+	pres := &fakeHostPresenterBackend{back: 1}
+	sess := &SlotSession{
+		pool:              pool,
+		isPresenter:       true,
+		presenterBackend:  pres,
+		presenterSlots:    [2]uintptr{uintptr(unsafe.Pointer(&slot0[0])), uintptr(unsafe.Pointer(&slot1[0]))},
+		presenterDispSlot: 0,
+		presenterDispSeq:  1,
+		presenterCropOK:   true,
+	}
+	appPresenterMB = AppPresenterMailbox{
+		stagingAddr: uint64(uintptr(unsafe.Pointer(&appPresenterStagingSlice()[0]))),
+	}
+	appPresenterMB.backSlot.Store(1)
+
+	ov := &AppPresenterOverlay{
+		Pixels:         uintptr(unsafe.Pointer(&ovBuf[0])),
+		StrideWords:    CpuHdmiOutWidth,
+		LeftNonEmpty:   true,
+		CenterNonEmpty: true,
+		Focused:        true,
+		PictureWidth:   CpuHdmiOutWidth,
+		PictureHeight:  CpuHdmiOutHeight,
+	}
+	ov.RowCenterNonEmpty[1] = 1
+	if err := sess.SetPresenterOverlay(ov); err != nil {
+		t.Fatalf("SetPresenterOverlay: %v", err)
+	}
+
+	raw, err := sess.CapturePresenterFrame("raw")
+	if err != nil {
+		t.Fatalf("CapturePresenterFrame(raw): %v", err)
+	}
+	disp, err := sess.CapturePresenterFrame("display")
+	if err != nil {
+		t.Fatalf("CapturePresenterFrame(display): %v", err)
+	}
+	wantBlend := compositeOverlayPixelScalar(0x00102030, 0x80800000)
+	off165 := (CpuHdmiOutWidth + CpuHdmiPictureLeft + 5) * 3
+	if raw.RGB24[0] != 0x10 || raw.RGB24[1] != 0x20 || raw.RGB24[2] != 0x30 ||
+		raw.RGB24[off165+0] != 0x10 || raw.RGB24[off165+1] != 0x20 || raw.RGB24[off165+2] != 0x30 {
+		t.Fatalf("raw leaked overlay: raw0=(%x,%x,%x) raw165=(%x,%x,%x)",
+			raw.RGB24[0], raw.RGB24[1], raw.RGB24[2],
+			raw.RGB24[off165+0], raw.RGB24[off165+1], raw.RGB24[off165+2])
+	}
+	if disp.RGB24[0] != 0x00 || disp.RGB24[1] != 0x00 || disp.RGB24[2] != 0xFF ||
+		disp.RGB24[off165+0] != byte(wantBlend>>16) ||
+		disp.RGB24[off165+1] != byte(wantBlend>>8) ||
+		disp.RGB24[off165+2] != byte(wantBlend) {
+		t.Fatalf("display composite mismatch: disp0=(%x,%x,%x) disp165=(%x,%x,%x) want=%#x",
+			disp.RGB24[0], disp.RGB24[1], disp.RGB24[2],
+			disp.RGB24[off165+0], disp.RGB24[off165+1], disp.RGB24[off165+2], wantBlend)
+	}
+
+	// Capture slot fallback takes priority for source="raw" when committed.
+	capSlot := make([]byte, appCaptureSlotBytes)
+	capWords := unsafe.Slice((*uint32)(unsafe.Pointer(&capSlot[0])), appCaptureSlotBytes/4)
+	capWords[0] = 0x00AABBCC // BGRX -> RGB (0xAA,0xBB,0xCC)
+	capWords[presenterCapTrailerOff/4+0] = 7
+	capWords[presenterCapTrailerOff/4+1] = (1 << 16) | 1 // 1x1
+	capWords[presenterCapTrailerOff/4+4] = presenterCapMagicBGRX
+	pinSlice(t, capSlot)
+	sess.presenterCaptures[0] = uintptr(unsafe.Pointer(&capSlot[0]))
+	rawCap, err := sess.CapturePresenterFrame("raw")
+	if err != nil {
+		t.Fatalf("CapturePresenterFrame(raw cap): %v", err)
+	}
+	if rawCap.Width != 1 || rawCap.Height != 1 || rawCap.CaptureFormat != "fvc1" ||
+		rawCap.Sequence != 7 || rawCap.RGB24[0] != 0xAA || rawCap.RGB24[1] != 0xBB || rawCap.RGB24[2] != 0xCC {
+		t.Fatalf("unexpected raw capture slot frame: %+v", rawCap)
+	}
+
+	// Verify Stop() zeroes jitBacking and bumps JITTeardownCount().
+	td0 := JITTeardownCount()
+	jb := make([]byte, 4096)
+	jb[0] = 0xAA
+	sess.jitBacking = jb
+	if err := sess.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if JITTeardownCount() != td0+1 || jb[0] != 0 {
+		t.Fatalf("JIT teardown failed: count=%d want=%d jb[0]=%#x", JITTeardownCount(), td0+1, jb[0])
+	}
 }

@@ -291,6 +291,22 @@ func slotHasRoutine(s CPUSlotDescriptor, routine string) bool {
 	}
 }
 
+func slotHasCustomRoutine(s CPUSlotDescriptor) bool {
+	switch s.Mode {
+	case CPUSlotModeExclusive:
+		return IsCustomRoutine(s.Routine)
+	case CPUSlotModePipeline:
+		for _, r := range s.Routines {
+			if IsCustomRoutine(r) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
 func isAllowedRoutine(r string) bool {
 	return validBuiltinRoutines[r] || IsCustomRoutine(r)
 }
@@ -372,6 +388,9 @@ func validateCPUDeclaration(d Descriptor) error {
 	if hasHelper && !hasScanout {
 		return errors.New("core package: fes.routine.hdmi_helper requires fes.routine.hdmi_scanout on another slot")
 	}
+	if resolved.Perf1.ScanoutRole == ScanoutRolePresenter && (hasScanout || hasHelper) {
+		return errors.New("core package: perf1 scanout_role presenter cannot be combined with fes.routine.hdmi_scanout or fes.routine.hdmi_helper")
+	}
 
 	if usesCustom && d.CPU.Binary == nil {
 		return errors.New("core package: cpu.binary is required when any slot uses a custom: routine")
@@ -382,6 +401,12 @@ func validateCPUDeclaration(d Descriptor) error {
 	if d.CPU.Binary != nil {
 		if err := validateCPUBinary(*d.CPU.Binary); err != nil {
 			return err
+		}
+		for _, es := range d.CPU.Binary.JITExecSlots {
+			slot, ok := resolved.slotByName(es)
+			if !ok || !slotHasCustomRoutine(slot) {
+				return fmt.Errorf("core package: cpu.binary.jit_exec_slots entry %q must run a custom: routine", es)
+			}
 		}
 	}
 	if d.CPU.FPGACoupling != nil {
