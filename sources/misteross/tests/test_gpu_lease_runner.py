@@ -19,6 +19,25 @@ from scripts.functional_execution import AuditedRoots, source_roots_for_producer
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _assert_process_terminated(testcase: unittest.TestCase, pid: int) -> None:
+    """Assert pid no longer exists or is already terminated (zombie 'Z'/'X')."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return
+    try:
+        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return
+    fields = stat_text[stat_text.rfind(")") + 2:].split()
+    if len(fields) >= 2 and fields[0] in ("Z", "X"):
+        # Reparented child was killed; an ancestor subreaper has not reaped it yet.
+        return
+    state = fields[0] if fields else "?"
+    ppid = fields[1] if len(fields) >= 2 else "?"
+    testcase.fail(f"pid {pid} is still alive after timeout cancellation (state={state!r}, ppid={ppid})")
+
+
 def narrowed_source_events(route, directory):
     """Run an audited route inside the menu package's narrowed source closure.
 
@@ -200,8 +219,7 @@ class PerInvocationGpuLeaseTests(unittest.TestCase):
                 )
         self.assertTrue(child_pid_file.is_file(), "route did not start before the total deadline")
         child_pid = int(child_pid_file.read_text(encoding="utf-8"))
-        with self.assertRaises(ProcessLookupError):
-            os.kill(child_pid, 0)
+        _assert_process_terminated(self, child_pid)
 
     def test_real_gpu_run_wrapper_handles_short_routes_and_rejects_fallback(self):
         def run_real_route(**extra):
@@ -569,8 +587,7 @@ class PhaseLeaseRouteTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 15)
         self.assertEqual(result.returncode, 124, result.stdout)
         child_pid = int(child_pid_file.read_text(encoding="utf-8"))
-        with self.assertRaises(ProcessLookupError):
-            os.kill(child_pid, 0)
+        _assert_process_terminated(self, child_pid)
         self.assertEqual(self.status()["gpus"][0]["state"], "free")
 
     def test_phase_route_crash_releases_its_gpu(self):
