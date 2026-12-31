@@ -20,6 +20,8 @@ module fes_ia32 (
     output logic [23:0] bar_addr,
     output logic [31:0] bar_data,
     input logic bar_ready,
+    output logic bar_read,
+    input logic bar_done,
     input logic [31:0] bar_status,
     output logic [31:0] pc,
     output logic [7:0] fault,
@@ -66,14 +68,14 @@ module fes_ia32 (
     fes_ia32_decode decoder (
         .clk,.reset,.start(state == DECODE),.bytes,.done(decoded),.result(entry_op)
     );
-    logic cache_start, cache_write, cache_done;
+    logic cache_start, cache_write, cache_done, cancel;
     logic [31:0] address;
     logic [63:0] wdata, rdata, loaded, store_data;
     width_t size;
     logic [7:0] error;
     fes_ia32_cache cache (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
-        .start(cache_start && error == 0),.write(cache_write),.width(size),
+        .start(cache_start),.write(cache_write),.width(size),.cancel,
         .address(address[24:0]),.wdata,.done(cache_done),.missed(memory_miss),
         .rdata,.line,.request,.store,.block,.payload,.ack,.reply
     );
@@ -153,16 +155,27 @@ module fes_ia32 (
     wire execute = (state == ISSUE && valid && !pause) || state == EXECUTE;
     assign posted = state == POST;
 
-    logic read_device;
-    logic [31:0] device_word;
-    wire [63:0] fetched_word = read_device ? {32'd0,device_word} : rdata;
+    // Speculatively read the tag and data RAMs. Check the registered
+    // effective address in parallel with that read. A cancelled lookup
+    // cannot modify data, mark a line dirty or issue a miss transaction.
+    logic checking, checked_write;
+    logic [31:0] checked;
+    width_t checked_size;
+    wire [31:0] past = checked + (32'd1 << checked_size);
+    wire device = checking && checked[31:24] == 8'hd0 && (state == LOAD || state == WRITE);
+    wire timer = checking && checked == {7'd0,clock_addr} && state == LOAD;
+    wire bad_device = device && (checked[1:0] != 0 || (!checked_write && checked[23:0] != 0));
+    wire protected_write = checked_write &&
+        ((checked[24:0] < text_hi && past > {7'b0,text_lo}) ||
+         (checked < {7'd0,clock_addr}+4 && past > {7'd0,clock_addr}));
+    wire bad_memory = checked[31:25] != 0 || past > 32'h02000000 || protected_write;
+    assign cancel = checking && (device || timer || bad_memory);
+    wire [63:0] fetched_word = bar_read ? {32'd0,bar_status} : timer ? {32'd0,clock_value} : rdata;
+    wire load_ready = cache_done || (timer && checking) || (bar_read && bar_done);
     wire moving = u.op == MOV || u.op == MOVSX || u.op == MOVZX;
     logic do_store, read_data, advance_string;
     wire executable = pc[31:25] == 0 && pc[24:0] >= text_lo && pc[24:0] < text_hi;
     wire valid_instruction = executable && |u.len && successor <= {7'd0,text_hi};
-    wire [31:0] past = address + (32'd1 << size);
-    wire device = address[31:24] == 8'hd0;
-    wire timer = address == {7'd0,clock_addr};
 
     always_comb begin
         next = state;
@@ -202,7 +215,7 @@ module fes_ia32 (
                 if (!executable) error = 1;
                 address = {pc[31:5],5'd0};
                 size = DWORD;
-                cache_start = 1;
+                cache_start = executable;
                 next = FIRST;
             end
             FIRST: if (cache_done) next = pc[4:0] > 20 ? MORE : DECODE;
@@ -215,7 +228,7 @@ module fes_ia32 (
             DECODE: next = INSTALL;
             INSTALL: if (cache_done) next = DECODE;
                 else if (decoded) next = ISSUE;
-            LOAD: if (cache_done || read_device) begin
+            LOAD: if (load_ready) begin
                 next = EXECUTE;
                 if (moving) begin
                     result = move_value(u.op,u.width,fetched_word[31:0]);
@@ -236,7 +249,8 @@ module fes_ia32 (
             end
             CAPTURE_FP: next = SAVE_FP;
             SAVE_FP: begin wdata = store_data; do_store = 1; end
-            WRITE,POST: if (state == POST ? bar_ready : cache_done) begin
+            WRITE,POST: if (state == WRITE && device) next = POST;
+            else if (state == POST ? bar_ready : cache_done) begin
                 retire = 1;
                 if (u.op == CALL) begin jump = 1; target = branch_addr; end
                 if (string_op) begin
@@ -349,19 +363,16 @@ module fes_ia32 (
         end
         if (load_seg && segment_value != 0 && segment_value != data_selector) error = 8;
         if (do_store) begin
-            cache_start = !device;
+            cache_start = 1;
             cache_write = 1;
-            if (device && (address[1:0] != 0 || size != DWORD)) error = 4;
-            next = device ? POST : WRITE;
+            next = WRITE;
         end
-        if (read_data) begin
-            cache_start = !device && !timer;
-            if (device && (address[23:0] != 0 || size != DWORD)) error = 4;
-            if (timer && size != DWORD) error = 4;
+        if (read_data) cache_start = 1;
+        if (checking) begin
+            if (device || timer) begin
+                if (bad_device || checked_size != DWORD) error = 4;
+            end else if (bad_memory) error = 3;
         end
-        if (cache_start && (address[31:25] != 0 || past > 32'h02000000 ||
-            (cache_write && ((address[24:0] < text_hi && past > {7'b0,text_lo}) ||
-                             (address < {7'd0,clock_addr}+4 && past > {7'd0,clock_addr}))))) error = 3;
         if (retire) next = ISSUE;
         if (error != 0) begin
             retire = 0;
@@ -375,20 +386,25 @@ module fes_ia32 (
             state <= OFF;
             fault <= 0;
             sweep_index <= 0;
-            read_device <= 0;
+            checking <= 0;
+            bar_read <= 0;
         end else begin
             state <= next;
             if (state == SWEEP) sweep_index <= sweep_index + 1'b1;
             if (error != 0) fault <= error;
-            read_device <= read_data && (device || timer);
-            device_word <= device ? bar_status : clock_value;
+            checking <= cache_start;
+            if (checking && device && !checked_write && !bad_device && checked_size == DWORD) bar_read <= 1;
+            else if (bar_done) bar_read <= 0;
         end
+        checked <= address;
+        checked_write <= cache_write;
+        checked_size <= size;
         if (cache_done && state == FIRST) begin
             code_line <= line;
             bytes <= 96'(line >> {pc[4:0],3'b0});
         end
         if (cache_done && state == INSTALL) bytes <= 96'(window >> {pc[4:0],3'b0});
-        if (state == LOAD && (cache_done || read_device)) loaded <= fetched_word;
+        if (state == LOAD && load_ready) loaded <= fetched_word;
         if (state == CAPTURE_FP) store_data <= fp_store;
         if (do_store) begin
             bar_data <= wdata[31:0]; bar_addr <= address[23:0];

@@ -11,7 +11,8 @@ IA32 = (tuple(COMMON + "rtl/i386/fes_x87_" + unit + ".sv"
               for unit in ("pkg", "fast", "slow", "core", "round"))
         + ("sources/misteross/cores/fes-pcp5/rtl/pcp5_divide.sv",)
         + tuple(BOARD + "voodoo/ia32/fes_ia32" + unit + ".sv"
-                for unit in ("_pkg", "_decode", "_fetch", "_cache", "_alu", "_float", "_cd", "")))
+                for unit in ("_pkg", "_decode", "_fetch", "_cache", "_alu", "_float", "_cd", "",
+                             "_fifo", "_link", "_host")))
 NAME = "Voodoo Graphics replay"
 DIRECTORY = "voodoo"
 CORE_ID = "fes.voodoo"
@@ -52,6 +53,7 @@ LOCAL = CARD + ("fes_sst1_sdram.sv", COMPONENT + ".sv", COMPONENT + "_hw.tcl")
 SHARED = ("fes_de25_raw_capture_dyn.v", "fes_de25_hps_window_capture.v")
 SOURCES = (
     {BOARD + "voodoo/" + name for name in LOCAL + ("build.py", "signoff_bases.py")}
+    | set(IA32)
     | {COMMON + "rtl/sdram/" + name for name in SDRAM}
     | {BOARD + "shared-rtl/" + name for name in SHARED}
     | {COMMON + "rtl/fes_core_mailbox.v", COMMON + "generated/fes_core.vh",
@@ -62,6 +64,8 @@ SOURCES = (
 
 def component_files(sources):
     files = {name: sources[BOARD + "voodoo/" + name] for name in LOCAL}
+    for path in IA32:
+        files[Path(path).name] = sources[path]
     for name in SDRAM:
         files[name] = sources[COMMON + "rtl/sdram/" + name]
     for name in (*SHARED, "fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh"):
@@ -107,13 +111,15 @@ def memory_port(source, ports):
 def generate_ip(project, quartus):
     board.generate_system(project, quartus)
     # Direct LPDDR4 B reference, independent of the 52.22 MHz machine PLL.
-    # 3 GHz VCO, divide by 30. Capture 14 eighth-periods after launch.
+    # 3 GHz VCO. SDRAM divide by 30, application CPU divide by 24.
     params = dict(gui_reference_clock_frequency="166.666667", gui_use_coreclk="true",
-                  gui_pll_mode="Integer-N PLL", gui_operation_mode="direct", gui_number_of_clocks="2",
+                  gui_pll_mode="Integer-N PLL", gui_operation_mode="direct", gui_number_of_clocks="3",
                   gui_use_locked="true", gui_en_adv_params="true", gui_divide_factor_n="1",
                   gui_multiply_factor="18", gui_divide_factor_c0="30", gui_divide_factor_c1="30",
                   gui_ps_units0="ps", gui_phase_shift0="0.0", gui_duty_cycle0="50.0",
-                  gui_ps_units1="ps", gui_phase_shift1="583.0", gui_duty_cycle1="50.0")
+                  gui_ps_units1="ps", gui_phase_shift1="583.0", gui_duty_cycle1="50.0",
+                  gui_divide_factor_c2="24", gui_ps_units2="ps", gui_phase_shift2="0.0",
+                  gui_duty_cycle2="50.0")
     tool = Path(quartus).resolve().parents[2] / "qsys/bin/ip-deploy"
     subprocess.run([str(tool), "--component-name=altera_iopll", "--output-name=fes_tmu_pll",
                     "--family=Agilex 5", "--part=A5EB013BB23BE4SCS", "--output-directory=" + str(project),
@@ -123,7 +129,9 @@ def generate_ip(project, quartus):
 
 def record_parameters(root):
     return {"signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1",
-            "window_purpose": "raw-video-and-sst1-dma",
+            "window_purpose": "raw-video-sst1-dma-and-ia32",
+            "application_hz": 125000000, "guest_memory_offset": 0x06000000,
+            "guest_memory_bytes": 32 << 20, "posting_fifo_words": 8192,
             "command_offset": 0x04000000, "command_bytes": 64 << 20, "command_burst_beats": 32,
             "render_memory": "fpga-lpddr4-b",
             "texture_memory": "board-sdram", "tmu_hz": 100000000, "tmu_cas": 3,

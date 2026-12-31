@@ -52,6 +52,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
         u.start = t == 5;
         u.ack = 0;
         u.bar_ready = 0;
+        u.bar_done = t % 7 == 0;
         u.pause = (t % 23) < 3;
         u.eval();
         if (u.fault) {

@@ -355,10 +355,10 @@ module fes_de25_voodoo #(
     wire [16:0] tmu_addr;
     wire [255:0] tmu_data, tmu_rdata;
     wire [31:0] tmu_be;
-    wire ram_clk, cap_clk, ram_locked;
+    wire ram_clk, cap_clk, ram_locked, cpu_clk;
     fes_tmu_pll ram_pll (
         .refclk(fpga_ddr_refclk), .rst(!machine_reset_n), .locked(ram_locked),
-        .outclk_0(ram_clk), .outclk_1(cap_clk)
+        .outclk_0(ram_clk), .outclk_1(cap_clk), .outclk_2(cpu_clk)
     );
     fes_sst1_sdram sdram (
         .machine_clk, .machine_reset_n, .ram_clk, .cap_clk, .ram_locked,
@@ -368,7 +368,18 @@ module fes_de25_voodoo #(
     wire dma_idle, dma_fault, dma_valid, dma_ready, dma_enable, dma_start;
     wire dma_granted = grant_valid && !window_hold;
     wire [63:0] dma_word;
+    wire app_idle, app_valid, app_ready, app_run;
+    wire [56:0] app_word;
+    wire cpu_request, cpu_store, cpu_ack;
+    wire [20:0] cpu_line;
+    wire [255:0] cpu_payload, cpu_reply;
+    fes_ia32_host guest (
+        .clk(machine_clk), .cpu_clk, .reset(!machine_reset_n), .run(app_run), .idle(app_idle), .status,
+        .cpu_request, .cpu_store, .cpu_line, .cpu_payload, .cpu_ack, .cpu_reply,
+        .valid(app_valid), .ready(app_ready), .word(app_word)
+    );
     fes_sst1_managed replay (
+        .app_idle, .app_valid, .app_word, .app_run, .app_ready,
         .dma_granted, .dma_idle, .dma_fault, .dma_valid, .dma_word, .dma_ready, .dma_enable, .dma_start,
         .tmu_valid, .tmu_write, .tmu_addr, .tmu_data, .tmu_be, .tmu_ready, .tmu_rvalid, .tmu_rdata,
         .feed_address(feed_command[40:36]), .feed_read(feed_pending && feed_command[42]),
@@ -432,6 +443,8 @@ module fes_de25_voodoo #(
     wire [31:0] capture_address;
     wire [7:0] capture_burstcount;
     wire [15:0] capture_byteenable;
+    wire [127:0] capture_writedata;
+    wire capture_response;
     wire capture_write, capture_waitrequest, unused_capture_read;
     fes_de25_hps_window_capture window (
         .reset_n(machine_reset_n), .hold(window_hold),
@@ -444,16 +457,18 @@ module fes_de25_voodoo #(
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable),
         .win_address(capture_address), .win_burstcount(capture_burstcount),
         .win_read(unused_capture_read), .win_write(capture_write),
-        .win_writedata(win_writedata), .win_byteenable(capture_byteenable),
-        .win_waitrequest(capture_waitrequest), .win_writeresponsevalid(win_writeresponsevalid),
+        .win_writedata(capture_writedata), .win_byteenable(capture_byteenable),
+        .win_waitrequest(capture_waitrequest), .win_writeresponsevalid(capture_response),
         .window_idle(window_idle)
     );
 
     fes_sst1_dma commands (
+        .cpu_request, .cpu_store, .cpu_line, .cpu_payload, .cpu_ack, .cpu_reply,
         .clk(machine_clk), .reset(!machine_reset_n), .grant_valid(dma_granted), .grant_base,
         .enable(dma_enable), .start(dma_start), .records(feed_command[23:0]),
         .idle(dma_idle), .fault(dma_fault), .valid(dma_valid), .word(dma_word), .ready(dma_ready),
         .capture_address, .capture_burstcount, .capture_byteenable, .capture_write, .capture_waitrequest,
+        .capture_writedata, .capture_response, .win_writedata, .win_writeresponsevalid,
         .win_address, .win_burstcount, .win_byteenable, .win_read, .win_write,
         .win_waitrequest, .win_readdatavalid, .win_readdata, .win_response
     );
@@ -464,7 +479,7 @@ module fes_de25_voodoo #(
         .writeresponsevalid(window_writeresponsevalid), .response(window_response),
         .waitrequest(window_waitrequest), .machine_clk(machine_clk), .machine_reset_n(machine_reset_n),
         .grant_valid(grant_valid), .grant_base(grant_base), .fault_clear(fault_clear),
-        .machine_drained(window_idle && p0_drained && dma_idle), .machine_held(window_hold),
+        .machine_drained(window_idle && p0_drained && dma_idle && app_idle), .machine_held(window_hold),
         .fault_port(fault_port), .fault_no_grant(fault_no_grant), .fault_outside(fault_outside)
     );
 

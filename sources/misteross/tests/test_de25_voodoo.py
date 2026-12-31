@@ -102,6 +102,10 @@ class ReplayFitTests(unittest.TestCase):
         for name in build.CARD:
             self.assertIn(name, files)
             self.assertEqual(tcl.count(name), 1)
+        for path in build.IA32:
+            name = Path(path).name
+            self.assertIn(name, files)
+            self.assertEqual(tcl.split().count(name), 1)
         for name in ("bresp", "rresp", "rlast"):
             self.assertIn(("_" + name + "(" + name + ")").encode(), wrapper)
             self.assertIn((name, "Input", 1 if name == "rlast" else 2), ports)
@@ -133,7 +137,10 @@ class ReplayFitTests(unittest.TestCase):
                                               build.board.capture(build), model="default")
         params = json.loads(record)["parameters"]
         self.assertEqual(params["render_memory"], "fpga-lpddr4-b")
-        self.assertEqual(params["window_purpose"], "raw-video-and-sst1-dma")
+        self.assertEqual(params["window_purpose"], "raw-video-sst1-dma-and-ia32")
+        self.assertEqual(params["application_hz"], 125000000)
+        self.assertEqual(params["guest_memory_offset"], 96 << 20)
+        self.assertEqual(params["guest_memory_bytes"], 32 << 20)
         self.assertEqual(params["f2sdram_data_width"], 128)
         self.assertEqual(params["machine_clock_hz"], 52222222)
         self.assertEqual(params["pixel_clock_hz"], 74250000)

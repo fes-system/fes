@@ -195,11 +195,12 @@ def board_sim(verilator, out):
         path = staged / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    other = sorted(name for name in files if name.endswith((".v", ".sv")) and name not in machine.CARD)
+    ordered = tuple(Path(path).name for path in machine.IA32) + machine.CARD
+    other = sorted(name for name in files if name.endswith((".v", ".sv")) and name not in ordered)
     cmd = [verilator, "--assert", "--cc", "--exe", "--build", "-j", "2",
            "--Mdir", str(staged), "--top-module", machine.COMPONENT, "-CFLAGS", "-std=c++17 -O2",
            "-I" + str(staged), "-I" + str(staged / "generated"),
-           *[staged / name for name in (*machine.CARD, *other)], HERE / "sim" / "fes_tmu_pll.sv", HERE / "sim" / "board.cpp"]
+           *[staged / name for name in (*ordered, *other)], HERE / "sim" / "fes_tmu_pll.sv", HERE / "sim" / "board.cpp"]
     compile_sim(cmd, staged / "build.log")
     return staged / ("V" + machine.COMPONENT)
 

@@ -7,6 +7,10 @@ module fes_sst1_stream (
     input wire dma_granted, dma_idle, dma_fault, dma_valid,
     input wire [63:0] dma_word,
     output wire dma_ready, dma_enable, dma_start,
+    input wire app_idle, app_valid,
+    input wire [56:0] app_word,
+    output logic app_run,
+    output wire app_ready,
     input logic clk, reset, hold, published, failed,
     input logic [31:0] status,
     input logic [15:0] card_events,
@@ -35,11 +39,20 @@ module fes_sst1_stream (
     // DMA and paired writes use the same FIFO, target checks and fence.
     // The DMA doorbell is available only on a fresh published session.
     logic dma_mode, snapshot_valid;
+    logic app_mode, app_pending, app_last, app_complete;
+    logic [23:0] setup_records;
+    logic [31:0] setup_swaps, trap_pc;
+    logic [7:0] trap;
+    logic [383:0] app_sample, app_snapshot;
     assign dma_enable = active;
-    wire can_dma = dma_granted && dma_idle && active && !running && !partial && used == 0;
-    wire launch = address == 20 && can_dma && writedata > 0 && writedata <= 32'h00800000;
-    wire [23:0] push_addr = dma_mode ? dma_word[23:0] : offset;
-    wire [31:0] push_data = dma_mode ? dma_word[63:32] : writedata;
+    wire can_dma = dma_granted && dma_idle && app_idle && active && !running && !partial && used == 0;
+    // Bit 31 requests an application after a bounded setup prefix. The
+    // 128-byte checkpoint immediately precedes the 32 MiB guest RAM.
+    wire launch = address == 20 && can_dma &&
+                  ((writedata > 0 && writedata <= 32'h00800000) ||
+                   (writedata > 32'h80000000 && writedata <= 32'h803ffff0));
+    wire [23:0] push_addr = app_run ? app_word[55:32] : dma_mode ? dma_word[23:0] : offset;
+    wire [31:0] push_data = app_run ? app_word[31:0] : dma_mode ? dma_word[63:32] : writedata;
     wire fbi = push_addr[23:22] == 0 && (push_addr[13:10] == 0 || push_addr[10]);
     wire [9:0] reg_addr = push_addr[9:0];
     wire draw = reg_addr == 'h080 || reg_addr == 'h100 || reg_addr == 'h124;
@@ -54,9 +67,13 @@ module fes_sst1_stream (
                           address == 20 || address == 24 || address == 28));
     assign waitrequest = reset;
     assign dma_start = write && !bad && launch;
-    assign dma_ready = active && dma_mode && !full;
-    wire bad_word = dma_word[31:24] != 0 || dma_word[1:0] != 0 || unsafe_command;
-    wire transfer = dma_valid && dma_ready;
+    assign dma_ready = active && dma_mode && !app_run && !full;
+    // Keep a swap's sideband bank intact until the GPU has presented it.
+    // The following frame's commands can still stream in behind the swap.
+    assign app_ready = active && app_run && (app_word[56] ? !app_pending : !full);
+    wire marker = app_valid && app_ready && app_word[56];
+    wire bad_word = (!app_run && dma_word[31:24] != 0) || push_addr[1:0] != 0 || unsafe_command;
+    wire transfer = (dma_valid && dma_ready) || (app_valid && app_ready && !app_word[56]);
     assign valid = active && running && head;
     // Read +8 to latch all counters, then +12 repeatedly. No write to
     // the BAR, FIFO or command parser. Differences are modulo 2^32.
@@ -73,10 +90,13 @@ module fes_sst1_stream (
     // cycle behind the raw events. Register the enable locally. A back-to-
     // back first read bypasses the bank while it captures those same words.
     (* preserve, dont_merge *) logic capture_bank = 0;
-    logic [4:0] cursor;
+    logic [5:0] cursor;
     wire latch = read && !write && &byteenable && address == 8;
     wire next_word = read && !write && &byteenable && address == 12;
-    wire [31:0] sample_word = cursor < 5'd23 ? snapshot[cursor] : 0;
+    wire [5:0] words = app_mode ? 6'd35 : 6'd23;
+    wire [3:0] app_index = cursor[3:0] - 4'd7;
+    wire [31:0] sample_word = cursor < 23 ? snapshot[cursor[4:0]] :
+                              cursor < words ? app_snapshot[32*app_index +: 32] : 0;
     logic [N-1:0] count;
     wire render, dirty, idle, present, retrace_wait, front_wait, swapped, empty;
     wire clear, drain, scanning, advance, z_miss, fast_ready, pixel_ready;
@@ -120,9 +140,9 @@ module fes_sst1_stream (
         capture_bank <= active && (dma_mode ? swapped : latch);
         if (!active || !dma_mode) snapshot_valid <= 0;
         else if (capture_bank) snapshot_valid <= 1;
-        if (!active) cursor <= 5'd23;
+        if (!active) cursor <= 6'd35;
         else if (latch) cursor <= 0;
-        else if (next_word && cursor < 5'd23) cursor <= cursor + 1'b1;
+        else if (next_word && cursor < words) cursor <= cursor + 1'b1;
         for (int i=0; i<N; i++) begin
             if (clear_bank) cycles[i] <= 0;
             else if (count[i]) cycles[i] <= cycles[i] + 1'b1;
@@ -134,6 +154,40 @@ module fes_sst1_stream (
     wire pop = valid && ready;
     wire fetch = (!head || pop) && used > {11'd0,head};
     wire [11:0] credits = active ? 12'd2048 - used : 12'd0;
+    wire push_swap = push && fbi && reg_addr == 'h128;
+    always_ff @(posedge clk) begin
+        if (marker) begin
+            app_sample <= {app_word[31:0],app_sample[383:32]};
+            app_last <= app_word[32];
+        end
+        if (capture_bank) app_snapshot <= app_run ? app_sample : 0;
+        if (reset || hold) begin
+            app_mode <= 0;
+            app_run <= 0;
+            app_pending <= 0;
+            app_complete <= 0;
+            setup_swaps <= 0;
+            trap <= 0;
+        end else begin
+            if (dma_start) begin
+                app_mode <= writedata[31];
+                setup_records <= writedata[23:0];
+            end
+            if (push_swap && !app_run) setup_swaps <= setup_swaps + 1'b1;
+            if (app_mode && !app_run && dma_idle && snapshot_valid &&
+                issued == {8'd0,setup_records} && snapshot[22] == setup_swaps) app_run <= 1;
+            if (!active || !dma_granted) app_run <= 0;
+            if (push_swap && app_run) app_pending <= 1;
+            if (app_pending && capture_bank) begin
+                app_pending <= 0;
+                app_complete <= app_last;
+            end
+            if (marker && app_word[55]) begin
+                trap <= app_word[39:32];
+                trap_pc <= app_word[31:0];
+            end
+        end
+    end
 
     always_ff @(posedge clk) begin
         readdatavalid <= !reset && read;
@@ -142,14 +196,14 @@ module fes_sst1_stream (
         case (address)
             0: readdata <= 32'h31545353; // SST1
             4: readdata <= dma_mode ? (snapshot_valid ? snapshot[22] : 0) : {20'd0,credits};
-            8: readdata <= 32'h31504617; // v1, 23 words
+            8: readdata <= app_mode ? 32'h32504623 : 32'h31504617;
             12: readdata <= active && !clear_bank && (!dma_mode || snapshot_valid) ?
                 (capture_bank && !dma_mode ? cycles[0] : sample_word) : 0;
-            16: readdata <= {21'd0,dma_mode,can_dma,3'b111,status[10],
-                             status[9] || used != 0 || partial || !dma_idle,
+            16: readdata <= {16'd0,|trap,app_complete,app_run,app_mode,1'b1,dma_mode,can_dma,3'b111,status[10],
+                             status[9] || used != 0 || partial || !dma_idle || (app_mode && !app_complete),
                              failed || error,partial,running,active};
-            20: readdata <= accepted;
-            24: readdata <= issued;
+            20: readdata <= |trap ? {24'd0,trap} : accepted;
+            24: readdata <= |trap ? trap_pc : issued;
             28: readdata <= status;
             default: readdata <= 0;
         endcase
@@ -168,7 +222,8 @@ module fes_sst1_stream (
             issued <= 0;
             target_set <= 0;
         end else begin
-            if ((write && bad) || dma_fault || (transfer && bad_word)) error <= 1;
+            if ((write && bad) || dma_fault || (transfer && bad_word) ||
+                (app_mode && !dma_granted) || (marker && app_word[55])) error <= 1;
             if (dma_start) begin
                 running <= 1;
                 dma_mode <= 1;

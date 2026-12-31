@@ -1,5 +1,5 @@
 # Standard DE25 machine and audio PLL, HDMI pixel clock and LPDDR4 B.
-# The TMU uses a separate 100 MHz PLL. No cut clock groups.
+# The direct reference PLL supplies the 100 MHz TMU and 125 MHz CPU.
 set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}
 source [file join [file dirname [info script]] clocks.sdc]
 unset fes_de25_min_scanout_base
@@ -9,6 +9,10 @@ set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 # fes_core_mailbox has no display_quiesced input and the observation port is
 # terminated in Qsys, so synthesis prunes the entire dead chain.
 foreach {label source expected head second} {
+    guest_launch {guest|link|active} 1 {guest|link|active_sync[0]} {guest|link|active_sync[1]}
+    guest_running {guest|link|active_sync[1]} 1 {guest|link|return_sync[0]} {guest|link|return_sync[1]}
+    guest_request {guest|link|tag} 1 {guest|link|tag_sync[0]} {guest|link|tag_sync[1]}
+    guest_reply {guest|link|answer} 1 {guest|link|answer_sync[0]} {guest|link|answer_sync[1]}
     execution {core_mailbox|exec_reset} 1
         {display|execution_sync[0]} {display|execution_sync[1]}
     request {display|crossing|request_tag} 1
@@ -50,6 +54,40 @@ foreach {label source expected head second} {
         error "DE25 SST-1 $label synchronizer endpoints changed"
     }
     set_false_path -from $launches -to $first_d
+}
+
+# Guest cache transfers hold the bundle until the opposite domain has
+# acknowledged capture. Bound every bit within one fast clock cycle.
+foreach {source sink expected} {
+    {guest|link|payload[*]} {guest|link|command[*]} 279
+    {guest|link|reply[*]} {guest|link|result[*]} 256
+} {
+    set launches [get_registers "$base|$source"]
+    set captures [get_registers "$base|$sink"]
+    if {[get_collection_size $launches] != $expected || [get_collection_size $captures] != $expected} {
+        error "DE25 SST-1 guest bundle endpoints changed for $source"
+    }
+    set_net_delay -max 7.000 -from $launches -to $captures
+    set_data_delay 7.000 -from $launches -to $captures
+    set_max_skew 7.000 -from $launches -to $captures
+    set_max_delay 7.000 -from $launches -to $captures
+    set_min_delay 0.000 -from $launches -to $captures
+}
+
+# Bound both flight and skew to less than the shortest interval between
+# one-bit Gray pointer transitions. Only the first synchronizer D is cut.
+foreach {source sink} {{wgray[*]} {wr_meta[*]} {rgray[*]} {rd_meta[*]}} {
+    set launches [get_registers "$base|guest|fifo|$source"]
+    set captures [get_registers "$base|guest|fifo|$sink"]
+    set heads [get_pins -compatibility_mode -nocase "$base|guest|fifo|$sink|d"]
+    if {[get_collection_size $launches] != 14 || [get_collection_size $captures] != 14 ||
+        [get_collection_size $heads] != 14} {
+        error "DE25 SST-1 posted-write FIFO pointer endpoints changed for $source"
+    }
+    set_false_path -from $launches -to $heads
+    set_net_delay -max 7.000 -from $launches -to $captures
+    set_data_delay 7.000 -from $launches -to $captures
+    set_max_skew 7.000 -from $launches -to $captures
 }
 
 # LPDDR4 B calibration and the controller both use machine_clk.

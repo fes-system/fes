@@ -5,7 +5,7 @@
 module fes_ia32_cache (
     input logic clk, reset, sweep,
     input logic [11:0] sweep_index,
-    input logic start, write,
+    input logic start, write, cancel,
     input fes_ia32_pkg::width_t width,
     input logic [24:0] address,
     input logic [63:0] wdata,
@@ -38,12 +38,13 @@ module fes_ia32_cache (
     logic [4:0] offset;
     logic writing, second;
     logic [39:0] strobe;
-    logic [63:0] rotated;
+    logic [63:0] unaligned;
+    wire [63:0] rotated = 64'({unaligned,unaligned} >> {~offset[2:0]+3'd1,3'b0});
     logic [63:0] lower;
     wire match = tag.valid && tag.tag == current;
     wire cross_line = |strobe[39:32] && !second;
-    wire hit = state == LOOK && match;
-    assign missed = state == LOOK && !match;
+    wire hit = state == LOOK && !cancel && match;
+    assign missed = state == LOOK && !cancel && !match;
     assign done = hit && !cross_line;
     assign request = state == EVICT || state == REFILL;
     assign store = state == EVICT;
@@ -78,11 +79,12 @@ module fes_ia32_cache (
                 offset <= address[4:0];
                 writing <= write;
                 second <= 0;
-                rotated <= 64'({wdata,wdata} >> {~address[2:0]+3'd1,3'b0});
+                unaligned <= wdata;
                 strobe <= {32'd0,lanes(width)} << address[4:0];
                 state <= LOOK;
             end
-            LOOK: if (!match) state <= tag.valid && tag.dirty ? EVICT : REFILL;
+            LOOK: if (cancel) state <= IDLE;
+                else if (!match) state <= tag.valid && tag.dirty ? EVICT : REFILL;
                 else if (cross_line) begin
                     second <= 1;
                     current <= current + 1'b1;

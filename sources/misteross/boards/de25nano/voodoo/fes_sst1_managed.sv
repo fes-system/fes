@@ -6,6 +6,9 @@ module fes_sst1_managed #(
     input wire dma_granted, dma_idle, dma_fault, dma_valid,
     input wire [63:0] dma_word,
     output wire dma_ready, dma_enable, dma_start,
+    input wire app_idle, app_valid,
+    input wire [56:0] app_word,
+    output wire app_run, app_ready,
     input  wire [4:0] feed_address,
     input  wire feed_read, feed_write,
     input  wire [3:0] feed_byteenable,
@@ -96,6 +99,7 @@ module fes_sst1_managed #(
     wire [5:0] port_events;
     wire scan_conflict;
     fes_sst1_stream stream (
+        .app_idle, .app_valid, .app_word, .app_run, .app_ready,
         .dma_granted, .dma_idle, .dma_fault, .dma_valid, .dma_word, .dma_ready, .dma_enable, .dma_start,
         .card_events, .port_events, .scan_conflict,
         .clk, .reset, .hold(halted), .published, .failed, .status,

@@ -198,6 +198,10 @@ struct Window {
     unsigned offset = 0, left = 0, frames = 0;
     std::deque<unsigned> replies;
     Bytes commands;
+    static constexpr unsigned guest = grant + 0x6000000;
+    Bytes application;
+    unsigned guestReads = 0, guestWrites = 0, position = 0, eviction = 0;
+    bool guestRead = false;
     unsigned beats = 0, pending = 0, due = 0, offers = 0;
     bool stall = false, corrupt = false, blocked = false;
     bool overlap = false;
@@ -212,7 +216,8 @@ struct Window {
             for (unsigned i=0; i<4; ++i) {
                 unsigned pos = beats*16 + i*4;
                 // Padding after an odd final record must never enter the FIFO.
-                d.win_readdata[i] = pos < commands.size() ? le32(&commands[pos]) : ~0u;
+                d.win_readdata[i] = guestRead ? le32(&application.at(position+i*4)) :
+                                    pos < commands.size() ? le32(&commands[pos]) : ~0u;
             }
         }
     }
@@ -222,12 +227,24 @@ struct Window {
         check(!blocked || d.win_read, "lost stalled read");
         blocked = d.win_read && d.win_waitrequest;
         if (d.win_read) {
-            check(!left && !d.win_write && !pending, "interleaved window burst");
+            check(!left && !eviction && !d.win_write && !pending, "interleaved window burst");
             unsigned total = (commands.size()+15)/16;
-            check(beats < total && d.win_byteenable == 65535 &&
-                  d.win_address == grant + 0x4000000 + beats*16 &&
-                  d.win_burstcount == std::min(32u, total-beats), "out-of-range DMA");
+            bool cpu = !application.empty() && d.win_address >= guest-128;
+            if (cpu) {
+                check(beats == total && d.win_byteenable == 65535 &&
+                      !(d.win_address&31) && d.win_address < guest+(32<<20) &&
+                      d.win_burstcount == 2, "out-of-range CPU read");
+            } else {
+                check(beats < total && d.win_byteenable == 65535 &&
+                      d.win_address == grant + 0x4000000 + beats*16 &&
+                      d.win_burstcount == std::min(32u, total-beats), "out-of-range DMA");
+            }
             if (!blocked) {
+                guestRead = cpu;
+                if (cpu) {
+                    position = d.win_address - (guest-128);
+                    ++guestReads;
+                }
                 ++offers;
                 pending = d.win_burstcount;
                 due = cycle + 15;
@@ -236,9 +253,28 @@ struct Window {
         overlap |= d.win_write && pending;
         if (d.win_readdatavalid) {
             --pending;
-            ++beats;
+            if (guestRead) position += 16;
+            else ++beats;
         }
         if (!d.win_write || d.win_waitrequest) return;
+        if (d.win_address >= guest || eviction) {
+            check(!left && !pending && d.win_byteenable == 65535 && !(d.win_address&31) &&
+                  d.win_address >= guest && d.win_address < guest+(32<<20) &&
+                  d.win_burstcount == 2, "out-of-range CPU eviction");
+            if (!eviction) {
+                eviction = 2;
+                position = d.win_address - (guest-128);
+            }
+            check(position == d.win_address - (guest-128) + 16*(2-eviction), "unstable eviction");
+            for (unsigned i=0; i<16; ++i)
+                application.at(position+i) = d.win_writedata[i/4] >> (8*(i%4));
+            position += 16;
+            if (!--eviction) {
+                ++guestWrites;
+                replies.push_back(cycle + 21);
+            }
+            return;
+        }
         if (!left) {
             left = d.win_burstcount;
             offset = d.win_address - base;
