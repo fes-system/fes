@@ -9,6 +9,8 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
+
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func init() {
@@ -39,7 +41,7 @@ func testLabel(face font.Face, text string, maxWidth, sizePx int) (gpuTexture, b
 	if face == nil {
 		face = labelFace(sizePx)
 	}
-	return layoutLabel(face, fitLabel(face, strings.TrimSpace(text), maxWidth), maxWidth, sizePx)
+	return layoutLabel(face, gfx.FitFace(face, strings.TrimSpace(text), maxWidth), maxWidth, sizePx)
 }
 
 // labelPixels is the coverage a label draws, row by row of its box.

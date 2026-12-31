@@ -13,6 +13,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
@@ -154,10 +155,10 @@ func TestLayoutDetailMetaReservesAttribution(t *testing.T) {
 		t.Fatalf("widths facts=%d gap=%d attr=%d max=%d", factsW, detailMetaGap, attrW, maxWidth)
 	}
 	face := goRegularFace(t, 16)
-	if fitLabel(face, attr, attrW) != attr {
-		t.Fatalf("attribution clipped to %q", fitLabel(face, attr, attrW))
+	if gfx.FitFace(face, attr, attrW) != attr {
+		t.Fatalf("attribution clipped to %q", gfx.FitFace(face, attr, attrW))
 	}
-	clippedFacts := fitLabel(face, facts, factsW)
+	clippedFacts := gfx.FitFace(face, facts, factsW)
 	if strings.Contains(clippedFacts, "IGDB") {
 		t.Fatalf("facts include attribution: %q", clippedFacts)
 	}

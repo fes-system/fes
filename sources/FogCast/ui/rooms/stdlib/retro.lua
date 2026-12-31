@@ -345,19 +345,35 @@ function M.footer(g, legend, right)
 end
 
 -- fit cuts str with "..." until it is at most width logical pixels wide in
--- face at size 8. It cuts whole UTF-8 characters.
+-- face at size 8. It cuts whole UTF-8 characters. It halves its way to the
+-- cut: trying one character less each time took a long error message far more
+-- than a draw's budget.
 function M.fit(g, str, width, face)
   if M.measure(g, str, 8, face) <= width then
     return str
   end
-  local cut = str
-  while cut ~= "" do
-    cut = cut:gsub("[%z\1-\127\194-\244][\128-\191]*$", "")
-    if M.measure(g, cut .. "...", 8, face) <= width then
-      return cut .. "..."
+  local best, lo, hi = "", 1, #str - 1
+  while lo <= hi do
+    local mid = math.floor((lo + hi) / 2)
+    local cut = mid
+    -- Back to a character's end: the next byte must not continue one.
+    while cut > 0 do
+      local b = string.byte(str, cut + 1)
+      if b < 128 or b > 191 then break end
+      cut = cut - 1
+    end
+    local try = string.sub(str, 1, cut) .. "..."
+    if cut < lo then
+      -- No character ends between lo and mid.
+      lo = mid + 1
+    elseif M.measure(g, try, 8, face) <= width then
+      best = try
+      lo = mid + 1
+    else
+      hi = cut - 1
     end
   end
-  return ""
+  return best
 end
 
 -- wrap splits str into lines at most width logical pixels wide in face at

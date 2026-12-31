@@ -939,10 +939,25 @@ func (m *Manager) finishJob(id string, phase JobPhase, err error) {
 	if j, ok := m.jobs[id]; ok {
 		j.snap.Phase = phase
 		if err != nil {
-			j.snap.Error = err.Error()
+			j.snap.Error = playerError(err)
+		}
+		if phase == PhaseFailed {
+			// The screen has room for one line of this, and a restart loses it.
+			fmt.Fprintf(os.Stderr, "catalog: %s %s from %s failed: %v\n", j.snap.Kind, j.snap.TargetID, j.snap.SourceID, err)
 		}
 		j.snap.UpdatedAt = time.Now()
 	}
+}
+
+// playerError is err without the address of a request that got no answer. The
+// address of a download is wider than the screen, and the reason follows it.
+func playerError(err error) string {
+	text := err.Error()
+	var request *url.Error
+	if errors.As(err, &request) && request.Err != nil {
+		text = strings.Replace(text, request.Error(), request.Err.Error(), 1)
+	}
+	return text
 }
 
 func (m *Manager) Cancel(jobID string) bool {

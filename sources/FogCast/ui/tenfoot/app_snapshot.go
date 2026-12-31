@@ -13,7 +13,7 @@ import (
 
 const detailMetaGap = 12
 
-// layoutDetailMeta gives attribution its own reserved width so fitLabel cannot
+// layoutDetailMeta gives attribution its own reserved width so gfx.FitFace cannot
 // clip provenance off a shared facts line.
 func layoutDetailMeta(d shared.FocusDetail, x, maxWidth, sizePx int) (facts string, factsX, factsW int, attr string, attrX, attrW int) {
 	facts = d.MetaFacts()
