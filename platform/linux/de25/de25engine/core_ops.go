@@ -331,7 +331,7 @@ func (e *Engine) LoadMediaStream(ctx context.Context, req Request) Response {
 		}
 		return e.snapshotLocked(nil)
 	case coreID == mistershell.N64CoreID:
-		cart, err := mistershell.ParseCartridge(data)
+		cart, err := mistershell.ParseCartridgeLimit(data, 64<<20)
 		if err != nil {
 			return e.snapshotLocked(&ErrorPayload{
 				Code:    "invalid_request",

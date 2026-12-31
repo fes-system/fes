@@ -36,9 +36,9 @@ func TestLoadMediaStreamDispatchesArcadeNeoGeoAndN64(t *testing.T) {
 			oversize: int64(mistershell.NeoGeoMaximumBytes) + 1,
 		},
 		{
-			name:     "n64 cartridge",
+			name:     "n64 64 MiB cartridge",
 			coreID:   mistershell.N64CoreID,
-			payload:  []byte("n64-rom"),
+			payload:  make([]byte, 64<<20),
 			ext:      "z64",
 			wantN64:  1,
 			oversize: int64(mistershell.N64MaximumBytes) + 1,
