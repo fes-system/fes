@@ -60,7 +60,7 @@ constexpr std::size_t kCoreMMIOSize = 0x10000u;
 constexpr std::size_t kGuardStackSize = 64u * 1024u;
 constexpr std::size_t kMaxSpans = 16u;
 constexpr std::size_t kMaxPassedFds = 8u;
-constexpr std::uint32_t kMaxTestCase = 14u;
+constexpr std::uint32_t kMaxTestCase = 16u;
 constexpr std::size_t kCaptureBeaconOffset = kAppCoreCaptureSlotBytes - 64u + 8u * 4u;
 
 #if defined(__aarch64__)
@@ -449,6 +449,15 @@ std::uint64_t ReadHostCntFrqHz()
 	return 1000000000ull;
 }
 
+#if defined(__aarch64__)
+std::uint64_t ReadHostCntPct()
+{
+	std::uint64_t pct = 0;
+	__asm__ volatile("mrs %0, cntpct_el0" : "=r"(pct));
+	return pct;
+}
+#endif
+
 sigjmp_buf g_step_jmp;
 volatile sig_atomic_t g_in_step = 0;
 volatile sig_atomic_t g_fault_kind = 0; // 1=fault, 2=fuse
@@ -565,6 +574,7 @@ void EmitReturn42(std::uint8_t* rw)
 }
 
 static void* g_test_fault_page = nullptr;
+static void* g_capture_map = nullptr;
 
 int RunChildTestCase(AppCoreHostTestCase tc, AppCoreHostControlPage* ctrl,
 	std::uint8_t* shared, std::size_t shared_bytes)
@@ -756,6 +766,110 @@ int RunChildTestCase(AppCoreHostTestCase tc, AppCoreHostControlPage* ctrl,
 		while (ctrl->stop_req.load(std::memory_order_acquire) == 0) sched_yield();
 		return 0;
 	}
+	if (tc == AppCoreHostTestCase::shared_arena_peer_and_input) {
+		if (shared == nullptr || shared_bytes < 0x600u) return 2;
+		auto* s32 = reinterpret_cast<volatile std::uint32_t*>(shared);
+		// Distinguish peer role via ctrl->test_out1 (0=writer/input-reader, 1=reader/responder).
+		ctrl->ready.store(1, std::memory_order_release);
+		while (ctrl->test_out0.load(std::memory_order_acquire) == 0 &&
+			ctrl->stop_req.load(std::memory_order_acquire) == 0) {
+			sched_yield();
+		}
+		if (ctrl->test_out1.load(std::memory_order_acquire) == 0u) {
+			__atomic_store_n(&s32[0x500 / 4], 0xC0DEC0DEu, __ATOMIC_RELEASE);
+			// Wait for peer response in shared_mem+0x508.
+			while (__atomic_load_n(&s32[0x508 / 4], __ATOMIC_ACQUIRE) != 0xFEEDFACEu &&
+				ctrl->stop_req.load(std::memory_order_acquire) == 0) {
+				sched_yield();
+			}
+			// Wait for live seqlocked fes_input_snapshot_t update (pad_buttons[0] == 0x55 && kbd_hid[2] == 0x04).
+			while (ctrl->stop_req.load(std::memory_order_acquire) == 0) {
+				auto* seq_ptr = reinterpret_cast<const std::uint64_t*>(ctrl->input_snapshot);
+				const std::uint64_t seq0 = __atomic_load_n(seq_ptr, __ATOMIC_ACQUIRE);
+				if ((seq0 & 1u) != 0u) { sched_yield(); continue; }
+				std::uint32_t pad0 = 0;
+				std::uint8_t kbd2 = 0;
+				std::memcpy(&pad0, ctrl->input_snapshot + 0x18, sizeof(pad0));
+				std::memcpy(&kbd2, ctrl->input_snapshot + 0x58 + 2, sizeof(kbd2));
+				const std::uint64_t seq1 = __atomic_load_n(seq_ptr, __ATOMIC_ACQUIRE);
+				if (seq0 == seq1 && pad0 == 0x55u && kbd2 == 0x04u) {
+					__atomic_store_n(&s32[0x504 / 4], 0x55AA55AAu, __ATOMIC_RELEASE);
+					ctrl->steps.store(1, std::memory_order_release);
+					break;
+				}
+				sched_yield();
+			}
+		} else {
+			while (__atomic_load_n(&s32[0x500 / 4], __ATOMIC_ACQUIRE) != 0xC0DEC0DEu &&
+				ctrl->stop_req.load(std::memory_order_acquire) == 0) {
+				sched_yield();
+			}
+			__atomic_store_n(&s32[0x508 / 4], 0xFEEDFACEu, __ATOMIC_RELEASE);
+			ctrl->steps.store(1, std::memory_order_release);
+		}
+		while (ctrl->stop_req.load(std::memory_order_acquire) == 0) sched_yield();
+		return 0;
+	}
+	if (tc == AppCoreHostTestCase::presenter_capture_ro_and_media) {
+		if (g_capture_map == nullptr || shared == nullptr || shared_bytes < sizeof(AppCoreMediaRing) + 64u) return 2;
+		const auto* cap = static_cast<const std::uint8_t*>(g_capture_map);
+		const std::uint32_t cap_magic = *reinterpret_cast<const std::uint32_t*>(cap);
+		const std::uint32_t beacon = *reinterpret_cast<const std::uint32_t*>(cap + kCaptureBeaconOffset);
+		ctrl->test_out0.store(cap_magic, std::memory_order_relaxed);
+		ctrl->test_out1.store(beacon, std::memory_order_release);
+		// Writing the read-only capture mapping MUST fault with SIGSEGV.
+		if (sigsetjmp(g_step_jmp, 1) == 0) {
+			ArmStepFuse();
+			volatile std::uint32_t* bad_cap = reinterpret_cast<volatile std::uint32_t*>(g_capture_map);
+			*bad_cap = 0xDEADBEEFu;
+			DisarmStepFuse();
+		} else {
+			DisarmStepFuse();
+			ctrl->faulted.store(1, std::memory_order_release);
+		}
+		// Submit WRITE -> FLUSH -> READ via production MediaRing loop.
+		auto submit_and_wait = [&](std::uint32_t op, std::uint32_t len, std::uint64_t tag, std::int32_t* out_st, std::uint32_t* out_xfer) {
+			auto* ring = reinterpret_cast<AppCoreMediaRing*>(shared);
+			const std::uint64_t head = ring->req_head.load(std::memory_order_relaxed);
+			AppCoreMediaReq req{};
+			req.unit = 0;
+			req.op = op;
+			req.lba_or_offset = 0;
+			req.len = len;
+			req.shared_buf_offset = sizeof(AppCoreMediaRing);
+			req.tag = tag;
+			ring->reqs[head & 15] = req;
+			ring->req_head.store(head + 1, std::memory_order_release);
+			while (ctrl->stop_req.load(std::memory_order_acquire) == 0) {
+				const std::uint64_t rhead = ring->resp_head.load(std::memory_order_acquire);
+				const std::uint64_t rtail = ring->resp_tail.load(std::memory_order_relaxed);
+				if (rhead != rtail) {
+					const AppCoreMediaResp resp = ring->resps[rtail & 15];
+					ring->resp_tail.store(rtail + 1, std::memory_order_release);
+					if (resp.tag == tag) {
+						*out_st = resp.status;
+						*out_xfer = resp.bytes_transferred;
+						return true;
+					}
+				}
+				sched_yield();
+			}
+			return false;
+		};
+		static const char kPattern[] = "FES-APPCORE-MR!";
+		std::memcpy(shared + sizeof(AppCoreMediaRing), kPattern, 15);
+		std::int32_t st = -1;
+		std::uint32_t xfer = 0;
+		bool ok = submit_and_wait(2u /*WRITE*/, 15u, 101u, &st, &xfer) && st == 0 && xfer == 15u;
+		if (ok) ok = submit_and_wait(3u /*FLUSH*/, 0u, 102u, &st, &xfer) && st == 0;
+		std::memset(shared + sizeof(AppCoreMediaRing), 0, 15);
+		if (ok) ok = submit_and_wait(1u /*READ*/, 15u, 103u, &st, &xfer) && st == 0 && xfer == 15u &&
+			std::memcmp(shared + sizeof(AppCoreMediaRing), kPattern, 15) == 0;
+		ctrl->test_rc0.store(ok ? 0 : -EIO, std::memory_order_release);
+		ctrl->ready.store(1, std::memory_order_release);
+		while (ctrl->stop_req.load(std::memory_order_acquire) == 0) sched_yield();
+		return 0;
+	}
 	return 2;
 }
 
@@ -878,10 +992,14 @@ int RunAppCoreHostMain(int argc, char** argv)
 		g_presenter_slots[1] = static_cast<std::uint8_t*>(slots_base) + kAppCoreScanoutSlotBytes;
 		const std::uint32_t front = payload.cfg.initial_back_slot == 0u ? 1u : 0u;
 		if (mprotect(g_presenter_slots[front], kAppCoreScanoutSlotBytes, PROT_NONE) != 0) _exit(13);
-		if (capture_fd >= 0 && payload.cfg.capture_view_bytes >= kAppCoreCaptureViewBytes) {
+		if (capture_fd >= 0 && payload.cfg.capture_view_bytes >= kAppCoreCaptureViewBytes &&
+			(payload.cfg.capture_view_offset % 4096u) == 0u) {
 			void* cm = mmap(nullptr, static_cast<std::size_t>(payload.cfg.capture_view_bytes),
-				PROT_READ, MAP_SHARED, capture_fd, 0);
-			if (cm != MAP_FAILED) capture_map = cm;
+				PROT_READ, MAP_SHARED, capture_fd, static_cast<off_t>(payload.cfg.capture_view_offset));
+			if (cm != MAP_FAILED) {
+				capture_map = cm;
+				g_capture_map = cm;
+			}
 		}
 	}
 
@@ -1011,7 +1129,7 @@ int RunAppCoreHostMain(int argc, char** argv)
 		while (ctrl->stop_req.load(std::memory_order_acquire) == 0) {
 			if (sigsetjmp(g_step_jmp, 1) == 0) {
 				ArmStepFuse();
-				(void)fn(&ctx, NowNanos());
+				(void)fn(&ctx, ReadHostCntPct());
 				DisarmStepFuse();
 				ctrl->steps.fetch_add(1, std::memory_order_relaxed);
 			} else {
@@ -1076,7 +1194,7 @@ void AppCoreHostProcess::Cleanup()
 	}
 	if (sock_fd_ >= 0) { close(sock_fd_); sock_fd_ = -1; }
 	if (control_fd_ >= 0) { close(control_fd_); control_fd_ = -1; }
-	if (shared_fd_ >= 0) { close(shared_fd_); shared_fd_ = -1; }
+	if (owned_shared_fd_ >= 0) { close(owned_shared_fd_); owned_shared_fd_ = -1; }
 	if (owned_jit_fd_ >= 0) { close(owned_jit_fd_); owned_jit_fd_ = -1; }
 	if (owned_presenter_slots_fd_ >= 0) { close(owned_presenter_slots_fd_); owned_presenter_slots_fd_ = -1; }
 	shared_bytes_ = 0;
@@ -1087,6 +1205,7 @@ Error AppCoreHostProcess::SpawnWithMemfds(AppCoreHostLaunchConfig cfg,
 	const std::uint8_t* image_bytes,
 	std::size_t image_len,
 	const std::string& self_exe_path,
+	int external_shared_fd,
 	int external_jit_fd,
 	int external_presenter_slots_fd,
 	int external_capture_fd)
@@ -1094,13 +1213,19 @@ Error AppCoreHostProcess::SpawnWithMemfds(AppCoreHostLaunchConfig cfg,
 	Cleanup();
 	shared_bytes_ = cfg.shared_bytes >= 4096 ? cfg.shared_bytes : 4096;
 	control_fd_ = CreateAppCoreMemfd("fes-appcore-ctrl", kAppCoreControlMemfdBytes);
-	shared_fd_ = CreateAppCoreMemfd("fes-appcore-shared", shared_bytes_);
-	if (control_fd_ < 0 || shared_fd_ < 0) {
+	int shared_fd = -1;
+	if (external_shared_fd >= 0) {
+		shared_fd = external_shared_fd;
+	} else {
+		owned_shared_fd_ = CreateAppCoreMemfd("fes-appcore-shared", shared_bytes_);
+		shared_fd = owned_shared_fd_;
+	}
+	if (control_fd_ < 0 || shared_fd < 0) {
 		Cleanup();
 		return {ErrorCode::io_failed, "appcore host: memfd_create failed", "launch"};
 	}
 	void* cm = mmap(nullptr, kAppCoreControlMemfdBytes, PROT_READ | PROT_WRITE, MAP_SHARED, control_fd_, 0);
-	void* sm = mmap(nullptr, shared_bytes_, PROT_READ | PROT_WRITE, MAP_SHARED, shared_fd_, 0);
+	void* sm = mmap(nullptr, shared_bytes_, PROT_READ | PROT_WRITE, MAP_SHARED, shared_fd, 0);
 	if (cm == MAP_FAILED || sm == MAP_FAILED) {
 		if (cm != MAP_FAILED) munmap(cm, kAppCoreControlMemfdBytes);
 		if (sm != MAP_FAILED) munmap(sm, shared_bytes_);
@@ -1108,7 +1233,9 @@ Error AppCoreHostProcess::SpawnWithMemfds(AppCoreHostLaunchConfig cfg,
 		return {ErrorCode::io_failed, "appcore host: parent mmap failed", "launch"};
 	}
 	std::memset(cm, 0, kAppCoreControlMemfdBytes);
-	std::memset(sm, 0, shared_bytes_);
+	if (external_shared_fd < 0) {
+		std::memset(sm, 0, shared_bytes_);
+	}
 	control_ = static_cast<AppCoreHostControlPage*>(cm);
 	log_ring_ = reinterpret_cast<AppCoreHostLogRing*>(static_cast<std::uint8_t*>(cm) + kAppCoreLogRingOffset);
 	control_->cntfrq_hz = ReadHostCntFrqHz();
@@ -1230,7 +1357,7 @@ Error AppCoreHostProcess::SpawnWithMemfds(AppCoreHostLaunchConfig cfg,
 		return static_cast<std::int8_t>(send_count++);
 	};
 	cfg.ctrl_fd_idx = push_fd(control_fd_);
-	cfg.shared_fd_idx = push_fd(shared_fd_);
+	cfg.shared_fd_idx = push_fd(shared_fd);
 	cfg.image_fd_idx = push_fd(image_fd);
 	cfg.scratch_fd_idx = push_fd(scratch_fd);
 	cfg.jit_fd_idx = push_fd(jit_fd);
@@ -1280,6 +1407,7 @@ Error AppCoreHostProcess::StartELF(const native::ParsedAppCoreELF& parsed,
 	cfg.jit_bytes = opts.jit_bytes;
 	cfg.allow_jit_exec = opts.allow_jit_exec;
 	cfg.is_presenter = opts.is_presenter;
+	cfg.capture_view_offset = opts.capture_view_offset;
 	cfg.capture_view_bytes = opts.capture_view_bytes;
 	cfg.initial_back_slot = opts.initial_back_slot;
 	cfg.initial_crop_allowed = opts.initial_crop_allowed;
@@ -1294,7 +1422,7 @@ Error AppCoreHostProcess::StartELF(const native::ParsedAppCoreELF& parsed,
 	cfg.mem_span = parsed.mem_span;
 	std::memcpy(cfg.routine_name, routine_name.data(), routine_name.size());
 	return SpawnWithMemfds(cfg, {}, parsed.raw.data(), parsed.raw.size(), "/proc/self/exe",
-		opts.external_jit_fd, opts.external_presenter_slots_fd, opts.external_capture_fd);
+		opts.external_shared_fd, opts.external_jit_fd, opts.external_presenter_slots_fd, opts.external_capture_fd);
 }
 
 Error AppCoreHostProcess::StartELF(const native::ParsedAppCoreELF& parsed,
@@ -1316,18 +1444,37 @@ Error AppCoreHostProcess::StartELF(const native::ParsedAppCoreELF& parsed,
 }
 
 Error AppCoreHostProcess::StartTestCase(AppCoreHostTestCase test_case,
+	const AppCoreHostStartOptions& opts,
+	const std::string& self_exe_path)
+{
+	AppCoreHostLaunchConfig cfg;
+	cfg.shared_bytes = static_cast<std::uint32_t>(opts.shared_bytes >= 4096 ? opts.shared_bytes : 4096);
+	cfg.jit_bytes = opts.jit_bytes;
+	cfg.allow_jit_exec = opts.allow_jit_exec;
+	cfg.is_presenter = opts.is_presenter;
+	cfg.capture_view_offset = opts.capture_view_offset;
+	cfg.capture_view_bytes = opts.capture_view_bytes;
+	cfg.initial_back_slot = opts.initial_back_slot;
+	cfg.initial_crop_allowed = opts.initial_crop_allowed;
+	cfg.fuse_ms = 2;
+	cfg.stop_grace_ms = 5;
+	cfg.slot_id = opts.slot_id;
+	cfg.pin_cpu = opts.pin_cpu;
+	cfg.test_case = static_cast<std::uint32_t>(test_case);
+	return SpawnWithMemfds(cfg, {}, nullptr, 0, self_exe_path,
+		opts.external_shared_fd, opts.external_jit_fd, opts.external_presenter_slots_fd, opts.external_capture_fd);
+}
+
+Error AppCoreHostProcess::StartTestCase(AppCoreHostTestCase test_case,
 	const std::string& self_exe_path, std::uint32_t shared_bytes,
 	std::uint64_t jit_bytes, bool allow_jit_exec, bool is_presenter)
 {
-	AppCoreHostLaunchConfig cfg;
-	cfg.shared_bytes = shared_bytes;
-	cfg.jit_bytes = jit_bytes;
-	cfg.allow_jit_exec = allow_jit_exec;
-	cfg.is_presenter = is_presenter;
-	cfg.fuse_ms = 2;
-	cfg.stop_grace_ms = 5;
-	cfg.test_case = static_cast<std::uint32_t>(test_case);
-	return SpawnWithMemfds(cfg, {}, nullptr, 0, self_exe_path, -1, -1, -1);
+	AppCoreHostStartOptions opts;
+	opts.shared_bytes = shared_bytes;
+	opts.jit_bytes = jit_bytes;
+	opts.allow_jit_exec = allow_jit_exec;
+	opts.is_presenter = is_presenter;
+	return StartTestCase(test_case, opts, self_exe_path);
 }
 
 int AppCoreHostProcess::PollMediaRing(
@@ -1378,9 +1525,14 @@ std::string AppCoreHostProcess::DrainLog()
 
 void AppCoreHostProcess::UpdateInputSnapshot(const void* data, std::size_t bytes)
 {
-	if (control_ == nullptr || data == nullptr) return;
-	const std::size_t n = std::min<std::size_t>(bytes, sizeof(control_->input_snapshot));
-	std::memcpy(control_->input_snapshot, data, n);
+	if (control_ == nullptr || data == nullptr || bytes < 128u) return;
+	const auto* src = static_cast<const std::uint8_t*>(data);
+	auto* dst_seq = reinterpret_cast<std::uint64_t*>(control_->input_snapshot);
+	const std::uint64_t prev = __atomic_load_n(dst_seq, __ATOMIC_RELAXED) & ~std::uint64_t{1u};
+	const std::uint64_t odd = prev + 1u;
+	__atomic_store_n(dst_seq, odd, __ATOMIC_RELEASE);
+	std::memcpy(control_->input_snapshot + 8, src + 8, 120);
+	__atomic_store_n(dst_seq, odd + 1u, __ATOMIC_RELEASE);
 }
 
 void AppCoreHostProcess::UpdateViewportHint(const void* data, std::size_t bytes)

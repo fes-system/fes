@@ -188,6 +188,50 @@ int main(int argc, char** argv)
 		assert(res.exited && !res.forced_kill && res.exit_code == 0);
 	}
 
-	std::puts("appcore_host_test: all 13 cases passed");
+	// Case 14: Two workers share one external_shared_fd arena and receive live seqlocked input updates.
+	{
+		const int shared_fd = CreateAppCoreMemfd("fes-test-shared", 65536);
+		assert(shared_fd >= 0);
+		AppCoreHostStartOptions opts_a;
+		opts_a.shared_bytes = 65536;
+		opts_a.external_shared_fd = shared_fd;
+		AppCoreHostStartOptions opts_b = opts_a;
+		AppCoreHostProcess peer_a, peer_b;
+		assert(peer_a.StartTestCase(AppCoreHostTestCase::shared_arena_peer_and_input, opts_a).ok());
+		assert(peer_b.StartTestCase(AppCoreHostTestCase::shared_arena_peer_and_input, opts_b).ok());
+		close(shared_fd);
+		assert(peer_a.WaitReady(1000));
+		assert(peer_b.WaitReady(1000));
+		peer_a.control()->test_out1.store(0u, std::memory_order_release);
+		peer_b.control()->test_out1.store(1u, std::memory_order_release);
+		peer_a.control()->test_out0.store(1u, std::memory_order_release);
+		peer_b.control()->test_out0.store(1u, std::memory_order_release);
+
+		// Publish seqlocked fes_input_snapshot_t (pad_buttons[0]=0x55 @ 0x18, kbd_hid[2]=0x04 @ 0x5a).
+		std::uint8_t snap[128] = {};
+		const std::uint32_t pad0 = 0x55u;
+		std::memcpy(snap + 0x18, &pad0, sizeof(pad0));
+		snap[0x58 + 2] = 0x04u;
+		peer_a.UpdateInputSnapshot(snap, sizeof(snap));
+
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+		while (std::chrono::steady_clock::now() < deadline &&
+			(peer_a.control()->steps.load(std::memory_order_acquire) == 0u ||
+			 peer_b.control()->steps.load(std::memory_order_acquire) == 0u)) {
+			usleep(500);
+		}
+		assert(peer_a.control()->steps.load(std::memory_order_acquire) == 1u);
+		assert(peer_b.control()->steps.load(std::memory_order_acquire) == 1u);
+		auto* s32 = reinterpret_cast<const std::uint32_t*>(peer_a.shared());
+		assert(s32[0x500 / 4] == 0xC0DEC0DEu);
+		assert(s32[0x504 / 4] == 0x55AA55AAu);
+		assert(s32[0x508 / 4] == 0xFEEDFACEu);
+		const auto res_a = peer_a.Stop(100);
+		const auto res_b = peer_b.Stop(100);
+		assert(res_a.exited && !res_a.forced_kill && res_a.exit_code == 0);
+		assert(res_b.exited && !res_b.forced_kill && res_b.exit_code == 0);
+	}
+
+	std::puts("appcore_host_test: all 14 cases passed");
 	return 0;
 }

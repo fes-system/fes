@@ -15,10 +15,12 @@
 #include <vector>
 
 #if defined(__linux__)
+#include <cerrno>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -548,6 +550,27 @@ public:
 	Error SetScanoutCrop(bool crop_960) override
 	{
 		return hardware_.SetCpuHdmiScanoutCrop(crop_960);
+	}
+
+	Error DuplicateCaptureWindow(int* fd, std::uint64_t* offset_bytes, std::uint64_t* view_bytes) override
+	{
+#if defined(__linux__)
+		if (fd == nullptr || offset_bytes == nullptr || view_bytes == nullptr) {
+			return {ErrorCode::invalid_request, "missing capture window output", "capture"};
+		}
+		*fd = -1;
+		const Error err = hardware_.DuplicateNativeCaptureWindow(fd);
+		if (!err.ok()) return err;
+		if (*fd < 0) return {ErrorCode::io_failed, "capture window descriptor missing", "capture"};
+		*offset_bytes = kCaptureWindowOffset;
+		*view_bytes = kCaptureViewBytes;
+		return {};
+#else
+		(void)fd;
+		(void)offset_bytes;
+		(void)view_bytes;
+		return {ErrorCode::unsupported_target, "CPU HDMI requires Linux", "capture"};
+#endif
 	}
 
 	CpuHdmiPicture Picture() override
@@ -1944,6 +1967,24 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 		}
 	}
 
+	// Phase 3: create session-wide inter-slot shared arena memfd (shared across all custom workers).
+	if (has_parsed_elf) {
+		const std::size_t req_shared = std::max<std::size_t>(
+			4096u, static_cast<std::size_t>(descriptor.cpu.binary.shared_bytes));
+		shared_memfd_ = linux_os::CreateAppCoreMemfd("fes-appcore-shared", req_shared);
+		if (shared_memfd_ >= 0) {
+			void* sm = mmap(nullptr, req_shared, PROT_READ | PROT_WRITE, MAP_SHARED, shared_memfd_, 0);
+			if (sm != MAP_FAILED) {
+				std::memset(sm, 0, req_shared);
+				shared_parent_map_ = static_cast<std::uint8_t*>(sm);
+				shared_bytes_ = req_shared;
+			} else {
+				close(shared_memfd_);
+				shared_memfd_ = -1;
+			}
+		}
+	}
+
 	// Phase 3: create session-wide dual-alias JIT memfd when jit_bytes > 0.
 	const std::uint64_t jit_bytes = (descriptor.has_cpu && descriptor.cpu.has_binary) ?
 		descriptor.cpu.binary.jit_bytes : 0;
@@ -2013,6 +2054,7 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 		return false;
 	};
 
+	std::vector<SlotWorker*> workers_to_start;
 	auto maybe_add = [&](const char* name, const CoreCpuSlot& cfg, int cpu) {
 		if (cfg.mode == "off") return;
 		auto worker = std::make_unique<SlotWorker>();
@@ -2024,8 +2066,8 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 			descriptor.cpu.fpga_coupling.mmio_aperture == "core-64k";
 		const std::uint64_t scratch = descriptor.has_cpu && descriptor.cpu.has_binary ?
 			descriptor.cpu.binary.scratch_bytes : 0;
-		const std::uint64_t shared = descriptor.has_cpu && descriptor.cpu.has_binary ?
-			descriptor.cpu.binary.shared_bytes : 65536;
+		const std::uint64_t shared = shared_bytes_ > 0 ? shared_bytes_ :
+			(descriptor.has_cpu && descriptor.cpu.has_binary ? descriptor.cpu.binary.shared_bytes : 65536);
 		auto add_routine = [&](const std::string& r) {
 			if (r.empty() || IsHdmiRoutine(r)) return;
 			std::string exp_name;
@@ -2037,12 +2079,14 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 					linux_os::AppCoreHostStartOptions opts;
 					opts.scratch_bytes = scratch;
 					opts.shared_bytes = shared;
+					opts.external_shared_fd = shared_memfd_;
 					opts.jit_bytes = (jit_memfd_ >= 0) ? jit_bytes : 0;
 					opts.external_jit_fd = jit_memfd_;
 					opts.allow_jit_exec = (jit_memfd_ >= 0) && is_jit_exec(name);
 					opts.map_mmio_core = map_mmio;
 					opts.pin_cpu = cpu;
 					opts.slot_id = slot_id;
+					int cap_fd = -1;
 					const bool slot_presenter = perf1_presenter && std::strcmp(name, "perf1") == 0 &&
 						presenter_slots_map_ != nullptr;
 					if (slot_presenter) {
@@ -2050,9 +2094,19 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 						opts.external_presenter_slots_fd = presenter_slots_fd_;
 						opts.initial_back_slot = 1;
 						opts.initial_crop_allowed = 1;
+						std::uint64_t cap_off = 0, cap_bytes = 0;
+						if (presenter_backend_ != nullptr &&
+							presenter_backend_->DuplicateCaptureWindow(&cap_fd, &cap_off, &cap_bytes).ok() &&
+							cap_fd >= 0) {
+							opts.external_capture_fd = cap_fd;
+							opts.capture_view_offset = cap_off;
+							opts.capture_view_bytes = cap_bytes;
+						}
 					}
 					auto host = std::make_unique<linux_os::AppCoreHostProcess>();
-					if (host->StartELF(parsed_elf, exp_name, cfg.mode == "exclusive", opts).ok()) {
+					const Error herr = host->StartELF(parsed_elf, exp_name, cfg.mode == "exclusive", opts);
+					if (cap_fd >= 0) close(cap_fd);
+					if (herr.ok()) {
 						if (slot_presenter) {
 							std::lock_guard<std::mutex> plock(presenter_mu_);
 							presenter_host_ = host.get();
@@ -2081,15 +2135,27 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 				break;
 			}
 		}
-		SlotWorker* raw = worker.get();
-		raw->running.store(true, std::memory_order_release);
-		raw->thread = std::thread(&LinuxAppCoreSlotSession::RunSlot, this, raw);
+		workers_to_start.push_back(worker.get());
 		slots_.push_back(std::move(worker));
 	};
 
 	maybe_add("perf1", topo.perf1, hw_slots.perf1_cpu);
 	maybe_add("perf0", topo.perf0, hw_slots.perf0_cpu);
 	maybe_add("eff0", topo.eff0, hw_slots.eff0_cpu);
+
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		PublishInputSnapshotLocked();
+	}
+	if (!custom_hosts_.empty() && shared_parent_map_ != nullptr &&
+		shared_bytes_ >= sizeof(linux_os::AppCoreMediaRing)) {
+		media_stop_.store(false, std::memory_order_release);
+		media_thread_ = std::thread(&LinuxAppCoreSlotSession::RunMediaLoop, this);
+	}
+	for (SlotWorker* raw : workers_to_start) {
+		raw->running.store(true, std::memory_order_release);
+		raw->thread = std::thread(&LinuxAppCoreSlotSession::RunSlot, this, raw);
+	}
 }
 
 void LinuxAppCoreSlotSession::CleanupPresenterAndJITLocked()
@@ -2130,6 +2196,15 @@ void LinuxAppCoreSlotSession::CleanupPresenterAndJITLocked()
 		close(jit_memfd_);
 		jit_memfd_ = -1;
 	}
+	if (shared_parent_map_ != nullptr && shared_parent_map_ != MAP_FAILED) {
+		munmap(shared_parent_map_, shared_bytes_);
+		shared_parent_map_ = nullptr;
+	}
+	shared_bytes_ = 0;
+	if (shared_memfd_ >= 0) {
+		close(shared_memfd_);
+		shared_memfd_ = -1;
+	}
 }
 
 void LinuxAppCoreSlotSession::Stop()
@@ -2141,6 +2216,8 @@ void LinuxAppCoreSlotSession::Stop()
 		pending_events_.clear();
 	}
 	cv_.notify_all();
+	media_stop_.store(true, std::memory_order_release);
+	media_cv_.notify_all();
 	presenter_stop_.store(true, std::memory_order_release);
 	has_custom_presenter_.store(false, std::memory_order_release);
 	for (auto& host : custom_hosts_) {
@@ -2149,12 +2226,19 @@ void LinuxAppCoreSlotSession::Stop()
 	if (presenter_thread_.joinable()) {
 		presenter_thread_.join();
 	}
-	custom_hosts_.clear();
+	if (media_thread_.joinable()) {
+		media_thread_.join();
+	}
 	for (auto& slot : slots_) {
 		if (slot && slot->thread.joinable()) slot->thread.join();
 		if (slot) slot->running.store(false, std::memory_order_release);
 	}
 	slots_.clear();
+	custom_hosts_.clear();
+	{
+		std::lock_guard<std::mutex> mlock(media_mu_);
+		CloseAllMediaUnitsLocked();
+	}
 	std::lock_guard<std::mutex> plock(presenter_mu_);
 	CleanupPresenterAndJITLocked();
 }
@@ -2439,11 +2523,39 @@ linux_os::AppCoreHostProcess* LinuxAppCoreSlotSession::StartCustomPresenterForTe
 			presenter_hw_front_slot_ = back ^ 1u;
 		}
 	}
-	// Spawn test case sharing presenter_slots_fd_ via dedicated AppCoreHostProcess helper.
+	// Spawn test case sharing session shared_memfd_ and optional read-only capture window.
+	shared_bytes_ = 65536u;
+	shared_memfd_ = linux_os::CreateAppCoreMemfd("fes-appcore-shared", shared_bytes_);
+	if (shared_memfd_ >= 0) {
+		void* sm = mmap(nullptr, shared_bytes_, PROT_READ | PROT_WRITE, MAP_SHARED, shared_memfd_, 0);
+		if (sm != MAP_FAILED) {
+			std::memset(sm, 0, shared_bytes_);
+			shared_parent_map_ = static_cast<std::uint8_t*>(sm);
+		} else {
+			close(shared_memfd_);
+			shared_memfd_ = -1;
+			shared_bytes_ = 0;
+		}
+	}
+	linux_os::AppCoreHostStartOptions opts;
+	opts.shared_bytes = shared_bytes_ > 0 ? shared_bytes_ : 65536u;
+	opts.external_shared_fd = shared_memfd_;
+	opts.is_presenter = true;
+	opts.initial_back_slot = 1;
+	opts.initial_crop_allowed = 1;
+	int cap_fd = -1;
+	std::uint64_t cap_off = 0, cap_bytes = 0;
+	if (presenter_backend_ != nullptr &&
+		presenter_backend_->DuplicateCaptureWindow(&cap_fd, &cap_off, &cap_bytes).ok() &&
+		cap_fd >= 0) {
+		opts.external_capture_fd = cap_fd;
+		opts.capture_view_offset = cap_off;
+		opts.capture_view_bytes = cap_bytes;
+	}
 	auto host = std::make_unique<linux_os::AppCoreHostProcess>();
-	const std::uint8_t dummy_elf[4] = {};
-	(void)dummy_elf;
-	if (!host->StartTestCase(test_case, "/proc/self/exe", 65536, 0, false, true).ok()) {
+	const Error herr = host->StartTestCase(test_case, opts, "/proc/self/exe");
+	if (cap_fd >= 0) close(cap_fd);
+	if (!herr.ok()) {
 		return nullptr;
 	}
 	// Redirect parent slot map to the test host's owned presenter memfd so test sees real shared pixels.
@@ -2458,8 +2570,151 @@ linux_os::AppCoreHostProcess* LinuxAppCoreSlotSession::StartCustomPresenterForTe
 	presenter_stop_.store(false, std::memory_order_release);
 	has_custom_presenter_.store(true, std::memory_order_release);
 	presenter_thread_ = std::thread(&LinuxAppCoreSlotSession::RunPresenterLoop, this);
+	if (shared_parent_map_ != nullptr && shared_bytes_ >= sizeof(linux_os::AppCoreMediaRing)) {
+		media_stop_.store(false, std::memory_order_release);
+		media_thread_ = std::thread(&LinuxAppCoreSlotSession::RunMediaLoop, this);
+	}
 	custom_hosts_.push_back(std::move(host));
 	return presenter_host_;
+}
+
+void LinuxAppCoreSlotSession::CloseAllMediaUnitsLocked()
+{
+#if defined(__linux__)
+	for (auto& kv : media_units_) {
+		if (kv.second.fd >= 0) close(kv.second.fd);
+	}
+#endif
+	media_units_.clear();
+}
+
+Error LinuxAppCoreSlotSession::BindMediaUnit(std::uint32_t unit, const std::string& path, bool writable, std::uint64_t max_bytes)
+{
+#if defined(__linux__)
+	if (path.empty()) return {ErrorCode::invalid_request, "empty media unit path", "media"};
+	const int flags = (writable ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC;
+	const int fd = open(path.c_str(), flags);
+	if (fd < 0) return {ErrorCode::io_failed, "failed to open media unit file", "media"};
+	struct stat st{};
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+		close(fd);
+		return {ErrorCode::io_failed, "media unit path is not a regular file", "media"};
+	}
+	MediaUnitBinding b;
+	b.fd = fd;
+	b.size = static_cast<std::uint64_t>(st.st_size);
+	b.max_bytes = max_bytes > 0 ? max_bytes : b.size;
+	b.writable = writable;
+	{
+		std::lock_guard<std::mutex> lock(media_mu_);
+		auto it = media_units_.find(unit);
+		if (it != media_units_.end() && it->second.fd >= 0) close(it->second.fd);
+		media_units_[unit] = b;
+	}
+	media_cv_.notify_all();
+	return {};
+#else
+	(void)unit;
+	(void)path;
+	(void)writable;
+	(void)max_bytes;
+	return {ErrorCode::unsupported_target, "media ring requires Linux", "media"};
+#endif
+}
+
+void LinuxAppCoreSlotSession::UnbindMediaUnit(std::uint32_t unit)
+{
+	std::lock_guard<std::mutex> lock(media_mu_);
+	auto it = media_units_.find(unit);
+	if (it != media_units_.end()) {
+#if defined(__linux__)
+		if (it->second.fd >= 0) close(it->second.fd);
+#endif
+		media_units_.erase(it);
+	}
+}
+
+int LinuxAppCoreSlotSession::ServiceMediaRingOnce()
+{
+#if defined(__linux__)
+	if (shared_parent_map_ == nullptr || shared_bytes_ < sizeof(linux_os::AppCoreMediaRing)) return 0;
+	auto* ring = reinterpret_cast<linux_os::AppCoreMediaRing*>(shared_parent_map_);
+	int handled = 0;
+	for (;;) {
+		const std::uint64_t tail = ring->req_tail.load(std::memory_order_relaxed);
+		const std::uint64_t head = ring->req_head.load(std::memory_order_acquire);
+		if (tail == head) return handled;
+		const linux_os::AppCoreMediaReq req = ring->reqs[tail & 15];
+		ring->req_tail.store(tail + 1, std::memory_order_release);
+		linux_os::AppCoreMediaResp resp{};
+		resp.tag = req.tag;
+		if (req.shared_buf_offset > shared_bytes_ || req.len > shared_bytes_ - req.shared_buf_offset ||
+			(req.len > 0 && req.shared_buf_offset < sizeof(linux_os::AppCoreMediaRing))) {
+			resp.status = -EINVAL;
+		} else {
+			std::lock_guard<std::mutex> lock(media_mu_);
+			auto it = media_units_.find(req.unit);
+			if (it == media_units_.end() || it->second.fd < 0) {
+				resp.status = -ENOENT;
+			} else if (req.op == 1u /*READ*/) {
+				std::uint8_t* dst = shared_parent_map_ + req.shared_buf_offset;
+				std::uint32_t done = 0;
+				while (done < req.len) {
+					const ssize_t n = pread(it->second.fd, dst + done, req.len - done,
+						static_cast<off_t>(req.lba_or_offset + done));
+					if (n < 0 && errno == EINTR) continue;
+					if (n < 0) { resp.status = -EIO; break; }
+					if (n == 0) break;
+					done += static_cast<std::uint32_t>(n);
+				}
+				resp.bytes_transferred = done;
+			} else if (req.op == 2u /*WRITE*/) {
+				if (!it->second.writable) {
+					resp.status = -EROFS;
+				} else if (req.lba_or_offset > it->second.max_bytes ||
+					req.len > it->second.max_bytes - req.lba_or_offset) {
+					resp.status = -ENOSPC;
+				} else {
+					const std::uint8_t* src = shared_parent_map_ + req.shared_buf_offset;
+					std::uint32_t done = 0;
+					while (done < req.len) {
+						const ssize_t n = pwrite(it->second.fd, src + done, req.len - done,
+							static_cast<off_t>(req.lba_or_offset + done));
+						if (n < 0 && errno == EINTR) continue;
+						if (n <= 0) { resp.status = -EIO; break; }
+						done += static_cast<std::uint32_t>(n);
+					}
+					if (resp.status == 0 && req.lba_or_offset + done > it->second.size) {
+						it->second.size = req.lba_or_offset + done;
+					}
+					resp.bytes_transferred = done;
+				}
+			} else if (req.op == 3u /*FLUSH*/) {
+				resp.status = (fdatasync(it->second.fd) == 0) ? 0 : -EIO;
+			} else {
+				resp.status = -EINVAL;
+			}
+		}
+		const std::uint64_t rhead = ring->resp_head.load(std::memory_order_relaxed);
+		if (rhead - ring->resp_tail.load(std::memory_order_acquire) < 16) {
+			ring->resps[rhead & 15] = resp;
+			ring->resp_head.store(rhead + 1, std::memory_order_release);
+		}
+		++handled;
+	}
+#else
+	return 0;
+#endif
+}
+
+void LinuxAppCoreSlotSession::RunMediaLoop()
+{
+	while (!media_stop_.load(std::memory_order_acquire)) {
+		if (ServiceMediaRingOnce() > 0) continue;
+		std::unique_lock<std::mutex> lock(media_mu_);
+		media_cv_.wait_for(lock, std::chrono::milliseconds(1),
+			[&] { return media_stop_.load(std::memory_order_acquire); });
+	}
 }
 
 void LinuxAppCoreSlotSession::PushUsbKeyboard(const std::array<std::uint8_t, 8>& report)
@@ -2476,7 +2731,8 @@ void LinuxAppCoreSlotSession::PushUsbKeyboard(const std::array<std::uint8_t, 8>&
 	cv_.notify_all();
 }
 
-void LinuxAppCoreSlotSession::PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons)
+void LinuxAppCoreSlotSession::PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons,
+	const std::array<std::int16_t, 6>* axes)
 {
 	if (pad_index >= 4u) return;
 	{
@@ -2486,10 +2742,54 @@ void LinuxAppCoreSlotSession::PushUsbGamepad(std::uint32_t pad_index, std::uint3
 		ev.kind = PendingEvent::Kind::gamepad;
 		ev.pad_index = pad_index;
 		ev.buttons = buttons;
+		if (axes != nullptr) {
+			ev.has_axes = true;
+			ev.axes = *axes;
+		}
 		pending_events_.push_back(ev);
 		++work_epoch_;
 	}
 	cv_.notify_all();
+}
+
+void LinuxAppCoreSlotSession::PublishInputSnapshotLocked()
+{
+	struct AbiInputSnapshot {
+		std::uint64_t seq;
+		std::uint32_t armed;
+		std::uint32_t chord_flags;
+		std::uint32_t pad_count;
+		std::uint32_t pad0;
+		std::uint32_t pad_buttons[4];
+		std::int16_t pad_axes[4][6];
+		std::uint8_t kbd_hid[8];
+		std::int16_t mouse_dx;
+		std::int16_t mouse_dy;
+		std::uint16_t mouse_buttons;
+		std::uint16_t pad1;
+		std::uint16_t gun_x;
+		std::uint16_t gun_y;
+		std::uint32_t gun_flags;
+		std::uint64_t pad2[2];
+	};
+	static_assert(sizeof(AbiInputSnapshot) == 128u, "AbiInputSnapshot size");
+	static_assert(offsetof(AbiInputSnapshot, pad_buttons) == 0x18u, "pad_buttons offset");
+	static_assert(offsetof(AbiInputSnapshot, kbd_hid) == 0x58u, "kbd_hid offset");
+
+	AbiInputSnapshot abi{};
+	abi.armed = snapshot_.armed ? 1u : 0u;
+	abi.chord_flags = snapshot_.chord_flags;
+	abi.pad_count = snapshot_.pad_count;
+	for (std::size_t i = 0; i < 4u; ++i) {
+		abi.pad_buttons[i] = snapshot_.pad_buttons[i];
+		for (std::size_t j = 0; j < 6u; ++j) {
+			abi.pad_axes[i][j] = snapshot_.pad_axes[i][j];
+		}
+	}
+	std::memcpy(abi.kbd_hid, snapshot_.kbd_hid.data(), 8u);
+	for (auto& host : custom_hosts_) {
+		if (host) host->UpdateInputSnapshot(&abi, sizeof(abi));
+	}
 }
 
 void LinuxAppCoreSlotSession::ArmInputChords(bool armed)
@@ -2562,6 +2862,7 @@ bool LinuxAppCoreSlotSession::StepUsbInput()
 		case PendingEvent::Kind::gamepad:
 			if (ev.pad_index < snapshot_.pad_buttons.size()) {
 				snapshot_.pad_buttons[ev.pad_index] = ev.buttons;
+				if (ev.has_axes) snapshot_.pad_axes[ev.pad_index] = ev.axes;
 				if (ev.pad_index + 1u > snapshot_.pad_count) {
 					snapshot_.pad_count = ev.pad_index + 1u;
 				}
@@ -2575,6 +2876,7 @@ bool LinuxAppCoreSlotSession::StepUsbInput()
 		++snapshot_.seq;
 	}
 	pending_events_.clear();
+	PublishInputSnapshotLocked();
 	return true;
 }
 

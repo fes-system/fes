@@ -748,6 +748,7 @@ public:
    if(error.ok()) {
     if(cpu_hdmi_active_&&cpu_hdmi_.Running()) cpu_hdmi_.SetOverlayVisible(visible);
     else if(appcore_slots_.HasCustomPresenter()) appcore_slots_.SetOverlayVisible(visible);
+    appcore_slots_.ArmInputChords(!(visible&&launcher_focus));
    }
    {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -796,6 +797,7 @@ public:
   // A subsequent show can replace the status error from the first close.
   // Preserve that boundary failure in the existing log before another request.
   if(!error.ok())Log("session_display","","",visible?"show":"close",error);
+  else appcore_slots_.ArmInputChords(!(visible&&launcher_focus));
   {
    std::lock_guard<std::mutex> lock(mutex_);
    // Hardware owns the focus gate. A close or failure that cannot prove the
@@ -1182,6 +1184,25 @@ public:
 					pres_backend = CreateLinuxCpuHdmiBackend(hardware_);
 				}
 				appcore_slots_.Start(info.descriptor, DetectLinuxAppCoreSlots(), appcore_elf_bytes, std::move(pres_backend));
+				bool unit0_bound = false;
+				if (initial_media != nullptr) {
+					(void)appcore_slots_.BindMediaUnit(initial_media->binding.unit, initial_media->path,
+						!initial_media->binding.write_protected, initial_media->size);
+					if (initial_media->binding.unit == 0u) unit0_bound = true;
+				}
+				if (floppies != nullptr) {
+					for (const auto& f : *floppies) {
+						(void)appcore_slots_.BindMediaUnit(f.binding.unit, f.path, !f.binding.write_protected, f.size);
+						if (f.binding.unit == 0u) unit0_bound = true;
+					}
+				}
+				if (cd_image != nullptr) {
+					(void)appcore_slots_.BindMediaUnit(native::generated::FesComputerAtapiCdUnit,
+						cd_image->path, false, cd_image->size);
+				}
+				if (disk != nullptr && !unit0_bound) {
+					(void)appcore_slots_.BindMediaUnit(0u, disk->path, true, disk->size);
+				}
 			}
 			auto_start_cpu_hdmi =
 				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();
@@ -1358,8 +1379,14 @@ public:
 		}
 		const Error error = axes ? hardware_.SetAnalogController(port, buttons, *axes) :
 			hardware_.SetController(port, buttons, keypad);
-		if (error.ok())
-			appcore_slots_.PushUsbGamepad(port, static_cast<std::uint32_t>(buttons));
+		if (error.ok()) {
+			std::array<std::int16_t, 6> pad_axes{};
+			if (axes != nullptr) {
+				for (std::size_t i = 0; i < axes->size(); ++i) pad_axes[i] = (*axes)[i];
+			}
+			appcore_slots_.PushUsbGamepad(port, static_cast<std::uint32_t>(buttons),
+				axes != nullptr ? &pad_axes : nullptr);
+		}
 		// Invalid snapshots and absent interfaces cannot mutate the fabric. A
 		// failed exchange may have applied half a snapshot: retire this generation
 		// through the same one-shot input fault cleanup used by evdev delivery.
@@ -1694,6 +1721,7 @@ public:
 		// Execution stays released. Cleanup ejects only a transfer that accepted
 		// or ambiguously issued Begin; a rejected replacement retains the disk.
 		const Error error = hardware_.InsertComputerMedia(unit, path, size);
+		if (error.ok()) (void)appcore_slots_.BindMediaUnit(unit, path, false, size);
 		if (error.code == ErrorCode::save_failed)
 			return RestoreAfterSaveFailure("insert_media", system, core, generation, error);
 		FinishMediaUnit(error.code != ErrorCode::unsupported_interface);
@@ -1721,6 +1749,7 @@ public:
 			busy_ = true; system = status_.system; core = status_.core;
 		}
 		const Error error = hardware_.InsertLibraryComputerMedia(unit, path, size, root, binding);
+		if (error.ok()) (void)appcore_slots_.BindMediaUnit(unit, path, !binding.write_protected, size);
 		if (error.code == ErrorCode::save_failed && error.phase != "request")
 			return RestoreAfterSaveFailure("insert_library_media", system, core, generation, error);
 		FinishMediaUnit(error.code != ErrorCode::unsupported_interface);
@@ -1830,6 +1859,7 @@ public:
 			core = status_.core;
 		}
 		const Error error = hardware_.EjectComputerMedia(unit);
+		if (error.ok()) appcore_slots_.UnbindMediaUnit(unit);
 		if (error.code == ErrorCode::save_failed)
 			return RestoreAfterSaveFailure("eject_media", system, core, generation, error);
 		FinishMediaUnit(error.code != ErrorCode::unsupported_interface);

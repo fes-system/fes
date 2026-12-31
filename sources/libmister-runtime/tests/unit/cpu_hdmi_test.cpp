@@ -353,6 +353,30 @@ public:
 		return {};
 	}
 
+	Error DuplicateCaptureWindow(int* fd, std::uint64_t* offset_bytes, std::uint64_t* view_bytes) override
+	{
+		if (!capture_fd_enabled_) {
+			return {ErrorCode::unsupported_interface, "no capture window", "capture"};
+		}
+		if (fd == nullptr || offset_bytes == nullptr || view_bytes == nullptr) {
+			return {ErrorCode::invalid_request, "missing output", "capture"};
+		}
+		const int dup_fd = fcntl(capture_memfd_, F_DUPFD_CLOEXEC, 0);
+		if (dup_fd < 0) return {ErrorCode::io_failed, "dup failed", "capture"};
+		*fd = dup_fd;
+		*offset_bytes = capture_offset_;
+		*view_bytes = capture_view_bytes_;
+		return {};
+	}
+
+	void EnableCaptureMemfd(int fd, std::uint64_t offset, std::uint64_t view_bytes)
+	{
+		capture_fd_enabled_ = true;
+		capture_memfd_ = fd;
+		capture_offset_ = offset;
+		capture_view_bytes_ = view_bytes;
+	}
+
 	CpuHdmiPicture Picture() override
 	{
 		CpuHdmiPicture picture;
@@ -363,6 +387,10 @@ public:
 
 private:
 	FakeCaptureRig& rig_;
+	bool capture_fd_enabled_ = false;
+	int capture_memfd_ = -1;
+	std::uint64_t capture_offset_ = 0;
+	std::uint64_t capture_view_bytes_ = 0;
 };
 
 void TestWorkerLifecycleSkippingAndTelemetry()
@@ -3000,6 +3028,47 @@ void TestLinuxCustomPresenterOverlayAndRawIsolation()
 #endif
 }
 
+void TestLinuxPresenterCaptureViewROAndMediaService()
+{
+#if defined(__linux__)
+	// Create a memfd laid out with non-zero page-aligned offset (matching DE25 kCaptureWindowOffset).
+	const std::uint64_t kOff = 0x00A00000u;
+	const std::uint64_t kView = mister::linux_os::kAppCoreCaptureViewBytes;
+	const int cap_fd = mister::linux_os::CreateAppCoreMemfd("fes-test-cap", static_cast<std::size_t>(kOff + kView));
+	assert(cap_fd >= 0);
+	const std::uint32_t kCapMagic = 0x31435646u;
+	const std::uint32_t kBeaconVal = 0x12340077u;
+	assert(pwrite(cap_fd, &kCapMagic, sizeof(kCapMagic), static_cast<off_t>(kOff)) == sizeof(kCapMagic));
+	const std::size_t kBeaconOff = mister::linux_os::kAppCoreCaptureSlotBytes - 64u + 8u * 4u;
+	assert(pwrite(cap_fd, &kBeaconVal, sizeof(kBeaconVal), static_cast<off_t>(kOff + kBeaconOff)) == sizeof(kBeaconVal));
+
+	char tmp_path[] = "/tmp/fes-appcore-media-XXXXXX";
+	const int tmp_fd = mkstemp(tmp_path);
+	assert(tmp_fd >= 0);
+	assert(ftruncate(tmp_fd, 4096) == 0);
+	close(tmp_fd);
+
+	FakeCaptureRig rig;
+	auto backend = std::unique_ptr<FakeCpuHdmiBackend>(new FakeCpuHdmiBackend(rig));
+	backend->EnableCaptureMemfd(cap_fd, kOff, kView);
+
+	mister::LinuxAppCoreSlotSession session;
+	auto* host = session.StartCustomPresenterForTest(
+		std::move(backend),
+		mister::linux_os::AppCoreHostTestCase::presenter_capture_ro_and_media);
+	assert(host != nullptr);
+	assert(session.BindMediaUnit(0u, tmp_path, true, 4096u).ok());
+	assert(host->WaitReady(2000));
+	assert(host->WaitFaulted(2000));
+	assert(host->control()->test_out0.load() == kCapMagic);
+	assert(host->control()->test_out1.load() == kBeaconVal);
+	assert(host->control()->test_rc0.load() == 0);
+	session.Stop();
+	close(cap_fd);
+	unlink(tmp_path);
+#endif
+}
+
 int main(int argc, char** argv)
 {
 	if (argc >= 2 && std::string(argv[1]) == "--appcore-host") {
@@ -3036,6 +3105,7 @@ int main(int argc, char** argv)
 	TestWorkerRespectsCpuHdmiSlotPolicy();
 	TestLinuxAppCoreSlotSessionPipelineAndInputChords();
 	TestLinuxCustomPresenterOverlayAndRawIsolation();
+	TestLinuxPresenterCaptureViewROAndMediaService();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

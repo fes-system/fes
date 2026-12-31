@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -59,6 +60,13 @@ public:
 	{
 		(void)crop_960;
 		return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
+	}
+	virtual Error DuplicateCaptureWindow(int* fd, std::uint64_t* offset_bytes, std::uint64_t* view_bytes)
+	{
+		(void)fd;
+		(void)offset_bytes;
+		(void)view_bytes;
+		return {ErrorCode::unsupported_interface, "CPU HDMI capture window unsupported", "capture"};
 	}
 	virtual CpuHdmiPicture Picture() { return {}; }
 	virtual std::uint32_t RefreshHz() const { return 60u; }
@@ -355,6 +363,7 @@ public:
 		std::uint32_t chord_flags = 0;
 		std::uint32_t pad_count = 0;
 		std::array<std::uint32_t, 4> pad_buttons{};
+		std::array<std::array<std::int16_t, 6>, 4> pad_axes{};
 		std::array<std::uint8_t, 8> kbd_hid{};
 	};
 
@@ -392,8 +401,13 @@ public:
 		std::unique_ptr<CpuHdmiBackend> presenter_backend,
 		linux_os::AppCoreHostTestCase test_case);
 
+	Error BindMediaUnit(std::uint32_t unit, const std::string& path, bool writable, std::uint64_t max_bytes = 0);
+	void UnbindMediaUnit(std::uint32_t unit);
+	int ServiceMediaRingOnce();
+
 	void PushUsbKeyboard(const std::array<std::uint8_t, 8>& report);
-	void PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons);
+	void PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons,
+		const std::array<std::int16_t, 6>* axes = nullptr);
 	void ArmInputChords(bool armed);
 	void NotifyWork();
 
@@ -406,7 +420,16 @@ private:
 		Kind kind = Kind::arm;
 		std::uint32_t pad_index = 0;
 		std::uint32_t buttons = 0;
+		bool has_axes = false;
+		std::array<std::int16_t, 6> axes{};
 		std::array<std::uint8_t, 8> report{};
+	};
+
+	struct MediaUnitBinding {
+		int fd = -1;
+		std::uint64_t size = 0;
+		std::uint64_t max_bytes = 0;
+		bool writable = false;
 	};
 
 	struct SlotWorker {
@@ -424,6 +447,9 @@ private:
 	void RunSlot(SlotWorker* slot);
 	bool StepRoutine(const std::string& routine);
 	bool StepUsbInput();
+	void PublishInputSnapshotLocked();
+	void RunMediaLoop();
+	void CloseAllMediaUnitsLocked();
 	void RunPresenterLoop();
 	void UpdatePresenterViewportLocked();
 	void CleanupPresenterAndJITLocked();
@@ -438,6 +464,18 @@ private:
 	InputSnapshot snapshot_;
 	std::vector<std::unique_ptr<SlotWorker>> slots_;
 	std::vector<std::unique_ptr<linux_os::AppCoreHostProcess>> custom_hosts_;
+
+	// Phase 3 session-wide inter-slot shared arena memfd (shared across all custom workers).
+	int shared_memfd_ = -1;
+	std::uint8_t* shared_parent_map_ = nullptr;
+	std::size_t shared_bytes_ = 0;
+
+	// Production MediaRing service thread & bound host media units.
+	mutable std::mutex media_mu_;
+	std::condition_variable media_cv_;
+	std::atomic<bool> media_stop_{false};
+	std::thread media_thread_;
+	std::map<std::uint32_t, MediaUnitBinding> media_units_;
 
 	// Phase 3 session-wide dual-alias JIT backing memfd (zeroed on Stop).
 	int jit_memfd_ = -1;

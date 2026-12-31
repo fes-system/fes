@@ -113,12 +113,15 @@ enum class AppCoreHostTestCase : std::uint32_t {
 	presenter_mprotect_bad_addr_seccomp = 12,
 	presenter_flip_and_revoke_fault = 13,
 	presenter_overlay_crop_reject = 14,
+	shared_arena_peer_and_input = 15,
+	presenter_capture_ro_and_media = 16,
 };
 
 struct AppCoreHostLaunchConfig {
 	std::uint32_t scratch_bytes = 0;
 	std::uint32_t shared_bytes = 65536;
 	std::uint64_t jit_bytes = 0;
+	std::uint64_t capture_view_offset = 0;
 	std::uint64_t capture_view_bytes = 0;
 	std::uint32_t fuse_ms = 2;
 	std::uint32_t stop_grace_ms = 5;
@@ -157,6 +160,7 @@ struct AppCoreHostStopResult {
 struct AppCoreHostStartOptions {
 	std::uint64_t scratch_bytes = 0;
 	std::uint64_t shared_bytes = 65536;
+	int external_shared_fd = -1;
 	std::uint64_t jit_bytes = 0;
 	int external_jit_fd = -1;
 	bool allow_jit_exec = false;
@@ -164,6 +168,7 @@ struct AppCoreHostStartOptions {
 	bool is_presenter = false;
 	int external_presenter_slots_fd = -1;
 	int external_capture_fd = -1;
+	std::uint64_t capture_view_offset = 0;
 	std::uint64_t capture_view_bytes = 0;
 	std::uint32_t initial_back_slot = 1;
 	std::uint32_t initial_crop_allowed = 1;
@@ -204,6 +209,10 @@ public:
 		std::uint32_t slot_id = 0);
 
 	Error StartTestCase(AppCoreHostTestCase test_case,
+		const AppCoreHostStartOptions& opts,
+		const std::string& self_exe_path = "/proc/self/exe");
+
+	Error StartTestCase(AppCoreHostTestCase test_case,
 		const std::string& self_exe_path = "/proc/self/exe",
 		std::uint32_t shared_bytes = 65536,
 		std::uint64_t jit_bytes = 0,
@@ -238,6 +247,7 @@ private:
 		const std::uint8_t* image_bytes,
 		std::size_t image_len,
 		const std::string& self_exe_path,
+		int external_shared_fd,
 		int external_jit_fd,
 		int external_presenter_slots_fd,
 		int external_capture_fd);
@@ -246,7 +256,7 @@ private:
 	pid_t pid_ = -1;
 	int sock_fd_ = -1;
 	int control_fd_ = -1;
-	int shared_fd_ = -1;
+	int owned_shared_fd_ = -1;
 	int owned_jit_fd_ = -1;
 	int owned_presenter_slots_fd_ = -1;
 	AppCoreHostControlPage* control_ = nullptr;
