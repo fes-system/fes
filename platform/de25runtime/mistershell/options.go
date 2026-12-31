@@ -253,7 +253,7 @@ func (d *Driver) configureOptions(ctx context.Context, resolve OptionResolver, b
 		return err
 	}
 	values := resolve(optionSchema(visible))
-	var words [8]uint16
+	words := d.statusBaseline
 	remaining := len(values)
 	for _, o := range visible {
 		value, ok := values[o.option.Key]
@@ -265,6 +265,7 @@ func (d *Driver) configureOptions(ctx context.Context, resolve OptionResolver, b
 		}
 		remaining--
 		for bit := o.low; bit <= o.high; bit++ {
+			words[bit/16] &^= 1 << (bit % 16)
 			words[bit/16] |= (value >> (bit - o.low) & 1) << (bit % 16)
 		}
 	}

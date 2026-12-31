@@ -12,6 +12,7 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 )
 
 func buildFESMRA1(names, defaults string, nvram uint32, nvramSize uint32, turn uint32, entries []struct {
@@ -445,5 +446,14 @@ func TestLoadN64(t *testing.T) {
 	}
 	if !sawStatus || !sawFile {
 		t.Fatalf("sawStatus=%v sawFile=%v", sawStatus, sawFile)
+	}
+	// Applying empty user option overrides must preserve N64-derived status bits (e.g. PAL).
+	if err := d.ConfigureOptions(context.Background(), func(coreoptions.Schema) map[string]uint16 {
+		return nil
+	}); err != nil {
+		t.Fatalf("ConfigureOptions: %v", err)
+	}
+	if (d.statusWords[4]>>15)&1 != 1 {
+		t.Fatalf("ConfigureOptions cleared N64 PAL bit: statusWords[4]=%#x", d.statusWords[4])
 	}
 }
