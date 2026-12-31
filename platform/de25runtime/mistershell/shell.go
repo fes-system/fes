@@ -602,7 +602,7 @@ func (d *Driver) LoadNeoGeo(ctx context.Context, container []byte) error {
 			words := make([]uint16, 1+len(chunk))
 			words[0] = 0x54
 			copy(words[1:], chunk)
-			_, secErr = d.exchange(ctx, targetFileIO, words, deadline)
+			secErr = d.exchangeNoReply(ctx, targetFileIO, words, deadline)
 		}
 		// End the download even after a failed word, so the core leaves it.
 		_, endErr := d.exchange(ctx, targetFileIO, []uint16{0x53, 0}, deadline)
