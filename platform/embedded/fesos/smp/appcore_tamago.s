@@ -78,8 +78,8 @@ init_check_custom:
 	WORD	$0xd518cce1		// MSR ICC_IGRPEN1_EL1, X1
 	ISB	$15
 
-	// Allow EL0t to read CNTPCT_EL0/CNTFRQ_EL0 while trapping timer control to EL1.
-	MOVD	$1, R1
+	// Allow EL0t to read CNTPCT_EL0/CNTVCT_EL0/CNTFRQ_EL0 + enable WFE event stream (EVNTI=15), trapping timer control to EL1.
+	MOVD	$0xf7, R1
 	WORD	$0xd518e101		// MSR CNTKCTL_EL1, X1
 	// Enable SCTLR_EL1.{UCI (26), nTWE (18), UCT (15)} for EL0t userspace.
 	WORD	$0xd5381001		// MRS X1, SCTLR_EL1

@@ -458,7 +458,7 @@ std::uint64_t ReadHostCntFrqHz()
 std::uint64_t ReadHostCntPct()
 {
 	std::uint64_t pct = 0;
-	__asm__ volatile("mrs %0, cntpct_el0" : "=r"(pct));
+	__asm__ volatile("mrs %0, cntvct_el0" : "=r"(pct));
 	return pct;
 }
 #endif

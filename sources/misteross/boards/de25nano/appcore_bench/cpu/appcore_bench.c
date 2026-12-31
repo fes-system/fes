@@ -172,6 +172,44 @@ static int bench_coherent_init(fes_routine_ctx_t *ctx) {
     return 0;
 }
 
+static uint32_t bench_wait_change32_bounded(fes_routine_ctx_t *ctx,
+                                            const volatile uint32_t *word,
+                                            uint32_t expected_old,
+                                            uint64_t t0,
+                                            uint64_t timeout_ticks,
+                                            int *timed_out,
+                                            uint32_t *coh_status_out) {
+#if defined(__aarch64__)
+    uint32_t cur;
+    __asm__ volatile("sevl" ::: "memory");
+    for (;;) {
+        __asm__ volatile("wfe" ::: "memory");
+        if (ctx->stop_req && __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) != 0u) {
+            __asm__ volatile("clrex" ::: "memory");
+            return expected_old;
+        }
+        __asm__ volatile("ldaxr %w0, [%1]" : "=&r"(cur) : "r"(word) : "memory");
+        if (cur != expected_old) {
+            __asm__ volatile("clrex" ::: "memory");
+            return cur;
+        }
+        uint32_t status = ctx->mmio_core[MMIO_COH_STATUS];
+        if ((status & 4u) != 0u || (bench_now_ticks(ctx) - t0) > timeout_ticks) {
+            __asm__ volatile("clrex" ::: "memory");
+            if (coh_status_out) *coh_status_out = status;
+            if (timed_out) *timed_out = 1;
+            return expected_old;
+        }
+    }
+#else
+    (void)t0;
+    (void)timeout_ticks;
+    (void)timed_out;
+    (void)coh_status_out;
+    return fes_coherent_wait_change32(word, expected_old, ctx->stop_req);
+#endif
+}
+
 static void bench_coherent_run(fes_routine_ctx_t *ctx) {
     bench_state_t *st = bench_shared_state(ctx);
     if (!st) {
@@ -204,7 +242,12 @@ static void bench_coherent_run(fes_routine_ctx_t *ctx) {
     volatile uint32_t *coh = (volatile uint32_t *)ctx->coherent_mem;
     uint32_t xor_ok = 0u;
     uint64_t freq = ctx->cntfrq_hz ? ctx->cntfrq_hz : 100000000ULL;
+    uint64_t timeout_ticks = freq / 20u; /* 50 ms bounded per-round wait */
+    if (timeout_ticks == 0u) {
+        timeout_ticks = 5000000ULL;
+    }
     uint32_t completed = 0u;
+    int wait_failed = 0;
 
     for (uint32_t r = 0u; r < BENCH_ROUNDS; ++r) {
         if (ctx->stop_req && __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) != 0u) {
@@ -216,13 +259,33 @@ static void bench_coherent_run(fes_routine_ctx_t *ctx) {
             coh[i] = seed + i;
         }
         __atomic_thread_fence(__ATOMIC_RELEASE);
+#if defined(__aarch64__)
+        __asm__ volatile("dsb sy" ::: "memory");
+#endif
         uint64_t t0 = bench_now_ticks(ctx);
         (void)fes_coherent_arm_monitor32(&coh[0]);
         ctx->mmio_core[MMIO_COH_OFFSET] = 0u;
         ctx->mmio_core[MMIO_COH_ARG] = mask;
         ctx->mmio_core[MMIO_COH_CMD] = 4u; /* XOR line at offset 0 */
-        uint32_t got = fes_coherent_wait_change32(&coh[0], seed, ctx->stop_req);
+        int timed_out = 0;
+        uint32_t coh_status = 0u;
+        uint32_t got = bench_wait_change32_bounded(
+            ctx, &coh[0], seed, t0, timeout_ticks, &timed_out, &coh_status);
         uint64_t t1 = bench_now_ticks(ctx);
+        if (timed_out) {
+            wait_failed = 1;
+            st->err_code = 0x100u | (coh_status & 0xffu);
+            __atomic_store_n(&st->status, BENCH_STATUS_FAIL, __ATOMIC_RELEASE);
+            __atomic_fetch_add(&st->seq, 1u, __ATOMIC_RELEASE);
+            char msg[160];
+            char *p = msg;
+            p = append_str(p, "APPCORE_BENCH FAIL err=coh_wait_timeout_or_fault round=");
+            p = append_u64(p, r);
+            p = append_str(p, " status=");
+            p = append_u64(p, coh_status);
+            bench_log(ctx, msg, (uint32_t)(p - msg));
+            break;
+        }
         if (got == (seed ^ mask)) {
             xor_ok++;
         }
@@ -246,41 +309,43 @@ static void bench_coherent_run(fes_routine_ctx_t *ctx) {
         }
     }
 
-    if (completed == 0u) {
+    if (!wait_failed && completed == 0u) {
         st->err_code = 3u;
         __atomic_store_n(&st->status, BENCH_STATUS_FAIL, __ATOMIC_RELEASE);
         return;
     }
 
-    sort_u64(samples, completed);
-    st->min_ns = samples[0];
-    st->p50_ns = samples[completed / 2u];
-    st->p99_ns = samples[(completed * 99u) / 100u];
-    st->max_ns = samples[completed - 1u];
-    st->rounds_done = completed;
-    st->coh_xor_ok = xor_ok;
+    if (!wait_failed) {
+        sort_u64(samples, completed);
+        st->min_ns = samples[0];
+        st->p50_ns = samples[completed / 2u];
+        st->p99_ns = samples[(completed * 99u) / 100u];
+        st->max_ns = samples[completed - 1u];
+        st->rounds_done = completed;
+        st->coh_xor_ok = xor_ok;
 
-    int pass = (completed == BENCH_ROUNDS && xor_ok == BENCH_ROUNDS && jit_ok == 1u);
-    __atomic_store_n(&st->status, pass ? BENCH_STATUS_PASS : BENCH_STATUS_FAIL, __ATOMIC_RELEASE);
-    __atomic_fetch_add(&st->seq, 1u, __ATOMIC_RELEASE);
+        int pass = (completed == BENCH_ROUNDS && xor_ok == BENCH_ROUNDS && jit_ok == 1u);
+        __atomic_store_n(&st->status, pass ? BENCH_STATUS_PASS : BENCH_STATUS_FAIL, __ATOMIC_RELEASE);
+        __atomic_fetch_add(&st->seq, 1u, __ATOMIC_RELEASE);
 
-    char msg[192];
-    char *p = msg;
-    p = append_str(p, pass ? "APPCORE_BENCH PASS rounds=" : "APPCORE_BENCH FAIL rounds=");
-    p = append_u64(p, completed);
-    p = append_str(p, " coh_xor_ok=");
-    p = append_u64(p, xor_ok);
-    p = append_str(p, " jit_ok=");
-    p = append_u64(p, jit_ok);
-    p = append_str(p, " min_ns=");
-    p = append_u64(p, st->min_ns);
-    p = append_str(p, " p50_ns=");
-    p = append_u64(p, st->p50_ns);
-    p = append_str(p, " p99_ns=");
-    p = append_u64(p, st->p99_ns);
-    p = append_str(p, " max_ns=");
-    p = append_u64(p, st->max_ns);
-    bench_log(ctx, msg, (uint32_t)(p - msg));
+        char msg[192];
+        char *p = msg;
+        p = append_str(p, pass ? "APPCORE_BENCH PASS rounds=" : "APPCORE_BENCH FAIL rounds=");
+        p = append_u64(p, completed);
+        p = append_str(p, " coh_xor_ok=");
+        p = append_u64(p, xor_ok);
+        p = append_str(p, " jit_ok=");
+        p = append_u64(p, jit_ok);
+        p = append_str(p, " min_ns=");
+        p = append_u64(p, st->min_ns);
+        p = append_str(p, " p50_ns=");
+        p = append_u64(p, st->p50_ns);
+        p = append_str(p, " p99_ns=");
+        p = append_u64(p, st->p99_ns);
+        p = append_str(p, " max_ns=");
+        p = append_u64(p, st->max_ns);
+        bench_log(ctx, msg, (uint32_t)(p - msg));
+    }
 
     /* Park politely until stop_req so presenter continues displaying results. */
     while (!ctx->stop_req || __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) == 0u) {
@@ -411,10 +476,11 @@ static void bench_presenter_run(fes_routine_ctx_t *ctx) {
             if (st) {
                 st->pres_frames += 1u;
             }
-            /* Lossless 11-word (22-pixel) machine-readable telemetry footer at row 719, pixels 0..21.
+            /* Lossless 12-word (24-pixel) machine-readable telemetry footer at row 719, pixels 0..23.
+             * Words 0..10 keep exact layout for verify_fesos_2b.py; word 11 carries err_code.
              * Two RGB pixels encode each uint32_t: px[2k] = (b3, b2, 0), px[2k+1] = (b1, b0, 0). */
             {
-                const uint32_t words[11] = {
+                const uint32_t words[12] = {
                     BENCH_STATE_MAGIC,
                     status,
                     done,
@@ -426,9 +492,10 @@ static void bench_presenter_run(fes_routine_ctx_t *ctx) {
                     st ? (uint32_t)st->p99_ns : 0u,
                     st ? (uint32_t)st->max_ns : 0u,
                     st ? st->pres_frames : 0u,
+                    st ? st->err_code : 0u,
                 };
                 uint32_t *footer = fb + 719u * 1280u;
-                for (uint32_t k = 0u; k < 11u; ++k) {
+                for (uint32_t k = 0u; k < 12u; ++k) {
                     const uint32_t w = words[k];
                     footer[k * 2u]      = 0xFF000000u | (((w >> 24) & 0xFFu) << 16) | (((w >> 16) & 0xFFu) << 8);
                     footer[k * 2u + 1u] = 0xFF000000u | (((w >> 8)  & 0xFFu) << 16) |  (w & 0xFFu);

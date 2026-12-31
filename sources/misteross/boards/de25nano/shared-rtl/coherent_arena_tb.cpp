@@ -5,8 +5,8 @@
 //   - ID/version CSRs ("D2CA" 0x44324341, 0x00010000)
 //   - Grant validation: power-of-two 256 KiB..2 MiB, natural alignment, base_hi==0,
 //     nonzero generation, 4 GiB wrap rejection, held+drained enforcement
-//   - ACE5-Lite signals: ReadShared (arsnoop=1, ISH=1, arcache=0xf, arprot=010),
-//     WriteUnique (awsnoop=0, ISH=1, awcache=0xf, awprot=010), SMMU SID 14 NS
+//   - ACE5-Lite signals: ReadOnce (arsnoop=0, OSH=2, arcache=0xf, arprot=011, aruser=0x0c),
+//     WriteUnique (awsnoop=0, OSH=2, awcache=0xf, awprot=011, awuser=0x0c), SMMU SID 14 NS
 //   - Hardware DMA guard: FaultNoGrant, FaultOutside (offset+64 > span & unaligned),
 //     zero ACE5-Lite transactions emitted on fault, FaultResponse on SLVERR
 //   - Doorbell count increment and CommandClear recovery
@@ -87,11 +87,11 @@ uint8_t csr_write(Vfes_de25_coherent_arena* top, uint8_t off, uint32_t val, uint
 }
 
 void verify_ace5lite_attrs(Vfes_de25_coherent_arena* top) {
-    assert(top->m_awdomain == 1 && top->m_awsnoop == 0 && top->m_awlen == 1 && top->m_awsize == 5);
-    assert(top->m_awburst == 1 && top->m_awcache == 0xf && top->m_awprot == 2);
+    assert(top->m_awdomain == 2 && top->m_awsnoop == 0 && top->m_awlen == 1 && top->m_awsize == 5);
+    assert(top->m_awburst == 1 && top->m_awcache == 0xf && top->m_awprot == 3 && top->m_awuser == 0x0c);
     assert(top->m_awmmusecsid == 0 && top->m_awmmusid == 14);
-    assert(top->m_ardomain == 1 && top->m_arsnoop == 1 && top->m_arlen == 1 && top->m_arsize == 5);
-    assert(top->m_arburst == 1 && top->m_arcache == 0xf && top->m_arprot == 2);
+    assert(top->m_ardomain == 2 && top->m_arsnoop == 0 && top->m_arlen == 1 && top->m_arsize == 5);
+    assert(top->m_arburst == 1 && top->m_arcache == 0xf && top->m_arprot == 3 && top->m_aruser == 0x0c);
     assert(top->m_armmusecsid == 0 && top->m_armmusid == 14);
     assert(top->m_wstrb == 0xffffffffu);
 }
