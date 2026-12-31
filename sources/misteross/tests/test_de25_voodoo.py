@@ -10,7 +10,8 @@ import unittest
 from unittest import mock
 
 from boards.de25nano.producers import build_machine_package as common, build_voodoo_package as producer
-from boards.de25nano.voodoo import build, compare, fit, run
+from boards.de25nano.scanout import machine_findings
+from boards.de25nano.voodoo import build, compare, fit, run, signoff_bases
 
 
 class ReplayFitTests(unittest.TestCase):
@@ -129,6 +130,35 @@ class ReplayFitTests(unittest.TestCase):
         source = (run.HERE / "fes_sst1_cartridge.sv").read_text()
         actual = re.findall(r"5'd(\d+): triangle = 56'h([0-9a-f]{6}_[0-9a-f]{8});", source)
         self.assertEqual([(int(i), int(w, 16)) for i, w in actual], list(enumerate(words)))
+
+    def test_cpu_placement_review_does_not_cover_crossings_or_other_units(self):
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|guest|"
+        sdc = (build.HERE / "voodoo-clocks.sdc").read_text()
+
+        def review(nodes):
+            report = (f"; TMC-20602 - Endpoint tension ; Low ; {len(nodes)} ;\n"
+                      "Status: Failed\n; TMC-20602 - Endpoint tension ;\n"
+                      "; Register Name ; Waived ;\n" +
+                      "".join(f"; {prefix}{node} ; ;\n" for node in nodes))
+            return machine_findings.review(report, sdc, signoff_bases.BASES)
+
+        sync = "link|active_sync[1]"
+        cpu = ["processor|fetch|insn.op[1]~DUPLICATE", "processor|gpr[4][20]~ENA_dff",
+               "header[5][4]~BLOCK_INPUT_MUX_PASSTHROUGH_X55_Y33_N0_I0_dff",
+               "processor|i7022~1_BLOCK_INPUT_MUX_PASSTHROUGH_X55_Y33_N0_I7_dff"]
+        self.assertEqual(review([sync] + cpu)[0]["violations"], 5)
+        self.assertEqual(review([sync])[0]["violations"], 1)
+        for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]",
+                      "processor|fetch|insn.op[6]", "header[13][4]", "processor|i7022~1",
+                      "processor|state.ISSUE~DUPLICATE|other", "processor|gpr[8][0]"):
+            with self.subTest(extra=extra), self.assertRaises(machine_findings.BuildError):
+                review([sync, extra])
+        with self.assertRaises(machine_findings.BuildError):
+            review(cpu)
+        for name in ("fes_ia32.sv", "fes_ia32_fetch.sv", "fes_ia32_host.sv"):
+            key = "boards/de25nano/voodoo/ia32/" + name
+            self.assertEqual(signoff_bases.SOURCES[key],
+                             hashlib.sha256((build.HERE / "ia32" / name).read_bytes()).hexdigest())
 
     def test_machine_record_and_optional_media_contract(self):
         tools = {name: "fixture" for name in producer.MACHINE.tool_set(build)}

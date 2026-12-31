@@ -3,7 +3,7 @@ import re
 
 from boards.de25nano.core_pilot import signoff_bases as pilot
 from boards.de25nano.pcxt import signoff_bases as window
-from boards.de25nano.scanout.machine_findings import E, PIXEL, nodes
+from boards.de25nano.scanout.machine_findings import E, PIXEL, advisory, nodes
 
 TABLE = 'boards/de25nano/voodoo/signoff_bases.py'
 SOURCES = {
@@ -14,6 +14,12 @@ SOURCES = {
         '4fe8c38016941344ccfbaaf015cbccebe3b03e3cbeab132a9cccd6e65193826e',
     'boards/de25nano/voodoo/ia32/fes_ia32_link.sv':
         '9439e9f69df8a39334f5c4b4e9fe5cf6af084e5cfd07acf846935a722fd87164',
+    'boards/de25nano/voodoo/ia32/fes_ia32_host.sv':
+        '249381fc8988449936f9a378389e96ed633a1ef42ddf01a1fd14cef0fa137594',
+    'boards/de25nano/voodoo/ia32/fes_ia32.sv':
+        '69d90c332d8ad69034293b5b006b163fcc8bd18f62f8d78522a04a68aac00a81',
+    'boards/de25nano/voodoo/ia32/fes_ia32_fetch.sv':
+        'a61b3c3db5ee0e756e781e478fb356cd49eda995a0b9d45148c0881574b86ab4',
     'cores/fes-common/rtl/i386/fes_x87_fast.sv':
         '898a6c6b5e4ee58574a7852567d353d97e7fd7ed3e7e8f02fd3542b29f8c9241',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
@@ -29,6 +35,18 @@ TOGGLE_ASSIGNMENT = ()
 DISPLAY = E + re.escape('replay|display|')
 RAM = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|ram_pll|fes_tmu_pll_outclk0'
 CPU = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|ram_pll|fes_tmu_pll_outclk2'
+# TMC-20602 measures placement spread. The ec11adae5 fit reported 10
+# checkpoint GPR bits, 32 working GPR bits, 12 fetch controls, 3 sequencer
+# bits and 52 retimed datapath registers. Quartus renumbers the copies on
+# placement. Match only these groups in the single cpu_clk domain. The
+# link synchronizer retains its separate counted basis and SDC checks.
+GUEST = E + re.escape('guest|')
+PLACED = r'(?:BLOCK_INPUT_MUX_PASSTHROUGH|[RC]\d+)_X\d+_Y\d+_N\d+_I\d+_dff'
+COPY = r'(?:~(?:DUPLICATE(?:ENA_dff|_' + PLACED + r')?|ENA_dff|' + PLACED + r'))?'
+GPR = r'(?:header\[(?:[4-9]|1[01])\]|processor\|gpr\[[0-7]\])\[(?:[0-9]|[12]\d|3[01])\]'
+ISSUE = (r'processor\|(?:state\.(?:ISSUE|EXECUTE)|fetch\|(?:valid|'
+         r'insn\.(?:op\[[0-5]\]|src_mem|dst_mem|repeat_string)))')
+DATAPATH = r'processor\|(?:i\d+|add_\d+|left\[\d+\])~\d+(?:xsyn(?:_\d+)?)?_' + PLACED
 FIFO_SDC = (
     'foreach {source sink} {{wgray[*]} {wr_meta[*]} {rgray[*]} {rd_meta[*]}} {',
     '    set launches [get_registers "$base|guest|fifo|$source"]',
@@ -41,6 +59,16 @@ FIFO_SDC = (
 )
 BASES = (
     *(b for b in pilot.BASES if b['name'] != 'held-status-snapshot'),
+    advisory('TMC-20602', 'guest-gpr-distribution', 0, GUEST + GPR + COPY,
+             'Checkpoint words 4..11 load the eight integer registers on cpu_clk. Their '
+             'values feed operand and address selection on that same clock. All paths stay timed.'),
+    advisory('TMC-20602', 'guest-issue-distribution', 0, GUEST + ISSUE + COPY,
+             'The valid, opcode, memory and repeat fields and ISSUE/EXECUTE state bits '
+             'control instruction dispatch and retirement. Every consumer is on cpu_clk.'),
+    advisory('TMC-20602', 'guest-datapath-placement', 0, GUEST + DATAPATH,
+             'Retimed operand, adder and synthesized input mux registers in the CPU datapath. '
+             'The fitter spreads their loads across the register file and execution units. '
+             'The placement cells are internal to the CPU and remain timed on cpu_clk.'),
     *({'rule': 'CDC-50008', 'name': 'guest-fifo-' + pointer, 'count': 1, 'sdc': FIFO_SDC,
        'qualifier': ('Registered 14-bit Gray pointers advance by at most one entry per source '
                      'clock. Each bit crosses two destination flops. Flight and skew are bounded '
