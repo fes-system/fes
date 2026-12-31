@@ -28,6 +28,12 @@ SOURCES = {
         'e642ba79dde9d898ad20259ae6ec5961ed2bfc4001f32ad2c3d3df2a84d70b01',
     'cores/fes-common/rtl/i386/fes_x87_fast.sv':
         '898a6c6b5e4ee58574a7852567d353d97e7fd7ed3e7e8f02fd3542b29f8c9241',
+    'cores/fes-common/rtl/i386/fes_x87_core.sv':
+        '10748faa01025cee69c530e2a2ae8a5dfa5930eb01555ff3b93cf8934a5f30be',
+    'cores/fes-common/rtl/i386/fes_x87_slow.sv':
+        '9a486e57ca167d8a81226f6327378e03e2b55916b381ceabca84d9981c9fed31',
+    'boards/de25nano/voodoo/fes_sst1_raster.sv':
+        'd82e033ca29543b095a0e50285195ea40e49bbeb3ae97c6da6483c354680521c',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
         'f907d52741ce7fcba984f21343529ae05caaf02eee72e3dfc3779e1affeab702',
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',
@@ -69,12 +75,34 @@ FIFO_SDC = (
     '    set_max_skew 7.000 -from $launches -to $captures',
 )
 BASES = (
-    # f8ad63ea5 reported one unnumbered passthrough on i1570. Limit
-    # this review to that CPU cell. The normal timing gate still applies.
+    # f8ad63ea5 and b902113d7 each reported one passthrough on i1570.
+    # The two locations are alternatives for the same CPU cell.
     {'rule': 'TMC-20602', 'name': 'guest-passthrough', 'count': 1, 'minimum': 0, 'sdc': (),
      'qualifier': ('The fitted input mux is entirely inside fes_ia32, a single cpu_clk '
                    'domain. The register spread affects placement. All paths remain timed.'),
-     'match': {0: GUEST + re.escape('processor|i1570~BLOCK_INPUT_MUX_PASSTHROUGH_X61_Y31_N0_I31_dff')}},
+     'match': {0: GUEST + re.escape('processor|i1570~BLOCK_INPUT_MUX_PASSTHROUGH_') +
+               r'(?:X61_Y31_N0_I31|X54_Y32_N0_I16)_dff'}},
+    # The b902113d7 fit distributed seven high mask copies and seven
+    # retimed fetch controls. Bound each group and the individual bits.
+    {'rule': 'TMC-20602', 'name': 'guest-mask-copies', 'count': 7, 'minimum': 0, 'sdc': (),
+     'qualifier': ('The high GPR byte enable selects destination bits on cpu_clk. '
+                   'These local input mux registers stay inside that clock domain.'),
+     'match': {0: GUEST + re.escape('processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_') +
+               r'(?:X54_Y32_N0_I21|X53_Y30_N0_I(?:21|69)|X48_Y32_N0_I13|X50_Y32_N0_I(?:44|13|0))_dff'}},
+    {'rule': 'TMC-20602', 'name': 'guest-retimed-dispatch', 'count': 7, 'minimum': 0, 'sdc': (),
+     'qualifier': ('Retimed copies of fetch valid and opcode bits 2 and 4 feed '
+                   'issue control. Fetch and all consumers remain timed on cpu_clk.'),
+     'match': {0: GUEST + re.escape('processor|fetch|') +
+               r'(?:(?:valid|insn\.op\[2\])~RTM|insn\.op\[4\]~RTM(?:_[1236]|DUPLICATE))'}},
+    *({'rule': 'TMC-20602', 'name': 'guest-slow-' + name, 'count': 1, 'minimum': 0, 'sdc': (),
+       'qualifier': ('The x87 iterative unit holds its result until consumed and prevents '
+                     'a new operation while busy. Both handshakes remain timed on cpu_clk.'),
+       'match': {0: GUEST + re.escape('processor|fpu|arithmetic|slow|' + node)}}
+      for name, node in (('result', 'out_valid'), ('busy', 'busy~DUPLICATE'))),
+    {'rule': 'TMC-20602', 'name': 'replay-raster-idle', 'count': 1, 'minimum': 0, 'sdc': (),
+     'qualifier': ('The IDLE state in fes_sst1_raster controls admission of the next '
+                   'primitive. The rasterizer and sequencer stay timed on machine_clk.'),
+     'match': {0: E + re.escape('replay|card|card|raster|state.IDLE')}},
     {'rule': 'TMC-20602', 'name': 'guest-start', 'count': 1, 'minimum': 0, 'sdc': (),
      'qualifier': ('The 0013cd8cb fit reported the one-cycle START state. It loads the '
                    'initial registers and clears counters in the CPU clock domain. '

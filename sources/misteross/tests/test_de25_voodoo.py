@@ -131,15 +131,18 @@ class ReplayFitTests(unittest.TestCase):
         actual = re.findall(r"5'd(\d+): triangle = 56'h([0-9a-f]{6}_[0-9a-f]{8});", source)
         self.assertEqual([(int(i), int(w, 16)) for i, w in actual], list(enumerate(words)))
 
-    def test_cpu_placement_review_does_not_cover_crossings_or_other_units(self):
+    def test_placement_review_is_limited_to_the_named_registers(self):
         prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|guest|"
         sdc = (build.HERE / "voodoo-clocks.sdc").read_text()
 
-        def review(nodes):
-            report = (f"; TMC-20602 - Endpoint tension ; Low ; {len(nodes)} ;\n"
+        def review(nodes, raster=()):
+            paths = [prefix + node for node in nodes]
+            paths.extend(prefix.removesuffix("guest|") + "replay|card|card|raster|" + node
+                         for node in raster)
+            report = (f"; TMC-20602 - Endpoint tension ; Low ; {len(paths)} ;\n"
                       "Status: Failed\n; TMC-20602 - Endpoint tension ;\n"
                       "; Register Name ; Waived ;\n" +
-                      "".join(f"; {prefix}{node} ; ;\n" for node in nodes))
+                      "".join(f"; {path} ; ;\n" for path in paths))
             return machine_findings.review(report, sdc, signoff_bases.BASES)
 
         sync = "link|active_sync[1]"
@@ -163,8 +166,25 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(review([sync, passthrough])[0]["violations"], 2)
         with self.assertRaises(machine_findings.BuildError):
             review([sync, passthrough, passthrough])
+        placed_mask = "processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X54_Y32_N0_I21_dff"
+        alternate = "processor|i1570~BLOCK_INPUT_MUX_PASSTHROUGH_X54_Y32_N0_I16_dff"
+        retimed = ["processor|fetch|valid~RTM", "processor|fetch|insn.op[2]~RTM"]
+        retimed.extend("processor|fetch|insn.op[4]~RTM" + suffix
+                       for suffix in ("_1", "_2", "_3", "_6", "DUPLICATE"))
+        slow = ["processor|fpu|arithmetic|slow|" + node for node in ("out_valid", "busy~DUPLICATE")]
+        self.assertEqual(review([sync, alternate, placed_mask] + retimed + slow,
+                                ["state.IDLE"])[0]["violations"], 13)
+        for extras in ([alternate, passthrough], [placed_mask] * 8, retimed + retimed[:1], slow * 2):
+            with self.subTest(extras=extras), self.assertRaises(machine_findings.BuildError):
+                review([sync] + extras)
+        for raster in (["state.IDLE"] * 2, ["state.IDLE~DUPLICATE"], ["state.WRITE"]):
+            with self.subTest(raster=raster), self.assertRaises(machine_findings.BuildError):
+                review([sync], raster)
         for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]",
                       passthrough.replace("1570", "1571"), passthrough.replace("I31", "I21"),
+                      "processor|fetch|insn.op[4]~RTM_5", "processor|fetch|insn.op[1]~RTM",
+                      "processor|fetch|valid~RTM_1", placed_mask.replace("X54", "X55"),
+                      "processor|fpu|arithmetic|slow|busy", "processor|fpu|arithmetic|slow|out_ready",
                       "stage.CHECK", "stage.START|other", "stage.START~DUPLICATE",
                       "processor|fetch|insn.op[6]", "header[13][4]", "processor|i7022~1",
                       "processor|fpu|normal|slot[3]", "processor|fpu|normal|active[2]",
@@ -175,6 +195,11 @@ class ReplayFitTests(unittest.TestCase):
                 review([sync, extra])
         with self.assertRaises(machine_findings.BuildError):
             review(cpu)
+        for key in ("boards/de25nano/voodoo/fes_sst1_raster.sv",
+                    "cores/fes-common/rtl/i386/fes_x87_core.sv",
+                    "cores/fes-common/rtl/i386/fes_x87_slow.sv"):
+            self.assertEqual(signoff_bases.SOURCES[key],
+                             hashlib.sha256((common.ROOT / key).read_bytes()).hexdigest())
         for name in ("fes_ia32.sv", "fes_ia32_fetch.sv", "fes_ia32_host.sv",
                      "fes_ia32_float.sv", "fes_ia32_real53.sv"):
             key = "boards/de25nano/voodoo/ia32/" + name
