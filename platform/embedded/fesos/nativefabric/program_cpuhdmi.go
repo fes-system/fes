@@ -298,7 +298,7 @@ func hasDE25CaptureInterface(desc corepackage.Descriptor) bool {
 	return false
 }
 
-func (p *programService) preparePresenterTopology(topo *smp.TopologyConfig) *de25PresenterAdapter {
+func (p *programService) preparePresenterTopology(topo *smp.TopologyConfig, cpuHdmiCapable bool) *de25PresenterAdapter {
 	topo.Perf1ScanoutPresenter = true
 	if p.loader == nil || p.loader.boot == nil ||
 		p.loader.boot.readerMemoryRegion == nil ||
@@ -338,9 +338,10 @@ func (p *programService) preparePresenterTopology(topo *smp.TopologyConfig) *de2
 		orderFn = func() { _ = rawOrder() }
 	}
 	cand := &de25PresenterAdapter{
-		comp:   p.computer.SessionDisplay(),
-		order:  orderFn,
-		limits: p.limits,
+		comp:              p.computer.SessionDisplay(),
+		order:             orderFn,
+		limits:            p.limits,
+		suppressPresenter: cpuHdmiCapable,
 		scanCfg: scanout.SessionScanoutConfig{
 			IO:          scanoutCPUIO{cpu: cpu, base: scanBase},
 			BuildID:     buildID,
@@ -401,7 +402,7 @@ func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiC
 	var adapter *de25PresenterAdapter
 	if desc.CPU != nil && desc.CPU.Slots != nil && desc.CPU.Slots.Perf1 != nil &&
 		desc.CPU.Slots.Perf1.ScanoutRole == corepackage.ScanoutRolePresenter {
-		adapter = p.preparePresenterTopology(&topo)
+		adapter = p.preparePresenterTopology(&topo, cpuHdmiCapable)
 	}
 	if desc.CPU != nil && desc.CPU.FPGACoupling != nil {
 		topo.MMIOCore64K = desc.CPU.FPGACoupling.MMIOAperture == corepackage.MMIOApertureCore64K
@@ -559,6 +560,7 @@ type de25PresenterAdapter struct {
 	order               func()
 	limits              computer.Limits
 	enabledDisplay      bool
+	suppressPresenter   bool
 	presenterSuppressed bool
 }
 
@@ -599,7 +601,7 @@ func (a *de25PresenterAdapter) Open() error {
 		return err
 	}
 	a.scanSess = sess
-	if a.comp != nil {
+	if a.comp != nil && a.suppressPresenter {
 		if err := a.comp.SetSessionDisplayPresenterSuppressed(ctx, true); err != nil {
 			a.Close()
 			return err
@@ -651,7 +653,10 @@ func (a *de25PresenterAdapter) PublishScanoutSlot(slot uint8) (uint32, error) {
 }
 
 func (a *de25PresenterAdapter) SetScanoutCrop(crop960 bool) error {
-	if a.comp == nil {
+	if a.comp == nil || !a.suppressPresenter {
+		if crop960 {
+			return cpuhdmi.ErrCropUnsupported
+		}
 		return nil
 	}
 	ctx, cancel := a.opCtx()
@@ -976,6 +981,7 @@ type de25CpuHdmiBackend struct {
 	order               func()
 	limits              computer.Limits
 	enabledDisplay      bool
+	suppressPresenter   bool
 	presenterSuppressed bool
 }
 
