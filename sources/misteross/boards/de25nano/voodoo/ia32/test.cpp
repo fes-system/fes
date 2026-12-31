@@ -22,7 +22,8 @@ static void check(bool ok, const char* message) {
 
 static void test(const Bytes& code, Word fault, const std::vector<Write>& expected = {},
                  Word flags = 0x202, bool check_replacements = false,
-                 unsigned expected_decodes = 0, unsigned abort_division = 0) {
+                 unsigned expected_decodes = 0, unsigned abort_division = 0,
+                 unsigned loop_budget = 0) {
     constexpr Word entry = 0x10001e;
     std::vector<Word> ram(1u << 23);
     check(!code.empty() && code.size() < 65536, "bad fixture");
@@ -49,7 +50,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
     bool store = false;
     std::array<Word, 8> payload{};
     Write held{};
-    unsigned visits = 0, reset_at = 100001;
+    unsigned visits = 0, reset_at = 100001, iteration = 0, previous = 0;
     for (unsigned t = 0; t < 100000; ++t) {
         u.clk = 0;
         u.reset = t < 4 || t == reset_at;
@@ -60,6 +61,10 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
         u.bar_done = t % 7 == 0;
         u.stop_after_post = fault == 0 && posts + 1 == expected.size();
         u.eval();
+        if (loop_budget && u.retire && u.pc == entry + 15) {
+            if (++iteration > 3) check(t - previous <= loop_budget, "slow cache hit");
+            previous = t;
+        }
         if (abort_division && u.retire && u.pc == entry + 10 && ++visits == 2)
             reset_at = t + abort_division;
         if (t == reset_at)
@@ -73,6 +78,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
         decodes += !u.reset && u.fetched;
         if (u.fault) {
             if (abort_division) check(t > reset_at + 1, "did not restart after division");
+            if (loop_budget) check(iteration == 64, "missed hot loop");
             if (expected_decodes)
                 check(decodes == expected_decodes, "unexpected decode-cache misses");
             if (u.fault != fault || posts != expected.size())
@@ -256,6 +262,35 @@ static void split_eviction() {
     }
 }
 
+static void early_lookup() {
+    // All seven instructions fit in the decode cache. After warm-up,
+    // a same-line read after a store must reread the updated word.
+    test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,4,3,2,1,   // ebx, ecx, eax
+          0x89,0x03, 0x8b,0x13, 0x8b,0x33, 0x8b,0x7b,4,
+          0x40, 0x49, 0x75,0xf3,                        // inc eax, dec ecx, jnz
+          0x89,0x15,4,0,0,0xd0, 0x89,0x35,8,0,0,0xd0,
+          0x89,0x3d,12,0,0,0xd0, 0x0f,0x0b},
+         2, {{4,0x01020343},{8,0x01020343},{12,0}}, 0x202, false, 0, 0, 8);
+    // Warm both neighbouring words and the line containing the timer.
+    // Change the base and source registers in the preceding instruction,
+    // then change only AH. Every dependency must see architectural state.
+    test({0xbb,0,0,8,0, 0xb9,16,0,0,0,
+          0xc7,3,4,3,2,1, 0xc7,0x43,4,8,7,6,5,
+          0x83,0xc3,4, 0x8b,0x03, 0x83,0xeb,4,
+          0xb4,0xa5, 0x89,0x43,8, 0x49, 0x75,0xe3,
+          0xa1,8,0,8,0, 0xa3,4,0,0,0xd0,
+          0xa1,0,0,3,0, 0xa1,4,0,3,0, 0xa3,8,0,0,0xd0,
+          0x0f,0x0b}, 2, {{4,0x0506a508},{8,1200}});
+    // An aligned dword at the end of RAM must survive repeated stores.
+    test({0xbb,0xe0,0xff,0xff,1, 0xb9,8,0,0,0,
+          0x89,0x4b,28, 0x49, 0x75,0xfa,
+          0x8b,0x43,28, 0xa3,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,1}});
+    // A cached RAM alias cannot turn a BAR access into a memory hit.
+    test({0xb9,5,0,0,0, 0xb8,12,34,56,78, 0x8b,0x15,4,0,0,0,
+          0xa3,4,0,0,0xd0, 0x49, 0x75,0xf8, 0x0f,0x0b},
+         2, std::vector<Write>(5, {4,0x4e38220c}));
+}
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     check(argc == 2, "missing test program");
@@ -286,6 +321,7 @@ int main(int argc, char** argv) {
     decode_conflicts();
     packed_operands();
     split_eviction();
+    early_lookup();
     // Both posts see backpressure. Stop only when the second transfers.
     test({0xb8,1,0,0,0, 0xa3,4,0,0,0xd0, 0xa3,0x28,1,0,0xd0, 0x0f,0x0b},
          0, {{4,1}, {0x128,1}});

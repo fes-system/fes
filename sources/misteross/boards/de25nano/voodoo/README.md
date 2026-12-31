@@ -501,6 +501,17 @@ A two-way 64 KiB write-back cache fetches aligned 32-byte lines through the HPS
 window. The two ways share a replacement bit per set. On a dirty miss
 the controller reconstructs the original address from the victim tag
 and folded set number before writing back the full line.
+
+The CPU uses a free read port cycle to look up the next simple operand.
+An in-range load within one line can consume a hit at issue. An aligned
+32-bit MOV store can also update a hit at issue after checking that the
+destination is writable. Both paths check the preceding instruction's
+register writes, including partial and implicit changes. A changed
+base or store source, a same-set RAM write, an indexed address, a
+crossing access, a timer or BAR access, or a cache miss uses the normal
+checked path. Speculative reads cannot start a refill, dirty a line or
+change replacement state.
+
 The [clock crossing](ia32/fes_ia32_link.sv) holds each cache transaction
 until acknowledged. [8,192 posted entries](ia32/fes_ia32_fifo.sv) decouple
 BAR writes from the 470/9 MHz renderer. The CPU reads status at

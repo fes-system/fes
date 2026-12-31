@@ -9,7 +9,8 @@ module fes_ia32_fetch (
     input logic [31:0] target,
     output logic valid,
     output logic [31:0] pc, successor,
-    output fes_ia32_pkg::decoded_t insn,
+    output fes_ia32_pkg::decoded_t insn, preview,
+    output logic preview_valid,
     output logic miss,
     input logic fill,
     input fes_ia32_pkg::decoded_t decoded
@@ -82,6 +83,8 @@ module fes_ia32_fetch (
     logic predicted, taken;
     wire redirect = jump ^ (accept && predicted);
     wire pop = available && active && !redirect;
+    assign preview_valid = pop && hit;
+    assign preview = select1 ? expand_op(secondary,32'b0) : expand_op(primary,secondary.data);
     wire lookup = redirect || reload || (pop && hit);
     wire [3:0] length = select1 ? secondary.len : primary.len;
     wire [31:0] sequential = probing + {28'd0,length};
@@ -146,11 +149,11 @@ module fes_ia32_fetch (
         end else if (pop) begin
             pc <= probing;
             successor <= sequential;
-            insn <= select1 ? expand_op(secondary,32'b0) : expand_op(primary,secondary.data);
+            insn <= preview;
             victim <= !primary.valid ? 1'b0 : !secondary.valid ? 1'b1 : replace_way;
             valid <= hit;
             active <= hit;
-            miss <= !(hit);
+            miss <= !hit;
         end else if (accept) valid <= 0;
     end
     // synthesis translate_off

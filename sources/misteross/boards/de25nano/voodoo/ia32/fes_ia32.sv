@@ -46,7 +46,11 @@ module fes_ia32 (
     wire condition;
     logic [31:0] target, successor, branch_addr;
     logic valid, jump, fetch_miss, decoded;
-    decoded_t u, entry_op;
+    decoded_t u, entry_op, preview;
+    wire preview_valid, preview_hit;
+    logic consume, quick_write;
+    wire [31:0] preview_word = preview.immediate ? preview.literal : gpr[preview.rs];
+    logic [31:0] proposed;
     assign condition = branch(u.cc,flags[5],flags[4],flags[3],flags[1],flags[0]);
     assign running = state != OFF && state != SWEEP && state != LAUNCH && state != FAIL;
     assign fetched = state == DECODE;
@@ -72,7 +76,7 @@ module fes_ia32 (
     end
     fes_ia32_fetch fetch (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
-        .jump,.accept(retire),.target,.valid,.pc,.successor,.insn(u),
+        .jump,.accept(retire),.target,.valid,.pc,.successor,.insn(u),.preview,.preview_valid,
         .miss(fetch_miss),.fill(decoded && state == INSTALL && complete),.decoded(cache_op)
     );
     logic [255:0] line, code_line;
@@ -89,6 +93,7 @@ module fes_ia32 (
     fes_ia32_cache cache (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index(sweep_index[11:0]),
         .start(cache_start),.write(cache_write),.width(size),.cancel,
+        .preview(proposed[24:0]),.consume,.preview_hit,.quick_write,.preview_word,
         .address(address[24:0]),.wdata,.done(cache_done),.missed(memory_miss),
         .rdata,.line,.request,.store,.block,.payload,.ack,.reply
     );
@@ -190,11 +195,45 @@ module fes_ia32 (
     wire load_ready = cache_done || (timer && checking) || (bar_read && bar_done);
     wire moving = u.op == MOV || u.op == MOVSX || u.op == MOVZX;
     logic do_store, read_data, advance_string;
+    // Look up a simple memory operand while the preceding instruction
+    // executes. Only use the result on issue, with a matching tag,
+    // a stable base register and an in-range, single-line RAM address.
+    // Complex operands, I/O, misses and conflicts use the regular port.
+    wire preview_stack = preview.op == RET || preview.op == POP ||
+                         preview.op == LEAVE || preview.op == POP_SEG;
+    wire [31:0] first_base = preview.use_base ? gpr[preview.base] : 0;
+    assign proposed = preview_stack ? (preview.op == LEAVE ? ebp : esp) :
+                      first_base + preview.disp;
+    logic previewed;
+    logic [31:0] probed;
+    logic [7:0] changed;
+    wire [2:0] dependency = stack_read ? (u.op == LEAVE ? 3'd5 : 3'd4) : u.base;
+    wire stable_base = (!u.use_base && !stack_read) || !changed[dependency];
+    wire [5:0] end_offset = {1'b0,probed[4:0]} + (6'd1 << u.width);
+    wire operand_hit = previewed && preview_hit && !u.use_index && u.op != MOVS &&
+                          stable_base && ~|probed[31:25] && probed[24:0] != clock_addr && end_offset <= 32;
+    // A simple aligned dword store can use the same probe when its
+    // source was also stable. Never write code, timer memory or a BAR.
+    wire immediate_write = operand_hit && u.op == MOV && u.width == DWORD &&
+                           probed[1:0] == 0 && (u.immediate || !changed[u.rs]) &&
+                           (probed[24:0] >= text_hi || probed + 4 <= {7'd0,text_lo});
+    always_ff @(posedge clk) begin
+        probed <= proposed;
+        previewed <= !reset && preview_valid;
+    end
+    // Scoreboard every write, including implicit stack, string and
+    // partial-register updates. A later write to the same GPR wins.
+    task automatic put_reg(input logic [2:0] id, input logic [31:0] bits);
+        gpr[id] <= bits;
+        changed[id] <= 1;
+    endtask
     wire executable = pc[31:25] == 0 && pc[24:0] >= text_lo && pc[24:0] < text_hi;
 
     always_comb begin
         next = state;
         read_data = 0;
+        consume = 0;
+        quick_write = 0;
         cache_start = 0;
         cache_write = 0;
         do_store = 0;
@@ -246,19 +285,6 @@ module fes_ia32 (
                     if (!complete) error = 2;
                     else next = ISSUE;
                 end
-            LOAD: if (load_ready) begin
-                next = EXECUTE;
-                if (moving) begin
-                    result = move_value(u.op,u.width,fetched_word[31:0]);
-                    write_reg = 1;
-                    retire = 1;
-                end else if (u.op == POP && !u.dst_mem || u.op == LEAVE) begin
-                    result = fetched_word[31:0];
-                    dst = u.op == LEAVE ? 3'd5 : u.rd;
-                    write_reg = 1;
-                    retire = 1;
-                end
-            end
             SAVE_FP: begin wdata = fp_store; do_store = 1; end
             WRITE,POST: if (posted && !bar_ready) next = POST;
             else if (posted || cache_done) begin
@@ -302,8 +328,8 @@ module fes_ia32 (
             else if (state == ISSUE && read_operand) begin
                 if (stack_read) address = u.op == LEAVE ? ebp : esp;
                 if (u.op == MOVS) address = esi;
-                read_data = 1;
-                next = LOAD;
+                if (operand_hit) consume = 1;
+                else begin read_data = 1; next = LOAD; end
             end else case (u.op)
                 NOP, CLI, STI, CLD: retire = 1;
                 MOV, MOVZX, MOVSX, LEA, SETCC, SREG, CWDE, CDQ: begin
@@ -321,7 +347,10 @@ module fes_ia32 (
                         end
                         default: result = move_value(u.op,u.width,right);
                     endcase
-                    if (u.dst_mem) begin do_store = 1; wdata = {32'd0,result}; end
+                    if (u.dst_mem) begin
+                        if (immediate_write) begin quick_write = 1; retire = 1; end
+                        else begin do_store = 1; wdata = {32'd0,result}; end
+                    end
                     else begin write_reg = 1; retire = 1; end
                 end
                 XCHG: begin write_reg = 1; retire = 1; end
@@ -383,6 +412,19 @@ module fes_ia32 (
                 default: error = 2;
             endcase
         end
+        if (consume || (state == LOAD && load_ready)) begin
+            next = EXECUTE;
+            if (moving) begin
+                result = move_value(u.op,u.width,fetched_word[31:0]);
+                write_reg = 1;
+                retire = 1;
+            end else if (u.op == POP && !u.dst_mem || u.op == LEAVE) begin
+                result = fetched_word[31:0];
+                dst = u.op == LEAVE ? 3'd5 : u.rd;
+                write_reg = 1;
+                retire = 1;
+            end
+        end
         if (load_seg && segment_value != 0 && segment_value != data_selector) error = 8;
         if (do_store) begin
             cache_start = 1;
@@ -428,8 +470,8 @@ module fes_ia32 (
             bytes <= 96'(line >> {pc[4:0],3'b0});
         end
         if (cache_done && state == INSTALL) bytes <= 96'(window >> {pc[4:0],3'b0});
-        // Only a completed LOAD advances to a consumer of this register.
-        if (state == LOAD) loaded <= fetched_word;
+        // Only a checked preview hit or completed LOAD reaches a consumer.
+        if (state == LOAD || consume) loaded <= fetched_word;
         if (do_store) begin
             bar_data <= wdata[31:0]; bar_addr <= address[23:0];
             branch_addr <= dest;
@@ -438,6 +480,7 @@ module fes_ia32 (
         mul_b <= $signed(u.op == IMUL3 ? u.literal : right);
         product <= mul_a * mul_b;
 
+        changed <= 0;
         if (start) begin
             for (int i=0; i<8; i++) gpr[i] <= initial_regs[32*i +: 32];
             flags <= {initial_flags[11],initial_flags[7:6],initial_flags[4],initial_flags[2],initial_flags[0]};
@@ -453,26 +496,37 @@ module fes_ia32 (
                     else ds <= segment_value;
                 end
                 case (u.op)
-                    CALL,PUSH,PUSH_SEG: gpr[4] <= esp - 4;
-                    POP,POP_SEG: gpr[4] <= esp + 4;
-                    LEAVE: gpr[4] <= ebp + 4;
-                    RET: gpr[4] <= esp + 4 + u.literal;
-                    DIV, IDIV: begin gpr[0] <= quotient; gpr[2] <= remainder; end
-                    XCHG: gpr[u.rs] <= left;
+                    CALL,PUSH,PUSH_SEG: put_reg(4, esp - 4);
+                    POP,POP_SEG: put_reg(4, esp + 4);
+                    LEAVE: put_reg(4, ebp + 4);
+                    RET: put_reg(4, esp + 4 + u.literal);
+                    DIV, IDIV: begin put_reg(0, quotient); put_reg(2, remainder); end
+                    XCHG: put_reg(u.rs, left);
                     default: ;
                 endcase
                 if (write_reg)
-                    gpr[reg_number] <= (gpr[reg_number] & ~reg_mask) | (shifted_result & reg_mask);
+                    put_reg(reg_number, (gpr[reg_number] & ~reg_mask) | (shifted_result & reg_mask));
             end
             if (advance_string) begin
-                if (u.repeat_string) gpr[1] <= ecx - 1;
-                if (u.op == MOVS) gpr[6] <= esi + string_step;
-                gpr[7] <= edi + string_step;
+                if (u.repeat_string) put_reg(1, ecx - 1);
+                if (u.op == MOVS) put_reg(6, esi + string_step);
+                put_reg(7, edi + string_step);
             end
         end
     end
     // synthesis translate_off
+    logic [31:0] probed_word;
+    always_ff @(posedge clk) probed_word <= preview_word;
     always_ff @(posedge clk) if (!reset) begin
+        if (quick_write) begin
+            assert (state == ISSUE && valid && address == probed && !read_operand &&
+                    !posted && ~|address[31:25] && address[24:0] != clock_addr &&
+                    !(address[24:0] < text_hi && address + 4 > {7'b0,text_lo}) &&
+                    address[1:0] == 0 && !cache_start && result == probed_word);
+        end
+        if (consume) assert (state == ISSUE && valid && address == probed &&
+                            probed[31:25] == 0 && probed[24:0] != clock_addr &&
+                            ({27'd0,probed[4:0]} + (32'd1 << size)) <= 32 && !bar_read);
         if (start) assert (state == OFF);
         if (div_start) assert (!div_busy);
         if (retire) assert (valid && executable && |u.len && successor <= {7'd0,text_hi});

@@ -6,6 +6,10 @@ module fes_ia32_cache (
     input logic clk, reset, sweep,
     input logic [11:0] sweep_index,
     input logic start, write, cancel,
+    input logic [24:0] preview,
+    input logic consume, quick_write,
+    input logic [31:0] preview_word,
+    output logic preview_hit,
     input fes_ia32_pkg::width_t width,
     input logic [24:0] address,
     input logic [63:0] wdata,
@@ -48,6 +52,7 @@ module fes_ia32_cache (
     wire [1:0] match_way;
     wire match = |match_way;
     wire lookup = start || state == RETRY;
+    logic previewed;
     logic lru;
     wire victim = tag[0].valid && (!tag[1].valid || lru);
     wire dirty = tag[victim].valid && tag[victim].dirty;
@@ -56,6 +61,10 @@ module fes_ia32_cache (
     wire hit = state == LOOK && !cancel && match;
     assign missed = state == LOOK && !cancel && !match;
     assign done = hit && !cross_line;
+    // A speculative read never starts an external transaction. Use
+    // the otherwise idle port and suppress read-during-write collisions.
+    wire peek = !sweep && ((state == IDLE && !start) || done);
+    assign preview_hit = previewed && match;
     assign request = state == EVICT || state == REFILL;
     assign store = state == EVICT;
     // Tags, data and replacement bit hold until the transaction
@@ -65,13 +74,14 @@ module fes_ia32_cache (
     assign payload = lines[victim];
 
     wire fill = state == REFILL && ack;
-    wire update = hit && writing;
+    wire update = (hit && writing) || quick_write;
     wire [9:0] ram_index = sweep ? sweep_index[9:0] : set_number;
     wire [31:0] mask = second ? {24'b0,strobe[39:32]} : strobe[31:0];
-    wire [9:0] read_index = set_of(start ? address[24:5] : current);
+    wire [19:0] read_block = state == RETRY ? current : start ? address[24:5] : preview[24:5];
+    wire [9:0] read_index = set_of(read_block);
     (* ramstyle = "M20K, no_rw_check" *) logic replace_way [1024];
     always_ff @(posedge clk) begin
-        if (hit) replace_way[set_number] <= match_way[0];
+        if (hit || consume || quick_write) replace_way[set_number] <= match_way[0];
         if (lookup) lru <= replace_way[read_index];
     end
     // LOOK already holds the addressed line. Merge byte strobes into
@@ -92,7 +102,7 @@ module fes_ia32_cache (
             if (sweep || allocate || modify)
                 tags[ram_index] <= {!sweep,modify,current[19:10]};
             if (allocate || modify) data[ram_index] <= write_line;
-            if (lookup) begin
+            if (lookup || peek) begin
                 tag[way] <= tags[read_index];
                 lines[way] <= data[read_index];
             end
@@ -103,6 +113,14 @@ module fes_ia32_cache (
         {line[64*following +: 64],line[64*offset[4:3] +: 64]};
     assign rdata = 64'(pair >> {offset[2:0],3'b0});
     always_ff @(posedge clk) begin
+        previewed <= !reset && peek && !(update && set_number == set_of(preview[24:5]));
+        if (peek) begin
+            current <= preview[24:5];
+            offset <= preview[4:0];
+            unaligned <= {2{preview_word}};
+            strobe <= {8'd0,32'd15 << {preview[4:2],2'd0}};
+            second <= 0;
+        end
         if (reset) state <= IDLE;
         else case (state)
             IDLE: if (start) begin
@@ -130,6 +148,7 @@ module fes_ia32_cache (
     end
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin
+        if (consume || quick_write) assert (state == IDLE && preview_hit && !start && !second && !(&match_way));
         if (start) assert (state == IDLE && !sweep);
         if (state == LOOK) assert (!(&match_way));
         if (store) assert (dirty && block != current);
