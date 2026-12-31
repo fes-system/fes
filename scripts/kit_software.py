@@ -313,7 +313,7 @@ def prepare_de25_coherent_module(root, snapshot, cache, env):
     archive.unlink()
     patch = snapshot / 'image/kernel/de25-platform/permanent-suppliers.patch'
     if patch.is_file():
-        run(['git', '-C', source, 'apply', '--unsafe-paths', str(patch)], env=env)
+        run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-d', source, '-i', patch], env=env)
     meta_out = snapshot / 'image/build/software/de25-kernel-meta'
     meta_out.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(kconfig, meta_out / 'kernel.config')
