@@ -148,9 +148,15 @@ type Request struct {
 	Path               string `json:"path,omitempty"`
 	Size               int64  `json:"size,omitempty"`
 	Extension          string `json:"extension,omitempty"`
-	Port               uint8  `json:"port,omitempty"`
-	Buttons            uint16 `json:"buttons,omitempty"`
-	Keypad             uint16 `json:"keypad,omitempty"`
+	Port               uint8     `json:"port,omitempty"`
+	Buttons            uint16    `json:"buttons,omitempty"`
+	LeftX              *int8     `json:"left_x,omitempty"`
+	LeftY              *int8     `json:"left_y,omitempty"`
+	RightX             *int8     `json:"right_x,omitempty"`
+	RightY             *int8     `json:"right_y,omitempty"`
+	Matrix             [9]uint16 `json:"matrix,omitempty"`
+	Open               bool      `json:"open,omitempty"`
+	Keypad             uint16    `json:"keypad,omitempty"`
 	ID                 uint   `json:"id,omitempty"`
 	Value              uint   `json:"value,omitempty"`
 }
@@ -173,6 +179,9 @@ type ShellSession interface {
 	WaitVideoReady(ctx context.Context) error
 	Quiesce(ctx context.Context) error
 	SetButtons(ctx context.Context, mask uint16) error
+	SetButtonsForPort(ctx context.Context, port uint8, mask uint16) error
+	SetAnalog(ctx context.Context, port uint8, leftX, leftY, rightX, rightY int8) error
+	SetOsd(ctx context.Context, open bool) error
 	LoadCartridge(ctx context.Context, cartridge mistershell.Cartridge, extension string, resolve mistershell.OptionResolver) error
 	CoreOptions(ctx context.Context) ([]protocol.CoreOption, error)
 	SetCoreOption(ctx context.Context, id, value uint) ([]protocol.CoreOption, error)
@@ -202,6 +211,8 @@ type Config struct {
 	InspectPackage    func(dir string) (corepackage.Inspection, error)
 	Now               func() time.Time
 	RuntimeInstanceID string // optional 32-char non-zero lowercase hex for tests
+	// ServiceKeyboard overrides keyboard FIFO emission when testing with a fake ShellSession.
+	ServiceKeyboard func(ctx context.Context, k *mistershell.Keyboard, nowMs uint64, deadline time.Time) error
 }
 
 // Compile-time check that *mistershell.Driver satisfies ShellSession.

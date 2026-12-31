@@ -73,14 +73,19 @@ func (f *fakeFPGA) RemoveOverlay(name string) error {
 func (f *fakeFPGA) State() (string, error) { return f.state, f.stateErr }
 
 type fakeShell struct {
-	startErr   error
-	quiesceErr error
-	buttons    uint16
-	started    bool
-	quiesced   bool
-	cartridge  mistershell.Cartridge
-	extension  string
-	options    []protocol.CoreOption
+	startErr    error
+	quiesceErr  error
+	buttons     uint16
+	portButtons [4]uint16
+	analog      [4][4]int8
+	analogCalls int
+	osdOpen     bool
+	osdCalls    int
+	started     bool
+	quiesced    bool
+	cartridge   mistershell.Cartridge
+	extension   string
+	options     []protocol.CoreOption
 }
 
 func (s *fakeShell) CoreName() string { return "TEST" }
@@ -95,6 +100,24 @@ func (s *fakeShell) Quiesce(context.Context) error {
 }
 func (s *fakeShell) SetButtons(_ context.Context, mask uint16) error {
 	s.buttons = mask
+	s.portButtons[0] = mask
+	return nil
+}
+func (s *fakeShell) SetButtonsForPort(_ context.Context, port uint8, mask uint16) error {
+	if port == 0 {
+		s.buttons = mask
+	}
+	s.portButtons[port] = mask
+	return nil
+}
+func (s *fakeShell) SetAnalog(_ context.Context, port uint8, lx, ly, rx, ry int8) error {
+	s.analog[port] = [4]int8{lx, ly, rx, ry}
+	s.analogCalls++
+	return nil
+}
+func (s *fakeShell) SetOsd(_ context.Context, open bool) error {
+	s.osdOpen = open
+	s.osdCalls++
 	return nil
 }
 func (s *fakeShell) LoadCartridge(_ context.Context, cartridge mistershell.Cartridge, extension string, _ mistershell.OptionResolver) error {
