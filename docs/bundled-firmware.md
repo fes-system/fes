@@ -120,7 +120,7 @@ SHA-256) and, for free software, `sources` (each corresponding source
 archive). Format 2 replaced format 1's single `origin` and `source` when the
 FreeDOS disk, made from two packages, joined; a host reads only its own
 format, so roll a host back with the objects staged for it. FogCast's
-[`internal/bundledfirmware`](../sources/FogCast/internal/bundledfirmware/bundledfirmware.go)
+[`bundledfirmware`](../sources/FogCast/bundledfirmware/bundledfirmware.go)
 reads it strictly: unknown fields, a missing field, a bad digest or size, a
 bad RIFF/sfbk header on a SoundFont, a symlink, a second firmware object for
 the same core and ROM, a second disk for the same core, or a second SoundFont
