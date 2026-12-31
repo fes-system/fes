@@ -32,6 +32,15 @@ type CDTrack struct {
 	Data   bool
 }
 
+// CDPosition describes an extended sub-index or pre-emphasis transition in a
+// raw PC Engine CD (FESPCD2) track table.
+type CDPosition struct {
+	Track    uint32
+	Sector   uint32
+	Index    uint8
+	Emphasis bool
+}
+
 // RawCDBoot describes an optional fixed firmware envelope in front of a raw CD stream.
 type RawCDBoot struct {
 	Header       []byte
@@ -46,12 +55,23 @@ type RawCDFile struct {
 	rawOffset int64
 	sectors   uint32
 	tracks    []CDTrack
+	positions []CDPosition
 	boot      []byte
 
 	cacheValid bool
 	cacheOff   int64
 	cacheLen   int
 	cache      [rawCDCacheBytes]byte
+}
+
+// Positions returns a copy of the parsed extended CD position table.
+func (f *RawCDFile) Positions() []CDPosition {
+	if f == nil || len(f.positions) == 0 {
+		return nil
+	}
+	out := make([]CDPosition, len(f.positions))
+	copy(out, f.positions)
+	return out
 }
 
 // Sectors returns the total number of 2352-byte sectors in the disc.
@@ -168,6 +188,20 @@ func OpenRawCD(
 	expectedDigest string,
 	boot *RawCDBoot,
 ) ([]byte, *RawCDFile, error) {
+	return openRawCD(ctx, magic, biosBytes, src, closer, size, expectedDigest, boot, false)
+}
+
+func openRawCD(
+	ctx context.Context,
+	magic string,
+	biosBytes int,
+	src io.ReaderAt,
+	closer io.Closer,
+	size int64,
+	expectedDigest string,
+	boot *RawCDBoot,
+	allowPositions bool,
+) ([]byte, *RawCDFile, error) {
 	invalid := fmt.Errorf("%w: invalid raw CD disc", computer.ErrArgument)
 	fail := func(err error) ([]byte, *RawCDFile, error) {
 		if closer != nil {
@@ -200,12 +234,18 @@ func OpenRawCD(
 			return fail(invalid)
 		}
 	}
-	count := binary.LittleEndian.Uint32(header[8:12])
+	table := binary.LittleEndian.Uint32(header[8:12])
+	var extra uint32
+	count := table
+	if allowPositions {
+		extra = table >> 8
+		count = table & 0xff
+	}
 	sectors := binary.LittleEndian.Uint32(header[12:16])
-	if count == 0 || count > 99 || sectors == 0 || sectors > maxCDLBA {
+	if extra > 28 || count == 0 || count > 99 || sectors == 0 || sectors > maxCDLBA {
 		return fail(invalid)
 	}
-	biosOffset := base + 16 + int64(count)*12
+	biosOffset := base + 16 + int64(count)*12 + int64(extra)*8
 	rawOffset := biosOffset + int64(biosBytes)
 	if size != rawOffset+int64(sectors)*RawSectorBytes {
 		return fail(invalid)
@@ -241,6 +281,61 @@ func OpenRawCD(
 			return fail(invalid)
 		}
 		disc.tracks = append(disc.tracks, CDTrack{Pregap: gap, Start: start, Data: mode == 1})
+	}
+	if extra > 0 {
+		next := uint32(0)
+		var mark [8]byte
+		for i := uint32(0); i < count; i++ {
+			track := disc.tracks[i]
+			end := sectors
+			if i+1 < count {
+				end = disc.tracks[i+1].Pregap
+			}
+			gap := track.Pregap < track.Start
+			if gap {
+				disc.positions = append(disc.positions, CDPosition{Track: i + 1, Sector: track.Pregap, Index: 0, Emphasis: false})
+			}
+			previous := uint32(1)
+			lastLBA := track.Start
+			emphasis := false
+			for next < extra {
+				if _, err := readExactAt(src, mark[:], biosOffset-int64(extra-next)*8); err != nil {
+					return fail(invalid)
+				}
+				tag := binary.LittleEndian.Uint32(mark[0:4])
+				number := (tag >> 8) & 0xff
+				index := tag & 0xff
+				address := binary.LittleEndian.Uint32(mark[4:8])
+				if number > i+1 {
+					break
+				}
+				if number != i+1 || (tag>>17) != 0 || index > 99 || address >= end {
+					return fail(invalid)
+				}
+				pre := (tag & 0x10000) != 0
+				if index == 1 {
+					if !pre || track.Data || emphasis || previous != 1 || address != track.Start {
+						return fail(invalid)
+					}
+					emphasis = true
+					if gap {
+						disc.positions[len(disc.positions)-1].Emphasis = true
+					}
+				} else if index != previous+1 || address <= lastLBA || pre != emphasis {
+					return fail(invalid)
+				}
+				disc.positions = append(disc.positions, CDPosition{Track: number, Sector: address, Index: uint8(index), Emphasis: pre})
+				previous = index
+				lastLBA = address
+				next++
+			}
+			if len(disc.positions) > 28 {
+				return fail(invalid)
+			}
+		}
+		if next != extra {
+			return fail(invalid)
+		}
 	}
 	// Verify SHA-256 of the raw CD payload (excluding any optional boot envelope).
 	if expectedDigest != "" {

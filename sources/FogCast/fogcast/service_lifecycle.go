@@ -70,7 +70,7 @@ func Open(ctx context.Context, paths Paths, httpClient *http.Client) (*Service, 
 		return fail("prepare FogCast staging", err)
 	}
 	scanner := &catalog.Scanner{Store: store, Platforms: catalog.DefaultPlatforms()}
-	preparer := &romsource.Preparer{StagingRoot: paths.Staging, MaxBytes: protocol.MaxContentBytes}
+	preparer := &romsource.Preparer{StagingRoot: paths.Staging, MaxBytes: protocol.MaxStreamContentBytes}
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}

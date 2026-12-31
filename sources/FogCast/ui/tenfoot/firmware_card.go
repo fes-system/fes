@@ -574,7 +574,7 @@ func planFirmwareCard(snap Snapshot, c firmwareCardContent, inner int, l retroLo
 		return gfx.WrapTextWeight(text, l.px(firmwareCardText, body), width, lines, body)
 	}
 	for _, text := range c.Body {
-		p.body = append(p.body, wrap(text, inner, 3))
+		p.body = append(p.body, wrap(text, inner, 5))
 	}
 	for _, text := range c.Licence {
 		p.licences = append(p.licences, wrap(text, inner-12*l.s, 4))

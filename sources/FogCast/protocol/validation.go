@@ -54,8 +54,8 @@ func ValidateContentIdentity(content ContentIdentity) error {
 	if err := ValidateContentKey(content.Key()); err != nil {
 		return err
 	}
-	if content.Size < 1 || content.Size > MaxContentBytes {
-		return fmt.Errorf("content size %d must be between 1 and %d bytes", content.Size, MaxContentBytes)
+	if content.Size < 1 || content.Size > MaxStreamContentBytes {
+		return fmt.Errorf("content size %d must be between 1 and %d bytes", content.Size, MaxStreamContentBytes)
 	}
 	return nil
 }

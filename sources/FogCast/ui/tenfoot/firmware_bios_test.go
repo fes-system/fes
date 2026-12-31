@@ -2,6 +2,7 @@ package tenfoot
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -285,5 +286,51 @@ func TestTakesNoFirmware(t *testing.T) {
 		if got := takesNoFirmware(tc.core); got != tc.want {
 			t.Errorf("%+v: %v", tc.core, got)
 		}
+	}
+}
+
+// A removed core's catalog entry stays saved, but its row goes. Until the
+// installed cores are known, the entry alone keeps the row.
+func TestSettingsFirmwareDropsRemovedCores(t *testing.T) {
+	rows := func(cores *fakeLocalCores) func() string {
+		host := &biosHost{}
+		app := biosApp(t, host)
+		host.files = nil // the host lists files for installed cores only
+		app.coreInfo = coreinfo.FromRecords([]corecatalog.CoreRecord{
+			{Core: corecatalog.CoreV2{CoreID: "mister.n64", System: "n64", Label: "N64", ReleaseScope: corecatalog.ReleaseV2}},
+			{Core: corecatalog.CoreV2{CoreID: "fes.zx81", Label: "ZX81", ReleaseScope: corecatalog.ReleaseV2, MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "an 8 KiB ZX81 BASIC ROM"}, Presentation: &corecatalog.PresentationV2{}}},
+			{Core: corecatalog.CoreV2{CoreID: "fes.c64", Label: "Commodore 64", ReleaseScope: corecatalog.ReleaseV2, MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "a 20 KiB file"}, Presentation: &corecatalog.PresentationV2{}}},
+		})
+		app.localCores = cores
+		openFirmwareSection(t, app)
+		waitSnapshot(t, app, func(Snapshot) bool {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			return app.settingsFirmware.Known
+		})
+		return func() string {
+			app.mu.Lock()
+			defer app.mu.Unlock()
+			var labels []string
+			for _, row := range app.settingsFirmwareRowsLocked() {
+				labels = append(labels, row.Label)
+			}
+			return strings.Join(labels, ", ")
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		cores *fakeLocalCores
+		want  string
+	}{
+		{"one left", &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware", FirmwareSize: 20480}}}, "Commodore 64"},
+		{"none left", &fakeLocalCores{}, ""},
+		{"not readable", &fakeLocalCores{listErr: errors.New("offline")}, "Commodore 64, ZX81, N64"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rows(tc.cores)(); got != tc.want {
+				t.Fatalf("rows %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

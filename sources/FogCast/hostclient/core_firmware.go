@@ -27,8 +27,8 @@ func (c *Client) ImportCoreMedia(ctx context.Context, size int64, content io.Rea
 	if size < 1 {
 		return CoreMedia{}, fmt.Errorf("core media is empty")
 	}
-	if size > protocol.MaxContentBytes {
-		return CoreMedia{}, fmt.Errorf("core media exceeds %d bytes", protocol.MaxContentBytes)
+	if size > protocol.MaxStreamContentBytes {
+		return CoreMedia{}, fmt.Errorf("core media exceeds %d bytes", protocol.MaxStreamContentBytes)
 	}
 	if content == nil {
 		return CoreMedia{}, fmt.Errorf("core media input is invalid")

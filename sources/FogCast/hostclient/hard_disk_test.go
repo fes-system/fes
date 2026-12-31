@@ -20,8 +20,8 @@ func TestImportHardDiskMediaRejectsInvalidBounds(t *testing.T) {
 			t.Fatalf("invalid size %d: %v", size, err)
 		}
 	}
-	if _, err := client.ImportCoreMedia(context.Background(), 64<<20, strings.NewReader("")); err == nil || !strings.Contains(err.Error(), "exceeds") {
-		t.Fatalf("ordinary media limit widened: %v", err)
+	if _, err := client.ImportCoreMedia(context.Background(), protocol.MaxStreamContentBytes+1, strings.NewReader("")); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("ordinary media limit exceeded MaxStreamContentBytes: %v", err)
 	}
 }
 

@@ -5863,8 +5863,10 @@ named target and for a paired kit copies that returned status, so the
 response omits the game the kit was recovering from.
 
 Media objects are immutable SHA-256-addressed bytes in the existing catalog
-database. Ordinary host media imports accept 1 byte through 32 MiB
-independently of target media capacity; hard disks use their own 1–128 MiB route.
+database. Ordinary host media imports accept 1 byte through 256 MiB
+(`protocol.MaxStreamContentBytes`) independently of target media capacity;
+allocating in-RAM helpers and the `fes.simple-computer` media-stream contract
+remain at 32 MiB, and hard disks use their own 1 MiB to under 128 GiB route.
 Imports stream to a private temporary snapshot before taking a database writer
 transaction; SHA identity, declared length and cancellation are checked before
 atomic metadata/chunk publication. Schema 8 stores new objects in 64 KiB chunks,
