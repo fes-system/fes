@@ -25,7 +25,7 @@ module fes_sst1_de25 #(
     input  logic [1:0] bresp, rresp,
     input  logic [255:0] rdata
 );
-    logic mem_valid, mem_read, mem_ready, read_ready, write_ready, mem_idle, mem_rvalid, input_ready;
+    logic gather, mem_valid, mem_read, mem_ready, read_ready, write_ready, mem_idle, mem_rvalid, input_ready;
     logic [22:5] mem_addr;
     logic [255:0] mem_data;
     logic [31:0] mem_be;
@@ -35,24 +35,23 @@ module fes_sst1_de25 #(
     fes_sst1 card (
         .card_events,
         .clk, .reset, .vblank, .front_request, .front_grant, .host_valid(host_valid && running), .host_ready(input_ready),
-        .host_addr, .host_data, .status, .fault, .fault_addr, .mem_valid, .mem_read,
+        .host_addr, .host_data, .status, .fault, .fault_addr, .gather, .mem_valid, .mem_read,
         .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdata(response_data), .mem_addr, .mem_data, .mem_be
     );
 
-    // Collect consecutive beats in a 16-entry ring. Close on an input
-    // gap, discontinuity or aligned 256-byte boundary. A run is complete
-    // before AW or W is offered, so soft hold never needs another pixel.
-    (* ramstyle = "MLAB, no_rw_check" *) logic [287:0] payload [16];
-    (* ramstyle = "MLAB, no_rw_check" *) logic [20:0] bursts [16];
-    logic [4:0] put, get, publish, issue;
-    logic collecting;
-    logic [22:5] first, previous;
-    logic [2:0] length, left;
+    // One ingress beat and one W beat per clock. Partition one MLAB
+    // by plane so alternating RGB/Z writes can build independent runs.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [287:0] payload [32];
+    logic [1:0] space, queued, collecting;
+    logic [3:0] tail [2], head [2];
+    logic [20:0] descriptor [2];
+    logic sending_z;
+    logic [2:0] left;
     logic [3:0] writes;
     logic aw_pending, w_pending, ar_pending, response_pending;
     assign arlen = 0;
     assign wlast = left == 0;
-    assign {wstrb,wdata} = payload[get[3:0]];
+    assign {wstrb,wdata} = payload[{sending_z,head[sending_z]}];
     // Port reset cancels the shared bus immediately. The managed
     // renderer reset is registered and can also follow a soft drain.
     wire bus_reset = port_reset || reset;
@@ -66,12 +65,11 @@ module fes_sst1_de25 #(
     // address/response phase. Keep RREADY and the drain check off the
     // raster advance path. A malformed burst still owns the slot to RLAST.
     logic read_busy;
-    // Reserve room for a full aligned group before starting the next
-    // one. Otherwise every W stall in a full ring fragments the stream.
-    wire [4:0] used = put - get;
-    wire space = used <= 8 || (used < 16 && collecting && previous[7:5] != 7);
-    wire buffered = collecting || publish != issue;
-    wire launch = publish != issue && writes < 8 &&
+    wire depth = !mem_addr[22] && mem_addr[21:5] >= 17'd38400;
+    wire buffered = |collecting || |queued;
+    wire select_z = queued[1] && (!queued[0] || !sending_z);
+    wire [20:0] next_run = descriptor[select_z];
+    wire launch = |queued && writes < 8 &&
                   (!aw_pending || awready) && (!w_pending || (wready && wlast));
     // A soft hold lowers memory_ready to block admission. Keep every accepted
     // AW/W/AR and its response live until the host can safely reset the card.
@@ -80,12 +78,61 @@ module fes_sst1_de25 #(
     // through the independent write-credit path to every plane enable.
     // Give the rasterizer independent write credit. A read decision
     // must not feed back through mem_ready into every plane register.
-    assign write_ready = memory_ready && !mem_fault && !read_busy && space;
-    assign read_ready = memory_ready && !mem_fault && !read_busy && !buffered && writes == 0;
+    assign write_ready = memory_ready && !mem_fault && space[depth];
+    assign read_ready = memory_ready && !mem_fault && !read_busy;
     assign mem_ready = mem_read ? read_ready : write_ready;
     wire push = mem_valid && mem_ready && !mem_read;
-    wire extend_run = push && collecting && mem_addr[7:5] != 0 &&
-                      mem_addr == previous + 1'b1;
+    always_ff @(posedge clk)
+        if (push) payload[{depth,tail[depth]}] <= {mem_be,mem_data};
+
+    for (genvar n = 0; n < 2; n++) begin : plane
+        (* ramstyle = "MLAB, no_rw_check" *) logic [20:0] bursts [16];
+        logic [4:0] put, get, publish, issue;
+        logic [22:5] first, previous;
+        logic [2:0] length;
+        wire [4:0] used = put - get;
+        assign tail[n] = put[3:0];
+        assign head[n] = get[3:0];
+        assign queued[n] = publish != issue;
+        assign descriptor[n] = bursts[issue[3:0]];
+        // Reserve a complete aligned run when starting a new group.
+        assign space[n] = used <= 8 || (used < 16 && collecting[n] && previous[7:5] != 7);
+        wire add = push && depth == n;
+        wire contiguous = collecting[n] && mem_addr[7:5] != 0 && mem_addr == previous + 1'b1;
+        // Hold partial bursts across pipeline gaps, never across a
+        // fence, soft hold or error. Publish before offering AW or W.
+        wire close_run = collecting[n] && (add ? !contiguous :
+                         (!gather || previous[7:5] == 7 || !space[n] || !memory_ready || mem_fault));
+        always_ff @(posedge clk) begin
+            if (bus_reset) begin
+                put <= 0;
+                get <= 0;
+                publish <= 0;
+                issue <= 0;
+                collecting[n] <= 0;
+            end else begin
+                if (add) begin
+                    put <= put + 1'b1;
+                    previous <= mem_addr;
+                    if (!contiguous) first <= mem_addr;
+                    length <= contiguous ? length + 1'b1 : 0;
+                    collecting[n] <= 1;
+                end else if (close_run) collecting[n] <= 0;
+                if (close_run) begin
+                    bursts[publish[3:0]] <= {first,length};
+                    publish <= publish + 1'b1;
+                end
+                if (launch && select_z == n) issue <= issue + 1'b1;
+                if (wvalid && wready && sending_z == n) get <= get + 1'b1;
+            end
+        end
+        // synthesis translate_off
+        always_ff @(posedge clk) if (!bus_reset) begin
+            assert (used <= 16 && (publish - issue) <= 5'd16);
+            assert (!w_pending || sending_z != n || get != put);
+        end
+        // synthesis translate_on
+    end
     wire retire = bvalid && bready;
     wire response = rvalid && rready;
     // Terminate the reset-qualified AXI response at this boundary. The
@@ -119,8 +166,7 @@ module fes_sst1_de25 #(
     assign mem_idle = memory_ready && idle_ok;
     // synthesis translate_off
     always_ff @(posedge clk) if (!bus_reset) begin
-        assert (writes <= 8 && (publish - issue) <= 5'd16);
-        assert (!w_pending || get != put);
+        assert (writes <= 8);
         assert (read_busy == (ar_pending || response_pending));
         assert (idle_ok == (drained && !mem_fault));
     end
@@ -132,38 +178,18 @@ module fes_sst1_de25 #(
             aw_pending <= 0;
             w_pending <= 0;
             writes <= 0;
-            put <= 0;
-            get <= 0;
-            publish <= 0;
-            issue <= 0;
-            collecting <= 0;
+            sending_z <= 0;
             ar_pending <= 0;
             response_pending <= 0;
             mem_fault <= 0;
         end else begin
-            // The ring cannot fill with an unterminated run. A full
-            // queue suppresses push, which publishes the final run.
-            collecting <= push;
-            if (push) begin
-                payload[put[3:0]] <= {mem_be,mem_data};
-                put <= put + 1'b1;
-                previous <= mem_addr;
-                if (!extend_run) first <= mem_addr;
-                length <= extend_run ? length + 1'b1 : 0;
-            end
-            if (collecting && !extend_run) begin
-                bursts[publish[3:0]] <= {first,length};
-                publish <= publish + 1'b1;
-            end
-
             // AW and W may complete in either order. One B credit per
             // burst, even when WLAST transfers before its address.
-            if (w_pending && wready) get <= get + 1'b1;
             if (launch) begin
-                issue <= issue + 1'b1;
-                awaddr <= {WINDOW,bursts[issue[3:0]][20:3],5'b0};
-                awlen <= {5'b0,bursts[issue[3:0]][2:0]};
-                left <= bursts[issue[3:0]][2:0];
+                sending_z <= select_z;
+                awaddr <= {WINDOW,next_run[20:3],5'b0};
+                awlen <= {5'b0,next_run[2:0]};
+                left <= next_run[2:0];
                 aw_pending <= 1;
                 w_pending <= 1;
             end else begin

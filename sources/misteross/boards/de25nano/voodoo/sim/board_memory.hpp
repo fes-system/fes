@@ -112,15 +112,17 @@ struct Lpddr {
             writes.pop_front();
         }
         if (d.fpga_ddr_awvalid && d.fpga_ddr_awready) {
-            check(!aw && (!remaining || scanning) && old_awlen < 8 && !(old_aw & 31) &&
+            check(!aw && old_awlen < 8 && !(old_aw & 31) &&
                   (old_aw & 4095) + 32*(old_awlen+1) <= 4096 && old_aw < bytes.size(),
                   "invalid or overlapping AW");
+            if (remaining && !scanning)
+                check(address < old_aw || address >= old_aw + 32*(old_awlen+1), "AW overtook read");
             write_base = old_aw;
             write_count = old_awlen+1;
             aw = true;
         }
         if (d.fpga_ddr_wvalid && d.fpga_ddr_wready) {
-            check(!w && (!remaining || scanning) && pending.size() < 8 && old_mask, "invalid or overlapping W");
+            check(!w && pending.size() < 8 && old_mask, "invalid or overlapping W");
             pending.emplace_back();
             std::copy_n(&d.fpga_ddr_wdata[0], 8, pending.back().data.begin());
             pending.back().mask = old_mask;
@@ -136,10 +138,16 @@ struct Lpddr {
             check(writes.size() <= 8, "too many outstanding writes");
         }
         if (d.fpga_ddr_arvalid && d.fpga_ddr_arready) {
-            check((old_len == 7 ? !remaining : idle() && old_len == 0) && !(old_ar & 31) &&
+            check(!remaining && (old_len == 7 || old_len == 0) && !(old_ar & 31) &&
                   (old_ar & 4095) + 32*(old_len+1) <= 4096 && old_ar < bytes.size(),
                   "invalid AR or read overtook a write");
             scanning = old_len == 7;
+            if (!scanning) {
+                check(!aw || old_ar < write_base || old_ar >= write_base + 32*write_count,
+                      "read conflicts with pending AW");
+                for (const auto& burst : writes)
+                    for (const auto& beat : burst) check(beat.addr != old_ar, "AR overtook write");
+            }
             if (!scanning && bursts%2400) concurrent_reads = true;
             if (scanning) {
                 if (bursts % 2400 == 0) {

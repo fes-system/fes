@@ -27,7 +27,10 @@ struct Axi {
         std::vector<Beat> beats;
     };
     std::deque<Burst> replies;
-    std::deque<Beat> expected;
+    std::deque<Beat> colour, depth;
+    static bool is_z(unsigned addr) { return addr >= 4*surface && addr < bank; }
+    bool sending_z = false;
+    unsigned colour_runs = 0, depth_runs = 0, ar_during_write = 0, w_during_read = 0;
     unsigned count = 0, index = 0, bursts = 0, full_bursts = 0;
     Beat active, stalled;
     bool aw = false, w = false, ar = false, reading = false, held = false;
@@ -35,11 +38,12 @@ struct Axi {
     unsigned bus_stalls = 0, stalls = 0, peak = 0, aw_first = 0, w_first = 0;
     bool bad_b = false, bad_r = false, missing_last = false;
 
-    bool idle() const { return !(aw || w || ar || reading) && replies.empty() && expected.empty(); }
+    bool idle() const { return !(aw || w || ar || reading) && replies.empty() && colour.empty() && depth.empty(); }
 
     void reset() {
         replies.clear();
-        expected.clear();
+        colour.clear();
+        depth.clear();
         aw = w = ar = reading = held = false;
         bad_b = bad_r = missing_last = false;
     }
@@ -78,6 +82,8 @@ struct Axi {
     void observe(Vfes_sst1_tb& d, unsigned cycle, unsigned latency) {
         if (d.drained != idle() || d.mem_idle != (d.memory_ready && !d.mem_fault && idle()))
             throw std::runtime_error("incorrect memory drain signal");
+        if (!aw && !w && (d.awvalid || d.wvalid)) sending_z = is_z(d.awaddr);
+        auto& expected = sending_z ? depth : colour;
         if (!aw && !w && (d.awvalid || d.wvalid)) {
             count = d.awlen + 1;
             index = 0;
@@ -86,6 +92,7 @@ struct Axi {
                 throw std::runtime_error("invalid write burst");
             aw = w = true;
             ++bursts;
+            if (count > 1 && d.awaddr < bank) ++(sending_z ? depth_runs : colour_runs);
             full_bursts += count == 8;
             peak = std::max<unsigned>(peak, replies.size()+1);
             if (peak > 8) throw std::runtime_error("write credit overflow");
@@ -102,6 +109,8 @@ struct Axi {
                 throw std::runtime_error("AXI burst payload mismatch");
         }
         if ((aw && !d.awready) || (w && !d.wready) || (ar && !d.arready)) ++bus_stalls;
+        ar_during_write += ar && d.arready && (aw || w || !replies.empty());
+        w_during_read += w && d.wready && (ar || reading);
         if (d.bvalid && d.bready) {
             if (!d.bresp) for (auto& beat : replies.front().beats) commit(beat);
             replies.pop_front();
@@ -140,23 +149,34 @@ struct Axi {
             throw std::runtime_error("memory request changed while stalled");
         held = d.mem_valid && !d.mem_ready;
         if (!d.mem_valid) return;
-        Beat& request = held ? stalled : active;
+        Beat request;
         request.read = d.mem_read;
         request.addr = d.mem_addr * 32;
         request.mask = d.mem_be;
         std::copy_n(&d.mem_data[0], 8, request.data.begin());
         if (held) {
+            stalled = request;
             ++stalls;
             return;
         }
-        if (d.fifo_only || !request.mask || ar || reading ||
+        if (d.fifo_only || !request.mask ||
             (request.addr < bank && request.addr >= fb.size()*2))
             throw std::runtime_error("invalid memory request");
         if (request.read) {
-            if (request.mask != 0xffffffff || !d.mem_idle) throw std::runtime_error("unfenced read");
+            if (request.mask != 0xffffffff || ar || reading) throw std::runtime_error("invalid read");
+            auto conflict = [&](const auto& queue) {
+                for (const auto& b : queue)
+                    if (b.addr == request.addr) throw std::runtime_error("read overtook write");
+            };
+            conflict(colour);
+            conflict(depth);
+            for (const auto& burst : replies) conflict(burst.beats);
+            active = request;
             ar = true;
         } else {
-            expected.push_back(request);
+            if ((ar || reading) && active.addr == request.addr)
+                throw std::runtime_error("write overtook read");
+            (is_z(request.addr) ? depth : colour).push_back(request);
         }
     }
 };

@@ -20,7 +20,7 @@ module fes_sst1_raster (
     input  logic invalidate,
     output logic busy,
     output wire [6:0] raster_events,
-    output logic mem_valid, mem_read,
+    output logic mem_valid, mem_read, gather,
     input  logic read_ready, write_ready, mem_idle, mem_rvalid,
     input  logic [255:0] mem_rdata,
     output logic [22:5] mem_addr,
@@ -176,8 +176,14 @@ module fes_sst1_raster (
     fes_sst1_pkg::pixel_t token, delayed;
     // The TMU and Z fetches share a single read slot. Give the stalled
     // filter priority and always retire a pending write first.
-    wire fast_read = fast_request && !z_wait && !wr_valid && idle;
-    wire z_read = z_miss && (!tracked || (checked_z && !fresh && !line_hit)) && !fast_request && !z_wait && !wr_valid && idle;
+    // A draw visits each destination beat once and posts it after its
+    // last lane. Texture storage is separate. Only DRAIN needs to fence
+    // earlier writes before the next draw, LFB access or upload starts.
+    assign gather = state == CLEAR || state == SCAN || state == WAIT_SPAN ||
+                    (state == DRAIN && (fast_busy || retire));
+    wire read_slot = !held && !wr_valid && read_ready;
+    wire fast_read = fast_request && !z_wait && read_slot;
+    wire z_read = z_miss && (!tracked || (checked_z && !fresh && !line_hit)) && !fast_request && !z_wait && read_slot;
     wire combine_pixel = tex.enable || tex.blend;
     wire sample_needed = state == SCAN && combine_pixel && !z_miss && z_pass;
     wire advance = !z_pending && (!wr_valid || !held);
@@ -281,7 +287,7 @@ module fes_sst1_raster (
         .clk, .reset, .start, .invalidate, .multiply(prepare), .load(load_span),
         .advance(plane_step), .x_offset(cx), .y_offset(cy),
         .tex, .colour(flat_rgb), .iter_rgb(constant_rgb ? flat_rgb : iter_rgb),
-        .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !fast && !fast_busy && !retire && !wr_valid && idle),
+        .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !fast && !fast_busy && !retire && !wr_valid && !held),
         .projectable, .denom, .s_fixed, .t_fixed,
         .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent, .keyed,
         .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(read_ready),

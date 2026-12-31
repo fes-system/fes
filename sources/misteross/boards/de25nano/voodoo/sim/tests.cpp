@@ -277,6 +277,20 @@ static void pipelined_palette_test() {
     verify_pixels(s,b);
 }
 
+static void split_queue_test() {
+    // No fast clear. Each new Z beat needs a read. Redraw the same
+    // addresses immediately to check the cross-draw B response fence.
+    Stream s = {{0x118,640}, {0x11c,480}, {0x110,0x4631}, {0x2c,100<<12},
+                {8,0}, {12,0}, {16,640*16}, {20,0}, {24,0}, {28,32*16},
+                {0x80,0}, {0x2c,50<<12}, {0x80,0}, {0x128,0}};
+    Bench b;
+    b.run(s);
+    b.require_success(s);
+    verify_pixels(s,b);
+    check(b.ram.colour_runs && b.ram.depth_runs, "interleaved writes fragmented");
+    check(b.ram.ar_during_write && b.ram.w_during_read, "reads serialized with writes");
+}
+
 static void cleared_depth_test() {
     // Full clear and three partially written lines all survive redraw.
     // A lower depth overwrites the same lanes. Equal depth then fails.
@@ -578,9 +592,9 @@ static void axi_test() {
     // Stop input while a short run is still collecting. Its W channel
     // may finish before AW. The accepted prefix must drain in isolation.
     Bench pause;
-    for (int i=0; i<100 && pause.ram.expected.size()<3; ++i)
+    for (int i=0; i<100 && pause.ram.colour.size()<3; ++i)
         pause.tick(rows, false, false, true, 0);
-    check(pause.ram.expected.size()==3, "missing partial burst");
+    check(pause.ram.colour.size()==3, "missing partial burst");
     pause.dut.memory_ready = 0;
     pause.rng = 2 << 8;
     for (int i=0; i<12; ++i) pause.tick(rows, false, true, true, 1);
@@ -678,6 +692,7 @@ void selftest() {
     projected_test();
     keyed_palette_test();
     pipelined_palette_test();
+    split_queue_test();
     cleared_depth_test();
     tmu_probe_test();
     color1_test();
