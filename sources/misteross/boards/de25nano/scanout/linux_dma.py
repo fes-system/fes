@@ -148,6 +148,8 @@ def configure(project, definition, hps, *, managed_fabric=False, window=False, c
         # writes. Its write credits stay the adapter's one.
         profile.update(scope='scanout and window generated F2SDRAM path', master_ownership='scanout+window',
                        window_master=WINDOW_BRIDGE, data_bits=128)
+    if coherent_arena:
+        profile['coherent_arena'] = True
     child = hps.tcl_word(project / 'hps_subsys/hps_subsys.qsys')
     script = f'''# Explicit Linux SMMU profile. This changes port exposure, not boot data.
 load_system {child}
@@ -541,6 +543,9 @@ def verify(project, hps, profile):
     parameters = hps.module_parameters(project / HPS_IP)
     if parameters.get('f2sdram_SMMU') != 'true':
         raise ValueError('generated HPS SMMU ports not enabled')
+    if profile.get('coherent_arena') is True:
+        if parameters.get('f2s_SMMU') != 'true' or parameters.get('f2s_address_width') != '32':
+            raise ValueError('generated HPS coherent_arena F2H SMMU/address width differs')
     data_bits = 128 if window else 256
     if ((window and profile.get('data_bits') != data_bits)
             or parameters.get('f2sdram_data_width') != str(data_bits)

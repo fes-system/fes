@@ -43,6 +43,14 @@ class AppCoreBenchTests(unittest.TestCase):
         self.assertTrue(spec.board.has_coherent_arena(spec))
         self.assertFalse(spec.board.board_sdram(spec))
         self.assertFalse(spec.board.has_window(spec))
+        rtl = (MISTEROSS / "boards/de25nano/appcore_bench/fes_de25_appcore_bench_standard.v").read_text(encoding="utf-8")
+        iface_ids = {name for name, _, _ in bench_prod.MACHINE.interfaces}
+        self.assertNotIn("fes.storage.rom-load", iface_ids)
+        self.assertNotIn("fes.storage.removable", iface_ids)
+        self.assertIn(".ENABLE_ROM_LOAD(1'b0)", rtl)
+        self.assertIn(".ENABLE_REMOVABLE(1'b0)", rtl)
+        self.assertIn(".ROM_LOAD_UNIT_MASK(8'h00)", rtl)
+        self.assertIn(".REMOVABLE_UNIT_MASK(8'h00)", rtl)
 
     @unittest.skipUnless(_has_aarch64_cc(), "aarch64-linux-gnu-gcc not installed")
     def test_bench_elf_compiles_and_validates_in_python_and_go(self) -> None:

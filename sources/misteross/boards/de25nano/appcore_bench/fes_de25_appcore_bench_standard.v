@@ -151,16 +151,16 @@ module fes_de25_appcore_bench_standard #(
         .ENABLE_OVERLAY(1'b1),
         .ENABLE_AUDIO(1'b1),
         .ENABLE_GAMEPAD(1'b1),
-        .ENABLE_ROM_LOAD(1'b1),
-        .ENABLE_REMOVABLE(1'b1),
+        .ENABLE_ROM_LOAD(1'b0),
+        .ENABLE_REMOVABLE(1'b0),
         .VIDEO_WIDTH(16'd1280),
         .VIDEO_HEIGHT(16'd720),
         .VIDEO_ASPECT_NUM(16'd16),
         .VIDEO_ASPECT_DEN(16'd9),
         .VIDEO_ROTATION(16'd0),
         .VIDEO_REFRESH_MHZ(32'd60000),
-        .ROM_LOAD_UNIT_MASK(8'h01),
-        .REMOVABLE_UNIT_MASK(8'h02),
+        .ROM_LOAD_UNIT_MASK(8'h00),
+        .REMOVABLE_UNIT_MASK(8'h00),
         .WRITABLE_UNIT_MASK(8'h00),
         .UNIT0_MIN(32'd16),
         .UNIT0_MAX(32'd16384),
@@ -207,56 +207,11 @@ module fes_de25_appcore_bench_standard #(
         .aux_response_data(aux_response_data)
     );
 
-    // Two 16 KiB M20K backing stores: unit 0 cartridge, unit 1 removable disk.
-    // The low 13 bits of gamepad_buttons[12:0] select a live readback word so
-    // the memories remain observable and synthesized end-to-end.
-    (* ramstyle = "M20K" *) reg [7:0] u0_mem_lo [0:8191];
-    (* ramstyle = "M20K" *) reg [7:0] u0_mem_hi [0:8191];
-    (* ramstyle = "M20K" *) reg [7:0] u1_mem_lo [0:8191];
-    (* ramstyle = "M20K" *) reg [7:0] u1_mem_hi [0:8191];
-
-    wire [12:0] wr_word_addr = media_write_addr[13:1];
-    wire [12:0] peek_addr    = gamepad_buttons[12:0];
-    wire u0_we_lo = media_write_enable[0] && (media_write_unit == 3'd0);
-    wire u0_we_hi = media_write_enable[1] && (media_write_unit == 3'd0);
-    wire u1_we_lo = media_write_enable[0] && (media_write_unit == 3'd1);
-    wire u1_we_hi = media_write_enable[1] && (media_write_unit == 3'd1);
-
-    reg [15:0] u0_peek = 16'd0;
-    reg [15:0] u1_peek = 16'd0;
-    reg [15:0] u0_len  = 16'd0;
-    reg [15:0] u1_len  = 16'd0;
-    reg [31:0] u0_first = 32'd0;
-    reg [31:0] u1_first = 32'd0;
-
-    wire [1:0] u0_state = unit_state_flat[1:0];
-    wire [1:0] u1_state = unit_state_flat[3:2];
-
+    // Free-running machine-clock counter while not held in exec_reset.
+    reg [63:0] bench_ticks = 64'd0;
     always @(posedge machine_clk) begin
-        if (u0_we_lo) u0_mem_lo[wr_word_addr] <= media_write_data[7:0];
-        if (u0_we_hi) u0_mem_hi[wr_word_addr] <= media_write_data[15:8];
-        if (u1_we_lo) u1_mem_lo[wr_word_addr] <= media_write_data[7:0];
-        if (u1_we_hi) u1_mem_hi[wr_word_addr] <= media_write_data[15:8];
-        u0_peek <= {u0_mem_hi[peek_addr], u0_mem_lo[peek_addr]};
-        u1_peek <= {u1_mem_hi[peek_addr], u1_mem_lo[peek_addr]};
-
-        if (u0_state == 2'd1) begin
-            u0_len   <= 16'd0;
-            u0_first <= 32'd0;
-        end else if (u0_we_lo) begin
-            if (media_write_addr == 14'd0) u0_first[15:0]  <= u0_we_hi ? media_write_data : {8'd0, media_write_data[7:0]};
-            if (media_write_addr == 14'd2) u0_first[31:16] <= u0_we_hi ? media_write_data : {8'd0, media_write_data[7:0]};
-            u0_len <= {2'd0, media_write_addr} + (u0_we_hi ? 16'd2 : 16'd1);
-        end
-
-        if (u1_state == 2'd1) begin
-            u1_len   <= 16'd0;
-            u1_first <= 32'd0;
-        end else if (u1_we_lo) begin
-            if (media_write_addr == 14'd0) u1_first[15:0]  <= u1_we_hi ? media_write_data : {8'd0, media_write_data[7:0]};
-            if (media_write_addr == 14'd2) u1_first[31:16] <= u1_we_hi ? media_write_data : {8'd0, media_write_data[7:0]};
-            u1_len <= {2'd0, media_write_addr} + (u1_we_hi ? 16'd2 : 16'd1);
-        end
+        if (exec_reset) bench_ticks <= 64'd0;
+        else            bench_ticks <= bench_ticks + 64'd1;
     end
 
     // Quiet 440 Hz-ish square tone while running and port 0 button A is held.
@@ -269,9 +224,9 @@ module fes_de25_appcore_bench_standard #(
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] status_ack_sync = 2'b00;
     (* preserve, dont_merge *) reg [148:0] status_payload = 149'd0;
     (* preserve, dont_merge *) reg status_toggle = 1'b0;
-    wire [148:0] status_next = {exec_reset, u0_state, u1_state, gamepad_buttons[15:0],
-                                u0_len, u0_first, u0_peek,
-                                u1_len, u1_first, u1_peek};
+    wire [148:0] status_next = {exec_reset, 4'd0, gamepad_buttons[15:0],
+                                bench_ticks[31:0], gamepad_buttons[47:16],
+                                bench_ticks[63:32], gamepad_buttons[63:48], 16'h4243};
     always @(posedge machine_clk) begin
         status_ack_sync <= {status_ack_sync[0], status_ack};
         if (status_ack_sync[1] == status_toggle && status_next != status_payload) begin

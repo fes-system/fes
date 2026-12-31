@@ -43,6 +43,15 @@ foreach {label source expected head second} {
     set_false_path -from $launches -to $first_d
 }
 
+set coh_hold_launch [get_registers "${base}|core_mailbox|exec_reset"]
+set coh_hold_first_d [get_pins -compatibility_mode -nocase {soc_inst|subsys_periph|fes_appcore_mmio|fes_appcore_mmio|ext_hold_sync[0]|d}]
+set coh_hold_second [get_registers {soc_inst|subsys_periph|fes_appcore_mmio|fes_appcore_mmio|ext_hold_sync[1]}]
+if {[get_collection_size $coh_hold_launch] != 1 ||
+    [get_collection_size $coh_hold_first_d] != 1 || [get_collection_size $coh_hold_second] != 1} {
+    error "DE25 AppCore Bench coherent_hold synchronizer endpoints changed"
+}
+set_false_path -from $coh_hold_launch -to $coh_hold_first_d
+
 # Held snapshot payload (machine_clk -> pixel_clk).
 set launch [get_registers "${base}|status_payload\[*\]"]
 set captures [get_registers "${base}|status_video|snapshot\[*\]"]

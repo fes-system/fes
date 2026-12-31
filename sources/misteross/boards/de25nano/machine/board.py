@@ -583,7 +583,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         top = connect_window_reset(top)
     top_rendered = top_after(spec, model)
     if is_coherent:
-        top_rendered += "\n.fes_coherent_hold_hold(1'b0),"
+        top_rendered += "\n.fes_coherent_hold_hold(standard_exec_reset),"
     top_path.write_text(replace_once(top, TOP_BEFORE, top_rendered))
     machine_ip = sources[pll_ip]
     machine_parameters = machine_pll(spec, display, machine_ip, model)
@@ -818,6 +818,8 @@ def verify(spec, output, scanout, hps, display):
         ("avalon", "subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout.computer", OFFSET),
     ) + (window_routes(selected["window"]["control_offset"], clocks(spec, model)[0]) if is_window else ())
     if is_coherent:
+        if ".fes_coherent_hold_hold(standard_exec_reset)," not in (project / "golden_top.v").read_text():
+            raise ValueError("coherent arena lifecycle hold is disconnected from standard_exec_reset")
         routes += (
             ("avalon", "subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_coherent_arena.avs", COHERENT_ARENA_CONTROL_OFFSET),
             ("avalon", "subsys_hps_agilex_hps.lwhps2fpga", "subsys_periph_fes_appcore_mmio.avs", COHERENT_ARENA_MMIO_OFFSET),
