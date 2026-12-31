@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
@@ -91,22 +93,46 @@ type MenuDisplay struct {
 	Error             *ErrorPayload    `json:"error"`
 }
 
+// ObservedIdentity matches misterruntime.Protocol2Observed (nil fields for de25-mister-shell-v1).
+type ObservedIdentity struct {
+	ABI     *Interface `json:"abi"`
+	BuildID *string    `json:"build_id"`
+}
+
+// ActivePackage matches misterruntime.Protocol2ActivePackage on the wire.
+type ActivePackage struct {
+	PackageID       string                 `json:"package_id"`
+	Descriptor      corepackage.Descriptor `json:"descriptor"`
+	PersistenceMode string                 `json:"persistence_mode"`
+	Observed        ObservedIdentity       `json:"observed"`
+}
+
+// Inspection matches misterruntime.Protocol2Inspection on the wire.
+type Inspection struct {
+	PackageID          string                 `json:"package_id"`
+	Descriptor         corepackage.Descriptor `json:"descriptor"`
+	PersistenceLayout  *Interface             `json:"persistence_layout"`
+	Compatible         bool                   `json:"compatible"`
+	CompatibilityError *ErrorPayload          `json:"compatibility_error"`
+}
+
 // Response matches misterruntime.Protocol2Response on the wire.
 type Response struct {
-	RuntimeInstance  *string       `json:"runtime_instance"`
-	Protocol         int           `json:"protocol"`
-	OK               bool          `json:"ok"`
-	State            string        `json:"state"`
-	Execution        string        `json:"execution"`
-	System           *string       `json:"system"`
-	Core             *string       `json:"core"`
-	Error            *ErrorPayload `json:"error"`
-	Version          string        `json:"version"`
-	Capabilities     Capabilities  `json:"capabilities"`
-	ActivePackage    any           `json:"active_package"`
-	Generation       *uint64       `json:"generation"`
-	InspectedPackage any           `json:"inspected_package"`
-	MenuDisplay      *MenuDisplay  `json:"menu_display,omitempty"`
+	RuntimeInstance  *string               `json:"runtime_instance"`
+	Protocol         int                   `json:"protocol"`
+	OK               bool                  `json:"ok"`
+	State            string                `json:"state"`
+	Execution        string                `json:"execution"`
+	System           *string               `json:"system"`
+	Core             *string               `json:"core"`
+	Error            *ErrorPayload         `json:"error"`
+	Version          string                `json:"version"`
+	Capabilities     Capabilities          `json:"capabilities"`
+	ActivePackage    *ActivePackage        `json:"active_package"`
+	Generation       *uint64               `json:"generation"`
+	InspectedPackage *Inspection           `json:"inspected_package"`
+	MenuDisplay      *MenuDisplay          `json:"menu_display,omitempty"`
+	CoreOptions      []protocol.CoreOption `json:"core_options,omitempty"`
 }
 
 // Request is the decoded envelope of a Protocol-2 line request.
@@ -115,11 +141,17 @@ type Request struct {
 	Operation          string `json:"operation"`
 	RBF                string `json:"rbf,omitempty"`
 	ProgrammingProfile string `json:"programming_profile,omitempty"`
+	PackagePath        string `json:"package_path,omitempty"`
 	PackageID          string `json:"package_id,omitempty"`
+	ExpectedPackageID  string `json:"expected_package_id,omitempty"`
 	ExpectedGeneration uint64 `json:"expected_generation,omitempty"`
+	Path               string `json:"path,omitempty"`
+	Size               int64  `json:"size,omitempty"`
 	Port               uint8  `json:"port,omitempty"`
 	Buttons            uint16 `json:"buttons,omitempty"`
 	Keypad             uint16 `json:"keypad,omitempty"`
+	ID                 uint   `json:"id,omitempty"`
+	Value              uint   `json:"value,omitempty"`
 }
 
 // FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
@@ -141,6 +173,8 @@ type ShellSession interface {
 	Quiesce(ctx context.Context) error
 	SetButtons(ctx context.Context, mask uint16) error
 	LoadMedia(ctx context.Context, data []byte) error
+	CoreOptions(ctx context.Context) ([]protocol.CoreOption, error)
+	SetCoreOption(ctx context.Context, id, value uint) ([]protocol.CoreOption, error)
 	ReadUart(maxBytes int) ([]byte, bool, error)
 }
 
@@ -164,6 +198,7 @@ type Config struct {
 	MaxFirmwareBytes  int
 	SkipBoardCheck    bool
 	ReadFile          func(path string) ([]byte, error)
+	InspectPackage    func(dir string) (corepackage.Inspection, error)
 	Now               func() time.Time
 	RuntimeInstanceID string // optional 32-char non-zero lowercase hex for tests
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/sources/software/coreoptions"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // Keep hardware bindings private. A caller may supply a choice from the core's
@@ -297,4 +298,93 @@ func (d *Driver) configureOptions(ctx context.Context, resolve OptionResolver, b
 	}
 	d.statusWords = words
 	return nil
+}
+
+func (d *Driver) optionValue(o statusOption) uint {
+	var val uint
+	for bit := o.low; bit <= o.high; bit++ {
+		if (d.statusWords[bit/16]>>(bit%16))&1 != 0 {
+			val |= 1 << uint(bit-o.low)
+		}
+	}
+	return val
+}
+
+func (d *Driver) coreOptionsLocked(visible []statusOption) []protocol.CoreOption {
+	out := make([]protocol.CoreOption, 0, len(visible))
+	for _, o := range visible {
+		values := make([]string, len(o.option.Choices))
+		for i, c := range o.option.Choices {
+			values[i] = c.Label
+		}
+		out = append(out, protocol.CoreOption{
+			ID:     uint(o.low),
+			Page:   o.option.Group,
+			Label:  o.option.Label,
+			Values: values,
+			Value:  d.optionValue(o),
+		})
+	}
+	return out
+}
+
+// CoreOptions returns the currently visible MiSTer shell options and their
+// active values without modifying the core's status word.
+func (d *Driver) CoreOptions(ctx context.Context) ([]protocol.CoreOption, error) {
+	if d == nil || ctx == nil {
+		return nil, computer.ErrArgument
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	visible, err := d.visibleOptions(ctx, !d.fileSent)
+	if err != nil {
+		return nil, err
+	}
+	return d.coreOptionsLocked(visible), nil
+}
+
+// SetCoreOption updates one visible MiSTer shell option by ID (its low status
+// bit) while preserving all other bits, and returns the refreshed option list.
+func (d *Driver) SetCoreOption(ctx context.Context, id, value uint) ([]protocol.CoreOption, error) {
+	if d == nil || ctx == nil || id < 1 || id > 127 {
+		return nil, computer.ErrArgument
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	visible, err := d.visibleOptions(ctx, !d.fileSent)
+	if err != nil {
+		return nil, err
+	}
+	var target *statusOption
+	for i := range visible {
+		if uint(visible[i].low) == id {
+			target = &visible[i]
+			break
+		}
+	}
+	if target == nil {
+		return nil, fmt.Errorf("%w: unknown or unavailable MiSTer option %d", computer.ErrArgument, id)
+	}
+	if value >= uint(len(target.option.Choices)) {
+		return nil, fmt.Errorf("%w: invalid choice %d for %q", computer.ErrArgument, value, target.option.Label)
+	}
+	if d.fileSent && target.retunes && value != d.optionValue(*target) {
+		return nil, fmt.Errorf("%w: relaunch the core to change %s", computer.ErrArgument, target.option.Label)
+	}
+	words := d.statusWords
+	for bit := target.low; bit <= target.high; bit++ {
+		i, mask := bit/16, uint16(1)<<uint(bit%16)
+		if (value>>uint(bit-target.low))&1 != 0 {
+			words[i] |= mask
+		} else {
+			words[i] &^= mask
+		}
+	}
+	if words != d.statusWords {
+		if err := d.status(ctx, words, !d.running, d.opDeadline(ctx, 0)); err != nil {
+			return nil, err
+		}
+		d.statusWords = words
+	}
+	return d.coreOptionsLocked(visible), nil
 }

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type fakeFPGA struct {
@@ -75,6 +77,8 @@ type fakeShell struct {
 	buttons    uint16
 	started    bool
 	quiesced   bool
+	media      []byte
+	options    []protocol.CoreOption
 }
 
 func (s *fakeShell) CoreName() string { return "TEST" }
@@ -91,8 +95,26 @@ func (s *fakeShell) SetButtons(_ context.Context, mask uint16) error {
 	s.buttons = mask
 	return nil
 }
-func (s *fakeShell) LoadMedia(context.Context, []byte) error { return nil }
-func (s *fakeShell) ReadUart(int) ([]byte, bool, error)      { return nil, false, nil }
+func (s *fakeShell) LoadMedia(_ context.Context, data []byte) error {
+	s.media = append([]byte(nil), data...)
+	return nil
+}
+func (s *fakeShell) CoreOptions(context.Context) ([]protocol.CoreOption, error) {
+	return append([]protocol.CoreOption(nil), s.options...), nil
+}
+func (s *fakeShell) SetCoreOption(_ context.Context, id, value uint) ([]protocol.CoreOption, error) {
+	for i := range s.options {
+		if s.options[i].ID == id {
+			if value >= uint(len(s.options[i].Values)) {
+				return nil, errors.New("value out of range")
+			}
+			s.options[i].Value = value
+			return append([]protocol.CoreOption(nil), s.options...), nil
+		}
+	}
+	return nil, errors.New("unknown option")
+}
+func (s *fakeShell) ReadUart(int) ([]byte, bool, error) { return nil, false, nil }
 
 func TestEngineLifecycleAndValidation(t *testing.T) {
 	fpga := newFakeFPGA()
