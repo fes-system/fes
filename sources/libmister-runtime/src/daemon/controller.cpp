@@ -8,6 +8,7 @@
 #ifdef __linux__
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -81,6 +82,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
  case Operation::menu_frame_begin:
  case Operation::menu_frame_commit:
   result={ErrorCode::invalid_request,"menu frame requires its own connection exchange","request"};break;
+	case Operation::sst1_stage:
+		return Respond(request.protocol, {ErrorCode::invalid_request, "SST-1 needs two descriptors", "request"});
 	case Operation::sst1_status: {
 		// Only the private lease holder asks for this admission snapshot.
 		// Preserve the exact protocol 2 response schema for every client.
@@ -407,6 +410,32 @@ std::string Controller::CaptureAudio(const Request& request, int* fd)
 #else
     (void)request;
     return Respond(request.protocol, {ErrorCode::unsupported_target, "DE25 audio capture requires Linux", "capture"});
+#endif
+}
+
+std::string Controller::StageSst1(const Request& request, int writer, int commands)
+{
+#ifdef __linux__
+	// Validate immutability before the length. The sender cannot truncate
+	// the mapping or change commands between validation and the DDR copy.
+	const int required = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK;
+	const int seals = fcntl(commands, F_GET_SEALS);
+	struct stat file {};
+	if (seals < 0 || (seals & required) != required || fstat(commands, &file) ||
+		!S_ISREG(file.st_mode) || file.st_size <= 0 || file.st_size % 8 || file.st_size > (64 << 20))
+		return Respond(request.protocol, {ErrorCode::invalid_request, "invalid sealed SST-1 commands", "request"});
+	const auto bytes = static_cast<std::size_t>(file.st_size);
+	void* src = mmap(nullptr, bytes, PROT_READ, MAP_PRIVATE, commands, 0);
+	if (src == MAP_FAILED)
+		return Respond(request.protocol, {ErrorCode::io_failed, "cannot map SST-1 commands", "sst1"});
+	const auto result = runtime_.StageSst1(request.runtime_instance, request.package_id,
+		request.expected_generation, writer, static_cast<const std::uint8_t*>(src), bytes);
+	munmap(src, bytes);
+	return Respond(request.protocol, result);
+#else
+	(void)writer;
+	(void)commands;
+	return Respond(request.protocol, {ErrorCode::unsupported_target, "SST-1 staging requires Linux", "sst1"});
 #endif
 }
 

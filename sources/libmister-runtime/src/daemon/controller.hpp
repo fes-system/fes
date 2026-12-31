@@ -30,6 +30,7 @@ public:
 	// leaving an argument out.
 	std::string Handle(const std::string& line, Deferred& deferred);
 	void RunDeferred(Deferred deferred);
+	std::string StageSst1(const Request&, int writer, int commands);
  // The response, and in *fd a window descriptor the caller sends and closes.
  // One sealed PPM descriptor on success. Never exposes the loader or DMA grant.
  std::string CaptureFrame(const Request&,int* fd);

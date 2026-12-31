@@ -1,7 +1,7 @@
 //go:build linux
 
 // SPDX-License-Identifier: GPL-3.0-or-later
-// sst1-bench times the last 40 swaps of a private capture already in RAM.
+// sst1-bench times the final swaps of a private capture already in RAM.
 // It uses the same generation-bound receiver and wire protocol as live input.
 package main
 
@@ -44,9 +44,9 @@ func delta(start, end bank) (map[string]uint32, error) {
 	return values, nil
 }
 
-const frames = 40
+const defaultFrames = 40
 
-func split(data []byte) ([]int, error) {
+func split(data []byte, frames int) ([]int, error) {
 	if len(data)%12 != 0 {
 		return nil, fmt.Errorf("truncated capture")
 	}
@@ -57,8 +57,8 @@ func split(data []byte) ([]int, error) {
 			ends = append(ends, i+12)
 		}
 	}
-	if len(ends) <= frames || ends[len(ends)-1] != len(data) {
-		return nil, fmt.Errorf("need at least 41 swaps ending at EOF")
+	if frames <= 0 || len(ends) <= frames || ends[len(ends)-1] != len(data) {
+		return nil, fmt.Errorf("need at least %d swaps ending at EOF", frames+1)
 	}
 	return ends[len(ends)-frames-1:], nil
 }
@@ -78,8 +78,16 @@ func post(w io.Writer, b []byte) error {
 }
 
 func run(args []string) error {
-	if len(args) != 2 && !(len(args) == 3 && args[2] == "profile") {
-		return fmt.Errorf("usage: sst1-bench RECEIVER GENERATION [profile] < capture.bar")
+	dma := len(args) >= 3 && args[2] == "dma"
+	frames := defaultFrames
+	if dma && len(args) == 4 {
+		n, err := strconv.Atoi(args[3])
+		if err != nil || n < 1 || n >= sst1.MaxSwaps {
+			return fmt.Errorf("invalid DMA interval")
+		}
+		frames = n
+	} else if len(args) != 2 && !(len(args) == 3 && (args[2] == "profile" || dma)) {
+		return fmt.Errorf("usage: sst1-bench RECEIVER GENERATION [profile | dma [FRAMES]] < capture.bar")
 	}
 	const limit = 96 << 20
 	data, err := io.ReadAll(io.LimitReader(os.Stdin, limit+1))
@@ -89,7 +97,7 @@ func run(args []string) error {
 	if len(data) > limit {
 		return fmt.Errorf("capture exceeds 96 MiB")
 	}
-	ends, err := split(data)
+	ends, err := split(data, frames)
 	if err != nil {
 		return err
 	}
@@ -114,17 +122,31 @@ func run(args []string) error {
 			cmd.Wait()
 		}
 	}()
-	if _, err = io.WriteString(in, "FES2"); err != nil {
-		return err
-	}
 	cut := ends[0]
-	if err = post(in, data[:cut]); err != nil {
-		return err
+	if dma {
+		if _, err = io.WriteString(in, "FES3"); err != nil {
+			return err
+		}
+		if err = binary.Write(in, binary.LittleEndian, uint32(len(data)/12)); err != nil {
+			return err
+		}
+		if _, err = in.Write(data); err != nil {
+			return err
+		}
+	} else {
+		if _, err = io.WriteString(in, "FES2"); err != nil {
+			return err
+		}
+		if err = post(in, data[:cut]); err != nil {
+			return err
+		}
 	}
 	snapshot := func() (bank, error) {
 		var b bank
-		if err := binary.Write(in, binary.LittleEndian, uint32(sst1.SnapshotRequest)); err != nil {
-			return b, err
+		if !dma {
+			if err := binary.Write(in, binary.LittleEndian, uint32(sst1.SnapshotRequest)); err != nil {
+				return b, err
+			}
 		}
 		err := binary.Read(out, binary.LittleEndian, &b)
 		return b, err
@@ -133,14 +155,29 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if dma {
+		// Skip all setup swaps before the timed interval. The receiver
+		// checks the exact record boundary of every sample, including setup.
+		for before[21] < uint32(cut/12) {
+			before, err = snapshot()
+			if err != nil {
+				return err
+			}
+		}
+		if before[21] != uint32(cut/12) {
+			return fmt.Errorf("missing start snapshot")
+		}
+	}
 	mark := time.Now()
 	var samples []map[string]uint32
 	var after bank
-	if len(args) == 3 {
+	if dma || len(args) == 3 {
 		prev := before
 		for i, end := range ends[1:] {
-			if err = post(in, data[ends[i]:end]); err != nil {
-				return err
+			if !dma {
+				if err = post(in, data[ends[i]:end]); err != nil {
+					return err
+				}
 			}
 			next, e := snapshot()
 			if e != nil {
@@ -175,11 +212,13 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if totals["swaps"] != frames || totals["records"] != uint32((len(data)-cut)/12) {
+	if totals["swaps"] != uint32(frames) || totals["records"] != uint32((len(data)-cut)/12) {
 		return fmt.Errorf("wrong interval counts")
 	}
-	if err = binary.Write(in, binary.LittleEndian, uint32(0)); err != nil {
-		return err
+	if !dma {
+		if err = binary.Write(in, binary.LittleEndian, uint32(0)); err != nil {
+			return err
+		}
 	}
 	if err = in.Close(); err != nil {
 		return err
@@ -196,7 +235,7 @@ func run(args []string) error {
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{
 		"writes": len(data) / 12, "steady_writes": totals["records"], "steady_frames": frames,
-		"steady_s": elapsed.Seconds(), "totals": totals, "samples": samples,
+		"dma": dma, "steady_s": elapsed.Seconds(), "totals": totals, "samples": samples,
 	})
 }
 

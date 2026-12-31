@@ -13,7 +13,7 @@ type sst1Platform interface {
 
 // WithSST1Session reserves the running card across wire reads without
 // holding the operation mutex or a live bridge mapping while waiting.
-func (s *ProgramService) WithSST1Session(ctx context.Context, generation uint64, run func(sst1.Batch) error) error {
+func (s *ProgramService) WithSST1Session(ctx context.Context, generation uint64, run func(sst1.Batch, sst1.Stage) error) error {
 	p, v, err := s.begin(ctx)
 	if err != nil {
 		return err
@@ -28,7 +28,37 @@ func (s *ProgramService) WithSST1Session(ctx context.Context, generation uint64,
 	}
 	p.operation.Unlock()
 	defer p.sst1Writer.Store(nil)
-	return run(func(use func(sst1.IO) error) error { return s.withSST1Batch(ctx, &generation, use) })
+	return run(func(use func(sst1.IO) error) error { return s.withSST1Batch(ctx, &generation, use) },
+		func(records []byte) error { return s.stageSST1(ctx, &generation, records) })
+}
+
+// The HPS window verifies its own device mapping. Keep this outside the
+// peripheral batch, which already holds the board's stable-mapping lock.
+func (s *ProgramService) stageSST1(ctx context.Context, owner *uint64, records []byte) error {
+	p, v, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if owner == nil || p.sst1Writer.Load() != owner || !p.validSST1(v, *owner) ||
+		p.window == nil || p.window.Config().Generation != *owner ||
+		len(records) == 0 || len(records) > sst1.DMABytes || len(records)%8 != 0 {
+		return sst1.ErrSession
+	}
+	// The DMA port always fetches a whole 128-bit beat. Include and
+	// zero the unused half of an odd tail, as the Linux owner does.
+	span := (len(records) + 15) &^ 15
+	dst, err := p.window.GrantSlice(sst1.DMAOffset, uint64(span))
+	if err != nil {
+		return err
+	}
+	if len(dst) != span {
+		return sst1.ErrSession
+	}
+	copy(dst, records)
+	clear(dst[len(records):])
+	p.window.Barrier()
+	return p.window.Check()
 }
 
 func (p *programService) validSST1(v ProgramServiceStatus, generation uint64) bool {

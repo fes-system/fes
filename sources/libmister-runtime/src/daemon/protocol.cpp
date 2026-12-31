@@ -960,7 +960,7 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		parsed->operation = Operation::capture_frame;
 		return {};
 	}
-	if (operation == "dreamcast_framebuffer") {
+	if (operation == "dreamcast_framebuffer" || operation == "sst1_stage") {
 		const char* const fields[] = {"protocol", "operation", "runtime_instance", "package_id", "expected_generation"};
 		const std::string *instance, *package;
 		Error e;
@@ -968,8 +968,9 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 			!StringMember(root, "package_id", &package, &e)) return e;
 		if (!HexID32(*instance) || !PackageID(*package) ||
 			!Generation(Find(root, "expected_generation"), &parsed->expected_generation))
-			return Invalid("Dreamcast framebuffer needs the active runtime, package and generation");
-		parsed->operation = Operation::dreamcast_framebuffer;
+			return Invalid(operation == "sst1_stage" ? "SST-1 needs the active runtime, package and generation" :
+				"Dreamcast framebuffer needs the active runtime, package and generation");
+		parsed->operation = operation == "sst1_stage" ? Operation::sst1_stage : Operation::dreamcast_framebuffer;
 		parsed->runtime_instance = *instance;
 		parsed->package_id = *package;
 		return {};

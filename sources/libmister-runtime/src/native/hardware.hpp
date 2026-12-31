@@ -169,6 +169,7 @@ public:
  Error ShareMenuWindow(int*) override;
  Error CaptureMenuFrame(CapturedFrame*) override;
  Error DuplicateNativeCaptureWindow(int*) override;
+ Error StageSst1(const std::uint8_t*, std::size_t) override;
  Error MenuBackSlot(std::uint8_t*) const override;
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;
  Error PresentMenuSlotPaced(std::uint8_t,std::uint32_t,MenuDisplayInfo*) override;

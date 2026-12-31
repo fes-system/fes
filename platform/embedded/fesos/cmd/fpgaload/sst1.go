@@ -27,11 +27,19 @@ func sst1Commands(deps programShellDeps) []shell.Command {
 				return 2
 			}
 			var n uint64
-			err = deps.service.WithSST1Session(ctx, gen, func(batch sst1.Batch) error {
+			err = deps.service.WithSST1Session(ctx, gen, func(batch sst1.Batch, stage sst1.Stage) error {
 				var receiveErr error
-				n, receiveErr = sst1.Receive(ctx, in, out, func(use func(sst1.IO) error) error {
+				enabled := func() bool {
 					mode, e := deps.devMode.Get(ctx)
-					if e != nil || !mode.Enabled {
+					return e == nil && mode.Enabled
+				}
+				n, receiveErr = sst1.Receive(ctx, in, out, func(records []byte) error {
+					if !enabled() {
+						return sst1.ErrSession
+					}
+					return stage(records)
+				}, func(use func(sst1.IO) error) error {
+					if !enabled() {
 						return sst1.ErrSession
 					}
 					return batch(use)

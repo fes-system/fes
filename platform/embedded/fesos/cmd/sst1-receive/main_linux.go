@@ -19,6 +19,8 @@ import (
 	"time"
 	"unsafe"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/fes-system/fes/platform/embedded/fesos/computer/sst1"
 )
 
@@ -33,7 +35,7 @@ func (b bus) Read32(off uint32) (uint32, error) {
 }
 func (b bus) Write32(off, val uint32) error {
 	switch off {
-	case 8, 12, 16:
+	case 8, 12, 16, 20:
 		atomic.StoreUint32((*uint32)(unsafe.Pointer(&b[off])), val)
 		return nil
 	}
@@ -57,12 +59,17 @@ func bind(generation uint64, acquiring bool) (string, error) {
 	if e != nil {
 		return "", e
 	}
+	return status(c, generation)
+}
+
+func status(c net.Conn, generation uint64) (string, error) {
 	data, e := bufio.NewReader(c).ReadBytes('\n')
 	if e != nil {
 		return "", e
 	}
 	var s struct {
 		OK         bool
+		Error      *struct{ Message string }
 		State      string
 		Generation uint64
 		Instance   string `json:"runtime_instance"`
@@ -77,10 +84,63 @@ func bind(generation uint64, acquiring bool) (string, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return "", err
 	}
+	if !s.OK && s.Error != nil {
+		return "", fmt.Errorf("%w: %s", sst1.ErrSession, s.Error.Message)
+	}
 	if !s.OK || s.Instance == "" || s.State != "running_development" || s.Active.Package != sst1.BridgePackage || s.Active.Descriptor.Core.ID != "fes.voodoo" || s.Active.Observed.Build != sst1.BridgeBuild || s.Generation != generation || generation == 0 {
 		return "", sst1.ErrSession
 	}
 	return s.Instance, nil
+}
+
+// Only the runtime can map the grant. Send an immutable, size-bounded
+// staging object and proof of the existing writer lease on one connection.
+func stage(lock *os.File, instance string, generation uint64, records []byte) error {
+	fd, err := unix.MemfdCreate("sst1", unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING)
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), "sst1")
+	defer file.Close()
+	if _, err := file.Write(records); err != nil {
+		return err
+	}
+	if _, err := unix.FcntlInt(file.Fd(), unix.F_ADD_SEALS,
+		unix.F_SEAL_WRITE|unix.F_SEAL_GROW|unix.F_SEAL_SHRINK|unix.F_SEAL_SEAL); err != nil {
+		return err
+	}
+	c, err := net.DialTimeout("unix", "/run/mister-runtime.sock", 2*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if err := c.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return err
+	}
+	request, err := json.Marshal(map[string]any{
+		"protocol": 2, "operation": "sst1_stage", "runtime_instance": instance,
+		"package_id": sst1.BridgePackage, "expected_generation": generation,
+	})
+	if err != nil {
+		return err
+	}
+	request = append(request, '\n')
+	rights := unix.UnixRights(int(lock.Fd()), fd)
+	n, m, err := c.(*net.UnixConn).WriteMsgUnix(request, rights, nil)
+	if err != nil {
+		return err
+	}
+	if n != len(request) || m != len(rights) {
+		return sst1.ErrSession
+	}
+	observed, err := status(c, generation)
+	if err != nil {
+		return err
+	}
+	if observed != instance {
+		return sst1.ErrSession
+	}
+	return nil
 }
 
 func main() {
@@ -126,7 +186,9 @@ func run() error {
 	defer syscall.Munmap(view)
 	b := bus(view[base&4095 : base&4095+sst1.Span])
 
-	n, err := sst1.Receive(context.Background(), os.Stdin, os.Stdout, func(use func(sst1.IO) error) error {
+	n, err := sst1.Receive(context.Background(), os.Stdin, os.Stdout, func(records []byte) error {
+		return stage(lock, instance, gen, records)
+	}, func(use func(sst1.IO) error) error {
 		return use(b)
 	})
 	if err != nil {

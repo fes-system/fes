@@ -268,10 +268,16 @@ void Server::HandleConnection(int descriptor)
  ReceivedFrame incoming;Error error=ReceiveFrame(descriptor,Deadline(),&incoming);
  std::string response;Controller::Deferred deferred=Controller::Deferred::none;
  if(!error.ok())response=controller_.InvalidRequest(error.message);
- else if(!incoming.fds.empty())response=controller_.InvalidRequest("unexpected request descriptors");
  else if(ExtraBytes(descriptor))response=controller_.InvalidRequest("unexpected bytes after request newline");
  else {
   Request request;error=ParseRequest(incoming.line,&request);
+  if(!incoming.fds.empty()) {
+   if(error.ok() && request.operation==Operation::sst1_stage && incoming.fds.size()==2)
+    response=controller_.StageSst1(request,incoming.fds[0],incoming.fds[1]);
+   else response=controller_.InvalidRequest("unexpected request descriptors");
+   (void)SendFrame(descriptor,response,-1,Deadline());
+   return;
+  }
   if(error.ok()&&(request.operation==Operation::menu_frame_grant||request.operation==Operation::dreamcast_framebuffer||request.operation==Operation::capture_frame||request.operation==Operation::capture_audio)) {
    int fd=-1;
    response=request.operation==Operation::menu_frame_grant ? controller_.GrantMenuWindow(request,&fd)

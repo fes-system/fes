@@ -479,8 +479,27 @@ pipe a private BAR capture ending on a swap to
 96 MiB into RAM, warms up through the preceding swap, then measures
 40 continuous swaps. After a fresh boot scene, append `profile` for one
 snapshot per swap. This adds a drain and host round trip per frame.
-Both modes check the cycle sum, delivery count, swap count and final
-receipt. Verify the raw frame separately.
+For a single prebuffered transfer use `sst1-bench /path/to/sst1-receive
+GENERATION dma [FRAMES]`. The timer defaults to the last 40 swaps. Include
+at least one preceding swap. Setup, validation, staging and that first
+swap are outside the timed interval. The timer checks the cycle sum,
+record count, swap count and final receipt in all modes. Verify a raw
+capture separately. At 470/9 MHz, consecutive 60 Hz retraces are about
+870,370 machine clocks apart. Check every interval for missed retraces.
+A mean calculated after subtracting idle counters cannot prove cadence.
+
+For DMA on either OS, send ASCII `FES3`, one little-endian uint32 record
+count, then that many complete address, data and mask triples. There is
+no terminating count. End on a synchronised swap, with at most 4,096
+swaps in the capture. The receiver validates the entire stream before
+staging or starting the card. Linux uses the local runtime's
+[`sst1_stage`](../../../../libmister-runtime/ARCHITECTURE.md) operation.
+FesOS copies to the checked program window outside the MMIO batch. The
+reply contains one 23-word little-endian bank per swap followed by the
+decimal receipt and newline. Drain replies as they arrive. A skipped
+snapshot, stale session or incorrect command count fails the run.
+Prebuffering measures replay throughput with commands already in DDR.
+It excludes live PCI reads, game CPU time and trace transport.
 
 ### Live DOSBox-X PCI bridge
 
@@ -553,7 +572,7 @@ to a new private file. Never publish traces or game media.
    establish boot or gameplay with the FPGA as the only card.
 
    The Linux and FesOS receivers pin the managed development image built
-   from `4039598b6`. It advertises all three capabilities. Both receivers
+   from `2c3e583fc`. It supports paired writes and burst DMA. Both receivers
    require bit 6 before sending protected colour batches and bit 7 before
    depth writes. Front triangles also require bit 8. Update the package
    and build identities only after a new managed build passes timing
@@ -618,7 +637,8 @@ to a new private file. Never publish traces or game media.
    a disconnected receiver before attempting recovery. FesOS reserves
    the same generation through the program service, mapping each MMIO
    burst separately so network waits never hold the programming mutex.
-   Both receivers retain FIFO credits and accepted-write checks throughout.
+   Both receivers check credits in paired mode and final admission and
+   retirement counts in DMA mode.
 
    ```bash
    set -o pipefail

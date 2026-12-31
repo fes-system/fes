@@ -8,6 +8,11 @@ physical lifecycle, media/input delivery, and recovery. FES described packages a
 `fes.simple-computer`, `fes.application` and `fes.computer` through `fes-gp-v1`.
 DE25 selects the explicit profiles below. Protocol 2 is the only local socket protocol.
 
+The private DE25 [SST-1 diagnostic](../misteross/boards/de25nano/voodoo/README.md#prebuffered-commands)
+can stage a prevalidated capture in the running Voodoo session. Protocol 2
+`sst1_stage` takes the receiver's lock and a sealed command file. No grant
+descriptor or memory address crosses the socket.
+
 The [DE25 Model 3 loader](docs/support-matrix.md#de25-sega-model-3-fesfabricde25-model3-loader-10--11)
 initializes the 128 KiB Backup RAM on every launch. With no RAM save it
 starts from zero before applying image data. A saved RAM image takes

@@ -26,6 +26,7 @@ func TestDelta(t *testing.T) {
 }
 
 func TestSplit(t *testing.T) {
+	const frames = defaultFrames
 	var trace []byte
 	for i := 0; i <= frames; i++ {
 		for _, a := range []uint32{0x928, 0x400128, 0x528} {
@@ -34,12 +35,12 @@ func TestSplit(t *testing.T) {
 			}
 		}
 	}
-	ends, err := split(trace)
+	ends, err := split(trace, frames)
 	if err != nil || len(ends) != frames+1 || ends[0] != 36 || ends[frames] != len(trace) {
 		t.Fatal(ends, err)
 	}
 	for _, bad := range [][]byte{nil, trace[:len(trace)-1], trace[36:], append(trace, make([]byte, 12)...)} {
-		if _, err := split(bad); err == nil {
+		if _, err := split(bad, frames); err == nil {
 			t.Fatal("invalid interval accepted")
 		}
 	}

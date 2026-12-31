@@ -517,6 +517,26 @@ void NativeHardware::SetHpsWindow(De25HpsWindow* window)
 	hps_window_ = window;
 }
 
+Error NativeHardware::StageSst1(const std::uint8_t* data, std::size_t bytes)
+{
+ constexpr std::size_t offset = 64u << 20;
+ if (platform_ != NativePlatform::de25_nano || !hps_window_ || !data ||
+     !bytes || bytes % 8 || bytes > (64u << 20))
+  return {ErrorCode::invalid_request, "invalid SST-1 command store", "sst1"};
+ Error error = hps_window_->Check();
+ if (!error.ok()) return error;
+ // Access ends the whole range and issues the window owner's barrier
+ // before the receiver may ring the doorbell. The grant never leaves us.
+ DiskWindow store(*hps_window_);
+ const std::size_t pages = (bytes + 4095) & ~std::size_t(4095);
+ error = store.Access(offset, pages, [data, bytes](unsigned char* dest) -> Error {
+  std::memcpy(dest, data, bytes);
+  if (bytes % 16) std::memset(dest + bytes, 0, 8);
+  return {};
+ });
+ return error.ok() ? hps_window_->Check() : error;
+}
+
 Error NativeHardware::DuplicateNativeCaptureWindow(int* fd)
 {
  if (platform_ != NativePlatform::de25_nano || !hps_window_)

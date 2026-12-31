@@ -212,6 +212,12 @@ void TestProtocol2GoldenRequestsAndResponses()
 	assert(request.protocol == 2 && request.operation == Operation::status);
 	assert(Parse(R"({"protocol":2,"operation":"sst1_status"})", &request).ok());
 	assert(request.operation == Operation::sst1_status);
+	const auto stage = R"({"protocol":2,"operation":"sst1_stage","runtime_instance":")" +
+		std::string(32,'b') + R"(","package_id":")" + std::string(64,'a') + R"(","expected_generation":17)";
+	assert(Parse(stage + "}", &request).ok());
+	assert(request.operation == Operation::sst1_stage && request.expected_generation == 17);
+	assert(!Parse(stage + R"(,"offset":0})", &request).ok());
+	assert(!Parse(R"({"protocol":2,"operation":"sst1_stage"})", &request).ok());
 	assert(!Parse(R"({"protocol":2,"operation":"sst1_status","extra":0})", &request).ok());
 	assert(Parse(lines[2], &request).ok());
 	assert(request.operation == Operation::inspect_core);

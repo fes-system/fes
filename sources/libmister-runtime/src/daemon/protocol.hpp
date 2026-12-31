@@ -20,6 +20,7 @@ enum class Operation {
  configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,menu_audio,session_display,display_refresh,display_edid,
 	status,
 	sst1_status,
+	sst1_stage,
 	inspect_core,
 	load_core,
 	load_dreamcast_core,

@@ -22,6 +22,12 @@ namespace mister_test {
 
 class FakeHardware final : public mister::Hardware {
 public:
+	std::vector<std::uint8_t> commands;
+	mister::Error StageSst1(const std::uint8_t* data, std::size_t bytes) override
+	{
+		commands.assign(data, data + bytes);
+		return {};
+	}
 	std::function<mister::Error(int*)> duplicate_native_capture_window;
 	mister::Error DuplicateNativeCaptureWindow(int* out) override
 	{

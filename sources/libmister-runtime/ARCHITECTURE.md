@@ -76,6 +76,21 @@ fault retirement until the lock closes and checks for surviving writers
 before DE25 startup. Neither the hardware maintenance lease nor FIFO
 credit checks are replaced by this lock.
 
+For buffered replay the receiver validates all writes and checks the
+fresh feeder before staging. Protocol 2 `sst1_stage` carries
+`runtime_instance`, `package_id` and `expected_generation`. One message
+passes two descriptors in order via SCM_RIGHTS. The first is a duplicate
+of the exclusive writer's open lock file description. The second is a
+regular file sealed against growth, shrinkage and writes, containing 1 to
+8,388,608 pairs of 32-bit words. The runtime verifies seals before size,
+checks the active development session and lock under the lifecycle mutex
+and copies the pairs into a short page-rounded range at offset 64 MiB in
+the HPS window. Revoking the range completes the DDR barrier. The receiver
+rechecks readiness and writes the record count to the private peripheral.
+Only the runtime maps the grant. The socket response carries ordinary
+status with no descriptors. FesOS uses the same range and barrier under
+its program session lease.
+
 One production wrapper owns the selected board's adapters and one NativeHardware.
 DE25 constructs no Cyclone V manager, fixed DDR window, GP client or Linux I2C.
 A window machine's guest memory is instead a kernel-owner window

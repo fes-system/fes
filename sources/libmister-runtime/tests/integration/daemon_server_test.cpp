@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/socket.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <spawn.h>
 #include <sys/stat.h>
@@ -482,6 +483,58 @@ void TestIncompleteAndOversizedRequestsAreInvalidThenClose()
 }
 
 #if defined(__linux__)
+void TestSst1StageChecksDescriptors()
+{
+	TempDirectory tmp;
+	Fixture f;
+	f.Start();
+	f.hardware.core_info.declared_core = f.hardware.core_info.descriptor.core.id = "fes.voodoo";
+	const std::string id(64, 'a');
+	assert(f.runtime.LoadCore("/package", id).ok());
+	const auto observed = f.runtime.status();
+	const auto path = tmp.Entry("runtime.sock");
+	RunningServer server(f.runtime, path);
+	const auto stage = R"({"protocol":2,"operation":"sst1_stage","runtime_instance":")" +
+		observed.runtime_instance + R"(","package_id":")" + id + R"(","expected_generation":)" +
+		std::to_string(observed.generation) + "}";
+	Contains(Exchange(path, stage), "SST-1 needs two descriptors");
+	const int file = memfd_create("test-cmd", MFD_ALLOW_SEALING | MFD_CLOEXEC);
+	assert(file >= 0 && !ftruncate(file, 8));
+	const int writer = open(tmp.Entry("writer").c_str(), O_CREAT | O_RDWR, 0600);
+	assert(writer >= 0);
+	auto request = [&](std::string line, unsigned count) {
+		const int client = Connect(path);
+		line += "\n";
+		iovec data{&line[0], line.size()};
+		int fds[] = {writer, file};
+		alignas(cmsghdr) char control[CMSG_SPACE(sizeof(fds))] {};
+		msghdr message {};
+		message.msg_iov = &data;
+		message.msg_iovlen = 1;
+		message.msg_control = control;
+		message.msg_controllen = CMSG_SPACE(count * sizeof(int));
+		auto* header = CMSG_FIRSTHDR(&message);
+		header->cmsg_level = SOL_SOCKET;
+		header->cmsg_type = SCM_RIGHTS;
+		header->cmsg_len = CMSG_LEN(count * sizeof(int));
+		memcpy(CMSG_DATA(header), fds, count * sizeof(int));
+		assert(sendmsg(client, &message, 0) == static_cast<ssize_t>(line.size()));
+		assert(!shutdown(client, SHUT_WR));
+		const auto result = ReadToEof(client);
+		close(client);
+		return result;
+	};
+	Contains(request(kStatus, 2), "unexpected request descriptors");
+	Contains(request(stage, 1), "unexpected request descriptors");
+	Contains(request(stage, 2), "invalid sealed SST-1 commands");
+	assert(!fcntl(file, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK));
+	Contains(request(stage, 2), "no matching SST-1 DMA session");
+	assert(f.hardware.commands.empty());
+	close(file);
+	close(writer);
+	assert(!unlink(tmp.Entry("writer").c_str()));
+}
+
 void TestSst1StatusKeepsProtocolShape()
 {
 	Fixture f;
@@ -1846,6 +1899,7 @@ int main()
  TestMenuBlitterGrantTakesCpuCommitsUntilAList();
  TestMenuPreparationDeadlineAndCommitDisconnect();
 #if defined(__linux__)
+	TestSst1StageChecksDescriptors();
 	TestSst1StatusKeepsProtocolShape();
 #endif
 	TestIdleStopAcknowledgesSaveAdmissionFailure();

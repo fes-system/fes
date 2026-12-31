@@ -43,7 +43,7 @@ func (p *sst1Port) Read32(offset uint32) (uint32, error) {
 func (p *sst1Port) Write32(offset, value uint32) error {
 	if p.active && offset&3 == 0 {
 		switch offset {
-		case 0x08, 0x0c, 0x10:
+		case 0x08, 0x0c, 0x10, 0x14:
 			store32(uintptr(sst1Base)+uintptr(offset), value)
 			return nil
 		}

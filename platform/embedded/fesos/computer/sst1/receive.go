@@ -14,8 +14,8 @@ import (
 // Bind the private aperture to the timing-admitted development image.
 // Earlier fes.voodoo packages have no feed slave.
 const (
-	BridgePackage = "10a759804be20e642d60df32895443b6c536325388e7af535566a4e51a7205c1"
-	BridgeBuild   = "9ae26b33e95457e4d071248349295f4d"
+	BridgePackage = "9ad849782b2395974c0eee70dc8a34626665fde0725cc8b5f2efddde52e68160"
+	BridgeBuild   = "cb0c381ea61c91ea8340dc5672b56031"
 )
 
 var ErrWire = errors.New("invalid SST-1 stream")
@@ -31,10 +31,15 @@ type Batch func(use func(IO) error) error
 // FES2 also accepts a status request (count 0xffffffff). Order it
 // behind all earlier writes at FIFO entry, without draining the raster.
 // Count 0xfffffffe drains the card and returns a performance snapshot.
-func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (uint64, error) {
+// FES3 preloads one bounded capture and returns a snapshot per swap.
+// Stage is optional for paired-only hosts.
+func Receive(ctx context.Context, r io.Reader, replies io.Writer, stage Stage, batch Batch) (uint64, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return 0, err
+	}
+	if string(header[:]) == "FES3" && stage != nil && replies != nil {
+		return receiveDMA(ctx, r, replies, stage, batch)
 	}
 	live := string(header[:]) == "FES2" && replies != nil
 	if !live && string(header[:]) != "FES1" {
@@ -42,8 +47,7 @@ func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (
 	}
 	var total uint64
 	var producer *Producer
-	var targetSet, back, packed565, packedDepth bool
-	tiles := uint32(10)
+	vld := validator{tiles: 10}
 	buf := make([]byte, 12*Capacity)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -64,59 +68,8 @@ func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (
 		if _, err := io.ReadFull(r, b); err != nil {
 			return total, err
 		}
-		// Validate a complete batch before issuing any part of it. Pack in
-		// place, retaining the exact address (including chip selectors).
-		var needsInterlock, needsDepth, frontTriangle bool
-		for i := uint32(0); i < count; i++ {
-			rec := b[i*12:][:12]
-			a := binary.LittleEndian.Uint32(rec)
-			v := binary.LittleEndian.Uint32(rec[4:])
-			mask := binary.LittleEndian.Uint32(rec[8:])
-			reason := ""
-			switch {
-			case a&0xff000003 != 0:
-				reason = "invalid BAR offset"
-			case mask != 0xffffffff:
-				reason = "partial write"
-			case a >= 0x400000 && a < 0x800000:
-				width, height := uint32(640), uint32(480)
-				if packedDepth && tiles == 13 {
-					width, height = 800, 600
-				}
-				if (!packed565 && !(packedDepth && (tiles == 10 || tiles == 13))) ||
-					(a-0x400000)/2048 >= height || a%2048 >= 2*width {
-					reason = "unsupported linear framebuffer write"
-				}
-				needsInterlock = needsInterlock || packed565
-				needsDepth = needsDepth || packedDepth
-			case a >= 0xa00000 && a < 0xe00000:
-				reason = "absent texture unit"
-			case a < 0x400000 && (a&0x3c00 == 0 || a&0x400 != 0):
-				switch a & 1023 {
-				case 0x110:
-					targetSet = true
-					back = v&0x4000 != 0
-				case 0x114:
-					packed565 = v&^0xd0 == 0
-					packedDepth = v&^0xd0 == 15
-				case 0x214:
-					tiles = v >> 4 & 15
-				case 0x80, 0x100, 0x124:
-					if !targetSet {
-						reason = "unsafe draw target"
-					}
-					needsInterlock = needsInterlock || !back
-					frontTriangle = frontTriangle || (!back && a&1023 != 0x124)
-				case 0x128:
-					if v&1 == 0 {
-						reason = "unsynchronised swap"
-					}
-				}
-			}
-			if reason != "" {
-				return total, fmt.Errorf("%w at record %d BAR %#x data %#x mask %#x: %s", ErrRecord, total+uint64(i), a, v, mask, reason)
-			}
-			copy(b[i*8:], rec[:8])
+		if err := vld.pack(b, total); err != nil {
+			return total, err
 		}
 		pending := b[:count*8]
 		deadline := time.Now().Add(10 * time.Second)
@@ -145,19 +98,13 @@ func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (
 				defer func() { producer.io = nil }()
 				// Older images share the feeder identity but cannot
 				// suspend scanout. Never post part of a protected batch.
-				if needsInterlock || needsDepth {
+				if vld.needsInterlock || vld.needsDepth {
 					state, e := producer.check()
 					if e != nil {
 						return e
 					}
-					if frontTriangle && state&256 == 0 {
-						return fmt.Errorf("%w: no front triangle support", ErrRecord)
-					}
-					if needsDepth && state&128 == 0 {
-						return fmt.Errorf("%w: no packed depth support", ErrRecord)
-					}
-					if needsInterlock && state&64 == 0 {
-						return fmt.Errorf("%w: no front-buffer interlock", ErrRecord)
+					if e = vld.supported(state); e != nil {
+						return e
 					}
 				}
 				if query {
@@ -213,4 +160,89 @@ func Receive(ctx context.Context, r io.Reader, replies io.Writer, batch Batch) (
 			}
 		}
 	}
+}
+
+type validator struct {
+	targetSet, back, packed565, packedDepth   bool
+	tiles                                     uint32
+	needsInterlock, needsDepth, frontTriangle bool
+	swaps                                     []uint32
+}
+
+func (vld *validator) supported(state uint32) error {
+	if vld.frontTriangle && state&256 == 0 {
+		return fmt.Errorf("%w: no front triangle support", ErrRecord)
+	}
+	if vld.needsDepth && state&128 == 0 {
+		return fmt.Errorf("%w: no packed depth support", ErrRecord)
+	}
+	if vld.needsInterlock && state&64 == 0 {
+		return fmt.Errorf("%w: no front-buffer interlock", ErrRecord)
+	}
+	return nil
+}
+
+func (vld *validator) pack(b []byte, total uint64) error {
+	// Validate a complete batch before issuing any part of it. Pack in
+	// place, retaining the exact address (including chip selectors).
+	count := uint32(len(b) / 12)
+	for i := uint32(0); i < count; i++ {
+		rec := b[i*12:][:12]
+		a := binary.LittleEndian.Uint32(rec)
+		v := binary.LittleEndian.Uint32(rec[4:])
+		mask := binary.LittleEndian.Uint32(rec[8:])
+		reason := ""
+		switch {
+		case a&0xff000003 != 0:
+			reason = "invalid BAR offset"
+		case mask != 0xffffffff:
+			reason = "partial write"
+		case a >= 0x400000 && a < 0x800000:
+			width, height := uint32(640), uint32(480)
+			if vld.packedDepth && vld.tiles == 13 {
+				width, height = 800, 600
+			}
+			if (!vld.packed565 && !(vld.packedDepth && (vld.tiles == 10 || vld.tiles == 13))) ||
+				(a-0x400000)/2048 >= height || a%2048 >= 2*width {
+				reason = "unsupported linear framebuffer write"
+			}
+			vld.needsInterlock = vld.needsInterlock || vld.packed565
+			vld.needsDepth = vld.needsDepth || vld.packedDepth
+		case a >= 0xa00000 && a < 0xe00000:
+			reason = "absent texture unit"
+		case a < 0x400000 && (a&0x3c00 == 0 || a&0x400 != 0):
+			switch a & 1023 {
+			case 0x110:
+				vld.targetSet = true
+				vld.back = v&0x4000 != 0
+			case 0x114:
+				vld.packed565 = v&^0xd0 == 0
+				vld.packedDepth = v&^0xd0 == 15
+			case 0x214:
+				vld.tiles = v >> 4 & 15
+			case 0x80, 0x100, 0x124:
+				if !vld.targetSet {
+					reason = "unsafe draw target"
+				}
+				vld.needsInterlock = vld.needsInterlock || !vld.back
+				vld.frontTriangle = vld.frontTriangle || (!vld.back && a&1023 != 0x124)
+			case 0x128:
+				if vld.swaps != nil {
+					if len(vld.swaps) == MaxSwaps {
+						return ErrWire
+					}
+					vld.swaps = append(vld.swaps, uint32(total)+i+1)
+				}
+				if v&1 == 0 {
+					reason = "unsynchronised swap"
+				}
+			}
+		}
+		if reason != "" {
+			return fmt.Errorf("%w at record %d BAR %#x data %#x mask %#x: %s", ErrRecord, total+uint64(i), a, v, mask, reason)
+		}
+		copy(b[i*8:], rec[:8])
+	}
+
+	return nil
 }

@@ -886,6 +886,10 @@ public:
  // Internal capture setup, never exported through the daemon API. The caller
  // owns the returned descriptor; it is for the trusted installed reader only.
  virtual Error DuplicateNativeCaptureWindow(int*) = 0;
+ // Copy validated command pairs into the private DE25 command store.
+ virtual Error StageSst1(const std::uint8_t*, std::size_t) {
+  return {ErrorCode::unsupported_target,"SST-1 DMA unavailable","sst1"};
+ }
  virtual Error ShareMenuWindow(int*) {
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
  }
@@ -1313,6 +1317,8 @@ public:
  Error SetDisplayRefresh(std::uint32_t hz);
  Error ReadDisplayEdid(DisplayEdid* result);
 	Status status() const;
+    Error StageSst1(const std::string& instance, const std::string& package_id,
+        std::uint64_t generation, int writer, const std::uint8_t* data, std::size_t bytes);
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
     // Copies the next tap chunk after `after_seq` (0 = wait for the next live
     // chunk). Slow callers skip dropped history; the producer never blocks.

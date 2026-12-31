@@ -31,6 +31,7 @@
 #include <thread>
 #include <utility>
 #if defined(__linux__)
+#include <sys/stat.h>
 #include <sys/random.h>
 #include <sys/file.h>
 #include <fcntl.h>
@@ -57,20 +58,44 @@ constexpr std::chrono::milliseconds kMenuFrameMutationWait(2000);
 // keeps it until after unmapping. Probe under mutex_ before setting busy_.
 // A producer racing after the probe cannot obtain an admissible snapshot
 // until the mutation ends, when it must match the new generation.
+#if defined(__linux__)
+const char* Sst1LockPath()
+{
+#ifdef MISTER_RUNTIME_TESTING
+	return std::getenv("FES_TEST_SST1_LOCK");
+#else
+	return "/run/fes-sst1.lock";
+#endif
+}
+#endif
+
 bool Sst1WriterPresent()
 {
 #if defined(__linux__)
-	const char* path = "/run/fes-sst1.lock";
-#ifdef MISTER_RUNTIME_TESTING
-	path = std::getenv("FES_TEST_SST1_LOCK");
+	const char* path = Sst1LockPath();
 	if (!path) return false;
-#endif
 	const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
 	if (fd < 0) return errno != ENOENT;
 	const bool held = flock(fd, LOCK_SH | LOCK_NB) != 0;
 	close(fd);
 	return held;
 #else
+	return false;
+#endif
+}
+
+// The SCM_RIGHTS duplicate must share the exclusive writer's open file
+// description. Another open of the same inode cannot reassert this lock.
+bool OwnsSst1Lease(int writer)
+{
+#if defined(__linux__)
+	struct stat file {}, expected {};
+	const char* path = Sst1LockPath();
+	return path && writer >= 0 && !fstat(writer, &file) && S_ISREG(file.st_mode) &&
+		!lstat(path, &expected) && file.st_dev == expected.st_dev && file.st_ino == expected.st_ino &&
+		Sst1WriterPresent() && !flock(writer, LOCK_EX | LOCK_NB);
+#else
+	(void)writer;
 	return false;
 #endif
 }
@@ -1893,6 +1918,19 @@ public:
         return audio_tap_.Capture(after_seq, result);
     }
 
+    Error StageSst1(const std::string& instance, const std::string& package,
+        std::uint64_t generation, int writer, const std::uint8_t* data, std::size_t bytes)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!RunningSst1() || busy_ || stopping_ || pending_fault_generation_ ||
+            instance.empty() || instance != instance_ || !generation ||
+            generation != active_generation_ || generation != status_.generation ||
+            package.empty() || package != status_.active_package.package_id ||
+            !data || !bytes || bytes % 8 || bytes > (64u << 20) || !OwnsSst1Lease(writer))
+            return Invalid("no matching SST-1 DMA session");
+        return hardware_.StageSst1(data, bytes);
+    }
+
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result)
     {
         if (!result) return Invalid("missing frame capture output");
@@ -3467,6 +3505,11 @@ void Runtime::SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBack
 
 Runtime::~Runtime() = default;
 
+Error Runtime::StageSst1(const std::string& instance, const std::string& package_id,
+    std::uint64_t generation, int writer, const std::uint8_t* data, std::size_t bytes)
+{
+    return impl_->StageSst1(instance, package_id, generation, writer, data, bytes);
+}
 Error Runtime::CaptureFrame(FrameCaptureSource source, CapturedFrame* result)
 {
     return impl_->CaptureFrame(source, result);

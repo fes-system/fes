@@ -3435,10 +3435,31 @@ public:
 	bool Available() override { return available; }
 	mister::Error Allocate(int* window) override { events_.push_back("window.allocate"); *window = 40; return {}; }
 	mister::Error Info(int, mister::native::De25WindowGrant* out) override { *out = grant; return info_error; }
-	mister::Error Grant(int, std::uint64_t, std::uint64_t, int*) override { return {mister::ErrorCode::io_failed, "unused"}; }
-	mister::Error Map(int, std::size_t, void**) override { return {mister::ErrorCode::io_failed, "unused"}; }
-	void Unmap(void*, std::size_t) override {}
-	mister::Error Revoke(int) override { return {}; }
+	std::vector<std::uint8_t> commands;
+	bool unmapped = false, revoked = false;
+	mister::Error Grant(int, std::uint64_t off, std::uint64_t length, int* range) override
+	{
+		assert(off == (64u << 20) && length == commands.size() && !commands.empty());
+		*range = 41;
+		return {};
+	}
+	mister::Error Map(int range, std::size_t length, void** dst) override
+	{
+		assert(range == 41 && length == commands.size());
+		*dst = commands.data();
+		return {};
+	}
+	void Unmap(void* ptr, std::size_t length) override
+	{
+		assert(ptr == commands.data() && length == commands.size());
+		unmapped = true;
+	}
+	mister::Error Revoke(int range) override
+	{
+		assert(unmapped && range == 41);
+		revoked = true;
+		return {};
+	}
 	mister::Error Release(int) override { events_.push_back("window.release"); return release; }
 	void Close(int) override {}
 	mister::native::De25WindowGrant grant;
@@ -3458,6 +3479,28 @@ struct RevokeRecordingMemory final : mister::native::MenuMemory {
 	mister::Error CleanBlit(std::uint32_t, std::uint32_t, const std::vector<mister::MenuSpan>&) const override { return {}; }
 	std::vector<std::string>& events;
 };
+
+void TestDe25Sst1Window()
+{
+	using namespace mister::native;
+	Fixture base;
+	WindowOwner owner(base.events, std::string(32,'a'));
+	De25HpsWindow window(owner);
+	NativeHardware hw(base.opener, base.fpga, base.idle_video, base.game_video,
+		base.input, base.input_identity, base.clock, base.log, base.idle, {}, nullptr,
+		{"/tmp"}, SplashIdle(), nullptr, nullptr, nullptr, NativePlatform::de25_nano);
+	hw.SetHpsWindow(&window);
+	assert(window.Open(owner.grant.build_id).ok());
+	const std::uint8_t swap[8] = {0x28, 1, 0, 0, 1};
+	assert(!hw.StageSst1(swap, 7).ok() && !hw.StageSst1(swap, (64u << 20) + 8).ok());
+	owner.commands.assign(4096, 0x7f);
+	assert(hw.StageSst1(swap, sizeof swap).ok() && owner.revoked);
+	assert(std::equal(swap, swap + 8, owner.commands.begin()));
+	for (unsigned i = 8; i < owner.commands.size(); ++i)
+		assert(owner.commands[i] == (i < 16 ? 0 : 0x7f));
+	assert(window.Release().ok());
+	assert(!hw.StageSst1(swap, sizeof swap).ok());
+}
 
 void TestDe25WindowIsGrantedPerSession()
 {
@@ -10391,6 +10434,7 @@ int main(int argc,char** argv)
 	TestComputerSnapshotInterfacesBecomeActiveThroughRuntime();
 	TestHpsDdrPortsReleaseAfterIdentityBeforeExecution();
 	TestHpsDdrReleaseFailureRecoversBeforeExecution();
+	TestDe25Sst1Window();
 	TestDe25WindowIsGrantedPerSession();
 	TestHpsDdrNeedsTheBootLayout();
 	TestNativeStreamSnapshotSizeCleanupAndObservedCapabilities();
