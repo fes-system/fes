@@ -22,13 +22,16 @@ module fes_ia32_alu (
     logic [4:0] count;
     logic sign_out, overflow, carry, adjust, set_flags;
     logic [63:0] shift_pair;
+    logic [32:0] shifted_left;
     always_comb begin
         set_flags = 1;
         overflow = 0;
         adjust = 0;
         carry = 0;
         count = op == SHRD ? shrd_count : rhs[4:0];
-        shift_pair = {op == SHRD ? rhs : {32{op == SAR && lhs[31]}},lhs};
+        shift_pair = {op == SHRD ? rhs : {32{op == SAR && signbit(lhs,width)}},lhs};
+        if (op == SAR && width == WORD) shift_pair[31:16] = {16{lhs[15]}};
+        shifted_left = {1'b0,lhs} << count;
         case (op)
             ADD,ADC,SUB,SBB,CMP,INC,DEC,NEG: begin
                 raw = sum[31:0];
@@ -45,9 +48,10 @@ module fes_ia32_alu (
             XORR: raw = a ^ b;
             SHL, SHR, SAR, SHRD: begin
                 set_flags = count != 0;
-                raw = op == SHL ? lhs << count : 32'(shift_pair >> count);
-                carry = op == SHL ? lhs[5'd0-count] : lhs[count-1'b1];
-                overflow = op == SHL ? raw[31] ^ carry : lhs[31] ^ raw[31];
+                raw = op == SHL ? shifted_left[31:0] : 32'(shift_pair >> count);
+                carry = op == SHL ? (width == WORD ? shifted_left[16] : shifted_left[32]) :
+                        shift_pair[{1'b0,count-1'b1}];
+                overflow = signbit(raw,width) ^ (op == SHL ? carry : signbit(lhs,width));
             end
             default: begin raw = ~lhs; set_flags = 0; end
         endcase

@@ -168,6 +168,33 @@ _start:
     fldz
     fchs
     fstp dword ptr [bar+128]
+    mov eax, 0x12340082
+    mov edx, 0xdeadbeef
+    cbw
+    mov [bar+132], eax
+    cwd
+    mov [bar+136], edx
+    cdq
+    mov [bar+140], edx
+    cwde
+    cdq
+    mov [bar+144], edx
+    mov eax, 0xabcd8001
+    xor ebx, ebx
+    sar ax, 1
+    setb bl
+    mov [bar+148], eax
+    shr ax, 15
+    setb bh
+    mov [bar+152], eax
+    mov [bar+156], ebx
+    mov ecx, 15
+    shl ax, cl
+    shl ax, 1
+    setb bl
+    seto bh
+    mov [bar+160], ebx
+    mov [bar+164], eax
     mov dword ptr [bar+0x128], 1
     ud2
 divide:

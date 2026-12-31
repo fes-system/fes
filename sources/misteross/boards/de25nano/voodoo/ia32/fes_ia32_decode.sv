@@ -166,7 +166,8 @@ module fes_ia32_decode (
             end
             8'h8f: if (group == 0 && !word_op) begin d.op = POP; d.dst_mem = m; end
             8'h90: d.op = NOP;
-            8'h98: if (!word_op) d.op = CWDE;
+            8'h98: d.op = CWDE;
+            8'h99: d.op = CDQ;
             8'h9b: begin
                 d.op = FLOAT; d.literal[$bits(float_t)-1:0] = {F_WAIT,7'b0};
             end
@@ -184,7 +185,7 @@ module fes_ia32_decode (
                 d.op = TEST; d.width = op[0] ? normal : BYTE;
                 d.rd = 0; d.immediate = 1; nbytes = count;
             end
-            8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3: if (!m && !word_op && op[0]) begin
+            8'hc1,8'hd1,8'hd3: if (!m) begin
                 case (group)
                     4: d.op = SHL; 5: d.op = SHR; 7: d.op = SAR; default: ;
                 endcase

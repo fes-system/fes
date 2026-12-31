@@ -8,7 +8,7 @@ package fes_ia32_pkg;
         SHL, SHR, SAR, SHRD, IMUL, IMUL3, DIV, IDIV,
         JCC, JMP, CALL, RET, PUSH, POP, LEAVE, SETCC, SAHF, CWDE,
         MOVS, STOS, CLD, CLI, STI, SREG, LSEG, PUSH_SEG, POP_SEG, INT31,
-        FLOAT
+        FLOAT, CDQ
     } operation_t;
     typedef enum logic [1:0] {BYTE, WORD, DWORD, QWORD} width_t;
     typedef enum logic [4:0] {

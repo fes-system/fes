@@ -291,12 +291,19 @@ module fes_ia32 (
                 next = LOAD;
             end else case (u.op)
                 NOP, CLI, STI, CLD: retire = 1;
-                MOV, MOVZX, MOVSX, LEA, SETCC, SREG, CWDE: begin
+                MOV, MOVZX, MOVSX, LEA, SETCC, SREG, CWDE, CDQ: begin
                     case (u.op)
                         LEA: result = ea;
                         SETCC: result = {31'd0,condition};
                         SREG: result = segment;
-                        CWDE: begin dst = 0; result = sign_word(eax[15:0]); end
+                        CWDE: begin
+                            dst = 0;
+                            result = u.width == WORD ? sign_byte(eax[7:0]) : sign_word(eax[15:0]);
+                        end
+                        CDQ: begin
+                            dst = 2;
+                            result = {32{u.width == WORD ? eax[15] : eax[31]}};
+                        end
                         default: result = move_value(u.op,u.width,right);
                     endcase
                     if (u.dst_mem) begin do_store = 1; wdata = {32'd0,result}; end
