@@ -102,10 +102,50 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 	if err != nil || gunGot.InputMode != InputModeAnalogGun || gunGot.InitSysP1 != AnalogGunInitSysP1 || gunGot.InitAdcLo != AnalogGunInitAdcLo {
 		t.Fatalf("AnalogGun round-trip = %+v, err=%v", gunGot, err)
 	}
+	for _, mode := range []uint32{
+		InputModeAnalogGunStd, InputModeHarley, InputModeTwinStick, InputModeSki, InputModeMagTruck,
+	} {
+		mh := v4
+		mh.InputMode = mode
+		mh.Stepping = Stepping20
+		mRaw, err := EncodeHeader(mh)
+		if err != nil {
+			t.Fatalf("EncodeHeader(mode=%d): %v", mode, err)
+		}
+		mGot, err := ParseHeader(mRaw)
+		if err != nil || mGot.InputMode != mode {
+			t.Fatalf("mode %d round-trip = %+v, err=%v", mode, mGot, err)
+		}
+	}
+	// Accept upper 32 MiB VROM window at 0x20000000 and reject overflows / mirrors into it.
+	hi := soc
+	hi.Stepping = Stepping21
+	hi.Regions = []Region{
+		{BankBOffset: BankBVromOffset, ByteLen: BankBVromSize},
+		{BankBOffset: BankBVromHiOffset, ByteLen: BankBVromSize},
+	}
+	hiRaw, err := EncodeHeader(hi)
+	if err != nil {
+		t.Fatalf("EncodeHeader(vrom64): %v", err)
+	}
+	hiGot, err := ParseHeader(hiRaw)
+	if err != nil || len(hiGot.Regions) != 2 || hiGot.Regions[1].BankBOffset != BankBVromHiOffset {
+		t.Fatalf("vrom64 round-trip = %+v, err=%v", hiGot, err)
+	}
+	badHi := hi
+	badHi.Regions = []Region{{BankBOffset: BankBVromHiOffset, ByteLen: BankBVromSize + (1 << 20)}}
+	if _, err := EncodeHeader(badHi); err == nil {
+		t.Fatal("expected error for upper VROM region overflowing 32 MiB window")
+	}
+	badHiMirror := hi
+	badHiMirror.Regions = []Region{{BankBOffset: BankBVromOffset, ByteLen: BankBVromSize, MirrorOffset: BankBVromHiOffset + 4}}
+	if _, err := EncodeHeader(badHiMirror); err == nil {
+		t.Fatal("expected error for unaligned/overflowing mirror into upper VROM window")
+	}
 	badMode := v4
-	badMode.InputMode = 7
+	badMode.InputMode = 12
 	if _, err := EncodeHeader(badMode); err == nil {
-		t.Fatal("expected error for unsupported input mode 7")
+		t.Fatal("expected error for unsupported input mode 12")
 	}
 	// Accept Step 2.0 and Step 2.1 + EncryptionKey header round-trip and reject unknown stepping 4.
 	s20 := soc
@@ -179,16 +219,22 @@ func TestLookupSet(t *testing.T) {
 		"vs2", "vs2.zip", "vs215", "vs215o.zip", "vs298", "vs298.zip", "vs29815",
 		"vs2v991", "vs2v991.zip", "vs299", "vs299a", "vs299j", "vs29915",
 		"scud", "scud.zip", "scudau", "scuddx", "scuddxo", "scudplus", "scudplusa", "lemans24", "lemans24.zip",
+		"fvipers2", "fvipers2o", "oceanhun", "oceanhuna", "lamachin",
+		"eca", "ecaj", "ecau", "ecap", "harley", "harleya",
+		"von2", "von2a", "von2o", "von254g", "skichamp", "magtruck",
 	} {
 		if LookupSet(name) == nil {
 			t.Errorf("LookupSet(%q) = nil", name)
 		}
 	}
 	if LookupSet("daytona2.zip") != nil {
-		t.Error("expected daytona2.zip (64 MiB VROM) to be unsupported")
+		t.Error("expected daytona2.zip (MPEG board) to be unsupported")
 	}
-	if LookupSet("von2.zip") != nil {
-		t.Error("expected von2.zip (64 MiB VROM) to be unsupported")
+	if LookupSet("spikeout.zip") != nil {
+		t.Error("expected spikeout.zip (MPEG board) to be unsupported")
+	}
+	if LookupSet("swtrilgy.zip") != nil {
+		t.Error("expected swtrilgy.zip (MPEG board) to be unsupported")
 	}
 	if s := LookupSet("vs2.zip"); s == nil || s.Stepping != Stepping20 || s.EncryptionKey != 0 || s.InputMode != InputModeSoccer {
 		t.Fatalf("LookupSet(vs2.zip) = %+v, want Step 2.0 unencrypted Soccer", s)
@@ -245,6 +291,23 @@ func TestLookupSet(t *testing.T) {
 	bassClones := MergedClones("bassdx")
 	if len(bassClones) != 3 || bassClones[0].Name != "getbass" || bassClones[1].Name != "getbassdx" || bassClones[2].Name != "getbassur" {
 		t.Fatalf("MergedClones(bassdx) = %+v", bassClones)
+	}
+	for parent, want := range map[string][]string{
+		"fvipers2": {"fvipers2o"},
+		"oceanhun": {"oceanhuna"},
+		"eca":      {"ecaj", "ecap", "ecau"},
+		"harley":   {"harleya"},
+		"von2":     {"von254g", "von2a", "von2o"},
+	} {
+		clones := MergedClones(parent)
+		if len(clones) != len(want) {
+			t.Fatalf("MergedClones(%s) len = %d, want %d (%+v)", parent, len(clones), len(want), clones)
+		}
+		for i, name := range want {
+			if clones[i].Name != name {
+				t.Fatalf("MergedClones(%s)[%d] = %s, want %s", parent, i, clones[i].Name, name)
+			}
+		}
 	}
 }
 
@@ -395,6 +458,14 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 	if _, err := w.Write(okPayload); err != nil {
 		t.Fatal(err)
 	}
+	vPayload := make([]byte, 2<<20)
+	vw, err := zw.CreateHeader(&zip.FileHeader{Name: "v.bin", Method: zip.Deflate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vw.Write(vPayload); err != nil {
+		t.Fatal(err)
+	}
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -403,6 +474,7 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := ROM{Name: "r.bin", Size: int64(len(okPayload)), CRC: crc32.ChecksumIEEE(okPayload)}
+	vROM := ROM{Name: "v.bin", Size: int64(len(vPayload)), CRC: crc32.ChecksumIEEE(vPayload)}
 	synth := &Set{
 		Name: "synth-race", Title: "Synthetic Race",
 		Stepping: Stepping15, InputMode: InputModeVehicleShiftUpDown,
@@ -414,7 +486,7 @@ func TestRacingCromPatchAndSoundPadding(t *testing.T) {
 		Patches:      []CromPatch{{Offset: 0x0D8C4C, Value: 0x00000002}},
 	}
 	for i := range synth.VROM {
-		synth.VROM[i] = r
+		synth.VROM[i] = vROM
 	}
 	built, err := synth.BuildFromZIPs(context.Background(), []*zip.Reader{zr})
 	if err != nil {
@@ -549,6 +621,234 @@ func TestVS298CromPatch(t *testing.T) {
 	}
 	if got := built.Sections[0][0x6AFC1C : 0x6AFC1C+4]; !bytes.Equal(got, []byte{0x60, 0x00, 0x00, 0x00}) {
 		t.Fatalf("vs298 patch 0x6AFC1C = %x, want 60000000", got)
+	}
+}
+
+func TestStep2xVrom64SyntheticBuild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 216 MiB synthetic stream test in -short mode")
+	}
+	// Construct a synthetic ZIP with 64 MiB VROM (16x4 MiB), 16 MiB sound (4x4 MiB),
+	// 128 MiB BankedCromAt (bank at 0x6000000 with 4x8 MiB chips), and 8 MiB FixedCrom.
+	mkFile := func(zw *zip.Writer, name string, sz int, seed byte) ROM {
+		h := &zip.FileHeader{Name: name, Method: zip.Store}
+		w, err := zw.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := make([]byte, 64<<10)
+		for i := range buf {
+			buf[i] = seed
+		}
+		buf[0] = seed
+		buf[1] = ^seed
+		c := crc32.NewIEEE()
+		rem := sz
+		first := true
+		for rem > 0 {
+			n := len(buf)
+			if n > rem {
+				n = rem
+			}
+			chunk := buf[:n]
+			if !first {
+				chunk[1] = seed
+			}
+			first = false
+			if _, err := w.Write(chunk); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = c.Write(chunk)
+			rem -= n
+		}
+		return ROM{Name: name, Size: int64(sz), CRC: c.Sum32()}
+	}
+	tmpZip := filepath.Join(t.TempDir(), "synth64.zip")
+	f, err := os.Create(tmpZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	set := &Set{
+		Name: "synth64", Stepping: Stepping21, EncryptionKey: 0x292b6a01,
+		InputMode: InputModeAnalogGunStd, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+		Patches: []CromPatch{{Offset: 0x4, Value: 0x60000000}},
+	}
+	for i := 0; i < 4; i++ {
+		set.FixedCrom[i] = mkFile(zw, "f"+string(rune('0'+i)), 2<<20, byte(0x10+i))
+	}
+	var hiBank [4]ROM
+	for i := 0; i < 4; i++ {
+		hiBank[i] = mkFile(zw, "b"+string(rune('0'+i)), 8<<20, byte(0x20+i))
+	}
+	set.BankedCromAt = []CromBank{{Offset: 0x6000000, Chips: hiBank}}
+	for i := 0; i < 16; i++ {
+		set.VROM[i] = mkFile(zw, "v"+string(rune('a'+i)), 4<<20, byte(0x40+i))
+	}
+	set.SoundPrg = mkFile(zw, "snd.21", 512<<10, 0x77)
+	set.SoundSamples[0] = mkFile(zw, "s22", 4<<20, 0x81)
+	set.SoundSamples[1] = mkFile(zw, "s24", 4<<20, 0x82)
+	set.SoundSamplesHi[0] = mkFile(zw, "s23", 4<<20, 0x83)
+	set.SoundSamplesHi[1] = mkFile(zw, "s25", 4<<20, 0x84)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(tmpZip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	built, err := set.BuildFromZIPs(context.Background(), []*zip.Reader{&zr.Reader})
+	if err != nil {
+		t.Fatalf("synth64 BuildFromZIPs: %v", err)
+	}
+	hdr, err := ParseHeader(built.Header)
+	if err != nil {
+		t.Fatalf("synth64 ParseHeader: %v", err)
+	}
+	if len(hdr.Regions) != 6 || len(built.Sections) != 6 {
+		t.Fatalf("synth64 regions/sections = %d/%d, want 6/6", len(hdr.Regions), len(built.Sections))
+	}
+	if hdr.Regions[1].BankBOffset != BankBVromOffset || hdr.Regions[2].BankBOffset != BankBVromHiOffset {
+		t.Fatalf("synth64 VROM regions = %+v, %+v", hdr.Regions[1], hdr.Regions[2])
+	}
+	if hdr.Regions[4].ByteLen != BankBSoundSamplesMaxSize || hdr.Regions[4].MirrorOffset != 0 {
+		t.Fatalf("synth64 sound region = %+v, want 16 MiB unmirrored", hdr.Regions[4])
+	}
+	if hdr.Regions[5].ByteLen != BankBBankedCromMaxSize || hdr.Regions[5].MirrorOffset != 0 {
+		t.Fatalf("synth64 banked CROM region = %+v, want 128 MiB unmirrored", hdr.Regions[5])
+	}
+	// Verify sound chip order: .22 (0x81), .24 (0x82), .23 (0x83), .25 (0x84).
+	for i, want := range []byte{0x81, 0x82, 0x83, 0x84} {
+		if got := built.Sections[4][i*(4<<20)]; got != want {
+			t.Fatalf("synth64 sound slice %d first byte = 0x%02x, want 0x%02x", i, got, want)
+		}
+	}
+	// Verify fixed CROM patch and unswapped upper-VROM byte 0 at +0x2000000.
+	if got := built.Sections[0][4:8]; !bytes.Equal(got, []byte{0x60, 0x00, 0x00, 0x00}) {
+		t.Fatalf("synth64 fixed patch = %x, want 60000000", got)
+	}
+	if built.Sections[2][0] != 0x40 || built.Sections[2][1] != 0x40 {
+		t.Fatalf("synth64 vrom hi[0:2] = %x, want 4040", built.Sections[2][:2])
+	}
+}
+
+func TestStep2xRealROMsAndPatches(t *testing.T) {
+	romDir := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms"
+	if _, err := os.Stat(romDir); err != nil {
+		t.Skipf("real ROM dir %s absent", romDir)
+	}
+	for _, parent := range []string{"fvipers2", "oceanhun", "lamachin", "eca", "harley", "von2", "skichamp", "magtruck"} {
+		zp := filepath.Join(romDir, parent+".zip")
+		zr, err := zip.OpenReader(zp)
+		if err != nil {
+			t.Fatalf("open %s: %v", zp, err)
+		}
+		if !LookupSet(parent).HasAllROMs(&zr.Reader) {
+			_ = zr.Close()
+			t.Fatalf("%s missing ROMs in %s", parent, zp)
+		}
+		for _, clone := range MergedClones(parent) {
+			if !clone.HasAllROMs(&zr.Reader) {
+				_ = zr.Close()
+				t.Fatalf("clone %s missing ROMs in %s", clone.Name, zp)
+			}
+		}
+		_ = zr.Close()
+	}
+	for _, name := range []string{"fvipers2", "fvipers2o", "lamachin", "von2", "von2a", "von2o", "von254g", "magtruck"} {
+		if got := LookupSet(name).InitSysP1; got != VF3InitSysP1 {
+			t.Fatalf("%s InitSysP1 = 0x%08x, want 0x%08x", name, got, VF3InitSysP1)
+		}
+	}
+	for _, name := range []string{"oceanhun", "oceanhuna", "eca", "ecaj", "ecau", "ecap", "harley", "harleya", "skichamp"} {
+		if got := LookupSet(name).InitSysP1; got != StdStep2InitSysP1 {
+			t.Fatalf("%s InitSysP1 = 0x%08x, want 0x%08x", name, got, StdStep2InitSysP1)
+		}
+	}
+	for _, tc := range []struct {
+		name       string
+		wantRegs   int
+		wantP1     uint32
+		wantSndLen uint32
+		wantBnkLen uint32
+		patches    []struct {
+			off  int
+			want []byte
+		}
+	}{
+		{"oceanhun", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromMaxSize, nil},
+		{"lamachin", 6, VF3InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, nil},
+		{"eca", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
+			off  int
+			want []byte
+		}{
+			{0x4A45E4, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x51D804, []byte{0x60, 0x00, 0x00, 0x00}},
+		}},
+		{"ecaj", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
+			off  int
+			want []byte
+		}{
+			{0x4A45E4, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x51D804, []byte{0x60, 0x00, 0x00, 0x00}},
+		}},
+		{"ecau", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
+			off  int
+			want []byte
+		}{
+			{0x4A45E4, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x51D804, []byte{0x60, 0x00, 0x00, 0x00}},
+		}},
+		{"ecap", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
+			off  int
+			want []byte
+		}{
+			{0x4A2B7C, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x512784, []byte{0x60, 0x00, 0x00, 0x00}},
+		}},
+		{"harley", 6, StdStep2InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, nil},
+		{"von2", 6, VF3InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, nil},
+		{"skichamp", 6, StdStep2InitSysP1, BankBSoundSamplesSize, BankBBankedCromSize, nil},
+		{"magtruck", 6, VF3InitSysP1, BankBSoundSamplesMaxSize, BankBBankedCromSize, []struct {
+			off  int
+			want []byte
+		}{
+			{0x14B254, []byte{0x60, 0x00, 0x00, 0x00}},
+			{0x14B25C, []byte{0x38, 0x60, 0x00, 0x00}},
+		}},
+	} {
+		parent := tc.name
+		if s := LookupSet(tc.name); s.Parent != "" {
+			parent = s.Parent
+		}
+		zr, err := zip.OpenReader(filepath.Join(romDir, parent+".zip"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		built, err := LookupSet(tc.name).BuildFromZIPs(context.Background(), []*zip.Reader{&zr.Reader})
+		_ = zr.Close()
+		if err != nil {
+			t.Fatalf("%s BuildFromZIPs: %v", tc.name, err)
+		}
+		hdr, err := ParseHeader(built.Header)
+		if err != nil {
+			t.Fatalf("%s ParseHeader: %v", tc.name, err)
+		}
+		if hdr.InitSysP1 != tc.wantP1 {
+			t.Fatalf("%s header InitSysP1 = 0x%08x, want 0x%08x", tc.name, hdr.InitSysP1, tc.wantP1)
+		}
+		if len(hdr.Regions) != tc.wantRegs || hdr.Regions[4].ByteLen != tc.wantSndLen || hdr.Regions[5].ByteLen != tc.wantBnkLen {
+			t.Fatalf("%s layout mismatch: %+v", tc.name, hdr.Regions)
+		}
+		for _, p := range tc.patches {
+			if got := built.Sections[0][p.off : p.off+4]; !bytes.Equal(got, p.want) {
+				t.Fatalf("%s patch 0x%06X = %x, want %x", tc.name, p.off, got, p.want)
+			}
+		}
 	}
 }
 

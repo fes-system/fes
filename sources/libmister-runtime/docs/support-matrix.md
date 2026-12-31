@@ -440,7 +440,7 @@ Host tests use synthetic media, mock registers and simulated display
 devices. No firmware or game is bundled. Timing, sealing and a DE25
 run with verified restore remain open for the DS package.
 
-### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0 / 1.1 / 1.2 / 1.3 / 1.4)
+### DE25 Sega Model 3 (`fes.fabric.de25-model3-loader` 1.0–1.6)
 
 DE25 standard-computer packages declaring required
 `fes.fabric.de25-model3-loader` `1.x` alongside `fes.memory.hps-ddr` 1.0 and
@@ -448,18 +448,20 @@ DE25 standard-computer packages declaring required
 dedicated `LinuxMmio` instance mapped to `m3_hps_loader_bridge`
 (`0x20010440`). Protocol 2 `load_model3_core` validates `FESM3R1` stream
 headers (including `stepping` at offset `36..40`: `0` = Step 1.0, `1` = Step 1.5,
-`2` = Step 2.0),
-programs `M3L1` `CFG` (`0xA8`, bit 0 `step15`, bit 1 `step20`, bit 2 `step21`) and `SEC_KEY` (`0xAC`, unconditionally written so unencrypted loads clear it to `0`) before clearing and populating
-Bank B while `guest_hold` is asserted, zeroes the volatile 128 KiB `315-5881` Security RAM window (`0x01020000..0x0103FFFF`) for encrypted streams, and refuses Step 1.5, Step 2.0, Step 2.1, or encrypted streams cleanly
+`2` = Step 2.0, `3` = Step 2.1, optional `encryption_key` at offset `40..44`,
+and optional upper 32 MiB VROM window `0x20000000..0x21FFFFFF`),
+programs `M3L1` `CFG` (`0xA8`, bit 0 `step15`, bit 1 `step20`, bit 2 `step21`, bit 3 `cfg_vrom64`, bit 4 `cfg_ski`) and `SEC_KEY` (`0xAC`, unconditionally written so unencrypted loads clear it to `0`) before clearing and populating
+Bank B while `guest_hold` is asserted, zeroes the volatile 128 KiB `315-5881` Security RAM window (`0x01020000..0x0103FFFF`) for encrypted streams, and refuses Step 1.5, Step 2.0, Step 2.1, encrypted, 64 MiB VROM, or `CSkiBoard` streams cleanly
 with `unsupported_target` if readback does not latch (existing 1.0
-through 1.4 packages remain accepted). It starts the guest after
+through 1.5 packages remain accepted). It starts the guest after
 `FesGpCoreDriver::Start` releases `exec_hold`, maps live controller/analog
 inputs (`InputModeVF3`, `InputModeBass`, `InputModeBassUpright`,
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass,
 `InputModeVehicleShift4` with analog steering/throttle/brake, `VR1..VR4`, and
 sticky 4-speed shifter, `InputModeVehicleShiftUpDown` with momentary
-sequential shifting, and `InputModeAnalogGun` with P1/P2 trigger/reload and
-4-axis ADC aim) while preserving header DSW bits, and saves the 93C46
+sequential shifting, `InputModeAnalogGun` with P1/P2 trigger/reload and
+4-axis ADC aim, `InputModeAnalogGunStd`, `InputModeHarley`,
+`InputModeTwinStick`, `InputModeSki`, and `InputModeMagTruck`) while preserving header DSW bits, and saves the 93C46
 EEPROM (64x16) and 128 KiB Backup RAM on clean stop. The loader clears the
 entire Backup RAM window before loading the image if the game has no RAM save,
 including when only an EEPROM save exists. A RAM save is restored after the

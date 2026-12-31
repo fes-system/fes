@@ -183,7 +183,12 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 		h.input_mode != FesDe25Model3LoaderInputModeSoccer &&
 		h.input_mode != FesDe25Model3LoaderInputModeVehicleShift4 &&
 		h.input_mode != FesDe25Model3LoaderInputModeVehicleShiftUpDown &&
-		h.input_mode != FesDe25Model3LoaderInputModeAnalogGun)
+		h.input_mode != FesDe25Model3LoaderInputModeAnalogGun &&
+		h.input_mode != FesDe25Model3LoaderInputModeAnalogGunStd &&
+		h.input_mode != FesDe25Model3LoaderInputModeHarley &&
+		h.input_mode != FesDe25Model3LoaderInputModeTwinStick &&
+		h.input_mode != FesDe25Model3LoaderInputModeSki &&
+		h.input_mode != FesDe25Model3LoaderInputModeMagTruck)
 		return {ErrorCode::invalid_request, "unsupported model3 input mode", "admission"};
 	if (h.stepping != FesDe25Model3LoaderStepping10 &&
 		h.stepping != FesDe25Model3LoaderStepping15 &&
@@ -219,8 +224,12 @@ Error De25Model3Image::ParseHeader(const std::uint8_t* bytes, std::size_t size, 
 			if ((base & 3u) != 0)
 				return {ErrorCode::invalid_request, "model3 Bank B offset is not 4-byte aligned", "admission"};
 			const std::uint64_t end = static_cast<std::uint64_t>(base) + r.byte_len;
-			if (end > FesDe25Model3LoaderBankBBytes)
-				return {ErrorCode::invalid_request, "model3 region exceeds 256 MiB Bank B", "admission"};
+			const std::uint64_t hi_base = FesDe25Model3LoaderBankBVromHiOffset;
+			const std::uint64_t hi_end = hi_base + FesDe25Model3LoaderBankBVromHiBytes;
+			const bool in_low = end <= FesDe25Model3LoaderBankBBytes;
+			const bool in_hi = base >= hi_base && end <= hi_end;
+			if (!in_low && !in_hi)
+				return {ErrorCode::invalid_request, "model3 region exceeds Bank B or upper VROM window", "admission"};
 			const Range cand{base, end};
 			for (const auto& prev : occupied) {
 				if (RangesOverlap(prev, cand))
@@ -466,6 +475,154 @@ Model3InputWords EncodeModel3Input(
 			(static_cast<std::uint32_t>(p1_y) << 8) |
 			(static_cast<std::uint32_t>(p2_x) << 16) |
 			(static_cast<std::uint32_t>(p2_y) << 24);
+	} else if (input_mode == FesDe25Model3LoaderInputModeAnalogGunStd) {
+		// Standard Model 3 analog gun mapping (Ocean Hunter, L.A. Machineguns):
+		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2 (active-low)
+		//   in_p1/p2:  b0=Left Trigger (A/R), b1=Right Trigger (B/L) (active-low)
+		//   adc_lo:    ch0=P1 X, ch1=P2 X, ch2=P1 Y (up=0xFF, down=0x00), ch3=P2 Y (up=0xFF, down=0x00)
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u);
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u);
+		if (p2_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x02u);
+		if (p2_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x20u);
+		if (p1_buttons & (0x10u | kModel3InputR)) p1 &= static_cast<std::uint8_t>(~0x01u);
+		if (p1_buttons & (0x20u | kModel3InputL)) p1 &= static_cast<std::uint8_t>(~0x02u);
+		if (p2_buttons & (0x10u | kModel3InputR)) p2 &= static_cast<std::uint8_t>(~0x01u);
+		if (p2_buttons & (0x20u | kModel3InputL)) p2 &= static_cast<std::uint8_t>(~0x02u);
+
+		std::uint8_t p1_x = static_cast<std::uint8_t>(base_adc_lo & 0xFFu);
+		if (stick_x != 0) p1_x = StickToAdc(stick_x);
+		else if (p1_buttons & 0x04u) p1_x = 0x00u;
+		else if (p1_buttons & 0x08u) p1_x = 0xFFu;
+
+		std::uint8_t p2_x = static_cast<std::uint8_t>((base_adc_lo >> 8) & 0xFFu);
+		if (p2_buttons & 0x04u) p2_x = 0x00u;
+		else if (p2_buttons & 0x08u) p2_x = 0xFFu;
+
+		std::uint8_t p1_y = static_cast<std::uint8_t>((base_adc_lo >> 16) & 0xFFu);
+		if (stick_y != 0) p1_y = static_cast<std::uint8_t>(255u - StickToAdc(stick_y));
+		else if (p1_buttons & 0x01u) p1_y = 0xFFu;
+		else if (p1_buttons & 0x02u) p1_y = 0x00u;
+
+		std::uint8_t p2_y = static_cast<std::uint8_t>((base_adc_lo >> 24) & 0xFFu);
+		if (p2_buttons & 0x01u) p2_y = 0xFFu;
+		else if (p2_buttons & 0x02u) p2_y = 0x00u;
+
+		out.adc_lo = static_cast<std::uint32_t>(p1_x) |
+			(static_cast<std::uint32_t>(p2_x) << 8) |
+			(static_cast<std::uint32_t>(p1_y) << 16) |
+			(static_cast<std::uint32_t>(p2_y) << 24);
+	} else if (input_mode == FesDe25Model3LoaderInputModeHarley) {
+		// Harley-Davidson and L.A. Riders (Supermodel Model3.cpp INPUT_HARLEY):
+		//   in_p1: b0=Music Select (Y), b1=View Change (X), b4=Shift Down (L/Down), b5=Shift Up (R/Up)
+		//   adc_lo: ch0=Steer, ch1=Accel, ch2=Front Brake, ch3=Rear Brake
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u);
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u);
+		if (p1_buttons & kModel3InputY) p1 &= static_cast<std::uint8_t>(~0x01u);
+		if (p1_buttons & kModel3InputX) p1 &= static_cast<std::uint8_t>(~0x02u);
+		p1 |= 0x30u;
+		if (p1_buttons & (kModel3InputR | 0x01u)) p1 &= static_cast<std::uint8_t>(~0x20u);
+		else if (p1_buttons & (kModel3InputL | 0x02u)) p1 &= static_cast<std::uint8_t>(~0x10u);
+
+		std::uint8_t steer = static_cast<std::uint8_t>(base_adc_lo & 0xFFu);
+		if (stick_x != 0) steer = StickToAdc(stick_x);
+		else if (p1_buttons & 0x04u) steer = 0x00u;
+		else if (p1_buttons & 0x08u) steer = 0xFFu;
+
+		std::uint8_t accel = static_cast<std::uint8_t>((base_adc_lo >> 8) & 0xFFu);
+		if (p1_buttons & 0x10u) accel = 0xFFu;
+		else if (stick_y < 0) accel = static_cast<std::uint8_t>(std::min(255, -static_cast<int>(stick_y) * 2));
+
+		std::uint8_t brake = static_cast<std::uint8_t>((base_adc_lo >> 16) & 0xFFu);
+		if (p1_buttons & 0x20u) brake = 0xFFu;
+		else if (stick_y > 0) brake = static_cast<std::uint8_t>(std::min(255, static_cast<int>(stick_y) * 2));
+
+		const std::uint8_t rear_brake = ((p2_buttons & 0x20u) || ((p1_buttons & 0x20u) && (p1_buttons & kModel3InputL)))
+			? 0xFFu : static_cast<std::uint8_t>((base_adc_lo >> 24) & 0xFFu);
+		out.adc_lo = static_cast<std::uint32_t>(steer) |
+			(static_cast<std::uint32_t>(accel) << 8) |
+			(static_cast<std::uint32_t>(brake) << 16) |
+			(static_cast<std::uint32_t>(rear_brake) << 24);
+	} else if (input_mode == FesDe25Model3LoaderInputModeTwinStick) {
+		// Virtual-On Oratorio Tangram twin joysticks (Supermodel Model3.cpp INPUT_TWIN_JOYSTICKS):
+		//   in_p1 (left stick):  b0=Shot(L), b1=Turbo(P2 L), b4=D, b5=U, b6=R, b7=L
+		//   in_p2 (right stick): b0=Shot(R), b1=Turbo(P2 R), b4=D(B/P2 D), b5=U(X/P2 U), b6=R(A/P2 R), b7=L(Y/P2 L)
+		//   Macros: P2 A -> Jump (1L + 2R), P2 B -> Twin Turbo (1T + 2T)
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u);
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u);
+		if (p2_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x02u);
+		if (p2_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x20u);
+
+		if (p1_buttons & kModel3InputL) p1 &= static_cast<std::uint8_t>(~0x01u);
+		if (p2_buttons & kModel3InputL) p1 &= static_cast<std::uint8_t>(~0x02u);
+		if ((p1_buttons & 0x04u) || stick_x < -48) p1 &= static_cast<std::uint8_t>(~0x80u);
+		if ((p1_buttons & 0x08u) || stick_x >  48) p1 &= static_cast<std::uint8_t>(~0x40u);
+		if ((p1_buttons & 0x01u) || stick_y < -48) p1 &= static_cast<std::uint8_t>(~0x20u);
+		if ((p1_buttons & 0x02u) || stick_y >  48) p1 &= static_cast<std::uint8_t>(~0x10u);
+
+		if (p1_buttons & kModel3InputR) p2 &= static_cast<std::uint8_t>(~0x01u);
+		if (p2_buttons & kModel3InputR) p2 &= static_cast<std::uint8_t>(~0x02u);
+		if ((p1_buttons & kModel3InputY) || (p2_buttons & 0x04u)) p2 &= static_cast<std::uint8_t>(~0x80u);
+		if ((p1_buttons & 0x10u) || (p2_buttons & 0x08u)) p2 &= static_cast<std::uint8_t>(~0x40u);
+		if ((p1_buttons & kModel3InputX) || (p2_buttons & 0x01u)) p2 &= static_cast<std::uint8_t>(~0x20u);
+		if ((p1_buttons & 0x20u) || (p2_buttons & 0x02u)) p2 &= static_cast<std::uint8_t>(~0x10u);
+
+		if (p2_buttons & 0x10u) {
+			p1 &= static_cast<std::uint8_t>(~0x80u);
+			p2 &= static_cast<std::uint8_t>(~0x40u);
+		}
+		if (p2_buttons & 0x20u) {
+			p1 &= static_cast<std::uint8_t>(~0x02u);
+			p2 &= static_cast<std::uint8_t>(~0x02u);
+		}
+	} else if (input_mode == FesDe25Model3LoaderInputModeSki) {
+		// Ski Champ (Supermodel Model3.cpp INPUT_SKI):
+		//   in_sys_b0: b0=Coin1, b4=Start1/Select3, b5=Pole Left (L/B), b6=Select1 (X), b7=Select2 (Y)
+		//   in_p1:     b0=Pole Right (R/A)
+		//   adc_lo:    ch0=skiY (up=0x00, down=0xFF), ch1=skiX (left=0xFF, right=0x00)
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u);
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u);
+		if (p1_buttons & (kModel3InputL | 0x20u)) sys_b0 &= static_cast<std::uint8_t>(~0x20u);
+		if (p1_buttons & kModel3InputX) sys_b0 &= static_cast<std::uint8_t>(~0x40u);
+		if (p1_buttons & kModel3InputY) sys_b0 &= static_cast<std::uint8_t>(~0x80u);
+		if (p1_buttons & (kModel3InputR | 0x10u)) p1 &= static_cast<std::uint8_t>(~0x01u);
+
+		std::uint8_t ski_y = static_cast<std::uint8_t>(base_adc_lo & 0xFFu);
+		if (stick_y != 0) ski_y = StickToAdc(stick_y);
+		else if (p1_buttons & 0x01u) ski_y = 0x00u;
+		else if (p1_buttons & 0x02u) ski_y = 0xFFu;
+
+		std::uint8_t ski_x = static_cast<std::uint8_t>((base_adc_lo >> 8) & 0xFFu);
+		if (stick_x != 0) ski_x = static_cast<std::uint8_t>(255u - StickToAdc(stick_x));
+		else if (p1_buttons & 0x04u) ski_x = 0xFFu;
+		else if (p1_buttons & 0x08u) ski_x = 0x00u;
+
+		out.adc_lo = static_cast<std::uint32_t>(ski_y) |
+			(static_cast<std::uint32_t>(ski_x) << 8) |
+			(base_adc_lo & 0xFFFF0000u);
+	} else if (input_mode == FesDe25Model3LoaderInputModeMagTruck) {
+		// Magical Truck Adventure (Supermodel Model3.cpp INPUT_MAGTRUCK):
+		//   in_p1:  b0=Pedal 1 (A/B/R)
+		//   in_p2:  b0=Pedal 2 (P2 A/B/R)
+		//   adc_lo: ch0=Lever 1 (up=0xFF, down=0x00), ch1=Lever 2 (P2 up=0xFF, down=0x00)
+		if (p1_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x01u);
+		if (p1_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x10u);
+		if (p2_buttons & 0x40u) sys_b0 &= static_cast<std::uint8_t>(~0x02u);
+		if (p2_buttons & 0x80u) sys_b0 &= static_cast<std::uint8_t>(~0x20u);
+		if (p1_buttons & (0x10u | 0x20u | kModel3InputR)) p1 &= static_cast<std::uint8_t>(~0x01u);
+		if (p2_buttons & (0x10u | 0x20u | kModel3InputR)) p2 &= static_cast<std::uint8_t>(~0x01u);
+
+		std::uint8_t lev1 = static_cast<std::uint8_t>(base_adc_lo & 0xFFu);
+		if (stick_y != 0) lev1 = static_cast<std::uint8_t>(255u - StickToAdc(stick_y));
+		else if (p1_buttons & 0x01u) lev1 = 0xFFu;
+		else if (p1_buttons & 0x02u) lev1 = 0x00u;
+
+		std::uint8_t lev2 = static_cast<std::uint8_t>((base_adc_lo >> 8) & 0xFFu);
+		if (p2_buttons & 0x01u) lev2 = 0xFFu;
+		else if (p2_buttons & 0x02u) lev2 = 0x00u;
+
+		out.adc_lo = static_cast<std::uint32_t>(lev1) |
+			(static_cast<std::uint32_t>(lev2) << 8) |
+			(base_adc_lo & 0xFFFF0000u);
 	} else {
 		// VF3 active-low 315-5649 mapping:
 		//   in_sys_b0: b0=Coin1, b1=Coin2, b4=Start1, b5=Start2
@@ -515,14 +672,14 @@ Error De25Model3Loader::RegWrite(std::uint32_t reg_offset, std::uint32_t value)
 
 Error De25Model3Loader::BankRead32(std::uint32_t addr, std::uint32_t* value)
 {
-	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, addr & 0x0FFFFFFCu);
+	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, addr & 0x2FFFFFFCu);
 	if (!err.ok()) return err;
 	return mmio_.Read32(FesDe25Model3LoaderDataNoincOffset, value);
 }
 
 Error De25Model3Loader::BankWrite32(std::uint32_t addr, std::uint32_t value)
 {
-	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, addr & 0x0FFFFFFCu);
+	Error err = mmio_.Write32(FesDe25Model3LoaderAddrOffset, addr & 0x2FFFFFFCu);
 	if (!err.ok()) return err;
 	return mmio_.Write32(FesDe25Model3LoaderDataNoincOffset, value);
 }
@@ -662,16 +819,27 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 		std::this_thread::sleep_for(kPollSleep);
 	}
 
-	// Configure hardware stepping and 315-5881 security key before clearing RAM and launching.
+	// Configure hardware stepping, 64 MiB VROM, Ski Champ board, and 315-5881 key before clearing RAM.
 	const auto& h = image.header();
 	std::uint32_t cfg = 0u;
 	if (h.stepping == FesDe25Model3LoaderStepping15) {
-		cfg = FesDe25Model3LoaderCfgStep15;
+		cfg |= FesDe25Model3LoaderCfgStep15;
 	} else if (h.stepping == FesDe25Model3LoaderStepping20) {
-		cfg = FesDe25Model3LoaderCfgStep20;
+		cfg |= FesDe25Model3LoaderCfgStep20;
 	} else if (h.stepping == FesDe25Model3LoaderStepping21) {
-		cfg = FesDe25Model3LoaderCfgStep21;
+		cfg |= FesDe25Model3LoaderCfgStep21;
 	}
+	bool needs_vrom64 = false;
+	for (const auto& r : h.regions) {
+		if (r.bank_b_offset >= FesDe25Model3LoaderBankBVromHiOffset ||
+			r.mirror_offset >= FesDe25Model3LoaderBankBVromHiOffset) {
+			needs_vrom64 = true;
+			break;
+		}
+	}
+	if (needs_vrom64) cfg |= FesDe25Model3LoaderCfgVrom64;
+	const bool needs_ski = (h.input_mode == FesDe25Model3LoaderInputModeSki);
+	if (needs_ski) cfg |= FesDe25Model3LoaderCfgSki;
 	err = RegWrite(FesDe25Model3LoaderCfgOffset, cfg);
 	if (!err.ok()) return err;
 	if (cfg != 0u) {
@@ -679,10 +847,15 @@ Error De25Model3Loader::LoadImage(const De25Model3Image& image, std::uint64_t de
 		err = RegRead(FesDe25Model3LoaderCfgOffset, &cfg_rb);
 		if (!err.ok()) return err;
 		if ((cfg_rb & cfg) != cfg) {
+			const std::uint32_t missing = cfg & ~cfg_rb;
 			const char* msg = "loaded Model 3 core does not support Step 1.5";
-			if (h.stepping == FesDe25Model3LoaderStepping21) {
+			if (missing & FesDe25Model3LoaderCfgVrom64) {
+				msg = "loaded Model 3 core does not support 64 MiB VROM";
+			} else if (missing & FesDe25Model3LoaderCfgSki) {
+				msg = "loaded Model 3 core does not support Ski Champ drive board";
+			} else if (missing & FesDe25Model3LoaderCfgStep21) {
 				msg = "loaded Model 3 core does not support Step 2.1";
-			} else if (h.stepping == FesDe25Model3LoaderStepping20) {
+			} else if (missing & FesDe25Model3LoaderCfgStep20) {
 				msg = "loaded Model 3 core does not support Step 2.0";
 			}
 			return {ErrorCode::unsupported_target, msg, "admission"};
