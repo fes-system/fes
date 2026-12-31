@@ -59,7 +59,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
             if (u.fault != fault || posts != expected.size())
                 std::fprintf(stderr, "pc=%08x fault %u, %zu posts\n", u.pc, u.fault, posts);
             check(u.fault == fault && posts == expected.size(), "wrong trap or missing writes");
-            if (!expected.empty()) check(evictions >= 2, "missed split writeback");
+            if (!expected.empty()) check(evictions >= 4, "missed split writeback");
             return;
         }
         check(!delay || u.request, "dropped memory request");
@@ -89,7 +89,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
             Write actual{u.bar_addr, u.bar_data};
             if (!stall) {
                 held = actual;
-                stall = 4;
+                stall = posts % 2 == 0 ? 1 : 4;
             }
             check(held == actual, "unstable BAR write");
             if (!--stall) {
@@ -116,15 +116,18 @@ int main(int argc, char** argv) {
         {4, 0xffffff81}, {8, 0xbadc81fe}, {12, Word(-51)}, {16, Word(-3)},
         {20, 0xbadc81fe}, {24, 0x40023}, {28, 0x1234003f}, {32, 1200},
         {36, 0x3fa11111}, {40, 0x3d088889}, {44, 1}, {48, 0x316},
-        {52, 0x10140}, {56, 0x13572468}, {60, 0x22113742}, {0x128, 1}
+        {52, 0x10140}, {56, 0x13572468}, {60, 0x22113742}, {64, 0x5ab3dc71},
+        {68, 0x40c00000}, {72, 0x40400000}, {0x128, 1}
     });
     test({0x90}, 1);                                // fall off executable region
+    test({0xe9,0xfb,0xff,0xff,0x01}, 1);          // jump to entry + 32 MiB cannot alias a hit
     test({0x0f,0x0b}, 2);                           // UD2
     test({0x8c,0xc8}, 2);                           // CS selector absent from checkpoint
     test({0xa3,0x1b,0x00,0x10,0x00}, 3);           // store overlaps first code byte
     test({0xa3,0x02,0x00,0x03,0x00}, 3);           // store overlaps timer
     test({0xa1,0xfe,0xff,0xff,0x01}, 3);           // read crosses end of RAM
     test({0xa3,0x01,0x00,0x00,0xd0}, 4);           // unaligned device
+    test({0x66,0xa3,0x04,0x00,0x00,0xd0}, 4);      // short device store must never post
     test({0xf7,0xf1}, 5);                           // divide by zero
     test({0xcd,0x31}, 6);                           // unimplemented DPMI service
     test({0xd8,0xc0}, 7);                           // x87 underflow

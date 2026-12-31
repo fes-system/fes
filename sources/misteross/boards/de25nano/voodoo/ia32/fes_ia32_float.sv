@@ -24,8 +24,15 @@ module fes_ia32_float (
     wire [2:0] head = names[top];
     wire [2:0] other = names[top + op.st];
     wire [2:0] next_slot = names[top - 3'd1];
-    wire [79:0] first = registers[head];
-    wire [79:0] indexed = registers[other];
+    logic returned;
+    result_t response;
+    // A dependent operation can consume a rounded result on its write
+    // edge. Compare physical slots because FXCH may have renamed ST(i).
+    wire returning = returned && !response.slot[3];
+    wire forward_head = returning && response.slot[2:0] == head;
+    wire forward_other = returning && response.slot[2:0] == other;
+    wire [79:0] first = forward_head ? response.value : registers[head];
+    wire [79:0] indexed = forward_other ? response.value : registers[other];
     assign status = {1'b0,flags[2],top,flags[1],1'b0,flags[0],2'b0,exceptions};
 
     function automatic logic [79:0] extend(input logic [63:0] x,
@@ -96,13 +103,12 @@ module fes_ia32_float (
         return {x[79:64],x[63:0] & (64'hffffffffffffffff << (6'd62-x[69:64]))};
     endfunction
 
-    logic req_valid, req_ready, raw_valid, returned;
+    logic req_valid, req_ready, raw_valid;
     logic [3:0] tag;
     logic [2:0] operation;
     logic [79:0] left, right;
     logic [1:0] precision_mode, round_mode;
     raw_t raw;
-    result_t response;
     fes_x87_core #(.SHORT_NORMALIZE(1),.NORMAL_BYPASS(1)) arithmetic (
         .clk,.reset,.flush(1'b0),.req_valid,.ext_ready(1'b1),.req_ready,
         .req_op(operation),.req_a(left),.req_b(right),.req_pc(precision_mode),
@@ -134,8 +140,8 @@ module fes_ia32_float (
                   (op.op == F_CW && (operand[5:0] != 63 || operand[9:8] == 1)) ||
                   (op.op == F_ROUND && control[11:10] != 3);
         ready = 1;
-        if (need_first && !exchange && pending[head]) ready = 0;
-        if (need_other && !exchange && pending[other]) ready = 0;
+        if (need_first && !exchange && pending[head] && !forward_head) ready = 0;
+        if (need_other && !exchange && pending[other] && !forward_other) ready = 0;
         if (push && pending[next_slot]) ready = 0;
         if (op.op == F_ST && !to_mem && pending[other]) ready = 0;
         if (arithmetic_op && req_valid && !req_ready) ready = 0;

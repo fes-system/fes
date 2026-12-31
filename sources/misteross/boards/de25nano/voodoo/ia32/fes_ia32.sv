@@ -32,7 +32,7 @@ module fes_ia32 (
     import fes_ia32_pkg::*;
     typedef enum logic [4:0] {
         OFF, SWEEP, LAUNCH, ISSUE, FIRST, MORE, DECODE, INSTALL,
-        LOAD, EXECUTE, WRITE, POST, CAPTURE_FP, SAVE_FP, PRODUCT, MUL_WAIT,
+        LOAD, EXECUTE, WRITE, POST, SAVE_FP, PRODUCT, MUL_WAIT,
         DIVIDE, SERVICE, FAIL
     } state_t;
     state_t state, next;
@@ -70,7 +70,7 @@ module fes_ia32 (
     );
     logic cache_start, cache_write, cache_done, cancel;
     logic [31:0] address;
-    logic [63:0] wdata, rdata, loaded, store_data;
+    logic [63:0] wdata, rdata, loaded;
     width_t size;
     logic [7:0] error;
     fes_ia32_cache cache (
@@ -153,7 +153,6 @@ module fes_ia32 (
     wire [31:0] shifted_result = out_width == BYTE && dst[2] ? result << 8 : result;
     wire [31:0] string_step = 32'd1 << u.width;
     wire execute = (state == ISSUE && valid && !pause) || state == EXECUTE;
-    assign posted = state == POST;
 
     // Speculatively read the tag and data RAMs. Check the registered
     // effective address in parallel with that read. A cancelled lookup
@@ -165,6 +164,10 @@ module fes_ia32 (
     wire device = checking && checked[31:24] == 8'hd0 && (state == LOAD || state == WRITE);
     wire timer = checking && checked == {7'd0,clock_addr} && state == LOAD;
     wire bad_device = device && (checked[1:0] != 0 || (!checked_write && checked[23:0] != 0));
+    // Both the address and data are already registered in WRITE.
+    // Only a blocked post needs to keep the transaction for another cycle.
+    wire post_now = state == WRITE && device && !bad_device && checked_size == DWORD;
+    assign posted = post_now || state == POST;
     wire protected_write = checked_write &&
         ((checked[24:0] < text_hi && past > {7'b0,text_lo}) ||
          (checked < {7'd0,clock_addr}+4 && past > {7'd0,clock_addr}));
@@ -245,10 +248,9 @@ module fes_ia32 (
                     retire = 1;
                 end
             end
-            CAPTURE_FP: next = SAVE_FP;
-            SAVE_FP: begin wdata = store_data; do_store = 1; end
-            WRITE,POST: if (state == WRITE && device) next = POST;
-            else if (state == POST ? bar_ready : cache_done) begin
+            SAVE_FP: begin wdata = fp_store; do_store = 1; end
+            WRITE,POST: if (posted && !bar_ready) next = POST;
+            else if (posted || cache_done) begin
                 retire = 1;
                 if (u.op == CALL) begin jump = 1; target = branch_addr; end
                 if (string_op) begin
@@ -349,7 +351,7 @@ module fes_ia32 (
                         if (fp.op == F_SSW) begin
                             dst = 0; result = {16'd0,fp_status}; out_width = WORD; write_reg = 1;
                         end
-                        if (u.dst_mem) next = CAPTURE_FP;
+                        if (u.dst_mem) next = SAVE_FP;
                         else retire = 1;
                     end
                 end
@@ -404,7 +406,6 @@ module fes_ia32 (
         end
         if (cache_done && state == INSTALL) bytes <= 96'(window >> {pc[4:0],3'b0});
         if (state == LOAD && load_ready) loaded <= fetched_word;
-        if (state == CAPTURE_FP) store_data <= fp_store;
         if (do_store) begin
             bar_data <= wdata[31:0]; bar_addr <= address[23:0];
             branch_addr <= dest;

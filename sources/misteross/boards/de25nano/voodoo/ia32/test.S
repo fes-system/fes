@@ -89,6 +89,23 @@ _start:
     pop dword ptr [esp+ecx*4]
     mov edx, [esp+16]
     mov [bar+60], edx
+    /* A high tag folds onto sets 255 and 254. Displace both lines
+       with a zero tag and read the split dword back from guest RAM. */
+    mov dword ptr [0x1fe001e], 0x5ab3dc71
+    mov eax, [0x1fe0]
+    mov eax, [0x1fc0]
+    mov eax, [0x1fe001e]
+    mov [bar+64], eax
+    /* Consume pending arithmetic through both physical slots, including
+       a renamed product stored directly to the posted-write port. */
+    fld1
+    fadd st, st(0)
+    fld1
+    fadd st, st(1)
+    fxch st(1)
+    fmul st, st(1)
+    fstp dword ptr [bar+68]
+    fstp dword ptr [bar+72]
     mov dword ptr [bar+0x128], 1
     ud2
 divide:
