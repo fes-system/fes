@@ -61,10 +61,19 @@ module fes_sst1_tb (
         .in_ready, .in_addr(host_addr), .in_data(host_data),
         .out_valid, .out_ready(sink_ready), .out_addr(addr), .out_data(data), .used
     );
-    // A group jump must neither discard a covered sample nor carry a
-    // partial output beat into the next word. Row ends flush separately.
-    always @(posedge clk) if (!reset && board.card.raster.scan && board.card.raster.stride != 0) begin
-        assert (!(&board.card.raster.covered));
+    // Independent centre test for every issued sample. The framebuffer
+    // oracle also detects missing spans and incorrect gradient origins.
+    for (genvar n=0; n<3; n++) begin : g_check_span
+        localparam int M = (n+1)%3;
+        wire signed [16:0] h = $signed(board.card.vx[M]) - $signed(board.card.vx[n]);
+        wire signed [16:0] v = $signed(board.card.vy[M]) - $signed(board.card.vy[n]);
+        wire signed [16:0] dx = board.card.negative ? v : -v;
+        wire signed [16:0] dy = board.card.negative ? -h : h;
+        wire signed [16:0] ox = $signed({3'b0,board.card.raster.x,4'd8}) - $signed(board.card.vx[n]);
+        wire signed [16:0] oy = $signed({3'b0,board.card.raster.y,4'd8}) - $signed(board.card.vy[n]);
+        wire signed [34:0] distance = ox * dx + oy * dy;
+        always @(posedge clk) if (!reset && board.card.raster.scan)
+            assert (distance > 0 || (distance == 0 && (dx > 0 || (dx == 0 && dy > 0))));
     end
     // The accumulator now belongs to the retiring pixel, which can
     // precede the current scan position by multiple spans.

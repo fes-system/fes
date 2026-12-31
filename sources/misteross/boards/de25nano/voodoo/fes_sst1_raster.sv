@@ -27,7 +27,7 @@ module fes_sst1_raster (
     output logic [255:0] mem_data,
     output logic [31:0] mem_be
 );
-    typedef enum logic [2:0] {IDLE, MULTIPLY, LOAD, SCAN, CLEAR, DRAIN} state_t;
+    typedef enum logic [2:0] {IDLE, MULTIPLY, WAIT_SPAN, SCAN, CLEAR, DRAIN} state_t;
     state_t state;
     assign busy = state != IDLE;
 
@@ -91,7 +91,6 @@ module fes_sst1_raster (
     end
     wire idle = mem_idle && !held;
     logic [23:0] texture_rgb;
-    logic [2:0] covered;
     wire [15:0] beat = line + {10'd0,x[9:4]};
     // Test a lane before sampling the texture. A triangle visits each
     // pixel once, so a single tagged Z beat suffices for the current span.
@@ -120,7 +119,7 @@ module fes_sst1_raster (
     wire [15:0] stored = z_data[16*x[3:0] +: 16];
     wire z_pass = !z_test || (incoming < stored ? z_function[0] :
                               incoming == stored ? z_function[1] : z_function[2]);
-    wire z_miss = state == SCAN && z_test && &covered && (!z_cached || z_tag != z_beat);
+    wire z_miss = state == SCAN && z_test && (!z_cached || z_tag != z_beat);
     // One bit per 32-byte Z beat. A full clear establishes every bit
     // before the next triangle can start. Later depth writes dirty the
     // affected beat, even for one lane. Invalidate on external uploads
@@ -180,7 +179,7 @@ module fes_sst1_raster (
     wire fast_read = fast_request && !z_wait && !wr_valid && idle;
     wire z_read = z_miss && (!tracked || (checked_z && !fresh && !line_hit)) && !fast_request && !z_wait && !wr_valid && idle;
     wire combine_pixel = tex.enable || tex.blend;
-    wire sample_needed = state == SCAN && combine_pixel && &covered && !z_miss && z_pass;
+    wire sample_needed = state == SCAN && combine_pixel && !z_miss && z_pass;
     wire advance = !z_pending && (!wr_valid || !held);
     // The texture shape is fixed throughout a draw. Decode it during
     // setup so upload address selection cannot drive every plane enable.
@@ -208,22 +207,41 @@ module fes_sst1_raster (
     assign mem_addr = fast_read ? {1'b1,fast_address} : z_read ? {2'b0,z_beat} : texture_read ? rd_addr : {2'b0,held ? held_addr : wr_addr};
     assign mem_be = mem_read ? '1 : held ? held_be : wr_be;
     assign mem_data = held ? held_data : wr_data;
-    logic [2:0] past, miss4, miss16, miss64;
-    wire [1:0] stride = state == CLEAR ? 2'd2 :
-                        |miss64 ? 2'd3 : |miss16 ? 2'd2 : |miss4 ? 2'd1 : 2'd0;
-    wire [9:0] step = 10'd1 << {stride,1'b0};
-    wire last_x = x + step >= end_x || (state == SCAN && |past);
+    wire [9:0] step = state == CLEAR ? 10'd16 : 10'd1;
+    wire last_x = x + step >= end_x;
     wire last_y = y + 1'b1 >= end_y;
-    wire signed [16:0] sample_x = $signed({3'b0,x,4'd8});
-    wire signed [16:0] sample_y = $signed({3'b0,y,4'd8});
-    wire signed [16:0] cx = subpixel ? sample_x - $signed(vx[0]) :
-        $signed({3'b0,x,4'd0}) - $signed({vx[0][15:4],4'b0});
-    wire signed [16:0] cy = subpixel ? sample_y - $signed(vy[0]) :
-        $signed({3'b0,y,4'd0}) - $signed({vy[0][15:4],4'b0});
+    // The span buffer holds the coordinates alongside the registered
+    // interpolation products. Consume and replace them on the same edge.
+    logic span_valid, prepared;
+    logic [9:0] span_x, span_end, span_y, ready_x, ready_end, ready_y;
+    logic [15:0] ready_line;
+    wire load_span = prepared && advance && pixel_ready &&
+                     (state == WAIT_SPAN || (state == SCAN && last_x && !last_y));
+    wire prepare = span_valid && (!prepared || load_span);
+    fes_sst1_spans spans (
+        .clk, .reset, .start(state == MULTIPLY), .negative, .take(prepare),
+        .x0, .x1, .y0, .y1, .vx, .vy, .valid(span_valid),
+        .left(span_x), .right(span_end), .row(span_y)
+    );
+    wire [9:0] physical_y = bottom_origin ? 10'd479 - span_y : span_y;
+    always_ff @(posedge clk) begin
+        if (reset || start) prepared <= 0;
+        else if (prepare) begin
+            prepared <= 1;
+            ready_x <= span_x;
+            ready_end <= span_end;
+            ready_y <= span_y;
+            ready_line <= colour_base + {6'b0,physical_y} * 16'd40;
+        end else if (load_span) prepared <= 0;
+    end
+    wire signed [16:0] cx = subpixel ? $signed({3'b0,span_x,4'd8}) - $signed(vx[0]) :
+        $signed({3'b0,span_x,4'd0}) - $signed({vx[0][15:4],4'b0});
+    wire signed [16:0] cy = subpixel ? $signed({3'b0,span_y,4'd8}) - $signed(vy[0]) :
+        $signed({3'b0,span_y,4'd0}) - $signed({vy[0][15:4],4'b0});
 
     fes_sst1_plane #(.BITS(32)) z_iterator (
-        .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-        .advance(plane_step), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .clk, .multiply(prepare), .load(load_span),
+        .advance(plane_step), .x_offset(cx), .y_offset(cy),
         .base(z_plane[0]), .dx(z_plane[1]), .dy(z_plane[2]), .value(z_value)
     );
     always_ff @(posedge clk) begin
@@ -246,22 +264,22 @@ module fes_sst1_raster (
     end
 
     fes_sst1_plane #(.BITS(38)) w_iterator (
-        .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-        .advance(plane_step), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .clk, .multiply(prepare), .load(load_span),
+        .advance(plane_step), .x_offset(cx), .y_offset(cy),
         .base(w_plane[0]), .dx(w_plane[1]), .dy(w_plane[2]), .value(w_value)
     );
     wire signed [41:0] a;
     fes_sst1_plane #(.BITS(24)) alpha_iterator (
-        .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-        .advance(plane_step), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .clk, .multiply(prepare), .load(load_span),
+        .advance(plane_step), .x_offset(cx), .y_offset(cy),
         .base(alpha_plane[0]), .dx(alpha_plane[1]), .dy(alpha_plane[2]), .value(a)
     );
     wire [7:0] alpha = a < 0 ? 8'd0 : a >= (255 << 16) ? 8'd255 : a[23:16];
     logic [2:0][7:0] shade;
     wire [23:0] iter_rgb = {shade[0],shade[1],shade[2]};
     fes_sst1_texture sampler (
-        .clk, .reset, .start, .invalidate, .multiply(state == MULTIPLY), .load(state == LOAD),
-        .advance(plane_step), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+        .clk, .reset, .start, .invalidate, .multiply(prepare), .load(load_span),
+        .advance(plane_step), .x_offset(cx), .y_offset(cy),
         .tex, .colour(flat_rgb), .iter_rgb(constant_rgb ? flat_rgb : iter_rgb),
         .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !fast && !fast_busy && !retire && !wr_valid && idle),
         .projectable, .denom, .s_fixed, .t_fixed,
@@ -270,40 +288,16 @@ module fes_sst1_raster (
         .rd_rvalid(mem_rvalid && !z_wait), .rd_data(mem_rdata)
     );
     for (genvar n = 0; n < 3; n++) begin : g_planes
-        localparam int M = (n+1)%3;
-        wire signed [16:0] h = $signed(vx[M]) - $signed(vx[n]);
-        wire signed [16:0] v = $signed(vy[M]) - $signed(vy[n]);
-        wire signed [16:0] dx = negative ? v : -v;
-        wire signed [16:0] dy = negative ? -h : h;
-        wire signed [34:0] distance;
-        fes_sst1_plane edge_plane (
-            .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-            .advance(plane_step), .next_row(last_x), .stride,
-            .x_offset(sample_x - $signed(vx[n])), .y_offset(sample_y - $signed(vy[n])),
-            .base(17'd0), .dx, .dy, .value(distance)
-        );
-        // Bias shared edges only at exact pixel-centre ties (top/left rule).
-        assign covered[n] = distance > 0 || (distance == 0 && (dx > 0 || (dx == 0 && dy > 0)));
-        // A linear edge strictly excludes every sample between two
-        // negative distances. Keep exact ties for the top-left test.
-        // For dx > 0 all preceding pixels on this row were outside too,
-        // so jumps can cross beat boundaries with no strobes buffered.
-        // For dx <= 0, past ends the row and flushes any partial beat.
-        assign miss4[n] = distance < 0 && distance + (35'(dx) <<< 6) < 0;
-        assign miss16[n] = distance < 0 && distance + (35'(dx) <<< 8) < 0;
-        assign miss64[n] = distance < 0 && distance + (35'(dx) <<< 10) < 0;
-        assign past[n] = distance < 0 && dx <= 0;
-
         wire signed [41:0] c;
         fes_sst1_plane #(.BITS(24)) channel (
-            .clk, .multiply(state == MULTIPLY), .load(state == LOAD),
-            .advance(plane_step), .next_row(last_x), .stride, .x_offset(cx), .y_offset(cy),
+            .clk, .multiply(prepare), .load(load_span),
+            .advance(plane_step), .x_offset(cx), .y_offset(cy),
             .base(colour[n]), .dx(dc_dx[n]), .dy(dc_dy[n]), .value(c)
         );
         assign shade[n] = c < 0 ? 8'd0 : c >= (255 << 16) ? 8'd255 : c[23:16];
     end
 
-    assign token = '{emit_pixel: &covered && z_pass, flush: &x[3:0] || last_x,
+    assign token = '{emit_pixel: z_pass, flush: &x[3:0] || last_x,
                      beat: beat, depth: incoming, lane: x[3:0], row: y[1:0]};
     fes_sst1_p8 pipeline (
         .clk, .reset, .invalidate, .advance, .push(scan && fast), .sample(sample_needed),
@@ -454,7 +448,14 @@ module fes_sst1_raster (
                     enables <= with_enable;
                 end
             end
-            if (pixel_ready) case (state)
+            if (load_span) begin
+                x <= ready_x;
+                end_x <= ready_end;
+                y <= ready_y;
+                line <= ready_line;
+                if (ready_x < ready_end) state <= SCAN;
+                else state <= ready_y + 1'b1 >= end_y ? DRAIN : WAIT_SPAN;
+            end else if (pixel_ready) case (state)
                 IDLE: if (start && x0 < x1 && y0 < y1 && (rgb || aux)) begin
                     state <= fill ? CLEAR : MULTIPLY;
                     clear_z <= !rgb;
@@ -468,15 +469,19 @@ module fes_sst1_raster (
                     enables <= '0;
                     z_enables <= '0;
                 end
-                MULTIPLY: state <= LOAD;
-                LOAD: state <= SCAN;
-                SCAN, CLEAR: begin
+                MULTIPLY: state <= WAIT_SPAN;
+                WAIT_SPAN: state <= WAIT_SPAN;
+                SCAN: begin
+                    if (last_x) state <= last_y ? DRAIN : WAIT_SPAN;
+                    else x <= x + 1'b1;
+                end
+                CLEAR: begin
                     if (last_x) begin
                         x <= first_x;
                         y <= y + 1'b1;
                         line <= bottom_origin ? line - 16'd40 : line + 16'd40;
                         if (last_y) begin
-                            if (state == CLEAR && !clear_z && aux) begin
+                            if (!clear_z && aux) begin
                                 clear_z <= 1;
                                 y <= y0;
                                 line <= first_line + z_base;
