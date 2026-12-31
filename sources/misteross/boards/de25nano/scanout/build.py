@@ -640,6 +640,8 @@ def verify_managed_fabric(project, hps, *, wet_audio_ref=False):
     selected = inputs["scanout"].get("linux_dma") or {}
     options = {"window": selected.get("master_ownership") == "scanout+window",
                "minimal_scanout": True}
+    if selected.get("coherent_arena") is True:
+        options["coherent_arena"] = True
     if "gdrom_integration_sha256" in inputs.get("dreamcast", {}):
         options["gdrom"] = True
     if wet_audio_ref:

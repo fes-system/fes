@@ -66,6 +66,20 @@ typedef struct fes_viewport_hint {
     uint32_t crop_960_allowed; /* 1 = no overlay active; packed 960x720 scanout permitted */
 } fes_viewport_hint_t;
 
+/* Seqlocked bottom-LCD touch hitbox published by a custom perf1 presenter
+ * at shared_mem + FES_SHARED_TOUCH_RECT_OFFSET (immediately after fes_media_ring_t). */
+#define FES_PRESENTER_TOUCH_MAGIC    0x46544348u /* "FTCH" */
+#define FES_SHARED_TOUCH_RECT_OFFSET 0x400u
+
+typedef struct fes_presenter_touch_rect {
+    uint32_t magic;  /* 0x00: FES_PRESENTER_TOUCH_MAGIC */
+    uint32_t seq;    /* 0x04: odd while updating, even when stable */
+    uint16_t x;      /* 0x08: bottom LCD left in 1280x720 output */
+    uint16_t y;      /* 0x0a: bottom LCD top in 1280x720 output */
+    uint16_t width;  /* 0x0c: bottom LCD width (>0) */
+    uint16_t height; /* 0x0e: bottom LCD height (>0) */
+} fes_presenter_touch_rect_t;
+
 typedef struct fes_media_req {
     uint32_t unit;
     uint32_t op;                /* FES_MEDIA_OP_* */
@@ -230,6 +244,28 @@ static inline uint32_t fes_coherent_wait_change32(const volatile uint32_t *word,
 #endif
 }
 
+static inline void fes_presenter_publish_touch_rect(const fes_routine_ctx_t *ctx,
+                                                    uint16_t x, uint16_t y,
+                                                    uint16_t width, uint16_t height) {
+    if (!ctx || !ctx->shared_mem ||
+        ctx->shared_bytes < (uint64_t)FES_SHARED_TOUCH_RECT_OFFSET + sizeof(fes_presenter_touch_rect_t)) {
+        return;
+    }
+    fes_presenter_touch_rect_t *r = (fes_presenter_touch_rect_t *)(
+        (uint8_t *)ctx->shared_mem + FES_SHARED_TOUCH_RECT_OFFSET);
+    uint32_t s = __atomic_load_n(&r->seq, __ATOMIC_RELAXED);
+    if (s & 1u) {
+        s += 1u;
+    }
+    __atomic_store_n(&r->seq, s + 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&r->magic, FES_PRESENTER_TOUCH_MAGIC, __ATOMIC_RELAXED);
+    __atomic_store_n(&r->x, x, __ATOMIC_RELAXED);
+    __atomic_store_n(&r->y, y, __ATOMIC_RELAXED);
+    __atomic_store_n(&r->width, width, __ATOMIC_RELAXED);
+    __atomic_store_n(&r->height, height, __ATOMIC_RELAXED);
+    __atomic_store_n(&r->seq, s + 2u, __ATOMIC_RELEASE);
+}
+
 #if defined(__cplusplus)
 #define FES_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
@@ -245,6 +281,7 @@ FES_STATIC_ASSERT(offsetof(fes_input_snapshot_t, kbd_hid) == 0x58u, "kbd_hid off
 FES_STATIC_ASSERT(sizeof(fes_media_req_t) == 32u, "fes_media_req_t size");
 FES_STATIC_ASSERT(sizeof(fes_media_resp_t) == 16u, "fes_media_resp_t size");
 FES_STATIC_ASSERT(sizeof(fes_media_ring_t) == 0x400u, "fes_media_ring_t size");
+FES_STATIC_ASSERT(sizeof(fes_presenter_touch_rect_t) == 16u, "fes_presenter_touch_rect_t size");
 #if defined(__aarch64__) || defined(__LP64__) || defined(_LP64)
 FES_STATIC_ASSERT(sizeof(fes_routine_vtable_t) == 48u, "fes_routine_vtable_t size");
 FES_STATIC_ASSERT(sizeof(fes_appcore_export_t) == 16u, "fes_appcore_export_t size");

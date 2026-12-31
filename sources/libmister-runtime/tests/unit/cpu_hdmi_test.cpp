@@ -2758,6 +2758,11 @@ void TestNdsPanels()
 			if (x >= 160 && x < 1120) assert(packed[y * 960 + x - 160] == expected);
 			if (x || y) assert(full[y * 1280 + x] == expected);
 		}
+		// Custom bottom-LCD hitbox helper (used by fes.appcore.v1 custom presenters).
+		assert(mister::native::De25NdsTouchPixelInBottomRect({864, 216, 384, 288}, 864 + 192, 216 + 144, &px, &py));
+		assert(px == 128 && py == 96);
+		assert(!mister::native::De25NdsTouchPixelInBottomRect({864, 216, 384, 288}, 863, 216, &px, &py));
+		assert(!mister::native::De25NdsTouchPixelInBottomRect({0, 0, 0, 0}, 10, 10, &px, &py));
 		assert(worker.Stop().state == "stopped");
 	}
 }

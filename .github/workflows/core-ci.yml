@@ -76,6 +76,10 @@ jobs:
           persist-credentials: false
       - name: Assemble the family into fes at its fes_ref
         run: python3 .fes-tools/scripts/native_core.py assemble --fes .fes-tools --repo family --commit "$(git -C family rev-parse HEAD)" --output .fes-assembled
+      - name: Install AArch64 cross-compiler for fes.appcore.v1 builds
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
       - name: Family Python tests
         env:
           TESTS: ${{ needs.plan.outputs.tests }}

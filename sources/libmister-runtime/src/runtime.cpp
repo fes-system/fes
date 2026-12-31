@@ -1674,11 +1674,14 @@ public:
 			if (!native::DeclaresDe25NdsLoader(status_.active_package.descriptor))
 				return {ErrorCode::unsupported_interface, "DS stylus requires the native loader", "compatibility"};
 			if (down && status_.menu_display.launcher_focus) return {};
-			if (down && (!cpu_hdmi_active_ || !cpu_hdmi_.Running()))
+			const bool custom_pres = appcore_slots_.HasCustomPresenter();
+			if (down && !custom_pres && (!cpu_hdmi_active_ || !cpu_hdmi_.Running()))
 				return Busy("DS picture is unavailable");
 			// Leaving the lower LCD lifts the pen. Explicit releases must also
 			// reach the guest while the presenter is stopped.
-			down = down && native::De25NdsTouchPixel(cpu_hdmi_.Picture(), x, y, &px, &py);
+			down = down && (custom_pres
+				? appcore_slots_.MapNdsTouchPixel(x, y, &px, &py)
+				: native::De25NdsTouchPixel(cpu_hdmi_.Picture(), x, y, &px, &py));
 			busy_ = true;
 		}
 		const Error error = WriteNdsTouch(generation, px, py, down);

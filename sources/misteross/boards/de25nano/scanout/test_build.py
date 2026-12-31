@@ -960,3 +960,6 @@ proc remove_instance {name} {}
         self.assertNotIn('remove_connection subsys_hps.fpga2hps', coh_script)
         self.assertNotIn('string match "*subsys_hps.fpga2hps*"', coh_script)
         self.assertIn("Keep clk_100.out_clk/subsys_hps.fpga2hps_clk", coh_script)
+        import inspect
+        self.assertIn("coherent_arena", inspect.signature(self.helper.verify_managed_fabric).parameters)
+        self.assertIn("coherent_arena", inspect.signature(self.helper._managed_fabric_graph).parameters)

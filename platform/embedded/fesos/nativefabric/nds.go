@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	stdimage "image"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
@@ -126,13 +127,24 @@ func (s *ProgramService) SetNDSTouch(ctx context.Context, target protocol.Runtim
 	}
 	var px, py uint16
 	if down {
-		w := s.activeCpuHdmiWorker()
-		if w == nil || w.Status().State != "running" {
-			return errors.New("native program service: DS picture is unavailable")
+		s.state.cpuHdmi.mu.Lock()
+		presSess := s.state.cpuHdmi.slotSess
+		s.state.cpuHdmi.mu.Unlock()
+		if presSess != nil && presSess.HasCustomPresenter() {
+			rx, ry, rw, rh, ok := presSess.PresenterTouchBottomRect()
+			if ok {
+				px, py, ok = ndsloader.TouchPixelInBottomRect(stdimage.Rect(rx, ry, rx+rw, ry+rh), x, y)
+			}
+			down = ok
+		} else {
+			w := s.activeCpuHdmiWorker()
+			if w == nil || w.Status().State != "running" {
+				return errors.New("native program service: DS picture is unavailable")
+			}
+			var ok bool
+			px, py, ok = ndsloader.TouchPixel(w.Picture(), x, y)
+			down = ok
 		}
-		var ok bool
-		px, py, ok = ndsloader.TouchPixel(w.Picture(), x, y)
-		down = ok
 	}
 	return p.ndsLoader.SetTouch(px, py, down)
 }

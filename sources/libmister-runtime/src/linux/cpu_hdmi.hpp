@@ -449,6 +449,7 @@ public:
 	Error PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info);
 	void SetOverlayVisible(bool visible);
 	Error QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result);
+	bool MapNdsTouchPixel(int x, int y, unsigned* pixel_x, unsigned* pixel_y) const;
 	linux_os::AppCoreHostProcess* StartCustomPresenterForTest(
 		std::unique_ptr<CpuHdmiBackend> presenter_backend,
 		linux_os::AppCoreHostTestCase test_case,
