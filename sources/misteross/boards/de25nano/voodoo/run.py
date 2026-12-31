@@ -163,6 +163,25 @@ def compile_sim(cmd, log):
         raise ValueError(f"Verilator failed, see {log}")
 
 
+def cpu_sim(verilator, out):
+    dest = out / "ia32"
+    if not dest.exists():
+        dest.mkdir()
+        (dest / "OWNER").write_text("owner: FES / DE25 Voodoo simulation / run.py\n"
+                                    "purpose: flat protected-mode CPU test\n"
+                                    "when: simulation results no longer needed\n")
+    obj = dest / "test.o"
+    program = dest / "test.bin"
+    subprocess.run(["as", "--32", "-o", obj, HERE / "ia32/test.S"], check=True, timeout=30)
+    subprocess.run(["objcopy", "-O", "binary", "-j", ".text", obj, program], check=True, timeout=30)
+    cmd = [verilator, "-Wall", "-Wno-UNUSEDSIGNAL", "--assert", "--cc", "--exe",
+           "--build", "-j", "2", "--Mdir", str(dest), "--top-module", "fes_ia32",
+           "-CFLAGS", "-std=c++17 -O2",
+           *[ROOT.parents[1] / path for path in machine.IA32], HERE / "ia32/test.cpp"]
+    compile_sim(cmd, dest / "build.log")
+    subprocess.run([dest / "Vfes_ia32", program], check=True, timeout=60)
+
+
 def board_sim(verilator, out):
     # Stage the same component files the board recipe hands to Qsys.
     staged = out / "board"
@@ -190,6 +209,7 @@ def main():
     parser.add_argument("--verilator", default=os.environ.get("VERILATOR", "verilator"))
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build/sim/de25-voodoo")
     inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--cpu-only", action="store_true", help="test only the standalone IA-32 processor")
     inputs.add_argument("--captures", type=Path, help="directory containing test02/04/16/28.bin")
     inputs.add_argument("--trace", type=Path, help="verify a local v1 trace and export a .sst cartridge")
     inputs.add_argument("--bar", type=Path, help="replay a private DOSBox-X tap prefix")
@@ -208,6 +228,10 @@ def main():
         (out / "OWNER").write_text("owner: FES / DE25 Voodoo simulation / run.py\n"
                                    "purpose: local Verilator products and replay images\n"
                                    "when: simulation results no longer needed\n")
+    if args.cpu_only or not (args.bar or args.trace):
+        cpu_sim(args.verilator, out)
+        if args.cpu_only:
+            return
     cmd = [args.verilator, "-Wall", "--assert", "--cc", "--exe", "--build", "-j", "2",
            "--Mdir", str(out), "--top-module", TOP, "-CFLAGS", "-std=c++17 -O2",
            *[HERE / name for name in RTL + PLAYER], HERE / "sim" / (TOP + ".sv"),

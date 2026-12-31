@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Stack adapter for the shared x87 arithmetic lanes. FXCH exchanges names,
+// so the pipeline can still return a product to its original physical slot.
+module fes_ia32_float (
+    input logic clk, reset, init,
+    input logic [15:0] initial_control, initial_status,
+    input logic valid, from_mem, to_mem,
+    input fes_ia32_pkg::float_t op,
+    input fes_ia32_pkg::width_t width,
+    input logic [63:0] operand,
+    output logic ready, invalid,
+    output logic [15:0] status,
+    output logic [63:0] stored
+);
+    import fes_ia32_pkg::*;
+    import fes_x87_pkg::*;
+    logic [15:0] control;
+    logic [5:0] exceptions;
+    logic [2:0] flags, top;
+    logic [2:0] names [8];
+    logic [79:0] registers [8];
+    logic [7:0] used, pending;
+    logic comparing;
+    wire [2:0] head = names[top];
+    wire [2:0] other = names[top + op.st];
+    wire [2:0] next_slot = names[top - 3'd1];
+    wire [79:0] first = registers[head];
+    wire [79:0] indexed = registers[other];
+    assign status = {1'b0,flags[2],top,flags[1],1'b0,flags[0],2'b0,exceptions};
+
+    function automatic logic [79:0] extend(input logic [63:0] x,
+                                          input width_t size, input logic integral);
+        logic sign;
+        logic [14:0] exponent;
+        logic [63:0] fraction;
+        logic [5:0] shift;
+        logic [31:0] n;
+        n = size == WORD ? sign_word(x[15:0]) : x[31:0];
+        if (integral) begin
+            sign = n[31];
+            fraction = {sign ? -n : n,32'd0};
+            exponent = 15'd16414;
+        end else if (size == QWORD) begin
+            sign = x[63];
+            fraction = {|x[62:52],x[51:0],11'd0};
+            exponent = &x[62:52] ? 15'h7fff :
+                       15'd15360 + (|x[62:52] ? {4'd0,x[62:52]} : 15'd1);
+        end else begin
+            sign = x[31];
+            fraction = {|x[30:23],x[22:0],40'd0};
+            exponent = &x[30:23] ? 15'h7fff :
+                       15'd16256 + (|x[30:23] ? {7'd0,x[30:23]} : 15'd1);
+        end
+        shift = normalization_shift(fraction);
+        return {sign,|fraction ? exponent - {9'd0,shift} : 15'd0,fraction << shift};
+    endfunction
+
+    // Real stores narrow at the destination precision, independent of PC.
+    logic [79:0] store_value;
+    logic store_double, store_word;
+    logic [15:0] store_control;
+    logic [63:0] fraction;
+    logic [10:0] exponent;
+    logic [52:0] rounded;
+    logic guard_bit, tail_bit, retained, increment;
+    logic signed [16:0] biased_exp;
+    logic [66:0] denormal;
+    always_comb begin
+        biased_exp = $signed({2'd0,store_value[78:64]}) - (store_double ? 17'sd15360 : 17'sd16256);
+        denormal = shr_sticky({store_value[63:0],3'b0},18'd1-{biased_exp[16],biased_exp});
+        exponent = biased_exp <= 0 ? 11'd0 : biased_exp[10:0];
+        fraction = biased_exp <= 0 ? {denormal[66:4],|denormal[3:0]} : store_value[63:0];
+        guard_bit = store_double ? fraction[10] : fraction[39];
+        tail_bit = store_double ? |fraction[9:0] : |fraction[38:0];
+        retained = store_double ? fraction[11] : fraction[40];
+        case (store_control[11:10])
+            0: increment = guard_bit && (tail_bit || retained);
+            1: increment = store_value[79] && (guard_bit || tail_bit);
+            2: increment = !store_value[79] && (guard_bit || tail_bit);
+            3: increment = 0;
+        endcase
+        rounded = {1'b0,store_double ? fraction[62:11] : {29'b0,fraction[62:40]}} + {52'b0,increment};
+        if (store_word) stored = {48'b0,store_control};
+        else if (biased_exp >= (store_double ? 17'sd2047 : 17'sd255)) begin
+            if (store_double) stored = {store_value[79],11'h7ff,is_nan(store_value),51'd0};
+            else stored = {32'd0,store_value[79],8'hff,is_nan(store_value),22'd0};
+        end else if (store_double)
+            stored = {store_value[79],exponent + {10'd0,rounded[52]},rounded[51:0]};
+        else stored = {32'd0,store_value[79],exponent[7:0]+{7'd0,rounded[23]},rounded[22:0]};
+    end
+
+    // FRNDINT in the truncating control-word mode.
+    function automatic logic [79:0] trunc_int(input logic [79:0] x);
+        if (x[78:64] < 15'd16383) return {x[79],79'd0};
+        if (x[78:64] >= 15'd16446) return x;
+        return {x[79:64],x[63:0] & (64'hffffffffffffffff << (6'd62-x[69:64]))};
+    endfunction
+
+    logic req_valid, req_ready, raw_valid, returned;
+    logic [3:0] tag;
+    logic [2:0] operation;
+    logic [79:0] left, right;
+    logic [1:0] precision_mode, round_mode;
+    raw_t raw;
+    result_t response;
+    fes_x87_core #(.SHORT_NORMALIZE(1),.NORMAL_BYPASS(1)) arithmetic (
+        .clk,.reset,.flush(1'b0),.req_valid,.ext_ready(1'b1),.req_ready,
+        .req_op(operation),.req_a(left),.req_b(right),.req_pc(precision_mode),
+        .req_rc(round_mode),.req_slot(tag),.raw_valid,.raw
+    );
+    fes_x87_round rounding (
+        .clk,.reset,.flush(1'b0),.in_valid(raw_valid),.raw,.out_valid(returned),.res(response)
+    );
+
+    wire arithmetic_op = op.op == F_ADD || op.op == F_SUB || op.op == F_MUL ||
+                         op.op == F_DIV || op.op == F_CMP;
+    wire compare = op.op == F_CMP;
+    wire push = op.op == F_LD || op.op == F_ILD || op.op == F_ONE || op.op == F_ZERO;
+    wire exchange = op.op == F_EX;
+    wire need_first = arithmetic_op || exchange || op.op == F_ST || op.op == F_ROUND;
+    wire need_other = !from_mem && (arithmetic_op || exchange || op.op == F_LD);
+    wire [2:0] dest = op.dest_i ? other : head;
+    wire [79:0] memory_value = extend(operand,width,op.op == F_ILD);
+    wire [79:0] source = from_mem ? memory_value : indexed;
+    logic [79:0] load_data;
+    always_comb begin
+        case (op.op)
+            F_ZERO: load_data = 0;
+            F_ONE: load_data = {16'h3fff,64'h8000000000000000};
+            default: load_data = source;
+        endcase
+        invalid = op.op == F_BAD || (need_first && !used[head]) ||
+                  (need_other && !used[other]) || (push && used[next_slot]) ||
+                  (op.op == F_CW && (operand[5:0] != 63 || operand[9:8] == 1)) ||
+                  (op.op == F_ROUND && control[11:10] != 3);
+        ready = 1;
+        if (need_first && !exchange && pending[head]) ready = 0;
+        if (need_other && !exchange && pending[other]) ready = 0;
+        if (push && pending[next_slot]) ready = 0;
+        if (op.op == F_ST && !to_mem && pending[other]) ready = 0;
+        if (arithmetic_op && req_valid && !req_ready) ready = 0;
+        if ((compare || op.op == F_SSW || op.op == F_WAIT) && comparing) ready = 0;
+        if (op.op == F_WAIT && |pending) ready = 0;
+    end
+    wire execute = valid && ready && !invalid;
+    wire issue = execute && arithmetic_op;
+    always_ff @(posedge clk) begin
+        if (reset || init) begin
+            used <= 0;
+            pending <= 0;
+            comparing <= 0;
+            req_valid <= 0;
+            top <= initial_status[13:11];
+            flags <= {initial_status[14],initial_status[10],initial_status[8]};
+            exceptions <= initial_status[5:0];
+            control <= initial_control;
+            for (int i=0; i<8; i++) names[i] <= i[2:0];
+        end else begin
+            if (returned) begin
+                exceptions <= exceptions | response.flags;
+                if (response.slot[3]) begin
+                    flags <= response.cc;
+                    comparing <= 0;
+                end else begin
+                    registers[response.slot[2:0]] <= response.value;
+                    pending[response.slot[2:0]] <= 0;
+                end
+            end
+            if (req_ready) req_valid <= 0;
+            if (issue) begin
+                req_valid <= 1;
+                case (op.op)
+                    F_ADD: operation <= OP_ADD;
+                    F_SUB: operation <= OP_SUB;
+                    F_MUL: operation <= OP_MUL;
+                    F_DIV: operation <= OP_DIV;
+                    default: operation <= OP_CMP;
+                endcase
+                tag <= {compare,dest};
+                if (compare) comparing <= 1;
+                else pending[dest] <= 1;
+                left <= op.reverse && !compare ? source : first;
+                right <= op.reverse && !compare ? first : source;
+                precision_mode <= control[9:8];
+                round_mode <= control[11:10];
+            end
+            if (execute) begin
+                if (push) begin
+                    registers[next_slot] <= load_data;
+                    used[next_slot] <= 1;
+                    top <= top - 1'b1;
+                end
+                if (exchange) begin
+                    names[top] <= other;
+                    names[top+op.st] <= head;
+                end
+                if (op.op == F_CW) control <= operand[15:0];
+                if (op.op == F_ROUND) registers[head] <= trunc_int(first);
+                if (to_mem) begin
+                    store_word <= op.op == F_SCW;
+                    store_double <= width == QWORD;
+                    store_control <= control;
+                    store_value <= first;
+                end else if (op.op == F_ST) begin
+                    registers[other] <= first;
+                    used[other] <= 1;
+                end
+                if (op.pop != 0) begin
+                    used[head] <= 0;
+                    if (op.pop[1]) used[names[top+3'd1]] <= 0;
+                    top <= top + {1'b0,op.pop};
+                end
+            end
+        end
+    end
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!reset && !init && returned) begin
+        if (response.slot[3]) begin assert (comparing); end
+        else assert (pending[response.slot[2:0]]);
+    end
+    // synthesis translate_on
+endmodule

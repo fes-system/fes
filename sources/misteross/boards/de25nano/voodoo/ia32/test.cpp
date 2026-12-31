@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "Vfes_ia32.h"
+#include "verilated.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+using Word = uint32_t;
+using Write = std::pair<Word, Word>;
+using Bytes = std::vector<uint8_t>;
+
+static void check(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+static void test(const Bytes& code, Word fault, const std::vector<Write>& expected = {},
+                 Word flags = 0x202) {
+    constexpr Word entry = 0x10001e;
+    std::vector<Word> ram(1u << 23);
+    check(!code.empty() && code.size() < 65536, "bad fixture");
+    std::copy(code.begin(), code.end(), reinterpret_cast<uint8_t*>(ram.data()) + entry);
+
+    Vfes_ia32 u;
+    u.entry = entry;
+    u.initial_flags = flags;
+    u.initial_control = 0x037f;
+    u.initial_status = 0;
+    for (unsigned i = 0; i < 8; ++i) u.initial_regs[i] = i == 4 ? 0x180000 : 0;
+    u.data_selector = 0x30;
+    u.text_lo = entry;
+    u.text_hi = entry + code.size();
+    u.clock_addr = 0x30004;
+    u.clock_value = 1200;
+    u.bar_status = 0x1234003f;
+
+    size_t posts = 0;
+    unsigned delay = 0, stall = 0, evictions = 0;
+    Word block = 0;
+    bool store = false;
+    std::array<Word, 8> payload{};
+    Write held{};
+    for (unsigned t = 0; t < 100000; ++t) {
+        u.clk = 0;
+        u.reset = t < 4;
+        u.start = t == 5;
+        u.ack = 0;
+        u.bar_ready = 0;
+        u.pause = (t % 23) < 3;
+        u.eval();
+        if (u.fault) {
+            if (u.fault != fault || posts != expected.size())
+                std::fprintf(stderr, "pc=%08x fault %u, %zu posts\n", u.pc, u.fault, posts);
+            check(u.fault == fault && posts == expected.size(), "wrong trap or missing writes");
+            if (!expected.empty()) check(evictions >= 2, "missed split writeback");
+            return;
+        }
+        check(!delay || u.request, "dropped memory request");
+        if (u.request) {
+            if (!delay) {
+                block = u.block;
+                store = u.store;
+                delay = 3 + t % 17;
+                std::copy_n(&u.payload[0], 8, payload.begin());
+            }
+            check(u.block == block && u.store == store, "unstable memory request");
+            if (store)
+                check(std::equal(payload.begin(), payload.end(), &u.payload[0]), "unstable payload");
+            if (!--delay) {
+                if (store) {
+                    ++evictions;
+                    std::copy(payload.begin(), payload.end(), ram.begin() + 8 * block);
+                } else {
+                    std::copy_n(&ram[block * 8], 8, &u.reply[0]);
+                }
+                u.ack = 1;
+                u.eval();
+            }
+        }
+        check(!stall || u.posted, "lost BAR write");
+        if (u.posted) {
+            Write actual{u.bar_addr, u.bar_data};
+            if (!stall) {
+                held = actual;
+                stall = 4;
+            }
+            check(held == actual, "unstable BAR write");
+            if (!--stall) {
+                if (posts == expected.size() || actual != expected[posts])
+                    std::fprintf(stderr, "pc=%08x write %zu addr=%06x data=%08x\n",
+                                 u.pc, posts, actual.first, actual.second);
+                check(posts < expected.size() && actual == expected[posts], "wrong BAR write");
+                ++posts;
+                u.bar_ready = 1;
+                u.eval();
+            }
+        }
+        u.clk = 1;
+        u.eval();
+    }
+    throw std::runtime_error("instruction timeout");
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    check(argc == 2, "missing test program");
+    std::ifstream file(argv[1], std::ios::binary);
+    test(Bytes(std::istreambuf_iterator<char>(file), {}), 2, {
+        {4, 0xffffff81}, {8, 0xbadc81fe}, {12, Word(-51)}, {16, Word(-3)},
+        {20, 0xbadc81fe}, {24, 0x40023}, {28, 0x1234003f}, {32, 1200},
+        {36, 0x3fa11111}, {40, 0x3d088889}, {44, 1}, {48, 0x316},
+        {52, 0x10140}, {0x128, 1}
+    });
+    test({0x90}, 1);                                // fall off executable region
+    test({0x0f,0x0b}, 2);                           // UD2
+    test({0xa3,0x1b,0x00,0x10,0x00}, 3);           // store overlaps first code byte
+    test({0xa3,0x02,0x00,0x03,0x00}, 3);           // store overlaps timer
+    test({0xa1,0xfe,0xff,0xff,0x01}, 3);           // read crosses end of RAM
+    test({0xa3,0x01,0x00,0x00,0xd0}, 4);           // unaligned device
+    test({0xf7,0xf1}, 5);                           // divide by zero
+    test({0xcd,0x31}, 6);                           // unimplemented DPMI service
+    test({0xd8,0xc0}, 7);                           // x87 underflow
+    test({0x90}, 9, {}, 0x602);                     // DF unsupported
+    std::puts("PASS flat IA-32 integer, x87, stack, split cache, BAR, timer, CD and traps");
+}

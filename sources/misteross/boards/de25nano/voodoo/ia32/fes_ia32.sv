@@ -1,0 +1,442 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Native IA-32 application processor for a flat DPMI address space.
+// Start loads an architectural checkpoint with an empty x87 stack.
+// The only device cycles are SST-1 BAR0, the supplied timer word and
+// the limited INT 31h service. All other accesses stay inside guest RAM.
+module fes_ia32 (
+    input logic clk, reset, start,
+    input logic [31:0] entry, initial_flags,
+    input logic [255:0] initial_regs,
+    input logic [15:0] initial_control, initial_status, data_selector,
+    input logic [24:0] text_lo, text_hi, clock_addr,
+    input logic [31:0] clock_value,
+    input logic pause,
+    output logic request, store,
+    output logic [19:0] block,
+    output logic [255:0] payload,
+    input logic ack,
+    input logic [255:0] reply,
+    output logic posted,
+    output logic [23:0] bar_addr,
+    output logic [31:0] bar_data,
+    input logic bar_ready,
+    input logic [31:0] bar_status,
+    output logic [31:0] pc,
+    output logic [7:0] fault,
+    output logic running, retire, fetched, memory_miss, waiting_fp, waiting_bus,
+    output logic [255:0] debug_regs,
+    output logic [31:0] debug_flags
+);
+    import fes_ia32_pkg::*;
+    typedef enum logic [4:0] {
+        OFF, SWEEP, LAUNCH, ISSUE, FIRST, MORE, DECODE, INSTALL,
+        LOAD, EXECUTE, WRITE, POST, CAPTURE_FP, SAVE_FP, PRODUCT, MUL_WAIT,
+        DIVIDE, SERVICE, FAIL
+    } state_t;
+    state_t state, next;
+    logic [11:0] sweep_index;
+    logic [31:0] gpr [8];
+    wire [31:0] eax = gpr[0], ecx = gpr[1], edx = gpr[2];
+    wire [31:0] esp = gpr[4], ebp = gpr[5], esi = gpr[6], edi = gpr[7];
+    logic [15:0] es, ds;
+    logic [5:0] flags;
+    logic interrupts;
+    wire condition;
+    logic [31:0] target, successor, branch_addr;
+    logic valid, jump, fetch_miss, decoded;
+    decoded_t u, entry_op;
+    assign condition = branch(u.cc,flags[5],flags[4],flags[3],flags[1],flags[0]);
+    assign running = state != OFF && state != SWEEP && state != LAUNCH && state != FAIL;
+    assign fetched = state == DECODE;
+    assign waiting_bus = request;
+    for (genvar n=0; n<8; n++) begin : g_debug
+        assign debug_regs[32*n +: 32] = gpr[n];
+    end
+    assign debug_flags = {20'd0,flags[5],1'b0,interrupts,1'b0,flags[4:3],1'b0,
+                          flags[2],1'b0,flags[1],1'b1,flags[0]};
+
+    fes_ia32_fetch fetch (
+        .clk,.reset,.sweep(state == SWEEP),.sweep_index,
+        .jump,.accept(retire),.target,.valid,.pc,.successor,.insn(u),
+        .miss(fetch_miss),.fill(decoded && state == INSTALL),.decoded(entry_op)
+    );
+    logic [255:0] line, code_line;
+    wire [351:0] window = {line[95:0],code_line};
+    logic [95:0] bytes;
+    fes_ia32_decode decoder (
+        .clk,.reset,.start(state == DECODE),.bytes,.done(decoded),.result(entry_op)
+    );
+    logic cache_start, cache_write, cache_done;
+    logic [31:0] address;
+    logic [63:0] wdata, rdata, loaded, store_data;
+    width_t size;
+    logic [7:0] error;
+    fes_ia32_cache cache (
+        .clk,.reset,.sweep(state == SWEEP),.sweep_index,
+        .start(cache_start && error == 0),.write(cache_write),.width(size),
+        .address(address[24:0]),.wdata,.done(cache_done),.missed(memory_miss),
+        .rdata,.line,.request,.store,.block,.payload,.ack,.reply
+    );
+
+    wire [31:0] base = u.use_base ? gpr[u.base] : 0;
+    wire [31:0] index = u.use_index ? gpr[u.index] << u.scale : 0;
+    wire [31:0] ea = base + index + u.disp;
+    function automatic logic [31:0] value(input logic [2:0] id, input width_t size_code);
+        logic [31:0] v;
+        v = gpr[size_code == BYTE ? {1'b0,id[1:0]} : id];
+        if (size_code == BYTE && id[2]) return {24'd0,v[15:8]};
+        return narrow(v,size_code);
+    endfunction
+    wire [31:0] left = u.dst_mem ? loaded[31:0] : value(u.rd,u.width);
+    wire [31:0] right = u.immediate ? u.literal :
+                        u.src_mem ? narrow(loaded[31:0],u.width) : value(u.rs,u.width);
+    wire [31:0] dest = u.immediate ? successor + u.literal : right;
+    logic [31:0] alu_out;
+    logic [5:0] alu_flags;
+    fes_ia32_alu alu (
+        .op(u.op),.width(u.width),.lhs(left),.rhs(right),.shrd_count(u.literal[4:0]),
+        .flags,.result(alu_out),.next_flags(alu_flags)
+    );
+
+    logic signed [31:0] mul_a, mul_b;
+    logic signed [63:0] product;
+    logic div_start, div_done, div_bad, div_busy;
+    logic [31:0] quotient, remainder;
+    pcp5_divide divide (
+        .clk,.reset,.start(div_start),.signed_op(u.op == IDIV),.width(2'd2),
+        .dividend({edx,eax}),.divisor(right),.busy(div_busy),.done(div_done),
+        .fault(div_bad),.quotient,.remainder
+    );
+
+    wire float_t fp = float_t'(u.literal[$bits(float_t)-1:0]);
+    logic fp_valid, fp_ready, fp_invalid;
+    logic [15:0] fp_status;
+    logic [63:0] fp_store;
+    assign waiting_fp = fp_valid && !fp_ready;
+    fes_ia32_float fpu (
+        .clk,.reset,.init(start),.initial_status,.initial_control,
+        .valid(fp_valid),.from_mem(u.src_mem),.to_mem(u.dst_mem),.op(fp),
+        .width(u.width),.operand(loaded),.ready(fp_ready),.invalid(fp_invalid),
+        .stored(fp_store),.status(fp_status)
+    );
+    logic svc_start, svc_req, svc_write, svc_done, svc_fault;
+    logic [31:0] svc_addr, svc_data;
+    width_t svc_width;
+    fes_ia32_cd cd (
+        .clk,.reset,.start(svc_start),.edi,.request(svc_req),.write(svc_write),
+        .address(svc_addr),.data(svc_data),.width(svc_width),
+        .ack(cache_done),.value(rdata[31:0]),.done(svc_done),.fault(svc_fault)
+    );
+
+    wire stack_read = u.op == RET || u.op == POP || u.op == LEAVE || u.op == POP_SEG;
+    wire explicit_read = u.src_mem || (u.dst_mem && u.op != MOV && u.op != SREG &&
+                         u.op != FLOAT && u.op != POP && u.op != SETCC);
+    wire read_operand = explicit_read || stack_read || u.op == MOVS;
+    wire string_op = u.op == MOVS || u.op == STOS;
+    wire [31:0] segment = {16'd0,u.rs == 0 ? es : u.rs == 2 ? data_selector : ds};
+    function automatic logic [31:0] move_value(input operation_t op, input width_t sz,
+                                                input logic [31:0] x);
+        if (op == MOVSX) return sz == BYTE ? sign_byte(x[7:0]) : sign_word(x[15:0]);
+        return narrow(x,sz);
+    endfunction
+    logic write_reg, set_flags, load_seg;
+    logic [2:0] dst;
+    width_t out_width;
+    logic [31:0] result;
+    logic [5:0] new_flags;
+    logic [15:0] segment_value;
+    wire [31:0] reg_mask = out_width == BYTE ? (dst[2] ? 32'hff00 : 32'hff) :
+                           out_width == WORD ? 32'hffff : 32'hffffffff;
+    wire [2:0] reg_number = out_width == BYTE ? {1'b0,dst[1:0]} : dst;
+    wire [31:0] shifted_result = out_width == BYTE && dst[2] ? result << 8 : result;
+    wire [31:0] string_step = 32'd1 << u.width;
+    wire execute = (state == ISSUE && valid && !pause) || state == EXECUTE;
+    assign posted = state == POST;
+
+    logic read_device;
+    logic [31:0] device_word;
+    wire [63:0] fetched_word = read_device ? {32'd0,device_word} : rdata;
+    wire moving = u.op == MOV || u.op == MOVSX || u.op == MOVZX;
+    logic do_store, read_data, advance_string;
+    wire executable = pc[31:25] == 0 && pc[24:0] >= text_lo && pc[24:0] < text_hi;
+    wire valid_instruction = executable && |u.len && successor <= {7'd0,text_hi};
+    wire [31:0] past = address + (32'd1 << size);
+    wire device = address[31:24] == 8'hd0;
+    wire timer = address == {7'd0,clock_addr};
+
+    always_comb begin
+        next = state;
+        read_data = 0;
+        cache_start = 0;
+        cache_write = 0;
+        do_store = 0;
+        size = u.width;
+        address = ea;
+        wdata = {32'd0,right};
+        retire = 0;
+        jump = 0;
+        target = dest;
+        error = 0;
+        fp_valid = 0;
+        div_start = 0;
+        svc_start = 0;
+        write_reg = 0;
+        dst = u.rd;
+        result = right;
+        out_width = u.op == MOVSX || u.op == MOVZX ? (u.word_dest ? WORD : DWORD) : u.width;
+        set_flags = 0;
+        new_flags = alu_flags;
+        advance_string = 0;
+        load_seg = 0;
+        segment_value = right[15:0];
+
+        case (state)
+            OFF: if (start) begin
+                next = SWEEP;
+                if ((initial_flags & 32'hfffff528) != 0 || !initial_flags[1] ||
+                    initial_control[5:0] != 63 || initial_control[9:8] == 1) error = 9;
+            end
+            SWEEP: if (&sweep_index) next = LAUNCH;
+            LAUNCH: begin jump = 1; target = entry; next = ISSUE; end
+            ISSUE: if (fetch_miss && !pause) begin
+                if (!executable) error = 1;
+                address = {pc[31:5],5'd0};
+                size = DWORD;
+                cache_start = 1;
+                next = FIRST;
+            end
+            FIRST: if (cache_done) next = pc[4:0] > 20 ? MORE : DECODE;
+            MORE: begin
+                address = {pc[31:5],5'd0} + 32;
+                size = DWORD;
+                cache_start = 1;
+                next = INSTALL;
+            end
+            DECODE: next = INSTALL;
+            INSTALL: if (cache_done) next = DECODE;
+                else if (decoded) next = ISSUE;
+            LOAD: if (cache_done || read_device) begin
+                next = EXECUTE;
+                if (moving) begin
+                    result = move_value(u.op,u.width,fetched_word[31:0]);
+                    write_reg = 1;
+                    retire = 1;
+                end else if (u.op == RET) begin
+                    retire = 1; jump = 1; target = fetched_word[31:0];
+                end else if (u.op == POP && !u.dst_mem || u.op == LEAVE) begin
+                    result = fetched_word[31:0];
+                    dst = u.op == LEAVE ? 3'd5 : u.rd;
+                    write_reg = 1;
+                    retire = 1;
+                end else if (u.op == POP_SEG) begin
+                    load_seg = 1;
+                    segment_value = fetched_word[15:0];
+                    retire = 1;
+                end
+            end
+            CAPTURE_FP: next = SAVE_FP;
+            SAVE_FP: begin wdata = store_data; do_store = 1; end
+            WRITE,POST: if (state == POST ? bar_ready : cache_done) begin
+                retire = 1;
+                if (u.op == CALL) begin jump = 1; target = branch_addr; end
+                if (string_op) begin
+                    advance_string = 1;
+                    if (u.repeat_string && ecx != 1) begin retire = 0; next = ISSUE; end
+                end
+                if (u.op == ADD || u.op == ORR || u.op == ADC || u.op == SBB ||
+                    u.op == ANDD || u.op == SUB || u.op == XORR || u.op == NEG ||
+                    u.op == INC || u.op == DEC) set_flags = 1;
+            end
+            PRODUCT: next = MUL_WAIT;
+            MUL_WAIT: begin
+                result = product[31:0]; write_reg = 1; retire = 1;
+                set_flags = 1; new_flags = flags;
+                new_flags[5] = product[63:32] != {32{product[31]}};
+                new_flags[0] = new_flags[5];
+            end
+            DIVIDE: if (div_done) begin
+                if (div_bad) error = 5;
+                else retire = 1;
+            end
+            SERVICE: begin
+                cache_start = svc_req;
+                address = svc_addr; wdata = {32'b0,svc_data};
+                size = svc_width; cache_write = svc_write;
+                if (svc_fault) error = 6;
+                if (svc_done) begin
+                    new_flags = flags; new_flags[0] = 0; set_flags = 1;
+                    retire = 1;
+                end
+            end
+            default: ;
+        endcase
+
+        if (execute) begin
+            if (!valid_instruction || u.op == ILLEGAL) error = 2;
+            else if (string_op && u.repeat_string && ecx == 0) retire = 1;
+            else if (state == ISSUE && read_operand) begin
+                if (stack_read) address = u.op == LEAVE ? ebp : esp;
+                if (u.op == MOVS) address = esi;
+                read_data = 1;
+                next = LOAD;
+            end else case (u.op)
+                NOP, CLI, STI, CLD: retire = 1;
+                MOV, MOVZX, MOVSX, LEA, SETCC, SREG, CWDE: begin
+                    case (u.op)
+                        LEA: result = ea;
+                        SETCC: result = {31'd0,condition};
+                        SREG: result = segment;
+                        CWDE: begin dst = 0; result = sign_word(eax[15:0]); end
+                        default: result = move_value(u.op,u.width,right);
+                    endcase
+                    if (u.dst_mem) begin do_store = 1; wdata = {32'd0,result}; end
+                    else begin write_reg = 1; retire = 1; end
+                end
+                XCHG: begin write_reg = 1; retire = 1; end
+                ADD, ORR, ADC, SBB, ANDD, SUB, XORR, CMP, TEST, INC, DEC, NEG, INV,
+                SHL, SHR, SAR, SHRD: begin
+                    result = alu_out;
+                    if (u.dst_mem && u.op != CMP && u.op != TEST) begin
+                        wdata = {32'd0,alu_out};
+                        do_store = 1;
+                    end else begin
+                        set_flags = 1;
+                        write_reg = u.op != CMP && u.op != TEST;
+                        retire = 1;
+                    end
+                end
+                IMUL, IMUL3: next = PRODUCT;
+                DIV, IDIV: begin div_start = 1; next = DIVIDE; end
+                JCC, JMP: begin jump = u.op == JMP || condition; retire = 1; end
+                CALL, PUSH, PUSH_SEG: begin
+                    do_store = 1;
+                    address = esp - 4;
+                    if (u.op == CALL) wdata = {32'd0,successor};
+                    if (u.op == PUSH_SEG) wdata = {32'd0,segment};
+                end
+                POP: begin
+                    // A memory destination evaluates ESP after increment.
+                    if (u.use_base && u.base == 4) address = ea + 4;
+                    do_store = 1; wdata = loaded;
+                end
+                LSEG: begin load_seg = 1; retire = 1; end
+                SAHF: begin
+                    new_flags = {flags[5],eax[15:14],eax[12],eax[10],eax[8]};
+                    set_flags = 1; retire = 1;
+                end
+                MOVS, STOS: begin
+                    do_store = 1;
+                    address = edi;
+                    wdata = u.op == STOS ? {32'd0,eax} : loaded;
+                end
+                FLOAT: begin
+                    fp_valid = 1;
+                    if (fp_invalid) error = 7;
+                    else if (fp_ready) begin
+                        if (fp.op == F_SSW) begin
+                            dst = 0; result = {16'd0,fp_status}; out_width = WORD; write_reg = 1;
+                        end
+                        if (u.dst_mem) next = CAPTURE_FP;
+                        else retire = 1;
+                    end
+                end
+                INT31: if (eax[15:0] == 16'h0300 && gpr[3][7:0] == 8'h2f && ecx[15:0] == 0) begin
+                    svc_start = 1;
+                    next = SERVICE;
+                end else error = 6;
+                default: error = 2;
+            endcase
+        end
+        if (load_seg && segment_value != 0 && segment_value != data_selector) error = 8;
+        if (do_store) begin
+            cache_start = !device;
+            cache_write = 1;
+            if (device && (address[1:0] != 0 || size != DWORD)) error = 4;
+            next = device ? POST : WRITE;
+        end
+        if (read_data) begin
+            cache_start = !device && !timer;
+            if (device && (address[23:0] != 0 || size != DWORD)) error = 4;
+            if (timer && size != DWORD) error = 4;
+        end
+        if (cache_start && (address[31:25] != 0 || past > 32'h02000000 ||
+            (cache_write && ((address[24:0] < text_hi && past > {7'b0,text_lo}) ||
+                             (address < {7'd0,clock_addr}+4 && past > {7'd0,clock_addr}))))) error = 3;
+        if (retire) next = ISSUE;
+        if (error != 0) begin
+            retire = 0;
+            jump = 0;
+            next = FAIL;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            state <= OFF;
+            fault <= 0;
+            sweep_index <= 0;
+            read_device <= 0;
+        end else begin
+            state <= next;
+            if (state == SWEEP) sweep_index <= sweep_index + 1'b1;
+            if (error != 0) fault <= error;
+            read_device <= read_data && (device || timer);
+            device_word <= device ? bar_status : clock_value;
+        end
+        if (cache_done && state == FIRST) begin
+            code_line <= line;
+            bytes <= 96'(line >> {pc[4:0],3'b0});
+        end
+        if (cache_done && state == INSTALL) bytes <= 96'(window >> {pc[4:0],3'b0});
+        if (state == LOAD && (cache_done || read_device)) loaded <= fetched_word;
+        if (state == CAPTURE_FP) store_data <= fp_store;
+        if (do_store) begin
+            bar_data <= wdata[31:0]; bar_addr <= address[23:0];
+            branch_addr <= dest;
+        end
+        mul_a <= $signed(u.op == IMUL3 ? right : left);
+        mul_b <= $signed(u.op == IMUL3 ? u.literal : right);
+        product <= mul_a * mul_b;
+
+        if (start) begin
+            for (int i=0; i<8; i++) gpr[i] <= initial_regs[32*i +: 32];
+            flags <= {initial_flags[11],initial_flags[7:6],initial_flags[4],initial_flags[2],initial_flags[0]};
+            interrupts <= initial_flags[9];
+            es <= data_selector;
+            ds <= data_selector;
+        end else if (!reset && error == 0) begin
+            if (retire) begin
+                if (set_flags) flags <= new_flags;
+                if (u.op == CLI || u.op == STI) interrupts <= u.op == STI;
+                if (load_seg) begin
+                    if ((u.op == LSEG ? u.rd : u.rs) == 0) es <= segment_value;
+                    else ds <= segment_value;
+                end
+                case (u.op)
+                    CALL,PUSH,PUSH_SEG: gpr[4] <= esp - 4;
+                    POP,POP_SEG: gpr[4] <= esp + 4;
+                    LEAVE: gpr[4] <= ebp + 4;
+                    RET: gpr[4] <= esp + 4 + u.literal;
+                    DIV, IDIV: begin gpr[0] <= quotient; gpr[2] <= remainder; end
+                    XCHG: gpr[u.rs] <= left;
+                    default: ;
+                endcase
+                if (write_reg)
+                    gpr[reg_number] <= (gpr[reg_number] & ~reg_mask) | (shifted_result & reg_mask);
+            end
+            if (advance_string) begin
+                if (u.repeat_string) gpr[1] <= ecx - 1;
+                if (u.op == MOVS) gpr[6] <= esi + string_step;
+                gpr[7] <= edi + string_step;
+            end
+        end
+    end
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!reset) begin
+        if (start) assert (state == OFF);
+        if (div_start) assert (!div_busy);
+        if (retire) assert (valid && valid_instruction);
+        if (posted) assert (bar_addr[1:0] == 0);
+    end
+    // synthesis translate_on
+endmodule
