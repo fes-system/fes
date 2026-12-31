@@ -1498,6 +1498,69 @@ class De25PoolQueueTests(unittest.TestCase):
                     self.assertTrue(pool._board_reserved_by_earlier("TRWU8J8G", "002", tickets, "TRWU8J8G"))
                     self.assertFalse(pool._board_reserved_by_earlier("TRWU8CBL", "002", tickets, "TRWU8J8G"))
 
+    def test_joined_kit_with_verified_usb_serial_binding_serves_needs_serial(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sdir, ldir, bdir, by_id = root / "status", root / "locks", root / "base", root / "by-id"
+            for d in (sdir, ldir, bdir, by_id):
+                d.mkdir(parents=True)
+            (sdir / "de25-TRWU8J8G-STATUS.md").write_text("\n## KIT D25 FREE (baseline verified)\n")
+            (sdir / "joined-de25-NETDDEE96-STATUS.md").write_text("\n## KIT D25 FREE (baseline verified)\n")
+            (sdir / "joined-de25-NET254461-STATUS.md").write_text("\n## KIT D25 FREE (baseline verified)\n")
+            j8g_uart = by_id / "usb-TERASIC_DE25-Nano_TRWU8J8G-if02-port0"
+            e96_uart = by_id / "usb-TERASIC_DE25-Nano_TRWJP4P7-if02-port0"
+            j8g_uart.write_text("")
+            e96_uart.write_text("")
+            (bdir / "current-restore-de25-NETDDEE96.json").write_text(json.dumps({
+                "serial": "NETDDEE96",
+                "usb_serial": "TRWJP4P7",
+                "uart_dev": str(e96_uart),
+                "joined": {"mac": "02:00:00:dd:ee:96"},
+            }))
+            (bdir / "current-restore-de25-NET254461.json").write_text(json.dumps({
+                "serial": "NET254461",
+                "joined": {"mac": "02:00:00:25:44:61"},
+            }))
+
+            env = {
+                "DE25_KIT_STATUS_DIR": str(sdir),
+                "DE25_LOCKS_DIR": str(ldir),
+                "DE25_BASELINES_DIR": str(bdir),
+                "DE25_SERIAL_BY_ID_DIR": str(by_id),
+                "DE25_HDMI_SWITCH": "TRWU8J8G",
+            }
+            with patch.dict(os.environ, env, clear=False):
+                self.assertTrue(pool.has_serial_console("TRWU8J8G"))
+                self.assertTrue(pool.has_serial_console("NETDDEE96"))
+                self.assertFalse(pool.has_serial_console("NET254461"))
+                self.assertIn("serial", pool.board_capabilities("NETDDEE96"))
+                self.assertNotIn("serial", pool.board_capabilities("NET254461"))
+                self.assertEqual(
+                    pool.eligible_boards(False, "TRWU8J8G", joined_kits=True, needs_serial=True),
+                    ("NETDDEE96", "TRWU8J8G"),
+                )
+                self.assertEqual(
+                    pool.eligible_boards(False, "TRWU8J8G", joined_kits=False, needs_serial=True),
+                    ("TRWU8J8G",),
+                )
+                picked = root / "picked-env"
+                with patch.object(pool, "_keep_out", return_value=""):
+                    rc = pool.main([
+                        "--needs-video", "no", "--needs-serial", "--joined-kits", "--quiet", "--run", "--",
+                        sys.executable, "-c",
+                        f"import os, pathlib; pathlib.Path({str(picked)!r}).write_text(os.environ['DE25_SERIAL'] + '|' + os.environ.get('DE25_UART_DEV', ''))",
+                    ])
+                self.assertEqual(rc, 0)
+                self.assertEqual(picked.read_text(), f"NETDDEE96|{e96_uart}")
+
+                # If the bound USB-serial symlink disappears, the joined kit loses serial capability.
+                e96_uart.unlink()
+                self.assertFalse(pool.has_serial_console("NETDDEE96"))
+                self.assertEqual(
+                    pool.eligible_boards(False, "TRWU8J8G", joined_kits=True, needs_serial=True),
+                    ("TRWU8J8G",),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

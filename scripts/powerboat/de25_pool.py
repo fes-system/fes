@@ -141,11 +141,36 @@ def serial_device_path(serial: str, by_id_dir: str | os.PathLike | None = None) 
     return serial_by_id_dir(by_id_dir) / f"usb-TERASIC_DE25-Nano_{serial}-if02-port0"
 
 
+_SERIAL_BY_ID_RE = re.compile(r"^usb-TERASIC_DE25-Nano_([A-Za-z0-9]+)-if02-port0$")
+
+
+def _baseline_serial_binding(path: str) -> tuple[str, str]:
+    """Return (usb_serial, uart_dev) recorded in a kit baseline JSON, or ('', '')."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    raw_usb = str(data.get("usb_serial") or "").strip()
+    raw_dev = str(data.get("uart_dev") or "").strip()
+    if raw_dev:
+        if not raw_usb:
+            match = _SERIAL_BY_ID_RE.match(Path(raw_dev).name)
+            if match:
+                raw_usb = match.group(1)
+        return raw_usb, raw_dev
+    if raw_usb and re.fullmatch(r"[A-Za-z0-9]{4,32}", raw_usb):
+        return raw_usb, str(serial_device_path(raw_usb))
+    return "", ""
+
+
 def has_serial_console(name: str, boards: Mapping[str, dict] | None = None) -> bool:
     """Return True if board ``name`` has a local USB-serial console on this host."""
     active = boards if boards is not None else _boards()
     board = active.get(name, {})
-    if board.get("joined"):
+    joined_uart_dev = str(board.get("uart_dev") or "").strip()
+    if board.get("joined") and not joined_uart_dev:
         return False
     short = _short_for(name, active)
     kit_id = str(board.get("kit_id") or f"de25-{short.lower()}")
@@ -161,6 +186,8 @@ def has_serial_console(name: str, boards: Mapping[str, dict] | None = None) -> b
     if "serial" in (board.get("capabilities") or ()):
         return True
     try:
+        if joined_uart_dev:
+            return Path(joined_uart_dev).exists()
         return serial_device_path(name).exists()
     except OSError:
         return False
@@ -225,10 +252,13 @@ def _build_board(serial: str, status_dir: Path,
     kit_id = f"de25-{short.lower()}"
     resolved_ldir = ldir if ldir is not None else locks_dir()
     restore_baseline = _restore_baseline_path(serial, bdir if bdir is not None else baselines_dir())
+    usb_serial, uart_dev = _baseline_serial_binding(restore_baseline) if joined else ("", "")
     return {
         "kit_id": kit_id,
         "short": short,
         "serial": serial,
+        "usb_serial": usb_serial,
+        "uart_dev": uart_dev,
         "joined": {"mac": _joined_mac(restore_baseline)} if joined else None,
         "capture_capable": not joined and _capture_capable_for(serial, short, kit_id),
         "capabilities": frozenset({"ssh", "network_video"}),  # hdmi_capture and serial are dynamic: see board_capabilities()
@@ -484,7 +514,7 @@ def eligible_boards(needs_video: bool | str | None = None, switch: str | None = 
         needed.add("network_video")
     if needs_serial:
         needed.add("serial")
-    allow_joined = joined_kits and mode != "hdmi" and not needs_serial
+    allow_joined = joined_kits and mode != "hdmi"
     names = [
         n for n in active
         if (not active[n].get("joined") or allow_joined)
@@ -1972,6 +2002,8 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
         })
         if owner:
             env["DE25_POOL_OWNER"] = owner
+        if board.get("uart_dev"):
+            env["DE25_UART_DEV"] = str(board["uart_dev"])
         print(json.dumps({
             "selected": name,
             "needs_video": needs_video,

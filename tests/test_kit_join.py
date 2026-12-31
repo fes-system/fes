@@ -285,6 +285,43 @@ class KitJoinTest(unittest.TestCase):
         self.set_up_again()
         self.assertIn("joined the pool", self.join())
 
+    def test_preserves_and_validates_usb_serial_binding(self) -> None:
+        by_id = self.root / "by-id"
+        by_id.mkdir()
+        uart_dev = by_id / "usb-TERASIC_DE25-Nano_TRWJP4P7-if02-port0"
+        uart_dev.write_text("")
+        with patch.dict(os.environ, {"DE25_SERIAL_BY_ID_DIR": str(by_id)}):
+            (self.root / "answer").write_text(self.kit.output())
+            (self.root / "dev-mode.json").write_text(json.dumps(self.kit.mode))
+            (self.root / "mac").write_text(self.kit.mac + "\n")
+            self.assertEqual(
+                kit_join.join(TARGET, "192.0.2.46", kit_join._records(), {TARGET: "192.0.2.46"}, usb_serial="TRWJP4P7"),
+                "joined the pool",
+            )
+            record = json.loads(self.record_file.read_text())
+            self.assertEqual(record["usb_serial"], "TRWJP4P7")
+            self.assertEqual(record["uart_dev"], str(uart_dev))
+            self.assertEqual(record["capabilities"], ["ssh", "serial"])
+
+            # A subsequent daemon refresh preserves the verified serial binding.
+            self.kit.boot = "boot-2"
+            (self.root / "answer").write_text(self.kit.output())
+            kit_join.run({TARGET: "192.0.2.46"})
+            refreshed = json.loads(self.record_file.read_text())
+            self.assertEqual(refreshed["usb_serial"], "TRWJP4P7")
+            self.assertEqual(refreshed["uart_dev"], str(uart_dev))
+            self.assertEqual(refreshed["capabilities"], ["ssh", "serial"])
+
+            # Colliding with another kit's bound serial or a missing device is refused.
+            with self.assertRaises(kit_join.Unusable):
+                kit_join._validate_serial_binding(
+                    "NETDDEE96", "other-target", kit_join._records(), pool.discover_boards(), usb_serial="TRWJP4P7"
+                )
+            with self.assertRaises(kit_join.Unusable):
+                kit_join._validate_serial_binding(
+                    "NETDDEE96", "other-target", kit_join._records(), pool.discover_boards(), usb_serial="TRWMISSING"
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
