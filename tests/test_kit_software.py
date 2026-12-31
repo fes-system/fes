@@ -466,6 +466,16 @@ class SoftwareWorkflowTests(unittest.TestCase):
         for driver, digest in [(self.DRIVER, 'c' * 64), (None, None), (None, '$(bad)')]:
             with self.assertRaises(ValueError):
                 kit.runtime_script('b' * 40, driver, 'de25-nano', digest)
+        coh_script = kit.runtime_script(
+            'b' * 40, None, 'de25-nano', 'c' * 64,
+            coherent_driver={'kernel_release': '6.12.11-fes-de25-owner'})
+        subprocess.run(['sh', '-n'], input=coh_script, text=True, check=True)
+        self.assertIn('/work/scripts/build-fes-de25-coherent.sh', coh_script)
+        self.assertLess(coh_script.index('build-fes-de25-coherent.sh'), coh_script.index('relocate-sdk.sh'))
+        self.assertNotIn('fes-window', coh_script)
+        with self.assertRaises(ValueError):
+            kit.runtime_script('b' * 40, None, 'de25-nano', 'c' * 64,
+                               coherent_driver={'kernel_release': '$(bad)'})
 
     DRIVER = {'kernel_release': '5.15.1-MiSTer'}
 

@@ -1412,8 +1412,7 @@ module pcp5_uv #(
                 x_writes <= last.writes;
             end
             for (int i = 0; i < TRANSIT; i++) begin
-                if (kill) t_valid[i] <= 0;
-                else if (accept[i]) begin
+                if (accept[i]) begin
                     if (i == 0) begin
                         t_valid[i] <= enter;
                         t[i] <= head;
@@ -1433,6 +1432,9 @@ module pcp5_uv #(
                     t[i].stale <= stale_now[i] || (t[i].stale && !sending[i]);
                     if (sending[i]) t_unsent[i] <= 0;
                 end
+                // Nothing reads a stage that is not valid, so whether the
+                // packets are dropped does not hold up what they load.
+                if (kill) t_valid[i] <= 0;
             end
             if (enter) begin
                 if (!control && !mispredict && !refetch) pc <= nextpc;

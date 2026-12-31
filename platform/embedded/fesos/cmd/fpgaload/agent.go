@@ -17,9 +17,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
+	"github.com/fes-system/fes/platform/de25runtime/adv7513"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
-	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
+	"github.com/fes-system/fes/platform/de25runtime/audiotap"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
@@ -28,7 +28,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/ota"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"

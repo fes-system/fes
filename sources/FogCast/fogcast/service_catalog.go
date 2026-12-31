@@ -103,6 +103,7 @@ func (s *Service) scanNow(ctx context.Context, scope libraryScanScope) (catalog.
 	s.scanMu.Unlock()
 	defer s.endScanRound()
 	report, err := s.scanRoots(ctx, round, scope, nil)
+	s.planScanRetriesAfter(report, err)
 	if err != nil {
 		if ctx.Err() != nil {
 			return catalog.ScanReport{}, ctx.Err()
@@ -158,6 +159,8 @@ func (s *Service) reconcileFolderWatchLocked(ctx context.Context) (catalog.ScanR
 	report, err := s.scanner.Scan(round, roots)
 	if err != nil && round.Err() != nil && ctx.Err() == nil {
 		// A folder the player changed goes first; the next poll reads these.
+		// What it read by now is saved.
+		s.libraryChanged()
 		return report, nil
 	}
 	if err != nil {

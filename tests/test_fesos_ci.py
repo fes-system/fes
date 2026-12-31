@@ -160,10 +160,13 @@ class TamagoCIRunnerTests(unittest.TestCase):
             result = fesos_ci.run_host_vet(ROOT, host_go='go')
 
         self.assertEqual(result['step'], 'host-go-vet')
-        self.assertEqual(seen[0][0], 'host-go-vet')
+        self.assertEqual([item[0] for item in seen], ['de25runtime-go-vet', 'host-go-vet'])
         self.assertEqual(seen[0][1], ['go', 'vet', './...'])
-        self.assertEqual(seen[0][2], ROOT / 'platform/embedded/fesos')
+        self.assertEqual(seen[0][2], ROOT / 'platform/de25runtime')
         self.assertEqual(seen[0][3]['GOWORK'], 'off')
+        self.assertEqual(seen[1][1], ['go', 'vet', './...'])
+        self.assertEqual(seen[1][2], ROOT / 'platform/embedded/fesos')
+        self.assertEqual(seen[1][3]['GOWORK'], 'off')
 
     def test_default_qemu_programs_cover_all_standalone_suites(self):
         for expected in ('probe', 'mapcheck', 'smp', 'fabric', 'keyboard', 'display',

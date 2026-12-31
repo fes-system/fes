@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 )
 
 func normalizeCatalogRoots(raw []catalog.Root) ([]catalog.Root, error) {

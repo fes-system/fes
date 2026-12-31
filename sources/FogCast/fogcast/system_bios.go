@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -55,6 +57,13 @@ func (s *Service) systemBIOSDir(system protocol.System, configured string) strin
 	if configured != "" {
 		return configured
 	}
+	dir, _ := s.findSystemBIOSDir(system)
+	return dir
+}
+
+// findSystemBIOSDir is systemBIOSDir without a setting, and whether that
+// folder holds every required part.
+func (s *Service) findSystemBIOSDir(system protocol.System) (string, bool) {
 	spec, _ := protocol.SystemBIOSFor(system)
 	folders := s.SystemBIOSFolders(system)
 	for _, dir := range append(slices.Clone(folders), s.sharedBIOSRoots()...) {
@@ -66,13 +75,45 @@ func (s *Service) systemBIOSDir(system protocol.System, configured string) strin
 			}
 		}
 		if complete {
-			return dir
+			return dir, true
 		}
 	}
 	if len(folders) > 0 {
-		return folders[0]
+		return folders[0], false
 	}
-	return ""
+	return "", false
+}
+
+// awaitSystemBIOS is called before a launch looks for system's BIOS: when a
+// required part is neither set nor found, and a network share is still being
+// read, it waits for that (awaitShareBIOS), so a BIOS that is there is not
+// called missing. Optional parts are not waited for.
+func (s *Service) awaitSystemBIOS(ctx context.Context, system protocol.System) {
+	found := true
+	switch system {
+	case protocol.NeoGeoPlatform:
+		found = s.neoGeoBIOS != "" || s.hasSystemBIOSDir(system)
+	case protocol.N64Platform:
+		found = s.n64Boot != "" || s.hasSystemBIOSDir(system)
+	case protocol.NDSPlatform:
+		found = s.ndsSystemDir != "" || s.hasSystemBIOSDir(system)
+	case protocol.PsxPlatform:
+		found = s.psxBIOSFile() != ""
+	case protocol.MegaCDPlatform:
+		found = s.megaCDBIOSFile() != ""
+	case protocol.PceCDPlatform:
+		found = s.pceCDSystemCardFile() != ""
+	case protocol.DreamcastPlatform:
+		found = s.dreamcastBIOSFile() != ""
+	}
+	if !found {
+		s.awaitShareBIOS(ctx)
+	}
+}
+
+func (s *Service) hasSystemBIOSDir(system protocol.System) bool {
+	_, complete := s.findSystemBIOSDir(system)
+	return complete
 }
 
 // systemBIOSFile is configured, else the best fitting file in system's BIOS
@@ -238,10 +279,26 @@ func (s *Service) misterBootFiles(descriptor corepackage.Descriptor, systems ...
 	return out
 }
 
+// awaitMisterBootFiles is misterBootFiles for a launch of a file with
+// extension. When a boot ROM that this file requires is not found and a
+// network share is still being read, it waits for that and looks once more.
+func (s *Service) awaitMisterBootFiles(ctx context.Context, descriptor corepackage.Descriptor, extension string, systems ...protocol.System) map[string]string {
+	files := s.misterBootFiles(descriptor, systems...)
+	for _, slot := range declaredMisterBootSlots(descriptor) {
+		if slot.Required && userBootSlot(slot) && files[slot.ID] == "" && slotMatchesExtension(slot, extension) {
+			if s.awaitShareBIOS(ctx) {
+				files = s.misterBootFiles(descriptor, systems...)
+			}
+			break
+		}
+	}
+	return files
+}
+
 // userBootSlot reports whether slot is a file of the user's that the host
 // sends ahead of a game.
 func userBootSlot(slot corepackage.FirmwareSlotDescriptor) bool {
-	return slot.Delivery == "mister-ioctl" || slot.Delivery == snesChipDelivery
+	return slot.Delivery == "mister-ioctl" || isSNESChipDelivery(slot.Delivery)
 }
 
 // findMisterBootSlot is the file (one-file slot) or folder (several files)
@@ -306,50 +363,9 @@ func missingMisterBootROM(descriptor corepackage.Descriptor, slot corepackage.Fi
 		" in the BIOS folder of its games folder (the games page can upload it)")
 }
 
-// misterBootLabels name the boot ROM slots people meet on the games page.
-var misterBootLabels = map[string]string{
-	"gba_bios":          "GBA BIOS",
-	"nes_fds_bios":      "Famicom Disk System BIOS",
-	"svi328_basic":      "BASIC ROM",
-	"svi328_sv806_font": "SV-806 80-column font ROM",
-	"sega32x":           "32X boot ROM",
-	"sega32xcart":       "32X boot ROM",
-	"snes_dsp1":         "DSP-1 chip",
-	"snes_dsp1b":        "DSP-1B chip",
-	"snes_dsp2":         "DSP-2 chip",
-	"snes_dsp3":         "DSP-3 chip",
-	"snes_dsp4":         "DSP-4 chip",
-	"snes_st010":        "ST010 chip",
-}
-
 // MisterBootROMParts are the boot ROM files a MiSTer port's package takes
 // (its mister-ioctl firmware slots), as parts the games page lists and the
 // host finds in a BIOS folder. A file two slots share is listed once.
 func MisterBootROMParts(descriptor corepackage.Descriptor) []protocol.SystemBIOSPart {
-	var parts []protocol.SystemBIOSPart
-	index := map[string]int{}
-	for _, slot := range declaredMisterBootSlots(descriptor) {
-		if !userBootSlot(slot) {
-			continue
-		}
-		label := misterBootLabels[slot.ID]
-		if label == "" {
-			label = strings.ReplaceAll(slot.ID, "_", " ") + " boot ROM"
-		}
-		for _, file := range slot.Files {
-			key := file.Role + "\x00" + strings.Join(file.Candidates, "\x00")
-			if i, ok := index[key]; ok {
-				parts[i].Optional = parts[i].Optional && !slot.Required
-				continue
-			}
-			part := protocol.SystemBIOSPart{ID: slot.ID, Label: label, Names: file.Candidates, Sizes: file.Sizes, Optional: !slot.Required}
-			if len(slot.Files) > 1 {
-				part.ID += "/" + file.Role
-				part.Label += " (" + file.Role + ")"
-			}
-			index[key] = len(parts)
-			parts = append(parts, part)
-		}
-	}
-	return parts
+	return contentpage.MisterBootROMParts(descriptor)
 }

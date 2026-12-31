@@ -18,6 +18,21 @@ and content selection; the MiSTer is a small, directly controlled target.
   backend, package production and hardware qualification. These host paths have
   software tests, not physical partial-reconfiguration acceptance.
 
+- DE25 format6 packages support `[cpu]` slot declarations and an optional
+  3-member `appcore.elf` (`sources/FogCast/appcore`, `corepackage`) carrying
+  position-independent AArch64 `ET_DYN` app-core routines validated before
+  staging and executed inside an `EL0t` Stage-1 sandbox (bare-metal FesOS) or
+  an isolated `mister-runtime --appcore-host` `seccomp-bpf` worker (DE25 Linux),
+  including opt-in strict-`W^X` dual-alias dynarec (`jit_bytes` /
+  `jit_exec_slots` with teardown zeroing and `IC IALLUIS`) and custom `perf1`
+  scanout presenters (`scanout_role = "presenter"`) with unspoofable front-slot
+  write revocation, host-composited `OverlayView` rendering, and
+  `source=raw|display` frame capture isolation, and Tier B L3-coherent
+  FPGA↔CPU arenas (`fes.fabric.de25-coherent-arena` 1.0, SMMU StreamID `14`,
+  LWH2F `0x10800`, `256 KiB..2 MiB` power-of-two naturally aligned Normal-WB
+  ISH memory with `fes_coherent_arm_monitor32`/`fes_coherent_wait_change32`
+  `LDAXR`+`WFE` doorbell helpers).
+
 - A kit can index ZX81 cassettes from a configured read-only FogCast source.
   Titles are saved in its own library; first Play verifies and caches the
   cassette, and later plays work with the source offline. The exact sealed
@@ -47,20 +62,16 @@ and content selection; the MiSTer is a small, directly controlled target.
 - Household video preference selects **Direct** or **Scanlines** for the next
   library launch. Tenfoot Settings (via the library settings API) saves the preference; **Manage FPGA library** (Tenfoot Settings → Systems)
   imports video parts and shows the resolved choice for the exact package.
-  `fogcast video-part-install direct|scanlines PATH` snapshots a raster
-  (`fes.fabric.video.raster-rgb888`) or native-pixel
-  (`fes.fabric.video.native-pixels`) `.fexp` and posts it to that same host
+  `fogcast video-part-install direct|scanlines PATH` snapshots a
+  `fes.fabric.video.raster-rgb888` `.fexp` and posts it to that same host
   import; the host composes the archive against the installed sealed shell
   before storage.
-  A missing Scanlines part falls back to a matching Direct part. Native pixel
-  shells require a linked video part; raster shells retain built-in Direct as
-  their final fallback. An installed selected part that fails admission
-  requires repair. Marked Coleco shells, including the format-4 BIOS and 16 KiB
-  cartridge shell, link one video part with an optional CPU expansion, retaining the shell identity
-  and fixed 720p output. The target independently links the selected bytes.
-  The separate `go run ./cmd/fes-parts` developer path remains volatile. See
-  [library video preferences](docs/ARCHITECTURE.md#library-video-preferences) and
-  [developer parts](docs/ARCHITECTURE.md#developer-video-parts).
+  A missing Scanlines part falls back to a matching Direct part, then to the
+  shell's built-in Direct. An installed selected part that fails admission
+  requires repair. Only the Atari ST has video parts: its shell links one video
+  part with an optional CPU expansion, retaining the shell identity and fixed
+  720p output. The target independently links the selected bytes. See
+  [library video preferences](docs/ARCHITECTURE.md#library-video-preferences).
 
 - Tenfoot ships the GAMES / SYSTEMS **Home**, **Game info** and the
   **system view** (`example.core`) for navigation, plus internal **System
@@ -82,8 +93,8 @@ and content selection; the MiSTer is a small, directly controlled target.
   alongside the firmware ROM. PC 386 has quality tier 1
   on DE10 with documented gameplay timing exceptions; launcher visibility
   does not change its release scope or establish acceptance on other boards.
-  A held-back core the player installs from Get More is listed until it is
-  removed; **Show all cores** adds the other held-back families. Release-plan classifications
+  An installed core is listed even when it is held back; **Show all cores**
+  adds the other held-back families. Release-plan classifications
   stay separate from launcher visibility.
 
 - The shared **System setup** groups related
@@ -200,7 +211,7 @@ and content selection; the MiSTer is a small, directly controlled target.
 
 
 - Thousands of catalogued games across the systems in
-  `internal/systems/table.go`.
+  `systems/table.go`.
 - Real FPGA game launches on the designated MiSTer Pi.
 - Target `GET /v1/health` reports sealed `artifacts` from the installed
   `build-inputs` record (and appliance boot ticket when present). Host
@@ -611,7 +622,7 @@ expansions, Apple II slot cards and the Apple II removable disk.
 The [Sinclair ZX81 workbench](../../docs/hardware-rooms.md) adds local installed-package
 setup for the ZX81 (which runs as a ZX80, TS1000 or TS1500 by its Model setting), compatible expansion import with progress labels, and cassettes selected
 before Start. Its three starter programs retain their source and licences in
-[`internal/zx81tapes`](internal/zx81tapes/README.md). The kit's single HDMI menu
+[`zx81tapes`](zx81tapes/README.md). The kit's single HDMI menu
 uses MENU while idle. A display-capable ZX81 shell also offers visible live
 replace/eject on that HDMI output; older packages keep prelaunch selection.
 CPU execution and RAM continue while those controls are open.

@@ -6,7 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 )
 
 type fixtureC64Picker struct {

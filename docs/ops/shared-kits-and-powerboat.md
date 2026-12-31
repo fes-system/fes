@@ -10,26 +10,47 @@ Outside agent sessions have ignored these rules. Obey them.
 Kits of the same type are equivalent. Any core is fine on any kit of that
 type, whichever one is free.
 
-- DE10-Nano: Kit A and Kit B.
-- DE25-Nano: discovered dynamically from `~/kit-status/de25-<SERIAL>-STATUS.md`
-  and `joined-de25-<SERIAL>-STATUS.md`. The set changes: kits
-  [join by themselves](kit-provisioning.md#kits-that-join-by-themselves), such
-  as 461. Do not copy a list of kits into a script or a document.
+This page is the pool description. Other guides point here. The live set
+changes, so take the current kits from `de25_pool.py` (run it with no
+arguments, or with `--queue`), from the files in Powerboat `~/kit-status/`,
+from `kit_hold.py status`, or from the kit board at
+`http://192.168.10.202:8099/`. Do not copy a kit count or a closed list
+into a script or a document.
+
+- DE10-Nano: Kit A and Kit B (`kitA-STATUS.md`, `kitB-STATUS.md`).
+- DE25-Nano lab kits, registered by hand:
+  - J8G (`TRWU8J8G`, `de25-TRWU8J8G-STATUS.md`): serial console, and the
+    only DE25 kit with HDMI capture.
+  - CBL (`TRWU8CBL`, `de25-TRWU8CBL-STATUS.md`): serial console, no HDMI
+    capture (USB fault), automated jobs only.
+- DE25-Nano kits that [join by themselves](kit-provisioning.md#kits-that-join-by-themselves)
+  through `scripts/powerboat/kit_join.py` when developer mode is on.
+  Currently `461` (`NET254461`, `joined-de25-NET254461-STATUS.md`) and
+  `3bd` (`NETB1D3BD`, `joined-de25-NETB1D3BD-STATUS.md`). More can join
+  or leave at any time. A joined kit has no serial console and no HDMI
+  capture. It takes only jobs that pass `--joined-kits` (never
+  `--needs-serial`). The pool respects its holds.
 
 Never substitute across types. A DE10 pass does not satisfy DE25, or the
 reverse. Each kit keeps its own claim ledger, locks, serial-bound identity
 check, card-write guard and restore baseline. One job per kit at a time.
 
-J8G (`TRWU8J8G`) is the DE25 kit with physical HDMI capture. CBL
-(`TRWU8CBL`) has a USB fault, so its HDMI capture is unusable and non-video jobs (`--needs-video no`) prefer CBL (or another
-non-capture kit), while video jobs (and jobs that do not declare video)
-default to J8G and wait for it. Moving capture to another capture-capable
-kit requires the owner to flip the switch by hand and set
-`DE25_HDMI_SWITCH`. The capture node is `/dev/v4l/by-id/fes-ms2109-hil`.
-Do not open the raw capture device.
+| Kit | Kind | Serial console | HDMI capture | Pool jobs |
+| --- | --- | --- | --- | --- |
+| J8G | lab | yes | yes | any; HDMI jobs use `--needs-video yes` |
+| CBL | lab | yes | no | serial jobs, and network or no-video jobs |
+| joined (`461`, `3bd`, and any later join) | joined | no | no | `--joined-kits` only |
+
+HDMI capture is only on J8G. Jobs that need it pass `--needs-video yes`.
+Network frame capture (`--needs-video network`) works on any DE25 kit
+running the FES runtime, including CBL and joined kits. Non-video jobs
+(`--needs-video no`) prefer a kit without HDMI capture. Video jobs, and
+jobs that do not declare video, go to J8G and wait for it. Moving capture
+to another capture-capable kit requires the owner to flip the switch by
+hand and set `DE25_HDMI_SWITCH`. The capture node is
+`/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw capture device.
 The node keeps that name although J8G now feeds a ShadowCast 3 (USB 3,
-1080p60, ALSA card `S3`). J8G stays the HDMI capture kit; DE25 kits added
-later have no HDMI capture and use direct network capture.
+1080p60, ALSA card `S3`).
 
 ## Let the queue pick the kit
 
@@ -82,8 +103,9 @@ CBL-specific; giving it a kit argument is a follow-up.
    finish. There is no separate Powerboat host claim.
    - DE10 kits: record owner, PR, and start time in
      `~/kit-status/kitA-STATUS.md` or `kitB-STATUS.md`.
-   - DE25 kits (`~/kit-status/de25-<SERIAL>-STATUS.md`, e.g.
-     `de25-TRWU8J8G-STATUS.md` (J8G), `de25-TRWU8CBL-STATUS.md` (CBL)): every
+   - DE25 kits (`~/kit-status/de25-<SERIAL>-STATUS.md` for a lab kit,
+     `~/kit-status/joined-de25-<SERIAL>-STATUS.md` for a kit that joined
+     by itself; live list as described above): every
      DE25 claim MUST go through `scripts/powerboat/de25_pool.py` (Powerboat
      copy `~/lander-hilq/de25_pool.py`) with `--wait --run`, for example:
      `~/lander-hilq/de25_pool.py --owner <name> --needs-video network --joined-kits --wait --run -- <command>`.

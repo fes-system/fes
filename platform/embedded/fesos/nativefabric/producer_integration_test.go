@@ -17,7 +17,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 )
 
 type producedProbe struct {

@@ -5,19 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"sort"
 
 	"github.com/fes-system/fes/sources/fpga/expansion"
 )
-
-// Developer parts are deliberately separate from library expansion selection.
-// Their fixed output and base GP capabilities stay those of the sealed shell.
-const MaxPartsArchiveSize = MaxArchiveSize + 2*expansion.MaxArchiveBytes + MaxPayloadSize + 16384
 
 type PartDirectory struct {
 	Role      string `json:"role"`
@@ -30,84 +23,38 @@ type PartsBundle struct {
 	Payload     []byte
 }
 
+// PartsShell admits the video shell a package declares: an ST firmware package
+// with the ST cartridge bus and the raster video socket. The declared
+// interfaces decide, not the core ID.
 func PartsShell(inspection Inspection, payload []byte) (expansion.PartsShell, error) {
 	d := inspection.Descriptor
-	// The shell kind follows the CPU bus socket the package declares, not
-	// its core ID: the ST cartridge bus on an ST firmware package, or the
-	// Coleco CPU bus on a Coleco application package.
-	st := declaresInterface(d, expansion.AtariStSlot) && d.Format == 3 && d.ROM != nil && d.ROM.Role == "firmware"
-	coleco := DeclaresColecoBus(d) && (d.Format == 2 || colecoLinkedPartsShell(d))
-	if st && coleco {
-		return expansion.PartsShell{}, errors.New("parts require one CPU bus socket")
-	}
-	abi := "fes.application"
-	if st {
-		abi = "fes.computer"
-	}
-	if (!st && !coleco) || d.ABI.ID != abi || (st && !SupportedComputerABI(d.ABI)) ||
-		(!st && (d.ABI.Major != 1 || d.ABI.Minor != 0)) {
-		return expansion.PartsShell{}, errors.New("parts require a closed Coleco application or ST firmware shell")
+	if d.Format != 3 || d.ROM == nil || d.ROM.Role != "firmware" || !SupportedComputerABI(d.ABI) {
+		return expansion.PartsShell{}, errors.New("parts require a closed ST firmware shell")
 	}
 	video, cpu := false, false
-	layout := ""
 	for _, i := range d.Interfaces {
+		var seen *bool
 		switch i.ID {
-		case expansion.VideoSlot, expansion.NativeVideoSlot:
-			if video || i.Required || i.Major != 1 || i.Minor != 0 || (st && i.ID != expansion.VideoSlot) {
-				return expansion.PartsShell{}, errors.New("unsupported video fabric socket")
-			}
-			video = true
-			layout = expansion.ColecoVideoLayout
-			if st {
-				layout = expansion.AtariStVideoLayout
-			}
-			if i.ID == expansion.NativeVideoSlot {
-				layout = expansion.ColecoNativeVideoLayout
-			}
+		case expansion.VideoSlot:
+			seen = &video
 		case expansion.AtariStSlot:
-			if !st || cpu || i.Required || i.Major != 1 || i.Minor != 0 {
-				return expansion.PartsShell{}, errors.New("parts require optional ST cartridge bus 1.0")
-			}
-			cpu = true
-		case expansion.ColecoSlot:
-			if st || cpu || i.Required || i.Major != 2 || i.Minor != 0 {
-				return expansion.PartsShell{}, errors.New("parts require the optional Coleco CPU bus 2.0")
-			}
-			cpu = true
+			seen = &cpu
+		default:
+			continue
 		}
+		if *seen || i.Required || i.Major != 1 || i.Minor != 0 {
+			return expansion.PartsShell{}, errors.New("parts require one optional 1.0 socket of each kind")
+		}
+		*seen = true
 	}
 	if !video || !cpu {
 		return expansion.PartsShell{}, errors.New("parts require explicitly declared video and CPU sockets")
 	}
-	return expansion.PartsShell{PackageID: inspection.PackageID, BuildID: d.Build.ID, Payload: payload, Layout: layout}, nil
-}
-
-// DeclaresColecoBus reports a package that declares the Coleco CPU bus
-// socket: the Coleco application shell, whatever its core ID.
-func DeclaresColecoBus(d Descriptor) bool {
-	return declaresInterface(d, expansion.ColecoSlot)
-}
-
-func declaresInterface(d Descriptor, id string) bool {
-	for _, i := range d.Interfaces {
-		if i.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
-// colecoLinkedPartsShell is the ROM-linked Coleco shell: the 8 KiB BIOS and
-// a 16 KiB cartridge, linked through one map. The 128 KiB MegaCart lane has no
-// video sockets.
-func colecoLinkedPartsShell(d Descriptor) bool {
-	return d.Format == 4 && len(d.ROMs) == 2 &&
-		d.ROMs[0].Role == "firmware" && d.ROMs[0].SourceSize == 8192 &&
-		d.ROMs[1].Role == "cartridge" && d.ROMs[1].SourceSize == 16384
+	return expansion.PartsShell{PackageID: inspection.PackageID, BuildID: d.Build.ID, Payload: payload, Layout: expansion.AtariStVideoLayout}, nil
 }
 
 func partRole(asset expansion.Asset) string {
-	if asset.Manifest.Slot == expansion.VideoSlot || asset.Manifest.Slot == expansion.NativeVideoSlot {
+	if asset.Manifest.Slot == expansion.VideoSlot {
 		return expansion.PartRoleVideo
 	}
 	return expansion.PartRoleExpansion
@@ -133,154 +80,6 @@ func ComposePartsArchive(ctx context.Context, pkg []byte, assets []expansion.Ass
 		return PartsBundle{}, err
 	}
 	return PartsBundle{Package: bytes.Clone(pkg), Assets: ordered, Composition: identity, Payload: linked}, nil
-}
-
-func (b PartsBundle) Write(ctx context.Context) ([]byte, error) {
-	verified, err := ComposePartsArchive(ctx, b.Package, b.Assets)
-	if err != nil {
-		return nil, err
-	}
-	if !reflect.DeepEqual(b.Composition, verified.Composition) || !bytes.Equal(b.Payload, verified.Payload) {
-		return nil, errors.New("parts bundle differs from independently composed components")
-	}
-	receipt, err := json.Marshal(verified.Composition)
-	if err != nil {
-		return nil, err
-	}
-	members := []struct {
-		name string
-		data []byte
-	}{{"parts.json", receipt}, {"package.tar", b.Package}}
-	for _, asset := range verified.Assets {
-		var encoded bytes.Buffer
-		if err := asset.Write(&encoded); err != nil {
-			return nil, err
-		}
-		members = append(members, struct {
-			name string
-			data []byte
-		}{"part-" + partRole(asset) + ".tar", encoded.Bytes()})
-	}
-	members = append(members, struct {
-		name string
-		data []byte
-	}{"linked.rbf", verified.Payload})
-	var out bytes.Buffer
-	for _, m := range members {
-		out.Write(canonicalHeader(m.name, int64(len(m.data))))
-		out.Write(m.data)
-		out.Write(make([]byte, (512-len(m.data)%512)%512))
-	}
-	out.Write(make([]byte, 1024))
-	if out.Len() > MaxPartsArchiveSize {
-		return nil, errors.New("parts archive exceeds bound")
-	}
-	return out.Bytes(), nil
-}
-
-func ReadPartsBundle(ctx context.Context, data []byte) (PartsBundle, error) {
-	if len(data) > MaxPartsArchiveSize {
-		return PartsBundle{}, errors.New("parts archive exceeds bound")
-	}
-	offset := 0
-	read := func(name string, limit int64) ([]byte, error) {
-		if len(data)-offset < 512 {
-			return nil, errors.New("truncated parts member")
-		}
-		header := data[offset : offset+512]
-		size, err := canonicalSize(header[124:136])
-		if err != nil || size < 1 || size > limit || !bytes.Equal(header, canonicalHeader(name, size)) {
-			return nil, fmt.Errorf("invalid parts member %s", name)
-		}
-		offset += 512
-		padded := int((size + 511) &^ 511)
-		if padded > len(data)-offset || !allZero(data[offset+int(size):offset+padded]) {
-			return nil, errors.New("invalid parts member padding")
-		}
-		value := data[offset : offset+int(size)]
-		offset += padded
-		return value, nil
-	}
-	receipt, err := read("parts.json", 4096)
-	if err != nil {
-		return PartsBundle{}, err
-	}
-	var identity expansion.PartsComposition
-	decoder := json.NewDecoder(bytes.NewReader(receipt))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&identity); err != nil {
-		return PartsBundle{}, err
-	}
-	if len(identity.Parts) < 1 || len(identity.Parts) > 2 {
-		return PartsBundle{}, errors.New("parts must contain video and an optional expansion")
-	}
-	pkg, err := read("package.tar", MaxArchiveSize)
-	if err != nil {
-		return PartsBundle{}, err
-	}
-	var assets []expansion.Asset
-	previous := ""
-	for _, part := range identity.Parts {
-		if (part.Role != "video" && part.Role != "expansion") || part.Role <= previous {
-			return PartsBundle{}, errors.New("parts roles must ascend")
-		}
-		previous = part.Role
-		encoded, err := read("part-"+part.Role+".tar", expansion.MaxArchiveBytes)
-		if err != nil {
-			return PartsBundle{}, err
-		}
-		asset, err := expansion.ReadAsset(bytes.NewReader(encoded))
-		if err != nil {
-			return PartsBundle{}, err
-		}
-		assets = append(assets, asset)
-	}
-	linked, err := read("linked.rbf", MaxPayloadSize)
-	if err != nil {
-		return PartsBundle{}, err
-	}
-	if len(data)-offset != 1024 || !allZero(data[offset:]) {
-		return PartsBundle{}, errors.New("parts archive must end with exactly two zero blocks")
-	}
-	verified, err := ComposePartsArchive(ctx, pkg, assets)
-	if err != nil {
-		return PartsBundle{}, err
-	}
-	canonical, err := json.Marshal(verified.Composition)
-	if err != nil {
-		return PartsBundle{}, err
-	}
-	if !bytes.Equal(receipt, canonical) || !bytes.Equal(linked, verified.Payload) {
-		return PartsBundle{}, errors.New("parts differ from independently linked components")
-	}
-	return verified, nil
-}
-
-func StageParts(ctx context.Context, root string, size int64, input io.Reader) (Staged, error) {
-	if size < 1 || size > MaxPartsArchiveSize {
-		return Staged{}, errors.New("invalid parts archive size")
-	}
-	data, err := io.ReadAll(io.LimitReader(&contextReader{ctx: ctx, reader: input}, size+1))
-	if err != nil {
-		return Staged{}, err
-	}
-	if int64(len(data)) != size {
-		return Staged{}, errors.New("parts archive size mismatch")
-	}
-	return StagePartsBytes(ctx, root, data)
-}
-
-// StagePartsBytes stages a parts archive the caller already holds, without
-// copying it.
-func StagePartsBytes(ctx context.Context, root string, data []byte) (Staged, error) {
-	if len(data) < 1 || len(data) > MaxPartsArchiveSize {
-		return Staged{}, errors.New("invalid parts archive size")
-	}
-	bundle, err := ReadPartsBundle(ctx, data)
-	if err != nil {
-		return Staged{}, err
-	}
-	return stagePartsBundle(ctx, root, bundle, nil)
 }
 
 // stagePartsBundle publishes the bundle. verified is the base package's

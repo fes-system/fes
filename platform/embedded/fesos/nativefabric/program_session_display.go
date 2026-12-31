@@ -11,8 +11,8 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
@@ -311,8 +311,10 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 	p.cpuHdmi.mu.Lock()
 	w := p.cpuHdmi.worker
 	cpuHdmiRunning := w != nil && w.Status().State == "running"
+	sess := p.cpuHdmi.slotSess
+	hasCustomPresenter := sess != nil && sess.HasCustomPresenter()
 	p.sessionDisplay.mu.Lock()
-	if cpuHdmiRunning {
+	if cpuHdmiRunning || hasCustomPresenter {
 		if !isPRShell && p.sessionDisplay.picture.Empty() && p.computer != nil && !p.closed {
 			if sd := p.computer.SessionDisplay(); sd != nil {
 				if info, iErr := sd.ReadSessionDisplayInfo(ctx); iErr == nil {
@@ -323,10 +325,18 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 		p.sessionDisplay.state = target
 		if !target.Visible {
 			p.cpuHdmi.forgetOverlayLocked()
-			w.SetOverlay(nil)
+			if w != nil {
+				w.SetOverlay(nil)
+			}
+			if hasCustomPresenter {
+				_ = sess.SetPresenterOverlay(nil)
+			}
 		}
 		p.sessionDisplay.mu.Unlock()
 		p.cpuHdmi.mu.Unlock()
+		if target == protocol.SessionDisplayFocused && p.ndsLoader != nil {
+			_ = p.ndsLoader.SetTouch(0, 0, false)
+		}
 		return nil
 	}
 
@@ -377,6 +387,9 @@ func (s *ProgramService) SetSessionDisplay(ctx context.Context, target protocol.
 	}
 	p.sessionDisplay.mu.Unlock()
 	p.cpuHdmi.mu.Unlock()
+	if apiErr == nil && target == protocol.SessionDisplayFocused && p.ndsLoader != nil {
+		_ = p.ndsLoader.SetTouch(0, 0, false)
+	}
 	if apiErr != nil {
 		fmt.Printf("FES_NATIVE_SESSION_DISPLAY_ERR visible=%t focus=%s code=%s err=%s\n", target.Visible, target.Focus, apiErr.Code, apiErr.Message)
 	}
@@ -409,9 +422,49 @@ func (s *ProgramService) PresentSessionDisplay(ctx context.Context, frame *stdim
 	p.cpuHdmi.mu.Lock()
 	w := p.cpuHdmi.worker
 	running := w != nil && w.Status().State == "running"
+	sess := p.cpuHdmi.slotSess
+	hasCustomPresenter := sess != nil && sess.HasCustomPresenter()
 	p.sessionDisplay.mu.Lock()
 	display, direct := p.sessionDisplay.state, p.sessionDisplay.direct
 	p.sessionDisplay.mu.Unlock()
+	if hasCustomPresenter && !running {
+		defer p.cpuHdmi.mu.Unlock()
+		if !display.Visible {
+			_ = sess.SetPresenterOverlay(nil)
+			return nil
+		}
+		if err := validateOverlayFrame(frame); err != nil {
+			return err
+		}
+		slot := p.cpuHdmi.overlaySlot
+		if len(p.cpuHdmi.overlayBufs[slot]) != cpuhdmi.OutWidth*cpuhdmi.OutHeight {
+			buf := make([]uint32, cpuhdmi.OutWidth*cpuhdmi.OutHeight)
+			smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&buf[0]), uintptr(len(buf))*4)
+			p.cpuHdmi.overlayBufs[slot] = buf
+		}
+		dst := p.cpuHdmi.overlayBufs[slot]
+		p.cpuHdmi.overlaySlot = slot ^ 1
+		left, right, center, err := convertRGBAToPremultARGB(p.workerPool, frame, dst, &p.cpuHdmi.overlayMask)
+		if err != nil {
+			return err
+		}
+		if !left && !right && !center {
+			_ = sess.SetPresenterOverlay(nil)
+			return nil
+		}
+		ov := &smp.AppPresenterOverlay{
+			Pixels:            uintptr(unsafe.Pointer(&dst[0])),
+			StrideWords:       cpuhdmi.OutWidth,
+			LeftNonEmpty:      left,
+			RightNonEmpty:     right,
+			CenterNonEmpty:    center,
+			RowCenterNonEmpty: p.cpuHdmi.overlayMask,
+			Focused:           display == protocol.SessionDisplayFocused,
+			PictureWidth:      cpuhdmi.OutWidth,
+			PictureHeight:     cpuhdmi.OutHeight,
+		}
+		return sess.SetPresenterOverlay(ov)
+	}
 	if running {
 		defer p.cpuHdmi.mu.Unlock()
 		if !display.Visible {
@@ -489,12 +542,7 @@ func (s *ProgramService) SessionDisplayPicture() stdimage.Rectangle {
 	running := w != nil && w.Status().State == "running"
 	p.cpuHdmi.mu.Unlock()
 	if running {
-		return stdimage.Rect(
-			smp.CpuHdmiPictureLeft,
-			0,
-			smp.CpuHdmiPictureLeft+smp.CpuHdmiPictureWidth,
-			smp.CpuHdmiOutHeight,
-		)
+		return w.Picture()
 	}
 	p.sessionDisplay.mu.Lock()
 	defer p.sessionDisplay.mu.Unlock()

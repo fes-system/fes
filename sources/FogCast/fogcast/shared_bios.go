@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,7 +11,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -59,6 +60,9 @@ type biosIndex struct {
 const (
 	sharedBIOSMaxAge = 30 * time.Second
 	sharedBIOSWait   = 5 * time.Second
+	// sharedBIOSLaunchWait is how long after the read began a game that found
+	// no firmware waits for it before the player is asked for a file.
+	sharedBIOSLaunchWait = 30 * time.Second
 )
 
 // shareBIOSCache keeps the BIOS folders on network shares, read in the
@@ -176,13 +180,19 @@ func (p biosPlaces) read(sizes bool) biosIndex {
 	for _, dir := range index.shared {
 		keepShareListing(dir)
 	}
-	for _, folders := range index.folders {
+	for system, folders := range index.folders {
+		if system == protocol.ArcadePlatform {
+			continue // hundreds of MAME zips, looked up by name at launch
+		}
 		for _, dir := range folders {
 			keepShareListing(dir)
 		}
 	}
 	if sizes {
 		for system, folders := range index.folders {
+			if system == protocol.ArcadePlatform {
+				continue
+			}
 			for _, dir := range folders {
 				index.sizes[system] = append(index.sizes[system], biosFileSizes(system, dir)...)
 			}
@@ -330,6 +340,27 @@ func (s *Service) shareBIOS(far biosPlaces, fresh bool) biosIndex {
 	case <-time.After(sharedBIOSWait - time.Since(began)):
 		return biosIndex{}
 	}
+}
+
+// awaitShareBIOS waits for the read of the shares' BIOS folders that a caller
+// of SystemBIOSFolders gave up on, and reports whether looking again can find
+// more. A big BIOS folder on a slow share, or one that a scan reads too, takes
+// longer than sharedBIOSWait.
+func (s *Service) awaitShareBIOS(ctx context.Context) bool {
+	c := &s.shareBIOSFolders
+	c.mu.Lock()
+	reading, began, read := c.reading, c.began, !c.at.IsZero()
+	c.mu.Unlock()
+	if reading == nil {
+		return read // it may have ended just after the caller gave up
+	}
+	select {
+	case <-reading:
+		return true
+	case <-ctx.Done():
+	case <-time.After(sharedBIOSLaunchWait - time.Since(began)):
+	}
+	return false
 }
 
 // SystemBIOSFolders are the folders that hold system's BIOS files: those on

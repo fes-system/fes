@@ -13,10 +13,10 @@ graph and GICv3 IRQ map.
 | Interrupts & idle | GICv3 + `WFI` idle (PPI 30, PL011 SPI 33, PL031 SPI 34) | Agilex 5 GIC-600 + `WFI` idle (PPI 30, FPGA2HPS 48..111, USB0 125, SDMMC 128, I2C0..4 135..139, UART 140/141, WDT 149/150, EMAC 222/239/256) |
 | Storage & FAT32 | VirtIO block + `fat` | Owned Cadence SDHCI (`0x10808000`, SRS `+0x200`) via [sdhci](../sdhci/README.md) & [sdcontrol](../sdcontrol/README.md) (1-bit PIO default; opt-in 25 MHz, 4-bit, multi-block, IRQ; ADMA2 gated on SMMU) |
 | USB input | xHCI ([usb](../usb/README.md)) + shared `input` HID | Owned [dwc2](../dwc2/README.md) PIO (`0x10b00000`, single keyboard/gamepad or 16-ch `MultiHost` with Multi-TT hotplug) via [usbcontrol](../usbcontrol/README.md) |
-| Display & HDMI TX | `ramfb` + `gfx.Software` (`OpenHDMI` returns `i2c.ErrNotFound`) | 8 MiB two-slot DDR menu [scanout](../scanout/README.md) (or boot-pinned 4 MiB surface); opt-in `OpenI2C`/`OpenHDMI` over Agilex 5 `DW_apb_i2c` ([i2c](../i2c/README.md)) + [adv7513](../adv7513/README.md) |
+| Display & HDMI TX | `ramfb` + `gfx.Software` (`OpenHDMI` returns `i2c.ErrNotFound`) | 8 MiB two-slot DDR menu [scanout](../scanout/README.md) (or boot-pinned 4 MiB surface); opt-in `OpenI2C`/`OpenHDMI` over Agilex 5 `DW_apb_i2c` ([i2c](../i2c/README.md)) + [adv7513](../../../de25runtime/adv7513/README.md) |
 | Network | VirtIO-net + [network](../network/README.md) (`lneto`, static/DHCP/DNS/SNTP) | [xgmac](../xgmac/README.md) + `network` (disabled/dormant in default Nano SD profile) |
 | Watchdog / RTC | PL031 [rtc](../rtc/README.md) | DesignWare APB `L4WD0`/`L4WD1` ([wdt](../wdt/README.md)), optional SNTP wall clock |
-| FPGA lifecycle | Software model ([modelbackend](../modelbackend/README.md) + [fabricmodel](../fabricmodel/README.md)) | Owned EL3 SDM/SMMU & bridge channel via [nativefabric](../nativefabric/README.md) & [arm64map](arm64map/README.md) |
+| FPGA lifecycle | Software model ([modelbackend](../modelbackend/README.md) + [fabricmodel](../../../de25runtime/fabricmodel/README.md)) | Owned EL3 SDM/SMMU & bridge channel via [nativefabric](../nativefabric/README.md) & [arm64map](arm64map/README.md) |
 
 ## Firmware handoff profile (schema 8)
 

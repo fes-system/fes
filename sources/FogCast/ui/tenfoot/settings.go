@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 )
@@ -527,6 +528,9 @@ func settingsRowWaitsOnHost(id string) bool {
 	if _, _, ok := parseSettingsFolderChoiceID(id); ok {
 		return true
 	}
+	if _, _, ok := parseSettingsPlaceRowID(id); ok {
+		return true
+	}
 	_, ok := parseSettingsLibraryRowID(id)
 	return ok
 }
@@ -560,6 +564,8 @@ func (a *App) openSettingsSectionLocked(id string) {
 	a.settingsConfirm = ""
 	if id == settingsSectionFolders && a.settingsHostRowsLocked() {
 		a.fetchSettingsFoldersExtrasLocked()
+		a.settingsFolderSystems = nil
+		a.settingsPlaces.open, a.settingsPlaces.system, a.settingsPlaces.pollAt = "", nil, time.Time{}
 	}
 	if id == settingsSectionNetwork {
 		a.refreshSettingsWiredLocked()

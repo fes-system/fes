@@ -530,9 +530,15 @@ def reviewed_hps_parameter_changes(inputs):
                 scanout.get("hps_initialization") != "HPS FIRST" or
                 inputs.get("f2sdram_master_profile") not in ("scanout-only", "scanout+window")):
             raise ValueError("unsupported managed HPS parameter profile")
-        expected = {hps_ip: {"f2sdram_SMMU": {"before": "false", "after": "true"},
-                             "f2s_data_width": {"before": "256", "after": "0"},
-                             "H2F_Width": {"before": "128", "after": "0"}}}
+        if scanout.get("linux_dma", {}).get("coherent_arena") is True:
+            expected = {hps_ip: {"f2sdram_SMMU": {"before": "false", "after": "true"},
+                                 "f2s_SMMU": {"before": "false", "after": "true"},
+                                 "f2s_address_width": {"before": "40", "after": "32"},
+                                 "H2F_Width": {"before": "128", "after": "0"}}}
+        else:
+            expected = {hps_ip: {"f2sdram_SMMU": {"before": "false", "after": "true"},
+                                 "f2s_data_width": {"before": "256", "after": "0"},
+                                 "H2F_Width": {"before": "128", "after": "0"}}}
         if inputs.get("f2sdram_master_profile") == "scanout+window":
             adapter_ip = "hps_subsys/ip/hps_subsys/f2sdram_adapter.ip"
             expected[hps_ip]["f2sdram_data_width"] = {"before": "256", "after": "128"}

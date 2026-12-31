@@ -75,6 +75,18 @@ func (r *Instance) installLibrary() *lua.LTable {
 		"releases":    r.libraryReleases,
 		// set_favorite(game_id, on, cb(ok, err)) marks or clears a favourite.
 		"set_favorite": r.librarySetFavorite,
+		// games_folders(systems) opens Settings › Games folders on those
+		// systems and comes back to the room when it closes.
+		"games_folders": func(L *lua.LState) int {
+			action := Action{Kind: ActionGamesFolders}
+			L.CheckTable(1).ForEach(func(_, value lua.LValue) {
+				if id, ok := value.(lua.LString); ok && string(id) != "" {
+					action.Systems = append(action.Systems, string(id))
+				}
+			})
+			r.actions = append(r.actions, action)
+			return 0
+		},
 	})
 	r.installFolderLibraryAPI(t)
 	r.installGamesPlacesAPI(t)

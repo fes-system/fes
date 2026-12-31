@@ -21,9 +21,14 @@ type SurroundSnapshot struct {
 	// Paused is the pad button that ends the game's own pause ("l"), or empty.
 	Paused string
 	// Machine selects case art. Medium identifies inserted media, not drive activity.
-	Machine string
-	Medium  string
-	Drives  [3]desktopDrive
+	Machine              string
+	Medium               string
+	Drives               [3]desktopDrive
+	ProgrammingAvailable bool
+	Pad                  SurroundPad
+	// Notice is a short message over the machine picture, such as the disk
+	// that Shift+F12 put in.
+	Notice string
 }
 
 // surroundShownLocked draws the surround while the machine has input on a
@@ -69,6 +74,9 @@ func drawSurround(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture) {
 	if snap.Surround.Paused != "" {
 		drawGamePaused(dev, snap, labels, used, frame, picture)
 	}
+	if snap.Surround.Notice != "" {
+		drawPictureNotice(dev, labels, used, frame, picture, snap.Surround.Notice)
+	}
 	dropUnusedLabels(labels, used)
 	dev.Present()
 }
@@ -96,6 +104,19 @@ func drawGamePaused(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	dev.SetBlend(gfx.BlendNone)
 	fillRoundRect(dev, image.Rect(left, top, left+width, top+height), surroundCorner, gfx.RGB(16, 16, 20))
 	drawLabel(dev, labels, used, "game-paused", left+padX, top+(height-size)/2-4, width-2*padX+4, size, text)
+}
+
+// drawPictureNotice puts a short message at the bottom of the machine picture.
+func drawPictureNotice(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, frame, picture image.Rectangle, text string) {
+	const size, padX, height, gap = 22, 24, 52, 24
+	if picture.Empty() || !picture.In(frame) {
+		picture = frame
+	}
+	width := min(gfx.MeasureText(text, size)+2*padX, picture.Dx())
+	left, bottom := picture.Min.X+(picture.Dx()-width)/2, picture.Max.Y-gap
+	dev.SetBlend(gfx.BlendNone)
+	fillRoundRect(dev, image.Rect(left, bottom-height, left+width, bottom), surroundCorner, gfx.RGB(16, 16, 20))
+	drawLabel(dev, labels, used, "picture-notice", left+padX, bottom-height+(height-size)/2-3, width-2*padX+4, size, text)
 }
 
 // drawSurroundCabinet paints an opaque cabinet with a rounded bezel, then

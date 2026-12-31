@@ -8,7 +8,7 @@
   "fabric": {
     "id": "fes.fabric.embedded.bridges",
     "major": 1,
-    "minor": 12
+    "minor": 13
   },
   "constants": {
     "FesEmbeddedBridgeCall": 3254780673,
@@ -56,6 +56,8 @@
     "FesEmbeddedBridgeReleaseSource": 14,
     "FesEmbeddedBridgeSourceReleaseTag": 1179865649,
     "FesEmbeddedBridgePreparePr": 15,
-    "FesEmbeddedBridgePrTag": 1179669041
+    "FesEmbeddedBridgePrTag": 1179669041,
+    "FesEmbeddedBridgeCoherentArena": 16,
+    "FesEmbeddedBridgeCoherentTag": 1178812721
   }
 }

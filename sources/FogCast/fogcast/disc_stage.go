@@ -167,6 +167,7 @@ func (s *Service) stageCDImage(ctx context.Context, gameID, root, name string) (
 // so it runs once: the stream is hashed on its way to the kit.
 func (s *Service) stagePsxDisc(ctx context.Context, gameID, root, name string) (protocol.DiskImageStatus, error) {
 	var none protocol.DiskImageStatus
+	s.awaitSystemBIOS(ctx, protocol.PsxPlatform)
 	image, err := catalog.OpenPsxCD(root, name, s.discBIOSFile(protocol.PsxPlatform, s.psxBIOS, root, name))
 	if err != nil {
 		return none, discPrepareError(err)

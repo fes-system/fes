@@ -1331,6 +1331,14 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             log_text = (run_dir / "logs/runner.log").read_text(encoding="utf-8")
             self.assertIn("stderr='No such file or directory: de25_restore.py'", log_text)
 
+    def test_build_boot_markers_accepts_phase1_appcore_selftest_case_count(self) -> None:
+        markers = dict((name, pat) for pat, name, _ in v2b.build_boot_markers("target-1"))
+        pat = markers["cpuhdmi_selftest"]
+        self.assertRegex("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=7 workers=3 a76=2 duration_us=512000", pat)
+        self.assertRegex("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=12 workers=3 a76=2 duration_us=926720", pat)
+        self.assertNotRegex("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=11 workers=3 a76=2 duration_us=926720", pat)
+        self.assertNotRegex("FES_NATIVE_CPUHDMI_SELFTEST status=fail err=mismatch", pat)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1745,7 +1745,7 @@ def port_spec(tree, core_id, *, pll_mode="auto", reconfig_profiles=None):
         spec.FPGA_DDR_HZ = fpga_ddr.clock_hz(spec.PORT_DDRAM, pll)
         spec.FPGA_DDR_REFERENCE = clocks[0].on_memory_reference
         spec.SOURCES = SOURCES | fpga_ddr.SOURCES
-        spec.board = fpga_ddr.Board(board, load(HERE.parent / "ramtest/build.py", "de25_mister_shell_ramtest"))
+        spec.board = fpga_ddr.Board(board, load(HERE.parent / "ip/lpddr4b.py", "de25_mister_shell_lpddr4b"))
     spec.sdc_bytes = lambda sources: shell_sdc(
         sources[SDC] + (sources[fpga_ddr.SHELL + fpga_ddr.SDC] if spec.PORT_DDRAM is not None else b""),
         core_id, spec.PORT_SDC, spec.PORT_SDRAM, pll, retuned)

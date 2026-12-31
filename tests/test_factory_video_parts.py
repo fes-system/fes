@@ -184,61 +184,34 @@ class VideoShellAdmissionTests(unittest.TestCase):
                 else:
                     self.assertEqual(video.video_shell_profile(case["descriptor"]) or "", case["expect"])
 
-    def descriptor(self, interface):
-        return {"format": 2, "core": {"id": "fes.coleco"},
-                "abi": {"id": "fes.application", "major": 1, "minor": 0},
-                "interfaces": [{"id": interface, "major": 1, "minor": 0, "required": False}]}
+    def descriptor(self):
+        return {"format": 3, "core": {"id": "fes.atari-st"},
+                "abi": {"id": "fes.computer", "major": 1, "minor": 0},
+                "rom": {"role": "firmware"},
+                "interfaces": [{"id": video.VIDEO_SOCKET, "major": 1, "minor": 0, "required": False},
+                               {"id": "fes.expansion.atari-st-bus", "major": 1, "minor": 0, "required": False}]}
 
-    def test_each_exact_marker_selects_only_its_own_closed_profile(self):
-        for interface, profile in video.VIDEO_INTERFACES.items():
-            self.assertEqual(video.video_shell_profile(self.descriptor(interface)), profile)
+    def test_the_marker_selects_the_closed_st_profile(self):
+        self.assertEqual(video.video_shell_profile(self.descriptor()), video.ST_MAP)
         self.assertIsNone(video.video_shell_profile({"interfaces": []}))
 
-    def test_duplicate_mixed_or_mutated_markers_are_rejected(self):
-        for interface in video.VIDEO_INTERFACES:
-            original = self.descriptor(interface)
-            for key, value in (("major", 2), ("major", True), ("minor", 1),
-                               ("minor", False), ("required", True), ("required", 0),
-                               ("unknown", 1)):
-                descriptor = copy.deepcopy(original)
-                descriptor["interfaces"][0][key] = value
-                with self.subTest(interface=interface, key=key, value=value), self.assertRaises(ValueError):
-                    video.video_shell_profile(descriptor)
-            for other in video.VIDEO_INTERFACES:
-                descriptor = copy.deepcopy(original)
-                descriptor["interfaces"] += self.descriptor(other)["interfaces"]
-                with self.assertRaises(ValueError):
-                    video.video_shell_profile(descriptor)
+    def test_duplicate_or_mutated_markers_are_rejected(self):
+        for key, value in (("major", 2), ("major", True), ("minor", 1), ("minor", False),
+                           ("required", True), ("required", 0), ("unknown", 1)):
+            descriptor = self.descriptor()
+            descriptor["interfaces"][0][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                video.video_shell_profile(descriptor)
+        descriptor = self.descriptor()
+        descriptor["interfaces"].append(descriptor["interfaces"][0])
+        with self.assertRaises(ValueError):
+            video.video_shell_profile(descriptor)
 
-    def test_coleco_admits_format2_and_exact_format4_bios_and_cartridge(self):
-        original = self.descriptor("fes.fabric.video.native-pixels")
-        self.assertEqual(video.video_shell_profile(original), video.NATIVE_MAP)
-        bios = {"id": "coleco-bios", "role": "firmware", "source_size": 8192, "source_offset": 0}
-        cart = {"id": "coleco-cart", "role": "cartridge", "source_size": 16384, "source_offset": 8192}
-        linked = original | {"format": 4, "roms": [bios, cart]}
-        self.assertEqual(video.video_shell_profile(linked), video.NATIVE_MAP)
-        for changed in ({"format": 3}, {"format": 2.0}, {"format": 4},
-                        {"core": {"id": "fes.pong"}},
-                        {"abi": {"id": "fes.application", "major": 2, "minor": 0}},
-                        {"format": 3, "rom": {"role": "cartridge", "source_size": 16384}},
-                        {"format": 4, "roms": [cart, bios]},
-                        {"format": 4, "roms": [bios, cart | {"source_size": 131072}]},
-                        {"format": 4, "roms": [bios]}):
-            with self.assertRaises(ValueError):
-                video.video_shell_profile(original | changed)
-
-
-    def test_st_requires_firmware_computer_and_raster_marker(self):
-        descriptor = self.descriptor("fes.fabric.video.raster-rgb888")
-        descriptor.update(format=3, core={"id": "fes.atari-st"},
-                          abi={"id": "fes.computer", "major": 1, "minor": 0},
-                          rom={"role": "firmware"})
-        descriptor["interfaces"].append({"id": "fes.expansion.atari-st-bus", "major": 1,
-                                         "minor": 0, "required": False})
-        self.assertEqual(video.video_shell_profile(descriptor), video.ST_MAP)
-        for change in ({"format": 2}, {"rom": []}, {"rom": {"role": "cartridge"}},
+    def test_st_requires_firmware_computer_and_its_bus(self):
+        descriptor = self.descriptor()
+        for change in ({"format": 2}, {"format": 3.0}, {"rom": []}, {"rom": {"role": "cartridge"}},
+                       {"core": {"id": "fes.pong"}},
                        {"abi": {"id": "fes.application", "major": 1, "minor": 0}},
-                       {"interfaces": self.descriptor("fes.fabric.video.native-pixels")["interfaces"]},
                        {"interfaces": descriptor["interfaces"][:1]}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 video.video_shell_profile(descriptor | change)

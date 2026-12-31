@@ -111,29 +111,29 @@ func TestFromRecordsIsReadOnlyAndAnswersFromRecords(t *testing.T) {
 	}
 }
 
-func TestListedFollowsReleaseScopeAndThePlayersChoice(t *testing.T) {
+func TestListedFollowsReleaseScopeAndInstallation(t *testing.T) {
 	s := New(t.TempDir())
 	for id, scope := range map[string]corecatalog.ReleaseScope{"fes.zx81": corecatalog.ReleaseV1, "fes.pong": corecatalog.ReleaseHeldBack, "fes.amiga-1200": corecatalog.ReleaseHeldBack} {
-		if err := s.Put(Entry{Chosen: id == "fes.amiga-1200", Core: corecatalog.CoreV2{CoreID: id, ReleaseScope: scope}}); err != nil {
+		if err := s.Put(Entry{Installed: id == "fes.amiga-1200", Core: corecatalog.CoreV2{CoreID: id, ReleaseScope: scope}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// A restart reads the choice back from disk.
+	// A restart reads the mark back from disk.
 	s = New(s.dir)
 	if !s.Listed("fes.zx81") || s.Listed("fes.pong") || !s.Listed("fes.amiga-1200") || s.Listed("fes.unrecorded") {
-		t.Fatal("listed cores do not follow scope and choice")
+		t.Fatal("listed cores do not follow scope and installation")
 	}
 	if s.Released("fes.amiga-1200") {
-		t.Fatal("choosing a core changed its release scope")
+		t.Fatal("installing a core changed its release scope")
 	}
-	if err := s.Unchoose("fes.amiga-1200"); err != nil {
+	if err := s.Uninstalled("fes.amiga-1200"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Unchoose("fes.unrecorded"); err != nil {
+	if err := s.Uninstalled("fes.unrecorded"); err != nil {
 		t.Fatal(err)
 	}
 	if New(s.dir).Listed("fes.amiga-1200") || !s.Listed("fes.zx81") {
-		t.Fatal("removal did not take the choice back")
+		t.Fatal("removal did not clear the mark")
 	}
 	var none *Store
 	if none.Listed("fes.zx81") {

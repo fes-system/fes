@@ -72,7 +72,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				hardDisk, machine.Disk = source, &source.disk
 				budget = max(budget, HardDiskImportBudget(source.disk.Size))
 			case protocol.PcFloppyUnit(slot.Unit) && slot.Role == protocol.FloppyRole && protocol.DeclaresPcFloppy(descriptor):
-				source, err := s.readLaunchFloppy(ctx, slot, protocol.DeclaresPcFloppyAdf(descriptor))
+				source, err := s.readLaunchFloppy(ctx, slot, protocol.DeclaredFloppyDisks(descriptor))
 				if err != nil {
 					return nil, 0, err
 				}
@@ -164,6 +164,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 				return coreLoadSource{}, err
 			}
 			card := *snap.directCD.ndsCard
+			s.awaitSystemBIOS(ctx, protocol.NDSPlatform)
 			system, images, err := catalog.ReadNDSSystem(s.ndsSystemFolder())
 			if err != nil {
 				return coreLoadSource{}, directCDPackageError("put bios7.bin, bios9.bin and firmware.bin in the BIOS folder of your Nintendo DS games folder")
@@ -323,17 +324,6 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		}
 		if inspection.Descriptor.Format == 5 {
 			return s.staticCoreLaunchSource(ctx, entry, inspection, data)
-		}
-		parts, err := s.composeVideoEntry(ctx, entry, inspection, data)
-		if err != nil {
-			return coreLoadSource{}, err
-		}
-		if parts != nil {
-			transport, err := parts.Write(ctx)
-			if err != nil {
-				return coreLoadSource{}, videoPartUnavailable()
-			}
-			return coreLoadSource{size: int64(len(transport)), body: bytes.NewReader(transport), entry: &entry, partsComposition: &parts.Composition}, nil
 		}
 		slots, err := s.composeSlotEntry(ctx, entry, inspection, data)
 		if err != nil {

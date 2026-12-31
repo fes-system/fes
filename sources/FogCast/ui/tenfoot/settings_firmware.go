@@ -3,9 +3,11 @@ package tenfoot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -53,29 +55,57 @@ type settingsFirmware struct {
 	Known   bool
 	Err     bool
 	Bundled []protocol.BundledFirmware
+	// Installed are the cores on this FES, or nil when they are not known.
+	Installed []localcores.Core
+}
+
+// installedOf is the installed ones of cores, or all of them when none is.
+func (f settingsFirmware) installedOf(cores []string) []string {
+	var out []string
+	for _, id := range cores {
+		if slices.ContainsFunc(f.Installed, func(c localcores.Core) bool { return c.CoreID == id }) {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 {
+		return cores
+	}
+	return out
+}
+
+// needsNone reports whether core's installed package takes no firmware file,
+// such as a ZX81 with its ROM in the bitstream (dropUnneededFirmware).
+func (f settingsFirmware) needsNone(core string) bool {
+	return slices.ContainsFunc(f.Installed, func(c localcores.Core) bool { return c.CoreID == core && takesNoFirmware(c) })
 }
 
 func (a *App) fetchSettingsFirmwareLocked() {
 	a.settingsFirmware = settingsFirmware{}
+	a.biosFiles = biosFilesState{Gen: a.biosFiles.Gen + 1}
 	if a.client == nil {
 		return
 	}
+	a.refreshBIOSFilesLocked()
 	gen := a.settingsGen
 	parent := a.ctx
 	if parent == nil {
 		parent = context.Background()
 	}
-	client := a.client
+	client, local := a.client, a.localCores
 	go func() {
 		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 		defer cancel()
 		bundled, err := client.BundledFirmware(ctx)
+		var installed []localcores.Core
+		if local != nil {
+			installed, _ = local.List(ctx) // without it a row goes by the catalog alone
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.settingsGen != gen {
 			return
 		}
-		a.settingsFirmware = settingsFirmware{Known: true, Err: err != nil, Bundled: bundled}
+		a.settingsFirmware = settingsFirmware{Known: true, Err: err != nil, Bundled: bundled, Installed: installed}
 	}()
 }
 
@@ -87,13 +117,13 @@ func (a *App) settingsFirmwareRowsLocked() []SettingsRow {
 	}
 	for _, spec := range a.settingsSystemBIOSesLocked() {
 		rows = append(rows, SettingsRow{ID: settingsSystemBIOSRowPrefix + string(spec.System), Label: spec.Name,
-			Value: "Your own BIOS  ·  games page", Description: a.systemBIOSDescriptionLocked(spec)})
+			Value: a.systemBIOSValueLocked(spec), Description: a.systemBIOSDescriptionLocked(spec)})
 	}
 	return rows
 }
 
 // settingsSystemBIOSRowPrefix starts the row of a system whose BIOS the host
-// reads from its games folder by itself (protocol.SystemBIOSes).
+// reads from a BIOS folder by itself (protocol.SystemBIOSes).
 const settingsSystemBIOSRowPrefix = "system-bios-"
 
 // settingsSystemBIOSesLocked are the systems whose BIOS the host reads from
@@ -128,8 +158,12 @@ func (a *App) systemBIOSDescriptionLocked(spec protocol.SystemBIOS) string {
 		}
 		files = append(files, name)
 	}
-	text := "FES reads the " + spec.Name + " BIOS from the BIOS folder of your " + spec.Name + " games folder: " + strings.Join(files, ", ") +
-		". Add it from a browser on the games page"
+	text := "FES reads the " + spec.Name + " BIOS from the BIOS folder of your " + spec.Name + " games folder: " + strings.Join(files, ", ") + ". Add"
+	if a.kitHost {
+		text = "FES finds the " + spec.Name + " BIOS in a BIOS folder beside your Games folder, or in the BIOS folder of your " + spec.Name + " games folder: " + strings.Join(files, ", ") +
+			". Open this row to add a file, or add"
+	}
+	text += " it from a browser on the games page"
 	if a.storage.page.Port != 0 {
 		text += ", " + a.contentPageValueLocked()
 	}
@@ -151,10 +185,20 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 	}
 	var names []string
 	seen := map[string]bool{}
-	builtIn := 0
+	builtIn, own, lacking := 0, 0, 0
+	cores = a.settingsFirmware.installedOf(cores)
 	for _, core := range cores {
+		if a.settingsFirmware.needsNone(core) {
+			builtIn++
+			continue
+		}
 		fw, ok := bundledForModel(a.settingsFirmware.Bundled, firmwareCardModel{CoreID: core})
 		if !ok {
+			if a.ownFirmwareLocked(core) {
+				own++
+			} else if a.lacksFirmwareLocked(core) {
+				lacking++
+			}
 			continue
 		}
 		builtIn++
@@ -164,6 +208,10 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 		}
 	}
 	switch {
+	case own > 0 && lacking > 0:
+		return fmt.Sprintf("Ready for %d of %d models", builtIn+own, builtIn+own+lacking)
+	case own > 0:
+		return "Ready  ·  your own files"
 	case builtIn == 0:
 		return "Needs your files"
 	case builtIn < len(cores):
@@ -187,6 +235,9 @@ func (a *App) settingsFirmwareSummaryLocked() string {
 	}
 	var needs []string
 	for _, spec := range bioses {
+		if a.kitHost && a.biosFiles.Known && !a.biosFiles.Err && !missingBIOSFiles(a.systemBIOSFilesLocked(spec)) {
+			continue
+		}
 		needs = append(needs, spec.Name)
 	}
 	partial := 0
@@ -194,13 +245,13 @@ func (a *App) settingsFirmwareSummaryLocked() string {
 		switch value := a.settingsFirmwareValueLocked(family.Cores); {
 		case value == "Needs your files":
 			needs = append(needs, family.Label)
-		case strings.HasPrefix(value, "Built in for "):
+		case strings.HasPrefix(value, "Built in for "), strings.HasPrefix(value, "Ready for "):
 			partial++
 		}
 	}
 	switch {
 	case len(needs) == 0 && partial == 0:
-		return "Built in"
+		return "Ready"
 	case len(needs) == 1 && partial == 0:
 		return needs[0] + " needs your files"
 	}

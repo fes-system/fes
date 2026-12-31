@@ -15,6 +15,7 @@ local rows = nil       -- play_on rows; nil while loading
 local err = nil
 local sel = 1
 local art = {}
+local refused = false    -- the last favourite change did not go through
 local copy_due = nil    -- seconds until the favourite's copy is looked at again
 
 local function th() return room.theme end
@@ -27,10 +28,11 @@ local function publish()
   local r = rows and rows[sel]
   if r then
     local title = r.game.setup_label and r.game.title or game.title
-    destination.set{ kind = "game", label = title, game_id = r.game.id, system = r.system, kicker = r.label }
+    destination.set{ kind = "game", label = title, game_id = r.game.id, system = r.system, kicker = r.label,
+      core_id = r.game.kit_cartridge and r.core_id or nil }
     return
   end
-  local status = rows == nil and "Checking where it plays…" or "Unavailable"
+  local status = rows == nil and "Checking where it plays…" or "No installed core runs this game."
   destination.set{ kind = "unresolved", label = game.title, status = status }
 end
 
@@ -93,8 +95,9 @@ local function toggle_favourite()
   local want = not game.favorite
   game.favorite = want
   game.favorite_copy = ""
+  refused = false
   library.set_favorite(game.id, want, function(_, e)
-    if e and game.favorite == want then game.favorite = not want end
+    if e and game.favorite == want then game.favorite, refused = not want, true end
     if not e and want then copy_due = 0 end
   end)
   return true
@@ -177,8 +180,9 @@ function draw()
     facts_w = tw - fw - 6
     retro.rect(grid, tx + tw - fw, y + 26, fw, 9, t.highlight)
     retro.text(grid, "FAVOURITE", tx + tw - fw + 3, y + 27, { face = "pixel", color = t.on_accent, on = "highlight" })
-    retro.text(grid, copy_words(), tx, y + 36, { color = t.on_accent, on = "raised", max_w = tw })
   end
+  local line = refused and "FES could not change your favourites." or (game.favorite and copy_words()) or ""
+  if line ~= "" then retro.text(grid, line, tx, y + 36, { color = t.on_accent, on = "raised", max_w = tw }) end
   retro.text(grid, facts_line(), tx, y + 26, { color = t.on_accent, on = "raised", max_w = facts_w })
   retro.text(grid, "PLAY ON", tx, y + 50, { title = true, color = t.on_accent, on = "raised" })
   if rows == nil then
@@ -223,8 +227,11 @@ function draw()
       ry = ry + 20
     end
   end
-  local setup = rows and rows[sel] and rows[sel].game.setup_label
-  local action = setup and "A Details" or "A Play"
-  local favourite = game.favorite and "X Unfavourite" or "X Favourite"
-  retro.footer(grid, action .. "   " .. favourite .. (setup and "   B Back" or "   Y Details   B Back"))
+  -- A and Y work on a row: without one there is nothing to play.
+  local r = rows and rows[sel]
+  local setup = r and r.game.setup_label
+  local legend = r and ((setup or not r.ready) and "A Details   " or "A Play   ") or ""
+  legend = legend .. (game.favorite and "X Unfavourite" or "X Favourite")
+  if r and r.ready and not setup then legend = legend .. "   Y Details" end
+  retro.footer(grid, legend .. "   B Back")
 end

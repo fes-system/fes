@@ -1,14 +1,19 @@
 # DE25 kit development and HIL
 
-DE25-Nano kits are interchangeable and discovered dynamically by
-`de25_pool.py` from `DE25_KIT_STATUS_DIR` (default `~/kit-status`) via
-`de25-<SERIAL>-STATUS.md` files (currently J8G `TRWU8J8G` / `de25-j8g`, CBL
-`TRWU8CBL` / `de25-cbl`, plus any newly added DE25 serials; short name = last
-3 characters of serial, `kit_id = de25-<short>`).
+DE25-Nano kits are interchangeable. The live pool is the lab kits J8G and
+CBL, plus any kits that joined by themselves. Capabilities and how to read
+the current list are in
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md).
+`de25_pool.py` discovers lab kits from `de25-<SERIAL>-STATUS.md` and joined
+kits from `joined-de25-<SERIAL>-STATUS.md` in `DE25_KIT_STATUS_DIR`
+(default `~/kit-status`). Short name is the last 3 characters of the
+serial; `kit_id = de25-<short>`.
 
-Any core is fine on any free DE25 kit. Each kit has its own ledger
-(`~/kit-status/de25-<SERIAL>-STATUS.md`), locks, serial-bound identity check
-and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`).
+Any core is fine on any free DE25 kit that can run the job. Each kit has
+its own ledger (`~/kit-status/de25-<SERIAL>-STATUS.md`, or
+`joined-de25-<SERIAL>-STATUS.md` for a kit that joined by itself), locks,
+identity check and restore baseline
+(`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`).
 One job per kit. A DE10 kit cannot satisfy a DE25 check.
 
 DE25 kits share one physical HDMI capture switch. Only J8G (`TRWU8J8G`) is
@@ -30,9 +35,10 @@ it. Non-scanout DE25 CPU-HDMI cores default to network frame and audio capture
 `network_video`, so `de25_pool.py` dispatches network jobs to any free DE25 kit
 (preferring non-capture kits first so the HDMI capture kit stays free for
 scanout and explicit HDMI audio checks) and exports `DE25_VIDEO_MODE=network`.
-Newly provisioned 3rd/4th DE25 kits are accepted dynamically from their
-`current-restore-de25-<SERIAL>.json` baseline by `nightly-kit-worker.py`,
-`nightly-de25-smoke.py`, `hil-de25-core.sh`, and `verify_fesos_2b.py`.
+Further DE25 kits, including kits that joined by themselves, are accepted
+dynamically from their `current-restore-de25-<SERIAL>.json` baseline by
+`nightly-kit-worker.py`, `nightly-de25-smoke.py`, `hil-de25-core.sh`, and
+`verify_fesos_2b.py`. Joined kits take only jobs that pass `--joined-kits`.
 In network mode, `fes.pc386` (`486sx`/`486dx`) and `fes.pcp5` verify Quake audio
 using their hardware `fes.capture.pc386-native` (`PCM1`) ring,
 `de25_conformance.py` accepts `--audio-url` (wired by `hil-de25-core.sh` to
@@ -274,11 +280,7 @@ change.
 
 #### CD-i
 
-A pull request that changes `cores/fes-cdi`, `boards/de25nano/cdi`,
-`build_cdi_package.py` or `shared-rtl/fes_cdi_core.sv` seals `fes.cdi` and tests
-it on a DE25 kit. A change to only its other shared RTL, such as the 68070 in
-`fes-common`, seals the smoke core as any shared change does; name `fes.cdi` in
-the seal selection to build the CD-i.
+The CD-i is built from [fes-cdi](https://github.com/fes-system/fes-cdi); a kit tests it when its pin moves.
 
 Nothing of Philips' or of a disc is in the repository or the package. The kit
 host supplies both: the 490's 640 KiB firmware from the smoke driver's ROM table
@@ -833,14 +835,18 @@ the trial guard covers boot only.
 
 ## Adding DE25 kits to the pool
 
-CBL (`TRWU8CBL`) is in normal use alongside J8G (`TRWU8J8G`), each with its own
-ledger, locks and restore baseline. Any newly provisioned DE25 board is discovered
-automatically by `de25_pool.py` once its `~/kit-status/de25-<SERIAL>-STATUS.md`
-ledger, locks, serial, MAC, SSH host key, image, bundle, retained card backup,
-and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`)
-are in place. Do not reuse another kit's address, host key or baseline. J8G's
-promotion runner does not update other kits' baselines; promotion stays per kit.
-The end-to-end add, flash, re-image and register procedure is
+The live pool is the lab kits J8G and CBL, plus any kits that joined by
+themselves. Each has its own ledger, locks and restore baseline. A lab
+board is discovered by `de25_pool.py` once its
+`~/kit-status/de25-<SERIAL>-STATUS.md` ledger, locks, serial, MAC, SSH host
+key, image, bundle, retained card backup, and restore baseline
+(`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`) are in place. A
+kit that joins by itself writes `joined-de25-<SERIAL>-STATUS.md`. Do not
+reuse another kit's address, host key or baseline. J8G's promotion runner
+does not update other kits' baselines; promotion stays per kit. The live
+list and capabilities are in
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). The
+end-to-end add, flash, re-image and register procedure is
 [kit provisioning](ops/kit-provisioning.md).
 
 ## Evidence boundary

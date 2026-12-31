@@ -3,7 +3,7 @@ package protocol
 const (
 	// FirmwareRole is the composition slot name. It is not cartridge media.
 	FirmwareRole = "firmware"
-	// FirmwareBytes is the Coleco BIOS aperture at 0x0000–0x1fff.
+	// FirmwareBytes is the size of an 8 KiB firmware ROM.
 	FirmwareBytes int64 = 8192
 )
 
@@ -12,7 +12,7 @@ const (
 // program the FPGA after this error.
 func FirmwareAdmissionError(message string) *APIError {
 	if message == "" {
-		message = "required firmware is missing; import Coleco BIOS before launch"
+		message = "required firmware is missing; import it before launch"
 	}
 	return &APIError{Code: CodeBadRequest, Message: message, Phase: "admission"}
 }

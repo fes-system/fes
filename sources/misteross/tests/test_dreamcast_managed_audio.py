@@ -87,6 +87,7 @@ class ManagedDryAudio(unittest.TestCase):
                     (managed.menu, 'controlled_environment', nullcontext()),
                     (managed, 'build_identity', 'identity'),
                     (managed, 'prepare', (scanout, selected, None, hps, None, local)),
+                    (managed.dreamcast, 'make_ip', None),
                     (managed, 'verify_mmu_cam_inputs', None),
                     (managed, 'verify_gdrom_copy_publish_inputs', {}),
                     (managed, 'verify_holly_reciprocal_inputs', None),

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -19,13 +20,14 @@ import (
 // 512 KiB: a file's size does not say which machine it starts. These are the
 // known images each model starts with, in the order the host takes them.
 var amigaKickstarts = map[string][]string{
-	"fes.amiga":          {kickstart13, kickstart12},
-	"fes.amiga-500plus":  {kickstart204, kickstart31A600},
-	"fes.amiga-600":      {kickstart205, kickstart31A600},
-	"fes.amiga-1200":     {kickstart31A1200, kickstart30A1200},
-	"fes.amiga-1200-030": {kickstart31A1200, kickstart30A1200},
-	"fes.amiga-4000":     {kickstart31A4000, kickstart30A4000},
-	"fes.amiga-cd32":     {firmwareCD32},
+	"fes.amiga":           {kickstart13, kickstart12},
+	"fes.amiga-500plus":   {kickstart204, kickstart31A600},
+	"fes.amiga-600":       {kickstart205, kickstart31A600},
+	"fes.amiga-1200":      {kickstart31A1200, kickstart30A1200},
+	"fes.amiga-1200-030":  {kickstart31A1200, kickstart30A1200},
+	"fes.amiga-4000":      {kickstart31A4000, kickstart30A4000},
+	"fes.amiga-4000-fast": {kickstart31A4000, kickstart30A4000},
+	"fes.amiga-cd32":      {firmwareCD32},
 }
 
 const (
@@ -108,6 +110,42 @@ func amigaFirmware(own, dirs []string, size int64) []amigaROM {
 		}
 	}
 	return append(slices.Concat(fits...), unknown...)
+}
+
+// AmigaFirmwareFiles names the files in system's BIOS folders that coreID can
+// start with, the one a launch takes first; false for a core that is not an
+// Amiga, where every file of the right size fits.
+func (s *Service) AmigaFirmwareFiles(coreID string, system protocol.System, size int64) ([]string, bool) {
+	own, ok := amigaKickstartsFor(coreID)
+	if !ok {
+		return nil, false
+	}
+	names := []string{}
+	for _, rom := range amigaFirmware(own, s.SystemBIOSFolders(system), size) {
+		if name := filepath.Base(rom.path); !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names, true
+}
+
+// ForAnotherAmiga reports whether data is a known Kickstart that coreID, an
+// Amiga, does not start with.
+func (s *Service) ForAnotherAmiga(coreID string, data []byte) bool {
+	own, ok := amigaKickstartsFor(coreID)
+	if !ok {
+		return false
+	}
+	known := false
+	for _, image := range withHalf(data) {
+		digest := sha1.Sum(image)
+		sum := hex.EncodeToString(digest[:])
+		if slices.Contains(own, sum) {
+			return false
+		}
+		known = known || knownAmigaROM(sum)
+	}
+	return known
 }
 
 func knownAmigaROM(sum string) bool {

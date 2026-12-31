@@ -37,8 +37,9 @@ QUARTUS_PRIMARY = 'Quartus (primary, policy)'
 DE25_CELL = 'Quartus-only (policy)'
 # Forward-plan cell states, in order (docs/plans/forward-plan.md, "The matrix is data").
 DE25_STATES = ('none', 'builds', 'sealed', 'kit-accepted', 'released')
-# The DE25 kits by USB serial: de25-j8g and de25-cbl. A receipt from either
-# is a Kit D25 receipt (Deano 2026-12-07).
+# Lab DE25 kits by USB serial: de25-j8g and de25-cbl. A receipt from either
+# is a Kit D25 receipt (Deano 2026-12-07). This checker list still names
+# only those lab serials; joined-kit receipts are a separate code change.
 DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
 # Tier 1 cores whose baseline declares a write or save path, so their DE25
 # acceptance must show a save round-trip: PC/XT disk Save and pc386 `fes.persistence.words`.
@@ -58,7 +59,6 @@ HIGHLIGHTS = {
     'fes.pc286': 'DOS, VGA, keys, ATA, speaker',
     'fes.pc386': 'disk, keys, mouse, HDMI',
     'pcp5': 'U/V, x87, AT sim',
-    'cdi': '—',
     'i386': '—',
     'sh4': '—',
     'holly': '—',
@@ -68,6 +68,7 @@ HIGHLIGHTS = {
     'm68000': '—',
     'm68020': '—',
     'm68882': '—',
+    'fast68k': '—',
     'arm': '—',
     'sdram': '—',
     'clock': '—',
@@ -84,7 +85,6 @@ DETAILS = {
     'fes.pc286': ('sources/misteross/cores/fes-pc286/README.md', 'README'),
     'fes.pc386': ('sources/misteross/cores/fes-pc386/README.md', 'README'),
     'pcp5': ('sources/misteross/cores/fes-pcp5/README.md', 'README'),
-    'cdi': ('sources/misteross/cores/fes-cdi/README.md', 'README'),
     'i386': ('sources/misteross/docs/i386-cpu-design.md', 'design'),
     'sh4': ('sources/misteross/cores/fes-common/rtl/sh4/README.md', 'README'),
     'holly': ('sources/misteross/cores/fes-common/rtl/holly/README.md', 'README'),
@@ -94,6 +94,7 @@ DETAILS = {
     'm68000': ('sources/misteross/cores/fes-common/rtl/m68000/README.md', 'README'),
     'm68020': ('sources/misteross/cores/fes-common/rtl/m68020/README.md', 'README'),
     'm68882': ('sources/misteross/cores/fes-common/rtl/m68882/README.md', 'README'),
+    'fast68k': ('sources/misteross/cores/fes-common/rtl/fast68k/README.md', 'README'),
     'arm': ('sources/misteross/cores/fes-common/rtl/arm/README.md', 'README'),
     'sdram': ('sources/misteross/cores/fes-common/rtl/sdram/README.md', 'README'),
     'clock': ('sources/misteross/cores/fes-common/rtl/clock/README.md', 'README'),
@@ -430,10 +431,10 @@ def de25_recipe_ids(root: Path) -> tuple[set[str], dict[str, set[str]]]:
 
 
 def de25_cell(rows: list[dict], core_ids: set[str]) -> str:
-    # The PCP5 and CD-i matrix rows are keyed `pcp5` and `cdi`; the registered
-    # DE25 recipes are `fes.pcp5` and `fes.cdi`. Treat those as the same cell so
-    # the human table matches the recipe registry.
-    aliases = {'pcp5': 'fes.pcp5', 'cdi': 'fes.cdi'}
+    # The PCP5 matrix row is keyed `pcp5`; the registered DE25 recipe is
+    # `fes.pcp5`. Treat those as the same cell so the human table matches the
+    # recipe registry.
+    aliases = {'pcp5': 'fes.pcp5'}
     available = [
         row['id'] for row in rows
         if row['id'] in core_ids or aliases.get(row['id']) in core_ids
@@ -458,9 +459,9 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         'Short view of cores, boards and toolchains. Locks, evidence, feature notes and the full policy wording stay in [`support-matrix.json`](support-matrix.json). Edit that file, then run `python3 docs/support-matrix.py --write`.',
         '',
-        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).',
+        'Native recipes come from `config/core-recipes.toml`; native family repositories such as fes-spectrum, fes-atari-st, fes-zx81 and fes-c64 keep their own. MiSTer port pins live in `config/cores.toml` in fes-system/fes-distribution and are not rows on this native matrix. DE25-Nano is the primary board; bare-metal FesOS and DE25 Linux are co-equal first-class DE25 OSes ([ADR 0018](adr/0018-de25-dual-os-parity.md)).',
         '',
-        'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](../config/cores.toml).',
+        'Package ABI and standing: [core status](core-status.md). Build steps: [misteross cores](../sources/misteross/docs/cores.md). MiSTer ports: [cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml).',
         '',
         '## Legend',
         '',
@@ -515,7 +516,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         '## Release scope',
         '',
-        'The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. A held-back core that the player installs from Get More is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.',
+        'The release classifications below remain v1, v2 and held back. Tenfoot Home, first-run setup and the core catalog show the planned v1 and v2 cores by default, including PC/XT and PC 386. A held-back core that is installed is shown too. Show all cores adds the others for development and HIL. Visibility does not change release scope or quality tier, and it does not mean the exact release package has passed kit HIL.',
         '',
     ]
     for scope, title in RELEASE_SCOPES.items():

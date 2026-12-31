@@ -351,37 +351,6 @@ Error ParseAtaDisk(const json::Value& root, const json::Value& disk, Request* pa
 	return ParseLibraryAtaDisk(root, disk, parsed);
 }
 
-Error ParsePartsCoreRequest(const json::Value& root, const std::string& operation, Request* parsed)
-{
-	Error error;
-	const bool library = operation == "load_parts_library_core";
-	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
-		"parts", "payload_path", "composition", "data_root"};
-	if (!HasOnly(root, fields, library ? 8 : 7, &error)) return error;
-	if (library) {
-		const std::string* data_root = nullptr;
-		if (!StringMember(root, "data_root", &data_root, &error)) return error;
-		if (!Path(*data_root)) return Invalid("invalid library parts core-data root");
-		parsed->data_root = *data_root;
-	}
-	const std::string *path = nullptr, *id = nullptr, *payload = nullptr;
-	if (!StringMember(root, "package_path", &path, &error) ||
-		!StringMember(root, "package_id", &id, &error) ||
-		!StringMember(root, "payload_path", &payload, &error))
-		return error;
-	if (!Path(*path) || !Path(*payload) || !PackageID(*id))
-		return Invalid("invalid developer parts paths or package identity");
-	error = ReadPartsComposition(root, *id, &parsed->composition_request);
-	if (!error.ok()) return error;
-	parsed->composition_request.payload_path = *payload;
-	parsed->package_path = *path;
-	parsed->package_id = *id;
-	parsed->operation = library ? Operation::load_parts_library_core :
-		operation == "load_parts_core" ?
-		Operation::load_parts_core : Operation::inspect_parts_core;
-	return {};
-}
-
 Error ParseComposedCoreRequest(const json::Value& root, const std::string&, Request* parsed)
 {
 	Error error;

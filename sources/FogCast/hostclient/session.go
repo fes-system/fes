@@ -144,6 +144,7 @@ type SessionResult struct {
 	State                   string
 	GameID                  string
 	System                  string
+	MediaSystem             protocol.System
 	Execution               string
 	Media                   string
 	MediaName               string
@@ -256,6 +257,7 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 		NoticeCode              protocol.ErrorCode             `json:"notice_code"`
 		GameID                  *string                        `json:"game_id"`
 		System                  *string                        `json:"system"`
+		MediaSystem             protocol.System                `json:"media_system"`
 		Execution               string                         `json:"execution"`
 		Media                   string                         `json:"media"`
 		MediaName               string                         `json:"media_name"`
@@ -293,6 +295,12 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 	}
 	if wire.System != nil {
 		result.System = strings.TrimSpace(*wire.System)
+	}
+	switch wire.MediaSystem {
+	case "", protocol.PsxPlatform, protocol.MegaCDPlatform, protocol.Sega32XPlatform:
+		result.MediaSystem = wire.MediaSystem
+	default:
+		return SessionResult{}, errors.New("invalid session media_system")
 	}
 	result.Execution = strings.TrimSpace(wire.Execution)
 	result.Media = strings.TrimSpace(wire.Media)

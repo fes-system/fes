@@ -83,9 +83,9 @@ def matrix(root):
             changed = copy.deepcopy(d); changed["interfaces"] = [i for i in changed["interfaces"] if i["id"] != removed["id"]]
             add(name + "/missing-" + removed["id"], changed)
         optional = ["test.unknown", "fes.fabric.video.display-plane", "fes.fabric.video.raster-rgb888", "fes.fabric.video.native-pixels",
-                    "fes.expansion.coleco-bus", "fes.expansion.apple2-bus", "fes.expansion.c64-bus", "fes.expansion.atari-st-bus", "fes.expansion.spectrum-bus"]
+                    "fes.expansion.apple2-bus", "fes.expansion.c64-bus", "fes.expansion.atari-st-bus", "fes.expansion.spectrum-bus"]
         declared = {i["id"]: (i["major"], i["minor"]) for i in definition["interfaces"]}
-        declared.update({ident: (2 if ident == "fes.expansion.coleco-bus" else 1, 0) for ident in optional})
+        declared.update({ident: (1, 0) for ident in optional})
         for ident, (major, minor) in declared.items():
             for required in (False, True):
                 for label, a, b in (("current", major, minor), ("new-major", major + 1, minor), ("new-minor", major, minor + 1)):
@@ -140,17 +140,6 @@ def matrix(root):
                 for pair in itertools.combinations(names, 2):
                     changed = copy.deepcopy(d); changed["interfaces"] += [interface(ident, group != "bus", major=2 if ident == "fes.media.spectrum-tape" else 1) for ident in pair]
                     add(name + "/two-" + group + "-" + "-".join(pair), changed)
-        if name == "application":
-            for version in (2, 4):
-                changed = copy.deepcopy(bases[version]); changed["abi"] = d["abi"]; changed["core"]["id"] = "fes.coleco"
-                if version == 4:
-                    changed["roms"][0].update(source_size=8192, source_offset=0)
-                    changed["roms"][1].update(source_size=16384, source_offset=8192)
-                for socket in ("fes.fabric.video.raster-rgb888", "fes.fabric.video.native-pixels"):
-                    for bus in (False, True):
-                        altered = copy.deepcopy(changed); altered["interfaces"] = [interface(video), interface(socket, False)]
-                        if bus: altered["interfaces"].append(interface("fes.expansion.coleco-bus", False, 2))
-                        add(name + f"/coleco-v{version}-{socket}-bus-{bus}", altered)
     return rows
 
 
@@ -167,12 +156,14 @@ def main():
     deadline = time.monotonic() + 300
     heartbeat = time.monotonic() + 12
     paths = set()
-    for folder in (TAMAGO / "runtimeadmission", TAMAGO / "admissioncheck", TAMAGO / "computer/generated",
+    DE25RUNTIME = ROOT / "platform/de25runtime"
+    for folder in (DE25RUNTIME / "runtimeadmission", TAMAGO / "admissioncheck", DE25RUNTIME / "generated",
                    ROOT / "platform/embedded/runtime", ROOT / "sources/libmister-runtime",
+                   ROOT / "sources/FogCast/appcore",
                    ROOT / "sources/FogCast/corepackage", ROOT / "sources/misteross/expansion",
                    ROOT / "sources/mister-packages/packages/abi"):
         paths.update(p for p in folder.rglob("*") if p.is_file() and p.suffix in (".go", ".py", ".cpp", ".hpp", ".h", ".yaml"))
-    paths.update((TAMAGO / "admission_fixtures.py", TAMAGO / "package_fixtures.py", TAMAGO / "go.mod", TAMAGO / "go.sum"))
+    paths.update((TAMAGO / "admission_fixtures.py", TAMAGO / "package_fixtures.py", TAMAGO / "go.mod", TAMAGO / "go.sum", DE25RUNTIME / "go.mod", DE25RUNTIME / "go.sum"))
     paths.add(ROOT / "sources/misteross/scripts/core_package.py")
     before = {str(p.relative_to(ROOT)): sha(p) for p in paths}
     commands = []
@@ -232,7 +223,7 @@ def main():
         filename = f"CASE{n:04d}.FCP"; (output / filename).write_bytes(archive)
         cases.append(dict(name=name, path=filename, package_id=package_id, code=decision["code"]))
     (output / "cases.json").write_text(json.dumps(cases, indent=2) + "\n")
-    run("go-parity", ["go", "test", "-count=1", "-race", "./runtimeadmission"], cwd=TAMAGO,
+    run("go-parity", ["go", "test", "-count=1", "-race", "./runtimeadmission"], cwd=DE25RUNTIME,
         extra={"FES_COMPATIBILITY_CASES": str(output / "cases.json")})
     assert before == {str(p.relative_to(ROOT)): sha(p) for p in paths}, "selected source changed during validation"
     inputs.update(paths); inputs.update(corpus.rglob("*")); inputs.add(ROOT / "sources/misteross/scripts/core_package.py")

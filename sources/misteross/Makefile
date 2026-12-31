@@ -85,6 +85,7 @@ help:
 		"  sim-fes-arm     Test the shared ARM and Thumb processor" \
 		"  sim-fes-m68020  Test the shared 68EC020 and 68EC030" \
 		"  sim-fes-m68882  Test the shared 68882 on the shared 68030" \
+		"  sim-fes-fast68k Test the shared fast 680x0" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 client proof on the reference computer (native client only)" \
@@ -92,7 +93,6 @@ help:
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-m68070  Test the original SCC68070 CPU and its on-chip units" \
-		"  sim-fes-cdi     Test the CD-i processor and system controller" \
 		"  build-fes-pong  Seal FES Pong (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  sim-fes-computer-mailbox  Replay the fes.computer golden exchanges against the shared endpoint" \
 		"  sim-fes-pcxt  Test the PC/XT ISA fabric, waits, IRQ and DMA transactions" \
@@ -216,6 +216,11 @@ sim-fes-m68882:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/m68882 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68882"
 
+.PHONY: sim-fes-fast68k
+sim-fes-fast68k:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/fast68k test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-fast68k"
+
 .PHONY: sim-fes-sdram sim-fes-sdram-smoke
 sim-fes-sdram:
 	$(require_local_sim)
@@ -234,20 +239,10 @@ sim-fes-de25-clktest:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/clktest/sim.py
 
-.PHONY: sim-fes-de25-cdi
-sim-fes-de25-cdi:
-	$(require_local_sim)
-	$(PYTHON) boards/de25nano/cdi/sim.py
-
 .PHONY: sim-fes-m68070
 sim-fes-m68070:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_m68070.py --verilator "$(VERILATOR)"
-
-.PHONY: sim-fes-cdi
-sim-fes-cdi:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_cdi.py --verilator "$(VERILATOR)"
 
 sim-fes-clock:
 	$(require_local_sim)

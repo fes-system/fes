@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/internal/spectrumsnapshots"
+	"github.com/fes-system/fes/sources/software/spectrumsnapshots"
 )
 
 func apple2Descriptor(floppy corepackage.Interface) corepackage.Descriptor {

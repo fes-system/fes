@@ -16,6 +16,7 @@ module scalar_fetch_tb;
     logic insn_arriving_head, insn_arriving_ahead, insn_ahead_held;
     logic [127:0] insn_arriving_line;
     logic insn_any, insn_full, insn_locked;
+    logic insn_head_match, insn_ahead_match;
     logic [4:0] insn_held_count;
     logic [31:0] pc, eip, eax, mem_addr;
     logic [15:0] port;
@@ -31,15 +32,18 @@ module scalar_fetch_tb;
         if (&line[27:12]) return {16'h000f,line[11:0]};
         return {line[27:17],line[16] && !a20m,line[15:0]};
     endfunction
+    wire [27:0] head_line = translate(pc[31:4]);
+    wire [27:0] ahead_line = translate(pc[31:4]+28'd1);
     pcp5_fetch_window fetch (
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
         .target_valid(1'b0),.target(8'd0),
-        .clk,.reset,.pc,.head(translate(pc[31:4])),.ahead(translate(pc[31:4]+28'd1)),.head_valid(1'b1),.ahead_valid(1'b1),
+        .clk,.reset,.pc,.head(head_line),.ahead(ahead_line),.head_valid(1'b1),.ahead_valid(1'b1),
+        .page_choice({ahead_line[27:8],head_line[27:8]}),.head_first(1'b1),.ahead_first(1'b0),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(mem_fetch_hold),.data_ready(mem_ready && mem_valid),
         .if_valid,.requested_line(requested),.lookup_line(),.if_ready,.if_data,.if_early_data(if_data),.if_early_exact(1'b1),.insn_bytes(bytes),.insn_count(count),.insn_head_line,.insn_ahead_line,.insn_extent,
-        .insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .insn_any,.insn_head_match,.insn_ahead_match,.insn_full,.insn_locked,.insn_held_count,
         .arriving_head(insn_arriving_head),.arriving_ahead(insn_arriving_ahead),
         .arriving_line(insn_arriving_line),.ahead_held(insn_ahead_held),.held_lines()
     );
@@ -50,7 +54,7 @@ module scalar_fetch_tb;
         .mem_lock(),.mem_user(),.mem_write_intent(),.mem_probe(),.mem_fetch_hold,.speculative(),
         .irq_enter(1'b0),.irq_vector(8'd0),.irq_shadow(),.x87_irq13(),.last_vector(),
         .clk,.protected_irq_enable(),.fetch_required(),.fetch_target_valid(),.fetch_target(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.commit_eip(),.fetch_base(),.insn_bytes(bytes),.insn_count(count),
-        .insn_head_line,.insn_ahead_line,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .insn_head_line,.insn_ahead_line,.insn_extent,.insn_any,.insn_head_match,.insn_ahead_match,.insn_full,.insn_locked,.insn_held_count,
         .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,.insn_ahead_held,
         .front_block,.fetch_invalidate(store_pulse || snoop),
         .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_announce(),.mem_announce_void(),.mem_announce_write(),.mem_announce_write_intent(),.mem_announce_addr(),.mem_announce_be(),.mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),.mem_commit(),.mem_store_busy(1'b0),.mem_store_room(1'b0),.mem_early_write(),.mem_early_intent(),.mem_early(),.mem_early_dual(),.mem_early_addr(),.mem_early_be(),.mem_early_second(),.mem_early_hit(1'b0),.mem_early_pair(1'b0),.mem_early_void(1'b0),.mem_ready,.mem_late_ready(mem_ready),.mem_fault(1'b0),

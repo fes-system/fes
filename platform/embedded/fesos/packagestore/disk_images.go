@@ -40,6 +40,10 @@ func (s *Store) DiskImagePath(sha string) string {
 	return s.activeDiskImagesRootLocked() + "/" + sha + ".img"
 }
 
+func admitStagedImageSize(size int64) bool {
+	return protocol.AdmitStagedDiskImageSize(size) || protocol.AdmitNDSCardSize(size)
+}
+
 // ProbeDiskImage reports whether a valid staged image matching sha exists.
 func (s *Store) ProbeDiskImage(ctx context.Context, sha string) (protocol.DiskImageStatus, error) {
 	if !digest(sha) {
@@ -61,7 +65,7 @@ func (s *Store) ProbeDiskImage(ctx context.Context, sha string) (protocol.DiskIm
 		}
 		return protocol.DiskImageStatus{}, err
 	}
-	if !info.Mode().IsRegular() || !protocol.AdmitStagedDiskImageSize(info.Size()) {
+	if !info.Mode().IsRegular() || !admitStagedImageSize(info.Size()) {
 		return protocol.DiskImageStatus{SHA256: sha}, nil
 	}
 	return protocol.DiskImageStatus{
@@ -196,7 +200,7 @@ func (s *Store) removeCorruptStagedLocked(ctx context.Context, target string) {
 // StageDiskImage streams a hard-disk, floppy, or CD base image to staged storage,
 // verifies exact byte count and SHA-256 digest, and evicts old MRU entries beyond StagedDiskImagesKept.
 func (s *Store) StageDiskImage(ctx context.Context, sha string, size int64, body io.Reader) (protocol.DiskImageStatus, error) {
-	if !digest(sha) || !protocol.AdmitStagedDiskImageSize(size) || body == nil {
+	if !digest(sha) || !admitStagedImageSize(size) || body == nil {
 		return protocol.DiskImageStatus{}, ErrState
 	}
 	s.mu.Lock()
@@ -440,6 +444,13 @@ func (s *Store) evictDiskImagesLocked(ctx context.Context, w writableLibraryFS, 
 			_ = rm.RemoveFile(ctx, path.Join(root, name))
 			continue
 		}
+		if strings.HasPrefix(name, ".stream-") && strings.HasSuffix(name, ".tmp") {
+			fullPath := path.Join(root, name)
+			if !s.isOpenBasePathLocked(fullPath) {
+				_ = rm.RemoveFile(ctx, fullPath)
+			}
+			continue
+		}
 		entrySHA, ok := strings.CutSuffix(name, ".img")
 		if !ok || !digest(entrySHA) || entrySHA == keepSHA {
 			continue
@@ -462,6 +473,8 @@ func (s *Store) evictDiskImagesLocked(ctx context.Context, w writableLibraryFS, 
 	})
 	keepEvictable := max(0, StagedDiskImagesKept-1-protectedCount)
 	for i := keepEvictable; i < len(images); i++ {
-		_ = rm.RemoveFile(ctx, path.Join(root, images[i].name))
+		imgPath := path.Join(root, images[i].name)
+		_ = rm.RemoveFile(ctx, imgPath)
+		_ = rm.RemoveFile(ctx, imgPath+discSourceSuffix)
 	}
 }

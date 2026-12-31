@@ -20,6 +20,7 @@ RELEASE = '6.12.11-fes-de25-owner'
 BOOT_ID_FILE = Path('/proc/sys/kernel/random/boot_id')
 BOOT_ID = BOOT_ID_FILE.read_text().strip() if BOOT_ID_FILE.exists() else ''
 NO_TRIAL = f'{{"boot_id":"{BOOT_ID}","image_sha256":"{"a" * 64}","trial":false}}\n'
+DESIGN = 'e' * 40
 SAME_KERNEL = hashlib.sha256(b'build ID').hexdigest() + '  {notes}\n'
 
 
@@ -32,7 +33,8 @@ class Bundle(unittest.TestCase):
         target = b'x' * table.BLOCK + factory[table.BLOCK:]
         self.manifest = table.make(factory, target, table.parse_order('0-0x1000'))
         self.blocks = b''.join(hashlib.sha256(image[:table.BLOCK]).digest() for image in (factory, target))
-        for name, data in (('module', self.module()), ('manifest', json.dumps(self.manifest).encode()), ('target', target)):
+        for name, data in (('module', self.module()), ('manifest', json.dumps(self.manifest).encode()), ('target', target),
+                           ('design', json.dumps({'fes_revision': DESIGN}).encode())):
             (self.root / name).write_bytes(data)
         self.kernel = {'release': RELEASE, 'kernel_notes_sha256': 'c' * 64, 'files': {'Image': {'sha256': 'a' * 64}}}
 
@@ -40,7 +42,7 @@ class Bundle(unittest.TestCase):
         return elf('fes_flash_setup', kernel=release, extra=built_for) + self.blocks
 
     def pack(self, name='bundle'):
-        return flash_setup.pack(*(self.root / n for n in ('module', 'manifest', 'target')), self.kernel, self.root / name)
+        return flash_setup.pack(*(self.root / n for n in ('module', 'manifest', 'target', 'design')), self.kernel, self.root / name)
 
     def test_install_and_verify(self):
         files = self.pack()
@@ -58,6 +60,28 @@ class Bundle(unittest.TestCase):
         (image / flash_setup.SHARE / 'manifest.json').write_text('{}')
         with self.assertRaisesRegex(ValueError, 'differs'):
             flash_setup.verify(image, True, bundle, sha256)
+
+    def test_names_the_commit_of_the_design(self):
+        self.pack()
+        path = self.root / 'bundle/bundle.json'
+        record = json.loads(path.read_text())
+        self.assertEqual(flash_setup.design_revision(record), DESIGN)
+        # A bundle from before the commit was recorded has format 1 and no commit.
+        old = {name: value for name, value in record.items() if name != 'design_fes_revision'}
+        for name, changed, message in (
+                ('none', old, 'names no source commit'), ('old', {**old, 'format': 1}, 'names no source commit'),
+                ('short', {**record, 'design_fes_revision': DESIGN[:12]}, 'names no source commit'),
+                ('null', {**record, 'design_fes_revision': None}, 'names no source commit'),
+                ('old format', {**record, 'format': 1}, 'differs from its record')):
+            path.write_text(json.dumps(changed))
+            with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                flash_setup.load(self.root / 'bundle', self.kernel)
+        # The build record of uncommitted sources has base_revision instead.
+        for name, design in (('uncommitted', {'base_revision': DESIGN}), ('unknown', {'fes_revision': None})):
+            (self.root / 'design').write_text(json.dumps(design))
+            with self.subTest(name), self.assertRaisesRegex(ValueError, 'names no source commit'):
+                self.pack(name)
+            self.assertFalse((self.root / name).exists())
 
     def test_refusals(self):
         self.pack()

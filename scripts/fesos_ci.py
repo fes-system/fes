@@ -111,6 +111,13 @@ def dump_failure_logs(directory, tail_lines=80):
 
 def run_host_vet(root, host_go='go'):
     env = dict(os.environ, GOWORK='off')
+    run_step(
+        'de25runtime-go-vet',
+        [host_go, 'vet', './...'],
+        cwd=Path(root) / 'platform/de25runtime',
+        env=env,
+        timeout=300,
+    )
     return run_step(
         'host-go-vet',
         [host_go, 'vet', './...'],
@@ -122,6 +129,13 @@ def run_host_vet(root, host_go='go'):
 
 def run_host_tests(root, host_go='go'):
     env = dict(os.environ, GOWORK='off')
+    run_step(
+        'de25runtime-go-race',
+        [host_go, 'test', '-race', '-count=1', '-timeout', '10m', './...'],
+        cwd=Path(root) / 'platform/de25runtime',
+        env=env,
+        timeout=900,
+    )
     return run_step(
         'host-go-race',
         [host_go, 'test', '-race', '-count=1', '-timeout', '15m', './...'],

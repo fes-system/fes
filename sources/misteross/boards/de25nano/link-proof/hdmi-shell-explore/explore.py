@@ -188,7 +188,7 @@ def parse_sta_summary(sta_rpt: Path) -> list[dict]:
     return rows
 
 
-def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: dict, *, persona_entity: str = "hdmi_pr_persona_idle", persona_params: dict | None = None, ddr_bridge: bool = False, realcore_shell: bool = False, build_id_override: str | None = None) -> tuple[Path, dict]:
+def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: dict, *, persona_entity: str = "hdmi_pr_persona_idle", persona_params: dict | None = None, ddr_bridge: bool = False, realcore_shell: bool = False, coherent_arena: bool = False, build_id_override: str | None = None) -> tuple[Path, dict]:
     scanout = load(BOARD / "scanout/build.py", "explore_scanout")
     head_rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=ROOT, text=True).strip()
@@ -202,9 +202,9 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
     # Note: scanout.prepare uses git show(revision:...) when revision is given; fall back to working tree only if dirty without package_build_id
     scanout_out = output / "scanout-base"
     if revision is not None:
-        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=revision, hps_first=True, linux_dma=True, package_build_id=build_id, window=ddr_bridge, minimal_scanout=True, edid=True)
+        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=revision, hps_first=True, linux_dma=True, package_build_id=build_id, window=ddr_bridge, minimal_scanout=True, edid=True, coherent_arena=coherent_arena)
     else:
-        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=None, hps_first=True, linux_dma=True, window=ddr_bridge, minimal_scanout=True, edid=True)
+        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=None, hps_first=True, linux_dma=True, window=ddr_bridge, minimal_scanout=True, edid=True, coherent_arena=coherent_arena)
 
     project = scanout_out / "combined/hps/project"
     local = project / "fes_link"
@@ -276,6 +276,18 @@ set_interface_property fes_pr_slot EXPORT_OF subsys_periph.fes_pr_slot
 add_interface fes_pr_diagnostic conduit end
 set_interface_property fes_pr_diagnostic EXPORT_OF subsys_periph.fes_pr_diagnostic
 """
+    if ddr_bridge and coherent_arena:
+        (local / "generated").mkdir(parents=True, exist_ok=True)
+        for src_name in (
+            "fes_de25_coherent_arena_control.v",
+            "fes_de25_coherent_arena.v",
+            "fes_de25_coherent_arena_hw.tcl",
+            "fes_appcore_mmio_page.v",
+            "fes_appcore_mmio_avalon.v",
+            "fes_appcore_mmio_page_hw.tcl",
+            "generated/fes_de25_coherent_arena.vh",
+        ):
+            shutil.copyfile(BOARD / "shared-rtl" / src_name, local / src_name)
     if ddr_bridge:
         periph_insert += f"""add_instance fes_pr_bridge fes_de25_pr_core_bridge 1.0
 set_instance_parameter_value fes_pr_bridge BUILD_ID 0x{build_id}
@@ -296,6 +308,25 @@ set_interface_property fes_pr_bridge_menu_audio EXPORT_OF fes_pr_bridge.menu_aud
 add_interface fes_pr_bridge_audio_capture conduit end
 set_interface_property fes_pr_bridge_audio_capture EXPORT_OF fes_pr_bridge.audio_capture
 """
+        if coherent_arena:
+            periph_insert += """add_instance fes_coherent_arena fes_de25_coherent_arena 1.0
+add_connection periph_clk.out_clk fes_coherent_arena.clk_sys
+add_connection periph_rst_in.out_reset fes_coherent_arena.reset_n
+add_connection periph_clk.out_clk fes_coherent_arena.core_clk
+add_connection periph_rst_in.out_reset fes_coherent_arena.core_reset_n
+add_connection pb_cpu_0.m0 fes_coherent_arena.avs
+set_connection_parameter_value pb_cpu_0.m0/fes_coherent_arena.avs baseAddress 0x10800
+add_instance fes_appcore_mmio fes_appcore_mmio_page 1.0
+add_connection periph_clk.out_clk fes_appcore_mmio.clk
+add_connection periph_rst_in.out_reset fes_appcore_mmio.reset_n
+add_interface fes_appcore_mmio_avs avalon end
+set_interface_property fes_appcore_mmio_avs EXPORT_OF fes_appcore_mmio.avs
+add_connection fes_appcore_mmio.coh fes_coherent_arena.core_coh
+add_interface fes_coherent_ace5lite ace5lite start
+set_interface_property fes_coherent_ace5lite EXPORT_OF fes_coherent_arena.m_ace5lite
+add_interface fes_coherent_hold conduit end
+set_interface_property fes_coherent_hold EXPORT_OF fes_appcore_mmio.hold_in
+"""
         top_exports += """add_connection subsys_periph.fes_win_mem subsys_hps.f2sdram_adapter_axi4_sub
 set_connection_parameter_value subsys_periph.fes_win_mem/subsys_hps.f2sdram_adapter_axi4_sub baseAddress 0x0
 set_domain_assignment {$system} qsys_mm.maxAdditionalLatency 0
@@ -307,6 +338,14 @@ add_interface fes_pr_bridge_menu_audio conduit end
 set_interface_property fes_pr_bridge_menu_audio EXPORT_OF subsys_periph.fes_pr_bridge_menu_audio
 add_interface fes_pr_bridge_audio_capture conduit end
 set_interface_property fes_pr_bridge_audio_capture EXPORT_OF subsys_periph.fes_pr_bridge_audio_capture
+"""
+        if coherent_arena:
+            top_exports += """add_connection subsys_periph.fes_coherent_ace5lite subsys_hps.fpga2hps
+set_connection_parameter_value subsys_periph.fes_coherent_ace5lite/subsys_hps.fpga2hps baseAddress 0x0
+add_connection subsys_hps.lwhps2fpga subsys_periph.fes_appcore_mmio_avs
+set_connection_parameter_value subsys_hps.lwhps2fpga/subsys_periph.fes_appcore_mmio_avs baseAddress 0x20000
+add_interface fes_coherent_hold conduit end
+set_interface_property fes_coherent_hold EXPORT_OF subsys_periph.fes_coherent_hold
 """
     script = script.replace(periph_anchor, periph_insert + "\n" + periph_anchor)
     script = script.replace(top_anchor, top_exports + top_anchor)
@@ -342,6 +381,8 @@ wire [15:0]  pr_audio_cap_left, pr_audio_cap_right;
 .fes_pr_bridge_menu_audio_menu_audio_active(pr_menu_audio_active), .fes_pr_bridge_menu_audio_menu_audio_pop(pr_menu_audio_pop),
 .fes_pr_bridge_audio_capture_audio_cap_left(pr_audio_cap_left), .fes_pr_bridge_audio_capture_audio_cap_right(pr_audio_cap_right),
 """
+        if coherent_arena:
+            ddr_soc_ports += ".fes_coherent_hold_hold(pr_frozen || pr_reset),\n"
     top = top.replace(top_qsys_anchor, f"""wire pr_req, pr_reset, pr_rsp_valid, pr_frozen, pr_running;
 wire [7:0] pr_address;
 wire [31:0] pr_rsp_data, pr_isolated_data, pr_static_count, pr_retired, pr_last_data;
@@ -537,6 +578,11 @@ endmodule
     (project / "golden_top.qsf").write_text(qsf)
 
     # Generate Qsys + IP
+    if (project / "fes_combined/ip_files.tcl").is_file() and not (project / "fes_combined/sys_pll.ip").is_file():
+        run([str(tools["qsys_script"]), "--quartus-project=none",
+             f"--cmd=set folder {hps.tcl_word(project / 'fes_combined')}; set files {{sys_pll}}",
+             f"--script={project / 'fes_combined/ip_files.tcl'}"],
+            project, project / "explore-sys-pll.log")
     hps.create_systems(project, tools["qsys_script"])
     run([str(tools["qsys_script"]), "--quartus-project=golden_top",
          "--search-path=custom_ip/**/*,fes_mailbox,fes_link,$", "--script=integrate-mailbox.tcl"],
@@ -1110,8 +1156,14 @@ def __getattr__(name):
 
 
 def cmd_stage_b2(args):
+    coherent_arena = bool(getattr(args, "coherent_arena", False))
     placement = args.placement
     routing = args.routing
+    if coherent_arena and placement == "X2 Y5 X100 Y49" and routing == "X1 Y4 X101 Y50":
+        # Free the X90..X120 strip beneath SOCHPS_X90_Y52 for the 256-bit fpga2hps
+        # ready-latency adapter and coherent-arena static shell logic.
+        placement = "X2 Y5 X88 Y49"
+        routing = "X1 Y4 X89 Y50"
     for r in (placement, routing):
         if not re.fullmatch(r"(?:X[0-9]+ Y[0-9]+ X[0-9]+ Y[0-9]+(?:\s*;\s*|\s+|$))+", r):
             raise ValueError(f"invalid region format: {r}")
@@ -1120,21 +1172,24 @@ def cmd_stage_b2(args):
     tools = resolve_quartus(args.quartus_root)
     vendor = resolve_vendor_archive(args.vendor_archive)
     project, meta = prepare_minimal_hdmi_pr_project(
-        output, vendor, tools, ddr_bridge=True, realcore_shell=True
+        output, vendor, tools, ddr_bridge=True, realcore_shell=True,
+        coherent_arena=coherent_arena,
     )
 
-    zx81_qsf = _persona_staging().stage_zx81_sources(project, output)
-    sx486_qsf = _persona_staging().stage_486sx_sources(project, output)
-    pong_qsf = _persona_staging().stage_pong_sources(project, output)
-    riscv_qsf = _persona_staging().stage_riscv_sources(project, output)
-    spectrum_qsf = _persona_staging().stage_spectrum_sources(project, output)
-    c64_qsf = _persona_staging().stage_c64_sources(project, output)
-    pcxt_qsf = _persona_staging().stage_pcxt_sources(project, output)
-    atari_st_qsf = _persona_staging().stage_atari_st_sources(project, output)
+    static_only = bool(getattr(args, "static_only", False))
+    if not static_only:
+        zx81_qsf = _persona_staging().stage_zx81_sources(project, output)
+        sx486_qsf = _persona_staging().stage_486sx_sources(project, output)
+        pong_qsf = _persona_staging().stage_pong_sources(project, output)
+        riscv_qsf = _persona_staging().stage_riscv_sources(project, output)
+        spectrum_qsf = _persona_staging().stage_spectrum_sources(project, output)
+        c64_qsf = _persona_staging().stage_c64_sources(project, output)
+        pcxt_qsf = _persona_staging().stage_pcxt_sources(project, output)
+        atari_st_qsf = _persona_staging().stage_atari_st_sources(project, output)
 
     common, partition, sdc_lines = split_qsf((project / "golden_top.qsf").read_text())
     reserved = region_qsf(placement, routing)
-    revs = ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2", "persona_c64_b2", "persona_pcxt_b2", "persona_atari_st_b2")
+    revs = ("pr_base_b2", "persona_idle_b2") if static_only else ("pr_base_b2", "persona_idle_b2", "persona_zx81_b2", "persona_486sx_b2", "persona_pong_b2", "persona_riscv_b2", "persona_spectrum_b2", "persona_c64_b2", "persona_pcxt_b2", "persona_atari_st_b2")
     (project / f"{PROJECT}.qpf").write_text(
         'QUARTUS_VERSION = "26.3"\n' + "".join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
     )
@@ -1149,56 +1204,64 @@ def cmd_stage_b2(args):
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + sdc_lines
     )
-    (project / "persona_zx81_b2.qsf").write_text(
+    if not static_only:
+        (project / "persona_zx81_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + zx81_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_zx81 -to slot_inst\n' +
         sdc_lines
     )
-    (project / "persona_486sx_b2.qsf").write_text(
+    if not static_only:
+        (project / "persona_486sx_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + sx486_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_486sx -to slot_inst\n' +
         sdc_lines
     )
-    (project / "persona_pong_b2.qsf").write_text(
+    if not static_only:
+        (project / "persona_pong_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + pong_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_pong -to slot_inst\n' +
         sdc_lines
     )
-    (project / "persona_riscv_b2.qsf").write_text(
+    if not static_only:
+        (project / "persona_riscv_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + riscv_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_riscv -to slot_inst\n' +
         sdc_lines
     )
-    (project / "persona_spectrum_b2.qsf").write_text(
+    if not static_only:
+        (project / "persona_spectrum_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + spectrum_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_spectrum -to slot_inst\n' +
         sdc_lines
     )
-    (project / "persona_c64_b2.qsf").write_text(
+    if not static_only:
+        (project / "persona_c64_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + c64_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_c64 -to slot_inst\n' +
         sdc_lines
     )
-    (project / "persona_pcxt_b2.qsf").write_text(
+    if not static_only:
+        (project / "persona_pcxt_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + pcxt_qsf +
         'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_realcore_slot_pcxt -to slot_inst\n' +
         sdc_lines
     )
-    (project / "persona_atari_st_b2.qsf").write_text(
+    if not static_only:
+        (project / "persona_atari_st_b2.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
         'set_instance_assignment -name QDB_FILE_PARTITION root_b2.qdb -to |\n' +
         partition + atari_st_qsf +
@@ -1223,6 +1286,36 @@ def cmd_stage_b2(args):
         if rev == "pr_base_b2":
             base_pof = res["pfg"]["sof"]
         results["revisions"][rev] = res
+    if coherent_arena:
+        src_out = project / "output_files"
+        src_qsf = project / "golden_top.qsf"
+        src_boot = project / "software/u-boot/spl/u-boot-spl-dtb.hex"
+        src_sof = src_out / "pr_base_b2.sof"
+        hps_work = output / "hps-work"
+        if hps_work.exists():
+            shutil.rmtree(hps_work)
+        work_proj = hps_work / "project"
+        (work_proj / "software/u-boot/spl").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_qsf, work_proj / "golden_top.qsf")
+        shutil.copy2(src_boot, work_proj / "software/u-boot/spl/u-boot-spl-dtb.hex")
+        staged_sof = hps_work / "pr_base_b2.sof"
+        shutil.copy2(src_sof, staged_sof)
+        hps = load(BOARD / "hps/build.py", "explore_hps")
+        hps_meta = hps.linux_configuration_artifacts(
+            hps_work, tools["quartus_sh"], staged_sof, hps_initialization="HPS FIRST"
+        )
+        dst_rbf = output / "pr_base_b2.core.rbf"
+        shutil.copy2(hps_work / "linux-boot.core.rbf", dst_rbf)
+        pfg = inspect_pfg(tools, dst_rbf, output, output / "pfg-pr_base_b2-core-rbf", check_integrity=True)
+        if pfg.get("integrity") != "OK":
+            raise RuntimeError(f"integrity check failed for pr_base_b2.core.rbf: {pfg!r}")
+        results["core_rbf"] = {
+            "file": str(dst_rbf),
+            "size_bytes": dst_rbf.stat().st_size,
+            "sha256": sha(dst_rbf.read_bytes()),
+            "hps_initialization": hps_meta["hps_initialization"],
+            "pfg": pfg,
+        }
     (output / "stage-b2-summary.json").write_text(json.dumps(results, indent=2) + "\n")
 
     lines = [
@@ -1389,6 +1482,8 @@ def main() -> int:
         elif name == "stage-b2":
             sp.add_argument("--placement", default="X2 Y5 X100 Y49")
             sp.add_argument("--routing", default="X1 Y4 X101 Y50")
+            sp.add_argument("--coherent-arena", action="store_true")
+            sp.add_argument("--static-only", action="store_true")
     args = p.parse_args()
     with quartus_lease("pro", label=f"de25 hdmi-shell-explore {args.cmd}"):
         if args.cmd == "stage-a1":

@@ -8,15 +8,15 @@ import (
 )
 
 const (
-	MaxMediaSlots          = 8
-	MaxMediaSlotBytes      = 943_718_400 // matches PceCDMaxBytes
-	MaxMediaSlotExtensions = 32
-	MaxFirmwareSlots       = 8
-	MaxFirmwareFiles       = 8
-	MaxFirmwareExtensions  = 16
-	MaxFirmwareCandidates  = 8
-	MaxFirmwareSizes       = 8
-	MaxFirmwareFileBytes   = 16 << 20
+	MaxMediaSlots           = 8
+	MaxMediaSlotBytes       = 943_718_400 // matches PceCDMaxBytes
+	MaxMediaSlotExtensions  = 32
+	MaxFirmwareSlots        = 8
+	MaxFirmwareFiles        = 8
+	MaxFirmwareExtensions   = 16
+	MaxFirmwareCandidates   = 8
+	MaxFirmwareSizes        = 8
+	MaxFirmwareFileBytes    = 16 << 20
 	MaxFirmwareCandidateLen = 128
 )
 
@@ -31,7 +31,7 @@ var (
 	firmwareFileOpt   = []string{"candidates"}
 	validMediaKinds   = map[string]bool{"cartridge": true, "disk": true, "floppy": true, "hard_disk": true, "disc": true, "cassette": true, "romset": true}
 	validMediaTrans   = map[string]bool{"rom-load": true, "removable": true, "block": true, "mister-ioctl": true, "mister-sd": true}
-	validFWDeliveries = map[string]bool{"rom-link": true, "rom-load": true, "mister-ioctl": true, "mister-neogeo-pack": true, "mister-snes-chip": true}
+	validFWDeliveries = map[string]bool{"rom-link": true, "rom-load": true, "mister-ioctl": true, "mister-neogeo-pack": true, "mister-snes-chip": true, "mister-snes-chip-optional": true}
 )
 
 // MediaDeclaration declares a format-6 core's media slots (ADR 0016).
@@ -80,8 +80,8 @@ type FirmwareFileDescriptor struct {
 
 func validateFormat6Declarations(d Descriptor) error {
 	if d.Format != 6 {
-		if d.Media != nil || d.Firmware != nil {
-			return errors.New("core package: media and firmware declarations require format 6")
+		if d.Media != nil || d.Firmware != nil || d.CPU != nil {
+			return errors.New("core package: media, firmware, and cpu declarations require format 6")
 		}
 		return nil
 	}
@@ -94,6 +94,9 @@ func validateFormat6Declarations(d Descriptor) error {
 		if err := validateFirmwareDeclaration(*d.Firmware); err != nil {
 			return err
 		}
+	}
+	if err := validateCPUDeclaration(d); err != nil {
+		return err
 	}
 	if d.ABI.ID == "fes.core" && d.ABI.Major == 2 {
 		if err := validateCoreV2SlotCollisions(d); err != nil {
@@ -345,6 +348,11 @@ func validateFormat6Shape(root map[string]any) error {
 					return err
 				}
 			}
+		}
+	}
+	if cpuRaw, ok := root["cpu"]; ok {
+		if err := validateCPUShape(cpuRaw); err != nil {
+			return err
 		}
 	}
 	return nil

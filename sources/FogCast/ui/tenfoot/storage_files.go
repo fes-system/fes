@@ -167,7 +167,7 @@ func (a *App) refreshTapePickerRootsLocked(status string) {
 }
 
 func (a *App) corePickerPurposeLocked() string {
-	if strings.HasPrefix(a.coreLibrary.PickID, "rom:") {
+	if strings.HasPrefix(a.coreLibrary.PickID, "rom:") || a.coreLibrary.HardwareMode == biosFileMode {
 		return "bios"
 	}
 	return "media"
@@ -231,7 +231,7 @@ func listDriveDir(ctx context.Context, manager *storage.Manager, client *Client,
 func tapePickerDriveRows(p *hostclient.SessionCorePackage, unit uint8, rows []FirmwarePickerRow) []TapePickerRow {
 	tapes := make([]TapePickerRow, 0, len(rows))
 	for _, row := range rows {
-		if row.Kind == tapePickerKindFile && !admitSessionUnitMedia(p, unit, row.Name, row.Size) {
+		if row.Kind == tapePickerKindFile && !listsSessionUnitFile(p, unit, row.Name, row.Size) {
 			continue
 		}
 		tapes = append(tapes, TapePickerRow{Name: row.Name, Path: row.Path, Kind: row.Kind, Size: row.Size, Selectable: row.Kind == tapePickerKindFile})

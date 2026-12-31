@@ -27,11 +27,11 @@ const (
 	settingsAddGamesID = "add-games"
 )
 
-// openRoomGamesFoldersLocked is a room's games_folders action (the setup
-// Found screen's Change folder): Settings › Games folders on the first
-// folder of system, which closes straight back to the room and calls
-// on_resume.
-func (a *App) openRoomGamesFoldersLocked(focusSystem string) {
+// openRoomGamesFoldersLocked is a room's way to the games folders of the
+// systems it shows (a system's page, the setup Found screen): Settings › Games
+// folders with those systems alone, which closes straight back to the room and
+// calls on_resume. Without systems it shows them all.
+func (a *App) openRoomGamesFoldersLocked(systems ...string) {
 	if a.settingsBlockedLocked() {
 		a.status = "Settings are unavailable during play."
 		return
@@ -43,7 +43,10 @@ func (a *App) openRoomGamesFoldersLocked(focusSystem string) {
 	a.openSettingsLocked()
 	a.openSettingsSectionLocked(settingsSectionFolders)
 	a.settingsFoldersFromRoom = true
-	a.settingsFocusSystem = strings.TrimSpace(focusSystem)
+	a.settingsFolderSystems = systems
+	if len(systems) > 0 {
+		a.settingsFocusSystem = systems[0]
+	}
 }
 
 // focusSettingsFolderSystemLocked focuses the first folder of the system a
@@ -56,7 +59,7 @@ func (a *App) focusSettingsFolderSystemLocked() {
 	a.settingsFocusSystem = ""
 	for i, lib := range a.settingsDraftLibraries {
 		if strings.EqualFold(strings.TrimSpace(lib.System), sys) {
-			a.focusSettingsRowLocked(fmt.Sprintf("library-%d", i))
+			a.focusSettingsRowLocked(settingsFolderRowID(i))
 			return
 		}
 	}
@@ -95,6 +98,7 @@ func (a *App) openGamesPlacesRoomLocked() {
 		a.status = a.settingsStatus
 		return
 	}
+	a.gamesPlacesSystems, a.gamesPlacesFromRoom = a.settingsFolderSystems, a.settingsFoldersFromRoom
 	a.closeSettingsLocked()
 	a.gamesPlacesFromSettings = true
 	// The games page card names the page's address and PIN, which Settings
@@ -138,6 +142,8 @@ func (a *App) reopenGamesFoldersAfterRoomLocked(left string) {
 	a.publishSetupStatusLocked(time.Now())
 	a.openSettingsLocked()
 	a.openSettingsSectionLocked(settingsSectionFolders)
+	a.settingsFolderSystems, a.settingsFoldersFromRoom = a.gamesPlacesSystems, a.gamesPlacesFromRoom
+	a.gamesPlacesSystems, a.gamesPlacesFromRoom = nil, false
 	if replaced != nil {
 		// Back on the folder that was changed, once the folders arrive.
 		a.settingsFocusSystem = replaced.System
@@ -173,10 +179,14 @@ func settingsFolderPlace(root string) string {
 	return root
 }
 
-// settingsFolderRowsLocked is Settings › Games folders: Add games, then one
-// row per folder FES reads (X stops reading it, Left/Right change which
-// system it holds), then Rescan.
+// settingsFolderRowsLocked is Settings › Games folders: Add games, the places
+// FES looks through by itself, what it could not sort there, then one row per
+// folder it reads (A shows its choices, X stops reading it), then Rescan. On
+// a system's page it is that system's part alone.
 func (a *App) settingsFolderRowsLocked() []SettingsRow {
+	if a.settingsFolderPageLocked() {
+		return a.settingsSystemFolderRowsLocked()
+	}
 	var rows []SettingsRow
 	hostRows := a.settingsHostRowsLocked()
 	if !a.kitDisplay || !hostRows {
@@ -196,21 +206,9 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 	}
 	rows = append([]SettingsRow{{ID: settingsAddGamesID, Label: "Add games", Value: ways,
 		Description: "Add games from a browser on your phone or computer, a network share or a USB drive. FES sorts them by system itself."}}, rows...)
-	for i, library := range a.settingsDraftLibraries {
-		rows = append(rows, SettingsRow{
-			ID:          fmt.Sprintf("library-%d", i),
-			Label:       a.settingsSystemLabelLocked(library.System),
-			Value:       a.settingsFolderValueLocked(library),
-			Description: a.settingsFolderDescriptionLocked(library),
-		})
-		if a.settingsFolderOpen == i+1 {
-			rows = append(rows,
-				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderChange), Label: "› Change folder", Value: "Card, USB drive or network share"},
-				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderSystem), Label: "› System", Value: "‹ " + a.settingsSystemLabelLocked(library.System) + " ›"},
-				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderScan), Label: "› Scan", Value: "Look for games added or removed here"},
-				SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderRemove), Label: "› Remove", Value: "FES stops reading it; your files stay"},
-			)
-		}
+	rows = append(rows, a.settingsPlaceRowsLocked()...)
+	for i := range a.settingsDraftLibraries {
+		rows = append(rows, a.settingsLibraryRowsLocked(i)...)
 	}
 	rescanVal := "Scan now"
 	if a.settingsScan.Running {
@@ -225,12 +223,34 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 	return rows
 }
 
+// settingsLibraryRowsLocked is one games folder and, once picked, its choices.
+func (a *App) settingsLibraryRowsLocked(i int) []SettingsRow {
+	library := a.settingsDraftLibraries[i]
+	rows := []SettingsRow{{
+		ID:          settingsFolderRowID(i),
+		Label:       a.settingsSystemLabelLocked(library.System),
+		Value:       a.settingsFolderValueLocked(library),
+		Description: a.settingsFolderDescriptionLocked(library),
+	}}
+	if a.settingsFolderOpen == i+1 {
+		rows = append(rows,
+			SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderChange), Label: "› Change folder", Value: "Card, USB drive or network share"},
+			SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderSystem), Label: "› System", Value: "‹ " + a.settingsSystemLabelLocked(library.System) + " ›"},
+			SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderScan), Label: "› Scan", Value: "Look for games added or removed here"},
+			SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderRemove), Label: "› Remove", Value: "FES stops reading it; your files stay"},
+		)
+	}
+	return rows
+}
+
 // gamesPlacesSharesLocked reports that this kit can open network shares
 // (its kernel has FUSE), so Add games names them.
 func (a *App) gamesPlacesSharesLocked() bool {
 	return sharemount.Supported()
 }
 
+// settingsFolderValueLocked leads with how the folder is doing: a long path
+// is cut off in its row, and the panel below the rows shows all of it.
 func (a *App) settingsFolderValueLocked(library hostclient.LibraryRoot) string {
 	if !a.settingsHydrated && a.settingsLoading {
 		return "loading…"
@@ -240,30 +260,30 @@ func (a *App) settingsFolderValueLocked(library hostclient.LibraryRoot) string {
 		place = "(empty)"
 	}
 	if a.settingsLibrariesDirty {
-		return place + " · " + a.padHintLocked("A save")
+		return a.padHintLocked("A save") + " · " + place
 	}
 	scanState, checked, games, unrecognised, reason := a.folderScanSummaryLocked(library)
 	switch scanState {
 	case "scanning":
-		return fmt.Sprintf("%s · Scanning (%d checked)", place, checked)
+		return fmt.Sprintf("Scanning (%d checked) · %s", checked, place)
 	case "waiting":
-		return place + " · Waiting"
+		return "Waiting · " + place
 	case "offline":
 		if reason != "" {
-			return place + " · Offline: " + reason
+			return "Offline: " + reason + " · " + place
 		}
-		return place + " · Offline"
+		return "Offline · " + place
 	case "error":
 		if reason != "" {
-			return place + " · " + reason
+			return reason + " · " + place
 		}
-		return place + " · Scan error"
+		return "Scan error · " + place
 	}
 	if unrecognised > 0 {
-		return fmt.Sprintf("%s · %s · %s", place, pluralCount(games, "game", "games"), pluralCount(unrecognised, "unrecognised", "unrecognised"))
+		return fmt.Sprintf("%s · %s · %s", pluralCount(games, "game", "games"), pluralCount(unrecognised, "unrecognised", "unrecognised"), place)
 	}
 	if scanState == "done" || games > 0 {
-		return fmt.Sprintf("%s · %s", place, pluralCount(games, "game", "games"))
+		return pluralCount(games, "game", "games") + " · " + place
 	}
 	return place
 }
@@ -655,3 +675,5 @@ func (a *App) settingsFolderDescriptionLocked(library hostclient.LibraryRoot) st
 	}
 	return text
 }
+
+func settingsFolderRowID(index int) string { return fmt.Sprintf("library-%d", index) }

@@ -45,6 +45,9 @@ func recordReleaseFixture(store *coreinfo.Store) {
 func newTestApp(client *Client, width, height int) *App {
 	app := NewApp(client, width, height)
 	app.roomBudget = testRoomBudget()
+	// The bottom bar's own requests would come in between those that a test
+	// counts or answers one by one. Its test starts them.
+	app.background.pollAt = time.Now().Add(time.Hour)
 	dir, err := os.MkdirTemp(releaseFixtureDir, "app-*")
 	if err != nil {
 		panic(err)

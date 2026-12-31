@@ -1,7 +1,8 @@
 #!/bin/bash
-# Exact-head HIL on a DE25 kit, J8G (HILQ kit D25) or CBL: claim both of its locks,
-# isolate the host DB, smoke the package,
-# and release FREE only after native restore and a structured MENU-up marker.
+# Exact-head HIL on a DE25 kit from the live pool (lab kit or a kit that
+# joined by itself): claim both of its locks, isolate the host DB, smoke
+# the package, and release FREE only after native restore and a structured
+# MENU-up marker.
 set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -711,8 +712,27 @@ rm -f "$D/out/restore-verification.json" "$D/out/restore-verification-first.json
 echo "START $TAG" | tee -a "$D/logs/driver.log"
 PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:$API_PORT
 fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
+# The schema of the kit's games library: SQLite keeps user_version in bytes
+# 60-63 of the file header. Prints nothing when the kit has no library yet.
+kit_library_schema(){
+  local bytes
+  bytes=$(/home/deano/lander-hilq/kits/kssh "$1" 'f=/run/fogcast/fesdata3/fogcast-host/state/library.sqlite3; [ ! -f "$f" ] || dd if="$f" bs=1 skip=60 count=4 2>/dev/null | od -An -tu1') || return 1
+  set -- $bytes
+  [ $# = 4 ] || return 0
+  echo $(( ($1 << 24) | ($2 << 16) | ($3 << 8) | $4 ))
+}
 # Verify the authenticated network endpoint's independent hardware identity before mutation.
 if ! /home/deano/lander-hilq/kits/kssh "$KIT" "test \"\$(cat /sys/class/net/eth0/address)\" = $MAC" >"$D/logs/identity.txt" 2>&1; then fail "network MAC identity check failed"; echo NOTSTARTED > "$D/verdict"; exit 3; fi
+# Kit software can't open a games library newer than its own catalog schema:
+# it never reports ready and the kit rolls back. Leave the kit untouched and
+# say why, so the nightly holds the cell instead of failing it.
+SW_SCHEMA=$(sed -n 's/^const schemaVersion = \([0-9][0-9]*\)$/\1/p' "$FES_SOURCE/sources/FogCast/catalog/schema.go")
+KIT_SCHEMA=$(kit_library_schema "$KIT" || true)
+if [ -n "$SW_SCHEMA" ] && [ -n "$KIT_SCHEMA" ] && [ "$KIT_SCHEMA" -gt "$SW_SCHEMA" ]; then
+  printf 'needs software: the kit games library is catalog schema %s; kit software from %s opens schema %s at most\n' \
+    "$KIT_SCHEMA" "${SW_HEAD:0:12}" "$SW_SCHEMA" | tee "$D/out/needs-software.txt" | tee -a "$D/logs/driver.log"
+  echo NEEDSSOFTWARE > "$D/verdict"; exit 3
+fi
 # Copy the host library to a run-local home and point a private API at the kit.
 # Enable remote input: without it the host has no input bridge, so attach,
 # tap and event all fail and no typed key reaches the core (fes#2262).

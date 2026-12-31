@@ -230,7 +230,7 @@ def build_boot_markers(target_id: str) -> list[tuple[str, str, int]]:
         (BOOT_CFG_CLEARED_ANY_PAT, "cfg_cleared", 150),
         (r"FES_NATIVE_SMP_WORKERS online=3 a76=2", "smp_workers", 150),
         (
-            r"FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=7 workers=3 a76=2 duration_us=[0-9]+",
+            r"FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=(?:7|12) workers=3 a76=2 duration_us=[0-9]+",
             "cpuhdmi_selftest",
             150,
         ),

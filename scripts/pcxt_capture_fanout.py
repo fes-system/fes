@@ -27,6 +27,25 @@ class CaptureError(RuntimeError):
     pass
 
 
+def _live_group_member(group):
+    # killpg(group, 0) also finds zombies. A killed orphan can stay in
+    # /proc until the service manager reaps it, with all its FDs closed.
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            if os.getpgid(int(entry.name)) != group:
+                continue
+            fields = (entry/'stat').read_bytes().rsplit(b') ', 1)[1].split()
+        except ProcessLookupError:
+            continue
+        except FileNotFoundError:
+            continue
+        if int(fields[2]) == group and fields[0] != b'Z':
+            return True
+    return False
+
+
 class CaptureProcess:
     """Own a native acquisition process and distinguish planned stop from EOF."""
     def __init__(self, command, stderr_path, frame_size=1920*1080*2):
@@ -89,7 +108,11 @@ class CaptureProcess:
             except ProcessLookupError:
                 pass
             else:
-                raise CaptureError('capture process group cleanup unverified')
+                deadline = time.monotonic() + timeout
+                while _live_group_member(self.proc.pid):
+                    if time.monotonic() >= deadline:
+                        raise CaptureError('capture process group cleanup unverified')
+                    time.sleep(.01)
             if timed_out:
                 raise CaptureError('capture child did not stop')
             if require_complete and (not self.completed or not running or result != -signal.SIGTERM):

@@ -21,7 +21,6 @@ import (
 
 	"github.com/fes-system/fes/sources/software/internal/testwait"
 
-	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
@@ -374,12 +373,6 @@ func TestFormat4CartridgePickerSubmitsACompositedFrame(t *testing.T) {
 	}
 	if !presenter.visible() {
 		t.Fatal("format-4 selector frame was fully transparent")
-	}
-	app.mu.Lock()
-	composition := app.session.CorePackage.PartsComposition
-	app.mu.Unlock()
-	if composition == nil || composition.Layout != expansion.ColecoNativeVideoLayout {
-		t.Fatalf("format-4 video part identity was not retained: %+v", composition)
 	}
 }
 
