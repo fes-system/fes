@@ -10,14 +10,14 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// A hard-disk image may exceed the 32 MiB limit of every other role, but only
-// through the hard-disk import, and only in whole sectors.
+// A hard-disk image may exceed the general streaming limit of every other role,
+// but only through the hard-disk import, and only in whole sectors.
 func TestHardDiskImportBoundsAndGeometryOverride(t *testing.T) {
 	ctx := context.Background()
 	s, path := mediaTestStore(t)
 	image := bytes.Repeat([]byte{0xf6}, 33<<20)
-	if _, _, err := s.ImportCoreMediaStream(ctx, int64(len(image)), bytes.NewReader(image)); !errors.Is(err, ErrInvalidCoreMedia) {
-		t.Fatalf("33 MiB through the general import: %v", err)
+	if _, _, err := s.ImportCoreMediaStream(ctx, MaxCoreMediaBytes+1, bytes.NewReader(nil)); !errors.Is(err, ErrInvalidCoreMedia) {
+		t.Fatalf("over general streaming limit through the general import: %v", err)
 	}
 	if _, _, err := s.ImportHardDiskMediaStream(ctx, int64(len(image))+1, bytes.NewReader(append(image, 0))); !errors.Is(err, ErrInvalidCoreMedia) {
 		t.Fatalf("partial sector: %v", err)

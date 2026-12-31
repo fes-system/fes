@@ -14,10 +14,13 @@ paths:
   selected object's exact size and content, and the service checks the named
   requirement against the package manifest. No BIOS/ROM bytes are stored in git.
 - CoreMedia contains MediaID and Size.
-- MaxCoreMediaBytes is protocol.MaxContentBytes (32 MiB), independent of target
-  development-media limits. CoreMediaChunkBytes is 64 KiB.
+- MaxCoreMediaBytes is protocol.MaxStreamContentBytes (256 MiB), independent of
+  target development-media limits; snapshots larger than 64 MiB spill from the
+  temp dir into the store's media directory so kits do not exhaust tmpfs RAM.
+  The allocating ImportCoreMedia helper remains capped at
+  protocol.MaxContentBytes (32 MiB). CoreMediaChunkBytes is 64 KiB.
 - ImportCoreMediaStream(ctx, size, body) returns (CoreMedia, created, error).
-  It validates an exact 1..32 MiB body into a private 0600 temporary file while
+  It validates an exact 1..256 MiB body into a private 0600 temporary file while
   hashing, before acquiring a database writer. Publication of metadata and
   chunks is atomic. Reimport verifies an existing object without overwriting it.
   Cleanup errors are returned even after commit; metadata and created still

@@ -525,7 +525,7 @@ func (m *Manager) refreshAccountingLocked() *protocol.APIError {
 			}
 			usage = addKnownSize(usage, info)
 			key, valid := parseInventoryName(item.Name(), allowed)
-			if !valid || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > protocol.MaxContentBytes {
+			if !valid || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > protocol.MaxStreamContentBytes {
 				continue
 			}
 			id := makeInventoryKey(system, key)

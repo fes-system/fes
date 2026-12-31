@@ -333,7 +333,7 @@ func (p Preparer) Disks(root catalog.Root, game catalog.Game) ([]catalog.Game, e
 	}
 	out := make([]catalog.Game, 0, len(disks))
 	for _, disk := range disks {
-		if disk.UncompressedSize64 > uint64(protocol.MaxContentBytes) {
+		if disk.UncompressedSize64 > uint64(protocol.MaxStreamContentBytes) {
 			return nil, preparationError(game.ID, protocol.CodeInvalidArchive, nil)
 		}
 		one := game
@@ -347,8 +347,8 @@ func (p Preparer) maximumBytes() (int64, error) {
 	switch {
 	case p.MaxBytes < 0:
 		return 0, errors.New("negative content limit")
-	case p.MaxBytes == 0 || p.MaxBytes > protocol.MaxContentBytes:
-		return protocol.MaxContentBytes, nil
+	case p.MaxBytes == 0 || p.MaxBytes > protocol.MaxStreamContentBytes:
+		return protocol.MaxStreamContentBytes, nil
 	default:
 		return p.MaxBytes, nil
 	}
