@@ -121,8 +121,17 @@ func (a *App) settingsFirmwareRowsLocked() []SettingsRow {
 		rows = append(rows, SettingsRow{ID: settingsSystemBIOSRowPrefix + string(spec.System), Label: spec.Name,
 			Value: a.systemBIOSValueLocked(spec), Description: a.systemBIOSDescriptionLocked(spec)})
 	}
+	if len(rows) == 0 {
+		// A section without rows can't be drawn, so the page says why it is empty.
+		summary, _, _ := a.settingsFirmwareSummaryLocked()
+		rows = append(rows, SettingsRow{ID: settingsFirmwareNoneRow, Label: "Firmware files", Value: summary,
+			Description: "A system that needs a firmware or BIOS file from you is listed here once it is installed."})
+	}
 	return rows
 }
+
+// settingsFirmwareNoneRow is the only row while no installed core needs a file.
+const settingsFirmwareNoneRow = "firmware-none"
 
 // settingsSystemBIOSRowPrefix starts the row of a system whose BIOS the host
 // reads from a BIOS folder by itself (protocol.SystemBIOSes).
@@ -251,9 +260,10 @@ func (a *App) settingsFirmwareSummaryLocked() (summary, badge string, alert bool
 	if a.nativeLocalOnly && a.nativeBIOS == nil && len(bioses) > 0 {
 		return "Check the SD card data partition", "Card unavailable", true
 	}
-	// The native BIOS inventory is independent of the host's bundled ROMs.
-	onlyCard := a.nativeLocalOnly && len(bioses) > 0 && len(families) == 0
-	if !onlyCard && (!a.settingsFirmware.Known || a.settingsFirmware.Err) {
+	// The native BIOS inventory is independent of the host's bundled ROMs, and
+	// FesOS has no host to wait for.
+	hostless := (a.client == nil || a.nativeLocalOnly) && len(families) == 0
+	if !hostless && (!a.settingsFirmware.Known || a.settingsFirmware.Err) {
 		state := a.settingsFirmwareValueLocked(nil)
 		return state, state, false
 	}
