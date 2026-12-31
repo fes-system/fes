@@ -86,8 +86,8 @@ typedef struct sh4_state {
     uint32_t fpscr;
     uint32_t fpul;
 
-    uint32_t fr[16];
-    uint32_t xf[16];
+    _Alignas(16) uint32_t fr[16];
+    _Alignas(16) uint32_t xf[16];
 
     uint32_t sq[2][8];
     uint32_t qacr0;

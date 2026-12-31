@@ -371,6 +371,8 @@ void sh4_ftrv(const uint32_t mtx[16], uint32_t vec[4]) {
 
 static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
     if (st->sr & SH4_SR_FD) {
+        /* FPU-disabled is restartable: save the faulting instruction PC in SPC. */
+        st->pc -= 2u;
         sh4_raise_exception(st, SH4_VEC_GENERAL, SH4_EXPEVT_FPU_DIS);
         return SH4_STEP_OK;
     }
@@ -521,8 +523,8 @@ static int sh4_exec_fpu(sh4_state_t *st, uint16_t op) {
         return SH4_STEP_OK;
     case 0xDu:
         switch (m) {
-        case 0x0u: st->fpul = st->fr[n]; return SH4_STEP_OK; /* FSTS */
-        case 0x1u: st->fr[n] = st->fpul; return SH4_STEP_OK; /* FLDS */
+        case 0x0u: st->fr[n] = st->fpul; return SH4_STEP_OK; /* FSTS FPUL, FRn */
+        case 0x1u: st->fpul = st->fr[n]; return SH4_STEP_OK; /* FLDS FRn, FPUL */
         case 0x2u: /* FLOAT FPUL, FRn */
             st->fr[n] = sh4_f32_to_u32((float)(int32_t)st->fpul);
             return SH4_STEP_OK;
@@ -647,8 +649,8 @@ int sh4_step_one(sh4_state_t *st) {
             break;
         case 0x3u:
             switch (m) {
-            case 0x0u: sh4_set_delay_branch(st, st->pc + 2u + st->r[n]); break; /* BRAF */
-            case 0x2u: st->pr = st->pc + 2u; sh4_set_delay_branch(st, st->pc + 2u + st->r[n]); break; /* BSRF */
+            case 0x0u: st->pr = st->pc + 2u; sh4_set_delay_branch(st, st->pc + 2u + st->r[n]); break; /* BSRF */
+            case 0x2u: sh4_set_delay_branch(st, st->pc + 2u + st->r[n]); break; /* BRAF */
             case 0x8u: sh4_pref(st, st->r[n]); break; /* PREF @Rn */
             case 0x9u: /* OCBI @Rn */
                 if (st->code_dirty_pages && st->code_dirty_count > 0u) {
@@ -954,9 +956,9 @@ int sh4_step_one(sh4_state_t *st) {
         case 0x1u: st->r[n] = sh4_sign_ext16(sh4_read16(st, st->r[m])); break;
         case 0x2u: st->r[n] = sh4_read32(st, st->r[m]); break;
         case 0x3u: st->r[n] = st->r[m]; break;
-        case 0x4u: st->r[n] = sh4_sign_ext8(sh4_read8(st, st->r[m])); st->r[m] += 1u; break;
-        case 0x5u: st->r[n] = sh4_sign_ext16(sh4_read16(st, st->r[m])); st->r[m] += 2u; break;
-        case 0x6u: st->r[n] = sh4_read32(st, st->r[m]); st->r[m] += 4u; break;
+        case 0x4u: st->r[n] = sh4_sign_ext8(sh4_read8(st, st->r[m])); if (m != n) st->r[m] += 1u; break;
+        case 0x5u: st->r[n] = sh4_sign_ext16(sh4_read16(st, st->r[m])); if (m != n) st->r[m] += 2u; break;
+        case 0x6u: st->r[n] = sh4_read32(st, st->r[m]); if (m != n) st->r[m] += 4u; break;
         case 0x7u: st->r[n] = ~st->r[m]; break;
         case 0x8u: st->r[n] = (st->r[m] & 0xFFFF0000u) | ((st->r[m] & 0xFFu) << 8) | ((st->r[m] >> 8) & 0xFFu); break;
         case 0x9u: st->r[n] = (st->r[m] << 16) | (st->r[m] >> 16); break;

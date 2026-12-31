@@ -125,6 +125,43 @@ static void test_integer_and_delay_slots(uint8_t *ram) {
     sh4_write32(&st, 0xA05F8040u, 0x12345678u);
     CHECK(mb.last_write_addr == 0x005F8040u);
     CHECK(mb.last_write_val == 0x12345678u);
+
+    /* BSRF (0x0n03) saves PR; BRAF (0x0n23) preserves PR. */
+    st.pr = 0xCAFEBABEu;
+    st.r[3] = 0x10u;
+    st.pc = 0x8C010200u;
+    put_op(ram, st.pc, 0x0323u); /* BRAF R3 */
+    put_op(ram, st.pc + 2u, 0x0009u); /* delay slot NOP */
+    sh4_step_one(&st);
+    sh4_step_one(&st);
+    CHECK(st.pc == 0x8C010214u);
+    CHECK(st.pr == 0xCAFEBABEu);
+
+    st.pc = 0x8C010220u;
+    put_op(ram, st.pc, 0x0303u); /* BSRF R3 */
+    put_op(ram, st.pc + 2u, 0x0009u); /* delay slot NOP */
+    sh4_step_one(&st);
+    sh4_step_one(&st);
+    CHECK(st.pc == 0x8C010234u);
+    CHECK(st.pr == 0x8C010224u);
+
+    /* MOV.B/W/L @Rm+, Rn suppresses postincrement when m == n. */
+    sh4_write32(&st, 0x8C010300u, 0x00001234u);
+    st.r[6] = 0x8C010300u;
+    st.pc = 0x8C010320u;
+    put_op(ram, st.pc, 0x6666u); /* MOV.L @R6+, R6 */
+    sh4_step_one(&st);
+    CHECK(st.r[6] == 0x00001234u);
+
+    st.r[6] = 0x8C010300u;
+    put_op(ram, st.pc, 0x6665u); /* MOV.W @R6+, R6 */
+    sh4_step_one(&st);
+    CHECK(st.r[6] == 0x00001234u);
+
+    st.r[6] = 0x8C010300u;
+    put_op(ram, st.pc, 0x6664u); /* MOV.B @R6+, R6 */
+    sh4_step_one(&st);
+    CHECK(st.r[6] == 0x00000034u);
 }
 
 static void test_irq_bank_and_rte(uint8_t *ram) {
@@ -237,12 +274,26 @@ static void test_fpu_and_vector_ops(uint8_t *ram) {
     sh4_step_one(&st);
     CHECK_NEAR(sh4_u32_to_f32(st.fr[12]), 10.0f, 1e-5f);
 
-    /* SR.FD triggers FPU_DIS exception. */
+    /* FSTS (0xFn0D: FPUL -> FRn) and FLDS (0xFn1D: FRn -> FPUL). */
+    st.fpul = 0x3F800000u;
+    st.fr[2] = 0x40000000u;
+    put_op(ram, st.pc, 0xF20Du); /* FSTS FPUL, FR2 */
+    sh4_step_one(&st);
+    CHECK(st.fr[2] == 0x3F800000u);
+    CHECK(st.fpul == 0x3F800000u);
+    st.fr[3] = 0x40400000u;
+    put_op(ram, st.pc, 0xF31Du); /* FLDS FR3, FPUL */
+    sh4_step_one(&st);
+    CHECK(st.fpul == 0x40400000u);
+
+    /* SR.FD triggers restartable FPU_DIS exception saving faulting instruction PC in SPC. */
     sh4_set_sr(&st, SH4_SR_MD | SH4_SR_FD);
     st.vbr = 0x8C000000u;
+    uint32_t fault_pc = st.pc;
     put_op(ram, st.pc, 0xF000u);
     sh4_step_one(&st);
     CHECK(st.pc == 0x8C000100u);
+    CHECK(st.spc == fault_pc);
     CHECK(st.last_expevt == SH4_EXPEVT_FPU_DIS);
 }
 
@@ -351,6 +402,27 @@ static void test_a64_jit_encoder_and_cache(uint8_t *ram) {
     sh4_jit_invalidate_dirty(&jctx);
     CHECK(jctx.smc_invalidations == 1u);
     CHECK(ent->jit_bytes == 0u);
+
+    /* Verify sh4_state_t.fr and xf are 16-byte aligned and LDR Q0/Q4 encode exact offsets. */
+    CHECK((offsetof(sh4_state_t, fr) & 15u) == 0u);
+    CHECK((offsetof(sh4_state_t, xf) & 15u) == 0u);
+    uint32_t want_ldr_xf0 = 0x3DC00000u | ((((uint32_t)offsetof(sh4_state_t, xf)) >> 4) << 10) | (19u << 5) | 0u;
+    uint32_t want_ldr_fr0 = 0x3DC00000u | ((((uint32_t)offsetof(sh4_state_t, fr)) >> 4) << 10) | (19u << 5) | 4u;
+    int saw_xf0 = 0, saw_fr0 = 0;
+    for (uint32_t i = 0u; i < nwords; ++i) {
+        if (out_words[i] == want_ldr_xf0) saw_xf0 = 1;
+        if (out_words[i] == want_ldr_fr0) saw_fr0 = 1;
+    }
+    CHECK(saw_xf0 && saw_fr0);
+
+    /* Block compilation must stop at 4 KiB page boundaries so one page tracks it exactly. */
+    uint32_t edge_pc = 0x8C050FFEu;
+    put_op(ram, edge_pc, 0xE101u);      /* MOV #1, R1 (last 2 bytes of page 0x50) */
+    put_op(ram, edge_pc + 2u, 0xE202u); /* MOV #2, R2 (first 2 bytes of page 0x51) */
+    uint32_t edge_insns = 0u;
+    uint32_t edge_words = sh4_jit_compile_words(&st, edge_pc, out_words, SH4_JIT_MAX_EMIT_WORDS, &edge_insns);
+    CHECK(edge_words > 0u);
+    CHECK(edge_insns == 1u);
 
     free(jit_buf);
     free(scratch);

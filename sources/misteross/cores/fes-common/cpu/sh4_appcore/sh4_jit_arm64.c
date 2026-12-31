@@ -219,6 +219,13 @@ static void emit_set_t(emit_buf_t *b, uint32_t cond) {
     emit(b, sh4_a64_str_uoff(2u, 10u, A64_ST, (uint32_t)offsetof(sh4_state_t, sr)));
 }
 
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert((offsetof(sh4_state_t, fr) & 15u) == 0u,
+               "sh4_state_t.fr must be 16-byte aligned for NEON Q-loads/stores");
+_Static_assert((offsetof(sh4_state_t, xf) & 15u) == 0u,
+               "sh4_state_t.xf must be 16-byte aligned for NEON Q-loads/stores");
+#endif
+
 /* Emit NEON 4x4 matrix * 4-vector multiply (SH-4 FTRV XMTRX, FVn). */
 static void emit_neon_ftrv(emit_buf_t *b, uint32_t vn) {
     /* Load XMTRX columns (v0..v3) and FVn (v4) via LDR Q (128-bit). */
@@ -413,6 +420,10 @@ uint32_t sh4_jit_compile_words(const sh4_state_t *st,
     uint32_t compiled = 0u;
     uint32_t body_start = b.count;
     while (compiled < SH4_JIT_MAX_BLOCK_INSNS && (b.cap - b.count) >= 48u) {
+        /* Stop at 4 KiB page boundaries so every block tracks exactly one RAM page. */
+        if (compiled > 0u && (pc & 0xFFFu) == 0u) {
+            break;
+        }
         uint16_t op = (uint16_t)sh4_read16((sh4_state_t *)st, pc);
         int is_end = 0;
         if (!emit_one_sh4_insn(&b, st, op, &is_end)) {
