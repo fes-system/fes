@@ -3,6 +3,7 @@
 #include <lib/spinlock.h>
 #include <arch_helpers.h>
 #include "nano_bridge_platform.h"
+#include "nano_program.h"
 
 struct fes_nano_bridges fes_nano_owned_bridges;
 /* No default SD authority. A reviewed secure platform must install its ops
