@@ -6251,6 +6251,19 @@ Launch confirmation checks both ROM/parts identities and the ready persistent
 disk's game/base binding; an initial disk is a startup input, not an immutable
 identity imposed on later live media changes.
 
+## C64 Field Notes shelf
+
+A C64 package with `fes.media.c64-disk-write` exposes a 35-track disk
+shelf. When the verified `field-notes-64` catalog disk is installed,
+Tenfoot offers a new notebook in addition to a blank disk. The shelf service
+checks the selected package and the signed template's disk layout, copies it
+into a fresh library media object with its own label and disk ID, and leaves
+the template unchanged. Import happens only after kit compatibility checks.
+Starting the resulting library entry launches the C64 with that personal disk;
+normal saved-media handling keeps changes for that entry. A notebook disk is
+not a C64 boot ROM, so setup still requires an available ROM unless the kit
+already holds one.
+
 ## ROM-bearing package inspection
 
 `corepackage` accepts closed format-2, format-3, and format-4 packages. Formats

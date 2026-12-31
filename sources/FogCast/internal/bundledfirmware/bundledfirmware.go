@@ -30,7 +30,7 @@ const Format = 2
 const (
 	// KindFirmware is a core's named ROM, selected by default for its titles.
 	KindFirmware = "firmware"
-	// KindDisk is a disk image for a core: the PC/XT's FreeDOS boot disk.
+	// KindDisk is a disk image such as Field Notes 64 or the PC/XT FreeDOS boot disk.
 	KindDisk = "disk"
 	// KindSoundFont is a General MIDI SoundFont (.sf2) bank for a core.
 	KindSoundFont = "soundfont"

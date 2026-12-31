@@ -233,6 +233,9 @@ func (p *publisher) buildFCore(c CoreSpec, iconRef *corecatalog.BlobRef, media c
 		return corecatalog.CoreV2{}, fmt.Errorf("canonical fcore: %w", err)
 	}
 	d := staged.Descriptor
+	if err := checkC64Media(d, media, c.Presentation); err != nil {
+		return corecatalog.CoreV2{}, err
+	}
 
 	coreID, err := matchOrDefault("core_id", c.CoreID, d.Core.ID)
 	if err != nil {

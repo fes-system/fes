@@ -919,6 +919,183 @@ func TestShelfFollowsTheDeclaredFloppy(t *testing.T) {
 	}
 }
 
+type shelfImportCounter struct {
+	*catalog.Store
+	imports int
+}
+
+func (c *shelfImportCounter) ImportCoreMediaStream(ctx context.Context, size int64, body io.Reader) (catalog.CoreMedia, bool, error) {
+	c.imports++
+	return c.Store.ImportCoreMediaStream(ctx, size, body)
+}
+
+func TestFieldNotesDefaultTitleGetsANewDiskID(t *testing.T) {
+	// The catalog disk and the suggested notebook name share a label.
+	// Drawing its ID as well would reproduce the immutable template.
+	image := blankC64Disk()
+	bam := image[c64BAM:]
+	copy(bam[144:160], "FIELD NOTES 64\xa0\xa0")
+	copy(bam[162:164], "64")
+	original := bytes.Clone(image)
+	labelC64Disk(image, "Field Notes 64", [2]byte{6, 4})
+	if string(bam[162:164]) == "64" {
+		t.Fatal("the new notebook reused the catalog disk ID")
+	}
+	copy(bam[162:164], "64")
+	if !bytes.Equal(image, original) {
+		t.Fatal("the new disk ID changed other bytes")
+	}
+}
+
+func TestFieldNotesRequiresTheCatalogDiskAndKeepsEachCopy(t *testing.T) {
+	ctx := context.Background()
+	f := newShelf(t)
+	raw := familyCorePackage(t, "fes.c64", "c64-firmware", 36<<10, true, protocol.C64DiskWriteInterface(), protocol.C64TapeInterface())
+	inspection, _, err := f.s.ImportCorePackage(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := ShelfNewDisk{PackageID: inspection.PackageID, Title: "Birds", Contents: protocol.FieldNotes64}
+	makeDisk := func() (ShelfDisk, error) { return f.s.NewShelfDisk(ctx, "fes.c64", req) }
+	refuse := func() {
+		t.Helper()
+		if _, err := makeDisk(); apiCode(err) != protocol.CodeUnsupportedOperation {
+			t.Fatalf("expected no usable template, got %v", err)
+		}
+	}
+	load := func(id string, data []byte) {
+		t.Helper()
+		root := t.TempDir()
+		addNamedBundledDisk(t, root, "fes.c64", id, data)
+		f.s.LoadFirmware(ctx, "", root)
+	}
+	refuse()
+	template := blankC64Disk()
+	load(protocol.FieldNotes64, template)
+	refuse()
+	bam := template[c64BAM:]
+	copy(bam[258:], []byte{0x82, 17, 0})
+	copy(bam[261:], []byte("NOTES"))
+	copy(bam[266:], bytes.Repeat([]byte{0xa0}, 11))
+	bam[276] = '2'
+	load(protocol.FieldNotes64, template)
+	refuse()
+	bam[276] = 0xa0
+	copy(template[336*256:], []byte{0, 7, 1, 8, 0, 0, 0, 0})
+	load("different-disk", template)
+	refuse()
+	load(protocol.FieldNotes64, template[:len(template)-1])
+	refuse()
+	load(protocol.FieldNotes64, template)
+	source := fmt.Sprintf("%x", sha256.Sum256(template))
+
+	// Each attempt has a fresh volume ID. Refusing the request after
+	// importing the image would strand a new D64 on each failed retry.
+	counter := &shelfImportCounter{Store: f.store}
+	f.s.catalog = counter
+	f.kit.healthErr = errors.New("kit offline")
+	if _, err := makeDisk(); apiCode(err) != protocol.CodeMiSTerUnavailable {
+		t.Fatalf("offline kit: %v", err)
+	}
+	f.kit.healthErr = nil
+	f.kit.inspection = protocol.CoreInspection{
+		PackageID: inspection.PackageID, Descriptor: inspection.Descriptor,
+		CompatibilityError: &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "identity"},
+	}
+	if _, err := makeDisk(); apiCode(err) != protocol.CodeUnsupportedOperation {
+		t.Fatalf("incompatible kit: %v", err)
+	}
+	f.kit.inspection = protocol.CoreInspection{}
+	if counter.imports != 0 {
+		t.Fatalf("rejected notebook creation left %d imports", counter.imports)
+	}
+	first, err := makeDisk()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := makeDisk(); apiCode(err) != protocol.CodeBadRequest {
+		t.Fatalf("duplicate title accepted: %v", err)
+	}
+	if counter.imports != 1 {
+		t.Fatalf("expected just one notebook import after reconnect, got %d", counter.imports)
+	}
+	f.s.catalog = f.store
+	req.Title = "Plants"
+	second, err := makeDisk()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.MediaID == second.MediaID || first.GameID == second.GameID {
+		t.Fatal("notebook copies share an identity")
+	}
+	// A catalog refresh can change the starter program. Existing notebooks
+	// keep their original program and their own saved changes on the kit.
+	saved := f.media(t, first.MediaID)
+	copy(saved[337*256:], "FESNOTE1")
+	id := protocol.MediaRecordIdentity{
+		CoreID: "fes.c64", GameID: first.GameID, BaseMediaID: first.MediaID, Unit: protocol.C64DiskUnit,
+	}
+	f.kit.saved[id] = saved
+	revision := savedRevision(saved)
+	checkSaved := func() {
+		t.Helper()
+		shelf, err := f.s.DiskShelf(ctx, "fes.c64")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range shelf.Disks {
+			if d.GameID == first.GameID && d.MediaID == first.MediaID &&
+				d.Kept == ShelfKeptChanges && d.KeptRevision == revision {
+				return
+			}
+		}
+		t.Fatalf("lost the saved notebook after the catalog changed: %+v", shelf.Disks)
+	}
+	next := bytes.Clone(template)
+	const program = 336 * 256
+	next[program+2] = 3
+	load(protocol.FieldNotes64, next)
+	req.Title = "Trees"
+	third, err := makeDisk()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data := f.media(t, third.MediaID); !bytes.Equal(data[program:program+256], next[program:program+256]) {
+		t.Fatal("new notebook did not get the refreshed program")
+	}
+	checkSaved()
+	f.s.LoadFirmware(ctx, "", "")
+	req.Title = "Flowers"
+	refuse()
+	checkSaved()
+	for _, disk := range []ShelfDisk{first, second} {
+		data := f.media(t, disk.MediaID)
+		if disk.MediaID == source || !disk.Made || disk.Kept != ShelfKeptNone || len(data) != len(template) {
+			t.Fatalf("notebook %+v", disk)
+		}
+		header := data[c64BAM:]
+		if !bytes.Equal(header[144:160], append([]byte(strings.ToUpper(disk.Title)), bytes.Repeat([]byte{0xa0}, 16-len(disk.Title))...)) || header[162] == 0 || header[163] == 0 {
+			t.Fatal("label or ID missing")
+		}
+		copy(header[144:160], bam[144:160])
+		copy(header[162:164], bam[162:164])
+		if !bytes.Equal(data, template) {
+			t.Fatal("copy changed program or directory")
+		}
+	}
+	if !bytes.Equal(template, f.media(t, source)) {
+		t.Fatal("source changed")
+	}
+	st := ShelfNewDisk{PackageID: f.pkg, Title: "Not an ST disk", Contents: protocol.FieldNotes64}
+	if _, err := f.s.NewShelfDisk(ctx, "fes.atari-st", st); apiCode(err) != protocol.CodeBadRequest {
+		t.Fatal(err)
+	}
+	pc := ShelfNewDisk{PackageID: f.withPcxt(t, nil), Title: "Not a PC disk", Contents: protocol.FieldNotes64}
+	if _, err := f.s.NewShelfDisk(ctx, pcxtCoreID, pc); apiCode(err) != protocol.CodeBadRequest {
+		t.Fatal(err)
+	}
+}
+
 func TestC64ShelfCreatesFresh1541Volume(t *testing.T) {
 	ctx := context.Background()
 	f := newShelf(t)

@@ -117,7 +117,11 @@ What is wired up:
   stages the ZX81-family ROMs, FES XT BIOS and the 36 KiB
   [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) image.
   On a channel carrying that image, a C64 title with no saved firmware
-  selection uses it by default.
+  selection uses it by default. A separate [Field Notes 64](bundled-firmware.md#field-notes-64)
+  disk can accompany the C64. On a writable package its disk shelf makes
+  personal notebooks without changing the catalog copy. **Pick your systems**
+  preselects the C64 when the catalog supplies its ROM. If the catalog
+  offers only the notebook disk, setup still asks for the user's ROMs.
 
 What is still pending:
 
