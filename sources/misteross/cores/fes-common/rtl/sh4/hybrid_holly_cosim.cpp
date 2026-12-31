@@ -277,8 +277,19 @@ struct CosimRig {
             }
             if (!(st & FES_SH4_MMIO_STATUS_BUSY)) return st;
         }
+        uint32_t st = bridge_read(BR_STATUS);
+        if (bus_timeout_errors < 3u) {
+            std::fprintf(stderr,
+                "  TIMEOUT #%llu: status=0x%08x ctrl=0x%08x addr=0x%08x "
+                "ext_v=%u ext_a=0x%08x ext_w=0x%x pvr_v=%u pvr_acc=%u pvr_rdy=%u soft_rst=0x%x trace_ta=0x%x\n",
+                (unsigned long long)(bus_timeout_errors + 1u), st,
+                bridge_read(BR_CTRL), bridge_read(BR_ADDR),
+                (unsigned)dut.ext_mem_valid, (unsigned)dut.ext_mem_addr, (unsigned)dut.ext_mem_wstrb,
+                (unsigned)dut.pvr_valid, (unsigned)dut.pvr_accept, (unsigned)dut.pvr_ready,
+                (unsigned)dut.pvr_soft_reset, (unsigned)dut.trace_ta);
+        }
         ++bus_timeout_errors;
-        return bridge_read(BR_STATUS);
+        return st;
     }
 
     void bus_write(uint32_t phys_addr, uint32_t val, uint32_t size) {
@@ -474,17 +485,21 @@ static bool test_tmu0_and_intc(CosimRig &rig) {
     int took = sh4_try_take_irq(&st);
     rig.bridge_write(BR_IRQ_ACK, 1u);
     rig.tick();
-    // Stop TMU0 & clear UNF.
+    // TMU0 is an internal SH7091 IRQ (ext_ack only asserts for external IRQs in
+    // fes_sh7091_intc.sv). Confirm stopping TMU0 and clearing TCR0.UNF clears STATUS.
+    uint32_t tcr_before = sh4_read16(&st, TMU_TCR0);
     sh4_write8(&st, TMU_TSTR, 0u);
     sh4_write16(&st, TMU_TCR0, 0u);
     for (int i = 0; i < 4; ++i) rig.tick();
+    uint32_t status_after = rig.bridge_read(BR_STATUS);
 
-    if (!took || st.pc != 0x8C002600u || !rig.saw_irq_ack_pulse) {
-        std::fprintf(stderr, "FAIL: IRQ delivery mismatch (took=%d pc=0x%08x ack=%d)\n",
-                     took, st.pc, rig.saw_irq_ack_pulse);
+    if (!took || st.pc != 0x8C002600u || !(tcr_before & 0x0100u) ||
+        (status_after & FES_SH4_MMIO_STATUS_IRQ_PENDING)) {
+        std::fprintf(stderr, "FAIL: IRQ delivery mismatch (took=%d pc=0x%08x tcr=0x%x status_after=0x%08x)\n",
+                     took, st.pc, tcr_before, status_after);
         return false;
     }
-    std::printf("  PASS: TMU0 decremented (last tcnt=%u), INTC IRQ level=10 event=0x400 -> VBR+0x600, irq_ack pulsed\n",
+    std::printf("  PASS: TMU0 decremented (last tcnt=%u, UNF=1), INTC IRQ level=10 event=0x400 -> VBR+0x600, cleared\n",
                 tcnt);
     return true;
 }
