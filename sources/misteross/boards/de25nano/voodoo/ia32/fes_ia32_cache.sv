@@ -74,6 +74,14 @@ module fes_ia32_cache (
         if (hit) replace_way[set_number] <= match_way[0];
         if (lookup) lru <= replace_way[read_index];
     end
+    // LOOK already holds the addressed line. Merge byte strobes into
+    // that copy so each way needs one full-width RAM write enable.
+    // Separate byte memories waste half a block at this set depth.
+    wire [255:0] merged;
+    for (genvar n=0; n<32; n++) begin : g_byte
+        assign merged[8*n +: 8] = mask[n] ? rotated[8*(n%8) +: 8] : line[8*n +: 8];
+    end
+    wire [255:0] write_line = fill ? reply : merged;
     for (genvar way=0; way<2; way++) begin : g_way
         (* ramstyle = "M20K, no_rw_check" *) tag_t tags [1024];
         (* ramstyle = "M20K, no_rw_check" *) logic [255:0] data [1024];
@@ -83,10 +91,7 @@ module fes_ia32_cache (
         always_ff @(posedge clk) begin
             if (sweep || allocate || modify)
                 tags[ram_index] <= {!sweep,modify,current[19:10]};
-            for (int n=0; n<32; n++) begin
-                if (allocate || (modify && mask[n]))
-                    data[ram_index][8*n +: 8] <= fill ? reply[8*n +: 8] : rotated[8*(n%8) +: 8];
-            end
+            if (allocate || modify) data[ram_index] <= write_line;
             if (lookup) begin
                 tag[way] <= tags[read_index];
                 lines[way] <= data[read_index];

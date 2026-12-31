@@ -242,10 +242,6 @@ module fes_ia32 (
                     dst = u.op == LEAVE ? 3'd5 : u.rd;
                     write_reg = 1;
                     retire = 1;
-                end else if (u.op == POP_SEG) begin
-                    load_seg = 1;
-                    segment_value = fetched_word[15:0];
-                    retire = 1;
                 end
             end
             SAVE_FP: begin wdata = fp_store; do_store = 1; end
@@ -334,6 +330,9 @@ module fes_ia32 (
                 POP: begin
                     do_store = 1; wdata = loaded;
                 end
+                // Check the selector after registering the aligned load.
+                // A trap cancels retirement before ESP or ES/DS changes.
+                POP_SEG: begin load_seg = 1; segment_value = loaded[15:0]; retire = 1; end
                 LSEG: begin load_seg = 1; retire = 1; end
                 SAHF: begin
                     new_flags = {flags[5],eax[15:14],eax[12],eax[10],eax[8]};

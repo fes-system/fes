@@ -60,6 +60,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
             if (u.fault != fault || posts != expected.size())
                 std::fprintf(stderr, "pc=%08x fault %u, %zu posts\n", u.pc, u.fault, posts);
             check(u.fault == fault && posts == expected.size(), "wrong trap or missing writes");
+            if (fault == 8) check(u.debug_regs[4] == 0x17fffc, "retired a faulting segment pop");
             if (!expected.empty()) {
                 check(evictions >= 7, "missed split writeback");
                 check(replacements == std::vector<Word>{0xaea0, 0x2aa0, 0x122a0}, "wrong LRU victims");
@@ -124,7 +125,8 @@ int main(int argc, char** argv) {
         {20, 0xbadc81fe}, {24, 0x40023}, {28, 0x1234003f}, {32, 1200},
         {36, 0x3fa11111}, {40, 0x3d088889}, {44, 1}, {48, 0x316},
         {52, 0x10140}, {56, 0x13572468}, {60, 0x22113742}, {64, 0x5ab3dc71},
-        {68, 0x40c00000}, {72, 0x40400000}, {76, 2}, {80, 1}, {84, 3}, {0x128, 1}
+        {68, 0x40c00000}, {72, 0x40400000}, {76, 2}, {80, 0xabcdef78}, {84, 3},
+        {88, 0}, {92, 0x30}, {96, 0x180000}, {0x128, 1}
     });
     test({0x90}, 1);                                // fall off executable region
     test({0xe9,0xfb,0xff,0xff,0x01}, 1);          // jump to entry + 32 MiB cannot alias a hit
@@ -138,6 +140,8 @@ int main(int argc, char** argv) {
     test({0xf7,0xf1}, 5);                           // divide by zero
     test({0xcd,0x31}, 6);                           // unimplemented DPMI service
     test({0xd8,0xc0}, 7);                           // x87 underflow
+    test({0x6a,0x21,0x07}, 8);                      // pop es with unexpected selector
+    test({0x6a,0x21,0x1f}, 8);                      // pop ds with unexpected selector
     test({0x90}, 9, {}, 0x602);                     // DF unsupported
     std::puts("PASS flat IA-32 integer, x87, stack, split cache, BAR, timer, CD and traps");
 }

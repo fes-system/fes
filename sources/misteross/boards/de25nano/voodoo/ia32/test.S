@@ -112,7 +112,9 @@ _start:
     fstp dword ptr [bar+72]
     /* All three lines map to set 341. Reuse the first line before
        allocating the third, then read all three back after eviction. */
-    mov dword ptr [0x2aa0], 1
+    mov dword ptr [0x2aa0], 0x12345678
+    mov word ptr [0x2aa1], 0xcdef
+    mov byte ptr [0x2aa3], 0xab
     mov dword ptr [0xaea0], 2
     mov eax, [0x2aa0]
     mov dword ptr [0x122a0], 3
@@ -122,6 +124,17 @@ _start:
     mov [bar+80], eax
     mov eax, [0x122a0]
     mov [bar+84], eax
+    push es
+    push 0
+    pop es
+    mov eax, es
+    mov [bar+88], eax
+    pop es
+    mov eax, es
+    mov [bar+92], eax
+    push ds
+    pop ds
+    mov [bar+96], esp
     mov dword ptr [bar+0x128], 1
     ud2
 divide:
