@@ -333,6 +333,17 @@ static void cleared_depth_test() {
     s.insert(s.end(),{{8,2048}, {12,816}, {16,2112}, {20,816}, {24,2048}, {28,880},
                       {0x80,0}, {8,0}, {12,0}, {16,64}, {20,0}, {24,0}, {28,64}, {0x80,0}});
     verify(3);
+    // Dirty beats zero and one in one packed word, then evict both.
+    // Beat two remains clear. Only the two dirty beats may be refetched.
+    s = saved;
+    auto strip = [&](unsigned x, unsigned y, unsigned length) {
+        s.insert(s.end(),{{8,x*16}, {12,y*16}, {16,(x+length)*16}, {20,y*16},
+                          {24,x*16}, {28,(y+1)*16}, {0x80,0}});
+    };
+    strip(0,0,64);
+    strip(128,51,64);
+    strip(0,0,96);
+    verify(2);
     s = saved;
     s.insert(s.end(),{{0x130,500}, {0x124,0}, {0x80,0}});
     verify(0);

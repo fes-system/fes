@@ -24,7 +24,7 @@ foreach file {fes_core_mailbox.v fes_de25_min_session_display.v fes_menu_control
     fes_sst1_cartridge.sv fes_sst1_stream.sv fes_sst1_scanout.sv fes_sst1_managed.sv fes_sst1_sdram.sv} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }
-foreach file {fes_sdram.v fes_sdram_de25.v fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
+foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
     add_fileset_file generated/$file VERILOG_INCLUDE PATH generated/$file
 }
 foreach file {fes_core.vh fes_computer.vh fes_application.vh fes_display_plane.vh} {
