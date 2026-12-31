@@ -28,6 +28,7 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/pc386net"
+	"github.com/fes-system/fes/platform/de25runtime/pc386serial"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -720,6 +721,33 @@ func (p *programService) setupStandardCore(
 		}
 		p.pc386NetServer = netSvc
 	}
+	if p.launchOptions != nil && p.launchOptions.Serial != nil && p.launchOptions.Serial.Mode != "off" {
+		stopPrior := func() {
+			if p.pc386NetServer != nil {
+				p.pc386NetServer.Stop()
+				p.pc386NetServer = nil
+			}
+			if p.mpu401Server != nil {
+				p.mpu401Server.Stop()
+				p.mpu401Server = nil
+			}
+		}
+		if p.window == nil {
+			stopPrior()
+			return errors.New("native program service: pc386-serial requires an open HPS window")
+		}
+		transport := p.currentPC386SerialTransport()
+		if transport == nil {
+			stopPrior()
+			return errors.New("native program service: pc386-serial requires an active host network transport")
+		}
+		serialSvc := pc386serial.NewService(hpsWindowMemory{win: p.window}, transport)
+		if serialErr := serialSvc.Start(*p.launchOptions.Serial); serialErr != nil {
+			stopPrior()
+			return serialErr
+		}
+		p.pc386SerialServer = serialSvc
+	}
 	if p.launchOptions != nil && p.launchOptions.Model3 != nil {
 		if p.window == nil {
 			return errors.New("native program service: Model 3 requires an open HPS window")
@@ -801,6 +829,10 @@ func (p *programService) setupStandardCore(
 			p.ndsLoader = nil
 			p.ndsGameID = ""
 			p.ndsCardSHA256 = ""
+			if p.pc386SerialServer != nil {
+				p.pc386SerialServer.Stop()
+				p.pc386SerialServer = nil
+			}
 			if p.pc386NetServer != nil {
 				p.pc386NetServer.Stop()
 				p.pc386NetServer = nil
@@ -818,6 +850,10 @@ func (p *programService) setupStandardCore(
 			p.ndsLoader = nil
 			p.ndsGameID = ""
 			p.ndsCardSHA256 = ""
+			if p.pc386SerialServer != nil {
+				p.pc386SerialServer.Stop()
+				p.pc386SerialServer = nil
+			}
 			if p.pc386NetServer != nil {
 				p.pc386NetServer.Stop()
 				p.pc386NetServer = nil
@@ -830,6 +866,18 @@ func (p *programService) setupStandardCore(
 		}
 	}
 	return nil
+}
+
+type hpsWindowMemory struct {
+	win *hpswindow.Window
+}
+
+func (m hpsWindowMemory) Slice(offset, length uint64) ([]byte, error) {
+	return m.win.GrantSlice(offset, length)
+}
+
+func (m hpsWindowMemory) Barrier() {
+	m.win.Barrier()
 }
 
 func loadUnitMedia(ctx context.Context, c *computer.Computer, unit uint8, format string, data []byte, deadline time.Time, live bool) error {

@@ -34,6 +34,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/pc386net"
+	"github.com/fes-system/fes/platform/de25runtime/pc386serial"
 	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -167,8 +168,10 @@ type programService struct {
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
 	mpu401Server   *mpu401.Service
-	pc386NetServer *pc386net.Service
-	pc386NetHost   atomic.Pointer[func() pc386net.HostNet]
+	pc386NetServer       *pc386net.Service
+	pc386NetHost         atomic.Pointer[func() pc386net.HostNet]
+	pc386SerialServer    *pc386serial.Service
+	pc386SerialTransport atomic.Pointer[func() pc386serial.Transport]
 	model3Loader   *model3loader.Loader
 	model3Saved    *model3loader.Persistence
 	model3GameID   string
@@ -258,6 +261,7 @@ type LibraryLaunchOptions struct {
 	Floppies   []StagedFloppyLaunch
 	CD         *StagedCDLaunch
 	Midi       *StagedMidiLaunch
+	Serial     *protocol.SerialSettings
 	Net        *protocol.NetSettings
 	Model3     *StagedModel3Launch
 	NDS        *StagedNDSLaunch
@@ -281,6 +285,30 @@ func (p *programService) currentPC386NetHost() pc386net.HostNet {
 		return nil
 	}
 	fn := p.pc386NetHost.Load()
+	if fn == nil || *fn == nil {
+		return nil
+	}
+	return (*fn)()
+}
+
+// SetPC386SerialTransport registers the dynamic TCP transport provider for DE25
+// pc386 COM1 serial bridge launches. Passing nil clears the provider.
+func (s *ProgramService) SetPC386SerialTransport(provider func() pc386serial.Transport) {
+	if s == nil || s.state == nil {
+		return
+	}
+	if provider == nil {
+		s.state.pc386SerialTransport.Store(nil)
+		return
+	}
+	s.state.pc386SerialTransport.Store(&provider)
+}
+
+func (p *programService) currentPC386SerialTransport() pc386serial.Transport {
+	if p == nil {
+		return nil
+	}
+	fn := p.pc386SerialTransport.Load()
 	if fn == nil || *fn == nil {
 		return nil
 	}
@@ -810,6 +838,10 @@ func (p *programService) fail(err error) error {
 		_, _, _, stopErr := p.stopNDS(ctx, false)
 		err = errors.Join(err, stopErr)
 		cancel()
+	}
+	if p.pc386SerialServer != nil {
+		p.pc386SerialServer.Stop()
+		p.pc386SerialServer = nil
 	}
 	if p.pc386NetServer != nil {
 		p.pc386NetServer.Stop()
@@ -1528,6 +1560,10 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 			return ComputerObservation{}, p.fail(stopErr)
 		}
 		p.ataServer = nil
+	}
+	if p.pc386SerialServer != nil {
+		p.pc386SerialServer.Stop()
+		p.pc386SerialServer = nil
 	}
 	if p.pc386NetServer != nil {
 		p.pc386NetServer.Stop()

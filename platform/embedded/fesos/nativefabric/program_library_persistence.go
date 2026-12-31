@@ -888,6 +888,22 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 			}
 		}
 
+		if machine.Serial != nil {
+			normSerial, serialErr := machine.Serial.Normalized()
+			if serialErr != nil {
+				return &protocol.APIError{Code: protocol.CodeBadRequest, Message: serialErr.Error(), Phase: "request"}
+			}
+			if normSerial.Mode != "off" {
+				if !protocol.DeclaresPc386Serial(desc) {
+					return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare COM1 serial bridge", Phase: "request"}
+				}
+				if t.service.state.currentPC386SerialTransport() == nil {
+					return &protocol.APIError{Code: protocol.CodeUnavailable, Message: "host network is unavailable for pc386 serial bridge", Phase: "admission"}
+				}
+				opts.Serial = &normSerial
+			}
+		}
+
 		if machine.Net != nil {
 			normNet, netErr := machine.Net.Normalized()
 			if netErr != nil {
