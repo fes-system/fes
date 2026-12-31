@@ -494,7 +494,27 @@ static void palette_depth_test() {
     filtered.run(s);
     filtered.require_success(s);
     verify_pixels(s,filtered);
-    check(filtered.ram.paired, "no concurrent sampler and Z reads");
+    // Hold the first response long enough for the other requester
+    // to issue. Check both normal completion and a failed head with
+    // another response still owed by the bus.
+    for (bool fail : {false,true}) {
+        Bench slow;
+        slow.rng = 0x700;
+        while (!slow.ram.paired && slow.cycles < 100000)
+            slow.tick(s, true, true, true, 48);
+        check(slow.ram.reads.size() == 2, "no concurrent sampler and Z reads");
+        if (!fail) {
+            slow.run(s);
+            slow.require_success(s);
+            verify_pixels(s,slow);
+        } else {
+            slow.ram.bad_r = true;
+            for (int i=0; i<128 && !slow.ram.idle(); ++i)
+                slow.tick(s, true, true, true, 48);
+            slow.tick(s, true, true, true, 48);
+            check(slow.dut.mem_fault && slow.dut.drained && !slow.front(), "paired read fault drain");
+        }
+    }
     check(filtered.ram.fb[surface]==0x780f, "P8 cache or filtering");
     for (unsigned f=0; f<8; ++f) {
         auto commands = s;
