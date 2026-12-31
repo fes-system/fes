@@ -420,6 +420,10 @@ Start, X, Y, L and R use the loader's 12-bit key field. Host tests check
 the mapping, simultaneous holds, launcher focus and session replacement.
 Physical confirmation of the extended controls is pending.
 
+A DSi-enabled package can stage readable ARM9i and ARM7i cartridge sections
+in expanded RAM and header-mapped WRAM. An original unit-code-2 cartridge
+has passed the handoff in board simulation. Retail game HIL remains open.
+
 Direct entry stages a plain card ID for 8 to 512 MiB ROMs, including
 trimmed images. Matching card reads require a DS package that samples the
 staged ID. Host tests cover the boot records and loader readback.

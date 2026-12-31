@@ -18,16 +18,17 @@ def render(cross):
     with tempfile.TemporaryDirectory(prefix="fes-nds-boot-") as directory:
         root = Path(directory)
         (root / "OWNER").write_text("owner: FES DS bootstrap tool\npurpose: assemble stubs\nwhen: after assembly\n")
-        for cpu in (9, 7):
+        for cpu, twl in ((9, False), (7, False), (9, True), (7, True)):
+            variant = ["--defsym", "TWL=1"] if twl else []
             obj, raw = root / "boot.o", root / "boot.bin"
-            subprocess.run([cross + "as", "--defsym", f"ARM{cpu}=1", "-o", obj,
+            subprocess.run([cross + "as", "--defsym", f"ARM{cpu}=1", *variant, "-o", obj,
                             NATIVE / "de25_nds_bootstrap.S"], check=True, timeout=30)
             subprocess.run([cross + "objcopy", "-O", "binary", "-j", ".text", obj, raw],
                            check=True, timeout=30)
             data = raw.read_bytes()
             if not data or len(data) > 256 or len(data) % 4:
                 raise ValueError(f"invalid ARM{cpu} stub size")
-            text.append(f"constexpr unsigned char boot{cpu}[] = {{")
+            text.append(f"constexpr unsigned char {'twl' if twl else 'boot'}{cpu}[] = {{")
             for i in range(0, len(data), 12):
                 text.append("    " + ", ".join(f"0x{v:02x}" for v in data[i:i+12]) + ",")
             text.append("};")

@@ -361,7 +361,8 @@ Error De25NdsImage::Open(const std::string& card, std::size_t save_bytes, const 
 			// A replacement may be admitted before the outgoing guest stops.
 			// Snapshot neither its bytes nor its lock until LoadImage.
 			struct stat st = {};
-			data->backup_name = BackupName(data->card);
+			data->backup_name = data->upload->image().initial_public_save.empty() ?
+				BackupName(data->card) : "4b465345.public.sav";
 			if (fstatat(data->directory.fd, data->backup_name.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) {
 				ValidateBackup(st, save_bytes);
 				if (st.st_dev == data->card.initial.st_dev && st.st_ino == data->card.initial.st_ino)
