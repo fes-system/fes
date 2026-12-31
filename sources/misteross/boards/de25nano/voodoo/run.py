@@ -254,6 +254,7 @@ def main():
         return
     subprocess.run([exe], check=True, timeout=120)
     offline_rom(exe, out)
+    subprocess.run([board, out / "triangle.ppm", "application"], check=True, timeout=240)
     for mode in ("built-in", "faults"):
         subprocess.run([board, out / "triangle.ppm", mode], check=True, timeout=180)
     check_cartridge(board, out / "triangle.hex", out / "triangle.ppm")

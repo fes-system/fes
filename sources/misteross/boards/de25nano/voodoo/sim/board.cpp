@@ -422,7 +422,100 @@ static void dma_stream(Board& b, FeedBus& bus, Bytes stream, unsigned first) {
     std::cout << "PASS DMA " << total << " records in " << w.offers << " bursts and 4 swaps\n";
 }
 
-static void live(const std::string& path, bool fifty, bool dma) {
+// Author a protected-mode program, independent of the private game input.
+// The HPS command stream contains only the initial clear. The CPU performs
+// split writeback, polls the timer and card, and submits three new frames.
+// Loop over enough NOP writes to wrap and stall the dual-clock FIFO.
+static void application(Board& b, FeedBus& bus, const Bytes& clear, const Bytes& triangle) {
+    auto& w = b.capture;
+    w.commands = clear;
+    w.application.resize((32<<20)+128);
+    auto put = [&](unsigned pos, uint32_t v) {
+        for (int i=0; i<4; ++i) w.application.at(pos+i) = uint8_t(v >> (8*i));
+    };
+    constexpr unsigned entry = 0x10001e;
+    unsigned cursor = 128+entry;
+    auto byte = [&](uint8_t v) {w.application.at(cursor++) = v;};
+    auto imm = [&](uint32_t v) {put(cursor,v); cursor += 4;};
+    auto expect = [&](uint32_t value) {
+        byte(0x3d); imm(value); // cmp eax, imm
+        byte(0x74); byte(2); byte(0x0f); byte(0x0b); // je over ud2
+    };
+    byte(0xb8); imm(0xfafababe);
+    byte(0xa3); imm(0x8001e);
+    for (unsigned addr : {0xa0020,0xa0000,0x8001e}) {byte(0xa1); imm(addr);}
+    expect(0xfafababe);
+    byte(0xd9); byte(0xe8); // fld1
+    byte(0xd8); byte(0xc0); // fadd st, st
+    byte(0xd9); byte(0x1d); imm(0x80040); // fstp
+    byte(0xa1); imm(0x80040); expect(0x40000000);
+    byte(0xa1); imm(0xd0000000); // BAR status
+    struct Sample {uint32_t a=0, b=0, count=0, pc=0;};
+    Sample reference[4];
+    for (unsigned frame=1; frame<=3; ++frame) {
+        byte(0xa1); imm(0x30004); expect(100+2*frame);
+        auto& ref = reference[frame];
+        ref.count = reference[frame-1].count;
+        const Bytes& commands = frame==2 ? clear : triangle;
+        for (unsigned off=0; off<commands.size();) {
+            uint32_t addr = le32(&commands[off]), data = le32(&commands[off+4]);
+            unsigned repeat = 1;
+            off += 8;
+            while (off<commands.size() && addr==le32(&commands[off]) && data==le32(&commands[off+4])) {
+                ++repeat;
+                off += 8;
+            }
+            if (repeat>1) repeat += 4096;
+            for (unsigned k=0; k<repeat; ++k) {
+                ref.a = ((ref.a<<5)|(ref.a>>27)) ^ data ^ addr;
+                ref.b = ((ref.b<<11)|(ref.b>>21)) + (data ^ ((addr<<16)|(addr>>16)));
+                ++ref.count;
+            }
+            byte(0xb9); imm(repeat); // ecx
+            byte(0xbf); imm(0xd0000000+addr); // edi
+            byte(0xb8); imm(data); // eax
+            ref.pc = cursor-128;
+            byte(0x89); byte(0x07); // mov [edi],eax
+            byte(0x49); byte(0x75); byte(0xfb); // dec ecx / jne
+        }
+    }
+    byte(0x0f); byte(0x0b); // must stop on the last swap
+    put(0,0x32335846); put(4,entry); put(8,0x202); put(12,0x30);
+    put(32,0x180000); put(48,0x037f); put(52,entry); put(56,cursor-128);
+    put(60,0x30004); put(64,100); put(68,3); put(72,1);
+    unsigned setup = clear.size()/8;
+    check((bus.get(16)&0xa00)==0xa00 && bus.write(20,0x80000000u|setup), "guest unavailable");
+    unsigned frame=0;
+    for (unsigned poll=0; poll<2100 && frame<4; ++poll) {
+        b.step(10000);
+        unsigned state=bus.get(16);
+        if (state&0x8000)
+            throw std::runtime_error("guest trap "+std::to_string(bus.get(20))+" pc "+std::to_string(bus.get(24)));
+        check((state&0x160f)==0x1403, "guest launch or memory error");
+        unsigned seq=bus.get(4);
+        if (seq==frame) continue;
+        check(seq==++frame && bus.get(8)==0x32504623, "missing guest sample");
+        uint32_t c[35];
+        for (auto& v : c) v=bus.get(12);
+        const auto& ref = reference[frame-1];
+        check(c[21]==setup+ref.count && c[22]==seq && c[23]==seq-1 &&
+              c[31]==ref.count && c[32]==ref.a && c[33]==ref.b && c[34]==ref.pc &&
+              !bus.get(12) && bus.get(4)==seq, "guest snapshot mismatch");
+        if (frame==4) check(c[24]>c[25] && c[25]>30000 && c[26]>100 && c[27]>10 &&
+                            c[29]>100 && c[30]>0, "guest execution counters");
+    }
+    unsigned n=setup+reference[3].count;
+    check(frame==4 && (bus.get(16)&0x4010)==0x4000 && bus.get(20)==n && bus.get(24)==n &&
+          w.guestReads>10 && w.guestWrites>=2, "guest memory or final drain");
+    b.until([&]{return b.display.frames>=5 && w.frames>=5;}, "missing guest frames");
+    check(!b.display.amber && !b.display.red, "guest display failed");
+    b.command(2,0,0);
+    b.until([&]{return b.access(Port::Window,8)==7;}, "guest did not release its window",1000);
+    std::cout << "PASS IA-32 application " << reference[3].count << " writes, three swaps, "
+              << w.guestReads << " reads, " << w.guestWrites << " writebacks\n";
+}
+
+static void live(const std::string& path, bool fifty, const std::string& mode) {
     auto dir = path.substr(0, path.find_last_of('/')+1);
     auto clear = load_file(dir+"clear.sst"), triangle = load_file(dir+"triangle.sst");
     if (fifty) clear=load_file(dir+"tile.sst");
@@ -437,12 +530,13 @@ static void live(const std::string& path, bool fifty, bool dma) {
     b.start();
     b.until([&]{return b.ram.bursts>50;}, "no scanout");
     check(bus.get(4)==2048, "wrong initial credit");
+    if (mode=="application") return application(b,bus,clear,triangle);
     Bytes stream;
     for (int n=0; n<2; ++n) {
         stream.insert(stream.end(),clear.begin(),clear.end());
         stream.insert(stream.end(),triangle.begin(),triangle.end());
     }
-    if (dma) return dma_stream(b,bus,stream,clear.size()/8);
+    if (mode=="dma") return dma_stream(b,bus,stream,clear.size()/8);
     sst1::Producer<FeedBus> feeder(bus);
     size_t i=0, full=0, pauses=0;
     while (i<stream.size()) {
@@ -526,8 +620,8 @@ int main(int argc, char** argv) try {
     check(argc == 3 || argc == 4, "usage: board FRAME.ppm [built-in|faults|FILE.sst] [50|60]");
     if (argc == 4) check(std::string(argv[3]) == "50" || std::string(argv[3]) == "60", "bad video rate");
     std::string image = argv[1], mode = argv[2];
-    if (mode == "live" || mode == "dma") {
-        live(image, argc == 4 && std::string(argv[3]) == "50", mode=="dma");
+    if (mode == "live" || mode == "dma" || mode == "application") {
+        live(image, argc == 4 && std::string(argv[3]) == "50", mode);
     } else if (mode == "faults") {
         dma_faults(image);
         interrupted(image);
