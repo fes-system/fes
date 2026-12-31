@@ -70,6 +70,7 @@ const (
 	cpuHdmiOpScaleBand      uint64 = 0
 	cpuHdmiOpCompositeBand  uint64 = 1
 	cpuHdmiOpOverlayConvert uint64 = 2
+	cpuHdmiOpFullFrame      uint64 = 3
 
 	// AppCore custom routine prefix & SGI force-park interrupt number.
 	CustomRoutinePrefix = "custom:"
@@ -1605,6 +1606,16 @@ func (r *AudioFifoRing) PushSample(stereo uint32) bool {
 // ScaleCpuHdmiBands runs bandA (and optional bandB concurrently via direct peer
 // CpuHdmiHelperMailbox if hdmi_helper is leased) on the allocated hdmi_scanout slot.
 func (s *SlotSession) ScaleCpuHdmiBands(bandA, bandB *CpuHdmiScaleBandArgs) error {
+	return s.runCpuHdmiBands(KernelCpuHdmiScaleBand(), cpuHdmiOpScaleBand, unsafe.Pointer(bandA), unsafe.Pointer(bandB), unsafe.Sizeof(*bandA))
+}
+
+// CompositeFullFrameBands is ScaleCpuHdmiBands for KernelCpuHdmiCompositeFullFrame:
+// each band is a full-width part of the picture.
+func (s *SlotSession) CompositeFullFrameBands(bandA, bandB *CpuHdmiCompositeFullFrameArgs) error {
+	return s.runCpuHdmiBands(KernelCpuHdmiCompositeFullFrame(), cpuHdmiOpFullFrame, unsafe.Pointer(bandA), unsafe.Pointer(bandB), unsafe.Sizeof(*bandA))
+}
+
+func (s *SlotSession) runCpuHdmiBands(k Kernel, op uint64, bandA, bandB unsafe.Pointer, argBytes uintptr) error {
 	if s == nil {
 		return ErrPoolClosed
 	}
@@ -1620,19 +1631,18 @@ func (s *SlotSession) ScaleCpuHdmiBands(bandA, bandB *CpuHdmiScaleBandArgs) erro
 		return ErrPoolClosed
 	}
 
-	registerCpuHdmiHostValue(unsafe.Pointer(bandA), unsafe.Sizeof(*bandA))
-	defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(bandA))
+	registerCpuHdmiHostValue(bandA, argBytes)
+	defer UnregisterCpuHdmiHostBuffer(bandA)
 	if bandB != nil {
-		registerCpuHdmiHostValue(unsafe.Pointer(bandB), unsafe.Sizeof(*bandB))
-		defer UnregisterCpuHdmiHostBuffer(unsafe.Pointer(bandB))
+		registerCpuHdmiHostValue(bandB, argBytes)
+		defer UnregisterCpuHdmiHostBuffer(bandB)
 	}
 
 	// Hardware fallback when the target has fewer than 3 secondary cores (e.g. single-core QEMU).
 	if !s.activeBySlot[s.hdmiSlot] {
-		k := KernelCpuHdmiScaleBand()
-		s.pool.backend.ExecLocal(k, uint64(uintptr(unsafe.Pointer(bandA))), 0, 0, 0)
+		s.pool.backend.ExecLocal(k, uint64(uintptr(bandA)), 0, 0, 0)
 		if bandB != nil {
-			s.pool.backend.ExecLocal(k, uint64(uintptr(unsafe.Pointer(bandB))), 0, 0, 0)
+			s.pool.backend.ExecLocal(k, uint64(uintptr(bandB)), 0, 0, 0)
 		}
 		s.pool.backend.WindowWriteFence()
 		runtime.KeepAlive(bandA)
@@ -1641,10 +1651,10 @@ func (s *SlotSession) ScaleCpuHdmiBands(bandA, bandB *CpuHdmiScaleBandArgs) erro
 	}
 
 	nextSeq := s.primaryReqSeq + 1
-	appPrimaryMB.opKind = cpuHdmiOpScaleBand
-	appPrimaryMB.bandAAddr = uint64(uintptr(unsafe.Pointer(bandA)))
+	appPrimaryMB.opKind = op
+	appPrimaryMB.bandAAddr = uint64(uintptr(bandA))
 	if bandB != nil {
-		appPrimaryMB.bandBAddr = uint64(uintptr(unsafe.Pointer(bandB)))
+		appPrimaryMB.bandBAddr = uint64(uintptr(bandB))
 	} else {
 		appPrimaryMB.bandBAddr = 0
 	}
