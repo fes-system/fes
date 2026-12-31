@@ -229,6 +229,7 @@ func (e *Engine) LoadCore(ctx context.Context, req Request) Response {
 	e.activeOverlay = e.cfg.OverlayName
 	e.hasActiveBitmap = true
 	e.shell = shell
+	e.resetInputLocked()
 	e.activeCore = &coreID
 	e.activeInterfaces = activeIfaces
 	e.activePackage = &ActivePackage{

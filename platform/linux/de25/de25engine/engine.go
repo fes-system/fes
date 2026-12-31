@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
@@ -37,7 +38,11 @@ type Engine struct {
 	activeCore       *string
 	activeInterfaces []Interface
 	shell            ShellSession
-	lastError       *ErrorPayload
+	keyboard         mistershell.Keyboard
+	kbDrainRunning   bool
+	kbDrainCancel    context.CancelFunc
+	lastAnalog       [4][4]int8
+	lastError        *ErrorPayload
 	rebootRequired  bool
 	hasActiveBitmap bool
 }
@@ -200,6 +205,10 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.SetCoreOption(ctx, req)
 	case "set_controller":
 		return e.SetController(ctx, req)
+	case "set_keyboard_hid":
+		return e.SetKeyboardHID(ctx, req)
+	case "set_osd":
+		return e.SetOSD(ctx, req)
 	default:
 		return e.errorResponse("unsupported_interface", fmt.Sprintf("operation %q not yet implemented in de25engine", req.Operation), "request")
 	}
@@ -232,6 +241,7 @@ func (e *Engine) rollbackLocked(origCode, origMsg, origPhase string) Response {
 		e.activeCore = nil
 		e.activeInterfaces = nil
 		e.shell = nil
+		e.resetInputLocked()
 		e.state = "reboot_required"
 		e.execution = "none"
 		e.rebootRequired = true
@@ -342,6 +352,7 @@ func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Respons
 	e.activeCore = nil
 	e.activeInterfaces = nil
 	e.shell = shell
+	e.resetInputLocked()
 	e.generation++
 	e.state = "running_development"
 	e.execution = "development"
@@ -369,6 +380,7 @@ func (e *Engine) Stop(ctx context.Context) Response {
 			stopErr = fmt.Errorf("quiesce shell: %w", err)
 		}
 		e.shell = nil
+		e.resetInputLocked()
 	}
 	if e.activeOverlay != "" {
 		if err := e.cfg.FPGA.RemoveOverlay(e.activeOverlay); err != nil && stopErr == nil {
@@ -419,17 +431,186 @@ func (e *Engine) SetController(ctx context.Context, req Request) Response {
 			Phase:   "input",
 		})
 	}
-	if req.Port != 0 {
+	if req.Port > 3 {
 		return e.snapshotLocked(&ErrorPayload{
-			Code:    "unsupported_interface",
-			Message: fmt.Sprintf("controller port %d requires mistershell SetButtonsForPort (Stage 1b)", req.Port),
+			Code:    "invalid_request",
+			Message: fmt.Sprintf("controller port %d out of range [0, 3]", req.Port),
 			Phase:   "input",
 		})
 	}
-	if err := e.shell.SetButtons(ctx, req.Buttons); err != nil {
+	if err := e.shell.SetButtonsForPort(ctx, req.Port, req.Buttons); err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "io_failed",
 			Message: fmt.Sprintf("set buttons: %v", err),
+			Phase:   "input",
+		})
+	}
+	if req.Axes != nil {
+		var next [4]int8
+		for i, axis := range *req.Axes {
+			if axis == -32768 {
+				return e.snapshotLocked(&ErrorPayload{
+					Code:    "invalid_request",
+					Message: fmt.Sprintf("controller axis %d value -32768 out of range [-32767, 32767]", i),
+					Phase:   "input",
+				})
+			}
+			next[i] = int8((int32(axis) * 127) / 32767)
+		}
+		if next != e.lastAnalog[req.Port] {
+			if err := e.shell.SetAnalog(ctx, req.Port, next[0], next[1], next[2], next[3]); err != nil {
+				return e.snapshotLocked(&ErrorPayload{
+					Code:    "io_failed",
+					Message: fmt.Sprintf("set analog: %v", err),
+					Phase:   "input",
+				})
+			}
+			e.lastAnalog[req.Port] = next
+		}
+	}
+	return e.snapshotLocked(nil)
+}
+
+func (e *Engine) resetInputLocked() {
+	if e.kbDrainCancel != nil {
+		e.kbDrainCancel()
+		e.kbDrainCancel = nil
+	}
+	e.kbDrainRunning = false
+	e.keyboard.Reset()
+	e.lastAnalog = [4][4]int8{}
+}
+
+func (e *Engine) serviceKeyboardLocked(ctx context.Context) (bool, error) {
+	now := e.cfg.Now()
+	nowMs := uint64(now.UnixMilli())
+	deadline := now.Add(250 * time.Millisecond)
+	if e.cfg.ServiceKeyboard != nil {
+		if err := e.cfg.ServiceKeyboard(ctx, &e.keyboard, nowMs, deadline); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if drv, ok := e.shell.(*mistershell.Driver); ok {
+		if err := e.keyboard.Service(ctx, drv, nowMs, deadline); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (e *Engine) startKeyboardDrainLocked(gen uint64) {
+	if e.kbDrainRunning || !e.keyboard.Pending() {
+		return
+	}
+	drainCtx, cancel := context.WithCancel(context.Background())
+	e.kbDrainCancel = cancel
+	e.kbDrainRunning = true
+	go func() {
+		clearLocked := func() {
+			if e.generation == gen {
+				e.kbDrainRunning = false
+				if e.kbDrainCancel != nil {
+					e.kbDrainCancel()
+					e.kbDrainCancel = nil
+				}
+			}
+		}
+		timer := time.NewTimer(5 * time.Millisecond)
+		defer timer.Stop()
+		for {
+			select {
+			case <-drainCtx.Done():
+				e.mu.Lock()
+				clearLocked()
+				e.mu.Unlock()
+				return
+			case <-timer.C:
+			}
+			e.mu.Lock()
+			if e.generation != gen || e.state != "running_development" || e.shell == nil || !e.keyboard.Pending() {
+				clearLocked()
+				e.mu.Unlock()
+				return
+			}
+			_, err := e.serviceKeyboardLocked(drainCtx)
+			pending := e.keyboard.Pending()
+			if err != nil || !pending {
+				clearLocked()
+				e.mu.Unlock()
+				return
+			}
+			e.mu.Unlock()
+			timer.Reset(5 * time.Millisecond)
+		}
+	}()
+}
+
+// SetKeyboardHID applies a 9-row HID matrix (operation "set_keyboard_hid")
+// via mistershell.Keyboard PS/2 pacing and drains remaining edges in the
+// background if the estimated 31-byte FIFO saturates.
+func (e *Engine) SetKeyboardHID(ctx context.Context, req Request) Response {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.state != "running_development" || e.shell == nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: "no active MiSTer shell session",
+			Phase:   "input",
+		})
+	}
+	if req.ExpectedGeneration != 0 && req.ExpectedGeneration != e.generation {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "stale_revision",
+			Message: "generation mismatch",
+			Phase:   "input",
+		})
+	}
+	e.keyboard.SetDesired(req.Rows)
+	handled, err := e.serviceKeyboardLocked(ctx)
+	if !handled {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "unsupported_interface",
+			Message: "keyboard service requires *mistershell.Driver",
+			Phase:   "input",
+		})
+	}
+	if err != nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "io_failed",
+			Message: fmt.Sprintf("set keyboard hid: %v", err),
+			Phase:   "input",
+		})
+	}
+	if e.keyboard.Pending() {
+		e.startKeyboardDrainLocked(e.generation)
+	}
+	return e.snapshotLocked(nil)
+}
+
+// SetOSD toggles the core's on-screen display flag via mistershell.SetOsd.
+func (e *Engine) SetOSD(ctx context.Context, req Request) Response {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.state != "running_development" || e.shell == nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: "no active MiSTer shell session",
+			Phase:   "input",
+		})
+	}
+	if req.ExpectedGeneration != 0 && req.ExpectedGeneration != e.generation {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "stale_revision",
+			Message: "generation mismatch",
+			Phase:   "input",
+		})
+	}
+	if err := e.shell.SetOsd(ctx, req.Open); err != nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "io_failed",
+			Message: fmt.Sprintf("set osd: %v", err),
 			Phase:   "input",
 		})
 	}
