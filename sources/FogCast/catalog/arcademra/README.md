@@ -14,6 +14,7 @@ beside it (`catalog/arcade_builtin.go`).
 | --- | --- | --- |
 | `mister.arkanoid` | `Arcade-Arkanoid_MiSTer` 6f2de7f0d9f0 | Arkanoid |
 | `mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16b` | `jotego/jtbin` 10b695466344 | every game in `mra`, without `_alternatives` |
+| `mister.jts16`, `mister.jts18` | `jotego/jtbin` 10b695466344 | System 16A and 18 main sets. Use an explicit MRA for Quartet 2 because its parent zip also names Quartet. |
 | `mister.ladybug` | `Arcade-LadyBug_MiSTer` e59ccc75e5b1 | Cosmic Avenger, Dorodon, Lady Bug, Snap Jack |
 | `mister.pacman` | `Arcade-Pacman_MiSTer` 74cfbff5c5e9 | all but Pac-Manic Miner, which reads no zip |
 | `mister.pengo` | `Arcade-Pengo_MiSTer` 6b3c996a85af | Pengo |

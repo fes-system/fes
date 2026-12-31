@@ -255,7 +255,7 @@ func TestArcadeSetsNameTheZipOfEachBuiltInGame(t *testing.T) {
 	if got := ArcadeSets("mister.ladybug"); len(got) != 4 || got[0].Title != "Cosmic Avenger" {
 		t.Fatalf("Lady Bug sets = %+v", got)
 	}
-	for core, want := range map[string]int{"mister.jtcps1": 33, "mister.jtcps15": 6, "mister.jtcps2": 40, "mister.jts16b": 25, "mister.other": 0} {
+	for core, want := range map[string]int{"mister.jtcps1": 33, "mister.jtcps15": 6, "mister.jtcps2": 40, "mister.jts16": 9, "mister.jts16b": 25, "mister.jts18": 11, "mister.other": 0} {
 		if got := ArcadeSets(core); len(got) != want {
 			t.Errorf("%s has %d sets, want %d", core, len(got), want)
 		}
