@@ -149,6 +149,8 @@ type programService struct {
 	networkCancel  context.CancelFunc  // Stops owned workers only; never a DMA fence.
 	watchdogKick   func() error
 	hpsWindowOpen  func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error)
+	coherentOpen   func(ctx context.Context, bytes uint64, generation uint64) (*activeCoherentArena, error)
+	coherent       *activeCoherentArena
 	wallClockNow   func() time.Time
 	window         *hpswindow.Window
 	audioMu           sync.Mutex
@@ -831,7 +833,7 @@ func (p *programService) fail(err error) error {
 	p.activeTrackPaths = nil
 	p.viewMu.Unlock()
 	p.clearMisterShellAudio()
-	if p.window != nil {
+	if p.window != nil || p.coherent != nil {
 		p.clearAudioPCM1()
 		if p.computer != nil && !p.closed {
 			holdCtx, holdCancel := context.WithTimeout(context.Background(), time.Second)
@@ -844,11 +846,19 @@ func (p *programService) fail(err error) error {
 			}
 			holdCancel()
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		wErr := p.window.ReleaseAfterQuiesce(ctx)
-		cancel()
-		p.window = nil
-		err = errors.Join(err, wErr)
+		if p.coherent != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			cErr := p.releaseCoherentArena(ctx)
+			cancel()
+			err = errors.Join(err, cErr)
+		}
+		if p.window != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			wErr := p.window.ReleaseAfterQuiesce(ctx)
+			cancel()
+			p.window = nil
+			err = errors.Join(err, wErr)
+		}
 	}
 	if p.computer != nil && !p.closed {
 		p.closed = true
@@ -1542,6 +1552,11 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.viewMu.Unlock()
 
 	p.clearMisterShellAudio()
+	if p.coherent != nil {
+		if cErr := p.releaseCoherentArena(control); cErr != nil {
+			return ComputerObservation{}, p.fail(cErr)
+		}
+	}
 	if p.window != nil {
 		p.clearAudioPCM1()
 		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {

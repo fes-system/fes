@@ -1266,15 +1266,31 @@ public:
 				if (info.descriptor.has_cpu && info.descriptor.cpu.slots.perf1.scanout_role == "presenter") {
 					pres_backend = CreateLinuxCpuHdmiBackend(hardware_);
 				}
-				appcore_custom_active_ = want_appcore_media;
-				appcore_slots_.Start(info.descriptor, DetectLinuxAppCoreSlots(), appcore_elf_bytes,
-					std::move(pres_backend), std::move(prepared_app_media));
-				if (appcore_custom_active_) {
-					appcore_slots_.ReportDurableMedia(&activated.capabilities.media_units);
-					for (const auto& mu : activated.capabilities.media_units) {
-						if (mu.persistence_mode == "persistent") {
-							activated.core_data.mode = "persistent";
-							break;
+				int coh_fd = -1;
+				const bool wants_coherent = info.descriptor.has_cpu &&
+					info.descriptor.cpu.has_fpga_coupling &&
+					info.descriptor.cpu.fpga_coupling.coherent_bytes > 0;
+				if (wants_coherent) {
+					const Error coh_err = hardware_.DuplicateCoherentArenaFd(&coh_fd);
+					if (!coh_err.ok() || coh_fd < 0) {
+						result.error = coh_err.ok() ?
+							Error{ErrorCode::io_failed, "DE25 coherent arena grant FD is missing", "programming"} :
+							coh_err;
+						result.mutation_attempted = true;
+						result.bound_media_may_have_run = true;
+					}
+				}
+				if (result.error.ok()) {
+					appcore_custom_active_ = want_appcore_media;
+					appcore_slots_.Start(info.descriptor, DetectLinuxAppCoreSlots(), appcore_elf_bytes,
+						std::move(pres_backend), std::move(prepared_app_media), coh_fd);
+					if (appcore_custom_active_) {
+						appcore_slots_.ReportDurableMedia(&activated.capabilities.media_units);
+						for (const auto& mu : activated.capabilities.media_units) {
+							if (mu.persistence_mode == "persistent") {
+								activated.core_data.mode = "persistent";
+								break;
+							}
 						}
 					}
 				}

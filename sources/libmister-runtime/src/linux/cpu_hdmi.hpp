@@ -438,7 +438,8 @@ public:
 	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
 		const std::vector<std::uint8_t>& appcore_elf,
 		std::unique_ptr<CpuHdmiBackend> presenter_backend,
-		std::vector<PreparedMediaUnit> initial_media);
+		std::vector<PreparedMediaUnit> initial_media,
+		int pregranted_coherent_fd = -1);
 	void Stop();
 
 	// Phase 3 custom perf1 presenter surface (unspoofable host-only scanout).

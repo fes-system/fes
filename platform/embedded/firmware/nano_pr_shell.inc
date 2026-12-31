@@ -114,14 +114,23 @@ int fes_nano_pr_coherent_grant(uint64_t base,uint64_t span)
         return -1;
     if(span==0) {
         if(pr_state.coherent_ste_live) {
-            fes_nano_pr_coherent_clear();
-            if(mac_window.active && mac_window_owner(WINDOW_RUNNING)) {
+            if(mac_window.active) {
                 struct mac_transaction t={.table=NANO_MAC_TABLE_BASE,.cmd=MAC_CMD,.evt=MAC_EVT,.control=13,
                     .cursor=(mac_handoff.cursor+6U)&15U,.commands=6,.phase=WINDOW_RUNNING};
                 t.start=t.last=FES_PROBE_COUNTER()/400U;
-                if(mac_window_tables(&t)) {
-                    (void)(mac_window_pair(&t,PR_CFGI_STE14,1U) && mac_window_pair(&t,PR_TLBI_COH_VMID,0U));
+                if(!mac_window_owner(WINDOW_RUNNING) || mac_window.completed!=6 ||
+                   mac_window.generation!=mac_handoff.generation || !mac_window_tables(&t))
+                    return -1;
+                fes_nano_pr_coherent_clear();
+                /* 8 command+sync pairs = 16 queue slots = full wrap preserving cursor. */
+                for(unsigned k=0;k<4U;k++) {
+                    if(!mac_window_pair(&t,PR_CFGI_STE14,1U) || !mac_window_pair(&t,PR_TLBI_COH_VMID,0U))
+                        return -1;
                 }
+                if(t.cursor!=((mac_handoff.cursor+6U)&15U) || !mac_window_tables(&t))
+                    return -1;
+            } else {
+                fes_nano_pr_coherent_clear();
             }
         }
         return 0;
@@ -129,6 +138,11 @@ int fes_nano_pr_coherent_grant(uint64_t base,uint64_t span)
     if(span<(256U<<10) || span>(2U<<20) || (span&(span-1U))!=0 ||
        (base&(span-1U))!=0 || base<PR_COH_RAM_BASE || base>PR_COH_RAM_END-span)
         return -1;
+    if(mac_window.active) {
+        if(!mac_window_owner(WINDOW_RUNNING) || mac_window.completed!=6 ||
+           mac_window.generation!=mac_handoff.generation)
+            return -1;
+    }
     for(uint32_t off=0;off<PR_COH_TABLES_BYTES;off+=8U)
         FES_PROBE_STORE64(PR_COH_L1_BASE+off,0);
     FES_PROBE_BARRIER();
@@ -144,12 +158,22 @@ int fes_nano_pr_coherent_grant(uint64_t base,uint64_t span)
         FES_PROBE_STORE64(NANO_MAC_TABLE_BASE+896U+8U*i,
                           nano_stage2_ste_word(i,PR_COH_VMID,PR_COH_L1_BASE));
     FES_PROBE_BARRIER();
-    if(mac_window.active && mac_window_owner(WINDOW_RUNNING)) {
+    if(mac_window.active) {
         struct mac_transaction t={.table=NANO_MAC_TABLE_BASE,.cmd=MAC_CMD,.evt=MAC_EVT,.control=13,
             .cursor=(mac_handoff.cursor+6U)&15U,.commands=6,.phase=WINDOW_RUNNING};
         t.start=t.last=FES_PROBE_COUNTER()/400U;
-        if(!mac_window_tables(&t) || !mac_window_pair(&t,PR_CFGI_STE14,1U) ||
-           !mac_window_pair(&t,PR_TLBI_COH_VMID,0U)) {
+        if(!mac_window_tables(&t)) {
+            fes_nano_pr_coherent_clear();
+            return -1;
+        }
+        /* 8 command+sync pairs = 16 queue slots = full wrap preserving cursor. */
+        for(unsigned k=0;k<4U;k++) {
+            if(!mac_window_pair(&t,PR_CFGI_STE14,1U) || !mac_window_pair(&t,PR_TLBI_COH_VMID,0U)) {
+                fes_nano_pr_coherent_clear();
+                return -1;
+            }
+        }
+        if(t.cursor!=((mac_handoff.cursor+6U)&15U) || !mac_window_tables(&t)) {
             fes_nano_pr_coherent_clear();
             return -1;
         }

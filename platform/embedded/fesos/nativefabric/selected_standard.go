@@ -296,10 +296,18 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 		ActivationReceiptSHA256: r.ROMReceiptSHA256,
 		ProgrammedSHA256:        r.CoreSHA256,
 	}
+	hasCoherentArena := false
+	for _, iface := range d.Interfaces {
+		if iface.ID == runtimeadmission.DE25CoherentArenaInterfaceID && iface.Required && iface.Major == 1 && iface.Minor == 0 {
+			hasCoherentArena = true
+			break
+		}
+	}
 	p := &selectedProgram{
 		role:             programRoleStandard,
 		standardCore:     true,
 		standardScanout:  l.de25StandardScanout,
+		coherentArena:    hasCoherentArena,
 		hasHPSWindow:     hasWindow,
 		hasAtaPaged:      hasAta,
 		hasFirmware:      hasFirmware,

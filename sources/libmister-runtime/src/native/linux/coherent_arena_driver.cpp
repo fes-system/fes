@@ -149,5 +149,21 @@ Error AllocateCoherentArenaGrant(std::uint64_t bytes, std::uint64_t generation, 
 #endif
 }
 
+Error RevokeCoherentArenaGrant(int grant_fd)
+{
+	if (grant_fd < 0)
+		return {ErrorCode::invalid_request, "coherent arena grant fd is invalid"};
+#if defined(__linux__)
+	if (ioctl(grant_fd, FES_DE25_COHERENT_IOC_RELEASE) != 0) {
+		const int saved = errno;
+		return {ErrorCode::io_failed, std::string("FES_DE25_COHERENT_IOC_RELEASE: ") + std::strerror(saved)};
+	}
+	return {};
+#else
+	(void)grant_fd;
+	return {ErrorCode::unsupported, "fes_de25_coherent requires Linux"};
+#endif
+}
+
 } // namespace native
 } // namespace mister

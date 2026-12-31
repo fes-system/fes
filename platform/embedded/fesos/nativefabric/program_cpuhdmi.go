@@ -396,71 +396,9 @@ func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiC
 		}
 		if desc.CPU.FPGACoupling.CoherentBytes > 0 {
 			topo.CoherentBytes = uint64(desc.CPU.FPGACoupling.CoherentBytes)
-			if p.loader != nil && p.loader.boot != nil {
-				if cpu, ok := p.loader.boot.cpu.(CPUTransport); ok {
-					base := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25CoherentArenaPeripheralOffset)
-					gen := uint64(1)
-					if view := sViewFromService(p); view.Generation > 0 {
-						gen = view.Generation
-					}
-					var active *coherentarena.Arena
-					invokeCoherentGrant := func(pa uint64, span uint64) error {
-						var owner, bridgeGen uint64
-						switch {
-						case p.prShellOpenedKnown:
-							owner = p.prShellOpened.Owner
-							bridgeGen = p.prShellOpened.Generation
-						case p.computer != nil && p.computer.port != nil &&
-							p.computer.port.want.Owner != 0 && p.computer.port.want.Generation != 0:
-							owner = p.computer.port.want.Owner
-							bridgeGen = p.computer.port.want.Generation
-						default:
-							return nil
-						}
-						op := (pa << 32) | ((span >> 12) << 16) | uint64(ec.FesEmbeddedBridgeCoherentArena)
-						res, err := cpu.Invoke([7]uint64{
-							uint64(ec.FesEmbeddedBridgeCall),
-							op,
-							owner,
-							uint64(ec.FesEmbeddedBridgeCookie),
-							bridgeGen,
-							0,
-							0,
-						})
-						if err != nil {
-							return err
-						}
-						if res[0] != 0 || (res[1]>>32) != uint64(ec.FesEmbeddedBridgeCoherentTag) {
-							return fmt.Errorf("coherent arena EL3 STE[14] grant failed (status=%d tag=%#x)", res[0], res[1]>>32)
-						}
-						return nil
-					}
-					topo.OnCoherentGrant = func(pa uintptr, bytes uint64) error {
-						if err := invokeCoherentGrant(uint64(pa), bytes); err != nil {
-							return err
-						}
-						a, err := coherentarena.Open(coherentArenaCPUIO{cpu: cpu, base: base}, coherentarena.GrantConfig{
-							Base:       uint64(pa),
-							Span:       bytes,
-							Generation: gen,
-						})
-						if err != nil {
-							_ = invokeCoherentGrant(0, 0)
-							return err
-						}
-						active = a
-						return nil
-					}
-					topo.OnCoherentRelease = func() error {
-						var closeErr error
-						if active != nil {
-							closeErr = active.ReleaseAfterQuiesce(context.Background())
-							active = nil
-						}
-						revokeErr := invokeCoherentGrant(0, 0)
-						return errors.Join(closeErr, revokeErr)
-					}
-				}
+			if p.coherent != nil && !p.coherent.poisoned && uint64(len(p.coherent.backing)) == topo.CoherentBytes {
+				topo.CoherentPreallocated = p.coherent.backing
+				topo.CoherentPreallocatedPA = p.coherent.pa
 			}
 		}
 	}
@@ -471,6 +409,132 @@ func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiC
 	} else if adapter != nil {
 		adapter.Close()
 	}
+}
+
+type activeCoherentArena struct {
+	backing  []byte
+	pa       uintptr
+	release  func(ctx context.Context) error
+	poisoned bool
+	err      error
+}
+
+func (p *programService) openCoherentArenaWhileHeld(ctx context.Context, program *selectedProgram, generation uint64) error {
+	if p == nil || program == nil || !program.coherentArena {
+		return nil
+	}
+	if program.descriptor.CPU == nil || program.descriptor.CPU.FPGACoupling == nil || program.descriptor.CPU.FPGACoupling.CoherentBytes <= 0 {
+		return nil
+	}
+	if p.coherent != nil {
+		return errors.New("native program service: coherent arena already active")
+	}
+	span := uint64(program.descriptor.CPU.FPGACoupling.CoherentBytes)
+	if p.coherentOpen != nil {
+		coh, err := p.coherentOpen(ctx, span, generation)
+		if err != nil {
+			return err
+		}
+		p.coherent = coh
+		return nil
+	}
+	if p.loader == nil || p.loader.boot == nil {
+		return errors.New("native program service: loader required for coherent arena")
+	}
+	cpu, ok := p.loader.boot.cpu.(CPUTransport)
+	if !ok {
+		return errors.New("native program service: CPU transport required for coherent arena")
+	}
+	sl, pa, err := smp.CoherentArenaBacking(span)
+	if err != nil {
+		return err
+	}
+	smp.CleanAndReleaseCoherentBacking(sl, pa, true)
+
+	base := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25CoherentArenaPeripheralOffset)
+	gen := generation
+	if gen == 0 {
+		gen = 1
+	}
+	invokeCoherentGrant := func(grantPA uint64, grantSpan uint64) error {
+		var owner, bridgeGen uint64
+		switch {
+		case p.prShellOpenedKnown:
+			owner = p.prShellOpened.Owner
+			bridgeGen = p.prShellOpened.Generation
+		case p.computer != nil && p.computer.port != nil &&
+			p.computer.port.want.Owner != 0 && p.computer.port.want.Generation != 0:
+			owner = p.computer.port.want.Owner
+			bridgeGen = p.computer.port.want.Generation
+		default:
+			return nil
+		}
+		op := (grantPA << 32) | ((grantSpan >> 12) << 16) | uint64(ec.FesEmbeddedBridgeCoherentArena)
+		res, invErr := cpu.Invoke([7]uint64{
+			uint64(ec.FesEmbeddedBridgeCall),
+			op,
+			owner,
+			uint64(ec.FesEmbeddedBridgeCookie),
+			bridgeGen,
+			0,
+			0,
+		})
+		if invErr != nil {
+			return invErr
+		}
+		if res[0] != 0 || (res[1]>>32) != uint64(ec.FesEmbeddedBridgeCoherentTag) {
+			return fmt.Errorf("coherent arena EL3 STE[14] grant failed (status=%d tag=%#x)", res[0], res[1]>>32)
+		}
+		return nil
+	}
+	if err := invokeCoherentGrant(uint64(pa), span); err != nil {
+		return err
+	}
+	arena, err := coherentarena.Open(coherentArenaCPUIO{cpu: cpu, base: base}, coherentarena.GrantConfig{
+		Base:       uint64(pa),
+		Span:       span,
+		Generation: gen,
+	})
+	if err != nil {
+		revokeErr := invokeCoherentGrant(0, 0)
+		smp.CleanAndReleaseCoherentBacking(sl, pa, revokeErr == nil)
+		return errors.Join(err, revokeErr)
+	}
+	p.coherent = &activeCoherentArena{
+		backing: sl,
+		pa:      pa,
+		release: func(relCtx context.Context) error {
+			relErr := arena.ReleaseAfterQuiesce(relCtx)
+			if relErr != nil {
+				return relErr
+			}
+			return invokeCoherentGrant(0, 0)
+		},
+	}
+	return nil
+}
+
+func (p *programService) releaseCoherentArena(ctx context.Context) error {
+	if p == nil || p.coherent == nil {
+		return nil
+	}
+	coh := p.coherent
+	if coh.poisoned {
+		return coh.err
+	}
+	var err error
+	if coh.release != nil {
+		err = coh.release(ctx)
+	}
+	if err != nil {
+		coh.poisoned = true
+		coh.err = err
+		smp.CleanAndReleaseCoherentBacking(coh.backing, coh.pa, false)
+		return err
+	}
+	smp.CleanAndReleaseCoherentBacking(coh.backing, coh.pa, true)
+	p.coherent = nil
+	return nil
 }
 
 type de25PresenterAdapter struct {

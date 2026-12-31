@@ -95,6 +95,7 @@ int main()
 		assert(AllocateCoherentArenaGrant(256u << 10, 0, &fd).code == ErrorCode::invalid_request);
 		assert(AllocateCoherentArenaGrant(300u << 10, 1, &fd).code == ErrorCode::invalid_request);
 		assert(AllocateCoherentArenaGrant(256u << 10, 1, nullptr).code == ErrorCode::invalid_request);
+		assert(mister::native::RevokeCoherentArenaGrant(-1).code == ErrorCode::invalid_request);
 	}
 	return 0;
 }

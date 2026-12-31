@@ -28,6 +28,13 @@ public:
 		if (duplicate_native_capture_window) return duplicate_native_capture_window(out);
 		return {mister::ErrorCode::unsupported_target, "no DE25 capture window in fake hardware", "capture"};
 	}
+	std::function<mister::Error(int*)> duplicate_coherent_arena_fd;
+	mister::Error DuplicateCoherentArenaFd(int* out) override
+	{
+		if (duplicate_coherent_arena_fd) return duplicate_coherent_arena_fd(out);
+		if (out) *out = -1;
+		return {};
+	}
 
 	FakeHardware();
 	void SetFaultSink(mister::HardwareFaultSink*) override;

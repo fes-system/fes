@@ -2282,7 +2282,8 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
 	const std::vector<std::uint8_t>& appcore_elf,
 	std::unique_ptr<CpuHdmiBackend> presenter_backend,
-	std::vector<PreparedMediaUnit> initial_media)
+	std::vector<PreparedMediaUnit> initial_media,
+	int pregranted_coherent_fd)
 {
 	Stop();
 	{
@@ -2348,23 +2349,16 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 		}
 	}
 
-	// Phase 4: load fes_de25_coherent and allocate bounded coherent arena grant FD if declared.
+	// Phase 4: adopt the coherent arena grant FD allocated by NativeHardware
+	// while the core was held (before driver_->Start). The session closes its
+	// duplicate in Stop()/CleanupPresenterAndJITLocked() before hardware quiesce.
 	const std::uint64_t coherent_bytes = (descriptor.has_cpu && descriptor.cpu.has_fpga_coupling) ?
 		descriptor.cpu.fpga_coupling.coherent_bytes : 0;
-	if (has_parsed_elf && coherent_bytes > 0) {
-		Error coh_err = native::LoadCoherentArenaDriver(native::CoherentArenaDriverDirectory());
-		if (!coh_err.ok()) {
-			std::fprintf(stderr, "appcore coherent arena load failed: %s\n", coh_err.message.c_str());
-		} else {
-			int coh_fd = -1;
-			coh_err = native::AllocateCoherentArenaGrant(coherent_bytes, 1u, &coh_fd);
-			if (!coh_err.ok()) {
-				std::fprintf(stderr, "appcore coherent arena alloc failed: %s\n", coh_err.message.c_str());
-			} else {
-				coherent_fd_ = coh_fd;
-				coherent_bytes_ = coherent_bytes;
-			}
-		}
+	if (has_parsed_elf && coherent_bytes > 0 && pregranted_coherent_fd >= 0) {
+		coherent_fd_ = pregranted_coherent_fd;
+		coherent_bytes_ = coherent_bytes;
+	} else if (pregranted_coherent_fd >= 0) {
+		close(pregranted_coherent_fd);
 	}
 
 	// Phase 3: initialize unspoofable host-only presenter storage when perf1 has scanout_role="presenter".

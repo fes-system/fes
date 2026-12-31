@@ -40,5 +40,7 @@ struct fes_de25_coherent_info {
 	_IOW(FES_DE25_COHERENT_IOC_MAGIC, 0x01, struct fes_de25_coherent_alloc)
 #define FES_DE25_COHERENT_IOC_INFO \
 	_IOR(FES_DE25_COHERENT_IOC_MAGIC, 0x02, struct fes_de25_coherent_info)
+#define FES_DE25_COHERENT_IOC_RELEASE \
+	_IO(FES_DE25_COHERENT_IOC_MAGIC, 0x03)
 
 #endif /* FES_DE25_COHERENT_UAPI_H */

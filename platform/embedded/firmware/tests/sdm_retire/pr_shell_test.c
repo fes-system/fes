@@ -664,6 +664,40 @@ static void test_pr_coherent_arena_ste14(void)
     assert(*phys_ptr(NANO_MAC_TABLE_BASE + 896U) == 1ULL);
     for (uint32_t off = 0; off < PR_COH_TABLES_BYTES; off += 8U)
         assert(*phys_ptr(PR_COH_L1_BASE + off) == 0ULL);
+
+    /* Active MAC window: grant/revoke/re-grant must preserve shared SMMU cursor. */
+    init_tables_fixture();
+    memset(mock_pr_tables, 0, sizeof(mock_pr_tables));
+    mac_window.active = 1U;
+    mac_window.completed = 6U;
+    mac_window.generation = mac_handoff.generation;
+    mac_window.displayed = 0U;
+    const uint32_t expected_cursor = (mac_handoff.cursor + 6U) & 15U;
+    test_write32(MAC_SMMU + 0x80U, NANO_MAC_TABLE_BASE);
+    test_write32(MAC_SMMU + 0x90U, MAC_CMD | 3U);
+    test_write32(MAC_SMMU + 0xa0U, MAC_EVT | 3U);
+    test_write32(MAC_SMMU + 0x20U, 13U);
+    test_write32(MAC_SMMU + 0x24U, 13U);
+    test_write32(MAC_SMMU + 0x98U, expected_cursor);
+    test_write32(MAC_SMMU + 0x9cU, expected_cursor);
+    mock_scanout_status = 0x49U;
+    mock_scanout_accepted = 3U;
+    mock_scanout_displayed = 3U;
+    assert(fes_nano_pr_coherent_grant(base, span) == 0);
+    assert(pr_state.coherent_ste_live == 1U);
+    assert(test_read32(MAC_SMMU + 0x98U) == expected_cursor);
+    assert(test_read32(MAC_SMMU + 0x9cU) == expected_cursor);
+    assert(fes_nano_pr_mac_window_progress() == 1);
+    assert(fes_nano_pr_coherent_grant(0ULL, 0ULL) == 0);
+    assert(pr_state.coherent_ste_live == 0U);
+    assert(*phys_ptr(NANO_MAC_TABLE_BASE + 896U) == 1ULL);
+    assert(test_read32(MAC_SMMU + 0x98U) == expected_cursor);
+    assert(test_read32(MAC_SMMU + 0x9cU) == expected_cursor);
+    assert(fes_nano_pr_coherent_grant(base, span) == 0);
+    assert(pr_state.coherent_ste_live == 1U);
+    assert(test_read32(MAC_SMMU + 0x98U) == expected_cursor);
+    assert(fes_nano_pr_coherent_grant(0ULL, 0ULL) == 0);
+    mac_window.active = 0U;
 }
 
 int main(void)

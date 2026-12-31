@@ -33,5 +33,10 @@ Error LoadCoherentArenaDriver(const std::string& directory, CoherentArenaDriverO
 // FD suitable for mmap and SCM_RIGHTS transfer into --appcore-host.
 Error AllocateCoherentArenaGrant(std::uint64_t bytes, std::uint64_t generation, int* out_fd);
 
+// Explicitly requests held-and-drained hardware revocation before closing the
+// final grant FD. Fails if any VMA remains mapped or the controller is not
+// held and drained.
+Error RevokeCoherentArenaGrant(int grant_fd);
+
 } // namespace native
 } // namespace mister

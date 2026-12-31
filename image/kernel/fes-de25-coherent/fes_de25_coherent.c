@@ -38,8 +38,10 @@ struct fes_coherent_grant {
 	phys_addr_t phys;
 	size_t bytes;
 	u64 generation;
+	atomic_t mmap_count;
 	bool mapped;
 	bool granted;
+	bool poisoned;
 };
 
 struct fes_coherent_dev {
@@ -69,14 +71,16 @@ static bool valid_span(u64 bytes)
 	       (bytes & (bytes - 1ULL)) == 0ULL;
 }
 
-static int wait_for_drained(void)
+static int wait_for_held_and_drained(void)
 {
+	const u32 idle_ready = FES_DE25_COHERENT_ARENA_STATUS_HELD |
+			       FES_DE25_COHERENT_ARENA_STATUS_DRAINED;
 	unsigned int elapsed = 0;
 
 	while (elapsed <= DRAIN_TIMEOUT_MS) {
 		u32 status = coh_read(FES_DE25_COHERENT_ARENA_STATUS_OFFSET);
 
-		if (status & FES_DE25_COHERENT_ARENA_STATUS_DRAINED)
+		if ((status & idle_ready) == idle_ready)
 			return 0;
 		usleep_range(1000, 1500);
 		elapsed++;
@@ -84,16 +88,62 @@ static int wait_for_drained(void)
 	return -ETIMEDOUT;
 }
 
-static void grant_teardown_locked(struct fes_coherent_grant *grant)
+static int wait_for_clear_confirmed(void)
 {
-	if (grant->granted) {
-		int err = wait_for_drained();
+	const u32 busy_or_fault = FES_DE25_COHERENT_ARENA_STATUS_GRANTED |
+				  FES_DE25_COHERENT_ARENA_STATUS_FAULT;
+	unsigned int elapsed = 0;
 
-		if (err)
-			pr_warn("fes_de25_coherent: drain timed out (%d), clearing anyway\n", err);
+	udelay(2);
+	while (elapsed <= DRAIN_TIMEOUT_MS) {
+		u32 status = coh_read(FES_DE25_COHERENT_ARENA_STATUS_OFFSET);
+		u32 fault = coh_read(FES_DE25_COHERENT_ARENA_FAULT_OFFSET);
+
+		if (!(status & busy_or_fault) && fault == 0)
+			return 0;
+		usleep_range(1000, 1500);
+		elapsed++;
+	}
+	return -EIO;
+}
+
+/*
+ * Requires g_dev.lock held. Returns 0 only after the controller has confirmed
+ * grant and sticky faults cleared, allowing safe IOMMU unmap and page free.
+ * On failure, marks the grant poisoned and retains g_dev.active, IOMMU mapping,
+ * and backing pages permanently quarantined so DMA can never hit freed memory.
+ */
+static int revoke_grant_locked(struct fes_coherent_grant *grant)
+{
+	if (grant->poisoned)
+		return -EIO;
+
+	if (grant->granted) {
+		int err = wait_for_held_and_drained();
+
+		if (err) {
+			u32 status = coh_read(FES_DE25_COHERENT_ARENA_STATUS_OFFSET);
+
+			pr_err("fes_de25_coherent: refusing clear while not held+drained (status=0x%08x err=%d); quarantining backing pages\n",
+			       status, err);
+			grant->poisoned = true;
+			g_dev.active = grant;
+			return -EBUSY;
+		}
 		coh_write(FES_DE25_COHERENT_ARENA_COMMAND_OFFSET,
 			  FES_DE25_COHERENT_ARENA_COMMAND_CLEAR);
 		wmb();
+		err = wait_for_clear_confirmed();
+		if (err) {
+			u32 status = coh_read(FES_DE25_COHERENT_ARENA_STATUS_OFFSET);
+			u32 fault = coh_read(FES_DE25_COHERENT_ARENA_FAULT_OFFSET);
+
+			pr_err("fes_de25_coherent: clear not confirmed (status=0x%08x fault=0x%08x err=%d); quarantining backing pages\n",
+			       status, fault, err);
+			grant->poisoned = true;
+			g_dev.active = grant;
+			return -EIO;
+		}
 		grant->granted = false;
 	}
 	if (grant->mapped) {
@@ -107,27 +157,62 @@ static void grant_teardown_locked(struct fes_coherent_grant *grant)
 	}
 	if (g_dev.active == grant)
 		g_dev.active = NULL;
-	kfree(grant);
+	return 0;
 }
+
+static void grant_vma_open(struct vm_area_struct *vma)
+{
+	struct fes_coherent_grant *grant = vma->vm_private_data;
+
+	if (grant)
+		atomic_inc(&grant->mmap_count);
+}
+
+static void grant_vma_close(struct vm_area_struct *vma)
+{
+	struct fes_coherent_grant *grant = vma->vm_private_data;
+
+	if (grant)
+		atomic_dec(&grant->mmap_count);
+}
+
+static const struct vm_operations_struct grant_vm_ops = {
+	.open = grant_vma_open,
+	.close = grant_vma_close,
+};
 
 static int grant_mmap(struct file *file, struct vm_area_struct *vma)
 {
 	struct fes_coherent_grant *grant = file->private_data;
 	unsigned long size = vma->vm_end - vma->vm_start;
+	int ret;
 
-	if (!grant || !grant->pages)
+	if (!grant)
 		return -ENODEV;
 	if (vma->vm_flags & VM_EXEC)
 		return -EACCES;
 	if (vma->vm_pgoff != 0 || size != grant->bytes)
 		return -EINVAL;
 
+	mutex_lock(&g_dev.lock);
+	if (g_dev.active != grant || !grant->granted || grant->poisoned || !grant->pages) {
+		mutex_unlock(&g_dev.lock);
+		return -ENODEV;
+	}
+
 	/* Never allow executable mappings of coherent DMA buffers. */
 	vm_flags_clear(vma, VM_MAYEXEC);
 	/* Keep default cached Normal-WB ISH vma->vm_page_prot to match SMMU IOMMU_CACHE. */
-	return remap_pfn_range(vma, vma->vm_start,
-			       page_to_pfn(grant->pages), size,
-			       vma->vm_page_prot);
+	ret = remap_pfn_range(vma, vma->vm_start,
+			      page_to_pfn(grant->pages), size,
+			      vma->vm_page_prot);
+	if (!ret) {
+		vma->vm_private_data = grant;
+		vma->vm_ops = &grant_vm_ops;
+		atomic_inc(&grant->mmap_count);
+	}
+	mutex_unlock(&g_dev.lock);
+	return ret;
 }
 
 static long grant_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
@@ -135,6 +220,22 @@ static long grant_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	struct fes_coherent_grant *grant = file->private_data;
 	struct fes_de25_coherent_info info;
 
+	if (cmd == FES_DE25_COHERENT_IOC_RELEASE) {
+		int ret;
+
+		mutex_lock(&g_dev.lock);
+		if (!grant || g_dev.active != grant) {
+			mutex_unlock(&g_dev.lock);
+			return -ENODEV;
+		}
+		if (atomic_read(&grant->mmap_count) > 0) {
+			mutex_unlock(&g_dev.lock);
+			return -EBUSY;
+		}
+		ret = revoke_grant_locked(grant);
+		mutex_unlock(&g_dev.lock);
+		return ret;
+	}
 	if (cmd != FES_DE25_COHERENT_IOC_INFO)
 		return -ENOTTY;
 
@@ -164,8 +265,12 @@ static int grant_release(struct inode *inode, struct file *file)
 	struct fes_coherent_grant *grant = file->private_data;
 
 	mutex_lock(&g_dev.lock);
-	if (grant)
-		grant_teardown_locked(grant);
+	if (grant) {
+		int ret = revoke_grant_locked(grant);
+
+		if (ret == 0 && !grant->poisoned)
+			kfree(grant);
+	}
 	mutex_unlock(&g_dev.lock);
 	return 0;
 }
@@ -225,6 +330,7 @@ static long dev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	grant->bytes = (size_t)req.bytes;
 	grant->order = get_order(grant->bytes);
 	grant->generation = req.generation;
+	atomic_set(&grant->mmap_count, 0);
 	/* Buddy allocator order-N allocations are naturally aligned to 2^N pages. */
 	grant->pages = alloc_pages(GFP_KERNEL | GFP_DMA32 | __GFP_ZERO, grant->order);
 	if (!grant->pages) {
@@ -263,7 +369,8 @@ static long dev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	status = coh_read(FES_DE25_COHERENT_ARENA_STATUS_OFFSET);
 	if (!(status & FES_DE25_COHERENT_ARENA_STATUS_GRANTED) ||
 	    (status & FES_DE25_COHERENT_ARENA_STATUS_FAULT)) {
-		grant_teardown_locked(grant);
+		if (revoke_grant_locked(grant) == 0 && !grant->poisoned)
+			kfree(grant);
 		ret = -EIO;
 		goto out_unlock;
 	}
@@ -273,7 +380,8 @@ static long dev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	fd = anon_inode_getfd("fes-de25-coherent-grant", &grant_fops,
 			      grant, O_RDWR | O_CLOEXEC);
 	if (fd < 0) {
-		grant_teardown_locked(grant);
+		if (revoke_grant_locked(grant) == 0 && !grant->poisoned)
+			kfree(grant);
 		ret = fd;
 		goto out_unlock;
 	}
@@ -380,23 +488,35 @@ err_put_pdev:
 
 static void __exit fes_de25_coherent_exit(void)
 {
+	bool quarantined = false;
+
 	misc_deregister(&coherent_miscdev);
 	mutex_lock(&g_dev.lock);
-	if (g_dev.active)
-		grant_teardown_locked(g_dev.active);
+	if (g_dev.active) {
+		struct fes_coherent_grant *grant = g_dev.active;
+
+		if (revoke_grant_locked(grant) == 0 && !grant->poisoned)
+			kfree(grant);
+		else
+			quarantined = true;
+	}
 	mutex_unlock(&g_dev.lock);
 	if (g_dev.regs) {
 		iounmap(g_dev.regs);
 		g_dev.regs = NULL;
 	}
-	if (g_dev.domain && g_dev.pdev) {
-		iommu_detach_device(g_dev.domain, &g_dev.pdev->dev);
-		iommu_domain_free(g_dev.domain);
-		g_dev.domain = NULL;
-	}
-	if (g_dev.pdev) {
-		platform_device_unregister(g_dev.pdev);
-		g_dev.pdev = NULL;
+	if (!quarantined) {
+		if (g_dev.domain && g_dev.pdev) {
+			iommu_detach_device(g_dev.domain, &g_dev.pdev->dev);
+			iommu_domain_free(g_dev.domain);
+			g_dev.domain = NULL;
+		}
+		if (g_dev.pdev) {
+			platform_device_unregister(g_dev.pdev);
+			g_dev.pdev = NULL;
+		}
+	} else {
+		pr_err("fes_de25_coherent: retaining SMMU domain and device for quarantined DMA pages\n");
 	}
 }
 

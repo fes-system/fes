@@ -191,6 +191,8 @@ type TopologyConfig struct {
 	JITBytes              uint64
 	JITExecSlots          [SlotCount]bool
 	CoherentBytes         uint64
+	CoherentPreallocated  []byte
+	CoherentPreallocatedPA uintptr
 	OnCoherentGrant       func(base uintptr, bytes uint64) error
 	OnCoherentRelease     func() error
 	MMIOCore64K           bool
@@ -371,7 +373,30 @@ var (
 	appInputNotify           atomic.Pointer[func()]
 	appJITTeardownCount      atomic.Uint64
 	appCoherentTeardownCount atomic.Uint64
+	appCoherentQuarantineMu  sync.Mutex
+	appCoherentQuarantine    [][]byte
 )
+
+// CleanAndReleaseCoherentBacking zeros and cleans backing memory once hardware
+// revocation succeeded. When revoked is false, backing is permanently retained
+// in a quarantine slice so GC cannot reclaim or reuse active DMA target pages.
+func CleanAndReleaseCoherentBacking(backing []byte, pa uintptr, revoked bool) {
+	if len(backing) == 0 {
+		return
+	}
+	if !revoked {
+		appCoherentQuarantineMu.Lock()
+		appCoherentQuarantine = append(appCoherentQuarantine, backing)
+		appCoherentQuarantineMu.Unlock()
+		return
+	}
+	clear(backing)
+	if pa == 0 {
+		pa = uintptr(unsafe.Pointer(&backing[0]))
+	}
+	cleanCacheRange(pa, uintptr(len(backing)))
+	appCoherentTeardownCount.Add(1)
+}
 
 // JITTeardownCount returns how many times a JIT arena has been zeroed and flushed on Stop.
 func JITTeardownCount() uint64 { return appJITTeardownCount.Load() }
@@ -436,10 +461,11 @@ type SlotSession struct {
 	jitBacking []byte
 
 	// Phase 4 Tier B coherent arena state.
-	coherentBytes     uint64
-	coherentPA        uintptr
-	coherentBacking   []byte
-	onCoherentRelease func() error
+	coherentBytes           uint64
+	coherentPA              uintptr
+	coherentBacking         []byte
+	coherentExternallyOwned bool
+	onCoherentRelease       func() error
 
 	// Phase 3 custom perf1 presenter state.
 	isPresenter        bool
@@ -655,24 +681,39 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 		jitPA = pa
 	}
 	if usesCustom && topo.CoherentBytes > 0 {
-		sl, pa, err := CoherentArenaBacking(topo.CoherentBytes)
-		if err != nil {
-			return nil, err
-		}
-		clear(sl)
-		cleanCacheRange(pa, uintptr(topo.CoherentBytes))
-		sess.coherentBytes = topo.CoherentBytes
-		sess.coherentPA = pa
-		sess.coherentBacking = sl
-		sess.onCoherentRelease = topo.OnCoherentRelease
-		coherentPA = pa
-		if topo.OnCoherentGrant != nil {
-			if err := topo.OnCoherentGrant(pa, topo.CoherentBytes); err != nil {
-				clear(sl)
-				cleanCacheRange(pa, uintptr(topo.CoherentBytes))
-				sess.coherentBacking = nil
-				sess.onCoherentRelease = nil
+		if len(topo.CoherentPreallocated) > 0 {
+			if uint64(len(topo.CoherentPreallocated)) != topo.CoherentBytes {
+				return nil, fmt.Errorf("smp: preallocated coherent backing size %d != %d", len(topo.CoherentPreallocated), topo.CoherentBytes)
+			}
+			pa := topo.CoherentPreallocatedPA
+			if pa == 0 {
+				pa = uintptr(unsafe.Pointer(&topo.CoherentPreallocated[0]))
+			}
+			sess.coherentBytes = topo.CoherentBytes
+			sess.coherentPA = pa
+			sess.coherentBacking = topo.CoherentPreallocated
+			sess.coherentExternallyOwned = true
+			coherentPA = pa
+		} else {
+			sl, pa, err := CoherentArenaBacking(topo.CoherentBytes)
+			if err != nil {
 				return nil, err
+			}
+			clear(sl)
+			cleanCacheRange(pa, uintptr(topo.CoherentBytes))
+			sess.coherentBytes = topo.CoherentBytes
+			sess.coherentPA = pa
+			sess.coherentBacking = sl
+			sess.onCoherentRelease = topo.OnCoherentRelease
+			coherentPA = pa
+			if topo.OnCoherentGrant != nil {
+				if err := topo.OnCoherentGrant(pa, topo.CoherentBytes); err != nil {
+					clear(sl)
+					cleanCacheRange(pa, uintptr(topo.CoherentBytes))
+					sess.coherentBacking = nil
+					sess.onCoherentRelease = nil
+					return nil, err
+				}
 			}
 		}
 	}
@@ -1833,12 +1874,17 @@ func (s *SlotSession) Stop() error {
 	}
 
 	// Phase 4 Tier B coherent arena teardown order:
-	// 1. release controller grant (drain + clear + hold),
-	// 2. unmap EL0t coherent aliases,
-	// 3. zero backing RAM and clean D-cache.
-	if s.onCoherentRelease != nil {
-		if err := s.onCoherentRelease(); err != nil && firstErr == nil {
-			firstErr = err
+	// 1. unmap EL0t coherent aliases once workers park,
+	// 2. if owned by SlotSession, release controller grant (drain + clear + hold),
+	// 3. zero backing RAM and clean D-cache only when revocation succeeded;
+	//    otherwise quarantine backing permanently.
+	coherentRevoked := true
+	if !s.coherentExternallyOwned && s.onCoherentRelease != nil {
+		if err := s.onCoherentRelease(); err != nil {
+			coherentRevoked = false
+			if firstErr == nil {
+				firstErr = err
+			}
 		}
 		s.onCoherentRelease = nil
 	}
@@ -1854,12 +1900,12 @@ func (s *SlotSession) Stop() error {
 			}
 		}
 	}
-	if len(s.coherentBacking) > 0 {
-		clear(s.coherentBacking)
-		cleanCacheRange(uintptr(unsafe.Pointer(&s.coherentBacking[0])), uintptr(len(s.coherentBacking)))
-		appCoherentTeardownCount.Add(1)
-		s.coherentBacking = nil
+	if !s.coherentExternallyOwned && len(s.coherentBacking) > 0 {
+		CleanAndReleaseCoherentBacking(s.coherentBacking, s.coherentPA, coherentRevoked)
 	}
+	s.coherentBacking = nil
+	s.coherentPA = 0
+	s.coherentBytes = 0
 	if len(s.jitBacking) > 0 {
 		clear(s.jitBacking)
 		cleanCacheRange(uintptr(unsafe.Pointer(&s.jitBacking[0])), uintptr(len(s.jitBacking)))

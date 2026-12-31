@@ -7,6 +7,7 @@
 #include "native/de25_model3_loader.hpp"
 #include "native/de25_ata_paged.hpp"
 #include "native/de25_hps_window.hpp"
+#include "native/linux/coherent_arena_driver.hpp"
 
 #include "native/artifacts.hpp"
 #include "native/atapi_cd.hpp"
@@ -517,6 +518,9 @@ NativeHardware::~NativeHardware()
 	StopMpu401Service();
 	StopNetService();
 	ForgetAtaDisk();
+	if (coherent_arena_fd_ >= 0) {
+		(void)ReleaseCoherentArena("destroy", "", "");
+	}
 	if (input_open_) (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	// The driver is owned by the production adapter and outlives this
 	// lifecycle. Retire its worker before it can call back into this object.
@@ -534,6 +538,65 @@ Error NativeHardware::DuplicateNativeCaptureWindow(int* fd)
  if (platform_ != NativePlatform::de25_nano || !hps_window_)
   return {ErrorCode::unsupported_target, "no DE25 HPS capture window", "capture"};
  return hps_window_->DuplicateForCapture(fd);
+}
+
+Error NativeHardware::DuplicateCoherentArenaFd(int* out)
+{
+	if (!out) return {ErrorCode::invalid_request, "coherent arena out_fd is null", "admission"};
+	*out = -1;
+	if (coherent_arena_poisoned_)
+		return {ErrorCode::io_failed, "DE25 coherent arena is poisoned", "quiesce"};
+	if (coherent_arena_fd_ < 0)
+		return {};
+	const int dup_fd = fcntl(coherent_arena_fd_, F_DUPFD_CLOEXEC, 0);
+	if (dup_fd < 0)
+		return {ErrorCode::io_failed, "dup coherent arena fd failed", "programming"};
+	*out = dup_fd;
+	return {};
+}
+
+Error NativeHardware::OpenCoherentArena(std::uint64_t bytes, std::uint64_t generation)
+{
+	if (coherent_arena_poisoned_)
+		return {ErrorCode::io_failed, "DE25 coherent arena is poisoned; reboot required", "quiesce"};
+	if (coherent_arena_fd_ >= 0)
+		return {ErrorCode::busy, "DE25 coherent arena is already granted", "programming"};
+	int grant_fd = -1;
+	Error err;
+	if (coherent_alloc_hook_) {
+		err = coherent_alloc_hook_(bytes, generation, &grant_fd);
+	} else {
+		err = LoadCoherentArenaDriver(CoherentArenaDriverDirectory());
+		if (err.ok()) err = AllocateCoherentArenaGrant(bytes, generation, &grant_fd);
+	}
+	if (!err.ok() || grant_fd < 0) {
+		if (grant_fd >= 0) close(grant_fd);
+		return err.ok() ? Error{ErrorCode::io_failed, "coherent arena allocation returned invalid fd", "programming"} : err;
+	}
+	coherent_arena_fd_ = grant_fd;
+	coherent_arena_bytes_ = bytes;
+	return {};
+}
+
+Error NativeHardware::ReleaseCoherentArena(const char* operation,
+	const std::string& system, const std::string& core)
+{
+	if (coherent_arena_poisoned_)
+		return {ErrorCode::io_failed, "DE25 coherent arena cannot be released", "quiesce"};
+	if (coherent_arena_fd_ < 0) return {};
+	const Error err = coherent_revoke_hook_ ?
+		coherent_revoke_hook_(coherent_arena_fd_) :
+		RevokeCoherentArenaGrant(coherent_arena_fd_);
+	close(coherent_arena_fd_);
+	coherent_arena_fd_ = -1;
+	coherent_arena_bytes_ = 0;
+	if (!err.ok()) {
+		coherent_arena_poisoned_ = true;
+		log_.Write({operation, system, core, "coherent_arena_release", err});
+		return WithPhase(err, "quiesce");
+	}
+	log_.Write({operation, system, core, "coherent_arena_release", {}});
+	return {};
 }
 
 // Hand the window back before anything else may be programmed. Normally the
@@ -1044,6 +1107,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 	bool machine_quiesced = false;
 	CoreDriverResult early;
 	if ((hps_window_ && hps_window_->IsOpen()) ||
+		coherent_arena_fd_ >= 0 || coherent_arena_poisoned_ ||
 		active_context_.expected_core == "fes.dreamcast") {
 		if (active_driver_ != nullptr) {
 			const auto deadline = Deadline(clock_, timeouts_.core_io_ms);
@@ -1103,6 +1167,10 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			StopNetService();
 			StopSerialService();
 			if (early.error.ok()) {
+				early.error = ReleaseCoherentArena(operation, system, core);
+				if (!early.error.ok()) early.mutation_attempted = true;
+			}
+			if (early.error.ok()) {
 				early.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 				if (!early.error.ok()) early.mutation_attempted = true;
 			}
@@ -1122,6 +1190,11 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			StopMpu401Service();
 			StopNetService();
 			StopSerialService();
+			const Error coh_released = ReleaseCoherentArena(operation, system, core);
+			if (!coh_released.ok()) {
+				ObserveHandoff(operation, coh_released);
+				return {WithPhase(coh_released, "quiesce"), false, ""};
+			}
 			const Error released = ReleaseHpsWindow(operation, system, core);
 			if (!released.ok()) {
 				ObserveHandoff(operation, released);
@@ -1146,7 +1219,8 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			had_menu || video.mutation_attempted, ""};
 	}
 	if (active_driver_ == nullptr) {
-		const Error blocked = ReleaseHpsWindow(operation, system, core);
+		Error blocked = ReleaseCoherentArena(operation, system, core);
+		if (blocked.ok()) blocked = ReleaseHpsWindow(operation, system, core);
 		ObserveHandoff(operation, blocked);
 		return {WithPhase(blocked, "quiesce"), had_menu || video.mutation_attempted, ""};
 	}
@@ -1159,6 +1233,10 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		StopMpu401Service();
 		StopNetService();
 		StopSerialService();
+		if (driver.error.ok()) {
+			driver.error = ReleaseCoherentArena(operation, system, core);
+			if (!driver.error.ok()) driver.mutation_attempted = true;
+		}
 		if (driver.error.ok()) {
 			driver.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 			if (!driver.error.ok()) driver.mutation_attempted = true;
@@ -4374,6 +4452,22 @@ HardwareResult NativeHardware::LoadCoreInternal(
 				WithPhase(stopped, "input"), true, identified.observed_core};
 		}
 	}
+	if (platform_ == NativePlatform::de25_nano &&
+		admitted->opened_.descriptor.has_cpu &&
+		admitted->opened_.descriptor.cpu.has_fpga_coupling &&
+		admitted->opened_.descriptor.cpu.fpga_coupling.coherent_bytes > 0) {
+		// Grant while the core is still held and drained, before driver_->Start.
+		error = OpenCoherentArena(
+			admitted->opened_.descriptor.cpu.fpga_coupling.coherent_bytes,
+			generation > 0 ? generation : 1u);
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "coherent_arena", error});
+		if (!error.ok()) {
+			const Error stopped = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+			return {stopped.ok() ? WithPhase(std::move(error), "programming") :
+				WithPhase(stopped, "input"), true, identified.observed_core};
+		}
+	}
 	auto* const computer = fes_gp ? dynamic_cast<FesGpCoreDriver*>(admitted->driver_) : nullptr;
 	if (computer && computer->Pc386MachineCapable() && RequiresHpsDdr(admitted->opened_.descriptor)) {
 		const std::uint64_t started = clock_.NowMs();
@@ -4849,6 +4943,8 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		StopNetService();
 		StopSerialService();
 		if (driver.error.ok()) {
+			const Error coh = ReleaseCoherentArena("start", "", "");
+			if (!coh.ok()) return {WithPhase(coh, "quiesce"), true, driver.observed_core};
 			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
 			if (!window.ok()) return {WithPhase(window, "quiesce"), true, driver.observed_core};
 		}
@@ -4863,6 +4959,8 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		StopMpu401Service();
 		StopNetService();
 		StopSerialService();
+		const Error coh_blocked = ReleaseCoherentArena("start", "", "");
+		if (!coh_blocked.ok()) return {WithPhase(coh_blocked, "quiesce"), quiesce_mutation, ""};
 		const Error blocked = ReleaseHpsWindow("start", "", "");
 		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};
 	}
@@ -5166,7 +5264,7 @@ Error NativeHardware::FailMenuPresent(const Error& error)
   // its guest ports run, latching revoke_failed and stranding Stop. Keep the
   // scanout allocation pinned and the plane unavailable until Stop quiesces
   // the machine and releases the window before the menu's revoke.
-	  if((hps_window_&&hps_window_->IsOpen())||pr_shell_descriptor_!=nullptr) {
+	  if((hps_window_&&hps_window_->IsOpen())||coherent_arena_fd_>=0||coherent_arena_poisoned_||pr_shell_descriptor_!=nullptr) {
    menu_status_.error=error;
    SetSessionDisplayInputFocus(true);
    return menu_status_.error;
