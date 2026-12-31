@@ -180,6 +180,9 @@ type ShellSession interface {
 	SetAnalog(ctx context.Context, port uint8, leftX, leftY, rightX, rightY int8) error
 	SetOsd(ctx context.Context, open bool) error
 	LoadCartridge(ctx context.Context, cartridge mistershell.Cartridge, extension string, resolve mistershell.OptionResolver) error
+	LoadArcade(ctx context.Context, stream, save []byte) error
+	LoadNeoGeo(ctx context.Context, container []byte) error
+	LoadN64(ctx context.Context, cartridge mistershell.Cartridge, extension string, resolve mistershell.OptionResolver) (mistershell.N64Game, error)
 	CoreOptions(ctx context.Context) ([]protocol.CoreOption, error)
 	SetCoreOption(ctx context.Context, id, value uint) ([]protocol.CoreOption, error)
 	ReadUart(maxBytes int) ([]byte, bool, error)
