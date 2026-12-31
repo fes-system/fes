@@ -171,6 +171,7 @@ type programService struct {
 	pc386NetServer       *pc386net.Service
 	pc386NetHost         atomic.Pointer[func() pc386net.HostNet]
 	pc386SerialServer    *pc386serial.Service
+	pc386SerialPending   *protocol.SerialSettings
 	pc386SerialTransport atomic.Pointer[func() pc386serial.Transport]
 	model3Loader   *model3loader.Loader
 	model3Saved    *model3loader.Persistence
@@ -839,6 +840,7 @@ func (p *programService) fail(err error) error {
 		err = errors.Join(err, stopErr)
 		cancel()
 	}
+	p.pc386SerialPending = nil
 	if p.pc386SerialServer != nil {
 		p.pc386SerialServer.Stop()
 		p.pc386SerialServer = nil
@@ -987,7 +989,7 @@ func (s *ProgramService) launchWithRetainer(
 	development bool,
 	opts *LibraryLaunchOptions,
 	gameID string,
-) (_ ProgramSession, result error) {
+) (sess ProgramSession, result error) {
 	p, view, err := s.begin(ctx)
 	if err != nil {
 		return ProgramSession{}, err
@@ -1002,6 +1004,14 @@ func (s *ProgramService) launchWithRetainer(
 	trace := p.launchTrace
 	defer func() {
 		p.finishNetwork(&result)
+		if result == nil && p.pc386SerialPending != nil {
+			if serErr := p.startPendingPC386Serial(); serErr != nil {
+				sess = ProgramSession{}
+				result = p.fail(serErr)
+			}
+		} else {
+			p.pc386SerialPending = nil
+		}
 		if trace != nil {
 			trace(s.Status(), "complete", result)
 		}
@@ -1561,6 +1571,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		}
 		p.ataServer = nil
 	}
+	p.pc386SerialPending = nil
 	if p.pc386SerialServer != nil {
 		p.pc386SerialServer.Stop()
 		p.pc386SerialServer = nil

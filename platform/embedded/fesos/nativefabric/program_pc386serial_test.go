@@ -22,12 +22,17 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-type stubPC386SerialTransport struct{}
+type stubPC386SerialTransport struct {
+	onListen func(uint16) (net.Listener, error)
+}
 
 func (stubPC386SerialTransport) DialTCP(context.Context, string, uint16) (net.Conn, error) {
 	return nil, net.ErrClosed
 }
-func (stubPC386SerialTransport) ListenTCP(uint16) (net.Listener, error) {
+func (s stubPC386SerialTransport) ListenTCP(port uint16) (net.Listener, error) {
+	if s.onListen != nil {
+		return s.onListen(port)
+	}
 	return nil, net.ErrClosed
 }
 
@@ -102,7 +107,7 @@ func TestPC386SerialAdmissionModemAndStop(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, controller := newProgramNetwork(t)
+	link, controller := newProgramNetwork(t)
 	if err := r.f.s.AttachNetwork(controller); err != nil {
 		t.Fatal(err)
 	}
@@ -206,5 +211,43 @@ func TestPC386SerialAdmissionModemAndStop(t *testing.T) {
 	}
 	if afterCtl := loadU64(serOff + cg.FesPc386SerialHostCtlOffset); afterCtl != 0 {
 		t.Fatalf("expected HostCtl=0 after Stop, got %#x", afterCtl)
+	}
+
+	// 5. tcp_listen defers ListenTCP until launchWithRetainer has resumed the network.
+	var listenCalled atomic.Bool
+	var listenAvailErr atomic.Value
+	var ln net.Listener
+	r.f.s.SetPC386SerialTransport(func() pc386serial.Transport {
+		return stubPC386SerialTransport{onListen: func(port uint16) (net.Listener, error) {
+			listenCalled.Store(true)
+			if err := link.link.Available(); err != nil {
+				listenAvailErr.Store(err)
+			}
+			var lErr error
+			ln, lErr = net.Listen("tcp", "127.0.0.1:0")
+			return ln, lErr
+		}}
+	})
+	pc386Port.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	if _, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(romWithSerial)), bytes.NewReader(romWithSerial), reqWithSerial.PackageID, protocol.LibraryMachineBinding{
+		GameID: "dos-bbs",
+		Serial: &protocol.SerialSettings{Mode: "tcp_listen", ListenPort: 2323},
+	}); apiErr != nil {
+		t.Fatalf("LoadLibraryMachineCore(serial tcp_listen): %+v", apiErr)
+	}
+	if !listenCalled.Load() {
+		t.Fatal("expected ListenTCP to be called after launch resumed the network")
+	}
+	if err := listenAvailErr.Load(); err != nil {
+		t.Fatalf("network link was unavailable (paused) when ListenTCP ran: %v", err)
+	}
+	if listenCtl := loadU64(serOff + cg.FesPc386SerialHostCtlOffset); uint32(listenCtl) != cg.FesPc386SerialMagic || uint32(listenCtl>>48)&cg.FesPc386SerialHostCtlEnableBit == 0 {
+		t.Fatalf("expected active HostCtl after tcp_listen launch, got %#x", listenCtl)
+	}
+	if _, stopErr := target.Stop(ctx); stopErr != nil {
+		t.Fatal(stopErr)
+	}
+	if afterCtl := loadU64(serOff + cg.FesPc386SerialHostCtlOffset); afterCtl != 0 {
+		t.Fatalf("expected HostCtl=0 after tcp_listen Stop, got %#x", afterCtl)
 	}
 }
