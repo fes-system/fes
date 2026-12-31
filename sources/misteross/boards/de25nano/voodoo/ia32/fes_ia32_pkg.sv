@@ -13,7 +13,7 @@ package fes_ia32_pkg;
     typedef enum logic [1:0] {BYTE, WORD, DWORD, QWORD} width_t;
     typedef enum logic [4:0] {
         F_BAD, F_LD, F_ILD, F_ST, F_ADD, F_MUL, F_SUB, F_DIV, F_CMP,
-        F_EX, F_ZERO, F_ONE, F_CW, F_SCW, F_SSW, F_ROUND, F_WAIT
+        F_EX, F_ZERO, F_ONE, F_CW, F_SCW, F_SSW, F_ROUND, F_WAIT, F_CHS, F_ABS
     } fp_op_t;
 
     // src_mem and dst_mem indicate the explicit r/m operand. Implicit
@@ -80,6 +80,8 @@ package fes_ia32_pkg;
                 end else if (esc == 1) begin
                     if (group == 0) f.op = F_LD;
                     if (group == 1) f.op = F_EX;
+                    if (modrm == 8'he0) f.op = F_CHS;
+                    if (modrm == 8'he1) f.op = F_ABS;
                     if (modrm == 8'he8) f.op = F_ONE;
                     if (modrm == 8'hee) f.op = F_ZERO;
                     if (modrm == 8'hfc) f.op = F_ROUND;

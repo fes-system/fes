@@ -126,9 +126,12 @@ int main(int argc, char** argv) {
         {36, 0x3fa11111}, {40, 0x3d088889}, {44, 1}, {48, 0x316},
         {52, 0x10140}, {56, 0x13572468}, {60, 0x22113742}, {64, 0x5ab3dc71},
         {68, 0x40c00000}, {72, 0x40400000}, {76, 2}, {80, 0xabcdef78}, {84, 3},
-        {88, 0}, {92, 0x30}, {96, 0x180000}, {0x128, 1}
+        {88, 0}, {92, 0x30}, {96, 0x180000}, {100, 0x101}, {104, 0x76540000},
+        {108, 1}, {112, 0x100}, {116, 0x8000ef78}, {120, 0xc0000000},
+        {124, 0x40000000}, {128, 0x80000000}, {0x128, 1}
     });
     test({0x90}, 1);                                // fall off executable region
+    test({0xb8,0x01}, 2);                          // truncated imm32
     test({0xe9,0xfb,0xff,0xff,0x01}, 1);          // jump to entry + 32 MiB cannot alias a hit
     test({0x0f,0x0b}, 2);                           // UD2
     test({0x8c,0xc8}, 2);                           // CS selector absent from checkpoint
@@ -140,6 +143,8 @@ int main(int argc, char** argv) {
     test({0xf7,0xf1}, 5);                           // divide by zero
     test({0xcd,0x31}, 6);                           // unimplemented DPMI service
     test({0xd8,0xc0}, 7);                           // x87 underflow
+    test({0xd9,0xe0}, 7);                          // FCHS requires ST(0)
+    test({0xd9,0xe1}, 7);                          // FABS requires ST(0)
     test({0x6a,0x21,0x07}, 8);                      // pop es with unexpected selector
     test({0x6a,0x21,0x1f}, 8);                      // pop ds with unexpected selector
     test({0x90}, 9, {}, 0x602);                     // DF unsupported

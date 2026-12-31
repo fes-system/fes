@@ -135,6 +135,39 @@ _start:
     push ds
     pop ds
     mov [bar+96], esp
+    /* Check carry out of AL, AH and AX, borrow into ADC and signed
+       overflow without carry on a 16-bit memory destination. */
+    mov eax, 0x7654ffff
+    xor ebx, ebx
+    add al, 1
+    setb bl
+    adc ah, 0
+    setb bh
+    mov [bar+100], ebx
+    sbb ax, 1
+    adc ax, 1
+    mov [bar+104], eax
+    setb bl
+    seto bh
+    mov [bar+108], ebx
+    mov word ptr [0x2aa2], 0x7fff
+    adc word ptr [0x2aa2], 0
+    setb bl
+    seto bh
+    mov [bar+112], ebx
+    mov eax, [0x2aa0]
+    mov [bar+116], eax
+    /* Sign operations consume the returning result without disturbing
+       its fraction, exponent or stack position. */
+    fld1
+    fadd st, st(0)
+    fchs
+    fst dword ptr [bar+120]
+    fabs
+    fstp dword ptr [bar+124]
+    fldz
+    fchs
+    fstp dword ptr [bar+128]
     mov dword ptr [bar+0x128], 1
     ud2
 divide:

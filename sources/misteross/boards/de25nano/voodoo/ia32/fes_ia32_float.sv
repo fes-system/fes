@@ -123,7 +123,8 @@ module fes_ia32_float (
     wire compare = op.op == F_CMP;
     wire push = op.op == F_LD || op.op == F_ILD || op.op == F_ONE || op.op == F_ZERO;
     wire exchange = op.op == F_EX;
-    wire need_first = arithmetic_op || exchange || op.op == F_ST || op.op == F_ROUND;
+    wire sign_op = op.op == F_CHS || op.op == F_ABS;
+    wire need_first = arithmetic_op || exchange || op.op == F_ST || op.op == F_ROUND || sign_op;
     wire need_other = !from_mem && (arithmetic_op || exchange || op.op == F_LD);
     wire [2:0] dest = op.dest_i ? other : head;
     wire [79:0] memory_value = extend(operand,width,op.op == F_ILD);
@@ -202,6 +203,9 @@ module fes_ia32_float (
                 end
                 if (op.op == F_CW) control <= operand[15:0];
                 if (op.op == F_ROUND) registers[head] <= trunc_int(first);
+                // The returning product may be writing this slot now.
+                // Override just its sign, preserving even signed zero.
+                if (sign_op) registers[head][79] <= op.op == F_CHS && !first[79];
                 if (to_mem) begin
                     store_word <= op.op == F_SCW;
                     store_double <= width == QWORD;

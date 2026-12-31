@@ -35,7 +35,10 @@ module fes_ia32_alu (
                 overflow = (signbit(a,width) ^ signbit(raw,width)) &&
                            ((signbit(a,width) ^ signbit(b,width)) == subtract);
                 adjust = a[4] ^ b[4] ^ sum[4];
-                carry = op == INC || op == DEC ? flags[0] : sum[32] ^ subtract;
+                // Narrow operands are zero extended. The next bit is the
+                // carry on addition or the sign of a negative difference.
+                carry = op == INC || op == DEC ? flags[0] :
+                        width == BYTE ? sum[8] : width == WORD ? sum[16] : sum[32] ^ subtract;
             end
             ANDD, TEST: raw = a & b;
             ORR: raw = a | b;
