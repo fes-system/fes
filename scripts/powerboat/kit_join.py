@@ -246,31 +246,37 @@ def _validate_serial_binding(serial: str, target_id: str, records: dict[str, dic
     dev = uart_dev.strip()
     if not usb and not dev:
         return "", ""
-    if dev and not usb:
-        match = pool._SERIAL_BY_ID_RE.match(Path(dev).name)
-        if match:
-            usb = match.group(1)
     if usb and not re.fullmatch(r"[A-Za-z0-9]{4,32}", usb):
         raise Unusable(f"invalid USB serial {usb!r}")
-    if not dev:
+    if dev:
+        match = pool._SERIAL_BY_ID_RE.match(Path(dev).name)
+        if not match:
+            raise Unusable(f"USB-serial device {dev} does not match expected DE25-Nano by-id format")
+        dev_usb = match.group(1)
+        if usb and usb.upper() != dev_usb.upper():
+            raise Unusable(f"USB serial {usb} does not match device {dev} ({dev_usb})")
+        usb = dev_usb
+    else:
         dev = str(pool.serial_device_path(usb))
     if not Path(dev).exists():
         raise Unusable(f"local USB-serial device {dev} does not exist")
+    dev_real = os.path.realpath(dev)
     for other_serial, other in boards.items():
         if other_serial == serial:
             continue
-        if usb and other_serial.upper() == usb.upper():
+        if other_serial.upper() == usb.upper():
             raise Unusable(f"USB serial {usb} belongs to kit {other_serial}")
-        if other.get("uart_dev") and str(other.get("uart_dev")) == dev:
+        other_dev = str(other.get("uart_dev") or "").strip()
+        if other_dev and (other_dev == dev or os.path.realpath(other_dev) == dev_real):
             raise Unusable(f"USB-serial device {dev} is already bound to kit {other_serial}")
     for other_tid, rec in records.items():
         if other_tid == target_id or not isinstance(rec, dict):
             continue
         other_usb = str(rec.get("usb_serial") or "").strip()
         other_dev = str(rec.get("uart_dev") or "").strip()
-        if usb and other_usb and other_usb.upper() == usb.upper():
+        if other_usb and other_usb.upper() == usb.upper():
             raise Unusable(f"USB serial {usb} is already bound to {rec.get('serial') or other_tid}")
-        if other_dev and other_dev == dev:
+        if other_dev and (other_dev == dev or os.path.realpath(other_dev) == dev_real):
             raise Unusable(f"USB-serial device {dev} is already bound to {rec.get('serial') or other_tid}")
     return usb, dev
 

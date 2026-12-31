@@ -321,6 +321,22 @@ class KitJoinTest(unittest.TestCase):
                 kit_join._validate_serial_binding(
                     "NETDDEE96", "other-target", kit_join._records(), pool.discover_boards(), usb_serial="TRWMISSING"
                 )
+            # Mismatched usb_serial and uart_dev must be refused (even if the device exists).
+            j8g_dev = by_id / "usb-TERASIC_DE25-Nano_TRWU8J8G-if02-port0"
+            j8g_dev.write_text("")
+            with self.assertRaises(kit_join.Unusable):
+                kit_join._validate_serial_binding(
+                    "NETDDEE96", "other-target", kit_join._records(), pool.discover_boards(),
+                    usb_serial="TRWJP4P7", uart_dev=str(j8g_dev),
+                )
+            # Non-matching by-id path must be refused.
+            bad_dev = by_id / "ttyUSB2"
+            bad_dev.write_text("")
+            with self.assertRaises(kit_join.Unusable):
+                kit_join._validate_serial_binding(
+                    "NETDDEE96", "other-target", kit_join._records(), pool.discover_boards(),
+                    usb_serial="TRWJP4P7", uart_dev=str(bad_dev),
+                )
 
 
 if __name__ == "__main__":

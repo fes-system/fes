@@ -107,6 +107,7 @@ PY
   [ -n "$UART_DEV" ] || UART_DEV=$BY_ID_DIR/usb-TERASIC_DE25-Nano_${SERIAL}-if02-port0
 fi
 [ -e "$UART_DEV" ] || notstarted "missing local USB-serial device $UART_DEV"
+export DE25_UART_DEV="$UART_DEV"
 
 FCORE=${FESOS_TEST_FCORE:-/home/deano/fes-hil/k72-gate/packages/zx81/030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23.fcore}
 [ -f "$FCORE" ] || notstarted "missing test fcore at $FCORE"
