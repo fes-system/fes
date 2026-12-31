@@ -38,6 +38,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
@@ -2250,11 +2251,33 @@ func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmi
 		if flA := mockPort.pcFloppies[protocol.PcFloppyUnitA]; flA.sectors != 1760 || flA.cylinders != 80 || flA.heads != 2 || flA.spt != 11 {
 			t.Fatalf("ADF geometry %+v", flA)
 		}
+		// Session snapshot must project MediaUnits so Tenfoot sees DF0:/DF1: as live removable drives.
+		snapBefore, ok := backend2.snapshot()["core_package"].(*hostclient.SessionCorePackage)
+		if !ok || !hostclient.RemovableMediaCapable(snapBefore) {
+			t.Fatalf("ADF session snapshot not removable-media capable: %+v", snapBefore)
+		}
+		liveBefore := hostclient.LiveMediaUnits(snapBefore)
+		if len(liveBefore) != 2 ||
+			liveBefore[0].Unit != protocol.PcFloppyUnitA || liveBefore[0].State != protocol.MediaUnitReady ||
+			liveBefore[1].Unit != protocol.PcFloppyUnitB || liveBefore[1].State != protocol.MediaUnitEmpty ||
+			liveBefore[0].MinBytes != uint32(protocol.AdfBytes) || liveBefore[0].MaxBytes != uint32(protocol.AdfBytes) ||
+			hostclient.LiveMediaUnitLabel(liveBefore[0]) != "Floppy DF0:" ||
+			hostclient.LiveMediaUnitLabel(liveBefore[1]) != "Floppy DF1:" {
+			t.Fatalf("unexpected ADF LiveMediaUnits before DF1 swap: %+v", liveBefore)
+		}
 		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, 1228800), true); !errors.Is(err, computer.ErrArgument) {
 			t.Fatalf("PC disk in an Amiga drive: %v", err)
 		}
 		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, floppy144, true); err != nil || !mockPort.pcFloppies[protocol.PcFloppyUnitB].committed {
 			t.Fatalf("ADF in DF1: %v", err)
+		}
+		snapAfter, ok := backend2.snapshot()["core_package"].(*hostclient.SessionCorePackage)
+		if !ok {
+			t.Fatalf("missing core_package after DF1 swap")
+		}
+		liveAfter := hostclient.LiveMediaUnits(snapAfter)
+		if len(liveAfter) != 2 || liveAfter[0].State != protocol.MediaUnitReady || liveAfter[1].State != protocol.MediaUnitReady {
+			t.Fatalf("unexpected ADF LiveMediaUnits after DF1 swap: %+v", liveAfter)
 		}
 		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.TrackImageBytes), true); !errors.Is(err, computer.ErrArgument) {
 			t.Fatalf("raw tracks in a drive for ADF images: %v", err)
