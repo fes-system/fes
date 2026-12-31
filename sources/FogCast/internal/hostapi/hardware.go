@@ -56,12 +56,14 @@ func registerHardware(mux *http.ServeMux, service Service, session *sessionCoord
 			Packages           []fogcast.ComputerPackage   `json:"packages,omitempty"`
 			BuiltInFirmware    []string                    `json:"built_in_firmware,omitempty"`
 			BIOSSizes          map[protocol.System][]int64 `json:"bios_sizes,omitempty"`
+			MissingBIOS        []string                    `json:"missing_bios,omitempty"`
 			Session            *sessionResult              `json:"session,omitempty"`
 			SessionError       string                      `json:"session_error,omitempty"`
 			ExpansionSelection bool                        `json:"expansion_selection"`
 		}{Machines: machines, Computers: computers, Packages: packages, BuiltInFirmware: builtInFirmwareCores(r.Context(), service), ExpansionSelection: selectable}
 		if bios, ok := service.(systemBIOSService); ok {
 			result.BIOSSizes = bios.SystemBIOSFileSizes()
+			result.MissingBIOS = bios.CoresMissingBIOS()
 		}
 		if result.Machines == nil {
 			result.Machines = []fogcast.HardwareMachine{}
@@ -139,9 +141,11 @@ func registerHardware(mux *http.ServeMux, service Service, session *sessionCoord
 // kit can call such a core ready before any library entry exists for it. A
 // failed read lists none: the kit then falls back to the package's needs.
 // systemBIOSService reports the sizes of the files in each system's BIOS
-// folders, which the host takes a package's firmware from at launch.
+// folders, which the host takes a package's firmware from at launch, and the
+// cores whose games lack a BIOS the host reads itself.
 type systemBIOSService interface {
 	SystemBIOSFileSizes() map[protocol.System][]int64
+	CoresMissingBIOS() []string
 }
 
 func builtInFirmwareCores(ctx context.Context, service Service) []string {

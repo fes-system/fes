@@ -666,6 +666,7 @@ local function read_hardware()
     if value and not err then
       lst.built_in = value.built_in_firmware or {}
       lst.bios_sizes = value.bios_sizes or {}
+      lst.missing_bios = value.missing_bios or {}
       live = value.session
       hardware_unavailable = false
       packages = value.packages or {}
@@ -729,6 +730,9 @@ end
 local function readiness()
   if hardware_unavailable then return "Unavailable", "Can't check this computer right now." end
   if running_game() then return "Running", "Running on this TV." end
+  if (lst.missing_bios or {})[selected_core] and lst.kit_cores and lst.kit_cores[selected_core] then
+    return "Needs BIOS", "Add it in Y Menu › Firmware / BIOS."
+  end
   local k = lst.package_core()
   if k then
     if k.launchable then return "Ready", "" end

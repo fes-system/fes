@@ -1393,6 +1393,45 @@ func TestCoreScreenTakesFirmwareFromTheBIOSFolder(t *testing.T) {
 	}
 }
 
+// A disc system whose BIOS is missing isn't called ready, on its own page or
+// on Home. Its package looks startable, as the host reads the BIOS.
+func TestASystemWithoutItsBIOSIsNotReady(t *testing.T) {
+	psx := localcores.Core{CoreID: "mister.psx", PackageID: coreZXID, Name: "PlayStation", ABI: "mister.shell", Needs: "media", Launchable: true}
+	presented := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: psx.CoreID, FamilyID: "psx", Label: "PlayStation", System: "psx", CoreClass: corecatalog.ClassConsole,
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "PlayStation", Media: "Disc"}}}
+	}
+	for _, missing := range [][]string{nil, {psx.CoreID}} {
+		svc := &homeServices{missingBIOS: missing}
+		word, other := "Ready", "Needs BIOS"
+		if missing != nil {
+			word, other = other, word
+		}
+		options := Options{Local: &fakeLocalCores{cores: []localcores.Core{psx}}, CorePresentations: presented}
+		r := loadCoreScreen(t, svc, "", psx.CoreID, options)
+		f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, word) })
+		if !frameHas(f, word) || frameHas(f, other) {
+			t.Fatalf("missing %v, system page:\n%s", missing, frameText(f))
+		}
+
+		options.Services, options.Width, options.Height = svc, 1280, 720
+		options.StorePath = filepath.Join(t.TempDir(), "home.state.json")
+		home := newRoom(t, examplePack(t, "example.home"), options)
+		if err := home.Load(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(home.Close)
+		home.Input("filter_next")
+		stepUntil(t, home, func(f Frame) bool { return frameHas(f, "Consoles  1") })
+		home.Hover("class:2")
+		home.Input("right")
+		stepUntil(t, home, func(Frame) bool {
+			d := home.Destination()
+			return d.CoreID == psx.CoreID && d.Availability != AvailChecking && (d.Status == "Add your PlayStation BIOS to play") == (missing != nil)
+		})
+	}
+}
+
 // A core whose firmware the host has needs no setup: Start launches it, and
 // setup stays in the menu for a ROM of the player's own.
 func TestCoreScreenStartsACoreWithBuiltInFirmware(t *testing.T) {

@@ -1016,7 +1016,14 @@ game's next start reuses it instead of making a second entry. The menu sees
 the same files: `GET /api/v1/library/hardware` sends `bios_sizes` (each
 system's BIOS folder file sizes, `SystemBIOSFileSizes`) and the kit inventory
 each package's `firmware_size`, so a system page, Y Menu › Firmware, Home and setup's Ready say the
-firmware comes from the BIOS folder instead of asking for it. Tenfoot records the name when a file is picked, and the
+firmware comes from the BIOS folder instead of asking for it. The same answer
+has `missing_bios` (`CoresMissingBIOS`): the cores whose games can't start
+because a required file of their system's BIOS (`protocol.SystemBIOSes`) is
+neither set nor found, so a system page and Home say it needs its BIOS instead
+of Ready. PC Engine CD is left out, as its cores also play HuCards, and the
+list is empty while a network share isn't connected or hasn't been read once.
+FesOS does not
+send it yet. Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first

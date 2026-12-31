@@ -10,6 +10,7 @@ import (
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/sharemount"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -63,9 +64,13 @@ func (s *Service) systemBIOSDir(system protocol.System, configured string) strin
 // findSystemBIOSDir is systemBIOSDir without a setting, and whether that
 // folder holds every required part.
 func (s *Service) findSystemBIOSDir(system protocol.System) (string, bool) {
+	return s.biosLookup().dir(system)
+}
+
+func (l biosLookup) dir(system protocol.System) (string, bool) {
 	spec, _ := protocol.SystemBIOSFor(system)
-	folders := s.SystemBIOSFolders(system)
-	for _, dir := range append(slices.Clone(folders), s.sharedBIOSRoots()...) {
+	folders := l.folders(system)
+	for _, dir := range append(slices.Clone(folders), l.shared()...) {
 		complete := true
 		for _, part := range spec.Parts {
 			if !part.Optional && FindSystemBIOSPart(dir, part) == "" {
@@ -83,36 +88,75 @@ func (s *Service) findSystemBIOSDir(system protocol.System) (string, bool) {
 	return "", false
 }
 
+// has reports whether every required part of system's BIOS is there. Named
+// parts lie together in one folder; an unnamed one is known by its size.
+func (l biosLookup) has(system protocol.System) bool {
+	spec, _ := protocol.SystemBIOSFor(system)
+	if len(spec.Parts) > 0 && len(spec.Parts[0].Names) == 0 {
+		return len(l.files(system, spec.Parts[0])) > 0
+	}
+	_, complete := l.dir(system)
+	return complete
+}
+
+// systemBIOSSetting is the [firmware] setting for system's BIOS, or "".
+func (s *Service) systemBIOSSetting(system protocol.System) string {
+	switch system {
+	case protocol.NeoGeoPlatform:
+		return s.neoGeoBIOS
+	case protocol.N64Platform:
+		return s.n64Boot
+	case protocol.NDSPlatform:
+		return s.ndsSystemDir
+	case protocol.PsxPlatform:
+		return s.psxBIOS
+	case protocol.MegaCDPlatform:
+		return s.megaCDBIOS
+	case protocol.PceCDPlatform:
+		return s.pceCDSystemCard
+	case protocol.DreamcastPlatform:
+		return s.dreamcastBIOS
+	}
+	return ""
+}
+
 // awaitSystemBIOS is called before a launch looks for system's BIOS: when a
 // required part is neither set nor found, and a network share is still being
 // read, it waits for that (awaitShareBIOS), so a BIOS that is there is not
 // called missing. Optional parts are not waited for.
 func (s *Service) awaitSystemBIOS(ctx context.Context, system protocol.System) {
-	found := true
-	switch system {
-	case protocol.NeoGeoPlatform:
-		found = s.neoGeoBIOS != "" || s.hasSystemBIOSDir(system)
-	case protocol.N64Platform:
-		found = s.n64Boot != "" || s.hasSystemBIOSDir(system)
-	case protocol.NDSPlatform:
-		found = s.ndsSystemDir != "" || s.hasSystemBIOSDir(system)
-	case protocol.PsxPlatform:
-		found = s.psxBIOSFile() != ""
-	case protocol.MegaCDPlatform:
-		found = s.megaCDBIOSFile() != ""
-	case protocol.PceCDPlatform:
-		found = s.pceCDSystemCardFile() != ""
-	case protocol.DreamcastPlatform:
-		found = s.dreamcastBIOSFile() != ""
-	}
-	if !found {
+	if _, ok := protocol.SystemBIOSFor(system); ok && s.systemBIOSSetting(system) == "" && !s.hasSystemBIOS(system) {
 		s.awaitShareBIOS(ctx)
 	}
 }
 
-func (s *Service) hasSystemBIOSDir(system protocol.System) bool {
-	_, complete := s.findSystemBIOSDir(system)
-	return complete
+func (s *Service) hasSystemBIOS(system protocol.System) bool { return s.biosLookup().has(system) }
+
+// CoresMissingBIOS lists the cores, installed or not, whose games can't start
+// because a required part of their system's BIOS is neither set nor found, so
+// the menu doesn't call them ready. It is empty while a network share isn't
+// connected or hasn't been read once, as the files may be there, and goes by
+// the shares' last listing while they are read again.
+func (s *Service) CoresMissingBIOS() []string {
+	if s.networkShares != nil && slices.ContainsFunc(s.networkShares.List(), func(share sharemount.Status) bool { return !share.Mounted }) {
+		return nil
+	}
+	near, far := s.biosPlaces()
+	shares := s.shareBIOS(far, false)
+	if !far.empty() && shares.folders == nil {
+		return nil
+	}
+	lookup := biosLookup{near.read(false), shares}
+	var out []string
+	for _, spec := range protocol.SystemBIOSes {
+		if spec.System == protocol.PceCDPlatform {
+			continue // its cores also play HuCards, which need no BIOS
+		}
+		if s.systemBIOSSetting(spec.System) == "" && !lookup.has(spec.System) {
+			out = append(out, spec.Cores...)
+		}
+	}
+	return out
 }
 
 // systemBIOSFile is configured, else the best fitting file in system's BIOS
