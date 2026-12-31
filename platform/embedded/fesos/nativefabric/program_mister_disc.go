@@ -9,7 +9,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/protocol"

@@ -18,7 +18,7 @@ import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[3]
+ROOT = HERE.parents[2]
 BOARD = ROOT / "sources/misteross/prototypes/de25_board_control"
 FIRMWARE = ROOT / "platform/embedded/firmware"
 SOURCES = ("fes_de25_computer.v", "fes_computer_mailbox.v", "zx81_machine.sv",

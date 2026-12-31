@@ -397,5 +397,5 @@ Every subsystem in `platform/embedded/` obeys four consistent rules:
 | `platform/embedded/entry/` | Freestanding AArch64 EL2→EL1 gzip ELF loader | [entry/README.md](entry/README.md) |
 | `platform/embedded/firmware/` | Contained EL3 TF-A BL31 patches, SiP services, master stop/drain, C/RTL verifiers | [firmware/README.md](firmware/README.md) |
 | `platform/embedded/nano/` | Host-side matched boot-chain builders, SD/QSPI image assemblers, recovery, JTAG gate & trace observers | [nano/README.md](nano/README.md), [nano/launcher.md](nano/launcher.md) |
-| `platform/embedded/runtime/` | Host C++14 compatibility oracle (`libmister-runtime` parity) | [fesos/runtimeadmission/README.md](fesos/runtimeadmission/README.md) |
+| `platform/embedded/runtime/` | Host C++14 compatibility oracle (`libmister-runtime` parity) | [de25runtime/runtimeadmission/README.md](../de25runtime/runtimeadmission/README.md) |
 | `platform/embedded/fesos/` | FesOS Go module: `cmd/*` entrypoints, board BSPs, drivers, `nativefabric`, `modelbackend`, QEMU `run.py` | [fesos/README.md](fesos/README.md) |

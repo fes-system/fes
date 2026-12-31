@@ -417,7 +417,7 @@ def embedded_control_input(path):
 
 
 def native_computer_input(path):
-    return (path.startswith('platform/embedded/fesos/computer/') or path in NATIVE_COMPUTER_CONTRACT_INPUTS)
+    return (path.startswith('platform/de25runtime/computer/') or path in NATIVE_COMPUTER_CONTRACT_INPUTS)
 
 
 def native_sd_input(path):
@@ -486,7 +486,7 @@ def embedded_producer_check_input(path):
                      'platform/embedded/fesos/nativefabric/endpoint_test.go',
                      'platform/embedded/fesos/nativefabric/producer_integration_test.go',
                      'platform/embedded/fesos/nativefabric/verify_producer.py',
-                     'platform/embedded/fesos/fabricmodel/model.go',
+                     'platform/de25runtime/fabricmodel/model.go',
                      'platform/embedded/fesos/embeddedcontrol/control.go',
                      'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_control.go',
                      'sources/misteross/scripts/export_core_package.py',
@@ -507,17 +507,17 @@ def native_fabric_input(path):
                              'platform/embedded/fesos/packagestore/',
                              'platform/embedded/fesos/usbcontrol/',
                              'platform/embedded/fesos/nativefabriccheck/',
-                             'platform/embedded/fesos/fabricmodel/',
+                             'platform/de25runtime/fabricmodel/',
                              'platform/embedded/fesos/framefixture/',
                              'platform/embedded/fesos/modelbackend/',
-                             'platform/embedded/fesos/runtimeadmission/',
+                             'platform/de25runtime/runtimeadmission/',
                              'sources/mister-packages/internal/emitgo/')) or
             path in ('sources/mister-packages/cmd/mister-packages/main.go',
                      'platform/embedded/fesos/cmd/fabric/main.go'))
 
 
 def native_compatibility_input(path):
-    if path.startswith(('platform/embedded/fesos/runtimeadmission/',
+    if path.startswith(('platform/de25runtime/runtimeadmission/',
                         'platform/embedded/fesos/admissioncheck/',
                         'sources/FogCast/appcore/',
                         'sources/FogCast/corepackage/')):
@@ -534,7 +534,7 @@ def native_compatibility_input(path):
         'sources/libmister-runtime/src/native/core_package.hpp',
         'sources/mister-packages/packages/programming/de10_nano.yaml',
         'sources/mister-packages/packages/programming/de25_embedded.yaml',
-        'platform/embedded/fesos/board/de25nano/generated/programming.go',
+        'platform/de25runtime/runtimeadmission/embeddedgenerated/programming.go',
         *('sources/mister-packages/packages/abi/fes_' + name + '.yaml'
           for name in ('simple_game', 'simple_computer', 'application', 'computer')),
     )

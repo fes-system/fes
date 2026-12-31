@@ -18,7 +18,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/internal/launchertest"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/sources/software/hostclient"

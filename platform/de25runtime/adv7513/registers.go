@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package adv7513 programs the Analog Devices ADV7513 HDMI transmitter and
-// decodes monitor EDID/CEA-861 blocks over an i2c.Bus, matching the register
+// decodes monitor EDID/CEA-861 blocks over a Bus, matching the register
 // contracts in sources/libmister-runtime/src/native/adv7513.hpp.
 package adv7513
 

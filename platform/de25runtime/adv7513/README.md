@@ -1,13 +1,13 @@
 # ADV7513 HDMI transmitter driver (`adv7513/`)
 
 `adv7513` provides a bare-metal Analog Devices ADV7513 HDMI TX driver over
-[i2c](../i2c/README.md). EDIDs are parsed by
-[FogCast's edid package](../../../../sources/FogCast/edid/edid.go).
+[i2c](../../embedded/fesos/i2c/README.md). EDIDs are parsed by
+[FogCast's edid package](../../../sources/FogCast/edid/edid.go).
 
 - **Register parity:** Initialization (`Menu720p60Initialization`), mode selection
   (`Menu720p60Mode`), EDID trigger (`HDMIWake`), 48 kHz I2S audio setup
   (`ApplicationAudio48k`), and DE-generator packing match
-  [adv7513.hpp](../../../../sources/libmister-runtime/src/native/adv7513.hpp).
+  [adv7513.hpp](../../../sources/libmister-runtime/src/native/adv7513.hpp).
 - **Driver lifecycle (`Device`):** `ChipRevision`, `Status` (HPD, monitor sense,
   power, PLL lock, detected VIC), `PowerUp`/`PowerDown`, `Quiesce`,
   `InitMenu720p60`, `ConfigureAudio48k`, `BringUpMenu720p60` (revision check +
@@ -24,8 +24,8 @@
   declaring `hdmi_i2c` (`owner: "hps-i2c"`, `bus: 0..4`,
   `fpga_i2c_excluded: true`).
 - **`fpgaload --hdmi-*` (intentionally dormant):** `fpgaload` builds only from
-  the byte-pinned [sd-profile.json](../../nano/sd-profile.json) or
-  [sd-dma-profile.json](../../nano/sd-dma-profile.json). Neither declares
+  the byte-pinned [sd-profile.json](../../embedded/nano/sd-profile.json) or
+  [sd-dma-profile.json](../../embedded/nano/sd-dma-profile.json). Neither declares
   `hdmi_i2c` because matched scanout designs still drive FPGA
   `HDMI_I2C_SCL`/`HDMI_I2C_SDA`, so every `fpgaload --hdmi-*` opt-in is refused
   by `hdmi_option` or the byte-exact profile pin in `build.py`

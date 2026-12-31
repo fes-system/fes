@@ -18,7 +18,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/modelbackend"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )

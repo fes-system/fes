@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/monoclock"
+	"github.com/fes-system/fes/platform/de25runtime/monoclock"
 )
 
 // FrameCapture lets shell commands grab a thread-safe RGBA snapshot from the

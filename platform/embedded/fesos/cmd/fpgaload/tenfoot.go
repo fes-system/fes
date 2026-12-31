@@ -24,7 +24,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/fesos/bootconfig"
 	"github.com/fes-system/fes/platform/embedded/fesos/bt/l2cap"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/contentpage"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/gic"

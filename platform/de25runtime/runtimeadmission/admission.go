@@ -13,7 +13,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 

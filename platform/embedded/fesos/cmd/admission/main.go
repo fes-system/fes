@@ -9,7 +9,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/admissioncheck"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 )
 
 func run() error {

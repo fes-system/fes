@@ -10,9 +10,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
-	"github.com/fes-system/fes/platform/embedded/fesos/i2c"
+	"github.com/fes-system/fes/platform/de25runtime/adv7513"
 )
+
+var errSimNACK = errors.New("sim: nack")
 
 type simSlave interface {
 	handleWrite(reg uint8, data []byte) error
@@ -104,106 +105,74 @@ func (e *edidMemSlave) handleRead(reg uint8, count int) ([]byte, error) {
 	return out, nil
 }
 
-// Local minimal DW_apb_i2c simulator wiring i2c.Controller -> ADV7513 + EDID slaves.
-type localDWBus struct {
-	mu           sync.Mutex
-	con          uint32
-	tar          uint8
-	enabled      bool
-	rawIntr      uint32
-	abrtSrc      uint32
-	slaves       map[uint8]simSlave
-	rxFIFO       []byte
-	txHasReg     bool
-	txReg        uint8
-	txData       []byte
-	pendingReads int
+// Local in-memory adv7513.Bus simulator wiring ADV7513 + EDID slaves.
+type localSimBus struct {
+	mu     sync.Mutex
+	slaves map[uint8]simSlave
 }
 
-func newLocalDWBus(adv *advSimSlave, edid *edidMemSlave) (*i2c.Controller, error) {
-	b := &localDWBus{
+func newLocalDWBus(adv *advSimSlave, edid *edidMemSlave) (*localSimBus, error) {
+	return &localSimBus{
 		slaves: map[uint8]simSlave{
 			adv7513.MainMapAddr7Bit:    adv,
 			adv7513.DefaultEDIDMapAddr: edid,
 		},
-	}
-	return i2c.Open(b, i2c.Config{Speed: i2c.SpeedFast})
+	}, nil
 }
 
-func (b *localDWBus) Read32(offset uint32) uint32 {
+func (b *localSimBus) WriteReg(ctx context.Context, addr uint8, reg uint8, data []byte) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	switch offset {
-	case i2c.RegCompType:
-		return i2c.DWCompType
-	case i2c.RegCompParam1:
-		return (15 << 16) | (15 << 8)
-	case i2c.RegEnableStatus:
-		if b.enabled {
-			return 1
-		}
-		return 0
-	case i2c.RegRawIntrStat, i2c.RegIntrStat:
-		return b.rawIntr
-	case i2c.RegTxAbrtSource:
-		return b.abrtSrc
-	case i2c.RegStatus:
-		st := uint32((1 << 1) | (1 << 2))
-		if len(b.rxFIFO) > 0 {
-			st |= 1 << 3
-		}
-		return st
-	case i2c.RegDataCmd:
-		v := b.rxFIFO[0]
-		b.rxFIFO = b.rxFIFO[1:]
-		return uint32(v)
-	case i2c.RegClrIntr, i2c.RegClrTxAbrt:
-		b.rawIntr, b.abrtSrc = 0, 0
-		return 0
-	case i2c.RegClrStopDet:
-		b.rawIntr &^= 1 << 9
-		return 0
-	default:
-		return 0
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	sl := b.slaves[addr]
+	if sl == nil {
+		return errSimNACK
+	}
+	return sl.handleWrite(reg, data)
 }
 
-func (b *localDWBus) Write32(offset uint32, val uint32) {
+func (b *localSimBus) ReadReg(ctx context.Context, addr uint8, reg uint8, dst []byte) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	switch offset {
-	case i2c.RegCon:
-		b.con = val
-	case i2c.RegTar:
-		b.tar = uint8(val & 0x7f)
-	case i2c.RegEnable:
-		b.enabled = val&1 != 0
-	case i2c.RegDataCmd:
-		sl := b.slaves[b.tar]
-		if sl == nil {
-			b.rawIntr |= 1 << 6
-			b.abrtSrc = 1 << 0
-			return
-		}
-		if val&(1<<8) != 0 {
-			b.pendingReads++
-			out, _ := sl.handleRead(b.txReg, 1)
-			b.txReg++
-			b.rxFIFO = append(b.rxFIFO, out[0])
-		} else if !b.txHasReg {
-			b.txHasReg = true
-			b.txReg = byte(val)
-		} else {
-			b.txData = append(b.txData, byte(val))
-		}
-		if val&(1<<9) != 0 {
-			if b.txHasReg && b.pendingReads == 0 {
-				_ = sl.handleWrite(b.txReg, b.txData)
-			}
-			b.rawIntr |= 1 << 9
-			b.txHasReg, b.txReg, b.txData, b.pendingReads = false, 0, nil, 0
-		}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	sl := b.slaves[addr]
+	if sl == nil {
+		return errSimNACK
+	}
+	out, err := sl.handleRead(reg, len(dst))
+	if err != nil {
+		return err
+	}
+	copy(dst, out)
+	return nil
+}
+
+func (b *localSimBus) WriteRegByte(ctx context.Context, addr uint8, reg uint8, val uint8) error {
+	return b.WriteReg(ctx, addr, reg, []byte{val})
+}
+
+func (b *localSimBus) ReadRegByte(ctx context.Context, addr uint8, reg uint8) (uint8, error) {
+	var buf [1]byte
+	if err := b.ReadReg(ctx, addr, reg, buf[:]); err != nil {
+		return 0, err
+	}
+	return buf[0], nil
+}
+
+func (b *localSimBus) Probe(ctx context.Context, addr uint8) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if b.slaves[addr] == nil {
+		return errSimNACK
+	}
+	return nil
 }
 
 func makeSample256EDID() []byte {
@@ -422,7 +391,7 @@ func TestDriverEndToEndOverDesignWareI2CAndEDID(t *testing.T) {
 		t.Fatal(err)
 	}
 	devTimeout, _ := adv7513.New(busNever, adv7513.Config{MaxEDIDPolls: 3})
-	if _, _, err := devTimeout.ReadEDID(ctx); !errors.Is(err, i2c.ErrTimeout) {
+	if _, _, err := devTimeout.ReadEDID(ctx); !errors.Is(err, adv7513.ErrTimeout) {
 		t.Fatalf("EDID timeout got %v, want ErrTimeout", err)
 	}
 

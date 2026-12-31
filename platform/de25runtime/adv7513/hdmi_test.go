@@ -10,15 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
-	"github.com/fes-system/fes/platform/embedded/fesos/i2c"
+	"github.com/fes-system/fes/platform/de25runtime/adv7513"
 )
 
-type nackEDIDBus struct{ i2c.Bus }
+type nackEDIDBus struct{ adv7513.Bus }
 
 func (b nackEDIDBus) ReadReg(ctx context.Context, addr uint8, reg uint8, dst []byte) error {
 	if addr == adv7513.DefaultEDIDMapAddr {
-		return i2c.ErrNACK
+		return errSimNACK
 	}
 	return b.Bus.ReadReg(ctx, addr, reg, dst)
 }
@@ -265,7 +264,6 @@ func TestHDMIControllerHotplugAndQuiesce(t *testing.T) {
 	if q.Connected || q.Status.PoweredUp {
 		t.Fatalf("expected cleared Connected and PoweredUp after Quiesce, got %+v", q)
 	}
-	_ = i2c.ErrNACK
 }
 
 func TestHDMIControllerMonitorSenseHotplugAndPolling(t *testing.T) {
@@ -335,7 +333,7 @@ func TestHDMIControllerMonitorSenseHotplugAndPolling(t *testing.T) {
 }
 
 type transientWriteFaultBus struct {
-	i2c.Bus
+	adv7513.Bus
 	mu       sync.Mutex
 	failNext bool
 }
@@ -346,7 +344,7 @@ func (b *transientWriteFaultBus) WriteRegByte(ctx context.Context, addr, reg, va
 	b.failNext = false
 	b.mu.Unlock()
 	if fail {
-		return i2c.ErrNACK
+		return errSimNACK
 	}
 	return b.Bus.WriteRegByte(ctx, addr, reg, val)
 }
@@ -403,7 +401,7 @@ func TestHDMIControllerUnpluggedForcedHPDAndTransientRetry(t *testing.T) {
 	bus.failNext = true
 	bus.mu.Unlock()
 
-	if _, reinit, err := ctrl.PollHotplug(ctx); !errors.Is(err, i2c.ErrNACK) || reinit {
+	if _, reinit, err := ctrl.PollHotplug(ctx); !errors.Is(err, errSimNACK) || reinit {
 		t.Fatalf("expected transient NACK error without reinit success, got reinit=%v err=%v", reinit, err)
 	}
 
@@ -444,7 +442,7 @@ func TestHDMIControllerUnpluggedForcedHPDAndTransientRetry(t *testing.T) {
 	}
 }
 
-type slowUnreadyEDIDBus struct{ i2c.Bus }
+type slowUnreadyEDIDBus struct{ adv7513.Bus }
 
 func (b slowUnreadyEDIDBus) ReadRegByte(ctx context.Context, addr, reg uint8) (uint8, error) {
 	if reg == adv7513.RegInt0 {

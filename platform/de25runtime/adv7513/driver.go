@@ -9,14 +9,25 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/i2c"
 	"github.com/fes-system/fes/sources/software/edid"
 )
 
 const defaultMaxEDIDPolls = 10_000
 
-// ErrInvalidConfig indicates a missing i2c.Bus or invalid ADV7513 address/timeout setting.
+// ErrInvalidConfig indicates a missing Bus or invalid ADV7513 address/timeout setting.
 var ErrInvalidConfig = errors.New("adv7513: invalid configuration")
+
+// ErrTimeout reports that polling the ADV7513 exceeded MaxEDIDPolls.
+var ErrTimeout = errors.New("adv7513: timeout")
+
+// Bus is the minimal SMBus/I2C register transfer interface used by Device.
+type Bus interface {
+	WriteReg(ctx context.Context, addr uint8, reg uint8, data []byte) error
+	ReadReg(ctx context.Context, addr uint8, reg uint8, dst []byte) error
+	WriteRegByte(ctx context.Context, addr uint8, reg uint8, val uint8) error
+	ReadRegByte(ctx context.Context, addr uint8, reg uint8) (uint8, error)
+	Probe(ctx context.Context, addr uint8) error
+}
 
 // Config configures an ADV7513 transmitter instance.
 type Config struct {
@@ -39,17 +50,17 @@ type LinkStatus struct {
 	RawInt0      uint8
 }
 
-// Device manages an ADV7513 HDMI TX chip over an i2c.Bus.
+// Device manages an ADV7513 HDMI TX chip over a Bus.
 type Device struct {
 	mu           sync.Mutex
-	bus          i2c.Bus
+	bus          Bus
 	mainAddr     uint8
 	edidAddr     uint8
 	maxEDIDPolls int
 }
 
 // New validates cfg and wraps an ADV7513 attached to bus.
-func New(bus i2c.Bus, cfg Config) (*Device, error) {
+func New(bus Bus, cfg Config) (*Device, error) {
 	if bus == nil {
 		return nil, fmt.Errorf("%w: nil I2C bus", ErrInvalidConfig)
 	}
@@ -256,5 +267,5 @@ func (d *Device) triggerEDIDSegmentLocked(ctx context.Context, segment uint8) er
 		}
 		runtime.Gosched()
 	}
-	return fmt.Errorf("%w: EDID ready bit (0x96[2]) not set for segment %d", i2c.ErrTimeout, segment)
+	return fmt.Errorf("%w: EDID ready bit (0x96[2]) not set for segment %d", ErrTimeout, segment)
 }

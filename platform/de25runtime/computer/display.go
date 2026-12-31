@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	g "github.com/fes-system/fes/platform/de25runtime/generated"
-	a "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
+	a "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 )
 
 // StopWithDisplay retires the local scanout reader, verifies the GP display
