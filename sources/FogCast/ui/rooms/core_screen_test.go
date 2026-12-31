@@ -589,6 +589,25 @@ func TestCoreScreenRemembersModelAndGameOnUnload(t *testing.T) {
 	stepUntil(t, again, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "GAMES FOR THE +2A/+3") })
 }
 
+// A model's own tile opens that model, with or without a machine entry,
+// whichever model was browsed last.
+func TestCoreScreenOpenedForOneModelStaysOnIt(t *testing.T) {
+	machine := preparedComputer("spectrum", "ZX Spectrum 48K", "fes.spectrum")
+	machine.CoreEntryKind = "machine"
+	games := append(spectrumGames(), machine)
+	for _, gameID := range []string{"", machine.ID} {
+		path := filepath.Join(t.TempDir(), "room.json")
+		r := loadCoreScreen(t, &fakeServices{games: games}, "harbour", "fes.spectrum", Options{StorePath: path})
+		stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "GAMES FOR THE +2A/+3") })
+		r.Close()
+		again := loadCoreScreen(t, &fakeServices{games: games}, gameID, "fes.spectrum", Options{StorePath: path, InitialModel: true})
+		f := stepUntil(t, again, coreScreenSettled)
+		if frameHas(f, "GAMES FOR THE +2A/+3") || !frameHas(f, "GAMES FOR THE 48K") {
+			t.Fatalf("game %q opened another model:\n%s", gameID, frameText(f))
+		}
+	}
+}
+
 func TestCoreScreenDrawsOverARunningGame(t *testing.T) {
 	r := loadCoreScreen(t, &fakeServices{games: spectrumGames()}, "", "fes.spectrum", Options{})
 	stepUntil(t, r, coreScreenSettled)

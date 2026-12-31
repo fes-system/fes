@@ -417,6 +417,7 @@ function M.publish(f)
     label = f.label,
     room_id = SYSTEM_VIEW,
     core_id = core_id,
+    model = f.one_model,
     game_id = machine and machine.game_id or "",
     availability = availability,
     status = headline,
@@ -457,7 +458,7 @@ function M.installed_models(f)
   if not out[2] then return nil end
   for i, v in ipairs(out) do
     local art = { mark = v.mark, short = v.model or v.mark, ground = f.art.ground }
-    out[i] = { id = f.id, label = v.label or v.model or v.mark, variants = { v }, arcade = f.arcade, art = art_for({ v }, art) }
+    out[i] = { id = f.id, label = v.label or v.model or v.mark, variants = { v }, one_model = true, arcade = f.arcade, art = art_for({ v }, art) }
   end
   return out
 end

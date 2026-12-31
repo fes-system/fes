@@ -577,7 +577,9 @@ An older agent omits `inputs`.
   `"settings"`. Get More and Settings open over Home, so Back returns there.
 - `rooms.open(id, {game_id=..., core_id=...})` opens a nested room (Back returns
   here and calls `on_resume`). The optional selection is exposed as
-  `room.initial_game_id` and `room.initial_core_id`. `rooms.back()` and
+  `room.initial_game_id` and `room.initial_core_id`. `room.initial_model` is
+  true when a family destination set with `model = true` opened the room: it is
+  for that core, not for its family. `rooms.back()` and
   `rooms.list()` navigate or list rooms.
 - `store.get(key[, default])` / `store.set(key, value)` persist strings,
   numbers, booleans and plain tables per room in
