@@ -6,7 +6,7 @@ import (
 	"context"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/sources/software/protocol"

@@ -8,7 +8,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/board/arm64map"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // This address is part of the selected Nano shell. The package may neither

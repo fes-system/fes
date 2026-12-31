@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/dreamcast"
+	"github.com/fes-system/fes/platform/de25runtime/dreamcast"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	dc "github.com/fes-system/fes/sources/software/dreamcast"
 )

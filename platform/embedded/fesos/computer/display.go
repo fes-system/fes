@@ -6,7 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 	a "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
 )
 
