@@ -387,3 +387,63 @@ func TestLoadNeoGeo(t *testing.T) {
 		t.Fatalf("slots=%v want first and last slot 10", slots)
 	}
 }
+
+func TestLoadN64(t *testing.T) {
+	clock := newFakeClock()
+	narrowIO := newFakeShellIO("N64;;F1,Z64N64V64;", false)
+	narrow, err := Open(context.Background(), narrowIO, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(narrow): %v", err)
+	}
+	rom := make([]byte, n64HeaderBytes)
+	rom[0], rom[1], rom[2], rom[3] = 0x80, 0x37, 0x12, 0x40
+	rom[0x3e] = 'P' // PAL
+	cart, err := ParseCartridge(rom)
+	if err != nil {
+		t.Fatalf("ParseCartridge: %v", err)
+	}
+	if _, err := narrow.LoadN64(context.Background(), cart, "z64", nil); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for non-WIDE N64 port, got %v", err)
+	}
+
+	io := newFakeShellIO("N64;;F1,Z64N64V64;", true)
+	d, err := Open(context.Background(), io, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(wide): %v", err)
+	}
+	// Byte-swapped .v64 input must prepare in a copy and leave cart.Game() untouched.
+	v64 := make([]byte, n64HeaderBytes)
+	v64[0], v64[1], v64[2], v64[3] = 0x37, 0x80, 0x40, 0x12
+	v64[0x3f] = 'P' // swapped PAL country byte at 0x3e
+	v64Cart, err := ParseCartridge(v64)
+	if err != nil {
+		t.Fatalf("ParseCartridge(v64): %v", err)
+	}
+	game, err := d.LoadN64(context.Background(), v64Cart, "v64", nil)
+	if err != nil {
+		t.Fatalf("LoadN64: %v", err)
+	}
+	if !game.PAL {
+		t.Fatal("expected PAL=true from .v64 header")
+	}
+	if v64Cart.Game()[0] != 0x37 {
+		t.Fatalf("LoadN64 mutated caller cartridge bytes: got %#x want 0x37", v64Cart.Game()[0])
+	}
+	var sawStatus, sawFile bool
+	for _, cmd := range io.userCmds {
+		if len(cmd) == 9 && cmd[0] == 0x1e {
+			// PAL bit lives at status bit 79 (word 4 bit 15).
+			if (cmd[5]>>15)&1 == 1 {
+				sawStatus = true
+			}
+		}
+	}
+	for _, cmd := range io.fileCmds {
+		if len(cmd) == 2 && cmd[0] == 0x55 {
+			sawFile = true
+		}
+	}
+	if !sawStatus || !sawFile {
+		t.Fatalf("sawStatus=%v sawFile=%v", sawStatus, sawFile)
+	}
+}
