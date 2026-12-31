@@ -159,15 +159,18 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   shell must still provide memory, calibration and retrace.
 * The [DE25 adapter](fes_sst1_de25.sv) drives a single-ID AXI4 manager
   for FPGA LPDDR4 B. The shell supplies INCR, ID zero and 32-byte beat
-  size. `WINDOW` selects an 8 MiB region in the bank. A 16-beat ring
-  collects adjacent writes into bursts of up to eight beats. A gap,
-  address change away from the next beat or aligned 256-byte boundary
-  ends a run, so no burst crosses a 4 KiB page. Each beat retains its
-  own byte mask. A full 640×480 surface takes 2,400 write bursts.
-  The adapter accepts AW and W handshakes independently and allows
-  eight bursts awaiting B. Hold stops admission and drains even the
-  partial tail. Card reads remain single-beat and wait for buffered
-  writes and all B responses. An error on B or R, or a read without RLAST, latches
+  size. `WINDOW` selects an 8 MiB region in the bank. Two 16-beat queues
+  share one 32-entry payload RAM. Texture uploads use the colour queue.
+  Each queue collects up to eight adjacent masked beats across gaps in
+  a draw. Runs end at a discontinuity, aligned 256-byte boundary, queue
+  pressure, hold, fault or draw fence. No burst crosses a 4 KiB page.
+  A full 640×480 surface takes 2,400 write bursts.
+  Round-robin arbitration selects a complete burst and holds the plane
+  through independent AW and W handshakes. Up to eight bursts can await B.
+  One single-beat read may overlap writes within a draw. Texture storage
+  is separate and each destination beat is posted after its last lane.
+  The next draw, LFB access or swap waits for both tails and all responses.
+  An error on B or R, or a read without RLAST, latches
   `mem_fault`, stops host admission and prevents buffer publication.
 * On the [card side](fes_sst1.sv), `mem_valid && mem_ready` transfers a
   request. `mem_addr[22:5]` is a beat index. `mem_read=0` uses the 32 byte
@@ -500,7 +503,7 @@ to a new private file. Never publish traces or game media.
    establish boot or gameplay with the FPGA as the only card.
 
    The Linux and FesOS receivers pin the managed development image built
-   from `eaec94fef`. It advertises all three capabilities. Both receivers
+   from `6795cf9d4`. It advertises all three capabilities. Both receivers
    require bit 6 before sending protected colour batches and bit 7 before
    depth writes. Front triangles also require bit 8. Update the package
    and build identities only after a new managed build passes timing
