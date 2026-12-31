@@ -981,7 +981,6 @@ type de25CpuHdmiBackend struct {
 	order               func()
 	limits              computer.Limits
 	enabledDisplay      bool
-	suppressPresenter   bool
 	presenterSuppressed bool
 }
 

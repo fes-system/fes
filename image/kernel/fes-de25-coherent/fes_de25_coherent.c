@@ -8,7 +8,6 @@
  * de25_dma_owner would reject.
  */
 #include <linux/anon_inodes.h>
-#include <linux/arm-smccc.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/file.h>
@@ -42,12 +41,6 @@
 #define AGILEX5_RSTMGR_HDSKACK_OFF 0x18U
 #define AGILEX5_RSTMGR_BRGMODRST_OFF 0x2cU
 #define AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC BIT(2)
-
-/* BL31 EL3 bridge control SMC (socfpga_sip_svc.c / socfpga_reset_manager.h). */
-#define INTEL_SIP_SMC_HPS_SET_BRIDGES 0xC2000032UL
-#define SOCFPGA_BRIDGE_ENABLE         BIT(0)
-#define SOCFPGA_BRIDGE_HAS_MASK       BIT(1)
-#define SOCFPGA_BRIDGE_FPGA2SOC_MASK  BIT(2)
 
 #define AGILEX5_SYSMGR_BASE 0x10d12000ULL
 #define AGILEX5_SYSMGR_SPAN 0x240U
@@ -199,9 +192,7 @@ static int ensure_agilex5_f2soc_ready(void)
 {
 	void __iomem *rst = ioremap(AGILEX5_RSTMGR_BASE, AGILEX5_RSTMGR_SPAN);
 	void __iomem *sys = ioremap(AGILEX5_SYSMGR_BASE, AGILEX5_SYSMGR_SPAN);
-	struct arm_smccc_res dis_res = {0}, en_res = {0};
-	u32 mpfe_before, mpfe_after, brg_before, brg_after;
-	u32 f2s_before, f2s_after, mpfe_status;
+	u32 mpfe_before, brg_before, f2s_before;
 	int ret = 0;
 
 	if (!rst || !sys) {
@@ -216,46 +207,13 @@ static int ensure_agilex5_f2soc_ready(void)
 	brg_before = readl(rst + AGILEX5_RSTMGR_BRGMODRST_OFF);
 	f2s_before = readl(sys + AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_OFF);
 
-	if ((mpfe_before & AGILEX5_SYSMGR_MPFE_CONFIG_F2SOC_INTFCSEL) &&
-	    !(brg_before & AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC) &&
-	    (f2s_before & AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_EN)) {
-		iounmap(sys);
-		iounmap(rst);
-		return 0;
+	if (!(mpfe_before & AGILEX5_SYSMGR_MPFE_CONFIG_F2SOC_INTFCSEL) ||
+	    (brg_before & AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC) ||
+	    !(f2s_before & AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_EN)) {
+		pr_err("fes_de25_coherent: f2soc not ready (mpfe_cfg=0x%08x brgmodrst=0x%08x f2s_ctrl=0x%08x); requires EL3/u-boot.itb with mpfe_config[0]=1\n",
+		       mpfe_before, brg_before, f2s_before);
+		ret = -EOPNOTSUPP;
 	}
-
-	/* 1. If fpga2soc is out of reset, disable ONLY fpga2soc cleanly in EL3. */
-	if (!(brg_before & AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC)) {
-		arm_smccc_smc(INTEL_SIP_SMC_HPS_SET_BRIDGES,
-			      SOCFPGA_BRIDGE_HAS_MASK,
-			      SOCFPGA_BRIDGE_FPGA2SOC_MASK,
-			      0, 0, 0, 0, 0, &dis_res);
-		udelay(10);
-	}
-
-	/* 2. Set mpfe_config[f2soc_intfcsel] = 1 while fpga2soc is in reset. */
-	writel(mpfe_before | AGILEX5_SYSMGR_MPFE_CONFIG_F2SOC_INTFCSEL,
-	       sys + AGILEX5_SYSMGR_MPFE_CONFIG_OFF);
-	mpfe_after = readl(sys + AGILEX5_SYSMGR_MPFE_CONFIG_OFF);
-	udelay(10);
-
-	/* 3. Re-enable ONLY fpga2soc cleanly in EL3. */
-	arm_smccc_smc(INTEL_SIP_SMC_HPS_SET_BRIDGES,
-		      SOCFPGA_BRIDGE_HAS_MASK | SOCFPGA_BRIDGE_ENABLE,
-		      SOCFPGA_BRIDGE_FPGA2SOC_MASK,
-		      0, 0, 0, 0, 0, &en_res);
-
-	brg_after = readl(rst + AGILEX5_RSTMGR_BRGMODRST_OFF);
-	f2s_after = readl(sys + AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_OFF);
-	mpfe_status = readl(sys + AGILEX5_SYSMGR_MPFE_STATUS_OFF);
-
-	pr_info("fes_de25_coherent: f2soc_ready smc=0x%lx/0x%lx mpfe_cfg=0x%08x->0x%08x mpfe_status=0x%08x brgmodrst=0x%08x->0x%08x f2s_ctrl=0x%08x->0x%08x\n",
-		dis_res.a0, en_res.a0, mpfe_before, mpfe_after, mpfe_status,
-		brg_before, brg_after, f2s_before, f2s_after);
-
-	if (!(mpfe_after & AGILEX5_SYSMGR_MPFE_CONFIG_F2SOC_INTFCSEL) ||
-	    (brg_after & AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC))
-		ret = -EIO;
 
 	iounmap(sys);
 	iounmap(rst);
