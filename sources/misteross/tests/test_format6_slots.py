@@ -249,6 +249,7 @@ class Format6SlotsTests(unittest.TestCase):
         payload = b"payload"
         fields = _base_manifest(6)
         fields["interfaces"].append({"id": "fes.fabric.de25-hps-window", "major": 1, "minor": 0, "required": True})
+        fields["interfaces"].append({"id": "fes.fabric.de25-coherent-arena", "major": 1, "minor": 0, "required": True})
         fields["cpu"] = {
             "abi": "fes.appcore.v1",
             "slots": {
@@ -307,6 +308,12 @@ class Format6SlotsTests(unittest.TestCase):
         bad_jit_slot["cpu"]["binary"]["jit_exec_slots"] = ["eff0"]
         with self.assertRaises(std_cp.PackageError):
             std_cp.encode_manifest(bad_jit_slot)
+
+        # Negative Phase 4 cross-check: coherent_bytes > 0 without fes.fabric.de25-coherent-arena 1.x.
+        bad_coh = tomllib.loads(std_cp.encode_manifest(fields).decode("utf-8"))
+        bad_coh["interfaces"] = [i for i in bad_coh["interfaces"] if i["id"] != "fes.fabric.de25-coherent-arena"]
+        with self.assertRaises(std_cp.PackageError):
+            std_cp.encode_manifest(bad_coh)
 
         bad_presenter = _base_manifest(6)
         bad_presenter["cpu"] = {

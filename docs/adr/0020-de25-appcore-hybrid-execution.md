@@ -43,7 +43,7 @@ Today, however, cores cannot supply or schedule their own ARM-side code:
    - **Phase 1:** Slot harness, built-in routines, and `[cpu]` slot overrides (zero BL31 or static-shell FPGA changes).
    - **Phase 2:** `appcore.elf` loader, `EL0t`/`seccomp` sandbox, Tier A coupling, async media page ring, and Verilator co-simulation.
    - **Phase 3:** Opt-in `jit_bytes` dual-alias dynarec and custom `perf1` scanout presenters.
-   - **Phase 4:** Tier B `F2H` ACE-Lite → DSU L3 coherent arena (`fes.fabric.de25-coherent-arena` 1.0) in the next static shell revision.
+   - **Phase 4:** Tier B `F2H` ACE5-Lite → DSU L3 coherent arena (`fes.fabric.de25-coherent-arena` 1.0, SMMU StreamID `14`, LWH2F `0x10800`, `256 KiB..2 MiB` power-of-two naturally aligned Normal-WB ISH arena) with hardware DMA guard, `LDAXR`+`WFE` doorbell helpers, FesOS EL3 `STE[14]` + bridge mask `12`, and DE25 Linux `fes_de25_coherent.ko` FD-passed to unprivileged `appcore-host`.
 
 ## Consequences
 

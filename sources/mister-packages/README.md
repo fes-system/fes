@@ -199,6 +199,14 @@ DE25 PR slot. [DE25 PR control](docs/de25-pr-control.md) specifies its base and
 persona identity checks, command completion and permanent fault rules. It
 does not admit physical programming or a production device backend.
 
+[`fes.fabric.de25-coherent-arena`](packages/fabric/fes_fabric_de25_coherent_arena.yaml)
+defines the bounded Tier B coherent arena (`256 KiB`–`2 MiB`, power-of-two,
+`Normal-WB Inner-Shareable`) over DE25 `fpga2hps` 256-bit ACE5-Lite into the
+Agilex 5 CCU/DSU shared L3 cache (control CSRs at LWH2F `0x10800`, identity
+`"D2CA"`, SMMU stream ID 14). It supplies matching Verilog, C, C++14 and Go
+constants; any Format-6 core declaring `[cpu.fpga_coupling].coherent_bytes > 0`
+requires this interface at major 1.
+
 The [DE10 programming registry](packages/programming/de10_nano.yaml) pairs
 `fes-gp-v1` with `fes.simple-game`, `fes.simple-computer`, `fes.application`
 and `fes.computer`. It also declares the pinned MiSTer application

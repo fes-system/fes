@@ -186,8 +186,9 @@ type programService struct {
 	prShellCaps           uint32
 	prShellBusy           atomic.Bool
 	prShellPackageID      string
-	prShellLoadingPkgID   string
-	prShellLoadingBuildID string
+	prShellLoadingPkgID    string
+	prShellLoadingBuildID  string
+	prShellLoadingCoherent bool
 	prShellBridges        *FirmwareBridges
 	prShellOpened         BridgeSnapshot
 	prShellOpenedKnown    bool

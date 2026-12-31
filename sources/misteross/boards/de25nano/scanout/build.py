@@ -217,7 +217,8 @@ def enable_edid_top(top):
 
 
 def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=False,
-            package_build_id=None, window=False, minimal_scanout=True, dreamcast_minimal_sdc=False, edid=False):
+            package_build_id=None, window=False, minimal_scanout=True, dreamcast_minimal_sdc=False, edid=False,
+            coherent_arena=False):
     if type(hps_first) is not bool:
         raise ValueError("HPS-first selection must be boolean")
     if type(dreamcast_minimal_sdc) is not bool:
@@ -346,13 +347,13 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     if linux_dma:
         dma = load(snapshot / BOARD / "scanout/linux_dma.py", "scanout_retained_linux_dma")
         prefix, dma_profile, parameter_changes = dma.configure(project, definition, hps,
-                                                               managed_fabric=package_build_id is not None,
-                                                               window=window)
+                                                               managed_fabric=package_build_id is not None or coherent_arena,
+                                                               window=window, coherent_arena=coherent_arena)
         script = dma.isolate_script(script, before)
-        if package_build_id is not None:
+        if package_build_id is not None or coherent_arena:
             if dma.MANAGED_FABRIC != MANAGED_FABRIC:
                 raise ValueError("managed fabric producer policy differs")
-            script = dma.isolate_managed_fabric_script(script, before)
+            script = dma.isolate_managed_fabric_script(script, before, coherent_arena=coherent_arena)
             dma.retire_managed_jtag_constraints(project)
         script = replace_once(script, "package require -exact qsys 26.3\n", "package require -exact qsys 26.3\n" + prefix)
     (project / "integrate-mailbox.tcl").write_text(script)

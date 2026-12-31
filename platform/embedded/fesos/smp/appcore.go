@@ -190,6 +190,9 @@ type TopologyConfig struct {
 	SharedBytes           uint64
 	JITBytes              uint64
 	JITExecSlots          [SlotCount]bool
+	CoherentBytes         uint64
+	OnCoherentGrant       func(base uintptr, bytes uint64) error
+	OnCoherentRelease     func() error
 	MMIOCore64K           bool
 	HPSWindowOffset       uint64
 	HPSWindowBytes        uint64
@@ -365,8 +368,9 @@ var (
 	appPrimaryMB        CpuHdmiPrimaryMailbox
 	appPresenterMB      AppPresenterMailbox
 	appUSBCtx           [2]uint64 // [0]=&appInputFeed, [1]=&appInputSnap
-	appInputNotify      atomic.Pointer[func()]
-	appJITTeardownCount atomic.Uint64
+	appInputNotify           atomic.Pointer[func()]
+	appJITTeardownCount      atomic.Uint64
+	appCoherentTeardownCount atomic.Uint64
 )
 
 // JITTeardownCount returns how many times a JIT arena has been zeroed and flushed on Stop.
@@ -430,6 +434,12 @@ type SlotSession struct {
 	// Phase 3 JIT teardown state.
 	jitBytes   uint64
 	jitBacking []byte
+
+	// Phase 4 Tier B coherent arena state.
+	coherentBytes     uint64
+	coherentPA        uintptr
+	coherentBacking   []byte
+	onCoherentRelease func() error
 
 	// Phase 3 custom perf1 presenter state.
 	isPresenter        bool
@@ -618,7 +628,7 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 		clear(sl)
 		return sl, uintptr(unsafe.Pointer(&sl[0])), nil
 	}
-	var sharedPA, jitPA uintptr
+	var sharedPA, jitPA, coherentPA uintptr
 	var scratchPAs [SlotCount]uintptr
 	sharedNeed := topo.SharedBytes
 	if usesCustom && sharedNeed < appPageBytes {
@@ -643,6 +653,28 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 		sess.jitBytes = topo.JITBytes
 		sess.jitBacking = sl
 		jitPA = pa
+	}
+	if usesCustom && topo.CoherentBytes > 0 {
+		sl, pa, err := CoherentArenaBacking(topo.CoherentBytes)
+		if err != nil {
+			return nil, err
+		}
+		clear(sl)
+		cleanCacheRange(pa, uintptr(topo.CoherentBytes))
+		sess.coherentBytes = topo.CoherentBytes
+		sess.coherentPA = pa
+		sess.coherentBacking = sl
+		sess.onCoherentRelease = topo.OnCoherentRelease
+		coherentPA = pa
+		if topo.OnCoherentGrant != nil {
+			if err := topo.OnCoherentGrant(pa, topo.CoherentBytes); err != nil {
+				clear(sl)
+				cleanCacheRange(pa, uintptr(topo.CoherentBytes))
+				sess.coherentBacking = nil
+				sess.onCoherentRelease = nil
+				return nil, err
+			}
+		}
 	}
 	if usesCustom && topo.ScratchBytes > 0 {
 		for _, sid := range []SlotID{SlotPerf0, SlotPerf1, SlotEff0} {
@@ -770,6 +802,8 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 					jitPA:           jitPA,
 					jitBytes:        topo.JITBytes,
 					allowJITExec:    allowExec,
+					coherentPA:      coherentPA,
+					coherentBytes:   topo.CoherentBytes,
 					mapMMIOCore:     topo.MMIOCore64K,
 					hpsSliceOffset:  topo.HPSWindowOffset,
 					hpsSliceBytes:   topo.HPSWindowBytes,
@@ -805,6 +839,7 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 					hpsBytes:       topo.HPSWindowBytes,
 					jitBytes:       topo.JITBytes,
 					allowJITExec:   allowExec,
+					coherentBytes:  topo.CoherentBytes,
 					mapMMIOCore:    topo.MMIOCore64K,
 					isPresenter:    slotIsPresenter,
 					capturePresent: capPresent,
@@ -1797,15 +1832,33 @@ func (s *SlotSession) Stop() error {
 		s.presenterStopCh = nil
 	}
 
-	// Phase 3 clean teardown: unmap JIT/presenter aliases, zero JIT backing pages,
-	// clean D-cache, and broadcast IC IALLUIS so no generated code survives Stop().
+	// Phase 4 Tier B coherent arena teardown order:
+	// 1. release controller grant (drain + clear + hold),
+	// 2. unmap EL0t coherent aliases,
+	// 3. zero backing RAM and clean D-cache.
+	if s.onCoherentRelease != nil {
+		if err := s.onCoherentRelease(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+		s.onCoherentRelease = nil
+	}
+	// Phase 3 clean teardown: unmap JIT/presenter/coherent aliases, zero JIT and
+	// coherent backing pages, clean D-cache, and broadcast IC IALLUIS so no
+	// generated code survives Stop().
 	for sid := SlotID(0); sid < SlotCount; sid++ {
 		if s.activeBySlot[sid] && s.customBySlot[sid] {
 			clearSlotJITMappings(sid)
+			clearSlotCoherentMappings(sid)
 			if s.isPresenter && sid == SlotPerf1 {
 				clearSlotPresenterMappings(sid)
 			}
 		}
+	}
+	if len(s.coherentBacking) > 0 {
+		clear(s.coherentBacking)
+		cleanCacheRange(uintptr(unsafe.Pointer(&s.coherentBacking[0])), uintptr(len(s.coherentBacking)))
+		appCoherentTeardownCount.Add(1)
+		s.coherentBacking = nil
 	}
 	if len(s.jitBacking) > 0 {
 		clear(s.jitBacking)

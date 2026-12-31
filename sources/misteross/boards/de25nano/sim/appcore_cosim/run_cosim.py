@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Compile and run the fes.appcore.v1 Tier A Verilator co-simulation."""
+"""Compile and run the fes.appcore.v1 Tier A + Tier B Verilator co-simulation."""
 
 from __future__ import annotations
 
@@ -14,7 +14,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MISTEROSS = HERE.parents[3]
 REPO = MISTEROSS.parents[1]
-RTL = MISTEROSS / "boards/de25nano/shared-rtl/fes_appcore_mmio_page.v"
+SHARED_RTL = MISTEROSS / "boards/de25nano/shared-rtl"
+RTL_FILES = (
+    HERE / "appcore_cosim_top.v",
+    SHARED_RTL / "fes_appcore_mmio_page.v",
+    SHARED_RTL / "fes_de25_coherent_arena_control.v",
+    SHARED_RTL / "fes_de25_coherent_arena.v",
+)
 DEMO_C = HERE / "hybrid_demo.c"
 TB_CPP = HERE / "appcore_cosim_tb.cpp"
 APPCORE_INC = REPO / "sources/FogCast/appcore/include"
@@ -45,36 +51,38 @@ def main() -> int:
         return 1
     with tempfile.TemporaryDirectory(prefix="fes-appcore-cosim-") as td:
         obj_dir = Path(td) / "obj_dir"
-        cmd = [
-            verilator,
-            "--cc",
-            "--exe",
-            "--build",
-            "-j",
-            "4",
-            "--Mdir",
-            str(obj_dir),
-            "-Wall",
-            "-Wno-UNUSED",
-            "-CFLAGS",
-            f"-O2 -std=c++14 -I{APPCORE_INC}",
-            str(RTL),
-            str(TB_CPP),
-            str(DEMO_C),
-        ]
-        # Compile C file cleanly with cc first so C11 flags apply (not -std=c++14).
         demo_obj = Path(td) / "hybrid_demo.o"
         cc = shutil.which("gcc") or shutil.which("cc")
         if not cc:
             print("gcc/cc not found on PATH", file=sys.stderr)
             return 1
         subprocess.run(
-            [cc, "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror", f"-I{APPCORE_INC}", "-c", str(DEMO_C), "-o", str(demo_obj)],
+            [
+                cc, "-O2", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                f"-I{APPCORE_INC}",
+                "-DFES_APPCORE_COSIM_WAIT_HOOK=fes_cosim_on_coherent_wait",
+                "-c", str(DEMO_C), "-o", str(demo_obj),
+            ],
             check=True,
         )
-        cmd[-1] = str(demo_obj)
+        cmd = [
+            verilator,
+            "--cc",
+            "--exe",
+            "--build",
+            "-j", "4",
+            "--Mdir", str(obj_dir),
+            "-Wall",
+            "-Wno-UNUSED",
+            f"-I{SHARED_RTL}",
+            "-CFLAGS", f"-O2 -std=c++14 -I{APPCORE_INC}",
+            "--top-module", "appcore_cosim_top",
+            *(str(p) for p in RTL_FILES),
+            str(TB_CPP),
+            str(demo_obj),
+        ]
         subprocess.run(cmd, check=True)
-        exe = obj_dir / "Vfes_appcore_mmio_page"
+        exe = obj_dir / "Vappcore_cosim_top"
         out = subprocess.run([str(exe)], capture_output=True, text=True)
         sys.stdout.write(out.stdout)
         sys.stderr.write(out.stderr)

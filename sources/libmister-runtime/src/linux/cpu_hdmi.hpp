@@ -535,6 +535,10 @@ private:
 	std::uint8_t* jit_parent_map_ = nullptr;
 	std::size_t jit_bytes_ = 0;
 
+	// Phase 4 Tier B bounded coherent arena grant FD from /dev/fes-de25-coherent.
+	int coherent_fd_ = -1;
+	std::uint64_t coherent_bytes_ = 0;
+
 	// Phase 3 custom perf1 presenter state (host owns hardware scanout exclusively).
 	std::atomic<bool> has_custom_presenter_{false};
 	mutable std::mutex presenter_mu_;

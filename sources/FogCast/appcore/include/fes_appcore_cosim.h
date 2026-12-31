@@ -20,6 +20,7 @@ extern "C" {
 typedef int  (*fes_cosim_media_cb_t)(void *user, const fes_media_req_t *req, uint8_t *shared_mem, fes_media_resp_t *resp);
 typedef void (*fes_cosim_log_cb_t)(void *user, const char *ptr, uint32_t len);
 typedef int  (*fes_cosim_present_cb_t)(void *user, uint32_t slot_index, uint32_t crop_960);
+typedef void (*fes_cosim_coherent_wait_cb_t)(void *user);
 
 typedef struct fes_cosim_session {
     fes_routine_ctx_t     ctx;
@@ -29,13 +30,15 @@ typedef struct fes_cosim_session {
     fes_media_ring_t      media_ring;
     volatile uint32_t     stop_flag;
     const fes_routine_vtable_t *vtable;
-    fes_cosim_media_cb_t   media_cb;
-    fes_cosim_log_cb_t     log_cb;
-    fes_cosim_present_cb_t present_cb;
+    fes_cosim_media_cb_t         media_cb;
+    fes_cosim_log_cb_t           log_cb;
+    fes_cosim_present_cb_t       present_cb;
+    fes_cosim_coherent_wait_cb_t coherent_wait_cb;
     void                  *user;
     uint64_t               irq_count;
     uint64_t               log_count;
     uint64_t               present_count;
+    uint64_t               coherent_wait_count;
 } fes_cosim_session_t;
 
 static fes_cosim_session_t *g_fes_cosim_active = NULL;
@@ -154,6 +157,23 @@ static inline void fes_cosim_configure_presenter(
     s->ctx.capture_slots[1] = cap1;
     s->ctx.capture_slots[2] = cap2;
     s->ctx.raster_beacon = raster_beacon;
+}
+
+static inline void fes_cosim_configure_coherent(
+    fes_cosim_session_t *s,
+    void *coherent_mem,
+    uint64_t coherent_bytes)
+{
+    if (!s) return;
+    s->ctx.coherent_mem = coherent_mem;
+    s->ctx.coherent_bytes = coherent_bytes;
+}
+
+static inline void fes_cosim_dispatch_coherent_wait(void) {
+    fes_cosim_session_t *s = g_fes_cosim_active;
+    if (!s) return;
+    s->coherent_wait_count++;
+    if (s->coherent_wait_cb) s->coherent_wait_cb(s->user);
 }
 
 static inline int fes_cosim_start(fes_cosim_session_t *s) {

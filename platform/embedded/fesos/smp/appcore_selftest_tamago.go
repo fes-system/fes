@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -60,6 +61,7 @@ func selftestMRSCNTPCT(rd uint32) uint32 {
 //  8. Negative W^X JIT traps: write jit_rx, exec jit_rw (UXN=1), exec jit_rx on non-exec slot eff0.
 //  9. Custom perf1 presenter zero-copy flip + front-slot write revocation fault without corrupting display.
 // 10. Custom perf1 presenter active OverlayView NEON compositing, crop_960 rejection, raw vs display isolation.
+// 11. Tier B coherent arena (0x3900_0000, 256 KiB): cross-core LDAXR+WFE wakeup latency, UXN=1 fault, teardown zeroing.
 func SelfTestAppCoreOnHardware(pool *Pool, g *gic.Controller) (AppCoreSelfTestResult, error) {
 	if pool == nil || pool.OnlineCount() < 2 {
 		return AppCoreSelfTestResult{}, errors.New("appcore selftest: requires >= 2 online workers")
@@ -649,6 +651,114 @@ func SelfTestAppCoreOnHardware(pool *Pool, g *gic.Controller) (AppCoreSelfTestRe
 			raw10.RGB24[0], raw10.RGB24[1], raw10.RGB24[2],
 			disp10.RGB24[0], disp10.RGB24[1], disp10.RGB24[2],
 			disp10.RGB24[off165+0], disp10.RGB24[off165+1], disp10.RGB24[off165+2], wantBlend)
+	}
+	passed++
+
+	// Case 11: Tier B coherent arena (0x3900_0000, 256 KiB):
+	// (a) perf0 sees ctx->coherent_mem == 0x3900_0000 and coherent_bytes == 262144,
+	//     arms exclusive monitor with LDAXR+WFE on [coherent_mem+0], waits for Core 0
+	//     to publish 0xC04E0001 with Release store + SEV, records CNTPCT_EL0 delta.
+	// (b) UXN=1: attempting to branch into coherent_mem faults cleanly.
+	// (c) Stop() unmaps and zeroes coherent backing RAM.
+	var cohWait []uint32
+	cohWait = append(cohWait,
+		0xa9bf7bf3,                 // stp x19, x30, [sp, #-16]!
+		0xaa0003f3,                 // x19 = ctx
+		selftestLDRX(9, 19, 0x48),  // x9 = ctx->coherent_mem
+		selftestLDRX(10, 19, 0x50), // x10 = ctx->coherent_bytes
+		selftestLDRX(11, 19, 0x28), // x11 = ctx->shared_mem
+		selftestSTRX(9, 11, 0x480),
+		selftestSTRX(10, 11, 0x488),
+		0xd50320bf, // sevl
+		// wait_loop (offset 8):
+		0xd503205f, // wfe
+		0x885ffc2c, // ldaxr w12, [x9] (bug-check: x9 is rn=9 -> 0x885ffd2c)
+	)
+	cohWait[len(cohWait)-1] = 0x885ffd2c // ldaxr w12, [x9]
+	cohWait = append(cohWait,
+		0x34ffffcc, // cbz w12, -2 (wait_loop)
+		0xd5033f5f, // clrex
+		selftestMRSCNTPCT(13),
+		selftestSTRX(13, 11, 0x490),
+		selftestSTRW(12, 11, 0x498),
+		0x5280002e,
+		selftestSTRW(14, 11, 0x49c), // done = 1
+		0xa8c17bf3,
+		appcore.InsnRET,
+	)
+	cohExecFault := []uint32{
+		0xa9bf7bf3,
+		selftestLDRX(9, 0, 0x48),
+		0xd63f0120, // blr x9 -> UXN=1 fault
+		0xa8c17bf3,
+		appcore.InsnRET,
+	}
+	elf11 := appcore.BuildTestELF(appcore.FixtureOptions{
+		Routines: []appcore.FixtureRoutineSpec{
+			{Name: "coh_wait", Run: cohWait},
+			{Name: "coh_exec", Run: cohExecFault},
+		},
+	})
+	cohTD0 := appCoherentTeardownCount.Load()
+	sess11, err := pool.AcquireSlotSession(TopologyConfig{
+		Perf1:         SlotConfig{Mode: SlotModeOff},
+		Perf0:         SlotConfig{Mode: SlotModeExclusive, Routines: []string{"custom:coh_wait"}},
+		Eff0:          SlotConfig{Mode: SlotModeOff},
+		AppCoreELF:    elf11,
+		ScratchBytes:  64 << 10,
+		SharedBytes:   64 << 10,
+		CoherentBytes: 256 << 10,
+		GIC:           g,
+	})
+	if err != nil {
+		return AppCoreSelfTestResult{}, fmt.Errorf("case11 acquire: %w", err)
+	}
+	cohBack := sess11.coherentBacking
+	time.Sleep(1 * time.Millisecond)
+	atomic.StoreUint32((*uint32)(unsafe.Pointer(&cohBack[0])), 0xC04E0001)
+	pool.backend.SendEvent()
+	shared11 := appSharedArenaSlice()
+	deadline = time.Now().Add(250 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if binary.LittleEndian.Uint32(shared11[0x49c:0x4a0]) == 1 {
+			break
+		}
+		runtime.Gosched()
+	}
+	gotCohVA := binary.LittleEndian.Uint64(shared11[0x480:0x488])
+	gotCohBytes := binary.LittleEndian.Uint64(shared11[0x488:0x490])
+	gotCohTick := binary.LittleEndian.Uint64(shared11[0x490:0x498])
+	gotCohVal := binary.LittleEndian.Uint32(shared11[0x498:0x49c])
+	gotCohDone := binary.LittleEndian.Uint32(shared11[0x49c:0x4a0])
+	if err := sess11.Stop(); err != nil {
+		return AppCoreSelfTestResult{}, fmt.Errorf("case11 Stop: %w", err)
+	}
+	cohZeroed := binary.LittleEndian.Uint32(cohBack[0:4]) == 0
+	if gotCohDone != 1 || gotCohVA != appVACoherent || gotCohBytes != 256<<10 ||
+		gotCohVal != 0xC04E0001 || gotCohTick == 0 || !cohZeroed || appCoherentTeardownCount.Load() <= cohTD0 {
+		return AppCoreSelfTestResult{}, fmt.Errorf(
+			"case11 failed: done=%d va=%#x bytes=%d val=%#x tick=%d zeroed=%v td=%d->%d",
+			gotCohDone, gotCohVA, gotCohBytes, gotCohVal, gotCohTick, cohZeroed, cohTD0, appCoherentTeardownCount.Load())
+	}
+
+	// Negative check: executing from coherent_mem must trap (UXN=1).
+	sess11x, err := pool.AcquireSlotSession(TopologyConfig{
+		Perf1:         SlotConfig{Mode: SlotModeOff},
+		Perf0:         SlotConfig{Mode: SlotModeExclusive, Routines: []string{"custom:coh_exec"}},
+		Eff0:          SlotConfig{Mode: SlotModeOff},
+		AppCoreELF:    elf11,
+		ScratchBytes:  64 << 10,
+		SharedBytes:   64 << 10,
+		CoherentBytes: 256 << 10,
+		GIC:           g,
+	})
+	if err != nil {
+		return AppCoreSelfTestResult{}, fmt.Errorf("case11x acquire: %w", err)
+	}
+	cohFaulted := waitSlotFaulted(sess11x, SlotPerf0, 200*time.Millisecond)
+	_ = sess11x.Stop()
+	if !cohFaulted {
+		return AppCoreSelfTestResult{}, errors.New("case11x: executing from coherent_mem did not fault (UXN=1)")
 	}
 	passed++
 

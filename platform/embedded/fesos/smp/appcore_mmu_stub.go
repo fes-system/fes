@@ -4,6 +4,7 @@
 package smp
 
 import (
+	"fmt"
 	"unsafe"
 
 	"github.com/fes-system/fes/sources/software/appcore"
@@ -19,10 +20,13 @@ const (
 	appVAJITRX               uint64 = 0x3700_0000
 	appVAScanout0            uint64 = 0x3800_0000
 	appVAScanout1            uint64 = 0x3840_0000
+	appVACoherent            uint64 = 0x3900_0000
 	appTrampRet              uint64 = appVATrampoline
 	appMaxScratchArena              = 8 << 20
 	appMaxSharedArena               = 4 << 20
 	appMaxJITArena                  = 16 << 20
+	appMinCoherentArena             = 256 << 10
+	appMaxCoherentArena             = 2 << 20
 	appArenaPoolBytes               = 32 << 20
 	appPresenterStagingBytes        = 4 << 20
 	appCaptureSlotBytes             = 2 << 20
@@ -45,6 +49,8 @@ type slotMappingParams struct {
 	jitPA           uintptr
 	jitBytes        uint64
 	allowJITExec    bool
+	coherentPA      uintptr
+	coherentBytes   uint64
 	mapMMIOCore     bool
 	hpsSliceOffset  uint64
 	hpsSliceBytes   uint64
@@ -64,6 +70,7 @@ type ctxPageParams struct {
 	hpsBytes       uint64
 	jitBytes       uint64
 	allowJITExec   bool
+	coherentBytes  uint64
 	mapMMIOCore    bool
 	isPresenter    bool
 	capturePresent [3]bool
@@ -74,6 +81,7 @@ type ctxPageParams struct {
 var (
 	hostSharedArena      [appMaxSharedArena]byte
 	hostArenaPool        [1 << 20]byte
+	hostCoherentPool     [appMaxCoherentArena]byte
 	hostPresenterStaging [appPresenterStagingBytes]byte
 	hostViewPage         [appPageBytes]byte
 	hostStopWords        [SlotCount]uint32
@@ -89,6 +97,13 @@ func appSharedArenaSlice() []byte {
 	return hostSharedArena[:]
 }
 func appArenaPoolSlice() []byte        { return hostArenaPool[:] }
+func CoherentArenaBacking(span uint64) ([]byte, uintptr, error) {
+	if span < appMinCoherentArena || span > appMaxCoherentArena || (span&(span-1)) != 0 {
+		return nil, 0, fmt.Errorf("smp: invalid coherent_bytes %d (must be power-of-two in 256KiB..2MiB)", span)
+	}
+	sl := hostCoherentPool[:span]
+	return sl, uintptr(unsafe.Pointer(&sl[0])), nil
+}
 func appPresenterStagingSlice() []byte { return hostPresenterStaging[:] }
 func appELFArenaSlice() []byte         { return nil }
 func appSlotTablePtr(sid SlotID) *appSlotTables {
@@ -107,6 +122,7 @@ func buildSlotPageTables(_ slotMappingParams) (uint64, [4]uint64, error) {
 	return 0, [4]uint64{}, nil
 }
 func clearSlotJITMappings(_ SlotID)       {}
+func clearSlotCoherentMappings(_ SlotID)  {}
 func clearSlotPresenterMappings(_ SlotID) {}
 func populateCtxPage(_ ctxPageParams)     {}
 func readTTBR0() uint64                   { return 0 }

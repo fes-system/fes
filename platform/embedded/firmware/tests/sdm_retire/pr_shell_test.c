@@ -42,7 +42,7 @@ static uint64_t mock_sdm_arena[0x10000 / 8];
 static uint64_t mock_mac_table[0x7000 / 8];
 static uint64_t mock_mac_cmd[0x1000 / 8];
 static uint64_t mock_mac_evt[0x1000 / 8];
-static uint64_t mock_pr_tables[0x8000 / 8];
+static uint64_t mock_pr_tables[0xb000 / 8];
 static uint64_t mock_counter = 400000;
 
 unsigned char __FES_SMMU_PROBE_START__[1];
@@ -76,7 +76,7 @@ static uint64_t *phys_ptr(uint64_t addr)
     if (addr >= 0x94010000ULL && addr < 0x94017000ULL) return &mock_mac_table[(addr - 0x94010000ULL) / 8U];
     if (addr >= 0x94018000ULL && addr < 0x94019000ULL) return &mock_mac_cmd[(addr - 0x94018000ULL) / 8U];
     if (addr >= 0x94019000ULL && addr < 0x9401a000ULL) return &mock_mac_evt[(addr - 0x94019000ULL) / 8U];
-    if (addr >= 0x9401a000ULL && addr < 0x94022000ULL) return &mock_pr_tables[(addr - 0x9401a000ULL) / 8U];
+    if (addr >= 0x9401a000ULL && addr < 0x94025000ULL) return &mock_pr_tables[(addr - 0x9401a000ULL) / 8U];
     assert(0);
     return NULL;
 }
@@ -84,7 +84,7 @@ static uint64_t *phys_ptr(uint64_t addr)
 static uintptr_t test_symbol(const void *p)
 {
     if (p == __FES_PR_TABLES_START__) return 0x9401a000ULL;
-    if (p == __FES_PR_TABLES_END__) return 0x94022000ULL;
+    if (p == __FES_PR_TABLES_END__) return 0x94025000ULL;
     if (p == __FES_MAC_TABLE_START__) return 0x94010000ULL;
     if (p == __FES_MAC_TABLE_END__) return 0x94017000ULL;
     if (p == __FES_MAC_QUEUES_START__) return 0x94018000ULL;
@@ -209,6 +209,7 @@ static uint64_t mac_table_word(uint32_t offset)
 
 static int fes_nano_pr_ste_word_lookup(unsigned offset, uint64_t *value);
 static int fes_nano_pr_scanout_ste_word_lookup(unsigned offset, uint64_t *value);
+static int fes_nano_pr_coherent_ste_word_lookup(unsigned offset, uint64_t *value);
 static uint64_t mac_window_word(unsigned offset)
 {
     if (offset >= 64U && offset < 128U && menu_mac.vmid) {
@@ -222,6 +223,10 @@ static uint64_t mac_window_word(unsigned offset)
     if (offset >= 832U && offset < 896U) {
         uint64_t pr_word = 0;
         if (fes_nano_pr_scanout_ste_word_lookup(offset - 832U, &pr_word)) return pr_word;
+    }
+    if (offset >= 896U && offset < 960U) {
+        uint64_t pr_word = 0;
+        if (fes_nano_pr_coherent_ste_word_lookup(offset - 896U, &pr_word)) return pr_word;
     }
     return mac_table_word(offset);
 }
@@ -625,6 +630,42 @@ static void test_pr_scanout_tables(void)
         assert(*phys_ptr(PR_SCANOUT_L1_BASE + off) == 0ULL);
 }
 
+static void test_pr_coherent_arena_ste14(void)
+{
+    init_tables_fixture();
+    memset(mock_pr_tables, 0, sizeof(mock_pr_tables));
+    mac_window.active = 0U;
+    /* Out-of-range, misaligned, and bad-span grants must be rejected. */
+    assert(fes_nano_pr_coherent_grant(0x80000000ULL, 256U << 10) != 0);
+    assert(fes_nano_pr_coherent_grant(0x85001000ULL, 256U << 10) != 0);
+    assert(fes_nano_pr_coherent_grant(0x85000000ULL, 128U << 10) != 0);
+    assert(fes_nano_pr_coherent_grant(0x85000000ULL, 3U << 20) != 0);
+    /* Valid 256 KiB naturally aligned grant inside [0x84000000, 0x94000000). */
+    const uint64_t base = 0x85040000ULL;
+    const uint64_t span = 256U << 10;
+    assert(fes_nano_pr_coherent_grant(base, span) == 0);
+    assert(pr_state.coherent_ste_live == 1U);
+    assert(*phys_ptr(NANO_MAC_TABLE_BASE + 896U) == 13ULL);
+    assert(*phys_ptr(NANO_MAC_TABLE_BASE + 896U + 16U) ==
+        nano_stage2_ste_word(2U, PR_COH_VMID, PR_COH_L1_BASE));
+    assert(*phys_ptr(NANO_MAC_TABLE_BASE + 896U + 24U) == PR_COH_L1_BASE);
+    /* Leaf descriptors must be Normal-WB (15<<2), SHCFG=ISH/preserve (3<<8), RW (3<<6), XN (3<<53). */
+    unsigned start_p = (unsigned)((base >> 12) & 511U);
+    assert(*phys_ptr(PR_COH_L3_BASE + 8U * start_p) == pr_stage2_coh_page(base));
+    assert((*phys_ptr(PR_COH_L3_BASE + 8U * start_p) & (15U << 2)) == (15U << 2));
+    assert(*phys_ptr(PR_COH_L3_BASE + 8U * (start_p + 63U)) == pr_stage2_coh_page(base + span - 4096U));
+    assert(*phys_ptr(PR_COH_L3_BASE + 8U * (start_p + 64U)) == 0ULL);
+    assert(*phys_ptr(PR_COH_L3_BASE + 8U * (start_p - 1U)) == 0ULL);
+    /* mac_window_word(896..959) exposes live STE[14]. */
+    assert(mac_window_word(896U) == 13ULL);
+    /* Scanout clear must auto-revoke STE[14] and zero PR_COH pages. */
+    fes_nano_pr_scanout_tables_clear();
+    assert(pr_state.coherent_ste_live == 0U);
+    assert(*phys_ptr(NANO_MAC_TABLE_BASE + 896U) == 1ULL);
+    for (uint32_t off = 0; off < PR_COH_TABLES_BYTES; off += 8U)
+        assert(*phys_ptr(PR_COH_L1_BASE + off) == 0ULL);
+}
+
 int main(void)
 {
     test_program_role_admission();
@@ -632,6 +673,7 @@ int main(void)
     test_pr_prepare_and_finish();
     test_pr_mac_window();
     test_pr_scanout_tables();
+    test_pr_coherent_arena_ste14();
     printf("PASS pr_shell_test\n");
     return 0;
 }

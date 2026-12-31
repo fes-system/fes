@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <sys/mman.h>
 #include <unistd.h>
 
 int main(int argc, char** argv)
@@ -232,6 +233,51 @@ int main(int argc, char** argv)
 		assert(res_b.exited && !res_b.forced_kill && res_b.exit_code == 0);
 	}
 
-	std::puts("appcore_host_test: all 14 cases passed");
+	// 15. Phase 4 Tier B coherent arena memfd mapping & atomic wakeup across parent/child.
+	{
+		constexpr std::size_t kCohBytes = 256u << 10;
+		const int coh_fd = CreateAppCoreMemfd("fes-coh-test", kCohBytes);
+		assert(coh_fd >= 0);
+		void* coh_map = mmap(nullptr, kCohBytes, PROT_READ | PROT_WRITE, MAP_SHARED, coh_fd, 0);
+		assert(coh_map != MAP_FAILED);
+		auto* coh32 = static_cast<std::uint32_t*>(coh_map);
+		std::memset(coh_map, 0, kCohBytes);
+
+		AppCoreHostProcess proc;
+		AppCoreHostStartOptions opts;
+		opts.coherent_bytes = kCohBytes;
+		opts.external_coherent_fd = coh_fd;
+		assert(proc.StartTestCase(AppCoreHostTestCase::coherent_arena_rw_and_wakeup, opts).ok());
+		assert(proc.WaitReady(1000));
+		__atomic_store_n(&coh32[0], 0xC04E0001u, __ATOMIC_RELEASE);
+		for (int i = 0; i < 400 && proc.control()->steps.load(std::memory_order_acquire) == 0u; ++i) {
+			usleep(500);
+		}
+		assert(proc.control()->steps.load(std::memory_order_acquire) == 1u);
+		assert(proc.control()->test_out0.load(std::memory_order_relaxed) == 0xC04E0001u);
+		assert(proc.control()->test_out1.load(std::memory_order_relaxed) == kCohBytes);
+		assert(__atomic_load_n(&coh32[1], __ATOMIC_ACQUIRE) == 0xA5A55A5Au);
+		const auto res = proc.Stop(100);
+		assert(res.exited && !res.forced_kill && res.exit_code == 0);
+		munmap(coh_map, kCohBytes);
+		close(coh_fd);
+	}
+
+	// 16. Phase 4 seccomp rejects mprotect(PROT_EXEC) on coherent arena mapping.
+	{
+		constexpr std::size_t kCohBytes = 256u << 10;
+		const int coh_fd = CreateAppCoreMemfd("fes-coh-seccomp", kCohBytes);
+		assert(coh_fd >= 0);
+		AppCoreHostProcess proc;
+		AppCoreHostStartOptions opts;
+		opts.coherent_bytes = kCohBytes;
+		opts.external_coherent_fd = coh_fd;
+		assert(proc.StartTestCase(AppCoreHostTestCase::coherent_arena_mprotect_exec_seccomp, opts).ok());
+		const auto res = proc.WaitExit(1000);
+		assert(res.exited && res.killed_by_seccomp);
+		close(coh_fd);
+	}
+
+	std::puts("appcore_host_test: all 16 cases passed");
 	return 0;
 }

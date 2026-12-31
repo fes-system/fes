@@ -5,13 +5,16 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	stdimage "image"
 	"sync"
 	"time"
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/coherentarena"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	ec "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
@@ -390,6 +393,75 @@ func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiC
 		if ws := desc.CPU.FPGACoupling.HPSWindowSlice; ws != nil {
 			topo.HPSWindowOffset = uint64(ws.Offset)
 			topo.HPSWindowBytes = uint64(ws.Bytes)
+		}
+		if desc.CPU.FPGACoupling.CoherentBytes > 0 {
+			topo.CoherentBytes = uint64(desc.CPU.FPGACoupling.CoherentBytes)
+			if p.loader != nil && p.loader.boot != nil {
+				if cpu, ok := p.loader.boot.cpu.(CPUTransport); ok {
+					base := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25CoherentArenaPeripheralOffset)
+					gen := uint64(1)
+					if view := sViewFromService(p); view.Generation > 0 {
+						gen = view.Generation
+					}
+					var active *coherentarena.Arena
+					invokeCoherentGrant := func(pa uint64, span uint64) error {
+						var owner, bridgeGen uint64
+						switch {
+						case p.prShellOpenedKnown:
+							owner = p.prShellOpened.Owner
+							bridgeGen = p.prShellOpened.Generation
+						case p.computer != nil && p.computer.port != nil &&
+							p.computer.port.want.Owner != 0 && p.computer.port.want.Generation != 0:
+							owner = p.computer.port.want.Owner
+							bridgeGen = p.computer.port.want.Generation
+						default:
+							return nil
+						}
+						op := (pa << 32) | ((span >> 12) << 16) | uint64(ec.FesEmbeddedBridgeCoherentArena)
+						res, err := cpu.Invoke([7]uint64{
+							uint64(ec.FesEmbeddedBridgeCall),
+							op,
+							owner,
+							uint64(ec.FesEmbeddedBridgeCookie),
+							bridgeGen,
+							0,
+							0,
+						})
+						if err != nil {
+							return err
+						}
+						if res[0] != 0 || (res[1]>>32) != uint64(ec.FesEmbeddedBridgeCoherentTag) {
+							return fmt.Errorf("coherent arena EL3 STE[14] grant failed (status=%d tag=%#x)", res[0], res[1]>>32)
+						}
+						return nil
+					}
+					topo.OnCoherentGrant = func(pa uintptr, bytes uint64) error {
+						if err := invokeCoherentGrant(uint64(pa), bytes); err != nil {
+							return err
+						}
+						a, err := coherentarena.Open(coherentArenaCPUIO{cpu: cpu, base: base}, coherentarena.GrantConfig{
+							Base:       uint64(pa),
+							Span:       bytes,
+							Generation: gen,
+						})
+						if err != nil {
+							_ = invokeCoherentGrant(0, 0)
+							return err
+						}
+						active = a
+						return nil
+					}
+					topo.OnCoherentRelease = func() error {
+						var closeErr error
+						if active != nil {
+							closeErr = active.ReleaseAfterQuiesce(context.Background())
+							active = nil
+						}
+						revokeErr := invokeCoherentGrant(0, 0)
+						return errors.Join(closeErr, revokeErr)
+					}
+				}
+			}
 		}
 	}
 	sess, err := p.workerPool.AcquireSlotSession(topo)
@@ -795,6 +867,23 @@ func (io scanoutCPUIO) Read32(offset uint32) (uint32, error) {
 
 func (io scanoutCPUIO) Write32(offset, value uint32) error {
 	return io.cpu.WritePhysical32(io.base+uint64(offset), value)
+}
+
+type coherentArenaCPUIO struct {
+	cpu  CPUTransport
+	base uint64
+}
+
+func (io coherentArenaCPUIO) Read32(offset uint32) uint32 {
+	v, err := io.cpu.ReadPhysical32(io.base + uint64(offset))
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func (io coherentArenaCPUIO) Write32(offset, value uint32) {
+	_ = io.cpu.WritePhysical32(io.base+uint64(offset), value)
 }
 
 type de25CpuHdmiBackend struct {

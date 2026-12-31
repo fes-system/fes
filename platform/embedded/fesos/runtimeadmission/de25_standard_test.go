@@ -852,4 +852,31 @@ func TestDE25Format6CPUOverridesAdmission(t *testing.T) {
 	if _, _, err := corepackage.BuildFormat6Archive(invalid, payload); err == nil {
 		t.Fatalf("expected BuildFormat6Archive to reject hdmi_helper without hdmi_scanout")
 	}
+
+	// Tier B coherent_bytes requires fes.fabric.de25-coherent-arena 1.0.
+	cohNoIface := valid
+	cohNoIface.Format = 6
+	cohNoIface.CPU = &corepackage.CPUDeclaration{
+		ABI: corepackage.AppCoreABI,
+		Slots: &corepackage.CPUSlotsDeclaration{
+			Perf0: &corepackage.CPUSlotDescriptor{Mode: corepackage.CPUSlotModeExclusive, Routine: "custom:coh_main"},
+		},
+		Binary: &corepackage.CPUBinaryDeclaration{
+			File:         "appcore.elf",
+			SHA256:       strings.Repeat("d", 64),
+			Size:         4096,
+			ScratchBytes: 64 << 10,
+			SharedBytes:  64 << 10,
+		},
+		FPGACoupling: &corepackage.CPUFPGACoupling{CoherentBytes: 256 << 10},
+	}
+	if got := ErrorCode(CheckDE25CoreV2Contract(cohNoIface)); got != "invalid_package" {
+		t.Fatalf("CheckDE25CoreV2Contract(coherent without interface)=%q, want invalid_package", got)
+	}
+	cohWithIface := cohNoIface
+	cohWithIface.Interfaces = append(append([]corepackage.Interface(nil), valid.Interfaces...),
+		corepackage.Interface{ID: DE25CoherentArenaInterfaceID, Major: 1, Minor: 0, Required: true})
+	if err := CheckDE25CoreV2Contract(cohWithIface); err != nil {
+		t.Fatalf("CheckDE25CoreV2Contract(coherent with interface): %v", err)
+	}
 }

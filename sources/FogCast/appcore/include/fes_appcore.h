@@ -177,6 +177,59 @@ static inline void fes_jit_publish_range(const fes_routine_ctx_t *ctx,
 #endif
 }
 
+/*
+ * Tier B coherent doorbell helpers (ADR 0020 Phase 4).
+ *
+ * On AArch64, LDAXR arms the global exclusive monitor on the 64-byte cache
+ * line inside ctx->coherent_mem. A coherent ACE5-Lite WriteUnique /
+ * WriteLineUnique snoop from the FPGA clears that monitor and generates an
+ * event that wakes WFE (~35 ns typical) without polling MMIO or flushing cache.
+ */
+static inline uint32_t fes_coherent_arm_monitor32(const volatile uint32_t *word) {
+#if defined(__aarch64__)
+    uint32_t cur;
+    __asm__ volatile("ldaxr %w0, [%1]" : "=&r"(cur) : "r"(word) : "memory");
+    return cur;
+#else
+    return __atomic_load_n(word, __ATOMIC_ACQUIRE);
+#endif
+}
+
+static inline uint32_t fes_coherent_wait_change32(const volatile uint32_t *word,
+                                                  uint32_t expected_old,
+                                                  const volatile uint32_t *stop_req) {
+#if defined(__aarch64__)
+    uint32_t cur;
+    __asm__ volatile("sevl" ::: "memory");
+    for (;;) {
+        __asm__ volatile("wfe" ::: "memory");
+        if (stop_req && __atomic_load_n(stop_req, __ATOMIC_ACQUIRE) != 0u) {
+            __asm__ volatile("clrex" ::: "memory");
+            return expected_old;
+        }
+        __asm__ volatile("ldaxr %w0, [%1]" : "=&r"(cur) : "r"(word) : "memory");
+        if (cur != expected_old) {
+            __asm__ volatile("clrex" ::: "memory");
+            return cur;
+        }
+    }
+#else
+    for (;;) {
+        if (stop_req && __atomic_load_n(stop_req, __ATOMIC_ACQUIRE) != 0u) {
+            return expected_old;
+        }
+        uint32_t cur = __atomic_load_n(word, __ATOMIC_ACQUIRE);
+        if (cur != expected_old) {
+            return cur;
+        }
+#if defined(FES_APPCORE_COSIM_WAIT_HOOK)
+        extern void FES_APPCORE_COSIM_WAIT_HOOK(void);
+        FES_APPCORE_COSIM_WAIT_HOOK();
+#endif
+    }
+#endif
+}
+
 #if defined(__cplusplus)
 #define FES_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
@@ -192,10 +245,13 @@ FES_STATIC_ASSERT(offsetof(fes_input_snapshot_t, kbd_hid) == 0x58u, "kbd_hid off
 FES_STATIC_ASSERT(sizeof(fes_media_req_t) == 32u, "fes_media_req_t size");
 FES_STATIC_ASSERT(sizeof(fes_media_resp_t) == 16u, "fes_media_resp_t size");
 FES_STATIC_ASSERT(sizeof(fes_media_ring_t) == 0x400u, "fes_media_ring_t size");
+#if defined(__aarch64__) || defined(__LP64__) || defined(_LP64)
 FES_STATIC_ASSERT(sizeof(fes_routine_vtable_t) == 48u, "fes_routine_vtable_t size");
 FES_STATIC_ASSERT(sizeof(fes_appcore_export_t) == 16u, "fes_appcore_export_t size");
 FES_STATIC_ASSERT(sizeof(fes_host_api_v1_t) == 64u, "fes_host_api_v1_t size");
 FES_STATIC_ASSERT(sizeof(fes_routine_ctx_t) == 200u, "fes_routine_ctx_t size");
+FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, coherent_mem) == 0x48u, "coherent_mem offset");
+FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, coherent_bytes) == 0x50u, "coherent_bytes offset");
 FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, jit_rw) == 0x58u, "jit_rw offset");
 FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, jit_rx) == 0x60u, "jit_rx offset");
 FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, jit_bytes) == 0x68u, "jit_bytes offset");
@@ -204,6 +260,7 @@ FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, scanout_slots) == 0x90u, "scanout_
 FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, capture_slots) == 0xa0u, "capture_slots offset");
 FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, raster_beacon) == 0xb8u, "raster_beacon offset");
 FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, host) == 0xc0u, "host offset");
+#endif
 
 #ifdef __cplusplus
 }

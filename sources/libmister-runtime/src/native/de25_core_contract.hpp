@@ -123,6 +123,7 @@ struct De25MachineInterface {
 	bool window;
 };
 constexpr const char* kDe25HpsWindowInterfaceID = "fes.fabric.de25-hps-window";
+constexpr const char* kDe25CoherentArenaInterfaceID = "fes.fabric.de25-coherent-arena";
 constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3";
 constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
 // The fes.media.pc-floppy drives hold Amiga disks (ADF images) and no PC ones.
@@ -603,6 +604,8 @@ inline Error CheckDe25CoreV2Contract(const CoreDescriptor& descriptor)
 		} else if (iface.id == kDe25HpsWindowInterfaceID) {
 			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-hps-window must be required 1.0", "compatibility"};
 			hps_window = true;
+		} else if (iface.id == kDe25CoherentArenaInterfaceID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-coherent-arena must be required 1.0", "compatibility"};
 		} else if (iface.id == kDe25RawCaptureInterfaceID) {
 			if (iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-native capture must be optional 1.0", "compatibility"};
 		} else if (iface.required) {

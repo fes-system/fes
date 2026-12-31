@@ -84,6 +84,12 @@ CSR_OFFSETS = {
     'fes_pr_bridge_win_ctrl': '0x10400',
 }
 
+COHERENT_ARENA_CSR_OFFSETS = {
+    **CSR_OFFSETS,
+    'fes_coherent_arena': '0x10800',
+    'fes_appcore_mmio': '0x20000',
+}
+
 # Personas whose staging runs locked Yosys from FES_TOOLCHAIN_CACHE_ROOT.
 TOOLCHAIN_CACHE_PERSONAS = frozenset(('486sx', 'pc286'))
 
@@ -612,7 +618,7 @@ def verify_bundle(bundle: Path, *, verify_keys=None, require_signature: bool = F
             or manifest.get('contract') != CONTRACT
             or manifest.get('device') != DEVICE
             or manifest.get('programming_profile') != PROGRAMMING_PROFILE
-            or manifest.get('csr_offsets') != CSR_OFFSETS
+            or manifest.get('csr_offsets') not in (CSR_OFFSETS, COHERENT_ARENA_CSR_OFFSETS)
             or manifest.get('interface_sha256') != interface_sha256()
             or manifest.get('clock_reset_sha256') != clock_reset_sha256()):
         raise BuildError('HDMI+PR bundle header or contract metadata differs')

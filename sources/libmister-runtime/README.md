@@ -804,8 +804,16 @@ using `memfd` arenas, strict `W^X` mappings, `PR_SET_NO_NEW_PRIVS` +
 `step()` fuse, a `5 ms` `SIGKILL` force-park, and a `0x400`-byte SPSC
 `MediaRing`. Host tests (`core_package_test`, `appcore_host_test`) verify
 3-member admission, `seccomp` `SIGSYS` kill on forbidden `openat`, `SIGSEGV`
-containment, `2 ms` fuse recovery, `5 ms` `SIGKILL`, and `MediaRing`
-round-trip without changing `image/`.
+containment, `2 ms` fuse recovery, `5 ms` `SIGKILL`, and `MediaRing` round-trip. Phase 4
+adds the Tier B L3-coherent FPGA↔CPU arena (`fes.fabric.de25-coherent-arena`
+1.0, SMMU StreamID `14`, LWH2F `0x10800`, `256 KiB..2 MiB` power-of-two
+naturally aligned Normal-WB ISH arena): `src/native/linux/coherent_arena_driver.{hpp,cpp}`
+loads `share/fes-de25-coherent/fes_de25_coherent.ko` (`/dev/fes-de25-coherent`,
+built by `image/scripts/build-fes-de25-coherent.sh` and staged by
+`scripts/kit_software.py --board de25-nano`), allocates a bounded grant FD
+(`VM_MAYEXEC` cleared, no DT overlay needed), and passes it to the isolated
+`appcore-host` worker via `external_coherent_fd` (covered by
+`coherent_arena_driver_test` and `appcore_host_test` cases 17 & 18).
 
 For `pc386` packages declaring `fes.pc386.machine` `1.0`, `TsfMpu401Sink`
 (backed by vendored MIT-licensed TinySoundFont in `third_party/tinysoundfont/`)

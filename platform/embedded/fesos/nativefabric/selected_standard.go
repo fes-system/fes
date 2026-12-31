@@ -514,12 +514,20 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		ProgrammingProfile: d.Target.ProgrammingProfile,
 		ProgrammedSHA256:   r.CoreSHA256,
 	}
+	hasCoherentArena := false
+	for _, iface := range d.Interfaces {
+		if iface.ID == runtimeadmission.DE25CoherentArenaInterfaceID && iface.Required && iface.Major == 1 && iface.Minor == 0 {
+			hasCoherentArena = true
+			break
+		}
+	}
 	p := &selectedProgram{
 		role:             programRoleStandard,
 		standardCore:     true,
 		standardScanout:  l.de25StandardScanout,
 		misterShell:      !dreamcast && !isCoreV2,
 		coreV2:           isCoreV2,
+		coherentArena:    hasCoherentArena,
 		dreamcast:        dreamcast,
 		hasHPSWindow:     hasWindow,
 		loader:           l,
