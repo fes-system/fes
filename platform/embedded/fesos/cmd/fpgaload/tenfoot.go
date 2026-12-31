@@ -24,17 +24,17 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/fesos/bootconfig"
 	"github.com/fes-system/fes/platform/embedded/fesos/bt/l2cap"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/contentpage"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/gic"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
@@ -45,6 +45,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	"github.com/fes-system/fes/platform/embedded/fesos/usbstorage"
+	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
 	fogcastcp "github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -252,6 +253,12 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 				fmt.Printf("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=%d workers=%d a76=%d duration_us=%d\n",
 					selfRes.CasesPassed, selfRes.OnlineWorkers, selfRes.CortexA76Count, selfRes.DurationUS)
 			}
+			if acRes, acErr := smp.SelfTestAppCoreOnHardware(workerPool, activeGIC); acErr != nil {
+				fmt.Printf("FES_NATIVE_APPCORE_SELFTEST status=fail err=%v\n", acErr)
+			} else {
+				fmt.Printf("FES_NATIVE_APPCORE_SELFTEST status=pass cases=%d duration_us=%d\n",
+					acRes.CasesPassed, acRes.DurationUS)
+			}
 			bandConverter = workerPool
 			shutdownWorkers = sync.OnceFunc(func() {
 				if shutdownErr := workerPool.Shutdown(); shutdownErr != nil {
@@ -264,7 +271,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		c64Package, c64Receipt := de25nano.C64NetworkScope()
 		emitter := newProgramMenuEmitter(uartIRQ, expectedVerifyMenuArena == "1")
 		programService, err = nativefabric.NewProgramServiceWithMenu(load, loader, store, de25nano.ReserveConfiguration, limits,
-			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, WorkerPool: workerPool, BandConverter: bandConverter, SkipArenaReadback: expectedVerifyMenuArena != "1",
+			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, WorkerPool: workerPool, GIC: activeGIC, BandConverter: bandConverter, SkipArenaReadback: expectedVerifyMenuArena != "1",
 				Observe: emitter.Observe,
 				Limits: scanout.MenuLimits{PublicationTimeout: 4 * time.Second,
 					ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 512, Now: time.Now, Yield: func() { serial.DrainTX(); time.Sleep(200 * time.Microsecond) }}}})
@@ -393,7 +400,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	defer stopWatchdog()
 	if firmwarePRSession != nil && wdtSup != nil {
-		firmwarePRSession.SetFirmwareWatchdogKick(wdtSup.KickNow)
+		firmwarePRSession.SetFirmwareWatchdogKick(func() error {
+			if err := wdtSup.KickNow(); err != nil {
+				if errors.Is(err, wdt.ErrNotRunning) {
+					return prshell.ErrWatchdogNotRunning
+				}
+				return err
+			}
+			return nil
+		})
 	}
 	if programService != nil && wdtSup != nil {
 		programService.SetWatchdogKick(wdtSup.KickNow)
@@ -531,9 +546,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		nativeProgramBackend.SetStorageHandler(programStorageCtrl)
 	}
 	stopContentPage := func() {}
+	if cpStorage != nil {
+		_, _ = cpStorage.InstalledDescriptors(context.Background())
+		cpStorage.OnBIOSUpdated(context.Background())
+	}
 	if iface != nil && cpStorage != nil {
 		cpSrv, cpErr := contentpage.NewServer(context.Background(), contentpage.Config{
 			Storage: cpStorage,
+			BIOS:    cpStorage,
 		})
 		if cpErr != nil {
 			fmt.Printf("FES_NATIVE_CONTENT_PAGE_WARN err=%q\n", cpErr)

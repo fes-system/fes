@@ -264,7 +264,7 @@ func TestSetupSystemsStepInstallsFromTheCatalog(t *testing.T) {
 	assertSetupTextClearOfButtons(t, snap)
 	writeHomeScreenshot(t, snap, "setup-systems")
 	app.HandleCommand(CmdSelect, time.Now())
-	// The room shows Carry on before the asynchronous installs reach the service.
+	// The screen changes before the installs are queued.
 	waitFor(t, app, "Installing", func(s Snapshot) bool {
 		svc.mu.Lock()
 		defer svc.mu.Unlock()

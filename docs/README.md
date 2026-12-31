@@ -27,7 +27,7 @@ The product README is [../README.md](../README.md). Accepted decisions live in
 | See which cores exist, their ABI, interfaces and standing | [Core status](core-status.md) |
 | See which boards and toolchains each core supports, and its support tier | [Core support matrix](support-matrix.md) |
 | Choose or change a DE25 core's clocks | [PLL rules](../sources/misteross/cores/fes-common/rtl/clock/README.md#pll-rules-for-de25-cores) |
-| Port a MiSTer core to the DE25 MiSTer shell | [MiSTer ports](mister-ports.md), pins in [config/cores.toml](../config/cores.toml) |
+| Port a MiSTer core to the DE25 MiSTer shell | [MiSTer ports](mister-ports.md), pins in [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) |
 | Build a native core family from its own repository | [Native core repositories](native-core-repos.md) ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | Install playable cores, firmware and disks from the catalog | [Catalog and first-run](catalog-and-first-run.md), [Core packages](core-packages.md), [kit core library](kit-core-library.md), [catalog design](design/core-catalog-and-game-ui.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md) |
 | Build, provision or verify a flashable disk or appliance release | [Kit provisioning](ops/kit-provisioning.md), [Bootable media](bootable-media.md), [appliance releases](appliance-releases.md) |
@@ -102,6 +102,7 @@ Use these when the start-here page names the job and you need the steps.
 | See the project licence, third-party notices and what shipped artifacts still lack | [Licensing and third-party notices](licensing/README.md) |
 | Design or implement the FES user experience | [FES UX design](ux/README.md), [native references and Library target](ux/references/README.md), [concepts](ux/concepts/README.md), [acceptance](ux/acceptance.md) |
 | See who may drive a running session's input | [Session input rules](design/session-input-rules.md) |
+| Allocate DE25 App Cores (`eff0`/`perf0`/`perf1`), bundle `appcore.elf`, opt-in dynarec, or couple hybrid CPU↔FPGA routines | [DE25 App Cores & Hybrid Execution](design/de25-appcore-hybrid.md), [ADR 0020](adr/0020-de25-appcore-hybrid-execution.md) |
 | Read how native cores will keep game saves on the DE25 (proposal) | [Save memory](design/save-memory.md) |
 | Plan core catalog, MiSTer RBF distribution, themes/rooms and game-core UI | [Core catalog and game UI](design/core-catalog-and-game-ui.md) |
 | Use the DE25-Nano board SDRAM | [DE25 board SDRAM](de25-sdram.md) |

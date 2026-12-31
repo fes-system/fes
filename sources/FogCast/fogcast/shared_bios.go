@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,7 +11,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -23,11 +24,13 @@ import (
 // games are in.
 
 // biosAlso are systems whose BIOS files people keep in another system's
-// folder: the Mega CD and the 32X are add-ons of the Mega Drive.
+// folder: the Mega CD and the 32X are add-ons of the Mega Drive, and the CD32
+// is an Amiga.
 var biosAlso = map[protocol.System][]protocol.System{
-	protocol.MegaCDPlatform:  {protocol.SystemMegaDrive},
-	protocol.Sega32XPlatform: {protocol.MegaCDPlatform, protocol.SystemMegaDrive},
-	protocol.PceCDPlatform:   {protocol.SystemPCE},
+	protocol.AmigaCD32Platform: {amigaSystem},
+	protocol.MegaCDPlatform:    {protocol.SystemMegaDrive},
+	protocol.Sega32XPlatform:   {protocol.MegaCDPlatform, protocol.SystemMegaDrive},
+	protocol.PceCDPlatform:     {protocol.SystemPCE},
 }
 
 // biosPlaces is where BIOS files can be: roots are games folders, whose own
@@ -57,6 +60,9 @@ type biosIndex struct {
 const (
 	sharedBIOSMaxAge = 30 * time.Second
 	sharedBIOSWait   = 5 * time.Second
+	// sharedBIOSLaunchWait is how long after the read began a game that found
+	// no firmware waits for it before the player is asked for a file.
+	sharedBIOSLaunchWait = 30 * time.Second
 )
 
 // shareBIOSCache keeps the BIOS folders on network shares, read in the
@@ -174,13 +180,19 @@ func (p biosPlaces) read(sizes bool) biosIndex {
 	for _, dir := range index.shared {
 		keepShareListing(dir)
 	}
-	for _, folders := range index.folders {
+	for system, folders := range index.folders {
+		if system == protocol.ArcadePlatform {
+			continue // hundreds of MAME zips, looked up by name at launch
+		}
 		for _, dir := range folders {
 			keepShareListing(dir)
 		}
 	}
 	if sizes {
 		for system, folders := range index.folders {
+			if system == protocol.ArcadePlatform {
+				continue
+			}
 			for _, dir := range folders {
 				index.sizes[system] = append(index.sizes[system], biosFileSizes(system, dir)...)
 			}
@@ -271,7 +283,7 @@ func biosFileSizes(system protocol.System, dir string) []int64 {
 	for _, file := range listBIOSDir(dir) {
 		out = append(out, file.size)
 	}
-	if system == amigaSystem {
+	if system == amigaSystem || system == protocol.AmigaCD32Platform {
 		// Kickstarts also count when they are zipped or stored twice.
 		for _, rom := range amigaROMs(dir) {
 			if knownAmigaROM(rom.sum) {
@@ -330,6 +342,27 @@ func (s *Service) shareBIOS(far biosPlaces, fresh bool) biosIndex {
 	}
 }
 
+// awaitShareBIOS waits for the read of the shares' BIOS folders that a caller
+// of SystemBIOSFolders gave up on, and reports whether looking again can find
+// more. A big BIOS folder on a slow share, or one that a scan reads too, takes
+// longer than sharedBIOSWait.
+func (s *Service) awaitShareBIOS(ctx context.Context) bool {
+	c := &s.shareBIOSFolders
+	c.mu.Lock()
+	reading, began, read := c.reading, c.began, !c.at.IsZero()
+	c.mu.Unlock()
+	if reading == nil {
+		return read // it may have ended just after the caller gave up
+	}
+	select {
+	case <-reading:
+		return true
+	case <-ctx.Done():
+	case <-time.After(sharedBIOSLaunchWait - time.Since(began)):
+	}
+	return false
+}
+
 // SystemBIOSFolders are the folders that hold system's BIOS files: those on
 // the card and USB drives first, then those on network shares; in each, the
 // BIOS folders of the system's games folders before the shared ones.
@@ -362,9 +395,18 @@ func (s *Service) sharedBIOSRoots() []string {
 // "Ready" rather than "needs your firmware" when the file is already there.
 func (s *Service) SystemBIOSFileSizes() map[protocol.System][]int64 {
 	near, far := s.biosPlaces()
-	out := near.read(true).sizes
-	for system, sizes := range s.shareBIOS(far, false).sizes {
+	card, shares := near.read(true), s.shareBIOS(far, false)
+	out := card.sizes
+	for system, sizes := range shares.sizes {
 		out[system] = append(out[system], sizes...)
+	}
+	// A CD32's two ROMs count as one, also when they lie in different folders.
+	var cd32 []string
+	for _, index := range []biosIndex{card, shares} {
+		cd32 = append(append(cd32, index.folders[protocol.AmigaCD32Platform]...), index.folders[amigaSystem]...)
+	}
+	if len(amigaFirmware([]string{firmwareCD32}, cd32, amigaCD32FirmwareBytes)) > 0 {
+		out[protocol.AmigaCD32Platform] = append(out[protocol.AmigaCD32Platform], amigaCD32FirmwareBytes)
 	}
 	for system := range out {
 		slices.Sort(out[system])

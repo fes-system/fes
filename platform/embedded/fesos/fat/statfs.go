@@ -32,6 +32,15 @@ type FSStats struct {
 	FSInfoNextHint    uint32
 }
 
+// FreeSpaceBytes returns the free byte count on the volume (satisfies prshell.FreeSpaceProvider).
+func (v *Volume) FreeSpaceBytes(ctx context.Context) (uint64, error) {
+	st, err := v.StatFS(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return st.FreeBytes, nil
+}
+
 // StatFS scans the active FAT and root directory to compute exact volume usage,
 // dirty-volume state, FSInfo hints, and volume label without mutating media.
 func (v *Volume) StatFS(ctx context.Context) (FSStats, error) {

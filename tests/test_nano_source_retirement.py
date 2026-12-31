@@ -510,3 +510,20 @@ class SourceRetirementTests(unittest.TestCase):
         slow_clock = self.run_model("retire_cost_test", joined=True, arguments=(0, 100000))
         self.assertFalse(slow_clock["retired"])
         self.cost_observations = {"read_cost_cases": rows, "slow_clock": slow_clock}
+
+    def test_pr_shell_unit_harness(self):
+        binary = self.output / "pr_shell_test"
+        sources = [FIXTURE / "pr_shell_test.c", FW / "nano_program.c", FW / "nano_fabric_stop.c", FW / "nano_probe_stop.c"]
+        command = [
+            shutil.which("cc") or "cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
+            "-Wno-unused-function", "-Wno-unused-variable", "-Wno-sign-compare",
+            "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+            "-DFES_NANO_PR_SHELL=1",
+            "-I" + str(FW), "-I" + str(FW / "tests"),
+            *[str(p) for p in sources], "-o", str(binary),
+        ]
+        compiled = subprocess.run(command, timeout=90, capture_output=True, text=True)
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
+        result = subprocess.run([str(binary)], timeout=60, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PASS pr_shell_test", result.stdout)

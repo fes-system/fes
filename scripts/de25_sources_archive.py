@@ -6,7 +6,8 @@
 DIR of --factory is a `build.py managed-factory` output. The archive holds the
 sources and licence texts of every Buildroot package and of the compiler, the
 Linux, U-Boot and Trusted Firmware-A sources, the sources of the free firmware
-in the kit software, and FES at every commit the image's own programs came from.
+in the kit software, and FES at every commit the image's own programs came from,
+also the FPGA design in the boot flash contents that an image can install.
 It downloads what the caches lack. It uploads nothing.
 """
 import argparse
@@ -178,6 +179,10 @@ def fes_revisions(factory):
     if build.get('repository', '').removesuffix('.git') != FES:
         raise ValueError('the Menu core was not built from ' + FES)
     add(build.get('revision'), 'Menu core')
+    inputs = json.loads((factory / 'base-inputs.json').read_text())
+    if 'flash_setup' in inputs or (factory / 'flash-setup').exists():
+        bundle = json.loads((factory / 'flash-setup/bundle.json').read_text())
+        add(bundle.get('design_fes_revision'), 'boot flash contents')
     return found
 
 

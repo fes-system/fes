@@ -346,7 +346,11 @@ The card says which models' firmware is built in, with the licence name and
 notice, or which file each other model needs and that it is chosen in
 **Set up system**. **Y** opens the licence page (licence, notice, origin,
 source and the full licence text) when anything is built in, or system setup
-when nothing is. Guided setup preselects the bundled image for a firmware ROM
+when nothing is. The d-pad moves over the card's buttons, **A** presses the
+one in focus, and each can be clicked. On an FES the card also has **Add a
+file** when a model takes a file of the player's: they pick a file, plain or
+zipped, and FES copies it into the system's BIOS folder on the card, where a
+launch finds it. Guided setup preselects the bundled image for a firmware ROM
 and shows it as *built in*.
 
 On an FES, a core that lacks only firmware the host supplies needs no setup:
@@ -368,8 +372,15 @@ the empty ID as no saved choice and can select a user ROM; newer clients use
 the separate digest for compare-and-swap. A real saved selection remains in
 `media_id`.
 
-Settings › Firmware lists each v1 family as Built in or Needs your files
-and opens the family's card. Home family tiles route into each family's
+Settings › Firmware lists each v1 family as Built in, Ready (a file of the
+player's own is in a BIOS folder; for the Amigas, one that starts that model)
+or Needs your files, and opens the family's card. An installed package says
+whether it takes a file; the catalog's file for the core counts only while no
+model is installed, the installed cores can't be read, or the package doesn't
+tell. A package with its firmware in the bitstream reads Built in. The systems whose BIOS the host reads by itself (Neo Geo, N64,
+PlayStation and so on) have a row and a card too, which shows each file as
+found or missing and adds one the same way. While network folders are still
+being read the card says so instead of calling a file missing. Home family tiles route into each family's
 core screen, which also opens the first-use card on arrival and provides a
 **Firmware** button to reopen it. Returning an explicitly overridden title
 to the built-in image remains open.

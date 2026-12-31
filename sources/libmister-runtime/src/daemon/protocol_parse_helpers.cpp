@@ -315,9 +315,7 @@ Error ReadPartsComposition(const json::Value& root, const std::string& package_i
 	composition.layout = *layout;
 	const auto* selections = Find(*tuple, "parts");
 	const auto* size = Find(*tuple, "payload_size");
-	if ((composition.layout != "fes.coleco-video.parts/1" &&
-		 composition.layout != "fes.coleco-native-video.parts/1" &&
-		 composition.layout != "fes.atari-st-video.parts/1") || composition.package_id != package_id ||
+	if (composition.layout != "fes.atari-st-video.parts/1" || composition.package_id != package_id ||
 		!BoundedInteger(size, 40408, 32 * 1024 * 1024) || !selections ||
 		selections->type != json::Type::array || selections->array.size() != parts->array.size())
 		return Invalid("invalid parts layout, size or package binding");

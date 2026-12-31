@@ -335,12 +335,12 @@ func TestNativeRecordingPassesModelSourceClockToEncoder(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		sourceClock               string
-		clockNum, clockDen        uint64
-		nsNum, nsDen              uint64
+		sourceClock        string
+		clockNum, clockDen uint64
+		nsNum, nsDen       uint64
 	}{
 		{sourceClock: "de25-486dx", clockNum: 376_000_000, clockDen: 3, nsNum: 375, nsDen: 47},
-		{sourceClock: "de25-pcp5", clockNum: 9_400_000_000, clockDen: 129, nsNum: 645, nsDen: 47},
+		{sourceClock: "de25-pcp5", clockNum: 9_400_000_000, clockDen: 123, nsNum: 615, nsDen: 47},
 	} {
 		t.Run(tc.sourceClock, func(t *testing.T) {
 			dir := t.TempDir()

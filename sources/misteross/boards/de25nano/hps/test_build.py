@@ -681,6 +681,12 @@ class HpsBuildTests(unittest.TestCase):
         adapter = "hps_subsys/ip/hps_subsys/f2sdram_adapter.ip"
         window["allowed_hps_parameter_changes"][adapter] = {"DATA_WIDTH": {"before": "256", "after": "128"}}
         self.assertEqual(BUILD.reviewed_hps_parameter_changes(window), window["allowed_hps_parameter_changes"])
+        coh = copy.deepcopy(window)
+        coh["scanout"]["linux_dma"] = {"coherent_arena": True}
+        coh["allowed_hps_parameter_changes"][HPS].pop("f2s_data_width")
+        coh["allowed_hps_parameter_changes"][HPS]["f2s_SMMU"] = {"before": "false", "after": "true"}
+        coh["allowed_hps_parameter_changes"][HPS]["f2s_address_width"] = {"before": "40", "after": "32"}
+        self.assertEqual(BUILD.reviewed_hps_parameter_changes(coh), coh["allowed_hps_parameter_changes"])
         cases = []
         for key, value in (("managed_fabric", "managed-scanout-initiators-v3"),
                            ("build_identity_scheme", "diagnostic-source-profile"),

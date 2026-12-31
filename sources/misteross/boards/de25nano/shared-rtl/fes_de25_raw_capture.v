@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Generic DE25 raw-frame FVI1 (INDEX8 + palette) DDR capture writer.
+// Trailer word 1 is {HEIGHT_16, WIDTH_16}. Progressive widths and heights fit
+// in 10 bits, so bits 10 and 11 stay zero (progressive, matching older readers).
 // Consumes 128-bit packed pixel beats (16 byte pixels per beat) per scanline in
 // `clk`, buffers active lines across a 2-line ping-pong buffer, splits Avalon
 // bursts at 4 KiB page boundaries, emits TRAILER+5 format, TRAILER+3 stripe

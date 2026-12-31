@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/fogcast"
-	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
+	"github.com/fes-system/fes/sources/software/zx81tapes"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 

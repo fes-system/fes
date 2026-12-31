@@ -144,7 +144,7 @@ func TestFramebufferMouseSendsOneVectorPerReadAndButtonState(t *testing.T) {
 func TestFramebufferMouseSurvivesDroppedEvents(t *testing.T) {
 	a, feed, ins, w := playingMouse(t)
 	// The left button is down by the time the launcher asks.
-	ins.mouseKeys = func(_ int, _ uintptr, bitmap []byte) (int, error) {
+	ins.heldKeys = func(_ int, _ uintptr, bitmap []byte) (int, error) {
 		bitmap[272/8] |= 1 << (272 % 8)
 		return len(bitmap), nil
 	}

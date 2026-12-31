@@ -279,6 +279,9 @@ type KitHostEntryIdentity struct {
 	ROMID         string
 	ROMMediaID    string
 	ROMSourceSize int64
+	// FolderDisc says that SourceGameID is a disc which the entry starts from
+	// its games folder.
+	FolderDisc bool
 }
 
 // CreateKitHostEntry atomically creates its provenance and optional ROM binding.
@@ -469,6 +472,11 @@ func (s *Store) createCoreEntry(ctx context.Context, title, coreID, packageID st
 		if _, err := tx.ExecContext(ctx, `INSERT INTO kit_host_entries(identity,game_id,source_game_id) VALUES (?,?,?)`, kit.Identity, gameID, kit.SourceGameID); err != nil {
 			return CoreEntry{}, err
 		}
+		if kit.FolderDisc {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_folder_discs(game_id,source_game_id) VALUES (?,?)`, gameID, kit.SourceGameID); err != nil {
+				return CoreEntry{}, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return CoreEntry{}, fmt.Errorf("commit core entry creation: %w", err)
@@ -619,13 +627,18 @@ func moveCoreEntryChoices(ctx context.Context, tx *sql.Tx, gameID, packageID str
 	if fitted != 0 {
 		return ErrCoreEntryConflict
 	}
+	// The row keeps its place: moving a title is no new choice (CoreFirmware).
+	var row sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT max(rowid) FROM core_entry_roms WHERE game_id = ?`, gameID).Scan(&row); err != nil {
+		return fmt.Errorf("read moved entry ROM: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM core_entry_roms WHERE game_id = ?`, gameID); err != nil {
 		return fmt.Errorf("clear moved entry ROM: %w", err)
 	}
 	if rom == nil {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_roms(game_id,package_id,rom_id,media_id,source_size) VALUES(?,?,?,?,?)`, gameID, packageID, rom.ROMID, rom.MediaID, rom.SourceSize); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO core_entry_roms(rowid,game_id,package_id,rom_id,media_id,source_size) VALUES(?,?,?,?,?,?)`, row, gameID, packageID, rom.ROMID, rom.MediaID, rom.SourceSize); err != nil {
 		return fmt.Errorf("carry moved entry ROM: %w", err)
 	}
 	return nil

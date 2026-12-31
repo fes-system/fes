@@ -96,15 +96,6 @@ func inspectROMInput(in ROMInput) (Inspection, []byte, []byte, romInputReceipt, 
 	return p.inspection, p.base, p.mapping, p.receipt, err
 }
 
-func romLinkedPartsLayout(layout string) bool {
-	switch layout {
-	case expansion.AtariStVideoLayout, expansion.ColecoNativeVideoLayout, expansion.ColecoVideoLayout:
-		return true
-	default:
-		return false
-	}
-}
-
 func prepareROMInput(ctx context.Context, in ROMInput) (preparedROMInput, error) {
 	if ctx == nil {
 		return preparedROMInput{}, errors.New("missing ROM input context")

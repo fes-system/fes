@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,18 +60,6 @@ type CpuHdmiController interface {
 	CpuHdmi(ctx context.Context, req protocol.CpuHdmiRequest, binding protocol.DevelopmentMediaBinding) (protocol.CpuHdmiStatus, *protocol.APIError)
 }
 
-// PartsDevelopmentController serves /v1/development/core/parts and
-// /v1/development/core/parts/inspect.
-type PartsDevelopmentController interface {
-	LoadPartsCore(ctx context.Context, size int64, r io.Reader) (protocol.Status, *protocol.APIError)
-	InspectPartsCore(ctx context.Context, size int64, r io.Reader) (protocol.PartsInspection, *protocol.APIError)
-}
-
-// LibraryPartsController serves /v1/library/core/parts.
-type LibraryPartsController interface {
-	LoadLibraryPartsCore(ctx context.Context, size int64, r io.Reader, packageID string) (protocol.Status, *protocol.APIError)
-}
-
 var devPackageIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type devHandler struct {
@@ -114,20 +103,19 @@ func newDevMux(
 	}
 	if dev != nil {
 		mux.Handle("POST /v1/development/core/inspect", h.authenticate(http.HandlerFunc(h.handleInspectCore)))
-		mux.Handle("POST /v1/development/core/parts/inspect", h.authenticate(http.HandlerFunc(h.handleInspectPartsCore)))
 		mux.Handle("POST /v1/library/core/data/inspect", h.authenticate(http.HandlerFunc(h.handleInspectCoreData)))
 		mux.Handle("POST /v1/library/media/record", h.authenticate(http.HandlerFunc(h.handleInspectMediaRecord)))
 		mux.Handle("POST /v1/library/media/records", h.authenticate(http.HandlerFunc(h.handleInspectMediaRecords)))
 		mux.Handle("POST /v1/library/media/record/export", h.authenticate(http.HandlerFunc(h.handleExportMediaRecord)))
 		mux.Handle("POST /v1/library/disk-images/probe", h.authenticate(http.HandlerFunc(h.handleDiskImageProbe)))
+		mux.Handle("POST /v1/library/disc-images/probe", h.authenticate(http.HandlerFunc(h.handleDiscImageProbe)))
 		mux.Handle("POST /v1/library/soundfonts/probe", h.authenticate(http.HandlerFunc(h.handleSoundFontProbe)))
 		if !readOnly {
 			mux.Handle("POST /v1/development/core", h.authenticate(http.HandlerFunc(h.handleLoadCore)))
-			mux.Handle("POST /v1/development/core/parts", h.authenticate(http.HandlerFunc(h.handleLoadPartsCore)))
 			mux.Handle("POST /v1/library/core/load", h.authenticate(http.HandlerFunc(h.handleLoadLibraryCore)))
-			mux.Handle("POST /v1/library/core/parts", h.authenticate(http.HandlerFunc(h.handleLoadLibraryPartsCore)))
 			mux.Handle("POST /v1/library/core/settings", h.authenticate(http.HandlerFunc(h.handleUpdateCoreSettings)))
 			mux.Handle("POST /v1/library/disk-images", h.authenticate(http.HandlerFunc(h.handleDiskImageStage)))
+			mux.Handle("POST /v1/library/disc-images", h.authenticate(http.HandlerFunc(h.handleDiscImageStage)))
 			mux.Handle("POST /v1/library/soundfonts", h.authenticate(http.HandlerFunc(h.handleSoundFontStage)))
 			mux.Handle("POST /v1/library/media/insert", h.authenticate(http.HandlerFunc(h.handleInsertLibraryMedia)))
 			mux.Handle("POST /v1/library/media/save", h.authenticate(http.HandlerFunc(h.handleSaveMedia)))
@@ -228,70 +216,6 @@ func (h *devHandler) handleLoadLibraryCore(w http.ResponseWriter, r *http.Reques
 	} else {
 		status, apiErr = h.dev.LoadLibraryCore(r.Context(), r.ContentLength, r.Body, ids[0])
 	}
-	if apiErr != nil {
-		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
-		return
-	}
-	writeJSON(w, http.StatusOK, status)
-}
-
-func (h *devHandler) handleInspectPartsCore(w http.ResponseWriter, r *http.Request) {
-	extendDevDeadlines(w, devUploadDeadline)
-	parts, ok := h.dev.(PartsDevelopmentController)
-	if !ok {
-		writeProtocolUnsupported(w)
-		return
-	}
-	if r.URL.RawQuery != "" || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
-		r.ContentLength < 1 || r.ContentLength > corepackage.MaxPartsArchiveSize || len(r.Header.Values(protocol.CorePackageIDHeader)) != 0 {
-		writeProtocolBadRequest(w, "developer parts require a bounded archive and no library context")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, corepackage.MaxPartsArchiveSize)
-	inspection, apiErr := parts.InspectPartsCore(r.Context(), r.ContentLength, r.Body)
-	if apiErr != nil {
-		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
-		return
-	}
-	writeJSON(w, http.StatusOK, inspection)
-}
-
-func (h *devHandler) handleLoadPartsCore(w http.ResponseWriter, r *http.Request) {
-	extendDevDeadlines(w, devUploadDeadline)
-	parts, ok := h.dev.(PartsDevelopmentController)
-	if !ok {
-		writeProtocolUnsupported(w)
-		return
-	}
-	if r.URL.RawQuery != "" || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
-		r.ContentLength < 1 || r.ContentLength > corepackage.MaxPartsArchiveSize || len(r.Header.Values(protocol.CorePackageIDHeader)) != 0 {
-		writeProtocolBadRequest(w, "developer parts require a bounded archive and no library context")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, corepackage.MaxPartsArchiveSize)
-	status, apiErr := parts.LoadPartsCore(r.Context(), r.ContentLength, r.Body)
-	if apiErr != nil {
-		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
-		return
-	}
-	writeJSON(w, http.StatusOK, status)
-}
-
-func (h *devHandler) handleLoadLibraryPartsCore(w http.ResponseWriter, r *http.Request) {
-	extendDevDeadlines(w, devUploadDeadline)
-	parts, ok := h.dev.(LibraryPartsController)
-	if !ok {
-		writeProtocolUnsupported(w)
-		return
-	}
-	ids := r.Header.Values(protocol.CorePackageIDHeader)
-	if r.URL.RawQuery != "" || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
-		r.ContentLength < 1 || r.ContentLength > corepackage.MaxPartsArchiveSize || len(ids) != 1 || !devPackageIDRE.MatchString(ids[0]) {
-		writeProtocolBadRequest(w, "library parts require an exact package identity and bounded archive")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, corepackage.MaxPartsArchiveSize)
-	status, apiErr := parts.LoadLibraryPartsCore(r.Context(), r.ContentLength, r.Body, ids[0])
 	if apiErr != nil {
 		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 		return
@@ -408,6 +332,7 @@ func (h *devHandler) handleDevelopmentMedia(w http.ResponseWriter, r *http.Reque
 	extendDevDeadlines(w, devUploadDeadline)
 	binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
 	limit := protocol.MaxDevelopmentMediaBytes
+	size := r.ContentLength
 	binding.Stream = r.URL.Path == "/v1/development/media-stream"
 	if binding.Stream {
 		games, bases := r.Header.Values(protocol.MediaGameHeader), r.Header.Values(protocol.MediaBaseHeader)
@@ -422,10 +347,16 @@ func (h *devHandler) handleDevelopmentMedia(w http.ResponseWriter, r *http.Reque
 			binding.Extension = extensions[0]
 			valid = valid && len(extensions) == 1 && binding.Extension != "" && binding.Valid()
 		}
+		if staged := r.Header.Values(protocol.StagedMediaHeader); len(staged) != 0 {
+			var err error
+			size, err = strconv.ParseInt(staged[0], 10, 64)
+			binding.Staged = true
+			valid = valid && len(staged) == 1 && err == nil && r.ContentLength == 0 && binding.Valid()
+		}
 		limit = binding.StreamTransportLimit()
 	}
 	if !valid || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||
-		r.ContentLength < 1 || r.ContentLength > limit {
+		size < 1 || size > limit {
 		writeProtocolError(w, http.StatusBadRequest, protocol.DevelopmentMediaRequestError())
 		return
 	}
@@ -434,8 +365,11 @@ func (h *devHandler) handleDevelopmentMedia(w http.ResponseWriter, r *http.Reque
 		writeProtocolUnsupported(w)
 		return
 	}
+	if binding.Stream && !binding.Staged && size > protocol.MaxMediaStreamBytes {
+		extendDevDeadlines(w, diskImageUploadBudget(size))
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	status, apiErr := media.LoadDevelopmentMedia(r.Context(), r.ContentLength, r.Body, binding)
+	status, apiErr := media.LoadDevelopmentMedia(r.Context(), size, r.Body, binding)
 	if apiErr != nil {
 		writeProtocolError(w, statusForProtocolError(apiErr), apiErr)
 		return

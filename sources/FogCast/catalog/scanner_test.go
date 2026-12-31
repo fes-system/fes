@@ -21,6 +21,51 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
+// A zip of a WHDLoad game's files may hold more files than other zips, and
+// one that older software refused for that is looked at again.
+func TestScanTakesAWHDLoadZIPWithManyFiles(t *testing.T) {
+	ctx := context.Background()
+	root := Root{ID: "amiga", System: "amiga", Path: t.TempDir()}
+	pack := func(files int) []byte {
+		var out bytes.Buffer
+		w := zip.NewWriter(&out)
+		for i := range files {
+			name := fmt.Sprintf("Game/%d", i)
+			if i == 0 {
+				name = "Game/Game.Slave"
+			}
+			if _, err := w.Create(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	mustWriteScannerFile(t, filepath.Join(root.Path, "most.zip"), pack(maxWHDLoadZIPEntries))
+	mustWriteScannerFile(t, filepath.Join(root.Path, "over.zip"), pack(maxWHDLoadZIPEntries+1))
+	store := openScannerStore(t)
+	scan := func() {
+		t.Helper()
+		if _, err := (Scanner{Store: store}).Scan(ctx, []Root{root}); err != nil {
+			t.Fatal(err)
+		}
+		if game := scannerGameByPath(t, store, "most.zip"); game.State != SourceStateAvailable || game.Kind != SourceKindRaw {
+			t.Fatalf("most.zip = %+v", game)
+		}
+		if game := scannerGameByPath(t, store, "over.zip"); game.Reason != reasonZIPTooManyEntries {
+			t.Fatalf("over.zip = %+v", game)
+		}
+	}
+	scan()
+	if _, err := store.db.ExecContext(ctx, `UPDATE games SET source_kind = ?, source_state = ?, reason = ? WHERE relative_path = 'most.zip'`,
+		SourceKindZIP, SourceStateInvalid, reasonZIPTooManyEntries); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+}
+
 func TestScannerTraversesIncrementallyWithoutFollowingSymlinks(t *testing.T) {
 	ctx := context.Background()
 	rootPath := t.TempDir()
@@ -69,7 +114,7 @@ func TestScannerTraversesIncrementallyWithoutFollowingSymlinks(t *testing.T) {
 		t.Fatalf("Scan(first): %v", err)
 	}
 	wantFirst := ScanReport{Roots: []RootReport{
-		{RootID: "snes-main", System: protocol.SystemSNES, Added: 4, Invalid: 2, Unrecognised: 1},
+		{RootID: "snes-main", System: protocol.SystemSNES, Added: 4, Invalid: 2, Unrecognised: 1, Unread: 2},
 		{RootID: "snes-offline", System: protocol.SystemSNES, Offline: true, Reason: reasonRootOffline},
 	}}
 	if !reflect.DeepEqual(first, wantFirst) {
@@ -112,7 +157,7 @@ func TestScannerTraversesIncrementallyWithoutFollowingSymlinks(t *testing.T) {
 		t.Fatalf("Scan(second): %v", err)
 	}
 	wantSecond := ScanReport{Roots: []RootReport{
-		{RootID: "snes-main", System: protocol.SystemSNES, Updated: 1, Unchanged: 2, Invalid: 2, Missing: 1, Unrecognised: 1},
+		{RootID: "snes-main", System: protocol.SystemSNES, Updated: 1, Unchanged: 2, Invalid: 2, Missing: 1, Unrecognised: 1, Unread: 2},
 	}}
 	if !reflect.DeepEqual(second, wantSecond) {
 		t.Fatalf("second report = %+v, want %+v", second, wantSecond)
@@ -499,7 +544,7 @@ func TestScannerZIPClassificationUsesOnlyCentralDirectory(t *testing.T) {
 	}
 }
 
-func TestScannerRollsBackRootWhenTraversalCannotComplete(t *testing.T) {
+func TestScannerKeepsWhatItReadWhenTraversalCannotComplete(t *testing.T) {
 	ctx := context.Background()
 	rootPath := t.TempDir()
 	mustWriteScannerFile(t, filepath.Join(rootPath, "original.sfc"), []byte("original"))
@@ -519,11 +564,11 @@ func TestScannerRollsBackRootWhenTraversalCannotComplete(t *testing.T) {
 	if _, err := scanner.Scan(ctx, []Root{root}); err == nil || !strings.Contains(err.Error(), "injected traversal failure") {
 		t.Fatalf("Scan(traversal failure) error = %v", err)
 	}
-	if got := scannerGamePaths(scannerGames(t, store)); !reflect.DeepEqual(got, []string{"original.sfc"}) {
-		t.Fatalf("games after rolled-back scan = %v, want original only", got)
+	if got := scannerGamePaths(scannerGames(t, store)); !reflect.DeepEqual(got, []string{"new.sfc", "original.sfc"}) {
+		t.Fatalf("games after an unfinished scan = %v, want both", got)
 	}
 	if game := scannerGameByPath(t, store, "original.sfc"); !game.RootOnline || game.State != SourceStateAvailable {
-		t.Fatalf("rolled-back scan changed existing game: %+v", game)
+		t.Fatalf("unfinished scan changed existing game: %+v", game)
 	}
 }
 

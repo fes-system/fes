@@ -319,3 +319,7 @@ func FolderMediaFor(descriptor corepackage.Descriptor, extension string) (CoreMe
 	}
 	return CoreMediaCapability{}, false
 }
+
+// MaxLocalCoreEntryPackages bounds the installed packages that one request for
+// a kit host entry can offer for a game.
+const MaxLocalCoreEntryPackages = 64

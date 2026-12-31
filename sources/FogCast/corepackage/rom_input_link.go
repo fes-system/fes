@@ -15,7 +15,7 @@ import (
 // ROM-linked video shell and returns their ascending role selections.
 func admitROMParts(inspection Inspection, payload []byte, parts []expansion.Asset) ([]expansion.PartSelection, error) {
 	shell, err := PartsShell(inspection, payload)
-	if err != nil || !romLinkedPartsLayout(shell.Layout) {
+	if err != nil {
 		return nil, errors.New("ROM parts require a sealed video shell")
 	}
 	if err := expansion.AdmitParts(shell, parts); err != nil {
@@ -31,7 +31,7 @@ func admitROMParts(inspection Inspection, payload []byte, parts []expansion.Asse
 // validateROMPartsDestinations keeps every ROM lane of a video parts shell
 // outside its sockets, whether or not parts are linked this time.
 func validateROMPartsDestinations(ctx context.Context, inspection Inspection, base []byte, m expansion.ROMMap) error {
-	if shell, err := PartsShell(inspection, base); err == nil && romLinkedPartsLayout(shell.Layout) {
+	if shell, err := PartsShell(inspection, base); err == nil {
 		return expansion.ValidatePartsROMDestinations(ctx, shell.Layout, m)
 	}
 	return nil

@@ -72,7 +72,9 @@ const discPrepareTimeout = 11 * time.Minute
 
 // NeedsDiscPreparation reports a game whose disc the host copies to the kit
 // before the core loads.
-func (g Game) NeedsDiscPreparation() bool { return g.System == string(protocol.PsxPlatform) }
+func (g Game) NeedsDiscPreparation() bool {
+	return g.System == string(protocol.PsxPlatform) || g.System == string(protocol.AmigaCD32Platform)
+}
 
 // PrepareDisc copies a game's disc to the kit and returns once a launch can
 // use it. The running core and the menu stay as they are.

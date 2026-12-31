@@ -235,3 +235,55 @@ func TestSNESChipsAreFoundInTheGamesFolder(t *testing.T) {
 		t.Fatalf("found %q", got)
 	}
 }
+
+func TestSNESOptionalChipUsesBuiltinOrUserOverride(t *testing.T) {
+	dumps := stubSNESChips(t)
+	dir := t.TempDir()
+	files := map[string]string{}
+	for _, id := range []string{"snes_dsp1", "snes_dsp1b", "snes_dsp2"} {
+		files[id] = filepath.Join(dir, id)
+		if err := os.WriteFile(files[id], dumps[id], 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	port := snesPort("snes_dsp1", "snes_dsp1b", "snes_dsp2")
+	port.Firmware.Slots[0].Delivery = snesChipOptionalDelivery
+	port.Firmware.Slots[1].Delivery = snesChipOptionalDelivery
+
+	launch := func(f map[string]string, rom []byte) ([]byte, error) {
+		out, err := withMisterBootROMs(port, f, &coreEntryMedia{
+			ReadCloser: io.NopCloser(bytes.NewReader(rom)),
+			size:       int64(len(rom)), stream: true, extension: "sfc",
+		})
+		if err != nil {
+			return nil, err
+		}
+		return io.ReadAll(out)
+	}
+	image := func(id string) []byte {
+		chip, _ := snesChipByID(id)
+		return snesChipImage(dumps[id], chip)
+	}
+
+	kart := snesCartridge(1<<19, 0xffc0, 0x31, 5, 9, 1)
+	if got, err := launch(nil, kart); err != nil || !bytes.Equal(got, kart) {
+		t.Fatalf("optional DSP-1B without file: %d bytes, %v", len(got), err)
+	}
+	want := append(encodeMisterBootPrefix([]resolvedBootFile{{index: 0x80, data: image("snes_dsp1b")}}), kart...)
+	if got, err := launch(files, kart); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("optional DSP-1B with override: %d bytes, want %d: %v", len(got), len(want), err)
+	}
+	if _, err := launch(map[string]string{"snes_dsp1b": files["snes_dsp2"]}, kart); apiCode(err) != protocol.CodeBadRequest {
+		t.Fatalf("optional DSP-1B with wrong file: %v", err)
+	}
+
+	dungeon := snesCartridge(1<<19, 0x7fc0, 0x20, 5, 9, 0x33)
+	if _, err := launch(nil, dungeon); apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "DSP-2 chip") {
+		t.Fatalf("required DSP-2 without file: %v", err)
+	}
+
+	parts := MisterBootROMParts(port)
+	if len(parts) != 3 || !parts[1].Optional {
+		t.Fatalf("parts %+v", parts)
+	}
+}

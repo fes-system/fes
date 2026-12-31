@@ -46,10 +46,16 @@ pad the on-screen keys type, B deletes and DONE puts the keys away.
 
 ![System view menu: About, Firmware and the other setup items under Y](home/system-view-menu-1280x720.png)
 
+![System view search: the field over the list, the results and the on-screen keys](home/system-view-search-1280x720.png)
+
+A list longer than the screen has a search field over it. This capture is
+from 30 December 2026.
+
 The same screens at 1024×600: [GAMES](home/games-1024x600.png),
 [Search](home/search-1024x600.png), [Game info](home/gameinfo-1024x600.png), [SYSTEMS](home/systems-1024x600.png),
-[system view](home/system-view-1024x600.png) and
-[its menu](home/system-view-menu-1024x600.png).
+[system view](home/system-view-1024x600.png),
+[its menu](home/system-view-menu-1024x600.png) and
+[its search](home/system-view-search-1024x600.png).
 
 The same layouts draw in every built-in theme. Each text colour passes through
 `room.ink`, and `TestRetroRoomsReadInEveryBuiltinTheme` checks every text
@@ -59,7 +65,7 @@ against the panel under it in Default, Paper, Arcade, Night and Retro.
 cd sources/FogCast
 FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
   CGO_ENABLED=0 go test ./ui/tenfoot \
-  -run '^(TestNewHomeGamesShelfAndGameInfo|TestSystemViewDrawsItsMenu)$' \
+  -run '^(TestNewHomeGamesShelfAndGameInfo|TestSystemViewDrawsItsMenu|TestSystemViewSearchesItsGames)$' \
   -count=1
 ```
 
@@ -68,6 +74,7 @@ FES_ROOM_SCREENSHOT_DIR="$PWD/../../out/ux-native-captures" \
 | `home/games-*.png`, `home/gameinfo-*.png`, `home/search-*.png` | `home-new-games-*.png`, `home-new-gameinfo-*.png`, `home-new-search-*.png` |
 | `home/systems-*.png` | `home-new-systems-*.png` |
 | `home/system-view-*.png`, `home/system-view-menu-*.png` | `home-system-view-*.png`, `home-system-view-menu-*.png` |
+| `home/system-view-search-*.png` | `home-system-view-search-*.png` |
 
 ## First-run setup
 

@@ -39,6 +39,8 @@ const (
 	CmdTabPrev
 	CmdHome
 	CmdDetails
+	// CmdNextDisk puts in the next disk of the running title's set (Shift+F12).
+	CmdNextDisk
 )
 
 // Button is a gamepad-first control, independent of SDL.
@@ -583,6 +585,8 @@ func (c Command) String() string {
 		return "filters"
 	case CmdTab:
 		return "tab"
+	case CmdNextDisk:
+		return "next-disk"
 	case CmdTabPrev:
 		return "tab-prev"
 	case CmdHome:

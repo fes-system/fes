@@ -139,7 +139,7 @@ def retarget_adapter(data, definition, *, window=False):
     return text.encode(), profile
 
 
-def configure(project, definition, hps, *, managed_fabric=False, window=False):
+def configure(project, definition, hps, *, managed_fabric=False, window=False, coherent_arena=False):
     path = project / ADAPTER
     data, profile = retarget_adapter(path.read_bytes(), definition, window=window)
     path.write_bytes(data)
@@ -161,7 +161,31 @@ save_component
         # Quartus 26.3 parameters_data.tcl: f2s_data_width=0 means Unused.
         # An enabled F2H hard bridge must have its complete response interface
         # connected; tying only request valids low is not a legal disable.
-        script += '''load_component agilex_hps
+        # When coherent_arena=True (ADR 0020 Phase 4), keep f2s_data_width=256
+        # and enable f2s_SMMU=true + f2s_address_width=32 so fes_coherent_arena
+        # connects directly to subsys_hps.fpga2hps over ACE5-Lite.
+        if coherent_arena:
+            script += '''load_component agilex_hps
+if {[get_component_parameter_value f2s_data_width] != 256} {error "vendor F2H data width changed"}
+set_component_parameter_value f2s_SMMU true
+if {[get_component_parameter_value f2s_SMMU] != 1} {error "F2H SMMU port exposure was not enabled"}
+set_component_parameter_value f2s_address_width 32
+if {[get_component_parameter_value f2s_address_width] != 32} {error "F2H address width was not set to 32"}
+# Disable unused H2F bridge.
+if {[get_component_parameter_value H2F_Width] != 128} {error "vendor H2F data width changed"}
+set_component_parameter_value H2F_Width 0
+if {[get_component_parameter_value H2F_Width] != 0} {error "unused H2F interface was not disabled"}
+save_component
+foreach {name target} {hps2fpga agilex_hps.hps2fpga hps2fpga_clk agilex_hps.hps2fpga_axi_clock hps2fpga_rst agilex_hps.hps2fpga_axi_reset} {
+    if {[string compare [get_interface_property $name EXPORT_OF] $target] != 0} {error "vendor bridge export changed: $name"}
+    remove_interface $name
+}
+'''
+            changes[HPS_IP]['f2s_SMMU'] = {'before': 'false', 'after': 'true'}
+            changes[HPS_IP]['f2s_address_width'] = {'before': '40', 'after': '32'}
+            changes[HPS_IP]['H2F_Width'] = {'before': '128', 'after': '0'}
+        else:
+            script += '''load_component agilex_hps
 if {[get_component_parameter_value f2s_data_width] != 256} {error "vendor F2H data width changed"}
 set_component_parameter_value f2s_data_width 0
 if {[get_component_parameter_value f2s_data_width] != 0} {error "unused F2H interface was not disabled"}
@@ -179,8 +203,8 @@ foreach {name target} {fpga2hps agilex_hps.fpga2hps fpga2hps_clk agilex_hps.fpga
     remove_interface $name
 }
 '''
-        changes[HPS_IP]['f2s_data_width'] = {'before': '256', 'after': '0'}
-        changes[HPS_IP]['H2F_Width'] = {'before': '128', 'after': '0'}
+            changes[HPS_IP]['f2s_data_width'] = {'before': '256', 'after': '0'}
+            changes[HPS_IP]['H2F_Width'] = {'before': '128', 'after': '0'}
     if window:
         # The 256-bit hard bridge requires 32-byte command addresses. The
         # window's 128-bit master can issue at any 16-byte boundary, including
@@ -239,9 +263,25 @@ def isolate_script(script, top_save):
     return script.replace(top_save, removal + top_save)
 
 
-def isolate_managed_fabric_script(script, top_save):
+def isolate_managed_fabric_script(script, top_save, *, coherent_arena=False):
     if script.count(top_save) != 1 or script.count('remove_instance ext_hps_f2sdram_master\n') != 1:
         raise ValueError('managed fabric requires the isolated memory profile')
+    keep_f2h = ('# Keep clk_100.out_clk/subsys_hps.fpga2hps_clk and rst_in.out_reset/subsys_hps.fpga2hps_rst for fes_coherent_arena.\n'
+                'foreach connection [get_connections] {\n'
+                '    if {[string match "*ace5lite_cache_coherency_translator_0*" $connection] || [string match "*subsys_hps.hps2fpga*" $connection] ||\n'
+                '            [string match "*/ocm.*" $connection]} {\n'
+                '        remove_connection $connection\n'
+                '    }\n'
+                '}\n')
+    drop_f2h = ('foreach connection [get_connections] {\n'
+                '    if {[string match "*subsys_hps.fpga2hps*" $connection] || [string match "*subsys_hps.hps2fpga*" $connection] ||\n'
+                '            [string match "*/ocm.*" $connection]} {\n'
+                '        if {[lsearch -exact {clk_100.out_clk/subsys_hps.fpga2hps_clk rst_in.out_reset/subsys_hps.fpga2hps_rst\n'
+                '                             clk_100.out_clk/subsys_hps.hps2fpga_clk rst_in.out_reset/subsys_hps.hps2fpga_rst\n'
+                '                             subsys_hps.hps2fpga/ocm.axi_s1 clk_100.out_clk/ocm.clk1 rst_in.out_reset/ocm.reset1} $connection] < 0} {error "vendor bridge/memory connection changed: $connection"}\n'
+                '        remove_connection $connection\n'
+                '    }\n'
+                '}\n')
     removal = '''# The managed shell has no vendor maintenance initiators, F2H translator
 # or on-chip memory. Removing the debug subsystem first leaves the memory
 # with exactly its HPS route, clock and reset, which are checked before it goes.
@@ -249,16 +289,7 @@ foreach instance {subsys_debug ace5lite_cache_coherency_translator_0} {
     if {[lsearch -exact [get_instances] $instance] < 0} {error "managed fabric removal target changed: $instance"}
     remove_instance $instance
 }
-foreach connection [get_connections] {
-    if {[string match "*subsys_hps.fpga2hps*" $connection] || [string match "*subsys_hps.hps2fpga*" $connection] ||
-            [string match "*/ocm.*" $connection]} {
-        if {[lsearch -exact {clk_100.out_clk/subsys_hps.fpga2hps_clk rst_in.out_reset/subsys_hps.fpga2hps_rst
-                             clk_100.out_clk/subsys_hps.hps2fpga_clk rst_in.out_reset/subsys_hps.hps2fpga_rst
-                             subsys_hps.hps2fpga/ocm.axi_s1 clk_100.out_clk/ocm.clk1 rst_in.out_reset/ocm.reset1} $connection] < 0} {error "vendor bridge/memory connection changed: $connection"}
-        remove_connection $connection
-    }
-}
-if {[lsearch -exact [get_instances] ocm] < 0} {error "managed fabric removal target changed: ocm"}
+''' + (keep_f2h if coherent_arena else drop_f2h) + '''if {[lsearch -exact [get_instances] ocm] < 0} {error "managed fabric removal target changed: ocm"}
 remove_instance ocm
 '''
     return script.replace(top_save, removal + top_save)

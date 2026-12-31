@@ -58,11 +58,11 @@ int main(int argc, char** argv)
         std::cout << "]},{\"profile\":";
         Quote(profile);
         std::cout << ",\"abi\":";
-        Contract(FesApplicationABIID, FesApplicationABIMajor, FesApplicationABIMinor);
+        Contract(FesComputerABIID, FesComputerABIMajor, 0); // The parts fixture is a 1.0 shell.
         std::cout << ",\"interfaces\":[";
-        Contract(FesApplicationInterfaceGamepadID, FesApplicationInterfaceGamepadMajor, FesApplicationInterfaceGamepadMinor);
+        Contract(FesComputerInterfaceGamepadPortsID, FesComputerInterfaceGamepadPortsMajor, FesComputerInterfaceGamepadPortsMinor);
         std::cout << ',';
-        Contract(FesApplicationInterfaceVideoFixed720p60ID, FesApplicationInterfaceVideoFixed720p60Major, FesApplicationInterfaceVideoFixed720p60Minor);
+        Contract(FesComputerInterfaceVideoFixed720p60ID, FesComputerInterfaceVideoFixed720p60Major, FesComputerInterfaceVideoFixed720p60Minor);
         std::cout << "]}]}\n";
         return 0;
     }

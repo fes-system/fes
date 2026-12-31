@@ -18,24 +18,27 @@ import (
 type kitEntryService struct {
 	fakeService
 	packageID, gameID string
+	anyCopy           bool
 }
 
-func (s *kitEntryService) KitHostEntry(_ context.Context, pkg, game string) (catalog.CoreEntry, error) {
-	s.packageID, s.gameID = pkg, game
-	return catalog.CoreEntry{GameID: "fpga-game", CoreID: "fes.sms", PackageID: pkg}, nil
+func (s *kitEntryService) KitHostEntryFrom(_ context.Context, pkgs []string, game string, anyCopy bool) (catalog.CoreEntry, error) {
+	s.packageID, s.gameID = strings.Join(pkgs, " "), game
+	s.anyCopy = anyCopy
+	return catalog.CoreEntry{GameID: "fpga-game", CoreID: "fes.sms", PackageID: pkgs[0]}, nil
 }
 func TestKitHostEntryAPIRejectsPathsAndPassesIdentities(t *testing.T) {
-	pkg := strings.Repeat("a", 64)
+	pkg, other := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	service := &kitEntryService{}
 	handler := hostapi.New(service)
 	for _, tc := range []struct {
 		body   string
 		status int
 	}{
-		{`{"package_id":"","game_id":"sms-game"}`, http.StatusBadRequest},
-		{`{"package_id":"` + pkg + `","game_id":"sms-game"}`, http.StatusOK},
-		{`{"package_id":"` + pkg + `","game_id":"../game"}`, http.StatusBadRequest},
-		{`{"package_id":"` + pkg + `","game_id":"sms-game","path":"/tmp/game"}`, http.StatusBadRequest},
+		{`{"package_ids":[],"game_id":"sms-game"}`, http.StatusBadRequest},
+		{`{"package_ids":["` + pkg + `",""],"game_id":"sms-game"}`, http.StatusBadRequest},
+		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"sms-game","any_copy":true}`, http.StatusOK},
+		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"../game"}`, http.StatusBadRequest},
+		{`{"package_ids":["` + pkg + `","` + other + `"],"game_id":"sms-game","path":"/tmp/game"}`, http.StatusBadRequest},
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/library/local-core-entry", strings.NewReader(tc.body))
 		r.Host = "127.0.0.1"
@@ -45,8 +48,8 @@ func TestKitHostEntryAPIRejectsPathsAndPassesIdentities(t *testing.T) {
 			t.Fatalf("%s: status %d body %s", tc.body, w.Code, w.Body.String())
 		}
 	}
-	if service.packageID != pkg || service.gameID != "sms-game" {
-		t.Fatalf("resolved %q %q", service.packageID, service.gameID)
+	if service.packageID != pkg+" "+other || service.gameID != "sms-game" || !service.anyCopy {
+		t.Fatalf("resolved %q %q %v", service.packageID, service.gameID, service.anyCopy)
 	}
 }
 

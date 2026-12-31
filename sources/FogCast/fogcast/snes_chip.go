@@ -17,8 +17,9 @@ import (
 
 // Some SNES cartridges carry an NEC DSP whose program FES may not ship. The
 // SNES port declares one firmware slot per chip with the delivery
-// "mister-snes-chip". A cartridge that has a chip needs the user's own file of
-// it; every other one is sent as it is, whatever files the user has.
+// "mister-snes-chip" (required when present) or "mister-snes-chip-optional"
+// (core ships a clean built-in replacement; a user's own file overrides it).
+// Every other cartridge is sent as it is, whatever files the user has.
 
 type snesChip struct {
 	id, label    string
@@ -41,12 +42,17 @@ var snesChips = []snesChip{
 }
 
 const (
-	snesChipDelivery = "mister-snes-chip"
+	snesChipDelivery         = "mister-snes-chip"
+	snesChipOptionalDelivery = "mister-snes-chip-optional"
 	// The core's DSP addresses 2048 program words. The rest of an ST010 is empty.
 	snesChipProgramWords = 2048
 	// A header is at 0x7fc0, 0xffc0 or 0x40ffc0, after a copier's 512 bytes.
 	snesHeaderReach = 0x40ffc0 + 64 + 512
 )
+
+func isSNESChipDelivery(delivery string) bool {
+	return delivery == snesChipDelivery || delivery == snesChipOptionalDelivery
+}
 
 func snesChipByID(id string) (snesChip, bool) {
 	i := slices.IndexFunc(snesChips, func(c snesChip) bool { return c.id == id })
@@ -58,7 +64,7 @@ func snesChipByID(id string) (snesChip, bool) {
 
 func hasSNESChipSlots(descriptor corepackage.Descriptor) bool {
 	return slices.ContainsFunc(declaredMisterBootSlots(descriptor), func(slot corepackage.FirmwareSlotDescriptor) bool {
-		return slot.Delivery == snesChipDelivery
+		return isSNESChipDelivery(slot.Delivery)
 	})
 }
 
@@ -82,12 +88,16 @@ func snesChipPrefix(descriptor corepackage.Descriptor, files map[string]string, 
 	}
 	chip, _ := snesChipByID(id)
 	var names []string
+	optional := false
 	for _, name := range []string{chip.id, chip.instead} {
 		for _, slot := range declaredMisterBootSlots(descriptor) {
-			if name == "" || slot.ID != name || slot.Delivery != snesChipDelivery {
+			if name == "" || slot.ID != name || !isSNESChipDelivery(slot.Delivery) {
 				continue
 			}
 			names = append(names, strings.TrimPrefix(name, "snes_")+".rom")
+			if slot.Delivery == snesChipOptionalDelivery {
+				optional = true
+			}
 			path := files[slot.ID]
 			if path == "" {
 				continue
@@ -104,7 +114,7 @@ func snesChipPrefix(descriptor corepackage.Descriptor, files map[string]string, 
 			return encodeMisterBootPrefix([]resolvedBootFile{{index: uint32(slot.Files[0].TargetIndex), data: image}}), whole, nil
 		}
 	}
-	if len(names) == 0 {
+	if len(names) == 0 || optional {
 		return nil, whole, nil
 	}
 	return nil, nil, snesChipError(protocol.CodeBadRequest, "this game needs your own copy of its "+chip.label+" chip: put "+

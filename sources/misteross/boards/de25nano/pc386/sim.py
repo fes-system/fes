@@ -30,6 +30,7 @@ sys.path.insert(0, str(HERE))
 from scripts import build_pc386_freedos_image as freedos  # noqa: E402
 from scripts import sim_fes_pc386 as sim  # noqa: E402
 import derive  # noqa: E402
+from boards.de25nano.machine import window_guard  # noqa: E402
 
 # pc386/build.py's I486, read from its source so the bench needs none of the producer's imports.
 I486 = int(re.search(r'^I486 = (\d)$', (HERE / 'build.py').read_text(), re.M).group(1))
@@ -37,10 +38,12 @@ i486dx = importlib.import_module('i486dx.derive')
 MODELS = ('486sx', '486dx')
 
 COMMON_GUARD = ROOT / 'cores/fes-common/rtl/fes_hps_ddr_guard.v'
+SHARED_RTL = HERE.parent / 'shared-rtl'
 DE25_RTL = (HERE / 'pc386_de25_ata_paged.sv',
             HERE / 'pc386_uart_bridge.sv',
             HERE / 'pc386_net_bridge.sv',
-            HERE / 'fes_de25_hps_window.v', HERE / 'fes_de25_window_arbiter.v', HERE / 'fes_de25_window_unpack.v',
+            SHARED_RTL / 'fes_de25_hps_window.v', SHARED_RTL / 'fes_de25_window_arbiter.v',
+            SHARED_RTL / 'fes_de25_window_unpack.v',
             HERE / 'fes_de25_pc386_standard.v', HERE / 'sim/pc386_de25_sim.sv')
 
 
@@ -106,7 +109,7 @@ def system_testbench(args) -> Path:
         raise sim.SimError(f'derived files are not in the system RTL: {sorted(map(str, missing))}')
     guard = COMMON_GUARD
     derived_guard = sim.OUTPUT / 'derived' / 'rtl' / guard.name
-    derived_guard.write_bytes(derive.retarget_window_guard(guard.read_bytes())[0])
+    derived_guard.write_bytes(window_guard.retarget_window_guard(guard.read_bytes())[0])
     excluded = {
         ROOT / 'cores/fes-pc386/rtl/pc386_disk.sv',
         ROOT / 'cores/fes-pc386/rtl/pc386_presenter.sv',

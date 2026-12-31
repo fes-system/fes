@@ -108,6 +108,7 @@ static int menu_tables_valid_state(unsigned revoked)
         FES_PROBE_LOAD64(NANO_MAC_TABLE_BASE+640+8*j)!=mac_window_word(640+8*j)
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
         || FES_PROBE_LOAD64(NANO_MAC_TABLE_BASE+832+8*j)!=mac_window_word(832+8*j)
+        || FES_PROBE_LOAD64(NANO_MAC_TABLE_BASE+896+8*j)!=mac_window_word(896+8*j)
 #endif
         )return 0;
     unsigned parents[]={0x4000+((NANO_MAC_POOL_BASE>>30)&511U)*8,0x5000+((NANO_MAC_POOL_BASE>>21)&511U)*8};

@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/internal/spectrumdisks"
-	"github.com/fes-system/fes/sources/software/internal/spectrumsnapshots"
-	"github.com/fes-system/fes/sources/software/internal/spectrumtapes"
+	"github.com/fes-system/fes/sources/software/spectrumdisks"
+	"github.com/fes-system/fes/sources/software/spectrumsnapshots"
+	"github.com/fes-system/fes/sources/software/spectrumtapes"
 	"github.com/fes-system/fes/sources/software/protocol/internal/generated"
 )
 
@@ -48,7 +48,7 @@ const (
 	// beside the unit-0 cassette.
 	SpectrumDiskUnit uint8 = uint8(generated.FesComputerSpectrumDiskUnit)
 	// SpectrumDiskMinBytes and MaxBytes bound the raw track image the unit
-	// holds (internal/spectrumdisks).
+	// holds (spectrumdisks).
 	SpectrumDiskMinBytes int64 = int64(generated.FesComputerSpectrumDiskMinBytes)
 	SpectrumDiskMaxBytes int64 = int64(generated.FesComputerSpectrumDiskMaxBytes)
 	// SpectrumDiskImageMaxBytes is the largest .trd or .scl image the host
@@ -120,7 +120,7 @@ func SpectrumTapeInterface() RuntimeContract {
 }
 
 // Spectrum snapshot interfaces. A package whose cassette unit also runs
-// restore streams (internal/spectrumsnapshots) declares them as optional
+// restore streams (spectrumsnapshots) declares them as optional
 // interfaces: fes.media.spectrum-snapshot 1.0 for 48K snapshots, plus
 // -128 1.0 for 128K ones and -plus3 1.0 for +2A/+3 ones. They add no unit
 // and no capability bit; the unit still carries fes.media.spectrum-tape.
@@ -415,7 +415,7 @@ func (u MediaUnitStatus) Valid() bool {
 			int64(u.MinBytes) == PcxtFloppyBytes && int64(u.MaxBytes) == PcxtFloppyBytes
 	case PcFloppyInterface().ID:
 		return u.Interface == PcFloppyInterface() && PcFloppyUnit(u.Unit) && !u.CanSave() &&
-			(PcFloppyUnitAdf(u) || int64(u.MinBytes) == PcFloppyMinBytes && int64(u.MaxBytes) == PcFloppyMaxBytes) &&
+			(pcFloppyUnitAdf(u) || int64(u.MinBytes) == PcFloppyMinBytes && int64(u.MaxBytes) == PcFloppyMaxBytes) &&
 			(u.Persistence == nil || u.State == MediaUnitReady)
 	case AtapiCdInterface().ID:
 		return u.Interface == AtapiCdInterface() && u.Unit == AtapiCdUnit && u.Persistence == nil &&
@@ -512,16 +512,16 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 			Transport: transport, Unit: &unit, Extensions: []string{".img"}})
 	}
 	if DeclaresPcFloppy(descriptor) {
-		format, adf := "pc-floppy-raw", DeclaresPcFloppyAdf(descriptor)
-		if adf {
+		format, disks := "pc-floppy-raw", DeclaredFloppyDisks(descriptor)
+		if disks.Amiga() {
 			format = "adf"
 		}
-		minimum, maximum := PcFloppyLimits(adf)
+		minimum, maximum := PcFloppyLimits(disks)
 		for _, unit := range []uint8{PcFloppyUnitA, PcFloppyUnitB} {
 			u := unit
 			result = append(result, CoreMediaCapability{Role: FloppyRole, Format: format,
 				MinBytes: minimum, MaxBytes: maximum, Interface: PcFloppyInterface(),
-				Transport: ComputerMediaTransport, Unit: &u, Extensions: PcFloppyExtensions(adf)})
+				Transport: ComputerMediaTransport, Unit: &u, Extensions: PcFloppyExtensions(disks)})
 		}
 	}
 	if DeclaresAtapiCd(descriptor) {
@@ -856,7 +856,7 @@ func AdmitComputerDiskName(name string) bool {
 func AdmitLiveMediaName(name string) bool {
 	return AdmitTapeMediaName(name) || AdmitComputerDiskName(name) || AdmitSpectrumCassetteName(name) ||
 		AdmitSpectrumDiskName(name) || AdmitAtapiCdName(name) ||
-		AdmitPcFloppyName(name, false) || AdmitPcFloppyName(name, true)
+		AdmitPcFloppyName(name, PcDisks) || AdmitPcFloppyName(name, AmigaDisks)
 }
 
 // MediaUnitBinding names one unit of the already active target package
@@ -891,6 +891,9 @@ func (b MediaUnitBinding) AcceptsSize(s Status, size int64) bool {
 		return false
 	}
 	unit, _ := MediaUnit(s.CorePackage, b.Unit)
+	if size == TrackImageBytes && LiveFloppyDisks(s.CorePackage, unit) == AmigaDisks {
+		return true
+	}
 	return size >= int64(unit.MinBytes) && size <= int64(unit.MaxBytes) &&
 		(unit.Interface != AtariStFloppyInterface() || AdmitAtariStFloppySize(size))
 }

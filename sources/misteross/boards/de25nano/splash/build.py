@@ -26,6 +26,7 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 # Installs the Quartus lease's launch guard for this process.
 from scripts import quartus_tools  # noqa: F401, E402
+from boards.de25nano.splash import timing_signoff  # noqa: E402
 ROOT = MISTEROSS.parents[1]
 BOARD = "sources/misteross/boards/de25nano/"
 HPS = BOARD + "hps/"
@@ -110,11 +111,13 @@ def capture(revision: str | None = None) -> dict[str, bytes]:
         }
         | {DISPLAY + name for name in ("build.py", "vendor.lock.toml")}
         | {IP_FILES}
-        | {SCANOUT + name for name in ("fes_de25_scanout_hdmi_config.v", "linux_dma.py")}
+        | {SCANOUT + name for name in ("fes_de25_scanout_hdmi_config.v", "linux_dma.py",
+                                     "async_inputs.py", "vendor_reference.py")}
         | {
             SPLASH + name
             for name in (
                 "build.py",
+                "timing_signoff.py",
                 "fes_de25_splash_board.v",
                 "fes_de25_f2sdram_idle.v",
                 "fes_de25_f2sdram_idle_hw.tcl",
@@ -581,6 +584,16 @@ def generate(output: Path, hps, display, tool: Path, version: str) -> dict:
     return handoff
 
 
+def accept_timing(directory: Path) -> None:
+    """Refuse a fit that misses timing or has an unreviewed finding, before any .core.rbf exists."""
+    review = timing_signoff.verify(directory / "project/output_files")
+    (directory / "timing-signoff.json").write_text(json.dumps(review, indent=2, sort_keys=True) + "\n")
+    path = directory / "build.json"
+    record = json.loads(path.read_text())
+    record["timing_acceptance"] = review["policy"]
+    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("project", "generate", "build"))
@@ -611,6 +624,7 @@ def main(argv: list[str] | None = None) -> int:
                     != expected_pll
                 ):
                     raise ValueError("compile changed selected pixel PLL parameters")
+                accept_timing(directory)
                 phases = hps.linux_configuration_artifacts(
                     directory, tool, artifact, hps_initialization="HPS FIRST"
                 )

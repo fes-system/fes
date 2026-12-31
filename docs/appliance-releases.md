@@ -237,7 +237,8 @@ python3 scripts/de25_sources_archive.py --factory /path/managed-factory \
 The archive belongs to that one factory output. It holds Buildroot's
 `legal-info` for the image and the compiler that built it, the exact Linux,
 U-Boot and Trusted Firmware-A sources, the sources of the free firmware in the
-kit software, FES at every commit the image's own programs came from, and a
+kit software, FES at every commit the image's own programs and its boot flash
+contents came from, and a
 `SOURCE.md` that explains them. The tool runs in the
 builder that made the image, takes that image's own FES commit for the
 configuration, and stops if a package or a source commit is missing. It changes
@@ -411,7 +412,7 @@ Update channels list OS images in the catalog's `os_images`
 `/etc/fes/software-base.json` and what the card must already have (the
 bootstrap ABI and kernel). Write it from the release directory with
 `fes-catalog-publish os-image --linux-release` and list it with the image in
-the publisher spec ([publish spec](../config/catalog-v2/README.md#os-images)).
+the publisher spec ([publish spec](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/README.md#os-images)).
 Nightly lists kit-tested images from `main`; stable lists promoted nightly
 images. Managed Linux kits follow the list: Tenfoot downloads and stages a
 newer image of the kit's channel, applies it after 15 minutes with no input

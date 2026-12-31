@@ -14,7 +14,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -224,9 +224,11 @@ func (p *programService) hdmiPrShellStartLocked(
 
 	p.prShellLoadingPkgID = bundle.PackageID
 	p.prShellLoadingBuildID = bundle.ControlBuildID
+	p.prShellLoadingCoherent = bundle.HasCoherentArena
 	defer func() {
 		p.prShellLoadingPkgID = ""
 		p.prShellLoadingBuildID = ""
+		p.prShellLoadingCoherent = false
 	}()
 
 	if err := session.Start(ctx, bundle); err != nil {
@@ -548,7 +550,11 @@ func (p *programService) programPRShellStatic(ctx context.Context, shell []byte,
 	}
 	bridges := &FirmwareBridges{cpu: cpu}
 	opened := source.Bridges
-	for _, mask := range []uint32{2, 8} {
+	dataMask := uint32(8)
+	if p.prShellLoadingCoherent {
+		dataMask = 12
+	}
+	for _, mask := range []uint32{2, dataMask} {
 		next, err := bridges.OpenBridges(BridgeOpenRequest{Before: opened, Mask: mask})
 		if err != nil {
 			return 0, 0, err
@@ -557,7 +563,7 @@ func (p *programService) programPRShellStatic(ctx context.Context, shell []byte,
 		want.Generation++
 		want.ResetMask &^= mask
 		want.NeverEnabled = false
-		if mask == 8 {
+		if mask == 8 || mask == 12 {
 			want.MastersContained = false
 		}
 		if next != want {

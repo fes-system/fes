@@ -7,6 +7,7 @@
 #include "native/de25_model3_loader.hpp"
 #include "native/de25_ata_paged.hpp"
 #include "native/de25_hps_window.hpp"
+#include "native/linux/coherent_arena_driver.hpp"
 
 #include "native/artifacts.hpp"
 #include "native/atapi_cd.hpp"
@@ -221,12 +222,6 @@ bool HasSessionDisplay(const CoreDescriptor& descriptor) {
    interface.required&&interface.major==1&&interface.minor==0)return true;
  return false;
 }
-bool HasNativeVideoSocket(const CoreDescriptor& descriptor)
-{
-	for (const auto& interface : descriptor.interfaces)
-		if (interface.id == "fes.fabric.video.native-pixels") return true;
-	return false;
-}
 } // namespace
 
 #if defined(MISTER_RUNTIME_TESTING)
@@ -419,7 +414,8 @@ InputRecipe Model3GamepadRecipe(std::uint32_t input_mode)
 	recipe.analog_stick = (input_mode == generated::FesDe25Model3LoaderInputModeBass ||
 		input_mode == generated::FesDe25Model3LoaderInputModeBassUpright ||
 		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShift4 ||
-		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShiftUpDown);
+		input_mode == generated::FesDe25Model3LoaderInputModeVehicleShiftUpDown ||
+		input_mode == generated::FesDe25Model3LoaderInputModeAnalogGun);
 	return recipe;
 }
 
@@ -436,7 +432,23 @@ public:
 		CoreDriver* driver, CoreDriverContext context)
 		: AdmittedCorePackage({opened.package_id, opened.descriptor.core.id,
 			opened.descriptor.core.system, opened.descriptor}), opened_(std::move(opened)),
-		  profile_(profile), driver_(driver), context_(std::move(context)) {}
+		  profile_(profile), driver_(driver), context_(std::move(context)) {
+		if (opened_.descriptor.format == 6 && opened_.descriptor.has_cpu &&
+			opened_.descriptor.cpu.has_binary && opened_.appcore_elf.fd() >= 0 &&
+			opened_.appcore_elf.size() > 0) {
+			appcore_elf_bytes_.resize(static_cast<std::size_t>(opened_.appcore_elf.size()));
+			std::size_t off = 0;
+			while (off < appcore_elf_bytes_.size()) {
+				const ssize_t n = pread(opened_.appcore_elf.fd(),
+					appcore_elf_bytes_.data() + off,
+					appcore_elf_bytes_.size() - off,
+					static_cast<off_t>(off));
+				if (n < 0 && errno == EINTR) continue;
+				if (n <= 0) { appcore_elf_bytes_.clear(); break; }
+				off += static_cast<std::size_t>(n);
+			}
+		}
+	}
 
 	OpenedCorePackage opened_;
 	ProgrammingProfile profile_;
@@ -472,6 +484,8 @@ public:
 	Pc386SerialConfig launch_serial_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
 	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
+	std::vector<std::uint8_t> appcore_elf_bytes_;
+	const std::vector<std::uint8_t>& appcore_elf_bytes() const override { return appcore_elf_bytes_; }
 };
 
 } // namespace
@@ -504,6 +518,9 @@ NativeHardware::~NativeHardware()
 	StopMpu401Service();
 	StopNetService();
 	ForgetAtaDisk();
+	if (coherent_arena_fd_ >= 0) {
+		(void)ReleaseCoherentArena("destroy", "", "");
+	}
 	if (input_open_) (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	// The driver is owned by the production adapter and outlives this
 	// lifecycle. Retire its worker before it can call back into this object.
@@ -521,6 +538,65 @@ Error NativeHardware::DuplicateNativeCaptureWindow(int* fd)
  if (platform_ != NativePlatform::de25_nano || !hps_window_)
   return {ErrorCode::unsupported_target, "no DE25 HPS capture window", "capture"};
  return hps_window_->DuplicateForCapture(fd);
+}
+
+Error NativeHardware::DuplicateCoherentArenaFd(int* out)
+{
+	if (!out) return {ErrorCode::invalid_request, "coherent arena out_fd is null", "admission"};
+	*out = -1;
+	if (coherent_arena_poisoned_)
+		return {ErrorCode::io_failed, "DE25 coherent arena is poisoned", "quiesce"};
+	if (coherent_arena_fd_ < 0)
+		return {};
+	const int dup_fd = fcntl(coherent_arena_fd_, F_DUPFD_CLOEXEC, 0);
+	if (dup_fd < 0)
+		return {ErrorCode::io_failed, "dup coherent arena fd failed", "programming"};
+	*out = dup_fd;
+	return {};
+}
+
+Error NativeHardware::OpenCoherentArena(std::uint64_t bytes, std::uint64_t generation)
+{
+	if (coherent_arena_poisoned_)
+		return {ErrorCode::io_failed, "DE25 coherent arena is poisoned; reboot required", "quiesce"};
+	if (coherent_arena_fd_ >= 0)
+		return {ErrorCode::busy, "DE25 coherent arena is already granted", "programming"};
+	int grant_fd = -1;
+	Error err;
+	if (coherent_alloc_hook_) {
+		err = coherent_alloc_hook_(bytes, generation, &grant_fd);
+	} else {
+		err = LoadCoherentArenaDriver(CoherentArenaDriverDirectory());
+		if (err.ok()) err = AllocateCoherentArenaGrant(bytes, generation, &grant_fd);
+	}
+	if (!err.ok() || grant_fd < 0) {
+		if (grant_fd >= 0) close(grant_fd);
+		return err.ok() ? Error{ErrorCode::io_failed, "coherent arena allocation returned invalid fd", "programming"} : err;
+	}
+	coherent_arena_fd_ = grant_fd;
+	coherent_arena_bytes_ = bytes;
+	return {};
+}
+
+Error NativeHardware::ReleaseCoherentArena(const char* operation,
+	const std::string& system, const std::string& core)
+{
+	if (coherent_arena_poisoned_)
+		return {ErrorCode::io_failed, "DE25 coherent arena cannot be released", "quiesce"};
+	if (coherent_arena_fd_ < 0) return {};
+	const Error err = coherent_revoke_hook_ ?
+		coherent_revoke_hook_(coherent_arena_fd_) :
+		RevokeCoherentArenaGrant(coherent_arena_fd_);
+	close(coherent_arena_fd_);
+	coherent_arena_fd_ = -1;
+	coherent_arena_bytes_ = 0;
+	if (!err.ok()) {
+		coherent_arena_poisoned_ = true;
+		log_.Write({operation, system, core, "coherent_arena_release", err});
+		return WithPhase(err, "quiesce");
+	}
+	log_.Write({operation, system, core, "coherent_arena_release", {}});
+	return {};
 }
 
 // Hand the window back before anything else may be programmed. Normally the
@@ -1031,6 +1107,7 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 	bool machine_quiesced = false;
 	CoreDriverResult early;
 	if ((hps_window_ && hps_window_->IsOpen()) ||
+		coherent_arena_fd_ >= 0 || coherent_arena_poisoned_ ||
 		active_context_.expected_core == "fes.dreamcast") {
 		if (active_driver_ != nullptr) {
 			const auto deadline = Deadline(clock_, timeouts_.core_io_ms);
@@ -1090,6 +1167,10 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			StopNetService();
 			StopSerialService();
 			if (early.error.ok()) {
+				early.error = ReleaseCoherentArena(operation, system, core);
+				if (!early.error.ok()) early.mutation_attempted = true;
+			}
+			if (early.error.ok()) {
 				early.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 				if (!early.error.ok()) early.mutation_attempted = true;
 			}
@@ -1109,6 +1190,11 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			StopMpu401Service();
 			StopNetService();
 			StopSerialService();
+			const Error coh_released = ReleaseCoherentArena(operation, system, core);
+			if (!coh_released.ok()) {
+				ObserveHandoff(operation, coh_released);
+				return {WithPhase(coh_released, "quiesce"), false, ""};
+			}
 			const Error released = ReleaseHpsWindow(operation, system, core);
 			if (!released.ok()) {
 				ObserveHandoff(operation, released);
@@ -1133,7 +1219,8 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 			had_menu || video.mutation_attempted, ""};
 	}
 	if (active_driver_ == nullptr) {
-		const Error blocked = ReleaseHpsWindow(operation, system, core);
+		Error blocked = ReleaseCoherentArena(operation, system, core);
+		if (blocked.ok()) blocked = ReleaseHpsWindow(operation, system, core);
 		ObserveHandoff(operation, blocked);
 		return {WithPhase(blocked, "quiesce"), had_menu || video.mutation_attempted, ""};
 	}
@@ -1146,6 +1233,10 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		StopMpu401Service();
 		StopNetService();
 		StopSerialService();
+		if (driver.error.ok()) {
+			driver.error = ReleaseCoherentArena(operation, system, core);
+			if (!driver.error.ok()) driver.mutation_attempted = true;
+		}
 		if (driver.error.ok()) {
 			driver.error = ReleaseHpsWindow(operation, system, core, true, deadline);
 			if (!driver.error.ok()) driver.mutation_attempted = true;
@@ -1186,9 +1277,6 @@ Error NativeHardware::AdmitCorePackageInternal(const std::string& directory,
 		(!for_composition || !fpga_.SupportsStaticComposition()))
 		error = {ErrorCode::unsupported_programming_profile,
 			"static startup requires an owned two-image composition backend", "admission"};
-	if (error.ok() && HasNativeVideoSocket(opened.descriptor) && !for_composition)
-		error = {ErrorCode::unsupported_interface,
-			"native video shell requires a video parts composition", "admission"};
 	if (error.ok() && RequiresHpsDdr(opened.descriptor) && !HpsDdrAvailable())
 		error = BootHpsDdrLayoutError();
 	if (error.ok() && HasSessionDisplay(opened.descriptor) && (!menu_display_ || !menu_window_))
@@ -1769,7 +1857,6 @@ Capabilities NativeHardware::capabilities() const
 		application.major = generated::FesApplicationABIMajor;
 		application.minor = generated::FesApplicationABIMinor;
 		application.interfaces = {
-			{"fes.expansion.coleco-bus", 1, 0},
 			{generated::FesApplicationInterfaceAudioPcmS16Stereo48kID, 1, 0},
 			{generated::FesApplicationInterfaceGamepadID, 1, 0},
 			{generated::FesApplicationInterfaceGamepadPortsID, 1, 0},
@@ -2904,6 +2991,8 @@ void NativeHardware::ReportPc386Floppies(std::vector<MediaUnitCapability>* units
 		unit.interface = {generated::FesComputerInterfaceMediaPcFloppyID,
 			generated::FesComputerInterfaceMediaPcFloppyMajor,
 			generated::FesComputerInterfaceMediaPcFloppyMinor};
+		// Raw tracks are the declared interface's business: the limits stay an
+		// ADF's, which older software knows.
 		unit.min_bytes = driver->PcFloppyAdf() ? kAdfFloppyBytes : generated::FesComputerPcFloppyMinBytes;
 		unit.max_bytes = driver->PcFloppyAdf() ? kAdfFloppyBytes : generated::FesComputerPcFloppyMaxBytes;
 		unit.chunk_bytes = generated::FesComputerPcFloppySectorBytes;
@@ -3051,16 +3140,18 @@ namespace {
 // The formats fes.media.pc-floppy admits, and which of pc386's drives reads
 // each: A: is a 3.5" 1.44M drive, B: a 5.25" 1.2M one (docs/design/
 // pc386-removable-media.md, D11). A machine that declares
-// fes.media.pc-floppy-adf reads Amiga disks in both drives and nothing else.
+// fes.media.pc-floppy-adf reads Amiga disks in both drives and nothing else,
+// and with fes.media.pc-floppy-tracks images of raw tracks too.
 struct Pc386FloppyFormat { std::uint32_t bytes; std::uint16_t cylinders, heads, sectors; std::uint8_t drives; };
-constexpr std::uint8_t kDriveA = 1, kDriveB = 2, kDrivesAdf = 4;
+constexpr std::uint8_t kDriveA = 1, kDriveB = 2, kDrivesAdf = 4, kDrivesTracks = 8;
 const Pc386FloppyFormat kPc386FloppyFormats[] = {
 	{163840, 40, 1, 8, kDriveB}, {184320, 40, 1, 9, kDriveB}, {327680, 40, 2, 8, kDriveB},
 	{368640, 40, 2, 9, kDriveB}, {737280, 80, 2, 9, kDriveA}, {901120, 80, 2, 11, kDrivesAdf}, {1228800, 80, 2, 15, kDriveB},
-	{1474560, 80, 2, 18, kDriveA}, {1720320, 80, 2, 21, kDriveA}, {2949120, 80, 2, 36, 0}};
+	{1474560, 80, 2, 18, kDriveA}, {1720320, 80, 2, 21, kDriveA}, {2752512, 84, 2, 32, kDrivesTracks},
+	{2949120, 80, 2, 36, 0}};
 // The format of an image this machine's drive reads, or none.
-const Pc386FloppyFormat* Pc386FloppyFormatFor(std::uint32_t bytes, std::uint8_t unit, bool adf) {
-	const std::uint8_t drive = adf ? kDrivesAdf :
+const Pc386FloppyFormat* Pc386FloppyFormatFor(std::uint32_t bytes, std::uint8_t unit, bool adf, bool tracks) {
+	const std::uint8_t drive = adf ? kDrivesAdf | (tracks ? kDrivesTracks : 0) :
 		unit == generated::FesComputerPcFloppyUnitA ? kDriveA : kDriveB;
 	for (const auto& format : kPc386FloppyFormats)
 		if (format.bytes == bytes && (format.drives & drive)) return &format;
@@ -3100,7 +3191,7 @@ Error NativeHardware::InsertPc386ReadOnlyFloppy(std::uint8_t unit, const std::st
 {
 	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
 	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
-	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf());
+	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf(), driver->PcFloppyTracks());
 	if (!format)
 		return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "request"};
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
@@ -3161,7 +3252,8 @@ Error NativeHardware::PreparePc386Floppies(AdmittedCorePackage* package,
 	for (const auto& floppy : floppies) {
 		const std::uint8_t unit = floppy.binding.unit;
 		if ((unit != generated::FesComputerPcFloppyUnitA && unit != generated::FesComputerPcFloppyUnitB) ||
-			!Pc386FloppyFormatFor(floppy.size, unit, De25Declares(descriptor, kDe25PcFloppyAdfInterfaceID)))
+			!Pc386FloppyFormatFor(floppy.size, unit, De25Declares(descriptor, kDe25PcFloppyAdfInterfaceID),
+				De25Declares(descriptor, kDe25PcFloppyTracksInterfaceID)))
 			return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "admission"};
 		const MediaDataIdentity identity{descriptor.core.id, floppy.binding.game_id, floppy.binding.base_media_id,
 			kPc386FloppyNamespaceUnit};
@@ -3215,7 +3307,7 @@ Error NativeHardware::InsertPc386Floppy(std::uint8_t unit, const std::string& pa
 {
 	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
 	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
-	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf());
+	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf(), driver->PcFloppyTracks());
 	if (!format)
 		return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "request"};
 	MediaDataIdentity identity{active_context_.descriptor->core.id, binding.game_id, binding.base_media_id,
@@ -4187,11 +4279,6 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		 admitted->profile_ != ProgrammingProfile::de25_linux_static_computer_v1))
 		return {{ErrorCode::unsupported_programming_profile,
 			"static startup requires the enabled owned two-image backend", "admission"},false,""};
-	if (HasNativeVideoSocket(admitted->opened_.descriptor) &&
-		(!admitted->composition_ ||
-		admitted->composition_->info.layout != "fes.coleco-native-video.parts/1"))
-		return {{ErrorCode::unsupported_interface,
-			"native video shell requires a video parts composition", "admission"}, false, ""};
  const bool menu=HasMenu(admitted->opened_.descriptor);
  const bool session_display=HasSessionDisplay(admitted->opened_.descriptor);
  const bool dreamcast_window=HasDe25DreamcastWindow(admitted->opened_.descriptor);
@@ -4362,6 +4449,22 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		if (!error.ok()) {
 			const Error stopped = StopInput(Deadline(clock_, timeouts_.core_io_ms));
 			return {stopped.ok() ? HpsDdrError(std::move(error)) :
+				WithPhase(stopped, "input"), true, identified.observed_core};
+		}
+	}
+	if (platform_ == NativePlatform::de25_nano &&
+		admitted->opened_.descriptor.has_cpu &&
+		admitted->opened_.descriptor.cpu.has_fpga_coupling &&
+		admitted->opened_.descriptor.cpu.fpga_coupling.coherent_bytes > 0) {
+		// Grant while the core is still held and drained, before driver_->Start.
+		error = OpenCoherentArena(
+			admitted->opened_.descriptor.cpu.fpga_coupling.coherent_bytes,
+			generation > 0 ? generation : 1u);
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "coherent_arena", error});
+		if (!error.ok()) {
+			const Error stopped = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+			return {stopped.ok() ? WithPhase(std::move(error), "programming") :
 				WithPhase(stopped, "input"), true, identified.observed_core};
 		}
 	}
@@ -4840,6 +4943,8 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		StopNetService();
 		StopSerialService();
 		if (driver.error.ok()) {
+			const Error coh = ReleaseCoherentArena("start", "", "");
+			if (!coh.ok()) return {WithPhase(coh, "quiesce"), true, driver.observed_core};
 			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
 			if (!window.ok()) return {WithPhase(window, "quiesce"), true, driver.observed_core};
 		}
@@ -4854,6 +4959,8 @@ HardwareResult NativeHardware::LoadSplashIdle()
 		StopMpu401Service();
 		StopNetService();
 		StopSerialService();
+		const Error coh_blocked = ReleaseCoherentArena("start", "", "");
+		if (!coh_blocked.ok()) return {WithPhase(coh_blocked, "quiesce"), quiesce_mutation, ""};
 		const Error blocked = ReleaseHpsWindow("start", "", "");
 		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};
 	}
@@ -5157,7 +5264,7 @@ Error NativeHardware::FailMenuPresent(const Error& error)
   // its guest ports run, latching revoke_failed and stranding Stop. Keep the
   // scanout allocation pinned and the plane unavailable until Stop quiesces
   // the machine and releases the window before the menu's revoke.
-	  if((hps_window_&&hps_window_->IsOpen())||pr_shell_descriptor_!=nullptr) {
+	  if((hps_window_&&hps_window_->IsOpen())||coherent_arena_fd_>=0||coherent_arena_poisoned_||pr_shell_descriptor_!=nullptr) {
    menu_status_.error=error;
    SetSessionDisplayInputFocus(true);
    return menu_status_.error;

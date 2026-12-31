@@ -20,22 +20,34 @@ const (
 	InputModeSoccer             uint32 = 3
 	InputModeVehicleShift4      uint32 = 4
 	InputModeVehicleShiftUpDown uint32 = 5
+	InputModeAnalogGun          uint32 = 6
+	InputModeAnalogGunStd       uint32 = 7
+	InputModeHarley             uint32 = 8
+	InputModeTwinStick          uint32 = 9
+	InputModeSki                uint32 = 10
+	InputModeMagTruck           uint32 = 11
 
 	Stepping10 uint32 = 0
 	Stepping15 uint32 = 1
+	Stepping20 uint32 = 2
+	Stepping21 uint32 = 3
 
 	BankBFixedCromOffset    uint32 = 0x00800000
 	BankBFixedCromSize      uint32 = 8 << 20
 	BankBVromOffset         uint32 = 0x04000000
 	BankBVromSize           uint32 = 32 << 20
+	BankBVromHiOffset       uint32 = 0x20000000
+	BankBVromMaxSize        uint32 = 64 << 20
 	BankBSoundPrgOffset     uint32 = 0x06200000
 	BankBSoundPrgSize       uint32 = 512 << 10
 	BankBSoundSamplesOffset uint32 = 0x07000000
 	BankBSoundSamplesMirror uint32 = 0x07800000
 	BankBSoundSamplesSize   uint32 = 8 << 20
+	BankBSoundSamplesMaxSize uint32 = 16 << 20
 	BankBBankedCromOffset   uint32 = 0x08000000
 	BankBBankedCromMirror   uint32 = 0x0C000000
 	BankBBankedCromSize     uint32 = 64 << 20
+	BankBBankedCromMaxSize  uint32 = 128 << 20
 
 	DefaultSysB1 uint32 = 0x000000FF
 	DefaultAdcLo uint32 = 0x80808080
@@ -49,6 +61,9 @@ const (
 	VehicleShift4InitSysP1      uint32 = 0xFFFFAFFF
 	VehicleShiftUpDownInitSysP1 uint32 = 0xFFFFFFFF
 	VehicleInitAdcLo            uint32 = 0x00000080
+	AnalogGunInitSysP1          uint32 = 0xFFFFFFFF
+	AnalogGunInitAdcLo          uint32 = DefaultAdcLo
+	StdStep2InitSysP1           uint32 = 0x7FFFFFFF // in_dsw=0x7F for AM2 Step 2.x sets (avoids Ocean Hunter interlace artifact; non-AM2 SDK sets use VF3InitSysP1 so DSW bit 7 does not disable PPC HID0[ICE]/MSR[IR])
 
 	headerRegionsOffset = 64
 	regionDescBytes     = 16
@@ -65,14 +80,15 @@ type Region struct {
 
 // Header is the decoded 4096-byte FESM3R1 stream header.
 type Header struct {
-	Version   uint32
-	InputMode uint32
-	Stepping  uint32
-	InitSysP1 uint32
-	InitSysB1 uint32
-	InitAdcLo uint32
-	InitAdcHi uint32
-	Regions   []Region
+	Version       uint32
+	InputMode     uint32
+	Stepping      uint32
+	EncryptionKey uint32
+	InitSysP1     uint32
+	InitSysB1     uint32
+	InitAdcLo     uint32
+	InitAdcHi     uint32
+	Regions       []Region
 }
 
 // PayloadSize returns the sum of all region lengths in bytes.
@@ -102,6 +118,7 @@ func EncodeHeader(h Header) ([]byte, error) {
 	binary.LittleEndian.PutUint32(buf[28:32], h.InitAdcHi)
 	binary.LittleEndian.PutUint32(buf[32:36], uint32(len(h.Regions)))
 	binary.LittleEndian.PutUint32(buf[36:40], h.Stepping)
+	binary.LittleEndian.PutUint32(buf[40:44], h.EncryptionKey)
 	for i, r := range h.Regions {
 		off := headerRegionsOffset + i*regionDescBytes
 		binary.LittleEndian.PutUint32(buf[off:off+4], r.BankBOffset)
@@ -129,20 +146,21 @@ func ParseHeader(data []byte) (Header, error) {
 			return Header{}, errors.New("model3 header has non-zero padding")
 		}
 	}
-	for i := 40; i < headerRegionsOffset; i++ {
+	for i := 44; i < headerRegionsOffset; i++ {
 		if data[i] != 0 {
 			return Header{}, errors.New("model3 header has non-zero reserved bytes")
 		}
 	}
 	h := Header{
-		Version:   binary.LittleEndian.Uint32(data[8:12]),
-		InputMode: binary.LittleEndian.Uint32(data[12:16]),
-		Stepping:  binary.LittleEndian.Uint32(data[36:40]),
-		InitSysP1: binary.LittleEndian.Uint32(data[16:20]),
-		InitSysB1: binary.LittleEndian.Uint32(data[20:24]),
-		InitAdcLo: binary.LittleEndian.Uint32(data[24:28]),
-		InitAdcHi: binary.LittleEndian.Uint32(data[28:32]),
-		Regions:   make([]Region, count),
+		Version:       binary.LittleEndian.Uint32(data[8:12]),
+		InputMode:     binary.LittleEndian.Uint32(data[12:16]),
+		Stepping:      binary.LittleEndian.Uint32(data[36:40]),
+		EncryptionKey: binary.LittleEndian.Uint32(data[40:44]),
+		InitSysP1:     binary.LittleEndian.Uint32(data[16:20]),
+		InitSysB1:     binary.LittleEndian.Uint32(data[20:24]),
+		InitAdcLo:     binary.LittleEndian.Uint32(data[24:28]),
+		InitAdcHi:     binary.LittleEndian.Uint32(data[28:32]),
+		Regions:       make([]Region, count),
 	}
 	for i := range h.Regions {
 		off := headerRegionsOffset + i*regionDescBytes
@@ -165,12 +183,10 @@ func validateHeader(h Header) error {
 	if h.Version != Version {
 		return fmt.Errorf("unsupported model3 stream version %d", h.Version)
 	}
-	if h.InputMode != InputModeVF3 && h.InputMode != InputModeBass &&
-		h.InputMode != InputModeBassUpright && h.InputMode != InputModeSoccer &&
-		h.InputMode != InputModeVehicleShift4 && h.InputMode != InputModeVehicleShiftUpDown {
+	if h.InputMode > InputModeMagTruck {
 		return fmt.Errorf("unsupported model3 input mode %d", h.InputMode)
 	}
-	if h.Stepping != Stepping10 && h.Stepping != Stepping15 {
+	if h.Stepping != Stepping10 && h.Stepping != Stepping15 && h.Stepping != Stepping20 && h.Stepping != Stepping21 {
 		return fmt.Errorf("unsupported model3 stepping %d", h.Stepping)
 	}
 	if len(h.Regions) == 0 || len(h.Regions) > MaxRegions {
@@ -183,8 +199,10 @@ func validateHeader(h Header) error {
 			return fmt.Errorf("model3 Bank B offset 0x%08x is not 4-byte aligned", base)
 		}
 		end := uint64(base) + uint64(size)
-		if end > MaxImageBytes {
-			return fmt.Errorf("model3 region [0x%08x..0x%08x) exceeds 256 MiB Bank B", base, end)
+		inLow := end <= MaxImageBytes
+		inHi := base >= BankBVromHiOffset && end <= uint64(BankBVromHiOffset)+uint64(BankBVromSize)
+		if !inLow && !inHi {
+			return fmt.Errorf("model3 region [0x%08x..0x%08x) exceeds Bank B or upper VROM window", base, end)
 		}
 		for _, s := range used {
 			if uint64(base) < s.end && s.start < end {

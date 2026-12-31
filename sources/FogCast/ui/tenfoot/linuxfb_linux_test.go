@@ -459,12 +459,7 @@ func TestFramebufferControllerHoldUsesSharedGate(t *testing.T) {
 }
 
 func nativeTestEvent(typ, code uint16, value int32) []byte {
-	b := make([]byte, nativeEventSize)
-	tail := b[nativeEventSize-8:]
-	binary.NativeEndian.PutUint16(tail, typ)
-	binary.NativeEndian.PutUint16(tail[2:], code)
-	binary.NativeEndian.PutUint32(tail[4:], uint32(value))
-	return b
+	return appendNativeEvent(nil, typ, code, value)
 }
 func TestFramebufferPollPreservesPartialRecordsAndQuickTaps(t *testing.T) {
 	reader, writer, err := os.Pipe()

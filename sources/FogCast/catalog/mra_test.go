@@ -43,7 +43,7 @@ func openArcadeFor(t *testing.T, root, text, coreID string) (arcadeStream, error
 	if err := os.WriteFile(filepath.Join(root, "game.mra"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	image, err := OpenArcade(context.Background(), root, "game.mra", coreID, true)
+	image, err := OpenArcade(context.Background(), root, "game.mra", coreID, true, nil)
 	if err != nil {
 		return arcadeStream{}, err
 	}
@@ -246,7 +246,7 @@ func TestJTCPS2StreamMayExceed32MiB(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "game.mra"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	image, err := OpenArcade(context.Background(), root, "game.mra", "mister.jtcps2", false)
+	image, err := OpenArcade(context.Background(), root, "game.mra", "mister.jtcps2", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestMRATurnsThePictureOnlyForACoreThatAsks(t *testing.T) {
 		if err != nil || stream.turn != want {
 			t.Errorf("%q: turn %d, want %d, %v", tag, stream.turn, want, err)
 		}
-		image, err := OpenArcade(context.Background(), root, "game.mra", "", false)
+		image, err := OpenArcade(context.Background(), root, "game.mra", "", false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -367,7 +367,7 @@ func TestMRAFindsItsZipsAsMiSTerLaysThemOut(t *testing.T) {
 	}
 	writeArcadeZip(t, filepath.Join(root, "_Arcade", "mame", "set.zip"), zipMember{"a", []byte("A")})
 	writeArcadeZip(t, filepath.Join(root, "hbmame", "set.zip"), zipMember{"b", []byte("B")})
-	image, err := OpenArcade(context.Background(), root, filepath.ToSlash(mra), "mister.core", false)
+	image, err := OpenArcade(context.Background(), root, filepath.ToSlash(mra), "mister.core", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

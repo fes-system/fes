@@ -7,11 +7,12 @@
 --     shares already added. Pick one, then a folder on it.
 --   * On a USB drive: a plugged-in drive shows up by itself.
 --
--- A folder is picked once, even when it holds a folder per system: FES
--- sorts it into systems (library.plan_folder), saves those folders and
--- scans them. The Found screen then lists what it found, system by system,
--- with what each system still needs; Pick your systems comes next with
--- those systems ticked. FES only reads these folders; it never moves,
+-- A folder is picked once, even when it holds a folder per system: it
+-- becomes one of FES's games places (library.add_place), and FES finds the
+-- systems in it, scans them and keeps them in step by itself. The scanning
+-- screen follows that; the Found screen then lists what it found, system by
+-- system, with what each system still needs. Pick your systems comes next
+-- with those systems ticked. FES only reads these folders; it never moves,
 -- renames or creates files.
 --
 -- Typing is for phones: a share that wants a name and password says so and
@@ -33,11 +34,9 @@ local ROW_H, ROW_GAP = 26, 4
 local screen = "ways"
 local generation = 0
 local note = ""          -- an error or notice in place of the subtitle
-local busy = false       -- a save, plan or mount is under way
-local planning = nil     -- the folder being planned, until its answer comes
-local left_out = nil     -- the files its plan could not use, in words, for the Found screen
-local cut_short = nil    -- the place that stopped answering during its plan, for the Found screen
-local plan_wait, polling_plan = 0, false
+local busy = false       -- a save or mount is under way
+local picked = nil       -- the folder picked last, while FES looks through it
+local after_pick = ""    -- what to know about that folder, for the Found screen
 
 local function changed() generation = generation + 1 end
 
@@ -47,6 +46,7 @@ local scan = { running = false, by_system = {} }
 local shares = { known = false, supported = true, unavailable = false, list = {} }
 local servers, finding, found_once, find_wait = {}, false, false, 0
 local drives = { known = false, unavailable = false, list = {} }
+local places, offers = {}, {} -- the folders FES looks through, and ones it could
 local reading = {}       -- which polls are in flight
 local poll_wait = 0
 
@@ -64,6 +64,7 @@ local srv = nil
 local br = nil
 local keys = nil
 local found_at = 1        -- Found's focus: a row, or past the rows a button
+local found_moved = false -- until the player moves it: the first button, which goes on
 local scan_wait = 0
 local polling_scan = false
 
@@ -144,6 +145,41 @@ local function system_installed(sys)
   return false
 end
 
+local function inside(base, path)
+  return path == base or path:sub(1, #base + 1) == base .. "/"
+end
+
+-- The games place that path is in: the innermost one.
+local function place_of(path)
+  local best
+  for _, p in ipairs(places) do
+    if inside(p.path, path) and (not best or #p.path > #best.path) then best = p end
+  end
+  return best
+end
+
+local function being_listed(place)
+  return place ~= nil and (place.state == "waiting" or place.state == "listing")
+end
+
+-- What FES found in path, a folder in place: {systems, left, no_core}.
+local function found_in(place, path)
+  local function whole(rel) return (rel == "" or rel == ".") and place.path or place.path .. "/" .. rel end
+  local out = { systems = 0, left = {}, no_core = {} }
+  for _, m in ipairs(place.systems or {}) do
+    local at_path = whole(m.path)
+    if inside(path, at_path) or inside(at_path, path) then out.systems = out.systems + 1 end
+  end
+  for _, l in ipairs(place.left or {}) do
+    if inside(path, whole(l.path)) then out.left[#out.left + 1] = { path = whole(l.path), system = l.system or "", files = l.files or 0, types = l.types or {} } end
+  end
+  for _, n in ipairs(place.no_core or {}) do
+    if inside(path, whole(n.path)) then out.no_core[#out.no_core + 1] = n.name end
+  end
+  table.sort(out.left, function(a, b) return a.files > b.files end)
+  return out
+end
+
 -- A system's mark: its family's art, or its name on the system's colour.
 local function system_art(sys)
   for _, row in ipairs(systems.rows) do
@@ -217,11 +253,12 @@ local function share_items()
 end
 
 -- Settings › Games folders › Change folder: the games folder this screen
--- picks a new place for, or nil.
+-- picks a new place for, or nil. Without an id it picks one more folder for
+-- that system.
 local function replacing()
   local st = room.setup_status() or {}
-  if (st.replace_id or "") == "" then return nil end
-  return { id = st.replace_id, system = st.replace_system or "", root = st.replace_root or "" }
+  if (st.replace_system or "") == "" then return nil end
+  return { id = st.replace_id or "", system = st.replace_system or "", root = st.replace_root or "" }
 end
 
 local function drive_items()
@@ -247,12 +284,24 @@ local function have_games()
   return total > 0 or #libraries > 0
 end
 
+-- FES is still looking through the picked folder, or scanning.
+local function looking()
+  return scan.running or (picked ~= nil and being_listed(place_of(picked)))
+end
+
 local function way_buttons()
   -- Changing one folder: leaving keeps the folder it had.
   if replacing() then return { { label = "Cancel", action = "games_places_done" } } end
   local list = {}
   if have_games() then list[#list + 1] = { label = in_setup() and "Continue" or "See what FES found", op = "found" } end
   list[#list + 1] = in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE
+  -- Folders picked one by one that sit in the same folder: FES can keep the
+  -- whole of it in step.
+  if offers[1] then
+    local name = place_name(offers[1])
+    if #name > 40 then name = name:match("([^›]+)$"):gsub("^%s+", "") end
+    list[#list + 1] = { label = "Use all of " .. name, op = "offer" }
+  end
   return list
 end
 
@@ -310,9 +359,9 @@ end
 local function screen_buttons()
   if screen == "ways" then return way_buttons() end
   if screen == "found" then return found_buttons() end
-  if screen == "scanning" then return { in_setup() and { label = "Skip for now", action = "setup_continue" } or DONE } end
+  if screen == "scanning" then return { in_setup() and { label = "Continue", action = "setup_continue" } or DONE } end
   if screen == "browse" then
-    return { { label = replacing() and "Use this folder instead" or "Use this folder", op = "use" }, { label = "Back", op = "back" } }
+    return { { label = (replacing() or {}).id ~= "" and replacing() and "Use this folder instead" or "Use this folder", op = "use" }, { label = "Back", op = "back" } }
   end
   if screen == "shares" then return { { label = "Back", op = "back" } } end
   return {}
@@ -339,6 +388,7 @@ local function publish()
     if col == 4 then b = items[at] end
   elseif screen == "found" then
     local rows, list = found_rows(), found_buttons()
+    if not found_moved then found_at = #rows + 1 end
     found_at = math.max(1, math.min(found_at, #rows + #list))
     if found_at <= #rows and in_setup() then
       local row = rows[found_at]
@@ -402,6 +452,21 @@ local function read_scan()
   end)
 end
 
+local function took_places(res)
+  places, offers = res.places or {}, res.offers or {}
+end
+
+-- A host without games places answers an error: nothing to follow or offer.
+local function read_places()
+  if reading.places then return end
+  reading.places = true
+  library.places(function(res, err)
+    reading.places = false
+    if not err and res then took_places(res) end
+    changed(); publish()
+  end)
+end
+
 local function find_servers()
   if finding or not shares.supported or shares.unavailable then return end
   finding = true
@@ -447,24 +512,14 @@ local function go(to)
   note = ""
   list_at = 1
   if to == "found" then
-    found_at = 1
+    found_moved = false
     systems.refresh()
     read_catalog()
   end
   changed(); publish()
 end
 
--- Leaving a folder that is being planned stops the plan: on a share it
--- would hold up every listing after it.
-local function stop_planning()
-  if not planning then return end
-  planning = nil
-  busy = false
-  library.cancel_plan()
-end
-
 local function open_folder(title, base, path, signed_in)
-  stop_planning()
   br = { title = title, base = base, path = path or base, signed_in = signed_in, loading = true }
   go("browse")
   local want = br
@@ -482,29 +537,6 @@ end
 
 local function browse_to(path)
   open_folder(br.title, br.base, path, br.signed_in)
-end
-
--- After folders are saved the host has often scanned already; follow that
--- scan, or start one.
-local function follow_scan(prev)
-  library.scan_status(function(sc, err)
-    if not err and sc and (sc.running or (sc.generation or 0) ~= (prev or 0)) then
-      scan = sc
-      busy = false
-      go(sc.running and "scanning" or "found")
-      return
-    end
-    library.start_scan(function(sc2, err2)
-      busy = false
-      if err2 then
-        note = said(err2)
-        changed(); publish()
-        return
-      end
-      scan = sc2 or scan
-      go(scan.running and "scanning" or "found")
-    end)
-  end)
 end
 
 -- Change folder: the picked folder takes the place of that one, for the
@@ -542,108 +574,101 @@ local function replace_folder(path, r)
   end)
 end
 
--- A big folder on a slow share takes minutes: the rising count shows that
--- it is getting somewhere, and B stops it.
-local function show_plan_progress(files)
-  note = "Looking through " .. place_name(planning.path) .. "…  " .. (files > 0 and (thousands(files) .. (files == 1 and " file" or " files") .. " so far.  ") or "") .. "B stops."
-  changed()
+-- The files FES found no system for: "3,696 files (.zip, .adf)", or nil.
+local function left_files(left)
+  local n, types, have = 0, {}, {}
+  for _, l in ipairs(left) do
+    if l.system == "" then
+      n = n + l.files
+      for _, ext in ipairs(l.types) do
+        if #types < 3 and not have[ext] then have[ext] = true; types[#types + 1] = ext end
+      end
+    end
+  end
+  if n == 0 then return nil end
+  return plural(n, "file") .. " (" .. table.concat(types, ", ") .. ")", types
 end
 
--- The files a plan found no system for: "3,696 files (.zip, .adf)", or nil.
-local function left_files(plan)
-  local n = (plan.unplaced or 0) + (plan.unknown or 0)
-  if n == 0 then return nil end
-  return plural(n, "file") .. " (" .. table.concat(plan.left_types or {}, ", ") .. ")"
+-- What a system's own folder holds that its core can't use.
+local function unreadable_words(left)
+  local first, more = nil, 0
+  for _, l in ipairs(left) do
+    if l.system ~= "" then
+      if first then more = more + 1 else first = l end
+    end
+  end
+  if not first then return "" end
+  return "FES can't read " .. table.concat(first.types, ", ") .. " files for " .. system_label(first.system) .. " (" .. plural(first.files, "file") .. " in " .. place_name(first.path) ..
+    (more > 0 and (", and " .. plural(more, "other folder")) or "") .. ").  "
+end
+
+local function no_core_words(names)
+  if #names == 0 then return "" end
+  local shown = {}
+  for i = 1, math.min(3, #names) do shown[i] = names[i] end
+  return "FES has no core yet for " .. table.concat(shown, ", ") .. (#names > 3 and (" and " .. (#names - 3) .. " more") or "") .. ".  "
 end
 
 -- Why a folder gave no games. A ZIP says nothing about its system, so
 -- only a folder's name places it.
-local function no_games_words(path, plan)
-  local files = left_files(plan)
-  if not files then return "There are no game files in " .. place_name(path) .. ". Try another folder." end
-  local words = "Nothing added: FES can't tell the system of " .. files .. " in " .. place_name(path) .. "."
-  for _, ext in ipairs(plan.left_types or {}) do
-    if ext == ".zip" then return words .. " ZIPs need a folder named for a system FES knows, like NES." end
+local function no_games_words(path, found)
+  local words = unreadable_words(found.left) .. no_core_words(found.no_core)
+  local files, types = left_files(found.left)
+  if files then
+    words = words .. "FES can't tell the system of " .. files .. " in " .. place_name(path) .. "."
+    for _, ext in ipairs(types) do
+      if ext == ".zip" then return "No games added: " .. words .. " ZIPs need a folder named for a system FES knows, like NES." end
+    end
   end
-  return words .. " Try another folder."
+  if words ~= "" then return "No games added: " .. words end
+  return "There are no game files in " .. place_name(path) .. " yet. Try another folder."
 end
 
--- Use this folder: sort it into systems and add those folders.
+-- FES has been through the picked folder: say what it holds.
+local function finish_pick()
+  local path = picked
+  picked = nil
+  local place = path and place_of(path)
+  if not place then go("found") return end
+  local found = found_in(place, path)
+  local away = place.state == "offline"
+  if found.systems == 0 then
+    go(br and br.path == path and "browse" or "ways")
+    note = away and (place_name(path) .. " stopped answering. Check that it is still on; FES tries again by itself.") or no_games_words(path, found)
+    changed(); publish()
+    return
+  end
+  local files = left_files(found.left)
+  after_pick = (away and (place_name(path) .. " stopped answering part way; FES goes on when it is back.  ") or "") ..
+    (files and ("FES left out " .. files .. " in " .. place_name(path) .. ": it can't tell their system.  ") or "") ..
+    unreadable_words(found.left) .. no_core_words(found.no_core)
+  read_folders()
+  go("found")
+end
+
+-- Use this folder: it becomes a games place, and FES does the rest.
+local function add_place(path)
+  if busy then return end
+  busy = true
+  note = "Adding " .. place_name(path) .. "…"
+  changed(); publish()
+  library.add_place(path, function(res, err)
+    busy = false
+    if err or not res then
+      note = said(err or "FES didn't answer.")
+      changed(); publish()
+      return
+    end
+    took_places(res)
+    picked, after_pick = path, ""
+    go("scanning")
+  end)
+end
+
 local function use_folder(path)
   if busy then return end
   local r = replacing()
-  if r then
-    replace_folder(path, r)
-    return
-  end
-  busy = true
-  local want = { path = path }
-  planning = want
-  plan_wait = 0
-  show_plan_progress(0)
-  publish()
-  library.plan_folder(path, function(plan, err)
-    if planning ~= want then return end -- left, or another plan started
-    planning = nil
-    if err then
-      busy = false
-      note = said(err)
-      changed(); publish()
-      return
-    end
-    cut_short = plan.timed_out and place_name(path) or nil
-    local files = left_files(plan)
-    left_out = files and ("FES left out " .. files .. " in " .. place_name(path) .. ": it can't tell their system.  ") or nil
-    if #(plan.systems or {}) == 0 then
-      busy = false
-      if plan.timed_out then
-        note = place_name(path) .. " stopped answering. Check that it is still on, then try again."
-      else
-        note = no_games_words(path, plan)
-      end
-      changed(); publish()
-      return
-    end
-    -- Save on top of the folders as they are now: the games page may have
-    -- added some since this screen last read them.
-    library.folders_state(function(state, state_err)
-      if state_err or not state then
-        busy = false
-        note = said(state_err or "Can't read the games folders right now.")
-        changed(); publish()
-        return
-      end
-      libraries = state.libraries or {}
-      local roots, have = {}, {}
-      for _, lib in ipairs(libraries) do
-        roots[#roots + 1] = { id = lib.id, system = lib.system, root = lib.root }
-        have[(lib.system or "") .. "\0" .. (lib.root or "")] = true
-      end
-      local added = 0
-      for _, p in ipairs(plan.systems) do
-        if not p.already_added and not have[p.system .. "\0" .. p.path] then
-          roots[#roots + 1] = { system = p.system, root = p.path }
-          added = added + 1
-        end
-      end
-      if added == 0 then
-        busy = false
-        go("found")
-        return
-      end
-      local prev = scan.generation or 0
-      library.save_folders(roots, function(saved, save_err)
-        if save_err then
-          busy = false
-          note = said(save_err)
-          changed(); publish()
-          return
-        end
-        libraries = (saved and saved.libraries) or libraries
-        follow_scan(prev)
-      end)
-    end)
-  end)
+  if r then replace_folder(path, r) else add_place(path) end
 end
 
 -- A share was picked: mount it (FES remembers it) and open its folders.
@@ -852,7 +877,10 @@ local function activate_ways()
   if col == 4 then
     if item.op == "found" then
       read_scan()
-      go(scan.running and "scanning" or "found")
+      go(looking() and "scanning" or "found")
+      return true
+    elseif item.op == "offer" then
+      add_place(offers[1])
       return true
     end
     return false
@@ -903,12 +931,6 @@ local function activate_list()
 end
 
 local function back()
-  if planning then
-    stop_planning()
-    note = "Stopped. Nothing was added."
-    changed(); publish()
-    return true
-  end
   if screen == "keys" then
     if keys.value == "" then close_keys() else delete_char(); changed() end
   elseif screen == "browse" and br and br.path ~= br.base then
@@ -1011,6 +1033,7 @@ function on_input(cmd)
     else
       return false
     end
+    found_moved = true
     changed(); publish()
     return true
   end
@@ -1036,7 +1059,7 @@ local function hit(id, run)
       changed(); publish()
       if run then activate_list() end
     elseif screen == "found" then
-      found_at = #found_rows() + n
+      found_at, found_moved = #found_rows() + n, true
       changed(); publish()
       if run then on_input("select") end
     end
@@ -1045,7 +1068,7 @@ local function hit(id, run)
   local r = tonumber(string.match(id or "", "^row:(%d+)$"))
   if r then
     if screen == "found" then
-      found_at = r
+      found_at, found_moved = r, true
     else
       list_at = r
     end
@@ -1073,6 +1096,7 @@ function load()
   read_folders()
   read_shares()
   read_drives()
+  read_places()
 end
 
 function on_resume()
@@ -1087,26 +1111,17 @@ function update(dt)
     if scan_wait >= 0.5 and not polling_scan then
       scan_wait = 0
       polling_scan = true
-      library.scan_status(function(sc, err)
-        polling_scan = false
-        if screen ~= "scanning" then return end
-        if err then note = said(err) go("found") return end
-        scan = sc or scan
-        if not scan.running then go("found") return end
-        changed()
-      end)
-    end
-    return
-  end
-  if planning then
-    plan_wait = plan_wait + dt
-    if plan_wait >= 0.5 and not polling_plan then
-      plan_wait = 0
-      polling_plan = true
-      local want = planning
-      library.plan_progress(want.path, function(files, err)
-        polling_plan = false
-        if planning == want and not err and (files or 0) > 0 then show_plan_progress(files) end
+      -- The places first: once one is ready, the scan of its folders runs.
+      library.places(function(res, places_err)
+        if not places_err and res then took_places(res) end
+        library.scan_status(function(sc, err)
+          polling_scan = false
+          if screen ~= "scanning" then return end
+          if err then note = said(err) go("found") return end
+          scan = sc or scan
+          if not looking() then finish_pick() return end
+          changed()
+        end)
       end)
     end
     return
@@ -1119,6 +1134,7 @@ function update(dt)
     if screen == "ways" then
       read_shares()
       read_drives()
+      read_places()
     end
   end
   if screen == "ways" and shares.known and shares.supported and not shares.unavailable then
@@ -1365,9 +1381,10 @@ end
 
 local function folder_detail(f)
   if f.uncounted then return "" end -- the share took too long to count it
+  if f.no_core then return "FES has no core for it" end
   local files, usable = f.files or 0, f.usable or 0
   if files > 0 then
-    local words = plural(files, "file")
+    local words = f.more and (thousands(files) .. "+ files") or plural(files, "file")
     -- A new folder for one system takes that system's files as they are.
     if usable == files or replacing() then return words end
     return words .. "  ·  " .. (usable == 0 and "FES can't sort these" or ("FES can sort " .. thousands(usable)))
@@ -1418,13 +1435,23 @@ end
 
 local function legend()
   if screen == "keys" then return "A Type   B Delete   D-pad Move" end
-  if planning then return "B Stop" end
   if screen == "browse" then return "A Open   Y Type an address   B Back" end
   if screen == "shares" then return "A Open   Y Sign in   B Back" end
   if screen == "found" then return "A Choose   B Back   D-pad Move" end
   if screen == "scanning" then return "B Leave it running" end
   if col ~= 4 then return "A Choose   Y Type an address   B Back   D-pad Move" end
   return "A Choose   B Back   D-pad Move"
+end
+
+local function looking_words()
+  local place = picked and place_of(picked)
+  if not being_listed(place) then
+    return "FES is reading the folders you picked. A big collection takes a while; you can go on, and it carries on by itself."
+  end
+  local files, so_far = place.files or 0, {}
+  if #(place.systems or {}) > 0 then so_far[1] = plural(#place.systems, "system folder") end
+  if files > 0 then so_far[#so_far + 1] = plural(files, "file") end
+  return "Finding the systems in " .. place_name(place.path) .. "…  " .. (#so_far > 0 and (table.concat(so_far, ", ") .. " so far.  ") or "") .. "You can go on; FES carries on by itself."
 end
 
 local function reuse_key()
@@ -1445,8 +1472,8 @@ function draw()
   if screen == "ways" then
     local r = replacing()
     local label = r and system_label(r.system) or ""
-    y = S.title(g, r and retro.fit(g, "A NEW FOLDER FOR " .. string.upper(label), w) or "WHERE ARE YOUR GAMES?", x, y, w)
-    local intro = r and ("Pick the folder that holds your " .. label .. " games, on a network share, a USB drive or this FES's card. FES reads it instead of " .. place_name(r.root) .. ".")
+    y = S.title(g, r and retro.fit(g, (r.id ~= "" and "A NEW FOLDER FOR " or "ADD A FOLDER FOR ") .. string.upper(label), w) or "WHERE ARE YOUR GAMES?", x, y, w)
+    local intro = r and ("Pick the folder that holds your " .. label .. " games, on a network share, a USB drive or this FES's card. " .. (r.id ~= "" and "FES reads it instead of " .. place_name(r.root) .. "." or "FES takes every file there it can for that system."))
       or "Use any of these, as many as you like. FES sorts games by system itself and only reads your folders; it never moves or changes files."
     y = S.text(g, note ~= "" and note or intro, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
     local gap = 8
@@ -1517,10 +1544,10 @@ function draw()
     local side = {}
     if br.signed_in then
       side[1] = br.signed_in == "guest" and "FES opened this share without a name or password." or ("FES signed in to this share as " .. br.signed_in .. ".")
-      side[2] = "Use this folder adds the folders it holds per system. Nothing is copied: keep the share on to play."
+      side[2] = "Use this folder adds every system in it, and FES picks up what you add there later. Nothing is copied: keep the share on to play."
       draw_side(g, x + lw + 12, y, w - lw - 12, buttons_y - 12 - y, "SIGNED IN AS " .. br.signed_in, side)
     else
-      side[1] = "Use this folder adds the folders it holds per system. Nothing is copied: keep the drive plugged in to play."
+      side[1] = "Use this folder adds every system in it, and FES picks up what you add there later. Nothing is copied: keep the drive plugged in to play."
       draw_side(g, x + lw + 12, y, w - lw - 12, buttons_y - 12 - y, "ON THIS DRIVE", side)
     end
     S.buttons(g, x, buttons_y, list, list_at > #list_rows() and (list_at - #list_rows()) or 0)
@@ -1530,7 +1557,7 @@ function draw()
     draw_keys(g, x + math.floor(w * 0.1), y, math.floor(w * 0.8))
   elseif screen == "scanning" then
     y = S.title(g, "LOOKING THROUGH YOUR GAMES", x, y, w)
-    y = S.text(g, note ~= "" and note or "FES is reading the folders you picked. A big collection takes a while; you can go on, and it carries on by itself.", x, y, w, { color = t.secondary, max_lines = 2 }) + 6
+    y = S.text(g, note ~= "" and note or looking_words(), x, y, w, { color = t.secondary, max_lines = 2 }) + 6
     local rows = {}
     for _, row in ipairs(scan_progress_rows()) do
       rows[#rows + 1] = { name = system_label(row.system), detail = row.detail, fam = system_art(row.system) }
@@ -1539,17 +1566,17 @@ function draw()
     S.buttons(g, x, buttons_y, list, 1)
   elseif screen == "found" then
     local rows_data, total = games_by_system()
-    local places, seen = {}, {}
+    local from, seen = {}, {}
     for _, lib in ipairs(libraries) do
       local base = place_name(lib.root):match("^(.-) › ") or place_name(lib.root)
-      if not seen[base] then seen[base] = true; places[#places + 1] = base end
+      if not seen[base] then seen[base] = true; from[#from + 1] = base end
     end
     y = S.title(g, total > 0 and ("FES FOUND " .. thousands(total) .. " " .. (total == 1 and "GAME" or "GAMES")) or "NO GAMES FOUND YET", x, y, w)
     local where = ""
-    if #places > 0 then where = "In " .. table.concat(places, ", ") .. ". " end
-    local sub = total > 0 and ((cut_short and (cut_short .. " stopped answering part way: add any missing system's folder on its own.  ") or "") .. where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
-    if left_out and not cut_short then sub = left_out .. sub end
-    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = (cut_short or left_out) and 3 or 2 }) + 4
+    if #from > 0 then where = "In " .. table.concat(from, ", ") .. ". " end
+    local sub = total > 0 and (where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
+    sub = after_pick .. sub
+    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = after_pick ~= "" and 3 or 2 }) + 4
     local rows = {}
     for _, row in ipairs(found_rows()) do
       if row.unsorted then

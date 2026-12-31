@@ -76,7 +76,7 @@ static int standard_mac_platform(void)
         identity_probe.abi==FES_NANO_PROGRAM_STANDARD_ABI &&
         provider.ddr_expected && provider.control_expected && !window_prepared && window_issued==1 &&
         !b->failed && !b->device_lease && b->state.owner==mac_handoff.owner && b->epoch==mac_handoff.epoch &&
-        b->state.generation==configuration.generation+2U && b->state.reset==5U;
+        b->state.generation==configuration.generation+2U && (b->state.reset==5U || b->state.reset==1U);
 #else
     return standard_mac_selected() && configuration.owner==mac_handoff.owner &&
         configuration.generation==mac_handoff.generation && configuration.bridges==b &&
@@ -150,7 +150,7 @@ static int standard_mac_containment(uint64_t generation, unsigned held)
     struct fes_nano_bridge_snapshot b;
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
     return !fes_nano_usb_service_snapshot(&fes_nano_owned_usb,&b) &&
-        b.owner==mac_handoff.owner && b.generation==generation && b.reset==5U &&
+        b.owner==mac_handoff.owner && b.generation==generation && (b.reset==5U || b.reset==1U) &&
         !b.masters_contained;
 #else
     return !fes_nano_usb_service_snapshot(&fes_nano_owned_usb,&b) &&
@@ -306,6 +306,7 @@ static int mac_window_owner(unsigned phase)
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
 static int fes_nano_pr_ste_word_lookup(unsigned offset,uint64_t *value);
 static int fes_nano_pr_scanout_ste_word_lookup(unsigned offset,uint64_t *value);
+static int fes_nano_pr_coherent_ste_word_lookup(unsigned offset,uint64_t *value);
 static int fes_nano_pr_scanout_tables_install(void);
 static void fes_nano_pr_scanout_tables_clear(void);
 #endif
@@ -325,6 +326,10 @@ static uint64_t mac_window_word(unsigned offset)
     if(offset>=832 && offset<896) {
         uint64_t pr_word=0;
         if(fes_nano_pr_scanout_ste_word_lookup(offset-832,&pr_word))return pr_word;
+    }
+    if(offset>=896 && offset<960) {
+        uint64_t pr_word=0;
+        if(fes_nano_pr_coherent_ste_word_lookup(offset-896,&pr_word))return pr_word;
     }
 #endif
     return mac_table_word(offset);

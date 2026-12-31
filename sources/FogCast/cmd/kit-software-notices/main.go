@@ -79,8 +79,8 @@ var extraComponents = []component{
 	// GPL-3.0 section 6(a): the tape's complete corresponding source travels
 	// with it. The source is unmodified upstream and converted with ZXText2P.
 	{name: "aritm ZX81 tape by Mikael O. Bonnier (embedded in fogcast-kit)", note: aritmSourceNote, files: []string{
-		"internal/zx81tapes/licenses/aritm-GPL-3.0.txt", "internal/zx81tapes/source/aritm-zx81.bas"}},
-	{name: "character-display ZX81 tape by maziac (embedded in fogcast-kit)", files: []string{"internal/zx81tapes/licenses/character-display-MIT.txt"}},
+		"zx81tapes/licenses/aritm-GPL-3.0.txt", "zx81tapes/source/aritm-zx81.bas"}},
+	{name: "character-display ZX81 tape by maziac (embedded in fogcast-kit)", files: []string{"zx81tapes/licenses/character-display-MIT.txt"}},
 }
 
 const aritmSourceNote = `The complete corresponding source, aritm-zx81.bas, follows its licence. It is

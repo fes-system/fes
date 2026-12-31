@@ -371,34 +371,35 @@ class AffectedTests(unittest.TestCase):
         for path, cores in (('machine/sdram.py', ['pcxt']),
                             ('pcxt/derive.py', ['pcxt']), ('pcxt/pcxt-clocks.sdc', ['pcxt']),
                             ('producers/build_pcxt_package.py', ['pcxt']),
-                            ('pc386/derive.py', ['cdi', 'pc386', 'pcp5']), ('pc386/pc386-clocks.sdc', ['pc386']),
+                            ('pc386/derive.py', ['pc386', 'pcp5']), ('machine/window_guard.py', ['pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/window_hold_tb.cpp', ['pc386', 'pcp5']), ('pc386/pc386-clocks.sdc', ['pc386']),
                             ('producers/build_pc386_package.py', ['pc386']),
-                            ('producers/build_cdi_package.py', ['cdi']),
                             ('producers/build_machine_package.py', ['de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
-                            ('machine/board.py', ['cdi', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
+                            ('machine/board.py', ['de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
                             ('machine/machine_pll.ip', ['pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', ['de25-ramtest', 'sh4']),
+                            ('ramtest/build.py', ['de25-ramtest', 'sh4']), ('ramtest/emif-b.tcl', []),
+                            ('mister_shell/fes_mister_lpddr_calibration.v', ['de25-ramtest', 'sh4']),
                             ('shared-rtl/fes_pcxt_core.v', ['pcxt']),
-                            ('shared-rtl/generated/fes_firmware_upload.vh', ['cdi', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_firmware_upload.v', ['cdi', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_gp_crossing.v', ['cdi', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_de25_machine_audio.v', ['cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/generated/fes_firmware_upload.vh', ['pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_firmware_upload.v', ['pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_gp_crossing.v', ['pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_de25_machine_audio.v', ['pc386', 'pcp5', 'pcxt']),
                             ('shared-rtl/fes_menu_reader.v', ['menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
                             ('shared-rtl/fes_menu_video.v', ['menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('shared-rtl/fes_menu_control.v', ['cdi', 'menu', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_de25_computer_transport.v', ['cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/generated/fes_de25_computer.vh', ['cdi', 'de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
-                            ('shared-rtl/fes_computer_mailbox.v', ['cdi', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_menu_control.v', ['menu', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_de25_computer_transport.v', ['de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/generated/fes_de25_computer.vh', ['de25-clktest', 'de25-ramtest', 'pc386', 'pcp5', 'pcxt']),
+                            ('shared-rtl/fes_computer_mailbox.v', ['pc386', 'pcp5', 'pcxt']),
                             ('shared-rtl/fes_display_plane.v', ['pc386', 'pcp5', 'pcxt']),
-                            ('scanout/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('scanout/fes_de25_min_scanout.v', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('producers/__init__.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('display/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('combined/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('hps/build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('ip/ip_files.tcl', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('build.py', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
-                            ('quartus.lock', ['cdi', 'de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4'])):
+                            ('scanout/build.py', ['de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('scanout/fes_de25_min_scanout.v', ['de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('producers/__init__.py', ['de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('display/build.py', ['de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('combined/build.py', ['de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('hps/build.py', ['de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('ip/ip_files.tcl', ['de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('build.py', ['de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4']),
+                            ('quartus.lock', ['de25-ramtest', 'menu', 'pc386', 'pcp5', 'pcxt', 'sh4'])):
             with self.subTest(path=path):
                 self.assertEqual(sorted(graph([board + path])['cores']), cores)
 
@@ -447,13 +448,13 @@ class AffectedTests(unittest.TestCase):
         closures = json.loads((Path(__file__).resolve().parents[1] /
                                'sources/misteross/scripts/source_closures.json').read_text())
         self.assertEqual(graph(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'])['cores'],
-                         ['cdi', 'de25-ramtest', 'ramtest', 'sdram', 'sh4'])
+                         ['de25-ramtest', 'ramtest', 'sdram', 'sh4'])
         for name, cores in (
-                ('rtl/sdram/fes_sdram_de25.v', ['cdi', 'de25-ramtest', 'sdram', 'sh4']),
+                ('rtl/sdram/fes_sdram_de25.v', ['de25-ramtest', 'sdram', 'sh4']),
                 ('rtl/sdram/fes_sdram_de25_avalon.v', ['de25-ramtest', 'sdram']),
                 ('rtl/sdram/fes_sdram_de25_sweep.v', ['de25-ramtest', 'sdram']),
-                ('sim/sdram/fes_sdram_chip.v', ['cdi', 'ramtest', 'sdram', 'sh4']),
-                ('sim/sdram/fes_sdram_bench.v', ['cdi', 'ramtest', 'sdram', 'sh4'])):
+                ('sim/sdram/fes_sdram_chip.v', ['ramtest', 'sdram', 'sh4']),
+                ('sim/sdram/fes_sdram_bench.v', ['ramtest', 'sdram', 'sh4'])):
             with self.subTest(name=name):
                 self.assertEqual(graph(['sources/misteross/cores/fes-common/' + name])['cores'], cores)
         for path in ('cores/fes-common/rtl/sdram/fes_sdram_de10.v',
@@ -487,8 +488,7 @@ class AffectedTests(unittest.TestCase):
                      'boards/de25nano/ramtest_managed/test_build.py',
                      'boards/de25nano/dreamcast/managed.py', 'boards/de25nano/dreamcast/signoff.py',
                      'boards/de25nano/dreamcast/fes_dreamcast_wave_sdram.sv',
-                     'boards/de25nano/dreamcast/fes_dreamcast_wave_sdram_tb.sv',
-                     'boards/de25nano/shared-rtl/fes_cdi_core.sv', 'scripts/sim_fes_cdi.py'}
+                     'boards/de25nano/dreamcast/fes_dreamcast_wave_sdram_tb.sv'}
         for path in subprocess.check_output(['git', 'ls-files', '-z', '--', '.'], cwd=misteross).split(b'\0'):
             relative = path.decode()
             if (not relative or relative in consumers or relative.startswith(('cores/fes-common/rtl/sdram/',
@@ -557,7 +557,7 @@ class AffectedTests(unittest.TestCase):
             ('misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.vh'),
             ('misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.h'),
             ('FES', 'image/kernel/de25-dma/generated/fes_de25_scanout.h'),
-            ('FES', 'platform/embedded/fesos/computer/generated/fes_de25_scanout.go'),
+            ('FES', 'platform/de25runtime/generated/fes_de25_scanout.go'),
             ('libmister-runtime', 'src/native/generated/fes_de25_scanout.hpp'),
         })
         result = plan([definition])
@@ -717,7 +717,7 @@ class AffectedTests(unittest.TestCase):
             'scripts/sim_fes_display_plane.py': {'application'},
             'scripts/z80asm.py': {'de25-combined'},
             'cores/fes-common/rtl/fes_display_plane.v': {'application', 'pc286', 'pc386', 'pcp5'},
-            'cores/fes-common/rtl/fes_display_cdc.v': {'application', 'pc286', 'pc386', 'pcp5', 'cdi'},
+            'cores/fes-common/rtl/fes_display_cdc.v': {'application', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/sim/display_plane_tb.cpp': {'application'},
             'cores/fes-common/generated/fes_display_plane.vh': {'application', 'menu', 'pc286', 'pc386', 'pcp5'},
             'cores/fes-common/rtl/cpu6502/cpu6502.v': {'6502'},
@@ -776,9 +776,11 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/rtl/arm/fes_arm.sv': {'arm'},
             'cores/fes-common/sim/arm/Makefile': {'arm'},
             'cores/fes-common/rtl/m68020/m68020.sv': {'m68020', 'm68882'},
-            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020', 'm68882'},
+            'cores/fes-common/sim/m68020/images.tar.xz': {'m68020', 'm68882', 'fast68k'},
             'cores/fes-common/rtl/m68882/m68882.sv': {'m68882'},
-            'cores/fes-common/sim/m68882/fpu.S': {'m68882'},
+            'cores/fes-common/sim/m68882/fpu.S': {'m68882', 'fast68k'},
+            'cores/fes-common/rtl/fast68k/fast68k.sv': {'fast68k'},
+            'cores/fes-common/sim/fast68k/bench.cpp': {'fast68k'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'application', 'pcxt'},
             'cores/fes-common/rtl/fes_video_part_scanlines.v': {'application', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
@@ -1041,14 +1043,12 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             producer_name = core.replace('-', '_')
             sources = [root / 'scripts' / ('build_fes_' + producer_name + '.py'),
                        root / 'scripts' / ('build_fes_' + producer_name + '_oss.py')]
-            if core in ('application', 'menu', 'z80', 'pcxt', 'pc386', 'sdram', 'clock', 'm68070', 'cdi'):
+            if core in ('application', 'menu', 'z80', 'pcxt', 'pc386', 'sdram', 'clock', 'm68070'):
                 sources.append(root / ('scripts/sim_fes_' + core + '.py'))
-            if core == 'cdi':
-                sources.append(root / 'boards/de25nano/cdi/sim.py')
             if core == 'application':
                 sources.append(root / 'scripts/sim_fes_display_plane.py')
             recipe += ''.join(path.read_text() for path in sources if path.exists())
-            references = set(re.findall(r'(?:cores/|boards/de25nano/(?:x87|ramtest_managed|clktest|cdi)/)[A-Za-z0-9_./-]+', recipe))
+            references = set(re.findall(r'(?:cores/|boards/de25nano/(?:x87|ramtest_managed|clktest)/)[A-Za-z0-9_./-]+', recipe))
             # Every Verilator recipe loads each family's waivers, which name only that family's files.
             references = {path for path in references
                           if not re.fullmatch(r'cores/fes-[a-z0-9-]+/sim/verilator-5054\.vlt', path)}
@@ -1156,8 +1156,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
 
 
     def test_native_computer_has_no_shipped_core_consumer(self):
-        for path in ('platform/embedded/fesos/computer/computer.go',
-                     'platform/embedded/fesos/computer/testdata/probe.cpp',
+        for path in ('platform/de25runtime/computer/computer.go',
+                     'platform/de25runtime/computer/testdata/probe.cpp',
                      'sources/mister-packages/packages/fabric/fes_fabric_embedded_computer.yaml',
                      'sources/mister-packages/testdata/oracles/fes-embedded-computer.json'):
             with self.subTest(path=path):
@@ -1404,20 +1404,13 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('cores/fes-common/rtl/sdram/fes_sdram.v'), ['sdram'])
         self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
         self.assertEqual(self.cores('cores/fes-common/rtl/clock/fes_clock_measure.v'), ['clock'])
-        self.assertEqual(self.cores('cores/fes-common/rtl/m68070/fes_68070_cpu.sv'), ['cdi', 'm68070'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/m68070/fes_68070_cpu.sv'), ['m68070'])
         self.assertEqual(self.cores('cores/fes-common/sim/m68070/part_tb.cpp'), ['m68070'])
         self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m680x0.sv'), ['m68020', 'm68882'])
         self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m68030_ram.sv'), ['m68020', 'm68882'])
         self.assertEqual(self.cores('cores/fes-common/rtl/m68020/m68ec030.sv'), ['m68020'])
         self.assertEqual(self.cores('cores/fes-common/rtl/m68882/m68882_engine.sv'), ['m68882'])
-        self.assertEqual(self.cores('cores/fes-cdi/rtl/cdi_mcd212.sv'), ['cdi'])
-        self.assertEqual(self.cores('scripts/sim_fes_cdi.py'), ['cdi'])
-        self.assertEqual(self.cores('boards/de25nano/cdi/fes_de25_cdi_standard.v'), ['cdi'])
-        self.assertEqual(self.cores('boards/de25nano/shared-rtl/fes_cdi_core.sv'), ['cdi'])
-        self.assertEqual(self.cores('boards/de25nano/pc386/fes_de25_window_arbiter.v'), ['cdi', 'pc386'])
-        self.assertEqual(self.cores('cores/fes-pc386/rtl/pc386_atapi_media.sv'), ['cdi', 'pc386'])
-        self.assertEqual(self.cores('cores/fes-pc386/rtl/pc386_native_pcm.sv'), ['cdi', 'pc386'])
-        self.assertIn('cdi', self.cores('boards/de25nano/shared-rtl/fes_computer_mailbox.v'))
+        self.assertEqual(self.cores('cores/fes-common/rtl/fast68k/fast68k_mem.sv'), ['fast68k'])
         self.assertEqual(self.cores('cores/fes-common/sim/m68070/m68070_bench.h'), ['m68070'])
         self.assertEqual(self.cores('scripts/fes_68070_oracle.py'), ['m68070'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
@@ -1456,8 +1449,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
                    'm68000': ['cores/fes-common/sim/m68000/Makefile'],
                    'm68020': ['cores/fes-common/sim/m68020/Makefile'],
                    'm68882': ['cores/fes-common/sim/m68882/Makefile'],
-                   'arm': ['cores/fes-common/sim/arm/Makefile'],
-                   'cdi': ['scripts/sim_fes_cdi.py', 'boards/de25nano/cdi/sim.py']}
+                   'fast68k': ['cores/fes-common/sim/fast68k/Makefile'],
+                   'arm': ['cores/fes-common/sim/arm/Makefile']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():
             text = ''.join((root / name).read_text() for name in recipes[bench])

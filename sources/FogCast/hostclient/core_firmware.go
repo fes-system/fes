@@ -86,7 +86,7 @@ func (c *Client) importCoreMedia(ctx context.Context, path string, size int64, c
 	if err := json.Unmarshal(body, &media); err != nil {
 		return CoreMedia{}, fmt.Errorf("core media: %w", err)
 	}
-	if protocol.ValidateDigest(media.MediaID) != nil || media.Size != size {
+	if protocol.ValidateDigest(media.MediaID) != nil || !protocol.ImportedAs(size, media.Size) {
 		return CoreMedia{}, fmt.Errorf("core media identity or size is invalid")
 	}
 	return media, nil

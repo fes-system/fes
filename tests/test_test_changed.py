@@ -414,7 +414,7 @@ class TestChangedTest(unittest.TestCase):
 
 
     def test_native_compatibility_tracks_both_runtime_implementations(self):
-        for path in ('platform/embedded/fesos/runtimeadmission/computer_contract.go',
+        for path in ('platform/de25runtime/runtimeadmission/computer_contract.go',
                      'sources/libmister-runtime/src/native/core_package.cpp',
                      'sources/mister-packages/packages/abi/fes_application.yaml'):
             with self.subTest(path=path):
@@ -424,20 +424,20 @@ class TestChangedTest(unittest.TestCase):
                 self.assertEqual(command['cwd'], '.')
                 self.assertEqual(command['argv'][1:], ['platform/embedded/runtime/verify_compatibility.py'])
                 (self.root / path).unlink()
-        self.change('platform/embedded/fesos/runtimeadmission/README.md')
+        self.change('platform/de25runtime/runtimeadmission/README.md')
         self.assertFalse(any(c['label'] == 'native Go and runtime package compatibility parity'
                              for c in self.plan()['commands']))
 
 
     def test_native_computer_schedules_portable_control_checks(self):
-        self.change('platform/embedded/fesos/computer/computer.go')
+        self.change('platform/de25runtime/computer/computer.go')
         result = self.plan()
         self.assertEqual(result['impact']['cores'], [])
         command = next(c for c in result['commands'] if c['label'] == 'native computer transport and command failures')
-        self.assertEqual(command['cwd'], 'platform/embedded/fesos')
+        self.assertEqual(command['cwd'], 'platform/de25runtime')
         self.assertEqual(command['argv'], ['go', 'test', '-race', '-count=1', '-timeout', '90s', './computer/...'])
         self.assertEqual([str(Path(command['cwd']) / path) for path in command['files']],
-                         ['platform/embedded/fesos/go.mod'])
+                         ['platform/de25runtime/go.mod'])
 
 
     def test_de25_board_control_schedules_standalone_avalon_check(self):

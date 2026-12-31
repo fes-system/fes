@@ -13,6 +13,13 @@ class Clock;
 constexpr std::uint32_t kRawSectorBytes = 2352;
 constexpr std::uint32_t kRawCdMaximumBytes = 900u << 20;
 
+struct CdPosition {
+	std::uint32_t track; // one based
+	std::uint32_t sector;
+	std::uint8_t index;
+	bool emphasis;
+};
+
 struct CdTrack {
 	std::uint32_t pregap;
 	std::uint32_t start;
@@ -32,9 +39,12 @@ public:
 	~RawCdFile();
 	static Error Open(const char* magic, std::size_t bios_bytes, const std::string& path,
 		std::uint32_t size, const std::string& digest, Clock&, std::uint64_t deadline,
-		std::vector<std::uint8_t>* bios, std::unique_ptr<RawCdFile>*, const RawCdBoot* = nullptr);
+		std::vector<std::uint8_t>* bios, std::unique_ptr<RawCdFile>*, const RawCdBoot* = nullptr,
+		bool allow_positions = false);
 	bool Read(std::uint32_t lba, std::uint8_t* out, std::size_t size, std::size_t offset = 0) const;
 	const std::vector<std::uint8_t>& boot() const { return boot_; }
+	// DE25 bridge: Q changes grouped by one-based track, in stream order.
+	const std::vector<CdPosition>& positions() const { return positions_; }
 	const std::vector<CdTrack>& tracks() const { return tracks_; }
 	std::uint32_t sectors() const { return sectors_; }
 
@@ -42,6 +52,7 @@ private:
 	explicit RawCdFile(std::uint32_t sectors) : sectors_(sectors) {}
 	const std::uint32_t sectors_;
 	std::vector<CdTrack> tracks_;
+	std::vector<CdPosition> positions_;
 	std::vector<std::uint8_t> boot_;
 	int raw_fd_ = -1;
 	std::uint32_t raw_offset_ = 0;

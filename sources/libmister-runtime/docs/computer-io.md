@@ -216,6 +216,12 @@ status reports that size as the minimum and the maximum. Since a disk fits eithe
 drive, two writable launch disks with one base digest are refused, as a live
 insert refuses a writable disk that is bound in the other drive.
 
+A package that also declares the optional `fes.media.pc-floppy-tracks` 1.0 has
+drives that take a second size, the 2,752,512 bytes of an
+[image of raw tracks](../../mister-packages/docs/computer-io.md#images-of-raw-tracks-fesmediapc-floppy-tracks-10).
+Status lists the interface among the active ones, and the drive's minimum and
+maximum stay the ADF's.
+
 The same two operations may carry launch disks, at most one per drive:
 
 ```json
@@ -519,8 +525,7 @@ ready confirmation, ejection and socket composition; hardware acceptance is
 pending.
 
 Single-socket ZX81 composition admits optional `fes.expansion.zx81-bus` 1.0
-or 2.0 on `fes.simple-computer` 1.0 and supported `fes.computer` 1.0 or 1.1. Coleco requests
-stay on `fes.application`. Neither shape composes the other bus.
+or 2.0 on `fes.simple-computer` 1.0 and supported `fes.computer` 1.0 or 1.1.
 
 ## Evidence
 

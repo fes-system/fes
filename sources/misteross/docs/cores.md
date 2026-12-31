@@ -88,11 +88,7 @@ containment; older source revisions are retained as original provenance.
 
 For offline composition, run `expansion/cmd/fes-parts-link` with `-shell`,
 `-package-id`, `-build-id`, `-video`, optional `-expansion`, and `-output`.
-For a contained developer transfer, FogCast's `cmd/fes-parts` packages the
-base and selected parts for the target's parts inspect/load routes. See
-[FogCast development](../../FogCast/docs/DEVELOPMENT.md). An inspect does
-not program hardware; a load follows the existing designated-kit lease and
-physical lifecycle. FogCast's library video preference selects the installed
+FogCast's library video preference selects the installed
 direct or scanline part for its exact package and can combine it with a matching
 CPU expansion. Audio follows the shell's existing machine path.
 
@@ -182,6 +178,13 @@ random instructions against an exact model, with bus errors, page faults and int
 of its exceptions and state frames. It takes about a minute. The
 [FPU README](../cores/fes-common/rtl/m68882/README.md) explains how to connect it and how it differs from the
 real part. No core uses it yet.
+
+## Shared fast 680x0
+
+`make sim-fes-fast68k` tests the pipelined 68040-compatible processor in `cores/fes-common/rtl/fast68k`: random and
+dense programs against QEMU's 68020 and the shared one, directed programs for exceptions, caches and the MMU, and
+programs whose pages come and go. It takes about two minutes. The
+[CPU README](../cores/fes-common/rtl/fast68k/README.md) explains how to connect it and what it leaves out.
 
 ## Original Z80
 

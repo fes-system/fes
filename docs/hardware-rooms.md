@@ -115,7 +115,7 @@ media ID; another client's change requires a refresh. Opening the shelf imports 
 The three attributed starter tapes are Guess the Number (MIT, 1 KiB), Aritm
 (GPL-3.0-or-later, 16 KiB recommended), and Character Display (MIT, 16 KiB
 recommended). Their sources, licences, provenance and checksums are retained in
-[the cassette package](../sources/FogCast/internal/zx81tapes/README.md).
+[the cassette package](../sources/FogCast/zx81tapes/README.md).
 
 **Start machine** takes the ordinary library launch path, including firmware,
 selected media, target readiness, kit ownership and launch failures. On the kit's

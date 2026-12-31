@@ -7,7 +7,7 @@ import (
 	"errors"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/board/arm64map"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 )
 
 const dreamcastBase = 0x20010440

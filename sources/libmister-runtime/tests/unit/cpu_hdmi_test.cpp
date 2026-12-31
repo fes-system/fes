@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "linux/cpu_hdmi.hpp"
 #include "native/de25_nds_display.hpp"
+#include "native/sha256.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -12,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -243,6 +245,22 @@ struct FakeCaptureRig {
 		__atomic_store_n(&trailer0[9], 0x52415354u, __ATOMIC_RELEASE); // "RAST"
 	}
 
+	// A direct frame: the slot has only the trailer.
+	void CommitDirect(unsigned slot, std::uint32_t seq, std::uint32_t offset, std::uint32_t stride,
+		unsigned w = 1280, unsigned h = 720)
+	{
+		auto* trailer = capture_mem.data() + slot * kCaptureSlotWords + kCaptureTrailerWordOffset;
+		__atomic_store_n(&trailer[0], 0u, __ATOMIC_RELEASE);
+		trailer[1] = 0;
+		trailer[6] = trailer[7] = 0;
+		trailer[4] = 0x31445646u; // "FVD1"
+		trailer[12] = offset;
+		trailer[13] = stride;
+		trailer[14] = (h << 16) | w;
+		__atomic_store_n(&trailer[0], seq, __ATOMIC_RELEASE);
+	}
+
+	std::vector<std::uint32_t> direct_mem; // from window offset 0x08000000
 	std::atomic<std::uint32_t> poll_underflows{0};
 	std::atomic<unsigned> poll_calls{0};
 	bool support_crop = false;
@@ -268,6 +286,7 @@ public:
 		}
 		for (unsigned i = 0; i < 2; ++i)
 			mapping->scanout_slots[i] = rig_.scanout_mem.data() + i * kScanoutSlotWords;
+		if (!rig_.direct_mem.empty()) mapping->direct_frames = rig_.direct_mem.data();
 		rig_.opened.store(true);
 		rig_.closed.store(false);
 		return {};
@@ -336,6 +355,30 @@ public:
 		return {};
 	}
 
+	Error DuplicateCaptureWindow(int* fd, std::uint64_t* offset_bytes, std::uint64_t* view_bytes) override
+	{
+		if (!capture_fd_enabled_) {
+			return {ErrorCode::unsupported_interface, "no capture window", "capture"};
+		}
+		if (fd == nullptr || offset_bytes == nullptr || view_bytes == nullptr) {
+			return {ErrorCode::invalid_request, "missing output", "capture"};
+		}
+		const int dup_fd = fcntl(capture_memfd_, F_DUPFD_CLOEXEC, 0);
+		if (dup_fd < 0) return {ErrorCode::io_failed, "dup failed", "capture"};
+		*fd = dup_fd;
+		*offset_bytes = capture_offset_;
+		*view_bytes = capture_view_bytes_;
+		return {};
+	}
+
+	void EnableCaptureMemfd(int fd, std::uint64_t offset, std::uint64_t view_bytes)
+	{
+		capture_fd_enabled_ = true;
+		capture_memfd_ = fd;
+		capture_offset_ = offset;
+		capture_view_bytes_ = view_bytes;
+	}
+
 	CpuHdmiPicture Picture() override
 	{
 		CpuHdmiPicture picture;
@@ -346,6 +389,10 @@ public:
 
 private:
 	FakeCaptureRig& rig_;
+	bool capture_fd_enabled_ = false;
+	int capture_memfd_ = -1;
+	std::uint64_t capture_offset_ = 0;
+	std::uint64_t capture_view_bytes_ = 0;
 };
 
 void TestWorkerLifecycleSkippingAndTelemetry()
@@ -1032,7 +1079,7 @@ void TestLinuxBackendTogglesPresenterSuppression()
 			cap_fd = memfd_create("cpu-hdmi-cap-test", MFD_CLOEXEC);
 			scan_fd = memfd_create("cpu-hdmi-scan-test", MFD_CLOEXEC);
 			assert(cap_fd >= 0 && scan_fd >= 0);
-			assert(ftruncate(cap_fd, 0x01600000) == 0);
+			assert(ftruncate(cap_fd, 0x10000000) == 0);
 			assert(ftruncate(scan_fd, 0x00800000) == 0);
 		}
 		~FakeLinuxHardware() override
@@ -1085,6 +1132,10 @@ void TestLinuxBackendTogglesPresenterSuppression()
 	assert(backend->Open(&map).ok());
 	assert(hw.current);
 	assert((hw.history == std::vector<bool>{true}));
+	// Direct frames are read from the upper half of the core's window.
+	const std::uint32_t mark = 0x00ABCDEFu;
+	assert(pwrite(hw.cap_fd, &mark, sizeof(mark), 0x08001000) == sizeof(mark));
+	assert(map.direct_frames && map.direct_frames[0x1000 / 4] == mark);
 	assert(backend->RefreshHz() == 60u);
 	hw.refresh_hz = 50;
 	assert(backend->RefreshHz() == 50u); // the raster estimate follows the live rate
@@ -2408,6 +2459,94 @@ void TestWorkerFollowsThePictureShape()
 	}
 }
 
+// A core's own 1280x720 picture is copied as it is, whatever the scaling, and
+// the core can go back and forth between it and its captured picture.
+void TestWorkerDirectFrames()
+{
+	constexpr std::uint32_t kBegin = 0x08000000u;
+	constexpr unsigned kStride = 1344; // words
+	for (CpuHdmiDeliveryMode mode : {CpuHdmiDeliveryMode::frame, CpuHdmiDeliveryMode::stripe, CpuHdmiDeliveryMode::beam}) {
+		FakeCaptureRig rig;
+		rig.support_crop = true;
+		rig.rotation.store(CpuHdmiRotation::none);
+		rig.direct_mem.resize(2u * 0x00400000u / 4u);
+		for (std::size_t i = 0; i < rig.direct_mem.size(); ++i)
+			rig.direct_mem[i] = static_cast<std::uint32_t>(i * 2654435761u); // the top byte is not alpha
+		if (mode == CpuHdmiDeliveryMode::beam) rig.SetRasterBeacon(1, 730);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = mode;
+		req.stripes = 8;
+		req.scale = CpuHdmiScaleMode::bilinear;
+		req.crt = CpuHdmiCrtMode::scanlines;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+		std::uint32_t sequence = 0;
+		auto wait = [&] {
+			for (int i = 0; i < 1000 && worker.Status().last_source_sequence < sequence; ++i)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			assert(worker.Status().last_source_sequence == sequence);
+		};
+		auto show_captured = [&] {
+			++sequence;
+			rig.PublishCapture(sequence % 3u, sequence, 320, 240, 0x00102030u);
+			rig.SetCaptureProgress(sequence % 3u, sequence, true, 320, 240, 240);
+			wait();
+			assert(rig.last_presented_crop.load());
+			assert(worker.Picture().x == 160 && worker.Picture().w == 960);
+		};
+		auto show_direct = [&](std::uint32_t offset) {
+			++sequence;
+			rig.CommitDirect(sequence % 3u, sequence, kBegin + offset, kStride * 4u);
+			wait();
+			assert(!rig.last_presented_crop.load());
+			assert(worker.Picture().x == 0 && worker.Picture().w == 1280 && worker.Picture().h == 720);
+			const std::uint32_t* out = rig.scanout_mem.data() + (rig.back_slot.load() ^ 1u) * kScanoutSlotWords;
+			for (unsigned y = 0; y < 720; ++y)
+				for (unsigned x = 0; x < 1280; ++x)
+					assert(out[y * 1280 + x] == (rig.direct_mem[offset / 4 + y * kStride + x] | 0xFF000000u));
+		};
+		show_captured();
+		show_direct(0);
+		show_direct(0x00400000u); // a page flip
+		std::future<mister::CapturedFrame> raw;
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::raw, &raw).ok());
+		const auto r = raw.get();
+		assert(r.error.ok() && r.capture_format == "fvd1" && r.width == 1280 && r.height == 720 && r.sequence == sequence);
+		const std::uint32_t last = rig.direct_mem[0x00400000u / 4 + 719 * kStride + 1279];
+		assert(static_cast<unsigned char>(r.rgb24[1280 * 720 * 3 - 1]) == (last & 0xFFu));
+		assert(static_cast<unsigned char>(r.rgb24[1280 * 720 * 3 - 3]) == ((last >> 16) & 0xFFu));
+		show_captured();
+		show_direct(64);
+
+		// Descriptions that would read outside the region, or of another size, are ignored.
+		const unsigned presented = worker.Status().frames_presented;
+		struct Bad { std::uint32_t offset, stride; unsigned w, h; };
+		for (const Bad& bad : {Bad{0, 5120, 1280, 720}, Bad{kBegin + 4, 5120, 1280, 720}, Bad{kBegin, 5056, 1280, 720},
+				Bad{kBegin, 5124, 1280, 720}, Bad{0x10000000u - 5120u * 719u, 5120, 1280, 720},
+				Bad{kBegin, 0xFFFFFFC0u, 1280, 720}, Bad{0xFFFFFFC0u, 5120, 1280, 720}, Bad{kBegin, 5120, 800, 600}})
+			rig.CommitDirect((sequence + 1u) % 3u, sequence + 1u, bad.offset, bad.stride, bad.w, bad.h),
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(worker.Status().frames_presented == presented && worker.Status().state == "running");
+		assert(worker.Stop().state == "stopped");
+	}
+
+	// The overlay lies over the whole picture.
+	std::vector<std::uint32_t> src(1280 * 720), ov(1280 * 720, 0u), out(1280 * 720);
+	for (std::size_t i = 0; i < src.size(); ++i) src[i] = static_cast<std::uint32_t>(i * 2654435761u);
+	for (unsigned x = 0; x < 1280; ++x) {
+		ov[100 * 1280 + x] = 0x80402010u;
+		if (x < 160) ov[200 * 1280 + x] = 0xFF010203u;
+	}
+	CpuHdmiOverlayView view;
+	CpuHdmiScaler::AnalyzeOverlay(ov.data(), 1280, &view);
+	CpuHdmiScaler().CopyFullFrame(src.data(), 1280, out.data(), &view);
+	for (std::size_t i = 0; i < out.size(); ++i) assert(out[i] == ReferenceCompositePixel(src[i], ov[i]));
+}
+
 void TestRotatedFrames()
 {
 	CpuHdmiScaler scaler;
@@ -2623,8 +2762,473 @@ void TestNdsPanels()
 	}
 }
 
-int main()
+void TestAppCoreLinuxSlotMappingAndPolicy()
 {
+	using mister::CoreCpuDeclaration;
+	using mister::CoreCpuSlot;
+	using mister::CoreDescriptor;
+	using mister::CpuHdmiSlotPolicy;
+	using mister::LinuxCpuSlotEntry;
+	using mister::MapLinuxAppCoreSlots;
+	using mister::ResolveLinuxCpuHdmiSlotPolicy;
+	using mister::ResolvedLinuxCpuSlots;
+
+	// DE25-Nano Agilex 5 topology: CPU 0 (A55 os), CPU 1 (A55 eff0), CPU 2 (A76 perf0), CPU 3 (A76 perf1).
+	const ResolvedLinuxCpuSlots de25 = MapLinuxAppCoreSlots({
+		{0, false, true},
+		{1, false, true},
+		{2, true, false},
+		{3, true, false},
+	});
+	assert(de25.perf1_cpu == 3 && de25.perf0_cpu == 2 && de25.eff0_cpu == 1);
+
+	// Generic 4-core host without MIDR A76/A55 identification.
+	const ResolvedLinuxCpuSlots x86_4 = MapLinuxAppCoreSlots({
+		{0, false, false},
+		{1, false, false},
+		{2, false, false},
+		{3, false, false},
+	});
+	assert(x86_4.perf1_cpu == 3 && x86_4.perf0_cpu == 2 && x86_4.eff0_cpu == 1);
+
+	const ResolvedLinuxCpuSlots x86_2 = MapLinuxAppCoreSlots({{0, false, false}, {1, false, false}});
+	assert(x86_2.perf1_cpu == 1 && x86_2.perf0_cpu == -1 && x86_2.eff0_cpu == -1);
+
+	const ResolvedLinuxCpuSlots x86_1 = MapLinuxAppCoreSlots({{0, false, false}});
+	assert(x86_1.perf1_cpu == 0 && x86_1.perf0_cpu == -1 && x86_1.eff0_cpu == -1);
+
+	// Default descriptor allocates dual HDMI (perf1 primary, perf0 helper).
+	CoreDescriptor def_desc;
+	const CpuHdmiSlotPolicy def_pol = ResolveLinuxCpuHdmiSlotPolicy(def_desc, de25);
+	assert(def_pol.enabled && def_pol.primary_cpu == 3 && def_pol.allow_helper && def_pol.helper_cpu == 2);
+
+	// Single-HDMI override (perf0 = off) suppresses helper even on dual-A76.
+	CoreDescriptor single_desc;
+	single_desc.format = 6;
+	single_desc.has_cpu = true;
+	single_desc.cpu.abi = "fes.appcore.v1";
+	single_desc.cpu.has_slots = true;
+	single_desc.cpu.slots.has_perf1 = true;
+	single_desc.cpu.slots.perf1 = {"exclusive", "fes.routine.hdmi_scanout", {}, 0, ""};
+	single_desc.cpu.slots.has_perf0 = true;
+	single_desc.cpu.slots.perf0 = {"off", "", {}, 0, ""};
+	const CpuHdmiSlotPolicy single_pol = ResolveLinuxCpuHdmiSlotPolicy(single_desc, de25);
+	assert(single_pol.enabled && single_pol.primary_cpu == 3 && !single_pol.allow_helper && single_pol.helper_cpu == -1);
+
+	// Relocated HDMI scanout onto eff0.
+	CoreDescriptor eff0_desc;
+	eff0_desc.format = 6;
+	eff0_desc.has_cpu = true;
+	eff0_desc.cpu.abi = "fes.appcore.v1";
+	eff0_desc.cpu.has_slots = true;
+	eff0_desc.cpu.slots.has_perf1 = true;
+	eff0_desc.cpu.slots.perf1 = {"off", "", {}, 0, ""};
+	eff0_desc.cpu.slots.has_perf0 = true;
+	eff0_desc.cpu.slots.perf0 = {"off", "", {}, 0, ""};
+	eff0_desc.cpu.slots.has_eff0 = true;
+	eff0_desc.cpu.slots.eff0 = {"exclusive", "fes.routine.hdmi_scanout", {}, 0, ""};
+	const CpuHdmiSlotPolicy eff0_pol = ResolveLinuxCpuHdmiSlotPolicy(eff0_desc, de25);
+	assert(eff0_pol.enabled && eff0_pol.primary_cpu == 1 && !eff0_pol.allow_helper && eff0_pol.helper_cpu == -1);
+
+	// All-off override disables CPU-HDMI.
+	CoreDescriptor off_desc;
+	off_desc.format = 6;
+	off_desc.has_cpu = true;
+	off_desc.cpu.abi = "fes.appcore.v1";
+	off_desc.cpu.has_slots = true;
+	off_desc.cpu.slots.has_perf1 = true;
+	off_desc.cpu.slots.perf1 = {"off", "", {}, 0, ""};
+	off_desc.cpu.slots.has_perf0 = true;
+	off_desc.cpu.slots.perf0 = {"off", "", {}, 0, ""};
+	off_desc.cpu.slots.has_eff0 = true;
+	off_desc.cpu.slots.eff0 = {"off", "", {}, 0, ""};
+	const CpuHdmiSlotPolicy off_pol = ResolveLinuxCpuHdmiSlotPolicy(off_desc, de25);
+	assert(!off_pol.enabled && !off_pol.allow_helper && off_pol.primary_cpu == -1 && off_pol.helper_cpu == -1);
+}
+
+void TestWorkerRespectsCpuHdmiSlotPolicy()
+{
+	mister::CpuHdmiSlotPolicy disabled;
+	disabled.enabled = false;
+	disabled.allow_helper = false;
+	disabled.primary_cpu = -1;
+	disabled.helper_cpu = -1;
+
+	FakeCaptureRig rig;
+	auto fake = std::make_unique<FakeCpuHdmiBackend>(rig);
+	CpuHdmiWorker worker;
+	CpuHdmiRequest req;
+	req.action = CpuHdmiAction::start;
+	req.mode = CpuHdmiDeliveryMode::frame;
+	req.scale = CpuHdmiScaleMode::nearest;
+	req.crt = CpuHdmiCrtMode::none;
+	CpuHdmiStatus st;
+	const Error err = worker.Start(req, std::move(fake), &st, false, mister::CpuHdmiNdsLayout::none, &disabled);
+	assert(!err.ok() && err.code == ErrorCode::unsupported_interface);
+	assert(!worker.Running());
+
+	// Single-HDMI policy with CRTFull must start cleanly with allow_helper=false and match reference output.
+	mister::CpuHdmiSlotPolicy single;
+	single.enabled = true;
+	single.primary_cpu = -1;
+	single.allow_helper = false;
+	single.helper_cpu = -1;
+
+	FakeCaptureRig rig2;
+	auto fake2 = std::make_unique<FakeCpuHdmiBackend>(rig2);
+
+	CpuHdmiRequest req2;
+	req2.action = CpuHdmiAction::start;
+	req2.mode = CpuHdmiDeliveryMode::frame;
+	req2.scale = CpuHdmiScaleMode::bilinear;
+	req2.crt = CpuHdmiCrtMode::crt_full;
+	req2.stripes = 4;
+	req2.cpu = -1;
+	req2.realtime = false;
+	req2.poll_us = 100;
+	const Error err2 = worker.Start(req2, std::move(fake2), &st, false, mister::CpuHdmiNdsLayout::none, &single);
+	assert(err2.ok());
+	rig2.PublishCapture(0, 1, 320, 240, 0x102030u);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	while (worker.Status().frames_presented == 0 && std::chrono::steady_clock::now() < deadline) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	assert(worker.Status().frames_presented >= 1u);
+	assert(worker.Stop().state == "stopped");
+}
+
+void TestLinuxAppCoreSlotSessionPipelineAndInputChords()
+{
+	mister::CoreDescriptor desc;
+	desc.format = 6;
+	desc.has_cpu = true;
+	desc.cpu.abi = "fes.appcore.v1";
+	desc.cpu.has_slots = true;
+	desc.cpu.slots.has_eff0 = true;
+	desc.cpu.slots.eff0 = {"pipeline", "", {"fes.routine.usb_input", "fes.routine.audio_fifo"}, 100, ""};
+
+	mister::LinuxAppCoreSlotSession session;
+	session.Start(desc, mister::ResolvedLinuxCpuSlots{-1, -1, -1});
+	session.ArmInputChords(true);
+	session.PushUsbGamepad(0, 0x15u);
+	session.PushUsbKeyboard({0x00, 0x00, 0x04, 0, 0, 0, 0, 0});
+
+	auto wait_for = [&](auto pred) {
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (std::chrono::steady_clock::now() < deadline) {
+			if (pred()) return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return pred();
+	};
+	assert(wait_for([&] {
+		const auto snap = session.ReadInputSnapshot();
+		return snap.pad_count == 1u && snap.pad_buttons[0] == 0x15u && snap.kbd_hid[2] == 0x04u && snap.armed;
+	}));
+
+	session.PushUsbKeyboard({0x00, 0x00, 0x45, 0, 0, 0, 0, 0}); // F12
+	assert(wait_for([&] {
+		const auto snap = session.ReadInputSnapshot();
+		return !snap.armed && (snap.chord_flags & mister::LinuxAppCoreSlotSession::kChordOverlay) != 0;
+	}));
+
+	session.ArmInputChords(true);
+	session.PushUsbKeyboard({0x05, 0x00, 0x29, 0, 0, 0, 0, 0}); // Ctrl+Alt+Esc
+	assert(wait_for([&] {
+		const auto snap = session.ReadInputSnapshot();
+		return !snap.armed && (snap.chord_flags & mister::LinuxAppCoreSlotSession::kChordReturn) != 0;
+	}));
+
+	const auto tel = session.Telemetry();
+	assert(tel.size() == 1u && tel[0].slot_name == "eff0" && tel[0].steps >= 1u);
+	session.Stop();
+	assert(session.Telemetry().empty());
+
+	// Without an active usb_input consumer, enqueues must be no-ops (no unbounded queue growth).
+	session.PushUsbGamepad(0, 0x33u);
+	session.PushUsbKeyboard({0x00, 0x00, 0x05, 0, 0, 0, 0, 0});
+	mister::CoreDescriptor no_usb;
+	no_usb.format = 6;
+	no_usb.has_cpu = true;
+	no_usb.cpu.abi = "fes.appcore.v1";
+	no_usb.cpu.has_slots = true;
+	no_usb.cpu.slots.has_eff0 = true;
+	no_usb.cpu.slots.eff0 = {"pipeline", "", {"fes.routine.audio_fifo"}, 100, ""};
+	session.Start(no_usb, mister::ResolvedLinuxCpuSlots{-1, -1, -1});
+	session.PushUsbGamepad(0, 0x77u);
+	session.PushUsbKeyboard({0x05, 0x00, 0x29, 0, 0, 0, 0, 0});
+	std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	const auto no_usb_snap = session.ReadInputSnapshot();
+	assert(no_usb_snap.armed && no_usb_snap.pad_count == 0u && no_usb_snap.chord_flags == 0u);
+	session.Stop();
+}
+
+void TestLinuxCustomPresenterOverlayAndRawIsolation()
+{
+#if defined(__linux__)
+	FakeCaptureRig rig;
+	rig.support_crop = true;
+	mister::LinuxAppCoreSlotSession session;
+	auto* host = session.StartCustomPresenterForTest(
+		std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)),
+		mister::linux_os::AppCoreHostTestCase::presenter_overlay_crop_reject);
+	assert(host != nullptr);
+	assert(host->WaitReady(1000));
+
+	// Install an OverlayView via DupOverlayFd / OverlayBackSlot / PublishOverlaySlot.
+	int ov_fd = -1;
+	assert(session.DupOverlayFd(&ov_fd).ok() && ov_fd >= 0);
+	void* ov_map = mmap(nullptr, CpuHdmiScaler::kOverlayViewBytes, PROT_READ | PROT_WRITE, MAP_SHARED, ov_fd, 0);
+	close(ov_fd);
+	assert(ov_map != MAP_FAILED);
+	std::uint8_t ov_slot = 0;
+	assert(session.OverlayBackSlot(&ov_slot).ok());
+	auto* ov_px = reinterpret_cast<std::uint32_t*>(
+		static_cast<std::uint8_t*>(ov_map) + static_cast<std::size_t>(ov_slot) * CpuHdmiScaler::kOverlaySlotBytes);
+	std::memset(ov_px, 0, CpuHdmiScaler::kOutWidth * CpuHdmiScaler::kOutHeight * 4u);
+	ov_px[0] = 0xFF0000FFu; // opaque blue at (0,0)
+	ov_px[CpuHdmiScaler::kOutWidth + 165u] = 0x80FF0000u; // 50% red at (165,1)
+	mister::MenuDisplayInfo info;
+	assert(session.PublishOverlaySlot(ov_slot, &info).ok());
+	(void)munmap(ov_map, CpuHdmiScaler::kOverlayViewBytes);
+
+	// Activating overlay sets crop_960_allowed=0 and overlay_focused=1 in child's RO viewport_hint.
+	session.SetOverlayVisible(true);
+
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+	while (std::chrono::steady_clock::now() < deadline && host->control()->present_calls.load() < 1u) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	assert(host->control()->test_out0.load() == 0u);          // crop_960_allowed == 0
+	assert(host->control()->test_rc0.load() == -EINVAL);      // crop_960=1 rejected
+	assert(host->control()->test_rc1.load() == 0);            // crop_960=0 accepted
+
+	std::future<mister::CapturedFrame> raw_fut, disp_fut;
+	assert(session.QueueFrameCapture(mister::FrameCaptureSource::raw, &raw_fut).ok());
+	assert(session.QueueFrameCapture(mister::FrameCaptureSource::display, &disp_fut).ok());
+	const auto raw = raw_fut.get();
+	const auto disp = disp_fut.get();
+	assert(raw.error.ok() && disp.error.ok());
+	const std::size_t off165 = (CpuHdmiScaler::kOutWidth + 165u) * 3u;
+	const std::uint32_t want = ReferenceCompositePixel(0x00102030u, 0x80FF0000u);
+	// raw must contain pure uncomposited guest color (0x10, 0x20, 0x30).
+	assert(static_cast<std::uint8_t>(raw.rgb24[0]) == 0x10 &&
+		static_cast<std::uint8_t>(raw.rgb24[1]) == 0x20 &&
+		static_cast<std::uint8_t>(raw.rgb24[2]) == 0x30);
+	assert(static_cast<std::uint8_t>(raw.rgb24[off165 + 0]) == 0x10 &&
+		static_cast<std::uint8_t>(raw.rgb24[off165 + 1]) == 0x20 &&
+		static_cast<std::uint8_t>(raw.rgb24[off165 + 2]) == 0x30);
+	// display must contain the composited overlay pixels.
+	assert(static_cast<std::uint8_t>(disp.rgb24[0]) == 0x00 &&
+		static_cast<std::uint8_t>(disp.rgb24[1]) == 0x00 &&
+		static_cast<std::uint8_t>(disp.rgb24[2]) == 0xFF);
+	assert(static_cast<std::uint8_t>(disp.rgb24[off165 + 0]) == static_cast<std::uint8_t>((want >> 16) & 0xFFu) &&
+		static_cast<std::uint8_t>(disp.rgb24[off165 + 1]) == static_cast<std::uint8_t>((want >> 8) & 0xFFu) &&
+		static_cast<std::uint8_t>(disp.rgb24[off165 + 2]) == static_cast<std::uint8_t>(want & 0xFFu));
+
+	session.Stop();
+#endif
+}
+
+void TestLinuxPresenterCaptureViewROAndMediaService()
+{
+#if defined(__linux__)
+	// Create a memfd laid out with non-zero page-aligned offset (matching DE25 kCaptureWindowOffset).
+	const std::uint64_t kOff = 0x00A00000u;
+	const std::uint64_t kView = mister::linux_os::kAppCoreCaptureViewBytes;
+	const int cap_fd = mister::linux_os::CreateAppCoreMemfd("fes-test-cap", static_cast<std::size_t>(kOff + kView));
+	assert(cap_fd >= 0);
+	const std::uint32_t kCapMagic = 0x31435646u;
+	const std::uint32_t kBeaconVal = 0x12340077u;
+	assert(pwrite(cap_fd, &kCapMagic, sizeof(kCapMagic), static_cast<off_t>(kOff)) == sizeof(kCapMagic));
+	const std::size_t kBeaconOff = mister::linux_os::kAppCoreCaptureSlotBytes - 64u + 8u * 4u;
+	assert(pwrite(cap_fd, &kBeaconVal, sizeof(kBeaconVal), static_cast<off_t>(kOff + kBeaconOff)) == sizeof(kBeaconVal));
+
+	char mroot_tmpl[] = "/tmp/fes-appcore-prebind-XXXXXX";
+	assert(mkdtemp(mroot_tmpl) != nullptr);
+	const std::string mroot(mroot_tmpl);
+	const std::string mbase = mroot + "/base.bin";
+	const std::vector<unsigned char> mzeros(4096u, 0u);
+	{
+		const int tmp_fd = open(mbase.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0444);
+		assert(tmp_fd >= 0);
+		assert(write(tmp_fd, mzeros.data(), mzeros.size()) == static_cast<ssize_t>(mzeros.size()));
+		close(tmp_fd);
+	}
+	mister::native::Sha256 mh;
+	mh.Update(mzeros.data(), mzeros.size());
+	const std::string msha = mister::native::Sha256Hex(mh.Final());
+	mister::CoreDescriptor mdesc;
+	mdesc.format = 6;
+	mdesc.core.id = "fes.test-prebind-host";
+	mister::LinuxAppCoreSlotSession::PreparedMediaUnit mpm;
+	assert(mister::LinuxAppCoreSlotSession::PrepareLibraryMediaUnit(
+		mdesc, 0u, mbase, 4096u, mroot, {"prebind-game", msha, 0, false}, &mpm).ok());
+	std::vector<mister::LinuxAppCoreSlotSession::PreparedMediaUnit> initial_media;
+	initial_media.push_back(std::move(mpm));
+
+	FakeCaptureRig rig;
+	auto backend = std::unique_ptr<FakeCpuHdmiBackend>(new FakeCpuHdmiBackend(rig));
+	backend->EnableCaptureMemfd(cap_fd, kOff, kView);
+
+	mister::LinuxAppCoreSlotSession session;
+	// Unit 0 is bound BEFORE StartCustomPresenterForTest spawns the child or starts RunMediaLoop.
+	auto* host = session.StartCustomPresenterForTest(
+		std::move(backend),
+		mister::linux_os::AppCoreHostTestCase::presenter_capture_ro_and_media,
+		std::move(initial_media));
+	assert(host != nullptr);
+	assert(host->WaitReady(2000));
+	assert(host->WaitFaulted(2000));
+	assert(host->control()->test_out0.load() == kCapMagic);
+	assert(host->control()->test_out1.load() == kBeaconVal);
+	assert(host->control()->test_rc0.load() == 0);
+	session.Stop();
+	close(cap_fd);
+	const std::string rm_cmd = "rm -rf " + mroot;
+	assert(std::system(rm_cmd.c_str()) == 0);
+#endif
+}
+
+void TestMediaRingBackpressureAndDurableLibraryRecords()
+{
+#if defined(__linux__)
+	char root_tmpl[] = "/tmp/fes-appcore-mdata-XXXXXX";
+	assert(mkdtemp(root_tmpl) != nullptr);
+	const std::string data_root(root_tmpl);
+	const std::string base_path = data_root + "/base.bin";
+	constexpr std::uint32_t kSize = 4096u;
+	std::vector<unsigned char> base_bytes(kSize, 0xA5u);
+	{
+		const int bfd = open(base_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0444);
+		assert(bfd >= 0);
+		assert(write(bfd, base_bytes.data(), base_bytes.size()) == static_cast<ssize_t>(base_bytes.size()));
+		close(bfd);
+	}
+	mister::native::Sha256 h;
+	h.Update(base_bytes.data(), base_bytes.size());
+	const std::string base_sha = mister::native::Sha256Hex(h.Final());
+
+	mister::CoreDescriptor desc;
+	desc.format = 6;
+	desc.core.id = "fes.test-appcore";
+	mister::MediaDataBinding binding{"test-game", base_sha, 0, false};
+
+	// 1) Durable record write + Stop() + FlushMediaUnits() persists to MediaDataFile
+	//    without ever mutating the immutable 0444 base file.
+	mister::LinuxAppCoreSlotSession session1;
+	assert(session1.InitMediaArenaForTest(65536u));
+	mister::LinuxAppCoreSlotSession::PreparedMediaUnit pm1;
+	const mister::Error perr1 = mister::LinuxAppCoreSlotSession::PrepareLibraryMediaUnit(
+		desc, 0u, base_path, kSize, data_root, binding, &pm1);
+	assert(perr1.ok());
+	assert(session1.InstallPreparedMediaUnit(std::move(pm1)).ok());
+
+	auto* arena1 = session1.SharedArenaForTest();
+	assert(arena1 != nullptr);
+	auto* ring1 = reinterpret_cast<mister::linux_os::AppCoreMediaRing*>(arena1);
+	static const char kSaved[] = "DURABLE-SAVE-OK!";
+	std::memcpy(arena1 + sizeof(mister::linux_os::AppCoreMediaRing), kSaved, 16);
+	ring1->reqs[0] = mister::linux_os::AppCoreMediaReq{0u, 2u /*WRITE*/, 16u, 16u, static_cast<std::uint32_t>(sizeof(mister::linux_os::AppCoreMediaRing)), 701u};
+	ring1->req_head.store(1, std::memory_order_release);
+	assert(session1.ServiceMediaRingOnce() == 1);
+	assert(ring1->resp_head.load() == 1);
+	assert(ring1->resps[0].tag == 701u && ring1->resps[0].status == 0 && ring1->resps[0].bytes_transferred == 16u);
+	// Stop() must keep dirty durable units until FlushMediaUnits() runs.
+	session1.Stop();
+	assert(session1.FlushMediaUnits().ok());
+	session1.CloseAllMediaUnits();
+
+	// Verify immutable base file is completely unchanged.
+	std::vector<unsigned char> check_base(kSize, 0);
+	{
+		const int cfd = open(base_path.c_str(), O_RDONLY | O_CLOEXEC);
+		assert(cfd >= 0);
+		assert(read(cfd, check_base.data(), check_base.size()) == static_cast<ssize_t>(check_base.size()));
+		close(cfd);
+	}
+	assert(check_base == base_bytes);
+
+	// 2) Fresh session restores persisted MediaDataFile bytes AND verifies response-ring backpressure.
+	mister::LinuxAppCoreSlotSession session2;
+	assert(session2.InitMediaArenaForTest(65536u));
+	mister::LinuxAppCoreSlotSession::PreparedMediaUnit pm2;
+	assert(mister::LinuxAppCoreSlotSession::PrepareLibraryMediaUnit(
+		desc, 0u, base_path, kSize, data_root, binding, &pm2).ok());
+	assert(session2.InstallPreparedMediaUnit(std::move(pm2)).ok());
+
+	auto* arena2 = session2.SharedArenaForTest();
+	auto* ring2 = reinterpret_cast<mister::linux_os::AppCoreMediaRing*>(arena2);
+	// Fill response ring (16 unconsumed entries).
+	ring2->resp_head.store(16, std::memory_order_release);
+	ring2->resp_tail.store(0, std::memory_order_release);
+	std::memset(arena2 + sizeof(mister::linux_os::AppCoreMediaRing), 0, 16);
+	ring2->reqs[0] = mister::linux_os::AppCoreMediaReq{0u, 1u /*READ*/, 16u, 16u, static_cast<std::uint32_t>(sizeof(mister::linux_os::AppCoreMediaRing)), 999u};
+	ring2->req_head.store(1, std::memory_order_release);
+	// Must apply backpressure: consume 0 requests while response ring is full.
+	assert(session2.ServiceMediaRingOnce() == 0);
+	assert(ring2->req_tail.load() == 0);
+	assert(ring2->resp_head.load() == 16);
+	// Free 1 response slot; request must now execute and return persisted bytes.
+	ring2->resp_tail.store(1, std::memory_order_release);
+	assert(session2.ServiceMediaRingOnce() == 1);
+	assert(ring2->req_tail.load() == 1);
+	assert(ring2->resp_head.load() == 17);
+	const auto& r = ring2->resps[16u & 15u];
+	assert(r.tag == 999u && r.status == 0 && r.bytes_transferred == 16u);
+	assert(std::memcmp(arena2 + sizeof(mister::linux_os::AppCoreMediaRing), kSaved, 16) == 0);
+	session2.Stop();
+
+	// 3) Read-only snapshot unit survives unlinking base file and rejects WRITE with -EROFS.
+	mister::LinuxAppCoreSlotSession session3;
+	assert(session3.InitMediaArenaForTest(65536u));
+	mister::LinuxAppCoreSlotSession::PreparedMediaUnit ro;
+	assert(mister::LinuxAppCoreSlotSession::PrepareReadOnlyMediaUnit(0u, base_path, kSize, base_sha, &ro).ok());
+	assert(unlink(base_path.c_str()) == 0);
+	assert(session3.InstallPreparedMediaUnit(std::move(ro)).ok());
+	auto* arena3 = session3.SharedArenaForTest();
+	auto* ring3 = reinterpret_cast<mister::linux_os::AppCoreMediaRing*>(arena3);
+	ring3->reqs[0] = mister::linux_os::AppCoreMediaReq{0u, 1u /*READ*/, 0u, 4u, static_cast<std::uint32_t>(sizeof(mister::linux_os::AppCoreMediaRing)), 801u};
+	ring3->reqs[1] = mister::linux_os::AppCoreMediaReq{0u, 2u /*WRITE*/, 0u, 4u, static_cast<std::uint32_t>(sizeof(mister::linux_os::AppCoreMediaRing)), 802u};
+	ring3->req_head.store(2, std::memory_order_release);
+	assert(session3.ServiceMediaRingOnce() == 2);
+	assert(ring3->resps[0].tag == 801u && ring3->resps[0].status == 0 && ring3->resps[0].bytes_transferred == 4u);
+	assert(arena3[sizeof(mister::linux_os::AppCoreMediaRing)] == 0xA5u);
+	assert(ring3->resps[1].tag == 802u && ring3->resps[1].status == -EROFS);
+	session3.Stop();
+
+	// 4) Pre-start initial media binding is visible before Start() spawns workers.
+	const std::string ro2_path = data_root + "/ro2.bin";
+	{
+		const int rfd = open(ro2_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0444);
+		assert(rfd >= 0);
+		assert(write(rfd, base_bytes.data(), 64) == 64);
+		close(rfd);
+	}
+	mister::LinuxAppCoreSlotSession::PreparedMediaUnit pre;
+	assert(mister::LinuxAppCoreSlotSession::PrepareReadOnlyMediaUnit(0u, ro2_path, 64, "", &pre).ok());
+	assert(unlink(ro2_path.c_str()) == 0);
+	std::vector<mister::LinuxAppCoreSlotSession::PreparedMediaUnit> pre_list;
+	pre_list.push_back(std::move(pre));
+	mister::LinuxAppCoreSlotSession session4;
+	mister::CoreDescriptor start_desc;
+	start_desc.format = 6;
+	start_desc.core.id = "fes.test-prebind";
+	start_desc.target.platform = "de25_nano";
+	session4.Start(start_desc, mister::DetectLinuxAppCoreSlots(), {}, nullptr, std::move(pre_list));
+	session4.Stop();
+
+	// Clean up temp MediaDataFile directory.
+	const std::string cmd = "rm -rf " + data_root;
+	assert(std::system(cmd.c_str()) == 0);
+#endif
+}
+
+int main(int argc, char** argv)
+{
+	if (argc >= 2 && std::string(argv[1]) == "--appcore-host") {
+		return mister::linux_os::RunAppCoreHostMain(argc, argv);
+	}
 	TestScalerModesAndResolutions();
 	TestScaleBandBitExactWithScaleFrame();
 	TestCrtScalarReferenceAndScaleBandBitExact();
@@ -2645,12 +3249,19 @@ int main()
 	TestPackedBgr888Capture();
 	TestPictureShapes();
 	TestWorkerFollowsThePictureShape();
+	TestWorkerDirectFrames();
 	TestRotatedFrames();
 	TestWorkerTurnsThePicture();
 	TestNdsPanels();
 	TestActiveBoxCrop960BitExactAndWorkerTransitions();
 	TestQueueFrameCaptureFormatsAndCoalescing();
 	TestDisplayCaptureLeavesThePresenterAlone();
+	TestAppCoreLinuxSlotMappingAndPolicy();
+	TestWorkerRespectsCpuHdmiSlotPolicy();
+	TestLinuxAppCoreSlotSessionPipelineAndInputChords();
+	TestLinuxCustomPresenterOverlayAndRawIsolation();
+	TestLinuxPresenterCaptureViewROAndMediaService();
+	TestMediaRingBackpressureAndDurableLibraryRecords();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

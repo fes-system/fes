@@ -83,6 +83,7 @@ type Action struct {
 	Place             string
 	Platform          string
 	CoreIDs           []string
+	Systems           []string
 	FamilyID          string
 	FamilyLabel       string
 	FirstUse          bool
@@ -140,4 +141,6 @@ const (
 	// ActionLaunchCore starts an installed kit core (PackageID) that no
 	// library entry names, such as an arcade core; FamilyLabel names it.
 	ActionLaunchCore
+	// ActionGamesFolders opens Settings › Games folders on Systems.
+	ActionGamesFolders
 )

@@ -16,6 +16,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/ext4"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
@@ -268,8 +269,38 @@ func (s *contentPageStorage) CleanupParts(ctx context.Context) (int64, int64, er
 	return deletedCount, deletedBytes, err
 }
 
+func (s *contentPageStorage) InstalledDescriptors(ctx context.Context) ([]corepackage.Descriptor, error) {
+	var descs []corepackage.Descriptor
+	err := s.ctrl.runExt4(ctx, func(runCtx context.Context, _ *ext4.Volume) error {
+		descs = nativefabric.InspectInstalledDescriptors(runCtx, s.store, s.backend.MachineEntries())
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.backend.SetCoreDescriptors(descs)
+	return descs, nil
+}
+
+func (s *contentPageStorage) WithDataFS(ctx context.Context, fn func(fsys fs.FS) error) error {
+	return s.ctrl.runExt4(ctx, func(_ context.Context, vol *ext4.Volume) error {
+		return fn(vol)
+	})
+}
+
+func (s *contentPageStorage) OnBIOSUpdated(ctx context.Context) {
+	var sizes map[string][]int64
+	if s.ctrl.runExt4(ctx, func(runCtx context.Context, vol *ext4.Volume) error {
+		sizes = nativefabric.ScanFESData3BIOSSizes(runCtx, vol)
+		return nil
+	}) == nil {
+		s.backend.SetBIOSSizes(sizes)
+	}
+}
+
 var (
-	_ contentpage.Storage                  = (*contentPageStorage)(nil)
-	_ nativefabric.ProgramStorageHandler   = (*contentPageStorage)(nil)
+	_ contentpage.Storage                   = (*contentPageStorage)(nil)
+	_ contentpage.BIOSProvider              = (*contentPageStorage)(nil)
+	_ nativefabric.ProgramStorageHandler    = (*contentPageStorage)(nil)
 	_ nativefabric.ProgramUnusedMediaCleaner = (*contentPageStorage)(nil)
 )

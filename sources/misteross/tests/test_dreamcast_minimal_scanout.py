@@ -199,9 +199,9 @@ class DreamcastMinimalScanoutTests(unittest.TestCase):
             out = self.root / f"prep-{gdrom}"
             prep_sources = dict(min_sources)
 
-            def fake_dc_prepare(staging, archive, **kwargs):
+            def fake_dc_prepare(staging, **kwargs):
                 (staging / "inputs.json").write_text(json.dumps({"gdrom": gdrom}) + "\n")
-                (staging / "prepare-emif.tcl").write_text("EMIF_Qsys.qsys\nloader-jtag.tcl\ndreamcast_emif_b.qsys\n")
+                (staging / managed.dreamcast.LPDDR4B.SCRIPT).write_text("# the memory's system\n")
                 (staging / (managed.dreamcast.PROJECT + ".qsf")).write_text(qsf_pins)
                 (staging / "clocks.sdc").write_text(
                     "create_clock -name board_ref50 -period 20.000 [get_ports CLOCK0_50]\n"

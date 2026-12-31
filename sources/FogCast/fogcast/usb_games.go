@@ -3,16 +3,14 @@ package fogcast
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/internal/usbgames"
 	"github.com/fes-system/fes/sources/software/storage"
 )
@@ -71,13 +69,20 @@ func (s *Service) ForgetUSBGameDrive(id string) error {
 type GamesFolderEntry struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
-	// Folders and Files count what the folder holds directly, hidden
-	// entries left out; a count stops at browseCountLimit.
+	// Folders counts the folders directly in it, and Files the files in it
+	// and in every folder below, hidden entries and BIOS folders left out.
 	Folders int `json:"folders"`
 	Files   int `json:"files"`
 	// Usable is how many of Files FES can sort into a system: a type some
 	// system reads, or a zip in a folder named for a system.
 	Usable int `json:"usable"`
+	// More is set when there was no time to count all of it: it holds at
+	// least Files files.
+	More bool `json:"more,omitempty"`
+	// NoCore names the system the folder is named for when FES has no core
+	// for it ("PlayStation 3"); Files is then what it holds directly, and
+	// Usable 0.
+	NoCore string `json:"no_core,omitempty"`
 	// Uncounted is set when the listing ran out of time before it had
 	// counted this folder; the counts are then 0.
 	Uncounted bool `json:"uncounted,omitempty"`
@@ -92,18 +97,6 @@ type GamesFolderListing struct {
 	Files  int `json:"files"`
 	Usable int `json:"usable"`
 }
-
-// browseCountLimit bounds how many entries a folder count reads, so a huge
-// folder on a slow share answers quickly.
-const browseCountLimit = 5000
-
-// browseCountWorkers folders are counted at once: on a share each count
-// waits a few round trips, and the share session carries many at a time.
-const browseCountWorkers = 8
-
-// browseCountBudget is how long a listing spends counting what its folders
-// hold; folders not counted by then are listed without counts.
-var browseCountBudget = 20 * time.Second
 
 // ErrBrowseOutside is a path outside the places a person picks games from.
 var ErrBrowseOutside = errors.New("pick a folder on a network share, a USB drive or the card's games folder")
@@ -139,7 +132,7 @@ func browseFolder(ctx context.Context, bases []string, dir string) (GamesFolderL
 	}
 	order, exts := gameFileTypes()
 	sorter := systems.NewFileSorter(order, exts)
-	usable := sorter.Usable(dir)
+	usable := sorter.Usable(sorter.Named(dir))
 	listing := GamesFolderListing{Path: dir, Folders: []GamesFolderEntry{}}
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), ".") {
@@ -155,84 +148,13 @@ func browseFolder(ctx context.Context, bases []string, dir string) (GamesFolderL
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		listing.Folders = append(listing.Folders, GamesFolderEntry{Name: entry.Name(), Path: path})
+		listing.Folders = append(listing.Folders, GamesFolderEntry{Name: entry.Name(), Path: path, NoCore: systems.NoCoreSystem(entry.Name())})
 	}
 	countFolders(ctx, listing.Folders, sorter)
 	sort.Slice(listing.Folders, func(i, j int) bool {
 		return strings.ToLower(listing.Folders[i].Name) < strings.ToLower(listing.Folders[j].Name)
 	})
 	return listing, nil
-}
-
-// countFolders fills in what each folder holds, several at a time, until
-// ctx ends or browseCountBudget passes; a count still running then is left
-// to finish by itself and its folder is marked Uncounted.
-func countFolders(ctx context.Context, entries []GamesFolderEntry, sorter systems.FileSorter) {
-	if len(entries) == 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, browseCountBudget)
-	defer cancel()
-	count := browseCount
-	type counted struct{ i, folders, files, usable int }
-	jobs := make(chan int)
-	results := make(chan counted, len(entries))
-	paths := make([]string, len(entries))
-	for i := range entries {
-		paths[i] = entries[i].Path
-		entries[i].Uncounted = true
-	}
-	for w := 0; w < min(browseCountWorkers, len(entries)); w++ {
-		go func() {
-			for i := range jobs {
-				folders, files, usable := count(paths[i], sorter.Usable(paths[i]))
-				results <- counted{i, folders, files, usable}
-			}
-		}()
-	}
-	go func() {
-		defer close(jobs)
-		for i := range paths {
-			select {
-			case jobs <- i:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	for done := 0; done < len(entries); done++ {
-		select {
-		case r := <-results:
-			entries[r.i].Folders, entries[r.i].Files, entries[r.i].Usable, entries[r.i].Uncounted = r.folders, r.files, r.usable, false
-		case <-ctx.Done():
-			return
-		}
-	}
-}
-
-// browseCount is countFolder; a test swaps in a count that stalls.
-var browseCount = countFolder
-
-func countFolder(dir string, canUse func(string) bool) (folders, files, usable int) {
-	f, err := os.Open(dir)
-	if err != nil {
-		return 0, 0, 0
-	}
-	defer f.Close()
-	entries, _ := f.ReadDir(browseCountLimit)
-	for _, entry := range entries {
-		switch {
-		case strings.HasPrefix(entry.Name(), "."):
-		case entry.IsDir():
-			folders++
-		case entry.Type()&fs.ModeType == 0:
-			files++
-			if canUse(entry.Name()) {
-				usable++
-			}
-		}
-	}
-	return folders, files, usable
 }
 
 func withinAny(bases []string, path string) bool {

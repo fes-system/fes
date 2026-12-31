@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,7 +62,15 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	write(filepath.Join(root.Path, "Turrican.zip"), zipOf(t, map[string][]byte{
 		"Turrican/Turrican.Slave": []byte("WHDLOADS 34005.a500\x00"), "Turrican/disk.1": []byte("data"),
 	}))
-	archive, err := os.ReadFile("../internal/whdload/testdata/lh5.lha")
+	// A CD game made into a package: over the limit of ordinary files, in
+	// bytes and in the number of files.
+	cd := map[string][]byte{"CD/CD.Slave": []byte("WHDLOADS\x00"), "CD/speech": make([]byte, protocol.MaxContentBytes+1)}
+	rand.New(rand.NewSource(1)).Read(cd["CD/speech"]) // stays its size in the zip
+	for i := range 4096 {
+		cd[fmt.Sprintf("CD/line%d", i)] = []byte("x")
+	}
+	write(filepath.Join(root.Path, "CD.zip"), zipOf(t, cd))
+	archive, err := os.ReadFile("../whdload/testdata/lh5.lha")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +100,7 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 		return out
 	}
 	games := scan()
-	if again := scan(); len(games) != 2 || len(again) != 2 || again["Turrican"].Fingerprint != games["Turrican"].Fingerprint {
+	if again := scan(); len(games) != 3 || len(again) != 3 || again["Turrican"].Fingerprint != games["Turrican"].Fingerprint {
 		t.Fatalf("games = %+v, then %+v", games, again)
 	}
 	s.rootsByID, s.roots = map[string]catalog.Root{root.ID: root}, []catalog.Root{root}
@@ -105,7 +114,7 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 		t.Helper()
 		_, err := s.KitHostEntry(ctx, pkg, games[title].ID)
 		var api *protocol.APIError
-		if !errors.As(err, &api) || !strings.Contains(api.Message, want) {
+		if !errors.As(err, &api) || !api.ForUser || !strings.Contains(api.Message, want) {
 			t.Fatalf("%s: err = %v, want one about %s", title, err, want)
 		}
 	}
@@ -117,7 +126,7 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	refused("Turrican", "kick34005.A500.RTB")
 	write(filepath.Join(bios, "kick34005.a500.rtb"), []byte("table"))
 
-	for _, title := range []string{"Turrican", "Fixture"} {
+	for _, title := range []string{"Turrican", "Fixture", "CD"} {
 		entry, err := s.KitHostEntry(ctx, pkg, games[title].ID)
 		if err != nil || len(entry.Media) != 1 {
 			t.Fatalf("%s: entry=%+v err=%v", title, entry, err)
@@ -152,8 +161,80 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
 		return []localcores.Core{{CoreID: "fes.amiga", PackageID: old}}, nil
 	}
+	a1200 := pkg
 	pkg = old
-	refused("Turrican", "Kickstart 2.0")
+	refused("Turrican", "Use the Amiga 1200, which Get More can install.")
+	pkg = importAmigaHardDiskPackage(t, s, "fes.amiga-4000-fast")
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: "fes.amiga-4000-fast", PackageID: pkg}}, nil
+	}
+	refused("Turrican", "Use the Amiga 1200, which Get More can install.")
+
+	// Chosen alone, as on its own page, it names the installed one that can.
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: "fes.amiga", PackageID: old, Name: "Amiga"}, {CoreID: "fes.amiga-1200", PackageID: a1200, Name: "Amiga"}}, nil
+	}
+	pkg = old
+	refused("Turrican", "Use the installed Amiga 1200.")
+
+	// With both installed, the host takes the one that runs WHDLoad, also when
+	// the player's choice, the first, can't.
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: "fes.amiga", PackageID: old}, {CoreID: "fes.amiga-1200", PackageID: a1200}}, nil
+	}
+	for _, offered := range [][]string{{old, a1200}, {a1200, old}, {a1200}} {
+		entry, err := s.KitHostEntryFrom(ctx, offered, games["Turrican"].ID, false)
+		if err != nil || entry.PackageID != a1200 {
+			t.Errorf("offered %v: entry=%+v err=%v", offered, entry, err)
+		}
+	}
+	// A floppy starts on the first of them.
+	write(filepath.Join(root.Path, "Floppy.adf"), make([]byte, 901120))
+	floppy := scan()["Floppy"].ID
+	for _, offered := range [][]string{{old, a1200}, {a1200, old}} {
+		entry, err := s.KitHostEntryFrom(ctx, offered, floppy, false)
+		if err != nil || entry.PackageID != offered[0] {
+			t.Errorf("floppy offered %v: entry=%+v err=%v", offered, entry, err)
+		}
+	}
+	// Play on names the game, not the file. Each Amiga starts the copy it can,
+	// and one that takes both starts the floppy. Without anyCopy the file the
+	// player chose stays.
+	write(filepath.Join(root.Path, "Turrican_.adf"), bytes.Repeat([]byte{1}, 901120))
+	disk := scan()["Turrican_"].ID
+	for _, c := range []struct {
+		offered []string
+		game    string
+		anyCopy bool
+		want    string
+		role    string
+	}{
+		{[]string{old, a1200}, games["Turrican"].ID, true, old, protocol.FloppyRole},
+		{[]string{a1200, old}, games["Turrican"].ID, true, a1200, protocol.FloppyRole},
+		{[]string{old}, disk, true, old, protocol.FloppyRole},
+		{[]string{a1200, old}, games["Turrican"].ID, false, a1200, protocol.HardDiskRole},
+	} {
+		entry, err := s.KitHostEntryFrom(ctx, c.offered, c.game, c.anyCopy)
+		if err != nil || entry.PackageID != c.want || len(entry.Media) != 1 || entry.Media[0].Role != c.role {
+			t.Errorf("%+v: entry=%+v err=%v", c, entry, err)
+		}
+	}
+	if _, err := s.KitHostEntryFrom(ctx, []string{old}, games["Turrican"].ID, false); err == nil {
+		t.Error("a chosen WHDLoad file was exchanged for another copy")
+	}
+	// A copy that can't be used gives way to the next one, on the same Amiga
+	// or on the next.
+	write(filepath.Join(root.Path, "Turrican_.adf"), make([]byte, 1000))
+	disk = scan()["Turrican_"].ID
+	for _, offered := range [][]string{{a1200, old}, {old, a1200}} {
+		entry, err := s.KitHostEntryFrom(ctx, offered, disk, true)
+		if err != nil || entry.PackageID != a1200 || len(entry.Media) != 1 || entry.Media[0].Role != protocol.HardDiskRole {
+			t.Errorf("with a broken floppy, offered %v: entry=%+v err=%v", offered, entry, err)
+		}
+	}
+	if _, err := s.KitHostEntryFrom(ctx, []string{old}, disk, true); err == nil {
+		t.Error("a broken floppy started")
+	}
 }
 
 // importAmigaHardDiskPackage installs a package with a hard disk and floppy

@@ -8,7 +8,7 @@
    `HasError`, `Configured`, and `String`).
 2. **`ConfigModel` (off-board software protocol model):** models the
    `START`/`WRITE`/`COMPLETED_WRITE`/`ISDONE` state machine for QEMU/host tests
-   under [fabricmodel](../fabricmodel/README.md).
+   under [fabricmodel](../../../de25runtime/fabricmodel/README.md).
 
 Real DE25-Nano FPGA reconfiguration runs through
 [nativefabric](../nativefabric/README.md) (`ConfigurationTransfer`) and the

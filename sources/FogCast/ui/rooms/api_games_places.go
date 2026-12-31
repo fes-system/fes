@@ -12,7 +12,7 @@ import (
 
 // GamesPlaceServices is what the games screen needs from the host beyond
 // the folder calls: the network shares and USB drives games can be on,
-// browsing their folders, and sorting one folder into systems. Only a kit
+// browsing their folders, and the places FES looks through. Only a kit
 // host serves them; elsewhere the calls answer an error and the screen
 // shows the computer-or-phone card alone.
 type GamesPlaceServices interface {
@@ -23,8 +23,8 @@ type GamesPlaceServices interface {
 	USBGameDrives(ctx context.Context) ([]hostclient.USBGameDrive, error)
 	UseUSBGameDrive(ctx context.Context, id string) (hostclient.USBGameDrive, error)
 	BrowseGamesFolder(ctx context.Context, path string) (hostclient.GamesFolderListing, error)
-	PlanGamesFolder(ctx context.Context, root string) (hostclient.GamesFolderPlan, error)
-	PlanFilesSeen(ctx context.Context, root string) (int, error)
+	GamesPlaces(ctx context.Context) (hostclient.GamesPlaces, error)
+	AddGamesPlace(ctx context.Context, path string) (hostclient.GamesPlaces, error)
 }
 
 var errNoGamesPlaces = errors.New("network shares and USB drives are not available in this launcher")
@@ -47,9 +47,8 @@ func (r *Instance) installGamesPlacesAPI(t *lua.LTable) {
 		"usb_drives":     r.libraryUSBDrives,
 		"use_usb":        r.libraryUseUSB,
 		"browse":         r.libraryBrowse,
-		"plan_folder":    r.libraryPlanFolder,
-		"plan_progress":  r.libraryPlanProgress,
-		"cancel_plan":    r.libraryCancelPlan,
+		"places":         r.libraryPlaces,
+		"add_place":      r.libraryAddPlace,
 	})
 }
 
@@ -106,7 +105,7 @@ func (r *Instance) gamesPlaceWriteAllowed() bool {
 	return r.pack.embeddedExample && r.pack.ID == setupFoldersRoomID && r.pack.Revision == ""
 }
 
-var errGamesPlaceWriteDenied = errors.New("adding network shares and USB drives is only available in the built-in games step")
+var errGamesPlaceWriteDenied = errors.New("adding games folders, network shares and USB drives is only available in the built-in games step")
 
 // library.network_shares(function(result, err) end): {supported, shares}.
 func (r *Instance) libraryNetworkShares(L *lua.LState) int {
@@ -214,55 +213,35 @@ func (r *Instance) libraryUseUSB(L *lua.LState) int {
 func (r *Instance) libraryBrowse(L *lua.LState) int {
 	path := L.CheckString(1)
 	cb := L.CheckFunction(2)
-	// Opening a folder means the plan of the folder before is no longer
-	// wanted; on a share it would hold up this listing.
-	r.stopPlan()
 	r.gamesPlaceCallWithin("library.browse", slowShareCallTimeout, cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
 		return svc.BrowseGamesFolder(ctx, path)
 	})
 	return 0
 }
 
-// library.plan_folder(path, function(plan, err) end): the systems one
-// folder holds, without changing anything. A big folder on a slow share
-// takes as long as it takes; library.cancel_plan stops it.
-func (r *Instance) libraryPlanFolder(L *lua.LState) int {
-	path := L.CheckString(1)
-	cb := L.CheckFunction(2)
-	r.stopPlan()
-	ctx, cancel := context.WithCancel(r.ctx)
-	r.planCancel = cancel
-	r.gamesPlaceCallIn(ctx, "library.plan_folder", 0, cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
-		defer cancel()
-		return svc.PlanGamesFolder(ctx, path)
+// library.places(function(result, err) end): {places, offers}, the folders
+// FES looks through for games and how far each is.
+func (r *Instance) libraryPlaces(L *lua.LState) int {
+	cb := L.CheckFunction(1)
+	r.gamesPlaceCall("library.places", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+		return svc.GamesPlaces(ctx)
 	})
 	return 0
 }
 
-// library.plan_progress(path, function(files, err) end): how many files the
-// plan of path has seen so far.
-func (r *Instance) libraryPlanProgress(L *lua.LState) int {
+// library.add_place(path, function(result, err) end) makes a folder a games
+// place. FES then finds the systems in it by itself; library.places follows.
+func (r *Instance) libraryAddPlace(L *lua.LState) int {
 	path := L.CheckString(1)
 	cb := L.CheckFunction(2)
-	r.gamesPlaceCall("library.plan_progress", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
-		return svc.PlanFilesSeen(ctx, path)
-	})
-	return 0
-}
-
-// library.cancel_plan() stops the folder plan under way: its callback then
-// gets an error, which the room ignores. The host stops listing once the
-// request ends.
-func (r *Instance) libraryCancelPlan(L *lua.LState) int {
-	r.stopPlan()
-	return 0
-}
-
-func (r *Instance) stopPlan() {
-	if r.planCancel != nil {
-		r.planCancel()
-		r.planCancel = nil
+	if !r.gamesPlaceWriteAllowed() {
+		r.deliver(asyncResult{api: "library.add_place", cb: cb, err: errGamesPlaceWriteDenied})
+		return 0
 	}
+	r.gamesPlaceCall("library.add_place", cb, func(ctx context.Context, svc GamesPlaceServices) (any, error) {
+		return svc.AddGamesPlace(ctx, path)
+	})
+	return 0
 }
 
 // rawString is a string field as given: a password keeps its spaces.

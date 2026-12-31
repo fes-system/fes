@@ -1020,3 +1020,39 @@ func TestNativeInputAuthoritySurvivesRuntimeIdentityGap(t *testing.T) {
 		}
 	})
 }
+
+// On the kit's own keyboard path Shift+F12 changes the disk once and opens no
+// menu.
+func TestNativeShiftF12PutsInTheNextDisk(t *testing.T) {
+	h, a := startTapeSet(t, hostclient.SetMedia{MediaID: strings.Repeat("2", 64), MediaName: "Game (Tape 2 of 2).tap"})
+	a.mu.Lock()
+	a.delegatedV2Active, a.nativeKeyboardGeneration = true, 1
+	err := a.nativeUIRaw.replace(nativeRawBoundary{Publisher: [16]byte{1}, Devices: []nativeRawDevice{{ID: gateID(1)}}})
+	a.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := func(code uint16, name string, down bool) {
+		a.mu.Lock()
+		gen := a.nativeKeyboardGeneration
+		a.mu.Unlock()
+		d, err := a.recordNativeKeyboardEdge(gen, nativeRawEdge{Device: gateID(1), Code: code, Down: down})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.handleNativeKeyboardUIOnly(gateID(1), code, name, nativeHIDUsage(code), down, d.UIAction, time.Now())
+	}
+	key(42, nativeKeyName(42), true)
+	key(nativeKeyF12, "f12", true)
+	key(nativeKeyF12, "f12", false)
+	waitFor(t, a, "disk 2", func(Snapshot) bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.session.MediaName == "Game (Tape 2 of 2).tap"
+	})
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.replaces != 1 || a.Snapshot().TapePicker.Open {
+		t.Fatalf("%d changes, menu open %v", h.replaces, a.Snapshot().TapePicker.Open)
+	}
+}

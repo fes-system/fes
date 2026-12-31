@@ -11,9 +11,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/atapaged"
+	"github.com/fes-system/fes/platform/de25runtime/atapaged"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 type rwSaveFS struct {

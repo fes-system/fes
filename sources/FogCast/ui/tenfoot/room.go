@@ -309,7 +309,7 @@ func (a *App) closeRoomLocked() {
 	id := a.room.ID()
 	a.room.Close()
 	a.room = nil
-	a.roomWaitAck = false
+	a.clearRoomPressLocked()
 	a.roomErr = ""
 	a.roomFrame = rooms.Frame{}
 	a.closeRoomOverlaysLocked()
@@ -425,7 +425,8 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 	snap.NoPanel = a.room.NoPanel()
 	snap.ErrHome = a.failedRootHomeLocked()
 	snap.HomeRetry = a.homeRetryPendingLocked()
-	snap.WaitAck = a.roomWaitAck && snap.Destination.Confirm() == rooms.ConfirmWait
+	snap.WaitAck = a.roomHeld.room == a.room
+	snap.Answer = a.roomAnswerTextLocked()
 	if withImages {
 		snap.Images = a.room.Images()
 	}

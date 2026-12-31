@@ -1,20 +1,21 @@
 {
   "board": "de25_nano",
   "device": "A5EB013BB23BE4SCS",
-  "fes_revision": "2b5371d237dfc8ba8fc324813a42d16ffafa4b6d",
+  "fes_revision": "907c48045a31b7d13a241bd5c9d98a0606c660b9",
   "format2_package": false,
   "hardware_evidence": {
-    "issue": 878,
+    "issue": 879,
     "kit": "de25-j8g",
     "serial": "TRWU8J8G",
-    "verified_build_head": "2b5371d237dfc8ba8fc324813a42d16ffafa4b6d"
+    "verified_build_head": "907c48045a31b7d13a241bd5c9d98a0606c660b9"
   },
   "hps_initialization": "HPS FIRST",
   "inputs": {
-    "sources/misteross/boards/de25nano/build.py": "f75967c3f48c7ab65150b1d639e866fe3a2ae535b0c05034c1de680f1a13355a",
-    "sources/misteross/boards/de25nano/display/build.py": "b8f4dda8c0e9eb76ee554940256eba90db1c140e44bff1a8b4ba5f0deeff39e4",
+    "sources/misteross/boards/de25nano/build.py": "47b025924601650654f0bd69412b0e33194dbdc62b8180ba16e51ff8f60e29fb",
+    "sources/misteross/boards/de25nano/display/build.py": "feed18dad998541b98502029cb845eb2633366b9af6463e84fe61adce2fa16ff",
     "sources/misteross/boards/de25nano/display/vendor.lock.toml": "49cdc74e6e7b051c4cad17faf2ce91902dbc74e54a29b0ad4ff7846298ff95f3",
-    "sources/misteross/boards/de25nano/hps/build.py": "b56534499fcae745808faaa8ae997d2e08696f86aa49efb7e3db8e3a189f53d8",
+    "sources/misteross/boards/de25nano/hps/build.py": "665c1e2f41bc7d68124e026d1bd64e822b0aea6a71bcb4fe73e931ef677734cc",
+    "sources/misteross/boards/de25nano/hps/create.tcl": "41a343a5ded77576611cba343eb6460a9d688b2ccb414ed80fe9479ccd03c88e",
     "sources/misteross/boards/de25nano/hps/fes_de25_ddr_probe.v": "4afe3497bca4bb991e855d1c40bd7e8e1d97ea9b943d40083f44eddede7c2d52",
     "sources/misteross/boards/de25nano/hps/fes_de25_ddr_probe_hw.tcl": "a370ef58e230603c738c3c30be69527d4c78b509509415154c239aa33b547bd7",
     "sources/misteross/boards/de25nano/hps/fes_de25_mailbox.v": "c7cb18157ad5476b0c2824e56a88855dd29f81f6470f8820405434acd301945e",
@@ -25,54 +26,57 @@
     "sources/misteross/boards/de25nano/hps/generated/fes_de25_ddr_probe.vh": "5e79081cdf4daca60057540a3c3ce4eb12ad6f88eceb475a828779588ac717c3",
     "sources/misteross/boards/de25nano/hps/generated/fes_de25_mailbox.hpp": "8b1f04a79981b7f77cc0d0035a7ca112ef3c75f35dea9b4596133f4e07719c6b",
     "sources/misteross/boards/de25nano/hps/generated/fes_de25_mailbox.vh": "f0404bd1898a0f825a6fbdab20018d7efe95e48e06e57640477266d4a2f5cd9a",
+    "sources/misteross/boards/de25nano/hps/golden_top.qsf": "011c57a89cd7737e1963f4c37486a5b7c250036c7e539985d9345bf0afe5ce85",
+    "sources/misteross/boards/de25nano/hps/golden_top.v": "eb30a18d437657270e36b33543379574608b11b2af3f7c11c57f7a993d42f4f9",
     "sources/misteross/boards/de25nano/hps/integrate.tcl": "101c2c6600c2e5912e0d051bdaf3db72eedc07779f1cfada661d3f6f2f203bc0",
     "sources/misteross/boards/de25nano/hps/vendor.lock.toml": "cd72e8f75190725071d14830348b574542894aa97027650a546badac55c2c2fb",
+    "sources/misteross/boards/de25nano/ip/ip_files.tcl": "7d82690d29842aa648854885f102def7e4d238684b3886168ca09ea6239f4dd9",
     "sources/misteross/boards/de25nano/quartus.lock": "8acef5ec6f0b0fcd7f41966a759e7532cb20857256e7f52be45e14f407b4466d",
-    "sources/misteross/boards/de25nano/scanout/hdmi_inputs.py": "e14cc505c5550b8412fcd55f52d094fa525cf2ceb3af00690a74dcc1060664e8",
+    "sources/misteross/boards/de25nano/scanout/fes_de25_scanout_hdmi_config.v": "4be19a9442ac297d9c2cc54715d839fc6a10f8aeb0989462d28987ec6e010152",
     "sources/misteross/boards/de25nano/scanout/linux_dma.py": "69025177d0b881782e1779b6a2c51c37a5b8ccb7d4ac7f077f94e3a65c5fc5fb",
-    "sources/misteross/boards/de25nano/splash/build.py": "ed900dd24569885c16d98826afb64c6a0213451271880f308dee308d9fef3b7c",
-    "sources/misteross/boards/de25nano/splash/clocks.sdc": "ecab834504c572fb7672c73938e69a750d25a195b9302cb2d4232f5228f58abe",
+    "sources/misteross/boards/de25nano/splash/build.py": "7d9f5898025c79049ea063382632e6944baaf50738b17c0e491eedb301f2d514",
+    "sources/misteross/boards/de25nano/splash/clocks.sdc": "69b25c8efdcd76bd33d6b62e05bb11a0d25991228ce987579c6cd09661fc8f1d",
     "sources/misteross/boards/de25nano/splash/fes_de25_f2sdram_idle.v": "e57d265b01516dc531db170fec6e31204f0914602a09248d5dfdf890ff916f7b",
     "sources/misteross/boards/de25nano/splash/fes_de25_f2sdram_idle_hw.tcl": "2629068f99ae1eacb59bd537b3bb885c6f080a4defa69e37d217a636d7a0da68",
     "sources/misteross/boards/de25nano/splash/fes_de25_splash_board.v": "935720926c23ec09551f68077888c71b3f3a2136a92fa4cdd14e8fe963dbcf90",
     "sources/misteross/cores/fes-splash/rtl/fes_splash_core.v": "9740e47e25ffa8a9bd124339bcefd18a48c62ac5500f8d862e5abe435e50a7a6",
     "sources/misteross/scripts/qsys_java.py": "cb7f3fa4d8daaa01ae050bbd9508570bf73ff92f163ea46ab0535fe6e7ef655a",
-    "sources/misteross/scripts/quartus_tools.py": "80828e76bd80aaf06ee8644028e0b907b0f9cc2455eeacca8416789efc64e2ae"
+    "sources/misteross/scripts/quartus_tools.py": "e40c03454b918b71a1ef350f947bde619d67a1e6001d6c8b58fab3abe2eb884f"
   },
   "phase_artifacts": {
     "linux-boot.core.rbf": {
       "role": "Linux-fabric-configuration-candidate",
-      "sha256": "4e3da9d89f11a0f472d7616ee50884223a0b6ec897aaaead7c9feeeef04e4f52",
+      "sha256": "4ae003a2ced0e61e15b51dcbd40b59d9ae26aa533f15e3ce65b87353d156a636",
       "size": 1073152
     },
     "linux-boot.hps.jic": {
       "role": "HPS-first-QSPI-candidate-not-programmed",
-      "sha256": "4833cd0423925d7bd38315ce873122ba102dcf8f6a8590e07a1f18f976fbeb09",
+      "sha256": "75ca45bfc1e83469e4b9f0e42aa3f25744fb32fd777299b94ff64de693273e0a",
       "size": 16777449
     },
     "linux-complete.sof": {
       "role": "volatile-JTAG-recovery-candidate",
-      "sha256": "95dd104e2a9eab5c993b6c9f5e70de7526ca837c6222f743f1a189549ddbaeb9",
-      "size": 990192
+      "sha256": "b6dc9581ecb17c01c77fbcc92a0025ba8661a3d3f50fbfe118cce30c75054678",
+      "size": 990994
     }
   },
   "policy": "de25-hps-first-pure-fpga-splash-v1",
   "quartus_version": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
   "rbf": {
     "path": "fes-de25-splash.core.rbf",
-    "sha256": "4e3da9d89f11a0f472d7616ee50884223a0b6ec897aaaead7c9feeeef04e4f52",
+    "sha256": "4ae003a2ced0e61e15b51dcbd40b59d9ae26aa533f15e3ce65b87353d156a636",
     "size": 1073152
   },
   "timing": {
-    "hdmi_tx_clk_setup_slack_ns": 0.993,
+    "hdmi_tx_clk_setup_slack_ns": 0.901,
     "hold_tns_ns": 0.0,
     "minimum_pulse_width_tns_ns": 0.0,
-    "pll_outclk0_setup_slack_ns": 5.519,
+    "pll_outclk0_setup_slack_ns": 5.531,
     "recovery_tns_ns": 0.0,
     "removal_tns_ns": 0.0,
     "setup_tns_ns": 0.0,
     "status": "pass",
-    "video_clock_setup_slack_ns": 8.75
+    "video_clock_setup_slack_ns": 8.879
   },
   "vendor_archive_sha256": "f79f0eff3b0f9d042fdb61ddcf43efec77b0ebc13248eea100b94e47a1189b66"
 }

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/romfiles"
+	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -50,6 +50,9 @@ func (a *App) corePickerRootsLocked() []FirmwarePickerRow {
 	roots := a.storagePickerRootsLocked(a.corePickerPurposeLocked())
 	if a.kitHost {
 		roots = slices.DeleteFunc(roots, func(r FirmwarePickerRow) bool { return r.Kind == firmwarePickerKindOSK })
+	}
+	if s.HardwareMode == biosFileMode {
+		return append(biosPlaceRows(a.hostSettings.Libraries), roots...)
 	}
 	rom, ok := s.pickedROM()
 	if !ok {

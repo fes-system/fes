@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 func TestOutputEDIDIsReadOnlyWhereOffered(t *testing.T) {
