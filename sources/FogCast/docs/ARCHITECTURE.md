@@ -603,7 +603,7 @@ A launch can see one `mister-megacd-v1` package for DE10 and one
 newer). The launch snapshot keeps the installed IDs. With both packages
 present, FogCast queries the kit bound after placement and requires one
 matching programming profile. On either board, and on DE25 FesOS via
-`platform/embedded/fesos/mistershell` (`LoadMegaCd`, `mister.megacd.bram`),
+`platform/de25runtime/mistershell` (`LoadMegaCd`, `mister.megacd.bram`),
 the runtime binds the `FESMCD1` stream to the game and selects its Mega-CD
 drive and internal backup protocol. An unbound stream is rejected.
 
@@ -631,7 +631,7 @@ bus. This mode needs no CD BIOS and has no cartridge saves.
 
 The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`) on both DE25 Linux and DE25 FesOS
-(`platform/embedded/fesos/mistershell.Driver.LoadPsxDisc`,
+(`platform/de25runtime/mistershell.Driver.LoadPsxDisc`,
 `mister.psx.memcard`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
 Unlike the other CD systems, a PSX disc is unpacked only once. The host asks the
