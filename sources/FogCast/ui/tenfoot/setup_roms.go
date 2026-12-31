@@ -55,7 +55,7 @@ func (a *App) corePickerRootsLocked() []FirmwarePickerRow {
 		roots = slices.DeleteFunc(roots, func(r FirmwarePickerRow) bool { return r.Kind == firmwarePickerKindOSK })
 	}
 	if s.HardwareMode == biosFileMode {
-		return append(biosPlaceRows(a.hostSettings.Libraries), roots...)
+		return append(a.biosPlaceRowsLocked(), roots...)
 	}
 	rom, ok := s.pickedROM()
 	if !ok {
@@ -68,8 +68,11 @@ func (a *App) corePickerRootsLocked() []FirmwarePickerRow {
 	return append(append(rows, s.FoundROMs...), roots...)
 }
 
+// samePickerRow reports whether two rows do the same. A place is the same one
+// when the host has just said its name.
 func samePickerRow(a, b FirmwarePickerRow) bool {
-	return a.Kind == b.Kind && a.Path == b.Path && a.Name == b.Name
+	place := a.Kind == firmwarePickerKindRoot && a.Path != ""
+	return a.Kind == b.Kind && a.Path == b.Path && (place || a.Name == b.Name)
 }
 
 // findSetupROMsLocked looks in the system's games and BIOS folders for files that fit
