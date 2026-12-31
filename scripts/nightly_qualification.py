@@ -349,7 +349,7 @@ def hil_requirements(recipe):
                 adapters += DE25_NDS_SMOKE_INPUTS
             elif recipe.core_id == "fes.pcxt-dos":
                 adapters += PCXT_PROGRAM_INPUTS
-            elif recipe.core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"):
+            elif recipe.core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"):
                 adapters += DE25_ARCADE_SMOKE_INPUTS
             elif recipe.core_id == "mister.rshnatk":
                 adapters += DE25_RUSHN_SMOKE_INPUTS

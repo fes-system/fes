@@ -9,6 +9,7 @@ TITLES = {
     'mister.sprint2': 'FES Sprint 2 synthetic diagnostic',
     'mister.ultratank': 'FES Ultra Tank synthetic diagnostic',
     'mister.solomonskey': 'FES Solomon synthetic diagnostic',
+    'mister.ninjakun': 'FES Ninja-Kun synthetic diagnostic',
 }
 
 # These are observations of prior synthetic candidate builds, not evidence
@@ -18,6 +19,7 @@ FRAMES = {
     'mister.sprint2': (320, 206, '5633333333333354569a9a9a9a9a9a7f567070707070706d5658585b5858586356b4b4b4b4b4b4895632323232323254569f9f9f9f9f9f80566d6d6d6d6d6d6c'),
     'mister.ultratank': (320, 230, '686b6b6b6b6b6b6b786b5f6b6b6b6b6b686b6b6b6b6b6b6b686b6b6b6b6b6b6b686b6b6b6b6b6b6b686b6b6b6b6b6b6b686b6b6b6b6b6b6b6862646462646466'),
     'mister.solomonskey': (257, 224, '7a7d838288898e8c7a8081818b898c8b7c7f8785898a92907f848484908e8f8d71757e7b807f888675787a7b84848584757b807e85848b89787a7e7f86868a88'),
+    'mister.ninjakun': (257, 192, '9983715c9e89715b9b8b6a5a9e89725c9b8a715c9d8b715b9b8a725d9e89715d9c8b725c9d8a725b9a8b705c9e8a715a998a735b9e89715d9c8a715b9e8b725c'),
 }
 
 
@@ -68,14 +70,25 @@ def _solomon() -> bytes:
     return bytes(image)
 
 
+def _ninja() -> bytes:
+    image = bytearray(0x20000)
+    for i in range(0x10000):
+        image[i] = ((i * 73 + (i // 32) * 17 + 31) ^ (i // 8)) & 255
+    program = bytes.fromhex('f32100c07dee5a77237cfee020f618fe')
+    image[0x10000:0x10000 + len(program)] = program
+    image[0x18000:0x18003] = bytes.fromhex('f318fe')
+    return bytes(image)
+
+
 def diagnostic(core: str) -> str:
     if core not in TITLES:
         raise ValueError(f'no synthetic diagnostic for {core}')
-    payload = _sprint() if core in ('mister.sprint1', 'mister.sprint2') else _tank() if core == 'mister.ultratank' else _solomon()
+    payload = _sprint() if core in ('mister.sprint1', 'mister.sprint2') else _tank() if core == 'mister.ultratank' else _ninja() if core == 'mister.ninjakun' else _solomon()
     digest = hashlib.md5(payload, usedforsecurity=False).hexdigest()
     encoded = ' '.join(f'{b:02x}' for b in payload)
+    config = '<rom index="1"><part>00</part></rom>' if core == 'mister.ninjakun' else ''
     return (f'<misterromdescription><name>{TITLES[core]}</name>'
-            f'<rbf>{core.removeprefix("mister.")}</rbf><rom index="0" md5="{digest}">'
+            f'<rbf>{core.removeprefix("mister.")}</rbf>{config}<rom index="0" md5="{digest}">'
             f'<part>{encoded}</part></rom></misterromdescription>')
 
 
