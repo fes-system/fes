@@ -10,6 +10,8 @@ SOURCES = {
     **pilot.SOURCES, **window.SOURCES,
     'boards/de25nano/voodoo/fes_de25_voodoo.sv':
         '611ca357edfd9c73fa4985ed323aba44190d418e2e00a17f5ae2bd750585c090',
+    'boards/de25nano/voodoo/fes_sst1_sdram.sv':
+        'f907d52741ce7fcba984f21343529ae05caaf02eee72e3dfc3779e1affeab702',
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',
     window.TABLE: '2540a9d0d4c868ef7df0372fe5bb212918ae0ae8423fe01a13a83c37ea3cbd24',
     'boards/de25nano/voodoo/fes_sst1_scanout.sv':
@@ -36,15 +38,26 @@ BASES = (
              'set_min_delay 0.000 -from $row_launch -to $row_latch'),
      'match': {0: nodes(DISPLAY + r'request_y\[\d+\]'), 1: nodes(DISPLAY + r'line_y\[\d+\]'),
                2: re.escape(PIXEL), 3: re.escape(pilot.MACHINE)}},
+    # Quartus singles out the direction bit because the machine side also
+    # uses it to qualify read completion. It is part of the held command.
+    {'rule': 'CDC-50001', 'name': 'held-texture-direction', 'count': 1,
+     'qualifier': ('payload[305] launches with tag. Only a mismatch between tag_sync[1] and ack '
+                   'can load command[305] after two full 100 MHz cycles. The source cannot change '
+                   'payload until both BL8 completions and the two-stage acknowledgement return.'),
+     'sdc': ('    texture_request {sdram|tag} 1 {sdram|tag_sync[0]} {sdram|tag_sync[1]}',
+             '    texture_reply {sdram|ack} 1 {sdram|ack_sync[0]} {sdram|ack_sync[1]}',
+             '    texture_request {sdram|payload[*]} {sdram|command[*]} 306',
+             '    set_net_delay -max 10.000 -from $launches -to $captures',
+             '    set_data_delay 10.000 -from $launches -to $captures',
+             '    set_min_delay 0.000 -from $launches -to $captures', *pilot.HELD_SDC),
+     'match': {0: nodes(E + re.escape('sdram|payload[305]')),
+               1: nodes(E + re.escape('sdram|command[305]')),
+               2: re.escape(pilot.MACHINE), 3: re.escape(RAM), 4: 'Asynchronous transfer'}},
     *(dict(pilot.held_ce('held-feed-' + name, re.escape(source + '[*]'),
                          re.escape(sink + '[*]'), clocks, pilot.HELD_SDC + (line,)),
            qualifier='One outstanding access. The source holds the payload across the two-stage '
                      'toggle handshake. voodoo-clocks.sdc bounds net, data, skew and maximum delay to 10 ns.')
       for name, source, sink, clocks, line in (
-          ('texture-request', 'sdram|payload', 'sdram|command', (pilot.MACHINE, RAM),
-           '    texture_request {sdram|payload[*]} {sdram|command[*]} 306'),
-          ('texture-reply', 'sdram|reply', 'sdram|tmu_rdata', (RAM, pilot.MACHINE),
-           '    texture_reply {sdram|reply[*]} {sdram|tmu_rdata[*]} 256'),
           ('request', 'feed_request', 'feed_command', (pilot.SYS, pilot.MACHINE),
            '    feed_request {feed_request[*]} {feed_command[*]} 43'),
           ('reply', 'feed_reply', 'feed_result', (pilot.MACHINE, pilot.SYS),

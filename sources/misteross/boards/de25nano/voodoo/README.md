@@ -6,7 +6,8 @@ registers, triangle setup, texture sampling, pixel operations and buffer swaps.
 This lets a testbench, the HPS feeder or a guest PCI bridge use the same
 hardware interface. A [single-shot ROM player](fes_sst1_player.sv) can drive
 the FIFO entirely in hardware. The [managed machine](fes_de25_voodoo.sv)
-uses that sequencer, native LPDDR4 B, raw frame capture and HDMI. Neither
+uses that sequencer, LPDDR4 B for the FBI, onboard SDRAM for the TMU,
+raw frame capture and HDMI. Neither
 path needs a guest CPU or a Glide implementation.
 
 The RTL and the test renderer here are original FES code. Register semantics
@@ -131,7 +132,7 @@ The cycle counts describe this bench only.
 
 ## Card boundary
 
-All ports use `clk`. Reset the card and the memory interface together.
+The card interface uses `clk`. Reset the card and the memory interface together.
 Synchronous active-high reset clears the FIFO, command state, texture tags
 and outstanding transfers. It leaves VRAM contents alone. Assert
 `memory_ready` after calibration and keep it high while running.
@@ -160,7 +161,8 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
 * The [DE25 adapter](fes_sst1_de25.sv) drives a single-ID AXI4 manager
   for FPGA LPDDR4 B. The shell supplies INCR, ID zero and 32-byte beat
   size. `WINDOW` selects an 8 MiB region in the bank. Two 16-beat queues
-  share one 32-entry payload RAM. Texture uploads use the colour queue.
+  share one 32-entry payload RAM. Only the single-port reference bench
+  and ROM adapter send texture uploads through the colour queue.
   Each queue collects up to eight adjacent masked beats across gaps in
   a draw. Runs end at a discontinuity, aligned 256-byte boundary, queue
   pressure, hold, fault or draw fence. No burst crosses a 4 KiB page.
@@ -186,8 +188,22 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   final handshake. The renderer consumes that beat one clock later.
 * The lower 4 MiB hold two linear 640×480 RGB565 surfaces and a 16-bit
   auxiliary surface at byte offsets 0, 614400 and 1228800. The upper 4 MiB
-  hold TMU0 data. The managed board uses FPGA LPDDR4 B. The standalone
-  bench models this region with an AXI memory sink.
+  hold TMU0 data. The standalone bench models both ranges on AXI.
+  In the managed design, address bit 22 selects the independent
+  [texture port](fes_sst1_sdram.sv). Colour, blend reads, Z and display
+  stay on FPGA LPDDR4 B. The shared issue point accepts one line at a
+  time, but the SDRAM and AXI paths can return on the same machine clock.
+* The texture port uses the first 4 MiB of onboard x16 SDRAM at 100 MHz
+  CAS 3. Each 32-byte request becomes two sequential BL8 transfers.
+  The request toggle holds the address, byte enables and data stable
+  until both halves complete. The return toggle holds both read halves
+  until the next request. The card includes this round trip in drain.
+  A replay hold leaves the controller running for refresh.
+  A separate PLL takes the LPDDR4 B reference pin directly. The inverted
+  clock drives the chips and the capture clock samples 15.583 ns after
+  launch, following the fixed RAM tester model. The managed test models
+  the two clocks digitally and checks SDRAM commands, masks and DQ
+  against an independent single-port render. It cannot verify pin timing.
 
 ## Drawing limits
 
@@ -223,7 +239,10 @@ holds an early return until the last current lane advances. The scanner
 waits at a beat boundary for late data. After a full depth clear, a 2,048-line
 direct-mapped cache retains 64 KiB of depth data. Each entry has a 5-bit
 tag. A 19,200-bit map gives the clear value priority over old tags until
-a triangle writes that beat. Partial depth clears and external writes
+a triangle writes that beat. The map packs 16 flags per word. A full
+clear sets whole words. Dirty updates forward the last word to both
+the next update and the lookup port on collisions. Partial depth clears
+and external writes
 disable both shortcuts until the next full depth clear.
 
 Each scan flush queues its original 16 depths. The matching retirement
