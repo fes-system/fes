@@ -509,6 +509,18 @@ func TestLibraryPersistenceVolatileDiskImagesAndZX81Tape(t *testing.T) {
 		t.Fatalf("expected CodeUnsupportedOperation for volatile update, got %+v", updErr)
 	}
 
+	// The host asks with the bare package, also when a launch would need its ROM (format 3).
+	stSpec, ok := runtimeadmission.FindDE25StandardCore("fes.atari-st")
+	if !ok {
+		t.Fatal("missing fes.atari-st")
+	}
+	stReq, stFiles, _, _ := standardPackageFixture(t, loader, stSpec, int(stSpec.FirmwareBytes[0]), packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	stBytes := stFiles[stReq.Path]
+	st, apiErr := target.InspectCoreData(ctx, int64(len(stBytes)), bytes.NewReader(stBytes), stReq.PackageID)
+	if apiErr != nil || st.Mode != "volatile" || st.CoreID != "fes.atari-st" || st.Descriptor.Format != 3 {
+		t.Fatalf("InspectCoreData(format 3) = %+v err=%v", st, apiErr)
+	}
+
 	// 2. Staged disk image probe / stage / digest mismatch.
 	img := bytes.Repeat([]byte{0xa5}, 1<<20)
 	sum := sha256.Sum256(img)

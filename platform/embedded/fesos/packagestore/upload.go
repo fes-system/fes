@@ -38,6 +38,17 @@ type UploadedSelection struct {
 // (format-3 firmware upload + optional Atari ST or C64 initial disk), or a
 // canonical PcxtInitialInput container (format-2 PC/XT package + initial floppy).
 func ParseUploadedCore(ctx context.Context, size int64, r io.Reader) (UploadedSelection, error) {
+	return parseUploadedCore(ctx, size, r, false)
+}
+
+// ParseInspectedCore is ParseUploadedCore for requests that only ask about a package or its saved data. The host
+// sends the bare archive then, also for a package that needs a ROM. RetainUploaded refuses such a selection, so it can't
+// be launched.
+func ParseInspectedCore(ctx context.Context, size int64, r io.Reader) (UploadedSelection, error) {
+	return parseUploadedCore(ctx, size, r, true)
+}
+
+func parseUploadedCore(ctx context.Context, size int64, r io.Reader, withoutROM bool) (UploadedSelection, error) {
 	if ctx == nil || r == nil {
 		return UploadedSelection{}, errors.New("package store: missing upload input")
 	}
@@ -61,7 +72,7 @@ func ParseUploadedCore(ctx context.Context, size int64, r io.Reader) (UploadedSe
 		if err != nil {
 			return UploadedSelection{}, err
 		}
-		if archive.Inspection().Descriptor.Format != 2 && archive.Inspection().Descriptor.Format != 6 {
+		if !withoutROM && archive.Inspection().Descriptor.Format != 2 && archive.Inspection().Descriptor.Format != 6 {
 			return UploadedSelection{}, errors.New("package store: format-3/4/5 uploaded package requires ROM input transport")
 		}
 		return UploadedSelection{Archive: archive}, nil
