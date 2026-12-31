@@ -116,10 +116,11 @@ int main(int argc, char** argv) {
         {4, 0xffffff81}, {8, 0xbadc81fe}, {12, Word(-51)}, {16, Word(-3)},
         {20, 0xbadc81fe}, {24, 0x40023}, {28, 0x1234003f}, {32, 1200},
         {36, 0x3fa11111}, {40, 0x3d088889}, {44, 1}, {48, 0x316},
-        {52, 0x10140}, {0x128, 1}
+        {52, 0x10140}, {56, 0x13572468}, {60, 0x22113742}, {0x128, 1}
     });
     test({0x90}, 1);                                // fall off executable region
     test({0x0f,0x0b}, 2);                           // UD2
+    test({0x8c,0xc8}, 2);                           // CS selector absent from checkpoint
     test({0xa3,0x1b,0x00,0x10,0x00}, 3);           // store overlaps first code byte
     test({0xa3,0x02,0x00,0x03,0x00}, 3);           // store overlaps timer
     test({0xa1,0xfe,0xff,0xff,0x01}, 3);           // read crosses end of RAM

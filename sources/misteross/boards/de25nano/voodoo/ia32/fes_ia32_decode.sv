@@ -157,7 +157,7 @@ module fes_ia32_decode (
                 if (op[1]) begin d.rd = group; d.rs = rm; d.src_mem = m; end
                 else d.dst_mem = m;
             end
-            8'h8c: if (group < 4) begin
+            8'h8c: if (group < 4 && group != 1) begin
                 d.op = SREG; d.dst_mem = m; if (m) d.width = WORD;
             end
             8'h8d: if (m) begin d.op = LEA; d.rd = group; end
@@ -241,6 +241,10 @@ module fes_ia32_decode (
         if (pipe[1]) begin
             packed_op <= decoded;
             packed_op.len <= decoded.len + {1'b0,literal_bytes};
+            // POP [esp+...] evaluates the address after incrementing ESP.
+            // Fold that increment once, off the single-cycle address path.
+            if (decoded.op == POP && decoded.dst_mem && decoded.use_base && decoded.base == 4)
+                packed_op.disp <= decoded.disp + 32'd4;
             case (literal_bytes)
                 1: packed_op.literal <= sx ? sign_byte(value[7:0]) : {24'd0,value[7:0]};
                 2: packed_op.literal <= {16'd0,value[15:0]};

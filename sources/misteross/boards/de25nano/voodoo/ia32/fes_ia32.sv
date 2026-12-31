@@ -234,8 +234,6 @@ module fes_ia32 (
                     result = move_value(u.op,u.width,fetched_word[31:0]);
                     write_reg = 1;
                     retire = 1;
-                end else if (u.op == RET) begin
-                    retire = 1; jump = 1; target = fetched_word[31:0];
                 end else if (u.op == POP && !u.dst_mem || u.op == LEAVE) begin
                     result = fetched_word[31:0];
                     dst = u.op == LEAVE ? 3'd5 : u.rd;
@@ -322,6 +320,9 @@ module fes_ia32 (
                 IMUL, IMUL3: next = PRODUCT;
                 DIV, IDIV: begin div_start = 1; next = DIVIDE; end
                 JCC, JMP: begin jump = u.op == JMP || condition; retire = 1; end
+                // Use the registered load to break the cache-to-fetch
+                // path through alignment and the folded decode index.
+                RET: begin jump = 1; target = loaded[31:0]; retire = 1; end
                 CALL, PUSH, PUSH_SEG: begin
                     do_store = 1;
                     address = esp - 4;
@@ -329,8 +330,6 @@ module fes_ia32 (
                     if (u.op == PUSH_SEG) wdata = {32'd0,segment};
                 end
                 POP: begin
-                    // A memory destination evaluates ESP after increment.
-                    if (u.use_base && u.base == 4) address = ea + 4;
                     do_store = 1; wdata = loaded;
                 end
                 LSEG: begin load_seg = 1; retire = 1; end

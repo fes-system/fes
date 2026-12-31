@@ -80,6 +80,15 @@ _start:
     int 0x31
     mov edx, [0x20021]
     mov [bar+52], edx
+    push 0x13572468
+    pop dword ptr [esp-20]
+    mov edx, [esp-20]
+    mov [bar+56], edx
+    mov ecx, 4
+    push 0x22113742
+    pop dword ptr [esp+ecx*4]
+    mov edx, [esp+16]
+    mov [bar+60], edx
     mov dword ptr [bar+0x128], 1
     ud2
 divide:

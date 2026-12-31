@@ -14,6 +14,8 @@ SOURCES = {
         '4fe8c38016941344ccfbaaf015cbccebe3b03e3cbeab132a9cccd6e65193826e',
     'boards/de25nano/voodoo/ia32/fes_ia32_link.sv':
         '9439e9f69df8a39334f5c4b4e9fe5cf6af084e5cfd07acf846935a722fd87164',
+    'cores/fes-common/rtl/i386/fes_x87_fast.sv':
+        '898a6c6b5e4ee58574a7852567d353d97e7fd7ed3e7e8f02fd3542b29f8c9241',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
         'f907d52741ce7fcba984f21343529ae05caaf02eee72e3dfc3779e1affeab702',
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',
@@ -26,8 +28,39 @@ SOURCES = {
 TOGGLE_ASSIGNMENT = ()
 DISPLAY = E + re.escape('replay|display|')
 RAM = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|ram_pll|fes_tmu_pll_outclk0'
+CPU = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|ram_pll|fes_tmu_pll_outclk2'
+FIFO_SDC = (
+    'foreach {source sink} {{wgray[*]} {wr_meta[*]} {rgray[*]} {rd_meta[*]}} {',
+    '    set launches [get_registers "$base|guest|fifo|$source"]',
+    '    set captures [get_registers "$base|guest|fifo|$sink"]',
+    '    set heads [get_pins -compatibility_mode -nocase "$base|guest|fifo|$sink|d"]',
+    '    set_false_path -from $launches -to $heads',
+    '    set_net_delay -max 7.000 -from $launches -to $captures',
+    '    set_data_delay 7.000 -from $launches -to $captures',
+    '    set_max_skew 7.000 -from $launches -to $captures',
+)
 BASES = (
     *(b for b in pilot.BASES if b['name'] != 'held-status-snapshot'),
+    *({'rule': 'CDC-50008', 'name': 'guest-fifo-' + pointer, 'count': 1, 'sdc': FIFO_SDC,
+       'qualifier': ('Registered 14-bit Gray pointers advance by at most one entry per source '
+                     'clock. Each bit crosses two destination flops. Flight and skew are bounded '
+                     'to 7 ns, less than both clock periods. Stale pointers only reduce credits.'),
+       'match': {0: re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|guest|fifo|' + pointer + '[*]'),
+                 1: re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|guest|fifo|' + meta + '[*]'),
+                 2: re.escape(src), 3: re.escape(dst), 4: '2'}}
+      for pointer, meta, src, dst in (('wgray', 'wr_meta', CPU, pilot.MACHINE),
+                                      ('rgray', 'rd_meta', pilot.MACHINE, CPU))),
+    {'rule': 'TMC-20602', 'name': 'guest-run-distribution', 'count': 1,
+     'qualifier': ('Placement advisory on the final CPU run synchronizer. Its synchronous reset '
+                   'fans out across the processor. All CPU endpoints remain timed. Only the '
+                   'first synchronizer D in each direction is asynchronous.'),
+     'sdc': ('    guest_launch {guest|link|active} 1 {guest|link|active_sync[0]} {guest|link|active_sync[1]}',
+             '    guest_running {guest|link|active_sync[1]} 1 {guest|link|return_sync[0]} {guest|link|return_sync[1]}'),
+     'match': {0: E + re.escape('guest|link|active_sync[1]')}},
+    {'rule': 'FLP-40006', 'name': 'guest-x87-adder-stage', 'count': 1, 'sdc': (),
+     'qualifier': ('Area advisory for the first x87 arithmetic result stage. This register '
+                   'aligns value and metadata with the scheduled result. Keep the shared latency.'),
+     'match': {0: E + re.escape('guest|processor|fpu|arithmetic|fast|s1.meta.value')}},
     *(dict(b, sdc=tuple(line.replace('PC/XT', 'SST-1') for line in b['sdc']))
       for b in window.BASES if b['name'] in ('window-base', 'window-fault-record')),
     {'rule': 'CDC-50001', 'name': 'held-scanline-request', 'count': 9,
