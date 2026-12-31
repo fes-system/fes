@@ -264,7 +264,8 @@ $(BUILD_DIR)/tests/unit/menu_frame_transport_test: tests/unit/menu_frame_transpo
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
 $(BUILD_DIR)/tests/unit/cpu_hdmi_test: tests/unit/cpu_hdmi_test.cpp \
-		src/linux/cpu_hdmi.cpp src/linux/appcore_host.cpp src/native/appcore_elf.cpp
+		src/linux/cpu_hdmi.cpp src/linux/appcore_host.cpp src/native/appcore_elf.cpp \
+		src/native/ata_disk.cpp src/native/media_data.cpp src/native/sha256.cpp src/daemon/json.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
@@ -275,11 +276,13 @@ $(BUILD_DIR)/tests/unit/audio_tap_test: tests/unit/audio_tap_test.cpp \
 
 $(BUILD_DIR)/tests/unit/runtime_test: tests/unit/runtime_test.cpp \
 		tests/support/fake_hardware.cpp tests/support/capture_log.cpp \
-		 src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/appcore_host.cpp src/native/appcore_elf.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp src/native/diagnostic.cpp
+		 src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/appcore_host.cpp src/native/appcore_elf.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp src/native/diagnostic.cpp \
+		src/native/ata_disk.cpp src/native/media_data.cpp src/native/sha256.cpp src/daemon/json.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) -DMISTER_RUNTIME_TESTING $(CXXFLAGS) tests/unit/runtime_test.cpp \
 		tests/support/fake_hardware.cpp tests/support/capture_log.cpp \
-		 src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/appcore_host.cpp src/native/appcore_elf.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp src/native/diagnostic.cpp -o "$@"
+		 src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/appcore_host.cpp src/native/appcore_elf.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp src/native/diagnostic.cpp \
+		src/native/ata_disk.cpp src/native/media_data.cpp src/native/sha256.cpp src/daemon/json.cpp -o "$@"
 
 $(BUILD_DIR)/tests/unit/diagnostic_test: tests/unit/diagnostic_test.cpp \
 		src/native/diagnostic.cpp
@@ -482,11 +485,13 @@ $(BUILD_DIR)/tests/unit/production_hardware_test: tests/unit/production_hardware
 $(BUILD_DIR)/tests/unit/protocol_test: tests/unit/protocol_test.cpp \
 		src/daemon/json.cpp $(PROTOCOL_SOURCES)  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/appcore_host.cpp src/native/appcore_elf.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp \
 		src/native/core_package.cpp src/native/artifacts.cpp src/native/sha256.cpp \
+		src/native/ata_disk.cpp src/native/media_data.cpp \
 		src/native/diagnostic.cpp src/native/pc386_serial.cpp src/native/pc386_net.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) tests/unit/protocol_test.cpp \
 		src/daemon/json.cpp $(PROTOCOL_SOURCES)  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/appcore_host.cpp src/native/appcore_elf.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp \
 		src/native/core_package.cpp src/native/artifacts.cpp src/native/sha256.cpp \
+		src/native/ata_disk.cpp src/native/media_data.cpp \
 		src/native/diagnostic.cpp src/native/pc386_serial.cpp src/native/pc386_net.cpp -o "$@"
 
 $(BUILD_DIR)/tests/integration/daemon_server_test: \
@@ -495,6 +500,7 @@ $(BUILD_DIR)/tests/integration/daemon_server_test: \
 		src/daemon/controller.cpp src/daemon/server.cpp src/daemon/menu_frame_transport.cpp \
 		src/daemon/json.cpp $(PROTOCOL_SOURCES) \
 		src/linux/stderr_log.cpp  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/appcore_host.cpp src/native/appcore_elf.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp \
+		src/native/ata_disk.cpp src/native/media_data.cpp src/native/sha256.cpp \
 		src/native/diagnostic.cpp src/native/pc386_serial.cpp src/native/pc386_net.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) \
@@ -504,6 +510,7 @@ $(BUILD_DIR)/tests/integration/daemon_server_test: \
 		src/daemon/controller.cpp src/daemon/server.cpp src/daemon/menu_frame_transport.cpp \
 		src/daemon/json.cpp $(PROTOCOL_SOURCES) \
 		src/linux/stderr_log.cpp  src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/appcore_host.cpp src/native/appcore_elf.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp \
+		src/native/ata_disk.cpp src/native/media_data.cpp src/native/sha256.cpp \
 		src/native/diagnostic.cpp src/native/pc386_serial.cpp src/native/pc386_net.cpp -o "$@"
 
 $(TEST_BINS): $(TEST_HEADERS)

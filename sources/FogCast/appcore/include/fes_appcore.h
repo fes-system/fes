@@ -196,6 +196,14 @@ FES_STATIC_ASSERT(sizeof(fes_routine_vtable_t) == 48u, "fes_routine_vtable_t siz
 FES_STATIC_ASSERT(sizeof(fes_appcore_export_t) == 16u, "fes_appcore_export_t size");
 FES_STATIC_ASSERT(sizeof(fes_host_api_v1_t) == 64u, "fes_host_api_v1_t size");
 FES_STATIC_ASSERT(sizeof(fes_routine_ctx_t) == 200u, "fes_routine_ctx_t size");
+FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, jit_rw) == 0x58u, "jit_rw offset");
+FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, jit_rx) == 0x60u, "jit_rx offset");
+FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, jit_bytes) == 0x68u, "jit_bytes offset");
+FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, mmio_core) == 0x70u, "mmio_core offset");
+FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, scanout_slots) == 0x90u, "scanout_slots offset");
+FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, capture_slots) == 0xa0u, "capture_slots offset");
+FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, raster_beacon) == 0xb8u, "raster_beacon offset");
+FES_STATIC_ASSERT(offsetof(fes_routine_ctx_t, host) == 0xc0u, "host offset");
 
 #ifdef __cplusplus
 }

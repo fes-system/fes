@@ -43,6 +43,10 @@ const (
 	CpuHdmiOverlayLeftNonEmpty  uint64 = 1 << 1
 	CpuHdmiOverlayRightNonEmpty uint64 = 1 << 2
 
+	CpuHdmiFullFrameLeftNonEmpty  uint64 = 1 << 0
+	CpuHdmiFullFrameRightNonEmpty uint64 = 1 << 1
+	CpuHdmiFullFrameCropped960    uint64 = 1 << 2
+
 	CpuHdmiScratchBytes = 64 << 10
 
 	cpuHdmiOpaqueAlphaMask uint32 = 0xFF000000
@@ -161,6 +165,35 @@ func KernelCpuHdmiCompositeBand() Kernel {
 		Name:     "cpu_hdmi_composite_band",
 		Entry:    cpuHdmiCompositeBandEntry(),
 		HostFunc: hostCpuHdmiCompositeBand,
+	}
+}
+
+// CpuHdmiCompositeFullFrameArgs holds flat pointer-free arguments for
+// KernelCpuHdmiCompositeFullFrame. Struct offsets are fixed by kernels_cpuhdmi_tamago.s:
+//
+//	0x00 Src                0x28 DstStrideWords
+//	0x08 Overlay            0x30 RowMask
+//	0x10 Dst                0x38 Flags
+//	0x18 SrcStrideWords     0x40 Height
+//	0x20 OverlayStrideWords
+type CpuHdmiCompositeFullFrameArgs struct {
+	Src                uint64
+	Overlay            uint64
+	Dst                uint64
+	SrcStrideWords     uint64
+	OverlayStrideWords uint64
+	DstStrideWords     uint64
+	RowMask            uint64
+	Flags              uint64
+	Height             uint64
+}
+
+// KernelCpuHdmiCompositeFullFrame returns a Kernel taking arg0 = uintptr(&CpuHdmiCompositeFullFrameArgs).
+func KernelCpuHdmiCompositeFullFrame() Kernel {
+	return Kernel{
+		Name:     "cpu_hdmi_composite_full_frame",
+		Entry:    cpuHdmiCompositeFullFrameEntry(),
+		HostFunc: hostCpuHdmiCompositeFullFrame,
 	}
 }
 
@@ -336,6 +369,102 @@ func hostCpuHdmiCompositeBand(arg0, _, _, _ uint64) uint64 {
 		return 0
 	}
 	return ExecuteCpuHdmiCompositeBandScalar((*CpuHdmiCompositeBandArgs)(resolveHostPtr(arg0)))
+}
+
+func hostCpuHdmiCompositeFullFrame(arg0, _, _, _ uint64) uint64 {
+	if arg0 == 0 {
+		return 0
+	}
+	return ExecuteCpuHdmiCompositeFullFrameScalar((*CpuHdmiCompositeFullFrameArgs)(resolveHostPtr(arg0)))
+}
+
+// ExecuteCpuHdmiCompositeFullFrameScalar is the bit-exact Go reference for
+// KernelCpuHdmiCompositeFullFrame, compositing a full 1280x720 (or centered 960x720)
+// guest frame with a premultiplied ARGB8888 OverlayView into Dst.
+func ExecuteCpuHdmiCompositeFullFrameScalar(a *CpuHdmiCompositeFullFrameArgs) uint64 {
+	if a == nil || a.Src == 0 || a.Dst == 0 || a.Height == 0 {
+		return 0
+	}
+	h := int(a.Height)
+	if h > CpuHdmiOutHeight {
+		h = CpuHdmiOutHeight
+	}
+	cropped := a.Flags&CpuHdmiFullFrameCropped960 != 0
+	leftNonEmpty := a.Flags&CpuHdmiFullFrameLeftNonEmpty != 0
+	rightNonEmpty := a.Flags&CpuHdmiFullFrameRightNonEmpty != 0
+	var rowMask []byte
+	if a.RowMask != 0 {
+		rowMask = unsafe.Slice((*byte)(resolveHostPtr(a.RowMask)), CpuHdmiOutHeight)
+	}
+	const rightStart = CpuHdmiPictureLeft + CpuHdmiPictureWidth
+	for oy := 0; oy < h; oy++ {
+		dstRow := unsafe.Slice((*uint32)(resolveHostPtr(a.Dst+uint64(oy)*a.DstStrideWords*4)), CpuHdmiOutWidth)
+		srcWidth := CpuHdmiOutWidth
+		if cropped {
+			srcWidth = CpuHdmiPictureWidth
+		}
+		srcRow := unsafe.Slice((*uint32)(resolveHostPtr(a.Src+uint64(oy)*a.SrcStrideWords*4)), srcWidth)
+		var ovRow []uint32
+		if a.Overlay != 0 {
+			ovRow = unsafe.Slice((*uint32)(resolveHostPtr(a.Overlay+uint64(oy)*a.OverlayStrideWords*4)), CpuHdmiOutWidth)
+		}
+		centerOn := ovRow != nil && (rowMask == nil || rowMask[oy] != 0)
+		// Left pillarbox [0..160)
+		if ovRow != nil && leftNonEmpty {
+			if cropped {
+				for x := 0; x < CpuHdmiPictureLeft; x++ {
+					dstRow[x] = ovRow[x] | cpuHdmiOpaqueAlphaMask
+				}
+			} else {
+				for x := 0; x < CpuHdmiPictureLeft; x++ {
+					dstRow[x] = compositeOverlayPixelScalar(srcRow[x], ovRow[x])
+				}
+			}
+		} else if cropped {
+			for x := 0; x < CpuHdmiPictureLeft; x++ {
+				dstRow[x] = cpuHdmiOpaqueAlphaMask
+			}
+		} else {
+			for x := 0; x < CpuHdmiPictureLeft; x++ {
+				dstRow[x] = srcRow[x] | cpuHdmiOpaqueAlphaMask
+			}
+		}
+		// Center picture [160..1120)
+		srcCenterOff := CpuHdmiPictureLeft
+		if cropped {
+			srcCenterOff = 0
+		}
+		if centerOn {
+			for x := 0; x < CpuHdmiPictureWidth; x++ {
+				dstRow[CpuHdmiPictureLeft+x] = compositeOverlayPixelScalar(srcRow[srcCenterOff+x], ovRow[CpuHdmiPictureLeft+x])
+			}
+		} else {
+			for x := 0; x < CpuHdmiPictureWidth; x++ {
+				dstRow[CpuHdmiPictureLeft+x] = srcRow[srcCenterOff+x] | cpuHdmiOpaqueAlphaMask
+			}
+		}
+		// Right pillarbox [1120..1280)
+		if ovRow != nil && rightNonEmpty {
+			if cropped {
+				for x := rightStart; x < CpuHdmiOutWidth; x++ {
+					dstRow[x] = ovRow[x] | cpuHdmiOpaqueAlphaMask
+				}
+			} else {
+				for x := rightStart; x < CpuHdmiOutWidth; x++ {
+					dstRow[x] = compositeOverlayPixelScalar(srcRow[x], ovRow[x])
+				}
+			}
+		} else if cropped {
+			for x := rightStart; x < CpuHdmiOutWidth; x++ {
+				dstRow[x] = cpuHdmiOpaqueAlphaMask
+			}
+		} else {
+			for x := rightStart; x < CpuHdmiOutWidth; x++ {
+				dstRow[x] = srcRow[x] | cpuHdmiOpaqueAlphaMask
+			}
+		}
+	}
+	return uint64(h)
 }
 
 func hostCpuHdmiScaleBand(arg0, _, _, _ uint64) uint64 {

@@ -547,6 +547,11 @@ public:
    if(frame_mapping)*frame_mapping=false;
    return cpu_hdmi_.DupOverlayFd(fd);
   }
+  if(appcore_slots_.HasCustomPresenter()) {
+   *blitter=false;*blitter_minor=0;
+   if(frame_mapping)*frame_mapping=false;
+   return appcore_slots_.DupOverlayFd(fd);
+  }
   if(status_.menu_display.frame_mapping&&(!permit_frame_mapping||!frame_mapping||status_.menu_display.blitter))
    return {ErrorCode::unsupported_interface,"menu grant requires per-frame unmapping before commit","menu"};
   *blitter=status_.menu_display.blitter;*blitter_minor=status_.menu_display.blitter_minor;
@@ -569,6 +574,7 @@ public:
   if(!preparation_.expired())return Busy("one menu preparation is already outstanding");
   std::unique_ptr<MenuFrame> frame(new MenuFrame);
   error=cpu_hdmi_active_?cpu_hdmi_.OverlayBackSlot(&frame->slot_)
+   :appcore_slots_.HasCustomPresenter()?appcore_slots_.OverlayBackSlot(&frame->slot_)
    :hardware_.MenuBackSlot(&frame->slot_);
   if(!error.ok())return error;
   if(prepared_generation_!=generation) {prepared_generation_=generation;preparations_=0;}
@@ -580,6 +586,7 @@ public:
   if(!output)return Invalid("missing menu completion output");
   bool session=false;
   bool use_cpu_hdmi=false;
+  bool use_custom_presenter=false;
   {
    std::unique_lock<std::mutex> lock(mutex_);
    WaitForMenuRead(lock);
@@ -593,21 +600,26 @@ public:
    menu_frame_busy_=true;
    session=status_.menu_display.session;
    use_cpu_hdmi=cpu_hdmi_active_;
+   use_custom_presenter=!use_cpu_hdmi&&appcore_slots_.HasCustomPresenter();
   }
   MenuDisplayInfo info;
   const Error error=use_cpu_hdmi
    ?cpu_hdmi_.PublishOverlaySlot(frame.slot_,&info)
+   :use_custom_presenter
+   ?appcore_slots_.PublishOverlaySlot(frame.slot_,&info)
    :hardware_.PresentMenuSlot(frame.slot_,frame.draw_,&info);
   frame.preparation_.reset();
   if(!error.ok()) {
-   if(use_cpu_hdmi) {
+   if(use_cpu_hdmi||use_custom_presenter) {
     {
      std::lock_guard<std::mutex> lock(mutex_);
-     cpu_hdmi_active_=cpu_hdmi_.Running();
-     if(!cpu_hdmi_active_) {
-      cpu_hdmi_overlay_visible_=false;
-      status_.menu_display.available=false;
-      status_.menu_display.generation=0;
+     if(use_cpu_hdmi) {
+      cpu_hdmi_active_=cpu_hdmi_.Running();
+      if(!cpu_hdmi_active_) {
+       cpu_hdmi_overlay_visible_=false;
+       status_.menu_display.available=false;
+       status_.menu_display.generation=0;
+      }
      }
      status_.menu_display.error=error;
      busy_=false;menu_frame_busy_=false;
@@ -718,8 +730,8 @@ public:
      interface.major==1&&interface.minor==0)
      capable=true;
    if(!capable)return {ErrorCode::unsupported_interface,"session display is unavailable","menu"};
-   keep_cpu_hdmi=cpu_hdmi_active_&&cpu_hdmi_.Running();
-   stop_cpu_hdmi=cpu_hdmi_active_&&!keep_cpu_hdmi;
+   keep_cpu_hdmi=(cpu_hdmi_active_&&cpu_hdmi_.Running())||appcore_slots_.HasCustomPresenter();
+   stop_cpu_hdmi=cpu_hdmi_active_&&!cpu_hdmi_.Running();
    shown=status_.menu_display.available;shown_generation=status_.menu_display.generation;
    if(!stop_cpu_hdmi&&(visible?(shown&&status_.menu_display.launcher_focus==launcher_focus)
     :(keep_cpu_hdmi&&!shown&&!status_.menu_display.launcher_focus)))return {};
@@ -733,7 +745,11 @@ public:
    const Error error=hardware_.SetSessionDisplay(true,launcher_focus);
    const bool keys_pending=hardware_.KeyboardPending();
    if(!error.ok())Log("session_display","","",visible?"show":"close",error);
-   if(error.ok())cpu_hdmi_.SetOverlayVisible(visible);
+   if(error.ok()) {
+    if(cpu_hdmi_active_&&cpu_hdmi_.Running()) cpu_hdmi_.SetOverlayVisible(visible);
+    else if(appcore_slots_.HasCustomPresenter()) appcore_slots_.SetOverlayVisible(visible);
+    appcore_slots_.ArmInputChords(!(visible&&launcher_focus));
+   }
    {
     std::lock_guard<std::mutex> lock(mutex_);
     if(error.ok()) {
@@ -781,6 +797,7 @@ public:
   // A subsequent show can replace the status error from the first close.
   // Preserve that boundary failure in the existing log before another request.
   if(!error.ok())Log("session_display","","",visible?"show":"close",error);
+  else appcore_slots_.ArmInputChords(!(visible&&launcher_focus));
   {
    std::lock_guard<std::mutex> lock(mutex_);
    // Hardware owns the focus gate. A close or failure that cannot prove the
@@ -1039,6 +1056,78 @@ public:
 			condition_.notify_all();
 			return rechecked;
 		}
+		std::vector<LinuxAppCoreSlotSession::PreparedMediaUnit> prepared_app_media;
+		const bool want_appcore_media = info.descriptor.target.platform == "de25_nano" &&
+			!appcore_elf_bytes.empty() && HasCustomAppCoreRoutines(info.descriptor);
+		if (want_appcore_media) {
+			Error media_err;
+			bool unit0_bound = false;
+			if (initial_media != nullptr) {
+				bool rom_load_only = false;
+				if (info.descriptor.has_media) {
+					for (const auto& slot : info.descriptor.media.slots) {
+						if (slot.target_index == initial_media->binding.unit && slot.transport == "rom-load") {
+							rom_load_only = true;
+							break;
+						}
+					}
+				}
+				LinuxAppCoreSlotSession::PreparedMediaUnit pm;
+				if (!rom_load_only && !initial_media->data_root.empty() &&
+					!initial_media->binding.write_protected) {
+					media_err = LinuxAppCoreSlotSession::PrepareLibraryMediaUnit(
+						info.descriptor, initial_media->binding.unit, initial_media->path,
+						initial_media->size, initial_media->data_root, initial_media->binding, &pm);
+				} else {
+					media_err = LinuxAppCoreSlotSession::PrepareReadOnlyMediaUnit(
+						initial_media->binding.unit, initial_media->path,
+						initial_media->size, initial_media->binding.base_media_id, &pm);
+				}
+				if (media_err.ok()) {
+					if (initial_media->binding.unit == 0u) unit0_bound = true;
+					prepared_app_media.push_back(std::move(pm));
+				}
+			}
+			if (media_err.ok() && floppies != nullptr) {
+				for (const auto& f : *floppies) {
+					LinuxAppCoreSlotSession::PreparedMediaUnit pm;
+					if (!f.data_root.empty() && !f.binding.write_protected) {
+						media_err = LinuxAppCoreSlotSession::PrepareLibraryMediaUnit(
+							info.descriptor, f.binding.unit, f.path, f.size, f.data_root, f.binding, &pm);
+					} else {
+						media_err = LinuxAppCoreSlotSession::PrepareReadOnlyMediaUnit(
+							f.binding.unit, f.path, f.size, f.binding.base_media_id, &pm);
+					}
+					if (!media_err.ok()) break;
+					if (f.binding.unit == 0u) unit0_bound = true;
+					prepared_app_media.push_back(std::move(pm));
+				}
+			}
+			if (media_err.ok() && cd_image != nullptr) {
+				LinuxAppCoreSlotSession::PreparedMediaUnit pm;
+				media_err = LinuxAppCoreSlotSession::PrepareReadOnlyMediaUnit(
+					native::generated::FesComputerAtapiCdUnit,
+					cd_image->path, cd_image->size, cd_image->base_media_id, &pm);
+				if (media_err.ok()) prepared_app_media.push_back(std::move(pm));
+			}
+			if (media_err.ok() && disk != nullptr && !unit0_bound) {
+				LinuxAppCoreSlotSession::PreparedMediaUnit pm;
+				if (!disk->data_root.empty()) {
+					media_err = LinuxAppCoreSlotSession::PrepareAtaMediaUnit(
+						info.descriptor.core.id, game_id, 0u, *disk, &pm);
+				} else {
+					media_err = LinuxAppCoreSlotSession::PrepareReadOnlyMediaUnit(
+						0u, disk->path, disk->size, disk->base_media_id, &pm);
+				}
+				if (media_err.ok()) prepared_app_media.push_back(std::move(pm));
+			}
+			if (!media_err.ok()) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				busy_ = false;
+				condition_.notify_all();
+				return media_err;
+			}
+		}
 		Log("load_core", info.system, info.declared_core, "validate");
 
 		std::uint64_t retired_generation = 0;
@@ -1048,7 +1137,7 @@ public:
 				retired_generation = active_generation_;
 				RetireCoreGeneration();
 			}
-			const Error saved = hardware_.FlushSave();
+			const Error saved = FlushAllSaves();
 			if (!saved.ok()) {
 				return RestoreAfterSaveFailure("load_core", info.system,
 					info.declared_core, retired_generation, saved);
@@ -1075,6 +1164,17 @@ public:
 
 		if (initial_media) {
 			const Error refreshed = hardware_.RefreshInitialComputerMedia(package.get());
+			if (!refreshed.ok()) {
+				if (replacing) return RestoreAfterSaveFailure("load_core", info.system,
+					info.declared_core, retired_generation, refreshed);
+				std::lock_guard<std::mutex> lock(mutex_);
+				busy_ = false;
+				condition_.notify_all();
+				return refreshed;
+			}
+		}
+		for (auto& pm : prepared_app_media) {
+			const Error refreshed = LinuxAppCoreSlotSession::RefreshPreparedMediaUnit(&pm);
 			if (!refreshed.ok()) {
 				if (replacing) return RestoreAfterSaveFailure("load_core", info.system,
 					info.declared_core, retired_generation, refreshed);
@@ -1162,7 +1262,22 @@ public:
 			}
 			activated.error = {};
 			if (result.error.ok() && info.descriptor.target.platform == "de25_nano") {
-				appcore_slots_.Start(info.descriptor, appcore_elf_bytes);
+				std::unique_ptr<CpuHdmiBackend> pres_backend;
+				if (info.descriptor.has_cpu && info.descriptor.cpu.slots.perf1.scanout_role == "presenter") {
+					pres_backend = CreateLinuxCpuHdmiBackend(hardware_);
+				}
+				appcore_custom_active_ = want_appcore_media;
+				appcore_slots_.Start(info.descriptor, DetectLinuxAppCoreSlots(), appcore_elf_bytes,
+					std::move(pres_backend), std::move(prepared_app_media));
+				if (appcore_custom_active_) {
+					appcore_slots_.ReportDurableMedia(&activated.capabilities.media_units);
+					for (const auto& mu : activated.capabilities.media_units) {
+						if (mu.persistence_mode == "persistent") {
+							activated.core_data.mode = "persistent";
+							break;
+						}
+					}
+				}
 			}
 			auto_start_cpu_hdmi =
 				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();
@@ -1339,8 +1454,14 @@ public:
 		}
 		const Error error = axes ? hardware_.SetAnalogController(port, buttons, *axes) :
 			hardware_.SetController(port, buttons, keypad);
-		if (error.ok())
-			appcore_slots_.PushUsbGamepad(port, static_cast<std::uint32_t>(buttons));
+		if (error.ok()) {
+			std::array<std::int16_t, 6> pad_axes{};
+			if (axes != nullptr) {
+				for (std::size_t i = 0; i < axes->size(); ++i) pad_axes[i] = (*axes)[i];
+			}
+			appcore_slots_.PushUsbGamepad(port, static_cast<std::uint32_t>(buttons),
+				axes != nullptr ? &pad_axes : nullptr);
+		}
 		// Invalid snapshots and absent interfaces cannot mutate the fabric. A
 		// failed exchange may have applied half a snapshot: retire this generation
 		// through the same one-shot input fault cleanup used by evdev delivery.
@@ -1661,6 +1782,7 @@ public:
 			size > max_bytes)
 			return Invalid("invalid media unit request");
 		std::string system, core;
+		bool custom_active = false;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			const Error rejected = AdmitMediaUnit(lock, package_id, generation, unit);
@@ -1671,10 +1793,27 @@ public:
 			busy_ = true;
 			system = status_.system;
 			core = status_.core;
+			custom_active = appcore_custom_active_;
+		}
+		LinuxAppCoreSlotSession::PreparedMediaUnit prepared_media;
+		if (custom_active) {
+			const Error flushed = appcore_slots_.FlushMediaUnit(unit);
+			if (!flushed.ok())
+				return RestoreAfterSaveFailure("insert_media", system, core, generation, flushed);
+			const Error prep = LinuxAppCoreSlotSession::PrepareReadOnlyMediaUnit(
+				unit, path, size, "", &prepared_media);
+			if (!prep.ok()) {
+				FinishMediaUnit(false);
+				Log("insert_media", system, core, "request", prep);
+				return prep;
+			}
 		}
 		// Execution stays released. Cleanup ejects only a transfer that accepted
 		// or ambiguously issued Begin; a rejected replacement retains the disk.
-		const Error error = hardware_.InsertComputerMedia(unit, path, size);
+		Error error = hardware_.InsertComputerMedia(unit, path, size);
+		if (error.ok() && custom_active) {
+			error = appcore_slots_.InstallPreparedMediaUnit(std::move(prepared_media));
+		}
 		if (error.code == ErrorCode::save_failed)
 			return RestoreAfterSaveFailure("insert_media", system, core, generation, error);
 		FinishMediaUnit(error.code != ErrorCode::unsupported_interface);
@@ -1695,13 +1834,36 @@ public:
 			!ValidLibraryGameId(binding.game_id))
 			return Invalid("invalid library media request");
 		std::string system, core;
+		bool custom_active = false;
+		CoreDescriptor active_descriptor;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			const Error rejected = AdmitMediaUnit(lock, package_id, generation, unit);
 			if (!rejected.ok()) return rejected;
 			busy_ = true; system = status_.system; core = status_.core;
+			custom_active = appcore_custom_active_;
+			if (custom_active) active_descriptor = status_.active_package.descriptor;
 		}
-		const Error error = hardware_.InsertLibraryComputerMedia(unit, path, size, root, binding);
+		LinuxAppCoreSlotSession::PreparedMediaUnit prepared_media;
+		if (custom_active) {
+			const Error flushed = appcore_slots_.FlushMediaUnit(unit);
+			if (!flushed.ok())
+				return RestoreAfterSaveFailure("insert_library_media", system, core, generation, flushed);
+			const Error prep = !binding.write_protected ?
+				LinuxAppCoreSlotSession::PrepareLibraryMediaUnit(
+					active_descriptor, unit, path, size, root, binding, &prepared_media) :
+				LinuxAppCoreSlotSession::PrepareReadOnlyMediaUnit(
+					unit, path, size, binding.base_media_id, &prepared_media);
+			if (!prep.ok()) {
+				FinishMediaUnit(false);
+				Log("insert_library_media", system, core, "request", prep);
+				return prep;
+			}
+		}
+		Error error = hardware_.InsertLibraryComputerMedia(unit, path, size, root, binding);
+		if (error.ok() && custom_active) {
+			error = appcore_slots_.InstallPreparedMediaUnit(std::move(prepared_media));
+		}
 		if (error.code == ErrorCode::save_failed && error.phase != "request")
 			return RestoreAfterSaveFailure("insert_library_media", system, core, generation, error);
 		FinishMediaUnit(error.code != ErrorCode::unsupported_interface);
@@ -1730,7 +1892,7 @@ public:
 				"media has no library data binding", "compatibility"};
 			busy_ = true; system = status_.system; core = status_.core;
 		}
-		return RestoreAfterSaveFailure("save_media", system, core, generation, hardware_.FlushSave());
+		return RestoreAfterSaveFailure("save_media", system, core, generation, FlushAllSaves());
 	}
 
 	Error CaptureZx81Tape(const std::string& path, const std::string& package_id, std::uint64_t generation)
@@ -1802,6 +1964,7 @@ public:
 			unit >= native::generated::FesComputerMediaUnitCount)
 			return Invalid("invalid media unit request");
 		std::string system, core;
+		bool custom_active = false;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			const Error rejected = AdmitMediaUnit(lock, package_id, generation, unit);
@@ -1809,8 +1972,15 @@ public:
 			busy_ = true;
 			system = status_.system;
 			core = status_.core;
+			custom_active = appcore_custom_active_;
+		}
+		if (custom_active) {
+			const Error flushed = appcore_slots_.FlushMediaUnit(unit);
+			if (!flushed.ok())
+				return RestoreAfterSaveFailure("eject_media", system, core, generation, flushed);
 		}
 		const Error error = hardware_.EjectComputerMedia(unit);
+		if (error.ok() && custom_active) appcore_slots_.UnbindMediaUnit(unit);
 		if (error.code == ErrorCode::save_failed)
 			return RestoreAfterSaveFailure("eject_media", system, core, generation, error);
 		FinishMediaUnit(error.code != ErrorCode::unsupported_interface);
@@ -1854,6 +2024,9 @@ public:
             if (status_.state == State::running_development) {
                 if (cpu_hdmi_active_) {
                     const Error err = cpu_hdmi_.QueueFrameCapture(source, &queued);
+                    if (!err.ok()) return err;
+                } else if (appcore_slots_.HasCustomPresenter()) {
+                    const Error err = appcore_slots_.QueueFrameCapture(source, &queued);
                     if (!err.ok()) return err;
                 } else if (status_.active_package.descriptor.core.id == "fes.menu" &&
                     status_.menu_display.available) {
@@ -2475,7 +2648,7 @@ public:
 				retired_generation = active_generation_;
 				RetireCoreGeneration();
 			}
-			const Error saved = hardware_.FlushSave();
+			const Error saved = FlushAllSaves();
 			if (!saved.ok()) {
 				hardware_.GetHdmiPrShellStatus(result);
 				return RestoreAfterSaveFailure("hdmi_pr_shell", previous_status.system,
@@ -2735,7 +2908,7 @@ public:
 		}
 		if (retire_shell) {
 			if (retired_generation != 0) {
-				const Error saved = hardware_.FlushSave();
+				const Error saved = FlushAllSaves();
 				if (!saved.ok()) {
 					return RestoreAfterSaveFailure("stop", "", "",
 						retired_generation, saved);
@@ -2754,7 +2927,7 @@ public:
 				return {};
 			}
 		}
-		const Error saved = retire_shell ? Error{} : hardware_.FlushSave();
+		const Error saved = retire_shell ? Error{} : FlushAllSaves();
 		if (!saved.ok()) {
 			return RestoreAfterSaveFailure("stop", "", "",
 				retired_generation, saved);
@@ -2900,6 +3073,20 @@ public:
 		appcore_slots_.PushUsbKeyboard(report);
 	}
 
+	Error FlushAllSaves()
+	{
+		const Error app = appcore_slots_.FlushMediaUnits();
+		if (!app.ok()) return app;
+		return hardware_.FlushSave();
+	}
+
+	Error FlushAllFaultSaves()
+	{
+		const Error app = appcore_slots_.FlushMediaUnits();
+		if (!app.ok()) return app;
+		return hardware_.FlushFaultSave();
+	}
+
 	// All callers hold mutex_. Reap before another owner can reuse the FPGA or its DDR.
 	void RetireCoreGeneration()
 	{
@@ -2913,6 +3100,7 @@ public:
 			preparation_.reset();
 		}
 		appcore_slots_.Stop();
+		appcore_custom_active_ = false;
 		active_generation_ = 0;
 		keyboard_snapshots_.clear();
 		keyboard_generation_ = 0;
@@ -2956,7 +3144,7 @@ public:
  Error AdmitMenuGeneration(std::uint64_t generation) const {
   if(busy_||menu_mutation_waiters_||!started_||pending_fault_generation_||!status_.menu_display.available)
    return Busy("menu display is unavailable");
-  if(cpu_hdmi_active_&&!cpu_hdmi_overlay_visible_)
+  if((cpu_hdmi_active_||appcore_slots_.HasCustomPresenter())&&!cpu_hdmi_overlay_visible_)
    return Busy("CPU HDMI overlay is hidden");
   if(status_.menu_display.session) {
    if(status_.state!=State::running_development||!active_generation_||
@@ -3010,6 +3198,8 @@ public:
 			std::lock_guard<std::mutex> lock(mutex_);
 			// Publish the driver's unit state from its last live exchange.
 			status_.capabilities.media_units = hardware_.capabilities().media_units;
+			if (appcore_custom_active_)
+				appcore_slots_.ReportDurableMedia(&status_.capabilities.media_units);
 			if (recompute_persistence) RecomputeComputerPersistence();
 			busy_ = false;
 		}
@@ -3034,6 +3224,8 @@ public:
 				std::lock_guard<std::mutex> lock(mutex_);
 				status_.error = save_error;
 				status_.capabilities.media_units = hardware_.capabilities().media_units;
+				if (appcore_custom_active_)
+					appcore_slots_.ReportDurableMedia(&status_.capabilities.media_units);
 				RecomputeComputerPersistence();
 				busy_ = false;
 			}
@@ -3115,7 +3307,7 @@ public:
 		if (result.bound_media_may_have_run) {
 			// The release command is never replayed. Recover the mailbox through
 			// the existing fault-save path, freeze and save before retiring its FPGA.
-			const Error saved = hardware_.FlushFaultSave();
+			const Error saved = FlushAllFaultSaves();
 			if (!saved.ok()) {
 				const Error recovery = IdleFailure(saved);
 				{
@@ -3296,7 +3488,7 @@ public:
 			Log("input_fault", system, core, "failure", fault.error);
 			Log("input_fault", system, core, "cleanup");
 			if (durable_state) {
-				const Error saved = hardware_.FlushFaultSave();
+				const Error saved = FlushAllFaultSaves();
 				if (!saved.ok()) {
 					const Error recovery = IdleFailure(saved);
 					{
@@ -3408,6 +3600,7 @@ public:
 	bool audio_tap_active_ = false;
 	CpuHdmiWorker cpu_hdmi_;
 	LinuxAppCoreSlotSession appcore_slots_;
+	bool appcore_custom_active_ = false;
 	bool cpu_hdmi_active_ = false;
 	bool cpu_hdmi_overlay_visible_ = false;
 	CpuHdmiRequest cpu_hdmi_active_request_;

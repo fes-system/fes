@@ -2,6 +2,10 @@
 #include "linux/cpu_hdmi.hpp"
 #include "linux/cpu_hdmi_aarch64_asm.hpp"
 #include "native/de25_nds_display.hpp"
+#include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_de25_ata_paged.hpp"
+#include "native/generated/fes_de25_save_memory.hpp"
+#include "native/sha256.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -15,10 +19,12 @@
 #include <vector>
 
 #if defined(__linux__)
+#include <cerrno>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -548,6 +554,27 @@ public:
 	Error SetScanoutCrop(bool crop_960) override
 	{
 		return hardware_.SetCpuHdmiScanoutCrop(crop_960);
+	}
+
+	Error DuplicateCaptureWindow(int* fd, std::uint64_t* offset_bytes, std::uint64_t* view_bytes) override
+	{
+#if defined(__linux__)
+		if (fd == nullptr || offset_bytes == nullptr || view_bytes == nullptr) {
+			return {ErrorCode::invalid_request, "missing capture window output", "capture"};
+		}
+		*fd = -1;
+		const Error err = hardware_.DuplicateNativeCaptureWindow(fd);
+		if (!err.ok()) return err;
+		if (*fd < 0) return {ErrorCode::io_failed, "capture window descriptor missing", "capture"};
+		*offset_bytes = kCaptureWindowOffset;
+		*view_bytes = kCaptureViewBytes;
+		return {};
+#else
+		(void)fd;
+		(void)offset_bytes;
+		(void)view_bytes;
+		return {ErrorCode::unsupported_target, "CPU HDMI requires Linux", "capture"};
+#endif
 	}
 
 	CpuHdmiPicture Picture() override
@@ -1900,30 +1927,371 @@ CpuHdmiSlotPolicy ResolveLinuxCpuHdmiSlotPolicy(const CoreDescriptor& descriptor
 	return ResolveLinuxCpuHdmiSlotPolicy(descriptor, DetectLinuxAppCoreSlots());
 }
 
+namespace {
+
+bool SlotHasCustomRoutine(const CoreCpuSlot& slot)
+{
+	if (slot.mode == "exclusive") {
+		return native::IsCustomAppCoreRoutine(slot.routine);
+	}
+	if (slot.mode == "pipeline") {
+		for (const auto& r : slot.routines) {
+			if (native::IsCustomAppCoreRoutine(r)) return true;
+		}
+	}
+	return false;
+}
+
+bool DescriptorDeclaresInterface(const CoreDescriptor& descriptor, const char* id)
+{
+	for (const auto& item : descriptor.interfaces) {
+		if (item.id == id) return true;
+	}
+	return false;
+}
+
+bool ReadFileExactReadOnly(const std::string& path, std::uint64_t expected_size,
+	std::vector<unsigned char>* out, Error* err)
+{
+#if defined(__linux__)
+	const int fd = open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) {
+		if (err) *err = {ErrorCode::io_failed, "failed to open media file read-only", "media"};
+		return false;
+	}
+	struct stat st{};
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+		close(fd);
+		if (err) *err = {ErrorCode::io_failed, "media path is not a regular file", "media"};
+		return false;
+	}
+	const std::uint64_t actual = static_cast<std::uint64_t>(st.st_size);
+	const std::uint64_t size = expected_size > 0 ? expected_size : actual;
+	if (size > actual) {
+		close(fd);
+		if (err) *err = {ErrorCode::invalid_request, "media file smaller than expected size", "media"};
+		return false;
+	}
+	out->assign(static_cast<std::size_t>(size), 0);
+	std::uint64_t done = 0;
+	while (done < size) {
+		const ssize_t n = pread(fd, out->data() + done, static_cast<std::size_t>(size - done),
+			static_cast<off_t>(done));
+		if (n < 0 && errno == EINTR) continue;
+		if (n <= 0) {
+			close(fd);
+			if (err) *err = {ErrorCode::io_failed, "failed reading media file", "media"};
+			return false;
+		}
+		done += static_cast<std::uint64_t>(n);
+	}
+	close(fd);
+	return true;
+#else
+	(void)path;
+	(void)expected_size;
+	(void)out;
+	if (err) *err = {ErrorCode::unsupported_target, "media ring requires Linux", "media"};
+	return false;
+#endif
+}
+
+Error SelectDurableLayout(const CoreDescriptor& descriptor, std::uint32_t unit,
+	std::uint32_t size, native::MediaDataLayout* out)
+{
+	if (unit == native::generated::FesComputerPcFloppyUnitA ||
+		unit == native::generated::FesComputerPcFloppyUnitB) {
+		if (!native::PcFloppySizeAdmitted(size)) {
+			return {ErrorCode::invalid_request, "unsupported floppy size for durable record", "media_data"};
+		}
+		*out = native::MediaDataLayout::pc386_floppy;
+		return {};
+	}
+	if (DescriptorDeclaresInterface(descriptor, native::generated::FesComputerInterfaceMediaC64DiskID)) {
+		*out = native::MediaDataLayout::c64_disk;
+		return {};
+	}
+	if (DescriptorDeclaresInterface(descriptor, native::generated::FesComputerInterfaceMediaPcxtFloppyID)) {
+		*out = native::MediaDataLayout::pcxt_floppy;
+		return {};
+	}
+	if (DescriptorDeclaresInterface(descriptor, native::generated::FesComputerInterfaceMediaAtariStFloppyID)) {
+		*out = native::MediaDataLayout::atari_st;
+		return {};
+	}
+	if (descriptor.core.id.compare(0, 7, "mister.") == 0) {
+		*out = native::MediaDataLayout::mister_save;
+		return {};
+	}
+	if (size <= native::generated::FesDe25SaveMemoryMaxBytes) {
+		*out = native::MediaDataLayout::save_memory;
+		return {};
+	}
+	if (native::PcFloppySizeAdmitted(size)) {
+		*out = native::MediaDataLayout::pc386_floppy;
+		return {};
+	}
+	if (size == native::generated::FesComputerC64DiskBytes) {
+		*out = native::MediaDataLayout::c64_disk;
+		return {};
+	}
+	if (native::InferAtariStGeometry(size)) {
+		*out = native::MediaDataLayout::atari_st;
+		return {};
+	}
+	return {ErrorCode::invalid_request, "unsupported library media size for durable record", "media_data"};
+}
+
+} // namespace
+
+bool HasCustomAppCoreRoutines(const CoreDescriptor& descriptor)
+{
+	if (descriptor.target.platform != "de25_nano" || descriptor.format != 6 || !descriptor.has_cpu) {
+		return false;
+	}
+	const ResolvedCoreCpuTopology topo = ResolveCoreCpuTopology(descriptor);
+	return SlotHasCustomRoutine(topo.perf1) ||
+		SlotHasCustomRoutine(topo.perf0) ||
+		SlotHasCustomRoutine(topo.eff0);
+}
+
+LinuxAppCoreSlotSession::PreparedMediaUnit::~PreparedMediaUnit()
+{
+#if defined(__linux__)
+	if (fd >= 0) close(fd);
+#endif
+	fd = -1;
+}
+
+LinuxAppCoreSlotSession::PreparedMediaUnit::PreparedMediaUnit(PreparedMediaUnit&& other) noexcept
+	: unit(other.unit),
+	  kind(other.kind),
+	  fd(other.fd),
+	  size(other.size),
+	  max_bytes(other.max_bytes),
+	  writable(other.writable),
+	  dirty(other.dirty),
+	  base_bytes(std::move(other.base_bytes)),
+	  buffer(std::move(other.buffer)),
+	  durable_file(std::move(other.durable_file)),
+	  durable_record(std::move(other.durable_record)),
+	  durable_layout(other.durable_layout),
+	  ata_base(std::move(other.ata_base)),
+	  ata_delta_file(std::move(other.ata_delta_file)),
+	  ata_delta(std::move(other.ata_delta)),
+	  ata_identity(std::move(other.ata_identity)),
+	  ata_dirty_chunks(std::move(other.ata_dirty_chunks))
+{
+	other.fd = -1;
+	other.dirty = false;
+}
+
+LinuxAppCoreSlotSession::PreparedMediaUnit&
+LinuxAppCoreSlotSession::PreparedMediaUnit::operator=(PreparedMediaUnit&& other) noexcept
+{
+	if (this == &other) return *this;
+#if defined(__linux__)
+	if (fd >= 0) close(fd);
+#endif
+	unit = other.unit;
+	kind = other.kind;
+	fd = other.fd;
+	size = other.size;
+	max_bytes = other.max_bytes;
+	writable = other.writable;
+	dirty = other.dirty;
+	base_bytes = std::move(other.base_bytes);
+	buffer = std::move(other.buffer);
+	durable_file = std::move(other.durable_file);
+	durable_record = std::move(other.durable_record);
+	durable_layout = other.durable_layout;
+	ata_base = std::move(other.ata_base);
+	ata_delta_file = std::move(other.ata_delta_file);
+	ata_delta = std::move(other.ata_delta);
+	ata_identity = std::move(other.ata_identity);
+	ata_dirty_chunks = std::move(other.ata_dirty_chunks);
+	other.fd = -1;
+	other.dirty = false;
+	return *this;
+}
+
+Error LinuxAppCoreSlotSession::PrepareReadOnlyMediaUnit(std::uint32_t unit, const std::string& path,
+	std::uint64_t expected_size, const std::string& expected_sha256,
+	PreparedMediaUnit* out)
+{
+	if (!out || path.empty()) return {ErrorCode::invalid_request, "invalid read-only media unit", "media"};
+	PreparedMediaUnit prepared;
+	prepared.unit = unit;
+	prepared.kind = PreparedMediaUnit::Kind::memory_ro;
+	prepared.writable = false;
+	Error err;
+	if (!ReadFileExactReadOnly(path, expected_size, &prepared.buffer, &err)) {
+		return err;
+	}
+	if (!expected_sha256.empty()) {
+		native::Sha256 hash;
+		if (!prepared.buffer.empty()) {
+			hash.Update(prepared.buffer.data(), prepared.buffer.size());
+		}
+		if (native::Sha256Hex(hash.Final()) != expected_sha256) {
+			return {ErrorCode::invalid_request, "read-only media source digest mismatch", "admission"};
+		}
+	}
+	prepared.size = prepared.buffer.size();
+	prepared.max_bytes = prepared.size;
+	*out = std::move(prepared);
+	return {};
+}
+
+Error LinuxAppCoreSlotSession::PrepareLibraryMediaUnit(const CoreDescriptor& descriptor,
+	std::uint32_t unit, const std::string& path, std::uint32_t size,
+	const std::string& data_root, const MediaDataBinding& binding,
+	PreparedMediaUnit* out)
+{
+	if (!out || path.empty() || data_root.empty() || size == 0) {
+		return {ErrorCode::invalid_request, "invalid library media unit", "media_data"};
+	}
+	native::MediaDataLayout layout = native::MediaDataLayout::atari_st;
+	Error err = SelectDurableLayout(descriptor, unit, size, &layout);
+	if (!err.ok()) return err;
+	const std::uint8_t ns_unit =
+		(unit == native::generated::FesComputerPcFloppyUnitA ||
+		 unit == native::generated::FesComputerPcFloppyUnitB) ?
+		native::kPc386FloppyNamespaceUnit : static_cast<std::uint8_t>(unit);
+	native::MediaDataIdentity identity{descriptor.core.id, binding.game_id, binding.base_media_id, ns_unit};
+	if (!native::ValidMediaDataIdentity(identity)) {
+		return {ErrorCode::invalid_request, "invalid library media identity", "media_data"};
+	}
+	PreparedMediaUnit prepared;
+	prepared.unit = unit;
+	prepared.kind = PreparedMediaUnit::Kind::durable_record;
+	prepared.durable_layout = layout;
+	prepared.writable = true;
+	if (!ReadFileExactReadOnly(path, size, &prepared.base_bytes, &err)) {
+		return err;
+	}
+	if (!binding.base_media_id.empty()) {
+		native::Sha256 hash;
+		hash.Update(prepared.base_bytes.data(), prepared.base_bytes.size());
+		if (native::Sha256Hex(hash.Final()) != binding.base_media_id) {
+			return {ErrorCode::invalid_request, "library media source digest mismatch", "admission"};
+		}
+	}
+	err = native::MediaDataFile::Open(data_root, identity, &prepared.durable_file);
+	if (err.ok()) err = prepared.durable_file->Read(&prepared.durable_record);
+	if (err.ok()) err = native::ExpectMediaDataLayout(&prepared.durable_record, layout);
+	if (err.ok() && !prepared.durable_record.bytes.empty() &&
+		prepared.durable_record.bytes.size() != size) {
+		err = {ErrorCode::incompatible_data, "saved media size differs from immutable base", "media_data"};
+	}
+	if (err.ok()) err = prepared.durable_file->CheckWritable();
+	if (!err.ok()) return err;
+	prepared.buffer = prepared.durable_record.bytes.empty() ?
+		prepared.base_bytes : prepared.durable_record.bytes;
+	prepared.size = size;
+	prepared.max_bytes = size;
+	prepared.dirty = false;
+	*out = std::move(prepared);
+	return {};
+}
+
+Error LinuxAppCoreSlotSession::PrepareAtaMediaUnit(const std::string& core_id,
+	const std::string& game_id, std::uint32_t unit, const AtaDiskImage& disk,
+	PreparedMediaUnit* out)
+{
+	if (!out || disk.path.empty() || disk.data_root.empty() || disk.size == 0) {
+		return {ErrorCode::invalid_request, "invalid ATA media unit", "media_data"};
+	}
+	native::MediaDataIdentity identity{core_id, game_id, disk.base_media_id, 0};
+	if (!native::ValidMediaDataIdentity(identity)) {
+		return {ErrorCode::invalid_request, "invalid ATA media identity", "media_data"};
+	}
+	PreparedMediaUnit prepared;
+	prepared.unit = unit;
+	prepared.kind = PreparedMediaUnit::Kind::ata_delta;
+	prepared.writable = true;
+	prepared.size = disk.size;
+	prepared.max_bytes = disk.size;
+	prepared.ata_identity = identity;
+	Error err = native::AtaBaseImage::Open(disk.path, disk.size, &prepared.ata_base,
+		native::generated::FesDe25AtaPagedMaxBytes);
+	if (err.ok()) err = prepared.ata_base->Verify(disk.base_media_id);
+	if (err.ok()) err = native::AtaDeltaFile::Open(disk.data_root, identity, disk.size,
+		&prepared.ata_delta_file, native::generated::FesDe25AtaPagedMaxBytes);
+	if (err.ok()) err = prepared.ata_delta_file->Read(&prepared.ata_delta);
+	if (err.ok()) err = prepared.ata_delta_file->CheckWritable();
+	if (!err.ok()) return err;
+	prepared.dirty = false;
+	*out = std::move(prepared);
+	return {};
+}
+
+Error LinuxAppCoreSlotSession::RefreshPreparedMediaUnit(PreparedMediaUnit* prepared)
+{
+	if (!prepared) return {};
+	if (prepared->kind == PreparedMediaUnit::Kind::durable_record && prepared->durable_file) {
+		Error err = prepared->durable_file->Read(&prepared->durable_record);
+		if (err.ok()) err = native::ExpectMediaDataLayout(&prepared->durable_record, prepared->durable_layout);
+		if (err.ok() && !prepared->durable_record.bytes.empty() &&
+			prepared->durable_record.bytes.size() != prepared->size) {
+			err = {ErrorCode::incompatible_data, "saved media size differs from immutable base", "media_data"};
+		}
+		if (!err.ok()) return err;
+		prepared->buffer = prepared->durable_record.bytes.empty() ?
+			prepared->base_bytes : prepared->durable_record.bytes;
+		prepared->dirty = false;
+	} else if (prepared->kind == PreparedMediaUnit::Kind::ata_delta && prepared->ata_delta_file) {
+		Error err = prepared->ata_delta_file->Read(&prepared->ata_delta);
+		if (!err.ok()) return err;
+		prepared->ata_dirty_chunks.clear();
+		prepared->dirty = false;
+	}
+	return {};
+}
+
 LinuxAppCoreSlotSession::~LinuxAppCoreSlotSession()
 {
 	Stop();
+	(void)FlushMediaUnits();
+	CloseAllMediaUnits();
 }
 
 void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor)
 {
-	Start(descriptor, DetectLinuxAppCoreSlots(), {});
+	Start(descriptor, DetectLinuxAppCoreSlots(), {}, nullptr, {});
 }
 
 void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots)
 {
-	Start(descriptor, hw_slots, {});
+	Start(descriptor, hw_slots, {}, nullptr, {});
 }
 
 void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const std::vector<std::uint8_t>& appcore_elf)
 {
-	Start(descriptor, DetectLinuxAppCoreSlots(), appcore_elf);
+	Start(descriptor, DetectLinuxAppCoreSlots(), appcore_elf, nullptr, {});
 }
 
 void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
-	const std::vector<std::uint8_t>& appcore_elf)
+	const std::vector<std::uint8_t>& appcore_elf,
+	std::unique_ptr<CpuHdmiBackend> presenter_backend)
+{
+	Start(descriptor, hw_slots, appcore_elf, std::move(presenter_backend), {});
+}
+
+void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
+	const std::vector<std::uint8_t>& appcore_elf,
+	std::unique_ptr<CpuHdmiBackend> presenter_backend,
+	std::vector<PreparedMediaUnit> initial_media)
 {
 	Stop();
+	{
+		std::lock_guard<std::mutex> mlock(media_mu_);
+		CloseAllMediaUnitsLocked();
+		for (auto& unit : initial_media) {
+			const std::uint32_t id = unit.unit;
+			media_units_[id] = std::move(unit);
+		}
+	}
 	const ResolvedCoreCpuTopology topo = ResolveCoreCpuTopology(descriptor);
 	{
 		std::lock_guard<std::mutex> lock(mu_);
@@ -1943,6 +2311,94 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 		}
 	}
 
+	// Phase 3: create session-wide inter-slot shared arena memfd (shared across all custom workers).
+	if (has_parsed_elf) {
+		const std::size_t req_shared = std::max<std::size_t>(
+			4096u, static_cast<std::size_t>(descriptor.cpu.binary.shared_bytes));
+		shared_memfd_ = linux_os::CreateAppCoreMemfd("fes-appcore-shared", req_shared);
+		if (shared_memfd_ >= 0) {
+			void* sm = mmap(nullptr, req_shared, PROT_READ | PROT_WRITE, MAP_SHARED, shared_memfd_, 0);
+			if (sm != MAP_FAILED) {
+				std::memset(sm, 0, req_shared);
+				shared_parent_map_ = static_cast<std::uint8_t*>(sm);
+				shared_bytes_ = req_shared;
+			} else {
+				close(shared_memfd_);
+				shared_memfd_ = -1;
+			}
+		}
+	}
+
+	// Phase 3: create session-wide dual-alias JIT memfd when jit_bytes > 0.
+	const std::uint64_t jit_bytes = (descriptor.has_cpu && descriptor.cpu.has_binary) ?
+		descriptor.cpu.binary.jit_bytes : 0;
+	if (has_parsed_elf && jit_bytes > 0) {
+		jit_memfd_ = linux_os::CreateAppCoreMemfd("fes-appcore-jit", static_cast<std::size_t>(jit_bytes));
+		if (jit_memfd_ >= 0) {
+			void* jm = mmap(nullptr, static_cast<std::size_t>(jit_bytes),
+				PROT_READ | PROT_WRITE, MAP_SHARED, jit_memfd_, 0);
+			if (jm != MAP_FAILED) {
+				jit_parent_map_ = static_cast<std::uint8_t*>(jm);
+				jit_bytes_ = static_cast<std::size_t>(jit_bytes);
+			} else {
+				close(jit_memfd_);
+				jit_memfd_ = -1;
+			}
+		}
+	}
+
+	// Phase 3: initialize unspoofable host-only presenter storage when perf1 has scanout_role="presenter".
+	const bool perf1_presenter = descriptor.has_cpu && topo.perf1.scanout_role == "presenter" &&
+		topo.perf1.mode == "exclusive" && native::IsCustomAppCoreRoutine(topo.perf1.routine);
+	if (perf1_presenter && has_parsed_elf) {
+		std::lock_guard<std::mutex> plock(presenter_mu_);
+		presenter_slots_fd_ = linux_os::CreateAppCoreMemfd("fes-pres-slots", linux_os::kAppCorePresenterSlotsBytes);
+		presenter_overlay_fd_ = linux_os::CreateAppCoreMemfd("fes-pres-ov", CpuHdmiScaler::kOverlayViewBytes);
+		if (presenter_slots_fd_ >= 0 && presenter_overlay_fd_ >= 0) {
+			void* pm = mmap(nullptr, linux_os::kAppCorePresenterSlotsBytes,
+				PROT_READ | PROT_WRITE, MAP_SHARED, presenter_slots_fd_, 0);
+			void* om = mmap(nullptr, CpuHdmiScaler::kOverlayViewBytes,
+				PROT_READ | PROT_WRITE, MAP_SHARED, presenter_overlay_fd_, 0);
+			if (pm != MAP_FAILED && om != MAP_FAILED) {
+				std::memset(pm, 0, linux_os::kAppCorePresenterSlotsBytes);
+				std::memset(om, 0, CpuHdmiScaler::kOverlayViewBytes);
+				presenter_slots_map_ = static_cast<std::uint8_t*>(pm);
+				presenter_overlay_map_ = static_cast<std::uint8_t*>(om);
+				for (int i = 0; i < 3; ++i) {
+					presenter_overlay_bufs_[i].reset(new std::uint32_t[CpuHdmiScaler::kOutWidth * CpuHdmiScaler::kOutHeight]());
+				}
+				presenter_front_ov_idx_ = -1;
+				presenter_overlay_visible_ = false;
+				presenter_ov_front_slot_ = 0;
+				presenter_has_raw_ = false;
+				presenter_last_cropped_ = false;
+				presenter_crop_allowed_ = true;
+				presenter_disp_seq_ = 0;
+				if (presenter_backend != nullptr) {
+					CpuHdmiMapping m{};
+					if (presenter_backend->Open(&m).ok()) {
+						presenter_mapping_ = m;
+						presenter_backend_ = std::move(presenter_backend);
+						std::uint8_t back = 1;
+						(void)presenter_backend_->BackSlot(&back);
+						presenter_hw_front_slot_ = back ^ 1u;
+					} else {
+						presenter_backend->Close();
+					}
+				}
+			}
+		}
+	}
+
+	auto is_jit_exec = [&](const char* name) -> bool {
+		if (!descriptor.has_cpu || !descriptor.cpu.has_binary) return false;
+		for (const auto& s : descriptor.cpu.binary.jit_exec_slots) {
+			if (s == name) return true;
+		}
+		return false;
+	};
+
+	std::vector<SlotWorker*> workers_to_start;
 	auto maybe_add = [&](const char* name, const CoreCpuSlot& cfg, int cpu) {
 		if (cfg.mode == "off") return;
 		auto worker = std::make_unique<SlotWorker>();
@@ -1954,8 +2410,8 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 			descriptor.cpu.fpga_coupling.mmio_aperture == "core-64k";
 		const std::uint64_t scratch = descriptor.has_cpu && descriptor.cpu.has_binary ?
 			descriptor.cpu.binary.scratch_bytes : 0;
-		const std::uint64_t shared = descriptor.has_cpu && descriptor.cpu.has_binary ?
-			descriptor.cpu.binary.shared_bytes : 65536;
+		const std::uint64_t shared = shared_bytes_ > 0 ? shared_bytes_ :
+			(descriptor.has_cpu && descriptor.cpu.has_binary ? descriptor.cpu.binary.shared_bytes : 65536);
 		auto add_routine = [&](const std::string& r) {
 			if (r.empty() || IsHdmiRoutine(r)) return;
 			std::string exp_name;
@@ -1964,9 +2420,45 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 					std::uint32_t slot_id = 0;
 					if (std::strcmp(name, "perf0") == 0) slot_id = 1;
 					else if (std::strcmp(name, "perf1") == 0) slot_id = 2;
+					linux_os::AppCoreHostStartOptions opts;
+					opts.scratch_bytes = scratch;
+					opts.shared_bytes = shared;
+					opts.external_shared_fd = shared_memfd_;
+					opts.jit_bytes = (jit_memfd_ >= 0) ? jit_bytes : 0;
+					opts.external_jit_fd = jit_memfd_;
+					opts.allow_jit_exec = (jit_memfd_ >= 0) && is_jit_exec(name);
+					opts.map_mmio_core = map_mmio;
+					opts.pin_cpu = cpu;
+					opts.slot_id = slot_id;
+					int cap_fd = -1;
+					const bool slot_presenter = perf1_presenter && std::strcmp(name, "perf1") == 0 &&
+						presenter_slots_map_ != nullptr;
+					if (slot_presenter) {
+						opts.is_presenter = true;
+						opts.external_presenter_slots_fd = presenter_slots_fd_;
+						opts.initial_back_slot = 1;
+						opts.initial_crop_allowed = 1;
+						std::uint64_t cap_off = 0, cap_bytes = 0;
+						if (presenter_backend_ != nullptr &&
+							presenter_backend_->DuplicateCaptureWindow(&cap_fd, &cap_off, &cap_bytes).ok() &&
+							cap_fd >= 0) {
+							opts.external_capture_fd = cap_fd;
+							opts.capture_view_offset = cap_off;
+							opts.capture_view_bytes = cap_bytes;
+						}
+					}
 					auto host = std::make_unique<linux_os::AppCoreHostProcess>();
-					if (host->StartELF(parsed_elf, exp_name, cfg.mode == "exclusive",
-							scratch, shared, map_mmio, cpu, slot_id).ok()) {
+					const Error herr = host->StartELF(parsed_elf, exp_name, cfg.mode == "exclusive", opts);
+					if (cap_fd >= 0) close(cap_fd);
+					if (herr.ok()) {
+						if (slot_presenter) {
+							std::lock_guard<std::mutex> plock(presenter_mu_);
+							presenter_host_ = host.get();
+							UpdatePresenterViewportLocked();
+							presenter_stop_.store(false, std::memory_order_release);
+							has_custom_presenter_.store(true, std::memory_order_release);
+							presenter_thread_ = std::thread(&LinuxAppCoreSlotSession::RunPresenterLoop, this);
+						}
 						custom_hosts_.push_back(std::move(host));
 					}
 				}
@@ -1987,15 +2479,76 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 				break;
 			}
 		}
-		SlotWorker* raw = worker.get();
-		raw->running.store(true, std::memory_order_release);
-		raw->thread = std::thread(&LinuxAppCoreSlotSession::RunSlot, this, raw);
+		workers_to_start.push_back(worker.get());
 		slots_.push_back(std::move(worker));
 	};
 
 	maybe_add("perf1", topo.perf1, hw_slots.perf1_cpu);
 	maybe_add("perf0", topo.perf0, hw_slots.perf0_cpu);
 	maybe_add("eff0", topo.eff0, hw_slots.eff0_cpu);
+
+	{
+		std::lock_guard<std::mutex> lock(mu_);
+		PublishInputSnapshotLocked();
+	}
+	if (!custom_hosts_.empty() && shared_parent_map_ != nullptr &&
+		shared_bytes_ >= sizeof(linux_os::AppCoreMediaRing)) {
+		media_stop_.store(false, std::memory_order_release);
+		media_thread_ = std::thread(&LinuxAppCoreSlotSession::RunMediaLoop, this);
+	}
+	for (SlotWorker* raw : workers_to_start) {
+		raw->running.store(true, std::memory_order_release);
+		raw->thread = std::thread(&LinuxAppCoreSlotSession::RunSlot, this, raw);
+	}
+}
+
+void LinuxAppCoreSlotSession::CleanupPresenterAndJITLocked()
+{
+	if (presenter_slots_fd_ != -2 && presenter_slots_map_ != nullptr && presenter_slots_map_ != MAP_FAILED) {
+		munmap(presenter_slots_map_, linux_os::kAppCorePresenterSlotsBytes);
+	}
+	presenter_slots_map_ = nullptr;
+	if (presenter_slots_fd_ >= 0) {
+		close(presenter_slots_fd_);
+	}
+	presenter_slots_fd_ = -1;
+	if (presenter_overlay_map_ != nullptr && presenter_overlay_map_ != MAP_FAILED) {
+		munmap(presenter_overlay_map_, CpuHdmiScaler::kOverlayViewBytes);
+		presenter_overlay_map_ = nullptr;
+	}
+	if (presenter_overlay_fd_ >= 0) {
+		close(presenter_overlay_fd_);
+		presenter_overlay_fd_ = -1;
+	}
+	for (auto& b : presenter_overlay_bufs_) b.reset();
+	presenter_front_ov_idx_ = -1;
+	presenter_overlay_visible_ = false;
+	presenter_has_raw_ = false;
+	presenter_host_ = nullptr;
+	if (presenter_backend_) {
+		presenter_backend_->Close();
+		presenter_backend_.reset();
+	}
+	presenter_mapping_ = {};
+	if (jit_parent_map_ != nullptr && jit_parent_map_ != MAP_FAILED) {
+		linux_os::SecureZeroMemory(jit_parent_map_, jit_bytes_);
+		munmap(jit_parent_map_, jit_bytes_);
+		jit_parent_map_ = nullptr;
+	}
+	jit_bytes_ = 0;
+	if (jit_memfd_ >= 0) {
+		close(jit_memfd_);
+		jit_memfd_ = -1;
+	}
+	if (shared_parent_map_ != nullptr && shared_parent_map_ != MAP_FAILED) {
+		munmap(shared_parent_map_, shared_bytes_);
+		shared_parent_map_ = nullptr;
+	}
+	shared_bytes_ = 0;
+	if (shared_memfd_ >= 0) {
+		close(shared_memfd_);
+		shared_memfd_ = -1;
+	}
 }
 
 void LinuxAppCoreSlotSession::Stop()
@@ -2007,15 +2560,764 @@ void LinuxAppCoreSlotSession::Stop()
 		pending_events_.clear();
 	}
 	cv_.notify_all();
+	media_stop_.store(true, std::memory_order_release);
+	media_cv_.notify_all();
+	presenter_stop_.store(true, std::memory_order_release);
+	has_custom_presenter_.store(false, std::memory_order_release);
 	for (auto& host : custom_hosts_) {
 		if (host) (void)host->Stop(5);
 	}
-	custom_hosts_.clear();
+	if (presenter_thread_.joinable()) {
+		presenter_thread_.join();
+	}
+	if (media_thread_.joinable()) {
+		media_thread_.join();
+	}
 	for (auto& slot : slots_) {
 		if (slot && slot->thread.joinable()) slot->thread.join();
 		if (slot) slot->running.store(false, std::memory_order_release);
 	}
 	slots_.clear();
+	custom_hosts_.clear();
+	// Drain any final requests queued before worker exit so dirty durable writes
+	// are captured before shared memory is torn down and FlushMediaUnits runs.
+	(void)ServiceMediaRingOnce();
+	{
+		std::lock_guard<std::mutex> mlock(media_mu_);
+		bool any_dirty = false;
+		for (const auto& kv : media_units_) {
+			if (kv.second.dirty) { any_dirty = true; break; }
+		}
+		if (!any_dirty) CloseAllMediaUnitsLocked();
+	}
+	std::lock_guard<std::mutex> plock(presenter_mu_);
+	CleanupPresenterAndJITLocked();
+}
+
+void LinuxAppCoreSlotSession::UpdatePresenterViewportLocked()
+{
+	if (presenter_host_ == nullptr || presenter_host_->control() == nullptr) return;
+	struct {
+		std::uint16_t x, y, w, h;
+		std::uint32_t focused;
+		std::uint32_t crop_allowed;
+	} hint{};
+	hint.w = CpuHdmiScaler::kOutWidth;
+	hint.h = CpuHdmiScaler::kOutHeight;
+	hint.focused = presenter_overlay_visible_ ? 1u : 0u;
+	hint.crop_allowed = (!presenter_overlay_visible_ && presenter_crop_allowed_) ? 1u : 0u;
+	presenter_host_->UpdateViewportHint(&hint, sizeof(hint));
+	presenter_host_->control()->present_crop_allowed.store(hint.crop_allowed, std::memory_order_release);
+}
+
+void LinuxAppCoreSlotSession::RunPresenterLoop()
+{
+	std::uint32_t last_seen = 0;
+	while (!presenter_stop_.load(std::memory_order_acquire)) {
+		linux_os::AppCoreHostProcess* host = nullptr;
+		{
+			std::lock_guard<std::mutex> plock(presenter_mu_);
+			host = presenter_host_;
+		}
+		if (host == nullptr || host->control() == nullptr) break;
+		std::uint32_t req = 0;
+		if (!host->WaitPresentRequest(last_seen, 20, &req)) continue;
+
+		std::lock_guard<std::mutex> plock(presenter_mu_);
+		if (presenter_stop_.load(std::memory_order_acquire) || presenter_host_ != host) break;
+		auto* ctrl = host->control();
+		const std::uint32_t slot_idx = ctrl->present_slot.load(std::memory_order_acquire);
+		const bool crop = ctrl->present_crop.load(std::memory_order_acquire) != 0;
+		std::int32_t st = 0;
+
+		if (slot_idx >= 2u || presenter_slots_map_ == nullptr) {
+			st = -EINVAL;
+		} else {
+			const auto* src = reinterpret_cast<const std::uint32_t*>(
+				presenter_slots_map_ + static_cast<std::size_t>(slot_idx) * linux_os::kAppCoreScanoutSlotBytes);
+			presenter_last_raw_slot_ = static_cast<std::uint8_t>(slot_idx);
+			presenter_has_raw_ = true;
+
+			if (presenter_backend_ != nullptr) {
+				std::uint8_t hw_back = presenter_hw_front_slot_ ^ 1u;
+				(void)presenter_backend_->BackSlot(&hw_back);
+				if (hw_back < 2u && presenter_mapping_.scanout_slots[hw_back] != nullptr) {
+					std::uint32_t* dst = presenter_mapping_.scanout_slots[hw_back];
+					if (presenter_overlay_visible_ && presenter_front_ov_idx_ >= 0) {
+						(void)presenter_backend_->SetScanoutCrop(false);
+						if (!presenter_scaler_) {
+							void* mem = nullptr;
+							if (posix_memalign(&mem, alignof(CpuHdmiScaler), sizeof(CpuHdmiScaler)) == 0 && mem != nullptr) {
+								presenter_scaler_ = std::unique_ptr<CpuHdmiScaler, void (*)(CpuHdmiScaler*)>(
+									new (mem) CpuHdmiScaler(), [](CpuHdmiScaler* p) { p->~CpuHdmiScaler(); std::free(p); });
+							}
+						}
+						if (presenter_scaler_) {
+							presenter_scaler_->CopyFullFrame(src, CpuHdmiScaler::kOutWidth, dst,
+								&presenter_overlay_views_[presenter_front_ov_idx_]);
+						}
+						presenter_last_cropped_ = false;
+					} else {
+						const bool use_crop = crop && presenter_crop_allowed_;
+						if (use_crop && !presenter_backend_->SetScanoutCrop(true).ok()) {
+							presenter_crop_allowed_ = false;
+							UpdatePresenterViewportLocked();
+						} else if (!use_crop) {
+							(void)presenter_backend_->SetScanoutCrop(false);
+						}
+						const std::size_t bytes = (use_crop && presenter_crop_allowed_)
+							? static_cast<std::size_t>(CpuHdmiScaler::kPictureWidth) * CpuHdmiScaler::kOutHeight * 4u
+							: static_cast<std::size_t>(CpuHdmiScaler::kOutWidth) * CpuHdmiScaler::kOutHeight * 4u;
+						std::memcpy(dst, src, bytes);
+						presenter_last_cropped_ = (use_crop && presenter_crop_allowed_);
+					}
+					WindowWriteFence();
+					MenuDisplayInfo info;
+					if (presenter_backend_->Present(hw_back, 250u, &info).ok()) {
+						presenter_hw_front_slot_ = hw_back;
+						presenter_disp_seq_ = info.displayed_sequence;
+					} else {
+						st = -EIO;
+					}
+				}
+			} else {
+				presenter_last_cropped_ = (!presenter_overlay_visible_ && crop && presenter_crop_allowed_);
+				++presenter_disp_seq_;
+			}
+		}
+
+		ctrl->present_status.store(st, std::memory_order_release);
+		ctrl->present_back_slot.store(slot_idx ^ 1u, std::memory_order_release);
+		last_seen = req;
+		ctrl->present_done_seq.store(last_seen, std::memory_order_release);
+		host->WakePresenterDone();
+	}
+}
+
+Error LinuxAppCoreSlotSession::DupOverlayFd(int* fd) const
+{
+	if (fd == nullptr) return {ErrorCode::invalid_request, "missing overlay fd output", "menu"};
+	std::lock_guard<std::mutex> plock(presenter_mu_);
+	if (presenter_overlay_fd_ < 0) return {ErrorCode::io_failed, "presenter overlay unavailable", "menu"};
+	const int dup_fd = fcntl(presenter_overlay_fd_, F_DUPFD_CLOEXEC, 0);
+	if (dup_fd < 0) return {ErrorCode::io_failed, "failed to dup presenter overlay fd", "menu"};
+	*fd = dup_fd;
+	return {};
+}
+
+Error LinuxAppCoreSlotSession::OverlayBackSlot(std::uint8_t* slot) const
+{
+	if (slot == nullptr) return {ErrorCode::invalid_request, "missing overlay slot output", "menu"};
+	std::lock_guard<std::mutex> plock(presenter_mu_);
+	if (!has_custom_presenter_.load(std::memory_order_acquire))
+		return {ErrorCode::io_failed, "custom presenter not running", "menu"};
+	*slot = static_cast<std::uint8_t>(presenter_ov_front_slot_ ^ 1u);
+	return {};
+}
+
+Error LinuxAppCoreSlotSession::PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info)
+{
+	std::lock_guard<std::mutex> plock(presenter_mu_);
+	if (!has_custom_presenter_.load(std::memory_order_acquire) || presenter_overlay_map_ == nullptr)
+		return {ErrorCode::io_failed, "custom presenter not running", "menu"};
+	if (slot >= CpuHdmiScaler::kOverlaySlotCount)
+		return {ErrorCode::invalid_request, "invalid presenter overlay slot", "menu"};
+	int next_idx = (presenter_front_ov_idx_ + 1) % 3;
+	const auto* src = reinterpret_cast<const std::uint32_t*>(
+		presenter_overlay_map_ + static_cast<std::size_t>(slot) * CpuHdmiScaler::kOverlaySlotBytes);
+	std::uint32_t* dst = presenter_overlay_bufs_[next_idx].get();
+	std::memcpy(dst, src, static_cast<std::size_t>(CpuHdmiScaler::kOutWidth) * CpuHdmiScaler::kOutHeight * 4u);
+	CpuHdmiScaler::AnalyzeOverlay(dst, CpuHdmiScaler::kOutWidth, &presenter_overlay_views_[next_idx]);
+	presenter_front_ov_idx_ = next_idx;
+	presenter_ov_front_slot_ = slot;
+
+	// Immediately composite overlay over the last uncomposited guest frame if available.
+	if (presenter_overlay_visible_ && presenter_has_raw_ && presenter_backend_ != nullptr) {
+		std::uint8_t hw_back = presenter_hw_front_slot_ ^ 1u;
+		(void)presenter_backend_->BackSlot(&hw_back);
+		if (hw_back < 2u && presenter_mapping_.scanout_slots[hw_back] != nullptr) {
+			const auto* raw_src = reinterpret_cast<const std::uint32_t*>(
+				presenter_slots_map_ + static_cast<std::size_t>(presenter_last_raw_slot_) * linux_os::kAppCoreScanoutSlotBytes);
+			(void)presenter_backend_->SetScanoutCrop(false);
+			if (!presenter_scaler_) {
+				void* mem = nullptr;
+				if (posix_memalign(&mem, alignof(CpuHdmiScaler), sizeof(CpuHdmiScaler)) == 0 && mem != nullptr) {
+					presenter_scaler_ = std::unique_ptr<CpuHdmiScaler, void (*)(CpuHdmiScaler*)>(
+						new (mem) CpuHdmiScaler(), [](CpuHdmiScaler* p) { p->~CpuHdmiScaler(); std::free(p); });
+				}
+			}
+			if (presenter_scaler_) {
+				presenter_scaler_->CopyFullFrame(raw_src, CpuHdmiScaler::kOutWidth,
+					presenter_mapping_.scanout_slots[hw_back], &presenter_overlay_views_[presenter_front_ov_idx_]);
+			}
+			WindowWriteFence();
+			MenuDisplayInfo hw_info;
+			if (presenter_backend_->Present(hw_back, 250u, &hw_info).ok()) {
+				presenter_hw_front_slot_ = hw_back;
+				presenter_disp_seq_ = hw_info.displayed_sequence;
+				presenter_last_cropped_ = false;
+			}
+		}
+	}
+	if (info != nullptr) {
+		*info = {};
+		info->displayed_sequence = presenter_disp_seq_;
+	}
+	return {};
+}
+
+void LinuxAppCoreSlotSession::SetOverlayVisible(bool visible)
+{
+	std::lock_guard<std::mutex> plock(presenter_mu_);
+	presenter_overlay_visible_ = visible;
+	UpdatePresenterViewportLocked();
+}
+
+void LinuxAppCoreSlotSession::FulfillPresenterFrameCapture(FrameCaptureSource source, CapturedFrame* out)
+{
+	*out = {};
+	std::lock_guard<std::mutex> plock(presenter_mu_);
+	if (!has_custom_presenter_.load(std::memory_order_acquire) || !presenter_has_raw_) {
+		out->error = {ErrorCode::io_failed, "custom presenter frame unavailable", "capture"};
+		return;
+	}
+	const bool want_display = (source == FrameCaptureSource::display);
+	const std::uint32_t* pixels = nullptr;
+	bool cropped = false;
+	if (want_display && presenter_mapping_.scanout_slots[presenter_hw_front_slot_] != nullptr) {
+		pixels = presenter_mapping_.scanout_slots[presenter_hw_front_slot_];
+		cropped = presenter_last_cropped_;
+	} else {
+		pixels = reinterpret_cast<const std::uint32_t*>(
+			presenter_slots_map_ + static_cast<std::size_t>(presenter_last_raw_slot_) * linux_os::kAppCoreScanoutSlotBytes);
+		cropped = false;
+	}
+	out->source = want_display ? "display" : "raw";
+	out->capture_format = "bgrx8888";
+	out->width = CpuHdmiScaler::kOutWidth;
+	out->height = CpuHdmiScaler::kOutHeight;
+	out->stride = CpuHdmiScaler::kOutWidth * 3u;
+	out->sequence = presenter_disp_seq_;
+	timespec ts{};
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	out->monotonic_ns = static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
+		static_cast<std::uint64_t>(ts.tv_nsec);
+	out->rgb24.assign(static_cast<std::size_t>(CpuHdmiScaler::kOutWidth) * CpuHdmiScaler::kOutHeight * 3u, 0);
+	if (cropped) {
+		for (unsigned y = 0; y < CpuHdmiScaler::kOutHeight; ++y) {
+			const std::uint32_t* src_row = pixels + static_cast<std::size_t>(y) * CpuHdmiScaler::kPictureWidth;
+			char* dst_row = &out->rgb24[0] +
+				(static_cast<std::size_t>(y) * CpuHdmiScaler::kOutWidth + CpuHdmiScaler::kPictureLeft) * 3u;
+			for (unsigned x = 0; x < CpuHdmiScaler::kPictureWidth; ++x) {
+				const std::uint32_t px = src_row[x];
+				dst_row[x * 3u + 0u] = static_cast<char>((px >> 16) & 0xFFu);
+				dst_row[x * 3u + 1u] = static_cast<char>((px >> 8) & 0xFFu);
+				dst_row[x * 3u + 2u] = static_cast<char>(px & 0xFFu);
+			}
+		}
+	} else {
+		const std::size_t n = static_cast<std::size_t>(CpuHdmiScaler::kOutWidth) * CpuHdmiScaler::kOutHeight;
+		char* dst = &out->rgb24[0];
+		for (std::size_t i = 0; i < n; ++i) {
+			const std::uint32_t px = pixels[i];
+			dst[i * 3u + 0u] = static_cast<char>((px >> 16) & 0xFFu);
+			dst[i * 3u + 1u] = static_cast<char>((px >> 8) & 0xFFu);
+			dst[i * 3u + 2u] = static_cast<char>(px & 0xFFu);
+		}
+	}
+}
+
+Error LinuxAppCoreSlotSession::QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result)
+{
+	if (result == nullptr) return {ErrorCode::invalid_request, "missing frame capture output", "capture"};
+	std::promise<CapturedFrame> p;
+	*result = p.get_future();
+	CapturedFrame f;
+	FulfillPresenterFrameCapture(source, &f);
+	p.set_value(std::move(f));
+	return {};
+}
+
+bool LinuxAppCoreSlotSession::InitMediaArenaForTest(std::size_t bytes)
+{
+#if defined(__linux__)
+	Stop();
+	std::lock_guard<std::mutex> plock(presenter_mu_);
+	const std::size_t sz = std::max<std::size_t>(4096u, bytes);
+	shared_memfd_ = linux_os::CreateAppCoreMemfd("fes-appcore-shared-test", sz);
+	if (shared_memfd_ < 0) return false;
+	void* sm = mmap(nullptr, sz, PROT_READ | PROT_WRITE, MAP_SHARED, shared_memfd_, 0);
+	if (sm == MAP_FAILED) {
+		close(shared_memfd_);
+		shared_memfd_ = -1;
+		return false;
+	}
+	std::memset(sm, 0, sz);
+	shared_parent_map_ = static_cast<std::uint8_t*>(sm);
+	shared_bytes_ = sz;
+	return true;
+#else
+	(void)bytes;
+	return false;
+#endif
+}
+
+linux_os::AppCoreHostProcess* LinuxAppCoreSlotSession::StartCustomPresenterForTest(
+	std::unique_ptr<CpuHdmiBackend> presenter_backend,
+	linux_os::AppCoreHostTestCase test_case,
+	std::vector<PreparedMediaUnit> initial_media)
+{
+	Stop();
+	{
+		std::lock_guard<std::mutex> mlock(media_mu_);
+		CloseAllMediaUnitsLocked();
+		for (auto& unit : initial_media) {
+			const std::uint32_t id = unit.unit;
+			media_units_[id] = std::move(unit);
+		}
+	}
+	std::lock_guard<std::mutex> plock(presenter_mu_);
+	presenter_slots_fd_ = linux_os::CreateAppCoreMemfd("fes-pres-slots", linux_os::kAppCorePresenterSlotsBytes);
+	presenter_overlay_fd_ = linux_os::CreateAppCoreMemfd("fes-pres-ov", CpuHdmiScaler::kOverlayViewBytes);
+	if (presenter_slots_fd_ < 0 || presenter_overlay_fd_ < 0) return nullptr;
+	void* pm = mmap(nullptr, linux_os::kAppCorePresenterSlotsBytes, PROT_READ | PROT_WRITE, MAP_SHARED, presenter_slots_fd_, 0);
+	void* om = mmap(nullptr, CpuHdmiScaler::kOverlayViewBytes, PROT_READ | PROT_WRITE, MAP_SHARED, presenter_overlay_fd_, 0);
+	if (pm == MAP_FAILED || om == MAP_FAILED) return nullptr;
+	std::memset(pm, 0, linux_os::kAppCorePresenterSlotsBytes);
+	std::memset(om, 0, CpuHdmiScaler::kOverlayViewBytes);
+	presenter_slots_map_ = static_cast<std::uint8_t*>(pm);
+	presenter_overlay_map_ = static_cast<std::uint8_t*>(om);
+	for (int i = 0; i < 3; ++i) {
+		presenter_overlay_bufs_[i].reset(new std::uint32_t[CpuHdmiScaler::kOutWidth * CpuHdmiScaler::kOutHeight]());
+	}
+	presenter_front_ov_idx_ = -1;
+	presenter_overlay_visible_ = false;
+	presenter_ov_front_slot_ = 0;
+	presenter_has_raw_ = false;
+	presenter_last_cropped_ = false;
+	presenter_crop_allowed_ = true;
+	presenter_disp_seq_ = 0;
+	if (presenter_backend != nullptr) {
+		CpuHdmiMapping m{};
+		if (presenter_backend->Open(&m).ok()) {
+			presenter_mapping_ = m;
+			presenter_backend_ = std::move(presenter_backend);
+			std::uint8_t back = 1;
+			(void)presenter_backend_->BackSlot(&back);
+			presenter_hw_front_slot_ = back ^ 1u;
+		}
+	}
+	// Spawn test case sharing session shared_memfd_ and optional read-only capture window.
+	shared_bytes_ = 65536u;
+	shared_memfd_ = linux_os::CreateAppCoreMemfd("fes-appcore-shared", shared_bytes_);
+	if (shared_memfd_ >= 0) {
+		void* sm = mmap(nullptr, shared_bytes_, PROT_READ | PROT_WRITE, MAP_SHARED, shared_memfd_, 0);
+		if (sm != MAP_FAILED) {
+			std::memset(sm, 0, shared_bytes_);
+			shared_parent_map_ = static_cast<std::uint8_t*>(sm);
+		} else {
+			close(shared_memfd_);
+			shared_memfd_ = -1;
+			shared_bytes_ = 0;
+		}
+	}
+	linux_os::AppCoreHostStartOptions opts;
+	opts.shared_bytes = shared_bytes_ > 0 ? shared_bytes_ : 65536u;
+	opts.external_shared_fd = shared_memfd_;
+	opts.is_presenter = true;
+	opts.initial_back_slot = 1;
+	opts.initial_crop_allowed = 1;
+	int cap_fd = -1;
+	std::uint64_t cap_off = 0, cap_bytes = 0;
+	if (presenter_backend_ != nullptr &&
+		presenter_backend_->DuplicateCaptureWindow(&cap_fd, &cap_off, &cap_bytes).ok() &&
+		cap_fd >= 0) {
+		opts.external_capture_fd = cap_fd;
+		opts.capture_view_offset = cap_off;
+		opts.capture_view_bytes = cap_bytes;
+	}
+	auto host = std::make_unique<linux_os::AppCoreHostProcess>();
+	const Error herr = host->StartTestCase(test_case, opts, "/proc/self/exe");
+	if (cap_fd >= 0) close(cap_fd);
+	if (!herr.ok()) {
+		return nullptr;
+	}
+	// Redirect parent slot map to the test host's owned presenter memfd so test sees real shared pixels.
+	if (host->presenter_slots_map() != nullptr) {
+		munmap(presenter_slots_map_, linux_os::kAppCorePresenterSlotsBytes);
+		presenter_slots_map_ = host->presenter_slots_map();
+		// Prevent CleanupPresenterAndJITLocked from double-unmapping host-owned map.
+		presenter_slots_fd_ = -2;
+	}
+	presenter_host_ = host.get();
+	UpdatePresenterViewportLocked();
+	presenter_stop_.store(false, std::memory_order_release);
+	has_custom_presenter_.store(true, std::memory_order_release);
+	presenter_thread_ = std::thread(&LinuxAppCoreSlotSession::RunPresenterLoop, this);
+	if (shared_parent_map_ != nullptr && shared_bytes_ >= sizeof(linux_os::AppCoreMediaRing)) {
+		media_stop_.store(false, std::memory_order_release);
+		media_thread_ = std::thread(&LinuxAppCoreSlotSession::RunMediaLoop, this);
+	}
+	custom_hosts_.push_back(std::move(host));
+	return presenter_host_;
+}
+
+void LinuxAppCoreSlotSession::CloseAllMediaUnitsLocked()
+{
+	media_units_.clear();
+}
+
+void LinuxAppCoreSlotSession::CloseAllMediaUnits()
+{
+	std::lock_guard<std::mutex> lock(media_mu_);
+	CloseAllMediaUnitsLocked();
+}
+
+Error LinuxAppCoreSlotSession::FlushUnitLocked(PreparedMediaUnit& b)
+{
+	if (b.kind == PreparedMediaUnit::Kind::durable_record) {
+		if (!b.dirty) return {};
+		if (!b.durable_file) {
+			return {ErrorCode::save_failed, "missing durable media file", "media_data"};
+		}
+		native::MediaDiskRecord current;
+		Error err = b.durable_file->Read(&current);
+		if (err.ok() && current.revision != b.durable_record.revision &&
+			current.bytes != b.buffer) {
+			err = {ErrorCode::stale_revision, "media-data revision changed", "media_data"};
+		}
+		if (err.ok()) {
+			native::MediaDiskRecord next = b.durable_record;
+			next.layout = b.durable_layout;
+			next.bytes = b.buffer;
+			err = b.durable_file->Persist(next, current.revision, &b.durable_record);
+			if (!err.ok() && err.code == ErrorCode::save_failed) {
+				native::MediaDiskRecord visible;
+				if (b.durable_file->Read(&visible).ok() && visible.bytes == b.buffer) {
+					b.durable_record = std::move(visible);
+				}
+			}
+		}
+		if (!err.ok()) {
+			err.code = ErrorCode::save_failed;
+			err.phase = "media_data";
+			return err;
+		}
+		b.dirty = false;
+		return {};
+	}
+	if (b.kind == PreparedMediaUnit::Kind::ata_delta) {
+		if (!b.dirty || b.ata_dirty_chunks.empty()) return {};
+		if (!b.ata_delta_file) {
+			return {ErrorCode::save_failed, "missing ATA delta file", "media_data"};
+		}
+		std::vector<native::AtaDeltaChunk> changed;
+		changed.reserve(b.ata_dirty_chunks.size());
+		Error err;
+		for (const auto& kv : b.ata_dirty_chunks) {
+			std::string sha256;
+			err = b.ata_delta_file->WriteChunk(kv.second.data(), kv.second.size(), &sha256);
+			if (!err.ok()) break;
+			changed.push_back({kv.first, sha256});
+		}
+		native::AtaDiskDelta current;
+		if (err.ok()) err = b.ata_delta_file->Read(&current);
+		if (err.ok() && !changed.empty()) {
+			err = b.ata_delta_file->Publish(native::MergeAtaDelta(current, changed),
+				current.revision, &b.ata_delta);
+		}
+		if (!err.ok()) {
+			for (const auto& c : changed) (void)b.ata_delta_file->RemoveChunk(c.sha256);
+			err.code = ErrorCode::save_failed;
+			err.phase = "media_data";
+			return err;
+		}
+		b.ata_dirty_chunks.clear();
+		b.dirty = false;
+		return {};
+	}
+#if defined(__linux__)
+	if (b.kind == PreparedMediaUnit::Kind::fd && b.fd >= 0 && b.writable) {
+		if (fdatasync(b.fd) != 0) {
+			return {ErrorCode::io_failed, "failed syncing media unit fd", "media"};
+		}
+	}
+#endif
+	return {};
+}
+
+Error LinuxAppCoreSlotSession::FlushMediaUnit(std::uint32_t unit)
+{
+	std::lock_guard<std::mutex> lock(media_mu_);
+	auto it = media_units_.find(unit);
+	if (it == media_units_.end()) return {};
+	return FlushUnitLocked(it->second);
+}
+
+Error LinuxAppCoreSlotSession::FlushMediaUnits()
+{
+	std::lock_guard<std::mutex> lock(media_mu_);
+	Error first_err;
+	for (auto& kv : media_units_) {
+		const Error err = FlushUnitLocked(kv.second);
+		if (!err.ok() && first_err.ok()) first_err = err;
+	}
+	return first_err;
+}
+
+void LinuxAppCoreSlotSession::ReportDurableMedia(std::vector<MediaUnitCapability>* units) const
+{
+	if (!units) return;
+	std::lock_guard<std::mutex> lock(media_mu_);
+	for (auto& cap : *units) {
+		auto it = media_units_.find(cap.unit);
+		if (it == media_units_.end()) continue;
+		const PreparedMediaUnit& b = it->second;
+		if (b.kind == PreparedMediaUnit::Kind::durable_record && b.durable_file) {
+			cap.persistence_mode = "persistent";
+			cap.game_id = b.durable_record.identity.game_id;
+			cap.base_media_id = b.durable_record.identity.base_media_id;
+			cap.revision = b.durable_record.revision;
+		} else if (b.kind == PreparedMediaUnit::Kind::ata_delta && b.ata_delta_file) {
+			cap.persistence_mode = "persistent";
+			cap.game_id = b.ata_identity.game_id;
+			cap.base_media_id = b.ata_identity.base_media_id;
+			cap.revision = b.ata_delta.revision;
+		}
+	}
+}
+
+Error LinuxAppCoreSlotSession::InstallPreparedMediaUnit(PreparedMediaUnit&& unit)
+{
+	{
+		std::lock_guard<std::mutex> lock(media_mu_);
+		auto it = media_units_.find(unit.unit);
+		if (it != media_units_.end() && it->second.dirty) {
+			const Error flushed = FlushUnitLocked(it->second);
+			if (!flushed.ok()) return flushed;
+		}
+		const std::uint32_t id = unit.unit;
+		media_units_[id] = std::move(unit);
+	}
+	media_cv_.notify_all();
+	return {};
+}
+
+Error LinuxAppCoreSlotSession::BindMediaUnit(std::uint32_t unit, const std::string& path, bool writable, std::uint64_t max_bytes)
+{
+#if defined(__linux__)
+	if (path.empty()) return {ErrorCode::invalid_request, "empty media unit path", "media"};
+	const int flags = (writable ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC;
+	const int fd = open(path.c_str(), flags);
+	if (fd < 0) return {ErrorCode::io_failed, "failed to open media unit file", "media"};
+	struct stat st{};
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+		close(fd);
+		return {ErrorCode::io_failed, "media unit path is not a regular file", "media"};
+	}
+	PreparedMediaUnit b;
+	b.unit = unit;
+	b.kind = PreparedMediaUnit::Kind::fd;
+	b.fd = fd;
+	b.size = static_cast<std::uint64_t>(st.st_size);
+	b.max_bytes = max_bytes > 0 ? max_bytes : b.size;
+	b.writable = writable;
+	return InstallPreparedMediaUnit(std::move(b));
+#else
+	(void)unit;
+	(void)path;
+	(void)writable;
+	(void)max_bytes;
+	return {ErrorCode::unsupported_target, "media ring requires Linux", "media"};
+#endif
+}
+
+void LinuxAppCoreSlotSession::UnbindMediaUnit(std::uint32_t unit)
+{
+	std::lock_guard<std::mutex> lock(media_mu_);
+	media_units_.erase(unit);
+}
+
+int LinuxAppCoreSlotSession::ServiceMediaRingOnce()
+{
+#if defined(__linux__)
+	if (shared_parent_map_ == nullptr || shared_bytes_ < sizeof(linux_os::AppCoreMediaRing)) return 0;
+	auto* ring = reinterpret_cast<linux_os::AppCoreMediaRing*>(shared_parent_map_);
+	int handled = 0;
+	for (;;) {
+		// Apply backpressure before consuming a request when the response ring is full.
+		const std::uint64_t rhead = ring->resp_head.load(std::memory_order_relaxed);
+		if (rhead - ring->resp_tail.load(std::memory_order_acquire) >= 16u) {
+			return handled;
+		}
+		const std::uint64_t tail = ring->req_tail.load(std::memory_order_relaxed);
+		const std::uint64_t head = ring->req_head.load(std::memory_order_acquire);
+		if (tail == head) return handled;
+		const linux_os::AppCoreMediaReq req = ring->reqs[tail & 15];
+		ring->req_tail.store(tail + 1, std::memory_order_release);
+		linux_os::AppCoreMediaResp resp{};
+		resp.tag = req.tag;
+		if (req.shared_buf_offset > shared_bytes_ || req.len > shared_bytes_ - req.shared_buf_offset ||
+			(req.len > 0 && req.shared_buf_offset < sizeof(linux_os::AppCoreMediaRing))) {
+			resp.status = -EINVAL;
+		} else {
+			std::lock_guard<std::mutex> lock(media_mu_);
+			auto it = media_units_.find(req.unit);
+			if (it == media_units_.end() ||
+				(it->second.kind == PreparedMediaUnit::Kind::fd && it->second.fd < 0)) {
+				resp.status = -ENOENT;
+			} else if (req.op == 1u /*READ*/) {
+				std::uint8_t* dst = shared_parent_map_ + req.shared_buf_offset;
+				PreparedMediaUnit& b = it->second;
+				if (b.kind == PreparedMediaUnit::Kind::memory_ro ||
+					b.kind == PreparedMediaUnit::Kind::durable_record) {
+					if (req.lba_or_offset < b.buffer.size()) {
+						const std::uint64_t avail = b.buffer.size() - req.lba_or_offset;
+						const std::uint32_t count = static_cast<std::uint32_t>(
+							std::min<std::uint64_t>(req.len, avail));
+						if (count > 0) {
+							std::memcpy(dst, b.buffer.data() + req.lba_or_offset, count);
+						}
+						resp.bytes_transferred = count;
+					}
+				} else if (b.kind == PreparedMediaUnit::Kind::ata_delta) {
+					constexpr std::uint64_t kChunk = native::generated::FesComputerAtaDiskChunkBytes;
+					std::uint32_t done = 0;
+					while (done < req.len && req.lba_or_offset + done < b.size) {
+						const std::uint64_t pos = req.lba_or_offset + done;
+						const std::uint32_t idx = static_cast<std::uint32_t>(pos / kChunk);
+						const std::size_t off = static_cast<std::size_t>(pos % kChunk);
+						const std::size_t take = static_cast<std::size_t>(std::min<std::uint64_t>(
+							std::min<std::uint64_t>(req.len - done, kChunk - off), b.size - pos));
+						auto dit = b.ata_dirty_chunks.find(idx);
+						if (dit != b.ata_dirty_chunks.end()) {
+							std::memcpy(dst + done, dit->second.data() + off, take);
+						} else {
+							const native::AtaDeltaChunk* found = nullptr;
+							for (const auto& c : b.ata_delta.chunks) {
+								if (c.index == idx) { found = &c; break; }
+							}
+							if (found != nullptr) {
+								std::vector<unsigned char> chunk;
+								if (!b.ata_delta_file || !b.ata_delta_file->ReadChunk(*found, &chunk).ok() ||
+									off + take > chunk.size()) {
+									resp.status = -EIO;
+									break;
+								}
+								std::memcpy(dst + done, chunk.data() + off, take);
+							} else {
+								if (!b.ata_base || !b.ata_base->Read(pos, dst + done, take).ok()) {
+									resp.status = -EIO;
+									break;
+								}
+							}
+						}
+						done += static_cast<std::uint32_t>(take);
+					}
+					resp.bytes_transferred = done;
+				} else {
+					std::uint32_t done = 0;
+					while (done < req.len) {
+						const ssize_t n = pread(b.fd, dst + done, req.len - done,
+							static_cast<off_t>(req.lba_or_offset + done));
+						if (n < 0 && errno == EINTR) continue;
+						if (n < 0) { resp.status = -EIO; break; }
+						if (n == 0) break;
+						done += static_cast<std::uint32_t>(n);
+					}
+					resp.bytes_transferred = done;
+				}
+			} else if (req.op == 2u /*WRITE*/) {
+				PreparedMediaUnit& b = it->second;
+				if (!b.writable) {
+					resp.status = -EROFS;
+				} else if (req.lba_or_offset > b.max_bytes ||
+					req.len > b.max_bytes - req.lba_or_offset) {
+					resp.status = -ENOSPC;
+				} else if (b.kind == PreparedMediaUnit::Kind::durable_record) {
+					const std::uint8_t* src = shared_parent_map_ + req.shared_buf_offset;
+					if (req.len > 0) {
+						std::memcpy(b.buffer.data() + req.lba_or_offset, src, req.len);
+						b.dirty = true;
+					}
+					resp.bytes_transferred = req.len;
+				} else if (b.kind == PreparedMediaUnit::Kind::ata_delta) {
+					constexpr std::uint64_t kChunk = native::generated::FesComputerAtaDiskChunkBytes;
+					const std::uint8_t* src = shared_parent_map_ + req.shared_buf_offset;
+					std::uint32_t done = 0;
+					while (done < req.len) {
+						const std::uint64_t pos = req.lba_or_offset + done;
+						const std::uint32_t idx = static_cast<std::uint32_t>(pos / kChunk);
+						const std::size_t off = static_cast<std::size_t>(pos % kChunk);
+						const std::size_t chunk_len = static_cast<std::size_t>(
+							std::min<std::uint64_t>(kChunk, b.size - static_cast<std::uint64_t>(idx) * kChunk));
+						const std::size_t take = std::min<std::size_t>(req.len - done, chunk_len - off);
+						auto dit = b.ata_dirty_chunks.find(idx);
+						if (dit == b.ata_dirty_chunks.end()) {
+							std::vector<unsigned char> buf(chunk_len, 0);
+							const native::AtaDeltaChunk* found = nullptr;
+							for (const auto& c : b.ata_delta.chunks) {
+								if (c.index == idx) { found = &c; break; }
+							}
+							if (found != nullptr) {
+								if (!b.ata_delta_file || !b.ata_delta_file->ReadChunk(*found, &buf).ok() ||
+									buf.size() != chunk_len) {
+									resp.status = -EIO;
+									break;
+								}
+							} else {
+								if (!b.ata_base || !b.ata_base->Read(static_cast<std::uint64_t>(idx) * kChunk,
+										buf.data(), chunk_len).ok()) {
+									resp.status = -EIO;
+									break;
+								}
+							}
+							dit = b.ata_dirty_chunks.emplace(idx, std::move(buf)).first;
+						}
+						std::memcpy(dit->second.data() + off, src + done, take);
+						b.dirty = true;
+						done += static_cast<std::uint32_t>(take);
+					}
+					resp.bytes_transferred = done;
+				} else {
+					const std::uint8_t* src = shared_parent_map_ + req.shared_buf_offset;
+					std::uint32_t done = 0;
+					while (done < req.len) {
+						const ssize_t n = pwrite(b.fd, src + done, req.len - done,
+							static_cast<off_t>(req.lba_or_offset + done));
+						if (n < 0 && errno == EINTR) continue;
+						if (n <= 0) { resp.status = -EIO; break; }
+						done += static_cast<std::uint32_t>(n);
+					}
+					if (resp.status == 0 && req.lba_or_offset + done > b.size) {
+						b.size = req.lba_or_offset + done;
+					}
+					resp.bytes_transferred = done;
+				}
+			} else if (req.op == 3u /*FLUSH*/) {
+				const Error ferr = FlushUnitLocked(it->second);
+				resp.status = ferr.ok() ? 0 : -EIO;
+			} else {
+				resp.status = -EINVAL;
+			}
+		}
+		ring->resps[rhead & 15] = resp;
+		ring->resp_head.store(rhead + 1, std::memory_order_release);
+		++handled;
+	}
+#else
+	return 0;
+#endif
+}
+
+void LinuxAppCoreSlotSession::RunMediaLoop()
+{
+	while (!media_stop_.load(std::memory_order_acquire)) {
+		if (ServiceMediaRingOnce() > 0) continue;
+		std::unique_lock<std::mutex> lock(media_mu_);
+		media_cv_.wait_for(lock, std::chrono::milliseconds(1),
+			[&] { return media_stop_.load(std::memory_order_acquire); });
+	}
 }
 
 void LinuxAppCoreSlotSession::PushUsbKeyboard(const std::array<std::uint8_t, 8>& report)
@@ -2032,7 +3334,8 @@ void LinuxAppCoreSlotSession::PushUsbKeyboard(const std::array<std::uint8_t, 8>&
 	cv_.notify_all();
 }
 
-void LinuxAppCoreSlotSession::PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons)
+void LinuxAppCoreSlotSession::PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons,
+	const std::array<std::int16_t, 6>* axes)
 {
 	if (pad_index >= 4u) return;
 	{
@@ -2042,10 +3345,54 @@ void LinuxAppCoreSlotSession::PushUsbGamepad(std::uint32_t pad_index, std::uint3
 		ev.kind = PendingEvent::Kind::gamepad;
 		ev.pad_index = pad_index;
 		ev.buttons = buttons;
+		if (axes != nullptr) {
+			ev.has_axes = true;
+			ev.axes = *axes;
+		}
 		pending_events_.push_back(ev);
 		++work_epoch_;
 	}
 	cv_.notify_all();
+}
+
+void LinuxAppCoreSlotSession::PublishInputSnapshotLocked()
+{
+	struct AbiInputSnapshot {
+		std::uint64_t seq;
+		std::uint32_t armed;
+		std::uint32_t chord_flags;
+		std::uint32_t pad_count;
+		std::uint32_t pad0;
+		std::uint32_t pad_buttons[4];
+		std::int16_t pad_axes[4][6];
+		std::uint8_t kbd_hid[8];
+		std::int16_t mouse_dx;
+		std::int16_t mouse_dy;
+		std::uint16_t mouse_buttons;
+		std::uint16_t pad1;
+		std::uint16_t gun_x;
+		std::uint16_t gun_y;
+		std::uint32_t gun_flags;
+		std::uint64_t pad2[2];
+	};
+	static_assert(sizeof(AbiInputSnapshot) == 128u, "AbiInputSnapshot size");
+	static_assert(offsetof(AbiInputSnapshot, pad_buttons) == 0x18u, "pad_buttons offset");
+	static_assert(offsetof(AbiInputSnapshot, kbd_hid) == 0x58u, "kbd_hid offset");
+
+	AbiInputSnapshot abi{};
+	abi.armed = snapshot_.armed ? 1u : 0u;
+	abi.chord_flags = snapshot_.chord_flags;
+	abi.pad_count = snapshot_.pad_count;
+	for (std::size_t i = 0; i < 4u; ++i) {
+		abi.pad_buttons[i] = snapshot_.pad_buttons[i];
+		for (std::size_t j = 0; j < 6u; ++j) {
+			abi.pad_axes[i][j] = snapshot_.pad_axes[i][j];
+		}
+	}
+	std::memcpy(abi.kbd_hid, snapshot_.kbd_hid.data(), 8u);
+	for (auto& host : custom_hosts_) {
+		if (host) host->UpdateInputSnapshot(&abi, sizeof(abi));
+	}
 }
 
 void LinuxAppCoreSlotSession::ArmInputChords(bool armed)
@@ -2118,6 +3465,7 @@ bool LinuxAppCoreSlotSession::StepUsbInput()
 		case PendingEvent::Kind::gamepad:
 			if (ev.pad_index < snapshot_.pad_buttons.size()) {
 				snapshot_.pad_buttons[ev.pad_index] = ev.buttons;
+				if (ev.has_axes) snapshot_.pad_axes[ev.pad_index] = ev.axes;
 				if (ev.pad_index + 1u > snapshot_.pad_count) {
 					snapshot_.pad_count = ev.pad_index + 1u;
 				}
@@ -2131,6 +3479,7 @@ bool LinuxAppCoreSlotSession::StepUsbInput()
 		++snapshot_.seq;
 	}
 	pending_events_.clear();
+	PublishInputSnapshotLocked();
 	return true;
 }
 
