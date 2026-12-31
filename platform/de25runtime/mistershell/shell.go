@@ -332,7 +332,7 @@ func (d *Driver) startDiscWorker() {
 			case d.psx != nil:
 				err = d.psx.poll(discCtx, d, deadline)
 			case d.pcecd != nil:
-				err = d.pcecd.pollLocked(discCtx, d, uint64(now.UnixMilli()), deadline)
+				_, err = d.sdServe(discCtx, d.wide, d.pcecd, deadline)
 			default:
 				d.mu.Unlock()
 				return

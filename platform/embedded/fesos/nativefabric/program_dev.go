@@ -1114,7 +1114,13 @@ func (t controllableProgramTarget) loadStreamedPceCdDisc(ctx context.Context, si
 		}
 		return t.Status(), apiErrorFromStore(err, protocol.DiskImageStorageFullMessage)
 	}
-	bios, disc, err := mistershell.OpenPceCdRaw(ctx, ra, closer, size, binding.BaseMediaID)
+	var bios []byte
+	var disc *mistershell.PceCd
+	if strings.EqualFold(binding.Extension, "iso") {
+		bios, disc, err = mistershell.OpenPceCdIso(ctx, ra, closer, size, binding.BaseMediaID)
+	} else {
+		bios, disc, err = mistershell.OpenPceCdRaw(ctx, ra, closer, size, binding.BaseMediaID)
+	}
 	if err != nil {
 		if binding.Staged && errors.Is(err, computer.ErrArgument) {
 			if st, unl, sErr := t.lockLibraryStore(); sErr == nil {
