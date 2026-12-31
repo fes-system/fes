@@ -124,8 +124,10 @@ module fes_sst1_dma (
     wire upper = returning ? put[0] : second;
     wire [3:0] read_slot = state == SEND ? get[5:2] : slot;
     wire [127:0] halves [2];
+    // Only SEND and an IDLE hit consume the array. They cannot coincide
+    // with a fill. Requiring old data here would synthesize 4096 flops.
     for (genvar n=0; n<2; n++) begin : g_half
-        (* ramstyle = "MLAB" *) logic [127:0] buffer [16];
+        (* ramstyle = "MLAB, no_rw_check" *) logic [127:0] buffer [16];
         always_ff @(posedge clk)
             if ((returning || save) && upper == n[0]) buffer[fill_slot] <= win_readdata;
         assign halves[n] = buffer[read_slot];
@@ -225,6 +227,7 @@ module fes_sst1_dma (
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin
         if (receiving) assert (lines_left >= 1 && lines_left <= 4);
+        if (valid || hit) assert (!returning && !save);
         if (save) assert (fetch_line[19:7] == address[24:12] - grant_base[24:12]);
         if (hit) assert (!owned && !receiving && !returning && !bad_line);
         if (state == CPU_OFFER)
