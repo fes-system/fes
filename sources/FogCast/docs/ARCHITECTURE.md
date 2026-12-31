@@ -927,7 +927,7 @@ the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
 defaults. A core with NVRAM receives its saved bytes after those defaults.
 
-The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2` and `mister.jts16b`)
+The JTFRAME ports (`mister.jtcps1`, `mister.jtcps15`, `mister.jtcps2`, `mister.jts16`, `mister.jts16b` and `mister.jts18`)
 can receive ROM index 0 over file I/O even when their MRA requests the MiSTer
 DDR staging address `0x30000000`. FogCast verifies the selected core against
 the MRA and requires a nonempty index 0 ROM. It prefers a CRC match across
@@ -6250,6 +6250,19 @@ upload budget. Existing live insertion/ejection keeps the running machine intact
 Launch confirmation checks both ROM/parts identities and the ready persistent
 disk's game/base binding; an initial disk is a startup input, not an immutable
 identity imposed on later live media changes.
+
+## C64 Field Notes shelf
+
+A C64 package with `fes.media.c64-disk-write` exposes a 35-track disk
+shelf. When the verified `field-notes-64` catalog disk is installed,
+Tenfoot offers a new notebook in addition to a blank disk. The shelf service
+checks the selected package and the signed template's disk layout, copies it
+into a fresh library media object with its own label and disk ID, and leaves
+the template unchanged. Import happens only after kit compatibility checks.
+Starting the resulting library entry launches the C64 with that personal disk;
+normal saved-media handling keeps changes for that entry. A notebook disk is
+not a C64 boot ROM, so setup still requires an available ROM unless the kit
+already holds one.
 
 ## ROM-bearing package inspection
 

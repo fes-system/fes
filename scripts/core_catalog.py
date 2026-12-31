@@ -29,7 +29,10 @@ def emit_system(system):
     return system
 
 
-def publish(root, metadata, prepared, output, *, board=recipes.DEFAULT_BOARD):
+def publish(root, metadata, prepared, output, *, board=recipes.DEFAULT_BOARD, native_pins=None):
+    native_pins = native_pins or {}
+    if native_pins.keys() - prepared.keys():
+        raise ValueError("native pin lacks prepared package")
     root, output = Path(root).resolve(), Path(output).absolute()
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
@@ -47,7 +50,8 @@ def publish(root, metadata, prepared, output, *, board=recipes.DEFAULT_BOARD):
             raise ValueError('invalid or duplicate core metadata')
         if row['core_id'] == 'fes.menu':
             raise ValueError('idle menu firmware is not a playable catalog core')
-        recipes.recipe_for(row['core_id'])
+        if row['core_id'] not in native_pins:
+            recipes.recipe_for(row['core_id'])
         if (not isinstance(row['label'], str) or not row['label'].strip() or len(row['label']) > 128
                 or any(ord(c) < 32 for c in row['label'])
                 or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', row['system'])
@@ -64,10 +68,12 @@ def publish(root, metadata, prepared, output, *, board=recipes.DEFAULT_BOARD):
             entry = dict(row)
             entry['system'] = emit_system(row['system'])
             if row['core_id'] in prepared:
-                recipes.recipe_for(row["core_id"], board=board)
+                native = native_pins.get(row["core_id"])
+                if native is None:
+                    recipes.recipe_for(row["core_id"], board=board)
                 receipt = Path(prepared[row['core_id']])
                 provenance = {}
-                arguments = candidate_arguments(receipt, provenance, board=board)
+                arguments = candidate_arguments(receipt, provenance, board=board, native=native)
                 if provenance['core_id'] != row['core_id']:
                     raise ValueError('candidate core differs from catalog')
                 archive = Path(arguments[arguments.index('--archive') + 1])
@@ -123,6 +129,22 @@ print(json.dumps(dict(core_id=x.fields['core']['id'],package_id=x.package_id,man
         return result
     finally:
         shutil.rmtree(staging)
+
+
+def publish_release(root, prepared, output, *, board):
+    """Use the same catalog for farm admission and export of a verified set."""
+    metadata = root / 'config/core-library.toml'
+    pins = {}
+    if board == 'de10-nano' and set(prepared) == {'fes.zx81'}:
+        # The development release has its own metadata. The family recipe
+        # lives in the assembled tree, so validate against the qualified pin.
+        metadata = root / 'config/de10-zx81-release.toml'
+        qualification = prepared['fes.zx81'].with_name('qualification.json')
+        pin = json.loads(qualification.read_bytes())['request'].get('native')
+        if not isinstance(pin, dict) or pin.get('repo') != 'https://github.com/fes-system/fes-zx81':
+            raise ValueError('ZX81 release requires its qualified native pin')
+        pins['fes.zx81'] = pin
+    return publish(root, metadata, prepared, output, board=board, native_pins=pins)
 
 
 def main(argv=None):

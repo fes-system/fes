@@ -746,6 +746,16 @@ blocks when blank. The original image stays unchanged. Each game keeps
 its own modifications on the target, tied to the exact original image.
 The 1541 is device 8, media unit 0.
 
+When [Field Notes 64](../../../docs/bundled-firmware.md#field-notes-64)
+is installed, **Your disks** also offers **New Field Notes 64 notebook**.
+Choose **Make the notebook**, then **Start the computer with this disk**.
+Press Shift+Escape at READY.
+Press 1 to edit a line, Return to finish it, W then 1 to write the first
+page, and R then 1 to read it. Each notebook has eight slots. New copies
+get their own titles and saved changes. The starter disk stays unchanged.
+
+To try a short program on a blank disk, enter
+
     10 PRINT "SAVED ON DISK"
     SAVE"HELLO",8
     NEW
@@ -933,6 +943,8 @@ from before the shelf, tenfoot says the host needs updating.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json shelf fes.atari-st
+fogcast --api http://127.0.0.1:8787 --json shelf-new fes.c64 "Field notes" PACKAGE_ID field-notes-64
+fogcast --api http://127.0.0.1:8787 --json shelf-new fes.c64 "BASIC work" PACKAGE_ID blank
 fogcast --api http://127.0.0.1:8787 --json shelf-new fes.atari-st "Work disk 2" PACKAGE_ID
 fogcast --api http://127.0.0.1:8787 --json shelf-new fes.atari-st "Side A" PACKAGE_ID 80 1 9
 fogcast --api http://127.0.0.1:8787 --json shelf-new fes.pcxt-dos "FreeDOS boot disk" PACKAGE_ID freedos
@@ -1116,8 +1128,8 @@ their `.mra` files ([the list](../catalog/arcademra/README.md)). Keep the MAME
 set's own file name, such as `arkanoid.zip`. Any other game needs its `.mra`
 in the library.
 
-For the experimental JTFRAME CPS-1, CPS-1.5, CPS-2 and Sega System 16B ports,
-an MRA of your own must name `jtcps1`, `jtcps15`, `jtcps2` or `jts16b` respectively. Keep the original MRA,
+For the experimental JTFRAME CPS-1, CPS-1.5, CPS-2 and Sega System 16A, 16B and 18 ports,
+an MRA of your own must name `jtcps1`, `jtcps15`, `jtcps2`, `jts16`, `jts16b` or `jts18` respectively. Keep the original MRA,
 including its MiSTer staging address. FogCast assembles it into a file
 transfer for the kit. Include any additional local zip the MRA names,
 such as `qsound.zip`, which every CPS-1.5 and CPS-2 game needs: anywhere

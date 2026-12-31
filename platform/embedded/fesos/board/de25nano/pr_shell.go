@@ -39,8 +39,10 @@ const (
 	prShellPc386VramBytes      = uint64(256 << 10)
 	prShellPc386MpuCtlOffset   = uint64(cg.FesPc386Mpu401WindowOffset)
 	prShellPc386MpuCtlBytes    = uint64(cg.FesPc386Mpu401ControlBytes)
-	prShellPc386NetCtlOffset   = uint64(cg.FesPc386NetWindowOffset)
-	prShellPc386NetCtlBytes    = uint64(cg.FesPc386NetControlBytes)
+	prShellPc386NetCtlOffset    = uint64(cg.FesPc386NetWindowOffset)
+	prShellPc386NetCtlBytes     = uint64(cg.FesPc386NetControlBytes)
+	prShellPc386SerialCtlOffset = uint64(cg.FesPc386SerialWindowOffset)
+	prShellPc386SerialCtlBytes  = uint64(cg.FesPc386SerialControlBytes)
 	prShellZeroChunkBytes      = uint64(4 << 20)
 	prShellDefaultWinBase      = uint64(0xa0000000)
 	prShellDefaultWinSpan      = uint64(256 << 20)
@@ -448,6 +450,7 @@ func (b *PRShellHPSWindowBackend) ZeroPc386GuestMemory(ctx context.Context) erro
 		{prShellPc386VramOffset, prShellPc386VramBytes},
 		{prShellPc386MpuCtlOffset, prShellPc386MpuCtlBytes},
 		{prShellPc386NetCtlOffset, prShellPc386NetCtlBytes},
+		{prShellPc386SerialCtlOffset, prShellPc386SerialCtlBytes},
 	}
 	for _, r := range regions {
 		for at := uint64(0); at < r.bytes; at += prShellZeroChunkBytes {

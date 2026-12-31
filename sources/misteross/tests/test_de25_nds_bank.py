@@ -64,6 +64,7 @@ def pcm_reports(directory, bits):
 
 
 def fixture(directory, retimed=False, size_loads=None):
+    (directory / "mode-copies.tsv").write_text("")
     edges, paths = [], []
 
     def path(role, source, target, clock, reset=False):
@@ -159,7 +160,7 @@ class BankTests(unittest.TestCase):
 lassign $argv query project
 set quartus(args) [list $project $project]
 foreach name {load_package project_open create_timing_netlist update_timing_netlist
-              set_operating_conditions delete_timing_netlist project_close} {
+              set_operating_conditions delete_timing_netlist project_close read_atom_netlist get_atom_nodes} {
     proc $name args {}
 }
 proc read_sdc {} {uplevel 1 {set pins(board) keep; set clear_pins(board) keep}}
@@ -243,6 +244,21 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
         for missing in actual:
             with self.subTest(missing=missing), self.assertRaisesRegex(BuildError, 'missing numerical'):
                 bank.require_timing(actual - {missing})
+
+    def test_numbered_mode_copy_requires_its_fitted_clock_and_data(self):
+        node = bank.MODE_LATCH + '~DUPLICATE_Duplicate_11'
+        drc = ('; TMC-20602 - Endpoint tension ; Low ; 1 ; 0 ; tags ;\n'
+               'Status: Failed\n; TMC-20602 - Endpoint tension ;\n'
+               f'; Register Name ; Waived ;\n; {node} ; ;\n')
+        path = self.reports / 'mode-copies.tsv'
+        valid = f'{node}\tD\t{bank.MODE_LATCH}~DUPLICATE.comb\n{node}\tCLK\tpll_inst|iopll_0|tennm_ph2_iopll\n'
+        path.write_text(valid)
+        self.assertEqual(bank.mode_copies(drc, self.reports), [node])
+        for pins in ('', valid.replace('~DUPLICATE.comb', '~.comb'), valid.replace('pll_inst', 'wrong_pll'),
+                     valid + valid.splitlines(True)[0], valid + f'{node}\tSCLR\tunexpected\n'):
+            path.write_text(pins)
+            with self.subTest(pins=pins), self.assertRaises(BuildError):
+                bank.mode_copies(drc, self.reports)
 
     def test_scanner_row_stays_outside_the_bank_review(self):
         result = bank.review(self.fit, self.reports)
@@ -520,6 +536,49 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             report.write_text(files[report].replace(line, changed))
             with self.subTest(line=changed), self.assertRaises(BuildError):
                 bank.review_reports(self.reports)
+
+    def test_avalon_enable_fanout_requires_the_whole_reviewed_mapping(self):
+        path = self.reports / 'topology.tsv'
+        data = bank.PORT_BRIDGE + 'wr_reg_writedata'
+        rows = [line for line in path.read_text().splitlines()
+                if not line.startswith(f'out\t{bank.PORT}[1]\t{data}')]
+        def source(bit):
+            return f'{data}[{bit}]~ENA_dff'
+        rows.append(f'out\t{bank.PORT}[1]\t{data}[29]')
+        for bit, (lanes, copies) in bank.PORT_ENABLE_GROUPS.items():
+            rows.append(f'out\t{bank.PORT}[1]\t{source(bit)}')
+            for n in bank.enable_consumers(bit, lanes, copies):
+                rows.append(f'enable\t{source(bit)}\t{n}')
+        original = '\n'.join(rows) + '\n'
+        path.write_text(original)
+        bank.topology(self.reports)
+        for old, new in (('[29]', '[28]'), ('[6]~ENA_dff', '[7]~ENA_dff'),
+                         ('cmd_writedata[23]~DUPLICATE', 'cmd_writedata[24]~DUPLICATE'),
+                         ('X73_Y48', 'X74_Y48')):
+            path.write_text(original.replace(old, new))
+            with self.subTest(old=old), self.assertRaises(BuildError):
+                bank.topology(self.reports)
+
+    def test_split_enable_mapping_keeps_twenty_direct_reset_loads(self):
+        path = self.reports / 'topology.tsv'
+        data = bank.PORT_BRIDGE + 'wr_reg_writedata'
+        rows = [line for line in path.read_text().splitlines()
+                if not line.startswith(f'out\t{bank.PORT}[1]\t{data}')]
+        direct = (0, 1, 2, 3, 4, 6, 9, 10, 12, 13, 14, 15, 17, 20, 21, 23, 24, 25, 28, 30)
+        rows.extend(f'out\t{bank.PORT}[1]\t{data}[{bit}]' for bit in direct)
+        for bit, (lanes, copies) in bank.PORT_SPLIT_ENABLE_GROUPS.items():
+            src = f'{data}[{bit}]~ENA_dff'
+            rows.append(f'out\t{bank.PORT}[1]\t{src}')
+            rows.extend(f'enable\t{src}\t{n}' for n in bank.enable_consumers(bit, lanes, copies))
+        original = '\n'.join(rows) + '\n'
+        path.write_text(original)
+        bank.topology(self.reports)
+        for old, new in (('wr_reg_writedata[21]\n', 'wr_reg_writedata[22]\n'),
+                         ('cmd_writedata[29]~DUPLICATE', 'cmd_writedata[30]~DUPLICATE'),
+                         ('wr_reg_writedata[31]~.comb', 'wr_reg_writedata[30]~.comb')):
+            path.write_text(original.replace(old, new))
+            with self.subTest(old=old), self.assertRaises(BuildError):
+                bank.topology(self.reports)
 
     def test_require_timed_representatives_and_correct_release_types(self):
         report = self.reports / 'paths.tsv'

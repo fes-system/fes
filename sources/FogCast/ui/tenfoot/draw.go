@@ -293,7 +293,7 @@ func drawTintedLabel(dev gfx.Device, labels map[string]gpuTexture, used map[stri
 		face := labelFace(sizePx)
 		display := ""
 		if face != nil {
-			display = fitLabel(face, text, maxW)
+			display = gfx.FitFace(face, text, maxW)
 		}
 		if ok && tex.labelDisplay == display {
 			labelMu.Unlock()

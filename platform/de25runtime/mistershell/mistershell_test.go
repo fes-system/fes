@@ -45,6 +45,7 @@ type fakeShellIO struct {
 	gpo     uint32
 	gpi     uint32
 	status  uint32
+	aspect  uint32
 	fault   uint32
 	uart    []uint32
 
@@ -56,6 +57,7 @@ type fakeShellIO struct {
 
 	userCmds   [][]uint16
 	fileCmds   [][]uint16
+	osdCmds    [][]uint16
 	failChunk  int
 	chunkCount int
 	joyWord    uint32
@@ -119,6 +121,8 @@ func (f *fakeShellIO) Read32(offset uint32) (uint32, error) {
 		return f.gpi, nil
 	case g.FesMisterShellStatusOffset:
 		return f.status, nil
+	case g.FesMisterShellAspectOffset:
+		return f.aspect, nil
 	case g.FesMisterShellFaultOffset:
 		return f.fault, nil
 	case g.FesMisterShellReplyOffset:
@@ -219,6 +223,8 @@ func (f *fakeShellIO) writeGpoLocked(value uint32) error {
 		target = "user"
 	} else if value&g.FesMisterShellGpFileSelectMask != 0 {
 		target = "file"
+	} else if value&g.FesMisterShellGpOsdSelectMask != 0 {
+		target = "osd"
 	}
 	if target == "" {
 		if f.activeTarget != "" && len(f.curCmd) > 0 {
@@ -228,6 +234,9 @@ func (f *fakeShellIO) writeGpoLocked(value uint32) error {
 				if cp[0] == 0x02 && len(cp) >= 3 {
 					f.joyWord = uint32(cp[1]) | (uint32(cp[2]) << 16)
 				}
+			} else if f.activeTarget == "osd" {
+				cp := append([]uint16(nil), f.curCmd...)
+				f.osdCmds = append(f.osdCmds, cp)
 			} else {
 				cp := append([]uint16(nil), f.curCmd...)
 				f.fileCmds = append(f.fileCmds, cp)

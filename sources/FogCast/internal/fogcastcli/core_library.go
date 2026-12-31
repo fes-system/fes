@@ -231,20 +231,20 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 	case "shelf":
 		method, path = http.MethodGet, "/api/v1/library/disk-shelves/"+url.PathEscape(args[1])
 	case "shelf-new":
-		// C64 disks are always blank. ST takes an optional geometry
-		// and PC/XT takes a choice of blank or FreeDOS.
+		// ST takes an optional geometry. A C64 or PC/XT disk can also
+		// copy that computer's starter disk.
 		disk := map[string]any{"title": args[2], "package_id": args[3]}
 		switch len(args) {
 		case 5:
-			if args[4] != "blank" && args[4] != "freedos" {
-				return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "a new disk holds blank or freedos"}, exit: 1}
+			if args[4] != "blank" && args[4] != "freedos" && args[4] != protocol.FieldNotes64 {
+				return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "choose blank, field-notes-64 or freedos"}, exit: 1}
 			}
 			disk["contents"] = args[4]
 		case 7:
 			for i, field := range []string{"tracks", "heads", "sectors"} {
 				count, err := strconv.Atoi(args[4+i])
 				if err != nil || count < 1 {
-					return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "new shelf disk is core ID, title, package ID, then tracks heads sectors or blank|freedos"}, exit: 1}
+					return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "new shelf disk is core ID, title, package ID, then tracks heads sectors or blank|field-notes-64|freedos"}, exit: 1}
 				}
 				disk[field] = count
 			}

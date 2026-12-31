@@ -42,7 +42,7 @@ from two places:
 | `fes-<family>` | One native core family each ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | `<Core>_MiSTer` | One MiSTer port each, forked from the original core ([ADR 0011](adr/0011-mister-ports-as-forks.md)) |
 | [fes-pce](https://github.com/fes-system/fes-pce) | Original GPL-2.0-or-later PC Engine components and a DE25 port on the `fes` branch |
-| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for Capcom CPS-1, CPS-1.5, CPS-2 and Sega System 16B |
+| [jtcores](https://github.com/fes-system/jtcores) | Shared JTFRAME fork for Capcom CPS and Sega arcade boards |
 | [website](https://github.com/fes-system/website) | fes-system.org |
 
 The move out of fes is under way, not finished:
@@ -174,14 +174,17 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-DE25 Linux lists four experimental JTFRAME ports by default once their
-packages qualify for nightly. CPS-1, CPS-1.5, CPS-2 and Sega System 16B
-share one source revision. Each has a separate package.
+DE25 Linux supports separate JTFRAME packages for CPS-1, CPS-1.5,
+CPS-2 and Sega System 16B. FogCast also recognises System 16A and 18
+games. The distribution pins and nightly qualification determine when
+the new packages appear in the catalog.
 
-Use your own arcade ROM sets and the matching JTCPS1, JTCPS15, JTCPS2
-or JTS16B MRA files. CPS-1.5 and CPS-2 also need the QSound data named
-by the MRA. On System 16B the optional **Board status** setting shows
-startup progress and memory checks on the native video output.
+Use your own arcade ROM sets. FogCast can launch the built-in sets by
+zip alone. For other sets supply the matching JTCPS1, JTCPS15, JTCPS2,
+JTS16, JTS16B or JTS18 MRA. JTS16 names System 16A. CPS-1.5 and CPS-2
+also need the QSound data named by the MRA. On System 16A and 16B
+the optional **Board status** setting shows startup progress and memory
+checks on the native video output.
 [FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
 tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 

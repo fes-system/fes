@@ -68,6 +68,16 @@ mister = { coleco_bios = "ColecoVision/colecovision.rom" }
 
 # Jotego publishes the game descriptions in jtbin separately from jtcores.
 # The sets and QSound data come only from the host's private library.
+[cores."mister.jts16"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/fantzone.zip", to = "mame/fantzone.zip" }]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Fantasy Zone (Rev A, World, S16A) [No Protection].mra", sha256 = "b074ea7e81a839811e827bccb240b8404ea28e42565e508f8a25ff0fea1ec279" }
+
+[cores."mister.jts18"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/shdancer.zip", to = "mame/shdancer.zip" }]
+mra = { repo = "jotego/jtbin", commit = "10b69546634496e5f1c06cccf5e080f87ba021eb", path = "mra/Shadow Dancer (World).mra", sha256 = "95e15fffe6f337661955e3b197d3d2be714ccb76457c6e8ea7bf5a8ed2cf61cc" }
+
 [cores."mister.jts16b"]
 system = "arcade"
 files = [{ from = "Arcade/MAME/0.256/roms/goldnaxe.zip", to = "mame/goldnaxe.zip" }]

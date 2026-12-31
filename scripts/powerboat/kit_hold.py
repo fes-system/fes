@@ -16,6 +16,9 @@ someone else owns needs --force. `--unchanged` is only accepted when the kit was
 FREE before the hold; it re-issues that FREE heading. Otherwise verify the kit's
 baseline and pass the evidence with --verified. A write takes the kit's ledger
 locks without waiting and refuses if any kit lock is held by a running job.
+
+While a held joined kit is silent, no new kit joins the pool, because it may be
+the same board after a clean install: see kit_join.py.
 """
 from __future__ import annotations
 

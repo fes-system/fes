@@ -121,10 +121,14 @@ local function report_jobs()
   end
 end
 
+-- The cores a filter keeps, by filter, for one snapshot: every draw asks.
+local filtered = {}
+
 local function current_items()
   local tab = TABS[tab_i].id
   if tab == "cores" then
     local f = CORE_FILTERS[filter_i].id
+    if filtered[f] then return filtered[f] end
     local out = {}
     for _, c in ipairs(snap.cores or {}) do
       local keep = false
@@ -139,6 +143,7 @@ local function current_items()
       end
       if keep then out[#out + 1] = c end
     end
+    filtered[f] = out
     return out
   elseif tab == "rooms" then
     return snap.rooms or {}
@@ -163,8 +168,11 @@ end
 
 -- Get More draws its own status and button legend (destination_panel =
 -- "none") and publishes no destination, so Confirm and Y reach the room.
+-- Every change of the games-found window ends here too: while it is open, it
+-- is a menu of the room's own, so Back closes it and not the page.
 local function publish_destination()
   destination.clear()
+  room.modal(onboarding ~= nil)
 end
 
 local process_ready_queue
@@ -240,7 +248,7 @@ local function refresh(force)
     end
     load_err = nil
     snap = res or { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
-    shown_rows, shown_details = {}, {}
+    shown_rows, shown_details, filtered = {}, {}, {}
     untested = {}
     for _, s in ipairs(snap.sources or {}) do
       if s.channel == "experimental" then untested[s.id] = "Experimental  ·  " end
@@ -849,6 +857,10 @@ local function ready(g, tab, items, last, rw, dw, ph)
   return serial == first
 end
 
+local function draw_status(g, status, y)
+  retro.text(g, retro.fit(g, status, g.w - 16), 8, y, { color = th().text, on = "background" })
+end
+
 -- Whether a picture of the list has been drawn.
 local opened = false
 
@@ -922,7 +934,7 @@ function draw()
   local status = status_msg
   if status == "" and (opening or loading) then status = "Checking the catalog…" end
   if status ~= "" then
-    retro.text(g, retro.fit(g, status, g.w - 16), 8, bottom + 1, { color = t.text, on = "background" })
+    gfx.segment("status|" .. status, draw_status, g, status, bottom + 1)
   end
   local keys = legend(tab, items[selected_i])
   gfx.segment("footer|" .. keys, retro.footer, g, keys)

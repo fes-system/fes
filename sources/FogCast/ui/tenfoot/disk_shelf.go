@@ -17,11 +17,14 @@ import (
 // the C64's, Atari ST's or PC/XT's. The picker shows one level at a time: the
 // shelf, one disk's actions, a confirmation, or the new-disk form.
 type diskShelfState struct {
-	CoreID    string
-	PackageID string
-	Loaded    bool
-	CanMake   bool
-	Sizes     []diskShelfSize
+	CoreID       string
+	PackageID    string
+	Loaded       bool
+	CanMake      bool
+	HasNotes     bool
+	NewNotebook  bool
+	OpenNotebook string // ID of the new personal copy to select after a successful refresh
+	Sizes        []diskShelfSize
 	// Contents are what a new disk can hold, the first the default: a
 	// PC/XT disk can start FreeDOS when the host has it, or be blank.
 	Contents    []diskShelfContents
@@ -122,12 +125,13 @@ func (a *App) openDiskShelfLocked(action rooms.Action) {
 func (a *App) loadDiskShelfLocked(during, after string) {
 	s := &a.coreLibrary
 	core, pkg := s.Shelf.CoreID, s.Shelf.PackageID
+	open := s.Shelf.OpenNotebook
 	s.Shelf = diskShelfState{CoreID: core, PackageID: pkg}
 	s.Index = 0
 	s.Status = during
 	var shelf hostclient.DiskShelf
 	var caps protocol.CoreMediaCapabilities
-	freeDOS := false
+	freeDOS, notes := false, false
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
 		var err error
 		if shelf, err = a.client.DiskShelf(ctx, core); err != nil {
@@ -136,11 +140,12 @@ func (a *App) loadDiskShelfLocked(during, after string) {
 		if caps, err = a.client.PackageMediaCapabilities(ctx, pkg); err != nil {
 			return diskShelfError(err)
 		}
-		if shelf.Drive == hostclient.ShelfDrivePcxt {
-			// A host that can't say has no FreeDOS disk to copy.
+		if shelf.Drive == hostclient.ShelfDrivePcxt || shelf.Drive == hostclient.ShelfDriveC64 {
+			// Keep blank disks available even if the starter disk is missing.
 			if disks, err := a.client.BundledDisks(ctx); err == nil {
 				for _, d := range disks {
 					freeDOS = freeDOS || d.CoreID == core
+					notes = notes || d.CoreID == core && d.IsFieldNotes64()
 				}
 			}
 		}
@@ -154,6 +159,7 @@ func (a *App) loadDiskShelfLocked(during, after string) {
 			}
 			if shelf.Drive == hostclient.ShelfDriveC64 {
 				s.Shelf.Sizes = []diskShelfSize{c64ShelfSize}
+				s.Shelf.HasNotes = notes
 			} else if shelf.Drive == hostclient.ShelfDrivePcxt {
 				s.Shelf.Sizes = []diskShelfSize{pcxtShelfSize}
 				if freeDOS {
@@ -170,11 +176,25 @@ func (a *App) loadDiskShelfLocked(during, after string) {
 			s.Shelf.CanMake = len(s.Shelf.Sizes) > 0
 			break
 		}
+		// Offer Start on the refreshed personal copy. Never start a session
+		// on creation, or select a different disk with the same title.
+		if open != "" {
+			for i := range shelf.Disks {
+				d := shelf.Disks[i]
+				if d.GameID == open && d.PackageID == pkg && d.Made && !d.InDrive && d.Kept == hostclient.ShelfKeptNone {
+					s.Shelf.Disk = &d
+					s.Status = "At READY, press Shift+Escape. Use W to write a page and R to read one."
+					return
+				}
+			}
+		}
 		switch {
 		case after != "":
 			s.Status = after
 		case !shelf.KeptKnown:
 			s.Status = "Can't check for saved changes right now, so only disks made here are listed."
+		case len(shelf.Disks) == 0 && s.Shelf.HasNotes:
+			s.Status = "Make a blank disk for your programs or a notebook with eight pages."
 		case len(shelf.Disks) == 0 && shelf.Drive == hostclient.ShelfDrivePcxt:
 			s.Status = "A new disk can start FreeDOS, or be blank for your files. The files in your games folder are never changed."
 		case len(shelf.Disks) == 0:
@@ -185,10 +205,17 @@ func (a *App) loadDiskShelfLocked(during, after string) {
 	})
 }
 
+func shelfDriveName(d hostclient.ShelfDisk) string {
+	if d.Size == protocol.C64DiskBytes {
+		return "drive 8"
+	}
+	return "drive A"
+}
+
 func diskShelfDiskLine(d hostclient.ShelfDisk) string {
 	parts := []string{d.Title, diskShelfSizeLabel(d.Size)}
 	if d.InDrive {
-		parts = append(parts, "In drive A")
+		parts = append(parts, "In "+shelfDriveName(d))
 	}
 	switch d.Kept {
 	case hostclient.ShelfKeptChanges:
@@ -218,6 +245,9 @@ func (a *App) diskShelfRowsLocked() []FirmwarePickerRow {
 		name := st.NewName
 		if name == "" {
 			name = "choose a name"
+		}
+		if st.NewNotebook {
+			return []FirmwarePickerRow{row("Name · "+name, "shelf-name"), row("Make the notebook", "shelf-make")}
 		}
 		rows := []FirmwarePickerRow{row("Name · "+name, "shelf-name"), row("Size · "+size, "shelf-size")}
 		if len(st.Contents) > 0 {
@@ -254,7 +284,11 @@ func (a *App) diskShelfRowsLocked() []FirmwarePickerRow {
 	}
 	var rows []FirmwarePickerRow
 	if st.CanMake {
-		rows = append(rows, row("New disk…", "shelf-new"))
+		if st.HasNotes {
+			rows = append(rows, row("New Field Notes 64 notebook…", "shelf-notebook"), row("New blank disk…", "shelf-new"))
+		} else {
+			rows = append(rows, row("New disk…", "shelf-new"))
+		}
 	}
 	for _, d := range st.Shelf.Disks {
 		rows = append(rows, row(diskShelfDiskLine(d), "shelf-disk:"+d.GameID))
@@ -265,6 +299,8 @@ func (a *App) diskShelfRowsLocked() []FirmwarePickerRow {
 func (a *App) diskShelfTitleLocked() string {
 	st := &a.coreLibrary.Shelf
 	switch {
+	case st.New && st.NewNotebook:
+		return "Field Notes 64"
 	case st.New:
 		return "New disk"
 	case st.Disk != nil && st.Confirm == "revert":
@@ -306,6 +342,20 @@ func (a *App) askDiskShelfNameLocked(purpose, start string) {
 	a.settingsOSKField.OSK.Reset()
 }
 
+// notebookName suggests a fresh title. The host checks it again against
+// the full library, including any title outside the shelf.
+func notebookName(disks []hostclient.ShelfDisk) string {
+	used := make(map[string]bool, len(disks))
+	for _, disk := range disks {
+		used[strings.ToLower(disk.Title)] = true
+	}
+	name := "Field Notes 64"
+	for n := 2; used[strings.ToLower(name)]; n++ {
+		name = fmt.Sprintf("Field Notes 64 %d", n)
+	}
+	return name
+}
+
 func (a *App) handleDiskShelfLocked(row FirmwarePickerRow) {
 	s := &a.coreLibrary
 	st := &s.Shelf
@@ -321,11 +371,19 @@ func (a *App) handleDiskShelfLocked(row FirmwarePickerRow) {
 		return
 	}
 	switch row.Kind {
-	case "shelf-new":
+	case "shelf-new", "shelf-notebook":
 		st.New, st.NewName, st.NewSize, st.NewContents = true, "", 0, 0
+		st.NewNotebook = row.Kind == "shelf-notebook" && st.HasNotes
 		s.Index = 0
 		s.Status = "Name the disk and choose its size."
-		if len(st.Contents) > 0 {
+		switch {
+		case st.NewNotebook:
+			st.NewName = notebookName(st.Shelf.Disks)
+			s.Index = 1
+			s.Status = "A fresh copy of the BASIC notebook. Start the disk and press Shift+Escape at READY."
+		case st.Shelf.Drive == hostclient.ShelfDriveC64:
+			s.Status = "Name your blank 35-track disk."
+		case len(st.Contents) > 0:
 			s.Status = "Name the disk and choose what it holds. A PC/XT disk is 360K."
 		}
 	case "shelf-name":
@@ -386,7 +444,7 @@ func (a *App) handleDiskShelfLocked(row FirmwarePickerRow) {
 func diskShelfDiskStatus(d hostclient.ShelfDisk) string {
 	switch {
 	case d.InDrive:
-		return "This disk is in drive A. Stop the computer to change it."
+		return "This disk is in " + shelfDriveName(d) + ". Stop the computer to change it."
 	case d.Kept == hostclient.ShelfKeptUnknown:
 		return "Can't check this disk's saved changes right now."
 	case d.Made:
@@ -409,17 +467,27 @@ func (a *App) makeDiskShelfDiskLocked() {
 	}
 	core, pkg := st.CoreID, st.PackageID
 	req := hostclient.NewShelfDiskRequest{Drive: st.Shelf.Drive, Title: name, PackageID: pkg, Tracks: size.Tracks, Heads: size.Heads, Sectors: size.Sectors}
-	if len(st.Contents) > 0 {
+	if st.NewNotebook {
+		req.Contents = protocol.FieldNotes64
+	} else if len(st.Contents) > 0 {
 		req.Contents = st.Contents[st.NewContents%len(st.Contents)].Value
 	}
 	s.Status = "Making " + name + "…" + diskShelfSlow
+	var created hostclient.ShelfDisk
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
-		_, err := a.client.NewShelfDisk(ctx, core, req)
+		var err error
+		created, err = a.client.NewShelfDisk(ctx, core, req)
 		if err != nil {
 			return diskShelfError(err)
 		}
 		return nil
-	}, func() { a.diskShelfChangedLocked("Made " + name + ".") })
+	}, func() {
+		done := "Made " + name + "."
+		if req.Contents == protocol.FieldNotes64 {
+			st.OpenNotebook = created.GameID
+		}
+		a.diskShelfChangedLocked(done)
+	})
 }
 
 // submitDiskShelfNameLocked takes the typed name for the pending action.

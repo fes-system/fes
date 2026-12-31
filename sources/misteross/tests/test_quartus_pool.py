@@ -156,21 +156,28 @@ class HostPoolTests(unittest.TestCase):
         self.assertEqual(qt.parse_host_pool(burst_file).slots, qt.LEASE_POOLS["fes-gcp-burst"])
 
     def test_admission_reserves_the_measured_de25_pro_peak(self):
-        self.assertEqual(qt.PEAK_RSS_GIB["pro"], 9)
-        self.assertEqual(qt.peak_rss_gib("pro", "fes-gcp-burst"), 26)
-        self.assertEqual(qt.peak_rss_gib("pro", "powerboat"), 26)
-        self.assertEqual(qt.peak_rss_gib("pro", "chip-30x0-ai-dev"), 9)
-        self.assertEqual(qt.peak_rss_gib("lite", "fes-gcp-burst"), 6)
-        with mock.patch.dict(os.environ, {qt.ALLOW_UNLISTED_ENV: "1"}):
-            self.assertEqual(qt.resolve_pool("one-off-host").peaks["pro"], 9)
+        absent = (self.root / "no-home.toml", self.root / "no-etc.toml")
         gib = 1024 ** 2
         burst = {"host": "fes-gcp-burst", "free": 1, "available_kib": 20 * gib, "reserved_kib": 0}
-        self.assertIn("26 GiB needed", quartus_jobs.not_ready_reason(burst, "pro"))
+        powerboat = {"host": "powerboat", "free": 1, "available_kib": 19 * gib, "reserved_kib": 0}
         chip_ok = {"host": "chip-30x0-ai-dev", "free": 1, "available_kib": 10 * gib, "reserved_kib": 0}
-        self.assertIsNone(quartus_jobs.not_ready_reason(chip_ok, "pro"))
         chip_short = {"host": "chip-30x0-ai-dev", "free": 1, "available_kib": 8 * gib, "reserved_kib": 0}
-        self.assertIn("9 GiB needed", quartus_jobs.not_ready_reason(chip_short, "pro"))
-        # A host file can raise the reservation above the in-repo figure.
+
+        # Default in-repo reservations must not depend on a pool file installed on this machine.
+        with mock.patch.object(qt, "pool_file_candidates", return_value=absent):
+            self.assertEqual(qt.PEAK_RSS_GIB["pro"], 9)
+            self.assertEqual(qt.peak_rss_gib("pro", "fes-gcp-burst"), 26)
+            self.assertEqual(qt.peak_rss_gib("pro", "powerboat"), 26)
+            self.assertEqual(qt.peak_rss_gib("pro", "chip-30x0-ai-dev"), 9)
+            self.assertEqual(qt.peak_rss_gib("lite", "fes-gcp-burst"), 6)
+            with mock.patch.dict(os.environ, {qt.ALLOW_UNLISTED_ENV: "1"}):
+                self.assertEqual(qt.resolve_pool("one-off-host").peaks["pro"], 9)
+            self.assertIn("26 GiB needed", quartus_jobs.not_ready_reason(burst, "pro"))
+            self.assertIn("26 GiB needed", quartus_jobs.not_ready_reason(powerboat, "pro"))
+            self.assertIsNone(quartus_jobs.not_ready_reason(chip_ok, "pro"))
+            self.assertIn("9 GiB needed", quartus_jobs.not_ready_reason(chip_short, "pro"))
+
+        # A host file can override the reservation for the local host without affecting others.
         chosen = self.write("peaks.toml", _pool_text(pro="2", lite="1", peak_pro=27, hostname="fes-gcp-burst"))
         with mock.patch.dict(os.environ, {qt.POOL_FILE_ENV: str(chosen)}), \
                 mock.patch.object(qt.socket, "gethostname", return_value="fes-gcp-burst"):
@@ -178,6 +185,15 @@ class HostPoolTests(unittest.TestCase):
             self.assertEqual(qt.lease_pool("pro")[0], qt.canonical_slot("pro", 1))
             self.assertIn("27 GiB needed", quartus_jobs.not_ready_reason(burst, "pro"))
             self.assertEqual(qt.peak_rss_gib("pro", "powerboat"), 26)
+
+        pb_override = self.write("pb-peaks.toml", _pool_text(pro="2", lite="1", peak_pro=20, hostname="powerboat"))
+        with mock.patch.dict(os.environ, {qt.POOL_FILE_ENV: str(pb_override)}), \
+                mock.patch.object(qt.socket, "gethostname", return_value="powerboat"):
+            self.assertEqual(qt.peak_rss_gib("pro"), 20)
+            self.assertEqual(qt.peak_rss_gib("pro", "powerboat"), 20)
+            self.assertIn("20 GiB needed", quartus_jobs.not_ready_reason(powerboat, "pro"))
+            self.assertEqual(qt.peak_rss_gib("pro", "fes-gcp-burst"), 26)
+            self.assertEqual(qt.peak_rss_gib("pro", "chip-30x0-ai-dev"), 9)
 
 
 class AdmissionBudgetTests(unittest.TestCase):

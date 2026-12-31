@@ -101,6 +101,7 @@ RULES = [
     # Display metadata for the separately published host catalog; it is not
     # embedded in the image, kit software bundle or core package.
     ('config/core-library.toml', 'none', None),
+    ('config/de10-zx81-release.toml', 'none', None),
     # Checked-in development inventory; it is not a deployed image input.
     ('config/hil-go-consumers.json', 'none', None),
     # Python workspace metadata and linter/test tool configuration only.

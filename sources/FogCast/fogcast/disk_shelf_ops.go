@@ -122,7 +122,7 @@ func (s *Service) copyShelfDiskLocked(ctx context.Context, source shelfDisk, tit
 			return ShelfDisk{}, canonicalCoreDataError(err)
 		}
 	}
-	entry, err := s.addShelfDiskLocked(ctx, title, source.entry.PackageID, mediaID)
+	entry, err := s.addShelfDiskLocked(ctx, title, source.entry.PackageID, coreEntryInputs{slots: shelfSlots(mediaID)})
 	if err != nil {
 		return ShelfDisk{}, err
 	}

@@ -447,6 +447,13 @@ regressions are software evidence. The [2026-11-01 shared-lifecycle diagnostic](
 
 ### Nintendo DS image preparation
 
+For DSi cartridges with extended programs, the host reads the extended
+header and resolves each program span into the stopped loader's Bank B
+window. It uploads those spans and the boot records after the card header
+has triggered the RAM clear. The two reset stubs synchronize in the first
+4 MiB, apply the per-CPU bank maps, and enter the normal ARM9/ARM7 entry
+points. Unsupported protected sections fail admission.
+
 The DS simulation and host share the [direct entry image](src/native/de25_nds_image.hpp)
 and [streaming uploader](src/native/de25_nds_stream.hpp). These headers have no
 device or filesystem ownership. The caller supplies an immutable, bounded

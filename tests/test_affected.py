@@ -591,15 +591,15 @@ class AffectedTests(unittest.TestCase):
                 self.assertEqual(set(result['cores']), set(CORES))
 
     def test_catalog_metadata_selects_parent_and_unions_other_changes(self):
-        catalog = 'config/core-library.toml'
-        result = plan([catalog])
-        self.assertEqual({lane for lane, enabled in result['lanes'].items() if enabled},
-                         {'parent'})
-        self.assertEqual(result['cores'], [])
-        mixed = plan([catalog, 'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'])
-        self.assertEqual({lane for lane, enabled in mixed['lanes'].items() if enabled},
-                         {'parent', 'fpga'})
-        self.assertEqual(mixed['cores'], ['pong'])
+        for catalog in ('config/core-library.toml', 'config/de10-zx81-release.toml'):
+            result = plan([catalog])
+            self.assertEqual({lane for lane, enabled in result['lanes'].items() if enabled},
+                             {'parent'})
+            self.assertEqual(result['cores'], [])
+            mixed = plan([catalog, 'sources/misteross/cores/fes-pong/rtl/pixel_pll.v'])
+            self.assertEqual({lane for lane, enabled in mixed['lanes'].items() if enabled},
+                             {'parent', 'fpga'})
+            self.assertEqual(mixed['cores'], ['pong'])
         unknown = plan(['config/core-library-other.toml'])
         self.assertTrue(all(unknown['lanes'].values()))
         self.assertEqual(set(unknown['cores']), set(CORES))

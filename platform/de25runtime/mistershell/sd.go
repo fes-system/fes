@@ -17,7 +17,82 @@ const (
 	uioSdMounted   uint16 = 0x1c // UIO_SET_SDSTAT
 	uioSdInfo      uint16 = 0x1d // UIO_SET_SDINFO
 	sdBufferBytes         = 16384
+
+	// SaveMaximumBytes caps a cartridge battery-RAM (.sav) image on SD slot 0.
+	SaveMaximumBytes = 1 << 20
 )
+
+// SaveImage backs a cartridge's battery RAM on SD slot 0, matching MisterSaveImage
+// in sources/libmister-runtime/src/native/mister_sd.cpp.
+type SaveImage struct {
+	image     []byte
+	writes    int
+	readBytes uint64
+}
+
+// NewSaveImage constructs a SaveImage seeded with a copy of initial bytes (may be empty).
+func NewSaveImage(initial []byte) *SaveImage {
+	var cp []byte
+	if len(initial) > 0 {
+		cp = make([]byte, len(initial))
+		copy(cp, initial)
+	}
+	return &SaveImage{image: cp}
+}
+
+func (s *SaveImage) blockBytes(_ uint, coreBlock int) int { return coreBlock }
+func (s *SaveImage) takesBurst(_ uint) bool               { return false }
+
+func (s *SaveImage) readSD(slot uint, lba uint32, block int, data []byte) error {
+	if slot != 0 {
+		return nil
+	}
+	s.readBytes += uint64(len(data))
+	// Bytes past the current image represent erased battery RAM (0xff).
+	for i := range data {
+		data[i] = 0xff
+	}
+	offset := uint64(lba) * uint64(block)
+	if offset < uint64(len(s.image)) {
+		copy(data, s.image[offset:])
+	}
+	return nil
+}
+
+func (s *SaveImage) writeSD(slot uint, lba uint32, block int, data []byte) error {
+	if slot != 0 {
+		return nil
+	}
+	offset := uint64(lba) * uint64(block)
+	end := offset + uint64(len(data))
+	if end > SaveMaximumBytes {
+		return fmt.Errorf("%w: MiSTer core saves past the largest battery image (%d > %d)", computer.ErrArgument, end, SaveMaximumBytes)
+	}
+	if uint64(len(s.image)) < end {
+		grown := make([]byte, end)
+		copy(grown, s.image)
+		for i := len(s.image); i < len(grown); i++ {
+			grown[i] = 0xff
+		}
+		s.image = grown
+	}
+	copy(s.image[offset:], data)
+	s.writes++
+	return nil
+}
+
+// Image returns a copy of the current battery-RAM image bytes.
+func (s *SaveImage) Image() []byte {
+	out := make([]byte, len(s.image))
+	copy(out, s.image)
+	return out
+}
+
+// Writes returns the number of core writes committed to slot 0.
+func (s *SaveImage) Writes() int { return s.writes }
+
+// ReadBytes returns the total number of bytes read by the core from slot 0.
+func (s *SaveImage) ReadBytes() uint64 { return s.readBytes }
 
 type sdBackend interface {
 	blockBytes(slot uint, coreBlock int) int

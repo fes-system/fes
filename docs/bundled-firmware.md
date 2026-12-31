@@ -184,6 +184,54 @@ No Commodore ROM image is used. Staging does not publish an index.
 [ADR 0014](adr/0014-firmware-from-the-catalog.md) requires reader support
 and Deano's approval before listing the first firmware entries.
 
+### Field Notes 64
+
+On a channel carrying the Field Notes 64 disk, installing either C64
+package also downloads a clean notebook. At **Your disks**, select
+**New Field Notes 64 notebook** and then **Make the notebook**. Choose
+**Start the computer with this disk** and press Shift+Escape at READY.
+You can also enter `LOAD"NOTES",8` and then `RUN`. The C64 still boots to
+BASIC without a disk.
+
+- Press 1 through 8 to edit a line. Each holds 32 characters. Press Return
+  to finish it. Double quotes are reserved for the file format.
+- Press W and choose an unused slot from 1 through 8. Wait for
+  `SAVED FES NOTE 1.` when writing the first page. An occupied slot
+  reports `FILE EXISTS` and keeps the original page.
+- Press C to clear the screen. Press R and the same slot number to read
+  the page. X cancels a slot choice and Q returns to BASIC.
+- To keep your notebook, stop normally and reopen the same library disk
+  on the same kit. To start another one, make a new notebook. Removing or
+  replacing the template leaves personal disks and saved pages alone.
+
+The `field-notes-64` object is a 35-track disk for `fes.c64` with
+`kind = "disk"` and no ROM ID. It needs `fes.media.c64-disk-write`.
+The publisher checks the sealed package for each board. A C64 shelf
+requires writable disk support. A cassette label or a `.tap` extension
+requires `fes.media.c64-tape`. If qualification keeps an older package
+without those interfaces, publishing the new profile fails.
+The [BASIC listing](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/examples/NOTES.bas) and
+[builder](https://github.com/fes-system/fes-c64/blob/main/scripts/c64_basic_media.py) ship under
+GPL-3.0-or-later. The catalog manifest pins both files and the licence
+to the source commit. Build your own media from a checkout of the C64 family with
+Python 3.11 or later. Each command requires a new output file.
+
+```sh
+listing=cores/fes-c64/openrom/examples/NOTES.bas
+python3 scripts/c64_basic_media.py NOTES.d64 "$listing" --label "FIELD NOTES 64"
+python3 scripts/c64_basic_media.py NOTES.prg "$listing"
+python3 scripts/c64_tape.py NOTES.prg NOTES.tap --name NOTES
+```
+
+For the [BASIC Lab menu and editable examples](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/examples/README.md),
+run `python3 scripts/c64_basic_media.py --lab basic-lab.d64`.
+Start the disk with Shift+Escape and press **4** to open the notebook.
+
+The tape carries the BASIC program. Keep a writable disk in drive 8 to
+save pages. Each page is a two-sector SEQ file named `FES NOTE 1` through
+`FES NOTE 8`, with the marker `FESNOTE1` and eight quoted fixed-width
+lines. Reading a page validates it before replacing the text on screen.
+
 ### Starter games
 
 [`scripts/starter_games.py`](../scripts/starter_games.py) stages the
