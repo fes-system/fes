@@ -303,8 +303,8 @@ class KitJoinTest(unittest.TestCase):
             self.assertEqual(record["uart_dev"], str(uart_dev))
             self.assertEqual(record["capabilities"], ["ssh", "serial"])
 
-            # A subsequent daemon refresh preserves the verified serial binding.
-            self.kit.boot = "boot-2"
+            # A subsequent daemon refresh on the same boot preserves the verified serial binding.
+            self.kit.software = "c" * 64
             (self.root / "answer").write_text(self.kit.output())
             kit_join.run({TARGET: "192.0.2.46"})
             refreshed = json.loads(self.record_file.read_text())
@@ -337,6 +337,79 @@ class KitJoinTest(unittest.TestCase):
                     "NETDDEE96", "other-target", kit_join._records(), pool.discover_boards(),
                     usb_serial="TRWJP4P7", uart_dev=str(bad_dev),
                 )
+
+    def test_auto_matches_usb_serial_console_via_nonce_and_clears_on_unplug(self) -> None:
+        by_id = self.root / "by-id"
+        by_id.mkdir()
+        reg_dev = by_id / "usb-TERASIC_DE25-Nano_TRWU8J8G-if02-port0"
+        other_dev = by_id / "usb-TERASIC_DE25-Nano_TRWOTHER-if02-port0"
+        match_dev = by_id / "usb-TERASIC_DE25-Nano_TRWJP4P7-if02-port0"
+        locked_dev = by_id / "usb-TERASIC_DE25-Nano_TRWLOCKD-if02-port0"
+        for dev in (reg_dev, other_dev, match_dev, locked_dev):
+            os.mkfifo(dev)
+        # Register J8G and bind TRWOTHER to another joined kit so neither is probed.
+        (self.root / "status/de25-TRWU8J8G-STATUS.md").write_text("## KIT D25 FREE (baseline verified)\n")
+        (self.root / "baselines/current-restore-de25-NETBBBBBB.json").write_text(json.dumps({
+            "serial": "NETBBBBBB", "target_id": "other-target", "usb_serial": "TRWOTHER",
+            "uart_dev": str(other_dev), "joined": {"mac": "02:00:00:bb:bb:bb"},
+        }))
+        # Route the simulated kssh /dev/ttyS0 write to match_dev only.
+        kssh = self.root / "kssh"
+        kssh.write_text(
+            f"#!/bin/bash\ncd {self.root}\n"
+            f"if [[ \"$2\" == *\"/dev/ttyS0\"* ]]; then [[ -p {match_dev} ]] && exec bash -c \"${{2//\\/dev\\/ttyS0/{match_dev}}}\"; exit 0; fi\n"
+            "case $1 in *.*) [ -e answer ] && exec cat answer; exit 255;; esac\n"
+            "[ -e \"joined/$1\" ] || exit 2\n"
+            f"command=$(printf '%s' \"$2\" | sed 's|/media/fat/fogcast|{self.root}|g; "
+            f"s|/sys/class/net/eth0/address|{self.root}/mac|; s|/run/fogcast|{self.root}/run|g')\n"
+            "exec bash -c \"$command\"\n"
+        )
+        kssh.chmod(0o755)
+        with patch.dict(os.environ, {"DE25_SERIAL_BY_ID_DIR": str(by_id)}):
+            lock_path = self.root / "status/de25-TRWLOCKD-UART.lock"
+            with open(lock_path, "w") as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                # Ensure auto-match skips the locked candidate and binds TRWJP4P7.
+                self.assertIn("joined the pool", self.join())
+            record = json.loads(self.record_file.read_text())
+            self.assertEqual(record["usb_serial"], "TRWJP4P7")
+            self.assertEqual(record["uart_dev"], str(match_dev))
+            self.assertEqual(record["capabilities"], ["ssh", "serial"])
+            picked = self.root / "uart-env.txt"
+            code = f"import os, pathlib; pathlib.Path({str(picked)!r}).write_text(os.environ['DE25_SERIAL'] + '|' + os.environ['DE25_UART_DEV'])"
+            self.assertEqual(self.job(False, code=code, joined_kits=True, needs_serial=True)[0], 0)
+            self.assertEqual(picked.read_text(), f"NET254461|{match_dev}")
+
+            # If TRWJP4P7 disappears, has_serial_console immediately turns False and refresh clears the binding.
+            match_dev.unlink()
+            self.assertFalse(pool.has_serial_console("NET254461"))
+            self.assertIn("refreshed", self.join())
+            cleared = json.loads(self.record_file.read_text())
+            self.assertNotIn("usb_serial", cleared)
+            self.assertNotIn("uart_dev", cleared)
+            self.assertEqual(cleared["capabilities"], ["ssh"])
+
+            # If TRWJP4P7 is reattached and the kit reboots, re-probing binds it again cleanly.
+            os.mkfifo(match_dev)
+            self.kit.boot = "boot-2"
+            self.assertIn("refreshed", self.join())
+            rebound = json.loads(self.record_file.read_text())
+            self.assertEqual(rebound["usb_serial"], "TRWJP4P7")
+            self.assertEqual(rebound["uart_dev"], str(match_dev))
+            self.assertEqual(rebound["capabilities"], ["ssh", "serial"])
+
+    def test_match_serial_console_skips_held_lock(self) -> None:
+        by_id = self.root / "by-id"
+        by_id.mkdir()
+        locked_dev = by_id / "usb-TERASIC_DE25-Nano_TRWLOCKD-if02-port0"
+        os.mkfifo(locked_dev)
+        lock_path = self.root / "status/de25-TRWLOCKD-UART.lock"
+        with open(lock_path, "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertEqual(
+                kit_join.match_serial_console(ADDRESS, {"TRWLOCKD": locked_dev}, status_dir=self.root / "status"),
+                ("", ""),
+            )
 
 
 if __name__ == "__main__":

@@ -1543,6 +1543,11 @@ class De25PoolQueueTests(unittest.TestCase):
                     pool.eligible_boards(False, "TRWU8J8G", joined_kits=False, needs_serial=True),
                     ("TRWU8J8G",),
                 )
+                self.assertEqual(
+                    pool.choose_board(False, ("NETDDEE96", "TRWU8J8G"), "TRWU8J8G", joined_kits=True, needs_serial=True),
+                    "NETDDEE96",
+                )
+                self.assertIn(sdir / "de25-TRWJP4P7-UART.lock", pool.discover_boards()["NETDDEE96"]["locks"])
                 picked = root / "picked-env"
                 with patch.object(pool, "_keep_out", return_value=""):
                     rc = pool.main([

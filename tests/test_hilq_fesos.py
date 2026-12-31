@@ -132,7 +132,25 @@ class HilqFesosTests(unittest.TestCase):
             _, board, _ = self.hilq.pick_de25([("1335", entry)], (J8G, CBL), J8G)
             self.assertEqual(board, CBL)
 
-    def test_pool_adapter_needs_serial_omits_joined_kits(self) -> None:
+        boards_joined = {
+            J8G: dict(self.pool._build_board(J8G, self.home, self.home, self.home), serial_capable=True),
+            JOINED: dict(self.pool._build_board(JOINED, self.home, self.home, self.home, joined=True),
+                         serial_capable=True, uart_dev="/dev/serial/by-id/usb-TERASIC_DE25-Nano_TRWJP4P7-if02-port0"),
+        }
+        with mock.patch.object(self.hilq, "DE25_BOARDS", boards_joined), \
+                mock.patch.object(self.hilq, "de25_keep_out", return_value=""):
+            _, board, _ = self.hilq.pick_de25([("1335", entry)], (J8G, JOINED), J8G)
+            self.assertEqual(board, JOINED)
+        boards_joined_unbound = {
+            J8G: dict(self.pool._build_board(J8G, self.home, self.home, self.home), serial_capable=True),
+            JOINED: dict(self.pool._build_board(JOINED, self.home, self.home, self.home, joined=True), serial_capable=False),
+        }
+        with mock.patch.object(self.hilq, "DE25_BOARDS", boards_joined_unbound), \
+                mock.patch.object(self.hilq, "de25_keep_out", return_value=""):
+            _, board, _ = self.hilq.pick_de25([("1335", entry)], (J8G, JOINED), J8G)
+            self.assertEqual(board, J8G)
+
+    def test_pool_adapter_needs_serial_allows_joined_kits(self) -> None:
         adapter = load("hilq_de25_pool_fesos", SCRIPTS / "hilq-de25-pool.py")
         run_dir = self.home / "pool-run"
         with mock.patch.object(adapter.subprocess, "run") as run:
@@ -140,7 +158,7 @@ class HilqFesosTests(unittest.TestCase):
             adapter.run("pool", "watch", "POOL", "none", "POOL", "1335", HEAD, "/build", run_dir, needs_serial=True)
         command = run.call_args.args[0]
         self.assertIn("--needs-serial", command)
-        self.assertNotIn("--joined-kits", command)
+        self.assertIn("--joined-kits", command)
         self.assertNotIn("--kit", command)
         self.assertEqual(command[command.index("--needs-video") + 1], "no")
 

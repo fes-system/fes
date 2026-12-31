@@ -57,14 +57,14 @@ def de25_last_runs():
     return last
 def de25_choice(mode, free, switch=None, *, needs_serial=False):
     """The free DE25 kit for a job. An HDMI job gets the capture kit. For any other job the kits without HDMI
-    capture are equal, those that joined by themselves too (unless the job needs a local USB-serial console):
+    capture are equal, those that joined by themselves too (when they have a verified USB-serial console for serial jobs):
     the one whose last run is oldest goes first, and the capture kit takes the job only when none of them can.
     A kit may be held by its person or have no Menu, so ask it."""
     if mode not in ("network", "none"):
         board = de25_choose(mode, free, switch, needs_serial=needs_serial)
         return board if board and not de25_keep_out(DE25_BOARDS[board]) else None
     boards = DE25_BOARDS.copy(); last = de25_last_runs()
-    order = [b for b in de25_eligible(mode, switch, boards=boards, joined_kits=not needs_serial, needs_serial=needs_serial)
+    order = [b for b in de25_eligible(mode, switch, boards=boards, joined_kits=True, needs_serial=needs_serial)
              if b in free and de25_run(b)]
     capture = {b for b in order if "hdmi_capture" in de25_capabilities(b, switch, boards=boards)}
     order.sort(key=lambda b: (b in capture, last.get(de25_run(b)["label"], "")))
