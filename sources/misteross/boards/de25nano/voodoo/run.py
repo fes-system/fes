@@ -254,11 +254,11 @@ def main():
         return
     subprocess.run([exe], check=True, timeout=120)
     offline_rom(exe, out)
-    subprocess.run([board, out / "triangle.ppm", "application"], check=True, timeout=240)
     for mode in ("built-in", "faults"):
         subprocess.run([board, out / "triangle.ppm", mode], check=True, timeout=180)
     check_cartridge(board, out / "triangle.hex", out / "triangle.ppm")
     check_cartridge(board, out / "clear.hex", out / "clear.ppm", fifty=True)
+    subprocess.run([board, out / "triangle.ppm", "application"], check=True, timeout=240)
     palette_depth(exe, board, out)
     live_texture(exe, out)
     for rate in ("50", "60"):
