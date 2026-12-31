@@ -132,7 +132,7 @@ type Response struct {
 	Generation       *uint64               `json:"generation"`
 	InspectedPackage *Inspection           `json:"inspected_package"`
 	MenuDisplay      *MenuDisplay          `json:"menu_display,omitempty"`
-	CoreOptions      []protocol.CoreOption `json:"core_options,omitempty"`
+	CoreOptions      *[]protocol.CoreOption `json:"core_options,omitempty"`
 }
 
 // Request is the decoded envelope of a Protocol-2 line request.
@@ -147,6 +147,7 @@ type Request struct {
 	ExpectedGeneration uint64 `json:"expected_generation,omitempty"`
 	Path               string `json:"path,omitempty"`
 	Size               int64  `json:"size,omitempty"`
+	Extension          string `json:"extension,omitempty"`
 	Port               uint8  `json:"port,omitempty"`
 	Buttons            uint16 `json:"buttons,omitempty"`
 	Keypad             uint16 `json:"keypad,omitempty"`
@@ -172,7 +173,7 @@ type ShellSession interface {
 	WaitVideoReady(ctx context.Context) error
 	Quiesce(ctx context.Context) error
 	SetButtons(ctx context.Context, mask uint16) error
-	LoadMedia(ctx context.Context, data []byte) error
+	LoadCartridge(ctx context.Context, cartridge mistershell.Cartridge, extension string, resolve mistershell.OptionResolver) error
 	CoreOptions(ctx context.Context) ([]protocol.CoreOption, error)
 	SetCoreOption(ctx context.Context, id, value uint) ([]protocol.CoreOption, error)
 	ReadUart(maxBytes int) ([]byte, bool, error)

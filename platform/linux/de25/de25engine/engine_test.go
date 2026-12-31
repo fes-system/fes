@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -77,7 +78,8 @@ type fakeShell struct {
 	buttons    uint16
 	started    bool
 	quiesced   bool
-	media      []byte
+	cartridge  mistershell.Cartridge
+	extension  string
 	options    []protocol.CoreOption
 }
 
@@ -95,8 +97,9 @@ func (s *fakeShell) SetButtons(_ context.Context, mask uint16) error {
 	s.buttons = mask
 	return nil
 }
-func (s *fakeShell) LoadMedia(_ context.Context, data []byte) error {
-	s.media = append([]byte(nil), data...)
+func (s *fakeShell) LoadCartridge(_ context.Context, cartridge mistershell.Cartridge, extension string, _ mistershell.OptionResolver) error {
+	s.cartridge = cartridge
+	s.extension = extension
 	return nil
 }
 func (s *fakeShell) CoreOptions(context.Context) ([]protocol.CoreOption, error) {

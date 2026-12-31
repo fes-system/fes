@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -294,7 +295,15 @@ func (e *Engine) LoadMediaStream(ctx context.Context, req Request) Response {
 			Phase:   "media_data",
 		})
 	}
-	if err := e.shell.LoadMedia(ctx, data); err != nil {
+	cart, err := mistershell.ParseCartridge(data)
+	if err != nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: fmt.Sprintf("parse cartridge: %v", err),
+			Phase:   "media_data",
+		})
+	}
+	if err := e.shell.LoadCartridge(ctx, cart, req.Extension, nil); err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "io_failed",
 			Message: fmt.Sprintf("load media: %v", err),
@@ -319,8 +328,11 @@ func (e *Engine) CoreOptions(ctx context.Context, req Request) Response {
 			Phase:   "request",
 		})
 	}
+	if opts == nil {
+		opts = []protocol.CoreOption{}
+	}
 	resp := e.snapshotLocked(nil)
-	resp.CoreOptions = opts
+	resp.CoreOptions = &opts
 	return resp
 }
 
@@ -339,7 +351,10 @@ func (e *Engine) SetCoreOption(ctx context.Context, req Request) Response {
 			Phase:   "request",
 		})
 	}
+	if opts == nil {
+		opts = []protocol.CoreOption{}
+	}
 	resp := e.snapshotLocked(nil)
-	resp.CoreOptions = opts
+	resp.CoreOptions = &opts
 	return resp
 }
