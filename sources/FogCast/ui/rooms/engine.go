@@ -216,6 +216,9 @@ type Options struct {
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string
 	InitialCoreID string
+	// InitialModel means the room was opened for InitialCoreID itself, not
+	// for its family, whose room may return to the model last browsed.
+	InitialModel bool
 	// SessionDisplayRequired means this physical display needs an observed
 	// session-display contract before it can show controls during play.
 	SessionDisplayRequired bool
