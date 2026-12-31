@@ -62,6 +62,7 @@ type Storage interface {
 // Config configures a TamaGo LAN content page server.
 type Config struct {
 	Storage      Storage
+	BIOS         BIOSProvider
 	Maintenance  *Maintenance
 	Now          func() time.Time
 	FailureDelay time.Duration // Override wrong-PIN delay in tests; <=0 uses default 1s.
@@ -70,6 +71,7 @@ type Config struct {
 // Server serves the PIN-authenticated LAN upload HTML page and JSON/upload APIs.
 type Server struct {
 	storage Storage
+	bios    BIOSProvider
 	auth    *contentpage.Auth
 	maint   *contentpage.MaintenanceHandler
 
@@ -115,6 +117,7 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 	scanCtx, scanCancel := context.WithCancel(ctx)
 	return &Server{
 		storage: cfg.Storage,
+		bios:    cfg.BIOS,
 		auth:    auth,
 		folders: make(map[string]string),
 		maint: contentpage.NewMaintenanceHandler(cfg.Maintenance, func(err error) bool {
@@ -214,9 +217,14 @@ func (s *Server) Stop(ctx context.Context) error {
 
 // Handler returns the HTTP handler for the LAN upload page and its API routes.
 func (s *Server) Handler() http.Handler {
+	var uploadBIOS http.HandlerFunc
+	if s.bios != nil {
+		uploadBIOS = s.uploadBIOS
+	}
 	return contentpage.NewHandler(s.auth, contentpage.Routes{
 		State:       s.state,
 		Upload:      s.upload,
+		UploadBIOS:  uploadBIOS,
 		DeleteGame:  s.deleteGame,
 		Cleanup:     s.cleanup,
 		Maintenance: s.maint,
@@ -251,6 +259,7 @@ type statePayload struct {
 	Storage     hostclient.LibraryStorage `json:"storage"`
 	Systems     []stateSystem             `json:"systems"`
 	Games       []stateGame               `json:"games"`
+	BIOS        []contentpage.BIOSItem    `json:"bios,omitempty"`
 	Scanning    bool                      `json:"scanning"`
 	Maintenance *maintenanceCaps          `json:"maintenance,omitempty"`
 }
@@ -315,6 +324,11 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		Games:       make([]stateGame, 0, len(gamesSnap)),
 		Scanning:    scanning,
 		Maintenance: s.maint.Caps(),
+	}
+	if s.bios != nil {
+		if biosItems, err := s.biosState(r.Context()); err == nil {
+			out.BIOS = biosItems
+		}
 	}
 	for _, spec := range specs {
 		out.Systems = append(out.Systems, stateSystem{

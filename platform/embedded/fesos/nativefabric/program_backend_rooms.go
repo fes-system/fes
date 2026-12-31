@@ -32,9 +32,10 @@ type nativeLocalCore struct {
 	Name       string   `json:"name"`
 	ABI        string   `json:"abi"`
 	Needs      string   `json:"needs"`
-	Launchable bool     `json:"launchable"`
-	Block      string   `json:"block,omitempty"`
-	Inputs     []string `json:"inputs,omitempty"`
+	Launchable   bool     `json:"launchable"`
+	Block        string   `json:"block,omitempty"`
+	Inputs       []string `json:"inputs,omitempty"`
+	FirmwareSize int64    `json:"firmware_size,omitempty"`
 }
 
 func defaultProgramLibrarySettings() hostclient.LibrarySettings {
@@ -506,14 +507,25 @@ func (b *ProgramBackend) handleHardware(r *http.Request) (*http.Response, error)
 			Ready:     true,
 		})
 	}
+	var biosSizes map[string][]int64
+	if len(b.biosSizes) > 0 {
+		biosSizes = make(map[string][]int64, len(b.biosSizes))
+		for k, v := range b.biosSizes {
+			biosSizes[k] = slices.Clone(v)
+		}
+	}
 	sessionWire := b.wire
 	b.viewMu.RUnlock()
-	return programResponse(r, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"machines":  []any{},
 		"computers": computers,
 		"packages":  []any{},
 		"session":   sessionWire,
-	})
+	}
+	if len(biosSizes) > 0 {
+		payload["bios_sizes"] = biosSizes
+	}
+	return programResponse(r, http.StatusOK, payload)
 }
 
 func (b *ProgramBackend) handleKitLocalCores(r *http.Request) (*http.Response, error) {
@@ -533,12 +545,13 @@ func (b *ProgramBackend) handleKitLocalCores(r *http.Request) (*http.Response, e
 		}
 		seen[coreID] = struct{}{}
 		cores = append(cores, nativeLocalCore{
-			CoreID:     coreID,
-			PackageID:  e.Request.PackageID,
-			Name:       e.Title,
-			ABI:        "fes.computer",
-			Launchable: true,
-			Inputs:     []string{"keyboard", "gamepad"},
+			CoreID:       coreID,
+			PackageID:    e.Request.PackageID,
+			Name:         e.Title,
+			ABI:          "fes.computer",
+			Launchable:   true,
+			Inputs:       []string{"keyboard", "gamepad"},
+			FirmwareSize: b.firmwareSizes[coreID],
 		})
 	}
 	b.viewMu.RUnlock()

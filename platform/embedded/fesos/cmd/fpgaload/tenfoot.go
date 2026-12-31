@@ -537,9 +537,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		nativeProgramBackend.SetStorageHandler(programStorageCtrl)
 	}
 	stopContentPage := func() {}
+	if cpStorage != nil {
+		_, _ = cpStorage.InstalledDescriptors(context.Background())
+		cpStorage.OnBIOSUpdated(context.Background())
+	}
 	if iface != nil && cpStorage != nil {
 		cpSrv, cpErr := contentpage.NewServer(context.Background(), contentpage.Config{
 			Storage: cpStorage,
+			BIOS:    cpStorage,
 		})
 		if cpErr != nil {
 			fmt.Printf("FES_NATIVE_CONTENT_PAGE_WARN err=%q\n", cpErr)
