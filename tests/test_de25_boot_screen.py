@@ -392,7 +392,7 @@ class BootScreenTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is not installed")
 class AmigaDiagnosticTests(unittest.TestCase):
-    """The captures are those of the nightly's kits, at the size of the machine's picture."""
+    """The screens are rendered by simulations: an A500 (PAL) that passes, and an A1200 (NTSC) with a failed test."""
     PASSED, FAILED = str(FIXTURES / "amiga-passed.png"), str(FIXTURES / "amiga-failed.png")
 
     @classmethod
