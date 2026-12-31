@@ -22,17 +22,24 @@ struct Axi {
 
     Memory fb = Memory(fb_words, untouched);
     Textures texture = Textures(bank, 0xa5);
-    std::deque<Beat> replies;
+    struct Burst {
+        unsigned due;
+        std::vector<Beat> beats;
+    };
+    std::deque<Burst> replies;
+    std::deque<Beat> expected;
+    unsigned count = 0, index = 0, bursts = 0, full_bursts = 0;
     Beat active, stalled;
     bool aw = false, w = false, ar = false, reading = false, held = false;
     unsigned beats = 0, pixels = 0, upload_beats = 0, tex_reads = 0, dst_reads = 0;
     unsigned stalls = 0, peak = 0, aw_first = 0, w_first = 0;
     bool bad_b = false, bad_r = false, missing_last = false;
 
-    bool idle() const { return !(aw || w || ar || reading) && replies.empty(); }
+    bool idle() const { return !(aw || w || ar || reading) && replies.empty() && expected.empty(); }
 
     void reset() {
         replies.clear();
+        expected.clear();
         aw = w = ar = reading = held = false;
         bad_b = bad_r = missing_last = false;
     }
@@ -71,14 +78,31 @@ struct Axi {
     void observe(Vfes_sst1_tb& d, unsigned cycle, unsigned latency) {
         if (d.drained != idle() || d.mem_idle != (d.memory_ready && !d.mem_fault && idle()))
             throw std::runtime_error("incorrect memory drain signal");
-        if (d.awvalid != aw || d.wvalid != w || d.arvalid != ar || d.rready != reading ||
-            d.awlen || d.arlen || !d.wlast)
+        if (!aw && !w && (d.awvalid || d.wvalid)) {
+            count = d.awlen + 1;
+            index = 0;
+            if (count > 8 || expected.size() < count ||
+                (d.awaddr & 4095) + 32*count > 4096)
+                throw std::runtime_error("invalid write burst");
+            aw = w = true;
+            ++bursts;
+            full_bursts += count == 8;
+            peak = std::max<unsigned>(peak, replies.size()+1);
+            if (peak > 8) throw std::runtime_error("write credit overflow");
+        }
+        if (d.awvalid != aw || d.wvalid != w || d.arvalid != ar || d.rready != reading || d.arlen)
             throw std::runtime_error("lost or extra AXI transaction");
-        if ((aw && d.awaddr != active.addr) || (ar && d.araddr != active.addr) ||
-            (w && (d.wstrb != active.mask || !std::equal(active.data.begin(), active.data.end(), &d.wdata[0]))))
-            throw std::runtime_error("AXI payload mismatch");
+        if ((aw && (d.awaddr != expected.front().addr || d.awlen+1u != count)) ||
+            (ar && d.araddr != active.addr))
+            throw std::runtime_error("AXI address mismatch");
+        if (w) {
+            const auto& beat = expected.at(index);
+            if (beat.addr != expected.front().addr + 32*index || d.wlast != (index+1 == count) ||
+                d.wstrb != beat.mask || !std::equal(beat.data.begin(), beat.data.end(), &d.wdata[0]))
+                throw std::runtime_error("AXI burst payload mismatch");
+        }
         if (d.bvalid && d.bready) {
-            if (!d.bresp) commit(replies.front());
+            if (!d.bresp) for (auto& beat : replies.front().beats) commit(beat);
             replies.pop_front();
         }
         if (d.rvalid && d.rready && d.rlast) reading = false;
@@ -103,10 +127,10 @@ struct Axi {
                 else ++w_first;
             }
             if (d.awready) aw = false;
-            if (d.wready) w = false;
+            if (w && d.wready && ++index == count) w = false;
             if (!aw && !w) {
-                active.due = cycle+1+latency;
-                replies.push_back(active);
+                replies.push_back({cycle+1+latency, {expected.begin(),expected.begin()+count}});
+                expected.erase(expected.begin(),expected.begin()+count);
             }
         }
 
@@ -124,16 +148,14 @@ struct Axi {
             ++stalls;
             return;
         }
-        if (d.fifo_only || !request.mask || aw || w || ar || reading ||
+        if (d.fifo_only || !request.mask || ar || reading ||
             (request.addr < bank && request.addr >= fb.size()*2))
             throw std::runtime_error("invalid memory request");
         if (request.read) {
             if (request.mask != 0xffffffff || !d.mem_idle) throw std::runtime_error("unfenced read");
             ar = true;
         } else {
-            aw = w = true;
-            peak = std::max<unsigned>(peak, replies.size()+1);
-            if (peak > 8) throw std::runtime_error("write credit overflow");
+            expected.push_back(request);
         }
     }
 };

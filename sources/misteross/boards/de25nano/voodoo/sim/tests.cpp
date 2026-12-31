@@ -546,16 +546,16 @@ static void texture_test() {
 }
 
 static void axi_test() {
-    // Keep a full burst of independent single-beat writes awaiting B.
-    Stream clear = {{0x110, 0x201}, {0x118, 640}, {0x11c, 1}, {0x124, 0}, {0x128, 0}};
+    // Fill eight B credits and the data ring before allowing responses.
+    Stream clear = {{0x110, 0x201}, {0x118, 640}, {0x11c, 3}, {0x124, 0}, {0x128, 0}};
     Bench b;
     b.dut.memory_ready = 0;
     for (int i = 0; i < 10; ++i) b.tick(clear, false, true, true, 0);
     check(!b.accepted && b.ram.idle(), "uncalibrated memory accepted commands");
     b.dut.memory_ready = 1;
     b.rng = 7 << 8; // AW, W and AR ready together
-    for (int i = 0; i < 35; ++i) b.tick(clear, false, true, true, 40);
-    check(b.ram.peak == 8 && !b.front() && !b.ram.beats && b.ram.held, "early completion at credit limit");
+    for (int i = 0; i < 110; ++i) b.tick(clear, false, true, true, 150);
+    check(b.ram.peak == 8 && b.ram.full_bursts == 8 && !b.front() && !b.ram.beats && b.ram.held, "early completion at credit limit");
     b.run(clear);
     b.require_success(clear);
     verify_pixels(clear,b);

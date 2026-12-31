@@ -39,14 +39,20 @@ module fes_sst1_de25 #(
         .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdata(response_data), .mem_addr, .mem_data, .mem_be
     );
 
-    // Each accepted write consumes a credit until its B response, including
-    // writes still waiting at AW or W. Replace a beat only when both halves
-    // have transferred. Neither channel waits for the other to assert VALID.
+    // Collect consecutive beats in a 16-entry ring. Close on an input
+    // gap, discontinuity or aligned 256-byte boundary. A run is complete
+    // before AW or W is offered, so soft hold never needs another pixel.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [287:0] payload [16];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [20:0] bursts [16];
+    logic [4:0] put, get, publish, issue;
+    logic collecting;
+    logic [22:5] first, previous;
+    logic [2:0] length, left;
     logic [3:0] writes;
     logic aw_pending, w_pending, ar_pending, response_pending;
-    assign awlen = 0;
     assign arlen = 0;
-    assign wlast = 1;
+    assign wlast = left == 0;
+    assign {wstrb,wdata} = payload[get[3:0]];
     // Port reset cancels the shared bus immediately. The managed
     // renderer reset is registered and can also follow a soft drain.
     wire bus_reset = port_reset || reset;
@@ -60,18 +66,23 @@ module fes_sst1_de25 #(
     // address/response phase. Keep RREADY and the drain check off the
     // raster advance path. A malformed burst still owns the slot to RLAST.
     logic read_busy;
-    wire space = writes < 8 && (!aw_pending || awready) && (!w_pending || wready);
+    wire space = put != {~get[4],get[3:0]};
+    wire buffered = collecting || publish != issue;
+    wire launch = publish != issue && writes < 8 &&
+                  (!aw_pending || awready) && (!w_pending || (wready && wlast));
     // A soft hold lowers memory_ready to block admission. Keep every accepted
     // AW/W/AR and its response live until the host can safely reset the card.
-    assign drained = writes == 0 && !ar_pending && !response_pending;
+    assign drained = !buffered && writes == 0 && !ar_pending && !response_pending;
     // The card suppresses mem_valid during reset. Do not route reset
     // through the independent write-credit path to every plane enable.
     // Give the rasterizer independent write credit. A read decision
     // must not feed back through mem_ready into every plane register.
     assign write_ready = memory_ready && !mem_fault && !read_busy && space;
-    assign read_ready = memory_ready && !mem_fault && !read_busy && writes == 0;
+    assign read_ready = memory_ready && !mem_fault && !read_busy && !buffered && writes == 0;
     assign mem_ready = mem_read ? read_ready : write_ready;
     wire push = mem_valid && mem_ready && !mem_read;
+    wire extend_run = push && collecting && mem_addr[7:5] != 0 &&
+                      mem_addr == previous + 1'b1;
     wire retire = bvalid && bready;
     wire response = rvalid && rready;
     // Terminate the reset-qualified AXI response at this boundary. The
@@ -84,7 +95,7 @@ module fes_sst1_de25 #(
     end
     wire accept_read = mem_valid && mem_ready && mem_read;
     assign port_events = {read_busy, accept_read, push, mem_valid && !mem_ready,
-                          writes != 0, accept_read && mem_addr[22]};
+                          buffered || writes != 0, accept_read && mem_addr[22]};
     always_ff @(posedge clk) begin
         if (bus_reset) read_busy <= 0;
         else if (accept_read) read_busy <= 1;
@@ -95,7 +106,7 @@ module fes_sst1_de25 #(
     // The host can drain a failed port, but the renderer cannot advance
     // past it. Sample errors on the same edge as the final response.
     wire bad_response = (retire && bresp != 0) || (response && (!rlast || rresp != 0));
-    wire writes_done = !push && (writes == 0 || (writes == 1 && retire));
+    wire writes_done = !push && !buffered && (writes == 0 || (writes == 1 && retire));
     wire reads_done = !accept_read && (!read_busy || (response && rlast));
     logic idle_ok;
     always_ff @(posedge clk) begin
@@ -105,6 +116,8 @@ module fes_sst1_de25 #(
     assign mem_idle = memory_ready && idle_ok;
     // synthesis translate_off
     always_ff @(posedge clk) if (!bus_reset) begin
+        assert (writes <= 8 && (publish - issue) <= 5'd16);
+        assert (!w_pending || get != put);
         assert (read_busy == (ar_pending || response_pending));
         assert (idle_ok == (drained && !mem_fault));
     end
@@ -116,21 +129,48 @@ module fes_sst1_de25 #(
             aw_pending <= 0;
             w_pending <= 0;
             writes <= 0;
+            put <= 0;
+            get <= 0;
+            publish <= 0;
+            issue <= 0;
+            collecting <= 0;
             ar_pending <= 0;
             response_pending <= 0;
             mem_fault <= 0;
         end else begin
+            // The ring cannot fill with an unterminated run. A full
+            // queue suppresses push, which publishes the final run.
+            collecting <= push;
             if (push) begin
-                awaddr <= {WINDOW,mem_addr,5'b0};
-                wdata <= mem_data;
-                wstrb <= mem_be;
+                payload[put[3:0]] <= {mem_be,mem_data};
+                put <= put + 1'b1;
+                previous <= mem_addr;
+                if (!extend_run) first <= mem_addr;
+                length <= extend_run ? length + 1'b1 : 0;
+            end
+            if (collecting && !extend_run) begin
+                bursts[publish[3:0]] <= {first,length};
+                publish <= publish + 1'b1;
+            end
+
+            // AW and W may complete in either order. One B credit per
+            // burst, even when WLAST transfers before its address.
+            if (w_pending && wready) get <= get + 1'b1;
+            if (launch) begin
+                issue <= issue + 1'b1;
+                awaddr <= {WINDOW,bursts[issue[3:0]][20:3],5'b0};
+                awlen <= {5'b0,bursts[issue[3:0]][2:0]};
+                left <= bursts[issue[3:0]][2:0];
                 aw_pending <= 1;
                 w_pending <= 1;
             end else begin
                 if (awready) aw_pending <= 0;
-                if (wready) w_pending <= 0;
+                if (w_pending && wready) begin
+                    if (wlast) w_pending <= 0;
+                    else left <= left - 1'b1;
+                end
             end
-            if (push != retire) writes <= push ? writes + 1'b1 : writes - 1'b1;
+            if (launch != retire) writes <= launch ? writes + 1'b1 : writes - 1'b1;
 
             if (accept_read) begin
                 araddr <= {WINDOW,mem_addr,5'b0};

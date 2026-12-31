@@ -44,11 +44,15 @@ struct Lpddr {
     struct WriteBeat {
         unsigned addr = 0, mask = 0, due = 0;
         std::array<uint32_t, 8> data{};
-    } pending;
+    };
+    std::vector<WriteBeat> pending;
+    unsigned write_base = 0, write_count = 0;
+    bool old_last = false;
+    unsigned old_awlen = 0;
     // Different from the standalone bench (0x5a and 0xa5). Images must
     // not depend on contents left by a previous user of the physical bank.
     Bytes bytes = Bytes(8 << 20, 0x36);
-    std::deque<WriteBeat> writes;
+    std::deque<std::vector<WriteBeat>> writes;
     bool aw = false, w = false;
     bool stop_aw = false, stop_ar = false, stop_r = false;
     bool bad_r = false, short_r = false, bad_b = false;
@@ -61,14 +65,14 @@ struct Lpddr {
     std::array<uint32_t, 8> old_data{};
     Lpddr() { std::fill(bytes.begin() + (4 << 20), bytes.end(), 0xc9); }
 
-    bool idle() const { return !aw && !w && !remaining && writes.empty(); }
+    bool idle() const { return !aw && pending.empty() && !remaining && writes.empty(); }
 
     void drive(Dut& d) {
         seed = seed * 1664525u + 1013904223u;
         d.fpga_ddr_awready = !stop_aw && (seed & 0x300u);
         d.fpga_ddr_wready = (seed & 0xc00u) != 0;
         d.fpga_ddr_arready = !stop_ar && (seed & 0x3000u);
-        d.fpga_ddr_bvalid = !writes.empty() && writes.front().due <= cycle;
+        d.fpga_ddr_bvalid = !writes.empty() && writes.front().front().due <= cycle;
         d.fpga_ddr_bresp = bad_b ? 2 : 0;
         d.fpga_ddr_rvalid = remaining && due <= cycle && !stop_r;
         d.fpga_ddr_rlast = remaining == 1 || short_r;
@@ -81,14 +85,18 @@ struct Lpddr {
     void sample(const Dut& d) {
         ++cycle;
         if (remaining && scanning && (aw || w || !writes.empty())) overlap = true;
-        if (aw_held) check(d.fpga_ddr_awvalid && d.fpga_ddr_awaddr == old_aw, "dropped AW");
+        if (aw_held) check(d.fpga_ddr_awvalid && d.fpga_ddr_awaddr == old_aw &&
+                           d.fpga_ddr_awlen == old_awlen, "dropped AW");
         if (ar_held) check(d.fpga_ddr_arvalid && d.fpga_ddr_araddr == old_ar &&
                            d.fpga_ddr_arlen == old_len, "changed AR");
         if (w_held) check(d.fpga_ddr_wvalid && d.fpga_ddr_wstrb == old_mask &&
+                          d.fpga_ddr_wlast == old_last &&
                           std::equal(old_data.begin(), old_data.end(), &d.fpga_ddr_wdata[0]), "changed W");
         aw_held = d.fpga_ddr_awvalid && !d.fpga_ddr_awready;
         ar_held = d.fpga_ddr_arvalid && !d.fpga_ddr_arready;
         w_held = d.fpga_ddr_wvalid && !d.fpga_ddr_wready;
+        old_awlen = d.fpga_ddr_awlen;
+        old_last = d.fpga_ddr_wlast;
         old_aw = d.fpga_ddr_awaddr;
         old_ar = d.fpga_ddr_araddr;
         old_len = d.fpga_ddr_arlen;
@@ -96,29 +104,34 @@ struct Lpddr {
         if (w_held) std::copy_n(&d.fpga_ddr_wdata[0], 8, old_data.begin());
 
         if (d.fpga_ddr_bvalid && d.fpga_ddr_bready) {
-            auto& beat = writes.front();
-            if (!d.fpga_ddr_bresp)
+            if (!d.fpga_ddr_bresp) for (const auto& beat : writes.front())
                 for (unsigned i = 0; i < 32; ++i)
                     if ((beat.mask >> i) & 1)
                         bytes.at(beat.addr + i) = beat.data[i/4] >> (8*(i%4));
+            rendered += writes.front().size();
             writes.pop_front();
-            ++rendered;
         }
         if (d.fpga_ddr_awvalid && d.fpga_ddr_awready) {
-            check(!aw && (!remaining || scanning) && !d.fpga_ddr_awlen && !(old_aw & 31) && old_aw < bytes.size(),
+            check(!aw && (!remaining || scanning) && old_awlen < 8 && !(old_aw & 31) &&
+                  (old_aw & 4095) + 32*(old_awlen+1) <= 4096 && old_aw < bytes.size(),
                   "invalid or overlapping AW");
-            pending.addr = old_aw;
+            write_base = old_aw;
+            write_count = old_awlen+1;
             aw = true;
         }
         if (d.fpga_ddr_wvalid && d.fpga_ddr_wready) {
-            check(!w && (!remaining || scanning) && d.fpga_ddr_wlast && old_mask, "invalid or overlapping W");
-            std::copy_n(&d.fpga_ddr_wdata[0], 8, pending.data.begin());
-            pending.mask = old_mask;
-            w = true;
+            check(!w && (!remaining || scanning) && pending.size() < 8 && old_mask, "invalid or overlapping W");
+            pending.emplace_back();
+            std::copy_n(&d.fpga_ddr_wdata[0], 8, pending.back().data.begin());
+            pending.back().mask = old_mask;
+            w = old_last;
         }
         if (aw && w) {
-            pending.due = cycle + 2 + (seed >> 28);
-            writes.push_back(pending);
+            check(pending.size() == write_count, "wrong WLAST");
+            for (unsigned i=0; i<write_count; ++i) pending[i].addr = write_base + 32*i;
+            pending.front().due = cycle + 2 + (seed >> 28);
+            writes.push_back(std::move(pending));
+            pending.clear();
             aw = w = false;
             check(writes.size() <= 8, "too many outstanding writes");
         }
