@@ -700,12 +700,21 @@ Step 1.5 *Virtua Striker 2* (`vs215`, `vs215o`, `vs29815`, `vs29915`),
 *Scud Race* / *Scud Race Plus* (`scud`, `scudau`, `scuddx`, `scuddxo`,
 `scudplus`, `scudplusa`), *Le Mans 24* (`lemans24`), and *The Lost World:
 Jurassic Park* (`lostwsga`, `lostwsgp`) sets, Step 2.0 (`vs2`, encrypted `vs298`),
-and Step 2.1 (encrypted `vs2v991`, `vs299`, `vs299a`, `vs299j`) sets, and
+and Step 2.1 (encrypted `vs2v991`, `vs299`, `vs299a`, `vs299j`) sets, plus the
+non-MPEG 64 MiB-VROM Step 2.0 / 2.1 titles (*Fighting Vipers 2* `fvipers2`/`fvipers2o`,
+*The Ocean Hunter* `oceanhun`/`oceanhuna` with 128 MiB banked CROM,
+*L.A. Machineguns* `lamachin`, *Emergency Call Ambulance* `eca`/`ecaj`/`ecau`/`ecap`,
+*Harley-Davidson and L.A. Riders* `harley`/`harleya`, *Virtual-On Oratorio Tangram*
+`von2`/`von2a`/`von2o`/`von254g`, *Ski Champ* `skichamp` with simulated `CSkiBoard`,
+and *Magical Truck Adventure* `magtruck`), and
 encodes/parses the 4096-byte `FESM3R1\0` Bank B staging stream header (input
-mode, stepping at offset `36..40` where `0` is Step 1.0, `1` is Step 1.5,
+mode `0..11`, stepping at offset `36..40` where `0` is Step 1.0, `1` is Step 1.5,
 `2` is Step 2.0, and `3` is Step 2.1, optional 32-bit `315-5881` encryption key
 at offset `40..44`, initial `M3L1` input/ADC registers, and 4-byte-aligned
-non-overlapping region descriptors with optional mirror offsets). `Set.BuildFromZIPs` also supports
+non-overlapping region descriptors with optional mirror offsets and optional
+upper 32 MiB VROM window at `0x20000000..0x21FFFFFF`). `Set.BuildFromZIPs` also supports
+explicit sparse/half/32 MiB CROM bank offsets (`BankedCromAt` up to 128 MiB),
+16 MiB SCSP sample banks (`SoundSamplesHi`), and
 optional 32-bit big-endian fixed-CROM patches (`CromPatch`, applied at
 `fixed[0x600000 + Offset]`, used for Twin *Scud Race* `LINK ID = SINGLE`
 defaults and *Le Mans 24* `SetCROMBank` `cmpw` / standalone comm-mode /
@@ -713,8 +722,8 @@ defaults and *Le Mans 24* `SetCROMBank` `cmpw` / standalone comm-mode /
 `512 KiB` (used by `scuddx`/`scuddxo`). At scan time `scanner.go` recognizes
 supported `.zip` sets as raw games titled from the set table, and also emits
 merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
-metadata contains every ROM required by a clone (including unsupported Step 2.0
-merged containers such as `von2.zip` without
+metadata contains every ROM required by a clone (including unsupported
+merged containers such as MPEG-board titles like `daytona2.zip` if clones exist, without
 listing the unsupported parent itself, and suppressing duplicates if a
 standalone `<clone>.zip` is present in the same directory). `RemoveScannedGame`
 returns `ErrScannedGameShared` for merged clone rows and parent archives that own
@@ -737,7 +746,7 @@ validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game
 After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
 persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted
-(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5, bit 1 for Step 2.0, or bit 2 for Step 2.1, programming `SEC_KEY` `0xAC` and zeroing the 128 KiB Security RAM window at `0x01020000` for encrypted titles, and failing admission if
+(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5, bit 1 for Step 2.0, bit 2 for Step 2.1, bit 3 for 64 MiB VROM, and bit 4 for `CSkiBoard`, programming `SEC_KEY` `0xAC` and zeroing the 128 KiB Security RAM window at `0x01020000` for encrypted titles, and failing admission if
 readback does not latch), calls `StartGuest` with saved EEPROM preload after
 `exec_hold` releases, drives live `EncodeModel3Input` updates (VF3, Soccer
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Racing
@@ -1774,7 +1783,7 @@ raw Pong product. Package persistence uses the described-core records below.
 
 ## Core package inspection and staging
 
-`corepackage` is the shared, hardware-independent format-2/3/4 reader. It
+`corepackage` is the shared, hardware-independent format-2/3/4/5/6 reader. It
 inspects closed directories or restricted uncompressed ustar archives,
 validates the closed typed manifest and payload bytes, and computes package
 identity from the original manifest and payload. Unknown but well-formed ABIs
@@ -1788,13 +1797,27 @@ from the same pinned read for identity-reporting consumers such as
 `core-inspect`; the smaller `Inspect` wrapper returns only the descriptor.
 
 `corepackage.Stage` accepts a caller-bounded archive stream and publishes only
-validated `manifest.toml`, `core.rbf` and, for format 3 or 4,
-`rom-map.json` bytes into a distinct sealed directory beneath an absolute
-private root. Cancellation or validation failure removes
+validated `manifest.toml`, `core.rbf` and format-specific members (`rom-map.json`
+for format 3 or 4, `persona.rbf` for format 5, and `appcore.elf` for format 6
+when `[cpu.binary]` is declared) into a distinct sealed directory beneath an
+absolute private root. Cancellation or validation failure removes
 the incomplete directory, including cancellation observed after rename and
 before ownership handoff. The caller owns the returned directory lifetime and
 must release it with `Staged.Cleanup`, which reopens and verifies the retained
 root and publication identities before removing the sealed directory.
+
+DE25 format-6 packages (`corepackage.BuildFormat6AppCoreArchive`,
+`corepackage.ResealFormat6AppCore`) pair the sealed FPGA payload with an
+optional third member `appcore.elf` containing position-independent AArch64
+`ET_DYN` routines declared under `[cpu]`, validated by `sources/FogCast/appcore`
+(`PT_INTERP`, `DT_NEEDED`, `SHN_UNDEF`, writable-executable segments, and
+non-`R_AARCH64_RELATIVE` relocations are rejected; all referenced `custom:<name>`
+exports must exist in `.fes_appcore_exports`). Decoupled resealing updates
+`appcore.elf` and `[cpu.binary]` digests without changing `core.rbf`, and
+retained archives expose the verified ELF bytes via `Archive.AppCoreELF()` for
+sandboxed execution on the target (`EL0t` Stage-1 sandbox with a 2 ms timer fuse
+and 5 ms GICv3 SGI 1 force-park on bare-metal FesOS; isolated
+`mister-runtime --appcore-host` `seccomp-bpf` worker on DE25 Linux).
 
 Format-3 ROM staging reads one owned envelope buffer bounded by its declared
 size. Package payload and map bytes borrow that immutable buffer during the

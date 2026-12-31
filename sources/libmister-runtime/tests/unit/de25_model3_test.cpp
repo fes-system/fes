@@ -43,6 +43,8 @@ public:
 	bool supports_step15 = true;
 	bool supports_step20 = true;
 	bool supports_step21 = true;
+	bool supports_vrom64 = true;
+	bool supports_ski = true;
 	bool supports_sec5881 = true;
 	bool fail_backup_write = false;
 	std::uint32_t eep_ctrl = 0;
@@ -83,7 +85,7 @@ public:
 	{
 		switch (offset) {
 		case FesDe25Model3LoaderAddrOffset:
-			cursor = value & 0x1FFFFFFCu;
+			cursor = value & 0x3FFFFFFCu;
 			return {};
 		case FesDe25Model3LoaderDataOffset:
 		case FesDe25Model3LoaderDataNoincOffset:
@@ -115,7 +117,9 @@ private:
 		case FesDe25Model3LoaderCfgOffset: {
 			const std::uint32_t mask = (supports_step15 ? FesDe25Model3LoaderCfgStep15 : 0u) |
 				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u) |
-				(supports_step21 ? FesDe25Model3LoaderCfgStep21 : 0u);
+				(supports_step21 ? FesDe25Model3LoaderCfgStep21 : 0u) |
+				(supports_vrom64 ? FesDe25Model3LoaderCfgVrom64 : 0u) |
+				(supports_ski ? FesDe25Model3LoaderCfgSki : 0u);
 			return cfg & mask;
 		}
 		case FesDe25Model3LoaderSecKeyOffset:
@@ -148,7 +152,9 @@ private:
 		case FesDe25Model3LoaderCfgOffset: {
 			const std::uint32_t mask = (supports_step15 ? FesDe25Model3LoaderCfgStep15 : 0u) |
 				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u) |
-				(supports_step21 ? FesDe25Model3LoaderCfgStep21 : 0u);
+				(supports_step21 ? FesDe25Model3LoaderCfgStep21 : 0u) |
+				(supports_vrom64 ? FesDe25Model3LoaderCfgVrom64 : 0u) |
+				(supports_ski ? FesDe25Model3LoaderCfgSki : 0u);
 			cfg = v & mask;
 			break;
 		}
@@ -598,7 +604,7 @@ int main()
 		assert(De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 		assert(h.input_mode == FesDe25Model3LoaderInputModeAnalogGun);
 
-		WriteLE32(hdr.data() + 12, 7u);
+		WriteLE32(hdr.data() + 12, 12u);
 		assert(!De25Model3Image::ParseHeader(hdr.data(), hdr.size(), &h).ok());
 
 		// Pure encoding: VehicleShift4 idle + gears 0..4 + pedals/steering/VR1..VR4.
@@ -744,6 +750,91 @@ int main()
 		assert(((gun_dpad.adc_lo >> 8) & 0xFFu) == 0u);      // P1 Y (Up -> 0)
 		assert(((gun_dpad.adc_lo >> 16) & 0xFFu) == 255u);   // P2 X (Right -> 255)
 		assert(((gun_dpad.adc_lo >> 24) & 0xFFu) == 0u);     // P2 Y (Up -> 0)
+	}
+
+	// 7. Standard analog gun, Harley, TwinStick, Ski, MagTruck + upper VROM window & CFG negotiation.
+	{
+		// AnalogGunStd (Ocean Hunter, L.A. Machineguns): ch0=P1X, ch1=P2X, ch2=P1Y(up=255), ch3=P2Y(up=255)
+		const auto ags = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeAnalogGunStd, 0x7FFFFFFFu, 0x80808080u, 0x80808080u,
+			0x04u | 0x01u | 0x10u, 0x08u | 0x02u | 0x20u, 0, 0);
+		assert(((ags.sys_p1 >> 8) & 0xFFu) == 0xFEu);
+		assert(((ags.sys_p1 >> 16) & 0xFFu) == 0xFDu);
+		assert(((ags.sys_p1 >> 24) & 0xFFu) == 0x7Fu);
+		assert(ags.adc_lo == 0x00FFFF00u);
+
+		// Harley: Y=music(~0x01), X=view(~0x02), R=shiftUp(~0x20), P1 B+L=rear brake
+		const auto hly = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeHarley, 0x7FFFFFFFu, 0x00000080u, 0x80808080u,
+			kModel3InputY | kModel3InputX | kModel3InputR | 0x20u | kModel3InputL, 0, 0, 0);
+		assert(((hly.sys_p1 >> 8) & 0xFFu) == 0xDCu);
+		assert(((hly.adc_lo >> 16) & 0xFFu) == 0xFFu);
+		assert(((hly.adc_lo >> 24) & 0xFFu) == 0xFFu);
+
+		// TwinStick: D-pad -> left stick (p1), face Y/X/B/A -> right stick (p2), L/R -> shot
+		const auto ts = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeTwinStick, 0x7FFFFFFFu, 0x80808080u, 0x80808080u,
+			0x01u | kModel3InputL | kModel3InputR | 0x10u, 0, 0, 0);
+		assert(((ts.sys_p1 >> 8) & 0xFFu) == 0xDEu);
+		assert(((ts.sys_p1 >> 16) & 0xFFu) == 0xBEu);
+
+		// Ski: L=pole left(sys_b0~0x20), X=sel1(~0x40), Y=sel2(~0x80), R=pole right(p1~0x01), skiY/skiX
+		const auto ski = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeSki, 0x7FFFFFFFu, 0x80808080u, 0x80808080u,
+			kModel3InputL | kModel3InputX | kModel3InputY | kModel3InputR | 0x01u | 0x04u, 0, 0, 0);
+		assert((ski.sys_p1 & 0xFFu) == 0x1Fu);
+		assert(((ski.sys_p1 >> 8) & 0xFFu) == 0xFEu);
+		assert((ski.adc_lo & 0xFFFFu) == 0xFF00u);
+
+		// MagTruck: A=pedal1, P2 A=pedal2, up=0xFF lever
+		const auto mt = EncodeModel3Input(
+			FesDe25Model3LoaderInputModeMagTruck, 0x7FFFFFFFu, 0x80808080u, 0x80808080u,
+			0x10u | 0x01u, 0x10u | 0x02u, 0, 0);
+		assert(((mt.sys_p1 >> 8) & 0xFFu) == 0xFEu);
+		assert(((mt.sys_p1 >> 16) & 0xFFu) == 0xFEu);
+		assert((mt.adc_lo & 0xFFFFu) == 0x00FFu);
+
+		// Header + LoadImage for upper VROM (0x2000_0000) and Ski Champ CFG flags
+		const std::string hdir = MakeTempDir();
+		const std::string hpath = hdir + "/hi.fesm3";
+		std::vector<std::uint8_t> himg_bytes(FesDe25Model3LoaderStreamHeaderBytes + 16, 0);
+		std::memcpy(himg_bytes.data(), "FESM3R1\0", 8);
+		WriteLE32(himg_bytes.data() + 8, FesDe25Model3LoaderStreamVersion);
+		WriteLE32(himg_bytes.data() + 12, FesDe25Model3LoaderInputModeSki);
+		WriteLE32(himg_bytes.data() + 16, 0x7FFFFFFFu);
+		WriteLE32(himg_bytes.data() + 20, 0x000000FFu);
+		WriteLE32(himg_bytes.data() + 24, 0x80808080u);
+		WriteLE32(himg_bytes.data() + 28, 0x80808080u);
+		WriteLE32(himg_bytes.data() + 32, 1u);
+		WriteLE32(himg_bytes.data() + 36, FesDe25Model3LoaderStepping20);
+		WriteLE32(himg_bytes.data() + 64, FesDe25Model3LoaderBankBVromHiOffset);
+		WriteLE32(himg_bytes.data() + 68, 16u);
+		WriteLE32(himg_bytes.data() + FesDe25Model3LoaderStreamHeaderBytes + 0, 0x11223344u);
+		WriteLE32(himg_bytes.data() + FesDe25Model3LoaderStreamHeaderBytes + 12, 0x55667788u);
+		const int fd = open(hpath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		assert(fd >= 0);
+		assert(write(fd, himg_bytes.data(), himg_bytes.size()) == static_cast<ssize_t>(himg_bytes.size()));
+		close(fd);
+
+		De25Model3Image himg;
+		assert(himg.Open(hpath).ok());
+		FakeModel3Bridge bridge;
+		FakeClock clock;
+		De25Model3Loader loader(bridge, clock);
+		assert(loader.LoadImage(himg, 500).ok());
+		assert(bridge.cfg == (FesDe25Model3LoaderCfgStep20 | FesDe25Model3LoaderCfgVrom64 | FesDe25Model3LoaderCfgSki));
+		assert(bridge.bank_b[FesDe25Model3LoaderBankBVromHiOffset] == 0x11223344u);
+		assert(bridge.bank_b[FesDe25Model3LoaderBankBVromHiOffset + 12u] == 0x55667788u);
+
+		// Fail closed when core lacks vrom64 or ski
+		bridge.supports_vrom64 = false;
+		assert(!loader.LoadImage(himg, 500).ok());
+		bridge.supports_vrom64 = true;
+		bridge.supports_ski = false;
+		assert(!loader.LoadImage(himg, 500).ok());
+
+		unlink(hpath.c_str());
+		rmdir(hdir.c_str());
 	}
 
 	std::printf("de25_model3_test: PASS\n");

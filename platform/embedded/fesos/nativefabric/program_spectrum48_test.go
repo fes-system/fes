@@ -22,7 +22,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/corepackage"

@@ -17,7 +17,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	eg "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"

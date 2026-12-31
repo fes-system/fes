@@ -24,6 +24,7 @@ MODULE_ROOTS = {'host': 'sources/FogCast', 'runtime': 'sources/libmister-runtime
                 'contracts': 'sources/mister-packages', 'fpga': 'sources/misteross'}
 LANES = ('parent', 'host', 'runtime', 'contracts', 'fpga', 'fesos')
 FESOS_CI_ROOTS = (
+    'platform/de25runtime',
     'platform/embedded/fesos',
     'platform/embedded/nano',
     'platform/embedded/runtime',
@@ -518,6 +519,7 @@ def native_fabric_input(path):
 def native_compatibility_input(path):
     if path.startswith(('platform/embedded/fesos/runtimeadmission/',
                         'platform/embedded/fesos/admissioncheck/',
+                        'sources/FogCast/appcore/',
                         'sources/FogCast/corepackage/')):
         return path.endswith('.go')
     return path in (
@@ -525,7 +527,9 @@ def native_compatibility_input(path):
         'platform/embedded/runtime/admission_oracle.cpp',
         'platform/embedded/fesos/admission_fixtures.py',
         'platform/embedded/fesos/cmd/admission/main.go',
-        'platform/embedded/fesos/computer/generated/fes_computer.go',
+        'platform/de25runtime/generated/fes_computer.go',
+        'sources/libmister-runtime/src/native/appcore_elf.cpp',
+        'sources/libmister-runtime/src/native/appcore_elf.hpp',
         'sources/libmister-runtime/src/native/core_package.cpp',
         'sources/libmister-runtime/src/native/core_package.hpp',
         'sources/mister-packages/packages/programming/de10_nano.yaml',
@@ -692,6 +696,8 @@ def fpga_cores(path):
             return ('de25-ramtest', 'sh4'), 'DE25 bank B calibration reader, shared with the RAM tester and Dreamcast'
         if len(parts) >= 4 and parts[2] == 'shared-rtl':
             name = parts[3]
+            if name == 'fes_appcore_mmio_page.v':
+                return (), 'DE25 app-core Tier-A MMIO page; exercised by appcore co-sim; no core consumer yet'
             if name in ('fes_menu_reader.v', 'fes_menu_video.v'):
                 # The Dreamcast producer captures both and its combined shell builds the menu pattern.
                 return ('menu', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 local display, menu, standard machine and Dreamcast consumers'

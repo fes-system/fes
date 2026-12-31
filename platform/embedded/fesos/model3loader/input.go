@@ -5,7 +5,7 @@
 // persistence protocol for bare-metal FesOS.
 package model3loader
 
-import cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+import cg "github.com/fes-system/fes/platform/de25runtime/generated"
 
 const (
 	// InputX, InputY, InputL, and InputR match libmister-runtime kModel3Input*.

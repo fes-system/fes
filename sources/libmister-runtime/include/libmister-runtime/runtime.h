@@ -202,6 +202,38 @@ struct CoreCpuSlot {
 	std::string routine;
 	std::vector<std::string> routines;
 	std::uint32_t max_step_us = 0;
+	std::string scanout_role;
+};
+
+struct CoreCpuBinary {
+	std::string file;
+	std::uint64_t size = 0;
+	std::string sha256;
+	std::uint64_t scratch_bytes = 0;
+	std::uint64_t shared_bytes = 0;
+	std::uint64_t jit_bytes = 0;
+	std::vector<std::string> jit_exec_slots;
+};
+
+struct CoreCpuHpsWindowSlice {
+	std::uint64_t offset = 0;
+	std::uint64_t bytes = 0;
+};
+
+struct CoreCpuFpgaIrq {
+	std::uint32_t line = 0;
+	std::string target;
+	std::string trigger;
+	std::string mode;
+};
+
+struct CoreCpuFpgaCoupling {
+	std::string mmio_aperture;
+	bool burst_window = false;
+	bool has_hps_window_slice = false;
+	CoreCpuHpsWindowSlice hps_window_slice;
+	std::uint64_t coherent_bytes = 0;
+	std::vector<CoreCpuFpgaIrq> fpga_irqs;
 };
 
 struct CoreCpuSlots {
@@ -217,6 +249,10 @@ struct CoreCpuDeclaration {
 	std::string abi;
 	bool has_slots = false;
 	CoreCpuSlots slots;
+	bool has_binary = false;
+	CoreCpuBinary binary;
+	bool has_fpga_coupling = false;
+	CoreCpuFpgaCoupling fpga_coupling;
 };
 
 struct ResolvedCoreCpuTopology {
@@ -835,6 +871,10 @@ public:
 	const CorePackageInfo& info() const { return info_; }
 	virtual CoreComposition composition() const { return {}; }
 	virtual CoreStaticComposition static_composition() const { return {}; }
+	virtual const std::vector<std::uint8_t>& appcore_elf_bytes() const {
+		static const std::vector<std::uint8_t> kEmpty;
+		return kEmpty;
+	}
 
 protected:
 	explicit AdmittedCorePackage(CorePackageInfo info)

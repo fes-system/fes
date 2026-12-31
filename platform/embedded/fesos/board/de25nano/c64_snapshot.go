@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package de25nano
 
-import g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+import g "github.com/fes-system/fes/platform/de25runtime/generated"
 
 // The three header words address unit zero. The only other requests in
 // this mapping are consecutive, zero-argument snapshot data reads.

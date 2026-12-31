@@ -2779,9 +2779,9 @@ void TestAppCoreLinuxSlotMappingAndPolicy()
 	single_desc.cpu.abi = "fes.appcore.v1";
 	single_desc.cpu.has_slots = true;
 	single_desc.cpu.slots.has_perf1 = true;
-	single_desc.cpu.slots.perf1 = {"exclusive", "fes.routine.hdmi_scanout", {}, 0};
+	single_desc.cpu.slots.perf1 = {"exclusive", "fes.routine.hdmi_scanout", {}, 0, ""};
 	single_desc.cpu.slots.has_perf0 = true;
-	single_desc.cpu.slots.perf0 = {"off", "", {}, 0};
+	single_desc.cpu.slots.perf0 = {"off", "", {}, 0, ""};
 	const CpuHdmiSlotPolicy single_pol = ResolveLinuxCpuHdmiSlotPolicy(single_desc, de25);
 	assert(single_pol.enabled && single_pol.primary_cpu == 3 && !single_pol.allow_helper && single_pol.helper_cpu == -1);
 
@@ -2792,11 +2792,11 @@ void TestAppCoreLinuxSlotMappingAndPolicy()
 	eff0_desc.cpu.abi = "fes.appcore.v1";
 	eff0_desc.cpu.has_slots = true;
 	eff0_desc.cpu.slots.has_perf1 = true;
-	eff0_desc.cpu.slots.perf1 = {"off", "", {}, 0};
+	eff0_desc.cpu.slots.perf1 = {"off", "", {}, 0, ""};
 	eff0_desc.cpu.slots.has_perf0 = true;
-	eff0_desc.cpu.slots.perf0 = {"off", "", {}, 0};
+	eff0_desc.cpu.slots.perf0 = {"off", "", {}, 0, ""};
 	eff0_desc.cpu.slots.has_eff0 = true;
-	eff0_desc.cpu.slots.eff0 = {"exclusive", "fes.routine.hdmi_scanout", {}, 0};
+	eff0_desc.cpu.slots.eff0 = {"exclusive", "fes.routine.hdmi_scanout", {}, 0, ""};
 	const CpuHdmiSlotPolicy eff0_pol = ResolveLinuxCpuHdmiSlotPolicy(eff0_desc, de25);
 	assert(eff0_pol.enabled && eff0_pol.primary_cpu == 1 && !eff0_pol.allow_helper && eff0_pol.helper_cpu == -1);
 
@@ -2807,11 +2807,11 @@ void TestAppCoreLinuxSlotMappingAndPolicy()
 	off_desc.cpu.abi = "fes.appcore.v1";
 	off_desc.cpu.has_slots = true;
 	off_desc.cpu.slots.has_perf1 = true;
-	off_desc.cpu.slots.perf1 = {"off", "", {}, 0};
+	off_desc.cpu.slots.perf1 = {"off", "", {}, 0, ""};
 	off_desc.cpu.slots.has_perf0 = true;
-	off_desc.cpu.slots.perf0 = {"off", "", {}, 0};
+	off_desc.cpu.slots.perf0 = {"off", "", {}, 0, ""};
 	off_desc.cpu.slots.has_eff0 = true;
-	off_desc.cpu.slots.eff0 = {"off", "", {}, 0};
+	off_desc.cpu.slots.eff0 = {"off", "", {}, 0, ""};
 	const CpuHdmiSlotPolicy off_pol = ResolveLinuxCpuHdmiSlotPolicy(off_desc, de25);
 	assert(!off_pol.enabled && !off_pol.allow_helper && off_pol.primary_cpu == -1 && off_pol.helper_cpu == -1);
 }
@@ -2875,7 +2875,7 @@ void TestLinuxAppCoreSlotSessionPipelineAndInputChords()
 	desc.cpu.abi = "fes.appcore.v1";
 	desc.cpu.has_slots = true;
 	desc.cpu.slots.has_eff0 = true;
-	desc.cpu.slots.eff0 = {"pipeline", "", {"fes.routine.usb_input", "fes.routine.audio_fifo"}, 100};
+	desc.cpu.slots.eff0 = {"pipeline", "", {"fes.routine.usb_input", "fes.routine.audio_fifo"}, 100, ""};
 
 	mister::LinuxAppCoreSlotSession session;
 	session.Start(desc, mister::ResolvedLinuxCpuSlots{-1, -1, -1});
@@ -2923,7 +2923,7 @@ void TestLinuxAppCoreSlotSessionPipelineAndInputChords()
 	no_usb.cpu.abi = "fes.appcore.v1";
 	no_usb.cpu.has_slots = true;
 	no_usb.cpu.slots.has_eff0 = true;
-	no_usb.cpu.slots.eff0 = {"pipeline", "", {"fes.routine.audio_fifo"}, 100};
+	no_usb.cpu.slots.eff0 = {"pipeline", "", {"fes.routine.audio_fifo"}, 100, ""};
 	session.Start(no_usb, mister::ResolvedLinuxCpuSlots{-1, -1, -1});
 	session.PushUsbGamepad(0, 0x77u);
 	session.PushUsbKeyboard({0x05, 0x00, 0x29, 0, 0, 0, 0, 0});

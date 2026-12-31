@@ -17,22 +17,23 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/atapaged"
-	"github.com/fes-system/fes/platform/embedded/fesos/atapicd"
+	"github.com/fes-system/fes/platform/de25runtime/atapaged"
+	"github.com/fes-system/fes/platform/de25runtime/atapicd"
 	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/fesos/gic"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
-	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
-	"github.com/fes-system/fes/platform/embedded/fesos/ndsloader"
+	"github.com/fes-system/fes/platform/de25runtime/mpu401"
+	"github.com/fes-system/fes/platform/de25runtime/ndsloader"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/pc386net"
+	"github.com/fes-system/fes/platform/de25runtime/pc386net"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -133,6 +134,7 @@ type programService struct {
 	launchTrace    func(ProgramServiceStatus, string, error)
 	menu               *programServiceMenu
 	workerPool         *smp.Pool
+	gic                *gic.Controller
 	cpuHdmi                   programCpuHdmi
 	cpuHdmiBackendOpen        func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
 	prShellCpuHdmiBackendOpen func(context.Context, *programService) (cpuhdmi.Backend, error)
@@ -1168,7 +1170,11 @@ func (s *ProgramService) launchWithRetainer(
 	p.activeROMLink = romLink
 	p.viewMu.Unlock()
 	p.setMisterShellAudio(ms)
-	p.startCoreAppSlots(activeDesc, hasDE25CaptureInterface(activeDesc))
+	var appcoreELF []byte
+	if selection != nil && selection.Archive() != nil {
+		appcoreELF = selection.Archive().AppCoreELF()
+	}
+	p.startCoreAppSlots(activeDesc, hasDE25CaptureInterface(activeDesc), appcoreELF)
 	return ProgramSession{p, view.Generation}, nil
 }
 

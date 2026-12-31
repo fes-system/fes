@@ -55,15 +55,27 @@ func validateStaticExpansion(d Descriptor) error {
 func companionName(manifest []byte) string {
 	var header struct {
 		Format int64 `toml:"format"`
+		CPU    *struct {
+			Binary *struct{} `toml:"binary"`
+		} `toml:"cpu"`
 	}
-	if err := toml.Unmarshal(manifest, &header); err == nil && header.Format == 5 {
-		return "persona.rbf"
+	if err := toml.Unmarshal(manifest, &header); err == nil {
+		if header.Format == 5 {
+			return "persona.rbf"
+		}
+		if header.Format == 6 && header.CPU != nil && header.CPU.Binary != nil {
+			return AppCoreELFFile
+		}
 	}
 	return "rom-map.json"
 }
 func companionLimit(manifest []byte) int64 {
-	if companionName(manifest) == "persona.rbf" {
+	switch companionName(manifest) {
+	case "persona.rbf":
 		return MaxPayloadSize
+	case AppCoreELFFile:
+		return MaxAppCoreELFBytes
+	default:
+		return MaxROMMapSize
 	}
-	return MaxROMMapSize
 }

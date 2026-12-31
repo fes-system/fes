@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
@@ -342,6 +342,16 @@ func TestModel3AdmissionLoadInputAndPersistence(t *testing.T) {
 		{"step15-analog-gun", model3.Header{
 			Version: model3.Version, InputMode: model3.InputModeAnalogGun, Stepping: model3.Stepping15,
 			InitSysP1: model3.AnalogGunInitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.AnalogGunInitAdcLo, InitAdcHi: model3.DefaultAdcHi,
+			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
+		}},
+		{"step20-vrom64", model3.Header{
+			Version: model3.Version, InputMode: model3.InputModeVF3, Stepping: model3.Stepping15,
+			InitSysP1: model3.VF3InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
+			Regions: []model3.Region{{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(payload))}},
+		}},
+		{"step20-ski", model3.Header{
+			Version: model3.Version, InputMode: model3.InputModeSki, Stepping: model3.Stepping15,
+			InitSysP1: model3.StdStep2InitSysP1, InitSysB1: model3.DefaultSysB1, InitAdcLo: model3.DefaultAdcLo, InitAdcHi: model3.DefaultAdcHi,
 			Regions: []model3.Region{{BankBOffset: model3.BankBSoundSamplesOffset, ByteLen: uint32(len(payload)), MirrorOffset: model3.BankBSoundSamplesMirror}},
 		}},
 	} {

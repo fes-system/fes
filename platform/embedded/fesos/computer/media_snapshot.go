@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // MediaSnapshotStatus describes the state returned by FesComputerOpcodeMediaSnapshotInfo.

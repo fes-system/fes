@@ -86,3 +86,11 @@ func (s *SlotSession) waitSlotStopped(_ SlotID, wIdx int) error {
 	_, err := s.pool.Wait(wIdx)
 	return err
 }
+
+// MirrorInputSnapshotToEL0 copies the latest InputSnapshot into the RO EL0t alias page.
+func (s *SlotSession) MirrorInputSnapshotToEL0() {
+	snap := readInputSnapshot()
+	page := appSnapAliasPagePtr()
+	*(*InputSnapshot)(unsafe.Pointer(&page[0])) = snap
+	cleanCacheRange(uintptr(unsafe.Pointer(&page[0])), unsafe.Sizeof(snap))
+}

@@ -286,6 +286,16 @@ func verifyAppCoreSlots(pool *smp.Pool, frame *image.RGBA, fbAddr uintptr, fbBuf
 	if afterPerf0 := pool.Workers()[1].JobsCompleted; afterPerf0 != beforePerf0 {
 		panic(fmt.Sprintf("perf0 ran unexpectedly in single-HDMI override: %d -> %d", beforePerf0, afterPerf0))
 	}
+	g := board.GIC()
+	if err := g.Init(); err != nil {
+		panic(fmt.Sprintf("GIC Init failed: %v", err))
+	}
+	acRes, err := smp.SelfTestAppCoreOnHardware(pool, g)
+	if err != nil || acRes.CasesPassed != 6 {
+		panic(fmt.Sprintf("SelfTestAppCoreOnHardware failed: cases=%d err=%v", acRes.CasesPassed, err))
+	}
+	fmt.Printf("FES_NATIVE_APPCORE_SELFTEST status=pass cases=%d duration_us=%d\n",
+		acRes.CasesPassed, acRes.DurationUS)
 	fmt.Printf("FES_APPCORE_SLOTS PASS default_slots=%d\n", len(stats))
 }
 

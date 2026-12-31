@@ -26,22 +26,33 @@ type ROM struct {
 	CRC  uint32
 }
 
+// CromBank places a 4-chip interleaved CROM bank (stride=8, chunk=2, byte-swapped)
+// at an explicit byte offset inside banked_crom (supporting sparse banks such as
+// eca's 0x0/0x1000000/0x3000000, harley's 8 MiB half-bank at 0x3800000, and
+// oceanhun's 32 MiB banks at 0x2000000/0x4000000/0x6000000).
+type CromBank struct {
+	Offset uint32
+	Chips  [4]ROM
+}
+
 // Set describes a supported Sega Model 3 Step 1.0, Step 1.5, Step 2.0, or Step 2.1 MAME ROM set.
 type Set struct {
-	Name          string
-	Title         string
-	Parent        string
-	Stepping      uint32
-	EncryptionKey uint32
-	InputMode     uint32
-	InitSysP1     uint32
-	InitAdcLo     uint32
-	FixedCrom     [4]ROM // order: .20, .19, .18, .17 (stride=8, chunk=2, byte-swapped)
-	BankedCrom    [][4]ROM
-	VROM          [16]ROM // order: .26..41 (stride=32, chunk=2, unswapped)
-	SoundPrg      ROM         // raw .21 (up to 512 KiB, zero-padded)
-	SoundSamples  [2]ROM      // raw .22 + .24 (2 x 4 MiB)
-	Patches       []CromPatch // optional 32-bit fixed CROM patches
+	Name           string
+	Title          string
+	Parent         string
+	Stepping       uint32
+	EncryptionKey  uint32
+	InputMode      uint32
+	InitSysP1      uint32
+	InitAdcLo      uint32
+	FixedCrom      [4]ROM // order: .20, .19, .18, .17 (stride=8, chunk=2, byte-swapped)
+	BankedCrom     [][4]ROM
+	BankedCromAt   []CromBank  // explicit bank offsets and chip sizes (mutually exclusive with BankedCrom)
+	VROM           [16]ROM     // order: .26..41 (stride=32, chunk=2, unswapped; 2 MiB or 4 MiB chips)
+	SoundPrg       ROM         // raw .21 (up to 512 KiB, zero-padded)
+	SoundSamples   [2]ROM      // raw .22 + .24 (2 x 4 MiB)
+	SoundSamplesHi [2]ROM      // optional raw .23 + .25 (2 x 4 MiB for 16 MiB sound boards)
+	Patches        []CromPatch // optional 32-bit fixed CROM patches
 }
 
 // BuiltStream holds the encoded FESM3R1 header and its ordered payload sections.
@@ -52,14 +63,20 @@ type BuiltStream struct {
 }
 
 func (s *Set) allROMs() []ROM {
-	out := make([]ROM, 0, 4+len(s.BankedCrom)*4+16+1+2)
+	out := make([]ROM, 0, 4+len(s.BankedCrom)*4+len(s.BankedCromAt)*4+16+1+4)
 	out = append(out, s.FixedCrom[:]...)
 	for _, b := range s.BankedCrom {
 		out = append(out, b[:]...)
 	}
+	for _, b := range s.BankedCromAt {
+		out = append(out, b.Chips[:]...)
+	}
 	out = append(out, s.VROM[:]...)
 	out = append(out, s.SoundPrg)
 	out = append(out, s.SoundSamples[:]...)
+	if s.SoundSamplesHi[0].Size > 0 || s.SoundSamplesHi[1].Size > 0 {
+		out = append(out, s.SoundSamplesHi[:]...)
+	}
 	return out
 }
 
@@ -275,6 +292,152 @@ var (
 		{"mpr-19916.40", 2 << 20, 0x10b0c52e}, {"mpr-19917.41", 2 << 20, 0x3035833b},
 	}
 	lostwsgaSoundSamples = [2]ROM{{"mpr-19934.22", 4 << 20, 0xc7d8e194}, {"mpr-19935.24", 4 << 20, 0x91c1b618}}
+
+	// Step 2.0 / 2.1 64 MiB-VROM shared assets
+	fvipers2VROM = [16]ROM{
+		{"mpr-20580.26", 4 << 20, 0x6d42775e}, {"mpr-20581.27", 4 << 20, 0xac9eec04},
+		{"mpr-20582.28", 4 << 20, 0xb202f7bd}, {"mpr-20583.29", 4 << 20, 0x0d6d508a},
+		{"mpr-20584.30", 4 << 20, 0xeccf4de6}, {"mpr-20585.31", 4 << 20, 0xb383f4e5},
+		{"mpr-20586.32", 4 << 20, 0xe7cd5dfb}, {"mpr-20587.33", 4 << 20, 0xe2b2abe1},
+		{"mpr-20588.34", 4 << 20, 0x84f4162d}, {"mpr-20589.35", 4 << 20, 0x4e653d02},
+		{"mpr-20590.36", 4 << 20, 0x527049be}, {"mpr-20591.37", 4 << 20, 0x3be20243},
+		{"mpr-20592.38", 4 << 20, 0xd7985b28}, {"mpr-20593.39", 4 << 20, 0xe670c4d3},
+		{"mpr-20594.40", 4 << 20, 0x35578240}, {"mpr-20595.41", 4 << 20, 0x1d4a2cad},
+	}
+	fvipers2BanksAt = []CromBank{
+		{Offset: 0x0000000, Chips: [4]ROM{{"mpr-20563.4", 4 << 20, 0x999848ac}, {"mpr-20562.3", 4 << 20, 0x96e4942e}, {"mpr-20561.2", 4 << 20, 0x38a0f112}, {"mpr-20560.1", 4 << 20, 0xb0f6584d}}},
+		{Offset: 0x1000000, Chips: [4]ROM{{"mpr-20567.8", 4 << 20, 0x80f4eba7}, {"mpr-20566.7", 4 << 20, 0x2901883b}, {"mpr-20565.6", 4 << 20, 0xd6bbe638}, {"mpr-20564.5", 4 << 20, 0xbe69fca0}}},
+		{Offset: 0x2000000, Chips: [4]ROM{{"mpr-20571.12", 4 << 20, 0x40b459af}, {"mpr-20570.11", 4 << 20, 0x2c0d91fc}, {"mpr-20569.10", 4 << 20, 0x136c014f}, {"mpr-20568.9", 4 << 20, 0xff23cf1c}}},
+		{Offset: 0x3000000, Chips: [4]ROM{{"mpr-20575.16", 4 << 20, 0xebc99d8a}, {"mpr-20574.15", 4 << 20, 0x68567771}, {"mpr-20573.14", 4 << 20, 0xe0dee793}, {"mpr-20572.13", 4 << 20, 0xd4a41a0b}}},
+	}
+	fvipers2SoundPrg       = ROM{"epr-20600a.21", 512 << 10, 0xf0e7db7e}
+	fvipers2SoundSamples   = [2]ROM{{"mpr-20576", 4 << 20, 0x1eeb540b}, {"mpr-20578", 4 << 20, 0xd222f2d4}}
+	fvipers2SoundSamplesHi = [2]ROM{{"mpr-20577", 4 << 20, 0x3b236187}, {"mpr-20579", 4 << 20, 0x08788436}}
+	oceanhunVROM           = [16]ROM{
+		{"mpr-21098.26", 4 << 20, 0x91e71855}, {"mpr-21099.27", 4 << 20, 0x308a2768},
+		{"mpr-21100.28", 4 << 20, 0x5149b286}, {"mpr-21101.29", 4 << 20, 0xe9ed4250},
+		{"mpr-21102.30", 4 << 20, 0x06c6d4fc}, {"mpr-21103.31", 4 << 20, 0x17c4b27a},
+		{"mpr-21104.32", 4 << 20, 0xf6f80ffb}, {"mpr-21105.33", 4 << 20, 0x99bdb52b},
+		{"mpr-21106.34", 4 << 20, 0xad2b7981}, {"mpr-21107.35", 4 << 20, 0xe108ff62},
+		{"mpr-21108.36", 4 << 20, 0xcddc7a6e}, {"mpr-21109.37", 4 << 20, 0x92d6141d},
+		{"mpr-21110.38", 4 << 20, 0x4d6e3148}, {"mpr-21111.39", 4 << 20, 0x0a046d7a},
+		{"mpr-21112.40", 4 << 20, 0x9afd9feb}, {"mpr-21113.41", 4 << 20, 0x864bf325},
+	}
+	oceanhunBanksAt = []CromBank{
+		{Offset: 0x2000000, Chips: [4]ROM{{"mpr-21085.8", 8 << 20, 0x2b7224d3}, {"mpr-21084.7", 8 << 20, 0xc1c6b554}, {"mpr-21083.6", 8 << 20, 0xfdec6a23}, {"mpr-21082.5", 8 << 20, 0x5056ad33}}},
+		{Offset: 0x4000000, Chips: [4]ROM{{"mpr-21089.12", 8 << 20, 0x2e8f88bd}, {"mpr-21088.11", 8 << 20, 0x7ed71c8c}, {"mpr-21087.10", 8 << 20, 0xcff28641}, {"mpr-21086.9", 8 << 20, 0x3f12e1d0}}},
+		{Offset: 0x6000000, Chips: [4]ROM{{"mpr-21093.16", 8 << 20, 0xbdfbf357}, {"mpr-21092.15", 8 << 20, 0x5b1ced40}, {"mpr-21091.14", 8 << 20, 0x10671951}, {"mpr-21090.13", 8 << 20, 0x749d7979}}},
+	}
+	oceanhunSoundPrg       = ROM{"epr-21118.21", 512 << 10, 0x598c00f0}
+	oceanhunSoundSamples   = [2]ROM{{"mpr-21094.22", 4 << 20, 0xc262b80a}, {"mpr-21096.24", 4 << 20, 0x0a0021a0}}
+	oceanhunSoundSamplesHi = [2]ROM{{"mpr-21095.23", 4 << 20, 0x16d27a0a}, {"mpr-21097.25", 4 << 20, 0x0d8033fc}}
+	lamachinVROM           = [16]ROM{
+		{"mpr-21467.26", 4 << 20, 0x73635100}, {"mpr-21468.27", 4 << 20, 0x462e5c81},
+		{"mpr-21469.28", 4 << 20, 0x4ba3f192}, {"mpr-21470.29", 4 << 20, 0x670f0df5},
+		{"mpr-21471.30", 4 << 20, 0x1f07e6e3}, {"mpr-21472.31", 4 << 20, 0xe6dc64a3},
+		{"mpr-21473.32", 4 << 20, 0xd1c9b54a}, {"mpr-21474.33", 4 << 20, 0xaa2f19ae},
+		{"mpr-21475.34", 4 << 20, 0xbae9b381}, {"mpr-21476.35", 4 << 20, 0x3833df51},
+		{"mpr-21477.36", 4 << 20, 0x46032c35}, {"mpr-21478.37", 4 << 20, 0x35ef75b8},
+		{"mpr-21479.38", 4 << 20, 0x783e8ece}, {"mpr-21480.39", 4 << 20, 0xc947bcb8},
+		{"mpr-21481.40", 4 << 20, 0x6ce566ac}, {"mpr-21482.41", 4 << 20, 0xe995f554},
+	}
+	lamachinBanksAt = []CromBank{
+		{Offset: 0x0000000, Chips: [4]ROM{{"mpr-21454.4", 4 << 20, 0x97ff94a7}, {"mpr-21453.3", 4 << 20, 0x082d98ab}, {"mpr-21452.2", 4 << 20, 0x01ac050c}, {"mpr-21451.1", 4 << 20, 0x42bdc56c}}},
+		{Offset: 0x1000000, Chips: [4]ROM{{"mpr-21458.8", 4 << 20, 0xb748f5a1}, {"mpr-21457.7", 4 << 20, 0x2034dbd4}, {"mpr-21456.6", 4 << 20, 0x73a50547}, {"mpr-21455.5", 4 << 20, 0x0b4a3cc5}}},
+		{Offset: 0x2000000, Chips: [4]ROM{{"mpr-21462.12", 4 << 20, 0x03d22ee8}, {"mpr-21461.11", 4 << 20, 0x33d8f0da}, {"mpr-21460.10", 4 << 20, 0x02268361}, {"mpr-21459.9", 4 << 20, 0x71a7b6b3}}},
+	}
+	lamachinSoundPrg       = ROM{"epr-21487.21", 512 << 10, 0xc2942448}
+	lamachinSoundSamples   = [2]ROM{{"mpr-21463.22", 4 << 20, 0x0e6d6c0e}, {"mpr-21465.24", 4 << 20, 0x1a62d925}}
+	lamachinSoundSamplesHi = [2]ROM{{"mpr-21464.23", 4 << 20, 0x8230c1de}, {"mpr-21466.25", 4 << 20, 0xca20359e}}
+	ecaVROM                = [16]ROM{
+		{"mpr-22854.26", 4 << 20, 0x97a23d16}, {"mpr-22855.27", 4 << 20, 0x7249cdc9},
+		{"mpr-22856.28", 4 << 20, 0x9c0d1d1b}, {"mpr-22857.29", 4 << 20, 0x44e6ce2b},
+		{"mpr-22858.30", 4 << 20, 0x0af40aae}, {"mpr-22859.31", 4 << 20, 0xc64f0158},
+		{"mpr-22860.32", 4 << 20, 0x053af14b}, {"mpr-22861.33", 4 << 20, 0xd26343da},
+		{"mpr-22862.34", 4 << 20, 0x38347c14}, {"mpr-22863.35", 4 << 20, 0x28b558e6},
+		{"mpr-22864.36", 4 << 20, 0x31ed02f6}, {"mpr-22865.37", 4 << 20, 0x3e3a211a},
+		{"mpr-22866.38", 4 << 20, 0xa863a3c8}, {"mpr-22867.39", 4 << 20, 0x1ce6c7b2},
+		{"mpr-22868.40", 4 << 20, 0x2db40cf8}, {"mpr-22869.41", 4 << 20, 0xc6d62634},
+	}
+	ecaBanksAt = []CromBank{
+		{Offset: 0x0000000, Chips: [4]ROM{{"mpr-22873.4", 4 << 20, 0xdd406330}, {"mpr-22872.3", 4 << 20, 0x4fde63a1}, {"mpr-22871.2", 4 << 20, 0xcf5bb5b5}, {"mpr-22870.1", 4 << 20, 0x52054043}}},
+		{Offset: 0x1000000, Chips: [4]ROM{{"mpr-22877.8", 4 << 20, 0xe53b8764}, {"mpr-22876.7", 4 << 20, 0xa7561249}, {"mpr-22875.6", 4 << 20, 0x1bb5c018}, {"mpr-22874.5", 4 << 20, 0x5e990497}}},
+		{Offset: 0x3000000, Chips: [4]ROM{{"epr-22885.16", 4 << 20, 0x3525b46d}, {"epr-22884.15", 4 << 20, 0x254c3b63}, {"epr-22883.14", 4 << 20, 0x86d90148}, {"epr-22882.13", 4 << 20, 0xb161416f}}},
+	}
+	ecaSoundPrg       = ROM{"epr-22886.21", 512 << 10, 0x374ec1c6}
+	ecaSoundSamples   = [2]ROM{{"mpr-22887.22", 4 << 20, 0x7d04a867}, {"mpr-22889.24", 4 << 20, 0x4f9ba45d}}
+	ecaSoundSamplesHi = [2]ROM{{"mpr-22888.23", 4 << 20, 0x018fcf22}, {"mpr-22890.25", 4 << 20, 0xb638bd7c}}
+	harleyVROM        = [16]ROM{
+		{"mpr-20377.26", 4 << 20, 0x4d2887e5}, {"mpr-20378.27", 4 << 20, 0x5ad7c0ec},
+		{"mpr-20379.28", 4 << 20, 0x1e51c9f0}, {"mpr-20380.29", 4 << 20, 0xe10d35ae},
+		{"mpr-20381.30", 4 << 20, 0x76cd36a2}, {"mpr-20382.31", 4 << 20, 0xf089ae37},
+		{"mpr-20383.32", 4 << 20, 0x9e96d3be}, {"mpr-20384.33", 4 << 20, 0x5bdfbb52},
+		{"mpr-20385.34", 4 << 20, 0x12db1729}, {"mpr-20386.35", 4 << 20, 0xdb2ccaf8},
+		{"mpr-20387.36", 4 << 20, 0xc5dde91b}, {"mpr-20388.37", 4 << 20, 0xaeaa862e},
+		{"mpr-20389.38", 4 << 20, 0x49bb6593}, {"mpr-20390.39", 4 << 20, 0x1d4a8efe},
+		{"mpr-20391.40", 4 << 20, 0x5dc452dc}, {"mpr-20392.41", 4 << 20, 0x892208cb},
+	}
+	harleyBanksAt = []CromBank{
+		{Offset: 0x0000000, Chips: [4]ROM{{"mpr-20364.4", 4 << 20, 0xa2a68ef2}, {"mpr-20363.3", 4 << 20, 0x3e3cc6ff}, {"mpr-20362.2", 4 << 20, 0xf7e60dfd}, {"mpr-20361.1", 4 << 20, 0xddb66c2f}}},
+		{Offset: 0x1000000, Chips: [4]ROM{{"mpr-20368.8", 4 << 20, 0x100c9846}, {"mpr-20367.7", 4 << 20, 0x6c3f9748}, {"mpr-20366.6", 4 << 20, 0x45e3850e}, {"mpr-20365.5", 4 << 20, 0x7dd50361}}},
+		{Offset: 0x3800000, Chips: [4]ROM{{"epr-20412.16", 2 << 20, 0x0d51bb34}, {"epr-20411.15", 2 << 20, 0x848daaf7}, {"epr-20410.14", 2 << 20, 0x98b126f2}, {"epr-20409.13", 2 << 20, 0x58caaa75}}},
+	}
+	harleySoundPrg       = ROM{"epr-20397.21", 512 << 10, 0x5b20b54a}
+	harleySoundSamples   = [2]ROM{{"mpr-20373.22", 4 << 20, 0xc684e8a3}, {"mpr-20375.24", 4 << 20, 0x906ace86}}
+	harleySoundSamplesHi = [2]ROM{{"mpr-20374.23", 4 << 20, 0xfcf6ea21}, {"mpr-20376.25", 4 << 20, 0xdeeed366}}
+	von2VROM             = [16]ROM{
+		{"mpr-20667.26", 4 << 20, 0x321e006f}, {"mpr-20668.27", 4 << 20, 0xc2dd8053},
+		{"mpr-20669.28", 4 << 20, 0x63432497}, {"mpr-20670.29", 4 << 20, 0xf7b554fd},
+		{"mpr-20671.30", 4 << 20, 0xfee1a49b}, {"mpr-20672.31", 4 << 20, 0xe4b8c6e6},
+		{"mpr-20673.32", 4 << 20, 0xe7b6403b}, {"mpr-20674.33", 4 << 20, 0x9be22e13},
+		{"mpr-20675.34", 4 << 20, 0x6a7c3862}, {"mpr-20676.35", 4 << 20, 0xdd299648},
+		{"mpr-20677.36", 4 << 20, 0x3fc5f330}, {"mpr-20678.37", 4 << 20, 0x62f794a1},
+		{"mpr-20679.38", 4 << 20, 0x35a37c53}, {"mpr-20680.39", 4 << 20, 0x81fec46e},
+		{"mpr-20681.40", 4 << 20, 0xd517873b}, {"mpr-20682.41", 4 << 20, 0x5b43250c},
+	}
+	von2BanksAt = []CromBank{
+		{Offset: 0x0000000, Chips: [4]ROM{{"mpr-20650.4", 4 << 20, 0x81f96649}, {"mpr-20649.3", 4 << 20, 0xb8fd56ba}, {"mpr-20648.2", 4 << 20, 0x107309e0}, {"mpr-20647.1", 4 << 20, 0xe8586380}}},
+		{Offset: 0x1000000, Chips: [4]ROM{{"mpr-20654.8", 4 << 20, 0x763ef905}, {"mpr-20653.7", 4 << 20, 0x858e6bba}, {"mpr-20652.6", 4 << 20, 0x64c6fbb6}, {"mpr-20651.5", 4 << 20, 0x8373cab3}}},
+		{Offset: 0x2000000, Chips: [4]ROM{{"mpr-20658.12", 4 << 20, 0xb80175b9}, {"mpr-20657.11", 4 << 20, 0x14bf8964}, {"mpr-20656.10", 4 << 20, 0x466bee13}, {"mpr-20655.9", 4 << 20, 0xf0a471e9}}},
+		{Offset: 0x3000000, Chips: [4]ROM{{"mpr-20662.16", 4 << 20, 0x7130cb61}, {"mpr-20661.15", 4 << 20, 0x50e6189e}, {"mpr-20660.14", 4 << 20, 0xd961d385}, {"mpr-20659.13", 4 << 20, 0xedb63e7b}}},
+	}
+	von2SoundPrg       = ROM{"epr-20687.21", 512 << 10, 0xfa084de5}
+	von2SoundSamples   = [2]ROM{{"mpr-20663.22", 4 << 20, 0x977eb6a4}, {"mpr-20665.24", 4 << 20, 0x0efc0ca8}}
+	von2SoundSamplesHi = [2]ROM{{"mpr-20664.23", 4 << 20, 0x89220782}, {"mpr-20666.25", 4 << 20, 0x3ecb2606}}
+	skichampVROM       = [16]ROM{
+		{"mpr-20336.26", 4 << 20, 0x261e3d39}, {"mpr-20337.27", 4 << 20, 0x2c7e9eb8},
+		{"mpr-20338.28", 4 << 20, 0x0aa626df}, {"mpr-20339.29", 4 << 20, 0x7af05417},
+		{"mpr-20340.30", 4 << 20, 0x82ef4a21}, {"mpr-20341.31", 4 << 20, 0x9373096e},
+		{"mpr-20342.32", 4 << 20, 0xef98cd37}, {"mpr-20343.33", 4 << 20, 0x9825a46b},
+		{"mpr-20344.34", 4 << 20, 0xacbbcd68}, {"mpr-20345.35", 4 << 20, 0x431e7585},
+		{"mpr-20346.36", 4 << 20, 0x4f87f2d2}, {"mpr-20347.37", 4 << 20, 0x389a2d98},
+		{"mpr-20348.38", 4 << 20, 0x8be8d4d2}, {"mpr-20349.39", 4 << 20, 0xa3240428},
+		{"mpr-20350.40", 4 << 20, 0xc48f9ace}, {"mpr-20351.41", 4 << 20, 0x1fbd3e10},
+	}
+	skichampBanksAt = []CromBank{
+		{Offset: 0x0000000, Chips: [4]ROM{{"mpr-20321.4", 4 << 20, 0x698a97ee}, {"mpr-20320.3", 4 << 20, 0xedc9a9e5}, {"mpr-20319.2", 4 << 20, 0x228047f3}, {"mpr-20318.1", 4 << 20, 0xb0cad2c8}}},
+		{Offset: 0x1000000, Chips: [4]ROM{{"mpr-20325.8", 4 << 20, 0xcb0eb133}, {"mpr-20324.7", 4 << 20, 0x8f5848d0}, {"mpr-20323.6", 4 << 20, 0x075de2ae}, {"mpr-20322.5", 4 << 20, 0x2f69b205}}},
+		{Offset: 0x2000000, Chips: [4]ROM{{"mpr-20329.12", 4 << 20, 0x0807ea33}, {"mpr-20328.11", 4 << 20, 0x5fa5e9f5}, {"mpr-20327.10", 4 << 20, 0xf55f51b2}, {"mpr-20326.9", 4 << 20, 0xb63e1cb4}}},
+		{Offset: 0x3000000, Chips: [4]ROM{{"mpr-20333.16", 4 << 20, 0x76b8e0fa}, {"mpr-20332.15", 4 << 20, 0x500db1ee}, {"mpr-20331.14", 4 << 20, 0xc4c45fb1}, {"mpr-20330.13", 4 << 20, 0xfbc7bbd5}}},
+	}
+	skichampSoundPrg     = ROM{"epr-20356.21", 512 << 10, 0x4e4015d0}
+	skichampSoundSamples = [2]ROM{{"mpr-20334.22", 4 << 20, 0xde1d67cd}, {"mpr-20335.24", 4 << 20, 0x7300d0a2}}
+	magtruckVROM         = [16]ROM{
+		{"mpr-21407.26", 4 << 20, 0x3ffb416c}, {"mpr-21408.27", 4 << 20, 0x3e00a7ef},
+		{"mpr-21409.28", 4 << 20, 0xa4673bbf}, {"mpr-21410.29", 4 << 20, 0xc9f43b4a},
+		{"mpr-21411.30", 4 << 20, 0xf14957c7}, {"mpr-21412.31", 4 << 20, 0xec24091f},
+		{"mpr-21413.32", 4 << 20, 0xea9049e0}, {"mpr-21414.33", 4 << 20, 0x79bc5ffd},
+		{"mpr-21415.34", 4 << 20, 0xf96fe7a2}, {"mpr-21416.35", 4 << 20, 0x84a08b3e},
+		{"mpr-21417.36", 4 << 20, 0x6094975c}, {"mpr-21418.37", 4 << 20, 0x7bb868ba},
+		{"mpr-21419.38", 4 << 20, 0xbe7325c2}, {"mpr-21420.39", 4 << 20, 0x8b577e7b},
+		{"mpr-21421.40", 4 << 20, 0x71e4e9fc}, {"mpr-21422.41", 4 << 20, 0xfeca77a5},
+	}
+	magtruckBanksAt = []CromBank{
+		{Offset: 0x0000000, Chips: [4]ROM{{"mpr-21426.4", 4 << 20, 0xce77e26e}, {"mpr-21425.3", 4 << 20, 0xad235849}, {"mpr-21424.2", 4 << 20, 0x25358fdf}, {"mpr-21423.1", 4 << 20, 0x4ee0060a}}},
+	}
+	magtruckSoundPrg       = ROM{"epr-21438.21", 512 << 10, 0x6815af9e}
+	magtruckSoundSamples   = [2]ROM{{"mpr-21427.22", 4 << 20, 0x884566f6}, {"mpr-21428.24", 4 << 20, 0x162d1e43}}
+	magtruckSoundSamplesHi = [2]ROM{{"mpr-21431.23", 4 << 20, 0x0ef8f7bb}, {"mpr-21432.25", 4 << 20, 0x59c0f6df}}
 
 	setsByName = map[string]*Set{
 		"vf3": {
@@ -578,6 +741,203 @@ var (
 			SoundPrg:     ROM{"ic21.21", 512 << 10, 0x78af6bee},
 			SoundSamples: lostwsgaSoundSamples,
 		},
+		"fvipers2": {
+			Name: "fvipers2", Title: "Fighting Vipers 2 (Japan, Revision A)",
+			Stepping: Stepping20, EncryptionKey: 0x29260e96, InputMode: InputModeVF3, InitSysP1: VF3InitSysP1,
+			FixedCrom:      [4]ROM{{"epr-20599a.20", 2 << 20, 0x9df02ab9}, {"epr-20598a.19", 2 << 20, 0x87bd070f}, {"epr-20597a.18", 2 << 20, 0x6fcee322}, {"epr-20596a.17", 2 << 20, 0x969ab801}},
+			BankedCromAt:   fvipers2BanksAt,
+			VROM:           fvipers2VROM,
+			SoundPrg:       fvipers2SoundPrg,
+			SoundSamples:   fvipers2SoundSamples,
+			SoundSamplesHi: fvipers2SoundSamplesHi,
+		},
+		"fvipers2o": {
+			Name: "fvipers2o", Title: "Fighting Vipers 2 (Japan)", Parent: "fvipers2",
+			Stepping: Stepping20, EncryptionKey: 0x29260e96, InputMode: InputModeVF3, InitSysP1: VF3InitSysP1,
+			FixedCrom:      [4]ROM{{"epr-20599.20", 2 << 20, 0x69a0009d}, {"epr-20598.19", 2 << 20, 0x71ec5183}, {"epr-20597.18", 2 << 20, 0x4279de19}, {"epr-20596.17", 2 << 20, 0xa311b4af}},
+			BankedCromAt:   fvipers2BanksAt,
+			VROM:           fvipers2VROM,
+			SoundPrg:       fvipers2SoundPrg,
+			SoundSamples:   fvipers2SoundSamples,
+			SoundSamplesHi: fvipers2SoundSamplesHi,
+		},
+		"oceanhun": {
+			Name: "oceanhun", Title: "The Ocean Hunter (Japan)",
+			Stepping: Stepping21, EncryptionKey: 0x292b6a01, InputMode: InputModeAnalogGunStd, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom:      [4]ROM{{"epr-21117a.20", 2 << 20, 0x2ee5b67d}, {"epr-21116a.19", 2 << 20, 0xd2cd1f7e}, {"epr-21115a.18", 2 << 20, 0xac735888}, {"epr-21114a.17", 2 << 20, 0x75024695}},
+			BankedCromAt:   oceanhunBanksAt,
+			VROM:           oceanhunVROM,
+			SoundPrg:       oceanhunSoundPrg,
+			SoundSamples:   oceanhunSoundSamples,
+			SoundSamplesHi: oceanhunSoundSamplesHi,
+		},
+		"oceanhuna": {
+			Name: "oceanhuna", Title: "The Ocean Hunter (Japan, Revision A)", Parent: "oceanhun",
+			Stepping: Stepping21, EncryptionKey: 0x292b6a01, InputMode: InputModeAnalogGunStd, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom:      [4]ROM{{"epr-21117.20", 2 << 20, 0x58d985f1}, {"epr-21116.19", 2 << 20, 0x69e31e85}, {"epr-21115.18", 2 << 20, 0x0bb9c107}, {"epr-21114.17", 2 << 20, 0x3adfcb9d}},
+			BankedCromAt:   oceanhunBanksAt,
+			VROM:           oceanhunVROM,
+			SoundPrg:       oceanhunSoundPrg,
+			SoundSamples:   oceanhunSoundSamples,
+			SoundSamplesHi: oceanhunSoundSamplesHi,
+		},
+		"lamachin": {
+			Name: "lamachin", Title: "L.A. Machineguns: Rage of the Machines (Japan)",
+			Stepping: Stepping21, EncryptionKey: 0x292a2bc5, InputMode: InputModeAnalogGunStd, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom:      [4]ROM{{"epr-21486.20", 2 << 20, 0x64de433f}, {"epr-21485.19", 2 << 20, 0xf68f7703}, {"epr-21484.18", 2 << 20, 0x58102168}, {"epr-21483.17", 2 << 20, 0x940637c2}},
+			BankedCromAt:   lamachinBanksAt,
+			VROM:           lamachinVROM,
+			SoundPrg:       lamachinSoundPrg,
+			SoundSamples:   lamachinSoundSamples,
+			SoundSamplesHi: lamachinSoundSamplesHi,
+		},
+		"eca": {
+			Name: "eca", Title: "Emergency Call Ambulance (Export)",
+			Stepping: Stepping21, EncryptionKey: 0x2923aa91, InputMode: InputModeVehicleShiftUpDown, InitSysP1: StdStep2InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			// 0x51D804: nop the frame-overrun branch in AsyncTexPump (0x09D7D4) so 30-fps
+			// frames (DEC < 0 setting *(0x001F0470)=1) do not starve cutscene texture uploads.
+			Patches: []CromPatch{
+				{Offset: 0x4A45E4, Value: 0x60000000},
+				{Offset: 0x51D804, Value: 0x60000000},
+			},
+			FixedCrom:      [4]ROM{{"epr-22906.20", 2 << 20, 0x7f6426fc}, {"epr-22905.19", 2 << 20, 0x9755dd8c}, {"epr-22904.18", 2 << 20, 0x0ff828a8}, {"epr-22903.17", 2 << 20, 0x53882217}},
+			BankedCromAt:   ecaBanksAt,
+			VROM:           ecaVROM,
+			SoundPrg:       ecaSoundPrg,
+			SoundSamples:   ecaSoundSamples,
+			SoundSamplesHi: ecaSoundSamplesHi,
+		},
+		"ecaj": {
+			Name: "ecaj", Title: "Emergency Call Ambulance (Japan)", Parent: "eca",
+			Stepping: Stepping21, EncryptionKey: 0x2923aa91, InputMode: InputModeVehicleShiftUpDown, InitSysP1: StdStep2InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches: []CromPatch{
+				{Offset: 0x4A45E4, Value: 0x60000000},
+				{Offset: 0x51D804, Value: 0x60000000},
+			},
+			FixedCrom:      [4]ROM{{"epr-22894.20", 2 << 20, 0xcde48c5d}, {"epr-22905.19", 2 << 20, 0x9755dd8c}, {"epr-22904.18", 2 << 20, 0x0ff828a8}, {"epr-22891.17", 2 << 20, 0x823a251c}},
+			BankedCromAt:   ecaBanksAt,
+			VROM:           ecaVROM,
+			SoundPrg:       ecaSoundPrg,
+			SoundSamples:   ecaSoundSamples,
+			SoundSamplesHi: ecaSoundSamplesHi,
+		},
+		"ecau": {
+			Name: "ecau", Title: "Emergency Call Ambulance (USA)", Parent: "eca",
+			Stepping: Stepping21, EncryptionKey: 0x2923aa91, InputMode: InputModeVehicleShiftUpDown, InitSysP1: StdStep2InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			Patches: []CromPatch{
+				{Offset: 0x4A45E4, Value: 0x60000000},
+				{Offset: 0x51D804, Value: 0x60000000},
+			},
+			FixedCrom:      [4]ROM{{"epr-22898.20", 2 << 20, 0xefb96701}, {"epr-22905.19", 2 << 20, 0x9755dd8c}, {"epr-22904.18", 2 << 20, 0x0ff828a8}, {"epr-22895.17", 2 << 20, 0x07df16a0}},
+			BankedCromAt:   ecaBanksAt,
+			VROM:           ecaVROM,
+			SoundPrg:       ecaSoundPrg,
+			SoundSamples:   ecaSoundSamples,
+			SoundSamplesHi: ecaSoundSamplesHi,
+		},
+		"ecap": {
+			Name: "ecap", Title: "Emergency Call Ambulance (Export, Prototype)", Parent: "eca",
+			Stepping: Stepping21, EncryptionKey: 0x2923aa91, InputMode: InputModeVehicleShiftUpDown, InitSysP1: StdStep2InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			// 0x512784: same AsyncTexPump overrun-skip nop as retail (flag at *(0x001F03E8)).
+			Patches: []CromPatch{
+				{Offset: 0x4A2B7C, Value: 0x60000000},
+				{Offset: 0x512784, Value: 0x60000000},
+			},
+			FixedCrom: [4]ROM{{"qq.ic20", 2 << 20, 0xb12fe61c}, {"qq.ic19", 2 << 20, 0xa646c7e5}, {"qq.ic18", 2 << 20, 0x17b0bb2c}, {"qq.ic17", 2 << 20, 0x420b5eb8}},
+			BankedCromAt: []CromBank{
+				ecaBanksAt[0], ecaBanksAt[1],
+				{Offset: 0x3000000, Chips: [4]ROM{{"qq.ic16", 4 << 20, 0x3634f178}, {"qq.ic15", 4 << 20, 0x91c5a2a1}, {"qq.ic14", 4 << 20, 0xb41db79b}, {"qq.ic13", 4 << 20, 0xbf3aca1b}}},
+			},
+			VROM:           ecaVROM,
+			SoundPrg:       ROM{"qq.ic21", 512 << 10, 0x0c55ca5f},
+			SoundSamples:   ecaSoundSamples,
+			SoundSamplesHi: ecaSoundSamplesHi,
+		},
+		"harley": {
+			Name: "harley", Title: "Harley-Davidson and L.A. Riders (Export, Revision B)",
+			Stepping: Stepping20, InputMode: InputModeHarley, InitSysP1: StdStep2InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			FixedCrom:      [4]ROM{{"epr-20396b.20", 2 << 20, 0x9623dea7}, {"epr-20395b.19", 2 << 20, 0x88f71d76}, {"epr-20394b.18", 2 << 20, 0xb4312135}, {"epr-20393b.17", 2 << 20, 0x7d712105}},
+			BankedCromAt:   harleyBanksAt,
+			VROM:           harleyVROM,
+			SoundPrg:       harleySoundPrg,
+			SoundSamples:   harleySoundSamples,
+			SoundSamplesHi: harleySoundSamplesHi,
+		},
+		"harleya": {
+			Name: "harleya", Title: "Harley-Davidson and L.A. Riders (Export, Revision A)", Parent: "harley",
+			Stepping: Stepping20, InputMode: InputModeHarley, InitSysP1: StdStep2InitSysP1, InitAdcLo: VehicleInitAdcLo,
+			FixedCrom:      [4]ROM{{"epr-20396a.20", 2 << 20, 0x16b0106b}, {"epr-20395a.19", 2 << 20, 0x761f4976}, {"epr-20394a.18", 2 << 20, 0xce29e2b6}, {"epr-20393a.17", 2 << 20, 0xb5646556}},
+			BankedCromAt:   harleyBanksAt,
+			VROM:           harleyVROM,
+			SoundPrg:       harleySoundPrg,
+			SoundSamples:   harleySoundSamples,
+			SoundSamplesHi: harleySoundSamplesHi,
+		},
+		"von2": {
+			Name: "von2", Title: "Cyber Troopers Virtual-On Oratorio Tangram (USA, Revision B)",
+			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom:      [4]ROM{{"epr-20686b.20", 2 << 20, 0x3ea4de9f}, {"epr-20685b.19", 2 << 20, 0xae82cb35}, {"epr-20684b.18", 2 << 20, 0x1fc15431}, {"epr-20683b.17", 2 << 20, 0x59d9c974}},
+			BankedCromAt:   von2BanksAt,
+			VROM:           von2VROM,
+			SoundPrg:       von2SoundPrg,
+			SoundSamples:   von2SoundSamples,
+			SoundSamplesHi: von2SoundSamplesHi,
+		},
+		"von2a": {
+			Name: "von2a", Title: "Cyber Troopers Virtual-On Oratorio Tangram (USA, Revision A)", Parent: "von2",
+			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom:      [4]ROM{{"epr-20686a.20", 2 << 20, 0x63e17bf5}, {"epr-20685a.19", 2 << 20, 0xdc07c404}, {"epr-20684a.18", 2 << 20, 0xc84f7f23}, {"epr-20683a.17", 2 << 20, 0x16b202e9}},
+			BankedCromAt:   von2BanksAt,
+			VROM:           von2VROM,
+			SoundPrg:       von2SoundPrg,
+			SoundSamples:   von2SoundSamples,
+			SoundSamplesHi: von2SoundSamplesHi,
+		},
+		"von2o": {
+			Name: "von2o", Title: "Cyber Troopers Virtual-On Oratorio Tangram (USA)", Parent: "von2",
+			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom:      [4]ROM{{"epr-20686.20", 2 << 20, 0xe1b0ff65}, {"epr-20685.19", 2 << 20, 0x0664c568}, {"epr-20684.18", 2 << 20, 0x5d40fedb}, {"epr-20683.17", 2 << 20, 0xbb21aea7}},
+			BankedCromAt:   von2BanksAt,
+			VROM:           von2VROM,
+			SoundPrg:       von2SoundPrg,
+			SoundSamples:   von2SoundSamples,
+			SoundSamplesHi: von2SoundSamplesHi,
+		},
+		"von254g": {
+			Name: "von254g", Title: "Cyber Troopers Virtual-On Oratorio Tangram (Japan, 5.4g)", Parent: "von2",
+			Stepping: Stepping20, EncryptionKey: 0x292a0e97, InputMode: InputModeTwinStick, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom:      [4]ROM{{"epr-21791.20", 2 << 20, 0xd0bb3ca3}, {"epr-21790.19", 2 << 20, 0x2ae1efd3}, {"epr-21789.18", 2 << 20, 0x3069108f}, {"epr-21788.17", 2 << 20, 0x97066bcf}},
+			BankedCromAt:   von2BanksAt,
+			VROM:           von2VROM,
+			SoundPrg:       von2SoundPrg,
+			SoundSamples:   von2SoundSamples,
+			SoundSamplesHi: von2SoundSamplesHi,
+		},
+		"skichamp": {
+			Name: "skichamp", Title: "Ski Champ (Japan)",
+			Stepping: Stepping20, InputMode: InputModeSki, InitSysP1: StdStep2InitSysP1, InitAdcLo: DefaultAdcLo,
+			FixedCrom:    [4]ROM{{"epr-20355.20", 2 << 20, 0x7a784e67}, {"epr-20354.18", 2 << 20, 0xaca62bf8}, {"epr-20353.19", 2 << 20, 0xbadf5f04}, {"epr-20352.17", 2 << 20, 0xc92c2545}},
+			BankedCromAt: skichampBanksAt,
+			VROM:         skichampVROM,
+			SoundPrg:     skichampSoundPrg,
+			SoundSamples: skichampSoundSamples,
+		},
+		"magtruck": {
+			Name: "magtruck", Title: "Magical Truck Adventure (Japan)",
+			Stepping: Stepping21, EncryptionKey: 0x29266e45, InputMode: InputModeMagTruck, InitSysP1: VF3InitSysP1, InitAdcLo: DefaultAdcLo,
+			// 0x14B254 / 0x14B25C: stub 8251 rx_poll (called only by boot CountryCheck at 0x00174C)
+			// so CountryCheck receives Japan code 0x00 without spinning on tied-off MIDI RX.
+			Patches: []CromPatch{
+				{Offset: 0x14B254, Value: 0x60000000},
+				{Offset: 0x14B25C, Value: 0x38600000},
+			},
+			FixedCrom:      [4]ROM{{"epr-21434.20", 2 << 20, 0x18f8626a}, {"epr-21436.19", 2 << 20, 0x22bcbca3}, {"epr-21433.18", 2 << 20, 0xb3b124fa}, {"epr-21435.17", 2 << 20, 0x9b169446}},
+			BankedCromAt:   magtruckBanksAt,
+			VROM:           magtruckVROM,
+			SoundPrg:       magtruckSoundPrg,
+			SoundSamples:   magtruckSoundSamples,
+			SoundSamplesHi: magtruckSoundSamplesHi,
+		},
 	}
 )
 
@@ -653,19 +1013,77 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		return buf, nil
 	}
 
-	// Build banked_crom (64 MiB: up to 4 x 16 MiB banks, stride=8 chunk=2 byte-swapped).
-	banked := make([]byte, BankBBankedCromSize)
-	for bi, bank := range s.BankedCrom {
-		base := bi * (16 << 20)
-		for ci, rom := range bank {
-			data, err := readROM(rom)
-			if err != nil {
-				return nil, err
+	// Build banked_crom (64 MiB default with mirror, or 128 MiB when BankedCromAt exceeds 64 MiB).
+	if len(s.BankedCrom) > 0 && len(s.BankedCromAt) > 0 {
+		return nil, fmt.Errorf("model3 set %s specifies both BankedCrom and BankedCromAt", s.Name)
+	}
+	var banked []byte
+	bankedMirror := BankBBankedCromMirror
+	if len(s.BankedCromAt) > 0 {
+		var usedBanks []span
+		var maxEnd uint64
+		for bi, b := range s.BankedCromAt {
+			chipSize := b.Chips[0].Size
+			if chipSize <= 0 || chipSize%2 != 0 {
+				return nil, fmt.Errorf("model3 set %s bank %d has invalid chip size %d", s.Name, bi, chipSize)
 			}
-			for i := 0; i < len(data); i += 2 {
-				off := base + (i/2)*8 + ci*2
-				banked[off] = data[i+1]
-				banked[off+1] = data[i]
+			for ci := 1; ci < 4; ci++ {
+				if b.Chips[ci].Size != chipSize {
+					return nil, fmt.Errorf("model3 set %s bank %d has mismatched chip size for %s", s.Name, bi, b.Chips[ci].Name)
+				}
+			}
+			if b.Offset%8 != 0 {
+				return nil, fmt.Errorf("model3 set %s bank %d offset 0x%x is not 8-byte aligned", s.Name, bi, b.Offset)
+			}
+			start := uint64(b.Offset)
+			end := start + uint64(chipSize)*4
+			if end > uint64(BankBBankedCromMaxSize) {
+				return nil, fmt.Errorf("model3 set %s bank %d [0x%x..0x%x) exceeds 128 MiB banked CROM", s.Name, bi, start, end)
+			}
+			for _, u := range usedBanks {
+				if start < u.end && u.start < end {
+					return nil, fmt.Errorf("model3 set %s bank %d overlaps another bank at 0x%x", s.Name, bi, start)
+				}
+			}
+			usedBanks = append(usedBanks, span{start, end})
+			if end > maxEnd {
+				maxEnd = end
+			}
+		}
+		if maxEnd > uint64(BankBBankedCromSize) {
+			banked = make([]byte, BankBBankedCromMaxSize)
+			bankedMirror = 0
+		} else {
+			banked = make([]byte, BankBBankedCromSize)
+		}
+		for _, b := range s.BankedCromAt {
+			base := int(b.Offset)
+			for ci, rom := range b.Chips {
+				data, err := readROM(rom)
+				if err != nil {
+					return nil, err
+				}
+				for i := 0; i < len(data); i += 2 {
+					off := base + (i/2)*8 + ci*2
+					banked[off] = data[i+1]
+					banked[off+1] = data[i]
+				}
+			}
+		}
+	} else {
+		banked = make([]byte, BankBBankedCromSize)
+		for bi, bank := range s.BankedCrom {
+			base := bi * (16 << 20)
+			for ci, rom := range bank {
+				data, err := readROM(rom)
+				if err != nil {
+					return nil, err
+				}
+				for i := 0; i < len(data); i += 2 {
+					off := base + (i/2)*8 + ci*2
+					banked[off] = data[i+1]
+					banked[off+1] = data[i]
+				}
 			}
 		}
 	}
@@ -703,8 +1121,17 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		binary.BigEndian.PutUint32(fixed[fixedBase+int(p.Offset):fixedBase+int(p.Offset)+4], p.Value)
 	}
 
-	// Build vrom (32 MiB: 16 x 2 MiB chips, stride=32 chunk=2, NO byte-swap).
-	vrom := make([]byte, BankBVromSize)
+	// Build vrom (32 MiB: 16 x 2 MiB, or 64 MiB: 16 x 4 MiB, stride=32 chunk=2, NO byte-swap).
+	vromChipSize := s.VROM[0].Size
+	if vromChipSize != (2<<20) && vromChipSize != (4<<20) {
+		return nil, fmt.Errorf("model3 set %s has invalid VROM chip size %d", s.Name, vromChipSize)
+	}
+	for ci := 1; ci < len(s.VROM); ci++ {
+		if s.VROM[ci].Size != vromChipSize {
+			return nil, fmt.Errorf("model3 set %s has mismatched VROM chip size for %s", s.Name, s.VROM[ci].Name)
+		}
+	}
+	vrom := make([]byte, int(vromChipSize)*len(s.VROM))
 	for ci, rom := range s.VROM {
 		data, err := readROM(rom)
 		if err != nil {
@@ -717,7 +1144,7 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		}
 	}
 
-	// Sound program (up to 512 KiB raw, zero-padded to BankBSoundPrgSize) and samples (8 MiB raw concat).
+	// Sound program (up to 512 KiB raw, zero-padded to BankBSoundPrgSize) and samples (8 MiB or 16 MiB raw concat).
 	if s.SoundPrg.Size <= 0 || s.SoundPrg.Size > int64(BankBSoundPrgSize) {
 		return nil, fmt.Errorf("model3 set %s has invalid sound program size %d", s.Name, s.SoundPrg.Size)
 	}
@@ -727,7 +1154,9 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 	}
 	sndPrg := make([]byte, BankBSoundPrgSize)
 	copy(sndPrg, rawSndPrg)
-	sndSamples := make([]byte, BankBSoundSamplesSize)
+	hasHiSamples := s.SoundSamplesHi[0].Size > 0 || s.SoundSamplesHi[1].Size > 0
+	var sndSamples []byte
+	sndMirror := BankBSoundSamplesMirror
 	s0, err := readROM(s.SoundSamples[0])
 	if err != nil {
 		return nil, err
@@ -736,13 +1165,54 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 	if err != nil {
 		return nil, err
 	}
-	copy(sndSamples[:4<<20], s0)
-	copy(sndSamples[4<<20:], s1)
+	if hasHiSamples {
+		if s.SoundSamplesHi[0].Size != (4<<20) || s.SoundSamplesHi[1].Size != (4<<20) {
+			return nil, fmt.Errorf("model3 set %s has invalid upper sound sample sizes (%d, %d)", s.Name, s.SoundSamplesHi[0].Size, s.SoundSamplesHi[1].Size)
+		}
+		s2, err := readROM(s.SoundSamplesHi[0])
+		if err != nil {
+			return nil, err
+		}
+		s3, err := readROM(s.SoundSamplesHi[1])
+		if err != nil {
+			return nil, err
+		}
+		sndSamples = make([]byte, BankBSoundSamplesMaxSize)
+		copy(sndSamples[0:4<<20], s0)
+		copy(sndSamples[4<<20:8<<20], s1)
+		copy(sndSamples[8<<20:12<<20], s2)
+		copy(sndSamples[12<<20:16<<20], s3)
+		sndMirror = 0
+	} else {
+		sndSamples = make([]byte, BankBSoundSamplesSize)
+		copy(sndSamples[:4<<20], s0)
+		copy(sndSamples[4<<20:], s1)
+	}
 
 	initAdcLo := s.InitAdcLo
 	if initAdcLo == 0 {
 		initAdcLo = DefaultAdcLo
 	}
+	regions := make([]Region, 0, 6)
+	sections := make([][]byte, 0, 6)
+	regions = append(regions, Region{BankBOffset: BankBFixedCromOffset, ByteLen: BankBFixedCromSize})
+	sections = append(sections, fixed)
+	if len(vrom) == int(BankBVromMaxSize) {
+		regions = append(regions,
+			Region{BankBOffset: BankBVromOffset, ByteLen: BankBVromSize},
+			Region{BankBOffset: BankBVromHiOffset, ByteLen: BankBVromSize},
+		)
+		sections = append(sections, vrom[:BankBVromSize], vrom[BankBVromSize:])
+	} else {
+		regions = append(regions, Region{BankBOffset: BankBVromOffset, ByteLen: BankBVromSize})
+		sections = append(sections, vrom)
+	}
+	regions = append(regions,
+		Region{BankBOffset: BankBSoundPrgOffset, ByteLen: BankBSoundPrgSize},
+		Region{BankBOffset: BankBSoundSamplesOffset, ByteLen: uint32(len(sndSamples)), MirrorOffset: sndMirror},
+		Region{BankBOffset: BankBBankedCromOffset, ByteLen: uint32(len(banked)), MirrorOffset: bankedMirror},
+	)
+	sections = append(sections, sndPrg, sndSamples, banked)
 	hdr := Header{
 		Version:       Version,
 		InputMode:     s.InputMode,
@@ -752,13 +1222,7 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 		InitSysB1:     DefaultSysB1,
 		InitAdcLo:     initAdcLo,
 		InitAdcHi:     DefaultAdcHi,
-		Regions: []Region{
-			{BankBOffset: BankBFixedCromOffset, ByteLen: BankBFixedCromSize},
-			{BankBOffset: BankBVromOffset, ByteLen: BankBVromSize},
-			{BankBOffset: BankBSoundPrgOffset, ByteLen: BankBSoundPrgSize},
-			{BankBOffset: BankBSoundSamplesOffset, ByteLen: BankBSoundSamplesSize, MirrorOffset: BankBSoundSamplesMirror},
-			{BankBOffset: BankBBankedCromOffset, ByteLen: BankBBankedCromSize, MirrorOffset: BankBBankedCromMirror},
-		},
+		Regions:       regions,
 	}
 	enc, err := EncodeHeader(hdr)
 	if err != nil {
@@ -766,7 +1230,7 @@ func (s *Set) BuildFromZIPs(ctx context.Context, archives []*zip.Reader) (*Built
 	}
 	return &BuiltStream{
 		Header:   enc,
-		Sections: [][]byte{fixed, vrom, sndPrg, sndSamples, banked},
+		Sections: sections,
 		Size:     int64(len(enc)) + hdr.PayloadSize(),
 	}, nil
 }

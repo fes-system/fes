@@ -7,7 +7,7 @@ import (
 	"hash/crc32"
 	"time"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // InitialTapeRequest supplies one private source copy and selected identity.

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/sources/software/model3"
 )
 
@@ -217,10 +217,20 @@ func TestLoaderLifecycleMirrorsAndPersistence(t *testing.T) {
 		{"step21", func(h *model3.Header) { h.Stepping = model3.Stepping21 }, "stepping 3"},
 		{"encrypted", func(h *model3.Header) { h.EncryptionKey = 0x29222ac8 }, "encrypted"},
 		{"analog_gun", func(h *model3.Header) { h.InputMode = model3.InputModeAnalogGun }, "input mode 6"},
+		{"ski", func(h *model3.Header) { h.InputMode = model3.InputModeSki }, "input mode 10"},
+		{"vrom64", func(h *model3.Header) {
+			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(payload))})
+		}, "64 MiB VROM"},
 	} {
 		badHdr := hdr
 		tc.mod(&badHdr)
-		badImg := buildTestImage(badHdr, payload)
+		var badImg []byte
+		if tc.name == "vrom64" {
+			extra := append(append([]byte(nil), payload...), payload...)
+			badImg = buildTestImage(badHdr, extra)
+		} else {
+			badImg = buildTestImage(badHdr, payload)
+		}
 		if err := ValidateHeader(badHdr); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s ValidateHeader got %v, want substring %q", tc.name, err, tc.want)
 		}

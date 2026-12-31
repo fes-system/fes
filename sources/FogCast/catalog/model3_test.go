@@ -20,12 +20,19 @@ func TestIsModel3Set(t *testing.T) {
 		"vs2v991.zip", "vs2v991.zip#vs299", "vs2v991.zip#vs299a", "vs2v991.zip#vs299j", "vs2v991.zip#vs29915", "vs215.zip",
 		"scud.zip", "scud.zip#scudau", "scud.zip#scuddx", "scud.zip#scudplus", "scud.zip#scudplusa", "lemans24.zip",
 		"lostwsga.zip", "lostwsga.zip#lostwsgp",
+		"fvipers2.zip", "fvipers2.zip#fvipers2o",
+		"oceanhun.zip", "oceanhun.zip#oceanhuna",
+		"lamachin.zip",
+		"eca.zip", "eca.zip#ecaj", "eca.zip#ecau", "eca.zip#ecap",
+		"harley.zip", "harley.zip#harleya",
+		"von2.zip", "von2.zip#von2a", "von2.zip#von2o", "von2.zip#von254g",
+		"skichamp.zip", "magtruck.zip",
 	} {
 		if !IsModel3Set(okName) {
 			t.Errorf("IsModel3Set(%q) = false, want true", okName)
 		}
 	}
-	for _, badName := range []string{"vf3.bin", "daytona2.zip", "von2.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815", "scud.zip#vf3tb"} {
+	for _, badName := range []string{"vf3.bin", "daytona2.zip", "spikeout.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815", "scud.zip#vf3tb"} {
 		if IsModel3Set(badName) {
 			t.Errorf("IsModel3Set(%q) = true, want false", badName)
 		}
@@ -244,8 +251,8 @@ func TestModel3MergedStep15VS2ScanAndOpen(t *testing.T) {
 	for _, g := range games {
 		byPath[g.RelativePath] = g
 	}
-	// Step 2.0/2.1 parents vs2.zip, vs298.zip, and vs2v991.zip are now supported; 64 MiB-VROM parents must NOT be listed.
-	for _, badParent := range []string{"daytona2.zip", "von2.zip"} {
+	// MPEG Step 2.0/2.1 parents such as daytona2.zip must not be listed yet.
+	for _, badParent := range []string{"daytona2.zip"} {
 		if g, ok := byPath[badParent]; ok {
 			t.Fatalf("unsupported parent %s should not be scanned: %+v", badParent, g)
 		}

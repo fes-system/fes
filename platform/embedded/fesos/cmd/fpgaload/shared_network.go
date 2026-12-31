@@ -21,7 +21,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
-	"github.com/fes-system/fes/platform/embedded/fesos/pc386net"
+	"github.com/fes-system/fes/platform/de25runtime/pc386net"
 	"github.com/fes-system/fes/platform/embedded/fesos/xgmac"
 )
 
@@ -372,7 +372,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wi
 			}
 		}
 		programService.SetPC386NetHost(func() pc386net.HostNet {
-			return pc386net.NewInterfaceHostNet(activeEndpoint.Load())
+			return newPC386NetInterfaceHostNet(activeEndpoint.Load())
 		})
 		return nil
 	}
