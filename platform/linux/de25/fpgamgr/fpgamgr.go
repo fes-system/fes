@@ -43,6 +43,8 @@ var (
 	ErrOverlayStatus = errors.New("fpgamgr: overlay did not reach applied status")
 	// ErrManagerState reports that fpga_manager did not reach state "operating".
 	ErrManagerState = errors.New("fpgamgr: fpga_manager did not reach operating state")
+	// ErrSearchOverride reports failure to write or verify firmware_class.path.
+	ErrSearchOverride = errors.New("fpgamgr: firmware search override write or verification failed")
 )
 
 // Paths configures the sysfs, configfs, firmware, lease, and device-tree paths.
@@ -73,9 +75,10 @@ func DefaultPaths() Paths {
 
 // Manager coordinates exclusive DE25 fpga_manager staging and overlay operations.
 type Manager struct {
-	mu      sync.Mutex
-	paths   Paths
-	leaseFD int
+	mu          sync.Mutex
+	paths       Paths
+	leaseFD     int
+	writeSearch func(path string, payload []byte) error
 }
 
 // New constructs a Manager using paths (falling back to DefaultPaths for empty fields).
@@ -275,10 +278,52 @@ func (m *Manager) StageFirmware(filename string, rbf []byte) error {
 	return nil
 }
 
+func writeSearchFile(path string, payload []byte) error {
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_TRUNC|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	n, writeErr := unix.Write(fd, payload)
+	closeErr := unix.Close(fd)
+	if writeErr != nil {
+		return writeErr
+	}
+	if n != len(payload) {
+		return fmt.Errorf("short write: %d of %d bytes", n, len(payload))
+	}
+	return closeErr
+}
+
+// setSearchPath mirrors LinuxDe25FpgaManager::Impl::SetSearch: clearing the
+// firmware_class.path sysfs parameter requires a one-byte NUL write (a
+// zero-length write invokes no setter), followed by readback verification.
+func (m *Manager) setSearchPath(value string) error {
+	payload := []byte(value)
+	if value == "" {
+		payload = []byte{0}
+	}
+	writer := m.writeSearch
+	if writer == nil {
+		writer = writeSearchFile
+	}
+	if err := writer(m.paths.SearchPath, payload); err != nil {
+		return fmt.Errorf("%w: write %q: %v", ErrSearchOverride, value, err)
+	}
+	readback, err := os.ReadFile(m.paths.SearchPath)
+	if err != nil {
+		return fmt.Errorf("%w: readback: %v", ErrSearchOverride, err)
+	}
+	actual := string(readback)
+	if actual != value && actual != value+"\n" {
+		return fmt.Errorf("%w: readback %q, want %q", ErrSearchOverride, actual, value)
+	}
+	return nil
+}
+
 // ApplyOverlay sets the firmware search path, creates the configfs overlay
 // directory, writes dtbo, checks that status is "applied" and fpga_manager
 // state is "operating", and clears the firmware search path before returning.
-func (m *Manager) ApplyOverlay(overlayName string, dtbo []byte) error {
+func (m *Manager) ApplyOverlay(overlayName string, dtbo []byte) (retErr error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := validateBaseName(overlayName); err != nil {
@@ -287,11 +332,13 @@ func (m *Manager) ApplyOverlay(overlayName string, dtbo []byte) error {
 	if len(dtbo) == 0 {
 		return fmt.Errorf("%w: empty overlay blob", ErrInvalidArgument)
 	}
-	if err := os.WriteFile(m.paths.SearchPath, []byte(m.paths.FirmwareDir), 0o600); err != nil {
-		return fmt.Errorf("fpgamgr: set firmware search path: %w", err)
+	if err := m.setSearchPath(m.paths.FirmwareDir); err != nil {
+		return err
 	}
 	defer func() {
-		_ = os.WriteFile(m.paths.SearchPath, nil, 0o600)
+		if clearErr := m.setSearchPath(""); clearErr != nil && retErr == nil {
+			retErr = clearErr
+		}
 	}()
 
 	overlayDir := filepath.Join(m.paths.ConfigFS, "device-tree", "overlays", overlayName)

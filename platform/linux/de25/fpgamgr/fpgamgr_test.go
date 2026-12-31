@@ -169,8 +169,21 @@ func TestManagerStageApplyRemoveAndBoardModel(t *testing.T) {
 		t.Fatalf("staged content mismatch: %q, err=%v", staged, err)
 	}
 
-	// Pre-create overlay status file? ApplyOverlay calls os.Mkdir, so test
-	// missing status error on fresh directory, then write status + recheck via helper.
+	// Model real sysfs firmware_class.path semantics: a one-byte NUL clears
+	// the parameter, while a zero-byte write does not.
+	var searchWrites [][]byte
+	mgr.writeSearch = func(path string, payload []byte) error {
+		cp := append([]byte(nil), payload...)
+		searchWrites = append(searchWrites, cp)
+		if len(payload) == 0 {
+			return nil
+		}
+		if len(payload) == 1 && payload[0] == 0 {
+			return os.WriteFile(path, nil, 0o600)
+		}
+		return os.WriteFile(path, payload, 0o600)
+	}
+
 	dtbo, err := BuildOverlay(ProfileAllocatedScanout)
 	if err != nil {
 		t.Fatal(err)
@@ -178,10 +191,23 @@ func TestManagerStageApplyRemoveAndBoardModel(t *testing.T) {
 	if err := mgr.ApplyOverlay(DefaultOverlayName, dtbo); err == nil {
 		t.Fatal("expected error when fake configfs does not populate status")
 	}
+	if len(searchWrites) != 2 || string(searchWrites[0]) != fwDir || !bytes.Equal(searchWrites[1], []byte{0}) {
+		t.Fatalf("unexpected firmware search writes: %q", searchWrites)
+	}
 	searchAfter, err := os.ReadFile(searchPath)
 	if err != nil || len(searchAfter) != 0 {
 		t.Fatalf("search path not cleared on error: %q, err=%v", searchAfter, err)
 	}
+
+	// Verify readback mismatch is surfaced as ErrSearchOverride.
+	mgr.writeSearch = func(string, []byte) error { return nil }
+	if err := os.WriteFile(searchPath, []byte("stale\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.setSearchPath(""); !errors.Is(err, ErrSearchOverride) {
+		t.Fatalf("expected ErrSearchOverride on stale readback, got %v", err)
+	}
+	mgr.writeSearch = nil
 	overlayDir := filepath.Join(overlaysDir, DefaultOverlayName)
 	if err := os.WriteFile(filepath.Join(overlayDir, "status"), []byte("applied\n"), 0o600); err != nil {
 		t.Fatal(err)
