@@ -174,6 +174,8 @@ struct Axi {
             throw std::runtime_error("invalid memory request");
         if (request.read) {
             if (request.mask != 0xffffffff || ar || reads.size() >= 2) throw std::runtime_error("invalid read");
+            for (const auto& read : reads)
+                check(read.addr != request.addr, "duplicate outstanding card read");
             auto conflict = [&](const auto& queue) {
                 for (const auto& b : queue)
                     if (b.addr == request.addr) throw std::runtime_error("read overtook write");

@@ -149,6 +149,7 @@ struct Lpddr {
                   (old_ar & 4095) + 32*(old_len+1) <= 4096 && old_ar < bytes.size(),
                   "invalid AR or read overtook a write");
             bool scanning = old_len == 7;
+            check(old_ar < (4<<20), "TMU read escaped to LPDDR");
             // The card may use both credits for distinct depth beats,
             // or share them with the single destination colour reader.
             unsigned card_reads = 0;
