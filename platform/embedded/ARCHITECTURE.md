@@ -165,6 +165,14 @@ flowchart LR
 
 ### Local BIOS files
 
+Tenfoot also needs the BIOS of consoles that require game media. At startup
+and after a package change, the native backend checks the selected MiSTer
+packages in the FAT32 store and the FESDATA3 library. The manifest must match
+the selected core ID and the DE25 shell contract. A matching FAT32 selection
+takes precedence. These packages appear in the local inventory with their
+original `mister.*` IDs. They have no standalone launch entry. Only the normal
+loader can admit a package for execution.
+
 On DE25, `cmd/fpgaload` connects Tenfoot's `NativeBIOSStore` to
 `contentpage.BIOSStore` when FESDATA3 is writable. The picker can browse
 `games`, `BIOS` and `firmware` on that partition. It snapshots directory

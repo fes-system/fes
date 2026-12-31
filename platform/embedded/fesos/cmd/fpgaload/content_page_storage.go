@@ -270,16 +270,13 @@ func (s *contentPageStorage) CleanupParts(ctx context.Context) (int64, int64, er
 }
 
 func (s *contentPageStorage) InstalledDescriptors(ctx context.Context) ([]corepackage.Descriptor, error) {
-	var descs []corepackage.Descriptor
 	err := s.ctrl.runExt4(ctx, func(runCtx context.Context, _ *ext4.Volume) error {
-		descs = nativefabric.InspectInstalledDescriptors(runCtx, s.store, s.backend.MachineEntries())
-		return nil
+		return s.backend.RefreshCoreDescriptors(runCtx, s.store)
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.backend.SetCoreDescriptors(descs)
-	return descs, nil
+	return s.backend.CoreDescriptors(), nil
 }
 
 func (s *contentPageStorage) WithDataFS(ctx context.Context, fn func(fsys fs.FS) error) error {

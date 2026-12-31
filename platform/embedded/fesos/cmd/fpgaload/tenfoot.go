@@ -549,6 +549,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if cpStorage != nil {
 		_, _ = cpStorage.InstalledDescriptors(context.Background())
 		cpStorage.OnBIOSUpdated(context.Background())
+	} else if store != nil {
+		// Read-only cards still need their system rows and the Storage hint.
+		_ = programService.RunWithStorage(context.Background(), func(ctx context.Context) error {
+			return nativeProgramBackend.RefreshCoreDescriptors(ctx, store)
+		})
 	}
 	if iface != nil && cpStorage != nil {
 		cpSrv, cpErr := contentpage.NewServer(context.Background(), contentpage.Config{
