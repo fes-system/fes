@@ -1678,7 +1678,7 @@ class Runner:
                     return None
                 row = 719 * w * 3
                 words = []
-                for k in range(11):
+                for k in range(12):
                     p0 = row + (k * 2) * 3
                     p1 = row + (k * 2 + 1) * 3
                     w32 = (rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 2]
@@ -1697,6 +1697,7 @@ class Runner:
                     "p99_ns": words[8],
                     "max_ns": words[9],
                     "pres_frames": words[10],
+                    "err_code": f"0x{words[11]:x}",
                 }
 
             deadline = time.time() + 15.0

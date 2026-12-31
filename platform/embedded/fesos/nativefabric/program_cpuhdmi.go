@@ -474,15 +474,19 @@ func (p *programService) openCoherentArenaWhileHeld(ctx context.Context, program
 	}
 	invokeCoherentGrant := func(grantPA uint64, grantSpan uint64) error {
 		var owner, bridgeGen uint64
+		src := "none"
 		switch {
 		case p.prShellOpenedKnown:
 			owner = p.prShellOpened.Owner
 			bridgeGen = p.prShellOpened.Generation
+			src = "pr"
 		case p.computer != nil && p.computer.port != nil &&
 			p.computer.port.want.Owner != 0 && p.computer.port.want.Generation != 0:
 			owner = p.computer.port.want.Owner
 			bridgeGen = p.computer.port.want.Generation
+			src = "want"
 		default:
+			fmt.Printf("FES_NATIVE_COHERENT_GRANT src=none pa=0x%x span=0x%x\n", grantPA, grantSpan)
 			return nil
 		}
 		op := (grantPA << 32) | ((grantSpan >> 12) << 16) | uint64(ec.FesEmbeddedBridgeCoherentArena)
@@ -495,6 +499,8 @@ func (p *programService) openCoherentArenaWhileHeld(ctx context.Context, program
 			0,
 			0,
 		})
+		fmt.Printf("FES_NATIVE_COHERENT_GRANT src=%s pa=0x%x span=0x%x owner=%x bgen=%d status=%d tag=0x%x err=%v\n",
+			src, grantPA, grantSpan, owner, bridgeGen, res[0], res[1]>>32, invErr)
 		if invErr != nil {
 			return invErr
 		}
@@ -506,7 +512,8 @@ func (p *programService) openCoherentArenaWhileHeld(ctx context.Context, program
 	if err := invokeCoherentGrant(uint64(pa), span); err != nil {
 		return err
 	}
-	arena, err := coherentarena.Open(coherentArenaCPUIO{cpu: cpu, base: base}, coherentarena.GrantConfig{
+	cohIO := coherentArenaCPUIO{cpu: cpu, base: base}
+	arena, err := coherentarena.Open(cohIO, coherentarena.GrantConfig{
 		Base:       uint64(pa),
 		Span:       span,
 		Generation: gen,
@@ -516,10 +523,18 @@ func (p *programService) openCoherentArenaWhileHeld(ctx context.Context, program
 		smp.CleanAndReleaseCoherentBacking(sl, pa, revokeErr == nil)
 		return errors.Join(err, revokeErr)
 	}
+	fmt.Printf("FES_NATIVE_COHERENT_OPEN pa=0x%x span=0x%x gen=%d status=0x%x fault=0x%x\n",
+		uint64(pa), span, gen,
+		cohIO.Read32(cg.FesDe25CoherentArenaStatusOffset),
+		cohIO.Read32(cg.FesDe25CoherentArenaFaultOffset))
 	p.coherent = &activeCoherentArena{
 		backing: sl,
 		pa:      pa,
 		release: func(relCtx context.Context) error {
+			fmt.Printf("FES_NATIVE_COHERENT_CLOSE status=0x%x fault=0x%x doorbells=%d\n",
+				cohIO.Read32(cg.FesDe25CoherentArenaStatusOffset),
+				cohIO.Read32(cg.FesDe25CoherentArenaFaultOffset),
+				cohIO.Read32(cg.FesDe25CoherentArenaDoorbellCountOffset))
 			relErr := arena.ReleaseAfterQuiesce(relCtx)
 			if relErr != nil {
 				return relErr
@@ -841,11 +856,20 @@ func (p *programService) stopCpuHdmi(ctx context.Context) error {
 	p.cpuHdmi.mu.Unlock()
 
 	if sess != nil {
-		if err := sess.Stop(); err != nil {
+		stopErr := sess.Stop()
+		for _, st := range sess.Status() {
+			fmt.Printf("FES_NATIVE_APPCORE_SLOT slot=%s mode=%d loops=%d faulted=%v esr=0x%x elr=0x%x far=0x%x fuse=%d forced=%v svc_logs=%d svc_pres=%d irqs=%d stats=%+v\n",
+				st.Slot, st.Mode, st.Loops, st.Faulted, st.FaultESR, st.FaultELR, st.FaultFAR,
+				st.FuseTrips, st.ForcedPark, st.SVCLogs, st.SVCPresents, st.IRQCount, st.Stats)
+		}
+		if appLog := sess.DrainAppCoreLog(); appLog != "" {
+			fmt.Printf("FES_NATIVE_APPCORE_LOG %q\n", appLog)
+		}
+		if stopErr != nil {
 			if presAdapter != nil {
 				presAdapter.Close()
 			}
-			return err
+			return stopErr
 		}
 	}
 	if presAdapter != nil {
