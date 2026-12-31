@@ -238,10 +238,54 @@ def _differs(old: dict, new: dict, native: str) -> bool:
             or old.get("baseline_state_sha256") != hashlib.sha256(recorded.encode()).hexdigest())
 
 
+def _validate_serial_binding(serial: str, target_id: str, records: dict[str, dict],
+                             boards: dict[str, dict], *,
+                             usb_serial: str = "", uart_dev: str = "") -> tuple[str, str]:
+    """Validate an explicit or preserved USB-serial binding without guessing by tty index."""
+    usb = usb_serial.strip()
+    dev = uart_dev.strip()
+    if not usb and not dev:
+        return "", ""
+    if usb and not re.fullmatch(r"[A-Za-z0-9]{4,32}", usb):
+        raise Unusable(f"invalid USB serial {usb!r}")
+    if dev:
+        match = pool._SERIAL_BY_ID_RE.match(Path(dev).name)
+        if not match:
+            raise Unusable(f"USB-serial device {dev} does not match expected DE25-Nano by-id format")
+        dev_usb = match.group(1)
+        if usb and usb.upper() != dev_usb.upper():
+            raise Unusable(f"USB serial {usb} does not match device {dev} ({dev_usb})")
+        usb = dev_usb
+    else:
+        dev = str(pool.serial_device_path(usb))
+    if not Path(dev).exists():
+        raise Unusable(f"local USB-serial device {dev} does not exist")
+    dev_real = os.path.realpath(dev)
+    for other_serial, other in boards.items():
+        if other_serial == serial:
+            continue
+        if other_serial.upper() == usb.upper():
+            raise Unusable(f"USB serial {usb} belongs to kit {other_serial}")
+        other_dev = str(other.get("uart_dev") or "").strip()
+        if other_dev and (other_dev == dev or os.path.realpath(other_dev) == dev_real):
+            raise Unusable(f"USB-serial device {dev} is already bound to kit {other_serial}")
+    for other_tid, rec in records.items():
+        if other_tid == target_id or not isinstance(rec, dict):
+            continue
+        other_usb = str(rec.get("usb_serial") or "").strip()
+        other_dev = str(rec.get("uart_dev") or "").strip()
+        if other_usb and other_usb.upper() == usb.upper():
+            raise Unusable(f"USB serial {usb} is already bound to {rec.get('serial') or other_tid}")
+        if other_dev and (other_dev == dev or os.path.realpath(other_dev) == dev_real):
+            raise Unusable(f"USB-serial device {dev} is already bound to {rec.get('serial') or other_tid}")
+    return usb, dev
+
+
 def _update_record(board: dict, old: dict | None, state: dict, **fields: object) -> list[str]:
     """Write the kit's record if its state or address changed. Returns the names of what changed."""
     record = {**(old or {}), **state, **fields}
-    changed = [key for key in (*STATE_KEYS, "address") if (old or {}).get(key) != record.get(key)]
+    changed = [key for key in (*STATE_KEYS, "address", "usb_serial", "uart_dev")
+               if (old or {}).get(key) != record.get(key)]
     if changed:
         now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         record.update(verified_at_utc=now, source="kit_join.py: the state its owner left it in")
@@ -262,7 +306,8 @@ def renew(board: dict) -> str:
     return ", ".join(_update_record(board, old, {key: seen[key] for key in STATE_KEYS}))
 
 
-def join(target_id: str, address: str, records: dict[str, dict], found: dict[str, str]) -> str:
+def join(target_id: str, address: str, records: dict[str, dict], found: dict[str, str],
+         *, usb_serial: str = "", uart_dev: str = "") -> str:
     """Add or refresh one kit. Returns what changed, or ""."""
     old = records.get(target_id)
     if old is None:
@@ -300,10 +345,20 @@ def join(target_id: str, address: str, records: dict[str, dict], found: dict[str
         address_file = Path(os.environ.get("DE25_JOINED_DIR") or DEFAULT_ADDRESS_DIR) / short
         if not address_file.is_file() or address_file.read_text().strip() != address:
             _write(address_file, address + "\n")
+        raw_usb = usb_serial or str((old or {}).get("usb_serial") or "")
+        raw_dev = uart_dev or str((old or {}).get("uart_dev") or "")
+        bound_usb, bound_dev = _validate_serial_binding(
+            serial, target_id, records, boards, usb_serial=raw_usb, uart_dev=raw_dev)
+        caps = ["ssh", "serial"] if bound_dev else ["ssh"]
+        extra: dict[str, object] = {}
+        if bound_usb:
+            extra["usb_serial"] = bound_usb
+        if bound_dev:
+            extra["uart_dev"] = bound_dev
         changed = _update_record(
             board, old, state, schema=1, kit_id=board["kit_id"], serial=serial, target_id=target_id,
-            address=address, mac=mac, capabilities=["ssh"],
-            joined={"mac": mac, "since": old["joined"].get("since") if old else now})
+            address=address, mac=mac, capabilities=caps,
+            joined={"mac": mac, "since": old["joined"].get("since") if old else now}, **extra)
         if heading and free:
             return "refreshed " + ", ".join(changed) if changed else ""
         # The pool uses the kit as soon as this says FREE, so it comes last.

@@ -151,6 +151,18 @@ def select_kit_profile(serial: str | None = None) -> dict:
         raise ValueError(f"baseline {candidate} missing required DE25 kit identity fields")
     short = chosen[-3:].upper()
     host_port = int(data.get("host_port") or (19900 + zlib.crc32(chosen.encode()) % 500))
+    by_id_dir = os.environ.get("DE25_SERIAL_BY_ID_DIR") or "/dev/serial/by-id"
+    env_uart = str(os.environ.get("DE25_UART_DEV") or "").strip()
+    baseline_uart = str(data.get("uart_dev") or "").strip()
+    baseline_usb = str(data.get("usb_serial") or "").strip()
+    if env_uart:
+        uart_dev = env_uart
+    elif baseline_uart:
+        uart_dev = baseline_uart
+    elif baseline_usb and re.fullmatch(r"[A-Za-z0-9]{4,32}", baseline_usb):
+        uart_dev = f"{by_id_dir}/usb-TERASIC_DE25-Nano_{baseline_usb}-if02-port0"
+    else:
+        uart_dev = f"{by_id_dir}/usb-TERASIC_DE25-Nano_{chosen}-if02-port0"
     return {
         "serial": chosen,
         "kit": short,
@@ -160,7 +172,7 @@ def select_kit_profile(serial: str | None = None) -> dict:
         "linux_ip": linux_ip,
         "target_id": target_id,
         "record": candidate,
-        "uart_dev": str(data.get("uart_dev") or f"/dev/serial/by-id/usb-TERASIC_DE25-Nano_{chosen}-if02-port0"),
+        "uart_dev": uart_dev,
         "host_port": host_port,
     }
 

@@ -77,8 +77,37 @@ PY
 ) || notstarted "$META_ERR"
 
 BY_ID_DIR=${DE25_SERIAL_BY_ID_DIR:-/dev/serial/by-id}
-UART_DEV=$BY_ID_DIR/usb-TERASIC_DE25-Nano_${SERIAL}-if02-port0
+if [ -n "${DE25_UART_DEV:-}" ]; then
+  UART_DEV=$DE25_UART_DEV
+else
+  BASELINE_PATH=${DE25_RESTORE_BASELINE:-}
+  if [ -z "$BASELINE_PATH" ]; then
+    BDIR=${DE25_BASELINES_DIR:-/home/deano/fes-hil/baselines}
+    CANDIDATE="$BDIR/current-restore-de25-${SERIAL}.json"
+    [ -f "$CANDIDATE" ] && BASELINE_PATH=$CANDIDATE
+  fi
+  UART_DEV=""
+  if [ -n "$BASELINE_PATH" ] && [ -f "$BASELINE_PATH" ]; then
+    UART_DEV=$(python3 - "$BASELINE_PATH" "$BY_ID_DIR" <<'PY'
+import json, re, sys
+path, by_id = sys.argv[1:3]
+try:
+    data = json.loads(open(path, encoding="utf-8").read())
+except (OSError, ValueError):
+    data = {}
+uart_dev = str(data.get("uart_dev") or "").strip()
+usb_serial = str(data.get("usb_serial") or "").strip()
+if uart_dev:
+    print(uart_dev)
+elif usb_serial and re.fullmatch(r"[A-Za-z0-9]{4,32}", usb_serial):
+    print(f"{by_id}/usb-TERASIC_DE25-Nano_{usb_serial}-if02-port0")
+PY
+)
+  fi
+  [ -n "$UART_DEV" ] || UART_DEV=$BY_ID_DIR/usb-TERASIC_DE25-Nano_${SERIAL}-if02-port0
+fi
 [ -e "$UART_DEV" ] || notstarted "missing local USB-serial device $UART_DEV"
+export DE25_UART_DEV="$UART_DEV"
 
 FCORE=${FESOS_TEST_FCORE:-/home/deano/fes-hil/k72-gate/packages/zx81/030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23.fcore}
 [ -f "$FCORE" ] || notstarted "missing test fcore at $FCORE"
