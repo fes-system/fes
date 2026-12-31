@@ -2,6 +2,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -51,6 +52,18 @@ class SourceTests(unittest.TestCase):
             self.assertEqual([f.sequence for f in source.take(1)], [7])
             self.assertEqual(source.stop(), -15)
             self.assertIsNotNone(source.proc.poll())
+
+    def test_group_cleanup_distinguishes_live_and_unreaped_members(self):
+        with subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],
+                              start_new_session=True) as child:
+            try:
+                self.assertTrue(capture._live_group_member(child.pid))
+                child.kill()
+                os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+                os.killpg(child.pid, 0)
+                self.assertFalse(capture._live_group_member(child.pid))
+            finally:
+                child.kill()
 
     def test_group_signals_happen_before_leader_is_reaped(self):
         with tempfile.TemporaryDirectory() as tmp:
