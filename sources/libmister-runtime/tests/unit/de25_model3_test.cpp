@@ -45,6 +45,8 @@ public:
 	bool supports_step21 = true;
 	bool supports_vrom64 = true;
 	bool supports_ski = true;
+	bool supports_dsb2 = true;
+	bool supports_dsb2_32m = true;
 	bool supports_sec5881 = true;
 	bool fail_backup_write = false;
 	std::uint32_t eep_ctrl = 0;
@@ -119,7 +121,9 @@ private:
 				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u) |
 				(supports_step21 ? FesDe25Model3LoaderCfgStep21 : 0u) |
 				(supports_vrom64 ? FesDe25Model3LoaderCfgVrom64 : 0u) |
-				(supports_ski ? FesDe25Model3LoaderCfgSki : 0u);
+				(supports_ski ? FesDe25Model3LoaderCfgSki : 0u) |
+				(supports_dsb2 ? FesDe25Model3LoaderCfgDsb2 : 0u) |
+				(supports_dsb2_32m ? FesDe25Model3LoaderCfgDsb232m : 0u);
 			return cfg & mask;
 		}
 		case FesDe25Model3LoaderSecKeyOffset:
@@ -154,7 +158,9 @@ private:
 				(supports_step20 ? FesDe25Model3LoaderCfgStep20 : 0u) |
 				(supports_step21 ? FesDe25Model3LoaderCfgStep21 : 0u) |
 				(supports_vrom64 ? FesDe25Model3LoaderCfgVrom64 : 0u) |
-				(supports_ski ? FesDe25Model3LoaderCfgSki : 0u);
+				(supports_ski ? FesDe25Model3LoaderCfgSki : 0u) |
+				(supports_dsb2 ? FesDe25Model3LoaderCfgDsb2 : 0u) |
+				(supports_dsb2_32m ? FesDe25Model3LoaderCfgDsb232m : 0u);
 			cfg = v & mask;
 			break;
 		}
@@ -835,6 +841,100 @@ int main()
 
 		unlink(hpath.c_str());
 		rmdir(hdir.c_str());
+	}
+
+	// 8. DSB2 MPEG audio window (0x2200_0000..0x23FF_FFFF), program (0x0628_0000), CFG bits 5/6.
+	{
+		const std::string ddir = MakeTempDir();
+		const std::string dpath = ddir + "/dsb2.fesm3";
+		auto write_dsb2 = [&](std::uint32_t mpeg_base, std::uint32_t mpeg_len, bool with_vrom_hi) {
+			std::vector<std::uint8_t> buf(FesDe25Model3LoaderStreamHeaderBytes + 16 + 16 + (with_vrom_hi ? 16 : 0), 0);
+			std::memcpy(buf.data(), "FESM3R1\0", 8);
+			WriteLE32(buf.data() + 8, FesDe25Model3LoaderStreamVersion);
+			WriteLE32(buf.data() + 12, FesDe25Model3LoaderInputModeVehicleShift4);
+			WriteLE32(buf.data() + 16, 0xFFFFAFFFu);
+			WriteLE32(buf.data() + 20, 0x000000FFu);
+			WriteLE32(buf.data() + 24, 0x00000080u);
+			WriteLE32(buf.data() + 28, 0x80808080u);
+			WriteLE32(buf.data() + 32, with_vrom_hi ? 3u : 2u);
+			WriteLE32(buf.data() + 36, FesDe25Model3LoaderStepping20);
+			WriteLE32(buf.data() + 64, FesDe25Model3LoaderBankBDsb2PrgOffset);
+			WriteLE32(buf.data() + 68, 16u);
+			WriteLE32(buf.data() + 80, mpeg_base);
+			WriteLE32(buf.data() + 84, mpeg_len);
+			if (with_vrom_hi) {
+				WriteLE32(buf.data() + 96, FesDe25Model3LoaderBankBVromHiOffset);
+				WriteLE32(buf.data() + 100, 16u);
+			}
+			WriteLE32(buf.data() + FesDe25Model3LoaderStreamHeaderBytes + 0, 0xFFFE00F0u);
+			WriteLE32(buf.data() + FesDe25Model3LoaderStreamHeaderBytes + 16, 0x199A0CCDu);
+			const int fd = open(dpath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+			assert(fd >= 0);
+			assert(write(fd, buf.data(), buf.size()) == static_cast<ssize_t>(buf.size()));
+			close(fd);
+		};
+
+		// 16 MiB bank 0 without VROM hi must set CfgDsb2 and NOT CfgVrom64 or CfgDsb232m.
+		write_dsb2(FesDe25Model3LoaderBankBDsb2MpegOffset, 16u, false);
+		De25Model3Image dimg;
+		assert(dimg.Open(dpath).ok());
+		FakeModel3Bridge bridge;
+		FakeClock clock;
+		De25Model3Loader loader(bridge, clock);
+		assert(loader.LoadImage(dimg, 500).ok());
+		assert(bridge.cfg == (FesDe25Model3LoaderCfgStep20 | FesDe25Model3LoaderCfgDsb2));
+		assert(bridge.bank_b[FesDe25Model3LoaderBankBDsb2PrgOffset] == 0xFFFE00F0u);
+		assert(bridge.bank_b[FesDe25Model3LoaderBankBDsb2MpegOffset] == 0x199A0CCDu);
+		assert(!bridge.cmds.empty() && bridge.cmds[0] == FesDe25Model3LoaderCmdStop);
+
+		// Missing CfgDsb2 fails closed.
+		bridge.supports_dsb2 = false;
+		assert(!loader.LoadImage(dimg, 500).ok());
+		bridge.supports_dsb2 = true;
+
+		// Bank 1 (> +16 MiB) sets CfgDsb232m; with VROM hi sets CfgVrom64 as well.
+		write_dsb2(FesDe25Model3LoaderBankBDsb2MpegOffset + (16u << 20), 16u, true);
+		assert(dimg.Open(dpath).ok());
+		assert(loader.LoadImage(dimg, 500).ok());
+		assert(bridge.cfg == (FesDe25Model3LoaderCfgStep20 | FesDe25Model3LoaderCfgVrom64 |
+			FesDe25Model3LoaderCfgDsb2 | FesDe25Model3LoaderCfgDsb232m));
+		bridge.supports_dsb2_32m = false;
+		assert(!loader.LoadImage(dimg, 500).ok());
+		bridge.supports_dsb2_32m = true;
+
+		// Non-DSB2 stream clears DSB2 config bits.
+		std::vector<std::uint8_t> plain(FesDe25Model3LoaderStreamHeaderBytes + 16, 0);
+		std::memcpy(plain.data(), "FESM3R1\0", 8);
+		WriteLE32(plain.data() + 8, FesDe25Model3LoaderStreamVersion);
+		WriteLE32(plain.data() + 12, FesDe25Model3LoaderInputModeVf3);
+		WriteLE32(plain.data() + 16, 0xFFFFFFFFu);
+		WriteLE32(plain.data() + 20, 0x000000FFu);
+		WriteLE32(plain.data() + 24, 0x80808080u);
+		WriteLE32(plain.data() + 28, 0x80808080u);
+		WriteLE32(plain.data() + 32, 1u);
+		WriteLE32(plain.data() + 36, FesDe25Model3LoaderStepping10);
+		WriteLE32(plain.data() + 64, 0x06200000u);
+		WriteLE32(plain.data() + 68, 16u);
+		const int fd = open(dpath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		assert(fd >= 0);
+		assert(write(fd, plain.data(), plain.size()) == static_cast<ssize_t>(plain.size()));
+		close(fd);
+		assert(dimg.Open(dpath).ok());
+		assert(loader.LoadImage(dimg, 500).ok());
+		assert(bridge.cfg == 0u);
+
+		// Reject straddling DSB2 boundaries.
+		std::array<std::uint8_t, FesDe25Model3LoaderStreamHeaderBytes> bad{};
+		std::memcpy(bad.data(), plain.data(), bad.size());
+		WriteLE32(bad.data() + 64, FesDe25Model3LoaderBankBDsb2MpegOffset - 4u);
+		WriteLE32(bad.data() + 68, 8u);
+		Model3Header bh;
+		assert(!De25Model3Image::ParseHeader(bad.data(), bad.size(), &bh).ok());
+		WriteLE32(bad.data() + 64, FesDe25Model3LoaderBankBDsb2MpegOffset + FesDe25Model3LoaderBankBDsb2MpegBytes - 4u);
+		assert(!De25Model3Image::ParseHeader(bad.data(), bad.size(), &bh).ok());
+
+		unlink(dpath.c_str());
+		rmdir(ddir.c_str());
 	}
 
 	std::printf("de25_model3_test: PASS\n");

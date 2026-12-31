@@ -221,11 +221,17 @@ func TestLoaderLifecycleMirrorsAndPersistence(t *testing.T) {
 		{"vrom64", func(h *model3.Header) {
 			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBVromHiOffset, ByteLen: uint32(len(payload))})
 		}, "64 MiB VROM"},
+		{"dsb2_prg", func(h *model3.Header) {
+			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBDsb2PrgOffset, ByteLen: uint32(len(payload))})
+		}, "DSB2 MPEG"},
+		{"dsb2_mpeg", func(h *model3.Header) {
+			h.Regions = append(h.Regions, model3.Region{BankBOffset: model3.BankBDsb2MpegOffset, ByteLen: uint32(len(payload))})
+		}, "DSB2 MPEG"},
 	} {
 		badHdr := hdr
 		tc.mod(&badHdr)
 		var badImg []byte
-		if tc.name == "vrom64" {
+		if tc.name == "vrom64" || tc.name == "dsb2_prg" || tc.name == "dsb2_mpeg" {
 			extra := append(append([]byte(nil), payload...), payload...)
 			badImg = buildTestImage(badHdr, extra)
 		} else {
