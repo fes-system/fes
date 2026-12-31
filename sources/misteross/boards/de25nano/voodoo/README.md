@@ -475,8 +475,11 @@ skips zero high bytes of the quotient and resolves two bits per clock.
 Comparisons update the x87 condition bits from the registered operands.
 In 53-bit round-to-nearest mode a [short pipeline](ia32/fes_ia32_real53.sv)
 handles pairs of normal operands with at most 53 significant bits and
-biased exponents from 0x3000 to 0x4fff. Sums, differences and products
-take four clocks. [Division](ia32/fes_ia32_fdiv53.sv) produces three
+biased exponents from 0x3000 to 0x4fff. For addition, subtraction and
+multiplication one input may also be signed zero. These operations
+normally take four clocks. If the result port is free, a product of two
+operands of at most 26 significant bits or an operation with one zero
+returns after two clocks. Both cases are exact at 53 bits. [Division](ia32/fes_ia32_fdiv53.sv) produces three
 quotient bits per step and shares the final rounding slot. All other
 operands and modes use the shared x87 execution and rounding pipelines.
 Both can return in one clock to different physical registers.

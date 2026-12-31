@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
@@ -291,6 +292,55 @@ static void early_lookup() {
          2, std::vector<Write>(5, {4,0x4e38220c}));
 }
 
+// FLD/FILD use the same conversion as memory-source x87 arithmetic.
+// Exercise every leading position in a subnormal and both integer signs.
+static void floating_loads() {
+    Bytes code;
+    std::vector<Write> output;
+    auto word = [&](Word x) {
+        for (int i=0; i<32; i+=8) code.push_back(uint8_t(x >> i));
+    };
+    auto convert = [&](uint8_t opcode, uint64_t raw, uint64_t result) {
+        code.insert(code.end(),{0xc7,0x05}); word(0x80000); word(Word(raw));
+        code.insert(code.end(),{0xc7,0x05}); word(0x80004); word(Word(raw >> 32));
+        code.insert(code.end(),{opcode,0x05}); word(0x80000);
+        code.insert(code.end(),{0xdd,0x1d}); word(0x80008);  // fstp qword
+        for (int k=0; k<2; k++) {
+            code.push_back(0xa1); word(0x80008 + 4*k);
+            code.push_back(0xa3); word(0xd0000004 + 4*k);
+            output.emplace_back(4 + 4*k, Word(result >> (32*k)));
+        }
+    };
+    auto bits = [](double x) {
+        uint64_t u;
+        std::memcpy(&u,&x,sizeof(u));
+        return u;
+    };
+    for (unsigned sign=0; sign<2; ++sign) {
+        const uint64_t top = uint64_t(sign) << 63;
+        convert(0xdd,top,top);
+        for (int n=0; n<=52; ++n) {
+            uint64_t x = top | (uint64_t(1) << n) | 1;
+            convert(0xdd,x,x);
+        }
+        for (int n=0; n<=23; ++n) {
+            Word x = (sign << 31) | (1u << n);
+            float f;
+            std::memcpy(&f,&x,sizeof(f));
+            convert(0xd9,x,bits(f));
+        }
+        for (int n=0; n<31; ++n) {
+            int32_t x = sign ? -(1 << n) : (1 << n);
+            convert(0xdb,Word(x),bits(x));
+            if (n<15) convert(0xdf,Word(x) & 0xffff,bits(x));
+        }
+    }
+    convert(0xdf,0x8000,bits(-32768.0));
+    convert(0xdb,0x80000000,bits(-2147483648.0));
+    code.insert(code.end(),{0x0f,0x0b});
+    test(code,2,output);
+}
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     check(argc == 2, "missing test program");
@@ -322,6 +372,7 @@ int main(int argc, char** argv) {
     packed_operands();
     split_eviction();
     early_lookup();
+    floating_loads();
     // Both posts see backpressure. Stop only when the second transfers.
     test({0xb8,1,0,0,0, 0xa3,4,0,0,0xd0, 0xa3,0x28,1,0,0xd0, 0x0f,0x0b},
          0, {{4,1}, {0x128,1}});

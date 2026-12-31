@@ -147,6 +147,14 @@ class ReplayFitTests(unittest.TestCase):
                "header[5][4]~BLOCK_INPUT_MUX_PASSTHROUGH_X55_Y33_N0_I0_dff",
                "processor|i7022~1_BLOCK_INPUT_MUX_PASSTHROUGH_X55_Y33_N0_I7_dff"]
         self.assertEqual(review([sync] + cpu)[0]["violations"], 5)
+        placed = "_BLOCK_INPUT_MUX_PASSTHROUGH_X61_Y30_N0_I27_dff"
+        signals = ["processor|i5779~xsyn_295" + placed,
+                   "processor|reg_mask[31]~1" + placed,
+                   "processor|fpu|rounding|res.slot[2]",
+                   "processor|fpu|normal|slot[2]~DUPLICATE",
+                   "processor|fpu|normal|active[3]~DUPLICATE_C4_X35_Y31_N0_I3_dff",
+                   "processor|fpu|normal|slot[0]~DUPLICATE_Duplicate"]
+        self.assertEqual(review([sync] + signals)[0]["violations"], 1 + len(signals))
         self.assertEqual(review([sync])[0]["violations"], 1)
         self.assertEqual(review([sync, "stage.START"])[0]["violations"], 2)
         with self.assertRaises(machine_findings.BuildError):
@@ -154,12 +162,16 @@ class ReplayFitTests(unittest.TestCase):
         for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]",
                       "stage.CHECK", "stage.START|other", "stage.START~DUPLICATE",
                       "processor|fetch|insn.op[6]", "header[13][4]", "processor|i7022~1",
+                      "processor|fpu|normal|slot[3]", "processor|fpu|normal|active[2]",
+                      "processor|fpu|rounding|res.slot[3]", "processor|fpu|normal|slot[1]|other",
+                      "processor|reg_mask[32]~1" + placed, "processor|i5779~xsyn_295",
                       "processor|state.ISSUE~DUPLICATE|other", "processor|gpr[8][0]"):
             with self.subTest(extra=extra), self.assertRaises(machine_findings.BuildError):
                 review([sync, extra])
         with self.assertRaises(machine_findings.BuildError):
             review(cpu)
-        for name in ("fes_ia32.sv", "fes_ia32_fetch.sv", "fes_ia32_host.sv"):
+        for name in ("fes_ia32.sv", "fes_ia32_fetch.sv", "fes_ia32_host.sv",
+                     "fes_ia32_float.sv", "fes_ia32_real53.sv"):
             key = "boards/de25nano/voodoo/ia32/" + name
             self.assertEqual(signoff_bases.SOURCES[key],
                              hashlib.sha256((build.HERE / "ia32" / name).read_bytes()).hexdigest())

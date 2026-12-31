@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
     std::optional<Expected> dividing;
     int due = 0;
     unsigned divisions = 0, collisions = 0;
-    unsigned checked = 0, rejected = 0;
+    unsigned checked = 0, rejected = 0, early = 0, fallback = 0;
     assert(std::fesetround(FE_TONEAREST) == 0);
     for (int i = 0; i < 160025; ++i) {
         unsigned op = random() % 4, tag = random() & 7;
@@ -62,6 +62,15 @@ int main(int argc, char **argv) {
         if (i % 17 == 0) b = a ^ (1ull<<63);
         if (i % 19 == 0) b = a;
         if (i % 23 == 0) a &= 0xfff0000000000000ull;
+        constexpr uint64_t low = (1ull << 27)-1;
+        if (i % 6 < 2) {
+            a &= ~low;
+            b &= ~low;
+            if (i % 31 == 0) a |= 1ull << 26;
+        }
+        if (i % 37 < 3) a &= 1ull << 63;
+        if (i % 37 >= 2 && i % 37 < 5) b &= 1ull << 63;
+        bool zero = !(a<<1) || !(b<<1);
         volatile double x = from_bits(a), y = from_bits(b);
         Real(x).assign(dut.a);
         Real(y).assign(dut.b);
@@ -79,11 +88,11 @@ int main(int argc, char **argv) {
         case 3: dut.op = 4; break;
         case 4: dut.a[0] |= 1; break;
         case 5: dut.b[2] = 0x7fff; break;
-        case 6: dut.b[1] &= 0x7fffffff; break;
-        case 7: Real(0).assign(dut.a); break;
+        case 6: dut.b[1] = 0x1234; break;
+        case 7: dut.a[2] = 0; dut.a[0] = 1; break;
         case 8: dut.a[2] = 0x2fff; break;
         case 9: dut.b[2] = 0x5000; break;
-        default: eligible = true; break;
+        default: eligible = !zero || (op != 3 && bool(a<<1) != bool(b<<1)); break;
         }
         dut.clk = 0;
         dut.eval();
@@ -104,7 +113,16 @@ int main(int argc, char **argv) {
                 if (op == 3) {
                     dividing = result;
                     due = i + 19;
-                } else pipeline.emplace(i+3, result);
+                } else {
+                    bool exact = zero || (op == 2 && !((a|b) & low));
+                    bool narrow = exact && !pipeline.count(i+1);
+                    if (narrow) {
+                        ++early;
+                        assert(!pe);
+                    } else if (exact) ++fallback;
+                    auto inserted = pipeline.emplace(i + (narrow ? 1 : 3), result);
+                    assert(inserted.second);
+                }
             }
             auto now = pipeline.find(i);
             if (now != pipeline.end()) {
@@ -132,6 +150,8 @@ int main(int argc, char **argv) {
     }
     assert(pipeline.empty() && !dividing);
     assert(checked > 90000 && rejected > 20000 && divisions > 5000 && collisions > 3000);
+    assert(early > 900 && fallback > 3000);
+    printf("PASS %u early exact results, %u full pipeline conflicts\n", early, fallback);
     printf("PASS %u quotients, %u result-port conflicts\n", divisions, collisions);
     printf("PASS real53 %u normal arithmetic results incl PE and %u rejected operations\n", checked, rejected);
 }

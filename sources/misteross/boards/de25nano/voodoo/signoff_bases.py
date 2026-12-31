@@ -20,6 +20,12 @@ SOURCES = {
         'ad1b587aeaa8b786f80ac2c7bda65a15f2229722f2acdaa4b4ced3d327593fcd',
     'boards/de25nano/voodoo/ia32/fes_ia32_fetch.sv':
         '27ed95c5b5dde5c19d30b40257a26f3d2c99f0a8e080ad8aaa23f10bba3e82b2',
+    'boards/de25nano/voodoo/ia32/fes_ia32_float.sv':
+        'f3d96385b189c4cf294eb7680cb0c9d332d9b275846fed6df998b11753127a61',
+    'boards/de25nano/voodoo/ia32/fes_ia32_real53.sv':
+        'ccf1aca8273f62b4a783f588a1a5e16e840479981cabb0d924fa15c5707656e1',
+    'cores/fes-common/rtl/i386/fes_x87_round.sv':
+        'e642ba79dde9d898ad20259ae6ec5961ed2bfc4001f32ad2c3d3df2a84d70b01',
     'cores/fes-common/rtl/i386/fes_x87_fast.sv':
         '898a6c6b5e4ee58574a7852567d353d97e7fd7ed3e7e8f02fd3542b29f8c9241',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
@@ -46,7 +52,12 @@ COPY = r'(?:~(?:DUPLICATE(?:ENA_dff|_' + PLACED + r')?|ENA_dff|' + PLACED + r'))
 GPR = r'(?:header\[(?:[4-9]|1[01])\]|processor\|gpr\[[0-7]\])\[(?:[0-9]|[12]\d|3[01])\]'
 ISSUE = (r'processor\|(?:state\.(?:ISSUE|EXECUTE)|fetch\|(?:valid|'
          r'insn\.(?:op\[[0-5]\]|src_mem|dst_mem|repeat_string)))')
-DATAPATH = r'processor\|(?:i\d+|add_\d+|left\[\d+\])~\d+(?:xsyn(?:_\d+)?)?_' + PLACED
+# The 94f572774 fit also placed an unnumbered xsyn mux. The 633046820
+# fit identified the high write mask and x87 result distribution.
+DATAPATH = (r'processor\|(?:(?:i\d+|add_\d+|left\[\d+\])~\d+(?:xsyn(?:_\d+)?)?|'
+            r'i\d+~xsyn_\d+|reg_mask\[31\]~1)_' + PLACED)
+FP_RESULT = (r'processor\|fpu\|(?:rounding\|res\.slot\[[0-2]\]|'
+             r'normal\|(?:slot\[[0-2]\]|active\[3\]))(?:' + COPY + r'|~DUPLICATE_Duplicate)')
 FIFO_SDC = (
     'foreach {source sink} {{wgray[*]} {wr_meta[*]} {rgray[*]} {rd_meta[*]}} {',
     '    set launches [get_registers "$base|guest|fifo|$source"]',
@@ -71,9 +82,13 @@ BASES = (
              'The valid, opcode, memory and repeat fields and ISSUE/EXECUTE state bits '
              'control instruction dispatch and retirement. Every consumer is on cpu_clk.'),
     advisory('TMC-20602', 'guest-datapath-placement', 0, GUEST + DATAPATH,
-             'Retimed operand, adder and synthesized input mux registers in the CPU datapath. '
+             'Retimed operand, write mask, adder and synthesized input mux registers in the CPU datapath. '
              'The fitter spreads their loads across the register file and execution units. '
              'The placement cells are internal to the CPU and remain timed on cpu_clk.'),
+    advisory('TMC-20602', 'guest-x87-result-distribution', 0, GUEST + FP_RESULT,
+             'The physical destination indices and final short-pipeline valid bit select '
+             'the register file write and forward the result to dependent x87 operands. '
+             'Both pipelines and every consumer run on cpu_clk and remain timed.'),
     *({'rule': 'CDC-50008', 'name': 'guest-fifo-' + pointer, 'count': 1, 'sdc': FIFO_SDC,
        'qualifier': ('Registered 14-bit Gray pointers advance by at most one entry per source '
                      'clock. Each bit crosses two destination flops. Flight and skew are bounded '

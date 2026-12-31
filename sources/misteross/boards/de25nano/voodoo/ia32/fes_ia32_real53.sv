@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Short lane for a pair of finite, already-normal 53-bit operands in
+// Short lane for 53-bit normal operands and exact operations with zero in
 // round-to-nearest-even mode. Keep the 80-bit exponent range. The input
 // window guarantees that neither overflow nor gradual underflow is
 // possible, even for a product or a near cancellation.
@@ -18,9 +18,15 @@ module fes_ia32_real53 (
     function automatic logic normal(input logic [79:0] x);
         return (x[78:76] == 3 || x[78:76] == 4) && x[63] && !(|x[10:0]);
     endfunction
+    // With exactly one zero, all non-divisions are exact. Use the
+    // normal lane even when the early return slot is already occupied.
+    // Two zeroes, division by or of zero, and exceptional encodings
+    // keep their signed-zero and exception handling in the x87 unit.
+    wire zero = is_zero(a) || is_zero(b);
+    wire one_zero = (is_zero(a) && normal(b)) || (is_zero(b) && normal(a));
     assign eligible = precision_mode == 2 && round_mode == 0 &&
                       (op == OP_MUL || op == OP_ADD || op == OP_SUB || op == OP_DIV) &&
-                      normal(a) && normal(b);
+                      ((normal(a) && normal(b)) || (op != OP_DIV && one_zero));
     logic [3:0] active;
     logic [2:0] tags [3];
     wire mul = op == OP_MUL;
@@ -53,7 +59,13 @@ module fes_ia32_real53 (
     wire [14:0] div_exp;
     wire [54:0] quotient;
     wire [2:0] div_slot;
-    wire take = complete && !active[2];
+    // With at most 26 significant bits per input, the high partial
+    // product is the full answer. Reuse its DSP and reserve an idle
+    // rounding slot two clocks earlier. Otherwise keep the normal path.
+    logic narrow2;
+    wire narrow = valid && eligible && !active[1] &&
+                  (zero || (mul && !(|a[37:0]) && !(|b[37:0])));
+    wire take = complete && !active[2] && !narrow2;
     assign ready = !dividing || !div_busy;
     fes_ia32_fdiv53 divider (
         .clk,.reset,.start(valid && eligible && dividing && ready),.a,.b,.tag,
@@ -62,10 +74,12 @@ module fes_ia32_real53 (
     );
 
     always_ff @(posedge clk) begin
-        active <= reset ? '0 : {active[2] || take,active[1:0],valid && eligible && !dividing};
+        narrow2 <= !reset && narrow;
+        active <= reset ? '0 : {active[2] || narrow2 || take,active[1:0],
+                                 valid && eligible && !dividing && !narrow};
         tags[0] <= tag;
         for (int i=1;i<3;i++) tags[i] <= tags[i-1];
-        slot <= take ? div_slot : tags[2];
+        slot <= narrow2 ? tags[0] : take ? div_slot : tags[2];
 
         // 53 x 53 as four 27-bit or narrower multiplications.
         ll1 <= a[37:11] * b[37:11];
@@ -93,12 +107,20 @@ module fes_ia32_real53 (
         sign1 <= mul ? a[79] ^ b[79] : larger ? a[79] : negative_b;
         sign2 <= sign1;
         sign3 <= sign2;
-        exp1 <= mul ? a[78:64]+b[78:64]-15'd16383 : larger ? a[78:64] : b[78:64];
+        if (mul) exp1 <= zero ? 15'd0 : a[78:64]+b[78:64]-15'd16383;
+        else exp1 <= larger ? a[78:64] : b[78:64];
         exp2 <= exp1;
         exp3 <= exp2;
 
         sign4 <= sign3 && (mul3 || |sum3);
-        if (take) begin
+        if (narrow2) begin
+            sign4 <= sign1;
+            // Adding or subtracting zero keeps the larger magnitude.
+            exp4 <= exp1 + {14'd0,mul1 && hh1[51]};
+            main4 <= !mul1 ? lhs1 : hh1[51] ? {hh1,1'b0} : {hh1[50:0],2'b0};
+            guard4 <= 0;
+            sticky4 <= 0;
+        end else if (take) begin
             sign4 <= div_sign;
             exp4 <= div_exp;
             main4 <= quotient[54:2];
@@ -122,4 +144,7 @@ module fes_ia32_real53 (
                     rounded[53] ? rounded[53:1] : rounded[52:0],11'b0};
     assign inexact = guard4 || sticky4;
     assign returned = active[3];
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!reset && narrow2) assert (!active[2] && !take);
+    // synthesis translate_on
 endmodule

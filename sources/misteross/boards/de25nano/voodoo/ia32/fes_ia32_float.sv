@@ -39,6 +39,28 @@ module fes_ia32_float (
     wire [79:0] indexed = short_other ? short_value : forward_other ? response.value : registers[other];
     assign status = {1'b0,flags[2],top,flags[1],1'b0,flags[0],2'b0,exceptions};
 
+    // Select the leading byte and count leading zeros inside the bytes
+    // in parallel. This keeps the integer sign conversion and size mux
+    // out of a serial 64-bit search followed by a variable shift.
+    function automatic logic [5:0] leading(input logic [63:0] bits);
+        logic [7:0] present, first_byte;
+        logic [2:0] within_byte, byte_index;
+        logic [7:0] part, first_bit;
+        for (int i=0; i<8; i++) present[i] = |bits[63-8*i -: 8];
+        first_byte = present & -present;
+        byte_index = 0;
+        within_byte = 0;
+        for (int i=0; i<8; i++) begin
+            for (int j=0; j<8; j++) part[j] = bits[63-8*i-j];
+            first_bit = part & -part;
+            if (first_byte[i]) begin
+                byte_index |= i[2:0];
+                within_byte |= {|(first_bit & 8'hf0), |(first_bit & 8'hcc), |(first_bit & 8'haa)};
+            end
+        end
+        return {byte_index,within_byte};
+    endfunction
+
     function automatic logic [79:0] extend(input logic [63:0] x,
                                           input width_t size, input logic integral);
         logic sign;
@@ -62,7 +84,7 @@ module fes_ia32_float (
             exponent = &x[30:23] ? 15'h7fff :
                        15'd16256 + (|x[30:23] ? {7'd0,x[30:23]} : 15'd1);
         end
-        shift = normalization_shift(fraction);
+        shift = leading(fraction);
         return {sign,|fraction ? exponent - {9'd0,shift} : 15'd0,fraction << shift};
     endfunction
 
