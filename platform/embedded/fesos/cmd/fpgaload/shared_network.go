@@ -22,6 +22,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/de25runtime/pc386net"
+	"github.com/fes-system/fes/platform/de25runtime/pc386serial"
 	"github.com/fes-system/fes/platform/embedded/fesos/xgmac"
 )
 
@@ -373,6 +374,9 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wi
 		}
 		programService.SetPC386NetHost(func() pc386net.HostNet {
 			return newPC386NetInterfaceHostNet(activeEndpoint.Load())
+		})
+		programService.SetPC386SerialTransport(func() pc386serial.Transport {
+			return newPC386SerialInterfaceTransport(networkLifetime, activeEndpoint.Load())
 		})
 		return nil
 	}

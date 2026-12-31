@@ -28,6 +28,7 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/de25runtime/pc386net"
+	"github.com/fes-system/fes/platform/de25runtime/pc386serial"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -720,6 +721,31 @@ func (p *programService) setupStandardCore(
 		}
 		p.pc386NetServer = netSvc
 	}
+	if p.launchOptions != nil && p.launchOptions.Serial != nil && p.launchOptions.Serial.Mode != "off" {
+		stopPrior := func() {
+			p.pc386SerialPending = nil
+			if p.pc386NetServer != nil {
+				p.pc386NetServer.Stop()
+				p.pc386NetServer = nil
+			}
+			if p.mpu401Server != nil {
+				p.mpu401Server.Stop()
+				p.mpu401Server = nil
+			}
+		}
+		if p.window == nil {
+			stopPrior()
+			return errors.New("native program service: pc386-serial requires an open HPS window")
+		}
+		if p.currentPC386SerialTransport() == nil {
+			stopPrior()
+			return errors.New("native program service: pc386-serial requires an active host network transport")
+		}
+		// Defer Service.Start (which synchronously calls ListenTCP for tcp_listen
+		// or modem with ListenPort > 0) until launchWithRetainer resumes the link.
+		cfg := *p.launchOptions.Serial
+		p.pc386SerialPending = &cfg
+	}
 	if p.launchOptions != nil && p.launchOptions.Model3 != nil {
 		if p.window == nil {
 			return errors.New("native program service: Model 3 requires an open HPS window")
@@ -801,6 +827,11 @@ func (p *programService) setupStandardCore(
 			p.ndsLoader = nil
 			p.ndsGameID = ""
 			p.ndsCardSHA256 = ""
+			p.pc386SerialPending = nil
+			if p.pc386SerialServer != nil {
+				p.pc386SerialServer.Stop()
+				p.pc386SerialServer = nil
+			}
 			if p.pc386NetServer != nil {
 				p.pc386NetServer.Stop()
 				p.pc386NetServer = nil
@@ -818,6 +849,11 @@ func (p *programService) setupStandardCore(
 			p.ndsLoader = nil
 			p.ndsGameID = ""
 			p.ndsCardSHA256 = ""
+			p.pc386SerialPending = nil
+			if p.pc386SerialServer != nil {
+				p.pc386SerialServer.Stop()
+				p.pc386SerialServer = nil
+			}
 			if p.pc386NetServer != nil {
 				p.pc386NetServer.Stop()
 				p.pc386NetServer = nil
@@ -829,6 +865,39 @@ func (p *programService) setupStandardCore(
 			return fmt.Errorf("%w: fetches changed during held standard core setup", ErrProgramExecution)
 		}
 	}
+	return nil
+}
+
+type hpsWindowMemory struct {
+	win *hpswindow.Window
+}
+
+func (m hpsWindowMemory) Slice(offset, length uint64) ([]byte, error) {
+	return m.win.GrantSlice(offset, length)
+}
+
+func (m hpsWindowMemory) Barrier() {
+	m.win.Barrier()
+}
+
+func (p *programService) startPendingPC386Serial() error {
+	cfg := p.pc386SerialPending
+	p.pc386SerialPending = nil
+	if cfg == nil || cfg.Mode == "off" {
+		return nil
+	}
+	if p.window == nil {
+		return errors.New("native program service: pc386-serial requires an open HPS window")
+	}
+	transport := p.currentPC386SerialTransport()
+	if transport == nil {
+		return errors.New("native program service: pc386-serial requires an active host network transport")
+	}
+	serialSvc := pc386serial.NewService(hpsWindowMemory{win: p.window}, transport)
+	if err := serialSvc.Start(*cfg); err != nil {
+		return err
+	}
+	p.pc386SerialServer = serialSvc
 	return nil
 }
 
