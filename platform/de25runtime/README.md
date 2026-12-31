@@ -18,6 +18,7 @@ Packages here are consumed by bare-metal DE25 FesOS (`platform/embedded/fesos`) 
 - `mpu401` — MPU-401 MIDI UART helper
 - `ndsloader` — Nintendo DS ROM/save loader
 - `pc386net` — PC386 NE2000 packet bridge
+- `pc386serial` — PC386 COM1 NS16550A serial ring (`fes.fabric.pc386-serial 1.0`), Hayes AT modem, and TCP bridge service
 - `runtimeadmission` — pure-Go core package admission & compatibility checks (including generated `generated`, `de25generated`, and `embeddedgenerated` registries)
 
 ## Invariants
