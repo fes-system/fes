@@ -141,6 +141,40 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
     throw std::runtime_error("instruction timeout");
 }
 
+// Check the low half and both defined flag bits for all three IMUL
+// forms, including the two signed limits and an aliased source.
+static void products() {
+    Bytes code;
+    std::vector<Write> output;
+    auto word = [&](Word x) {
+        for (int i = 0; i < 32; i += 8) code.push_back(uint8_t(x >> i));
+    };
+    for (int32_t a : {INT32_MIN, -65537, -1, 0, 1, 65536, INT32_MAX}) {
+        for (int32_t b : {INT32_MIN, -127, -1, 0, 1, 127, 65536, INT32_MAX}) {
+            for (int form=0; form<3; ++form) {
+                if (form == 2 && (b < -128 || b > 127)) continue;
+                code.push_back(0xb8); word(a);
+                code.push_back(0xba); word(0);
+                if (form == 0) {
+                    code.push_back(0xb9); word(b);
+                    code.insert(code.end(),{0x0f,0xaf,0xc1});
+                } else if (form == 1) {
+                    code.insert(code.end(),{0x69,0xc0}); word(b);
+                } else {
+                    code.insert(code.end(),{0x6b,0xc0,uint8_t(b)});
+                }
+                code.insert(code.end(),{0x0f,0x90,0xc2, 0x0f,0x92,0xc6,
+                                        0xa3,4,0,0,0xd0, 0x89,0x15,8,0,0,0xd0});
+                int64_t p = int64_t(a) * b;
+                output.push_back({4, Word(p)});
+                output.push_back({8, p < INT32_MIN || p > INT32_MAX ? 0x101u : 0u});
+            }
+        }
+    }
+    code.insert(code.end(),{0x0f,0x0b});
+    test(code, 2, output);
+}
+
 // Generate dividends with known quotient and remainder. Exercise all
 // leading-zero cases and signs, including negative remainders.
 static void divisions() {
@@ -191,7 +225,7 @@ static void divisions() {
 static void decode_conflicts() {
     // At entry 0x10001e, loop starts at 0x100100.
     // XORing a PC with 0x2040 or 0x4081 leaves bit i XOR bit i+7
-    // unchanged for 0 <= i < 13. The second probe separates the blocks.
+    // unchanged for 0 <= i < 12. The second probe separates the blocks.
     constexpr Word a = 0x100 - 0x1e, b = 0x2140 - 0x1e, c = 0x4181 - 0x1e;
     Bytes code{0xb9, 64,0,0,0};       // mov ecx,64
     auto jump = [&](Word target) {
@@ -263,15 +297,54 @@ static void split_eviction() {
     }
 }
 
+// Jump through seven sites to occupy banks 0..2 at the three
+// alternative indexes of INC EAX. Its second visit must hit bank 3.
+static void four_banks() {
+    // Addresses relative to the 1 MiB boundary. With shifts 7,13,6,10
+    // these jumps fill banks 0,0,1,0,0,1,2. Jumps 0,2,6 collide with INC.
+    constexpr Word sites[] = {0x1820,0x2821,0x3801,0x49a7,0x59a7,0x69c7,0x79c7,0x800};
+    constexpr Word offset = 0x1e;
+    Bytes code{0xb9,4,0,0,0, 0xe9};   // mov ecx,4
+    auto jump = [&](Word target) {
+        Word displacement = target - (offset + Word(code.size()) + 4);
+        for (int i=0; i<32; i+=8) code.push_back(uint8_t(displacement >> i));
+    };
+    jump(sites[0]);
+    code.resize(0x800 - offset);
+    code.insert(code.end(),{0x40,0x49,0x0f,0x85});  // inc eax, dec ecx, jnz
+    jump(sites[0]);
+    code.insert(code.end(),{0xa3,4,0,0,0xd0, 0x0f,0x0b});
+    for (unsigned i=0; i<7; ++i) {
+        code.resize(sites[i] - offset);
+        code.push_back(0xe9);
+        jump(sites[i+1]);
+    }
+    test(code, 2, {{4,4}}, 0x202, false, 14);
+}
+
 static void early_lookup() {
     // All seven instructions fit in the decode cache. After warm-up,
-    // a same-line read after a store must reread the updated word.
+    // a same-line read after a store must forward the updated word.
     test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,4,3,2,1,   // ebx, ecx, eax
           0x89,0x03, 0x8b,0x13, 0x8b,0x33, 0x8b,0x7b,4,
           0x40, 0x49, 0x75,0xf3,                        // inc eax, dec ecx, jnz
           0x89,0x15,4,0,0,0xd0, 0x89,0x35,8,0,0,0xd0,
           0x89,0x3d,12,0,0,0xd0, 0x0f,0x0b},
-         2, {{4,0x01020343},{8,0x01020343},{12,0}}, 0x202, false, 0, 0, 8);
+         2, {{4,0x01020343},{8,0x01020343},{12,0}}, 0x202, false, 0, 0, 7);
+    // Four consecutive stack writes and reads including an ESP
+    // source. The loop stays in one cache line and warms on the first pass.
+    test({0xb9,64,0,0,0, 0xb8,4,3,2,1, 0xbb,12,11,10,9,
+          0x54,0x53,0x50,0x6a,0xf0, 0x5a,0x5f,0x5e,0x5d,
+          0x40,0x49,0x75,0xf3,
+          0x89,0x15,4,0,0,0xd0, 0x89,0x3d,8,0,0,0xd0,
+          0x89,0x35,12,0,0,0xd0, 0x89,0x2d,16,0,0,0xd0, 0x0f,0x0b},
+         2, {{4,0xfffffff0},{8,0x01020343},{12,0x090a0b0c},{16,0x180000}},
+         0x202, false, 0, 0, 12);
+    // POP ESP changes the address for the next PUSH. A hit on the
+    // predicted stack line must be rejected when it differs.
+    test({0x68,0x00,0x00,0x08,0x00, 0x5c,0x6a,0x35,0x5b,
+          0x89,0x1d,4,0,0,0xd0, 0x89,0x25,8,0,0,0xd0,0x0f,0x0b},
+         2, {{4,0x35},{8,0x80000}});
     // Warm both neighbouring words and the line containing the timer.
     // Change the base and source registers in the preceding instruction,
     // then change only AH. Every dependency must see architectural state.
@@ -359,6 +432,7 @@ int main(int argc, char** argv) {
         {168, 0x4000}, {172, 0x100}, {176, 0}, {180, 0x4501},
         {184, 0x40000000}, {188, 0x55555555}, {192, 0x3fd55555}, {196, 0x20}, {0x128, 1}
     }, 0x202, true);
+    products();
     divisions();
     // The second pass hits in the decode cache. Abort at issue, in the
     // recurrence and on its last and result cycles. Restart with ECX=7.
@@ -371,6 +445,7 @@ int main(int argc, char** argv) {
     decode_conflicts();
     packed_operands();
     split_eviction();
+    four_banks();
     early_lookup();
     floating_loads();
     // Both posts see backpressure. Stop only when the second transfers.

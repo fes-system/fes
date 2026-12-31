@@ -52,17 +52,20 @@ module fes_ia32_cache (
     wire [1:0] match_way;
     wire match = |match_way;
     wire lookup = start || state == RETRY;
-    logic previewed;
+    logic previewed, bypass;
+    logic [1:0] bypass_way;
+    logic [255:0] bypass_line;
     logic lru;
     wire victim = tag[0].valid && (!tag[1].valid || lru);
     wire dirty = tag[victim].valid && tag[victim].dirty;
-    assign line = lines[match_way[1]];
+    assign line = bypass ? bypass_line : lines[match_way[1]];
     wire cross_line = |strobe[39:32] && !second;
     wire hit = state == LOOK && !cancel && match;
     assign missed = state == LOOK && !cancel && !match;
     assign done = hit && !cross_line;
     // A speculative read never starts an external transaction. Use
-    // the otherwise idle port and suppress read-during-write collisions.
+    // the otherwise idle port. Forward a write to the same line and
+    // reject a different tag in the set while either way is written.
     wire peek = !sweep && ((state == IDLE && !start) || done);
     assign preview_hit = previewed && match;
     assign request = state == EVICT || state == REFILL;
@@ -95,7 +98,8 @@ module fes_ia32_cache (
     for (genvar way=0; way<2; way++) begin : g_way
         (* ramstyle = "M20K, no_rw_check" *) tag_t tags [1024];
         (* ramstyle = "M20K, no_rw_check" *) logic [255:0] data [1024];
-        assign match_way[way] = tag[way].valid && tag[way].tag == current[19:10];
+        assign match_way[way] = bypass ? bypass_way[way] :
+                                tag[way].valid && tag[way].tag == current[19:10];
         wire allocate = fill && victim == way[0];
         wire modify = update && match_way[way];
         always_ff @(posedge clk) begin
@@ -113,7 +117,11 @@ module fes_ia32_cache (
         {line[64*following +: 64],line[64*offset[4:3] +: 64]};
     assign rdata = 64'(pair >> {offset[2:0],3'b0});
     always_ff @(posedge clk) begin
-        previewed <= !reset && peek && !(update && set_number == set_of(preview[24:5]));
+        previewed <= !reset && peek && (!update || current == preview[24:5] ||
+                                         set_number != set_of(preview[24:5]));
+        bypass <= !reset && peek && update && current == preview[24:5];
+        bypass_way <= match_way;
+        bypass_line <= merged;
         if (peek) begin
             current <= preview[24:5];
             offset <= preview[4:0];
@@ -149,6 +157,7 @@ module fes_ia32_cache (
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin
         if (consume || quick_write) assert (state == IDLE && preview_hit && !start && !second && !(&match_way));
+        if (bypass) assert (state == IDLE && previewed && $onehot(bypass_way));
         if (start) assert (state == IDLE && !sweep);
         if (state == LOOK) assert (!(&match_way));
         if (store) assert (dirty && block != current);

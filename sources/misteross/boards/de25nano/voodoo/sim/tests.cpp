@@ -84,6 +84,31 @@ static void bar_test() {
     reject(2);
 }
 
+static void setup_test() {
+    // All 30 fixed setup slots, sequentially and across the chip selects.
+    Stream params;
+    for (unsigned i=0; i<480; ++i)
+        params.push_back({(((i/30)%3)<<10) + 8 + 4*(i%30), i*0x51e3001du});
+    Bench b;
+    b.run(params,false);
+    b.require_success(params);
+    check(b.cycles <= params.size()+6 && !b.host_stalls && !b.busy(), "setup throughput");
+    // The final Y write must participate in the immediately following
+    // triangle's vertex order check. Reset must discard a pending update.
+    Stream bad = {{0x110,0x200}, {0x0c,0}, {0x14,0}, {0x1c,0}, {0x14,16}, {0x80,0}};
+    b.reset();
+    b.run(bad,false);
+    check(b.dut.fault && b.dut.fault_addr==0x80, "stale vertex order");
+    b.reset();
+    const Stream pending = {{0x14,16}};
+    while (!b.issued && b.cycles<8) b.tick(pending,false,true,true,0);
+    check(b.issued == 1 && !b.dut.occupancy && b.busy(), "missing pending setup");
+    b.reset();
+    const Stream clean = {{0x110,0x200}, {0x80,0}};
+    b.run(clean,false);
+    b.require_success(clean);
+}
+
 static void fifo_test() {
     Stream writes;
     for (unsigned i = 0; i < 8192; ++i)
@@ -296,7 +321,8 @@ static void banked_palette_test() {
         left += 4;
     };
     // A centred texel at x=31 must not fetch the next line. Rows 0
-    // and 64 coexist. Row 128 conflicts with row 0 and forces a refill.
+    // and 64 coexist. The high row bit folds row 128 into the next
+    // column group, so all three neighbourhoods stay resident.
     sample(31.5, .5);
     sample(31.5, 64.5);
     sample(31.5, .5);
@@ -317,12 +343,22 @@ static void banked_palette_test() {
     sample(32.25, 1.25);
     s.push_back({0x800000 + 512*3 + 28,0x03030303});
     sample(31.75, 3.75);
+    // Three 4 KiB-spaced texture bases share a set. A, B and C fill,
+    // a hit on A does not promote it, then A and B have to refill.
+    for (unsigned i=0; i<3; ++i) {
+        s.push_back({0x30c,4 + 512*i});
+        s.push_back({0x800000,i * 0x01010101});
+    }
+    for (unsigned i : {0,1,0,2,1,0,1,0,1}) {
+        s.push_back({0x30c,4 + 512*i});
+        sample(.5, .5);
+    }
     for (bool stress : {false,true}) {
         Bench b;
         b.run(s,stress);
         b.require_success(s);
         verify_pixels(s,b);
-        check(b.ram.tex_reads == 18, "P8 bank selection, validity or zero-weight fetch");
+        check(b.ram.tex_reads == 22, "P8 bank selection, validity or zero-weight fetch");
     }
 }
 
@@ -852,6 +888,7 @@ void selftest() {
     parser_test();
     bar_test();
     fifo_test();
+    setup_test();
     clear_test();
     lfb_test();
     depth_lfb_test();

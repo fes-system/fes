@@ -125,8 +125,11 @@ module fes_sst1_p8 (
     // palette ports and suppress the unused bank's miss. Each 32-byte
     // fill writes the even and odd columns of just one row parity.
     logic [31:0] rows;
-    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] present [32];
-    logic [31:0] masks [2];
+    // Two 32 KiB ways. Update validity and replacement only at fill.
+    // The two X parities of a row always point into the same mask.
+    typedef struct packed {logic [31:0] replace, valid1, valid0;} mask_t;
+    (* ramstyle = "MLAB, no_rw_check" *) mask_t present [32];
+    mask_t masks [2];
     logic [8:0] slot [4];
     logic [16:0] tag [4];
     logic [3:0] missing;
@@ -140,7 +143,10 @@ module fes_sst1_p8 (
     wire [4:0] row = fill_slot[8:4];
     // Reuse the held lookup for the fill. Reading present[row] during
     // its update would need a separate old-data port in logic.
-    wire [31:0] previous = rows[row] ? masks[first[1]] : 32'b0;
+    wire mask_t previous = rows[row] ? masks[first[1]] : '0;
+    wire [4:0] member = {fill_slot[3:0],first[1]};
+    wire [31:0] update_bit = 32'd1 << member;
+    wire victim = previous.valid0[member] && (!previous.valid1[member] || previous.replace[member]);
     always_ff @(posedge clk) begin
         // Ignore the mixed-port read during a fill. Read the held
         // addresses again before using any of the four outputs.
@@ -153,8 +159,11 @@ module fes_sst1_p8 (
             waiting <= 0;
             rows[row] <= 1;
         end
-        if (waiting && response)
-            present[row] <= previous | (32'd1 << {fill_slot[3:0],first[1]});
+        if (waiting && response) begin
+            present[row].valid0 <= previous.valid0 | (victim ? 32'd0 : update_bit);
+            present[row].valid1 <= previous.valid1 | (victim ? update_bit : 32'd0);
+            present[row].replace <= victim ? previous.replace & ~update_bit : previous.replace | update_bit;
+        end
     end
     logic [255:0] defined_entries;
     always_ff @(posedge clk) begin
@@ -165,7 +174,9 @@ module fes_sst1_p8 (
     for (genvar i=0; i<4; i++) begin : g_read
         wire [7:0] x = coord[0][coord[0][0][0] ^ i[0]];
         wire [7:0] y = coord[1][coord[1][0][0] ^ i[1]];
-        wire [8:0] set_index = {y[6:1],x[7:5]};
+        // Mix the 64 KiB page and the top row bit into the index.
+        // Keep X within its eight-line group for the shared row mask.
+        wire [8:0] set_index = {y[6:1] ^ base[16:11],x[7:5] ^ {2'b0,y[7]}};
         wire [8:0] read_slot = step ? set_index : slot[i];
         // One 32-bit mask covers four rows of eight lines. Both X
         // banks on this Y read the same word even across a line edge.
@@ -174,27 +185,36 @@ module fes_sst1_p8 (
         end
         logic used;
         logic [3:0] lane;
-        (* ramstyle = "M20K, no_rw_check" *) logic [144:0] cache [512];
-        logic [144:0] line;
+        logic [144:0] line [2];
+        logic [7:0] value [2];
         wire [127:0] half_line;
         for (genvar j=0; j<16; j++) begin : g_bytes
             assign half_line[8*j +: 8] = data[16*j+8*(i%2) +: 8];
         end
-        always_ff @(posedge clk) begin
-            if (waiting && response && first[1] == i[1])
-                cache[fill_slot] <= {address,half_line};
-            line <= cache[read_slot];
+        for (genvar n=0; n<2; n++) begin : g_way
+            (* ramstyle = "M20K, no_rw_check" *) logic [144:0] cache [512];
+            always_ff @(posedge clk) begin
+                if (waiting && response && first[1] == i[1] && victim == n[0])
+                    cache[fill_slot] <= {address,half_line};
+                line[n] <= cache[read_slot];
+            end
+            assign value[n] = line[n][8*lane +: 8];
         end
-        assign missing[i] = used && (!rows[slot[i][8:4]] ||
-                            !masks[i/2][{slot[i][3:0],i[1]}] ||
-                            line[144:128] != tag[i]);
+        wire [4:0] bit_index = {slot[i][3:0],i[1]};
+        wire hit0 = masks[i/2].valid0[bit_index] && line[0][144:128] == tag[i];
+        wire hit1 = masks[i/2].valid1[bit_index] && line[1][144:128] == tag[i];
+        assign missing[i] = used && (!rows[slot[i][8:4]] || !(hit0 || hit1));
+        // synthesis translate_off
+        always_ff @(posedge clk) if (!reset && !refill && lookup[1] && used && rows[slot[i][8:4]])
+            assert (!(hit0 && hit1));
+        // synthesis translate_on
         logic [1:0] bank, source;
         always_ff @(posedge clk) if (step) begin
             used <= x[0] == i[0] && y[0] == i[1];
             slot[i] <= set_index;
             lane <= x[4:1];
             tag[i] <= base + {6'b0,y,x[7:5]};
-            indices[i] <= line[8*lane +: 8];
+            indices[i] <= hit1 ? value[1] : value[0];
             bank <= {coord[1][i/2][0],coord[0][i%2][0]};
             source <= bank;
         end

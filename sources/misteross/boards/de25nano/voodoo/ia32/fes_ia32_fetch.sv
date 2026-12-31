@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Two independent decode-cache probes. Decode on the first fetch only.
+// Four independently indexed banks. Decode only on misses.
 // A misprediction discards the speculative lookup, including
 // a late miss at the edge of the executable range.
 module fes_ia32_fetch (
@@ -16,17 +16,25 @@ module fes_ia32_fetch (
     input fes_ia32_pkg::decoded_t decoded
 );
     import fes_ia32_pkg::*;
-    function automatic logic [12:0] index(input logic [19:0] addr);
-        return addr[12:0] ^ addr[19:7];
+    // Within a tag each function is a permutation of the 4,096 byte
+    // positions. Knowing the high bits determines the folded low bits
+    // from MSB to LSB, including for the overlapping XORs.
+    function automatic logic [11:0] index(input int way, input logic [24:0] addr);
+        case (way)
+            0: return addr[11:0] ^ addr[18:7];
+            1: return addr[11:0] ^ addr[24:13];
+            2: return addr[11:0] ^ addr[17:6];
+            default: return addr[11:0] ^ addr[21:10];
+        endcase
     endfunction
     logic [31:0] probing;
-    logic active, victim, replace_way, reload;
-    // Each way holds 8,192 independently tagged 80-bit instructions.
-    // A wide instruction takes both slots at its two hashed indices.
-    // An eviction of either half forces a fresh decode of both.
+    logic active, reload;
+    logic [1:0] victim, replace_way;
+    // A length of zero means invalid. This leaves 13 tag bits in an
+    // 80-bit slot. A wide instruction takes both banks zero and one.
+    // Evicting either half forces a fresh decode of both.
     typedef struct packed {
-        logic valid;
-        logic [11:0] tag;
+        logic [12:0] tag;
         operation_t op;
         width_t width;
         logic [3:0] len;
@@ -38,7 +46,7 @@ module fes_ia32_fetch (
         logic [1:0] format;
         logic [31:0] data;
     } compact_t;
-    compact_t primary, secondary;
+    compact_t bank [4], selected;
     wire signed_short = decoded.disp == sign_word(decoded.disp[15:0]);
     wire pair = signed_short && !(|decoded.literal[31:16]);
     wire wide = |decoded.disp && |decoded.literal && !pair;
@@ -48,7 +56,7 @@ module fes_ia32_fetch (
         conditional = x.op == JCC || x.op == SETCC;
         // Jcc and SETcc have neither a source register nor a word
         // destination. Store the four condition bits in those fields.
-        c = {!sweep,pc[24:13],x.op,x.width,x.len,x.rd,
+        c = {pc[24:12],x.op,x.width,sweep ? 4'd0 : x.len,x.rd,
              conditional ? x.cc[2:0] : x.rs,x.src_mem,x.dst_mem,x.immediate,
              conditional ? x.cc[3] : x.word_dest,x.repeat_string,
              x.use_base,x.use_index,x.base,x.index,x.scale,2'd0,x.literal};
@@ -74,46 +82,46 @@ module fes_ia32_fetch (
         endcase
         return x;
     endfunction
-    wire first_hit = primary.valid && primary.tag == probing[24:13];
-    wire second_hit = secondary.valid && secondary.tag == probing[24:13];
-    wire select1 = second_hit && secondary.format != 3;
-    wire paired = first_hit && primary.format == 3 && second_hit && secondary.format == 3;
-    wire hit = ~|probing[31:25] && (paired || (first_hit && primary.format != 3) || select1);
+    wire [3:0] same, vacant;
+    wire paired = same[0] && same[1] && bank[0].format == 3 && bank[1].format == 3;
+    wire [3:0] select;
+    assign select[0] = paired || (same[0] && bank[0].format != 3);
+    assign select[1] = same[1] && bank[1].format != 3;
+    assign select[3:2] = same[3:2];
+    assign selected = (bank[0] & {80{select[0]}}) | (bank[1] & {80{select[1]}}) |
+                      (bank[2] & {80{select[2]}}) | (bank[3] & {80{select[3]}});
+    wire hit = ~|probing[31:25] && |select;
     wire available = !valid || accept;
     logic predicted, taken;
     wire redirect = jump ^ (accept && predicted);
     wire pop = available && active && !redirect;
     assign preview_valid = pop && hit;
-    assign preview = select1 ? expand_op(secondary,32'b0) : expand_op(primary,secondary.data);
+    assign preview = expand_op(selected,bank[1].data);
     wire lookup = redirect || reload || (pop && hit);
-    wire [3:0] length = select1 ? secondary.len : primary.len;
-    wire [31:0] sequential = probing + {28'd0,length};
-    wire operation_t branch_op = select1 ? secondary.op : primary.op;
-    wire direct = select1 ? secondary.immediate : primary.immediate;
-    wire predict = direct && ((branch_op == JCC && taken) || branch_op == JMP || branch_op == CALL);
-    wire [31:0] destination = select1 ? secondary.data : primary.data;
+    wire [31:0] sequential = probing + {28'd0,selected.len};
+    wire predict = selected.immediate && ((selected.op == JCC && taken) ||
+                                          selected.op == JMP || selected.op == CALL);
     wire [31:0] address = redirect ? (jump ? target : successor) :
-                           reload ? pc : predict ? destination : sequential;
-    wire [12:0] probe_index = index(address[19:0]);
-    wire [12:0] write_index = sweep ? sweep_index : index(pc[19:0]);
-    wire [12:0] probe_other = address[12:0] ^ {1'b0,address[24:13]};
-    wire [12:0] write_other = sweep ? sweep_index : pc[12:0] ^ {1'b0,pc[24:13]};
-    (* ramstyle = "M20K, no_rw_check" *) compact_t first_way [8192];
-    (* ramstyle = "M20K, no_rw_check" *) compact_t second_way [8192];
-    // Alternate the victim on allocation when both probes are occupied.
-    // A hit never writes RAM. A fill precedes the reload by one clock.
-    (* ramstyle = "M20K, no_rw_check" *) logic replace_next [8192];
-    always_ff @(posedge clk) begin
-        if (sweep || (fill && (!victim || wide)))
-            first_way[write_index] <= pack_op(decoded,1'b0);
-        if (sweep || (fill && (victim || wide)))
-            second_way[write_other] <= pack_op(decoded,1'b1);
-        if (sweep || fill) replace_next[write_index] <= !sweep && !victim;
-        if (lookup) begin
-            primary <= first_way[probe_index];
-            secondary <= second_way[probe_other];
-            replace_way <= replace_next[probe_index];
+                           reload ? pc : predict ? selected.data : sequential;
+    wire [11:0] probe_index = index(0,address[24:0]);
+    wire [11:0] write_index = sweep ? sweep_index[11:0] : index(0,pc[24:0]);
+    // Prefer an empty slot. Advance the round-robin victim on a fill,
+    // never on a speculative probe. All banks read in parallel.
+    for (genvar n=0; n<4; n++) begin : g_way
+        (* ramstyle = "M20K, no_rw_check" *) compact_t slots [4096];
+        wire [11:0] line = sweep ? sweep_index[11:0] : index(n,pc[24:0]);
+        assign vacant[n] = bank[n].len == 0;
+        assign same[n] = !vacant[n] && bank[n].tag == probing[24:12];
+        always_ff @(posedge clk) begin
+            if (sweep || (fill && (wide ? n < 2 : victim == n[1:0])))
+                slots[line] <= pack_op(decoded,n == 1);
+            if (lookup) bank[n] <= slots[index(n,address[24:0])];
         end
+    end
+    (* ramstyle = "M20K, no_rw_check" *) logic [1:0] replace_next [4096];
+    always_ff @(posedge clk) begin
+        if (sweep || fill) replace_next[write_index] <= sweep ? 2'b0 : victim + 1'b1;
+        if (lookup) replace_way <= replace_next[probe_index];
     end
     // A one-bit last-direction table. A collision or stale entry can
     // only cost a cycle. Train on retirement, never on a speculative hit.
@@ -150,7 +158,8 @@ module fes_ia32_fetch (
             pc <= probing;
             successor <= sequential;
             insn <= preview;
-            victim <= !primary.valid ? 1'b0 : !secondary.valid ? 1'b1 : replace_way;
+            victim <= vacant[0] ? 0 : vacant[1] ? 1 : vacant[2] ? 2 :
+                      vacant[3] ? 3 : replace_way;
             valid <= hit;
             active <= hit;
             miss <= !hit;
@@ -162,7 +171,7 @@ module fes_ia32_fetch (
         compact_t other;
         other = pack_op(decoded,1'b1);
         x = expand_op(pack_op(decoded,1'b0),other.data);
-        assert (!lookup && (wide == (other.format == 3)));
+        assert (!lookup && |decoded.len && (wide == (other.format == 3)));
         assert ($bits(compact_t) == 80);
         if (decoded.op == JCC || decoded.op == SETCC) begin
             x.rs = decoded.rs;
@@ -171,8 +180,11 @@ module fes_ia32_fetch (
         assert (x == decoded);
     end
     always_ff @(posedge clk) if (!reset && pop) begin
-        if (first_hit && second_hit) assert (paired);
-        if (hit && !select1 && primary.format == 3) assert (paired);
+        assert ($onehot0(select));
+        if (!$onehot0(same)) assert (paired && same == 4'b0011);
+        if (hit && selected.format == 3) assert (paired);
+        if (same[2]) assert (bank[2].format != 3);
+        if (same[3]) assert (bank[3].format != 3);
     end
     always_ff @(posedge clk) if (!reset && accept) begin
         if (predicted) assert (active && insn.immediate &&

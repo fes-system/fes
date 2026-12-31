@@ -231,9 +231,11 @@ struct Window {
             unsigned total = (commands.size()+15)/16;
             bool cpu = !application.empty() && d.win_address >= guest-128;
             if (cpu) {
+                unsigned page = (4096u - (d.win_address & 4095)) / 32;
+                unsigned lines = d.win_address < guest ? 1 : std::min(4u,page);
                 check(beats == total && d.win_byteenable == 65535 &&
                       !(d.win_address&31) && d.win_address < guest+(32<<20) &&
-                      d.win_burstcount == 2, "out-of-range CPU read");
+                      d.win_burstcount == 2*lines, "out-of-range CPU read");
             } else {
                 check(beats < total && d.win_byteenable == 65535 &&
                       d.win_address == grant + 0x4000000 + beats*16 &&

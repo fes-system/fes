@@ -441,6 +441,12 @@ static void application(Board& b, FeedBus& bus, const Bytes& clear, const Bytes&
         byte(0x3d); imm(value); // cmp eax, imm
         byte(0x74); byte(2); byte(0x0f); byte(0x0b); // je over ud2
     };
+    // Read ahead to the last byte of guest memory. The two
+    // test values occupy separate 32-byte lines in the same HPS burst.
+    put(128+(32<<20)-36,0xdeadbeef);
+    put(128+(32<<20)-4,0xaedcbeef);
+    byte(0xa1); imm((32<<20)-36); expect(0xdeadbeef);
+    byte(0xa1); imm((32<<20)-4); expect(0xaedcbeef);
     byte(0xb8); imm(0xfafababe);
     byte(0xa3); imm(0x8001e);
     for (unsigned addr : {0xa1020,0xa1000,0xc2020,0xc2000,0x8001e}) {byte(0xa1); imm(addr);}

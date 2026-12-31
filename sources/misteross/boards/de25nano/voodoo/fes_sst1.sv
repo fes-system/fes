@@ -61,7 +61,9 @@ module fes_sst1 (
     logic [22:5] upload_line;
     logic held;
     wire dirty = |upload_be;
-    wire busy = used != 0 || rendering || !mem_idle || dirty;
+    logic setup_fbi, setup_tmu;
+    wire setting_up = setup_fbi || setup_tmu;
+    wire busy = used != 0 || rendering || !mem_idle || dirty || setting_up;
     wire [5:0] free_slots = used == 0 ? 6'd63 : -used[5:0];
     wire fes_sst1_pkg::texture_t tex;
     logic tex_enable, modulate, blend, subtract_dither, bilinear, clamp_s, clamp_t;
@@ -80,7 +82,10 @@ module fes_sst1 (
     assign tex.dy = st_dy;
     wire tmu_busy = dirty || (rendering && tex.enable && !draw_fill);
     assign status = {1'b0,pending,16'hffff,1'b0,front,busy,tmu_busy,rendering,!vblank,free_slots};
-    wire available = valid && !fault && !rendering && mem_idle && (!swap || swap_due);
+    // A triangle validates vertex order and W before launch. The last
+    // pending setup register must be visible to those checks.
+    wire available = valid && !fault && !rendering && mem_idle &&
+                     !(setting_up && triangle) && (!swap || swap_due);
 
     // fbiInit3[0] selects the grouped-by-attribute layout only in the
     // upper half of the 4 MiB register aperture. Bit 7 selects IEEE input.
@@ -256,14 +261,22 @@ module fes_sst1 (
     wire collect = valid && !fault && !rendering && upload && !unsupported && !held &&
                    (!dirty || (upload_line == {1'b1,destination[21:5]} && !(&upload_be)));
     wire posting = dirty && !collect;
-    // Hold a validated register command at the FIFO head for one cycle.
-    // Register the enables locally so memory credit and legality checks
-    // do not gate every setup register, table entry and raster launch.
-    // Swaps still retire on the selected retrace. Bulk writes bypass
-    // this stage to keep the line collector running at one word per tick.
-    logic staged, write_fbi, write_tmu, launch;
-    wire stage = issue && !staged && !unsupported && addr[23:22] == 0 && !swap;
+    // Retire one validated parameter each clock. Capture the decoded
+    // slot and value together, including the original W representation
+    // test, so the next FIFO word cannot change either destination.
+    // Other register writes stay at the FIFO head for the commit cycle.
+    logic staged, write_fbi, write_tmu, launch, setup_unit_w;
+    logic [4:0] setup_slot;
+    logic [37:0] setup_value;
+    wire reg_issue = issue && !staged && !unsupported && addr[23:22] == 0 && !swap;
+    wire stage = reg_issue && !parameter_write;
     always_ff @(posedge clk) begin
+        setup_fbi <= !reset && reg_issue && parameter_write && fbi;
+        setup_tmu <= !reset && reg_issue && parameter_write && tmu;
+        setup_slot <= slot;
+        setup_value <= w_channel || st ? wide_value : {6'd0,fixed_value};
+        setup_unit_w <= slot[4:3] == 1 ? data == (addr[7] ? 32'h3f800000 : 32'h40000000) :
+                        addr[7] ? data[30:0] == 0 : data == 0;
         staged <= !reset && stage;
         write_fbi <= !reset && stage && fbi;
         write_tmu <= !reset && stage && tmu;
@@ -371,19 +384,21 @@ module fes_sst1 (
                 retraces <= 0;
             end else if (retrace && !(&retraces)) retraces <= retraces + 1'b1;
 
-            if (write_tmu) begin
-                if (parameter_write && st) begin
-                    case (slot[4:3])
-                        1: st_start[slot[1]] <= wide_value[33:0];
-                        2: st_dx[slot[1]] <= wide_value[33:0];
-                        3: st_dy[slot[1]] <= wide_value[33:0];
+            if (setup_tmu && setup_slot >= 8) begin
+                if (setup_slot[2:0] == 5 || setup_slot[2:0] == 6) begin
+                    case (setup_slot[4:3])
+                        1: st_start[setup_slot[1]] <= setup_value[33:0];
+                        2: st_dx[setup_slot[1]] <= setup_value[33:0];
+                        3: st_dy[setup_slot[1]] <= setup_value[33:0];
                         default: ;
                     endcase
-                end else if (parameter_write && slot >= 8 && slot[2:0] == 7) begin
-                    tmu_w[slot[4:3]-1'b1] <= wide_value;
-                    if (slot[4:3] == 1) unit_w[0] <= data == (addr[7] ? 32'h3f800000 : 32'h40000000);
-                    else unit_w[slot[4:3]-1'b1] <= addr[7] ? data[30:0] == 0 : data == 0;
-                end else case (reg_addr)
+                end else if (setup_slot[2:0] == 7) begin
+                    tmu_w[setup_slot[4:3]-1'b1] <= setup_value;
+                    unit_w[setup_slot[4:3]-1'b1] <= setup_unit_w;
+                end
+            end
+            if (write_tmu) begin
+                case (reg_addr)
                     TEXMODE: begin
                         eight_bit <= data[11:8] inside {4'd1,4'd2,4'd3,4'd5};
                         packed_rgb <= data[11:8] == 10;
@@ -410,26 +425,25 @@ module fes_sst1 (
                     default: ;
                 endcase
             end
+            if (setup_fbi) begin
+                if (setup_slot < 8) begin
+                    if (setup_slot[0]) vy[setup_slot[2:1]-1'b1] <= setup_value[15:0];
+                    else vx[setup_slot[2:1]-1'b1] <= setup_value[15:0];
+                end else case (setup_slot[2:0])
+                    7: w_plane[setup_slot[4:3]-1'b1] <= setup_value;
+                    4: alpha_plane[setup_slot[4:3]-1'b1] <= setup_value[23:0];
+                    3: z_plane[setup_slot[4:3]-1'b1] <= setup_value[31:0];
+                    0,1,2: case (setup_slot[4:3])
+                        1: colour[setup_slot[1:0]] <= setup_value[23:0];
+                        2: dc_dx[setup_slot[1:0]] <= setup_value[23:0];
+                        3: dc_dy[setup_slot[1:0]] <= setup_value[23:0];
+                        default: ;
+                    endcase
+                    default: ;
+                endcase
+            end
             if (write_fbi) begin
-                if (parameter_write) begin
-                    if (coord) begin
-                        if (slot[0]) vy[slot[2:1]-1'b1] <= fixed_value[15:0];
-                        else vx[slot[2:1]-1'b1] <= fixed_value[15:0];
-                    end else if (w_channel) begin
-                        w_plane[slot[4:3]-1'b1] <= wide_value;
-                    end else if (slot[2:0] == 4) begin
-                        alpha_plane[slot[4:3]-1'b1] <= fixed_value[23:0];
-                    end else if (z_channel) begin
-                        z_plane[slot[4:3]-1'b1] <= fixed_value;
-                    end else if (channel) begin
-                        case (slot[4:3])
-                            1: colour[slot[1:0]] <= fixed_value[23:0];
-                            2: dc_dx[slot[1:0]] <= fixed_value[23:0];
-                            3: dc_dy[slot[1:0]] <= fixed_value[23:0];
-                            default: ;
-                        endcase
-                    end
-                end else case (reg_addr)
+                case (reg_addr)
                     COLORPATH: begin
                         tex_enable <= data[27];
                         pass_rgb <= data[16:0] == 1;

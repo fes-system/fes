@@ -32,7 +32,7 @@ module fes_ia32 (
     import fes_ia32_pkg::*;
     typedef enum logic [4:0] {
         OFF, SWEEP, LAUNCH, ISSUE, FIRST, MORE, DECODE, INSTALL,
-        LOAD, EXECUTE, WRITE, POST, SAVE_FP, PRODUCT, MUL_WAIT,
+        LOAD, EXECUTE, WRITE, POST, SAVE_FP, PRODUCT,
         DIVIDE, SERVICE, FAIL
     } state_t;
     state_t state, next;
@@ -119,7 +119,7 @@ module fes_ia32 (
     );
 
     logic signed [31:0] mul_a, mul_b;
-    logic signed [63:0] product;
+    wire signed [63:0] product = mul_a * mul_b;
     logic div_start, div_done, div_bad, div_busy;
     logic [31:0] quotient, remainder;
     fes_ia32_divide divide (
@@ -202,23 +202,35 @@ module fes_ia32 (
     wire preview_stack = preview.op == RET || preview.op == POP ||
                          preview.op == LEAVE || preview.op == POP_SEG;
     wire [31:0] first_base = preview.use_base ? gpr[preview.base] : 0;
-    assign proposed = preview_stack ? (preview.op == LEAVE ? ebp : esp) :
+    // Predict the implicit stack adjustment in a train of pushes and
+    // pops. Check it against the actual ESP before consuming the probe.
+    // In particular a POP ESP can install an arbitrary stack address.
+    wire pushing = preview.op == PUSH && !preview.src_mem;
+    wire decrement = valid && (u.op == PUSH || u.op == PUSH_SEG || u.op == CALL);
+    wire increment = valid && (u.op == POP || u.op == POP_SEG);
+    wire [31:0] predicted_sp = decrement ? esp - 4 : increment ? esp + 4 : esp;
+    logic [31:0] expected_sp;
+    assign proposed = pushing ? (decrement ? esp - 8 : increment ? esp : esp - 4) :
+                      preview_stack ? (preview.op == LEAVE ? ebp : predicted_sp) :
                       first_base + preview.disp;
     logic previewed;
     logic [31:0] probed;
     logic [7:0] changed;
-    wire [2:0] dependency = stack_read ? (u.op == LEAVE ? 3'd5 : 3'd4) : u.base;
-    wire stable_base = (!u.use_base && !stack_read) || !changed[dependency];
+    wire push_reg = u.op == PUSH && !u.src_mem;
+    wire stable_base = u.op == LEAVE ? !changed[5] :
+                       stack_read || push_reg ? expected_sp == esp :
+                       !u.use_base || !changed[u.base];
     wire [5:0] end_offset = {1'b0,probed[4:0]} + (6'd1 << u.width);
     wire operand_hit = previewed && preview_hit && !u.use_index && u.op != MOVS &&
                           stable_base && ~|probed[31:25] && probed[24:0] != clock_addr && end_offset <= 32;
     // A simple aligned dword store can use the same probe when its
     // source was also stable. Never write code, timer memory or a BAR.
-    wire immediate_write = operand_hit && u.op == MOV && u.width == DWORD &&
+    wire immediate_write = operand_hit && (u.op == MOV || push_reg) && u.width == DWORD &&
                            probed[1:0] == 0 && (u.immediate || !changed[u.rs]) &&
                            (probed[24:0] >= text_hi || probed + 4 <= {7'd0,text_lo});
     always_ff @(posedge clk) begin
         probed <= proposed;
+        expected_sp <= predicted_sp;
         previewed <= !reset && preview_valid;
     end
     // Scoreboard every write, including implicit stack, string and
@@ -298,8 +310,7 @@ module fes_ia32 (
                     u.op == ANDD || u.op == SUB || u.op == XORR || u.op == NEG ||
                     u.op == INC || u.op == DEC) set_flags = 1;
             end
-            PRODUCT: next = MUL_WAIT;
-            MUL_WAIT: begin
+            PRODUCT: begin
                 result = product[31:0]; write_reg = 1; retire = 1;
                 set_flags = 1; new_flags = flags;
                 new_flags[5] = product[63:32] != {32{product[31]}};
@@ -373,7 +384,8 @@ module fes_ia32 (
                 // path through alignment and the folded decode index.
                 RET: begin jump = 1; target = loaded[31:0]; retire = 1; end
                 CALL, PUSH, PUSH_SEG: begin
-                    do_store = 1;
+                    if (immediate_write) begin quick_write = 1; retire = 1; end
+                    else do_store = 1;
                     address = esp - 4;
                     if (u.op == CALL) wdata = {32'd0,successor};
                     if (u.op == PUSH_SEG) wdata = {32'd0,segment};
@@ -478,7 +490,6 @@ module fes_ia32 (
         end
         mul_a <= $signed(u.op == IMUL3 ? right : left);
         mul_b <= $signed(u.op == IMUL3 ? u.literal : right);
-        product <= mul_a * mul_b;
 
         changed <= 0;
         if (start) begin

@@ -208,6 +208,11 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
 
 ## Drawing limits
 
+The [register decoder](fes_sst1.sv) accepts one setup parameter per
+clock when memory is idle. It latches the converted value, chip selects
+and destination slot together. A following triangle waits for the
+pending update before it checks Y order and the texture W plane.
+
 The [span generator](fes_sst1_spans.sv) intersects the three edges at
 pixel centres with the clipped row. Each edge solves its integer limit
 with ten shift-and-subtract steps in parallel with the other edges.
@@ -278,10 +283,13 @@ For opaque point and bilinear P8 draws, the [pipelined sampler](fes_sst1_p8.sv)
 accepts one scan step per advancing clock. It handles clamped 256×256
 textures with a 32-byte aligned base, fixed level zero and perspective
 coordinates within the 8.4 texel range. Six radix-4 stages compute both
-coordinates. A 1,024-line cache supplies four palette indices in parallel.
+coordinates. A two-way cache holds 2,048 lines of 32 bytes and supplies
+four palette indices in parallel. Each set uses the texture page and
+the upper row bit as well as the tile coordinates. A miss uses a free
+slot first and then replaces the older fill.
 The low bits of X and Y select four independent banks. Each fill splits
 32 adjacent indices between even and odd columns of one row parity.
-Each pair of column banks shares a registered validity mask. Fills
+Column banks share validity and replacement bits for a row. Fills
 reuse that mask and retry the lookup after the data and mask writes.
 Point samples use the centre of the selected texel so both axes reuse
 one index without fetching neighbouring cache lines. Bilinear samples
@@ -470,7 +478,9 @@ No instruction stream, branch trace or future draws go into the checkpoint.
 The diagnostic accepts flat, unpaged code, data and stack segments with a
 shared data selector, forward string operations and an empty x87 stack at
 entry. The [decoder](ia32/fes_ia32_decode.sv) implements the integer,
-string and x87 subset used by the measured loops. Its [integer divider](ia32/fes_ia32_divide.sv)
+string and x87 subset used by the measured loops. IMUL registers both
+operands and writes the low half of the signed product plus CF and OF
+on the following cycle. The [integer divider](ia32/fes_ia32_divide.sv)
 skips zero high bytes of the quotient and resolves two bits per clock.
 Comparisons update the x87 condition bits from the registered operands.
 In 53-bit round-to-nearest mode a [short pipeline](ia32/fes_ia32_real53.sv)
@@ -490,11 +500,15 @@ checkpoint. BIOS, DOS startup, VGA, live keyboard interrupts, audio and
 disc streaming stay outside this experiment. A trap terminates the run.
 
 The CPU runs at 125 MHz from the TMU PLL's third output. The decode
-cache has two independently indexed ways of 8,192 entries. Each 80-bit
-entry holds a decoded instruction with a displacement, an immediate or
-a signed 16-bit displacement and an unsigned 16-bit immediate. A wider
-pair uses both ways. Both tags must match, so evicting either half
-forces a fresh decode. The CPU checks instruction bounds before
+cache holds 16,384 entries in four independently indexed banks. Each
+bank folds a different address slice into the low 12 bits. Each 80-bit
+entry holds the high 13 address bits, a nonzero length and a decoded
+instruction with a displacement, an immediate or a signed 16-bit
+displacement and an unsigned 16-bit immediate. A wider pair uses both
+of the first two banks. Both tags must match, so evicting either half
+forces a fresh decode. The first empty slot wins. Full sets use a
+round-robin victim indexed by the first bank.
+The CPU checks instruction bounds before
 filling from the immutable executable range. It resolves direct branch
 targets at fill time. Direct jumps and calls predict the target. For
 conditional jumps a 4,096-bit table records the last retired direction.
@@ -505,14 +519,23 @@ window. The two ways share a replacement bit per set. On a dirty miss
 the controller reconstructs the original address from the victim tag
 and folded set number before writing back the full line.
 
+After setup the [window controller](fes_sst1_dma.sv) reuses the 512-byte
+command buffer for guest reads. A miss fetches up to four lines within
+one 4 KiB page. The CPU gets its line first, then the remaining beats
+fill the buffer. A write-back invalidates the matching entry. A new
+launch, a hold or a bus fault invalidates all entries. Header reads
+and dirty write-backs still use exactly two 128-bit beats.
+
 The CPU uses a free read port cycle to look up the next simple operand.
-An in-range load within one line can consume a hit at issue. An aligned
-32-bit MOV store can also update a hit at issue after checking that the
-destination is writable. Both paths check the preceding instruction's
-register writes, including partial and implicit changes. A changed
-base or store source, a same-set RAM write, an indexed address, a
-crossing access, a timer or BAR access, or a cache miss uses the normal
-checked path. Speculative reads cannot start a refill, dirty a line or
+An in-range load within one line can consume a hit at issue. Aligned
+32-bit MOV stores and register or immediate pushes can update a hit at
+issue after checking that the destination is writable. The stack probe
+predicts implicit increments and decrements, then compares the actual
+stack pointer on issue. A write forwards the merged data to the next
+access to that line. A conflicting tag in the same set, a stale operand,
+an indexed address, a split access, the timer, the BAR or a cache miss
+sends the operation through the normal checked path.
+Speculative reads cannot start a refill, dirty a line or
 change replacement state.
 
 The [clock crossing](ia32/fes_ia32_link.sv) holds each cache transaction

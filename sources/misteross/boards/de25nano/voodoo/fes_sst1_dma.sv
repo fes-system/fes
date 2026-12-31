@@ -50,7 +50,14 @@ module fes_sst1_dma (
     logic second;
     logic [127:0] lower;
     logic [4:0] outstanding, older;
-    (* ramstyle = "MLAB" *) logic [127:0] buffer [32];
+    // The setup DMA has drained before the first CPU request. Reuse
+    // its 512 bytes as a read-ahead buffer for the 32 MiB guest only.
+    // Header reads and dirty evictions remain single 32-byte lines.
+    logic [15:0] present;
+    (* ramstyle = "MLAB" *) logic [15:0] tags [16];
+    logic [19:0] fetch_line;
+    logic [2:0] lines_left;
+    logic demand, keep;
 
     // Never preempt a stalled writer, or a gap inside a write burst.
     // Once offered, a read must survive waitrequest even across hold.
@@ -60,7 +67,9 @@ module fes_sst1_dma (
     assign win_write = cpu_write || (capture_write && !win_read);
     assign capture_waitrequest = win_waitrequest || owned;
     assign win_address = owned ? address : capture_address;
-    assign win_burstcount = state == OFFER ? {2'd0,beats} : owned ? 8'd2 : capture_burstcount;
+    assign win_burstcount = state == OFFER ? {2'd0,beats} :
+                            state == CPU_OFFER ? {4'd0,lines_left,1'b0} :
+                            cpu_write ? 8'd2 : capture_burstcount;
     assign win_byteenable = owned ? 16'hffff : capture_byteenable;
     assign win_writedata = cpu_write ? (second ? cpu_payload[255:128] : cpu_payload[127:0]) :
                                       capture_writedata;
@@ -97,25 +106,60 @@ module fes_sst1_dma (
                      (state == CPU_READ || (state == CPU_OFFER && !win_waitrequest));
     wire [19:0] cpu_page = grant_base[31:12] + {6'd1,cpu_line[20:7]};
     wire bad_line = !cpu_line[20] && (cpu_store || !(&cpu_line[19:2]));
-    assign cpu_ack = write_reply || (receiving && second);
-    assign cpu_reply = {win_readdata,lower};
+    wire serve = state == IDLE && cpu_request && live && !start && !reset &&
+                 !bad_line && !capture_write && write_left == 0;
+    wire [3:0] slot = cpu_line[3:0];
+    wire match = present[slot] && tags[slot] == cpu_line[19:4];
+    wire hit = serve && cpu_line[20] && !cpu_store && match;
+    // Stop at the page boundary, including the final guest page.
+    wire [2:0] lines = !cpu_line[20] ? 3'd1 : &cpu_line[6:2] ?
+                       3'd4 - {1'b0,cpu_line[1:0]} : 3'd4;
+    assign cpu_ack = hit || write_reply || (receiving && demand && second);
     assign idle = state == IDLE;
     assign fault = ((returning || receiving || write_reply) && win_response != 0) ||
                    (!idle && !grant_valid) || (cpu_request && live && bad_line);
     assign valid = state == SEND && live;
-    wire [127:0] pair = buffer[get[5:1]];
+    wire save = receiving && keep && live && !fault;
+    wire [3:0] fill_slot = returning ? put[4:1] : fetch_line[3:0];
+    wire upper = returning ? put[0] : second;
+    wire [3:0] read_slot = state == SEND ? get[5:2] : slot;
+    wire [127:0] halves [2];
+    for (genvar n=0; n<2; n++) begin : g_half
+        (* ramstyle = "MLAB" *) logic [127:0] buffer [16];
+        always_ff @(posedge clk)
+            if ((returning || save) && upper == n[0]) buffer[fill_slot] <= win_readdata;
+        assign halves[n] = buffer[read_slot];
+    end
+    wire [127:0] pair = halves[get[1]];
+    assign cpu_reply = hit ? {halves[1],halves[0]} : {win_readdata,lower};
+    always_ff @(posedge clk) begin
+        if (reset || !live || start || fault) begin
+            present <= 0;
+            keep <= 0;
+        end else begin
+            if (serve) begin
+                keep <= cpu_line[20] && !cpu_store;
+                if (cpu_store && match) present[slot] <= 0;
+            end
+            // No other owner can probe while a burst is draining.
+            if (save && second) present[fill_slot] <= 1;
+        end
+        if (save && second) tags[fill_slot] <= fetch_line[19:4];
+    end
     assign word = get[0] ? pair[127:64] : pair[63:0];
 
     // Each block starts on a 512-byte boundary, so even the last rounded
     // pair fits in the same 4 KiB page. Never deliver its padding record.
     always_ff @(posedge clk) begin
-        if (returning) buffer[put] <= win_readdata;
         case (state)
             IDLE: if (start && live && records != 0 && records <= 24'h800000) begin
                 remaining <= records;
                 block_index <= 0;
                 state <= SEEK;
-            end else if (cpu_request && live && !bad_line && !capture_write && write_left == 0) begin
+            end else if (serve && !hit) begin
+                lines_left <= lines;
+                fetch_line <= cpu_line[19:0];
+                demand <= 1;
                 address <= {cpu_page,cpu_line[6:0],5'd0};
                 second <= 0;
                 state <= cpu_store ? CPU_WRITE : CPU_OFFER;
@@ -123,8 +167,15 @@ module fes_sst1_dma (
             CPU_OFFER,CPU_READ: begin
                 if (!win_waitrequest) state <= CPU_READ;
                 if (receiving) begin
-                    if (second) state <= IDLE;
-                    else begin second <= 1; lower <= win_readdata; end
+                    // Acknowledge the first line as soon as both halves
+                    // arrive. The tail uses only registered request state.
+                    second <= !second;
+                    if (second) begin
+                        demand <= 0;
+                        fetch_line <= fetch_line + 1'b1;
+                        lines_left <= lines_left - 1'b1;
+                        if (lines_left == 1) state <= IDLE;
+                    end else lower <= win_readdata;
                 end
             end
             CPU_WRITE: if (!win_waitrequest) begin
@@ -171,4 +222,13 @@ module fes_sst1_dma (
         // with board reset. A soft hold still drains through RECEIVE.
         if (reset) state <= IDLE;
     end
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!reset) begin
+        if (receiving) assert (lines_left >= 1 && lines_left <= 4);
+        if (save) assert (fetch_line[19:7] == address[24:12] - grant_base[24:12]);
+        if (hit) assert (!owned && !receiving && !returning && !bad_line);
+        if (state == CPU_OFFER)
+            assert ({1'b0,address[11:0]} + {5'b0,lines_left,5'b0} <= 4096);
+    end
+    // synthesis translate_on
 endmodule
