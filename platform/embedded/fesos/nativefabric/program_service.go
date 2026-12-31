@@ -2008,6 +2008,49 @@ func (s *ProgramService) MouseRelative(ctx context.Context, session ProgramSessi
 	}, nil)
 }
 
+// loadMisterNeoGeo sends an FESNEO1 container to an active Neo Geo
+// fes.mister-shell session, latching MVS/SDRAM state in reset.
+func (s *ProgramService) loadMisterNeoGeo(ctx context.Context, session ProgramSession, container []byte, binding protocol.DevelopmentMediaBinding) (result error) {
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	sum := binding.BaseMediaID
+	if sum == "" {
+		sum = sha256HexBytes(container)
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := m.LoadNeoGeo(bounded, container); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.viewMu.Lock()
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      len(container),
+		sha256:     sum,
+		baseSHA256: sum,
+	}
+	p.viewMu.Unlock()
+	return nil
+}
+
 // loadMisterArcade sends a FESMRA1 arcade launch stream to an active
 // fes.mister-shell session, holding reset across all downloads.
 func (s *ProgramService) loadMisterArcade(ctx context.Context, session ProgramSession, stream []byte, binding protocol.DevelopmentMediaBinding) (result error) {
