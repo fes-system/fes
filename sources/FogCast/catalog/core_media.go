@@ -54,7 +54,7 @@ func coreMediaIdentity(data []byte) (CoreMedia, error) {
 
 // ImportCoreMedia is the allocating compatibility helper.
 func (s *Store) ImportCoreMedia(ctx context.Context, data []byte) (CoreMedia, bool, error) {
-	if len(data) < 1 || int64(len(data)) > MaxCoreMediaBytes {
+	if len(data) < 1 || int64(len(data)) > protocol.MaxContentBytes {
 		return CoreMedia{}, false, ErrInvalidCoreMedia
 	}
 	return s.ImportCoreMediaStream(ctx, int64(len(data)), bytes.NewReader(bytes.Clone(data)))
