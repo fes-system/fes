@@ -40,6 +40,9 @@ module fes_sh4 #(
     input  logic [31:0] mem_rdata,
     output logic        retired,
 `ifdef FES_DC_LEAN_TELEMETRY
+`ifdef FES_DC_PLAYABLE
+    output logic [14:0] retire_sample,
+`endif
     output logic [31:0] mvc_pc,
     output logic [1:0] mvc_gate,
     output logic [3:0] soul_cpu_sample,
@@ -4204,6 +4207,26 @@ gapc_cpu_roles gapc_roles (
     end
 `ifdef FES_DC_LEAN_TELEMETRY
     assign mvc_pc = pc;
+`ifdef FES_DC_PLAYABLE
+    // Private measurement only. Retired and retired_pc qualify the same edge.
+    // The result is meaningful on a GPR destination write. The bus lanes
+    // describe the operand registers, not another request at the bus port.
+    logic sample_dst;
+    logic [31:0] sample_result;
+    logic [3:0] sample_strobes;
+    logic [1:0] sample_offset;
+    logic [15:0] sample_store;
+    always_ff @(posedge clk) begin
+        sample_dst <= gpr_write_dst;
+        sample_result <= wb_value;
+        sample_strobes <= data_wstrb;
+        sample_offset <= data_addr[3:2];
+        sample_store <= data_wdata[15:0];
+    end
+    assign retire_sample = {sample_dst, |sample_result[31:9], sample_result[8],
+                            |sample_result[7:2], sample_result[1:0], sample_strobes,
+                            |sample_store[15:2], sample_store[1:0], sample_offset};
+`endif
     // Keep retirement independent. The three wait buckets are disjoint.
     wire soul_sq_wait = in_stage(stage, SQ_SEND) && !sq_word_accepted;
     wire soul_data_wait = bus_state != BUS_IDLE && !bus_fetch && !bus_sq;

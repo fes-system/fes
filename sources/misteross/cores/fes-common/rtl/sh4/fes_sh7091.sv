@@ -76,6 +76,9 @@ module fes_sh7091 #(
     output logic [11:0] sdram_mode_address,
     output logic        retired,
 `ifdef FES_DC_LEAN_TELEMETRY
+`ifdef FES_DC_PLAYABLE
+    output logic [14:0] retire_sample,
+`endif
     output logic [31:0] mvc_pc,
     output logic [1:0] mvc_gate,
     output logic [7:0] soul_cpu_samples,
@@ -308,6 +311,9 @@ module fes_sh7091 #(
         .mem_rvalid(reply_valid), .mem_rdata(reply_first),
         .mem_double(reply_double), .mem_second(reply_second),
 `ifdef FES_DC_LEAN_TELEMETRY
+`ifdef FES_DC_PLAYABLE
+        .retire_sample,
+`endif
         .mvc_pc, .mvc_gate, .soul_cpu_sample, .soul_cpu_detail,
 `endif
         .retired(core_retired), .retired_pc, .fault(core_fault), .fault_pc
