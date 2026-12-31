@@ -9,6 +9,7 @@
  */
 #include <linux/anon_inodes.h>
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
 #include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/io.h>
@@ -31,6 +32,26 @@
 
 #define LWH2F_BASE 0x20000000ULL
 #define DRAIN_TIMEOUT_MS 250U
+
+/* Safe non-secure Agilex 5 peripheral ranges (never map noc_fw_tcu 0x10d21400). */
+#define AGILEX5_RSTMGR_BASE 0x10d11000ULL
+#define AGILEX5_RSTMGR_SPAN 0x40U
+#define AGILEX5_RSTMGR_HDSKACK_OFF 0x10U
+#define AGILEX5_RSTMGR_HDSKREQ_OFF 0x14U
+#define AGILEX5_RSTMGR_BRGMODRST_OFF 0x2cU
+
+#define AGILEX5_SYSMGR_BASE 0x10d12000ULL
+#define AGILEX5_SYSMGR_SPAN 0x160U
+#define AGILEX5_SYSMGR_FPGA2SOC_CTRL_OFF 0xd8U
+#define AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_OFF 0x14cU
+
+#define AGILEX5_SMMU_BASE 0x16000000ULL
+#define AGILEX5_SMMU_SPAN 0x100U
+#define AGILEX5_SMMU_CR0_OFF 0x20U
+#define AGILEX5_SMMU_GERROR_OFF 0x60U
+#define AGILEX5_SMMU_GERRORN_OFF 0x64U
+#define AGILEX5_SMMU_EVTQ_PROD_OFF 0xa8U
+#define AGILEX5_SMMU_EVTQ_CONS_OFF 0xacU
 
 struct fes_coherent_grant {
 	struct page *pages;
@@ -113,6 +134,41 @@ static int wait_for_clear_confirmed(void)
  * On failure, marks the grant poisoned and retains g_dev.active, IOMMU mapping,
  * and backing pages permanently quarantined so DMA can never hit freed memory.
  */
+static void log_agilex5_f2s_state(const char *tag, phys_addr_t phys, size_t bytes,
+				  u32 coh_status, u32 coh_fault, u32 doorbells)
+{
+	void __iomem *rst = ioremap(AGILEX5_RSTMGR_BASE, AGILEX5_RSTMGR_SPAN);
+	void __iomem *sys = ioremap(AGILEX5_SYSMGR_BASE, AGILEX5_SYSMGR_SPAN);
+	void __iomem *smmu = ioremap(AGILEX5_SMMU_BASE, AGILEX5_SMMU_SPAN);
+	u32 brgmodrst = 0, hdskreq = 0, hdskack = 0;
+	u32 f2s_ctrl = 0, fpga2soc_ctrl = 0;
+	u32 smmu_cr0 = 0, gerror = 0, gerrorn = 0, evtq_prod = 0, evtq_cons = 0;
+
+	if (rst) {
+		brgmodrst = readl(rst + AGILEX5_RSTMGR_BRGMODRST_OFF);
+		hdskreq = readl(rst + AGILEX5_RSTMGR_HDSKREQ_OFF);
+		hdskack = readl(rst + AGILEX5_RSTMGR_HDSKACK_OFF);
+		iounmap(rst);
+	}
+	if (sys) {
+		fpga2soc_ctrl = readl(sys + AGILEX5_SYSMGR_FPGA2SOC_CTRL_OFF);
+		f2s_ctrl = readl(sys + AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_OFF);
+		iounmap(sys);
+	}
+	if (smmu) {
+		smmu_cr0 = readl(smmu + AGILEX5_SMMU_CR0_OFF);
+		gerror = readl(smmu + AGILEX5_SMMU_GERROR_OFF);
+		gerrorn = readl(smmu + AGILEX5_SMMU_GERRORN_OFF);
+		evtq_prod = readl(smmu + AGILEX5_SMMU_EVTQ_PROD_OFF);
+		evtq_cons = readl(smmu + AGILEX5_SMMU_EVTQ_CONS_OFF);
+		iounmap(smmu);
+	}
+	pr_info("fes_de25_coherent: %s phys=%pa bytes=%zu status=0x%08x fault=0x%08x doorbells=%u brgmodrst=0x%08x hdskreq=0x%08x hdskack=0x%08x f2s_ctrl=0x%08x fpga2soc_ctrl=0x%08x smmu_cr0=0x%08x gerror=0x%08x/%08x evtq=0x%08x/0x%08x\n",
+		tag, &phys, bytes, coh_status, coh_fault, doorbells,
+		brgmodrst, hdskreq, hdskack, f2s_ctrl, fpga2soc_ctrl,
+		smmu_cr0, gerror, gerrorn, evtq_prod, evtq_cons);
+}
+
 static int revoke_grant_locked(struct fes_coherent_grant *grant)
 {
 	if (grant->poisoned)
@@ -120,10 +176,13 @@ static int revoke_grant_locked(struct fes_coherent_grant *grant)
 
 	if (grant->granted) {
 		int err = wait_for_held_and_drained();
+		u32 status = coh_read(FES_DE25_COHERENT_ARENA_STATUS_OFFSET);
+		u32 fault = coh_read(FES_DE25_COHERENT_ARENA_FAULT_OFFSET);
+		u32 doorbells = coh_read(FES_DE25_COHERENT_ARENA_DOORBELL_COUNT_OFFSET);
 
+		log_agilex5_f2s_state("revoke", grant->phys, grant->bytes,
+				      status, fault, doorbells);
 		if (err) {
-			u32 status = coh_read(FES_DE25_COHERENT_ARENA_STATUS_OFFSET);
-
 			pr_err("fes_de25_coherent: refusing clear while not held+drained (status=0x%08x err=%d); quarantining backing pages\n",
 			       status, err);
 			grant->poisoned = true;
@@ -376,6 +435,10 @@ static long dev_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	}
 	grant->granted = true;
 	g_dev.active = grant;
+	log_agilex5_f2s_state("alloc", grant->phys, grant->bytes,
+			      status,
+			      coh_read(FES_DE25_COHERENT_ARENA_FAULT_OFFSET),
+			      coh_read(FES_DE25_COHERENT_ARENA_DOORBELL_COUNT_OFFSET));
 
 	fd = anon_inode_getfd("fes-de25-coherent-grant", &grant_fops,
 			      grant, O_RDWR | O_CLOEXEC);
@@ -424,6 +487,9 @@ static int __init fes_de25_coherent_init(void)
 		of_node_put(smmu_np);
 		return -ENOMEM;
 	}
+	g_dev.pdev->dev.dma_coherent = true;
+	g_dev.pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
+	g_dev.pdev->dev.dma_mask = &g_dev.pdev->dev.coherent_dma_mask;
 
 	/* Populate fwspec BEFORE platform_device_add so BUS_NOTIFY_ADD_DEVICE probes SID 14. */
 	ret = iommu_fwspec_init(&g_dev.pdev->dev, of_fwnode_handle(smmu_np));

@@ -149,6 +149,31 @@ Error AllocateCoherentArenaGrant(std::uint64_t bytes, std::uint64_t generation, 
 #endif
 }
 
+Error QueryCoherentArenaGrantInfo(int grant_fd, std::uint32_t* status,
+	std::uint32_t* fault, std::uint32_t* doorbells, std::uint64_t* phys_base)
+{
+	if (grant_fd < 0)
+		return {ErrorCode::invalid_request, "coherent arena grant fd is invalid"};
+#if defined(__linux__)
+	fes_de25_coherent_info info{};
+	if (ioctl(grant_fd, FES_DE25_COHERENT_IOC_INFO, &info) != 0) {
+		const int saved = errno;
+		return {ErrorCode::io_failed, std::string("FES_DE25_COHERENT_IOC_INFO: ") + std::strerror(saved)};
+	}
+	if (status != nullptr) *status = info.status;
+	if (fault != nullptr) *fault = info.fault;
+	if (doorbells != nullptr) *doorbells = info.doorbells;
+	if (phys_base != nullptr) *phys_base = info.phys_base;
+	return {};
+#else
+	(void)status;
+	(void)fault;
+	(void)doorbells;
+	(void)phys_base;
+	return {ErrorCode::unsupported, "fes_de25_coherent requires Linux"};
+#endif
+}
+
 Error RevokeCoherentArenaGrant(int grant_fd)
 {
 	if (grant_fd < 0)

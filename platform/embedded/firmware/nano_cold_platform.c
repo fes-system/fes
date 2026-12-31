@@ -307,6 +307,17 @@ static int cold_master_cpu_scope(void)
 }
 static int cold_master_owns(void *context,uint64_t owner,uint64_t epoch)
 {return cold_master_cpu_scope() && fes_nano_cold_owns(context,owner,epoch)==1;}
+static int fabric_reset_ok(const struct fes_nano_cold *s)
+{
+    uint32_t reset=fes_nano_owned_bridges.state.reset;
+    if (!s->ddr_expected) return reset==FES_NANO_BRIDGES_DATA;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if (active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+        active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD)
+        return reset==5U || reset==1U;
+#endif
+    return reset==5U;
+}
 static int fabric_owns(void *context)
 {
     struct fes_nano_cold *s=context;
@@ -322,7 +333,7 @@ static int fabric_owns(void *context)
          ((identity_probe.reader==2 || identity_probe.reader==FES_NANO_READER_WINDOW) &&
           (identity_probe.stage==FES_ID_DDR_PREPARE || identity_probe.stage==FES_ID_DDR_RELEASE))) &&
         fes_nano_owned_bridges.state.generation==fabric_generation &&
-        fes_nano_owned_bridges.state.reset==(s->ddr_expected ? 5U : FES_NANO_BRIDGES_DATA) &&
+        fabric_reset_ok(s) &&
         cold_master_owns(s,s->record.boot.owner,s->record.boot.epoch)==1;
 }
 static int fabric_read(void *context,uint32_t offset,uint32_t *value)
