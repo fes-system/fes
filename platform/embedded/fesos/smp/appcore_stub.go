@@ -77,6 +77,9 @@ func (s *SlotSession) waitSlotStopped(sid SlotID, _ int) error {
 	return nil
 }
 
+// MirrorInputSnapshotToEL0 is a no-op on host builds.
+func (s *SlotSession) MirrorInputSnapshotToEL0() {}
+
 func runHostBuiltinStep(name string) bool {
 	switch name {
 	case BuiltinHDMIHelper:

@@ -96,3 +96,12 @@ func (a *Archive) Inspection() Inspection { return a.inspection.Clone() }
 func (a *Archive) Payload() io.Reader {
 	return &contextReader{ctx: context.Background(), reader: bytes.NewReader(a.payload)}
 }
+
+// AppCoreELF returns a copy of the validated appcore.elf companion member for
+// format-6 packages declaring [cpu.binary], or nil otherwise.
+func (a *Archive) AppCoreELF() []byte {
+	if a == nil || !a.inspection.Descriptor.HasAppCoreBinary() || len(a.romMap) == 0 {
+		return nil
+	}
+	return bytes.Clone(a.romMap)
+}

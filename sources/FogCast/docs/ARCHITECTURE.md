@@ -1783,7 +1783,7 @@ raw Pong product. Package persistence uses the described-core records below.
 
 ## Core package inspection and staging
 
-`corepackage` is the shared, hardware-independent format-2/3/4 reader. It
+`corepackage` is the shared, hardware-independent format-2/3/4/5/6 reader. It
 inspects closed directories or restricted uncompressed ustar archives,
 validates the closed typed manifest and payload bytes, and computes package
 identity from the original manifest and payload. Unknown but well-formed ABIs
@@ -1797,13 +1797,27 @@ from the same pinned read for identity-reporting consumers such as
 `core-inspect`; the smaller `Inspect` wrapper returns only the descriptor.
 
 `corepackage.Stage` accepts a caller-bounded archive stream and publishes only
-validated `manifest.toml`, `core.rbf` and, for format 3 or 4,
-`rom-map.json` bytes into a distinct sealed directory beneath an absolute
-private root. Cancellation or validation failure removes
+validated `manifest.toml`, `core.rbf` and format-specific members (`rom-map.json`
+for format 3 or 4, `persona.rbf` for format 5, and `appcore.elf` for format 6
+when `[cpu.binary]` is declared) into a distinct sealed directory beneath an
+absolute private root. Cancellation or validation failure removes
 the incomplete directory, including cancellation observed after rename and
 before ownership handoff. The caller owns the returned directory lifetime and
 must release it with `Staged.Cleanup`, which reopens and verifies the retained
 root and publication identities before removing the sealed directory.
+
+DE25 format-6 packages (`corepackage.BuildFormat6AppCoreArchive`,
+`corepackage.ResealFormat6AppCore`) pair the sealed FPGA payload with an
+optional third member `appcore.elf` containing position-independent AArch64
+`ET_DYN` routines declared under `[cpu]`, validated by `sources/FogCast/appcore`
+(`PT_INTERP`, `DT_NEEDED`, `SHN_UNDEF`, writable-executable segments, and
+non-`R_AARCH64_RELATIVE` relocations are rejected; all referenced `custom:<name>`
+exports must exist in `.fes_appcore_exports`). Decoupled resealing updates
+`appcore.elf` and `[cpu.binary]` digests without changing `core.rbf`, and
+retained archives expose the verified ELF bytes via `Archive.AppCoreELF()` for
+sandboxed execution on the target (`EL0t` Stage-1 sandbox with a 2 ms timer fuse
+and 5 ms GICv3 SGI 1 force-park on bare-metal FesOS; isolated
+`mister-runtime --appcore-host` `seccomp-bpf` worker on DE25 Linux).
 
 Format-3 ROM staging reads one owned envelope buffer bounded by its declared
 size. Package payload and map bytes borrow that immutable buffer during the

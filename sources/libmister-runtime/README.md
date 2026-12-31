@@ -791,6 +791,22 @@ update its USB input snapshot and reserved chord flags (`Ctrl+Alt+Escape`,
 and live input mirroring; exact-package DE25 Linux and bare-metal FesOS kit
 qualification remains pending.
 
+Phase 2 extends Format-6 `[cpu]` with `custom:<name>` exports, optional
+`scanout_role = "presenter"` on `perf1`, `[cpu.binary]` (`appcore.elf` 3-member
+`.fcore` archives with decoupled `package_id` resealing), and
+`[cpu.fpga_coupling]` (`mmio_aperture = "core-64k"`, `burst_window`,
+`hps_window_slice`, `coherent_bytes`, and `fpga_irqs`). The runtime validates
+`appcore.elf` via `src/native/appcore_elf.{hpp,cpp}` (all 7 ADR 0020 §6 rules
+plus export checks) and hosts custom routines in an isolated
+`/proc/self/exe --appcore-host` worker (`src/linux/appcore_host.{hpp,cpp}`)
+using `memfd` arenas, strict `W^X` mappings, `PR_SET_NO_NEW_PRIVS` +
+`seccomp-bpf` (`SECCOMP_FILTER_FLAG_TSYNC`), a `2 ms` `SIGUSR1` cooperative
+`step()` fuse, a `5 ms` `SIGKILL` force-park, and a `0x400`-byte SPSC
+`MediaRing`. Host tests (`core_package_test`, `appcore_host_test`) verify
+3-member admission, `seccomp` `SIGSYS` kill on forbidden `openat`, `SIGSEGV`
+containment, `2 ms` fuse recovery, `5 ms` `SIGKILL`, and `MediaRing`
+round-trip without changing `image/`.
+
 For `pc386` packages declaring `fes.pc386.machine` `1.0`, `TsfMpu401Sink`
 (backed by vendored MIT-licensed TinySoundFont in `third_party/tinysoundfont/`)
 plugs into `Mpu401Service` to synthesize General MIDI at 48 kHz stereo (`-3.0 dB`,

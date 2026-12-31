@@ -254,12 +254,18 @@ func manifestHasCompanion(manifest []byte) (bool, error) {
 	}
 	var fields struct {
 		Format int64 `toml:"format"`
+		CPU    *struct {
+			Binary *struct{} `toml:"binary"`
+		} `toml:"cpu"`
 	}
 	if err := toml.Unmarshal(manifest, &fields); err != nil {
 		return false, err
 	}
 	if fields.Format != 2 && fields.Format != 3 && fields.Format != 4 && fields.Format != 5 && fields.Format != 6 {
 		return false, errors.New("unsupported core package format")
+	}
+	if fields.Format == 6 {
+		return fields.CPU != nil && fields.CPU.Binary != nil, nil
 	}
 	return fields.Format == 3 || fields.Format == 4 || fields.Format == 5, nil
 }

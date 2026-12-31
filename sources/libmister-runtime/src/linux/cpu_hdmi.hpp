@@ -2,6 +2,7 @@
 #pragma once
 
 #include "libmister-runtime/runtime.h"
+#include "linux/appcore_host.hpp"
 
 #include <array>
 #include <atomic>
@@ -374,6 +375,9 @@ public:
 
 	void Start(const CoreDescriptor& descriptor);
 	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots);
+	void Start(const CoreDescriptor& descriptor, const std::vector<std::uint8_t>& appcore_elf);
+	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
+		const std::vector<std::uint8_t>& appcore_elf);
 	void Stop();
 
 	void PushUsbKeyboard(const std::array<std::uint8_t, 8>& report);
@@ -417,6 +421,7 @@ private:
 	std::vector<PendingEvent> pending_events_;
 	InputSnapshot snapshot_;
 	std::vector<std::unique_ptr<SlotWorker>> slots_;
+	std::vector<std::unique_ptr<linux_os::AppCoreHostProcess>> custom_hosts_;
 };
 
 class CpuHdmiWorker {

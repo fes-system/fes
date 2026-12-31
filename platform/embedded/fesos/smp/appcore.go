@@ -5,9 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
+
+	"github.com/fes-system/fes/platform/embedded/fesos/gic"
+	"github.com/fes-system/fes/sources/software/appcore"
 )
 
 // SlotID identifies one of the 3 core-allocatable DE25 App Core slots (ADR 0020).
@@ -64,7 +69,18 @@ const (
 	cpuHdmiOpScaleBand      uint64 = 0
 	cpuHdmiOpCompositeBand  uint64 = 1
 	cpuHdmiOpOverlayConvert uint64 = 2
+
+	// AppCore custom routine prefix & SGI force-park interrupt number.
+	CustomRoutinePrefix = "custom:"
+	AppCoreStopSGI      = uint32(1)
+	AppCorePhysTimerPPI = uint32(30)
+	AppCoreFuseMS       = uint64(2)
+	AppCoreStopGraceMS  = 5 * time.Millisecond
+	AppLogRingBytes     = 4096
 )
+
+// AppSlotControl.el1ReturnStatus values (kept in sync with appcore_tamago.s):
+// 0 = OK, 1 = fault, 2 = 2 ms fuse trip, 3 = 5 ms SGI 1 forced park.
 
 var (
 	// ErrSlotsActive is returned when AcquireSlotSession is called while another session is active.
@@ -80,11 +96,47 @@ type SlotConfig struct {
 	MaxStepUS uint64
 }
 
-// TopologyConfig holds the resolved Phase-1 allocation for all 3 App Core slots.
+// AppLogRing is a pointer-free ring capturing SVC #1 log_utf8 output from EL0t slots.
+// Offsets are fixed by appcore_tamago.s: head(0x00), tail(0x40), buf(0x80).
+type AppLogRing struct {
+	head atomic.Uint64         // 0x00
+	_    [7]uint64             // 0x08..0x3f
+	tail atomic.Uint64         // 0x40
+	_    [7]uint64             // 0x48..0x7f
+	buf  [AppLogRingBytes]byte // 0x80
+}
+
+// ReadAll drains any pending UTF-8 bytes from AppLogRing.
+func (r *AppLogRing) ReadAll() string {
+	head := r.head.Load()
+	tail := r.tail.Load()
+	if head == tail {
+		return ""
+	}
+	if head-tail > AppLogRingBytes {
+		tail = head - AppLogRingBytes
+	}
+	out := make([]byte, 0, head-tail)
+	for tail != head {
+		out = append(out, r.buf[tail%AppLogRingBytes])
+		tail++
+	}
+	r.tail.Store(tail)
+	return string(out)
+}
+
+// TopologyConfig holds the resolved allocation for all 3 App Core slots.
 type TopologyConfig struct {
-	Perf1 SlotConfig
-	Perf0 SlotConfig
-	Eff0  SlotConfig
+	Perf1           SlotConfig
+	Perf0           SlotConfig
+	Eff0            SlotConfig
+	AppCoreELF      []byte
+	ScratchBytes    uint64
+	SharedBytes     uint64
+	MMIOCore64K     bool
+	HPSWindowOffset uint64
+	HPSWindowBytes  uint64
+	GIC             *gic.Controller
 }
 
 // DefaultTopologyConfig returns ADR 0020's default 2-HDMI + eff0 [usb_input, audio_fifo] layout.
@@ -127,6 +179,40 @@ type AppSlotControl struct {
 	_           uint64        // 0x38
 	entries     [MaxSlotRoutines]AppSlotEntry
 	stats       [MaxSlotRoutines]AppSlotStats
+
+	// Phase 2 EL0t sandbox & preemption fields (fixed offsets from 0x340).
+	isCustom          uint64                     // 0x340
+	slotTTBR0         uint64                     // 0x348
+	core0TTBR0        uint64                     // 0x350
+	core0VBAR         uint64                     // 0x358
+	fuseTicks         uint64                     // 0x360
+	userStackTop      uint64                     // 0x368
+	userTrampRet      uint64                     // 0x370
+	faulted           atomic.Uint64              // 0x378
+	faultESR          uint64                     // 0x380
+	faultELR          uint64                     // 0x388
+	faultFAR          uint64                     // 0x390
+	fuseTrips         atomic.Uint64              // 0x398
+	forcedPark        atomic.Uint64              // 0x3a0
+	svcLogs           atomic.Uint64              // 0x3a8
+	irqCount          atomic.Uint64              // 0x3b0
+	el1SP             uint64                     // 0x3b8
+	el1ReturnPC       uint64                     // 0x3c0
+	el1ReturnStatus   uint64                     // 0x3c8
+	el0RetVal         uint64                     // 0x3d0
+	inEL0             uint64                     // 0x3d8
+	logRingAddr       uint64                     // 0x3e0
+	activeRoutineIdx  uint64                     // 0x3e8
+	activeIsExclusive uint64                     // 0x3f0
+	curOnIRQ          uint64                     // 0x3f8
+	curCtxVA          uint64                     // 0x400
+	entryIsEL0        [MaxSlotRoutines]uint64    // 0x408..0x447
+	entryRetired      [MaxSlotRoutines]uint64    // 0x448..0x487
+	entryIsExclusive  [MaxSlotRoutines]uint64    // 0x488..0x4c7
+	entryOnIRQ        [MaxSlotRoutines]uint64    // 0x4c8..0x507
+	el1Callee         [12]uint64                 // 0x508..0x567
+	stopPagePtr       uint64                     // 0x568
+	_                 [2]uint64                  // 0x570..0x57f
 }
 
 // InputFeedEvent is a pointer-free event sent from Core 0 to eff0's usb_input routine.
@@ -230,6 +316,14 @@ type AppSlotStatus struct {
 	Routines    []string
 	Loops       uint64
 	Stats       []RoutineStats
+	Faulted     bool
+	FaultESR    uint64
+	FaultELR    uint64
+	FaultFAR    uint64
+	FuseTrips   uint64
+	ForcedPark  bool
+	SVCLogs     uint64
+	IRQCount    uint64
 }
 
 // RoutineStats is a value snapshot of AppSlotStats.
@@ -242,14 +336,16 @@ type RoutineStats struct {
 	Overruns     uint64
 }
 
-// SlotSession owns a leased set of secondary worker CPUs running Phase-1 App Core routines.
+// SlotSession owns a leased set of secondary worker CPUs running App Core routines.
 type SlotSession struct {
 	pool          *Pool
+	gic           *gic.Controller
 	mu            sync.Mutex
 	stopped       bool
 	workerBySlot  [SlotCount]int
 	cfgBySlot     [SlotCount]SlotConfig
 	activeBySlot  [SlotCount]bool
+	customBySlot  [SlotCount]bool
 	hasHDMI       bool
 	hdmiSlot      SlotID
 	hasHelper     bool
@@ -259,6 +355,40 @@ type SlotSession struct {
 	primaryReqSeq uint64
 	hostStoppers  []func()
 	hostWG        sync.WaitGroup
+}
+
+// MediaHandler services asynchronous MediaRing requests posted by EL0t custom routines.
+type MediaHandler func(req appcore.MediaReq, shared []byte) (status int32, transferred uint32)
+
+// IsCustomRoutine reports whether name uses the "custom:<export>" prefix.
+func IsCustomRoutine(name string) bool {
+	return strings.HasPrefix(name, CustomRoutinePrefix) && len(name) > len(CustomRoutinePrefix)
+}
+
+// PollMediaRing drains pending requests from the shared MediaRing, invokes handler,
+// and posts responses. Returns the number of requests processed.
+func (s *SlotSession) PollMediaRing(handler MediaHandler) int {
+	if s == nil || handler == nil {
+		return 0
+	}
+	shared := appSharedArenaSlice()
+	if len(shared) < appcore.MediaRingSize {
+		return 0
+	}
+	ring := (*appcore.MediaRing)(unsafe.Pointer(&shared[0]))
+	return ring.Service(uint64(len(shared)), func(req appcore.MediaReq) appcore.MediaResp {
+		st, xfer := handler(req, shared)
+		return appcore.MediaResp{
+			Tag:              req.Tag,
+			Status:           st,
+			BytesTransferred: xfer,
+		}
+	})
+}
+
+// DrainAppCoreLog returns and clears buffered UTF-8 text written via SVC #1 log_utf8.
+func (s *SlotSession) DrainAppCoreLog() string {
+	return appLogRing.ReadAll()
 }
 
 // ResolveWorkerForSlot maps logical DE25 App Core slots onto online Pool worker indices.
@@ -314,6 +444,7 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 
 	sess := &SlotSession{
 		pool:         p,
+		gic:          topo.GIC,
 		workerBySlot: [SlotCount]int{-1, -1, -1},
 		cfgBySlot: [SlotCount]SlotConfig{
 			SlotEff0:  topo.Eff0,
@@ -328,6 +459,8 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 	appAudioRing = AudioFifoRing{}
 	appHelperMB = CpuHdmiHelperMailbox{}
 	appPrimaryMB = CpuHdmiPrimaryMailbox{}
+	appLogRing = AppLogRing{}
+	clear(appSharedArenaSlice())
 	appUSBCtx[0] = uint64(uintptr(unsafe.Pointer(&appInputFeed)))
 	appUSBCtx[1] = uint64(uintptr(unsafe.Pointer(&appInputSnap)))
 	if p.backend != nil {
@@ -335,12 +468,20 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 		appInputNotify.Store(&notifyFn)
 	}
 
+	var parsedELF *appcore.ParsedELF
+	var relocELF *appcore.RelocatedImage
+	var elfPA uintptr
+	usesCustom := false
 	for sid := SlotID(0); sid < SlotCount; sid++ {
 		cfg := sess.cfgBySlot[sid]
 		if cfg.Mode == SlotModeOff || len(cfg.Routines) == 0 {
 			continue
 		}
 		for _, r := range cfg.Routines {
+			if IsCustomRoutine(r) {
+				usesCustom = true
+				sess.customBySlot[sid] = true
+			}
 			switch r {
 			case BuiltinHDMIScanout:
 				sess.hasHDMI = true
@@ -356,6 +497,29 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 		}
 	}
 
+	if usesCustom {
+		if len(topo.AppCoreELF) == 0 {
+			return nil, errors.New("smp: custom routine requested without AppCoreELF")
+		}
+		var err error
+		parsedELF, err = appcore.ValidateELF(topo.AppCoreELF)
+		if err != nil {
+			return nil, err
+		}
+		if arena := appELFArenaSlice(); arena != nil {
+			if int(parsedELF.MemSpan) > len(arena) {
+				return nil, fmt.Errorf("smp: appcore ELF span %d exceeds arena %d", parsedELF.MemSpan, len(arena))
+			}
+			elfPA = uintptr(unsafe.Pointer(&arena[0]))
+			relocELF, err = appcore.RelocateELF(parsedELF, appVAELFBase, arena)
+			if err != nil {
+				return nil, err
+			}
+			syncICacheRange(elfPA, uintptr(parsedELF.MemSpan))
+			writeTrampoline()
+		}
+	}
+
 	appPrimaryMB.helperMBAddr = uint64(uintptr(unsafe.Pointer(&appHelperMB)))
 	if sess.hasHelper {
 		appPrimaryMB.helperActive = 1
@@ -365,6 +529,8 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 	if freq == 0 {
 		freq = 24_000_000
 	}
+	fuseTicks := (AppCoreFuseMS * freq) / 1000
+	core0TTBR0 := readTTBR0()
 
 	for _, sid := range []SlotID{SlotPerf0, SlotPerf1, SlotEff0} {
 		cfg := sess.cfgBySlot[sid]
@@ -382,12 +548,84 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 		*ctrl = AppSlotControl{
 			mode:        cfg.Mode,
 			numRoutines: uint64(len(cfg.Routines)),
+			fuseTicks:   fuseTicks,
+			logRingAddr: uint64(uintptr(unsafe.Pointer(&appLogRing))),
 		}
 		if cfg.MaxStepUS > 0 {
 			ctrl.maxStepTick = (cfg.MaxStepUS * freq) / 1_000_000
 		}
+		if sess.customBySlot[sid] {
+			stopPage := appStopPagePtr(sid)
+			clear(stopPage[:])
+			ctrl.isCustom = 1
+			ctrl.core0TTBR0 = core0TTBR0
+			ctrl.core0VBAR = uint64(secondaryVectorsAddr())
+			ctrl.userStackTop = appVAStackTop
+			ctrl.userTrampRet = appTrampRet
+			ctrl.curCtxVA = appVACtx
+			ctrl.stopPagePtr = uint64(uintptr(unsafe.Pointer(&stopPage[0])))
+			if core0TTBR0 != 0 && relocELF != nil {
+				ttbr, err := buildSlotPageTables(sid, core0TTBR0, relocELF, elfPA,
+					topo.ScratchBytes, topo.SharedBytes, topo.MMIOCore64K,
+					topo.HPSWindowOffset, topo.HPSWindowBytes)
+				if err != nil {
+					p.activeSlots = sess
+					p.mu.Unlock()
+					_ = sess.Stop()
+					p.mu.Lock()
+					return nil, err
+				}
+				ctrl.slotTTBR0 = ttbr
+				populateCtxPage(sid, freq, topo.ScratchBytes, topo.SharedBytes, topo.HPSWindowBytes, topo.MMIOCore64K)
+			}
+			if sess.gic != nil {
+				targetMPIDR := atomic.LoadUint64(&p.slots[wIdx].mpidr)
+				_ = sess.gic.InitSecondaryRedistributor(targetMPIDR, 1<<AppCoreStopSGI, 1<<AppCorePhysTimerPPI)
+			}
+		}
 		for i, r := range cfg.Routines {
-			ctrl.entries[i] = appBuiltinEntry(r)
+			if IsCustomRoutine(r) {
+				expName := r[len(CustomRoutinePrefix):]
+				if relocELF != nil {
+					exp, ok := relocELF.Routines[expName]
+					if !ok {
+						p.activeSlots = sess
+						p.mu.Unlock()
+						_ = sess.Stop()
+						p.mu.Lock()
+						return nil, fmt.Errorf("smp: appcore.elf missing export %q", expName)
+					}
+					fn := exp.Step
+					isExcl := uint64(0)
+					if cfg.Mode == SlotModeExclusive {
+						fn = exp.Run
+						isExcl = 1
+					}
+					if fn == 0 {
+						p.activeSlots = sess
+						p.mu.Unlock()
+						_ = sess.Stop()
+						p.mu.Lock()
+						return nil, fmt.Errorf("smp: appcore.elf export %q missing required entry", expName)
+					}
+					ctrl.entries[i] = AppSlotEntry{
+						InitFn:    exp.Init,
+						StepFn:    fn,
+						QuiesceFn: exp.Quiesce,
+						CtxAddr:   appVACtx,
+					}
+					ctrl.entryIsEL0[i] = 1
+					ctrl.entryIsExclusive[i] = isExcl
+					ctrl.entryOnIRQ[i] = exp.OnIRQ
+				} else {
+					ctrl.entryIsEL0[i] = 1
+					if cfg.Mode == SlotModeExclusive {
+						ctrl.entryIsExclusive[i] = 1
+					}
+				}
+			} else {
+				ctrl.entries[i] = appBuiltinEntry(r)
+			}
 		}
 
 		p.leased[wIdx] = true
@@ -747,6 +985,14 @@ func (s *SlotSession) Status() []AppSlotStatus {
 			Routines:    append([]string(nil), cfg.Routines...),
 			Loops:       ctrl.loops.Load(),
 			Stats:       stats,
+			Faulted:     ctrl.faulted.Load() != 0,
+			FaultESR:    ctrl.faultESR,
+			FaultELR:    ctrl.faultELR,
+			FaultFAR:    ctrl.faultFAR,
+			FuseTrips:   ctrl.fuseTrips.Load(),
+			ForcedPark:  ctrl.forcedPark.Load() != 0,
+			SVCLogs:     ctrl.svcLogs.Load(),
+			IRQCount:    ctrl.irqCount.Load(),
 		})
 	}
 	return out
@@ -772,10 +1018,41 @@ func (s *SlotSession) Stop() error {
 	// Signal every active hardware slot concurrently, then wake via SEV.
 	for sid := SlotID(0); sid < SlotCount; sid++ {
 		if s.activeBySlot[sid] {
-			appSlotCtrls[sid].stopReq.Store(1)
+			ctrl := &appSlotCtrls[sid]
+			ctrl.stopReq.Store(1)
+			if ctrl.stopPagePtr != 0 {
+				atomic.StoreUint32((*uint32)(unsafe.Pointer(&appStopPagePtr(sid)[0])), 1)
+			}
 		}
 	}
 	s.pool.backend.SendEvent()
+
+	// Wait up to 5 ms for cooperative exit; force-park any unparked custom slot via GIC SGI 1.
+	deadline := s.pool.backend.Now().Add(AppCoreStopGraceMS)
+	for s.pool.backend.Now().Before(deadline) {
+		allParked := true
+		for sid := SlotID(0); sid < SlotCount; sid++ {
+			if s.activeBySlot[sid] && appSlotCtrls[sid].parked.Load() == 0 {
+				allParked = false
+				break
+			}
+		}
+		if allParked {
+			break
+		}
+		runtime.Gosched()
+	}
+	if s.gic != nil {
+		for sid := SlotID(0); sid < SlotCount; sid++ {
+			if s.activeBySlot[sid] && s.customBySlot[sid] && appSlotCtrls[sid].parked.Load() == 0 {
+				wIdx := s.workerBySlot[sid]
+				if wIdx >= 0 && wIdx < len(s.pool.slots) {
+					targetMPIDR := atomic.LoadUint64(&s.pool.slots[wIdx].mpidr)
+					s.gic.SendSGITo(targetMPIDR, AppCoreStopSGI)
+				}
+			}
+		}
+	}
 
 	var firstErr error
 	for sid := SlotID(0); sid < SlotCount; sid++ {

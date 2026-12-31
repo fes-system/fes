@@ -25,6 +25,7 @@ import (
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/fesos/gic"
 	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
@@ -133,6 +134,7 @@ type programService struct {
 	launchTrace    func(ProgramServiceStatus, string, error)
 	menu               *programServiceMenu
 	workerPool         *smp.Pool
+	gic                *gic.Controller
 	cpuHdmi                   programCpuHdmi
 	cpuHdmiBackendOpen        func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
 	prShellCpuHdmiBackendOpen func(context.Context, *programService) (cpuhdmi.Backend, error)
@@ -1168,7 +1170,11 @@ func (s *ProgramService) launchWithRetainer(
 	p.activeROMLink = romLink
 	p.viewMu.Unlock()
 	p.setMisterShellAudio(ms)
-	p.startCoreAppSlots(activeDesc, hasDE25CaptureInterface(activeDesc))
+	var appcoreELF []byte
+	if selection != nil && selection.Archive() != nil {
+		appcoreELF = selection.Archive().AppCoreELF()
+	}
+	p.startCoreAppSlots(activeDesc, hasDE25CaptureInterface(activeDesc), appcoreELF)
 	return ProgramSession{p, view.Generation}, nil
 }
 

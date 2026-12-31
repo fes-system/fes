@@ -998,6 +998,7 @@ public:
 			}
 		}
 		const CorePackageInfo info = package->info();
+		const std::vector<std::uint8_t> appcore_elf_bytes = package->appcore_elf_bytes();
 		const CoreComposition admitted_composition = package->composition();
 		const CoreStaticComposition admitted_static_composition = package->static_composition();
 		if (!firmware_path.empty() && (!rom_link || !programmed_path.empty() || composition)) {
@@ -1161,7 +1162,7 @@ public:
 			}
 			activated.error = {};
 			if (result.error.ok() && info.descriptor.target.platform == "de25_nano") {
-				appcore_slots_.Start(info.descriptor);
+				appcore_slots_.Start(info.descriptor, appcore_elf_bytes);
 			}
 			auto_start_cpu_hdmi =
 				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();

@@ -1907,10 +1907,21 @@ LinuxAppCoreSlotSession::~LinuxAppCoreSlotSession()
 
 void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor)
 {
-	Start(descriptor, DetectLinuxAppCoreSlots());
+	Start(descriptor, DetectLinuxAppCoreSlots(), {});
 }
 
 void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots)
+{
+	Start(descriptor, hw_slots, {});
+}
+
+void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const std::vector<std::uint8_t>& appcore_elf)
+{
+	Start(descriptor, DetectLinuxAppCoreSlots(), appcore_elf);
+}
+
+void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
+	const std::vector<std::uint8_t>& appcore_elf)
 {
 	Stop();
 	const ResolvedCoreCpuTopology topo = ResolveCoreCpuTopology(descriptor);
@@ -1924,6 +1935,14 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 		snapshot_.armed = true;
 	}
 
+	native::ParsedAppCoreELF parsed_elf;
+	bool has_parsed_elf = false;
+	if (descriptor.has_cpu && descriptor.cpu.has_binary && !appcore_elf.empty()) {
+		if (native::ValidateAppCoreELF(appcore_elf.data(), appcore_elf.size(), &parsed_elf).ok()) {
+			has_parsed_elf = true;
+		}
+	}
+
 	auto maybe_add = [&](const char* name, const CoreCpuSlot& cfg, int cpu) {
 		if (cfg.mode == "off") return;
 		auto worker = std::make_unique<SlotWorker>();
@@ -1931,14 +1950,34 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 		worker->mode = cfg.mode;
 		worker->max_step_us = cfg.max_step_us;
 		worker->cpu = cpu;
+		const bool map_mmio = descriptor.has_cpu && descriptor.cpu.has_fpga_coupling &&
+			descriptor.cpu.fpga_coupling.mmio_aperture == "core-64k";
+		const std::uint64_t scratch = descriptor.has_cpu && descriptor.cpu.has_binary ?
+			descriptor.cpu.binary.scratch_bytes : 0;
+		const std::uint64_t shared = descriptor.has_cpu && descriptor.cpu.has_binary ?
+			descriptor.cpu.binary.shared_bytes : 65536;
+		auto add_routine = [&](const std::string& r) {
+			if (r.empty() || IsHdmiRoutine(r)) return;
+			std::string exp_name;
+			if (native::ExtractCustomAppCoreName(r, &exp_name)) {
+				if (has_parsed_elf) {
+					std::uint32_t slot_id = 0;
+					if (std::strcmp(name, "perf0") == 0) slot_id = 1;
+					else if (std::strcmp(name, "perf1") == 0) slot_id = 2;
+					auto host = std::make_unique<linux_os::AppCoreHostProcess>();
+					if (host->StartELF(parsed_elf, exp_name, cfg.mode == "exclusive",
+							scratch, shared, map_mmio, cpu, slot_id).ok()) {
+						custom_hosts_.push_back(std::move(host));
+					}
+				}
+				return;
+			}
+			worker->routines.push_back(r);
+		};
 		if (cfg.mode == "exclusive") {
-			if (!cfg.routine.empty() && !IsHdmiRoutine(cfg.routine)) {
-				worker->routines.push_back(cfg.routine);
-			}
+			add_routine(cfg.routine);
 		} else if (cfg.mode == "pipeline") {
-			for (const auto& r : cfg.routines) {
-				if (!r.empty() && !IsHdmiRoutine(r)) worker->routines.push_back(r);
-			}
+			for (const auto& r : cfg.routines) add_routine(r);
 		}
 		if (worker->routines.empty()) return;
 		for (const auto& r : worker->routines) {
@@ -1968,6 +2007,10 @@ void LinuxAppCoreSlotSession::Stop()
 		pending_events_.clear();
 	}
 	cv_.notify_all();
+	for (auto& host : custom_hosts_) {
+		if (host) (void)host->Stop(5);
+	}
+	custom_hosts_.clear();
 	for (auto& slot : slots_) {
 		if (slot && slot->thread.joinable()) slot->thread.join();
 		if (slot) slot->running.store(false, std::memory_order_release);

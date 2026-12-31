@@ -297,7 +297,7 @@ func hasDE25CaptureInterface(desc corepackage.Descriptor) bool {
 // startCoreAppSlots leases the core's App Core slots when a DE25 core launches.
 // For legacy cores without [cpu] overrides or CPU-HDMI capture, perf1/perf0 stay
 // unleased so direct-scanout RGBA conversion keeps access to the Cortex-A76 pair.
-func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiCapable bool) {
+func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiCapable bool, appcoreELF ...[]byte) {
 	if p == nil || p.workerPool == nil || desc.Target.Platform != "de25_nano" {
 		return
 	}
@@ -307,9 +307,24 @@ func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiC
 		return
 	}
 	topo := topologyFromDescriptor(desc)
+	topo.GIC = p.gic
 	if desc.CPU == nil && !cpuHdmiCapable {
 		topo.Perf1 = smp.SlotConfig{Mode: smp.SlotModeOff}
 		topo.Perf0 = smp.SlotConfig{Mode: smp.SlotModeOff}
+	}
+	if len(appcoreELF) > 0 && len(appcoreELF[0]) > 0 {
+		topo.AppCoreELF = appcoreELF[0]
+	}
+	if desc.CPU != nil && desc.CPU.Binary != nil {
+		topo.ScratchBytes = uint64(desc.CPU.Binary.ScratchBytes)
+		topo.SharedBytes = uint64(desc.CPU.Binary.SharedBytes)
+	}
+	if desc.CPU != nil && desc.CPU.FPGACoupling != nil {
+		topo.MMIOCore64K = desc.CPU.FPGACoupling.MMIOAperture == corepackage.MMIOApertureCore64K
+		if ws := desc.CPU.FPGACoupling.HPSWindowSlice; ws != nil {
+			topo.HPSWindowOffset = uint64(ws.Offset)
+			topo.HPSWindowBytes = uint64(ws.Bytes)
+		}
 	}
 	sess, err := p.workerPool.AcquireSlotSession(topo)
 	if err == nil {
@@ -397,6 +412,7 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 			}
 			if p.cpuHdmi.slotSess == nil {
 				topo := topologyFromDescriptor(desc)
+	topo.GIC = p.gic
 				sess, sErr := p.workerPool.AcquireSlotSession(topo)
 				if sErr != nil && !errors.Is(sErr, smp.ErrSlotsActive) {
 					backend.Close()

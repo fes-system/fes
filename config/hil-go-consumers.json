@@ -91,6 +91,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -195,6 +196,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/software",
             "sources/FogCast/appliance/softwarecontrol",
@@ -300,6 +302,7 @@
           "embed_patterns": [],
           "embedded": [],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/store",
@@ -544,6 +547,7 @@
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -780,6 +784,7 @@
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -1064,6 +1069,7 @@
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -1301,6 +1307,7 @@
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -1540,6 +1547,7 @@
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -1781,6 +1789,7 @@
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -2035,6 +2044,7 @@
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -2298,6 +2308,7 @@
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -2562,6 +2573,7 @@
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -2819,6 +2831,7 @@
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -2962,6 +2975,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -3084,6 +3098,7 @@
             "sources/FogCast/ui/rooms/stdlib/widgets/system_workbench.lua"
           ],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -3178,6 +3193,7 @@
           "embed_patterns": [],
           "embedded": [],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -3245,6 +3261,7 @@
           "embed_patterns": [],
           "embedded": [],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/appliance",
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
@@ -3314,6 +3331,7 @@
           "embed_patterns": [],
           "embedded": [],
           "packages": [
+            "sources/FogCast/appcore",
             "sources/FogCast/cmd/target-image-lock",
             "sources/FogCast/corepackage",
             "sources/FogCast/corepackage/internal/generated",

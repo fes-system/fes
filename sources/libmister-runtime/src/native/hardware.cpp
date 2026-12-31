@@ -431,7 +431,23 @@ public:
 		CoreDriver* driver, CoreDriverContext context)
 		: AdmittedCorePackage({opened.package_id, opened.descriptor.core.id,
 			opened.descriptor.core.system, opened.descriptor}), opened_(std::move(opened)),
-		  profile_(profile), driver_(driver), context_(std::move(context)) {}
+		  profile_(profile), driver_(driver), context_(std::move(context)) {
+		if (opened_.descriptor.format == 6 && opened_.descriptor.has_cpu &&
+			opened_.descriptor.cpu.has_binary && opened_.appcore_elf.fd() >= 0 &&
+			opened_.appcore_elf.size() > 0) {
+			appcore_elf_bytes_.resize(static_cast<std::size_t>(opened_.appcore_elf.size()));
+			std::size_t off = 0;
+			while (off < appcore_elf_bytes_.size()) {
+				const ssize_t n = pread(opened_.appcore_elf.fd(),
+					appcore_elf_bytes_.data() + off,
+					appcore_elf_bytes_.size() - off,
+					static_cast<off_t>(off));
+				if (n < 0 && errno == EINTR) continue;
+				if (n <= 0) { appcore_elf_bytes_.clear(); break; }
+				off += static_cast<std::size_t>(n);
+			}
+		}
+	}
 
 	OpenedCorePackage opened_;
 	ProgrammingProfile profile_;
@@ -467,6 +483,8 @@ public:
 	Pc386SerialConfig launch_serial_;
 	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
 	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
+	std::vector<std::uint8_t> appcore_elf_bytes_;
+	const std::vector<std::uint8_t>& appcore_elf_bytes() const override { return appcore_elf_bytes_; }
 };
 
 } // namespace

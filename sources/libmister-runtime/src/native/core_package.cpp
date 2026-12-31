@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/core_package.hpp"
+#include "native/appcore_elf.hpp"
 #include "daemon/json.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/generated/de25_nano_programming.hpp"
@@ -61,7 +62,7 @@ private:
 	int descriptor_;
 };
 
-Error CheckDirectoryEntries(int directory, unsigned format)
+Error CheckDirectoryEntries(int directory, const CoreDescriptor& descriptor)
 {
 	const int scan_descriptor = openat(directory, ".",
 		O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -82,8 +83,10 @@ Error CheckDirectoryEntries(int directory, unsigned format)
 	closedir(scan);
 	if (scan_error != 0) return Invalid("cannot inspect package directory");
 	std::set<std::string> expected = {"core.rbf", "manifest.toml"};
-	if (format == 3 || format == 4) expected.insert("rom-map.json");
-	if (format == 5) expected.insert("persona.rbf");
+	if (descriptor.format == 3 || descriptor.format == 4) expected.insert("rom-map.json");
+	if (descriptor.format == 5) expected.insert("persona.rbf");
+	if (descriptor.format == 6 && descriptor.has_cpu && descriptor.cpu.has_binary)
+		expected.insert("appcore.elf");
 	if (names != expected)
 		return Invalid("package directory members do not match manifest format");
 	return {};
@@ -625,9 +628,8 @@ static Error ParseFirmware(const toml::table& root, CoreFirmwareDeclaration* fir
 namespace native {
 namespace {
 
-static Error ParseCpuSlot(const toml::table& tbl, const std::string& field, CoreCpuSlot* out)
+static bool IsAllowedCpuRoutine(const std::string& name)
 {
-	static const std::set<std::string> kModes = {"off", "exclusive", "pipeline"};
 	static const std::set<std::string> kRoutines = {
 		"fes.routine.hdmi_scanout",
 		"fes.routine.hdmi_helper",
@@ -636,23 +638,43 @@ static Error ParseCpuSlot(const toml::table& tbl, const std::string& field, Core
 		"fes.routine.ata_paged",
 		"fes.routine.atapi_cd",
 	};
-	Error error = CheckKeys(tbl, {"mode"}, {"routine", "routines", "max_step_us"});
+	return kRoutines.count(name) != 0 || IsCustomAppCoreRoutine(name);
+}
+
+static bool IsPowerOfTwoU64(std::uint64_t v)
+{
+	return v > 0 && (v & (v - 1u)) == 0;
+}
+
+static Error ParseCpuSlot(const toml::table& tbl, const std::string& slot_name,
+	const std::string& field, CoreCpuSlot* out)
+{
+	static const std::set<std::string> kModes = {"off", "exclusive", "pipeline"};
+	Error error = CheckKeys(tbl, {"mode"}, {"routine", "routines", "max_step_us", "scanout_role"});
 	if (!error.ok()) return error;
 	CoreCpuSlot slot;
 	if (!(error = StringField(tbl, "mode", &slot.mode)).ok()) return error;
 	if (kModes.count(slot.mode) == 0) return Invalid(field + ".mode is invalid");
+	if (Field(tbl, "scanout_role") != nullptr) {
+		if (slot_name != "perf1") return Invalid(field + ".scanout_role is allowed only on perf1");
+		if (!(error = StringField(tbl, "scanout_role", &slot.scanout_role)).ok()) return error;
+		if (!slot.scanout_role.empty() && slot.scanout_role != "presenter")
+			return Invalid(field + ".scanout_role is invalid");
+	}
 	if (slot.mode == "off") {
 		if (Field(tbl, "routine") != nullptr || Field(tbl, "routines") != nullptr ||
-			Field(tbl, "max_step_us") != nullptr)
-			return Invalid(field + " mode off cannot specify routine, routines, or max_step_us");
+			Field(tbl, "max_step_us") != nullptr || Field(tbl, "scanout_role") != nullptr)
+			return Invalid(field + " mode off cannot specify routine, routines, max_step_us, or scanout_role");
 	} else if (slot.mode == "exclusive") {
 		if (Field(tbl, "routines") != nullptr || Field(tbl, "max_step_us") != nullptr)
 			return Invalid(field + " mode exclusive cannot specify routines or max_step_us");
 		if (!(error = StringField(tbl, "routine", &slot.routine)).ok()) return error;
-		if (kRoutines.count(slot.routine) == 0) return Invalid(field + ".routine is invalid");
+		if (!IsAllowedCpuRoutine(slot.routine)) return Invalid(field + ".routine is invalid");
+		if (slot.scanout_role == "presenter" && !IsCustomAppCoreRoutine(slot.routine))
+			return Invalid(field + ".scanout_role presenter requires custom: routine");
 	} else {
-		if (Field(tbl, "routine") != nullptr)
-			return Invalid(field + " mode pipeline cannot specify routine");
+		if (Field(tbl, "routine") != nullptr || Field(tbl, "scanout_role") != nullptr)
+			return Invalid(field + " mode pipeline cannot specify routine or scanout_role");
 		const toml::value* list_val = Field(tbl, "routines");
 		if (list_val == nullptr || !list_val->is_array())
 			return Invalid(field + ".routines must be an array");
@@ -663,7 +685,7 @@ static Error ParseCpuSlot(const toml::table& tbl, const std::string& field, Core
 		for (const toml::value& item : arr) {
 			if (!item.is_string()) return Invalid(field + ".routines entries must be strings");
 			const std::string& name = item.as_string(std::nothrow).str;
-			if (kRoutines.count(name) == 0) return Invalid(field + ".routines entry is invalid");
+			if (!IsAllowedCpuRoutine(name)) return Invalid(field + ".routines entry is invalid");
 			if (name == "fes.routine.hdmi_helper")
 				return Invalid(field + ".routines cannot include fes.routine.hdmi_helper");
 			if (!seen.insert(name).second)
@@ -682,14 +704,15 @@ static Error ParseCpuSlot(const toml::table& tbl, const std::string& field, Core
 	return {};
 }
 
-static Error ParseCpu(const toml::table& root, const CoreTarget& target, CoreCpuDeclaration* cpu)
+static Error ParseCpu(const toml::table& root, const CoreTarget& target,
+	const std::vector<CoreInterface>& interfaces, CoreCpuDeclaration* cpu)
 {
 	if (target.platform != "de25_nano" || target.device != "A5EB013BB23BE4SCS")
 		return Invalid("cpu declaration requires de25_nano target");
 	const toml::table* table = nullptr;
 	Error error = TableField(root, "cpu", &table);
 	if (!error.ok()) return error;
-	if (!(error = CheckKeys(*table, {"abi"}, {"slots"})).ok()) return error;
+	if (!(error = CheckKeys(*table, {"abi"}, {"slots", "binary", "fpga_coupling"})).ok()) return error;
 	CoreCpuDeclaration out;
 	if (!(error = StringField(*table, "abi", &out.abi)).ok()) return error;
 	if (out.abi != "fes.appcore.v1") return Invalid("unsupported cpu.abi");
@@ -702,21 +725,71 @@ static Error ParseCpu(const toml::table& root, const CoreTarget& target, CoreCpu
 		if (Field(*slots_tbl, "perf1") != nullptr) {
 			const toml::table* st = nullptr;
 			if (!(error = TableField(*slots_tbl, "perf1", &st)).ok()) return error;
-			if (!(error = ParseCpuSlot(*st, "cpu.slots.perf1", &out.slots.perf1)).ok()) return error;
+			if (!(error = ParseCpuSlot(*st, "perf1", "cpu.slots.perf1", &out.slots.perf1)).ok()) return error;
 			out.slots.has_perf1 = true;
 		}
 		if (Field(*slots_tbl, "perf0") != nullptr) {
 			const toml::table* st = nullptr;
 			if (!(error = TableField(*slots_tbl, "perf0", &st)).ok()) return error;
-			if (!(error = ParseCpuSlot(*st, "cpu.slots.perf0", &out.slots.perf0)).ok()) return error;
+			if (!(error = ParseCpuSlot(*st, "perf0", "cpu.slots.perf0", &out.slots.perf0)).ok()) return error;
 			out.slots.has_perf0 = true;
 		}
 		if (Field(*slots_tbl, "eff0") != nullptr) {
 			const toml::table* st = nullptr;
 			if (!(error = TableField(*slots_tbl, "eff0", &st)).ok()) return error;
-			if (!(error = ParseCpuSlot(*st, "cpu.slots.eff0", &out.slots.eff0)).ok()) return error;
+			if (!(error = ParseCpuSlot(*st, "eff0", "cpu.slots.eff0", &out.slots.eff0)).ok()) return error;
 			out.slots.has_eff0 = true;
 		}
+	}
+	if (Field(*table, "binary") != nullptr) {
+		const toml::table* bt = nullptr;
+		if (!(error = TableField(*table, "binary", &bt)).ok()) return error;
+		if (!(error = CheckKeys(*bt, {"file", "size", "sha256", "scratch_bytes", "shared_bytes"},
+			{"jit_bytes", "jit_exec_slots"})).ok()) return error;
+		std::int64_t sz = 0, scratch = 0, shared = 0, jit = 0;
+		if (!(error = StringField(*bt, "file", &out.binary.file)).ok()) return error;
+		if (out.binary.file != "appcore.elf") return Invalid("cpu.binary.file must be appcore.elf");
+		if (!(error = IntegerField(*bt, "size", &sz)).ok()) return error;
+		if (sz < 1 || static_cast<std::uint64_t>(sz) > kAppCoreMaxELFBytes)
+			return Invalid("cpu.binary.size out of bounds");
+		out.binary.size = static_cast<std::uint64_t>(sz);
+		if (!(error = StringField(*bt, "sha256", &out.binary.sha256)).ok()) return error;
+		if (!ValidHex(out.binary.sha256, 64, true)) return Invalid("invalid cpu.binary.sha256");
+		if (!(error = IntegerField(*bt, "scratch_bytes", &scratch)).ok()) return error;
+		if (!(error = IntegerField(*bt, "shared_bytes", &shared)).ok()) return error;
+		if (Field(*bt, "jit_bytes") != nullptr) {
+			if (!(error = IntegerField(*bt, "jit_bytes", &jit)).ok()) return error;
+		}
+		if (scratch < 0 || scratch > (8 * 1024 * 1024) || (scratch % 4096) != 0)
+			return Invalid("invalid cpu.binary.scratch_bytes");
+		if (shared < 0 || shared > (4 * 1024 * 1024) || (shared % 4096) != 0)
+			return Invalid("invalid cpu.binary.shared_bytes");
+		if (jit < 0 || jit > (16 * 1024 * 1024) || (jit % 4096) != 0)
+			return Invalid("invalid cpu.binary.jit_bytes");
+		out.binary.scratch_bytes = static_cast<std::uint64_t>(scratch);
+		out.binary.shared_bytes = static_cast<std::uint64_t>(shared);
+		out.binary.jit_bytes = static_cast<std::uint64_t>(jit);
+		if (out.binary.scratch_bytes + out.binary.shared_bytes + out.binary.jit_bytes > kAppCoreMaxCombinedArenaBytes)
+			return Invalid("cpu.binary combined arenas exceed 16 MiB");
+		if (Field(*bt, "jit_exec_slots") != nullptr) {
+			const toml::value* arr_v = Field(*bt, "jit_exec_slots");
+			if (!arr_v->is_array()) return Invalid("cpu.binary.jit_exec_slots must be an array");
+			std::set<std::string> seen_es;
+			for (const toml::value& item : arr_v->as_array(std::nothrow)) {
+				if (!item.is_string()) return Invalid("cpu.binary.jit_exec_slots entries must be strings");
+				const std::string& es = item.as_string(std::nothrow).str;
+				if (es != "perf1" && es != "perf0" && es != "eff0")
+					return Invalid("invalid cpu.binary.jit_exec_slots entry");
+				if (!seen_es.insert(es).second)
+					return Invalid("duplicate cpu.binary.jit_exec_slots entry");
+				out.binary.jit_exec_slots.push_back(es);
+			}
+		}
+		if (out.binary.jit_bytes > 0 && out.binary.jit_exec_slots.empty())
+			return Invalid("cpu.binary.jit_exec_slots required when jit_bytes > 0");
+		if (out.binary.jit_bytes == 0 && !out.binary.jit_exec_slots.empty())
+			return Invalid("cpu.binary.jit_exec_slots forbidden when jit_bytes == 0");
+		out.has_binary = true;
 	}
 	CoreDescriptor tmp;
 	tmp.format = 6;
@@ -731,6 +804,7 @@ static Error ParseCpu(const toml::table& root, const CoreTarget& target, CoreCpu
 	std::map<std::string, const char*> seen;
 	bool has_scanout = false;
 	bool has_helper = false;
+	bool uses_custom = false;
 	for (const auto& entry : all) {
 		std::vector<std::string> list;
 		if (entry.second->mode == "exclusive") list.push_back(entry.second->routine);
@@ -741,10 +815,93 @@ static Error ParseCpu(const toml::table& root, const CoreTarget& target, CoreCpu
 			seen[r] = entry.first;
 			if (r == "fes.routine.hdmi_scanout") has_scanout = true;
 			if (r == "fes.routine.hdmi_helper") has_helper = true;
+			if (IsCustomAppCoreRoutine(r)) uses_custom = true;
 		}
 	}
 	if (has_helper && !has_scanout)
 		return Invalid("fes.routine.hdmi_helper requires fes.routine.hdmi_scanout on another slot");
+	if (uses_custom && !out.has_binary)
+		return Invalid("cpu.binary required when any slot uses custom:");
+	if (!uses_custom && out.has_binary)
+		return Invalid("cpu.binary forbidden when no slot uses custom:");
+	if (Field(*table, "fpga_coupling") != nullptr) {
+		const toml::table* ft = nullptr;
+		if (!(error = TableField(*table, "fpga_coupling", &ft)).ok()) return error;
+		if (!(error = CheckKeys(*ft, {}, {"mmio_aperture", "burst_window", "hps_window_slice",
+			"coherent_bytes", "fpga_irqs"})).ok()) return error;
+		if (Field(*ft, "mmio_aperture") != nullptr) {
+			if (!(error = StringField(*ft, "mmio_aperture", &out.fpga_coupling.mmio_aperture)).ok()) return error;
+			if (!out.fpga_coupling.mmio_aperture.empty() && out.fpga_coupling.mmio_aperture != "core-64k")
+				return Invalid("invalid cpu.fpga_coupling.mmio_aperture");
+		}
+		if (Field(*ft, "burst_window") != nullptr) {
+			if (!BoolField(*ft, "burst_window", &out.fpga_coupling.burst_window))
+				return Invalid("cpu.fpga_coupling.burst_window must be a boolean");
+		}
+		if (Field(*ft, "hps_window_slice") != nullptr) {
+			const toml::table* wt = nullptr;
+			if (!(error = TableField(*ft, "hps_window_slice", &wt)).ok()) return error;
+			if (!(error = CheckKeys(*wt, {"offset", "bytes"}, {})).ok()) return error;
+			std::int64_t off = 0, bytes = 0;
+			if (!(error = IntegerField(*wt, "offset", &off)).ok()) return error;
+			if (!(error = IntegerField(*wt, "bytes", &bytes)).ok()) return error;
+			if (off < 0x02000000 || bytes <= 0 || (off % 4096) != 0 || (bytes % 4096) != 0 ||
+				static_cast<std::uint64_t>(off) + static_cast<std::uint64_t>(bytes) > 0x10000000ull)
+				return Invalid("invalid cpu.fpga_coupling.hps_window_slice");
+			bool has_iface = false;
+			for (const auto& iface : interfaces) {
+				if (iface.id == "fes.fabric.de25-hps-window" && iface.major == 1) {
+					has_iface = true;
+					break;
+				}
+			}
+			if (!has_iface)
+				return Invalid("cpu.fpga_coupling.hps_window_slice requires fes.fabric.de25-hps-window 1.x");
+			out.fpga_coupling.has_hps_window_slice = true;
+			out.fpga_coupling.hps_window_slice.offset = static_cast<std::uint64_t>(off);
+			out.fpga_coupling.hps_window_slice.bytes = static_cast<std::uint64_t>(bytes);
+		}
+		if (Field(*ft, "coherent_bytes") != nullptr) {
+			std::int64_t cb = 0;
+			if (!(error = IntegerField(*ft, "coherent_bytes", &cb)).ok()) return error;
+			if (cb < 0) return Invalid("invalid cpu.fpga_coupling.coherent_bytes");
+			const std::uint64_t ucb = static_cast<std::uint64_t>(cb);
+			if (ucb != 0 && (ucb < 262144u || ucb > 2097152u || !IsPowerOfTwoU64(ucb)))
+				return Invalid("invalid cpu.fpga_coupling.coherent_bytes");
+			out.fpga_coupling.coherent_bytes = ucb;
+		}
+		if (Field(*ft, "fpga_irqs") != nullptr) {
+			const toml::value* irqs_v = Field(*ft, "fpga_irqs");
+			if (!irqs_v->is_array()) return Invalid("cpu.fpga_coupling.fpga_irqs must be an array");
+			const auto& arr = irqs_v->as_array(std::nothrow);
+			if (arr.size() > 8) return Invalid("cpu.fpga_coupling.fpga_irqs exceeds 8 entries");
+			std::set<std::uint32_t> seen_lines;
+			for (const toml::value& item : arr) {
+				if (!item.is_table()) return Invalid("fpga_irqs entry must be a table");
+				const toml::table& it = item.as_table(std::nothrow);
+				if (!(error = CheckKeys(it, {"line", "target", "trigger", "mode"}, {})).ok()) return error;
+				CoreCpuFpgaIrq irq;
+				std::int64_t line = 0;
+				if (!(error = IntegerField(it, "line", &line)).ok()) return error;
+				if (line < 0 || line > 63) return Invalid("fpga_irqs.line must be 0..63");
+				irq.line = static_cast<std::uint32_t>(line);
+				if (!seen_lines.insert(irq.line).second) return Invalid("duplicate fpga_irqs.line");
+				if (!(error = StringField(it, "target", &irq.target)).ok()) return error;
+				const CoreCpuSlot* target_slot = nullptr;
+				if (irq.target == "perf1") target_slot = &resolved.perf1;
+				else if (irq.target == "perf0") target_slot = &resolved.perf0;
+				else if (irq.target == "eff0") target_slot = &resolved.eff0;
+				else return Invalid("invalid fpga_irqs.target");
+				if (target_slot->mode == "off") return Invalid("fpga_irqs targets off slot");
+				if (!(error = StringField(it, "trigger", &irq.trigger)).ok()) return error;
+				if (irq.trigger != "edge" && irq.trigger != "level") return Invalid("invalid fpga_irqs.trigger");
+				if (!(error = StringField(it, "mode", &irq.mode)).ok()) return error;
+				if (irq.mode != "wfi" && irq.mode != "vector") return Invalid("invalid fpga_irqs.mode");
+				out.fpga_coupling.fpga_irqs.push_back(std::move(irq));
+			}
+		}
+		out.has_fpga_coupling = true;
+	}
 	*cpu = std::move(out);
 	return {};
 }
@@ -971,7 +1128,7 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			candidate.has_firmware = true;
 		}
 		if (format == 6 && Field(root, "cpu") != nullptr) {
-			error = ParseCpu(root, candidate.target, &candidate.cpu);
+			error = ParseCpu(root, candidate.target, candidate.interfaces, &candidate.cpu);
 			if (!error.ok()) return error;
 			candidate.has_cpu = true;
 		}
@@ -1023,6 +1180,7 @@ Error OpenVerifiedCorePackage(int raw_directory, const std::string& directory,
 	Artifact payload;
 	Artifact rom_map;
 	Artifact persona;
+	Artifact appcore_elf;
 	error = opener.OpenRelative(directory_descriptor.get(), directory,
 		"manifest.toml", kMaximumManifestSize, &manifest);
 	if (!error.ok()) return Invalid("invalid package manifest file");
@@ -1035,7 +1193,7 @@ Error OpenVerifiedCorePackage(int raw_directory, const std::string& directory,
 	CoreDescriptor descriptor;
 	error = ParseManifest(manifest_bytes, &descriptor);
 	if (!error.ok()) return error;
-	error = CheckDirectoryEntries(directory_descriptor.get(), descriptor.format);
+	error = CheckDirectoryEntries(directory_descriptor.get(), descriptor);
 	if (!error.ok()) return error;
 	if (descriptor.format == 3 || descriptor.format == 4) {
 		error = opener.OpenRelative(directory_descriptor.get(), directory,
@@ -1055,6 +1213,23 @@ Error OpenVerifiedCorePackage(int raw_directory, const std::string& directory,
 		if (persona.size() != descriptor.static_expansion.size || !HashArtifact(persona, &persona_hash).ok() ||
 			Sha256Hex(persona_hash.Final()) != descriptor.static_expansion.sha256)
 			return Invalid("default persona size or digest does not match manifest");
+	}
+	if (descriptor.format == 6 && descriptor.has_cpu && descriptor.cpu.has_binary) {
+		error = opener.OpenRelative(directory_descriptor.get(), directory, "appcore.elf", kAppCoreMaxELFBytes, &appcore_elf);
+		if (!error.ok()) return Invalid("invalid appcore.elf file");
+		std::string elf_bytes;
+		error = ReadArtifact(appcore_elf, &elf_bytes);
+		if (!error.ok()) return error;
+		Sha256 elf_hash;
+		elf_hash.Update(elf_bytes.data(), elf_bytes.size());
+		if (elf_bytes.size() != descriptor.cpu.binary.size ||
+			Sha256Hex(elf_hash.Final()) != descriptor.cpu.binary.sha256)
+			return Invalid("appcore.elf size or digest does not match manifest");
+		ParsedAppCoreELF parsed;
+		error = ValidateAppCoreELF(reinterpret_cast<const std::uint8_t*>(elf_bytes.data()), elf_bytes.size(), &parsed);
+		if (!error.ok()) return error;
+		error = ValidateAppCoreExportsForDescriptor(descriptor, parsed);
+		if (!error.ok()) return error;
 	}
 	if (descriptor.payload.size != payload.size())
 		return Invalid("payload size does not match manifest");
@@ -1086,10 +1261,15 @@ Error OpenVerifiedCorePackage(int raw_directory, const std::string& directory,
 		error = HashArtifact(persona, &package_hash);
 		if (!error.ok()) return error;
 	}
+	if (descriptor.format == 6 && descriptor.has_cpu && descriptor.cpu.has_binary) {
+		HashLittleEndian64(&package_hash, appcore_elf.size());
+		error = HashArtifact(appcore_elf, &package_hash);
+		if (!error.ok()) return error;
+	}
 	const std::string package_id = Sha256Hex(package_hash.Final());
 	if (!expected_id.empty() && package_id != expected_id)
 		return Invalid("package identity does not match expected identity");
-	error = CheckDirectoryEntries(directory_descriptor.get(), descriptor.format);
+	error = CheckDirectoryEntries(directory_descriptor.get(), descriptor);
 	if (!error.ok()) return error;
 
 	OpenedCorePackage opened;
@@ -1098,6 +1278,7 @@ Error OpenVerifiedCorePackage(int raw_directory, const std::string& directory,
 	opened.payload = std::move(payload);
 	opened.rom_map = std::move(rom_map);
 	opened.persona = std::move(persona);
+	opened.appcore_elf = std::move(appcore_elf);
 	opened.package_id = package_id;
 	error = RecheckCorePackage(opened);
 	if (!error.ok()) return Invalid("package changed during admission");
@@ -1224,6 +1405,18 @@ Error RecheckCorePackage(const OpenedCorePackage& package)
 		if (!HashArtifact(package.persona, &persona_hash).ok() || Sha256Hex(persona_hash.Final()) != package.descriptor.static_expansion.sha256) return changed();
 		HashLittleEndian64(&package_hash, package.persona.size());
 		if (!HashArtifact(package.persona, &package_hash).ok()) return changed();
+	}
+	if (package.descriptor.format == 6 && package.descriptor.has_cpu && package.descriptor.cpu.has_binary) {
+		if (fstat(package.appcore_elf.fd(), &metadata) != 0 || !S_ISREG(metadata.st_mode) || metadata.st_size < 1 ||
+			static_cast<std::uint64_t>(metadata.st_size) != package.appcore_elf.size() ||
+			package.appcore_elf.size() != package.descriptor.cpu.binary.size)
+			return changed();
+		Sha256 elf_hash;
+		if (!HashArtifact(package.appcore_elf, &elf_hash).ok() ||
+			Sha256Hex(elf_hash.Final()) != package.descriptor.cpu.binary.sha256)
+			return changed();
+		HashLittleEndian64(&package_hash, package.appcore_elf.size());
+		if (!HashArtifact(package.appcore_elf, &package_hash).ok()) return changed();
 	}
 	if (Sha256Hex(package_hash.Final()) != package.package_id)
 		return changed();

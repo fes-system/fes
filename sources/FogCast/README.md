@@ -18,6 +18,12 @@ and content selection; the MiSTer is a small, directly controlled target.
   backend, package production and hardware qualification. These host paths have
   software tests, not physical partial-reconfiguration acceptance.
 
+- DE25 format6 packages support `[cpu]` slot declarations and an optional
+  3-member `appcore.elf` (`sources/FogCast/appcore`, `corepackage`) carrying
+  position-independent AArch64 `ET_DYN` app-core routines validated before
+  staging and executed inside an `EL0t` Stage-1 sandbox (bare-metal FesOS) or
+  an isolated `mister-runtime --appcore-host` `seccomp-bpf` worker (DE25 Linux).
+
 - A kit can index ZX81 cassettes from a configured read-only FogCast source.
   Titles are saved in its own library; first Play verifies and caches the
   cassette, and later plays work with the source offline. The exact sealed

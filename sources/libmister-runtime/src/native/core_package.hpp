@@ -44,6 +44,7 @@ struct OpenedCorePackage {
 	Artifact payload;
 	Artifact rom_map;
 	Artifact persona;
+	Artifact appcore_elf;
 	std::string package_id;
 };
 
