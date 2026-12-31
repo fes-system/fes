@@ -325,8 +325,12 @@ struct AppCoreRoutineCtx {
 	const AppCoreHostAPIV1* host;
 };
 
+#if defined(__aarch64__) || defined(__LP64__)
+// These ABI sizes only hold on 64-bit LP64 hosts (DE25 aarch64 and x86_64 CI);
+// 32-bit armhf kit-software compiles this file without executing aarch64 ELFs.
 static_assert(sizeof(AppCoreHostAPIV1) == 64, "AppCoreHostAPIV1 size");
 static_assert(sizeof(AppCoreRoutineCtx) == 200, "AppCoreRoutineCtx size");
+#endif
 
 AppCoreHostControlPage* g_ctrl = nullptr;
 AppCoreHostLogRing* g_log_ring = nullptr;
