@@ -7625,8 +7625,9 @@ its focus starts on the button that goes on.
 Its "Not now" runs the `setup_skip_systems` launcher action, which goes on
 past Pick your systems. Setup's last page (`example.setup-ready`) asks
 `library.scan_status` every 2 s: while the host lists or scans the folders it
-shows the games and files so far and counts the library again, and it shows
-the final count when that ends. The
+shows the games and files so far as the scan reports them, and it counts the
+library only when that ends: one count at a time, tried again after a failure
+that passes, with the scan's own number on screen until then. The
 `library.save_folders` write is accepted only from that compiled-in example
 pack, identified by loader-set embedded provenance plus its room ID; a disk
 pack cannot gain that provenance from its ID, source string, or empty revision.
