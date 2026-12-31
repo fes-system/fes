@@ -28,6 +28,7 @@ type fakeBIOSProvider struct {
 	descriptors []corepackage.Descriptor
 	storage     *fakeStorage
 	updates     int
+	mountErr    error
 }
 
 func (p *fakeBIOSProvider) InstalledDescriptors(context.Context) ([]corepackage.Descriptor, error) {
@@ -37,6 +38,9 @@ func (p *fakeBIOSProvider) InstalledDescriptors(context.Context) ([]corepackage.
 }
 
 func (p *fakeBIOSProvider) WithDataFS(_ context.Context, fn func(fsys fs.FS) error) error {
+	if p.mountErr != nil {
+		return p.mountErr
+	}
 	p.storage.mu.Lock()
 	mem := fstest.MapFS{}
 	for rel, data := range p.storage.files {
@@ -224,5 +228,106 @@ func TestContentPageBIOSStateAndUploads(t *testing.T) {
 	provider.mu.Unlock()
 	if updates != 4 {
 		t.Fatalf("OnBIOSUpdated calls = %d, want 4", updates)
+	}
+}
+
+// Tenfoot on an offline kit has no content-page listener, catalog cache or
+// paired host. Use the same card and callbacks that a LAN upload would use.
+func TestCardBIOSPicker(t *testing.T) {
+	ctx := t.Context()
+	card := newFakeStorage()
+	provider := &fakeBIOSProvider{storage: card, descriptors: []corepackage.Descriptor{
+		{Core: corepackage.Core{ID: protocol.MisterPsxCore, Name: "PSX"}},
+		{Core: corepackage.Core{ID: "mister.neogeo", Name: "Neo Geo"}},
+	}}
+	store := NewBIOSStore(card, provider)
+	psx := []string{protocol.MisterPsxCore}
+	neo := []string{"mister.neogeo"}
+	sample := bytes.Repeat([]byte{0x15}, 512<<10)
+	card.files["games/source/sample.bin"] = sample
+	card.files["games/source/wrong.bin"] = make([]byte, 1024)
+	card.files["games/source/.fes-upload-abcd.part"] = sample
+	card.files["private/sample.bin"] = sample
+	card.files["games/source/neogeo.zip"] = makeTestZip(t, map[string]int{
+		"neo/sp-s2.sp1": 128 << 10, "000-lo.lo": 64 << 10, "SFIX.SFIX": 128 << 10,
+		"other.rom": 64,
+	})
+	root, err := store.BIOSDirectory(ctx, ".")
+	if err != nil || len(root) != 1 || root[0].Name() != "games" || !root[0].IsDir() {
+		t.Fatalf("card root = %v, %v", root, err)
+	}
+	dir, err := store.BIOSDirectory(ctx, "games/source")
+	if err != nil || len(dir) != 3 {
+		t.Fatalf("source folder = %v, %v", dir, err)
+	}
+	for _, entry := range dir {
+		if info, err := entry.Info(); err != nil || !info.Mode().IsRegular() || strings.HasPrefix(entry.Name(), ".") {
+			t.Fatalf("unexpected entry after SD lease: %v, %v", entry, err)
+		}
+	}
+	for _, bad := range []string{"private", "games/../private", "/games", "games/.staging", "games\\other"} {
+		if _, err := store.BIOSDirectory(ctx, bad); err == nil {
+			t.Errorf("listed %q", bad)
+		}
+	}
+	for _, pick := range []struct {
+		cores []string
+		src   string
+	}{
+		{psx, "games/source/wrong.bin"},
+		{psx, "games/source/neogeo.zip"},
+		{psx, "games/source/.fes-upload-abcd.part"},
+		{psx, "private/sample.bin"},
+		{psx, "games/../private/sample.bin"},
+		{neo, "games/source/sample.bin"},
+		{[]string{"mister.uninstalled"}, "games/source/sample.bin"},
+		{[]string{psx[0], neo[0]}, "games/source/sample.bin"},
+	} {
+		if _, err := store.AddBIOSFromCard(ctx, pick.cores, pick.src); err == nil {
+			t.Errorf("accepted %v", pick)
+		}
+	}
+	provider.mountErr = fs.ErrClosed
+	if _, err := store.BIOSFiles(ctx); err != fs.ErrClosed {
+		t.Errorf("card read error became a missing BIOS: %v", err)
+	}
+	if _, err := store.AddBIOSFromCard(ctx, psx, "games/source/sample.bin"); err != fs.ErrClosed {
+		t.Errorf("read from a closed card: %v", err)
+	}
+	provider.mountErr = nil
+	card.freeBytes = contentpage.ReserveBytes
+	if _, err := store.AddBIOSFromCard(ctx, psx, "games/source/sample.bin"); err == nil || !strings.Contains(err.Error(), "room") {
+		t.Errorf("card reserve ignored: %v", err)
+	}
+	card.freeBytes = 512 << 20
+	card.publishErr = fs.ErrPermission
+	if _, err := store.AddBIOSFromCard(ctx, psx, "games/source/sample.bin"); err == nil {
+		t.Fatal("publish failure was ignored")
+	}
+	card.publishErr = nil
+	if len(card.files) != 5 || provider.updates != 0 {
+		t.Fatalf("failed picks changed storage: %d files, %d updates", len(card.files), provider.updates)
+	}
+	names, err := store.AddBIOSFromCard(ctx, psx, "games/source/sample.bin")
+	if err != nil || !slices.Equal(names, []string{"sample.bin"}) || !bytes.Equal(card.files["games/psx/BIOS/sample.bin"], sample) {
+		t.Fatalf("PSX import: %v, %v", names, err)
+	}
+	names, err = store.AddBIOSFromCard(ctx, neo, "games/source/neogeo.zip")
+	if err != nil || len(names) != 3 || provider.updates != 2 {
+		t.Fatalf("Neo Geo import: %v, %v, %d updates", names, err, provider.updates)
+	}
+	for name, size := range map[string]int{"sp-s2.sp1": 128 << 10, "000-lo.lo": 64 << 10, "sfix.sfix": 128 << 10} {
+		if got := card.files["games/neogeo/BIOS/"+name]; !bytes.Equal(got, bytes.Repeat([]byte{0x42}, size)) {
+			t.Errorf("saved %s: %d bytes", name, len(got))
+		}
+	}
+	list, err := store.BIOSFiles(ctx)
+	if err != nil || len(list.Files) != 4 || len(card.files) != 9 {
+		t.Fatalf("inventory after picks: %+v, %v, %d files", list, err, len(card.files))
+	}
+	for _, item := range list.Files {
+		if !item.Auto || len(item.Files) != 1 {
+			t.Errorf("expected a ready BIOS: %+v", item)
+		}
 	}
 }

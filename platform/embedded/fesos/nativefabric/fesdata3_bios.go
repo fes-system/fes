@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -221,6 +222,72 @@ func singleZIPMemberSizeFS(fsys fs.FS, filePath string, maxSize int64) (int64, b
 	return int64(match.UncompressedSize64), true
 }
 
+// coreInventory includes selected MiSTer packages that need game media. They
+// must be visible to the BIOS picker without becoming standalone programs.
+type coreInventory struct {
+	descriptors   []corepackage.Descriptor
+	firmwareSizes map[string]int64
+	biosCores     []nativeLocalCore
+}
+
+func inspectCoreInventory(ctx context.Context, store *packagestore.Store, entries []ProgramEntry) (coreInventory, error) {
+	var inv coreInventory
+	// Read one bounded header per selected BIOS core. A usable FAT selection
+	// takes precedence over the same core on the Linux data partition.
+	seen := make(map[string]bool)
+	for _, src := range []struct{ file, dir string }{
+		{FATCorePackageSelections, FATCorePackageArchives},
+		{FESData3CoreLibrarySelections, FESData3CoreLibraryArchives},
+	} {
+		doc, err := readCoreSelections(ctx, store, src.file)
+		if err != nil {
+			return coreInventory{}, err
+		}
+		for _, sel := range doc.Selections {
+			if err := ctx.Err(); err != nil {
+				return coreInventory{}, err
+			}
+			if !strings.HasPrefix(sel.CoreID, "mister.") || !nonzeroDigest(sel.PackageID) || seen[sel.CoreID] {
+				continue
+			}
+			if _, ok := protocol.SystemBIOSForCore(sel.CoreID); !ok {
+				continue
+			}
+			desc, err := readCoreDescriptor(ctx, store, src.dir+"/"+sel.PackageID+".fcore")
+			if err != nil || desc.Core.ID != sel.CoreID || runtimeadmission.CheckDE25MisterShellContract(desc) != nil {
+				if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+					return coreInventory{}, activeErr
+				}
+				continue
+			}
+			seen[sel.CoreID] = true
+			inv.descriptors = append(inv.descriptors, desc)
+			inv.biosCores = append(inv.biosCores, nativeLocalCore{
+				CoreID: sel.CoreID, PackageID: sel.PackageID, Name: desc.Core.Name, ABI: desc.ABI.ID,
+				Needs: "media", Block: "Choose a game for this system.",
+			})
+		}
+	}
+	for _, desc := range InspectInstalledDescriptors(ctx, store, entries) {
+		if !seen[desc.Core.ID] {
+			inv.descriptors = append(inv.descriptors, desc)
+		}
+	}
+	if _, err := store.ActiveReceipt(); err != nil {
+		return coreInventory{}, err
+	}
+	inv.firmwareSizes = CoreFirmwareSizes(inv.descriptors)
+	return inv, ctx.Err()
+}
+
+func readCoreDescriptor(ctx context.Context, store *packagestore.Store, file string) (corepackage.Descriptor, error) {
+	prefix, err := store.ReadDataPrefix(ctx, file, corepackage.MaxManifestSize+4096)
+	if err != nil {
+		return corepackage.Descriptor{}, err
+	}
+	return corepackage.ReadArchiveDescriptor(bytes.NewReader(prefix))
+}
+
 // InspectInstalledDescriptors reads only manifest.toml from each unique machine
 // package archive in entries using store.ReadDataPrefix. Unreadable or missing
 // entries are skipped unless the storage lease itself is no longer active.
@@ -241,15 +308,11 @@ func InspectInstalledDescriptors(ctx context.Context, store *packagestore.Store,
 			continue
 		}
 		seenPkg[e.Request.PackageID] = true
-		prefix, err := store.ReadDataPrefix(ctx, e.Request.Path, corepackage.MaxManifestSize+4096)
+		desc, err := readCoreDescriptor(ctx, store, e.Request.Path)
 		if err != nil {
 			if _, activeErr := store.ActiveReceipt(); activeErr != nil {
 				break
 			}
-			continue
-		}
-		desc, err := corepackage.ReadArchiveDescriptor(bytes.NewReader(prefix))
-		if err != nil {
 			continue
 		}
 		out = append(out, desc)

@@ -140,14 +140,19 @@ func (b *ProgramBackend) RefreshCorePackages(ctx context.Context, store *package
 	if err != nil {
 		return err
 	}
+	inv, err := inspectCoreInventory(ctx, store, refreshed)
+	if err != nil {
+		return err
+	}
 	b.viewMu.Lock()
+	b.coreInventory = inv
 	b.entries = refreshed
 	b.viewMu.Unlock()
 	return nil
 }
 
-// InstalledCorePackages returns the core_id -> package_id map of machine entries
-// currently exposed by b (including base, FESDATA3, and FAT32 selections).
+// InstalledCorePackages includes both standalone machines and the media-only
+// packages exposed to the BIOS picker (including FESDATA3 and FAT32).
 func (b *ProgramBackend) InstalledCorePackages() map[string]string {
 	out := map[string]string{}
 	if b == nil {
@@ -161,6 +166,11 @@ func (b *ProgramBackend) InstalledCorePackages() map[string]string {
 		coreID := programEntryCoreID(e)
 		if coreID != "" && e.Request.PackageID != "" {
 			out[coreID] = e.Request.PackageID
+		}
+	}
+	for _, c := range b.biosCores {
+		if _, exists := out[c.CoreID]; !exists {
+			out[c.CoreID] = c.PackageID
 		}
 	}
 	b.viewMu.RUnlock()

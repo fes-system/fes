@@ -554,6 +554,11 @@ func (b *ProgramBackend) handleKitLocalCores(r *http.Request) (*http.Response, e
 			FirmwareSize: b.firmwareSizes[coreID],
 		})
 	}
+	for _, c := range b.biosCores {
+		if _, exists := seen[c.CoreID]; !exists {
+			cores = append(cores, c)
+		}
+	}
 	b.viewMu.RUnlock()
 	return programResponse(r, http.StatusOK, map[string]any{"cores": cores})
 }

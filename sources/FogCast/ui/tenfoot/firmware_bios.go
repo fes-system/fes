@@ -3,14 +3,15 @@ package tenfoot
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/systems"
 )
 
 // Settings › Firmware shows which BIOS files FES has for each installed
@@ -28,7 +29,29 @@ const (
 	biosPolls     = 40
 )
 
-// biosFilesState is the host's list of BIOS files. Only an FES has one.
+// NativeBIOSStore lets a FesOS launcher use the card without a host or LAN
+// connection. Folder and file names are relative to the data partition.
+type NativeBIOSStore interface {
+	BIOSFiles(context.Context) (hostclient.BIOSFiles, error)
+	BIOSDirectory(context.Context, string) ([]fs.DirEntry, error)
+	AddBIOSFromCard(context.Context, []string, string) ([]string, error)
+}
+
+// SetNativeBIOSStore attaches the local BIOS picker before Tenfoot starts.
+func (a *App) SetNativeBIOSStore(store NativeBIOSStore) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.nativeBIOS = store
+}
+
+func (a *App) hasBIOSPickerLocked() bool {
+	if a.nativeLocalOnly {
+		return a.nativeBIOS != nil
+	}
+	return a.kitHost
+}
+
+// biosFilesState holds the kit's latest BIOS inventory.
 type biosFilesState struct {
 	Known, Err bool
 	List       hostclient.BIOSFiles
@@ -38,18 +61,24 @@ type biosFilesState struct {
 // refreshBIOSFilesLocked reads the list, and again while the host is still
 // reading network folders and the list is on screen.
 func (a *App) refreshBIOSFilesLocked() {
-	if a.client == nil || !a.kitHost {
+	var read func(context.Context) (hostclient.BIOSFiles, error)
+	switch {
+	case a.nativeBIOS != nil:
+		read = a.nativeBIOS.BIOSFiles
+	case a.kitHost && !a.nativeLocalOnly && a.client != nil:
+		read = a.client.BIOSFiles
+	default:
 		return
 	}
 	a.biosFiles.Gen++
-	gen, client, parent := a.biosFiles.Gen, a.client, a.ctx
+	gen, parent := a.biosFiles.Gen, a.ctx
 	if parent == nil {
 		parent = context.Background()
 	}
 	go func() {
 		for range biosPolls {
 			ctx, cancel := context.WithTimeout(parent, 30*time.Second)
-			list, err := client.BIOSFiles(ctx)
+			list, err := read(ctx)
 			cancel()
 			a.mu.Lock()
 			if a.biosFiles.Gen != gen {
@@ -99,7 +128,9 @@ func missingBIOSFiles(files []hostclient.BIOSFile) bool {
 // systemBIOSValueLocked is the short state on a system's Firmware row.
 func (a *App) systemBIOSValueLocked(spec protocol.SystemBIOS) string {
 	switch {
-	case !a.kitHost:
+	case a.nativeLocalOnly && a.nativeBIOS == nil:
+		return "Card unavailable"
+	case !a.hasBIOSPickerLocked():
 		return "Your own BIOS"
 	case !a.biosFiles.Known:
 		return "Checking…"
@@ -134,7 +165,11 @@ func (a *App) systemBIOSCardLocked(spec protocol.SystemBIOS) firmwareCardContent
 	c := firmwareCardContent{Kicker: spec.Name + " BIOS", Primary: "Close"}
 	files := a.systemBIOSFilesLocked(spec)
 	switch {
-	case !a.kitHost:
+	case a.nativeLocalOnly && a.nativeBIOS == nil:
+		c.Title = "The BIOS folder is unavailable"
+		c.Body = []string{a.unavailableBIOSCardLocked()}
+		return c
+	case !a.hasBIOSPickerLocked():
 		c.Title = "The " + spec.Name + " needs your BIOS"
 		c.Body = []string{a.systemBIOSDescriptionLocked(spec)}
 		return c
@@ -212,7 +247,11 @@ func (a *App) openBIOSFilePickerLocked() {
 	a.coreLibrary = coreLibraryState{Open: true, Gen: a.coreLibrary.Gen + 1, HardwareMode: biosFileMode, PickID: biosFileMode,
 		Label: card.FamilyLabel, BIOSCores: slices.Clone(card.CoreIDs), Status: "Pick the file, zipped or not. FES copies it to its card."}
 	a.coreLibrary.Files = a.corePickerRootsLocked()
-	a.refreshStorageRootsLocked()
+	if a.nativeBIOS != nil {
+		a.coreLibrary.Status = "Choose a file or ZIP in games, BIOS or firmware on the SD card."
+	} else {
+		a.refreshStorageRootsLocked()
+	}
 }
 
 // biosPlaceRows are the network shares and USB drives the games
@@ -241,7 +280,19 @@ func (a *App) openBIOSFolderLocked(path string) {
 	s := &a.coreLibrary
 	s.Status = "Reading the folder…"
 	var rows []FirmwarePickerRow
-	a.coreLibraryAsyncLocked(func(context.Context) error {
+	native := a.nativeBIOS
+	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
+		if native != nil {
+			entries, err := native.BIOSDirectory(ctx, filepath.Clean(strings.TrimPrefix(path, "/")))
+			if err != nil {
+				return err
+			}
+			rows = firmwarePickerRows(path, entries, nil)
+			if path == "/" {
+				rows[0].Path = ""
+			}
+			return nil
+		}
 		var err error
 		rows, err = listFirmwarePickerDir(path)
 		return err
@@ -259,21 +310,33 @@ func (a *App) openBIOSFolderLocked(path string) {
 		}
 		s.Files, s.Path, s.Index = rows, filepath.Clean(path), at
 		s.Status = "Pick the file, zipped or not. FES copies it to its card."
+		if native != nil && len(rows) == 1 {
+			s.Status = "No files here. Put your BIOS in games or BIOS on the data partition."
+		}
 	})
 }
 
-// addBIOSFileLocked hands the picked file to the host, and returns to the
-// card, which then shows what FES has.
+// addBIOSFileLocked asks the kit to save the selected file. The BIOS
+// card stays under the picker and refreshes after a successful import.
 func (a *App) addBIOSFileLocked(path string) {
 	s := &a.coreLibrary
-	if a.client == nil {
+	if a.client == nil && a.nativeBIOS == nil {
 		s.Status = "FES can't add files right now."
 		return
 	}
-	client, manager, cores := a.client, a.driveManagerLocked(), s.BIOSCores
+	client, native, cores := a.client, a.nativeBIOS, s.BIOSCores
+	manager := a.driveManager
+	if native == nil {
+		manager = a.driveManagerLocked()
+	}
 	s.Status = "Copying " + filepath.Base(path) + "…"
 	var names []string
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
+		if native != nil {
+			var err error
+			names, err = native.AddBIOSFromCard(ctx, cores, strings.TrimPrefix(path, "/"))
+			return err
+		}
 		file, size, name, err := openPickerFile(ctx, manager, client, path, hostclient.MaxBIOSFileBytes)
 		if err != nil {
 			return err

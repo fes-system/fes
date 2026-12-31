@@ -8,13 +8,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
+	de25gen "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/de25generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -153,7 +157,7 @@ func TestFESData3BIOSBackendHardwareAndLocalCores(t *testing.T) {
 		}},
 	}
 	b.SetBIOSSizes(map[string][]int64{"atari-st": {192 << 10, 256 << 10}})
-	b.SetCoreDescriptors([]corepackage.Descriptor{{
+	b.firmwareSizes = CoreFirmwareSizes([]corepackage.Descriptor{{
 		Core: corepackage.Core{ID: "fes.atari-st", Name: "Atari ST"},
 		ROM:  &corepackage.ROM{ID: "machine-rom", Role: protocol.FirmwareRole, SourceSize: 192 << 10},
 	}})
@@ -232,4 +236,111 @@ func TestFESData3BIOSInspectInstalledDescriptors(t *testing.T) {
 	if sizes := CoreFirmwareSizes(descs); sizes["fes.pong"] != 8192 {
 		t.Fatalf("CoreFirmwareSizes = %+v", sizes)
 	}
+}
+
+// The launch catalog intentionally omits media-only shells. Tenfoot still
+// needs their actual core IDs, both on boot and after Get More changes them.
+func TestSelectedConsoleBIOSInventory(t *testing.T) {
+	ctx := t.Context()
+	mem := fstest.MapFS{}
+	store, err := packagestore.New(mem, &fesData3Lease{receipt: sdcontrol.Receipt{Owner: 1, Generation: 1, Active: true, Prepared: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	install := func(dir, id, revision string) string {
+		t.Helper()
+		payload := []byte(revision)
+		manifest := fmtManifest(de25gen.De25NanoProgrammingPlatform, de25gen.De25NanoProgrammingDevice, len(payload), fmtSum256(payload))
+		manifest = strings.Replace(manifest, "mister.nes", id, 1)
+		d := t.TempDir()
+		if err := os.WriteFile(d+"/manifest.toml", []byte(manifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d+"/core.rbf", payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := corepackage.CanonicalArchive(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive, err := corepackage.RetainArchive(ctx, int64(len(raw)), bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkg := archive.Inspection().PackageID
+		mem[dir+"/"+pkg+".fcore"] = &fstest.MapFile{Data: raw}
+		return pkg
+	}
+	selectCores := func(file string, cores map[string]string) {
+		t.Helper()
+		var rows []map[string]string
+		for core, pkg := range cores {
+			rows = append(rows, map[string]string{"core_id": core, "package_id": pkg})
+		}
+		raw, err := json.Marshal(map[string]any{"version": 1, "selections": rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mem[file] = &fstest.MapFile{Data: raw}
+	}
+	const psx, neo = protocol.MisterPsxCore, "mister.neogeo"
+	p := install(FESData3CoreLibraryArchives, psx, "data")
+	n := install(FATCorePackageArchives, neo, "neogeo")
+	replacement := install(FATCorePackageArchives, psx, "new-psx")
+	selectCores(FESData3CoreLibrarySelections, map[string]string{psx: p})
+	selectCores(FATCorePackageSelections, map[string]string{neo: n, psx: n}) // Wrong header for PSX.
+	b := new(ProgramBackend)
+	check := func(want map[string]string) {
+		t.Helper()
+		if len(b.MachineEntries()) != 0 || !maps.Equal(b.InstalledCorePackages(), want) {
+			t.Fatalf("standalone machines = %v, inventory = %v, want %v", b.MachineEntries(), b.InstalledCorePackages(), want)
+		}
+		descs := b.CoreDescriptors()
+		if len(descs) != len(want) {
+			t.Fatalf("got %d descriptors, want %v", len(descs), want)
+		}
+		for _, d := range descs {
+			if want[d.Core.ID] == "" || d.Core.System != "" {
+				t.Fatalf("wrong BIOS descriptor: %+v", d.Core)
+			}
+		}
+		resp, err := b.handleKitLocalCores(httptest.NewRequest(http.MethodGet, "/api/v1/kit/local-cores", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var list struct{ Cores []nativeLocalCore }
+		if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+			t.Fatal(err)
+		}
+		got := make(map[string]string)
+		for _, c := range list.Cores {
+			if c.Launchable || c.Needs != "media" || c.ABI != runtimeadmission.DE25MisterShellABIID {
+				t.Fatalf("unexpected launch permissions: %+v", c)
+			}
+			got[c.CoreID] = c.PackageID
+		}
+		if len(list.Cores) != len(want) || !maps.Equal(got, want) {
+			t.Fatalf("got local cores %v, want %v", list.Cores, want)
+		}
+	}
+	if err := b.RefreshCoreDescriptors(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	check(map[string]string{psx: p, neo: n})
+	selectCores(FATCorePackageSelections, map[string]string{psx: replacement, neo: n})
+	if err := b.RefreshCorePackages(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	check(map[string]string{psx: replacement, neo: n})
+	delete(mem, FATCorePackageSelections)
+	if err := b.RefreshCorePackages(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	check(map[string]string{psx: p})
+	delete(mem, FESData3CoreLibraryArchives+"/"+p+".fcore")
+	if err := b.RefreshCoreDescriptors(ctx, store); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
 }
