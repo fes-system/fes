@@ -1044,7 +1044,7 @@ class NightlyTest(unittest.TestCase):
 
     def test_arcade_fixture_sources_bind_only_the_affected_cells(self):
         menu = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
-        cores = ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey")
+        cores = ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun")
         paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
                  nightly.DE25_WATCH_PATH, nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH,
                  *nightly.DE25_ARCADE_SMOKE_INPUTS)
