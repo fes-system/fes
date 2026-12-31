@@ -573,8 +573,8 @@ static bool test_sq_pref_to_holly_ta(CosimRig &rig) {
 
     // Send 1 Polygon Parameter (32 B) + 3 vertices (32 B each) + End-of-List (32 B).
     const uint32_t packets[5][8] = {
-        // Opaque polygon parameter header (list 0 = opaque, group_en=0, end_of_list=0).
-        {0x80840000u, 0x20000000u, 0x20000000u, 0x00000000u, 0u, 0u, 0u, 0u},
+        // Opaque untextured polygon parameter header (list 0, depth=ALWAYS, SRC=ONE/DST=ZERO, packed color).
+        {0x80800000u, 0xC0000000u, 0x20000000u, 0x00000000u, 0u, 0u, 0u, 0u},
         // Vertex 0: packed color, (x=100, y=100, z=1)
         {0xE0000000u, sh4_f32_to_u32(100.0f), sh4_f32_to_u32(100.0f), sh4_f32_to_u32(1.0f), 0u, 0u, 0xFFFF0000u, 0u},
         // Vertex 1
