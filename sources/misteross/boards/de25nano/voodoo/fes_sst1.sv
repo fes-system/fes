@@ -2,7 +2,7 @@
 // The test boundary is after PCI address decoding. All writes, including
 // initialization, are serialized here. Status is a live sideband read.
 module fes_sst1 (
-    input  logic clk, reset, vblank,
+    input  logic clk, reset, raster_reset, sampler_reset, vblank,
     input logic front_grant,
     output logic front_request,
     input  logic host_valid,
@@ -516,7 +516,7 @@ module fes_sst1 (
                           needs_front && !front_grant, commit_swap, used == 0, raster_events};
     fes_sst1_raster raster (
         .raster_events,
-        .clk, .reset, .start(launch), .fill(is_clear), .negative,
+        .clk, .reset(raster_reset), .sampler_reset, .start(launch), .fill(is_clear), .negative,
         .back(front ^ draw_back), .aux, .rgb, .dither, .subpixel, .constant_rgb(constant_rgb || sense),
         .left(clip || is_clear ? left : 10'd0), .right(clip || is_clear ? right : 10'd640),
         .low_y(clip || is_clear ? low_y : 10'd0), .high_y(clip || is_clear ? high_y : 10'd480),

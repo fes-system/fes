@@ -2,7 +2,7 @@
 // through busy. Memory is an 8 MiB logical window with 256-bit beats.
 // Opaque pixels use write strobes. Blending can read a destination beat.
 module fes_sst1_raster (
-    input  logic clk, reset, start, fill, negative, back, aux, rgb,
+    input  logic clk, reset, sampler_reset, start, fill, negative, back, aux, rgb,
     input  logic dither, subpixel, constant_rgb,
     input  logic [9:0] left, right, low_y, high_y,
     input  logic [2:0][15:0] vx, vy,
@@ -339,7 +339,7 @@ module fes_sst1_raster (
     logic [2:0][7:0] shade;
     wire [23:0] iter_rgb = {shade[0],shade[1],shade[2]};
     fes_sst1_texture sampler (
-        .clk, .reset, .start, .invalidate, .multiply(prepare), .load(load_span),
+        .clk, .reset(sampler_reset), .start, .invalidate, .multiply(prepare), .load(load_span),
         .advance(plane_step), .x_offset(cx), .y_offset(cy),
         .tex, .colour(flat_rgb), .iter_rgb(constant_rgb ? flat_rgb : iter_rgb),
         .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !fast && !fast_busy && !retire && !wr_valid && !held),
@@ -361,7 +361,7 @@ module fes_sst1_raster (
     assign token = '{emit_pixel: z_pass, flush: &x[3:0] || last_x,
                      beat: beat, depth: incoming, lane: x[3:0], row: y[1:0]};
     fes_sst1_p8 pipeline (
-        .clk, .reset, .invalidate, .advance, .push(scan && fast), .sample(sample_needed),
+        .clk, .reset(sampler_reset), .invalidate, .advance, .push(scan && fast), .sample(sample_needed),
         .divisor(denom), .s(s_fixed), .t(t_fixed), .base(tex.base[21:5]),
         .shade(!tex.modulate ? 24'hffffff : tex.shade_rgb ? iter_rgb : flat_rgb),
         .palette_rgb(tex.palette_rgb), .palette_write(tex.palette_write), .palette_index(tex.palette_index),
