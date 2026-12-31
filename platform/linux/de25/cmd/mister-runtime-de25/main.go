@@ -70,11 +70,12 @@ func main() {
 		},
 		OpenShell: func(openCtx context.Context) (de25engine.ShellSession, error) {
 			limits := computer.Limits{
-				Now:     time.Now,
-				Yield:   func() { time.Sleep(100 * time.Microsecond) },
-				Timeout: 5 * time.Second,
+				Now:      time.Now,
+				Yield:    func() { time.Sleep(100 * time.Microsecond) },
+				Timeout:  5 * time.Second,
+				MaxPolls: 1_000_000,
 			}
-			return mistershell.Open(openCtx, shellIO, limits, 0)
+			return mistershell.Open(openCtx, shellIO, limits, 12)
 		},
 		ReadTransmitter: txReader,
 		SkipBoardCheck:  *skipBoard,
