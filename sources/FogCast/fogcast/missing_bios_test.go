@@ -39,6 +39,10 @@ func TestCoresMissingBIOS(t *testing.T) {
 	writeSized(t, filepath.Join(neo, catalog.BIOSFolder, "sfix.sfix"), 128<<10)
 	check("whole set", "mister.neogeo", false)
 
+	check("only disc games", protocol.MisterMegaCDCore, true)
+	s.roots = append(s.roots, catalog.Root{ID: "32x", System: protocol.Sega32XPlatform, Path: t.TempDir()})
+	check("the core also plays the 32X games", protocol.MisterMegaCDCore, false)
+
 	check("no setting", protocol.MisterN64Core, true)
 	s.n64Boot = "/firmware/n64"
 	check("a setting", protocol.MisterN64Core, false)

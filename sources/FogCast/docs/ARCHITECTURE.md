@@ -1020,10 +1020,10 @@ firmware comes from the BIOS folder instead of asking for it. The same answer
 has `missing_bios` (`CoresMissingBIOS`): the cores whose games can't start
 because a required file of their system's BIOS (`protocol.SystemBIOSes`) is
 neither set nor found, so a system page and Home say it needs its BIOS instead
-of Ready. PC Engine CD is left out, as its cores also play HuCards, and the
+of Ready. PC Engine CD is left out, as its cores also play HuCards, and so is
+Mega CD where a 32X games folder is set up, as its core plays those too. The
 list is empty while a network share isn't connected or hasn't been read once.
-FesOS does not
-send it yet. Tenfoot records the name when a file is picked, and the
+FesOS does not send it yet (issue 1941). Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first

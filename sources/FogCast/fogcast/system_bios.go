@@ -147,10 +147,14 @@ func (s *Service) CoresMissingBIOS() []string {
 		return nil
 	}
 	lookup := biosLookup{near.read(false), shares}
+	plays32X := slices.ContainsFunc(s.LibrarySettings().Libraries, func(root catalog.Root) bool { return root.System == protocol.Sega32XPlatform })
 	var out []string
 	for _, spec := range protocol.SystemBIOSes {
 		if spec.System == protocol.PceCDPlatform {
 			continue // its cores also play HuCards, which need no BIOS
+		}
+		if spec.System == protocol.MegaCDPlatform && plays32X {
+			continue // its core also plays 32X cartridges, which need no Mega CD BIOS
 		}
 		if s.systemBIOSSetting(spec.System) == "" && !lookup.has(spec.System) {
 			out = append(out, spec.Cores...)
