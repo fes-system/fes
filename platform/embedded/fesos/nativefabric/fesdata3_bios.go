@@ -3,24 +3,32 @@
 package nativefabric
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"io"
 	"io/fs"
 	"path"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/systems"
 )
 
 // FESData3BIOSDir returns the virtual FESDATA3 path (e.g. "fesdata3/games/zx81/BIOS")
 // and ext4-relative directory path (e.g. "games/zx81/BIOS") for system's BIOS folder.
+// Both protocol.DreamcastPlatform ("dc") and "dreamcast" resolve to fesdata3/games/dc/BIOS.
 func FESData3BIOSDir(system protocol.System) (fesDir, relDir string, ok bool) {
 	sysID := string(system)
+	if system == protocol.DreamcastPlatform || sysID == "dreamcast" {
+		return FESData3GamesRoot + "/dc/" + contentpage.BIOSFolder, "games/dc/" + contentpage.BIOSFolder, true
+	}
 	for _, scan := range fesData3SystemScans {
 		if scan.system == sysID {
 			dir := scan.dirs[0] + "/" + contentpage.BIOSFolder
@@ -34,10 +42,59 @@ func FESData3BIOSDir(system protocol.System) (fesDir, relDir string, ok bool) {
 	return FESData3MountPrefix + "/" + rel, rel, true
 }
 
-// ScanFESData3BIOSSizes walks per-system BIOS folders (<games>/<sys>/BIOS) and
-// shared BIOS roots (BIOS/<sys> and games/BIOS/<sys>) on fsys using
-// systems.SortBIOSFolderFS, returning sorted, deduplicated regular file sizes
-// keyed by system ID.
+// findDreamcastFirmwarePath returns the first regular, non-hidden file of exact
+// size in Dreamcast's BIOS folders (games/dc/BIOS, BIOS/dc, games/BIOS/dc),
+// falling back to legacyPath when none is present.
+func findDreamcastFirmwarePath(ctx context.Context, store *packagestore.Store, size int64, legacyPath string) (string, error) {
+	if store == nil || ctx == nil {
+		return legacyPath, nil
+	}
+	dirs := []string{
+		FESData3GamesRoot + "/dc/" + contentpage.BIOSFolder,
+		FESData3MountPrefix + "/" + contentpage.BIOSFolder + "/dc",
+		FESData3GamesRoot + "/" + contentpage.BIOSFolder + "/dc",
+	}
+	for _, dir := range dirs {
+		entries, err := store.ReadDataDir(ctx, dir)
+		if err != nil {
+			if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+				return "", activeErr
+			}
+			continue
+		}
+		var matches []string
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || strings.HasPrefix(name, ".") {
+				continue
+			}
+			full := dir + "/" + name
+			info, statErr := store.StatDataFile(ctx, full)
+			if statErr != nil {
+				if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+					return "", activeErr
+				}
+				continue
+			}
+			if info.Mode().IsRegular() && info.Size() == size {
+				matches = append(matches, full)
+			}
+		}
+		if len(matches) > 0 {
+			sort.SliceStable(matches, func(i, j int) bool {
+				return strings.ToLower(path.Base(matches[i])) < strings.ToLower(path.Base(matches[j]))
+			})
+			return matches[0], nil
+		}
+	}
+	return legacyPath, nil
+}
+
+// ScanFESData3BIOSSizes walks per-system BIOS folders (<games>/<sys>/BIOS),
+// shared BIOS roots (BIOS/<sys> and games/BIOS/<sys>), and legacy Dreamcast
+// firmware/dc on fsys using systems.SortBIOSFolderFS, returning sorted,
+// deduplicated firmware sizes keyed by system ID (Dreamcast under "dc").
+// Single-member ZIP archives report the contained member's uncompressed size.
 func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
 	if fsys == nil || (ctx != nil && ctx.Err() != nil) {
 		return nil
@@ -59,6 +116,9 @@ func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
 	seenSys := make(map[protocol.System]bool)
 	var allSystems []protocol.System
 	addSys := func(sys protocol.System) {
+		if sys == "dreamcast" {
+			sys = protocol.DreamcastPlatform
+		}
 		if sys != "" && !seenSys[sys] {
 			seenSys[sys] = true
 			allSystems = append(allSystems, sys)
@@ -88,9 +148,13 @@ func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
 				dirs = append(dirs, d)
 			}
 		}
+		if sys == protocol.DreamcastPlatform && !slices.Contains(dirs, "firmware/dc") {
+			dirs = append(dirs, "firmware/dc")
+		}
 		var sizes []int64
 		for _, dir := range dirs {
-			entries, err := fs.ReadDir(fsys, path.Clean(strings.TrimPrefix(dir, "/")))
+			cleanDir := path.Clean(strings.TrimPrefix(dir, "/"))
+			entries, err := fs.ReadDir(fsys, cleanDir)
 			if err != nil {
 				continue
 			}
@@ -101,6 +165,14 @@ func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
 				}
 				info, err := entry.Info()
 				if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+					continue
+				}
+				if romfiles.IsZIP(name) {
+					if info.Size() <= contentpage.SystemBIOSMaxBytes {
+						if sz, ok := singleZIPMemberSizeFS(fsys, path.Join(cleanDir, name), info.Size()); ok {
+							sizes = append(sizes, sz)
+						}
+					}
 					continue
 				}
 				sizes = append(sizes, info.Size())
@@ -116,6 +188,37 @@ func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
 		return nil
 	}
 	return out
+}
+
+func singleZIPMemberSizeFS(fsys fs.FS, filePath string, maxSize int64) (int64, bool) {
+	f, err := fsys.Open(filePath)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	if err != nil || int64(len(raw)) > maxSize {
+		return 0, false
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return 0, false
+	}
+	var match *zip.File
+	for _, member := range zr.File {
+		base := path.Base(member.Name)
+		if !member.Mode().IsRegular() || strings.HasPrefix(base, ".") {
+			continue
+		}
+		if match != nil {
+			return 0, false
+		}
+		match = member
+	}
+	if match == nil || match.UncompressedSize64 == 0 {
+		return 0, false
+	}
+	return int64(match.UncompressedSize64), true
 }
 
 // InspectInstalledDescriptors reads only manifest.toml from each unique machine

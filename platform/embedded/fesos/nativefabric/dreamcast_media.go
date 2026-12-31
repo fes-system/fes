@@ -60,15 +60,23 @@ func (p *programService) prepareDreamcast(ctx context.Context, program *selected
 		}
 		disc.tracks = tracks
 	}
-	bios, err := p.store.ReadDataFile(ctx, dreamcastBIOSPath, dc.BIOSSize)
-	if err != nil || len(bios) != dc.BIOSSize {
+	biosPath, err := findDreamcastFirmwarePath(ctx, p.store, dc.BIOSSize, dreamcastBIOSPath)
+	if err != nil {
 		return errors.Join(fmt.Errorf("Dreamcast needs a %d-byte %s", dc.BIOSSize, dreamcastBIOSPath), err)
 	}
-	flash, err := p.store.ReadDataFile(ctx, dreamcastFlashPath, dc.FlashSize)
+	bios, err := p.store.ReadDataFile(ctx, biosPath, dc.BIOSSize)
+	if err != nil || len(bios) != dc.BIOSSize {
+		return errors.Join(fmt.Errorf("Dreamcast needs a %d-byte %s", dc.BIOSSize, biosPath), err)
+	}
+	flashPath, err := findDreamcastFirmwarePath(ctx, p.store, dc.FlashSize, dreamcastFlashPath)
+	if err != nil {
+		return errors.Join(fmt.Errorf("Dreamcast expects a %d-byte %s when present", dc.FlashSize, dreamcastFlashPath), err)
+	}
+	flash, err := p.store.ReadDataFile(ctx, flashPath, dc.FlashSize)
 	if errors.Is(err, fs.ErrNotExist) {
 		flash = bytes.Repeat([]byte{0xff}, dc.FlashSize)
 	} else if err != nil || len(flash) != dc.FlashSize {
-		return errors.Join(fmt.Errorf("Dreamcast expects a %d-byte %s when present", dc.FlashSize, dreamcastFlashPath), err)
+		return errors.Join(fmt.Errorf("Dreamcast expects a %d-byte %s when present", dc.FlashSize, flashPath), err)
 	}
 	program.firmware = append(bios, flash...)
 	program.disc = disc

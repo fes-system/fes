@@ -122,6 +122,11 @@ func (s *Server) biosState(ctx context.Context) ([]contentpage.BIOSItem, error) 
 					}
 				}
 			}
+			if len(item.Files) == 0 && need.System == protocol.DreamcastPlatform && need.Part != nil {
+				if found := contentpage.FindSystemBIOSPartFS(fsys, "firmware/dc", *need.Part); found != "" {
+					item.Files = append(item.Files, path.Base(found))
+				}
+			}
 			out = append(out, item)
 		}
 		return nil
