@@ -240,3 +240,37 @@ func TestCartridgeRejectsInvalidBootEnvelopeBeforeFileIO(t *testing.T) {
 		}
 	}
 }
+
+func TestDriverCoreOptionsAndSetCoreOption(t *testing.T) {
+	driver, _ := openOptionDriver(t, "NES;;O1,Aspect,4:3,16:9;O23,Region,Auto,NTSC,PAL;")
+	opts, err := driver.CoreOptions(t.Context())
+	if err != nil {
+		t.Fatalf("CoreOptions: %v", err)
+	}
+	if len(opts) != 2 || opts[0].ID != 1 || opts[0].Label != "Aspect" || opts[0].Value != 0 || opts[1].ID != 2 || opts[1].Label != "Region" || len(opts[1].Values) != 3 {
+		t.Fatalf("unexpected CoreOptions: %+v", opts)
+	}
+	// Update option 2 to PAL (2) and verify option 1 stays untouched.
+	updated, err := driver.SetCoreOption(t.Context(), 2, 2)
+	if err != nil {
+		t.Fatalf("SetCoreOption(2, 2): %v", err)
+	}
+	if updated[0].Value != 0 || updated[1].Value != 2 {
+		t.Fatalf("unexpected updated options: %+v", updated)
+	}
+	// Update option 1 to 16:9 (1) and verify option 2 stays 2.
+	updated, err = driver.SetCoreOption(t.Context(), 1, 1)
+	if err != nil {
+		t.Fatalf("SetCoreOption(1, 1): %v", err)
+	}
+	if updated[0].Value != 1 || updated[1].Value != 2 {
+		t.Fatalf("option 2 clobbered: %+v", updated)
+	}
+	// Reject out-of-range value and unknown ID.
+	if _, err := driver.SetCoreOption(t.Context(), 1, 5); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for out-of-range value, got %v", err)
+	}
+	if _, err := driver.SetCoreOption(t.Context(), 99, 0); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for unknown option ID, got %v", err)
+	}
+}

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const (
@@ -29,9 +31,12 @@ type Engine struct {
 	instance        string
 	state           string
 	execution       string
-	generation      uint64
-	activeOverlay   string
-	shell           ShellSession
+	generation       uint64
+	activeOverlay    string
+	activePackage    *ActivePackage
+	activeCore       *string
+	activeInterfaces []Interface
+	shell            ShellSession
 	lastError       *ErrorPayload
 	rebootRequired  bool
 	hasActiveBitmap bool
@@ -53,6 +58,9 @@ func New(cfg Config) (*Engine, error) {
 	}
 	if cfg.ReadFile == nil {
 		cfg.ReadFile = os.ReadFile
+	}
+	if cfg.InspectPackage == nil {
+		cfg.InspectPackage = corepackage.InspectPackage
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -99,8 +107,18 @@ func defaultCapabilities() Capabilities {
 				Major: 1,
 				Minor: 12,
 				Interfaces: []Interface{
+					{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Minor: 0},
+					{ID: "fes.capture.de25-native", Major: 1, Minor: 0},
+					{ID: "fes.fabric.de25-hps-window", Major: 1, Minor: 0},
+					{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
+					{ID: "fes.fabric.video.display-plane", Major: 1, Minor: 0},
 					{ID: "fes.gamepad", Major: 1, Minor: 0},
 					{ID: "fes.keyboard.hid", Major: 1, Minor: 0},
+					{ID: "fes.media.blob", Major: 1, Minor: 0},
+					{ID: "fes.media.blob-stream", Major: 1, Minor: 0},
+					{ID: "fes.memory.hps-ddr", Major: 1, Minor: 0},
+					{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},
+					{ID: "fes.video.session-display", Major: 1, Minor: 0},
 				},
 			},
 		},
@@ -110,15 +128,21 @@ func defaultCapabilities() Capabilities {
 
 func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
 	inst := e.instance
+	caps := defaultCapabilities()
+	if len(e.activeInterfaces) > 0 {
+		caps.ActiveInterfaces = append([]Interface(nil), e.activeInterfaces...)
+	}
 	resp := Response{
 		RuntimeInstance: &inst,
 		Protocol:        ProtocolVersion,
 		OK:              errPayload == nil,
 		State:           e.state,
 		Execution:       e.execution,
+		Core:            e.activeCore,
 		Error:           errPayload,
 		Version:         EngineVersion,
-		Capabilities:    defaultCapabilities(),
+		Capabilities:    caps,
+		ActivePackage:   e.activePackage,
 	}
 	if e.state == "running_development" {
 		gen := e.generation
@@ -164,6 +188,16 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 			return e.errorResponse("unsupported_programming_profile", fmt.Sprintf("programming profile %q unsupported (want %q)", req.ProgrammingProfile, containedDevProfile), "compatibility")
 		}
 		return e.LoadDevelopmentRBF(ctx, req.RBF)
+	case "inspect_core":
+		return e.InspectCore(req)
+	case "load_core":
+		return e.LoadCore(ctx, req)
+	case "load_media_stream":
+		return e.LoadMediaStream(ctx, req)
+	case "core_options":
+		return e.CoreOptions(ctx, req)
+	case "set_core_option":
+		return e.SetCoreOption(ctx, req)
 	case "set_controller":
 		return e.SetController(ctx, req)
 	default:
@@ -194,6 +228,9 @@ func (e *Engine) rollbackLocked(origCode, origMsg, origPhase string) Response {
 		}
 		e.activeOverlay = e.cfg.OverlayName
 		e.hasActiveBitmap = true
+		e.activePackage = nil
+		e.activeCore = nil
+		e.activeInterfaces = nil
 		e.shell = nil
 		e.state = "reboot_required"
 		e.execution = "none"
@@ -301,6 +338,9 @@ func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Respons
 
 	e.activeOverlay = e.cfg.OverlayName
 	e.hasActiveBitmap = true
+	e.activePackage = nil
+	e.activeCore = nil
+	e.activeInterfaces = nil
 	e.shell = shell
 	e.generation++
 	e.state = "running_development"
@@ -340,6 +380,9 @@ func (e *Engine) Stop(ctx context.Context) Response {
 		stopErr = fmt.Errorf("release FPGA lease: %w", err)
 	}
 	e.hasActiveBitmap = false
+	e.activePackage = nil
+	e.activeCore = nil
+	e.activeInterfaces = nil
 	if stopErr != nil {
 		errPayload := &ErrorPayload{
 			Code:    "idle_failed",
