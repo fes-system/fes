@@ -738,8 +738,14 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	if err := r.f.s.KeyboardEvents(ctx, sess, kbRows); err != nil {
 		t.Fatalf("KeyboardEvents(press): %v", err)
 	}
+	if !r.f.s.MisterKeyboardPending() {
+		t.Fatal("expected MisterKeyboardPending() == true after KeyboardEvents(press)")
+	}
 	if _, err := r.f.s.ServiceKeyboard(ctx, sess); err != nil {
 		t.Fatalf("ServiceKeyboard(press): %v", err)
+	}
+	if r.f.s.MisterKeyboardPending() {
+		t.Fatal("expected MisterKeyboardPending() == false after ServiceKeyboard(press)")
 	}
 	if err := r.f.s.KeyboardEvents(ctx, sess, [9]uint16{}); err != nil {
 		t.Fatalf("KeyboardEvents(release): %v", err)

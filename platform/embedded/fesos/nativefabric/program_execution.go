@@ -367,6 +367,7 @@ func (p *programService) startMisterShellExecution(
 	}
 	p.misterLastAnalog = [4][2]int8{}
 	p.misterKeyboard.Reset()
+	p.misterKeyboardPending.Store(false)
 	if err := m.SetButtons(ctx, 0); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}

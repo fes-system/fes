@@ -119,6 +119,7 @@ type ProgramMultiInputPlatform struct {
 	misterShell           bool
 	dreamcast             bool
 	stick                 [2]int8
+	misterSticks          [usbhub.MaxPlayerPorts][2]int8
 	nativeMouse           bool
 	multiMedia            bool
 	sessionDisplayCapable bool
@@ -498,6 +499,7 @@ func (p *ProgramMultiInputPlatform) neutralizeCore(ctx context.Context) error {
 func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, states []usbhub.GamepadPadState) error {
 	next := p.effectiveControllerPortsFromStates(p.rawCtrlPorts, states)
 	var stick [2]int8
+	var nextSticks [usbhub.MaxPlayerPorts][2]int8
 	if p.dreamcast {
 		for _, st := range states {
 			if st.Player == 1 {
@@ -505,23 +507,42 @@ func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, st
 			}
 		}
 	}
+	if p.misterShell {
+		for _, st := range states {
+			if st.Player >= 1 && st.Player <= uint8(len(nextSticks)) {
+				nextSticks[st.Player-1] = [2]int8{int8(st.LeftX >> 8), int8(st.LeftY >> 8)}
+			}
+		}
+	}
 	for port := uint8(0); port < uint8(cg.FesComputerControllerPortCount) && int(port) < len(next); port++ {
-		if next[port] == p.ctrlPorts[port] && (port != 0 || stick == p.stick) {
+		sendStick := stick
+		changed := next[port] != p.ctrlPorts[port] || (port == 0 && stick != p.stick)
+		if p.misterShell {
+			sendStick = nextSticks[port]
+			changed = next[port] != p.ctrlPorts[port] || nextSticks[port] != p.misterSticks[port]
+		}
+		if !changed {
 			continue
 		}
 		var err error
 		if p.prActive {
 			err = p.backend.service.PRShellControllerButtons(ctx, port, next[port])
 		} else {
-			err = p.backend.service.controllerInput(ctx, p.session, port, next[port], stick)
+			err = p.backend.service.controllerInput(ctx, p.session, port, next[port], sendStick)
 		}
 		if err != nil {
 			return err
 		}
 		p.ctrlPorts[port] = next[port]
+		if p.misterShell {
+			p.misterSticks[port] = nextSticks[port]
+		}
 		p.backend.service.state.feedAppCoreGamepad(port, uint32(next[port]))
 	}
 	p.ctrlPorts = next
 	p.stick = stick
+	if p.misterShell {
+		p.misterSticks = nextSticks
+	}
 	return nil
 }

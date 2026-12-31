@@ -131,6 +131,7 @@ type programService struct {
 	coreV2LastAnalog          [cg.FesCoreGamepadPortCount][2]int8
 	misterLastAnalog          [4][2]int8
 	misterKeyboard            mistershell.Keyboard
+	misterKeyboardPending     atomic.Bool
 	misterShellActive         bool
 	scanoutDMAReady           bool
 	execution                 ProgramFetchObservation
@@ -743,6 +744,7 @@ func (p *programService) publish(view ProgramServiceStatus) {
 		p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
 		p.misterLastAnalog = [4][2]int8{}
 		p.misterKeyboard.Reset()
+		p.misterKeyboardPending.Store(false)
 		p.misterShellActive = false
 		p.scanoutDMAReady = false
 	}
@@ -931,6 +933,7 @@ func (p *programService) fail(err error) error {
 	p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
 	p.misterLastAnalog = [4][2]int8{}
 	p.misterKeyboard.Reset()
+	p.misterKeyboardPending.Store(false)
 	p.misterShellActive = false
 	p.devMode = false
 	p.devPersistent = false
@@ -1220,6 +1223,7 @@ func (s *ProgramService) launchWithRetainer(
 	p.misterShellActive = ms != nil
 	p.misterLastAnalog = [4][2]int8{}
 	p.misterKeyboard.Reset()
+	p.misterKeyboardPending.Store(false)
 	p.scanoutDMAReady = p.computer != nil && p.computer.port != nil &&
 		p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0
 	p.devMode = development
@@ -1854,12 +1858,23 @@ func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, 
 		return c.Hold(ctx)
 	}, &run)
 }
+// MisterKeyboardPending reports whether unsent PS/2 key edges remain queued
+// for the active MiSTer-shell core due to FIFO pacing.
+func (s *ProgramService) MisterKeyboardPending() bool {
+	if s == nil || s.state == nil {
+		return false
+	}
+	return s.state.misterKeyboardPending.Load()
+}
+
 func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
 		if m := p.computer.MisterShell(); m != nil {
 			p.misterKeyboard.SetDesired(rows)
 			now := p.limits.Now()
-			return p.misterKeyboard.Service(ctx, m, uint64(now.UnixMilli()), now.Add(250*time.Millisecond))
+			err := p.misterKeyboard.Service(ctx, m, uint64(now.UnixMilli()), now.Add(250*time.Millisecond))
+			p.misterKeyboardPending.Store(p.misterKeyboard.Pending())
+			return err
 		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if v2.Capabilities()&cg.FesCoreCapabilityInputKeyboard == 0 {
@@ -1877,6 +1892,7 @@ func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSess
 	return s.controlService(ctx, session, func(p *programService) error {
 		if m := p.computer.MisterShell(); m != nil {
 			p.misterKeyboard.SetDesired(rows)
+			p.misterKeyboardPending.Store(p.misterKeyboard.Pending())
 			return nil
 		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
@@ -1896,11 +1912,10 @@ func (s *ProgramService) ServiceKeyboard(ctx context.Context, session ProgramSes
 	err := s.controlService(ctx, session, func(p *programService) error {
 		if m := p.computer.MisterShell(); m != nil {
 			now := p.limits.Now()
-			if err := p.misterKeyboard.Service(ctx, m, uint64(now.UnixMilli()), now.Add(250*time.Millisecond)); err != nil {
-				return err
-			}
+			err := p.misterKeyboard.Service(ctx, m, uint64(now.UnixMilli()), now.Add(250*time.Millisecond))
 			pending = p.misterKeyboard.Pending()
-			return nil
+			p.misterKeyboardPending.Store(pending)
+			return err
 		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if !v2.KeyboardUsesEvents() {

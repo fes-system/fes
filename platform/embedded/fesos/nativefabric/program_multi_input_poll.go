@@ -135,6 +135,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.misterShell = false
 		p.dreamcast = false
 		p.stick = [2]int8{}
+		p.misterSticks = [usbhub.MaxPlayerPorts][2]int8{}
 		p.nativeMouse = false
 		p.multiMedia = false
 		p.sessionDisplayCapable = false
@@ -725,6 +726,12 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			if isTransientPRShellInputErr(true, err) {
 				return events, nil
 			}
+			b.inputFault = err
+			return nil, err
+		}
+	}
+	if p.misterShell && !p.overlayFocused && !p.returnRequested && b.service.MisterKeyboardPending() {
+		if _, err := b.service.ServiceKeyboard(ctx, p.session); err != nil && !errors.Is(err, ErrProgramSession) && !errors.Is(err, ErrProgramBusy) {
 			b.inputFault = err
 			return nil, err
 		}
