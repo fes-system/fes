@@ -222,18 +222,18 @@ class HilPlanTest(unittest.TestCase):
 
     def test_catalog_metadata_does_not_require_deployment(self):
         planner = hil_module()
-        catalog = 'config/core-library.toml'
-        result = planner.plan([catalog], texts={})
-        self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
-        self.assertEqual(result['rows'][0]['class'], 'none')
-        # The exception is exact and must not mask deployed or unknown inputs.
-        for path, decision in (('config/core-recipes.toml', 'FULL_IMAGE'),
-                               ('config/other.toml', 'FULL_IMAGE'),
-                               ('sources/FogCast/cmd/mister-agent/main.go',
-                                'OVERLAY mister-agent')):
-            with self.subTest(path=path):
-                mixed = planner.plan([catalog, path], texts={}, go_graph_changes=[])
-                self.assertEqual(deployment(mixed), decision)
+        for catalog in ('config/core-library.toml', 'config/de10-zx81-release.toml'):
+            result = planner.plan([catalog], texts={})
+            self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
+            self.assertEqual(result['rows'][0]['class'], 'none')
+            # The exception is exact and must not mask deployed or unknown inputs.
+            for path, decision in (('config/core-recipes.toml', 'FULL_IMAGE'),
+                                   ('config/other.toml', 'FULL_IMAGE'),
+                                   ('sources/FogCast/cmd/mister-agent/main.go',
+                                    'OVERLAY mister-agent')):
+                with self.subTest(path=path):
+                    mixed = planner.plan([catalog, path], texts={}, go_graph_changes=[])
+                    self.assertEqual(deployment(mixed), decision)
 
     def test_de25_linux_requires_its_own_full_image_boot_check(self):
         planner = hil_module()
