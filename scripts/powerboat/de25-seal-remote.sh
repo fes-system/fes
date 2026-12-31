@@ -5,11 +5,21 @@ PR=$1 H=$2 SELECTION=$3 K=${4:-core}
 Q=${SEAL_Q:-/home/deano/lander-hilq}; B=$Q/builds/$PR-${H:0:8}
 RW=${DE25_REMOTE_ROOT:-/home/deano/fes-hil-work}; RB=$RW/hilq/builds/$PR-${H:0:8}
 REMOTE_REPO=${DE25_REMOTE_REPO:-$RW/fes}; LOCAL_REPO=${DE25_LOCAL_REPO:-/home/deano/codex-jobs/de25-kit-parity-p3-20261116/wt}
+# FES main on Powerboat is the source for org trial builds.
+if [[ "$SELECTION" == de25:org-* ]]; then LOCAL_REPO=${DE25_ORG_LOCAL_REPO:-/home/deano/fes}; fi
 HOST=${SEAL_HOST:-fes-build-3090}; QUARTUS_PRO=${DE25_QUARTUS_PRO:-/data/altera_pro/26.3/quartus}
 VENDOR=/data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
 SEAL_CAP=${DE25_SEAL_CAP:-27000}; WAIT_CAP=${DE25_SEAL_WAIT_CAP:-2400}; WAIT_SLEEP=${DE25_SEAL_WAIT_SLEEP:-30}
 SSH=(ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30)
 export QUARTUS_PRO VENDOR SEAL_CAP Q PR H SELECTION K LOCAL_REPO REMOTE_REPO
+if [[ "$SELECTION" == de25:org-* ]]; then
+  if [ -d "$B" ]; then
+    [ -f "$B/OWNER" ] && grep -q '^owner: hilq / FES /' "$B/OWNER" || { echo "unowned trial directory $B" >&2; exit 1; }
+  else
+    mkdir -p "$B"
+    printf 'owner: hilq / FES / org trial\npurpose: fork PR DE25 trial\ncreated: %s\nwhen: queue evidence retention permits cleanup\n' "$(date +%F)" > "$B/OWNER"
+  fi
+fi
 mkdir -p "$B/logs" "$B/package-out"
 fail(){ echo "FAIL $1" > "$B/seal.result"; echo "FAIL $1" > "$B/core-build.result"; [[ "$K" == core || "$K" == de25-core ]] && echo "FAIL $1" > "$B/build.result"; finish_record FAIL "$1"; exit 1; }
 stamp(){ date --iso-8601=seconds; }
@@ -105,8 +115,11 @@ run_host(){ local h=$1 phase=$2
 }
 copy_runner(){ local h=$1
   if [[ "$h" == "$HOST" ]]; then
+    if [[ "$SELECTION" == de25:org-* ]]; then
+      "${SSH[@]}" "$h" "if [ -d '$RB' ]; then [ -f '$RB/OWNER' ] && grep -q '^owner: hilq / FES /' '$RB/OWNER'; else exit 0; fi" || return 1
+    fi
     "${SSH[@]}" "$h" "mkdir -p '$RW/hilq' && rm -f '$RB/seal.result' '$RB/core-build.result' '$RB/build.result'"
-    rsync -a "$Q/de25-seal-auto.sh" "$h:$RW/hilq/de25-seal-auto.sh" </dev/null
+    rsync -a "$Q/de25-seal-auto.sh" "$Q/org_trial_runner.py" "$h:$RW/hilq/" </dev/null
   else mkdir -p "$Q/builds/$PR-${H:0:8}"; fi
 }
 acquire_and_fit(){ local h=$1 rc output QH WH BH
