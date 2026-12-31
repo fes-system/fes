@@ -1021,7 +1021,7 @@ func (s *SlotSession) Stop() error {
 			ctrl := &appSlotCtrls[sid]
 			ctrl.stopReq.Store(1)
 			if ctrl.stopPagePtr != 0 {
-				atomic.StoreUint32((*uint32)(unsafe.Pointer(uintptr(ctrl.stopPagePtr))), 1)
+				atomic.StoreUint32((*uint32)(unsafe.Pointer(&appStopPagePtr(sid)[0])), 1)
 			}
 		}
 	}

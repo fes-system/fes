@@ -361,7 +361,11 @@ std::thread StartFuseWatchdog(std::atomic<bool>& wd_done, std::uint32_t fuse_ms)
 	const pid_t main_tid = static_cast<pid_t>(syscall(SYS_gettid));
 	const std::uint64_t effective_ms = fuse_ms > 0 ? fuse_ms : 2u;
 	const std::uint64_t fuse_ns = effective_ms * 1000000ull;
-	return std::thread([&wd_done, self_pid, main_tid, fuse_ns]() {
+	std::atomic<bool> wd_started{false};
+	std::thread t([&wd_done, &wd_started, self_pid, main_tid, fuse_ns]() {
+		// Signal startup only after glibc/pthread TLS init has finished so TSYNC
+		// seccomp never kills the worker mid-thread-bootstrap on rseq/set_robust_list.
+		wd_started.store(true, std::memory_order_release);
 		std::uint64_t signaled_gen = 0;
 		while (!wd_done.load(std::memory_order_acquire)) {
 			if (g_in_step) {
@@ -381,6 +385,10 @@ std::thread StartFuseWatchdog(std::atomic<bool>& wd_done, std::uint32_t fuse_ms)
 			nanosleep(&ts, nullptr);
 		}
 	});
+	while (!wd_started.load(std::memory_order_acquire)) {
+		sched_yield();
+	}
+	return t;
 }
 
 static void* g_test_fault_page = nullptr;
