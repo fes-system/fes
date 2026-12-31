@@ -241,12 +241,14 @@ func (p *programService) setupStandardCore(
 		if p.hpsWindowOpen == nil {
 			return errors.New("native program service: HPS window opener required for DE25 standard core")
 		}
+		startStep("window-open")
 		win, err := p.hpsWindowOpen(ctx, o.Generation, uint64(cg.FesDe25HpsWindowSpan))
 		if err != nil {
 			return err
 		}
 		p.window = win
 		p.attachAudioPCM1(win)
+		startStep("window-clear")
 		span := min(win.Config().Span, uint64(64<<10))
 		if err := win.ZeroGuestMemory(0, span); err != nil {
 			return err
@@ -415,6 +417,7 @@ func (p *programService) setupStandardCore(
 		if p.window == nil {
 			return errors.New("native program service: paged ATA requires an open HPS window")
 		}
+		startStep("disk-open")
 		baseImg, closer, err := p.store.OpenBaseImage(ctx, ataReq)
 		if err != nil {
 			return err
@@ -439,6 +442,7 @@ func (p *programService) setupStandardCore(
 					committed.BaseSHA256, committed.Sectors, ataReq.SHA256, sectors)
 			}
 		}
+		startStep("disk-serve")
 		srv, err := atapaged.OpenFromWindow(p.window, baseImg, sectors, ds)
 		if err != nil {
 			return err
@@ -447,6 +451,7 @@ func (p *programService) setupStandardCore(
 			return err
 		}
 		p.ataServer = srv
+		startStep("disk-commit")
 		if err := c.CommitAtaDisk(ctx, sectors, ataCyls, ataHeads, ataSpt, 0, ataFlags, controlDeadline); err != nil {
 			return fmt.Errorf("commit-ata: %w", err)
 		}

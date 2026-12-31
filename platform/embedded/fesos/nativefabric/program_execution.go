@@ -169,6 +169,7 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 		return p.startCoreV2Execution(ctx, program, v2, &o, start, &last)
 	}
 	c := p.computer.Computer()
+	startStep("hold")
 	if err := run(func() error { return c.Hold(ctx) }); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
@@ -200,6 +201,7 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 			if err := check(); err != nil {
 				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 			}
+			startStep(fmt.Sprintf("rom-upload bytes=%d", len(program.firmware)))
 			if err := c.LoadInitialStandardFirmware(ctx, program.firmware); err != nil {
 				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 			}
@@ -208,6 +210,7 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 				return ProgramFetchObservation{}, fmt.Errorf("%w: %w: firmware elapsed=%s limit=%s", ErrProgramExecution, computer.ErrLimit, now.Sub(last), budget)
 			}
 			o.FirmwareElapsedNS = int64(now.Sub(last))
+			startStep(fmt.Sprintf("rom-uploaded elapsed=%s", now.Sub(last)))
 			last = now
 		} else if err := run(func() error { return c.LoadInitialFirmware(ctx, program.firmware) }); err != nil {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
@@ -276,9 +279,11 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 			return ProgramFetchObservation{}, fmt.Errorf("%w: fetches changed during held tape load", ErrProgramExecution)
 		}
 	}
+	startStep("run")
 	if err := run(func() error { return c.Run(ctx) }); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
+	startStep("running")
 	if p.model3Loader != nil {
 		saved := p.model3Saved
 		p.model3Saved = nil
@@ -518,4 +523,10 @@ func (p *programService) startCoreV2Execution(
 		o.ControlElapsedNS = o.ElapsedNS - o.TapeElapsedNS
 	}
 	return *o, nil
+}
+
+// startStep names each start step on the serial console. Diagnostic only.
+func startStep(step string) {
+	fmt.Printf("FES_START_STEP %s\n", step)
+	time.Sleep(8 * time.Millisecond)
 }

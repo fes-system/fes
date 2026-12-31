@@ -727,6 +727,7 @@ func topologyFromDescriptor(desc corepackage.Descriptor) smp.TopologyConfig {
 // startCpuHdmiLocked starts the same presentation worker for automatic
 // Dreamcast launch and for a requested display configuration.
 func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramServiceStatus, isPRShell bool, cfg cpuhdmi.Config, prDesc ...corepackage.Descriptor) error {
+	startStep("cpu-hdmi")
 	var createdWorker bool
 	var createdSlotSess bool
 	var openedBackend cpuhdmi.Backend
