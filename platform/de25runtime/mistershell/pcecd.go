@@ -180,7 +180,7 @@ func OpenPceCdRaw(
 	size int64,
 	digest string,
 ) ([]byte, *PceCd, error) {
-	firmware, raw, err := OpenRawCD(ctx, PceCdRawMagic, PceCdBiosBytes, src, closer, size, digest, nil)
+	firmware, raw, err := openRawCD(ctx, PceCdRawMagic, PceCdBiosBytes, src, closer, size, digest, nil, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -360,8 +360,20 @@ func (p *PceCd) readSD(slot uint, lba uint32, block int, data []byte) error {
 			return fmt.Errorf("%w: invalid PC Engine CD TOC request", ErrProtocol)
 		}
 		putWord(0, uint32(len(p.tracks))<<24|p.sectors)
+		positions := p.raw.Positions()
+		next := 0
 		for i, tr := range p.tracks {
-			w := tr.Start
+			first := next
+			for next < len(positions) && positions[next].Track == uint32(i+1) {
+				pt := positions[next]
+				pw := pt.Sector | uint32(pt.Index)<<24
+				if pt.Emphasis {
+					pw |= 0x80000000
+				}
+				putWord(100+next, pw)
+				next++
+			}
+			w := tr.Start | uint32(next-first)<<24
 			if tr.Data {
 				w |= 0x80000000
 			}
