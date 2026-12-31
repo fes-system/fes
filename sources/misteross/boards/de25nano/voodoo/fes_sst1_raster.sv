@@ -140,7 +140,7 @@ module fes_sst1_raster (
     logic [15:0] probe_addr;
     logic lookup_valid;
     wire walking = |walk_left;
-    wire [9:0] last_covered = span_end - 1'b1;
+    wire [5:0] end_beat = span_end[9:4] + {5'b0,|span_end[3:0]};
     wire room = put + 5'd1 != get;
     wire returned = mem_rvalid && mem_rdepth;
     logic [4:0] pending_slot [2];
@@ -305,7 +305,7 @@ module fes_sst1_raster (
         if (reset || start) walk_left <= 0;
         else if (prepare && z_test && span_x < span_end) begin
             probe_addr <= z_base + {6'b0,physical_y} * 16'd40 + {10'd0,span_x[9:4]};
-            walk_left <= last_covered[9:4] - span_x[9:4] + 1'b1;
+            walk_left <= end_beat - span_x[9:4];
         end else if (reserve) begin
             probe_addr <= probe_addr + 1'b1;
             walk_left <= walk_left - 1'b1;
