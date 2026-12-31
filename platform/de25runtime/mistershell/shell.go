@@ -65,6 +65,7 @@ type Driver struct {
 	joystick                  []JoystickEntry
 	options                   []statusOption
 	statusWords               [8]uint16
+	statusBaseline            [8]uint16
 	fileSent                  bool
 	running                   bool
 	arcadeTurn                uint8
@@ -617,6 +618,66 @@ func (d *Driver) LoadNeoGeo(ctx context.Context, container []byte) error {
 		return err
 	}
 	return d.status(ctx, d.statusWords, false, deadline)
+}
+
+// LoadN64 prepares an N64 cartridge in-place (byte-swap to .z64, database
+// patches, CIC/PAL/save/pak flags), updates core status bits, sends any
+// FESBOOT1 boot ROMs, and streams the prepared ROM over FileIO burst.
+func (d *Driver) LoadN64(ctx context.Context, cartridge Cartridge, extension string, resolve OptionResolver) (N64Game, error) {
+	if d == nil || ctx == nil || len(cartridge.game) == 0 {
+		return N64Game{}, computer.ErrArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return N64Game{}, err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.wide {
+		return N64Game{}, fmt.Errorf("%w: the N64 core's file port is not WIDE", computer.ErrArgument)
+	}
+	deadline := d.opDeadline(ctx, defaultMediaTimeout)
+	hideMask, err := d.menuMask(ctx, deadline)
+	if err != nil {
+		return N64Game{}, err
+	}
+	entry, ok := firstFileEntry(d.config, uint32(hideMask), extension)
+	if !ok {
+		return N64Game{}, fmt.Errorf("%w: MiSTer core offers no visible file entry", computer.ErrArgument)
+	}
+	// Prepare on a copy so a failed option apply or transfer never mutates caller bytes.
+	rom := append([]byte(nil), cartridge.game...)
+	game, err := N64Prepare(rom)
+	if err != nil {
+		return N64Game{}, fmt.Errorf("%w: %v", computer.ErrArgument, err)
+	}
+	if resolve != nil {
+		if err := d.configureOptions(ctx, resolve, true); err != nil {
+			return N64Game{}, err
+		}
+	}
+	N64StatusOptions(&d.statusWords, game)
+	d.statusBaseline = [8]uint16{}
+	// Record N64 database-derived fields so ConfigureOptions preserves them
+	// when a user option refresh does not explicitly override them.
+	for _, field := range [][2]int{{49, 3}, {65, 4}, {70, 8}, {79, 2}} {
+		for bit := field[0]; bit < field[0]+field[1]; bit++ {
+			w, m := bit/16, uint16(1)<<(bit%16)
+			d.statusBaseline[w] |= d.statusWords[w] & m
+		}
+	}
+	if err := d.status(ctx, d.statusWords, false, deadline); err != nil {
+		return N64Game{}, err
+	}
+	d.fileSent = true
+	for _, boot := range cartridge.boot {
+		if err := d.sendFile(ctx, FileEntry{Slot: boot.index}, boot.data, deadline); err != nil {
+			return N64Game{}, err
+		}
+	}
+	if err := d.sendFile(ctx, entry, rom, deadline); err != nil {
+		return N64Game{}, err
+	}
+	return game, nil
 }
 
 // LoadMedia parses and sends a cartridge or bootable media stream.

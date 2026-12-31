@@ -2008,6 +2008,69 @@ func (s *ProgramService) MouseRelative(ctx context.Context, session ProgramSessi
 	}, nil)
 }
 
+// loadMisterN64 prepares and sends an N64 cartridge (with optional FESBOOT1
+// boot ROMs) to an active N64 fes.mister-shell session.
+func (s *ProgramService) loadMisterN64(ctx context.Context, session ProgramSession, cartridge mistershell.Cartridge, binding protocol.DevelopmentMediaBinding) (result error) {
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	data := cartridge.Game()
+	sum := binding.BaseMediaID
+	if sum == "" {
+		sum = sha256HexBytes(data)
+	}
+	next := p.settings
+	var resolve mistershell.OptionResolver
+	if next.target.CoreID != "" {
+		if binding.GameID == "" {
+			setCartridgeID(&next.target, sum)
+		} else {
+			next.target.GameID, next.target.Title = binding.GameID, binding.GameID
+		}
+		resolve = next.resolveMisterOptions
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := m.LoadN64(bounded, cartridge, binding.Extension, resolve); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.settings = next
+	if p.settings.target.CoreID != "" {
+		if err := p.applyMisterOptions(bounded, m, view.Identity.PackageID, true); err != nil {
+			return p.fail(err)
+		}
+	}
+	p.viewMu.Lock()
+	if p.settings.target.CoreID != "" {
+		p.optionLibrary.last, p.optionLibrary.lastPkg = p.settings.target, view.Identity.PackageID
+	}
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      len(data),
+		sha256:     sum,
+		baseSHA256: sum,
+	}
+	p.viewMu.Unlock()
+	return nil
+}
+
 // loadMisterNeoGeo sends an FESNEO1 container to an active Neo Geo
 // fes.mister-shell session, latching MVS/SDRAM state in reset.
 func (s *ProgramService) loadMisterNeoGeo(ctx context.Context, session ProgramSession, container []byte, binding protocol.DevelopmentMediaBinding) (result error) {
