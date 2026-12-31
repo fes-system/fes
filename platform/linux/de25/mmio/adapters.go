@@ -10,11 +10,13 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 )
 
 var (
-	_ computer.IO  = (*ComputerIO)(nil)
-	_ hpswindow.IO = (*HPSWindowIO)(nil)
+	_ computer.IO    = (*ComputerIO)(nil)
+	_ hpswindow.IO   = (*HPSWindowIO)(nil)
+	_ mistershell.IO = (*RegionIO)(nil)
 )
 
 // ComputerIO binds a Mapper to the DE25 fes.computer mailbox register window
@@ -81,6 +83,16 @@ func NewNDSLoaderIO(mapper *Mapper) *RegionIO {
 		mapper,
 		DE25LWH2FBase+uint64(generated.FesDe25NdsLoaderPeripheralOffset),
 		generated.FesDe25NdsLoaderSpan,
+	)
+}
+
+// NewMisterShellIO returns a bounded adapter for the DE25 fes.mister-shell
+// peripheral aperture (0x00..0x3c), implementing mistershell.IO.
+func NewMisterShellIO(mapper *Mapper) *RegionIO {
+	return NewRegionIO(
+		mapper,
+		DE25LWH2FBase+uint64(generated.FesMisterShellPeripheralOffset),
+		generated.FesMisterShellSpan,
 	)
 }
 
