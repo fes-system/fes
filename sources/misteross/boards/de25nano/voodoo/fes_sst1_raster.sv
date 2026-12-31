@@ -21,7 +21,7 @@ module fes_sst1_raster (
     output logic busy,
     output wire [6:0] raster_events,
     output logic mem_valid, mem_read, gather,
-    input  logic read_ready, write_ready, mem_idle, mem_rvalid,
+    input  logic read_ready, write_ready, mem_idle, mem_rvalid, mem_rdepth,
     input  logic [255:0] mem_rdata,
     output logic [22:5] mem_addr,
     output logic [255:0] mem_data,
@@ -166,9 +166,10 @@ module fes_sst1_raster (
     // epoch without clearing tag RAM. Only beats dirtied since that clear
     // can hit, and each such write installed its own complete tagged line.
     // Uploads and partial clears disable both the map and cache together.
-    (* ramstyle = "M20K, no_rw_check" *) logic [259:0] z_lines [4096];
+    localparam int Z_BITS = 12;
+    (* ramstyle = "M20K, no_rw_check" *) logic [271-Z_BITS:0] z_lines [1<<Z_BITS];
     logic [255:0] line_data;
-    logic [3:0] line_tag;
+    logic [15:Z_BITS] line_tag;
     logic install, collision;
     logic [15:0] install_addr;
     logic [255:0] updated, original;
@@ -179,11 +180,11 @@ module fes_sst1_raster (
             updated[16*lane +: 16] : original[16*lane +: 16];
     end
     always_ff @(posedge clk) begin
-        if (install) z_lines[install_addr[11:0]] <= {install_addr[15:12],merged};
-        {line_tag,line_data} <= z_lines[probe_addr[11:0]];
-        collision <= install && install_addr[11:0] == probe_addr[11:0];
+        if (install) z_lines[install_addr[Z_BITS-1:0]] <= {install_addr[15:Z_BITS],merged};
+        {line_tag,line_data} <= z_lines[probe_addr[Z_BITS-1:0]];
+        collision <= install && install_addr[Z_BITS-1:0] == probe_addr[Z_BITS-1:0];
     end
-    wire line_hit = !collision && line_tag == lookup_tag[15:12];
+    wire line_hit = !collision && line_tag == lookup_tag[15:Z_BITS];
     wire local_z = tracked && (fresh || line_hit);
     logic retire, reject, skip_colour;
     logic fast_busy, fast_valid, fast_ready, fast_request, projectable;
@@ -191,7 +192,7 @@ module fes_sst1_raster (
     logic [16:0] fast_address;
     logic [23:0] fast_rgb, fast_texel;
     fes_sst1_pkg::pixel_t token, delayed;
-    // The TMU and Z fetches share a single read slot. Give the stalled
+    // The TMU and Z fetches share address issue. Give the stalled
     // filter priority and always retire a pending write first.
     // A draw visits each destination beat once and posts it after its
     // last lane. Texture storage is separate. Only DRAIN needs to fence
@@ -199,7 +200,7 @@ module fes_sst1_raster (
     assign gather = state == CLEAR || state == SCAN || state == WAIT_SPAN ||
                     (state == DRAIN && (fast_busy || retire));
     wire read_slot = !held && !wr_valid && read_ready;
-    wire fast_read = fast_request && !z_wait && read_slot;
+    wire fast_read = fast_request && read_slot;
     wire z_read = lookup_valid && !local_z && !prefetched && !z_wait &&
                   !fast_request && !texture_read && read_slot;
     wire combine_pixel = tex.enable || tex.blend;
@@ -266,7 +267,7 @@ module fes_sst1_raster (
     // Keep the active data intact through the final lane, including
     // stalls. Only an early DDR return needs an extra holding register.
     wire leave_z = scan && token.flush && z_test;
-    wire returned = z_wait && mem_rvalid;
+    wire returned = mem_rvalid && mem_rdepth;
     assign take_z = (z_miss || leave_z) && lookup_valid &&
                     (prefetched || returned || (!z_wait && local_z));
     always_ff @(posedge clk) begin
@@ -292,6 +293,7 @@ module fes_sst1_raster (
     end
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin
+        if (returned) assert (z_wait);
         if (z_wait || prefetched) assert (lookup_valid && probe_addr == lookup_tag);
         if (lookup_valid && z_miss) assert (lookup_tag == z_beat);
         if (state == DRAIN) assert (!prefetched && !z_wait && !lookup_valid);
@@ -320,7 +322,7 @@ module fes_sst1_raster (
         .projectable, .denom, .s_fixed, .t_fixed,
         .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent, .keyed,
         .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(read_ready),
-        .rd_rvalid(mem_rvalid && !z_wait), .rd_data(mem_rdata)
+        .rd_rvalid(mem_rvalid && !mem_rdepth), .rd_data(mem_rdata)
     );
     for (genvar n = 0; n < 3; n++) begin : g_planes
         wire signed [41:0] c;
@@ -341,7 +343,7 @@ module fes_sst1_raster (
         .palette_rgb(tex.palette_rgb), .palette_write(tex.palette_write), .palette_index(tex.palette_index),
         .pixel(token), .busy(fast_busy), .ready(fast_ready), .valid(fast_valid),
         .request(fast_request), .address(fast_address), .accepted(fast_read && read_ready),
-        .response(mem_rvalid && !z_wait), .data(mem_rdata), .result(delayed),
+        .response(mem_rvalid && !mem_rdepth), .data(mem_rdata), .result(delayed),
         .texel(fast_texel), .rgb(fast_rgb)
     );
     // Register the selected pixel before expanding the lane into two

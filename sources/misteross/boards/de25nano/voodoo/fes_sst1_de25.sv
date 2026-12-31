@@ -25,7 +25,7 @@ module fes_sst1_de25 #(
     input  logic [1:0] bresp, rresp,
     input  logic [255:0] rdata
 );
-    logic gather, mem_valid, mem_read, mem_ready, read_ready, write_ready, mem_idle, mem_rvalid, input_ready;
+    logic gather, mem_valid, mem_read, mem_ready, read_ready, write_ready, mem_idle, mem_rvalid, mem_rdepth, input_ready;
     logic [22:5] mem_addr;
     logic [255:0] mem_data;
     logic [31:0] mem_be;
@@ -36,7 +36,7 @@ module fes_sst1_de25 #(
         .card_events,
         .clk, .reset, .vblank, .front_request, .front_grant, .host_valid(host_valid && running), .host_ready(input_ready),
         .host_addr, .host_data, .status, .fault, .fault_addr, .gather, .mem_valid, .mem_read,
-        .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdata(response_data), .mem_addr, .mem_data, .mem_be
+        .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdepth, .mem_rdata(response_data), .mem_addr, .mem_data, .mem_be
     );
 
     // One ingress beat and one W beat per clock. Partition one MLAB
@@ -48,7 +48,9 @@ module fes_sst1_de25 #(
     logic sending_z;
     logic [2:0] left;
     logic [3:0] writes;
-    logic aw_pending, w_pending, ar_pending, response_pending;
+    logic aw_pending, w_pending, ar_pending;
+    logic [1:0] outstanding;
+    wire response_pending = outstanding != 0;
     assign arlen = 0;
     assign wlast = left == 0;
     assign {wstrb,wdata} = payload[{sending_z,head[sending_z]}];
@@ -61,10 +63,12 @@ module fes_sst1_de25 #(
     assign arvalid = ar_pending && !bus_reset;
     assign rready = response_pending && !bus_reset;
 
-    // Reserve the read slot at admission, independently of the AXI
-    // address/response phase. Keep RREADY and the drain check off the
-    // raster advance path. A malformed burst still owns the slot to RLAST.
-    logic read_busy;
+    // Each requester can own one read. Keep AR registered and track
+    // response destinations in admission order (all traffic uses ID 0).
+    // Only RLAST frees a credit, even when draining a malformed burst.
+    logic [1:0] depth_owner;
+    logic read_put, read_get;
+    wire read_busy = ar_pending || response_pending;
     wire depth = !mem_addr[22] && mem_addr[21:5] >= 17'd38400;
     wire buffered = |collecting || |queued;
     wire select_z = queued[1] && (!queued[0] || !sending_z);
@@ -79,7 +83,7 @@ module fes_sst1_de25 #(
     // Give the rasterizer independent write credit. A read decision
     // must not feed back through mem_ready into every plane register.
     assign write_ready = memory_ready && !mem_fault && space[depth];
-    assign read_ready = memory_ready && !mem_fault && !read_busy;
+    assign read_ready = memory_ready && !mem_fault && !ar_pending && outstanding < 2;
     assign mem_ready = mem_read ? read_ready : write_ready;
     wire push = mem_valid && mem_ready && !mem_read;
     always_ff @(posedge clk)
@@ -141,15 +145,28 @@ module fes_sst1_de25 #(
     // Rendering stays busy until the requesting unit consumes the beat.
     always_ff @(posedge clk) begin
         response_data <= rdata;
+        mem_rdepth <= depth_owner[read_get];
         mem_rvalid <= !bus_reset && response && rlast && rresp == 0 && !mem_fault;
     end
     wire accept_read = mem_valid && mem_ready && mem_read;
     assign port_events = {read_busy, accept_read, push, mem_valid && !mem_ready,
                           buffered || writes != 0, accept_read && mem_addr[22]};
+    wire issue_read = arvalid && arready;
+    wire finish_read = response && rlast;
     always_ff @(posedge clk) begin
-        if (bus_reset) read_busy <= 0;
-        else if (accept_read) read_busy <= 1;
-        else if (response && rlast) read_busy <= 0;
+        if (bus_reset) begin
+            outstanding <= 0;
+            read_put <= 0;
+            read_get <= 0;
+        end else begin
+            if (accept_read) begin
+                depth_owner[read_put] <= depth;
+                read_put <= !read_put;
+            end
+            if (finish_read) read_get <= !read_get;
+            if (issue_read != finish_read)
+                outstanding <= issue_read ? outstanding + 1'b1 : outstanding - 1'b1;
+        end
     end
     // Publish idle from next-cycle credit counts. A simultaneous new
     // write keeps the port busy even when the last B response retires.
@@ -157,7 +174,7 @@ module fes_sst1_de25 #(
     // past it. Sample errors on the same edge as the final response.
     wire bad_response = (retire && bresp != 0) || (response && (!rlast || rresp != 0));
     wire writes_done = !push && !buffered && (writes == 0 || (writes == 1 && retire));
-    wire reads_done = !accept_read && (!read_busy || (response && rlast));
+    wire reads_done = !accept_read && !ar_pending && (outstanding == 0 || (outstanding == 1 && finish_read));
     logic idle_ok;
     always_ff @(posedge clk) begin
         if (bus_reset) idle_ok <= 1;
@@ -167,7 +184,8 @@ module fes_sst1_de25 #(
     // synthesis translate_off
     always_ff @(posedge clk) if (!bus_reset) begin
         assert (writes <= 8);
-        assert (read_busy == (ar_pending || response_pending));
+        assert (outstanding <= 2 && !(ar_pending && outstanding == 2));
+        if (accept_read && response_pending) assert (depth != depth_owner[read_get]);
         assert (idle_ok == (drained && !mem_fault));
     end
     always_ff @(posedge clk) if (reset) assert (!mem_valid);
@@ -180,7 +198,6 @@ module fes_sst1_de25 #(
             writes <= 0;
             sending_z <= 0;
             ar_pending <= 0;
-            response_pending <= 0;
             mem_fault <= 0;
         end else begin
             // AW and W may complete in either order. One B credit per
@@ -204,10 +221,7 @@ module fes_sst1_de25 #(
             if (accept_read) begin
                 araddr <= {WINDOW,mem_addr,5'b0};
                 ar_pending <= 1;
-            end else if (arvalid && arready) begin
-                ar_pending <= 0;
-                response_pending <= 1;
-            end else if (response && rlast) response_pending <= 0;
+            end else if (issue_read) ar_pending <= 0;
 
             // Keep draining accepted transfers on fault. Never acknowledge
             // a failed read or release a swap past a failed write.

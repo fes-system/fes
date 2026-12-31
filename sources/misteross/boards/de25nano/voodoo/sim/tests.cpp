@@ -494,6 +494,7 @@ static void palette_depth_test() {
     filtered.run(s);
     filtered.require_success(s);
     verify_pixels(s,filtered);
+    check(filtered.ram.paired, "no concurrent sampler and Z reads");
     check(filtered.ram.fb[surface]==0x780f, "P8 cache or filtering");
     for (unsigned f=0; f<8; ++f) {
         auto commands = s;

@@ -33,18 +33,21 @@ struct Axi {
     unsigned colour_runs = 0, depth_runs = 0, ar_during_write = 0, w_during_read = 0;
     unsigned count = 0, index = 0, bursts = 0, full_bursts = 0;
     Beat active, stalled;
-    bool aw = false, w = false, ar = false, reading = false, held = false;
+    std::deque<Beat> reads;
+    unsigned paired = 0;
+    bool aw = false, w = false, ar = false, held = false;
     unsigned beats = 0, pixels = 0, upload_beats = 0, tex_reads = 0, dst_reads = 0;
     unsigned bus_stalls = 0, stalls = 0, peak = 0, aw_first = 0, w_first = 0;
     bool bad_b = false, bad_r = false, missing_last = false;
 
-    bool idle() const { return !(aw || w || ar || reading) && replies.empty() && colour.empty() && depth.empty(); }
+    bool idle() const { return !(aw || w || ar || !reads.empty()) && replies.empty() && colour.empty() && depth.empty(); }
 
     void reset() {
         replies.clear();
+        reads.clear();
         colour.clear();
         depth.clear();
-        aw = w = ar = reading = held = false;
+        aw = w = ar = held = false;
         bad_b = bad_r = missing_last = false;
     }
 
@@ -54,7 +57,8 @@ struct Axi {
         d.arready = ready && (gates & 4);
         d.bvalid = !replies.empty() && replies.front().due <= cycle;
         d.bresp = bad_b ? 2 : 0;
-        d.rvalid = reading && active.due <= cycle;
+        d.rvalid = !reads.empty() && reads.front().due <= cycle;
+        if (d.rvalid) std::copy_n(reads.front().data.begin(), 8, &d.rdata[0]);
         d.rlast = !missing_last;
         d.rresp = bad_r ? 2 : 0;
     }
@@ -97,7 +101,7 @@ struct Axi {
             peak = std::max<unsigned>(peak, replies.size()+1);
             if (peak > 8) throw std::runtime_error("write credit overflow");
         }
-        if (d.awvalid != aw || d.wvalid != w || d.arvalid != ar || d.rready != reading || d.arlen)
+        if (d.awvalid != aw || d.wvalid != w || d.arvalid != ar || d.rready != !reads.empty() || d.arlen)
             throw std::runtime_error("lost or extra AXI transaction");
         if ((aw && (d.awaddr != expected.front().addr || d.awlen+1u != count)) ||
             (ar && d.araddr != active.addr))
@@ -110,26 +114,31 @@ struct Axi {
         }
         if ((aw && !d.awready) || (w && !d.wready) || (ar && !d.arready)) ++bus_stalls;
         ar_during_write += ar && d.arready && (aw || w || !replies.empty());
-        w_during_read += w && d.wready && (ar || reading);
+        w_during_read += w && d.wready && (ar || !reads.empty());
         if (d.bvalid && d.bready) {
             if (!d.bresp) for (auto& beat : replies.front().beats) commit(beat);
             replies.pop_front();
         }
-        if (d.rvalid && d.rready && d.rlast) reading = false;
+        if (d.rvalid && d.rready && d.rlast) reads.pop_front();
         if (ar && d.arready) {
             ar = false;
-            reading = true;
+            if (!reads.empty()) {
+                check(reads.size() == 1 && is_z(active.addr) != is_z(reads.front().addr),
+                      "duplicate outstanding read owner");
+                ++paired;
+            }
             active.due = cycle+1+latency;
             bool tmu = active.addr >= bank;
             if (tmu) ++tex_reads;
             else ++dst_reads;
             for (unsigned i = 0; i < 8; ++i) {
-                if (tmu) d.rdata[i] = le32(&texture[active.addr-bank + i*4]);
+                if (tmu) active.data[i] = le32(&texture[active.addr-bank + i*4]);
                 else {
                     unsigned index = active.addr/2 + i*2;
-                    d.rdata[i] = fb[index] | (uint32_t(fb[index+1]) << 16);
+                    active.data[i] = fb[index] | (uint32_t(fb[index+1]) << 16);
                 }
             }
+            reads.push_back(active);
         }
         if (aw || w) {
             if (aw && w && d.awready != d.wready) {
@@ -163,7 +172,7 @@ struct Axi {
             (request.addr < bank && request.addr >= fb.size()*2))
             throw std::runtime_error("invalid memory request");
         if (request.read) {
-            if (request.mask != 0xffffffff || ar || reading) throw std::runtime_error("invalid read");
+            if (request.mask != 0xffffffff || ar || reads.size() >= 2) throw std::runtime_error("invalid read");
             auto conflict = [&](const auto& queue) {
                 for (const auto& b : queue)
                     if (b.addr == request.addr) throw std::runtime_error("read overtook write");
@@ -174,7 +183,9 @@ struct Axi {
             active = request;
             ar = true;
         } else {
-            if ((ar || reading) && active.addr == request.addr)
+            for (const auto& read : reads)
+                if (read.addr == request.addr) throw std::runtime_error("write overtook response");
+            if (ar && active.addr == request.addr)
                 throw std::runtime_error("write overtook read");
             (is_z(request.addr) ? depth : colour).push_back(request);
         }

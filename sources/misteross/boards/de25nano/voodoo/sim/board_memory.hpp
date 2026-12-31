@@ -56,16 +56,21 @@ struct Lpddr {
     bool aw = false, w = false;
     bool stop_aw = false, stop_ar = false, stop_r = false;
     bool bad_r = false, short_r = false, bad_b = false;
-    unsigned cycle = 0, seed = 0x3df12345, address = 0, remaining = 0, due = 0;
+    unsigned cycle = 0, seed = 0x3df12345;
+    struct Read {
+        unsigned address, remaining, due;
+        bool scanning;
+    };
+    std::deque<Read> reads;
     unsigned bursts = 0, rendered = 0, returned = 0, first = 0;
-    bool scanning = false, overlap = false, concurrent_reads = false;
+    bool overlap = false, concurrent_reads = false;
     std::vector<unsigned> surfaces;
     bool ar_held = false, aw_held = false, w_held = false;
     unsigned old_ar = 0, old_len = 0, old_aw = 0, old_mask = 0;
     std::array<uint32_t, 8> old_data{};
     Lpddr() { std::fill(bytes.begin() + (4 << 20), bytes.end(), 0xc9); }
 
-    bool idle() const { return !aw && pending.empty() && !remaining && writes.empty(); }
+    bool idle() const { return !aw && pending.empty() && reads.empty() && writes.empty(); }
 
     void drive(Dut& d) {
         seed = seed * 1664525u + 1013904223u;
@@ -74,17 +79,17 @@ struct Lpddr {
         d.fpga_ddr_arready = !stop_ar && (seed & 0x3000u);
         d.fpga_ddr_bvalid = !writes.empty() && writes.front().front().due <= cycle;
         d.fpga_ddr_bresp = bad_b ? 2 : 0;
-        d.fpga_ddr_rvalid = remaining && due <= cycle && !stop_r;
-        d.fpga_ddr_rlast = remaining == 1 || short_r;
+        d.fpga_ddr_rvalid = !reads.empty() && reads.front().due <= cycle && !stop_r;
+        d.fpga_ddr_rlast = !reads.empty() && (reads.front().remaining == 1 || short_r);
         d.fpga_ddr_rresp = bad_r ? 2 : 0;
         if (d.fpga_ddr_rvalid)
             for (unsigned i = 0; i < 8; ++i)
-                d.fpga_ddr_rdata[i] = le32(&bytes[address + i*4]);
+                d.fpga_ddr_rdata[i] = le32(&bytes[reads.front().address + i*4]);
     }
 
     void sample(const Dut& d) {
         ++cycle;
-        if (remaining && scanning && (aw || w || !writes.empty())) overlap = true;
+        if (!reads.empty() && reads.front().scanning && (aw || w || !writes.empty())) overlap = true;
         if (aw_held) check(d.fpga_ddr_awvalid && d.fpga_ddr_awaddr == old_aw &&
                            d.fpga_ddr_awlen == old_awlen, "dropped AW");
         if (ar_held) check(d.fpga_ddr_arvalid && d.fpga_ddr_araddr == old_ar &&
@@ -115,8 +120,8 @@ struct Lpddr {
             check(!aw && old_awlen < 8 && !(old_aw & 31) &&
                   (old_aw & 4095) + 32*(old_awlen+1) <= 4096 && old_aw < bytes.size(),
                   "invalid or overlapping AW");
-            if (remaining && !scanning)
-                check(address < old_aw || address >= old_aw + 32*(old_awlen+1), "AW overtook read");
+            for (const auto& r : reads) if (!r.scanning)
+                check(r.address < old_aw || r.address >= old_aw + 32*(old_awlen+1), "AW overtook read");
             write_base = old_aw;
             write_count = old_awlen+1;
             aw = true;
@@ -138,10 +143,16 @@ struct Lpddr {
             check(writes.size() <= 8, "too many outstanding writes");
         }
         if (d.fpga_ddr_arvalid && d.fpga_ddr_arready) {
-            check(!remaining && (old_len == 7 || old_len == 0) && !(old_ar & 31) &&
+            check(reads.size() < 3 && (old_len == 7 || old_len == 0) && !(old_ar & 31) &&
                   (old_ar & 4095) + 32*(old_len+1) <= 4096 && old_ar < bytes.size(),
                   "invalid AR or read overtook a write");
-            scanning = old_len == 7;
+            bool scanning = old_len == 7;
+            for (const auto& r : reads) {
+                if (scanning) check(!r.scanning, "two scan bursts");
+                else if (!r.scanning)
+                    check((r.address >= 4*640*480 && r.address < (4<<20)) !=
+                          (old_ar >= 4*640*480 && old_ar < (4<<20)), "two reads for one client");
+            }
             if (!scanning) {
                 check(!aw || old_ar < write_base || old_ar >= write_base + 32*write_count,
                       "read conflicts with pending AW");
@@ -158,16 +169,18 @@ struct Lpddr {
                       "wrong display surface or row address");
                 ++bursts;
             }
-            address = old_ar;
-            remaining = old_len + 1;
-            due = cycle + 3 + (seed >> 27);
+            reads.push_back({old_ar, old_len+1, cycle + 3 + (seed >> 27), scanning});
         }
         if (d.fpga_ddr_rvalid && d.fpga_ddr_rready) {
-            check(remaining, "unexpected read response");
+            check(!reads.empty(), "unexpected read response");
             ++returned;
-            remaining = d.fpga_ddr_rlast ? 0 : remaining-1;
-            address += 32;
-            due = cycle + (seed >> 30);
+            auto& r = reads.front();
+            if (d.fpga_ddr_rlast) reads.pop_front();
+            else {
+                --r.remaining;
+                r.address += 32;
+                r.due = cycle + (seed >> 30);
+            }
         }
     }
 };

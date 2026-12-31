@@ -99,25 +99,33 @@ module fes_sst1_managed #(
     logic card_arvalid, card_rready, scan_arvalid, scan_rready;
     logic [29:0] card_araddr, scan_araddr;
     logic [7:0] card_arlen;
-    // Both clients have at most one read outstanding. Reserve the port
-    // on presentation (even under AR stalls) until the last response.
-    // The display gets first choice between bursts. AW/W/B remain independent.
-    logic locked, scan_owner;
-    wire reading = locked ? scan_owner : scan_arvalid;
+    // Priority applies at AR only. Preserve an offered card address
+    // across stalls. At most two card reads and one display burst can
+    // be in flight, with responses in AR order on the shared AXI ID.
+    logic card_stalled;
+    logic [3:0] display_owner;
+    logic [1:0] put, get;
+    wire reading = scan_arvalid && !card_stalled;
+    wire returning_scan = display_owner[get];
     always_ff @(posedge clk) begin
         if (reset) begin
-            locked <= 0;
-            scan_owner <= 0;
-        end else if (!locked && arvalid) begin
-            locked <= 1;
-            scan_owner <= scan_arvalid;
-        end else if (rready && rvalid && rlast) locked <= 0;
+            card_stalled <= 0;
+            put <= 0;
+            get <= 0;
+        end else begin
+            card_stalled <= !reading && card_arvalid && !arready;
+            if (arvalid && arready) begin
+                display_owner[put] <= reading;
+                put <= put + 1'b1;
+            end
+            if (rready && rvalid && rlast) get <= get + 1'b1;
+        end
     end
     assign scan_conflict = reading && card_arvalid;
     assign arvalid = reading ? scan_arvalid : card_arvalid;
     assign araddr = reading ? scan_araddr : card_araddr;
     assign arlen = reading ? 8'd7 : card_arlen;
-    assign rready = reading ? scan_rready : card_rready;
+    assign rready = put != get && (returning_scan ? scan_rready : card_rready);
 
     // VS rising is after the last visible row. Skip complete frames for
     // front writes. VS falling launches the next scanout only if released.
@@ -138,14 +146,14 @@ module fes_sst1_managed #(
         .awaddr, .awlen, .awvalid, .wvalid, .wlast, .bready, .wdata, .wstrb,
         .awready, .wready, .bvalid, .bresp,
         .araddr(card_araddr), .arlen(card_arlen), .arvalid(card_arvalid), .rready(card_rready),
-        .arready(!reading && arready), .rvalid(!reading && rvalid), .rlast, .rresp, .rdata
+        .arready(!reading && arready), .rvalid(put != get && !returning_scan && rvalid), .rlast, .rresp, .rdata
     );
     fes_sst1_scanout #(.WINDOW(WINDOW)) display (
         .clk, .reset, .enable(done && !paused), .front(status[10]), .failed,
         .pixel_clk, .pixel_reset_n, .pixel_hs, .pixel_vs, .vblank, .de, .rgb, .underflow,
         .idle(scan_idle), .fault(scan_fault),
         .arvalid(scan_arvalid), .araddr(scan_araddr), .arready(reading && arready),
-        .rvalid(reading && rvalid), .rlast, .rresp, .rready(scan_rready), .rdata,
+        .rvalid(put != get && returning_scan && rvalid), .rlast, .rresp, .rready(scan_rready), .rdata,
         .line_we, .line_y, .line_beat, .line_data, .frame_done
     );
 endmodule
