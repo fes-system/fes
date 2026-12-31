@@ -493,6 +493,10 @@ swap are outside the timed interval. The timer checks the cycle sum,
 record count, swap count and final receipt in all modes. Verify a raw
 capture separately. At 470/9 MHz, consecutive 60 Hz retraces are about
 870,370 machine clocks apart. Check every interval for missed retraces.
+The DMA report's `dma_work` gives the first one-based peak frame, its
+cycles and milliseconds, and the number of frames taking at least 16 ms.
+This subtracts only retrace wait. FIFO starvation counts against the
+budget. The strict limit at this clock is 835,555 cycles.
 A mean calculated after subtracting idle counters cannot prove cadence.
 
 For DMA on either OS, send ASCII `FES3`, one little-endian uint32 record
@@ -579,7 +583,7 @@ to a new private file. Never publish traces or game media.
    establish boot or gameplay with the FPGA as the only card.
 
    The Linux and FesOS receivers pin the managed development image built
-   from `2c3e583fc`. It supports paired writes and burst DMA. Both receivers
+   from `36f3b5afb`. It supports paired writes and burst DMA. Both receivers
    require bit 6 before sending protected colour batches and bit 7 before
    depth writes. Front triangles also require bit 8. Update the package
    and build identities only after a new managed build passes timing

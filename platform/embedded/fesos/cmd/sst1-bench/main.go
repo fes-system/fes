@@ -30,21 +30,47 @@ type bank [sst1.CounterCount]uint32
 
 func delta(start, end bank) (map[string]uint32, error) {
 	values := make(map[string]uint32, len(names))
-	var sum uint32
+	var sum uint64
 	for i, name := range names {
 		v := end[i] - start[i]
 		values[name] = v
 		if i >= 1 && i <= 13 {
-			sum += v
+			sum += uint64(v)
 		}
 	}
-	if sum != values["cycles"] || sum == 0 {
+	if sum != uint64(values["cycles"]) || sum == 0 {
 		return nil, fmt.Errorf("invalid cycle partition")
 	}
 	return values, nil
 }
 
 const defaultFrames = 40
+
+type workSummary struct {
+	PeakFrame   int     `json:"peak_frame"`
+	PeakCycles  uint32  `json:"peak_cycles"`
+	PeakMS      float64 `json:"peak_ms"`
+	AtLeast16MS int     `json:"at_least_16_ms"`
+}
+
+// DMA snapshots bracket commits. Keep FIFO starvation and all memory
+// stalls in the budget. Only the wait for the requested retrace is idle.
+func dmaWork(samples []map[string]uint32) workSummary {
+	const clocksPerNineMS = 470000
+	var result workSummary
+	for i, s := range samples {
+		cycles := s["cycles"] - s["retrace"]
+		if i == 0 || cycles > result.PeakCycles {
+			result.PeakFrame = i + 1
+			result.PeakCycles = cycles
+		}
+		if uint64(cycles)*9 >= 16*clocksPerNineMS {
+			result.AtLeast16MS++
+		}
+	}
+	result.PeakMS = float64(result.PeakCycles) * 9 / clocksPerNineMS
+	return result
+}
 
 func split(data []byte, frames int) ([]int, error) {
 	if len(data)%12 != 0 {
@@ -233,10 +259,14 @@ func run(args []string) error {
 	if receipt != strconv.Itoa(len(data)/12)+"\n" {
 		return fmt.Errorf("wrong receipt")
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{
+	report := map[string]any{
 		"writes": len(data) / 12, "steady_writes": totals["records"], "steady_frames": frames,
 		"dma": dma, "steady_s": elapsed.Seconds(), "totals": totals, "samples": samples,
-	})
+	}
+	if dma {
+		report["dma_work"] = dmaWork(samples)
+	}
+	return json.NewEncoder(os.Stdout).Encode(report)
 }
 
 func main() {

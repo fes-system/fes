@@ -23,6 +23,24 @@ func TestDelta(t *testing.T) {
 	if _, err := delta(a, b); err == nil {
 		t.Fatal("overcount accepted")
 	}
+	b[2] = ^uint32(0)
+	b[3] = 1
+	if _, err := delta(a, b); err == nil {
+		t.Fatal("overflowing partition accepted")
+	}
+}
+
+func TestDMAWork(t *testing.T) {
+	// At 470/9 MHz the 16 ms boundary lies between 835555 and 835556.
+	got := dmaWork([]map[string]uint32{
+		{"cycles": 870371, "retrace": 34816},
+		{"cycles": 870370, "retrace": 34814, "empty": 1},
+		{"cycles": 870371, "retrace": 34815},
+	})
+	if got.PeakFrame != 2 || got.PeakCycles != 835556 || got.AtLeast16MS != 2 ||
+		got.PeakMS <= 16 || got.PeakMS >= 16.00001 {
+		t.Fatal(got)
+	}
 }
 
 func TestSplit(t *testing.T) {
