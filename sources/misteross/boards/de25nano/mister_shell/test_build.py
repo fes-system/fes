@@ -1646,6 +1646,12 @@ proc set_multicycle_path {args} {puts $args}
             fractional_reconf = build.port_spec(nes_root, "mister.nes-shaped")
 
         has_verilator = shutil.which("verilator") is not None
+        # The power-up value of locked_sync is required and asserted below.
+        # Use the same feature probe as shell simulation for Verilator versions
+        # that diagnose procedural updates of registers with initial values.
+        init_flags = []
+        if has_verilator and "PROCASSINIT" in load("sim").optional_waivers():
+            init_flags.append("-Wno-PROCASSINIT")
         stubs = (
             "module fes_mister_core_pll_hvio(\n"
             "  input wire refclk, input wire rst, output wire locked,\n"
@@ -1689,7 +1695,7 @@ proc set_multicycle_path {args} {puts $args}
                         lint = subprocess.run(
                             ["verilator", "--lint-only", "-Wall", "-Wno-DECLFILENAME", "-Wno-SYNCASYNCNET",
                              "-Wno-PINCONNECTEMPTY", "-Wno-PINMISSING", "-Wno-UNUSEDSIGNAL",
-                             "--top-module", "fes_mister_core_pll", *rtl_args],
+                             *init_flags, "--top-module", "fes_mister_core_pll", *rtl_args],
                             capture_output=True, text=True,
                         )
                         self.assertEqual(lint.returncode, 0, lint.stderr)
