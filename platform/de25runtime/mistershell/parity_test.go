@@ -457,3 +457,64 @@ func TestLoadN64(t *testing.T) {
 		t.Fatalf("ConfigureOptions cleared N64 PAL bit: statusWords[4]=%#x", d.statusWords[4])
 	}
 }
+
+func TestLoadPceDisc(t *testing.T) {
+	clock := newFakeClock()
+	narrowIO := newFakeShellIO("PCE;;F0,PCE;S0,ISO;", false)
+	narrow, err := Open(context.Background(), narrowIO, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(narrow): %v", err)
+	}
+	media := make([]byte, PceCdDiscOffset+PceCdSectorBytes*2)
+	copy(media[:len(PceCdHeader)], PceCdHeader)
+	disc, err := NewPceCd(media)
+	if err != nil {
+		t.Fatalf("NewPceCd: %v", err)
+	}
+	if err := narrow.LoadPceDisc(context.Background(), media[:PceCdDiscOffset], disc); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for non-WIDE PCE port, got %v", err)
+	}
+
+	wrongIO := newFakeShellIO("NES;;F0,NES;", true)
+	wrong, err := Open(context.Background(), wrongIO, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(wrong): %v", err)
+	}
+	if err := wrong.LoadPceDisc(context.Background(), media[:PceCdDiscOffset], disc); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for non-PCE core, got %v", err)
+	}
+
+	io := newFakeShellIO("PCE;;F0,PCE;S0,ISO;", true)
+	d, err := Open(context.Background(), io, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(wide): %v", err)
+	}
+	if err := d.LoadPceDisc(context.Background(), []byte("short"), disc); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for short BIOS, got %v", err)
+	}
+	if err := d.LoadPceDisc(context.Background(), media[:PceCdDiscOffset], disc); err != nil {
+		t.Fatalf("LoadPceDisc: %v", err)
+	}
+	if !d.HasActiveDisc() {
+		t.Fatal("expected HasActiveDisc() == true after LoadPceDisc")
+	}
+	d.StopDisc()
+	if d.HasActiveDisc() {
+		t.Fatal("expected HasActiveDisc() == false after StopDisc")
+	}
+	// Verify System Card sent to slot 0 and SD slot 0 mounted read-only.
+	var sawSlot0, sawMount bool
+	for _, cmd := range io.fileCmds {
+		if len(cmd) == 2 && cmd[0] == 0x55 && cmd[1] == 0 {
+			sawSlot0 = true
+		}
+	}
+	for _, cmd := range io.userCmds {
+		if len(cmd) >= 2 && cmd[0]&0xff == 0x1c {
+			sawMount = true
+		}
+	}
+	if !sawSlot0 || !sawMount {
+		t.Fatalf("sawSlot0=%v sawMount=%v", sawSlot0, sawMount)
+	}
+}

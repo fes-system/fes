@@ -936,6 +936,10 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if binding.Stream && coreID == protocol.MisterN64Core {
 		return t.loadStreamedN64(ctx, size, r, binding)
 	}
+	if binding.Stream && coreID == protocol.MisterFesPCECore &&
+		(binding.Extension == "pcd" || binding.Extension == "iso" || binding.Staged || size > maxDevAtapiCdRAMBytes) {
+		return t.loadStreamedPceCdDisc(ctx, size, r, binding)
+	}
 	if binding.Stream && coreID == protocol.MisterMegaCDCore {
 		if binding.Extension == "32x" {
 			return t.loadStreamed32XCartridge(ctx, size, r, binding)
@@ -1078,6 +1082,62 @@ func (t controllableProgramTarget) loadStreamedOpticalDisc(ctx context.Context, 
 			return t.service.loadMisterPsxDisc(ctx, t.backend.session, bios, disc, binding, cleanup)
 		}
 		return t.service.loadMisterMegaCdDisc(ctx, t.backend.session, bios, disc, binding, cleanup)
+	}); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+		}
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) loadStreamedPceCdDisc(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	if binding.GameID == "" || binding.BaseMediaID == "" {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "PC Engine CD launch requires a bound library game", Phase: "request"}
+	}
+	store, unlock, storeErr := t.lockLibraryStore()
+	if storeErr != nil {
+		return t.Status(), storeErr
+	}
+	var ra io.ReaderAt
+	var closer io.Closer
+	var err error
+	if binding.Staged {
+		ra, closer, err = store.OpenStagedDiscImage(ctx, binding.BaseMediaID, size)
+	} else {
+		ra, closer, err = store.StageTempDiscStream(ctx, size, r)
+	}
+	unlock()
+	if err != nil {
+		if binding.Staged {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "game disc is not staged on the kit", Phase: "admission"}
+		}
+		return t.Status(), apiErrorFromStore(err, protocol.DiskImageStorageFullMessage)
+	}
+	bios, disc, err := mistershell.OpenPceCdRaw(ctx, ra, closer, size, binding.BaseMediaID)
+	if err != nil {
+		if binding.Staged && errors.Is(err, computer.ErrArgument) {
+			if st, unl, sErr := t.lockLibraryStore(); sErr == nil {
+				_ = st.RemoveStagedDiskImage(ctx, binding.BaseMediaID)
+				unl()
+			}
+		}
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+	}
+	cleanup := func() { _ = disc.Close() }
+	if err := t.backend.lockOperation(ctx); err != nil {
+		cleanup()
+		return t.Status(), apiBusyOrLockError(err)
+	}
+	defer t.backend.unlockAndPublish()
+
+	st := t.Status()
+	if !binding.Matches(st) {
+		cleanup()
+		return st, protocol.DevelopmentMediaIdentityError()
+	}
+	if err := t.backend.withInputPaused(ctx, func() error {
+		return t.service.loadMisterPceCdDisc(ctx, t.backend.session, bios, disc, binding, cleanup)
 	}); err != nil {
 		if errors.Is(err, computer.ErrArgument) {
 			return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}

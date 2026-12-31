@@ -186,6 +186,14 @@ func OpenPceCdRaw(
 	}, nil
 }
 
+// Size returns the cooked logical disc byte length advertised via SD mount.
+func (p *PceCd) Size() uint64 {
+	if p == nil {
+		return 0
+	}
+	return uint64(p.sectors) * PceCdSectorBytes
+}
+
 // Close releases any underlying raw CD file handle.
 func (p *PceCd) Close() error {
 	if p == nil || p.raw == nil {
@@ -558,6 +566,11 @@ func (p *PceCd) Poll(ctx context.Context, d *Driver, nowMs uint64, deadline time
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return p.pollLocked(ctx, d, nowMs, deadline)
+}
+
+// pollLocked expects d.mu to be held by the caller.
+func (p *PceCd) pollLocked(ctx context.Context, d *Driver, nowMs uint64, deadline time.Time) error {
 	response, err := d.exchange(ctx, targetUserIO, []uint16{pceCdReadRequest, 0, 0, 0, 0, 0, 0, 0}, deadline)
 	if err != nil {
 		return err
