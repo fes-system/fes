@@ -28,7 +28,7 @@ module fes_ia32_float (
     result_t response;
     // A dependent operation can consume a rounded result on its write
     // edge. Compare physical slots because FXCH may have renamed ST(i).
-    wire returning = returned && !response.slot[3];
+    wire returning = returned;
     wire forward_head = returning && response.slot[2:0] == head;
     wire forward_other = returning && response.slot[2:0] == other;
     wire [79:0] first = forward_head ? response.value : registers[head];
@@ -104,7 +104,7 @@ module fes_ia32_float (
     endfunction
 
     logic req_valid, req_ready, raw_valid;
-    logic [3:0] tag;
+    logic [2:0] tag;
     logic [2:0] operation;
     logic [79:0] left, right;
     logic [1:0] precision_mode, round_mode;
@@ -112,11 +112,21 @@ module fes_ia32_float (
     fes_x87_core #(.SHORT_NORMALIZE(1),.NORMAL_BYPASS(1)) arithmetic (
         .clk,.reset,.flush(1'b0),.req_valid,.ext_ready(1'b1),.req_ready,
         .req_op(operation),.req_a(left),.req_b(right),.req_pc(precision_mode),
-        .req_rc(round_mode),.req_slot(tag),.raw_valid,.raw
+        .req_rc(round_mode),.req_slot({1'b0,tag}),.raw_valid,.raw
     );
     fes_x87_round rounding (
         .clk,.reset,.flush(1'b0),.in_valid(raw_valid),.raw,.out_valid(returned),.res(response)
     );
+
+    // FCOM(P) only produces condition bits. Use the same registered
+    // operands as the arithmetic port, including its forwarding and
+    // scoreboard, but do not wait for a rounded arithmetic result.
+    wire unordered = is_nan(left) || is_nan(right) ||
+                     is_unsupported(left) || is_unsupported(right);
+    wire equal = left == right || (is_zero(left) && is_zero(right));
+    wire less = left[79] != right[79] ? left[79] : (left[78:0] < right[78:0]) ^ left[79];
+    wire [5:0] compare_flags = {4'd0,!unordered && (is_denormal(left) || is_denormal(right)),
+                                unordered};
 
     wire arithmetic_op = op.op == F_ADD || op.op == F_SUB || op.op == F_MUL ||
                          op.op == F_DIV || op.op == F_CMP;
@@ -163,29 +173,26 @@ module fes_ia32_float (
             control <= initial_control;
             for (int i=0; i<8; i++) names[i] <= i[2:0];
         end else begin
+            if (returned || comparing)
+                exceptions <= exceptions | (returned ? response.flags : 6'd0) |
+                              (comparing ? compare_flags : 6'd0);
+            comparing <= issue && compare;
+            if (comparing) flags <= unordered ? 3'b111 : equal ? 3'b100 : {2'b0,less};
             if (returned) begin
-                exceptions <= exceptions | response.flags;
-                if (response.slot[3]) begin
-                    flags <= response.cc;
-                    comparing <= 0;
-                end else begin
-                    registers[response.slot[2:0]] <= response.value;
-                    pending[response.slot[2:0]] <= 0;
-                end
+                registers[response.slot[2:0]] <= response.value;
+                pending[response.slot[2:0]] <= 0;
             end
             if (req_ready) req_valid <= 0;
             if (issue) begin
-                req_valid <= 1;
+                req_valid <= !compare;
                 case (op.op)
                     F_ADD: operation <= OP_ADD;
                     F_SUB: operation <= OP_SUB;
                     F_MUL: operation <= OP_MUL;
-                    F_DIV: operation <= OP_DIV;
-                    default: operation <= OP_CMP;
+                    default: operation <= OP_DIV;
                 endcase
-                tag <= {compare,dest};
-                if (compare) comparing <= 1;
-                else pending[dest] <= 1;
+                tag <= dest;
+                if (!compare) pending[dest] <= 1;
                 left <= op.reverse && !compare ? source : first;
                 right <= op.reverse && !compare ? first : source;
                 precision_mode <= control[9:8];
@@ -225,8 +232,7 @@ module fes_ia32_float (
     end
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset && !init && returned) begin
-        if (response.slot[3]) begin assert (comparing); end
-        else assert (pending[response.slot[2:0]]);
+        assert (!response.slot[3] && pending[response.slot[2:0]]);
     end
     // synthesis translate_on
 endmodule

@@ -467,8 +467,11 @@ No instruction stream, branch trace or future draws go into the checkpoint.
 The diagnostic accepts flat, unpaged code, data and stack segments with a
 shared data selector, forward string operations and an empty x87 stack at
 entry. The [decoder](ia32/fes_ia32_decode.sv) implements the integer,
-string and x87 subset used by the measured loop. It reuses the P5 divider
-and the shared x87 arithmetic. [One DPMI service](ia32/fes_ia32_cd.sv)
+string and x87 subset used by the measured loops. Its [integer divider](ia32/fes_ia32_divide.sv)
+skips zero high bytes of the quotient and resolves two bits per clock.
+Comparisons update the x87 condition bits from the registered operands.
+Arithmetic uses the shared x87 execution and rounding pipelines.
+[One DPMI service](ia32/fes_ia32_cd.sv)
 handles MSCDEX IOCTL status queries for a stationary data disc. A polled
 timer word replaces the timer interrupt. Input state comes from the
 checkpoint. BIOS, DOS startup, VGA, live keyboard interrupts, audio and

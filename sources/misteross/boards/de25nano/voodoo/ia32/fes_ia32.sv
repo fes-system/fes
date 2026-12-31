@@ -104,8 +104,8 @@ module fes_ia32 (
     logic signed [63:0] product;
     logic div_start, div_done, div_bad, div_busy;
     logic [31:0] quotient, remainder;
-    pcp5_divide divide (
-        .clk,.reset,.start(div_start),.signed_op(u.op == IDIV),.width(2'd2),
+    fes_ia32_divide divide (
+        .clk,.reset,.start(div_start),.signed_op(u.op == IDIV),
         .dividend({edx,eax}),.divisor(right),.busy(div_busy),.done(div_done),
         .fault(div_bad),.quotient,.remainder
     );

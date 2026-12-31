@@ -195,6 +195,35 @@ _start:
     seto bh
     mov [bar+160], ebx
     mov [bar+164], eax
+    /* Equal signed zeroes, negative order, greater and unordered. */
+    fldz
+    fldz
+    fchs
+    fcompp
+    fnstsw ax
+    and eax, 0x4500
+    mov [bar+168], eax
+    fld1
+    fchs
+    fld1
+    fadd st, st(0)
+    fchs
+    fcompp
+    fnstsw ax
+    and eax, 0x4500
+    mov [bar+172], eax
+    fldz
+    fld1
+    fcompp
+    fnstsw ax
+    and eax, 0x4500
+    mov [bar+176], eax
+    mov dword ptr [0x2aa0], 0x7fc00000
+    fld1
+    fcomp dword ptr [0x2aa0]
+    fnstsw ax
+    and eax, 0x4501
+    mov [bar+180], eax
     mov dword ptr [bar+0x128], 1
     ud2
 divide:

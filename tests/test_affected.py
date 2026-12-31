@@ -945,11 +945,12 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             with self.subTest(path=path):
                 self.assertEqual(set(graph([i386 + path])['cores']), cores)
 
-    def test_voodoo_uses_only_p5_divider(self):
-        prefix = 'sources/misteross/cores/fes-pcp5/rtl/'
-        self.assertEqual(set(graph([prefix+'pcp5_divide.sv'])['cores']), {'pcp5', 'de25-voodoo'})
-        self.assertEqual(plan([prefix+'pcp5_divide.sv'])['cores'], ['pcp5'])
-        self.assertEqual(set(graph([prefix+'pcp5_exec.sv'])['cores']), {'pcp5'})
+    def test_voodoo_and_p5_have_independent_integer_dividers(self):
+        prefix = 'sources/misteross/'
+        for path, core in (('cores/fes-pcp5/rtl/pcp5_divide.sv', 'pcp5'),
+                           ('boards/de25nano/voodoo/ia32/fes_ia32_divide.sv', 'de25-voodoo')):
+            with self.subTest(path=path):
+                self.assertEqual(set(graph([prefix+path])['cores']), {core})
 
     def test_i386_rtl_selects_pc386_consumer(self):
         for path in ('fes_i386_qalign.sv', 'fes_i386_cpu.sv', 'new_cpu_unit.sv'):

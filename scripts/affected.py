@@ -754,8 +754,6 @@ def fpga_cores(path):
     if parts[:3] == ('cores', 'fes-common', 'rtl') and parts[3:4] in {('sh4',), ('holly',)}:
         return ('sh4',), 'Dreamcast SH-4 and Holly simulation'
     if len(parts) >= 3 and parts[0] == 'cores':
-        if parts[1:] == ('fes-pcp5', 'rtl', 'pcp5_divide.sv'):
-            return ('pcp5', 'de25-voodoo'), 'P5 and DE25 SST-1 integer division'
         if parts[1:4] == ('fes-common', 'rtl', 'i386'):
             if parts[4:] in (('fes_i386_pkg.sv',), ('fes_i386_tlb.sv',)):
                 return ('pc386', 'pcp5'), 'i386 bus and paging inputs used by both AT machines'

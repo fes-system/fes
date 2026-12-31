@@ -21,7 +21,7 @@ static void check(bool ok, const char* message) {
 }
 
 static void test(const Bytes& code, Word fault, const std::vector<Write>& expected = {},
-                 Word flags = 0x202) {
+                 Word flags = 0x202, bool check_replacements = false) {
     constexpr Word entry = 0x10001e;
     std::vector<Word> ram(1u << 23);
     check(!code.empty() && code.size() < 65536, "bad fixture");
@@ -61,7 +61,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
                 std::fprintf(stderr, "pc=%08x fault %u, %zu posts\n", u.pc, u.fault, posts);
             check(u.fault == fault && posts == expected.size(), "wrong trap or missing writes");
             if (fault == 8) check(u.debug_regs[4] == 0x17fffc, "retired a faulting segment pop");
-            if (!expected.empty()) {
+            if (check_replacements) {
                 check(evictions >= 7, "missed split writeback");
                 check(replacements == std::vector<Word>{0xaea0, 0x2aa0, 0x122a0}, "wrong LRU victims");
             }
@@ -116,6 +116,51 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
     throw std::runtime_error("instruction timeout");
 }
 
+// Generate dividends with known quotient and remainder. Exercise all
+// leading-zero cases and signs, including negative remainders.
+static void divisions() {
+    Bytes code;
+    std::vector<Write> output;
+    auto word = [&](Word x) {
+        for (int i = 0; i < 32; i += 8) code.push_back(uint8_t(x >> i));
+    };
+    auto emit = [&](uint64_t n, Word d, bool sign) {
+        code.push_back(0xb8); word(Word(n));
+        code.push_back(0xba); word(Word(n >> 32));
+        code.push_back(0xb9); word(d);
+        code.push_back(0xf7); code.push_back(sign ? 0xf9 : 0xf1);
+    };
+    auto check_pair = [&](Word q, Word d, Word r, bool sign, bool neg_n, bool neg_d) {
+        uint64_t n = uint64_t(q) * d + r;
+        emit(neg_n ? -n : n, neg_d ? -d : d, sign);
+        code.push_back(0xa3); word(0xd0000004);
+        code.push_back(0x89); code.push_back(0x15); word(0xd0000008);
+        output.emplace_back(4, neg_n != neg_d ? -q : q);
+        output.emplace_back(8, neg_n ? -r : r);
+    };
+    for (Word q : {0u, 1u, 0xffu, 0x100u, 0xffffu, 0x10000u, 0xffffffu,
+                   0x1000000u, 0x7fffffffu, 0x80000000u, 0xffffffffu}) {
+        for (Word d : {1u, 3u, 257u, 0x70001234u, 0x80000000u, 0xffffffffu}) {
+            check_pair(q, d, d - 1, false, false, false);
+            for (int signs = 0; signs < 4; ++signs) {
+                bool neg_n = signs & 1, neg_d = signs & 2;
+                if (d > 0x7fffffffu + neg_d || q > 0x7fffffffu + (neg_n != neg_d)) continue;
+                check_pair(q, d, d / 2, true, neg_n, neg_d);
+            }
+        }
+    }
+    code.insert(code.end(), {0x0f, 0x0b});
+    test(code, 2, output);
+    for (uint64_t n : {0x80000000ull, 0xffffffff7fffffffull, 0x8000000000000000ull}) {
+        code.clear();
+        emit(n, 1, true);
+        test(code, 5);
+    }
+    code.clear();
+    emit(0x300000000ull, 3, false);
+    test(code, 5);
+}
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     check(argc == 2, "missing test program");
@@ -130,8 +175,10 @@ int main(int argc, char** argv) {
         {108, 1}, {112, 0x100}, {116, 0x8000ef78}, {120, 0xc0000000},
         {124, 0x40000000}, {128, 0x80000000}, {132, 0x1234ff82}, {136, 0xdeadffff},
         {140, 0}, {144, 0xffffffff}, {148, 0xabcdc000}, {152, 0xabcd0001},
-        {156, 0x101}, {160, 0x101}, {164, 0xabcd0000}, {0x128, 1}
-    });
+        {156, 0x101}, {160, 0x101}, {164, 0xabcd0000},
+        {168, 0x4000}, {172, 0x100}, {176, 0}, {180, 0x4501}, {0x128, 1}
+    }, 0x202, true);
+    divisions();
     test({0x90}, 1);                                // fall off executable region
     test({0xb8,0x01}, 2);                          // truncated imm32
     test({0xe9,0xfb,0xff,0xff,0x01}, 1);          // jump to entry + 32 MiB cannot alias a hit

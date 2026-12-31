@@ -19,9 +19,10 @@ foreach file {fes_sdram.v fes_sdram_de25.v fes_de25_computer_transport.v fes_gp_
     add_fileset_file $file VERILOG PATH $file
 }
 foreach file {fes_core_mailbox.v fes_de25_min_session_display.v fes_menu_control.v
-    fes_x87_pkg.sv fes_x87_fast.sv fes_x87_slow.sv fes_x87_core.sv fes_x87_round.sv pcp5_divide.sv
+    fes_x87_pkg.sv fes_x87_fast.sv fes_x87_slow.sv fes_x87_core.sv fes_x87_round.sv
     fes_ia32_pkg.sv fes_ia32_decode.sv fes_ia32_fetch.sv fes_ia32_cache.sv fes_ia32_alu.sv
-    fes_ia32_float.sv fes_ia32_cd.sv fes_ia32.sv fes_ia32_fifo.sv fes_ia32_link.sv fes_ia32_host.sv
+    fes_ia32_divide.sv fes_ia32_float.sv fes_ia32_cd.sv fes_ia32.sv
+    fes_ia32_fifo.sv fes_ia32_link.sv fes_ia32_host.sv
     fes_sst1_pkg.sv fes_sst1_fifo.sv fes_sst1_plane.sv fes_sst1_spans.sv fes_sst1_slice.sv fes_sst1_p8.sv fes_sst1_texture.sv
     fes_sst1_raster.sv fes_sst1.sv fes_sst1_de25.sv fes_sst1_sequencer.sv
     fes_sst1_cartridge.sv fes_sst1_dma.sv fes_sst1_stream.sv fes_sst1_scanout.sv fes_sst1_managed.sv fes_sst1_sdram.sv} {
