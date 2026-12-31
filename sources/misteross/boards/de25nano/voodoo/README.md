@@ -7,8 +7,9 @@ This lets a testbench, the HPS feeder or a guest PCI bridge use the same
 hardware interface. A [single-shot ROM player](fes_sst1_player.sv) can drive
 the FIFO entirely in hardware. The [managed machine](fes_de25_voodoo.sv)
 uses that sequencer, LPDDR4 B for the FBI, onboard SDRAM for the TMU,
-raw frame capture and HDMI. Neither
-path needs a guest CPU or a Glide implementation.
+raw frame capture and HDMI. Its [IA-32 application mode](#ia-32-application-mode)
+also runs guest instructions on the FPGA. The sequencer and external
+feed remain usable independently of the CPU.
 
 The RTL and the test renderer here are original FES code. Register semantics
 come from the [Voodoo Graphics specification, revision 1.60](https://vgamuseum.info/images/doc/3dfx/voodoo_graphics.pdf)
@@ -395,15 +396,15 @@ loaded package and build. Never probe an unknown FPGA configuration.
 |---|---|---|
 | 0 | Read | Identity `0x31545353` |
 | 4 | Read | Free record count, 0 to 2048. In DMA mode, latest snapshot swap number, initially zero |
-| 8 | Read | Start snapshot readout (freeze on request in paired mode) and return `0x31504617` |
-| 12 | Read | Pop one 32-bit word from the frozen snapshot, zero after word 23 |
+| 8 | Read | Start snapshot readout (freeze on request in paired mode). Return `0x31504617` or `0x32504623` in application mode |
+| 12 | Read | Pop one 32-bit word from the frozen snapshot, zero after 23 words or 35 in application mode |
 | 8 | Write | Stage an aligned 24-bit BAR byte offset |
 | 12 | Write | Commit its 32-bit data |
 | 16 | Write | Write 1 after the first complete batch to begin draining |
 | 16 | Read | Bits 0 to 5 are ready, running, partial pair, fault, busy, front index. Bit 6 advertises front-write interlocking and packed RGB565 writes. Bit 7 advertises packed depth writes. Bit 8 permits interlocked front triangles. Bit 9 indicates DMA can start. Bit 10 indicates DMA mode |
-| 20 | Write | Launch once with 1 to 8,388,608 records on a fresh DMA-capable session |
-| 20 | Read | Records accepted since reset, modulo 2³² |
-| 24 | Read | Records delivered to the card FIFO, modulo 2³² |
+| 20 | Write | Launch once with 1 to 8,388,608 records on a fresh DMA-capable session. Bit 31 selects an application with 1 to 4,194,288 setup records |
+| 20 | Read | Records accepted since reset, modulo 2³². On CPU trap, reason code |
+| 24 | Read | Records delivered to the card FIFO, modulo 2³². On CPU trap, EIP |
 | 28 | Read | Card status |
 
 Use the [C++ producer](stream.hpp) or the
@@ -454,6 +455,96 @@ offset 4 before and after the bank and require both values and counter
 22 to match the expected swap number. In DMA mode counter 21 counts
 records consumed by the card through that swap so prefetched commands
 belong to the following frame. Sampling never pauses the card.
+
+### IA-32 application mode
+
+The [processor](ia32/fes_ia32.sv) resumes a running 32-bit protected-mode
+application. After the last setup swap the FPGA fetches instructions and
+data from the guest's own RAM. Branches, integer and x87 operations, timer
+polls, BAR reads and all subsequent SST-1 writes execute on the board.
+No instruction stream, branch trace or future draws go into the checkpoint.
+
+The diagnostic accepts flat, unpaged code, data and stack segments with a
+shared data selector, forward string operations and an empty x87 stack at
+entry. The [decoder](ia32/fes_ia32_decode.sv) implements the integer,
+string and x87 subset used by the measured loop. It reuses the P5 divider
+and the shared x87 arithmetic. [One DPMI service](ia32/fes_ia32_cd.sv)
+handles MSCDEX IOCTL status queries for a stationary data disc. A polled
+timer word replaces the timer interrupt. Input state comes from the
+checkpoint. BIOS, DOS startup, VGA, live keyboard interrupts, audio and
+disc streaming stay outside this experiment. A trap terminates the run.
+
+The CPU runs at 125 MHz from the TMU PLL's third output. Its two-way,
+8,192-entry decode cache requires an immutable executable range. A 128 KiB
+write-back cache fetches aligned 32-byte lines through the HPS window.
+The [clock crossing](ia32/fes_ia32_link.sv) holds each cache transaction
+until acknowledged. [8,192 posted entries](ia32/fes_ia32_fifo.sv) decouple
+BAR writes from the 470/9 MHz renderer. The CPU reads status at
+`0xd0000000` and issues aligned dword writes in the 16 MiB BAR.
+
+On Linux and FesOS use the same generation-bound `sst1-receive` described
+below. Bit 11 at offset 16 advertises the CPU. Bits 12–15 indicate
+application mode, launch, final swap committed and trap, respectively.
+The `FES4` wire header carries a little-endian uint32 setup count, followed
+by that many FD3 triples, a 128-byte register header and exactly 32 MiB
+of RAM. The receiver packs the setup commands at 64 MiB in the HPS
+window. The header occupies the 128 bytes immediately below 96 MiB and
+RAM occupies 96–128 MiB. The CPU can only write its RAM and post BAR
+writes. The launch register carries a count and a mode bit.
+
+For private measurements, instrument a fresh checkout of the pinned
+DOSBox-X revision with `dosbox_sst1.py --application` before building it.
+Use `core=normal`, 32 MiB of RAM and the software Voodoo. Select a swap
+where the game is already running. The FD4 hook snapshots the following
+instruction boundary. FD3 can continue for a separate reference. Keep
+both files and the packed image private, including on build hosts.
+
+```bash
+umask 077
+FES_SST1_FD3=1 FES_SST1_CHECKPOINT="$SWAP" "$DBX/src/dosbox-x" \
+    -conf guest.conf 3>guest.bar 4>start.xcp
+python3 sst1_guest.py guest.bar start.xcp guest.fes4 \
+    --text "$TEXT_BEGIN" "$TEXT_END" --timer "$TICK_WORD" --frames 281
+```
+
+Use the executable bounds and aligned timer address for the specific
+binary. `sst1_guest.py` retains configuration and texture uploads through
+the selected swap and renders the last two setup frames. Use a fresh
+session for each run. After acquiring a DE25 lease and starting the
+matching package and receiver, collect a binary receipt and process it
+on a Linux host with the `cmd/sst1-bench` tool from FesOS.
+
+```bash
+ssh -T "$KIT" "$RECEIVER" "$GENERATION" <guest.fes4 >receipt.bin
+sst1-bench guest <receipt.bin >timing.json
+```
+
+Default timing supplies 60 ticks per wall-clock second. A game waiting
+two ticks per frame will target 30 frames/s. For a separate throughput
+run pack a new file with `--throughput`. This supplies two ticks at
+entry and after each swap. It changes game time and can double the
+speed of play. A rendering rate of 60 frames/s under this setting
+does not establish 60 frames/s at original game speed.
+
+The reply contains one 35-word bank per setup and guest swap, then the
+decimal number of delivered writes and a newline. Words 0–22 are the
+card counters below. The CPU adds a tagged sample immediately ahead of
+each swap in the posted FIFO. The card publishes both banks together
+when that swap commits.
+
+| Word | Meaning |
+|---|---|
+| 23–27 | Guest swaps, CPU clocks, retired instructions, decode misses and L1 misses |
+| 28–31 | x87 wait, memory request and blocked post clocks, cumulative BAR writes |
+| 32–34 | Two per-frame write checksums and the swap instruction EIP |
+
+The report keeps the first guest swap in `guest_markers` for checking
+the write count and both checksums. Timing begins after that warm-up
+swap. `fps` uses the full card interval including retrace. `dma_work`
+subtracts only retrace waits, keeping FIFO starvation. CPU intervals
+include waiting for posting space. The two pipelines overlap, so their
+durations do not add. Check raw images separately. Matching write
+checksums alone cannot establish pixel correctness.
 
 ### Hardware counters
 

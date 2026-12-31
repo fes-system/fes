@@ -104,6 +104,9 @@ func post(w io.Writer, b []byte) error {
 }
 
 func run(args []string) error {
+	if len(args) == 1 && args[0] == "guest" {
+		return reportGuest(os.Stdin, os.Stdout)
+	}
 	dma := len(args) >= 3 && args[2] == "dma"
 	frames := defaultFrames
 	if dma && len(args) == 4 {
@@ -113,7 +116,7 @@ func run(args []string) error {
 		}
 		frames = n
 	} else if len(args) != 2 && !(len(args) == 3 && (args[2] == "profile" || dma)) {
-		return fmt.Errorf("usage: sst1-bench RECEIVER GENERATION [profile | dma [FRAMES]] < capture.bar")
+		return fmt.Errorf("usage: sst1-bench RECEIVER GENERATION [profile | dma [FRAMES]] < capture.bar\n       sst1-bench guest < receipt.bin")
 	}
 	const limit = 96 << 20
 	data, err := io.ReadAll(io.LimitReader(os.Stdin, limit+1))

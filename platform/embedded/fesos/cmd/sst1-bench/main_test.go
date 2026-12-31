@@ -6,10 +6,54 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
+	"io"
+	"math"
 	"testing"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer/sst1"
 )
+
+func TestGuestReceipt(t *testing.T) {
+	setup := guestBank{21: 73, 22: 1}
+	warm := guestBank{0: 800, 1: 800, 21: 85, 22: 2, 23: 1, 24: 0xfffffff0, 25: 3, 31: 12, 32: 7, 33: 10}
+	end := guestBank{0: 871170, 1: 800800, 3: 70370, 21: 120, 22: 3, 23: 2, 24: 1875000 - 16, 25: 13, 31: 47, 32: 5, 33: 20}
+	wire := func(last guestBank) []byte {
+		var b bytes.Buffer
+		if err := binary.Write(&b, binary.LittleEndian, []guestBank{setup, warm, last}); err != nil {
+			t.Fatal(err)
+		}
+		b.WriteString("120\n")
+		return b.Bytes()
+	}
+	var b bytes.Buffer
+	data := wire(end)
+	if err := reportGuest(bytes.NewReader(data), &b); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["steady_writes"] != float64(35) || got["steady_frames"] != float64(1) ||
+		got["cpu_peak_ms"] != 15.0 || math.Abs(got["fps"].(float64)-60) > 0.0001 ||
+		got["dma_work"].(map[string]any)["peak_cycles"] != float64(800000) ||
+		len(got["guest_markers"].([]any)) != 2 {
+		t.Fatal(got)
+	}
+	for _, k := range []int{0, 2, 21, 22, 23, 31} {
+		bad := end
+		bad[k]++
+		if reportGuest(bytes.NewReader(wire(bad)), io.Discard) == nil {
+			t.Fatalf("bad counter %d accepted", k)
+		}
+	}
+	for _, bad := range [][]byte{nil, data[:len(data)-1], data[4*sst1.GuestCounterCount:], append(data, 0)} {
+		if reportGuest(bytes.NewReader(bad), io.Discard) == nil {
+			t.Fatal("bad receipt accepted")
+		}
+	}
+}
 
 func TestDelta(t *testing.T) {
 	var a, b bank
