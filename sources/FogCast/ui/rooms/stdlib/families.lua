@@ -134,6 +134,7 @@ local kit_error = false
 local machines = nil   -- core_id -> admitted host computer
 local built_in = {}    -- core_id -> true when the host fills its firmware
 local bios_sizes = {}  -- system -> size as text -> true: files in that system's BIOS folder
+local missing_bios = {} -- core_id -> true when its games lack the system's BIOS
 local hardware_loaded = false
 local host_answered = false -- the last hardware read reached the host
 local titles = nil     -- family id -> number of titles
@@ -182,6 +183,7 @@ local function model_state(variant)
   end
   local kit_row = kit_rows and kit_rows[core_id]
   if kit_row then
+    if host_answered and missing_bios[core_id] and kit_row.needs ~= "unavailable" then return "firmware" end
     -- A core that boots a game file starts from the library, so all it can
     -- lack here is a game.
     if kit_row.launchable or (kit_row.cartridge and kit_row.needs == "unsupported") then return "ready" end
@@ -373,10 +375,10 @@ end
 
 -- The tile's shared state chip and its detail line.
 function M.tile(f)
-  local state, reason = M.state(f)
+  local state, reason, core_id = M.state(f)
   if state == "checking" then return "Checking", "Checking…" end
   if state == "ready" then return "Ready", M.games(f) or "" end
-  if state == "firmware" then return "Unavailable", "Add your ROM files" end
+  if state == "firmware" then return "Unavailable", missing_bios[core_id] and "Add your BIOS" or "Add your ROM files" end
   if state == "missing" then return "Unavailable", "Not on this FES" end
   local line = blocked_copy(reason)
   return "Unavailable", line
@@ -402,8 +404,9 @@ function M.publish(f)
       explain = "Open it to choose a model and a game."
     end
   elseif state == "firmware" then
-    headline = "Add your " .. f.label .. " ROM files to play"
-    explain = "Open it to see which ROM files to add and where they go."
+    local files = missing_bios[core_id] and "BIOS" or "ROM files"
+    headline = "Add your " .. f.label .. " " .. files .. " to play"
+    explain = "Open it to see which " .. (files == "BIOS" and "files" or files) .. " to add and where they go."
     needs = "firmware"
   elseif state == "missing" then
     headline = "Not installed on this FES"
@@ -618,6 +621,7 @@ local function read_hardware(gen)
     host_answered = err == nil
     built_in = (not err and value.built_in_firmware) or {}
     bios_sizes = (not err and value.bios_sizes) or {}
+    missing_bios = (not err and value.missing_bios) or {}
     if not err then
       for _, computer in ipairs(value.computers or {}) do
         if computer.core_id and computer.core_id ~= "" then

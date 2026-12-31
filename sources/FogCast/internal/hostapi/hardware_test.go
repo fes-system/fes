@@ -187,3 +187,20 @@ func TestHardwareListsCoresWhoseFirmwareTheHostFills(t *testing.T) {
 		t.Fatalf("built-in firmware %v, want %v", view.BuiltInFirmware, want)
 	}
 }
+
+type hardwareBIOSService struct{ hardwareReadOnlyService }
+
+func (*hardwareBIOSService) SystemBIOSFileSizes() map[protocol.System][]int64 {
+	return map[protocol.System][]int64{"c64": {20480}}
+}
+func (*hardwareBIOSService) CoresMissingBIOS() []string { return []string{"mister.psx"} }
+
+func TestHardwareListsCoresMissingTheirBIOS(t *testing.T) {
+	s := &hardwareBIOSService{hardwareReadOnlyService{fakeService: fakeService{status: protocol.Status{State: protocol.StateIdle}}}}
+	server := httptest.NewServer(hostapi.New(s))
+	defer server.Close()
+	view, err := hostclient.NewClient(server.URL, server.Client()).Hardware(context.Background())
+	if err != nil || !reflect.DeepEqual(view.MissingBIOS, []string{"mister.psx"}) || len(view.BIOSSizes["c64"]) != 1 {
+		t.Fatalf("hardware = %+v, %v", view, err)
+	}
+}
