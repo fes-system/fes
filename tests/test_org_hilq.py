@@ -491,8 +491,8 @@ class TrialRunnerTests(unittest.TestCase):
             (output / 'build-summary.json').write_text(json.dumps(summary))
             (output / 'build-inputs.json').write_text(json.dumps({'parameters': inputs}))
             return output
-        def timing(directory, *, async_review, audio_review):
-            self.assertEqual((async_review, audio_review), (('async', directory), ('audio', directory)))
+        def timing(directory, quartus_root, vendor_archive, *, builder):
+            self.assertEqual((directory.name, quartus_root, vendor_archive), ('signoff', '/pro', Path('/vendor.zip')))
             return {**jt_timing(), 'package_timing_admission': built[-1] != failed_core}
         def run(*args, **kwargs):
             if 'status' in args: return ''
@@ -500,13 +500,10 @@ class TrialRunnerTests(unittest.TestCase):
         producer = types.SimpleNamespace(mister_port=types.SimpleNamespace(fetch=None), prepare=prepare,
                                          check=lambda source: checked.append(source.core_id),
                                          shell=lambda: types.SimpleNamespace(build_port=build))
-        common = types.SimpleNamespace(authenticate_tools=lambda *a: ({'quartus': Path('/pro/quartus')}, None),
-                                       timing_evidence=timing)
-        modules = {'boards.de25nano.producers': types.SimpleNamespace(build_mister_port_package=producer,
-                                                                      build_menu_package=common),
-                   'boards.de25nano.scanout': types.SimpleNamespace(
-                       async_inputs=types.SimpleNamespace(collect=lambda path, *a, **k: ('async', path)),
-                       audio_reference=types.SimpleNamespace(collect=lambda path, *a, **k: ('audio', path)))}
+        common = types.SimpleNamespace(authenticate_tools=lambda *a: ({'quartus': Path('/pro/quartus')}, None))
+        modules = {'boards.de25nano.producers': types.SimpleNamespace(
+            build_mister_port_package=producer, build_menu_package=common,
+            trial_reviews=types.SimpleNamespace(timing_evidence=timing))}
         with patch.dict(sys.modules, modules), patch.object(org_trial_runner, 'run', side_effect=run), \
              patch.dict(os.environ, {'QUARTUS_ROOTDIR': '/pro', 'FES_DE25_VENDOR_ARCHIVE': '/vendor.zip'}):
             for cores, failed_core in ((JT_CORES, None), (JT_CORES, JT_CORES[-1]),
