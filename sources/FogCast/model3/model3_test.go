@@ -852,6 +852,92 @@ func TestStep2xRealROMsAndPatches(t *testing.T) {
 	}
 }
 
+func TestDSB2HeaderAndSrally2(t *testing.T) {
+	baseHdr := Header{
+		Version: Version, InputMode: InputModeVehicleShift4, Stepping: Stepping20,
+		InitSysP1: VehicleShift4InitSysP1, InitSysB1: DefaultSysB1,
+		InitAdcLo: VehicleInitAdcLo, InitAdcHi: DefaultAdcHi,
+		Regions: []Region{
+			{BankBOffset: BankBDsb2PrgOffset, ByteLen: BankBDsb2PrgSize},
+			{BankBOffset: BankBDsb2MpegOffset, ByteLen: BankBDsb2MpegBankSize},
+		},
+	}
+	if _, err := EncodeHeader(baseHdr); err != nil {
+		t.Fatalf("16 MiB DSB2 header rejected: %v", err)
+	}
+	h32 := baseHdr
+	h32.Regions = []Region{
+		{BankBOffset: BankBDsb2PrgOffset, ByteLen: BankBDsb2PrgSize},
+		{BankBOffset: BankBDsb2MpegOffset, ByteLen: BankBDsb2MpegMaxSize},
+	}
+	if _, err := EncodeHeader(h32); err != nil {
+		t.Fatalf("32 MiB DSB2 header rejected: %v", err)
+	}
+	// Straddling VROM-hi -> DSB2 or past DSB2 end must be rejected.
+	for _, bad := range []Region{
+		{BankBOffset: BankBVromHiOffset + BankBVromSize - 4, ByteLen: 8},
+		{BankBOffset: BankBDsb2MpegOffset - 4, ByteLen: 8},
+		{BankBOffset: BankBDsb2MpegOffset + BankBDsb2MpegMaxSize - 4, ByteLen: 8},
+	} {
+		bh := baseHdr
+		bh.Regions = []Region{bad}
+		if _, err := EncodeHeader(bh); err == nil {
+			t.Fatalf("expected straddling/out-of-range DSB2 region %+v rejected", bad)
+		}
+	}
+
+	romPath := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms/srally2.zip"
+	if !fileExists(romPath) {
+		t.Skipf("real ROM %s absent", romPath)
+	}
+	zr, err := zip.OpenReader(romPath)
+	if err != nil {
+		t.Fatalf("open %s: %v", romPath, err)
+	}
+	defer zr.Close()
+	for _, name := range []string{"srally2", "srally2dx", "srally2p", "srally2pa"} {
+		s := LookupSet(name)
+		if s == nil {
+			t.Fatalf("LookupSet(%q) returned nil", name)
+		}
+		if !s.HasAllROMs(&zr.Reader) {
+			t.Fatalf("%s missing ROMs in %s", name, romPath)
+		}
+	}
+	for _, name := range []string{"srally2", "srally2dx"} {
+		built, err := LookupSet(name).BuildFromZIPs(context.Background(), []*zip.Reader{&zr.Reader})
+		if err != nil {
+			t.Fatalf("%s BuildFromZIPs: %v", name, err)
+		}
+		hdr, err := ParseHeader(built.Header)
+		if err != nil {
+			t.Fatalf("%s ParseHeader: %v", name, err)
+		}
+		if hdr.Stepping != Stepping20 || hdr.InputMode != InputModeVehicleShift4 || hdr.EncryptionKey != 0 {
+			t.Fatalf("%s unexpected header: %+v", name, hdr)
+		}
+		if len(hdr.Regions) != 8 || len(built.Sections) != 8 {
+			t.Fatalf("%s regions/sections = %d/%d, want 8/8", name, len(hdr.Regions), len(built.Sections))
+		}
+		if hdr.Regions[6].BankBOffset != BankBDsb2PrgOffset || hdr.Regions[6].ByteLen != BankBDsb2PrgSize {
+			t.Fatalf("%s DSB2 prg region mismatch: %+v", name, hdr.Regions[6])
+		}
+		if hdr.Regions[7].BankBOffset != BankBDsb2MpegOffset || hdr.Regions[7].ByteLen != BankBDsb2MpegBankSize {
+			t.Fatalf("%s DSB2 mpeg region mismatch: %+v", name, hdr.Regions[7])
+		}
+		// epr-20641.2 raw low-byte-first 68000 vector table starts f0 00 fe ff 00 00 00 05.
+		wantVec := []byte{0xf0, 0x00, 0xfe, 0xff, 0x00, 0x00, 0x00, 0x05}
+		if !bytes.Equal(built.Sections[6][:8], wantVec) {
+			t.Fatalf("%s DSB2 prg[0:8] = %x, want %x", name, built.Sections[6][:8], wantVec)
+		}
+		// mpr-20637.57 raw MPEG file order starts cd 0c 9a 19.
+		wantMpeg := []byte{0xcd, 0x0c, 0x9a, 0x19}
+		if !bytes.Equal(built.Sections[7][:4], wantMpeg) {
+			t.Fatalf("%s DSB2 mpeg[0:4] = %x, want %x", name, built.Sections[7][:4], wantMpeg)
+		}
+	}
+}
+
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
