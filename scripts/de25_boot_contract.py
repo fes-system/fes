@@ -471,13 +471,14 @@ def inspect_boot_script(script, mmroot, *, allow_boot_splash=False):
             raise ValueError("boot script uses unsupported command: " + name)
 
     expected_bootargs = f"console=ttyS0,115200 root={mmroot} rw rootwait"
+    allowed_bootargs = (expected_bootargs, f"{expected_bootargs} panic=30") if splash_enabled else (expected_bootargs,)
     effective_bootargs = environment.get("bootargs")
     if splash_enabled:
         if bridge_state is not None:
             raise ValueError("boot script with splash must not enable or disable FPGA bridges")
     elif bridge_state != "enable":
         raise ValueError("boot script does not leave FPGA bridges enabled")
-    if not bootargs_command_seen or effective_bootargs != expected_bootargs:
+    if not bootargs_command_seen or effective_bootargs not in allowed_bootargs:
         raise ValueError("boot script final bootargs differ")
     if loaded_images != {"${kernel_addr_r}": "Image",
                          "${fdt_addr_r}": "socfpga_agilex5_de25_nano.dtb"}:
