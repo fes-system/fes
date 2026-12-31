@@ -595,7 +595,7 @@ func (v *Volume) readDeviceBytes(byteOffset uint64, dst []byte) error {
 		return err
 	}
 
-	tmp := make([]byte, maxTransferSectors*block.SectorSize)
+	tmp := make([]byte, min(totalSectors, maxTransferSectors)*block.SectorSize)
 	copied := 0
 	curSector := startSector
 	curOff := sectorOffset

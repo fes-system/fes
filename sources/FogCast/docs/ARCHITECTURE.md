@@ -4461,7 +4461,11 @@ same list as `systems` in `room.core_presentations()`. When no installed core ma
 every 30 seconds before reporting that the system is missing. Library rows carry
 `kit_cartridge` for scanned games a kit host can prepare this way, and the
 Play-on list counts such a game as ready on an installed core with the
-`cartridge` flag (read from `kit.cores` at most every 30 seconds). The system
+`cartridge` flag (read from `kit.cores` at most every 30 seconds). While Home is
+open it asks `library.releases` for the page shown again when the catalog
+entries change (`systems.generation`; they can be saved after the menu starts)
+or when that `kit.cores` read finds other cores (`play_on.update`), and the old
+words stay up until the answer. Home reads both afresh on resume. The system
 view of such a core lists the scanned games of the systems it plays (library
 rows by `system`, not core entries) and starts the focused one on the chosen model
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
@@ -7625,8 +7629,9 @@ its focus starts on the button that goes on.
 Its "Not now" runs the `setup_skip_systems` launcher action, which goes on
 past Pick your systems. Setup's last page (`example.setup-ready`) asks
 `library.scan_status` every 2 s: while the host lists or scans the folders it
-shows the games and files so far and counts the library again, and it shows
-the final count when that ends. The
+shows the games and files so far as the scan reports them, and it counts the
+library only when that ends: one count at a time, tried again after a failure
+that passes, with the scan's own number on screen until then. The
 `library.save_folders` write is accepted only from that compiled-in example
 pack, identified by loader-set embedded provenance plus its room ID; a disk
 pack cannot gain that provenance from its ID, source string, or empty revision.
@@ -7678,7 +7683,9 @@ page's address when available. On a kit, this row and the console's **Y Menu ›
 Firmware / BIOS** open the same card. The Firmware tile shows **Add BIOS**
 when one or more systems need files, and **Ready** once all have them.
 **Add a file** starts focused when a required file is missing. For example, choose a 512 KiB PlayStation BIOS
-or a single `neogeo.zip` holding the three Neo Geo ROMs. The card refreshes
+or a single `neogeo.zip` holding the three Neo Geo ROMs. The picker names a
+network share `Games on 192.168.10.5` and a USB games drive by its label
+(`gamesMountNames`), not by the folder it is mounted at. The card refreshes
 after the import. On an exact system BIOS refusal from the host, **Y Add
 BIOS** (keyboard **I**, or click the button) opens the card over the failed
 launch. Back returns to the same game's retry. Other launch errors have

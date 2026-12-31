@@ -35,6 +35,8 @@ func (h *biosHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/v1/library/settings":
 		_ = json.NewEncoder(w).Encode(map[string]any{"selected_target": "kit", "targets": []map[string]any{{"name": "kit"}}})
+	case "GET /api/v1/library/network-shares":
+		_, _ = io.WriteString(w, `{"supported":true,"shares":[{"id":"7d044195452cdb0f","server":"192.168.10.5","share":"Games","path":"/run/fogcast/shares/7d044195452cdb0f","mounted":true}]}`)
 	case "GET /api/v1/library/firmware/bundled":
 		_ = json.NewEncoder(w).Encode(map[string]any{"firmware": []any{}})
 	case "GET /api/v1/library/bios":
@@ -174,6 +176,39 @@ func TestSettingsFirmwareAddsAMissingBIOSFile(t *testing.T) {
 	app.HandleCommand(CmdBack, now)
 	if snap := app.Snapshot(); snap.FirmwareCard.Open || !snap.Settings.Open || settingsRowByID(t, app, "system-bios-n64").Value != "Ready  ·  your own BIOS" {
 		t.Fatalf("after adding: %+v", settingsRowByID(t, app, "system-bios-n64"))
+	}
+}
+
+// A share is mounted at a folder named by a code. The places to pick a file
+// from, and the path shown above the files, say the share's name instead.
+func TestBIOSPickerNamesTheNetworkShare(t *testing.T) {
+	const mount = kitShareMountDir + "/7d044195452cdb0f"
+	app := biosApp(t, &biosHost{})
+	app.mu.Lock()
+	app.settingsOpen = true
+	app.hostSettings.Libraries = []hostclient.LibraryRoot{{ID: "a", System: "nes", Root: mount + "/Games/NES"}, {ID: "b", System: "snes", Root: mount + "/Games/SNES"}}
+	app.firmwareCard = firmwareCardState{Open: true, FamilyLabel: "N64", CoreIDs: []string{"mister.n64"}}
+	app.openBIOSFilePickerLocked()
+	first := app.coreLibrary.Files[0]
+	app.mu.Unlock()
+	if first.Name != "Network share" || first.Path != mount {
+		t.Fatalf("before the host answers: %+v", first)
+	}
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.CoreLibrary.Rows[0].Name == "Games on 192.168.10.5" })
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if n := len(slices.DeleteFunc(slices.Clone(app.coreLibrary.Files), func(r FirmwarePickerRow) bool { return r.Path != mount })); n != 1 {
+		t.Fatalf("the share is listed %d times", n)
+	}
+	for path, want := range map[string]string{
+		mount:                         "Games on 192.168.10.5",
+		mount + "/BIOS/N64":           "Games on 192.168.10.5 /BIOS/N64",
+		kitUSBGamesDir + "/1234/BIOS": "USB drive /BIOS",
+		"/media/fat/games":            "/media/fat/games",
+	} {
+		if got := app.pickerDisplayPathLocked(path); got != want {
+			t.Errorf("path %q is shown as %q, want %q", path, got, want)
+		}
 	}
 }
 

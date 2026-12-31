@@ -254,21 +254,14 @@ func (a *App) openBIOSFilePickerLocked() {
 	}
 }
 
-// biosPlaceRows are the network shares and USB drives the games
+// biosPlaceRowsLocked are the network shares and USB drives the games
 // folders are on, from their top, where a BIOS folder usually is.
-func biosPlaceRows(libraries []hostclient.LibraryRoot) []FirmwarePickerRow {
+func (a *App) biosPlaceRowsLocked() []FirmwarePickerRow {
 	var rows []FirmwarePickerRow
-	for _, library := range libraries {
-		for _, mounts := range []string{kitShareMountDir, kitUSBGamesDir} {
-			rel, err := filepath.Rel(mounts, filepath.Clean(library.Root))
-			if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-				continue
-			}
-			name, _, _ := strings.Cut(rel, string(filepath.Separator))
-			row := FirmwarePickerRow{Name: name, Path: filepath.Join(mounts, name), Kind: firmwarePickerKindRoot, Selectable: true}
-			if !slices.ContainsFunc(rows, func(r FirmwarePickerRow) bool { return r.Path == row.Path }) {
-				rows = append(rows, row)
-			}
+	for _, library := range a.hostSettings.Libraries {
+		mount, _, ok := gamesMountOf(library.Root)
+		if ok && !slices.ContainsFunc(rows, func(r FirmwarePickerRow) bool { return r.Path == mount }) {
+			rows = append(rows, FirmwarePickerRow{Name: a.gamesMountNameLocked(mount), Path: mount, Kind: firmwarePickerKindRoot, Selectable: true})
 		}
 	}
 	return rows
