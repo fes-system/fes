@@ -33,7 +33,7 @@ class PlayableAdmissionTest(unittest.TestCase):
             lines = [f"{runtime}  mister-runtime", f"{tenfoot}  fogcast-tenfoot", f"{runtime} active-mister-runtime",
                      f"{tenfoot} active-fogcast-tenfoot", "--menu-package",
                      "/usr/share/mister-runtime/core-packages/" + menu["package_id"], menu["package_id"]]
-            with patch.object(worker, "bootstrap_admission"), patch.object(worker, "publish", return_value={"catalog_sha256": "f"*64}):
+            with patch.object(worker, "bootstrap_admission"), patch.object(worker, "publish_release", return_value={"catalog_sha256": "f"*64}):
                 for missing in [None, 3, 6]:
                     report = dict(request_sha256="1"*64, request=game, smoke=game, restored=True,
                                   software="\n".join(v for i, v in enumerate(lines) if i != missing))

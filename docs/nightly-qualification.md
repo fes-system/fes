@@ -567,6 +567,12 @@ submit an exact request-bound verdict using `record` after a separate
 release-matched kit run. The bootstrap-only release uses its existing
 Linux MENU admission path.
 
+Admission and `select --catalog-output` use the same private
+[ZX81 development catalog](../config/de10-zx81-release.toml). The worker reads
+the family pin from the qualified object and verifies the prepared archive
+against that pin. The family recipe lives in the assembled tree. Updating the
+worker requires updating the installed release adapter on the build runner.
+
 For an operator-approved correction to a kit gate, run
 `retry-staged --request OLD_KIT_REQUEST_SHA256 --config /absolute/releases.json`
 with the protected store and a clean checkout of the corrected policy from main.

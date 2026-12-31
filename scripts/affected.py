@@ -1114,7 +1114,7 @@ def plan(paths, producer=True):
             selected.add('parent')
             reasons.append(f'{path}: DE25 kit test steps and games; component sources unchanged')
             continue
-        if path == 'config/core-library.toml':
+        if path in ('config/core-library.toml', 'config/de10-zx81-release.toml'):
             selected.add('parent')
             reasons.append(f'{path}: published catalog metadata; component sources unchanged')
             continue
