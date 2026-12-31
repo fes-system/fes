@@ -22,7 +22,12 @@ and content selection; the MiSTer is a small, directly controlled target.
   3-member `appcore.elf` (`sources/FogCast/appcore`, `corepackage`) carrying
   position-independent AArch64 `ET_DYN` app-core routines validated before
   staging and executed inside an `EL0t` Stage-1 sandbox (bare-metal FesOS) or
-  an isolated `mister-runtime --appcore-host` `seccomp-bpf` worker (DE25 Linux).
+  an isolated `mister-runtime --appcore-host` `seccomp-bpf` worker (DE25 Linux),
+  including opt-in strict-`W^X` dual-alias dynarec (`jit_bytes` /
+  `jit_exec_slots` with teardown zeroing and `IC IALLUIS`) and custom `perf1`
+  scanout presenters (`scanout_role = "presenter"`) with unspoofable front-slot
+  write revocation, host-composited `OverlayView` rendering, and
+  `source=raw|display` frame capture isolation.
 
 - A kit can index ZX81 cassettes from a configured read-only FogCast source.
   Titles are saved in its own library; first Play verifies and caches the

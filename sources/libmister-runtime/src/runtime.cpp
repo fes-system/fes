@@ -547,6 +547,11 @@ public:
    if(frame_mapping)*frame_mapping=false;
    return cpu_hdmi_.DupOverlayFd(fd);
   }
+  if(appcore_slots_.HasCustomPresenter()) {
+   *blitter=false;*blitter_minor=0;
+   if(frame_mapping)*frame_mapping=false;
+   return appcore_slots_.DupOverlayFd(fd);
+  }
   if(status_.menu_display.frame_mapping&&(!permit_frame_mapping||!frame_mapping||status_.menu_display.blitter))
    return {ErrorCode::unsupported_interface,"menu grant requires per-frame unmapping before commit","menu"};
   *blitter=status_.menu_display.blitter;*blitter_minor=status_.menu_display.blitter_minor;
@@ -569,6 +574,7 @@ public:
   if(!preparation_.expired())return Busy("one menu preparation is already outstanding");
   std::unique_ptr<MenuFrame> frame(new MenuFrame);
   error=cpu_hdmi_active_?cpu_hdmi_.OverlayBackSlot(&frame->slot_)
+   :appcore_slots_.HasCustomPresenter()?appcore_slots_.OverlayBackSlot(&frame->slot_)
    :hardware_.MenuBackSlot(&frame->slot_);
   if(!error.ok())return error;
   if(prepared_generation_!=generation) {prepared_generation_=generation;preparations_=0;}
@@ -580,6 +586,7 @@ public:
   if(!output)return Invalid("missing menu completion output");
   bool session=false;
   bool use_cpu_hdmi=false;
+  bool use_custom_presenter=false;
   {
    std::unique_lock<std::mutex> lock(mutex_);
    WaitForMenuRead(lock);
@@ -593,21 +600,26 @@ public:
    menu_frame_busy_=true;
    session=status_.menu_display.session;
    use_cpu_hdmi=cpu_hdmi_active_;
+   use_custom_presenter=!use_cpu_hdmi&&appcore_slots_.HasCustomPresenter();
   }
   MenuDisplayInfo info;
   const Error error=use_cpu_hdmi
    ?cpu_hdmi_.PublishOverlaySlot(frame.slot_,&info)
+   :use_custom_presenter
+   ?appcore_slots_.PublishOverlaySlot(frame.slot_,&info)
    :hardware_.PresentMenuSlot(frame.slot_,frame.draw_,&info);
   frame.preparation_.reset();
   if(!error.ok()) {
-   if(use_cpu_hdmi) {
+   if(use_cpu_hdmi||use_custom_presenter) {
     {
      std::lock_guard<std::mutex> lock(mutex_);
-     cpu_hdmi_active_=cpu_hdmi_.Running();
-     if(!cpu_hdmi_active_) {
-      cpu_hdmi_overlay_visible_=false;
-      status_.menu_display.available=false;
-      status_.menu_display.generation=0;
+     if(use_cpu_hdmi) {
+      cpu_hdmi_active_=cpu_hdmi_.Running();
+      if(!cpu_hdmi_active_) {
+       cpu_hdmi_overlay_visible_=false;
+       status_.menu_display.available=false;
+       status_.menu_display.generation=0;
+      }
      }
      status_.menu_display.error=error;
      busy_=false;menu_frame_busy_=false;
@@ -718,8 +730,8 @@ public:
      interface.major==1&&interface.minor==0)
      capable=true;
    if(!capable)return {ErrorCode::unsupported_interface,"session display is unavailable","menu"};
-   keep_cpu_hdmi=cpu_hdmi_active_&&cpu_hdmi_.Running();
-   stop_cpu_hdmi=cpu_hdmi_active_&&!keep_cpu_hdmi;
+   keep_cpu_hdmi=(cpu_hdmi_active_&&cpu_hdmi_.Running())||appcore_slots_.HasCustomPresenter();
+   stop_cpu_hdmi=cpu_hdmi_active_&&!cpu_hdmi_.Running();
    shown=status_.menu_display.available;shown_generation=status_.menu_display.generation;
    if(!stop_cpu_hdmi&&(visible?(shown&&status_.menu_display.launcher_focus==launcher_focus)
     :(keep_cpu_hdmi&&!shown&&!status_.menu_display.launcher_focus)))return {};
@@ -733,7 +745,10 @@ public:
    const Error error=hardware_.SetSessionDisplay(true,launcher_focus);
    const bool keys_pending=hardware_.KeyboardPending();
    if(!error.ok())Log("session_display","","",visible?"show":"close",error);
-   if(error.ok())cpu_hdmi_.SetOverlayVisible(visible);
+   if(error.ok()) {
+    if(cpu_hdmi_active_&&cpu_hdmi_.Running()) cpu_hdmi_.SetOverlayVisible(visible);
+    else if(appcore_slots_.HasCustomPresenter()) appcore_slots_.SetOverlayVisible(visible);
+   }
    {
     std::lock_guard<std::mutex> lock(mutex_);
     if(error.ok()) {
@@ -1162,7 +1177,11 @@ public:
 			}
 			activated.error = {};
 			if (result.error.ok() && info.descriptor.target.platform == "de25_nano") {
-				appcore_slots_.Start(info.descriptor, appcore_elf_bytes);
+				std::unique_ptr<CpuHdmiBackend> pres_backend;
+				if (info.descriptor.has_cpu && info.descriptor.cpu.slots.perf1.scanout_role == "presenter") {
+					pres_backend = CreateLinuxCpuHdmiBackend(hardware_);
+				}
+				appcore_slots_.Start(info.descriptor, DetectLinuxAppCoreSlots(), appcore_elf_bytes, std::move(pres_backend));
 			}
 			auto_start_cpu_hdmi =
 				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();
@@ -1854,6 +1873,9 @@ public:
             if (status_.state == State::running_development) {
                 if (cpu_hdmi_active_) {
                     const Error err = cpu_hdmi_.QueueFrameCapture(source, &queued);
+                    if (!err.ok()) return err;
+                } else if (appcore_slots_.HasCustomPresenter()) {
+                    const Error err = appcore_slots_.QueueFrameCapture(source, &queued);
                     if (!err.ok()) return err;
                 } else if (status_.active_package.descriptor.core.id == "fes.menu" &&
                     status_.menu_display.available) {
@@ -2956,7 +2978,7 @@ public:
  Error AdmitMenuGeneration(std::uint64_t generation) const {
   if(busy_||menu_mutation_waiters_||!started_||pending_fault_generation_||!status_.menu_display.available)
    return Busy("menu display is unavailable");
-  if(cpu_hdmi_active_&&!cpu_hdmi_overlay_visible_)
+  if((cpu_hdmi_active_||appcore_slots_.HasCustomPresenter())&&!cpu_hdmi_overlay_visible_)
    return Busy("CPU HDMI overlay is hidden");
   if(status_.menu_display.session) {
    if(status_.state!=State::running_development||!active_generation_||

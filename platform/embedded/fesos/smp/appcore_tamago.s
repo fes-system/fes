@@ -595,6 +595,18 @@ ic_inv:
 ic_done:
 	RET
 
+TEXT ·flushICacheAllIS(SB),NOSPLIT|NOFRAME,$0
+	WORD	$0xd508711f		// IC IALLUIS
+	DSB	$11			// DSB ISH
+	ISB	$15
+	RET
+
+TEXT ·tlbiVMALLE1IS(SB),NOSPLIT|NOFRAME,$0
+	WORD	$0xd508831f		// TLBI VMALLE1IS
+	DSB	$11			// DSB ISH
+	ISB	$15
+	RET
+
 TEXT ·appSlotVectorsAddr(SB),NOSPLIT|NOFRAME,$0-8
 	MOVD	$·appSlotVectors(SB), R0
 	MOVD	R0, ret+0(FP)
@@ -786,7 +798,7 @@ el0_svc_return_outer:
 	B	·appEL0Unwind(SB)
 
 el0_svc_log:
-	// Validate caller pointer lies inside strictly mapped EL0 ranges before reading at EL1.
+	// Hardware AT S1E0R probe validates any EL0t-readable VA (ELF, stack, scratch, shared, jit_rw, hps_window).
 	MOVD	0x3e0(R19), R11		// logRingAddr
 	CBZ	R11, el0_svc_log_done
 	CBZ	R1, el0_svc_log_done
@@ -795,36 +807,17 @@ el0_svc_log:
 	MOVD	$256, R1
 el0_log_len_ok:
 	ADD	R0, R1, R10
-	CMP	R0, R10			// overflow check
+	SUB	$1, R10			// last byte VA = ptr + len - 1
+	CMP	R0, R10
 	BLO	el0_svc_log_done
-	// Check ELF [0x3002_0000, 0x3012_0000)
-	MOVD	$0x30020000, R9
-	CMP	R9, R0
-	BLO	el0_svc_log_done
-	MOVD	$0x30120000, R9
-	CMP	R9, R10
-	BLS	el0_log_range_ok
-	// Check stack [0x3100_0000, 0x3101_0000)
-	MOVD	$0x31000000, R9
-	CMP	R9, R0
-	BLO	el0_svc_log_done
-	MOVD	$0x31010000, R9
-	CMP	R9, R10
-	BLS	el0_log_range_ok
-	// Check scratch [0x3200_0000, 0x3210_0000)
-	MOVD	$0x32000000, R9
-	CMP	R9, R0
-	BLO	el0_svc_log_done
-	MOVD	$0x32100000, R9
-	CMP	R9, R10
-	BLS	el0_log_range_ok
-	// Check shared [0x3300_0000, 0x3310_0000)
-	MOVD	$0x33000000, R9
-	CMP	R9, R0
-	BLO	el0_svc_log_done
-	MOVD	$0x33100000, R9
-	CMP	R9, R10
-	BHI	el0_svc_log_done
+	WORD	$0xd5087840		// AT S1E0R, X0
+	ISB	$15
+	WORD	$0xd5387409		// MRS X9, PAR_EL1
+	TBNZ	$0, R9, el0_svc_log_done
+	WORD	$0xd508784a		// AT S1E0R, X10
+	ISB	$15
+	WORD	$0xd5387409		// MRS X9, PAR_EL1
+	TBNZ	$0, R9, el0_svc_log_done
 el0_log_range_ok:
 	// Save X2..X5 briefly on stack while copying into AppLogRing.
 	SUB	$32, RSP
@@ -864,7 +857,193 @@ el0_svc_log_done:
 	WORD	$0xd69f03e0		// ERET
 
 el0_svc_present:
-	MOVD	$-38, R0		// -ENOSYS (enabled in Phase 3)
+	// scanout_present(slot_index=X0, crop_960=X1) on perf1 presenter only.
+	MOVD	0x570(R19), R9		// ctrl.isPresenter
+	CBZ	R9, el0_present_eperm
+	MOVD	0x580(R19), R11		// R11 = &appPresenterMB
+	CBZ	R11, el0_present_eperm
+	CMP	$2, R0
+	BHS	el0_present_einval
+	CMP	$2, R1
+	BHS	el0_present_einval
+	ADD	$0x20, R11, R9
+	WORD	$0xc8dffd2a		// LDAR X10, [X9] (mb.backSlot)
+	CMP	R10, R0
+	BNE	el0_present_einval
+	CBZ	R1, el0_present_crop_ok
+	ADD	$0x28, R11, R9
+	WORD	$0xc8dffd2a		// LDAR X10, [X9] (mb.cropAllowed)
+	CBZ	R10, el0_present_einval
+el0_present_crop_ok:
+	DSB	$15			// DSB SY: drain EL0t stores to back/staging slot
+
+	// Immediately revoke EL0t access to submitted slot_index (zero both 2 MiB L2 entries).
+	MOVD	0x40(R11), R9		// mb.l2TableAddr (&t.l2Zero[0x1c0])
+	CBZ	R9, el0_present_revoked
+	LSL	$4, R0, R10		// slot_index * 16 bytes (2 entries)
+	ADD	R10, R9, R10
+	MOVD	ZR, 0x00(R10)
+	MOVD	ZR, 0x08(R10)
+	WORD	$0xd50b7a29		// DC CVAC, X9
+	DSB	$11			// DSB ISH
+	WORD	$0xd508871f		// TLBI VMALLE1
+	DSB	$11			// DSB ISH
+	ISB	$15
+el0_present_revoked:
+	MOVD	R0, 0x10(R11)		// mb.slotIndex = slot_index
+	MOVD	R1, 0x18(R11)		// mb.crop960 = crop_960
+	MOVD	ZR, 0xc8(R11)		// mb.didComposite = 0
+
+	// If overlay is active, composite presenter_staging + OverlayView into hwBack on perf1 EL1.
+	ADD	$0x30, R11, R9
+	WORD	$0xc8dffd2a		// LDAR X10, [X9] (mb.overlayActive)
+	CBZ	R10, el0_present_signal
+	MOVD	$1, R10
+	MOVD	R10, 0xc8(R11)		// mb.didComposite = 1
+	// Save GP (X1..X18, X29, X30) + FPCR/FPSR + Q0..Q31 (768 bytes) before calling NEON compositor.
+	SUB	$768, RSP
+	MOVD	R1, 0x00(RSP)
+	MOVD	R2, 0x08(RSP)
+	MOVD	R3, 0x10(RSP)
+	MOVD	R4, 0x18(RSP)
+	MOVD	R5, 0x20(RSP)
+	MOVD	R6, 0x28(RSP)
+	MOVD	R7, 0x30(RSP)
+	MOVD	R8, 0x38(RSP)
+	MOVD	R9, 0x40(RSP)
+	MOVD	R10, 0x48(RSP)
+	MOVD	R11, 0x50(RSP)
+	MOVD	R12, 0x58(RSP)
+	MOVD	R13, 0x60(RSP)
+	MOVD	R14, 0x68(RSP)
+	MOVD	R15, 0x70(RSP)
+	MOVD	R16, 0x78(RSP)
+	MOVD	R17, 0x80(RSP)
+	WORD	$0xf90047f2		// STR X18, [SP, #0x88]
+	MOVD	R19, 0x90(RSP)
+	MOVD	R29, 0x98(RSP)
+	MOVD	R30, 0xa0(RSP)
+	WORD	$0xd53b440a		// MRS X10, FPCR
+	MOVD	R10, 0xa8(RSP)
+	WORD	$0xd53b442a		// MRS X10, FPSR
+	MOVD	R10, 0xb0(RSP)
+	ADD	$0xc0, RSP, R10
+	WORD	$0xac810540		// STP Q0, Q1, [X10], #32
+	WORD	$0xac810d42		// STP Q2, Q3, [X10], #32
+	WORD	$0xac811544		// STP Q4, Q5, [X10], #32
+	WORD	$0xac811d46		// STP Q6, Q7, [X10], #32
+	WORD	$0xac812548		// STP Q8, Q9, [X10], #32
+	WORD	$0xac812d4a		// STP Q10, Q11, [X10], #32
+	WORD	$0xac81354c		// STP Q12, Q13, [X10], #32
+	WORD	$0xac813d4e		// STP Q14, Q15, [X10], #32
+	WORD	$0xac814550		// STP Q16, Q17, [X10], #32
+	WORD	$0xac814d52		// STP Q18, Q19, [X10], #32
+	WORD	$0xac815554		// STP Q20, Q21, [X10], #32
+	WORD	$0xac815d56		// STP Q22, Q23, [X10], #32
+	WORD	$0xac816558		// STP Q24, Q25, [X10], #32
+	WORD	$0xac816d5a		// STP Q26, Q27, [X10], #32
+	WORD	$0xac81755c		// STP Q28, Q29, [X10], #32
+	WORD	$0xac817d5e		// STP Q30, Q31, [X10], #32
+	ADD	$0x80, R11, R0		// arg0 = &mb.compArgs
+	BL	·kernelCpuHdmiCompositeFullFrame(SB)
+	DSB	$15			// DSB SY: drain Normal-NC/WB composited writes
+	ADD	$0xc0, RSP, R10
+	WORD	$0xacc10540		// LDP Q0, Q1, [X10], #32
+	WORD	$0xacc10d42		// LDP Q2, Q3, [X10], #32
+	WORD	$0xacc11544		// LDP Q4, Q5, [X10], #32
+	WORD	$0xacc11d46		// LDP Q6, Q7, [X10], #32
+	WORD	$0xacc12548		// LDP Q8, Q9, [X10], #32
+	WORD	$0xacc12d4a		// LDP Q10, Q11, [X10], #32
+	WORD	$0xacc1354c		// LDP Q12, Q13, [X10], #32
+	WORD	$0xacc13d4e		// LDP Q14, Q15, [X10], #32
+	WORD	$0xacc14550		// LDP Q16, Q17, [X10], #32
+	WORD	$0xacc14d52		// LDP Q18, Q19, [X10], #32
+	WORD	$0xacc15554		// LDP Q20, Q21, [X10], #32
+	WORD	$0xacc15d56		// LDP Q22, Q23, [X10], #32
+	WORD	$0xacc16558		// LDP Q24, Q25, [X10], #32
+	WORD	$0xacc16d5a		// LDP Q26, Q27, [X10], #32
+	WORD	$0xacc1755c		// LDP Q28, Q29, [X10], #32
+	WORD	$0xacc17d5e		// LDP Q30, Q31, [X10], #32
+	MOVD	0xb0(RSP), R10
+	WORD	$0xd51b442a		// MSR FPSR, X10
+	MOVD	0xa8(RSP), R10
+	WORD	$0xd51b440a		// MSR FPCR, X10
+	MOVD	0xa0(RSP), R30
+	MOVD	0x98(RSP), R29
+	MOVD	0x90(RSP), R19
+	WORD	$0xf94047f2		// LDR X18, [SP, #0x88]
+	MOVD	0x80(RSP), R17
+	MOVD	0x78(RSP), R16
+	MOVD	0x70(RSP), R15
+	MOVD	0x68(RSP), R14
+	MOVD	0x60(RSP), R13
+	MOVD	0x58(RSP), R12
+	MOVD	0x50(RSP), R11
+	MOVD	0x48(RSP), R10
+	MOVD	0x40(RSP), R9
+	MOVD	0x38(RSP), R8
+	MOVD	0x30(RSP), R7
+	MOVD	0x28(RSP), R6
+	MOVD	0x20(RSP), R5
+	MOVD	0x18(RSP), R4
+	MOVD	0x10(RSP), R3
+	MOVD	0x08(RSP), R2
+	MOVD	0x00(RSP), R1
+	ADD	$768, RSP
+
+el0_present_signal:
+	// Signal Core 0 presenter service via reqSeq++.
+	MOVD	0x00(R11), R9
+	ADD	$1, R9
+	DSB	$11			// DSB ISH
+	WORD	$0xc89ffd69		// STLR X9, [X11] (mb.reqSeq = req)
+	DSB	$11
+	WORD	$0xd503209f		// SEV
+
+	// Wait for Core 0 scanout flip & slot retirement (abort if stopReq != 0).
+el0_present_wait:
+	ADD	$0x08, R11, R10
+	WORD	$0xc8dffd4a		// LDAR X10, [X10] (mb.doneSeq)
+	CMP	R9, R10
+	BEQ	el0_present_apply
+	WORD	$0xc8dffe6a		// LDAR X10, [X19] (ctrl.stopReq)
+	CBNZ	R10, el0_present_canceled
+	WFE
+	B	el0_present_wait
+
+el0_present_apply:
+	// Apply updated slot L2 descriptors from Core 0 (next back mapped, front unmapped).
+	MOVD	0x40(R11), R9		// mb.l2TableAddr
+	CBZ	R9, el0_present_done
+	MOVD	0x48(R11), R10
+	MOVD	R10, 0x00(R9)
+	MOVD	0x50(R11), R10
+	MOVD	R10, 0x08(R9)
+	MOVD	0x58(R11), R10
+	MOVD	R10, 0x10(R9)
+	MOVD	0x60(R11), R10
+	MOVD	R10, 0x18(R9)
+	WORD	$0xd50b7a29		// DC CVAC, X9
+	DSB	$11
+	WORD	$0xd508871f		// TLBI VMALLE1
+	DSB	$11
+	ISB	$15
+el0_present_done:
+	ADD	$0x578, R19, R9
+	MOVD	0(R9), R10
+	ADD	$1, R10
+	WORD	$0xc89ffd2a		// STLR X10, [X9] (ctrl.svcPresents++)
+	MOVD	0x38(R11), R0		// return mb.result
+	B	el0_present_ret
+el0_present_canceled:
+	MOVD	$-125, R0		// -ECANCELED
+	B	el0_present_ret
+el0_present_eperm:
+	MOVD	$-1, R0			// -EPERM
+	B	el0_present_ret
+el0_present_einval:
+	MOVD	$-22, R0		// -EINVAL
+el0_present_ret:
 	MOVD	0(RSP), R19
 	MOVD	8(RSP), R9
 	MOVD	16(RSP), R10

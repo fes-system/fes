@@ -2,6 +2,7 @@
 package smp
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"runtime"
@@ -125,18 +126,79 @@ func (r *AppLogRing) ReadAll() string {
 	return string(out)
 }
 
+// PresenterBackend abstracts the DE25 scanout peripheral for custom perf1 presenters.
+type PresenterBackend interface {
+	BackSlot() (uint8, error)
+	PublishScanoutSlot(slot uint8) (displayedSeq uint32, err error)
+	SetScanoutCrop(crop960 bool) error
+	OrderStores()
+}
+
+// AppPresenterOverlay describes a premultiplied ARGB8888 1280x720 overlay for custom perf1 presenters.
+type AppPresenterOverlay struct {
+	Pixels            uintptr
+	StrideWords       uint32
+	LeftNonEmpty      bool
+	RightNonEmpty     bool
+	CenterNonEmpty    bool
+	RowCenterNonEmpty [CpuHdmiOutHeight]uint8
+	Focused           bool
+	PictureX          uint16
+	PictureY          uint16
+	PictureWidth      uint16
+	PictureHeight     uint16
+}
+
+// AppPresenterFrame holds an RGB24 frame captured from a custom perf1 presenter.
+type AppPresenterFrame struct {
+	Source        string
+	CaptureFormat string
+	Width         uint32
+	Height        uint32
+	Stride        uint32
+	Sequence      uint32
+	RGB24         []byte
+}
+
+// AppPresenterMailbox is the pointer-free mailbox between perf1's EL0t SVC #2
+// (scanout_present) and Core 0's scanout flip service.
+// Offsets are fixed by appcore_tamago.s and verified by TestAppCoreStructOffsets.
+type AppPresenterMailbox struct {
+	reqSeq         atomic.Uint64                 // 0x00
+	doneSeq        atomic.Uint64                 // 0x08
+	slotIndex      uint64                        // 0x10
+	crop960        uint64                        // 0x18
+	backSlot       atomic.Uint64                 // 0x20
+	cropAllowed    atomic.Uint64                 // 0x28
+	overlayActive  atomic.Uint64                 // 0x30
+	result         int64                         // 0x38
+	l2TableAddr    uint64                        // 0x40 (&t.l2Zero[l2IdxScanout0])
+	slotL2Desc     [4]uint64                     // 0x48..0x67
+	hwScanoutSlots [2]uint64                     // 0x68..0x77
+	stagingAddr    uint64                        // 0x78
+	compArgs       CpuHdmiCompositeFullFrameArgs // 0x80..0xc7
+	didComposite   uint64                        // 0xc8
+}
+
 // TopologyConfig holds the resolved allocation for all 3 App Core slots.
 type TopologyConfig struct {
-	Perf1           SlotConfig
-	Perf0           SlotConfig
-	Eff0            SlotConfig
-	AppCoreELF      []byte
-	ScratchBytes    uint64
-	SharedBytes     uint64
-	MMIOCore64K     bool
-	HPSWindowOffset uint64
-	HPSWindowBytes  uint64
-	GIC             *gic.Controller
+	Perf1                 SlotConfig
+	Perf0                 SlotConfig
+	Eff0                  SlotConfig
+	AppCoreELF            []byte
+	ScratchBytes          uint64
+	SharedBytes           uint64
+	JITBytes              uint64
+	JITExecSlots          [SlotCount]bool
+	MMIOCore64K           bool
+	HPSWindowOffset       uint64
+	HPSWindowBytes        uint64
+	Perf1ScanoutPresenter bool
+	PresenterBackend      PresenterBackend
+	PresenterScanoutSlots [2]uintptr
+	PresenterCaptureSlots [3]uintptr
+	PresenterRasterBeacon uintptr
+	GIC                   *gic.Controller
 }
 
 // DefaultTopologyConfig returns ADR 0020's default 2-HDMI + eff0 [usb_input, audio_fifo] layout.
@@ -212,7 +274,10 @@ type AppSlotControl struct {
 	entryOnIRQ        [MaxSlotRoutines]uint64    // 0x4c8..0x507
 	el1Callee         [12]uint64                 // 0x508..0x567
 	stopPagePtr       uint64                     // 0x568
-	_                 [2]uint64                  // 0x570..0x57f
+	isPresenter       uint64                     // 0x570
+	svcPresents       atomic.Uint64              // 0x578
+	presenterMBAddr   uint64                     // 0x580
+	_                 uint64                     // 0x588
 }
 
 // InputFeedEvent is a pointer-free event sent from Core 0 to eff0's usb_input routine.
@@ -292,15 +357,20 @@ type CpuHdmiPrimaryMailbox struct {
 
 // Static pointer-free BSS arenas for bare-metal secondary cores (never moved or scanned by GC).
 var (
-	appSlotCtrls  [SlotCount]AppSlotControl
-	appInputFeed  InputFeedRing
-	appInputSnap  InputSnapshot
-	appAudioRing  AudioFifoRing
-	appHelperMB   CpuHdmiHelperMailbox
-	appPrimaryMB  CpuHdmiPrimaryMailbox
-	appUSBCtx     [2]uint64 // [0]=&appInputFeed, [1]=&appInputSnap
-	appInputNotify atomic.Pointer[func()]
+	appSlotCtrls        [SlotCount]AppSlotControl
+	appInputFeed        InputFeedRing
+	appInputSnap        InputSnapshot
+	appAudioRing        AudioFifoRing
+	appHelperMB         CpuHdmiHelperMailbox
+	appPrimaryMB        CpuHdmiPrimaryMailbox
+	appPresenterMB      AppPresenterMailbox
+	appUSBCtx           [2]uint64 // [0]=&appInputFeed, [1]=&appInputSnap
+	appInputNotify      atomic.Pointer[func()]
+	appJITTeardownCount atomic.Uint64
 )
+
+// JITTeardownCount returns how many times a JIT arena has been zeroed and flushed on Stop.
+func JITTeardownCount() uint64 { return appJITTeardownCount.Load() }
 
 func notifyAppInput() {
 	if fn := appInputNotify.Load(); fn != nil && *fn != nil {
@@ -323,6 +393,7 @@ type AppSlotStatus struct {
 	FuseTrips   uint64
 	ForcedPark  bool
 	SVCLogs     uint64
+	SVCPresents uint64
 	IRQCount    uint64
 }
 
@@ -355,6 +426,25 @@ type SlotSession struct {
 	primaryReqSeq uint64
 	hostStoppers  []func()
 	hostWG        sync.WaitGroup
+
+	// Phase 3 JIT teardown state.
+	jitBytes   uint64
+	jitBacking []byte
+
+	// Phase 3 custom perf1 presenter state.
+	isPresenter        bool
+	presenterMu        sync.Mutex
+	presenterBackend   PresenterBackend
+	presenterSlots     [2]uintptr
+	presenterCaptures  [3]uintptr
+	presenterOverlayOn bool
+	presenterOverlay   AppPresenterOverlay
+	presenterDispSlot  uint8
+	presenterDispSeq   uint32
+	presenterCropped   bool
+	presenterCropOK    bool
+	presenterStopCh    chan struct{}
+	presenterWG        sync.WaitGroup
 }
 
 // MediaHandler services asynchronous MediaRing requests posted by EL0t custom routines.
@@ -459,8 +549,9 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 	appAudioRing = AudioFifoRing{}
 	appHelperMB = CpuHdmiHelperMailbox{}
 	appPrimaryMB = CpuHdmiPrimaryMailbox{}
+	appPresenterMB = AppPresenterMailbox{}
 	appLogRing = AppLogRing{}
-	clear(appSharedArenaSlice())
+	appActiveSharedSlice = nil
 	appUSBCtx[0] = uint64(uintptr(unsafe.Pointer(&appInputFeed)))
 	appUSBCtx[1] = uint64(uintptr(unsafe.Pointer(&appInputSnap)))
 	if p.backend != nil {
@@ -497,6 +588,75 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 		}
 	}
 
+	if topo.Perf1ScanoutPresenter && sess.customBySlot[SlotPerf1] {
+		sess.isPresenter = true
+		sess.presenterBackend = topo.PresenterBackend
+		sess.presenterSlots = topo.PresenterScanoutSlots
+		sess.presenterCaptures = topo.PresenterCaptureSlots
+		sess.presenterCropOK = true
+		sess.presenterDispSlot = 0
+		if topo.PresenterBackend != nil {
+			if back, bErr := topo.PresenterBackend.BackSlot(); bErr == nil && back <= 1 {
+				sess.presenterDispSlot = back ^ 1
+			}
+		}
+	}
+
+	// Bump-allocate session arenas from the static 4 KiB-aligned noptrbss pool.
+	poolSlice := appArenaPoolSlice()
+	var poolOff uint64
+	allocArena := func(bytes uint64) ([]byte, uintptr, error) {
+		if bytes == 0 {
+			return nil, 0, nil
+		}
+		aligned := (bytes + appPageBytes - 1) &^ (appPageBytes - 1)
+		if poolOff+aligned > uint64(len(poolSlice)) {
+			return nil, 0, fmt.Errorf("smp: appcore arena pool exhausted (need %d at %d / %d)", aligned, poolOff, len(poolSlice))
+		}
+		sl := poolSlice[poolOff : poolOff+aligned]
+		poolOff += aligned
+		clear(sl)
+		return sl, uintptr(unsafe.Pointer(&sl[0])), nil
+	}
+	var sharedPA, jitPA uintptr
+	var scratchPAs [SlotCount]uintptr
+	sharedNeed := topo.SharedBytes
+	if usesCustom && sharedNeed < appPageBytes {
+		sharedNeed = appPageBytes
+	}
+	if sharedNeed > 0 && uint64(len(poolSlice)) >= sharedNeed {
+		sl, pa, err := allocArena(sharedNeed)
+		if err != nil {
+			return nil, err
+		}
+		appActiveSharedSlice = sl
+		sharedPA = pa
+	}
+	if usesCustom && topo.JITBytes > 0 {
+		if topo.JITBytes > appMaxJITArena || topo.JITBytes%appPageBytes != 0 {
+			return nil, fmt.Errorf("smp: invalid jit_bytes %d", topo.JITBytes)
+		}
+		sl, pa, err := allocArena(topo.JITBytes)
+		if err != nil {
+			return nil, err
+		}
+		sess.jitBytes = topo.JITBytes
+		sess.jitBacking = sl
+		jitPA = pa
+	}
+	if usesCustom && topo.ScratchBytes > 0 {
+		for _, sid := range []SlotID{SlotPerf0, SlotPerf1, SlotEff0} {
+			if !sess.customBySlot[sid] {
+				continue
+			}
+			_, pa, err := allocArena(topo.ScratchBytes)
+			if err != nil {
+				return nil, err
+			}
+			scratchPAs[sid] = pa
+		}
+	}
+
 	if usesCustom {
 		if len(topo.AppCoreELF) == 0 {
 			return nil, errors.New("smp: custom routine requested without AppCoreELF")
@@ -517,6 +677,33 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 			}
 			syncICacheRange(elfPA, uintptr(parsedELF.MemSpan))
 			writeTrampoline()
+		}
+	}
+
+	if sess.isPresenter {
+		vp := appViewportPagePtr()
+		clear(vp[:])
+		binary.LittleEndian.PutUint16(vp[4:6], CpuHdmiOutWidth)
+		binary.LittleEndian.PutUint16(vp[6:8], CpuHdmiOutHeight)
+		binary.LittleEndian.PutUint32(vp[12:16], 1) // crop_960_allowed = 1 initially
+		cleanCacheRange(uintptr(unsafe.Pointer(&vp[0])), appPageBytes)
+
+		initBack := sess.presenterDispSlot ^ 1
+		appPresenterMB.backSlot.Store(uint64(initBack))
+		appPresenterMB.cropAllowed.Store(1)
+		appPresenterMB.overlayActive.Store(0)
+		appPresenterMB.hwScanoutSlots[0] = uint64(sess.presenterSlots[0])
+		appPresenterMB.hwScanoutSlots[1] = uint64(sess.presenterSlots[1])
+		staging := appPresenterStagingSlice()
+		clear(staging)
+		appPresenterMB.stagingAddr = uint64(uintptr(unsafe.Pointer(&staging[0])))
+		appPresenterMB.compArgs = CpuHdmiCompositeFullFrameArgs{
+			Src:                appPresenterMB.stagingAddr,
+			Dst:                uint64(sess.presenterSlots[initBack]),
+			SrcStrideWords:     CpuHdmiOutWidth,
+			OverlayStrideWords: CpuHdmiOutWidth,
+			DstStrideWords:     CpuHdmiOutWidth,
+			Height:             CpuHdmiOutHeight,
 		}
 	}
 
@@ -557,6 +744,7 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 		if sess.customBySlot[sid] {
 			stopPage := appStopPagePtr(sid)
 			clear(stopPage[:])
+			slotIsPresenter := sess.isPresenter && sid == SlotPerf1
 			ctrl.isCustom = 1
 			ctrl.core0TTBR0 = core0TTBR0
 			ctrl.core0VBAR = uint64(secondaryVectorsAddr())
@@ -564,10 +752,34 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 			ctrl.userTrampRet = appTrampRet
 			ctrl.curCtxVA = appVACtx
 			ctrl.stopPagePtr = uint64(uintptr(unsafe.Pointer(&stopPage[0])))
+			if slotIsPresenter {
+				ctrl.isPresenter = 1
+				ctrl.presenterMBAddr = uint64(uintptr(unsafe.Pointer(&appPresenterMB)))
+			}
+			allowExec := topo.JITExecSlots[sid]
 			if core0TTBR0 != 0 && relocELF != nil {
-				ttbr, err := buildSlotPageTables(sid, core0TTBR0, relocELF, elfPA,
-					topo.ScratchBytes, topo.SharedBytes, topo.MMIOCore64K,
-					topo.HPSWindowOffset, topo.HPSWindowBytes)
+				ttbr, initDescs, err := buildSlotPageTables(slotMappingParams{
+					sid:             sid,
+					core0TTBR0:      core0TTBR0,
+					elfImage:        relocELF,
+					elfPA:           elfPA,
+					scratchPA:       scratchPAs[sid],
+					scratchBytes:    topo.ScratchBytes,
+					sharedPA:        sharedPA,
+					sharedBytes:     sharedNeed,
+					jitPA:           jitPA,
+					jitBytes:        topo.JITBytes,
+					allowJITExec:    allowExec,
+					mapMMIOCore:     topo.MMIOCore64K,
+					hpsSliceOffset:  topo.HPSWindowOffset,
+					hpsSliceBytes:   topo.HPSWindowBytes,
+					isPresenter:     slotIsPresenter,
+					hwScanoutSlots:  sess.presenterSlots,
+					captureSlots:    sess.presenterCaptures,
+					rasterBeaconPA:  topo.PresenterRasterBeacon,
+					overlayActive:   false,
+					initialBackSlot: sess.presenterDispSlot ^ 1,
+				})
 				if err != nil {
 					p.activeSlots = sess
 					p.mu.Unlock()
@@ -576,7 +788,29 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 					return nil, err
 				}
 				ctrl.slotTTBR0 = ttbr
-				populateCtxPage(sid, freq, topo.ScratchBytes, topo.SharedBytes, topo.HPSWindowBytes, topo.MMIOCore64K)
+				var capPresent [3]bool
+				for c := 0; c < 3; c++ {
+					capPresent[c] = sess.presenterCaptures[c] != 0
+				}
+				if slotIsPresenter {
+					appPresenterMB.slotL2Desc = initDescs
+					tPtr := appSlotTablePtr(sid)
+					appPresenterMB.l2TableAddr = uint64(uintptr(unsafe.Pointer(&tPtr.l2Zero[0]))) + uint64(0x1c0*8)
+				}
+				populateCtxPage(ctxPageParams{
+					sid:            sid,
+					cntfrq:         freq,
+					scratchBytes:   topo.ScratchBytes,
+					sharedBytes:    sharedNeed,
+					hpsBytes:       topo.HPSWindowBytes,
+					jitBytes:       topo.JITBytes,
+					allowJITExec:   allowExec,
+					mapMMIOCore:    topo.MMIOCore64K,
+					isPresenter:    slotIsPresenter,
+					capturePresent: capPresent,
+					hasBeaconAlias: slotIsPresenter && !capPresent[0] && topo.PresenterRasterBeacon != 0,
+					beaconOffset:   uint64(topo.PresenterRasterBeacon) & (appPageBytes - 1),
+				})
 			}
 			if sess.gic != nil {
 				targetMPIDR := atomic.LoadUint64(&p.slots[wIdx].mpidr)
@@ -641,8 +875,499 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 		}
 	}
 
+	if sess.isPresenter && sess.activeBySlot[SlotPerf1] {
+		sess.presenterStopCh = make(chan struct{})
+		sess.presenterWG.Add(1)
+		go sess.servicePresenterLoop()
+	}
+
 	p.activeSlots = sess
 	return sess, nil
+}
+
+// HasCustomPresenter reports whether perf1 owns a custom scanout_role="presenter" loop.
+func (s *SlotSession) HasCustomPresenter() bool { return s != nil && s.isPresenter }
+
+// SetPresenterOverlay updates Tenfoot overlay state for a custom perf1 presenter.
+// When overlay becomes active, hardware scanout slots are immediately revoked from
+// EL0t, back slot writes are redirected to presenter_staging, crop_960 is disabled,
+// and the current uncomposited frame is immediately composited with the overlay.
+func (s *SlotSession) SetPresenterOverlay(view *AppPresenterOverlay) error {
+	if s == nil || !s.isPresenter {
+		return nil
+	}
+	s.presenterMu.Lock()
+	defer s.presenterMu.Unlock()
+
+	wasActive := s.presenterOverlayOn
+	active := view != nil && view.Pixels != 0
+	s.presenterOverlayOn = active
+	if active {
+		s.presenterOverlay = *view
+		if s.presenterOverlay.StrideWords == 0 {
+			s.presenterOverlay.StrideWords = CpuHdmiOutWidth
+		}
+	} else {
+		s.presenterOverlay = AppPresenterOverlay{}
+	}
+
+	vp := appViewportPagePtr()
+	writeViewport := func() {
+		if active {
+			picW := s.presenterOverlay.PictureWidth
+			picH := s.presenterOverlay.PictureHeight
+			if picW == 0 {
+				picW = CpuHdmiOutWidth
+			}
+			if picH == 0 {
+				picH = CpuHdmiOutHeight
+			}
+			binary.LittleEndian.PutUint16(vp[0:2], s.presenterOverlay.PictureX)
+			binary.LittleEndian.PutUint16(vp[2:4], s.presenterOverlay.PictureY)
+			binary.LittleEndian.PutUint16(vp[4:6], picW)
+			binary.LittleEndian.PutUint16(vp[6:8], picH)
+			var foc uint32
+			if s.presenterOverlay.Focused {
+				foc = 1
+			}
+			binary.LittleEndian.PutUint32(vp[8:12], foc)
+			binary.LittleEndian.PutUint32(vp[12:16], 0) // crop_960_allowed = 0 while overlay visible
+		} else {
+			binary.LittleEndian.PutUint16(vp[0:2], 0)
+			binary.LittleEndian.PutUint16(vp[2:4], 0)
+			binary.LittleEndian.PutUint16(vp[4:6], CpuHdmiOutWidth)
+			binary.LittleEndian.PutUint16(vp[6:8], CpuHdmiOutHeight)
+			binary.LittleEndian.PutUint32(vp[8:12], 0)
+			var allow uint32
+			if s.presenterCropOK {
+				allow = 1
+			}
+			binary.LittleEndian.PutUint32(vp[12:16], allow)
+		}
+		cleanCacheRange(uintptr(unsafe.Pointer(&vp[0])), appPageBytes)
+	}
+
+	if active {
+		appPresenterMB.cropAllowed.Store(0)
+	} else {
+		writeViewport()
+		var allow uint64
+		if s.presenterCropOK {
+			allow = 1
+		}
+		appPresenterMB.cropAllowed.Store(allow)
+	}
+
+	// Prepare compArgs for EL1 / Core 0 NEON compositing.
+	var flags uint64
+	if active {
+		if s.presenterOverlay.LeftNonEmpty {
+			flags |= CpuHdmiFullFrameLeftNonEmpty
+		}
+		if s.presenterOverlay.RightNonEmpty {
+			flags |= CpuHdmiFullFrameRightNonEmpty
+		}
+		appPresenterMB.compArgs.Overlay = uint64(s.presenterOverlay.Pixels)
+		appPresenterMB.compArgs.OverlayStrideWords = uint64(s.presenterOverlay.StrideWords)
+		appPresenterMB.compArgs.RowMask = uint64(uintptr(unsafe.Pointer(&s.presenterOverlay.RowCenterNonEmpty[0])))
+		appPresenterMB.compArgs.Flags = flags
+	} else {
+		appPresenterMB.compArgs.Overlay = 0
+		appPresenterMB.compArgs.RowMask = 0
+		appPresenterMB.compArgs.Flags = 0
+	}
+
+	var ovFlag uint64
+	if active {
+		ovFlag = 1
+	}
+	appPresenterMB.overlayActive.Store(ovFlag)
+
+	// Immediately revoke both hardware scanout slots when transitioning into active overlay.
+	if active && !wasActive {
+		// Snapshot current uncomposited front slot into presenter_staging for raw capture & instant re-composite.
+		if s.presenterSlots[s.presenterDispSlot] != 0 {
+			s.snapshotFrontToStagingLocked()
+		}
+	}
+	nextBack := uint8(appPresenterMB.backSlot.Load())
+	if nextBack > 1 {
+		nextBack = s.presenterDispSlot ^ 1
+	}
+	descs := computePresenterL2Descs(appSlotTablePtr(SlotPerf1), nextBack, active)
+	appPresenterMB.slotL2Desc = descs
+	applyPresenterL2Descs(SlotPerf1, descs)
+
+	// Immediately composite & present the overlay over the last uncomposited frame.
+	if active && s.presenterBackend != nil && s.presenterSlots[0] != 0 && s.presenterSlots[1] != 0 {
+		hwBack := s.presenterDispSlot ^ 1
+		if s.presenterCropped {
+			_ = s.presenterBackend.SetScanoutCrop(false)
+		}
+		comp := CpuHdmiCompositeFullFrameArgs{
+			Src:                appPresenterMB.stagingAddr,
+			Overlay:            uint64(s.presenterOverlay.Pixels),
+			Dst:                uint64(s.presenterSlots[hwBack]),
+			SrcStrideWords:     CpuHdmiOutWidth,
+			OverlayStrideWords: uint64(s.presenterOverlay.StrideWords),
+			DstStrideWords:     CpuHdmiOutWidth,
+			RowMask:            uint64(uintptr(unsafe.Pointer(&s.presenterOverlay.RowCenterNonEmpty[0]))),
+			Flags:              flags,
+			Height:             CpuHdmiOutHeight,
+		}
+		stagingSlice := appPresenterStagingSlice()
+		registerCpuHdmiHostValue(unsafe.Pointer(&comp), unsafe.Sizeof(comp))
+		registerCpuHdmiHostValue(unsafe.Pointer(&stagingSlice[0]), uintptr(len(stagingSlice)))
+		registerCpuHdmiHostValue(unsafe.Pointer(&s.presenterOverlay.RowCenterNonEmpty[0]), uintptr(len(s.presenterOverlay.RowCenterNonEmpty)))
+		s.pool.backend.ExecLocal(KernelCpuHdmiCompositeFullFrame(), uint64(uintptr(unsafe.Pointer(&comp))), 0, 0, 0)
+		UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.presenterOverlay.RowCenterNonEmpty[0]))
+		UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&stagingSlice[0]))
+		UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&comp))
+		s.presenterBackend.OrderStores()
+		if dispSeq, err := s.presenterBackend.PublishScanoutSlot(hwBack); err == nil {
+			s.presenterDispSlot = hwBack
+			s.presenterDispSeq = dispSeq
+			s.presenterCropped = false
+			appPresenterMB.compArgs.Dst = uint64(s.presenterSlots[hwBack^1])
+		}
+	}
+	if active {
+		// Publish overlay_focused=1 only after L2 revocation/redirection,
+		// compArgs.Dst, and initial composited flip are all complete.
+		writeViewport()
+	}
+	return nil
+}
+
+func (s *SlotSession) snapshotFrontToStagingLocked() {
+	frontPA := s.presenterSlots[s.presenterDispSlot]
+	if frontPA == 0 {
+		return
+	}
+	staging := appPresenterStagingSlice()
+	dst := unsafe.Slice((*uint32)(unsafe.Pointer(&staging[0])), CpuHdmiOutWidth*CpuHdmiOutHeight)
+	if s.presenterCropped {
+		for y := 0; y < CpuHdmiOutHeight; y++ {
+			srcRow := unsafe.Slice((*uint32)(resolveHostPtr(uint64(frontPA)+uint64(y)*CpuHdmiPictureWidth*4)), CpuHdmiPictureWidth)
+			row := dst[y*CpuHdmiOutWidth : (y+1)*CpuHdmiOutWidth]
+			for x := 0; x < CpuHdmiPictureLeft; x++ {
+				row[x] = cpuHdmiOpaqueAlphaMask
+			}
+			copy(row[CpuHdmiPictureLeft:CpuHdmiPictureLeft+CpuHdmiPictureWidth], srcRow)
+			for x := CpuHdmiPictureLeft + CpuHdmiPictureWidth; x < CpuHdmiOutWidth; x++ {
+				row[x] = cpuHdmiOpaqueAlphaMask
+			}
+		}
+	} else {
+		src := unsafe.Slice((*uint32)(resolveHostPtr(uint64(frontPA))), CpuHdmiOutWidth*CpuHdmiOutHeight)
+		copy(dst, src)
+	}
+}
+
+func (s *SlotSession) servicePresenterLoop() {
+	defer s.presenterWG.Done()
+	var handled uint64
+	for {
+		req := appPresenterMB.reqSeq.Load()
+		if req != handled {
+			s.presenterMu.Lock()
+			slotIdx := uint8(appPresenterMB.slotIndex)
+			crop := appPresenterMB.crop960 != 0
+			ovActive := s.presenterOverlayOn
+			didComp := appPresenterMB.didComposite != 0
+			appPresenterMB.didComposite = 0
+
+			var res int64
+			targetHWSlot := slotIdx
+			if s.presenterBackend == nil || slotIdx > 1 {
+				res = -22 // -EINVAL
+			} else if ovActive {
+				targetHWSlot = s.presenterDispSlot ^ 1
+				if !didComp && s.presenterSlots[targetHWSlot] != 0 {
+					// Race guard: overlay turned on just after perf1 checked overlayActive.
+					// Snapshot slotIdx into staging and composite before publishing.
+					if s.presenterSlots[slotIdx] != 0 {
+						src := unsafe.Slice((*uint32)(resolveHostPtr(uint64(s.presenterSlots[slotIdx]))), CpuHdmiOutWidth*CpuHdmiOutHeight)
+						staging := appPresenterStagingSlice()
+						dst := unsafe.Slice((*uint32)(unsafe.Pointer(&staging[0])), CpuHdmiOutWidth*CpuHdmiOutHeight)
+						copy(dst, src)
+					}
+					var flags uint64
+					if s.presenterOverlay.LeftNonEmpty {
+						flags |= CpuHdmiFullFrameLeftNonEmpty
+					}
+					if s.presenterOverlay.RightNonEmpty {
+						flags |= CpuHdmiFullFrameRightNonEmpty
+					}
+					comp := CpuHdmiCompositeFullFrameArgs{
+						Src:                appPresenterMB.stagingAddr,
+						Overlay:            uint64(s.presenterOverlay.Pixels),
+						Dst:                uint64(s.presenterSlots[targetHWSlot]),
+						SrcStrideWords:     CpuHdmiOutWidth,
+						OverlayStrideWords: uint64(s.presenterOverlay.StrideWords),
+						DstStrideWords:     CpuHdmiOutWidth,
+						RowMask:            uint64(uintptr(unsafe.Pointer(&s.presenterOverlay.RowCenterNonEmpty[0]))),
+						Flags:              flags,
+						Height:             CpuHdmiOutHeight,
+					}
+					stagingSlice := appPresenterStagingSlice()
+					registerCpuHdmiHostValue(unsafe.Pointer(&comp), unsafe.Sizeof(comp))
+					registerCpuHdmiHostValue(unsafe.Pointer(&stagingSlice[0]), uintptr(len(stagingSlice)))
+					registerCpuHdmiHostValue(unsafe.Pointer(&s.presenterOverlay.RowCenterNonEmpty[0]), uintptr(len(s.presenterOverlay.RowCenterNonEmpty)))
+					s.pool.backend.ExecLocal(KernelCpuHdmiCompositeFullFrame(), uint64(uintptr(unsafe.Pointer(&comp))), 0, 0, 0)
+					UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&s.presenterOverlay.RowCenterNonEmpty[0]))
+					UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&stagingSlice[0]))
+					UnregisterCpuHdmiHostBuffer(unsafe.Pointer(&comp))
+				}
+				_ = s.presenterBackend.SetScanoutCrop(false)
+				s.presenterBackend.OrderStores()
+				dispSeq, err := s.presenterBackend.PublishScanoutSlot(targetHWSlot)
+				if err != nil {
+					res = -5 // -EIO
+				} else {
+					s.presenterDispSlot = targetHWSlot
+					s.presenterDispSeq = dispSeq
+					s.presenterCropped = false
+				}
+			} else {
+				if err := s.presenterBackend.SetScanoutCrop(crop); err != nil {
+					if crop {
+						s.presenterCropOK = false
+						appPresenterMB.cropAllowed.Store(0)
+						crop = false
+					}
+				}
+				s.presenterBackend.OrderStores()
+				dispSeq, err := s.presenterBackend.PublishScanoutSlot(targetHWSlot)
+				if err != nil {
+					res = -5 // -EIO
+				} else {
+					s.presenterDispSlot = targetHWSlot
+					s.presenterDispSeq = dispSeq
+					s.presenterCropped = crop
+				}
+			}
+
+			nextBack := slotIdx ^ 1
+			appPresenterMB.result = res
+			appPresenterMB.backSlot.Store(uint64(nextBack))
+			nextHWBack := s.presenterDispSlot ^ 1
+			appPresenterMB.compArgs.Dst = uint64(s.presenterSlots[nextHWBack])
+			appPresenterMB.slotL2Desc = computePresenterL2Descs(appSlotTablePtr(SlotPerf1), nextBack, ovActive)
+			handled = req
+			appPresenterMB.doneSeq.Store(handled)
+			s.pool.backend.SendEvent()
+			s.presenterMu.Unlock()
+			continue
+		}
+		select {
+		case <-s.presenterStopCh:
+			return
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
+// CapturePresenterFrame returns an RGB24 frame from a custom perf1 presenter.
+// source="display" reads the host-owned front hardware scanout slot (including overlay);
+// source="raw" (and "auto") first reads a committed FPGA capture slot when present,
+// falling back to uncomposited presenter_staging when overlay is active, or the
+// uncomposited front hardware scanout slot otherwise.
+func (s *SlotSession) CapturePresenterFrame(source string) (AppPresenterFrame, error) {
+	if s == nil || !s.isPresenter {
+		return AppPresenterFrame{}, errors.New("smp: custom perf1 presenter not active")
+	}
+	if source == "" {
+		source = "auto"
+	}
+	if source != "auto" && source != "raw" && source != "display" {
+		return AppPresenterFrame{}, errors.New("smp: frame source must be auto, raw, or display")
+	}
+	s.presenterMu.Lock()
+	defer s.presenterMu.Unlock()
+
+	if source != "display" {
+		if cf, ok := s.tryCaptureRawSlotLocked(); ok {
+			return cf, nil
+		}
+	}
+
+	rgb := make([]byte, CpuHdmiOutWidth*CpuHdmiOutHeight*3)
+	if source != "display" && s.presenterOverlayOn {
+		staging := appPresenterStagingSlice()
+		words := unsafe.Slice((*uint32)(unsafe.Pointer(&staging[0])), CpuHdmiOutWidth*CpuHdmiOutHeight)
+		for i, px := range words {
+			rgb[i*3+0] = byte(px >> 16)
+			rgb[i*3+1] = byte(px >> 8)
+			rgb[i*3+2] = byte(px)
+		}
+		return AppPresenterFrame{
+			Source:        "raw",
+			CaptureFormat: "bgrx8888",
+			Width:         CpuHdmiOutWidth,
+			Height:        CpuHdmiOutHeight,
+			Stride:        CpuHdmiOutWidth * 3,
+			Sequence:      s.presenterDispSeq,
+			RGB24:         rgb,
+		}, nil
+	}
+
+	frontPA := s.presenterSlots[s.presenterDispSlot]
+	if frontPA == 0 {
+		return AppPresenterFrame{}, errors.New("smp: presenter front slot unavailable")
+	}
+	if s.presenterCropped {
+		for y := 0; y < CpuHdmiOutHeight; y++ {
+			words := unsafe.Slice((*uint32)(resolveHostPtr(uint64(frontPA)+uint64(y)*CpuHdmiPictureWidth*4)), CpuHdmiPictureWidth)
+			dst := rgb[(y*CpuHdmiOutWidth+CpuHdmiPictureLeft)*3 : (y*CpuHdmiOutWidth+CpuHdmiPictureLeft+CpuHdmiPictureWidth)*3]
+			for x, px := range words {
+				dst[x*3+0] = byte(px >> 16)
+				dst[x*3+1] = byte(px >> 8)
+				dst[x*3+2] = byte(px)
+			}
+		}
+	} else {
+		words := unsafe.Slice((*uint32)(resolveHostPtr(uint64(frontPA))), CpuHdmiOutWidth*CpuHdmiOutHeight)
+		for i, px := range words {
+			rgb[i*3+0] = byte(px >> 16)
+			rgb[i*3+1] = byte(px >> 8)
+			rgb[i*3+2] = byte(px)
+		}
+	}
+	outSrc := "display"
+	if source == "raw" {
+		outSrc = "raw"
+	}
+	return AppPresenterFrame{
+		Source:        outSrc,
+		CaptureFormat: "bgrx8888",
+		Width:         CpuHdmiOutWidth,
+		Height:        CpuHdmiOutHeight,
+		Stride:        CpuHdmiOutWidth * 3,
+		Sequence:      s.presenterDispSeq,
+		RGB24:         rgb,
+	}, nil
+}
+
+const (
+	presenterCapMagicBGRX   uint32 = 0x31435646 // "FVC1"
+	presenterCapMagicRGB565 uint32 = 0x36355646 // "FV56"
+	presenterCapMagicIndex8 uint32 = 0x31495646 // "FVI1"
+	presenterCapMagicBGR888 uint32 = 0x34325646 // "FV24"
+	presenterCapTrailerOff         = appCaptureSlotBytes - 64
+	presenterCapPaletteOff         = 0x1FF800
+)
+
+func (s *SlotSession) tryCaptureRawSlotLocked() (AppPresenterFrame, bool) {
+	bestIdx := -1
+	var bestSeq uint32
+	var bestDims uint32
+	var bestMagic uint32
+	for i := 0; i < 3; i++ {
+		base := s.presenterCaptures[i]
+		if base == 0 {
+			continue
+		}
+		trailer := unsafe.Slice((*uint32)(resolveHostPtr(uint64(base)+presenterCapTrailerOff)), 16)
+		seq := trailer[0]
+		dims := trailer[1]
+		magic := trailer[4]
+		if seq == 0 {
+			continue
+		}
+		switch magic {
+		case presenterCapMagicBGRX, presenterCapMagicRGB565, presenterCapMagicIndex8, presenterCapMagicBGR888:
+		default:
+			continue
+		}
+		w := int(dims & 0x3FF)
+		h := int((dims >> 16) & 0x3FF)
+		if w <= 0 || w > CpuHdmiMaxSrcWidth || h <= 0 || h > CpuHdmiMaxSrcHeight {
+			continue
+		}
+		if bestIdx < 0 || seq-bestSeq < 0x80000000 && seq != bestSeq {
+			bestIdx = i
+			bestSeq = seq
+			bestDims = dims
+			bestMagic = magic
+		}
+	}
+	if bestIdx < 0 {
+		return AppPresenterFrame{}, false
+	}
+	base := uint64(s.presenterCaptures[bestIdx])
+	w := int(bestDims & 0x3FF)
+	h := int((bestDims >> 16) & 0x3FF)
+	rgb := make([]byte, w*h*3)
+	var fmtName string
+	switch bestMagic {
+	case presenterCapMagicBGR888:
+		fmtName = "fv24"
+		for y := 0; y < h; y++ {
+			src := unsafe.Slice((*byte)(resolveHostPtr(base+uint64(y)*600*4)), w*3)
+			dst := rgb[y*w*3 : (y+1)*w*3]
+			copy(dst, src)
+			for x := 0; x < len(dst); x += 3 {
+				dst[x], dst[x+2] = dst[x+2], dst[x]
+			}
+		}
+	case presenterCapMagicRGB565:
+		fmtName = "fv56"
+		packed := (w + 1) >> 1
+		for y := 0; y < h; y++ {
+			words := unsafe.Slice((*uint32)(resolveHostPtr(base+uint64(y)*400*4)), packed)
+			dst := rgb[y*w*3 : (y+1)*w*3]
+			for x := 0; x < w; x++ {
+				v := uint16(words[x>>1] >> ((x & 1) * 16))
+				r5, g6, b5 := (v>>11)&0x1F, (v>>5)&0x3F, v&0x1F
+				dst[x*3+0] = byte((r5 << 3) | (r5 >> 2))
+				dst[x*3+1] = byte((g6 << 2) | (g6 >> 4))
+				dst[x*3+2] = byte((b5 << 3) | (b5 >> 2))
+			}
+		}
+	case presenterCapMagicIndex8:
+		fmtName = "fvi1"
+		pal := unsafe.Slice((*uint32)(resolveHostPtr(base+presenterCapPaletteOff)), 256)
+		packed := (w + 3) >> 2
+		for y := 0; y < h; y++ {
+			words := unsafe.Slice((*uint32)(resolveHostPtr(base+uint64(y)*200*4)), packed)
+			dst := rgb[y*w*3 : (y+1)*w*3]
+			for x := 0; x < w; x++ {
+				idx := byte(words[x>>2] >> ((x & 3) * 8))
+				px := pal[idx]
+				dst[x*3+0] = byte(px >> 16)
+				dst[x*3+1] = byte(px >> 8)
+				dst[x*3+2] = byte(px)
+			}
+		}
+	default:
+		fmtName = "fvc1"
+		for y := 0; y < h; y++ {
+			words := unsafe.Slice((*uint32)(resolveHostPtr(base+uint64(y)*800*4)), w)
+			dst := rgb[y*w*3 : (y+1)*w*3]
+			for x := 0; x < w; x++ {
+				px := words[x]
+				dst[x*3+0] = byte(px >> 16)
+				dst[x*3+1] = byte(px >> 8)
+				dst[x*3+2] = byte(px)
+			}
+		}
+	}
+	// Post-check sequence and magic for tear-free snapshot.
+	trailer := unsafe.Slice((*uint32)(resolveHostPtr(base+presenterCapTrailerOff)), 16)
+	if trailer[0] != bestSeq || trailer[4] != bestMagic {
+		return AppPresenterFrame{}, false
+	}
+	return AppPresenterFrame{
+		Source:        "raw",
+		CaptureFormat: fmtName,
+		Width:         uint32(w),
+		Height:        uint32(h),
+		Stride:        uint32(w * 3),
+		Sequence:      bestSeq,
+		RGB24:         rgb,
+	}, true
 }
 
 // HasHDMIScanout reports whether fes.routine.hdmi_scanout is allocated in this topology.
@@ -992,6 +1717,7 @@ func (s *SlotSession) Status() []AppSlotStatus {
 			FuseTrips:   ctrl.fuseTrips.Load(),
 			ForcedPark:  ctrl.forcedPark.Load() != 0,
 			SVCLogs:     ctrl.svcLogs.Load(),
+			SVCPresents: ctrl.svcPresents.Load(),
 			IRQCount:    ctrl.irqCount.Load(),
 		})
 	}
@@ -1065,6 +1791,29 @@ func (s *SlotSession) Stop() error {
 		}
 	}
 	s.hostWG.Wait()
+	if s.presenterStopCh != nil {
+		close(s.presenterStopCh)
+		s.presenterWG.Wait()
+		s.presenterStopCh = nil
+	}
+
+	// Phase 3 clean teardown: unmap JIT/presenter aliases, zero JIT backing pages,
+	// clean D-cache, and broadcast IC IALLUIS so no generated code survives Stop().
+	for sid := SlotID(0); sid < SlotCount; sid++ {
+		if s.activeBySlot[sid] && s.customBySlot[sid] {
+			clearSlotJITMappings(sid)
+			if s.isPresenter && sid == SlotPerf1 {
+				clearSlotPresenterMappings(sid)
+			}
+		}
+	}
+	if len(s.jitBacking) > 0 {
+		clear(s.jitBacking)
+		cleanCacheRange(uintptr(unsafe.Pointer(&s.jitBacking[0])), uintptr(len(s.jitBacking)))
+		flushICacheAllIS()
+		appJITTeardownCount.Add(1)
+		s.jitBacking = nil
+	}
 
 	s.pool.mu.Lock()
 	for sid := SlotID(0); sid < SlotCount; sid++ {

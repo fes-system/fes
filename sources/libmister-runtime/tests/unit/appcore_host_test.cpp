@@ -105,6 +105,89 @@ int main(int argc, char** argv)
 		assert(res.exited && !res.forced_kill && res.exit_code == 0);
 	}
 
-	std::puts("appcore_host_test: all 6 cases passed");
+	// Case 7: Dual-alias memfd W^X JIT execution + teardown zeroing.
+	{
+		AppCoreHostProcess proc;
+		assert(proc.StartTestCase(AppCoreHostTestCase::jit_dual_alias_exec, "/proc/self/exe", 65536, 4096, true, false).ok());
+		assert(proc.WaitReady(1000));
+		assert(proc.control()->test_out0.load(std::memory_order_acquire) == 42u);
+		// Backing memfd must be non-zero while running.
+		assert(proc.jit_parent_map() != nullptr && proc.jit_parent_map()[0] != 0);
+		const auto res = proc.Stop(100);
+		assert(res.exited && !res.forced_kill && res.exit_code == 0);
+		// Backing memfd must be securely zeroed after Stop().
+		for (std::size_t i = 0; i < 64; ++i) {
+			assert(proc.jit_parent_map()[i] == 0);
+		}
+	}
+
+	// Case 8: Non-exec slot receives jit_rw != nullptr and jit_rx == nullptr.
+	{
+		AppCoreHostProcess proc;
+		assert(proc.StartTestCase(AppCoreHostTestCase::jit_nonexec_slot, "/proc/self/exe", 65536, 4096, false, false).ok());
+		assert(proc.WaitReady(1000));
+		assert(proc.control()->test_out0.load(std::memory_order_acquire) == 1u);
+		assert(proc.control()->test_out1.load(std::memory_order_acquire) == 1u);
+		const auto res = proc.Stop(100);
+		assert(res.exited && !res.forced_kill && res.exit_code == 0);
+	}
+
+	// Case 9: Writing to PROT_READ|PROT_EXEC jit_rx faults cleanly without killing worker.
+	{
+		AppCoreHostProcess proc;
+		assert(proc.StartTestCase(AppCoreHostTestCase::jit_write_rx_fault, "/proc/self/exe", 65536, 4096, true, false).ok());
+		assert(proc.WaitFaulted(1000));
+		const auto res = proc.Stop(100);
+		assert(res.exited && !res.forced_kill && res.exit_code == 0);
+	}
+
+	// Case 10: Executing PROT_READ|PROT_WRITE jit_rw (NX) faults cleanly without killing worker.
+	{
+		AppCoreHostProcess proc;
+		assert(proc.StartTestCase(AppCoreHostTestCase::jit_exec_rw_fault, "/proc/self/exe", 65536, 4096, true, false).ok());
+		assert(proc.WaitFaulted(1000));
+		const auto res = proc.Stop(100);
+		assert(res.exited && !res.forced_kill && res.exit_code == 0);
+	}
+
+	// Case 11: Presenter seccomp kills mprotect(PROT_EXEC) immediately with SIGSYS.
+	{
+		AppCoreHostProcess proc;
+		assert(proc.StartTestCase(AppCoreHostTestCase::presenter_mprotect_exec_seccomp, "/proc/self/exe", 65536, 0, false, true).ok());
+		const auto res = proc.WaitExit(1000);
+		assert(res.exited && res.killed_by_seccomp && res.term_signal == SIGSYS);
+	}
+
+	// Case 12: Presenter seccomp kills mprotect on non-slot address immediately with SIGSYS.
+	{
+		AppCoreHostProcess proc;
+		assert(proc.StartTestCase(AppCoreHostTestCase::presenter_mprotect_bad_addr_seccomp, "/proc/self/exe", 65536, 4096, false, true).ok());
+		const auto res = proc.WaitExit(1000);
+		assert(res.exited && res.killed_by_seccomp && res.term_signal == SIGSYS);
+	}
+
+	// Case 13: Presenter flip via futex mailbox revokes submitted slot so subsequent write faults cleanly.
+	{
+		AppCoreHostProcess proc;
+		assert(proc.StartTestCase(AppCoreHostTestCase::presenter_flip_and_revoke_fault, "/proc/self/exe", 65536, 0, false, true).ok());
+		assert(proc.WaitReady(1000));
+		std::uint32_t req = 0;
+		assert(proc.WaitPresentRequest(0, 1000, &req));
+		const std::uint32_t slot = proc.control()->present_slot.load(std::memory_order_acquire);
+		assert(slot == 1u);
+		const auto* px = reinterpret_cast<const std::uint32_t*>(proc.presenter_slots_map() + slot * kAppCoreScanoutSlotBytes);
+		assert(px[0] == 0xFF224466u);
+		proc.control()->present_status.store(0, std::memory_order_release);
+		proc.control()->present_back_slot.store(slot ^ 1u, std::memory_order_release);
+		proc.control()->present_done_seq.store(req, std::memory_order_release);
+		proc.WakePresenterDone();
+		assert(proc.WaitFaulted(1000));
+		assert(proc.control()->test_rc0.load(std::memory_order_acquire) == 0);
+		assert(px[0] == 0xFF224466u);
+		const auto res = proc.Stop(100);
+		assert(res.exited && !res.forced_kill && res.exit_code == 0);
+	}
+
+	std::puts("appcore_host_test: all 13 cases passed");
 	return 0;
 }

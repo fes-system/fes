@@ -2933,8 +2933,78 @@ void TestLinuxAppCoreSlotSessionPipelineAndInputChords()
 	session.Stop();
 }
 
-int main()
+void TestLinuxCustomPresenterOverlayAndRawIsolation()
 {
+#if defined(__linux__)
+	FakeCaptureRig rig;
+	rig.support_crop = true;
+	mister::LinuxAppCoreSlotSession session;
+	auto* host = session.StartCustomPresenterForTest(
+		std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)),
+		mister::linux_os::AppCoreHostTestCase::presenter_overlay_crop_reject);
+	assert(host != nullptr);
+	assert(host->WaitReady(1000));
+
+	// Install an OverlayView via DupOverlayFd / OverlayBackSlot / PublishOverlaySlot.
+	int ov_fd = -1;
+	assert(session.DupOverlayFd(&ov_fd).ok() && ov_fd >= 0);
+	void* ov_map = mmap(nullptr, CpuHdmiScaler::kOverlayViewBytes, PROT_READ | PROT_WRITE, MAP_SHARED, ov_fd, 0);
+	close(ov_fd);
+	assert(ov_map != MAP_FAILED);
+	std::uint8_t ov_slot = 0;
+	assert(session.OverlayBackSlot(&ov_slot).ok());
+	auto* ov_px = reinterpret_cast<std::uint32_t*>(
+		static_cast<std::uint8_t*>(ov_map) + static_cast<std::size_t>(ov_slot) * CpuHdmiScaler::kOverlaySlotBytes);
+	std::memset(ov_px, 0, CpuHdmiScaler::kOutWidth * CpuHdmiScaler::kOutHeight * 4u);
+	ov_px[0] = 0xFF0000FFu; // opaque blue at (0,0)
+	ov_px[CpuHdmiScaler::kOutWidth + 165u] = 0x80FF0000u; // 50% red at (165,1)
+	mister::MenuDisplayInfo info;
+	assert(session.PublishOverlaySlot(ov_slot, &info).ok());
+	(void)munmap(ov_map, CpuHdmiScaler::kOverlayViewBytes);
+
+	// Activating overlay sets crop_960_allowed=0 and overlay_focused=1 in child's RO viewport_hint.
+	session.SetOverlayVisible(true);
+
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+	while (std::chrono::steady_clock::now() < deadline && host->control()->present_calls.load() < 1u) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	assert(host->control()->test_out0.load() == 0u);          // crop_960_allowed == 0
+	assert(host->control()->test_rc0.load() == -EINVAL);      // crop_960=1 rejected
+	assert(host->control()->test_rc1.load() == 0);            // crop_960=0 accepted
+
+	std::future<mister::CapturedFrame> raw_fut, disp_fut;
+	assert(session.QueueFrameCapture(mister::FrameCaptureSource::raw, &raw_fut).ok());
+	assert(session.QueueFrameCapture(mister::FrameCaptureSource::display, &disp_fut).ok());
+	const auto raw = raw_fut.get();
+	const auto disp = disp_fut.get();
+	assert(raw.error.ok() && disp.error.ok());
+	const std::size_t off165 = (CpuHdmiScaler::kOutWidth + 165u) * 3u;
+	const std::uint32_t want = ReferenceCompositePixel(0x00102030u, 0x80FF0000u);
+	// raw must contain pure uncomposited guest color (0x10, 0x20, 0x30).
+	assert(static_cast<std::uint8_t>(raw.rgb24[0]) == 0x10 &&
+		static_cast<std::uint8_t>(raw.rgb24[1]) == 0x20 &&
+		static_cast<std::uint8_t>(raw.rgb24[2]) == 0x30);
+	assert(static_cast<std::uint8_t>(raw.rgb24[off165 + 0]) == 0x10 &&
+		static_cast<std::uint8_t>(raw.rgb24[off165 + 1]) == 0x20 &&
+		static_cast<std::uint8_t>(raw.rgb24[off165 + 2]) == 0x30);
+	// display must contain the composited overlay pixels.
+	assert(static_cast<std::uint8_t>(disp.rgb24[0]) == 0x00 &&
+		static_cast<std::uint8_t>(disp.rgb24[1]) == 0x00 &&
+		static_cast<std::uint8_t>(disp.rgb24[2]) == 0xFF);
+	assert(static_cast<std::uint8_t>(disp.rgb24[off165 + 0]) == static_cast<std::uint8_t>((want >> 16) & 0xFFu) &&
+		static_cast<std::uint8_t>(disp.rgb24[off165 + 1]) == static_cast<std::uint8_t>((want >> 8) & 0xFFu) &&
+		static_cast<std::uint8_t>(disp.rgb24[off165 + 2]) == static_cast<std::uint8_t>(want & 0xFFu));
+
+	session.Stop();
+#endif
+}
+
+int main(int argc, char** argv)
+{
+	if (argc >= 2 && std::string(argv[1]) == "--appcore-host") {
+		return mister::linux_os::RunAppCoreHostMain(argc, argv);
+	}
 	TestScalerModesAndResolutions();
 	TestScaleBandBitExactWithScaleFrame();
 	TestCrtScalarReferenceAndScaleBandBitExact();
@@ -2965,6 +3035,7 @@ int main()
 	TestAppCoreLinuxSlotMappingAndPolicy();
 	TestWorkerRespectsCpuHdmiSlotPolicy();
 	TestLinuxAppCoreSlotSessionPipelineAndInputChords();
+	TestLinuxCustomPresenterOverlayAndRawIsolation();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

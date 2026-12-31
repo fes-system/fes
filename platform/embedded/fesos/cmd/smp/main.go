@@ -291,7 +291,7 @@ func verifyAppCoreSlots(pool *smp.Pool, frame *image.RGBA, fbAddr uintptr, fbBuf
 		panic(fmt.Sprintf("GIC Init failed: %v", err))
 	}
 	acRes, err := smp.SelfTestAppCoreOnHardware(pool, g)
-	if err != nil || acRes.CasesPassed != 6 {
+	if err != nil || acRes.CasesPassed != 10 {
 		panic(fmt.Sprintf("SelfTestAppCoreOnHardware failed: cases=%d err=%v", acRes.CasesPassed, err))
 	}
 	fmt.Printf("FES_NATIVE_APPCORE_SELFTEST status=pass cases=%d duration_us=%d\n",

@@ -186,6 +186,41 @@ func TestFormat6CPURejections(t *testing.T) {
 				Perf1: &CPUSlotDescriptor{Mode: CPUSlotModeExclusive, Routine: RoutineHDMIScanout, ScanoutRole: ScanoutRolePresenter},
 			}
 		}},
+		{"scanout_role presenter combined with hdmi_scanout", func(d *Descriptor) {
+			d.CPU.Slots = &CPUSlotsDeclaration{
+				Perf1: &CPUSlotDescriptor{Mode: CPUSlotModeExclusive, Routine: "custom:presenter", ScanoutRole: ScanoutRolePresenter},
+				Perf0: &CPUSlotDescriptor{Mode: CPUSlotModeExclusive, Routine: RoutineHDMIScanout},
+			}
+			d.CPU.Binary = &CPUBinaryDeclaration{
+				File: AppCoreELFFile, Size: 64, SHA256: strings.Repeat("a", 64),
+			}
+		}},
+		{"scanout_role presenter combined with hdmi_helper", func(d *Descriptor) {
+			d.CPU.Slots = &CPUSlotsDeclaration{
+				Perf1: &CPUSlotDescriptor{Mode: CPUSlotModeExclusive, Routine: "custom:presenter", ScanoutRole: ScanoutRolePresenter},
+				Perf0: &CPUSlotDescriptor{Mode: CPUSlotModeExclusive, Routine: RoutineHDMIHelper},
+			}
+			d.CPU.Binary = &CPUBinaryDeclaration{
+				File: AppCoreELFFile, Size: 64, SHA256: strings.Repeat("a", 64),
+			}
+		}},
+		{"jit_exec_slots points to off slot", func(d *Descriptor) {
+			d.CPU.Slots = &CPUSlotsDeclaration{
+				Perf1: &CPUSlotDescriptor{Mode: CPUSlotModeExclusive, Routine: "custom:jitcore"},
+				Perf0: &CPUSlotDescriptor{Mode: CPUSlotModeOff},
+			}
+			d.CPU.Binary = &CPUBinaryDeclaration{
+				File: AppCoreELFFile, Size: 64, SHA256: strings.Repeat("a", 64), JITBytes: 4096, JITExecSlots: []string{"perf0"},
+			}
+		}},
+		{"jit_exec_slots points to builtin slot", func(d *Descriptor) {
+			d.CPU.Slots = &CPUSlotsDeclaration{
+				Perf0: &CPUSlotDescriptor{Mode: CPUSlotModeExclusive, Routine: "custom:jitcore"},
+			}
+			d.CPU.Binary = &CPUBinaryDeclaration{
+				File: AppCoreELFFile, Size: 64, SHA256: strings.Repeat("a", 64), JITBytes: 4096, JITExecSlots: []string{"eff0"},
+			}
+		}},
 		{"jit_bytes without exec slots", func(d *Descriptor) {
 			d.CPU.Slots = &CPUSlotsDeclaration{
 				Perf0: &CPUSlotDescriptor{Mode: CPUSlotModeExclusive, Routine: "custom:jitcore"},

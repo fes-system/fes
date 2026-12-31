@@ -126,6 +126,36 @@ static inline void fes_cosim_init_session(
     g_fes_cosim_active = s;
 }
 
+static inline void fes_cosim_configure_jit(
+    fes_cosim_session_t *s,
+    uint8_t *jit_rw,
+    const void *jit_rx,
+    uint64_t jit_bytes)
+{
+    if (!s) return;
+    s->ctx.jit_rw = jit_rw;
+    s->ctx.jit_rx = jit_rx;
+    s->ctx.jit_bytes = jit_bytes;
+}
+
+static inline void fes_cosim_configure_presenter(
+    fes_cosim_session_t *s,
+    void *scanout0,
+    void *scanout1,
+    const void *cap0,
+    const void *cap1,
+    const void *cap2,
+    const uint32_t *raster_beacon)
+{
+    if (!s) return;
+    s->ctx.scanout_slots[0] = scanout0;
+    s->ctx.scanout_slots[1] = scanout1;
+    s->ctx.capture_slots[0] = cap0;
+    s->ctx.capture_slots[1] = cap1;
+    s->ctx.capture_slots[2] = cap2;
+    s->ctx.raster_beacon = raster_beacon;
+}
+
 static inline int fes_cosim_start(fes_cosim_session_t *s) {
     if (!s || !s->vtable || s->vtable->abi_version != FES_APPCORE_ABI_VERSION) return -1;
     g_fes_cosim_active = s;

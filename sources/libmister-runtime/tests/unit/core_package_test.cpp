@@ -940,13 +940,15 @@ void TestFormat6DeclarativeSlots()
 		const std::string payload = ReadFile(package.path + "/core.rbf");
 		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
 		package.entries.erase(package.entries.begin());
+		const bool inline_ifaces = iface_toml.find("[[") == std::string::npos;
 		const std::string manifest =
-			"format = 6\n"
+			"format = 6\n" +
+			(inline_ifaces ? iface_toml : std::string()) +
 			"[core]\nid = \"fes.test\"\nname = \"Test\"\ndescription = \"Test\"\nversion = \"1.0.0\"\n"
 			"[target]\nplatform = \"de25_nano\"\ndevice = \"A5EB013BB23BE4SCS\"\nprogramming_profile = \"de25-linux-computer-v1\"\n"
 			"[payload]\nfile = \"core.rbf\"\nsize = " + std::to_string(payload.size()) + "\nsha256 = \"" + Digest(payload, {payload.size()}) + "\"\n"
 			"[abi]\nid = \"fes.core\"\nmajor = 2\nminor = 0\n" +
-			iface_toml +
+			(inline_ifaces ? std::string() : iface_toml) +
 			"[build]\nid = \"" + std::string(32, 'a') + "\"\nrepository = \"https://github.com/fes-system/fes\"\nrevision = \"" + std::string(40, 'b') + "\"\nrecipe_sha256 = \"" + std::string(64, 'c') + "\"\ntoolchain = \"quartus-pro-26.3\"\n" +
 			cpu_toml;
 		package.Add("manifest.toml", manifest);
@@ -980,6 +982,27 @@ void TestFormat6DeclarativeSlots()
 		"\nsha256 = \"" + Digest(elf_noirq, {elf_noirq.size()}) + "\"\nscratch_bytes = 4096\nshared_bytes = 4096\n"
 		"\n[[cpu.fpga_coupling.fpga_irqs]]\nline = 5\ntarget = \"perf0\"\ntrigger = \"edge\"\nmode = \"vector\"\n";
 	assert(!open_appcore(elf_noirq, appcore_noirq, "interfaces = []\n", &ac_pkg).ok());
+	// Negative Phase 3 cross-checks: jit_exec_slots on builtin slot, presenter with hdmi_scanout.
+	const std::string appcore_bad_jit_slot =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"custom:coproc\"\n"
+		"\n[cpu.binary]\nfile = \"appcore.elf\"\nsize = " + std::to_string(elf_ok.size()) +
+		"\nsha256 = \"" + elf_sum + "\"\nscratch_bytes = 4096\nshared_bytes = 4096\njit_bytes = 4096\njit_exec_slots = [\"eff0\"]\n";
+	assert(!open_appcore(elf_ok, appcore_bad_jit_slot, "interfaces = []\n", &ac_pkg).ok());
+	const std::string appcore_bad_presenter =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf1]\nmode = \"exclusive\"\nroutine = \"custom:coproc\"\nscanout_role = \"presenter\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"fes.routine.hdmi_scanout\"\n"
+		"\n[cpu.binary]\nfile = \"appcore.elf\"\nsize = " + std::to_string(elf_ok.size()) +
+		"\nsha256 = \"" + elf_sum + "\"\nscratch_bytes = 4096\nshared_bytes = 4096\n";
+	assert(!open_appcore(elf_ok, appcore_bad_presenter, "interfaces = []\n", &ac_pkg).ok());
+	const std::string appcore_ok_presenter =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf1]\nmode = \"exclusive\"\nroutine = \"custom:coproc\"\nscanout_role = \"presenter\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"off\"\n"
+		"\n[cpu.binary]\nfile = \"appcore.elf\"\nsize = " + std::to_string(elf_ok.size()) +
+		"\nsha256 = \"" + elf_sum + "\"\nscratch_bytes = 4096\nshared_bytes = 4096\n";
+	assert(open_appcore(elf_ok, appcore_ok_presenter, "interfaces = []\n", &ac_pkg).ok());
 }
 
 void TestMissingOrNonTableCoreIsRejectedWithoutChangingResult()

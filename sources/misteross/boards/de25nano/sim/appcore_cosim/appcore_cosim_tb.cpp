@@ -108,6 +108,19 @@ int main(int argc, char** argv) {
     sess.log_cb = log_cb;
     sess.user = &last_log;
 
+    // Exercise Phase 3 co-sim JIT and presenter configuration helpers.
+    uint8_t jit_buf[4096] = {};
+    uint32_t scanout0[4] = {};
+    uint32_t scanout1[4] = {};
+    uint32_t cap0[4] = {0x00112233u};
+    uint32_t beacon = 0x00000042u;
+    fes_cosim_configure_jit(&sess, jit_buf, jit_buf, sizeof(jit_buf));
+    fes_cosim_configure_presenter(&sess, scanout0, scanout1, cap0, nullptr, nullptr, &beacon);
+    assert(sess.ctx.jit_bytes == sizeof(jit_buf) && sess.ctx.jit_rw == jit_buf && sess.ctx.jit_rx == jit_buf);
+    assert(sess.ctx.scanout_slots[0] == scanout0 && sess.ctx.scanout_slots[1] == scanout1);
+    assert(sess.ctx.capture_slots[0] == cap0 && sess.ctx.raster_beacon == &beacon);
+    assert(sess.ctx.host->scanout_present(0u, 0u) == 0 && sess.present_count == 1u);
+
     // Init against real RTL state.
     sync_rtl_to_shadow(top, mmio_shadow);
     assert(fes_cosim_start(&sess) == 0);

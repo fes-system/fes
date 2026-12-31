@@ -302,6 +302,48 @@ class Format6SlotsTests(unittest.TestCase):
         with self.assertRaises(std_cp.PackageError):
             std_cp.build_format6_archive(bad_irq_fields, payload, no_irq)
 
+        # Negative Phase 3 cross-checks: jit_exec_slots on builtin slot, presenter with hdmi_scanout.
+        bad_jit_slot = tomllib.loads(std_cp.encode_manifest(fields).decode("utf-8"))
+        bad_jit_slot["cpu"]["binary"]["jit_exec_slots"] = ["eff0"]
+        with self.assertRaises(std_cp.PackageError):
+            std_cp.encode_manifest(bad_jit_slot)
+
+        bad_presenter = _base_manifest(6)
+        bad_presenter["cpu"] = {
+            "abi": "fes.appcore.v1",
+            "slots": {
+                "perf1": {"mode": "exclusive", "routine": "custom:coproc", "scanout_role": "presenter"},
+                "perf0": {"mode": "exclusive", "routine": "fes.routine.hdmi_scanout"},
+            },
+            "binary": {
+                "file": "appcore.elf",
+                "size": len(elf_a),
+                "sha256": hashlib.sha256(elf_a).hexdigest(),
+                "scratch_bytes": 4096,
+                "shared_bytes": 4096,
+            },
+        }
+        with self.assertRaises(std_cp.PackageError):
+            std_cp.encode_manifest(bad_presenter)
+
+        ok_presenter = _base_manifest(6)
+        ok_presenter["cpu"] = {
+            "abi": "fes.appcore.v1",
+            "slots": {
+                "perf1": {"mode": "exclusive", "routine": "custom:coproc", "scanout_role": "presenter"},
+                "perf0": {"mode": "off"},
+                "eff0": {"mode": "pipeline", "routines": ["fes.routine.usb_input", "fes.routine.audio_fifo"]},
+            },
+            "binary": {
+                "file": "appcore.elf",
+                "size": len(elf_a),
+                "sha256": hashlib.sha256(elf_a).hexdigest(),
+                "scratch_bytes": 4096,
+                "shared_bytes": 4096,
+            },
+        }
+        self.assertIn(b"scanout_role = \"presenter\"", std_cp.encode_manifest(ok_presenter))
+
     def test_port_toml_accepts_media_and_firmware(self):
         raw = """
 version = 1

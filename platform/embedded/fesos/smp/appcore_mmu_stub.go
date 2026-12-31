@@ -10,32 +10,107 @@ import (
 )
 
 const (
-	appVATrampoline  uint64 = 0x3000_0000
-	appVACtx         uint64 = 0x3001_0000
-	appVAStopReq     uint64 = 0x3001_1000
-	appVAELFBase     uint64 = 0x3002_0000
-	appVAStackTop    uint64 = 0x3101_0000
-	appTrampRet      uint64 = appVATrampoline
-	appMaxSharedArena        = 1 << 20
-	appPageBytes             = 4096
+	appVATrampoline          uint64 = 0x3000_0000
+	appVACtx                 uint64 = 0x3001_0000
+	appVAStopReq             uint64 = 0x3001_1000
+	appVAELFBase             uint64 = 0x3002_0000
+	appVAStackTop            uint64 = 0x3101_0000
+	appVAJITRW               uint64 = 0x3600_0000
+	appVAJITRX               uint64 = 0x3700_0000
+	appVAScanout0            uint64 = 0x3800_0000
+	appVAScanout1            uint64 = 0x3840_0000
+	appTrampRet              uint64 = appVATrampoline
+	appMaxScratchArena              = 8 << 20
+	appMaxSharedArena               = 4 << 20
+	appMaxJITArena                  = 16 << 20
+	appArenaPoolBytes               = 32 << 20
+	appPresenterStagingBytes        = 4 << 20
+	appCaptureSlotBytes             = 2 << 20
+	appPageBytes                    = 4096
 )
+
+type appSlotTables struct {
+	l2Zero [512]uint64
+}
+
+type slotMappingParams struct {
+	sid             SlotID
+	core0TTBR0      uint64
+	elfImage        *appcore.RelocatedImage
+	elfPA           uintptr
+	scratchPA       uintptr
+	scratchBytes    uint64
+	sharedPA        uintptr
+	sharedBytes     uint64
+	jitPA           uintptr
+	jitBytes        uint64
+	allowJITExec    bool
+	mapMMIOCore     bool
+	hpsSliceOffset  uint64
+	hpsSliceBytes   uint64
+	isPresenter     bool
+	hwScanoutSlots  [2]uintptr
+	captureSlots    [3]uintptr
+	rasterBeaconPA  uintptr
+	overlayActive   bool
+	initialBackSlot uint8
+}
+
+type ctxPageParams struct {
+	sid            SlotID
+	cntfrq         uint64
+	scratchBytes   uint64
+	sharedBytes    uint64
+	hpsBytes       uint64
+	jitBytes       uint64
+	allowJITExec   bool
+	mapMMIOCore    bool
+	isPresenter    bool
+	capturePresent [3]bool
+	hasBeaconAlias bool
+	beaconOffset   uint64
+}
 
 var (
-	hostSharedArena [appMaxSharedArena]byte
-	hostStopWords   [SlotCount]uint32
-	appLogRing      AppLogRing
+	hostSharedArena      [appMaxSharedArena]byte
+	hostArenaPool        [1 << 20]byte
+	hostPresenterStaging [appPresenterStagingBytes]byte
+	hostViewPage         [appPageBytes]byte
+	hostStopWords        [SlotCount]uint32
+	hostSlotTables       [SlotCount]appSlotTables
+	appLogRing           AppLogRing
+	appActiveSharedSlice []byte
 )
 
-func appSharedArenaSlice() []byte { return hostSharedArena[:] }
-func appELFArenaSlice() []byte    { return nil }
+func appSharedArenaSlice() []byte {
+	if len(appActiveSharedSlice) > 0 {
+		return appActiveSharedSlice
+	}
+	return hostSharedArena[:]
+}
+func appArenaPoolSlice() []byte        { return hostArenaPool[:] }
+func appPresenterStagingSlice() []byte { return hostPresenterStaging[:] }
+func appELFArenaSlice() []byte         { return nil }
+func appSlotTablePtr(sid SlotID) *appSlotTables {
+	return &hostSlotTables[sid]
+}
+func appViewportPagePtr() *[appPageBytes]byte { return &hostViewPage }
 func appStopPagePtr(sid SlotID) *[appPageBytes]byte {
 	return (*[appPageBytes]byte)(unsafe.Pointer(&hostStopWords[sid]))
 }
 func writeTrampoline() {}
-func buildSlotPageTables(_ SlotID, _ uint64, _ *appcore.RelocatedImage, _ uintptr, _, _ uint64, _ bool, _, _ uint64) (uint64, error) {
-	return 0, nil
+func computePresenterL2Descs(_ *appSlotTables, _ uint8, _ bool) [4]uint64 {
+	return [4]uint64{}
 }
-func populateCtxPage(_ SlotID, _, _, _, _ uint64, _ bool) {}
-func readTTBR0() uint64                                   { return 0 }
-func syncICacheRange(_, _ uintptr)                        {}
-func secondaryVectorsAddr() uintptr                       { return 0 }
+func applyPresenterL2Descs(_ SlotID, _ [4]uint64) {}
+func buildSlotPageTables(_ slotMappingParams) (uint64, [4]uint64, error) {
+	return 0, [4]uint64{}, nil
+}
+func clearSlotJITMappings(_ SlotID)       {}
+func clearSlotPresenterMappings(_ SlotID) {}
+func populateCtxPage(_ ctxPageParams)     {}
+func readTTBR0() uint64                   { return 0 }
+func syncICacheRange(_, _ uintptr)        {}
+func cleanCacheRange(_, _ uintptr)        {}
+func flushICacheAllIS()                   {}
+func secondaryVectorsAddr() uintptr       { return 0 }

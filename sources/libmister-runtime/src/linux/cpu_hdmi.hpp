@@ -377,8 +377,20 @@ public:
 	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots);
 	void Start(const CoreDescriptor& descriptor, const std::vector<std::uint8_t>& appcore_elf);
 	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
-		const std::vector<std::uint8_t>& appcore_elf);
+		const std::vector<std::uint8_t>& appcore_elf,
+		std::unique_ptr<CpuHdmiBackend> presenter_backend = nullptr);
 	void Stop();
+
+	// Phase 3 custom perf1 presenter surface (unspoofable host-only scanout).
+	bool HasCustomPresenter() const { return has_custom_presenter_.load(std::memory_order_acquire); }
+	Error DupOverlayFd(int* fd) const;
+	Error OverlayBackSlot(std::uint8_t* slot) const;
+	Error PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info);
+	void SetOverlayVisible(bool visible);
+	Error QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result);
+	linux_os::AppCoreHostProcess* StartCustomPresenterForTest(
+		std::unique_ptr<CpuHdmiBackend> presenter_backend,
+		linux_os::AppCoreHostTestCase test_case);
 
 	void PushUsbKeyboard(const std::array<std::uint8_t, 8>& report);
 	void PushUsbGamepad(std::uint32_t pad_index, std::uint32_t buttons);
@@ -412,6 +424,10 @@ private:
 	void RunSlot(SlotWorker* slot);
 	bool StepRoutine(const std::string& routine);
 	bool StepUsbInput();
+	void RunPresenterLoop();
+	void UpdatePresenterViewportLocked();
+	void CleanupPresenterAndJITLocked();
+	void FulfillPresenterFrameCapture(FrameCaptureSource source, CapturedFrame* out);
 
 	mutable std::mutex mu_;
 	std::condition_variable cv_;
@@ -422,6 +438,36 @@ private:
 	InputSnapshot snapshot_;
 	std::vector<std::unique_ptr<SlotWorker>> slots_;
 	std::vector<std::unique_ptr<linux_os::AppCoreHostProcess>> custom_hosts_;
+
+	// Phase 3 session-wide dual-alias JIT backing memfd (zeroed on Stop).
+	int jit_memfd_ = -1;
+	std::uint8_t* jit_parent_map_ = nullptr;
+	std::size_t jit_bytes_ = 0;
+
+	// Phase 3 custom perf1 presenter state (host owns hardware scanout exclusively).
+	std::atomic<bool> has_custom_presenter_{false};
+	mutable std::mutex presenter_mu_;
+	std::unique_ptr<CpuHdmiBackend> presenter_backend_;
+	CpuHdmiMapping presenter_mapping_;
+	linux_os::AppCoreHostProcess* presenter_host_ = nullptr;
+	int presenter_slots_fd_ = -1;
+	std::uint8_t* presenter_slots_map_ = nullptr;
+	int presenter_overlay_fd_ = -1;
+	std::uint8_t* presenter_overlay_map_ = nullptr;
+	std::unique_ptr<std::uint32_t[]> presenter_overlay_bufs_[3];
+	CpuHdmiOverlayView presenter_overlay_views_[3];
+	int presenter_front_ov_idx_ = -1;
+	bool presenter_overlay_visible_ = false;
+	std::uint8_t presenter_ov_front_slot_ = 0;
+	std::uint8_t presenter_hw_front_slot_ = 0;
+	std::uint8_t presenter_last_raw_slot_ = 0;
+	bool presenter_has_raw_ = false;
+	bool presenter_last_cropped_ = false;
+	bool presenter_crop_allowed_ = true;
+	std::uint32_t presenter_disp_seq_ = 0;
+	std::thread presenter_thread_;
+	std::atomic<bool> presenter_stop_{false};
+	std::unique_ptr<CpuHdmiScaler, void (*)(CpuHdmiScaler*)> presenter_scaler_{nullptr, [](CpuHdmiScaler*){}};
 };
 
 class CpuHdmiWorker {

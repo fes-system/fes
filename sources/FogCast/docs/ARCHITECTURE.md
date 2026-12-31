@@ -1808,7 +1808,16 @@ exports must exist in `.fes_appcore_exports`). Decoupled resealing updates
 retained archives expose the verified ELF bytes via `Archive.AppCoreELF()` for
 sandboxed execution on the target (`EL0t` Stage-1 sandbox with a 2 ms timer fuse
 and 5 ms GICv3 SGI 1 force-park on bare-metal FesOS; isolated
-`mister-runtime --appcore-host` `seccomp-bpf` worker on DE25 Linux).
+`mister-runtime --appcore-host` `seccomp-bpf` worker on DE25 Linux). Opt-in
+dynarec (`jit_bytes > 0`) enforces strict `W^X` dual-alias mapping (`jit_rw`
+`RW/NX` + `jit_rx` `RO/X` mapped only into `jit_exec_slots`, which must run a
+`custom:` routine) and zeroes backing pages (with `IC IALLUIS` on FesOS) on
+session teardown. Custom `perf1` presenters (`scanout_role = "presenter"`,
+mutually exclusive with `fes.routine.hdmi_scanout`/`hdmi_helper`) revoke guest
+access to presented front slots, disable `crop_960` and composite Tenfoot
+`OverlayView` frames on the host while overlays are active, and isolate
+`/v1/display/frame?source=raw` (capture slot or uncomposited staging) from
+`source=display` (host-owned front scanout slot).
 
 Format-3 ROM staging reads one owned envelope buffer bounded by its declared
 size. Package payload and map bytes borrow that immutable buffer during the
