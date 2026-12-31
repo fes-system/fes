@@ -3,13 +3,14 @@ package fogcast
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/internal/usbgames"
 	"github.com/fes-system/fes/sources/software/storage"
 )
@@ -19,7 +20,6 @@ import (
 // in. Kit facts, not config keys, like the network shares.
 const (
 	kitUSBGamesStateDir = "/run/fogcast/fesdata3/usb-games"
-	kitUSBGamesMountDir = "/run/fogcast/usb"
 )
 
 // ErrUSBGamesUnavailable means this host does not mount USB drives for
@@ -27,7 +27,7 @@ const (
 var ErrUSBGamesUnavailable = errors.New("this host does not open USB drives for games")
 
 func (s *Service) openUSBGameDrives(ctx context.Context) error {
-	manager, err := usbgames.Open(kitUSBGamesStateDir, kitUSBGamesMountDir, storage.New("").Backend)
+	manager, err := usbgames.Open(kitUSBGamesStateDir, catalog.USBGamesMountDir, storage.New("").Backend)
 	if err != nil {
 		return err
 	}
@@ -69,23 +69,34 @@ func (s *Service) ForgetUSBGameDrive(id string) error {
 type GamesFolderEntry struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
-	// Folders and Files count what the folder holds directly, hidden
-	// entries left out; a count stops at browseCountLimit.
+	// Folders counts the folders directly in it, and Files the files in it
+	// and in every folder below, hidden entries and BIOS folders left out.
 	Folders int `json:"folders"`
 	Files   int `json:"files"`
+	// Usable is how many of Files FES can sort into a system: a type some
+	// system reads, or a zip in a folder named for a system.
+	Usable int `json:"usable"`
+	// More is set when there was no time to count all of it: it holds at
+	// least Files files.
+	More bool `json:"more,omitempty"`
+	// NoCore names the system the folder is named for when FES has no core
+	// for it ("PlayStation 3"); Files is then what it holds directly, and
+	// Usable 0.
+	NoCore string `json:"no_core,omitempty"`
+	// Uncounted is set when the listing ran out of time before it had
+	// counted this folder; the counts are then 0.
+	Uncounted bool `json:"uncounted,omitempty"`
 }
 
 // GamesFolderListing is GET /api/v1/library/browse: a folder's folders.
 type GamesFolderListing struct {
 	Path    string             `json:"path"`
 	Folders []GamesFolderEntry `json:"folders"`
-	// Files is how many files the folder itself holds.
-	Files int `json:"files"`
+	// Files is how many files the folder itself holds, and Usable how many
+	// of them FES can sort into a system.
+	Files  int `json:"files"`
+	Usable int `json:"usable"`
 }
-
-// browseCountLimit bounds how many entries a folder count reads, so a huge
-// folder on a slow share answers quickly.
-const browseCountLimit = 5000
 
 // ErrBrowseOutside is a path outside the places a person picks games from.
 var ErrBrowseOutside = errors.New("pick a folder on a network share, a USB drive or the card's games folder")
@@ -93,18 +104,18 @@ var ErrBrowseOutside = errors.New("pick a folder on a network share, a USB drive
 // kitBrowseBases are where a kit's games can be: the card's games folder,
 // mounted network shares and USB drives (and drives the BIOS & media
 // browser mounted).
-var kitBrowseBases = []string{appliancedata.DefaultLibraryFATRoot, kitNetworkShareMountDir, kitUSBGamesMountDir, "/run/fogcast/drives"}
+var kitBrowseBases = []string{appliancedata.DefaultLibraryFATRoot, catalog.NetworkShareMountDir, catalog.USBGamesMountDir, "/run/fogcast/drives"}
 
 // BrowseGamesFolder lists the folders in dir, which must be inside one of
 // the kit's games places, so the TV can walk to a games folder with a pad.
-func (s *Service) BrowseGamesFolder(dir string) (GamesFolderListing, error) {
+func (s *Service) BrowseGamesFolder(ctx context.Context, dir string) (GamesFolderListing, error) {
 	if s.networkShares == nil && s.usbGames == nil {
 		return GamesFolderListing{}, ErrUSBGamesUnavailable
 	}
-	return browseFolder(kitBrowseBases, dir)
+	return browseFolder(ctx, kitBrowseBases, dir)
 }
 
-func browseFolder(bases []string, dir string) (GamesFolderListing, error) {
+func browseFolder(ctx context.Context, bases []string, dir string) (GamesFolderListing, error) {
 	dir = filepath.Clean(dir)
 	if !filepath.IsAbs(dir) || !withinAny(bases, dir) {
 		return GamesFolderListing{}, ErrBrowseOutside
@@ -119,6 +130,9 @@ func browseFolder(bases []string, dir string) (GamesFolderListing, error) {
 	if err != nil {
 		return GamesFolderListing{}, err
 	}
+	order, exts := gameFileTypes()
+	sorter := systems.NewFileSorter(order, exts)
+	usable := sorter.Usable(sorter.Named(dir))
 	listing := GamesFolderListing{Path: dir, Folders: []GamesFolderEntry{}}
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), ".") {
@@ -127,36 +141,20 @@ func browseFolder(bases []string, dir string) (GamesFolderListing, error) {
 		if !entry.IsDir() {
 			if entry.Type().IsRegular() {
 				listing.Files++
+				if usable(entry.Name()) {
+					listing.Usable++
+				}
 			}
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		folders, files := countFolder(path)
-		listing.Folders = append(listing.Folders, GamesFolderEntry{Name: entry.Name(), Path: path, Folders: folders, Files: files})
+		listing.Folders = append(listing.Folders, GamesFolderEntry{Name: entry.Name(), Path: path, NoCore: systems.NoCoreSystem(entry.Name())})
 	}
+	countFolders(ctx, listing.Folders, sorter)
 	sort.Slice(listing.Folders, func(i, j int) bool {
 		return strings.ToLower(listing.Folders[i].Name) < strings.ToLower(listing.Folders[j].Name)
 	})
 	return listing, nil
-}
-
-func countFolder(dir string) (folders, files int) {
-	f, err := os.Open(dir)
-	if err != nil {
-		return 0, 0
-	}
-	defer f.Close()
-	entries, _ := f.ReadDir(browseCountLimit)
-	for _, entry := range entries {
-		switch {
-		case strings.HasPrefix(entry.Name(), "."):
-		case entry.IsDir():
-			folders++
-		case entry.Type()&fs.ModeType == 0:
-			files++
-		}
-	}
-	return folders, files
 }
 
 func withinAny(bases []string, path string) bool {

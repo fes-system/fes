@@ -1,7 +1,8 @@
 #!/bin/bash
-# Exact-head HIL on a DE25 kit, J8G (HILQ kit D25) or CBL: claim both of its locks,
-# isolate the host DB, smoke the package,
-# and release FREE only after native restore and a structured MENU-up marker.
+# Exact-head HIL on a DE25 kit from the live pool (lab kit or a kit that
+# joined by itself): claim both of its locks, isolate the host DB, smoke
+# the package, and release FREE only after native restore and a structured
+# MENU-up marker.
 set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -307,19 +308,35 @@ done
 if [ "$NEEDS_CORE_SMOKE" = 1 ]; then
   SMOKE_DRIVER=$TMPDIR_PATH/hil-de25-core.py
   cp "$Q/hilcore.py" "$SMOKE_DRIVER"
+  export FES_HIL_PATCH_CORES="${CORE_IDS[*]}"
   python3 - "$SMOKE_DRIVER" <<'PY' || { echo NOTSTARTED > "$D/verdict"; echo "D25 smoke patch generation failed"; exit 3; }
 from pathlib import Path
+import os
 import sys
 p=Path(sys.argv[1]); s=p.read_text(); old='ORIGIN = "http://127.0.0.1:8787"'
-new='ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")\ndef home_frame_ok(s):\n    return bool(s) and (s.get("bright_frac") or 0) > 0.001'
+new='''ORIGIN = os.environ.get("C_API", "http://127.0.0.1:8787")
+def home_frame_ok(name, s):
+    # The grab's own bright_frac covers only the middle of the picture, which is
+    # black when Home opens on a tab with an empty page. Judge the whole saved
+    # frame, where the tab bar and the page text always show.
+    if not s:
+        return False
+    try:
+        pixels = subprocess.run(
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(FR / (name + ".png")), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    s["frame_bright_frac"] = round(sum(level > 40 for level in pixels) / max(1, len(pixels)), 4)
+    return s["frame_bright_frac"] > 0.001'''
 if old not in s: raise SystemExit('HIL smoke API declaration changed')
 s=s.replace(old,new,1)
 for old_home, new_home, err in (
     ('s = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',
-     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok(s), str(s))',
+     's = HOME = grab("00-home", 3); check("home_renders", home_frame_ok("00-home", s), str(s))',
      'HIL smoke home renders check changed'),
     ('s = grab("20-home-after-stop", 2); check("home_after_stop", s and s["bright_frac"] > 0.01, str(s))',
-     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok(s), str(s))',
+     's = grab("20-home-after-stop", 2); check("home_after_stop", home_frame_ok("20-home-after-stop", s), str(s))',
      'HIL smoke home after stop check changed'),
 ):
     if old_home not in s: raise SystemExit(err)
@@ -329,7 +346,23 @@ for old_home, new_home, err in (
 # in place for every other core and ROM. A native family's smoke ROM joins the
 # plan's table for its own core only, and never replaces an entry there.
 old_entry = '        entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'
-new_entry = '''        if os.environ.get("C_CORE_ID") == "fes.model3":
+new_entry = '''        if os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"):
+            cli("scan-arcade-diagnostic", "scan", timeout=300)
+            listed = req("/api/v1/games?q=synthetic", "games-arcade-diagnostic")
+            import runpy
+            fixtures = runpy.run_path(os.environ["C_ARCADE_FIXTURES"])
+            game = fixtures["select"](os.environ["C_CORE_ID"], listed.get("games") or [])
+            entry = {"core_id": os.environ["C_CORE_ID"], "game_id": game}
+            check("synthetic_fixture", True, f"arcade diagnostic: {game}")
+        elif os.environ.get("C_CORE_ID") == "mister.rshnatk":
+            cli("scan-rshnatk", "scan", timeout=300)
+            listed = req("/api/v1/games?q=synthetic", "games-rshnatk")
+            import runpy
+            select = runpy.run_path(os.environ["C_GAME_TOOL"])["select_rushnattack_diagnostic"]
+            game = select(listed.get("games") or [])
+            entry = {"core_id": "mister.rshnatk", "game_id": game}
+            check("synthetic_fixture", True, f"Rush'n Attack diagnostic: {game}")
+        elif os.environ.get("C_CORE_ID") == "fes.model3":
             cli("scan-model3", "scan")
             listed = req("/api/v1/games?q=Virtua%20Fighter%203", "games-model3")
             matches = [g for g in (listed.get("games") or []) if g.get("system") == "model3"]
@@ -342,6 +375,11 @@ new_entry = '''        if os.environ.get("C_CORE_ID") == "fes.model3":
             entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'''
 if old_entry in s:
     s = s.replace(old_entry, new_entry, 1)
+elif "mister.rshnatk" in os.environ.get("FES_HIL_PATCH_CORES", "").split():
+    raise SystemExit('HIL smoke core-entry declaration changed')
+elif set(os.environ.get("FES_HIL_PATCH_CORES", "").split()) & {
+        "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"}:
+    raise SystemExit('HIL smoke arcade-entry declaration changed')
 old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
 new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
             import runpy
@@ -374,6 +412,14 @@ old_frames = '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-co
 new_frames = old_frames + """
     tool = os.environ.get("C_BOOT_SCREEN_TOOL", "")
     core_id = os.environ.get("C_CORE_ID", "")
+    if core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"):
+        import runpy
+        frame_ok = runpy.run_path(os.environ["C_ARCADE_FIXTURES"])["frame_matches"]
+        check("arcade_diagnostic_frame", frame_ok(core_id, s1) and frame_ok(core_id, s2), f"{s1} / {s2}")
+    if core_id == "mister.rshnatk":
+        import runpy
+        frame_ok = runpy.run_path(os.environ["C_GAME_TOOL"])["rushnattack_diagnostic_frame"]
+        check("rshnatk_diagnostic_frame", frame_ok(s1) and frame_ok(s2), f"{s1} / {s2}")
     if core_id == "fes.ramtest":
         # Bind RAM Tester progress to one package and runtime generation.
         # Repeated stale PASS frames cannot satisfy this gate.
@@ -516,6 +562,9 @@ _fes_orig_grab = grab
 def grab(name, delay=2, settle_bad_shas=None, video=None):
     global VID
     url = video or VID
+    if (os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey")
+            and name in ("10-core", "11-core")):
+        url = ORIGIN + "/api/v1/session/frame?source=raw&format=png"
     # The physical capture remains available for MENU and speaker checks on
     # HDMI-equipped kits. The guest viewport uses the native capture API.
     if (os.environ.get("C_CORE_ID") == "fes.pcxt-dos"
@@ -555,8 +604,33 @@ def grab(name, delay=2, settle_bad_shas=None, video=None):
                     hsh.update(pixel)
                     bright += sum(pixel) > 120
                     total += 1
-            return {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
-                    "bright_frac": round(bright / max(1, total), 4)}
+            frame = {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
+                     "bright_frac": round(bright / max(1, total), 4)}
+            if (os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey")
+                    and name in ("10-core", "11-core")):
+                # Average 8x8 regions of the unscaled RGB frame. This retains
+                # the diagnostic's spatial pattern while tolerating a few
+                # moving sprite pixels between otherwise valid frames.
+                sums, counts = [0] * 64, [0] * 64
+                for y in range(h):
+                    for x in range(w):
+                        cell = (y * 8 // h) * 8 + x * 8 // w
+                        offset = (y * w + x) * 3
+                        sums[cell] += sum(decoded[offset:offset + 3])
+                        counts[cell] += 3
+                if not all(counts):
+                    raise ValueError("frame is too small for diagnostic grid")
+                frame["arcade_grid"] = bytes(a // b for a, b in zip(sums, counts)).hex()
+            return frame
+        except urllib.error.HTTPError as error:
+            # HTTPError.__str__ omits the API's error code and message. Keep a
+            # bounded response body so a failed capture can be diagnosed.
+            try:
+                detail = error.read(1024).decode("utf-8", errors="replace")
+            except OSError:
+                detail = ""
+            log("native capture failed", name, str(error), detail)
+            return None
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             log("native capture failed", name, str(error))
             return None
@@ -591,7 +665,7 @@ s = s.replace(old_ready, old_ready + """
               and (s1.get("w"), s1.get("h")) == (1280, 720)
               and s1.get("center_sha") not in bad
               and s1.get("center_sha") != (HOME or {}).get("center_sha"))
-    elif VID.startswith(("http://", "https://")):
+    elif os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey") or VID.startswith(("http://", "https://")):
         ok = (bool(s1) and s1.get("settled") is True
               and (s1.get("w") or 0) > 0 and (s1.get("h") or 0) > 0
               and s1.get("center_sha") not in bad
@@ -600,6 +674,7 @@ compile(s, str(p), 'exec')
 if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
 p.write_text(s)
 PY
+  unset FES_HIL_PATCH_CORES
 fi
 if [ "${DE25_POOL_HELD:-0}" = 1 ]; then
   [ "${DE25_SERIAL:-}" = "$SERIAL" ] || { echo "DE25_POOL_HELD serial mismatch (${DE25_SERIAL:-} != $SERIAL)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
@@ -637,8 +712,27 @@ rm -f "$D/out/restore-verification.json" "$D/out/restore-verification-first.json
 echo "START $TAG" | tee -a "$D/logs/driver.log"
 PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:$API_PORT
 fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
+# The schema of the kit's games library: SQLite keeps user_version in bytes
+# 60-63 of the file header. Prints nothing when the kit has no library yet.
+kit_library_schema(){
+  local bytes
+  bytes=$(/home/deano/lander-hilq/kits/kssh "$1" 'f=/run/fogcast/fesdata3/fogcast-host/state/library.sqlite3; [ ! -f "$f" ] || dd if="$f" bs=1 skip=60 count=4 2>/dev/null | od -An -tu1') || return 1
+  set -- $bytes
+  [ $# = 4 ] || return 0
+  echo $(( ($1 << 24) | ($2 << 16) | ($3 << 8) | $4 ))
+}
 # Verify the authenticated network endpoint's independent hardware identity before mutation.
 if ! /home/deano/lander-hilq/kits/kssh "$KIT" "test \"\$(cat /sys/class/net/eth0/address)\" = $MAC" >"$D/logs/identity.txt" 2>&1; then fail "network MAC identity check failed"; echo NOTSTARTED > "$D/verdict"; exit 3; fi
+# Kit software can't open a games library newer than its own catalog schema:
+# it never reports ready and the kit rolls back. Leave the kit untouched and
+# say why, so the nightly holds the cell instead of failing it.
+SW_SCHEMA=$(sed -n 's/^const schemaVersion = \([0-9][0-9]*\)$/\1/p' "$FES_SOURCE/sources/FogCast/catalog/schema.go")
+KIT_SCHEMA=$(kit_library_schema "$KIT" || true)
+if [ -n "$SW_SCHEMA" ] && [ -n "$KIT_SCHEMA" ] && [ "$KIT_SCHEMA" -gt "$SW_SCHEMA" ]; then
+  printf 'needs software: the kit games library is catalog schema %s; kit software from %s opens schema %s at most\n' \
+    "$KIT_SCHEMA" "${SW_HEAD:0:12}" "$SW_SCHEMA" | tee "$D/out/needs-software.txt" | tee -a "$D/logs/driver.log"
+  echo NEEDSSOFTWARE > "$D/verdict"; exit 3
+fi
 # Copy the host library to a run-local home and point a private API at the kit.
 # Enable remote input: without it the host has no input bridge, so attach,
 # tap and event all fail and no typed key reaches the core (fes#2262).
@@ -1126,7 +1220,7 @@ for i in "${!PKGS[@]}"; do
         SMOKE_RC=$?
       fi
     else
-      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_SMOKE_ROM="$SMOKE_ROMS/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_GAME_TOOL="$SMOKE_TOOLS/powerboat/de25_hil_games.py" C_ARCADE_FIXTURES="$SMOKE_TOOLS/powerboat/de25_arcade_fixtures.py" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_SMOKE_ROM="$SMOKE_ROMS/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
         timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi

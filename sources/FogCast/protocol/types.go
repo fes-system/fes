@@ -25,6 +25,7 @@ const (
 	SystemAtari2600       System = "a2600"
 	SystemAtari7800       System = "a7800"
 	SystemColecoVision    System = "coleco"
+	SystemSG1000          System = "sg1000"
 	SystemAtariLynx       System = "lynx"
 	SystemWonderSwan      System = "ws"
 	SystemWonderSwanColor System = "wsc"
@@ -92,10 +93,14 @@ type APIError struct {
 	Cause error `json:"-"`
 	// StatusCode is set by clients that decode an HTTP error response. It is
 	// intentionally omitted from the wire envelope.
-	StatusCode int       `json:"-"`
-	Code       ErrorCode `json:"code"`
-	Message    string    `json:"message"`
-	Phase      string    `json:"phase,omitempty"`
+	StatusCode int `json:"-"`
+	// ForUser marks a Message this program worded for the user from its own
+	// fixed text, such as which chip file to add. It holds no path and nothing
+	// a package or remote supplied, and is never decoded.
+	ForUser bool      `json:"-"`
+	Code    ErrorCode `json:"code"`
+	Message string    `json:"message"`
+	Phase   string    `json:"phase,omitempty"`
 	// NoChange is true only when a failed media mutation guarantees no mount change.
 	NoChange bool   `json:"no_change,omitempty"`
 	Expected string `json:"expected,omitempty"`
@@ -120,13 +125,6 @@ type CoreInspection struct {
 	Descriptor         corepackage.Descriptor `json:"descriptor"`
 	Compatible         bool                   `json:"compatible"`
 	CompatibilityError *APIError              `json:"compatibility_error"`
-}
-
-// PartsInspection describes an explicitly volatile developer composition.
-type PartsInspection struct {
-	Core            CoreInspection             `json:"core"`
-	Composition     expansion.PartsComposition `json:"composition"`
-	PersistenceMode string                     `json:"persistence_mode"`
 }
 
 type Health struct {

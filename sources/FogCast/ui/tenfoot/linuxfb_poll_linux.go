@@ -81,6 +81,79 @@ func (in *nativeInput) restoreYieldedDirections(app *App, directions []yieldedDi
 	}
 }
 
+// mouseMotion gathers one mouse's reports while its buttons stay the same.
+type mouseMotion struct {
+	x, y    int32
+	buttons uint8
+	pending bool
+}
+
+func (m *mouseMotion) add(app *App, fd int, event remoteinput.Event) {
+	dx, dy, buttons, _ := remoteinput.MouseVector(event)
+	x, y := m.x+int32(dx), m.y+int32(dy)
+	if m.pending && (buttons != m.buttons || x != int32(int16(x)) || y != int32(int16(y))) {
+		m.flush(app, fd)
+		x, y = int32(dx), int32(dy)
+	}
+	*m = mouseMotion{x: x, y: y, buttons: buttons, pending: true}
+}
+
+func (m *mouseMotion) flush(app *App, fd int) {
+	if m.pending {
+		app.HandlePlayMouseReport(fd, int16(m.x), int16(m.y), m.buttons)
+	}
+	*m = mouseMotion{}
+}
+
+func (ins *nativeInputs) heldKeysIOCTL() func(int, uintptr, []byte) (int, error) {
+	if ins.heldKeys != nil {
+		return ins.heldKeys
+	}
+	return nativeKeyboardBitmapIOCTL
+}
+
+// resyncPad carries on after the kernel dropped a pad's reports. It reads off
+// what is still queued, asks where the pad's keys and axes are now, and
+// queues, as the pad would have reported them, the keys that changed and
+// every axis. What was queued is older than the answer: played after it, a
+// stick push would come behind the button pressed after it.
+func (ins *nativeInputs) resyncPad(in *nativeInput) bool {
+	var old [nativeEventSize * 64]byte
+	for reads := 0; reads < 64; reads++ {
+		if n, err := unix.Read(in.fd, old[:]); n <= 0 || err != nil {
+			break
+		}
+	}
+	keys, err := nativeKeyboardBitmap(in.fd, true, ins.heldKeysIOCTL())
+	if err != nil {
+		return false
+	}
+	var axes map[uint16]int32
+	if ins.padAxes != nil {
+		axes = ins.padAxes(in.fd)
+	} else {
+		axes = nativeAxisRest(in.fd, in.device)
+	}
+	in.pending = in.pending[:0]
+	// Releases go first, so that a button let go never reads as held with
+	// one pressed since.
+	for code := range in.padDown {
+		if !nativeHasKey(keys, int(code)) {
+			in.pending = appendNativeEvent(in.pending, 1, code, 0)
+		}
+	}
+	for code, value := range axes {
+		in.pending = appendNativeEvent(in.pending, 3, code, value)
+	}
+	for code := uint16(256); int(code) < 8*len(keys); code++ {
+		if nativeHasKey(keys, int(code)) && !in.padDown[code] {
+			in.pending = appendNativeEvent(in.pending, 1, code, 1)
+		}
+	}
+	in.pending = appendNativeEvent(in.pending, 0, 0, 0)
+	return true
+}
+
 func (ins *nativeInputs) poll(app *App, now time.Time) (bool, error) {
 	ins.maybeRescan(app, now)
 	ins.syncProfiles(app)
@@ -110,6 +183,9 @@ devices:
 		if in.info.GUID != "" {
 			ins.syncLearner(app, in)
 		}
+		// A machine needs where the mouse got to, not each step on the way, so
+		// one read's reports with the same buttons go out as one.
+		var motion mouseMotion
 		// Bound draining so a noisy device cannot starve rendering or cancellation.
 		for batch := 0; batch < 8; batch++ {
 			var b [nativeEventSize * 32]byte
@@ -148,6 +224,20 @@ devices:
 					ins.localKeyboardGate.fault(nativeFaultCapability)
 					continue
 				}
+				if typ == 0 && code == 3 && in.kind == InputMouse && in.mapper != nil {
+					// The kernel dropped reports. What was lost is only motion;
+					// the buttons are read again. That also takes the button
+					// events still queued, so the ones already read are older
+					// than the answer and go too.
+					if keys, err := nativeKeyboardBitmap(in.fd, true, ins.heldKeysIOCTL()); err == nil {
+						in.pending = in.pending[:0]
+						motion.add(app, in.fd, in.mapper.ResyncMouse(nativeHasKey(keys, 272), nativeHasKey(keys, 273)))
+						continue
+					}
+				}
+				if typ == 0 && code == 3 && in.kind == InputGamepad && in.mapper != nil && ins.resyncPad(in) {
+					continue
+				}
 				if typ == 0 && code == 3 {
 					if ins.automatic {
 						ins.drop(app, in)
@@ -158,6 +248,16 @@ devices:
 				if in.info.GUID != "" {
 					ins.syncLearner(app, in)
 				}
+				if in.kind == InputGamepad && typ == 1 {
+					if in.padDown == nil {
+						in.padDown = map[uint16]bool{}
+					}
+					if value != 0 {
+						in.padDown[code] = true
+					} else {
+						delete(in.padDown, code)
+					}
+				}
 				if in.learner != nil {
 					if source, ok := in.learner.Feed(typ, code, value); ok {
 						app.NoteInput(InputGamepad, in.fd)
@@ -167,8 +267,7 @@ devices:
 				}
 				if in.kind == InputMouse && in.mapper != nil {
 					if event, ok := in.mapper.Map(typ, code, value); ok {
-						x, y, buttons, _ := remoteinput.MouseVector(event)
-						app.HandlePlayMouseReport(in.fd, x, y, buttons)
+						motion.add(app, in.fd, event)
 					}
 					if in.mapper.MouseFault() {
 						if ins.automatic {
@@ -234,6 +333,7 @@ devices:
 				}
 			}
 		}
+		motion.flush(app, in.fd)
 	}
 	if app.coreOwnsPadInput() {
 		if !ins.menuSuppressed {
@@ -371,7 +471,7 @@ func sessionGuideCommand(session SessionSnapshot) Command {
 	if !session.HardwareRoom {
 		return CmdNone
 	}
-	if session.Coleco && !session.ControlsOpen {
+	if session.CartridgeSwap && !session.ControlsOpen {
 		return CmdSearch
 	}
 	return CmdHome

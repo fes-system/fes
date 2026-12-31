@@ -12,8 +12,15 @@ import (
 
 // LaunchSnapshot is the current host launch attempt.
 type LaunchSnapshot struct {
-	ndsRetry     *hostclient.Game // retry must reopen the same edition, with a fresh digest
+	ndsRetry *hostclient.Game // retry must reopen the same edition, with a fresh digest
+	// kitHostRetry is the start whose preparation failed: retry prepares it again.
+	kitHostRetry *kitHostStart
+	// roomGame is the room's game when Play was pressed. A room that rereads
+	// behind the launch box can move its selection; retry still starts this.
+	roomGame     string
+	resolving    bool // idle only while a resolved game is handed to the start
 	GameID       string
+	Title        string // the game's title, as Play started it
 	Phase        string
 	Message      string
 	HTTPStatus   int
@@ -31,7 +38,7 @@ type SessionSnapshot struct {
 	GameID            string
 	Title             string
 	System            string
-	Coleco            bool // System or active Coleco bus identifies this session.
+	CartridgeSwap     bool // The linked cartridge can be changed by a new load.
 	Execution         string
 	Media             string
 	InputState        string
@@ -84,15 +91,18 @@ type HealthSnapshot struct {
 
 // Snapshot is a frame-loop readable copy of launcher state.
 type Snapshot struct {
-	Screen     Screen
-	Status     string
-	Covers     map[string]*image.RGBA
-	Launch     LaunchSnapshot
-	Gamepads   int
-	Keyboards  int
-	Mice       int
-	Affinity   InputKind
-	AffinityID int
+	Screen Screen
+	Status string
+	// PowerAction is the restart or shutdown that covers the menu, or "".
+	PowerAction string
+	Covers      map[string]*image.RGBA
+	Launch      LaunchSnapshot
+	Prepare     PrepareSnapshot
+	Gamepads    int
+	Keyboards   int
+	Mice        int
+	Affinity    InputKind
+	AffinityID  int
 	// Prompts draws gamepad hints with the affinity pad's glyphs. Nil
 	// keeps button words.
 	Prompts     PadPrompts
@@ -112,6 +122,7 @@ type Snapshot struct {
 	Attract             AttractSnapshot
 	SafeAreaPct         float64
 	Settings            SettingsSnapshot
+	Background          BackgroundWorkSnapshot
 	OSK                 shared.OSKSnapshot
 	Health              HealthSnapshot
 	KitLease            KitLeaseSnapshot

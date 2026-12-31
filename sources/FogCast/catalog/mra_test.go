@@ -43,7 +43,7 @@ func openArcadeFor(t *testing.T, root, text, coreID string) (arcadeStream, error
 	if err := os.WriteFile(filepath.Join(root, "game.mra"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	image, err := OpenArcade(context.Background(), root, "game.mra", coreID, true)
+	image, err := OpenArcade(context.Background(), root, "game.mra", coreID, true, nil)
 	if err != nil {
 		return arcadeStream{}, err
 	}
@@ -158,6 +158,7 @@ func TestJTCPSUsesFileIOForTheMRAStagingAddress(t *testing.T) {
 		{"mister.jtcps2", "0x30000000", "0x30000000junk", "DDR3"},
 		{"mister.jtcps1", `index="0"`, `index="2"`, "DDR3"},
 		{"mister.jtcps1", `index="0"`, `index="0xzz"`, "invalid ROM index"},
+		{"mister.jts16b", "JTCPS1", "JTCPS1", "selected"},
 		{"mister.jtcps15", "JTCPS1", "JTCPS1", "selected"},
 		{"mister.jtcps2", "JTCPS1", "JTCPS1", "selected"},
 		{"mister.other", "JTCPS1", "other", "DDR3"},
@@ -202,9 +203,9 @@ func TestJTCPS15UsesItsMRAsControlsAndEEPROM(t *testing.T) {
 	}
 }
 
-func TestJTCPSNeedsANonemptyProgramDownload(t *testing.T) {
+func TestJTFRAMENeedsANonemptyProgramDownload(t *testing.T) {
 	root := t.TempDir()
-	for _, core := range []string{"jtcps1", "jtcps15", "jtcps2"} {
+	for _, core := range []string{"jtcps1", "jtcps15", "jtcps2", "jts16b"} {
 		for _, program := range []string{"", `<rom index="0"/>`, `<rom index="0"><part></part></rom>`} {
 			text := fmt.Sprintf(`<x><rbf>%s</rbf>%s<rom index="1"><part>01 02</part></rom></x>`, core, program)
 			if _, err := openArcadeFor(t, root, text, "mister."+core); err == nil || !strings.Contains(err.Error(), "index 0") {
@@ -214,13 +215,14 @@ func TestJTCPSNeedsANonemptyProgramDownload(t *testing.T) {
 	}
 }
 
-func TestJTCPSPrefersTheCRCInAnyListedZip(t *testing.T) {
+func TestJTFRAMEPrefersTheCRCInAnyListedZip(t *testing.T) {
 	root := t.TempDir()
 	writeArcadeZip(t, filepath.Join(root, "mame", "first.zip"), zipMember{"same", []byte("first")})
 	writeArcadeZip(t, filepath.Join(root, "mame", "second.zip"), zipMember{"renamed", []byte("second")})
 	for _, trial := range []struct{ core, crc, want string }{
 		{"jtcps2", "second", "second"},
 		{"jtcps15", "second", "second"},
+		{"jts16b", "second", "second"},
 		{"jtcps1", "absent", "first"},
 		{"other", "second", "first"},
 	} {
@@ -244,7 +246,7 @@ func TestJTCPS2StreamMayExceed32MiB(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "game.mra"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	image, err := OpenArcade(context.Background(), root, "game.mra", "mister.jtcps2", false)
+	image, err := OpenArcade(context.Background(), root, "game.mra", "mister.jtcps2", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +268,7 @@ func TestJTCPS2StreamMayExceed32MiB(t *testing.T) {
 	if err != nil || len(tail) != 131 || tail[0] != 0xab || tail[128] != 0xff || tail[129] != 1 || tail[130] != 2 {
 		t.Fatalf("tail %x, %v", tail, err)
 	}
-	for core, limit := range map[string]int{"jtcps1": 32, "jtcps15": 32, "jtcps2": 64} {
+	for core, limit := range map[string]int{"jtcps1": 32, "jtcps15": 32, "jtcps2": 64, "jts16b": 32} {
 		over := fmt.Sprintf(`<x><rbf>%s</rbf><rom index="0"><part repeat="%d">00</part></rom></x>`, core, (limit<<20)+1)
 		if _, err := openArcadeFor(t, root, over, "mister."+core); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%d MiB", limit)) {
 			t.Errorf("%s oversize stream: %v", core, err)
@@ -310,7 +312,7 @@ func TestMRATurnsThePictureOnlyForACoreThatAsks(t *testing.T) {
 		if err != nil || stream.turn != want {
 			t.Errorf("%q: turn %d, want %d, %v", tag, stream.turn, want, err)
 		}
-		image, err := OpenArcade(context.Background(), root, "game.mra", "", false)
+		image, err := OpenArcade(context.Background(), root, "game.mra", "", false, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -365,7 +367,7 @@ func TestMRAFindsItsZipsAsMiSTerLaysThemOut(t *testing.T) {
 	}
 	writeArcadeZip(t, filepath.Join(root, "_Arcade", "mame", "set.zip"), zipMember{"a", []byte("A")})
 	writeArcadeZip(t, filepath.Join(root, "hbmame", "set.zip"), zipMember{"b", []byte("B")})
-	image, err := OpenArcade(context.Background(), root, filepath.ToSlash(mra), "mister.core", false)
+	image, err := OpenArcade(context.Background(), root, filepath.ToSlash(mra), "mister.core", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

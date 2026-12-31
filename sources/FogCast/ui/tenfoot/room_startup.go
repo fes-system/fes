@@ -85,7 +85,7 @@ func (a *App) tickRoomStartupLocked(now time.Time) bool {
 	// Home and the setup step share one automatic reopen limit.
 	a.noteHomeReopenLocked(a.room)
 	a.room.Discard()
-	a.roomWaitAck = false
+	a.clearRoomPressLocked()
 	s.room, s.due = fresh, time.Time{}
 	a.loadRoomLocked(fresh)
 	return true

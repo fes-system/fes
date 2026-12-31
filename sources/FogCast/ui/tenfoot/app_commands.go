@@ -20,7 +20,7 @@ func (a *App) HandleCommand(cmd Command, now time.Time) {
 }
 
 func (a *App) handleCommandLocked(cmd Command, now time.Time) {
-	blocked := (a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing)) || a.sessionDisplayBusy
+	blocked := (a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing)) || a.sessionDisplayBusy || a.powerAction != ""
 	wasAttract := a.attractActive
 	wasMenuActive := a.menuAudioActiveLocked()
 	a.applyCommandLocked(cmd, now)
@@ -33,11 +33,12 @@ func (a *App) handleCommandLocked(cmd Command, now time.Time) {
 
 func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	a.lastTickAt = now
-	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) {
+	if a.kitHost && (a.hostAwaitStatus || a.kitHostPreparing) || a.powerAction != "" {
 		return
 	}
 	a.traceInputLocked(cmd, now)
 	a.noteActivityLocked(now)
+	a.clearRoomPressLocked()
 	if a.sessionDisplayBusy {
 		if cmd == CmdStop {
 			a.startStopLocked()
@@ -47,6 +48,12 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 	if cmd == CmdBack && a.sessionDisplayUncertain {
 		a.beginSessionDisplayLocked(a.sessionReturnDisplayLocked(), false)
 		return
+	}
+	if cmd == CmdNextDisk {
+		if a.nextSessionDiskLocked(true) {
+			return
+		}
+		cmd = CmdHome
 	}
 	if a.guestKeyboard.Machine != "" {
 		a.handleGuestKeyboardLocked(cmd)
@@ -231,7 +238,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			a.resumeRoomSessionLocked()
 			return
 		}
-		a.handleRoomLocked(cmd)
+		a.pressRoomLocked(func() { a.handleRoomLocked(cmd) })
 		return
 	}
 	if a.sessionStopOfferedLocked() {
@@ -247,7 +254,7 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			}
 			return
 		case CmdSearch, CmdDetails:
-			if a.sessionLiveMediaOfferedLocked() || (!a.roomDuringPlay && a.colecoCartridgeOfferedLocked()) {
+			if a.sessionLiveMediaOfferedLocked() || (!a.roomDuringPlay && a.cartridgeSwapOfferedLocked()) {
 				a.openTapePickerLocked()
 			}
 			return
@@ -312,6 +319,8 @@ func (a *App) Tick(now time.Time) Command {
 	a.tickSessionPadLocked(now)
 	a.tickLearnLocked(now)
 	a.pollSettingsScanLocked(now)
+	a.pollSettingsPlacesLocked(now)
+	a.tickBackgroundWorkLocked(now)
 	a.syncSurroundLocked()
 	a.syncCpuHdmiLocked()
 	// Stop drains a shown plane, so its frames fail without a display fault.

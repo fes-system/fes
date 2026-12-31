@@ -64,7 +64,7 @@ func (a *App) pairedDSLocked() bool {
 }
 
 func (a *App) pairedDSPlayLocked(play hostclient.SessionResult) bool {
-	return a.client != nil && a.client.paired && !a.kitHost && play.CorePackage != nil && play.CorePackage.CoreID == protocol.NDSCore
+	return a.client != nil && a.client.paired && !a.kitHost && hostclient.IsNDSCorePackage(play.CorePackage)
 }
 
 func (a *App) ndsFocusedLocked() bool {

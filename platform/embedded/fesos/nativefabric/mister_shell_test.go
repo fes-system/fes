@@ -19,15 +19,15 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -65,6 +65,13 @@ type fakeMisterShellPort struct {
 	audioCapOverflow bool
 	audioCapFIFO     []uint32
 	audioCapClears   int
+
+	burstBank  []uint16
+	userCmds   [][]uint16
+	sdStatus   func() [4]uint16
+	sdReadData func(slot uint, lba uint32, n int) []byte
+	sdOnWrite  func(slot uint, lba uint32, data []byte)
+	maskFn     func() uint16
 }
 
 func newFakeMisterShellPort(config string, wide bool) *fakeMisterShellPort {
@@ -72,7 +79,7 @@ func newFakeMisterShellPort(config string, wide bool) *fakeMisterShellPort {
 		id:      cg.FesMisterShellIdentity,
 		version: cg.FesMisterShellVersion,
 		gpo:     cg.FesMisterShellGpCoreIdStrobeMask,
-		status:  cg.FesMisterShellStatusVideoReady,
+		status:  cg.FesMisterShellStatusVideoReady | cg.FesMisterShellStatusFileReady,
 		wide:    wide,
 		config:  config,
 	}
@@ -138,6 +145,19 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 			f.audioCapOverflow = false
 		}
 		return nil
+	case cg.FesMisterShellFileDataOffset:
+		f.burstBank = append(f.burstBank, uint16(value), uint16(value>>16))
+		return nil
+	case cg.FesMisterShellFileCommitOffset:
+		n := int(value)
+		if n > len(f.burstBank) {
+			f.fault |= cg.FesMisterShellFaultFile
+			f.burstBank = nil
+			return nil
+		}
+		f.curCmd = append(f.curCmd, f.burstBank[:n]...)
+		f.burstBank = nil
+		return nil
 	case cg.FesMisterShellGpoOffset:
 		f.gpo = value
 		if value&cg.FesMisterShellGpCoreIdStrobeMask == 0 {
@@ -158,11 +178,23 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 			if f.activeTarget != "" && len(f.curCmd) > 0 {
 				cp := append([]uint16(nil), f.curCmd...)
 				if f.activeTarget == "user" {
+					f.userCmds = append(f.userCmds, cp)
 					if cp[0] == 0x1e && len(cp) == 9 {
 						copy(f.statusWords[:], cp[1:])
 					}
 					if cp[0] == 0x02 && len(cp) >= 3 {
 						f.joyWords = append(f.joyWords, uint32(cp[1])|(uint32(cp[2])<<16))
+					}
+					if cp[0]&0xff == 0x18 && f.sdOnWrite != nil && len(cp) > 1 {
+						slot := uint((cp[0] >> 8) & 0xf)
+						var data []byte
+						for _, w := range cp[1:] {
+							data = append(data, byte(w))
+							if f.wide {
+								data = append(data, byte(w>>8))
+							}
+						}
+						f.sdOnWrite(slot, 0, data)
 					}
 				} else {
 					if cp[0] == 0x55 {
@@ -191,6 +223,19 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 					resp = 0
 				}
 			} else if target == "user" && len(f.curCmd) >= 2 && f.curCmd[0] == 0x2e {
+				if f.maskFn != nil {
+					resp = f.maskFn()
+				} else {
+					resp = 0
+				}
+			} else if target == "user" && len(f.curCmd) >= 1 && f.curCmd[0] == 0x16 && f.sdStatus != nil {
+				st := f.sdStatus()
+				if len(f.curCmd)-1 < len(st) {
+					resp = st[len(f.curCmd)-1]
+				}
+			} else if target == "user" && len(f.curCmd) >= 2 && f.curCmd[0]&0xff == 0x18 && f.sdReadData != nil {
+				resp = 0
+			} else if target == "user" && len(f.curCmd) >= 2 && f.curCmd[0] == 0x34 {
 				resp = 0
 			}
 			f.strobeHigh = true

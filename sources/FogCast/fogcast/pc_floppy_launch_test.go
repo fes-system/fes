@@ -3,13 +3,18 @@ package fogcast
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"github.com/fes-system/fes/sources/software/amigatracks"
+	"hash/crc32"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -70,7 +75,7 @@ func (c *floppyMachineClient) LoadLibraryMachineCore(_ context.Context, _ int64,
 	return status, nil
 }
 
-func pc386FloppyPackage(t *testing.T) []byte {
+func pc386FloppyPackage(t *testing.T, more ...string) []byte {
 	t.Helper()
 	manifest, err := os.ReadFile("../corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml")
 	if err != nil {
@@ -79,8 +84,8 @@ func pc386FloppyPackage(t *testing.T) []byte {
 	m := strings.ReplaceAll(string(manifest), "fes.pong", "fes.pc386")
 	m = strings.ReplaceAll(m, "id = \"fes.simple-game\"\nmajor = 1\nminor = 0", "id = \"fes.computer\"\nmajor = 1\nminor = 1")
 	m = strings.ReplaceAll(m, "id = \"fes.gamepad\"", "id = \"fes.keyboard.hid\"")
-	for _, id := range []string{"fes.audio.pcm-s16-stereo-48k", "fes.mouse.relative", "fes.persistence.words", "fes.pc386.machine",
-		"fes.rtc.wall-clock", "fes.memory.hps-ddr", "fes.media.ata-disk", "fes.media.pc-floppy"} {
+	for _, id := range append([]string{"fes.audio.pcm-s16-stereo-48k", "fes.mouse.relative", "fes.persistence.words", "fes.pc386.machine",
+		"fes.rtc.wall-clock", "fes.memory.hps-ddr", "fes.media.ata-disk", "fes.media.pc-floppy"}, more...) {
 		m += "\n[[interfaces]]\nid = \"" + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n"
 	}
 	return corePackageArchiveFixture(t, []byte(m))
@@ -252,4 +257,106 @@ func (c *floppyMachineClient) EjectMedia(_ context.Context, b protocol.MediaUnit
 	status.CorePackage = &pkg
 	c.statusResult = status
 	return status, nil
+}
+
+// A machine with Amiga drives holds disks 2 to N under their .adf names, and refuses a PC
+// disk's name.
+func TestAmigaFloppyEntryHoldsADiskSet(t *testing.T) {
+	ctx := context.Background()
+	s, _, entry, _ := newCoreEntryLaunchFixture(t, pc386FloppyPackage(t, protocol.PcFloppyAdfInterfaceID), "Two-disk game", time.Minute)
+	ids := make([]string, 2)
+	for i := range ids {
+		disk := bytes.Repeat([]byte{byte(i + 1)}, int(protocol.AdfBytes))
+		media, _, err := s.ImportCoreMedia(ctx, int64(len(disk)), bytes.NewReader(disk))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = media.MediaID
+	}
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, "", protocol.FloppyRole, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, ids[0], "Game (Disk 1 of 2).adf"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetCoreEntryMediaSet(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, ids[0], nil, []catalog.SetMedia{{MediaID: ids[1], MediaName: "disk2.img"}}); err == nil {
+		t.Fatal("a PC disk name joined an Amiga set")
+	}
+	set, err := s.SetCoreEntryMediaSet(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, ids[0], nil, []catalog.SetMedia{{MediaID: ids[1], MediaName: "Game (Disk 2 of 2).adf"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slot, _ := set.Slot(protocol.PcFloppyUnitA); slot.Name != "Game (Disk 1 of 2).adf" || len(slot.More) != 1 || slot.More[0].MediaID != ids[1] {
+		t.Fatalf("set %+v", slot)
+	}
+}
+
+// ipfFixture is an IPF file of a disk with nothing on it but one empty track.
+func ipfFixture(platform, track uint32) []byte {
+	record := func(kind string, values ...uint32) []byte {
+		out := append([]byte(kind), 0, 0, 0, byte(12+4*len(values)), 0, 0, 0, 0)
+		for _, v := range values {
+			out = binary.BigEndian.AppendUint32(out, v)
+		}
+		binary.BigEndian.PutUint32(out[8:], crc32.ChecksumIEEE(out))
+		return out
+	}
+	info := make([]uint32, 21)
+	info[0], info[1], info[12] = 1, 1, platform
+	image := make([]uint32, 17)
+	image[0], image[2], image[13] = track, 1, 1
+	return slices.Concat(record("CAPS"), record("INFO", info...), record("IMGE", image...))
+}
+
+// An IPF file goes into the library as raw tracks, which a drive with
+// fes.media.pc-floppy-tracks takes under the file's name, in a set too.
+func TestIPFFileBecomesRawTracks(t *testing.T) {
+	ctx := context.Background()
+	if amigatracks.ImageBytes != protocol.TrackImageBytes || amigatracks.MaxIPFBytes != protocol.IpfMaxBytes {
+		t.Fatal("sizes differ")
+	}
+	s, _, entry, _ := newCoreEntryLaunchFixture(t, pc386FloppyPackage(t, protocol.PcFloppyAdfInterfaceID, protocol.PcFloppyTracksInterfaceID), "Protected game", time.Minute)
+	file := ipfFixture(1, 0)
+	media, created, err := s.ImportCoreMedia(ctx, int64(len(file)), bytes.NewReader(file))
+	if err != nil || !created || media.Size != protocol.TrackImageBytes {
+		t.Fatalf("%+v %v %v", media, created, err)
+	}
+	if again, created, err := s.ImportCoreMedia(ctx, int64(len(file)), bytes.NewReader(file)); err != nil || created || again.MediaID != media.MediaID {
+		t.Fatalf("the same file again: %+v %v %v", again, created, err)
+	}
+	disk := bytes.Repeat([]byte{7}, int(protocol.AdfBytes))
+	adf, _, err := s.ImportCoreMedia(ctx, int64(len(disk)), bytes.NewReader(disk))
+	if err != nil || adf.Size != protocol.AdfBytes {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, "", protocol.FloppyRole, media.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, media.MediaID, "Game (Disk 1 of 2).ipf"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetCoreEntryMediaSet(ctx, entry.GameID, entry.PackageID, protocol.PcFloppyUnitA, media.MediaID, nil, []catalog.SetMedia{{MediaID: adf.MediaID, MediaName: "Game (Disk 2 of 2).adf"}}); err != nil {
+		t.Fatal(err)
+	}
+	damaged := bytes.Clone(file)
+	damaged[30] ^= 1
+	for want, bad := range map[string][]byte{"damaged": damaged, "not an Amiga disk": ipfFixture(2, 0)} {
+		var refused *protocol.APIError
+		if _, _, err := s.ImportCoreMedia(ctx, int64(len(bad)), bytes.NewReader(bad)); !errors.As(err, &refused) || !refused.ForUser || !strings.Contains(refused.Message, want) {
+			t.Fatalf("%s: %v", want, err)
+		}
+	}
+	if _, _, err := s.ImportCoreMedia(ctx, int64(len(file))+1, bytes.NewReader(file)); err == nil {
+		t.Fatal("a short upload was imported")
+	}
+
+	// A core without the interface refuses the image.
+	old, _, oldEntry, _ := newCoreEntryLaunchFixture(t, pc386FloppyPackage(t, protocol.PcFloppyAdfInterfaceID), "Older core", time.Minute)
+	media, _, err = old.ImportCoreMedia(ctx, int64(len(file)), bytes.NewReader(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.SelectCoreEntryMedia(ctx, oldEntry.GameID, oldEntry.PackageID, protocol.PcFloppyUnitA, "", protocol.FloppyRole, media.MediaID); err == nil {
+		t.Fatal("a drive for ADF images took raw tracks")
+	}
 }

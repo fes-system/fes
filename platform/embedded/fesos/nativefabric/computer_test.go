@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 )
 
@@ -518,5 +518,16 @@ func TestSelectedComputerRTLUsesOwnedNativeScope(t *testing.T) {
 	out, err := s.Close(context.Background())
 	if err != nil || !out.HoldAcknowledged || out.After.ResetMask != 15 {
 		t.Fatal(out, err)
+	}
+}
+
+func TestScanoutModeReplyByCore(t *testing.T) {
+	for id, want := range map[string]bool{
+		"fes.pcxt-dos": true, "fes.zx81": true,
+		"fes.pc386": false, "fes.pcp5": false, "fes.atari-st": false, "fes.amiga": false,
+	} {
+		if got := echoesScanoutMode(id); got != want {
+			t.Errorf("%s echo mode = %t, want %t", id, got, want)
+		}
 	}
 }

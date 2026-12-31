@@ -7,6 +7,7 @@
 #include "daemon/protocol.hpp"
 #include "daemon/server.hpp"
 #include "daemon/signal_shutdown.hpp"
+#include "linux/appcore_host.hpp"
 #include "linux/production_hardware.hpp"
 #include "linux/stderr_log.hpp"
 #include "native/diagnostic.hpp"
@@ -245,6 +246,7 @@ int HdmiPrShellCommand(int argc, char** argv, mister::HdmiPrShellAction action)
 
 int main(int argc, char** argv)
 {
+	if (argc >= 2 && std::string(argv[1]) == "--appcore-host") return mister::linux_os::RunAppCoreHostMain(argc, argv);
 	if (argc >= 2 && std::string(argv[1]) == "dreamcast-launch") return DreamcastCommand(argc, argv, true);
 	if (argc >= 2 && std::string(argv[1]) == "dreamcast-stop") return DreamcastCommand(argc, argv, false);
 	if (argc >= 2 && std::string(argv[1]) == "cpu-hdmi-start") return CpuHdmiCommand(argc, argv, mister::CpuHdmiAction::start);

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/internal/spectrumsnapshots"
+	"github.com/fes-system/fes/sources/software/spectrumsnapshots"
 )
 
 func apple2Descriptor(floppy corepackage.Interface) corepackage.Descriptor {
@@ -695,5 +695,32 @@ func TestAtariStGeometryRequiresDeclaredAndActiveOptIn(t *testing.T) {
 	s.CorePackage.ActiveInterfaces = append(s.CorePackage.ActiveInterfaces, RuntimeInterface{ID: AtariStFloppyGeometryInterface().ID, Major: 1})
 	if !b.AcceptsSize(s, 409600) || !b.AcceptsSize(s, 839680) || b.AcceptsSize(s, 400000) || b.AcceptsSize(s, 839681) {
 		t.Fatal("discrete live geometry admission")
+	}
+}
+
+func TestC64TapeAdmission(t *testing.T) {
+	v0 := []byte("C64-TAPE-RAW\000\000\000\000\001\000\000\000\000")
+	v1 := []byte("C64-TAPE-RAW\001\000\001\000\005\000\000\000\072\000\000\001\000")
+	if !ValidC64Tape(v0) || !ValidC64Tape(v1) || !AdmitC64TapeName("Sound.TaP") || AdmitC64TapeName("disk/tape.tap") {
+		t.Fatal("C64 TAP v0 and v1 should be accepted by basename")
+	}
+	for i, data := range [][]byte{v0[:20], v1[:22], []byte("SPECTRUM TAPE TEST   ")} {
+		if ValidC64Tape(data) {
+			t.Fatalf("invalid tape %d accepted", i)
+		}
+	}
+	for _, i := range []int{0, 12, 13, 14, 15, 16, 19, 23} {
+		bad := slices.Clone(v1)
+		bad[i] = 4
+		if i == 23 {
+			bad[i] = 0
+		}
+		if ValidC64Tape(bad) {
+			t.Fatalf("accepted tape corruption at %d", i)
+		}
+	}
+	v0[12] = 1
+	if ValidC64Tape(v0) {
+		t.Fatal("partial extended pulse")
 	}
 }

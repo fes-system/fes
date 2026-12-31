@@ -3,7 +3,7 @@
 `modelbackend.Backend` is the **QEMU / host off-board counterpart** to
 [nativefabric](../nativefabric/README.md). It implements `http.RoundTripper`
 so `FogCast/ui/tenfoot` and `gfx.Software` exercise real Play/Stop/ROM-linking
-and frame-grant lifecycles against [fabricmodel](../fabricmodel/README.md)
+and frame-grant lifecycles against [fabricmodel](../../../de25runtime/fabricmodel/README.md)
 (or an injected `nativefabric` endpoint via `NewWithEndpoint`) without touching
 physical FPGA hardware. See [../../ARCHITECTURE.md](../../ARCHITECTURE.md).
 
@@ -13,8 +13,8 @@ physical FPGA hardware. See [../../ARCHITECTURE.md](../../ARCHITECTURE.md).
   (sort and filters are ignored) and `/api/v1/library/releases` returns the
   one entry for a game key.
 - **Delegates to:** `FogCast/corepackage` (archive retention & ROM/part
-  linking), [runtimeadmission](../runtimeadmission/README.md), and
-  [fabricmodel](../fabricmodel/README.md) (or injected `nativefabric` endpoint).
+  linking), [runtimeadmission](../../../de25runtime/runtimeadmission/README.md), and
+  [fabricmodel](../../../de25runtime/fabricmodel/README.md) (or injected `nativefabric` endpoint).
 
 ## Actor and ownership model
 

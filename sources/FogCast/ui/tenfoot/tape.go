@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
 )
 
 const (
@@ -57,22 +59,29 @@ type TapePickerRow struct {
 
 // TapePickerSnapshot is renderer-facing state for the running media selector.
 type TapePickerSnapshot struct {
-	Open     bool
-	Title    string
-	Current  string
-	Path     string
-	Index    int
-	Rows     []TapePickerRow
-	Status   string
-	Busy     bool
-	Hint     string
-	Medium   string // artwork for the particular drive under the cursor
-	Device   string // catalog model and optional drive name
-	Keyboard bool
+	Open         bool
+	Title        string
+	Current      string
+	Path         string
+	Index        int
+	Rows         []TapePickerRow
+	Status       string
+	Busy         bool
+	Hint         string
+	Medium       string // artwork for the particular drive under the cursor
+	DriveLabel   string
+	Device       string // catalog model and optional drive name
+	KeyboardHint string
 }
 
 func tapePickerHint(kind InputKind) string {
 	return selectWord(kind) + " insert  " + detailsWord(kind) + " info  " + backWord(kind) + " back"
+}
+
+// S is a menu command only while the picker owns input. Esc navigates back
+// through folders and slots without stopping the running machine.
+func mediaControlsHint(kind InputKind) string {
+	return selectWord(kind) + " select  " + detailsWord(kind) + " info  " + backWord(kind) + " back  S Stop → Tenfoot"
 }
 
 func appendTapePickerFilesystemRoot(rows []TapePickerRow, name, path string) []TapePickerRow {
@@ -135,7 +144,7 @@ func listTapePickerDir(p *hostclient.SessionCorePackage, unit uint8, path string
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		if !admitSessionUnitMedia(p, unit, name, info.Size()) {
+		if !listsSessionUnitFile(p, unit, name, info.Size()) {
 			continue
 		}
 		files = append(files, TapePickerRow{
@@ -267,39 +276,54 @@ func (a *App) tapePickerSnapshotLocked() TapePickerSnapshot {
 			title = tapePickerTitle + " · " + hostclient.LiveMediaUnitLabel(u)
 		}
 	}
-	var medium, device string
-	keys := false
+	var medium, device, driveLabel string
+	keys := ""
+	hint := tapePickerHint(a.affinity.current.Kind)
+	if a.mediaControlsDirect {
+		hint = mediaControlsHint(a.affinity.current.Kind)
+	}
 	if a.mediaControlsDirect && a.roomOverlayLocked() && samePlayHIDSession(a.session, a.tapePickerSession) {
 		if u, ok := sessionMediaUnit(a.session.CorePackage, unit); ok {
 			medium = mediumArt(u.Interface)
+			if medium == "" {
+				_, drive := desktopSlot(a.machineArtLocked(), u.Unit, u.Interface)
+				medium, driveLabel = drive.medium, drive.label
+			}
 			if medium != "" {
 				current = currentUnitMediaLabel(a.session, unit)
 				core := a.overlayCoreLocked()
 				device = strings.TrimSpace(core.Label)
+				if u.Interface == protocol.C64TapeInterface() {
+					device = "Commodore Datassette"
+				}
 				if p := core.Presentation; p != nil && medium != "tape" && p.Drive != "" && device != "" {
 					device += " · " + p.Drive
 				}
 			}
 		}
-		keys = a.guestKeyboardMachineLocked() != ""
-	}
-	hint := tapePickerHint(a.affinity.current.Kind)
-	if keys && medium == "" {
-		hint += "  " + westWord(a.affinity.current.Kind) + " Keyboard"
+		if a.guestKeyboardMachineLocked() != "" {
+			keys = "X Keyboard"
+			// F and pad Y still show media details here. The arrow makes
+			// clear that the toggle belongs to the keyboard opened with X.
+			if a.programmingAvailableLocked() {
+				keys += " → " + programmingShortcut(a.affinity.current.Kind, a.programming.enabled[a.session.CorePackage.CoreID])
+			}
+		}
 	}
 	return TapePickerSnapshot{
-		Medium:   medium,
-		Device:   device,
-		Keyboard: keys,
-		Open:     true,
-		Title:    title,
-		Current:  current,
-		Path:     a.pickerDisplayPathLocked(a.tapePickerPath),
-		Index:    a.tapePickerIndex,
-		Rows:     append([]TapePickerRow(nil), a.tapePickerRows...),
-		Status:   status,
-		Busy:     a.tapePickerBusy,
-		Hint:     hint,
+		Medium:       medium,
+		DriveLabel:   driveLabel,
+		Device:       device,
+		KeyboardHint: keys,
+		Open:         true,
+		Title:        title,
+		Current:      current,
+		Path:         a.pickerDisplayPathLocked(a.tapePickerPath),
+		Index:        a.tapePickerIndex,
+		Rows:         append([]TapePickerRow(nil), a.tapePickerRows...),
+		Status:       status,
+		Busy:         a.tapePickerBusy,
+		Hint:         hint,
 	}
 }
 
@@ -339,8 +363,8 @@ func (a *App) sessionLiveMediaOfferedLocked() bool {
 	return a.session.State == "active" && hostclient.RemovableMediaCapable(a.session.CorePackage) && a.liveControlsOfferedLocked()
 }
 
-func (a *App) colecoCartridgeOfferedLocked() bool {
-	return a.session.State == "active" && a.colecoSessionLocked() && a.liveControlsOfferedLocked() &&
+func (a *App) cartridgeSwapOfferedLocked() bool {
+	return a.session.State == "active" && a.liveControlsOfferedLocked() &&
 		hostclient.CartridgeSwapCapable(a.session.CorePackage)
 }
 
@@ -357,6 +381,21 @@ func admitSessionUnitMedia(p *hostclient.SessionCorePackage, unit uint8, name st
 	return hostclient.AdmitUnitMedia(p, unit, name, size)
 }
 
+// listsSessionUnitFile is a file the selector shows for unit: one it can use,
+// or a zip that may hold one.
+func listsSessionUnitFile(p *hostclient.SessionCorePackage, unit uint8, name string, size int64) bool {
+	return admitSessionUnitMedia(p, unit, name, size) || opensSessionUnitZip(p, unit, name) && size <= storage.MaxFileBytes
+}
+
+// opensSessionUnitZip reports a zip for a disk drive or a cassette deck.
+func opensSessionUnitZip(p *hostclient.SessionCorePackage, unit uint8, name string) bool {
+	if !romfiles.IsZIP(name) || hostclient.CartridgeSwapCapable(p) {
+		return false
+	}
+	u, ok := sessionMediaUnit(p, unit)
+	return ok && u.Interface != protocol.AtapiCdInterface()
+}
+
 func sessionUnitMediaAdmissionError(p *hostclient.SessionCorePackage, unit uint8) *protocol.APIError {
 	if hostclient.CartridgeSwapCapable(p) {
 		return protocol.LiveMediaRequestError()
@@ -370,7 +409,7 @@ func (a *App) tapePickerPromptLocked() string {
 	}
 	if u, ok := sessionMediaUnit(a.tapePickerSession.CorePackage, a.tapePickerUnit); ok {
 		switch u.Interface {
-		case protocol.Zx81TapeInterface(), protocol.SpectrumTapeInterface():
+		case protocol.C64TapeInterface(), protocol.Zx81TapeInterface(), protocol.SpectrumTapeInterface():
 			return "Choose a tape for " + hostclient.LiveMediaUnitLabel(u) + "."
 		case protocol.AtapiCdInterface():
 			return "Choose a disc image for " + hostclient.LiveMediaUnitLabel(u) + "."
@@ -418,7 +457,7 @@ func (a *App) openTapePickerUnitLocked(unit uint8, directUnit bool) {
 			return
 		}
 	}
-	a.beginColecoCartridgeControlsLocked()
+	a.beginCartridgeControlsLocked()
 	a.releasePlayHIDLocked()
 	a.suppressHeldPlayKeysLocked()
 	a.closeFirmwarePickerLocked()

@@ -1,0 +1,54 @@
+schema: mister-packages.v1
+kind: fabric
+id: fes.fabric.de25-coherent-arena
+description: >-
+  Bounded Tier B coherent arena for DE25 App Cores (ADR 0020): one contiguous
+  power-of-two Normal-WB Inner-Shareable grant between 256 KiB and 2 MiB exposed
+  to FPGA core logic over the HPS fpga2hps (F2S/F2H) 256-bit ACE5-Lite bridge
+  via the Agilex 5 CCU/DSU shared L3 cache. The OS owner allocates, maps
+  Normal-WB Inner-Shareable on both CPU and SMMU Stage-1 (IOMMU_CACHE on Linux,
+  SMMU bypass on bare-metal FesOS), and publishes the grant while the core is
+  held; no DMA address reaches unprivileged userspace or app cores. Every
+  64-byte cache-line read or write must lie inside [0, GrantSpan); an access
+  outside the span or without a valid grant latches a sticky fault and is never
+  issued onto fpga2hps. Coherent ACE5-Lite WriteUnique / WriteLineUnique writes
+  snoop the ARMv8.2 global exclusive monitor for hardware LDAXR + WFE doorbell
+  wakeups.
+major: 1
+minor: 0
+constants:
+  - {name: FesDe25CoherentArenaArchitecturalLwBase, value: 0x20000000}
+  - {name: FesDe25CoherentArenaIdentity, value: 0x44324341}
+  - {name: FesDe25CoherentArenaVersion, value: 0x00010000}
+  - {name: FesDe25CoherentArenaPeripheralOffset, value: 0x00010800}
+  - {name: FesDe25CoherentArenaControlSpan, value: 64}
+  - {name: FesDe25CoherentArenaControlAddressBits, value: 6}
+  - {name: FesDe25CoherentArenaMinSpan, value: 0x00040000}
+  - {name: FesDe25CoherentArenaMaxSpan, value: 0x00200000}
+  - {name: FesDe25CoherentArenaGrantAlignment, value: 4096}
+  - {name: FesDe25CoherentArenaCacheLineBytes, value: 64}
+  - {name: FesDe25CoherentArenaDmaAddressBits, value: 32}
+  - {name: FesDe25CoherentArenaBoundaryBytes, value: 4096}
+  - {name: FesDe25CoherentArenaSmmuStreamId, value: 14}
+  - {name: FesDe25CoherentArenaIdOffset, value: 0x00}
+  - {name: FesDe25CoherentArenaVersionOffset, value: 0x04}
+  - {name: FesDe25CoherentArenaStatusOffset, value: 0x08}
+  - {name: FesDe25CoherentArenaCommandOffset, value: 0x0c}
+  - {name: FesDe25CoherentArenaGrantLoOffset, value: 0x10}
+  - {name: FesDe25CoherentArenaGrantHiOffset, value: 0x14}
+  - {name: FesDe25CoherentArenaGrantSpanOffset, value: 0x18}
+  - {name: FesDe25CoherentArenaGenerationLoOffset, value: 0x1c}
+  - {name: FesDe25CoherentArenaGenerationHiOffset, value: 0x20}
+  - {name: FesDe25CoherentArenaFaultOffset, value: 0x24}
+  - {name: FesDe25CoherentArenaDoorbellCountOffset, value: 0x28}
+  - {name: FesDe25CoherentArenaCommandGrant, value: 1}
+  - {name: FesDe25CoherentArenaCommandClear, value: 2}
+  - {name: FesDe25CoherentArenaStatusGranted, value: 1}
+  - {name: FesDe25CoherentArenaStatusDrained, value: 2}
+  - {name: FesDe25CoherentArenaStatusHeld, value: 4}
+  - {name: FesDe25CoherentArenaStatusFault, value: 8}
+  - {name: FesDe25CoherentArenaStatusMask, value: 15}
+  - {name: FesDe25CoherentArenaFaultNoGrant, value: 0x100}
+  - {name: FesDe25CoherentArenaFaultOutside, value: 0x200}
+  - {name: FesDe25CoherentArenaFaultCommand, value: 0x400}
+  - {name: FesDe25CoherentArenaFaultResponse, value: 0x800}

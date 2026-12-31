@@ -5,7 +5,7 @@
 
 1. Fetch main. Stop if the kits listed in ``ROOT/kits`` already run its software,
    or if only documents and tests changed since.
-2. Test it once, on any free DE25 kit: the exact-head runner (hil-de25-core.sh)
+2. Test it once, on any free registered DE25 kit: the exact-head runner (hil-de25-core.sh)
    builds main's kit software, runs the retained test core on it and restores
    the kit. A commit that fails is not tried again; the next pass takes a newer one.
 3. Keep the tested bundle in ``ROOT/releases/<commit>/``.
@@ -13,8 +13,12 @@
 
 Every claim goes through the FIFO queue of ``de25_pool.py``. ``switch`` is the
 job that runs under the claim of one kit. It changes nothing on a kit that is off
-its record, and puts the recorded bundle back if the new one does not start. The
-image, the boot files and the flash are never touched.
+its record in more than its software, and puts the recorded bundle back if the new
+one does not start. The image, the boot files and the flash are never touched.
+
+A kit can also take newer software from its update channel by itself. That puts it
+off its record, and the next test finds it so. ``switch`` therefore tells the kit
+that only the pool updates it.
 
 A kit is updated only if its short name is in ``ROOT/kits`` (one per line). A kit
 that joined the pool by itself belongs to a person, so it is not enough that the
@@ -60,6 +64,9 @@ STALE_DAYS = 7
 RUN_DAYS = 30
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 KIT_RE = re.compile(r"[A-Z0-9]{2,12}")
+
+# Tenfoot takes no update by itself while this file exists (kitdev.PoolUpdates).
+POOL_UPDATES = "touch /media/fat/fogcast/pool-updates && sync"
 
 PROBE = kit_join.PROBE + r"""
 part address; ip -4 -o addr show dev eth0
@@ -188,25 +195,30 @@ def switch(release_dir: Path, run_dir: Path) -> int:
     target_id, old, new = record["target_id"], record["kit_sw"], release["id"]
     try:
         before = read_kit(short, target_id)
-        if not runs(before, old) or kit_join._differs(record, before, before["native"]):
+        seen = before["kit_sw"]  # not the recorded bundle if the kit updated itself
+        if not runs(before, seen) or kit_join._differs({**record, "kit_sw": seen}, before, before["native"]):
             raise Failed("the kit is not in its recorded state")
     except (Failed, kit_join.Unusable) as reason:
         log(f"{short}: left as it is: {reason}")
         return 3
-    if old == new:
+    if seen != old:
+        log(f"{short}: runs {seen[:12]}, not the recorded {old[:12]}")
+    if old == new == seen:
         log(f"{short}: already runs {new[:12]}")
         return 0
 
     write_json(run_dir / "state.json", {**claim, "mutated": True})
     try:
-        software(run_dir, short, before, target_id, "--action", "install", "--bundle", release["bundle"])
-        software(run_dir, short, before, target_id, "--action", "activate", "--candidate", new, "--requester", OWNER)
+        kit_join.probe(short, POOL_UPDATES)
+        if seen != new:
+            software(run_dir, short, before, target_id, "--action", "install", "--bundle", release["bundle"])
+            software(run_dir, short, before, target_id, "--action", "activate", "--candidate", new, "--requester", OWNER)
         state = wait_for(short, target_id, new)
         if kit_join._differs({**record, "kit_sw": new}, state, state["native"]):
             raise Failed("more than the software changed on the kit")
         move_record(path, record, state, release, run_dir)
         failure = None
-    except (Failed, OSError, ValueError, subprocess.SubprocessError) as error:
+    except (Failed, kit_join.Unusable, OSError, ValueError, subprocess.SubprocessError) as error:
         failure = str(error)
     restored = failure is None
     if failure:
@@ -238,11 +250,15 @@ def go_back(run_dir: Path, short: str, before: dict, record: dict) -> bool:
 # The pass that a timer starts.
 
 def pool_job(run_dir: Path, options: list[str], command: list[str], timeout: float) -> int:
-    """Queue for a kit and run a command on it. Its output goes to ``run_dir``.log."""
+    """Queue for a kit and run a command on it. Its output goes to ``run_dir``.log.
+
+    Without --joined-kits, a job that names no kit never gets one that joined by
+    itself: that can be a person's own kit, and it is not in ROOT/kits.
+    """
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     with run_dir.with_suffix(".log").open("a") as output:
         return subprocess.run(
-            [sys.executable, str(HERE / "de25_pool.py"), "--owner", OWNER, *options, "--joined-kits",
+            [sys.executable, str(HERE / "de25_pool.py"), "--owner", OWNER, *options,
              "--wait", "--wait-timeout", str(QUEUE_SECONDS), "--run", "--", "timeout", "-k", "60",
              str(int(timeout)), *command],
             stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,

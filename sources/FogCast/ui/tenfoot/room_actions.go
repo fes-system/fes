@@ -36,6 +36,8 @@ func (a *App) applyRoomActionsLocked() {
 			a.openSystemExpansionsLocked(act)
 		case rooms.ActionFirmwareInfo:
 			a.openFirmwareCardLocked(act)
+		case rooms.ActionGamesFolders:
+			a.openRoomGamesFoldersLocked(act.Systems...)
 		case rooms.ActionLaunch:
 			a.launchFromRoomWithPackageLocked(act.GameID, act.PackageID, act.ExpectedPackageID)
 		case rooms.ActionLaunchCartridge:
@@ -122,7 +124,7 @@ func (a *App) launchFromRoomWithPackageLocked(gameID, packageID, expectedPackage
 	a.launchPackageID = packageID
 	a.launchExpectedPackageID = expectedPackageID
 	a.launchLeaseRefusal = false
-	a.launch = LaunchSnapshot{GameID: gameID, Phase: "launching", Message: "resolving " + gameID}
+	a.launch = LaunchSnapshot{GameID: gameID, Phase: "launching", Message: "resolving " + gameID, roomGame: a.launchRoomGameLocked()}
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -154,7 +156,7 @@ func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
 	}
 	coreID = strings.TrimSpace(coreID)
 	if packageID, ok := a.cartridgePackageLocked(coreID, game.System); ok {
-		a.startKitHostEntryLocked(packageID, game.ID, game.Title)
+		a.startKitHostEntryLocked([]string{packageID}, game.ID, game.Title, game.NeedsDiscPreparation(), false)
 		return
 	}
 	a.rereadCoresForCartridgeLocked(game, coreID)
@@ -168,8 +170,7 @@ func (a *App) rereadCoresForCartridgeLocked(game hostclient.Game, coreID string)
 	if a.localCores == nil || a.hostAwaitStatus || a.kitHostPreparing || a.launch.Phase == "launching" {
 		return
 	}
-	a.kitHostPreparing = true
-	a.status = "Preparing " + game.Title + "…"
+	a.beginKitHostPrepareLocked(game.Title)
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -184,21 +185,21 @@ func (a *App) rereadCoresForCartridgeLocked(game hostclient.Game, coreID string)
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		a.kitHostPreparing = false
+		a.endKitHostPrepareLocked()
 		if current := a.localInstallGen == gen; err != nil || !current {
 			if current && ctx.Err() == nil {
 				// Nothing else is reading: leave a read that retries behind.
 				a.refreshKitInventoryLocked(ctx)
 			}
-			a.status = "Could not check the installed cores. Press Start again."
+			a.answerRoomLocked("Could not check the installed cores. Press Start again.")
 			return
 		}
 		packageID, ok := a.cartridgePackageLocked(coreID, game.System)
 		if !ok {
-			a.status = "No " + systemLabel(game.System) + " core is installed."
+			a.answerRoomLocked("No " + systemLabel(game.System) + " core is installed.")
 			return
 		}
-		a.startKitHostEntryLocked(packageID, game.ID, game.Title)
+		a.startKitHostEntryLocked([]string{packageID}, game.ID, game.Title, game.NeedsDiscPreparation(), false)
 	}()
 }
 
@@ -220,7 +221,7 @@ func (a *App) launchCoreFromRoomLocked(packageID, label string) {
 	if label == "" {
 		label = "the core"
 	}
-	a.startKitHostEntryLocked(packageID, "", label)
+	a.startKitHostEntryLocked([]string{packageID}, "", label, false, false)
 }
 
 func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expectedPackageID string) {
@@ -230,13 +231,15 @@ func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expected
 	if a.launch.GameID != gameID || a.launch.Phase != "launching" {
 		return
 	}
+	roomGame := a.launch.roomGame
 	if err != nil {
 		a.launchLeaseRefusal = false
-		a.launch = LaunchSnapshot{GameID: gameID, Phase: "error", Message: "launch failed: " + err.Error(), ErrorMessage: err.Error()}
+		a.launch = LaunchSnapshot{GameID: gameID, Phase: "error", Message: "launch failed: " + err.Error(), roomGame: roomGame}
+		a.launch.setErrorFrom(err)
 		return
 	}
 	a.launchLeaseRefusal = false
-	a.launch = LaunchSnapshot{Phase: "idle"}
+	a.launch = LaunchSnapshot{Phase: "idle", roomGame: roomGame, resolving: true}
 	a.startLaunchGameWithPackageLocked(game, packageID, expectedPackageID)
 }
 
@@ -278,9 +281,6 @@ func (a *App) tickRoomLocked(now time.Time) {
 	a.room.SetPrompts(a.affinityPromptsLocked())
 	a.roomFrame = a.room.Step(now)
 	a.frameLua = a.room.LastStep()
-	if a.roomWaitAck && a.roomDestinationLocked().Confirm() != rooms.ConfirmWait {
-		a.roomWaitAck = false
-	}
 	// A failed startup step must not navigate away or launch something
 	// before we can retry it.
 	if a.roomStartup.room != a.room || a.room.Err() == nil {
@@ -294,6 +294,10 @@ func (a *App) tickRoomLocked(now time.Time) {
 		return
 	}
 	a.noteHomeHealthyLocked(now)
+	a.tickHeldConfirmLocked()
+	if a.room == nil {
+		return
+	}
 	for _, id := range a.room.TakeCoverRequests() {
 		a.requestRoomCoverLocked(a.room, id)
 	}

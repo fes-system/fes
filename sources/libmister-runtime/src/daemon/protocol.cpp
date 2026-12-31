@@ -595,7 +595,7 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 			return error;
 		if (!Path(*root_path) || !PackageID(*base) || game->empty() || game->size() > 256)
 			return Invalid("invalid library media identity");
-		// Unit 0 is the PC/XT or Atari ST drive; units 1 and 2 are
+		// Unit 0 is the C64, PC/XT or Atari ST drive; units 1 and 2 are
 		// pc386's A: and B: (fes.media.pc-floppy).
 		const bool pc_floppy = unit->integer_value == FesComputerPcFloppyUnitA ||
 			unit->integer_value == FesComputerPcFloppyUnitB;
@@ -603,7 +603,8 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 			return Invalid("invalid library game identity");
 		if (pc_floppy ? !native::PcFloppySizeAdmitted(parsed->media_size)
 					  : unit->integer_value != 0 ||
-						(parsed->media_size != native::generated::FesComputerPcxtFloppyBytes &&
+						(parsed->media_size != native::generated::FesComputerC64DiskBytes &&
+							parsed->media_size != native::generated::FesComputerPcxtFloppyBytes &&
 							!native::InferAtariStGeometry(parsed->media_size)))
 			return Invalid("invalid library disk geometry or identity");
 		if (const auto* protect = Find(root, "write_protected")) {
@@ -1000,9 +1001,6 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
 		return ParseSimpleLifecycle(root, operation, parsed);
-	if (operation == "load_parts_core" || operation == "load_parts_library_core" ||
-		operation == "inspect_parts_core")
-		return detail::ParsePartsCoreRequest(root, operation, parsed);
 	if (operation == "load_composed_core")
 		return detail::ParseComposedCoreRequest(root, operation, parsed);
 	if (operation == "load_rom_core" || operation == "load_rom_library_core" ||

@@ -110,6 +110,9 @@ func launchOverlayPanel(snap Snapshot) (rectI, bool) {
 	panelH := 172
 	if copy.Failed {
 		panelH = 196
+		if n := len(launchOverlayReasonLines(copy.Reason, panelW)); n > 1 {
+			panelH += (n - 1) * launchReasonStep
+		}
 	}
 	x := g.contentLeft() + (g.contentWidth()-panelW)/2
 	y := g.contentTop() + (g.contentHeight()-panelH)/2
@@ -246,7 +249,11 @@ func tapePickerPanel(snap Snapshot) (listPanel, bool) {
 	if panelW < 280 {
 		panelW = g.contentWidth()
 	}
-	headerH, footerH, rowH := retroListGeometry(snap, true, 2, 52)
+	footerLines := 2
+	if snap.TapePicker.KeyboardHint != "" {
+		footerLines++ // separate shortcut line on the retro picker
+	}
+	headerH, footerH, rowH := retroListGeometry(snap, true, footerLines, 52)
 	if machineMediaPanel(snap) {
 		headerH = 174
 		footerH = 98

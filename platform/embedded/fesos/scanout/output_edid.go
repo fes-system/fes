@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // ErrEDIDUnavailable means the display's EDID cannot be read now: no open

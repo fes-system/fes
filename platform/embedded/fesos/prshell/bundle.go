@@ -159,9 +159,10 @@ type Bundle struct {
 	ControlWords   [4]uint32
 	ShellFile      string
 	ShellSHA256    string
-	ShellSize      uint64
-	ShellPayload   []byte
-	Personas       []Persona
+	ShellSize        uint64
+	ShellPayload     []byte
+	HasCoherentArena bool
+	Personas         []Persona
 	Members        map[string][]byte
 }
 
@@ -1284,6 +1285,20 @@ func verifyMemberMap(members map[string]memberDigest, opts VerifyOptions, source
 	if !ok1 || cPR != "0x10700" || !ok2 || cComp != "0x10300" || !ok3 || cWin != "0x10400" {
 		return nil, fmt.Errorf("%w: manifest csr_offsets mismatch", ErrInvalidBundle)
 	}
+	var hasCoherentArena bool
+	if _, hasCoh := csr.field("fes_coherent_arena"); hasCoh {
+		cCoh, ok := csr.getString("fes_coherent_arena")
+		if !ok || cCoh != "0x10800" {
+			return nil, fmt.Errorf("%w: manifest csr_offsets fes_coherent_arena mismatch", ErrInvalidBundle)
+		}
+		hasCoherentArena = true
+	}
+	if _, hasMMIO := csr.field("fes_appcore_mmio"); hasMMIO {
+		cMMIO, ok := csr.getString("fes_appcore_mmio")
+		if !ok || cMMIO != "0x20000" {
+			return nil, fmt.Errorf("%w: manifest csr_offsets fes_appcore_mmio mismatch", ErrInvalidBundle)
+		}
+	}
 
 	shellObj, okSh := man.field("shell")
 	if !okSh || shellObj.kind != kindObject {
@@ -1530,9 +1545,10 @@ func verifyMemberMap(members map[string]memberDigest, opts VerifyOptions, source
 		ControlWords:   ctrlWords,
 		ShellFile:      shellFile,
 		ShellSHA256:    shellSHA,
-		ShellSize:      shellSize,
-		ShellPayload:   shellBytes,
-		Personas:       personas,
+		ShellSize:        shellSize,
+		ShellPayload:     shellBytes,
+		HasCoherentArena: hasCoherentArena,
+		Personas:         personas,
 		Members:        rawMembers,
 	}, nil
 }

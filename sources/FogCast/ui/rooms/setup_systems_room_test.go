@@ -218,6 +218,42 @@ func TestSetupSystemsRoomTicksTheSystemsOfTheGamesFound(t *testing.T) {
 	}
 }
 
+// The games step can be left while FES still lists the folder: nothing is
+// ticked until a system is found there, before its games are counted.
+func TestSetupSystemsRoomFollowsAFolderStillBeingListed(t *testing.T) {
+	const share = "/run/fogcast/shares/Games"
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+		{SourceID: "official", CoreID: "fes.atari-st", System: "atari-st", FamilyID: "atari-st", Label: "Atari ST", Status: "ready"},
+		{SourceID: "official", CoreID: "mister.nes", System: "nes", FamilyID: "nes", Label: "NES", Status: "ready"},
+	}}}
+	host := &fakeGamesPlaces{
+		listingFor: 1 << 20,
+		places:     hostclient.GamesPlaces{Places: []hostclient.GamesPlace{{Path: share, State: "listing"}}},
+	}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Services: host, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	f := stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Still looking through your games") })
+	if text := frameText(f); strings.Contains(text, "Install 1") || strings.Contains(text, "Install 2") {
+		t.Fatalf("systems are ticked before any is found:\n%s", text)
+	}
+	host.mu.Lock()
+	host.places.Places[0].Systems = []hostclient.GamesPlaceSystem{{System: "nes", Path: "NES", RootID: "a", Files: 1698}}
+	host.mu.Unlock()
+	f = stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Install 1") })
+	for _, want := range []string{"You have NES games", "Its games are being read"} {
+		if !strings.Contains(frameText(f), want) {
+			t.Errorf("screen lacks %q:\n%s", want, frameText(f))
+		}
+	}
+	host.mu.Lock()
+	host.listingFor, host.finds = 0, map[string]hostclient.GamesPlace{share: {Systems: []hostclient.GamesPlaceSystem{{System: "nes", Path: "NES", RootID: "a"}}}}
+	host.foundScan = &hostclient.LibraryScanStatus{Generation: 2, Roots: []hostclient.LibraryScanRoot{{RootID: "a", System: "nes", State: "done", Games: 1698}}}
+	host.mu.Unlock()
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "1698 games found") })
+}
+
 func TestSetupSystemsRoomTicksEveryFreeSystemWithNoGamesFound(t *testing.T) {
 	svc := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
 		{SourceID: "official", CoreID: "fes.atari-st", System: "atari-st", FamilyID: "atari-st", Label: "Atari ST", Status: "ready"},
@@ -248,7 +284,10 @@ func TestSetupSystemsRoomKeepsTheFocusedSystemAsTheScanGoesOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "4 games found") })
-	// NES, Atari ST, Vectrex: move to Vectrex.
+	// NES, Atari ST, Vectrex: move to Vectrex. When the catalog came in
+	// before the scan, the focus started on Atari ST (then first) and
+	// stayed on it as NES moved above it, so go to the top first.
+	inst.Input("up")
 	inst.Input("down")
 	inst.Input("down")
 	folders.mu.Lock()
@@ -272,5 +311,25 @@ func TestSetupSystemsRoomKeepsTheFocusedSystemAsTheScanGoesOn(t *testing.T) {
 	defer svc.mu.Unlock()
 	if svc.installed[0] != "core:official:mister.nes" {
 		t.Fatalf("installed %v", svc.installed)
+	}
+}
+
+// A ROM the kit already holds (the Spectrum's comes with the kit software)
+// needs nothing from the person, so the system starts ticked.
+func TestSetupSystemsRoomTicksASystemWhoseROMTheKitHolds(t *testing.T) {
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{Cores: []CatalogCoreItem{
+		{SourceID: "official", CoreID: "fes.spectrum", System: "spectrum", FamilyID: "spectrum", Label: "ZX Spectrum", Status: "ready", FirmwareFile: "a 48K ROM", FirmwareOnKit: true},
+		{SourceID: "official", CoreID: "fes.c64", System: "c64", FamilyID: "c64", Label: "Commodore 64", Status: "ready", FirmwareFile: "ROMs"},
+	}}}
+	inst := newRoom(t, examplePack(t, "example.setup-systems"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	frame := stepUntil(t, inst, func(f Frame) bool {
+		return strings.Contains(frameText(f), "ZX Spectrum") && strings.Contains(frameText(f), "Commodore 64")
+	})
+	text := frameText(frame)
+	if !strings.Contains(text, "Install 1") || strings.Count(text, "Needs your ROM files") != 1 {
+		t.Fatalf("frame:\n%s", text)
 	}
 }

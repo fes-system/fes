@@ -264,11 +264,12 @@ name the disk formats, `fes.media.spectrum-disk-plus3` 1.0 and
 restores, `fes.media.spectrum-snapshot`, `-128` and `-plus3` 1.0; a package
 without the setting declares at most one controller), `fes.atari-st` (the shell
 plus relative mouse and the floppy with its write and geometry interfaces),
-`fes.c64` (the shell plus the read-only `fes.media.c64-disk` 1.0) and
+`fes.c64` (the shell plus `fes.media.c64-disk` 1.0, with
+`fes.media.c64-disk-write` and `fes.media.c64-tape` on the standalone
+family package) and
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable
 `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0 and
-`fes.pcxt.machine` 1.0, on `fes.computer` 1.1; the other machines
-declare 1.0). A core that holds a whole machine family adds
+`fes.pcxt.machine` 1.0 on `fes.computer` 1.1). A core that holds a whole machine family adds
 `fes.persistence.words` 1.0 and `fes.machine.model` 1.0 (model and memory size,
 saved per game and restored while the core is held in reset) on 1.1. The same interfaces under another core id, or in another
 combination, are admitted the same way.
@@ -614,17 +615,8 @@ sealed package id stays the admitted package. Library loads
 explicitly bind durable core data; development loads remain volatile. Failed
 save publication retains session ownership and captured data for retry.
 
-Developer Coleco parts admission distinguishes raster RGB and native indexed
-video sockets by their sealed marker, map and layout. The native 1.0 socket
-fixes a 256 by 192 four-bit TMS9918 palette source and requires a video part;
-inspection alone does not authorize an uncomposed package load. These admission
-and lifecycle guards have host test coverage. The [native factory Kit 2 record](../../docs/validation/2026-10-03-native-video-factory-kit2.md)
-accepts the named `6ed1dad4` image, Direct/Scanlines parts and open ROMs through
-normal library Play, including optional SGM, captured audio and Stop/relaunch.
-
 Hardware-supported package paths: 0.
-General package qualification remains pending; the bounded Coleco acceptance
-above covers only its named artifacts and operations. The historical
+General package qualification remains pending. The historical
 [Mega Drive baseline](../FogCast/docs/hardware/native-megadrive-baseline.md)
 records a retired path and does not validate the current package artifacts.
 
@@ -779,6 +771,50 @@ software-first path has host, sanitizer, QEMU, and standalone `/tmp` Kit D25
 (`de25-j8g`) Cortex-A76 benchmark coverage; managed Kit D25 (`de25-j8g`)
 exact-artifact acceptance remains pending.
 
+For DE25 Format-6 packages declaring `[cpu]` (`abi = "fes.appcore.v1"`,
+ADR 0020 Phase 1), `ResolveCoreCpuTopology` resolves the three core-allocatable
+App Core slots (`perf1`, `perf0`, `eff0`) across modes `off`, `exclusive`, and
+`pipeline` and built-in routines `fes.routine.hdmi_scanout`,
+`fes.routine.hdmi_helper`, `fes.routine.usb_input`, `fes.routine.audio_fifo`,
+`fes.routine.ata_paged`, and `fes.routine.atapi_cd`. Without `[cpu]`, the
+implicit default keeps `perf1 = hdmi_scanout`, `perf0 = hdmi_helper`, and
+`eff0 = [usb_input, audio_fifo]`. When a package omits
+`fes.routine.hdmi_scanout`, `AllowsCpuHdmiByTopologyLocked` suppresses
+`CpuHdmiWorker` auto-start; when `perf0` is `off` or omits
+`fes.routine.hdmi_helper`, `ResolveLinuxCpuHdmiSlotPolicy` disables the second
+Cortex-A76 helper thread and keeps single-core CPU-HDMI scaling.
+`LinuxAppCoreSlotSession` starts non-HDMI slot threads mapped to the resolved
+`perf1`/`perf0`/`eff0` CPUs and receives live `SetController` and
+`SetKeyboardHid` snapshots (including queued `ServiceKeyboard` updates) to
+update its USB input snapshot and reserved chord flags (`Ctrl+Alt+Escape`,
+`F12`). Host unit tests cover schema/topology resolution, CPU-HDMI slot policy,
+and live input mirroring; exact-package DE25 Linux and bare-metal FesOS kit
+qualification remains pending.
+
+Phase 2 extends Format-6 `[cpu]` with `custom:<name>` exports, optional
+`scanout_role = "presenter"` on `perf1`, `[cpu.binary]` (`appcore.elf` 3-member
+`.fcore` archives with decoupled `package_id` resealing), and
+`[cpu.fpga_coupling]` (`mmio_aperture = "core-64k"`, `burst_window`,
+`hps_window_slice`, `coherent_bytes`, and `fpga_irqs`). The runtime validates
+`appcore.elf` via `src/native/appcore_elf.{hpp,cpp}` (all 7 ADR 0020 §6 rules
+plus export checks) and hosts custom routines in an isolated
+`/proc/self/exe --appcore-host` worker (`src/linux/appcore_host.{hpp,cpp}`)
+using `memfd` arenas, strict `W^X` mappings, `PR_SET_NO_NEW_PRIVS` +
+`seccomp-bpf` (`SECCOMP_FILTER_FLAG_TSYNC`), a `2 ms` `SIGUSR1` cooperative
+`step()` fuse, a `5 ms` `SIGKILL` force-park, and a `0x400`-byte SPSC
+`MediaRing`. Host tests (`core_package_test`, `appcore_host_test`) verify
+3-member admission, `seccomp` `SIGSYS` kill on forbidden `openat`, `SIGSEGV`
+containment, `2 ms` fuse recovery, `5 ms` `SIGKILL`, and `MediaRing` round-trip. Phase 4
+adds the Tier B L3-coherent FPGA↔CPU arena (`fes.fabric.de25-coherent-arena`
+1.0, SMMU StreamID `14`, LWH2F `0x10800`, `256 KiB..2 MiB` power-of-two
+naturally aligned Normal-WB ISH arena): `src/native/linux/coherent_arena_driver.{hpp,cpp}`
+loads `share/fes-de25-coherent/fes_de25_coherent.ko` (`/dev/fes-de25-coherent`,
+built by `image/scripts/build-fes-de25-coherent.sh` and staged by
+`scripts/kit_software.py --board de25-nano`), allocates a bounded grant FD
+(`VM_MAYEXEC` cleared, no DT overlay needed), and passes it to the isolated
+`appcore-host` worker via `external_coherent_fd` (covered by
+`coherent_arena_driver_test` and `appcore_host_test` cases 17 & 18).
+
 For `pc386` packages declaring `fes.pc386.machine` `1.0`, `TsfMpu401Sink`
 (backed by vendored MIT-licensed TinySoundFont in `third_party/tinysoundfont/`)
 plugs into `Mpu401Service` to synthesize General MIDI at 48 kHz stereo (`-3.0 dB`,
@@ -793,6 +829,21 @@ or unreadable. Host unit tests (`mpu401_tsf_test`, `protocol_test`,
 `native_hardware_test`) pass; exact-head DE10/DE25 software HIL runs against
 the merged PR #692 MPU-401 `.fcore` packages.
 
+For DE25 `pc386` packages declaring optional `fes.fabric.pc386-net` `1.0`,
+`Pc386NetService` services the paravirtualized Ethernet frame ring
+(`0x300`–`0x30F`, IRQ 10, HPS DDR window `[0x025A0000, 0x025C0000)`, 16-slot TX
+and RX rings, paired with the Crynwr DOS packet driver `FESPKT.COM`).
+`load_library_core` accepts an optional
+`"net": {"mode": "off"|"nat"|"ipx_client"|"ipx_server"|"udp_l2", "remote": string, "listen_port": uint16, "mac": string}`
+object. Mode `nat` provides user-mode ARP, DHCP (`10.0.2.15/24`, router
+`10.0.2.2`, DNS proxy `10.0.2.3`), ICMP echo (local + unprivileged
+`SOCK_DGRAM` `IPPROTO_ICMP` fallback), and non-blocking UDP/TCP NAT flows.
+Modes `ipx_client` and `ipx_server` speak the wire-compatible DOSBox `IPXNET`
+UDP protocol across Ethernet II (`0x8137`), raw Novell 802.3, and 802.2 LLC
+frames; `udp_l2` tunnels raw Ethernet frames over UDP. Host unit tests
+(`pc386_net_test`, `pc386_net_service_test`, `protocol_test`,
+`production_hardware_test`) and Verilator co-sim (`net_bridge_tb`) pass;
+exact-head DE25 kit HIL (`FESPKT.COM` + `NETTEST.COM`) is pending.
 For DE25 `pc386` packages declaring the optional `fes.fabric.pc386-serial` `1.0`
 interface (64 KiB persistent non-cacheable RW window at `0x02580000..0x0258FFFF`),
 `Pc386SerialWindow` (lock-free TX/RX ring and modem-line view), `HayesModem`

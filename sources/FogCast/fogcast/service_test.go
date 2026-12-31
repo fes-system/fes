@@ -394,6 +394,10 @@ func (f *fakeServiceCatalog) Game(context.Context, string) (catalog.Game, error)
 	return f.games[index], nil
 }
 
+func (f *fakeServiceCatalog) ShelfCounts(context.Context) (catalog.ShelfCounts, error) {
+	return catalog.ShelfCounts{Total: len(f.games), User: len(f.games), Online: len(f.games)}, nil
+}
+
 func (f *fakeServiceCatalog) Games(context.Context) ([]catalog.Game, error) {
 	return append([]catalog.Game(nil), f.games...), nil
 }
@@ -549,6 +553,10 @@ type fakeServicePreparer struct {
 	err      error
 	calls    int
 	prepare  func(context.Context, catalog.Root, catalog.Game) (*romsource.Prepared, error)
+}
+
+func (f *fakeServicePreparer) Disks(_ catalog.Root, game catalog.Game) ([]catalog.Game, error) {
+	return []catalog.Game{game}, nil
 }
 
 func (f *fakeServicePreparer) Prepare(ctx context.Context, root catalog.Root, game catalog.Game) (*romsource.Prepared, error) {

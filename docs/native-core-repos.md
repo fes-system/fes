@@ -124,10 +124,10 @@ reads that file from the family repository at its pin.
 
 ## `fes/firmware.toml`
 
-A family that writes its own free ROM can offer it to the
+A family can offer a free ROM or starter disk to the
 [firmware catalog](bundled-firmware.md) from
-`cores/fes-<family>/fes/firmware.toml`. The file is optional and has one table
-per ROM. Its paths are from `sources/misteross`:
+`cores/fes-<family>/fes/firmware.toml`. The optional file has one `[[firmware]]`
+table per ROM and one `[[disk]]` table per disk. Paths are from `sources/misteross`:
 
 ```toml
 [[firmware]]
@@ -146,8 +146,14 @@ licence_files = ["../FogCast/licenses/spdx/GPL-2.0.txt"]    # joined into LICENS
 notice = "An original ROM written for FES."
 ```
 
-`scripts/nightly_catalog.py` builds it in the family's assembled tree, when the
-catalog spec lists `generated-firmware/<id>`. The published source list names
+A `[[disk]]` table has the same fields as a `[[firmware]]` table except that it
+has no `rom_id`. Its builder writes the complete disk bytes to the `--image`
+path. List non-assembly source files, such as a BASIC listing, explicitly in
+`sources`; a directory entry includes only its `.asm` and `.inc` files. The
+catalog manifest records `kind = "disk"` and the licence and source records.
+
+`scripts/nightly_catalog.py` builds each declared object in the family's
+assembled tree when the catalog spec lists `generated-firmware/<id>`. The published source list names
 the family's files in the family's repository at the pin, and the other files
 in fes at `fes_ref`.
 
@@ -199,6 +205,16 @@ Families share parts through fes, never through each other's repositories
   part's own tests in the fes PR. It reaches a pinned family when that family
   moves `fes_ref`, and that PR's CI checks it.
 - MiSTer ports keep the CPUs of their upstream.
+
+The DE25's three-port HPS DDR window is board code, so it is in
+`boards/de25nano/shared-rtl` (`fes_de25_hps_window.v`, its arbiter and its
+unpacker), and `boards/de25nano/machine/window_guard.py` derives its guard. The
+CD drive unit and the sound record that use it are `pc386_atapi_media.sv` and
+`pc386_native_pcm.sv`, still in `cores/fes-pc386/rtl`: their paths are part of the
+DE10 pc386's build ID, and a new ID can make its fit miss timing. They move when
+the PC family does. A family whose HDMI+PR persona
+loads `retarget_window_guard` from `boards/de25nano/pc386/derive.py` loads it from
+`window_guard.py` in the change that moves its `fes_ref` past this one.
 
 The first part moved under this rule is the
 [68000](../sources/misteross/cores/fes-common/rtl/m68000/README.md), which was
@@ -321,6 +337,11 @@ The shared 68000 and the YM2149 stay in `cores/fes-common`. Host code stays in
 fes: the floppy geometry, blank-disk and firmware support, the catalog rows and
 the runtime descriptors.
 
+Its `tests/test_atari_st_video_parts.py` still imports `video_boundary_fixture`
+and `add_boundary_route_throughs` from fes's `tests/test_video_parts_build.py`,
+which left with our own ColecoVision core. Copy the two helpers into the family
+repository in the change that moves its `fes_ref` past that removal.
+
 ## The ZX81
 
 The ZX81 family (ZX81, ZX80, TS1000 and TS1500) followed into
@@ -340,7 +361,7 @@ catalog rows and the runtime descriptors.
 ## Contributor how-to
 
 An in-tree family is one that `config/core-recipes.toml` lists in `families`
-(the C64, while it moves). A family repository must pin `fes_ref`;
+(none at the moment). A family repository must pin `fes_ref`;
 `native_core.py` refuses a repository contract without it.
 
 Creating `fes-system/fes-<family>` needs Deano's word

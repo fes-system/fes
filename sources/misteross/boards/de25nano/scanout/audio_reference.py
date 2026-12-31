@@ -56,8 +56,8 @@ MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.
 # IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
 # every model's. Model 3 is a native core family too (fes-model3), owning its own PLL
 # and pins (100 MHz machine clock, 12.295 MHz audio master, 150 MHz PPC clock).
-AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200', '-1200-030', '-1200-030-fpu', '-cd32')
-                    for standard in ('', '-ntsc'))
+AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200', '-1200-030', '-1200-030-fpu', '-4000', '-4000-fast', '-cd32')
+                    for standard in ('', '-ntsc')) + ('fes.amiga-next',)
 PER_MODEL_PLLS = {**dict.fromkeys(AMIGA_CORES, 'boards/de25nano/amiga/model_clocks.py'),
                   'fes.model3': 'boards/de25nano/model3/model_clocks.py',
                   'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',

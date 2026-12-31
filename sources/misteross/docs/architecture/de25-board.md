@@ -486,15 +486,14 @@ explicit `fes.zx81`/`de25-nano` lookup. It binds captured machine, transport,
 ROM, board, producer and actual installed Quartus execution inputs before Qsys
 generation and uses that BUILD_ID in both the HDL parameter and the project
 macro. It builds on the managed scanout fabric, as every standard machine does.
-The current reviewed two-input HDMI derivation and fitted review apply. The
+The reviewed HDMI setup block and two-input fitted review apply. The
 board output policy uses the user-selected Terasic stock Linux/resources
 reference rather than inventing PCB delay values. It checks the locked rev-B
 HDMI_ASx4 example and SCS Golden_top against the actual 37 fitted pins, complete
 pixel PLL parameters, forwarded-clock source and all33 transmitter values.
-The scanout1.3 hotplug derivation checks one explicit clear-first ordering
-correction and every derived byte, without changing pins, PLL or raw finding
-scope. Exact1.3 admission requires matching generated consumers and kernel.
-The complete derived controller/configuration bytes remain checked. Normal
+The setup block clears the transmitter's interrupt flags before the other
+writes. Exact1.3 admission requires matching generated consumers and kernel.
+Its complete source bytes remain checked. Normal
 MENU/ordinary ZX81 records select `de25-hdmi-video-output-timing-v1`: all27
 video outputs must have finite nonnegative setup and hold in each of the four
 fitted models, with exact endpoints/clocks and no path exception. This shrinks
@@ -651,7 +650,7 @@ The approved `de25-menu-reviewed-async-inputs-v1` policy accepts only TMC-20011
 for `HDMI_I2C_SDA` and `HDMI_TX_INT`. Each compilation
 queries a private copy of the final fitted database: raw input and first-stage
 fanout must follow the reviewed two-register chain, with only its intended
-controller consumers (including Quartus copies of ACK1/2/3 and LUT_INDEX0..5
+controller consumers (including Quartus copies of `nacked` and `done`
 only after the second stage), passing stage setup/hold timing and no internal SDC
 exception. Both chains must retain 50 MHz, two registers in one tile, included
 MTBF above the tool's one-billion-year cap and the default 6.25 million
@@ -692,23 +691,15 @@ loads hardware.
 The existing format-3/4 ROM-map encoding and destination geometry describe
 Cyclone V M10K storage and are refused for Agilex 5.
 
-The scanout producer derives named HDMI cells from its locked Terasic sources.
-Two 50 MHz stages synchronize external SDA acknowledgements and INT, with
-pin-to-first-D exceptions only. Controller clocked assignments are normalized
-to nonblocking semantics; the initializer waits for busy after GO before
-accepting END, preventing stale completion from skipping the first LUT write.
-The existing divider and register values remain unchanged. Derived source
-hashes and synchronizer bindings are rechecked after generation/compilation.
-The retained-controller protocol proof checks all 33 writes, interrupt restart
-and three NACK positions, and checks synthesized controller equivalence with
-explicit reset modeling. External IO timing, analog/MTBF and asynchronous reset
+The scanout producer uses our own ADV7513 setup block,
+`scanout/fes_de25_scanout_hdmi_config.v`. Two 50 MHz stages synchronize
+external SDA acknowledgements and INT, with pin-to-first-D exceptions only.
+The source hash and synchronizer bindings are rechecked after
+generation/compilation. The `hdmi-io` simulation checks all 33 writes, refused
+bytes, interrupt restarts and at least 100 ns of SDA hold after SCL falls.
+External IO timing, analog/MTBF and asynchronous reset
 qualification remain separate gates.
-The scanout initializer delays the controller's open-drain SDA request by
-eight 50 MHz reference edges. This supplies 160 ns digital hold after the
-controller's SCL falling edge; the receiver requires at least 100 ns. SCL,
-controller state, ACK sampling, the divider and register values stay unchanged.
-The protocol test checks ordinary master data-bit hold independently of its
-explicit slave ACK model. Loading, electrical levels and board propagation
+Loading, electrical levels and board propagation
 still require physical qualification.
 
 `boards/de25nano/` is an independent FPGA-only bring-up project for
@@ -937,15 +928,14 @@ error naming it. `--check-only` runs only the fetch and licence gate.
 ## Persistent HDMI+PR shell bundle (`de25-hdmi-pr-shell-v1`)
 
 `boards/de25nano/producers/build_hdmi_pr_shell_package.py` compiles and seals the
-persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 10
+persistent 720p60 HDMI shell base (`shell.core.rbf`) alongside its default 9
 partial-reconfiguration personas (`idle`, `zx81`, `486sx`, `pong`,
 `spectrum` emitting `persona_spectrum_b2.slot0.rbf` -> `persona_spectrum.rbf`,
 `c64` emitting `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`,
 `pcxt` emitting `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`,
-`atari_st` emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`,
-`pc286` emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`, and
-`coleco` emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`).
-Within that bundle, all nine non-idle personas write raw frames to the HPS DDR
+`atari_st` emitting `persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`, and
+`pc286` emitting `persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`).
+Within that bundle, all eight non-idle personas write raw frames to the HPS DDR
 window for CPU-HDMI scanout (`video_active = 1'b0`, manifest `capture` field;
 `fes.fabric.de25-scanout` `1.3` + `fes.video.session-display` `1.0`) while
 leaving the static `pr_base_b2` shell unchanged:
@@ -996,15 +986,8 @@ leaving the static `pr_base_b2` shell unchanged:
   `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=1`) +
   `fes_de25_hps_window_capture` (`persona_pong_b2.sdc`, `fes_video_720p.v`, and
   `fes_gp_crossing.v` removed).
-- `coleco` (`0xc003000d`, `fes.coleco`, `capture: "de25-native"`):
-  `fes.application` `1.0` (`caps=0x097e`) with built-in 8 KiB reset ROM, 32 KiB
-  `fes.media.blob`/`fes.media.blob-stream` cartridge staging, deferred
-  `ExecutionRelease`, and `256x192` TMS9918 `pix_step` packer ->
-  `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=4`) +
-  `fes_de25_hps_window_capture` (`coleco_video_720p.v` removed;
-  `coleco_video_dpram.v` retained for VDP line buffers).
 
-All 9 non-idle personas emit raw capture frames for CPU-HDMI. Phase 3 removed
+All 8 non-idle personas emit raw capture frames for CPU-HDMI. Phase 3 removed
 the fabric pixel-domain mux (`fes_hdmi_pr_video_mux`), `persona_idle_b2.sdc`,
 `persona_486sx_b2.sdc`, and the `pixel_clk`, `pixel_reset_n`, `machine_video`,
 and `video_active` ports from `pr_base_b2` and all 14 persona wrappers.

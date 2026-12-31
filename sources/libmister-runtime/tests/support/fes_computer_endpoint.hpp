@@ -170,9 +170,10 @@ public:
 		}
 		if (op >= FesComputerOpcodeMediaSnapshotInfo && op <= FesComputerOpcodeMediaSnapshotData) {
 			const bool zx81 = (capabilities_ & FesComputerCapabilityMediaZx81TapeWrite) != 0;
+			const bool c64 = (capabilities_ & FesComputerCapabilityMediaC64DiskWrite) != 0;
 			const bool pcxt = (capabilities_ & FesComputerCapabilityMediaPcxtFloppyWrite) != 0;
 			if (!(capabilities_ & (FesComputerCapabilityMediaAtariStFloppyWrite |
-				FesComputerCapabilityMediaZx81TapeWrite | FesComputerCapabilityMediaPcxtFloppyWrite))) return {opcode_error, 0};
+				FesComputerCapabilityMediaZx81TapeWrite | FesComputerCapabilityMediaC64DiskWrite | FesComputerCapabilityMediaPcxtFloppyWrite))) return {opcode_error, 0};
 			Unit& u = units_.at(0);
 			if (op == FesComputerOpcodeMediaSnapshotInfo) {
 				if (index > 7) return {index_error, 0};
@@ -180,8 +181,8 @@ public:
 				const std::vector<std::uint8_t>& snapshot = zx81 ? zx81_snapshot_ : u.data;
 				const std::uint16_t info[8] = {
 					static_cast<std::uint16_t>(((zx81 ? save_ready : u.state == 3) ? 1 : 0) | (dirty ? 2 : 0) | (frozen ? 4 : 0) | (write_busy ? 8 : 0)),
-					static_cast<std::uint16_t>(zx81 ? FesComputerZx81TapeLayoutTag : pcxt ? FesComputerPcxtFloppyLayoutTag : 1), 1,
-					static_cast<std::uint16_t>(zx81 ? FesComputerZx81TapeLayoutMinor : pcxt || u.data.size() == FesComputerAtariStFloppyBytes ? 0 : 1),
+					static_cast<std::uint16_t>(zx81 ? FesComputerZx81TapeLayoutTag : c64 ? FesComputerC64DiskLayoutTag : pcxt ? FesComputerPcxtFloppyLayoutTag : 1), 1,
+					static_cast<std::uint16_t>(zx81 ? FesComputerZx81TapeLayoutMinor : c64 || pcxt || u.data.size() == FesComputerAtariStFloppyBytes ? 0 : 1),
 					static_cast<std::uint16_t>(snapshot.size()),
 					static_cast<std::uint16_t>(snapshot.size() >> 16), 512, epoch};
 				return {0, info[index]};
@@ -250,7 +251,7 @@ public:
 		if (op == FesComputerOpcodeMediaBegin) {
 			const unsigned unit = index >> 2, word = index & 3;
 			if (!units_.count(unit)) return {index_error, 0};
-			if (active_ >= 0 || write_busy || (frozen && !saved)) return {state_error, 0};
+			if (active_ >= 0 || (unit == 0 && (write_busy || (frozen && !saved)))) return {state_error, 0};
 			if (begin_unit_ < 0) {
 				if (word != 0) return {index_error, 0};
 			} else if (static_cast<int>(unit) != begin_unit_ || word != begin_words_.size()) {
@@ -271,7 +272,7 @@ public:
 				return {0, 0};
 			}
 			if (word == 0) {
-                frozen=false;saved=false;dirty=false;
+				if (unit == 0) frozen = saved = dirty = false;
 				begin_unit_ = static_cast<int>(unit);
 				units_[unit].state = 2;
 			}
@@ -332,13 +333,13 @@ public:
 			return {0, 0};
 		}
 		if (op == FesComputerOpcodeMediaEject) {
-            if(write_busy || (frozen&&!saved))return {state_error,0};
+			if (index == 0 && (write_busy || (frozen && !saved))) return {state_error, 0};
 			if (index >= 8 || !units_.count(index)) return {index_error, 0};
 			if (arg) return {argument_error, 0};
 			if (active_ == static_cast<int>(index) || begin_unit_ == static_cast<int>(index))
 				ClearTransfer();
 			units_[index].state = 1;
-            frozen=false;saved=false;dirty=false;
+			if (index == 0) frozen = saved = dirty = false;
 			return {0, 0};
 		}
 		return {opcode_error, 0};
@@ -602,6 +603,8 @@ public:
 	Floppy floppies[2];
 	// fes.media.pc-floppy-adf: both drives take the Amiga geometry alone.
 	bool floppy_adf = false;
+	// fes.media.pc-floppy-tracks: and raw tracks.
+	bool floppy_tracks = false;
 
 	unsigned verify_reads = 1;
 	bool ata_paged = false;
@@ -757,6 +760,7 @@ private:
 			for (const auto& format : formats)
 				known |= !floppy_adf && format[0] == w[2] && format[1] == w[3] && format[2] == arg;
 			known |= floppy_adf && w[2] == 80 && w[3] == 2 && arg == 11;
+			known |= floppy_tracks && w[2] == 84 && w[3] == 2 && arg == 32;
 			bad = !known || w[2] * w[3] * arg != (w[0] | std::uint64_t(w[1]) << 16);
 		}
 		if (word == 7) bad = arg & ~1u;

@@ -1,8 +1,10 @@
 # Nightly core qualification
 
-The qualification job in the [nightly workflow](../.github/workflows/nightly.yml)
-takes the event's main SHA after the full-tier plan and FPGA producer checks
-pass. It uses the protected main runner environment. A missed night leaves the
+The qualification job runs in the distribution repository's nightly
+(fes-system/fes-distribution, `.github/workflows/nightly.yml`). It takes the
+fes commit the distribution pins once fes's own
+[nightly workflow](../.github/workflows/nightly.yml) at that commit has passed
+the full-tier plan and FPGA producer checks. It uses the protected main runner environment. A missed night leaves the
 previous selections readable.
 
 ## From the distribution repository
@@ -73,7 +75,7 @@ one of these holds (`scripts/core_ownership.py`):
   `de10-nano/fes.pong`, or run with `--rebuild BOARD/CORE`.
 
 A MiSTer port ([ADR 0011](adr/0011-mister-ports-as-forks.md)) is a DE25 cell
-whose recipe comes from its row in [config/cores.toml](../config/cores.toml):
+whose recipe comes from its row in [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml):
 the generic producer
 `sources/misteross/boards/de25nano/producers/build_mister_port_package.py`
 with the fork and pinned commit as producer options. A moved pin is a new
@@ -285,7 +287,7 @@ Every cell's current qualified object is the official `nightly` channel
 `scripts/nightly_catalog.py` takes each cell with an `object` in
 `state.json`, re-checks its tree identity, PASS evidence and package
 identity, and publishes the rows of
-[`config/catalog-v2/official.toml`](../config/catalog-v2/official.toml) that
+[`config/catalog-v2/official.toml`](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml) that
 have a qualified cell, pointed at that cell's archive. A qualified cell with
 no official row (and not MENU) is reported as `unlisted` and left out. So is
 the cell of a core whose recipe was deleted: while the live index still lists
@@ -306,7 +308,7 @@ API on a DE25).
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate
-([catalog README](../config/catalog-v2/README.md#nightly-channel-key)).
+([catalog README](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/README.md#nightly-channel-key)).
 The key and certificate live on Powerboat in `~/.config/fes-catalog/`
 (`nightly-signing.pem`, `nightly-channel-key/`), backed up on wizball at the
 same path. The store lives on chip, so Powerboat mirrors the current objects
@@ -358,6 +360,12 @@ out of the official spec or its port pin. To retire a firmware object,
 remove its declaration and pass `--drop firmware/<id>`.
 `upload` repeats the check against the index that is
 live at that moment and takes the same `--drop`.
+
+A kit moves by itself to the kit software row with the latest `published_at`.
+So `stage` and `upload` also refuse a new row unless its fes commit contains
+the commits of the rows it follows on that board. Older software may be unable
+to read core packages the kit has already installed. The check reads the
+commit from the row's version and needs it in the checkout's git history.
 
 A live core whose package changes is allowed and listed under `replaced`.
 `stage` cannot tell which package is newer, so check there that no
@@ -438,6 +446,55 @@ first upload, widen the origin's Caddy `@index` matcher to
 `no-cache` like the index. Upload only from a host that already trusts the
 origin's SSH host key.
 
+### Experimental cores
+
+The experimental cores feed (ADR 0017) is a second catalog, publisher
+`org.fes.experimental`, at `v2/experimental-cores`. A core reaches it as soon
+as a commit on its published branch builds and passes timing and seal: no pin
+PR, nightly run or kit test. It lists DE25 cores only.
+
+[`scripts/experimental_cores.py`](../scripts/experimental_cores.py) runs on
+Powerboat from a systemd user timer. Each pass reads the head of every
+repository in `config/cores.toml` (a port's `fes` branch, a family's `main`)
+and the files each core still in fes owns. It builds up to two moved cores at a
+time with the nightly's own build step, and publishes each as it finishes. A
+commit that nightly already lists is not built again. A fresh push goes first.
+Cores that were waiting when the job was installed, and another try at a failed
+commit, start only while a second local Quartus slot is free, so they never
+take the last one from other work. A core that fails keeps
+its last build in the feed. The same commit is tried at most three times, an
+hour apart. A row takes `release_scope = "v2"`, so an installed core shows on
+Home even when nightly holds it back.
+
+The feed carries no firmware entries. A core installed only from here needs its
+firmware file added by hand.
+
+Everything lives in `~/.local/share/fes-catalog/experimental`: `state.json`
+(what is built, what failed and why), `builds/`, `logs/<core>.log`, and clones
+of fes and fes-distribution that follow `main`. Don't clean it up: without
+`state.json` an upload refuses to drop the rows that are live. The origin keeps
+the newest three generations of this feed.
+
+```sh
+job=~/.local/share/fes-catalog/experimental/fes/scripts/powerboat/experimental-cores.sh
+$job --dry-run               # what the next pass would build
+$job --retry mister.nes      # try a core again after three failures
+journalctl --user -u fes-experimental-cores
+systemctl --user stop fes-experimental-cores.timer   # pause it
+```
+
+To install it:
+
+1. Make `~/.config/fes-catalog/experimental` with the feed's own key as
+   `signing.pem`, and `channel-key.json` with its `.sig` from
+   `fes-catalog-publish channel-key --source-id org.fes.experimental --channel experimental`.
+2. Clone fes to `~/.local/share/fes-catalog/experimental/fes` and put an
+   `OWNER` file beside the clone.
+3. Run the script once with `--dry-run`.
+4. Copy the two units from
+   [`scripts/powerboat/systemd`](../scripts/powerboat/systemd) to
+   `~/.config/systemd/user` and enable `fes-experimental-cores.timer`.
+
 ### Powerboat and chip deployment
 
 The chip build runner keeps the persistent store at
@@ -468,8 +525,10 @@ shares with PR runs, and the pool picks the kit, claims it and releases it. A
 cell that needs physical HDMI gets the kit the capture switch points at (J8G
 unless `DE25_HDMI_SWITCH` says otherwise); network-video and no-video cells
 can run on any eligible kit. `hil.video` set to `false` marks a no-video cell.
-A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, `A`,
-`B`); the pool refuses a named DE25 kit that cannot do the cell's video. A
+A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, a
+joined kit's short name or `NET` serial, `A`, `B`); the pool refuses a
+named DE25 kit that cannot do the cell's video. The live DE25 list is in
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). A
 digest-specific run directory retains the raw kit evidence and verified sealed
 package for retries.
 

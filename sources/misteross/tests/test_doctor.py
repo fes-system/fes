@@ -325,7 +325,6 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(
             [lock.path for lock in locks],
             [
-                "cores/fes-coleco/quartus.lock",
                 "cores/fes-pc286/quartus.lock",
                 "cores/fes-pc386/quartus.lock",
                 "cores/fes-pcxt/quartus.lock",

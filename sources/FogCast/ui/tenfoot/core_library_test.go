@@ -17,6 +17,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/testwait"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -506,7 +507,21 @@ func TestNDSSystemsOpensHomeInsteadOfCreatingEmptyGame(t *testing.T) {
 					installs.Add(1)
 					json.NewEncoder(w).Encode(map[string]string{"package_id": pkg})
 				case "/api/v1/core-catalog/fes.nds/setup":
-					json.NewEncoder(w).Encode(map[string]string{"source_id": "pub", "library_source_id": "library", "core_id": "fes.nds", "package_id": pkg})
+					json.NewEncoder(w).Encode(map[string]any{
+						"source_id": "pub", "library_source_id": "library", "core_id": "fes.nds", "package_id": pkg,
+						"descriptor": map[string]any{
+							"format": 2,
+							"core":   map[string]any{"id": "fes.nds", "name": "Nintendo DS", "version": "1.0"},
+							"target": map[string]any{"platform": "de25_nano", "programming_profile": protocol.NDSProfile},
+							"abi":    map[string]any{"id": protocol.ComputerABIID, "major": 1, "minor": 0},
+							"interfaces": []any{
+								map[string]any{"id": protocol.NDSLoaderInterface, "major": 1, "minor": 0, "required": true},
+								map[string]any{"id": "fes.memory.hps-ddr", "major": 1, "minor": 0, "required": true},
+								map[string]any{"id": "fes.fabric.de25-hps-window", "major": 1, "minor": 0, "required": true},
+								map[string]any{"id": "fes.capture.de25-native", "major": 1, "minor": 0, "required": false},
+							},
+						},
+					})
 				case "/api/v1/debug/ui-events":
 					w.WriteHeader(http.StatusNoContent)
 				case "/api/v1/games":

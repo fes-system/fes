@@ -128,6 +128,13 @@ class RemoteBuildTest(unittest.TestCase):
         self.assertIn("native_core.py assemble --repo https://github.com/fes-system/fes-demo --commit "
                       + "c" * 40 + " --output '{run}/assembled'\ncd {run}/assembled\n", script)
 
+    def test_a_pin_is_moved_on_the_host_before_the_build(self):
+        recipe = nightly.recipes.recipe_for("fes.pcxt-dos", board="de25-nano")
+        script = nightly.remote_build("1" * 40, recipe, Path("/store/tmp/result"), 7200,
+                                      pin=("https://github.com/fes-system/NES_MiSTer", "c" * 40))[-1]
+        self.assertIn("cores.py pin --repo https://github.com/fes-system/NES_MiSTer --commit " + "c" * 40
+                      + "\nexec python3 scripts/core_dev.py prepare", script)
+
     def test_a_distribution_is_checked_out_at_its_own_commit(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(nightly.cores, "DISTRIBUTION", Path(directory)):
@@ -187,14 +194,39 @@ class NightlyTest(unittest.TestCase):
         self.addCleanup(p.stop)
         return p.start()
 
-    def build_package(self, sha, recipe, output, log, seconds, native=None):
+    def build_package(self, sha, recipe, output, log, seconds, native=None, pin=None):
         main = self.sha
         if native:
             self.sha = native["assembled"]
         try:
-            return self.build(recipe.core_id, output, recipe.board)
+            receipt = self.build(recipe.core_id, output, recipe.board)
+            return self.bind_native(output, receipt, recipe, native) if native else receipt
         finally:
             self.sha = main
+
+    def bind_native(self, folder, receipt, recipe, native):
+        """Make a prepared package say what a family's own tree records, as core_dev does there."""
+        manifest = (f'[core]\nid = "{recipe.core_id}"\n'
+                    f'[target]\nplatform = "{recipe.board.replace("-", "_")}"\n'
+                    f'[build]\nrepository = "{native["repo"]}"\nrevision = "{native["assembled"]}"\n').encode()
+        with tarfile.open(folder / "core.fcore", "w") as stream:
+            for name, data in {"manifest.toml": manifest, "core.rbf": self.keys[recipe.core_id].encode()}.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                stream.addfile(info, io.BytesIO(data))
+        archive = (folder / "core.fcore").read_bytes()
+        receipt["archive"].update(size=len(archive), sha256=nightly.digest(archive))
+        receipt["selection"]["manifest_sha256"] = nightly.digest(manifest)
+        sidecar = nightly.encoded(dict(
+            format=1, selected_repository=native["repo"], selected_revision=native["assembled"],
+            selected_source_path="sources/misteross", original_repository=native["repo"],
+            original_revision=native["assembled"], original_source_path="sources/misteross",
+            functional_inputs_sha256="f" * 64, original_record_sha256="1" * 64, selected_record_sha256="2" * 64,
+            package_id=receipt["package_id"], core_rbf_sha256=receipt["selection"]["payload_sha256"]))
+        (folder / "selection.provenance.json").write_bytes(sidecar)
+        receipt.update(format=2, source_selection=dict(path="selection.provenance.json", sha256=nightly.digest(sidecar)))
+        (folder / "prepared.json").write_bytes(nightly.encoded(receipt))
+        return receipt
 
     def prepare(self, core, folder, board):
         self.built.append((self.sha, core))
@@ -1005,6 +1037,49 @@ class NightlyTest(unittest.TestCase):
             original = SOURCE_KEY(self.store, recipe)
             other = SOURCE_KEY(self.store, menu)
             for path in nightly.DE25_NDS_SMOKE_INPUTS:
+                (self.store / path).write_text("new")
+                self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)
+                self.assertEqual(other, SOURCE_KEY(self.store, menu), path)
+                (self.store / path).write_text("original")
+
+    def test_arcade_fixture_sources_bind_only_the_affected_cells(self):
+        menu = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
+        cores = ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey")
+        paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
+                 nightly.DE25_WATCH_PATH, nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH,
+                 *nightly.DE25_ARCADE_SMOKE_INPUTS)
+        with patch.object(nightly, "ROOT", self.store):
+            for path in paths:
+                target = self.store / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("original")
+            others = SOURCE_KEY(self.store, menu)
+            originals = {core: SOURCE_KEY(self.store, replace(menu, core_id=core)) for core in cores}
+            for path in nightly.DE25_ARCADE_SMOKE_INPUTS:
+                (self.store / path).write_text("changed")
+                for core in cores:
+                    self.assertNotEqual(originals[core], SOURCE_KEY(self.store, replace(menu, core_id=core)), path)
+                self.assertEqual(others, SOURCE_KEY(self.store, menu), path)
+                (self.store / path).write_text("original")
+
+    def test_rushnattack_fixture_sources_are_bound_to_its_kit_request(self):
+        menu = nightly.recipes.recipe_for("fes.menu", board="de25-nano")
+        recipe = replace(menu, core_id="mister.rshnatk")
+        paths = (nightly.HIL_WORKER_PATH, nightly.DE25_SMOKE_ADAPTER_PATH,
+                 nightly.DE25_WATCH_PATH, nightly.DE25_CORE_PATH, nightly.DE25_MENU_SMOKE_PATH,
+                 *nightly.DE25_RUSHN_SMOKE_INPUTS)
+        with patch.object(nightly, "ROOT", self.store):
+            for path in paths:
+                target = self.store / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("original")
+            hil = nightly.hil_requirements(recipe)
+            self.assertEqual(hil["kits"], ["DE25"])
+            self.assertEqual(set(hil["smoke_adapters"]), set(paths) - {
+                nightly.HIL_WORKER_PATH, nightly.DE25_MENU_SMOKE_PATH})
+            original = SOURCE_KEY(self.store, recipe)
+            other = SOURCE_KEY(self.store, menu)
+            for path in nightly.DE25_RUSHN_SMOKE_INPUTS:
                 (self.store / path).write_text("new")
                 self.assertNotEqual(original, SOURCE_KEY(self.store, recipe), path)
                 self.assertEqual(other, SOURCE_KEY(self.store, menu), path)

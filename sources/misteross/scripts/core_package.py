@@ -56,10 +56,11 @@ class CorePackage:
     payload_bytes: bytes
     package_id: str
     rom_map_bytes: bytes | None = None
+    appcore_bytes: bytes | None = None
 
 
 def package_identity(manifest: bytes, payload: bytes, rom_map: bytes | None = None,
-                     *, format_version: int | None = None) -> str:
+                     *, format_version: int | None = None, appcore: bytes | None = None) -> str:
     """Hash exact members using their format-specific domain."""
 
     if not isinstance(manifest, bytes) or not isinstance(payload, bytes):
@@ -67,18 +68,25 @@ def package_identity(manifest: bytes, payload: bytes, rom_map: bytes | None = No
     digest = hashlib.sha256()
     if rom_map is not None and not isinstance(rom_map, bytes):
         raise TypeError("rom map must be bytes")
+    if appcore is not None and not isinstance(appcore, bytes):
+        raise TypeError("appcore must be bytes")
     if format_version is None:
-        format_version = 2 if rom_map is None else 3
-    if format_version not in (2, 3, 4, 6) or (format_version in (2, 6)) != (rom_map is None):
+        format_version = 6 if appcore is not None else 2 if rom_map is None else 3
+    if format_version not in (2, 3, 4, 6):
+        raise PackageError("identity members do not match format")
+    if (format_version in (3, 4)) != (rom_map is not None):
+        raise PackageError("identity members do not match format")
+    if appcore is not None and format_version != 6:
         raise PackageError("identity members do not match format")
     digest.update(f"FES-CORE-PACKAGE-{format_version}\n".encode())
     digest.update(struct.pack("<Q", len(manifest)))
     digest.update(manifest)
     digest.update(struct.pack("<Q", len(payload)))
     digest.update(payload)
-    if rom_map is not None:
-        digest.update(struct.pack("<Q", len(rom_map)))
-        digest.update(rom_map)
+    extra = appcore if appcore is not None else rom_map
+    if extra is not None:
+        digest.update(struct.pack("<Q", len(extra)))
+        digest.update(extra)
     return digest.hexdigest()
 
 
@@ -148,7 +156,7 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
         fields,
         {"format", "core", "target", "payload", "abi", "interfaces", "build"} |
         ({"rom"} if format_version == 3 else {"roms", "rom_map"} if format_version == 4 else set()),
-        {"source", "media", "firmware"} if format_version == 6 else {"source"},
+        {"source", "media", "firmware", "cpu"} if format_version == 6 else {"source"},
         "manifest",
     )
     if format_version == 6:
@@ -177,6 +185,9 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
     nano = format_version in (2, 3, 6) and target["platform"] == "de25_nano" and target["device"] == "A5EB013BB23BE4SCS"
     if not cyclone_v and not nano:
         raise PackageError("unsupported core package target")
+    if format_version == 6 and "cpu" in root:
+        validate_cpu(root["cpu"], target["platform"], target["device"], PackageError,
+                     interfaces=root.get("interfaces", []))
 
     payload_fields = _exact_dict(root["payload"], {"file", "size", "sha256"}, set(), "payload")
     if payload_fields["file"] != "core.rbf":
@@ -487,7 +498,7 @@ def _read_fd(fd: int, size: int, maximum: int, field: str) -> bytes:
     return b"".join(chunks)
 
 
-def _read_directory(path: Path) -> tuple[bytes, bytes, bytes | None]:
+def _read_directory(path: Path) -> tuple[bytes, bytes, bytes | None, bytes | None]:
     flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         directory_fd = os.open(path, flags)
@@ -495,12 +506,18 @@ def _read_directory(path: Path) -> tuple[bytes, bytes, bytes | None]:
         raise PackageError(f"cannot open package directory: {path}") from exc
     try:
         names = set(os.listdir(directory_fd))
-        if names not in ({"manifest.toml", "core.rbf"}, {"manifest.toml", "core.rbf", "rom-map.json"}):
+        if names not in (
+            {"manifest.toml", "core.rbf"},
+            {"manifest.toml", "core.rbf", "rom-map.json"},
+            {"manifest.toml", "core.rbf", "appcore.elf"},
+        ):
             raise PackageError("package directory has unexpected members")
         values: list[bytes] = []
         members = [("manifest.toml", MAX_MANIFEST_SIZE), ("core.rbf", MAX_PAYLOAD_SIZE)]
         if "rom-map.json" in names:
             members.append(("rom-map.json", MAX_ROM_MAP_SIZE))
+        elif "appcore.elf" in names:
+            members.append(("appcore.elf", MAX_APPCORE_ELF_BYTES))
         for name, maximum in members:
             try:
                 fd = os.open(
@@ -519,7 +536,12 @@ def _read_directory(path: Path) -> tuple[bytes, bytes, bytes | None]:
                 os.close(fd)
         if set(os.listdir(directory_fd)) != names:
             raise PackageError("package directory changed while reading")
-        return values[0], values[1], values[2] if len(values) == 3 else None
+        return (
+            values[0],
+            values[1],
+            values[2] if "rom-map.json" in names else None,
+            values[2] if "appcore.elf" in names else None,
+        )
     finally:
         os.close(directory_fd)
 
@@ -545,7 +567,7 @@ def _ustar_header(name: str, size: int) -> bytes:
     return info.tobuf(format=tarfile.USTAR_FORMAT, encoding="ascii", errors="strict")
 
 
-def _read_archive(path: Path) -> tuple[bytes, bytes, bytes | None]:
+def _read_archive(path: Path) -> tuple[bytes, bytes, bytes | None, bytes | None]:
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
@@ -562,6 +584,8 @@ def _read_archive(path: Path) -> tuple[bytes, bytes, bytes | None]:
     offset = 0
     values: list[bytes] = []
     members = [("manifest.toml", MAX_MANIFEST_SIZE), ("core.rbf", MAX_PAYLOAD_SIZE)]
+    has_appcore = False
+    fields = None
     for name, maximum in members:
         if offset + 512 > len(data):
             raise PackageError(f"archive is missing the {name} header")
@@ -583,15 +607,20 @@ def _read_archive(path: Path) -> tuple[bytes, bytes, bytes | None]:
             fields = _decode_manifest(values[0], None)
             if fields["format"] in (3, 4):
                 members.append(("rom-map.json", MAX_ROM_MAP_SIZE))
+            elif fields["format"] == 6 and "binary" in fields.get("cpu", {}):
+                members.append((APPCORE_ELF_FILE, MAX_APPCORE_ELF_BYTES))
+                has_appcore = True
             elif len(data) > MAX_ARCHIVE_SIZE:
                 raise PackageError("format-2 archive exceeds 33 MiB")
     if data[offset:] != b"\0" * 1024:
         raise PackageError("archive must end with exactly two zero blocks")
-    return values[0], values[1], values[2] if len(values) == 3 else None
+    rom_map = values[2] if fields is not None and fields["format"] in (3, 4) else None
+    appcore = values[2] if has_appcore else None
+    return values[0], values[1], rom_map, appcore
 
 
 def read_package(path: Path) -> CorePackage:
-    """Read and validate an exact format-2/3/4 directory or restricted .fcore archive."""
+    """Read and validate an exact format-2/3/4/6 directory or restricted .fcore archive."""
 
     path = Path(path)
     try:
@@ -601,9 +630,9 @@ def read_package(path: Path) -> CorePackage:
     if stat.S_ISLNK(metadata.st_mode):
         raise PackageError("package path must not be a symlink")
     if stat.S_ISDIR(metadata.st_mode):
-        manifest, payload, rom_map = _read_directory(path)
+        manifest, payload, rom_map, appcore = _read_directory(path)
     elif stat.S_ISREG(metadata.st_mode):
-        manifest, payload, rom_map = _read_archive(path)
+        manifest, payload, rom_map, appcore = _read_archive(path)
     else:
         raise PackageError("package path must be a directory or regular archive")
     fields = _decode_manifest(manifest, payload)
@@ -611,8 +640,19 @@ def read_package(path: Path) -> CorePackage:
         raise PackageError("package members do not match declared format")
     if rom_map is not None:
         validate_rom_map(rom_map, fields)
-    return CorePackage(manifest, fields, payload,
-                       package_identity(manifest, payload, rom_map, format_version=fields["format"]), rom_map)
+    wants_appcore = fields["format"] == 6 and "binary" in fields.get("cpu", {})
+    if wants_appcore != (appcore is not None):
+        raise PackageError("appcore.elf member does not match [cpu.binary]")
+    if appcore is not None:
+        validate_appcore_member(fields, appcore, PackageError)
+    return CorePackage(
+        manifest,
+        fields,
+        payload,
+        package_identity(manifest, payload, rom_map, format_version=fields["format"], appcore=appcore),
+        rom_map,
+        appcore,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -646,7 +686,7 @@ MAX_FIRMWARE_CANDIDATE_LEN = 128
 
 VALID_MEDIA_KINDS = frozenset({"cartridge", "disk", "floppy", "hard_disk", "disc", "cassette", "romset"})
 VALID_MEDIA_TRANSPORTS = frozenset({"rom-load", "removable", "block", "mister-ioctl", "mister-sd"})
-VALID_FIRMWARE_DELIVERIES = frozenset({"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack"})
+VALID_FIRMWARE_DELIVERIES = frozenset({"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack", "mister-snes-chip", "mister-snes-chip-optional"})
 
 _F6_IDENT_RE = re.compile(r"[a-z][a-z0-9_.-]{0,95}\Z")
 _EXT_RE = re.compile(r"\.[a-z0-9]{1,15}\Z")
@@ -849,7 +889,604 @@ def encode_format6_tables(root: dict, toml_string) -> list[str]:
                 if fobj.get("candidates"):
                     lines.append("candidates = [" + ", ".join(toml_string(c) for c in fobj["candidates"]) + "]")
                 lines.append("sizes = [" + ", ".join(str(sz) for sz in fobj["sizes"]) + "]")
+    if "cpu" in root:
+        cpu = root["cpu"]
+        lines.extend(["", "[cpu]", f"abi = {toml_string(cpu['abi'])}"])
+        slots = cpu.get("slots")
+        if slots:
+            for name in ("perf1", "perf0", "eff0"):
+                if name not in slots:
+                    continue
+                slot = slots[name]
+                lines.extend(["", f"[cpu.slots.{name}]", f"mode = {toml_string(slot['mode'])}"])
+                if slot["mode"] == "exclusive":
+                    lines.append(f"routine = {toml_string(slot['routine'])}")
+                    if slot.get("scanout_role"):
+                        lines.append(f"scanout_role = {toml_string(slot['scanout_role'])}")
+                elif slot["mode"] == "pipeline":
+                    lines.append("routines = [" + ", ".join(toml_string(r) for r in slot["routines"]) + "]")
+                    if "max_step_us" in slot:
+                        lines.append(f"max_step_us = {slot['max_step_us']}")
+        if "binary" in cpu:
+            b = cpu["binary"]
+            lines.extend([
+                "",
+                "[cpu.binary]",
+                f"file = {toml_string(b['file'])}",
+                f"size = {b['size']}",
+                f"sha256 = {toml_string(b['sha256'])}",
+                f"scratch_bytes = {b['scratch_bytes']}",
+                f"shared_bytes = {b['shared_bytes']}",
+            ])
+            if b.get("jit_bytes", 0) > 0:
+                lines.append(f"jit_bytes = {b['jit_bytes']}")
+            if b.get("jit_exec_slots"):
+                lines.append("jit_exec_slots = [" + ", ".join(toml_string(s) for s in b["jit_exec_slots"]) + "]")
+        if "fpga_coupling" in cpu:
+            fc = cpu["fpga_coupling"]
+            lines.extend(["", "[cpu.fpga_coupling]"])
+            if fc.get("mmio_aperture"):
+                lines.append(f"mmio_aperture = {toml_string(fc['mmio_aperture'])}")
+            if fc.get("burst_window"):
+                lines.append("burst_window = true")
+            if fc.get("coherent_bytes", 0) > 0:
+                lines.append(f"coherent_bytes = {fc['coherent_bytes']}")
+            if "hps_window_slice" in fc:
+                ws = fc["hps_window_slice"]
+                lines.extend([
+                    "",
+                    "[cpu.fpga_coupling.hps_window_slice]",
+                    f"offset = {ws['offset']}",
+                    f"bytes = {ws['bytes']}",
+                ])
+            for irq in fc.get("fpga_irqs", []):
+                lines.extend([
+                    "",
+                    "[[cpu.fpga_coupling.fpga_irqs]]",
+                    f"line = {irq['line']}",
+                    f"target = {toml_string(irq['target'])}",
+                    f"trigger = {toml_string(irq['trigger'])}",
+                    f"mode = {toml_string(irq['mode'])}",
+                ])
     return lines
+
+
+APP_CORE_ABI = "fes.appcore.v1"
+APPCORE_ELF_FILE = "appcore.elf"
+APPCORE_ABI_VERSION = 1
+MAX_APPCORE_ELF_BYTES = 4 << 20
+MAX_APPCORE_IMAGE_BYTES = 8 << 20
+MAX_SCRATCH_BYTES = 8 << 20
+MAX_SHARED_BYTES = 4 << 20
+MAX_JIT_BYTES = 16 << 20
+MAX_COMBINED_ARENA_BYTES = 16 << 20
+MIN_COHERENT_BYTES = 256 << 10
+MAX_COHERENT_BYTES = 2 << 20
+MIN_HPS_WINDOW_OFFSET = 0x0200_0000
+MAX_HPS_WINDOW_END = 0x1000_0000
+MAX_FPGA_IRQS = 8
+PAGE_SIZE = 4096
+VALID_CPU_SLOT_NAMES = ("perf1", "perf0", "eff0")
+VALID_CPU_SLOT_MODES = {"off", "exclusive", "pipeline"}
+ROUTINE_HDMI_SCANOUT = "fes.routine.hdmi_scanout"
+ROUTINE_HDMI_HELPER = "fes.routine.hdmi_helper"
+ROUTINE_USB_INPUT = "fes.routine.usb_input"
+ROUTINE_AUDIO_FIFO = "fes.routine.audio_fifo"
+VALID_BUILTIN_ROUTINES = {
+    ROUTINE_HDMI_SCANOUT,
+    ROUTINE_HDMI_HELPER,
+    ROUTINE_USB_INPUT,
+    ROUTINE_AUDIO_FIFO,
+    "fes.routine.ata_paged",
+    "fes.routine.atapi_cd",
+}
+_CUSTOM_ROUTINE_RE = re.compile(r"custom:([a-z_][a-z0-9_]{0,63})\Z")
+_EXPORT_NAME_RE = re.compile(r"[a-z_][a-z0-9_]{0,63}\Z")
+MAX_PIPELINE_ROUTINES = 8
+MIN_PIPELINE_STEP_US = 10
+MAX_PIPELINE_STEP_US = 2000
+
+
+def _is_custom_routine(routine: str) -> bool:
+    return isinstance(routine, str) and _CUSTOM_ROUTINE_RE.fullmatch(routine) is not None
+
+
+def _is_allowed_routine(routine: str) -> bool:
+    return isinstance(routine, str) and (routine in VALID_BUILTIN_ROUTINES or _is_custom_routine(routine))
+
+
+def _slot_has_routine(slot: dict, routine: str) -> bool:
+    if slot["mode"] == "exclusive":
+        return slot["routine"] == routine
+    if slot["mode"] == "pipeline":
+        return routine in slot["routines"]
+    return False
+
+
+def _is_pow2(val: int) -> bool:
+    return val > 0 and (val & (val - 1)) == 0
+
+
+def validate_cpu(value: object, platform: str, device: str, err_cls=ValueError, *, interfaces=None) -> dict:
+    if platform != "de25_nano" or device != "A5EB013BB23BE4SCS":
+        raise err_cls("cpu declaration requires de25_nano target")
+    cpu = _f6_exact_keys(value, {"abi"}, {"slots", "binary", "fpga_coupling"}, "cpu", err_cls)
+    if cpu["abi"] != APP_CORE_ABI:
+        raise err_cls(f"unsupported cpu.abi {cpu['abi']!r}")
+    declared: dict[str, dict] = {}
+    if "slots" in cpu:
+        slots = _f6_exact_keys(cpu["slots"], set(), set(VALID_CPU_SLOT_NAMES), "cpu.slots", err_cls)
+        if not slots:
+            raise err_cls("cpu.slots must declare at least one slot")
+        for name in VALID_CPU_SLOT_NAMES:
+            if name not in slots:
+                continue
+            field = f"cpu.slots.{name}"
+            slot = _f6_exact_keys(
+                slots[name], {"mode"}, {"routine", "routines", "max_step_us", "scanout_role"}, field, err_cls
+            )
+            mode = slot["mode"]
+            if not isinstance(mode, str) or mode not in VALID_CPU_SLOT_MODES:
+                raise err_cls(f"invalid {field}.mode")
+            if "scanout_role" in slot:
+                if name != "perf1":
+                    raise err_cls(f"{field}.scanout_role is allowed only on perf1")
+                if slot["scanout_role"] not in ("", "presenter"):
+                    raise err_cls(f"invalid {field}.scanout_role")
+                if slot["scanout_role"] == "presenter" and (
+                    mode != "exclusive" or not _is_custom_routine(slot.get("routine", ""))
+                ):
+                    raise err_cls(f"{field}.scanout_role presenter requires exclusive custom: routine")
+            if mode == "off":
+                for forbidden in ("routine", "routines", "max_step_us", "scanout_role"):
+                    if forbidden in slot:
+                        raise err_cls(f"{field} mode off cannot specify {forbidden}")
+            elif mode == "exclusive":
+                if "routine" not in slot or not _is_allowed_routine(slot["routine"]):
+                    raise err_cls(f"invalid {field}.routine")
+                for forbidden in ("routines", "max_step_us"):
+                    if forbidden in slot:
+                        raise err_cls(f"{field} mode exclusive cannot specify {forbidden}")
+            elif mode == "pipeline":
+                for forbidden in ("routine", "scanout_role"):
+                    if forbidden in slot:
+                        raise err_cls(f"{field} mode pipeline cannot specify {forbidden}")
+                routines = slot.get("routines")
+                if not isinstance(routines, list) or not 1 <= len(routines) <= MAX_PIPELINE_ROUTINES:
+                    raise err_cls(f"{field}.routines must contain 1 through {MAX_PIPELINE_ROUTINES} entries")
+                seen: set[str] = set()
+                for r in routines:
+                    if not _is_allowed_routine(r):
+                        raise err_cls(f"invalid {field}.routines entry {r!r}")
+                    if r == ROUTINE_HDMI_HELPER:
+                        raise err_cls(f"{field}.routines cannot include {ROUTINE_HDMI_HELPER}")
+                    if r in seen:
+                        raise err_cls(f"duplicate {field}.routines entry {r!r}")
+                    seen.add(r)
+                if "max_step_us" in slot:
+                    _check_int(slot["max_step_us"], f"{field}.max_step_us", MIN_PIPELINE_STEP_US, MAX_PIPELINE_STEP_US, err_cls)
+            declared[name] = slot
+
+    perf1 = declared.get("perf1", {"mode": "exclusive", "routine": ROUTINE_HDMI_SCANOUT})
+    eff0 = declared.get("eff0", {"mode": "pipeline", "routines": [ROUTINE_USB_INPUT, ROUTINE_AUDIO_FIFO]})
+    if "perf0" in declared:
+        perf0 = declared["perf0"]
+    elif _slot_has_routine(perf1, ROUTINE_HDMI_SCANOUT) or _slot_has_routine(eff0, ROUTINE_HDMI_SCANOUT):
+        perf0 = {"mode": "exclusive", "routine": ROUTINE_HDMI_HELPER}
+    else:
+        perf0 = {"mode": "off"}
+
+    seen_global: dict[str, str] = {}
+    has_scanout = False
+    has_helper = False
+    uses_custom = False
+    slot_map = {"perf1": perf1, "perf0": perf0, "eff0": eff0}
+    for name, slot in slot_map.items():
+        rlist = [slot["routine"]] if slot["mode"] == "exclusive" else slot.get("routines", [])
+        for r in rlist:
+            if r in seen_global:
+                raise err_cls(f"routine {r} assigned to both {seen_global[r]} and {name}")
+            seen_global[r] = name
+            if r == ROUTINE_HDMI_SCANOUT:
+                has_scanout = True
+            if r == ROUTINE_HDMI_HELPER:
+                has_helper = True
+            if _is_custom_routine(r):
+                uses_custom = True
+    if has_helper and not has_scanout:
+        raise err_cls(f"{ROUTINE_HDMI_HELPER} requires {ROUTINE_HDMI_SCANOUT} on another slot")
+    if perf1.get("scanout_role") == "presenter" and (has_scanout or has_helper):
+        raise err_cls(
+            f"perf1 scanout_role presenter cannot be combined with {ROUTINE_HDMI_SCANOUT} or {ROUTINE_HDMI_HELPER}"
+        )
+
+    if uses_custom and "binary" not in cpu:
+        raise err_cls("cpu.binary is required when any slot uses a custom: routine")
+    if not uses_custom and "binary" in cpu:
+        raise err_cls("cpu.binary is forbidden when no slot uses a custom: routine")
+    if "binary" in cpu:
+        b = _f6_exact_keys(
+            cpu["binary"],
+            {"file", "size", "sha256", "scratch_bytes", "shared_bytes"},
+            {"jit_bytes", "jit_exec_slots"},
+            "cpu.binary",
+            err_cls,
+        )
+        if b["file"] != APPCORE_ELF_FILE:
+            raise err_cls(f"cpu.binary.file must be {APPCORE_ELF_FILE}")
+        _check_int(b["size"], "cpu.binary.size", 1, MAX_APPCORE_ELF_BYTES, err_cls)
+        if not isinstance(b["sha256"], str) or HEX64_RE.fullmatch(b["sha256"]) is None:
+            raise err_cls("invalid cpu.binary.sha256")
+        scratch = _check_int(b["scratch_bytes"], "cpu.binary.scratch_bytes", 0, MAX_SCRATCH_BYTES, err_cls)
+        shared = _check_int(b["shared_bytes"], "cpu.binary.shared_bytes", 0, MAX_SHARED_BYTES, err_cls)
+        jit = _check_int(b.get("jit_bytes", 0), "cpu.binary.jit_bytes", 0, MAX_JIT_BYTES, err_cls)
+        if scratch % PAGE_SIZE or shared % PAGE_SIZE or jit % PAGE_SIZE:
+            raise err_cls("cpu.binary arena sizes must be 4096-byte aligned")
+        if scratch + shared + jit > MAX_COMBINED_ARENA_BYTES:
+            raise err_cls(f"cpu.binary combined arenas exceed {MAX_COMBINED_ARENA_BYTES}")
+        if jit > 0:
+            exec_slots = b.get("jit_exec_slots")
+            if not isinstance(exec_slots, list) or not exec_slots:
+                raise err_cls("cpu.binary.jit_exec_slots is required when jit_bytes > 0")
+            seen_exec: set[str] = set()
+            for es in exec_slots:
+                if not isinstance(es, str) or es not in VALID_CPU_SLOT_NAMES:
+                    raise err_cls(f"invalid cpu.binary.jit_exec_slots entry {es!r}")
+                if es in seen_exec:
+                    raise err_cls(f"duplicate cpu.binary.jit_exec_slots entry {es!r}")
+                target_slot = slot_map[es]
+                target_routines = (
+                    [target_slot["routine"]]
+                    if target_slot["mode"] == "exclusive"
+                    else target_slot.get("routines", [])
+                )
+                if not any(_is_custom_routine(r) for r in target_routines):
+                    raise err_cls(f"cpu.binary.jit_exec_slots entry {es!r} must run a custom: routine")
+                seen_exec.add(es)
+        elif "jit_exec_slots" in b and b["jit_exec_slots"]:
+            raise err_cls("cpu.binary.jit_exec_slots is forbidden when jit_bytes == 0")
+
+    if "fpga_coupling" in cpu:
+        fc = _f6_exact_keys(
+            cpu["fpga_coupling"],
+            set(),
+            {"mmio_aperture", "burst_window", "hps_window_slice", "coherent_bytes", "fpga_irqs"},
+            "cpu.fpga_coupling",
+            err_cls,
+        )
+        if "mmio_aperture" in fc and fc["mmio_aperture"] not in ("", "core-64k"):
+            raise err_cls("invalid cpu.fpga_coupling.mmio_aperture")
+        if "burst_window" in fc and type(fc["burst_window"]) is not bool:
+            raise err_cls("cpu.fpga_coupling.burst_window must be a boolean")
+        if "hps_window_slice" in fc:
+            ws = _f6_exact_keys(fc["hps_window_slice"], {"offset", "bytes"}, set(), "cpu.fpga_coupling.hps_window_slice", err_cls)
+            off = _check_int(ws["offset"], "cpu.fpga_coupling.hps_window_slice.offset", MIN_HPS_WINDOW_OFFSET, MAX_HPS_WINDOW_END - PAGE_SIZE, err_cls)
+            sz = _check_int(ws["bytes"], "cpu.fpga_coupling.hps_window_slice.bytes", PAGE_SIZE, MAX_HPS_WINDOW_END, err_cls)
+            if off % PAGE_SIZE or sz % PAGE_SIZE or off + sz > MAX_HPS_WINDOW_END:
+                raise err_cls("invalid cpu.fpga_coupling.hps_window_slice alignment or bounds")
+            has_iface = any(
+                isinstance(i, dict) and i.get("id") == "fes.fabric.de25-hps-window" and i.get("major") == 1
+                for i in (interfaces or [])
+            )
+            if not has_iface:
+                raise err_cls("cpu.fpga_coupling.hps_window_slice requires fes.fabric.de25-hps-window 1.x")
+        if "coherent_bytes" in fc:
+            cb = _check_int(fc["coherent_bytes"], "cpu.fpga_coupling.coherent_bytes", 0, MAX_COHERENT_BYTES, err_cls)
+            if cb != 0 and (cb < MIN_COHERENT_BYTES or not _is_pow2(cb)):
+                raise err_cls("cpu.fpga_coupling.coherent_bytes must be 0 or power-of-two in 256KiB..2MiB")
+            if cb != 0:
+                if "binary" not in cpu:
+                    raise err_cls("cpu.fpga_coupling.coherent_bytes requires a custom: routine and cpu.binary")
+                has_coh_iface = any(
+                    isinstance(i, dict) and i.get("id") == "fes.fabric.de25-coherent-arena" and i.get("major") == 1
+                    for i in (interfaces or [])
+                )
+                if not has_coh_iface:
+                    raise err_cls("cpu.fpga_coupling.coherent_bytes requires fes.fabric.de25-coherent-arena 1.x")
+        if "fpga_irqs" in fc:
+            irqs = fc["fpga_irqs"]
+            if not isinstance(irqs, list) or len(irqs) > MAX_FPGA_IRQS:
+                raise err_cls(f"cpu.fpga_coupling.fpga_irqs must contain 0 through {MAX_FPGA_IRQS} entries")
+            seen_lines: set[int] = set()
+            for idx, item in enumerate(irqs):
+                irq = _f6_exact_keys(item, {"line", "target", "trigger", "mode"}, set(), f"cpu.fpga_coupling.fpga_irqs[{idx}]", err_cls)
+                line = _check_int(irq["line"], f"fpga_irqs[{idx}].line", 0, 63, err_cls)
+                if line in seen_lines:
+                    raise err_cls(f"duplicate fpga_irqs line {line}")
+                seen_lines.add(line)
+                target = irq["target"]
+                if target not in slot_map:
+                    raise err_cls(f"invalid fpga_irqs[{idx}].target")
+                if slot_map[target]["mode"] == "off":
+                    raise err_cls(f"fpga_irqs[{idx}] targets off slot {target}")
+                if irq["trigger"] not in ("edge", "level"):
+                    raise err_cls(f"invalid fpga_irqs[{idx}].trigger")
+                if irq["mode"] not in ("wfi", "vector"):
+                    raise err_cls(f"invalid fpga_irqs[{idx}].mode")
+    return cpu
+
+
+def _find_seg(segments: list[tuple[int, int, int, int, int]], vaddr: int, size: int):
+    end = vaddr + size
+    if end < vaddr:
+        return None
+    for seg in segments:
+        if vaddr >= seg[1] and end <= seg[1] + seg[3]:
+            return seg
+    return None
+
+
+def _vaddr_to_off(segments: list[tuple[int, int, int, int, int]], vaddr: int, size: int):
+    end = vaddr + size
+    if end < vaddr:
+        return None
+    for off, va, filesz, _memsz, _flags in segments:
+        if vaddr >= va and end <= va + filesz:
+            return off + (vaddr - va)
+    return None
+
+
+def validate_appcore_elf(data: bytes, err_cls=ValueError) -> dict[str, dict[str, int]]:
+    """Validate all 7 ADR 0020 §6 admission rules on appcore.elf."""
+    if len(data) < 64 or len(data) > MAX_APPCORE_ELF_BYTES:
+        raise err_cls("appcore.elf size out of bounds")
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        raise err_cls("appcore.elf must be ELF64 little-endian")
+    e_type, e_machine = struct.unpack_from("<HH", data, 16)
+    if e_machine != 183 or e_type != 3:
+        raise err_cls("appcore.elf must be EM_AARCH64 ET_DYN")
+    e_phoff, e_shoff = struct.unpack_from("<QQ", data, 32)
+    e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHHHH", data, 54)
+    if e_phnum == 0 or e_phentsize < 56 or e_phoff + e_phnum * e_phentsize > len(data):
+        raise err_cls("appcore.elf invalid program headers")
+    segments: list[tuple[int, int, int, int, int]] = []
+    dyn_seg = None
+    for i in range(e_phnum):
+        p_type, p_flags, p_offset, p_vaddr, _p_paddr, p_filesz, p_memsz = struct.unpack_from(
+            "<IIQQQQQ", data, e_phoff + i * e_phentsize
+        )
+        if p_type == 3:
+            raise err_cls("appcore.elf PT_INTERP is forbidden")
+        if p_type == 1:
+            if (p_flags & 3) == 3:
+                raise err_cls("appcore.elf PT_LOAD violates W^X")
+            if p_filesz > p_memsz or p_offset + p_filesz > len(data):
+                raise err_cls("appcore.elf PT_LOAD out of bounds")
+            if p_memsz > 0:
+                segments.append((p_offset, p_vaddr, p_filesz, p_memsz, p_flags))
+        elif p_type == 2:
+            if p_offset + p_filesz > len(data):
+                raise err_cls("appcore.elf PT_DYNAMIC out of bounds")
+            dyn_seg = (p_offset, p_filesz)
+    if not segments:
+        raise err_cls("appcore.elf has no PT_LOAD segments")
+    segments.sort(key=lambda s: s[1])
+    min_va = segments[0][1]
+    if min_va % PAGE_SIZE:
+        raise err_cls("appcore.elf lowest PT_LOAD not page aligned")
+    max_va = 0
+    page_perms: dict[int, int] = {}
+    for idx, (_off, va, _fs, ms, fl) in enumerate(segments):
+        if idx > 0 and va < segments[idx - 1][1] + segments[idx - 1][3]:
+            raise err_cls("appcore.elf overlapping PT_LOAD segments")
+        max_va = max(max_va, va + ms)
+        perm = 1 if (fl & 1) else (2 if (fl & 2) else 4)
+        for p in range(va & ~(PAGE_SIZE - 1), (va + ms + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1), PAGE_SIZE):
+            if p in page_perms and page_perms[p] != perm:
+                raise err_cls("appcore.elf conflicting page permissions")
+            page_perms[p] = perm
+    if max_va - min_va > MAX_APPCORE_IMAGE_BYTES:
+        raise err_cls("appcore.elf virtual span exceeds limit")
+
+    sections = []
+    if e_shnum > 0:
+        if e_shentsize < 64 or e_shoff + e_shnum * e_shentsize > len(data) or e_shstrndx >= e_shnum:
+            raise err_cls("appcore.elf invalid section headers")
+        str_off, str_sz = struct.unpack_from("<QQ", data, e_shoff + e_shstrndx * e_shentsize + 24)
+        if str_off + str_sz > len(data):
+            raise err_cls("appcore.elf shstrtab out of bounds")
+        shstr = data[str_off : str_off + str_sz]
+        for i in range(e_shnum):
+            base = e_shoff + i * e_shentsize
+            name_off, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link, sh_info, sh_align, sh_entsize = struct.unpack_from(
+                "<IIQQQQIIQQ", data, base
+            )
+            if sh_type != 8 and sh_offset + sh_size > len(data):
+                raise err_cls("appcore.elf section out of bounds")
+            end = shstr.find(b"\0", name_off)
+            sname = shstr[name_off:end].decode("ascii", "replace") if name_off < len(shstr) and end >= 0 else ""
+            sections.append((sname, sh_type, sh_addr, sh_offset, sh_size, sh_entsize))
+
+    relocs: dict[int, int] = {}
+
+    def add_rela(r_off: int, r_info: int, r_addend: int) -> None:
+        r_type = r_info & 0xFFFFFFFF
+        if r_type == 0:
+            return
+        if r_type != 1027:
+            raise err_cls("appcore.elf forbidden relocation type")
+        if r_off % 8:
+            raise err_cls("appcore.elf unaligned relocation")
+        seg = _find_seg(segments, r_off, 8)
+        if seg is None or (seg[4] & 2) == 0 or (seg[4] & 1) != 0:
+            raise err_cls("appcore.elf relocation outside writable non-exec PT_LOAD")
+        if r_addend < min_va or r_addend >= max_va:
+            raise err_cls("appcore.elf relocation addend out of image bounds")
+        relocs.setdefault(r_off, r_addend)
+
+    dyn_rela = (0, 0, 0)
+    if dyn_seg is not None:
+        d_off, d_sz = dyn_seg
+        if d_sz % 16:
+            raise err_cls("appcore.elf malformed PT_DYNAMIC")
+        ra, rs, re_sz = 0, 0, 0
+        for pos in range(d_off, d_off + d_sz, 16):
+            tag, val = struct.unpack_from("<qQ", data, pos)
+            if tag == 0:
+                break
+            if tag == 1:
+                raise err_cls("appcore.elf DT_NEEDED is forbidden")
+            if tag == 22 or (tag == 30 and (val & 4)):
+                raise err_cls("appcore.elf textrel is forbidden")
+            if tag == 7:
+                ra = val
+            elif tag == 8:
+                rs = val
+            elif tag == 9:
+                re_sz = val
+        dyn_rela = (ra, rs, re_sz)
+    if dyn_rela[1] > 0:
+        if dyn_rela[2] != 24 or dyn_rela[1] % 24:
+            raise err_cls("appcore.elf malformed DT_RELA")
+        foff = _vaddr_to_off(segments, dyn_rela[0], dyn_rela[1])
+        if foff is None:
+            raise err_cls("appcore.elf DT_RELA out of PT_LOAD")
+        for pos in range(foff, foff + dyn_rela[1], 24):
+            ro, ri, rad = struct.unpack_from("<QQq", data, pos)
+            add_rela(ro, ri, rad)
+
+    export_sec = None
+    for sname, sh_type, sh_addr, sh_offset, sh_size, sh_entsize in sections:
+        if sh_type == 9:
+            raise err_cls("appcore.elf SHT_REL is forbidden")
+        if sh_type == 4 and sh_size > 0:
+            ent = sh_entsize or 24
+            if ent != 24 or sh_size % 24:
+                raise err_cls("appcore.elf malformed SHT_RELA")
+            for pos in range(sh_offset, sh_offset + sh_size, 24):
+                ro, ri, rad = struct.unpack_from("<QQq", data, pos)
+                add_rela(ro, ri, rad)
+        elif sh_type in (2, 11):
+            ent = sh_entsize or 24
+            if ent != 24 or sh_size % 24:
+                raise err_cls("appcore.elf malformed symtab")
+            for pos in range(sh_offset + 24, sh_offset + sh_size, 24):
+                shndx = struct.unpack_from("<H", data, pos + 6)[0]
+                if shndx == 0:
+                    raise err_cls("appcore.elf undefined external symbol")
+        if sname == ".fes_appcore_exports":
+            if export_sec is not None:
+                raise err_cls("appcore.elf duplicate .fes_appcore_exports")
+            export_sec = (sh_addr, sh_size)
+    if export_sec is None or export_sec[1] == 0 or export_sec[1] % 16 or export_sec[1] // 16 > 64:
+        raise err_cls("appcore.elf missing or invalid .fes_appcore_exports")
+    if _vaddr_to_off(segments, export_sec[0], export_sec[1]) is None:
+        raise err_cls("appcore.elf .fes_appcore_exports not backed by PT_LOAD")
+
+    def resolve_ptr(va: int) -> int:
+        if va in relocs:
+            return relocs[va]
+        foff = _vaddr_to_off(segments, va, 8)
+        if foff is None:
+            raise err_cls("appcore.elf pointer field out of bounds")
+        return struct.unpack_from("<Q", data, foff)[0]
+
+    exports: dict[str, dict[str, int]] = {}
+    for i in range(export_sec[1] // 16):
+        ea = export_sec[0] + i * 16
+        name_ptr = resolve_ptr(ea)
+        vt_ptr = resolve_ptr(ea + 8)
+        seg = _find_seg(segments, name_ptr, 1)
+        if seg is None:
+            raise err_cls("appcore.elf export name out of bounds")
+        noff = seg[0] + (name_ptr - seg[1])
+        nend = data.find(b"\0", noff, min(seg[0] + seg[2], noff + 65))
+        if nend < 0:
+            raise err_cls("appcore.elf export name unterminated")
+        name = data[noff:nend].decode("ascii", "strict")
+        if _EXPORT_NAME_RE.fullmatch(name) is None or name in exports:
+            raise err_cls(f"appcore.elf invalid or duplicate export {name!r}")
+        voff = _vaddr_to_off(segments, vt_ptr, 48)
+        if voff is None:
+            raise err_cls("appcore.elf export vtable out of bounds")
+        abi_ver, flags = struct.unpack_from("<II", data, voff)
+        if abi_ver != APPCORE_ABI_VERSION:
+            raise err_cls("appcore.elf unsupported export abi_version")
+        fns = {}
+        for idx, label in enumerate(("init", "run", "step", "quiesce", "on_irq")):
+            fn = resolve_ptr(vt_ptr + 8 + idx * 8)
+            if fn != 0:
+                if fn % 4:
+                    raise err_cls("appcore.elf unaligned routine pointer")
+                fseg = _find_seg(segments, fn, 4)
+                if fseg is None or (fseg[4] & 1) == 0:
+                    raise err_cls("appcore.elf routine pointer outside executable PT_LOAD")
+            fns[label] = fn
+        fns["flags"] = flags
+        exports[name] = fns
+    return exports
+
+
+def validate_appcore_member(fields: dict, elf_bytes: bytes, err_cls=ValueError) -> dict[str, dict[str, int]]:
+    b = fields["cpu"]["binary"]
+    if len(elf_bytes) != b["size"] or hashlib.sha256(elf_bytes).hexdigest() != b["sha256"]:
+        raise err_cls("appcore.elf size or digest does not match manifest")
+    exports = validate_appcore_elf(elf_bytes, err_cls)
+    slots_decl = fields["cpu"].get("slots", {})
+    perf1 = slots_decl.get("perf1", {"mode": "exclusive", "routine": ROUTINE_HDMI_SCANOUT})
+    eff0 = slots_decl.get("eff0", {"mode": "pipeline", "routines": [ROUTINE_USB_INPUT, ROUTINE_AUDIO_FIFO]})
+    if "perf0" in slots_decl:
+        perf0 = slots_decl["perf0"]
+    elif _slot_has_routine(perf1, ROUTINE_HDMI_SCANOUT) or _slot_has_routine(eff0, ROUTINE_HDMI_SCANOUT):
+        perf0 = {"mode": "exclusive", "routine": ROUTINE_HDMI_HELPER}
+    else:
+        perf0 = {"mode": "off"}
+    vec_slots = {
+        irq["target"]
+        for irq in fields["cpu"].get("fpga_coupling", {}).get("fpga_irqs", [])
+        if irq["mode"] == "vector"
+    }
+    for name, slot in (("perf1", perf1), ("perf0", perf0), ("eff0", eff0)):
+        if slot["mode"] == "exclusive" and _is_custom_routine(slot["routine"]):
+            ename = slot["routine"][7:]
+            if ename not in exports or exports[ename]["run"] == 0:
+                raise err_cls(f"appcore.elf missing exclusive run() export {ename!r}")
+            if name in vec_slots and exports[ename]["on_irq"] == 0:
+                raise err_cls(f"appcore.elf export {ename!r} missing on_irq()")
+        elif slot["mode"] == "pipeline":
+            for r in slot["routines"]:
+                if _is_custom_routine(r):
+                    ename = r[7:]
+                    if ename not in exports or exports[ename]["step"] == 0:
+                        raise err_cls(f"appcore.elf missing pipeline step() export {ename!r}")
+                    if name in vec_slots and exports[ename]["on_irq"] == 0:
+                        raise err_cls(f"appcore.elf export {ename!r} missing on_irq()")
+    return exports
+
+
+def build_format6_archive(fields: dict, payload: bytes, appcore: bytes | None = None) -> bytes:
+    """Build a canonical 2- or 3-member format-6 .fcore archive."""
+    manifest = encode_manifest(fields)
+    if appcore is not None:
+        validate_appcore_member(fields, appcore, PackageError)
+    chunks: list[bytes] = []
+    members = [("manifest.toml", manifest), ("core.rbf", payload)]
+    if appcore is not None:
+        members.append((APPCORE_ELF_FILE, appcore))
+    for name, body in members:
+        chunks.append(_ustar_header(name, len(body)))
+        chunks.append(body)
+        pad = (-len(body)) & 511
+        if pad:
+            chunks.append(b"\0" * pad)
+    chunks.append(b"\0" * 1024)
+    return b"".join(chunks)
+
+
+def reseal_format6_appcore(archive_path: Path, appcore: bytes, *, cpu: dict | None = None) -> bytes:
+    """Reseal only appcore.elf (and optional cpu table) inside a format-6 archive."""
+    pkg = read_package(archive_path)
+    if pkg.fields["format"] != 6:
+        raise PackageError("reseal requires a format-6 archive")
+    fields = json.loads(json.dumps(pkg.fields))
+    if cpu is not None:
+        fields["cpu"] = json.loads(json.dumps(cpu))
+    if "cpu" not in fields or "binary" not in fields["cpu"]:
+        raise PackageError("reseal requires [cpu.binary]")
+    fields["cpu"]["binary"]["file"] = APPCORE_ELF_FILE
+    fields["cpu"]["binary"]["size"] = len(appcore)
+    fields["cpu"]["binary"]["sha256"] = hashlib.sha256(appcore).hexdigest()
+    return build_format6_archive(fields, pkg.payload_bytes, appcore)
 
 
 if __name__ == "__main__":

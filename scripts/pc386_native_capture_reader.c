@@ -196,8 +196,8 @@ static const struct source_clock_spec *find_source_clock(const char *name)
         {"de10", 3125, 192},
         {"de25-486sx", 390, 47},
         {"de25-486dx", 375, 47},
-        // fes.pcp5 package profile C0=45: 1e9 / (50 MHz * 188 / (3 * 45)) = 675/47 ns.
-        {"de25-pcp5", 675, 47},
+        // fes.pcp5 package profile C0=41: 1e9 / (50 MHz * 188 / (3 * 41)) = 615/47 ns.
+        {"de25-pcp5", 615, 47},
     };
     for (size_t i = 0; i < sizeof(clocks) / sizeof(clocks[0]); ++i) {
         if (!strcmp(clocks[i].name, name))
@@ -356,8 +356,8 @@ static struct frame choose_frame(const struct video_view *view,
         const uint32_t fmt_magic = trailer[4];
         if (fmt_magic != magic && fmt_magic != magic_index8)
             continue;
-        unsigned width = dimensions & 0xffffu;
-        unsigned height = dimensions >> 16;
+        unsigned width = dimensions & 0x3ffu;
+        unsigned height = (dimensions >> 16) & 0x3ffu;
         if (width && width <= MAX_WIDTH && height && height <= MAX_HEIGHT) {
             newest = (struct frame){view->slots[i], trailer, i, sequence, width, height,
                                     (uint64_t)high_ticks << 32 | low_ticks, trailer[5], fmt_magic};

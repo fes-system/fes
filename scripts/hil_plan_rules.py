@@ -35,8 +35,6 @@ def load_sibling(module_name, package=None):
 # these are the others. Match the rule so that a more specific exclusion
 # (e.g. documentation) always takes priority.
 SHARED_CONSUMERS = {
-    'sources/misteross/cores/fes-c64/openrom/**': ('core:de25-c64',),
-    'sources/misteross/scripts/build_c64_openrom.py': ('core:de25-c64',),
     'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v': ('core:de25-ramtest', 'core:de25-dreamcast'),
     'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v': ('core:de25-dreamcast',),
 }
@@ -176,9 +174,6 @@ RULES = [
     )],
     ('sources/misteross/boards/de25nano/splash/sim_models.v', 'none', None),
     ('sources/misteross/boards/de25nano/splash/**', 'full', 'de25-nano-linux'),
-    ('sources/misteross/boards/de25nano/cdi/**', 'overlay', 'core:de25-cdi'),
-    ('sources/misteross/boards/de25nano/producers/build_cdi_package.py', 'overlay', 'core:de25-cdi'),
-    ('sources/misteross/boards/de25nano/shared-rtl/fes_cdi_core.sv', 'overlay', 'core:de25-cdi'),
     ('sources/misteross/boards/de25nano/**', 'overlay', 'core:de25-ALL'),
     # These exact validation/generation tools have no deployed binary consumer.
     # A changed emitted artifact is classified through its actual consumer path.
@@ -200,7 +195,6 @@ RULES = [
     ('sources/FogCast/cmd/fes-kit-bundle/**', 'overlay', 'host:fes-kit-bundle'),
     ('sources/FogCast/cmd/target-image-lock/**', 'overlay', 'host:target-image-lock'),
     # Built on request but not installed by the kit image or software bundle.
-    ('sources/FogCast/cmd/fes-parts/**', 'none', None),
     ('sources/FogCast/cmd/fes-catalog-publish/**', 'none', None),
     # Regenerates the committed licenses/kit-software-notices.txt; the bundle
     # ships that file, which the FogCast rule below classifies.
@@ -263,9 +257,8 @@ RULES = [
     # kit_software.py stages bundled objects for the host. Its catalog
     # objects can also be installed separately on an existing system.
     ('scripts/bundled_firmware.py', 'overlay', 'kit-go+host'),
-    # The replaceable C64 firmware is linked or uploaded on launch.
-    ('sources/misteross/cores/fes-c64/openrom/**', 'overlay', 'core:c64'),
-    ('sources/misteross/scripts/build_c64_openrom.py', 'overlay', 'core:c64'),
+    # kit_software.py compiles this reader into the kit software bundle.
+    ('scripts/pc386_native_capture_reader.c', 'overlay', 'kit-go+host'),
     ('sources/misteross/toolchain.lock', 'overlay', 'core:ALL'),
     ('sources/misteross/toolchains/*.lock', 'overlay', 'core:{lock}'),
     # The shared SDRAM controller's packaged consumers (#2451): the DE10 RAM
@@ -285,16 +278,9 @@ RULES = [
     ('sources/misteross/scripts/build_fes_splash*', 'full', 'image-splash'),
     # Video parts ship as separate part archives the overlay cannot attest.
     ('sources/misteross/scripts/*video_part*', 'full', 'video-part'),
-    # Expansion archives are independent of the core packages an overlay loads.
-    # The full-image plan escalates the change; the archive still needs its own
-    # build and artifact-specific validation (the default image does not ship it).
-    ('sources/misteross/scripts/*slot_card*', 'full', 'expansion-archive'),
-    ('sources/misteross/scripts/build_coleco_bus_diagnostic.py', 'full', 'expansion-archive'),
-    ('sources/misteross/scripts/build_coleco_sgm.py', 'full', 'expansion-archive'),
-    # fes.pcp5 and fes.cdi are registered only for de25-nano in
-    # config/core-recipes.toml, so their deployed RTL routes to a DE25 core.
+    # fes.pcp5 is registered only for de25-nano in config/core-recipes.toml,
+    # so its deployed RTL routes to a DE25 core.
     ('sources/misteross/cores/fes-pcp5/**', 'overlay', 'core:de25-pcp5'),
-    ('sources/misteross/cores/fes-cdi/**', 'overlay', 'core:de25-cdi'),
     ('sources/misteross/cores/*/**', 'overlay', 'core:{core}'),
     ('sources/misteross/scripts/build_fes_*', 'overlay', 'core:{script}'),
     ('sources/misteross/scripts/**', 'overlay', 'core:ALL'),

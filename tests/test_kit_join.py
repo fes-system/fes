@@ -197,6 +197,32 @@ class KitJoinTest(unittest.TestCase):
         self.kit.mac = "02:00:00:00:00:01"
         self.assertIn("is not the recorded", self.join())
 
+    def test_a_job_gets_a_record_of_the_kit_as_it_is_now(self) -> None:
+        self.join()
+        code = f"import json, os; print(json.load(open(os.environ['DE25_RESTORE_BASELINE']))['kit_sw'], file=open({str(self.root / 'seen')!r}, 'w'))"
+        self.kit.software = "c" * 64  # its person updated it after the last pass, and released it
+        (self.root / "answer").write_text(self.kit.output())
+        status, errors = self.job(joined_kits=True, code=code)
+        self.assertEqual(status, 0)
+        self.assertIn("de25-461: renewed its record: kit_sw", errors)
+        self.assertEqual((self.root / "seen").read_text(), "c" * 64 + "\n")
+        self.assertNotIn("renewed", self.job(joined_kits=True)[1])
+
+    def test_a_kit_that_cannot_be_read_keeps_its_record_and_the_job_decides(self) -> None:
+        self.join()
+        before = self.record_file.read_text()
+        self.kit.software, self.kit.lease = "c" * 64, "held"
+        (self.root / "answer").write_text(self.kit.output())
+        status, errors = self.job(joined_kits=True)
+        self.assertEqual(status, 0)
+        self.assertIn("its record stays as it was: it is in use", errors)
+        self.kit.lease, self.kit.mac = "free", "02:00:00:00:00:01"
+        (self.root / "answer").write_text(self.kit.output())
+        self.assertIn("is not the recorded", self.job(joined_kits=True)[1])
+        (self.root / "answer").unlink()
+        self.assertIn("does not answer over SSH", self.job(joined_kits=True)[1])
+        self.assertEqual(self.record_file.read_text(), before)
+
     def test_a_kit_in_use_keeps_its_record(self) -> None:
         self.join()
         before = self.record_file.read_text()

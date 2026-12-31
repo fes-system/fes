@@ -315,7 +315,28 @@ func (a *App) handleSettingsLibraryEntryLocked(cmd Command, index int) {
 		return
 	}
 	switch cmd {
-	case CmdLeft, CmdRight:
+	case CmdSelect:
+		// The folder's choices show under it; A again hides them.
+		if a.settingsLibrariesDirty {
+			a.saveSettingsLibrariesLocked()
+			return
+		}
+		if a.settingsFolderOpen == index+1 {
+			a.settingsFolderOpen = 0
+		} else {
+			a.settingsFolderOpen = index + 1
+			a.focusSettingsRowLocked(settingsFolderChoiceID(index, settingsFolderChange))
+		}
+	case CmdSortCycle:
+		a.settingsFolderOpen = 0
+		a.removeSettingsLibraryLocked(index)
+	}
+}
+
+// cycleSettingsFolderSystemLocked moves a folder to the previous or next
+// system; A on the System row saves it.
+func (a *App) cycleSettingsFolderSystemLocked(index int, back bool) {
+	{
 		ids := a.settingsSystemChoicesLocked(a.settingsDraftLibraries[index].System)
 		if len(ids) == 0 {
 			a.settingsStatus = "no systems"
@@ -326,7 +347,7 @@ func (a *App) handleSettingsLibraryEntryLocked(cmd Command, index int) {
 		if idx < 0 {
 			idx = 0
 		}
-		if cmd == CmdLeft {
+		if back {
 			idx = (idx - 1 + len(ids)) % len(ids)
 		} else {
 			idx = (idx + 1) % len(ids)
@@ -337,12 +358,6 @@ func (a *App) handleSettingsLibraryEntryLocked(cmd Command, index int) {
 		}
 		a.settingsDraftLibraries[index].System = next
 		a.settingsLibrariesDirty = true
-	case CmdSelect:
-		if a.settingsLibrariesDirty {
-			a.saveSettingsLibrariesLocked()
-		}
-	case CmdSortCycle:
-		a.removeSettingsLibraryLocked(index)
 	}
 }
 
@@ -370,7 +385,7 @@ func (a *App) saveSettingsLibrariesLocked() {
 	}
 	libraries := cloneLibraryRoots(a.settingsDraftLibraries)
 	a.settingsFoldersChanged = true
-	a.patchSettingsAndScanLocked(hostclient.LibrarySettingsPatch{Libraries: &libraries})
+	a.patchSettingsAndScanLocked(hostclient.LibrarySettingsPatch{Libraries: &libraries, ScanInBackground: true})
 }
 
 func (a *App) settingsOSKOpenLocked() bool {

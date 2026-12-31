@@ -7,6 +7,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -32,11 +33,19 @@ func (a *App) machineArtLocked() string {
 	}
 	for _, i := range p.ActiveInterfaces {
 		switch (protocol.RuntimeContract{ID: i.ID, Major: i.Major, Minor: i.Minor}) {
-		case protocol.C64DiskInterface():
+		case protocol.C64TapeInterface(), protocol.C64DiskInterface():
 			return "c64"
 		case protocol.SpectrumTapeInterface(), protocol.SpectrumDiskInterface():
 			return "spectrum"
 		}
+	}
+	// The Sega tower also accepts cartridge games.
+	if p.CoreID == protocol.MisterMegaCDCore && a.directSystemLocked() == protocol.Sega32XPlatform {
+		return ""
+	}
+	// PC and Amiga share a floppy interface. Prefer the actual model.
+	if id := desktopCase(p.CoreID); id != "" {
+		return id
 	}
 	family := a.overlayCoreLocked().FamilyID
 	if family == "" {
@@ -46,7 +55,7 @@ func (a *App) machineArtLocked() string {
 	case "c64", "spectrum":
 		return key
 	}
-	return ""
+	return desktopCase(family)
 }
 
 // SetRunningMachineModel supplies the model applied at launch, including
@@ -89,7 +98,7 @@ func mediumArt(i protocol.RuntimeContract) string {
 	switch i {
 	case protocol.C64DiskInterface():
 		return "d64"
-	case protocol.SpectrumTapeInterface():
+	case protocol.C64TapeInterface(), protocol.SpectrumTapeInterface():
 		return "tape"
 	case protocol.SpectrumDiskInterface():
 		return "disk"
@@ -122,7 +131,7 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 		}
 		switch mediumArt(u.Interface) {
 		case "d64":
-			return "d64"
+			disk = true
 		case "tape":
 			tape = !protocol.AdmitSpectrumSnapshotName(s.MediaNameForUnit(u.Unit))
 		case "disk":
@@ -143,9 +152,9 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 					return "zx81-tape"
 				}
 			case "c64-d64":
-				if machine == "c64" && u.Unit == protocol.C64DiskUnit {
-					return "d64"
-				}
+				disk = machine == "c64" && u.Unit == protocol.C64DiskUnit
+			case "c64-tap":
+				tape = machine == "c64" && u.Unit == protocol.C64TapeUnit
 			case "spectrum-tape", "spectrum-pzx":
 				tape = machine == "spectrum" && u.Unit == 0
 			case "spectrum-dsk":
@@ -158,10 +167,26 @@ func mountedArt(s hostclient.SessionResult, machine string) string {
 		return "tape+disk"
 	case tape:
 		return "tape"
+	case disk && machine == "c64":
+		return "d64"
 	case disk:
 		return "disk"
 	}
 	return ""
+}
+
+func (a *App) directSystemLocked() protocol.System {
+	p := a.session.CorePackage
+	if p == nil {
+		return ""
+	}
+	if system := a.directMedia.For(p.PackageID, p.Generation); system != "" {
+		return system
+	}
+	if a.session.MediaSystem != "" {
+		return a.session.MediaSystem
+	}
+	return sessiondisplayipc.DirectSystem(p.CoreID, a.session.GameID)
 }
 
 func (a *App) surroundSnapshotLocked() SurroundSnapshot {
@@ -169,8 +194,18 @@ func (a *App) surroundSnapshotLocked() SurroundSnapshot {
 	if !s.Active && !(a.mediaControlsDirect && a.roomOverlayLocked() && a.sessionReturnDisplayLocked().Visible) {
 		return s
 	}
+	if s.Active && time.Now().Before(a.diskNoticeUntil) {
+		s.Notice = a.diskNotice
+	}
 	s.Machine = a.surroundCaseLocked()
-	s.Medium = mountedArt(a.session, s.Machine)
+	if s.Active {
+		s.Pad = a.surroundPadLocked(s.Machine)
+	}
+	if _, ok := desktopProfiles[s.Machine]; ok {
+		s.Drives = desktopDrives(a.session, s.Machine, a.directSystemLocked())
+	} else {
+		s.Medium = mountedArt(a.session, s.Machine)
+	}
 	if a.nativeSessionPicture != nil {
 		s.Picture = a.nativeSessionPicture()
 	}
@@ -185,8 +220,15 @@ func (a *App) SetGuestKeyTap(tap func(context.Context, string, uint64, uint8, ui
 	a.guestKeyTap = tap
 }
 
-// GuestKeyboardAvailable lets a local controller reserve a menu gesture
-// only for a running machine with a playable keyboard.
+// PadMenuAvailable gates the native Select hold on the same live controls
+// as Home. A disk-only machine can have a picker without a guest keyboard.
+func (a *App) PadMenuAvailable() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !a.sessionKeypadLocked() && a.playingHardwareRoomAvailableLocked()
+}
+
+// GuestKeyboardAvailable reports a running machine with a playable keyboard.
 func (a *App) GuestKeyboardAvailable() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -215,7 +257,11 @@ func (a *App) guestKeyboardMachineLocked() string {
 	if canonicalOverrideSystemKey(a.session.CorePackage.CoreID) == "zx81" && !a.programmingPictureLocked().Empty() {
 		return "zx81"
 	}
-	return a.machineArtLocked()
+	switch machine := a.machineArtLocked(); machine {
+	case "spectrum", "c64":
+		return machine
+	}
+	return ""
 }
 
 func (a *App) openGuestKeyboardLocked() {
@@ -252,7 +298,7 @@ func (a *App) handleGuestKeyboardLocked(cmd Command) {
 	case CmdBack, CmdHome, CmdLayoutCycle:
 		a.resumeRoomSessionLocked()
 		return
-	case CmdSortCycle:
+	case CmdSortCycle, CmdTab:
 		if a.guestKeyboard.Busy {
 			return
 		}

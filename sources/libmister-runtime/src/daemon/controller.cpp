@@ -101,7 +101,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 				request.floppies.empty() ? nullptr : &request.floppies,
 				request.has_cd_image ? &request.cd_image : nullptr,
 				request.has_midi ? &request.midi : nullptr,
-				request.has_serial ? &request.serial : nullptr);
+				request.has_serial ? &request.serial : nullptr,
+				request.has_net ? &request.net : nullptr);
 		EmitFifoConsume("load_library_core", result.ok());
 		break;
 	case Operation::inspect_core_data:
@@ -148,21 +149,9 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		EmitFifoConsume("load_core", result.ok());
 		break;
 	case Operation::load_composed_core:
-	case Operation::load_parts_core:
 		result = runtime_.LoadComposedCore(request.package_path, request.package_id,
 			request.composition_request);
-		EmitFifoConsume(request.operation == Operation::load_parts_core ?
-			"load_parts_core" : "load_composed_core", result.ok());
-		break;
-	case Operation::inspect_parts_core:
-		result = runtime_.InspectPartsCore(request.package_path, request.package_id,
-			request.composition_request, &inspection);
-		if (result.ok()) inspected = &inspection;
-		break;
-	case Operation::load_parts_library_core:
-		result = runtime_.LoadLibraryPartsCore(request.package_path, request.package_id,
-			request.data_root, request.composition_request);
-		EmitFifoConsume("load_parts_library_core", result.ok());
+		EmitFifoConsume("load_composed_core", result.ok());
 		break;
 	case Operation::load_rom_core:
 		result = !request.firmware_path.empty() ?
@@ -192,7 +181,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 	case Operation::load_rom_composed_core:
 		result = request.rom_links.sources.empty() ?
 			runtime_.LoadROMComposedCore(request.package_path, request.package_id,
-				request.composition_request, request.programmed_path, request.rom_link, request.has_initial_media ? &request.initial_media : nullptr) :
+				request.composition_request, request.programmed_path, request.rom_link,
+				request.has_initial_media ? &request.initial_media : nullptr, request.data_root, request.game_id) :
 			runtime_.LoadROMsComposedCore(request.package_path, request.package_id,
 				request.composition_request, request.programmed_path, request.rom_links);
 		break;

@@ -17,10 +17,6 @@ import (
 )
 
 func fixtureInputs(t *testing.T, archive bool) ([]string, expansion.PartsShell, expansion.Asset) {
-	return fixtureInputsLayout(t, archive, expansion.ColecoVideoLayout)
-}
-
-func fixtureInputsLayout(t *testing.T, archive bool, layout string) ([]string, expansion.PartsShell, expansion.Asset) {
 	t.Helper()
 	f, err := os.Open("../../testdata/rom/blank.rbf.gz")
 	if err != nil {
@@ -37,18 +33,12 @@ func fixtureInputsLayout(t *testing.T, archive bool, layout string) ([]string, e
 		t.Fatal(err)
 	}
 	shell := expansion.PartsShell{PackageID: strings.Repeat("a", 64), BuildID: strings.Repeat("b", 32),
-		Layout: layout, Payload: payload}
+		Layout: expansion.AtariStVideoLayout, Payload: payload}
 	digest := fmt.Sprintf("%x", sha256.Sum256(payload))
-	slot, mapping := expansion.VideoSlot, expansion.ColecoVideoMap
-	if layout == expansion.AtariStVideoLayout {
-		mapping = expansion.AtariStVideoMap
-	} else if layout == expansion.ColecoNativeVideoLayout {
-		slot, mapping = expansion.NativeVideoSlot, expansion.ColecoNativeVideoMap
-	}
 	asset, err := expansion.NewAsset(expansion.Manifest{CartSHA256: digest, CartSize: int64(len(payload)),
-		Device: expansion.Device, Format: 1, Map: mapping, RecipeSHA256: strings.Repeat("c", 64),
+		Device: expansion.Device, Format: 1, Map: expansion.AtariStVideoMap, RecipeSHA256: strings.Repeat("c", 64),
 		Revision: strings.Repeat("d", 40), ShellBuildID: shell.BuildID, ShellPackageID: shell.PackageID,
-		ShellSHA256: digest, Slot: slot, SlotMajor: 1}, payload)
+		ShellSHA256: digest, Slot: expansion.VideoSlot, SlotMajor: 1}, payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,34 +68,6 @@ func fixtureInputsLayout(t *testing.T, archive bool, layout string) ([]string, e
 	}
 	return []string{"-shell", shellPath, "-package-id", shell.PackageID, "-build-id", shell.BuildID,
 		"-video", partPath, "-output", filepath.Join(dir, "output.rbf")}, shell, asset
-}
-
-func TestRunNativeRequiresExplicitClosedLayout(t *testing.T) {
-	args, shell, asset := fixtureInputsLayout(t, true, expansion.ColecoNativeVideoLayout)
-	original := []byte("previous output")
-	if err := os.WriteFile(args[9], original, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := run(context.Background(), args, io.Discard); err == nil {
-		t.Fatal("raw diagnostic silently relabeled raster shell as native")
-	}
-	got, err := os.ReadFile(args[9])
-	if err != nil || !bytes.Equal(got, original) {
-		t.Fatal("rejected layout changed output")
-	}
-	args = append(args, "-layout", expansion.ColecoNativeVideoLayout)
-	var stdout bytes.Buffer
-	if err := run(context.Background(), args, &stdout); err != nil {
-		t.Fatal(err)
-	}
-	want, linked, err := expansion.ComposePartsContext(context.Background(), shell, []expansion.Asset{asset})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err = os.ReadFile(args[9])
-	if err != nil || !bytes.Equal(got, linked) || !bytes.Contains(stdout.Bytes(), []byte(want.ID)) {
-		t.Fatal("native raw diagnostic differs from closed admission")
-	}
 }
 
 func TestRunLinksArchiveAndDirectory(t *testing.T) {
@@ -185,7 +147,7 @@ func TestRunRejectsMissingOrUnpairedArguments(t *testing.T) {
 }
 
 func TestRunAtariStROMVideoAndCartridgeMatchesAPI(t *testing.T) {
-	args, shell, video := fixtureInputsLayout(t, true, expansion.AtariStVideoLayout)
+	args, shell, video := fixtureInputs(t, true)
 	readGzip := func(name string) []byte {
 		f, err := os.Open("../../testdata/rom/" + name + ".gz")
 		if err != nil {
@@ -241,7 +203,7 @@ func TestRunAtariStROMVideoAndCartridgeMatchesAPI(t *testing.T) {
 	if err != nil || !bytes.Equal(got, expected) || !bytes.Contains(stdout.Bytes(), []byte(receipt.ID)) {
 		t.Fatal("ST ROM CLI differs from shared API", err)
 	}
-	manifest.Map, manifest.Slot, manifest.SlotIndex, manifest.SlotMajor = expansion.ColecoMapV2, expansion.ColecoSlot, 0, 2
+	manifest.Map, manifest.Slot, manifest.SlotIndex, manifest.SlotMajor = expansion.MapV2, expansion.Slot, 0, 2
 	foreign, err := expansion.NewAsset(manifest, shell.Payload)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +216,7 @@ func TestRunAtariStROMVideoAndCartridgeMatchesAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := run(context.Background(), args, io.Discard); err == nil {
-		t.Fatal("accepted Coleco card in ST CLI layout")
+		t.Fatal("accepted a ZX81 card in the ST layout")
 	}
 	after, err := os.ReadFile(args[9])
 	if err != nil || !bytes.Equal(after, got) {

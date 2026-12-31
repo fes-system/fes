@@ -6,8 +6,8 @@ example a disk picker over a running machine) and a surround (a TV or
 cabinet frame around the machine picture) fit into it.
 
 Historically each shell grew its own variant: fixed 720p generators,
-Direct/Scanlines video-part sockets on Coleco and Atari ST, and a ZX81-only
-opaque launcher plane. The ZX81 family, Spectrum models, C64, native Coleco
+Direct/Scanlines video-part sockets on ColecoVision (since removed) and Atari ST, and a ZX81-only
+opaque launcher plane. The ZX81 family, Spectrum models, C64
 and pc386 shells now use the shared display plane described here. The pipeline
 below gives their stages one common order. On DE25-Nano, video tiers and the
 CPU-composited minimal scanout path are specified separately in
@@ -25,7 +25,7 @@ machine source ─► video part (Direct | Scanlines) ─► display plane ─�
 
 | Stage | Owner | Clock | Contract |
 | --- | --- | --- | --- |
-| Machine source | Core shell | System clock, crossed to the pixel clock | `fes.fabric.video.native-pixels` or `fes.fabric.video.raster-rgb888` request |
+| Machine source | Core shell | System clock, crossed to the pixel clock | `fes.fabric.video.raster-rgb888` request |
 | Video part | Linked part archive | 74.25 MHz pixel clock | Part response word: RGB888, DE, HS, VS, CE |
 | Display plane | Shell, shared `fes_display_plane` | 74.25 MHz pixel clock | `fes.fabric.video.display-plane` 1.0 behind `fes.video.session-display` 1.0 |
 | HDMI pins | Shell | 74.25 MHz pixel clock | `fes.video.fixed-720p60` |
@@ -138,7 +138,6 @@ display fault.
 | ZX81 family (ZX81, ZX80, TS1000, TS1500) | Shell 720p raster | No | Yes (`fes_display_plane`) |
 | Spectrum models (48K, 128K, +2A/+3, Pentagon) | ULA frame banks, 3x3 in a shell 720p raster | No | Yes (`fes_display_plane`) |
 | C64 (PAL, NTSC) | Shell 720p raster | No | Yes (`fes_display_plane`) |
-| Coleco native | Native pixels | Yes | Yes (`fes_display_plane`, after the part) |
 | pc386 | VGA DDR capture + 720p presenter (`pc386_presenter`) | No | Yes (`fes_display_plane` on DDR port 2) |
 | Atari ST | Shell raster | Yes | Planned |
 | PC/XT (`fes.pcxt-dos`) | CGA 720p raster | No | Planned |

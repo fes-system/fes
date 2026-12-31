@@ -271,7 +271,7 @@ seeds = [5, 1, 2]
                                 f'repo = "{repo}"\ncommit = "{commit}"\n')
             with self.subTest(expected=expected), tempfile.TemporaryDirectory() as scratch, \
                     mock.patch.object(native_core.cores, "NATIVE_REPOSITORY", str(repo)):
-                pinned = nightly_catalog.family_options(scratch, registry)
+                pinned = nightly_catalog.family_options(scratch, nightly_catalog.cores.natives(registry))
                 row = nightly_catalog.nightly_spec(spec, cells, pinned_options=pinned)[0]["cores"][0]
                 path = row.get("options_file")
                 self.assertEqual(path and Path(path).read_text(), expected)
@@ -425,10 +425,11 @@ class CorePlanTest(unittest.TestCase):
         finally:
             case.tearDown()
 
-    def test_ds_tools_in_family_and_nightly_simulations(self):
+    def test_ds_tools_in_family_simulations(self):
+        # The pinned families' nightly simulations run in fes-distribution.
         import yaml
         workflows = Path(native_core.__file__).resolve().parents[1] / ".github/workflows"
-        for filename, job in (("core-ci.yml", "simulation"), ("nightly.yml", "native-simulation")):
+        for filename, job in (("core-ci.yml", "simulation"),):
             with self.subTest(workflow=filename):
                 config = yaml.safe_load((workflows / filename).read_text())["jobs"][job]
                 self.assertIn("matrix.simulation == 'nds' && 'debian:trixie-slim' || ''", config["container"])

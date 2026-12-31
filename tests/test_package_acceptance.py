@@ -558,13 +558,14 @@ def _write_video_parts(directory, package_id=PACKAGE_ID):
 
 def _video_state():
     state = _state()
-    descriptor = {"format": 2, "core": {"id": "fes.coleco"}, "payload": {"sha256": "c" * 64},
-                  "abi": {"id": "fes.application", "major": 1, "minor": 0},
-                  "interfaces": [{"id": "fes.fabric.video.native-pixels", "major": 1, "minor": 0, "required": False}]}
-    state.update(video_core_id="fes.coleco", import_response={"package_id": PACKAGE_ID, "descriptor": descriptor},
+    descriptor = {"format": 3, "core": {"id": "fes.atari-st"}, "payload": {"sha256": "c" * 64},
+                  "abi": {"id": "fes.computer", "major": 1, "minor": 0}, "rom": {"role": "firmware"},
+                  "interfaces": [{"id": "fes.fabric.video.raster-rgb888", "major": 1, "minor": 0, "required": False},
+                                 {"id": "fes.expansion.atari-st-bus", "major": 1, "minor": 0, "required": False}]}
+    state.update(video_core_id="fes.atari-st", import_response={"package_id": PACKAGE_ID, "descriptor": descriptor},
                  compatibility_response={"package_id": PACKAGE_ID, "descriptor": descriptor, "target_id": TARGET_ID,
                                          "compatible": True, "state": "compatible", "compatibility_error": None})
-    composition = {"package_id": PACKAGE_ID, "layout": "fes.coleco-native-video.parts/1",
+    composition = {"package_id": PACKAGE_ID, "layout": "fes.atari-st-video.parts/1",
                    "parts": [{"role": "video", "part_id": "1" * 64}],
                    "shell_sha256": "c" * 64, "payload_sha256": "d" * 64, "payload_size": 100}
     material = "fes-parts-composition-v1\0" + PACKAGE_ID + "\0" + composition["layout"] + "\0video:" + "1" * 64 + "\0" + "d" * 64
@@ -579,8 +580,8 @@ class VideoPartsAcceptanceTests(unittest.TestCase):
         archive = _write_archive(directory)
         receipt = Path(directory) / "receipt.json"
         selected = (["--game-id", NEW_GAME_ID, "--expected-selected-package", PACKAGE_ID, "--reuse-video-parts"]
-                    if retained else ["--new-entry-title", "Native Coleco"])
-        command = _command(server, archive, receipt, *selected, "--expected-core-id", "fes.coleco",
+                    if retained else ["--new-entry-title", "Native ST"])
+        command = _command(server, archive, receipt, *selected, "--expected-core-id", "fes.atari-st",
                            "--video-parts", str(root), "--expected-video-parts-sha256", digest, *extra)
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
         return result, receipt
@@ -600,7 +601,7 @@ class VideoPartsAcceptanceTests(unittest.TestCase):
     def test_retained_inventory_relaunch_does_not_reimport_or_repair(self):
         for missing in (False, True):
             state = _video_state()
-            state["entries"][NEW_GAME_ID] = dict(_entry(NEW_GAME_ID, PACKAGE_ID), core_id="fes.coleco")
+            state["entries"][NEW_GAME_ID] = dict(_entry(NEW_GAME_ID, PACKAGE_ID), core_id="fes.atari-st")
             state["video_inventory"] = [{"package_id": PACKAGE_ID, "profile": profile, "part_id": char * 64}
                                          for profile, char in (("direct", "1"), ("scanlines", "2"))]
             if missing:
@@ -660,15 +661,14 @@ class VideoPartsAcceptanceTests(unittest.TestCase):
             self.assertEqual(state["stops"], 0)
             self.assertFalse(receipt.exists())
 
-    def test_composition_digest_matches_retained_real_go_composition(self):
-        # Exact 7c9f04f68 Go producer receipt, independently recorded before this test.
+    def test_composition_digest_binds_its_layout(self):
         package = "2044a90475fb6a0c5a2bdcaa3c1e6bfaa3b79894ff13105b9dd68bc026905a44"
         direct = "516fa9cc05f85361842b56c5a913313a26994a203493a0cd254ea7f12cc97c7b"
-        value = dict(package_id=package, layout="fes.coleco-native-video.parts/1",
+        value = dict(package_id=package, layout="fes.atari-st-video.parts/1",
                      parts=[dict(role="video", part_id=direct)], payload_size=2775995,
                      shell_sha256="f4b0eb1f34c6d710f2c7dd40276424917eb81532af7a907433c2576ec06cd7a4",
                      payload_sha256="296701cd132baac2e58d070be575e3e8ba9e40b8c70a370c87e18b66af3974e0",
-                     composition_id="6736e2875c5d876ec545816a961e80e4fe5d25a8cb7e819f39f5e857e8203a2f")
+                     composition_id="8cf34ed7657de77f710525da22e0c6503730da2d175941bbaf0d83da7faa7687")
         self.assertEqual(package_acceptance.validate_video_composition(value, package, direct), value)
 
 

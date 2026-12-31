@@ -1096,8 +1096,8 @@ int main(int argc, char** argv) {
     require(fvi1.sig_crc == fvc1.sig_crc, "FVI1 SIGNATURE CRC32 != FVC1 CRC32");
 
     // Verify FVI1 palette-expanded pixels match FVC1 bit-for-bit and contain non-zero pixels!
-    uint32_t width = fvi1.dims & 0xffffu;
-    uint32_t height = (fvi1.dims >> 16) & 0xffffu;
+    uint32_t width = fvi1.dims & 0x3ffu;
+    uint32_t height = (fvi1.dims >> 16) & 0x3ffu;
     require(width > 0 && height > 0, "invalid captured frame dimensions");
     uint32_t nonzero_px = 0;
     for (uint32_t y = 0; y < height; ++y) {
@@ -1722,7 +1722,9 @@ int main(int argc, char** argv) {
             mdir = work / 'obj'
             subprocess.run([
                 'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
-                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC', '--public', '--top-module', 'pc386_vga_scanout',
+                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC',
+                # --public costs optimization on purpose; 5.054 warns, 5.032 rejects the waiver.
+                *(('-Wno-UNOPTPUBLIC',) if lint_config() else ()), '--public', '--top-module', 'pc386_vga_scanout',
                 '-GNATIVE_CAPTURE=1',
                 '--Mdir', str(mdir),
                 str(ROOT / 'cores/fes-pc386/rtl/pc386_rate.sv'),
@@ -2147,7 +2149,7 @@ int main(int argc, char** argv) {
             self.assertIn('PASS index8 fallback reclaims token on dac_write+unblank while real capture_drop still skips', res.stdout)
 
     def test_vga_scanout_uncompressed_capture_rides_out_write_stalls(self):
-        # Mode 13h at the fes.pcp5 package clock (69.63 MHz). DDR can refuse
+        # Mode 13h at the fes.pcp5 package clock (76.42 MHz). DDR can refuse
         # capture writes for tens of microseconds; a BGRX8888 frame must keep
         # its token through that, or strict native recording sees a gap.
         derive = load(PC386 / 'derive.py', 'test_low_latency_stall_derive')
@@ -2158,7 +2160,7 @@ int main(int argc, char** argv) {
 #include <cstdio>
 
 int main() {
-    const uint64_t kStall = 4178;  // 60 us
+    const uint64_t kStall = 4585;  // 60 us
     Vpc386_vga_scanout d;
     d.clk=0; d.reset=1; d.system_clocks=0; d.misc=0x63; d.video_enable=1; d.crtc_written=1; d.seq_reset=3; d.seq_clocking=1;
     d.char_map=0; d.shift_mode=2; d.graphics=1; d.crtc0=0x5f; d.crtc1=0x4f; d.crtc6=0xbf; d.crtc7=0x1f; d.crtc8=0; d.crtc9=0x41;
@@ -2216,7 +2218,7 @@ int main() {
             subprocess.run([
                 'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
                 '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC', '--top-module', 'pc386_vga_scanout',
-                '-GNATIVE_CAPTURE=1', '-GDOT0_N=27189', '-GDOT0_D=75200',
+                '-GNATIVE_CAPTURE=1', '-GDOT0_N=123861', '-GDOT0_D=376000',
                 '--Mdir', str(mdir),
                 str(ROOT / 'cores/fes-pc386/rtl/pc386_rate.sv'),
                 str(ROOT / 'cores/fes-pc386/rtl/pc386_ram.sv'),

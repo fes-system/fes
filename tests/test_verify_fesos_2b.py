@@ -498,7 +498,7 @@ class VerifyFesOS2BTests(unittest.TestCase):
                 status, _, _ = runner.http_req(url, token, "POST", "/v1/development/core", data, headers)
                 self.assertEqual(status, 200)
                 self.assertEqual(state["upload"], (data, None))
-                self.assertEqual(pause.call_args_list, [mock.call(0.002)] * 2)
+                self.assertEqual(pause.call_args_list, [mock.call(0.004)] * 3)
                 pause.reset_mock()
                 runner.http_req(url, token, "POST", "/v1/development/insert-media", data, headers)
                 pause.assert_not_called()
@@ -524,7 +524,7 @@ class VerifyFesOS2BTests(unittest.TestCase):
                 runner.http_req("http://localhost", "tok", "POST", "/v1/development/core",
                                 body=b"x" * 4096, timeout=5)
         runner.opener.open.assert_called_once()
-        self.assertEqual(sent, [b"x" * 2048])
+        self.assertEqual(sent, [b"x" * 1200])
 
     def test_http_req_retries_transient_connection_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1330,6 +1330,14 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
                 runner.logf.close()
             log_text = (run_dir / "logs/runner.log").read_text(encoding="utf-8")
             self.assertIn("stderr='No such file or directory: de25_restore.py'", log_text)
+
+    def test_build_boot_markers_accepts_phase1_appcore_selftest_case_count(self) -> None:
+        markers = dict((name, pat) for pat, name, _ in v2b.build_boot_markers("target-1"))
+        pat = markers["cpuhdmi_selftest"]
+        self.assertRegex("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=7 workers=3 a76=2 duration_us=512000", pat)
+        self.assertRegex("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=12 workers=3 a76=2 duration_us=926720", pat)
+        self.assertNotRegex("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=11 workers=3 a76=2 duration_us=926720", pat)
+        self.assertNotRegex("FES_NATIVE_CPUHDMI_SELFTEST status=fail err=mismatch", pat)
 
 
 if __name__ == "__main__":

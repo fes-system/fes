@@ -65,6 +65,8 @@ chunks, incorrect full-chunk/tail lengths, invalid total size, and digest
 mismatch. SQL CASE expressions bound each blob before it reaches the driver.
 Entry creation and media selection use the streaming verifier in their existing
 transactions. Failed imports roll back all rows and close/remove temporary files.
+Media over 64 MiB (hard disk and CD images) is copied through a file in
+`<catalog>.media` instead of the temporary directory, which is in RAM on a kit.
 
 Schema 12 adds `slot_index` to imported expansions (0 for single-socket
 carts) and `core_entry_slot_expansions`, one card per `(game_id, slot)` for
@@ -96,7 +98,8 @@ file's page total and free pages in one read transaction. `RemoveUnusedMedia`
 deletes, under the writer transaction, every object that nothing references
 (`mediaUnreferenced`, the same rule remote-cache cleanup uses) and that was not
 imported within `UnusedMediaGrace` (15 minutes), so bytes imported for a title
-that is still being created survive. SQLite keeps the freed pages for later
+that is still being created survive. `RemoveUnusedMediaObject` applies the same
+rule to one object and refuses with `ErrCoreMediaInUse`. SQLite keeps the freed pages for later
 imports; the file does not shrink.
 
 Schema 32 moves per-entry media selections out of `core_entries` into

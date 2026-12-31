@@ -214,6 +214,8 @@ public:
 	bool PcFloppyCapable() const { return pc_floppy_; }
 	// fes.media.pc-floppy-adf 1.0: those drives hold ADF images, not PC disks.
 	bool PcFloppyAdf() const { return pc_floppy_adf_; }
+	// fes.media.pc-floppy-tracks 1.0: they take images of raw tracks too.
+	bool PcFloppyTracks() const { return pc_floppy_tracks_; }
 	Error FloppyControl(std::uint8_t unit, std::uint16_t argument, std::uint64_t deadline);
 	// DiskCommit words unit*8+0..7 (word 7 write-protect) and Commit, then
 	// DiskInfo until the core's CRC pass ends, as CommitAtaDisk.
@@ -329,6 +331,7 @@ private:
 	bool mouse_relative_ = false;
 	bool floppy_write_ = false;
 	bool pcxt_floppy_write_ = false;
+	bool c64_disk_write_ = false;
 	bool tape_write_ = false;
 	bool wall_clock_ = false;
 	bool pc386_machine_ = false;
@@ -337,6 +340,7 @@ private:
 	bool ata_disk_paged_ = false;
 	bool pc_floppy_ = false;
 	bool pc_floppy_adf_ = false;
+	bool pc_floppy_tracks_ = false;
 	bool atapi_cd_ = false;
 	bool firmware_upload_ = false;
 	// This session saw the endpoint report a ready image.

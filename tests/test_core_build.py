@@ -195,10 +195,10 @@ class CoreBuildTest(unittest.TestCase):
         selection = {'fpga_packages': [
             {'core_id': 'fes.pong'},
             {'core_id': 'fes.pc286'},
-            {'core_id': 'fes.coleco'},
+            {'core_id': 'fes.ramtest'},
         ]}
         self.assertEqual(build.selected_packages(selection, 'native-integration-dev'),
-                         ('fes.pong', 'fes.pc286', 'fes.coleco'))
+                         ('fes.pong', 'fes.pc286', 'fes.ramtest'))
         self.assertEqual(build.selected_packages(
             {'fpga_packages': [{'core_id': 'fes.pc286'}]}, 'native-integration-dev'),
                          ('fes.pc286',))
@@ -227,8 +227,6 @@ class CoreBuildTest(unittest.TestCase):
                                       'FES_PONG_PACKAGE_SELECTION': '/untrusted-selection',
                                       'FES_PC286_PACKAGE_DIR': '/untrusted-pc286-package',
                                       'FES_PC286_PACKAGE_SELECTION': '/untrusted-pc286-selection',
-                                      'FES_COLECO_PACKAGE_DIR': '/untrusted-coleco-package',
-                                      'FES_COLECO_PACKAGE_SELECTION': '/untrusted-coleco-selection',
                                       'FES_RAMTEST_PACKAGE_DIR': '/untrusted-ramtest-package',
                                       'FES_RAMTEST_PACKAGE_SELECTION': '/untrusted-ramtest-selection',
                                       'FES_PACKAGE_IDS': 'fes.pong,fes.pc286',
@@ -239,8 +237,6 @@ class CoreBuildTest(unittest.TestCase):
         self.assertFalse('FES_PONG_PACKAGE_SELECTION' in env)
         self.assertFalse('FES_PC286_PACKAGE_DIR' in env)
         self.assertFalse('FES_PC286_PACKAGE_SELECTION' in env)
-        self.assertFalse('FES_COLECO_PACKAGE_DIR' in env)
-        self.assertFalse('FES_COLECO_PACKAGE_SELECTION' in env)
         self.assertFalse('FES_RAMTEST_PACKAGE_DIR' in env)
         self.assertFalse('FES_RAMTEST_PACKAGE_SELECTION' in env)
         self.assertFalse('FES_PACKAGE_IDS' in env)
@@ -249,8 +245,6 @@ class CoreBuildTest(unittest.TestCase):
     def test_build_environment_drops_ambient_optional_package_inputs(self):
         ambient = {
             'FES_UNAVAILABLE_CORES': '/tmp/previous-unavailable-cores.json',
-            'FES_COLECO_PACKAGE_DIR': '/tmp/previous-package',
-            'FES_COLECO_PACKAGE_SELECTION': '/tmp/previous-selection',
             'FES_RAMTEST_PACKAGE_DIR': '/tmp/previous-ramtest',
             'FES_RAMTEST_PACKAGE_SELECTION': '/tmp/previous-ramtest-selection',
             'CC': 'clang',
@@ -313,7 +307,7 @@ class CoreBuildTest(unittest.TestCase):
 
         def fake_resolve(source, packages_revision, selection_path, force=False, env=None, recipe=None):
             calls.append(force)
-            return {'directory': Path('/pkg'), 'inputs': {'selection': {'package_id': 'fes.coleco'}}}
+            return {'directory': Path('/pkg'), 'inputs': {'selection': {'package_id': 'fes.ramtest'}}}
 
         def missing_shell(*args, **kwargs):
             raise MissingVideoShell('resolved video package has no frozen companion')
@@ -325,7 +319,7 @@ class CoreBuildTest(unittest.TestCase):
              patch('factory_video_parts.resolve_video_parts', side_effect=missing_shell):
             with self.assertRaises(MissingVideoShell) as caught:
                 build.resolve_selected_package(
-                    revisions, Path('/out/fes-coleco.package-selection.toml'), {}, recipe=recipe)
+                    revisions, Path('/out/fes-ramtest.package-selection.toml'), {}, recipe=recipe)
         self.assertEqual(calls, [False])
         self.assertIn('explicit rebuild', str(caught.exception))
         with patch.object(build, 'source_checkout', return_value=Path('/work/misteross')), \
@@ -333,7 +327,7 @@ class CoreBuildTest(unittest.TestCase):
              patch('factory_video_parts.resolve_video_parts', side_effect=missing_shell):
             with self.assertRaises(MissingVideoShell) as forced:
                 build.resolve_selected_package(
-                    revisions, Path('/out/fes-coleco.package-selection.toml'), {}, force=True, recipe=recipe)
+                    revisions, Path('/out/fes-ramtest.package-selection.toml'), {}, force=True, recipe=recipe)
         self.assertEqual(calls, [False, True])
         self.assertNotIn('explicit rebuild', str(forced.exception))
 
@@ -365,11 +359,11 @@ class CoreBuildTest(unittest.TestCase):
         with patch.object(build, 'resolve_package_for_action', side_effect=fake_resolve):
             result = build.resolve_packages_for_action(
                 {'misteross': 'a' * 40, 'mister-packages': 'b' * 40},
-                Path('/out'), {'KEEP': '1'}, 'build', ('fes.pc286', 'fes.coleco'))
-        self.assertEqual(result, (({'recipe': 'fes.pc286'}, {'recipe': 'fes.coleco'}), ()))
+                Path('/out'), {'KEEP': '1'}, 'build', ('fes.pc286', 'fes.ramtest'))
+        self.assertEqual(result, (({'recipe': 'fes.pc286'}, {'recipe': 'fes.ramtest'}), ()))
         self.assertEqual(resolved, [
             (Path('/out'), 'build', 'fes.pc286'),
-            (Path('/out'), 'build', 'fes.coleco'),
+            (Path('/out'), 'build', 'fes.ramtest'),
         ])
 
     def test_verify_refuses_receipt_without_bound_inputs_and_detects_tampering(self):
@@ -460,21 +454,21 @@ class CoreBuildTest(unittest.TestCase):
                            'core_rbf_sha256': '6' * 64},
             },
             {
-                'directory': Path('/packages/coleco'),
-                'selection_path': Path('/records/fes-coleco.package-selection.toml'),
-                'inputs': {'selection': {'core_id': 'fes.coleco', 'package_id': 'c' * 64},
+                'directory': Path('/packages/ramtest'),
+                'selection_path': Path('/records/fes-ramtest.package-selection.toml'),
+                'inputs': {'selection': {'core_id': 'fes.ramtest', 'package_id': 'c' * 64},
                            'selection_sha256': '7' * 64, 'manifest_sha256': '8' * 64,
                            'core_rbf_sha256': '9' * 64},
             },
         )
         self.assertEqual(build.package_arguments(packages), [
-            'FES_PACKAGE_IDS=fes.pong,fes.pc286,fes.coleco',
+            'FES_PACKAGE_IDS=fes.pong,fes.pc286,fes.ramtest',
             'FES_PONG_PACKAGE_DIR=/packages/pong',
             'FES_PONG_PACKAGE_SELECTION=/records/fes-pong.package-selection.toml',
             'FES_PC286_PACKAGE_DIR=/packages/pc286',
             'FES_PC286_PACKAGE_SELECTION=/records/fes-pc286.package-selection.toml',
-            'FES_COLECO_PACKAGE_DIR=/packages/coleco',
-            'FES_COLECO_PACKAGE_SELECTION=/records/fes-coleco.package-selection.toml',
+            'FES_RAMTEST_PACKAGE_DIR=/packages/ramtest',
+            'FES_RAMTEST_PACKAGE_SELECTION=/records/fes-ramtest.package-selection.toml',
         ])
         ramtest_only = ({
             'directory': Path('/packages/ramtest'),
@@ -686,7 +680,7 @@ class CoreBuildTest(unittest.TestCase):
         } for core_id, package_id in (
             ('fes.pong', 'a' * 64),
             ('fes.pc286', 'b' * 64),
-            ('fes.coleco', 'c' * 64),
+            ('fes.menu', 'c' * 64),
         ))
         captured = {}
         artifact_manifest = {'provenance': {'runtime': '5' * 40, 'fogcast': '6' * 40},
@@ -770,8 +764,6 @@ class CoreBuildTest(unittest.TestCase):
                         'FES_PONG_PACKAGE_SELECTION': '/ambient/pong-selection',
                         'FES_PC286_PACKAGE_DIR': '/ambient/pc286',
                         'FES_PC286_PACKAGE_SELECTION': '/ambient/pc286-selection',
-                        'FES_COLECO_PACKAGE_DIR': '/ambient/coleco',
-                        'FES_COLECO_PACKAGE_SELECTION': '/ambient/coleco-selection',
                         'FES_RAMTEST_PACKAGE_DIR': '/ambient/ramtest',
                         'FES_RAMTEST_PACKAGE_SELECTION': '/ambient/ramtest-selection',
                     }),
@@ -827,8 +819,8 @@ class CoreBuildTest(unittest.TestCase):
         self.assertEqual(captured['assembly_lock']['splash_rbf'],
                          tomllib.loads((build.IMAGE / 'build/native-inputs.toml').read_text())['splash_rbf'])
         self.assertEqual(captured['env']['FES_PACKAGE_IDS'],
-                         'fes.pong,fes.pc286,fes.coleco')
-        for core_id in ('fes.pong', 'fes.pc286', 'fes.coleco'):
+                         'fes.pong,fes.pc286,fes.menu')
+        for core_id in ('fes.pong', 'fes.pc286', 'fes.menu'):
             prefix = core_id.upper().replace('.', '_')
             self.assertEqual(captured['env'][prefix + '_PACKAGE_DIR'],
                              str(Path('/packages') / core_id))
@@ -884,10 +876,10 @@ class CoreBuildTest(unittest.TestCase):
             ])
             self.assertEqual(build.verify_package_outputs(output, packages), names)
 
-            (output / 'fes-coleco.package-selection.toml').write_bytes(b'extra')
+            (output / 'fes-ramtest.package-selection.toml').write_bytes(b'extra')
             with self.assertRaisesRegex(ValueError, 'closed set'):
                 build.verify_package_outputs(output, packages)
-            (output / 'fes-coleco.package-selection.toml').unlink()
+            (output / 'fes-ramtest.package-selection.toml').unlink()
             extra = output / 'core-packages' / ('c' * 64)
             (output / 'core-packages').chmod(0o755)
             extra.mkdir()
@@ -1284,7 +1276,7 @@ class CoreBuildTest(unittest.TestCase):
             built = root / 'built.toml'
             built.write_bytes(selection.read_bytes())
             for stale_name in ('fes-pc286.package-selection.toml',
-                               'fes-coleco.package-selection.toml'):
+                               'fes-ramtest.package-selection.toml'):
                 stale_selection = output / stale_name
                 stale_selection.write_bytes(b'stale selection')
                 stale_selection.chmod(0o444)
@@ -1307,7 +1299,7 @@ class CoreBuildTest(unittest.TestCase):
                 f'core-packages/{identity}/manifest.toml',
                 f'core-packages/{identity}/core.rbf'])
             self.assertFalse((output / 'fes-pc286.package-selection.toml').exists())
-            self.assertFalse((output / 'fes-coleco.package-selection.toml').exists())
+            self.assertFalse((output / 'fes-ramtest.package-selection.toml').exists())
             build.verify_package_outputs(output, package)
             (output / 'megadrive.rbf').write_bytes(b'legacy')
             with self.assertRaisesRegex(ValueError, 'stale top-level'):
@@ -1403,12 +1395,14 @@ class CoreBuildTest(unittest.TestCase):
 
 
 class C64AcceptanceDocsTests(unittest.TestCase):
-    def test_core_status_describes_the_current_accepted_package(self):
+    def test_core_status_distinguishes_media_support_from_game_acceptance(self):
         root = Path(__file__).resolve().parents[1]
         status = (root / 'docs/core-status.md').read_text()
         preamble = status.split('## Matrix', 1)[0]
 
-        self.assertIn('current 0.5.0 native-drive core', preamble)
+        self.assertIn('The 1.2.0 core sources add writable', preamble)
+        self.assertIn('The 0.5.0 native-drive core is sealed as HIP', preamble)
+        self.assertNotIn('current 0.5.0', preamble)
         self.assertIn('exact-artifact game acceptance on Kit B', preamble)
         self.assertIn('live eject in two launches and measured audio/video cadence', preamble)
         self.assertIn('does not qualify the 0.5.0 package', preamble)
@@ -1419,6 +1413,9 @@ class C64AcceptanceDocsTests(unittest.TestCase):
             line for line in status.splitlines()
             if line.startswith('| `fes.c64` |')
         )
+        self.assertTrue(c64_row.startswith('| `fes.c64` | 1.2.0 |'))
+        self.assertIn('`fes.media.c64-disk-write` 1.0', c64_row)
+        self.assertIn('`fes.media.c64-tape` 1.0', c64_row)
         self.assertIn('Ctrl+U reached LEVEL 002 in both launches', c64_row)
         self.assertIn('live eject in both launches of the 8 Nov rerun `mw3`', c64_row)
         self.assertIn('no audio dropouts', c64_row)

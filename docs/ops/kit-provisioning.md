@@ -12,11 +12,11 @@ network on a kit that is already running:
 [Run a core on a kit](../run-a-core.md).
 
 Kits of the same type are equivalent. DE10-Nano kits A and B are
-interchangeable. DE25-Nano kits are discovered from
-`~/kit-status/de25-<SERIAL>-STATUS.md` (J8G `TRWU8J8G` / `de25-j8g`, CBL
-`TRWU8CBL` / `de25-cbl`, plus any later serial). Never substitute a DE10
-kit for a DE25 kit, or the reverse. A DE10 pass does not satisfy a DE25
-check.
+interchangeable. The DE25-Nano pool is the lab kits J8G and CBL, plus any
+kits that joined by themselves. Capabilities and the live list are in
+[Shared kits and Powerboat](shared-kits-and-powerboat.md). Never substitute
+a DE10 kit for a DE25 kit, or the reverse. A DE10 pass does not satisfy a
+DE25 check.
 
 ## Safety boundaries
 
@@ -46,7 +46,8 @@ Work on Powerboat. Check disk (`>=30G` free). Read the kit ledgers in
 | --- | --- |
 | DE10 A | `~/kit-status/kitA-STATUS.md` |
 | DE10 B | `~/kit-status/kitB-STATUS.md` |
-| DE25 | `~/kit-status/de25-<SERIAL>-STATUS.md` |
+| DE25 lab kit | `~/kit-status/de25-<SERIAL>-STATUS.md` |
+| DE25 joined kit | `~/kit-status/joined-de25-<SERIAL>-STATUS.md` |
 
 The last `## ` heading is the kit's state. `FREE` is available. `IN USE`
 or `CLAIMED` is another job. `HELD` is a deliberate keep-out. `RESTORE_INCOMPLETE`
@@ -194,8 +195,9 @@ Set and clear a keep-out only with
 ~/lander-hilq/kit_hold.py release KIT --owner NAME (--unchanged | --verified EVIDENCE)
 ```
 
-`KIT` is `A`, `B`, `J8G` (also `D25`, `TRWU8J8G`) or `CBL` (also
-`TRWU8CBL`). Every scheduler treats `HELD` as not free. An expired hold
+`KIT` is `A`, `B`, `J8G` (also `D25`, `TRWU8J8G`), `CBL` (also
+`TRWU8CBL`), or a kit that joined by itself, by its short name or serial.
+Every scheduler treats `HELD` as not free. An expired hold
 stays `HELD` and `status` flags it `EXPIRED`. Releasing someone else's
 hold needs `--force`. `--unchanged` re-issues the previous `FREE` heading
 and is refused if the kit was not `FREE` then. Otherwise verify the
@@ -340,10 +342,12 @@ in place.
 
 ### Register a DE25 kit in the pool
 
-`de25_pool.py` discovers a board as soon as
-`~/kit-status/de25-<SERIAL>-STATUS.md` exists
+`de25_pool.py` discovers a lab board as soon as
+`~/kit-status/de25-<SERIAL>-STATUS.md` exists, and a joined board from
+`~/kit-status/joined-de25-<SERIAL>-STATUS.md`
 (`DE25_KIT_STATUS_DIR`, default `/home/deano/kit-status`). Short name is
-the last 3 characters of the serial; `kit_id` is `de25-<short>`.
+the last 3 characters of the serial; `kit_id` is `de25-<short>`. The live
+pool is described in [Shared kits and Powerboat](shared-kits-and-powerboat.md).
 
 A newly provisioned board is usable only after all of the following are
 in place ([DE25 kit HIL](../de25-kit-hil.md#adding-de25-kits-to-the-pool)):
@@ -370,8 +374,10 @@ one over SSH, and writes the restore record, the status file and
 `~/lander-hilq/kits/joined/<SHORT>`, which holds the kit's address.
 
 - **Name:** the kit cannot read its board's USB serial number, so it gets
-  `NET` and the last six digits of its MAC. `02:63:08:25:44:61` becomes
-  `NET254461`, short name `461`.
+  `NET` and the last six hex digits of its MAC. `02:63:08:25:44:61` becomes
+  `NET254461`, short name `461`. Currently joined: `461` (`NET254461`) and
+  `3bd` (`NETB1D3BD`). More can join or leave at any time; take the live
+  list from [Shared kits and Powerboat](shared-kits-and-powerboat.md).
 - **Jobs:** a joined kit has no serial console and no HDMI capture. It takes only
   jobs that pass `--joined-kits`, or name it with `--kit`. Pass the flag only for
   a job that reads the kit's identity from `DE25_SERIAL` and
@@ -384,7 +390,7 @@ one over SSH, and writes the restore record, the status file and
 - **Hold:** the pool reads the hold before every job. A joined kit that does not
   answer, or whose address another board now has, takes no job.
 - **Its record** is how its person left it. While the kit is free and idle, each
-  pass brings it up to date. After a failed restore the kit stays out until its
+  pass brings it up to date, and the pool does the same just before a job gets the kit. After a failed restore the kit stays out until its
   image, software, kernel and mounts match the record again. To accept its present state instead,
   delete its `joined-de25-NET…-STATUS.md`; the next pass adds it again.
 - **Its status file** has the `joined-` prefix so that older copies of
@@ -459,7 +465,8 @@ file. Bundle install-then-restore is pre-approved.
 moves the DE25 test kits to the kit software of `main` once a day. It tests that
 software on one kit first, then updates each kit in turn and moves its restore
 record. All of it goes through the kit queue. It names a kit only for that kit's
-own update. It never changes an image, a boot file or the flash.
+own update, and its test never uses a kit that joined by itself. It never
+changes an image, a boot file or the flash.
 
 It works in `~/fes-hil/de25-kit-software` on Powerboat (`DE25_KIT_UPDATE_DIR`):
 
@@ -471,20 +478,94 @@ It works in `~/fes-hil/de25-kit-software` on Powerboat (`DE25_KIT_UPDATE_DIR`):
 | `releases/<commit>/` | Tested bundles. The restore records point here, so do not delete one by hand. The script deletes those that no record names. |
 | `runs/` | Logs of the last 30 days, and older ones that a record, a status file or a release names. |
 
-- A kit that is off its restore record is not touched. A kit on which the new
-  software does not start goes back to its recorded bundle.
+- A kit that is off its restore record in more than its software is not touched.
+  A kit on which the new software does not start goes back to its recorded bundle.
+- It puts the file `/media/fat/fogcast/pool-updates` on each kit it updates. Such
+  a kit takes no update from its channel by itself, which would put it off its
+  record. To let a kit follow its channel again, take it off `kits` and delete the
+  file.
 - A commit that fails its test is not tried again; the next day takes a newer
   one. To try it again, delete `failed-commit`.
 - While updates fail, one GitHub issue is open. A pass that succeeds closes it.
 - Replace the test core when the software no longer accepts its shell version.
   Take one that a nightly has passed with network capture, such as the ZX81: the
-  test may land on any DE25 kit, and only J8G has HDMI capture.
+  test may land on any registered DE25 kit, and only J8G has HDMI capture.
 
 Install `de25_kit_update.py` in `~/lander-hilq` next to `de25_pool.py` and
 `kit_join.py`, with the systemd user service `lander-de25-kit-update.service`
 (`Type=oneshot`, `TimeoutStartSec=infinity`, `UMask=0077`,
 `ExecStart=/usr/bin/python3 -u /home/deano/lander-hilq/de25_kit_update.py run`)
 and a daily timer with `Persistent=true`.
+
+### DE10 test kits get the MENU that the nightly waits for
+
+A DE10 kit starts its MENU from its image. The nightly can therefore test a new
+MENU package only on an image that holds it, and until then reports
+`needs image` for `de10-nano/fes.menu`.
+[`scripts/powerboat/de10_image_update.py`](../../scripts/powerboat/de10_image_update.py)
+builds that image, installs it on the DE10 test kits and makes it their shared
+baseline. **Turning it on needs Deano's OK**, because it updates images on kits
+without asking each time.
+
+One pass (`run`), meant for a daily timer on Powerboat:
+
+1. It reads the nightly's record on `fes-build-3090`. It stops unless the nightly
+   waits for a DE10 image, has waited for the same package for 12 hours
+   (`--stable-hours`), and no nightly is running.
+2. It builds the image from the commit of the kits' shared baseline, with that
+   exact package. An image that needs another kernel or boot ABI is refused: that
+   is a new card, not an image update.
+3. It reads the finished image back: package, build commit, the interfaces that
+   the kits' present software must provide, and a scan for secrets.
+4. It claims all listed kits and the shared host together, once they are free, and
+   checks each kit against the baseline. Then it updates one kit after another.
+   Each must confirm the image, stay ready and pass the smoke test before the next
+   one starts. If any step fails, every kit goes back to the old image. If all
+   pass, `baseline.py sync-restore` moves the shared baseline.
+
+`run --build-only` stops after step 3. `check` says what a pass would do and
+changes nothing.
+
+It works in `~/fes-hil/de10-image-update` on Powerboat (`DE10_IMAGE_UPDATE_DIR`):
+
+| Path | Content |
+| --- | --- |
+| `kits` | The DE10 kits to update, `A` and `B`, one per line. While it is empty or missing, a pass builds the image and touches no kit. It must name every kit of the shared baseline, or nothing is installed. |
+| `fes/` | Its own clone of this repository. |
+| `releases/<package>-on-<image>/` | Checked images, for the image that the kits have now. |
+| `runs/` | Logs of the last 30 days, and older ones that a record or a status file names. |
+| `wanted.json` | The package that the nightly waits for, and since when. |
+| `failed-package` | The package that failed on a kit. It is not tried again. To try it again, delete this file. |
+
+- An update may delete a kit's previous image from the card. Before that, the
+  script makes sure that `~/fes-hil/baselines/image-<sha8>` holds a checked copy.
+  It deletes only copies that it made itself, after 30 days, and only when no
+  baseline record, status file or release names them.
+- A kit that is not back on the old image after a failure gets
+  `RESTORE_INCOMPLETE` in its status file and stays out of the pool.
+- While passes fail, one GitHub issue is open. The next pass that succeeds, or has
+  nothing to do, closes it.
+- A build needs 30 GB of free disk space and uses about 10 GB for a while.
+
+It uses programs that exist only on Powerboat, in `~/lander-hilq`: `baseline.py`,
+`hil_preflight.py`, `hilsmoke.py`, `kits/snap.sh` and `kits/kssh`. The kits' client
+programs come from the build that `current.json` names. It holds the lock of
+`promote-baseline.sh` while it updates kits, so the two never run together.
+
+To turn it on, after Deano's OK:
+
+1. Clone this repository to `~/fes-hil/de10-image-update/fes`.
+2. Install `de10_image_update.py` in `~/lander-hilq` next to `kit_hold.py`.
+3. Add the systemd user service `lander-de10-image-update.service`
+   (`Type=oneshot`, `TimeoutStartSec=infinity`, `UMask=0022`,
+   `ExecStart=/usr/bin/python3 -u /home/deano/lander-hilq/de10_image_update.py run`),
+   with the `FES_CACHE_ROOT`, `FES_TOOLCHAIN_CACHE_ROOT` and
+   `FES_TARGET_IMAGE_SHARED_CACHE` of the baseline builds as `Environment=`, and a
+   daily timer with `Persistent=true`.
+4. Read `check`, then `run --build-only`. Then write `A` and `B` to `kits`.
+
+To turn it off, empty `kits`: from the next pass on, no kit is touched. Stop the
+timer to end the builds too. Do not stop the service while it updates a kit.
 
 ### Linux image update and rollback
 

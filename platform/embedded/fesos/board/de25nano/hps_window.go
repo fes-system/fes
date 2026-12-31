@@ -9,8 +9,8 @@ import (
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/board/arm64map"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 )
 
 // HPSWindowConfig selects the bounded physical HPS DDR range exposed to FPGA

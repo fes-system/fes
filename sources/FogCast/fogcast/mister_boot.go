@@ -163,6 +163,16 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 	if err != nil {
 		return nil, err
 	}
+	if hasSNESChipSlots(descriptor) {
+		chip, whole, err := snesChipPrefix(descriptor, files, media.ReadCloser, media.size)
+		if err != nil {
+			return nil, err
+		}
+		prefix = chip
+		read := *media
+		read.ReadCloser = prefixedReadCloser{Reader: whole, Closer: media.ReadCloser}
+		media = &read
+	}
 	if len(prefix) == 0 {
 		return media, nil
 	}
@@ -182,14 +192,14 @@ func misterBootPrefix(descriptor corepackage.Descriptor, files map[string]string
 		path := files[slot.ID]
 		if path == "" {
 			if slot.Required {
-				return nil, protocol.FirmwareAdmissionError("configure firmware.mister." + slot.ID + " for " + descriptor.Core.ID)
+				return nil, missingMisterBootROM(descriptor, slot)
 			}
 			continue
 		}
 		resolved, err := readMisterFirmwareSlot(path, slot)
 		if err != nil {
 			return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
-				Message: fmt.Sprintf("firmware.mister.%s is invalid: %v", slot.ID, err), Cause: err}
+				Message: fmt.Sprintf("the %s boot ROM (%s) is invalid: %v", descriptor.Core.ID, slot.ID, err), Cause: err}
 		}
 		roms = append(roms, resolved...)
 	}

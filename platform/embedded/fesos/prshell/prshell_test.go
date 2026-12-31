@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	rag "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -1010,28 +1010,6 @@ func TestSessionLifecycleAndFailures(t *testing.T) {
 				rag.FesApplicationInterfaceMediaBlobID,
 				rag.FesApplicationInterfaceAudioPcmS16Stereo48kID,
 				rag.FesApplicationInterfaceGamepadPortsID,
-			},
-		},
-		{
-			id:      "coleco",
-			coreID:  "fes.coleco",
-			system:  "coleco",
-			hwID:    0xc003000d,
-			abiTag:  rag.FesApplicationABITag,
-			wantABI: rag.FesApplicationABIID,
-			caps: uint32(rag.FesApplicationCapabilityVideoFixed720p60 |
-				rag.FesApplicationCapabilityMediaBlob |
-				rag.FesApplicationCapabilityMediaBlobStream |
-				rag.FesApplicationCapabilityAudioPcmS16Stereo48k |
-				rag.FesApplicationCapabilityGamepadPorts |
-				rag.FesApplicationCapabilityKeypadPorts),
-			wantIfaces: []string{
-				rag.FesApplicationInterfaceVideoFixed720p60ID,
-				rag.FesApplicationInterfaceMediaBlobID,
-				rag.FesApplicationInterfaceMediaBlobStreamID,
-				rag.FesApplicationInterfaceAudioPcmS16Stereo48kID,
-				rag.FesApplicationInterfaceGamepadPortsID,
-				rag.FesApplicationInterfaceKeypadPortsID,
 			},
 		},
 		{

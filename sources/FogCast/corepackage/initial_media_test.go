@@ -274,3 +274,40 @@ func TestInitialPcxtMediaRidesWithUploadedFirmware(t *testing.T) {
 		}
 	}
 }
+
+func TestInitialC64DiskRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	in := initialSTInput(t)
+	in.Parts = nil
+	manifest, base, mapping, err := readArchive(in.Package)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest = bytes.ReplaceAll(manifest, []byte("fes.media.atari-st-floppy"), []byte("fes.media.c64-disk"))
+	manifest = bytes.Replace(manifest, []byte("id = \"fes.computer\"\nmajor = 1\nminor = 0"), []byte("id = \"fes.computer\"\nmajor = 1\nminor = 1"), 1)
+	in.Package = romArchive(manifest, base, mapping)
+	disk := bytes.Repeat([]byte{0x73}, 174848)
+	in.InitialMedia = &InitialMedia{GameID: "hello", BaseMediaID: romDigest(disk), Bytes: disk}
+	prepared, err := PrepareROMInput(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged, err := StageROMInputBytes(ctx, t.TempDir(), prepared.Bytes())
+	if err != nil || staged.InitialMedia == nil || staged.InitialMedia.InterfaceID != "fes.media.c64-disk" || staged.InitialMedia.Size != 174848 {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := staged.Cleanup(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	actual, err := os.ReadFile(staged.InitialMedia.Path)
+	if err != nil || !bytes.Equal(actual, disk) {
+		t.Fatal(err)
+	}
+	in.InitialMedia.Bytes = disk[:len(disk)-1]
+	in.InitialMedia.BaseMediaID = romDigest(in.InitialMedia.Bytes)
+	if _, err := PrepareROMInput(ctx, in); err == nil {
+		t.Fatal("accepted a partial D64")
+	}
+}

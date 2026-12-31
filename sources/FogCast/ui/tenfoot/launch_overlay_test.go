@@ -25,9 +25,6 @@ func TestLaunchOverlayCopyUsesRealPhasesWithoutPercent(t *testing.T) {
 	if got.Phase != "launching Donkey Kong" || strings.Contains(got.Phase, "%") {
 		t.Fatalf("invented progress %q", got.Phase)
 	}
-	if !strings.Contains(got.Hint, "launch in progress") {
-		t.Fatalf("busy hint %q", got.Hint)
-	}
 
 	base.Session.Progress = "transferring cartridge"
 	if phase := launchOverlayCopy(base).Phase; phase != "transferring cartridge" {
@@ -47,8 +44,8 @@ func TestLaunchOverlayCopyUsesRealPhasesWithoutPercent(t *testing.T) {
 	if !fail.Visible || !fail.Failed || fail.Heading != "Launch failed" {
 		t.Fatalf("fail overlay %+v", fail)
 	}
-	if !strings.Contains(fail.Reason, "TRANSFER_FAILED") || !strings.Contains(fail.Reason, "content transfer failed") {
-		t.Fatalf("reason %q", fail.Reason)
+	if fail.Reason != "content transfer failed" || fail.Phase != "" {
+		t.Fatalf("reason %q phase %q", fail.Reason, fail.Phase)
 	}
 	if strings.Contains(fail.Reason, "%") || !strings.Contains(fail.Hint, "retry") || !strings.Contains(fail.Hint, "back to room") {
 		t.Fatalf("fail copy %+v", fail)
@@ -130,7 +127,7 @@ func TestRoomConfirmShowsLaunchOverlayAndDropsDuplicatePost(t *testing.T) {
 	if copy.Phase == "" || strings.Contains(copy.Phase, "%") {
 		t.Fatalf("honest phase %q", copy.Phase)
 	}
-	if !strings.Contains(snap.HeaderHint(), "launch in progress") {
+	if snap.HeaderHint() != "" {
 		t.Fatalf("hint %q", snap.HeaderHint())
 	}
 	if h.launchCount() != 0 {
@@ -191,7 +188,7 @@ func TestRoomLaunchFailureKeepsFocusAndOffersRetry(t *testing.T) {
 	if snap.Launch.Phase != "host" || snap.Launch.ErrorCode != "TRANSFER_FAILED" {
 		t.Fatalf("launch %+v", snap.Launch)
 	}
-	if !strings.Contains(copy.Reason, "TRANSFER_FAILED") {
+	if copy.Reason != "content transfer failed" {
 		t.Fatalf("reason %q", copy.Reason)
 	}
 	if snap.Room.Destination.Label != focus || !snap.Room.Open {

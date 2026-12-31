@@ -6,6 +6,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 TAMAGO = ROOT / "platform/embedded/fesos"
+DE25RUNTIME = ROOT / "platform/de25runtime"
 # Read the runner's literal policy without importing build tooling into the
 # shared parent-test interpreter or changing its module search path.
 VERIFY_SOURCE = (TAMAGO / "nativefabric/verify.py").read_text()
@@ -22,6 +23,7 @@ def _literal_binding(name):
 
 
 SUPPORT_PACKAGES = _literal_binding("NATIVE_SUPPORT_PACKAGES")
+DE25RUNTIME_SUPPORT_PACKAGES = _literal_binding("DE25RUNTIME_SUPPORT_PACKAGES")
 PHASES = _literal_binding("NATIVE_PHASES")
 
 
@@ -48,12 +50,23 @@ class NativePhaseTests(unittest.TestCase):
             "./board/arm64map",
             "./nativefabriccheck",
             "./embeddedcontrol/...",
-            "./fabricmodel",
-            "./runtimeadmission",
         )
         self.assertEqual(SUPPORT_PACKAGES, expected)
         for pkg in SUPPORT_PACKAGES:
             directory = TAMAGO / pkg.removeprefix("./").removesuffix("/...")
+            tests = [
+                name
+                for source in directory.rglob("*_test.go")
+                for name in re.findall(r"^func (Test\w+)\(t \*testing\.T\)", source.read_text(), re.MULTILINE)
+            ]
+            self.assertTrue(tests, pkg)
+        expected_de25 = (
+            "./fabricmodel",
+            "./runtimeadmission",
+        )
+        self.assertEqual(DE25RUNTIME_SUPPORT_PACKAGES, expected_de25)
+        for pkg in DE25RUNTIME_SUPPORT_PACKAGES:
+            directory = DE25RUNTIME / pkg.removeprefix("./").removesuffix("/...")
             tests = [
                 name
                 for source in directory.rglob("*_test.go")

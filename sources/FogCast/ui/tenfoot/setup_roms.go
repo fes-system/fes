@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/romfiles"
+	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -51,6 +51,9 @@ func (a *App) corePickerRootsLocked() []FirmwarePickerRow {
 	if a.kitHost {
 		roots = slices.DeleteFunc(roots, func(r FirmwarePickerRow) bool { return r.Kind == firmwarePickerKindOSK })
 	}
+	if s.HardwareMode == biosFileMode {
+		return append(biosPlaceRows(a.hostSettings.Libraries), roots...)
+	}
 	rom, ok := s.pickedROM()
 	if !ok {
 		return roots
@@ -66,7 +69,7 @@ func samePickerRow(a, b FirmwarePickerRow) bool {
 	return a.Kind == b.Kind && a.Path == b.Path && a.Name == b.Name
 }
 
-// findSetupROMsLocked looks in the system's games folders for files that fit
+// findSetupROMsLocked looks in the system's games and BIOS folders for files that fit
 // the ROM being chosen, zipped ones included, and adds them to the page. Only
 // a launcher on its own FES can open those folders.
 func (a *App) findSetupROMsLocked() {
@@ -90,16 +93,26 @@ func (a *App) findSetupROMsLocked() {
 		ctx, cancel := context.WithTimeout(parent, romSearchTimeout)
 		defer cancel()
 		var found []FirmwarePickerRow
+		look := func(dir string) {
+			for _, f := range romfiles.Find(ctx, dir, sizes) {
+				if !slices.ContainsFunc(found, func(r FirmwarePickerRow) bool { return r.Path == f.Path }) {
+					found = append(found, FirmwarePickerRow{Name: filepath.Base(f.Path), Path: f.Path, Kind: firmwarePickerKindFile, Size: f.Size})
+				}
+			}
+		}
 		settings, err := client.LibrarySettings(ctx)
 		if err == nil {
 			for _, lib := range settings.Libraries {
 				if lib.System != system {
 					continue
 				}
-				for _, f := range romfiles.Find(ctx, lib.Root, sizes) {
-					found = append(found, FirmwarePickerRow{Name: filepath.Base(f.Path), Path: f.Path, Kind: firmwarePickerKindFile, Size: f.Size})
-				}
+				look(lib.Root)
 			}
+		}
+		// The games folders' own BIOS folders are searched already.
+		folders, _ := client.BIOSFolders(ctx, protocol.System(system))
+		for _, dir := range folders {
+			look(dir)
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -114,7 +127,7 @@ func (a *App) findSetupROMsLocked() {
 		s.Files, s.Index = retainPickerSelection(s.Files, a.corePickerRootsLocked(), s.Index, samePickerRow)
 		s.Status = "Choose the file to use."
 		if len(found) == 0 {
-			s.Status = "No file of " + protocol.ROMFileSizeText(rom.ID, rom.SourceSize) + " bytes in this system's games folder. Add one there, zipped or not, or look in another folder."
+			s.Status = "No file of " + protocol.ROMFileSizeText(rom.ID, rom.SourceSize) + " bytes in this system's games or BIOS folder. Add one there, zipped or not, or look in another folder."
 		}
 	}()
 }

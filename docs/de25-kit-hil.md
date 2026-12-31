@@ -1,14 +1,19 @@
 # DE25 kit development and HIL
 
-DE25-Nano kits are interchangeable and discovered dynamically by
-`de25_pool.py` from `DE25_KIT_STATUS_DIR` (default `~/kit-status`) via
-`de25-<SERIAL>-STATUS.md` files (currently J8G `TRWU8J8G` / `de25-j8g`, CBL
-`TRWU8CBL` / `de25-cbl`, plus any newly added DE25 serials; short name = last
-3 characters of serial, `kit_id = de25-<short>`).
+DE25-Nano kits are interchangeable. The live pool is the lab kits J8G and
+CBL, plus any kits that joined by themselves. Capabilities and how to read
+the current list are in
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md).
+`de25_pool.py` discovers lab kits from `de25-<SERIAL>-STATUS.md` and joined
+kits from `joined-de25-<SERIAL>-STATUS.md` in `DE25_KIT_STATUS_DIR`
+(default `~/kit-status`). Short name is the last 3 characters of the
+serial; `kit_id = de25-<short>`.
 
-Any core is fine on any free DE25 kit. Each kit has its own ledger
-(`~/kit-status/de25-<SERIAL>-STATUS.md`), locks, serial-bound identity check
-and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`).
+Any core is fine on any free DE25 kit that can run the job. Each kit has
+its own ledger (`~/kit-status/de25-<SERIAL>-STATUS.md`, or
+`joined-de25-<SERIAL>-STATUS.md` for a kit that joined by itself), locks,
+identity check and restore baseline
+(`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`).
 One job per kit. A DE10 kit cannot satisfy a DE25 check.
 
 DE25 kits share one physical HDMI capture switch. Only J8G (`TRWU8J8G`) is
@@ -30,9 +35,10 @@ it. Non-scanout DE25 CPU-HDMI cores default to network frame and audio capture
 `network_video`, so `de25_pool.py` dispatches network jobs to any free DE25 kit
 (preferring non-capture kits first so the HDMI capture kit stays free for
 scanout and explicit HDMI audio checks) and exports `DE25_VIDEO_MODE=network`.
-Newly provisioned 3rd/4th DE25 kits are accepted dynamically from their
-`current-restore-de25-<SERIAL>.json` baseline by `nightly-kit-worker.py`,
-`nightly-de25-smoke.py`, `hil-de25-core.sh`, and `verify_fesos_2b.py`.
+Further DE25 kits, including kits that joined by themselves, are accepted
+dynamically from their `current-restore-de25-<SERIAL>.json` baseline by
+`nightly-kit-worker.py`, `nightly-de25-smoke.py`, `hil-de25-core.sh`, and
+`verify_fesos_2b.py`. Joined kits take only jobs that pass `--joined-kits`.
 In network mode, `fes.pc386` (`486sx`/`486dx`) and `fes.pcp5` verify Quake audio
 using their hardware `fes.capture.pc386-native` (`PCM1`) ring,
 `de25_conformance.py` accepts `--audio-url` (wired by `hil-de25-core.sh` to
@@ -274,11 +280,7 @@ change.
 
 #### CD-i
 
-A pull request that changes `cores/fes-cdi`, `boards/de25nano/cdi`,
-`build_cdi_package.py` or `shared-rtl/fes_cdi_core.sv` seals `fes.cdi` and tests
-it on a DE25 kit. A change to only its other shared RTL, such as the 68070 in
-`fes-common`, seals the smoke core as any shared change does; name `fes.cdi` in
-the seal selection to build the CD-i.
+The CD-i is built from [fes-cdi](https://github.com/fes-system/fes-cdi); a kit tests it when its pin moves.
 
 Nothing of Philips' or of a disc is in the repository or the package. The kit
 host supplies both: the 490's 640 KiB firmware from the smoke driver's ROM table
@@ -311,9 +313,9 @@ python3 scripts/powerboat/de25_pool.py --owner "nds-pr-$PR" \
   bash scripts/powerboat/hil-de25-watch.sh POOL "$PR" "$HEAD" "$BUILD" "$RUN"
 ```
 
-Before activating software, the runner verifies fifteen source files at the
+Before activating software, the runner verifies sixteen source files at the
 package's family revision and the FES controller probe in
-`scripts/powerboat/de25_nds_smoke/buttons.S`. It builds eleven cards with ARM
+`scripts/powerboat/de25_nds_smoke/buttons.S`. It builds twelve cards with ARM
 bare-metal binutils and Python. If the runner lacks the binutils, prepare
 the cards on a build host in a new directory.
 
@@ -324,7 +326,7 @@ python3 scripts/de25_nds_fixture.py --package "$PKG" --output "$CARDS"
 Transfer the directory and set `FES_DE25_NDS_CARDS` to its absolute path
 on the runner. Both workflows require access to the pinned family source
 and check all source and card digests. A family revision that lacks any
-of the ten family programs fails preflight.
+of the eleven family programs fails preflight.
 
 The runner derives a companion in memory from the verified `save.nds`.
 At offset 0x4020 the ARM9 test loads 0x53 as the first byte of
@@ -333,7 +335,7 @@ the initial value to 0xA6. Every byte of the new record is different.
 Preflight checks the companion's pinned SHA-256 too. No extra file is
 needed on the runner.
 
-One target lease covers fifteen launches of the same archive and 49 raw
+One target lease covers sixteen launches of the same archive and 51 raw
 captures. Each launch must confirm a newer generation in the same runtime.
 Each Stop must return idle and a second status read must confirm it.
 
@@ -427,15 +429,26 @@ Each Stop must return idle and a second status read must confirm it.
     of all twelve buttons, and six changes combining the pen, L on
     port 0 and Y on port 1. Releasing L must preserve Y and contact.
     Lifting the pen must preserve Y. The last release returns to neutral.
+16. Parquet fills each polygon list with 2,048 polygons and 6,144 vertices.
+    The lower LCD holds a capture of the first list, with each 8×6 cell
+    split diagonally into two colored triangles. The upper LCD shows the
+    second list live. Each cell contains two 4×6 quads. Together they
+    exercise 6,144 stored triangles across the two banks. Check all 98,304
+    pixels again at least 30 FV56 sequences later in the same generation.
+    This tests the repeated front list and both panels down to the final
+    row. It does not measure guest speed or count dropped polygons.
+    To check either raw capture independently, use the package's family
+    revision and run `python3 cores/fes-nds/sim/parquet.py --fv56 frame.ppm`.
 
-For Kites, Ribbons, Loopback, Capacity, Regatta, Clock and WDepth select a
+For Kites, Ribbons, Loopback, Capacity, Regatta, Clock, WDepth and Parquet select a
 512-byte backup, give no input and use the same FV56 conversion as
 for Beacon. Keep `boot.ppm`,
 `a-score.ppm`, `pen-score.ppm`, `b-reset.ppm`, `save-write.ppm`,
 `kites.ppm`, `companion-write.ppm`, `save-reload.ppm`, `flash-write.ppm`,
 `companion-reload.ppm`, `ribbons.ppm`, `flash-reload.ppm`,
 `loopback.ppm`, `capacity.ppm`, `regatta.ppm`, `regatta-wave.ppm`,
-`clock.ppm`, `wdepth.ppm`, `buttons.ppm` and the `key-*`, `release-*`
+`clock.ppm`, `wdepth.ppm`, `buttons.ppm`, `parquet.ppm`,
+`parquet-repeat.ppm` and the `key-*`, `release-*`
 and `chord-*` pictures as private 512×192 raw evidence.
 `result.json` records the software bundle, family and build revisions, card
 and archive digests, save ID, sessions, frames and lease release. Require
@@ -471,16 +484,16 @@ It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
 Neo Geo, PlayStation, Nintendo 64, Mega Drive, SVI-328, Sega Model 3,
-CPS-1, CPS-1.5, CPS-2, Pac-Man, Pengo, Time Pilot and Arkanoid need a
-game to show a picture and play sound. Their conformance checks use the
+CPS-1, CPS-1.5, CPS-2, System 16B, Pac-Man, Pengo, Time Pilot and Arkanoid need
+a game to show a picture and play sound. Their conformance checks use the
 host's own files listed in `config/de25-hil-games.toml`. Set `FES_DE25_GAMES`
 and `FES_DE25_BIOS` to use other folders. Game Boy shows a boot logo on
 its own and runs two games, one for each mode.
 
 The runner checks the hash of each MRA against the pinned metadata.
-For *Final Fight*, *Cadillacs and Dinosaurs* and *Progear* it fetches
-the MRA from a fixed commit in `jotego/jtbin`. Other ports use their own
-forks. The CPS-1.5 and CPS-2 games also need the host's QSound archive
+For *Final Fight*, *Cadillacs and Dinosaurs*, *Progear* and *Golden Axe* the
+runner fetches the MRA from a fixed commit in `jotego/jtbin`. Other ports use
+their own forks. The CPS-1.5 and CPS-2 games also need the host's QSound archive
 containing `dl-1425.bin`.
 
 The runner copies each game to a temporary library and stops before
@@ -822,14 +835,18 @@ the trial guard covers boot only.
 
 ## Adding DE25 kits to the pool
 
-CBL (`TRWU8CBL`) is in normal use alongside J8G (`TRWU8J8G`), each with its own
-ledger, locks and restore baseline. Any newly provisioned DE25 board is discovered
-automatically by `de25_pool.py` once its `~/kit-status/de25-<SERIAL>-STATUS.md`
-ledger, locks, serial, MAC, SSH host key, image, bundle, retained card backup,
-and restore baseline (`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`)
-are in place. Do not reuse another kit's address, host key or baseline. J8G's
-promotion runner does not update other kits' baselines; promotion stays per kit.
-The end-to-end add, flash, re-image and register procedure is
+The live pool is the lab kits J8G and CBL, plus any kits that joined by
+themselves. Each has its own ledger, locks and restore baseline. A lab
+board is discovered by `de25_pool.py` once its
+`~/kit-status/de25-<SERIAL>-STATUS.md` ledger, locks, serial, MAC, SSH host
+key, image, bundle, retained card backup, and restore baseline
+(`~/fes-hil/baselines/current-restore-de25-<SERIAL>.json`) are in place. A
+kit that joins by itself writes `joined-de25-<SERIAL>-STATUS.md`. Do not
+reuse another kit's address, host key or baseline. J8G's promotion runner
+does not update other kits' baselines; promotion stays per kit. The live
+list and capabilities are in
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). The
+end-to-end add, flash, re-image and register procedure is
 [kit provisioning](ops/kit-provisioning.md).
 
 ## Evidence boundary

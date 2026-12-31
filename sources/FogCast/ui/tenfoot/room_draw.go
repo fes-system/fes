@@ -236,6 +236,7 @@ func drawRoom(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuText
 	dev.SetBlend(gfx.BlendAlpha)
 	drawRoomDestination(dev, snap, labels, used)
 	drawRoomChrome(dev, snap, labels, used)
+	drawRoomAnswer(dev, snap, labels, used)
 }
 
 func drawRoomDestination(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -285,7 +286,7 @@ func drawRoomDestination(dev gfx.Device, snap Snapshot, labels map[string]gpuTex
 	}
 	action := strings.TrimSpace(d.Action)
 	if snap.Room.WaitAck {
-		action = waitAckCopy(snap)
+		action = waitAckCopy
 	}
 	if action != "" {
 		drawLabel(dev, labels, used, "rd-action", x+pad, y+88, w-2*pad, 16, action)
@@ -301,9 +302,6 @@ func drawRoomChoice(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	title := rooms.EditionChoiceAction
 	if snap.Room.Destination.Choice == rooms.ChoiceBackend {
 		title = rooms.BackendChoiceAction
-	}
-	if snap.Room.ID == colecoArcadeRoomID && snap.Room.DuringPlay && snap.Session.State == "active" && snap.Session.Coleco {
-		title = colecoRunningDestinationAction
 	}
 	l := retroLookFor(snap)
 	drawRetroWindow(dev, snap, labels, used, l, rectI{panel.X, panel.Y, panel.W, panel.H}, "rchoice-title", title, false)
@@ -388,6 +386,13 @@ func drawTapePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 	if hint == "" {
 		hint = tapePickerHint(snap.Affinity)
 	}
+	if keys := snap.TapePicker.KeyboardHint; keys != "" {
+		step := l.step(firmwareCardText, l.pal.bodyFace)
+		panel.H -= step
+		panel.FooterH -= step
+		drawRetroLine(dev, labels, used, "tape-keys", panel.X+8*l.s, panel.Y+panel.H-4*l.s,
+			panel.W-16*l.s, firmwareCardText*l.s, l.pal.bodyFace, l.ink, snap.padHint(keys))
+	}
 	drawRetroListFooter(dev, labels, used, l, panel, "tape", status, snap.padHint(hint))
 }
 
@@ -422,7 +427,9 @@ func drawRoomChrome(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 				drawFESLabel(dev, labels, used, "nopanel-status", snap.Room.OffsetX+16, snap.Room.OffsetY+snap.Room.Height-footer+12, width, 18, line)
 				return
 			}
-			drawRetroFooterStatus(dev, labels, used, snap, line)
+			drawRetroFooterStatus(dev, labels, used, snap, line, false)
+		} else if snap.Background.Line != "" {
+			drawRetroFooterStatus(dev, labels, used, snap, snap.Background.Line, true)
 		}
 		return
 	}
@@ -510,18 +517,13 @@ func drawLaunchOverlay(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 		}
 	}
 	if reason := strings.TrimSpace(copy.Reason); reason != "" && reason != copy.Phase {
-		drawLabel(dev, labels, used, "launch-ov-reason", x+20, bodyY, panelW-40, 16, reason)
-	}
-	hint := strings.TrimSpace(copy.Hint)
-	if hint == "" {
-		if copy.Failed {
-			hint = launchOverlayFailHint(snap.Affinity)
-		} else {
-			hint = launchOverlayBusyHint(snap.Affinity)
+		for i, line := range launchOverlayReasonLines(reason, panelW) {
+			drawLabel(dev, labels, used, fmt.Sprintf("launch-ov-reason-%d", i), x+20, bodyY+i*launchReasonStep, panelW-40, launchReasonSize, line)
 		}
 	}
-	hint = snap.padHint(hint)
-	drawLabel(dev, labels, used, "launch-ov-hint", x+20, y+panelH-28, panelW-40, 14, hint)
+	if copy.Hint != "" {
+		drawLabel(dev, labels, used, "launch-ov-hint", x+20, y+panelH-28, panelW-40, 14, snap.padHint(copy.Hint))
+	}
 }
 
 func drawRoomError(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -564,22 +566,32 @@ func roomErrorHint(room RoomSnapshot, kind InputKind) string {
 // drawRetroFooterStatus puts the launcher's status on the right of the
 // room's own retro footer bar (stdlib retro.footer: the bottom 16 logical
 // pixels of the integer-scaled grid), clear of the button legend on its
-// left, in the theme's footer colours.
-func drawRetroFooterStatus(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, snap Snapshot, line string) {
+// left, in the theme's footer colours. working puts the running blocks of
+// background work before it.
+func drawRetroFooterStatus(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, snap Snapshot, line string, working bool) {
 	w, h := snap.Room.Width, snap.Room.Height
 	scale := max(1, min(w/512, h/300))
 	gh := h / scale
 	bandY := snap.Room.OffsetY + (h-gh*scale)/2 + (gh-16)*scale
 	bandH := 16 * scale
 	size := min(18, bandH-4)
-	maxW := w/2 - 24
+	blocksW := 0
+	if working {
+		blocksW = backgroundBlocksWidth(scale)
+	}
+	maxW := w/2 - 24 - blocksW
 	textW := min(gfx.MeasureText(line, size)+4, maxW)
 	right := snap.Room.OffsetX + w - 8*scale
 	th := drawTheme(snap)
-	fillRect(dev, float32(right-textW-8), float32(bandY), float32(textW+8+8*scale), float32(bandH), th.FooterBar.R, th.FooterBar.G, th.FooterBar.B, 255)
+	fillRect(dev, float32(right-textW-blocksW-8), float32(bandY), float32(textW+blocksW+8+8*scale), float32(bandH), th.FooterBar.R, th.FooterBar.G, th.FooterBar.B, 255)
 	ink := gfx.RGB(16, 16, 24)
 	if int(th.FooterBar.R)*299+int(th.FooterBar.G)*587+int(th.FooterBar.B)*114 < 128*1000 {
 		ink = gfx.RGB(240, 240, 248)
+	}
+	if working {
+		off := ink
+		off.A = 80
+		drawBackgroundBlocks(dev, right-textW-blocksW, bandY+(bandH-4*scale)/2, scale, snap.Background.Lit, ink, off)
 	}
 	drawTintedLabel(dev, labels, used, "nopanel-status", right-textW, bandY+(bandH-size)/2, textW, size, ink, line)
 }

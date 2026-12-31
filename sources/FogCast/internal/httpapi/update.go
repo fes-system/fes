@@ -171,7 +171,7 @@ func registerUpdateRoutes(mux *http.ServeMux, token string, s *applianceupdate.S
 			updateError(w, err)
 			return
 		}
-		finishUpdateResponse(w, r, finish)
+		finishAcceptedResponse(w, r, "rebooting", finish)
 	}))
 	mux.Handle("POST /v1/update/rollback", mutation(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1)
@@ -185,7 +185,7 @@ func registerUpdateRoutes(mux *http.ServeMux, token string, s *applianceupdate.S
 			updateError(w, err)
 			return
 		}
-		finishUpdateResponse(w, r, finish)
+		finishAcceptedResponse(w, r, "rebooting", finish)
 	}))
 	mux.Handle("POST /v1/update/confirm", mutation(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -220,10 +220,14 @@ func decodeUpdateJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func finishUpdateResponse(w http.ResponseWriter, r *http.Request, finish func(context.Context) error) {
+// finishAcceptedResponse flushes 202 with accepted set to true, then runs finish.
+func finishAcceptedResponse(w http.ResponseWriter, r *http.Request, accepted string, finish func(context.Context) error) {
+	body := "{\"" + accepted + "\":true}\n"
 	w.Header().Set("Content-Type", "application/json")
+	// The length ends the reply here for the caller, not when finish returns.
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusAccepted)
-	_, err := io.WriteString(w, "{\"rebooting\":true}\n")
+	_, err := io.WriteString(w, body)
 	if err == nil {
 		err = http.NewResponseController(w).Flush()
 	}
@@ -263,7 +267,7 @@ func guardUpdateAdmission(next http.Handler, token string, s *applianceupdate.Se
 			return
 		}
 		switch r.URL.Path {
-		case "/v1/launcher/pairing", "/v1/session/display", "/v1/session/cpu-hdmi", "/v1/session/core-options", "/v1/development/media-stream", "/v1/development/media", "/v1/development/live-media", "/v1/development/clear-media", "/v1/development/insert-media", "/v1/development/eject-media", "/v1/library/media/insert", "/v1/library/media/save", "/v1/library/media/record/discard", "/v1/library/core/load", "/v1/library/core/compose", "/v1/library/core/parts", "/v1/library/core/settings", "/v1/library/disk-images", "/v1/library/soundfonts", "/v1/development/rbf", "/v1/development/core", "/v1/development/core/parts", "/v1/development/reboot", "/v1/kit/reboot", "/v1/input/attach", "/v1/input/local-keyboard", "/v1/input/detach", "/v1/input/stream":
+		case "/v1/launcher/pairing", "/v1/session/display", "/v1/session/cpu-hdmi", "/v1/session/core-options", "/v1/development/media-stream", "/v1/development/media", "/v1/development/live-media", "/v1/development/clear-media", "/v1/development/insert-media", "/v1/development/eject-media", "/v1/library/media/insert", "/v1/library/media/save", "/v1/library/media/record/discard", "/v1/library/core/load", "/v1/library/core/compose", "/v1/library/core/settings", "/v1/library/disk-images", "/v1/library/disc-images", "/v1/library/soundfonts", "/v1/development/rbf", "/v1/development/core", "/v1/development/reboot", "/v1/kit/reboot", "/v1/kit/shutdown", "/v1/input/attach", "/v1/input/local-keyboard", "/v1/input/detach", "/v1/input/stream":
 			guarded.ServeHTTP(w, r)
 		default:
 			next.ServeHTTP(w, r)

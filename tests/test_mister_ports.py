@@ -234,6 +234,43 @@ class LicenceScanTest(unittest.TestCase):
         with self.assertRaisesRegex(port_licenses.LicenceError, "package limit"):
             port_licenses.notice(big, repo=FORK, commit="a" * 40)
 
+    def test_memory_files_loaded_from_hdl_must_be_listed_and_licensed(self):
+        mif = "-- Your use of Intel Corporation's design tools is subject to the licence\nWIDTH=8;\n"
+        nes = ('// $readmemh("rtl/comment.hex", rom);\n`include "rom.inc"\nmodule nes;\n'
+               'spram #(12, 8, "rtl/player.mif") a();\nrom #(.INIT("font.hex")) b();\n'
+               'initial $readmemb("missing.mem", c);\nlocalparam CONF = "NES;;FS,NES;";\nendmodule\n')
+        t65 = BSD_HEADER + 'generic map (init_file => "rtl/t65/table.dat"); -- "rtl/comment.hex"\nc <= \'"\';\n'
+        files = port_files(**{
+            "rtl/nes.v": nes, "rtl/rom.inc": 'initial $readmemh("rtl/inner.hex", d);\n', "rtl/t65/T65.vhd": t65,
+            "rtl/player.mif": mif, "data/font.hex": "// SPDX-License-Identifier: MIT\n00\n",
+            "rtl/inner.hex": "00\n", "rtl/t65/table.dat": "00\n", "rtl/comment.hex": "00\n", "rtl/unused.mif": mif,
+            "sys/shell.mif": mif})
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tree(tmp, files)
+            record = port_licenses.scan(tmp, "NES")
+            self.assertEqual([p.split(",")[0] for p in record["problems"]], [
+                "data/font.hex: rtl/nes.v loads it", "rtl/inner.hex: rtl/rom.inc loads it",
+                "rtl/player.mif: rtl/nes.v loads it", "rtl/t65/table.dat: rtl/t65/T65.vhd loads it"])
+            self.assertIsNone(record["expression"])
+            names = ["data/font.hex", "rtl/inner.hex", "rtl/player.mif", "rtl/t65/table.dat"]
+            with open(Path(tmp) / "files.qip", "a") as qip:
+                qip.writelines(f"set_global_assignment -name MIF_FILE {name}\n" for name in names)
+            self.assertEqual([p.split(";")[0] for p in port_licenses.scan(tmp, "NES")["problems"]],
+                             [f"{name}: no licence of its own" for name in names[1:]])
+            overrides = "".join(f'\n[[licence.overrides]]\npath = "{name}"\nlicense = "GPL-3.0-or-later"\n'
+                                f'reason = "drawn for this core"\n' for name in names[1:])
+            write_tree(tmp, {"fes/port.toml": PORT_TOML + overrides})
+            record = port_licenses.scan(tmp, "NES")
+            self.assertEqual(record["problems"], [])
+            self.assertEqual({f["path"]: f["license"] for f in record["files"]}["data/font.hex"], "MIT")
+
+    def test_a_listed_memory_file_does_not_take_the_repository_licence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tree(tmp, port_files(**{"rtl/font.hex": "00\n"}))
+            with open(Path(tmp) / "files.qip", "a") as qip:
+                qip.write("set_global_assignment -name HEX_FILE rtl/font.hex\n")
+            self.assertRegex(" ".join(port_licenses.scan(tmp, "NES")["problems"]), "rtl/font.hex: no licence of its own")
+
     def test_overrides_need_a_reason_and_a_compiled_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             override = PORT_TOML + '\n[[licence.overrides]]\npath = "rtl/nes.v"\nlicense = "MIT"\nreason = "author email"\n'
@@ -704,8 +741,8 @@ class PortInitTest(unittest.TestCase):
             self.assertEqual(port_licenses.check(tmp, "NES")["expression"], record["expression"])
             self.assertIn("`master` is a pure mirror", (Path(tmp) / "AGENTS.md").read_text())
             self.assertEqual((Path(tmp) / "CLAUDE.md").read_text(), "@AGENTS.md\n")
-            ci = self.init.ci_workflow("port-workflows-v8")
-            self.assertIn("port-ci.yml@port-workflows-v8\n    with:\n      fes_ref: port-workflows-v8\n", ci)
+            ci = self.init.ci_workflow("port-workflows-v9")
+            self.assertIn("port-ci.yml@port-workflows-v9\n    with:\n      fes_ref: port-workflows-v9\n", ci)
             with self.assertRaisesRegex(mister_port.PortError, "family_id, system"):
                 mister_port.validate_tree(tmp)
             (Path(tmp) / "fes/README.md").write_text("mine\n")

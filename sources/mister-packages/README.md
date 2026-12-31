@@ -132,13 +132,35 @@ NS16550A UART (`3F8h`–`3FFh`, IRQ 4) TX/RX byte rings and modem control lines
 (`0x02580000`–`0x0258FFFF`). It supplies matching Verilog, C++ and Go constants
 shared between the DE25 RTL bridge and the runtime transport.
 
+[`fes.fabric.pc386-net`](packages/fabric/fes_fabric_pc386_net.yaml)
+defines the shared-window control page and 16-slot Ethernet frame rings for DE25
+pc386 paravirtualized networking (I/O `0x300`–`0x30F`, IRQ 10,
+`0x025A0000`–`0x025BFFFF`). It supplies matching Verilog, C++ and Go constants
+shared between the DE25 RTL bridge and the runtime transport.
+
 [`fes.fabric.de25-model3-loader`](packages/fabric/fes_fabric_de25_model3_loader.yaml)
-(1.1, backward-compatible with 1.0 packages) defines the HPS LWH2F cursor bridge
-(`0x10440`), `M3L1` control/input/EEPROM registers, Bank B Backup RAM layout,
-and `FESM3R1` stream constants for Sega Model 3 Step 1.0 and Step 1.5 DE25-Nano
+(1.6, backward-compatible with 1.0 through 1.5 packages) defines the HPS LWH2F cursor bridge
+(`0x10440`), `M3L1` control/input/EEPROM registers, Bank B Backup RAM, `315-5881` Security RAM, and upper 32 MiB VROM window layout,
+and `FESM3R1` stream constants for Sega Model 3 Step 1.0, Step 1.5, Step 2.0, and Step 2.1 DE25-Nano
 cores. Minor version 1.1 adds `CFG` (`0xA8`, bit 0 `FesDe25Model3LoaderCfgStep15`),
 stepping values (`FesDe25Model3LoaderStepping10 = 0`, `FesDe25Model3LoaderStepping15 = 1`
 at header offset `36..40`), and `FesDe25Model3LoaderInputModeSoccer = 3`.
+Minor version 1.2 adds `FesDe25Model3LoaderInputModeVehicleShift4 = 4` and
+`FesDe25Model3LoaderInputModeVehicleShiftUpDown = 5` for racing titles.
+Minor version 1.3 adds `FesDe25Model3LoaderInputModeAnalogGun = 6` for
+positional analog lightgun titles (*The Lost World: Jurassic Park*).
+Minor version 1.4 adds `FesDe25Model3LoaderCfgStep20 = 0x02` and
+`FesDe25Model3LoaderStepping20 = 2` for Step 2.0 titles (*Virtua Striker 2*).
+Minor version 1.5 adds `FesDe25Model3LoaderCfgStep21 = 0x04`,
+`FesDe25Model3LoaderStepping21 = 3`, `FesDe25Model3LoaderSecKeyOffset = 0xAC`,
+`FesDe25Model3LoaderSecurityRamOffset = 0x01020000`, and
+`FesDe25Model3LoaderSecurityRamBytes = 0x00020000` for Step 2.1 and `315-5881`
+encrypted 32 MiB-VROM titles (*Virtua Striker 2 '98*, *Virtua Striker 2 '99.1* / *'99*).
+Minor version 1.6 adds `FesDe25Model3LoaderCfgVrom64 = 0x08`,
+`FesDe25Model3LoaderCfgSki = 0x10`, `FesDe25Model3LoaderBankBVromHiOffset = 0x20000000`,
+`FesDe25Model3LoaderBankBVromHiBytes = 0x02000000`, and input modes
+`FesDe25Model3LoaderInputModeAnalogGunStd = 7`, `Harley = 8`, `TwinStick = 9`,
+`Ski = 10`, and `MagTruck = 11` for 64 MiB-VROM non-MPEG Step 2.0 / 2.1 titles.
 Existing 1.0 packages remain valid for Step 1.0 streams (`stepping = 0`). It
 supplies matching C++ and Go constants; a package declares it as a required
 manifest interface alongside `fes.memory.hps-ddr` 1.0 and
@@ -176,6 +198,14 @@ defines the diagnostic HPS-controlled freeze/drain/reset/resume contract for one
 DE25 PR slot. [DE25 PR control](docs/de25-pr-control.md) specifies its base and
 persona identity checks, command completion and permanent fault rules. It
 does not admit physical programming or a production device backend.
+
+[`fes.fabric.de25-coherent-arena`](packages/fabric/fes_fabric_de25_coherent_arena.yaml)
+defines the bounded Tier B coherent arena (`256 KiB`–`2 MiB`, power-of-two,
+`Normal-WB Inner-Shareable`) over DE25 `fpga2hps` 256-bit ACE5-Lite into the
+Agilex 5 CCU/DSU shared L3 cache (control CSRs at LWH2F `0x10800`, identity
+`"D2CA"`, SMMU stream ID 14). It supplies matching Verilog, C, C++14 and Go
+constants; any Format-6 core declaring `[cpu.fpga_coupling].coherent_bytes > 0`
+requires this interface at major 1.
 
 The [DE10 programming registry](packages/programming/de10_nano.yaml) pairs
 `fes-gp-v1` with `fes.simple-game`, `fes.simple-computer`, `fes.application`

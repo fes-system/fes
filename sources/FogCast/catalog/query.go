@@ -39,8 +39,14 @@ const (
 type Query struct {
 	Text string
 	// Platforms keeps the games of any of these systems; none keeps all.
-	Platforms      []protocol.System
-	CoreIDs        []string
+	Platforms []protocol.System
+	CoreIDs   []string
+	// CoreGameIDs are games CoreIDs also keeps though they have no core
+	// entry: the arcade games of those cores.
+	CoreGameIDs []string
+	// CoreSystems are systems whose games CoreIDs also keeps: the scanned
+	// folder games those cores play, which have no core entry.
+	CoreSystems    []protocol.System
 	CoreEntryKind  string
 	Collection     string
 	Region         string
@@ -105,6 +111,13 @@ func NormalizeQuery(query Query) (Query, error) {
 		}
 	}
 	query.CoreIDs = coreIDs
+	coreSystems := make([]protocol.System, 0, len(query.CoreSystems))
+	for _, system := range query.CoreSystems {
+		if system = protocol.System(strings.TrimSpace(string(system))); system != "" {
+			coreSystems = append(coreSystems, system)
+		}
+	}
+	query.CoreSystems = coreSystems
 	switch query.CoreEntryKind {
 	case "", "machine", "title":
 	default:
@@ -272,7 +285,8 @@ func CursorGameID(raw string) (string, error) {
 	return key.id, nil
 }
 
-// MatchesText reports whether a game belongs in a server-side q filter.
+// MatchesText reports whether a game belongs in a server-side q filter, by
+// its titles and aliases.
 func MatchesText(game Game, text string) bool {
 	folded := foldSearchText(strings.TrimSpace(text))
 	if folded == "" {
@@ -283,8 +297,6 @@ func MatchesText(game Game, text string) bool {
 	}
 	return strings.Contains(foldSearchText(game.Title), folded) ||
 		strings.Contains(foldSearchText(game.CanonicalTitle), folded) ||
-		strings.Contains(foldSearchText(game.ID), folded) ||
-		strings.Contains(foldSearchText(string(game.System)), folded) ||
 		strings.Contains(foldSearchText(game.SearchAliases), folded)
 }
 
@@ -377,14 +389,15 @@ func escapeLIKE(value string) string {
 	return replacer.Replace(value)
 }
 
-func ftsMatchQuery(folded string) string {
+// searchTokens splits folded search text into its words.
+func searchTokens(folded string) []string {
 	tokens := make([]string, 0)
 	var builder strings.Builder
 	flush := func() {
 		if builder.Len() == 0 {
 			return
 		}
-		tokens = append(tokens, builder.String()+"*")
+		tokens = append(tokens, builder.String())
 		builder.Reset()
 	}
 	for _, character := range folded {
@@ -395,5 +408,10 @@ func ftsMatchQuery(folded string) string {
 		flush()
 	}
 	flush()
-	return strings.Join(tokens, " ")
+	return tokens
+}
+
+// ftsMatchQuery asks for rows with a word starting with each token.
+func ftsMatchQuery(tokens []string) string {
+	return strings.Join(tokens, "* ") + "*"
 }

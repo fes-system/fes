@@ -144,9 +144,9 @@ never kit software. `--catalog` stages them instead of the bundled set:
 python3 scripts/bundled_firmware.py --catalog --output /tmp/fes-catalog-firmware --commit <pushed commit>
 ```
 
-It takes a core family's own ROMs from the family's
+It takes a core family's ROMs and starter disks from the family's
 [`fes/firmware.toml`](native-core-repos.md#fesfirmwaretoml), so a family in its
-own repository keeps its ROM there.
+own repository keeps their builders and sources there.
 
 For the ZX81, in [fes-zx81](https://github.com/fes-system/fes-zx81), it
 assembles the open ZX81 ROM and the work-in-progress open ZX80 ROM into the one
@@ -160,16 +160,19 @@ directories with `[[firmware]] dir = "..."` in the catalog spec.
 
 ### FES Open C64
 
-The C64 family declares [FES Open C64](../sources/misteross/cores/fes-c64/openrom/README.md)
+The C64 family declares [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md)
 in its `fes/firmware.toml`, and `--catalog` builds it with
-[`build_c64_openrom.py`](../sources/misteross/scripts/build_c64_openrom.py)
+[`build_c64_openrom.py`](https://github.com/fes-system/fes-c64/blob/main/scripts/build_c64_openrom.py)
 as `fes-open-c64/c64-firmware.bin`. It fills all 36 KiB of `fes.c64`'s
 `c64-firmware` input on DE10 and DE25. It boots to BASIC without a disk and
 can load programs from 35-track D64 media through the native 1541.
 Version 1.2 adds disk writes and standard-speed program tapes to the
-firmware. Saving needs a writable drive or a recording transport. The
-existing read-only packages stay write-protected and have no cassette
-input. A user can select original firmware for ROM-specific loaders.
+firmware. On standalone FES packages, `fes.media.c64-disk-write` enables
+the [writable disk shelf](../sources/FogCast/docs/core-package-library.md#writable-c64-disks-and-cassettes)
+and `fes.media.c64-tape` enables TAP playback. Recording to device 1 needs
+a recording transport. Older packages with only the disk interface stay
+write-protected. A user can select original firmware for ROM-specific
+loaders.
 
 The object includes the GPL v3 and MIT texts and notices for the FES code,
 the FES font and assembler, and the port of
@@ -295,7 +298,11 @@ The card says which models' firmware is built in, with the licence name and
 notice, or which file each other model needs and that it is chosen in
 **Set up system**. **Y** opens the licence page (licence, notice, origin,
 source and the full licence text) when anything is built in, or system setup
-when nothing is. Guided setup preselects the bundled image for a firmware ROM
+when nothing is. The d-pad moves over the card's buttons, **A** presses the
+one in focus, and each can be clicked. On an FES the card also has **Add a
+file** when a model takes a file of the player's: they pick a file, plain or
+zipped, and FES copies it into the system's BIOS folder on the card, where a
+launch finds it. Guided setup preselects the bundled image for a firmware ROM
 and shows it as *built in*.
 
 On an FES, a core that lacks only firmware the host supplies needs no setup:
@@ -317,8 +324,15 @@ the empty ID as no saved choice and can select a user ROM; newer clients use
 the separate digest for compare-and-swap. A real saved selection remains in
 `media_id`.
 
-Settings › Firmware lists each v1 family as Built in or Needs your files
-and opens the family's card. Home family tiles route into each family's
+Settings › Firmware lists each v1 family as Built in, Ready (a file of the
+player's own is in a BIOS folder; for the Amigas, one that starts that model)
+or Needs your files, and opens the family's card. An installed package says
+whether it takes a file; the catalog's file for the core counts only while no
+model is installed, the installed cores can't be read, or the package doesn't
+tell. A package with its firmware in the bitstream reads Built in. The systems whose BIOS the host reads by itself (Neo Geo, N64,
+PlayStation and so on) have a row and a card too, which shows each file as
+found or missing and adds one the same way. While network folders are still
+being read the card says so instead of calling a file missing. Home family tiles route into each family's
 core screen, which also opens the first-use card on arrival and provides a
 **Firmware** button to reopen it. Returning an explicitly overridden title
 to the built-in image remains open.

@@ -41,8 +41,12 @@ type Core struct {
 	Block      string   `json:"block,omitempty"`
 	Inputs     []string `json:"inputs,omitempty"`
 	// Cartridge is true when the package boots one cartridge image a kit
-	// host can prepare from a scanned folder game (corepackage.TakesCartridge).
+	// host can prepare from a scanned folder game (corepackage.TakesCartridge),
+	// or loads a tape or disk found there (protocol.FolderMedia), or starts from a disc there.
 	Cartridge bool `json:"cartridge,omitempty"`
+	// FirmwareSize is the size of the firmware file the package takes, when
+	// it takes one: the host can take it from the system's BIOS folder.
+	FirmwareSize int64 `json:"firmware_size,omitempty"`
 	// Settings shows a setting only while an installed core uses it:
 	// VideoParts is a linked video part socket (Video preference),
 	// CPUPicture a picture the CPU draws through HDMI (Picture effects), and
@@ -335,10 +339,14 @@ func statInode(info os.FileInfo) uint64 {
 func FromInspection(inspection corepackage.Inspection, path string) Core {
 	d := inspection.Descriptor
 	needs, block, launchable := descriptorNeeds(d)
-	return Core{CoreID: d.Core.ID, PackageID: inspection.PackageID, Name: d.Core.Name,
+	var firmwareSize int64
+	if d.ROM != nil && d.ROM.Role == protocol.FirmwareRole {
+		firmwareSize = d.ROM.SourceSize
+	}
+	return Core{FirmwareSize: firmwareSize, CoreID: d.Core.ID, PackageID: inspection.PackageID, Name: d.Core.Name,
 		ABI: d.ABI.ID, Needs: needs, Block: block, Launchable: launchable,
-		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d),
-		VideoParts: descriptorHas(d, expansion.VideoSlot, expansion.NativeVideoSlot),
+		Inputs: descriptorInputs(d), Cartridge: corepackage.TakesCartridge(d) || len(protocol.FolderMedia(d)) > 0 || protocol.StartsFromCD(d),
+		VideoParts: descriptorHas(d, expansion.VideoSlot),
 		CPUPicture: descriptorHas(d, "fes.capture.pc386-native", "fes.capture.de25-native"),
 		MIDI:       protocol.DeclaresPc386Machine(d), installPath: path}
 }
@@ -413,16 +421,9 @@ func plainKeyboardTypes(d corepackage.Descriptor) bool {
 }
 
 func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable bool) {
-	// Native pixel shells have no built-in output even though the fabric socket
-	// itself is an optional interface. Local launches do not compose video parts.
-	for _, iface := range d.Interfaces {
-		if iface.ID == "fes.fabric.video.native-pixels" {
-			return "parts", "Needs a video part", false
-		}
-	}
 	// The package alone cannot start a DS session. The paired launcher
 	// supplies both a scanned card and its backup capacity.
-	if d.Core.ID == protocol.NDSCore {
+	if protocol.DeclaresNDS(d) {
 		return "unsupported", "Choose a DS game in the paired launcher", false
 	}
 	// The format-2 ZX81 package leaves its machine-ROM lanes empty. The host
@@ -468,6 +469,12 @@ func descriptorNeeds(d corepackage.Descriptor) (needs, block string, launchable 
 func computerEmptyStartup(d corepackage.Descriptor, iface corepackage.Interface) bool {
 	if !protocol.ComputerMediaABI(d.ABI.ID, d.ABI.Major, d.ABI.Minor) {
 		return false
+	}
+	switch iface.ID {
+	case protocol.C64DiskWriteInterface().ID:
+		return corepackage.DeclaresWritableC64Disk(d)
+	case protocol.C64TapeInterface().ID:
+		return corepackage.DeclaresC64Tape(d)
 	}
 	pcxt := protocol.PcxtFloppyInterface()
 	if iface.ID == pcxt.ID && iface.Major == int64(pcxt.Major) && iface.Minor == int64(pcxt.Minor) {

@@ -32,6 +32,12 @@ kit = json.load(open("@ROOT@/kit.json"))
 command = sys.argv[2]
 if command.startswith("grep '^token'"):
     print("t" * 40)
+elif command.startswith('[ "$(cat /sys/class/net/eth0/address)"'):  # the pool, about a joined kit
+    print('{{"enabled":true,"hold":false}}')
+elif command.startswith("touch "):
+    if kit["down"]:
+        sys.exit(255)
+    open("@ROOT@/marked", "w").write(command.split()[1])
 elif "@@%s" in command:
     if kit["down"]:
         sys.exit(255)
@@ -135,6 +141,9 @@ class KitUpdateTest(unittest.TestCase):
                          (NEW, OLD, "2" * 40, "yes"))
         self.assertEqual(json.loads(Path(record["parent_baseline"]).read_text())["kit_sw"], OLD)
         self.assertEqual(self.kit()["calls"], ["install", "activate"])
+        # The path that Tenfoot looks at.
+        source = (ROOT / "sources/FogCast/internal/kitdev/kitdev.go").read_text()
+        self.assertIn(f'poolUpdatesPath = "{(self.root / "marked").read_text()}"', source)
         for path in self.root.rglob("*"):
             if path.is_file() and path.name not in ("kssh", "go"):
                 self.assertNotIn("t" * 40, path.read_text(errors="replace"))
@@ -149,6 +158,27 @@ class KitUpdateTest(unittest.TestCase):
         status, heading = self.switch()
         self.assertEqual(status, 3)
         self.assertIn("KIT D25 FREE", heading)
+        self.assertEqual((self.kit()["calls"], self.record()["kit_sw"]), ([], OLD))
+
+    def test_a_kit_that_updated_itself_is_taken_back_into_line(self) -> None:
+        for bundle, calls in (("d" * 64, ["install", "activate"]), (NEW, [])):
+            with self.subTest(bundle[0]):
+                self.record_file.write_text(json.dumps({**self.record(), "kit_sw": OLD}))
+                self.kit(current=bundle, selected=bundle, calls=[])
+                self.assertEqual(self.switch()[0], 0)
+                self.assertEqual((self.kit()["calls"], self.kit()["current"], self.record()["kit_sw"]),
+                                 (calls, NEW, NEW))
+
+    def test_a_kit_that_updated_itself_goes_back_to_its_recorded_bundle(self) -> None:
+        self.kit(current="d" * 64, selected="d" * 64, broken=[NEW])
+        status, heading = self.switch()
+        self.assertEqual(status, 1)
+        self.assertIn("KIT D25 FREE", heading)
+        self.assertEqual((self.kit()["current"], self.record()["kit_sw"]), (OLD, OLD))
+
+    def test_a_switch_that_is_not_finished_is_left_alone(self) -> None:
+        self.kit(selected="d" * 64)
+        self.assertEqual(self.switch()[0], 3)
         self.assertEqual((self.kit()["calls"], self.record()["kit_sw"]), ([], OLD))
 
     def test_software_that_does_not_start_leaves_the_recorded_bundle(self) -> None:
@@ -227,6 +257,19 @@ class KitUpdateTest(unittest.TestCase):
             count = len(jobs)
             self.assertEqual(update.run(), 0)
             self.assertEqual(len(jobs), count)
+
+    def test_the_test_never_gets_a_kit_that_joined_by_itself(self) -> None:
+        (self.root / "status/joined-de25-NET254461-STATUS.md").write_text(FREE)
+        (self.root / "baselines/current-restore-de25-NET254461.json").write_text(json.dumps(
+            {"serial": "NET254461", "joined": {"mac": MAC}}))
+        self.assertEqual(pool.discover_boards()["NET254461"]["short"], "461")
+        command = [sys.executable, "-c", "import os; print('ran on', os.environ['DE25_SERIAL'])"]
+        with patch.object(update, "QUEUE_SECONDS", 2):
+            self.assertEqual(update.pool_job(self.root / "runs/a", ["--needs-video", "network"], command, 30), 0)
+            self.status.write_text("## KIT D25 IN USE — another job.\n")
+            self.assertNotEqual(update.pool_job(self.root / "runs/b", ["--needs-video", "network"], command, 30), 0)
+        self.assertIn("ran on TRWU8CBL", (self.root / "runs/a.log").read_text())
+        self.assertNotIn("ran on", (self.root / "runs/b.log").read_text().replace("print('ran on'", ""))
 
     def test_documents_and_tests_do_not_make_a_kit_late(self) -> None:
         fes = self.root / "fes"

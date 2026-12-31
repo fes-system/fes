@@ -11,7 +11,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
 	"github.com/fes-system/fes/sources/software/catalog"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -43,6 +43,13 @@ type LibraryScanStatus struct {
 	CompletedAt string            `json:"completed_at,omitempty"`
 	Error       string            `json:"error,omitempty"`
 	Roots       []LibraryScanRoot `json:"roots"`
+	// LibraryRevision moves when a scan adds, updates or loses games, also
+	// while it is still reading a folder, or a game is removed. It does not move for a scan that found no change.
+	LibraryRevision int64 `json:"library_revision"`
+	// Listing is set while FES lists a games place for the first time: folders
+	// it finds there are still to come. ListingFiles are the files listed so far.
+	Listing      bool `json:"listing,omitempty"`
+	ListingFiles int  `json:"listing_files,omitempty"`
 }
 
 // LibraryFolderSuggestion describes an existing directory that matches a
@@ -106,8 +113,18 @@ func rootStatusFromReport(report catalog.RootReport) LibraryScanRoot {
 }
 
 // StartLibraryScan starts an asynchronous scan of the configured library roots,
-// or returns the active scan status if one is already running.
+// or returns the active scan status if one is already running. The games
+// places are listed again too, which can add and remove roots.
 func (s *Service) StartLibraryScan(ctx context.Context) (LibraryScanStatus, error) {
+	if s.gamesPlaces != nil {
+		s.gamesPlaces.refresh()
+	}
+	return s.startLibraryScan(ctx, libraryScanScope{all: true})
+}
+
+// startLibraryScan starts a background scan of scope, or adds scope to the
+// one that is running.
+func (s *Service) startLibraryScan(ctx context.Context, scope libraryScanScope) (LibraryScanStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return LibraryScanStatus{}, err
 	}
@@ -115,21 +132,24 @@ func (s *Service) StartLibraryScan(ctx context.Context) (LibraryScanStatus, erro
 		return LibraryScanStatus{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	s.libraryMu.RLock()
+	configured := len(s.roots) > 0
+	var unread libraryScanScope // the other roots, while none has a result yet
+	if !s.lastScanOK && !scope.all {
+		for _, root := range s.roots {
+			if !scope.reads(root.ID) {
+				unread.rootIDs = append(unread.rootIDs, root.ID)
+			}
+		}
+	}
+	s.libraryMu.RUnlock()
 
 	s.scanMu.Lock()
 	if s.closing {
 		s.scanMu.Unlock()
 		return LibraryScanStatus{}, canonicalError(protocol.CodeInternal, errCatalogClosing)
 	}
-	if s.scanActive {
-		s.scanStatusMu.Lock()
-		snapshot := cloneLibraryScanStatus(s.scanStatus)
-		s.scanStatusMu.Unlock()
-		s.scanMu.Unlock()
-		return snapshot, nil
-	}
-	roots := s.libraryRootsSnapshot()
-	if len(roots) == 0 {
+	if !configured && !scope.settings && !s.scanActive {
 		s.scanStatusMu.Lock()
 		next := LibraryScanStatus{
 			Generation:  s.scanStatus.Generation + 1,
@@ -144,19 +164,32 @@ func (s *Service) StartLibraryScan(ctx context.Context) (LibraryScanStatus, erro
 		s.scanMu.Unlock()
 		return snapshot, nil
 	}
+	s.queueLibraryScanLocked(scope)
+	if s.scanActive {
+		configured := s.scanRootsStatusLocked(libraryScanScope{})
+		s.scanStatusMu.Lock()
+		s.showQueuedLibraryScanLocked(configured)
+		snapshot := cloneLibraryScanStatus(s.scanStatus)
+		s.scanStatusMu.Unlock()
+		s.scanMu.Unlock()
+		return snapshot, nil
+	}
+	if s.interruptScan == nil {
+		s.scanQueue.rest = s.scanQueue.rest.plus(unread)
+	}
 	bgCtx, cancel := context.WithCancel(context.Background())
-
-	s.scanStatusMu.Lock()
-	generation := s.scanStatus.Generation + 1
-	s.scanGeneration = generation
 	s.scanActive = true
 	s.scanCancel = cancel
 	s.scanWG.Add(1)
+	rows := s.scanRootsStatusLocked(scope)
+	s.scanStatusMu.Lock()
+	generation := s.scanStatus.Generation + 1
+	s.scanGeneration = generation
 	s.scanStatus = LibraryScanStatus{
 		Generation: generation,
 		Running:    true,
 		StartedAt:  now,
-		Roots:      initialScanRoots(roots, "waiting"),
+		Roots:      rows,
 	}
 	snapshot := cloneLibraryScanStatus(s.scanStatus)
 	s.scanStatusMu.Unlock()
@@ -178,46 +211,37 @@ func (s *Service) runAsyncLibraryScan(bgCtx context.Context, cancel context.Canc
 		s.endCatalogScan()
 	}()
 
-	releaseSettings, err := s.acquireLibrarySettings(bgCtx)
+	release, err := s.acquireScanAdmission(bgCtx)
 	if err != nil {
 		s.finishAsyncLibraryScanError(generation, err)
 		return
 	}
-	defer releaseSettings()
-
-	if err := s.retireSupersededLibrariesWithAdmission(bgCtx); err != nil {
-		s.finishAsyncLibraryScanError(generation, err)
-		return
-	}
-
-	roots := s.libraryRootsSnapshot()
-	s.replaceAsyncScanRoots(generation, roots)
+	defer release()
 
 	onProgress := func(p catalog.ScanProgress) {
 		s.applyAsyncScanProgress(generation, p)
 	}
-	var report catalog.ScanReport
-	if progScanner, ok := s.scanner.(progressServiceScanner); ok {
-		report, err = progScanner.ScanWithProgress(bgCtx, roots, onProgress)
-	} else {
-		report, err = s.scanner.Scan(bgCtx, roots)
+	for {
+		round, scope := s.takeQueuedLibraryScan(bgCtx, generation)
+		report, err := s.scanRoots(bgCtx, round, scope, onProgress)
+		s.endScanRound()
+		if err != nil {
+			s.finishAsyncLibraryScanError(generation, err)
+			return
+		}
+		if s.finishAsyncLibraryScanSuccess(generation, report) {
+			return
+		}
 	}
-	if err != nil {
-		s.finishAsyncLibraryScanError(generation, err)
-		return
-	}
-	s.rememberScan(report)
-	_ = s.ScanMedia(bgCtx)
-	s.finishAsyncLibraryScanSuccess(generation, report)
 }
 
-func (s *Service) replaceAsyncScanRoots(generation int64, roots []catalog.Root) {
+func (s *Service) replaceAsyncScanRoots(generation int64, roots []LibraryScanRoot) {
 	s.scanStatusMu.Lock()
 	defer s.scanStatusMu.Unlock()
 	if s.scanStatus.Generation != generation {
 		return
 	}
-	s.scanStatus.Roots = initialScanRoots(roots, "waiting")
+	s.scanStatus.Roots = roots
 }
 
 func (s *Service) applyAsyncScanProgress(generation int64, p catalog.ScanProgress) {
@@ -241,6 +265,12 @@ func (s *Service) applyAsyncScanProgress(generation int64, p catalog.ScanProgres
 			s.scanStatus.Roots[i] = updated
 			return
 		}
+		if p.Saved {
+			s.libraryRevision++
+		}
+		if p.Games > 0 {
+			s.scanStatus.Roots[i].Games = p.Games
+		}
 		if p.State != "" {
 			s.scanStatus.Roots[i].State = p.State
 		}
@@ -250,7 +280,9 @@ func (s *Service) applyAsyncScanProgress(generation int64, p catalog.ScanProgres
 	}
 }
 
-func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog.ScanReport) {
+// finishAsyncLibraryScanSuccess ends the scan, unless another root was asked
+// for while it ran: then it reports false and the scan goes on.
+func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog.ScanReport) bool {
 	byID := make(map[string]catalog.RootReport, len(report.Roots))
 	for _, r := range report.Roots {
 		byID[r.RootID] = r
@@ -261,7 +293,10 @@ func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog
 	s.scanStatusMu.Lock()
 	defer s.scanStatusMu.Unlock()
 	if s.scanStatus.Generation != generation {
-		return
+		return true
+	}
+	if !s.scanQueue.empty() {
+		return false
 	}
 	for i := range s.scanStatus.Roots {
 		id := s.scanStatus.Roots[i].RootID
@@ -281,6 +316,9 @@ func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = ""
+	s.planScanRetriesLocked(unfinishedRoots(report))
+	s.favoriteCopies.look()
+	return true
 }
 
 func (s *Service) finishAsyncLibraryScanError(generation int64, err error) {
@@ -308,6 +346,7 @@ func (s *Service) finishAsyncLibraryScanError(generation int64, err error) {
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = msg
+	s.planScanRetriesLocked(s.owedRootsLocked(err))
 }
 
 func (s *Service) recordSyncScanStatus(report catalog.ScanReport) {
@@ -333,10 +372,20 @@ func (s *Service) recordSyncScanStatus(report catalog.ScanReport) {
 // LibraryScanStatus returns the current async scan status, or projects the
 // latest synchronous ScanReport if no async scan has run in this process.
 func (s *Service) LibraryScanStatus() LibraryScanStatus {
+	status := s.libraryScanStatus()
+	if s.gamesPlaces != nil {
+		status.Listing, status.ListingFiles = s.gamesPlaces.firstListing()
+	}
+	return status
+}
+
+func (s *Service) libraryScanStatus() LibraryScanStatus {
 	s.scanStatusMu.Lock()
+	revision := s.libraryRevision
 	if s.scanStatus.Generation > 0 {
 		snapshot := cloneLibraryScanStatus(s.scanStatus)
 		s.scanStatusMu.Unlock()
+		snapshot.LibraryRevision = revision
 		return snapshot
 	}
 	s.scanStatusMu.Unlock()
@@ -347,13 +396,37 @@ func (s *Service) LibraryScanStatus() LibraryScanStatus {
 	s.libraryMu.RUnlock()
 
 	if !lastScanOK {
-		return LibraryScanStatus{Roots: []LibraryScanRoot{}}
+		return LibraryScanStatus{Roots: []LibraryScanRoot{}, LibraryRevision: revision}
 	}
 	out := make([]LibraryScanRoot, 0, len(lastRoots))
 	for _, r := range lastRoots {
 		out = append(out, rootStatusFromReport(r))
 	}
-	return LibraryScanStatus{Roots: out}
+	return LibraryScanStatus{Roots: out, LibraryRevision: revision}
+}
+
+// libraryChanged moves the library revision.
+func (s *Service) libraryChanged() {
+	s.scanStatusMu.Lock()
+	s.libraryRevision++
+	s.scanStatusMu.Unlock()
+}
+
+// scanChangedLibrary reports whether a scan added, updated or lost games.
+// Missing counts every game a root no longer has, also ones gone before
+// the previous scan, so only a change in it counts; a game that comes back
+// counts as updated.
+func scanChangedLibrary(previous, report catalog.ScanReport) bool {
+	missing := make(map[string]int, len(previous.Roots))
+	for _, r := range previous.Roots {
+		missing[r.RootID] = r.Missing
+	}
+	for _, r := range report.Roots {
+		if r.Added > 0 || r.Updated > 0 || r.Missing != missing[r.RootID] {
+			return true
+		}
+	}
+	return false
 }
 
 // SuggestLibraryFolders searches configured or inferred parent roots for
@@ -453,6 +526,12 @@ func (s *Service) resolveSuggestionSearchRoots(explicit []string, configured []c
 		raw = s.suggestionRoots
 	default:
 		for _, lib := range configured {
+			// A network share answers every listing slowly, and the folder
+			// above a share's games folder is often a whole collection:
+			// suggestions don't search there.
+			if catalog.OnNetworkShare(lib.Path) {
+				continue
+			}
 			if dir := filepath.Dir(filepath.Clean(lib.Path)); dir != "" && dir != "." {
 				raw = append(raw, dir)
 			}
@@ -507,41 +586,9 @@ func matchesConfiguredRoot(configured []catalog.Root, system protocol.System, cl
 	return false
 }
 
-// GamesFolderPlan is what one games folder holding many systems holds (see
-// systems.PlanFolder): the folder each system's games are in, and how many
-// files FES could not place.
-type GamesFolderPlan struct {
-	Root     string               `json:"root"`
-	Systems  []GamesFolderPlanned `json:"systems"`
-	Unplaced int                  `json:"unplaced"`
-}
-
-// GamesFolderPlanned is one system's part of a GamesFolderPlan. Path is the
-// folder to add as that system's games folder; Loose says the games sit in
-// the root by a file type only that system reads.
-type GamesFolderPlanned struct {
-	System       protocol.System `json:"system"`
-	Path         string          `json:"path"`
-	RelPath      string          `json:"rel_path"`
-	GameCount    int             `json:"game_count"`
-	Loose        bool            `json:"loose"`
-	AlreadyAdded bool            `json:"already_added"`
-}
-
-// PlanGamesFolder sorts one games folder into systems, by folder name and
-// then by file type, without changing anything. root must be an absolute
-// folder; the caller adds the planned folders as games folders.
-func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolderPlan, error) {
-	if err := ctx.Err(); err != nil {
-		return GamesFolderPlan{}, err
-	}
-	clean := filepath.Clean(strings.TrimSpace(root))
-	if clean == "" || !filepath.IsAbs(clean) || clean == "/" || blockprobe.Skips(clean) {
-		return GamesFolderPlan{}, canonicalError(protocol.CodeBadRequest, nil)
-	}
-	if info, err := os.Stat(clean); err != nil || !info.IsDir() {
-		return GamesFolderPlan{}, canonicalError(protocol.CodeSourceUnavailable, nil)
-	}
+// gameFileTypes is the systems FES sorts a games folder into, in the order
+// it tries them, and the file types of each.
+func gameFileTypes() ([]protocol.System, map[protocol.System][]string) {
 	registry := catalog.DefaultPlatforms()
 	order := systems.SuggestionSystems()
 	exts := make(map[protocol.System][]string, len(order))
@@ -555,16 +602,5 @@ func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolder
 		}
 		sort.Strings(exts[sys])
 	}
-	plan := systems.PlanFolder(clean, order, exts, defaultSuggestionMaxCount)
-	configured := s.libraryRootsSnapshot()
-	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced}
-	for _, p := range plan.Systems {
-		added := false
-		if info, err := os.Stat(p.Path); err == nil {
-			added = matchesConfiguredRoot(configured, p.System, filepath.Clean(p.Path), info)
-		}
-		out.Systems = append(out.Systems, GamesFolderPlanned{System: p.System, Path: p.Path, RelPath: p.RelPath,
-			GameCount: p.GameCount, Loose: p.Loose, AlreadyAdded: added})
-	}
-	return out, nil
+	return order, exts
 }

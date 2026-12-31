@@ -13,7 +13,6 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from zipfile import ZipFile
 
 from boards.de25nano.dreamcast import build
 from boards.de25nano.display import build as display
@@ -104,7 +103,7 @@ class DreamcastStubSerialTests(unittest.TestCase):
         wet = dict(managed=True, board_gdrom=True, wet_audio_ref=True, stub_serial=True)
         for options in ({"managed": False}, {"wet_audio_ref": False}):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, "serial stubs require"):
-                build.prepare(Path("unused"), Path("unused.zip"), **(wet | options))
+                build.prepare(Path("unused"), **(wet | options))
         with self.assertRaisesRegex(ValueError, "serial stubs require the fixed wet WIP profile"):
             managed.prepare(None, Path("unused"), None, "1" * 40, 1, stub_serial=True)
         with self.assertRaisesRegex(ValueError, "serial stubs require the fixed wet WIP profile"):
@@ -112,24 +111,18 @@ class DreamcastStubSerialTests(unittest.TestCase):
 
     def test_board_staging_differs_only_by_the_macro_and_its_record(self):
         # Vendor pin, EMIF and audio steps are stand-ins, as in the wet profile test.
-        hps = SimpleNamespace(digest=lambda _: "test-archive", lock=lambda: {"archive": {"sha256": "test-archive"}})
-        ramtest = SimpleNamespace(VENDOR_PREFIX="test/", VENDOR_FILES=(), emif_b_ip=lambda _: "test-emif.ip")
-        tools = {"de25_ramtest_tools": ramtest, "de25_hps_tools": hps, "de25_display_tools": display}
+        hps = SimpleNamespace()
+        tools = {"de25_hps_tools": hps, "de25_display_tools": display}
 
         def board_top(directory, *_args, **_kwargs):
             (directory / (build.PROJECT + ".sv")).write_text("// Synthetic board boundary\n")
-            (directory / "axil_driver_calibration.sv").write_text("// Synthetic calibration boundary\n")
             return {}, {}, {}
 
         def audio_stage(directory, *_args):
-            for name in ("av_pll.ip", *build.audio.RTL):
+            for name in build.audio.RTL:
                 (directory / name).write_text("// Synthetic audio boundary\n")
 
         with tempfile.TemporaryDirectory() as temp:
-            archive = Path(temp, "synthetic.zip")
-            with ZipFile(archive, "w") as vendor:
-                for member in ("golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip"):
-                    vendor.writestr("test/" + member, "")
             staged = {}
             with patch.object(build, "load", side_effect=lambda _, tool: tools[tool]), \
                     patch.object(build, "board_top", side_effect=board_top), \
@@ -137,7 +130,7 @@ class DreamcastStubSerialTests(unittest.TestCase):
                 for name in ("sealed", "lean"):
                     project = Path(temp, name)
                     project.mkdir()
-                    build.prepare(project, archive, managed=True, board_gdrom=True, live_video=True,
+                    build.prepare(project, managed=True, board_gdrom=True, live_video=True,
                                   native_aica=True, aica_sdram=True, hps_boot=True, aica_audio=True,
                                   aica_wet_dsp=True, aica_wave_service=True, wet_audio_ref=True,
                                   stub_serial=name == "lean")
@@ -225,6 +218,7 @@ class DreamcastStubSerialTests(unittest.TestCase):
                         (managed, "build_record", b'{"parameters": {}, "source_inputs": {}}'),
                         (managed, "build_identity", "identity"),
                         (managed, "prepare", (scanout, selected, None, hps, None, local)),
+                        (managed.dreamcast, "make_ip", None),
                         (managed, "verify_wet_wip_inputs", None), (managed, "verify_mmu_cam_inputs", None),
                         (managed, "verify_icache_validity_inputs", None),
                         (managed, "verify_gdrom_copy_publish_inputs", {}),
@@ -320,7 +314,7 @@ class DreamcastStubSerialTests(unittest.TestCase):
                 signoff.verify_reviewed_source(project, "dreamcast/fes_sh7091_dmac.sv",
                                                city.BURST_RTL[city.SH4 + "fes_sh7091_dmac.sv"])
                 signoff.verify_reviewed_source(project, "dreamcast/" + build.PROJECT + ".sv",
-                                               "0c7cc4f4d861cf5f1bf0e2c59519f69f833625f045e5c1f0a6527278e7c3ae8a")
+                                               "417b8f6d892aae44566cd628eb3a83947cb8b99cc5c1af0196e07c0710df495c")
                 wrapper = project / "dreamcast" / (build.PROJECT + ".sv")
                 original = wrapper.read_bytes()
                 waits = (b",\n                     .T_RCD_PS(22500), .T_RP_PS(22500), .T_RAS_PS(45000),"
@@ -347,17 +341,17 @@ class DreamcastStubSerialTests(unittest.TestCase):
                     self.assertEqual(prior.count(new), 1)
                     prior = prior.replace(new, previous)
                 self.assertEqual(sha256(prior).hexdigest(),
-                                 "304262238d086ed91e8f58a982302b335beebd8071d865e31594ab9cb59c5e84")
+                                 "541caba7244a5ed8548214cb97917e288cca0346788185c78838503f6f9562f1")
                 self.assertEqual(sha256(prior.replace(waits, b"")).hexdigest(),
-                                 "9fed47cb55a767bff788b1db0f42fe91d830516202d5fdf2dd3ef3c2d346f5c8")
+                                 "825d27fa43f403d7700e42ca36e8010d3c23f17665c15a5d14469b65cdeaf7e6")
                 with self.assertRaisesRegex(ValueError, "wave SDRAM timing changed"):
                     wrapper.write_bytes(original.replace(b".T_RP_PS(22500)", b".T_RP_PS(18000)"))
                     managed.verify_wet_wip_inputs(project, sealed_fields if project == sealed else fields)
                 wrapper.write_bytes(original)
                 signoff.verify_reviewed_source(project, "golden_top.v",
-                                               "df8cbfe940e79ea9376ea33c29b7a5dd3ab8ae7f7101b6443aafb518900efba2")
-                signoff.verify_reviewed_source(project, "dreamcast/av_pll.ip",
-                                               signoff.AICA_AUDIO_WRAPPERS["dreamcast/av_pll.ip"])
+                                               "e2a99e3e6664d6f22450f74503fea93834572d76d32fb2a4abc92bc8ac993123")
+                # Quartus makes the audio PLL's file after staging.
+                self.assertFalse((project / "dreamcast/av_pll.ip").exists())
             receipt = json.loads((stub.parent / "inputs.json").read_text())["dreamcast"]
             sealed_receipt = json.loads((sealed.parent / "inputs.json").read_text())["dreamcast"]
             for data, stock in ((receipt, sealed_receipt), (receipt["board_inputs"], sealed_receipt["board_inputs"])):

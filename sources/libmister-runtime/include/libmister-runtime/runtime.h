@@ -197,6 +197,73 @@ struct CoreFirmwareDeclaration {
 	std::vector<CoreFirmwareSlot> slots;
 };
 
+struct CoreCpuSlot {
+	std::string mode;
+	std::string routine;
+	std::vector<std::string> routines;
+	std::uint32_t max_step_us = 0;
+	std::string scanout_role;
+};
+
+struct CoreCpuBinary {
+	std::string file;
+	std::uint64_t size = 0;
+	std::string sha256;
+	std::uint64_t scratch_bytes = 0;
+	std::uint64_t shared_bytes = 0;
+	std::uint64_t jit_bytes = 0;
+	std::vector<std::string> jit_exec_slots;
+};
+
+struct CoreCpuHpsWindowSlice {
+	std::uint64_t offset = 0;
+	std::uint64_t bytes = 0;
+};
+
+struct CoreCpuFpgaIrq {
+	std::uint32_t line = 0;
+	std::string target;
+	std::string trigger;
+	std::string mode;
+};
+
+struct CoreCpuFpgaCoupling {
+	std::string mmio_aperture;
+	bool burst_window = false;
+	bool has_hps_window_slice = false;
+	CoreCpuHpsWindowSlice hps_window_slice;
+	std::uint64_t coherent_bytes = 0;
+	std::vector<CoreCpuFpgaIrq> fpga_irqs;
+};
+
+struct CoreCpuSlots {
+	bool has_perf1 = false;
+	CoreCpuSlot perf1;
+	bool has_perf0 = false;
+	CoreCpuSlot perf0;
+	bool has_eff0 = false;
+	CoreCpuSlot eff0;
+};
+
+struct CoreCpuDeclaration {
+	std::string abi;
+	bool has_slots = false;
+	CoreCpuSlots slots;
+	bool has_binary = false;
+	CoreCpuBinary binary;
+	bool has_fpga_coupling = false;
+	CoreCpuFpgaCoupling fpga_coupling;
+};
+
+struct ResolvedCoreCpuTopology {
+	CoreCpuSlot perf1;
+	CoreCpuSlot perf0;
+	CoreCpuSlot eff0;
+
+	bool FindRoutineSlot(const std::string& routine, std::string* slot_name) const;
+	bool HasRoutine(const std::string& routine) const;
+};
+
 struct CoreDescriptor {
 	std::uint16_t format = 0;
 	CoreMetadata core;
@@ -215,7 +282,78 @@ struct CoreDescriptor {
 	CoreMediaDeclaration media;
 	bool has_firmware = false;
 	CoreFirmwareDeclaration firmware;
+	bool has_cpu = false;
+	CoreCpuDeclaration cpu;
 };
+
+inline bool CoreCpuSlotHasRoutine(const CoreCpuSlot& slot, const std::string& routine)
+{
+	if (slot.mode == "exclusive") return slot.routine == routine;
+	if (slot.mode == "pipeline") {
+		for (const auto& item : slot.routines) {
+			if (item == routine) return true;
+		}
+	}
+	return false;
+}
+
+inline CoreCpuSlot ResolveCoreCpuSlotWithDefaultStep(const CoreCpuSlot& slot)
+{
+	CoreCpuSlot out = slot;
+	if (out.mode == "pipeline" && out.max_step_us == 0) out.max_step_us = 100;
+	return out;
+}
+
+inline bool ResolvedCoreCpuTopology::FindRoutineSlot(const std::string& routine, std::string* slot_name) const
+{
+	if (CoreCpuSlotHasRoutine(perf1, routine)) {
+		if (slot_name) *slot_name = "perf1";
+		return true;
+	}
+	if (CoreCpuSlotHasRoutine(perf0, routine)) {
+		if (slot_name) *slot_name = "perf0";
+		return true;
+	}
+	if (CoreCpuSlotHasRoutine(eff0, routine)) {
+		if (slot_name) *slot_name = "eff0";
+		return true;
+	}
+	return false;
+}
+
+inline bool ResolvedCoreCpuTopology::HasRoutine(const std::string& routine) const
+{
+	return FindRoutineSlot(routine, nullptr);
+}
+
+inline ResolvedCoreCpuTopology ResolveCoreCpuTopology(const CoreDescriptor& descriptor)
+{
+	ResolvedCoreCpuTopology out;
+	const bool has_slots = descriptor.has_cpu && descriptor.cpu.has_slots;
+	if (has_slots && descriptor.cpu.slots.has_perf1) {
+		out.perf1 = ResolveCoreCpuSlotWithDefaultStep(descriptor.cpu.slots.perf1);
+	} else {
+		out.perf1.mode = "exclusive";
+		out.perf1.routine = "fes.routine.hdmi_scanout";
+	}
+	if (has_slots && descriptor.cpu.slots.has_eff0) {
+		out.eff0 = ResolveCoreCpuSlotWithDefaultStep(descriptor.cpu.slots.eff0);
+	} else {
+		out.eff0.mode = "pipeline";
+		out.eff0.routines = {"fes.routine.usb_input", "fes.routine.audio_fifo"};
+		out.eff0.max_step_us = 100;
+	}
+	if (has_slots && descriptor.cpu.slots.has_perf0) {
+		out.perf0 = ResolveCoreCpuSlotWithDefaultStep(descriptor.cpu.slots.perf0);
+	} else if (CoreCpuSlotHasRoutine(out.perf1, "fes.routine.hdmi_scanout") ||
+		CoreCpuSlotHasRoutine(out.eff0, "fes.routine.hdmi_scanout")) {
+		out.perf0.mode = "exclusive";
+		out.perf0.routine = "fes.routine.hdmi_helper";
+	} else {
+		out.perf0.mode = "off";
+	}
+	return out;
+}
 
 struct SupportedInterface {
 	std::string id;
@@ -278,6 +416,15 @@ struct Pc386SerialConfig {
     std::string remote;
     std::uint16_t listen_port = 0;
     bool turbo_baud = false;
+};
+
+// Optional DE25 pc386 paravirt Ethernet configuration (fes.fabric.pc386-net).
+// mode: "off", "nat", "ipx_client", "ipx_server", or "udp_l2".
+struct Pc386NetConfig {
+    std::string mode = "off";
+    std::string remote;
+    std::uint16_t listen_port = 0;
+    std::string mac;
 };
 
 // One removable-media unit of an active fes.computer generation. Limits and
@@ -724,6 +871,10 @@ public:
 	const CorePackageInfo& info() const { return info_; }
 	virtual CoreComposition composition() const { return {}; }
 	virtual CoreStaticComposition static_composition() const { return {}; }
+	virtual const std::vector<std::uint8_t>& appcore_elf_bytes() const {
+		static const std::vector<std::uint8_t> kEmpty;
+		return kEmpty;
+	}
 
 protected:
 	explicit AdmittedCorePackage(CorePackageInfo info)
@@ -760,7 +911,7 @@ struct CapturedAudioChunk {
 struct CapturedFrame {
 	Error error;
 	std::string source;         // "raw", "display", or "menu"
-	std::string capture_format; // "fvc1", "fv56", "fvi1", "fv24", or "bgrx8888"
+	std::string capture_format; // "fvc1", "fv56", "fvi1", "fv24", "fvd1", or "bgrx8888"
 	std::uint32_t width = 0;
 	std::uint32_t height = 0;
 	std::uint32_t stride = 0;   // width * 3 (packed rgb24)
@@ -876,6 +1027,12 @@ public:
  // Internal capture setup, never exported through the daemon API. The caller
  // owns the returned descriptor; it is for the trusted installed reader only.
  virtual Error DuplicateNativeCaptureWindow(int*) = 0;
+ // Returns a caller-owned duplicate of the active held-granted coherent arena
+ // FD (or *out == -1 when no coherent arena is active).
+ virtual Error DuplicateCoherentArenaFd(int* out) {
+  if (out) *out = -1;
+  return {};
+ }
  virtual Error ShareMenuWindow(int*) {
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
  }
@@ -1016,6 +1173,9 @@ public:
 	// Optional DE25 pc386 COM1 serial bridge configuration.
 	virtual Error PreparePc386Serial(AdmittedCorePackage*, const Pc386SerialConfig&)
 	{ return {ErrorCode::unsupported_interface, "pc386 serial is unavailable", "admission"}; }
+	// Optional DE25 pc386 paravirt Ethernet configuration.
+	virtual Error PreparePc386Net(AdmittedCorePackage*, const Pc386NetConfig&)
+	{ return {ErrorCode::unsupported_interface, "pc386 net is unavailable", "admission"}; }
     virtual Error QueueDreamcastFrame(std::future<DreamcastFrame>*)
     { return {ErrorCode::unsupported_interface, "Dreamcast framebuffer unavailable", "capture"}; }
     virtual Error PrepareDreamcast(AdmittedCorePackage*, const DreamcastLaunchFiles&)
@@ -1278,6 +1438,8 @@ public:
 	Runtime(Hardware&, LogSink&, const std::string& test_instance,
 		const std::string& test_capture_reader = {});
 	void SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBackend>()> factory);
+	void ReadAppCoreInputForTest(bool* armed, std::uint32_t* chord_flags,
+		std::uint32_t* pad0_buttons, std::array<std::uint8_t, 8>* kbd_hid) const;
 #endif
 	~Runtime();
 	Runtime(const Runtime&) = delete;
@@ -1321,10 +1483,9 @@ public:
 		const std::vector<InitialComputerMedia>* floppies = nullptr,
 		const Pc386CdImage* cd_image = nullptr,
 		const Pc386MidiConfig* midi = nullptr,
-		const Pc386SerialConfig* serial = nullptr);
+		const Pc386SerialConfig* serial = nullptr,
+		const Pc386NetConfig* net = nullptr);
 	Error LoadComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&);
-	Error LoadLibraryPartsCore(const std::string&, const std::string&, const std::string&, const CoreCompositionRequest&);
-	Error InspectPartsCore(const std::string&, const std::string&, const CoreCompositionRequest&, CorePackageInspection*);
 	Error LoadInitializedCore(const std::string&, const std::string&, const std::string&, const std::string&);
 	Error LoadInitializedLibraryCore(const std::string&, const std::string&, const std::string&,
 		const std::string&, const std::string&);
@@ -1333,7 +1494,9 @@ public:
 	Error LoadROMCore(const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
 	// game_id keys the per-game record of a machine that keeps one.
 	Error LoadROMLibraryCore(const std::string&, const std::string&, const std::string&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr, const std::string& game_id = "");
-	Error LoadROMComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&, const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr);
+	Error LoadROMComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&,
+		const std::string&, const CoreROMLink&, const InitialComputerMedia* = nullptr,
+		const std::string& data_root = "", const std::string& game_id = "");
 	// Launch-time firmware upload: `firmware_path` is the ROM source the link
 	// identifies, not a linked bitstream. An empty data root is a plain load.
 	Error LoadFirmwareCore(const std::string& directory, const std::string& package_id,

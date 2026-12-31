@@ -548,8 +548,6 @@ func TestLaunchRequirementsComeFromDescriptor(t *testing.T) {
 		{name: "renamed cartridge core", format: 3, abi: "fes.application", role: "cartridge", needs: "media"},
 		{name: "firmware", format: 3, abi: "fes.simple-computer", role: "firmware", needs: "firmware"},
 		{name: "multiple ROM sources", format: 4, abi: "fes.application", needs: "firmware"},
-		{name: "native output is mandatory", format: 2, abi: "fes.application", interfaces: []corepackage.Interface{{ID: "fes.fabric.video.native-pixels", Major: 1}}, needs: "parts"},
-		{name: "cartridge cannot bypass native output", format: 3, abi: "fes.application", role: "cartridge", interfaces: []corepackage.Interface{{ID: "fes.fabric.video.native-pixels", Major: 1}}, needs: "parts"},
 		{name: "blob requires host delivery", format: 2, abi: "fes.application", interfaces: []corepackage.Interface{{ID: "fes.media.blob", Major: 1, Required: true}}, needs: "unsupported"},
 		{name: "cartridge cannot substitute for required blob", format: 3, abi: "fes.application", role: "cartridge", interfaces: []corepackage.Interface{{ID: "fes.media.blob", Major: 1, Required: true}}, needs: "unsupported"},
 		{name: "computer empty drives", format: 2, abi: "fes.computer", interfaces: []corepackage.Interface{{ID: "fes.media.apple2-floppy", Major: 1, Required: true}}, needs: "none", launchable: true},
@@ -847,7 +845,7 @@ func TestInventorySaysWhatACoreUses(t *testing.T) {
 	if got := inspect("fes.keyboard.hid"); got.VideoParts || got.CPUPicture || got.MIDI {
 		t.Fatalf("plain core uses %+v", got)
 	}
-	if got := inspect("fes.fabric.video.native-pixels"); !got.VideoParts {
+	if got := inspect("fes.fabric.video.raster-rgb888"); !got.VideoParts {
 		t.Fatal("video socket not seen")
 	}
 	if got := inspect("fes.capture.pc386-native"); !got.CPUPicture {

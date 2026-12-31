@@ -21,8 +21,8 @@ It is distinct from:
 
 `build.py` combines Terasic's pinned revision-B GHRD (`hps/`) with the portable
 `fes_splash_core` (720p60 RGB888 at `1280x720`), Terasic's 74.25 MHz Agilex
-pixel PLL, the Reset Release IP, and the FPGA-side ADV7513 I2C initializer on
-`CLOCK0_50`. `fes_de25_splash_board.v` outputs `HDMI_TX_CLK = ~pixel_clk`, and
+pixel PLL, the Reset Release IP, and our own ADV7513 setup block
+(`../scanout/fes_de25_scanout_hdmi_config.v`) on `CLOCK0_50`. `fes_de25_splash_board.v` outputs `HDMI_TX_CLK = ~pixel_clk`, and
 `clocks.sdc` constrains ADV7513 output setup/hold against that inverted pixel
 clock.
 
@@ -92,6 +92,10 @@ Under `<output>/hps/`:
 - `inputs.json`, `vendor-inputs.json`, `hps-emif-parameter-review.json`,
   `generation.json`, `phase-artifacts.json`, and `build.json`: source closure,
   vendor hash, parameter review, and compile/phase digests.
+- `timing-signoff.json`: every timing check with its slack, and the reviewed
+  Design Assistant findings. `build` stops before it writes a `.core.rbf` when a
+  timing check fails or a finding other than the four in
+  [`timing_signoff.py`](timing_signoff.py) appears.
 
 ## Connection to `--boot-splash` and Linux boot media
 

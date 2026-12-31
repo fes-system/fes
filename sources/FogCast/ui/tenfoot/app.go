@@ -16,6 +16,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
 	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/storage"
@@ -104,6 +105,7 @@ type workResult struct {
 
 // App owns catalog, focus, async covers, and host launch. SDL stays out.
 type App struct {
+	directMedia             sessiondisplayipc.DirectMedia
 	driveManager            *storage.Manager
 	localDrives, hostDrives []storage.Drive
 	driveRootsGen           int
@@ -234,30 +236,41 @@ type App struct {
 	settingsScanInFlight      bool
 	settingsScanQueued        bool
 	settingsScanPollAt        time.Time
+	settingsPlaces            settingsPlacesState
+	background                backgroundWork
+	settingsFolderSystems     []string // Settings › Games folders shows these systems alone
+	gamesPlacesSystems        []string // the same, while the games screen is open from there
+	gamesPlacesFromRoom       bool
 	settingsFocusSystem       string // a room's Change folder, focused once the folders arrive
 	gamesPlacesFromSettings   bool   // the games screen came from Settings › Games folders
-	settingsRegionIndex       int
-	settingsOSKKind           settingsOSKKind
-	settingsOSKIndex          int
-	settingsOSKIsAdd          bool
-	settingsOSKField          shared.TextField
-	hostSettings              hostclient.LibrarySettings
-	attractPrefEnabled        bool
-	attractForcedOff          bool
-	hold                      HoldGate
-	session                   hostclient.SessionResult
-	playingSetupSession       hostclient.SessionResult
-	playingSetupCoreID        string
-	playingSetupPending       bool
-	playingSetupRequest       uint64
-	playingSetupCancel        context.CancelFunc
-	playingSetupRoom          *rooms.Instance
-	sessionTitle              string
-	resolvedSessionTitle      string
-	resolvedSessionGameID     string
-	sessionTitlePending       bool
-	sessionTitleRequest       uint64
-	sessionTitleNext          time.Time
+	// settingsFolderOpen is the games folder whose choices (Change folder,
+	// System, Remove) show under it in Settings › Games folders: its index
+	// plus one, 0 for none. gamesPlacesReplace is the folder the games
+	// screen is picking a new place for (Change folder), or nil.
+	settingsFolderOpen    int
+	gamesPlacesReplace    *hostclient.LibraryRoot
+	settingsRegionIndex   int
+	settingsOSKKind       settingsOSKKind
+	settingsOSKIndex      int
+	settingsOSKIsAdd      bool
+	settingsOSKField      shared.TextField
+	hostSettings          hostclient.LibrarySettings
+	attractPrefEnabled    bool
+	attractForcedOff      bool
+	hold                  HoldGate
+	session               hostclient.SessionResult
+	playingSetupSession   hostclient.SessionResult
+	playingSetupCoreID    string
+	playingSetupPending   bool
+	playingSetupRequest   uint64
+	playingSetupCancel    context.CancelFunc
+	playingSetupRoom      *rooms.Instance
+	sessionTitle          string
+	resolvedSessionTitle  string
+	resolvedSessionGameID string
+	sessionTitlePending   bool
+	sessionTitleRequest   uint64
+	sessionTitleNext      time.Time
 	// retainedIdleLease is set when this shell's Soft-stop kept an idle kit
 	// grant, and when a kit Select+Start release failed while that grant may
 	// still be renewing. A later active or relaunched play does not clear it:
@@ -348,10 +361,10 @@ type App struct {
 	roomDuringPlay      bool
 	mediaControlsDirect bool
 	roomSessionNotice   string
-	// roomWaitAck is a Confirm received while the selected destination was
-	// still Checking. It is shown, never queued, and clears once the
-	// destination is no longer Checking.
-	roomWaitAck bool
+	// roomAnswer and roomHeld are the last press on the room: what the
+	// launcher said back, and a Confirm waiting for its item to be checked.
+	roomAnswer roomAnswer
+	roomHeld   heldConfirm
 	// frameTrace records frame timings on the kit display loop (nil elsewhere).
 	frameTrace *frameTrace
 	// frameLua is the room Step from the Tick in progress. Tick clears it,
@@ -441,25 +454,32 @@ type App struct {
 	roomChoice               []hostclient.Game
 	roomPicks                map[string]string
 	firmwarePickerOpen       bool
-	firmwareCard             firmwareCardState
-	firmwareCardSeen         map[string]bool
-	setup                    setupState  // first-run setup (setup.go)
-	setupPairingBusy         atomic.Bool // a setup Bluetooth pairing call runs
-	firmwarePickerAtRoots    bool
-	firmwarePickerBusy       bool
-	firmwarePickerIndex      int
-	firmwarePickerGen        int
-	firmwarePickerPath       string
-	firmwarePickerStatus     string
-	firmwarePickerRows       []FirmwarePickerRow
-	firmwarePickerGame       hostclient.Game
-	tapePickerOpen           bool
-	tapePickerAtSlots        bool
-	tapePickerAtRoots        bool
-	tapePickerBusy           bool
-	tapePickerOpenedDirect   bool
-	// diskChangeBusy is a core screen Next disk in flight.
-	diskChangeBusy     bool
+	// pickerLibrariesAt is when a file picker last read the host's games
+	// folders (refreshPickerLibrariesLocked).
+	pickerLibrariesAt      time.Time
+	firmwareCard           firmwareCardState
+	firmwareCardSeen       map[string]bool
+	setup                  setupState  // first-run setup (setup.go)
+	setupPairingBusy       atomic.Bool // a setup Bluetooth pairing call runs
+	firmwarePickerAtRoots  bool
+	firmwarePickerBusy     bool
+	firmwarePickerIndex    int
+	firmwarePickerGen      int
+	firmwarePickerPath     string
+	firmwarePickerStatus   string
+	firmwarePickerRows     []FirmwarePickerRow
+	firmwarePickerGame     hostclient.Game
+	tapePickerOpen         bool
+	tapePickerAtSlots      bool
+	tapePickerAtRoots      bool
+	tapePickerBusy         bool
+	tapePickerOpenedDirect bool
+	// diskChangeBusy is a Next disk in flight, from the core screen or Shift+F12.
+	diskChangeBusy bool
+	// diskNotice is what Shift+F12 did, shown over the machine picture until
+	// diskNoticeUntil.
+	diskNotice         string
+	diskNoticeUntil    time.Time
 	tapePickerUnit     uint8
 	tapePickerSlots    map[uint8]*tapePickerSlotState
 	tapePickerIndex    int
@@ -533,6 +553,8 @@ type App struct {
 	nativeLocalOnly    bool
 	kitHost            bool
 	managedKitSoftware bool
+	// powerAction is the restart or shutdown under way, "" for none.
+	powerAction        string
 	kitV2InputDisabled bool
 	// SDL cannot obtain authoritative held-key state per physical keyboard.
 	// This gates only the kit-local delegated HID keyboard route.
@@ -557,6 +579,7 @@ type App struct {
 	nativePadDeviceBlocked            map[localhid.DeviceID]bool
 	nativePadMappingFenced            bool
 	nativeGuestSnapshotAllowed        bool
+	nativeGuestSnapshotDeclined       bool // this generation has no usable keyboard; pads and mice keep the connection
 	nativeGuestBeginRequest           *localhid.Request
 	nativeKeyboardGeneration          uint64
 	nativeKeyboardGenerationExhausted bool
@@ -566,6 +589,7 @@ type App struct {
 	nativeUIActionNext                uint64
 	nativeUIActions                   map[uint64]nativeKeyboardUIAction
 	kitHostPreparing                  bool
+	kitHostPrepare                    PrepareSnapshot // what kitHostPreparing prepares
 	hostLaunchPending                 func()
 	hostPresentsPaused                bool
 	hostAwaitStatus                   bool
@@ -609,6 +633,8 @@ type App struct {
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
 	settingsFirmware settingsFirmware
+	// biosFiles is the host's list of BIOS files, on an FES.
+	biosFiles biosFilesState
 	// Settings › Updates live snapshot, Update all compatible, and custom sources wizard.
 	updatesSnap             rooms.CatalogSnapshot
 	updatesHaveSnap         bool
@@ -885,15 +911,15 @@ func (a *App) padProfile(guid string) (inputmap.Profile, error) {
 }
 
 // coreReleased reports whether the default (not "all cores") view lists a
-// core: its recorded catalog entry puts it in a planned release, and a core
-// with no entry is held back. An app with no catalog store (no preferences
+// core: its recorded catalog entry puts it in a planned release, or says it is
+// installed. A core with no entry is held back. An app with no catalog store (no preferences
 // directory, or a TamaGo card staged with no core records) cannot know, so it
 // lists every core.
 func (a *App) coreReleased(coreID string) bool {
 	if a.coreInfo == nil {
 		return true
 	}
-	return a.coreInfo.Released(coreID)
+	return a.coreInfo.Listed(coreID)
 }
 
 // SetCoreRecords gives an app with no catalog client (TamaGo) the verified

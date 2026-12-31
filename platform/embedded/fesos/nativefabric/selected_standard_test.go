@@ -28,13 +28,13 @@ import (
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -339,6 +339,8 @@ type standardMockPort struct {
 	snapMajor  uint16
 	snapMinor  uint16
 	kbEvents   int
+
+	snapshotBatches int
 }
 
 func newStandardMockPort(cpu *computerCPU, minor uint16, caps uint32, buildID string, dataCount uint16) *standardMockPort {
@@ -656,6 +658,9 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		field := index % cg.FesComputerMediaInfoStride
 		if int(unit) < len(p.mediaUnits) {
 			minB, maxB := p.mediaMin, p.mediaMax
+			if unit == 1 && p.caps&cg.FesComputerCapabilityMediaC64Tape != 0 {
+				minB, maxB = cg.FesComputerC64TapeMinBytes, cg.FesComputerC64TapeMaxBytes
+			}
 			if maxB == 0 {
 				minB, maxB = 512, 3<<20
 			}
@@ -984,6 +989,119 @@ func TestDE25StandardFirmwareBudgets(t *testing.T) {
 	}
 }
 
+func TestDE25StandardC64DiskSaveAndIndependentTape(t *testing.T) {
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := &rwStandardFS{MapFS: r.f.files.files}
+	lease := &sharedTestLease{r: r.f.lease.r}
+	lease.r.Shared = true
+	store, err := packagestore.New(mem, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := r.f.s
+	svc.state.loader, svc.state.store = loader, store
+	spec, ok := runtimeadmission.FindDE25StandardCore("fes.c64")
+	if !ok {
+		t.Fatal("missing C64 contract")
+	}
+	disk := bytes.Repeat([]byte{0x64}, int(cg.FesComputerC64DiskBytes))
+	tape := []byte("C64-TAPE-RAW\x01\x00\x00\x00\x03\x00\x00\x00\x30\x38\x45")
+	input := func(path, format string, data []byte) packagestore.TapeRequest {
+		mem.MapFS[path] = &fstest.MapFile{Data: data}
+		return packagestore.TapeRequest{Path: path, Format: format, Size: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))}
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, spec, int(spec.FirmwareBytes[0]),
+		input("FES/WORK.D64", packagestore.C64DiskFormat, disk),
+		input("FES/TITLE.TAP", packagestore.C64TapeFormat, tape))
+	for k, v := range files {
+		mem.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+	backend, err := NewProgramBackend(svc, []ProgramEntry{{ID: "lab", Title: "C64 BASIC", Request: req}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(op, data string) {
+		t.Helper()
+		request, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/"+op, strings.NewReader(data))
+		resp, err := backend.RoundTrip(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			buf := new(bytes.Buffer)
+			_, _ = buf.ReadFrom(resp.Body)
+			t.Fatalf("%s: %d %s", op, resp.StatusCode, buf)
+		}
+	}
+	launch := func() *standardMockPort {
+		t.Helper()
+		minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities(spec.ID)
+		p := newStandardMockPort(r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+		p.fwExpectedBytes = uint32(spec.FirmwareBytes[0])
+		p.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+		p.mediaMin, p.mediaMax = cg.FesComputerC64DiskBytes, cg.FesComputerC64DiskBytes
+		p.snapTag = uint16(cg.FesComputerC64DiskLayoutTag)
+		p.snapMajor = uint16(cg.FesComputerC64DiskLayoutMajor)
+		p.snapMinor = uint16(cg.FesComputerC64DiskLayoutMinor)
+		r.f.cpu.port = p
+		r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: p}
+		post("launch", `{"game_id":"lab"}`)
+		status := svc.Status()
+		if status.TapeSHA256 != sha256HexBytes(tape) || status.TapeBytes != len(tape) ||
+			status.DiskSHA256 != sha256HexBytes(p.mediaUnits[0].data) || status.DiskBytes != len(disk) {
+			t.Fatalf("wrong disk or tape at launch: %+v", status)
+		}
+		if fetch, ok := svc.FetchObservation(); !ok || int(fetch.DiskBytes) != len(disk) || int(fetch.TapeBytes) != len(tape) {
+			t.Fatalf("wrong transfer lengths: %+v", fetch)
+		}
+		if !bytes.Equal(p.mediaUnits[1].data, tape) {
+			t.Fatal("initial tape was lost")
+		}
+		return p
+	}
+	p := launch()
+	if !bytes.Equal(p.mediaUnits[0].data, disk) {
+		t.Fatal("initial D64 was lost")
+	}
+	last := len(disk) - 1
+	p.mediaUnits[0].dirty = true
+	p.mediaUnits[0].data[last] = 0xfe
+	post("media/eject", `{"unit":1}`)
+	if status := svc.Status(); status.TapeSHA256 != "" || status.DiskSHA256 != sha256HexBytes(disk) {
+		t.Fatal("tape ejection cleared the wrong digest")
+	}
+	other := bytes.Clone(tape)
+	other[len(other)-1] = 0x55
+	post("media/swap", fmt.Sprintf(`{"unit":1,"format":%q,"data_base64":%q}`, packagestore.C64TapeFormat, base64.StdEncoding.EncodeToString(other)))
+	if !bytes.Equal(p.mediaUnits[1].data, other) || !p.mediaUnits[0].dirty || p.mediaUnits[0].frozen {
+		t.Fatal("tape replacement disturbed the unsaved disk")
+	}
+	if p.snapshotBatches != 0 {
+		t.Fatal("tape change read the disk snapshot")
+	}
+	post("media/save", `{"unit":0}`)
+	if p.snapshotBatches != 342 || p.snapOffset != uint32(len(disk))-256 || p.snapLen != 256 {
+		t.Fatalf("D64 batches=%d final chunk=%d+%d", p.snapshotBatches, p.snapOffset, p.snapLen)
+	}
+	if status := svc.Status(); status.TapeSHA256 != sha256HexBytes(other) || status.DiskSHA256 != sha256HexBytes(p.mediaUnits[0].data) {
+		t.Fatal("new tape and saved disk have wrong digests")
+	}
+	if p.mediaUnits[0].dirty || p.mediaUnits[0].frozen {
+		t.Fatal("D64 save did not resume the drive")
+	}
+	post("stop", "{}")
+	p = launch()
+	if disk[last] != 0x64 || p.mediaUnits[0].data[last] != 0xfe || !bytes.Equal(p.mediaUnits[0].data[:last], disk[:last]) {
+		t.Fatal("disk snapshot was truncated, lost or overwrote the base image")
+	}
+	post("stop", "{}")
+}
+
 func TestDE25StandardCoreLifecycleWindowATAAndMediaAPI(t *testing.T) {
 	r, _ := mixedMenuTest(t)
 	loader, err := r.f.loader.WithDE25StandardCores()
@@ -1179,6 +1297,10 @@ func (b *batchedStandardCPU) WithSpectrumROMBatch(base uint64, send func(compute
 }
 func (b *batchedStandardCPU) WithHeldMediaBatch(base uint64, send func(computer.IO) error) error {
 	return send(b.port)
+}
+func (b *batchedStandardCPU) WithC64SnapshotBatch(base uint64, read func(computer.IO) error) error {
+	b.port.snapshotBatches++
+	return read(b.port)
 }
 func (b *batchedStandardCPU) WithLiveMediaBatch(base uint64, send func(computer.IO) error) error {
 	return send(b.port)
@@ -2043,6 +2165,12 @@ func TestDE25InterfaceDrivenPCP5AndPCFloppyParity(t *testing.T) {
 	adfSpec.Interfaces = append(slices.Clone(pcp5Spec.Interfaces),
 		runtimeadmission.DE25StandardInterface{ID: protocol.PcFloppyAdfInterfaceID, Major: 1, Minor: 0, Required: true})
 	testDE25PersistentPCFloppySaveAndRestore(t, adfSpec, bytes.Repeat([]byte{0xad}, int(protocol.AdfBytes)))
+
+	// 8. And with raw tracks.
+	tracksSpec := adfSpec
+	tracksSpec.Interfaces = append(slices.Clone(adfSpec.Interfaces),
+		runtimeadmission.DE25StandardInterface{ID: protocol.PcFloppyTracksInterfaceID, Major: 1, Minor: 0})
+	testDE25PersistentPCFloppySaveAndRestore(t, tracksSpec, bytes.Repeat([]byte{0xad}, int(protocol.TrackImageBytes)))
 }
 
 func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmission.DE25StandardCore, floppy144 []byte) {
@@ -2127,6 +2255,16 @@ func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmi
 		}
 		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, floppy144, true); err != nil || !mockPort.pcFloppies[protocol.PcFloppyUnitB].committed {
 			t.Fatalf("ADF in DF1: %v", err)
+		}
+		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.TrackImageBytes), true); !errors.Is(err, computer.ErrArgument) {
+			t.Fatalf("raw tracks in a drive for ADF images: %v", err)
+		}
+	} else if len(floppy144) == int(protocol.TrackImageBytes) {
+		if flA := mockPort.pcFloppies[protocol.PcFloppyUnitA]; flA.sectors != 5376 || flA.cylinders != 84 || flA.heads != 2 || flA.spt != 32 {
+			t.Fatalf("raw track geometry %+v", flA)
+		}
+		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.AdfBytes), true); err != nil {
+			t.Fatalf("ADF beside raw tracks: %v", err)
 		}
 	} else if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.AdfBytes), true); !errors.Is(err, computer.ErrArgument) {
 		t.Fatalf("ADF in a PC drive: %v", err)

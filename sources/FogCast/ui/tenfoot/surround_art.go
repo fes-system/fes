@@ -64,15 +64,47 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 		case "spectrum-plus3":
 			drawPlus3Panel(dev, cx, right, drawBadges, s.Medium)
 		default:
-			drawSinclairPanel(dev, s.Machine, cx, right, drawBadges)
+			if _, ok := desktopProfiles[s.Machine]; ok {
+				drawDesktopPanel(dev, s, cx, right)
+			} else {
+				drawSinclairPanel(dev, s.Machine, cx, right, drawBadges)
+			}
+		}
+		// The space below the left badge is clear on every machine.
+		// Without controls F12 may stop the session instead.
+		if !right && s.Active && snap.Session.HardwareRoom && !snap.Session.ControlsOpen {
+			if s.ProgrammingAvailable {
+				drawRoundRect(dev, image.Rect(cx-52, 380, cx+52, 446), 5, gfx.RGB(28, 30, 35))
+				caseLegend(dev, cx, 400, "CTRL+ALT", 14, gfx.RGB(229, 227, 213))
+				caseLegend(dev, cx, 419, "+ F12", 16, gfx.RGB(255, 215, 107))
+				caseLegend(dev, cx, 439, "PROGRAM", 15, gfx.RGB(229, 227, 213))
+			}
+			if s.Pad.Disks || s.Pad.Player == 1 {
+				drawMenuHint(dev, cx)
+				drawPadGuide(dev, cx, s.Pad)
+			} else if s.Pad.Menu != "" {
+				drawRoundRect(dev, image.Rect(cx-52, 667, cx+52, 713), 5, gfx.RGB(28, 30, 35))
+				caseLegend(dev, cx, 685, "F12  MENU", 15, gfx.RGB(229, 227, 213))
+				line := s.Pad.Menu + "  1s"
+				caseLegend(dev, cx, 705, line, min(15, 102/len(line)+3), gfx.RGB(255, 215, 107))
+			} else {
+				drawMenuHint(dev, cx)
+			}
 		}
 		if right && drawBadges && s.Machine != "spectrum-plus3" {
 			switch {
 			case s.Medium == "tape+disk":
 				drawMountedMedium(dev, cx, 213, "tape")
-				drawMountedMedium(dev, cx, 357, "disk")
+				switch s.Machine {
+				case "c64":
+					drawMountedMedium(dev, cx, 357, "d64")
+				case "c64c":
+					draw1541II(dev, cx, 357)
+				default:
+					drawMountedMedium(dev, cx, 357, "disk")
+				}
 			case s.Medium == "d64" && s.Machine == "c64c":
-				draw1541II(dev, cx)
+				draw1541II(dev, cx, 239)
 			case s.Medium == "zx81-tape":
 				drawMachineMedium(dev, rectI{cx - 55, 292, 110, 91}, s.Medium)
 				ink := gfx.RGB(226, 225, 219)
@@ -86,6 +118,14 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 		}
 	}
 	return true
+}
+
+func drawMenuHint(dev gfx.Device, cx int) {
+	ink, ivory := gfx.RGB(28, 30, 35), gfx.RGB(229, 227, 213)
+	drawRoundRect(dev, image.Rect(cx-52, 670, cx+52, 703), 5, ink)
+	drawRoundRect(dev, image.Rect(cx-49, 673, cx-6, 700), 3, ivory)
+	caseLegend(dev, cx-28, 695, "F12", 17, ink)
+	caseLegend(dev, cx+23, 694, "MENU", 15, ivory)
 }
 
 func drawMountedMedium(dev gfx.Device, cx, y int, medium string) {
@@ -126,7 +166,11 @@ func drawMachineCase(dev gfx.Device, p image.Rectangle, machine string, trim int
 	case "ts1500":
 		top, shade = gfx.RGB(203, 207, 211), gfx.RGB(126, 132, 142)
 	default:
-		return false
+		profile, ok := desktopProfiles[machine]
+		if !ok {
+			return false
+		}
+		top, shade = profile.top, profile.shade
 	}
 	dev.SetBlend(gfx.BlendNone)
 	mask := caseShade()

@@ -101,6 +101,59 @@ func (s *Store) ReadDataFile(ctx context.Context, name string, maxBytes int64) (
 	return data, nil
 }
 
+// ReadDataPrefix reads up to maxBytes from the start of name under an active
+// storage lease without rejecting files whose total size exceeds maxBytes.
+// Callers use it to inspect leading headers such as a core package's manifest.toml.
+func (s *Store) ReadDataPrefix(ctx context.Context, name string, maxBytes int64) (data []byte, err error) {
+	if s == nil || ctx == nil || !pathOK(name) || maxBytes <= 0 {
+		return nil, ErrState
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err = s.observe(); err != nil {
+		return nil, err
+	}
+	if !s.last.Active || !s.last.Prepared {
+		return nil, ErrState
+	}
+	defer func() {
+		if e := s.observe(); e != nil {
+			data, err = nil, errors.Join(err, e)
+		}
+	}()
+	f, err := s.files.Open(name)
+	if err != nil {
+		if errors.Is(err, fat.ErrMutation) {
+			return nil, s.retire(err)
+		}
+		return nil, err
+	}
+	defer func() {
+		if e := f.Close(); e != nil {
+			data = nil
+			err = errors.Join(err, e)
+		}
+	}()
+	info, statErr := f.Stat()
+	if statErr != nil {
+		return nil, statErr
+	}
+	if info.IsDir() || info.Size() < 0 {
+		return nil, ErrState
+	}
+	data, err = io.ReadAll(io.LimitReader(f, maxBytes))
+	if err != nil {
+		if errors.Is(err, fat.ErrMutation) {
+			return nil, s.retire(err)
+		}
+		return nil, err
+	}
+	return data, nil
+}
+
 // ReadDataDir lists directory entries under name under an active storage lease.
 func (s *Store) ReadDataDir(ctx context.Context, name string) (entries []fs.DirEntry, err error) {
 	if s == nil || ctx == nil || !pathOK(name) {

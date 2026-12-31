@@ -64,7 +64,27 @@ class DiagnosticChecks(unittest.TestCase):
                         'All\nFavourites\nRecent\nComputers\nConsoles\nHandhelds\nArcade')
         for phase in ('before', 'restore'):
             self.assertEqual(self.check(phase)['capture']['screen'], 'home')
-        for missing in ('Play something and it appears here.', 'No games here yet.', 'SYSTEMS', 'Favourites'):
+        for missing in ('Play something and it appears here.', 'No games here yet', 'SYSTEMS', 'Favourites'):
+            with self.subTest(missing=missing):
+                self.assertEqual(fb.menu_label(self.caption.replace(missing, '')), 'absent')
+        self.assertEqual(fb.menu_label(self.caption + '\nRoom failed: Home'), 'room_failed')
+
+    def test_empty_games_tab_without_period_is_home_before_and_after_play(self):
+        # OCR can drop the trailing period on "No games here yet.".
+        self.caption = ('Hold kit\nGet More\nSYSTEMS\nSettings\n'
+                        'Play something and it appears here.\nSearch\nNo games here yet\n'
+                        'All\nFavourites\nRecent\nComputers\nConsoles\nHandhelds\nArcade')
+        for phase in ('before', 'restore'):
+            self.assertEqual(self.check(phase)['capture']['screen'], 'home')
+        self.assertEqual(fb.menu_label(self.caption + '\nRoom failed: Home'), 'room_failed')
+
+    def test_empty_games_tab_setup_banner_is_home_before_and_after_play(self):
+        self.caption = ('Hold kit\nGet More\nSYSTEMS\nSettings\n'
+                        'Finish setup to tell FES where your games are.\nSearch\nNo games here yet\n'
+                        'All\nFavourites\nRecent\nComputers\nConsoles\nHandhelds\nArcade')
+        for phase in ('before', 'restore'):
+            self.assertEqual(self.check(phase)['capture']['screen'], 'home')
+        for missing in ('Finish setup to tell FES where your games are', 'No games here yet', 'SYSTEMS', 'Favourites'):
             with self.subTest(missing=missing):
                 self.assertEqual(fb.menu_label(self.caption.replace(missing, '')), 'absent')
         self.assertEqual(fb.menu_label(self.caption + '\nRoom failed: Home'), 'room_failed')

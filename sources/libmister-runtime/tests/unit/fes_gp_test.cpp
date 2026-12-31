@@ -3209,6 +3209,39 @@ void TestMediaSnapshotFrozenCaptureAndRecovery()
  f.endpoint.fail_after_request={};assert(f.driver.ResumeMedia(0,kComputerDeadline).ok());assert(!f.endpoint.frozen&&!f.endpoint.saved);
 }
 
+void TestC64MediaLimitsAndPulses()
+{
+	auto descriptor = ComputerDescriptor({FesComputerInterfaceVideoFixed720p60ID,
+		FesComputerInterfaceMediaC64DiskID, FesComputerInterfaceMediaC64TapeID,
+		FesComputerInterfaceMediaC64DiskWriteID, FesComputerInterfaceMemoryHpsDdrID});
+	descriptor.abi.minor = 1;
+	auto caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityMediaC64Disk |
+		FesComputerCapabilityMediaC64Tape | FesComputerCapabilityMediaC64DiskWrite | FesComputerCapabilityMemoryHpsDdr;
+	const auto disk = std::make_pair(FesComputerC64DiskBytes, FesComputerC64DiskBytes);
+	const auto tape = std::make_pair(FesComputerC64TapeMinBytes, FesComputerC64TapeMaxBytes);
+	for (int wrong = 0; wrong < 3; ++wrong) {
+		ComputerFixture f(wrong == 0 ? caps ^ FesComputerCapabilityMediaC64DiskWrite : caps,
+			{{0, disk}, {1, tape}}, descriptor);
+		if (wrong != 0) ++f.endpoint.unit(wrong - 1).maximum;
+		assert(f.driver.Identify(f.context, kComputerDeadline).error.code == mister::ErrorCode::core_mismatch);
+	}
+	ComputerFixture f(caps, {{0, disk}, {1, tape}}, descriptor);
+	assert(f.driver.Identify(f.context, kComputerDeadline).error.ok());
+	assert(f.driver.Start(f.context, kComputerDeadline).error.ok());
+	assert(f.driver.MediaWriteCapable(0) && !f.driver.MediaWriteCapable(1));
+	std::string tap("C64-TAPE-RAW\1\0\0\0\3\20\0\0", 20);
+	tap += std::string(4095, 42) + std::string("\0\0\5\0", 4);
+	assert(f.Insert(tap, 1, tap.size()).ok());
+	auto original = f.endpoint.unit(1).data;
+	for (unsigned at : {0, 12, 13, 14, 15, 16, 4117}) {
+		auto bad = tap;
+		bad[at] = at == 4117 ? 0 : 7;
+		assert(f.Insert(bad, 1, bad.size()).code == mister::ErrorCode::invalid_request);
+		assert(f.endpoint.unit(1).state == 3 && f.endpoint.unit(1).data == original);
+	}
+	assert(f.Insert(std::string("C64-TAPE-RAW\0\0\0\0\1\0\0\0\0", 21), 1).ok());
+}
+
 void TestPcxtMediaSnapshot()
 {
  auto descriptor=ComputerDescriptor({FesComputerInterfaceVideoFixed720p60ID,FesComputerInterfaceMediaPcxtFloppyID,FesComputerInterfaceMediaPcxtFloppyWriteID});
@@ -4381,6 +4414,7 @@ int main()
 	TestAtomicDe25TransportFailsClosed();
  TestStandardDe25ReadinessChecksHealthWithoutCommands();
  TestMediaSnapshotFrozenCaptureAndRecovery();
+	TestC64MediaLimitsAndPulses();
  TestPcxtMediaSnapshot();
  TestMouseRelativeSplittingAndUncertainDelivery();
  TestAtariStFloppyDiscoveryAndLiveInsert();

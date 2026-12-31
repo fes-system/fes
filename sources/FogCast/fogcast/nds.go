@@ -37,7 +37,7 @@ func (s *Service) ndsEntry(ctx context.Context, req NDSLaunchRequest) (directCDS
 	if inspection.PackageID != req.PackageID || !protocol.DeclaresNDS(inspection.Descriptor) {
 		return directCDSelection{}, directCDPackageError("select the matching DE25 Nintendo DS package")
 	}
-	entry := catalog.CoreEntry{GameID: game.ID, Title: game.Title, CoreID: protocol.NDSCore, PackageID: req.PackageID}
+	entry := catalog.CoreEntry{GameID: game.ID, Title: game.Title, CoreID: inspection.Descriptor.Core.ID, PackageID: req.PackageID}
 	return directCDSelection{CoreEntry: entry,
 		packages: map[string]catalog.CoreEntry{protocol.NDSProfile: entry}, ndsCard: &req.Card}, nil
 }
@@ -47,7 +47,7 @@ func (s *Service) ndsSource(ctx context.Context, gameID string) (catalog.Game, c
 	if err != nil {
 		return catalog.Game{}, catalog.Root{}, err
 	}
-	root, ok := s.libraryRoot(game.LibraryID)
+	root, game, ok := s.gameSource(game)
 	if !ok || game.ID != gameID {
 		return catalog.Game{}, catalog.Root{}, canonicalError(protocol.CodeROMNotFound, nil)
 	}

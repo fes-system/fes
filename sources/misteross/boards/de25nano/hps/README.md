@@ -1,8 +1,11 @@
 # DE25-Nano HPS mailbox and read-only DDR probe
 
 This standalone diagnostic adds a small Avalon-MM register block to the
-lightweight HPS bridge in Terasic's pinned revision-B GHRD. It preserves the
-vendor HPS, LPDDR4, pin and boot-data inputs. Its identity, version, byte-enabled
+lightweight HPS bridge in Terasic's pinned revision-B GHRD. The top level,
+`golden_top.v`, the pins and settings, `golden_top.qsf`, and the Platform
+Designer systems, which `create.tcl` makes from the installed Quartus IP with
+the GHRD's processor, LPDDR4 and bus settings, are our own. The vendor's
+F2SDRAM adapter, timing constraints and boot data stay as they are. Its identity, version, byte-enabled
 scratch register, clock counter and ready status are defined by
 [`fes.fabric.de25-hps-mailbox`](../../../../mister-packages/packages/fabric/fes_fabric_de25_hps_mailbox.yaml).
 This is a diagnostic register interface; it does not declare a FES GP ABI,
@@ -46,7 +49,7 @@ snapshot remains immutable. Reserved/read-only writes are ignored.
 These descriptor checks confer no DMA allocation, SID/translation/firewall,
 cache-coherency or lifetime permission. Local IDLE proves no owned request
 or response remains; hard/warm reset cannot prove old external traffic has
-drained. The pinned HPS warm-reset request/acknowledge is unconnected.
+drained. The HPS warm-reset acknowledge is held inactive.
 Actual allocation and bridge/reset lifetime coordination remain external
 gates before hardware activation. No physical DDR address is selected.
 
@@ -67,7 +70,8 @@ Vendor compiler outputs, IP synthesis caches and generation stamps are excluded.
 `generate` and `build` require clean committed FES source and record that
 revision. Functional inputs are copied from that commit's Git blobs; the copied
 vendor lock, generated constants and integration script select the project.
-`generate` adds the component through Quartus 26.3's Platform Designer API,
+`generate` first makes the systems with `create.tcl`, records the processor and
+memory settings in `systems.json`, then adds the component through Quartus 26.3's Platform Designer API,
 clears IP generation directories and regenerates the project IP. `build` then
 compiles with two CPU workers. Neither command programs a device or writes flash.
 
@@ -140,8 +144,8 @@ output-port-only exceptions. Their pinned locations and 1.1 V assignments are
 verified first; no synchronous output delay is invented. The SDC requires
 exactly four matched LED ports and reports both the LED and reset pin counts.
 Active KEY/SW and generated IP/JTAG constraints remain selected.
-Every reviewed top replacement and constraint repair is recorded in
-`inputs.json`; an unexpected vendor patch target aborts preparation.
+Every constraint repair is recorded in `inputs.json`; an unexpected vendor
+constraint aborts preparation.
 Original HPS/EMIF module parameters, including packaged LPDDR4 parameters,
 are compared after generation; changes fail with a retained review report.
 

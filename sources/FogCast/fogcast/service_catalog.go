@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,39 +71,45 @@ func (s *Service) waitForCatalogScan() bool {
 	}
 }
 
+// Scan scans every library root. When the player changes a games folder
+// meanwhile, that folder goes first: Scan then returns what it has, and the
+// background scan reads the rest.
 func (s *Service) Scan(ctx context.Context) (catalog.ScanReport, error) {
-	releaseSettings, err := s.acquireLibrarySettings(ctx)
-	if err != nil {
-		return catalog.ScanReport{}, err
-	}
-	defer releaseSettings()
-	return s.scanLocked(ctx)
+	return s.scanNow(ctx, libraryScanScope{all: true})
 }
 
-// scanLocked scans the published library roots while library settings admission is held.
-func (s *Service) scanLocked(ctx context.Context) (catalog.ScanReport, error) {
+// scanNow scans the roots of scope, all of them when no scan has succeeded
+// yet, and returns the last result of every configured root.
+func (s *Service) scanNow(ctx context.Context, scope libraryScanScope) (catalog.ScanReport, error) {
+	release, err := s.acquireScanAdmission(ctx)
+	if err != nil {
+		s.oweLibraryScan(scope)
+		return catalog.ScanReport{}, err
+	}
+	defer release()
 	if err := ctx.Err(); err != nil {
+		s.oweLibraryScan(scope)
 		return catalog.ScanReport{}, err
 	}
 	if !s.beginCatalogScan() {
 		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, errCatalogClosing)
 	}
 	defer s.endCatalogScan()
-	if err := s.retireSupersededLibrariesWithAdmission(ctx); err != nil {
-		if ctx.Err() != nil {
-			return catalog.ScanReport{}, ctx.Err()
-		}
-		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, safeContextError(err))
-	}
-	report, err := s.scanner.Scan(ctx, s.libraryRootsSnapshot())
+	s.libraryMu.RLock()
+	scope.all = scope.all || !s.lastScanOK
+	s.libraryMu.RUnlock()
+	s.scanMu.Lock()
+	round := s.beginScanRoundLocked(ctx, scope)
+	s.scanMu.Unlock()
+	defer s.endScanRound()
+	report, err := s.scanRoots(ctx, round, scope, nil)
+	s.planScanRetriesAfter(report, err)
 	if err != nil {
 		if ctx.Err() != nil {
 			return catalog.ScanReport{}, ctx.Err()
 		}
 		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
-	s.rememberScan(report)
-	_ = s.ScanMedia(ctx)
 	return report, nil
 }
 
@@ -118,15 +125,15 @@ func (s *Service) folderWatchRoots() []catalog.Root {
 // ReconcileFolderWatch updates the host catalog from every configured root
 // mapped by the system table. It does not scan unmapped systems or media.
 func (s *Service) ReconcileFolderWatch(ctx context.Context) (catalog.ScanReport, error) {
-	releaseSettings, err := s.acquireLibrarySettings(ctx)
+	release, err := s.acquireScanAdmission(ctx)
 	if err != nil {
 		return catalog.ScanReport{}, err
 	}
-	defer releaseSettings()
+	defer release()
 	return s.reconcileFolderWatchLocked(ctx)
 }
 
-// reconcileFolderWatchLocked scans mapped roots while library settings admission is held.
+// reconcileFolderWatchLocked scans mapped roots while scan admission is held.
 func (s *Service) reconcileFolderWatchLocked(ctx context.Context) (catalog.ScanReport, error) {
 	if err := ctx.Err(); err != nil {
 		return catalog.ScanReport{}, err
@@ -145,7 +152,17 @@ func (s *Service) reconcileFolderWatchLocked(ctx context.Context) (catalog.ScanR
 	if len(roots) == 0 {
 		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, errFolderWatchRootUnresolved)
 	}
-	report, err := s.scanner.Scan(ctx, roots)
+	s.scanMu.Lock()
+	round := s.beginScanRoundLocked(ctx, libraryScanScope{})
+	s.scanMu.Unlock()
+	defer s.endScanRound()
+	report, err := s.scanner.Scan(round, roots)
+	if err != nil && round.Err() != nil && ctx.Err() == nil {
+		// A folder the player changed goes first; the next poll reads these.
+		// What it read by now is saved.
+		s.libraryChanged()
+		return report, nil
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return catalog.ScanReport{}, ctx.Err()
@@ -153,16 +170,21 @@ func (s *Service) reconcileFolderWatchLocked(ctx context.Context) (catalog.ScanR
 		return catalog.ScanReport{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
 	s.rememberScan(report)
+	s.rememberArcadeCores(ctx)
 	return report, nil
 }
 
 func (s *Service) rememberScan(report catalog.ScanReport) {
 	copied := catalog.ScanReport{Roots: append([]catalog.RootReport(nil), report.Roots...)}
 	s.libraryMu.Lock()
+	changed := scanChangedLibrary(s.lastScan, copied)
 	s.lastScan = copied
 	s.lastScanOK = true
 	s.libraryMu.Unlock()
 	s.recordSyncScanStatus(copied)
+	if changed {
+		s.libraryChanged()
+	}
 }
 
 type catalogLibraryRetirer interface {
@@ -283,6 +305,17 @@ func (s *Service) acquireCatalogAdmission(ctx context.Context) (func(), error) {
 		return nil, ctx.Err()
 	case <-s.catalogAdmission:
 		return func() { s.catalogAdmission <- struct{}{} }, nil
+	}
+}
+
+// acquireScanAdmission waits until no other scan is under way. Library
+// settings have their own admission, so a save never waits for a scan.
+func (s *Service) acquireScanAdmission(ctx context.Context) (func(), error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-s.scanAdmission:
+		return func() { s.scanAdmission <- struct{}{} }, nil
 	}
 }
 
@@ -470,6 +503,14 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 	if !ok {
 		return catalog.WindowPage{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
+	if len(query.CoreIDs) != 0 && query.CoreEntryKind == "" &&
+		(len(query.Platforms) == 0 || slices.Contains(query.Platforms, protocol.ArcadePlatform)) {
+		ids, err := s.arcadeGameIDs(ctx, query.CoreIDs)
+		if err != nil {
+			return catalog.WindowPage{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+		}
+		query.CoreGameIDs = ids
+	}
 	page, err := windower.QueryWindow(ctx, query)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -484,11 +525,33 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 }
 
 func (s *Service) PlatformLaunchable(system protocol.System) bool {
-	return system == catalog.CorePlatform || system == protocol.ArcadePlatform || system == protocol.Model3Platform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "") || (system == protocol.MegaCDPlatform && s.megaCDBIOS != "") ||
-		(system == protocol.Sega32XPlatform && s.misterBootROMs["sega32xcart"] != "") ||
-		(system == protocol.NeoGeoPlatform && s.neoGeoBIOS != "") ||
-		(system == protocol.N64Platform && s.n64Boot != "") ||
-		(system == protocol.PsxPlatform && s.psxBIOS != "") || (system == protocol.DreamcastPlatform && s.dreamcastBIOS != "")
+	switch system {
+	case catalog.CorePlatform, protocol.ArcadePlatform, protocol.Model3Platform:
+		return true
+	}
+	configured := map[protocol.System]string{protocol.DreamcastPlatform: s.dreamcastBIOS, protocol.PceCDPlatform: s.pceCDSystemCard, protocol.MegaCDPlatform: s.megaCDBIOS,
+		protocol.NeoGeoPlatform: s.neoGeoBIOS, protocol.N64Platform: s.n64Boot, protocol.PsxPlatform: s.psxBIOS,
+		protocol.Sega32XPlatform: s.misterBootROMs["sega32xcart"]}
+	path, ok := configured[system]
+	if !ok {
+		return false
+	}
+	// The BIOS folder of the system's games folder stands in for a setting.
+	// A games folder is enough: a launch names any BIOS file still missing,
+	// and picks up one uploaded since without a restart. Without this, a
+	// scanned game would fall to the kit's plain cartridge start, which
+	// starts the core with no BIOS and says nothing.
+	return path != "" || s.hasGamesFolder(system)
+}
+
+// hasGamesFolder reports whether a games folder is set for system.
+func (s *Service) hasGamesFolder(system protocol.System) bool {
+	for _, root := range s.LibrarySettings().Libraries {
+		if root.System == system {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) Platforms(ctx context.Context) ([]catalog.PlatformInfo, error) {

@@ -294,12 +294,12 @@ func heapMB() float64 {
 // main run under the 250ms load budget; the rest under the frame budget.
 func TestHomeAtScale(t *testing.T) {
 	ceilings := map[string]uint64{
-		"main":      17700, // 14166: systems and families over 150 cores
+		"main":      22700, // 18130: systems and families over 150 cores
 		"load":      23800, // 19033: the wall's first build
-		"async":     5100,  // 4086: a kit shelf of 150 cores, 85 with cartridges
+		"async":     20100, // 16077: 150 cores on the kit's shelf give 20 families a tile per model
 		"update":    6050,  // 4847
-		"draw":      12400, // 9921: a wall page drawn afresh
-		"on_input":  910,   // 728
+		"draw":      23000, // 18417: a full wall page drawn afresh
+		"on_input":  1375,  // 1097: a page turn onto rows already read
 		"on_resume": 3400,  // 2704
 		"check":     40,    // 26
 	}

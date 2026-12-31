@@ -167,7 +167,11 @@ func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, cont
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	for _, mask := range []uint32{2, 8} {
+	dataMask := uint32(8)
+	if program != nil && program.coherentArena {
+		dataMask = 12
+	}
+	for _, mask := range []uint32{2, dataMask} {
 		if err = ctx.Err(); err != nil {
 			return session, err
 		}
@@ -181,7 +185,7 @@ func (v *HPSContextVerifier) openMenuSession(ctx, lifetime context.Context, cont
 		want.Generation++
 		want.ResetMask &^= mask
 		want.NeverEnabled = false
-		if mask == 8 {
+		if mask == 8 || mask == 12 {
 			want.MastersContained = false
 		}
 		if opened != want {

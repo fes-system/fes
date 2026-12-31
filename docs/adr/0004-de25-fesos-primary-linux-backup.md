@@ -1,8 +1,10 @@
 # 0004. Treat Bare-Metal FesOS as Primary DE25 OS Path with Linux Backup
 
-- **Status:** Accepted
-- **Date:** 2026-12-02 (accepted 2026-12-04)
-- **Links:** [Embedded Architecture](../../platform/embedded/ARCHITECTURE.md), [DE25 Kit HIL](../de25-kit-hil.md)
+- **Status:** Superseded by [ADR 0018](0018-de25-dual-os-parity.md) (2026-12-29)
+- **Date:** 2026-12-02 (accepted 2026-12-04; superseded 2026-12-29)
+- **Links:** [ADR 0018](0018-de25-dual-os-parity.md), [Embedded Architecture](../../platform/embedded/ARCHITECTURE.md), [DE25 Kit HIL](../de25-kit-hil.md)
+
+> **Superseded:** DE25 FesOS and DE25 Linux are now co-equal first-class OS targets with mandatory dual-OS parity for new features. See [ADR 0018](0018-de25-dual-os-parity.md).
 
 ## Context
 

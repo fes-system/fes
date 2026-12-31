@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -52,11 +53,44 @@ func wdepthPicture(fault string) []byte {
 	return append(append(z, w...), z...)
 }
 
+// Parquet's live quad strips occupy the left LCD. The captured triangles
+// on the right split each 8x6 tile along alternating diagonals. Count
+// pixel centers on the bright side in each of the tile's six rows.
+func parquetPicture() []byte {
+	bright := [...]int{7, 6, 5, 3, 2, 1}
+	data := make([]byte, 0, 512*192*3)
+	for y := 0; y < 192; y++ {
+		row := y / 6
+		g := byte(31 - row)
+		g = g<<1 | g>>4 // RGB555 to FV56
+		for x := 0; x < 512; x++ {
+			col := x % 256 / 8
+			r, b := byte(col/2), byte(2+col%2)
+			light := (col+row)%2 == 1
+			if x >= 256 {
+				b += 16
+				u := x % 8
+				if light {
+					u = 7 - u
+				}
+				light = u < bright[y%6]
+			}
+			if light {
+				r += 16
+				b += 12
+			}
+			data = append(data, r<<3|r>>2, g<<2|g>>4, b<<3|b>>2)
+		}
+	}
+	return data
+}
+
 var launches = [...]struct{ name, card string }{
 	{"beacon", "touch"}, {"save-write", "save"}, {"kites", "kites"}, {"companion-write", "companion"},
 	{"save-reload", "save"}, {"flash-write", "flash"}, {"companion-reload", "companion"},
 	{"ribbons", "ribbons"}, {"flash-reload", "flash"}, {"loopback", "loopback"}, {"capacity", "capacity"},
 	{"regatta", "regatta"}, {"clock", "clock"}, {"wdepth", "wdepth"}, {"buttons", "buttons"},
+	{"parquet", "parquet"},
 }
 
 func mockCard(name string) []byte {
@@ -104,7 +138,7 @@ func TestReadCards(t *testing.T) {
 	}
 	got, err := readCards(dir)
 	if err != nil || len(got) != len(cardSHA) || !bytes.Equal(got["companion"], mockCard("companion")) {
-		t.Fatal("expected eleven cards and the derived companion", err)
+		t.Fatal("expected twelve cards and the derived companion", err)
 	}
 	for name, data := range cards {
 		if !bytes.Equal(got[name], data) {
@@ -170,9 +204,13 @@ type guest struct {
 	events                           []string
 }
 
+func (g *guest) buttons() bool {
+	return g.loads > 0 && launches[g.loads-1].name == "buttons"
+}
+
 func (g *guest) AttachInput(_ context.Context, a host.RemoteInputAttachment) error {
 	want := host.RemoteInputAttachment{Core: protocol.NDSCore, Ports: true, NDSTouch: *g.active.RuntimeInput}
-	if a.Core != want.Core || !a.Ports || a.NDSTouch != want.NDSTouch || !g.running || !g.held || (g.loads != 1 && g.loads != len(launches)) {
+	if a.Core != want.Core || !a.Ports || a.NDSTouch != want.NDSTouch || !g.running || !g.held || (g.loads != 1 && !g.buttons()) {
 		g.t.Fatal("bad attachment")
 	}
 	g.attached = true
@@ -197,7 +235,7 @@ func (g *guest) Detach(_ context.Context, _ string) error {
 }
 func (g *guest) SendEvent(_ context.Context, e remoteinput.Event, _ time.Time) error {
 	// Model the guest independently from the host's mask table.
-	if g.loads == len(launches) {
+	if g.buttons() {
 		if !g.claimed || e.Player > 1 {
 			g.t.Fatal("unbound button")
 		}
@@ -530,6 +568,25 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 				}
 			}
 		}
+		if name == "parquet" {
+			// A repeated picture only counts 30 frames after the first
+			// match. First offer an identical picture one frame too soon.
+			m.Sequence = 47
+			if g.fault == "parquet-stop" {
+				m.Sequence = math.MaxUint32 - 30
+			}
+			if g.fault == "parquet-repeat-overflow" {
+				m.Sequence = math.MaxUint32 - 29
+			}
+			if g.sequence > 1 {
+				name = "parquet-repeat"
+				if g.sequence == 2 || g.fault == "parquet-repeat-short" {
+					m.Sequence += 29
+				} else {
+					m.Sequence += 30
+				}
+			}
+		}
 		if g.fault == name+"-stale" {
 			m.Generation--
 		}
@@ -579,6 +636,11 @@ func (g *guest) RoundTrip(r *http.Request) (*http.Response, error) {
 			data = bytes.Repeat([]byte{r*8 + r/4, green*8 + green/16*4 + green/8, b*8 + b/4}, 512*192)
 		case "wdepth":
 			data = wdepthPicture(g.fault)
+		case "parquet":
+			data = parquetPicture()
+			if g.fault == "parquet-tail-wrong" {
+				data[3*(191*512+255)] ^= 1 // final pixel of the live quad panel
+			}
 		case "loopback":
 			data = bytes.Repeat([]byte{0, 255, 0}, 512*192)
 		case "save", "companion", "flash":
@@ -655,7 +717,9 @@ func TestRun(t *testing.T) {
 		"regatta-wave-stale", "regatta-wave-wrong", "regatta-wave-repeat", "regatta-wave-stuck", "regatta-stop",
 		"clock-generation", "clock-stale", "clock-red", "clock-wrong", "clock-stop",
 		"wdepth-generation", "wdepth-stale", "wdepth-panels-wrong", "wdepth-status-wrong",
-		"wdepth-z-wrong", "wdepth-wrong", "wdepth-stop"} {
+		"wdepth-z-wrong", "wdepth-wrong", "wdepth-stop",
+		"parquet-generation", "parquet-stale", "parquet-tail-wrong", "parquet-stop",
+		"parquet-repeat-stale", "parquet-repeat-wrong", "parquet-repeat-short", "parquet-repeat-overflow"} {
 		// In-memory receipts consume no tap blocks. Keep them independent
 		// of host scheduling and run the observation timeouts in virtual time.
 		run := func(t *testing.T) {
@@ -676,7 +740,7 @@ func TestRun(t *testing.T) {
 			ctx := t.Context()
 			if fault == "stuck-x" || fault == "missing-y" || fault == "dirty" || fault == "companion-write-shared" || strings.HasSuffix(fault, "-red") || strings.HasSuffix(fault, "-unsaved") ||
 				strings.HasSuffix(fault, "-collision") || strings.HasSuffix(fault, "-wrong") ||
-				fault == "regatta-wave-repeat" || fault == "regatta-wave-stuck" {
+				fault == "regatta-wave-repeat" || fault == "regatta-wave-stuck" || fault == "parquet-repeat-short" {
 				deadline, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 				defer cancel()
 				ctx = deadline
@@ -723,20 +787,28 @@ func TestRun(t *testing.T) {
 				}
 				captured := s.report[step.name] != nil
 				idle := s.report[step.name+"_idle"] == true
-				if step.name == "regatta" {
+				if step.name == "regatta" || step.name == "parquet" {
 					// Keep only verified pictures. A failed Stop follows both.
-					stopFailed := fault == "regatta-stop"
-					wantFirst := stopFailed || strings.HasPrefix(fault, "regatta-wave-")
-					if g.sequence == 0 || (wantFirst && g.sequence < 2) {
-						t.Fatal("did not reach the intended Regatta frame", fault, g.sequence)
+					next := "regatta-wave"
+					if step.name == "parquet" {
+						next = "parquet-repeat"
+					}
+					stopFailed := fault == step.name+"-stop"
+					wantFirst := stopFailed || strings.HasPrefix(fault, next+"-")
+					if fault == "parquet-repeat-overflow" {
+						if g.sequence != 1 || !strings.Contains(err.Error(), "sequence") {
+							t.Fatal("expected overflow rejection before a second capture", g.sequence, err)
+						}
+					} else if (g.sequence == 0) != (fault == step.name+"-generation") || (wantFirst && g.sequence < 2) {
+						t.Fatal("did not reach the intended frame", fault, g.sequence)
 					}
 					if idle == stopFailed || s.report["lease_free"] != true {
-						t.Fatal("incorrect Regatta cleanup after", fault)
+						t.Fatal("incorrect cleanup after", fault)
 					}
-					for name, want := range map[string]bool{"regatta": wantFirst, "regatta-wave": stopFailed} {
+					for name, want := range map[string]bool{step.name: wantFirst, next: stopFailed} {
 						_, statErr := os.Stat(filepath.Join(s.out, name+".ppm"))
 						if (s.report[name] != nil) != want || (want && statErr != nil) || (!want && !os.IsNotExist(statErr)) {
-							t.Fatal("incorrect Regatta evidence after", fault, name, statErr)
+							t.Fatal("incorrect frame evidence after", fault, name, statErr)
 						}
 					}
 					continue
@@ -769,7 +841,7 @@ func TestRun(t *testing.T) {
 					}
 				}
 				files, err := os.ReadDir(s.out)
-				if err != nil || g.reports != 30 || g.pen || g.keys != [2]uint16{} || len(files) != len(launches)+4+30 || g.loads != len(launches) || len(g.saved) != 3 || s.report["save_game_id"] != g.saveGame ||
+				if err != nil || g.reports != 30 || g.pen || g.keys != [2]uint16{} || len(files) != len(launches)+5+30 || g.loads != len(launches) || len(g.saved) != 3 || s.report["save_game_id"] != g.saveGame ||
 					events != "104:1 104:0 down up 105:1 105:0"+strings.Repeat(" stop", len(launches))+" release" ||
 					s.report["stopped_idle"] != true || s.report["lease_free"] != true {
 					t.Fatal(events)
@@ -784,6 +856,8 @@ func TestRun(t *testing.T) {
 						frames = []string{"boot", "a-score", "pen-score", "b-reset"}
 					} else if step.name == "regatta" {
 						frames = []string{"regatta", "regatta-wave"}
+					} else if step.name == "parquet" {
+						frames = []string{"parquet", "parquet-repeat"}
 					}
 					var last uint32
 					for phase, name := range frames {
@@ -791,6 +865,9 @@ func TestRun(t *testing.T) {
 						meta := rec["frame"].(protocol.DisplayFrameMetadata)
 						if meta.Sequence <= last || (step.name == "regatta" && rec["rgb_sha256"] != regattaRGB[phase]) {
 							t.Fatal("wrong frame order or phase", name, meta.Sequence, last)
+						}
+						if step.name == "parquet" && (meta.Sequence != uint32(47+30*phase) || rec["rgb_sha256"] != parquetRGB) {
+							t.Fatal("wrong Parquet frame or sequence", name, meta.Sequence)
 						}
 						last = meta.Sequence
 						data, err := os.ReadFile(filepath.Join(s.out, name+".ppm"))

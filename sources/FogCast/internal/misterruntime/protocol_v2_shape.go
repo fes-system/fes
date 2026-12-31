@@ -9,10 +9,6 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func decodeNegotiationResponse(line []byte) (Protocol2Response, error) {
-	return decodeProtocol2Response(line)
-}
-
 func decodeProtocol2Response(line []byte) (Protocol2Response, error) {
 	if err := rejectDuplicateJSONNames(line); err != nil {
 		return Protocol2Response{}, errInvalidRuntimeResponse
@@ -512,8 +508,136 @@ func validateFirmwareShape(raw json.RawMessage) error {
 	})
 }
 
+func validateCPUShape(raw json.RawMessage) error {
+	cpu, err := exactRawObject(raw, []string{"abi"}, []string{"slots", "binary", "fpga_coupling"})
+	if err != nil {
+		return err
+	}
+	if err := requireRawKinds(cpu, map[string]rawKind{"abi": rawString}); err != nil {
+		return err
+	}
+	if slotsRaw, hasSlots := cpu["slots"]; hasSlots {
+		slots, err := exactRawObject(slotsRaw, nil, []string{"perf1", "perf0", "eff0"})
+		if err != nil {
+			return err
+		}
+		if len(slots) == 0 {
+			return errInvalidRuntimeResponse
+		}
+		for _, name := range []string{"perf1", "perf0", "eff0"} {
+			slotRaw, present := slots[name]
+			if !present {
+				continue
+			}
+			fields, err := exactRawObject(slotRaw, []string{"mode"}, []string{"routine", "routines", "max_step_us", "scanout_role"})
+			if err != nil {
+				return err
+			}
+			if err := requireRawKinds(fields, map[string]rawKind{"mode": rawString}); err != nil {
+				return err
+			}
+			if _, ok := fields["routine"]; ok {
+				if err := requireRawKind(fields["routine"], rawString); err != nil {
+					return err
+				}
+			}
+			if _, ok := fields["routines"]; ok {
+				if err := requireRawKind(fields["routines"], rawArray); err != nil {
+					return err
+				}
+				if err := eachRaw(fields["routines"], func(v json.RawMessage) error {
+					return requireRawKind(v, rawString)
+				}); err != nil {
+					return err
+				}
+			}
+			if _, ok := fields["max_step_us"]; ok {
+				if err := requireRawKind(fields["max_step_us"], rawUnsigned); err != nil {
+					return err
+				}
+			}
+			if _, ok := fields["scanout_role"]; ok {
+				if err := requireRawKind(fields["scanout_role"], rawString); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if binRaw, hasBin := cpu["binary"]; hasBin {
+		bin, err := exactRawObject(binRaw, []string{"file", "size", "sha256", "scratch_bytes", "shared_bytes"}, []string{"jit_bytes", "jit_exec_slots"})
+		if err != nil {
+			return err
+		}
+		if err := requireRawKinds(bin, map[string]rawKind{
+			"file": rawString, "size": rawUnsigned, "sha256": rawString,
+			"scratch_bytes": rawUnsigned, "shared_bytes": rawUnsigned,
+		}); err != nil {
+			return err
+		}
+		if _, ok := bin["jit_bytes"]; ok {
+			if err := requireRawKind(bin["jit_bytes"], rawUnsigned); err != nil {
+				return err
+			}
+		}
+		if _, ok := bin["jit_exec_slots"]; ok {
+			if err := requireRawKind(bin["jit_exec_slots"], rawArray); err != nil {
+				return err
+			}
+			if err := eachRaw(bin["jit_exec_slots"], func(v json.RawMessage) error {
+				return requireRawKind(v, rawString)
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	if fcRaw, hasFC := cpu["fpga_coupling"]; hasFC {
+		fc, err := exactRawObject(fcRaw, nil, []string{"mmio_aperture", "burst_window", "hps_window_slice", "coherent_bytes", "fpga_irqs"})
+		if err != nil {
+			return err
+		}
+		if _, ok := fc["mmio_aperture"]; ok {
+			if err := requireRawKind(fc["mmio_aperture"], rawString); err != nil {
+				return err
+			}
+		}
+		if _, ok := fc["burst_window"]; ok {
+			if err := requireRawKind(fc["burst_window"], rawBoolean); err != nil {
+				return err
+			}
+		}
+		if _, ok := fc["coherent_bytes"]; ok {
+			if err := requireRawKind(fc["coherent_bytes"], rawUnsigned); err != nil {
+				return err
+			}
+		}
+		if wsRaw, ok := fc["hps_window_slice"]; ok {
+			ws, err := exactRawObject(wsRaw, []string{"offset", "bytes"}, nil)
+			if err != nil {
+				return err
+			}
+			if err := requireRawKinds(ws, map[string]rawKind{"offset": rawUnsigned, "bytes": rawUnsigned}); err != nil {
+				return err
+			}
+		}
+		if irqsRaw, ok := fc["fpga_irqs"]; ok {
+			if err := eachRaw(irqsRaw, func(item json.RawMessage) error {
+				irq, err := exactRawObject(item, []string{"line", "target", "trigger", "mode"}, nil)
+				if err != nil {
+					return err
+				}
+				return requireRawKinds(irq, map[string]rawKind{
+					"line": rawUnsigned, "target": rawString, "trigger": rawString, "mode": rawString,
+				})
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func validateDescriptorShape(raw json.RawMessage) error {
-	descriptor, err := exactRawObject(raw, []string{"format", "core", "target", "payload", "abi", "interfaces", "build"}, []string{"rom", "roms", "rom_map", "static_expansion", "source", "media", "firmware"})
+	descriptor, err := exactRawObject(raw, []string{"format", "core", "target", "payload", "abi", "interfaces", "build"}, []string{"rom", "roms", "rom_map", "static_expansion", "source", "media", "firmware", "cpu"})
 	if err != nil {
 		return err
 	}
@@ -547,7 +671,8 @@ func validateDescriptorShape(raw json.RawMessage) error {
 	}
 	media, hasMedia := descriptor["media"]
 	firmware, hasFirmware := descriptor["firmware"]
-	if format != 6 && (hasMedia || hasFirmware) {
+	cpu, hasCPU := descriptor["cpu"]
+	if format != 6 && (hasMedia || hasFirmware || hasCPU) {
 		return errInvalidRuntimeResponse
 	}
 	if hasMedia {
@@ -557,6 +682,11 @@ func validateDescriptorShape(raw json.RawMessage) error {
 	}
 	if hasFirmware {
 		if err := validateFirmwareShape(firmware); err != nil {
+			return err
+		}
+	}
+	if hasCPU {
+		if err := validateCPUShape(cpu); err != nil {
 			return err
 		}
 	}

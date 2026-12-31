@@ -45,8 +45,10 @@ type RoomSnapshot struct {
 	// NoPanel is a room that draws its own copy and actions, with no FES
 	// destination panel.
 	NoPanel bool
-	// WaitAck acknowledges a Confirm received while Checking.
+	// WaitAck acknowledges a Confirm held while its item is Checking.
 	WaitAck bool
+	// Answer is what the launcher says back to the last press.
+	Answer string
 	// ErrHome means the failed room is the root Home, so Back reopens Home.
 	ErrHome bool
 	// HomeRetry is the 1-based automatic Home reopen waiting, or 0.
@@ -97,6 +99,7 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Total:         page.Total,
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
+		ArcadeSets:    page.ArcadeSets,
 	}, nil
 }
 
@@ -226,7 +229,9 @@ func (s roomServices) SaveLibraryRoots(ctx context.Context, roots []hostclient.L
 	if cp == nil {
 		cp = []hostclient.LibraryRoot{}
 	}
-	return s.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{Libraries: &cp})
+	// Folders on a network share can take minutes to scan: the games
+	// screen follows the scan's progress rather than wait for it here.
+	return s.client.PatchLibrarySettings(ctx, hostclient.LibrarySettingsPatch{Libraries: &cp, ScanInBackground: true})
 }
 
 func (s roomServices) LibrarySuggestions(ctx context.Context) ([]hostclient.LibraryFolderSuggestion, error) {
@@ -301,9 +306,16 @@ func (s roomServices) BrowseGamesFolder(ctx context.Context, path string) (hostc
 	return s.client.BrowseGamesFolder(ctx, path)
 }
 
-func (s roomServices) PlanGamesFolder(ctx context.Context, root string) (hostclient.GamesFolderPlan, error) {
+func (s roomServices) GamesPlaces(ctx context.Context) (hostclient.GamesPlaces, error) {
 	if !s.hostFolderAPIAllowed() {
-		return hostclient.GamesFolderPlan{}, errNoHostClient
+		return hostclient.GamesPlaces{}, errNoHostClient
 	}
-	return s.client.PlanGamesFolder(ctx, root)
+	return s.client.GamesPlaces(ctx)
+}
+
+func (s roomServices) AddGamesPlace(ctx context.Context, path string) (hostclient.GamesPlaces, error) {
+	if !s.hostFolderAPIAllowed() {
+		return hostclient.GamesPlaces{}, errNoHostClient
+	}
+	return s.client.AddGamesPlace(ctx, path)
 }

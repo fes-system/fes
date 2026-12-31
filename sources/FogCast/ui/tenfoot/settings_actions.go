@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
@@ -310,6 +311,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			}
 			a.factoryResetLocked()
 		}
+	case settingsPowerRestart, settingsPowerShutDown:
+		if cmd == CmdSelect {
+			a.selectPowerLocked(id)
+		}
 	case "add-target":
 		if cmd == CmdSelect {
 			a.addSettingsTargetLocked()
@@ -358,6 +363,12 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdLeft || cmd == CmdRight || cmd == CmdSelect {
 			a.setUpdateChannelLocked(nextUpdateChannel(a.updateChannel))
 		}
+	case "experimental-cores":
+		if cmd == CmdLeft || cmd == CmdRight || cmd == CmdSelect {
+			if src, ok := a.findCatalogSourceLocked(corecatalog.ExperimentalSourceID); ok {
+				a.toggleCatalogSourceEnabledLocked(src)
+			}
+		}
 	case "themes-installed":
 		if cmd == CmdSelect {
 			a.openSettingsSectionLocked(settingsSectionDisplay)
@@ -380,6 +391,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.expandDataPartitionLocked()
 		}
+	case "storage-favorite-copies":
+		if cmd == CmdSelect {
+			a.toggleFavoriteCopiesLocked()
+		}
 	case "storage-page-pin":
 		if cmd == CmdSelect {
 			a.toggleContentPagePINLocked()
@@ -393,16 +408,26 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			if cmd == CmdSelect {
 				a.openSettingsSectionLocked(section)
 			}
+		} else if strings.HasPrefix(id, storageSavedRowPrefix) {
+			if cmd == CmdSelect {
+				a.deleteSavedProgramLocked(id)
+			}
 		} else if strings.HasPrefix(id, "override-system-") || strings.HasPrefix(id, "override-game-") {
 			a.handleSettingsOverrideRowLocked(cmd, id)
 		} else if sourceID, ok := parseCatalogSourceRowID(id); ok {
 			a.handleCatalogSourceRowLocked(cmd, id, sourceID)
 		} else if index, field, ok := parseSettingsTargetRowID(id); ok {
 			a.handleSettingsTargetEntryLocked(cmd, index, field)
+		} else if row, arg, ok := parseSettingsPlaceRowID(id); ok {
+			a.handleSettingsPlaceRowLocked(cmd, id, row, arg)
+		} else if index, choice, ok := parseSettingsFolderChoiceID(id); ok {
+			a.handleSettingsFolderChoiceLocked(cmd, index, choice)
 		} else if index, ok := parseSettingsLibraryRowID(id); ok {
 			a.handleSettingsLibraryEntryLocked(cmd, index)
 		} else if index, ok := parseSettingsFirmwareRowID(id); ok && cmd == CmdSelect {
 			a.openSettingsFirmwareCardLocked(index)
+		} else if system, ok := strings.CutPrefix(id, settingsSystemBIOSRowPrefix); ok && cmd == CmdSelect {
+			a.openSystemBIOSCardLocked(system)
 		} else if addr, ok := parseSettingsBluetoothDeviceRowID(id); ok && cmd == CmdSelect {
 			a.handleSettingsBluetoothDeviceLocked(id, addr)
 		}

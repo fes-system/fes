@@ -12,15 +12,12 @@ import (
 
 type libraryScanService interface {
 	StartLibraryScan(context.Context) (fogcast.LibraryScanStatus, error)
+	StartLibraryRootScan(context.Context, string) (fogcast.LibraryScanStatus, error)
 	LibraryScanStatus() fogcast.LibraryScanStatus
 }
 
 type librarySuggestionsService interface {
 	SuggestLibraryFolders(context.Context, protocol.System, []string) ([]fogcast.LibraryFolderSuggestion, error)
-}
-
-type gamesFolderPlanService interface {
-	PlanGamesFolder(context.Context, string) (fogcast.GamesFolderPlan, error)
 }
 
 func registerLibraryScan(mux *http.ServeMux, service Service) {
@@ -33,49 +30,10 @@ func registerLibraryScan(mux *http.ServeMux, service Service) {
 	mux.HandleFunc("GET /api/v1/library/suggestions", func(w http.ResponseWriter, r *http.Request) {
 		handleLibrarySuggestions(w, r, service)
 	})
-	mux.HandleFunc("GET /api/v1/library/folder-plan", func(w http.ResponseWriter, r *http.Request) {
-		handleGamesFolderPlan(w, r, service)
-	})
 }
 
-// handleGamesFolderPlan answers GET /api/v1/library/folder-plan?root=<folder>:
-// which systems' games one folder holds, sorted by folder name and file
-// type. It changes nothing.
-func handleGamesFolderPlan(w http.ResponseWriter, r *http.Request, service Service) {
-	if err := rejectBody(w, r); err != nil {
-		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "folder plan request body must be empty")
-		return
-	}
-	query := r.URL.Query()
-	roots, ok := query["root"]
-	if len(query) != 1 || !ok || len(roots) != 1 || strings.TrimSpace(roots[0]) == "" {
-		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "folder plan needs one root parameter")
-		return
-	}
-	planner, ok := service.(gamesFolderPlanService)
-	if !ok {
-		writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "this FES can't sort a games folder")
-		return
-	}
-	plan, err := planner.PlanGamesFolder(r.Context(), roots[0])
-	if err != nil {
-		var apiErr *protocol.APIError
-		if errors.As(err, &apiErr) {
-			switch apiErr.Code {
-			case protocol.CodeBadRequest:
-				writeError(w, http.StatusBadRequest, "BAD_REQUEST", "the games folder must be a whole path to a folder")
-				return
-			case protocol.CodeSourceUnavailable:
-				writeError(w, http.StatusNotFound, "SOURCE_UNAVAILABLE", "FES can't open that folder")
-				return
-			}
-		}
-		writeSessionError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, plan)
-}
-
+// handleStartLibraryScan answers POST /api/v1/library/scan, which scans every
+// games folder, and POST /api/v1/library/scan?root_id=<id>, which scans one.
 func handleStartLibraryScan(w http.ResponseWriter, r *http.Request, service Service) {
 	if err := rejectBody(w, r); err != nil {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "library scan request body must be empty")
@@ -86,7 +44,18 @@ func handleStartLibraryScan(w http.ResponseWriter, r *http.Request, service Serv
 		writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "library scan is unavailable")
 		return
 	}
-	status, err := scanner.StartLibraryScan(r.Context())
+	var status fogcast.LibraryScanStatus
+	var err error
+	if query := r.URL.Query(); len(query) == 0 {
+		status, err = scanner.StartLibraryScan(r.Context())
+	} else {
+		ids := query["root_id"]
+		if len(query) != 1 || len(ids) != 1 || strings.TrimSpace(ids[0]) == "" {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "library scan takes one root_id parameter at most")
+			return
+		}
+		status, err = scanner.StartLibraryRootScan(r.Context(), ids[0])
+	}
 	if err != nil {
 		writeSessionError(w, err)
 		return

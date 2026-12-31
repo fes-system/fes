@@ -349,12 +349,11 @@ WINDOW_RESET_SOURCE = (
 
 
 def connect_window_reset(top):
-    top = replace_once(top, "wire                   top_reset_n;\n",
-                       "wire                   top_reset_n;\n" + WINDOW_RESET_SOURCE)
+    top = replace_once(top, "wire top_reset_n;\n",
+                       "wire top_reset_n;\n" + WINDOW_RESET_SOURCE)
     top = replace_once(top, ".ninit_done (ninit_done)", ".ninit_done (fabric_reset_requested)")
-    return replace_once(top, ".reset_reset_n                             (top_reset_n),",
-                        ".reset_reset_n                             (top_reset_n),\n"
-                        ".h2f_reset_reset                           (hps_reset),")
+    return replace_once(top, "    .reset_reset_n (top_reset_n),\n",
+                        "    .reset_reset_n (top_reset_n),\n    .h2f_reset_reset (hps_reset),\n")
 
 
 def window_offset(sources):
@@ -556,9 +555,11 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     board_assignments = spec.assignments(model) if hasattr(spec, "assignments") else spec.ASSIGNMENTS
     for option, value, node in board_assignments:
         qsf += f'set_instance_assignment -name {option} {value} -to "{ENDPOINT}|{node}"\n'
-    # The language standard a machine's HDL is written to, and its own report
-    # settings, which change what a report shows, not the fit.
-    for option, value in (*getattr(spec, "LANGUAGE_ASSIGNMENTS", ()), *getattr(spec, "REPORT_ASSIGNMENTS", ())):
+    # The language standard a machine's HDL is written to, its own report
+    # settings, which change what a report shows, not the fit, and how hard
+    # the compiler works on one model.
+    effort = spec.effort_assignments(model) if hasattr(spec, "effort_assignments") else ()
+    for option, value in (*getattr(spec, "LANGUAGE_ASSIGNMENTS", ()), *getattr(spec, "REPORT_ASSIGNMENTS", ()), *effort):
         if re.search(r"(?m)^\s*set_global_assignment\s+-name\s+" + option + r"\b", qsf):
             raise ValueError("upstream already sets " + option + "; review before overriding")
         qsf += f"set_global_assignment -name {option} {value}\n"
@@ -630,8 +631,8 @@ def verify_window_reset(project, modules, connections):
         raise ValueError("generated parent does not pass the HPS reset through")
     top = (project / "golden_top.v").read_text()
     if any(top.count(fragment) != 1 for fragment in (
-        WINDOW_RESET_SOURCE, ".h2f_reset_reset                           (hps_reset),",
-        ".ninit_done (fabric_reset_requested)", ".reset_reset_n                             (top_reset_n),",
+        WINDOW_RESET_SOURCE, ".h2f_reset_reset (hps_reset),",
+        ".ninit_done (fabric_reset_requested)", ".reset_reset_n (top_reset_n),",
         ".fes_scanout_reset_reset_n (scanout_reset_n)",
         ".system_clk(system_clk_100_internal), .top_reset_n(top_reset_n)",
         ".pixel_clk(scanout_pixel_clk), .scanout_reset_n(scanout_reset_n)",

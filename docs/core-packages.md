@@ -18,7 +18,7 @@ The locked idle core is the in-tree misteross seal
 bitstream; see [Idle MENU → rooms](idle-menu-rooms.md).
 
 The recipe registry supports the described DE10 HIP/nextpnr producers
-(`fes.menu`, `fes.pong`, `fes.coleco`,
+(`fes.menu`, `fes.pong`,
 `fes.c64`, `fes.spectrum`, `fes.ramtest` and
 `fes.atari-st`), the DE10 Quartus Lite producers for `fes.zx81`, `fes.pcxt-dos`, `fes.pc286` and
 `fes.pc386`, and the DE25 Quartus Pro 26.3 producers (`fes.menu`, `fes.zx81`,
@@ -26,7 +26,7 @@ The recipe registry supports the described DE10 HIP/nextpnr producers
 `fes.pc386`). The default
 target-image selector installs the closed package set containing only
 `fes.menu` display firmware. All playable systems are installed
-independently. Coleco and Atari ST installations need
+independently. Atari ST installations need
 their matching Direct/Scanlines video parts; firmware remains user-supplied.
 Their package builds and timing results no longer gate the default OS image.
 `fes.pcxt-dos` is the sole installable PC/XT package, built with Quartus. Its producer gates reported
@@ -68,18 +68,13 @@ does not infer ROM or media inputs or replace the existing catalog system.
 ## ROM linking transition
 
 Format 4 adds two ordered, required ROM sources to the existing download-time
-linker. The development Coleco MegaCart shell uses the title's named `coleco-bios`
-selection for an exact 8,192-byte BIOS and its named `coleco-cart` selection
-for an exact 131,072-byte cartridge. The source-only `rom-link-v2.json`
-archive carries both original objects and an optional exact-shell SGM archive;
+linker. The source-only `rom-link-v2.json`
+archive carries both original objects and an optional expansion archive for
+that exact shell;
 the target verifies each digest, composes the expansion and patches the sealed
-139,264-byte ROM map before programming. Status exposes both source identities
-in `rom_links`. Format-3 `rom_link` keeps its one-source behavior. The factory
-Coleco package is also format 4, with an exact 8,192-byte `coleco-bios` at
-source offset 0 and a 16,384-byte `coleco-cart` at offset 8,192. It does not
-keep blob, stream, or firmware mailboxes. The separate development MegaCart
-producer is imported explicitly because `config/core-recipes.toml` selects one
-producer per core ID and board.
+ROM map before programming. Status exposes both source identities
+in `rom_links`. Format-3 `rom_link` keeps its one-source behavior. No core
+here builds format 4 today; our removed ColecoVision core did.
 
 Recipe lookup defaults to `de10-nano`. Explicit `de25-nano` lookup selects
 the registered Quartus Pro 26.3 producers (`fes.menu`, `fes.zx81`,
@@ -103,17 +98,17 @@ This path needs no Python on the kit and requires runtime capability
 restart adoption independently reconstructs the retained programmed bytes.
 
 The ZX81, Commodore 64, ZX Spectrum 48K and Atari ST
-producers export format 3 when sealed. The factory Coleco and development
-MegaCart producers export format 4.
+producers export format 3 when sealed.
 Other core producers retain format 2 and their current media/firmware paths
-until explicitly converted. The factory Coleco requires an
-exact 8 KiB `coleco-bios` and 16 KiB `coleco-cart`. Pad a shorter fixed-map
-cartridge with `0xff` before import.
+until explicitly converted.
 All C64 and C64C models on DE10 and DE25 use one 36 KiB `c64-firmware`
 image with 8 KiB BASIC, 8 KiB KERNAL, 4 KiB character ROM and 16 KiB 1541
-ROM in that order. [FES Open C64](../sources/misteross/cores/fes-c64/openrom/README.md)
+ROM in that order. [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md)
 builds that input from free sources. The disk interface is `fes.media.c64-disk` 1.0, an exact
-174,848-byte `.d64` on media unit 0, read only. Its two cartridge sockets are
+174,848-byte `.d64` on media unit 0. Only `fes.media.c64-disk-write`
+allows guest writes and persistent snapshots. `fes.media.c64-tape` adds
+TAP v0/v1 playback on unit 1. Both extensions require `fes.computer` 1.1.
+The two cartridge sockets are
 the optional `fes.expansion.c64-bus` 1.0.
 `fes.spectrum` is the 48K, the 128K/+2, the +2A/+3 and the Pentagon 128 in one
 package. Its Model setting (`fes.machine.model`) chooses the machine at launch.
@@ -174,10 +169,7 @@ equivalents are `fogcast video-profile scanlines`,
 `fogcast video-part-install scanlines /absolute/path/part.tar`, and
 `fogcast core-video GAME_ID` to inspect the resolved choice.
 
-The factory Coleco recipe emits a format-4 native-pixel video shell. Its
-256×192 indexed source feeds a linked part that owns frame capture and 720p
-output. The earlier raster video shell remains supported with its own
-slot/map/layout. A part binds to one exact package and its frozen socket.
+A part binds to one exact package and its frozen socket.
 Import and launch run the real FPGA
 linker. Play combines the video part with the title's selected CPU expansion;
 the target independently recomposes the transport and admits its library data
@@ -246,11 +238,11 @@ FES_TOOLCHAIN_CACHE_ROOT="$cache" \
 # Mistral database, which this target places in the shared cache:
 FES_TOOLCHAIN_CACHE_ROOT="$cache" \
   make -C "$work" toolchain-fes-zx81
-# Seed the Coleco slot when Coleco packages are selected:
+# Seed the RAM Tester slot when RAM Tester packages are selected:
 FES_TOOLCHAIN_CACHE_ROOT="$cache" \
-  make -C "$work" toolchain-fes-coleco
+  make -C "$work" toolchain-fes-ramtest
 FES_TOOLCHAIN_CACHE_ROOT="$cache" \
-  FES_TOOLCHAIN_LOCKFILE=cores/fes-coleco/toolchain.lock \
+  FES_TOOLCHAIN_LOCKFILE=cores/fes-ramtest/toolchain.lock \
   FES_TOOLCHAIN_GPU_ROUTER=HIP \
   FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' \
   make -C "$work" doctor-strict
@@ -264,7 +256,7 @@ repository-level lock; registered package builds use their corresponding
 core against the installs its own lock pins, and its error names the lock
 whose install is missing. The cache holds one install per tool and commit, so after a core's
 lock moves, provision that core's target to build the newly pinned tool. The
-Coleco example above compiles the authenticated HIP nextpnr its lock pins; the
+RAM Tester example above compiles the authenticated HIP nextpnr its lock pins; the
 ZX81 example provisions only the Mistral database its Quartus producer reads. `make toolchain` may compile the pinned tools into the shared
 installs and is intentionally separate from ordinary parent tests.
 `make host` remains independent of package and FPGA tool authentication.
@@ -281,7 +273,6 @@ The parent publishes and receipts these external image inputs:
 fes-menu.package-selection.toml
 fes-pong.package-selection.toml
 fes-zx81.package-selection.toml
-fes-coleco.package-selection.toml
 fes-spectrum.package-selection.toml
 fes-ramtest.package-selection.toml
 core-packages/<package-id>/manifest.toml
@@ -342,7 +333,7 @@ The image's closed package set is not the host library's admission allowlist.
 The producer writes an installable archive at
 `out/work/misteross-<selected-revision>/build/packages/<package-id>.fcore`.
 Use the package ID in `fes-pong.package-selection.toml` to select the matching
-archive; the ZX81 and Coleco records follow the same per-core naming pattern.
+archive; the ZX81 record follows the same per-core naming pattern.
 The image directory and the host archive store have separate roles:
 installation on the host retains the archive used for future library launches.
 
@@ -378,7 +369,7 @@ select immutable media by SHA-256, independently of the installed package:
 ```sh
 out/native-integration-dev/fogcast --api http://127.0.0.1:8787 --json core-media-install /absolute/path/controller.rom
 out/native-integration-dev/fogcast --api http://127.0.0.1:8787 --json core-media-capabilities PACKAGE_ID
-out/native-integration-dev/fogcast --api http://127.0.0.1:8787 --json core-entry 'Coleco controls' PACKAGE_ID blob MEDIA_ID
+out/native-integration-dev/fogcast --api http://127.0.0.1:8787 --json core-entry 'Controls' PACKAGE_ID blob MEDIA_ID
 out/native-integration-dev/fogcast --api http://127.0.0.1:8787 --json core-media-select GAME_ID PACKAGE_ID none MEDIA_ID
 out/native-integration-dev/fogcast --api http://127.0.0.1:8787 --json core-media-select GAME_ID PACKAGE_ID OLD_MEDIA_ID NEW_MEDIA_ID
 out/native-integration-dev/fogcast --api http://127.0.0.1:8787 --json core-media-select GAME_ID PACKAGE_ID OLD_MEDIA_ID none
@@ -400,19 +391,11 @@ The legacy `fes.media.blob` 1.0 target transport accepts 1 through 16,384 bytes
 (16 KiB), with either `fes.simple-computer` 1.0 or `fes.application` 1.0.
 That limit is unchanged. The
 implemented `fes.media.blob-stream` 1.0 transport is a distinct interface, not
-a widening of legacy blob 1.0. The selected Coleco application
-package supports streamed media up to 32 KiB, mapped at `0x8000–0xffff`.
-Coleco images of at most 16 KiB retain the existing mirroring; larger images
-return `0xff` beyond the committed length. Both transports use the library
+a widening of legacy blob 1.0. Both transports use the library
 media role `blob`; the role alone does not identify the transport or capacity.
 Stream delivery requires verified active stream support and checks the endpoint's
 observed capacity separately from the offline declaration and host storage limit.
 Neither transport implies arbitrary cartridge or mapper support.
-
-New Coleco entries require explicit media to run a diagnostic;
-package-only entries upload nothing. Schema 7 migrates existing Coleco entries
-once to the historical diagnostic as ordinary selected media. Clearing that
-selection is preserved across restart.
 
 For example, importing a 512 KiB ROM succeeds, but selecting it for blob 1.0
 fails before hardware activation and leaves the previous selection unchanged.
@@ -488,7 +471,7 @@ manifest-derived guided ROM setup. See its `docs/core-package-library.md` for
 configuration. The factory image's package set is independent of this catalog.
 Publication bundles no private ROMs and performs no compiler or kit operation.
 
-Preparing `fes.coleco` also freezes its selected Direct/Scanlines inventory and
+Preparing `fes.atari-st` also freezes its selected Direct/Scanlines inventory and
 archives into the source-bound receipt. `core-catalog` publishes those companions
 with the shell, and the existing browser Install action validates all selected
 archives before importing the package and video mappings. Reinstallation is

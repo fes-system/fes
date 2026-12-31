@@ -1311,6 +1311,8 @@ func TestAppSettingsFailedIdleKeepsLibraryDraft(t *testing.T) {
 		return snap.Settings.Open && !snap.Settings.Loading && snap.Settings.LibraryCount == 1
 	})
 	focusSettingsRow(t, app, "library-0", now)
+	app.HandleCommand(CmdSelect, now) // its choices
+	focusSettingsRow(t, app, "library-0-system", now)
 	app.HandleCommand(CmdRight, now)
 	if got := settingsRowByID(t, app, "library-0").Label; got != "NES" {
 		t.Fatalf("draft = %q", got)
@@ -1375,6 +1377,8 @@ func TestAppSettingsStaleLibrarySaveKeepsNewerDraft(t *testing.T) {
 		return snap.Settings.Open && !snap.Settings.Loading
 	})
 	focusSettingsRow(t, app, "library-0", now)
+	app.HandleCommand(CmdSelect, now) // its choices
+	focusSettingsRow(t, app, "library-0-system", now)
 	app.HandleCommand(CmdRight, now)
 	app.HandleCommand(CmdSelect, now)
 	select {
@@ -1387,7 +1391,8 @@ func TestAppSettingsStaleLibrarySaveKeepsNewerDraft(t *testing.T) {
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Settings.Open && !snap.Settings.Loading
 	})
-	focusSettingsRow(t, app, "library-0", now)
+	// The folder's choices are still shown from before.
+	focusSettingsRow(t, app, "library-0-system", now)
 	app.HandleCommand(CmdRight, now)
 	close(release)
 	deadline := time.Now().Add(2 * time.Second)
@@ -1799,6 +1804,8 @@ func TestAppSettingsLibraryPatchStillOmitsTargets(t *testing.T) {
 		return snap.Settings.Open && !snap.Settings.Loading && snap.Settings.LibraryCount == 1
 	})
 	focusSettingsRow(t, app, "library-0", now)
+	app.HandleCommand(CmdSelect, now) // its choices
+	focusSettingsRow(t, app, "library-0-system", now)
 	app.HandleCommand(CmdRight, now)
 	app.HandleCommand(CmdSelect, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {

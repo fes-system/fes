@@ -252,7 +252,9 @@ function M.cover(g, game, x, y, w, h, art)
     gfx.image(im, g.ox + (x + 1) * g.scale, g.oy + (y + 1) * g.scale, (w - 2) * g.scale, (h - 2) * g.scale)
     return
   end
-  local class, mark = "consoles", string.upper(game.system or "")
+  -- A scanned game with no core's art is marked with its system's name.
+  local known = (game.system or "") ~= "" and room.system_label(game.system) or ""
+  local class, mark = "consoles", string.upper(known ~= "" and known or (game.system or ""))
   local a = game.core_id and game.core_id ~= "" and art and art[game.core_id]
   if game.core_id and game.core_id ~= "" then class = "computers" end
   if a then
@@ -321,14 +323,24 @@ function M.top_bar(g, here, routes, opts)
 end
 
 -- The bottom bar: a secondary rule over footer_bar with the button legend,
--- and optional right-aligned text (Home puts the kit name there).
+-- and optional right-aligned text (Home puts the kit name there). The right
+-- text gives way to the legend: it is cut to the room the legend leaves, and
+-- left out when too little is left to read.
 function M.footer(g, legend, right)
   local th = theme()
   M.rect(g, 0, g.h - 17, g.w, 1, th.secondary)
   M.rect(g, 0, g.h - 16, g.w, 16, th.footer_bar)
-  M.text(g, room.hint(legend), 8, g.h - 15, { color = th.text, on = "footer_bar" })
+  local hint = room.hint(legend)
+  M.text(g, hint, 8, g.h - 15, { color = th.text, on = "footer_bar" })
   if right and right ~= "" then
-    M.text(g, right, g.w - 8, g.h - 12, { title = true, color = th.bevel_light, on = "footer_bar", dim = true, align = "right" })
+    local face = th.title_face or "bold"
+    local room_w = g.w - 8 - (8 + M.measure(g, hint, 8, th.body_face) + 16)
+    if room_w >= 40 then
+      right = M.fit(g, right, room_w, face)
+      if right ~= "" then
+        M.text(g, right, g.w - 8, g.h - 12, { title = true, color = th.bevel_light, on = "footer_bar", dim = true, align = "right" })
+      end
+    end
   end
 end
 

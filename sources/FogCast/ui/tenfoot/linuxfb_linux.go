@@ -28,6 +28,15 @@ func decodeNativeEvent(b []byte) (uint16, uint16, int32) {
 	return binary.NativeEndian.Uint16(tail), binary.NativeEndian.Uint16(tail[2:]), int32(binary.NativeEndian.Uint32(tail[4:]))
 }
 
+func appendNativeEvent(b []byte, typ, code uint16, value int32) []byte {
+	b = append(b, make([]byte, nativeEventSize)...)
+	tail := b[len(b)-8:]
+	binary.NativeEndian.PutUint16(tail, typ)
+	binary.NativeEndian.PutUint16(tail[2:], code)
+	binary.NativeEndian.PutUint32(tail[4:], uint32(value))
+	return b
+}
+
 func runFramebuffer(ctx context.Context, opts Options) error {
 	dev, err := gfx.OpenLinuxFB(opts.Framebuffer)
 	if err != nil {
@@ -148,6 +157,9 @@ type directDisplay interface {
 	Config() gfx.FBConfig
 }
 
+// playInputInterval is how often a running machine's mouse and pads are read.
+const playInputInterval = 4 * time.Millisecond
+
 // framebufferLoop renders the shared App; it never programs an FPGA or
 // launches a title during smoke checks. Injected input/device keep it testable.
 func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device, poll func(*App, time.Time) (bool, error), label string) error {
@@ -156,6 +168,11 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 	defer destroyTextures(dev, textures)
 	ticker := time.NewTicker(time.Second / 30)
 	defer ticker.Stop()
+	// A machine reads its mouse and pads every video frame, so while one has
+	// them they are read far more often than the menu is drawn.
+	playInput := time.NewTicker(playInputInterval)
+	defer playInput.Stop()
+	var playInputDue <-chan time.Time
 	parked := false
 	frames := 0
 	defer app.reportSessionReady(false, 0)
@@ -183,6 +200,17 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 				return fmt.Errorf("%s smoke: %w", label, ctx.Err())
 			}
 			return nil
+		case due := <-playInputDue:
+			quit, err := poll(app, due)
+			if err != nil {
+				return err
+			}
+			if quit {
+				return nil
+			}
+			if !app.coreOwnsPadInput() {
+				playInputDue = nil
+			}
 		case scheduled := <-ticker.C:
 			app.mu.Lock()
 			ipcFailure := app.displayIPCFailure
@@ -210,6 +238,10 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 			}
 			if quit {
 				return nil
+			}
+			playInputDue = nil
+			if !fenced && app.coreOwnsPadInput() {
+				playInputDue = playInput.C
 			}
 			polled := time.Now()
 			app.Tick(scheduled)

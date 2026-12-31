@@ -144,6 +144,7 @@ type Destination struct {
 	// It is not the Action copy line.
 	LauncherAction string
 	// PackageID and CoreID identify an installed core when Kind is KindCore.
+	// On a game, CoreID is the core the player chose for a scanned file.
 	// CoreLaunchable and CoreBlock describe package inventory readiness
 	// for host-owned setup (such as "Needs a cartridge" or "Needs firmware").
 	PackageID      string

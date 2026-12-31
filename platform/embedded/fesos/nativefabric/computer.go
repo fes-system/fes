@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 )
 
 type sessionDisplayEndpoint interface {
@@ -134,6 +134,10 @@ type liveMediaBatchPlatform interface {
 	WithLiveMediaBatch(uint64, func(computer.IO) error) error
 }
 
+type c64SnapshotBatchPlatform interface {
+	WithC64SnapshotBatch(uint64, func(computer.IO) error) error
+}
+
 type mediaInfoBatchPlatform interface {
 	WithMediaInfoBatch(uint64, func(computer.IO) error) error
 }
@@ -173,6 +177,14 @@ func (c *computerIO) WithSessionDisplayBatch(send func(computer.IO) error) error
 		return send(c)
 	}
 	return c.withDataBatch(send, c.sessionDisplayBatch.WithSessionDisplayBatch)
+}
+
+func (c *computerIO) WithC64SnapshotBatch(read func(computer.IO) error) error {
+	batch, ok := c.liveMediaBatch.(c64SnapshotBatchPlatform)
+	if !ok {
+		return read(c)
+	}
+	return c.withDataBatch(read, batch.WithC64SnapshotBatch)
 }
 
 func (c *computerIO) WithMediaInfoBatch(send func(computer.IO) error) error {
@@ -296,6 +308,7 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 		valid = offset&3 == 0 && offset <= cg.FesMisterShellAudioCapPopOffset
 		writeAllowed = offset == cg.FesMisterShellControlOffset || offset == cg.FesMisterShellGpoOffset ||
 			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset ||
+			offset == cg.FesMisterShellFileDataOffset || offset == cg.FesMisterShellFileCommitOffset ||
 			offset == cg.FesMisterShellAudioCapCsrOffset
 	}
 	if c.retired || !valid || (write && !writeAllowed) {
@@ -417,6 +430,12 @@ func (s *ComputerSession) SessionDisplay() sessionDisplayEndpoint {
 	return nil
 }
 
+// These standard boards echo MENU_CONTROL(1) and use bit 1 for crop.
+// Select by the admitted package, before issuing any display command.
+func echoesScanoutMode(coreID string) bool {
+	return coreID == "fes.zx81" || coreID == "fes.pcxt-dos"
+}
+
 // OpenComputer uses a source-derived compiled map and the actual owned bridge
 // hooks after the supplied compiled-source transfer has completed. Each transfer
 // permits one opening; subsequent openings also require a successful prior
@@ -530,7 +549,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	s.port.misterShellBatch, _ = cpu.(misterShellBatchPlatform)
 	wantID := computer.Identity{
 		Minor: m.Minor, Capabilities: m.Capabilities,
-		ZX81Scanout: standardScanout && binding.program.identity.CoreID == "fes.zx81",
+		EchoScanoutMode: standardScanout && echoesScanoutMode(binding.program.identity.CoreID),
 	}
 	build, err := hex.DecodeString(m.BuildID)
 	if err != nil || len(build) != 16 {

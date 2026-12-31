@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/pelletier/go-toml/v2"
@@ -17,29 +18,16 @@ import (
 
 const corePackageSelectionName = "fes-pong.package-selection.toml"
 
-var lowerRevision = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var (
+	lowerRevision = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	coreSlugPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
+)
 
 func packageCoreName(coreID string) (string, error) {
-	switch coreID {
-	case "fes.menu":
-		return "menu", nil
-	case "fes.pong":
-		return "pong", nil
-	case "fes.zx81":
-		return "zx81", nil
-	case "fes.coleco":
-		return "coleco", nil
-	case "fes.c64":
-		return "c64", nil
-	case "fes.ramtest":
-		return "ramtest", nil
-	case "fes.spectrum":
-		return "spectrum", nil
-	case "fes.atari-st":
-		return "atari-st", nil
-	default:
-		return "", fmt.Errorf("unsupported package core %q", coreID)
+	if slug, ok := strings.CutPrefix(coreID, "fes."); ok && coreSlugPattern.MatchString(slug) {
+		return slug, nil
 	}
+	return "", fmt.Errorf("unsupported package core %q", coreID)
 }
 
 func packageSelectionNameForCore(coreID string) (string, error) {

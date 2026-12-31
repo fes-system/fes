@@ -45,8 +45,27 @@ func (a *App) programmingEnabledLocked() bool {
 	return p != nil && a.programming.enabled[p.CoreID] && !a.programmingPictureLocked().Empty()
 }
 
+func (a *App) programmingAvailableLocked() bool {
+	return samePlayHIDSession(a.sessionDisplayBinding, a.session) && !a.playHIDFailClosedLocked() && !a.programmingPictureLocked().Empty()
+}
+
+// ToggleRunningProgramming handles Ctrl+Alt+F12 while the guest owns input.
+func (a *App) ToggleRunningProgramming() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.toggleRunningProgrammingLocked()
+}
+
+func (a *App) toggleRunningProgrammingLocked() bool {
+	if a.roomDuringPlay || a.sessionDisplayBusy || a.displayShuttingDown || a.stopPhase == "stopping" || a.retryStopLock || !a.programmingAvailableLocked() {
+		return false
+	}
+	a.toggleProgrammingLocked()
+	return true
+}
+
 func (a *App) toggleProgrammingLocked() {
-	if a.programmingPictureLocked().Empty() || !samePlayHIDSession(a.sessionDisplayBinding, a.session) || a.playHIDFailClosedLocked() {
+	if !a.programmingAvailableLocked() {
 		return
 	}
 	id := a.session.CorePackage.CoreID
@@ -62,13 +81,18 @@ func (a *App) toggleProgrammingLocked() {
 		a.guestKeyboard.Status = "Session only · Esc / " + a.padHintLocked("B") + " to play"
 		return
 	}
-	a.resumeRoomSessionLocked()
+	if a.roomDuringPlay {
+		a.resumeRoomSessionLocked()
+	}
 }
 
 func (a *App) programmingSnapshotLocked(s *Snapshot, now time.Time) {
 	m := &a.programming
 	p := a.session.CorePackage
-	if s.GuestKeyboard.Machine != "" && !a.programmingPictureLocked().Empty() {
+	if s.Surround.Active || s.GuestKeyboard.Machine != "" {
+		s.Surround.ProgrammingAvailable = a.programmingAvailableLocked()
+	}
+	if s.GuestKeyboard.Machine != "" && s.Surround.ProgrammingAvailable {
 		s.GuestKeyboard.ProgrammingAvailable = true
 		s.GuestKeyboard.ProgrammingEnabled = m.enabled[p.CoreID]
 	}

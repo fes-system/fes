@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 
@@ -139,6 +139,12 @@ func (r *Instance) installRoom() *lua.LTable {
 	// show (see SetupStatus); an empty table off setup.
 	t.RawSetString("setup_status", L.NewFunction(r.luaSetupStatus))
 	t.RawSetString("qr", L.NewFunction(r.luaQR))
+	// room.system_label(id) is a system's display name ("Atari ST" for
+	// atari-st), or "" when FES doesn't know the system.
+	t.RawSetString("system_label", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LString(systems.Label(protocol.System(strings.TrimSpace(L.CheckString(1))))))
+		return 1
+	}))
 	// room.release_only is true when the launcher lists only the cores in
 	// this release; Home then leaves out its Library and Systems routes.
 	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))
@@ -565,12 +571,18 @@ func (r *Instance) roomPads(L *lua.LState) int {
 	return 2
 }
 
-// corePresentationsVersion digests the presented cores and their copy.
+// corePresentationsVersion digests the presented cores, their copy and which
+// of them the room lists: reinstalling a hidden core changes only the last.
 func (r *Instance) corePresentationsVersion() string {
 	if r.opts.CorePresentations == nil {
 		return ""
 	}
-	raw, err := json.Marshal(r.opts.CorePresentations())
+	cores := r.opts.CorePresentations()
+	shown := make([]bool, len(cores))
+	for i, c := range cores {
+		shown[i] = r.coreShown(c.CoreID)
+	}
+	raw, err := json.Marshal([]any{cores, shown})
 	if err != nil {
 		return ""
 	}
@@ -594,7 +606,7 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
 			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive,
-			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin),
+			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin), "origin_name": c.OriginName(),
 			"core_class": string(c.CoreClass),
 		} {
 			if v != "" {
@@ -648,6 +660,7 @@ func (r *Instance) luaSetupStatus(L *lua.LState) int {
 		"next": st.Next, "next_label": st.NextLabel,
 		"note":       st.Note,
 		"games_page": st.GamesPage, "games_page_pin": st.GamesPagePIN,
+		"replace_id": st.ReplaceID, "replace_system": st.ReplaceSystem, "replace_root": st.ReplaceRoot,
 	} {
 		t.RawSetString(k, lua.LString(v))
 	}

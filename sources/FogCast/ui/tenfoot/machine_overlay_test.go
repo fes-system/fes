@@ -45,7 +45,9 @@ func TestMachineMediaKeyboardAndPlayShareFocus(t *testing.T) {
 		return s.Surround.Active && s.Surround.Machine == "c64" && s.Surround.Medium == "d64"
 	})
 	app.HandleCommand(CmdHome, time.Now())
-	waitFor(t, app, "drive panel", func(s Snapshot) bool { return machineMediaPanel(s) && s.TapePicker.Keyboard && !s.TapePicker.Busy })
+	waitFor(t, app, "drive panel", func(s Snapshot) bool {
+		return machineMediaPanel(s) && s.TapePicker.KeyboardHint != "" && !s.TapePicker.Busy
+	})
 	original := app.Snapshot().TapePicker
 	if original.Medium != "d64" || original.Current != "Inserted: Side A.d64" {
 		t.Fatalf("drive %+v", original)
@@ -101,7 +103,10 @@ func TestMachineKeyboardReferenceAndPointer(t *testing.T) {
 	if !ok {
 		t.Fatal("missing picker")
 	}
-	shortcut := keyboardShortcutRect(p)
+	if s.TapePicker.KeyboardHint != "X Keyboard" {
+		t.Fatalf("layout-only hint %q", s.TapePicker.KeyboardHint)
+	}
+	shortcut := s.keyboardShortcutRect(p)
 	app.PointerClickFrom(1, shortcut.X+30, shortcut.Y+18, time.Now())
 	s = app.Snapshot()
 	if !s.GuestKeyboard.Reference || s.TapePicker.Open || s.GuestKeyboard.Model != "64C PAL" {
@@ -207,5 +212,21 @@ func TestMachineArtUsesSlotsAndReadOnlyMounts(t *testing.T) {
 	a.handleTapePickerLocked(CmdDown)
 	if got := a.tapePickerSnapshotLocked().Medium; got != "disk" {
 		t.Fatalf("second slot %q", got)
+	}
+}
+
+func TestC64BothMediaVisible(t *testing.T) {
+	s := machineDisplaySession()
+	s.CorePackage.ABI.Minor = 1
+	s.CorePackage.ActiveInterfaces = append(s.CorePackage.ActiveInterfaces, hostclient.SessionCoreInterface{ID: protocol.C64TapeInterface().ID, Major: 1})
+	s.CorePackage.MediaUnits = append(s.CorePackage.MediaUnits, protocol.MediaUnitStatus{Unit: 1, Interface: protocol.C64TapeInterface(), MinBytes: 21, MaxBytes: 1 << 24, ChunkBytes: 512, State: protocol.MediaUnitReady})
+	for _, model := range []string{"c64", "c64c"} {
+		if got := mountedArt(s, model); got != "tape+disk" {
+			t.Fatalf("%s mounted %q", model, got)
+		}
+	}
+	s.CorePackage.MediaUnits[0].State = protocol.MediaUnitEmpty
+	if got := mountedArt(s, "c64"); got != "tape" {
+		t.Fatal(got)
 	}
 }

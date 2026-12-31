@@ -134,7 +134,6 @@ FRONT_ENDS = {"yosys": (("lite", "cyclonev"), ("pro", "agilex5")),
               "quartus-lite": (("lite", "cyclonev"),),
               "quartus-pro": (("pro", "agilex5"),)}
 _VIDEO_ARGUMENT = {
-    "--native-video-socket": ("native_video", True),
     "--video-socket": ("video_socket", True),
 }
 _VIDEO_OPTION = {key: flag for flag, (key, _) in _VIDEO_ARGUMENT.items()}
@@ -166,7 +165,7 @@ def align_video_producer_choice(arguments, options):
     arguments = list(arguments)
     options = dict(options)
     flags = [item for item in arguments if item in _VIDEO_ARGUMENT]
-    option_keys = [key for key in ("native_video", "video_socket") if options.get(key) is True]
+    option_keys = [key for key in ("video_socket",) if options.get(key) is True]
     if len(flags) > 1 or len(option_keys) > 1:
         raise ValueError("video socket choice is encoded more than once")
     if flags and option_keys:

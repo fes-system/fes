@@ -6,10 +6,9 @@ these files, not the memory's pins, not its constraints.
 
 With it, fes_mister_lpddr takes the place of fes_mister_ddram and of the
 window engine's DDRAM port in the shell, the component gains an AXI4 conduit
-(fpga_ddr), and the board top instantiates fes_mister_lpddr_board: Terasic's
-bank B controller, generated from the vendor's reference as the RAM tester
-and the Dreamcast do (../ramtest/emif-b.tcl), a reader of its calibration
-status and the controller's reset. The conduit reaches the controller with no
+(fpga_ddr), and the board top instantiates fes_mister_lpddr_board: the bank B
+controller, which ../ip/lpddr4b.tcl makes, a reader of its calibration status
+and the controller's reset. The conduit reaches the controller with no
 interconnect, and carries the shell's machine reset to the status reader.
 
 The HPS cannot read or write this memory, so a core whose host loads files
@@ -25,7 +24,6 @@ from pathlib import Path
 import json
 import re
 import tomllib
-import zipfile
 
 BOARD = "sources/misteross/boards/de25nano/"
 SHELL = BOARD + "mister_shell/"
@@ -41,14 +39,10 @@ BOARD_RTL = "fes_mister_lpddr_board.v"
 CALIBRATION_RTL = "fes_mister_lpddr_calibration.v"
 SDC = "fpga-ddr.sdc"
 SYSTEM = "fes_mister_emif_b"
-PREPARE = "prepare_fpga_ddr.tcl"  # qsys-script names a Quartus project after it: no "-"
 DIRECTORY = "fes_fpga_ddr"
 SOURCES = {SHELL + "fpga_ddr.py", SHELL + RTL, SHELL + BOARD_RTL, SHELL + CALIBRATION_RTL, SHELL + SDC,
-           BOARD + "ramtest/build.py", BOARD + "ramtest/emif-b.tcl"}
+           BOARD + "ip/lpddr4b.py", BOARD + "ip/lpddr4b.tcl"}
 RECORD = "fpga_ddr"
-# The clock bridges ../ramtest/emif-b.tcl adds. Platform Designer writes them
-# at generation, beside a project of its own that it names after the script.
-BRIDGES = tuple(f"ip/{SYSTEM}/{SYSTEM}_{name}.ip" for name in ("fabric100", "control50"))
 # (port, conduit role, direction, width), as the shell component exports them.
 CONDUIT = (("clk", "Output", 1), ("calibrated", "Input", 1), ("controller_ready", "Input", 1),
            ("cal_reset_n", "Output", 1),
@@ -228,49 +222,16 @@ def board_top(top, reference=False):
     return top.replace("endmodule", "fes_mister_lpddr_board fpga_ddr (\n  " + ",\n  ".join(ports) + "\n);\nendmodule")
 
 
-def vendor_files(archive, ramtest):
-    """The vendor reference's files the controller is made from, for this part."""
-    with zipfile.ZipFile(archive) as source:
-        names = [name for name in ramtest.VENDOR_FILES if name not in ("golden_top.v", "axil_driver_calibration.sv")]
-        if any(source.namelist().count(ramtest.VENDOR_PREFIX + name) != 1 for name in names):
-            raise ValueError("vendor LPDDR4 reference changed")
-        files = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in names}
-    for name, data in files.items():
-        if name.endswith((".ip", ".qsys")):
-            if b"A5EB013BB23BE4SR1" not in data:
-                raise ValueError("vendor device name changed: " + name)
-            files[name] = data.replace(b"A5EB013BB23BE4SR1", b"A5EB013BB23BE4SCS")
-    return files
-
-
-def integrate(spec, sources, archive, output, *, ramtest, hps, sha, staged_sources, machine_record):
+def integrate(spec, sources, output, *, lpddr4b, sha, staged_sources, machine_record):
     """Add the memory to a prepared board project, and record what was added."""
     directory = Path(output) / "combined/hps"
     project = directory / "project"
     hz = spec.FPGA_DDR_HZ
     memory = project / DIRECTORY
     memory.mkdir()
-    vendor = vendor_files(archive, ramtest)
-    reset = "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip"
-    # The reset bridge's clock metadata must be its new clock's.
-    for before in (b">310000000<", b"&gt;310000000&lt;"):
-        if vendor[reset].count(before) != 1:
-            raise ValueError("vendor reset clock metadata changed")
-        vendor[reset] = vendor[reset].replace(before, before.replace(b"310000000", str(hz).encode()))
-    for name, data in vendor.items():
-        path = memory / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+    (memory / lpddr4b.SCRIPT).write_bytes(sources[BOARD + "ip/lpddr4b.tcl"])
     for name in (BOARD_RTL, CALIBRATION_RTL):
         (memory / name).write_bytes(sources[SHELL + name])
-    script = sources[BOARD + "ramtest/emif-b.tcl"].decode()
-    script = replace_once(script, "set_instance_parameter_value fabric100 EXPLICIT_CLOCK_RATE 100000000",
-                          f"set_instance_parameter_value fabric100 EXPLICIT_CLOCK_RATE {hz}")
-    script = replace_once(script, "@EMIF_SOURCE@", "EMIF_Qsys.qsys")
-    script = replace_once(script, "@EMIF_SYSTEM@", SYSTEM + ".qsys")
-    (memory / PREPARE).write_text(script)
-
-    controller = ramtest.emif_b_ip(memory / "EMIF_Qsys.qsys")
     script_path, top_path, qsf_path = (project / name for name in
                                        ("integrate-mailbox.tcl", "golden_top.v", "golden_top.qsf"))
     script_path.write_text(board_script(script_path.read_text()))
@@ -280,20 +241,13 @@ def integrate(spec, sources, archive, output, *, ramtest, hps, sha, staged_sourc
                for pin in PINS):
         raise ValueError("GHRD LPDDR4 bank B pin assignments are missing")
     qsf += "\n# The board's FPGA-only LPDDR4 (mister_shell/fpga_ddr.py).\n"
-    for kind, name in (("QSYS_FILE", SYSTEM + ".qsys"), ("IP_FILE", controller.as_posix()), ("IP_FILE", reset),
-                       *(("IP_FILE", name) for name in BRIDGES),
+    for kind, name in (("QSYS_FILE", SYSTEM + ".qsys"), *(("IP_FILE", name) for name in lpddr4b.ip_files(SYSTEM)),
                        ("VERILOG_FILE", CALIBRATION_RTL), ("VERILOG_FILE", BOARD_RTL)):
         qsf += f"set_global_assignment -name {kind} {DIRECTORY}/{name}\n"
     qsf_path.write_text(qsf)
 
-    record = {"clock_hz": hz, "controller": f"{DIRECTORY}/{controller.as_posix()}",
-              "physical_parameters": {name: value for name, value in
-                                      hps.module_parameters(memory / controller).items()
-                                      if name.startswith(("MEM_", "PHY_"))},
-              "source_sha256": {path.relative_to(project).as_posix(): sha(path.read_bytes())
-                                for path in sorted(memory.rglob("*")) if path.is_file()}}
-    if not record["physical_parameters"]:
-        raise ValueError("the LPDDR4 controller names no memory parameters")
+    record = {"clock_hz": hz, "source_sha256": {path.relative_to(project).as_posix(): sha(path.read_bytes())
+                                                for path in sorted(memory.iterdir())}}
     path = directory / "inputs.json"
     inputs = json.loads(path.read_text())
     inputs[machine_record][RECORD] = record
@@ -307,30 +261,23 @@ def integrate(spec, sources, archive, output, *, ramtest, hps, sha, staged_sourc
     path.write_text(json.dumps(snapshot, indent=2, sort_keys=True) + "\n")
 
 
-def generate_system(project, hps, tool):
-    """Write the controller's own Platform Designer system. The board calls this inside its Quartus lease."""
+def generate_system(project, hps, tool, lpddr4b, hz):
+    """Make the memory's Platform Designer system. The board calls this inside its Quartus lease."""
     memory = project / DIRECTORY
-    log = project.parent / "fpga-ddr-integration.log"
-    hps.run_logged([tool.parents[2] / "qsys/bin/qsys-script", "--script=" + PREPARE], memory, log)
-    made = {path.relative_to(memory).as_posix() for path in (memory / "ip" / SYSTEM).glob("*.ip")}
-    if (re.search(r"\bError:", log.read_text()) or not (memory / (SYSTEM + ".qsys")).is_file() or
-            made != set(BRIDGES)):
-        raise ValueError("Platform Designer made no LPDDR4 system, or other IP than its two clock bridges; "
-                         "retained " + str(log))
+    hps.run_logged(lpddr4b.command(tool.parents[2] / "qsys/bin/qsys-script", memory, SYSTEM, hz), memory,
+                   project.parent / "fpga-ddr-integration.log")
+    lpddr4b.check(memory, SYSTEM)
 
 
-def verify(output, hps, sha, machine_record):
-    """The memory as generated: the vendor's own memory and PHY settings, and our sources."""
+def verify(output, lpddr4b, sha, machine_record):
+    """The memory as generated: the reviewed controller, and our sources."""
     project = Path(output) / "combined/hps/project"
     record = json.loads((project.parent / "inputs.json").read_text())[machine_record][RECORD]
-    actual = hps.module_parameters(project / record["controller"])
-    changed = {name for name, value in record["physical_parameters"].items() if actual.get(name) != value}
-    if changed:
-        raise ValueError("generation changed the LPDDR4 controller's parameters: " + ", ".join(sorted(changed)))
+    lpddr4b.check(project / DIRECTORY, SYSTEM)
     for name, digest in record["source_sha256"].items():
-        if name.endswith((".v", ".sv", ".tcl")) and sha((project / name).read_bytes()) != digest:
+        if sha((project / name).read_bytes()) != digest:
             raise ValueError("LPDDR4 source changed during generation: " + name)
-    return {"clock_hz": record["clock_hz"], "preserved_physical_parameters": len(record["physical_parameters"])}
+    return {"clock_hz": record["clock_hz"], "controller_sha256": lpddr4b.CONTROLLER_SHA256}
 
 
 def reset_sdcs(project):
@@ -372,8 +319,8 @@ class ResetTiming:
 class Board:
     """The machine board, whose project of an opted-in port also has the memory."""
 
-    def __init__(self, board, ramtest):
-        self.board, self.ramtest, self.hps = board, ramtest, None
+    def __init__(self, board, lpddr4b):
+        self.board, self.lpddr4b, self.spec, self.hps = board, lpddr4b, None, None
 
     def __getattr__(self, name):
         return getattr(self.board, name)
@@ -381,28 +328,28 @@ class Board:
     def prepare(self, spec, archive, output, revision=None, model=None, **options):
         sources = self.board.capture(spec, revision, model=model or next(iter(spec.MODELS)))
         result = self.board.prepare(spec, archive, output, revision, model, **options)
-        integrate(spec, sources, archive, result[0], ramtest=self.ramtest, hps=result[3], sha=self.board.sha,
+        integrate(spec, sources, result[0], lpddr4b=self.lpddr4b, sha=self.board.sha,
                   staged_sources=self.board.staged_sources, machine_record=self.board.RECORD)
-        self.hps = result[3]
+        self.spec, self.hps = spec, result[3]
         return result
 
     def generate_system(self, project, tool):
-        generate_system(project, self.hps, tool)
+        generate_system(project, self.hps, tool, self.lpddr4b, self.spec.FPGA_DDR_HZ)
 
-    def verify_memory(self, output, hps):
+    def verify_memory(self, output):
         path = Path(output) / "combined/hps/generation.json"
         generation = json.loads(path.read_text())
-        return path, generation, verify(output, hps, self.board.sha, self.board.RECORD)
+        return path, generation, verify(output, self.lpddr4b, self.board.sha, self.board.RECORD)
 
     def generate(self, spec, output, scanout, combined, hps, display, tool, version):
         self.board.generate(spec, output, ResetTiming(scanout), combined, hps, display, tool, version)
-        path, generation, found = self.verify_memory(output, hps)
+        path, generation, found = self.verify_memory(output)
         generation[RECORD] = found
         path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
 
     def compile_board(self, spec, output, scanout, hps, display, tool):
         artifact = self.board.compile_board(spec, output, ResetTiming(scanout), hps, display, tool)
-        _, generation, found = self.verify_memory(output, hps)
+        _, generation, found = self.verify_memory(output)
         if generation[RECORD] != found:
             raise ValueError("the LPDDR4 controller changed after generation")
         return artifact

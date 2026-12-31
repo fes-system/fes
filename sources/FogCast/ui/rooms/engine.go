@@ -79,6 +79,10 @@ type SetupStatus struct {
 	// a computer, and GamesPagePIN the PIN it asks for ("" when the PIN is
 	// off); GamesPage is "" without a page or a network address.
 	GamesPage, GamesPagePIN string
+	// ReplaceID, ReplaceSystem and ReplaceRoot name the games folder the
+	// games screen picks a new place for (Settings › Games folders ›
+	// Change folder); all "" otherwise.
+	ReplaceID, ReplaceSystem, ReplaceRoot string
 }
 
 // Pad is an attached kit pad as room.pads() lists it.
@@ -184,8 +188,8 @@ type Options struct {
 	Setup Setup
 	// ReleaseOnly leaves out held-back cores: those Released does not report.
 	ReleaseOnly bool
-	// Released reports whether a core's catalog entry puts it in a planned
-	// release. Nil releases nothing.
+	// Released reports whether a core is in a planned release or was
+	// installed by the player. Nil releases nothing.
 	Released func(coreID string) bool
 	// ReleaseLabel supplies an optional setup hint on the releases worker.
 	// Its display text has no effect on a game's launch eligibility.

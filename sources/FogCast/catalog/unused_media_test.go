@@ -114,6 +114,54 @@ func TestRemoveUnusedMediaKeepsEveryReferenceAndRecentImports(t *testing.T) {
 	}
 }
 
+func TestRemoveUnusedMediaObjectRemovesOnlyThatObject(t *testing.T) {
+	ctx := context.Background()
+	s, age := agedMediaStore(t)
+	importMedia := func(value string) CoreMedia {
+		t.Helper()
+		media, _, err := s.ImportCoreMedia(ctx, []byte(value))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return media
+	}
+	chosen, other, used := importMedia("chosen"), importMedia("also unused"), importMedia("in a title")
+	if _, err := s.CreateCoreMediaEntry(ctx, "Title", "fes.sms", strings.Repeat("a", 64), []SlotMedia{{Unit: 0, Role: "blob", MediaID: used.MediaID}}); err != nil {
+		t.Fatal(err)
+	}
+	age()
+	recent := importMedia("imported just now")
+	before, err := s.MediaStorage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]error{
+		used.MediaID:            ErrCoreMediaInUse,
+		recent.MediaID:          ErrCoreMediaInUse,
+		strings.Repeat("f", 64): ErrCoreMediaNotFound,
+		"":                      ErrCoreMediaNotFound,
+	} {
+		if _, err := s.RemoveUnusedMediaObject(ctx, id); !errors.Is(err, want) {
+			t.Fatalf("%q: %v, want %v", id, err, want)
+		}
+	}
+	result, err := s.RemoveUnusedMediaObject(ctx, chosen.MediaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedObjects != 1 || result.DeletedBytes != chosen.Size || result.Storage.MediaObjects != before.MediaObjects-1 {
+		t.Fatalf("removal: %+v", result)
+	}
+	if _, err := s.CoreMediaInfo(ctx, chosen.MediaID); !errors.Is(err, ErrCoreMediaNotFound) {
+		t.Fatalf("chosen object survived: %v", err)
+	}
+	for _, media := range []CoreMedia{other, used, recent} {
+		if _, err := s.CoreMediaInfo(ctx, media.MediaID); err != nil {
+			t.Fatalf("%s was removed: %v", media.MediaID, err)
+		}
+	}
+}
+
 func TestReimportRestartsUnusedMediaGrace(t *testing.T) {
 	ctx := context.Background()
 	s, age := agedMediaStore(t)

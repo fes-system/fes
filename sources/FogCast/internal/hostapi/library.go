@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -71,7 +72,11 @@ func enrichGameResults(ctx context.Context, service Service, query catalog.Query
 		membership, _ = collections.CollectionIDsByGame(ctx, ids)
 	}
 	presence, romKnown := romCachePresence(ctx, service)
+	arcade, _ := service.(arcadeCoreService)
 	for index, game := range games {
+		if arcade != nil && game.System == protocol.ArcadePlatform {
+			games[index].ArcadeCore = arcade.ArcadeCoreOf(game.ID)
+		}
 		if state, ok := states[game.ID]; ok {
 			applyUserState(&games[index], state)
 		}
@@ -184,7 +189,26 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 		Total:         page.Total,
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
+		ArcadeSets:    arcadeSets(query),
 	})
+}
+
+// arcadeSets answers a window of arcade games by core with the zips to add.
+func arcadeSets(query catalog.Query) []catalog.ArcadeSet {
+	if len(query.Platforms) != 1 || query.Platforms[0] != protocol.ArcadePlatform {
+		return nil
+	}
+	var sets []catalog.ArcadeSet
+	for _, id := range query.CoreIDs {
+		sets = append(sets, catalog.ArcadeSets(id)...)
+	}
+	return sets
+}
+
+// arcadeCoreService names the core an arcade game's MRA names, from what
+// the host has read; "" when it has not read it.
+type arcadeCoreService interface {
+	ArcadeCoreOf(gameID string) string
 }
 
 type gameReleasesService interface {
@@ -222,6 +246,7 @@ func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQ
 		Text:           wq.Text,
 		Platforms:      wq.Platforms,
 		CoreIDs:        wq.CoreIDs,
+		CoreSystems:    wq.CoreSystems,
 		Region:         wq.Region,
 		Genre:          wq.Genre,
 		Year:           wq.Year,
@@ -307,6 +332,11 @@ func parseGameQuery(r *http.Request) (catalog.Query, error) {
 			query.CoreIDs = append(query.CoreIDs, coreID)
 		}
 	}
+	for _, system := range values["core_system"] {
+		if system = strings.TrimSpace(system); system != "" {
+			query.CoreSystems = append(query.CoreSystems, protocol.System(system))
+		}
+	}
 	switch strings.TrimSpace(values.Get("grouped")) {
 	case "", "1", "true":
 		query.Grouped = true
@@ -386,7 +416,7 @@ func fallbackGamePage(ctx context.Context, service Service, query catalog.Query)
 	filtered := make([]catalog.Game, 0, len(games))
 	for _, game := range games {
 		if len(coreIDs) > 0 {
-			if _, ok := coreIDs[coreByGame[game.ID]]; !ok {
+			if _, ok := coreIDs[coreByGame[game.ID]]; !ok && !slices.Contains(query.CoreSystems, game.System) {
 				continue
 			}
 		}

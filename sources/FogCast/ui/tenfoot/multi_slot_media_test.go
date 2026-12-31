@@ -330,6 +330,23 @@ func TestPc386LivePickerUsesFloppyAndCdEndpoints(t *testing.T) {
 	if _, err := clearUnitMediaWithRetry(context.Background(), client, prior, 1); err != nil {
 		t.Fatalf("eject floppy A: %v", err)
 	}
+	// Next disk of a floppy set takes the drive's own route.
+	if _, err := putSetDisk(context.Background(), client, prior, 1, strings.Repeat("d", 64), "setup2.img"); err != nil {
+		t.Fatalf("next floppy: %v", err)
+	}
+	// A zip goes in when one disk in it fits; two leave the choice open.
+	image := string(make([]byte, 1474560))
+	single := writeZip(t, "one.zip", map[string]string{"README.TXT": "", "setup.img": image})
+	if _, _, err := importAndArmUnit(context.Background(), client, prior, 1, single, nil); err != nil {
+		t.Fatalf("insert zipped floppy: %v", err)
+	}
+	double := writeZip(t, "two.zip", map[string]string{"setup1.img": image, "setup2.img": image})
+	if _, dispatched, err := importAndArmUnit(context.Background(), client, prior, 1, double, nil); err == nil || dispatched || !strings.Contains(err.Error(), "holds 2 images") {
+		t.Fatalf("zip of two floppies: dispatched=%v err=%v", dispatched, err)
+	}
+	if !listsSessionUnitFile(prior.CorePackage, 1, "one.zip", 100) || listsSessionUnitFile(prior.CorePackage, 3, "one.zip", 100) {
+		t.Fatal("a zip is for the floppy drives, not the CD drive")
+	}
 	if _, _, err := importAndArmUnit(context.Background(), client, prior, 3, cdISO, nil); err != nil {
 		t.Fatalf("insert CD: %v", err)
 	}
@@ -338,7 +355,8 @@ func TestPc386LivePickerUsesFloppyAndCdEndpoints(t *testing.T) {
 	}
 	want := []string{
 		"/api/v1/core-media:", "/api/v1/session/disk/insert:1",
-		"/api/v1/session/disk/eject:1",
+		"/api/v1/session/disk/eject:1", "/api/v1/session/disk/insert:1",
+		"/api/v1/core-media:", "/api/v1/session/disk/insert:1",
 		"/api/v1/core-media/cd:", "/api/v1/session/cd/insert:3",
 		"/api/v1/session/cd/eject:3",
 	}

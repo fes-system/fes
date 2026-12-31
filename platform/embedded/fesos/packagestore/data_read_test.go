@@ -3,6 +3,7 @@
 package packagestore
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -117,5 +118,31 @@ func TestStoreReadDataDirHashAndFingerprint(t *testing.T) {
 	l.mu.Unlock()
 	if _, err := store.ReadDataDir(ctx, "fesdata3/games/zx81"); !errors.Is(err, ErrRetired) {
 		t.Fatalf("ReadDataDir after lease change = %v, want ErrRetired", err)
+	}
+}
+
+func TestStoreReadDataPrefix(t *testing.T) {
+	ctx := context.Background()
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 16) // 256 bytes
+	files := fstest.MapFS{
+		"fesdata3/core-library/archives/pkg.fcore": &fstest.MapFile{Data: payload},
+	}
+	l := lease()
+	store, err := New(files, l)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	got, err := store.ReadDataPrefix(ctx, "fesdata3/core-library/archives/pkg.fcore", 32)
+	if err != nil {
+		t.Fatalf("ReadDataPrefix: %v", err)
+	}
+	if !bytes.Equal(got, payload[:32]) {
+		t.Fatalf("prefix len=%d mismatch", len(got))
+	}
+	l.mu.Lock()
+	l.r.Generation++
+	l.mu.Unlock()
+	if _, err := store.ReadDataPrefix(ctx, "fesdata3/core-library/archives/pkg.fcore", 32); !errors.Is(err, ErrRetired) {
+		t.Fatalf("ReadDataPrefix after lease change = %v, want ErrRetired", err)
 	}
 }

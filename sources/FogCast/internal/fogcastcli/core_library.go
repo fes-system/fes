@@ -231,8 +231,8 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 	case "shelf":
 		method, path = http.MethodGet, "/api/v1/library/disk-shelves/"+url.PathEscape(args[1])
 	case "shelf-new":
-		// An ST disk takes an optional geometry; a PC/XT disk takes what it
-		// holds, blank or freedos.
+		// C64 disks are always blank. ST takes an optional geometry
+		// and PC/XT takes a choice of blank or FreeDOS.
 		disk := map[string]any{"title": args[2], "package_id": args[3]}
 		switch len(args) {
 		case 5:
@@ -320,7 +320,7 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 				// command's user-facing advice.
 				envelope.Error.Phase = ""
 			}
-			return commandResult{err: &envelope.Error, exit: 1}
+			return commandResult{err: hostAPIError(&envelope.Error), exit: 1}
 		}
 		return commandResult{err: &protocol.APIError{Code: protocol.CodeInternal, Message: "package library request failed"}, exit: 1}
 	}
@@ -359,7 +359,14 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 			MediaID string `json:"media_id"`
 			Size    int64  `json:"size"`
 		}
-		if json.Unmarshal(body, &result) != nil || result.MediaID != expectedMediaID || result.Size != mediaSnapshot.size {
+		installed := json.Unmarshal(body, &result) == nil
+		if mediaSnapshot.isIPF() {
+			// The host stores the raw tracks that it makes from the file.
+			installed = installed && protocol.ValidateDigest(result.MediaID) == nil && result.Size == protocol.TrackImageBytes
+		} else {
+			installed = installed && result.MediaID == expectedMediaID && result.Size == mediaSnapshot.size
+		}
+		if !installed {
 			return commandResult{err: &protocol.APIError{Code: protocol.CodeInternal, Message: "installed media response differs from imported bytes"}, exit: 1}
 		}
 	}

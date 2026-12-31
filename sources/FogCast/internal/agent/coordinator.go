@@ -11,6 +11,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/hdmiprshell"
 	"github.com/fes-system/fes/sources/software/internal/misterruntime"
 
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -109,9 +110,18 @@ func WithKitReboot(prepare, run func(context.Context) error) CoordinatorOption {
 	}
 }
 
+// WithKitShutdown attaches the idle-kit shutdown validation and execution hooks.
+func WithKitShutdown(prepare, run func(context.Context) error) CoordinatorOption {
+	return func(coordinator *Coordinator) {
+		coordinator.kitShutdownPrepare = prepare
+		coordinator.kitShutdownRun = run
+	}
+}
+
 const defaultReadWaitTimeout = 2 * time.Second
 
 type Coordinator struct {
+	directMedia              sessiondisplayipc.DirectMedia // owned by the exclusive transition slot
 	captureMu                sync.Mutex
 	capture                  *nativeCaptureSession
 	runtime                  Runtime
@@ -138,6 +148,8 @@ type Coordinator struct {
 	launcherDisplayTargetID  string
 	kitRebootPrepare         func(context.Context) error
 	kitRebootRun             func(context.Context) error
+	kitShutdownPrepare       func(context.Context) error
+	kitShutdownRun           func(context.Context) error
 }
 
 func (c *Coordinator) record(kind, severity string, detail map[string]any) {

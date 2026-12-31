@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -63,6 +64,11 @@ func (c *Coordinator) LoadDevelopmentMedia(parent context.Context, size int64, b
 		observation, stop := context.WithTimeout(c.operationContext, c.stopTimeout)
 		c.set(c.runtime.Reconcile(observation))
 		stop()
+	}
+	if b.Stream && apiErr == nil {
+		if pkg := c.Status().CorePackage; pkg != nil {
+			c.directMedia = sessiondisplayipc.DirectMedia{PackageID: b.PackageID, Generation: b.Generation, System: sessiondisplayipc.DirectSystem(pkg.CoreID, b.GameID)}
+		}
 	}
 	return c.Status(), apiErr
 }

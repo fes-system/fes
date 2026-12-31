@@ -230,7 +230,7 @@ def build_boot_markers(target_id: str) -> list[tuple[str, str, int]]:
         (BOOT_CFG_CLEARED_ANY_PAT, "cfg_cleared", 150),
         (r"FES_NATIVE_SMP_WORKERS online=3 a76=2", "smp_workers", 150),
         (
-            r"FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=7 workers=3 a76=2 duration_us=[0-9]+",
+            r"FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=(?:7|12) workers=3 a76=2 duration_us=[0-9]+",
             "cpuhdmi_selftest",
             150,
         ),
@@ -651,15 +651,17 @@ def build_verdict_payload(
 
 def _paced_core_upload(body: bytes, timeout: float):
     # FesOS advertises a three-MSS receive window. A burst after a core
-    # switch can leave the sender waiting for a window update. Keep each
-    # write below half that window and allow the kit to drain between writes.
+    # switch can leave the sender waiting for a window update. A 2 KiB
+    # write spans two segments and still stalled on the 386 after PC XT.
+    # Stay below one Ethernet MSS and allow the kit to drain each segment.
+    chunk = 1200
     deadline = time.monotonic() + timeout
-    for offset in range(0, len(body), 2048):
+    for offset in range(0, len(body), chunk):
         if offset:
-            time.sleep(0.002)
+            time.sleep(0.004)
         if time.monotonic() >= deadline:
             raise TimeoutError("FesOS core upload timed out")
-        yield body[offset:offset + 2048]
+        yield body[offset:offset + chunk]
 
 
 class Runner:

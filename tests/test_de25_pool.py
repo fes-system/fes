@@ -136,12 +136,23 @@ def _wait_for_tickets(qdir: Path, count: int, procs: list[subprocess.Popen[str]]
 
 class De25PoolQueueTests(unittest.TestCase):
     def setUp(self) -> None:
-        env = patch.dict(os.environ, {}, clear=False)
-        env.start()
+        # Queue waiters import de25_pool in a fresh process. Keep their kit
+        # inventory and helper local too. kits() supplies its own fake kssh.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="fes-pool-test-")))
+        _make_boards(root)
+        self.enterContext(patch.dict(os.environ, {
+            "DE25_KIT_STATUS_DIR": str(root),
+            "DE25_LOCKS_DIR": str(root / "locks"),
+            "DE25_BASELINES_DIR": str(root / "baselines"),
+            "DE25_QUEUE_DIR": str(root / "queue"),
+            "DE25_CONDITIONS_DIR": str(root / "conditions"),
+            "DE25_SERIAL_BY_ID_DIR": str(root / "by-id"),
+            "DE25_KSSH": str(root / "no-kssh"),
+        }))
+        os.environ.pop("DE25_RUN_DIR", None)
         os.environ.pop("DE25_HDMI_SWITCH", None)
         os.environ.pop("DE25_NO_CAPTURE_KITS", None)
         os.environ.pop("DE25_CAPTURE_KITS", None)
-        self.addCleanup(env.stop)
         switch = patch.object(pool, "SWITCH_FILE", Path("/no/such/de25-hdmi-switch"))
         switch.start()
         self.addCleanup(switch.stop)
@@ -195,6 +206,7 @@ class De25PoolQueueTests(unittest.TestCase):
 
     def test_waiting_job_starts_when_the_hold_ends(self) -> None:
         with self.kits({"CBL": '{"enabled":true,"hold":true}'}) as (root, _):
+            self.enterContext(patch.dict(os.environ, {"DE25_KEEP_OUT_SECONDS": "0.2"}))
             timer = threading.Timer(0.5, (root / "CBL/dev-mode.json").write_text, ['{"enabled":true,"hold":false}'])
             timer.start()
             self.addCleanup(timer.join)
@@ -203,6 +215,34 @@ class De25PoolQueueTests(unittest.TestCase):
             self.assertEqual(status, 0, errors)
             self.assertGreaterEqual(time.monotonic() - started, 0.4)
             self.assertEqual(errors.count("not taking jobs"), 1)
+
+    def test_waiting_jobs_ask_a_held_kit_once_a_minute_together(self) -> None:
+        with self.kits({"CBL": '{"enabled":true,"hold":true}'}) as (root, boards):
+            board, ask = boards["TRWU8CBL"], pool._ask_keep_out
+            with patch.object(pool, "_ask_keep_out", side_effect=ask) as asked:
+                for _ in range(2):
+                    status, errors = self.run_pool(root, only="CBL", wait=True, wait_timeout=0.3, poll_seconds=0.02)
+                    self.assertEqual(status, 124)
+                    self.assertIn("held by the person at the kit", errors)
+                    pool._KEEP_OUT_SEEN.clear()
+                self.assertEqual(asked.call_count, 1)
+                note = board["status"].with_name("de25-TRWU8CBL-KEEP-OUT.txt")
+                os.utime(note, (time.time() - 61,) * 2)
+                self.assertEqual(pool._keep_out(board), "held by the person at the kit")
+                self.assertEqual(asked.call_count, 2)
+                # A job that does not wait asks for itself, and a yes is never kept.
+                (root / "CBL/dev-mode.json").write_text('{"enabled":true,"hold":false}')
+                self.assertEqual(self.run_pool(root, only="CBL")[0], 0)
+                self.assertFalse(note.exists())
+                (root / "CBL/dev-mode.json").write_text('{"enabled":true,"hold":true}')
+                self.assertEqual(pool._keep_out(board), "held by the person at the kit")
+
+    def test_menu_that_is_down_is_asked_every_time(self) -> None:
+        with self.kits({"CBL": ""}) as (root, boards):
+            (root / "CBL/run/software").mkdir(parents=True)
+            self.assertEqual(pool._keep_out(boards["TRWU8CBL"]), pool.MENU_DOWN)
+            (root / "CBL/run/software/launcher-ready.json").write_text("{}")
+            self.assertEqual(pool._keep_out(boards["TRWU8CBL"]), "")
 
     def test_kit_outside_developer_mode_takes_no_job(self) -> None:
         for mode in ('{"enabled":false,"hold":false}', "{broken", "[]"):

@@ -35,3 +35,43 @@ func TestMouseRequestIdentityAndNoRetry(t *testing.T) {
 		}
 	}
 }
+
+// The runtime answers every report with its full status. The same bytes are
+// decoded once, but each caller still checks them against its own request.
+func TestRepeatedReplyIsDecodedOnce(t *testing.T) {
+	ctx := context.Background()
+	r := computerResponse(t)
+	id := r.ActivePackage.PackageID
+	same := responseLine(t, r) + "\n"
+	next := *r.Generation + 1
+	r.Generation = &next
+	replaced := responseLine(t, r) + "\n"
+	malformed := same[:len(same)-2] + "\n"
+	fixture := newSequenceSocketFixture(t, []string{same, same, same, malformed, same, replaced, replaced})
+	client := NewClient(fixture.path)
+
+	first, err := client.SendMouseRelative(ctx, id, next-1, 1, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := client.Protocol2Status(ctx)
+	if err != nil || status.ActivePackage != first.ActivePackage {
+		t.Fatalf("an equal reply was decoded again: %v", err)
+	}
+	if _, err := client.SendMouseRelative(ctx, id, next, 1, 0, 0); err != errInvalidRuntimeResponse {
+		t.Fatalf("a repeated reply passed for another generation: %v", err)
+	}
+	if _, err := client.SendMouseRelative(ctx, id, next-1, 1, 0, 0); err != errInvalidRuntimeResponse {
+		t.Fatalf("malformed reply: %v", err)
+	}
+	if _, err := client.SendMouseRelative(ctx, id, next-1, 1, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.SendMouseRelative(ctx, id, next-1, 1, 0, 0); err != errInvalidRuntimeResponse {
+		t.Fatalf("a changed reply was taken for the last one: %v", err)
+	}
+	if _, err := client.SendMouseRelative(ctx, id, next, 1, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	fixture.wait(t)
+}

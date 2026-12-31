@@ -161,6 +161,9 @@ Allowed operations are:
   result when the observed attachment changes.
 - `POST /api/v1/session/launch` with the existing `{"game_id":"pong"}` body.
   The listener sets `target` to the requesting kit; another kit's play is preserved.
+- `GET /api/v1/session/disc` reports how much of a PlayStation or CD32 disc the host has
+  copied to the kit: `game_id`, `done_bytes` and `total_bytes`. An empty
+  `game_id` means that no copy is running.
 - `POST /api/v1/session/stop` with no body, scoped to the paired kit. An optional
   `target` field must match the paired kit.
 - `POST /api/v1/launcher/input?session_id=<session_id>` remains the host

@@ -41,6 +41,21 @@ class ToolchainPickTests(unittest.TestCase):
             host, _, ready = jobs.pick("lite", allow_burst=False, needs_toolchain="pc386")
         self.assertEqual((host, ready), ("chip-30x0-ai-dev", True))
 
+    def test_probes_say_how_many_jobs_fit(self):
+        gib = 1024 ** 2
+        hosts = {"powerboat": dict(free=3, available_kib=100 * gib, committed_kib=10 * gib, pool_cap_kib=35 * gib),
+                 "chip-30x0-ai-dev": dict(free=2, available_kib=17 * gib),
+                 "fes-hetzner": dict(free=4, available_kib=100 * gib)}
+        with mock.patch.object(jobs, "probe", side_effect=lambda host, *a, **k: dict(hosts[host], host=host)), \
+             mock.patch.object(jobs, "_workload_for", return_value={"reserved_peak_gib": 9}), \
+             mock.patch.object(jobs, "burst_has_de25_vendor",
+                               side_effect=lambda host, timeout: (host != "fes-hetzner", "another zip")), \
+             mock.patch.object(jobs, "_VENDOR_BLOCK", {}):
+            _, probes, ready = jobs.pick("pro", needs_vendor="de25")
+        self.assertTrue(ready)
+        self.assertEqual({p["host"]: p.get("fits", 0) for p in probes},
+                         {"powerboat": 2, "chip-30x0-ai-dev": 1, "fes-hetzner": 0})
+
     def test_auto_retries_after_capability_refusal(self):
         def select(edition, asked, deadline, label, command, commit, **kwargs):
             host = "chip-30x0-ai-dev" if "powerboat" in kwargs["exclude"] else "powerboat"

@@ -250,6 +250,44 @@ func measureLabel(text string, sizePx int) int {
 	return font.MeasureString(face, text).Ceil()
 }
 
+// wrapLabel breaks text into lines at most maxWidth wide in the face that
+// draws labels, at most maxLines of them; the last takes what is left and
+// is cut short with "..." when drawn. A word wider than a line has a line
+// to itself.
+func wrapLabel(text string, sizePx, maxWidth, maxLines int) []string {
+	words := strings.Fields(text)
+	if len(words) == 0 || maxLines < 1 {
+		return nil
+	}
+	var lines []string
+	line := ""
+	for i, word := range words {
+		if len(lines) == maxLines-1 {
+			// The last line takes the rest.
+			lines = append(lines, strings.Join(append(nonEmpty(line), words[i:]...), " "))
+			return lines
+		}
+		next := word
+		if line != "" {
+			next = line + " " + word
+		}
+		if line == "" || measureLabel(next, sizePx) <= maxWidth {
+			line = next
+			continue
+		}
+		lines = append(lines, line)
+		line = word
+	}
+	return append(lines, line)
+}
+
+func nonEmpty(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return []string{s}
+}
+
 // labelColor is the colour labels draw in.
 var labelColor = gfx.RGB(236, 240, 248)
 

@@ -62,6 +62,27 @@ func newSMBTree(share Share) *smbTree { return &smbTree{share: share} }
 // fails the call and makes the next one open a new session.
 var opTimeout = 30 * time.Second
 
+// maxCredits is how many credits a session asks the server for. A listing
+// uses 16 (a 1 MiB answer) and a scan runs many at once; go-smb2 asks for 128.
+const maxCredits = 512
+
+// creditWait is the first pause before a call that ran short of credits is
+// made again; the pause doubles up to creditWaitLimit.
+var (
+	creditWait      = 10 * time.Millisecond
+	creditWaitLimit = time.Second
+)
+
+// shortOfCredits reports whether the server refused a call as malformed.
+// go-smb2 sends a listing with the credits left at that moment, but still asks
+// for the full answer, which a server refuses with STATUS_INVALID_PARAMETER.
+// The same call goes through once others have given their credits back.
+func shortOfCredits(err error) bool {
+	const statusInvalidParameter = 0xC000000D
+	var resp *smb2.ResponseError
+	return errors.As(err, &resp) && resp.Code == statusInvalidParameter
+}
+
 func (t *smbTree) connect(ctx context.Context) (*smb2.Share, net.Conn, int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -83,25 +104,36 @@ func (t *smbTree) connect(ctx context.Context) (*smb2.Share, net.Conn, int, erro
 	if user == "" {
 		user = "guest"
 	}
-	dialer := &smb2.Dialer{Initiator: &smb2.NTLMInitiator{User: user, Password: t.share.Password, Domain: t.share.Domain}}
+	dialer := &smb2.Dialer{MaxCreditBalance: maxCredits, Initiator: &smb2.NTLMInitiator{User: user, Password: t.share.Password, Domain: t.share.Domain}}
 	sess, err := dialer.DialContext(dctx, conn)
 	if err != nil {
 		stop()
 		conn.Close()
-		return nil, nil, 0, ErrLogin
+		return nil, nil, 0, loginError(err)
 	}
 	mnt, err := sess.Mount(t.share.Name)
 	if !stop() || err != nil {
 		_ = sess.Logoff()
 		conn.Close()
 		if err != nil {
-			return nil, nil, 0, ErrLogin
+			return nil, nil, 0, loginError(err)
 		}
 		return nil, nil, 0, dctx.Err()
 	}
 	t.conn, t.sess, t.mnt = conn, sess, mnt
 	t.gen++
 	return mnt, conn, t.gen, nil
+}
+
+// loginError tells a server that refused the account or share from one that
+// went away before it answered.
+func loginError(err error) error {
+	var broke *smb2.TransportError
+	var network net.Error
+	if errors.As(err, &broke) || errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return ErrLogin
 }
 
 // drop forgets the session of generation gen, if it is still the current one.
@@ -125,9 +157,15 @@ func (t *smbTree) do(ctx context.Context, op func(*smb2.Share, net.Conn) error) 
 		if cerr != nil {
 			return cerr
 		}
-		watchdog := time.AfterFunc(opTimeout, func() { conn.Close() })
-		err = op(mnt, conn)
-		watchdog.Stop()
+		for wait := creditWait; ; wait *= 2 {
+			watchdog := time.AfterFunc(opTimeout, func() { conn.Close() })
+			err = op(mnt, conn)
+			watchdog.Stop()
+			if !shortOfCredits(err) || wait > creditWaitLimit || ctx.Err() != nil {
+				break
+			}
+			time.Sleep(wait)
+		}
 		if err == nil || answered(err) {
 			return err
 		}

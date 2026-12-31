@@ -144,6 +144,7 @@ type SessionResult struct {
 	State                   string
 	GameID                  string
 	System                  string
+	MediaSystem             protocol.System
 	Execution               string
 	Media                   string
 	MediaName               string
@@ -256,6 +257,7 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 		NoticeCode              protocol.ErrorCode             `json:"notice_code"`
 		GameID                  *string                        `json:"game_id"`
 		System                  *string                        `json:"system"`
+		MediaSystem             protocol.System                `json:"media_system"`
 		Execution               string                         `json:"execution"`
 		Media                   string                         `json:"media"`
 		MediaName               string                         `json:"media_name"`
@@ -293,6 +295,12 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 	}
 	if wire.System != nil {
 		result.System = strings.TrimSpace(*wire.System)
+	}
+	switch wire.MediaSystem {
+	case "", protocol.PsxPlatform, protocol.MegaCDPlatform, protocol.Sega32XPlatform:
+		result.MediaSystem = wire.MediaSystem
+	default:
+		return SessionResult{}, errors.New("invalid session media_system")
 	}
 	result.Execution = strings.TrimSpace(wire.Execution)
 	result.Media = strings.TrimSpace(wire.Media)
@@ -390,7 +398,9 @@ func validSessionState(state string) bool {
 type HTTPStatusError struct {
 	StatusCode int
 	Code       string
-	text       string
+	// Message is the host's own words, without "host API 400 CODE: ".
+	Message string
+	text    string
 }
 
 func (e *HTTPStatusError) Error() string { return e.text }
@@ -407,6 +417,7 @@ func APIStatusError(status int, body []byte) error {
 		return &HTTPStatusError{
 			StatusCode: status,
 			Code:       wire.Error.Code,
+			Message:    wire.Error.Message,
 			text:       fmt.Sprintf("host API %d %s: %s", status, wire.Error.Code, wire.Error.Message),
 		}
 	}

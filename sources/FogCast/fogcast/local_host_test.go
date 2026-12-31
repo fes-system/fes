@@ -10,31 +10,30 @@ import (
 func TestShelfNoticeNamesEmptyMissingAndOfflineShelves(t *testing.T) {
 	online := catalog.ScanReport{Roots: []catalog.RootReport{{RootID: "sms-main", System: protocol.SystemSMS}}}
 	offline := catalog.ScanReport{Roots: []catalog.RootReport{{RootID: "sms-main", System: protocol.SystemSMS, Offline: true}}}
-	dataStorm := catalog.Game{ID: "sms-data-storm", Title: "Data Storm 1.00", LibraryID: "sms-main", System: protocol.SystemSMS, State: catalog.SourceStateAvailable, RootOnline: true}
-	saved := dataStorm
-	saved.RootOnline = false
-	builtin := catalog.Game{ID: "pong", Title: "Pong", LibraryID: catalog.BuiltinLibraryID, System: protocol.SystemPong, Kind: catalog.SourceKindBuiltin, State: catalog.SourceStateAvailable, RootOnline: true}
+	ready := catalog.ShelfCounts{Total: 1, User: 1, Online: 1}
+	saved := catalog.ShelfCounts{Total: 1, User: 1}
+	builtin := catalog.ShelfCounts{Total: 1}
 
-	if got := shelfNotice(online, []catalog.Game{dataStorm}); got != "" {
+	if got := shelfNotice(online, ready); got != "" {
 		t.Fatalf("ready shelf notice = %q", got)
 	}
-	if got := shelfNotice(online, nil); got != ShelfEmpty {
+	if got := shelfNotice(online, catalog.ShelfCounts{}); got != ShelfEmpty {
 		t.Fatalf("empty shelf notice = %q", got)
 	}
-	if got := shelfNotice(online, []catalog.Game{builtin}); got != "" {
+	if got := shelfNotice(online, builtin); got != "" {
 		t.Fatalf("builtin-only notice = %q", got)
 	}
-	if got := shelfNotice(offline, nil); got != ShelfMissing {
+	if got := shelfNotice(offline, catalog.ShelfCounts{}); got != ShelfMissing {
 		t.Fatalf("missing content notice = %q", got)
 	}
-	if got := shelfNotice(offline, []catalog.Game{saved, builtin}); got != ShelfOffline {
+	if got := shelfNotice(offline, catalog.ShelfCounts{Total: 2, User: 1}); got != ShelfOffline {
 		t.Fatalf("offline saved notice = %q", got)
 	}
-	if got := shelfNotice(online, []catalog.Game{saved}); got != ShelfOffline {
+	if got := shelfNotice(online, saved); got != ShelfOffline {
 		t.Fatalf("saved rows offline notice = %q", got)
 	}
 	mixed := catalog.ScanReport{Roots: []catalog.RootReport{{RootID: "sms-main", Offline: true}, {RootID: "snes-main"}}}
-	if got := shelfNotice(mixed, []catalog.Game{dataStorm}); got != "" {
+	if got := shelfNotice(mixed, ready); got != "" {
 		t.Fatalf("partial offline with a ready title notice = %q", got)
 	}
 }

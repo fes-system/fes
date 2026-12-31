@@ -7,7 +7,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 )
 
 // CPUTransport provides ordered physical register access and a synchronous

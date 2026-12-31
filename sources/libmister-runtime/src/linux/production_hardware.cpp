@@ -108,6 +108,7 @@ public:
 	void SetFaultSink(HardwareFaultSink*) override {}
 	HardwareResult LoadIdle() override { return {reason_, false, ""}; }
 	Error DuplicateNativeCaptureWindow(int*) override { return reason_; }
+	Error DuplicateCoherentArenaFd(int* out) override { if (out) *out = -1; return reason_; }
 	Error AdmitCorePackage(const std::string&, const std::string&,
 		std::unique_ptr<AdmittedCorePackage>*) override { return reason_; }
 	Error InspectCorePackage(const std::string&, const std::string&,
@@ -271,6 +272,7 @@ public:
  Error ShareMenuWindow(int* fd) override {return hardware_->ShareMenuWindow(fd);}
  Error CaptureMenuFrame(CapturedFrame* result) override {return hardware_->CaptureMenuFrame(result);}
  Error DuplicateNativeCaptureWindow(int* fd) override {return hardware_->DuplicateNativeCaptureWindow(fd);}
+ Error DuplicateCoherentArenaFd(int* fd) override {return hardware_->DuplicateCoherentArenaFd(fd);}
  Error MenuBackSlot(std::uint8_t* slot) const override {return hardware_->MenuBackSlot(slot);}
  Error PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlot(slot,draw,info);}
  Error PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t poll_us,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlotPaced(slot,poll_us,info);}
@@ -376,6 +378,8 @@ public:
 	{ return hardware_->PreparePc386Cd(package, game_id, cd_image); }
 	Error PreparePc386Midi(AdmittedCorePackage* package, const Pc386MidiConfig& midi) override
 	{ return hardware_->PreparePc386Midi(package, midi); }
+	Error PreparePc386Net(AdmittedCorePackage* package, const Pc386NetConfig& net) override
+	{ return hardware_->PreparePc386Net(package, net); }
 	Error PreparePc386Serial(AdmittedCorePackage* package, const Pc386SerialConfig& serial) override
 	{ return hardware_->PreparePc386Serial(package, serial); }
 	Error PrepareInitialComputerMedia(AdmittedCorePackage* package, const InitialComputerMedia& media) override

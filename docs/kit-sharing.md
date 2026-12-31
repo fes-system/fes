@@ -2,7 +2,7 @@
 
 ## Shared kits and Powerboat (READ FIRST)
 
-The checklist is [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Kits of one type are equivalent: DE10 kits A and B, and DE25 kits discovered from `~/kit-status/de25-<SERIAL>-STATUS.md` (short serial names, e.g. J8G and CBL). One job per kit. Never substitute across types.
+The checklist is [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Kits of one type are equivalent: DE10 kits A and B, and the live DE25 pool (lab kits J8G and CBL, plus any kits that joined by themselves). That page is the pool description and the live-list sources. One job per kit. Never substitute across types.
 
 ## Development host protocol
 
@@ -69,7 +69,10 @@ as A/B, with its own serial-bound ledger and restore baseline in
 [the DE25 kit HIL guide](de25-kit-hil.md). Every DE25 claim goes through
 `de25_pool.py --wait --run` ([kit provisioning](ops/kit-provisioning.md)).
 HDMI capture uses the shared switch, normally routed to J8G, through
-`/dev/v4l/by-id/fes-ms2109-hil`. CBL has no usable HDMI capture. The
+`/dev/v4l/by-id/fes-ms2109-hil`. CBL and kits that joined by themselves
+have no usable HDMI capture. Network frame capture works on any DE25 kit
+running the FES runtime. The live pool is in
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). The
 raw capture device is prohibited. Release the kit only after runtime idle,
 lease-free state, image and bundle identity, and the recorded restore diff
 all pass. On restore failure, use that kit's own serial-by-id console and the
@@ -95,7 +98,9 @@ A DE25 kit running Linux then joins the pool by itself within a few minutes
 
 Holding keeps new test jobs off the kit until **Release kit**. It does not stop
 a job that already has the kit; the footer shows that job until it finishes.
-The hold survives a restart.
+The hold survives a restart. A job already waiting for a kit can take up to a
+minute to notice **Release kit**, because all waiting jobs together ask a held
+kit only once a minute.
 
 SSH runs only in developer mode, because every image has the same root
 password. Turning the mode off stops new connections at once; an open session

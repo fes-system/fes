@@ -144,10 +144,12 @@ func New(service Service, options ...ServerOption) http.Handler {
 	registerLibraryScan(mux, service)
 	registerLibraryShares(mux)
 	registerNetworkShares(mux, service)
+	registerFavoriteCopies(mux, service)
 	registerGamesPlaces(mux, service)
 	session := newSessionCoordinator(service, config.remoteInput, config.media)
 	session.remoteInputFactory = config.remoteInputFactory
 	registerHardware(mux, service, session)
+	registerKitPower(mux, service, session)
 	uiEvents := newUIEventRing(uiEventRingCapacity)
 	registerDebugUIRoutes(mux, uiEvents)
 	streamHub := NewStreamHub()

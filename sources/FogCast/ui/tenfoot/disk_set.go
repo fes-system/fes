@@ -1,21 +1,26 @@
 package tenfoot
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/storage"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // changeSessionDiskLocked puts one library disk of the running game's set in
-// its drive: the core screen's Next disk. It uses the same live media change
-// as the in-play picker, by media ID and the file name the disk was imported
-// under, and leaves the room where it is.
+// its drive: the core screen's Next disk. It uses the same change as the
+// in-play picker, by media ID and the file name the disk was imported under,
+// and leaves the room where it is.
 func (a *App) changeSessionDiskLocked(unit uint8, mediaID, name string) {
 	if !a.sessionLiveMediaOfferedLocked() {
 		a.roomSessionNotice = "This running machine can't change its media from here."
@@ -33,7 +38,7 @@ func (a *App) changeSessionDiskLocked(unit uint8, mediaID, name string) {
 	}
 	a.status = "Putting in " + name + "…"
 	go func() {
-		result, err := a.client.ReplaceUnitMediaForSession(ctx, prior, unit, mediaID, name)
+		result, err := putSetDisk(ctx, a.client, prior, unit, mediaID, name)
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.diskChangeBusy = false
@@ -54,6 +59,118 @@ func (a *App) changeSessionDiskLocked(unit uint8, mediaID, name string) {
 			a.room.Resume()
 		}
 	}()
+}
+
+const diskNoticeTime = 4 * time.Second
+
+func (a *App) setDiskNoticeLocked(text string) {
+	a.status, a.diskNotice, a.diskNoticeUntil = text, text, time.Now().Add(diskNoticeTime)
+}
+
+// nextSessionDiskLocked is Shift+F12 during play: the first drive whose title
+// has a disk set takes the disk after the one in it, after the last one the
+// first again. The machine keeps the screen and its input. With no set to step
+// through it opens the menu as F12 does. It reports whether it took the key;
+// without a machine that can change its media, or with the
+// launcher open, the key is a plain F12.
+func (a *App) nextSessionDiskLocked(down bool) bool {
+	if !a.sessionLiveMediaOfferedLocked() || a.client == nil || a.stopPhase == "stopping" || a.retryStopLock ||
+		a.roomDuringPlay || a.sessionDisplayBusy || a.sessionDisplayUncertain || a.tapePickerOpen || a.firmwarePickerOpen {
+		return false
+	}
+	if !down || a.diskChangeBusy || a.tapePickerBusy {
+		return true
+	}
+	a.diskChangeBusy = true
+	client, prior := a.client, a.session
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	a.setDiskNoticeLocked("Changing the disk…")
+	go func() {
+		disk, found := nextSetDisk(ctx, client, prior)
+		var result hostclient.SessionResult
+		var err error
+		if found {
+			result, err = putSetDisk(ctx, client, prior, disk.Unit, disk.SetMediaID, disk.SetMediaName)
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.diskChangeBusy = false
+		if !samePlayHIDSession(a.session, prior) {
+			a.diskNotice = ""
+			return
+		}
+		switch {
+		case err != nil:
+			if !protocol.LiveMediaNoChange(err) {
+				a.clearCachedSessionUnitNameLocked(disk.Unit)
+			}
+			a.setDiskNoticeLocked(liveMediaStatusMessage(err))
+		case !found:
+			// No set to step through: choose the disk in the menu instead.
+			a.diskNotice, a.status = "", ""
+			a.handleCommandLocked(CmdHome, time.Now())
+		default:
+			a.applySessionLocked(result)
+			position, _, _ := strings.Cut(disk.Name, " · ")
+			a.setDiskNoticeLocked(position + " is in.")
+		}
+	}()
+	return true
+}
+
+// nextSetDisk finds the disk that follows the one in the first drive with a
+// disk set. found is false when no drive has one, when the disk in the drive is
+// not part of its title's set, and when the set can't be read.
+func nextSetDisk(parent context.Context, client *Client, session hostclient.SessionResult) (TapePickerRow, bool) {
+	if session.GameID == "" {
+		return TapePickerRow{}, false
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	entry, err := client.CoreEntry(ctx, session.GameID)
+	if err != nil {
+		return TapePickerRow{}, false
+	}
+	units := []uint8{0}
+	if live := hostclient.LiveMediaUnits(session.CorePackage); len(live) > 0 {
+		units = units[:0]
+		for _, u := range live {
+			units = append(units, u.Unit)
+		}
+	}
+	for _, unit := range units {
+		if rows, next := sessionSetDiskRows(entry, session, unit); next >= 0 {
+			return rows[next], true
+		}
+	}
+	return TapePickerRow{}, false
+}
+
+// sessionSetDiskRows is setDiskRows for the disk the session has in unit.
+func sessionSetDiskRows(entry hostclient.CoreEntry, session hostclient.SessionResult, unit uint8) ([]TapePickerRow, int) {
+	inDriveID := ""
+	if u, ok := sessionMediaUnit(session.CorePackage, unit); ok && u.Persistence != nil {
+		inDriveID = u.Persistence.BaseMediaID
+	}
+	return setDiskRows(entry, unit, inDriveID, session.MediaNameForUnit(unit))
+}
+
+// putSetDisk puts one library disk of the running game's set in its drive. A
+// PC or Amiga floppy drive takes it bound to its saved changes; any other unit
+// takes it through the live media change.
+func putSetDisk(ctx context.Context, client *Client, prior hostclient.SessionResult, unit uint8, mediaID, name string) (hostclient.SessionResult, error) {
+	if u, ok := sessionMediaUnit(prior.CorePackage, unit); ok && u.Interface == protocol.PcFloppyInterface() {
+		return client.InsertPcFloppyForSession(ctx, prior, unit, prior.GameID, mediaID, false)
+	}
+	return client.ReplaceUnitMediaForSession(ctx, prior, unit, mediaID, name)
+}
+
+// holdsDiskSet reports a slot role whose games come on several disks or tapes.
+func holdsDiskSet(role string) bool {
+	return role == protocol.DiskRole || role == protocol.CassetteRole || role == protocol.FloppyRole
 }
 
 // setWord names one medium of a set in its drive's terms: "disk", or "tape"
@@ -121,14 +238,41 @@ type importedDisk struct {
 	MediaID, Name string
 }
 
-// importDiskFiles imports each file of a set in order. admit checks each
-// file's name and size against the drive.
+// pickedDiskSet is what a picked file brings into a drive that holds sets: its
+// disk set from the same folder, or the disks in a zip. It is nil for a file
+// that is one disk.
+func pickedDiskSet(rows []FirmwarePickerRow, path string) []FirmwarePickerRow {
+	if members := diskSetMembers(rows, path); members != nil {
+		return members
+	}
+	if romfiles.IsZIP(path) {
+		return []FirmwarePickerRow{{Path: path}}
+	}
+	return nil
+}
+
+// importDiskFiles imports each file of a set in order, and of a zip the disks
+// in it. admit checks each disk's name and size against the drive.
 func (a *App) importDiskFiles(ctx context.Context, manager *storage.Manager, role string, members []FirmwarePickerRow, admit func(name string, size int64) error) ([]importedDisk, error) {
 	out := make([]importedDisk, 0, len(members))
 	for _, m := range members {
 		f, size, name, err := a.openSetupMediaFile(ctx, manager, m.Path, role)
 		if err != nil {
 			return nil, err
+		}
+		if romfiles.IsZIP(name) {
+			zipped, err := a.importZipDisks(ctx, role, f, size, admit)
+			f.Close()
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			for _, d := range zipped {
+				out = addImportedDisk(out, d)
+			}
+			if len(out) > maxSetDisks {
+				return nil, fmt.Errorf("these zips hold more %ss than a game takes, which is %d", setWord(role), maxSetDisks)
+			}
+			continue
 		}
 		if err := admit(name, size); err != nil {
 			f.Close()
@@ -142,6 +286,54 @@ func (a *App) importDiskFiles(ctx context.Context, manager *storage.Manager, rol
 		out = append(out, importedDisk{MediaID: media.MediaID, Name: name})
 	}
 	return out, nil
+}
+
+// addImportedDisk adds a zipped disk to a set. Two equal disks, such as blank
+// ones for saves, are one in the library, and a set holds each once.
+func addImportedDisk(disks []importedDisk, d importedDisk) []importedDisk {
+	if slices.ContainsFunc(disks, func(o importedDisk) bool { return o.MediaID == d.MediaID }) {
+		return disks
+	}
+	return append(disks, d)
+}
+
+// importZipDisks imports the disks in a zip of size bytes.
+func (a *App) importZipDisks(ctx context.Context, role string, f io.Reader, size int64, admit func(name string, size int64) error) ([]importedDisk, error) {
+	disks, err := readZipDisks(f, size, admit)
+	if err != nil {
+		return nil, err
+	}
+	word := setWord(role)
+	if len(disks) == 0 {
+		return nil, fmt.Errorf("this zip holds no %s for this drive", word)
+	}
+	if len(disks) > maxSetDisks {
+		return nil, fmt.Errorf("this zip holds %d %ss, and a game takes %d at most", len(disks), word, maxSetDisks)
+	}
+	out := make([]importedDisk, 0, len(disks))
+	for _, d := range disks {
+		data, err := d.read()
+		if err != nil {
+			return nil, err
+		}
+		media, err := a.importSetupMedia(ctx, role, d.Size, bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", d.Name, err)
+		}
+		out = addImportedDisk(out, importedDisk{MediaID: media.MediaID, Name: d.Name})
+	}
+	return out, nil
+}
+
+// diskSetBudget is how many disks' time an import of members gets. How many a
+// zip holds is not known before it is read.
+func diskSetBudget(members []FirmwarePickerRow) int {
+	for _, m := range members {
+		if romfiles.IsZIP(m.Path) {
+			return maxSetDisks
+		}
+	}
+	return len(members)
 }
 
 // keepDiskSet records disk 1's file name and disks 2 to N on a title whose
@@ -177,18 +369,20 @@ func (a *App) openAddDiskLocked(action rooms.Action) {
 	a.openSystemMediaModeLocked(action, true)
 }
 
-// addDiskFileLocked imports one file and adds it after the game's last disk
-// for the targeted slot.
+// addDiskFileLocked imports one file, or the disks in one zip, and adds them
+// after the game's last disk for the targeted slot.
 func (a *App) addDiskFileLocked(path, role string, capability protocol.CoreMediaCapability) {
 	s := &a.coreLibrary
 	unit := s.AddDiskUnit
 	game, pkg, expected := s.HardwareGameID, s.HardwarePackageID, s.expectedMediaForUnit(unit)
 	manager := a.driveManagerLocked()
 	var entry hostclient.CoreEntry
-	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
-		disks, err := a.importDiskFiles(ctx, manager, role, []FirmwarePickerRow{{Path: path}}, func(name string, size int64) error {
+	members := []FirmwarePickerRow{{Path: path}}
+	added := 0
+	a.coreLibraryAsyncDisksLocked(diskSetBudget(members), func(ctx context.Context) error {
+		disks, err := a.importDiskFiles(ctx, manager, role, members, func(name string, size int64) error {
 			if !admitSetupMedia(capability, name, size) {
-				return fmt.Errorf("choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capability), capability.MinBytes, capability.MaxBytes)
+				return fmt.Errorf("choose %s", setupMediaText(capability))
 			}
 			if !protocol.AdmitLiveMediaName(name) {
 				return fmt.Errorf("choose a file named as a disk or tape")
@@ -206,33 +400,44 @@ func (a *App) addDiskFileLocked(path, role string, capability protocol.CoreMedia
 		if current.PackageID != pkg || !ok || slot.MediaID != expected || slot.Role != role {
 			return fmt.Errorf("Machine setup changed. Close the picker and refresh the room.")
 		}
-		added, word := disks[0], setWord(role)
-		if added.MediaID == slot.MediaID {
-			return fmt.Errorf("That %s is already this game's %s 1.", word, word)
-		}
+		word := setWord(role)
 		more := append([]hostclient.SetMedia(nil), slot.More...)
-		for _, m := range more {
-			if m.MediaID == added.MediaID {
-				return fmt.Errorf("That %s is already in this game's set.", word)
+		for _, disk := range disks {
+			if disk.MediaID == slot.MediaID {
+				return fmt.Errorf("%s is already this game's %s 1.", disk.Name, word)
 			}
+			for _, m := range more {
+				if m.MediaID == disk.MediaID {
+					return fmt.Errorf("%s is already in this game's set.", disk.Name)
+				}
+			}
+			more = append(more, hostclient.SetMedia{MediaID: disk.MediaID, MediaName: disk.Name})
 		}
-		more = append(more, hostclient.SetMedia{MediaID: added.MediaID, MediaName: added.Name})
+		if len(more)+1 > maxSetDisks {
+			return fmt.Errorf("That makes %d %ss, and a game takes %d at most.", len(more)+1, word, maxSetDisks)
+		}
+		added = len(disks)
 		entry, err = a.client.SetCoreEntryMediaSet(ctx, game, pkg, slot.Unit, slot.MediaID, setIDs(slot.More), more)
 		return err
 	}, func() {
 		a.systemMediaSavedLocked(entry)
 		slot, _ := entry.Slot(unit)
 		s.Status = fmt.Sprintf("Added as %s %d of %d. Back returns to the room.", setWord(role), len(slot.More)+1, len(slot.More)+1)
+		if added > 1 {
+			s.Status = fmt.Sprintf("Added %d %ss; the game has %d now. Back returns to the room.", added, setWord(role), len(slot.More)+1)
+		}
 	})
 }
 
 // setDiskRows lists a game's disk set on unit for the running machine's media
-// picker: "Disk 2 of 3 · NAME", the one in the drive marked. next is the
+// picker: "Disk 2 of 3 · NAME", the one in the drive marked. inDriveID is the
+// disk the kit reports in a drive that keeps changes, and decides when it is
+// known; inDrive is the last file name put in during play. next is the
 // index of the disk after the one in the drive. A disk with no file name
 // cannot be put in by name and is left out.
-func setDiskRows(entry hostclient.CoreEntry, unit uint8, inDrive string) (rows []TapePickerRow, next int) {
+func setDiskRows(entry hostclient.CoreEntry, unit uint8, inDriveID, inDrive string) (rows []TapePickerRow, next int) {
 	slot, ok := entry.Slot(unit)
-	if !ok || len(slot.More) == 0 || (slot.Role != protocol.DiskRole && slot.Role != protocol.CassetteRole) {
+	if !ok || len(slot.More) == 0 || !holdsDiskSet(slot.Role) {
 		return nil, -1
 	}
 	word := "Disk"
@@ -241,10 +446,10 @@ func setDiskRows(entry hostclient.CoreEntry, unit uint8, inDrive string) (rows [
 	}
 	disks := append([]hostclient.SetMedia{{MediaID: slot.MediaID, MediaName: slot.Name}}, slot.More...)
 	current := 0
-	if inDrive != "" {
+	if inDriveID != "" || inDrive != "" {
 		current = -1
 		for i, d := range disks {
-			if d.MediaName == inDrive {
+			if d.MediaID == inDriveID || inDriveID == "" && d.MediaName == inDrive {
 				current = i
 			}
 		}
@@ -281,7 +486,7 @@ func (a *App) fetchSetDisks(parent context.Context, gen int, session hostclient.
 	if err != nil || !a.tapePickerOpen || a.tapePickerGen != gen {
 		return
 	}
-	rows, next := setDiskRows(entry, unit, a.session.MediaNameForUnit(unit))
+	rows, next := sessionSetDiskRows(entry, a.session, unit)
 	if len(rows) == 0 {
 		return
 	}
@@ -334,13 +539,7 @@ func (a *App) startSetDiskArmLocked(row TapePickerRow) {
 		ctx = context.Background()
 	}
 	go func() {
-		var result hostclient.SessionResult
-		var err error
-		if u, ok := sessionMediaUnit(prior.CorePackage, unit); ok && u.Interface == protocol.PcFloppyInterface() {
-			result, err = a.client.InsertPcFloppyForSession(ctx, prior, unit, prior.GameID, row.SetMediaID, false)
-		} else {
-			result, err = a.client.ReplaceUnitMediaForSession(ctx, prior, unit, row.SetMediaID, row.SetMediaName)
-		}
+		result, err := putSetDisk(ctx, a.client, prior, unit, row.SetMediaID, row.SetMediaName)
 		a.finishTapeArm(gen, prior, unit, result, true, err)
 	}()
 }

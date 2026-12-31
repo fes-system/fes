@@ -180,6 +180,9 @@ func validMediaUnits(response Protocol2Response) bool {
 		if unit.Interface == protocol.AtaDiskInterface() && int64(unit.MaxBytes) != protocol.AtaDiskStatusMaxBytesFor(active.Descriptor) {
 			return false
 		}
+		if unit.Interface == protocol.C64TapeInterface() && !corepackage.DeclaresC64Tape(active.Descriptor) {
+			return false
+		}
 		if (unit.Interface == protocol.PcxtFloppyInterface() || unit.Interface == protocol.AtapiCdInterface()) && active.Descriptor.ABI.Minor < protocol.ComputerExtendedMinor {
 			return false
 		}
@@ -211,10 +214,11 @@ func validMediaUnits(response Protocol2Response) bool {
 // validSlotComposition binds a v2 tuple to an exact supported fes.computer shell
 // declaring one optional slot bus; every slot is a physical socket.
 func validSlotComposition(c expansion.SlotComposition, active Protocol2ActivePackage) bool {
+	model := active.ROMLink != nil && protocol.DeclaresMachineModel(active.Descriptor)
 	id, err := expansion.SlotCompositionID(c.PackageID, c.Expansions, c.PayloadSHA256)
 	if err != nil || id != c.ID || c.PackageID != active.PackageID || !protocol2Hex64.MatchString(c.ShellSHA256) ||
 		c.ShellSHA256 != active.Descriptor.Payload.SHA256 || c.PayloadSize < 40408 || c.PayloadSize > corepackage.MaxPayloadSize ||
-		(active.PersistenceMode == "persistent" && !descriptorMediaWrite(active.Descriptor)) || !protocol.ComputerMediaABI(active.Descriptor.ABI.ID, active.Descriptor.ABI.Major, active.Descriptor.ABI.Minor) {
+		(active.PersistenceMode == "persistent" && !model && !descriptorMediaWrite(active.Descriptor)) || !protocol.ComputerMediaABI(active.Descriptor.ABI.ID, active.Descriptor.ABI.Major, active.Descriptor.ABI.Minor) {
 		return false
 	}
 	var bus string
@@ -225,7 +229,7 @@ func validSlotComposition(c expansion.SlotComposition, active Protocol2ActivePac
 				return false
 			}
 			bus = i.ID
-		case expansion.Slot, expansion.ColecoSlot:
+		case expansion.Slot:
 			return false
 		}
 	}
@@ -260,11 +264,6 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 			return false
 		}
 	}
-	for _, i := range active.Descriptor.Interfaces {
-		if i.ID == expansion.NativeVideoSlot && active.PartsComposition == nil {
-			return false
-		}
-	}
 	if c := active.PartsComposition; c != nil {
 		if active.Composition != nil || active.SlotComposition != nil || (active.PersistenceMode != "volatile" && !descriptorMediaWrite(active.Descriptor)) || !validPartsComposition(*c, active.PackageID) || c.ShellSHA256 != active.Descriptor.Payload.SHA256 {
 			return false
@@ -294,31 +293,14 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		if !validComposition(*c, active.PackageID) || c.ShellSHA256 != active.Descriptor.Payload.SHA256 || active.PersistenceMode == "persistent" {
 			return false
 		}
-		var socketID string
-		switch active.Descriptor.ABI.ID {
-		case "fes.simple-computer":
-			if active.Descriptor.ABI.Major != 1 || active.Descriptor.ABI.Minor != 0 {
-				return false
-			}
-			socketID = "fes.expansion.zx81-bus"
-		case "fes.computer":
-			if !protocol.ComputerMediaABI(active.Descriptor.ABI.ID, active.Descriptor.ABI.Major, active.Descriptor.ABI.Minor) {
-				return false
-			}
-			socketID = "fes.expansion.zx81-bus"
-		case "fes.application":
-			if active.Descriptor.ABI.Major != 1 || active.Descriptor.ABI.Minor != 0 {
-				return false
-			}
-			socketID = "fes.expansion.coleco-bus"
-		default:
+		const socketID = "fes.expansion.zx81-bus"
+		abi := active.Descriptor.ABI
+		if (abi.ID != "fes.simple-computer" || abi.Major != 1 || abi.Minor != 0) &&
+			(abi.ID != "fes.computer" || !protocol.ComputerMediaABI(abi.ID, abi.Major, abi.Minor)) {
 			return false
 		}
 		socket := false
 		for _, i := range active.Descriptor.Interfaces {
-			if (i.ID == "fes.expansion.zx81-bus" || i.ID == "fes.expansion.coleco-bus") && i.ID != socketID {
-				return false
-			}
 			if i.ID == socketID && i.Minor == 0 && !i.Required &&
 				(i.Major == 1 || i.Major == 2) {
 				socket = true
@@ -589,12 +571,14 @@ const (
 )
 
 func descriptorMediaWrite(d corepackage.Descriptor) bool {
-	return protocol.DescriptorMediaWrite(d, protocol.AtariStFloppyInterface()) || protocol.DescriptorMediaWrite(d, protocol.PcxtFloppyInterface())
+	return protocol.DescriptorMediaWrite(d, protocol.C64DiskInterface()) || protocol.DescriptorMediaWrite(d, protocol.AtariStFloppyInterface()) || protocol.DescriptorMediaWrite(d, protocol.PcxtFloppyInterface())
 }
 
 func descriptorPersistentMedia(d corepackage.Descriptor, units []protocol.MediaUnitStatus) bool {
-	if d.Core.ID == protocol.NDSCore {
-		return protocol.DeclaresNDS(d) && len(units) == 0
+	for _, iface := range d.Interfaces {
+		if iface.ID == protocol.NDSLoaderInterface {
+			return protocol.DeclaresNDS(d) && len(units) == 0
+		}
 	}
 	// Every bound unit must be one the descriptor makes durable: pc386 can
 	// bind its hard disk and both floppy drives at once.
@@ -605,7 +589,7 @@ func descriptorPersistentMedia(d corepackage.Descriptor, units []protocol.MediaU
 		}
 		bound = true
 		switch unit.Interface {
-		case protocol.AtariStFloppyInterface(), protocol.PcxtFloppyInterface():
+		case protocol.C64DiskInterface(), protocol.AtariStFloppyInterface(), protocol.PcxtFloppyInterface():
 			if !protocol.DescriptorMediaWrite(d, unit.Interface) {
 				return false
 			}

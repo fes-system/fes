@@ -18,6 +18,21 @@ and content selection; the MiSTer is a small, directly controlled target.
   backend, package production and hardware qualification. These host paths have
   software tests, not physical partial-reconfiguration acceptance.
 
+- DE25 format6 packages support `[cpu]` slot declarations and an optional
+  3-member `appcore.elf` (`sources/FogCast/appcore`, `corepackage`) carrying
+  position-independent AArch64 `ET_DYN` app-core routines validated before
+  staging and executed inside an `EL0t` Stage-1 sandbox (bare-metal FesOS) or
+  an isolated `mister-runtime --appcore-host` `seccomp-bpf` worker (DE25 Linux),
+  including opt-in strict-`W^X` dual-alias dynarec (`jit_bytes` /
+  `jit_exec_slots` with teardown zeroing and `IC IALLUIS`) and custom `perf1`
+  scanout presenters (`scanout_role = "presenter"`) with unspoofable front-slot
+  write revocation, host-composited `OverlayView` rendering, and
+  `source=raw|display` frame capture isolation, and Tier B L3-coherent
+  FPGA↔CPU arenas (`fes.fabric.de25-coherent-arena` 1.0, SMMU StreamID `14`,
+  LWH2F `0x10800`, `256 KiB..2 MiB` power-of-two naturally aligned Normal-WB
+  ISH memory with `fes_coherent_arm_monitor32`/`fes_coherent_wait_change32`
+  `LDAXR`+`WFE` doorbell helpers).
+
 - A kit can index ZX81 cassettes from a configured read-only FogCast source.
   Titles are saved in its own library; first Play verifies and caches the
   cassette, and later plays work with the source offline. The exact sealed
@@ -35,7 +50,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   receipts for the embedded model;
   physical runtime admission remains separate.
 
-- **Settings → BIOS & media drives** remembers USB volumes and SMB shares on
+- **Settings → BIOS & media drives** (on a computer) remembers USB volumes and SMB shares on
   either the kit/launcher device or the FogCast host, with separate BIOS and
   media folders. Saved drives appear in BIOS, core setup and live-media
   pickers and reconnect when opened. Tenfoot Settings manages drives, and
@@ -47,20 +62,16 @@ and content selection; the MiSTer is a small, directly controlled target.
 - Household video preference selects **Direct** or **Scanlines** for the next
   library launch. Tenfoot Settings (via the library settings API) saves the preference; **Manage FPGA library** (Tenfoot Settings → Systems)
   imports video parts and shows the resolved choice for the exact package.
-  `fogcast video-part-install direct|scanlines PATH` snapshots a raster
-  (`fes.fabric.video.raster-rgb888`) or native-pixel
-  (`fes.fabric.video.native-pixels`) `.fexp` and posts it to that same host
+  `fogcast video-part-install direct|scanlines PATH` snapshots a
+  `fes.fabric.video.raster-rgb888` `.fexp` and posts it to that same host
   import; the host composes the archive against the installed sealed shell
   before storage.
-  A missing Scanlines part falls back to a matching Direct part. Native pixel
-  shells require a linked video part; raster shells retain built-in Direct as
-  their final fallback. An installed selected part that fails admission
-  requires repair. Marked Coleco shells, including the format-4 BIOS and 16 KiB
-  cartridge shell, link one video part with an optional CPU expansion, retaining the shell identity
-  and fixed 720p output. The target independently links the selected bytes.
-  The separate `go run ./cmd/fes-parts` developer path remains volatile. See
-  [library video preferences](docs/ARCHITECTURE.md#library-video-preferences) and
-  [developer parts](docs/ARCHITECTURE.md#developer-video-parts).
+  A missing Scanlines part falls back to a matching Direct part, then to the
+  shell's built-in Direct. An installed selected part that fails admission
+  requires repair. Only the Atari ST has video parts: its shell links one video
+  part with an optional CPU expansion, retaining the shell identity and fixed
+  720p output. The target independently links the selected bytes. See
+  [library video preferences](docs/ARCHITECTURE.md#library-video-preferences).
 
 - Tenfoot ships the GAMES / SYSTEMS **Home**, **Game info** and the
   **system view** (`example.core`) for navigation, plus internal **System
@@ -82,7 +93,8 @@ and content selection; the MiSTer is a small, directly controlled target.
   alongside the firmware ROM. PC 386 has quality tier 1
   on DE10 with documented gameplay timing exceptions; launcher visibility
   does not change its release scope or establish acceptance on other boards.
-  **Show all cores** adds the held-back families. Release-plan classifications
+  An installed core is listed even when it is held back; **Show all cores**
+  adds the other held-back families. Release-plan classifications
   stay separate from launcher visibility.
 
 - The shared **System setup** groups related
@@ -103,7 +115,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   establish hardware acceptance. See [system workbenches](../../docs/hardware-rooms.md)
   and [guided core setup](docs/core-package-library.md#tenfoot-guided-core-setup).
 
-- Library `fes.computer` 1.0 packages (`fes.apple2`, `fes.c64`,
+- Library `fes.computer` 1.0 and 1.1 packages (`fes.apple2`, `fes.c64`,
   `fes.spectrum` and `fes.atari-st`) launch as ordinary `fpga_native` sessions. A format-3
   package links its selected `firmware` ROM at download. An Apple II shell
   with optional `fes.expansion.apple2-bus` selects one card per physical slot;
@@ -115,11 +127,13 @@ and content selection; the MiSTer is a small, directly controlled target.
   launch links the ROM and cards on the host, the target relinks them
   independently and calls the runtime's multi-slot load. See
   [Apple II slot cards](docs/core-package-library.md#apple-ii-slot-cards).
-  The entry's selected medium is delivered to media unit 0; writable ST
-  library disks are restored and inserted before CPU release, and other media
-  is inserted after Start:
-  Apple II is an exact 143,360-byte `.dsk`/`.do` image, Commodore 64 is an
-  exact 174,848-byte `.d64`, Atari ST uses raw `.st` disks (legacy 737,280 bytes;
+  Writable ST and C64 library disks are restored on unit 0 before
+  CPU release. Other removable media is inserted after Start.
+  Apple II uses exact 143,360-byte `.dsk`/`.do` images. Commodore 64 uses
+  exact 174,848-byte `.d64` images. C64 packages advertising the two
+  [media extensions](docs/core-package-library.md#writable-c64-disks-and-cassettes)
+  can save a disk and play a C64 `.tap` on unit 1.
+  Atari ST uses raw `.st` disks (legacy 737,280 bytes;
   packages requiring `fes.media.atari-st-floppy-geometry` also admit
   80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes), and
   the ZX Spectrum models take a `.tzx`, `.tap`, `.pzx` or `.csw` tape of up to
@@ -182,18 +196,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   saved earlier as `blob` still launches on the tape unit when the current
   package declares only cassette. `POST /api/v1/session/launch` with its
   `game_id` programs the package and attaches keyboard input. Library FES
-  cores with a recognized play ABI (including ZX81 `fes.computer` 1.0
-  and Coleco `fes.application` 1.0) are ordinary `fpga_native` play sessions, not
+  cores with a recognized play ABI (including ZX81 `fes.computer` 1.0) are ordinary `fpga_native` play sessions, not
   Diagnostic `fpga_development`. That development label is the no-ABI
   fallback and the explicit LoadDevelopmentRBF path. Development package
-  loads remain volatile. Factory Coleco format-4 packages link the BIOS and
-  cartridge into the RBF at launch and do not expose a live media unit. Home
-  and F12 during Coleco play open the Coleco Arcade title selector over the
-  running session; another cartridge can be launched after Stop. This route
-  does not open the ZX81 workbench or imply hot swapping. The native-pixel
-  shell also needs its matching Direct or Scanlines video part, so the local
-  core shelf reports incomplete display setup until the part is composed
-  through the library.
+  loads remain volatile.
 
 - Development media upload for an active described `fes.simple-computer` package
   with `fes.media.blob`: `fogcast --api http://127.0.0.1:8797 core-media PATH`
@@ -205,7 +211,7 @@ and content selection; the MiSTer is a small, directly controlled target.
 
 
 - Thousands of catalogued games across the systems in
-  `internal/systems/table.go`.
+  `systems/table.go`.
 - Real FPGA game launches on the designated MiSTer Pi.
 - Target `GET /v1/health` reports sealed `artifacts` from the installed
   `build-inputs` record (and appliance boot ticket when present). Host
@@ -311,7 +317,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   [Linux framebuffer guide](docs/native-tenfoot-launcher/LINUX.md#framebuffer-without-sdl).
   `fogcast-tenfoot -gfx menu-display` runs that same app and evdev input through
   the runtime menu socket (`-menu-socket`, default `/run/mister-runtime.sock`).
-  The direct CPU shells cache complete draw commands and textures, skipping identical raster work while updates and input continue at 30 Hz. Opaque sprites use row copies and bounded cached resizing; menu submissions use rendered revisions and reusable immutable buffers. Profiling flags and benchmark recipes are in [CPU rendering](docs/native-tenfoot-launcher/CPU.md). Presents are change-driven: an unchanged rendered revision that has not failed or been dropped is skipped. Callers without revisions compare framebuffer bytes. Once a
+  The direct CPU shells cache complete draw commands and textures, skipping identical raster work while updates and input continue at 30 Hz. While a machine has the controls, its mouse and pads are read every 4 ms. Opaque sprites use row copies and bounded cached resizing; menu submissions use rendered revisions and reusable immutable buffers. Profiling flags and benchmark recipes are in [CPU rendering](docs/native-tenfoot-launcher/CPU.md). Presents are change-driven: an unchanged rendered revision that has not failed or been dropped is skipped. Callers without revisions compare framebuffer bytes. Once a
   second after a successful present, that skip still reads menu status. A new
   menu generation is submitted in full; the same generation presents nothing.
   The first frame is submitted because nothing has been queued yet. Status
@@ -360,10 +366,9 @@ and content selection; the MiSTer is a small, directly controlled target.
 - A separate reproducible `native-dev` image that packages the native runtime,
   native agent backend, one locked idle RBF and a selected set of validated
   format-2, format-3, or format-4 packages (`fes.menu`, `fes.pong`,
-  `fes.zx81`, `fes.coleco`, `fes.spectrum`, and
+  `fes.zx81`, `fes.spectrum`, and
   `fes.ramtest`, `fes.atari-st`) through the closed package selection described
-  in [the development guide](docs/DEVELOPMENT.md). The factory `fes.coleco`
-  package uses format 4. The earlier Mega Drive image lane
+  in [the development guide](docs/DEVELOPMENT.md). The earlier Mega Drive image lane
   is retired; its dated hardware record is the
   [native Mega Drive baseline](docs/hardware/native-megadrive-baseline.md).
 
@@ -617,7 +622,7 @@ expansions, Apple II slot cards and the Apple II removable disk.
 The [Sinclair ZX81 workbench](../../docs/hardware-rooms.md) adds local installed-package
 setup for the ZX81 (which runs as a ZX80, TS1000 or TS1500 by its Model setting), compatible expansion import with progress labels, and cassettes selected
 before Start. Its three starter programs retain their source and licences in
-[`internal/zx81tapes`](internal/zx81tapes/README.md). The kit's single HDMI menu
+[`zx81tapes`](zx81tapes/README.md). The kit's single HDMI menu
 uses MENU while idle. A display-capable ZX81 shell also offers visible live
 replace/eject on that HDMI output; older packages keep prelaunch selection.
 CPU execution and RAM continue while those controls are open.

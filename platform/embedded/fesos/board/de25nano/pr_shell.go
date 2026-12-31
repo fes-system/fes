@@ -16,9 +16,9 @@ import (
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/board/arm64map"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	ec "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 )
@@ -39,6 +39,8 @@ const (
 	prShellPc386VramBytes      = uint64(256 << 10)
 	prShellPc386MpuCtlOffset   = uint64(cg.FesPc386Mpu401WindowOffset)
 	prShellPc386MpuCtlBytes    = uint64(cg.FesPc386Mpu401ControlBytes)
+	prShellPc386NetCtlOffset   = uint64(cg.FesPc386NetWindowOffset)
+	prShellPc386NetCtlBytes    = uint64(cg.FesPc386NetControlBytes)
 	prShellZeroChunkBytes      = uint64(4 << 20)
 	prShellDefaultWinBase      = uint64(0xa0000000)
 	prShellDefaultWinSpan      = uint64(256 << 20)
@@ -445,6 +447,7 @@ func (b *PRShellHPSWindowBackend) ZeroPc386GuestMemory(ctx context.Context) erro
 		{prShellPc386GuestRamOffset, prShellPc386GuestRamBytes},
 		{prShellPc386VramOffset, prShellPc386VramBytes},
 		{prShellPc386MpuCtlOffset, prShellPc386MpuCtlBytes},
+		{prShellPc386NetCtlOffset, prShellPc386NetCtlBytes},
 	}
 	for _, r := range regions {
 		for at := uint64(0); at < r.bytes; at += prShellZeroChunkBytes {

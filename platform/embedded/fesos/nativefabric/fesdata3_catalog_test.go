@@ -19,10 +19,10 @@ import (
 	"testing/fstest"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/ext4"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
@@ -359,6 +359,7 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 		zxTapeB := []byte{0x05, 0x06, 0x07, 0x08}
 		c64Disk := make([]byte, cg.FesComputerC64DiskBytes)
 		c64Disk[0] = 0x42
+		c64Tape := []byte("C64-TAPE-RAW\001\000\000\000\001\000\000\000\056")
 		pc386Disk := make([]byte, packagestore.MinAtaDiskBytes)
 		pc386Disk[511] = 0x55
 		wantDosSum = sha256.Sum256(pc386Disk)
@@ -368,6 +369,7 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 		f.r.f.files.files[FESData3GamesRoot+"/zx81/.hidden.p"] = &fstest.MapFile{Data: zxTapeA}
 		f.r.f.files.files[FESData3GamesRoot+"/zx81/too_big.p"] = &fstest.MapFile{Data: make([]byte, packagestore.MaxRetainedTapeBytes+1)}
 		f.r.f.files.files[FESData3GamesRoot+"/c64/Boulder_Dash.d64"] = &fstest.MapFile{Data: c64Disk}
+		f.r.f.files.files[FESData3GamesRoot+"/c64/Hello.tap"] = &fstest.MapFile{Data: c64Tape}
 		f.r.f.files.files[FESData3GamesRoot+"/c64/bad_size.d64"] = &fstest.MapFile{Data: []byte("short")}
 		f.r.f.files.files[FESData3DiskImagesRoot+"/FreeDOS_13.vhd"] = &fstest.MapFile{Data: pc386Disk}
 
@@ -381,9 +383,9 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 			t.Fatalf("ReadFESData3GamesLibrary: %v", err)
 		}
 	})
-	// Expect 3 initial + 2 zx81 + 1 c64 + 1 pc386 = 7 entries.
-	if len(entries) != 7 {
-		t.Fatalf("entries len = %d, want 7: %+v", len(entries), entries)
+	// Expect 3 initial + 2 zx81 + 2 c64 + 1 pc386 = 8 entries.
+	if len(entries) != 8 {
+		t.Fatalf("entries len = %d, want 8: %+v", len(entries), entries)
 	}
 	byID := map[string]ProgramEntry{}
 	for _, e := range entries {
@@ -395,6 +397,9 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 	}
 	if _, hasC64 := byID["c64-boulder-dash"]; !hasC64 || byID["c64-boulder-dash"].Request.Tape.Format != packagestore.C64DiskFormat {
 		t.Fatalf("unexpected c64 entry: %+v", byID["c64-boulder-dash"])
+	}
+	if tap, ok := byID["c64-hello"]; !ok || tap.Request.Disk.Format != packagestore.C64TapeFormat || tap.Request.Tape != (packagestore.TapeRequest{}) {
+		t.Fatalf("C64 tape should use unit 1: %+v", tap)
 	}
 	dosEntry, ok := byID["pc386-freedos-13"]
 	if !ok || dosEntry.Request.Disk.Format != packagestore.AtaDiskFormat ||
@@ -437,7 +442,7 @@ func TestReadFESData3GamesLibraryAndBackendPlatforms(t *testing.T) {
 	_ = json.NewDecoder(presp.Body).Decode(&platsDoc)
 	_ = presp.Body.Close()
 	if len(platsDoc.Platforms) != 3 ||
-		platsDoc.Platforms[0].ID != "c64" || platsDoc.Platforms[0].GameCount != 1 ||
+		platsDoc.Platforms[0].ID != "c64" || platsDoc.Platforms[0].GameCount != 2 ||
 		platsDoc.Platforms[1].ID != "pc386" || platsDoc.Platforms[1].GameCount != 2 ||
 		platsDoc.Platforms[2].ID != "zx81" || platsDoc.Platforms[2].GameCount != 3 {
 		t.Fatalf("unexpected platforms response: %+v", platsDoc.Platforms)

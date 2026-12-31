@@ -17,7 +17,8 @@ const (
 
 // SafeTargetDiagnostic returns fixed host-owned wording and an allowlisted phase.
 // Empty wording asks the caller to use its existing code-based fallback. It never
-// returns arbitrary upstream messages, addresses, filesystem paths, or tokens.
+// returns arbitrary upstream messages, addresses, filesystem paths, or tokens: a
+// message passes as it is only where the host itself worded it for the user.
 func SafeTargetDiagnostic(remote *protocol.APIError) (message, phase string) {
 	if remote == nil {
 		return "", ""
@@ -26,13 +27,17 @@ func SafeTargetDiagnostic(remote *protocol.APIError) (message, phase string) {
 	case "request", "admission", "compatibility", "identity", "transfer", "transport", "program", "programming", "quiesce", "load", "save", "core_data", "recovery", "connection", "input", "lifecycle", "video":
 		phase = remote.Phase
 	}
+	if remote.ForUser && remote.Message != "" {
+		return remote.Message, phase
+	}
 	switch remote.Code {
 	case protocol.CodeBadRequest:
-		if (remote.Phase == "request" || remote.Phase == "admission") && remote.Message == missingDirectVideoPartMessage {
-			return "Install a matching Direct video part for this core package before launch.", "admission"
-		}
 		if (remote.Phase == "request" || remote.Phase == "admission") && remote.Message == romAdmissionMessage {
 			return "Select a matching firmware or ROM file for this core package before launch.", "admission"
+		}
+		// Which BIOS file to put where: host-built from fixed system data.
+		if remote.Phase == "admission" && isMissingSystemBIOSMessage(remote.Message) {
+			return remote.Message, "admission"
 		}
 	case protocol.CodeUnsupportedOperation:
 		if remote.Phase == "admission" && (remote.Message == "legacy native core artifact is unavailable on this target" || remote.Message == "legacy native core is unavailable on the selected target; choose an installed FPGA package") {
@@ -91,7 +96,7 @@ func applyRemoteDiagnostic(result *protocol.APIError, source *protocol.APIError,
 	if message, phase := SafeTargetDiagnostic(source); message != "" || phase != "" {
 		result.Phase = phase
 		if message != "" {
-			result.Message = message
+			result.Message, result.ForUser = message, source.ForUser
 		}
 	}
 	if result.Code != protocol.CodeMiSTerUnavailable && result.Code != protocol.CodeTransferFailed {

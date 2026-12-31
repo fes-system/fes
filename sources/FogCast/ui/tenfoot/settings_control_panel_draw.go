@@ -488,7 +488,15 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 	status = snap.padHint(status)
 	kitName := strings.TrimSpace(snap.Settings.KitName)
 	kitW := 0
-	if kitName != "" {
+	if work := snap.Background.Line; work != "" {
+		blocksW := backgroundBlocksWidth(s)
+		kitW = retroMeasure(work, bodySize, pal.bodyFace) + blocksW + 16*s
+		x := lay.Footer.X + lay.Footer.W - kitW + 8*s
+		off := pal.textLight
+		off.A = 80
+		drawBackgroundBlocks(dev, x, lay.Footer.Y+(lay.Footer.H-4*s)/2, s, snap.Background.Lit, pal.textLight, off)
+		drawRetroLine(dev, labels, used, "", x+blocksW, lay.Footer.Y+2*s, kitW-blocksW-8*s, bodySize, pal.bodyFace, pal.textLight, work)
+	} else if kitName != "" {
 		kitW = retroMeasure(kitName, titleSize, pal.titleFace) + 16*s
 		drawRetroLine(dev, labels, used, "", lay.Footer.X+lay.Footer.W-kitW+8*s, lay.Footer.Y+(lay.Footer.H-8*s)/2, kitW-8*s, titleSize, pal.titleFace, pal.headerInk(), kitName)
 	}
@@ -944,12 +952,17 @@ func drawGenericPreviewPane(dev gfx.Device, snap Snapshot, pane rectI, s int, pa
 	if descH >= 24*s {
 		box := rectI{pane.X + pad, descY, pane.W - 2*pad, descH}
 		drawRetroBevel(dev, box, pal.barBG, pal.bevelLight, pal.bevelDark, s, true)
+		// The focused row's own words, where it has them, say what it is
+		// and what to do; otherwise the section's.
 		desc := settingsSectionDescription(snap.Settings.Section)
+		if i := snap.Settings.Index; snap.Settings.Section != settingsSectionList && i >= 0 && i < len(snap.Settings.Rows) && snap.Settings.Rows[i].Description != "" {
+			desc = snap.Settings.Rows[i].Description
+		}
 		wrapSize := bodySize
 		if pal.bodyFace == gfx.WeightTerminal {
 			wrapSize = bodySize * 2
 		}
-		for i, line := range gfx.WrapTextWeight(desc, wrapSize, box.W-10*s, 4, pal.bodyFace) {
+		for i, line := range gfx.WrapTextWeight(desc, wrapSize, box.W-10*s, max(4, (box.H-8*s)/(14*s)), pal.bodyFace) {
 			drawRetroLine(dev, labels, used, "", box.X+5*s, box.Y+4*s+i*14*s, box.W-10*s, bodySize, pal.bodyFace, pal.textLight, line)
 		}
 	}

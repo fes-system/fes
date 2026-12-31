@@ -316,7 +316,7 @@ func (p *ProgramMultiInputPlatform) processPadStates(states []usbhub.GamepadPadS
 			selectDown := controls[remoteinput.ButtonSelect]
 			if !selectDown || len(controls) != 1 {
 				tracked.selectSince = time.Time{}
-			} else if !tracked.selectHeld && app.GuestKeyboardAvailable() {
+			} else if !tracked.selectHeld && app.PadMenuAvailable() {
 				tracked.selectSince = now
 			}
 			tracked.selectHeld = selectDown

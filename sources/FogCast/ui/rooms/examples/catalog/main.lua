@@ -31,6 +31,8 @@ local scroll_i = 1
 -- What an item shows, by item: kept for one snapshot (see prepared below).
 local shown_rows, shown_details = {}, {}
 local snap = { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
+-- What a row says first when its feed holds untested builds, by source id.
+local untested = {}
 local loading = true
 local load_err = nil
 local status_msg = ""
@@ -194,11 +196,19 @@ process_ready_queue = function()
   catalog.detect_folders(job.source_id or "", job.target_id, function(folders, det_err)
     detecting_folders = false
     if det_err == nil and type(folders) == "table" then
-      local candidates = {}
+      -- Games FES found before this core was installed are in the library
+      -- already: say so. Only a folder that is not needs asking about.
+      local candidates, there, from = {}, 0, nil
       for _, f in ipairs(folders) do
-        if not f.already_added and (f.game_count or 0) > 0 then
+        if f.already_added then
+          there = there + (f.game_count or 0)
+          from = from or f.label or f.path
+        elseif (f.game_count or 0) > 0 then
           candidates[#candidates + 1] = f
         end
+      end
+      if there > 0 then
+        status_msg = string.format("%s installed. Your games for it are in the library: %s (%d %s)", job.label, from, there, there == 1 and "file" or "files")
       end
       if #candidates > 0 and onboarding == nil then
         onboarding = {
@@ -231,6 +241,10 @@ local function refresh(force)
     load_err = nil
     snap = res or { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
     shown_rows, shown_details = {}, {}
+    untested = {}
+    for _, s in ipairs(snap.sources or {}) do
+      if s.channel == "experimental" then untested[s.id] = "Experimental  ·  " end
+    end
     local next_phases = {}
     for _, j in ipairs(snap.jobs or {}) do
       next_phases[j.id] = j.phase
@@ -271,12 +285,10 @@ local function fmt_size(bytes)
   return string.format("%d B", bytes)
 end
 
-local function origin_badge(origin)
-  if origin == "fes-native" then return "FES" end
-  if origin == "mister-rbf" then return "MiSTer RBF" end
-  if origin == "mister-port" then return "MiSTer port" end
-  if origin == "community" then return "Community" end
-  return origin or ""
+-- origin_prefix names the project a core comes from, before its other facts.
+local function origin_prefix(item)
+  local name = item.origin_name or ""
+  return name ~= "" and name .. "  ·  " or ""
 end
 
 local function status_badge(c)
@@ -562,7 +574,7 @@ end
 -- The row's right-hand word and its second line.
 local function row_text(tab, item)
   if tab == "cores" then
-    return status_badge(item), origin_badge(item.origin) .. "  ·  v" .. (item.version or "")
+    return status_badge(item), (untested[item.source_id] or "") .. origin_prefix(item) .. "v" .. (item.version or "")
   elseif tab == "rooms" or tab == "themes" then
     return item.active and "Active" or (item.installed and "Installed" or fmt_size(item.size)),
       "by " .. (item.author or "") .. "  ·  v" .. (item.version or "")
@@ -579,7 +591,8 @@ local function legend(tab, sel)
       if active_job_for("core", sel.core_id) then
         y = "Y Cancel"
       elseif sel.status == "ready" then
-        a = sel.installed and "A Reinstall" or "A Install"
+        -- The row says "Update" when a newer build is listed: A installs it.
+        a = sel.update_available and "A Update" or (sel.installed and "A Reinstall" or "A Install")
         if sel.installed and snap.can_remove_core then y = "Y Remove" end
       end
     elseif tab == "themes" then
@@ -713,7 +726,7 @@ local function detail_of(g, tab, sel, w, h)
   if not p or p.width ~= w or p.height ~= h or p.scale ~= g.scale then
     local meta
     if tab == "cores" then
-      meta = origin_badge(sel.origin) .. "  ·  " .. (sel.standing or "") .. "  ·  " .. fmt_size(sel.size)
+      meta = origin_prefix(sel) .. (sel.standing or "") .. "  ·  " .. fmt_size(sel.size)
     elseif tab == "jobs" then
       meta = "Status: " .. (sel.phase or "")
     else

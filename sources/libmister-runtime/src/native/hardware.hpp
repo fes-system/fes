@@ -40,6 +40,7 @@ class De25Model3Loader;
 struct Model3Persistence;
 class De25PagedAtaServer;
 class FesGpCoreDriver;
+class Pc386NetService;
 class Pc386SerialService;
 
 class Clock {
@@ -168,6 +169,14 @@ public:
  Error ShareMenuWindow(int*) override;
  Error CaptureMenuFrame(CapturedFrame*) override;
  Error DuplicateNativeCaptureWindow(int*) override;
+ Error DuplicateCoherentArenaFd(int*) override;
+ using CoherentArenaAllocHook = std::function<Error(std::uint64_t bytes, std::uint64_t generation, int* out_fd)>;
+ using CoherentArenaRevokeHook = std::function<Error(int grant_fd)>;
+ void SetCoherentArenaHooksForTest(CoherentArenaAllocHook alloc, CoherentArenaRevokeHook revoke)
+ {
+  coherent_alloc_hook_ = std::move(alloc);
+  coherent_revoke_hook_ = std::move(revoke);
+ }
  Error MenuBackSlot(std::uint8_t*) const override;
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;
  Error PresentMenuSlotPaced(std::uint8_t,std::uint32_t,MenuDisplayInfo*) override;
@@ -195,6 +204,7 @@ public:
 	Error PreparePc386Floppies(AdmittedCorePackage*, const std::vector<InitialComputerMedia>&) override;
 	Error PreparePc386Cd(AdmittedCorePackage*, const std::string&, const Pc386CdImage&) override;
 	Error PreparePc386Midi(AdmittedCorePackage*, const Pc386MidiConfig&) override;
+	Error PreparePc386Net(AdmittedCorePackage*, const Pc386NetConfig&) override;
 	Error PreparePc386Serial(AdmittedCorePackage*, const Pc386SerialConfig&) override;
 	Error PrepareInitialComputerMedia(AdmittedCorePackage*, const InitialComputerMedia&) override;
 	Error RefreshInitialComputerMedia(AdmittedCorePackage*) override;
@@ -267,8 +277,15 @@ private:
  std::unique_ptr<Model3Persistence> model3_pending_save_;
  std::string model3_pending_save_dir_;
  bool HpsDdrAvailable() const;
+ Error OpenCoherentArena(std::uint64_t bytes, std::uint64_t generation);
+ Error ReleaseCoherentArena(const char* operation, const std::string& system, const std::string& core);
  Error ReleaseHpsWindow(const char* operation, const std::string& system, const std::string& core,
   bool machine_quiesced = false, std::uint64_t deadline = 0);
+ int coherent_arena_fd_ = -1;
+ std::uint64_t coherent_arena_bytes_ = 0;
+ bool coherent_arena_poisoned_ = false;
+ CoherentArenaAllocHook coherent_alloc_hook_;
+ CoherentArenaRevokeHook coherent_revoke_hook_;
  MenuDisplayStatus menu_status_;
  Error menu_revoke_error_;
  std::string menu_directory_,menu_package_id_;
@@ -441,6 +458,11 @@ private:
 	std::unique_ptr<Mpu401Service> mpu401_service_;
 	Error StartPc386Mpu401(const Pc386MidiConfig& midi);
 	void StopMpu401Service();
+	// Optional DE25 pc386 paravirt Ethernet frame ring (fes.fabric.pc386-net,
+	// [0x025A0000, 0x025C0000)). Forward-declared to keep hardware.hpp's
+	// include closure unchanged.
+	std::unique_ptr<Pc386NetService> net_service_;
+	void StopNetService();
 	// Optional DE25 pc386 COM1 serial bridge (fes.fabric.pc386-serial,
 	// [0x02580000, 0x02590000)). Forward-declared to keep hardware.hpp's
 	// include closure unchanged.

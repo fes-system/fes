@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -32,9 +32,10 @@ type nativeLocalCore struct {
 	Name       string   `json:"name"`
 	ABI        string   `json:"abi"`
 	Needs      string   `json:"needs"`
-	Launchable bool     `json:"launchable"`
-	Block      string   `json:"block,omitempty"`
-	Inputs     []string `json:"inputs,omitempty"`
+	Launchable   bool     `json:"launchable"`
+	Block        string   `json:"block,omitempty"`
+	Inputs       []string `json:"inputs,omitempty"`
+	FirmwareSize int64    `json:"firmware_size,omitempty"`
 }
 
 func defaultProgramLibrarySettings() hostclient.LibrarySettings {
@@ -506,14 +507,25 @@ func (b *ProgramBackend) handleHardware(r *http.Request) (*http.Response, error)
 			Ready:     true,
 		})
 	}
+	var biosSizes map[string][]int64
+	if len(b.biosSizes) > 0 {
+		biosSizes = make(map[string][]int64, len(b.biosSizes))
+		for k, v := range b.biosSizes {
+			biosSizes[k] = slices.Clone(v)
+		}
+	}
 	sessionWire := b.wire
 	b.viewMu.RUnlock()
-	return programResponse(r, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"machines":  []any{},
 		"computers": computers,
 		"packages":  []any{},
 		"session":   sessionWire,
-	})
+	}
+	if len(biosSizes) > 0 {
+		payload["bios_sizes"] = biosSizes
+	}
+	return programResponse(r, http.StatusOK, payload)
 }
 
 func (b *ProgramBackend) handleKitLocalCores(r *http.Request) (*http.Response, error) {
@@ -533,12 +545,13 @@ func (b *ProgramBackend) handleKitLocalCores(r *http.Request) (*http.Response, e
 		}
 		seen[coreID] = struct{}{}
 		cores = append(cores, nativeLocalCore{
-			CoreID:     coreID,
-			PackageID:  e.Request.PackageID,
-			Name:       e.Title,
-			ABI:        "fes.computer",
-			Launchable: true,
-			Inputs:     []string{"keyboard", "gamepad"},
+			CoreID:       coreID,
+			PackageID:    e.Request.PackageID,
+			Name:         e.Title,
+			ABI:          "fes.computer",
+			Launchable:   true,
+			Inputs:       []string{"keyboard", "gamepad"},
+			FirmwareSize: b.firmwareSizes[coreID],
 		})
 	}
 	b.viewMu.RUnlock()
@@ -593,9 +606,9 @@ func (b *ProgramBackend) handleLibrarySettings(r *http.Request) (*http.Response,
 	return programResponse(r, http.StatusOK, next)
 }
 
-// DefaultDE25CoreRecords returns built-in catalog metadata for the 7 DE25
-// standard cores so Tenfoot Rooms UI shows families, labels, makers and hints
-// even when FES/COREREC.JSN is not staged on the card.
+// DefaultDE25CoreRecords returns built-in catalog metadata for DE25
+// cores so Tenfoot Rooms UI shows families, labels, makers and hints
+// even when FES/COREINFO.JSN is not staged on the card.
 func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 	defs := []corecatalog.CoreV2{
 		{
@@ -707,6 +720,16 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 				FamilyLabel: "PC P5", Order: 175, Mark: "P5", Model: "P5",
 				Media: "Hard disk .img / floppy .img", Hint: "Choose a hard disk or floppy image",
 				Maker: "PC compatible", Year: "1993",
+			},
+		},
+		{
+			CoreID: "fes.dreamcast", Label: "Dreamcast", System: "dreamcast", FamilyID: "dreamcast",
+			CoreClass: corecatalog.ClassConsole, Origin: corecatalog.OriginFESNative,
+			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseHeldBack,
+			Presentation: &corecatalog.PresentationV2{
+				FamilyLabel: "Dreamcast", Order: 185, Mark: "DC", Model: "Dreamcast",
+				Media: "GD-ROM", Drive: "GD-ROM", Hint: "Select a GDI or start with an empty drive",
+				Maker: "Sega", Year: "1998", Room: "example.core",
 			},
 		},
 		{

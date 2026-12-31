@@ -63,7 +63,7 @@ explicitly:
 make core-dev CORE_DEV_ARGS='prepare --board de25-nano --core fes.pcxt-dos --output out/core-dev/de25-pcxt-001'
 ```
 
-Registered DE25 recipes currently cover `fes.menu`, `fes.c64`, `fes.pcxt-dos`,
+Registered DE25 recipes currently cover `fes.menu`, `fes.pcxt-dos`,
 `fes.ramtest`, `fes.pc386` and `fes.pcp5`. A family in its own repository builds
 from its assembled tree ([native core repositories](native-core-repos.md)). Unsupported board/core pairs fail
 before source staging or compilation. DE25 uses its authenticated Quartus Pro

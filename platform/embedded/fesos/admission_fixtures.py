@@ -20,8 +20,8 @@ def prepare(root, output, checked):
     runtime = root / "sources/libmister-runtime"
     units = [root / "platform/embedded/runtime/admission_oracle.cpp"] + [
         runtime / "src" / name for name in (
-            "native/core_package.cpp", "native/artifacts.cpp", "native/sha256.cpp",
-            "native/diagnostic.cpp", "runtime.cpp")]
+            "native/core_package.cpp", "native/appcore_elf.cpp", "native/artifacts.cpp",
+            "native/sha256.cpp", "native/diagnostic.cpp", "runtime.cpp")]
     objects = []
     for n, source in enumerate(units):
         obj, dep = output / f"oracle-{n}.o", output / f"oracle-{n}.d"

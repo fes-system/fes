@@ -130,8 +130,13 @@ func TestPceCDScannedDE25DiscStreams(t *testing.T) {
 	if err != nil || len(games) != 2 {
 		t.Fatalf("scanned %+v, %v", games, err)
 	}
-	if _, err := s.directCDEntry(ctx, games[0]); apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "pce_cd_system_card") || s.PlatformLaunchable(protocol.PceCDPlatform) {
+	if _, err := s.directCDEntry(ctx, games[0]); apiCode(err) != protocol.CodeBadRequest || !strings.Contains(err.Error(), "BIOS folder of your PC Engine CD games folder") {
 		t.Fatalf("launched without System Card: %v", err)
+	}
+	// The games folder alone makes the discs launchable, so Play reaches
+	// the host and that error names the System Card.
+	if !s.PlatformLaunchable(protocol.PceCDPlatform) {
+		t.Fatal("PC Engine CD games folder is not launchable without a System Card")
 	}
 	s.pceCDSystemCard = filepath.Join(t.TempDir(), "syscard.pce")
 	write(s.pceCDSystemCard, card)
@@ -307,6 +312,39 @@ func TestAnN64CartridgeLaunchesOnTheMisterShellN64Port(t *testing.T) {
 	}
 }
 
+// An N64 games folder with no boot ROM yet: its cartridges go to the host,
+// whose launch names the file, and a boot ROM put in the BIOS folder later
+// (as the games page does) is used at the next Play, with no restart.
+func TestAnN64GamesFolderNamesTheMissingBootROMAndTakesItLater(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store,
+		&fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{})
+	s.corePackages = directCDPackages{list: []corepackage.Inspection{misterShellPort("n64", protocol.MisterN64Core, true)}}
+	folder := filepath.Join(t.TempDir(), "N64")
+	root := catalog.Root{ID: "n64", System: protocol.N64Platform, Path: folder}
+	s.roots, s.rootsByID = []catalog.Root{root}, map[string]catalog.Root{root.ID: root}
+	game := catalog.Game{ID: "n64-cart", Title: "Game", System: protocol.N64Platform, RelativePath: "Game.z64",
+		Kind: catalog.SourceKindRaw, State: catalog.SourceStateAvailable, RootOnline: true}
+
+	if !s.PlatformLaunchable(protocol.N64Platform) {
+		t.Fatal("an N64 games folder without a boot ROM is not launchable, so Play would skip the host")
+	}
+	if _, err := s.directCDEntry(ctx, game); apiCode(err) != protocol.CodeBadRequest ||
+		!strings.Contains(err.Error(), "boot.rom or pif.ntsc.rom") || !strings.Contains(err.Error(), "BIOS folder of your N64 games folder") {
+		t.Fatalf("launch without a boot ROM: %v", err)
+	}
+	writeSized(t, filepath.Join(folder, catalog.BIOSFolder, "boot.rom"), 2<<10)
+	entry, err := s.directCDEntry(ctx, game)
+	if err != nil || entry.PackageID != "n64" {
+		t.Fatalf("launch after the boot ROM arrived: %+v, %v", entry, err)
+	}
+}
+
 func TestAnArcadeGameLaunchesOnTheCoreItsMRANames(t *testing.T) {
 	ctx := context.Background()
 	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
@@ -377,6 +415,60 @@ func TestAnArcadeGameLaunchesOnTheCoreItsMRANames(t *testing.T) {
 	media.Close()
 	if _, _, err := s.readDirectCD(ctx, games[0].ID, core); apiCode(err) != protocol.CodeBadRequest {
 		t.Fatalf("arcade staging address on a different board: %v", err)
+	}
+}
+
+// An arcade game whose MAME zip is missing says which zip to add, in words
+// the launch box shows; names an MRA gives that are not plain file names
+// stay behind the general answer.
+func TestAnArcadeGameWithoutItsZipNamesTheZip(t *testing.T) {
+	ctx := context.Background()
+	store, err := catalog.OpenContext(ctx, filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	library := t.TempDir()
+	writeMRA := func(zip string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(library, "Pac-Man.mra"),
+			[]byte(`<x><rbf>Pacman</rbf><rom index="0" zip="`+zip+`"><part name="pacman.6e"/></rom></x>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeMRA("pacman.zip|puckman.zip")
+	root := catalog.Root{ID: "arcade", System: protocol.ArcadePlatform, Path: library}
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store,
+		&fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{})
+	s.roots, s.rootsByID = []catalog.Root{root}, map[string]catalog.Root{root.ID: root}
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	games, err := store.Games(ctx)
+	if err != nil || len(games) != 1 {
+		t.Fatalf("games %+v, %v", games, err)
+	}
+	core := misterShellPort("pacman", "mister.pacman", true).Descriptor
+	_, _, err = s.readDirectCD(ctx, games[0].ID, core)
+	var apiErr *protocol.APIError
+	if !errors.As(err, &apiErr) || !apiErr.ForUser || apiErr.Phase != "admission" {
+		t.Fatalf("launch without the zip: %#v", err)
+	}
+	want := "this game needs its MAME zip pacman.zip or puckman.zip: add it to Arcade on the games page"
+	if message, _ := SafeTargetDiagnostic(apiErr); message != want {
+		t.Fatalf("the player reads %q, want %q", message, want)
+	}
+
+	// Only the file name of a zip shows, and only a plain one.
+	writeMRA("../private/secret.zip")
+	_, _, err = s.readDirectCD(ctx, games[0].ID, core)
+	if !errors.As(err, &apiErr) || strings.Contains(apiErr.Message, "private") {
+		t.Fatalf("a zip's folder reached the player: %#v", err)
+	}
+	writeMRA("pac man <b>.zip")
+	_, _, err = s.readDirectCD(ctx, games[0].ID, core)
+	if !errors.As(err, &apiErr) || apiErr.ForUser {
+		t.Fatalf("a zip name that is not plain reached the player: %#v", err)
 	}
 }
 

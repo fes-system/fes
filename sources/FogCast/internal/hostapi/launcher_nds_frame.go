@@ -50,7 +50,8 @@ func (a *applicationHandler) launcherNDSFrame(w http.ResponseWriter, r *http.Req
 	}
 	ctx := s.scoped(fogcast.WithPairedTarget(r.Context(), targetID))
 	frame, st, err := svc.PairedNDSFrame(ctx, before)
-	if err != nil || !before.Accepts(frame.Meta) || len(frame.Data) != ndsframe.Bytes || frame.ContentType != ndsframe.ContentType {
+	if err != nil || !before.Accepts(frame.Meta) || (st.CorePackage != nil && frame.Meta.CoreID != st.CorePackage.CoreID) ||
+		len(frame.Data) != ndsframe.Bytes || frame.ContentType != ndsframe.ContentType {
 		writeError(w, http.StatusServiceUnavailable, "PREVIEW_UNAVAILABLE", "no current stacked DS frame")
 		return
 	}

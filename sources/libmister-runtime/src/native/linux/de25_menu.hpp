@@ -48,6 +48,7 @@ public:
  virtual Error OwnerInfo(bool*,De25MenuGrant*) {
   return {ErrorCode::unsupported_interface,"owner allocation observation unavailable","recovery"};
  }
+ // busy means the pages are in use for the moment and nothing was kept.
  virtual Error Allocate(int*)=0;
  virtual Error Info(int,De25MenuGrant*)=0;
  virtual Error Poll(int,De25MenuGrant*)=0;
@@ -128,6 +129,7 @@ public:
  Error ReadBlit(std::uint64_t,MenuBlitState*) override;
  bool CanRecoverTransientUnderflow() const;
 private:
+ Error AllocateGrant(std::uint64_t);
  Error BindLocked(const std::array<std::uint32_t,4>&,std::uint64_t,MenuDisplay*);
  Error ApplyRefresh(std::uint64_t);
  Error SessionInfo(std::uint64_t,MenuDisplayInfo*);

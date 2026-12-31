@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/fes-system/fes/sources/software/internal/spectrumdisks"
+	"github.com/fes-system/fes/sources/software/spectrumdisks"
 )
 
 func run(args []string, stderr io.Writer) int {

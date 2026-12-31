@@ -33,6 +33,12 @@ type LibraryScanStatus struct {
 	CompletedAt string            `json:"completed_at,omitempty"`
 	Error       string            `json:"error,omitempty"`
 	Roots       []LibraryScanRoot `json:"roots"`
+	// LibraryRevision moves whenever the games the library lists change.
+	LibraryRevision int64 `json:"library_revision"`
+	// Listing is set while the host lists a games place for the first time,
+	// with ListingFiles files so far.
+	Listing      bool `json:"listing,omitempty"`
+	ListingFiles int  `json:"listing_files,omitempty"`
 }
 
 // LibraryFolderSuggestion describes a host-discovered folder suggestion for a
@@ -58,6 +64,18 @@ func normalizeLibraryScanStatus(status LibraryScanStatus) LibraryScanStatus {
 func (c *Client) StartLibraryScan(ctx context.Context) (LibraryScanStatus, error) {
 	var result LibraryScanStatus
 	if err := c.doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/scan", nil, &result, http.StatusOK, http.StatusAccepted); err != nil {
+		return LibraryScanStatus{}, err
+	}
+	return normalizeLibraryScanStatus(result), nil
+}
+
+// StartLibraryRootScan calls POST /api/v1/library/scan?root_id=<id> to scan
+// one configured library root.
+func (c *Client) StartLibraryRootScan(ctx context.Context, rootID string) (LibraryScanStatus, error) {
+	values := url.Values{}
+	values.Set("root_id", rootID)
+	var result LibraryScanStatus
+	if err := c.doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/scan?"+values.Encode(), nil, &result, http.StatusOK, http.StatusAccepted); err != nil {
 		return LibraryScanStatus{}, err
 	}
 	return normalizeLibraryScanStatus(result), nil
@@ -91,36 +109,4 @@ func (c *Client) LibrarySuggestions(ctx context.Context, system string) ([]Libra
 		result.Suggestions = []LibraryFolderSuggestion{}
 	}
 	return result.Suggestions, nil
-}
-
-// GamesFolderPlan is GET /api/v1/library/folder-plan: the systems one games
-// folder holds.
-type GamesFolderPlan struct {
-	Root     string               `json:"root"`
-	Systems  []GamesFolderPlanned `json:"systems"`
-	Unplaced int                  `json:"unplaced"`
-}
-
-// GamesFolderPlanned is one system's folder in a GamesFolderPlan.
-type GamesFolderPlanned struct {
-	System       string `json:"system"`
-	Path         string `json:"path"`
-	RelPath      string `json:"rel_path"`
-	GameCount    int    `json:"game_count"`
-	Loose        bool   `json:"loose"`
-	AlreadyAdded bool   `json:"already_added"`
-}
-
-// PlanGamesFolder loads GET /api/v1/library/folder-plan for one folder.
-func (c *Client) PlanGamesFolder(ctx context.Context, root string) (GamesFolderPlan, error) {
-	values := url.Values{}
-	values.Set("root", root)
-	var result GamesFolderPlan
-	if err := c.getJSON(ctx, "/api/v1/library/folder-plan?"+values.Encode(), &result); err != nil {
-		return GamesFolderPlan{}, err
-	}
-	if result.Systems == nil {
-		result.Systems = []GamesFolderPlanned{}
-	}
-	return result, nil
 }

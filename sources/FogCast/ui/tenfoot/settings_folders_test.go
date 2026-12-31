@@ -8,13 +8,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -25,8 +28,11 @@ type fakeFolderHostServer struct {
 	scan        hostclient.LibraryScanStatus
 	nextScan    *hostclient.LibraryScanStatus
 	scanStarts  int
+	scanQueries []string
 	scanPolls   int
 	patchBodies []string
+	places      *hostclient.GamesPlaces // set: the host keeps games places
+	placeCalls  []string
 	pagePIN     string // set: the host serves the games page with this PIN
 }
 
@@ -64,6 +70,7 @@ func (f *fakeFolderHostServer) handler() http.Handler {
 		case r.URL.Path == "/api/v1/library/scan" && r.Method == http.MethodPost:
 			f.mu.Lock()
 			f.scanStarts++
+			f.scanQueries = append(f.scanQueries, r.URL.RawQuery)
 			if f.nextScan != nil {
 				f.scan = *f.nextScan
 			}
@@ -73,6 +80,28 @@ func (f *fakeFolderHostServer) handler() http.Handler {
 			f.mu.Lock()
 			f.scanPolls++
 			_ = json.NewEncoder(w).Encode(f.scan)
+			f.mu.Unlock()
+		case strings.HasPrefix(r.URL.Path, "/api/v1/library/places") && f.places != nil:
+			raw, _ := io.ReadAll(r.Body)
+			f.mu.Lock()
+			if r.Method != http.MethodGet {
+				f.placeCalls = append(f.placeCalls, strings.Join(strings.Fields(r.Method+" "+strings.TrimPrefix(r.URL.RequestURI(), "/api/v1/library/places")+" "+string(raw)), " "))
+			}
+			switch {
+			case r.Method == http.MethodDelete:
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == http.MethodPut:
+				f.places.Chosen = nil
+				if strings.Contains(string(raw), "false") {
+					f.places.Chosen = []string{path.Base(r.URL.Path)}
+				}
+				_ = json.NewEncoder(w).Encode(f.places)
+			case r.Method == http.MethodPost && r.URL.Path == "/api/v1/library/places":
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(f.places)
+			default:
+				_ = json.NewEncoder(w).Encode(f.places)
+			}
 			f.mu.Unlock()
 		case r.URL.Path == "/api/v1/library/storage":
 			_ = json.NewEncoder(w).Encode(map[string]any{"media_objects": 0, "disk_total_bytes": 1 << 20})
@@ -134,9 +163,9 @@ func TestSettingsGamesFoldersListFoldersByPlace(t *testing.T) {
 		t.Fatalf("first row = %#v, want Add games", first)
 	}
 	for id, want := range map[string]string{
-		"library-0": "This FES's card › ZX81 · 2 games",
-		"library-1": "USB drive › Games › Spectrum · 18 games · 3 unrecognised",
-		"library-2": "Network share › C64 · Offline: share offline",
+		"library-0": "2 games · This FES's card › ZX81",
+		"library-1": "18 games · 3 unrecognised · USB drive › Games › Spectrum",
+		"library-2": "Offline: share offline · Network share › C64",
 	} {
 		if row := settingsRowByID(t, app, id); row.Value != want {
 			t.Fatalf("%s = %q, want %q", id, row.Value, want)
@@ -148,8 +177,11 @@ func TestSettingsGamesFoldersListFoldersByPlace(t *testing.T) {
 		}
 	}
 
-	// Right moves the Spectrum folder to the next system; A saves it.
+	// A shows the folder's choices; Right on System moves it to the next
+	// system, and A saves it.
 	focusSettingsRow(t, app, "library-1", now)
+	app.HandleCommand(CmdSelect, now) // its choices
+	focusSettingsRow(t, app, "library-1-system", now)
 	app.HandleCommand(CmdRight, now)
 	if row := settingsRowByID(t, app, "library-1"); !strings.Contains(row.Value, "A save") {
 		t.Fatalf("changed row = %#v, want A save", row)
@@ -231,8 +263,13 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Continue")
 	})
 	app.HandleCommand(CmdSelect, time.Now())
+	// The button that goes on has the focus; the systems are above it.
 	waitFor(t, app, "Found screen", func(s Snapshot) bool {
-		return roomTextHas(s, "FES FOUND 12 GAMES") && s.Room.Destination.LauncherAction == "games_folders" && s.Room.Destination.System == "spectrum"
+		return roomTextHas(s, "FES FOUND 12 GAMES") && strings.HasPrefix(s.Room.Destination.LauncherAction, "setup_")
+	})
+	app.HandleCommand(CmdUp, time.Now())
+	waitFor(t, app, "a system's folder", func(s Snapshot) bool {
+		return s.Room.Destination.LauncherAction == "games_folders" && s.Room.Destination.System == "spectrum"
 	})
 	app.HandleCommand(CmdSelect, time.Now())
 	waitSnapshot(t, app, func(s Snapshot) bool {
@@ -252,6 +289,9 @@ func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
 
 	pairedClient := &Client{Client: hostclient.NewClient(server.URL, server.Client()), paired: true}
 	app := newTestApp(pairedClient, 1280, 720)
+	// A kit launcher paired to another host has no Add games, so it keeps
+	// the drives row for its file pickers.
+	app.kitDisplay = true
 
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -265,6 +305,9 @@ func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
 		if strings.HasPrefix(r.ID, "library-") || r.ID == settingsAddGamesID || r.ID == "rescan-folders" {
 			t.Fatalf("paired launcher exposed host row %#v", r)
 		}
+	}
+	if !slices.ContainsFunc(snap.Settings.Rows, func(r SettingsRow) bool { return r.ID == "drives" }) {
+		t.Fatalf("paired kit launcher lost the drives row: %#v", snap.Settings.Rows)
 	}
 
 	app.mu.Lock()
@@ -290,7 +333,9 @@ func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
 	}
 }
 
-func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
+// Saving a folder while a scan runs starts no scan of its own: the host adds
+// the folder to the running one, which the row then follows.
+func TestSettingsFoldersFollowsTheRunningScanAfterASave(t *testing.T) {
 	fh := &fakeFolderHostServer{
 		settings: hostclient.LibrarySettings{
 			AttractIdleSeconds: 60,
@@ -316,8 +361,6 @@ func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
 	app.HandleCommand(CmdSelect, now)
 	waitFoldersHydrated(t, app)
 
-	// While generation 1 is active, accept C64 suggestion. A new scan must NOT be
-	// posted yet (it would only attach to generation 1 instead of scanning C64).
 	addSettingsFolder(t, app, "c64", "/media/fat/games/C64")
 	waitSnapshot(t, app, func(s Snapshot) bool {
 		if s.Settings.Busy {
@@ -331,16 +374,8 @@ func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
 		return false
 	})
 	fh.mu.Lock()
-	startsDuringActive := fh.scanStarts
 	fh.scan = hostclient.LibraryScanStatus{
 		Generation: 1,
-		Running:    false,
-		Roots: []hostclient.LibraryScanRoot{
-			{RootID: "root-spectrum", System: "spectrum", State: "done", Games: 10},
-		},
-	}
-	fh.nextScan = &hostclient.LibraryScanStatus{
-		Generation: 2,
 		Running:    false,
 		Roots: []hostclient.LibraryScanRoot{
 			{RootID: "root-spectrum", System: "spectrum", State: "done", Games: 10},
@@ -348,11 +383,7 @@ func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
 		},
 	}
 	fh.mu.Unlock()
-	if startsDuringActive != 0 {
-		t.Fatalf("scanStarts while gen 1 running = %d, want 0", startsDuringActive)
-	}
 
-	// Next poll sees generation 1 finished and immediately starts generation 2 for C64.
 	now = now.Add(settingsScanPollInterval + 50*time.Millisecond)
 	app.Tick(now)
 	waitSnapshot(t, app, func(s Snapshot) bool {
@@ -364,11 +395,41 @@ func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
 		return false
 	})
 	fh.mu.Lock()
-	startsAfter := fh.scanStarts
+	starts := fh.scanStarts
+	body := strings.Join(fh.patchBodies, "")
 	fh.mu.Unlock()
-	if startsAfter != 1 {
-		t.Fatalf("scanStarts after active gen finished = %d, want 1", startsAfter)
+	if starts != 0 || !strings.Contains(body, `"scan_in_background":true`) {
+		t.Fatalf("scan starts = %d, patches = %s", starts, body)
 	}
+}
+
+func TestSettingsFoldersScansOneFolderDuringAScan(t *testing.T) {
+	library := hostclient.LibraryRoot{ID: "root-c64", System: "c64", Root: "/media/fat/games/C64"}
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{AttractIdleSeconds: 60, PreferredRegions: []string{"usa"}, Libraries: []hostclient.LibraryRoot{library}},
+		scan:     hostclient.LibraryScanStatus{Generation: 1, Running: true},
+	}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+	waitFoldersHydrated(t, app)
+	focusSettingsRow(t, app, folderRowBySystem(t, app, "c64").ID, now)
+	app.HandleCommand(CmdSelect, now)
+	focusSettingsRow(t, app, settingsFolderChoiceID(0, settingsFolderScan), now)
+	if hint := app.Snapshot().Settings.Hint; !strings.Contains(hint, "scan this folder") || strings.Contains(hint, "remove") {
+		t.Fatalf("hint on Scan = %q", hint)
+	}
+	app.HandleCommand(CmdSelect, now)
+	waitSnapshot(t, app, func(Snapshot) bool {
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		return slices.Equal(fh.scanQueries, []string{"root_id=root-c64"})
+	})
 }
 
 func TestSettingsFoldersConsumesScanProducedByPatch(t *testing.T) {
@@ -1005,102 +1066,6 @@ func TestSettingsFoldersAcceptsRestartedHostLowerGeneration(t *testing.T) {
 	})
 }
 
-func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *testing.T) {
-	fh := &fakeFolderHostServer{
-		settings: hostclient.LibrarySettings{
-			AttractIdleSeconds: 60,
-			PreferredRegions:   []string{"usa"},
-			Libraries: []hostclient.LibraryRoot{
-				{ID: "root-spectrum", System: "spectrum", Root: "/media/fat/games/Spectrum"},
-			},
-		},
-		scan: hostclient.LibraryScanStatus{Generation: 1, Running: false},
-	}
-	patchStarted := make(chan struct{})
-	releasePatch := make(chan struct{})
-	scanStarted := make(chan struct{})
-	releaseScan := make(chan struct{})
-	var getsMu sync.Mutex
-	settingsGets := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodGet:
-			getsMu.Lock()
-			settingsGets++
-			getsMu.Unlock()
-		case r.URL.Path == "/api/v1/library/settings" && r.Method == http.MethodPatch:
-			close(patchStarted)
-			<-releasePatch
-			// Unchanged path: fh.scan stays at Generation 1 so client must fall back to POST /scan.
-		case r.URL.Path == "/api/v1/library/scan" && r.Method == http.MethodPost:
-			close(scanStarted)
-			<-releaseScan
-			fh.mu.Lock()
-			fh.scan = hostclient.LibraryScanStatus{
-				Generation: 2,
-				Running:    false,
-				Roots: []hostclient.LibraryScanRoot{
-					{RootID: "root-spectrum", System: "spectrum", State: "done", Checked: 23, Games: 23},
-				},
-			}
-			fh.mu.Unlock()
-		}
-		fh.handler().ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-
-	dir := t.TempDir()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
-	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
-	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRoom(defaultHomeID)
-	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
-	app.SetFirstRun(true)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-
-	walkSetupToFolders(t, app)
-	waitFor(t, app, "Folders loaded", func(s Snapshot) bool {
-		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "WHERE ARE YOUR GAMES?")
-	})
-	// The games step's rows open Settings › Games folders (games_folders).
-	app.mu.Lock()
-	app.runLauncherActionLocked("games_folders")
-	app.mu.Unlock()
-	waitSnapshot(t, app, func(s Snapshot) bool {
-		return s.Settings.Open && s.Settings.Title == "Games folders" && !s.Settings.Loading
-	})
-
-	waitFoldersHydrated(t, app)
-	saveSettingsFolders(t, app)
-	<-patchStarted
-
-	// Closing Settings during PATCH must defer room resume through the fallback POST /scan.
-	getsMu.Lock()
-	getsBeforeBack := settingsGets
-	getsMu.Unlock()
-	app.HandleCommand(CmdBack, time.Now())
-	close(releasePatch)
-	<-scanStarted
-
-	for i := 0; i < 5; i++ {
-		app.Tick(time.Now())
-		time.Sleep(5 * time.Millisecond)
-	}
-	getsMu.Lock()
-	getsWhileScanning := settingsGets
-	getsMu.Unlock()
-	if getsWhileScanning != getsBeforeBack {
-		t.Fatalf("setup-folders resumed before fallback scan POST completed: %d -> %d", getsBeforeBack, getsWhileScanning)
-	}
-
-	close(releaseScan)
-	waitFor(t, app, "setup-folders shows fallback scan results", func(s Snapshot) bool {
-		return !s.Settings.Open && s.Room.Open && s.Room.ID == "example.setup-folders" &&
-			roomTextHas(s, "23 games")
-	})
-}
-
 func TestSettingsFoldersClearFamilyRefreshesScanStatus(t *testing.T) {
 	fh := &fakeFolderHostServer{
 		settings: hostclient.LibrarySettings{
@@ -1388,15 +1353,6 @@ func replaceSettingsFolder(t *testing.T, app *App, system, root string) {
 	app.saveSettingsLibrariesLocked()
 }
 
-// saveSettingsFolders saves the folders as they are.
-func saveSettingsFolders(t *testing.T, app *App) {
-	t.Helper()
-	app.mu.Lock()
-	defer app.mu.Unlock()
-	app.settingsLibrariesDirty = true
-	app.saveSettingsLibrariesLocked()
-}
-
 // folderRowIs reports that r is the Settings row of a folder for system.
 func folderRowIs(app *App, r SettingsRow, system string) bool {
 	index, ok := parseSettingsLibraryRowID(r.ID)
@@ -1452,6 +1408,9 @@ func TestSettingsAddGamesOpensTheGamesScreenAndComesBack(t *testing.T) {
 	// A kit's own screen, restarted after setup: Settings › Storage hasn't
 	// fetched the games page yet, so Add games must.
 	app.SetKitDisplay("fes-kit-test")
+	// The screen names the games page by the kit's wired address, so the test
+	// brings its own and not the one of the machine it runs on.
+	app.kitWiredStatusFn = func() string { return "Connected · 192.168.1.50" }
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRoom(defaultHomeID)
@@ -1469,11 +1428,28 @@ func TestSettingsAddGamesOpensTheGamesScreenAndComesBack(t *testing.T) {
 		app.HandleCommand(CmdSelect, now)
 		focusSettingsRow(t, app, settingsAddGamesID, now)
 		app.HandleCommand(CmdSelect, now)
-		shot := waitFor(t, app, "games screen", func(s Snapshot) bool {
-			return !s.Settings.Open && s.Room.ID == gamesPlacesRoomID && roomTextHas(s, "WHERE ARE YOUR GAMES?") &&
-				roomTextHas(s, "Done") && !roomTextHas(s, "Skip for now") && !roomTextHas(s, "CONTROLS") && !roomTextHas(s, "SETUP") &&
-				roomTextHas(s, "See what FES found") && roomTextHas(s, "042517")
-		})
+		var shot Snapshot
+		deadline := time.Now().Add(testwait.Timeout)
+		for {
+			app.Tick(time.Now())
+			shot = app.Snapshot()
+			if !shot.Settings.Open && shot.Room.ID == gamesPlacesRoomID && roomTextHas(shot, "WHERE ARE YOUR GAMES?") &&
+				roomTextHas(shot, "Done") && !roomTextHas(shot, "Skip for now") && !roomTextHas(shot, "CONTROLS") && !roomTextHas(shot, "SETUP") &&
+				roomTextHas(shot, "See what FES found") && roomTextHas(shot, "042517") {
+				break
+			}
+			if time.Now().After(deadline) {
+				focused := ""
+				if i := shot.Settings.Index; i >= 0 && i < len(shot.Settings.Rows) {
+					focused = shot.Settings.Rows[i].ID
+				}
+				// Say which part failed: the screen never opened, or it
+				// opened without the games page's address and PIN.
+				t.Fatalf("games screen: room=%q open=%v error=%q settings open=%v title=%q focused=%q status=%q settings status=%q pin shown=%v",
+					shot.Room.ID, shot.Room.Open, shot.Room.Err, shot.Settings.Open, shot.Settings.Title, focused, shot.Status, shot.Settings.Status, roomTextHas(shot, "042517"))
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 		saveSettingsShot(t, shot, "settings-add-games")
 	}
 	backInSettings := func(why string) {
@@ -1527,4 +1503,138 @@ func saveSettingsShot(t *testing.T, s Snapshot, name string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A on a games folder shows its choices under it; Change folder opens the
+// games screen to pick a new place for that folder, and comes back.
+func TestSettingsGamesFolderChoicesChangeTheFolder(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "root-nes", System: "nes", Root: "/media/fat/games/NES"},
+				{ID: "root-psx", System: "psx", Root: "/media/fat/games/psx"},
+			},
+			Systems: []hostclient.LibrarySystem{{ID: "nes", Label: "NES"}, {ID: "psx", Label: "PlayStation"}},
+		},
+		scan: hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{
+			{RootID: "root-nes", System: "nes", State: "done", Games: 2},
+			{RootID: "root-psx", System: "psx", State: "done", Games: 4},
+		}},
+	}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app.SetKitDisplay("fes-kit-test")
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRoom(defaultHomeID)
+	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.ID == defaultHomeID })
+
+	now := time.Now()
+	app.HandleCommand(CmdSettings, now)
+	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
+	focusSettingsRow(t, app, settingsSectionRowPrefix+settingsSectionFolders, now)
+	app.HandleCommand(CmdSelect, now)
+	focusSettingsRow(t, app, "library-1", now)
+	// Left/Right on the folder itself no longer changes its system.
+	app.HandleCommand(CmdRight, now)
+	if row := settingsRowByID(t, app, "library-1"); row.Label != "PlayStation" {
+		t.Fatalf("row = %+v", row)
+	}
+	saveSettingsShot(t, app.Snapshot(), "games-folder-row")
+	app.HandleCommand(CmdSelect, now)
+	for _, id := range []string{"library-1-change", "library-1-system", "library-1-remove"} {
+		settingsRowByID(t, app, id)
+	}
+	if got := app.Snapshot().Settings.Rows[app.Snapshot().Settings.Index].ID; got != "library-1-change" {
+		t.Fatalf("focus = %s", got)
+	}
+	if row := settingsRowByID(t, app, "library-1-system"); row.Value != "‹ PlayStation ›" {
+		t.Fatalf("system row = %+v", row)
+	}
+	saveSettingsShot(t, app.Snapshot(), "games-folder-choices")
+
+	app.HandleCommand(CmdSelect, now) // Change folder
+	shot := waitFor(t, app, "games screen", func(s Snapshot) bool {
+		return !s.Settings.Open && s.Room.ID == gamesPlacesRoomID && roomTextHas(s, "A NEW FOLDER FOR") && roomTextHas(s, "THIS FES'S CARD")
+	})
+	saveSettingsShot(t, shot, "games-folder-change")
+	app.HandleCommand(CmdBack, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && s.Settings.Title == "Games folders" && s.Room.ID == defaultHomeID && !s.Settings.Loading &&
+			s.Settings.Index >= 0 && s.Settings.Index < len(s.Settings.Rows) && s.Settings.Rows[s.Settings.Index].ID == "library-1"
+	})
+	if st := app.shownSetupStatus(); st.ReplaceID != "" {
+		t.Fatalf("still changing a folder after leaving: %+v", st)
+	}
+}
+
+// Settings opened over the games screen itself (setup's Found screen has a
+// Change folder button that opens it) still changes a folder: the games
+// screen opens again on top for the new place, and leaving it comes back.
+func TestSettingsOverTheGamesScreenChangesAFolder(t *testing.T) {
+	fh := &fakeFolderHostServer{
+		settings: hostclient.LibrarySettings{
+			AttractIdleSeconds: 60,
+			PreferredRegions:   []string{"usa"},
+			Libraries: []hostclient.LibraryRoot{
+				{ID: "root-nes", System: "nes", Root: "/media/fat/games/NES"},
+				{ID: "root-psx", System: "psx", Root: "/media/fat/games/psx"},
+			},
+			Systems: []hostclient.LibrarySystem{{ID: "nes", Label: "NES"}, {ID: "psx", Label: "PlayStation"}},
+		},
+		scan: hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{
+			{RootID: "root-nes", System: "nes", State: "done", Games: 2},
+			{RootID: "root-psx", System: "psx", State: "done", Games: 4},
+		}},
+	}
+	server := httptest.NewServer(fh.handler())
+	t.Cleanup(server.Close)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app.SetKitDisplay("fes-kit-test")
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRoom(defaultHomeID)
+	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+	waitFor(t, app, "Home", func(s Snapshot) bool { return s.Room.ID == defaultHomeID })
+
+	now := time.Now()
+	app.mu.Lock()
+	app.openGamesPlacesLocked()
+	app.mu.Unlock()
+	waitFor(t, app, "games screen", func(s Snapshot) bool { return s.Room.ID == gamesPlacesRoomID && !roomTextHas(s, "A NEW FOLDER FOR") })
+	app.mu.Lock()
+	app.gamesPlacesFromSettings = false // as when setup opened it
+	app.openRoomGamesFoldersLocked("psx")
+	app.mu.Unlock()
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && s.Settings.Title == "Games folders" && !s.Settings.Loading &&
+			s.Settings.Index >= 0 && s.Settings.Index < len(s.Settings.Rows) && s.Settings.Rows[s.Settings.Index].ID == "library-1"
+	})
+	app.HandleCommand(CmdSelect, now)
+	if s := app.Snapshot(); s.Settings.Rows[s.Settings.Index].ID != "library-1-change" {
+		t.Fatalf("focus = %s", s.Settings.Rows[s.Settings.Index].ID)
+	}
+	app.HandleCommand(CmdSelect, now) // Change folder
+	waitFor(t, app, "games screen for the new folder", func(s Snapshot) bool {
+		return !s.Settings.Open && s.Room.ID == gamesPlacesRoomID && roomTextHas(s, "A NEW FOLDER FOR")
+	})
+	app.HandleCommand(CmdBack, now)
+	waitSnapshot(t, app, func(s Snapshot) bool {
+		return s.Settings.Open && s.Settings.Title == "Games folders" && s.Room.ID == gamesPlacesRoomID && !s.Settings.Loading
+	})
+	if st := app.shownSetupStatus(); st.ReplaceID != "" {
+		t.Fatalf("still changing a folder after leaving: %+v", st)
+	}
+	leaveSettings(t, app, now)
+	waitFor(t, app, "the games screen it started on", func(s Snapshot) bool {
+		return !s.Settings.Open && s.Room.ID == gamesPlacesRoomID && !roomTextHas(s, "A NEW FOLDER FOR")
+	})
 }

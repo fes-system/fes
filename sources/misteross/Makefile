@@ -61,8 +61,6 @@ help:
 		"  toolchain-fes-pcxt  Provision the PC/XT diagnostic toolchain (PCXT_GPU_ROUTER=HIP or CUDA)" \
 		"  toolchain-fes-menu  Provision the FES menu toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-pong  Provision the FES Pong toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
-		"  toolchain-fes-coleco  Build the Coleco v2 SGM toolchain" \
-		"  toolchain-fes-c64  Provision the FES C64 HIP toolchain (per-core lock)" \
 		"  toolchain-fes-pc386  Provision the pc386 toolchain (per-core lock, GPU_ROUTER=HIP|CUDA)" \
 		"  toolchain-fes-i386  Provision the i386 lock's shared slot, OFF lane, whose Verilator the i386 sims use (needs CACHE_ROOT)" \
 		"  doctor     Report host, toolchain, optional Quartus, and hardware readiness" \
@@ -71,8 +69,6 @@ help:
 		"  sim-pong   Test the standalone Pong game logic (no board wrapper)" \
 		"  sim-fes-application  Test shared application endpoints and I2S audio" \
 		"  sim-fes-video-parts  Test direct and scanline video parts through the physical socket" \
-		"  build-fes-coleco-video  Seal the separate Coleco video development shell" \
-		"  build-fes-video-part  Build VIDEO_VARIANT=direct|scanlines against VIDEO_SHELL and VIDEO_PACKAGE" \
 		"  sim-fes-ramtest  Test the RAM tester against SDRAM and HPS DDR models, holds and identity" \
 		"  sim-fes-sdram    Check the shared SDRAM controller at every board rate (-smoke: short set)" \
 		"  build-fes-ramtest-100  Seal the OSS 100 MHz SDRAM and HPS DDR tester (GPU_ROUTER=HIP|CUDA, default HIP)" \
@@ -82,22 +78,14 @@ help:
 		"  build-fes-splash  Produce splash RBF + native-inputs provenance (OSS, not a play package)" \
 		"  sim-fes-pong  Test the FES GP mailbox and fixed 720p Pong shell" \
 		"  sim-fes-machine-model  Check a core refuses a model or memory size it does not have" \
-		"  c64-openrom  Assemble FES Open C64 into build/c64-openrom/c64-firmware.bin (36864 bytes)" \
-		"  sim-fes-c64-openrom[-ntsc]  Boot the free C64 firmware and run BASIC and a D64 through the native 1541" \
-		"  sim-fes-coleco  Test the FES application ColecoVision slice and native controller ports" \
-		"  sim-fes-native-video  Test native frame capture, Direct/Scanlines and clock crossing" \
 		"  sim-fes-display-plane  Test the shared session-display blend, latency, raster lock and fault return" \
-		"  sim-fes-native-socket  Test both native parts through their physical socket wrapper" \
-		"  build-fes-coleco-native-video  Seal the native-pixel shell requiring a linked video part" \
-		"  sim-fes-coleco-native  Test actual registered Coleco VDP native pixels and inline board path" \
-		"  sim-fes-coleco-session  Test the Coleco mailbox, native part raster and live DDR session display" \
-		"  synth-fes-native-video  Diagnostic locked synthesis, requires CACHE_ROOT; no route/seal" \
 		"  sim-fes-6502  Check shared NMOS arithmetic and undocumented bus cycles" \
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
 		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
 		"  sim-fes-arm     Test the shared ARM and Thumb processor" \
 		"  sim-fes-m68020  Test the shared 68EC020 and 68EC030" \
 		"  sim-fes-m68882  Test the shared 68882 on the shared 68030" \
+		"  sim-fes-fast68k Test the shared fast 680x0" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 client proof on the reference computer (native client only)" \
@@ -105,25 +93,8 @@ help:
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-m68070  Test the original SCC68070 CPU and its on-chip units" \
-		"  sim-fes-cdi     Test the CD-i processor and system controller" \
-		"  sim-fes-tms9918-timing  Check the shared ~60 Hz NTSC raster enable across Coleco clock rates" \
-		"  sim-fes-coleco-oss  Test the OSS-conditional ColecoVision RAM and shell paths" \
-		"  sim-fes-coleco-sgm-integrated  Test the v2 SGM module and shell RAM through CPU/socket cycles" \
-		"  sim-fes-coleco-unit[-oss]  Run focused Coleco unit/CPU simulations" \
-		"  sim-fes-coleco-board-CASE[-oss]  Run one board case: graphics stream interactive controllers vdp-io sprites" \
-		"  sim-fes-coleco-quartus  Test RAM/media with supplied Quartus 17 models and Icarus" \
-		"  coleco-diagnostic  Generate the open Coleco Graphics I cartridge and reference image" \
-		"  coleco-sprite-diagnostic  Generate the open Coleco Graphics II sprite cartridge and reference image" \
-		"  build-fes-coleco-quartus  Quartus oracle (quartus.lock) package for FES ColecoVision" \
-		"  build-fes-coleco  Seal FES ColecoVision v2 socket with HIP (CACHE_ROOT=)" \
 		"  build-fes-pong  Seal FES Pong (CACHE_ROOT= for shared cache, GPU_ROUTER=HIP|CUDA, default HIP)" \
 		"  sim-fes-computer-mailbox  Replay the fes.computer golden exchanges against the shared endpoint" \
-		"  c64-diagnostic  Generate the open C64 firmware, font and synthetic D64" \
-		"  sim-fes-c64-session  Check actual C64 VIC raster and the shared DDR session plane" \
-		"  sim-fes-c64  Boot the open C64 diagnostic: cartridges, keyboard, joystick and D64" \
-		"  sim-fes-c64-joyports  Check that each C64 joystick port reads only its own gamepad player" \
-		"  sim-fes-c64-sid  Check digital SID state and MOS6581/MOS8580 audio" \
-		"  sim-fes-c64-ba-timing  Check CPU retirement at VIC BA phase boundaries" \
 		"  sim-fes-pcxt  Test the PC/XT ISA fabric, waits, IRQ and DMA transactions" \
 		"  sim-fes-pcxt-machine  Test the XT machine, including speaker output and recovery" \
 		"  sim-fes-pcxt-fdc  Test the XT floppy adapter over ISA/DMA" \
@@ -164,14 +135,13 @@ help:
 		"  sim-fes-pc386-vbe  Check pc386 DISPI VBE register limits and display output against Bochs" \
 		"  synth-fes-pc386  Synthesize and pack the pc386 machine without the CPU (needs CACHE_ROOT)" \
 		"  build-fes-pcxt-dos  Quartus PC/XT DOS package (QUARTUS_ROOTDIR and pinned Yosys)" \
-		"  build-fes-c64  Seal the Commodore 64 package (CACHE_ROOT=)" \
 		"  oss        Build an experiment with the open-source FPGA lane" \
 		"  export-core-package  Seal a format-2 package directory and .fcore archive" \
 		"  program    Explicit JTAG SRAM maintenance diagnostic" \
 		"  clean      Remove generated output for an experiment" \
 		"" \
 		"Variables: EXP=010_blinky BUILD=oss PYTHON=python3" \
-		"  CACHE_ROOT= optional shared toolchain cache root for build-fes-pong/coleco" \
+		"  CACHE_ROOT= optional shared toolchain cache root for build-fes-pong" \
 		"  PACKAGE_MANIFEST/PACKAGE_RBF required for export-core-package; PACKAGE_OUTPUT defaults to build/packages" \
 		"  PROGRAM_TRANSPORT=jtag; normal package loads use FogCast" \
 		"  PROGRAM_EXPECTED_BOARD is required for every non-dry action (de10nano)" \
@@ -206,13 +176,13 @@ FES_SHARED_MAKE_ENV = $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),MAKEFL
 # ROM generation) can write output; the recipe guard above also covers an
 # indirect invocation through a future aggregate target.
 ifneq ($(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),)
-_SHARED_LEGACY_SIM_GOALS := $(filter sim sim-pong sim-fes-pong sim-fes-zx81 sim-fes-zx81-smoke sim-fes-zx81-session sim-fes-display-plane sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save sim-fes-zx81-diagnostic sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-zx81-variants sim-fes-zx81-openrom sim-fes-zx80-openrom sim-fes-coleco sim-fes-coleco-% sim-fes-tms9918-timing sim-fes-splash sim-fes-ramtest sim-fes-computer-mailbox sim-fes-c64 sim-fes-c64-% sim-fes-6502 sim-fes-6502-functional sim-fes-6502-vectors sim-fes-z80 sim-fes-z80-timing sim-fes-spectrum sim-fes-spectrum-% sim-fes-atari-st sim-fes-atari-st-%,$(MAKECMDGOALS))
+_SHARED_LEGACY_SIM_GOALS := $(filter sim sim-pong sim-fes-pong sim-fes-zx81 sim-fes-zx81-smoke sim-fes-zx81-session sim-fes-display-plane sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-save sim-fes-zx81-diagnostic sim-fes-zx81-bus sim-fes-zx81-expansion sim-fes-zx81-variants sim-fes-zx81-openrom sim-fes-zx80-openrom sim-fes-splash sim-fes-ramtest sim-fes-computer-mailbox sim-fes-c64 sim-fes-c64-% sim-fes-6502 sim-fes-6502-functional sim-fes-6502-vectors sim-fes-z80 sim-fes-spectrum sim-fes-spectrum-% sim-fes-atari-st sim-fes-atari-st-%,$(MAKECMDGOALS))
 ifneq ($(strip $(_SHARED_LEGACY_SIM_GOALS)),)
 $(error misteross: shared toolchain cache is unsupported for Make simulation targets; unset FES_TOOLCHAIN_CACHE_ROOT for the local simulation lane)
 endif
 endif
 
-.PHONY: toolchain toolchain-fes toolchain-fes-menu toolchain-fes-pong toolchain-fes-coleco toolchain-fes-c64 toolchain-fes-pc386 toolchain-fes-i386 toolchain-fes-ramtest toolchain-prune toolchain-check doctor doctor-strict sim sim-pong sim-fes-pong sim-fes-coleco sim-fes-coleco-oss sim-fes-tms9918-timing sim-fes-c64 c64-diagnostic sim-fes-splash build-fes-splash build-fes-coleco-quartus build-fes-coleco build-fes-pong build-fes-c64 oss export-core-package program clean
+.PHONY: toolchain toolchain-fes toolchain-fes-menu toolchain-fes-pong toolchain-fes-pc386 toolchain-fes-i386 toolchain-fes-ramtest toolchain-prune toolchain-check doctor doctor-strict sim sim-pong sim-fes-pong sim-fes-splash build-fes-splash build-fes-pong oss export-core-package program clean
 
 sim-pong:
 	$(require_local_sim)
@@ -246,6 +216,11 @@ sim-fes-m68882:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/m68882 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68882"
 
+.PHONY: sim-fes-fast68k
+sim-fes-fast68k:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/fast68k test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-fast68k"
+
 .PHONY: sim-fes-sdram sim-fes-sdram-smoke
 sim-fes-sdram:
 	$(require_local_sim)
@@ -264,20 +239,10 @@ sim-fes-de25-clktest:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/clktest/sim.py
 
-.PHONY: sim-fes-de25-cdi
-sim-fes-de25-cdi:
-	$(require_local_sim)
-	$(PYTHON) boards/de25nano/cdi/sim.py
-
 .PHONY: sim-fes-m68070
 sim-fes-m68070:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_m68070.py --verilator "$(VERILATOR)"
-
-.PHONY: sim-fes-cdi
-sim-fes-cdi:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_cdi.py --verilator "$(VERILATOR)"
 
 sim-fes-clock:
 	$(require_local_sim)
@@ -314,7 +279,7 @@ sim-fes-de25-combined sim-fes-de25-combined-full:
 	$(PYTHON) boards/de25nano/reference-computer/proof.py --jobs 4 \
 		$(if $(filter %-full,$@),,--native-only) --verilator "$(VERILATOR)" --output build/sim/$@
 
-.PHONY: sim-fes-video-parts build-fes-coleco-video build-fes-video-part
+.PHONY: sim-fes-video-parts
 sim-fes-video-parts:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_video_parts.py --verilator "$(VERILATOR)"
@@ -324,40 +289,7 @@ sim-fes-display-plane:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_display_plane.py --verilator "$(VERILATOR)"
 
-.PHONY: sim-fes-native-video
-sim-fes-native-video:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_native_video.py --verilator "$(VERILATOR)"
-
-.PHONY: sim-fes-coleco-native synth-fes-native-video
-sim-fes-coleco-native:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_coleco_native.py --verilator "$(VERILATOR)"
-
-.PHONY: sim-fes-coleco-session
-sim-fes-coleco-session:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_coleco_session.py --verilator "$(VERILATOR)"
-
-synth-fes-native-video:
-	@test -n "$(CACHE_ROOT)" || { echo 'Set CACHE_ROOT to the authenticated compiler cache'; exit 1; }
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/synth_fes_native_video.py --cache-root "$(CACHE_ROOT)"
-
-build-fes-coleco-video:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_coleco_socket_v2.py --root "$(CURDIR)" --video-socket$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-.PHONY: build-fes-coleco-native-video sim-fes-native-socket
-build-fes-coleco-native-video:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_coleco_socket_v2.py --root "$(CURDIR)" --native-video-socket$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-sim-fes-native-socket:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_native_socket.py --verilator "$(VERILATOR)"
-
 VIDEO_VARIANT ?= direct
-build-fes-video-part:
-	@test -n "$(VIDEO_SHELL)" -a -n "$(VIDEO_PACKAGE)" || { echo 'Set VIDEO_SHELL and VIDEO_PACKAGE to the exact frozen producer output and sealed package'; exit 1; }
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_video_part.py --root "$(CURDIR)" --shell "$(VIDEO_SHELL)" --package "$(VIDEO_PACKAGE)" --variant "$(VIDEO_VARIANT)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
 sim-fes-splash:
 	$(require_local_sim)
@@ -400,83 +332,6 @@ sim-fes-machine-model:
 		cores/fes-common/sim/machine_model_tb.sv
 	@build/sim/fes-machine-model/Vmachine_model_tb
 
-.PHONY: coleco-diagnostic coleco-sprite-diagnostic
-.PHONY: sim-fes-coleco-quartus
-sim-fes-coleco-quartus:
-	$(require_local_sim)
-	$(PYTHON) scripts/sim_fes_coleco_quartus.py
-
-coleco-diagnostic:
-	$(PYTHON) cores/fes-coleco/diagnostic/generate.py \
-		--output build/diagnostics/fes-coleco/graphics-i.rom \
-		--preview build/diagnostics/fes-coleco/graphics-i.ppm
-	$(PYTHON) cores/fes-coleco/diagnostic/generate.py --pad-to 16384 \
-		--output build/diagnostics/fes-coleco/graphics-i-16k.rom
-	$(PYTHON) cores/fes-coleco/diagnostic/generate.py --interactive \
-		--output build/diagnostics/fes-coleco/input.rom \
-		--preview build/diagnostics/fes-coleco/input.ppm
-	$(PYTHON) cores/fes-coleco/diagnostic/generate.py --interactive --pad-to 16384 \
-		--output build/diagnostics/fes-coleco/input-16k.rom
-	$(PYTHON) cores/fes-coleco/diagnostic/generate.py --controllers \
-		--output build/diagnostics/fes-coleco/controller.rom \
-		--preview build/diagnostics/fes-coleco/controller.ppm
-	$(PYTHON) cores/fes-coleco/diagnostic/generate.py --controllers --pad-to 16384 \
-		--output build/diagnostics/fes-coleco/controller-16k.rom
-
-.PHONY: coleco-vdp-diagnostic sim-fes-coleco-vdp-io sim-fes-coleco-vdp-io-oss sim-fes-coleco-graphics sim-fes-coleco-graphics-oss
-sim-fes-coleco-graphics sim-fes-coleco-graphics-oss:
-	$(require_local_sim)
-	@mkdir -p build/sim/$@
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_vdp -Wall \
-		$(if $(filter %-oss,$@),-DFES_COLECO_OSS=1,) \
-		-Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-UNUSEDPARAM \
-		--Mdir "$(CURDIR)/build/sim/$@" \
-		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
-		cores/fes-common/rtl/coleco_video_dpram.v \
-		"$(CURDIR)/cores/fes-coleco/sim/graphics_tb.cpp"
-	@build/sim/$@/Vcoleco_vdp
-
-.PHONY: sim-fes-tms9918-timing
-sim-fes-tms9918-timing:
-	$(require_local_sim)
-	@mkdir -p build/sim/$@
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module raster_ce_tb -Wall \
-		--Mdir "$(CURDIR)/build/sim/$@" \
-		cores/fes-common/rtl/coleco_vdp.sv cores/fes-coleco/sim/raster_ce_tb.sv \
-		"$(CURDIR)/cores/fes-coleco/sim/raster_ce_tb.cpp"
-	@build/sim/$@/Vraster_ce_tb
-
-coleco-sprite-diagnostic:
-	$(PYTHON) cores/fes-coleco/diagnostic/sprite_io.py \
-		--output build/diagnostics/fes-coleco/sprites.rom \
-		--preview build/diagnostics/fes-coleco/sprites.ppm
-	$(PYTHON) cores/fes-coleco/diagnostic/sprite_io.py --pad-to 16384 \
-		--output build/diagnostics/fes-coleco/sprites-16k.rom
-
-coleco-vdp-diagnostic: coleco-sprite-diagnostic
-	$(PYTHON) cores/fes-coleco/diagnostic/vdp_io.py --output build/diagnostics/fes-coleco/vdp-io.rom \
-		--preview build/diagnostics/fes-coleco/vdp-io.ppm
-	$(PYTHON) cores/fes-coleco/diagnostic/vdp_io.py --pad-to 16384 --output build/diagnostics/fes-coleco/vdp-io-16k.rom
-
-sim-fes-coleco-vdp-io sim-fes-coleco-vdp-io-oss: coleco-vdp-diagnostic
-	$(require_local_sim)
-	@mkdir -p build/sim/$@
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_machine -Wall \
-		$(if $(filter %-oss,$@),-DFES_COLECO_OSS=1 -CFLAGS "-DFES_COLECO_OSS=1") \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/$@" \
-		cores/fes-common/rtl/fes_sn76489.sv cores/fes-common/rtl/fes_audio_i2s.v cores/fes-common/rtl/fes_audio_output.v \
-		cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-coleco/sim/vdp_machine_tb.cpp"
-	@build/sim/$@/Vcoleco_machine build/diagnostics/fes-coleco/vdp-io.rom \
-		build/diagnostics/fes-coleco/vdp-io-16k.rom
-
 # The coherent output check of the shared audio output.
 .PHONY: sim-fes-audio-output
 sim-fes-audio-output:
@@ -485,374 +340,8 @@ sim-fes-audio-output:
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_audio_output -Wall \
 		--Mdir "$(CURDIR)/build/sim/fes-audio-output" \
 		cores/fes-common/rtl/fes_audio_output.v cores/fes-common/rtl/fes_audio_i2s.v \
-		"$(CURDIR)/cores/fes-coleco/sim/audio_output_tb.cpp"
+		"$(CURDIR)/cores/fes-common/sim/audio_output_tb.cpp"
 	@build/sim/fes-audio-output/Vfes_audio_output
-
-# Each board case is a separate CI shard. The shared output prerequisite runs
-# before the Coleco PSG check.
-.PHONY: sim-fes-coleco-audio
-sim-fes-coleco-audio: sim-fes-audio-output
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-psg
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_sn76489 -Wall \
-		--Mdir "$(CURDIR)/build/sim/fes-psg" cores/fes-common/rtl/fes_sn76489.sv \
-		"$(CURDIR)/cores/fes-coleco/sim/psg_tb.cpp"
-	@build/sim/fes-psg/Vfes_sn76489
-
-# Each board case is a separate CI shard. The shared build prerequisite runs
-# once per lane in a Make invocation; diagnostics finish before their readers.
-COLECO_BOARD_CASES := graphics stream interactive controllers vdp-io sprites
-COLECO_BOARD_TARGETS := $(addprefix sim-fes-coleco-board-,$(COLECO_BOARD_CASES))
-.PHONY: sim-fes-coleco-unit sim-fes-coleco-unit-oss sim-fes-coleco-board-build sim-fes-coleco-board-build-oss $(COLECO_BOARD_TARGETS) $(addsuffix -oss,$(COLECO_BOARD_TARGETS))
-sim-fes-coleco: sim-fes-coleco-unit $(COLECO_BOARD_TARGETS) sim-fes-coleco-oss
-sim-fes-coleco-oss: sim-fes-coleco-unit-oss $(addsuffix -oss,$(COLECO_BOARD_TARGETS)) sim-fes-coleco-expansion sim-fes-coleco-diagnostic sim-fes-coleco-sgm-socket sim-fes-coleco-sgm-shell-ram sim-fes-coleco-sgm-ay sim-fes-coleco-sgm-module sim-fes-coleco-sgm-audio sim-fes-coleco-sgm-probe
-
-.PHONY: sim-fes-coleco-sgm-socket
-sim-fes-coleco-megacart:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-megacart
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_megacart_rom -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-DECLFILENAME -Wno-WIDTHEXPAND \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-megacart" \
-		cores/fes-coleco/rtl/coleco_megacart_rom.v \
-		"$(CURDIR)/cores/fes-coleco/sim/megacart_tb.cpp"
-	@build/sim/fes-coleco-megacart/Vcoleco_megacart_rom
-	@$(MAKE) sim-fes-coleco-megacart-machine
-
-.PHONY: sim-fes-coleco-megacart
-
-.PHONY: sim-fes-coleco-megacart-machine
-sim-fes-coleco-megacart-machine:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-megacart-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sgm_shell_machine -Wall \
-		-DFES_COLECO_OSS=1 -DFES_COLECO_EXPANSION_V2_DEV=1 \
-		-DFES_COLECO_MEGACART_LINK=1 -DSGM_INTEGRATED=1 \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-megacart-machine" \
-		cores/fes-coleco/sim/sgm_shell_machine.sv \
-		cores/fes-coleco/rtl/coleco_expansion_socket_v2.v \
-		cores/fes-coleco/rtl/coleco_expansion_ram.v \
-		cores/fes-coleco/rtl/coleco_audio_mix.v \
-		cores/fes-coleco/expansions/sgm.v \
-		cores/fes-coleco/expansions/sgm_control.v \
-		cores/fes-coleco/expansions/sgm_ay.v \
-		cores/fes-coleco/rtl/coleco_megacart_rom.v \
-		cores/fes-common/rtl/fes_sn76489.sv cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
-		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
-		cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-coleco/sim/megacart_machine_tb.cpp"
-	@build/sim/fes-coleco-megacart-machine/Vsgm_shell_machine
-
-sim-fes-coleco-sgm-socket:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-sgm-socket
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_expansion_socket_v2 -Wall \
-		-Wno-UNUSEDSIGNAL -Icores/fes-coleco/rtl \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-sgm-socket" \
-		cores/fes-coleco/rtl/coleco_expansion_socket_v2.v \
-		"$(CURDIR)/cores/fes-coleco/sim/sgm_socket_tb.cpp"
-	@build/sim/fes-coleco-sgm-socket/Vcoleco_expansion_socket_v2
-
-.PHONY: sim-fes-coleco-sgm-shell-ram
-sim-fes-coleco-sgm-shell-ram:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-sgm-shell-ram
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sgm_shell_machine -Wall \
-		-DFES_COLECO_OSS=1 -DFES_COLECO_EXPANSION_V2_DEV=1 \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-sgm-shell-ram" \
-		cores/fes-coleco/sim/sgm_shell_machine.sv \
-		cores/fes-coleco/rtl/coleco_expansion_socket_v2.v \
-		cores/fes-coleco/rtl/coleco_expansion_ram.v \
-		cores/fes-coleco/rtl/coleco_audio_mix.v \
-		cores/fes-common/rtl/fes_sn76489.sv cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
-		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
-		cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-coleco/sim/sgm_shell_ram_tb.cpp"
-	@build/sim/fes-coleco-sgm-shell-ram/Vsgm_shell_machine
-
-.PHONY: sim-fes-coleco-sgm-ay
-sim-fes-coleco-sgm-ay:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-sgm-ay
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sgm_ay -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-DECLFILENAME -Wno-WIDTHTRUNC \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-sgm-ay" \
-		cores/fes-coleco/expansions/sgm_ay.v \
-		"$(CURDIR)/cores/fes-coleco/sim/sgm_ay_tb.cpp"
-	@build/sim/fes-coleco-sgm-ay/Vsgm_ay
-
-.PHONY: sim-fes-coleco-sgm-module sim-fes-coleco-sgm-audio
-sim-fes-coleco-sgm-module:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-sgm-module
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module cart -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-DECLFILENAME -Wno-WIDTHTRUNC \
-		-Icores/fes-coleco/rtl --Mdir "$(CURDIR)/build/sim/fes-coleco-sgm-module" \
-		cores/fes-coleco/expansions/sgm.v cores/fes-coleco/expansions/sgm_control.v \
-		cores/fes-coleco/expansions/sgm_ay.v \
-		"$(CURDIR)/cores/fes-coleco/sim/sgm_module_tb.cpp"
-	@build/sim/fes-coleco-sgm-module/Vcart
-
-sim-fes-coleco-sgm-audio:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-sgm-audio
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sgm_audio_path -Wall \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-sgm-audio" \
-		cores/fes-coleco/sim/sgm_audio_path.sv \
-		cores/fes-coleco/rtl/coleco_audio_mix.v \
-		cores/fes-common/rtl/fes_audio_output.v cores/fes-common/rtl/fes_audio_i2s.v \
-		"$(CURDIR)/cores/fes-coleco/sim/sgm_audio_tb.cpp"
-	@build/sim/fes-coleco-sgm-audio/Vsgm_audio_path
-
-$(COLECO_BOARD_TARGETS): sim-fes-coleco-board-build
-$(addsuffix -oss,$(COLECO_BOARD_TARGETS)): sim-fes-coleco-board-build-oss
-
-sim-fes-coleco-unit: sim-fes-z80-timing sim-fes-tms9918-timing sim-fes-coleco-audio sim-fes-coleco-graphics sim-fes-coleco-stream sim-fes-coleco-vdp-io
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-gp
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_computer_gp -Wall \
-		-Wno-PINCONNECTEMPTY \
-		-Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-gp" \
-		cores/fes-common/rtl/fes_computer_gp.v cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-coleco/sim/gp_tb.cpp"
-	@build/sim/fes-coleco-gp/Vfes_computer_gp
-	@mkdir -p build/sim/fes-coleco-vdp
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_vdp -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-UNUSEDPARAM \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-vdp" \
-		cores/fes-common/rtl/coleco_vdp.sv \
-		"$(CURDIR)/cores/fes-coleco/sim/vdp_tb.cpp"
-	@build/sim/fes-coleco-vdp/Vcoleco_vdp
-	@mkdir -p build/sim/fes-coleco-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_machine -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-machine" \
-		cores/fes-common/rtl/fes_sn76489.sv cores/fes-common/rtl/fes_audio_i2s.v cores/fes-common/rtl/fes_audio_output.v \
-		cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-coleco/sim/machine_tb.cpp"
-	@build/sim/fes-coleco-machine/Vcoleco_machine
-	@mkdir -p build/sim/fes-coleco-video
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_video_720p -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-UNUSEDPARAM \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-video" \
-		cores/fes-common/rtl/coleco_video_dpram.v cores/fes-common/rtl/coleco_video_720p.v \
-		"$(CURDIR)/cores/fes-coleco/sim/video_tb.cpp"
-	@build/sim/fes-coleco-video/Vcoleco_video_720p
-
-.PHONY: sim-fes-coleco-expansion
-sim-fes-coleco-expansion:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-expansion
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_machine -Wall \
-		-DFES_COLECO_OSS=1 \
-		-CFLAGS "-DFES_COLECO_OSS=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-expansion" \
-		cores/fes-common/rtl/fes_sn76489.sv cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
-		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
-		cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-coleco/sim/expansion_tb.cpp"
-	@build/sim/fes-coleco-expansion/Vcoleco_machine
-
-.PHONY: sim-fes-coleco-diagnostic
-sim-fes-coleco-diagnostic:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-diagnostic
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module cart -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-DECLFILENAME -Wno-UNUSEDPARAM \
-		-Icores/fes-coleco/rtl \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-diagnostic" \
-		cores/fes-coleco/expansions/diagnostic.v \
-		"$(CURDIR)/cores/fes-coleco/sim/diagnostic_tb.cpp"
-	@build/sim/fes-coleco-diagnostic/Vcart
-	@$(MAKE) sim-fes-coleco-diagnostic-machine
-
-.PHONY: sim-fes-coleco-diagnostic-machine
-sim-fes-coleco-diagnostic-machine:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-diagnostic-machine
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module diagnostic_machine -Wall \
-		-DFES_COLECO_OSS=1 \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-diagnostic-machine" \
-		cores/fes-coleco/sim/diagnostic_machine.sv \
-		cores/fes-coleco/rtl/coleco_expansion_socket.v \
-		cores/fes-coleco/expansions/diagnostic.v \
-		cores/fes-common/rtl/fes_sn76489.sv cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
-		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
-		cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-coleco/sim/diagnostic_machine_tb.cpp"
-	@build/sim/fes-coleco-diagnostic-machine/Vdiagnostic_machine
-
-.PHONY: sim-fes-coleco-sgm-integrated
-sim-fes-coleco-sgm-integrated:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-sgm-integrated
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module sgm_shell_machine -Wall \
-		-DFES_COLECO_OSS=1 -DFES_COLECO_EXPANSION_V2_DEV=1 \
-		-DSGM_INTEGRATED=1 -CFLAGS "-DSGM_INTEGRATED=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/rtl -Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-sgm-integrated" \
-		cores/fes-coleco/sim/sgm_shell_machine.sv \
-		cores/fes-coleco/rtl/coleco_expansion_socket_v2.v \
-		cores/fes-coleco/rtl/coleco_expansion_ram.v \
-		cores/fes-coleco/rtl/coleco_audio_mix.v \
-		cores/fes-coleco/expansions/sgm.v \
-		cores/fes-coleco/expansions/sgm_control.v \
-		cores/fes-coleco/expansions/sgm_ay.v \
-		cores/fes-common/rtl/fes_sn76489.sv cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
-		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
-		cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-coleco/sim/sgm_shell_ram_tb.cpp"
-	@build/sim/fes-coleco-sgm-integrated/Vsgm_shell_machine
-
-.PHONY: sim-fes-coleco-sgm-probe
-sim-fes-coleco-sgm-probe: sim-fes-coleco-sgm-integrated
-	@mkdir -p build/diagnostics/fes-coleco
-	$(PYTHON) cores/fes-coleco/diagnostic/sgm_probe.py --output build/diagnostics/fes-coleco/sgm-probe.rom
-	@build/sim/fes-coleco-sgm-integrated/Vsgm_shell_machine build/diagnostics/fes-coleco/sgm-probe.rom
-
-sim-fes-coleco-board-build:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-board
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module top -Wall \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) --public-flat-rw \
-		-Icores/fes-common/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-board" \
-		cores/fes-coleco/sim/board_models.v cores/fes-coleco/rtl/top.v \
-		cores/fes-common/rtl/fes_application_gp.v cores/fes-coleco/rtl/coleco_application_gp.v cores/fes-common/rtl/coleco_dpram.v \
-		cores/fes-common/rtl/fes_sn76489.sv cores/fes-common/rtl/fes_audio_i2s.v cores/fes-common/rtl/fes_audio_output.v \
-		cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv \
-		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/coleco_video_720p.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-coleco/sim/board_tb.cpp"
-
-sim-fes-coleco-unit-oss: sim-fes-z80-timing sim-fes-coleco-graphics-oss sim-fes-coleco-stream-oss sim-fes-coleco-vdp-io-oss
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-gp-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_computer_gp -Wall \
-		-Wno-PINCONNECTEMPTY -DFES_COLECO_OSS=1 \
-		-CFLAGS "-DFES_COLECO_OSS=1" \
-		-Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-gp-oss" \
-		cores/fes-common/rtl/fes_computer_gp.v cores/fes-common/rtl/coleco_dpram.v \
-		"$(CURDIR)/cores/fes-coleco/sim/gp_tb.cpp"
-	@build/sim/fes-coleco-gp-oss/Vfes_computer_gp
-	@mkdir -p build/sim/fes-coleco-vdp-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_vdp -Wall \
-		-DFES_COLECO_OSS=1 -Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-UNUSEDPARAM \
-		-CFLAGS "-DFES_COLECO_OSS=1" \
-		-Icores/fes-coleco/generated \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-vdp-oss" \
-		cores/fes-common/rtl/coleco_vdp.sv cores/fes-common/rtl/coleco_dpram.v \
-		cores/fes-common/rtl/coleco_video_dpram.v \
-		"$(CURDIR)/cores/fes-coleco/sim/vdp_tb.cpp"
-	@build/sim/fes-coleco-vdp-oss/Vcoleco_vdp
-	@mkdir -p build/sim/fes-coleco-machine-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_machine -Wall \
-		-DFES_COLECO_OSS=1 \
-		-CFLAGS "-DFES_COLECO_OSS=1" \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-		-Icores/fes-coleco/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-machine-oss" \
-		cores/fes-common/rtl/fes_sn76489.sv cores/fes-common/rtl/fes_audio_i2s.v cores/fes-common/rtl/fes_audio_output.v \
-		cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_dpram.v cores/fes-common/rtl/coleco_video_dpram.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-coleco/sim/machine_tb.cpp"
-	@build/sim/fes-coleco-machine-oss/Vcoleco_machine
-
-sim-fes-coleco-board-build-oss:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-coleco-board-oss
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module top -Wall \
-		-DFES_COLECO_OSS=1 \
-		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-		-CFLAGS "-DFES_COLECO_OSS=1" \
-		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) --public-flat-rw \
-		-Icores/fes-common/generated -Icores/fes-common/rtl/z80 \
-		--Mdir "$(CURDIR)/build/sim/fes-coleco-board-oss" \
-		cores/fes-coleco/sim/board_models.v cores/fes-coleco/rtl/top.v \
-		cores/fes-common/rtl/fes_application_gp.v cores/fes-coleco/rtl/coleco_application_gp.v cores/fes-common/rtl/coleco_dpram.v \
-		cores/fes-common/rtl/coleco_video_dpram.v \
-		cores/fes-common/rtl/fes_sn76489.sv cores/fes-common/rtl/fes_audio_i2s.v cores/fes-common/rtl/fes_audio_output.v \
-		cores/fes-coleco/rtl/coleco_machine.sv cores/fes-common/rtl/fes_z80_ce.sv cores/fes-common/rtl/coleco_vdp.sv \
-		cores/fes-common/rtl/coleco_video_720p.v \
-		$(FES_Z80_NMOS_RTL) \
-		"$(CURDIR)/cores/fes-coleco/sim/board_tb.cpp"
-
-sim-fes-coleco-board-graphics sim-fes-coleco-board-graphics-oss: coleco-diagnostic
-	@build/sim/fes-coleco-board$(if $(filter %-oss,$@),-oss)/Vtop build/diagnostics/fes-coleco/graphics-i.rom \
-		build/diagnostics/fes-coleco/graphics-i-16k.rom build/diagnostics/fes-coleco/graphics-i.rom
-
-sim-fes-coleco-board-stream sim-fes-coleco-board-stream-oss: coleco-stream-diagnostic coleco-diagnostic
-	@build/sim/fes-coleco-board$(if $(filter %-oss,$@),-oss)/Vtop build/diagnostics/fes-coleco/stream-32k.rom \
-		build/diagnostics/fes-coleco/stream-24k.rom build/diagnostics/fes-coleco/stream-odd.rom build/diagnostics/fes-coleco/graphics-i.rom
-
-sim-fes-coleco-board-interactive sim-fes-coleco-board-interactive-oss: coleco-diagnostic
-	@build/sim/fes-coleco-board$(if $(filter %-oss,$@),-oss)/Vtop --interactive build/diagnostics/fes-coleco/input.rom \
-		build/diagnostics/fes-coleco/input-16k.rom build/diagnostics/fes-coleco/input.rom
-
-sim-fes-coleco-board-controllers sim-fes-coleco-board-controllers-oss: coleco-diagnostic
-	@build/sim/fes-coleco-board$(if $(filter %-oss,$@),-oss)/Vtop --controllers build/diagnostics/fes-coleco/controller.rom \
-		build/diagnostics/fes-coleco/controller-16k.rom build/diagnostics/fes-coleco/controller.rom
-
-sim-fes-coleco-board-vdp-io sim-fes-coleco-board-vdp-io-oss: coleco-vdp-diagnostic
-	@build/sim/fes-coleco-board$(if $(filter %-oss,$@),-oss)/Vtop --vdp-io build/diagnostics/fes-coleco/vdp-io.rom \
-		build/diagnostics/fes-coleco/vdp-io-16k.rom build/diagnostics/fes-coleco/vdp-io.rom
-
-sim-fes-coleco-board-sprites sim-fes-coleco-board-sprites-oss: coleco-sprite-diagnostic
-	@build/sim/fes-coleco-board$(if $(filter %-oss,$@),-oss)/Vtop --sprites build/diagnostics/fes-coleco/sprites.rom \
-		build/diagnostics/fes-coleco/sprites-16k.rom build/diagnostics/fes-coleco/sprites.rom
-
-build-fes-coleco-quartus:
-	$(PYTHON) scripts/build_fes_coleco.py --root "$(CURDIR)"
-
-build-fes-coleco:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_coleco_socket_v2.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
 .PHONY: sim-fes-computer-mailbox
 sim-fes-computer-mailbox:
@@ -969,9 +458,6 @@ sim-fes-6502-functional:
 		cores/fes-common/rtl/cpu6502/cpu6502_alu.v "$(CURDIR)/cores/fes-common/sim/cpu6502_functional_tb.cpp"
 	@build/sim/fes-6502-functional/Vcpu6502 "$(FUNCTIONAL_6502_BIN)"
 
-
-
-
 build-fes-pong:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_pong.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)$(if $(strip $(GPU_ROUTER)), --gpu-router "$(GPU_ROUTER)",)
 
@@ -996,14 +482,6 @@ toolchain-fes-pong:
 toolchain-fes-ramtest:
 	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-ramtest/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-ramtest") \
 	FES_TOOLCHAIN_GPU_ROUTER=$(if $(strip $(GPU_ROUTER)),$(GPU_ROUTER),HIP) \
-	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
-
-toolchain-fes-coleco: toolchain-fes-coleco-sgm
-
-.PHONY: toolchain-fes-coleco-sgm
-toolchain-fes-coleco-sgm:
-	@$(FES_SHARED_MAKE_ENV)$(FES_TOOLCHAIN_CACHE_ENV) FES_TOOLCHAIN_LOCKFILE="$(CURDIR)/cores/fes-coleco/toolchain.lock" $(if $(strip $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)),,FES_TOOLCHAIN_ROOT="$(CURDIR)/build/toolchain/fes-coleco-socket-v2") \
-	FES_TOOLCHAIN_GPU_ROUTER=HIP \
 	FES_TOOLCHAIN_HIP_ARCHITECTURES='gfx1100;gfx1201' scripts/bootstrap.sh
 
 toolchain-fes-pc386:
@@ -1080,24 +558,6 @@ clean:
 kit-session:
 	$(PYTHON) scripts/kit.py session --owner "$${KIT_OWNER:?set KIT_OWNER}" --purpose "$${KIT_PURPOSE:?set KIT_PURPOSE}"
 
-.PHONY: sim-fes-coleco-stream sim-fes-coleco-stream-oss
-sim-fes-coleco-stream sim-fes-coleco-stream-oss:
-	$(require_local_sim)
-	@mkdir -p build/sim/$@
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module coleco_application_gp -Wall \
-		$(if $(findstring -oss,$@),-DFES_COLECO_OSS=1,) \
-		-Wno-PINCONNECTEMPTY -Wno-UNUSEDSIGNAL --public-flat-rw \
-		-Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/$@" \
-		cores/fes-common/rtl/fes_application_gp.v cores/fes-coleco/rtl/coleco_application_gp.v \
-		cores/fes-common/rtl/coleco_dpram.v "$(CURDIR)/cores/fes-coleco/sim/stream_tb.cpp"
-	@build/sim/$@/Vcoleco_application_gp cores/fes-common/generated/stream-exchanges.json
-
-.PHONY: coleco-stream-diagnostic
-coleco-stream-diagnostic:
-	python3 cores/fes-coleco/diagnostic/generate.py --stream-size 24576 --output build/diagnostics/fes-coleco/stream-24k.rom
-	python3 cores/fes-coleco/diagnostic/generate.py --stream-size 32767 --output build/diagnostics/fes-coleco/stream-odd.rom
-	python3 cores/fes-coleco/diagnostic/generate.py --stream-size 32768 --output build/diagnostics/fes-coleco/stream-32k.rom --preview build/diagnostics/fes-coleco/stream-pass.ppm
-
 .PHONY: sim-fes-menu
 sim-fes-menu:
 	$(PYTHON) scripts/sim_fes_menu.py --verilator $(VERILATOR)
@@ -1113,15 +573,6 @@ build-fes-menu-ddr:
 .PHONY: build-fes-menu-package
 build-fes-menu-package:
 	$(FES_SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_menu_package.py $(if $(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE),--cache-root "$(FES_TOOLCHAIN_CACHE_ROOT_EFFECTIVE)",)$(if $(strip $(GPU_ROUTER)), --gpu-router "$(GPU_ROUTER)",)
-
-.PHONY: sim-fes-z80-timing
-sim-fes-z80-timing:
-	$(require_local_sim)
-	@mkdir -p build/sim/fes-z80-timing
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module fes_z80_ce -Wall \
-		--Mdir "$(CURDIR)/build/sim/fes-z80-timing" \
-		cores/fes-common/rtl/fes_z80_ce.sv "$(CURDIR)/cores/fes-coleco/sim/cpu_ce_tb.cpp"
-	@build/sim/fes-z80-timing/Vfes_z80_ce
 
 .PHONY: sim-fes-z80-pin-trace
 sim-fes-z80-pin-trace:
@@ -1144,7 +595,6 @@ sim-fes-aica-sdram:
 	$(require_local_sim)
 	$(MAKE) -C boards/de25nano/dreamcast test-aica-sdram VERILATOR="$(VERILATOR)" \
 		BUILD_DIR="$(CURDIR)/build/sim/fes-aica-sdram"
-
 
 .PHONY: sim-fes-pcxt sim-fes-pcxt-machine
 sim-fes-pcxt:

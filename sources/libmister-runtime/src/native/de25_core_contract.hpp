@@ -123,10 +123,14 @@ struct De25MachineInterface {
 	bool window;
 };
 constexpr const char* kDe25HpsWindowInterfaceID = "fes.fabric.de25-hps-window";
+constexpr const char* kDe25CoherentArenaInterfaceID = "fes.fabric.de25-coherent-arena";
 constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3";
 constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
 // The fes.media.pc-floppy drives hold Amiga disks (ADF images) and no PC ones.
 constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
+// Those drives also take images of raw tracks (kFloppyTracksBytes). Optional,
+// so a runtime that does not know it still serves the core its ADF images.
+constexpr const char* kDe25PcFloppyTracksInterfaceID = "fes.media.pc-floppy-tracks";
 // The fes.fabric.de25-ata-paged drive also takes images past 2 GiB: up to
 // FesDe25AtaPagedLargeMaxSectors sectors and FesDe25AtaPagedLargeMaxCylinders
 // cylinders. Optional, so a runtime that does not know it still serves the
@@ -137,7 +141,7 @@ constexpr const char* kDe25SaveMemoryInterfaceID = "fes.fabric.de25-save-memory"
 // Sega Model 3 Step 1.0 host loader bridge (m3_hps_loader_bridge / m3_de25_loader).
 constexpr const char* kDe25Model3LoaderInterfaceID = "fes.fabric.de25-model3-loader";
 constexpr const char* kDe25NdsLoaderInterfaceID = "fes.fabric.de25-nds-loader";
-constexpr std::array<De25MachineInterface, 33> kDe25MachineInterfaces = {{
+constexpr std::array<De25MachineInterface, 36> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -163,8 +167,12 @@ constexpr std::array<De25MachineInterface, 33> kDe25MachineInterfaces = {{
 		{generated::FesComputerInterfaceMediaAtariStFloppyID}, false},
 	{{generated::FesComputerInterfaceMediaAtariStFloppyGeometryID, 1, 0}, 0,
 		{generated::FesComputerInterfaceMediaAtariStFloppyID}, false},
-	// The C64's read-only D64 holds nothing to save.
+	// A C64 can add D64 snapshots and an independent playback unit.
 	{{generated::FesComputerInterfaceMediaC64DiskID, 1, 0}, 0, {}, false},
+	{{generated::FesComputerInterfaceMediaC64DiskWriteID, 1, 0}, 1,
+		{generated::FesComputerInterfaceMediaC64DiskID}, false},
+	{{generated::FesComputerInterfaceMediaC64TapeID, 1, 0}, 1,
+		{generated::FesComputerInterfaceMediaC64DiskID}, false},
 	{{generated::FesComputerInterfaceMediaPcxtFloppyID, 1, 0}, 1, {}, false},
 	{{generated::FesComputerInterfaceMediaPcxtFloppyWriteID, 1, 0}, 1,
 		{generated::FesComputerInterfaceMediaPcxtFloppyID}, false},
@@ -183,6 +191,7 @@ constexpr std::array<De25MachineInterface, 33> kDe25MachineInterfaces = {{
 	{{generated::FesComputerInterfacePc386MachineID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfaceMediaPcFloppyID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
 	{{kDe25PcFloppyAdfInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaPcFloppyID}, true},
+	{{kDe25PcFloppyTracksInterfaceID, 1, 0, false}, 1, {kDe25PcFloppyAdfInterfaceID}, true},
 	// The ATAPI CD-ROM on unit 3, served over the same window as the floppies.
 	{{generated::FesComputerInterfaceMediaAtapiCdID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
 	// A record is bound to the disc in the drive at launch.
@@ -238,7 +247,7 @@ inline std::uint64_t De25AtaDiskMaxBytes(const CoreDescriptor& descriptor)
 }
 inline bool DeclaresDe25NdsLoader(const CoreDescriptor& descriptor)
 {
-	if (descriptor.core.id != "fes.nds" || descriptor.target.platform != generated::kDe25NanoProgrammingPlatform ||
+	if (descriptor.core.id.empty() || descriptor.target.platform != generated::kDe25NanoProgrammingPlatform ||
 		descriptor.target.programming_profile != "de25-linux-computer-v1") return false;
 	for (const auto& interface : descriptor.interfaces)
 		if (interface.id == kDe25NdsLoaderInterfaceID && interface.required &&
@@ -271,7 +280,7 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 	// The NDS loader owns the dedicated game-card and backup ports.
 	// Only the standard GP shell and its window are present alongside it.
 	const bool nds = DeclaresDe25NdsLoader(descriptor);
-	if ((descriptor.core.id == "fes.nds") != nds || De25Declares(descriptor, kDe25NdsLoaderInterfaceID) != nds)
+	if (De25Declares(descriptor, kDe25NdsLoaderInterfaceID) != nds)
 		return differ();
 	// CPU HDMI needs the optional native capture declaration to present
 	// both DS panels and locate the pen. The DS has no direct video path.
@@ -331,6 +340,7 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 		{FesComputerInterfaceMediaSpectrumDiskID, FesComputerSpectrumDiskUnit},
 		{FesComputerInterfaceMediaZx81TapeID, FesComputerZx81TapeUnit},
 		{FesComputerInterfaceMediaC64DiskID, FesComputerC64DiskUnit},
+		{FesComputerInterfaceMediaC64TapeID, FesComputerC64TapeUnit},
 		{FesComputerInterfaceMediaPcxtFloppyID, FesComputerPcxtFloppyUnit},
 		{FesComputerInterfaceMediaAtariStFloppyID, FesComputerAtariStFloppyUnit},
 	};
@@ -594,6 +604,8 @@ inline Error CheckDe25CoreV2Contract(const CoreDescriptor& descriptor)
 		} else if (iface.id == kDe25HpsWindowInterfaceID) {
 			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-hps-window must be required 1.0", "compatibility"};
 			hps_window = true;
+		} else if (iface.id == kDe25CoherentArenaInterfaceID) {
+			if (!iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-coherent-arena must be required 1.0", "compatibility"};
 		} else if (iface.id == kDe25RawCaptureInterfaceID) {
 			if (iface.required || !exact10) return {ErrorCode::unsupported_interface, "de25-native capture must be optional 1.0", "compatibility"};
 		} else if (iface.required) {

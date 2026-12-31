@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
@@ -240,7 +241,7 @@ func (a *App) finishUpdateCheckLocked() {
 	case active > 0:
 		a.sayUpdatesInProgressLocked(active)
 	default:
-		a.settingsStatus = "All compatible items up to date"
+		a.settingsStatus = coresUpToDate
 	}
 	a.status = a.settingsStatus
 }
@@ -356,7 +357,7 @@ func (a *App) updateAllCompatibleLocked() {
 			} else if activeCount > 0 {
 				a.sayUpdatesInProgressLocked(activeCount)
 			} else {
-				a.settingsStatus = "All compatible items up to date"
+				a.settingsStatus = coresUpToDate
 			}
 			a.status = a.settingsStatus
 			a.mu.Unlock()
@@ -413,10 +414,18 @@ func (a *App) updateAllCompatibleLocked() {
 	}()
 }
 
+// snapshotSourceErrors counts the sources whose list could not be read and gives
+// the first reason. The experimental cores feed is left out: it carries no
+// guarantee, so it must not hold back updates from the other sources. A core
+// installed from it is not offered another source's build meanwhile (see
+// catalogmanager), and Catalog sources still shows its error.
 func snapshotSourceErrors(snap rooms.CatalogSnapshot) (int, string) {
 	count := 0
 	first := ""
 	for _, src := range snap.Sources {
+		if src.ID == corecatalog.ExperimentalSourceID {
+			continue
+		}
 		if msg := strings.TrimSpace(src.Error); msg != "" {
 			count++
 			if first == "" {
@@ -456,6 +465,33 @@ func (a *App) settingsUpdatesSectionSummaryLocked() string {
 		return "FES software updated  ·  " + channel
 	}
 	return "Get More, cores, channel"
+}
+
+// coresUpToDate names what Update all covers, so it can't be read as FES
+// itself being up to date.
+const coresUpToDate = "Cores, rooms and themes are up to date"
+
+// settingsUpdateAllDescriptionLocked says what Update all leaves out, and
+// first of all when one of those has an update.
+func (a *App) settingsUpdateAllDescriptionLocked() string {
+	const covers = "Updates installed cores, rooms and themes."
+	software := a.kitSoftwareHaveView && a.kitSoftwareView.State == "available"
+	image := a.osImageHaveView && a.osImageView.State == "available"
+	switch {
+	case software && image:
+		return "FES software and the system image have updates too: select their own rows below. This row updates only cores, rooms and themes."
+	case software:
+		return "FES software has an update too: select its own row below. This row updates only cores, rooms and themes."
+	case image:
+		return "The system image has an update too: select its own row below. This row updates only cores, rooms and themes."
+	case a.kitSoftware != nil && a.osImage != nil:
+		return covers + " It doesn't update FES software or the system image: they have their own rows below."
+	case a.kitSoftware != nil:
+		return covers + " It doesn't update FES software: that has its own row below."
+	case a.osImage != nil:
+		return covers + " It doesn't update the system image: that has its own row below."
+	}
+	return covers
 }
 
 func (a *App) settingsUpdateAllValueLocked() string {

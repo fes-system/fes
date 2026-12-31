@@ -83,7 +83,9 @@ func (c *Coordinator) setMediaUnits(b protocol.MediaUnitBinding, units []protoco
 	status.CorePackage.MediaUnits = protocol.CloneMediaUnits(units)
 	switch {
 	case protocol.MediaWriteCapable(status.CorePackage):
-		if protocol.MediaDataBound(status.CorePackage) {
+		// Ejecting the last disk leaves an existing machine record intact.
+		if protocol.MediaDataBound(status.CorePackage) ||
+			(status.CorePackage.PersistenceMode == "persistent" && protocol.PersistentMediaStatusValid(status.CorePackage)) {
 			status.CorePackage.PersistenceMode = "persistent"
 		} else {
 			status.CorePackage.PersistenceMode = "volatile"

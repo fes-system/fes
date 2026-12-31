@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/sharemount"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const settingsScanPollInterval = 350 * time.Millisecond
@@ -25,11 +27,11 @@ const (
 	settingsAddGamesID = "add-games"
 )
 
-// openRoomGamesFoldersLocked is a room's games_folders action (the setup
-// Found screen's Change folder): Settings › Games folders on the first
-// folder of system, which closes straight back to the room and calls
-// on_resume.
-func (a *App) openRoomGamesFoldersLocked(focusSystem string) {
+// openRoomGamesFoldersLocked is a room's way to the games folders of the
+// systems it shows (a system's page, the setup Found screen): Settings › Games
+// folders with those systems alone, which closes straight back to the room and
+// calls on_resume. Without systems it shows them all.
+func (a *App) openRoomGamesFoldersLocked(systems ...string) {
 	if a.settingsBlockedLocked() {
 		a.status = "Settings are unavailable during play."
 		return
@@ -41,7 +43,10 @@ func (a *App) openRoomGamesFoldersLocked(focusSystem string) {
 	a.openSettingsLocked()
 	a.openSettingsSectionLocked(settingsSectionFolders)
 	a.settingsFoldersFromRoom = true
-	a.settingsFocusSystem = strings.TrimSpace(focusSystem)
+	a.settingsFolderSystems = systems
+	if len(systems) > 0 {
+		a.settingsFocusSystem = systems[0]
+	}
 }
 
 // focusSettingsFolderSystemLocked focuses the first folder of the system a
@@ -54,7 +59,7 @@ func (a *App) focusSettingsFolderSystemLocked() {
 	a.settingsFocusSystem = ""
 	for i, lib := range a.settingsDraftLibraries {
 		if strings.EqualFold(strings.TrimSpace(lib.System), sys) {
-			a.focusSettingsRowLocked(fmt.Sprintf("library-%d", i))
+			a.focusSettingsRowLocked(settingsFolderRowID(i))
 			return
 		}
 	}
@@ -64,8 +69,27 @@ func (a *App) focusSettingsFolderSystemLocked() {
 // three ways in as setup's Games step (the games page, network shares, USB
 // drives), opened over Home. Done or B comes back here.
 func (a *App) openGamesPlacesLocked() {
-	if a.room != nil && a.room.ID() == gamesPlacesRoomID {
+	a.gamesPlacesReplace = nil
+	a.openGamesPlacesRoomLocked()
+}
+
+// changeSettingsFolderLocked is a games folder's Change folder: the games
+// screen picks a new place for it, keeping its system.
+func (a *App) changeSettingsFolderLocked(index int) {
+	if index < 0 || index >= len(a.settingsDraftLibraries) || a.settingsLibrariesDirty {
+		return
+	}
+	lib := a.settingsDraftLibraries[index]
+	a.gamesPlacesReplace = &lib
+	a.openGamesPlacesRoomLocked()
+}
+
+func (a *App) openGamesPlacesRoomLocked() {
+	if a.room != nil && a.room.ID() == gamesPlacesRoomID && a.gamesPlacesReplace == nil {
 		// Settings over that very screen: going back is the way there.
+		// Changing a folder opens the screen again on top of it (setup's
+		// Found screen opens Settings for that), and leaving that one comes
+		// back here.
 		a.closeSettingsLocked()
 		return
 	}
@@ -74,6 +98,7 @@ func (a *App) openGamesPlacesLocked() {
 		a.status = a.settingsStatus
 		return
 	}
+	a.gamesPlacesSystems, a.gamesPlacesFromRoom = a.settingsFolderSystems, a.settingsFoldersFromRoom
 	a.closeSettingsLocked()
 	a.gamesPlacesFromSettings = true
 	// The games page card names the page's address and PIN, which Settings
@@ -112,8 +137,18 @@ func (a *App) reopenGamesFoldersAfterRoomLocked(left string) {
 		return
 	}
 	a.gamesPlacesFromSettings = false
+	replaced := a.gamesPlacesReplace
+	a.gamesPlacesReplace = nil
+	a.publishSetupStatusLocked(time.Now())
 	a.openSettingsLocked()
 	a.openSettingsSectionLocked(settingsSectionFolders)
+	a.settingsFolderSystems, a.settingsFoldersFromRoom = a.gamesPlacesSystems, a.gamesPlacesFromRoom
+	a.gamesPlacesSystems, a.gamesPlacesFromRoom = nil, false
+	if replaced != nil {
+		// Back on the folder that was changed, once the folders arrive.
+		a.settingsFocusSystem = replaced.System
+		return
+	}
 	a.focusSettingsRowLocked(settingsAddGamesID)
 }
 
@@ -144,25 +179,36 @@ func settingsFolderPlace(root string) string {
 	return root
 }
 
-// settingsFolderRowsLocked is Settings › Games folders: Add games, then one
-// row per folder FES reads (X stops reading it, Left/Right change which
-// system it holds), then Rescan.
+// settingsFolderRowsLocked is Settings › Games folders: Add games, the places
+// FES looks through by itself, what it could not sort there, then one row per
+// folder it reads (A shows its choices, X stops reading it), then Rescan. On
+// a system's page it is that system's part alone.
 func (a *App) settingsFolderRowsLocked() []SettingsRow {
-	rows := []SettingsRow{{ID: "drives", Label: "BIOS & media drives", Value: "Browse USB and SMB · FES or computer"}}
-	if !a.settingsHostRowsLocked() {
+	if a.settingsFolderPageLocked() {
+		return a.settingsSystemFolderRowsLocked()
+	}
+	var rows []SettingsRow
+	hostRows := a.settingsHostRowsLocked()
+	if !a.kitDisplay || !hostRows {
+		// On a kit that manages its own folders, Add games reaches USB
+		// drives and shares, and BIOS files go in a games folder's BIOS
+		// folder. Elsewhere (and on a kit paired to another host, which
+		// has no Add games) the file pickers still browse these drives.
+		rows = append(rows, SettingsRow{ID: "drives", Label: "BIOS & media drives", Value: "Browse USB and SMB · FES or computer",
+			Description: "USB drives and network shares the file pickers in a system's Set up can browse for BIOS files, tapes and disks."})
+	}
+	if !hostRows {
 		return rows
 	}
 	ways := "Phone or computer, or a USB drive"
 	if a.gamesPlacesSharesLocked() {
 		ways = "Phone or computer, a network share or a USB drive"
 	}
-	rows = append([]SettingsRow{{ID: settingsAddGamesID, Label: "Add games", Value: ways}}, rows...)
-	for i, library := range a.settingsDraftLibraries {
-		rows = append(rows, SettingsRow{
-			ID:    fmt.Sprintf("library-%d", i),
-			Label: a.settingsSystemLabelLocked(library.System),
-			Value: a.settingsFolderValueLocked(library),
-		})
+	rows = append([]SettingsRow{{ID: settingsAddGamesID, Label: "Add games", Value: ways,
+		Description: "Add games from a browser on your phone or computer, a network share or a USB drive. FES sorts them by system itself."}}, rows...)
+	rows = append(rows, a.settingsPlaceRowsLocked()...)
+	for i := range a.settingsDraftLibraries {
+		rows = append(rows, a.settingsLibraryRowsLocked(i)...)
 	}
 	rescanVal := "Scan now"
 	if a.settingsScan.Running {
@@ -171,7 +217,28 @@ func (a *App) settingsFolderRowsLocked() []SettingsRow {
 		rescanVal = "Last scan: " + msg
 	}
 	if len(a.settingsDraftLibraries) > 0 {
-		rows = append(rows, SettingsRow{ID: "rescan-folders", Label: "Rescan all folders", Value: rescanVal})
+		rows = append(rows, SettingsRow{ID: "rescan-folders", Label: "Rescan all folders", Value: rescanVal,
+			Description: "Look through every folder again for games added or removed."})
+	}
+	return rows
+}
+
+// settingsLibraryRowsLocked is one games folder and, once picked, its choices.
+func (a *App) settingsLibraryRowsLocked(i int) []SettingsRow {
+	library := a.settingsDraftLibraries[i]
+	rows := []SettingsRow{{
+		ID:          settingsFolderRowID(i),
+		Label:       a.settingsSystemLabelLocked(library.System),
+		Value:       a.settingsFolderValueLocked(library),
+		Description: a.settingsFolderDescriptionLocked(library),
+	}}
+	if a.settingsFolderOpen == i+1 {
+		rows = append(rows,
+			SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderChange), Label: "› Change folder", Value: "Card, USB drive or network share"},
+			SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderSystem), Label: "› System", Value: "‹ " + a.settingsSystemLabelLocked(library.System) + " ›"},
+			SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderScan), Label: "› Scan", Value: "Look for games added or removed here"},
+			SettingsRow{ID: settingsFolderChoiceID(i, settingsFolderRemove), Label: "› Remove", Value: "FES stops reading it; your files stay"},
+		)
 	}
 	return rows
 }
@@ -182,6 +249,8 @@ func (a *App) gamesPlacesSharesLocked() bool {
 	return sharemount.Supported()
 }
 
+// settingsFolderValueLocked leads with how the folder is doing: a long path
+// is cut off in its row, and the panel below the rows shows all of it.
 func (a *App) settingsFolderValueLocked(library hostclient.LibraryRoot) string {
 	if !a.settingsHydrated && a.settingsLoading {
 		return "loading…"
@@ -191,30 +260,30 @@ func (a *App) settingsFolderValueLocked(library hostclient.LibraryRoot) string {
 		place = "(empty)"
 	}
 	if a.settingsLibrariesDirty {
-		return place + " · " + a.padHintLocked("A save")
+		return a.padHintLocked("A save") + " · " + place
 	}
 	scanState, checked, games, unrecognised, reason := a.folderScanSummaryLocked(library)
 	switch scanState {
 	case "scanning":
-		return fmt.Sprintf("%s · Scanning (%d checked)", place, checked)
+		return fmt.Sprintf("Scanning (%d checked) · %s", checked, place)
 	case "waiting":
-		return place + " · Waiting"
+		return "Waiting · " + place
 	case "offline":
 		if reason != "" {
-			return place + " · Offline: " + reason
+			return "Offline: " + reason + " · " + place
 		}
-		return place + " · Offline"
+		return "Offline · " + place
 	case "error":
 		if reason != "" {
-			return place + " · " + reason
+			return reason + " · " + place
 		}
-		return place + " · Scan error"
+		return "Scan error · " + place
 	}
 	if unrecognised > 0 {
-		return fmt.Sprintf("%s · %s · %s", place, pluralCount(games, "game", "games"), pluralCount(unrecognised, "unrecognised", "unrecognised"))
+		return fmt.Sprintf("%s · %s · %s", pluralCount(games, "game", "games"), pluralCount(unrecognised, "unrecognised", "unrecognised"), place)
 	}
 	if scanState == "done" || games > 0 {
-		return fmt.Sprintf("%s · %s", place, pluralCount(games, "game", "games"))
+		return pluralCount(games, "game", "games") + " · " + place
 	}
 	return place
 }
@@ -348,18 +417,12 @@ func settingsScanStamp(status hostclient.LibraryScanStatus) string {
 	return fmt.Sprintf("%d|%s|%s", status.Generation, status.StartedAt, status.CompletedAt)
 }
 
-// consumePatchScanOrStartLocked inspects the post-PATCH scan status (even
-// when local state still thinks a prior generation is running) so a completed
-// synchronous scan produced by PatchLibrarySettings is reused without queuing
-// or running a redundant full traversal.
-func (a *App) consumePatchScanOrStartLocked(prevStamp string) {
+// followPatchScanLocked shows the scan the host started for the folders just
+// saved. The host scans what changed, also when another scan was running.
+func (a *App) followPatchScanLocked() {
 	if !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil {
 		a.flushPendingScanResumeLocked()
 		return
-	}
-	claimedInFlight := !a.settingsScanInFlight
-	if claimedInFlight {
-		a.settingsScanInFlight = true
 	}
 	gen := a.settingsGen
 	scanSeq := a.nextSettingsScanSeqLocked()
@@ -372,29 +435,44 @@ func (a *App) consumePatchScanOrStartLocked(prevStamp string) {
 		status, err := client.LibraryScanStatus(ctx)
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		if claimedInFlight {
-			a.settingsScanInFlight = false
-		}
-		if err == nil {
-			a.applySettingsScanLocked(scanSeq, status)
+		if err == nil && a.applySettingsScanLocked(scanSeq, status) {
+			a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
 			if a.settingsOpen && gen == a.settingsGen {
 				a.settingsFoldersChanged = true
 			}
-			if status.Running {
-				a.settingsScanQueued = true
-				a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
-				a.flushPendingScanResumeLocked()
-				return
-			}
-			if curStamp := settingsScanStamp(status); (curStamp != "" && curStamp != prevStamp) || len(a.hostSettings.Libraries) == 0 {
-				a.settingsScanQueued = false
-				a.flushPendingScanResumeLocked()
-				return
-			}
 		}
-		a.startSettingsScanLocked()
-		if !a.settingsScanInFlight {
-			a.flushPendingScanResumeLocked()
+		a.flushPendingScanResumeLocked()
+	}()
+}
+
+// scanSettingsFolderLocked scans one folder. The host reads it next when a
+// scan is running, so this never waits for one.
+func (a *App) scanSettingsFolderLocked(library hostclient.LibraryRoot) {
+	if !a.settingsHostRowsLocked() || a.client == nil || a.client.Client == nil || library.ID == "" {
+		return
+	}
+	gen := a.settingsGen
+	scanSeq := a.nextSettingsScanSeqLocked()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	client := a.client
+	go func() {
+		status, err := client.StartLibraryRootScan(ctx, library.ID)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if err != nil {
+			if a.settingsOpen && gen == a.settingsGen {
+				a.settingsStatus = settingsStatusError(err)
+				a.status = a.settingsStatus
+			}
+			return
+		}
+		a.applySettingsScanLocked(scanSeq, status)
+		a.settingsScanPollAt = time.Now().Add(settingsScanPollInterval)
+		if a.settingsOpen && gen == a.settingsGen {
+			a.settingsFoldersChanged = true
 		}
 	}()
 }
@@ -513,3 +591,89 @@ func (a *App) pollSettingsScanLocked(now time.Time) {
 		}
 	}()
 }
+
+// A games folder's choices, shown under it once it is picked.
+const (
+	settingsFolderChange = "change"
+	settingsFolderSystem = "system"
+	settingsFolderScan   = "scan"
+	settingsFolderRemove = "remove"
+)
+
+func settingsFolderChoiceID(index int, choice string) string {
+	return fmt.Sprintf("library-%d-%s", index, choice)
+}
+
+func parseSettingsFolderChoiceID(id string) (int, string, bool) {
+	rest, ok := strings.CutPrefix(id, "library-")
+	if !ok {
+		return 0, "", false
+	}
+	num, choice, ok := strings.Cut(rest, "-")
+	if !ok {
+		return 0, "", false
+	}
+	index, err := strconv.Atoi(num)
+	if err != nil {
+		return 0, "", false
+	}
+	switch choice {
+	case settingsFolderChange, settingsFolderSystem, settingsFolderScan, settingsFolderRemove:
+		return index, choice, true
+	}
+	return 0, "", false
+}
+
+// handleSettingsFolderChoiceLocked runs one of a games folder's choices.
+func (a *App) handleSettingsFolderChoiceLocked(cmd Command, index int, choice string) {
+	if !a.settingsHydrated || index < 0 || index >= len(a.settingsDraftLibraries) {
+		return
+	}
+	switch choice {
+	case settingsFolderChange:
+		if cmd == CmdSelect {
+			a.changeSettingsFolderLocked(index)
+		}
+	case settingsFolderSystem:
+		switch cmd {
+		case CmdLeft, CmdRight:
+			a.cycleSettingsFolderSystemLocked(index, cmd == CmdLeft)
+		case CmdSelect:
+			if a.settingsLibrariesDirty {
+				a.saveSettingsLibrariesLocked()
+			}
+		}
+	case settingsFolderScan:
+		if cmd == CmdSelect && !a.settingsLibrariesDirty {
+			a.scanSettingsFolderLocked(a.settingsDraftLibraries[index])
+		}
+	case settingsFolderRemove:
+		if cmd == CmdSelect {
+			a.settingsFolderOpen = 0
+			a.removeSettingsLibraryLocked(index)
+		}
+	}
+}
+
+// settingsFolderDescriptionLocked says what a folder is for and, for a system
+// whose BIOS the host reads by itself, which files go in its BIOS folder.
+func (a *App) settingsFolderDescriptionLocked(library hostclient.LibraryRoot) string {
+	text := "FES reads " + a.settingsSystemLabelLocked(library.System) + " games from " + settingsFolderPlace(library.Root) + "."
+	if spec, ok := protocol.SystemBIOSFor(protocol.System(library.System)); ok {
+		var files []string
+		for _, part := range spec.Parts {
+			if part.Optional {
+				continue
+			}
+			if len(part.Names) > 0 {
+				files = append(files, strings.Join(part.Names, " or "))
+			} else {
+				files = append(files, "the "+part.Label)
+			}
+		}
+		text += " Put the " + spec.Name + " BIOS (" + strings.Join(files, ", ") + ") in its BIOS folder; the games page can add it."
+	}
+	return text
+}
+
+func settingsFolderRowID(index int) string { return fmt.Sprintf("library-%d", index) }

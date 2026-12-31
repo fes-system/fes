@@ -3,13 +3,17 @@
 
 DE25 kits are equivalent (Deano, 2026-12-10, fes#133): boards are discovered
 dynamically from ``DE25_KIT_STATUS_DIR`` (default ``/home/deano/kit-status``)
-using ``de25-<SERIAL>-STATUS.md`` files, and the first free capable board is
-used. The one difference is HDMI capture. DE25 kits share a single physical
-HDMI switch. Capture defaults to J8G (``TRWU8J8G``): video jobs and jobs that
-do not declare ``needs_video`` go to the capture kit and wait for it. ``--kit``
+using ``de25-<SERIAL>-STATUS.md`` files for lab kits and
+``joined-de25-<SERIAL>-STATUS.md`` files for kits that joined by themselves.
+The live pool is the lab kits J8G and CBL plus any joined kits; more can
+join or leave. The first free capable board is used. HDMI capture is only
+on J8G (``TRWU8J8G``). DE25 kits share a single physical HDMI switch.
+Capture defaults to J8G: video jobs and jobs that do not declare
+``needs_video`` go to the capture kit and wait for it. ``--kit``
 on a non-capture kit with video is refused while capture is elsewhere. Jobs
 that declare ``needs_video`` = no prefer a free kit without capture, leaving
-the capture kit free for video. Record a moved switch with
+the capture kit free for video. Network frame capture works on any DE25 kit
+running the FES runtime. Record a moved switch with
 ``DE25_HDMI_SWITCH=<SHORT|SERIAL>``, or a one-word file ``DE25_HDMI_SWITCH``
 next to this module. A video job is never put on a kit without capture.
 
@@ -89,6 +93,7 @@ KIT_SOFTWARE_DIR = "/run/fogcast/software"
 MENU_READY_FILE = KIT_SOFTWARE_DIR + "/launcher-ready.json"
 MENU_DOWN = "its Menu is not up"
 KIT_ANSWER_SECONDS = 5
+DEFAULT_KEEP_OUT_SECONDS = 60.0
 DEFAULT_CONDITIONS_DIR = Path("/home/deano/fes-hil/conditions")
 CONDITIONS_KEPT_PER_KIT = 60
 CONDITIONS_STOP_SECONDS = 15
@@ -162,7 +167,7 @@ def has_serial_console(name: str, boards: Mapping[str, dict] | None = None) -> b
 
 
 def kit_status_dir(override: str | os.PathLike | None = None) -> Path:
-    """Directory storing ``de25-<SERIAL>-STATUS.md`` ledger files."""
+    """Directory storing lab ``de25-<SERIAL>-STATUS.md`` and joined ``joined-de25-<SERIAL>-STATUS.md`` ledgers."""
     if override is not None:
         return Path(override)
     raw = os.environ.get("DE25_KIT_STATUS_DIR")
@@ -241,7 +246,8 @@ def _build_board(serial: str, status_dir: Path,
 
 
 def discover_boards(status_dir: str | os.PathLike | None = None) -> dict[str, dict]:
-    """Discover DE25 boards from ``de25-<SERIAL>-STATUS.md`` files in ``status_dir``.
+    """Discover DE25 boards from lab ``de25-<SERIAL>-STATUS.md`` and joined
+    ``joined-de25-<SERIAL>-STATUS.md`` files in ``status_dir``.
 
     When neither ``status_dir`` nor ``DE25_KIT_STATUS_DIR`` is set and
     ``DEFAULT_KIT_STATUS_DIR`` does not exist (for example in host unit tests),
@@ -366,13 +372,14 @@ def queue_dir(override: str | os.PathLike | None = None) -> Path:
 def _poll_seconds(override: float | None = None) -> float:
     if override is not None:
         return max(0.01, float(override))
-    raw = os.environ.get("DE25_QUEUE_POLL_SECONDS")
-    if not raw:
-        return DEFAULT_POLL_SECONDS
+    return _seconds("DE25_QUEUE_POLL_SECONDS", DEFAULT_POLL_SECONDS)
+
+
+def _seconds(variable: str, default: float) -> float:
     try:
-        return max(0.01, float(raw))
+        return max(0.01, float(os.environ.get(variable) or default))
     except ValueError:
-        return DEFAULT_POLL_SECONDS
+        return default
 
 
 def is_capture_capable(name: str, boards: Mapping[str, dict] | None = None) -> bool:
@@ -641,7 +648,34 @@ def _on_kit(board: dict, command: str) -> str | None:
     return result.stdout.decode(errors="replace") if result.returncode == 0 else None
 
 
-def _keep_out(board: dict) -> str:
+def _keep_out(board: dict, fresh: bool = False) -> str:
+    """The kit's own no to new jobs (_ask_keep_out), asked at most once a minute by all waiting jobs together.
+
+    A no is kept next to the kit's ledger for every process to read. A yes and a
+    Menu that is down are never kept, so a claim always follows a fresh yes.
+    """
+    note = board["status"].with_name(f"de25-{board['serial']}-KEEP-OUT.txt")
+    if not fresh:
+        try:
+            age, reason = time.time() - note.stat().st_mtime, note.read_text().strip()
+            if reason and 0 <= age < _seconds("DE25_KEEP_OUT_SECONDS", DEFAULT_KEEP_OUT_SECONDS):
+                return reason
+        except OSError:
+            pass
+    reason = _ask_keep_out(board)
+    try:
+        if reason and reason != MENU_DOWN:
+            draft = note.with_name(f".{note.name}.{os.getpid()}")
+            draft.write_text(reason + "\n")
+            draft.replace(note)
+        else:
+            note.unlink(missing_ok=True)
+    except OSError:
+        pass  # Not kept: the next job asks the kit again.
+    return reason
+
+
+def _ask_keep_out(board: dict) -> str:
     """Why the kit itself keeps new jobs off, or "" to go on: its developer mode, or a Menu that is down.
 
     The person at the kit sets this on its screen (docs/kit-sharing.md). A kit
@@ -682,6 +716,25 @@ def _note_keep_out(board: dict, reason: str) -> None:
         _KEEP_OUT_SEEN[board["serial"]] = reason
         if reason:
             print(f"de25_pool: {short_name(board['serial'])} is not taking jobs: {reason}", file=sys.stderr, flush=True)
+
+
+def _renew_record(board: dict) -> None:
+    """Let the job that just got a joined kit find it as its person left it.
+
+    ``kit_join.py`` updates the record every few minutes. A kit released sooner after a
+    change would fail the job's own check, and then stay out of the pool. If the kit
+    cannot be read now, the old record stays and that check decides.
+    """
+    if not board.get("joined"):
+        return
+    try:
+        import kit_join  # It imports this module.
+        changed = kit_join.renew(board)
+    except Exception as error:  # noqa: BLE001 - the job must still run and release the kit
+        print(f"de25_pool: {board['kit_id']}: its record stays as it was: {error}", file=sys.stderr, flush=True)
+        return
+    if changed:
+        print(f"de25_pool: {board['kit_id']}: renewed its record: {changed}", file=sys.stderr, flush=True)
 
 
 def _show_user(board: dict, owner: str | None) -> None:
@@ -1710,7 +1763,7 @@ def queue_status(qdir_override: str | os.PathLike | None = None) -> dict:
             if _lock_held(path):
                 waiters.append(_read_ticket(path))
     boards = _boards()
-    reasons = {name: _keep_out(boards[name]) for name in available_boards()}
+    reasons = {name: _keep_out(boards[name], fresh=True) for name in available_boards()}
     sw = hdmi_switch()
     return {
         "queue_dir": str(qdir),
@@ -1722,7 +1775,7 @@ def queue_status(qdir_override: str | os.PathLike | None = None) -> dict:
 
 
 def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: list[dict],
-                       menu_down_ok: bool = False):
+                       menu_down_ok: bool = False, fresh: bool = False):
     """Try to lock the first eligible unreserved FREE board; returns ``(name, board, fds)`` or ``None``."""
     active = _boards()
     sw = hdmi_switch(active)
@@ -1747,7 +1800,7 @@ def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: 
                 fds.append(fd)
             if not _heading_free(board, _last_heading(board["status"])):
                 continue
-            keep_out = _keep_out(board)
+            keep_out = _keep_out(board, fresh)
             if keep_out == MENU_DOWN and menu_down_ok:
                 keep_out = ""  # The earlier jobs cannot have this kit before it is repaired.
             elif reserved:
@@ -1832,7 +1885,7 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
     if not wait:
         with _queue_mutex(qdir):
             live_tickets = _prune_dead_tickets(qdir)
-            claim = _try_acquire_board(initial_names, None, live_tickets, menu_down_ok)
+            claim = _try_acquire_board(initial_names, None, live_tickets, menu_down_ok, fresh=True)
         if claim is None:
             print("no free DE25 board satisfies the declared capabilities", file=sys.stderr)
             note = refusal(needs_video, available_boards(), needs_serial=needs_serial)
@@ -1893,6 +1946,7 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
                      *, needs_serial: bool = False) -> int:
     name, board, fds = claim
     try:
+        _renew_record(board)
         stamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
         owner_tag = f"; requested_by={owner}" if owner else ""
         serial_tag = "; needs_serial=True" if needs_serial else ""

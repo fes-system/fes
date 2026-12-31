@@ -151,6 +151,12 @@ func (s *Service) SelectCoreEntryROM(parent context.Context, gameID, packageID, 
 			return catalog.CoreEntryROM{}, err
 		}
 	}
+	if firmware, ok := s.catalog.(interface {
+		SelectCoreEntryFirmware(context.Context, string, string, string, int64, string, string) (catalog.CoreEntryROM, error)
+	}); ok && req.Role == protocol.FirmwareRole {
+		value, err := firmware.SelectCoreEntryFirmware(ctx, gameID, packageID, romID, sourceSize, expected, mediaID)
+		return value, romSelectionError(err)
+	}
 	value, err := store.SelectCoreEntryROM(ctx, gameID, packageID, romID, sourceSize, expected, mediaID)
 	return value, romSelectionError(err)
 }
@@ -293,10 +299,8 @@ func (s *Service) rebindCoreFirmware(ctx context.Context, entry catalog.CoreEntr
 }
 
 func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, base []byte, initial *corepackage.InitialMedia) (coreLoadSource, error) {
-	// Format 4 is the Coleco shell only, known by its declared Coleco CPU
-	// bus: the 8 KiB BIOS with the 16 KiB cartridge shell or the 128 KiB
-	// MegaCart lane.
-	if descriptor.Format == 4 && (!corepackage.DeclaresColecoBus(descriptor) || len(descriptor.ROMs) != 2 || descriptor.ROMs[0].SourceSize != 8192 || (descriptor.ROMs[1].SourceSize != 16384 && descriptor.ROMs[1].SourceSize != 131072)) {
+	// Format 4 links an 8 KiB BIOS with a 16 KiB or 128 KiB cartridge.
+	if descriptor.Format == 4 && (len(descriptor.ROMs) != 2 || descriptor.ROMs[0].SourceSize != 8192 || (descriptor.ROMs[1].SourceSize != 16384 && descriptor.ROMs[1].SourceSize != 131072)) {
 		return coreLoadSource{}, romAdmissionError()
 	}
 	selected, rom, err := s.readCoreEntryROM(ctx, entry, descriptor)
@@ -348,7 +352,7 @@ func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, 
 		if biosErr != nil {
 			return coreLoadSource{}, biosErr
 		}
-		transport, err = corepackage.PrepareROMInputV2(ctx, corepackage.ROMInputV2{Package: base, BIOS: bios, Cartridge: rom, Expansion: asset, Parts: videoParts})
+		transport, err = corepackage.PrepareROMInputV2(ctx, corepackage.ROMInputV2{Package: base, BIOS: bios, Cartridge: rom, Expansion: asset})
 	} else {
 		input := corepackage.ROMInput{Package: base, ROM: rom, Expansion: asset, SlotExpansions: slotCards}
 		input.InitialMedia = initial
@@ -375,7 +379,7 @@ func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, 
 		source.machineModel = protocol.DeclaresMachineModel(descriptor)
 	}
 	source.initialMedia = initial
-	if descriptor.Format == 3 && (corepackage.DeclaresAtariStFloppy(descriptor) || initial != nil && corepackage.DeclaresWritablePcxtFloppy(descriptor)) {
+	if descriptor.Format == 3 && (corepackage.DeclaresAtariStFloppy(descriptor) || initial != nil && (corepackage.DeclaresWritablePcxtFloppy(descriptor) || corepackage.DeclaresWritableC64Disk(descriptor))) {
 		source.activationBudget = 300 * time.Second
 	}
 	if descriptor.Format == 4 {
@@ -449,6 +453,8 @@ func (s coreLoadSource) matchesLoadedIdentity(status *protocol.CorePackageStatus
 		expected := protocol.AtariStFloppyInterface()
 		if s.initialMedia.InterfaceID == protocol.PcxtFloppyInterface().ID {
 			expected = protocol.PcxtFloppyInterface()
+		} else if s.initialMedia.InterfaceID == protocol.C64DiskInterface().ID {
+			expected = protocol.C64DiskInterface()
 		} else if s.initialMedia.InterfaceID != "" && s.initialMedia.InterfaceID != expected.ID {
 			return false
 		}
@@ -475,8 +481,10 @@ func (s coreLoadSource) matchesLoadedIdentity(status *protocol.CorePackageStatus
 				return false
 			}
 		} else if s.machineModel {
-			// A family core keeps its own unit 0 medium, inserted after Start.
-			if status.PersistenceMode != "persistent" || (ok && (u.State != protocol.MediaUnitEmpty || u.Persistence != nil)) {
+			// A writable C64 disk arrives with the model settings. Its
+			// identity and binding were checked above. Otherwise start empty.
+			if status.PersistenceMode != "persistent" || (s.initialMedia != nil && s.initialMedia.InterfaceID != protocol.C64DiskInterface().ID) ||
+				(s.initialMedia == nil && ok && (u.State != protocol.MediaUnitEmpty || u.Persistence != nil)) {
 				return false
 			}
 		} else if ok && (u.Interface != protocol.AtaDiskInterface() || u.State != protocol.MediaUnitEmpty || u.Persistence != nil) {
@@ -485,9 +493,6 @@ func (s coreLoadSource) matchesLoadedIdentity(status *protocol.CorePackageStatus
 	}
 	if !reflect.DeepEqual(status.PartsComposition, s.partsComposition) {
 		return false
-	}
-	if s.partsComposition != nil && s.romID == "" {
-		return status.Composition == nil && status.SlotComposition == nil && status.ROMLink == nil && status.ROMLinks == nil
 	}
 	if s.biosID != "" {
 		links := status.ROMLinks

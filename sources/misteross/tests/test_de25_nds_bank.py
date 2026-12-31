@@ -67,20 +67,20 @@ def fixture(directory, retimed=False, size_loads=None):
     (directory / "mode-copies.tsv").write_text("")
     edges, paths = [], []
 
-    def path(role, source, target, clock, latch=None, reset=False):
+    def path(role, source, target, clock, reset=False):
         for kind in (('recovery', 'removal') if reset else ('setup', 'hold')):
             for model in sorted(video_outputs.MODELS):
-                paths.append([model, role, kind, source, target, '0.023', clock, latch or clock])
+                paths.append([model, role, kind, source, target, '0.023', clock, clock])
 
     def link(source, target, clock):
         edges.append(['out', source, target])
         path('link', source, target, clock)
 
-    def release(stem, target, latch=None, reset=True):
+    def release(stem, target, reset=True):
         tail = stem + '[1]'
         edges.append(['out', tail, target])
         if target not in bank.REMOTE:
-            path('release', tail, target, bank.BUS if stem == bank.PORT else bank.REF, latch, reset)
+            path('release', tail, target, bank.BUS if stem == bank.PORT else bank.REF, reset)
 
     for stem, drivers in bank.ROOTS.items():
         link(stem + '[0]', stem + '[1]', bank.BUS if stem == bank.PORT else bank.REF)
@@ -90,7 +90,7 @@ def fixture(directory, retimed=False, size_loads=None):
     release(bank.CAL, bank.LEVEL)
     release(bank.CAL, bank.CAL_IP + 'local_register')
     release(bank.CONFIG, bank.VIDEO + 'monitor_ready_source')
-    release(bank.CONFIG, bank.VIDEO + 'hdmi_config|foo', 'adv7513_config')
+    release(bank.CONFIG, bank.VIDEO + 'hdmi_config|foo')
     for target in bank.REMOTE:
         release(bank.CONFIG, target)
     for target in bank.PORT_PIPELINE:
@@ -617,7 +617,6 @@ if {$pins(board) ne "keep" || $clear_pins(board) ne "keep"} {error "board pins c
             ('topology.tsv', 'out\t' + bank.META, 'in\t' + bank.META),
             ('topology.tsv', bank.ARCH + 'controller', 'untimed_ready'),
             ('paths.tsv', '0.023', '-0.001'), ('paths.tsv', '0.023', 'NaN'),
-            ('paths.tsv', 'adv7513_config', bank.BUS),
             ('paths.tsv', bank.HARD_FROM, bank.META),
             ('calibration-0.rpt', '10.000', '15.000'),
             ('calibration-0.rpt', 'final', 'synthesis'),

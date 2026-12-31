@@ -26,6 +26,7 @@
 -- opens Settings as everywhere. The kit name is at the footer's right end.
 
 local retro = require "retro"
+local search_keys = require "search_keys"
 local systems = require "systems"
 local F = require "families"
 local play_on = require "play_on"
@@ -98,26 +99,32 @@ end
 local area = "shelf"
 local filter_i, shelf_i, continue_i = 2, 1, 1
 local rail_action_i = nil
+-- parked is set while Home keeps the focus off an empty shelf, and touched
+-- once the player has pressed or pointed at something: from then on games
+-- that arrive no longer move the focus.
+local parked, touched = false, false
 
 -- Search state: the text, whether the keys are up, the focused key, and
 -- when a changed text is next looked up (a pause in typing).
-local SEARCH_MAX = 40
 local query, typing, key_i, query_due = "", false, 1, nil
-local KEY_ROWS = { "ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ0123", "456789-'.&" }
-local KEYS = {}
-for r, row in ipairs(KEY_ROWS) do
-  for c = 1, #row do
-    KEYS[#KEYS + 1] = { label = string.sub(row, c, c), text = string.sub(row, c, c), row = r, col = c - 1, span = 1 }
-  end
-end
-KEYS[#KEYS + 1] = { label = "SPACE", text = " ", row = 5, col = 0, span = 4 }
-KEYS[#KEYS + 1] = { label = "DELETE", action = "delete", row = 5, col = 4, span = 3 }
-KEYS[#KEYS + 1] = { label = "DONE", action = "done", row = 5, col = 7, span = 3 }
--- want is the offset last asked for: page turns made before that page
--- arrives count from it, so a held direction keeps turning.
-local page = { games = {}, total = 0, offset = 0, want = 0, loading = true, err = nil }
+-- page is what the shelf shows. games[i] is false while its row is not read:
+-- the shelf draws a blank tile there, so the tiles always turn with the
+-- cursor and a title is never shown at another game's place.
+local page = { games = {}, total = 0, offset = 0, loading = true, err = nil }
+-- rows holds the games read around the page (rows[1] is the library's first
+-- game). A host with a large library takes a second for any read, so Home
+-- reads BLOCK rows at a time and keeps AHEAD pages ready the way the player
+-- turns. dir is that way; reading is the block on its way; retry_due is when
+-- to ask again after an error.
+local BLOCK, BEHIND, AHEAD = 60, 2, 3
+local rows, dir, reading, retry_due = {}, 1, nil, nil
+local cancel_page = nil
 local continue = {}
 local window_gen = 0
+-- releases_due is when to ask where the shown games play: once the player
+-- stops turning pages, not for each page passed.
+local RELEASES_AFTER = 0.25
+local releases_due = nil
 local releases = {}    -- game_key -> play_on rows (nil while loading)
 
 -- SYSTEMS state.
@@ -173,6 +180,23 @@ local function core_ids_for(class)
   return ids
 end
 
+-- The systems the class's cores play: their scanned folder games have no
+-- core entry, so the core filter keeps them by system. Arcade games are
+-- kept by the core their MRA names instead, so Arcade adds none.
+local function core_systems_for(class)
+  local seen, out = {}, {}
+  if class == "arcade" then return out end
+  for _, c in ipairs(systems.rows) do
+    if (c.core_class or "computer") == class then
+      for _, id in ipairs(c.systems or {}) do
+        if not seen[id] then seen[id] = true; out[#out + 1] = id end
+      end
+    end
+  end
+  table.sort(out)
+  return out
+end
+
 local function remember()
   store.set("home", { tab = TABS[tab] })
 end
@@ -195,8 +219,12 @@ local function unavailable_word(rows)
 end
 
 local function publish_game(game)
+  if not game and (page.loading or #page.games > 0) then
+    destination.set{ kind = "unresolved", label = "Checking the library…" }
+    return
+  end
   if not game then
-    destination.set{ kind = "unresolved", label = "No games here yet" }
+    destination.set{ kind = "unresolved", label = "No games here yet", status = "No games here yet." }
     return
   end
   local rows = releases[game.game_key or ""]
@@ -244,10 +272,13 @@ local function publish()
   end
   if tab == 2 then
     local t = shown[wall_i]
-    if in_rail then
+    if #shown == 0 then
+      destination.set{
+        kind = "unresolved", label = CLASSES[class_i].label,
+        status = F.settled() and "Nothing here yet. Get More has systems to install." or "Checking what's on this FES…",
+      }
+    elseif in_rail then
       destination.set{ kind = "unresolved", label = CLASSES[class_i].label }
-    elseif not t then
-      destination.set{ kind = "unresolved", label = "No machines in " .. CLASSES[class_i].label }
     elseif t.family then
       F.publish(t.family)
     elseif t.action then
@@ -281,8 +312,17 @@ local function publish()
       local f = FILTERS[rail_action_i]
       destination.set{ kind = "action", action = f.action, label = f.label, status = f.status, explain = f.explain }
     else
-      destination.set{ kind = "unresolved", label = FILTERS[filter_i].label }
+      destination.set{
+        kind = "unresolved", label = FILTERS[filter_i].label,
+        status = #page.games == 0 and "No games here yet." or nil,
+      }
     end
+    return
+  end
+  if page.following then
+    -- A reread moved the selected game; nothing is playable until the
+    -- shelf shows it again.
+    destination.set{ kind = "unresolved", label = "Finding your game" }
     return
   end
   publish_game(page.games[shelf_i])
@@ -300,63 +340,311 @@ local function load_releases(game)
   end)
 end
 
-local function load_page(offset)
-  window_gen = window_gen + 1
-  local gen = window_gen
+-- game_ident names a game row across rereads: a reread can add or drop
+-- rows before it, so a position would land on another game.
+local function game_ident(game)
+  if not game then return nil end
+  local key = game.game_key
+  if key ~= nil and key ~= "" then return key end
+  return game.id
+end
+
+-- index_of_ident is the row of the game named ident, or nil.
+local function index_of_ident(games, ident)
+  if ident == nil then return nil end
+  for i, game in ipairs(games) do
+    if game_ident(game) == ident then return i end
+  end
+  return nil
+end
+
+-- LETTERS are the shelf's letter buckets: "#", then A to Z.
+local LETTERS = { "#" }
+for c = string.byte("A"), string.byte("Z") do LETTERS[#LETTERS + 1] = string.char(c) end
+
+local function letter_of(title)
+  local c = string.upper(string.sub(title or "", 1, 1))
+  if c >= "A" and c <= "Z" then return c end
+  return "#"
+end
+
+-- window_query is the library.window ask for the shelf at offset, or nil
+-- when the filter shown needs no ask (empty search, a class with no cores).
+local function window_query(offset, limit)
   local f = FILTERS[filter_i]
-  local q = { by_game = true, limit = per_page(), offset = math.max(0, offset or 0) }
+  local q = { by_game = true, limit = limit or per_page(), offset = math.max(0, offset or 0) }
   if f.id == "favourites" then q.favorites_only = true end
   if f.id == "recent" then q.played_only = true end
   if f.id == "search" then
-    -- No text yet asks nothing: the shelf says what to do.
-    if query == "" then
-      page = { games = {}, total = 0, offset = 0, want = 0, loading = false, err = nil }
-      shelf_i = 1
-      publish()
-      return
-    end
+    if query == "" then return nil end
     q.q = query
   end
   if f.class then
     q.core_ids = core_ids_for(f.class)
+    q.core_systems = core_systems_for(f.class)
     -- An empty core_ids list means no filter to the host: no cores of this
     -- class means no games, without asking.
-    if #q.core_ids == 0 then
-      page = { games = {}, total = 0, offset = 0, want = 0, loading = false, err = nil }
-      shelf_i = 1
-      publish()
-      return
+    if #q.core_ids == 0 then return nil end
+  end
+  return q
+end
+
+-- How many rows one look for a moved game reads, and how many looks it
+-- takes before it counts the game as gone.
+local FOLLOW_ROWS, FOLLOW_LOOKS = 60, 8
+
+local load_page
+
+-- lose_game is for a selected game a reread no longer lists: the focus
+-- goes to the rail, so A starts no game the player did not pick.
+local function lose_game()
+  page.following = nil
+  if area == "shelf" then area = "rail" end
+  publish()
+end
+
+-- settle_focus keeps the focus where it can be seen: an empty shelf has
+-- nothing to highlight. A Home the player has not touched yet parks it on
+-- the banner or Continue row, or else the filter rail, and gives it back to
+-- the shelf when games arrive. Later it goes to the rail and stays there.
+local function settle_focus()
+  if page.loading then return end
+  local waiting = parked and not touched
+  if #page.games > 0 then
+    if waiting then area = "shelf" end
+    parked = false
+  elseif area == "shelf" or waiting then
+    parked = true
+    area = not touched and (banner or #continue > 0) and "continue" or "rail"
+  end
+end
+
+-- follow_game finds the game named ident after a reread put it on another
+-- page. A game sits among the games of its title's letter, so the look
+-- reads that letter's rows, then shows the page that holds it on the grid
+-- the player pages through.
+local function follow_game(ident, title, gen)
+  local letters = page.letters or {}
+  local from = letters[letter_of(title)]
+  if not from then return lose_game() end
+  local stop = page.total
+  for _, at in pairs(letters) do
+    if at > from and at < stop then stop = at end
+  end
+  page.following = ident
+  publish()
+  local looks = 0
+  local function look(offset)
+    local q = window_query(offset, FOLLOW_ROWS)
+    looks = looks + 1
+    if not q or looks > FOLLOW_LOOKS or offset >= stop then return lose_game() end
+    library.window(q, function(p, err)
+      if gen ~= window_gen or page.following ~= ident then return end
+      if err or not p then return lose_game() end
+      local i = index_of_ident(p.games or {}, ident)
+      if not i then
+        if #(p.games or {}) == 0 then return lose_game() end
+        return look((p.offset or offset) + #p.games)
+      end
+      local at, n = (p.offset or offset) + i - 1, per_page()
+      local base = page.offset
+      load_page(math.max(0, base + n * math.floor((at - base) / n)), ident)
+    end)
+  end
+  look(from)
+end
+
+local function load_page_releases()
+  releases_due = nil
+  for _, game in ipairs(page.games) do
+    if game then load_releases(game) end
+  end
+end
+
+-- show_page puts the page at offset on the shelf from the rows held.
+local function show_page(offset)
+  local n = per_page()
+  if offset >= page.total then offset = n * math.floor(math.max(0, page.total - 1) / n) end
+  page.offset, page.games = offset, {}
+  -- Only the shown page's Play-on rows are kept, so paging through a large
+  -- library does not hold every game's releases.
+  local kept = {}
+  for i = 1, math.min(n, page.total - offset) do
+    local game = rows[offset + i] or false
+    page.games[i] = game
+    if game then
+      local key = game.game_key or ""
+      kept[key] = releases[key]
     end
   end
-  page.loading, page.want, page.jump = true, q.offset, nil
-  library.window(q, function(p, err)
+  releases = kept
+  shelf_i = math.max(1, math.min(shelf_i, #page.games))
+end
+
+local function hold_rows(p)
+  for i, game in ipairs(p.games or {}) do rows[(p.offset or 0) + i] = game end
+end
+
+local function cancel_block()
+  if reading then reading.cancel() end
+  reading = nil
+end
+
+-- wanted_block is the offset of the next block to read: the shown page
+-- first, then the pages the player is turning to. nil when all are held.
+local function wanted_block()
+  local n = per_page()
+  if dir > 0 then
+    for i = page.offset + 1, math.min(page.total, page.offset + n * (1 + AHEAD)) do
+      if not rows[i] then return i - 1, i end
+    end
+    return nil
+  end
+  for i = math.min(page.total, page.offset + n), math.max(1, page.offset - n * AHEAD + 1), -1 do
+    if not rows[i] then return math.max(0, i - BLOCK), i end
+  end
+  return nil
+end
+
+-- fetch reads the next block wanted, one at a time. A block on its way that
+-- does not hold the page now shown is given up for one that does.
+local function fetch()
+  if page.loading then return end
+  local from, missing = wanted_block()
+  if not from then return end
+  if reading then
+    local shown = missing > page.offset and missing <= page.offset + #page.games
+    if not shown or (missing > reading.from and missing <= reading.from + BLOCK) then return end
+    cancel_block()
+  end
+  local q = window_query(from, BLOCK)
+  if not q then return end
+  local block = { from = from }
+  reading, retry_due = block, nil
+  block.cancel = library.window(q, function(p, err)
+    if reading ~= block then return end
+    reading = nil
+    -- Another count means the library changed: its rows have moved.
+    if not err and p and p.total ~= page.total then return load_page(page.offset, true) end
+    if err or not p or #(p.games or {}) == 0 then
+      retry_due = room.time + 2
+      return
+    end
+    hold_rows(p)
+    local far = BLOCK * 2
+    for i in pairs(rows) do
+      if i < page.offset - far or i > page.offset + far then rows[i] = nil end
+    end
+    for _, game in ipairs(page.games) do
+      if not game then
+        show_page(page.offset)
+        if not releases_due then load_page_releases() end
+        publish()
+        break
+      end
+    end
+    fetch()
+  end)
+end
+
+-- turn_page shows the page at offset at once, with game sel selected.
+local function turn_page(offset, sel)
+  dir = offset < page.offset and -1 or 1
+  shelf_i = sel
+  show_page(math.max(0, offset))
+  releases_due = room.time + RELEASES_AFTER
+  fetch()
+end
+
+-- load_page reads the shelf afresh, with the pages around offset. keep
+-- rereads the page shown and keeps the selected game selected, following it
+-- to another page when the reread moved it there. keep may name the game
+-- (its ident) to select.
+function load_page(offset, keep)
+  window_gen = window_gen + 1
+  local gen = window_gen
+  if cancel_page then cancel_page() end
+  cancel_page = nil
+  cancel_block()
+  retry_due = nil
+  -- A follow's own page keeps nothing playable until it has selected the
+  -- game; any other read ends a follow.
+  page.following = type(keep) == "string" and keep or nil
+  local f = FILTERS[filter_i]
+  local q = window_query(math.max(0, offset - BEHIND * per_page()), BLOCK)
+  if not q then
+    -- No text yet asks nothing: the shelf says what to do.
+    page = { games = {}, total = 0, offset = 0, loading = false, err = nil }
+    rows, shelf_i = {}, 1
+    settle_focus()
+    publish()
+    return
+  end
+  page.loading = true
+  cancel_page = library.window(q, function(p, err)
     if gen ~= window_gen then return end
+    cancel_page = nil
     page.loading = false
+    if type(keep) == "string" and page.following ~= keep then
+      -- The player chose on the page shown while the look ran: keep it.
+      return fetch()
+    end
+    page.following = nil
+    local games, from = (p and p.games) or {}, (p and p.offset) or 0
+    local total = (p and p.total) or 0
+    -- The player may have turned pages while a reread was on its way.
+    local at = keep == true and page.offset or offset
+    if at ~= offset and at < total and (at < from or math.min(at + per_page(), total) > from + #games) then
+      return load_page(at, true)
+    end
+    -- The game selected when the answer comes, for the same reason.
+    local kept_game = page.games[shelf_i]
+    local kept_ident = type(keep) == "string" and keep or (keep and game_ident(kept_game)) or nil
     page.err = err
-    page.games = (p and p.games) or {}
-    page.total = (p and p.total) or 0
-    page.offset = (p and p.offset) or 0
-    page.want = page.offset
+    page.total = total
     page.letters = (p and p.letter_offsets) or {}
     -- The letter index belongs to this filter; a jump waits for the index
     -- of the filter now shown.
     page.letters_filter = f.id
-    shelf_i = math.max(1, math.min(shelf_i, #page.games))
-    -- Only the shown page's Play-on rows are kept, so paging through a
-    -- large library does not hold every game's releases.
-    local kept = {}
-    for _, game in ipairs(page.games) do
-      local key = game.game_key or ""
-      kept[key] = releases[key]
+    rows = {}
+    if p then hold_rows(p) end
+    show_page(at)
+    local found = index_of_ident(page.games, kept_ident)
+    if found then
+      shelf_i = found
+    elseif kept_ident then
+      -- On another page of the rows just read: turn to it.
+      local i = index_of_ident(games, kept_ident)
+      if i then
+        local place, n, base = from + i - 1, per_page(), page.offset
+        show_page(math.max(0, base + n * math.floor((place - base) / n)))
+        found = place - page.offset + 1
+        shelf_i = found
+      end
     end
-    releases = kept
-    for _, game in ipairs(page.games) do load_releases(game) end
+    load_page_releases()
+    if kept_ident and not found and not err then
+      if type(keep) == "string" then return lose_game() end
+      return follow_game(kept_ident, kept_game and kept_game.title, gen)
+    end
+    fetch()
+    settle_focus()
     publish()
   end)
 end
 
+-- pick_filter shows another filter's games. The old filter's leave the shelf
+-- at once.
+local function pick_filter(n)
+  filter_i, shelf_i, dir = n, 1, 1
+  page = { games = {}, total = 0, offset = 0, loading = true, err = nil }
+  rows = {}
+  load_page(0)
+end
+
 local function load_continue()
   library.query({ collection = "recents", limit = CONTINUE_MAX }, function(games, err)
+    local kept_ident = game_ident(continue[continue_i])
     continue = {}
     if not err then
       for _, game in ipairs(games or {}) do
@@ -365,8 +653,10 @@ local function load_continue()
         end
       end
     end
+    continue_i = index_of_ident(continue, kept_ident) or continue_i
     continue_i = math.max(1, math.min(continue_i, #continue))
     if area == "continue" and #continue == 0 and not banner then area = "shelf" end
+    settle_focus()
     publish()
   end)
 end
@@ -391,33 +681,40 @@ end
 
 local counts = {}      -- class id -> number of tiles
 
+-- add_origin adds the project a core comes from to a tile's list, once each,
+-- other projects before FES.
+local function add_origin(list, name)
+  if not name or name == "" then return end
+  for _, n in ipairs(list) do if n == name then return end end
+  if name ~= "FES" and list[#list] == "FES" then table.insert(list, #list, name) else list[#list + 1] = name end
+end
+
+-- A tile per family, core and action, sorted. split_tiles makes the wall's
+-- tiles from them.
+local grouped = {}
+
 local function rebuild_tiles()
-  tiles = {}
+  local tiles = {}
   for _, f in ipairs(F.list) do
     local ids = {}
-    local port, native = false, false
-    for _, v in ipairs(f.variants) do
-      ids[#ids + 1] = v.id
-      local row = systems.by_id[v.id]
-      if row and row.origin == "mister-port" then port = true else native = true end
-    end
+    for _, v in ipairs(f.variants) do ids[#ids + 1] = v.id end
     local maker, class = maker_of(ids)
     -- Every listed family shows, as on the cover Home: the default
     -- families stay on the wall (Unavailable) until a model is installed.
-    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", port = port, native = native, models = #f.variants, key = tile_key(maker, f.label) }
+    tiles[#tiles + 1] = { family = f, label = f.label, maker = maker, class = class or "computer", models = #f.variants, key = tile_key(maker, f.label) }
   end
   local consoles, arcades = F.extra_cores()
   for _, c in ipairs(consoles) do
     local maker, class = maker_of({ c.core_id })
-    tiles[#tiles + 1] = { core = c, label = c.label, maker = maker, class = class or "console", native = true, models = 1, key = tile_key(maker, c.label) }
+    tiles[#tiles + 1] = { core = c, label = c.label, maker = maker, class = class or "console", models = 1, key = tile_key(maker, c.label) }
   end
   for _, c in ipairs(arcades) do
-    tiles[#tiles + 1] = { core = c, label = c.label, maker = "", class = "arcade", native = true, models = 1, key = tile_key("", c.label) }
+    tiles[#tiles + 1] = { core = c, label = c.label, maker = "", class = "arcade", models = 1, key = tile_key("", c.label) }
   end
   if room.has_local_shell then
     tiles[#tiles + 1] = {
       action = "local_shell", label = "FesOS Workbench", mark = ">_", maker = "FES",
-      class = "utility", native = true, models = 1,
+      class = "utility", models = 1,
       status = "Local desktop & shell", explain = "Open the Workbench desktop, file manager, shell, and tools.",
       key = tile_key("FES", "FesOS Workbench"),
     }
@@ -431,8 +728,24 @@ local function rebuild_tiles()
   end
   table.sort(keys)
   for i, k in ipairs(keys) do tiles[i] = by_key[k] end
-  counts = {}
-  for _, t in ipairs(tiles) do counts[t.class] = (counts[t.class] or 0) + 1 end
+  grouped = tiles
+end
+
+-- split_tiles gives each model of a family with two or more installed a tile
+-- of its own, where the family's tile was.
+local function split_tiles()
+  tiles, counts = {}, {}
+  for _, t in ipairs(grouped) do
+    local models = t.models > 1 and F.installed_models(t.family)
+    if models then
+      for _, m in ipairs(models) do
+        tiles[#tiles + 1] = { family = m, group = t.label, label = m.label, maker = t.maker, class = t.class, models = 1 }
+      end
+    else
+      tiles[#tiles + 1] = t
+    end
+    counts[t.class] = (counts[t.class] or 0) + (models and #models or 1)
+  end
 end
 
 local function refresh_shown()
@@ -442,21 +755,29 @@ local function refresh_shown()
     if t.class == CLASSES[class_i].id then shown[#shown + 1] = t end
   end
   wall_i, wall_top = 1, 0
+  if not focused then return end
+  -- Without a tile of its name, the first of its family: the family was
+  -- split into models or folded into one tile.
+  local own, near
   for i, t in ipairs(shown) do
-    if focused and t.label == focused.label then wall_i = i end
+    if t.label == focused.label then own = i end
+    if not near and (t.group or t.label) == (focused.group or focused.label) then near = i end
   end
+  wall_i = own or near or 1
 end
 
 -- Each kit, hardware and library answer lands here. The wall is rebuilt
--- only when the families, the kit's extra cores or the catalog changed;
--- readiness and counts are read live when drawn.
-local tiles_generation, wall_generation = nil, 0
+-- only when the families, their installed models, the kit's extra cores or
+-- the catalog changed; readiness and counts are read live when drawn.
+local tiles_generation, models_generation, wall_generation = nil, nil, 0
 local function families_changed()
   local classes = refresh_classes()
-  if classes or F.generation ~= tiles_generation then
-    tiles_generation = F.generation
+  local regroup = classes or F.generation ~= tiles_generation
+  if regroup or F.models_generation ~= models_generation then
+    tiles_generation, models_generation = F.generation, F.models_generation
     wall_generation = wall_generation + 1
-    rebuild_tiles()
+    if regroup then rebuild_tiles() end
+    split_tiles()
     refresh_shown()
   end
   publish()
@@ -471,9 +792,53 @@ function load()
   publish()
 end
 
+-- Games added or removed while Home is open (from the games page on a
+-- phone, or a rescan) move the host's library revision; Home rereads its
+-- lists when it does, as it does on coming back from a game. A scan that is
+-- still reading folders moves it again and again: then only the games list
+-- and the counts of the systems it reads are read again, until it ends.
+local LIBRARY_EVERY = 3
+local library_due, library_seen, library_reading = nil, nil, false
+-- A scan runs, and it changed the library while it ran.
+local library_scanning, library_partial = false, false
+local function watch_library()
+  if library_reading or library.scan_status == nil then return end
+  if library_due and room.time < library_due then return end
+  library_due = room.time + LIBRARY_EVERY
+  library_reading = true
+  library.scan_status(function(scan, err)
+    library_reading = false
+    if err or type(scan) ~= "table" or scan.library_revision == nil then return end
+    local moved = library_seen ~= nil and library_seen ~= scan.library_revision
+    -- FES may still be looking for the folders to scan.
+    local busy = scan.running or scan.listing
+    local ended = library_scanning and not busy
+    library_seen = scan.library_revision
+    if not busy then
+      library_scanning = false
+      if ended then F.library_scan(scan) end
+      if moved or (ended and library_partial) then on_resume() end
+      library_partial = false
+      return
+    end
+    library_scanning = true
+    F.library_scan(scan)
+    if moved then
+      library_partial = true
+      load_page(page.offset, true)
+    end
+  end)
+end
+
 function update()
   F.update()
+  watch_library()
   if refresh_dev() then publish() end
+  if releases_due and room.time >= releases_due then load_page_releases() end
+  if retry_due and room.time >= retry_due then
+    retry_due = nil
+    fetch()
+  end
   if query_due and room.time >= query_due then
     query_due = nil
     shelf_i = 1
@@ -485,7 +850,7 @@ function on_resume()
   releases = {}
   F.reload()
   load_continue()
-  load_page(page.offset)
+  load_page(page.offset, true)
 end
 
 -- Input ----------------------------------------------------------------
@@ -503,12 +868,24 @@ end
 local function move_games(dx, dy)
   if area == "continue" then
     if dy < 0 then in_menu = true return true end
-    if dy > 0 then area = "shelf" return true end
+    if dy > 0 then
+      area = "shelf"
+      settle_focus()
+      return true
+    end
     if not banner then continue_i = math.max(1, math.min(#continue, continue_i + dx)) end
     return true
   end
   if area == "rail" then
-    if dx > 0 then rail_action_i = nil area = "shelf" return true end
+    if dx > 0 then
+      -- An empty shelf has nothing to highlight (an empty Search, a class
+      -- with no games): the highlight stays on the filter.
+      -- One still being read may have games: the answer decides.
+      if #page.games == 0 and not page.loading then return true end
+      rail_action_i = nil
+      area = "shelf"
+      return true
+    end
     local cur = rail_action_i or filter_i
     if dy < 0 and cur == 1 then
       rail_action_i = nil
@@ -521,29 +898,26 @@ local function move_games(dx, dy)
         rail_action_i = next_i
       else
         rail_action_i = nil
-        if next_i ~= filter_i then
-          filter_i, shelf_i = next_i, 1
-          load_page(0)
-        end
+        if next_i ~= filter_i then pick_filter(next_i) end
       end
     end
     return true
   end
+  -- Still moving: more pages may be turned.
+  if releases_due then releases_due = room.time + RELEASES_AFTER end
   local s = shelf_geom(g())
   local col, row = (shelf_i - 1) % s.cols, math.floor((shelf_i - 1) / s.cols)
   if dx < 0 and col == 0 then
-    if page.want > 0 then
-      load_page(page.want - per_page())
-      shelf_i = shelf_i + s.cols - 1
+    if page.offset > 0 then
+      turn_page(page.offset - per_page(), shelf_i + s.cols - 1)
     else
       area = "rail"
     end
     return true
   end
   if dx > 0 and col == s.cols - 1 then
-    if page.want + per_page() < page.total then
-      load_page(page.want + per_page())
-      shelf_i = shelf_i - s.cols + 1
+    if page.offset + per_page() < page.total then
+      turn_page(page.offset + per_page(), shelf_i - s.cols + 1)
     end
     return true
   end
@@ -560,7 +934,7 @@ end
 -- y is relative to the top of the wall. The wall turns a page when focus
 -- leaves the view: the focused row lands at the top going down and at the
 -- bottom going up, so a long wall redraws once a page, not once a row.
-local WALL_X, WALL_Y, TILE_H, GAP, HEAD_H = 130, 28, 70, 8, 12
+local WALL_X, WALL_Y, TILE_H, GAP, HEAD_H = 130, 28, 73, 8, 12
 
 -- The layout is cached until the class or the grid width changes, so a
 -- draw or a move does not lay out the whole wall again.
@@ -661,31 +1035,26 @@ end
 -- X on GAMES jumps to the next letter that has games ("#", then A to Z,
 -- wrapping), from the letter of the focused game. The host's window gives
 -- each letter's first offset with every page.
-local LETTERS = { "#" }
-for c = string.byte("A"), string.byte("Z") do LETTERS[#LETTERS + 1] = string.char(c) end
-
-local function letter_of(title)
-  local c = string.upper(string.sub(title or "", 1, 1))
-  if c >= "A" and c <= "Z" then return c end
-  return "#"
-end
-
 local function jump_letter()
   if page.letters_filter ~= FILTERS[filter_i].id then return true end
   local letters = page.letters or {}
-  -- While a jump's page loads, the next press counts from that letter.
   local game = page.games[shelf_i]
-  local from = (page.loading and page.jump) or (game and letter_of(game.title)) or "#"
-  local at = 1
+  local from = game and letter_of(game.title)
+  local at, best = 1, -1
   for i, l in ipairs(LETTERS) do
-    if l == from then at = i end
+    -- A game not read yet is of the last letter that starts at or before it.
+    local first = letters[l]
+    if from and l == from then
+      at = i
+    elseif not from and first and first < page.offset + shelf_i and first > best then
+      at, best = i, first
+    end
   end
   for step = 1, #LETTERS do
     local l = LETTERS[(at - 1 + step) % #LETTERS + 1]
     if letters[l] then
-      area, shelf_i = "shelf", 1
-      load_page(letters[l])
-      page.jump = l
+      area = "shelf"
+      turn_page(letters[l], 1)
       publish()
       return true
     end
@@ -705,8 +1074,7 @@ end
 local function start_typing()
   tab, in_menu, area, rail_action_i = 1, false, "rail", nil
   if FILTERS[filter_i].id ~= "search" then
-    filter_i = 1
-    load_page(0)
+    pick_filter(1)
   end
   typing = true
   room.text_input(true)
@@ -728,48 +1096,23 @@ local function stop_typing()
   return true
 end
 
-local function delete_char()
-  -- Remove the last character, not the last byte of one.
-  local cut = #query
-  while cut > 1 and string.byte(query, cut) >= 0x80 and string.byte(query, cut) < 0xC0 do cut = cut - 1 end
-  set_query(string.sub(query, 1, cut - 1))
-end
+local function delete_char() set_query(search_keys.delete(query)) end
 
 local function press_key(k)
   if k.action == "done" then return stop_typing() end
   if k.action == "delete" then delete_char() return true end
-  if #query < SEARCH_MAX then set_query(query .. k.text) end
+  set_query(search_keys.add(query, k.text))
   return true
 end
 
--- The key above or below: the one in that row whose span covers this
--- key's first column.
-local function key_move(dx, dy)
-  local k = KEYS[key_i]
-  if dx ~= 0 then
-    for i, o in ipairs(KEYS) do
-      if o.row == k.row and (dx > 0 and o.col == k.col + k.span or dx < 0 and o.col + o.span == k.col) then
-        key_i = i
-        return
-      end
-    end
-    return
-  end
-  local row = k.row + dy
-  for i, o in ipairs(KEYS) do
-    if o.row == row and k.col >= o.col and k.col < o.col + o.span then
-      key_i = i
-      return
-    end
-  end
-end
+local function key_move(dx, dy) key_i = search_keys.move(key_i, dx, dy) end
 
 local function typing_input(cmd)
   if cmd == "left" then key_move(-1, 0)
   elseif cmd == "right" then key_move(1, 0)
   elseif cmd == "up" then key_move(0, -1)
   elseif cmd == "down" then key_move(0, 1)
-  elseif cmd == "select" then press_key(KEYS[key_i])
+  elseif cmd == "select" then press_key(search_keys.keys()[key_i])
   elseif cmd == "text_done" then return stop_typing()
   elseif cmd == "backspace" then delete_char()
   elseif cmd == "back" then
@@ -783,13 +1126,14 @@ end
 
 function on_text(text)
   if not typing then return end
-  local room_left = SEARCH_MAX - #query
-  if room_left <= 0 then return end
-  set_query(query .. string.sub(text, 1, room_left))
+  set_query(search_keys.add(query, text))
   publish()
 end
 
 function on_input(cmd)
+  touched = true
+  -- The player acting stops a look for a moved game: they chose instead.
+  page.following = nil
   if typing then return typing_input(cmd) end
   if cmd == "tab" and not in_menu then return start_typing() end
   if cmd == "sort" and tab == 1 and not in_menu then
@@ -814,6 +1158,15 @@ function on_input(cmd)
     publish()
     return handled
   end
+  if cmd == "details" and tab == 1 and area == "shelf" and not in_menu and page.games[shelf_i] and not page.following then
+    open_info(page.games[shelf_i])
+    return true
+  end
+  if tab == 2 and cmd == "select" and in_rail and not in_menu and #shown > 0 then
+    in_rail = false
+    publish()
+    return true
+  end
   if tab == 1 and cmd == "select" and not in_menu then
     if area == "shelf" then
       open_info(page.games[shelf_i])
@@ -822,6 +1175,7 @@ function on_input(cmd)
     if area == "rail" then
       if rail_action_i then return false end
       if FILTERS[filter_i].id == "search" then return start_typing() end
+      if #page.games == 0 and not page.loading then return false end
       area = "shelf"
       publish()
       return true
@@ -834,12 +1188,15 @@ end
 -- after on_activate, so a click on a tab or rail leaves focus on that tab's
 -- rail, which publishes nothing playable. Hovering a tab does nothing.
 local function focus_hit(id, activate)
+  touched = true
+  -- Pointing stops a look for a moved game, as a press does.
+  page.following = nil
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
   if typing then
-    if kind ~= "key" or not KEYS[n] then return false end
+    if kind ~= "key" or not search_keys.keys()[n] then return false end
     key_i = n
-    if activate then press_key(KEYS[n]) end
+    if activate then press_key(search_keys.keys()[n]) end
     publish()
     return true
   end
@@ -859,12 +1216,9 @@ local function focus_hit(id, activate)
       rail_action_i = n
     else
       rail_action_i = nil
-      if n ~= filter_i then
-        filter_i, shelf_i = n, 1
-        load_page(0)
-      end
+      if n ~= filter_i then pick_filter(n) end
     end
-  elseif kind == "cover" and page.games[n] then
+  elseif kind == "cover" and page.games[n] ~= nil then
     area, shelf_i = "shelf", n
   elseif kind == "continue" and continue[n] then
     area, continue_i = "continue", n
@@ -953,7 +1307,7 @@ end
 local function keys_geom(grid)
   local s = shelf_geom(grid)
   local kh, gap = 14, 2
-  local h = #KEY_ROWS * (kh + gap) + kh + 8
+  local h = #search_keys.ROWS * (kh + gap) + kh + 8
   local kw = math.floor((s.w - 8 - gap * 9) / 10)
   return { x = s.x, y = grid.h - 24 - h, w = s.w, h = h, kw = kw, kh = kh, gap = gap }
 end
@@ -962,7 +1316,7 @@ local function draw_keys(grid)
   local t = th()
   local k = keys_geom(grid)
   retro.bevel(grid, k.x, k.y, k.w, k.h)
-  for i, key in ipairs(KEYS) do
+  for i, key in ipairs(search_keys.keys()) do
     local x = k.x + 4 + key.col * (k.kw + k.gap)
     local y = k.y + 4 + (key.row - 1) * (k.kh + k.gap)
     local w = key.span * k.kw + (key.span - 1) * k.gap
@@ -1014,7 +1368,7 @@ local function readiness(game)
   local ready = ready_rows(rows)
   local systems_line = {}
   for _, r in ipairs(rows) do
-    local tag = r.label .. (r.port and " PORT" or "")
+    local tag = r.label .. (r.origin_name ~= "" and " " .. r.origin_name or "")
     local seen = false
     for _, s in ipairs(systems_line) do if s == tag then seen = true end end
     if not seen then systems_line[#systems_line + 1] = tag end
@@ -1025,6 +1379,12 @@ end
 
 local function draw_cover(grid, game, i, x, y, w, h)
   retro.cover(grid, game, x, y, w, h, art)
+  hit(grid, "cover:" .. i, x, y, w, h)
+end
+
+-- A tile whose game is still being read.
+local function draw_blank(grid, i, x, y, w, h)
+  retro.bevel(grid, x, y, w, h, { fill = th().label_bar, inset = true })
   hit(grid, "cover:" .. i, x, y, w, h)
 end
 
@@ -1051,6 +1411,32 @@ local function draw_filters(grid)
   end
 end
 
+-- The footer names only the buttons that do something where the focus is.
+local function legend()
+  local words = {}
+  local function add(word) words[#words + 1] = word end
+  if in_menu then
+    add("A Open")
+  elseif tab == 2 then
+    if #shown > 0 then add(in_rail and "A Show systems" or "A Open") end
+  elseif area == "continue" then
+    add(banner and "A Finish setup" or "A Play")
+    if not banner then add("Y Info") end
+  elseif area == "rail" then
+    if rail_action_i then add("A Open " .. FILTERS[rail_action_i].label)
+    elseif FILTERS[filter_i].id == "search" then add("A Type a title")
+    elseif #page.games > 0 then add("A Show games") end
+  elseif page.games[shelf_i] then
+    local rows = releases[page.games[shelf_i].game_key or ""]
+    local ready = #ready_rows(rows)
+    add(ready == 0 and "A Open" or (#rows == 1 and "A Play" or "A Choose"))
+    add("Y Info")
+  end
+  if tab == 1 and not in_menu and #page.games > 0 and page.letters_filter == FILTERS[filter_i].id and next(page.letters or {}) then add("X A-Z") end
+  add("LB/RB Menu")
+  return table.concat(words, "  ")
+end
+
 local function draw_games(grid)
   local t = th()
   local sel_i = rail_action_i or filter_i
@@ -1067,7 +1453,7 @@ local function draw_games(grid)
     if query_due then msg = "Searching…" end
     retro.text(grid, msg, s.x, s.y + 8, { color = t.secondary, on = "background", dim = true, max_w = s.w })
   elseif #page.games == 0 then
-    retro.text(grid, "No games here yet.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
+    retro.text(grid, library_scanning and "Looking for games…" or "No games here yet.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
     -- Skipped setup is the usual reason on a new kit: say how to fix it.
     if banner and FILTERS[filter_i].id == "all" then
       local hy = s.y + 24
@@ -1082,11 +1468,15 @@ local function draw_games(grid)
     local x, y = s.x + col * (s.cw + s.gap), s.y + row * (s.ch + s.gap)
     -- A cover is a gfx.segment run, keyed by its place, its game and
     -- whether the cover image has loaded (box art until then).
-    local im = game.id and image.cover(game.id)
+    local im = game and game.id and image.cover(game.id)
     if im and not im.ready and not im.err then painted.covers[#painted.covers + 1] = im end
-    local key = "cover|" .. i .. "|" .. tostring(game.id) .. "|" .. (im and im.ready and "i" or "")
-    gfx.segment(key, draw_cover, grid, game, i, x, y, s.cw, s.ch)
-    if area == "shelf" and i == shelf_i and not in_menu and not typing then focus(grid, x, y, s.cw, s.ch) end
+    if game then
+      local key = "cover|" .. i .. "|" .. tostring(game.id) .. "|" .. (im and im.ready and "i" or "")
+      gfx.segment(key, draw_cover, grid, game, i, x, y, s.cw, s.ch)
+    else
+      gfx.segment("blank|" .. i, draw_blank, grid, i, x, y, s.cw, s.ch)
+    end
+    if area == "shelf" and i == shelf_i and not in_menu and not typing and not page.following then focus(grid, x, y, s.cw, s.ch) end
   end
   -- Info line: title, year, readiness word and one chip per system. The
   -- on-screen keys cover it while typing.
@@ -1108,6 +1498,8 @@ local function draw_games(grid)
       retro.text(grid, chip, cx + 3, iy + 16, { face = "pixel", color = t.bevel_light, on = t.bevel_dark })
       cx = cx + w + 4
     end
+  elseif game == false and not typing then
+    retro.text(grid, "Checking the library…", s.x + 6, iy + 2, { color = t.secondary, on = "label_bar", dim = true })
   end
   local total = page.total > 0 and string.format("  %d-%d of %d", page.offset + 1, page.offset + #page.games, page.total) or ""
   if typing then
@@ -1115,11 +1507,7 @@ local function draw_games(grid)
     footer(grid, "A Type  B Delete  DONE or Enter Finish" .. total, painted.name)
     return
   end
-  if area == "rail" and not in_menu and rail_action_i then
-    footer(grid, "A Open Workbench   LB/RB Menu   B Back", painted.name)
-    return
-  end
-  footer(grid, "A Play  Y Info  X A-Z  LB/RB Menu  B Back" .. total, painted.name)
+  footer(grid, legend() .. total, painted.name)
 end
 
 -- A game count line in w: all of it, or else the number alone. Text cut short
@@ -1128,39 +1516,44 @@ local function count_in(grid, line, w)
   if retro.measure(grid, line, 8, "pixel") <= w then return line end
   line = string.gsub(line, " yet$", "")
   if retro.measure(grid, line, 8, "pixel") <= w then return line end
+  if string.find(line, "^Looking") then return "Looking…" end
   return string.match(line, "^%d+%+?") or "0"
 end
 
 local function tile_body(grid, L, i, y, accent, games)
   local t, tile, x, tw, s = th(), shown[i], L.items[i].x, L.tw, grid.scale
   retro.bevel(grid, x, y, tw, TILE_H)
-  retro.rect(grid, x + 2, y + 2, tw - 4, 3, accent)
-  if tile.family then
-    F.plain_mark(tile.family, grid.ox + (x + 6) * s, grid.oy + (y + 8) * s, (tw - 12) * s, 28 * s, 10)
-  elseif tile.mark then
-    retro.rect(grid, x + 6, y + 8, tw - 12, 28, t.label_bar)
-    retro.text(grid, tile.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })
-  else
-    retro.rect(grid, x + 6, y + 8, tw - 12, 28, t.label_bar)
-    retro.text(grid, tile.core.art.mark, x + 6, y + 16, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })
-  end
+  -- The band names the project each core comes from. Where the names don't
+  -- all fit, "+" says there are more; the system view names each model's.
+  retro.rect(grid, x + 2, y + 2, tw - 4, 10, accent)
   if tile.lines_w ~= tw then
     tile.lines, tile.lines_w = retro.wrap(grid, tile.label, tw - 8, t.body_face, 2), tw
+    local origins = {}
+    for _, v in ipairs(tile.family and tile.family.variants or {}) do
+      local row = systems.by_id[v.id]
+      add_origin(origins, row and row.origin_name)
+    end
+    tile.from = table.concat(origins, "+")
+    if origins[2] and retro.measure(grid, tile.from, 8, "pixel") > tw - 8 then tile.from = origins[1] .. "+" end
+  end
+  if tile.from ~= "" then
+    retro.text(grid, tile.from, x + 4, y + 3, { face = "pixel", color = t.text, on = accent, max_w = tw - 8 })
+  end
+  if tile.family then
+    F.plain_mark(tile.family, grid.ox + (x + 6) * s, grid.oy + (y + 13) * s, (tw - 12) * s, 26 * s, 10)
+  elseif tile.mark then
+    retro.rect(grid, x + 6, y + 13, tw - 12, 26, t.label_bar)
+    retro.text(grid, tile.mark, x + 6, y + 21, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })
+  else
+    retro.rect(grid, x + 6, y + 13, tw - 12, 26, t.label_bar)
+    retro.text(grid, tile.core.art.mark, x + 6, y + 21, { face = "pixel", color = t.highlight, on = "label_bar", max_w = tw - 12, align = "center" })
   end
   local lines = tile.lines
   for n, line in ipairs(lines) do
-    retro.text(grid, line, x + 4, y + 36 + (n - 1) * 11, { color = t.on_accent, on = "raised" })
+    retro.text(grid, line, x + 4, y + 39 + (n - 1) * 11, { color = t.on_accent, on = "raised" })
   end
-  -- FES cores are the norm; only a family with a MiSTer port is badged. The
-  -- badge gives way to a number too long to stand beside it.
-  local badge = tile.port and (tile.native and "+PORT" or "PORT") or ""
   local w = tw - 8
-  local beside = badge ~= "" and w - 4 - retro.measure(grid, badge, 8, "pixel") or w
-  local sub = count_in(grid, games, beside)
-  retro.text(grid, sub, x + 4, y + 60, { face = "pixel", color = t.bevel_dark, on = "raised", dim = true, max_w = w })
-  if badge ~= "" and retro.measure(grid, sub, 8, "pixel") <= beside then
-    retro.text(grid, badge, x + tw - 4, y + 60, { face = "pixel", color = t.classes.handhelds, on = "raised", dim = true, align = "right" })
-  end
+  retro.text(grid, count_in(grid, games, w), x + 4, y + 63, { face = "pixel", color = t.bevel_dark, on = "raised", dim = true, max_w = w })
   hit(grid, "tile:" .. i, x, y, tw, TILE_H)
 end
 
@@ -1170,7 +1563,7 @@ local function icon_key(family)
 end
 
 -- A tile is a gfx.segment run, so a draw copies the tiles that did not
--- change (a full wall is about 9,000 instructions to draw). The key names
+-- change (a full wall is about 18,000 instructions to draw). The key names
 -- the tile (class and wall generation), its place, game count and exact
 -- icon. Focus blinks, so it is drawn outside the run.
 local function draw_tile(grid, L, i, y, accent)
@@ -1223,7 +1616,7 @@ local function draw_systems(grid)
   if last and top + last.y + TILE_H - wall_top > bottom then
     retro.text(grid, "▼", grid.w - 14, bottom - 10, { face = "pixel", color = t.highlight, on = "background" })
   end
-  footer(grid, "A Open   Y Info   LB/RB Menu   B Back", painted.name)
+  footer(grid, legend(), painted.name)
 end
 
 local function unchanged(name)

@@ -13,7 +13,7 @@ import (
 	"sync"
 
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 )
 
 const hpsContextScope = "source-bound-hps-first-context-v1"
