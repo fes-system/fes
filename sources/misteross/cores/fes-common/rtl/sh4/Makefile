@@ -163,7 +163,7 @@ hybrid-holly-cosim:
 	$(CC) -std=c11 -O2 -ffp-contract=off -Wall -Wextra -Werror \
 		-I"$(abspath $(APPCORE_SH4))" -I"$(abspath $(APPCORE_INC))" \
 		-c "$(abspath $(APPCORE_SH4)/sh4_appcore.c)" -o "$(BUILD)/hybrid-holly-cosim/sh4_appcore.o"
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall \
+	$(VERILATOR) $(VERILATOR_WAIVERS) "$(abspath hybrid_holly_cosim.vlt)" --cc --exe --build -Wall \
 		--top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b1" \
 		-CFLAGS "-std=c++20 -O2 -ffp-contract=off -I$(abspath $(APPCORE_SH4)) -I$(abspath $(APPCORE_INC))" \
 		-LDFLAGS "$(BUILD)/hybrid-holly-cosim/sh4_interp.o $(BUILD)/hybrid-holly-cosim/sh4_jit_arm64.o $(BUILD)/hybrid-holly-cosim/sh4_appcore.o" \

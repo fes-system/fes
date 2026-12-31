@@ -174,8 +174,8 @@ module fes_sh4_bridge #(
     logic [31:0] aligned_rdata;
     always_comb begin
         unique case (bus_size)
-            2'd0: aligned_rdata = {24'b0, mem_rdata >> {bus_addr[1:0], 3'b000}} & 32'h0000_00ff;
-            2'd1: aligned_rdata = {16'b0, mem_rdata >> {bus_addr[1], 4'b0000}} & 32'h0000_ffff;
+            2'd0: aligned_rdata = (mem_rdata >> {bus_addr[1:0], 3'b000}) & 32'h0000_00ff;
+            2'd1: aligned_rdata = (mem_rdata >> {bus_addr[1], 4'b0000}) & 32'h0000_ffff;
             default: aligned_rdata = mem_rdata;
         endcase
     end
