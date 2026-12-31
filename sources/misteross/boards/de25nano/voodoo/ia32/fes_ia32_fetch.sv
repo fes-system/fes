@@ -37,13 +37,18 @@ module fes_ia32_fetch (
     wire [31:0] address = jump ? target : reload ? pc : sequential;
     wire [11:0] probe_index = index(address[17:0]);
     wire [11:0] write_index = sweep ? sweep_index : index(pc[17:0]);
+    // Two different indices prevent a pair of instructions from
+    // conflicting in both ways. Both are invertible given pc[24:12].
+    // Keep the replacement bit at the first index. It is a hint only.
+    wire [11:0] probe_other = address[11:0] ^ address[24:13];
+    wire [11:0] write_other = sweep ? sweep_index : pc[11:0] ^ pc[24:13];
     for (genvar n=0; n<2; n++) begin : g_way
         (* ramstyle = "M20K, no_rw_check" *) entry_t cache [4096];
         assign hit[n] = lines[n].valid && lines[n].tag == probing[24:12] && ~|probing[31:25];
         always_ff @(posedge clk) begin
             if (sweep || (fill && victim == n[0]))
-                cache[write_index] <= {!sweep,pc[24:12],decoded};
-            if (lookup) lines[n] <= cache[probe_index];
+                cache[n == 0 ? write_index : write_other] <= {!sweep,pc[24:12],decoded};
+            if (lookup) lines[n] <= cache[n == 0 ? probe_index : probe_other];
         end
     end
     (* ramstyle = "M20K, no_rw_check" *) logic recent [4096];

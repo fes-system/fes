@@ -470,7 +470,13 @@ entry. The [decoder](ia32/fes_ia32_decode.sv) implements the integer,
 string and x87 subset used by the measured loops. Its [integer divider](ia32/fes_ia32_divide.sv)
 skips zero high bytes of the quotient and resolves two bits per clock.
 Comparisons update the x87 condition bits from the registered operands.
-Arithmetic uses the shared x87 execution and rounding pipelines.
+In 53-bit round-to-nearest mode a [short pipeline](ia32/fes_ia32_real53.sv)
+handles pairs of normal operands with at most 53 significant bits and
+biased exponents from 0x3000 to 0x4fff. Sums, differences and products
+take four clocks. [Division](ia32/fes_ia32_fdiv53.sv) produces three
+quotient bits per step and shares the final rounding slot. All other
+operands and modes use the shared x87 execution and rounding pipelines.
+Both can return in one clock to different physical registers.
 [One DPMI service](ia32/fes_ia32_cd.sv)
 handles MSCDEX IOCTL status queries for a stationary data disc. A polled
 timer word replaces the timer interrupt. Input state comes from the
@@ -478,7 +484,9 @@ checkpoint. BIOS, DOS startup, VGA, live keyboard interrupts, audio and
 disc streaming stay outside this experiment. A trap terminates the run.
 
 The CPU runs at 125 MHz from the TMU PLL's third output. Its two-way,
-8,192-entry decode cache requires an immutable executable range. A two-way
+8,192-entry decode cache uses a different address hash for each way.
+Instruction bounds are checked before filling from the immutable
+executable range. A two-way
 64 KiB write-back cache fetches aligned 32-byte lines through the HPS
 window. The two ways share a replacement bit per set. On a dirty miss
 the controller reconstructs the original address from the victim tag

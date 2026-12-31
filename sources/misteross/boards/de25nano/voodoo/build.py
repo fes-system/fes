@@ -10,7 +10,8 @@ COMMON = "sources/misteross/cores/fes-common/"
 IA32 = (tuple(COMMON + "rtl/i386/fes_x87_" + unit + ".sv"
               for unit in ("pkg", "fast", "slow", "core", "round"))
         + tuple(BOARD + "voodoo/ia32/fes_ia32" + unit + ".sv"
-                for unit in ("_pkg", "_decode", "_fetch", "_cache", "_alu", "_divide", "_float", "_cd", "",
+                for unit in ("_pkg", "_decode", "_fetch", "_cache", "_alu", "_divide",
+                             "_fdiv53", "_real53", "_float", "_cd", "",
                              "_fifo", "_link", "_host")))
 NAME = "Voodoo Graphics replay"
 DIRECTORY = "voodoo"

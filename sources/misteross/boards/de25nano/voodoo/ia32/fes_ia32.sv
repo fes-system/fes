@@ -57,10 +57,15 @@ module fes_ia32 (
     assign debug_flags = {20'd0,flags[5],1'b0,interrupts,1'b0,flags[4:3],1'b0,
                           flags[2],1'b0,flags[1],1'b1,flags[0]};
 
+    // Only install entries whose entire instruction lies in the
+    // immutable text range. The tag and set bits reconstruct every
+    // guest PC bit and high aliases always miss. Check once per fill.
+    wire [25:0] end_pc = {1'b0,pc[24:0]} + {22'b0,entry_op.len};
+    wire complete = |entry_op.len && end_pc <= {1'b0,text_hi};
     fes_ia32_fetch fetch (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
         .jump,.accept(retire),.target,.valid,.pc,.successor,.insn(u),
-        .miss(fetch_miss),.fill(decoded && state == INSTALL),.decoded(entry_op)
+        .miss(fetch_miss),.fill(decoded && state == INSTALL && complete),.decoded(entry_op)
     );
     logic [255:0] line, code_line;
     wire [351:0] window = {line[95:0],code_line};
@@ -178,7 +183,6 @@ module fes_ia32 (
     wire moving = u.op == MOV || u.op == MOVSX || u.op == MOVZX;
     logic do_store, read_data, advance_string;
     wire executable = pc[31:25] == 0 && pc[24:0] >= text_lo && pc[24:0] < text_hi;
-    wire valid_instruction = executable && |u.len && successor <= {7'd0,text_hi};
 
     always_comb begin
         next = state;
@@ -230,7 +234,10 @@ module fes_ia32 (
             end
             DECODE: next = INSTALL;
             INSTALL: if (cache_done) next = DECODE;
-                else if (decoded) next = ISSUE;
+                else if (decoded) begin
+                    if (!complete) error = 2;
+                    else next = ISSUE;
+                end
             LOAD: if (load_ready) begin
                 next = EXECUTE;
                 if (moving) begin
@@ -282,7 +289,7 @@ module fes_ia32 (
         endcase
 
         if (execute) begin
-            if (!valid_instruction || u.op == ILLEGAL) error = 2;
+            if (u.op == ILLEGAL) error = 2;
             else if (string_op && u.repeat_string && ecx == 0) retire = 1;
             else if (state == ISSUE && read_operand) begin
                 if (stack_read) address = u.op == LEAVE ? ebp : esp;
@@ -460,7 +467,7 @@ module fes_ia32 (
     always_ff @(posedge clk) if (!reset) begin
         if (start) assert (state == OFF);
         if (div_start) assert (!div_busy);
-        if (retire) assert (valid && valid_instruction);
+        if (retire) assert (valid && executable && |u.len && successor <= {7'd0,text_hi});
         if (posted) assert (bar_addr[1:0] == 0);
     end
     // synthesis translate_on

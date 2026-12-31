@@ -21,7 +21,8 @@ static void check(bool ok, const char* message) {
 }
 
 static void test(const Bytes& code, Word fault, const std::vector<Write>& expected = {},
-                 Word flags = 0x202, bool check_replacements = false) {
+                 Word flags = 0x202, bool check_replacements = false,
+                 unsigned expected_decodes = 0) {
     constexpr Word entry = 0x10001e;
     std::vector<Word> ram(1u << 23);
     check(!code.empty() && code.size() < 65536, "bad fixture");
@@ -41,7 +42,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
     u.bar_status = 0x1234003f;
 
     size_t posts = 0;
-    unsigned stopped = 0;
+    unsigned stopped = 0, decodes = 0;
     std::vector<Word> replacements;
     unsigned delay = 0, stall = 0, evictions = 0;
     Word block = 0;
@@ -62,7 +63,10 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
                   "executed beyond final accepted post");
             if (++stopped == 32) return;
         }
+        decodes += !u.reset && u.fetched;
         if (u.fault) {
+            if (expected_decodes)
+                check(decodes == expected_decodes, "unexpected decode-cache misses");
             if (u.fault != fault || posts != expected.size())
                 std::fprintf(stderr, "pc=%08x fault %u, %zu posts\n", u.pc, u.fault, posts);
             check(u.fault == fault && posts == expected.size(), "wrong trap or missing writes");
@@ -167,6 +171,27 @@ static void divisions() {
     test(code, 5);
 }
 
+// Three loop blocks have the same low folded index. A conventional
+// two-way set thrashes. Different second indices keep all three resident.
+static void decode_conflicts() {
+    // At entry 0x10001e, loop starts at 0x100100.
+    // XORing a PC with 0x1041 or 0x2082 leaves bit i XOR bit i+6
+    // unchanged for 0 <= i < 12. The second probe separates the blocks.
+    constexpr Word a = 0x100 - 0x1e, b = 0x1141 - 0x1e, c = 0x2182 - 0x1e;
+    Bytes code{0xb9, 64,0,0,0};       // mov ecx,64
+    auto jump = [&](Word target) {
+        Word delta = target - Word(code.size()) - 4;
+        for (int i = 0; i < 32; i += 8) code.push_back(uint8_t(delta >> i));
+    };
+    code.push_back(0xe9); jump(a);
+    code.resize(a); code.insert(code.end(), {0x40,0xe9}); jump(b); // inc eax
+    code.resize(b); code.insert(code.end(), {0x01,0xc0,0xe9}); jump(c); // add eax,eax
+    code.resize(c); code.insert(code.end(), {0x49,0x0f,0x85}); jump(a); // dec ecx, jnz
+    code.insert(code.end(), {0xa3,4,0,0,0xd0, 0x0f,0x0b});
+    // 2*(2^64-1) mod 2^32, followed by UD2.
+    test(code, 2, {{4,0xfffffffe}}, 0x202, false, 10);
+}
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     check(argc == 2, "missing test program");
@@ -182,9 +207,11 @@ int main(int argc, char** argv) {
         {124, 0x40000000}, {128, 0x80000000}, {132, 0x1234ff82}, {136, 0xdeadffff},
         {140, 0}, {144, 0xffffffff}, {148, 0xabcdc000}, {152, 0xabcd0001},
         {156, 0x101}, {160, 0x101}, {164, 0xabcd0000},
-        {168, 0x4000}, {172, 0x100}, {176, 0}, {180, 0x4501}, {0x128, 1}
+        {168, 0x4000}, {172, 0x100}, {176, 0}, {180, 0x4501},
+        {184, 0x40000000}, {188, 0x55555555}, {192, 0x3fd55555}, {196, 0x20}, {0x128, 1}
     }, 0x202, true);
     divisions();
+    decode_conflicts();
     // Both posts see backpressure. Stop only when the second transfers.
     test({0xb8,1,0,0,0, 0xa3,4,0,0,0xd0, 0xa3,0x28,1,0,0xd0, 0x0f,0x0b},
          0, {{4,1}, {0x128,1}});

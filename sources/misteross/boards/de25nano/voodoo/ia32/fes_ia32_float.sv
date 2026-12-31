@@ -28,11 +28,15 @@ module fes_ia32_float (
     result_t response;
     // A dependent operation can consume a rounded result on its write
     // edge. Compare physical slots because FXCH may have renamed ST(i).
-    wire returning = returned;
-    wire forward_head = returning && response.slot[2:0] == head;
-    wire forward_other = returning && response.slot[2:0] == other;
-    wire [79:0] first = forward_head ? response.value : registers[head];
-    wire [79:0] indexed = forward_other ? response.value : registers[other];
+    wire short_return, short_pe, use_short;
+    wire [2:0] short_slot;
+    wire [79:0] short_value;
+    wire short_head = short_return && short_slot == head;
+    wire short_other = short_return && short_slot == other;
+    wire forward_head = (returned && response.slot[2:0] == head) || short_head;
+    wire forward_other = (returned && response.slot[2:0] == other) || short_other;
+    wire [79:0] first = short_head ? short_value : forward_head ? response.value : registers[head];
+    wire [79:0] indexed = short_other ? short_value : forward_other ? response.value : registers[other];
     assign status = {1'b0,flags[2],top,flags[1],1'b0,flags[0],2'b0,exceptions};
 
     function automatic logic [79:0] extend(input logic [63:0] x,
@@ -109,8 +113,15 @@ module fes_ia32_float (
     logic [79:0] left, right;
     logic [1:0] precision_mode, round_mode;
     raw_t raw;
+    wire short_ready, common_ready;
+    assign req_ready = use_short ? short_ready : common_ready;
+    fes_ia32_real53 normal (
+        .clk,.reset,.valid(req_valid && req_ready),.a(left),.b(right),
+        .op(operation),.precision_mode,.round_mode,.tag,.eligible(use_short),.ready(short_ready),
+        .returned(short_return),.slot(short_slot),.value(short_value),.inexact(short_pe)
+    );
     fes_x87_core #(.SHORT_NORMALIZE(1),.NORMAL_BYPASS(1)) arithmetic (
-        .clk,.reset,.flush(1'b0),.req_valid,.ext_ready(1'b1),.req_ready,
+        .clk,.reset,.flush(1'b0),.req_valid(req_valid && !use_short),.ext_ready(1'b1),.req_ready(common_ready),
         .req_op(operation),.req_a(left),.req_b(right),.req_pc(precision_mode),
         .req_rc(round_mode),.req_slot({1'b0,tag}),.raw_valid,.raw
     );
@@ -173,14 +184,18 @@ module fes_ia32_float (
             control <= initial_control;
             for (int i=0; i<8; i++) names[i] <= i[2:0];
         end else begin
-            if (returned || comparing)
+            if (returned || comparing || short_return)
                 exceptions <= exceptions | (returned ? response.flags : 6'd0) |
-                              (comparing ? compare_flags : 6'd0);
+                              (comparing ? compare_flags : 6'd0) | {short_return && short_pe,5'd0};
             comparing <= issue && compare;
             if (comparing) flags <= unordered ? 3'b111 : equal ? 3'b100 : {2'b0,less};
             if (returned) begin
                 registers[response.slot[2:0]] <= response.value;
                 pending[response.slot[2:0]] <= 0;
+            end
+            if (short_return) begin
+                registers[short_slot] <= short_value;
+                pending[short_slot] <= 0;
             end
             if (req_ready) req_valid <= 0;
             if (issue) begin
@@ -233,6 +248,10 @@ module fes_ia32_float (
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset && !init && returned) begin
         assert (!response.slot[3] && pending[response.slot[2:0]]);
+    end
+    always_ff @(posedge clk) if (!reset && !init && short_return) begin
+        assert (pending[short_slot]);
+        assert (!returned || short_slot != response.slot[2:0]);
     end
     // synthesis translate_on
 endmodule

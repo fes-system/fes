@@ -224,6 +224,29 @@ _start:
     fnstsw ax
     and eax, 0x4501
     mov [bar+180], eax
+    /* Rename a pending 1/3, a shared-lane sum with zero and
+       a short-lane sum. Check the exact quotient and precision flag. */
+    mov dword ptr [0x2aa4], 0x127f
+    fldcw word ptr [0x2aa4]
+    mov dword ptr [0x2aa8], 0x40400000
+    fld1
+    fdiv dword ptr [0x2aa8]
+    fldz
+    fld1
+    faddp
+    fld1
+    fadd st, st(0)
+    fxch st(2)
+    fstp qword ptr [0x2ab0]
+    fmulp
+    fstp dword ptr [bar+184]
+    mov eax, [0x2ab0]
+    mov [bar+188], eax
+    mov eax, [0x2ab4]
+    mov [bar+192], eax
+    fnstsw ax
+    and eax, 0x3820
+    mov [bar+196], eax
     mov dword ptr [bar+0x128], 1
     ud2
 divide:

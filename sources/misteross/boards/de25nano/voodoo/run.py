@@ -181,6 +181,17 @@ def cpu_sim(verilator, out):
     compile_sim(cmd, dest / "build.log")
     subprocess.run([dest / "Vfes_ia32", program], check=True, timeout=60)
 
+    # Check values, tags, precision flags and result-port contention
+    # independently of the instruction-level test.
+    cmd = [verilator, "-Wall", "-Wno-UNUSEDSIGNAL", "--assert", "--cc", "--exe",
+           "--build", "-j", "2", "--Mdir", str(dest), "--top-module", "fes_ia32_real53",
+           "-CFLAGS", "-std=c++17 -O2 -frounding-math -ffp-contract=off -UNDEBUG",
+           *[ROOT.parents[1] / path for path in machine.IA32
+             if path.endswith(("fes_x87_pkg.sv", "fes_ia32_fdiv53.sv", "fes_ia32_real53.sv"))],
+           HERE / "ia32/real53.cpp"]
+    compile_sim(cmd, dest / "real53-build.log")
+    subprocess.run([dest / "Vfes_ia32_real53"], check=True, timeout=60)
+
 
 def board_sim(verilator, out):
     # Stage the same component files the board recipe hands to Qsys.
