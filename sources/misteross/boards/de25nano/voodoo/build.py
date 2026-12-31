@@ -1,6 +1,7 @@
 """Native FES DE25 SST-1 replay using the managed HDMI shell and FPGA LPDDR4 B."""
 from pathlib import Path
 import importlib.util
+import subprocess
 
 QUARTUS_NEEDS_VENDOR = "de25"
 HERE = Path(__file__).resolve().parent
@@ -11,7 +12,8 @@ DIRECTORY = "voodoo"
 CORE_ID = "fes.voodoo"
 COMPONENT = "fes_de25_voodoo"
 SDC = BOARD + "voodoo/voodoo-clocks.sdc"
-BOARD_SDRAM = False
+BOARD_SDRAM = True
+IP_FILES = ("fes_tmu_pll.ip",)
 WINDOW = True
 FEED_OFFSET = 0x10340
 MINIMAL_SCANOUT = True
@@ -19,7 +21,7 @@ MODELS = {"default": None}
 # Local copies keep reset and credit gating near their raster consumers.
 ASSIGNMENTS = (("MAX_FANOUT", "64", "replay|card_reset"),
                ("MAX_FANOUT", "64", "replay|card_ready"))
-FPGA_DDR_REFERENCE = False
+FPGA_DDR_REFERENCE = True
 # Reserve the HVIO reference pin for the machine PLL. Use its output for
 # both the 256-bit AXI port and the calibration status reader.
 FPGA_DDR_SHARED_CLOCK = True
@@ -40,10 +42,12 @@ FPGA_DDR_HZ = machine.MACHINE_HZ
 CARD = ("fes_sst1_pkg.sv", "fes_sst1_fifo.sv", "fes_sst1_plane.sv", "fes_sst1_spans.sv", "fes_sst1_slice.sv", "fes_sst1_p8.sv", "fes_sst1_texture.sv",
         "fes_sst1_raster.sv", "fes_sst1.sv", "fes_sst1_de25.sv", "fes_sst1_sequencer.sv",
         "fes_sst1_cartridge.sv", "fes_sst1_stream.sv", "fes_sst1_scanout.sv", "fes_sst1_managed.sv")
-LOCAL = CARD + (COMPONENT + ".sv", COMPONENT + "_hw.tcl")
+SDRAM = ("fes_sdram.v", "fes_sdram_de25.v")
+LOCAL = CARD + ("fes_sst1_sdram.sv", COMPONENT + ".sv", COMPONENT + "_hw.tcl")
 SHARED = ("fes_de25_raw_capture_dyn.v", "fes_de25_hps_window_capture.v")
 SOURCES = (
     {BOARD + "voodoo/" + name for name in LOCAL + ("build.py", "signoff_bases.py")}
+    | {COMMON + "rtl/sdram/" + name for name in SDRAM}
     | {BOARD + "shared-rtl/" + name for name in SHARED}
     | {COMMON + "rtl/fes_core_mailbox.v", COMMON + "generated/fes_core.vh",
        BOARD + "core_pilot/signoff_bases.py", BOARD + "pcxt/signoff_bases.py"}
@@ -53,6 +57,8 @@ SOURCES = (
 
 def component_files(sources):
     files = {name: sources[BOARD + "voodoo/" + name] for name in LOCAL}
+    for name in SDRAM:
+        files[name] = sources[COMMON + "rtl/sdram/" + name]
     for name in (*SHARED, "fes_de25_hps_window_control.v", "generated/fes_de25_hps_window.vh"):
         files[name] = sources[BOARD + "shared-rtl/" + name]
     for name in ("fes_core_mailbox.v", "fes_hps_ddr_guard.v"):
@@ -95,11 +101,24 @@ def memory_port(source, ports):
 
 def generate_ip(project, quartus):
     board.generate_system(project, quartus)
-    return {"fpga_ddr": memory.SYSTEM, "clock_hz": FPGA_DDR_HZ}
+    # Direct LPDDR4 B reference, independent of the 52.22 MHz machine PLL.
+    # 3 GHz VCO, divide by 30. Capture 14 eighth-periods after launch.
+    params = dict(gui_reference_clock_frequency="166.666667", gui_use_coreclk="true",
+                  gui_pll_mode="Integer-N PLL", gui_operation_mode="direct", gui_number_of_clocks="2",
+                  gui_use_locked="true", gui_en_adv_params="true", gui_divide_factor_n="1",
+                  gui_multiply_factor="18", gui_divide_factor_c0="30", gui_divide_factor_c1="30",
+                  gui_ps_units0="ps", gui_phase_shift0="0.0", gui_duty_cycle0="50.0",
+                  gui_ps_units1="ps", gui_phase_shift1="583.0", gui_duty_cycle1="50.0")
+    tool = Path(quartus).resolve().parents[2] / "qsys/bin/ip-deploy"
+    subprocess.run([str(tool), "--component-name=altera_iopll", "--output-name=fes_tmu_pll",
+                    "--family=Agilex 5", "--part=A5EB013BB23BE4SCS", "--output-directory=" + str(project),
+                    *[f"--component-parameter={k}={v}" for k, v in params.items()]], cwd=project, check=True)
+    return {"fpga_ddr": memory.SYSTEM, "clock_hz": FPGA_DDR_HZ, "tmu_pll": params}
 
 
 def record_parameters(root):
     return {"signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1",
             "window_purpose": "raw-video", "render_memory": "fpga-lpddr4-b",
+            "texture_memory": "board-sdram", "tmu_hz": 100000000, "tmu_cas": 3,
             "frame_format": "FV56", "frame_width": 640, "frame_height": 480,
             "replay_words": 8192, "feed_offset": FEED_OFFSET, "feed_words": 2048}

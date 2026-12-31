@@ -1,5 +1,5 @@
 # Standard DE25 machine and audio PLL, HDMI pixel clock and LPDDR4 B.
-# The port and all memory clients use machine_clk. No cut clock groups.
+# The TMU uses a separate 100 MHz PLL. No cut clock groups.
 set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}
 source [file join [file dirname [info script]] clocks.sdc]
 unset fes_de25_min_scanout_base
@@ -27,6 +27,8 @@ foreach {label source expected head second} {
         {transport|video_ready_sync[0]} {transport|video_ready_sync[1]}
     readiness_machine {video_ready_source} 1
         {video_ready_machine_sync[0]} {video_ready_machine_sync[1]}
+    texture_request {sdram|tag} 1 {sdram|tag_sync[0]} {sdram|tag_sync[1]}
+    texture_reply {sdram|ack} 1 {sdram|ack_sync[0]} {sdram|ack_sync[1]}
     feed_request {feed_tag} 1 {feed_request_sync[0]} {feed_request_sync[1]}
     feed_reply {feed_ack} 1 {feed_reply_sync[0]} {feed_reply_sync[1]}
     row_request {replay|display|request} 1
@@ -66,6 +68,8 @@ set_min_delay 0.000 -from $row_launch -to $row_latch
 
 # Held display CDC bundles (machine_clk <-> clk_sys).
 foreach {label source sink expected} {
+    texture_request {sdram|payload[*]} {sdram|command[*]} 306
+    texture_reply {sdram|reply[*]} {sdram|tmu_rdata[*]} 256
     feed_request {feed_request[*]} {feed_command[*]} 43
     feed_reply {feed_reply[*]} {feed_result[*]} 33
     command {display|crossing|payload[*]}
@@ -214,3 +218,22 @@ if {[get_collection_size $i2s_lock] != 1} {
     error "DE25 SST-1 I2S lock gate changed"
 }
 set_false_path -from $i2s_lock -to $i2s_data
+
+# Board SDRAM, same fixed CAS3 aperture as managed ramtest sdram100c3.
+set ram_source [get_pins "${base}|ram_pll|fes_tmu_pll|tennm_ph2_iopll|out_clk\[0\]"]
+set sdram_outputs [get_ports {DRAM_ADDR[*] DRAM_BA[*] DRAM_CS_n[*] DRAM_CKE DRAM_RAS_n DRAM_CAS_n DRAM_WE_n
+    DRAM_LDQM DRAM_UDQM DRAM_DQ[*]}]
+set sdram_data [get_ports {DRAM_DQ[*]}]
+set sdram_capture [get_registers "${base}|sdram|phy|dq_capture\[*\]"]
+if {[get_collection_size $ram_source] != 1 || [get_collection_size $sdram_outputs] != 39 ||
+    [get_collection_size $sdram_data] != 16 || [get_collection_size $sdram_capture] != 16} {
+    error "DE25 SST-1 board SDRAM endpoints changed"
+}
+create_generated_clock -name DRAM_CLK -source $ram_source -invert [get_ports {DRAM_CLK}]
+set_output_delay -clock DRAM_CLK -max 1.500 $sdram_outputs
+set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
+set_input_delay -clock DRAM_CLK -max 5.500 $sdram_data
+set_input_delay -clock DRAM_CLK -min 2.500 $sdram_data
+# Capture 15.583 ns after launch. Hold checks the next word at that same edge.
+set_multicycle_path -setup -end 2 -from [get_clocks DRAM_CLK] -to $sdram_capture
+set_multicycle_path -hold -end 0 -from [get_clocks DRAM_CLK] -to $sdram_capture

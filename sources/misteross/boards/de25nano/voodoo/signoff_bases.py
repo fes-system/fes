@@ -9,7 +9,7 @@ TABLE = 'boards/de25nano/voodoo/signoff_bases.py'
 SOURCES = {
     **pilot.SOURCES, **window.SOURCES,
     'boards/de25nano/voodoo/fes_de25_voodoo.sv':
-        '0518ed8d6beedd1c4fb52e35d44f5340ba293a7fd0958fa5b2d1d96ccbfa0964',
+        '611ca357edfd9c73fa4985ed323aba44190d418e2e00a17f5ae2bd750585c090',
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',
     window.TABLE: '2540a9d0d4c868ef7df0372fe5bb212918ae0ae8423fe01a13a83c37ea3cbd24',
     'boards/de25nano/voodoo/fes_sst1_scanout.sv':
@@ -19,6 +19,7 @@ SOURCES = {
 }
 TOGGLE_ASSIGNMENT = ()
 DISPLAY = E + re.escape('replay|display|')
+RAM = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|ram_pll|fes_tmu_pll_outclk0'
 BASES = (
     *(b for b in pilot.BASES if b['name'] != 'held-status-snapshot'),
     *(dict(b, sdc=tuple(line.replace('PC/XT', 'SST-1') for line in b['sdc']))
@@ -40,6 +41,10 @@ BASES = (
            qualifier='One outstanding access. The source holds the payload across the two-stage '
                      'toggle handshake. voodoo-clocks.sdc bounds net, data, skew and maximum delay to 10 ns.')
       for name, source, sink, clocks, line in (
+          ('texture-request', 'sdram|payload', 'sdram|command', (pilot.MACHINE, RAM),
+           '    texture_request {sdram|payload[*]} {sdram|command[*]} 306'),
+          ('texture-reply', 'sdram|reply', 'sdram|tmu_rdata', (RAM, pilot.MACHINE),
+           '    texture_reply {sdram|reply[*]} {sdram|tmu_rdata[*]} 256'),
           ('request', 'feed_request', 'feed_command', (pilot.SYS, pilot.MACHINE),
            '    feed_request {feed_request[*]} {feed_command[*]} 43'),
           ('reply', 'feed_reply', 'feed_result', (pilot.MACHINE, pilot.SYS),

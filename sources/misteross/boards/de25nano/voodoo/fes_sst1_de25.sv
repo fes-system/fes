@@ -2,8 +2,15 @@
 // supplies the fixed AXI sidebands (32-byte beats, INCR, ID zero) and
 // asserts memory_ready after calibration. Reset with the memory interface.
 module fes_sst1_de25 #(
+    parameter bit SEPARATE_TMU = 0,
     parameter logic [6:0] WINDOW = 0  // 8 MiB region in the 1 GiB bank
 ) (
+    output wire tmu_valid, tmu_write,
+    output wire [16:0] tmu_addr,
+    output wire [255:0] tmu_data,
+    output wire [31:0] tmu_be,
+    input wire tmu_ready, tmu_rvalid,
+    input wire [255:0] tmu_rdata,
     input  logic clk, reset, port_reset, memory_ready, vblank,
     input logic front_grant,
     output logic front_request,
@@ -30,13 +37,14 @@ module fes_sst1_de25 #(
     logic [255:0] mem_data;
     logic [31:0] mem_be;
     logic [255:0] response_data;
+    wire texture_ready;
     wire running = memory_ready && !reset && !mem_fault;
     assign host_ready = running && input_ready;
     fes_sst1 card (
         .card_events,
         .clk, .reset, .vblank, .front_request, .front_grant, .host_valid(host_valid && running), .host_ready(input_ready),
         .host_addr, .host_data, .status, .fault, .fault_addr, .gather, .mem_valid, .mem_read,
-        .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdepth, .mem_rdata(response_data), .mem_addr, .mem_data, .mem_be
+        .texture_ready, .tmu_rvalid, .tmu_rdata, .read_ready, .write_ready, .mem_idle, .mem_rvalid, .mem_rdepth, .mem_rdata(response_data), .mem_addr, .mem_data, .mem_be
     );
 
     // One ingress beat and one W beat per clock. Partition one MLAB
@@ -77,15 +85,29 @@ module fes_sst1_de25 #(
                   (!aw_pending || awready) && (!w_pending || (wready && wlast));
     // A soft hold lowers memory_ready to block admission. Keep every accepted
     // AW/W/AR and its response live until the host can safely reset the card.
-    assign drained = !buffered && writes == 0 && !ar_pending && !response_pending;
+    wire texture = SEPARATE_TMU && mem_addr[22];
+    assign texture_ready = SEPARATE_TMU ? memory_ready && !mem_fault && tmu_ready : read_ready;
+    assign tmu_valid = mem_valid && texture && mem_ready;
+    assign tmu_write = !mem_read;
+    assign tmu_addr = mem_addr[21:5];
+    assign tmu_data = mem_data;
+    assign tmu_be = mem_be;
+    logic tmu_pending, tmu_reading;
+    always_ff @(posedge clk) begin
+        if (bus_reset || tmu_ready) begin
+            tmu_pending <= !bus_reset && tmu_valid;
+            tmu_reading <= !bus_reset && tmu_valid && mem_read;
+        end
+    end
+    assign drained = !tmu_pending && !buffered && writes == 0 && !ar_pending && !response_pending;
     // The card suppresses mem_valid during reset. Do not route reset
     // through the independent write-credit path to every plane enable.
     // Give the rasterizer independent write credit. A read decision
     // must not feed back through mem_ready into every plane register.
-    assign write_ready = memory_ready && !mem_fault && space[depth];
+    assign write_ready = memory_ready && !mem_fault && (texture ? tmu_ready : space[depth]);
     assign read_ready = memory_ready && !mem_fault && !ar_pending && outstanding < 2;
-    assign mem_ready = mem_read ? read_ready : write_ready;
-    wire push = mem_valid && mem_ready && !mem_read;
+    assign mem_ready = mem_read ? (texture ? texture_ready : read_ready) : write_ready;
+    wire push = !texture && mem_valid && mem_ready && !mem_read;
     always_ff @(posedge clk)
         if (push) payload[{depth,tail[depth]}] <= {mem_be,mem_data};
 
@@ -148,9 +170,10 @@ module fes_sst1_de25 #(
         mem_rdepth <= depth_owner[read_get];
         mem_rvalid <= !bus_reset && response && rlast && rresp == 0 && !mem_fault;
     end
-    wire accept_read = mem_valid && mem_ready && mem_read;
-    assign port_events = {read_busy, accept_read, push, mem_valid && !mem_ready,
-                          buffered || writes != 0, accept_read && mem_addr[22]};
+    wire accept_read = !texture && mem_valid && mem_ready && mem_read;
+    assign port_events = {read_busy || tmu_reading, mem_valid && mem_ready && mem_read,
+                          mem_valid && mem_ready && !mem_read, mem_valid && !mem_ready,
+                          buffered || writes != 0, mem_valid && mem_ready && mem_read && mem_addr[22]};
     wire issue_read = arvalid && arready;
     wire finish_read = response && rlast;
     always_ff @(posedge clk) begin
@@ -178,7 +201,7 @@ module fes_sst1_de25 #(
     logic idle_ok;
     always_ff @(posedge clk) begin
         if (bus_reset) idle_ok <= 1;
-        else idle_ok <= writes_done && reads_done && !mem_fault && !bad_response;
+        else idle_ok <= (!tmu_pending || tmu_ready) && !tmu_valid && writes_done && reads_done && !mem_fault && !bad_response;
     end
     assign mem_idle = memory_ready && idle_ok;
     // synthesis translate_off

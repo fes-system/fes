@@ -10,6 +10,12 @@ module fes_sst1_managed #(
     output wire [31:0] feed_readdata,
     output wire feed_readdatavalid, feed_writeresponsevalid, feed_waitrequest,
     output wire [1:0] feed_response,
+    output wire tmu_valid, tmu_write,
+    output wire [16:0] tmu_addr,
+    output wire [255:0] tmu_data,
+    output wire [31:0] tmu_be,
+    input wire tmu_ready, tmu_rvalid,
+    input wire [255:0] tmu_rdata,
     input  logic clk, reset, hold, calibrated, controller_ready,
     input  logic [1:0] media_state, write_enable,
     input  logic [15:0] write_addr, write_data,
@@ -136,7 +142,8 @@ module fes_sst1_managed #(
         if (reset || halted || !published) paused <= 0;
         else if (vblank && !prev_vs) paused <= front_request;
     end
-    fes_sst1_de25 #(.WINDOW(WINDOW)) card (
+    fes_sst1_de25 #(.WINDOW(WINDOW), .SEPARATE_TMU(1)) card (
+        .tmu_valid, .tmu_write, .tmu_addr, .tmu_data, .tmu_be, .tmu_ready, .tmu_rvalid, .tmu_rdata,
         .card_events, .port_events,
         .clk, .reset(card_reset), .port_reset(reset), .front_request,
         .front_grant(!published || (paused && scan_idle)), .memory_ready(card_ready), .vblank,

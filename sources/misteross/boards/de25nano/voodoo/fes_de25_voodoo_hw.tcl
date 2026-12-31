@@ -13,7 +13,7 @@ set_parameter_property BUILD_ID AFFECTS_GENERATION false
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_voodoo
 add_fileset_file fes_de25_voodoo.sv SYSTEM_VERILOG PATH fes_de25_voodoo.sv TOP_LEVEL_FILE
-foreach file {fes_de25_computer_transport.v fes_gp_crossing.v
+foreach file {fes_sdram.v fes_sdram_de25.v fes_de25_computer_transport.v fes_gp_crossing.v
     fes_de25_min_scanout.v fes_display_cdc.v fes_de25_hps_window_capture.v
     fes_de25_hps_window_control.v fes_hps_ddr_guard.v fes_de25_raw_capture_dyn.v} {
     add_fileset_file $file VERILOG PATH $file
@@ -21,10 +21,10 @@ foreach file {fes_de25_computer_transport.v fes_gp_crossing.v
 foreach file {fes_core_mailbox.v fes_de25_min_session_display.v fes_menu_control.v
     fes_sst1_pkg.sv fes_sst1_fifo.sv fes_sst1_plane.sv fes_sst1_spans.sv fes_sst1_slice.sv fes_sst1_p8.sv fes_sst1_texture.sv
     fes_sst1_raster.sv fes_sst1.sv fes_sst1_de25.sv fes_sst1_sequencer.sv
-    fes_sst1_cartridge.sv fes_sst1_stream.sv fes_sst1_scanout.sv fes_sst1_managed.sv} {
+    fes_sst1_cartridge.sv fes_sst1_stream.sv fes_sst1_scanout.sv fes_sst1_managed.sv fes_sst1_sdram.sv} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }
-foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
+foreach file {fes_sdram.v fes_sdram_de25.v fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
     add_fileset_file generated/$file VERILOG_INCLUDE PATH generated/$file
 }
 foreach file {fes_core.vh fes_computer.vh fes_application.vh fes_display_plane.vh} {
@@ -112,7 +112,22 @@ foreach {port direction width} {video Output 28 ui_active Output 1 display_fault
     set_port_property $port TERMINATION true
 }
 
+add_interface sdram conduit end
+add_interface_port sdram sdram_clk clk Output 1
+add_interface_port sdram sdram_cke cke Output 1
+add_interface_port sdram sdram_addr addr Output 13
+add_interface_port sdram sdram_ba ba Output 2
+add_interface_port sdram sdram_cs_n cs_n Output 2
+add_interface_port sdram sdram_dqm dqm Output 2
+add_interface_port sdram sdram_ras_n ras_n Output 1
+add_interface_port sdram sdram_cas_n cas_n Output 1
+add_interface_port sdram sdram_we_n we_n Output 1
+add_interface_port sdram sdram_dq_i dq_i Input 16
+add_interface_port sdram sdram_dq_o dq_o Output 16
+add_interface_port sdram sdram_dq_oe dq_oe Output 1
+
 add_interface fpga_ddr conduit end
+add_interface_port fpga_ddr fpga_ddr_refclk refclk Input 1
 foreach {name dir width} {
     clk Output 1
     calibrated Input 1

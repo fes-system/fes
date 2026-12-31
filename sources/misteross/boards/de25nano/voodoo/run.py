@@ -180,7 +180,7 @@ def board_sim(verilator, out):
     cmd = [verilator, "--assert", "--cc", "--exe", "--build", "-j", "2",
            "--Mdir", str(staged), "--top-module", machine.COMPONENT, "-CFLAGS", "-std=c++17 -O2",
            "-I" + str(staged), "-I" + str(staged / "generated"),
-           *[staged / name for name in (*machine.CARD, *other)], HERE / "sim" / "board.cpp"]
+           *[staged / name for name in (*machine.CARD, *other)], HERE / "sim" / "fes_tmu_pll.sv", HERE / "sim" / "board.cpp"]
     compile_sim(cmd, staged / "build.log")
     return staged / ("V" + machine.COMPONENT)
 

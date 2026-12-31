@@ -14,6 +14,19 @@ module fes_de25_voodoo #(
     output wire feed_readdatavalid, feed_writeresponsevalid, feed_waitrequest,
     output wire [1:0] feed_response,
     input  wire        clk_sys,
+    output wire sdram_clk,
+    output wire sdram_cke,
+    output wire [12:0] sdram_addr,
+    output wire [1:0] sdram_ba,
+    output wire [1:0] sdram_cs_n,
+    output wire [1:0] sdram_dqm,
+    output wire sdram_ras_n,
+    output wire sdram_cas_n,
+    output wire sdram_we_n,
+    input  wire [15:0] sdram_dq_i,
+    output wire [15:0] sdram_dq_o,
+    output wire sdram_dq_oe,
+    input wire fpga_ddr_refclk,
     input  wire        machine_clk,
     input  wire        pixel_clk,
     input  wire        machine_reset_n,
@@ -338,7 +351,22 @@ module fes_de25_voodoo #(
         end
     end
 
+    wire tmu_valid, tmu_write, tmu_ready, tmu_rvalid;
+    wire [16:0] tmu_addr;
+    wire [255:0] tmu_data, tmu_rdata;
+    wire [31:0] tmu_be;
+    wire ram_clk, cap_clk, ram_locked;
+    fes_tmu_pll ram_pll (
+        .refclk(fpga_ddr_refclk), .rst(!machine_reset_n), .locked(ram_locked),
+        .outclk_0(ram_clk), .outclk_1(cap_clk)
+    );
+    fes_sst1_sdram sdram (
+        .machine_clk, .machine_reset_n, .ram_clk, .cap_clk, .ram_locked,
+        .tmu_valid, .tmu_write, .tmu_addr, .tmu_data, .tmu_be, .tmu_ready, .tmu_rvalid, .tmu_rdata,
+        .sdram_clk, .sdram_cke, .sdram_addr, .sdram_ba, .sdram_cs_n, .sdram_dqm, .sdram_ras_n, .sdram_cas_n, .sdram_we_n, .sdram_dq_i, .sdram_dq_o, .sdram_dq_oe
+    );
     fes_sst1_managed replay (
+        .tmu_valid, .tmu_write, .tmu_addr, .tmu_data, .tmu_be, .tmu_ready, .tmu_rvalid, .tmu_rdata,
         .feed_address(feed_command[40:36]), .feed_read(feed_pending && feed_command[42]),
         .feed_write(feed_pending && feed_command[41]), .feed_byteenable(feed_command[35:32]),
         .feed_writedata(feed_command[31:0]), .feed_readdata(feed_value),

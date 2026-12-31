@@ -46,7 +46,14 @@ module fes_sst1_tb (
     wire unused_front_request;
     wire [14:0] unused_card_events;
     wire [5:0] unused_port_events;
+    wire unused_tmu_valid, unused_tmu_write;
+    wire [16:0] unused_tmu_addr;
+    wire [255:0] unused_tmu_data;
+    wire [31:0] unused_tmu_be;
     fes_sst1_de25 board (
+        .tmu_valid(unused_tmu_valid), .tmu_write(unused_tmu_write), .tmu_addr(unused_tmu_addr),
+        .tmu_data(unused_tmu_data), .tmu_be(unused_tmu_be),
+        .tmu_ready(1'b1), .tmu_rvalid(1'b0), .tmu_rdata(256'b0),
         .clk, .reset, .memory_ready, .vblank, .port_reset(reset),
         .front_grant(1'b1), .front_request(unused_front_request), .host_valid(play ? rom_valid : host_valid && !fifo_only),
         .host_ready(card_ready), .host_addr(play ? rom_addr : host_addr), .host_data(play ? rom_data : host_data),

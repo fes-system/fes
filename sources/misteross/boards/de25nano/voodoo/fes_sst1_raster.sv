@@ -21,7 +21,8 @@ module fes_sst1_raster (
     output logic busy,
     output wire [6:0] raster_events,
     output logic mem_valid, mem_read, gather,
-    input  logic read_ready, write_ready, mem_idle, mem_rvalid, mem_rdepth,
+    input wire [255:0] tmu_rdata,
+    input  logic texture_ready, tmu_rvalid, read_ready, write_ready, mem_idle, mem_rvalid, mem_rdepth,
     input  logic [255:0] mem_rdata,
     output logic [22:5] mem_addr,
     output logic [255:0] mem_data,
@@ -141,8 +142,14 @@ module fes_sst1_raster (
     // before the next triangle can start. Later depth writes dirty the
     // affected beat, even for one lane. Invalidate on external uploads
     // (including LFB writes) and never assume power-up memory contents.
-    (* ramstyle = "M20K, no_rw_check" *) logic cleared [19200];
-    logic tracked, fresh;
+    (* ramstyle = "M20K, no_rw_check" *) logic [15:0] cleared [1200];
+    logic tracked, dirty, restoring, update_hit, probe_hit;
+    logic [10:0] word_addr;
+    logic [3:0] lane, probe_lane;
+    logic [15:0] previous_flags, probe_flags, forwarded;
+    wire fresh = probe_hit ? forwarded[probe_lane] : probe_flags[probe_lane];
+    wire [15:0] flags = restoring ? 16'hffff :
+        (update_hit ? forwarded : previous_flags) & ~(16'b1 << lane);
     logic [15:0] clear_depth, lookup_tag;
     wire [14:0] lookup_index = 15'(probe_addr - z_base);
     wire [14:0] write_index = 15'(wr_addr - z_base);
@@ -152,11 +159,23 @@ module fes_sst1_raster (
             tracked <= x0 == 0 && x1 == 640 && y0 == 0 && y1 == 480;
             clear_depth <= depth;
         end
-        if (wr_valid && !held && wr_addr >= z_base)
-            cleared[write_index] <= fill;
+        // A tracked clear covers whole words. Dirty one beat at a time,
+        // forwarding the previous write to both synchronous read ports.
+        dirty <= !reset && wr_valid && !held && wr_addr >= z_base;
+        if (dirty && !reset) cleared[word_addr] <= flags;
+        forwarded <= flags;
+        if (wr_valid && !held && wr_addr >= z_base) begin
+            restoring <= fill;
+            word_addr <= write_index[14:4];
+            lane <= write_index[3:0];
+            previous_flags <= cleared[write_index[14:4]];
+            update_hit <= dirty && word_addr == write_index[14:4];
+        end
         if (state == SCAN) begin
             lookup_tag <= probe_addr;
-            fresh <= cleared[lookup_index];
+            probe_lane <= lookup_index[3:0];
+            probe_flags <= cleared[lookup_index[14:4]];
+            probe_hit <= dirty && word_addr == lookup_index[14:4];
         end
     end
     // The probe stays on the same beat until it becomes active. Discard
@@ -200,7 +219,7 @@ module fes_sst1_raster (
     assign gather = state == CLEAR || state == SCAN || state == WAIT_SPAN ||
                     (state == DRAIN && (fast_busy || retire));
     wire read_slot = !held && !wr_valid && read_ready;
-    wire fast_read = fast_request && read_slot;
+    wire fast_read = fast_request && !held && !wr_valid && texture_ready;
     wire z_read = lookup_valid && !local_z && !prefetched && !z_wait &&
                   !fast_request && !texture_read && read_slot;
     wire combine_pixel = tex.enable || tex.blend;
@@ -326,8 +345,8 @@ module fes_sst1_raster (
         .iter_alpha(alpha_from_color0 ? alpha0 : alpha), .sample(sample_needed && !fast && !fast_busy && !retire && !wr_valid && !held),
         .projectable, .denom, .s_fixed, .t_fixed,
         .dest(beat), .lane(x[3:0]), .y(y[1:0]), .done(sampled), .transparent, .keyed,
-        .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(read_ready),
-        .rd_rvalid(mem_rvalid && !mem_rdepth), .rd_data(mem_rdata)
+        .rgb(texture_rgb), .rd_valid(texture_read), .rd_addr, .rd_ready(rd_addr[22] ? texture_ready : read_ready),
+        .rd_rvalid(tmu_rvalid || (mem_rvalid && !mem_rdepth)), .rd_data(tmu_rvalid ? tmu_rdata : mem_rdata)
     );
     for (genvar n = 0; n < 3; n++) begin : g_planes
         wire signed [41:0] c;
@@ -347,8 +366,8 @@ module fes_sst1_raster (
         .shade(!tex.modulate ? 24'hffffff : tex.shade_rgb ? iter_rgb : flat_rgb),
         .palette_rgb(tex.palette_rgb), .palette_write(tex.palette_write), .palette_index(tex.palette_index),
         .pixel(token), .busy(fast_busy), .ready(fast_ready), .valid(fast_valid),
-        .request(fast_request), .address(fast_address), .accepted(fast_read && read_ready),
-        .response(mem_rvalid && !mem_rdepth), .data(mem_rdata), .result(delayed),
+        .request(fast_request), .address(fast_address), .accepted(fast_read),
+        .response(tmu_rvalid || (mem_rvalid && !mem_rdepth)), .data(tmu_rvalid ? tmu_rdata : mem_rdata), .result(delayed),
         .texel(fast_texel), .rgb(fast_rgb)
     );
     // Register the selected pixel before expanding the lane into two

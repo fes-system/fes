@@ -81,6 +81,7 @@ struct Board {
             d.pixel_clk ^= 1;
         }
         d.clk_sys ^= 1;
+        d.fpga_ddr_refclk = d.clk_sys;
         d.eval();
         if (p && d.pixel_clk && d.pixel_reset_n) display.sample(d, ram, visible());
     }
