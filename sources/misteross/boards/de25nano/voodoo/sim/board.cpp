@@ -375,10 +375,10 @@ static void dma_faults(const std::string& path) {
                 b.until([&]{return w.blocked;}, "no stalled read", 1000);
                 b.command(2, 0, 0);
                 b.step(600);
-                check(!(b.access(Port::Window, 8)&4), "reported drained with stalled DMA");
+                check(!(b.access(Port::Window, 8)&2), "reported drained with stalled DMA");
                 w.stall = false;
                 b.until([&]{return w.pending;}, "read not accepted", 500);
-                check(!(b.access(Port::Window, 8)&4), "reported drained with outstanding DMA");
+                check(!(b.access(Port::Window, 8)&2), "reported drained with outstanding DMA");
                 b.until([&]{return b.access(Port::Window, 8)==7;}, "hold drain", 1000);
                 check(w.beats == 32 && !bus.get(20), "lost or published aborted read");
                 continue;

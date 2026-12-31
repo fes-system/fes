@@ -117,7 +117,10 @@ for the new bytes.
 standalone SST-1 hardware. The [replay guide](../boards/de25nano/voodoo/README.md)
 covers running local Glide traces, inspecting a framebuffer and measuring
 the virtual-pin fit. The managed `fes.voodoo` machine adds an optional ROM-load
-stream, a shared FPGA LPDDR4 B port, native capture and HDMI.
+stream, FPGA LPDDR4 B for the FBI, onboard SDRAM for the TMU, native
+capture and HDMI. The live feeder also accepts a preloaded command
+stream over HPS DDR. Its board test checks burst reads under backpressure,
+swap snapshots and fault and hold handling while capture shares the bus.
 
 ## PC/XT CPU and ISA fabric development
 

@@ -335,7 +335,7 @@ The display begins reading after boot replay and all responses complete.
 It fetches five bursts of eight 256-bit beats per row, returning the same
 RGB565 pixels to native 640×480 capture and a two-line buffer for the
 74.25 MHz display clock. The 960×720 image is centred in 1280×720. The
-HPS window carries only capture data. The display, overlay, input and
+HPS window carries capture writes and command reads. The display, overlay, input and
 optional media use the existing FES interfaces on both DE25 OS targets.
 
 From `sources/misteross` on a pushed revision with the managed vendor archive,
@@ -383,13 +383,14 @@ loaded package and build. Never probe an unknown FPGA configuration.
 | Byte offset | Direction | Meaning |
 |---|---|---|
 | 0 | Read | Identity `0x31545353` |
-| 4 | Read | Free record count, 0 to 2048 |
-| 8 | Read | Snapshot all counters and return version and length `0x31504617` |
+| 4 | Read | Free record count, 0 to 2048. In DMA mode, latest snapshot swap number, initially zero |
+| 8 | Read | Start snapshot readout (freeze on request in paired mode) and return `0x31504617` |
 | 12 | Read | Pop one 32-bit word from the frozen snapshot, zero after word 23 |
 | 8 | Write | Stage an aligned 24-bit BAR byte offset |
 | 12 | Write | Commit its 32-bit data |
 | 16 | Write | Write 1 after the first complete batch to begin draining |
-| 16 | Read | Bits 0 to 5 are ready, running, partial pair, fault, busy, front index. Bit 6 advertises front-write interlocking and packed RGB565 writes. Bit 7 advertises packed depth writes. Bit 8 permits interlocked front triangles |
+| 16 | Read | Bits 0 to 5 are ready, running, partial pair, fault, busy, front index. Bit 6 advertises front-write interlocking and packed RGB565 writes. Bit 7 advertises packed depth writes. Bit 8 permits interlocked front triangles. Bit 9 indicates DMA can start. Bit 10 indicates DMA mode |
+| 20 | Write | Launch once with 1 to 8,388,608 records on a fresh DMA-capable session |
 | 20 | Read | Records accepted since reset, modulo 2³² |
 | 24 | Read | Records delivered to the card FIFO, modulo 2³² |
 | 28 | Read | Card status |
@@ -423,6 +424,25 @@ automatically stream writes. Ordinary cartridge launches remain one-shot. The qu
 drives the peripheral-side slave, checks changing scenes on both outputs,
 and exercises FIFO wrap, a 250 µs producer pause, texture reads during
 scanout, front clears, interlocked front triangles, unsynchronised swaps and restart.
+
+### Prebuffered commands
+
+The [DMA reader](fes_sst1_dma.sv) takes the count only. There is no
+programmable bus address. Each command is a little-endian 32-bit BAR
+offset followed by a 32-bit value. The store starts 64 MiB into the
+current 256 MiB HPS window, spans at most 64 MiB and never aliases raw
+capture at 10–16 MiB. The reader reserves a complete burst buffer before
+requesting up to 32 contiguous 128-bit beats. It requests a whole final
+beat even with an odd count and discards the unused half. Capture writes
+have priority between requests. A stalled address remains stable. Hold
+discards unconsumed data and drains any pending read before release.
+A failed read, invalid record or mixed producer stops the feed.
+
+The hardware freezes the 23 counters on each committed DMA swap. Read
+offset 4 before and after the bank and require both values and counter
+22 to match the expected swap number. In DMA mode counter 21 counts
+records consumed by the card through that swap so prefetched commands
+belong to the following frame. Sampling never pauses the card.
 
 ### Hardware counters
 

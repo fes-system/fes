@@ -439,21 +439,17 @@ This diagnostic supplies no board or game acceptance.
 The [SST-1 replay diagnostic](../../boards/de25nano/voodoo/README.md)
 accepts posted BAR writes through a 64-entry FIFO. Registered products
 initialize edge, colour and texture planes. The rasterizer skips empty
-16-pixel groups and coalesces RGB565 writes into masked 256-bit beats.
-A single TMU reads A8 texels through a 32-line MLAB cache. Blending can
-read the destination beat. The LPDDR4 B AXI manager allows eight pending
-writes and waits for their responses before a read or a buffer swap.
-The bench models an 8 MiB memory window and compares direct host writes
-with a synthesizable 56-bit ROM player. This optional driver can issue up
-to 8,192 writes from a local capture without a guest CPU. The virtual-pin
-fits measure the card in isolation. The managed `fes.voodoo` machine shares
-the FPGA LPDDR4 B port between replay and read-only scanout. Once the card
-drains, a dual-clock line buffer feeds 720p HDMI, while the HPS window
-receives native 640×480 RGB565 capture. The default triangle and optional
-ROM-load input use the same sequencer. After boot, the HPS can post
-additional BAR writes to a private 16 KiB staging ring at peripheral
-offset `0x10340`. The two AXI readers arbitrate between bursts while the
-renderer writes the back buffer and swaps on retrace.
+16-pixel groups and coalesces colour and depth writes into 256-bit beats.
+The managed `fes.voodoo` machine uses FPGA LPDDR4 B for the FBI and
+read-only scanout. TMU0 has its own 100 MHz CAS 3 SDRAM port. The bench
+compares host commands and an 8,192-entry ROM player. This sequencer
+also plays the boot scene before publishing the card to the live feeder.
+The feeder at peripheral offset `0x10340` accepts paired writes or one
+record count to start burst reads from the HPS window. Both paths use
+the same 2,048-entry staging FIFO. Command storage at 64–128 MiB is
+disjoint from native capture. The master arbitrates at burst boundaries
+and drains accepted reads and writes before the grant can be released.
+The virtual-pin fits measure the card in isolation.
 
 The standard ZX81 machine/control/capture is `cores/fes-zx81/rtl/fes_zx81_core.v`.
 The DE10 `top.v` supplies its clocks, HPS GP transport, HDMI, audio serializer,
