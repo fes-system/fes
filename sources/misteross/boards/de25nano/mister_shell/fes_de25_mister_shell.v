@@ -429,7 +429,7 @@ module fes_de25_mister_shell #(
         .clk(clk_sys), .shape_x(aspect_x), .shape_y(aspect_y), .shape_rotation(aspect_rotation)
     );
 
-    wire cap_line_we, cap_frame_done;
+    wire cap_line_we, cap_frame_done, cap_frame_interlaced, cap_frame_field;
     wire [9:0] cap_line_y, cap_frame_width, cap_frame_height;
     wire [6:0] cap_line_beat, cap_frame_beats;
     wire [127:0] cap_line_data;
@@ -439,11 +439,13 @@ module fes_de25_mister_shell #(
     fes_mister_capture #(.MAX_WIDTH(800), .MAX_HEIGHT(600)) capture (
         .clk_vid(clk_video), .ce_pix(ce_pixel),
         .vga_de(vga_de), .vga_r(vga_r), .vga_g(vga_g), .vga_b(vga_b),
+        .vga_f1(vga_f1),
         .machine_clk(machine_clk), .reset(p0_reset),
         .line_we(cap_line_we), .line_y(cap_line_y), .line_beat(cap_line_beat),
         .line_data(cap_line_data), .frame_done(cap_frame_done),
         .frame_width(cap_frame_width), .frame_height(cap_frame_height),
         .frame_beats(cap_frame_beats),
+        .frame_interlaced(cap_frame_interlaced), .frame_field(cap_frame_field),
         .picture_valid(picture_valid), .picture_width(picture_width), .picture_height(picture_height)
     );
 
@@ -465,6 +467,7 @@ module fes_de25_mister_shell #(
         .line_data(cap_line_data), .frame_done(cap_frame_done),
         .frame_width(cap_frame_width), .frame_height(cap_frame_height),
         .frame_beats(cap_frame_beats), .frame_meta(2'd0),
+        .frame_interlaced(cap_frame_interlaced), .frame_field(cap_frame_field),
         .active_meta(), .pal_beat(), .pal_data(128'd0),
         .beacon_valid(beacon_valid), .beacon_word(beacon_word),
         .clocks(machine_clocks),

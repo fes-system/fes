@@ -8,6 +8,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 )
 
 func TestNativeKeyboardBitmapUsesExactFDAndFullProof(t *testing.T) {
@@ -122,7 +123,7 @@ func TestNativeKeyboardSnapshotFailsClosed(t *testing.T) {
 	}
 }
 
-func TestNativeKeyboardSnapshotRejectsHybridBeforeIOCTL(t *testing.T) {
+func TestNativeKeyboardSnapshotRejectsDeviceWithoutKeysBeforeIOCTL(t *testing.T) {
 	for _, code := range []int{0, 256, 272, 544, 767} {
 		caps := make([]byte, nativeKeyBitmapBytes)
 		caps[code/8] |= 1 << uint(code%8)
@@ -144,5 +145,62 @@ func TestNativeKeyboardSnapshotRejectsHeldOutsideCapabilities(t *testing.T) {
 	held, kept, err := snapshotNativeKeyboard(nil, caps, func() ([]byte, error) { return bitmap, nil })
 	if err == nil || held != nil || kept != nil {
 		t.Fatalf("held %v kept %v error %v", held, kept, err)
+	}
+}
+
+// mediaKeyboardCaps is the KEY bitmap a KBP7075W Bluetooth keyboard reports:
+// its media keys, up to code 617, share the device with the letters.
+func mediaKeyboardCaps() []byte {
+	caps := make([]byte, nativeKeyBitmapBytes)
+	for i, word := range []uint64{0xfffffffffffffffe, 0xffbeffdfffefffff, 0xffff7bfad951dfff, 0x130ff38b17d007, 0x1,
+		0xbfd4444600000000, 0x4c3ffff17aff32d, 0, 0, 0x3f00033fff} {
+		binary.LittleEndian.PutUint64(caps[i*8:], word)
+	}
+	return caps
+}
+
+func TestNativeKeyboardSnapshotTakesKeyboardWithMediaKeys(t *testing.T) {
+	caps := mediaKeyboardCaps()
+	bitmap := make([]byte, nativeKeyBitmapBytes)
+	for _, code := range []int{2, 88, 576} { // 1, F12 and a media key
+		bitmap[code/8] |= 1 << uint(code%8)
+	}
+	report := snapshotTestEvent(0, 0, 0)
+	pending := bytes.Join([][]byte{snapshotTestEvent(1, 576, 1), report}, nil)
+	held, kept, err := snapshotNativeKeyboard(pending, caps, func() ([]byte, error) { return bitmap, nil })
+	if err != nil || !reflect.DeepEqual(held, []uint16{2, 88}) || !bytes.Equal(kept, report) {
+		t.Fatalf("held %v kept %v error %v", held, kept, err)
+	}
+}
+
+func TestNativeGateMediaKeyLeavesKeyboardReady(t *testing.T) {
+	g, f := newGate()
+	f.permit, f.uiSnapshotAllowed = true, true
+	in := &nativeInput{fd: 10, kind: InputKeyboard}
+	if err := g.add(gateID(1), in); err != nil {
+		t.Fatal(err)
+	}
+	caps := func(int) ([]byte, error) { return mediaKeyboardCaps(), nil }
+	held := func(int) ([]byte, error) { return make([]byte, nativeKeyBitmapBytes), nil }
+	reconcile := func(in *nativeInput, held []uint16) {
+		reconcileNativeKeyboardUI(in, []*nativeInput{in}, held, true, func(Command) {})
+	}
+	unknown := func(*nativeInput) { t.Fatal("keyboard state became unknown") }
+	g.snapshotUI(caps, held, reconcile, unknown)
+	if ok, err := g.snapshot(caps, held, reconcile, unknown); err != nil || !ok || len(f.published) != 1 {
+		t.Fatalf("keyboard with media keys refused: ok=%v err=%v", ok, err)
+	}
+	faults := len(f.faults)
+	for _, value := range []int32{1, 2, 0} {
+		if _, handled, err := g.event(gateID(1), 1, 576, value); err != nil || !handled {
+			t.Fatalf("media key: handled=%v err=%v", handled, err)
+		}
+	}
+	if len(f.faults) != faults || g.dirty || len(f.edges) != 0 {
+		t.Fatal("a media key took the keyboard away")
+	}
+	// The first F12 press after the snapshot opens the menu.
+	if _, _, err := g.dispatch(gateID(1), 1, nativeKeyF12, 1, time.Now()); err != nil || !reflect.DeepEqual(f.uiActions, []uint16{nativeKeyF12}) {
+		t.Fatalf("first F12 press lost: %v %v", f.uiActions, err)
 	}
 }

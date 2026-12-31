@@ -23,8 +23,12 @@ var (
 	oldMain = []int{512, 513, 514}
 )
 
-// Four for the main image, three for copy 1 and six for the others.
-const allWrites = 13
+// Four for the main image, three for copy 1 and six for the others. Contents
+// without the factory's main image erase that one last, in three more.
+const (
+	allWrites    = 13
+	allWithErase = allWrites + 3
+)
 
 func fill(image []byte, block int, seed byte) {
 	for i := range at(image, block) {
@@ -33,6 +37,12 @@ func fill(image []byte, block int, seed byte) {
 }
 
 func fixture(t testing.TB) (factory, target []byte, manifest string) {
+	t.Helper()
+	return layout(t, false)
+}
+
+// layout also makes the contents without the factory's main image.
+func layout(t testing.TB, eraseOldMain bool) (factory, target []byte, manifest string) {
 	t.Helper()
 	factory = bytes.Repeat([]byte{0xff}, flashSize)
 	for _, c := range copies {
@@ -57,11 +67,18 @@ func fixture(t testing.TB) (factory, target []byte, manifest string) {
 		}
 		return p
 	}
-	raw, err := json.Marshal(Manifest{2, digest(factory), digest(target), []Part{
+	parts := []Part{
 		part(false, 1024, 1030, newMain...),
 		part(true, 0, 128, 1, 0),
 		part(false, 128, 512, 128, 129, 256, 257, 384, 385),
-	}})
+	}
+	if eraseOldMain {
+		for _, b := range oldMain {
+			copy(at(target, b), blank)
+		}
+		parts = append(parts, part(false, 512, 838, oldMain...))
+	}
+	raw, err := json.Marshal(Manifest{2, digest(factory), digest(target), parts})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,9 +260,16 @@ func TestInstall(t *testing.T) {
 }
 
 func TestPowerCutAtEveryStep(t *testing.T) {
-	factory, target, manifest := fixture(t)
-	for write := 1; write <= allWrites; write++ {
+	t.Run("factory main image stays", func(t *testing.T) { cutAtEveryStep(t, false, allWrites) })
+	t.Run("factory main image erased last", func(t *testing.T) { cutAtEveryStep(t, true, allWithErase) })
+}
+
+func cutAtEveryStep(t *testing.T, eraseOldMain bool, last int) {
+	factory, target, manifest := layout(t, eraseOldMain)
+	for write := 1; write <= last; write++ {
 		for phase := range 4 {
+			// A last block that stays empty is complete once it is erased.
+			whole := write == last && (phase == 3 || eraseOldMain && phase >= 1)
 			t.Run(fmt.Sprintf("write %d phase %d", write, phase), func(t *testing.T) {
 				t.Parallel()
 				flash := &simFlash{image: bytes.Clone(factory), factory: factory, target: target, cutAt: write, cutPhase: phase}
@@ -262,15 +286,18 @@ func TestPowerCutAtEveryStep(t *testing.T) {
 					t.Fatal("no cut")
 				}
 				s := newSetup(t, flash, backup, target, manifest)
-				if look, err := s.Look(); err != nil || look != Unsure && !(write == allWrites && phase == 3 && look == Installed) {
+				if look, err := s.Look(); err != nil || look != Unsure && !(whole && look == Installed) {
 					t.Fatal("quick look:", look, err)
 				}
 				s.Resume = true // the note on the card, made before the first write
+				if whole != bytes.Equal(flash.image, target) {
+					t.Fatal("complete too early or too late")
+				}
 				state, err := s.Check()
 				want := Interrupted
 				if write == 1 && phase < 2 {
 					want = Factory // the first block was empty before too
-				} else if write == allWrites && phase == 3 {
+				} else if whole {
 					want = Installed
 				}
 				if state != want || err != nil {

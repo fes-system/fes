@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The board's FPGA-only LPDDR4 (bank B, 1 GiB) for a port that opts in with
-// fes/ddram.toml: Terasic's controller (fes_mister_emif_b, generated from the
-// vendor's reference by fpga_ddr.py), the reader of its calibration status and
+// fes/ddram.toml: the memory controller (fes_mister_emif_b, which
+// ../ip/lpddr4b.tcl makes), the reader of its calibration status and
 // the controller's reset. The controller's AXI4 port runs in the core's
 // DDRAM_CLK and comes out of reset after configuration alone, so a processor
 // reset does not recalibrate the memory. The calibration port runs in

@@ -17,17 +17,15 @@ import (
 )
 
 func TestCoreLoadRejectsActiveReplyAfterLeaseLoss(t *testing.T) {
-	for _, route := range []string{"development", "library", "parts"} {
+	for _, route := range []string{"development", "library"} {
 		for _, lose := range []bool{false, true} {
 			name := route + "/held"
 			if lose {
 				name = route + "/lost"
 			}
 			t.Run(name, func(t *testing.T) {
-				status := libraryPartsStatus()
-				if route != "parts" {
-					status.CorePackage.PartsComposition = nil
-				}
+				status := partsStatus()
+				status.CorePackage.PartsComposition = nil
 				var claims, loads atomic.Int32
 				var client *targetclient.Client
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +33,7 @@ func TestCoreLoadRejectsActiveReplyAfterLeaseLoss(t *testing.T) {
 					case "/v1/kit/claim":
 						claims.Add(1)
 						io.WriteString(w, `{"status":{"state":"held","generation":"one","expires_in_ms":60000},"token":"owned"}`)
-					case "/v1/development/core", "/v1/library/core/load", "/v1/library/core/parts":
+					case "/v1/development/core", "/v1/library/core/load":
 						loads.Add(1)
 						if r.Header.Get(targetclient.KitLeaseHeader) != "owned" {
 							t.Error("load did not use its grant")
@@ -61,8 +59,6 @@ func TestCoreLoadRejectsActiveReplyAfterLeaseLoss(t *testing.T) {
 					result, err = client.LoadCore(context.Background(), 1, strings.NewReader("x"))
 				case "library":
 					result, err = client.LoadLibraryCore(context.Background(), 1, strings.NewReader("x"), status.CorePackage.PackageID)
-				case "parts":
-					result, err = client.LoadLibraryPartsCore(context.Background(), 1, strings.NewReader("x"), status.CorePackage.PackageID)
 				}
 				if lose {
 					var api *protocol.APIError

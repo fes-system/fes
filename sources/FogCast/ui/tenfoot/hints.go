@@ -89,20 +89,6 @@ func sessionChromeHint(kind InputKind, retry bool, loadTape bool, keyboardHID bo
 	return hint
 }
 
-func detailHintFor(kind InputKind, count int) string {
-	switch kind {
-	case InputKeyboard:
-		if count > 1 {
-			return "Enter launch  Esc back  Left/Right screenshots  o settings"
-		}
-		return "Enter launch  Esc back  o settings"
-	case InputMouse:
-		return "click launch  click empty back"
-	default:
-		return detailHint(count)
-	}
-}
-
 func oskHintFor(kind InputKind, page int) string {
 	switch kind {
 	case InputKeyboard:
@@ -195,9 +181,6 @@ func (s Snapshot) headerHintWords() string {
 		return oskHintFor(kind, s.OSK.Page)
 	}
 	if s.Room.DuringPlay && !s.GPUParked && !s.TapePicker.Open {
-		if s.Session.Coleco && s.Room.ID == colecoArcadeRoomID {
-			return selectWord(kind) + " choose  " + backWord(kind) + " return to session  ·  Stop to play another cartridge"
-		}
 		hint := selectWord(kind) + " choose  " + backWord(kind) + " return to session"
 		if s.Session.LoadTape {
 			media := "load tape"
@@ -221,17 +204,17 @@ func (s Snapshot) headerHintWords() string {
 		}
 		if s.Session.HardwareRoom {
 			hint = strings.Replace(hint, "  "+layoutWord(kind)+" layout", "", 1)
-			if s.Session.Coleco && !s.Session.ControlsOpen {
+			if s.Session.CartridgeSwap && !s.Session.ControlsOpen {
 				switch kind {
 				case InputKeyboard:
-					hint += "  / change cartridge  ·  Home/F12 Coleco selector"
+					hint += "  / change cartridge  ·  Home/F12 hardware room"
 				case InputMouse:
-					hint += "  Gamepad Guide changes cartridge  ·  Home Coleco selector"
+					hint += "  Gamepad Guide changes cartridge  ·  Home hardware room"
 				default:
-					hint += "  GUIDE change cartridge  ·  Home Coleco selector"
+					hint += "  GUIDE change cartridge  ·  Home hardware room"
 				}
 			} else {
-				label := strings.ToLower(playingRoomLabel(s.Session))
+				label := "hardware room"
 				if s.Session.MediaSelector {
 					label = "change media"
 				}
@@ -269,13 +252,7 @@ func (s Snapshot) headerHintWords() string {
 			return backWord(kind) + " home"
 		}
 		if copy := launchOverlayCopy(s); copy.Visible {
-			if h := strings.TrimSpace(copy.Hint); h != "" {
-				return h
-			}
-			if copy.Failed {
-				return launchOverlayFailHint(kind)
-			}
-			return launchOverlayBusyHint(kind)
+			return copy.Hint
 		}
 		if s.Room.Choice.Open {
 			if h := strings.TrimSpace(s.Room.Choice.Hint); h != "" {
@@ -296,16 +273,7 @@ func (s Snapshot) headerHintWords() string {
 			return firmwarePickerHint(kind)
 		}
 		if s.Detail.Open {
-			if s.Detail.ndsAvailable || s.Detail.nds != nil || s.Detail.RemoveConfirm || s.Detail.RemoveAvailable {
-				return s.Detail.Hint
-			}
-			if s.Room.Destination.Confirm() == rooms.ConfirmImportFirmware {
-				return selectWord(kind) + " import  " + backWord(kind) + " close  " + settingsWord(kind) + " settings"
-			}
-			if s.Room.Destination.Kind == rooms.KindCore && s.Room.Destination.Confirm() == rooms.ConfirmExplain {
-				return backWord(kind) + " close  " + settingsWord(kind) + " settings"
-			}
-			return selectWord(kind) + " play  " + backWord(kind) + " close  " + settingsWord(kind) + " settings"
+			return s.Detail.Hint
 		}
 		if s.Room.ID == hardwareRoomID {
 			return selectWord(kind) + " choose  ·  Arrows / D-pad move  ·  " + backWord(kind) + " back  ·  Home button opens rooms"
@@ -319,8 +287,8 @@ func (s Snapshot) headerHintWords() string {
 	return backWord(kind) + " home"
 }
 
-// libraryDetailHint offers A only for what Confirm will do on this title.
-func libraryDetailHint(kind InputKind, count int, d rooms.Destination) string {
+// detailHint offers A only for what Confirm will do on this title.
+func detailHint(kind InputKind, count int, d rooms.Destination) string {
 	parts := []string{}
 	switch d.Confirm() {
 	case rooms.ConfirmLaunch, rooms.ConfirmLaunchKitCartridge:
@@ -329,9 +297,6 @@ func libraryDetailHint(kind InputKind, count int, d rooms.Destination) string {
 		parts = append(parts, selectWord(kind)+" import BIOS")
 	}
 	parts = append(parts, backWord(kind)+" back")
-	if kind == InputGamepad {
-		parts = append(parts, "Y search")
-	}
 	if count > 1 {
 		switch kind {
 		case InputKeyboard, InputMouse:

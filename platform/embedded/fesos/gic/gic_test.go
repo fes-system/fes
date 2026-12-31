@@ -91,6 +91,36 @@ func (f *fakeAccess) End(id uint32) {
 	f.events = append(f.events, "end")
 }
 
+func TestSecondaryRedistributorSendSGIToAndRouteSPI(t *testing.T) {
+	const (
+		gicd = 0x1d000000
+		gicr = 0x1d060000
+	)
+	hw := newFakeAccess(gicd, gicr, 0x81000000, 17, []uint32{0x000, 0x100, 0x200, 0x300})
+	g := NewWithAccess(gicd, gicr, hw)
+	if err := g.Init(); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if err := g.InitSecondaryRedistributor(0x81000200, 1<<1, 1<<30); err != nil {
+		t.Fatalf("InitSecondaryRedistributor: %v", err)
+	}
+	wantRD := uint64(gicr + 2*gicrStrideV3)
+	if hw.r32[wantRD+GICR_WAKER] != 0 {
+		t.Fatalf("secondary GICR_WAKER = %#x, want 0", hw.r32[wantRD+GICR_WAKER])
+	}
+	if got := hw.r32[wantRD+GICR_ISENABLER0]; got != (1<<1)|(1<<30) {
+		t.Fatalf("secondary GICR_ISENABLER0 = %#x, want %#x", got, (1<<1)|(1<<30))
+	}
+	g.RouteSPI(53, 0x81000200)
+	if got := hw.r64[gicd+GICD_IROUTER+53*8]; got != (0x81000200 & mpidrAffMask) {
+		t.Fatalf("GICD_IROUTER[53] = %#x, want %#x", got, 0x81000200&mpidrAffMask)
+	}
+	g.SendSGITo(0x81000200, 1)
+	if len(hw.sgis) != 1 || hw.sgis[0] != encodeSelfSGI(0x81000200, 1) {
+		t.Fatalf("SendSGITo emitted %#x, want %#x", hw.sgis, encodeSelfSGI(0x81000200, 1))
+	}
+}
+
 func TestInitAgilex5Core2A76(t *testing.T) {
 	const (
 		gicd = 0x1d000000

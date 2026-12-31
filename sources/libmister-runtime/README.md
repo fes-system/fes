@@ -615,17 +615,8 @@ sealed package id stays the admitted package. Library loads
 explicitly bind durable core data; development loads remain volatile. Failed
 save publication retains session ownership and captured data for retry.
 
-Developer Coleco parts admission distinguishes raster RGB and native indexed
-video sockets by their sealed marker, map and layout. The native 1.0 socket
-fixes a 256 by 192 four-bit TMS9918 palette source and requires a video part;
-inspection alone does not authorize an uncomposed package load. These admission
-and lifecycle guards have host test coverage. The [native factory Kit 2 record](../../docs/validation/2026-10-03-native-video-factory-kit2.md)
-accepts the named `6ed1dad4` image, Direct/Scanlines parts and open ROMs through
-normal library Play, including optional SGM, captured audio and Stop/relaunch.
-
 Hardware-supported package paths: 0.
-General package qualification remains pending; the bounded Coleco acceptance
-above covers only its named artifacts and operations. The historical
+General package qualification remains pending. The historical
 [Mega Drive baseline](../FogCast/docs/hardware/native-megadrive-baseline.md)
 records a retired path and does not validate the current package artifacts.
 
@@ -779,6 +770,50 @@ worker thread to CPU `N` with no helper thread even for CRT presets. This
 software-first path has host, sanitizer, QEMU, and standalone `/tmp` Kit D25
 (`de25-j8g`) Cortex-A76 benchmark coverage; managed Kit D25 (`de25-j8g`)
 exact-artifact acceptance remains pending.
+
+For DE25 Format-6 packages declaring `[cpu]` (`abi = "fes.appcore.v1"`,
+ADR 0020 Phase 1), `ResolveCoreCpuTopology` resolves the three core-allocatable
+App Core slots (`perf1`, `perf0`, `eff0`) across modes `off`, `exclusive`, and
+`pipeline` and built-in routines `fes.routine.hdmi_scanout`,
+`fes.routine.hdmi_helper`, `fes.routine.usb_input`, `fes.routine.audio_fifo`,
+`fes.routine.ata_paged`, and `fes.routine.atapi_cd`. Without `[cpu]`, the
+implicit default keeps `perf1 = hdmi_scanout`, `perf0 = hdmi_helper`, and
+`eff0 = [usb_input, audio_fifo]`. When a package omits
+`fes.routine.hdmi_scanout`, `AllowsCpuHdmiByTopologyLocked` suppresses
+`CpuHdmiWorker` auto-start; when `perf0` is `off` or omits
+`fes.routine.hdmi_helper`, `ResolveLinuxCpuHdmiSlotPolicy` disables the second
+Cortex-A76 helper thread and keeps single-core CPU-HDMI scaling.
+`LinuxAppCoreSlotSession` starts non-HDMI slot threads mapped to the resolved
+`perf1`/`perf0`/`eff0` CPUs and receives live `SetController` and
+`SetKeyboardHid` snapshots (including queued `ServiceKeyboard` updates) to
+update its USB input snapshot and reserved chord flags (`Ctrl+Alt+Escape`,
+`F12`). Host unit tests cover schema/topology resolution, CPU-HDMI slot policy,
+and live input mirroring; exact-package DE25 Linux and bare-metal FesOS kit
+qualification remains pending.
+
+Phase 2 extends Format-6 `[cpu]` with `custom:<name>` exports, optional
+`scanout_role = "presenter"` on `perf1`, `[cpu.binary]` (`appcore.elf` 3-member
+`.fcore` archives with decoupled `package_id` resealing), and
+`[cpu.fpga_coupling]` (`mmio_aperture = "core-64k"`, `burst_window`,
+`hps_window_slice`, `coherent_bytes`, and `fpga_irqs`). The runtime validates
+`appcore.elf` via `src/native/appcore_elf.{hpp,cpp}` (all 7 ADR 0020 §6 rules
+plus export checks) and hosts custom routines in an isolated
+`/proc/self/exe --appcore-host` worker (`src/linux/appcore_host.{hpp,cpp}`)
+using `memfd` arenas, strict `W^X` mappings, `PR_SET_NO_NEW_PRIVS` +
+`seccomp-bpf` (`SECCOMP_FILTER_FLAG_TSYNC`), a `2 ms` `SIGUSR1` cooperative
+`step()` fuse, a `5 ms` `SIGKILL` force-park, and a `0x400`-byte SPSC
+`MediaRing`. Host tests (`core_package_test`, `appcore_host_test`) verify
+3-member admission, `seccomp` `SIGSYS` kill on forbidden `openat`, `SIGSEGV`
+containment, `2 ms` fuse recovery, `5 ms` `SIGKILL`, and `MediaRing` round-trip. Phase 4
+adds the Tier B L3-coherent FPGA↔CPU arena (`fes.fabric.de25-coherent-arena`
+1.0, SMMU StreamID `14`, LWH2F `0x10800`, `256 KiB..2 MiB` power-of-two
+naturally aligned Normal-WB ISH arena): `src/native/linux/coherent_arena_driver.{hpp,cpp}`
+loads `share/fes-de25-coherent/fes_de25_coherent.ko` (`/dev/fes-de25-coherent`,
+built by `image/scripts/build-fes-de25-coherent.sh` and staged by
+`scripts/kit_software.py --board de25-nano`), allocates a bounded grant FD
+(`VM_MAYEXEC` cleared, no DT overlay needed), and passes it to the isolated
+`appcore-host` worker via `external_coherent_fd` (covered by
+`coherent_arena_driver_test` and `appcore_host_test` cases 17 & 18).
 
 For `pc386` packages declaring `fes.pc386.machine` `1.0`, `TsfMpu401Sink`
 (backed by vendored MIT-licensed TinySoundFont in `third_party/tinysoundfont/`)

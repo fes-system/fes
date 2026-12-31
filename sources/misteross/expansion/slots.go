@@ -213,10 +213,10 @@ func linkRegionOverlaysContext(ctx context.Context, shell []byte, overlays []reg
 			}
 			before := base.frames[x*frameBytes : (x+1)*frameBytes]
 			after := addition.frames[x*frameBytes : (x+1)*frameBytes]
-			// The wide native fence includes real routing bits in columns the
-			// legacy profiles retain from the shell. Admit every decoded native
+			// The ST video fence includes real routing bits in columns the other
+			// sockets retain from the shell. Admit every decoded video
 			// change against its exact rectangle; frame CRCs are refreshed below.
-			if (policy != colecoNativeVideoSocket && policy != atariStVideoSocket && crcCompanionColumn(x)) || bytes.Equal(before, after) {
+			if (policy != atariStVideoSocket && crcCompanionColumn(x)) || bytes.Equal(before, after) {
 				continue
 			}
 			target := result[x*frameBytes : (x+1)*frameBytes]

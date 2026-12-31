@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/configcheck"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabriccheck"
 )
 

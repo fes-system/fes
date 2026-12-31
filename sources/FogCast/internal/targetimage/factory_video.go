@@ -22,7 +22,7 @@ func factoryVideoShellProfile(d corepackage.Descriptor) (string, error) {
 	var marker corepackage.Interface
 	count := 0
 	for _, iface := range d.Interfaces {
-		if iface.ID == expansion.VideoSlot || iface.ID == expansion.NativeVideoSlot {
+		if iface.ID == expansion.VideoSlot {
 			marker = iface
 			count++
 		}
@@ -34,32 +34,14 @@ func factoryVideoShellProfile(d corepackage.Descriptor) (string, error) {
 	if count != 1 || marker.Major != 1 || marker.Minor != 0 || marker.Required {
 		return invalid()
 	}
-	switch d.Core.ID {
-	case "fes.coleco":
-		if d.ABI != (corepackage.Contract{ID: "fes.application", Major: 1, Minor: 0}) {
-			return invalid()
-		}
-		if d.Format != 2 {
-			if d.Format != 4 || len(d.ROMs) != 2 ||
-				d.ROMs[0] != (corepackage.ROMRequirement{ID: "coleco-bios", Role: "firmware", SourceSize: 8192, SourceOffset: 0}) ||
-				d.ROMs[1] != (corepackage.ROMRequirement{ID: "coleco-cart", Role: "cartridge", SourceSize: 16384, SourceOffset: 8192}) {
-				return invalid()
-			}
-		}
-		if marker.ID == expansion.NativeVideoSlot {
-			return expansion.ColecoNativeVideoMap, nil
-		}
-		return expansion.ColecoVideoMap, nil
-	case "fes.atari-st":
-		if d.Format != 3 || d.ABI != (corepackage.Contract{ID: "fes.computer", Major: 1, Minor: 0}) ||
-			d.ROM == nil || d.ROM.Role != "firmware" || marker.ID != expansion.VideoSlot {
-			return invalid()
-		}
-		bus := corepackage.Interface{ID: expansion.AtariStSlot, Major: 1, Minor: 0, Required: false}
-		for _, iface := range d.Interfaces {
-			if iface == bus {
-				return expansion.AtariStVideoMap, nil
-			}
+	if d.Core.ID != "fes.atari-st" || d.Format != 3 || d.ABI != (corepackage.Contract{ID: "fes.computer", Major: 1, Minor: 0}) ||
+		d.ROM == nil || d.ROM.Role != "firmware" {
+		return invalid()
+	}
+	bus := corepackage.Interface{ID: expansion.AtariStSlot, Major: 1, Minor: 0, Required: false}
+	for _, iface := range d.Interfaces {
+		if iface == bus {
+			return expansion.AtariStVideoMap, nil
 		}
 	}
 	return invalid()

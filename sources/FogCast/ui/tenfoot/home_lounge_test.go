@@ -74,6 +74,13 @@ func startHomeLoungeOn(t *testing.T, host *roomHost, dir string, cores rooms.Loc
 	}
 	app := newTestApp(client, w, h)
 	app.SetAllCores(allCores)
+	startHomeLoungeApp(t, app, dir, cores)
+	return app
+}
+
+// startHomeLoungeApp starts app on the kit Home with its prefs in dir.
+func startHomeLoungeApp(t *testing.T, app *App, dir string, cores rooms.LocalCores) {
+	t.Helper()
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRoom(defaultHomeID)
@@ -82,7 +89,6 @@ func startHomeLoungeOn(t *testing.T, host *roomHost, dir string, cores rooms.Loc
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	return app
 }
 
 // homeFamilySettled is the kit Home open and drawn.
@@ -232,18 +238,18 @@ func TestHomeWorkbenchReturnsToTheSameFamily(t *testing.T) {
 	}
 }
 
-func TestHomeColecoTileOpensTheSystemView(t *testing.T) {
+func TestHomeBlockedCoreTileOpensTheSystemView(t *testing.T) {
 	app := startHomeLoungeAllCores(t, &fakeLocalCores{cores: []localcores.Core{
-		{PackageID: strings.Repeat("c", 64), CoreID: colecoCoreID, Name: "FES ColecoVision", Needs: "parts", Block: "Needs a video part"},
+		{PackageID: strings.Repeat("c", 64), CoreID: "fes.c64", Name: "FES Commodore 64", Needs: "parts", Block: "Needs a video part"},
 	}}, 1280, 720)
 	openKitHomeSystems(t, app)
-	snap := focusSystemsTile(t, app, "ColecoVision", func(s Snapshot) bool { return s.Room.Destination.Kind == rooms.KindFamily })
+	snap := focusSystemsTile(t, app, "Commodore 64", func(s Snapshot) bool { return s.Room.Destination.Kind == rooms.KindFamily })
 	if d := snap.Room.Destination; d.RoomID != coreRoomID || d.Confirm() != rooms.ConfirmEnterRoom {
-		t.Fatalf("Coleco family %+v", d)
+		t.Fatalf("C64 family %+v", d)
 	}
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "Coleco system view", func(s Snapshot) bool {
-		return s.Room.ID == coreRoomID && s.Room.Open && roomTextHas(s, "COLECOVISION")
+	waitFor(t, app, "C64 system view", func(s Snapshot) bool {
+		return s.Room.ID == coreRoomID && s.Room.Open && roomTextHas(s, "COMMODORE 64")
 	})
 }
 

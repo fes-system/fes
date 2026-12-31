@@ -7,12 +7,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
 	"github.com/fes-system/fes/sources/software/catalog"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -44,9 +43,13 @@ type LibraryScanStatus struct {
 	CompletedAt string            `json:"completed_at,omitempty"`
 	Error       string            `json:"error,omitempty"`
 	Roots       []LibraryScanRoot `json:"roots"`
-	// LibraryRevision moves when a scan adds, updates or loses games, or a
-	// game is removed. It does not move for a scan that found no change.
+	// LibraryRevision moves when a scan adds, updates or loses games, also
+	// while it is still reading a folder, or a game is removed. It does not move for a scan that found no change.
 	LibraryRevision int64 `json:"library_revision"`
+	// Listing is set while FES lists a games place for the first time: folders
+	// it finds there are still to come. ListingFiles are the files listed so far.
+	Listing      bool `json:"listing,omitempty"`
+	ListingFiles int  `json:"listing_files,omitempty"`
 }
 
 // LibraryFolderSuggestion describes an existing directory that matches a
@@ -110,8 +113,12 @@ func rootStatusFromReport(report catalog.RootReport) LibraryScanRoot {
 }
 
 // StartLibraryScan starts an asynchronous scan of the configured library roots,
-// or returns the active scan status if one is already running.
+// or returns the active scan status if one is already running. The games
+// places are listed again too, which can add and remove roots.
 func (s *Service) StartLibraryScan(ctx context.Context) (LibraryScanStatus, error) {
+	if s.gamesPlaces != nil {
+		s.gamesPlaces.refresh()
+	}
 	return s.startLibraryScan(ctx, libraryScanScope{all: true})
 }
 
@@ -126,7 +133,15 @@ func (s *Service) startLibraryScan(ctx context.Context, scope libraryScanScope) 
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	s.libraryMu.RLock()
-	configured, scannedBefore := len(s.roots) > 0, s.lastScanOK
+	configured := len(s.roots) > 0
+	var unread libraryScanScope // the other roots, while none has a result yet
+	if !s.lastScanOK && !scope.all {
+		for _, root := range s.roots {
+			if !scope.reads(root.ID) {
+				unread.rootIDs = append(unread.rootIDs, root.ID)
+			}
+		}
+	}
 	s.libraryMu.RUnlock()
 
 	s.scanMu.Lock()
@@ -159,9 +174,8 @@ func (s *Service) startLibraryScan(ctx context.Context, scope libraryScanScope) 
 		s.scanMu.Unlock()
 		return snapshot, nil
 	}
-	if !scannedBefore && s.interruptScan == nil {
-		// No root has a result yet: read the others after these.
-		s.scanQueue.rest.all = true
+	if s.interruptScan == nil {
+		s.scanQueue.rest = s.scanQueue.rest.plus(unread)
 	}
 	bgCtx, cancel := context.WithCancel(context.Background())
 	s.scanActive = true
@@ -251,6 +265,12 @@ func (s *Service) applyAsyncScanProgress(generation int64, p catalog.ScanProgres
 			s.scanStatus.Roots[i] = updated
 			return
 		}
+		if p.Saved {
+			s.libraryRevision++
+		}
+		if p.Games > 0 {
+			s.scanStatus.Roots[i].Games = p.Games
+		}
 		if p.State != "" {
 			s.scanStatus.Roots[i].State = p.State
 		}
@@ -296,6 +316,8 @@ func (s *Service) finishAsyncLibraryScanSuccess(generation int64, report catalog
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = ""
+	s.planScanRetriesLocked(unfinishedRoots(report))
+	s.favoriteCopies.look()
 	return true
 }
 
@@ -324,6 +346,7 @@ func (s *Service) finishAsyncLibraryScanError(generation int64, err error) {
 	s.scanStatus.Running = false
 	s.scanStatus.CompletedAt = now
 	s.scanStatus.Error = msg
+	s.planScanRetriesLocked(s.owedRootsLocked(err))
 }
 
 func (s *Service) recordSyncScanStatus(report catalog.ScanReport) {
@@ -349,6 +372,14 @@ func (s *Service) recordSyncScanStatus(report catalog.ScanReport) {
 // LibraryScanStatus returns the current async scan status, or projects the
 // latest synchronous ScanReport if no async scan has run in this process.
 func (s *Service) LibraryScanStatus() LibraryScanStatus {
+	status := s.libraryScanStatus()
+	if s.gamesPlaces != nil {
+		status.Listing, status.ListingFiles = s.gamesPlaces.firstListing()
+	}
+	return status
+}
+
+func (s *Service) libraryScanStatus() LibraryScanStatus {
 	s.scanStatusMu.Lock()
 	revision := s.libraryRevision
 	if s.scanStatus.Generation > 0 {
@@ -553,77 +584,6 @@ func matchesConfiguredRoot(configured []catalog.Root, system protocol.System, cl
 		}
 	}
 	return false
-}
-
-// GamesFolderPlan is what one games folder holding many systems holds (see
-// systems.PlanFolder): the folder each system's games are in, and how many
-// files FES could not place.
-type GamesFolderPlan struct {
-	Root     string               `json:"root"`
-	Systems  []GamesFolderPlanned `json:"systems"`
-	Unplaced int                  `json:"unplaced"`
-	// Unknown counts files of a type no system reads, and LeftTypes names
-	// the commonest types among those and the unplaced ones.
-	Unknown   int      `json:"unknown"`
-	LeftTypes []string `json:"left_types"`
-	// TimedOut: the folder stopped answering, and the plan holds only what
-	// was read by then.
-	TimedOut bool `json:"timed_out,omitempty"`
-}
-
-// GamesFolderPlanned is one system's part of a GamesFolderPlan. Path is the
-// folder to add as that system's games folder; Loose says the games sit in
-// the root by a file type only that system reads.
-type GamesFolderPlanned struct {
-	System       protocol.System `json:"system"`
-	Path         string          `json:"path"`
-	RelPath      string          `json:"rel_path"`
-	GameCount    int             `json:"game_count"`
-	Loose        bool            `json:"loose"`
-	AlreadyAdded bool            `json:"already_added"`
-}
-
-// PlanFilesSeen is how many files the plan of root under way has seen, and
-// whether there is one.
-func (s *Service) PlanFilesSeen(root string) (int, bool) {
-	seen, ok := s.planFiles.Load(filepath.Clean(strings.TrimSpace(root)))
-	if !ok {
-		return 0, false
-	}
-	return int(seen.(*atomic.Int64).Load()), true
-}
-
-// PlanGamesFolder sorts one games folder into systems, by folder name and
-// then by file type, without changing anything. root must be an absolute
-// folder; the caller adds the planned folders as games folders.
-func (s *Service) PlanGamesFolder(ctx context.Context, root string) (GamesFolderPlan, error) {
-	if err := ctx.Err(); err != nil {
-		return GamesFolderPlan{}, err
-	}
-	clean := filepath.Clean(strings.TrimSpace(root))
-	if clean == "" || !filepath.IsAbs(clean) || clean == "/" || blockprobe.Skips(clean) {
-		return GamesFolderPlan{}, canonicalError(protocol.CodeBadRequest, nil)
-	}
-	if info, err := os.Stat(clean); err != nil || !info.IsDir() {
-		return GamesFolderPlan{}, canonicalError(protocol.CodeSourceUnavailable, nil)
-	}
-	order, exts := gameFileTypes()
-	seen := new(atomic.Int64)
-	s.planFiles.Store(clean, seen)
-	defer s.planFiles.CompareAndDelete(clean, seen)
-	plan := systems.PlanFolder(ctx, clean, order, exts, defaultSuggestionMaxCount, func(files int) { seen.Store(int64(files)) })
-	configured := s.libraryRootsSnapshot()
-	out := GamesFolderPlan{Root: clean, Systems: make([]GamesFolderPlanned, 0, len(plan.Systems)), Unplaced: plan.Unplaced,
-		Unknown: plan.Unknown, LeftTypes: append([]string{}, plan.LeftTypes...), TimedOut: plan.TimedOut}
-	for _, p := range plan.Systems {
-		added := false
-		if info, err := os.Stat(p.Path); err == nil {
-			added = matchesConfiguredRoot(configured, p.System, filepath.Clean(p.Path), info)
-		}
-		out.Systems = append(out.Systems, GamesFolderPlanned{System: p.System, Path: p.Path, RelPath: p.RelPath,
-			GameCount: p.GameCount, Loose: p.Loose, AlreadyAdded: added})
-	}
-	return out, nil
 }
 
 // gameFileTypes is the systems FES sorts a games folder into, in the order

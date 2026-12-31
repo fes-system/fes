@@ -57,6 +57,20 @@ func firmwarePickerHint(kind InputKind) string {
 	return selectWord(kind) + " import  " + detailsWord(kind) + " info  " + backWord(kind) + " back"
 }
 
+// firmwarePickerRowHint names what the buttons do on the focused row: on a
+// folder both A and the details button open it, so "info" would be wrong.
+func firmwarePickerRowHint(kind InputKind, rowKind string) string {
+	switch rowKind {
+	case firmwarePickerKindDir, firmwarePickerKindRoot:
+		return selectWord(kind) + " open  " + backWord(kind) + " back"
+	case firmwarePickerKindParent:
+		return selectWord(kind) + " up a folder  " + backWord(kind) + " back"
+	case firmwarePickerKindOSK:
+		return selectWord(kind) + " type a path  " + backWord(kind) + " back"
+	}
+	return firmwarePickerHint(kind)
+}
+
 func firmwarePickerRoots(home string, libraries []hostclient.LibraryRoot) []FirmwarePickerRow {
 	rows := []FirmwarePickerRow{{
 		Name: firmwarePickerOSKLabel,
@@ -198,8 +212,13 @@ func (a *App) firmwarePickerSnapshotLocked() FirmwarePickerSnapshot {
 		Rows:   append([]FirmwarePickerRow(nil), a.firmwarePickerRows...),
 		Status: a.firmwarePickerStatus,
 		Busy:   a.firmwarePickerBusy,
-		Hint:   firmwarePickerHint(a.affinity.current.Kind),
+		Hint:   a.firmwarePickerFocusHintLocked(),
 	}
+}
+
+func (a *App) firmwarePickerFocusHintLocked() string {
+	row, _ := a.firmwarePickerRowLocked()
+	return firmwarePickerRowHint(a.affinity.current.Kind, row.Kind)
 }
 
 func (a *App) closeFirmwarePickerLocked() {
@@ -246,14 +265,22 @@ func (a *App) firmwarePickerSizeTextLocked() string {
 
 func (a *App) firmwarePickerTitleLocked() string {
 	if a.entryFirmwarePickerLocked() {
-		return "Import package firmware"
+		return "Firmware for the " + a.coreInfo.Name(a.firmwarePickerGame.CoreID, "machine")
 	}
 	return firmwarePickerTitle
 }
 
 func (a *App) firmwarePickerPromptLocked() string {
 	if a.entryFirmwarePickerLocked() {
-		return fmt.Sprintf("Choose a %s-byte firmware ROM for this title.", a.firmwarePickerSizeTextLocked())
+		file := a.coreInfo.FirmwareFile(a.firmwarePickerGame.CoreID)
+		if file == "" {
+			file = "a firmware file"
+		}
+		prompt := fmt.Sprintf("Choose %s (%s bytes).", file, a.firmwarePickerSizeTextLocked())
+		if a.kitHost {
+			prompt = "Not in your BIOS folders. " + prompt
+		}
+		return prompt
 	}
 	return "Firmware requirement is unavailable. Refresh the library."
 }

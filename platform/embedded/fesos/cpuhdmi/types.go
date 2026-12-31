@@ -32,23 +32,34 @@ const (
 	CaptureStrideWordsIndex8 = 200
 	CaptureStrideWordsBGR888 = 600
 
+	NDSWidth  = 256
+	NDSHeight = 192
+
 	CaptureMagicBGRX   uint32 = 0x31435646 // "FVC1"
 	CaptureMagicRGB565 uint32 = 0x36355646 // "FV56"
 	CaptureMagicIndex8 uint32 = 0x31495646 // "FVI1"
 	CaptureMagicBGR888 uint32 = 0x34325646 // "FV24"
 	RasterBeaconMagic  uint32 = 0x52415354 // "RAST"
 
-	trailerSeqWord    = 0
-	trailerDimsWord   = 1
-	trailerMagicWord  = 4
-	progressLoWord    = 6
-	progressHiWord    = 7
-	beaconWord        = 8
-	beaconMagicWord   = 9
-	formatTokenWord   = 10
-	formatMagicWord   = 11
-	rasterTotalLines  = 750
-	beamHazardTimeout = 25 * time.Millisecond
+	trailerSeqWord  = 0
+	trailerDimsWord = 1
+
+	// CaptureDimsWidthMask extracts the 10-bit width from trailer word 1.
+	// Writers store width in bits 9:0 and height in bits 25:16. Bits 10 and
+	// 11 carry interlaced and field parity; older bitstreams leave them zero.
+	CaptureDimsWidthMask  = 0x3FF
+	CaptureDimsHeightMask = 0x3FF
+	CaptureDimsInterlaced = 1 << 10
+	CaptureDimsFieldOdd   = 1 << 11
+	trailerMagicWord      = 4
+	progressLoWord        = 6
+	progressHiWord        = 7
+	beaconWord            = 8
+	beaconMagicWord       = 9
+	formatTokenWord       = 10
+	formatMagicWord       = 11
+	rasterTotalLines      = 750
+	beamHazardTimeout     = 25 * time.Millisecond
 
 	ScanoutSlotCount = 2
 	ScanoutSlotBytes = 4 << 20
@@ -173,6 +184,8 @@ const (
 	FormatRGB565
 	FormatIndex8
 	FormatBGR888
+	// FormatDirect is copied as it is; the scaler never sees it.
+	FormatDirect
 )
 
 func CaptureStrideWords(format CaptureFormat) uint64 {
@@ -188,6 +201,29 @@ func CaptureStrideWords(format CaptureFormat) uint64 {
 	}
 }
 
+// ParseCaptureDims unpacks trailer word 1. Zero flag bits mean progressive,
+// matching every bitstream that predates interlaced capture metadata.
+func ParseCaptureDims(dims uint32) (width, height int, interlaced, fieldOdd bool) {
+	width = int(dims & CaptureDimsWidthMask)
+	height = int((dims >> 16) & CaptureDimsHeightMask)
+	interlaced = dims&CaptureDimsInterlaced != 0
+	fieldOdd = dims&CaptureDimsFieldOdd != 0
+	return width, height, interlaced, fieldOdd
+}
+
+// PackCaptureDims builds trailer word 1. Progressive frames leave the flag
+// bits clear so the packed value matches the historical (height<<16)|width.
+func PackCaptureDims(width, height int, interlaced, fieldOdd bool) uint32 {
+	dims := uint32(width&CaptureDimsWidthMask) | uint32(height&CaptureDimsHeightMask)<<16
+	if interlaced {
+		dims |= CaptureDimsInterlaced
+		if fieldOdd {
+			dims |= CaptureDimsFieldOdd
+		}
+	}
+	return dims
+}
+
 func CaptureFormatFromMagic(magic uint32) (CaptureFormat, bool) {
 	switch magic {
 	case CaptureMagicBGR888:
@@ -198,6 +234,8 @@ func CaptureFormatFromMagic(magic uint32) (CaptureFormat, bool) {
 		return FormatRGB565, true
 	case CaptureMagicIndex8:
 		return FormatIndex8, true
+	case CaptureMagicDirect:
+		return FormatDirect, true
 	default:
 		return FormatBGRX8888, false
 	}
@@ -212,6 +250,8 @@ func CaptureFormatName(format CaptureFormat) string {
 		return "fvi1"
 	case FormatRGB565:
 		return "fv56"
+	case FormatDirect:
+		return "fvd1"
 	default:
 		return "fvc1"
 	}
@@ -230,15 +270,25 @@ type CapturedFrame struct {
 	RGB24         []byte
 }
 
+// NDSLayout selects dual-panel DS LCD arrangement for CPU-HDMI presentation and auto capture.
+type NDSLayout uint8
+
+const (
+	NDSLayoutNone NDSLayout = iota
+	NDSLayoutStacked
+	NDSLayoutSideBySide
+)
+
 // Config configures CpuHdmiWorker capture polling, scaling, and scanout pacing.
 type Config struct {
-	Mode     PresentMode
-	Scale    ScaleMode
-	CRT      CRTMode
-	Stripes  uint32
-	PollUS   uint32
-	CPU      int
-	Realtime bool
+	Mode      PresentMode
+	Scale     ScaleMode
+	CRT       CRTMode
+	Stripes   uint32
+	PollUS    uint32
+	CPU       int
+	Realtime  bool
+	NDSLayout NDSLayout
 }
 
 // DefaultConfig returns the default production CPU-HDMI runtime settings.
@@ -264,6 +314,13 @@ func (c Config) normalized() Config {
 	}
 	if out.PollUS == 0 {
 		out.PollUS = 250
+	}
+	if out.NDSLayout != NDSLayoutNone {
+		// Keep both panels as complete nearest-neighbor captures without blending across their seam.
+		out.Mode = ModeFrame
+		out.Scale = ScaleNearest
+		out.CRT = CRTNone
+		out.Stripes = 1
 	}
 	return out
 }
@@ -293,14 +350,20 @@ func ProgrammingPicture(coreID string) image.Rectangle {
 		// 2× PAL's 384×272 raster. Keep the same keyboard position for
 		// 384×247 NTSC and let the vertical filter fit the full frame.
 		return image.Rect(256, 0, 1024, 544)
+	case "fes.nds":
+		return image.Rect(400, 0, 880, 720)
 	}
 	return image.Rectangle{}
 }
 
 func (v *OverlayView) picture() image.Rectangle {
-	if v != nil && v.Pixels != 0 {
+	if v != nil {
 		switch v.Picture {
 		case ProgrammingPicture("fes.spectrum"), ProgrammingPicture("fes.zx81"), ProgrammingPicture("fes.c64"):
+			if v.Pixels != 0 {
+				return v.Picture
+			}
+		case ProgrammingPicture("fes.nds"), image.Rect(160, 180, 1120, 540):
 			return v.Picture
 		}
 	}
@@ -378,6 +441,9 @@ type ScanoutInfo struct {
 type Mapping struct {
 	CaptureSlots [CaptureSlotCount]uintptr
 	ScanoutSlots [ScanoutSlotCount]uintptr
+	// DirectFrames is window offset DirectWindowOffset, or 0 where a backend
+	// has no direct frames.
+	DirectFrames uintptr
 }
 
 // Backend abstracts memory access, display scanout flips, and GP crop controls

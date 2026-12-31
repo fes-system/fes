@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package de25engine implements the pure-Go DE25 Linux runtime engine and
+// local Protocol-2 Unix socket server on top of platform/linux/de25 and
+// platform/de25runtime (ADR 0019 Stage 2b).
+package de25engine
+
+import (
+	"context"
+	"time"
+
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+)
+
+const (
+	// ProtocolVersion is the local runtime RPC protocol version implemented by this engine.
+	ProtocolVersion = 2
+	// EngineVersion identifies the shared Go DE25 runtime engine.
+	EngineVersion = "de25-go-0.1"
+	// MaxLineBytes matches misterruntime.MaximumLineBytes.
+	MaxLineBytes = 65536
+	// FeatureFlagEnv gates the Stage 2b Go runtime daemon during DE25 Linux qualification.
+	FeatureFlagEnv = "FES_DE25_GO_RUNTIME"
+)
+
+// ErrorPayload matches misterruntime.Protocol2Error on the wire.
+type ErrorPayload struct {
+	Code     string  `json:"code"`
+	Message  string  `json:"message"`
+	Phase    string  `json:"phase"`
+	Expected *string `json:"expected,omitempty"`
+	Observed *string `json:"observed,omitempty"`
+}
+
+// Interface matches misterruntime.Protocol2Interface.
+type Interface struct {
+	ID    string `json:"id"`
+	Major uint16 `json:"major"`
+	Minor uint16 `json:"minor"`
+}
+
+// ABI matches misterruntime.Protocol2ABI.
+type ABI struct {
+	ID         string      `json:"id"`
+	Major      uint16      `json:"major"`
+	Minor      uint16      `json:"minor"`
+	Interfaces []Interface `json:"interfaces"`
+}
+
+// Capabilities matches misterruntime.Protocol2Capabilities.
+type Capabilities struct {
+	ProgrammingProfiles []string    `json:"programming_profiles"`
+	ABIs                []ABI       `json:"abis"`
+	ActiveInterfaces    []Interface `json:"active_interfaces"`
+}
+
+// Transmitter matches misterruntime.Protocol2MenuDisplayTransmitter.
+type Transmitter struct {
+	HotPlug bool   `json:"hot_plug"`
+	RxSense bool   `json:"rx_sense"`
+	PLLLock bool   `json:"pll_lock"`
+	VIC     uint64 `json:"vic"`
+}
+
+// MenuDisplayLive matches misterruntime.Protocol2MenuDisplayLive.
+type MenuDisplayLive struct {
+	Enabled           bool         `json:"enabled"`
+	Faulted           bool         `json:"faulted"`
+	Quiesced          bool         `json:"quiesced"`
+	DisplayedSequence uint64       `json:"displayed_sequence"`
+	UnderflowsTotal   uint64       `json:"underflows_total"`
+	RecoveryAbandoned bool         `json:"recovery_abandoned"`
+	Transmitter       *Transmitter `json:"transmitter,omitempty"`
+}
+
+// MenuDisplay matches misterruntime.Protocol2MenuDisplay.
+type MenuDisplay struct {
+	Available         bool             `json:"available"`
+	PackageID         *string          `json:"package_id"`
+	Generation        uint64           `json:"generation"`
+	Width             uint64           `json:"width"`
+	Height            uint64           `json:"height"`
+	Stride            uint64           `json:"stride"`
+	ByteCount         uint64           `json:"byte_count"`
+	SlotBytes         uint64           `json:"slot_bytes"`
+	Slots             uint64           `json:"slots"`
+	Format            string           `json:"format"`
+	DisplayedSequence uint64           `json:"displayed_sequence"`
+	Underflows        uint64           `json:"underflows"`
+	Live              *MenuDisplayLive `json:"live,omitempty"`
+	Error             *ErrorPayload    `json:"error"`
+}
+
+// Response matches misterruntime.Protocol2Response on the wire.
+type Response struct {
+	RuntimeInstance  *string       `json:"runtime_instance"`
+	Protocol         int           `json:"protocol"`
+	OK               bool          `json:"ok"`
+	State            string        `json:"state"`
+	Execution        string        `json:"execution"`
+	System           *string       `json:"system"`
+	Core             *string       `json:"core"`
+	Error            *ErrorPayload `json:"error"`
+	Version          string        `json:"version"`
+	Capabilities     Capabilities  `json:"capabilities"`
+	ActivePackage    any           `json:"active_package"`
+	Generation       *uint64       `json:"generation"`
+	InspectedPackage any           `json:"inspected_package"`
+	MenuDisplay      *MenuDisplay  `json:"menu_display,omitempty"`
+}
+
+// Request is the decoded envelope of a Protocol-2 line request.
+type Request struct {
+	Protocol           int    `json:"protocol"`
+	Operation          string `json:"operation"`
+	RBF                string `json:"rbf,omitempty"`
+	ProgrammingProfile string `json:"programming_profile,omitempty"`
+	PackageID          string `json:"package_id,omitempty"`
+	ExpectedGeneration uint64 `json:"expected_generation,omitempty"`
+	Port               uint8  `json:"port,omitempty"`
+	Buttons            uint16 `json:"buttons,omitempty"`
+	Keypad             uint16 `json:"keypad,omitempty"`
+}
+
+// FPGABackend abstracts DE25 fpga_manager operations (satisfied by *fpgamgr.Manager).
+type FPGABackend interface {
+	VerifyBoardModel() error
+	AcquireLease(ctx context.Context) error
+	ReleaseLease() error
+	StageFirmware(filename string, rbf []byte) error
+	ApplyOverlay(overlayName string, dtbo []byte) error
+	RemoveOverlay(overlayName string) error
+	State() (string, error)
+}
+
+// ShellSession abstracts an active fes.mister-shell session (satisfied by *mistershell.Driver).
+type ShellSession interface {
+	CoreName() string
+	Start(ctx context.Context) error
+	WaitVideoReady(ctx context.Context) error
+	Quiesce(ctx context.Context) error
+	SetButtons(ctx context.Context, mask uint16) error
+	LoadMedia(ctx context.Context, data []byte) error
+	ReadUart(maxBytes int) ([]byte, bool, error)
+}
+
+// ShellOpener opens a MiSTer shell session after an FPGA overlay is applied.
+type ShellOpener func(ctx context.Context) (ShellSession, error)
+
+// TransmitterReader reads live ADV7513 transmitter health.
+type TransmitterReader func(ctx context.Context) (*Transmitter, error)
+
+// OverlayBuilder builds an FDT v17 DTBO blob for the development RBF overlay.
+type OverlayBuilder func() ([]byte, error)
+
+// Config configures a DE25 runtime Engine instance.
+type Config struct {
+	FPGA              FPGABackend
+	OpenShell         ShellOpener
+	ReadTransmitter   TransmitterReader
+	BuildOverlay      OverlayBuilder
+	OverlayName       string
+	FirmwareName      string
+	MaxFirmwareBytes  int
+	SkipBoardCheck    bool
+	ReadFile          func(path string) ([]byte, error)
+	Now               func() time.Time
+	RuntimeInstanceID string // optional 32-char non-zero lowercase hex for tests
+}
+
+// Compile-time check that *mistershell.Driver satisfies ShellSession.
+var _ ShellSession = (*mistershell.Driver)(nil)

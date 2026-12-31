@@ -33,6 +33,7 @@ const (
 	PointerGuestKeyboard
 	PointerKeyboardShortcut
 	PointerNDSChoice
+	PointerFirmwareCard
 )
 
 // PointerHit is one hit-test result in logical sofa pixels.
@@ -44,6 +45,8 @@ type PointerHit struct {
 
 func (k PointerKind) String() string {
 	switch k {
+	case PointerFirmwareCard:
+		return "firmware-card"
 	case PointerNDSChoice:
 		return "nds-choice"
 	case PointerDetail:
@@ -108,7 +111,14 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 	if snap.Session.MediaSelector && snap.Session.ControlsOpen && !snap.TapePicker.Open {
 		return PointerHit{}
 	}
-	if snap.FirmwareCard.Open {
+	if snap.FirmwareCard.Open && !snap.CoreLibrary.Open {
+		if !snap.FirmwareCard.LicenceView {
+			for i, r := range firmwareCardButtonRects(snap) {
+				if r.contains(x, y) {
+					return PointerHit{Kind: PointerFirmwareCard, Index: i}
+				}
+			}
+		}
 		if firmwareCardRect(snap).contains(x, y) {
 			return PointerHit{}
 		}
@@ -337,6 +347,10 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 		a.activatePointerHitLocked(hit, now)
 		return
 	}
+	if a.kitHostPreparing {
+		// Buttons wait while a game is prepared, and so do clicks.
+		return
+	}
 	if a.gpuParked {
 		hit := a.hitTestLocked(x, y)
 		if hit.Kind == PointerHardwareRoom {
@@ -362,6 +376,7 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 		}
 		return
 	}
+	a.clearRoomPressLocked()
 	a.applyPointerFocusLocked(hit)
 	a.activatePointerHitLocked(hit, now)
 }
@@ -373,10 +388,12 @@ func (a *App) hitTestLocked(x, y int) PointerHit {
 func (a *App) pointerSnapshotLocked() Snapshot {
 	snap := Snapshot{
 		Screen:         a.screen,
+		Theme:          a.theme.Complete(),
 		Controllers:    ControllersSnapshot{Open: a.controllers.open},
 		GPUParked:      a.gpuParked,
 		Session:        a.sessionSnapshotLocked(),
 		Launch:         a.launch,
+		Prepare:        a.kitHostPrepare,
 		Attract:        AttractSnapshot{Active: a.attractActive},
 		Settings:       a.settingsSnapshotLocked(),
 		OSK:            a.oskSnapshotLocked(),
@@ -420,6 +437,8 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 		if !a.coreLibrary.Busy && hit.Index >= 0 && hit.Index < len(a.coreLibraryRowsLocked()) {
 			a.coreLibrary.Index = hit.Index
 		}
+	case PointerFirmwareCard:
+		a.firmwareCard.Focus = hit.Index
 	case PointerFirmwarePicker:
 		if hit.Index >= 0 && hit.Index < len(a.firmwarePickerRows) {
 			a.firmwarePickerIndex = hit.Index
@@ -458,7 +477,7 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		return
 	case PointerDetail:
 		if a.room != nil && a.detailOpen {
-			a.applyRoomDestinationConfirmLocked()
+			a.pressRoomLocked(func() { a.applyRoomDestinationConfirmLocked() })
 		}
 	case PointerCarousel:
 		a.stepCarouselLocked(1)
@@ -476,6 +495,8 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		a.handleDriveSettingsLocked(CmdSelect)
 	case PointerCoreLibrary:
 		a.handleCoreLibraryLocked(CmdSelect)
+	case PointerFirmwareCard:
+		a.handleFirmwareCardLocked(CmdSelect)
 	case PointerFirmwarePicker:
 		a.handleFirmwarePickerLocked(CmdSelect)
 	case PointerTapePicker:
@@ -496,14 +517,16 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		}
 		if a.room != nil && hit.KeyID != "" && a.room.Err() == nil {
 			a.roomStartup = roomStartup{}
-			a.room.Activate(hit.KeyID)
-			a.applyRoomActionsLocked()
-			if a.room != nil {
-				a.applyRoomDestinationConfirmLocked()
-			}
+			a.pressRoomLocked(func() {
+				a.room.Activate(hit.KeyID)
+				a.applyRoomActionsLocked()
+				if a.room != nil {
+					a.applyRoomDestinationConfirmLocked()
+				}
+			})
 		}
 	case PointerRoomDestination:
-		a.openRoomDetailsLocked()
+		a.pressRoomLocked(a.openRoomDetailsLocked)
 	case PointerBackdrop:
 		a.pointerBackdropLocked(now)
 	}
@@ -511,7 +534,7 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 
 func (a *App) pointerBackdropLocked(now time.Time) {
 	switch {
-	case a.firmwareCard.Open:
+	case a.firmwareCard.Open && !a.coreLibrary.Open:
 		a.handleFirmwareCardLocked(CmdBack)
 	case a.settingsOSKOpenLocked():
 		a.handleSettingsOSKLocked(CmdBack)

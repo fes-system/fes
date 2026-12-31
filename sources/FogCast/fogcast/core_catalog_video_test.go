@@ -21,10 +21,10 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func publishedVideoFixture(t *testing.T, layout string) (*Service, *defaultMediaPackageClient, corepackage.Inspection, []byte, []expansion.Asset, Paths) {
+func publishedVideoFixture(t *testing.T) (*Service, *defaultMediaPackageClient, corepackage.Inspection, []byte, []byte, []expansion.Asset, Paths) {
 	t.Helper()
 	ctx := context.Background()
-	raw, assets := libraryVideoFixtureLayout(t, layout)
+	raw, firmware, assets := libraryVideoFixture(t)
 	staged, err := corepackage.Stage(ctx, t.TempDir(), int64(len(raw)), bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
@@ -70,14 +70,14 @@ func publishedVideoFixture(t *testing.T, layout string) (*Service, *defaultMedia
 		parts = append(parts, corepackage.FactoryVideoReference{Profile: profile, PartID: assets[i].ID,
 			ArchivePath: path, ArchiveSize: int64(encoded.Len()), ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(encoded.Bytes()))})
 	}
-	entry := corecatalog.Entry{CoreID: "fes.coleco", Label: "ColecoVision", System: "coleco", Standing: "supported",
+	entry := corecatalog.Entry{CoreID: "fes.atari-st", Label: "Atari ST", System: "atari-st", Standing: "supported",
 		PackageID: inspection.PackageID, ArchivePath: "core.fcore", ArchiveSize: int64(len(raw)),
 		ArchiveSHA256: fmt.Sprintf("%x", sha256.Sum256(raw)), VideoParts: parts}
 	doc := map[string]any{"version": 1, "source_id": "fes-first-party", "entries": []corecatalog.Entry{entry}}
 	s.coreCatalogPath = filepath.Join(publication, "catalog.json")
 	s.coreLibrarySourceID = "video-publication-test"
 	writePublishedVideoDocument(t, s.coreCatalogPath, doc)
-	return s, client, inspection, raw, assets, paths
+	return s, client, inspection, raw, firmware, assets, paths
 }
 
 func writePublishedVideoDocument(t *testing.T, file string, doc map[string]any) {
@@ -122,16 +122,9 @@ func editPublishedVideoDocument(t *testing.T, file string, edit func(map[string]
 }
 
 func TestCoreCatalogVideoInstallFeedsOrdinaryPlay(t *testing.T) {
-	for _, layout := range []string{expansion.ColecoVideoLayout, expansion.ColecoNativeVideoLayout} {
-		t.Run(layout, func(t *testing.T) { testCoreCatalogVideoInstallFeedsOrdinaryPlay(t, layout) })
-	}
-}
-
-func testCoreCatalogVideoInstallFeedsOrdinaryPlay(t *testing.T, layout string) {
-	t.Helper()
 	ctx := context.Background()
-	s, base, inspection, raw, assets, _ := publishedVideoFixture(t, layout)
-	installed, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.coleco", inspection.PackageID)
+	s, base, inspection, raw, firmware, assets, _ := publishedVideoFixture(t)
+	installed, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.atari-st", inspection.PackageID)
 	if err != nil || installed.PackageID != inspection.PackageID {
 		t.Fatalf("install=%+v err=%v", installed, err)
 	}
@@ -146,9 +139,9 @@ func testCoreCatalogVideoInstallFeedsOrdinaryPlay(t *testing.T, layout string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bindVideoMedia(t, s, entry)
+	bindVideoFirmware(t, s, entry, firmware)
 	importVideoCPUFixture(t, s, assets[2])
-	if _, err := s.SelectCoreEntryExpansion(ctx, entry.GameID, entry.PackageID, "", assets[2].ID); err != nil {
+	if _, err := s.SelectCoreEntrySlotExpansion(ctx, entry.GameID, entry.PackageID, 1, "", assets[2].ID); err != nil {
 		t.Fatal(err)
 	}
 	profile := "scanlines"
@@ -162,11 +155,7 @@ func testCoreCatalogVideoInstallFeedsOrdinaryPlay(t *testing.T, layout string) {
 	s.targets[0].Enabled = true
 	s.targets[0].Address = "http://example.invalid:8182"
 	s.targets[0].Agent = "test-token"
-	client := &libraryVideoClient{defaultMediaPackageClient: base, root: t.TempDir(), active: coreEntryActiveStatus(inspection, 9, true)}
-	client.stopFn = func(context.Context) (protocol.Status, error) {
-		client.statusResult = protocol.Status{State: protocol.StateIdle}
-		return client.statusResult, nil
-	}
+	client := newLibraryVideoClient(t, base, inspection, 9)
 	s.targetClients[s.selectedTarget] = client
 	launched, err := s.Launch(ctx, entry.GameID, nil)
 	if err != nil {
@@ -176,8 +165,8 @@ func testCoreCatalogVideoInstallFeedsOrdinaryPlay(t *testing.T, layout string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if client.partsCalls != 1 || client.coreCalls != 0 || !reflect.DeepEqual(launched.Status.CorePackage.PartsComposition, &want.Composition) {
-		t.Fatalf("parts=%d core=%d status=%+v", client.partsCalls, client.coreCalls, launched.Status)
+	if client.coreCalls != 1 || !reflect.DeepEqual(launched.Status.CorePackage.PartsComposition, &want.Composition) {
+		t.Fatalf("core=%d status=%+v", client.coreCalls, launched.Status)
 	}
 	if _, err := s.Stop(ctx); err != nil {
 		t.Fatal(err)
@@ -185,17 +174,10 @@ func testCoreCatalogVideoInstallFeedsOrdinaryPlay(t *testing.T, layout string) {
 }
 
 func TestCoreCatalogVideoExistingBaseRemainsInstallableUntilCompanionsMatch(t *testing.T) {
-	for _, layout := range []string{expansion.ColecoVideoLayout, expansion.ColecoNativeVideoLayout} {
-		t.Run(layout, func(t *testing.T) { testCoreCatalogVideoExistingBaseRemainsInstallableUntilCompanionsMatch(t, layout) })
-	}
-}
-
-func testCoreCatalogVideoExistingBaseRemainsInstallableUntilCompanionsMatch(t *testing.T, layout string) {
-	t.Helper()
 	for _, partial := range []bool{false, true} {
 		t.Run(fmt.Sprintf("partial=%t", partial), func(t *testing.T) {
 			ctx := context.Background()
-			s, client, inspection, raw, assets, _ := publishedVideoFixture(t, layout)
+			s, client, inspection, raw, _, assets, _ := publishedVideoFixture(t)
 			if _, _, err := s.ImportCorePackage(ctx, int64(len(raw)), bytes.NewReader(raw)); err != nil {
 				t.Fatal(err)
 			}
@@ -219,7 +201,7 @@ func testCoreCatalogVideoExistingBaseRemainsInstallableUntilCompanionsMatch(t *t
 			if err := os.WriteFile(archive, raw, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.coleco", inspection.PackageID); err != nil {
+			if _, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.atari-st", inspection.PackageID); err != nil {
 				t.Fatal(err)
 			}
 			check("installed")
@@ -235,17 +217,10 @@ func testCoreCatalogVideoExistingBaseRemainsInstallableUntilCompanionsMatch(t *t
 }
 
 func TestCoreCatalogVideoRejectsCompanionsBeforeImport(t *testing.T) {
-	for _, layout := range []string{expansion.ColecoVideoLayout, expansion.ColecoNativeVideoLayout} {
-		t.Run(layout, func(t *testing.T) { testCoreCatalogVideoRejectsCompanionsBeforeImport(t, layout) })
-	}
-}
-
-func testCoreCatalogVideoRejectsCompanionsBeforeImport(t *testing.T, layout string) {
-	t.Helper()
 	for _, mode := range []string{"changed second archive", "wrong second part id", "CPU part", "incompatible shell", "symlink"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			s, client, inspection, _, assets, _ := publishedVideoFixture(t, layout)
+			s, client, inspection, _, _, assets, _ := publishedVideoFixture(t)
 			editPublishedVideoDocument(t, s.coreCatalogPath, func(entry map[string]any) {
 				part := entry["video_parts"].([]any)[1].(map[string]any)
 				file := filepath.Join(filepath.Dir(s.coreCatalogPath), part["archive_path"].(string))
@@ -292,7 +267,7 @@ func testCoreCatalogVideoRejectsCompanionsBeforeImport(t *testing.T, layout stri
 			if _, err := corecatalog.Load(s.coreCatalogPath); err != nil {
 				t.Fatalf("corruption fixture must retain valid catalog metadata: %v", err)
 			}
-			_, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.coleco", inspection.PackageID)
+			_, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.atari-st", inspection.PackageID)
 			var apiErr *protocol.APIError
 			if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeInvalidArchive {
 				t.Fatalf("companion admission=%v", err)
@@ -313,29 +288,22 @@ func testCoreCatalogVideoRejectsCompanionsBeforeImport(t *testing.T, layout stri
 }
 
 func TestCoreCatalogVideoReopenAndIdempotencePreserveSelections(t *testing.T) {
-	for _, layout := range []string{expansion.ColecoVideoLayout, expansion.ColecoNativeVideoLayout} {
-		t.Run(layout, func(t *testing.T) { testCoreCatalogVideoReopenAndIdempotencePreserveSelections(t, layout) })
-	}
-}
-
-func testCoreCatalogVideoReopenAndIdempotencePreserveSelections(t *testing.T, layout string) {
-	t.Helper()
 	ctx := context.Background()
-	s, _, inspection, _, assets, paths := publishedVideoFixture(t, layout)
-	if _, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.coleco", inspection.PackageID); err != nil {
+	s, _, inspection, _, firmware, assets, paths := publishedVideoFixture(t)
+	if _, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.atari-st", inspection.PackageID); err != nil {
 		t.Fatal(err)
 	}
 	entry, err := s.CreateCoreEntry(ctx, "Retained factory title", inspection.PackageID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bindVideoMedia(t, s, entry)
+	bindVideoFirmware(t, s, entry, firmware)
 	profile := "scanlines"
 	if err := s.PatchLibrarySettings(ctx, LibraryConfigPatch{VideoProfile: &profile}); err != nil {
 		t.Fatal(err)
 	}
 	importVideoCPUFixture(t, s, assets[2])
-	if _, err := s.SelectCoreEntryExpansion(ctx, entry.GameID, entry.PackageID, "", assets[2].ID); err != nil {
+	if _, err := s.SelectCoreEntrySlotExpansion(ctx, entry.GameID, entry.PackageID, 1, "", assets[2].ID); err != nil {
 		t.Fatal(err)
 	}
 	wantEntry, err := s.CoreEntry(ctx, entry.GameID)
@@ -359,7 +327,7 @@ func testCoreCatalogVideoReopenAndIdempotencePreserveSelections(t *testing.T, la
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if _, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.coleco", inspection.PackageID); err != nil {
+		if _, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.atari-st", inspection.PackageID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -378,15 +346,8 @@ func testCoreCatalogVideoReopenAndIdempotencePreserveSelections(t *testing.T, la
 }
 
 func TestCoreCatalogVideoConflictPreservesImportedProfile(t *testing.T) {
-	for _, layout := range []string{expansion.ColecoVideoLayout, expansion.ColecoNativeVideoLayout} {
-		t.Run(layout, func(t *testing.T) { testCoreCatalogVideoConflictPreservesImportedProfile(t, layout) })
-	}
-}
-
-func testCoreCatalogVideoConflictPreservesImportedProfile(t *testing.T, layout string) {
-	t.Helper()
 	ctx := context.Background()
-	s, _, inspection, raw, assets, _ := publishedVideoFixture(t, layout)
+	s, _, inspection, raw, _, assets, _ := publishedVideoFixture(t)
 	if _, _, err := s.ImportCorePackage(ctx, int64(len(raw)), bytes.NewReader(raw)); err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +356,7 @@ func testCoreCatalogVideoConflictPreservesImportedProfile(t *testing.T, layout s
 	if err != nil || len(rows) != 1 || rows[0].ArtifactState != "available" || rows[0].Descriptor == nil {
 		t.Fatalf("conflicting mapping cannot claim complete installation: %+v %v", rows, err)
 	}
-	_, err = s.InstallAvailableCore(ctx, "fes-first-party", "fes.coleco", inspection.PackageID)
+	_, err = s.InstallAvailableCore(ctx, "fes-first-party", "fes.atari-st", inspection.PackageID)
 	var apiErr *protocol.APIError
 	if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeStaleRevision {
 		t.Fatalf("conflict=%v", err)
@@ -426,11 +387,11 @@ func (f *failingVideoStore) ImportCoreVideoPart(ctx context.Context, asset expan
 // video, and a retry completes the install (#412).
 func TestCoreCatalogVideoPartFailureLeavesNoShell(t *testing.T) {
 	ctx := context.Background()
-	s, client, inspection, _, _, _ := publishedVideoFixture(t, expansion.ColecoVideoLayout)
+	s, client, inspection, _, _, _, _ := publishedVideoFixture(t)
 	real := s.catalog.(*catalog.Store)
 	failing := &failingVideoStore{Store: real, fail: 2}
 	s.catalog = failing
-	if _, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.coleco", inspection.PackageID); err == nil {
+	if _, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.atari-st", inspection.PackageID); err == nil {
 		t.Fatal("install succeeded with a failed video part")
 	}
 	if packages, err := s.corePackages.List(ctx); err != nil || len(packages) != 0 {
@@ -441,7 +402,7 @@ func TestCoreCatalogVideoPartFailureLeavesNoShell(t *testing.T) {
 		t.Fatalf("available after failed install=%+v err=%v", available, err)
 	}
 	s.catalog = real
-	if _, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.coleco", inspection.PackageID); err != nil {
+	if _, err := s.InstallAvailableCore(ctx, "fes-first-party", "fes.atari-st", inspection.PackageID); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	available, err = s.AvailableCores(ctx)

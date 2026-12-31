@@ -3,6 +3,7 @@
 #include <lib/spinlock.h>
 #include <arch_helpers.h>
 #include "nano_bridge_platform.h"
+#include "nano_program.h"
 
 struct fes_nano_bridges fes_nano_owned_bridges;
 /* No default SD authority. A reviewed secure platform must install its ops
@@ -81,7 +82,11 @@ static int fes_nano_owned_enable(void *context, uint32_t mask, unsigned fabric)
     if (!probe || !probe->active || fabric!=FES_NANO_FABRIC_ABSENT) return -1;
     if (mask==FES_NANO_BRIDGES_CONTROL) {
         if (fes_nano_platform_control_target(1)) return -1;
-    } else if (mask==8 && (probe->reader==2 || probe->reader==FES_NANO_READER_WINDOW) && probe->stage==FES_ID_DDR_RELEASE) {
+    } else if ((mask==8
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+                || (mask==12 && (probe->abi==FES_NANO_PROGRAM_PR_SHELL_ABI || probe->abi==FES_NANO_PROGRAM_STANDARD_ABI))
+#endif
+               ) && (probe->reader==2 || probe->reader==FES_NANO_READER_WINDOW) && probe->stage==FES_ID_DDR_RELEASE) {
         if (fes_nano_platform_ddr_target(1)) return -1;
     } else return -1;
     return fes_nano_raw_enable(mask);
@@ -99,7 +104,11 @@ static int fes_nano_owned_disable(void *context, uint32_t mask, unsigned fabric)
     if (!probe || !probe->active) return -1;
     if (mask==FES_NANO_BRIDGES_CONTROL) {
         if (fes_nano_platform_control_target(0)) return -1;
-    } else if (mask==10 && (probe->reader==2 || probe->reader==FES_NANO_READER_WINDOW) && probe->stage==FES_ID_CLOSE) {
+    } else if ((mask==10
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+                || (mask==14 && (probe->abi==FES_NANO_PROGRAM_PR_SHELL_ABI || probe->abi==FES_NANO_PROGRAM_STANDARD_ABI))
+#endif
+               ) && (probe->reader==2 || probe->reader==FES_NANO_READER_WINDOW) && probe->stage==FES_ID_CLOSE) {
         if (fes_nano_platform_ddr_target(0)) return -1;
     } else return -1;
 #endif

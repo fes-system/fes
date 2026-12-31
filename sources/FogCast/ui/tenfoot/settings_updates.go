@@ -241,7 +241,7 @@ func (a *App) finishUpdateCheckLocked() {
 	case active > 0:
 		a.sayUpdatesInProgressLocked(active)
 	default:
-		a.settingsStatus = "All compatible items up to date"
+		a.settingsStatus = coresUpToDate
 	}
 	a.status = a.settingsStatus
 }
@@ -357,7 +357,7 @@ func (a *App) updateAllCompatibleLocked() {
 			} else if activeCount > 0 {
 				a.sayUpdatesInProgressLocked(activeCount)
 			} else {
-				a.settingsStatus = "All compatible items up to date"
+				a.settingsStatus = coresUpToDate
 			}
 			a.status = a.settingsStatus
 			a.mu.Unlock()
@@ -373,7 +373,7 @@ func (a *App) updateAllCompatibleLocked() {
 			)
 			switch target.kind {
 			case "core":
-				job, err = svc.UpdateCore(ctx, target.sourceID, target.targetID)
+				job, err = svc.InstallCore(ctx, target.sourceID, target.targetID)
 			case "room":
 				job, err = svc.InstallRoom(ctx, target.sourceID, target.targetID)
 			case "theme":
@@ -465,6 +465,33 @@ func (a *App) settingsUpdatesSectionSummaryLocked() string {
 		return "FES software updated  ·  " + channel
 	}
 	return "Get More, cores, channel"
+}
+
+// coresUpToDate names what Update all covers, so it can't be read as FES
+// itself being up to date.
+const coresUpToDate = "Cores, rooms and themes are up to date"
+
+// settingsUpdateAllDescriptionLocked says what Update all leaves out, and
+// first of all when one of those has an update.
+func (a *App) settingsUpdateAllDescriptionLocked() string {
+	const covers = "Updates installed cores, rooms and themes."
+	software := a.kitSoftwareHaveView && a.kitSoftwareView.State == "available"
+	image := a.osImageHaveView && a.osImageView.State == "available"
+	switch {
+	case software && image:
+		return "FES software and the system image have updates too: select their own rows below. This row updates only cores, rooms and themes."
+	case software:
+		return "FES software has an update too: select its own row below. This row updates only cores, rooms and themes."
+	case image:
+		return "The system image has an update too: select its own row below. This row updates only cores, rooms and themes."
+	case a.kitSoftware != nil && a.osImage != nil:
+		return covers + " It doesn't update FES software or the system image: they have their own rows below."
+	case a.kitSoftware != nil:
+		return covers + " It doesn't update FES software: that has its own row below."
+	case a.osImage != nil:
+		return covers + " It doesn't update the system image: that has its own row below."
+	}
+	return covers
 }
 
 func (a *App) settingsUpdateAllValueLocked() string {

@@ -53,6 +53,10 @@ type gameResult struct {
 	FirmwareReady      bool                `json:"firmware_ready,omitempty"`
 	// SlotExpansions lists a multi-socket title's selected cards and readiness.
 	SlotExpansions []protocol.SlotExpansionStatus `json:"slot_expansions,omitempty"`
+	// FavoriteCopy is where a favourite's copy on the card stands
+	// (fogcast.FavoriteCopy), set for a single game only.
+	FavoriteCopy        string `json:"favorite_copy,omitempty"`
+	FavoriteCopyPercent int    `json:"favorite_copy_percent,omitempty"`
 	// ReadyHere is set only when a mesh execute session is installed.
 	// Nil omits the field and leaves Phase 0 composition Ready.
 	ReadyHere  *bool  `json:"ready_here,omitempty"`

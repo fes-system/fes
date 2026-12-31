@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/controllers"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
@@ -519,6 +519,7 @@ func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, st
 			return err
 		}
 		p.ctrlPorts[port] = next[port]
+		p.backend.service.state.feedAppCoreGamepad(port, uint32(next[port]))
 	}
 	p.ctrlPorts = next
 	p.stick = stick

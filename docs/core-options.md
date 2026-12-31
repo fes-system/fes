@@ -76,7 +76,7 @@ single-control declaration looks like this.
    letters, digits, dots, underscores or hyphens, up to 64 bytes. Labels,
    help, grouping and display order can change freely. A removed choice is
    ignored when resolving a saved profile. Give a new meaning a new ID.
-3. Publish the declaration with the core's [catalog row](../config/catalog-v2/README.md#core-options).
+3. Publish the declaration with the core's [catalog row](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/README.md#core-options).
    The publisher checks the sealed package, interface, duplicate words and
    schema. The signed entry carries the definition. A refresh can update
    labels and choices for the same package. Reopen Settings to pick it up.
@@ -101,7 +101,7 @@ controls before they can be offered.
 
 ## MiSTer cores
 
-The [shell adapter](../platform/embedded/fesos/mistershell/options.go)
+The [shell adapter](../platform/de25runtime/mistershell/options.go)
 reads the running core's `CONF_STR`. For example, a core could declare
 `O[72:70],System Type,Auto,NTSC,PAL;` and `H8O[73],DIP 1,Off,On;`.
 The core must implement the corresponding status bits. Standard finite

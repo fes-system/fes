@@ -7,7 +7,7 @@ package de25nano
 import (
 	"fmt"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
+	"github.com/fes-system/fes/platform/de25runtime/adv7513"
 	"github.com/fes-system/fes/platform/embedded/fesos/i2c"
 )
 

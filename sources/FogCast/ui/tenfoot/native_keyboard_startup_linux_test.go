@@ -446,7 +446,7 @@ func TestNativeKeyboardServiceKeepsPointerConnectionWithoutKeyboard(t *testing.T
 				t.Fatal(err)
 			}
 			service.start()
-			caps := gateCaps(30, 272)
+			caps := gateCaps(0, 30)
 			poll := func() {
 				_, _ = inputs.localKeyboardGate.snapshot(func(int) ([]byte, error) { return caps, nil },
 					func(int) ([]byte, error) { return gateCaps(), nil }, func(*nativeInput, []uint16) {}, func(*nativeInput) {})

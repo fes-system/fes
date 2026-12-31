@@ -17,8 +17,12 @@ type boundLocalKeyboard interface {
 
 const kitLocalKeyboardUnavailableStatus = "Physical keyboard unavailable"
 
+// While the launcher has the keyboard, as with the disk menu open, the machine
+// is meant not to get it, so that is no fault to report.
 func (a *App) kitLocalKeyboardUnavailableLocked() bool {
-	unavailable := a.kitSDLKeyboardGuestBlockedLocked() || (a.kitHost && a.delegatedV2Active && a.nativeKeyboardQuarantined)
+	launcher := a.roomDuringPlay || a.sessionDisplayBusy || a.launcherDisplayFocusedLocked()
+	unavailable := a.kitSDLKeyboardGuestBlockedLocked() ||
+		(a.kitHost && a.delegatedV2Active && a.nativeKeyboardQuarantined && !launcher)
 	return unavailable && a.session.State == "active" && (a.session.CoreKeyboardHID || a.session.CoreKeyboard)
 }
 

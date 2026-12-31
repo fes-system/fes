@@ -44,6 +44,7 @@ struct OpenedCorePackage {
 	Artifact payload;
 	Artifact rom_map;
 	Artifact persona;
+	Artifact appcore_elf;
 	std::string package_id;
 };
 
@@ -70,20 +71,6 @@ inline bool ComputerInterfaceCurrent(const CoreInterface& interface)
 		return interface.major == generated::FesComputerInterfaceMediaSpectrumTapeMajor &&
 			interface.minor == generated::FesComputerInterfaceMediaSpectrumTapeMinor;
 	return interface.major == 1 && interface.minor == 0;
-}
-// A Coleco shell is one that declares the Coleco CPU bus, whatever its core
-// id. Format 2 is the ROM-less shell. Format 4 links the BIOS and cartridge.
-inline bool ColecoVideoShell(const CoreDescriptor& descriptor)
-{
-	bool bus = false;
-	for (const auto& interface : descriptor.interfaces)
-		if (interface.id == "fes.expansion.coleco-bus") bus = true;
-	if (!bus) return false;
-	if (descriptor.format == 2) return true;
-	// The linked shell carries the BIOS and one 16 KiB cartridge.
-	return descriptor.format == 4 && descriptor.roms.size() == 2 &&
-		descriptor.roms[0].role == "firmware" && descriptor.roms[0].source_size == 8192 &&
-		descriptor.roms[1].role == "cartridge" && descriptor.roms[1].source_size == 16384;
 }
 Error CorePersistenceLayout(const CoreDescriptor&, VersionedContract*);
 

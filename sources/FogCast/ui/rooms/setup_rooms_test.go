@@ -647,3 +647,71 @@ func TestSetupControllersBarFollowsTheFocusedButton(t *testing.T) {
 		t.Fatalf("the bar still offers Continue with keyboard:\n%s", text)
 	}
 }
+
+// readScanServices is a host that reads its games folders: the library's
+// total and the scan move while the page is open.
+type readScanServices struct {
+	fakeFolderServices
+	total int
+}
+
+func (s *readScanServices) QueryWindow(_ context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if q.Query.CoreEntryKind == "machine" {
+		return GameWindowPage{}, nil
+	}
+	return GameWindowPage{Total: s.total}, nil
+}
+
+func (s *readScanServices) set(total int, scan hostclient.LibraryScanStatus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.total, s.scan = total, scan
+}
+
+// Setup can reach its last page while FES still lists and reads the games
+// folder. "0 games found" would read as a failure, so the page says that FES
+// still looks, with counts that rise, and gives the final count at the end.
+func TestReadySaysFESStillLooksForGames(t *testing.T) {
+	const still = "FES is still looking for games."
+	nes := func(state string, checked, games int) []hostclient.LibraryScanRoot {
+		return []hostclient.LibraryScanRoot{{RootID: "a", System: "nes", State: state, Checked: checked, Games: games}}
+	}
+	for _, size := range [][2]int{{640, 480}, {1280, 720}} {
+		svc := &readScanServices{}
+		svc.set(0, hostclient.LibraryScanStatus{Listing: true})
+		r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Width: size[0], Height: size[1], Services: svc,
+			Local: &fakeLocalCores{cores: []localcores.Core{gameBoyCore}}, CorePresentations: gameBoyPresentations,
+			Setup: Setup{Step: 6, Steps: 6, ID: "ready"}})
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(r.Close)
+		see := func(want ...string) string {
+			t.Helper()
+			f := stepUntil(t, r, func(f Frame) bool {
+				for _, w := range want {
+					if !strings.Contains(frameText(f), w) {
+						return false
+					}
+				}
+				return true
+			})
+			return frameText(f)
+		}
+		if text := see(still, "LOOKING FOR GAMES\n", "Still looking\n"); strings.Contains(text, "GAMES FOUND") {
+			t.Fatalf("a count is shown before anything was read:\n%s", text)
+		}
+		svc.set(0, hostclient.LibraryScanStatus{Listing: true, ListingFiles: 27104})
+		see(still, "LOOKING FOR GAMES\n", "27,104 files so far\n")
+		svc.set(0, hostclient.LibraryScanStatus{Generation: 1, Running: true, Roots: nes("scanning", 500, 12)})
+		see(still, "12\nGAMES SO FAR\n", "500 files so far\n")
+		svc.set(40, hostclient.LibraryScanStatus{Generation: 1, Running: true, Roots: nes("scanning", 900, 30)})
+		see(still, "40\nGAMES SO FAR\n", "900 files so far\n")
+		svc.set(55, hostclient.LibraryScanStatus{Generation: 1, Roots: nes("done", 1000, 55)})
+		if text := see("55\nGAMES FOUND\n", "in your library\n"); strings.Contains(text, still) || strings.Contains(text, "so far") {
+			t.Fatalf("the finished page still says FES looks:\n%s", text)
+		}
+	}
+}

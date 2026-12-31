@@ -195,10 +195,18 @@ def going_on(log):
 
 def cases(args, factory, target, manifest, inside, outside, header):
     blocks = [row['block'] for part in manifest['parts'] for row in part['blocks']]
+
+    def new(n):
+        return target[n * table.BLOCK:(n + 1) * table.BLOCK]
+
+    def steps(part):
+        # A block that ends up empty is only erased, every other one is erased and written.
+        return sum(2 if new(row['block']).strip(b'\xff') else 1 for row in part['blocks'])
     # Copy 1's first block is made blank once more, before the rest of its part.
-    total = 2 * len(blocks) + 1
-    blanked = 2 * len(manifest['parts'][0]['blocks']) + 1
-    written = blanked + 2 * len(manifest['parts'][1]['blocks'])
+    total = sum(map(steps, manifest['parts'])) + 1
+    blanked = steps(manifest['parts'][0]) + 1
+    written = blanked + steps(manifest['parts'][1])
+    erased_last = not new(blocks[-1]).strip(b'\xff')
     head = slice(header, header + table.BLOCK)
 
     def driver():
@@ -233,6 +241,17 @@ def cases(args, factory, target, manifest, inside, outside, header):
         log = machine.start()
         return machine, (good and between != target and clean(log) and 'RESULT installed' in log
                          and machine.flash() == target)
+
+    def cut_when_done():
+        """The power goes off right after the last erase: every block is ours, only the note is missing."""
+        machine = Machine(args, 'cut-when-done', factory)
+        log = machine.start(cut=total, cut_point=1)
+        good = ('STUB: power cut' in log and 'TESTS END' not in log and machine.backup() == factory
+                and machine.flash() == target)
+        log = machine.start(to_the_end=1)  # no new yes
+        return machine, (good and clean(log) and going_on(log) and 'flash: installed' in log
+                         and 'starting the change' not in log and machine.flash() == target
+                         and 'PAGE AT NORMAL START: closed, before: open' in log)
 
     def not_ours(name, flash):
         """The processor starts first: nothing is held up. A yes for a new board doesn't count."""
@@ -338,11 +357,12 @@ def cases(args, factory, target, manifest, inside, outside, header):
     foreign[outside + 5] ^= 1
     # Older FES contents have the new firmware copies and a main image of
     # their own at the usual place; the same with the factory's is FPGA first.
+    # So a block that we only erase, such as the factory's main image, stays.
     older = bytearray(factory)
     first_part = {row['block'] for row in manifest['parts'][0]['blocks']}
     for n in blocks:
-        if n not in first_part:
-            older[n * table.BLOCK:(n + 1) * table.BLOCK] = target[n * table.BLOCK:(n + 1) * table.BLOCK]
+        if n not in first_part and new(n).strip(b'\xff'):
+            older[n * table.BLOCK:(n + 1) * table.BLOCK] = new(n)
     older[0x1f08:0x1f10] = bytes(8)
     fpga_first = bytes(older)
     older[0x20000c:0x200010] = b'HPIO'
@@ -350,7 +370,11 @@ def cases(args, factory, target, manifest, inside, outside, header):
     yield 'whole change, then a normal start', full
     for number in sorted({1, 2, blanked // 2, blanked, blanked + 1, blanked + 2, (blanked + written) // 2,
                           written - 1, written, written + 1, total - 1, total}):
-        yield f'power cut in erase or write {number} of {total}', lambda number=number: cut(number, number // 2 % 2)
+        # The end of a last erase is the end of the change: a case of its own below.
+        point = 0 if number == total and erased_last else number // 2 % 2
+        yield f'power cut in erase or write {number} of {total}', lambda number=number, point=point: cut(number, point)
+    if erased_last:
+        yield 'power cut right after the last erase: complete, full check, normal start', cut_when_done
     yield 'factory, no yes: waits', waiting
     yield 'changed, but its end not noted: full check, page closed, normal start', checked_for_nothing
     yield 'changed, only restarted: normal start, page', not_switched_off

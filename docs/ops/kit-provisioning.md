@@ -12,11 +12,11 @@ network on a kit that is already running:
 [Run a core on a kit](../run-a-core.md).
 
 Kits of the same type are equivalent. DE10-Nano kits A and B are
-interchangeable. DE25-Nano kits are discovered from
-`~/kit-status/de25-<SERIAL>-STATUS.md` (J8G `TRWU8J8G` / `de25-j8g`, CBL
-`TRWU8CBL` / `de25-cbl`, plus any later serial). Never substitute a DE10
-kit for a DE25 kit, or the reverse. A DE10 pass does not satisfy a DE25
-check.
+interchangeable. The DE25-Nano pool is the lab kits J8G and CBL, plus any
+kits that joined by themselves. Capabilities and the live list are in
+[Shared kits and Powerboat](shared-kits-and-powerboat.md). Never substitute
+a DE10 kit for a DE25 kit, or the reverse. A DE10 pass does not satisfy a
+DE25 check.
 
 ## Safety boundaries
 
@@ -46,7 +46,8 @@ Work on Powerboat. Check disk (`>=30G` free). Read the kit ledgers in
 | --- | --- |
 | DE10 A | `~/kit-status/kitA-STATUS.md` |
 | DE10 B | `~/kit-status/kitB-STATUS.md` |
-| DE25 | `~/kit-status/de25-<SERIAL>-STATUS.md` |
+| DE25 lab kit | `~/kit-status/de25-<SERIAL>-STATUS.md` |
+| DE25 joined kit | `~/kit-status/joined-de25-<SERIAL>-STATUS.md` |
 
 The last `## ` heading is the kit's state. `FREE` is available. `IN USE`
 or `CLAIMED` is another job. `HELD` is a deliberate keep-out. `RESTORE_INCOMPLETE`
@@ -194,8 +195,9 @@ Set and clear a keep-out only with
 ~/lander-hilq/kit_hold.py release KIT --owner NAME (--unchanged | --verified EVIDENCE)
 ```
 
-`KIT` is `A`, `B`, `J8G` (also `D25`, `TRWU8J8G`) or `CBL` (also
-`TRWU8CBL`). Every scheduler treats `HELD` as not free. An expired hold
+`KIT` is `A`, `B`, `J8G` (also `D25`, `TRWU8J8G`), `CBL` (also
+`TRWU8CBL`), or a kit that joined by itself, by its short name or serial.
+Every scheduler treats `HELD` as not free. An expired hold
 stays `HELD` and `status` flags it `EXPIRED`. Releasing someone else's
 hold needs `--force`. `--unchanged` re-issues the previous `FREE` heading
 and is refused if the kit was not `FREE` then. Otherwise verify the
@@ -340,10 +342,12 @@ in place.
 
 ### Register a DE25 kit in the pool
 
-`de25_pool.py` discovers a board as soon as
-`~/kit-status/de25-<SERIAL>-STATUS.md` exists
+`de25_pool.py` discovers a lab board as soon as
+`~/kit-status/de25-<SERIAL>-STATUS.md` exists, and a joined board from
+`~/kit-status/joined-de25-<SERIAL>-STATUS.md`
 (`DE25_KIT_STATUS_DIR`, default `/home/deano/kit-status`). Short name is
-the last 3 characters of the serial; `kit_id` is `de25-<short>`.
+the last 3 characters of the serial; `kit_id` is `de25-<short>`. The live
+pool is described in [Shared kits and Powerboat](shared-kits-and-powerboat.md).
 
 A newly provisioned board is usable only after all of the following are
 in place ([DE25 kit HIL](../de25-kit-hil.md#adding-de25-kits-to-the-pool)):
@@ -370,8 +374,10 @@ one over SSH, and writes the restore record, the status file and
 `~/lander-hilq/kits/joined/<SHORT>`, which holds the kit's address.
 
 - **Name:** the kit cannot read its board's USB serial number, so it gets
-  `NET` and the last six digits of its MAC. `02:63:08:25:44:61` becomes
-  `NET254461`, short name `461`.
+  `NET` and the last six hex digits of its MAC. `02:63:08:25:44:61` becomes
+  `NET254461`, short name `461`. Currently joined: `461` (`NET254461`) and
+  `3bd` (`NETB1D3BD`). More can join or leave at any time; take the live
+  list from [Shared kits and Powerboat](shared-kits-and-powerboat.md).
 - **Jobs:** a joined kit has no serial console and no HDMI capture. It takes only
   jobs that pass `--joined-kits`, or name it with `--kit`. Pass the flag only for
   a job that reads the kit's identity from `DE25_SERIAL` and
@@ -472,8 +478,12 @@ It works in `~/fes-hil/de25-kit-software` on Powerboat (`DE25_KIT_UPDATE_DIR`):
 | `releases/<commit>/` | Tested bundles. The restore records point here, so do not delete one by hand. The script deletes those that no record names. |
 | `runs/` | Logs of the last 30 days, and older ones that a record, a status file or a release names. |
 
-- A kit that is off its restore record is not touched. A kit on which the new
-  software does not start goes back to its recorded bundle.
+- A kit that is off its restore record in more than its software is not touched.
+  A kit on which the new software does not start goes back to its recorded bundle.
+- It puts the file `/media/fat/fogcast/pool-updates` on each kit it updates. Such
+  a kit takes no update from its channel by itself, which would put it off its
+  record. To let a kit follow its channel again, take it off `kits` and delete the
+  file.
 - A commit that fails its test is not tried again; the next day takes a newer
   one. To try it again, delete `failed-commit`.
 - While updates fail, one GitHub issue is open. A pass that succeeds closes it.

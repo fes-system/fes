@@ -10,7 +10,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
-	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
+	"github.com/fes-system/fes/sources/software/zx81tapes"
 )
 
 func TestDefaultZX81TapesImportWithoutSelectingOrLaunching(t *testing.T) {

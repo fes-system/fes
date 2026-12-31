@@ -22,12 +22,12 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -1122,44 +1122,6 @@ func TestDE25RuntimeCapabilities(t *testing.T) {
 	if len(noPR.ABIs) == 0 || len(noPR.ABIs[0].Interfaces) == 0 {
 		t.Fatalf("expected non-empty ABIs and interfaces: %+v", noPR.ABIs)
 	}
-}
-
-func TestProgramTargetPartsRoutes(t *testing.T) {
-	ctx := context.Background()
-	f, _, _ := newSharedMenuFixture(t)
-	backend, err := NewProgramBackend(f.s, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := controllableProgramTarget{
-		programTarget: programTarget{service: f.s, owner: f.s.Status().Owner, bootID: testProgramBootID},
-		backend:       backend,
-	}
-
-	// Malformed archive -> CodeInvalidArchive on all three endpoints.
-	bad := []byte("not-a-parts-bundle")
-	if _, apiErr := target.InspectPartsCore(ctx, int64(len(bad)), bytes.NewReader(bad)); apiErr == nil || apiErr.Code != protocol.CodeInvalidArchive {
-		t.Fatalf("InspectPartsCore bad = %+v, want INVALID_ARCHIVE", apiErr)
-	}
-	if _, apiErr := target.LoadPartsCore(ctx, int64(len(bad)), bytes.NewReader(bad)); apiErr == nil || apiErr.Code != protocol.CodeInvalidArchive {
-		t.Fatalf("LoadPartsCore bad = %+v, want INVALID_ARCHIVE", apiErr)
-	}
-	if _, apiErr := target.LoadLibraryPartsCore(ctx, int64(len(bad)), bytes.NewReader(bad), strings.Repeat("a", 64)); apiErr == nil || apiErr.Code != protocol.CodeInvalidArchive {
-		t.Fatalf("LoadLibraryPartsCore bad = %+v, want INVALID_ARCHIVE", apiErr)
-	}
-
-	// Zero/oversized body -> CodeInvalidArchive.
-	if _, apiErr := target.InspectPartsCore(ctx, 0, bytes.NewReader(nil)); apiErr == nil || apiErr.Code != protocol.CodeInvalidArchive {
-		t.Fatalf("InspectPartsCore size=0 = %+v, want INVALID_ARCHIVE", apiErr)
-	}
-
-	// Non-idle / locked backend -> CodeBusy on mutating parts routes.
-	backend.operation.Lock()
-	if _, apiErr := target.LoadPartsCore(ctx, int64(len(bad)), bytes.NewReader(bad)); apiErr == nil || apiErr.Code != protocol.CodeBusy {
-		backend.operation.Unlock()
-		t.Fatalf("LoadPartsCore locked = %+v, want BUSY", apiErr)
-	}
-	backend.operation.Unlock()
 }
 
 type blockingMidRead struct {

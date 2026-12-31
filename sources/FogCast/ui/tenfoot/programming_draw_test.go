@@ -199,3 +199,46 @@ func TestProgrammingRunningModelChangesKeyboard(t *testing.T) {
 		}
 	}
 }
+
+// Keep the shortcuts off the C64 lamp and the +3 drive stripes.
+func TestProgrammingShortcutClearsCaseDetails(t *testing.T) {
+	dev, err := gfx.NewSoftware(menudisplay.Width, menudisplay.Height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	for _, variant := range []string{"c64", "c64c"} {
+		picture := image.Rect(256, 0, 1024, 544)
+		p := programmingPanel{dev: dev, labels: map[string]gpuTexture{}, used: map[string]struct{}{}, machine: "c64", variant: variant}
+		dev.BeginFrame()
+		p.drawC64Case(picture)
+		lamp := image.Rect(1095, 453, 1206, 477)
+		rows := func() []byte {
+			var b []byte
+			for y := lamp.Min.Y; y < lamp.Max.Y; y++ {
+				for x := lamp.Min.X; x < lamp.Max.X; x++ {
+					c := rgba(dev.Framebuffer(), x, y)
+					b = append(b, c[:]...)
+				}
+			}
+			return b
+		}
+		before := rows()
+		p.drawReadout(picture, "", "")
+		if !bytes.Equal(before, rows()) {
+			t.Fatalf("%s shortcut overlaps POWER", variant)
+		}
+		dev.Present()
+	}
+	snap := Snapshot{Surround: SurroundSnapshot{Active: true, Machine: "spectrum-plus3", Picture: image.Rect(320, 0, 960, 480)}, Programming: ProgrammingKeyboard{Machine: "spectrum"}}
+	drawSurround(dev, snap, map[string]gpuTexture{})
+	img := dev.Framebuffer()
+	for y := 406; y < 434; y++ {
+		first := rgba(img, 1014, y)
+		for x := 1015; x < 1226; x++ {
+			if rgba(img, x, y) != first {
+				t.Fatalf("shortcut overlaps stripe at %d,%d", x, y)
+			}
+		}
+	}
+}

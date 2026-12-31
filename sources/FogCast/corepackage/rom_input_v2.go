@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 
 	"github.com/fes-system/fes/sources/fpga/expansion"
 )
@@ -20,9 +19,6 @@ type ROMInputV2 struct {
 	BIOS      []byte
 	Cartridge []byte
 	Expansion *expansion.Asset
-	// Parts carries the Coleco video part and an optional CPU part. It
-	// excludes the single-socket Expansion.
-	Parts []expansion.Asset
 }
 
 type ROMSourceIdentity struct {
@@ -54,18 +50,13 @@ func (r ROMLinksIdentity) ValidFor(d Descriptor) bool {
 	return true
 }
 
-// romInputReceiptV2 binds the transported sources. With parts it also carries
-// the sender's link evidence, which the receiver compares after relinking.
+// romInputReceiptV2 binds the transported sources.
 type romInputReceiptV2 struct {
-	Format           int                         `json:"format"`
-	PackageID        string                      `json:"package_id"`
-	Sources          []ROMSourceIdentity         `json:"sources"`
-	MapSHA256        string                      `json:"map_sha256"`
-	ExpansionID      string                      `json:"expansion_id,omitempty"`
-	Parts            []expansion.PartSelection   `json:"parts,omitempty"`
-	PartsComposition *expansion.PartsComposition `json:"parts_composition,omitempty"`
-	ProgrammedSHA256 string                      `json:"programmed_sha256,omitempty"`
-	ProgrammedSize   int64                       `json:"programmed_size,omitempty"`
+	Format      int                 `json:"format"`
+	PackageID   string              `json:"package_id"`
+	Sources     []ROMSourceIdentity `json:"sources"`
+	MapSHA256   string              `json:"map_sha256"`
+	ExpansionID string              `json:"expansion_id,omitempty"`
 }
 
 // Validation results stay private to one operation; they are never cached
@@ -91,9 +82,6 @@ func prepareROMInputV2(in ROMInputV2) (preparedROMInputV2, error) {
 		int64(len(in.BIOS)) != d.ROMs[0].SourceSize || int64(len(in.Cartridge)) != d.ROMs[1].SourceSize {
 		return preparedROMInputV2{}, errors.New("two-source ROM input requires format 4 and exact BIOS/cartridge sizes")
 	}
-	if in.Expansion != nil && len(in.Parts) != 0 {
-		return preparedROMInputV2{}, errors.New("two-source ROM input carries either one expansion or parts")
-	}
 	inspection := Inspection{PackageID: packageIdentity(manifest, payload, mapping), Descriptor: d}
 	receipt := romInputReceiptV2{Format: 2, PackageID: inspection.PackageID, MapSHA256: d.ROMMap.SHA256,
 		Sources: []ROMSourceIdentity{
@@ -109,12 +97,6 @@ func prepareROMInputV2(in ROMInputV2) (preparedROMInputV2, error) {
 			return preparedROMInputV2{}, err
 		}
 		receipt.ExpansionID = in.Expansion.ID
-	}
-	if len(in.Parts) != 0 {
-		receipt.Parts, err = admitROMParts(inspection, payload, in.Parts)
-		if err != nil {
-			return preparedROMInputV2{}, err
-		}
 	}
 	return preparedROMInputV2{in, inspection, payload, mapping, receipt, parsed}, nil
 }
@@ -139,8 +121,6 @@ func WriteROMInputV2(in ROMInputV2) ([]byte, error) {
 }
 
 // PrepareROMInputV2 validates both sources and emits a canonical archive.
-// Parts are linked here as well; the receipt carries that closed evidence
-// for the receiver's independent relink.
 func PrepareROMInputV2(ctx context.Context, in ROMInputV2) (ROMTransport, error) {
 	if ctx == nil {
 		return ROMTransport{}, errors.New("missing ROM input context")
@@ -149,15 +129,7 @@ func PrepareROMInputV2(ctx context.Context, in ROMInputV2) (ROMTransport, error)
 	if err != nil {
 		return ROMTransport{}, err
 	}
-	receipt := prepared.receipt
-	if len(in.Parts) != 0 {
-		linked, err := linkPreparedROMInputV2(ctx, prepared)
-		if err != nil {
-			return ROMTransport{}, err
-		}
-		receipt = linked.receipt
-	}
-	encoded, err := json.Marshal(receipt)
+	encoded, err := json.Marshal(prepared.receipt)
 	if err != nil {
 		return ROMTransport{}, err
 	}
@@ -171,15 +143,11 @@ func PrepareROMInputV2(ctx context.Context, in ROMInputV2) (ROMTransport, error)
 		}
 		members = append(members, canonicalMember{"expansion.tar", asset.Bytes()})
 	}
-	parts, err := romPartMembers(in.Parts)
-	if err != nil {
-		return ROMTransport{}, err
-	}
-	stream, err := newCanonicalStream(append(members, parts...), MaxROMInputSize)
+	stream, err := newCanonicalStream(members, MaxROMInputSize)
 	if err != nil {
 		return ROMTransport{}, errors.New("two-source ROM input exceeds size limit")
 	}
-	return ROMTransport{stream: stream, PartsComposition: receipt.PartsComposition}, nil
+	return ROMTransport{stream: stream}, nil
 }
 
 func readPreparedROMInputV2(data []byte) (preparedROMInputV2, error) {
@@ -220,11 +188,6 @@ func readPreparedROMInputV2(data []byte) (preparedROMInputV2, error) {
 			return preparedROMInputV2{}, err
 		}
 		in.Expansion = &asset
-	} else if reader.hasROMParts() {
-		in.Parts, err = reader.readROMParts()
-		if err != nil {
-			return preparedROMInputV2{}, err
-		}
 	}
 	if err := reader.finish(); err != nil {
 		return preparedROMInputV2{}, errors.New("ROM input must end with two zero blocks")
@@ -233,21 +196,13 @@ func readPreparedROMInputV2(data []byte) (preparedROMInputV2, error) {
 	if err != nil {
 		return preparedROMInputV2{}, err
 	}
-	expected := prepared.receipt
-	if len(in.Parts) != 0 {
-		if sent.PartsComposition == nil || sent.ProgrammedSHA256 == "" || sent.ProgrammedSize < 1 {
-			return preparedROMInputV2{}, errors.New("two-source parts input requires link evidence")
-		}
-		expected.PartsComposition, expected.ProgrammedSHA256, expected.ProgrammedSize = sent.PartsComposition, sent.ProgrammedSHA256, sent.ProgrammedSize
-	}
-	canonical, err := json.Marshal(expected)
+	canonical, err := json.Marshal(prepared.receipt)
 	if err != nil {
 		return preparedROMInputV2{}, err
 	}
 	if !bytes.Equal(receiptBytes, canonical) {
 		return preparedROMInputV2{}, errors.New("two-source receipt differs from components")
 	}
-	prepared.receipt = expected
 	return prepared, nil
 }
 
@@ -256,44 +211,25 @@ type romLinksResult struct {
 	identity   ROMLinksIdentity
 	programmed []byte
 	bundle     *CompositionBundle
-	parts      *PartsBundle
-	receipt    romInputReceiptV2
 }
 
 // linkPreparedROMInputV2 derives every programmed byte from the sealed map.
-// Receipt link evidence, when present, must equal this independent result.
 func linkPreparedROMInputV2(ctx context.Context, prepared preparedROMInputV2) (romLinksResult, error) {
 	if err := ctx.Err(); err != nil {
 		return romLinksResult{}, err
 	}
 	inspection, base, receipt := prepared.inspection, prepared.base, prepared.receipt
-	sent := receipt
-	receipt.PartsComposition, receipt.ProgrammedSHA256, receipt.ProgrammedSize = nil, "", 0
 	in := prepared.input
 	source := append(append(make([]byte, 0, len(in.BIOS)+len(in.Cartridge)), in.BIOS...), in.Cartridge...)
 	m := *prepared.romMap
-	if err := validateROMPartsDestinations(ctx, inspection, base, m); err != nil {
-		return romLinksResult{}, err
-	}
 	result := romLinksResult{inspection: inspection}
 	var err error
-	switch {
-	case len(in.Parts) != 0:
-		var parts *PartsBundle
-		parts, result.programmed, err = linkROMParts(ctx, inspection, in.Package, base, in.Parts, m, source)
-		if err != nil {
-			return romLinksResult{}, err
-		}
-		result.parts = parts
-		final := parts.Composition
-		receipt.PartsComposition = &final
-		receipt.ProgrammedSHA256, receipt.ProgrammedSize = romDigest(result.programmed), int64(len(result.programmed))
-	case in.Expansion == nil:
+	if in.Expansion == nil {
 		result.programmed, err = expansion.LinkROM(ctx, base, m, source)
 		if err != nil {
 			return romLinksResult{}, err
 		}
-	default:
+	} else {
 		shell, err := compositionShell(inspection, base)
 		if err != nil {
 			return romLinksResult{}, err
@@ -305,13 +241,6 @@ func linkPreparedROMInputV2(ctx context.Context, prepared preparedROMInputV2) (r
 		result.programmed = programmed
 		result.bundle = &CompositionBundle{Package: in.Package, Asset: *in.Expansion, Composition: identity, Payload: overlay}
 	}
-	if sent.PartsComposition != nil || sent.ProgrammedSHA256 != "" || sent.ProgrammedSize != 0 {
-		if !reflect.DeepEqual(sent.PartsComposition, receipt.PartsComposition) ||
-			sent.ProgrammedSHA256 != receipt.ProgrammedSHA256 || sent.ProgrammedSize != receipt.ProgrammedSize {
-			return romLinksResult{}, errors.New("two-source parts link evidence differs from the independent link")
-		}
-	}
-	result.receipt = receipt
 	result.identity = ROMLinksIdentity{Sources: receipt.Sources, MapSHA256: receipt.MapSHA256, ProgrammedSHA256: romDigest(result.programmed), ProgrammedSize: int64(len(result.programmed))}
 	if !result.identity.ValidFor(inspection.Descriptor) {
 		return romLinksResult{}, errors.New("invalid linked source identity")
@@ -356,8 +285,6 @@ func stageROMInputV2(ctx context.Context, root string, data []byte, spool *Spool
 	in := prepared.input
 	var staged Staged
 	switch {
-	case linked.parts != nil:
-		staged, err = stagePartsBundle(ctx, root, *linked.parts, &linked.inspection)
 	case linked.bundle != nil:
 		staged, err = stageCompositionBundle(ctx, root, *linked.bundle, &linked.inspection)
 	default:

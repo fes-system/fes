@@ -1178,7 +1178,7 @@ class FpgaDdrTest(unittest.TestCase):
         self.assertEqual([(b["rule"], b["count"], b["minimum"]) for b in bases], [("TMC-20021", 1, 0)])
         row = ["-to [get_registers {fpga_ddr|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}]",
                "Min delay for this path exists but no max delay was set.",
-               "EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc:334 (from IP)"]
+               "EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_57dosrq.sdc:334 (from IP)"]
         def hits(cells):
             return [b["name"] for b in signoff_bases.BASES if b["rule"] == "TMC-20021" and
                     all(re.fullmatch(pattern, cells[column]) for column, pattern in b["match"].items())]
@@ -1746,9 +1746,21 @@ proc set_multicycle_path {args} {puts $args}
                 f"{base}|gp_crossing|reply_payload[*]": ["q" + str(i) for i in range(32)],
                 f"{base}|gp_crossing|gpi[*]": ["g" + str(i) for i in range(32)],
                 f"{base}|capture|desc_eof": ["ce0"],
-                f"{base}|capture|desc_y[*]": ["cy" + str(i) for i in range(30)],
+                f"{base}|capture|desc_field": ["desc_f"],
+                f"{base}|capture|desc_interlaced": ["desc_i"],
+                f"{base}|capture|desc_y[*]": ["desc_y" + str(i) for i in range(10)],
+                f"{base}|capture|desc_w[*]": ["desc_w" + str(i) for i in range(10)],
+                f"{base}|capture|desc_h[*]": ["desc_h" + str(i) for i in range(10)],
+                f"{base}|capture|desc_beats[*]": ["desc_beats" + str(i) for i in range(7)],
+                f"{base}|capture|desc_bank": ["desc_bank"],
                 f"{base}|capture|rd_eof": ["re0"],
-                f"{base}|capture|rd_y[*]": ["ry" + str(i) for i in range(30)],
+                f"{base}|capture|rd_field": ["rd_f"],
+                f"{base}|capture|rd_interlaced": ["rd_i"],
+                f"{base}|capture|rd_y[*]": ["rd_y" + str(i) for i in range(10)],
+                f"{base}|capture|rd_w[*]": ["rd_w" + str(i) for i in range(10)],
+                f"{base}|capture|rd_h[*]": ["rd_h" + str(i) for i in range(10)],
+                f"{base}|capture|rd_beats[*]": ["rd_beats" + str(i) for i in range(7)],
+                f"{base}|capture|rd_bank": ["rd_bank"],
                 f"{base}|capture|pic_w_r[*]": ["pw" + str(i) for i in range(20)],
                 f"{base}|transport|picture_q[*]": ["pq" + str(i) for i in range(20)],
                 f"{base}|core_signed": [f"{base}|core_signed"],
@@ -1989,6 +2001,12 @@ foreach c $::CALLS {puts $c}
             f"; -from [get_registers {{{prefix}capture|desc_eof {prefix}capture|desc_bank {prefix}capture|desc_y[*]}}] -to [get_registers {{{prefix}capture|rd_eof}}] ; "
             "Max delay for this path exists but no min delay was set. ; ;\n"
         )
+        descriptor = next(b for b in signoff_bases.BASES if b["name"] == "capture-desc")
+        for flag in ("field", "interlaced"):
+            for index, side in enumerate(("desc", "rd")):
+                endpoint = f"capture|{side}_{flag}"
+                self.assertIn(endpoint, sdc_text)
+                self.assertRegex(prefix + endpoint, descriptor["match"][index])
         with_capture = audio_bases + [b for b in signoff_bases.BASES if b["name"] == "capture-desc-max-delay-no-min"]
         entries = mf.review(cdc + tmc19 + capture, sdc_text, with_capture, mf.PORT_POLICY)
         by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}

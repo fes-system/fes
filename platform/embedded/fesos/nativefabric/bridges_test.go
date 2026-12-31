@@ -10,7 +10,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 )
 
 // Only injected replies are modeled here, never real FIFOs or electrical ACKs.

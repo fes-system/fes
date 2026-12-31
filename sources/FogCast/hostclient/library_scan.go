@@ -35,6 +35,10 @@ type LibraryScanStatus struct {
 	Roots       []LibraryScanRoot `json:"roots"`
 	// LibraryRevision moves whenever the games the library lists change.
 	LibraryRevision int64 `json:"library_revision"`
+	// Listing is set while the host lists a games place for the first time,
+	// with ListingFiles files so far.
+	Listing      bool `json:"listing,omitempty"`
+	ListingFiles int  `json:"listing_files,omitempty"`
 }
 
 // LibraryFolderSuggestion describes a host-discovered folder suggestion for a
@@ -105,60 +109,4 @@ func (c *Client) LibrarySuggestions(ctx context.Context, system string) ([]Libra
 		result.Suggestions = []LibraryFolderSuggestion{}
 	}
 	return result.Suggestions, nil
-}
-
-// GamesFolderPlan is GET /api/v1/library/folder-plan: the systems one games
-// folder holds.
-type GamesFolderPlan struct {
-	Root     string               `json:"root"`
-	Systems  []GamesFolderPlanned `json:"systems"`
-	Unplaced int                  `json:"unplaced"`
-	// Unknown counts files of a type no system reads; LeftTypes names the
-	// commonest types among those and the unplaced ones.
-	Unknown   int      `json:"unknown"`
-	LeftTypes []string `json:"left_types"`
-	TimedOut  bool     `json:"timed_out,omitempty"`
-}
-
-// GamesFolderPlanned is one system's folder in a GamesFolderPlan.
-type GamesFolderPlanned struct {
-	System       string `json:"system"`
-	Path         string `json:"path"`
-	RelPath      string `json:"rel_path"`
-	GameCount    int    `json:"game_count"`
-	Loose        bool   `json:"loose"`
-	AlreadyAdded bool   `json:"already_added"`
-}
-
-// PlanGamesFolder loads GET /api/v1/library/folder-plan for one folder. The
-// host lists the folders of a share to plan it, which takes as long as the
-// share needs: the host gives up on a share that stops answering, and ctx
-// stops it before. PlanFilesSeen follows it.
-func (c *Client) PlanGamesFolder(ctx context.Context, root string) (GamesFolderPlan, error) {
-	values := url.Values{}
-	values.Set("root", root)
-	unlimited := *c.launchHTTP
-	unlimited.Timeout = 0
-	var result GamesFolderPlan
-	if err := c.doJSONWith(ctx, &unlimited, http.MethodGet, "/api/v1/library/folder-plan?"+values.Encode(), nil, &result, http.StatusOK); err != nil {
-		return GamesFolderPlan{}, err
-	}
-	if result.Systems == nil {
-		result.Systems = []GamesFolderPlanned{}
-	}
-	return result, nil
-}
-
-// PlanFilesSeen loads GET /api/v1/library/folder-plan/progress: how many
-// files the plan of root under way has seen so far.
-func (c *Client) PlanFilesSeen(ctx context.Context, root string) (int, error) {
-	values := url.Values{}
-	values.Set("root", root)
-	var result struct {
-		Files int `json:"files"`
-	}
-	if err := c.getJSON(ctx, "/api/v1/library/folder-plan/progress?"+values.Encode(), &result); err != nil {
-		return 0, err
-	}
-	return result.Files, nil
 }

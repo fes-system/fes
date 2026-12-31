@@ -1213,7 +1213,7 @@ int main(int argc, char** argv) {
     const uint32_t base = 0x00a00000u + uint32_t(committed_slot) * 0x00200000u;
     const uint32_t tr = base + 0x00200000u - 64u;
     const uint32_t dims = read_u32(ddr, tr + 4u);
-    const uint32_t w = dims & 0xffffu, h = dims >> 16;
+    const uint32_t w = dims & 0x3ffu, h = (dims >> 16) & 0x3ffu;
     if (w != 320u || h != 240u) fail("pong FVI1 dimensions mismatch", tick);
     if (read_u32(ddr, base + 0x1ff800u + 4u) != 0x00ffffffu) fail("pong palette[1] not white", tick);
     uint64_t nz = 0;
@@ -1350,15 +1350,16 @@ int main(int argc, char** argv) {
                 rtl_files.append(str(MISTEROSS / path))
         rtl_files.append(str(MISTEROSS / 'boards/de25nano/pc386/pc386_de25_ata_paged.sv'))
 
-        guard_derived, _ = derive.retarget_window_guard(
+        window = load_mod('boards/de25nano/machine/window_guard.py', 'test_window_guard')
+        guard_derived, _ = window.retarget_window_guard(
             (MISTEROSS / 'cores/fes-common/rtl/fes_hps_ddr_guard.v').read_bytes()
         )
         (stage_dir / 'fes_hps_ddr_guard.v').write_bytes(guard_derived)
         rtl_files.append(str(stage_dir / 'fes_hps_ddr_guard.v'))
         for rel in (
-            'boards/de25nano/pc386/fes_de25_hps_window.v',
-            'boards/de25nano/pc386/fes_de25_window_arbiter.v',
-            'boards/de25nano/pc386/fes_de25_window_unpack.v',
+            'boards/de25nano/shared-rtl/fes_de25_hps_window.v',
+            'boards/de25nano/shared-rtl/fes_de25_window_arbiter.v',
+            'boards/de25nano/shared-rtl/fes_de25_window_unpack.v',
             'boards/de25nano/hdmi_pr_shell/persona_pc286_wrapper.v',
         ):
             rtl_files.append(str(MISTEROSS / rel))
@@ -1589,7 +1590,7 @@ int main(int argc, char** argv) {
     def test_capture_window_guard_resets_under_pr_uninitialized_flops(self):
         import importlib.util
         import re
-        from boards.de25nano.pc386 import derive as pc386_derive
+        from boards.de25nano.machine import window_guard
 
         def load_py(path: Path, name: str):
             spec = importlib.util.spec_from_file_location(name, path)
@@ -1603,7 +1604,7 @@ int main(int argc, char** argv) {
         }
         for pid, ppath in persona_paths.items():
             mod = load_py(ppath, f'pr_guard_test_{pid}')
-            self.assertIn('boards/de25nano/pc386/derive.py', mod.source_roots(), pid)
+            self.assertIn('boards/de25nano/machine/window_guard.py', mod.source_roots(), pid)
             with tempfile.TemporaryDirectory() as temp:
                 work = Path(temp)
                 qsf = mod.stage_sources(work, work / 'out')
@@ -1625,7 +1626,7 @@ int main(int argc, char** argv) {
 
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
-            guard_derived, _ = pc386_derive.retarget_window_guard(
+            guard_derived, _ = window_guard.retarget_window_guard(
                 (MISTEROSS / 'cores/fes-common/rtl/fes_hps_ddr_guard.v').read_bytes()
             )
             guard_txt = guard_derived.decode('utf-8')
@@ -1741,7 +1742,7 @@ int main(int argc, char** argv) {
         for rel in (
             'sources/libmister-runtime/src/native/de25_hdmi_pr_shell.cpp',
             'sources/FogCast/internal/hdmiprshell/bundle.go',
-            'platform/embedded/fesos/prshell/bundle.go',
+            'platform/de25runtime/prshell/bundle.go',
         ):
             with self.subTest(consumer=rel):
                 ctext = (repo_root / rel).read_text(encoding='utf-8')

@@ -363,6 +363,77 @@ func (g *Controller) SendSGI(id uint32) {
 	g.hw.SendSGI(encodeSelfSGI(g.mpidr, id))
 }
 
+// SendSGITo raises Software Generated Interrupt id (0..15) targeting targetMPIDR.
+func (g *Controller) SendSGITo(targetMPIDR uint64, id uint32) {
+	if g == nil || g.hw == nil || id >= FirstPPI || g.gicr == 0 {
+		return
+	}
+	g.hw.SendSGI(encodeSelfSGI(targetMPIDR, id))
+}
+
+// RouteSPI routes SPI INTID id (>= FirstSPI) to targetMPIDR via GICD_IROUTER.
+func (g *Controller) RouteSPI(id uint32, targetMPIDR uint64) {
+	if g == nil || g.hw == nil || id < FirstSPI || id >= g.lines || g.gicr == 0 {
+		return
+	}
+	g.hw.Write64(g.GICD+GICD_IROUTER+uint64(id)*8, targetMPIDR&mpidrAffMask)
+}
+
+// EnableSPIFor routes SPI INTID id (>= FirstSPI) directly to targetMPIDR and
+// unmasks it without briefly routing to the primary CPU.
+func (g *Controller) EnableSPIFor(id uint32, targetMPIDR uint64) {
+	if g == nil || g.hw == nil || id < FirstSPI || id >= g.lines || g.gicr == 0 {
+		return
+	}
+	if id < MaxINTID {
+		g.unhandledStreak[id].Store(0)
+	}
+	g.hw.Write64(g.GICD+GICD_IROUTER+uint64(id)*8, targetMPIDR&mpidrAffMask)
+	g.hw.Write32(g.GICD+GICD_ISENABLER+uint64(id/32)*4, 1<<(id%32))
+}
+
+// InitSecondaryRedistributor wakes the GICv3 redistributor matching targetMPIDR,
+// configures its SGIs/PPIs as Non-Secure Group 1 at default priority, and enables
+// the requested SGI/PPI bitmasks. The secondary CPU initializes its own ICC_*_EL1
+// CPU interface registers locally upon entry.
+func (g *Controller) InitSecondaryRedistributor(targetMPIDR uint64, enableSGIMask, enablePPIMask uint32) error {
+	if g == nil || g.hw == nil || g.GICR == 0 {
+		return ErrInvalidConfig
+	}
+	rd, err := g.findRedistributor(targetMPIDR)
+	if err != nil {
+		return err
+	}
+	waker := g.hw.Read32(rd + GICR_WAKER)
+	g.hw.Write32(rd+GICR_WAKER, waker&^gicrWakerSleep)
+	if !g.waitClear(rd+GICR_WAKER, gicrWakerAsleep) {
+		return ErrRedistributorWake
+	}
+	g.hw.Write32(rd+GICR_ICENABLER0, 0xffffffff)
+	g.hw.Write32(rd+GICR_ICPENDR0, 0xffffffff)
+	g.hw.Write32(rd+GICR_ICACTIVER0, 0xffffffff)
+	if !g.waitClear(rd+GICR_CTLR, gicrCTLRRWP) {
+		return ErrRegisterWriteHung
+	}
+	g.hw.Write32(rd+GICR_IGROUPR0, 0xffffffff)
+	for off := uint64(0); off < FirstSPI; off += 4 {
+		g.hw.Write32(rd+GICR_IPRIORITYR0+off, defaultPrioWord)
+	}
+	enableMask := (enableSGIMask & 0x0000ffff) | (enablePPIMask & 0xffff0000)
+	if enableMask != 0 {
+		g.hw.Write32(rd+GICR_ISENABLER0, enableMask)
+	}
+	return nil
+}
+
+// PrimaryMPIDR returns the MPIDR affinity value of the booting CPU owning this Controller.
+func (g *Controller) PrimaryMPIDR() uint64 {
+	if g == nil {
+		return 0
+	}
+	return g.mpidr & mpidrAffMask
+}
+
 // SetPending sets a PPI or SPI pending in software (GICR_ISPENDR0 / GICD_ISPENDR).
 func (g *Controller) SetPending(id uint32) {
 	if id < FirstPPI || id >= g.lines || g.gicr == 0 {

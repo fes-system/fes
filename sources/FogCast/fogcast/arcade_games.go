@@ -71,6 +71,12 @@ func (a *arcadeCores) replaceLocked(games map[string]arcadeCore) {
 	}
 }
 
+// arcadeBIOSFolders are the BIOS folders that can hold a MAME device's zip,
+// such as qsound.zip: the arcade ones, then the shared folders themselves.
+func (s *Service) arcadeBIOSFolders() []string {
+	return append(s.SystemBIOSFolders(protocol.ArcadePlatform), s.sharedBIOSRoots()...)
+}
+
 // ArcadeCoreOf is the core an arcade game's MRA names, as last read; "" when
 // it has not been read. It reads no file.
 func (s *Service) ArcadeCoreOf(gameID string) string {
@@ -115,7 +121,7 @@ func (s *Service) arcadeGameIDs(ctx context.Context, coreIDs []string) ([]string
 		got, ok := s.arcade.games[game.ID]
 		if (!ok || got.Size != size || got.Modified != modified) &&
 			(game.RootOnline || catalog.IsBuiltinArcadeGame(game.RelativePath)) {
-			root, found := s.libraryRoot(game.LibraryID)
+			root, _, found := s.gameSource(game)
 			if !found {
 				continue
 			}

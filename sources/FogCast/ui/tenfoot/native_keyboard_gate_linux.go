@@ -168,7 +168,12 @@ func (g *nativeKeyboardGate) event(id localhid.DeviceID, typ, code uint16, value
 	if typ != 1 {
 		return nativeEdgeDecision{}, false, nil
 	}
-	if code == 0 || code >= 256 || (value != 0 && value != 1 && value != 2) {
+	if code >= nativeKeyboardCodes {
+		// A media key on a keyboard: nothing here takes it, and it says
+		// nothing about the other keys.
+		return nativeEdgeDecision{}, true, nil
+	}
+	if code == 0 || (value != 0 && value != 1 && value != 2) {
 		g.quarantineSourceUI(id, source)
 		g.fault(nativeFaultCapability)
 		return nativeEdgeDecision{}, true, errors.New("invalid native keyboard edge")

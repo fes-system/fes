@@ -1,14 +1,15 @@
 package fogcast
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -17,74 +18,15 @@ import (
 // cartridges, CD discs) needs the person's own BIOS beside them. The host's
 // [firmware] setting names it where one is set. Otherwise the host looks in
 // the BIOS folder of that system's games folder (catalog.BIOSFolder), the
-// folder the games page uploads into, so a kit needs no config file edit.
-
-// SystemBIOSFolders are the BIOS folders of system's games folders that
-// exist, in library order.
-func (s *Service) SystemBIOSFolders(system protocol.System) []string {
-	var out []string
-	for _, root := range s.LibrarySettings().Libraries {
-		if root.System != system {
-			continue
-		}
-		dir := filepath.Join(root.Path, catalog.BIOSFolder)
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			out = append(out, dir)
-		}
-	}
-	return out
-}
-
-// SystemBIOSFileSizes is the size of each file in each system's BIOS
-// folders, by system: what a package's firmware can be taken from at launch
-// (kitHostFolderFirmware takes a file of exactly the firmware's size). The
-// menu compares it with an installed package's firmware size, so it says
-// "Ready" rather than "needs your firmware" when the file is already there.
-func (s *Service) SystemBIOSFileSizes() map[protocol.System][]int64 {
-	out := map[protocol.System][]int64{}
-	for _, root := range s.LibrarySettings().Libraries {
-		if root.System == "" {
-			continue
-		}
-		if root.System == amigaSystem {
-			// Kickstarts also count when they are zipped or stored twice.
-			for _, rom := range amigaROMs(filepath.Join(root.Path, catalog.BIOSFolder)) {
-				if knownAmigaROM(rom.sum) && !slices.Contains(out[root.System], rom.size) {
-					out[root.System] = append(out[root.System], rom.size)
-				}
-			}
-		}
-		entries, err := os.ReadDir(filepath.Join(root.Path, catalog.BIOSFolder))
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
-			info, err := os.Stat(filepath.Join(root.Path, catalog.BIOSFolder, entry.Name()))
-			if err != nil || !info.Mode().IsRegular() || slices.Contains(out[root.System], info.Size()) {
-				continue
-			}
-			out[root.System] = append(out[root.System], info.Size())
-		}
-	}
-	for system := range out {
-		slices.Sort(out[system])
-	}
-	return out
-}
+// folder the games page uploads into, and in a BIOS folder shared by all
+// systems (shared_bios.go), so a kit needs no config file edit.
 
 // FindSystemBIOSPart is the file in dir that fills part, or "".
 func FindSystemBIOSPart(dir string, part protocol.SystemBIOSPart) string {
-	fits := func(path string) bool {
-		info, err := os.Stat(path)
-		return err == nil && info.Mode().IsRegular() && slices.Contains(part.Sizes, info.Size())
-	}
 	if len(part.Names) > 0 {
 		for _, name := range part.Names {
-			if path := filepath.Join(dir, name); fits(path) {
-				return path
+			if file, ok := statBIOSFile(filepath.Join(dir, name)); ok && slices.Contains(part.Sizes, file.size) {
+				return file.path
 			}
 		}
 		return ""
@@ -98,23 +40,13 @@ func FindSystemBIOSPart(dir string, part protocol.SystemBIOSPart) string {
 // sizedBIOSFiles is every plain, non-hidden file in dir of one of sizes,
 // sorted by name.
 func sizedBIOSFiles(dir string, sizes []int64) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		return strings.ToLower(entries[i].Name()) < strings.ToLower(entries[j].Name())
-	})
 	var out []string
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
-		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && slices.Contains(sizes, info.Size()) {
-			out = append(out, path)
+	for _, file := range listBIOSDir(dir) {
+		if slices.Contains(sizes, file.size) {
+			out = append(out, file.path)
 		}
 	}
+	slices.SortStableFunc(out, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return out
 }
 
@@ -125,9 +57,16 @@ func (s *Service) systemBIOSDir(system protocol.System, configured string) strin
 	if configured != "" {
 		return configured
 	}
+	dir, _ := s.findSystemBIOSDir(system)
+	return dir
+}
+
+// findSystemBIOSDir is systemBIOSDir without a setting, and whether that
+// folder holds every required part.
+func (s *Service) findSystemBIOSDir(system protocol.System) (string, bool) {
 	spec, _ := protocol.SystemBIOSFor(system)
 	folders := s.SystemBIOSFolders(system)
-	for _, dir := range folders {
+	for _, dir := range append(slices.Clone(folders), s.sharedBIOSRoots()...) {
 		complete := true
 		for _, part := range spec.Parts {
 			if !part.Optional && FindSystemBIOSPart(dir, part) == "" {
@@ -136,23 +75,55 @@ func (s *Service) systemBIOSDir(system protocol.System, configured string) strin
 			}
 		}
 		if complete {
-			return dir
+			return dir, true
 		}
 	}
 	if len(folders) > 0 {
-		return folders[0]
+		return folders[0], false
 	}
-	return ""
+	return "", false
 }
 
-// systemBIOSFile is configured, else the first fitting file in system's
-// BIOS folders, else "".
+// awaitSystemBIOS is called before a launch looks for system's BIOS: when a
+// required part is neither set nor found, and a network share is still being
+// read, it waits for that (awaitShareBIOS), so a BIOS that is there is not
+// called missing. Optional parts are not waited for.
+func (s *Service) awaitSystemBIOS(ctx context.Context, system protocol.System) {
+	found := true
+	switch system {
+	case protocol.NeoGeoPlatform:
+		found = s.neoGeoBIOS != "" || s.hasSystemBIOSDir(system)
+	case protocol.N64Platform:
+		found = s.n64Boot != "" || s.hasSystemBIOSDir(system)
+	case protocol.NDSPlatform:
+		found = s.ndsSystemDir != "" || s.hasSystemBIOSDir(system)
+	case protocol.PsxPlatform:
+		found = s.psxBIOSFile() != ""
+	case protocol.MegaCDPlatform:
+		found = s.megaCDBIOSFile() != ""
+	case protocol.PceCDPlatform:
+		found = s.pceCDSystemCardFile() != ""
+	case protocol.DreamcastPlatform:
+		found = s.dreamcastBIOSFile() != ""
+	}
+	if !found {
+		s.awaitShareBIOS(ctx)
+	}
+}
+
+func (s *Service) hasSystemBIOSDir(system protocol.System) bool {
+	_, complete := s.findSystemBIOSDir(system)
+	return complete
+}
+
+// systemBIOSFile is configured, else the best fitting file in system's BIOS
+// folders, else "".
 func (s *Service) systemBIOSFile(system protocol.System, configured string) string {
 	return s.systemBIOSPartFile(system, 0, configured)
 }
 
-// systemBIOSPartFile is configured, else the first file in system's BIOS
-// folders that fills its part'th part, else "".
+// systemBIOSPartFile is configured, else the best file in system's BIOS
+// folders for its part'th part, else "".
 func (s *Service) systemBIOSPartFile(system protocol.System, part int, configured string) string {
 	if configured != "" {
 		return configured
@@ -161,12 +132,7 @@ func (s *Service) systemBIOSPartFile(system protocol.System, part int, configure
 	if part >= len(spec.Parts) {
 		return ""
 	}
-	for _, dir := range s.SystemBIOSFolders(system) {
-		if path := FindSystemBIOSPart(dir, spec.Parts[part]); path != "" {
-			return path
-		}
-	}
-	return ""
+	return chooseSystemBIOS(system, s.SystemBIOSFiles(system, spec.Parts[part]), "")
 }
 
 func (s *Service) dreamcastBIOSFile() string {
@@ -228,7 +194,7 @@ func missingSystemBIOSMessage(system protocol.System) string {
 		}
 	}
 	return spec.Name + " needs your own BIOS: put " + strings.Join(names, ", ") +
-		" in the BIOS folder of your " + spec.Name + " games folder (the games page can upload it)"
+		" in the BIOS folder of your " + spec.Name + " games folder (the games page can upload it), or in a BIOS/" + spec.Name + " folder beside your games folders"
 }
 
 // isMissingSystemBIOSMessage reports whether message is the missing-BIOS
@@ -299,6 +265,7 @@ func (s *Service) misterBootFiles(descriptor corepackage.Descriptor, systems ...
 			rest = append(rest, dir)
 		}
 	}
+	rest = append(rest, s.sharedBIOSRoots()...)
 	for _, slot := range slots {
 		if !userBootSlot(slot) || out[slot.ID] != "" || len(slot.Files) == 0 {
 			continue
@@ -312,10 +279,26 @@ func (s *Service) misterBootFiles(descriptor corepackage.Descriptor, systems ...
 	return out
 }
 
+// awaitMisterBootFiles is misterBootFiles for a launch of a file with
+// extension. When a boot ROM that this file requires is not found and a
+// network share is still being read, it waits for that and looks once more.
+func (s *Service) awaitMisterBootFiles(ctx context.Context, descriptor corepackage.Descriptor, extension string, systems ...protocol.System) map[string]string {
+	files := s.misterBootFiles(descriptor, systems...)
+	for _, slot := range declaredMisterBootSlots(descriptor) {
+		if slot.Required && userBootSlot(slot) && files[slot.ID] == "" && slotMatchesExtension(slot, extension) {
+			if s.awaitShareBIOS(ctx) {
+				files = s.misterBootFiles(descriptor, systems...)
+			}
+			break
+		}
+	}
+	return files
+}
+
 // userBootSlot reports whether slot is a file of the user's that the host
 // sends ahead of a game.
 func userBootSlot(slot corepackage.FirmwareSlotDescriptor) bool {
-	return slot.Delivery == "mister-ioctl" || slot.Delivery == snesChipDelivery
+	return slot.Delivery == "mister-ioctl" || isSNESChipDelivery(slot.Delivery)
 }
 
 // findMisterBootSlot is the file (one-file slot) or folder (several files)
@@ -361,20 +344,6 @@ func findMisterBootSlot(slot corepackage.FirmwareSlotDescriptor, dirs []string, 
 	return ""
 }
 
-// sega32xBootROMs is the 32X boot ROM setting, or a BIOS folder that may
-// hold the files (the launch names any that are missing), or "".
-func (s *Service) sega32xBootROMs() string {
-	if path := s.misterBootROMs["sega32xcart"]; path != "" {
-		return path
-	}
-	for _, system := range misterBootSystems[protocol.MisterMegaCDCore] {
-		if folders := s.SystemBIOSFolders(system); len(folders) > 0 {
-			return folders[0]
-		}
-	}
-	return ""
-}
-
 // missingMisterBootROM is the launch error for a required boot ROM that is
 // neither set nor in a BIOS folder: which file to put where.
 func missingMisterBootROM(descriptor corepackage.Descriptor, slot corepackage.FirmwareSlotDescriptor) error {
@@ -394,50 +363,9 @@ func missingMisterBootROM(descriptor corepackage.Descriptor, slot corepackage.Fi
 		" in the BIOS folder of its games folder (the games page can upload it)")
 }
 
-// misterBootLabels name the boot ROM slots people meet on the games page.
-var misterBootLabels = map[string]string{
-	"gba_bios":          "GBA BIOS",
-	"nes_fds_bios":      "Famicom Disk System BIOS",
-	"svi328_basic":      "BASIC ROM",
-	"svi328_sv806_font": "SV-806 80-column font ROM",
-	"sega32x":           "32X boot ROM",
-	"sega32xcart":       "32X boot ROM",
-	"snes_dsp1":         "DSP-1 chip",
-	"snes_dsp1b":        "DSP-1B chip",
-	"snes_dsp2":         "DSP-2 chip",
-	"snes_dsp3":         "DSP-3 chip",
-	"snes_dsp4":         "DSP-4 chip",
-	"snes_st010":        "ST010 chip",
-}
-
 // MisterBootROMParts are the boot ROM files a MiSTer port's package takes
 // (its mister-ioctl firmware slots), as parts the games page lists and the
 // host finds in a BIOS folder. A file two slots share is listed once.
 func MisterBootROMParts(descriptor corepackage.Descriptor) []protocol.SystemBIOSPart {
-	var parts []protocol.SystemBIOSPart
-	index := map[string]int{}
-	for _, slot := range declaredMisterBootSlots(descriptor) {
-		if !userBootSlot(slot) {
-			continue
-		}
-		label := misterBootLabels[slot.ID]
-		if label == "" {
-			label = strings.ReplaceAll(slot.ID, "_", " ") + " boot ROM"
-		}
-		for _, file := range slot.Files {
-			key := file.Role + "\x00" + strings.Join(file.Candidates, "\x00")
-			if i, ok := index[key]; ok {
-				parts[i].Optional = parts[i].Optional && !slot.Required
-				continue
-			}
-			part := protocol.SystemBIOSPart{ID: slot.ID, Label: label, Names: file.Candidates, Sizes: file.Sizes, Optional: !slot.Required}
-			if len(slot.Files) > 1 {
-				part.ID += "/" + file.Role
-				part.Label += " (" + file.Role + ")"
-			}
-			index[key] = len(parts)
-			parts = append(parts, part)
-		}
-	}
-	return parts
+	return contentpage.MisterBootROMParts(descriptor)
 }

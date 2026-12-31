@@ -221,7 +221,7 @@ def nds_audio(record):
             'unsupported DS audio selection')
     from boards.de25nano.dreamcast import audio
     require(record.get('source_inputs', {}).get('boards/de25nano/dreamcast/audio.py') ==
-            sha(Path(audio.__file__).read_bytes()) == '8397680ab9ea446dad4d45be8893a6cdd96dbc0a2b236053554e4aca13262208',
+            sha(Path(audio.__file__).read_bytes()) == '4ad0c3139729bb4ebae79dd325cc88317c1ec3653d3c2a3f25d3b03c972bbdac',
             'DS stereo derivation differs from captured or reviewed source')
     return True
 

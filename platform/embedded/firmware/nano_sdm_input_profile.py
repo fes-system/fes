@@ -171,13 +171,13 @@ def trial_linker(text,coexistence=False,pr_shell=False):
  memory='    SMMU_PROBE (rw!a): ORIGIN = 0x94000000, LENGTH = 0x10000'
  if text.count(memory)!=1:raise ValueError('fixed SDM table reservation required')
  if pr_shell and not coexistence:raise ValueError('PR shell linker layout requires MAC coexistence')
- extra_mem='\n    PR_TABLES (rw!a): ORIGIN = 0x9401a000, LENGTH = 0x8000' if pr_shell else ''
+ extra_mem='\n    PR_TABLES (rw!a): ORIGIN = 0x9401a000, LENGTH = 0xb000' if pr_shell else ''
  text=text.replace(memory,memory+'\n    MAC_TABLE (rw!a): ORIGIN = 0x94010000, LENGTH = 0x7000'+extra_mem)
  if coexistence:
   text=text.replace(memory,memory+'\n    MAC_QUEUES (rw!a): ORIGIN = 0x94018000, LENGTH = 0x2000')
   text=text.replace(anchor,"    .fes_mac_queues 0x94018000 (NOLOAD) : { __FES_MAC_QUEUES_START__ = .; . += 0x2000; __FES_MAC_QUEUES_END__ = .; } >MAC_QUEUES :NONE\n"+anchor)
  if pr_shell:
-  text=text.replace(anchor,"    .fes_pr_tables 0x9401a000 (NOLOAD) : { __FES_PR_TABLES_START__ = .; . += 0x8000; __FES_PR_TABLES_END__ = .; } >PR_TABLES :NONE\n"+anchor)
+  text=text.replace(anchor,"    .fes_pr_tables 0x9401a000 (NOLOAD) : { __FES_PR_TABLES_START__ = .; . += 0xb000; __FES_PR_TABLES_END__ = .; } >PR_TABLES :NONE\n"+anchor)
  return text.replace(anchor,'''    .fes_mac_table 0x94010000 (NOLOAD) : {
         __FES_MAC_TABLE_START__ = .; . += 0x7000; __FES_MAC_TABLE_END__ = .;
     } >MAC_TABLE :NONE
@@ -390,9 +390,9 @@ def verify_image(image,profile):
  elif _symbol(image,'fes_nano_c64_mac_scope',0x12,optional=True):
   raise ValueError('unselected C64 MAC scope in firmware')
  if checked_pr_shell(profile):
-  for name,address in [('__FES_PR_TABLES_START__',0x9401a000),('__FES_PR_TABLES_END__',0x94022000)]:
+  for name,address in [('__FES_PR_TABLES_START__',0x9401a000),('__FES_PR_TABLES_END__',0x94025000)]:
    if symbols.get(name,(0,))[0]!=address:raise ValueError('unbound PR shell tables reservation')
-  for hook in ('fes_nano_pr_prepare','fes_nano_pr_active','fes_nano_pr_start_begin','fes_nano_pr_accept_write','fes_nano_pr_finish'):
+  for hook in ('fes_nano_pr_prepare','fes_nano_pr_active','fes_nano_pr_start_begin','fes_nano_pr_accept_write','fes_nano_pr_finish','fes_nano_pr_coherent_grant'):
    strong_function(image,hook)
  elif _symbol(image,'fes_nano_pr_prepare',0x12,optional=True):
   raise ValueError('unselected PR shell hooks in firmware')

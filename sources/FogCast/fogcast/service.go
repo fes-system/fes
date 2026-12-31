@@ -55,6 +55,7 @@ type debugServiceScanner interface {
 
 type servicePreparer interface {
 	Prepare(context.Context, catalog.Root, catalog.Game) (*romsource.Prepared, error)
+	Disks(catalog.Root, catalog.Game) ([]catalog.Game, error)
 }
 
 type serviceClient interface {
@@ -257,11 +258,12 @@ type Service struct {
 	scanActive              bool
 	scanGeneration          int64
 	scanCancel              context.CancelFunc
-	planFiles               sync.Map           // folder being planned -> *atomic.Int64, files seen
-	scanAdmission           chan struct{}      // held by the one scan under way
-	scanRound               libraryScanScope   // what the scan under way reads; guarded by scanMu
-	interruptScan           context.CancelFunc // stops the scan under way for a more urgent one; guarded by scanMu
-	scanQueue               libraryScanQueue   // guarded by scanMu
+	scanAdmission           chan struct{}         // held by the one scan under way
+	scanRound               libraryScanScope      // what the scan under way reads; guarded by scanMu
+	interruptScan           context.CancelFunc    // stops the scan under way for a more urgent one; guarded by scanMu
+	scanQueue               libraryScanQueue      // guarded by scanMu
+	scanRetries             map[string]*scanRetry // folders to read again, by root id; guarded by scanMu
+	scanRetryTimer          *time.Timer           // guarded by scanMu
 	scanStatusMu            sync.Mutex
 	scanStatus              LibraryScanStatus
 	libraryRevision         int64 // moves when the games the library lists change
@@ -316,12 +318,19 @@ type Service struct {
 	// firmwareInstallMu one catalog install.
 	firmwareBundledDir string
 	firmwareCatalogDir string
+	// gamesPlaces keeps the library's games folders in step with the places
+	// the player gave FES.
+	gamesPlaces *gamesPlaces
 	// networkShares mounts the remembered network shares on a kit host;
 	// nil elsewhere.
 	networkShares *sharemount.Manager
+	// favoriteCopies keeps the favourites on network shares on the kit's
+	// card too; nil where networkShares is.
+	favoriteCopies *favoriteCopies
 	// usbGames keeps the USB drives chosen for games mounted on a kit
 	// host; nil elsewhere.
 	usbGames          *usbgames.Manager
+	shareBIOSFolders  shareBIOSCache
 	firmwareInstallMu sync.Mutex
 	firmwareLoadMu    sync.Mutex
 	midiMu            sync.Mutex

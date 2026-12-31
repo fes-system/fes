@@ -21,7 +21,7 @@ import (
 
 func cliVideoArchive(t *testing.T) (string, []byte, catalog.CoreVideoPart) {
 	t.Helper()
-	return cliVideoArchiveFor(t, expansion.VideoSlot, expansion.ColecoVideoMap, "scanlines")
+	return cliVideoArchiveFor(t, expansion.VideoSlot, expansion.AtariStVideoMap, "scanlines")
 }
 
 func cliVideoArchiveFor(t *testing.T, slot, socketMap, profile string) (string, []byte, catalog.CoreVideoPart) {
@@ -102,26 +102,8 @@ func TestVideoCLIImportRequiresExactArchiveIdentityAndProfile(t *testing.T) {
 	}
 }
 
-func TestVideoCLIImportAcceptsNativePixelPart(t *testing.T) {
-	path, data, expected := cliVideoArchiveFor(t, expansion.NativeVideoSlot, expansion.ColecoNativeVideoMap, "direct")
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		body, _ := io.ReadAll(r.Body)
-		if r.Method != "POST" || r.URL.Path != "/api/v1/library/video-parts/direct" || !bytes.Equal(body, data) {
-			t.Errorf("incorrect archive upload: %s %s size=%d", r.Method, r.URL.Path, r.ContentLength)
-		}
-		_ = json.NewEncoder(w).Encode(expected)
-	}))
-	defer server.Close()
-	result := runCoreLibraryCommand(context.Background(), server.URL, []string{"video-part-install", "direct", path})
-	if calls != 1 || result.err != nil {
-		t.Fatalf("calls=%d result=%+v", calls, result)
-	}
-}
-
 func TestVideoCLIImportRejectsNonVideoPartBeforeHTTP(t *testing.T) {
-	path, _, _ := cliVideoArchiveFor(t, expansion.ColecoSlot, expansion.ColecoMap, "direct")
+	path, _, _ := cliVideoArchiveFor(t, expansion.Slot, expansion.Map, "direct")
 	result := runCoreLibraryCommand(context.Background(), ":invalid-origin", []string{"video-part-install", "direct", path})
 	if result.err == nil || safeCommandError(result.err).Code != "BAD_REQUEST" {
 		t.Fatalf("non-video archive reached HTTP: %+v", result)

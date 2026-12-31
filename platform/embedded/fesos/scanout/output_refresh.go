@@ -7,7 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // ErrRefreshUnsupported means the loaded core outputs 60 Hz only. The rate is

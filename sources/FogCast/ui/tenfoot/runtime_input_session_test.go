@@ -104,6 +104,23 @@ func TestRuntimeSessionChangedOrMissingAgentQuarantinesGuestAndShowsStatus(t *te
 	}
 }
 
+// With the disk menu open the launcher has the keyboard on purpose.
+func TestKeyboardIsNotReportedUnavailableWhileLauncherHasIt(t *testing.T) {
+	a := newTestApp(nil, 1280, 720)
+	defer a.Stop()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.kitHost, a.delegatedV2Active, a.nativeKeyboardQuarantined = true, true, true
+	a.session = hostclient.SessionResult{State: "active", CoreKeyboardHID: true}
+	if !a.kitLocalKeyboardUnavailableLocked() {
+		t.Fatal("a machine without its keyboard is not reported")
+	}
+	a.roomDuringPlay = true
+	if a.kitLocalKeyboardUnavailableLocked() {
+		t.Fatal("the open menu reports the keyboard unavailable")
+	}
+}
+
 func TestRuntimeSessionKeyboardCapabilityRemovalQuarantinesSource(t *testing.T) {
 	a := readyNativeBindingApp(t)
 	defer a.Stop()

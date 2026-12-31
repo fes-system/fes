@@ -150,6 +150,36 @@ func (s *ProgramService) CaptureFrameMonotonic(ctx context.Context, source strin
 		}
 		return s.captureFrameFromWorker(ctx, source, w, beforeID, w.CaptureFrame)
 	}
+	s.state.cpuHdmi.mu.Lock()
+	presSess := s.state.cpuHdmi.slotSess
+	s.state.cpuHdmi.mu.Unlock()
+	if presSess != nil && presSess.HasCustomPresenter() {
+		beforeID := s.currentCpuHdmiIdentity()
+		pf, err := presSess.CapturePresenterFrame(source)
+		if err != nil {
+			return protocol.CapturedFrame{}, 0, &protocol.APIError{
+				Code:    protocol.CodeUnavailable,
+				Message: err.Error(),
+				Phase:   "capture",
+			}
+		}
+		return protocol.CapturedFrame{
+			Meta: protocol.DisplayFrameMetadata{
+				Source:        pf.Source,
+				CaptureFormat: pf.CaptureFormat,
+				PixelFormat:   protocol.DisplayFramePixelFormatRGB24,
+				Width:         pf.Width,
+				Height:        pf.Height,
+				Stride:        pf.Stride,
+				Sequence:      pf.Sequence,
+				CoreID:        beforeID.coreID,
+				PackageID:     beforeID.packageID,
+				Generation:    beforeID.generation,
+			},
+			Data:        pf.RGB24,
+			ContentType: "application/octet-stream",
+		}, 0, nil
+	}
 
 	view := s.Status()
 	switch view.State {

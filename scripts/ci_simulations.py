@@ -20,6 +20,7 @@ TARGETS = {
     'm68000': ('sim-fes-m68000',),
     'm68020': ('sim-fes-m68020',),
     'm68882': ('sim-fes-m68882',),
+    'fast68k': ('sim-fes-fast68k',),
     'arm': ('sim-fes-arm',),
     'ramtest': ('sim-fes-ramtest',),
     'sh4': ('sim-fes-sh4',),
@@ -36,7 +37,6 @@ TARGETS = {
     'de25-clktest': ('sim-fes-de25-clktest',),
     'clock': ('sim-fes-clock',),
     'm68070': ('sim-fes-m68070',),
-    'cdi': ('sim-fes-cdi', 'sim-fes-de25-cdi'),
     'sdram': ('sim-fes-sdram',),
     'de25-combined': ('sim-fes-de25-combined-full',),
 }

@@ -651,19 +651,26 @@ module pcp5_boot16 (
     // phase names. A protected far transfer steps from the cursor's offset,
     // and a return also skips its count of parameter bytes.
     wire [31:0] cursor_base=(protected_call_write || (protected_return_read && frame_step==2'd0)) ? stack_offset(stack_cursor) : stack_cursor;
-    wire [16:0] return_skip={1'b0,saved[15:0]}+((ret_pop && frame_step==2'd1) ? {1'b0,stack_step} :
-                                                (protected_return_read && frame_step==2'd1) ? (pref32 ? 17'd8 : 17'd4) : 17'd0);
+    // The count, the operand's size and the mode are fixed from the first pop,
+    // so the second finds their sum already made.
+    wire [16:0] return_skip_sum={1'b0,saved[15:0]}+(protected_return_read ? (pref32 ? 17'd8 : 17'd4) : {1'b0,stack_step});
+    logic [16:0] return_skip;
+    always_ff @(posedge clk) return_skip<=return_skip_sum;
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (!reset && (ret_pop || protected_return_read) && frame_step==2'd1)
+        assert (return_skip==return_skip_sum);
+`endif
     logic [31:0] cursor_delta;
     always_comb case (phase)
-        PUSH_ALL: cursor_delta=-all_step;
+        PUSH_ALL: cursor_delta={29'h1fffffff,1'b1,!all_wide,1'b0};
         POP_ALL_READ: cursor_delta=all_step;
         PUSH_FRAME: cursor_delta=protected_call_write ?
             (frame_step==2'd0 ? (pref32 ? -32'd4 : -32'd2) : (pref32 ? -32'd8 : -32'd4)) :
-            -{16'd0,stack_step};
+            {29'h1fffffff,1'b1,!stack_step[2],1'b0};
         POP_FRAME: cursor_delta=(protected_return_read && frame_step==2'd0) ? (pref32 ? 32'd4 : 32'd2) :
             ((ret_pop || protected_return_read) && frame_step==2'd1) ? {15'd0,return_skip} :
             {16'd0,stack_step};
-        WRITE_GPR: cursor_delta={15'd0,return_skip};
+        WRITE_GPR: cursor_delta={16'd0,saved[15:0]};
         default: cursor_delta={16'd0,stack_step};
     endcase
     assign fetch_addr = cs_base + ip;
@@ -833,6 +840,8 @@ module pcp5_boot16 (
     // read port. A real-mode near CALL pushes a word.
     wire stack_four=phase==RUN ? wide && op!=8'he8 : pref32;
     wire [31:0] stack_size=stack_four ? 32'd4 : 32'd2;
+    // -stack_size, chosen rather than negated: the limit check waits for it.
+    wire [31:0] stack_size_down={29'h1fffffff,1'b1,!stack_four,1'b0};
     wire [15:0] frame_bytes=wide ? 16'd4 : 16'd2;
     wire run_pop_seg = ext_seg_stack ? mr[0] : op[0];
     wire run_reg_pop = op[7:4]==4'h5 ? op[3] : group_pop;
@@ -843,7 +852,7 @@ module pcp5_boot16 (
                                     (stack_frame && op[0]) || (register_stack && run_reg_pop)));
     wire sp_direct = phase==RUN || phase==POP_MEM_READ || phase==PUSH_STACK || phase==NEAR_TRANSFER;
     wire [31:0] sp_add_base = sp_direct ? (sp_uses_b ? data_b : data_a) : cursor_base;
-    wire [31:0] sp_add_delta = sp_direct ? (sp_is_up ? stack_size : -stack_size) : cursor_delta;
+    wire [31:0] sp_add_delta = sp_direct ? (sp_is_up ? stack_size : stack_size_down) : cursor_delta;
     wire [31:0] stack_step_sum = sp_add_base + sp_add_delta;
     wire [31:0] all_offset=stack_offset(phase==PUSH_ALL ? stack_step_sum : stack_cursor);
     wire [15:0] frame_offset=(int_push || call_push) ? stack_step_sum[15:0] : stack_cursor[15:0];

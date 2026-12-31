@@ -380,3 +380,30 @@ func TestPausedGameShowsItsMessageOverThePicture(t *testing.T) {
 		destroyTextures(dev, labels)
 	}
 }
+
+// The notice covers a strip at the bottom of the machine picture and leaves
+// the rest of the picture showing the machine.
+func TestSurroundNoticeKeepsThePictureClear(t *testing.T) {
+	picture := image.Rect(160, 0, 1120, 720)
+	dev, err := gfx.NewSoftware(menudisplay.Width, menudisplay.Height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]gpuTexture{}
+	drawSurround(dev, Snapshot{Surround: SurroundSnapshot{Active: true, Machine: "amiga", Picture: picture, Notice: "Disk 2 of 2 is in."}}, labels)
+	defer destroyTextures(dev, labels)
+	img := dev.Framebuffer()
+	if p := rgba(img, 640, 648); p[3] != 255 {
+		t.Fatalf("no notice: %v", p)
+	}
+	for _, at := range []image.Point{{640, 360}, {640, 600}, {200, 670}, {640, 710}} {
+		if p := rgba(img, at.X, at.Y); p[3] != 0 {
+			t.Fatalf("the notice covers the machine at %v: %v", at, p)
+		}
+	}
+	if out := os.Getenv("NOTICE_PNG"); out != "" {
+		f, _ := os.Create(out)
+		_ = png.Encode(f, img)
+		f.Close()
+	}
+}

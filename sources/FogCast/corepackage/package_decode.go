@@ -1,6 +1,7 @@
 package corepackage
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -50,6 +51,39 @@ func decodeManifest(manifest []byte) (Descriptor, error) {
 		return Descriptor{}, err
 	}
 	return descriptor, nil
+}
+
+// ReadArchiveDescriptor reads and validates only manifest.toml from a core
+// package tar stream, allowing callers to inspect metadata without buffering
+// the full archive or FPGA payload.
+func ReadArchiveDescriptor(r io.Reader) (Descriptor, error) {
+	if r == nil {
+		return Descriptor{}, errors.New("core package: nil archive reader")
+	}
+	tr := tar.NewReader(r)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return Descriptor{}, errors.New("core package: archive missing manifest.toml")
+		}
+		if err != nil {
+			return Descriptor{}, fmt.Errorf("core package: read archive header: %w", err)
+		}
+		if hdr.Name != "manifest.toml" {
+			continue
+		}
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+			return Descriptor{}, errors.New("core package: manifest.toml must be a regular file")
+		}
+		if hdr.Size < 1 || hdr.Size > MaxManifestSize {
+			return Descriptor{}, errors.New("core package: manifest must be 1 through 65536 valid UTF-8 bytes")
+		}
+		buf := make([]byte, hdr.Size)
+		if _, err := io.ReadFull(io.LimitReader(tr, MaxManifestSize+1), buf); err != nil {
+			return Descriptor{}, fmt.Errorf("core package: read manifest.toml: %w", err)
+		}
+		return decodeManifest(buf)
+	}
 }
 
 func writeDigestLen(w io.Writer, n int64) {
@@ -187,7 +221,13 @@ func decodeROMMapContext(ctx context.Context, retain bool, manifest, payload []b
 		}
 		return descriptor, nil, nil
 	}
-	if descriptor.Format == 2 || descriptor.Format == 6 {
+	if descriptor.Format == 6 {
+		if err := validateAppCoreMember(descriptor, mapping); err != nil {
+			return Descriptor{}, nil, err
+		}
+		return descriptor, nil, nil
+	}
+	if descriptor.Format == 2 {
 		if mapping != nil {
 			return Descriptor{}, nil, fmt.Errorf("format %d cannot contain ROM map", descriptor.Format)
 		}
@@ -238,7 +278,7 @@ func validateShape(root map[string]any) error {
 	} else if root["format"] == int64(5) {
 		required = append(required, "static_expansion")
 	} else if root["format"] == int64(6) {
-		optional = append(optional, "media", "firmware")
+		optional = append(optional, "media", "firmware", "cpu")
 	}
 	if err := exactKeys(root, required, optional, "manifest"); err != nil {
 		return err

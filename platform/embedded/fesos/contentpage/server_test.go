@@ -258,7 +258,7 @@ func TestContentPageAuthPINRotationAndLogout(t *testing.T) {
 
 	// 10 wrong PINs rotate the PIN.
 	initialPIN := srv.ContentPageInfo().PIN
-	for i := 0; i < pinFailureLimit; i++ {
+	for i := 0; i < contentpage.PINTries; i++ {
 		bad := "000000"
 		if initialPIN == bad {
 			bad = "111111"
@@ -273,7 +273,7 @@ func TestContentPageAuthPINRotationAndLogout(t *testing.T) {
 	}
 	rotatedPIN := srv.ContentPageInfo().PIN
 	if rotatedPIN == initialPIN {
-		t.Fatalf("expected PIN rotation after %d failures, stayed %q", pinFailureLimit, rotatedPIN)
+		t.Fatalf("expected PIN rotation after %d failures, stayed %q", contentpage.PINTries, rotatedPIN)
 	}
 
 	// Login with rotated PIN succeeds and grants access.
@@ -751,7 +751,7 @@ func TestMaintenanceEndpointsAndAuth(t *testing.T) {
 	r = doContentReq(t, client, http.MethodGet, ts.URL+"/api/maintenance/dmesg?lines=99999", nil, map[string]string{contentpage.Header: "1"})
 	dmesgBody, _ := io.ReadAll(r.Body)
 	r.Body.Close()
-	if r.StatusCode != http.StatusOK || gotDmesgLines != maxDmesgLines || string(dmesgBody) != "line1\nline2\n" {
+	if r.StatusCode != http.StatusOK || gotDmesgLines != contentpage.MaxDmesgLines || string(dmesgBody) != "line1\nline2\n" {
 		t.Fatalf("dmesg clamp status=%d lines=%d body=%q", r.StatusCode, gotDmesgLines, string(dmesgBody))
 	}
 	r = doContentReq(t, client, http.MethodGet, ts.URL+"/api/maintenance/dmesg?lines=abc", nil, map[string]string{contentpage.Header: "1"})

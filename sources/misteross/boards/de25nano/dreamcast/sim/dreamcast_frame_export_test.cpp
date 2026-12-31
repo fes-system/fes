@@ -164,6 +164,7 @@ struct Bus {
         dut.hold = 1;
         dut.grant_valid = 0;
         dut.fb_enable = 0;
+        dut.field_number = 0;
         Tick();
         Tick();
         dut.reset = 0;
@@ -204,14 +205,19 @@ struct Bus {
         dut.frame_start = 0;
     }
 
-    void Check(unsigned slot, unsigned sequence, unsigned depth, unsigned height, bool woven, unsigned base, unsigned width = 640) const
+    void Check(unsigned slot, unsigned sequence, unsigned depth, unsigned height, bool woven, unsigned base, unsigned width = 640, int interlaced = -1) const
     {
         const unsigned rows = height == 480 ? 480 : 240;
         const unsigned stride = 200 * std::max(2u, depth + 1);
         const unsigned words = width / 4 * std::max(2u, depth + 1);
         const unsigned start = slot * kWordsPerSlot;
         const auto* trailer = slots.data() + start + kCommitWord;
-        assert(trailer[0] == sequence && trailer[1] == (rows << 16 | width));
+        assert(trailer[0] == sequence);
+        assert((trailer[1] & 0x3ffu) == width && ((trailer[1] >> 16) & 0x3ffu) == rows);
+        if (rows == 480) assert((trailer[1] & 0xc00u) == 0);
+        if (woven) assert((trailer[1] & 0x400u) != 0);
+        if (interlaced == 0) assert((trailer[1] & 0xc00u) == 0);
+        if (interlaced == 1) assert((trailer[1] & 0x400u) != 0);
         assert(trailer[4] == (depth <= 1 ? kMagic565 : depth == 2 ? kMagic24 : kMagic32));
         assert(std::all_of(trailer + 6, trailer + 16, [](auto v) { return v == 0; }));
         for (unsigned y = 0; y < rows; ++y) {
@@ -308,12 +314,35 @@ void TestFields(bool odd)
     request(target);
     check(target, 5);
 }
+
+// Woven 480i must not leave later progressive 240p captures marked interlaced.
+void TestWovenThenProgressive240p()
+{
+    Bus bus;
+    bus.Reset();
+    bus.dut.field_number = 0;
+    bus.before_frame = bus.slots;
+    bus.Start(1, 240, true, 0x200000);
+    bus.Idle();
+    bus.Check(0, 1, 1, 240, true, 0x200000, 640, 1);
+
+    bus.dut.field_number = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        bus.before_frame = bus.slots;
+        bus.Start(1, 240, false, 0x200000);
+        bus.Idle();
+        bus.Check((i + 1) % 3, i + 2, 1, 240, false, 0x200000, 640, i == 2 ? 0 : -1);
+    }
+    bus.Check(0, 4, 1, 240, false, 0x200000, 640, 0);
+}
 }
 int main()
 {
     TestFields(false);
     TestFields(true);
     std::puts("PASS complete Type B fields, alternating banks, interleaved writes and expiry");
+    TestWovenThenProgressive240p();
+    std::puts("PASS woven 480i returns to progressive 240p");
     Bus bus;
     bus.Reset();
     // A guest address may be queued before the last video reply. Hold

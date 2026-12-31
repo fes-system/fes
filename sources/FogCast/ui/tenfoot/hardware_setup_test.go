@@ -18,7 +18,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
+	"github.com/fes-system/fes/sources/software/zx81tapes"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 

@@ -10,7 +10,7 @@ GENERATED = (
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'misteross', 'boards/de25nano/link-proof/generated/fes_de25_pr_control.hpp'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_pr_control.hpp'),
     ('emit-c', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'FES', 'platform/embedded/firmware/generated/fes_de25_pr_control.h'),
-    ('emit-go', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_pr_control.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_pr_control.yaml', 'FES', 'platform/de25runtime/generated/fes_de25_pr_control.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_ramtest.yaml', 'misteross', 'boards/de25nano/ramtest/generated/fes_de25_ramtest.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_ramtest.yaml', 'misteross', 'boards/de25nano/ramtest/generated/fes_de25_ramtest.hpp'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_computer.yaml', 'misteross', 'boards/de25nano/shared-rtl/generated/fes_de25_computer.vh'),
@@ -19,20 +19,26 @@ GENERATED = (
     ('emit-verilog', 'packages/abi/fes_mister_shell.yaml', 'misteross', 'boards/de25nano/mister_shell/generated/fes_mister_shell.vh'),
     ('emit-cpp', 'packages/abi/fes_mister_shell.yaml', 'libmister-runtime', 'src/native/generated/fes_mister_shell.hpp'),
     ('emit-c', 'packages/abi/fes_mister_shell.yaml', 'FES', 'platform/embedded/firmware/generated/fes_mister_shell.h'),
-    ('emit-go', 'packages/abi/fes_mister_shell.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_mister_shell.go'),
+    ('emit-go', 'packages/abi/fes_mister_shell.yaml', 'FES', 'platform/de25runtime/generated/fes_mister_shell.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'misteross', 'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'libmister-runtime', 'src/native/generated/fes_firmware_upload.hpp'),
-    ('emit-go', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_firmware_upload.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_firmware_upload.yaml', 'FES', 'platform/de25runtime/generated/fes_firmware_upload.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'misteross', 'boards/de25nano/scanout/generated/fes_de25_scanout.vh'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'misteross', 'boards/de25nano/shared-rtl/generated/fes_de25_hps_window.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_hps_window.hpp'),
+    ('emit-verilog', 'packages/fabric/fes_fabric_de25_coherent_arena.yaml', 'misteross', 'boards/de25nano/shared-rtl/generated/fes_de25_coherent_arena.vh'),
+    ('emit-cpp', 'packages/fabric/fes_fabric_de25_coherent_arena.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_coherent_arena.hpp'),
+    ('emit-c', 'packages/fabric/fes_fabric_de25_coherent_arena.yaml', 'FES', 'image/kernel/fes-de25-coherent/generated/fes_de25_coherent_arena.h'),
+    ('emit-c', 'packages/fabric/fes_fabric_de25_coherent_arena.yaml', 'FES', 'platform/embedded/firmware/generated/fes_de25_coherent_arena.h'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_coherent_arena.yaml', 'FES', 'platform/de25runtime/generated/fes_de25_coherent_arena.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_coherent_arena.yaml', 'FogCast', 'corepackage/internal/generated/fes_de25_coherent_arena.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'misteross', 'boards/de25nano/pc386/generated/fes_de25_ata_paged.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_ata_paged.hpp'),
     ('emit-verilog', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'misteross', 'cores/fes-common/generated/fes_pc386_atapi_cd.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'libmister-runtime', 'src/native/generated/fes_pc386_atapi_cd.hpp'),
     ('emit-verilog', 'packages/fabric/fes_fabric_de25_save_memory.yaml', 'misteross', 'cores/fes-common/generated/fes_de25_save_memory.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_save_memory.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_save_memory.hpp'),
-    ('emit-go', 'packages/fabric/fes_fabric_de25_save_memory.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_save_memory.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_save_memory.yaml', 'FES', 'platform/de25runtime/generated/fes_de25_save_memory.go'),
     ('emit-verilog', 'packages/fabric/fes_fabric_pc386_mpu401.yaml', 'misteross', 'cores/fes-common/generated/fes_pc386_mpu401.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_pc386_mpu401.yaml', 'libmister-runtime', 'src/native/generated/fes_pc386_mpu401.hpp'),
     ('emit-verilog', 'packages/fabric/fes_fabric_pc386_net.yaml', 'misteross', 'boards/de25nano/pc386/generated/fes_pc386_net.vh'),
@@ -49,26 +55,29 @@ GENERATED = (
     ('emit-c', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'FES', 'image/kernel/de25-dma/generated/fes_de25_scanout.h'),
     ('emit-c', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'FES', 'image/kernel/de25-dma/generated/fes_de25_hps_window.h'),
     ('emit-c', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'FES', 'platform/embedded/firmware/generated/fes_de25_hps_window.h'),
-    ('emit-go', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_hps_window.go'),
-    ('emit-go', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_ata_paged.go'),
-    ('emit-go', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_pc386_atapi_cd.go'),
-    ('emit-go', 'packages/fabric/fes_fabric_pc386_mpu401.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_pc386_mpu401.go'),
-    ('emit-go', 'packages/fabric/fes_fabric_pc386_net.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_pc386_net.go'),
-    ('emit-go', 'packages/programming/de25_nano.yaml', 'FES', 'platform/embedded/fesos/runtimeadmission/de25generated/de25_nano_programming.go'),
-    ('emit-go', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_scanout.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_hps_window.yaml', 'FES', 'platform/de25runtime/generated/fes_de25_hps_window.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_ata_paged.yaml', 'FES', 'platform/de25runtime/generated/fes_de25_ata_paged.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_pc386_atapi_cd.yaml', 'FES', 'platform/de25runtime/generated/fes_pc386_atapi_cd.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_pc386_mpu401.yaml', 'FES', 'platform/de25runtime/generated/fes_pc386_mpu401.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_pc386_net.yaml', 'FES', 'platform/de25runtime/generated/fes_pc386_net.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_pc386_serial.yaml', 'FES', 'platform/de25runtime/generated/fes_pc386_serial.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_model3_loader.yaml', 'FES', 'platform/de25runtime/generated/fes_de25_model3_loader.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_nds_loader.yaml', 'FES', 'platform/de25runtime/generated/fes_de25_nds_loader.go'),
+    ('emit-go', 'packages/programming/de25_nano.yaml', 'FES', 'platform/de25runtime/runtimeadmission/de25generated/de25_nano_programming.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'FES', 'platform/de25runtime/generated/fes_de25_scanout.go'),
     ('emit-cpp', 'packages/fabric/fes_fabric_de25_scanout.yaml', 'libmister-runtime', 'src/native/generated/fes_de25_scanout.hpp'),
     ('emit-c', 'packages/fabric/fes_fabric_embedded_tape.yaml', 'FES', 'platform/embedded/firmware/generated/fes_embedded_tape.h'),
     ('emit-go', 'packages/fabric/fes_fabric_embedded_tape.yaml', 'FES', 'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_tape.go'),
-    ('emit-go', 'packages/abi/fes_simple_game.yaml', 'FES', 'platform/embedded/fesos/runtimeadmission/generated/fes_simple_game.go'),
-    ('emit-go', 'packages/abi/fes_simple_computer.yaml', 'FES', 'platform/embedded/fesos/runtimeadmission/generated/fes_simple_computer.go'),
-    ('emit-go', 'packages/abi/fes_application.yaml', 'FES', 'platform/embedded/fesos/runtimeadmission/generated/fes_application.go'),
-    ('emit-go', 'packages/programming/de10_nano.yaml', 'FES', 'platform/embedded/fesos/runtimeadmission/generated/de10_nano.go'),
-    ('emit-go', 'packages/programming/de25_embedded.yaml', 'FES', 'platform/embedded/fesos/board/de25nano/generated/programming.go'),
-    ('emit-go', 'packages/fabric/fes_fabric_embedded_computer.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_de25_computer.go'),
+    ('emit-go', 'packages/abi/fes_simple_game.yaml', 'FES', 'platform/de25runtime/runtimeadmission/generated/fes_simple_game.go'),
+    ('emit-go', 'packages/abi/fes_simple_computer.yaml', 'FES', 'platform/de25runtime/runtimeadmission/generated/fes_simple_computer.go'),
+    ('emit-go', 'packages/abi/fes_application.yaml', 'FES', 'platform/de25runtime/runtimeadmission/generated/fes_application.go'),
+    ('emit-go', 'packages/programming/de10_nano.yaml', 'FES', 'platform/de25runtime/runtimeadmission/generated/de10_nano.go'),
+    ('emit-go', 'packages/programming/de25_embedded.yaml', 'FES', 'platform/de25runtime/runtimeadmission/embeddedgenerated/programming.go'),
+    ('emit-go', 'packages/fabric/fes_fabric_embedded_computer.yaml', 'FES', 'platform/de25runtime/generated/fes_de25_computer.go'),
     ('emit-c', 'packages/fabric/fes_fabric_embedded_computer.yaml', 'FES', 'platform/embedded/firmware/generated/fes_de25_computer.h'),
     ('emit-verilog', 'packages/fabric/fes_fabric_embedded_computer.yaml', 'misteross', 'prototypes/de25_board_control/generated/fes_de25_computer.vh'),
     ('emit-cpp', 'packages/fabric/fes_fabric_embedded_computer.yaml', 'misteross', 'prototypes/de25_board_control/generated/fes_de25_computer.hpp'),
-    ('emit-go', 'packages/abi/fes_computer.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_computer.go'),
+    ('emit-go', 'packages/abi/fes_computer.yaml', 'FES', 'platform/de25runtime/generated/fes_computer.go'),
     ('emit-c', 'packages/abi/fes_computer.yaml', 'FES', 'platform/embedded/firmware/generated/fes_computer.h'),
     ('emit-c', 'packages/fabric/fes_fabric_embedded_c64_scope.yaml', 'FES', 'platform/embedded/firmware/generated/fes_embedded_c64_scope.h'),
     ('emit-go', 'packages/fabric/fes_fabric_embedded_c64_scope.yaml', 'FES', 'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_c64_scope.go'),
@@ -113,8 +122,8 @@ GENERATED = (
     ('emit-cpp', 'packages/abi/fes_core.yaml', 'libmister-runtime', 'src/native/generated/fes_core.hpp'),
     ('emit-go', 'packages/abi/fes_core.yaml', 'FogCast', 'protocol/internal/generated/fes_core.go'),
     ('emit-go', 'packages/abi/fes_core.yaml', 'FogCast', 'corepackage/internal/generated/fes_core.go'),
-    ('emit-go', 'packages/abi/fes_core.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_core.go'),
-    ('emit-go', 'packages/abi/fes_core.yaml', 'FES', 'platform/embedded/fesos/runtimeadmission/generated/fes_core.go'),
+    ('emit-go', 'packages/abi/fes_core.yaml', 'FES', 'platform/de25runtime/generated/fes_core.go'),
+    ('emit-go', 'packages/abi/fes_core.yaml', 'FES', 'platform/de25runtime/runtimeadmission/generated/fes_core.go'),
     ('emit-c', 'packages/abi/fes_core.yaml', 'FES', 'platform/embedded/firmware/generated/fes_core.h'),
     ('emit-verilog', 'packages/abi/fes_core.yaml', 'misteross', 'cores/fes-common/generated/fes_core.vh'),
 )
@@ -160,6 +169,8 @@ COMPONENT_FIXTURES = (
     # The kernel owns the UAPI; runtime keeps an exact self-contained consumer.
     ('FES', 'image/kernel/de25-dma/de25_dma.h',
      'libmister-runtime', 'src/native/linux/de25_dma.h'),
+    ('FES', 'image/kernel/fes-de25-coherent/fes_de25_coherent_uapi.h',
+     'libmister-runtime', 'src/native/linux/fes_de25_coherent_uapi.h'),
     ('FES', 'image/firmware/rtl_bt/rtl8761bu_fw.bin',
      'FES', 'platform/embedded/fesos/bt/hci/firmware/rtl8761bu_fw.bin'),
     ('FES', 'image/firmware/rtl_bt/rtl8761bu_config.bin',
@@ -196,22 +207,23 @@ def _pc_floppy_formats(sources: dict[str, Path]) -> int:
     """The fes.media.pc-floppy formats are written out in three places that must agree.
 
     The runtime's drive table (size, geometry, drives), its admitted sizes and
-    FogCast's table (size, geometry, A:, B:, Amiga). fes_computer.yaml carries only
+    FogCast's table (size, geometry, A:, B:, ADF, tracks). fes_computer.yaml carries only
     scalars, so the table is not generated.
     """
     runtime = sources['libmister-runtime']
     hardware = (runtime / 'src/native/hardware.cpp').read_text()
     table = re.search(r'kPc386FloppyFormats\[\] = \{(.*?)\};', hardware, re.S)
-    drives = {'kDriveA': (True, False, False), 'kDriveB': (False, True, False), 'kDrivesAdf': (False, False, True),
-              '0': (False, False, False)}
+    drives = {'kDriveA': (True, False, False, False), 'kDriveB': (False, True, False, False), 'kDrivesAdf': (False, False, True, False),
+              'kDrivesTracks': (False, False, False, True), '0': (False, False, False, False)}
     native = [(int(b), int(c), int(h), int(s), *drives[d]) for b, c, h, s, d in
-              re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (kDriveA|kDriveB|kDrivesAdf|0)\}', table.group(1))] if table else []
+              re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (kDriveA|kDriveB|kDrivesAdf|kDrivesTracks|0)\}', table.group(1))] if table else []
     admitted = re.search(r'PcFloppySizeAdmitted.*?\{([^}]*)\}', (runtime / 'src/native/media_data.hpp').read_text(), re.S)
     sizes = [int(v) for v in re.findall(r'(\d+)u', admitted.group(1))] if admitted else []
     go = (sources['FogCast'] / 'protocol/pc_floppy.go').read_text()
     go_table = re.search(r'pcFloppyFormats = \[\]PcFloppyFormat\{(.*?)\n\}', go, re.S)
-    fogcast = [(int(b), int(c), int(h), int(s), a == 'true', bb == 'true', adf == 'true') for b, c, h, s, a, bb, adf in
-               re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (true|false), (true|false), (true|false)\}', go_table.group(1))] if go_table else []
+    fogcast = [(int(b), int(c), int(h), int(s), a == 'true', bb == 'true', adf == 'true', tracks == 'true')
+               for b, c, h, s, a, bb, adf, tracks in
+               re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (true|false), (true|false), (true|false), (true|false)\}', go_table.group(1))] if go_table else []
     if not native or native != fogcast:
         raise ValueError('pc386 floppy formats differ between libmister-runtime hardware.cpp and FogCast protocol/pc_floppy.go')
     if sizes != [row[0] for row in native]:

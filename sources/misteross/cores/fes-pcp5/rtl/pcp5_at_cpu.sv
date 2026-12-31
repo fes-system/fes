@@ -59,6 +59,7 @@ module pcp5_at_cpu #(
     logic [127:0] insn_head_line, insn_ahead_line;
     logic [5:0] insn_extent;
     logic insn_any, insn_full, insn_locked;
+    logic insn_head_match, insn_ahead_match;
     logic [4:0] insn_held_count;
     logic insn_arriving_head, insn_arriving_ahead, insn_ahead_held;
     logic [127:0] insn_arriving_line;
@@ -237,7 +238,7 @@ module pcp5_at_cpu #(
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(fetch_pc),.eip(fetch_eip),.commit_eip(eip),.fetch_base,.insn_bytes(bytes),
-        .insn_count(count),.insn_head_line,.insn_ahead_line,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .insn_count(count),.insn_head_line,.insn_ahead_line,.insn_extent,.insn_any,.insn_head_match,.insn_ahead_match,.insn_full,.insn_locked,.insn_held_count,
         .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,.insn_ahead_held,
         .front_block,.fetch_invalidate,.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
         .mem_fetch_hold(cpu_fetch_hold),.speculative,
@@ -267,7 +268,7 @@ module pcp5_at_cpu #(
 `endif
         .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.flush(flush || cpu_reset),.a20m(memory_a20),.idle,.cpu_inflight(memory_inflight),.pc(fetch_pc),
         .fetch_eip,.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_head_line,.insn_ahead_line,.insn_extent,
-        .insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .insn_any,.insn_head_match,.insn_ahead_match,.insn_full,.insn_locked,.insn_held_count,
         .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,.insn_ahead_held,
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,.fetch_target_valid,.fetch_target,

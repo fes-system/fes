@@ -11,7 +11,7 @@ This is the only overview page that lists cores and ports. The
 [project map](project-map.md) link here instead of keeping their own lists.
 CI (`scripts/check_doc_links.py`) fails when a core in
 [config/core-recipes.toml](../config/core-recipes.toml) or a port in
-[config/cores.toml](../config/cores.toml) is missing from this page, or a
+[config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml) is missing from this page, or a
 port's release scope here is wrong. The rest is prose: a change that makes a
 sentence wrong updates it in the same PR.
 
@@ -58,10 +58,8 @@ The move out of fes is under way, not finished:
   [fes-nds](https://github.com/fes-system/fes-nds) started in their own
   repositories.
 - The other families are still under `sources/misteross/cores/`.
-- fes still has its own `config/cores.toml`, catalog spec and nightly
-  qualification. They are deleted here once fes-distribution's nightly has
-  proved itself ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
-  Until then the fes-distribution copy of the catalog spec is the current one.
+- The pins, catalog spec and nightly qualification live only in
+  fes-distribution ([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
 
 CPUs and other parts that several cores use live in
 `sources/misteross/cores/fes-common`, and a new general-purpose CPU starts
@@ -112,7 +110,7 @@ so it waits for the DE25-Nano to reach tier 1.
 | `fes.pc286` | 286 PC | DE10 | Held back, experimental |
 | `fes.pong` | Pong | DE10 | Held back; demo |
 | `fes.ramtest` | RAM tester | both | Held back; tool |
-| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development. You supply the player's ROMs |
+| `fes.cdi` | Philips CD-i 490 | DE25 | In no catalog; in development; built from fes-cdi. You supply the player's ROMs |
 | `fes.menu` | The kit's own menu display | both | Part of the image |
 
 Boards are the ones with a registered recipe. "Held back" means the kit lists
@@ -126,8 +124,8 @@ one.
 
 Our own ColecoVision core (`fes.coleco`, DE10-Nano only) was removed on 29
 December 2026, after the MiSTer port `mister.colecovision` had played ten games
-on the DE25-Nano. Commit `e4b6ccd3` still has its source. Its DE10 package stays
-in both catalogs until it is taken out there.
+on the DE25-Nano. Commit `e4b6ccd3` still has its source. Its DE10 package
+left both catalogs the same day.
 
 **One core per family.** The ZX81, Spectrum and C64 families are one core
 each, with the model as a setting. Nightly has them. Stable still has the older
@@ -146,7 +144,7 @@ In development, with no registered recipe and in no published catalog:
   lists the titles, and the
   [board page](https://github.com/fes-system/fes-amiga/blob/main/boards/de25nano/amiga/README.md)
   says what is untried.
-- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 Step 1.0 package that runs Virtua Fighter 3 and Sega Bass Fishing Deluxe with live audio and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43).
+- **Sega Model 3** ([fes-model3](https://github.com/fes-system/fes-model3)): a native family repository with a sealed DE25 package that runs Step 1.0 (*Virtua Fighter 3*, *Virtua Fighter 3 Team Battle*, *Sega Bass Fishing Deluxe*), Step 1.5 (*Virtua Striker 2*, *Scud Race*, *Scud Race Plus*, *Le Mans 24*, *The Lost World: Jurassic Park*), Step 2.0 (*Virtua Striker 2*, encrypted *Virtua Striker 2 '98*, encrypted *Fighting Vipers 2*, *Harley-Davidson and L.A. Riders*, encrypted *Cyber Troopers Virtual-On Oratorio Tangram*, *Ski Champ*), and Step 2.1 (encrypted *Virtua Striker 2 '99.1* / *'99*, encrypted *The Ocean Hunter*, encrypted *L.A. Machineguns*, encrypted *Emergency Call Ambulance*, encrypted *Magical Truck Adventure*) with live audio, 64 MiB VROM, and persistence. It is staged for DE25 nightly qualification, with a held-back pin in draft [fes-distribution#43](https://github.com/fes-system/fes-distribution/pull/43); DE25 FesOS parity (ADR 0018) is tracked in [#1715](https://github.com/fes-system/fes/issues/1715) / [#1667](https://github.com/fes-system/fes/issues/1667).
 - **Nintendo DS** ([fes-nds](https://github.com/fes-system/fes-nds)) targets
   DE25 first. Both guest processors run on the
   [shared ARM and Thumb RTL](../sources/misteross/cores/fes-common/rtl/arm/README.md).
@@ -176,14 +174,14 @@ read-only drive accepts a single Mode 1 ISO. CUE and CHD discs also need
 a port with the mixed-mode drive. Extract archives before scanning.
 The DE25 port has no save export.
 
-The three experimental Capcom ports share one JTFRAME revision. On DE25
-Linux the catalog lists CPS-1, CPS-1.5 and CPS-2 by default once they qualify.
-Each has its own package and uses matching JTCPS1,
-JTCPS15 or JTCPS2 MRA metadata with the user's own ROM sets. CPS-1.5 and
-CPS-2 also need the QSound data named by the MRA.
+DE25 Linux lists four experimental JTFRAME ports by default once their
+packages qualify for nightly. CPS-1, CPS-1.5, CPS-2 and Sega System 16B
+share one source revision. Each has a separate package.
 
-DE25 Linux can also load a JTS16B MRA and its matching arcade set for the
-experimental Sega System 16B port. The kit test uses Golden Axe (set 6, US).
+Use your own arcade ROM sets and the matching JTCPS1, JTCPS15, JTCPS2
+or JTS16B MRA files. CPS-1.5 and CPS-2 also need the QSound data named
+by the MRA. On System 16B the optional **Board status** setting shows
+startup progress and memory checks on the native video output.
 [FesOS System 16B loading](https://github.com/fes-system/fes/issues/1678)
 tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 
@@ -209,6 +207,7 @@ tracks the corresponding indexed MRA transfers and kit tests on FesOS.
 | `mister.jtcps1` | Capcom CPS-1 | v2 |
 | `mister.jtcps15` | Capcom CPS-1.5 | v2 |
 | `mister.jtcps2` | Capcom CPS-2 | v2 |
+| `mister.jts16b` | Sega System 16B | v2 |
 | `mister.fes-pce` | PC Engine, TurboGrafx-16, SuperGrafx and PC Engine CD | held-back |
 | `mister.template` | MiSTer's template core | held-back |
 
@@ -318,4 +317,5 @@ Do not say that:
 | Boards, toolchains and tiers | [Core support matrix](support-matrix.md) |
 | Family repositories | [Native core repositories](native-core-repos.md) |
 | Roadmap | [Forward plan](plans/forward-plan.md) |
+| DE25 App Cores (`fes.appcore.v1`) | [ADR 0020](adr/0020-de25-appcore-hybrid-execution.md) and [design](design/de25-appcore-hybrid.md) (Phases 1–4 implemented; Phase 4 adds `fes.fabric.de25-coherent-arena` 1.0) |
 | Decisions | [ADRs](adr/README.md) |

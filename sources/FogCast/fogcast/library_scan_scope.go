@@ -2,6 +2,7 @@ package fogcast
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -58,15 +59,28 @@ func (scope libraryScanScope) roots(configured []catalog.Root) []catalog.Root {
 }
 
 // changedLibraryRoots is the scan that follows a change of the configured
-// roots: the added ones, and those that moved or changed system.
+// roots: the added ones, those that moved or changed system, and the ones
+// that hold such a folder or a removed one, because a scan leaves the other
+// games folders inside a folder out.
 func changedLibraryRoots(previous, next []catalog.Root) libraryScanScope {
 	scope := libraryScanScope{settings: true}
 	for _, root := range next {
-		if !slices.Contains(previous, root) {
+		holds := func(other catalog.Root) bool {
+			return other.Path != root.Path && insideFolder(root.Path, other.Path)
+		}
+		if !slices.Contains(previous, root) ||
+			slices.ContainsFunc(previous, func(old catalog.Root) bool { return holds(old) && !slices.Contains(next, old) }) ||
+			slices.ContainsFunc(next, func(added catalog.Root) bool { return holds(added) && !slices.Contains(previous, added) }) {
 			scope.rootIDs = append(scope.rootIDs, root.ID)
 		}
 	}
 	return scope
+}
+
+// insideFolder reports whether path is folder or below it.
+func insideFolder(folder, path string) bool {
+	rel, err := filepath.Rel(folder, path)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // libraryScanQueue is what is still to be scanned. A folder the player just

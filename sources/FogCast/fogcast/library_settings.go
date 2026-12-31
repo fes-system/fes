@@ -90,6 +90,9 @@ func (s *Service) SetLibrarySettings(ctx context.Context, next LibraryConfig) er
 	if err != nil {
 		return err
 	}
+	if rootsChanged && s.gamesPlaces != nil {
+		s.gamesPlaces.rootsChanged(previousRoots, s.libraryRootsSnapshot())
+	}
 	release()
 	if rootsChanged {
 		_, err = s.scanNow(ctx, changedRoots)
@@ -185,6 +188,9 @@ func (s *Service) PatchLibrarySettings(ctx context.Context, patch LibraryConfigP
 	}
 	if err != nil {
 		return err
+	}
+	if rootsChanged && s.gamesPlaces != nil {
+		s.gamesPlaces.rootsChanged(previousRoots, s.libraryRootsSnapshot())
 	}
 	// Saved: a scan can take minutes, and the next save must not wait for it.
 	release()

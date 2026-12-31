@@ -12,7 +12,6 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from zipfile import ZipFile
 
 from boards.de25nano.dreamcast import build
 from boards.de25nano.display import build as display
@@ -85,30 +84,24 @@ class DreamcastLeanTelemetryTests(unittest.TestCase):
                         {"gapc_diagnostic": True}, {"gdrom_copy_publish_storage": True},
                         {"aica_live_trace_ram": True}):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, "lean telemetry requires"):
-                build.prepare(Path("unused"), Path("unused.zip"), **(wet | options))
+                build.prepare(Path("unused"), **(wet | options))
         with self.assertRaisesRegex(ValueError, "lean telemetry requires the fixed wet WIP profile"):
             managed.prepare(None, Path("unused"), None, "1" * 40, 1, lean_telemetry=True)
 
     def test_board_staging_differs_only_by_the_macro_and_its_record(self):
         # Vendor pin, EMIF and audio steps are stand-ins, as in the wet profile test.
-        hps = SimpleNamespace(digest=lambda _: "test-archive", lock=lambda: {"archive": {"sha256": "test-archive"}})
-        ramtest = SimpleNamespace(VENDOR_PREFIX="test/", VENDOR_FILES=(), emif_b_ip=lambda _: "test-emif.ip")
-        tools = {"de25_ramtest_tools": ramtest, "de25_hps_tools": hps, "de25_display_tools": display}
+        hps = SimpleNamespace()
+        tools = {"de25_hps_tools": hps, "de25_display_tools": display}
 
         def board_top(directory, *_args, **_kwargs):
             (directory / (build.PROJECT + ".sv")).write_text("// Synthetic board boundary\n")
-            (directory / "axil_driver_calibration.sv").write_text("// Synthetic calibration boundary\n")
             return {}, {}, {}
 
         def audio_stage(directory, *_args):
-            for name in ("av_pll.ip", *build.audio.RTL):
+            for name in build.audio.RTL:
                 (directory / name).write_text("// Synthetic audio boundary\n")
 
         with tempfile.TemporaryDirectory() as temp:
-            archive = Path(temp, "synthetic.zip")
-            with ZipFile(archive, "w") as vendor:
-                for member in ("golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip"):
-                    vendor.writestr("test/" + member, "")
             staged = {}
             with patch.object(build, "load", side_effect=lambda _, tool: tools[tool]), \
                     patch.object(build, "board_top", side_effect=board_top), \
@@ -116,7 +109,7 @@ class DreamcastLeanTelemetryTests(unittest.TestCase):
                 for name in ("sealed", "lean"):
                     project = Path(temp, name)
                     project.mkdir()
-                    build.prepare(project, archive, managed=True, board_gdrom=True, live_video=True,
+                    build.prepare(project, managed=True, board_gdrom=True, live_video=True,
                                   native_aica=True, aica_sdram=True, hps_boot=True, aica_audio=True,
                                   aica_wet_dsp=True, aica_wave_service=True, wet_audio_ref=True,
                                   lean_telemetry=name == "lean")
@@ -210,6 +203,7 @@ class DreamcastLeanTelemetryTests(unittest.TestCase):
                         (managed, "build_record", b'{"parameters": {}, "source_inputs": {}}'),
                         (managed, "build_identity", "identity"),
                         (managed, "prepare", (scanout, selected, None, hps, None, local)),
+                        (managed.dreamcast, "make_ip", None),
                         (managed, "verify_wet_wip_inputs", None), (managed, "verify_mmu_cam_inputs", None),
                         (managed, "verify_icache_validity_inputs", None),
                         (managed, "verify_gdrom_copy_publish_inputs", {}),

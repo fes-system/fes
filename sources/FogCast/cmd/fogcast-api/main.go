@@ -635,6 +635,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	closers = append(closers, runCloser{label: "service cleanup", close: fogcastService.Close})
 	watchCtx, watchCancel := context.WithCancel(ctx)
 	watchDone := make(chan struct{})
+	if places, ok := fogcastService.(interface{ StartGamesPlaces(context.Context) }); ok {
+		places.StartGamesPlaces(watchCtx)
+	}
 	go func() {
 		defer close(watchDone)
 		if *kitMode {
@@ -721,6 +724,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		// screen, over loopback.
 		mux.Handle("GET /api/v1/content-page", page.LoopbackHandler())
 		mux.Handle("PUT /api/v1/content-page", page.LoopbackHandler())
+		// Settings › Firmware lists and adds BIOS files here.
+		mux.Handle("GET /api/v1/library/bios", page.BIOSHandler())
+		mux.Handle("PUT /api/v1/library/bios", page.BIOSHandler())
 		// Tenfoot's catalog manager installs starter games here, after it
 		// has checked them against the signed index.
 		mux.Handle("PUT /api/v1/library/starter-games/{id}", page.StarterGameHandler())

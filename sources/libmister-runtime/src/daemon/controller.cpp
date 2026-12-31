@@ -149,21 +149,9 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		EmitFifoConsume("load_core", result.ok());
 		break;
 	case Operation::load_composed_core:
-	case Operation::load_parts_core:
 		result = runtime_.LoadComposedCore(request.package_path, request.package_id,
 			request.composition_request);
-		EmitFifoConsume(request.operation == Operation::load_parts_core ?
-			"load_parts_core" : "load_composed_core", result.ok());
-		break;
-	case Operation::inspect_parts_core:
-		result = runtime_.InspectPartsCore(request.package_path, request.package_id,
-			request.composition_request, &inspection);
-		if (result.ok()) inspected = &inspection;
-		break;
-	case Operation::load_parts_library_core:
-		result = runtime_.LoadLibraryPartsCore(request.package_path, request.package_id,
-			request.data_root, request.composition_request);
-		EmitFifoConsume("load_parts_library_core", result.ok());
+		EmitFifoConsume("load_composed_core", result.ok());
 		break;
 	case Operation::load_rom_core:
 		result = !request.firmware_path.empty() ?

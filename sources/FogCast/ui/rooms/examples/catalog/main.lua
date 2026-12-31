@@ -196,11 +196,19 @@ process_ready_queue = function()
   catalog.detect_folders(job.source_id or "", job.target_id, function(folders, det_err)
     detecting_folders = false
     if det_err == nil and type(folders) == "table" then
-      local candidates = {}
+      -- Games FES found before this core was installed are in the library
+      -- already: say so. Only a folder that is not needs asking about.
+      local candidates, there, from = {}, 0, nil
       for _, f in ipairs(folders) do
-        if not f.already_added and (f.game_count or 0) > 0 then
+        if f.already_added then
+          there = there + (f.game_count or 0)
+          from = from or f.label or f.path
+        elseif (f.game_count or 0) > 0 then
           candidates[#candidates + 1] = f
         end
+      end
+      if there > 0 then
+        status_msg = string.format("%s installed. Your games for it are in the library: %s (%d %s)", job.label, from, there, there == 1 and "file" or "files")
       end
       if #candidates > 0 and onboarding == nil then
         onboarding = {

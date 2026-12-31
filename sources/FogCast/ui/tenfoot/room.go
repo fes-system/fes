@@ -229,9 +229,6 @@ func (a *App) resolveHomeRoomLocked(id string) (rooms.Pack, string, bool) {
 		return rooms.Pack{}, "invalid id", false
 	}
 	if !userFacingRoom(id) {
-		if id == colecoArcadeRoomID {
-			return rooms.Pack{}, "internal browser", false
-		}
 		return rooms.Pack{}, "internal setup", false
 	}
 	if a.roomsIndex == nil {
@@ -312,7 +309,7 @@ func (a *App) closeRoomLocked() {
 	id := a.room.ID()
 	a.room.Close()
 	a.room = nil
-	a.roomWaitAck = false
+	a.clearRoomPressLocked()
 	a.roomErr = ""
 	a.roomFrame = rooms.Frame{}
 	a.closeRoomOverlaysLocked()
@@ -405,12 +402,6 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 		return RoomSnapshot{Open: true, ID: a.room.ID(), Title: a.room.Title(), Starting: true, Width: w, Height: h}
 	}
 	notice := a.roomSessionNotice
-	if a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID {
-		switch strings.TrimSpace(a.status) {
-		case colecoCartridgeSessionStatus:
-			notice = strings.TrimSpace(a.status)
-		}
-	}
 	snap := RoomSnapshot{
 		Open:          true,
 		ID:            a.room.ID(),
@@ -434,7 +425,8 @@ func (a *App) roomSnapshotLocked(withImages bool) RoomSnapshot {
 	snap.NoPanel = a.room.NoPanel()
 	snap.ErrHome = a.failedRootHomeLocked()
 	snap.HomeRetry = a.homeRetryPendingLocked()
-	snap.WaitAck = a.roomWaitAck && snap.Destination.Confirm() == rooms.ConfirmWait
+	snap.WaitAck = a.roomHeld.room == a.room
+	snap.Answer = a.roomAnswerTextLocked()
 	if withImages {
 		snap.Images = a.room.Images()
 	}

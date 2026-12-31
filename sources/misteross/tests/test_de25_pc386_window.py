@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from boards.de25nano.pc386.derive import retarget_window_guard
+from boards.de25nano.machine.window_guard import retarget_window_guard
 
 ROOT = Path(__file__).resolve().parents[1]
 PC386 = ROOT / 'boards/de25nano/pc386'
@@ -58,18 +58,18 @@ class De25Pc386WindowBenchTests(unittest.TestCase):
 
     def test_arbiter(self):
         # Write gaps, guard-style cuts, 4 KiB crossings: three seeds.
-        self.run_bench('fes_de25_window_arbiter', 'fes_de25_window_arbiter.v', 'window_arbiter_tb.cpp',
+        self.run_bench('fes_de25_window_arbiter', SHARED_RTL / 'fes_de25_window_arbiter.v', SHARED_RTL / 'window_arbiter_tb.cpp',
                        seeds=('1', '2', '3'))
 
     def test_holds_cut_bursts_through_the_guards(self):
-        self.run_bench('window_hold_tb', 'window_hold_tb.v', 'window_hold_tb.cpp',
-                       (PC386 / 'fes_de25_hps_window.v', PC386 / 'fes_de25_window_arbiter.v'),
+        self.run_bench('window_hold_tb', SHARED_RTL / 'window_hold_tb.v', SHARED_RTL / 'window_hold_tb.cpp',
+                       (SHARED_RTL / 'fes_de25_hps_window.v', SHARED_RTL / 'fes_de25_window_arbiter.v'),
                        seeds=('1', '2', '3'), guard=True)
 
     def test_hps_reset_holds_pc386_until_a_fresh_grant_reaches_a_held_machine(self):
         self.run_bench('pc386_reset_hold_tb', 'fes_de25_pc386_standard.v',
                        'sim/pc386_reset_hold_tb.cpp',
-                       (PC386 / 'fes_de25_hps_window.v', PC386 / 'sim/pc386_reset_hold_tb.v'), guard=True)
+                       (SHARED_RTL / 'fes_de25_hps_window.v', PC386 / 'sim/pc386_reset_hold_tb.v'), guard=True)
         wrapper = (PC386 / 'fes_de25_pc386_standard.v').read_text()
         self.assertIn('.p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset)', wrapper)
         for port in range(3):
@@ -79,7 +79,7 @@ class De25Pc386WindowBenchTests(unittest.TestCase):
         self.assertIn('.machine_held(window_hold)', wrapper)
 
     def test_fault_record_keeps_the_first_fault(self):
-        self.run_bench('fes_de25_hps_window', 'fes_de25_hps_window.v', 'window_fault_tb.cpp',
+        self.run_bench('fes_de25_hps_window', SHARED_RTL / 'fes_de25_hps_window.v', SHARED_RTL / 'window_fault_tb.cpp',
                        guard=True)
 
 

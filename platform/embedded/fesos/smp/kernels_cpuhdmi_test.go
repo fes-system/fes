@@ -440,3 +440,68 @@ func TestPoolScaleCpuHdmiBands(t *testing.T) {
 		})
 	}
 }
+
+func TestCpuHdmiCompositeFullFrame(t *testing.T) {
+	var cf CpuHdmiCompositeFullFrameArgs
+	if unsafe.Offsetof(cf.Src) != 0x00 || unsafe.Offsetof(cf.Overlay) != 0x08 ||
+		unsafe.Offsetof(cf.Dst) != 0x10 || unsafe.Offsetof(cf.SrcStrideWords) != 0x18 ||
+		unsafe.Offsetof(cf.OverlayStrideWords) != 0x20 || unsafe.Offsetof(cf.DstStrideWords) != 0x28 ||
+		unsafe.Offsetof(cf.RowMask) != 0x30 || unsafe.Offsetof(cf.Flags) != 0x38 ||
+		unsafe.Offsetof(cf.Height) != 0x40 || unsafe.Sizeof(cf) != 0x48 {
+		t.Fatalf("CpuHdmiCompositeFullFrameArgs layout mismatch (size=%#x)", unsafe.Sizeof(cf))
+	}
+
+	const h = 4
+	srcFull := make([]uint32, CpuHdmiOutWidth*h)
+	ov := make([]uint32, CpuHdmiOutWidth*h)
+	dst := make([]uint32, CpuHdmiOutWidth*h)
+	var rowMask [CpuHdmiOutHeight]uint8
+	for y := 0; y < h; y++ {
+		for x := 0; x < CpuHdmiOutWidth; x++ {
+			srcFull[y*CpuHdmiOutWidth+x] = 0x00102030
+		}
+	}
+	// Overlay: solid opaque blue on left pillarbox row 0, 50% red in center row 1, transparent row 2.
+	ov[0] = 0xFF0000FF
+	ov[1*CpuHdmiOutWidth+CpuHdmiPictureLeft+5] = 0x80FF0000
+	rowMask[1] = 1
+
+	args := CpuHdmiCompositeFullFrameArgs{
+		Src:                pinSlice(t, srcFull),
+		Overlay:            pinSlice(t, ov),
+		Dst:                pinSlice(t, dst),
+		SrcStrideWords:     CpuHdmiOutWidth,
+		OverlayStrideWords: CpuHdmiOutWidth,
+		DstStrideWords:     CpuHdmiOutWidth,
+		RowMask:            pinSlice(t, rowMask[:]),
+		Flags:              CpuHdmiFullFrameLeftNonEmpty | CpuHdmiFullFrameRightNonEmpty,
+		Height:             h,
+	}
+	if rows := ExecuteCpuHdmiCompositeFullFrameScalar(&args); rows != h {
+		t.Fatalf("rows=%d, want %d", rows, h)
+	}
+	if dst[0] != 0xFF0000FF {
+		t.Fatalf("left overlay pixel=%#x, want 0xff0000ff", dst[0])
+	}
+	if got := dst[1*CpuHdmiOutWidth+CpuHdmiPictureLeft+5]; got != compositeOverlayPixelScalar(0x00102030, 0x80FF0000) {
+		t.Fatalf("center blended pixel=%#x", got)
+	}
+	if got := dst[2*CpuHdmiOutWidth+CpuHdmiPictureLeft+5]; got != 0xFF102030 {
+		t.Fatalf("unmodified center pixel=%#x, want 0xff102030", got)
+	}
+	// Cropped 960 mode clears pillarboxes where overlay is empty and copies overlay where non-empty.
+	srcCrop := make([]uint32, CpuHdmiPictureWidth*h)
+	for i := range srcCrop {
+		srcCrop[i] = 0x00405060
+	}
+	args.Src = pinSlice(t, srcCrop)
+	args.SrcStrideWords = CpuHdmiPictureWidth
+	args.Flags = CpuHdmiFullFrameLeftNonEmpty | CpuHdmiFullFrameCropped960
+	ExecuteCpuHdmiCompositeFullFrameScalar(&args)
+	if dst[0] != 0xFF0000FF || dst[CpuHdmiPictureLeft+CpuHdmiPictureWidth] != 0xFF000000 {
+		t.Fatalf("cropped pillarboxes wrong: left=%#x right=%#x", dst[0], dst[CpuHdmiPictureLeft+CpuHdmiPictureWidth])
+	}
+	if dst[CpuHdmiPictureLeft] != 0xFF405060 {
+		t.Fatalf("cropped center=%#x, want 0xff405060", dst[CpuHdmiPictureLeft])
+	}
+}
