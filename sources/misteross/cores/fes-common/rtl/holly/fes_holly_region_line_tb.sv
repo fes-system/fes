@@ -9,7 +9,10 @@ module fes_holly_region_line_tb;
     logic hit, known;
     logic [31:0] data;
     initial forever #5 clk = !clk;
-    fes_holly_region_line dut(.*);
+    wire walk_hit, walk_known;
+    fes_holly_region_line dut(.walk_line(read_address[22:4]), .*);
+    always @(posedge clk)
+        assert ({walk_hit, walk_known} == {hit, known});
 
     task automatic step;
         @(negedge clk);

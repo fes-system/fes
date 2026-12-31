@@ -37,7 +37,12 @@ module fes_holly_opaque_tb;
     logic [27:0] unused_tag_data;
     wire unused_shadow_ready, unused_caption_fire, unused_caption_ready, unused_caption_busy;
     wire [4:0] unused_caption_x, unused_caption_y;
+    wire unused_p_fire;
     fes_holly_opaque dut (
+        .p_prime('0), .p_commit('0), .p_offer('0), .p_cancel('0),
+        .p_feed('0), .p_posted('0), .p_cull('0), .p_omit('0),
+        .p_equal('0), .p_always('0), .p_tag('0), .p_x('0),
+        .p_y('0), .p_local_x('0), .p_local_y('0), .p_fire(unused_p_fire),
         .argb1555(1'b0), .fb_alpha_threshold('0),
         .omitted_rows(2'b00),
         .depth_narrow(!(|{tri_depth[0][31:18],tri_depth[1][31:18],tri_depth[2][31:18]})),

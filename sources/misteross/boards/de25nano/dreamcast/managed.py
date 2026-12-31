@@ -971,10 +971,10 @@ def gapc_native_qsf(staged, actual, *, previous=None, cpu_hdmi=False, playable=F
             raise ValueError("native GAPC QSF normalization regressed")
 
 
-BURST_STAGED_QSF = "ad2eeafc9210f2bfbefdc71a3f8ed6f61deac454fbae5cc2f0c743757cf76dcd"
-BURST_FITTED_QSF = "1c82bfb543c023b243836e5f5322933e90d68ae57fb1b75af90ada7ec51977dc"
-PLAYABLE_STAGED_QSF = "5639066b5515e09086febd1f82a19924a6ad02dd40aa1457c6d133420e2ef722"
-PLAYABLE_FITTED_QSF = "e9b0fc0ad5df2cb5dcbae970447342f19378677c478880b9ad4fbbb9b450de1d"
+BURST_STAGED_QSF = "afbff4140377d38f347437e55c435b44280a642308e1272b97709ec3ddbe06c3"
+BURST_FITTED_QSF = "f00006af905d98b60aafd816f144caf64a3dbb100dd6c55d47d2c9018ed6c7cd"
+PLAYABLE_STAGED_QSF = "a9f1b864960bf05222a85fc23cd19a7676f915c58afa62973f8cccd3e98e9ac5"
+PLAYABLE_FITTED_QSF = "9768701d07c7484bd85317eb98ac50310f17631ec6f9a6d0920eecf05a4d319c"
 
 
 def burst_assignments(playable):
@@ -1107,7 +1107,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         top = integrate_gdrom(scanout, hps, project, top, media, **({"cpu_hdmi": True} if cpu_hdmi else {}))
     video = {}
     if cpu_hdmi:
-        top = cpu_capture.integrate(dreamcast, scanout, hps, project, top)
+        top = cpu_capture.integrate(dreamcast, scanout, hps, project, top, playable=playable)
         video = {name: name for name in cpu_capture.sidecar_ports()}
     elif live_video:
         video = {
@@ -1730,6 +1730,8 @@ def build(args, scanout, archive, output):
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps, **({"cpu_hdmi": True} if cpu_hdmi else {}))
             if cpu_hdmi:
+                if signoff.PLAYABLE_KEY in fields["parameters"]:
+                    cpu_capture.verify_playable_scanout(local.parent)
                 proof = cpu_capture.verify_generated(dreamcast, scanout, hps, local.parent)
                 (output / "cpu-hdmi-window.json").write_text(json.dumps(proof, indent=2, sort_keys=True) + "\n")
             if aica_live_trace_ram and verify_aica_live_trace_inputs(

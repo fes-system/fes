@@ -152,7 +152,7 @@ module fes_dreamcast_aica_wave_service (
       .posts(store_posts),.drains(store_drains),.forwards(store_forwards),.barriers(store_barriers),
       .occupancy(store_occupancy),.max_occupancy(store_max)
     );
-    fes_dreamcast_wave_service_bridge bridge(
+    fes_dreamcast_wave_service_bridge #(.INTEGRATED_SNOOPS(1)) bridge(
         .group_accept,.group_retire,.group_accept_line,.group_retire_line,
         .clk,.reset(transport_fab),.sdram_clk,.sdram_reset(transport_sd),
          .valid(loader_offer || store_valid),

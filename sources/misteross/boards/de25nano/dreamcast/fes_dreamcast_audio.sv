@@ -4,6 +4,8 @@ module fes_dreamcast_audio (
     input wire clk, pcm_reset, pcm_valid,
     input wire signed [15:0] pcm_left, pcm_right,
     output wire HDMI_MCLK, HDMI_SCLK, HDMI_LRCLK, HDMI_I2S,
+    output wire monitor_tick,
+    output wire [31:0] monitor_pcm,
     output wire rate_underflow, rate_overflow
 );
     wire locked, source_take, rate_ready;
@@ -49,6 +51,10 @@ module fes_dreamcast_audio (
     (* preserve_for_debug, preserve, dont_merge, dont_replicate *) reg [31:0] held_sample = 0;
     // This is the exact existing capture enable, not a second CDC.
     assign source_take = request_sync != acknowledge;
+    // The same fabric-clock transfer that supplies the HDMI holding register.
+    // PCM2 stores the left sample in the low halfword.
+    assign monitor_tick = source_take;
+    assign monitor_pcm = {right_sample, left_sample};
     always @(posedge clk) begin
         request_meta <= request;
         request_sync <= request_meta;

@@ -2671,7 +2671,8 @@ and game last chosen for the model. A row's second line is worked out
 when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
 returns to the model and game last browsed and otherwise starts on the first
-title. Opened on a title, it reads the title's detail for its model and
+title. A tile for one model (`destination.set{model = true}`, seen by the view as
+`room.initial_model`) opens on that model, whichever was browsed last. Opened on a title, it reads the title's detail for its model and
 looks for it through its letter's windows, from the letter's first, until it
 is found or the letter ends. Each edition of
 a title is its own row and Confirm on a row launches that exact entry, or
@@ -7491,6 +7492,11 @@ scan counts once), and when a scanned game is removed; a scan that finds the
 library as it was leaves it. Home reads it through `library.scan_status` every
 3 s while it is open and rereads its lists when it moves, so games uploaded from
 the games page appear without leaving Home.
+
+A host with a very large library can answer Home's reads too late. A shelf or
+Continue read that fails for the moment (a timeout, a busy host) is asked again
+after 2, 5, 10 and then every 30 s. A reread that fails leaves the games already
+shown, with the selected one still selected.
 
 The scan status has `listing` and `listing_files` while a games place is listed for
 the first time. Folders may still turn up there, so Home and the system view say

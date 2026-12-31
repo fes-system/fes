@@ -4,7 +4,9 @@
 // Both clocks are timed from CLOCK0_50. The request travels as held data.
 // The response crosses in RAM, with the synchronized reply level authorizing
 // the Holly read.
-module fes_dreamcast_wave_service_bridge (
+module fes_dreamcast_wave_service_bridge #(
+    parameter bit INTEGRATED_SNOOPS = 0
+) (
     input  logic clk, reset, sdram_clk, sdram_reset,
     input logic group_accept,group_retire,
     input logic [16:0] group_accept_line,group_retire_line,
@@ -75,34 +77,50 @@ module fes_dreamcast_wave_service_bridge (
     // on either edge must win over the refill.
     wire refill = read_reply && !saved_no_fill;
 
-    // Decode the valid-bit updates in fixed rows. Reads still sample the
-    // old bitmap at the request edge. Invalidation wins over any fill on
-    // the same edge, and the two group addresses remain independent.
-    localparam int VALID_COL_BITS = 4;
-    localparam int VALID_ROW_BITS = CACHE_BITS - VALID_COL_BITS;
-    localparam int VALID_COLS = 1 << VALID_COL_BITS;
-    localparam int VALID_ROWS = 1 << VALID_ROW_BITS;
+    // The local port serves one of demand-fill in IDLE, store
+    // invalidation in LOOKUP or refill in WAIT_REPLY. At the same
+    // edge, the independent group invalidations retain priority.
     wire remove_cached_store = host_state == LOOKUP && saved_write && hit;
-    wire [CACHE_BITS-1:0] demand_index = demand_fill_word[4+:CACHE_BITS];
-    wire [CACHE_BITS-1:0] accept_index = group_accept_line[CACHE_BITS-1:0];
-    wire [CACHE_BITS-1:0] retire_index = group_retire_line[CACHE_BITS-1:0];
-    for (genvar row = 0; row < VALID_ROWS; row++) begin : gen_vrow
-        wire local_hi = index[CACHE_BITS-1:VALID_COL_BITS] == VALID_ROW_BITS'(row);
-        wire demand_hi = demand_index[CACHE_BITS-1:VALID_COL_BITS] == VALID_ROW_BITS'(row) && demand_fill;
-        wire accept_hi = accept_index[CACHE_BITS-1:VALID_COL_BITS] == VALID_ROW_BITS'(row) && group_accept;
-        wire retire_hi = retire_index[CACHE_BITS-1:VALID_COL_BITS] == VALID_ROW_BITS'(row) && group_retire;
-        for (genvar col = 0; col < VALID_COLS; col++) begin : gen_vcol
-            localparam POS = row * VALID_COLS + col;
-            wire local_hit = local_hi && index[VALID_COL_BITS-1:0] == VALID_COL_BITS'(col);
-            wire make_valid = (local_hit && refill) ||
-                              (demand_hi && demand_index[VALID_COL_BITS-1:0] == VALID_COL_BITS'(col));
-            wire make_invalid = (local_hit && remove_cached_store) ||
-                                (accept_hi && accept_index[VALID_COL_BITS-1:0] == VALID_COL_BITS'(col)) ||
-                                (retire_hi && retire_index[VALID_COL_BITS-1:0] == VALID_COL_BITS'(col));
-            always_ff @(posedge clk) begin
-                if (reset || make_invalid) valid_lines[POS] <= 0;
-                else if (make_valid) valid_lines[POS] <= 1;
-            end
+    wire [CACHE_BITS-1:0] update_pos = demand_fill ?
+                                      demand_fill_word[4+:CACHE_BITS] : index;
+    wire [CACHE_BITS-1:0] accept_pos = group_accept_line[CACHE_BITS-1:0];
+    wire [CACHE_BITS-1:0] retire_pos = group_retire_line[CACHE_BITS-1:0];
+    wire edit = demand_fill || refill || remove_cached_store;
+    wire [7:0] edit_rows = {7'b0, edit} << update_pos[6:4];
+    wire [15:0] edit_cols = 16'd1 << update_pos[3:0];
+
+    // In the integrated combiner both events may concern different
+    // halves of one aligned unit. Standalone callers can name unrelated
+    // lines, so decode their rows independently.
+    wire [7:0] group_rows;
+    wire [15:0] group_cols;
+    wire [7:0] retire_rows;
+    wire [15:0] retire_cols;
+    if (INTEGRATED_SNOOPS) begin : combined
+        wire [2:0] group_hi = group_accept ? accept_pos[6:4] : retire_pos[6:4];
+        assign group_rows = 8'd1 << group_hi;
+        assign group_cols = ({15'b0, group_accept} << accept_pos[3:0]) |
+                            ({15'b0, group_retire} << retire_pos[3:0]);
+        assign retire_rows = 0;
+        assign retire_cols = 0;
+`ifndef SYNTHESIS
+        always_ff @(posedge clk)
+            if (!reset && group_accept && group_retire)
+                assert (group_accept_line[16:1] == group_retire_line[16:1]);
+`endif
+    end else begin : independent
+        assign group_rows = {7'b0, group_accept} << accept_pos[6:4];
+        assign group_cols = 16'd1 << accept_pos[3:0];
+        assign retire_rows = {7'b0, group_retire} << retire_pos[6:4];
+        assign retire_cols = 16'd1 << retire_pos[3:0];
+    end
+    for (genvar n = 0; n < 128; n++) begin : gen_vrow
+        wire update = edit_rows[n/16] && edit_cols[n%16];
+        wire clear = (group_rows[n/16] && group_cols[n%16]) ||
+                     (retire_rows[n/16] && retire_cols[n%16]);
+        always_ff @(posedge clk) begin
+            if (reset) valid_lines[n] <= 0;
+            else valid_lines[n] <= !clear && (update ? !remove_cached_store : valid_lines[n]);
         end
     end
 

@@ -359,12 +359,53 @@ func TestSettingsFirmwareDropsRemovedCores(t *testing.T) {
 		want  string
 	}{
 		{"one left", &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware", FirmwareSize: 20480}}}, "Commodore 64"},
-		{"none left", &fakeLocalCores{}, ""},
+		{"none left", &fakeLocalCores{}, "Firmware files"},
 		{"not readable", &fakeLocalCores{listErr: errors.New("offline")}, "Commodore 64, ZX81, N64"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := rows(tc.cores)(); got != tc.want {
 				t.Fatalf("rows %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A new card has no core installed. The page still opens, says that nothing
+// needs a file, and leaves with Back.
+func TestSettingsFirmwarePageWithNoCores(t *testing.T) {
+	const none = "No systems need firmware files"
+	for _, tc := range []struct {
+		name string
+		app  func() *App
+	}{
+		{"host", func() *App {
+			host := &biosHost{}
+			app := biosApp(t, host)
+			host.files = nil
+			return app
+		}},
+		{"FesOS", func() *App {
+			app := newTestApp(nil, 1280, 720)
+			app.nativeLocalOnly = true
+			return app
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := tc.app()
+			app.coreInfo = coreinfo.FromRecords(nil)
+			app.localCores = &fakeLocalCores{}
+			openFirmwareSection(t, app)
+			waitSnapshot(t, app, func(s Snapshot) bool { return len(s.Settings.Rows) == 1 && s.Settings.Rows[0].Value == none })
+			now := time.Now()
+			app.HandleCommand(CmdDown, now)
+			app.HandleCommand(CmdSelect, now)
+			s := app.Snapshot()
+			if _, drawn := settingsControlPanelLayout(s); !drawn || s.Settings.Section != settingsSectionFirmware || s.FirmwareCard.Open {
+				t.Fatalf("drawn %v, section %q, card %v", drawn, s.Settings.Section, s.FirmwareCard.Open)
+			}
+			app.HandleCommand(CmdBack, now)
+			if s := app.Snapshot(); !s.Settings.Open || s.Settings.Section != settingsSectionList {
+				t.Fatalf("Back must return to Settings, got %q", s.Settings.Section)
 			}
 		})
 	}

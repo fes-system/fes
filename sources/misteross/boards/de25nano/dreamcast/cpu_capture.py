@@ -87,12 +87,14 @@ def sidecar_ports():
 
 def capture_rtl(instance):
     view = {"clk": "clk", "reset_n": "fabric_reset_n",
+            "monitor_tick": "monitor_tick", "monitor_pcm": "monitor_pcm",
             "frame_start": "field_start || capture_retry",
             "fb_enable": "pvr_fb_read_control[0] && !capture_suppress", "scanout_239_enable": "scanout_239_enable",
             "fb_depth": "pvr_fb_read_control[3:2]", "fb_size": "pvr_fb_read_size[29:0]",
             "fb_address": "pvr_fb_read_address", "field_number": "pvr_field_number",
             "scanout_latch": "scanout_latch",
             "capture_busy": "capture_busy", "capture_drop": "", "capture_fault": "capture_write_error",
+            "video_fault": "video_copy_fault",
             "memory_read": "video_read", "memory_address": "video_address",
             "memory_beats_after_first": "video_beats_after_first", "memory_ready": "video_ready",
             "memory_fault": "video_fault", "memory_pixels": "video_pixels", "win_read": ""}
@@ -125,7 +127,193 @@ def _port_tcl(interface, prefix, ports):
                    for name, (direction, width) in ports.items())
 
 
-def integrate(dc, scanout, hps, project, top):
+PLAYABLE_SCANOUT_SHA256 = "536041d53d90eb2a7eae097faac69a9989410afb088c2728c8a7b772fd8c15ae"
+
+
+def verify_playable_scanout(project):
+    rtl = project / "fes_mailbox" / "fes_de25_min_scanout.v"
+    if hashlib.sha256(rtl.read_bytes()).hexdigest() != PLAYABLE_SCANOUT_SHA256:
+        raise ValueError("Unexpected playable Dreamcast scanout RTL")
+
+
+def compact_scanout(scanout, text):
+    """Share submit writes, validate the fixed grant and qualify the snapshot payload."""
+    if hashlib.sha256(text.encode()).hexdigest() != "fdf4fb6ff0914e6f2d8039e32c936111b51b7c9099cb4b0151e3f8ef9e620222":
+        raise ValueError("Unexpected shared Dreamcast scanout template")
+    text = scanout.replace_once(text,
+        """
+    reg [31:0] frozen [0:12];
+""",
+        """
+    reg [31:0] frozen [0:12];
+    // Snapshot while unconfigured must read zero even after the next grant.
+    // Keep the marker explicit so untouched power-up contents stay observable.
+    reg snapshot_unconfigured = 1'b0;
+""")
+    text = scanout.replace_once(text,
+        """
+    wire [32:0] staged_end = {1'b0, staged[0]} + {1'b0, staged[2]};
+""",
+        """
+    localparam [32:0] GRANT_END_LIMIT = 33'h100000000 - {1'b0, `FES_DE25_SCANOUT_ALLOCATION_BYTES};
+""")
+    text = scanout.replace_once(text,
+        """
+        (staged[2] == `FES_DE25_SCANOUT_ALLOCATION_BYTES) && (staged_end <= 33'h100000000) &&
+""",
+        """
+        (staged[2] == `FES_DE25_SCANOUT_ALLOCATION_BYTES) && ({1'b0, staged[0]} <= GRANT_END_LIMIT) &&
+""")
+    text = scanout.replace_once(text,
+        """
+    wire [15:0] diag_resp_next = (outstanding != 9'd0 && !avm_readdatavalid) ?
+""",
+        """
+    wire diag_resp_waiting = (outstanding != 9'd0) && !avm_readdatavalid;
+    wire diag_cmd_waiting = avm_read && avm_waitrequest;
+    wire [15:0] diag_resp_next = diag_resp_waiting ?
+""")
+    text = scanout.replace_once(text,
+        """
+    wire [15:0] diag_cmd_next = (avm_read && avm_waitrequest) ?
+""",
+        """
+    wire [15:0] diag_cmd_next = diag_cmd_waiting ?
+""")
+    text = scanout.replace_once(text,
+        """
+    wire [15:0] diag_resp_eff_max = (diag_resp_next > diag_resp_max) ? diag_resp_next : diag_resp_max;
+    wire [15:0] diag_cmd_eff_max  = (diag_cmd_next > diag_cmd_max) ? diag_cmd_next : diag_cmd_max;
+""",
+        """
+    // Compare the old count in parallel with the saturating increment.
+    wire [15:0] diag_resp_eff_max = diag_resp_waiting && (diag_resp_gap >= diag_resp_max) ?
+        diag_resp_next : diag_resp_max;
+    wire [15:0] diag_cmd_eff_max = diag_cmd_waiting && (diag_cmd_age >= diag_cmd_max) ?
+        diag_cmd_next : diag_cmd_max;
+""")
+    text = scanout.replace_once(text,
+        """
+    wire        will_enable = video_enable || submit_accepted_now;
+
+""",
+        """
+    wire        will_enable = video_enable || submit_accepted_now;
+
+    wire [31:0] stage_wdata = legal_clear ? 32'd0 : writedata;
+""")
+    text = scanout.replace_once(text,
+        """
+            snapshot_serial <= 32'd0;
+""",
+        """
+            snapshot_serial <= 32'd0;
+            snapshot_unconfigured <= 1'b0;
+""")
+    text = scanout.replace_once(text,
+        """
+                    `FES_DE25_SCANOUT_SNAPSHOT_GENERATION_LO_OFFSET:readdata <= frozen[1];
+                    `FES_DE25_SCANOUT_SNAPSHOT_GENERATION_HI_OFFSET:readdata <= frozen[2];
+                    `FES_DE25_SCANOUT_SNAPSHOT_ACCEPTED_SEQUENCE_OFFSET: readdata <= frozen[3];
+""",
+        """
+                    `FES_DE25_SCANOUT_SNAPSHOT_GENERATION_LO_OFFSET:readdata <= !snapshot_unconfigured ? frozen[1] : 32'd0;
+                    `FES_DE25_SCANOUT_SNAPSHOT_GENERATION_HI_OFFSET:readdata <= !snapshot_unconfigured ? frozen[2] : 32'd0;
+                    `FES_DE25_SCANOUT_SNAPSHOT_ACCEPTED_SEQUENCE_OFFSET: readdata <= !snapshot_unconfigured ? frozen[3] : 32'd0;
+""")
+    text = scanout.replace_once(text,
+        """
+                    `FES_DE25_SCANOUT_SNAPSHOT_CURRENT_SEQUENCE_OFFSET: readdata <= frozen[5];
+""",
+        """
+                    `FES_DE25_SCANOUT_SNAPSHOT_CURRENT_SEQUENCE_OFFSET: readdata <= !snapshot_unconfigured ? frozen[5] : 32'd0;
+""")
+    text = scanout.replace_once(text,
+        """
+                    `FES_DE25_SCANOUT_SNAPSHOT_UNDERFLOWS_OFFSET:   readdata <= frozen[8];
+""",
+        """
+                    `FES_DE25_SCANOUT_SNAPSHOT_UNDERFLOWS_OFFSET:   readdata <= !snapshot_unconfigured ? frozen[8] : 32'd0;
+""")
+    text = scanout.replace_once(text,
+        """
+                    `FES_DE25_SCANOUT_SNAPSHOT_GRANT_LO_OFFSET:     readdata <= frozen[10];
+""",
+        """
+                    `FES_DE25_SCANOUT_SNAPSHOT_GRANT_LO_OFFSET:     readdata <= !snapshot_unconfigured ? frozen[10] : 32'd0;
+""")
+    text = scanout.replace_once(text,
+        """
+            if (write && stage_write) begin
+""",
+        """
+            for (field = 0; field < 7; field = field + 1)
+""")
+    text = scanout.replace_once(text,
+        """
+                    if (byteenable[lane_i]) staged[stage_index][8*lane_i +: 8] <= writedata[8*lane_i +: 8];
+            end
+""",
+        """
+                    if (legal_clear || (write && stage_write && field[2:0] == stage_index && byteenable[lane_i]))
+                        staged[field][8*lane_i +: 8] <= stage_wdata[8*lane_i +: 8];
+""")
+    text = scanout.replace_once(text,
+        """
+                    grant_base <= staged[0];
+                    grant_span <= staged[2];
+""",
+        """
+                    grant_base <= {staged[0][31:5],5'd0};
+                    grant_span <= `FES_DE25_SCANOUT_ALLOCATION_BYTES;
+""")
+    text = scanout.replace_once(text,
+        """
+                grant_base <= 32'd0;
+""",
+        """
+                // Only configured readers consume the grant. Pending can
+                // assert only after submit has loaded all three words.
+""")
+    text = scanout.replace_once(text,
+        """
+                generation <= 64'd0;
+                accepted_sequence <= 32'd0;
+""",
+        """
+""")
+    text = scanout.replace_once(text,
+        """
+                for (field = 0; field < 7; field = field + 1) staged[field] <= 32'd0;
+""",
+        """
+""")
+    text = scanout.replace_once(text,
+        """
+                snapshot_serial <= snapshot_serial + 32'd1;
+""",
+        """
+                snapshot_serial <= snapshot_serial + 32'd1;
+                snapshot_unconfigured <= !configured;
+""")
+    text = scanout.replace_once(text,
+        """
+                frozen[5]  <= configured ? current_sequence : 32'd0;
+""",
+        """
+                frozen[5]  <= current_sequence;
+""")
+    text = scanout.replace_once(text,
+        """
+                frozen[8]  <= configured ? underflows : 32'd0;
+""",
+        """
+                frozen[8]  <= underflows;
+""")
+    return text
+
+
+def integrate(dc, scanout, hps, project, top, *, playable=False):
     """Reuse the standard Win route and extend the staged minimal scanout component."""
     board = dc.load(dc.HERE.parent / "machine/board.py", "dc_capture_board")
     directory = project / "fes_mailbox"
@@ -186,7 +374,10 @@ set_interface_property capture associatedReset machine_reset
     }
     declarations = "".join(",\n    " + dc.declare(name, direction, f"[{width - 1}:0]" if width > 1 else "")
                            for name, (direction, width) in signals.items())
-    text = scanout.replace_once(rtl.read_text(), "output wire [31:0]  scanout_errors\n);",
+    text = rtl.read_text()
+    if playable:
+        text = compact_scanout(scanout, text)
+    text = scanout.replace_once(text, "output wire [31:0]  scanout_errors\n);",
                                 "output wire [31:0]  scanout_errors" + declarations + "\n);")
     controller_rtl = dc.instance("fes_de25_hps_window_control", "window_control", {
         "clk_sys": "clk_sys", "reset_n": "reset_n", "machine_clk": "machine_clk",
@@ -201,6 +392,8 @@ set_interface_property capture associatedReset machine_reset
             src += "[3:0]"
         controller_rtl += f"    assign {dst} = {src};\n"
     rtl.write_text(scanout.replace_once(text, "\nendmodule", "\n" + controller_rtl + "endmodule"))
+    if playable:
+        verify_playable_scanout(project)
     top = board.connect_window_reset(top)
     nets = "".join(dc.wire(name, spec) for name, spec in sidecar_ports().items())
     ports = "".join(f"    .{logical_pin(name)}({name}),\n"
@@ -223,12 +416,15 @@ CAPTURE_PORTS = """,
 # Observe writes before the memory adapter can combine or retire them.
 # A field request still expires its predecessor even when held for rendering.
 CAPTURE_HISTORY = """
-    wire skip_repeat, defer_capture;
+    wire skip_repeat, defer_capture, retry_capture, expire_capture;
     assign capture_running = running;
-    assign capture_suppress = skip_repeat || defer_capture;
+    // A disabled field request expires an open source without opening another.
+    assign capture_suppress = skip_repeat || defer_capture || expire_capture;
+    assign capture_retry = retry_capture || expire_capture;
     fes_dreamcast_field_history field_history (
-        .clk(clk), .reset(reset || !running || !memory_ready),
-        .interrupted(capture_interrupted || holly_scene_fault || loader_valid || pvr_soft_reset[1]),
+        .clk(clk),
+        .reset(reset || !running || !memory_ready || holly_scene_fault || loader_valid || pvr_soft_reset[1]),
+        .interrupted(capture_interrupted),
         .fb_address(pvr_fb_read_address), .fb_size(pvr_fb_read_size[29:0]),
         .fb_depth(pvr_fb_read_control[3:2]), .fb_enable(pvr_fb_read_control[0]),
         .field_number(pvr_field_number), .scanout_latch(scanout_latch),
@@ -238,7 +434,7 @@ CAPTURE_HISTORY = """
         .writer(framebuffer_write), .linear(core_pvr_mem_address[24]),
         .address(core_pvr_mem_address[22:2]),
         .field_start(capture_start), .vblank(pvr_vblank),
-        .defer_capture(defer_capture), .retry_capture(capture_retry), .skip_repeat(skip_repeat)
+        .defer_capture, .retry_capture, .skip_repeat, .expire_capture
     );
 """
 
@@ -270,6 +466,21 @@ def check_wave_phy(project):
         raise ValueError("Dreamcast CPU HDMI wave SDRAM timing changed")
 
 
+def connect_capture_field(text):
+    """Keep actual field parity even when the writer retries a dropped capture."""
+    timing = "    wire capture_running, pvr_vblank, field_start, capture_busy;\n"
+    text = replace_once(text, timing, timing + "    wire pvr_field_number;\n")
+    return replace_once(text, "        .pvr_field_number(),\n",
+                        "        .pvr_field_number(pvr_field_number),\n")
+
+
+def verify_capture_field(text):
+    if (text.count("    wire pvr_field_number;\n") != 1 or
+            instance_ports(text, "console").get("pvr_field_number") != "pvr_field_number" or
+            instance_ports(text, "capture_writer").get("field_number") != "pvr_field_number"):
+        raise ValueError("Dreamcast capture field must come from the PVR field output")
+
+
 def stage_board(dc, scanout, staging):
     """Select CPU scanout and preserve the measured wave memory timing."""
     one = scanout.replace_once
@@ -285,12 +496,16 @@ def stage_board(dc, scanout, staging):
     text = dc.header(dc.PROJECT, old_ports | sidecar_ports()) + text.split(");\n", 1)[1]
     anchor = "    wire scanout_latch, scanout_239_enable;\n"
     text = one(text, anchor, anchor +
+               "    wire video_copy_fault;\n    wire monitor_tick;\n    wire [31:0] monitor_pcm;\n"
                "    wire capture_running, pvr_vblank, field_start, capture_busy;\n"
                "    wire capture_suppress, capture_retry;\n    reg capture_transfer_fault;\n")
+    text = one(text, "        .rate_overflow(rate_overflow)\n",
+               "        .monitor_tick(monitor_tick),\n        .monitor_pcm(monitor_pcm),\n"
+               "        .rate_overflow(rate_overflow)\n")
     anchor = "        .scanout_latch(scanout_latch),\n        .scanout_239_enable(scanout_239_enable),\n"
     text = one(text, anchor, anchor +
                "        .capture_running(capture_running),\n"
-               "        .capture_interrupted(capture_hold || capture_transfer_fault ||\n"
+               "        .capture_interrupted(capture_hold || video_copy_fault ||\n"
                "                             (capture_busy && field_start)),\n"
                "        .capture_start(field_start),\n"
                "        .capture_suppress(capture_suppress),\n"
@@ -300,6 +515,8 @@ def stage_board(dc, scanout, staging):
     text, count = re.subn(pattern, lambda _: capture_rtl(dc.instance), text)
     if count != 1:
         raise ValueError("Dreamcast expected one native scanout endpoint")
+    text = connect_capture_field(text)
+    verify_capture_field(text)
     top.write_text(text)
     system = staging / (dc.SYSTEM + ".sv")
     system.write_text(system_with_running(system.read_text(), one))
@@ -328,6 +545,7 @@ def stage_board(dc, scanout, staging):
 
 def verify_generated(dc, scanout, hps, project):
     """Check writer/control pins, both clocks and return path through the generated fabric."""
+    verify_capture_field((project / "dreamcast/de25nano_dreamcast.sv").read_text())
     wiring = instance_ports((project / "golden_top.v").read_text(), "soc_inst")
     pins = {logical_pin(name): name for name in sidecar_ports()}
     if {name: net for name, net in wiring.items() if name.startswith("fes_dc_capture_")} != pins:

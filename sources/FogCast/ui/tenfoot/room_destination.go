@@ -455,11 +455,11 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 	case rooms.ConfirmEnterRoom:
 		if dest.RoomID != "" {
 			// A family opens its workbench on the model the room chose.
-			gameID, coreID := "", ""
+			gameID, model := "", roomModel{}
 			if dest.Kind == rooms.KindFamily {
-				gameID, coreID = dest.GameID, dest.CoreID
+				gameID, model = dest.GameID, roomModel{coreID: dest.CoreID, only: dest.OneModel}
 			}
-			a.openNestedRoomLocked(dest.RoomID, gameID, coreID)
+			a.openNestedRoomLocked(dest.RoomID, gameID, model)
 			return true
 		}
 		return false
@@ -598,7 +598,7 @@ func (a *App) openRoomDetailsForLocked(game hostclient.Game) {
 	a.carouselIndex = skipFailedCarousel(a.focusDetailLocked().ScreenshotIDs, a.shotFailedLocked, a.carouselIndex)
 }
 
-func (a *App) openNestedRoomLocked(id, initialGameID string, initialCoreID ...string) {
+func (a *App) openNestedRoomLocked(id, initialGameID string, initialModel ...roomModel) {
 	if a.room == nil {
 		return
 	}
@@ -611,7 +611,7 @@ func (a *App) openNestedRoomLocked(id, initialGameID string, initialCoreID ...st
 	a.closeRoomOverlaysLocked()
 	a.room = nil
 	a.roomStack = append(a.roomStack, parent)
-	a.openRoomWithSelectionLocked(id, initialGameID, initialCoreID...)
+	a.openRoomWithSelectionLocked(id, initialGameID, initialModel...)
 	if a.room == nil {
 		a.roomStack = a.roomStack[:len(a.roomStack)-1]
 		a.room = parent
