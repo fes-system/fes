@@ -1765,6 +1765,7 @@ read_window = function(p, seek)
     library_loaded = true
     if err then
       lst.pages[p] = nil
+      if seek and lst.seek == seek then lst.seek = nil end
       library_error, message = err, err
       lst.title_total = lst.title_total or 0
       rev = rev + 1
