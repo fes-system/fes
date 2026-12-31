@@ -506,6 +506,7 @@ class AffectedTests(unittest.TestCase):
     def test_de25_voodoo_replay_and_machine_select_their_own_simulation(self):
         root = 'sources/misteross/boards/de25nano/voodoo/'
         for path in ('fes_sst1.sv', 'fes_sst1_de25.sv', 'sim/trace.hpp', 'sim/replay.cpp',
+                     'ia32/fes_ia32.sv', 'ia32/fes_ia32_link.sv', 'ia32/test.cpp', 'sst1_guest.py',
                      'sim/fes_sst1_tb.sv', 'run.py', 'fit.py', 'build.py', 'fes_de25_voodoo.sv',
                      'fes_sst1_scanout.sv', 'fes_sst1_sdram.sv', 'fes_sst1_dma.sv', 'sim/board.cpp', 'sim/board_memory.hpp'):
             with self.subTest(path=path):
@@ -772,7 +773,7 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-common/rtl/fes_dma8237.sv': {'pcxt', 'pc386', 'pcp5'},
             'cores/fes-pc386/rtl/pc386_at_core.sv': {'pc386', 'pcp5'},
             'cores/fes-pc386/sim/pc386.vlt': {'pc286', 'pc386', 'pcp5'},
-            'cores/fes-common/rtl/i386/fes_x87_round.sv': {'pc386', 'pcp5', 'de25-x87'},
+            'cores/fes-common/rtl/i386/fes_x87_round.sv': {'pc386', 'pcp5', 'de25-x87', 'de25-voodoo'},
             'cores/fes-pcp5/rtl/pcp5_fp.sv': {'pcp5'},
             'boards/de25nano/pcp5/fit_shell.py': {'pcp5'},
             'cores/fes-pc386/firmware/rombios/rombios.c': {'pc386', 'pcp5'},
