@@ -132,14 +132,39 @@ func (k *Keyboard) Pending() bool {
 }
 
 func nextKeyEvent(desired, sent [4]uint64) (code uint8, press bool, ok bool) {
-	// Emit releases before presses so a replacement key never exceeds rollover limits.
-	for i := 0; i < 256; i++ {
+	// Match native NextKeyboardEvent ordering so chords never race modifiers:
+	// 1) ordinary releases, 2) modifier releases, 3) modifier presses, 4) ordinary presses.
+	for i := 0; i < int(hidFirstModifier); i++ {
 		c := uint8(i)
 		if keyBitTest(&sent, c) && !keyBitTest(&desired, c) {
 			return c, false, true
 		}
 	}
-	for i := 0; i < 256; i++ {
+	for i := int(hidFirstModifier); i < int(hidFirstModifier)+8; i++ {
+		c := uint8(i)
+		if keyBitTest(&sent, c) && !keyBitTest(&desired, c) {
+			return c, false, true
+		}
+	}
+	for i := int(hidFirstModifier); i < int(hidFirstModifier)+8; i++ {
+		c := uint8(i)
+		if keyBitTest(&desired, c) && !keyBitTest(&sent, c) {
+			return c, true, true
+		}
+	}
+	for i := 0; i < int(hidFirstModifier); i++ {
+		c := uint8(i)
+		if keyBitTest(&desired, c) && !keyBitTest(&sent, c) {
+			return c, true, true
+		}
+	}
+	for i := int(hidFirstModifier) + 8; i < 256; i++ {
+		c := uint8(i)
+		if keyBitTest(&sent, c) && !keyBitTest(&desired, c) {
+			return c, false, true
+		}
+	}
+	for i := int(hidFirstModifier) + 8; i < 256; i++ {
 		c := uint8(i)
 		if keyBitTest(&desired, c) && !keyBitTest(&sent, c) {
 			return c, true, true
@@ -150,6 +175,8 @@ func nextKeyEvent(desired, sent [4]uint64) (code uint8, press bool, ok bool) {
 
 // Service emits queued UIO_KEYBOARD commands to d up to the estimated FIFO budget.
 func (k *Keyboard) Service(ctx context.Context, d *Driver, nowMs uint64, deadline time.Time) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if nowMs > k.fifoMs {
 		drained := int((nowMs - k.fifoMs) / ps2ByteMs)
 		if drained > k.fifoBytes {

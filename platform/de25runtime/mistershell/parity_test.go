@@ -128,6 +128,31 @@ func TestPs2BytesAndKeyboardPacing(t *testing.T) {
 	if kb.Pending() {
 		t.Fatal("expected all keys sent within 31-byte FIFO budget")
 	}
+	// Verify modifier presses precede ordinary key presses (Shift+A -> 0x14/0x1c order).
+	var kbCmds [][]uint16
+	for _, cmd := range io.userCmds {
+		if len(cmd) > 0 && cmd[0] == uioKeyboard {
+			kbCmds = append(kbCmds, cmd)
+		}
+	}
+	if len(kbCmds) != 4 || kbCmds[0][1] != 0x14 || kbCmds[1][1] != 0x1c {
+		t.Fatalf("expected modifier (0x14) before key A (0x1c), got %x", kbCmds)
+	}
+	// Release A and modifier; ordinary release (0xf0,0x1c) must precede modifier release (0xf0,0x14).
+	io.userCmds = nil
+	kb.SetDesired([9]uint16{})
+	if err := kb.Service(context.Background(), d, 110, deadline); err != nil {
+		t.Fatalf("kb.Service release: %v", err)
+	}
+	kbCmds = nil
+	for _, cmd := range io.userCmds {
+		if len(cmd) > 0 && cmd[0] == uioKeyboard {
+			kbCmds = append(kbCmds, cmd)
+		}
+	}
+	if len(kbCmds) != 4 || kbCmds[0][1] != 0xf0 || kbCmds[0][2] != 0x1c || kbCmds[3][1] != 0xf0 || kbCmds[3][2] != 0x14 {
+		t.Fatalf("expected ordinary release before modifier release, got %x", kbCmds)
+	}
 
 	// Verify release-before-press and FIFO pacing beyond 31 bytes.
 	kb.Reset()
