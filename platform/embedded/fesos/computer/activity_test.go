@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 func TestActivityReadsAStoredPairWithoutManufacturingProgress(t *testing.T) {

@@ -4,7 +4,7 @@ package runtimeadmission
 import (
 	"strings"
 
-	c "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	c "github.com/fes-system/fes/platform/de25runtime/generated"
 	de25gen "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/de25generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
 	"github.com/fes-system/fes/sources/software/corepackage"

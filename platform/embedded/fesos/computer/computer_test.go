@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // This fixture supplies injected transport failures. Successful media and CPU

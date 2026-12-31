@@ -8,7 +8,7 @@ import (
 	"hash/crc32"
 	"time"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // MediaUnitInfo reports the live capability and state of one fes.computer media unit (0..7).

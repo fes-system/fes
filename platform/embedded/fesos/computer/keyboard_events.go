@@ -4,7 +4,7 @@ package computer
 import (
 	"context"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 const maxQueuedKeyEvents = 32

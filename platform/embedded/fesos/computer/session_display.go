@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // ErrSessionDisplayCropUnsupported is returned when a core's GP mailbox

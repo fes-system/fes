@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
-	"github.com/fes-system/fes/platform/embedded/fesos/dreamcast"
+	"github.com/fes-system/fes/platform/de25runtime/dreamcast"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	dc "github.com/fes-system/fes/sources/software/dreamcast"
 )

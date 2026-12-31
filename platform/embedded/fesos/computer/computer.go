@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 var (

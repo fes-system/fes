@@ -9,7 +9,7 @@ import (
 	"math"
 	"time"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // FirmwareDataBatchWords caps one held-ROM data burst. The individual
