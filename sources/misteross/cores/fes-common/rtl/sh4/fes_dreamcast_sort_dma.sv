@@ -25,13 +25,12 @@ module fes_dreamcast_sort_dma (
     state_t state;
     logic [28:5] table_base, link_base, packet_address;
     logic [28:1] table_address;
-    logic [31:0] link, header_word;
-    (* ramstyle = "MLAB" *) logic [31:0] header [0:7];
-    logic [2:0] header_type;
-    logic [7:0] header_length;
-    logic [23:0] offset;
+    logic [31:0] link, header [0:7];
     logic [27:0] table_count;
-    logic [8:0] total_blocks, body_blocks, prefix_blocks;
+    logic [8:0] total_blocks;
+    // Before the global header this counts control units. A global header
+    // replaces the count with remaining body units, always in 0..255.
+    logic [7:0] blocks;
     logic [2:0] beat;
     logic wide_link, scaled_link, write_reg, stop_request, stop_pending;
     logic global_parameter, control_parameter, header_error, emit_header, body_accept;
@@ -49,27 +48,16 @@ module fes_dreamcast_sort_dma (
     assign read_address = state == TABLE_REQ ? {table_address, 1'b0} : {packet_address, 5'b0};
     assign ddt_command = {dtr_size, 1'b0, 2'b00, 2'b11, 8'd1, 16'b0, 3'b0, read_address};
 
-    // Checking a header and sending it to the PVR never overlap. Share
-    // the read port between the link word and the outgoing stream.
-    assign header_word = header[emit_header ? beat : 3'd7];
-    always_ff @(posedge clk) begin
-        if (!reset && state == HEADER_DATA && device_valid) begin
-            header[beat] <= device_data;
-            if (beat == 0) header_type <= device_data[31:29];
-            if (beat == 6) header_length <= device_data[7:0];
-        end
-    end
-
     // Check the first global parameter before forwarding it. Control units
     // may precede that parameter and are included in its total block count.
-    assign global_parameter = header_type inside {3'd4, 3'd5};
-    assign control_parameter = header_type inside {3'd1, 3'd2};
-    assign total_blocks = header_length == 0 ? 9'd256 : {1'b0, header_length};
-    assign header_error = global_parameter ? total_blocks < 4 || total_blocks <= prefix_blocks :
-                          !control_parameter || prefix_blocks >= 255;
+    assign global_parameter = header[0][31:29] inside {3'd4, 3'd5};
+    assign control_parameter = header[0][31:29] inside {3'd1, 3'd2};
+    assign total_blocks = header[6][7:0] == 0 ? 9'd256 : {1'b0, header[6][7:0]};
+    assign header_error = global_parameter ? total_blocks < 4 || total_blocks <= {1'b0,blocks} :
+                          !control_parameter || (&blocks);
     assign emit_header = state == HEADER_OUT;
     assign pvr_valid = emit_header || (state == BODY_DATA && device_valid);
-    assign pvr_data = emit_header ? header_word : device_data;
+    assign pvr_data = emit_header ? header[beat] : device_data;
     assign pvr_last = emit_header ? beat == 7 : device_last;
     assign device_ready = state inside {TABLE_DATA, HEADER_DATA} || (state == BODY_DATA && pvr_ready);
     assign body_accept = state == BODY_DATA && device_valid && pvr_ready && device_last;
@@ -136,20 +124,27 @@ module fes_dreamcast_sort_dma (
                     parameter_error <= 1;
                     state <= IDLE;
                 end else begin
-                    offset <= scaled_link ? {2'b0, link[21:0]} : {2'b0, link[26:5]};
-                    prefix_blocks <= 0;
+                    // The decoded link is dead until the first global parameter.
+                    // Keep the scaled offset in it for the ADDRESS adder.
+                    link <= scaled_link ? {10'b0, link[21:0]} : {10'b0, link[26:5]};
+                    blocks <= 0;
                     state <= ADDRESS;
                 end
                 ADDRESS: begin
-                    packet_address <= link_base + offset;
+                    packet_address <= link_base + link[23:0];
                     state <= stop_pending || stop_request ? IDLE : HEADER_REQ;
                 end
-                HEADER_REQ: if (ddt_ready) begin
+                HEADER_REQ: begin
+                    // Nothing consumes beat until the request is accepted.
+                    // Keep the command arbiter off its synchronous clear.
                     beat <= 0;
-                    state <= HEADER_DATA;
-                end else if (stop_pending || stop_request)
-                    state <= IDLE;
+                    if (ddt_ready)
+                        state <= HEADER_DATA;
+                    else if (stop_pending || stop_request)
+                        state <= IDLE;
+                end
                 HEADER_DATA: if (device_valid) begin
+                    header[beat] <= device_data;
                     beat <= beat + 3'd1;
                     if (device_last)
                         state <= HEADER_CHECK;
@@ -161,8 +156,8 @@ module fes_dreamcast_sort_dma (
                     state <= IDLE;
                 end else begin
                     if (global_parameter) begin
-                        link <= header_word;
-                        body_blocks <= total_blocks - prefix_blocks - 9'd1;
+                        link <= header[7];
+                        blocks <= total_blocks[7:0] - blocks - 8'd1;
                     end
                     beat <= 0;
                     state <= HEADER_OUT;
@@ -171,13 +166,13 @@ module fes_dreamcast_sort_dma (
                     beat <= beat + 3'd1;
                     if (pvr_last) begin
                         packet_address <= packet_address + 24'd1;
-                        prefix_blocks <= prefix_blocks + 9'd1;
+                        if (!global_parameter) blocks <= blocks + 8'd1;
                         if (stop_pending || stop_request)
                             state <= IDLE;
                         else if (!global_parameter)
                             state <= HEADER_REQ;
                         else
-                            state <= body_blocks == 0 ? LINK : BODY_REQ;
+                            state <= blocks == 0 ? LINK : BODY_REQ;
                     end
                 end
                 BODY_REQ: if (ddt_ready)
@@ -186,8 +181,8 @@ module fes_dreamcast_sort_dma (
                     state <= IDLE;
                 BODY_DATA: if (body_accept) begin
                     packet_address <= packet_address + 24'd1;
-                    body_blocks <= body_blocks - 9'd1;
-                    state <= stop_pending || stop_request ? IDLE : body_blocks == 1 ? LINK : BODY_REQ;
+                    blocks <= blocks - 8'd1;
+                    state <= stop_pending || stop_request ? IDLE : blocks == 1 ? LINK : BODY_REQ;
                 end
                 default: state <= IDLE;
             endcase

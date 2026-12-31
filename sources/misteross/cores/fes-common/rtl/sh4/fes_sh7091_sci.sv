@@ -116,7 +116,16 @@ module fes_sh7091_sci (
     assign rx_enabled = control[4] && !receive_error;
     assign tx_valid = control[5] && !status[7] && (!mode[7] || !receive_error);
 
-    assign baud_limit = (({6'b0, baud, 1'b0} + 15'd2) << {mode[1:0], 1'b0}) - 15'd1;
+    // 2^(1+2*CKS) times (baud+1), less one. Fill the low bits
+    // directly, including the maximum divider at baud 255.
+    always_comb begin
+        case (mode[1:0])
+            2'd0: baud_limit = {6'b0, baud, 1'b1};
+            2'd1: baud_limit = {4'b0, baud, 3'b111};
+            2'd2: baud_limit = {2'b0, baud, 5'b11111};
+            default: baud_limit = {baud, 7'b1111111};
+        endcase
+    end
     assign baud_tick = peripheral_tick && baud_count == baud_limit;
     assign async_tick = !stopped && (control[1] ? sck_sync && !sck_previous : baud_tick);
     assign sync_run = mode[7] && (sync_busy || tx_valid || rx_enabled);

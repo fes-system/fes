@@ -6,11 +6,13 @@ module fes_dreamcast_sq_stage_tb;
     logic [28:5] in_line=24'h800012;
     logic [31:0] in_data=0, read_data;
     logic read_next=0;
-    logic in_ready, order_block, out_valid, out_last;
+    logic in_ready, order_block, out_valid, out_last, out_more;
     logic [28:0] out_address;
     int accepted=0, discarded=0;
 
     fes_dreamcast_sq_stage dut (.*);
+    always @(posedge clk) if (!reset && !ta_reset)
+        assert (out_more == (dut.committed >= 2));
     task automatic step;
         #1; clk=1; #1; clk=0; #1;
     endtask

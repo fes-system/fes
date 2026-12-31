@@ -43,25 +43,36 @@ module fes_dreamcast_wram_clear_tb;
     wire row_inflight, row_retire;
     wire unused_region_offer, unused_texture_offer, unused_pair;
     wire [22:4] unused_region_tag;
-    wire [31:0] unused_first;
+    wire [31:0] unused_first, unused_partner;
     always @(posedge clk) assert (!row_inflight && !row_retire);
+    wire unused_full;
+    wire [63:0] unused_payload;
+    wire [255:0] unused_wram_prefix;
+    wire [127:0] unused_wram_pixels;
+    wire [1:0] unused_wram_source;
+    wire [1:0] unused_pack_next, unused_pack_prefetch;
     fes_dreamcast_vram_axi adapter (
+        .wram_prefix(unused_wram_prefix), .wram_pixels(unused_wram_pixels),
+        .wram_source(unused_wram_source),
+        .wram_line(unused_wram_prefix), .wram_overlay(9'd0), .wram_row_ready(allow_write),
         .row_inflight, .row_retire, .region_offer(unused_region_offer),
         .texture_offer(unused_texture_offer), .region_line_tag(unused_region_tag),
         .sys_bundle(1'b0), .sys_victim('0), .sys_preview('0),
-        .sys_narrow(1'b1), .sys_first(unused_first), .sys_pair(unused_pair),
+        .sys_full(unused_full), .sys_payload(unused_payload),
+        .sys_narrow(1'b1), .sys_first(unused_first), .sys_partner(unused_partner), .sys_pair(unused_pair),
         .mvc_bus(unused_mvc_bus),
         .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
         .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),
         .hint_taken(unused_hint_taken), .hint_ar(unused_hint_ar), .axi_arlen(unused_arlen),
-        .sys_read_line(1'b0), .sys_r_last(unused_system_last),
+        .sys_held(1'b1), .sys_held_addr('0),
+        .sys_read_line(1'b0), .sys_read_aligned(1'b1), .sys_r_last(unused_system_last),
         .clk, .reset(reset || memory_reset), .memory_ready(mem_ready),
-        .valid(1'b0), .write(1'b0), .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,
+        .valid(1'b0), .write(1'b0), .pvr_mem_pack_next(unused_pack_next), .pvr_mem_pack_prefetch(unused_pack_prefetch), .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,
         .framebuffer_row_beat('0),
         .framebuffer_last_lane('0), .address('0), .mask('0), .wdata('0),
         .ready(), .fault, .rdata(loader_rdata), .read_line(), .region_snoop(), .region_snoop_line(),
         .sys_valid(1'b0), .sys_ram(1'b0), .sys_flash(1'b0), .sys_address('0), .sys_mask('0),
-        .sys_wdata('0), .sys_ready(), .sys_rvalid(), .sys_rdata(),
+        .sys_wdata('0), .sys_ready(), .sys_line_done(), .sys_rvalid(), .sys_rdata(),
         .wave_valid(1'b0), .wave_write(1'b0), .wave_word('0), .wave_mask('0),
         .wave_wdata('0), .wave_ready(), .wave_rdata(),
         .loader_valid, .loader_write, .loader_word, .loader_mask, .loader_wdata, .loader_started,

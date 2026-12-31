@@ -93,21 +93,58 @@ module fes_aica_wave_lookahead #(
     // invalidates only utility; exact actual address decides consumption.
     wire want_second=!second && ctl_q[8:7]==0 && address[3:0]>=14;
     logic [15:0] mirror_mpro2[128],mirror_mpro3[128],mirror_madrs[64];
-    always_ff @(posedge clk) if (dsp_cfg_we && !audio_reset) begin
-        if(dsp_cfg_bank==0 && dsp_cfg_addr[1:0]==2)mirror_mpro2[dsp_cfg_addr[8:2]]<=dsp_cfg_data[15:0];
-        if(dsp_cfg_bank==0 && dsp_cfg_addr[1:0]==3)mirror_mpro3[dsp_cfg_addr[8:2]]<=dsp_cfg_data[15:0];
-        if(dsp_cfg_bank==2 && dsp_cfg_addr<64)mirror_madrs[dsp_cfg_addr[5:0]]<=dsp_cfg_data[15:0];
-    end
     logic ring_scan,ring_present,ring_config_q;
     logic [6:0] ring_pc,ring_cq,ring_desc;
     logic [15:0] ring_word2,ring_word3,ring_madrs;
     logic [19:0] sampled_base;
     logic [15:0] sampled_len,sampled_dec;
-    wire ring_active=ring_cq[0] && ring_word2[13] && !ring_word2[15] &&
-                     !ring_word3[15] && !ring_word3[8] && !(|ring_word3[6:0]);
-    wire [15:0] ring_offset=(ring_madrs+sampled_dec+16'(ring_word3[7]))&sampled_len;
-    wire [19:0] ring_half=sampled_base+20'(ring_offset);
-    wire [16:0] ring_line=ring_half[19:3];
+    wire [16:0] ring_line;
+    if (DSP_RING_PREFETCH) begin : ring_prefetch
+        always_ff @(posedge clk) if (dsp_cfg_we && !audio_reset) begin
+            if(dsp_cfg_bank==0 && dsp_cfg_addr[1:0]==2)mirror_mpro2[dsp_cfg_addr[8:2]]<=dsp_cfg_data[15:0];
+            if(dsp_cfg_bank==0 && dsp_cfg_addr[1:0]==3)mirror_mpro3[dsp_cfg_addr[8:2]]<=dsp_cfg_data[15:0];
+            if(dsp_cfg_bank==2 && dsp_cfg_addr<64)mirror_madrs[dsp_cfg_addr[5:0]]<=dsp_cfg_data[15:0];
+        end
+        wire ring_active=ring_cq[0] && ring_word2[13] && !ring_word2[15] &&
+                         !ring_word3[15] && !ring_word3[8] && !(|ring_word3[6:0]);
+        wire [15:0] ring_offset=(ring_madrs+sampled_dec+16'(ring_word3[7]))&sampled_len;
+        wire [19:0] ring_half=sampled_base+20'(ring_offset);
+        assign ring_line=ring_half[19:3];
+        always_ff @(posedge clk) begin
+            if(transport_reset || audio_reset)begin ring_scan<=0;ring_present<=0;ring_config_q<=0;end
+            else if(sample_begin) begin
+                ring_scan<=dsp_idle&&dsp_program;ring_present<=0;ring_config_q<=0;
+                ring_pc<=0;sampled_base<=rbase;sampled_len<=rlength;sampled_dec<=rdec;
+            end else if(!ring_present||ring_skip||ring_submit) begin
+                ring_present<=ring_config_q&&ring_active;
+                if(ring_config_q&&ring_active)begin
+                    ring_desc<=ring_cq;
+                    ring_madrs<=mirror_madrs[ring_word3[14:9]];
+                    ring_config_q<=0;
+                    // Keep descriptor word3 until MADRS result is submitted.
+                end else if(ring_scan)begin
+                    ring_word2<=mirror_mpro2[ring_pc];ring_word3<=mirror_mpro3[ring_pc];
+                    ring_cq<=ring_pc;ring_config_q<=1;
+                    ring_pc<=ring_pc+1'b1;
+                    if(&ring_pc)ring_scan<=0;
+                end else ring_config_q<=0;
+            end
+        end
+    end else begin : no_ring_prefetch
+        assign ring_scan=1'b0;
+        assign ring_present=1'b0;
+        assign ring_config_q=1'b0;
+        assign ring_pc=7'd0;
+        assign ring_cq=7'd0;
+        assign ring_desc=7'd0;
+        assign ring_word2=16'd0;
+        assign ring_word3=16'd0;
+        assign ring_madrs=16'd0;
+        assign sampled_base=20'd0;
+        assign sampled_len=16'd0;
+        assign sampled_dec=16'd0;
+        assign ring_line=17'd0;
+    end
     wire [16:0] wanted_line=demand_word[20:4];
     wire [16:0] changed_line=committed_word[20:4];
     // Integrated service serializes storeq writes against the active G2 unit.
@@ -151,47 +188,61 @@ module fes_aica_wave_lookahead #(
     wire [15:0] vacant_mask=~busy & ~valid;
     wire [15:0] recyclable_mask=~busy & used;
     wire [15:0] free_mask=(|vacant_mask) ? vacant_mask : recyclable_mask;
-    wire [15:0] rotated=16'({free_mask,free_mask} >> rr);
-    logic [3:0] free_offset;
+    // Choose the first candidate from rr through the end, then wrap.
+    wire [15:0] upper_free = free_mask & (16'hffff << rr);
+    // The encoder looks at four groups of four, once above rr and once from zero.
+    logic [3:0] upper_group,free_group;
+    logic use_upper;
+    logic [1:0] pick_group;
+    logic [3:0] pick_bits;
     always_comb begin
-        free_offset=0;
-        for(int distance=15;distance>=0;distance--)
-            if(rotated[distance])free_offset=4'(distance);
+        for(int i=0;i<4;i++)begin upper_group[i]=|upper_free[4*i+:4];free_group[i]=|free_mask[4*i+:4];end
+        use_upper=|upper_group;
+        pick_group=use_upper ? (upper_group[0]?2'd0:upper_group[1]?2'd1:upper_group[2]?2'd2:2'd3) :
+                               (free_group[0]?2'd0:free_group[1]?2'd1:free_group[2]?2'd2:2'd3);
+        pick_bits=free_mask[4*pick_group+:4];
+        if(use_upper && pick_group==rr[3:2])pick_bits&=4'hf<<rr[1:0];
     end
+    logic [15:0] demand_hits;
     always_comb begin
         voice_found=0;ring_found=0;lookup_hit=0;lookup_busy=0;
-        lookup_index=0;have_free=0;free_index=0;
+        lookup_index=0;have_free=0;
         for(int i=0;i<16;i++) begin
             if((valid[i]||busy[i])&&line_tag[i]==planned_line)voice_found=1;
-            if((valid[i]||busy[i])&&line_tag[i]==ring_line)ring_found=1;
-            if(valid[i]&&line_tag[i]==wanted_line)begin lookup_hit=1;lookup_index=4'(i);end
+            if(DSP_RING_PREFETCH&&(valid[i]||busy[i])&&line_tag[i]==ring_line)ring_found=1;
+            demand_hits[i]=valid[i] && line_tag[i]==wanted_line;
+            // Live tags are unique, so at most one slot adds its index.
+            if(demand_hits[i])begin lookup_hit=1;lookup_index|=4'(i);end
             if(busy[i]&&!poison[i]&&line_tag[i]==wanted_line)lookup_busy=1;
         end
         have_free=|free_mask;
-        free_index=have_free ? rr+free_offset : 4'd0;
+        free_index={pick_group,pick_bits[0]?2'd0:pick_bits[1]?2'd1:pick_bits[2]?2'd2:2'd3};
     end
-    logic [20:2] cached_tags[64];
-    logic [63:0] cached_valid;
-    logic cached_set;
-    logic [5:0] cached_set_slot;
-
-    // Keep the tag write on the mixer handshake. Decode its valid bit
-    // one cycle later and forward the new slot to the scan immediately.
-    // Invalidation cancels both the pending set and the current fill.
-    always_ff @(posedge clk) begin
-        cached_set_slot<=demand_slot;
-        if(transport_reset||audio_reset||cached_invalidate)begin
-            cached_valid<=0;
-            cached_set<=0;
-        end else begin
-            if(cached_set)cached_valid[cached_set_slot]<=1;
-            cached_set<=cached_write;
-            if(cached_write)cached_tags[demand_slot]<=cached_word;
-        end
+    // Each invalidate clears one row instead of stalling cache updates for
+    // a sweep at wrap. A row is cleared at least once before an epoch can
+    // repeat. Clearing and filling are mutually exclusive on the write port.
+    (* ramstyle = "M20K, no_rw_check" *) logic [25:0] cached_tags[64];
+    logic [5:0] cached_epoch;
+    logic [25:0] cached_entry_q;
+    logic [18:0] cached_new_word;
+    logic cached_valid_q, cached_forward;
+    wire cached_clear = transport_reset || audio_reset || cached_invalidate;
+    initial begin
+        cached_epoch = 0;
+        for (int i=0; i<64; i++) cached_tags[i] = '0;
     end
-    wire slot_cached=cached_valid[desc_slot] || (cached_set && cached_set_slot==desc_slot);
+    always @(posedge clk) begin
+        if (cached_clear) begin
+            cached_tags[cached_epoch] <= '0;
+            cached_epoch <= cached_epoch + 6'd1;
+        end else if (cached_write)
+            cached_tags[demand_slot] <= {1'b1,cached_epoch,cached_word};
+    end
+    wire slot_cached = cached_valid_q &&
+        (cached_forward || cached_entry_q[25:19] == {1'b1,cached_epoch});
+    wire [18:0] cached_value = cached_forward ? cached_new_word : cached_entry_q[18:0];
     wire first_in_mixer_cache=!second && ctl_q[8:7]==0 && (!address[1] || want_second) && slot_cached &&
-                             cached_tags[desc_slot]==address[20:2];
+                             cached_value==address[20:2];
     wire can_skip=!desc_live || ctl_q[10] || voice_found || first_in_mixer_cache;
     logic [3:0] outstanding;
     assign quiescent=outstanding==0;
@@ -202,36 +253,25 @@ module fes_aica_wave_lookahead #(
     wire queued=submit||ring_submit;
     wire [3:0] enqueue_slot=free_index;
     wire [16:0] enqueue_line=ring_submit?ring_line:planned_line;
-    always_ff @(posedge clk) begin
-        if(transport_reset || audio_reset)begin ring_scan<=0;ring_present<=0;ring_config_q<=0;end
-        else if(sample_begin) begin
-            ring_scan<=DSP_RING_PREFETCH&&dsp_idle&&dsp_program;ring_present<=0;ring_config_q<=0;
-            ring_pc<=0;sampled_base<=rbase;sampled_len<=rlength;sampled_dec<=rdec;
-        end else if(!ring_present||ring_skip||ring_submit) begin
-            ring_present<=ring_config_q&&ring_active;
-            if(ring_config_q&&ring_active)begin
-                ring_desc<=ring_cq;
-                ring_madrs<=mirror_madrs[ring_word3[14:9]];
-                ring_config_q<=0;
-                // Keep descriptor word3 until MADRS result is submitted.
-            end else if(ring_scan)begin
-                ring_word2<=mirror_mpro2[ring_pc];ring_word3<=mirror_mpro3[ring_pc];
-                ring_cq<=ring_pc;ring_config_q<=1;
-                ring_pc<=ring_pc+1'b1;
-                if(&ring_pc)ring_scan<=0;
-            end else ring_config_q<=0;
-        end
-    end
     logic read_valid;
     logic [3:0] read_index;
-    logic [16:0] read_tag;
     logic [127:0] read_q;
     // A speculative voice probe can prime the shared read port. Only the
     // bus owners can complete or stall a transaction on the store queue.
     wire safe_read=!audio_reset&&!transport_reset&&!write_conflict;
     wire bus_read=(want||dsp_want)&&safe_read;
     wire can_read=bus_read||(local_want&&safe_read);
-    wire deliver=read_valid&&valid[read_index]&&line_tag[read_index]==read_tag&&read_tag==wanted_line;
+    // Reuse the per-slot demand comparison. The read was made on the
+    // previous clock. A slot that is still valid cannot have been issued
+    // again since then, so its tag is still the tag that was read.
+    wire deliver=read_valid&&demand_hits[read_index];
+`ifndef SYNTHESIS
+    logic [16:0] read_tag;
+    always_ff @(posedge clk) begin
+        if(can_read&&lookup_hit&&!deliver)read_tag<=wanted_line;
+        if(!transport_reset&&!audio_reset)assert(!deliver||read_tag==wanted_line);
+    end
+`endif
     assign local_hit=local_want&&safe_read&&deliver;
     assign hit=bus_read&&deliver;
     assign waiting=bus_read&&(lookup_hit||lookup_busy);
@@ -242,10 +282,24 @@ module fes_aica_wave_lookahead #(
         else begin
             read_valid<=can_read&&lookup_hit&&!deliver;
             if(can_read&&lookup_hit&&!deliver)begin
-                read_index<=lookup_index;read_tag<=wanted_line;
+                read_index<=lookup_index;
                 read_q<=line_data[lookup_index];
             end
         end
+    end
+    // Decode each physical slot once before applying edge priorities.
+    // Return frees a reservation. Issue owns the new slot. A write
+    // invalidates both completed and in-flight copies, including one
+    // returned on the current edge.
+    wire [15:0] returning = {15'd0, !result_empty} << result_slot;
+    wire [15:0] issuing = {15'd0, queued} << enqueue_slot;
+    // A delivered slot is the only slot that holds the demanded line.
+    wire [15:0] accessed = {16{hit || local_hit}} & demand_hits;
+    wire [15:0] invalidated, past_descriptor;
+    for (genvar n = 0; n < 16; n++) begin : reservation
+        assign invalidated[n] = snoop_matches(line_tag[n]);
+        assign past_descriptor[n] = save && (!DSP_RING_PREFETCH || entry_voice[n]) && !(entry_slot[n][5:3]>save_slot[5:3] ||
+                                      (entry_slot[n][5:3]==save_slot[5:3] && entry_slot[n][2:0]>save_slot[2:0]));
     end
     // Old audio-reset results remain accounted for and are discarded. Do
     // not re-use an outstanding slot until its old response drains.
@@ -261,16 +315,26 @@ module fes_aica_wave_lookahead #(
             endcase
             if(!result_empty) begin
                 assert(busy[result_slot]);
-                busy[result_slot]<=0;
                 if(!poison[result_slot] && !audio_reset) begin
-                    valid[result_slot]<=1;
                     line_data[result_slot]<=result_packet[127:0];
                 end
             end
+            busy <= (busy & ~returning) | issuing;
             if(audio_reset) begin valid<=0;poison<=busy;scanning<=0;present<=0; end
             else begin
+                valid <= (valid | (returning & ~poison)) & ~issuing & ~invalidated;
+                poison <= (poison & ~issuing) | ({16{snoop_matches(enqueue_line)}} & issuing) |
+                          (busy & invalidated);
+                used <= (((sample_begin ? valid : used) | past_descriptor) & ~issuing) | accessed;
+                // A fill wins a read collision, including a stalled descriptor.
+                // Suppress an invalidated descriptor until a later fill or scan.
+                if (cached_invalidate) cached_valid_q<=0;
+                else if (cached_write && demand_slot==desc_slot) begin
+                    cached_forward<=1;
+                    cached_valid_q<=1;
+                    cached_new_word<=cached_word;
+                end
                 if(sample_begin) begin
-                    used<=valid;
                     frame_keys<=wanted;frame_playing<=playing;
                     scanning<=1;scan<=0;present<=0;second<=0;
                 end else if(present && (can_skip || submit) && want_second &&
@@ -278,33 +342,25 @@ module fes_aica_wave_lookahead #(
                     second<=1;
                 end else if(scanning && (!present || can_skip || submit)) begin
                     ctl_q<=cfg_control[scan];lo_q<=cfg_low[scan];posheld_q<=mirror_posheld[scan];
+                    cached_entry_q<=cached_tags[scan];
+                    cached_valid_q<=!cached_invalidate;
+                    cached_forward<=cached_write && demand_slot==scan;
+                    if (cached_write && demand_slot==scan) cached_new_word<=cached_word;
                     desc_key<=frame_keys[scan];desc_playing<=frame_playing[scan];
                     desc_slot<=scan;present<=1;second<=0;
                     scan<=scan+1'b1;
                     if(&scan)scanning<=0;
                 end else if(!scanning && (can_skip || submit))present<=0;
-                if(save)
-                    for(int i=0;i<16;i++)
-                        if(entry_voice[i] && entry_slot[i]<=save_slot)used[i]<=1;
-                if(queued) begin
-                    entry_voice[enqueue_slot]<=!ring_submit;
-                    entry_slot[enqueue_slot]<=desc_slot;
-                    line_tag[enqueue_slot]<=enqueue_line;
-                    used[enqueue_slot]<=0;rr<=enqueue_slot+1'b1;
-                    busy[enqueue_slot]<=1;valid[enqueue_slot]<=0;
-                    poison[enqueue_slot]<=snoop_matches(enqueue_line);
+                // Queued excludes both resets, so the issue decode alone
+                // enables each slot's descriptor.
+                for(int i=0;i<16;i++) if(issuing[i]) begin
+                    entry_voice[i]<=!ring_submit;
+                    entry_slot[i]<=desc_slot;
+                    line_tag[i]<=enqueue_line;
                 end
-                if(hit||local_hit)begin hit_count<=hit_count+1;used[read_index]<=1;end
-                if(committed_write||group_accept||group_retire) begin
-                    snoop_count<=snoop_count+1;
-                    // Invalidate in-flight as well as completed entries.
-                    // Same-edge response/commit cannot resurrect the line.
-                    for(int i=0;i<16;i++)
-                        if(snoop_matches(line_tag[i])) begin
-                            valid[i]<=0;
-                            if(busy[i])poison[i]<=1;
-                        end
-                end
+                if(queued)rr<=enqueue_slot+1'b1;
+                if(hit||local_hit)hit_count<=hit_count+1;
+                if(committed_write||group_accept||group_retire)snoop_count<=snoop_count+1;
             end
         end
     end

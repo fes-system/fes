@@ -12,7 +12,7 @@ module fes_dreamcast_c2dma (
     input  logic        device_valid, device_last,
     output logic        device_ready,
     input  logic [31:0] device_wdata,
-    output logic        busy,
+    output logic        busy, may_stage,
     output logic        pvr_valid, pvr_last, pvr_lmmode,
     input  logic        pvr_ready,
     output logic [28:0] pvr_address,
@@ -38,6 +38,9 @@ module fes_dreamcast_c2dma (
     assign write_reg = reg_valid && reg_wstrb == 4'hf;
     assign stop_request = write_reg && reg_address == START && !reg_wdata[0];
     assign busy = state != IDLE;
+    // A final or stopping unit must meet the real endpoint handshake.
+    assign may_stage = state == TRANSFER && |remaining[24:6] &&
+                       !stop_pending && !stop_request;
     assign ddt_valid = state == REQUEST;
     assign pvr_valid = state == TRANSFER && device_valid;
     assign pvr_last = device_last;

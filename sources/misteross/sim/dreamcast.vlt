@@ -9,7 +9,6 @@ lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_bram_system.sv" -match "*'pvr_bin_un
 // Fixed-width DSP outputs retain only the selected precision after shifting.
 lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_fp_arithmetic.sv" -match "*'partial_high'[35:34]"
 lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_fp_arithmetic.sv" -match "*'align_scaled'[62,6:0]"
-lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_fp_arithmetic.sv" -match "*'norm_high'[35:20]"
 lint_off -rule UNUSEDSIGNAL -file "*narrow_vote_pipe.sv" -match "*'product_a'[46:30,15:0]"
 lint_off -rule UNUSEDSIGNAL -file "*narrow_vote_pipe.sv" -match "*'product_b'[46:30,15:0]"
 lint_off -rule UNUSEDSIGNAL -file "*narrow_vote_pipe.sv" -match "*'product_q'[38:23,8:0]"
