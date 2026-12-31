@@ -587,15 +587,15 @@ static void palette_depth_test() {
     filtered.run(s);
     filtered.require_success(s);
     verify_pixels(s,filtered);
-    // Hold the first response long enough for the other requester
-    // to issue. Check both normal completion and a failed head with
-    // another response still owed by the bus.
+    // Stagger the two Z responses. With coincident completions a
+    // pending sampler address can reach AXI after both reads finish.
+    // Require a mixed pair and check both success and fault drain.
     for (bool fail : {false,true}) {
         Bench slow;
         slow.rng = 0x700;
         while (!slow.ram.paired && slow.cycles < 100000)
-            slow.tick(s, true, true, true, 48);
-        check(slow.ram.reads.size() == 2, "no concurrent sampler and Z reads");
+            slow.tick(s, true, true, true, slow.ram.dst_reads % 2 ? 72 : 48);
+        check(slow.ram.paired && slow.ram.reads.size()==2, "no concurrent sampler and Z reads");
         if (!fail) {
             slow.run(s);
             slow.require_success(s);
