@@ -121,6 +121,18 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(set(state['prs']), {'fes-system/fes#42', 'fes-system/C64_MiSTer#42'})
         self.assertEqual(state['prs']['fes-system/fes#42']['state'], 'N/A')
 
+    def test_owner_held_pr_is_not_dispatched_until_released(self):
+        row = {'number': 9, 'headRefOid': HEAD, 'title': 'x', 'paths': ['rtl/a.sv'], 'isDraft': False}
+        held = {**row, 'labels': [{'name': 'lane:deano'}]}
+        state = org_hilq.refresh({'prs': {}}, {'C64_MiSTer': [held]}, [])
+        entry = state['prs']['fes-system/C64_MiSTer#9']
+        self.assertEqual(entry['state'], 'DRAFT'); self.assertIn('lane:deano', entry['reason'])
+        disk = types.SimpleNamespace(free=100 * 2**30)
+        with patch.object(org_hilq.shutil, 'disk_usage', return_value=disk):
+            org_hilq.dispatch(state, Path('/work'), None, lambda prefix: [], lambda *a: self.fail('dispatched'))
+        entry = org_hilq.refresh(state, {'C64_MiSTer': [row]}, [])['prs']['fes-system/C64_MiSTer#9']
+        self.assertEqual(entry['state'], 'QUEUED'); self.assertNotIn('lane:deano', entry['reason'])
+
     def test_family_contract_must_match_exact_head(self):
         contract = f'version=1\nfamily="amiga"\nfes_ref="{FES}"\ncores=["fes.amiga"]\n'
         calls = []
@@ -523,6 +535,35 @@ class TrialRunnerTests(unittest.TestCase):
                     expected = list(cores[:cores.index(failed_core) + 1] if failed_core else cores)
                     self.assertEqual(checked, expected)
                     self.assertEqual(built, expected)
+
+    def test_cleanup_keeps_evidence_and_drops_trees(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            def git(*args): subprocess.run(['git', '-C', str(root / 'fes'), '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                                           check=True, capture_output=True)
+            (root / 'fes').mkdir(); git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'x')
+            b = root / 'build'
+            for name in ('logs', 'package-out/x', 'port.git', 'mister.jtcps1-abc/proof/signoff'): (b / name).mkdir(parents=True)
+            git('worktree', 'add', '-q', '--detach', str(b / 'wt-seal'))
+            (b / 'package-out/x/core.fcore').write_text('pkg'); (b / 'seal.result').write_text('DONE')
+            signoff = b / 'mister.jtcps1-abc/proof/signoff'
+            (signoff / 'golden_top.sta.summary').write_text('slack'); (signoff / 'big.qdb').write_text('big')
+            with self.assertRaisesRegex(ValueError, 'unowned'): org_trial_runner.cleanup(b, root / 'fes')
+            self.assertTrue(signoff.exists())
+            (b / 'OWNER').write_text('owner: hilq / FES / org trial\nwhen: the trial ends\n')
+            busy = subprocess.Popen(['sleep', '60'], cwd=signoff)
+            try:
+                with self.assertRaisesRegex(RuntimeError, 'in use'): org_trial_runner.cleanup(b, root / 'fes')
+                self.assertTrue(signoff.exists())
+            finally:
+                busy.kill(); busy.wait()
+            # The caller logs into the trial's own logs folder; that must not block it.
+            with (b / 'logs/seal.log').open('w'): org_trial_runner.cleanup(b, root / 'fes')
+            self.assertEqual({p.name for p in b.iterdir()}, {'OWNER', 'logs', 'package-out', 'seal.result'})
+            self.assertEqual((b / 'logs/kept/mister.jtcps1-abc/proof/signoff/golden_top.sta.summary').read_text(), 'slack')
+            self.assertTrue((b / 'package-out/x/core.fcore').exists())
+            self.assertIn('\nexpires: ', (b / 'OWNER').read_text())
+            git('worktree', 'add', '-q', '--detach', str(b / 'wt-seal'))  # a retry can start again
 
     def test_preflight_fetches_pr_ref_and_rejects_moved_head(self):
         with tempfile.TemporaryDirectory() as d:

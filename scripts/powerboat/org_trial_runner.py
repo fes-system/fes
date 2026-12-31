@@ -27,6 +27,11 @@ JT_FOUR = [*JT_THREE, 'mister.jts16b']
 JT_FIVE = [*JT_THREE, 'mister.jts16', 'mister.jts16b']
 JT_CORE_SETS = (JT_CORES, JT_THREE, JT_FOUR, JT_FIVE, [*JT_FIVE, 'mister.jts18'])
 
+# What a finished trial keeps: result files, these folders, and copies of these reports.
+KEEP_DIRS = {'logs', 'package-out', 'quartus-lease'}
+KEEP_REPORTS = ('build-summary.json', 'signoff-timing.json', 'compile.log', 'ip-generation.log', 'reset-release.log',
+                'golden_top.sta.summary', 'golden_top.tq.drc.signoff.rpt')
+
 
 def run(*args, cwd=None):
     p = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
@@ -298,7 +303,57 @@ def seal_result(build, artifact, sha):
         (build / name).write_text(line)
 
 
+def owner_text(build, retention):
+    owner = build / 'OWNER'
+    dated = re.search(r'^created: (.+)$', owner.read_text(), re.M) if owner.exists() else None
+    created = dated[1] if dated else datetime.date.today()
+    return ('owner: hilq / FES / org trial\npurpose: exact-head fork DE25 trial\n'
+            f'created: {created}\n{retention}\n')
+
+
+def in_use(trees, proc=Path('/proc')):
+    """True when a process works in, runs from or has a file open below a tree."""
+    roots = tuple(str(tree.resolve()) + '/' for tree in trees)
+    for process in proc.glob('[0-9]*'):
+        try: links = [process / 'cwd', process / 'exe', *(process / 'fd').iterdir()]
+        except OSError: continue
+        for link in links:
+            try: target = os.readlink(link)
+            except OSError: continue
+            if (target + '/').startswith(roots): return True
+    return False
+
+
+def cleanup(build, repo_root):
+    """Drop a finished trial's sources and fit trees; keep logs, small reports and the package.
+
+    de25-seal-remote.sh calls this after the Quartus lease has ended, because
+    the lease wrapper itself runs from the trial's worktree.
+    """
+    owner = build / 'OWNER'
+    if not owner.is_file() or not owner.read_text().startswith('owner: hilq / FES / org trial\n'):
+        raise ValueError(f'unowned trial directory {build}')
+    trees = [p for p in build.iterdir() if p.is_dir() and not p.is_symlink() and p.name not in KEEP_DIRS]
+    if in_use(trees): raise RuntimeError(f'{build} is still in use')
+    for tree in trees:
+        for pattern in KEEP_REPORTS:
+            for report in tree.rglob(pattern):
+                if report.is_symlink() or not report.is_file(): continue
+                kept = build / 'logs/kept' / report.relative_to(build)
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(report, kept)
+    for tree in trees:
+        if tree.name == 'wt-seal':
+            run('git', '-C', str(repo_root), 'worktree', 'remove', '--force', str(tree))
+        else:
+            shutil.rmtree(tree)
+    owner.write_text(owner_text(build, f'expires: {datetime.date.today()}\nkeep: logs/, package-out/'))
+
+
 def main():
+    if sys.argv[1] == 'cleanup':
+        cleanup(Path(sys.argv[2]), Path(sys.argv[3]))
+        return
     pr, fes_head, selection, kind = sys.argv[1:5]
     match = SELECTION.fullmatch(selection)
     if not match or not re.fullmatch(r'[0-9a-f]{40}', fes_head): raise ValueError('invalid trial selection or FES head')
@@ -308,8 +363,9 @@ def main():
     build = q / 'builds' / f'{pr}-{fes_head[:8]}'
     (build / 'logs').mkdir(parents=True, exist_ok=True)
     owner = build / 'OWNER'
-    if not owner.exists():
-        owner.write_text(f'owner: hilq / FES / org trial\npurpose: exact-head fork DE25 trial\ncreated: {datetime.date.today()}\nwhen: queue evidence retention permits cleanup\n')
+    # A retry reuses the directory: it is live again until the next cleanup.
+    if not owner.exists() or '\nexpires:' in owner.read_text():
+        owner.write_text(owner_text(build, 'when: the trial ends'))
     phase = os.environ.get('DE25_SEAL_PHASE', 'all')
     if phase in ('preflight', 'all'):
         plan = setup(q, Path(os.environ['SEAL_R']), build, fes_head, repo, number, head)
@@ -336,6 +392,7 @@ if __name__ == '__main__':
     try: main()
     except Exception as error:
         print(f'org trial failed: {error}', file=sys.stderr)
+        if sys.argv[1:2] == ['cleanup']: sys.exit(1)
         try:
             q = Path(os.environ['SEAL_Q']); b = q / 'builds' / f'{sys.argv[1]}-{sys.argv[2][:8]}'
             for name in ('seal.result', 'core-build.result', 'build.result'): (b / name).write_text(f'FAIL org trial: {error}\n')

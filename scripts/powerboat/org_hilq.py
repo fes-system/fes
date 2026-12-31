@@ -199,8 +199,11 @@ def refresh(state, repo_prs, fes_prs):
             if not SHA.fullmatch(head): raise ValueError(f'invalid head for {repo}#{number}')
             disposition = classify(repo, pr['paths'], native_family=pr.get('native_family', False))
             k = key(repo, number)
+            owner_held = any(label.get('name') == 'lane:deano' for label in pr.get('labels') or [])
+            if owner_held and disposition['state'] == 'QUEUED':
+                disposition['reason'] = 'lane:deano (owner-held; hilq skips)'
             entry = {'repo': f'{ORG}/{repo}', 'number': number, 'head': head,
-                     'title': pr.get('title', ''), 'draft': bool(pr.get('isDraft')),
+                     'title': pr.get('title', ''), 'draft': bool(pr.get('isDraft')) or owner_held,
                      'paths': pr['paths'], 'base': pr.get('baseRefOid'),
                      **({'native_family': pr['native_family'],
                          **({'native_family_version': pr['native_family_version']} if pr.get('native_family_version') else {})}

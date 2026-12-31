@@ -122,6 +122,15 @@ copy_runner(){ local h=$1
     rsync -a "$Q/de25-seal-auto.sh" "$Q/org_trial_runner.py" "$h:$RW/hilq/" </dev/null
   else mkdir -p "$Q/builds/$PR-${H:0:8}"; fi
 }
+# Fork trials leave no source or fit tree behind, whether they passed or not.
+TRIAL_HOSTS=()
+cleanup_trials(){ local h
+  for h in "${TRIAL_HOSTS[@]+"${TRIAL_HOSTS[@]}"}"; do
+    if [[ "$h" == "$HOST" ]]; then "${SSH[@]}" "$h" "python3 '$RW/hilq/org_trial_runner.py' cleanup '$RB' '$REMOTE_REPO'"
+    else python3 "$Q/org_trial_runner.py" cleanup "$B" "$LOCAL_REPO"; fi >> "$B/logs/seal.log" 2>&1 || echo "WARN: trial cleanup failed on $h" >> "$B/logs/seal.log"
+  done
+}
+trap 'cleanup_trials; kill "$HB_PID" 2>/dev/null || true' EXIT
 acquire_and_fit(){ local h=$1 rc output QH WH BH
   grep -q '"lock_wait_start"' "$B/job-record.json" 2>/dev/null || record_event lock_wait_start "$(stamp)"
   if [[ "$h" == "$HOST" ]]; then QH="$RW/hilq"; WH="$RW/hilq/builds/$PR-${H:0:8}/wt-seal"; BH="$RB"
@@ -192,6 +201,7 @@ while :; do
       if [ -n "$ATTEMPTED_LICENSE_HOST" ] && [ "$h" = "$ATTEMPTED_LICENSE_HOST" ]; then continue; fi
       if [ "${PREFLIGHT_DONE[$h]:-0}" != 1 ]; then
         host_start=$(stamp); copy_runner "$h" || fail "runner setup failed on $h"
+        [[ "$SELECTION" != de25:org-* ]] || TRIAL_HOSTS+=("$h")
         record_event host_selected "$h"; record_event preflight_start "$host_start"
         run_host "$h" preflight >"$B/logs/preflight-$h.log" 2>&1; prc=$?
         record_event preflight_end "$(stamp)"
