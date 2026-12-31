@@ -677,9 +677,7 @@ static void test_pr_coherent_arena_ste14(void)
     test_write32(MAC_SMMU + 0x90U, MAC_CMD | 3U);
     test_write32(MAC_SMMU + 0xa0U, MAC_EVT | 3U);
     test_write32(MAC_SMMU + 0x20U, 13U);
-    test_write32(MAC_SMMU + 0x24U, 13U);
     test_write32(MAC_SMMU + 0x98U, expected_cursor);
-    test_write32(MAC_SMMU + 0x9cU, expected_cursor);
     mock_scanout_status = 0x49U;
     mock_scanout_accepted = 3U;
     mock_scanout_displayed = 3U;
