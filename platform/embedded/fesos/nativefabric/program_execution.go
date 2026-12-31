@@ -362,6 +362,9 @@ func (p *programService) startMisterShellExecution(
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 	}
+	if err := p.openCoherentArenaWhileHeld(ctx, program, o.Generation); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
 	if err := m.SetButtons(ctx, 0); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
@@ -435,6 +438,9 @@ func (p *programService) startCoreV2Execution(
 		if err := win.ZeroGuestMemory(0, span); err != nil {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
+	}
+	if err := p.openCoherentArenaWhileHeld(ctx, program, o.Generation); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
 	if program != nil && v2.Capabilities()&cg.FesCoreCapabilityPersistState != 0 && !p.skipPersistence && p.store != nil {
 		if layout, ok := v2.PersistLayout(); ok {

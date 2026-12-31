@@ -252,7 +252,19 @@ func TestFormat6CPURejections(t *testing.T) {
 			}
 		}},
 		{"coherent_bytes non power of two", func(d *Descriptor) {
+			d.Interfaces = []Interface{{ID: CoherentArenaInterfaceID, Major: 1, Minor: 0, Required: true}}
+			d.CPU.Slots = &CPUSlotsDeclaration{Perf0: &CPUSlotDescriptor{Mode: CPUSlotModeExclusive, Routine: "custom:coh"}}
+			d.CPU.Binary = &CPUBinaryDeclaration{File: AppCoreELFFile, Size: 64, SHA256: strings.Repeat("a", 64)}
 			d.CPU.FPGACoupling = &CPUFPGACoupling{CoherentBytes: 300 * 1024}
+		}},
+		{"coherent_bytes without interface", func(d *Descriptor) {
+			d.CPU.Slots = &CPUSlotsDeclaration{Perf0: &CPUSlotDescriptor{Mode: CPUSlotModeExclusive, Routine: "custom:coh"}}
+			d.CPU.Binary = &CPUBinaryDeclaration{File: AppCoreELFFile, Size: 64, SHA256: strings.Repeat("a", 64)}
+			d.CPU.FPGACoupling = &CPUFPGACoupling{CoherentBytes: MinCoherentBytes}
+		}},
+		{"coherent_bytes without custom binary", func(d *Descriptor) {
+			d.Interfaces = []Interface{{ID: CoherentArenaInterfaceID, Major: 1, Minor: 0, Required: true}}
+			d.CPU.FPGACoupling = &CPUFPGACoupling{CoherentBytes: MinCoherentBytes}
 		}},
 		{"fpga_irq targets off slot", func(d *Descriptor) {
 			d.CPU.Slots = &CPUSlotsDeclaration{Perf0: &CPUSlotDescriptor{Mode: CPUSlotModeOff}}
@@ -314,7 +326,10 @@ func TestFormat6AppCore3MemberAndReseal(t *testing.T) {
 	}
 
 	d := testFormat6DE25Descriptor(payload)
-	d.Interfaces = []Interface{{ID: HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true}}
+	d.Interfaces = []Interface{
+		{ID: HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true},
+		{ID: CoherentArenaInterfaceID, Major: 1, Minor: 0, Required: true},
+	}
 	d.CPU = &CPUDeclaration{
 		ABI: AppCoreABI,
 		Slots: &CPUSlotsDeclaration{

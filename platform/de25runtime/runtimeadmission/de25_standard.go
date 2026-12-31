@@ -28,6 +28,7 @@ const (
 	FirmwareUploadInterfaceID        = "fes.fabric.firmware-upload"
 	DE25ScanoutInterfaceID           = "fes.fabric.de25-scanout"
 	DE25HPSWindowInterfaceID         = "fes.fabric.de25-hps-window"
+	DE25CoherentArenaInterfaceID     = "fes.fabric.de25-coherent-arena"
 	DE25AtaPagedInterfaceID          = "fes.fabric.de25-ata-paged"
 	DE25Model3LoaderInterfaceID      = protocol.Model3LoaderInterface
 	DE25NDSLoaderInterfaceID         = protocol.NDSLoaderInterface
@@ -943,6 +944,10 @@ func CheckDE25CoreV2Contract(d corepackage.Descriptor) error {
 				return incompatible("de25-hps-window must be required 1.0")
 			}
 			hpsWindow = true
+		case DE25CoherentArenaInterfaceID:
+			if !iface.Required || !exact10 {
+				return incompatible("de25-coherent-arena must be required 1.0")
+			}
 		case DE25NativeCaptureID:
 			if iface.Required || !exact10 {
 				return incompatible("de25-native capture must be optional 1.0")
@@ -974,6 +979,9 @@ func CheckDE25CoreV2Contract(d corepackage.Descriptor) error {
 	}
 	if rawCapture && !hpsWindow {
 		return incompatible("de25-native capture requires fes.fabric.de25-hps-window")
+	}
+	if d.CPU != nil && d.CPU.FPGACoupling != nil && d.CPU.FPGACoupling.CoherentBytes > 0 && !seen[DE25CoherentArenaInterfaceID] {
+		return incompatible("cpu.fpga_coupling.coherent_bytes requires fes.fabric.de25-coherent-arena 1.0")
 	}
 	if err := checkCoreV2Slots(d, romLoad, removable, block); err != nil {
 		return err

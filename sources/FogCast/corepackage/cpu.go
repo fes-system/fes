@@ -44,8 +44,9 @@ const (
 	MaxHPSWindowEnd      = 0x1000_0000
 
 	// Coherent arena bounds (Tier B).
-	MinCoherentBytes = 256 << 10
-	MaxCoherentBytes = 2 << 20
+	CoherentArenaInterfaceID = "fes.fabric.de25-coherent-arena"
+	MinCoherentBytes         = 256 << 10
+	MaxCoherentBytes         = 2 << 20
 
 	// Binary arena bounds shared across Go, C++, and Python validators.
 	AppCoreELFFile       = "appcore.elf"
@@ -483,6 +484,19 @@ func validateCPUFPGACoupling(d Descriptor, c CPUFPGACoupling, resolved ResolvedC
 	if c.CoherentBytes != 0 {
 		if c.CoherentBytes < MinCoherentBytes || c.CoherentBytes > MaxCoherentBytes || !isPowerOfTwo(c.CoherentBytes) {
 			return fmt.Errorf("core package: cpu.fpga_coupling.coherent_bytes must be 0 or power-of-two in %d..%d", MinCoherentBytes, MaxCoherentBytes)
+		}
+		if !d.HasAppCoreBinary() {
+			return errors.New("core package: cpu.fpga_coupling.coherent_bytes requires a custom: routine and [cpu.binary]")
+		}
+		hasIface := false
+		for _, iface := range d.Interfaces {
+			if iface.ID == CoherentArenaInterfaceID && iface.Major == 1 {
+				hasIface = true
+				break
+			}
+		}
+		if !hasIface {
+			return fmt.Errorf("core package: cpu.fpga_coupling.coherent_bytes requires interface %s 1.x", CoherentArenaInterfaceID)
 		}
 	}
 	if len(c.FPGAIRQs) > MaxFPGAIRQs {

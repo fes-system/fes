@@ -890,6 +890,19 @@ static Error ParseCpu(const toml::table& root, const CoreTarget& target,
 			const std::uint64_t ucb = static_cast<std::uint64_t>(cb);
 			if (ucb != 0 && (ucb < 262144u || ucb > 2097152u || !IsPowerOfTwoU64(ucb)))
 				return Invalid("invalid cpu.fpga_coupling.coherent_bytes");
+			if (ucb != 0) {
+				if (!out.has_binary)
+					return Invalid("cpu.fpga_coupling.coherent_bytes requires a custom: routine and cpu.binary");
+				bool has_coh_iface = false;
+				for (const auto& iface : interfaces) {
+					if (iface.id == "fes.fabric.de25-coherent-arena" && iface.major == 1) {
+						has_coh_iface = true;
+						break;
+					}
+				}
+				if (!has_coh_iface)
+					return Invalid("cpu.fpga_coupling.coherent_bytes requires fes.fabric.de25-coherent-arena 1.x");
+			}
 			out.fpga_coupling.coherent_bytes = ucb;
 		}
 		if (Field(*ft, "fpga_irqs") != nullptr) {

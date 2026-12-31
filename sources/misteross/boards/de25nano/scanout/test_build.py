@@ -950,3 +950,13 @@ proc remove_instance {name} {}
             with self.assertRaisesRegex(ValueError, "requires explicit HPS-first"):
                 B.prepare(Path(temp) / "missing.zip", output, linux_dma=True)
             self.assertFalse(output.exists())
+
+    def test_managed_fabric_coherent_arena_keeps_fpga2hps_and_enables_smmu(self):
+        top = "save_system top.qsys\n"
+        base = "remove_instance ext_hps_f2sdram_master\n" + top
+        default_script = self.helper.isolate_managed_fabric_script(base, top)
+        self.assertIn("subsys_hps.fpga2hps", default_script)
+        coh_script = self.helper.isolate_managed_fabric_script(base, top, coherent_arena=True)
+        self.assertNotIn('remove_connection subsys_hps.fpga2hps', coh_script)
+        self.assertNotIn('string match "*subsys_hps.fpga2hps*"', coh_script)
+        self.assertIn("Keep clk_100.out_clk/subsys_hps.fpga2hps_clk", coh_script)

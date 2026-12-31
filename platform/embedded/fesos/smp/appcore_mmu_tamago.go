@@ -34,6 +34,7 @@ const (
 	appVAScanout0    uint64 = 0x3800_0000 // perf1 presenter slot 0 (4 MiB)
 	appVAScanout1    uint64 = 0x3840_0000 // perf1 presenter slot 1 (4 MiB)
 	appVACapture0    uint64 = 0x3880_0000 // perf1 presenter capture slots 0..2 (3 x 2 MiB)
+	appVACoherent    uint64 = 0x3900_0000 // Tier B coherent arena RW+EL0 UXN=1 PXN=1 WB ISH (256 KiB..2 MiB)
 
 	appTrampHostAPI  uint64 = appVATrampoline + 0x100
 	appTrampRet      uint64 = appVATrampoline + 0x000
@@ -46,6 +47,8 @@ const (
 	appMaxScratchArena       = 8 << 20
 	appMaxSharedArena        = 4 << 20
 	appMaxJITArena           = 16 << 20
+	appMinCoherentArena      = 256 << 10
+	appMaxCoherentArena      = 2 << 20
 	appMaxHPSWinSlice        = 32 << 20
 	appMaxELFArena           = 1 << 20
 	appArenaPoolBytes        = 32 << 20
@@ -66,6 +69,7 @@ const (
 	l2IdxScanout0 = int((appVAScanout0 >> 21) & 511)    // 0x1c0..0x1c1
 	l2IdxScanout1 = int((appVAScanout1 >> 21) & 511)    // 0x1c2..0x1c3
 	l2IdxCapture0 = int((appVACapture0 >> 21) & 511)    // 0x1c4..0x1c6
+	l2IdxCoherent = int((appVACoherent >> 21) & 511)    // 0x1c8
 
 	// ARM64 stage-1 descriptor bits (4 KiB granule, 39-bit VA).
 	descValid  = uint64(1)
@@ -111,8 +115,9 @@ type appSlotTables struct {
 	l3JITRW   [8]appPageTable
 	l3JITRX   [8]appPageTable
 	l3Scanout [4]appPageTable
-	l3Staging [2]appPageTable
-	l3Capture [3]appPageTable
+	l3Staging  [2]appPageTable
+	l3Capture  [3]appPageTable
+	l3Coherent [1]appPageTable
 }
 
 type slotMappingParams struct {
@@ -127,6 +132,8 @@ type slotMappingParams struct {
 	jitPA           uintptr
 	jitBytes        uint64
 	allowJITExec    bool
+	coherentPA      uintptr
+	coherentBytes   uint64
 	mapMMIOCore     bool
 	hpsSliceOffset  uint64
 	hpsSliceBytes   uint64
@@ -149,6 +156,7 @@ var (
 	appELFArenaRaw         [appMaxELFArena + appPageBytes]byte
 	appStacksRaw           [SlotCount*appStackBytes + appPageBytes]byte
 	appArenaPoolRaw        [appArenaPoolBytes + appPageBytes]byte
+	appCoherentPoolRaw     [appMaxCoherentArena * 2]byte
 	appPresenterStagingRaw [appPresenterStagingBytes + appPageBytes]byte
 	appLogRing             AppLogRing
 
@@ -204,6 +212,18 @@ func appArenaPoolSlice() []byte {
 func appPresenterStagingSlice() []byte {
 	base := alignPage(uintptr(unsafe.Pointer(&appPresenterStagingRaw[0])))
 	return unsafe.Slice((*byte)(unsafe.Pointer(base)), appPresenterStagingBytes)
+}
+
+// CoherentArenaBacking returns a 2 MiB-aligned Normal-WB ISH backing slice
+// sized to span bytes (256 KiB..2 MiB, power-of-two).
+func CoherentArenaBacking(span uint64) ([]byte, uintptr, error) {
+	if span < appMinCoherentArena || span > appMaxCoherentArena || (span&(span-1)) != 0 {
+		return nil, 0, fmt.Errorf("smp: invalid coherent_bytes %d (must be power-of-two in 256KiB..2MiB)", span)
+	}
+	mask := uintptr(appMaxCoherentArena - 1)
+	base := (uintptr(unsafe.Pointer(&appCoherentPoolRaw[0])) + mask) &^ mask
+	sl := unsafe.Slice((*byte)(unsafe.Pointer(base)), span)
+	return sl, base, nil
 }
 
 func appSharedArenaSlice() []byte {
@@ -546,6 +566,18 @@ func buildSlotPageTables(p slotMappingParams) (uint64, [4]uint64, error) {
 		}
 	}
 
+	// Phase 4 Tier B coherent arena (256 KiB..2 MiB Normal-WB ISH RW+EL0 UXN=1 PXN=1).
+	if p.coherentBytes > 0 {
+		if p.coherentBytes < appMinCoherentArena || p.coherentBytes > appMaxCoherentArena ||
+			(p.coherentBytes&(p.coherentBytes-1)) != 0 {
+			return 0, initDescs, fmt.Errorf("smp: invalid coherent_bytes %d", p.coherentBytes)
+		}
+		if err := mapRegionL3(&t.l2Zero, t.l3Coherent[:], l2IdxCoherent, uint64(p.coherentPA), p.coherentBytes,
+			descAPRW0|descPXN|descUXN|descSHIn|descAttr1); err != nil {
+			return 0, initDescs, err
+		}
+	}
+
 	// Phase 3 custom perf1 presenter scanout + staging + read-only capture slots.
 	if p.isPresenter {
 		for s := 0; s < 2; s++ {
@@ -606,6 +638,14 @@ func clearSlotPresenterMappings(sid SlotID) {
 	cleanCacheRange(uintptr(unsafe.Pointer(&t.l2Zero[l2IdxScanout0])), 7*8)
 }
 
+func clearSlotCoherentMappings(sid SlotID) {
+	t := appSlotTablePtr(sid)
+	t.l2Zero[l2IdxCoherent] = 0
+	clear(t.l3Coherent[0][:])
+	cleanCacheRange(uintptr(unsafe.Pointer(&t.l2Zero[l2IdxCoherent])), 8)
+	cleanCacheRange(uintptr(unsafe.Pointer(&t.l3Coherent[0])), unsafe.Sizeof(t.l3Coherent[0]))
+}
+
 type ctxPageParams struct {
 	sid            SlotID
 	cntfrq         uint64
@@ -614,6 +654,7 @@ type ctxPageParams struct {
 	hpsBytes       uint64
 	jitBytes       uint64
 	allowJITExec   bool
+	coherentBytes  uint64
 	mapMMIOCore    bool
 	isPresenter    bool
 	capturePresent [3]bool
@@ -649,6 +690,10 @@ func populateCtxPage(cp ctxPageParams) {
 	if cp.hpsBytes > 0 {
 		binary.LittleEndian.PutUint64(p[0x38:0x40], appVAHPSWindow)
 		binary.LittleEndian.PutUint64(p[0x40:0x48], cp.hpsBytes)
+	}
+	if cp.coherentBytes > 0 {
+		binary.LittleEndian.PutUint64(p[0x48:0x50], appVACoherent)
+		binary.LittleEndian.PutUint64(p[0x50:0x58], cp.coherentBytes)
 	}
 	if cp.jitBytes > 0 {
 		binary.LittleEndian.PutUint64(p[0x58:0x60], appVAJITRW)

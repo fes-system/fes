@@ -218,6 +218,7 @@ type selectedProgram struct {
 	standardScanout  bool
 	misterShell      bool
 	coreV2           bool
+	coherentArena    bool
 	dreamcast        bool
 	disc             *dreamcastDisc
 	hasHPSWindow     bool

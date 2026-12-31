@@ -2,7 +2,7 @@ schema: mister-packages.v1
 kind: fabric
 id: fes.fabric.embedded.bridges
 major: 1
-minor: 12
+minor: 13
 description: >-
   Experimental owned Nano firmware bridge channel. A private call number and
   opt-in cookie select this channel. The number is unused in the inspected pin, not an
@@ -39,6 +39,8 @@ constants:
   - {name: FesEmbeddedBridgeSourceReleaseTag, value: 0x46535231}
   - {name: FesEmbeddedBridgePreparePr, value: 15}
   - {name: FesEmbeddedBridgePrTag, value: 0x46505231}
+  - {name: FesEmbeddedBridgeCoherentArena, value: 16}
+  - {name: FesEmbeddedBridgeCoherentTag, value: 0x46434131}
   - {name: FesEmbeddedBridgeRequestFabric, value: 0x100}
   - {name: FesEmbeddedBridgeRequestHeld, value: 0x200}
   - {name: FesEmbeddedBridgeNotReady, value: 5}

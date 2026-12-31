@@ -251,6 +251,9 @@ func (p *programService) setupStandardCore(
 			return err
 		}
 	}
+	if err := p.openCoherentArenaWhileHeld(ctx, program, o.Generation); err != nil {
+		return err
+	}
 
 	now := p.limits.Now()
 	if p.wallClockNow != nil {

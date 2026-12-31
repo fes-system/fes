@@ -1027,6 +1027,12 @@ public:
  // Internal capture setup, never exported through the daemon API. The caller
  // owns the returned descriptor; it is for the trusted installed reader only.
  virtual Error DuplicateNativeCaptureWindow(int*) = 0;
+ // Returns a caller-owned duplicate of the active held-granted coherent arena
+ // FD (or *out == -1 when no coherent arena is active).
+ virtual Error DuplicateCoherentArenaFd(int* out) {
+  if (out) *out = -1;
+  return {};
+ }
  virtual Error ShareMenuWindow(int*) {
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
  }

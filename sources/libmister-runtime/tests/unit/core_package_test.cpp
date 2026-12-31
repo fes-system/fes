@@ -964,13 +964,17 @@ void TestFormat6DeclarativeSlots()
 		"\n[cpu.fpga_coupling.hps_window_slice]\noffset = 33554432\nbytes = 65536\n"
 		"\n[[cpu.fpga_coupling.fpga_irqs]]\nline = 5\ntarget = \"perf0\"\ntrigger = \"edge\"\nmode = \"vector\"\n";
 	const std::string win_iface =
-		"[[interfaces]]\nid = \"fes.fabric.de25-hps-window\"\nmajor = 1\nminor = 0\nrequired = true\n";
+		"[[interfaces]]\nid = \"fes.fabric.de25-hps-window\"\nmajor = 1\nminor = 0\nrequired = true\n"
+		"[[interfaces]]\nid = \"fes.fabric.de25-coherent-arena\"\nmajor = 1\nminor = 0\nrequired = true\n";
 	mister::native::OpenedCorePackage ac_pkg;
 	assert(open_appcore(elf_ok, appcore_toml, win_iface, &ac_pkg).ok());
 	assert(ac_pkg.descriptor.cpu.has_binary && ac_pkg.descriptor.cpu.has_fpga_coupling);
 	assert(ac_pkg.descriptor.cpu.fpga_coupling.fpga_irqs.size() == 1);
-	// Negative: missing hps-window interface, W^X ELF, missing on_irq().
+	// Negative: missing hps-window interface, missing coherent-arena interface, W^X ELF, missing on_irq().
 	assert(!open_appcore(elf_ok, appcore_toml, "interfaces = []\n", &ac_pkg).ok());
+	assert(!open_appcore(elf_ok, appcore_toml,
+		"[[interfaces]]\nid = \"fes.fabric.de25-hps-window\"\nmajor = 1\nminor = 0\nrequired = true\n",
+		&ac_pkg).ok());
 	const std::string elf_wx = build_test_elf("coproc", true, true, true);
 	mister::native::ParsedAppCoreELF wx_parsed;
 	assert(!mister::native::ValidateAppCoreELF(reinterpret_cast<const std::uint8_t*>(elf_wx.data()), elf_wx.size(), &wx_parsed).ok());

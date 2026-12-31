@@ -250,7 +250,7 @@ when live storage is enabled).
 | **1a. Core MMIO** | LWH2F `0x2002_0000..0x2002_FFFF` (64 KiB) | `Device-nGnRE`; ~150 ns reads, posted writes. Page-isolated from system CSRs (`0x2001_0300..0x2001_0700`). | Phase 2 |
 | **1b. Burst FIFO** | Optional HPS2FPGA 128-bit window | `Normal-NC` write-combining; NEON `ldp`/`stp q0, q1` 32/64 B bursts into FPGA command/polygon/audio FIFOs at multi-GB/s. | Phase 2+ |
 | **2a. Bulk DDR (Tier A)** | Sub-slice of [`fes.fabric.de25-hps-window`](../../sources/mister-packages/packages/fabric/fes_fabric_de25_hps_window.yaml) (256 MiB) | `Normal-NC` (`F2SDRAM`); zero cache-flush ioctls, bulk guest RAM/VRAM/ring buffers. | Phase 2 |
-| **2b. L3 Coherent (Tier B)** | `fes.fabric.de25-coherent-arena` 1.0 (`256 KiB–2 MiB`) | `F2H` ACE-Lite → Agilex 5 CCU/DSU shared L3, `Normal-WB Inner-Shareable`; ~30–40 ns FPGA↔ARM latency, zero DDR round-trips, zero flushes. | Phase 4 |
+| **2b. L3 Coherent (Tier B)** | [`fes.fabric.de25-coherent-arena`](../../sources/mister-packages/packages/fabric/fes_fabric_de25_coherent_arena.yaml) 1.0 (LWH2F `0x10800`, SMMU StreamID `14`, `256 KiB–2 MiB` pow2) | `F2H` (`fpga2hps`) 256-bit ACE5-Lite → Agilex 5 CCU/DSU shared L3, `Normal-WB Inner-Shareable`; ~30–40 ns FPGA↔ARM latency, zero DDR round-trips, zero flushes. | Phase 4 |
 | **3. Direct FPGA IRQs** | `f2s_irq[63:0]` → GIC-600 SPIs `48..111` | `GICD_IROUTER<n>` routes declared lines directly to `eff0`/`perf0`/`perf1`, bypassing Core 0. | Phase 2 |
 | **4. Cycle Budget** | `CNTPCT_EL0` + FPGA cycle counter | Slack-windowed execution: run up to `T_fpga + N` cycles, stalling only on cross-chip bus reads. | Phase 2 |
 
@@ -269,7 +269,22 @@ with:
 
 A coherent 64-byte write from the FPGA fabric automatically clears the global
 exclusive monitor and wakes the A76 in ~35 ns with zero GIC interrupt, zero MMIO
-read, and zero polling traffic.
+read, and zero polling traffic. `fes_appcore.h` provides the portable helpers
+`fes_coherent_arm_monitor32()` and `fes_coherent_wait_change32()`.
+
+On DE25 FesOS, EL3 installs `STE[14]` (Normal Outer-WB Inner-WB, `SHCFG=ISH`,
+`S2AP=RW`, `XN=1`) via `FesEmbeddedBridgeCoherentArena` and releases bridge mask
+`12` (`F2SDRAM0 | FPGA2SOC`); teardown calls `ReleaseAfterQuiesce`, revokes
+`STE[14]`, unmaps the slot's `EL0t` pages, and zeroes the arena. On DE25 Linux,
+`fes_de25_coherent.ko` (`/dev/fes-de25-coherent`) attaches synthetic StreamID
+`14` to `arm,smmu-v3` via `iommu_fwspec_init()` before `platform_device_add()`
+(no DT overlay needed) and hands a bounded grant FD (`O_RDWR | O_CLOEXEC`,
+`VM_MAYEXEC` cleared) to the unprivileged `seccomp-bpf` `appcore-host` worker.
+In hardware, `fes_de25_coherent_arena` enforces natural alignment and
+`[offset, offset + 64) <= grant_span` (latching sticky `FaultNoGrant` /
+`FaultOutside` / `FaultResponse` with zero bus traffic on guard violation) and
+uses a compact single 16×32 MLAB staging buffer + shared 256-bit beat shift
+register over a 32-bit word-streaming `core_coh` conduit.
 
 ### 4.2 Direct FPGA Interrupt Modes
 

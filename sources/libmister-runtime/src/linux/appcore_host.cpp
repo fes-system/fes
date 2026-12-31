@@ -59,8 +59,8 @@ constexpr std::uint64_t kCoreMMIOBase = 0x20020000ull;
 constexpr std::size_t kCoreMMIOSize = 0x10000u;
 constexpr std::size_t kGuardStackSize = 64u * 1024u;
 constexpr std::size_t kMaxSpans = 16u;
-constexpr std::size_t kMaxPassedFds = 8u;
-constexpr std::uint32_t kMaxTestCase = 16u;
+constexpr std::size_t kMaxPassedFds = 9u;
+constexpr std::uint32_t kMaxTestCase = 18u;
 constexpr std::size_t kCaptureBeaconOffset = kAppCoreCaptureSlotBytes - 64u + 8u * 4u;
 
 #if defined(__aarch64__)
@@ -579,6 +579,8 @@ void EmitReturn42(std::uint8_t* rw)
 
 static void* g_test_fault_page = nullptr;
 static void* g_capture_map = nullptr;
+static void* g_coherent_map = nullptr;
+static std::uint64_t g_coherent_bytes = 0;
 
 int RunChildTestCase(AppCoreHostTestCase tc, AppCoreHostControlPage* ctrl,
 	std::uint8_t* shared, std::size_t shared_bytes)
@@ -814,6 +816,27 @@ int RunChildTestCase(AppCoreHostTestCase tc, AppCoreHostControlPage* ctrl,
 		while (ctrl->stop_req.load(std::memory_order_acquire) == 0) sched_yield();
 		return 0;
 	}
+	if (tc == AppCoreHostTestCase::coherent_arena_rw_and_wakeup) {
+		if (g_coherent_map == nullptr || g_coherent_bytes < 262144u) return 2;
+		ctrl->ready.store(1, std::memory_order_release);
+		auto* coh32 = static_cast<volatile std::uint32_t*>(g_coherent_map);
+		// Wait for parent to publish 0xC04E0001u in coherent arena word 0.
+		while (__atomic_load_n(&coh32[0], __ATOMIC_ACQUIRE) != 0xC04E0001u) {
+			if (ctrl->stop_req.load(std::memory_order_acquire) != 0) return 3;
+			sched_yield();
+		}
+		__atomic_store_n(&coh32[1], 0xA5A55A5Au, __ATOMIC_RELEASE);
+		ctrl->test_out0.store(__atomic_load_n(&coh32[0], __ATOMIC_RELAXED), std::memory_order_relaxed);
+		ctrl->test_out1.store(static_cast<std::uint32_t>(g_coherent_bytes), std::memory_order_relaxed);
+		ctrl->steps.store(1, std::memory_order_release);
+		while (ctrl->stop_req.load(std::memory_order_acquire) == 0) sched_yield();
+		return 0;
+	}
+	if (tc == AppCoreHostTestCase::coherent_arena_mprotect_exec_seccomp) {
+		if (g_coherent_map == nullptr || g_coherent_bytes == 0) return 2;
+		(void)mprotect(g_coherent_map, static_cast<std::size_t>(g_coherent_bytes), PROT_READ | PROT_WRITE | PROT_EXEC);
+		return 4;
+	}
 	if (tc == AppCoreHostTestCase::presenter_capture_ro_and_media) {
 		if (g_capture_map == nullptr || shared == nullptr || shared_bytes < sizeof(AppCoreMediaRing) + 64u) return 2;
 		const auto* cap = static_cast<const std::uint8_t*>(g_capture_map);
@@ -890,7 +913,7 @@ int RunAppCoreHostMain(int argc, char** argv)
 	(void)prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
 
 	WirePayload payload{};
-	int fds[kMaxPassedFds] = {-1, -1, -1, -1, -1, -1, -1, -1};
+	int fds[kMaxPassedFds] = {-1, -1, -1, -1, -1, -1, -1, -1, -1};
 	std::size_t fd_count = 0;
 	if (!RecvConfigAndFds(sock, &payload, fds, &fd_count) ||
 		payload.cfg.ctrl_fd_idx < 0 || payload.cfg.shared_fd_idx < 0 ||
@@ -911,6 +934,7 @@ int RunAppCoreHostMain(int argc, char** argv)
 	const int image_fd = fd_at(payload.cfg.image_fd_idx);
 	const int scratch_fd = fd_at(payload.cfg.scratch_fd_idx);
 	const int jit_fd = fd_at(payload.cfg.jit_fd_idx);
+	const int coherent_fd = fd_at(payload.cfg.coherent_fd_idx);
 	const int presenter_slots_fd = fd_at(payload.cfg.presenter_slots_fd_idx);
 	const int capture_fd = fd_at(payload.cfg.capture_fd_idx);
 
@@ -983,6 +1007,15 @@ int RunAppCoreHostMain(int argc, char** argv)
 		} else {
 			g_jit_rx = nullptr;
 		}
+	}
+
+	// Phase 4 Tier B bounded coherent arena mapping (RW only, never executable).
+	if (coherent_fd >= 0 && payload.cfg.coherent_bytes > 0) {
+		void* coh = mmap(nullptr, static_cast<std::size_t>(payload.cfg.coherent_bytes),
+			PROT_READ | PROT_WRITE, MAP_SHARED, coherent_fd, 0);
+		if (coh == MAP_FAILED) _exit(14);
+		g_coherent_map = coh;
+		g_coherent_bytes = payload.cfg.coherent_bytes;
 	}
 
 	// Phase 3 unspoofable custom perf1 presenter slots (hardware scan_fd is NEVER mapped here!).
@@ -1086,6 +1119,8 @@ int RunAppCoreHostMain(int argc, char** argv)
 	ctx.scratch_bytes = scratch_map ? payload.cfg.scratch_bytes : 0;
 	ctx.shared_mem = shared;
 	ctx.shared_bytes = shared_bytes;
+	ctx.coherent_mem = g_coherent_map;
+	ctx.coherent_bytes = g_coherent_map ? g_coherent_bytes : 0;
 	ctx.jit_rw = g_jit_rw;
 	ctx.jit_rx = g_jit_rx;
 	ctx.jit_bytes = g_jit_rw ? g_jit_bytes : 0;
@@ -1211,6 +1246,7 @@ Error AppCoreHostProcess::SpawnWithMemfds(AppCoreHostLaunchConfig cfg,
 	const std::string& self_exe_path,
 	int external_shared_fd,
 	int external_jit_fd,
+	int external_coherent_fd,
 	int external_presenter_slots_fd,
 	int external_capture_fd)
 {
@@ -1365,6 +1401,7 @@ Error AppCoreHostProcess::SpawnWithMemfds(AppCoreHostLaunchConfig cfg,
 	cfg.image_fd_idx = push_fd(image_fd);
 	cfg.scratch_fd_idx = push_fd(scratch_fd);
 	cfg.jit_fd_idx = push_fd(jit_fd);
+	cfg.coherent_fd_idx = push_fd(external_coherent_fd);
 	cfg.presenter_slots_fd_idx = push_fd(pres_fd);
 	cfg.capture_fd_idx = push_fd(external_capture_fd);
 
@@ -1410,6 +1447,7 @@ Error AppCoreHostProcess::StartELF(const native::ParsedAppCoreELF& parsed,
 	cfg.shared_bytes = static_cast<std::uint32_t>(opts.shared_bytes >= 4096 ? opts.shared_bytes : 4096);
 	cfg.jit_bytes = opts.jit_bytes;
 	cfg.allow_jit_exec = opts.allow_jit_exec;
+	cfg.coherent_bytes = opts.coherent_bytes;
 	cfg.is_presenter = opts.is_presenter;
 	cfg.capture_view_offset = opts.capture_view_offset;
 	cfg.capture_view_bytes = opts.capture_view_bytes;
@@ -1426,7 +1464,8 @@ Error AppCoreHostProcess::StartELF(const native::ParsedAppCoreELF& parsed,
 	cfg.mem_span = parsed.mem_span;
 	std::memcpy(cfg.routine_name, routine_name.data(), routine_name.size());
 	return SpawnWithMemfds(cfg, {}, parsed.raw.data(), parsed.raw.size(), "/proc/self/exe",
-		opts.external_shared_fd, opts.external_jit_fd, opts.external_presenter_slots_fd, opts.external_capture_fd);
+		opts.external_shared_fd, opts.external_jit_fd, opts.external_coherent_fd,
+		opts.external_presenter_slots_fd, opts.external_capture_fd);
 }
 
 Error AppCoreHostProcess::StartELF(const native::ParsedAppCoreELF& parsed,
@@ -1455,6 +1494,7 @@ Error AppCoreHostProcess::StartTestCase(AppCoreHostTestCase test_case,
 	cfg.shared_bytes = static_cast<std::uint32_t>(opts.shared_bytes >= 4096 ? opts.shared_bytes : 4096);
 	cfg.jit_bytes = opts.jit_bytes;
 	cfg.allow_jit_exec = opts.allow_jit_exec;
+	cfg.coherent_bytes = opts.coherent_bytes;
 	cfg.is_presenter = opts.is_presenter;
 	cfg.capture_view_offset = opts.capture_view_offset;
 	cfg.capture_view_bytes = opts.capture_view_bytes;
@@ -1466,7 +1506,8 @@ Error AppCoreHostProcess::StartTestCase(AppCoreHostTestCase test_case,
 	cfg.pin_cpu = opts.pin_cpu;
 	cfg.test_case = static_cast<std::uint32_t>(test_case);
 	return SpawnWithMemfds(cfg, {}, nullptr, 0, self_exe_path,
-		opts.external_shared_fd, opts.external_jit_fd, opts.external_presenter_slots_fd, opts.external_capture_fd);
+		opts.external_shared_fd, opts.external_jit_fd, opts.external_coherent_fd,
+		opts.external_presenter_slots_fd, opts.external_capture_fd);
 }
 
 Error AppCoreHostProcess::StartTestCase(AppCoreHostTestCase test_case,

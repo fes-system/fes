@@ -438,7 +438,8 @@ public:
 	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
 		const std::vector<std::uint8_t>& appcore_elf,
 		std::unique_ptr<CpuHdmiBackend> presenter_backend,
-		std::vector<PreparedMediaUnit> initial_media);
+		std::vector<PreparedMediaUnit> initial_media,
+		int pregranted_coherent_fd = -1);
 	void Stop();
 
 	// Phase 3 custom perf1 presenter surface (unspoofable host-only scanout).
@@ -534,6 +535,10 @@ private:
 	int jit_memfd_ = -1;
 	std::uint8_t* jit_parent_map_ = nullptr;
 	std::size_t jit_bytes_ = 0;
+
+	// Phase 4 Tier B bounded coherent arena grant FD from /dev/fes-de25-coherent.
+	int coherent_fd_ = -1;
+	std::uint64_t coherent_bytes_ = 0;
 
 	// Phase 3 custom perf1 presenter state (host owns hardware scanout exclusively).
 	std::atomic<bool> has_custom_presenter_{false};

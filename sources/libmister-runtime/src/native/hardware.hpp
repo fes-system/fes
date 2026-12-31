@@ -169,6 +169,14 @@ public:
  Error ShareMenuWindow(int*) override;
  Error CaptureMenuFrame(CapturedFrame*) override;
  Error DuplicateNativeCaptureWindow(int*) override;
+ Error DuplicateCoherentArenaFd(int*) override;
+ using CoherentArenaAllocHook = std::function<Error(std::uint64_t bytes, std::uint64_t generation, int* out_fd)>;
+ using CoherentArenaRevokeHook = std::function<Error(int grant_fd)>;
+ void SetCoherentArenaHooksForTest(CoherentArenaAllocHook alloc, CoherentArenaRevokeHook revoke)
+ {
+  coherent_alloc_hook_ = std::move(alloc);
+  coherent_revoke_hook_ = std::move(revoke);
+ }
  Error MenuBackSlot(std::uint8_t*) const override;
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;
  Error PresentMenuSlotPaced(std::uint8_t,std::uint32_t,MenuDisplayInfo*) override;
@@ -269,8 +277,15 @@ private:
  std::unique_ptr<Model3Persistence> model3_pending_save_;
  std::string model3_pending_save_dir_;
  bool HpsDdrAvailable() const;
+ Error OpenCoherentArena(std::uint64_t bytes, std::uint64_t generation);
+ Error ReleaseCoherentArena(const char* operation, const std::string& system, const std::string& core);
  Error ReleaseHpsWindow(const char* operation, const std::string& system, const std::string& core,
   bool machine_quiesced = false, std::uint64_t deadline = 0);
+ int coherent_arena_fd_ = -1;
+ std::uint64_t coherent_arena_bytes_ = 0;
+ bool coherent_arena_poisoned_ = false;
+ CoherentArenaAllocHook coherent_alloc_hook_;
+ CoherentArenaRevokeHook coherent_revoke_hook_;
  MenuDisplayStatus menu_status_;
  Error menu_revoke_error_;
  std::string menu_directory_,menu_package_id_;

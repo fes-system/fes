@@ -1826,7 +1826,12 @@ mutually exclusive with `fes.routine.hdmi_scanout`/`hdmi_helper`) revoke guest
 access to presented front slots, disable `crop_960` and composite Tenfoot
 `OverlayView` frames on the host while overlays are active, and isolate
 `/v1/display/frame?source=raw` (capture slot or uncomposited staging) from
-`source=display` (host-owned front scanout slot).
+`source=display` (host-owned front scanout slot). Tier B L3-coherent
+FPGA↔CPU arenas (`fes.fabric.de25-coherent-arena` 1.0, SMMU StreamID `14`,
+LWH2F `0x10800`, `256 KiB..2 MiB` power-of-two naturally aligned Normal-WB ISH
+memory) require `custom:`/`[cpu.binary]` whenever `coherent_bytes > 0` and
+expose `fes_coherent_arm_monitor32()`/`fes_coherent_wait_change32()` for
+`LDAXR`+`WFE` doorbell waits without cache flushes.
 
 Format-3 ROM staging reads one owned envelope buffer bounded by its declared
 size. Package payload and map bytes borrow that immutable buffer during the

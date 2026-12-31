@@ -27,7 +27,11 @@ and content selection; the MiSTer is a small, directly controlled target.
   `jit_exec_slots` with teardown zeroing and `IC IALLUIS`) and custom `perf1`
   scanout presenters (`scanout_role = "presenter"`) with unspoofable front-slot
   write revocation, host-composited `OverlayView` rendering, and
-  `source=raw|display` frame capture isolation.
+  `source=raw|display` frame capture isolation, and Tier B L3-coherent
+  FPGA↔CPU arenas (`fes.fabric.de25-coherent-arena` 1.0, SMMU StreamID `14`,
+  LWH2F `0x10800`, `256 KiB..2 MiB` power-of-two naturally aligned Normal-WB
+  ISH memory with `fes_coherent_arm_monitor32`/`fes_coherent_wait_change32`
+  `LDAXR`+`WFE` doorbell helpers).
 
 - A kit can index ZX81 cassettes from a configured read-only FogCast source.
   Titles are saved in its own library; first Play verifies and caches the

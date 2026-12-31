@@ -25,6 +25,7 @@ static uint64_t fes_nano_window_generation;
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
 int fes_nano_pr_prepare(uint64_t size,uint64_t owner,uint64_t generation,uint64_t r[4]);
 int fes_nano_pr_active(void);
+int fes_nano_pr_coherent_grant(uint64_t base,uint64_t span);
 #endif
 
 static void fes_nano_window_failure(struct fes_nano_identity_probe *p,int error)
@@ -47,6 +48,9 @@ static int fes_nano_window_control(uint32_t fid,uint64_t operation,uint64_t owne
     unsigned context=bridge && (operation==FES_EMBEDDED_BRIDGE_CONTEXT_PART0 || operation==FES_EMBEDDED_BRIDGE_CONTEXT_PART1);
     unsigned control=bridge && operation==FES_EMBEDDED_BRIDGE_CONTROL;
     const uint64_t release=FES_EMBEDDED_BRIDGE_RELEASE | (8ULL<<FES_EMBEDDED_BRIDGE_RELEASE_SHIFT);
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    const uint64_t release_coherent=FES_EMBEDDED_BRIDGE_RELEASE | (12ULL<<FES_EMBEDDED_BRIDGE_RELEASE_SHIFT);
+#endif
     if(snapshot)return 0;
 #if defined(FES_NANO_SD_SHARED) && FES_NANO_SD_SHARED
     if(fid==FES_EMBEDDED_SD_CALL && cookie==FES_EMBEDDED_SD_COOKIE)return 0;
@@ -80,6 +84,25 @@ static int fes_nano_window_control(uint32_t fid,uint64_t operation,uint64_t owne
         return raw;
     }
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(fes_nano_window_phase==FES_WINDOW_DATA && p &&
+       (p->abi==FES_NANO_PROGRAM_PR_SHELL_ABI || p->abi==FES_NANO_PROGRAM_STANDARD_ABI) &&
+       bridge && (operation&0xffffULL)==FES_EMBEDDED_BRIDGE_COHERENT_ARENA) {
+        r[1]=(uint64_t)FES_EMBEDDED_BRIDGE_TAG<<32;r[2]=r[3]=0;
+        if(!c || !c->bridges || !p->active || p->failed || p->bridges!=c->bridges ||
+           c->bridges->failed || !owner || !generation ||
+           owner!=c->bridges->state.owner || generation!=c->bridges->state.generation) {
+            r[0]=2;return 1;
+        }
+        if(busy) { r[0]=1;return 1; }
+        uint64_t coh_base=(operation>>32)&0xffffffffULL;
+        uint64_t coh_span=((operation>>16)&0xffffULL)<<12;
+        if(fes_nano_pr_coherent_grant(coh_base,coh_span)==0) {
+            r[0]=0;r[1]=(uint64_t)FES_EMBEDDED_BRIDGE_COHERENT_TAG<<32;
+        } else {
+            r[0]=3;
+        }
+        return 1;
+    }
     if(fes_nano_window_phase==FES_WINDOW_DATA && p && p->abi==FES_NANO_PROGRAM_PR_SHELL_ABI) {
         if(!bridge && fes_nano_pr_active() &&
            (fid==INTEL_SIP_SMC_FPGA_CONFIG_START || fid==INTEL_SIP_SMC_FPGA_CONFIG_WRITE ||
@@ -141,7 +164,12 @@ static int fes_nano_window_control(uint32_t fid,uint64_t operation,uint64_t owne
        generation!=c->bridges->state.generation)return 1;
     if(busy) { r[0]=1;return 1; }
     unsigned held=fes_nano_window_phase==FES_WINDOW_CONTROL;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    unsigned allow_coherent=(p->abi==FES_NANO_PROGRAM_PR_SHELL_ABI || p->abi==FES_NANO_PROGRAM_STANDARD_ABI);
+    if(held && (operation==release || (allow_coherent && operation==release_coherent))) {
+#else
     if(held && operation==release) {
+#endif
         fes_nano_window_phase=FES_WINDOW_RETIRED;
         p->stage=FES_ID_DDR_PREPARE;
         int status=fes_nano_platform_window_prepare();

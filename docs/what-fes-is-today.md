@@ -317,4 +317,5 @@ Do not say that:
 | Boards, toolchains and tiers | [Core support matrix](support-matrix.md) |
 | Family repositories | [Native core repositories](native-core-repos.md) |
 | Roadmap | [Forward plan](plans/forward-plan.md) |
+| DE25 App Cores (`fes.appcore.v1`) | [ADR 0020](adr/0020-de25-appcore-hybrid-execution.md) and [design](design/de25-appcore-hybrid.md) (Phases 1–4 implemented; Phase 4 adds `fes.fabric.de25-coherent-arena` 1.0) |
 | Decisions | [ADRs](adr/README.md) |

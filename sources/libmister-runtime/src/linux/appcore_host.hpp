@@ -115,12 +115,15 @@ enum class AppCoreHostTestCase : std::uint32_t {
 	presenter_overlay_crop_reject = 14,
 	shared_arena_peer_and_input = 15,
 	presenter_capture_ro_and_media = 16,
+	coherent_arena_rw_and_wakeup = 17,
+	coherent_arena_mprotect_exec_seccomp = 18,
 };
 
 struct AppCoreHostLaunchConfig {
 	std::uint32_t scratch_bytes = 0;
 	std::uint32_t shared_bytes = 65536;
 	std::uint64_t jit_bytes = 0;
+	std::uint64_t coherent_bytes = 0;
 	std::uint64_t capture_view_offset = 0;
 	std::uint64_t capture_view_bytes = 0;
 	std::uint32_t fuse_ms = 2;
@@ -140,6 +143,7 @@ struct AppCoreHostLaunchConfig {
 	std::int8_t image_fd_idx = -1;
 	std::int8_t scratch_fd_idx = -1;
 	std::int8_t jit_fd_idx = -1;
+	std::int8_t coherent_fd_idx = -1;
 	std::int8_t presenter_slots_fd_idx = -1;
 	std::int8_t capture_fd_idx = -1;
 	std::uint32_t page_span_count = 0;
@@ -164,6 +168,8 @@ struct AppCoreHostStartOptions {
 	std::uint64_t jit_bytes = 0;
 	int external_jit_fd = -1;
 	bool allow_jit_exec = false;
+	std::uint64_t coherent_bytes = 0;
+	int external_coherent_fd = -1;
 	bool map_mmio_core = false;
 	bool is_presenter = false;
 	int external_presenter_slots_fd = -1;
@@ -249,6 +255,7 @@ private:
 		const std::string& self_exe_path,
 		int external_shared_fd,
 		int external_jit_fd,
+		int external_coherent_fd,
 		int external_presenter_slots_fd,
 		int external_capture_fd);
 	void Cleanup();

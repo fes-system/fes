@@ -1174,6 +1174,15 @@ def validate_cpu(value: object, platform: str, device: str, err_cls=ValueError, 
             cb = _check_int(fc["coherent_bytes"], "cpu.fpga_coupling.coherent_bytes", 0, MAX_COHERENT_BYTES, err_cls)
             if cb != 0 and (cb < MIN_COHERENT_BYTES or not _is_pow2(cb)):
                 raise err_cls("cpu.fpga_coupling.coherent_bytes must be 0 or power-of-two in 256KiB..2MiB")
+            if cb != 0:
+                if "binary" not in cpu:
+                    raise err_cls("cpu.fpga_coupling.coherent_bytes requires a custom: routine and cpu.binary")
+                has_coh_iface = any(
+                    isinstance(i, dict) and i.get("id") == "fes.fabric.de25-coherent-arena" and i.get("major") == 1
+                    for i in (interfaces or [])
+                )
+                if not has_coh_iface:
+                    raise err_cls("cpu.fpga_coupling.coherent_bytes requires fes.fabric.de25-coherent-arena 1.x")
         if "fpga_irqs" in fc:
             irqs = fc["fpga_irqs"]
             if not isinstance(irqs, list) or len(irqs) > MAX_FPGA_IRQS:

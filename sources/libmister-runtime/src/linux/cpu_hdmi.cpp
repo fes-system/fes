@@ -2,6 +2,7 @@
 #include "linux/cpu_hdmi.hpp"
 #include "linux/cpu_hdmi_aarch64_asm.hpp"
 #include "native/de25_nds_display.hpp"
+#include "native/linux/coherent_arena_driver.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_de25_ata_paged.hpp"
 #include "native/generated/fes_de25_save_memory.hpp"
@@ -2281,7 +2282,8 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
 	const std::vector<std::uint8_t>& appcore_elf,
 	std::unique_ptr<CpuHdmiBackend> presenter_backend,
-	std::vector<PreparedMediaUnit> initial_media)
+	std::vector<PreparedMediaUnit> initial_media,
+	int pregranted_coherent_fd)
 {
 	Stop();
 	{
@@ -2345,6 +2347,18 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 				jit_memfd_ = -1;
 			}
 		}
+	}
+
+	// Phase 4: adopt the coherent arena grant FD allocated by NativeHardware
+	// while the core was held (before driver_->Start). The session closes its
+	// duplicate in Stop()/CleanupPresenterAndJITLocked() before hardware quiesce.
+	const std::uint64_t coherent_bytes = (descriptor.has_cpu && descriptor.cpu.has_fpga_coupling) ?
+		descriptor.cpu.fpga_coupling.coherent_bytes : 0;
+	if (has_parsed_elf && coherent_bytes > 0 && pregranted_coherent_fd >= 0) {
+		coherent_fd_ = pregranted_coherent_fd;
+		coherent_bytes_ = coherent_bytes;
+	} else if (pregranted_coherent_fd >= 0) {
+		close(pregranted_coherent_fd);
 	}
 
 	// Phase 3: initialize unspoofable host-only presenter storage when perf1 has scanout_role="presenter".
@@ -2427,6 +2441,8 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 					opts.jit_bytes = (jit_memfd_ >= 0) ? jit_bytes : 0;
 					opts.external_jit_fd = jit_memfd_;
 					opts.allow_jit_exec = (jit_memfd_ >= 0) && is_jit_exec(name);
+					opts.coherent_bytes = (coherent_fd_ >= 0) ? coherent_bytes_ : 0;
+					opts.external_coherent_fd = coherent_fd_;
 					opts.map_mmio_core = map_mmio;
 					opts.pin_cpu = cpu;
 					opts.slot_id = slot_id;
@@ -2540,6 +2556,11 @@ void LinuxAppCoreSlotSession::CleanupPresenterAndJITLocked()
 		close(jit_memfd_);
 		jit_memfd_ = -1;
 	}
+	if (coherent_fd_ >= 0) {
+		close(coherent_fd_);
+		coherent_fd_ = -1;
+	}
+	coherent_bytes_ = 0;
 	if (shared_parent_map_ != nullptr && shared_parent_map_ != MAP_FAILED) {
 		munmap(shared_parent_map_, shared_bytes_);
 		shared_parent_map_ = nullptr;
