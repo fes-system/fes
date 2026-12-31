@@ -16,9 +16,12 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/computer"
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
+
+// ErrWatchdogNotRunning is returned by optional firmware watchdog kick hooks
+// when the platform watchdog supervisor is inactive.
+var ErrWatchdogNotRunning = errors.New("prshell: watchdog not running")
 
 const (
 	// PR bridge mailbox register offsets at fes_pr_bridge.computer (0x10300).
@@ -63,7 +66,7 @@ func (g *BridgeGP) loadFirmware(ctx context.Context, image []byte, progress func
 	kickLogged := false
 	kick := func() {
 		if g.kick != nil {
-			if err := g.kick(); err != nil && !errors.Is(err, wdt.ErrNotRunning) && !kickLogged {
+			if err := g.kick(); err != nil && !errors.Is(err, ErrWatchdogNotRunning) && !kickLogged {
 				fmt.Printf("FES_NATIVE_PR_SHELL_FIRMWARE watchdog_kick_error=%q\n", err)
 				kickLogged = true
 			}

@@ -1742,7 +1742,7 @@ int main(int argc, char** argv) {
         for rel in (
             'sources/libmister-runtime/src/native/de25_hdmi_pr_shell.cpp',
             'sources/FogCast/internal/hdmiprshell/bundle.go',
-            'platform/embedded/fesos/prshell/bundle.go',
+            'platform/de25runtime/prshell/bundle.go',
         ):
             with self.subTest(consumer=rel):
                 ctext = (repo_root / rel).read_text(encoding='utf-8')

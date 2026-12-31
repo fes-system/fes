@@ -34,7 +34,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
@@ -45,6 +45,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	"github.com/fes-system/fes/platform/embedded/fesos/usbstorage"
+	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
 	fogcastcp "github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -399,7 +400,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	defer stopWatchdog()
 	if firmwarePRSession != nil && wdtSup != nil {
-		firmwarePRSession.SetFirmwareWatchdogKick(wdtSup.KickNow)
+		firmwarePRSession.SetFirmwareWatchdogKick(func() error {
+			if err := wdtSup.KickNow(); err != nil {
+				if errors.Is(err, wdt.ErrNotRunning) {
+					return prshell.ErrWatchdogNotRunning
+				}
+				return err
+			}
+			return nil
+		})
 	}
 	if programService != nil && wdtSup != nil {
 		programService.SetWatchdogKick(wdtSup.KickNow)

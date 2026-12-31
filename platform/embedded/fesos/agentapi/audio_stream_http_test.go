@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
+	"github.com/fes-system/fes/platform/de25runtime/audiotap"
 	"github.com/fes-system/fes/sources/software/kitlease"
 	"github.com/fes-system/fes/sources/software/protocol"
 )

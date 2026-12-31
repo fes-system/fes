@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/ota"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -35,8 +34,22 @@ var storePackageIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // PackageFS is the minimal durable FAT32 interface needed by Store.
 type PackageFS interface {
-	ota.FileSystem
+	Open(name string) (fs.File, error)
+	CreateFile(ctx context.Context, name string, data []byte) error
+	ReplaceFile(ctx context.Context, name string, data []byte) error
+	RemoveFile(ctx context.Context, name string) error
+	MkdirAll(ctx context.Context, name string) error
 	ReadDir(name string) ([]fs.DirEntry, error)
+}
+
+// FreeSpaceProvider optionally reports free bytes so Install can fail before mutating storage.
+type FreeSpaceProvider interface {
+	FreeSpaceBytes(ctx context.Context) (uint64, error)
+}
+
+// Flusher optionally flushes durable state writes to the backing media.
+type Flusher interface {
+	Flush() error
 }
 
 type selectionDoc struct {
@@ -257,12 +270,12 @@ func (s *Store) InstallChunks(ctx context.Context, chunks [][]byte, total int64)
 		return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: PR shell store limit reached (%d)", ErrInvalidRequest, s.maxBundles)
 	}
 
-	if sp, ok := s.fsys.(ota.StatFSProvider); ok {
-		stats, err := sp.StatFS(ctx)
+	if sp, ok := s.fsys.(FreeSpaceProvider); ok {
+		freeBytes, err := sp.FreeSpaceBytes(ctx)
 		if err != nil {
 			return protocol.HdmiPrShellBundleInfo{}, false, err
 		}
-		if stats.FreeBytes < uint64(total)+uint64(minFreeHeadroom) {
+		if freeBytes < uint64(total)+uint64(minFreeHeadroom) {
 			return protocol.HdmiPrShellBundleInfo{}, false, fmt.Errorf("%w: insufficient storage space", ErrInvalidRequest)
 		}
 	}
@@ -288,7 +301,7 @@ func (s *Store) InstallChunks(ctx context.Context, chunks [][]byte, total int64)
 			return protocol.HdmiPrShellBundleInfo{}, false, err
 		}
 	}
-	if fl, ok := s.fsys.(ota.Flusher); ok {
+	if fl, ok := s.fsys.(Flusher); ok {
 		if err := fl.Flush(); err != nil {
 			return protocol.HdmiPrShellBundleInfo{}, false, err
 		}
@@ -610,7 +623,7 @@ func (s *Store) Select(ctx context.Context, packageID string) (protocol.HdmiPrSh
 	if err := s.fsys.ReplaceFile(ctx, s.root+"/"+selectionFile, raw); err != nil {
 		return protocol.HdmiPrShellBundleInfo{}, err
 	}
-	if fl, ok := s.fsys.(ota.Flusher); ok {
+	if fl, ok := s.fsys.(Flusher); ok {
 		if err := fl.Flush(); err != nil {
 			return protocol.HdmiPrShellBundleInfo{}, err
 		}
@@ -666,7 +679,7 @@ func (s *Store) Remove(ctx context.Context, packageID, activePackageID string) e
 		return err
 	}
 	delete(s.infoCache, arcCand)
-	if fl, ok := s.fsys.(ota.Flusher); ok {
+	if fl, ok := s.fsys.(Flusher); ok {
 		_ = fl.Flush()
 	}
 	return nil
