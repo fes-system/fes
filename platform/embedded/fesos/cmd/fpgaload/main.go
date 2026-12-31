@@ -79,7 +79,7 @@ func decoded(s string, limit int) []byte {
 
 func main() {
 	de25nano.StartupCheckpoint("go_main")
-	debug.SetMemoryLimit(160 << 20) // Diagnostic: FesOS stopped at 175 MB.
+	debug.SetMemoryLimit(128 << 20) // Diagnostic: FesOS stopped at 175 MB.
 	panicReboot, panicFlagErr := psci.ParsePanicRebootFlag(expectedPanicReboot)
 	if panicFlagErr != nil {
 		panic(panicFlagErr)

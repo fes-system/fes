@@ -532,7 +532,7 @@ func startStep(step string) {
 	time.Sleep(8 * time.Millisecond)
 	if step == "running" {
 		go func() {
-			for range 90 {
+			for range 600 {
 				time.Sleep(2 * time.Second)
 				fmt.Printf("FES_HEAP %s\n", heapNumbers())
 			}

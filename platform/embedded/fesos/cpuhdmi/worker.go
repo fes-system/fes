@@ -439,6 +439,7 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	w.mu.Unlock()
 
 	go w.runLoop(cfg, mapping, initial, scaler, deint, doneCh)
+	go w.printPicture(doneCh)
 	return nil
 }
 
@@ -1307,4 +1308,26 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		w.status.State = "stopped"
 	}
 	w.mu.Unlock()
+}
+
+// printPicture shows the pictures of every 2 seconds. Diagnostic only.
+func (w *Worker) printPicture(done chan struct{}) {
+	last := w.Status()
+	mean := func(now, before StageStats) uint64 {
+		return (now.TotalNS - before.TotalNS) / max(now.Calls-before.Calls, 1) / 1000
+	}
+	for {
+		select {
+		case <-done:
+			return
+		case <-time.After(2 * time.Second):
+		}
+		st := w.Status()
+		fmt.Printf("FES_PICTURE %dx%d ms=%d shown=%d skipped=%d raced=%d underflows=%d copy_us=%d copy_max_us=%d displayed_us=%d interval_us=%d\n",
+			st.SourceWidth, st.SourceHeight, (st.WallNS-last.WallNS)/1000000, st.FramesPresented-last.FramesPresented,
+			st.SourceFramesSkipped-last.SourceFramesSkipped, st.SlotRaces-last.SlotRaces, st.Underflows-last.Underflows,
+			mean(st.ScaleWrite, last.ScaleWrite), st.ScaleWrite.MaxNS/1000,
+			mean(st.CaptureToDisplayed, last.CaptureToDisplayed), mean(st.FrameInterval, last.FrameInterval))
+		last = st
+	}
 }
