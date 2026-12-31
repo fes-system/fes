@@ -156,13 +156,14 @@ def main():
     deadline = time.monotonic() + 300
     heartbeat = time.monotonic() + 12
     paths = set()
-    for folder in (TAMAGO / "runtimeadmission", TAMAGO / "admissioncheck", TAMAGO / "computer/generated",
+    DE25RUNTIME = ROOT / "platform/de25runtime"
+    for folder in (DE25RUNTIME / "runtimeadmission", TAMAGO / "admissioncheck", DE25RUNTIME / "generated",
                    ROOT / "platform/embedded/runtime", ROOT / "sources/libmister-runtime",
                    ROOT / "sources/FogCast/appcore",
                    ROOT / "sources/FogCast/corepackage", ROOT / "sources/misteross/expansion",
                    ROOT / "sources/mister-packages/packages/abi"):
         paths.update(p for p in folder.rglob("*") if p.is_file() and p.suffix in (".go", ".py", ".cpp", ".hpp", ".h", ".yaml"))
-    paths.update((TAMAGO / "admission_fixtures.py", TAMAGO / "package_fixtures.py", TAMAGO / "go.mod", TAMAGO / "go.sum"))
+    paths.update((TAMAGO / "admission_fixtures.py", TAMAGO / "package_fixtures.py", TAMAGO / "go.mod", TAMAGO / "go.sum", DE25RUNTIME / "go.mod", DE25RUNTIME / "go.sum"))
     paths.add(ROOT / "sources/misteross/scripts/core_package.py")
     before = {str(p.relative_to(ROOT)): sha(p) for p in paths}
     commands = []
@@ -222,7 +223,7 @@ def main():
         filename = f"CASE{n:04d}.FCP"; (output / filename).write_bytes(archive)
         cases.append(dict(name=name, path=filename, package_id=package_id, code=decision["code"]))
     (output / "cases.json").write_text(json.dumps(cases, indent=2) + "\n")
-    run("go-parity", ["go", "test", "-count=1", "-race", "./runtimeadmission"], cwd=TAMAGO,
+    run("go-parity", ["go", "test", "-count=1", "-race", "./runtimeadmission"], cwd=DE25RUNTIME,
         extra={"FES_COMPATIBILITY_CASES": str(output / "cases.json")})
     assert before == {str(p.relative_to(ROOT)): sha(p) for p in paths}, "selected source changed during validation"
     inputs.update(paths); inputs.update(corpus.rglob("*")); inputs.add(ROOT / "sources/misteross/scripts/core_package.py")

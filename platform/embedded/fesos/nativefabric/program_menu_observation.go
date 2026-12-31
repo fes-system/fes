@@ -4,7 +4,7 @@ package nativefabric
 import (
 	"encoding/hex"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 )
 

@@ -11,12 +11,12 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/gic"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 )

@@ -18,7 +18,8 @@ import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[3]
+ROOT = HERE.parents[2]
+FESOS = ROOT / "platform/embedded/fesos"
 BOARD = ROOT / "sources/misteross/prototypes/de25_board_control"
 FIRMWARE = ROOT / "platform/embedded/firmware"
 SOURCES = ("fes_de25_computer.v", "fes_computer_mailbox.v", "zx81_machine.sv",
@@ -59,20 +60,22 @@ def main():
     if computer.get("new_dma_master") is not False:
         raise ValueError("this test supports the internal-RAM computer only")
     probe = HERE / "testdata/probe.cpp"
-    files = list(HERE.glob("*.go")) + list((HERE / "generated").glob("*.go")) + [probe, HERE / "verify.py"]
+    files = list(HERE.glob("*.go")) + list((HERE.parent / "generated").glob("*.go")) + [probe, HERE / "verify.py"]
     files += [FIRMWARE / name for name in ('nano_tape.c', 'nano_tape.h',
               'nano_tape_service.c', 'nano_tape_service.h',
               'tests/nano_tape_service_test.c', 'tests/nano_tape_test.c',
               'generated/fes_computer.h', 'generated/fes_de25_computer.h',
               'generated/fes_embedded_tape.h')]
-    files += list((HERE.parent / "nativefabric").glob("*.go"))
-    files += list((HERE.parent / "nativefabric/testdata").glob("hps*.json"))
-    files += list((HERE.parent / "embeddedcontrol").rglob("*.go"))
+    files += list((FESOS / "nativefabric").glob("*.go"))
+    files += list((FESOS / "nativefabric/testdata").glob("hps*.json"))
+    files += list((FESOS / "embeddedcontrol").rglob("*.go"))
     files += list((HERE.parent / "fabricmodel").glob("*.go"))
     files += [ROOT / "sources/mister-packages/packages/abi/fes_computer.yaml",
               ROOT / "sources/mister-packages/packages/fabric/fes_fabric_embedded_computer.yaml",
               ROOT / "sources/mister-packages/packages/fabric/fes_fabric_embedded_tape.yaml",
-              HERE.parent / "go.mod", HERE.parent / "go.sum", BOARD / "verify.py", BOARD / "computer_model.py"]
+              HERE.parent / "go.mod", HERE.parent / "go.sum",
+              FESOS / "go.mod", FESOS / "go.sum",
+              BOARD / "verify.py", BOARD / "computer_model.py"]
     hashes = {str(p.relative_to(ROOT)): sha(p) for p in files}
     sim = output / "simulation-source"
     sim.mkdir(); (sim / "generated").mkdir()
@@ -137,7 +140,8 @@ def main():
     executable = obj / "Vfes_de25_computer"
     env.update(FES_COMPUTER_MODEL=str(executable), FES_COMPUTER_MODEL_DIRECTORY=str(sim),
                FES_COMPUTER_BUILD_ID=computer["build_id"])
-    run("native-control", ["go", "test", "-count=1", "-v", "./computer/...", "./nativefabric"], HERE.parent, 300)
+    run("native-control", ["go", "test", "-count=1", "-v", "./computer/..."], HERE.parent, 300)
+    run("native-fabric-control", ["go", "test", "-count=1", "-v", "./nativefabric"], FESOS, 300)
     if any(sha(ROOT / name) != expected for name, expected in hashes.items()):
         raise ValueError("native inputs changed during check")
     if any(sha(local / name) != expected or sha(sim / name) != expected for name, expected in rtl_hashes.items()):

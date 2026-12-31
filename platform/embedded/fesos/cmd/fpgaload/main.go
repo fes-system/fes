@@ -19,7 +19,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/ext4"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"

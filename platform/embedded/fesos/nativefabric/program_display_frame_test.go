@@ -11,7 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/protocol"

@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 )
 

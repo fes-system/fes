@@ -4,6 +4,22 @@ Shared pure-Go DE25 runtime module ([ADR 0019](../../docs/adr/0019-shared-go-de2
 
 Packages here are consumed by bare-metal DE25 FesOS (`platform/embedded/fesos`) and will be consumed by the DE25 Linux Go driver shim (`platform/linux/de25`) behind thin OS-driver interfaces.
 
+## Packages
+
+- `adv7513` — ADV7513 HDMI TX & EDID/CEA-861 driver over an abstract `Bus` interface
+- `atapaged`, `atapicd` — ATA/ATAPI block & CD-ROM protocol helpers
+- `computer` — native `fes.computer` / `fes.core` mailbox protocol driver
+- `dreamcast` — Dreamcast GD-ROM drive state machine
+- `fabricmodel` — software FPGA fabric lifecycle model
+- `generated` — generated `fes_core` / `fes_computer` / board wire constants
+- `hpswindow` — HPS DRAM window management
+- `model3loader` — Sega Model 3 ROM/VROM loader
+- `monoclock` — strictly monotonic nanosecond clock shared across audio/video capture
+- `mpu401` — MPU-401 MIDI UART helper
+- `ndsloader` — Nintendo DS ROM/save loader
+- `pc386net` — PC386 NE2000 packet bridge
+- `runtimeadmission` — pure-Go core package admission & compatibility checks (including generated `generated`, `de25generated`, and `embeddedgenerated` registries)
+
 ## Invariants
 
 Enforced by `imports_test.go`:

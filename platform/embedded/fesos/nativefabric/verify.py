@@ -11,6 +11,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 TAMAGO = HERE.parent
+DE25RUNTIME = TAMAGO.parents[1] / "de25runtime"
 ROOT = TAMAGO.parents[2]
 FIRMWARE = ROOT / "platform/embedded/firmware"
 FPGA = ROOT / "sources/misteross"
@@ -23,6 +24,9 @@ NATIVE_SUPPORT_PACKAGES = (
     "./board/arm64map",
     "./nativefabriccheck",
     "./embeddedcontrol/...",
+)
+
+DE25RUNTIME_SUPPORT_PACKAGES = (
     "./fabricmodel",
     "./runtimeadmission",
 )
@@ -87,7 +91,7 @@ def main():
     # Freeze the source set across compilation and execution. The generated
     # fixtures are independently built from the existing production oracle.
     files = set()
-    for directory in (HERE, TAMAGO / "storagepolicy", TAMAGO / "packagestore", TAMAGO / "ext4", TAMAGO / "fat", TAMAGO / "block", TAMAGO / "sdcontrol", TAMAGO / "sdhci", TAMAGO / "board/arm64map", TAMAGO / "board/de25nano", TAMAGO / "embeddedcontrol", TAMAGO / "fabricmodel", TAMAGO / "framefixture", TAMAGO / "nativefabriccheck", TAMAGO / "modelbackend", TAMAGO / "runtimeadmission", TAMAGO / "scanout", TAMAGO / "usbcontrol", TAMAGO / "dwc2", FIRMWARE):
+    for directory in (HERE, TAMAGO / "storagepolicy", TAMAGO / "packagestore", TAMAGO / "ext4", TAMAGO / "fat", TAMAGO / "block", TAMAGO / "sdcontrol", TAMAGO / "sdhci", TAMAGO / "board/arm64map", TAMAGO / "board/de25nano", TAMAGO / "embeddedcontrol", DE25RUNTIME / "fabricmodel", TAMAGO / "framefixture", TAMAGO / "nativefabriccheck", TAMAGO / "modelbackend", DE25RUNTIME / "runtimeadmission", TAMAGO / "scanout", TAMAGO / "usbcontrol", TAMAGO / "dwc2", FIRMWARE):
         files.update(p for p in directory.rglob("*") if p.is_file() and p.suffix in (".go", ".py", ".cpp", ".hpp", ".h", ".c", ".inc"))
     files.update((TAMAGO / "go.mod", TAMAGO / "go.sum", FPGA / "cores/fes-common/rtl/fes_embedded_control.sv",
                   FPGA / "cores/fes-common/generated/fes_embedded_control.vh",
@@ -142,8 +146,9 @@ def main():
     if nano:
         run("native-tests", [go, "test", "-race", "-count=1", "-timeout", "90s", "-v", *native_cases], cwd=TAMAGO, extra_env=test_env)
     else:
-        native_logs = ["native-support-tests", *(name for name, _ in NATIVE_PHASES)]
+        native_logs = ["native-support-tests", "de25runtime-support-tests", *(name for name, _ in NATIVE_PHASES)]
         run("native-support-tests", [go, "test", "-race", "-count=1", "-timeout", "90s", "-v", *NATIVE_SUPPORT_PACKAGES], cwd=TAMAGO, extra_env=test_env)
+        run("de25runtime-support-tests", [go, "test", "-race", "-count=1", "-timeout", "90s", "-v", *DE25RUNTIME_SUPPORT_PACKAGES], cwd=DE25RUNTIME, extra_env=test_env)
         for name, selected in NATIVE_PHASES:
             run(name, [go, "test", "-race", "-count=1", "-timeout", "90s", "-v", *selected, "./nativefabric"], cwd=TAMAGO, extra_env=test_env)
     run("nano-tape-cpu-tests", [go, "test", "-race", "-count=1", "-timeout", "90s", "-v", "./board/de25nano"], cwd=TAMAGO)

@@ -31,7 +31,7 @@ func nanoDrivers(t *testing.T) (*Compatibility, []Driver) {
 
 func retainedNanoComputer(t *testing.T, size int, change func(string) string) *corepackage.Archive {
 	t.Helper()
-	root := "../../../../sources/FogCast/corepackage/testdata/core-bundle-v3"
+	root := "../../../sources/FogCast/corepackage/testdata/core-bundle-v3"
 	manifest, err := os.ReadFile(filepath.Join(root, "manifests", fmt.Sprintf("valid-nano-%d.toml", size)))
 	if err != nil {
 		t.Fatal(err)

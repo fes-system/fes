@@ -79,7 +79,7 @@ def plan(root, base, head="HEAD", jobs=2, full=False):
             [sys.executable, "-c", "import sys; from pathlib import Path; sys.path.insert(0, 'scripts'); from consistency import check; print(check(Path('.')))"],
             tools=["go"], files=["scripts/consistency.py"])
         if any(affected.native_computer_input(path) for path in impact["paths"]):
-            add("parent", "native computer transport and command failures", "platform/embedded/fesos",
+            add("parent", "native computer transport and command failures", "platform/de25runtime",
                 ["go", "test", "-race", "-count=1", "-timeout", "90s", "./computer/..."], tools=["go", "cc"],
                 files=["go.mod"])
         if any(affected.native_sd_input(path) for path in impact["paths"]):

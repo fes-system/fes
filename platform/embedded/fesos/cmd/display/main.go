@@ -9,7 +9,7 @@ import (
 	"image"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/adv7513"
+	"github.com/fes-system/fes/platform/de25runtime/adv7513"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
 )

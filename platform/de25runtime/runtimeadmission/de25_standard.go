@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	c "github.com/fes-system/fes/platform/de25runtime/generated"
-	de25gen "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/de25generated"
-	g "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
+	de25gen "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/de25generated"
+	g "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )

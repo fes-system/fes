@@ -10,7 +10,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
+	"github.com/fes-system/fes/platform/de25runtime/model3loader"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 )
 

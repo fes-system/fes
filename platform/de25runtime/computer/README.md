@@ -5,13 +5,13 @@ Avalon adapter. It executes core lifecycle commands (`Hold`, `Run`, `Keyboard`,
 `LoadInitialFirmware`, `LoadTape`, `EjectTape`) with zero hardcoded physical
 addresses or firmware grants.
 
-- **Called by:** [nativefabric](../nativefabric/README.md) (`ComputerSession`
+- **Called by:** [nativefabric](../../embedded/fesos/nativefabric/README.md) (`ComputerSession`
   and `ProgramService`)
 - **Delegates to:** injected bounded `Read32`/`Write32` MMIO hooks (supplied by
   `nativefabric.CPUHooks` while the control bridge is open), monotonic clock,
   and cooperative yield.
 - **Wire contract:**
-  [`fes.fabric.embedded-computer`](../../../../sources/mister-packages/docs/embedded-computer.md)
+  [`fes.fabric.embedded-computer`](../../../sources/mister-packages/docs/embedded-computer.md)
   (generated into `computer/generated/` via `make generate`).
 
 ## Protocol and lifecycle

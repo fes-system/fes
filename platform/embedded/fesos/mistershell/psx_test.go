@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 )
 
 func buildPsxTestDisc(t *testing.T, licence, rootEntry string, sectors uint32) ([]byte, *RawCDFile) {
