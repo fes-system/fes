@@ -4,6 +4,7 @@ package de25engine
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,8 +14,9 @@ import (
 func TestMultiPortControllerAnalogKeyboardAndOSD(t *testing.T) {
 	fpga := newFakeFPGA()
 	shell := &fakeShell{}
+	var kbMu sync.Mutex
 	var kbCalls int
-	var kbPending bool
+	kbDrained := make(chan struct{}, 1)
 	eng, err := New(Config{
 		FPGA:           fpga,
 		SkipBoardCheck: true,
@@ -22,8 +24,18 @@ func TestMultiPortControllerAnalogKeyboardAndOSD(t *testing.T) {
 		BuildOverlay:   func() ([]byte, error) { return []byte("dtbo"), nil },
 		OpenShell:      func(context.Context) (ShellSession, error) { return shell, nil },
 		ServiceKeyboard: func(_ context.Context, k *mistershell.Keyboard, _ uint64, _ time.Time) error {
+			kbMu.Lock()
 			kbCalls++
-			kbPending = k.Pending()
+			call := kbCalls
+			kbMu.Unlock()
+			if call >= 2 {
+				// Simulate FIFO drain clearing pending state on the background retry.
+				k.Reset()
+				select {
+				case kbDrained <- struct{}{}:
+				default:
+				}
+			}
 			return nil
 		},
 	})
@@ -49,26 +61,39 @@ func TestMultiPortControllerAnalogKeyboardAndOSD(t *testing.T) {
 		t.Fatalf("port 4 = %+v want invalid_request", resp)
 	}
 
-	// Analog stick forwards delta and suppresses duplicate writes.
-	lx, ly := int8(50), int8(-20)
-	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_controller", Port: 1, LeftX: &lx, LeftY: &ly}); !resp.OK {
-		t.Fatalf("set_controller analog: %+v", resp.Error)
+	// Axes use FogCast's [4]int16 (-32767..32767) wire format; -32768 is rejected.
+	badAxes := [4]int16{-32768, 0, 0, 0}
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_controller", Port: 1, Axes: &badAxes}); resp.OK || resp.Error.Code != "invalid_request" {
+		t.Fatalf("axes -32768 = %+v want invalid_request", resp)
 	}
-	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_controller", Port: 1, LeftX: &lx, LeftY: &ly}); !resp.OK {
-		t.Fatalf("set_controller analog dup: %+v", resp.Error)
+	axes := [4]int16{32767, -16384, 0, -32767}
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_controller", Port: 1, Axes: &axes}); !resp.OK {
+		t.Fatalf("set_controller axes: %+v", resp.Error)
 	}
-	if shell.analogCalls != 1 || shell.analog[1] != [4]int8{50, -20, 0, 0} {
-		t.Fatalf("analog calls=%d state=%v", shell.analogCalls, shell.analog[1])
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_controller", Port: 1, Axes: &axes}); !resp.OK {
+		t.Fatalf("set_controller axes dup: %+v", resp.Error)
+	}
+	wantAnalog := [4]int8{127, -63, 0, -127}
+	if shell.analogCalls != 1 || shell.analog[1] != wantAnalog {
+		t.Fatalf("analog calls=%d state=%v want %v", shell.analogCalls, shell.analog[1], wantAnalog)
 	}
 
-	// set_keyboard invokes ServiceKeyboard with pending key edges.
-	var matrix [9]uint16
-	matrix[0] = 1 << 4
-	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_keyboard", Matrix: matrix}); !resp.OK {
-		t.Fatalf("set_keyboard: %+v", resp.Error)
+	// set_keyboard_hid uses "rows" and schedules background drain while Pending().
+	var rows [9]uint16
+	rows[0] = 1 << 4
+	if resp := eng.Handle(ctx, Request{Protocol: 2, Operation: "set_keyboard_hid", Rows: rows}); !resp.OK {
+		t.Fatalf("set_keyboard_hid: %+v", resp.Error)
 	}
-	if kbCalls != 1 || !kbPending {
-		t.Fatalf("keyboard kbCalls=%d kbPending=%v", kbCalls, kbPending)
+	select {
+	case <-kbDrained:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for background keyboard FIFO drain")
+	}
+	kbMu.Lock()
+	gotCalls := kbCalls
+	kbMu.Unlock()
+	if gotCalls < 2 {
+		t.Fatalf("expected background drain retry, kbCalls=%d", gotCalls)
 	}
 
 	// set_osd toggles OSD flag.

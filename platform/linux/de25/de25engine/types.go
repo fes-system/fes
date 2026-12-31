@@ -150,11 +150,8 @@ type Request struct {
 	Extension          string `json:"extension,omitempty"`
 	Port               uint8     `json:"port,omitempty"`
 	Buttons            uint16    `json:"buttons,omitempty"`
-	LeftX              *int8     `json:"left_x,omitempty"`
-	LeftY              *int8     `json:"left_y,omitempty"`
-	RightX             *int8     `json:"right_x,omitempty"`
-	RightY             *int8     `json:"right_y,omitempty"`
-	Matrix             [9]uint16 `json:"matrix,omitempty"`
+	Axes               *[4]int16 `json:"axes,omitempty"`
+	Rows               [9]uint16 `json:"rows,omitempty"`
 	Open               bool      `json:"open,omitempty"`
 	Keypad             uint16    `json:"keypad,omitempty"`
 	ID                 uint   `json:"id,omitempty"`

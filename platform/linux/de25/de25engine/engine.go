@@ -39,6 +39,8 @@ type Engine struct {
 	activeInterfaces []Interface
 	shell            ShellSession
 	keyboard         mistershell.Keyboard
+	kbDrainRunning   bool
+	kbDrainCancel    context.CancelFunc
 	lastAnalog       [4][4]int8
 	lastError        *ErrorPayload
 	rebootRequired  bool
@@ -203,8 +205,8 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.SetCoreOption(ctx, req)
 	case "set_controller":
 		return e.SetController(ctx, req)
-	case "set_keyboard":
-		return e.SetKeyboard(ctx, req)
+	case "set_keyboard_hid":
+		return e.SetKeyboardHID(ctx, req)
 	case "set_osd":
 		return e.SetOSD(ctx, req)
 	default:
@@ -239,8 +241,7 @@ func (e *Engine) rollbackLocked(origCode, origMsg, origPhase string) Response {
 		e.activeCore = nil
 		e.activeInterfaces = nil
 		e.shell = nil
-		e.keyboard.Reset()
-		e.lastAnalog = [4][4]int8{}
+		e.resetInputLocked()
 		e.state = "reboot_required"
 		e.execution = "none"
 		e.rebootRequired = true
@@ -351,8 +352,7 @@ func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Respons
 	e.activeCore = nil
 	e.activeInterfaces = nil
 	e.shell = shell
-	e.keyboard.Reset()
-	e.lastAnalog = [4][4]int8{}
+	e.resetInputLocked()
 	e.generation++
 	e.state = "running_development"
 	e.execution = "development"
@@ -380,8 +380,7 @@ func (e *Engine) Stop(ctx context.Context) Response {
 			stopErr = fmt.Errorf("quiesce shell: %w", err)
 		}
 		e.shell = nil
-		e.keyboard.Reset()
-		e.lastAnalog = [4][4]int8{}
+		e.resetInputLocked()
 	}
 	if e.activeOverlay != "" {
 		if err := e.cfg.FPGA.RemoveOverlay(e.activeOverlay); err != nil && stopErr == nil {
@@ -446,19 +445,17 @@ func (e *Engine) SetController(ctx context.Context, req Request) Response {
 			Phase:   "input",
 		})
 	}
-	if req.LeftX != nil || req.LeftY != nil || req.RightX != nil || req.RightY != nil {
-		next := e.lastAnalog[req.Port]
-		if req.LeftX != nil {
-			next[0] = *req.LeftX
-		}
-		if req.LeftY != nil {
-			next[1] = *req.LeftY
-		}
-		if req.RightX != nil {
-			next[2] = *req.RightX
-		}
-		if req.RightY != nil {
-			next[3] = *req.RightY
+	if req.Axes != nil {
+		var next [4]int8
+		for i, axis := range *req.Axes {
+			if axis == -32768 {
+				return e.snapshotLocked(&ErrorPayload{
+					Code:    "invalid_request",
+					Message: fmt.Sprintf("controller axis %d value -32768 out of range [-32767, 32767]", i),
+					Phase:   "input",
+				})
+			}
+			next[i] = int8((int32(axis) * 127) / 32767)
 		}
 		if next != e.lastAnalog[req.Port] {
 			if err := e.shell.SetAnalog(ctx, req.Port, next[0], next[1], next[2], next[3]); err != nil {
@@ -474,8 +471,82 @@ func (e *Engine) SetController(ctx context.Context, req Request) Response {
 	return e.snapshotLocked(nil)
 }
 
-// SetKeyboard applies a 9-row HID matrix via mistershell.Keyboard PS/2 pacing.
-func (e *Engine) SetKeyboard(ctx context.Context, req Request) Response {
+func (e *Engine) resetInputLocked() {
+	if e.kbDrainCancel != nil {
+		e.kbDrainCancel()
+		e.kbDrainCancel = nil
+	}
+	e.kbDrainRunning = false
+	e.keyboard.Reset()
+	e.lastAnalog = [4][4]int8{}
+}
+
+func (e *Engine) serviceKeyboardLocked(ctx context.Context) (bool, error) {
+	now := e.cfg.Now()
+	nowMs := uint64(now.UnixMilli())
+	deadline := now.Add(250 * time.Millisecond)
+	if e.cfg.ServiceKeyboard != nil {
+		if err := e.cfg.ServiceKeyboard(ctx, &e.keyboard, nowMs, deadline); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if drv, ok := e.shell.(*mistershell.Driver); ok {
+		if err := e.keyboard.Service(ctx, drv, nowMs, deadline); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (e *Engine) startKeyboardDrainLocked(gen uint64) {
+	if e.kbDrainRunning || !e.keyboard.Pending() {
+		return
+	}
+	drainCtx, cancel := context.WithCancel(context.Background())
+	e.kbDrainCancel = cancel
+	e.kbDrainRunning = true
+	go func() {
+		defer func() {
+			e.mu.Lock()
+			if e.generation == gen {
+				e.kbDrainRunning = false
+				if e.kbDrainCancel != nil {
+					e.kbDrainCancel()
+					e.kbDrainCancel = nil
+				}
+			}
+			e.mu.Unlock()
+		}()
+		timer := time.NewTimer(5 * time.Millisecond)
+		defer timer.Stop()
+		for {
+			select {
+			case <-drainCtx.Done():
+				return
+			case <-timer.C:
+			}
+			e.mu.Lock()
+			if e.generation != gen || e.state != "running_development" || e.shell == nil || !e.keyboard.Pending() {
+				e.mu.Unlock()
+				return
+			}
+			_, err := e.serviceKeyboardLocked(drainCtx)
+			pending := e.keyboard.Pending()
+			e.mu.Unlock()
+			if err != nil || !pending {
+				return
+			}
+			timer.Reset(5 * time.Millisecond)
+		}
+	}()
+}
+
+// SetKeyboardHID applies a 9-row HID matrix (operation "set_keyboard_hid")
+// via mistershell.Keyboard PS/2 pacing and drains remaining edges in the
+// background if the estimated 31-byte FIFO saturates.
+func (e *Engine) SetKeyboardHID(ctx context.Context, req Request) Response {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.state != "running_development" || e.shell == nil {
@@ -492,16 +563,9 @@ func (e *Engine) SetKeyboard(ctx context.Context, req Request) Response {
 			Phase:   "input",
 		})
 	}
-	e.keyboard.SetDesired(req.Matrix)
-	now := e.cfg.Now()
-	nowMs := uint64(now.UnixMilli())
-	deadline := now.Add(250 * time.Millisecond)
-	var err error
-	if e.cfg.ServiceKeyboard != nil {
-		err = e.cfg.ServiceKeyboard(ctx, &e.keyboard, nowMs, deadline)
-	} else if drv, ok := e.shell.(*mistershell.Driver); ok {
-		err = e.keyboard.Service(ctx, drv, nowMs, deadline)
-	} else {
+	e.keyboard.SetDesired(req.Rows)
+	handled, err := e.serviceKeyboardLocked(ctx)
+	if !handled {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "unsupported_interface",
 			Message: "keyboard service requires *mistershell.Driver",
@@ -511,9 +575,12 @@ func (e *Engine) SetKeyboard(ctx context.Context, req Request) Response {
 	if err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "io_failed",
-			Message: fmt.Sprintf("set keyboard: %v", err),
+			Message: fmt.Sprintf("set keyboard hid: %v", err),
 			Phase:   "input",
 		})
+	}
+	if e.keyboard.Pending() {
+		e.startKeyboardDrainLocked(e.generation)
 	}
 	return e.snapshotLocked(nil)
 }
