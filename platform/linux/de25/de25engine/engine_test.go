@@ -85,6 +85,9 @@ type fakeShell struct {
 	quiesced    bool
 	cartridge   mistershell.Cartridge
 	extension   string
+	arcadeCalls int
+	neogeoCalls int
+	n64Calls    int
 	options     []protocol.CoreOption
 }
 
@@ -124,6 +127,20 @@ func (s *fakeShell) LoadCartridge(_ context.Context, cartridge mistershell.Cartr
 	s.cartridge = cartridge
 	s.extension = extension
 	return nil
+}
+func (s *fakeShell) LoadArcade(context.Context, []byte, []byte) error {
+	s.arcadeCalls++
+	return nil
+}
+func (s *fakeShell) LoadNeoGeo(context.Context, []byte) error {
+	s.neogeoCalls++
+	return nil
+}
+func (s *fakeShell) LoadN64(_ context.Context, cartridge mistershell.Cartridge, extension string, _ mistershell.OptionResolver) (mistershell.N64Game, error) {
+	s.cartridge = cartridge
+	s.extension = extension
+	s.n64Calls++
+	return mistershell.N64Game{}, nil
 }
 func (s *fakeShell) CoreOptions(context.Context) ([]protocol.CoreOption, error) {
 	return append([]protocol.CoreOption(nil), s.options...), nil
