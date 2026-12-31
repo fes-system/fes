@@ -82,18 +82,40 @@ BASES = (
                    'domain. The register spread affects placement. All paths remain timed.'),
      'match': {0: GUEST + re.escape('processor|i1570~BLOCK_INPUT_MUX_PASSTHROUGH_') +
                r'(?:X61_Y31_N0_I31|X54_Y32_N0_I16)_dff'}},
-    # The b902113d7 fit distributed seven high mask copies and seven
-    # retimed fetch controls. Bound each group and the individual bits.
+    # The b902113d7 and b663951a6 fits distributed up to seven high
+    # mask copies and seven retimed fetch controls in one placement.
     {'rule': 'TMC-20602', 'name': 'guest-mask-copies', 'count': 7, 'minimum': 0, 'sdc': (),
      'qualifier': ('The high GPR byte enable selects destination bits on cpu_clk. '
                    'These local input mux registers stay inside that clock domain.'),
      'match': {0: GUEST + re.escape('processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_') +
-               r'(?:X54_Y32_N0_I21|X53_Y30_N0_I(?:21|69)|X48_Y32_N0_I13|X50_Y32_N0_I(?:44|13|0))_dff'}},
+               r'(?:X54_Y32_N0_I21|X53_Y30_N0_I(?:21|69)|X48_Y32_N0_I13|X50_Y32_N0_I(?:44|13|0)|'
+               r'X55_Y(?:27_N0_I15|31_N0_I13))_dff'}},
     {'rule': 'TMC-20602', 'name': 'guest-retimed-dispatch', 'count': 7, 'minimum': 0, 'sdc': (),
      'qualifier': ('Retimed copies of fetch valid and opcode bits 2 and 4 feed '
                    'issue control. Fetch and all consumers remain timed on cpu_clk.'),
      'match': {0: GUEST + re.escape('processor|fetch|') +
-               r'(?:(?:valid|insn\.op\[2\])~RTM|insn\.op\[4\]~RTM(?:_[1236]|DUPLICATE))'}},
+               r'(?:valid~RTM|insn\.op\[2\]~RTM(?:DUPLICATE)?|insn\.op\[4\]~RTM(?:_[12346]|DUPLICATE)?)'}},
+    # In b663951a6 the fitter also retimed ECX and duplicated stack
+    # and result selection controls. Keep the limits per CPU function.
+    *({'rule': 'TMC-20602', 'name': 'guest-' + name, 'count': count, 'minimum': 0, 'sdc': (),
+       'qualifier': reason + ' The register and its consumers stay timed on cpu_clk.',
+       'match': {0: GUEST + re.escape('processor|') + pattern}}
+      for name, count, reason, pattern in (
+          ('retimed-ecx', 14, 'Retimed ECX bits 21, 29 and 30 feed address and operand selection.',
+           r'gpr\[1\]\[(?:21|29|30)\]~RTM(?:_\d+)?(?:DUPLICATE)?(?:ENA_dff|_' + PLACED + r')?'),
+          ('store-dispatch', 1, 'The decoded destination flag steers memory operations.',
+           r'fetch\|insn\.dst_mem~DUPLICATE_Duplicate_2'),
+          ('stack-selection', 6, 'The x87 TOP bits index the physical register map.',
+           r'fpu\|(?:top\[1\]~RTM(?:_1DUPLICATE)?|top\[2\]~DUPLICATE)_Duplicate(?:_\d+)?'),
+          ('rounded-valid', 1, 'Stage two marks the final result of the common x87 rounding pipeline.',
+           r'fpu\|rounding\|valid\[2\]'),
+          ('short-destination', 2, 'The short x87 pipeline carries the destination alongside the result.',
+           r'fpu\|normal\|(?:slot\[1\]~DUPLICATE_Duplicate_4|slot\[2\]~_Duplicate)'),
+          ('stack-mux', 5, 'Fitted x87 input muxes distribute the stack and forwarded result selection.',
+           r'fpu\|(?:short_head~0_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y36_N0_I38|'
+           r'Mux_0~2xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y36_N0_I(?:22|74)|'
+           r'Mux_1~2xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y36_N0_I(?:20|37))_dff'),
+      )),
     *({'rule': 'TMC-20602', 'name': 'guest-slow-' + name, 'count': 1, 'minimum': 0, 'sdc': (),
        'qualifier': ('The x87 iterative unit holds its result until consumed and prevents '
                      'a new operation while busy. Both handshakes remain timed on cpu_clk.'),

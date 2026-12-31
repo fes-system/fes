@@ -177,6 +177,29 @@ class ReplayFitTests(unittest.TestCase):
         for extras in ([alternate, passthrough], [placed_mask] * 8, retimed + retimed[:1], slow * 2):
             with self.subTest(extras=extras), self.assertRaises(machine_findings.BuildError):
                 review([sync] + extras)
+        fitted = [
+            "processor|gpr[1][29]~RTM_35DUPLICATEENA_dff",
+            "processor|gpr[1][21]~RTM_92_R6_X46_Y35_N0_I6_dff",
+            "processor|reg_mask[31]~0_BLOCK_INPUT_MUX_PASSTHROUGH_X55_Y31_N0_I13_dff",
+            "processor|fetch|insn.op[2]~RTMDUPLICATE",
+            "processor|fetch|insn.op[4]~RTM_4",
+            "processor|fetch|insn.dst_mem~DUPLICATE_Duplicate_2",
+            "processor|fpu|top[1]~RTM_1DUPLICATE_Duplicate_49",
+            "processor|fpu|normal|slot[2]~_Duplicate",
+            "processor|fpu|rounding|valid[2]",
+            "processor|fpu|short_head~0_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y36_N0_I38_dff",
+            "processor|fpu|Mux_0~2xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X38_Y36_N0_I74_dff",
+        ]
+        self.assertEqual(review([sync] + fitted)[0]["violations"], 1 + len(fitted))
+        for node, limit in zip(fitted, (14, 14, 7, 7, 7, 1, 6, 2, 1, 5, 5), strict=True):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync] + [node] * (limit + 1))
+        for node in (fitted[0].replace("[29]", "[28]"), fitted[1].replace("gpr[1]", "gpr[2]"),
+                     fitted[5].replace("dst_mem", "src_mem"), fitted[6].replace("top[1]", "top[0]"),
+                     fitted[7].replace("slot[2]", "slot[3]"), fitted[8].replace("valid[2]", "valid[1]"),
+                     fitted[9].replace("I38", "I37"), fitted[10].replace("Mux_0", "Mux_2")):
+            with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
+                review([sync, node])
         for raster in (["state.IDLE"] * 2, ["state.IDLE~DUPLICATE"], ["state.WRITE"]):
             with self.subTest(raster=raster), self.assertRaises(machine_findings.BuildError):
                 review([sync], raster)
