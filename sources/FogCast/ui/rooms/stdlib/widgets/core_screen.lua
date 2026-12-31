@@ -233,9 +233,10 @@ local held_w, held_h, held_rev, held_overlay, held_session, held_icon = -1, -1, 
 local visible_games = 1
 
 local chosen = initial_game_id ~= "" and initial_game_id or (core_choices[selected_core] or {}).game_id or ""
--- A family tile opens the family, not one model: return to the model last
--- browsed there unless a game was asked for.
-if initial_game_id == "" then
+-- A family's one tile opens the family, not a model: return to the model last
+-- browsed there unless a game was asked for. A model's own tile
+-- (room.initial_model) opens that model.
+if initial_game_id == "" and not room.initial_model then
   local last = family_variants[home_family]
   if last and last ~= selected_core and systems.by_id[last] then
     for _, v in ipairs(variants()) do
@@ -2011,8 +2012,9 @@ local function load_library()
       for _, g in ipairs(rows) do
         if g.id == asked then
           -- A family tile names the family's machine entry, not a game:
-          -- return to the model and game last browsed there.
-          local last = family_variants[home_family]
+          -- return to the model and game last browsed there, or only to the
+          -- model's game when the tile was that model's own.
+          local last = not room.initial_model and family_variants[home_family]
           if last and in_view(last) then selected_core = last end
           chosen = (core_choices[selected_core] or {}).game_id or ""
           open_list(core_choices[selected_core])
