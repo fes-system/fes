@@ -103,6 +103,7 @@ int fes_nano_cold_begin(struct fes_nano_cold *s, struct fes_nano_cold_io io,
     s->finish_stage=FES_COLD_FINISH_NONE;
     s->sd_clock_before=s->reset_readback=0;
     s->worker_cpu_mask=0;
+    s->control_expected=0;s->ddr_expected=0;s->coherent_expected=0;
     struct fes_nano_cold_record *r = &s->record;
     r->magic=FES_NANO_COLD_MAGIC; r->version=FES_NANO_COLD_VERSION; r->size=sizeof(*r); r->core=core;
     r->boot=(struct fes_nano_boot_record){.magic=FES_NANO_BOOT_MAGIC,.version=1,.size=sizeof(r->boot),
@@ -229,11 +230,12 @@ static int owned(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch,
     struct fes_nano_cold_sample now;
     if (!s || !s->valid || s->failed || owner!=s->record.boot.owner || epoch!=s->record.boot.epoch) return 0;
     struct fes_nano_cold_sample expected=s->record.last;
-    unsigned control=s->control_expected,ddr=s->ddr_expected,core=s->record.core;
+    unsigned control=s->control_expected,ddr=s->ddr_expected,coherent=s->coherent_expected,core=s->record.core;
     uint32_t workers=s->worker_cpu_mask;
-    if (control > 1 || ddr > 1 || (ddr && !control)) return fail(s);
+    if (control > 1 || ddr > 1 || coherent > 1 || (ddr && !control) || (coherent && !ddr)) return fail(s);
     if (control) expected.bridge &= ~FES_NANO_BRIDGES_CONTROL;
     if (ddr) expected.bridge &= ~8U;
+    if (coherent) expected.bridge &= ~4U;
     if (s->devices_bound) {
         uint32_t released,after;
         struct fes_nano_cold_sample last;
@@ -256,7 +258,8 @@ static int owned(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch,
             owned_sample(s,&last,1) || !stable_with_workers(&now,&last,core,workers) ||
             (last.per0 & FES_NANO_MASTER_RESET)!=(FES_NANO_MASTER_RESET & ~released) ||
             !s->valid || s->failed || owner!=s->record.boot.owner || epoch!=s->record.boot.epoch ||
-            s->control_expected!=control || s->ddr_expected!=ddr || s->record.core!=core ||
+            s->control_expected!=control || s->ddr_expected!=ddr ||
+            s->coherent_expected!=coherent || s->record.core!=core ||
             s->worker_cpu_mask!=workers ||
             now.bridge!=last.bridge || now.per0!=last.per0) return fail(s);
         *observation=(struct fes_nano_cold_observation){last.bridge,last.per0,bits};
@@ -282,7 +285,7 @@ int fes_nano_cold_bind_devices(struct fes_nano_cold *s,uint64_t owner,uint64_t e
         epoch!=s->record.boot.epoch || s->devices_attempted) return -1;
     s->devices_attempted=1;
     uint32_t released;
-    if (s->control_expected || s->ddr_expected || !ops.snapshot || !ops.usb_contained ||
+    if (s->control_expected || s->ddr_expected || s->coherent_expected || !ops.snapshot || !ops.usb_contained ||
         !ops.admission_snapshot ||
         fes_nano_cold_owns(s,owner,epoch)!=1 ||
         ops.snapshot(ops.context,&released)!=1 || released) return fail(s);
@@ -295,14 +298,14 @@ int fes_nano_cold_control_target(struct fes_nano_cold *s, uint64_t owner,
     /* Internal secure-driver transition, serialized by the owned SiP lock.
      * Validate the old mask before arming the exact new mask. Until hardware
      * reaches that mask the next ownership observation must reject. */
-    if (!s || s->ddr_expected || control_open > 1 || control_open == s->control_expected ||
+    if (!s || s->ddr_expected || s->coherent_expected || control_open > 1 || control_open == s->control_expected ||
         fes_nano_cold_owns(s,owner,epoch)!=1) return -1;
     s->control_expected=(uint8_t)control_open;
     return 0;
 }
 int fes_nano_cold_ddr_target(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch)
 {
-    if (!s || s->control_expected!=1 || s->ddr_expected ||
+    if (!s || s->control_expected!=1 || s->ddr_expected || s->coherent_expected ||
         fes_nano_cold_owns(s,owner,epoch)!=1) return -1;
     s->ddr_expected=1;
     return 0;
@@ -311,9 +314,25 @@ int fes_nano_cold_ddr_close_target(struct fes_nano_cold *s,uint64_t owner,uint64
 {
     /* The service closes exactly the active control+DDR mask (10), after the
      * independent producer stop. Arm both expected reset bits atomically. */
-    if (!s || s->control_expected!=1 || s->ddr_expected!=1 ||
+    if (!s || s->control_expected!=1 || s->ddr_expected!=1 || s->coherent_expected ||
         fes_nano_cold_owns(s,owner,epoch)!=1) return -1;
     s->control_expected=0;s->ddr_expected=0;
+    return 0;
+}
+int fes_nano_cold_coherent_target(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch)
+{
+    if (!s || s->control_expected!=1 || s->ddr_expected || s->coherent_expected ||
+        fes_nano_cold_owns(s,owner,epoch)!=1) return -1;
+    s->ddr_expected=1;s->coherent_expected=1;
+    return 0;
+}
+int fes_nano_cold_coherent_close_target(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch)
+{
+    /* The service closes exactly the active control+DDR+F2SOC mask (14), after
+     * the independent producer stop. Arm all expected reset bits atomically. */
+    if (!s || s->control_expected!=1 || s->ddr_expected!=1 || s->coherent_expected!=1 ||
+        fes_nano_cold_owns(s,owner,epoch)!=1) return -1;
+    s->control_expected=0;s->ddr_expected=0;s->coherent_expected=0;
     return 0;
 }
 static int device_scope(struct fes_nano_cold *s, uint64_t owner,
@@ -323,24 +342,27 @@ static int device_scope(struct fes_nano_cold *s, uint64_t owner,
     struct fes_nano_cold_sample first, last;
     if (!s || !s->valid || s->failed || active > 1 ||
         owner != s->record.boot.owner || epoch != s->record.boot.epoch) return -1;
-    unsigned control=s->control_expected,ddr=s->ddr_expected,core=s->record.core;
+    unsigned control=s->control_expected,ddr=s->ddr_expected,coherent=s->coherent_expected,core=s->record.core;
     uint32_t workers=s->worker_cpu_mask;
     if (s->devices_bound) {
         uint32_t owned,released,after;
         struct fes_nano_cold_sample expected=s->record.last;
-        if (s->control_expected>1 || s->ddr_expected>1 ||
-            (s->ddr_expected && !s->control_expected) || released_devices(s,&owned)) return fail(s);
+        if (s->control_expected>1 || s->ddr_expected>1 || s->coherent_expected>1 ||
+            (s->ddr_expected && !s->control_expected) ||
+            (s->coherent_expected && !s->ddr_expected) ||
+            released_devices(s,&owned)) return fail(s);
         /* Stop's final readback checks the inactive target while the caller's
          * reservation remains active. It grants no reusable inactive lease. */
         released=owned & ~(stopped ? FES_NANO_COLD_USB_RESET : 0U);
         if ((released & mask)!=(active ? mask : 0U) ||
 #if !defined(FES_NANO_SD_SHARED) || !FES_NANO_SD_SHARED
-            ((s->control_expected || s->ddr_expected) &&
+            ((s->control_expected || s->ddr_expected || s->coherent_expected) &&
              (mask==FES_NANO_COLD_SD_RESET || (released & FES_NANO_COLD_SD_RESET))) ||
 #endif
             0) return fail(s);
         if (s->control_expected) expected.bridge &= ~FES_NANO_BRIDGES_CONTROL;
         if (s->ddr_expected) expected.bridge &= ~8U;
+        if (s->coherent_expected) expected.bridge &= ~4U;
         uint32_t per0=FES_NANO_MASTER_RESET & ~released;
         if (owned_sample(s,&first,observe!=0) || !stable_with_workers(&expected,&first,s->record.core,workers) ||
             (first.per0 & FES_NANO_MASTER_RESET)!=per0 ||
@@ -352,12 +374,12 @@ static int device_scope(struct fes_nano_cold *s, uint64_t owner,
                 (last.per0 & FES_NANO_MASTER_RESET)!=per0 ||
                 !s->valid || s->failed || owner!=s->record.boot.owner ||
                 epoch!=s->record.boot.epoch || s->control_expected!=control ||
-                s->ddr_expected!=ddr || s->record.core!=core ||
-                s->worker_cpu_mask!=workers) return fail(s);
+                s->ddr_expected!=ddr || s->coherent_expected!=coherent ||
+                s->record.core!=core || s->worker_cpu_mask!=workers) return fail(s);
         }
         return 0;
     }
-    if (s->control_expected || s->ddr_expected) return -1;
+    if (s->control_expected || s->ddr_expected || s->coherent_expected) return -1;
     uint32_t expected = FES_NANO_MASTER_RESET & ~(active ? mask : 0U);
     if (owned_sample(s,&first,observe!=0) || !stable_with_workers(&s->record.last, &first, s->record.core, workers) ||
         (first.per0 & FES_NANO_MASTER_RESET) != expected) return fail(s);
@@ -367,8 +389,8 @@ static int device_scope(struct fes_nano_cold *s, uint64_t owner,
             (last.per0 & FES_NANO_MASTER_RESET) != expected ||
             !s->valid || s->failed || owner!=s->record.boot.owner ||
             epoch!=s->record.boot.epoch || s->control_expected!=control ||
-            s->ddr_expected!=ddr || s->record.core!=core ||
-            s->worker_cpu_mask!=workers) return fail(s);
+            s->ddr_expected!=ddr || s->coherent_expected!=coherent ||
+            s->record.core!=core || s->worker_cpu_mask!=workers) return fail(s);
     }
     return 0;
 }
@@ -413,6 +435,7 @@ int fes_nano_cold_consume(struct fes_nano_cold *s, const struct fes_nano_cold_re
         (r->sd_before & FES_NANO_COLD_SD_BUSY) || (r->sd_after & FES_NANO_COLD_SD_BUSY) ||
         (r->sd_mode & 1U) || (r->sd_clock & 4U)) return fail(s);
     s->io=io; s->record=*r; s->valid=1; s->worker_cpu_mask=0;
+    s->control_expected=0;s->ddr_expected=0;s->coherent_expected=0;
     return fes_nano_cold_owns(s,owner,r->boot.epoch)==1 ? 0 : fail(s);
 }
 int fes_nano_cold_allow_worker_cpu(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch,unsigned cpu)
@@ -421,11 +444,12 @@ int fes_nano_cold_allow_worker_cpu(struct fes_nano_cold *s,uint64_t owner,uint64
         owner!=s->record.boot.owner || epoch!=s->record.boot.epoch ||
         cpu > 3 || cpu == s->record.core) return -1;
     struct fes_nano_cold_sample expected=s->record.last,now;
-    unsigned control=s->control_expected,ddr=s->ddr_expected,core=s->record.core;
+    unsigned control=s->control_expected,ddr=s->ddr_expected,coherent=s->coherent_expected,core=s->record.core;
     uint32_t workers=s->worker_cpu_mask,released;
-    if (control>1 || ddr>1 || (ddr && !control)) return -1;
+    if (control>1 || ddr>1 || coherent>1 || (ddr && !control) || (coherent && !ddr)) return -1;
     if (control) expected.bridge&=~FES_NANO_BRIDGES_CONTROL;
     if (ddr) expected.bridge&=~8U;
+    if (coherent) expected.bridge&=~4U;
     /* CPU_ON is an admission decision, so an unavailable or mismatched
      * observation denies this target without retiring the cold owner. Device
      * releases are trusted cached policy; PER0 is checked against that exact
