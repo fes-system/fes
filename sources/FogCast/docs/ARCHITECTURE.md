@@ -4461,7 +4461,11 @@ same list as `systems` in `room.core_presentations()`. When no installed core ma
 every 30 seconds before reporting that the system is missing. Library rows carry
 `kit_cartridge` for scanned games a kit host can prepare this way, and the
 Play-on list counts such a game as ready on an installed core with the
-`cartridge` flag (read from `kit.cores` at most every 30 seconds). The system
+`cartridge` flag (read from `kit.cores` at most every 30 seconds). While Home is
+open it asks `library.releases` for the page shown again when the catalog
+entries change (`systems.generation`; they can be saved after the menu starts)
+or when that `kit.cores` read finds other cores (`play_on.update`), and the old
+words stay up until the answer. Home reads both afresh on resume. The system
 view of such a core lists the scanned games of the systems it plays (library
 rows by `system`, not core entries) and starts the focused one on the chosen model
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with

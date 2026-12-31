@@ -330,9 +330,10 @@ end
 
 -- Loading --------------------------------------------------------------
 
-local function load_releases(game)
+-- again reads a game's rows afresh and shows the old ones meanwhile.
+local function load_releases(game, again)
   local key = game and game.game_key
-  if not key or key == "" or releases[key] ~= nil then return end
+  if not key or key == "" or (releases[key] ~= nil and not again) then return end
   play_on.load(key, function(rows, err)
     if err then rows = {} end
     releases[key] = rows or {}
@@ -454,11 +455,23 @@ local function follow_game(ident, title, gen)
   look(from)
 end
 
-local function load_page_releases()
+local function load_page_releases(again)
   releases_due = nil
   for _, game in ipairs(page.games) do
-    if game then load_releases(game) end
+    if game then load_releases(game, again) end
   end
+end
+
+-- refresh_releases reads the shown rows again once the cores they were made
+-- from are out of date: a core was installed or removed, or its catalog entry
+-- was saved only now, as it is soon after the menu starts. F.update refreshes
+-- systems, so call it after that.
+local systems_seen = nil
+local function refresh_releases()
+  local entries = systems.generation ~= systems_seen
+  systems_seen = systems.generation
+  if entries then play_on.expire() end
+  if play_on.update() or entries then load_page_releases(true) end
 end
 
 -- show_page puts the page at offset on the shelf from the rows held.
@@ -832,6 +845,7 @@ end
 
 function update()
   F.update()
+  refresh_releases()
   watch_library()
   if refresh_dev() then publish() end
   if releases_due and room.time >= releases_due then load_page_releases() end
@@ -847,6 +861,7 @@ function update()
 end
 
 function on_resume()
+  play_on.expire()
   releases = {}
   F.reload()
   load_continue()
