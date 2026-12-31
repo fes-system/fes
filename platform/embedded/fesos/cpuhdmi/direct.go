@@ -40,13 +40,15 @@ func readDirectFrame(b Backend, mapping *Mapping, slot int, frame *capturedFrame
 // CopyDirectFrame copies the picture to a 1280x720 scanout slot, with the
 // overlay over it. The workers do it, because CPU 0 runs all of FesOS.
 func (s *Scaler) CopyDirectFrame(src uintptr, strideWords uint64, dst uintptr, overlay *OverlayView) error {
-	band := func(begin, end int) *smp.CpuHdmiCompositeFullFrameArgs {
-		args := &smp.CpuHdmiCompositeFullFrameArgs{
+	for i := range s.directBands {
+		begin := i * OutHeight / 2
+		args := &s.directBands[i]
+		*args = smp.CpuHdmiCompositeFullFrameArgs{
 			Src:            uint64(src) + uint64(begin)*strideWords*4,
 			SrcStrideWords: strideWords,
 			Dst:            uint64(dst) + uint64(begin)*OutWidth*4,
 			DstStrideWords: OutWidth,
-			Height:         uint64(end - begin),
+			Height:         OutHeight / 2,
 		}
 		if overlay != nil && overlay.Pixels != 0 {
 			args.OverlayStrideWords = uint64(overlay.StrideWords)
@@ -62,14 +64,13 @@ func (s *Scaler) CopyDirectFrame(src uintptr, strideWords uint64, dst uintptr, o
 				args.Flags |= smp.CpuHdmiFullFrameRightNonEmpty
 			}
 		}
-		return args
 	}
 	if overlay != nil && overlay.Pixels != 0 {
 		rows := unsafe.Pointer(&overlay.RowCenterNonEmpty[0])
 		smp.RegisterCpuHdmiHostBuffer(rows, uintptr(len(overlay.RowCenterNonEmpty)))
 		defer smp.UnregisterCpuHdmiHostBuffer(rows)
 	}
-	top, bottom := band(0, OutHeight/2), band(OutHeight/2, OutHeight)
+	top, bottom := &s.directBands[0], &s.directBands[1]
 	if s.slotSess != nil {
 		return s.slotSess.CompositeFullFrameBands(top, bottom)
 	}
