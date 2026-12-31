@@ -33,6 +33,7 @@ trace decoding and malformed files, FIFO wrap and saturation, clipped RGB
 and depth clears, two triangles sharing pixel centres, 64 gradient cases,
 thin triangles across all 16 starting lanes with both windings,
 A8 and P8 filtering, RGB565, intensity, NCC decoding, Z/W comparisons, LFB writes, independent AXI stalls,
+partial byte masks, aligned bursts, 4 KiB page splits,
 response errors, a reset during a stalled write, retrace intervals, pending
 swaps and faults. It needs no external ROM, network or guest OS.
 
@@ -158,10 +159,15 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   shell must still provide memory, calibration and retrace.
 * The [DE25 adapter](fes_sst1_de25.sv) drives a single-ID AXI4 manager
   for FPGA LPDDR4 B. The shell supplies INCR, ID zero and 32-byte beat
-  size. `WINDOW` selects an 8 MiB region in the bank. Every burst has one
-  aligned beat. The adapter tracks AW and W independently and permits
-  eight writes awaiting B. Reads are single outstanding and wait for
-  preceding writes. An error on B or R, or a read without RLAST, latches
+  size. `WINDOW` selects an 8 MiB region in the bank. A 16-beat ring
+  collects adjacent writes into bursts of up to eight beats. A gap,
+  address change away from the next beat or aligned 256-byte boundary
+  ends a run, so no burst crosses a 4 KiB page. Each beat retains its
+  own byte mask. A full 640×480 surface takes 2,400 write bursts.
+  The adapter accepts AW and W handshakes independently and allows
+  eight bursts awaiting B. Hold stops admission and drains even the
+  partial tail. Card reads remain single-beat and wait for buffered
+  writes and all B responses. An error on B or R, or a read without RLAST, latches
   `mem_fault`, stops host admission and prevents buffer publication.
 * On the [card side](fes_sst1.sv), `mem_valid && mem_ready` transfers a
   request. `mem_addr[22:5]` is a beat index. `mem_read=0` uses the 32 byte
@@ -178,13 +184,18 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
 
 ## Drawing limits
 
-The rasterizer skips empty spans of 4, 16 or 64 pixels when the same
-linear edge excludes both sample positions strictly. It advances edge,
-colour, Z and S/T planes together. An increasing edge that still excludes
-the current pixel has excluded the whole row so far. This lets a jump
-cross a 256-bit word boundary even when the row starts on an odd lane.
-A non-increasing edge outside the triangle ends the row and flushes any
-partial word. A clear still writes one 16-pixel word per accepted beat.
+The [span generator](fes_sst1_spans.sv) intersects the three edges at
+pixel centres with the clipped row. Each edge solves its integer limit
+with ten shift-and-subtract steps in parallel with the other edges.
+Increasing edges include a tie and decreasing edges exclude it.
+Horizontal edges either include the whole row or reject it. The generator
+can prepare the next row while the current span runs. Empty rows never
+enter the pixel pipeline.
+
+Each nonempty span starts its colour, depth, alpha and texture planes at
+the first covered sample. Each accepted pixel advances them by one X
+gradient. The last covered sample flushes any partial beat. Clears still
+advance by one 16-pixel beat per accepted step.
 
 The FBI takes Y-sorted signed 12.4 vertices, signed 12.12 colour planes
 and 14.18 S/T planes, or their binary32 register equivalents. Conversion
@@ -401,7 +412,10 @@ successive snapshots modulo 2³² over intervals shorter than that.
 Words 1–13 partition word 0. First blocker wins, so a Z miss can hide a
 filter stall. Words 14–22 overlap the partition. Pending writes and reads
 can overlap useful raster work. Empty FIFO time includes any host pause
-between snapshots. Scan advancement counts steps including rejected pixels.
+between snapshots. Span preparation without an active scan counts
+as setup. Scan advancement counts covered pixels including those rejected
+by depth or colour tests. Admitted write beats count individual card
+requests, even when the adapter combines several into one AXI burst.
 
 Build the [on-kit timer](../../../../../platform/embedded/fesos/cmd/sst1-bench/main.go)
 alongside the receiver from `platform/embedded/fesos` with
