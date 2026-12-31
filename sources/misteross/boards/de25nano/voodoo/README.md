@@ -541,10 +541,17 @@ when that swap commits.
 The report keeps the first guest swap in `guest_markers` for checking
 the write count and both checksums. Timing begins after that warm-up
 swap. `fps` uses the full card interval including retrace. `dma_work`
-subtracts only retrace waits, keeping FIFO starvation. CPU intervals
-include waiting for posting space. The two pipelines overlap, so their
-durations do not add. Check raw images separately. Matching write
-checksums alone cannot establish pixel correctness.
+subtracts only retrace waits, keeping FIFO starvation. `interval_cycles`
+counts presentation intervals by duration in card clocks. At 60 Hz
+the two single-refresh values are 870,370 and 870,371. Check this
+distribution for missed refreshes even when the average looks right.
+
+CPU intervals include waiting for posting space. `cpu_without_post_wait`
+subtracts just those blocked cycles. It still includes game timer polls,
+floating-point dependencies and memory stalls. `steady_instructions`
+counts instructions across the timed swaps. The two pipelines overlap,
+so their durations do not add. Check raw images separately. Matching
+write checksums alone cannot establish pixel correctness.
 
 ### Hardware counters
 

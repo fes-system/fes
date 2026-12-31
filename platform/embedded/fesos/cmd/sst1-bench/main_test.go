@@ -18,6 +18,7 @@ func TestGuestReceipt(t *testing.T) {
 	setup := guestBank{21: 73, 22: 1}
 	warm := guestBank{0: 800, 1: 800, 21: 85, 22: 2, 23: 1, 24: 0xfffffff0, 25: 3, 31: 12, 32: 7, 33: 10}
 	end := guestBank{0: 871170, 1: 800800, 3: 70370, 21: 120, 22: 3, 23: 2, 24: 1875000 - 16, 25: 13, 31: 47, 32: 5, 33: 20}
+	warm[30], end[30] = 0xffffffe0, 125000-32
 	wire := func(last guestBank) []byte {
 		var b bytes.Buffer
 		if err := binary.Write(&b, binary.LittleEndian, []guestBank{setup, warm, last}); err != nil {
@@ -36,6 +37,8 @@ func TestGuestReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got["steady_writes"] != float64(35) || got["steady_frames"] != float64(1) ||
+		got["steady_instructions"] != float64(10) || got["interval_cycles"].(map[string]any)["870370"] != float64(1) ||
+		got["cpu_without_post_wait"].(map[string]any)["peak_ms"] != 14.0 ||
 		got["cpu_peak_ms"] != 15.0 || math.Abs(got["fps"].(float64)-60) > 0.0001 ||
 		got["dma_work"].(map[string]any)["peak_cycles"] != float64(800000) ||
 		len(got["guest_markers"].([]any)) != 2 {
@@ -52,6 +55,17 @@ func TestGuestReceipt(t *testing.T) {
 		if reportGuest(bytes.NewReader(bad), io.Discard) == nil {
 			t.Fatal("bad receipt accepted")
 		}
+	}
+}
+
+func TestCPUPostPressure(t *testing.T) {
+	got := summarizeWork([]map[string]uint32{
+		{"cpu_cycles": 4000000, "post_wait": 2000001},
+		{"cpu_cycles": 2000000},
+		{"cpu_cycles": 2000003, "post_wait": 2},
+	}, "cpu_cycles", "post_wait", 125000, 1)
+	if got.MeanMS != 16 || got.PeakCycles != 2000001 || got.PeakFrame != 3 || got.AtLeast16MS != 2 {
+		t.Fatal(got)
 	}
 }
 

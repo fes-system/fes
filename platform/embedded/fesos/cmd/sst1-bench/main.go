@@ -47,6 +47,7 @@ func delta(start, end bank) (map[string]uint32, error) {
 const defaultFrames = 40
 
 type workSummary struct {
+	MeanMS      float64 `json:"mean_ms"`
 	PeakFrame   int     `json:"peak_frame"`
 	PeakCycles  uint32  `json:"peak_cycles"`
 	PeakMS      float64 `json:"peak_ms"`
@@ -56,19 +57,28 @@ type workSummary struct {
 // DMA snapshots bracket commits. Keep FIFO starvation and all memory
 // stalls in the budget. Only the wait for the requested retrace is idle.
 func dmaWork(samples []map[string]uint32) workSummary {
-	const clocksPerNineMS = 470000
+	return summarizeWork(samples, "cycles", "retrace", 470000, 9)
+}
+
+// Keep the clock ratio exact at the 16 ms boundary for both processors.
+func summarizeWork(samples []map[string]uint32, elapsed, idle string, clockKHz, divisor uint64) workSummary {
 	var result workSummary
+	var sum uint64
 	for i, s := range samples {
-		cycles := s["cycles"] - s["retrace"]
+		cycles := s[elapsed] - s[idle]
+		sum += uint64(cycles)
 		if i == 0 || cycles > result.PeakCycles {
 			result.PeakFrame = i + 1
 			result.PeakCycles = cycles
 		}
-		if uint64(cycles)*9 >= 16*clocksPerNineMS {
+		if uint64(cycles)*divisor >= 16*clockKHz {
 			result.AtLeast16MS++
 		}
 	}
-	result.PeakMS = float64(result.PeakCycles) * 9 / clocksPerNineMS
+	result.PeakMS = float64(result.PeakCycles) * float64(divisor) / float64(clockKHz)
+	if len(samples) != 0 {
+		result.MeanMS = float64(sum*divisor) / float64(clockKHz*uint64(len(samples)))
+	}
 	return result
 }
 

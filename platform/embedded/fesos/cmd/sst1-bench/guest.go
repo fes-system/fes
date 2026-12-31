@@ -54,7 +54,8 @@ func reportGuest(in io.Reader, out io.Writer) error {
 	var prev, cur guestBank
 	var frames []map[string]uint32
 	var markers [][3]uint32
-	var total, cpu uint64
+	var total, cpu, instructions uint64
+	intervals := make(map[uint32]int)
 	var peakCPU uint32
 	var setup int
 	for i := 0; i < n; i++ {
@@ -84,7 +85,9 @@ func reportGuest(in io.Reader, out io.Writer) error {
 		if cur[23] > 1 {
 			// Sum the modular differences. The CPU clock wraps in 34.36 s.
 			total += uint64(frame["cycles"])
+			intervals[frame["cycles"]]++
 			cpu += uint64(frame["cpu_cycles"])
+			instructions += uint64(frame["instructions"])
 			peakCPU = max(peakCPU, frame["cpu_cycles"])
 			frames = append(frames, frame)
 		}
@@ -96,8 +99,10 @@ func reportGuest(in io.Reader, out io.Writer) error {
 	const cpuPerMS = 125000
 	return json.NewEncoder(out).Encode(map[string]any{
 		"setup_swaps": setup, "steady_frames": len(frames), "steady_writes": cur[31] - markers[0][0],
+		"steady_instructions": instructions, "interval_cycles": intervals,
 		"fps": float64(len(frames)) * 470e6 / (float64(total) * 9), "dma_work": dmaWork(frames),
 		"cpu_mean_ms": float64(cpu) / (float64(len(frames)) * cpuPerMS), "cpu_peak_ms": float64(peakCPU) / cpuPerMS,
-		"samples": frames, "guest_markers": markers,
+		"cpu_without_post_wait": summarizeWork(frames, "cpu_cycles", "post_wait", cpuPerMS, 1),
+		"samples":               frames, "guest_markers": markers,
 	})
 }
