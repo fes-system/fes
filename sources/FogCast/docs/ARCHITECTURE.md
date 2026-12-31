@@ -2679,7 +2679,9 @@ a title is its own row and Confirm on a row launches that exact entry, or
 returns to it when it is the running game; it does not start over another
 running game. Confirm on the drive row uses `hardware.open_media` for next
 start with the entry's package and media identity, and `session.open_tape`
-with the observed session for a running machine; while a disk set runs,
+with the observed session for a running machine. A folder game has no entry to
+keep a chosen disk in: the drive names its file, and offers a change only while
+it runs. While a disk set runs,
 Next disk changes to the set's next disk. An empty model offers
 `hardware.setup`, also when its installed core is one the kit cannot start
 from the package alone but the host can (`families.host_starts`, the rule
