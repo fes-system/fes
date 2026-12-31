@@ -5,6 +5,7 @@ module fes_sst1_p8 (
     input logic clk, reset, invalidate, advance, push, sample,
     input logic [43:0] divisor, s, t,
     input logic [16:0] base,
+    input logic bilinear,
     input logic [23:0] shade, palette_rgb,
     input logic palette_write,
     input logic [7:0] palette_index,
@@ -105,7 +106,10 @@ module fes_sst1_p8 (
             end
         end
         assign uv[n] = quotient[6];
-        wire [11:0] q = position[n];
+        // The filter mode, like base, is stable until the draw drains.
+        // For point sampling select the centre of floor(S/W) or floor(T/W).
+        // Both taps then use the same bank and the second weight is zero.
+        wire [11:0] q = {position[n][11:4],bilinear ? position[n][3:0] : 4'd8};
         always_ff @(posedge clk) if (step) begin
             coord[n][0] <= q < 8 ? 8'd0 : 8'(q[11:4] - {7'b0,!q[3]});
             // At a texel centre the second tap has zero weight. Reuse

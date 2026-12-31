@@ -274,7 +274,7 @@ keying compares Color1 or the filtered texture colour before modulation
 and suppresses both colour and depth writes. The local Color0 path can
 supply constant RGB and alpha for source-alpha blending.
 
-For opaque bilinear P8 draws, the [pipelined sampler](fes_sst1_p8.sv)
+For opaque point and bilinear P8 draws, the [pipelined sampler](fes_sst1_p8.sv)
 accepts one scan step per advancing clock. It handles clamped 256×256
 textures with a 32-byte aligned base, fixed level zero and perspective
 coordinates within the 8.4 texel range. Six radix-4 stages compute both
@@ -283,9 +283,12 @@ The low bits of X and Y select four independent banks. Each fill splits
 32 adjacent indices between even and odd columns of one row parity.
 Each pair of column banks shares a registered validity mask. Fills
 reuse that mask and retry the lookup after the data and mask writes.
-Clamped taps and zero-weight neighbours reuse the selected index. Palette
+Point samples use the centre of the selected texel so both axes reuse
+one index without fetching neighbouring cache lines. Bilinear samples
+also reuse an index at clamps and zero-weight neighbours. Palette
 edits take effect without refilling. The bench checks row conflicts,
-bank order, clamps and the number of reads at exact texel centres.
+bank order, clamps, filter changes and the number of reads at exact
+texel centres and point-sampled line boundaries.
 Two-entry queues isolate projection, filtering and beat packing. Each stage holds the lane, beat
 address, depth and colour until the next stage accepts them. The final pixel
 retires before the next triangle starts.
@@ -484,10 +487,11 @@ checkpoint. BIOS, DOS startup, VGA, live keyboard interrupts, audio and
 disc streaming stay outside this experiment. A trap terminates the run.
 
 The CPU runs at 125 MHz from the TMU PLL's third output. The decode
-cache has 4,096 full entries and 8,192 compact entries, with a different
-address hash for each way. A compact entry stores a displacement, an
-immediate or a pair that fits in 32 bits. Instructions with a larger
-pair always use the full way. The CPU checks instruction bounds before
+cache has two independently indexed ways of 8,192 entries. Each 80-bit
+entry holds a decoded instruction with a displacement, an immediate or
+a signed 16-bit displacement and an unsigned 16-bit immediate. A wider
+pair uses both ways. Both tags must match, so evicting either half
+forces a fresh decode. The CPU checks instruction bounds before
 filling from the immutable executable range. It resolves direct branch
 targets at fill time. Direct jumps and calls predict the target. For
 conditional jumps a 4,096-bit table records the last retired direction.

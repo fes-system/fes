@@ -326,6 +326,37 @@ static void banked_palette_test() {
     }
 }
 
+static void point_palette_test() {
+    // Just below a row and line boundary, nearest fetches only (31,0).
+    // The projected coordinate is twice the supplied S or T plane.
+    Stream s = {{0x110,0x4200}, {0x104,0x08000001}, {0x300,0x8c2615c9},
+                {0xb34,0x80ff0000}, {0xb38,0x8000ff00},
+                {0xb34,0x810000ff}, {0xb38,0x81ffffff},
+                {0x80001c,0x01000000}, {0x800020,2}, {0x80021c,0x03000000}, {0x800220,0},
+                {0x88,0}, {0x8c,0}, {0x90,ieee(96)}, {0x94,0}, {0x98,0}, {0x9c,ieee(48)},
+                {0xbc,ieee(.5)}, {0xb4,ieee(15.96875)}, {0xb8,ieee(.46875)}, {0x100,0}};
+    for (bool stress : {false,true}) {
+        Bench b;
+        b.run(s,stress);
+        b.require_success(s);
+        verify_pixels(s,b);
+        check(b.ram.tex_reads == 1 && b.cycles < 10000, "P8 point fetch or throughput");
+    }
+    // Keep the first draw visible. Reuse its cache line in bilinear mode,
+    // then step across the other banks and clamps with nearest filtering.
+    s.insert(s.end(),{{0x300,0x8c2615cf}, {0x88,ieee(96)}, {0x90,ieee(112)},
+                      {0x98,ieee(96)}, {0x100,0}, {0x300,0x8c2615c9},
+                      {0x88,ieee(112)}, {0x90,ieee(208)}, {0x98,ieee(112)},
+                      {0xb4,ieee(-.25)}, {0xb8,ieee(.5)}, {0xd4,ieee(1.5)},
+                      {0xf8,ieee(-.125)}, {0x100,0}});
+    for (bool stress : {false,true}) {
+        Bench b;
+        b.run(s,stress);
+        b.require_success(s);
+        verify_pixels(s,b);
+    }
+}
+
 static void split_queue_test() {
     // No fast clear. Each new Z beat needs a read. Redraw the same
     // addresses immediately to check the cross-draw B response fence.
@@ -829,6 +860,7 @@ void selftest() {
     keyed_palette_test();
     pipelined_palette_test();
     banked_palette_test();
+    point_palette_test();
     split_queue_test();
     depth_prefetch_test();
     cleared_depth_test();

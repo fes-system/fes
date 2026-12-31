@@ -241,7 +241,7 @@ module fes_sst1_raster (
     // setup so upload address selection cannot drive every plane enable.
     logic fast_mode;
     always_ff @(posedge clk) if (state == MULTIPLY)
-        fast_mode <= tex.enable && tex.paletted && tex.projected && tex.bilinear &&
+        fast_mode <= tex.enable && tex.paletted && tex.projected &&
                 tex.clamp_s && tex.clamp_t && !tex.blend && tex.level == 0 &&
                 tex.max_level == 0 && tex.aspect == 0 && tex.base[4:0] == 0;
     wire fast = fast_mode && (!sample_needed || projectable);
@@ -378,7 +378,7 @@ module fes_sst1_raster (
                      beat: beat, depth: incoming, lane: x[3:0], row: y[1:0]};
     fes_sst1_p8 pipeline (
         .clk, .reset(sampler_reset), .invalidate, .advance, .push(scan && fast), .sample(sample_needed),
-        .divisor(denom), .s(s_fixed), .t(t_fixed), .base(tex.base[21:5]),
+        .divisor(denom), .s(s_fixed), .t(t_fixed), .base(tex.base[21:5]), .bilinear(tex.bilinear),
         .shade(!tex.modulate ? 24'hffffff : tex.shade_rgb ? iter_rgb : flat_rgb),
         .palette_rgb(tex.palette_rgb), .palette_write(tex.palette_write), .palette_index(tex.palette_index),
         .pixel(token), .busy(fast_busy), .ready(fast_ready), .valid(fast_valid),

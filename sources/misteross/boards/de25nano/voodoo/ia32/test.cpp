@@ -183,9 +183,9 @@ static void divisions() {
 // two-way set thrashes. Different second indices keep all three resident.
 static void decode_conflicts() {
     // At entry 0x10001e, loop starts at 0x100100.
-    // XORing a PC with 0x1041 or 0x2082 leaves bit i XOR bit i+6
-    // unchanged for 0 <= i < 12. The second probe separates the blocks.
-    constexpr Word a = 0x100 - 0x1e, b = 0x1141 - 0x1e, c = 0x2182 - 0x1e;
+    // XORing a PC with 0x2040 or 0x4081 leaves bit i XOR bit i+7
+    // unchanged for 0 <= i < 13. The second probe separates the blocks.
+    constexpr Word a = 0x100 - 0x1e, b = 0x2140 - 0x1e, c = 0x4181 - 0x1e;
     Bytes code{0xb9, 64,0,0,0};       // mov ecx,64
     auto jump = [&](Word target) {
         Word delta = target - Word(code.size()) - 4;
@@ -200,15 +200,14 @@ static void decode_conflicts() {
     test(code, 2, {{4,0xfffffffe}}, 0x202, false, 10);
 }
 
-// Route the destination of a cold jump to the compact way. A and B
-// collide in the full way. Exercise both split encodings and a pair
-// which cannot be split. Check the stored value at the unencoded address.
+// A and B collide in the first way. Exercise each operand encoding.
+// Check the stored value at the unencoded address.
 static void packed_operands() {
     const Write cases[] = {
         {0, 0xabcdef00}, {0x40004, 0}, {0xffff8010, 0xff01},
         {0xfffffff8, 0xff8000f9}, {0x40008, 0x92345abc}
     };
-    constexpr Word a = 0x100 - 0x1e, b = 0x1141 - 0x1e;
+    constexpr Word a = 0x100 - 0x1e, b = 0x2140 - 0x1e;
     for (auto [displacement, literal] : cases) {
         Bytes code{0xbb,0,0,8,0};       // mov ebx,0x80000
         auto word = [&](Word x) {
@@ -227,6 +226,34 @@ static void packed_operands() {
     // iteration must fall through. Count the bodies that actually run.
     test({0xb9,64,0,0,0, 0x40, 0xa8,1, 0x74,1, 0x42, 0x49, 0x75,0xf7,
           0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,32}});
+}
+
+// A and B both require two slots. B evicts only one half of A.
+// Each revisit must decode A again instead of using an orphaned slot.
+static void split_eviction() {
+    for (Word collision : {0x2040u,0x2001u}) {
+        constexpr Word a = 0x100 - 0x1e;
+        Word b = (0x100 ^ collision) - 0x1e;
+        Bytes code{0xbb,0,0,8,0, 0xb9,2,0,0,0, 0xe9};   // ebx=0x80000, ecx=2
+        auto word = [&](Word x) {
+            for (int i = 0; i < 32; i += 8) code.push_back(uint8_t(x >> i));
+        };
+        auto store = [&](Word offset, Word x) {
+            code.insert(code.end(),{0xc7,0x83}); word(offset); word(x);
+        };
+        word(a - Word(code.size()) - 4);
+        code.resize(a); store(0x40004,0xabcdef01);
+        code.push_back(0xa1); word(0xc0004);
+        code.insert(code.end(),{0xa3,4,0,0,0xd0, 0x49,0x0f,0x85});
+        word(b - Word(code.size()) - 4);
+        code.insert(code.end(),{0x0f,0x0b});
+        code.resize(b); store(0x4001c,0x76543210);
+        code.insert(code.end(),{0xb8,0,0,0,0, 0xa3}); word(0xc0004);
+        code.push_back(0xe9); word(a - Word(code.size()) - 4);
+        // Three initial instructions, five at A, four at B, the
+        // repeated store at A and the terminating trap all miss.
+        test(code, 2, {{4,0xabcdef01},{4,0xabcdef01}}, 0x202, false, 14);
+    }
 }
 
 int main(int argc, char** argv) {
@@ -258,6 +285,7 @@ int main(int argc, char** argv) {
     }
     decode_conflicts();
     packed_operands();
+    split_eviction();
     // Both posts see backpressure. Stop only when the second transfers.
     test({0xb8,1,0,0,0, 0xa3,4,0,0,0xd0, 0xa3,0x28,1,0,0xd0, 0x0f,0x0b},
          0, {{4,1}, {0x128,1}});
