@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,6 +78,7 @@ type Driver struct {
 	discDone   chan struct{}
 	psx        *psxDisc
 	megacd     *megaCdDrive
+	pcecd      *PceCd
 	discErr    error
 }
 
@@ -228,14 +230,14 @@ func (d *Driver) Quiesce(ctx context.Context) error {
 	return d.setRun(ctx, false, deadline)
 }
 
-// HasActiveDisc reports whether a PSX or Mega-CD disc transport is currently bound.
+// HasActiveDisc reports whether a PSX, Mega-CD, or PC Engine CD disc transport is currently bound.
 func (d *Driver) HasActiveDisc() bool {
 	if d == nil {
 		return false
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.psx != nil || d.megacd != nil
+	return d.psx != nil || d.megacd != nil || d.pcecd != nil
 }
 
 // DiscError returns any background error reported by the disc polling worker.
@@ -284,6 +286,13 @@ func (d *Driver) StopDisc() {
 	if done != nil {
 		<-done
 	}
+	d.mu.Lock()
+	pce := d.pcecd
+	d.pcecd = nil
+	d.mu.Unlock()
+	if pce != nil {
+		_ = pce.Close()
+	}
 }
 
 // Caller holds d.mu.
@@ -322,6 +331,8 @@ func (d *Driver) startDiscWorker() {
 				err = d.megacd.poll(discCtx, d, now, deadline)
 			case d.psx != nil:
 				err = d.psx.poll(discCtx, d, deadline)
+			case d.pcecd != nil:
+				_, err = d.sdServe(discCtx, d.wide, d.pcecd, deadline)
 			default:
 				d.mu.Unlock()
 				return
@@ -618,6 +629,53 @@ func (d *Driver) LoadNeoGeo(ctx context.Context, container []byte) error {
 		return err
 	}
 	return d.status(ctx, d.statusWords, false, deadline)
+}
+
+// LoadPceDisc loads a PC Engine CD System Card BIOS and mounts a PceCd image
+// read-only on SD slot 0 while holding reset, then starts the SCSI poll worker.
+// bios may be raw 256 KiB or prefixed with PceCdHeader (FESPCD1).
+func (d *Driver) LoadPceDisc(ctx context.Context, bios []byte, disc *PceCd) error {
+	if d == nil || ctx == nil || disc == nil {
+		return computer.ErrArgument
+	}
+	card := bios
+	if HasPceCdHeader(card) {
+		card = card[len(PceCdHeader):]
+	}
+	if len(card) != PceCdBiosBytes {
+		return fmt.Errorf("%w: invalid PC Engine CD System Card size %d", computer.ErrArgument, len(card))
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	if !d.wide || !strings.EqualFold(d.coreName, "PCE") {
+		d.mu.Unlock()
+		return fmt.Errorf("%w: PC Engine core lacks WIDE CD drive support", computer.ErrArgument)
+	}
+	d.mu.Unlock()
+	d.StopDisc()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	deadline := d.opDeadline(ctx, defaultMediaTimeout)
+	d.fileSent = true
+	// Keep the CPU in reset until both the System Card and drive are ready.
+	if err := d.status(ctx, d.statusWords, true, deadline); err != nil {
+		return err
+	}
+	if err := d.sendFile(ctx, FileEntry{Slot: 0}, card, deadline); err != nil {
+		return err
+	}
+	if err := d.sdMount(ctx, 0, disc.Size(), true, deadline); err != nil {
+		return err
+	}
+	if err := d.status(ctx, d.statusWords, false, deadline); err != nil {
+		return err
+	}
+	d.pcecd = disc
+	d.discErr = nil
+	d.startDiscWorker()
+	return nil
 }
 
 // LoadN64 prepares an N64 cartridge in-place (byte-swap to .z64, database
