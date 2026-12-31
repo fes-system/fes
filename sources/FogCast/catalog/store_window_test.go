@@ -70,6 +70,7 @@ func TestQueryWindowLargeLibraryBucketsAndGroupedEditions(t *testing.T) {
 		t.Fatal("missing M bucket in LetterOffsets")
 	}
 
+	pageOf24 := catalog.Query{Platforms: []protocol.System{protocol.SystemMegaDrive}, Limit: 24}
 	// Jump directly to "M".
 	mPage, err := store.QueryWindow(ctx, catalog.WindowQuery{
 		Query:  catalog.Query{Platforms: []protocol.System{protocol.SystemMegaDrive}, Limit: 24},
@@ -83,6 +84,24 @@ func TestQueryWindowLargeLibraryBucketsAndGroupedEditions(t *testing.T) {
 	}
 	if catalog.LetterBucket(mPage.Games[0].Title) != "M" {
 		t.Fatalf("first title at M = %q", mPage.Games[0].Title)
+	}
+
+	// Around finds a game's page wherever it is, and Offset stands without it.
+	last := page.Total - 1
+	lastPage, err := store.QueryWindow(ctx, catalog.WindowQuery{Query: pageOf24, Offset: last})
+	if err != nil || len(lastPage.Games) != 1 {
+		t.Fatalf("last game = %+v, %v", lastPage.Games, err)
+	}
+	around, err := store.QueryWindow(ctx, catalog.WindowQuery{Query: pageOf24, Around: lastPage.Games[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if around.Offset != last/24*24 || len(around.Games) != last%24+1 || around.Games[last%24].ID != lastPage.Games[0].ID {
+		t.Fatalf("page around the last game = offset %d, %d games", around.Offset, len(around.Games))
+	}
+	absent, err := store.QueryWindow(ctx, catalog.WindowQuery{Query: pageOf24, Offset: 48, Around: "md-absent"})
+	if err != nil || absent.Offset != 48 || len(absent.Games) != 24 {
+		t.Fatalf("page around an absent game = offset %d, %d games, %v", absent.Offset, len(absent.Games), err)
 	}
 
 	past, err := store.QueryWindow(ctx, catalog.WindowQuery{Offset: math.MaxInt})

@@ -408,6 +408,11 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 			offset = idx
 		}
 	}
+	if around := strings.TrimSpace(r.URL.Query().Get("around")); around != "" {
+		if i := slices.IndexFunc(all, func(g hostclient.Game) bool { return g.ID == around }); i >= 0 {
+			offset = i / limit * limit
+		}
+	}
 	total := len(all)
 	if offset > total {
 		offset = total
