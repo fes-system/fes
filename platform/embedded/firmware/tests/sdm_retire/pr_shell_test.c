@@ -665,8 +665,9 @@ static void test_pr_coherent_arena_ste14(void)
     for (uint32_t off = 0; off < PR_COH_TABLES_BYTES; off += 8U)
         assert(*phys_ptr(PR_COH_L1_BASE + off) == 0ULL);
 
-    /* Active MAC window: grant/revoke/re-grant must preserve shared SMMU cursor. */
+    /* Active MAC window with coherent mask=12 (reset=1U) for STANDARD and PR_SHELL roles. */
     init_tables_fixture();
+    fes_nano_owned_bridges.state.reset = 1U;
     memset(mock_pr_tables, 0, sizeof(mock_pr_tables));
     mac_window.active = 1U;
     mac_window.completed = 6U;

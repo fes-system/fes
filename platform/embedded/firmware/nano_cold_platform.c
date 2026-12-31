@@ -307,6 +307,18 @@ static int cold_master_cpu_scope(void)
 }
 static int cold_master_owns(void *context,uint64_t owner,uint64_t epoch)
 {return cold_master_cpu_scope() && fes_nano_cold_owns(context,owner,epoch)==1;}
+static int fabric_reset_ok(const struct fes_nano_cold *s)
+{
+    uint32_t reset=fes_nano_owned_bridges.state.reset;
+    if (!s->ddr_expected) return !s->coherent_expected && reset==FES_NANO_BRIDGES_DATA;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if (s->coherent_expected &&
+        (active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+         active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD))
+        return reset==1U;
+#endif
+    return !s->coherent_expected && reset==5U;
+}
 static int fabric_owns(void *context)
 {
     struct fes_nano_cold *s=context;
@@ -322,7 +334,7 @@ static int fabric_owns(void *context)
          ((identity_probe.reader==2 || identity_probe.reader==FES_NANO_READER_WINDOW) &&
           (identity_probe.stage==FES_ID_DDR_PREPARE || identity_probe.stage==FES_ID_DDR_RELEASE))) &&
         fes_nano_owned_bridges.state.generation==fabric_generation &&
-        fes_nano_owned_bridges.state.reset==(s->ddr_expected ? 5U : FES_NANO_BRIDGES_DATA) &&
+        fabric_reset_ok(s) &&
         cold_master_owns(s,s->record.boot.owner,s->record.boot.epoch)==1;
 }
 static int fabric_read(void *context,uint32_t offset,uint32_t *value)
@@ -597,7 +609,7 @@ int fes_nano_platform_window_return(uint64_t *generation)
        !window_issued || window_prepared || !p->initialized || !p->attempted || p->active ||
        p->failed || p->first_error || p->cleanup_error || p->stage!=FES_ID_COMPLETE ||
        p->reader!=FES_NANO_READER_WINDOW || p->bridges!=b || provider.failed || !provider.valid ||
-       provider.control_expected || provider.ddr_expected ||
+       provider.control_expected || provider.ddr_expected || provider.coherent_expected ||
        !fabric_stop.qualified || !fabric_stop.attempted || !fabric_stop.done || fabric_stop.failed ||
        fabric_stop.first_error || !fabric_stop.probe.done || fabric_stop.probe.failed ||
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
@@ -612,12 +624,21 @@ int fes_nano_platform_window_return(uint64_t *generation)
        !last->cookie || last->cookie!=last->ack_cookie || last->status!=FES_EMBEDDED_STATUS_DRAINED || last->pending ||
 #endif
        fabric_generation==UINT64_MAX || c->generation>UINT64_MAX-3 ||
-       !fes_nano_bridges_window_return(b,&returned) || returned!=fabric_generation+1 || returned!=c->generation+3 ||
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+       !((active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+          active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD) ?
+           ((fes_nano_bridges_window_return(b,&returned) && p->closure.hardware_drained==8U) ||
+            (fes_nano_bridges_coherent_window_return(b,&returned) && p->closure.hardware_drained==12U)) :
+           (fes_nano_bridges_window_return(b,&returned) && p->closure.hardware_drained==8U)) ||
+#else
+       !fes_nano_bridges_window_return(b,&returned) || p->closure.hardware_drained!=8U ||
+#endif
+       returned!=fabric_generation+1 || returned!=c->generation+3 ||
        p->closure.after.owner!=b->state.owner || p->closure.after.generation!=returned ||
        p->closure.after.reset!=FES_NANO_BRIDGES_ALL || p->closure.after.never_enabled ||
        !p->closure.after.masters_contained || p->closure.after.fabric!=FES_NANO_FABRIC_ABSENT ||
        p->closure.producers_quiescent!=1 || p->closure.fabric_acknowledged ||
-       p->closure.data_remained_contained || p->closure.hardware_drained!=8U)
+       p->closure.data_remained_contained)
         return 0;
     *generation=returned;
     return 1;
@@ -649,7 +670,7 @@ static int window_gate(void)
     struct fes_nano_smmu_observation translation={0};
     struct fes_nano_ddr_firewall_observation firewall={0};
     int status=-1;
-    if(provider.control_expected!=1 || provider.ddr_expected || smmu_owns(&provider)!=1)goto out;
+    if(provider.control_expected!=1 || provider.ddr_expected || provider.coherent_expected || smmu_owns(&provider)!=1)goto out;
     if(smmu_report(&provider,&translation) || firewall_report(&provider,&firewall)) { status=-5;goto out; }
 #if defined(FES_NANO_SDM_INPUT_TRANSFER) && FES_NANO_SDM_INPUT_TRANSFER
     if(!nano_sdm_reader_observed(&translation) || fes_nano_sdm_source_reader_ready()!=1)goto out;
@@ -702,6 +723,29 @@ int fes_nano_platform_ddr_target(unsigned open)
     }
     if(!window_issued || identity_probe.stage!=FES_ID_CLOSE || !fabric_stop.done || fabric_stop.failed)return -1;
     return fes_nano_cold_ddr_close_target(&provider,provider.record.boot.owner,provider.record.boot.epoch);
+}
+int fes_nano_platform_coherent_target(unsigned open)
+{
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(!identity_probe.active || identity_probe.reader!=FES_NANO_READER_WINDOW ||
+       identity_probe.bridges!=&fes_nano_owned_bridges || open>1 ||
+       (active_program_role!=FES_NANO_PROGRAM_ROLE_PR_SHELL &&
+        active_program_role!=FES_NANO_PROGRAM_ROLE_STANDARD))return -1;
+    if(open) {
+        if(!window_prepared || window_issued || identity_probe.stage!=FES_ID_DDR_RELEASE)return -1;
+        window_prepared=0;window_issued=1;
+        if(window_gate())return -1;
+#if defined(FES_NANO_MAC_COEXISTENCE_TRIAL) && FES_NANO_MAC_COEXISTENCE_TRIAL
+        if(mac_window_open())return -1;
+#endif
+        return fes_nano_cold_coherent_target(&provider,provider.record.boot.owner,provider.record.boot.epoch);
+    }
+    if(!window_issued || identity_probe.stage!=FES_ID_CLOSE || !fabric_stop.done || fabric_stop.failed)return -1;
+    return fes_nano_cold_coherent_close_target(&provider,provider.record.boot.owner,provider.record.boot.epoch);
+#else
+    (void)open;
+    return -1;
+#endif
 }
 #endif
 
@@ -1068,7 +1112,16 @@ static int configuration_return_generation(uint64_t owner,uint64_t generation)
             s->bridges==&fes_nano_owned_bridges && s->owner==owner &&
             s->epoch==fes_nano_owned_bridges.epoch &&
             fabric_generation!=UINT64_MAX && window_rearm_return==fabric_generation+1 &&
-            fes_nano_bridges_window_return(&fes_nano_owned_bridges,&returned) && returned==window_rearm_return;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+            ((active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+              active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD) ?
+                (fes_nano_bridges_window_return(&fes_nano_owned_bridges,&returned) ||
+                 fes_nano_bridges_coherent_window_return(&fes_nano_owned_bridges,&returned)) :
+                fes_nano_bridges_window_return(&fes_nano_owned_bridges,&returned)) &&
+#else
+            fes_nano_bridges_window_return(&fes_nano_owned_bridges,&returned) &&
+#endif
+            returned==window_rearm_return;
     }
     return window_rearm_owner==owner && window_rearm_generation==generation &&
         window_rearm_return && window_rearm_return<=UINT64_MAX-3 && generation==window_rearm_return+3 &&
@@ -1077,7 +1130,16 @@ static int configuration_return_generation(uint64_t owner,uint64_t generation)
         s->return_generation==window_rearm_return && s->grant_generation==window_rearm_return &&
         s->stopped_generation==generation &&
         fabric_generation!=UINT64_MAX && window_rearm_return==fabric_generation+1 &&
-        fes_nano_bridges_window_return(&fes_nano_owned_bridges,&returned) && returned==window_rearm_return;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+        ((active_program_role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+          active_program_role==FES_NANO_PROGRAM_ROLE_STANDARD) ?
+            (fes_nano_bridges_window_return(&fes_nano_owned_bridges,&returned) ||
+             fes_nano_bridges_coherent_window_return(&fes_nano_owned_bridges,&returned)) :
+            fes_nano_bridges_window_return(&fes_nano_owned_bridges,&returned)) &&
+#else
+        fes_nano_bridges_window_return(&fes_nano_owned_bridges,&returned) &&
+#endif
+        returned==window_rearm_return;
 #if defined(FES_NANO_PROGRAM_ROLES) && FES_NANO_PROGRAM_ROLES
     }
 #endif
@@ -1319,7 +1381,7 @@ int fes_nano_cold_mmu_admit(void)
      * engine independently reads the complete live reset/CPU/master scope. */
     struct fes_nano_bridges *b=&fes_nano_owned_bridges;
     return capture_valid && captured.core==0 && provider.valid && !provider.failed &&
-        !provider.control_expected && !provider.ddr_expected && !provider.worker_cpu_mask &&
+        !provider.control_expected && !provider.ddr_expected && !provider.coherent_expected && !provider.worker_cpu_mask &&
         provider.devices_attempted && provider.devices_bound &&
         sd_platform.initialized && !sd_platform.failed && !sd_platform.active && !sd_platform.prepared &&
         usb_platform.initialized && !usb_platform.failed && !usb_platform.active && !usb_platform.confirmed &&

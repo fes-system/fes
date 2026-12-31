@@ -142,12 +142,12 @@ int fes_nano_boot_standard_mac_view(struct fes_nano_bridges *b,uint64_t owner,ui
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
     if(!b || !b->initialized || b->failed || !b->observe_state || b->observe_state!=retained_state ||
        b->ops.owns!=owns || b->state.owner!=owner || b->epoch!=epoch || b->state.generation!=generation ||
-       b->device_lease || b->state.masters_contained || b->state.reset!=5U)return 0;
+       b->device_lease || b->state.masters_contained || (b->state.reset!=5U && b->state.reset!=1U))return 0;
     struct fes_nano_boot *s=b->ops.context;
     if(!s || !s->attempted || s->failed || s->owner!=owner || s->epoch!=epoch || !retained_policy(s))return 0;
     uint32_t keep=0,bits=0,reset=0,per0=0;
     if(s->retained.snapshot(s->retained.context,owner,epoch,&keep,&bits,&reset,&per0))return 0;
-    return !s->failed && retained_policy(s) && (reset&FES_NANO_BRIDGES_ALL)==5U &&
+    return !s->failed && retained_policy(s) && (reset&FES_NANO_BRIDGES_ALL)==b->state.reset &&
         valid_retained_keep(keep) && bits==(FES_NANO_PRODUCERS_HPS & ~1U) &&
         (per0 & FES_NANO_MASTER_RESET)==(FES_NANO_MASTER_RESET & ~(keep|0x101U));
 #else

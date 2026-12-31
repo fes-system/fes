@@ -104,6 +104,9 @@ struct fes_nano_cold {
     /* Private bounded DDR diagnostic only. The raw driver arms this exact
      * F2SDRAM0 bit while control is open; no SiP caller can supply it. */
     uint8_t ddr_expected;
+    /* Private PR_SHELL / STANDARD coherent arena extension only. Arms
+     * FPGA2SOC (bit 2) alongside F2SDRAM0 (bit 3) while control is open. */
+    uint8_t coherent_expected;
     uint8_t devices_attempted, devices_bound;
     uint8_t finish_stage;
 };
@@ -135,6 +138,8 @@ int fes_nano_cold_control_target(struct fes_nano_cold *, uint64_t owner,
                                   uint64_t epoch, unsigned control_open);
 int fes_nano_cold_ddr_target(struct fes_nano_cold *,uint64_t owner,uint64_t epoch);
 int fes_nano_cold_ddr_close_target(struct fes_nano_cold *,uint64_t owner,uint64_t epoch);
+int fes_nano_cold_coherent_target(struct fes_nano_cold *,uint64_t owner,uint64_t epoch);
+int fes_nano_cold_coherent_close_target(struct fes_nano_cold *,uint64_t owner,uint64_t epoch);
 /* Trusted SD platform only: validate the original boot with exactly SD's
  * controller reset released when active=1. This never grants bridge access
  * or grants a released SD controller to cold_owns. A separately compiled,

@@ -34,7 +34,7 @@ struct AppCoreHostControlPage {
 	std::atomic<std::uint64_t> steps;
 	std::uint64_t cntfrq_hz;
 	std::uint8_t input_snapshot[128];
-	std::uint8_t viewport_hint[16];
+	alignas(4) std::uint8_t viewport_hint[24];
 
 	// Phase 3 futex-backed custom perf1 presenter mailbox (no socket/IO syscalls).
 	std::atomic<std::uint32_t> present_req_seq;

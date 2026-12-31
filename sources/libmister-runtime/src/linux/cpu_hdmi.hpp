@@ -74,7 +74,7 @@ public:
 	virtual std::uint32_t RefreshHz() const { return 60u; }
 };
 
-std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware);
+std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware, bool require_capture = true);
 
 // Optional CPU-side premultiplied ARGB8888 UI overlay snapshot (1280x720).
 struct CpuHdmiOverlayView {
@@ -449,6 +449,7 @@ public:
 	Error PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info);
 	void SetOverlayVisible(bool visible);
 	Error QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result);
+	bool MapNdsTouchPixel(int x, int y, unsigned* pixel_x, unsigned* pixel_y) const;
 	linux_os::AppCoreHostProcess* StartCustomPresenterForTest(
 		std::unique_ptr<CpuHdmiBackend> presenter_backend,
 		linux_os::AppCoreHostTestCase test_case,

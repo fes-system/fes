@@ -754,14 +754,15 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 	}
 
 	if sess.isPresenter {
+		initBack := sess.presenterDispSlot ^ 1
 		vp := appViewportPagePtr()
 		clear(vp[:])
 		binary.LittleEndian.PutUint16(vp[4:6], CpuHdmiOutWidth)
 		binary.LittleEndian.PutUint16(vp[6:8], CpuHdmiOutHeight)
 		binary.LittleEndian.PutUint32(vp[12:16], 1) // crop_960_allowed = 1 initially
+		binary.LittleEndian.PutUint32(vp[16:20], uint32(initBack))
 		cleanCacheRange(uintptr(unsafe.Pointer(&vp[0])), appPageBytes)
 
-		initBack := sess.presenterDispSlot ^ 1
 		appPresenterMB.backSlot.Store(uint64(initBack))
 		appPresenterMB.cropAllowed.Store(1)
 		appPresenterMB.overlayActive.Store(0)
@@ -964,6 +965,53 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 // HasCustomPresenter reports whether perf1 owns a custom scanout_role="presenter" loop.
 func (s *SlotSession) HasCustomPresenter() bool { return s != nil && s.isPresenter }
 
+const (
+	presenterTouchRectMagic  uint32 = 0x46544348 // "FTCH"
+	presenterTouchRectOffset        = 0x400
+	presenterTouchRectBytes         = 16
+)
+
+// DecodePresenterTouchBottomRect reads a seqlocked fes_presenter_touch_rect_t from
+// shared[0x400..0x410), returning ok=false if absent, invalid, or out of 1280x720 bounds.
+func DecodePresenterTouchBottomRect(shared []byte) (x, y, w, h int, ok bool) {
+	if len(shared) < presenterTouchRectOffset+presenterTouchRectBytes {
+		return 0, 0, 0, 0, false
+	}
+	rec := shared[presenterTouchRectOffset : presenterTouchRectOffset+presenterTouchRectBytes]
+	for attempt := 0; attempt < 4; attempt++ {
+		seq1 := atomic.LoadUint32((*uint32)(unsafe.Pointer(&rec[4])))
+		if seq1 == 0 || (seq1&1) != 0 {
+			return 0, 0, 0, 0, false
+		}
+		magic := binary.LittleEndian.Uint32(rec[0:4])
+		rx := int(binary.LittleEndian.Uint16(rec[8:10]))
+		ry := int(binary.LittleEndian.Uint16(rec[10:12]))
+		rw := int(binary.LittleEndian.Uint16(rec[12:14]))
+		rh := int(binary.LittleEndian.Uint16(rec[14:16]))
+		seq2 := atomic.LoadUint32((*uint32)(unsafe.Pointer(&rec[4])))
+		if seq1 == seq2 {
+			if magic == presenterTouchRectMagic && rw > 0 && rh > 0 &&
+				rx+rw <= CpuHdmiOutWidth && ry+rh <= CpuHdmiOutHeight {
+				return rx, ry, rw, rh, true
+			}
+			return 0, 0, 0, 0, false
+		}
+	}
+	return 0, 0, 0, 0, false
+}
+
+// PresenterTouchBottomRect returns the active bottom-LCD touch hitbox published by
+// a custom perf1 presenter in shared_mem+0x400, or the default stacked bottom rect.
+func (s *SlotSession) PresenterTouchBottomRect() (x, y, w, h int, ok bool) {
+	if s == nil || !s.isPresenter {
+		return 0, 0, 0, 0, false
+	}
+	if rx, ry, rw, rh, found := DecodePresenterTouchBottomRect(appActiveSharedSlice); found {
+		return rx, ry, rw, rh, true
+	}
+	return 400, 360, 480, 360, true
+}
+
 // SetPresenterOverlay updates Tenfoot overlay state for a custom perf1 presenter.
 // When overlay becomes active, hardware scanout slots are immediately revoked from
 // EL0t, back slot writes are redirected to presenter_staging, crop_960 is disabled,
@@ -1020,6 +1068,7 @@ func (s *SlotSession) SetPresenterOverlay(view *AppPresenterOverlay) error {
 			}
 			binary.LittleEndian.PutUint32(vp[12:16], allow)
 		}
+		binary.LittleEndian.PutUint32(vp[16:20], uint32(appPresenterMB.backSlot.Load()&1))
 		cleanCacheRange(uintptr(unsafe.Pointer(&vp[0])), appPageBytes)
 	}
 
@@ -1227,6 +1276,8 @@ func (s *SlotSession) servicePresenterLoop() {
 			nextBack := slotIdx ^ 1
 			appPresenterMB.result = res
 			appPresenterMB.backSlot.Store(uint64(nextBack))
+			vp := appViewportPagePtr()
+			atomic.StoreUint32((*uint32)(unsafe.Pointer(&vp[16])), uint32(nextBack))
 			nextHWBack := s.presenterDispSlot ^ 1
 			appPresenterMB.compArgs.Dst = uint64(s.presenterSlots[nextHWBack])
 			appPresenterMB.slotL2Desc = computePresenterL2Descs(appSlotTablePtr(SlotPerf1), nextBack, ovActive)

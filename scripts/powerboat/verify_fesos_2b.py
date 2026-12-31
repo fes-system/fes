@@ -691,6 +691,7 @@ class Runner:
         rerecord_py: Path = DEFAULT_RERECORD_PY,
         audio_fcore: Path | None = None,
         core_pilot_fcore: Path | None = None,
+        appcore_bench_fcore: Path | None = None,
         audio_min_rms: float = 500.0,
         audio_tone_hz: float | None = None,
         audio_tolerance: float = 0.05,
@@ -715,6 +716,7 @@ class Runner:
         self.rerecord_py = rerecord_py
         self.audio_fcore = audio_fcore
         self.core_pilot_fcore = core_pilot_fcore
+        self.appcore_bench_fcore = appcore_bench_fcore
         self.audio_min_rms = audio_min_rms
         self.audio_tone_hz = audio_tone_hz
         self.audio_tolerance = audio_tolerance
@@ -1194,6 +1196,7 @@ class Runner:
         *,
         audio_fcore_bytes: bytes | None = None,
         core_pilot_fcore_bytes: bytes | None = None,
+        appcore_bench_fcore_bytes: bytes | None = None,
     ) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
         lease_tok = self.claim_lease(base_url, tok, "verify-fesos-2b")
@@ -1647,6 +1650,129 @@ class Runner:
             }
             self.log(f"HTTP core-pilot Format 6 check PASS pkg={cp_pkg_id[:12]} u0_reject=({st_u0_ins},{st_u0_ej})")
 
+        if appcore_bench_fcore_bytes is not None:
+            self.renew_lease(base_url, tok, lease_tok)
+            st_bi, _, raw_bi = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core/inspect",
+                body=appcore_bench_fcore_bytes,
+                headers={"Content-Type": "application/octet-stream"},
+                timeout=90.0,
+            )
+            assert st_bi == 200, f"appcore-bench inspect status={st_bi} body={raw_bi[:300]!r}"
+            bi = json.loads(raw_bi)
+            assert bi.get("compatible") is True, f"appcore-bench inspect incompatible: {bi}"
+            bi_desc = bi.get("descriptor") or {}
+            assert bi_desc.get("format") == 6, f"appcore-bench bad format: {bi_desc}"
+            assert (bi_desc.get("core") or {}).get("id") == "fes.appcore-bench", f"appcore-bench bad core id: {bi_desc}"
+            ab_pkg_id = str(bi.get("package_id") or "")
+            assert re.fullmatch(r"[0-9a-f]{64}", ab_pkg_id), f"appcore-bench bad package_id: {ab_pkg_id!r}"
+
+            st_bl, _, raw_bl = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core",
+                body=appcore_bench_fcore_bytes,
+                headers={**lease_hdr, "Content-Type": "application/octet-stream"},
+                timeout=180.0,
+            )
+            assert st_bl == 200, f"appcore-bench load status={st_bl} body={raw_bl[:400]!r}"
+            bl_st = json.loads(raw_bl)
+            bl_info = bl_st.get("core_package") or {}
+            assert bl_st.get("state") == "active" and bl_st.get("development") is True, f"appcore-bench bad load status: {bl_st}"
+            assert bl_info.get("package_id") == ab_pkg_id and bl_info.get("core_id") == "fes.appcore-bench", f"appcore-bench bad core_package: {bl_info}"
+
+            def _decode_bench_footer(rgb: bytes, w: int, h: int) -> dict | None:
+                if w != 1280 or h != 720 or len(rgb) != w * h * 3:
+                    return None
+                row = 719 * w * 3
+                words = []
+                for k in range(12):
+                    p0 = row + (k * 2) * 3
+                    p1 = row + (k * 2 + 1) * 3
+                    w32 = (rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 2]
+                    words.append(w32)
+                if words[0] != 0x41424348:
+                    return None
+                return {
+                    "magic": f"0x{words[0]:08x}",
+                    "status": words[1],
+                    "rounds_done": words[2],
+                    "coh_xor_ok": words[3],
+                    "jit_ok": words[4],
+                    "eff0_steps": words[5],
+                    "min_ns": words[6],
+                    "p50_ns": words[7],
+                    "p99_ns": words[8],
+                    "max_ns": words[9],
+                    "pres_frames": words[10],
+                    "err_code": f"0x{words[11]:x}",
+                }
+
+            deadline = time.time() + 15.0
+            metrics = None
+            last_status = 0
+            last_hdrs = {}
+            last_body = b""
+            while time.time() < deadline:
+                st_bf, hdrs_bf, raw_bf = self.http_req(
+                    base_url,
+                    tok,
+                    "GET",
+                    "/v1/display/frame?source=display&format=raw",
+                    timeout=10.0,
+                )
+                last_status = st_bf
+                last_hdrs = hdrs_bf
+                last_body = raw_bf[:200]
+                if st_bf == 200:
+                    bw = int(hdrs_bf.get("x-fes-frame-width", "0"))
+                    bh = int(hdrs_bf.get("x-fes-frame-height", "0"))
+                    decoded = _decode_bench_footer(raw_bf, bw, bh)
+                    if decoded is not None:
+                        metrics = decoded
+                        if decoded["status"] in (2, 3):
+                            break
+                time.sleep(0.25)
+
+            st_bp, _, raw_bp = self.http_req(
+                base_url,
+                tok,
+                "GET",
+                "/v1/display/frame?source=display&format=png",
+                timeout=15.0,
+            )
+            if st_bp == 200 and raw_bp[:8] == PNG_SIGNATURE:
+                (self.D / "appcore-bench-fesos.png").write_bytes(raw_bp)
+
+            st_bs, _, raw_bs = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
+            assert st_bs == 200 and json.loads(raw_bs).get("state") == "idle", f"appcore-bench stop failed: {st_bs} {raw_bs[:300]!r}"
+            self.renew_lease(base_url, tok, lease_tok)
+
+            assert metrics is not None, (
+                f"appcore-bench footer never observed "
+                f"(last_status={last_status} last_hdrs={last_hdrs} last_body={last_body!r})"
+            )
+            assert metrics["status"] == 2, f"appcore-bench status={metrics['status']} metrics={metrics}"
+            assert metrics["rounds_done"] == 1024 and metrics["coh_xor_ok"] == 1024, f"appcore-bench rounds/xor mismatch: {metrics}"
+            assert metrics["jit_ok"] == 1, f"appcore-bench jit check failed: {metrics}"
+            assert metrics["eff0_steps"] > 0, f"appcore-bench eff0_steps == 0: {metrics}"
+            res["checks"]["appcore_bench"] = {
+                "package_id": ab_pkg_id,
+                "core_id": "fes.appcore-bench",
+                "format": 6,
+                "metrics": metrics,
+                "stop_state": "idle",
+            }
+            self.log(
+                f"HTTP appcore-bench PASS pkg={ab_pkg_id[:12]} rounds={metrics['rounds_done']} "
+                f"xor={metrics['coh_xor_ok']} jit={metrics['jit_ok']} eff0={metrics['eff0_steps']} "
+                f"min_ns={metrics['min_ns']} p50_ns={metrics['p50_ns']} p99_ns={metrics['p99_ns']} max_ns={metrics['max_ns']}"
+            )
+
         if audio_fcore_bytes is not None:
             effective_audio_mode = self._effective_audio_mode()
             kit_alias = self.profile["alias"]
@@ -1769,6 +1895,10 @@ class Runner:
         if self.core_pilot_fcore is not None:
             core_pilot_fcore_bytes = self.core_pilot_fcore.read_bytes()
             images[self.core_pilot_fcore.name] = sha_bytes(core_pilot_fcore_bytes)
+        appcore_bench_fcore_bytes: bytes | None = None
+        if self.appcore_bench_fcore is not None:
+            appcore_bench_fcore_bytes = self.appcore_bench_fcore.read_bytes()
+            images[self.appcore_bench_fcore.name] = sha_bytes(appcore_bench_fcore_bytes)
         self.log(f"Kit={self.profile['serial']} ({self.profile['kit_id']}) Artifact={self.artifact} sha={art_sha[:12]} size={len(art_bytes)}")
         self.log(f"Test core: {self.fcore} sha={fcore_sha[:12]} size={len(fcore_bytes)}")
 
@@ -1917,6 +2047,7 @@ class Runner:
                 self.fcore.stem,
                 audio_fcore_bytes=audio_fcore_bytes,
                 core_pilot_fcore_bytes=core_pilot_fcore_bytes,
+                appcore_bench_fcore_bytes=appcore_bench_fcore_bytes,
             )
             if "contract5" in results:
                 uart_markers = assert_contract5_uart_markers(self.uart_text(boot_off))
@@ -2065,6 +2196,7 @@ def main() -> int:
     ap.add_argument("--host-bin", default="")
     ap.add_argument("--audio-fcore", default="")
     ap.add_argument("--core-pilot-fcore", default="")
+    ap.add_argument("--appcore-bench-fcore", default="")
     ap.add_argument("--audio-min-rms", type=float, default=500.0)
     ap.add_argument("--audio-tone-hz", type=float, default=None)
     ap.add_argument("--audio-tolerance", type=float, default=0.05)
@@ -2085,6 +2217,7 @@ def main() -> int:
         rerecord_py=resolve_rerecord_py(args.rerecord_py or None),
         audio_fcore=Path(args.audio_fcore) if args.audio_fcore else None,
         core_pilot_fcore=Path(args.core_pilot_fcore) if args.core_pilot_fcore else None,
+        appcore_bench_fcore=Path(args.appcore_bench_fcore) if args.appcore_bench_fcore else None,
         audio_min_rms=args.audio_min_rms,
         audio_tone_hz=args.audio_tone_hz,
         audio_tolerance=args.audio_tolerance,

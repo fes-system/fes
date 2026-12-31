@@ -172,9 +172,9 @@ static int standard_mac_enroll(void)
        (standard_mac.configured && standard_mac.configured>configuration.generation))return 0;
     standard_mac.bridge=fes_nano_owned_bridges.state.generation;
     standard_mac.configured=configuration.generation;
-    NOTICE("FES_NANO_STANDARD_MAC_ENROLL owner=%llx source=%llu bridge=%llu reset=5\n",
+    NOTICE("FES_NANO_STANDARD_MAC_ENROLL owner=%llx source=%llu bridge=%llu reset=%u\n",
         (unsigned long long)mac_handoff.owner,(unsigned long long)standard_mac.configured,
-        (unsigned long long)standard_mac.bridge);
+        (unsigned long long)standard_mac.bridge,(unsigned)fes_nano_owned_bridges.state.reset);
     return 1;
 #else
     if(!standard_mac_gp() || !standard_mac_containment(fabric_generation,1) ||
@@ -244,6 +244,16 @@ static int standard_mac_window_frame(struct mac_transaction *t,uint32_t *sequenc
 }
 #endif
 #endif
+static int mac_window_expected_reset(unsigned phase,const struct fes_nano_bridges *b)
+{
+    if(phase==WINDOW_OPEN)return b->state.reset==13U;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    if(configuration_program.role==FES_NANO_PROGRAM_ROLE_PR_SHELL ||
+       configuration_program.role==FES_NANO_PROGRAM_ROLE_STANDARD)
+        return b->state.reset==5U || b->state.reset==1U;
+#endif
+    return b->state.reset==5U;
+}
 static int mac_window_role(unsigned phase,uint64_t gen,const struct fes_nano_bridges *b)
 {
 #if defined(FES_NANO_MAC_C64_SCOPE_SUPPLIER) && FES_NANO_MAC_C64_SCOPE_SUPPLIER
@@ -272,7 +282,7 @@ static int mac_window_role(unsigned phase,uint64_t gen,const struct fes_nano_bri
         !identity_probe.cleanup_error && identity_probe.reader==FES_NANO_READER_WINDOW &&
         identity_probe.stage==(phase==WINDOW_CLOSE ? FES_ID_CLOSE:phase==WINDOW_RUNNING ? FES_ID_DDR_READ:FES_ID_DDR_RELEASE) && provider.control_expected==1 &&
         provider.ddr_expected==(phase!=WINDOW_OPEN) && !window_prepared && window_issued==1 && !fabric_stop.attempted && !fabric_stop.failed &&
-        gen<=UINT64_MAX-2 && b->state.generation==gen+(phase!=WINDOW_OPEN ? 2U:1U) && b->state.reset==(phase!=WINDOW_OPEN ? 5U:13U);
+        gen<=UINT64_MAX-2 && b->state.generation==gen+(phase!=WINDOW_OPEN ? 2U:1U) && mac_window_expected_reset(phase,b);
 }
 
 static int mac_window_owner(unsigned phase)

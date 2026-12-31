@@ -105,6 +105,7 @@ type computerIO struct {
 	retired          bool
 	standardCore     bool
 	standardScanout  bool
+	dataMask         uint32
 	misterShell      bool
 	coreV2           bool
 	c64MACGeneration uint64
@@ -525,14 +526,18 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		}
 	}
 	if standardScanout {
-		dataOpened, dataErr := b.OpenBridges(BridgeOpenRequest{Before: want, Mask: scanoutDataBridgeResetBit})
+		dataMask := scanoutDataBridgeResetBit
+		if binding.program != nil && binding.program.coherentArena {
+			dataMask |= coherentArenaBridgeResetBit
+		}
+		dataOpened, dataErr := b.OpenBridges(BridgeOpenRequest{Before: want, Mask: dataMask})
 		if dataErr != nil {
 			_, cleanup := s.Close(ctx)
 			return nil, errors.Join(dataErr, cleanup)
 		}
 		wantData := want
 		wantData.Generation++
-		wantData.ResetMask &^= scanoutDataBridgeResetBit
+		wantData.ResetMask &^= dataMask
 		wantData.MastersContained = false
 		if dataOpened != wantData {
 			_, cleanup := s.Close(ctx)
@@ -540,6 +545,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		}
 		want = wantData
 		s.port.want = want
+		s.port.dataMask = dataMask
 	}
 	if s.dreamcast != nil {
 		return s, nil
@@ -631,7 +637,10 @@ func (s *ComputerSession) Close(ctx context.Context) (out ComputerObservation, e
 	want.MastersContained = true
 	wantDrain := uint32(0)
 	if dataOpened {
-		wantDrain = scanoutDataBridgeResetBit
+		wantDrain = before.Capabilities.HardwareDrainMask &^ before.ResetMask
+		if wantDrain == 0 {
+			wantDrain = scanoutDataBridgeResetBit
+		}
 	}
 	if closed.After != want || !closed.ProducersQuiescent || closed.DataRemainedContained != !dataOpened || closed.FabricAcknowledged || closed.HardwareDrainedMask != wantDrain {
 		return out, errors.Join(err, errors.New("native fabric: computer closure lacks owned containment"))

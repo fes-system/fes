@@ -4,8 +4,9 @@
 // manager targeting Agilex 5 fpga2hps (F2S/F2H) -> CCU NCAIU0 -> DSU L3 cache.
 //
 // Each core transaction operates on a single 64-byte cache line (2 beats x 32 B):
-//   - Coherent Read:  arsnoop=4'b0001 (ReadShared), ardomain=2'b01 (ISH), arcache=4'hf
-//   - Coherent Write: awsnoop=4'b0000 (WriteUnique), awdomain=2'b01 (ISH), awcache=4'hf
+//   - Coherent Read:  arsnoop=4'b0000 (ReadOnce), ardomain=2'b10 (OSH), arcache=4'hf
+//   - Coherent Write: awsnoop=4'b0000 (WriteUnique), awdomain=2'b10 (OSH), awcache=4'hf
+//   - Protection/User: arprot/awprot=3'b011 (Privileged Non-Secure Data), aruser/awuser=8'h0c
 //   - SMMU Stream ID: armmusecsid=0, awmmusecsid=0, armmusid=14, awmmusid=14
 //
 // Uses a single shared 256-bit shift register (beat_buf) and a 32-bit word-streaming
@@ -117,15 +118,15 @@ module fes_de25_coherent_arena (
     localparam [31:0] SMMU_SID_RAW = `FES_DE25_COHERENT_ARENA_SMMU_STREAM_ID;
     localparam [15:0] SMMU_SID     = SMMU_SID_RAW[15:0];
 
-    // Fixed ACE5-Lite coherent attributes (Normal-WB Inner-Shareable, Non-Secure data).
-    assign m_awdomain      = 2'b01;      // Inner Shareable
+    // Fixed ACE5-Lite coherent attributes matching Agilex 5 altera_ace5lite_cache_coherency_translator.
+    assign m_awdomain      = 2'b10;      // Outer Shareable (snoops Agilex 5 CCU + DSU)
     assign m_awsnoop       = 4'b0000;    // WriteUnique
     assign m_awlen         = 8'd1;       // 2 beats x 32 B = 64 B cache line
     assign m_awsize        = 3'b101;     // 32 bytes/beat
     assign m_awburst       = 2'b01;      // INCR
     assign m_awlock        = 1'b0;
     assign m_awcache       = 4'b1111;    // Write-Back Read/Write-Allocate
-    assign m_awprot        = 3'b010;     // Unprivileged, Non-Secure, Data
+    assign m_awprot        = 3'b011;     // Privileged, Non-Secure, Data
     assign m_awqos         = 4'd0;
     assign m_awregion      = 4'd0;
     assign m_awstashnid    = 11'd0;
@@ -133,23 +134,23 @@ module fes_de25_coherent_arena (
     assign m_awstashlpid   = 5'd0;
     assign m_awstashlpiden = 1'b0;
     assign m_awatop        = 6'd0;
-    assign m_awuser        = 8'h00;
+    assign m_awuser        = 8'h0c;
     assign m_awmmusecsid   = 1'b0;       // Non-Secure stream ID
     assign m_awmmusid      = SMMU_SID;
     assign m_wstrb         = 32'hffff_ffff;
     assign m_wuser         = 8'h00;
 
-    assign m_ardomain      = 2'b01;      // Inner Shareable
-    assign m_arsnoop       = 4'b0001;    // ReadShared
+    assign m_ardomain      = 2'b10;      // Outer Shareable (snoops Agilex 5 CCU + DSU)
+    assign m_arsnoop       = 4'b0000;    // ReadOnce (legal on ACE5-Lite; no snoop channel)
     assign m_arlen         = 8'd1;       // 2 beats x 32 B = 64 B cache line
     assign m_arsize        = 3'b101;     // 32 bytes/beat
     assign m_arburst       = 2'b01;      // INCR
     assign m_arlock        = 1'b0;
     assign m_arcache       = 4'b1111;    // Write-Back Read/Write-Allocate
-    assign m_arprot        = 3'b010;     // Unprivileged, Non-Secure, Data
+    assign m_arprot        = 3'b011;     // Privileged, Non-Secure, Data
     assign m_arqos         = 4'd0;
     assign m_arregion      = 4'd0;
-    assign m_aruser        = 8'h00;
+    assign m_aruser        = 8'h0c;
     assign m_armmusecsid   = 1'b0;       // Non-Secure stream ID
     assign m_armmusid      = SMMU_SID;
 

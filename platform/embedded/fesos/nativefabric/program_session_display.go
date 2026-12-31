@@ -23,6 +23,9 @@ import (
 // Bit 3 in FirmwareBridges ResetMask holds F2SDRAM in reset when set.
 const scanoutDataBridgeResetBit uint32 = 8
 
+// Bit 2 in FirmwareBridges ResetMask holds FPGA2SOC in reset when set.
+const coherentArenaBridgeResetBit uint32 = 4
+
 type sessionDisplayBackend interface {
 	Open(ctx context.Context) (stdimage.Rectangle, error)
 	Present(ctx context.Context, frame *stdimage.RGBA, pool *smp.Pool) error

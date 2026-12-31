@@ -198,6 +198,37 @@ disk, `fes.video.scanout` 1.0 + `fes.video.overlay` 1.0, `fes.input.gamepad`
 `config/core-library.toml`; misteross stops at the sealed `.fcore`/RBF
 artifact, and DE25 Linux/FesOS hardware qualification remains a separate gate.
 
+#### DE25 App Core SDK and `fes.appcore-bench`
+
+The freestanding `fes.appcore.v1` SDK compiles core-supplied AArch64 App Core
+routines (`.text`/`.rodata`/`.dynamic`/`.fes_appcore_exports`) into an
+`ET_DYN` shared ELF with zero dynamic-linker or libc dependencies:
+
+- **Compiler/linker lane (`scripts/build_appcore_elf.py`):** Uses
+  `aarch64-linux-gnu-gcc` with `-std=c11 -O2 -fPIC -ffreestanding -fno-builtin
+  -mno-outline-atomics`, `scripts/appcore.lds`, `scripts/appcore_rt.c`, and
+  `sources/FogCast/appcore/include/fes_appcore.h`, then validates the output via
+  `validate_appcore_elf`.
+- **Zero-Quartus repacker (`scripts/repack_appcore.py`):** Repacks an existing
+  sealed Format 2, 3, or 6 DE25 `.fcore` into Format 6 carrying `[cpu]` and
+  `appcore.elf` without changing `core.rbf` or `build.id`. Writes
+  `<package-id>.fcore` and `<package-id>.repack.json`. Both
+  `export_core_package.py` copies also accept `--appcore`, and
+  `build_machine_package.py` accepts `cpu`, `appcore_sources`,
+  `appcore_include_dirs`, and `--appcore-elf` (for Quartus hosts without
+  `aarch64-linux-gnu-gcc`).
+- **Benchmark producer (`boards/de25nano/producers/build_appcore_bench_package.py`):**
+  Builds the Format 6 `de25-core-v2` `fes.appcore-bench` core exercising all
+  three DE25 App Core slots (`perf1` custom `1280x720` presenter with lossless
+  row-719 telemetry footer, `perf0` opt-in `W^X` JIT check plus 1024-round
+  Tier B `fes.fabric.de25-coherent-arena` 1.0 `LDAXR`+`WFE` latency benchmark,
+  and `eff0` cooperative pipeline). Invoke from `sources/misteross/` as
+  `python3 boards/de25nano/producers/build_appcore_bench_package.py --quartus-root <quartus-pro-26.3> --vendor-archive <de25-vendor-archive>`.
+  Compile outputs are written under `build/de25-appcore_bench/<build-id>/attempt-*/`
+  and the sealed package under `build/packages/<package-id>.fcore`. Host
+  Verilator co-simulation runs via
+  `python3 scripts/verilator_jobs.py run --stay -- python3 boards/de25nano/appcore_bench/sim/run_cosim.py`.
+
 Both canonical DE25 producers accept `--license-file /absolute/license.dat`
 for an existing local Quartus license. When that option is omitted they
 discover `FES_DE25_QUARTUS_LICENSE_FILE`, a local file named by
