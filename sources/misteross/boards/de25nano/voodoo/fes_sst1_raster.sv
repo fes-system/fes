@@ -121,7 +121,8 @@ module fes_sst1_raster (
                               incoming == stored ? z_function[1] : z_function[2]);
     wire z_miss = state == SCAN && z_test && (!z_cached || z_tag != z_beat);
     // The span buffer holds the coordinates alongside the registered
-    // interpolation products. Consume and replace them on the same edge.
+    // interpolation products. Refill only from registered empty state so
+    // pixel stalls never drive the span solver or plane multipliers.
     logic span_valid, prepared;
     logic [9:0] span_x, span_end, span_y, ready_x, ready_end, ready_y;
     logic [15:0] ready_line;
@@ -235,7 +236,7 @@ module fes_sst1_raster (
     wire last_y = y + 1'b1 >= end_y;
     wire load_span = prepared && advance && pixel_ready &&
                      (state == WAIT_SPAN || (state == SCAN && last_x && !last_y));
-    wire prepare = span_valid && (!prepared || load_span);
+    wire prepare = span_valid && !prepared;
     fes_sst1_spans spans (
         .clk, .reset, .start(state == MULTIPLY), .negative, .take(prepare),
         .x0, .x1, .y0, .y1, .vx, .vy, .valid(span_valid),
