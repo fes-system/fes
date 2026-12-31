@@ -788,15 +788,17 @@ def fpga_cores(path):
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'sdram':
             # Dreamcast drives the DE25 PHY directly, without the tester's
             # Avalon adapter. It shares the timing-checking chip model.
+            # The managed SST-1 board uses both controller and PHY with
+            # its own pin model in the board simulation.
             name = '/'.join(parts[2:])
             if name == 'rtl/sdram/fes_sdram_de25_avalon.v':
                 return ('sdram', 'de25-ramtest'), 'shared SDRAM Avalon adapter and its DE25 RAM tester'
             if name == 'rtl/sdram/fes_sdram_de25_sweep.v':
                 return ('sdram', 'de25-ramtest'), 'swept-capture DE25 PHY, its bench and the DE25 RAM tester'
             if name == 'rtl/sdram/fes_sdram_de25.v':
-                return ('sdram', 'de25-ramtest', 'sh4', 'cdi'), 'shared SDRAM controller DE25 PHY, its bench and DE25 consumers'
+                return ('sdram', 'de25-ramtest', 'sh4', 'cdi', 'de25-voodoo'), 'shared SDRAM controller DE25 PHY, its bench and DE25 consumers'
             if name == 'rtl/sdram/fes_sdram.v':
-                return ('sdram', 'ramtest', 'de25-ramtest', 'sh4', 'cdi'), 'shared SDRAM controller, its bench and consumers'
+                return ('sdram', 'ramtest', 'de25-ramtest', 'sh4', 'cdi', 'de25-voodoo'), 'shared SDRAM controller, its bench and consumers'
             if name in ('sim/sdram/fes_sdram_chip.v', 'sim/sdram/fes_sdram_bench.v'):
                 return ('sdram', 'ramtest', 'sh4', 'cdi'), 'shared SDRAM timing model and its simulation consumers'
             if name in ('rtl/sdram', 'sim/sdram'):

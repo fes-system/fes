@@ -447,9 +447,9 @@ class AffectedTests(unittest.TestCase):
         closures = json.loads((Path(__file__).resolve().parents[1] /
                                'sources/misteross/scripts/source_closures.json').read_text())
         self.assertEqual(graph(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'])['cores'],
-                         ['cdi', 'de25-ramtest', 'ramtest', 'sdram', 'sh4'])
+                         ['cdi', 'de25-ramtest', 'de25-voodoo', 'ramtest', 'sdram', 'sh4'])
         for name, cores in (
-                ('rtl/sdram/fes_sdram_de25.v', ['cdi', 'de25-ramtest', 'sdram', 'sh4']),
+                ('rtl/sdram/fes_sdram_de25.v', ['cdi', 'de25-ramtest', 'de25-voodoo', 'sdram', 'sh4']),
                 ('rtl/sdram/fes_sdram_de25_avalon.v', ['de25-ramtest', 'sdram']),
                 ('rtl/sdram/fes_sdram_de25_sweep.v', ['de25-ramtest', 'sdram']),
                 ('sim/sdram/fes_sdram_chip.v', ['cdi', 'ramtest', 'sdram', 'sh4']),
@@ -488,6 +488,7 @@ class AffectedTests(unittest.TestCase):
                      'boards/de25nano/dreamcast/managed.py', 'boards/de25nano/dreamcast/signoff.py',
                      'boards/de25nano/dreamcast/fes_dreamcast_wave_sdram.sv',
                      'boards/de25nano/dreamcast/fes_dreamcast_wave_sdram_tb.sv',
+                     'boards/de25nano/voodoo/fes_sst1_sdram.sv',
                      'boards/de25nano/shared-rtl/fes_cdi_core.sv', 'scripts/sim_fes_cdi.py'}
         for path in subprocess.check_output(['git', 'ls-files', '-z', '--', '.'], cwd=misteross).split(b'\0'):
             relative = path.decode()
@@ -506,7 +507,7 @@ class AffectedTests(unittest.TestCase):
         root = 'sources/misteross/boards/de25nano/voodoo/'
         for path in ('fes_sst1.sv', 'fes_sst1_de25.sv', 'sim/trace.hpp', 'sim/replay.cpp',
                      'sim/fes_sst1_tb.sv', 'run.py', 'fit.py', 'build.py', 'fes_de25_voodoo.sv',
-                     'fes_sst1_scanout.sv', 'sim/board.cpp', 'sim/board_memory.hpp'):
+                     'fes_sst1_scanout.sv', 'fes_sst1_sdram.sv', 'fes_sst1_dma.sv', 'sim/board.cpp', 'sim/board_memory.hpp'):
             with self.subTest(path=path):
                 result = plan([root + path])
                 self.assertEqual(result['cores'], ['de25-voodoo'])

@@ -85,13 +85,13 @@ class HilPlanTest(unittest.TestCase):
         # The managed DE25 RAM tester compiles the controller and its DE25 PHY
         # since #2451 S3; the DE10 PHY is not in it.
         # The shared controller keeps Kits A/B for the DE10 tester and
-        # Kit D25 for the DE25 tester and Dreamcast's SDRAM profile.
+        # Kit D25 for the DE25 tester, Dreamcast and SST-1.
         shared = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'], texts={})
-        self.assertEqual(shared['components'], ['core:de25-dreamcast', 'core:de25-ramtest', 'core:ramtest'])
+        self.assertEqual(shared['components'], ['core:de25-dreamcast', 'core:de25-ramtest', 'core:de25-voodoo', 'core:ramtest'])
         self.assertEqual(shared['kit_types'], ['DE10', 'DE25'])
         self.assertEqual(shared['kit_targets'], kit_names('DE10', 'DE25'))
         for name, components in (
-                ('fes_sdram_de25.v', ['core:de25-dreamcast', 'core:de25-ramtest']),
+                ('fes_sdram_de25.v', ['core:de25-dreamcast', 'core:de25-ramtest', 'core:de25-voodoo']),
                 ('fes_sdram_de25_avalon.v', ['core:de25-ramtest'])):
             with self.subTest(name=name):
                 result = planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/' + name], texts={})
@@ -102,12 +102,18 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(de10['components'], ['core:ramtest'])
         self.assertEqual(de10['kit_types'], ['DE10'])
         self.assertEqual(de10['kit_targets'], kit_names('DE10'))
+        for name in ('voodoo/fes_sst1_dma.sv', 'voodoo/fes_sst1_sdram.sv', 'producers/build_voodoo_package.py'):
+            result = planner.plan(['sources/misteross/boards/de25nano/' + name], texts={})
+            self.assertEqual(result['components'], ['core:de25-voodoo'])
+            self.assertEqual(result['kit_types'], ['DE25'])
         # Separate DE10 and DE25 rows in one plan keep both families too.
         self.assertEqual(planner.plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de10.v',
                                        'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v'],
                                       texts={})['kit_targets'], kit_names('DE10', 'DE25'))
         # Benches, part tables and the controller's own sim script deploy nothing.
-        paths = ['sources/misteross/cores/fes-common/rtl/sdram/parts.toml',
+        paths = ['sources/misteross/boards/de25nano/voodoo/sim/board.cpp',
+                 'sources/misteross/boards/de25nano/voodoo/run.py',
+                 'sources/misteross/cores/fes-common/rtl/sdram/parts.toml',
                  'sources/misteross/cores/fes-common/sim/sdram/fes_sdram_bench.v',
                  'sources/misteross/scripts/sim_fes_sdram.py']
         self.assertEqual(planner.plan(paths, texts={})['decision'], 'NO_DEPLOY_CHANGE')

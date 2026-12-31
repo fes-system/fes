@@ -35,8 +35,8 @@ def load_sibling(module_name, package=None):
 # these are the others. Match the rule so that a more specific exclusion
 # (e.g. documentation) always takes priority.
 SHARED_CONSUMERS = {
-    'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v': ('core:de25-ramtest', 'core:de25-dreamcast'),
-    'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v': ('core:de25-dreamcast',),
+    'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v': ('core:de25-ramtest', 'core:de25-dreamcast', 'core:de25-voodoo'),
+    'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram_de25.v': ('core:de25-dreamcast', 'core:de25-voodoo'),
 }
 
 RULES = [
@@ -166,6 +166,10 @@ RULES = [
     ('sources/misteross/boards/de25nano/ramtest/sdram.v', 'overlay', 'core:de25-ALL'),
     ('sources/misteross/boards/de25nano/ramtest_managed/**', 'overlay', 'core:de25-ramtest'),
     ('sources/misteross/boards/de25nano/producers/build_ramtest_package.py', 'overlay', 'core:de25-ramtest'),
+    ('sources/misteross/boards/de25nano/voodoo/sim/**', 'none', None),
+    ('sources/misteross/boards/de25nano/voodoo/run.py', 'none', None),
+    ('sources/misteross/boards/de25nano/voodoo/**', 'overlay', 'core:de25-voodoo'),
+    ('sources/misteross/boards/de25nano/producers/build_voodoo_package.py', 'overlay', 'core:de25-voodoo'),
     # These remaining diagnostics have no deployed package consumer.
     *[('sources/misteross/boards/de25nano/' + path, 'none', None) for path in (
         'blinky.v', 'blinky.sv', 'blinky_tb.cpp', 'pins.qsf', 'clocks.sdc',
