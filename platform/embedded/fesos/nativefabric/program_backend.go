@@ -414,6 +414,9 @@ func (b *ProgramBackend) snapshot() map[string]any {
 					Minor: iface.Minor,
 				})
 			}
+			if len(cps.MediaUnits) > 0 {
+				pkg.MediaUnits = append([]protocol.MediaUnitStatus(nil), cps.MediaUnits...)
+			}
 		}
 		wire["core_package"] = pkg
 		if sys := b.service.MisterDirectSystem(); sys != "" {
