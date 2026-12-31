@@ -225,6 +225,9 @@ struct CosimRig {
                 dut.pvr_mem_rdata = load_u32(vram, voff);
                 ++pvr_mem_read_count;
             }
+            // Settle combinational ready paths (scene_ready, port_done) before posedge clk,
+            // matching bios_probe.cpp's eval() discipline.
+            dut.eval();
         }
 
         if (dut.pvr_accept) {
