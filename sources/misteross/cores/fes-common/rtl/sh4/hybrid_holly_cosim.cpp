@@ -602,8 +602,15 @@ static bool test_sq_pref_to_holly_ta(CosimRig &rig) {
         sh4_step_one(&st);
     }
 
-    // Allow posted TA pipeline and Holly TA RTL to drain completely.
-    for (int i = 0; i < 256; ++i) rig.tick();
+    // Allow Holly TA OPB init (300 tiles for 640x480 @ ~2 ticks/tile) and the
+    // posted Store Queue staging FIFO to drain completely into Holly TA.
+    for (int i = 0; i < 4096; ++i) {
+        rig.tick();
+        if ((rig.pvr_accept_count - before_accept) >= 40u && i > 64) {
+            for (int j = 0; j < 64; ++j) rig.tick();
+            break;
+        }
+    }
 
     const uint64_t bursts_sent = rig.sq_drained_bursts - before_bursts;
     const uint64_t accepted_words = rig.pvr_accept_count - before_accept;
@@ -611,19 +618,22 @@ static bool test_sq_pref_to_holly_ta(CosimRig &rig) {
 
     if (bursts_sent != 5u || drops != 0u || accepted_words < 40u) {
         std::fprintf(stderr,
-                     "FAIL: SQ->TA mismatch bursts=%llu drops=%u pvr_accept=%llu pvr_last=%llu vram_wr=%llu last_addr=0x%08x\n",
+                     "FAIL: SQ->TA mismatch bursts=%llu drops=%u pvr_accept=%llu pvr_last=%llu vram_wr=%llu prims=%u trace_ta=0x%x last_addr=0x%08x\n",
                      (unsigned long long)bursts_sent, drops,
                      (unsigned long long)accepted_words,
                      (unsigned long long)rig.pvr_accept_last_count,
                      (unsigned long long)rig.pvr_mem_write_count,
+                     (unsigned)rig.dut.holly_primitive_count,
+                     (unsigned)rig.dut.trace_ta,
                      rig.last_pvr_addr);
         return false;
     }
 
-    std::printf("  PASS: 5 SQ bursts (40 words) drained via POST_TA_SQ -> pvr_accept=%llu (last=%llu) drops=0 vram_wr=%llu\n",
+    std::printf("  PASS: 5 SQ bursts (40 words) drained via POST_TA_SQ -> pvr_accept=%llu (last=%llu) drops=0 vram_wr=%llu prims=%u\n",
                 (unsigned long long)accepted_words,
                 (unsigned long long)rig.pvr_accept_last_count,
-                (unsigned long long)rig.pvr_mem_write_count);
+                (unsigned long long)rig.pvr_mem_write_count,
+                (unsigned)rig.dut.holly_primitive_count);
     return true;
 }
 
