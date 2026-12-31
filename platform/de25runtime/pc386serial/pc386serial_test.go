@@ -433,6 +433,150 @@ func TestServiceLoopbackModes(t *testing.T) {
 	waitForRx(t, core, "PING", 2*time.Second)
 }
 
+func TestServiceReplacesPeerAndClearsPendingDisconnect(t *testing.T) {
+	// 1. Replacing a connected tcp_listen peer must not let the old peer's EOF
+	// tear down the new peer.
+	mem := newFakeHPSMem()
+	svc := NewService(mem, nil)
+	region, _ := mem.Slice(uint64(cg.FesPc386SerialWindowOffset), uint64(RequiredRegionBytes))
+	core := newTestCoreSim(region)
+
+	probe, err := (StdTransport{}).ListenTCP(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(probe.Addr().(*net.TCPAddr).Port)
+	_ = probe.Close()
+
+	if err := svc.Start(protocol.SerialSettings{Mode: "tcp_listen", ListenPort: port}); err != nil {
+		t.Fatalf("tcp_listen Start: %v", err)
+	}
+	peer1, err := net.DialTimeout("tcp", "127.0.0.1:"+itoa(port), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !svc.Stats().Connected {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !svc.Stats().Connected {
+		t.Fatal("peer1 did not connect")
+	}
+
+	peer2, err := net.DialTimeout("tcp", "127.0.0.1:"+itoa(port), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = peer2.Close() }()
+	_ = peer1.Close()
+
+	time.Sleep(30 * time.Millisecond)
+	if !svc.Stats().Connected {
+		t.Fatal("stale EOF from peer1 disconnected peer2")
+	}
+	_, _ = peer2.Write([]byte("PEER2_OK"))
+	waitForRx(t, core, "PEER2_OK", 2*time.Second)
+	svc.Stop()
+
+	// 2. Disconnecting an unanswered incoming modem call must clear pending/RING
+	// and allow a subsequent caller to connect.
+	probe2, err := (StdTransport{}).ListenTCP(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mport := uint16(probe2.Addr().(*net.TCPAddr).Port)
+	_ = probe2.Close()
+
+	if err := svc.Start(protocol.SerialSettings{Mode: "modem", ListenPort: mport}); err != nil {
+		t.Fatalf("modem Listen Start: %v", err)
+	}
+	defer svc.Stop()
+	core.txProduced = 0
+	core.rxConsumed = 0
+	core.ackGen()
+
+	caller1, err := net.DialTimeout("tcp", "127.0.0.1:"+itoa(mport), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForRx(t, core, "RING", 2*time.Second)
+	_ = caller1.Close()
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && svc.Stats().State != "command" {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if got := svc.Stats().State; got != "command" {
+		t.Fatalf("expected modem back in command after caller1 hung up, got %q", got)
+	}
+
+	// Clear prior RX bytes so we confirm caller2 triggers a fresh RING.
+	_ = core.recvRx()
+	caller2, err := net.DialTimeout("tcp", "127.0.0.1:"+itoa(mport), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = caller2.Close() }()
+	waitForRx(t, core, "RING", 2*time.Second)
+	core.sendTx([]byte("ATA\r"))
+	waitForRx(t, core, "CONNECT 115200", 2*time.Second)
+}
+
+func TestServiceBackpressurePreservesBytes(t *testing.T) {
+	mem := newFakeHPSMem()
+	svc := NewService(mem, nil)
+	region, _ := mem.Slice(uint64(cg.FesPc386SerialWindowOffset), uint64(RequiredRegionBytes))
+	core := newTestCoreSim(region)
+
+	probe, err := (StdTransport{}).ListenTCP(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(probe.Addr().(*net.TCPAddr).Port)
+	_ = probe.Close()
+
+	if err := svc.Start(protocol.SerialSettings{Mode: "tcp_listen", ListenPort: port}); err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Stop()
+
+	peer, err := net.DialTimeout("tcp", "127.0.0.1:"+itoa(port), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = peer.Close() }()
+	core.ackGen()
+
+	// Send > (rxRingSlots + maxBufferBytes) bytes before the guest drains.
+	want := make([]byte, 80*1024)
+	for i := range want {
+		want[i] = byte(i%251 + 1)
+	}
+	doneWrite := make(chan error, 1)
+	go func() {
+		_, err := peer.Write(want)
+		doneWrite <- err
+	}()
+
+	time.Sleep(40 * time.Millisecond)
+	var got []byte
+	deadline := time.Now().Add(5 * time.Second)
+	for len(got) < len(want) && time.Now().Before(deadline) {
+		chunk := core.recvRx()
+		if len(chunk) > 0 {
+			got = append(got, chunk...)
+		} else {
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	if err := <-doneWrite; err != nil {
+		t.Fatalf("peer write failed: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("backpressure corrupted stream: got %d bytes, want %d bytes", len(got), len(want))
+	}
+}
+
 func itoa(v uint16) string {
 	var buf [6]byte
 	i := len(buf)

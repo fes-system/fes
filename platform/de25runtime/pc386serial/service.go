@@ -4,6 +4,7 @@ package pc386serial
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -18,11 +19,17 @@ import (
 const (
 	serviceTickInterval = time.Millisecond
 	dialTimeout         = 5 * time.Second
+	peerWriteDeadline   = 20 * time.Millisecond
+	peerReadChunkBytes  = 2048
+	peerRxQueueChunks   = 4
 	maxBufferBytes      = 64 * 1024
 	reconnectDelay      = 2 * time.Second
 )
 
-var nextGeneration atomic.Uint32
+var (
+	nextGeneration atomic.Uint32
+	nextPeerID     atomic.Uint64
+)
 
 func allocGeneration() uint16 {
 	for {
@@ -54,8 +61,42 @@ func (StdTransport) ListenTCP(port uint16) (net.Listener, error) {
 }
 
 type dialOutcome struct {
+	id   uint64
 	conn net.Conn
 	err  error
+}
+
+// peerSession owns one TCP connection's isolated reader goroutine and channels.
+// Keeping channels per-connection prevents stale events from a replaced peer
+// from affecting a newly installed peer, and lets the worker leave rxCh unread
+// whenever guestRxBuf is full so TCP receive backpressure propagates cleanly.
+type peerSession struct {
+	id    uint64
+	conn  net.Conn
+	stop  chan struct{}
+	rxCh  chan []byte
+	errCh chan struct{}
+	once  sync.Once
+}
+
+func newPeerSession(conn net.Conn) *peerSession {
+	return &peerSession{
+		id:    nextPeerID.Add(1),
+		conn:  conn,
+		stop:  make(chan struct{}),
+		rxCh:  make(chan []byte, peerRxQueueChunks),
+		errCh: make(chan struct{}, 1),
+	}
+}
+
+func (p *peerSession) close() {
+	if p == nil {
+		return
+	}
+	p.once.Do(func() {
+		close(p.stop)
+		_ = p.conn.Close()
+	})
 }
 
 // Service bridges a fes.fabric.pc386-serial HPS DDR window to either a virtual
@@ -64,27 +105,26 @@ type Service struct {
 	mem       hpswindow.Memory
 	transport Transport
 
-	mu        sync.Mutex
-	running   bool
-	cfg       protocol.SerialSettings
-	window    Window
-	modem     *HayesModem
-	listener  net.Listener
-	boundPort uint16
-	stats     Stats
-	ctx       context.Context
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
+	mu         sync.Mutex
+	running    bool
+	cfg        protocol.SerialSettings
+	window     Window
+	modem      *HayesModem
+	listener   net.Listener
+	boundPort  uint16
+	stats      Stats
+	ctx        context.Context
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
 
-	// Active peer connection state (owned by worker goroutine under peerMu for safe Stop).
+	// Active/pending peer state guarded by peerMu so Stop() never blocks on writes.
 	peerMu      sync.Mutex
-	peer        net.Conn
-	pendingConn net.Conn
-	peerRxCh    chan []byte
-	peerErrCh   chan struct{}
+	active      *peerSession
+	pending     *peerSession
 	acceptCh    chan net.Conn
 	dialCh      chan dialOutcome
 	dialCancel  context.CancelFunc
+	dialID      uint64
 	connecting  bool
 	nextDialAt  time.Time
 	clientHost  string
@@ -153,8 +193,6 @@ func (s *Service) Start(cfg protocol.SerialSettings) error {
 	s.modem.Reset(uint64(time.Now().UnixMilli()))
 	if norm.Mode == "modem" {
 		cts, dsr, ri, dcd = s.modem.ModemLines()
-	} else {
-		dcd = false
 	}
 
 	if err := s.window.Init(region, s.mem.Barrier, gen, norm.TurboBaud, cts, dsr, ri, dcd); err != nil {
@@ -172,13 +210,17 @@ func (s *Service) Start(cfg protocol.SerialSettings) error {
 	s.ctx = ctx
 	s.cancel = cancel
 	s.running = true
-	s.peer = nil
-	s.pendingConn = nil
-	s.peerRxCh = make(chan []byte, 64)
-	s.peerErrCh = make(chan struct{}, 1)
+
+	s.peerMu.Lock()
+	s.active = nil
+	s.pending = nil
+	s.dialCancel = nil
+	s.dialID = 0
+	s.connecting = false
+	s.peerMu.Unlock()
+
 	s.acceptCh = make(chan net.Conn, 4)
 	s.dialCh = make(chan dialOutcome, 1)
-	s.connecting = false
 	s.nextDialAt = time.Time{}
 	s.haveDTR = false
 	s.lastDTR = false
@@ -222,7 +264,7 @@ func (s *Service) Stop() {
 	if ln != nil {
 		_ = ln.Close()
 	}
-	s.closePeerAndPending()
+	s.closeActiveAndPending()
 	s.wg.Wait()
 
 	s.mu.Lock()
@@ -256,7 +298,7 @@ func (s *Service) Stats() Stats {
 func (s *Service) refreshStatsLocked() {
 	st := s.window.Stats()
 	s.peerMu.Lock()
-	connected := s.peer != nil
+	connected := s.active != nil
 	s.peerMu.Unlock()
 	st.Connected = connected
 	if s.cfg.Mode == "modem" {
@@ -287,25 +329,27 @@ func (s *Service) acceptLoop(ctx context.Context, ln net.Listener) {
 	}
 }
 
-func (s *Service) startPeerReader(ctx context.Context, conn net.Conn) {
+func (s *Service) startPeerReader(ctx context.Context, p *peerSession) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		var buf [2048]byte
+		var buf [peerReadChunkBytes]byte
 		for {
-			n, err := conn.Read(buf[:])
+			n, err := p.conn.Read(buf[:])
 			if n > 0 {
 				cp := make([]byte, n)
 				copy(cp, buf[:n])
 				select {
-				case s.peerRxCh <- cp:
+				case p.rxCh <- cp:
+				case <-p.stop:
+					return
 				case <-ctx.Done():
 					return
 				}
 			}
 			if err != nil {
 				select {
-				case s.peerErrCh <- struct{}{}:
+				case p.errCh <- struct{}{}:
 				default:
 				}
 				return
@@ -320,7 +364,9 @@ func (s *Service) beginDial(ctx context.Context, host string, port uint16) {
 		s.dialCancel()
 	}
 	dctx, dcancel := context.WithTimeout(ctx, dialTimeout)
+	id := nextPeerID.Add(1)
 	s.dialCancel = dcancel
+	s.dialID = id
 	s.connecting = true
 	s.peerMu.Unlock()
 
@@ -330,7 +376,7 @@ func (s *Service) beginDial(ctx context.Context, host string, port uint16) {
 		defer dcancel()
 		conn, err := s.transport.DialTCP(dctx, host, port)
 		select {
-		case s.dialCh <- dialOutcome{conn: conn, err: err}:
+		case s.dialCh <- dialOutcome{id: id, conn: conn, err: err}:
 		case <-ctx.Done():
 			if conn != nil {
 				_ = conn.Close()
@@ -339,43 +385,47 @@ func (s *Service) beginDial(ctx context.Context, host string, port uint16) {
 	}()
 }
 
-func (s *Service) closePeerAndPending() {
+func (s *Service) closeActiveAndPending() {
 	s.peerMu.Lock()
-	peer := s.peer
-	pending := s.pendingConn
+	active := s.active
+	pending := s.pending
 	dcancel := s.dialCancel
-	s.peer = nil
-	s.pendingConn = nil
+	s.active = nil
+	s.pending = nil
 	s.dialCancel = nil
+	s.dialID = 0
 	s.connecting = false
 	s.peerMu.Unlock()
 
 	if dcancel != nil {
 		dcancel()
 	}
-	if peer != nil {
-		_ = peer.Close()
-	}
-	if pending != nil {
-		_ = pending.Close()
-	}
+	active.close()
+	pending.close()
 }
 
-func (s *Service) closePeer() {
+func (s *Service) closeActive() {
 	s.peerMu.Lock()
-	peer := s.peer
+	active := s.active
 	dcancel := s.dialCancel
-	s.peer = nil
+	s.active = nil
 	s.dialCancel = nil
+	s.dialID = 0
 	s.connecting = false
 	s.peerMu.Unlock()
 
 	if dcancel != nil {
 		dcancel()
 	}
-	if peer != nil {
-		_ = peer.Close()
-	}
+	active.close()
+}
+
+func (s *Service) closePending() {
+	s.peerMu.Lock()
+	pending := s.pending
+	s.pending = nil
+	s.peerMu.Unlock()
+	pending.close()
 }
 
 func (s *Service) queuePeerTx(data []byte) {
@@ -396,6 +446,9 @@ func (s *Service) queueGuestRx(data []byte) {
 	if len(data) == 0 {
 		return
 	}
+	// Caller checks capacity before pulling from peer rxCh so TCP data is
+	// backpressured instead of discarded; modem-generated replies still stay
+	// bounded to maxBufferBytes.
 	avail := maxBufferBytes - len(s.guestRxBuf)
 	if avail <= 0 {
 		return
@@ -406,29 +459,37 @@ func (s *Service) queueGuestRx(data []byte) {
 	s.guestRxBuf = append(s.guestRxBuf, data...)
 }
 
-func (s *Service) applyModemActions(ctx context.Context, actions *ModemActions, nowMs uint64) {
+func (s *Service) applyModemActions(ctx context.Context, actions *ModemActions) {
 	s.queueGuestRx(actions.GuestRx)
 	s.queuePeerTx(actions.PeerTx)
 	if actions.Hangup {
-		s.closePeerAndPending()
+		s.closeActiveAndPending()
 		s.peerTxBuf = s.peerTxBuf[:0]
 	}
 	if actions.Answer {
 		s.peerMu.Lock()
-		pending := s.pendingConn
-		s.pendingConn = nil
-		if pending != nil {
-			s.peer = pending
+		if s.pending != nil {
+			s.active = s.pending
+			s.pending = nil
 		}
 		s.peerMu.Unlock()
-		if pending != nil {
-			s.startPeerReader(ctx, pending)
-		}
 	}
 	if actions.Dial {
-		s.closePeerAndPending()
+		s.closeActiveAndPending()
 		s.beginDial(ctx, actions.DialHost, actions.DialPort)
-		_ = nowMs
+	}
+}
+
+func (s *Service) handleActiveDisconnect(mode string, now time.Time, nowMs uint64) {
+	s.closeActive()
+	if mode == "modem" {
+		var act ModemActions
+		s.modem.OnDisconnected(nowMs, &act)
+		s.queueGuestRx(act.GuestRx)
+		s.queuePeerTx(act.PeerTx)
+		s.peerTxBuf = s.peerTxBuf[:0]
+	} else if mode == "tcp_client" {
+		s.nextDialAt = now.Add(reconnectDelay)
 	}
 }
 
@@ -451,26 +512,36 @@ func (s *Service) workerLoop(ctx context.Context) {
 		s.mu.Lock()
 		mode := s.cfg.Mode
 
-		// Handle completed outbound dials.
+		// Handle completed outbound dials (ignoring stale cancelled dials).
 		select {
 		case out := <-s.dialCh:
 			s.peerMu.Lock()
-			s.connecting = false
+			matches := s.dialID == out.id
+			if matches {
+				s.connecting = false
+				s.dialID = 0
+				s.dialCancel = nil
+			}
 			s.peerMu.Unlock()
-			if out.err == nil && out.conn != nil {
+			if !matches {
+				if out.conn != nil {
+					_ = out.conn.Close()
+				}
+			} else if out.err == nil && out.conn != nil {
+				ps := newPeerSession(out.conn)
 				s.peerMu.Lock()
-				s.peer = out.conn
+				s.active = ps
 				s.peerMu.Unlock()
-				s.startPeerReader(ctx, out.conn)
+				s.startPeerReader(ctx, ps)
 				if mode == "modem" {
 					var act ModemActions
 					s.modem.OnConnected(nowMs, &act)
-					s.applyModemActions(ctx, &act, nowMs)
+					s.applyModemActions(ctx, &act)
 				}
 			} else if mode == "modem" {
 				var act ModemActions
 				s.modem.OnDisconnected(nowMs, &act)
-				s.applyModemActions(ctx, &act, nowMs)
+				s.applyModemActions(ctx, &act)
 			} else if mode == "tcp_client" {
 				s.nextDialAt = now.Add(reconnectDelay)
 			}
@@ -482,24 +553,29 @@ func (s *Service) workerLoop(ctx context.Context) {
 		case conn := <-s.acceptCh:
 			if mode == "modem" {
 				s.peerMu.Lock()
-				busy := s.peer != nil || s.pendingConn != nil || s.connecting
-				if !busy {
-					s.pendingConn = conn
-				}
+				busy := s.active != nil || s.pending != nil || s.connecting
 				s.peerMu.Unlock()
 				if busy {
 					_ = conn.Close()
 				} else {
+					ps := newPeerSession(conn)
+					s.peerMu.Lock()
+					s.pending = ps
+					s.peerMu.Unlock()
+					// Start monitoring immediately so caller disconnects clear
+					// pending/RING state without waiting for ATA.
+					s.startPeerReader(ctx, ps)
 					var act ModemActions
 					s.modem.OnIncomingCall(nowMs, &act)
-					s.applyModemActions(ctx, &act, nowMs)
+					s.applyModemActions(ctx, &act)
 				}
 			} else {
-				s.closePeer()
+				s.closeActive()
+				ps := newPeerSession(conn)
 				s.peerMu.Lock()
-				s.peer = conn
+				s.active = ps
 				s.peerMu.Unlock()
-				s.startPeerReader(ctx, conn)
+				s.startPeerReader(ctx, ps)
 			}
 		default:
 		}
@@ -507,42 +583,60 @@ func (s *Service) workerLoop(ctx context.Context) {
 		// Auto-reconnect in tcp_client mode.
 		if mode == "tcp_client" {
 			s.peerMu.Lock()
-			needDial := s.peer == nil && !s.connecting
+			needDial := s.active == nil && !s.connecting
 			s.peerMu.Unlock()
 			if needDial && (s.nextDialAt.IsZero() || !now.Before(s.nextDialAt)) {
 				s.beginDial(ctx, s.clientHost, s.clientPort)
 			}
 		}
 
-		// Drain peer reads.
-		for {
+		// Detect disconnect of an unanswered incoming modem call.
+		s.peerMu.Lock()
+		pending := s.pending
+		s.peerMu.Unlock()
+		if pending != nil {
 			select {
-			case chunk := <-s.peerRxCh:
-				if mode == "modem" {
+			case <-pending.errCh:
+				s.closePending()
+				if mode == "modem" && s.modem.State() == StateRinging {
 					var act ModemActions
-					s.modem.OnPeerRx(chunk, nowMs, &act)
-					s.applyModemActions(ctx, &act, nowMs)
-				} else {
-					s.queueGuestRx(chunk)
+					s.modem.OnDisconnected(nowMs, &act)
+					s.applyModemActions(ctx, &act)
 				}
 			default:
-				goto drainedPeerRx
 			}
 		}
-	drainedPeerRx:
 
-		// Handle peer disconnects.
-		select {
-		case <-s.peerErrCh:
-			s.closePeer()
-			if mode == "modem" {
-				var act ModemActions
-				s.modem.OnDisconnected(nowMs, &act)
-				s.applyModemActions(ctx, &act, nowMs)
-			} else if mode == "tcp_client" {
-				s.nextDialAt = now.Add(reconnectDelay)
+		// Drain active peer reads ONLY while guestRxBuf has room for a full
+		// reader chunk, so excess data stays in the kernel TCP receive buffer
+		// (real backpressure, zero silently discarded bytes).
+		s.peerMu.Lock()
+		active := s.active
+		s.peerMu.Unlock()
+		if active != nil {
+			for maxBufferBytes-len(s.guestRxBuf) >= peerReadChunkBytes {
+				select {
+				case chunk := <-active.rxCh:
+					if mode == "modem" {
+						var act ModemActions
+						s.modem.OnPeerRx(chunk, nowMs, &act)
+						s.applyModemActions(ctx, &act)
+					} else {
+						s.queueGuestRx(chunk)
+					}
+				default:
+					goto drainedPeerRx
+				}
 			}
-		default:
+		drainedPeerRx:
+			// Check active peer disconnect only after any queued chunks are drained.
+			if len(active.rxCh) == 0 {
+				select {
+				case <-active.errCh:
+					s.handleActiveDisconnect(mode, now, nowMs)
+				default:
+				}
+			}
 		}
 
 		// Poll guest TX ring and update modem DTR transitions.
@@ -553,16 +647,16 @@ func (s *Service) workerLoop(ctx context.Context) {
 				s.lastDTR = dtr
 				var act ModemActions
 				s.modem.OnDtrChanged(dtr, nowMs, &act)
-				s.applyModemActions(ctx, &act, nowMs)
+				s.applyModemActions(ctx, &act)
 			}
 			if n > 0 {
 				var act ModemActions
 				s.modem.OnGuestTx(scratch[:n], nowMs, &act)
-				s.applyModemActions(ctx, &act, nowMs)
+				s.applyModemActions(ctx, &act)
 			}
 			var act ModemActions
 			s.modem.Tick(nowMs, &act)
-			s.applyModemActions(ctx, &act, nowMs)
+			s.applyModemActions(ctx, &act)
 			cts, dsr, ri, dcd := s.modem.ModemLines()
 			s.window.SetModemLines(cts, dsr, ri, dcd)
 		} else {
@@ -570,28 +664,9 @@ func (s *Service) workerLoop(ctx context.Context) {
 				s.queuePeerTx(scratch[:n])
 			}
 			s.peerMu.Lock()
-			connected := s.peer != nil
+			connected := s.active != nil
 			s.peerMu.Unlock()
 			s.window.SetModemLines(true, true, false, connected)
-		}
-
-		// Flush queued peer TX.
-		s.peerMu.Lock()
-		peer := s.peer
-		s.peerMu.Unlock()
-		if peer != nil && len(s.peerTxBuf) > 0 {
-			written, err := peer.Write(s.peerTxBuf)
-			if written > 0 {
-				s.peerTxBuf = append(s.peerTxBuf[:0], s.peerTxBuf[written:]...)
-			}
-			if err != nil {
-				s.closePeer()
-				if mode == "modem" {
-					var act ModemActions
-					s.modem.OnDisconnected(nowMs, &act)
-					s.applyModemActions(ctx, &act, nowMs)
-				}
-			}
 		}
 
 		// Flush queued guest RX.
@@ -602,7 +677,47 @@ func (s *Service) workerLoop(ctx context.Context) {
 			}
 		}
 
+		// Snapshot any pending peer write so peer.Write runs outside s.mu with
+		// a bounded write deadline — Stop()/Stats()/Running() never block on
+		// a stalled TCP peer.
+		var writePeer *peerSession
+		var writeCopy []byte
+		s.peerMu.Lock()
+		active = s.active
+		s.peerMu.Unlock()
+		if active != nil && len(s.peerTxBuf) > 0 {
+			writePeer = active
+			writeCopy = make([]byte, len(s.peerTxBuf))
+			copy(writeCopy, s.peerTxBuf)
+		}
+
 		s.refreshStatsLocked()
 		s.mu.Unlock()
+
+		if writePeer != nil {
+			_ = writePeer.conn.SetWriteDeadline(time.Now().Add(peerWriteDeadline))
+			written, err := writePeer.conn.Write(writeCopy)
+			var netErr net.Error
+			isTimeout := errors.As(err, &netErr) && netErr.Timeout()
+
+			s.mu.Lock()
+			s.peerMu.Lock()
+			stillSame := s.active != nil && s.active.id == writePeer.id
+			s.peerMu.Unlock()
+			if stillSame {
+				if written > 0 {
+					if written >= len(s.peerTxBuf) {
+						s.peerTxBuf = s.peerTxBuf[:0]
+					} else {
+						s.peerTxBuf = append(s.peerTxBuf[:0], s.peerTxBuf[written:]...)
+					}
+				}
+				if err != nil && !isTimeout {
+					s.handleActiveDisconnect(mode, time.Now(), uint64(time.Now().UnixMilli()))
+				}
+				s.refreshStatsLocked()
+			}
+			s.mu.Unlock()
+		}
 	}
 }
