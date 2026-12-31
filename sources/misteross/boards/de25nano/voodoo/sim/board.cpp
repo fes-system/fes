@@ -90,7 +90,7 @@ struct Board {
     void until(Predicate condition, std::string reason, unsigned limit = 18000000) {
         while (!condition() && limit) { tick(); --limit; }
         check(condition(), reason + " after " + std::to_string(ram.cycle) + " cycles, " +
-              std::to_string(ram.rendered) + " B, " + std::to_string(ram.bursts) + " display AR, " +
+              std::to_string(ram.rendered) + " write beats, " + std::to_string(ram.bursts) + " display AR, " +
               std::to_string(capture.frames) + " FV56, " + std::to_string(display.frames) + " HDMI");
     }
 
@@ -214,13 +214,17 @@ static void interrupted(const std::string& image) {
     ram.stop_aw = true;
     board.start();
     board.until([&]{return ram.aw_held && ram.w;}, "no split write", 50000);
+    // Hold AW until the first eight W beats and a full 16-beat ring
+    // have been accepted. Restart must drain exactly that prefix.
+    board.step(200);
+    check(ram.pending.size() == 8, "expected full clear burst");
     board.command(4, 0, 0x10);  // A restarts the fixed scene
     board.step(200);
     check(ram.aw_held && ram.w && board.d.audio_sample, "restart abandoned AW");
     ram.stop_aw = false;
     board.until([&]{return ram.idle();}, "write did not drain", 10000);
     board.step(200);
-    check(ram.rendered == 1, "more writes during restart");
+    check(ram.rendered == 24, "restart lost or added buffered writes");
     ram.stop_ar = true;
     board.command(4);
     board.until([&]{return ram.ar_held;}, "no stalled scanout AR");
