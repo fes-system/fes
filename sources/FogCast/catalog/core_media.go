@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	MaxCoreMediaBytes = protocol.MaxContentBytes
+	MaxCoreMediaBytes = protocol.MaxStreamContentBytes
 	// MaxHardDiskMediaBytes bounds only the hard-disk role's imports (up to
 	// 128 GiB less a sector for DE25 cores that take large images); every
 	// other role keeps MaxCoreMediaBytes and its own contract limits.
