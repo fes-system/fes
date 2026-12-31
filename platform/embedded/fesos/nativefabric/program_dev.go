@@ -952,7 +952,16 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	}
 	// Verify the binding before pausing input or touching status or FileIO.
 	var cartridge mistershell.Cartridge
-	if binding.Stream {
+	var arcade bool
+	if binding.Stream && mistershell.IsArcadeStream(data) {
+		if _, err := mistershell.PlanArcadeLoad(data); err != nil {
+			return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+		}
+		if binding.GameID != "" && sha256HexBytes(data) != binding.BaseMediaID {
+			return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "arcade stream does not match the supplied base media digest", Phase: "request"}
+		}
+		arcade = true
+	} else if binding.Stream {
 		cartridge, err = mistershell.ParseCartridge(data)
 		if err != nil {
 			return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
@@ -976,6 +985,9 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if err := t.backend.withInputPaused(ctx, func() error {
 		if !binding.Stream {
 			return t.service.LoadMisterShellMedia(ctx, t.backend.session, data)
+		}
+		if arcade {
+			return t.service.loadMisterArcade(ctx, t.backend.session, data, binding)
 		}
 		return t.service.loadMisterShellMedia(ctx, t.backend.session, cartridge, binding)
 	}); err != nil {

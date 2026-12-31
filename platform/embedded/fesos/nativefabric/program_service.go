@@ -2008,6 +2008,49 @@ func (s *ProgramService) MouseRelative(ctx context.Context, session ProgramSessi
 	}, nil)
 }
 
+// loadMisterArcade sends a FESMRA1 arcade launch stream to an active
+// fes.mister-shell session, holding reset across all downloads.
+func (s *ProgramService) loadMisterArcade(ctx context.Context, session ProgramSession, stream []byte, binding protocol.DevelopmentMediaBinding) (result error) {
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	sum := binding.BaseMediaID
+	if sum == "" {
+		sum = sha256HexBytes(stream)
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := m.LoadArcade(bounded, stream, nil); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.viewMu.Lock()
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      len(stream),
+		sha256:     sum,
+		baseSHA256: sum,
+	}
+	p.viewMu.Unlock()
+	return nil
+}
+
 // LoadMisterShellMedia sends a file over FileIO (0x55/0x56/0x53/0x54/0x53) to an
 // active fes.mister-shell session that declares fes.media.blob.
 func (s *ProgramService) LoadMisterShellMedia(ctx context.Context, session ProgramSession, data []byte) error {
