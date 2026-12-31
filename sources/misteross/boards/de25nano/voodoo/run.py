@@ -170,7 +170,7 @@ def cpu_sim(verilator, out):
         (dest / "OWNER").write_text("owner: FES / DE25 Voodoo simulation / run.py\n"
                                     "purpose: flat protected-mode CPU test\n"
                                     "when: simulation results no longer needed\n")
-    obj = dest / "test.o"
+    obj = dest / "guest.o"
     program = dest / "test.bin"
     subprocess.run(["as", "--32", "-o", obj, HERE / "ia32/test.S"], check=True, timeout=30)
     subprocess.run(["objcopy", "-O", "binary", "-j", ".text", obj, program], check=True, timeout=30)
