@@ -228,11 +228,11 @@ func (a *App) openPlayingSetupLocked() bool {
 	coreID := a.playingSetupCoreLocked()
 	gameID := a.session.GameID
 	if a.room == nil {
-		a.openRoomWithSelectionLocked(roomID, gameID, coreID)
+		a.openRoomWithSelectionLocked(roomID, gameID, roomModel{coreID: coreID})
 	} else if a.room.ID() != roomID {
-		a.openNestedRoomLocked(roomID, gameID, coreID)
+		a.openNestedRoomLocked(roomID, gameID, roomModel{coreID: coreID})
 	} else if roomID == systemRoomID || a.playingSetupRoom != a.room {
-		a.openRoomWithSelectionLocked(roomID, gameID, coreID)
+		a.openRoomWithSelectionLocked(roomID, gameID, roomModel{coreID: coreID})
 	} else {
 		// Reused rooms retain focus but must refresh their pre-launch snapshot.
 		a.room.SetOverlay(a.roomOverlayLocked())
