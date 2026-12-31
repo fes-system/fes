@@ -450,6 +450,7 @@ func (p *ProgramMultiInputPlatform) neutralizeControllerPorts(ctx context.Contex
 	}
 	p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 	p.stick = [2]int8{}
+	p.misterSticks = [usbhub.MaxPlayerPorts][2]int8{}
 	return nil
 }
 
