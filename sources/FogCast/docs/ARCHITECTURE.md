@@ -7492,6 +7492,11 @@ library as it was leaves it. Home reads it through `library.scan_status` every
 3 s while it is open and rereads its lists when it moves, so games uploaded from
 the games page appear without leaving Home.
 
+A host with a very large library can answer Home's reads too late. A shelf or
+Continue read that fails for the moment (a timeout, a busy host) is asked again
+after 2, 5, 10 and then every 30 s. A reread that fails leaves the games already
+shown, with the selected one still selected.
+
 The scan status has `listing` and `listing_files` while a games place is listed for
 the first time. Folders may still turn up there, so Home and the system view say
 that FES is looking for games, not `No games yet`.
