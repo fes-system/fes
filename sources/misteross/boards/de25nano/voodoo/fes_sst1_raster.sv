@@ -145,11 +145,11 @@ module fes_sst1_raster (
     (* ramstyle = "M20K, no_rw_check" *) logic [15:0] cleared [1200];
     logic tracked, dirty, restoring, update_hit, probe_hit;
     logic [10:0] word_addr;
-    logic [3:0] lane, probe_lane;
+    logic [3:0] dirty_lane, probe_lane;
     logic [15:0] previous_flags, probe_flags, forwarded;
     wire fresh = probe_hit ? forwarded[probe_lane] : probe_flags[probe_lane];
     wire [15:0] flags = restoring ? 16'hffff :
-        (update_hit ? forwarded : previous_flags) & ~(16'b1 << lane);
+        (update_hit ? forwarded : previous_flags) & ~(16'b1 << dirty_lane);
     logic [15:0] clear_depth, lookup_tag;
     wire [14:0] lookup_index = 15'(probe_addr - z_base);
     wire [14:0] write_index = 15'(wr_addr - z_base);
@@ -167,7 +167,7 @@ module fes_sst1_raster (
         if (wr_valid && !held && wr_addr >= z_base) begin
             restoring <= fill;
             word_addr <= write_index[14:4];
-            lane <= write_index[3:0];
+            dirty_lane <= write_index[3:0];
             previous_flags <= cleared[write_index[14:4]];
             update_hit <= dirty && word_addr == write_index[14:4];
         end

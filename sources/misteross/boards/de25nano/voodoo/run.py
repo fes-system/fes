@@ -138,7 +138,7 @@ def palette_depth(exe, board, out):
 
 
 def live_texture(exe, out):
-    # Self-contained tile stream. It must compete with scanout for reads.
+    # Self-contained tile stream. It must read SDRAM alongside LPDDR scanout.
     commands = [(0x110, 0x4201), (0x118, 640), (0x11c, 480), (0x148, 0x263e58),
                 (0x124, 0), (0x104, 0x0c000005), (0x30c, 0), (0x304, 20 + 20*64),
                 (0x300, 0x80000200)]

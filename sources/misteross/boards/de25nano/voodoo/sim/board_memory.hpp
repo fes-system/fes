@@ -63,7 +63,7 @@ struct Lpddr {
     };
     std::deque<Read> reads;
     unsigned bursts = 0, rendered = 0, returned = 0, first = 0;
-    bool overlap = false, concurrent_reads = false;
+    bool overlap = false;
     std::vector<unsigned> surfaces;
     bool ar_held = false, aw_held = false, w_held = false;
     unsigned old_ar = 0, old_len = 0, old_aw = 0, old_mask = 0;
@@ -103,6 +103,8 @@ struct Lpddr {
         old_awlen = d.fpga_ddr_awlen;
         old_last = d.fpga_ddr_wlast;
         old_aw = d.fpga_ddr_awaddr;
+        check(!d.fpga_ddr_awvalid || old_aw < (4u<<20), "texture write on FBI port");
+        check(!d.fpga_ddr_arvalid || d.fpga_ddr_araddr < (4u<<20), "texture read on FBI port");
         old_ar = d.fpga_ddr_araddr;
         old_len = d.fpga_ddr_arlen;
         old_mask = d.fpga_ddr_wstrb;
@@ -159,7 +161,6 @@ struct Lpddr {
                 for (const auto& burst : writes)
                     for (const auto& beat : burst) check(beat.addr != old_ar, "AR overtook write");
             }
-            if (!scanning && bursts%2400) concurrent_reads = true;
             if (scanning) {
                 if (bursts % 2400 == 0) {
                     first = old_ar;

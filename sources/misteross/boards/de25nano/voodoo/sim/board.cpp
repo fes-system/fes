@@ -4,6 +4,55 @@
 #include "board_memory.hpp"
 #include <iostream>
 #include "../stream.hpp"
+// BL8 sequential access on the low 4 MiB of chip zero. Sample commands on
+// DRAM_CLK rising edges. Drive each CAS3 word for the following capture.
+struct TextureRam {
+    Bytes bytes = Bytes(4<<20, 0xc9);
+    unsigned rows[4]{}, cycle = 0, write = 0, left = 0;
+    unsigned reads = 0, writes = 0;
+    bool configured = false, overlap = false;
+    std::deque<std::pair<unsigned,unsigned>> pending;
+    void sample(Dut& d, bool scanning) {
+        ++cycle;
+        unsigned bank = d.sdram_ba, a = d.sdram_addr;
+        unsigned cmd = (d.sdram_ras_n<<2) | (d.sdram_cas_n<<1) | d.sdram_we_n;
+        if (d.sdram_cke && !(d.sdram_cs_n & 1)) {
+            if (!cmd && !bank) {
+                check((a & 0x23f)==0x33, "expected CAS3 sequential BL8");
+                configured = true;
+            }
+            if (cmd==3) rows[bank] = a;
+            if (cmd==4 || cmd==5) {
+                unsigned base = ((rows[bank]*4+bank)*1024+(a&1023))*2;
+                check(configured && !(base&15) && base<bytes.size(), "invalid texture burst");
+                if (cmd==5) {
+                    overlap |= scanning;
+                    ++reads;
+                    for (unsigned i=0;i<8;i++) pending.emplace_back(cycle+3+i,base+2*i);
+                } else {
+                    ++writes;
+                    write = base;
+                    left = 8;
+                }
+            }
+        }
+        check(bool(left)==bool(d.sdram_dq_oe), "SDRAM write enable");
+        if (left) {
+            for (unsigned i=0;i<2;i++)
+                if (!(d.sdram_dqm&(1<<i))) bytes[write+i] = d.sdram_dq_o>>(8*i);
+            write+=2;
+            --left;
+        }
+        d.sdram_dq_i = 0xdead;
+        if (!pending.empty() && pending.front().first==cycle) {
+            auto pos = pending.front().second;
+            check(!d.sdram_dq_oe, "DQ collision");
+            d.sdram_dq_i = bytes[pos] | (bytes[pos+1]<<8);
+            pending.pop_front();
+        }
+    }
+};
+
 
 struct Display {
     unsigned h = 0, v = 0, frames = 0, lines = 0;
@@ -53,6 +102,7 @@ struct Board {
     Lpddr ram;
     Window capture;
     Display display;
+    TextureRam texture;
     Frame frame;
     const Frame* other = nullptr;
     const Frame& visible() const { return other && !ram.first ? *other : frame; }
@@ -83,6 +133,7 @@ struct Board {
         d.clk_sys ^= 1;
         d.fpga_ddr_refclk = d.clk_sys;
         d.eval();
+        if (d.sdram_clk && d.machine_reset_n) texture.sample(d, ram.bursts%2400);
         if (p && d.pixel_clk && d.pixel_reset_n) display.sample(d, ram, visible());
     }
     void step(unsigned n) { while (n--) tick(); }
@@ -339,7 +390,7 @@ static void live(const std::string& path, bool fifty) {
         b.step(25000);
         check(feeder.drained(idle),"producer fault");
     }
-    check(idle && (fifty ? b.ram.concurrent_reads : full!=0) && bus.get(4)==2048 && bus.get(24)==stream.size()/8, "bad delivery count");
+    check(idle && (fifty ? b.texture.overlap && b.texture.writes && b.texture.reads : full!=0) && bus.get(4)==2048 && bus.get(24)==stream.size()/8, "bad delivery count");
     check(bus.get(8)==0x31504617, "missing performance snapshot");
     uint32_t counters[23], partition = 0;
     for (auto& value : counters) value = bus.get(12);
