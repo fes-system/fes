@@ -26,7 +26,7 @@ module fes_sst1_tb (
     input  logic awready, wready, arready, rvalid, rlast, bvalid,
     input  logic [1:0] bresp, rresp,
     input  logic [255:0] rdata,
-    output logic mem_valid, mem_read,
+    output logic mem_valid, mem_read, z_ahead, z_early,
     output logic mem_ready, mem_idle,
     output logic [22:5] mem_addr,
     output logic [255:0] mem_data,
@@ -89,6 +89,8 @@ module fes_sst1_tb (
     assign issued_addr = fifo_only ? addr : board.card.addr;
     assign issued_data = fifo_only ? data : board.card.data;
     assign occupancy = fifo_only ? used : board.card.used;
+    assign z_ahead = board.card.raster.z_read && !board.card.raster.z_miss;
+    assign z_early = board.card.raster.leave_z && board.card.raster.prefetched;
     assign mem_valid = board.mem_valid;
     assign mem_read = board.mem_read;
     assign mem_ready = board.mem_ready;

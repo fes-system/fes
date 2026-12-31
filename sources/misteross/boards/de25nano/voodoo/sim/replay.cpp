@@ -124,6 +124,7 @@ int main(int argc, char** argv) try {
                          << " tex_reads=" << stalled.ram.tex_reads
                          << " dst_reads=" << stalled.ram.dst_reads
                          << " beats=" << stalled.ram.beats << " pixel_writes=" << stalled.ram.pixels
+                         << " z_ahead=" << stalled.z_ahead << " z_early=" << stalled.z_early
                          << " colour_runs=" << stalled.ram.colour_runs << " depth_runs=" << stalled.ram.depth_runs
                          << " ar_during_write=" << stalled.ram.ar_during_write
                          << " w_during_read=" << stalled.ram.w_during_read

@@ -211,7 +211,11 @@ each subpixel-corrected triangle.
 The FBI interpolates signed 20.12 Z, saturates to 16 bits and implements
 all eight Z comparisons. RGB and depth writes have independent masks.
 Enable Z testing for triangle depth writes. The active span keeps one
-16-pixel beat. After a full depth clear, a 4,096-line direct-mapped cache
+16-pixel beat. While testing it, the rasterizer probes the next covered
+beat or the first beat of the next prepared nonempty row. A miss can
+use the shared read slot when the samplers have no request. One register
+holds an early return until the last current lane advances. The scanner
+waits at a beat boundary for late data. After a full depth clear, a 4,096-line direct-mapped cache
 retains 128 KiB of depth data between triangles. Each entry has a 4-bit
 tag. A 19,200-bit map gives the clear value priority over old tags until
 a triangle writes that beat. Partial depth clears and external writes

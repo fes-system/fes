@@ -291,6 +291,21 @@ static void split_queue_test() {
     check(b.ram.ar_during_write && b.ram.w_during_read, "reads serialized with writes");
 }
 
+static void depth_prefetch_test() {
+    // At pixel centres the two rows cover [0,96) and [0,32).
+    // Only eight beats are needed, including a non-contiguous row jump.
+    Stream s = {{0x118,640}, {0x11c,480}, {0x110,0x4631}, {0x2c,100<<12},
+                {8,0}, {12,0}, {16,128*16}, {20,0}, {24,0}, {28,2*16}, {0x80,0}};
+    for (bool stress : {false,true}) {
+        Bench b;
+        b.run(s,stress);
+        b.require_success(s);
+        verify_pixels(s,b);
+        check(b.ram.dst_reads == 8 && b.z_ahead == 7, "missing or excessive Z prefetch");
+        if (!stress) check(b.z_early == 7, "Z data did not arrive before beat transition");
+    }
+}
+
 static void cleared_depth_test() {
     // Full clear and three partially written lines all survive redraw.
     // A lower depth overwrites the same lanes. Equal depth then fails.
@@ -693,6 +708,7 @@ void selftest() {
     keyed_palette_test();
     pipelined_palette_test();
     split_queue_test();
+    depth_prefetch_test();
     cleared_depth_test();
     tmu_probe_test();
     color1_test();

@@ -18,6 +18,7 @@ struct Bench {
     unsigned cycles = 0, triangles = 0, fills = 0, uploads = 0;
     std::function<void()> before_swap;
     unsigned swaps = 0, last_check = 0;
+    unsigned z_ahead = 0, z_early = 0;
     unsigned high_water = 0, host_stalls = 0;
     uint32_t rng = 0x6353a0c1;
     bool offering = false;
@@ -71,6 +72,8 @@ struct Bench {
         dut.sink_ready = sink;
         dut.eval();
 
+        z_ahead += dut.z_ahead;
+        z_early += dut.z_early;
         if (dut.occupancy != accepted - issued || dut.occupancy > 64)
             throw std::runtime_error("wrong queue occupancy");
         high_water = std::max<unsigned>(high_water, dut.occupancy);
