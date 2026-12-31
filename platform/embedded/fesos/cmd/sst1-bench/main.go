@@ -44,7 +44,12 @@ func delta(start, end bank) (map[string]uint32, error) {
 	return values, nil
 }
 
-const defaultFrames = 40
+const (
+	defaultFrames = 40
+	// Exact renderer frequency in kHz, shared by DMA and guest reports.
+	machineKHz = 188000
+	machineDiv = 3
+)
 
 type workSummary struct {
 	MeanMS      float64 `json:"mean_ms"`
@@ -57,7 +62,7 @@ type workSummary struct {
 // DMA snapshots bracket commits. Keep FIFO starvation and all memory
 // stalls in the budget. Only the wait for the requested retrace is idle.
 func dmaWork(samples []map[string]uint32) workSummary {
-	return summarizeWork(samples, "cycles", "retrace", 470000, 9)
+	return summarizeWork(samples, "cycles", "retrace", machineKHz, machineDiv)
 }
 
 // Keep the clock ratio exact at the 16 ms boundary for both processors.
@@ -262,8 +267,8 @@ func run(args []string) error {
 		}
 	}
 	elapsed := time.Since(mark)
-	// At 470/9 MHz a full 32-bit revolution takes over 82 seconds.
-	if elapsed >= 80*time.Second {
+	// At 188/3 MHz a full 32-bit revolution takes over 68 seconds.
+	if elapsed >= 65*time.Second {
 		return fmt.Errorf("counter interval too long")
 	}
 	totals, err := delta(before, after)

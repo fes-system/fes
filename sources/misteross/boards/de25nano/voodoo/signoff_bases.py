@@ -9,13 +9,13 @@ TABLE = 'boards/de25nano/voodoo/signoff_bases.py'
 SOURCES = {
     **pilot.SOURCES, **window.SOURCES,
     'boards/de25nano/voodoo/fes_de25_voodoo.sv':
-        'f2d50d1436fa260d28c31d18ce796dc35f1d810947215355197f58e9e2f69a3f',
+        'a6b6a247b33910567100e3adbaaebda3e748152de1a024ce1e7bac63aa5593a0',
     'boards/de25nano/voodoo/ia32/fes_ia32_fifo.sv':
-        '4fe8c38016941344ccfbaaf015cbccebe3b03e3cbeab132a9cccd6e65193826e',
+        '47a16bb5afc718e1603ec7372ef1987e66546cfefd6f3aa46c6dc00a171d729b',
     'boards/de25nano/voodoo/ia32/fes_ia32_link.sv':
         '9439e9f69df8a39334f5c4b4e9fe5cf6af084e5cfd07acf846935a722fd87164',
     'boards/de25nano/voodoo/ia32/fes_ia32_host.sv':
-        '249381fc8988449936f9a378389e96ed633a1ef42ddf01a1fd14cef0fa137594',
+        '76b2838a82b3bc70a61b2f234728627a4818362c19b83dbd28409666e3a7f463',
     'boards/de25nano/voodoo/ia32/fes_ia32.sv':
         '94687923c5c069ff8f7e34d277723a82767111031a6fb9049794a8eea85f6b4f',
     'boards/de25nano/voodoo/ia32/fes_ia32_fetch.sv':
@@ -33,7 +33,7 @@ SOURCES = {
     'cores/fes-common/rtl/i386/fes_x87_slow.sv':
         '9a486e57ca167d8a81226f6327378e03e2b55916b381ceabca84d9981c9fed31',
     'boards/de25nano/voodoo/fes_sst1_raster.sv':
-        'd82e033ca29543b095a0e50285195ea40e49bbeb3ae97c6da6483c354680521c',
+        '85d6af750af8c424ab1266537df01c07813becd3dba3cd1f73efd4371ce3aab7',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
         'f907d52741ce7fcba984f21343529ae05caaf02eee72e3dfc3779e1affeab702',
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',
@@ -146,7 +146,7 @@ BASES = (
              'the register file write and forward the result to dependent x87 operands. '
              'Both pipelines and every consumer run on cpu_clk and remain timed.'),
     *({'rule': 'CDC-50008', 'name': 'guest-fifo-' + pointer, 'count': 1, 'sdc': FIFO_SDC,
-       'qualifier': ('Registered 14-bit Gray pointers advance by at most one entry per source '
+       'qualifier': ('Registered 11-bit Gray pointers advance by at most one entry per source '
                      'clock. Each bit crosses two destination flops. Flight and skew are bounded '
                      'to 7 ns, less than both clock periods. Stale pointers only reduce credits.'),
        'match': {0: re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|guest|fifo|' + pointer + '[*]'),

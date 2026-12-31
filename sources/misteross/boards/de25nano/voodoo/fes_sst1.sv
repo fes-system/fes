@@ -3,7 +3,7 @@
 // initialization, are serialized here. Status is a live sideband read.
 module fes_sst1 (
     input  logic clk, reset, setup_reset, raster_reset, sampler_reset, vblank,
-    input logic front_grant,
+    input logic front_grant, running,
     output logic front_request,
     input  logic host_valid,
     output logic host_ready,
@@ -82,10 +82,6 @@ module fes_sst1 (
     assign tex.dy = st_dy;
     wire tmu_busy = dirty || (rendering && tex.enable && !draw_fill);
     assign status = {1'b0,pending,16'hffff,1'b0,front,busy,tmu_busy,rendering,!vblank,free_slots};
-    // A triangle validates vertex order and W before launch. The last
-    // pending setup register must be visible to those checks.
-    wire available = valid && !fault && !rendering && mem_idle &&
-                     !(setting_up && triangle) && (!swap || swap_due);
 
     // fbiInit3[0] selects the grouped-by-attribute layout only in the
     // upper half of the 4 MiB register aperture. Bit 7 selects IEEE input.
@@ -243,6 +239,15 @@ module fes_sst1 (
                        (parameter_write && ((fbi && (coord || channel || z_channel)) || (tmu && st) || ((fbi || tmu) && w_channel)) &&
                         addr[7] && out_of_range) ||
                        ((triangle || fill) && (bad_target || (bottom_origin && !origin_479))) || (triangle && unsupported_triangle);
+    // After the final scan the pixel pipeline carries its own operands.
+    // Accept only validated vertex and gradient writes while it drains.
+    // Draws, configuration changes, faults and fences still wait for
+    // every memory response. Triangle validation sees the final setup.
+    wire parameters_free;
+    wire early = parameters_free && running && parameter_write && addr[23:22] == 0 &&
+                 !unsupported;
+    wire available = valid && !fault && ((!rendering && mem_idle) || early) &&
+                     !(setting_up && triangle) && (!swap || swap_due);
     // Request exclusive front access before issue and retain it through
     // the final write response, even after the FIFO head has advanced.
     wire needs_front = available && !dirty && !unsupported &&
@@ -302,6 +307,13 @@ module fes_sst1 (
             end
         end
     end
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!reset && rendering && take) begin
+        assert (early && !unsupported && !launch && !stage && !staged &&
+                !swap && !lfb && !upload && !posting);
+    end
+    // synthesis translate_on
+
     assign tex.ncc_addr = reg_addr[6:2] - 5'd9;
     assign tex.ncc_data = data;
     assign tex.ncc_write = write_tmu && reg_addr >= 'h324 && reg_addr <= 'h380 &&
@@ -504,13 +516,13 @@ module fes_sst1 (
     end
 
     // The head advances when the draw starts. Save its two command bits;
-    // setup registers are locked until the last memory response drains.
+    // the next vertex set can arrive while the final writes retire.
     always_ff @(posedge clk) if (launch) begin
         draw_fill <= fill;
         negative <= data[31];
     end
     wire is_clear = rendering ? draw_fill : fill;
-    // Upload and raster requests are mutually exclusive. The next command
+    // Upload and raster requests are mutually exclusive. The next draw
     // waits for the upload buffer and all downstream writes to drain.
     logic draw_valid, draw_read;
     logic [22:5] draw_addr;
@@ -529,7 +541,7 @@ module fes_sst1 (
     assign card_events = {valid && take, rendering, dirty, mem_idle, valid, swap && !swap_due,
                           needs_front && !front_grant, commit_swap, used == 0, raster_events};
     fes_sst1_raster raster (
-        .raster_events,
+        .raster_events, .parameters_free,
         .clk, .reset(raster_reset), .sampler_reset, .start(launch), .fill(is_clear), .negative,
         .back(front ^ draw_back), .aux, .rgb, .dither, .subpixel, .constant_rgb(constant_rgb || sense),
         .left(clip || is_clear ? left : 10'd0), .right(clip || is_clear ? right : 10'd640),

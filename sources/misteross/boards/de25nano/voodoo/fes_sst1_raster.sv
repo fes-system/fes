@@ -1,5 +1,6 @@
-// Standalone 640x480 FBI drawing subset. The caller holds all parameters
-// through busy. Memory is an 8 MiB logical window with 256-bit beats.
+// Standalone 640x480 FBI drawing subset. Vertex and plane registers
+// can change in DRAIN. Other draw state is stable through busy.
+// Memory is an 8 MiB logical window with 256-bit beats.
 // Opaque pixels use write strobes. Blending can read a destination beat.
 module fes_sst1_raster (
     input  logic clk, reset, sampler_reset, start, fill, negative, back, aux, rgb,
@@ -18,7 +19,7 @@ module fes_sst1_raster (
     input  logic [2:0] z_function,
     input  fes_sst1_pkg::texture_t tex,
     input  logic invalidate,
-    output logic busy,
+    output logic busy, parameters_free,
     output wire [6:0] raster_events,
     output logic mem_valid, mem_read, gather,
     input wire [255:0] tmu_rdata,
@@ -31,6 +32,7 @@ module fes_sst1_raster (
     typedef enum logic [2:0] {IDLE, MULTIPLY, WAIT_SPAN, SCAN, CLEAR, DRAIN} state_t;
     state_t state;
     assign busy = state != IDLE;
+    assign parameters_free = state == DRAIN;
 
     function automatic logic [9:0] bound(input logic signed [15:0] v,
                                           input logic [9:0] limit, input logic upper);
@@ -458,6 +460,7 @@ module fes_sst1_raster (
         if (state == DRAIN)
             assert (!walking && !lookup_valid && in_flight == 0 && put == cursor && filled == 0);
         if (state == IDLE) assert (put == get);
+        if (parameters_free) assert (!scan && !plane_step && !load_span && !sample_needed);
         if (install) assert (install_addr >= z_base && install_addr < z_base + SURFACE);
     end
     // synthesis translate_on

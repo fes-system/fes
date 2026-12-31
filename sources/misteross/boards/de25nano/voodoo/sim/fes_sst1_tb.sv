@@ -11,7 +11,7 @@ module fes_sst1_tb (
     output logic rom_done, rom_valid,
     output logic [23:0] rom_addr,
     output logic [31:0] rom_data,
-    output logic issued,
+    output logic issued, parameters_free,
     output logic [23:0] issued_addr,
     output logic [31:0] issued_data,
     output logic [6:0] occupancy,
@@ -96,6 +96,7 @@ module fes_sst1_tb (
     assign issued = fifo_only ? (out_valid && sink_ready) : board.card.take;
     assign issued_addr = fifo_only ? addr : board.card.addr;
     assign issued_data = fifo_only ? data : board.card.data;
+    assign parameters_free = board.card.raster.parameters_free;
     assign occupancy = fifo_only ? used : board.card.used;
     assign z_ahead = board.card.raster.z_read && board.card.raster.put != board.card.raster.cursor;
     assign z_early = board.card.raster.leave_z && board.card.raster.filled[board.card.raster.cursor + 5'd1];

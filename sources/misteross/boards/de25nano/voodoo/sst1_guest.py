@@ -92,7 +92,9 @@ def main():
         out.write(records)
         out.write(header)
         out.write(memory)
-    print(f"{count} setup writes, two setup swaps, {args.frames} guest swaps", file=sys.stderr)
+    timer = ("throughput timer, two ticks per guest swap (double game speed at 60 draws/s)"
+             if args.throughput else "real-time timer, 60 ticks per second")
+    print(f"{count} setup writes, two setup swaps, {args.frames} guest swaps, {timer}", file=sys.stderr)
 
 
 if __name__ == "__main__":

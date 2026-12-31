@@ -625,7 +625,7 @@ static void span_test() {
         check(b.ram.pixels == 16*98, "thin triangles lost an edge or a partial beat");
         // Bound setup, covered samples, drain and command overhead
         // independently of the hundreds of clipped pixels per row.
-        if (!stress) check(b.cycles < 16*28*20, "span setup exceeded cycle budget");
+        if (!stress) check(b.cycles < 16*28*14, "span setup exceeded cycle budget");
     }
 }
 
@@ -761,6 +761,29 @@ static void texture_test() {
 }
 
 static void axi_test() {
+    // Hold the final B response. The rasterizer may release only
+    // setup registers. Neither the fence nor the swap can pass it.
+    Stream tail = {{0x110,0x201}, {0x118,16}, {0x11c,1}, {0x124,0},
+                   {0x008,0}, {0x00c,0}, {0x820,0}, {0x09c,0},
+                   {0x120,0}, {0x128,0}};
+    for (bool error : {false,true}) {
+        Bench overlap;
+        overlap.rng = 7 << 8;
+        overlap.ram.bad_b = error;
+        for (int i=0; i<80; ++i) overlap.tick(tail,false,true,true,130);
+        check(overlap.issued == 8 && overlap.early_setup == 4 && !overlap.front() &&
+              overlap.pending() && !overlap.ram.idle(), "parameter drain overlap");
+        overlap.run(tail);
+        if (error) {
+            check(overlap.dut.mem_fault && overlap.issued == 8 && !overlap.front(),
+                  "fence passed bad B response");
+        } else {
+            overlap.require_success(tail);
+            verify_pixels(tail,overlap);
+            check(overlap.front() == 1, "swap blocked after parameter drain");
+        }
+    }
+
     // Fill eight B credits and the data ring before allowing responses.
     Stream clear = {{0x110, 0x201}, {0x118, 640}, {0x11c, 3}, {0x124, 0}, {0x128, 0}};
     Bench b;

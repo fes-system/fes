@@ -81,7 +81,20 @@ module fes_ia32_host #(
                          (bar_data ^ {bar_addr[15:0],8'b0,bar_addr[23:16]});
     wire send_error = stage == TRAP && packet == 0;
     wire push = packet != 0 || send_error || (accepted && !swap);
-    wire [56:0] data = packet > 1 ? {1'b1,23'b0,last,sample[31:0]} :
+    // Keep short draws close to the display. Notify the downstream
+    // queue when the processor used over five eighths of one refresh.
+    // Backpressure on a post cannot by itself trigger more buffering.
+    localparam integer BUDGET = (HZ / 60) * 5 / 8;
+    logic [$clog2(BUDGET+1)-1:0] allowance;
+    logic expensive;
+    always_ff @(posedge cpu_clk) begin
+        if (stage == START || completed) begin
+            allowance <= $bits(allowance)'(BUDGET);
+            expensive <= completed && allowance == 0;
+        end else if (stage == EXECUTE && (!posted || bar_ready) && allowance != 0)
+            allowance <= allowance - 1'b1;
+    end
+    wire [56:0] data = packet > 1 ? {2'b10,expensive,21'b0,last,sample[31:0]} :
                        packet == 1 ? {1'b0,saved} :
                        send_error ? {2'b11,15'b0,fault == 0 ? 8'd10 : fault,
                                      fault == 0 ? header[1] : pc} :

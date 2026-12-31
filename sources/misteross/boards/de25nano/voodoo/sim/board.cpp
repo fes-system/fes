@@ -110,10 +110,10 @@ struct Board {
     bool toggle = false;
     explicit Board(const std::string& path) : frame(path) {}
 
-    // One half-cycle of clk_sys. Preserve the 52.222...:74.25 clock ratio
+    // One half-cycle of clk_sys. Preserve the 62.666...:74.25 clock ratio
     // including coincident edges. Drive bus responses on falling edges.
     void tick() {
-        bool m = (machine_phase += 1880) >= 3600;
+        bool m = (machine_phase += 2256) >= 3600;
         bool p = (pixel_phase += 2673) >= 3600;
         if (m) {
             machine_phase -= 3600;
@@ -424,12 +424,14 @@ static void dma_stream(Board& b, FeedBus& bus, Bytes stream, unsigned first) {
 
 // Author a protected-mode program, independent of the private game input.
 // The HPS command stream contains only the initial clear. The CPU performs
-// split writeback, polls the timer and card, and submits three new frames.
-// Loop over enough NOP writes to wrap and stall the dual-clock FIFO.
+// split writeback and polls the timer and card. Queue enough swaps to
+// exhaust all eight credits, then send another long clear to stall the
+// producer. Every marker must still accompany its own frame.
 static void application(Board& b, FeedBus& bus, const Bytes& clear, const Bytes& triangle) {
     auto& w = b.capture;
     w.commands = clear;
     w.application.resize((32<<20)+128);
+    w.ring.resize(2<<20);
     auto put = [&](unsigned pos, uint32_t v) {
         for (int i=0; i<4; ++i) w.application.at(pos+i) = uint8_t(v >> (8*i));
     };
@@ -441,6 +443,10 @@ static void application(Board& b, FeedBus& bus, const Bytes& clear, const Bytes&
         byte(0x3d); imm(value); // cmp eax, imm
         byte(0x74); byte(2); byte(0x0f); byte(0x0b); // je over ud2
     };
+    // A compute-heavy first frame opens the spill path. Keep the
+    // later loops short enough for the eight-frame window to expire.
+    byte(0xb9); imm(700000);             // mov ecx,700000
+    byte(0x49); byte(0x75); byte(0xfd); // dec ecx / jnz
     // Read ahead to the last byte of guest memory. The two
     // test values occupy separate 32-byte lines in the same HPS burst.
     put(128+(32<<20)-36,0xdeadbeef);
@@ -457,12 +463,13 @@ static void application(Board& b, FeedBus& bus, const Bytes& clear, const Bytes&
     byte(0xa1); imm(0x80040); expect(0x40000000);
     byte(0xa1); imm(0xd0000000); // BAR status
     struct Sample {uint32_t a=0, b=0, count=0, pc=0;};
-    Sample reference[4];
-    for (unsigned frame=1; frame<=3; ++frame) {
+    constexpr unsigned draws=11;
+    Sample reference[draws+1];
+    for (unsigned frame=1; frame<=draws; ++frame) {
         byte(0xa1); imm(0x30004); expect(100+2*frame);
         auto& ref = reference[frame];
         ref.count = reference[frame-1].count;
-        const Bytes& commands = frame==2 ? clear : triangle;
+        const Bytes& commands = frame%2==0 ? clear : triangle;
         for (unsigned off=0; off<commands.size();) {
             uint32_t addr = le32(&commands[off]), data = le32(&commands[off+4]);
             unsigned repeat = 1;
@@ -488,11 +495,11 @@ static void application(Board& b, FeedBus& bus, const Bytes& clear, const Bytes&
     byte(0x0f); byte(0x0b); // must stop on the last swap
     put(0,0x32335846); put(4,entry); put(8,0x202); put(12,0x30);
     put(32,0x180000); put(48,0x037f); put(52,entry); put(56,cursor-128);
-    put(60,0x30004); put(64,100); put(68,3); put(72,1);
+    put(60,0x30004); put(64,100); put(68,draws); put(72,1);
     unsigned setup = clear.size()/8;
     check((bus.get(16)&0xa00)==0xa00 && bus.write(20,0x80000000u|setup), "guest unavailable");
     unsigned frame=0;
-    for (unsigned poll=0; poll<2100 && frame<4; ++poll) {
+    for (unsigned poll=0; poll<5000 && frame<draws+1; ++poll) {
         b.step(10000);
         unsigned state=bus.get(16);
         if (state&0x8000)
@@ -507,17 +514,17 @@ static void application(Board& b, FeedBus& bus, const Bytes& clear, const Bytes&
         check(c[21]==setup+ref.count && c[22]==seq && c[23]==seq-1 &&
               c[31]==ref.count && c[32]==ref.a && c[33]==ref.b && c[34]==ref.pc &&
               !bus.get(12) && bus.get(4)==seq, "guest snapshot mismatch");
-        if (frame==4) check(c[24]>c[25] && c[25]>30000 && c[26]>100 && c[27]>10 &&
+        if (frame==draws+1) check(c[24]>c[25] && c[25]>30000 && c[26]>100 && c[27]>10 &&
                             c[29]>100 && c[30]>0, "guest execution counters");
     }
-    unsigned n=setup+reference[3].count;
-    check(frame==4 && (bus.get(16)&0x4010)==0x4000 && bus.get(20)==n && bus.get(24)==n &&
-          w.guestReads>10 && w.guestWrites>=2, "guest memory or final drain");
-    b.until([&]{return b.display.frames>=5 && w.frames>=5;}, "missing guest frames");
+    unsigned n=setup+reference[draws].count;
+    check(frame==draws+1 && (bus.get(16)&0x4010)==0x4000 && bus.get(20)==n && bus.get(24)==n &&
+          w.guestReads>10 && w.guestWrites>=2 && w.spills>0 && w.refills==w.spills, "guest memory or final drain");
+    b.until([&]{return b.display.frames>=draws+2 && w.frames>=draws+2;}, "missing guest frames");
     check(!b.display.amber && !b.display.red, "guest display failed");
     b.command(2,0,0);
     b.until([&]{return b.access(Port::Window,8)==7;}, "guest did not release its window",1000);
-    std::cout << "PASS IA-32 application " << reference[3].count << " writes, three swaps, "
+    std::cout << "PASS IA-32 application " << reference[draws].count << " writes, " << w.spills << " spill blocks, " << draws << " swaps, "
               << w.guestReads << " reads, " << w.guestWrites << " writebacks\n";
 }
 

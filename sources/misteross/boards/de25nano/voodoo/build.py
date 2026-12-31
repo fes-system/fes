@@ -12,7 +12,7 @@ IA32 = (tuple(COMMON + "rtl/i386/fes_x87_" + unit + ".sv"
         + tuple(BOARD + "voodoo/ia32/fes_ia32" + unit + ".sv"
                 for unit in ("_pkg", "_decode", "_fetch", "_cache", "_alu", "_divide",
                              "_fdiv53", "_real53", "_float", "_cd", "",
-                             "_fifo", "_link", "_host")))
+                             "_fifo", "_link", "_host", "_ring")))
 NAME = "Voodoo Graphics replay"
 DIRECTORY = "voodoo"
 CORE_ID = "fes.voodoo"
@@ -43,7 +43,17 @@ def load(path, name):
 machine = load("machine/board.py", "voodoo_machine")
 memory = load("mister_shell/fpga_ddr.py", "voodoo_emif")
 board = memory.Board(machine, load("ramtest/build.py", "voodoo_ramtest"))
-FPGA_DDR_HZ = machine.MACHINE_HZ
+# Keep the FPGA memory controller and its calibration port synchronous
+# with the renderer. The HDMI clock and both SDRAM phases are independent.
+MACHINE_HZ = 62666667
+FPGA_DDR_HZ = MACHINE_HZ
+PLL_IP = BOARD + "voodoo/machine_pll.ip"
+PLL_PARAMETERS = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "62.666667",
+                  "gui_output_clock_frequency1": "12.287582"}
+SDRAM_CLOCKS = ()
+PLL_COMMENT = """// One PLL on CLOCK1_50. The 188/3 MHz machine clock and the
+// 12.287582 MHz audio master clock share a 51:10 frequency ratio.
+"""
 
 CARD = ("fes_sst1_pkg.sv", "fes_sst1_fifo.sv", "fes_sst1_plane.sv", "fes_sst1_spans.sv", "fes_sst1_slice.sv", "fes_sst1_p8.sv", "fes_sst1_texture.sv",
         "fes_sst1_raster.sv", "fes_sst1.sv", "fes_sst1_de25.sv", "fes_sst1_sequencer.sv",
@@ -110,7 +120,7 @@ def memory_port(source, ports):
 
 def generate_ip(project, quartus):
     board.generate_system(project, quartus)
-    # Direct LPDDR4 B reference, independent of the 52.22 MHz machine PLL.
+    # Direct LPDDR4 B reference, independent of the 62.67 MHz machine PLL.
     # 3 GHz VCO. SDRAM divide by 30, application CPU divide by 24.
     params = dict(gui_reference_clock_frequency="166.666667", gui_use_coreclk="true",
                   gui_pll_mode="Integer-N PLL", gui_operation_mode="direct", gui_number_of_clocks="3",
@@ -131,7 +141,9 @@ def record_parameters(root):
     return {"signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1",
             "window_purpose": "raw-video-sst1-dma-and-ia32",
             "application_hz": 125000000, "guest_memory_offset": 0x06000000,
-            "guest_memory_bytes": 32 << 20, "posting_fifo_words": 8192,
+            "guest_memory_bytes": 32 << 20, "posting_fifo_words": 1024,
+            "posting_ring_offset": 0x08000000, "posting_ring_bytes": 2 << 20,
+            "posting_ring_swaps": 8,
             "command_offset": 0x04000000, "command_bytes": 64 << 20, "command_burst_beats": 32,
             "render_memory": "fpga-lpddr4-b",
             "texture_memory": "board-sdram", "tmu_hz": 100000000, "tmu_cas": 3,

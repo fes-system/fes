@@ -91,6 +91,10 @@ func reportGuest(in io.Reader, out io.Writer, reference io.Reader, start int) er
 	var markers [][3]uint32
 	var total, cpu, instructions uint64
 	intervals := make(map[uint32]int)
+	const cpuPerMS = 125000
+	var posted, presented uint64
+	var sumDelay, peakDelay float64
+	var peakFrame int
 	var peakCPU uint32
 	var setup int
 	for i := 0; i < n; i++ {
@@ -117,7 +121,18 @@ func reportGuest(in io.Reader, out io.Writer, reference io.Reader, start int) er
 			return err
 		}
 		markers = append(markers, [3]uint32{frame["posts"], cur[32], cur[33]})
+		// Both markers count from the last setup swap. Include the
+		// untimed draw in the position, but exclude it from statistics.
+		// The CPU starts after the setup swap, so this estimate also
+		// includes launch delay and any drift between the two clocks.
+		posted += uint64(frame["cpu_cycles"])
+		presented += uint64(frame["cycles"])
 		if cur[23] > 1 {
+			delay := float64(presented*machineDiv)/machineKHz - float64(posted)/cpuPerMS
+			sumDelay += delay
+			if len(frames) == 0 || delay > peakDelay {
+				peakFrame, peakDelay = len(frames)+1, delay
+			}
 			// Sum the modular differences. The CPU clock wraps in 34.36 s.
 			total += uint64(frame["cycles"])
 			intervals[frame["cycles"]]++
@@ -131,7 +146,7 @@ func reportGuest(in io.Reader, out io.Writer, reference io.Reader, start int) er
 	if len(frames) == 0 || string(raw) != strconv.FormatUint(uint64(cur[21]), 10)+"\n" {
 		return fmt.Errorf("missing timed frames or wrong receipt")
 	}
-	const cpuPerMS = 125000
+
 	if reference != nil {
 		if err := checkReference(reference, start, markers); err != nil {
 			return err
@@ -139,9 +154,12 @@ func reportGuest(in io.Reader, out io.Writer, reference io.Reader, start int) er
 	}
 	return json.NewEncoder(out).Encode(map[string]any{
 		"reference_checked": reference != nil,
-		"setup_swaps":       setup, "steady_frames": len(frames), "steady_writes": cur[31] - markers[0][0],
+		"post_to_swap_estimate": map[string]any{
+			"mean_ms": sumDelay / float64(len(frames)), "peak_ms": peakDelay, "peak_frame": peakFrame,
+		},
+		"setup_swaps": setup, "steady_frames": len(frames), "steady_writes": cur[31] - markers[0][0],
 		"steady_instructions": instructions, "interval_cycles": intervals,
-		"fps": float64(len(frames)) * 470e6 / (float64(total) * 9), "dma_work": dmaWork(frames),
+		"fps": float64(len(frames)) * (machineKHz * 1000) / (float64(total) * machineDiv), "dma_work": dmaWork(frames),
 		"cpu_mean_ms": float64(cpu) / (float64(len(frames)) * cpuPerMS), "cpu_peak_ms": float64(peakCPU) / cpuPerMS,
 		"cpu_without_post_wait": summarizeWork(frames, "cpu_cycles", "post_wait", cpuPerMS, 1),
 		"samples":               frames, "guest_markers": markers,

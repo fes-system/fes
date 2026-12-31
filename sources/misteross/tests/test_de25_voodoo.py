@@ -224,10 +224,21 @@ class ReplayFitTests(unittest.TestCase):
             self.assertEqual(signoff_bases.SOURCES[key],
                              hashlib.sha256((common.ROOT / key).read_bytes()).hexdigest())
         for name in ("fes_ia32.sv", "fes_ia32_fetch.sv", "fes_ia32_host.sv",
-                     "fes_ia32_float.sv", "fes_ia32_real53.sv"):
+                     "fes_ia32_float.sv", "fes_ia32_real53.sv", "fes_ia32_fifo.sv"):
             key = "boards/de25nano/voodoo/ia32/" + name
             self.assertEqual(signoff_bases.SOURCES[key],
                              hashlib.sha256((build.HERE / "ia32" / name).read_bytes()).hexdigest())
+
+    def test_posting_queue_and_clock_crossing(self):
+        key = "boards/de25nano/voodoo/fes_de25_voodoo.sv"
+        self.assertEqual(signoff_bases.SOURCES[key],
+                         hashlib.sha256((build.HERE / "fes_de25_voodoo.sv").read_bytes()).hexdigest())
+        self.assertIn("fes_ia32_ring.sv", {Path(path).name for path in build.IA32})
+        fifo = (build.HERE / "ia32/fes_ia32_fifo.sv").read_text()
+        self.assertIn("localparam integer BITS = 10;", fifo)
+        sdc = (build.HERE / "voodoo-clocks.sdc").read_text()
+        for collection in ("launches", "captures", "heads"):
+            self.assertIn("[get_collection_size $" + collection + "] != 11", sdc)
 
     def test_machine_record_and_optional_media_contract(self):
         tools = {name: "fixture" for name in producer.MACHINE.tool_set(build)}
@@ -240,8 +251,15 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(params["application_hz"], 125000000)
         self.assertEqual(params["guest_memory_offset"], 96 << 20)
         self.assertEqual(params["guest_memory_bytes"], 32 << 20)
+        self.assertEqual(params["posting_fifo_words"], 1024)
+        self.assertEqual(params["posting_ring_offset"], params["guest_memory_offset"] + params["guest_memory_bytes"])
+        self.assertEqual(params["posting_ring_bytes"], 2 << 20)
+        self.assertEqual(params["posting_ring_swaps"], 8)
         self.assertEqual(params["f2sdram_data_width"], 128)
-        self.assertEqual(params["machine_clock_hz"], 52222222)
+        self.assertEqual(params["machine_clock_hz"], 62666667)
+        self.assertEqual(params["machine_clock_hz"], build.FPGA_DDR_HZ)
+        self.assertEqual(build.board.clocks(build)[:2], (62666667, build.PLL_IP))
+        self.assertEqual(build.PLL_IP, build.BOARD+"voodoo/machine_pll.ip")
         self.assertEqual(params["pixel_clock_hz"], 74250000)
         payload = self.root / "core.rbf"
         payload.write_bytes(b"test only")

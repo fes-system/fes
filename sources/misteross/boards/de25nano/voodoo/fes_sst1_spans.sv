@@ -11,7 +11,7 @@ module fes_sst1_spans (
 );
     typedef enum logic [1:0] {IDLE, SETUP, SOLVE, READY} phase_t;
     phase_t phase;
-    logic [3:0] remaining;
+    logic [2:0] remaining;
     assign valid = phase == READY;
     wire next = valid && take && row + 1'b1 < y1;
     always_ff @(posedge clk) begin
@@ -21,7 +21,7 @@ module fes_sst1_spans (
             phase <= SETUP;
         end else case (phase)
             SETUP: begin
-                remaining <= 10;
+                remaining <= 5;
                 phase <= SOLVE;
             end
             SOLVE: begin
@@ -30,7 +30,7 @@ module fes_sst1_spans (
             end
             READY: if (take) begin
                 row <= row + 1'b1;
-                remaining <= 10;
+                remaining <= 5;
                 phase <= next ? SOLVE : IDLE;
             end
             default: phase <= IDLE;
@@ -51,12 +51,18 @@ module fes_sst1_spans (
         wire signed [34:0] distance = next ? origin + (35'(dy) <<< 4) : px + py;
         // Increasing edges include a tie, decreasing edges exclude it.
         // Both limits are ceil(numerator / (16*abs(dx))). Subtract
-        // shifted divisors from MSB to LSB, saturating outside 0..1023.
+        // two bits at a time, saturating outside 0..1023. Start with
+        // a weight of 256 pixel steps, then 64, 16, 4 and 1.
         wire [15:0] magnitude = dx < 0 ? 16'(-dx) : dx[15:0];
         wire signed [34:0] numerator = dx > 0 ? -distance : distance;
-        logic [29:0] divisor;
+        logic [27:0] divisor;
+        logic [29:0] triple;
         logic [9:0] limit;
-        wire signed [34:0] difference = residual - $signed({5'b0,divisor});
+        wire [17:0] thrice = {2'd0,magnitude} + {1'd0,magnitude,1'd0};
+        wire signed [34:0] one   = residual - $signed({7'b0,divisor});
+        wire signed [34:0] two   = residual - $signed({6'b0,divisor,1'b0});
+        wire signed [34:0] three = residual - $signed({5'b0,triple});
+        wire [1:0] digit = !three[34] ? 2'd3 : !two[34] ? 2'd2 : {1'b0,!one[34]};
         always_ff @(posedge clk) begin
             if (start) begin
                 px <= ox * dx;
@@ -65,12 +71,16 @@ module fes_sst1_spans (
             if (phase == SETUP || next) begin
                 origin <= distance;
                 residual <= numerator + $signed({15'b0,magnitude,4'd0}) - 1'b1;
-                divisor <= {1'b0,magnitude,13'b0};
+                divisor <= {magnitude,12'b0};
+                triple <= {thrice,12'b0};
                 limit <= 0;
             end else if (phase == SOLVE) begin
-                divisor <= divisor >> 1;
-                limit <= {limit[8:0],!difference[34]};
-                if (!difference[34]) residual <= difference;
+                divisor <= divisor >> 2;
+                triple <= triple >> 2;
+                limit <= {limit[7:0],digit};
+                if (!three[34]) residual <= three;
+                else if (!two[34]) residual <= two;
+                else if (!one[34]) residual <= one;
             end
         end
         wire outside_row = dx == 0 && (origin < 0 || (origin == 0 && dy <= 0));

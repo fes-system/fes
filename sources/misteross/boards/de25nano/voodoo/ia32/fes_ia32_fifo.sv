@@ -10,7 +10,7 @@ module fes_ia32_fifo (
     output logic valid,
     output logic [56:0] word
 );
-    localparam integer BITS = 13;
+    localparam integer BITS = 10;
     (* ramstyle = "M20K, no_rw_check" *) logic [56:0] ram [1<<BITS];
     logic [BITS:0] wr, rd;
     (* preserve, dont_merge *) logic [BITS:0] wgray, rgray;

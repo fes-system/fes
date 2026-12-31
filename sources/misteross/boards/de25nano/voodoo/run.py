@@ -163,6 +163,20 @@ def compile_sim(cmd, log):
         raise ValueError(f"Verilator failed, see {log}")
 
 
+def span_sim(verilator, out):
+    dest = out / "spans"
+    if not dest.exists():
+        dest.mkdir()
+        (dest / "OWNER").write_text("owner: FES / DE25 Voodoo simulation / run.py\n"
+                                    "purpose: clipped triangle edges and row handshakes\n"
+                                    "when: simulation results no longer needed\n")
+    cmd = [verilator, "-Wall", "--assert", "--cc", "--exe", "--build", "-j", "2",
+           "--Mdir", str(dest), "--top-module", "fes_sst1_spans", "-CFLAGS", "-std=c++17 -O2",
+           HERE / "fes_sst1_spans.sv", HERE / "sim/spans.cpp"]
+    compile_sim(cmd, dest / "build.log")
+    subprocess.run([dest / "Vfes_sst1_spans"], check=True, timeout=60)
+
+
 def cpu_sim(verilator, out):
     dest = out / "ia32"
     if not dest.exists():
@@ -172,7 +186,8 @@ def cpu_sim(verilator, out):
                                     "when: simulation results no longer needed\n")
     cmd = [verilator, "-Wall", "-Wno-UNUSEDSIGNAL", "--assert", "--cc", "--exe",
            "--build", "-j", "2", "--Mdir", str(dest), "--top-module", "fes_sst1_dma",
-           "-CFLAGS", "-std=c++17 -O2", HERE / "fes_sst1_dma.sv", HERE / "sim/guest_memory.cpp"]
+           "-CFLAGS", "-std=c++17 -O2", HERE / "ia32/fes_ia32_ring.sv",
+           HERE / "fes_sst1_dma.sv", HERE / "sim/guest_memory.cpp"]
     compile_sim(cmd, dest / "guest-memory-build.log")
     subprocess.run([dest / "Vfes_sst1_dma"], check=True, timeout=60)
     obj = dest / "guest.o"
@@ -249,6 +264,7 @@ def main():
         cpu_sim(args.verilator, out)
         if args.cpu_only:
             return
+        span_sim(args.verilator, out)
     cmd = [args.verilator, "-Wall", "--assert", "--cc", "--exe", "--build", "-j", "2",
            "--Mdir", str(out), "--top-module", TOP, "-CFLAGS", "-std=c++17 -O2",
            *[HERE / name for name in RTL + PLAYER], HERE / "sim" / (TOP + ".sv"),

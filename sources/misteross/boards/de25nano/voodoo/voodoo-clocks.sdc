@@ -1,4 +1,4 @@
-# Standard DE25 machine and audio PLL, HDMI pixel clock and LPDDR4 B.
+# The machine PLL supplies the 188/3 MHz renderer and the audio clock.
 # The direct reference PLL supplies the 100 MHz TMU and 125 MHz CPU.
 set fes_de25_min_scanout_base {soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory}
 source [file join [file dirname [info script]] clocks.sdc]
@@ -80,8 +80,8 @@ foreach {source sink} {{wgray[*]} {wr_meta[*]} {rgray[*]} {rd_meta[*]}} {
     set launches [get_registers "$base|guest|fifo|$source"]
     set captures [get_registers "$base|guest|fifo|$sink"]
     set heads [get_pins -compatibility_mode -nocase "$base|guest|fifo|$sink|d"]
-    if {[get_collection_size $launches] != 14 || [get_collection_size $captures] != 14 ||
-        [get_collection_size $heads] != 14} {
+    if {[get_collection_size $launches] != 11 || [get_collection_size $captures] != 11 ||
+        [get_collection_size $heads] != 11} {
         error "DE25 SST-1 posted-write FIFO pointer endpoints changed for $source"
     }
     set_false_path -from $launches -to $heads

@@ -14,10 +14,47 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/computer/sst1"
 )
 
+func TestGuestPostingDelay(t *testing.T) {
+	// Start close to the card-counter wrap. Presentation takes 30 ms
+	// per draw while CPU posts take 10 ms, 20 ms, then 40 ms.
+	// Timed swaps are therefore 30 ms and 20 ms behind their posts.
+	cur := guestBank{0: 0xffffff00, 1: 0xffffff00, 21: 1, 22: 1}
+	rows := []guestBank{cur}
+	for _, cpuMS := range []uint32{10, 20, 40} {
+		cur[0] += 30 * machineKHz / machineDiv
+		cur[1] = cur[0]
+		cur[21]++
+		cur[22]++
+		cur[23]++
+		cur[24] += 125000 * cpuMS
+		cur[25]++
+		cur[31]++
+		rows = append(rows, cur)
+	}
+	var in, out bytes.Buffer
+	if err := binary.Write(&in, binary.LittleEndian, rows); err != nil {
+		t.Fatal(err)
+	}
+	in.WriteString("4\n")
+	if err := reportGuest(&in, &out, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Delay map[string]float64 `json:"post_to_swap_estimate"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	d := report.Delay
+	if d["mean_ms"] != 25 || d["peak_ms"] != 30 || d["peak_frame"] != 1 {
+		t.Fatal(d)
+	}
+}
+
 func TestGuestReceipt(t *testing.T) {
 	setup := guestBank{21: 73, 22: 1}
 	warm := guestBank{0: 800, 1: 800, 21: 85, 22: 2, 23: 1, 24: 0xfffffff0, 25: 3, 31: 12, 32: 7, 33: 10}
-	end := guestBank{0: 871170, 1: 800800, 3: 70370, 21: 120, 22: 3, 23: 2, 24: 1875000 - 16, 25: 13, 31: 47, 32: 5, 33: 20}
+	end := guestBank{0: 1045244, 1: 800800, 3: 244444, 21: 120, 22: 3, 23: 2, 24: 1875000 - 16, 25: 13, 31: 47, 32: 5, 33: 20}
 	warm[30], end[30] = 0xffffffe0, 125000-32
 	wire := func(last guestBank) []byte {
 		var b bytes.Buffer
@@ -37,7 +74,7 @@ func TestGuestReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got["steady_writes"] != float64(35) || got["steady_frames"] != float64(1) ||
-		got["steady_instructions"] != float64(10) || got["interval_cycles"].(map[string]any)["870370"] != float64(1) ||
+		got["steady_instructions"] != float64(10) || got["interval_cycles"].(map[string]any)["1044444"] != float64(1) ||
 		got["cpu_without_post_wait"].(map[string]any)["peak_ms"] != 14.0 ||
 		got["cpu_peak_ms"] != 15.0 || math.Abs(got["fps"].(float64)-60) > 0.0001 ||
 		got["dma_work"].(map[string]any)["peak_cycles"] != float64(800000) ||
@@ -118,13 +155,13 @@ func TestDelta(t *testing.T) {
 }
 
 func TestDMAWork(t *testing.T) {
-	// At 470/9 MHz the 16 ms boundary lies between 835555 and 835556.
+	// At 188/3 MHz the 16 ms boundary lies between 1002666 and 1002667.
 	got := dmaWork([]map[string]uint32{
-		{"cycles": 870371, "retrace": 34816},
-		{"cycles": 870370, "retrace": 34814, "empty": 1},
-		{"cycles": 870371, "retrace": 34815},
+		{"cycles": 1044445, "retrace": 41779},
+		{"cycles": 1044444, "retrace": 41777, "empty": 1},
+		{"cycles": 1044445, "retrace": 41778},
 	})
-	if got.PeakFrame != 2 || got.PeakCycles != 835556 || got.AtLeast16MS != 2 ||
+	if got.PeakFrame != 2 || got.PeakCycles != 1002667 || got.AtLeast16MS != 2 ||
 		got.PeakMS <= 16 || got.PeakMS >= 16.00001 {
 		t.Fatal(got)
 	}

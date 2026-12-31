@@ -14,7 +14,7 @@ inline std::string hexword(uint32_t value) {
 struct Bench {
     Vfes_sst1_tb dut;
     Axi ram;
-    size_t accepted = 0, issued = 0;
+    size_t accepted = 0, issued = 0, early_setup = 0;
     unsigned cycles = 0, triangles = 0, fills = 0, uploads = 0;
     std::function<void()> before_swap;
     unsigned swaps = 0, last_check = 0;
@@ -48,7 +48,7 @@ struct Bench {
               dut.status == 0x0ffff07f, "bad reset state");
         dut.reset = 0;
         cycles = 0;
-        accepted = issued = 0;
+        accepted = issued = early_setup = 0;
         offering = false;
     }
 
@@ -85,9 +85,16 @@ struct Bench {
                 dut.issued_data != stream[issued].data)
                 throw std::runtime_error("out of order or corrupt write " + std::to_string(issued));
             if (!dut.fifo_only) {
-                if (dut.issued_addr >> 21 == 4) ++uploads;
-                else if (!ram.idle() || dut.mem_valid) throw std::runtime_error("issued before memory drain");
                 uint32_t a = dut.issued_addr, chips = (a >> 10) & 15;
+                if (a >> 21 == 4) ++uploads;
+                else if (!ram.idle() || dut.mem_valid) {
+                    const unsigned reg = a & 1023;
+                    check(dut.parameters_free && dut.memory_ready && !dut.mem_fault &&
+                          a < 0x400000 && !(a & 3) &&
+                          ((reg >= 8 && reg < 0x80) || (reg >= 0x88 && reg < 0x100)),
+                          "issued before memory drain");
+                    ++early_setup;
+                }
                 if (a < 0x400000 && (!chips || (chips & 1))) {
                     triangles += (a & 1023) == 0x80 || (a & 1023) == 0x100;
                     fills += (a & 1023) == 0x124;

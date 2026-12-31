@@ -200,6 +200,10 @@ struct Window {
     Bytes commands;
     static constexpr unsigned guest = grant + 0x6000000;
     Bytes application;
+    static constexpr unsigned queue = guest+(32<<20);
+    Bytes ring;
+    unsigned spills = 0, refills = 0, ringLeft = 0;
+    bool ringRead = false;
     unsigned guestReads = 0, guestWrites = 0, position = 0, eviction = 0;
     bool guestRead = false;
     unsigned beats = 0, pending = 0, due = 0, offers = 0;
@@ -216,7 +220,8 @@ struct Window {
             for (unsigned i=0; i<4; ++i) {
                 unsigned pos = beats*16 + i*4;
                 // Padding after an odd final record must never enter the FIFO.
-                d.win_readdata[i] = guestRead ? le32(&application.at(position+i*4)) :
+                d.win_readdata[i] = ringRead ? le32(&ring.at(position+i*4)) :
+                                    guestRead ? le32(&application.at(position+i*4)) :
                                     pos < commands.size() ? le32(&commands[pos]) : ~0u;
             }
         }
@@ -227,10 +232,14 @@ struct Window {
         check(!blocked || d.win_read, "lost stalled read");
         blocked = d.win_read && d.win_waitrequest;
         if (d.win_read) {
-            check(!left && !eviction && !d.win_write && !pending, "interleaved window burst");
+            check(!left && !eviction && !ringLeft && !d.win_write && !pending, "interleaved window burst");
             unsigned total = (commands.size()+15)/16;
-            bool cpu = !application.empty() && d.win_address >= guest-128;
-            if (cpu) {
+            bool refill = !ring.empty() && d.win_address >= queue;
+            bool cpu = !refill && !application.empty() && d.win_address >= guest-128;
+            if (refill) {
+                check(refills<spills && d.win_byteenable==65535 && d.win_burstcount==32 &&
+                      d.win_address==queue+512*(refills%4096), "out-of-range queue read");
+            } else if (cpu) {
                 unsigned page = (4096u - (d.win_address & 4095)) / 32;
                 unsigned lines = d.win_address < guest ? 1 : std::min(4u,page);
                 check(beats == total && d.win_byteenable == 65535 &&
@@ -242,8 +251,12 @@ struct Window {
                       d.win_burstcount == std::min(32u, total-beats), "out-of-range DMA");
             }
             if (!blocked) {
+                ringRead = refill;
                 guestRead = cpu;
-                if (cpu) {
+                if (refill) {
+                    position=d.win_address-queue;
+                    ++refills;
+                } else if (cpu) {
                     position = d.win_address - (guest-128);
                     ++guestReads;
                 }
@@ -255,10 +268,24 @@ struct Window {
         overlap |= d.win_write && pending;
         if (d.win_readdatavalid) {
             --pending;
-            if (guestRead) position += 16;
+            if (guestRead || ringRead) position += 16;
             else ++beats;
         }
         if (!d.win_write || d.win_waitrequest) return;
+        if (d.win_address >= queue || ringLeft) {
+            check(!left && !pending && !eviction && !ring.empty() && spills-refills<4096 &&
+                  d.win_byteenable==65535 && d.win_burstcount==32 &&
+                  d.win_address==queue+512*(spills%4096), "out-of-range queue write");
+            if (!ringLeft) ringLeft=32;
+            unsigned dest=d.win_address-queue+16*(32-ringLeft);
+            for (unsigned i=0; i<16; ++i)
+                ring.at(dest+i) = d.win_writedata[i/4] >> (8*(i%4));
+            if (!--ringLeft) {
+                ++spills;
+                replies.push_back(cycle + 21);
+            }
+            return;
+        }
         if (d.win_address >= guest || eviction) {
             check(!left && !pending && d.win_byteenable == 65535 && !(d.win_address&31) &&
                   d.win_address >= guest && d.win_address < guest+(32<<20) &&

@@ -2,8 +2,8 @@
 // The command store occupies bytes [64 MiB,128 MiB) of the granted 256 MiB
 // HPS window. In application mode the setup stream ends before a fixed
 // 128-byte header at 96 MiB - 128, followed by 32 MiB of guest RAM.
-// The CPU owns the port only after the setup reader has finished. No
-// guest address can escape this store or address a capture surface.
+// After setup only the posting FIFO can reach [128 MiB,130 MiB).
+// Guest addresses remain confined to the command store.
 module fes_sst1_dma (
     input  wire clk, reset, grant_valid,
     input  wire [31:0] grant_base,
@@ -18,6 +18,12 @@ module fes_sst1_dma (
     input wire [255:0] cpu_payload,
     output wire cpu_ack,
     output wire [255:0] cpu_reply,
+
+    input wire app_run, posted_valid,
+    input wire [56:0] posted_word,
+    output wire posted_ready, app_valid,
+    output wire [56:0] app_word,
+    input wire app_ready,
 
     // The existing guarded capture writer has priority between bursts.
     input  wire [31:0] capture_address,
@@ -37,7 +43,8 @@ module fes_sst1_dma (
     input  wire [1:0] win_response
 );
     typedef enum logic [3:0] {IDLE, SEEK, OFFER, RECEIVE, SEND, PRIME, CPU_HIT, CPU_OFFER, CPU_READ,
-                              CPU_WRITE, CPU_RESPONSE} state_t;
+                              CPU_WRITE, CPU_RESPONSE, RING_OFFER, RING_READ, RING_WRITE,
+                              RING_RESPONSE} state_t;
     state_t state;
     logic [7:0] write_left;
     logic [23:0] remaining;
@@ -59,29 +66,43 @@ module fes_sst1_dma (
     logic [2:0] lines_left;
     logic demand, keep;
 
+    wire ring_read = state == RING_OFFER;
+    wire ring_write = state == RING_WRITE;
+    wire ring_want_read, ring_want_write;
+    wire [11:0] ring_block;
+    logic [4:0] ring_beat;
+    wire [113:0] ring_payload;
+    wire ring_sent = ring_write && !win_waitrequest && &ring_beat;
+    wire ring_reply = win_writeresponsevalid && older == 0 &&
+                      (state == RING_RESPONSE || ring_sent);
+    wire ring_data = win_readdatavalid &&
+                     (state == RING_READ || (ring_read && !win_waitrequest));
+
     // Never preempt a stalled writer, or a gap inside a write burst.
     // Once offered, a read must survive waitrequest even across hold.
     wire cpu_write = state == CPU_WRITE;
-    assign win_read = state == OFFER || state == CPU_OFFER;
-    wire owned = win_read || cpu_write;
-    assign win_write = cpu_write || (capture_write && !win_read);
+    assign win_read = state == OFFER || state == CPU_OFFER || ring_read;
+    wire owned = win_read || cpu_write || ring_write;
+    assign win_write = cpu_write || ring_write || (capture_write && !win_read);
     assign capture_waitrequest = win_waitrequest || owned;
     assign win_address = owned ? address : capture_address;
-    assign win_burstcount = state == OFFER ? {2'd0,beats} :
+    assign win_burstcount = ring_read || ring_write ? 8'd32 :
+                            state == OFFER ? {2'd0,beats} :
                             state == CPU_OFFER ? {4'd0,lines_left,1'b0} :
                             cpu_write ? 8'd2 : capture_burstcount;
     assign win_byteenable = owned ? 16'hffff : capture_byteenable;
-    assign win_writedata = cpu_write ? (second ? cpu_payload[255:128] : cpu_payload[127:0]) :
+    assign win_writedata = ring_write ? {14'b0,ring_payload} :
+                           cpu_write ? (second ? cpu_payload[255:128] : cpu_payload[127:0]) :
                                       capture_writedata;
-    // At most one CPU eviction can be in flight, in addition to the 12
-    // capture writes. Return responses in acceptance order. Capture can
-    // submit further bursts immediately after the second eviction beat.
+    // At most one eviction or queue burst in addition to the 12
+    // capture writes. Route responses in order, even when capture
+    // resumes immediately after the last beat.
     wire capture_beat = capture_write && !capture_waitrequest;
     wire [7:0] left = write_left == 0 ? capture_burstcount : write_left;
     wire evicted = cpu_write && second && !win_waitrequest;
     wire write_reply = win_writeresponsevalid && older == 0 &&
                        (state == CPU_RESPONSE || evicted);
-    assign capture_response = win_writeresponsevalid && !write_reply;
+    assign capture_response = win_writeresponsevalid && !write_reply && !ring_reply;
     always_ff @(posedge clk) begin
         if (reset) begin
             write_left <= 0;
@@ -100,6 +121,19 @@ module fes_sst1_dma (
     wire [19:0] page = grant_base[31:12] + {6'd1,block_index[16:3]};
     wire unused_base = ^grant_base[11:0];
     wire live = grant_valid && enable;
+    // Separate page addition keeps the whole 512-byte block within
+    // the grant, including when its base is only 4 KiB aligned.
+    wire [19:0] ring_page = grant_base[31:12] + {11'd64,ring_block[11:3]};
+    wire ring_start = app_run && live && !start && !reset && !cpu_request &&
+                      !capture_write && write_left == 0 && (ring_want_read || ring_want_write);
+    fes_ia32_ring ring (
+        .clk,.reset,.run(app_run && live && !fault),
+        .in_valid(posted_valid),.in_word(posted_word),.in_ready(posted_ready),
+        .out_valid(app_valid),.out_word(app_word),.out_ready(app_ready),
+        .want_read(ring_want_read),.want_write(ring_want_write),.block(ring_block),
+        .beat(ring_beat),.writing(ring_write),.written(ring_reply),
+        .received(ring_data),.payload(ring_payload),.reply(win_readdata[113:0])
+    );
     wire accept = state == OFFER && !win_waitrequest;
     wire returning = win_readdatavalid && (state == RECEIVE || accept);
     wire receiving = win_readdatavalid &&
@@ -117,7 +151,7 @@ module fes_sst1_dma (
     wire cached = state == CPU_HIT && cpu_request && live && !start && !reset;
     assign cpu_ack = cached || write_reply || (receiving && demand && second);
     assign idle = state == IDLE;
-    assign fault = ((returning || receiving || write_reply) && win_response != 0) ||
+    assign fault = ((returning || receiving || write_reply || ring_reply || ring_data) && win_response != 0) ||
                    (!idle && !grant_valid) || (cpu_request && live && bad_line);
     assign valid = state == SEND && live;
     wire save = receiving && keep && live && !fault;
@@ -175,7 +209,23 @@ module fes_sst1_dma (
                 address <= {cpu_page,cpu_line[6:0],5'd0};
                 second <= 0;
                 state <= cpu_store ? CPU_WRITE : CPU_OFFER;
+            end else if (ring_start) begin
+                ring_beat <= 0;
+                address <= {ring_page,ring_block[2:0],9'b0};
+                state <= ring_want_read ? RING_OFFER : RING_WRITE;
             end
+            RING_OFFER,RING_READ: begin
+                if (!win_waitrequest) state <= RING_READ;
+                if (ring_data) begin
+                    ring_beat <= ring_beat + 1'b1;
+                    if (&ring_beat) state <= IDLE;
+                end
+            end
+            RING_WRITE: if (!win_waitrequest) begin
+                ring_beat <= ring_beat + 1'b1;
+                if (&ring_beat) state <= ring_reply ? IDLE : RING_RESPONSE;
+            end
+            RING_RESPONSE: if (ring_reply) state <= IDLE;
             CPU_HIT: state <= IDLE;
             PRIME: state <= live ? SEND : IDLE;
             CPU_OFFER,CPU_READ: begin
@@ -238,6 +288,11 @@ module fes_sst1_dma (
     end
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin
+        if (ring_read || ring_write) begin
+            assert (!cpu_ack && !capture_beat);
+            assert (address[8:0] == 0 && win_burstcount == 32);
+            assert (address >= grant_base+32'h08000000 && address-grant_base < 32'h08200000);
+        end
         if (receiving) assert (lines_left >= 1 && lines_left <= 4);
         if (valid) assert (delayed == get[5:2]);
         if (cached) assert (delayed == slot && match && !cpu_store);

@@ -23,7 +23,7 @@ foreach file {fes_core_mailbox.v fes_de25_min_session_display.v fes_menu_control
     fes_ia32_pkg.sv fes_ia32_decode.sv fes_ia32_fetch.sv fes_ia32_cache.sv fes_ia32_alu.sv
     fes_ia32_divide.sv fes_ia32_fdiv53.sv fes_ia32_real53.sv
     fes_ia32_float.sv fes_ia32_cd.sv fes_ia32.sv
-    fes_ia32_fifo.sv fes_ia32_link.sv fes_ia32_host.sv
+    fes_ia32_fifo.sv fes_ia32_link.sv fes_ia32_host.sv fes_ia32_ring.sv
     fes_sst1_pkg.sv fes_sst1_fifo.sv fes_sst1_plane.sv fes_sst1_spans.sv fes_sst1_slice.sv fes_sst1_p8.sv fes_sst1_texture.sv
     fes_sst1_raster.sv fes_sst1.sv fes_sst1_de25.sv fes_sst1_sequencer.sv
     fes_sst1_cartridge.sv fes_sst1_dma.sv fes_sst1_stream.sv fes_sst1_scanout.sv fes_sst1_managed.sv fes_sst1_sdram.sv} {

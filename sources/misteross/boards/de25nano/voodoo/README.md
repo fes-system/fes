@@ -209,13 +209,20 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
 ## Drawing limits
 
 The [register decoder](fes_sst1.sv) accepts one setup parameter per
-clock when memory is idle. It latches the converted value, chip selects
-and destination slot together. A following triangle waits for the
-pending update before it checks Y order and the texture W plane.
+clock. It latches the converted value, chip selects and destination
+slot together. After the last scan the pixel pipeline carries its own
+operands, so the next vertex set and gradients can load while the
+previous writes drain. Configuration, memory access, fences and
+draw commands still wait for all responses. A following triangle
+waits for the final update before checking Y order and the texture
+W plane.
 
 The [span generator](fes_sst1_spans.sv) intersects the three edges at
 pixel centres with the clipped row. Each edge solves its integer limit
-with ten shift-and-subtract steps in parallel with the other edges.
+in five radix-four steps in parallel with the other edges. Each step
+compares one, two and three times the current divisor and subtracts
+the largest multiple that fits. The [row test](sim/spans.cpp) checks
+the limits against independent signed division with random stalls.
 Increasing edges include a tie and decreasing edges exclude it.
 Horizontal edges either include the whole row or reject it. The generator
 can prepare the next row while the current span runs. Empty rows never
@@ -352,8 +359,11 @@ Hold controller 1 button A to restart the replay on release. The board
 outputs a quiet square wave while A is down. It is silent during playback.
 Use Stop before changing the cartridge.
 
-The machine clock (52.22 MHz) drives the card, the FPGA LPDDR4 B AXI port
+The machine clock (62.67 MHz) drives the card, the FPGA LPDDR4 B AXI port
 and the AXI4-Lite calibration reader. Both ports use the same reset.
+The machine PLL takes CLOCK1_50 directly. Its two dividers produce
+188/3 MHz and the unchanged 12.287582 MHz audio clock. The TMU and CPU
+share a separate PLL driven by the LPDDR4 B reference pin.
 The display begins reading after boot replay and all responses complete.
 It fetches five bursts of eight 256-bit beats per row, returning the same
 RGB565 pixels to native 640×480 capture and a two-line buffer for the
@@ -548,8 +558,9 @@ Speculative reads cannot start a refill, dirty a line or
 change replacement state.
 
 The [clock crossing](ia32/fes_ia32_link.sv) holds each cache transaction
-until acknowledged. [8,192 posted entries](ia32/fes_ia32_fifo.sv) decouple
-BAR writes from the 470/9 MHz renderer. The CPU reads status at
+until acknowledged. [1,024 entries](ia32/fes_ia32_fifo.sv) cross from the CPU
+to the 188/3 MHz renderer. Both 11-bit Gray pointers must meet the same
+7 ns inter-clock delay bound as the other CPU link signals. The CPU reads status at
 `0xd0000000` and issues aligned dword writes in the 16 MiB BAR.
 
 On Linux and FesOS use the same generation-bound `sst1-receive` described
@@ -561,6 +572,24 @@ of RAM. The receiver packs the setup commands at 64 MiB in the HPS
 window. The header occupies the 128 bytes immediately below 96 MiB and
 RAM occupies 96–128 MiB. The CPU can only write its RAM and post BAR
 writes. The launch register carries a count and a mode bit.
+
+The [posting queue](ia32/fes_ia32_ring.sv) uses 128–130 MiB of the
+granted window only when the renderer falls behind. Neither the guest
+nor the receiver addresses this area. Short runs forward locally.
+If the CPU spends more than five eighths of a 60 Hz refresh on a
+draw, its snapshot enables DDR posting for the next eight draws.
+This excludes time blocked on a full queue. Without a recent long
+draw the local buffer stops one record before spilling. A full
+block packs 64 entries including marker bits into a 32-beat
+burst. The 4,096 blocks are reused in order after the last read beat.
+Capture and guest memory take priority between bursts. A stalled or
+partly transferred burst must drain even on hold. Errors stop playback.
+
+At most eight swaps can wait in this queue. The crossing FIFO and
+the 2,048-entry command FIFO can hold more work on either side. A
+fast producer can therefore finish several draws before presentation.
+Use the normal timer to measure game pacing. The two-tick throughput
+test measures rendering capacity and can build up substantial latency.
 
 For private measurements, instrument a fresh checkout of the pinned
 DOSBox-X revision with `dosbox_sst1.py --application` before building it.
@@ -602,12 +631,14 @@ warm-up. A short reference or mismatch stops the report. The output
 field `reference_checked` distinguishes a matching reference from a
 timing-only run. Keep the recording and checkpoint on the private LAN.
 
+The packer prints the timer mode. Keep it with the benchmark result.
 Default timing supplies 60 ticks per wall-clock second. A game waiting
 two ticks per frame will target 30 frames/s. For a separate throughput
 run pack a new file with `--throughput`. This supplies two ticks at
-entry and after each swap. It changes game time and can double the
-speed of play. A rendering rate of 60 frames/s under this setting
-does not establish 60 frames/s at original game speed.
+entry and each time the CPU posts a swap. Rendering 60 frames per
+second then advances game time by two seconds per real second. The
+card still measures elapsed time and presents frames at the real
+display refresh rate.
 
 The reply contains one 35-word bank per setup and guest swap, then the
 decimal number of delivered writes and a newline. Words 0–22 are the
@@ -626,13 +657,23 @@ the write count and both checksums. Timing begins after that warm-up
 swap. `fps` uses the full card interval including retrace. `dma_work`
 subtracts only retrace waits, keeping FIFO starvation. `interval_cycles`
 counts presentation intervals by duration in card clocks. At 60 Hz
-the two single-refresh values are 870,370 and 870,371. Check this
+the two single-refresh values are 1,044,444 and 1,044,445. Check this
 distribution for missed refreshes even when the average looks right.
 
 CPU intervals include waiting for posting space. `cpu_without_post_wait`
 subtracts just those blocked cycles. It still includes game timer polls,
 floating-point dependencies and memory stalls. `steady_instructions`
-counts instructions across the timed swaps. The two pipelines overlap,
+counts instructions across the timed swaps.
+
+`post_to_swap_estimate` reports the mean and largest time in milliseconds
+between submitting a swap and presenting it, plus the first one-based
+timed draw at that maximum. It subtracts cumulative CPU time from
+cumulative card time starting at the last setup swap. Both sums include
+warm-up to preserve any lead. Only timed draws enter the statistics.
+The estimate includes CPU startup and possible clock drift. It excludes
+input sampling, scanout and panel latency.
+
+The two pipelines overlap,
 so their durations do not add. Check raw images separately. Matching
 write checksums alone cannot establish pixel correctness.
 
@@ -642,7 +683,7 @@ On Linux and FesOS, FES2 count `0xfffffffe` waits for drain and returns
 23 little-endian uint32 words. The receiver checks the hardware version
 and session before returning a sample. Reading a snapshot leaves the
 address/data staging registers alone. Counters start after publication,
-reset on hold and wrap after about 82 seconds at 470/9 MHz. Subtract
+reset on hold and wrap after about 68 seconds at 188/3 MHz. Subtract
 successive snapshots modulo 2³² over intervals shorter than that.
 
 | Word | Meaning |
@@ -676,12 +717,12 @@ GENERATION dma [FRAMES]`. The timer defaults to the last 40 swaps. Include
 at least one preceding swap. Setup, validation, staging and that first
 swap are outside the timed interval. The timer checks the cycle sum,
 record count, swap count and final receipt in all modes. Verify a raw
-capture separately. At 470/9 MHz, consecutive 60 Hz retraces are about
-870,370 machine clocks apart. Check every interval for missed retraces.
+capture separately. At 188/3 MHz, consecutive 60 Hz retraces are about
+1,044,444 machine clocks apart. Check every interval for missed retraces.
 The DMA report's `dma_work` gives the first one-based peak frame, its
 cycles and milliseconds, and the number of frames taking at least 16 ms.
 This subtracts only retrace wait. FIFO starvation counts against the
-budget. The strict limit at this clock is 835,555 cycles.
+budget. The strict limit at this clock is 1,002,666 cycles.
 A mean calculated after subtracting idle counters cannot prove cadence.
 
 For DMA on either OS, send ASCII `FES3`, one little-endian uint32 record
@@ -796,7 +837,7 @@ to a new private file. Never publish traces or game media.
 
    The per-swap `interval` counts clocks since the previous check.
    Exclude the setup swaps and final drain when measuring frame intervals.
-   At 470/9 MHz a frame must use at most 835,555 clocks to finish
+   At 188/3 MHz a frame must use at most 1,002,666 clocks to finish
    in under 16 ms. The direct bench pulses
    vblank every 8,192 clocks to measure work without a full display
    wait. The managed board honours the real retrace interval.
