@@ -167,7 +167,11 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   A full 640×480 surface takes 2,400 write bursts.
   Round-robin arbitration selects a complete burst and holds the plane
   through independent AW and W handshakes. Up to eight bursts can await B.
-  One single-beat read may overlap writes within a draw. Texture storage
+  One depth read and one sampler read can overlap each other and writes.
+  Each takes a single beat. The adapter records the destination on
+  admission and releases its credit at RLAST, including during fault
+  drain. A pending second depth write can share a clock with accumulation
+  of the next pixel until that pixel needs to flush. Texture storage
   is separate and each destination beat is posted after its last lane.
   The next draw, LFB access or swap waits for both tails and all responses.
   An error on B or R, or a read without RLAST, latches
@@ -213,10 +217,11 @@ all eight Z comparisons. RGB and depth writes have independent masks.
 Enable Z testing for triangle depth writes. The active span keeps one
 16-pixel beat. While testing it, the rasterizer probes the next covered
 beat or the first beat of the next prepared nonempty row. A miss can
-use the shared read slot when the samplers have no request. One register
+issue alongside an outstanding texture read. The sampler has priority
+when both request an address in the same clock. One register
 holds an early return until the last current lane advances. The scanner
-waits at a beat boundary for late data. After a full depth clear, a 4,096-line direct-mapped cache
-retains 128 KiB of depth data between triangles. Each entry has a 4-bit
+waits at a beat boundary for late data. After a full depth clear, a 2,048-line
+direct-mapped cache retains 64 KiB of depth data. Each entry has a 5-bit
 tag. A 19,200-bit map gives the clear value priority over old tags until
 a triangle writes that beat. Partial depth clears and external writes
 disable both shortcuts until the next full depth clear.
@@ -226,7 +231,7 @@ merges lanes that passed the depth and colour tests, preserving untouched
 lanes even when the projected sampler runs behind the scan. Empty flushes
 pop the queue too. All masked updates still go to LPDDR4. Tag conflicts
 fall back to the ordered memory path. The simulation checks redraws,
-partial masks, clear transitions and collisions exactly 4,096 beats apart.
+partial masks, clear transitions and collisions exactly 2,048 beats apart.
 
 W buffering uses a signed
 8.30 reciprocal plane and encodes depth with four exponent bits and
@@ -383,8 +388,10 @@ The final swap may precede the next native capture.
 Set fbzMode before live draws. Bit 14 selects the back surface.
 Front triangles, clears and colour LFB writes pause scanout at retrace and can blank
 whole display frames until the writes drain. Use retrace-synchronised
-swaps (swap command bit 0 set). The display has priority between AXI read
-bursts. The selected reader keeps its grant through stalls and RLAST.
+swaps (swap command bit 0 set). The display has priority at AXI address issue.
+A stalled address keeps its grant. One display burst can be outstanding
+alongside both card reads. Responses follow address order on ID zero.
+Each reader owns its response through RLAST.
 Writes to the back surface proceed independently. Hold stops admission
 and discards staged records, then drains outstanding memory traffic before
 reset. A release plays the boot scene again. Discard the producer on a

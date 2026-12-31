@@ -327,10 +327,10 @@ static void cleared_depth_test() {
     // A wider triangle must see the preserved clear value in untouched lanes.
     s.insert(s.end(),{{0x2c,80<<12}, {16,128}, {0x80,0}, {16,64}});
     verify(0);
-    // 102 rows plus 256 pixels is exactly 4096 beats. Evict the
+    // 51 rows plus 128 pixels is exactly 2048 beats. Evict the
     // original triangle and require three refills on the return visit.
     auto saved = s;
-    s.insert(s.end(),{{8,4096}, {12,1632}, {16,4160}, {20,1632}, {24,4096}, {28,1696},
+    s.insert(s.end(),{{8,2048}, {12,816}, {16,2112}, {20,816}, {24,2048}, {28,880},
                       {0x80,0}, {8,0}, {12,0}, {16,64}, {20,0}, {24,0}, {28,64}, {0x80,0}});
     verify(3);
     s = saved;

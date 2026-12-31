@@ -166,7 +166,7 @@ module fes_sst1_raster (
     // epoch without clearing tag RAM. Only beats dirtied since that clear
     // can hit, and each such write installed its own complete tagged line.
     // Uploads and partial clears disable both the map and cache together.
-    localparam int Z_BITS = 12;
+    localparam int Z_BITS = 11;
     (* ramstyle = "M20K, no_rw_check" *) logic [271-Z_BITS:0] z_lines [1<<Z_BITS];
     logic [255:0] line_data;
     logic [15:Z_BITS] line_tag;
@@ -205,7 +205,11 @@ module fes_sst1_raster (
                   !fast_request && !texture_read && read_slot;
     wire combine_pixel = tex.enable || tex.blend;
     wire sample_needed = state == SCAN && combine_pixel && !z_miss && z_pass;
-    wire advance = !z_pending && (!wr_valid || !held);
+    // A queued second (Z) beat only blocks another flush. Let the next
+    // pixel accumulate while the older depth payload moves to the writer.
+    fes_sst1_pkg::pixel_t out_pixel;
+    wire flushing = retire && out_pixel.flush;
+    wire advance = !(z_pending && flushing) && (!wr_valid || !held);
     // The texture shape is fixed throughout a draw. Decode it during
     // setup so upload address selection cannot drive every plane enable.
     logic fast_mode;
@@ -220,11 +224,12 @@ module fes_sst1_raster (
     assign raster_events = {state == CLEAR, state == DRAIN, state == SCAN,
                             advance, z_miss, fast_ready, pixel_ready};
     wire scan = state == SCAN && advance && pixel_ready;
-    wire plane_step = state == SCAN && !plane_z && (!plane_valid || !plane_held) && pixel_ready;
+    wire plane_step = state == SCAN && !(plane_z && flushing) && (!plane_valid || !plane_held) && pixel_ready;
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin
         assert ({plane_z,plane_valid,plane_held} == {z_pending,wr_valid,held});
         assert (plane_step == scan);
+        if (z_pending) assert (wr_valid && state != CLEAR);
     end
     // synthesis translate_on
     assign mem_valid = held || wr_valid || mem_read;
@@ -347,10 +352,9 @@ module fes_sst1_raster (
         .texel(fast_texel), .rgb(fast_rgb)
     );
     // Register the selected pixel before expanding the lane into two
-    // 256-bit beats. Hold it over a stalled write or a second depth beat.
+    // 256-bit beats. Hold a flush until the writer can take both beats.
     // The serial sampler waits for this slot to drain before reading
     // destination colour, just as it waits for outstanding writes.
-    fes_sst1_pkg::pixel_t out_pixel;
     logic [23:0] shaded;
     always_ff @(posedge clk) begin
         if (reset) retire <= 0;
@@ -450,17 +454,19 @@ module fes_sst1_raster (
             plane_valid <= 0;
             z_pending <= 0;
             plane_z <= 0;
-        end else if (z_pending && !held) begin
-            // Zero source alpha may leave colour unchanged while updating
-            // depth. Retain the independent depth strobes across stalls.
-            wr_be <= z_write_be;
-            z_pending <= 0;
-            plane_z <= 0;
-            wr_addr <= z_write_addr;
-            wr_data <= z_write_data;
-        end else if (advance) begin
-            wr_valid <= 0;
-            plane_valid <= 0;
+        end else begin
+            if (z_pending && !held) begin
+                wr_be <= z_write_be;
+                wr_addr <= z_write_addr;
+                wr_data <= z_write_data;
+                z_pending <= 0;
+                plane_z <= 0;
+            end else if (advance) begin
+                wr_valid <= 0;
+                plane_valid <= 0;
+            end
+        end
+        if (!reset && advance) begin
             // Issuing a scan step and retiring its colour/depth strobes
             // are independent. Drain the final token before going idle.
             if (retire || state == CLEAR) begin
