@@ -24,6 +24,7 @@ import kit_join  # noqa: E402
 TARGET = "376d5779-20bc-472d-aa51-a918d0aec229"
 MAC = "02:63:08:25:44:61"
 ADDRESS = "192.168.10.13"
+NEW_TARGET = "d35f9beb-6969-4f16-841a-1334e70d31d5"
 
 
 def answer(target: str) -> bytes:
@@ -43,13 +44,14 @@ class Kit:
         self.machine, self.mac, self.boot = "aarch64", MAC, "boot-1"
         self.image, self.software, self.kernel = "a" * 64, "b" * 64, "6.12"
         self.state, self.lease = "idle", "free"
+        self.target = TARGET
 
     def native(self) -> str:
         return f"boot_id={self.boot}\n\nkernel={self.kernel}\n\nmac={self.mac}\n\nmounts\n/dev/loop0 / ext4 ro 0 0\n"
 
     def output(self) -> str:
         parts = {
-            "machine": self.machine + "\n", "dev_mode": json.dumps(self.mode), "target_id": TARGET + "\n",
+            "machine": self.machine + "\n", "dev_mode": json.dumps(self.mode), "target_id": self.target + "\n",
             "kit_sw": self.software + "\n",
             "health": json.dumps({"ready": True, "boot_id": self.boot, "artifacts": {"image_sha256": self.image}}),
             "status": json.dumps({"state": self.state}), "lease": json.dumps({"state": self.lease}),
@@ -84,14 +86,24 @@ class KitJoinTest(unittest.TestCase):
         self.status = self.root / "status/joined-de25-NET254461-STATUS.md"
         self.record_file = self.root / "baselines/current-restore-de25-NET254461.json"
 
-    def join(self, address: str = ADDRESS) -> str:
+    def join(self, address: str = ADDRESS, **others: str) -> str:
         (self.root / "answer").write_text(self.kit.output())
         (self.root / "dev-mode.json").write_text(json.dumps(self.kit.mode))
         (self.root / "mac").write_text(self.kit.mac + "\n")
         out = io.StringIO()
         with redirect_stdout(out):
-            self.assertEqual(kit_join.run({TARGET: address}), 0)
+            self.assertEqual(kit_join.run({self.kit.target: address, **others}), 0)
         return out.getvalue()
+
+    def set_up_again(self) -> None:
+        """The same board after a clean install: everything it reports is new."""
+        self.kit = Kit()
+        self.kit.target, self.kit.mac = NEW_TARGET, "02:93:68:dd:ee:96"
+        self.kit.boot, self.kit.image, self.kit.software = "boot-9", "d" * 64, "e" * 64
+
+    def pool_files(self) -> list[str]:
+        return sorted(path.name for folder in ("status", "baselines", "joined") for path in (self.root / folder).iterdir()
+                      if path.suffix != ".lock")
 
     def job(self, needs_video=False, code: str = "pass", **kwargs) -> tuple[int, str]:
         errors = io.StringIO()
@@ -247,6 +259,31 @@ class KitJoinTest(unittest.TestCase):
         self.assertEqual(self.job(joined_kits=True)[0], 0)
         pool._append_status(self.status, "\n## KIT D25 HELD — test\n")
         self.assertIn("its status file holds it", self.join())
+
+    def test_no_new_kit_joins_while_a_held_one_is_silent(self) -> None:
+        self.join()
+        files = self.pool_files()
+        pool._append_status(self.status, "\n## KIT D25 HELD — test\n")
+        self.set_up_again()
+        self.assertIn("it may be de25-461 set up again", self.join())
+        self.assertEqual(list(pool.discover_boards()), ["NET254461"])
+        self.assertEqual(self.pool_files(), files)
+        self.assertEqual(self.job(joined_kits=True)[0], 3)
+        pool._append_status(self.status, "\n## KIT D25 FREE (baseline verified) — released\n")
+        self.assertIn("joined the pool", self.join())
+
+    def test_a_new_kit_joins_beside_a_held_one_that_answers(self) -> None:
+        self.join()
+        pool._append_status(self.status, "\n## KIT D25 HELD — test\n")
+        self.set_up_again()
+        # The held kit is announced too; its address here is not a private one, so nobody asks it.
+        self.assertIn("joined the pool", self.join(**{TARGET: "8.8.8.8"}))
+        self.assertEqual(sorted(pool.discover_boards()), ["NET254461", "NETDDEE96"])
+
+    def test_a_silent_kit_that_is_not_held_stops_nobody(self) -> None:
+        self.join()
+        self.set_up_again()
+        self.assertIn("joined the pool", self.join())
 
 
 if __name__ == "__main__":

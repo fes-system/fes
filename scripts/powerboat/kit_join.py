@@ -12,6 +12,10 @@ to date, and so does the pool just before a job gets the kit. A kit whose last
 job could not restore it stays out of the pool until its state matches the
 record again.
 
+A clean install gives a kit a new target ID, network address and name, and
+nothing it reports says which board it is. So no new kit joins while a joined
+kit that is held is silent: it may be that kit, set up again.
+
 This never writes to a kit, and never touches a kit registered by hand. The pool
 reads developer mode and hold itself before every job, so a kit that is held,
 off or out of developer mode needs no change here.
@@ -198,6 +202,19 @@ def _records() -> dict[str, dict]:
     return records
 
 
+def _ledger_holds(status: Path) -> bool:
+    heading = pool._last_heading(status) if status.is_file() else ""
+    return bool(re.search(r"\bKIT \S+ (HELD|HOLD)\b", heading))
+
+
+def _check_new_kit(records: dict[str, dict], found: dict[str, str]) -> None:
+    for record in records.values():
+        if (isinstance(record.get("joined"), dict) and record["target_id"] not in found
+                and _ledger_holds(pool.kit_status_dir() / f"joined-de25-{record.get('serial')}-STATUS.md")):
+            raise Unusable(f"it may be {record.get('kit_id')} set up again, which is held and silent; "
+                           "release that hold if this is another kit")
+
+
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
@@ -245,8 +262,11 @@ def renew(board: dict) -> str:
     return ", ".join(_update_record(board, old, {key: seen[key] for key in STATE_KEYS}))
 
 
-def join(target_id: str, address: str, old: dict | None) -> str:
+def join(target_id: str, address: str, records: dict[str, dict], found: dict[str, str]) -> str:
     """Add or refresh one kit. Returns what changed, or ""."""
+    old = records.get(target_id)
+    if old is None:
+        _check_new_kit(records, found)
     seen = read_state(probe(address), target_id)
     state = {key: seen[key] for key in STATE_KEYS}
     mac = seen["mac"]
@@ -273,7 +293,7 @@ def join(target_id: str, address: str, old: dict | None) -> str:
         status = board["status"]
         heading = pool._last_heading(status) if status.is_file() else ""
         free = not heading or pool._heading_free(board, heading)
-        if re.search(r"\bKIT \S+ (HELD|HOLD)\b", heading):
+        if _ledger_holds(status):
             raise Unusable("its status file holds it")
         if not free and _differs(old or {}, state, seen["native"]):
             raise Unusable("its last job left it in another state than the record")
@@ -309,7 +329,7 @@ def run(found: dict[str, str]) -> int:
         if (old is not None and not isinstance(old.get("joined"), dict)) or not ipaddress.ip_address(address).is_private:
             continue
         try:
-            result = join(target_id, address, old)
+            result = join(target_id, address, records, found)
         except Unusable as reason:
             result = f"left as it is: {reason}"
         except (OSError, ValueError, KeyError) as error:
