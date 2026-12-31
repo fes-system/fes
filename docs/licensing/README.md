@@ -54,7 +54,7 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-pc386/firmware/fes_at` | FES AT BIOS, Super VGA BIOS and FES Console glyphs | GPL-3.0-only | [COPYING](../../sources/misteross/cores/fes-pc386/firmware/fes_at/COPYING) | DE25 pc386 (486SX and 486DX) |
 | `sources/misteross/cores/fes-pc386/firmware/rombios` | Bochs ROM BIOS | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
 | `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 builds selecting Bochs firmware |
-| `sources/FogCast/internal/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |
+| `sources/FogCast/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |
 | `sources/FogCast/ui/controller/gamecontrollerdb.txt` | SDL GameControllerDB | zlib | yes | kit software |
 | `image/firmware/rtl_bt`, `platform/embedded/fesos/bt/hci/firmware` | Realtek Bluetooth firmware | redistributable binary, `LICENCE.rtlwifi_firmware.txt` | yes | base image, FesOS |
 

@@ -13,7 +13,7 @@ where Fuse stops the tape. Edges are applied as `fuse/tape.c` applies them.
 1. Build `tapedump.c` and `stubs.c` (kept with the FES Spectrum Fuse oracle
    harness) against that build's `libspectrum/*.o`, `libspectrum/myglib/*.o`
    and `bzip2/*.o`, with `-lz -lm`.
-2. `SPECTRUMTAPES_FIXTURES=DIR go test ./internal/spectrumtapes -run TestWriteOracleFixtures`
+2. `SPECTRUMTAPES_FIXTURES=DIR go test ./spectrumtapes -run TestWriteOracleFixtures`
 3. For each fixture `F` in `DIR`: `tapedump F 48 > F.48.runs` and
    `tapedump F 128 > F.128.runs`.
 4. Write each fixture's image and run-list hashes into `oracle.json`.

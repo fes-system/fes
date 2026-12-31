@@ -622,7 +622,7 @@ expansions, Apple II slot cards and the Apple II removable disk.
 The [Sinclair ZX81 workbench](../../docs/hardware-rooms.md) adds local installed-package
 setup for the ZX81 (which runs as a ZX80, TS1000 or TS1500 by its Model setting), compatible expansion import with progress labels, and cassettes selected
 before Start. Its three starter programs retain their source and licences in
-[`internal/zx81tapes`](internal/zx81tapes/README.md). The kit's single HDMI menu
+[`zx81tapes`](zx81tapes/README.md). The kit's single HDMI menu
 uses MENU while idle. A display-capable ZX81 shell also offers visible live
 replace/eject on that HDMI output; older packages keep prelaunch selection.
 CPU execution and RAM continue while those controls are open.

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -362,50 +363,9 @@ func missingMisterBootROM(descriptor corepackage.Descriptor, slot corepackage.Fi
 		" in the BIOS folder of its games folder (the games page can upload it)")
 }
 
-// misterBootLabels name the boot ROM slots people meet on the games page.
-var misterBootLabels = map[string]string{
-	"gba_bios":          "GBA BIOS",
-	"nes_fds_bios":      "Famicom Disk System BIOS",
-	"svi328_basic":      "BASIC ROM",
-	"svi328_sv806_font": "SV-806 80-column font ROM",
-	"sega32x":           "32X boot ROM",
-	"sega32xcart":       "32X boot ROM",
-	"snes_dsp1":         "DSP-1 chip",
-	"snes_dsp1b":        "DSP-1B chip",
-	"snes_dsp2":         "DSP-2 chip",
-	"snes_dsp3":         "DSP-3 chip",
-	"snes_dsp4":         "DSP-4 chip",
-	"snes_st010":        "ST010 chip",
-}
-
 // MisterBootROMParts are the boot ROM files a MiSTer port's package takes
 // (its mister-ioctl firmware slots), as parts the games page lists and the
 // host finds in a BIOS folder. A file two slots share is listed once.
 func MisterBootROMParts(descriptor corepackage.Descriptor) []protocol.SystemBIOSPart {
-	var parts []protocol.SystemBIOSPart
-	index := map[string]int{}
-	for _, slot := range declaredMisterBootSlots(descriptor) {
-		if !userBootSlot(slot) {
-			continue
-		}
-		label := misterBootLabels[slot.ID]
-		if label == "" {
-			label = strings.ReplaceAll(slot.ID, "_", " ") + " boot ROM"
-		}
-		for _, file := range slot.Files {
-			key := file.Role + "\x00" + strings.Join(file.Candidates, "\x00")
-			if i, ok := index[key]; ok {
-				parts[i].Optional = parts[i].Optional && !slot.Required
-				continue
-			}
-			part := protocol.SystemBIOSPart{ID: slot.ID, Label: label, Names: file.Candidates, Sizes: file.Sizes, Optional: !slot.Required}
-			if len(slot.Files) > 1 {
-				part.ID += "/" + file.Role
-				part.Label += " (" + file.Role + ")"
-			}
-			index[key] = len(parts)
-			parts = append(parts, part)
-		}
-	}
-	return parts
+	return contentpage.MisterBootROMParts(descriptor)
 }

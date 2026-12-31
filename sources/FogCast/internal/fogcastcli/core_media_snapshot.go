@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
-	"github.com/fes-system/fes/sources/software/internal/amigatracks"
+	"github.com/fes-system/fes/sources/software/amigatracks"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 

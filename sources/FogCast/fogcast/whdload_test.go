@@ -70,7 +70,7 @@ func TestKitHostEntryStartsAWHDLoadPackage(t *testing.T) {
 		cd[fmt.Sprintf("CD/line%d", i)] = []byte("x")
 	}
 	write(filepath.Join(root.Path, "CD.zip"), zipOf(t, cd))
-	archive, err := os.ReadFile("../internal/whdload/testdata/lh5.lha")
+	archive, err := os.ReadFile("../whdload/testdata/lh5.lha")
 	if err != nil {
 		t.Fatal(err)
 	}

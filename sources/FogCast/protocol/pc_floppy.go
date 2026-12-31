@@ -32,7 +32,7 @@ const (
 	// AdfBytes is an Amiga double-density disk: 80 cylinders, 2 heads, 11 sectors.
 	AdfBytes = int64(901120)
 	// PcFloppyTracksInterfaceID is the optional interface of Amiga drives that
-	// also take an image of raw tracks (internal/amigatracks), which holds a
+	// also take an image of raw tracks (amigatracks), which holds a
 	// copy-protected disk. The drives still report the size of an ADF alone.
 	PcFloppyTracksInterfaceID = "fes.media.pc-floppy-tracks"
 	// TrackImageBytes is such an image: 84 cylinders, 2 heads and 16 KiB for

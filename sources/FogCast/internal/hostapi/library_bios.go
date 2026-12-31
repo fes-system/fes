@@ -13,8 +13,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fes-system/fes/sources/software/romfiles"
+	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romfiles"
 )
 
 // Settings › Firmware on the TV shows and fills the same BIOS files as the
@@ -46,7 +47,7 @@ func (p *ContentPage) BIOSHandler() http.Handler {
 
 // biosUpload is one file to keep: data, for the need it fills, under name.
 type biosUpload struct {
-	need contentBIOSNeed
+	need contentpage.BIOSNeed
 	name string
 	data []byte
 }
@@ -54,7 +55,7 @@ type biosUpload struct {
 func (p *ContentPage) addBIOS(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	name := query.Get("name")
-	if name == "" || len(name) > 200 || strings.ContainsAny(name, "/\\\x00") || strings.HasPrefix(name, ".") || name != strings.TrimSpace(name) {
+	if !contentpage.ValidateBIOSFilename(name) {
 		writeError(w, http.StatusBadRequest, "BAD_NAME", "this file name can't be used")
 		return
 	}
@@ -67,12 +68,12 @@ func (p *ContentPage) addBIOS(w http.ResponseWriter, r *http.Request) {
 		writeSessionError(w, err)
 		return
 	}
-	var needs []contentBIOSNeed
+	var needs []contentpage.BIOSNeed
 	limit := int64(0)
 	for _, need := range all {
-		if slices.Contains(query["core"], need.coreID) {
+		if slices.Contains(query["core"], need.CoreID) {
 			needs = append(needs, need)
-			limit = max(limit, slices.Max(need.sizes))
+			limit = max(limit, slices.Max(need.Sizes))
 		}
 	}
 	if len(needs) == 0 {
@@ -81,7 +82,7 @@ func (p *ContentPage) addBIOS(w http.ResponseWriter, r *http.Request) {
 	}
 	zipped := romfiles.IsZIP(name)
 	if zipped {
-		limit = contentSystemBIOSMaxBytes
+		limit = contentpage.SystemBIOSMaxBytes
 	}
 	if r.ContentLength > limit {
 		writeError(w, http.StatusRequestEntityTooLarge, "TOO_LARGE", "this file is too big to be a BIOS")
@@ -107,8 +108,8 @@ func (p *ContentPage) addBIOS(w http.ResponseWriter, r *http.Request) {
 	}
 	if amiga, ok := p.service.(contentAmigaBIOS); ok {
 		for _, file := range files {
-			if file.need.part == nil && !slices.ContainsFunc(needs, func(need contentBIOSNeed) bool {
-				return slices.Contains(need.sizes, int64(len(file.data))) && !amiga.ForAnotherAmiga(need.coreID, file.data)
+			if file.need.Part == nil && !slices.ContainsFunc(needs, func(need contentpage.BIOSNeed) bool {
+				return slices.Contains(need.Sizes, int64(len(file.data))) && !amiga.ForAnotherAmiga(need.CoreID, file.data)
 			}) {
 				writeError(w, http.StatusBadRequest, "WRONG_FILE", "this Kickstart is for an Amiga model that isn't installed; nothing was changed")
 				return
@@ -127,15 +128,15 @@ func (p *ContentPage) addBIOS(w http.ResponseWriter, r *http.Request) {
 }
 
 // biosHeld tells for each of needs whether FES has a file for it.
-func (p *ContentPage) biosHeld(ctx context.Context, needs []contentBIOSNeed) []bool {
+func (p *ContentPage) biosHeld(ctx context.Context, needs []contentpage.BIOSNeed) []bool {
 	held := make([]bool, len(needs))
 	items, err := p.biosState(ctx)
 	if err != nil {
 		return held
 	}
 	for i, need := range needs {
-		held[i] = slices.ContainsFunc(items, func(item contentBIOS) bool {
-			return item.CoreID == need.coreID && item.ROMID == need.romID && len(item.Files) > 0
+		held[i] = slices.ContainsFunc(items, func(item contentpage.BIOSItem) bool {
+			return item.CoreID == need.CoreID && item.ROMID == need.ROMID && len(item.Files) > 0
 		})
 	}
 	return held
@@ -146,22 +147,22 @@ func (p *ContentPage) biosHeld(ctx context.Context, needs []contentBIOSNeed) []b
 // name wins (pif_pal.bin is the N64's "pal" part), then the only one that is
 // required and still missing. A part with fixed names keeps the file under
 // its first one, because the host looks for it by name.
-func biosFromFile(name string, data []byte, needs []contentBIOSNeed, held []bool) (biosUpload, error) {
+func biosFromFile(name string, data []byte, needs []contentpage.BIOSNeed, held []bool) (biosUpload, error) {
 	var fits, named, missing []int
 	for i, need := range needs {
-		if !slices.Contains(need.sizes, int64(len(data))) {
+		if !slices.Contains(need.Sizes, int64(len(data))) {
 			continue
 		}
-		if need.part != nil {
-			if want := systemBIOSName(*need.part, name); want != "" {
+		if need.Part != nil {
+			if want := contentpage.SystemBIOSName(*need.Part, name); want != "" {
 				return biosUpload{need, want, data}, nil
 			}
 		}
 		fits = append(fits, i)
-		if need.part != nil && strings.Contains(strings.ToLower(name), need.part.ID) {
+		if need.Part != nil && strings.Contains(strings.ToLower(name), need.Part.ID) {
 			named = append(named, i)
 		}
-		if !held[i] && (need.part == nil || !need.part.Optional) {
+		if !held[i] && (need.Part == nil || !need.Part.Optional) {
 			missing = append(missing, i)
 		}
 	}
@@ -172,7 +173,7 @@ func biosFromFile(name string, data []byte, needs []contentBIOSNeed, held []bool
 				wanted = append(wanted, text)
 			}
 		}
-		return biosUpload{}, fmt.Errorf("this file is %s; FES needs %s", contentSize(int64(len(data))), strings.Join(wanted, "; "))
+		return biosUpload{}, fmt.Errorf("this file is %s; FES needs %s", contentpage.FormatSize(int64(len(data))), strings.Join(wanted, "; "))
 	}
 	pick := -1
 	switch {
@@ -187,7 +188,7 @@ func biosFromFile(name string, data []byte, needs []contentBIOSNeed, held []bool
 		// takes its size finds it in the same folder.
 		pick = fits[0]
 		for _, i := range fits {
-			if needs[i].part != nil || needs[i].system != needs[pick].system {
+			if needs[i].Part != nil || needs[i].System != needs[pick].System {
 				pick = -1
 				break
 			}
@@ -201,30 +202,30 @@ func biosFromFile(name string, data []byte, needs []contentBIOSNeed, held []bool
 		return biosUpload{}, fmt.Errorf("FES can't tell which file this is. Give it the right name first: %s", strings.Join(wanted, "; "))
 	}
 	need := needs[pick]
-	if need.part != nil && len(need.part.Names) > 0 {
-		name = need.part.Names[0]
+	if need.Part != nil && len(need.Part.Names) > 0 {
+		name = need.Part.Names[0]
 	}
 	return biosUpload{need, name, data}, nil
 }
 
-func biosNeedText(need contentBIOSNeed) string {
-	if need.part != nil {
-		return systemBIOSWanted(*need.part)
+func biosNeedText(need contentpage.BIOSNeed) string {
+	if need.Part != nil {
+		return contentpage.SystemBIOSWanted(*need.Part)
 	}
-	return "a " + contentSizes(need.sizes) + " file for " + need.core
+	return "a " + contentpage.FormatSizes(need.Sizes) + " file for " + need.Core
 }
 
 // biosFromZIP takes every file out of a ZIP that fills one of needs, such as
 // the three Neo Geo files in MAME's neogeo.zip. A ZIP with a single file is
 // that file.
-func biosFromZIP(raw []byte, needs []contentBIOSNeed, held []bool) ([]biosUpload, error) {
+func biosFromZIP(raw []byte, needs []contentpage.BIOSNeed, held []bool) ([]biosUpload, error) {
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return nil, fmt.Errorf("this ZIP is damaged")
 	}
 	var files []biosUpload
-	keep := func(need contentBIOSNeed, member *zip.File, name string) error {
-		if slices.ContainsFunc(files, func(f biosUpload) bool { return f.name == name && f.need.system == need.system }) {
+	keep := func(need contentpage.BIOSNeed, member *zip.File, name string) error {
+		if slices.ContainsFunc(files, func(f biosUpload) bool { return f.name == name && f.need.System == need.System }) {
 			return nil
 		}
 		data, err := readBIOSMember(member)
@@ -238,11 +239,11 @@ func biosFromZIP(raw []byte, needs []contentBIOSNeed, held []bool) ([]biosUpload
 		if text := biosNeedText(need); !slices.Contains(wanted, text) {
 			wanted = append(wanted, text)
 		}
-		part := protocol.SystemBIOSPart{Sizes: need.sizes}
-		if need.part != nil {
-			part = *need.part
+		part := protocol.SystemBIOSPart{Sizes: need.Sizes}
+		if need.Part != nil {
+			part = *need.Part
 		}
-		if member, name := systemBIOSMember(zr, part); member != nil {
+		if member, name := contentpage.SystemBIOSMember(zr, part); member != nil {
 			if err := keep(need, member, name); err != nil {
 				return nil, err
 			}
@@ -259,8 +260,8 @@ func biosFromZIP(raw []byte, needs []contentBIOSNeed, held []bool) ([]biosUpload
 	}
 	if len(only) == 1 {
 		name := path.Base(only[0].Name)
-		fits := slices.ContainsFunc(needs, func(n contentBIOSNeed) bool {
-			return slices.Contains(n.sizes, int64(only[0].UncompressedSize64))
+		fits := slices.ContainsFunc(needs, func(n contentpage.BIOSNeed) bool {
+			return slices.Contains(n.Sizes, int64(only[0].UncompressedSize64))
 		})
 		if fits && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, "\\\x00") && len(name) <= 200 {
 			data, err := readBIOSMember(only[0])
@@ -291,7 +292,7 @@ func readBIOSMember(member *zip.File) ([]byte, error) {
 // keepBIOS writes file into its system's BIOS folder on the card, over one
 // of the same name. code is "" when it is there.
 func (p *ContentPage) keepBIOS(ctx context.Context, file biosUpload) (code string, status int, message string) {
-	games, err := p.systemFolder(ctx, file.need.system)
+	games, err := p.systemFolder(ctx, file.need.System)
 	if err != nil {
 		return "INTERNAL", http.StatusInternalServerError, "could not make the games folder"
 	}

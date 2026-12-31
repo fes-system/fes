@@ -303,7 +303,7 @@ type contentState struct {
 	// page then has a Network share tab.
 	NetworkShares *fogcast.NetworkShares `json:"network_shares,omitempty"`
 	// BIOS lists the firmware files the installed cores take.
-	BIOS []contentBIOS `json:"bios"`
+	BIOS []contentpage.BIOSItem `json:"bios"`
 }
 
 func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
