@@ -1096,6 +1096,7 @@ void TestLinuxBackendTogglesPresenterSuppression()
 		}
 		mister::Error DuplicateNativeCaptureWindow(int* out) override
 		{
+			if (fail_capture) return {ErrorCode::io_failed, "no usable window is open", "capture"};
 			*out = fcntl(cap_fd, F_DUPFD_CLOEXEC, 0);
 			return *out >= 0 ? mister::Error{} : mister::Error{ErrorCode::io_failed, "dup cap"};
 		}
@@ -1120,6 +1121,7 @@ void TestLinuxBackendTogglesPresenterSuppression()
 		int cap_fd = -1;
 		int scan_fd = -1;
 		bool fail_suppress_after_claim = false;
+		bool fail_capture = false;
 		bool current = false;
 		bool current_crop = false;
 		std::vector<bool> history;
@@ -1151,6 +1153,21 @@ void TestLinuxBackendTogglesPresenterSuppression()
 	assert(!backend->Open(&map).ok());
 	assert(!hw.current);
 	assert((hw.history == std::vector<bool>{true, false}));
+
+	// Optional capture mode allows custom presenters on bram-only cores (no HPS capture window).
+	hw.fail_suppress_after_claim = false;
+	hw.fail_capture = true;
+	hw.history.clear();
+	assert(!backend->Open(&map).ok());
+	auto pres_backend = mister::CreateLinuxCpuHdmiBackend(hw, /*require_capture=*/false);
+	CpuHdmiMapping pres_map;
+	assert(pres_backend->Open(&pres_map).ok());
+	assert(pres_map.scanout_slots[0] != nullptr && pres_map.scanout_slots[1] != nullptr);
+	assert(pres_map.capture_slots[0] == nullptr && pres_map.capture_trailers[0] == nullptr);
+	assert(pres_map.direct_frames == nullptr);
+	assert(hw.current);
+	pres_backend->Close();
+	assert(!hw.current);
 }
 
 std::uint32_t ReferenceCompositePixel(std::uint32_t base_px, std::uint32_t ov_px)

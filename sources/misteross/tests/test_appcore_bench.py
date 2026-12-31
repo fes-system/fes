@@ -72,6 +72,74 @@ class AppCoreBenchTests(unittest.TestCase):
             decoded.append((rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 2])
         self.assertEqual(decoded, expected)
 
+    def test_presenter_honors_viewport_back_slot(self) -> None:
+        cc = shutil.which("gcc") or shutil.which("cc")
+        inc = REPO / "sources/FogCast/appcore/include"
+        if cc is None or not (inc / "fes_appcore.h").is_file():
+            self.skipTest("host gcc or fes_appcore.h not available")
+        harness_src = r"""
+#include "fes_appcore.h"
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+extern const fes_appcore_export_t _fes_appcore_exp_g_presenter_vt;
+static fes_viewport_hint_t g_vp;
+static uint32_t g_last_slot = 99;
+static int mock_present(uint32_t slot, uint32_t crop) {
+    (void)crop;
+    assert(slot == g_vp.back_slot);
+    g_last_slot = slot;
+    g_vp.back_slot = slot ^ 1u;
+    return 0;
+}
+
+int main(void) {
+    uint8_t *fb0 = calloc(1280 * 720, 4);
+    uint8_t *fb1 = calloc(1280 * 720, 4);
+    uint8_t shared[4096];
+    memset(shared, 0, sizeof(shared));
+    memset(&g_vp, 0, sizeof(g_vp));
+    g_vp.width = 1280;
+    g_vp.height = 720;
+    g_vp.back_slot = 1u; /* Linux initial_back_slot = 1 */
+    fes_host_api_v1_t host = {sizeof(host), 1, 0, &g_vp, 0, 0, 0, mock_present, 0};
+    fes_routine_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.abi_version = 1;
+    ctx.slot_id = FES_SLOT_PERF1;
+    ctx.shared_mem = shared;
+    ctx.shared_bytes = sizeof(shared);
+    ctx.scanout_slots[0] = fb0;
+    ctx.scanout_slots[1] = fb1;
+    ctx.host = &host;
+    const fes_routine_vtable_t *vt = _fes_appcore_exp_g_presenter_vt.vtable;
+    assert(vt->init(&ctx) == 0);
+    vt->run(&ctx);
+    assert(g_last_slot == 1u);
+    assert(g_vp.back_slot == 0u);
+    assert(((uint32_t *)fb0)[0] == 0u);
+    assert(((uint32_t *)fb1)[0] != 0u);
+    free(fb0);
+    free(fb1);
+    puts("BENCH_BACK_SLOT_OK");
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix="fes-bench-host-") as td:
+            harness = Path(td) / "test.c"
+            exe = Path(td) / "test"
+            harness.write_text(harness_src, encoding="utf-8")
+            subprocess.run(
+                [cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", f"-I{inc}",
+                 str(BENCH_C), str(harness), "-o", str(exe)],
+                check=True,
+            )
+            out = subprocess.run([str(exe)], capture_output=True, text=True, check=True)
+            self.assertIn("BENCH_BACK_SLOT_OK", out.stdout)
+
     @unittest.skipUnless(_has_aarch64_cc(), "aarch64-linux-gnu-gcc not installed")
     def test_bench_elf_compiles_and_validates_in_python_and_go(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fes-bench-elf-") as td:

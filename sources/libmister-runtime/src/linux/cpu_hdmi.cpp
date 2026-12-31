@@ -443,7 +443,8 @@ bool ChooseStripeCandidate(const CpuHdmiMapping& mapping, std::uint32_t initial[
 
 class LinuxCpuHdmiBackend final : public CpuHdmiBackend {
 public:
-	explicit LinuxCpuHdmiBackend(Hardware& hardware) : hardware_(hardware) {}
+	explicit LinuxCpuHdmiBackend(Hardware& hardware, bool require_capture)
+		: hardware_(hardware), require_capture_(require_capture) {}
 	~LinuxCpuHdmiBackend() override { Close(); }
 	std::uint32_t RefreshHz() const override { return hardware_.DisplayRefreshHz(); }
 
@@ -454,23 +455,35 @@ public:
 		Close();
 		int cap_fd = -1;
 		Error error = hardware_.DuplicateNativeCaptureWindow(&cap_fd);
-		if (!error.ok()) return error;
-		if (cap_fd < 0) return {ErrorCode::io_failed, "capture window descriptor missing", "capture"};
-		void* cap_map = mmap(nullptr, kCaptureViewBytes, PROT_READ, MAP_SHARED,
-			cap_fd, static_cast<off_t>(kCaptureWindowOffset));
-		if (cap_map == MAP_FAILED) {
-			close(cap_fd);
-			return {ErrorCode::io_failed, "failed to map capture slots", "capture"};
+		if (!error.ok() || cap_fd < 0) {
+			if (require_capture_) {
+				return !error.ok() ? error : Error{ErrorCode::io_failed, "capture window descriptor missing", "capture"};
+			}
+			cap_fd = -1;
 		}
-		capture_view_ = cap_map;
-
-		direct_view_ = mmap(nullptr, kDirectBytes, PROT_READ, MAP_SHARED, cap_fd,
-			static_cast<off_t>(kDirectBegin));
-		close(cap_fd);
-		if (direct_view_ == MAP_FAILED) {
-			direct_view_ = nullptr;
-			Close();
-			return {ErrorCode::io_failed, "failed to map direct frames", "capture"};
+		if (cap_fd >= 0) {
+			void* cap_map = mmap(nullptr, kCaptureViewBytes, PROT_READ, MAP_SHARED,
+				cap_fd, static_cast<off_t>(kCaptureWindowOffset));
+			if (cap_map == MAP_FAILED) {
+				close(cap_fd);
+				if (require_capture_) {
+					return {ErrorCode::io_failed, "failed to map capture slots", "capture"};
+				}
+			} else {
+				capture_view_ = cap_map;
+				void* direct_map = mmap(nullptr, kDirectBytes, PROT_READ, MAP_SHARED, cap_fd,
+					static_cast<off_t>(kDirectBegin));
+				close(cap_fd);
+				if (direct_map == MAP_FAILED) {
+					if (require_capture_) {
+						Close();
+						return {ErrorCode::io_failed, "failed to map direct frames", "capture"};
+					}
+					direct_view_ = nullptr;
+				} else {
+					direct_view_ = direct_map;
+				}
+			}
 		}
 
 		int scan_fd = -1;
@@ -492,14 +505,21 @@ public:
 		}
 		scanout_view_ = scan_map;
 
-		auto* cap_bytes = static_cast<const volatile std::uint8_t*>(capture_view_);
-		auto* scan_bytes = static_cast<std::uint8_t*>(scanout_view_);
-		for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
-			const auto* slot_base = cap_bytes + static_cast<std::size_t>(i) * kCaptureSlotBytes;
-			mapping->capture_slots[i] = reinterpret_cast<const volatile std::uint32_t*>(slot_base);
-			mapping->capture_trailers[i] = reinterpret_cast<const volatile std::uint32_t*>(
-				slot_base + kCaptureTrailerOffset);
+		if (capture_view_) {
+			auto* cap_bytes = static_cast<const volatile std::uint8_t*>(capture_view_);
+			for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
+				const auto* slot_base = cap_bytes + static_cast<std::size_t>(i) * kCaptureSlotBytes;
+				mapping->capture_slots[i] = reinterpret_cast<const volatile std::uint32_t*>(slot_base);
+				mapping->capture_trailers[i] = reinterpret_cast<const volatile std::uint32_t*>(
+					slot_base + kCaptureTrailerOffset);
+			}
+		} else {
+			for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
+				mapping->capture_slots[i] = nullptr;
+				mapping->capture_trailers[i] = nullptr;
+			}
 		}
+		auto* scan_bytes = static_cast<std::uint8_t*>(scanout_view_);
 		for (unsigned i = 0; i < kScanoutSlotCount; ++i) {
 			mapping->scanout_slots[i] = reinterpret_cast<std::uint32_t*>(
 				scan_bytes + static_cast<std::size_t>(i) * kScanoutSlotBytes);
@@ -594,6 +614,7 @@ public:
 
 private:
 	Hardware& hardware_;
+	bool require_capture_ = true;
 #if defined(__linux__)
 	void* capture_view_ = nullptr;
 	void* direct_view_ = nullptr;
@@ -604,9 +625,9 @@ private:
 
 } // namespace
 
-std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware)
+std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware, bool require_capture)
 {
-	return std::unique_ptr<CpuHdmiBackend>(new LinuxCpuHdmiBackend(hardware));
+	return std::unique_ptr<CpuHdmiBackend>(new LinuxCpuHdmiBackend(hardware, require_capture));
 }
 
 CpuHdmiScaler::CpuHdmiScaler()

@@ -1207,8 +1207,18 @@ public:
 			return FinishLaunchFailure("load_core", info.system,
 				result.observed_core.empty() ? info.declared_core : result.observed_core,
 				result,&previous_status);
+		const bool wants_custom_presenter = result.error.ok() &&
+			info.descriptor.target.platform == "de25_nano" &&
+			!appcore_elf_bytes.empty() &&
+			info.descriptor.has_cpu &&
+			info.descriptor.cpu.slots.perf1.scanout_role == "presenter";
+		bool opened_custom_presenter_display = false;
+		if (wants_custom_presenter && !hardware_.menu_display().available) {
+			opened_custom_presenter_display = hardware_.SetSessionDisplay(true, false).ok();
+		}
 		Status retained_owner;
 		bool auto_start_cpu_hdmi = false;
+		bool close_custom_presenter_display = false;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			// Keep the public starting projection empty while a failed release is saved.
@@ -1263,8 +1273,8 @@ public:
 			activated.error = {};
 			if (result.error.ok() && info.descriptor.target.platform == "de25_nano") {
 				std::unique_ptr<CpuHdmiBackend> pres_backend;
-				if (info.descriptor.has_cpu && info.descriptor.cpu.slots.perf1.scanout_role == "presenter") {
-					pres_backend = CreateLinuxCpuHdmiBackend(hardware_);
+				if (wants_custom_presenter) {
+					pres_backend = CreateLinuxCpuHdmiBackend(hardware_, /*require_capture=*/false);
 				}
 				int coh_fd = -1;
 				const bool wants_coherent = info.descriptor.has_cpu &&
@@ -1284,6 +1294,18 @@ public:
 					appcore_custom_active_ = want_appcore_media;
 					appcore_slots_.Start(info.descriptor, DetectLinuxAppCoreSlots(), appcore_elf_bytes,
 						std::move(pres_backend), std::move(prepared_app_media), coh_fd);
+					if (wants_custom_presenter && (opened_custom_presenter_display || hardware_.menu_display().available)) {
+						cpu_hdmi_overlay_visible_ = false;
+						activated.menu_display.session = true;
+						activated.menu_display.core_generation = generation;
+						activated.menu_display.package_id = info.package_id;
+						activated.menu_display.blitter = false;
+						activated.menu_display.blitter_minor = 0;
+						activated.menu_display.frame_mapping = false;
+						activated.menu_display.available = false;
+						activated.menu_display.launcher_focus = false;
+						activated.menu_display.generation = 0;
+					}
 					if (appcore_custom_active_) {
 						appcore_slots_.ReportDurableMedia(&activated.capabilities.media_units);
 						for (const auto& mu : activated.capabilities.media_units) {
@@ -1293,12 +1315,16 @@ public:
 							}
 						}
 					}
+				} else if (opened_custom_presenter_display) {
+					close_custom_presenter_display = true;
 				}
 			}
 			auto_start_cpu_hdmi =
 				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();
 			busy_ = !result.error.ok() || auto_start_cpu_hdmi;
 		}
+		if (close_custom_presenter_display)
+			(void)hardware_.SetSessionDisplay(false, false);
 		if (!result.error.ok())
 			return FinishLaunchFailure("load_core", info.system,
 				result.observed_core.empty() ? info.declared_core : result.observed_core,
@@ -3114,10 +3140,10 @@ public:
 		if (cpu_hdmi_active_ || cpu_hdmi_.Running()) {
 			(void)cpu_hdmi_.Stop();
 			cpu_hdmi_active_ = false;
-			cpu_hdmi_overlay_visible_ = false;
 			cpu_hdmi_active_request_ = CpuHdmiRequest{};
-			preparation_.reset();
 		}
+		cpu_hdmi_overlay_visible_ = false;
+		preparation_.reset();
 		appcore_slots_.Stop();
 		appcore_custom_active_ = false;
 		active_generation_ = 0;

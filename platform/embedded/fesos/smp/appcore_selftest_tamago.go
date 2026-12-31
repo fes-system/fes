@@ -480,6 +480,11 @@ func SelfTestAppCoreOnHardware(pool *Pool, g *gic.Controller) (AppCoreSelfTestRe
 	pres9 = append(pres9,
 		0xa9bf7bf3,
 		0xaa0003f3,                 // x19 = ctx
+		selftestLDRX(12, 19, 0xc0), // host
+		selftestLDRX(13, 12, 0x10), // host->viewport
+		0xb94011ae,                 // ldr w14, [x13, #16] (viewport->back_slot)
+		selftestLDRX(11, 19, 0x28), // shared_mem
+		selftestSTRW(14, 11, 0x464),
 		selftestLDRX(9, 19, 0x98),  // x9 = scanout_slots[1] (initial back=1)
 	)
 	pres9 = append(pres9, selftestLoadImm64(10, 0xFF224466)...)
@@ -522,15 +527,16 @@ func SelfTestAppCoreOnHardware(pool *Pool, g *gic.Controller) (AppCoreSelfTestRe
 	}
 	fault9 := waitSlotFaulted(sess9, SlotPerf1, 300*time.Millisecond)
 	rc9 := int32(binary.LittleEndian.Uint32(appSharedArenaSlice()[0x460:0x464]))
+	vpBack9 := binary.LittleEndian.Uint32(appSharedArenaSlice()[0x464:0x468])
 	disp9, errDisp9 := sess9.CapturePresenterFrame("display")
 	raw9, errRaw9 := sess9.CapturePresenterFrame("raw")
 	_ = sess9.Stop()
-	if !fault9 || rc9 != 0 || errDisp9 != nil || errRaw9 != nil ||
+	if !fault9 || rc9 != 0 || vpBack9 != 1 || errDisp9 != nil || errRaw9 != nil ||
 		disp9.RGB24[0] != 0x22 || disp9.RGB24[1] != 0x44 || disp9.RGB24[2] != 0x66 ||
 		raw9.RGB24[0] != 0x22 || raw9.RGB24[1] != 0x44 || raw9.RGB24[2] != 0x66 {
 		return AppCoreSelfTestResult{}, fmt.Errorf(
-			"case9 failed: fault=%v rc=%d errD=%v errR=%v dispRGB=(%x,%x,%x) rawRGB=(%x,%x,%x)",
-			fault9, rc9, errDisp9, errRaw9,
+			"case9 failed: fault=%v rc=%d vpBack=%d errD=%v errR=%v dispRGB=(%x,%x,%x) rawRGB=(%x,%x,%x)",
+			fault9, rc9, vpBack9, errDisp9, errRaw9,
 			disp9.RGB24[0], disp9.RGB24[1], disp9.RGB24[2],
 			raw9.RGB24[0], raw9.RGB24[1], raw9.RGB24[2])
 	}
@@ -592,6 +598,10 @@ func SelfTestAppCoreOnHardware(pool *Pool, g *gic.Controller) (AppCoreSelfTestRe
 		0xd63f0180,
 		selftestLDRX(11, 19, 0x28),
 		selftestSTRW(0, 11, 0x478), // ok_rc
+		selftestLDRX(12, 19, 0xc0),
+		selftestLDRX(13, 12, 0x10),
+		0xb94011ae,                 // ldr w14, [x13, #16] (viewport->back_slot after flip -> 0)
+		selftestSTRW(14, 11, 0x480),
 		0x5280002e,
 		selftestSTRW(14, 11, 0x47c), // done flag
 		0xa8c17bf3,
@@ -630,6 +640,7 @@ func SelfTestAppCoreOnHardware(pool *Pool, g *gic.Controller) (AppCoreSelfTestRe
 	cropAllowed := binary.LittleEndian.Uint32(shared10[0x470:0x474])
 	cropRejectRC := int32(binary.LittleEndian.Uint32(shared10[0x474:0x478]))
 	okRC := int32(binary.LittleEndian.Uint32(shared10[0x478:0x47c]))
+	vpAfter10 := binary.LittleEndian.Uint32(shared10[0x480:0x484])
 	raw10, errRaw10 := sess10.CapturePresenterFrame("raw")
 	disp10, errDisp10 := sess10.CapturePresenterFrame("display")
 	_ = sess10.Stop()
@@ -638,7 +649,7 @@ func SelfTestAppCoreOnHardware(pool *Pool, g *gic.Controller) (AppCoreSelfTestRe
 	runtime.KeepAlive(ovBuf)
 	wantBlend := compositeOverlayPixelScalar(0x00102030, 0x80800000)
 	off165 := (CpuHdmiOutWidth + CpuHdmiPictureLeft + 5) * 3
-	if cropAllowed != 0 || cropRejectRC != -22 || okRC != 0 || errRaw10 != nil || errDisp10 != nil ||
+	if cropAllowed != 0 || cropRejectRC != -22 || okRC != 0 || vpAfter10 != 0 || errRaw10 != nil || errDisp10 != nil ||
 		raw10.RGB24[0] != 0x10 || raw10.RGB24[1] != 0x20 || raw10.RGB24[2] != 0x30 ||
 		raw10.RGB24[off165+0] != 0x10 || raw10.RGB24[off165+1] != 0x20 || raw10.RGB24[off165+2] != 0x30 ||
 		disp10.RGB24[0] != 0x00 || disp10.RGB24[1] != 0x00 || disp10.RGB24[2] != 0xFF ||
@@ -646,8 +657,8 @@ func SelfTestAppCoreOnHardware(pool *Pool, g *gic.Controller) (AppCoreSelfTestRe
 		disp10.RGB24[off165+1] != byte(wantBlend>>8) ||
 		disp10.RGB24[off165+2] != byte(wantBlend) {
 		return AppCoreSelfTestResult{}, fmt.Errorf(
-			"case10 failed: cropAllowed=%d rejectRC=%d okRC=%d raw0=(%x,%x,%x) disp0=(%x,%x,%x) disp165=(%x,%x,%x) want=%#x",
-			cropAllowed, cropRejectRC, okRC,
+			"case10 failed: cropAllowed=%d rejectRC=%d okRC=%d vpAfter=%d raw0=(%x,%x,%x) disp0=(%x,%x,%x) disp165=(%x,%x,%x) want=%#x",
+			cropAllowed, cropRejectRC, okRC, vpAfter10,
 			raw10.RGB24[0], raw10.RGB24[1], raw10.RGB24[2],
 			disp10.RGB24[0], disp10.RGB24[1], disp10.RGB24[2],
 			disp10.RGB24[off165+0], disp10.RGB24[off165+1], disp10.RGB24[off165+2], wantBlend)

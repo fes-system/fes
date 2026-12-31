@@ -366,8 +366,9 @@ static void draw_text(uint32_t *fb, uint32_t x, uint32_t y, uint32_t scale, uint
 
 static void bench_presenter_run(fes_routine_ctx_t *ctx) {
     bench_state_t *st = bench_shared_state(ctx);
-    uint32_t slot = 0u;
+    uint32_t slot = fes_presenter_back_slot(ctx, 0u);
     while (!ctx->stop_req || __atomic_load_n(ctx->stop_req, __ATOMIC_ACQUIRE) == 0u) {
+        slot = fes_presenter_back_slot(ctx, slot);
         uint32_t *fb = (uint32_t *)ctx->scanout_slots[slot & 1u];
         if (fb && ctx->host && ctx->host->scanout_present) {
             uint32_t status = st ? __atomic_load_n(&st->status, __ATOMIC_ACQUIRE) : BENCH_STATUS_IDLE;
@@ -433,8 +434,9 @@ static void bench_presenter_run(fes_routine_ctx_t *ctx) {
                     footer[k * 2u + 1u] = 0xFF000000u | (((w >> 8)  & 0xFFu) << 16) |  (w & 0xFFu);
                 }
             }
-            (void)ctx->host->scanout_present(slot & 1u, 0u);
-            slot ^= 1u;
+            if (ctx->host->scanout_present(slot & 1u, 0u) == 0) {
+                slot = fes_presenter_back_slot(ctx, slot ^ 1u);
+            }
         }
 #if defined(__aarch64__)
         for (volatile uint32_t d = 0u; d < 200000u; ++d) { }

@@ -184,6 +184,7 @@ int main(int argc, char** argv)
 		proc.WakePresenterDone();
 		assert(proc.WaitFaulted(1000));
 		assert(proc.control()->test_rc0.load(std::memory_order_acquire) == 0);
+		assert(proc.control()->test_out0.load(std::memory_order_acquire) == (slot ^ 1u));
 		assert(px[0] == 0xFF224466u);
 		const auto res = proc.Stop(100);
 		assert(res.exited && !res.forced_kill && res.exit_code == 0);

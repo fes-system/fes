@@ -406,6 +406,7 @@ int HostScanoutPresent(std::uint32_t slot_index, std::uint32_t crop_960)
 	const std::uint32_t next_back = g_ctrl->present_back_slot.load(std::memory_order_acquire);
 	if (next_back < 2u) {
 		(void)mprotect(g_presenter_slots[next_back], kAppCoreScanoutSlotBytes, PROT_READ | PROT_WRITE);
+		__atomic_store_n(reinterpret_cast<std::uint32_t*>(g_ctrl->viewport_hint + 16), next_back, __ATOMIC_RELEASE);
 	}
 	g_ctrl->present_calls.fetch_add(1u, std::memory_order_relaxed);
 	return st;
@@ -735,12 +736,17 @@ int RunChildTestCase(AppCoreHostTestCase tc, AppCoreHostControlPage* ctrl,
 	}
 	if (tc == AppCoreHostTestCase::presenter_flip_and_revoke_fault) {
 		const std::uint32_t back = ctrl->present_back_slot.load(std::memory_order_acquire);
-		if (back >= 2u || g_presenter_slots[back] == nullptr) return 2;
+		const std::uint32_t vp_back = __atomic_load_n(
+			reinterpret_cast<const volatile std::uint32_t*>(ctrl->viewport_hint + 16), __ATOMIC_ACQUIRE);
+		if (back >= 2u || vp_back != back || g_presenter_slots[back] == nullptr) return 2;
 		auto* px = static_cast<std::uint32_t*>(g_presenter_slots[back]);
 		px[0] = 0xFF224466u;
 		px[1] = 0xFF224466u;
 		ctrl->ready.store(1, std::memory_order_release);
 		const int rc = HostScanoutPresent(back, 0u);
+		const std::uint32_t vp_after = __atomic_load_n(
+			reinterpret_cast<const volatile std::uint32_t*>(ctrl->viewport_hint + 16), __ATOMIC_ACQUIRE);
+		ctrl->test_out0.store(vp_after, std::memory_order_release);
 		ctrl->test_rc0.store(rc, std::memory_order_release);
 		// Now `back` is revoked (PROT_NONE); writing it MUST SIGSEGV into handler.
 		if (sigsetjmp(g_step_jmp, 1) == 0) {
@@ -1281,6 +1287,8 @@ Error AppCoreHostProcess::SpawnWithMemfds(AppCoreHostLaunchConfig cfg,
 	control_->cntfrq_hz = ReadHostCntFrqHz();
 	control_->present_back_slot.store(cfg.initial_back_slot, std::memory_order_relaxed);
 	control_->present_crop_allowed.store(cfg.initial_crop_allowed, std::memory_order_relaxed);
+	__atomic_store_n(reinterpret_cast<std::uint32_t*>(control_->viewport_hint + 16),
+		cfg.initial_back_slot & 1u, __ATOMIC_RELEASE);
 	shared_ = static_cast<std::uint8_t*>(sm);
 
 	int image_fd = -1;
@@ -1583,7 +1591,7 @@ void AppCoreHostProcess::UpdateInputSnapshot(const void* data, std::size_t bytes
 void AppCoreHostProcess::UpdateViewportHint(const void* data, std::size_t bytes)
 {
 	if (control_ == nullptr || data == nullptr) return;
-	const std::size_t n = std::min<std::size_t>(bytes, sizeof(control_->viewport_hint));
+	const std::size_t n = std::min<std::size_t>(bytes, 16u);
 	std::memcpy(control_->viewport_hint, data, n);
 }
 

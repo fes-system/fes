@@ -754,14 +754,15 @@ func (p *Pool) AcquireSlotSession(topo TopologyConfig) (*SlotSession, error) {
 	}
 
 	if sess.isPresenter {
+		initBack := sess.presenterDispSlot ^ 1
 		vp := appViewportPagePtr()
 		clear(vp[:])
 		binary.LittleEndian.PutUint16(vp[4:6], CpuHdmiOutWidth)
 		binary.LittleEndian.PutUint16(vp[6:8], CpuHdmiOutHeight)
 		binary.LittleEndian.PutUint32(vp[12:16], 1) // crop_960_allowed = 1 initially
+		binary.LittleEndian.PutUint32(vp[16:20], uint32(initBack))
 		cleanCacheRange(uintptr(unsafe.Pointer(&vp[0])), appPageBytes)
 
-		initBack := sess.presenterDispSlot ^ 1
 		appPresenterMB.backSlot.Store(uint64(initBack))
 		appPresenterMB.cropAllowed.Store(1)
 		appPresenterMB.overlayActive.Store(0)
@@ -1067,6 +1068,7 @@ func (s *SlotSession) SetPresenterOverlay(view *AppPresenterOverlay) error {
 			}
 			binary.LittleEndian.PutUint32(vp[12:16], allow)
 		}
+		binary.LittleEndian.PutUint32(vp[16:20], uint32(appPresenterMB.backSlot.Load()&1))
 		cleanCacheRange(uintptr(unsafe.Pointer(&vp[0])), appPageBytes)
 	}
 
@@ -1274,6 +1276,8 @@ func (s *SlotSession) servicePresenterLoop() {
 			nextBack := slotIdx ^ 1
 			appPresenterMB.result = res
 			appPresenterMB.backSlot.Store(uint64(nextBack))
+			vp := appViewportPagePtr()
+			atomic.StoreUint32((*uint32)(unsafe.Pointer(&vp[16])), uint32(nextBack))
 			nextHWBack := s.presenterDispSlot ^ 1
 			appPresenterMB.compArgs.Dst = uint64(s.presenterSlots[nextHWBack])
 			appPresenterMB.slotL2Desc = computePresenterL2Descs(appSlotTablePtr(SlotPerf1), nextBack, ovActive)

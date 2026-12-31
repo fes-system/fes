@@ -80,8 +80,11 @@ static inline int _fes_cosim_present(uint32_t slot_index, uint32_t crop_960) {
     fes_cosim_session_t *s = g_fes_cosim_active;
     if (!s) return -1;
     s->present_count++;
-    if (s->present_cb) return s->present_cb(s->user, slot_index, crop_960);
-    return 0;
+    int rc = s->present_cb ? s->present_cb(s->user, slot_index, crop_960) : 0;
+    if (rc == 0 && slot_index < 2u) {
+        s->viewport.back_slot = slot_index ^ 1u;
+    }
+    return rc;
 }
 
 static inline void _fes_cosim_jit_flush_all(void) {}

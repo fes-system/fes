@@ -64,6 +64,8 @@ typedef struct fes_viewport_hint {
     uint16_t height;
     uint32_t overlay_focused;  /* 1 = Tenfoot owns input and overlays the picture */
     uint32_t crop_960_allowed; /* 1 = no overlay active; packed 960x720 scanout permitted */
+    uint32_t back_slot;        /* Current writable scanout_slots[] index (0 or 1) */
+    uint32_t _pad0;            /* Pad to 24 bytes */
 } fes_viewport_hint_t;
 
 /* Seqlocked bottom-LCD touch hitbox published by a custom perf1 presenter
@@ -244,6 +246,17 @@ static inline uint32_t fes_coherent_wait_change32(const volatile uint32_t *word,
 #endif
 }
 
+static inline uint32_t fes_presenter_back_slot(const fes_routine_ctx_t *ctx,
+                                               uint32_t fallback_slot) {
+    if (ctx && ctx->host && ctx->host->viewport) {
+        uint32_t s = __atomic_load_n(&ctx->host->viewport->back_slot, __ATOMIC_ACQUIRE);
+        if (s <= 1u) {
+            return s;
+        }
+    }
+    return fallback_slot & 1u;
+}
+
 static inline void fes_presenter_publish_touch_rect(const fes_routine_ctx_t *ctx,
                                                     uint16_t x, uint16_t y,
                                                     uint16_t width, uint16_t height) {
@@ -282,6 +295,7 @@ FES_STATIC_ASSERT(sizeof(fes_media_req_t) == 32u, "fes_media_req_t size");
 FES_STATIC_ASSERT(sizeof(fes_media_resp_t) == 16u, "fes_media_resp_t size");
 FES_STATIC_ASSERT(sizeof(fes_media_ring_t) == 0x400u, "fes_media_ring_t size");
 FES_STATIC_ASSERT(sizeof(fes_presenter_touch_rect_t) == 16u, "fes_presenter_touch_rect_t size");
+FES_STATIC_ASSERT(sizeof(fes_viewport_hint_t) == 24u, "fes_viewport_hint_t size");
 #if defined(__aarch64__) || defined(__LP64__) || defined(_LP64)
 FES_STATIC_ASSERT(sizeof(fes_routine_vtable_t) == 48u, "fes_routine_vtable_t size");
 FES_STATIC_ASSERT(sizeof(fes_appcore_export_t) == 16u, "fes_appcore_export_t size");

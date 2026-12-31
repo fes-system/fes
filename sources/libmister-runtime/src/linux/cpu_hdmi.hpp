@@ -74,7 +74,7 @@ public:
 	virtual std::uint32_t RefreshHz() const { return 60u; }
 };
 
-std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware);
+std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware, bool require_capture = true);
 
 // Optional CPU-side premultiplied ARGB8888 UI overlay snapshot (1280x720).
 struct CpuHdmiOverlayView {
