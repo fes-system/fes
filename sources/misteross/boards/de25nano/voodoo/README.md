@@ -500,7 +500,7 @@ to a new private file. Never publish traces or game media.
    establish boot or gameplay with the FPGA as the only card.
 
    The Linux and FesOS receivers pin the managed development image built
-   from `9f9c95c7b`. It advertises all three capabilities. Both receivers
+   from `eaec94fef`. It advertises all three capabilities. Both receivers
    require bit 6 before sending protected colour batches and bit 7 before
    depth writes. Front triangles also require bit 8. Update the package
    and build identities only after a new managed build passes timing
