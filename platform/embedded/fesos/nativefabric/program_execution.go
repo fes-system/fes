@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime/metrics"
 	"time"
 
 	"github.com/fes-system/fes/platform/de25runtime/computer"
@@ -527,6 +528,28 @@ func (p *programService) startCoreV2Execution(
 
 // startStep names each start step on the serial console. Diagnostic only.
 func startStep(step string) {
-	fmt.Printf("FES_START_STEP %s\n", step)
+	fmt.Printf("FES_START_STEP %s %s\n", step, heapNumbers())
 	time.Sleep(8 * time.Millisecond)
+	if step == "running" {
+		go func() {
+			for range 90 {
+				time.Sleep(2 * time.Second)
+				fmt.Printf("FES_HEAP %s\n", heapNumbers())
+			}
+		}()
+	}
+}
+
+// heapNumbers reads metrics that need no stop of the world. All in KiB.
+func heapNumbers() string {
+	m := []metrics.Sample{
+		{Name: "/gc/heap/live:bytes"}, {Name: "/gc/heap/goal:bytes"},
+		{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/memory/classes/total:bytes"},
+		{Name: "/memory/classes/heap/released:bytes"}, {Name: "/gc/heap/allocs:bytes"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+	}
+	metrics.Read(m)
+	k := func(i int) uint64 { return m[i].Value.Uint64() >> 10 }
+	return fmt.Sprintf("live=%d goal=%d objects=%d total=%d released=%d allocated=%d cycles=%d",
+		k(0), k(1), k(2), k(3), k(4), k(5), m[6].Value.Uint64())
 }
