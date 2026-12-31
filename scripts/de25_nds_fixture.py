@@ -37,6 +37,8 @@ SOURCES = {
     "wdepth9.S": "d1fbb4ebb3a776e7120fa78fc65c5d9d11b45166c16d50a1fd0bd504ead20243",
     "image.py": "7a825a245c54c06980b651eb7e0248eb4d85ae594e545e63f3c1406679587508",
 }
+# This packer adds opt-in DSi headers. Both revisions produce the same DS cards.
+DSI_PACKER_SHA256 = "d1fab6fbc4c07c1b30f6d66b95f40b9fbb9d35f2c91e1972e3be5452a8573bf7"
 BUTTONS = Path(__file__).parent / "powerboat/de25_nds_smoke/buttons.S"
 BUTTONS_SHA256 = "be28ad59d044a7ff621055a25b109bd0a686dff0ed84839c8c353b5c7c2402ba"
 CARDS = {
@@ -106,7 +108,8 @@ def prepare(package, output, prebuilt=None):
             if path not in tree:
                 raise ValueError(f"missing DS diagnostic source {path}")
             data = native_core.blob(work / "family", revision, path)
-            if hashlib.sha256(data).hexdigest() != digest:
+            allowed = (digest, DSI_PACKER_SHA256) if name == "image.py" else (digest,)
+            if hashlib.sha256(data).hexdigest() not in allowed:
                 raise ValueError(f"review changed DS diagnostic source {path} before running its checks")
             (work / name).write_bytes(data)
 
