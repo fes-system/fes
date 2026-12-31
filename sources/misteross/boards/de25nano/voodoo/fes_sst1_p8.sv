@@ -122,6 +122,7 @@ module fes_sst1_p8 (
     // fill writes the even and odd columns of just one row parity.
     logic [31:0] rows;
     (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] present [32];
+    logic [31:0] masks [2];
     logic [8:0] slot [4];
     logic [16:0] tag [4];
     logic [3:0] missing;
@@ -133,7 +134,9 @@ module fes_sst1_p8 (
     assign address = tag[first];
     wire [8:0] fill_slot = slot[first];
     wire [4:0] row = fill_slot[8:4];
-    wire [31:0] previous = rows[row] ? present[row] : 32'b0;
+    // Reuse the held lookup for the fill. Reading present[row] during
+    // its update would need a separate old-data port in logic.
+    wire [31:0] previous = rows[row] ? masks[first[1]] : 32'b0;
     always_ff @(posedge clk) begin
         // Ignore the mixed-port read during a fill. Read the held
         // addresses again before using any of the four outputs.
@@ -159,6 +162,12 @@ module fes_sst1_p8 (
         wire [7:0] x = coord[0][coord[0][0][0] ^ i[0]];
         wire [7:0] y = coord[1][coord[1][0][0] ^ i[1]];
         wire [8:0] set_index = {y[6:1],x[7:5]};
+        wire [8:0] read_slot = step ? set_index : slot[i];
+        // One 32-bit mask covers four rows of eight lines. Both X
+        // banks on this Y read the same word even across a line edge.
+        if (i%2 == 0) begin : g_mask
+            always_ff @(posedge clk) masks[i/2] <= present[read_slot[8:4]];
+        end
         logic used;
         logic [3:0] lane;
         (* ramstyle = "M20K, no_rw_check" *) logic [144:0] cache [512];
@@ -170,10 +179,10 @@ module fes_sst1_p8 (
         always_ff @(posedge clk) begin
             if (waiting && response && first[1] == i[1])
                 cache[fill_slot] <= {address,half_line};
-            line <= cache[step ? set_index : slot[i]];
+            line <= cache[read_slot];
         end
         assign missing[i] = used && (!rows[slot[i][8:4]] ||
-                            !present[slot[i][8:4]][{slot[i][3:0],i[1]}] ||
+                            !masks[i/2][{slot[i][3:0],i[1]}] ||
                             line[144:128] != tag[i]);
         logic [1:0] bank, source;
         always_ff @(posedge clk) if (step) begin

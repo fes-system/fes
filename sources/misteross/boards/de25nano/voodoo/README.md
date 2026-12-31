@@ -281,6 +281,8 @@ coordinates within the 8.4 texel range. Six radix-4 stages compute both
 coordinates. A 1,024-line cache supplies four palette indices in parallel.
 The low bits of X and Y select four independent banks. Each fill splits
 32 adjacent indices between even and odd columns of one row parity.
+Each pair of column banks shares a registered validity mask. Fills
+reuse that mask and retry the lookup after the data and mask writes.
 Clamped taps and zero-weight neighbours reuse the selected index. Palette
 edits take effect without refilling. The bench checks row conflicts,
 bank order, clamps and the number of reads at exact texel centres.

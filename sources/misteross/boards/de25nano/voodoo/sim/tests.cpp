@@ -284,7 +284,7 @@ static void banked_palette_test() {
                 {0x30c,4}, {0xb34,0x80ff0000}, {0xb38,0x8000ff00},
                 {0xb34,0x810000ff}, {0xb38,0x81ffffff}, {0xbc,ieee(.5)},
                 {0x8c,0}, {0x94,0}, {0x9c,ieee(4)}};
-    for (unsigned y : {0,1,2,64,128,255}) {
+    for (unsigned y : {0,1,2,3,4,64,128,255}) {
         unsigned word = y & 1 ? 0x01000302 : 0x03020100;
         if (y == 64 || y == 128) word ^= y == 64 ? 0x01010101 : 0x02020202;
         for (unsigned x : {0,28,32,252}) s.push_back({0x800000 + 512*y + x,word});
@@ -310,12 +310,19 @@ static void banked_palette_test() {
     sample(255.9375, 255.9375);
     s.push_back({0xb38,0x81ff00ff});
     sample(255.9375, 255.9375);
+    // Four cold lines in two validity words. Both words must preserve
+    // their older hits. An upload then invalidates even matching tags.
+    sample(31.75, 3.75);
+    sample(32.25, 4.25);
+    sample(32.25, 1.25);
+    s.push_back({0x800000 + 512*3 + 28,0x03030303});
+    sample(31.75, 3.75);
     for (bool stress : {false,true}) {
         Bench b;
         b.run(s,stress);
         b.require_success(s);
         verify_pixels(s,b);
-        check(b.ram.tex_reads == 10, "P8 bank selection or zero-weight fetch");
+        check(b.ram.tex_reads == 18, "P8 bank selection, validity or zero-weight fetch");
     }
 }
 
