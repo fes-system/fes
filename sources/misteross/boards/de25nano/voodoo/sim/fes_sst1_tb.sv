@@ -54,7 +54,7 @@ module fes_sst1_tb (
         .tmu_valid(unused_tmu_valid), .tmu_write(unused_tmu_write), .tmu_addr(unused_tmu_addr),
         .tmu_data(unused_tmu_data), .tmu_be(unused_tmu_be),
         .tmu_ready(1'b1), .tmu_rvalid(1'b0), .tmu_rdata(256'b0),
-        .command_reset(reset), .raster_reset(reset), .sampler_reset(reset),
+        .command_reset(reset), .setup_reset(reset), .raster_reset(reset), .sampler_reset(reset),
         .clk, .reset, .memory_ready, .vblank, .port_reset(reset),
         .front_grant(1'b1), .front_request(unused_front_request), .host_valid(play ? rom_valid : host_valid && !fifo_only),
         .host_ready(card_ready), .host_addr(play ? rom_addr : host_addr), .host_data(play ? rom_data : host_data),

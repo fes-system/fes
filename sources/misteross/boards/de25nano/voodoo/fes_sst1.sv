@@ -2,7 +2,7 @@
 // The test boundary is after PCI address decoding. All writes, including
 // initialization, are serialized here. Status is a live sideband read.
 module fes_sst1 (
-    input  logic clk, reset, raster_reset, sampler_reset, vblank,
+    input  logic clk, reset, setup_reset, raster_reset, sampler_reset, vblank,
     input logic front_grant,
     output logic front_request,
     input  logic host_valid,
@@ -301,7 +301,7 @@ module fes_sst1 (
     wire accept_swap = host_valid && host_ready && incoming_swap;
 
     always_ff @(posedge clk) begin
-        if (reset) begin
+        if (setup_reset) begin
             fault <= 0;
             fault_addr <= 0;
             pending <= 0;

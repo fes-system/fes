@@ -47,14 +47,15 @@ module fes_sst1_managed #(
     // edge is counted before stopping can qualify the drain. Keep the
     // AXI port on the board reset, independent of this registered reset.
     // Separate physical launch registers for the AXI adapter, command
-    // decoder, rasterizer and samplers. All observe the same drain edge.
-    (* preserve, dont_merge *) logic card_reset = 1, command_reset = 1;
+    // decoder, setup register file, rasterizer and samplers. All observe the same drain edge.
+    (* preserve, dont_merge *) logic card_reset = 1, command_reset = 1, setup_reset = 1;
     (* preserve, dont_merge *) logic raster_reset = 1, sampler_reset = 1;
     logic card_ready = 0;
     wire reset_next = reset || (stopping && drained && scan_idle);
     always_ff @(posedge clk) begin
         card_reset <= reset_next;
         command_reset <= reset_next;
+        setup_reset <= reset_next;
         raster_reset <= reset_next;
         sampler_reset <= reset_next;
         card_ready <= !reset && !hold && !stopping && calibrated &&
@@ -153,7 +154,7 @@ module fes_sst1_managed #(
     fes_sst1_de25 #(.WINDOW(WINDOW), .SEPARATE_TMU(1)) card (
         .tmu_valid, .tmu_write, .tmu_addr, .tmu_data, .tmu_be, .tmu_ready, .tmu_rvalid, .tmu_rdata,
         .card_events, .port_events,
-        .command_reset, .raster_reset, .sampler_reset,
+        .command_reset, .setup_reset, .raster_reset, .sampler_reset,
         .clk, .reset(card_reset), .port_reset(reset), .front_request,
         .front_grant(!published || (paused && scan_idle)), .memory_ready(card_ready), .vblank,
         .host_valid(!halted && (published ? live_valid : host_valid)), .host_ready,
