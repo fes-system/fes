@@ -20,9 +20,20 @@ func ServeListener(ctx context.Context, ln net.Listener, engine *Engine) error {
 	if ctx == nil || ln == nil || engine == nil {
 		return errors.New("de25engine: nil ServeListener argument")
 	}
+	var (
+		mu     sync.Mutex
+		active = make(map[net.Conn]struct{})
+		closed bool
+	)
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
+		mu.Lock()
+		closed = true
+		for c := range active {
+			_ = c.Close()
+		}
+		mu.Unlock()
 	}()
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -34,10 +45,23 @@ func ServeListener(ctx context.Context, ln net.Listener, engine *Engine) error {
 			}
 			return fmt.Errorf("de25engine: accept: %w", err)
 		}
+		mu.Lock()
+		if closed {
+			mu.Unlock()
+			_ = conn.Close()
+			return nil
+		}
+		active[conn] = struct{}{}
+		mu.Unlock()
 		wg.Add(1)
 		go func(c net.Conn) {
 			defer wg.Done()
-			defer func() { _ = c.Close() }()
+			defer func() {
+				mu.Lock()
+				delete(active, c)
+				mu.Unlock()
+				_ = c.Close()
+			}()
 			handleConn(ctx, c, engine)
 		}(conn)
 	}

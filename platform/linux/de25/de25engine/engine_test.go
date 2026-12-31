@@ -272,8 +272,47 @@ func TestServeUnixRoundTrip(t *testing.T) {
 	if r := call(`{"protocol":2,"operation":"bogus_op"}`); r.OK || r.Error == nil || r.Error.Code != "unsupported_interface" {
 		t.Fatalf("unknown op not rejected: %+v", r)
 	}
+	if r := call(`{"protocol":2,"operation":"load_development_rbf","rbf":"/tmp/a.rbf","programming_profile":"wrong"}`); r.OK || r.Error == nil || r.Error.Code != "unsupported_programming_profile" {
+		t.Fatalf("wrong programming_profile not rejected: %+v", r)
+	}
+	if r := call(`{"protocol":2,"operation":"load_development_rbf","rbf":"/tmp/a.rbf","programming_profile":"development-contained-v1"}`); !r.OK || r.State != "running_development" {
+		t.Fatalf("load_development_rbf failed: %+v", r)
+	}
+	// Hold an open client connection with no request data and ensure cancel still exits promptly.
+	idleConn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatalf("dial idle conn: %v", err)
+	}
+	defer func() { _ = idleConn.Close() }()
 	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("ServeUnix returned error: %v", err)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("ServeUnix returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ServeUnix did not exit promptly with an open unfinished client connection")
+	}
+}
+
+func TestEnginePartialOverlayFailureLatchesRebootRequired(t *testing.T) {
+	fpga := newFakeFPGA()
+	fpga.applyErr = errors.New("search path clear failed")
+	fpga.removeErr = errors.New("overlay busy")
+	eng, err := New(Config{
+		FPGA:              fpga,
+		BuildOverlay:      func() ([]byte, error) { return []byte("DTBO"), nil },
+		ReadFile:          func(string) ([]byte, error) { return []byte{1, 2}, nil },
+		RuntimeInstanceID: "99999999888888887777777766666666",
+	})
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	resp := eng.LoadDevelopmentRBF(context.Background(), "/tmp/partial.rbf")
+	if resp.OK || resp.State != "reboot_required" || resp.Error == nil || resp.Error.Code != "idle_failed" || resp.Error.Phase != "recovery" {
+		t.Fatalf("expected reboot_required idle_failed/recovery, got %+v", resp)
+	}
+	if !fpga.leased {
+		t.Fatal("expected FPGA lease to stay held when overlay rollback fails")
 	}
 }

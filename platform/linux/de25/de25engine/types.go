@@ -113,7 +113,8 @@ type Response struct {
 type Request struct {
 	Protocol           int    `json:"protocol"`
 	Operation          string `json:"operation"`
-	Path               string `json:"path,omitempty"`
+	RBF                string `json:"rbf,omitempty"`
+	ProgrammingProfile string `json:"programming_profile,omitempty"`
 	PackageID          string `json:"package_id,omitempty"`
 	ExpectedGeneration uint64 `json:"expected_generation,omitempty"`
 	Port               uint8  `json:"port,omitempty"`

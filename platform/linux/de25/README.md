@@ -17,7 +17,7 @@ This module uses `golang.org/x/sys/unix` directly with zero `cgo`, zero TamaGo, 
 - `mmio` — `/dev/mem` page-aligned lazy MMIO mapper and bounded resource-relative adapters implementing `computer.IO`, `hpswindow.IO`, and `mistershell.IO` (`NewMisterShellIO`) plus Model 3, NDS, PR bridge, and PR control CSR windows.
 - `i2cdev` — `/dev/i2c-*` (`I2C_RDWR`) register adapter implementing `adv7513.Bus`.
 - `evdev` — Non-blocking `/dev/input/event*` reader and gamepad event translator matching `native/linux/input.cpp`.
-- `de25engine` — Socket-independent Protocol-2 runtime state machine and Unix-socket server wiring `fpgamgr`, `mmio`, `i2cdev`/`adv7513`, and `mistershell` (`status`, `stop`, `development_rbf`, `set_controller`).
+- `de25engine` — Socket-independent Protocol-2 runtime state machine and Unix-socket server wiring `fpgamgr`, `mmio`, `i2cdev`/`adv7513`, and `mistershell` (`status`, `stop`, `load_development_rbf`, `set_controller`).
 - `cmd/mister-runtime-de25` — Feature-flagged (`FES_DE25_GO_RUNTIME=1`) Protocol-2 runtime daemon over `/run/mister-runtime.sock` for Stage 2b DE25 Linux HIL qualification.
 
 ## Verification

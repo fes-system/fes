@@ -19,6 +19,7 @@ const (
 	defaultOverlayName      = "fes-runtime"
 	defaultFirmwareName     = "fes-runtime-core.rbf"
 	defaultMaxFirmwareBytes = 32 * 1024 * 1024
+	containedDevProfile     = "development-contained-v1"
 )
 
 // Engine owns the DE25 Linux runtime state machine and hardware backend lifecycle.
@@ -91,7 +92,7 @@ func (e *Engine) InstanceID() string {
 func defaultCapabilities() Capabilities {
 	// Strictly sorted and unique to satisfy misterruntime.validCapabilities.
 	return Capabilities{
-		ProgrammingProfiles: []string{"de25-mister-shell-v1"},
+		ProgrammingProfiles: []string{"de25-mister-shell-v1", containedDevProfile},
 		ABIs: []ABI{
 			{
 				ID:    "fes.mister-shell",
@@ -158,8 +159,11 @@ func (e *Engine) Handle(ctx context.Context, req Request) Response {
 		return e.Status(ctx)
 	case "stop":
 		return e.Stop(ctx)
-	case "development_rbf":
-		return e.LoadDevelopmentRBF(ctx, req.Path)
+	case "load_development_rbf":
+		if req.ProgrammingProfile != containedDevProfile {
+			return e.errorResponse("unsupported_programming_profile", fmt.Sprintf("programming profile %q unsupported (want %q)", req.ProgrammingProfile, containedDevProfile), "compatibility")
+		}
+		return e.LoadDevelopmentRBF(ctx, req.RBF)
 	case "set_controller":
 		return e.SetController(ctx, req)
 	default:
@@ -177,11 +181,39 @@ func (e *Engine) errorResponse(code, msg, phase string) Response {
 	})
 }
 
+// rollbackLocked attempts to remove the overlay and release the lease. If
+// removal fails (and is not os.ErrNotExist), ownership stays latched in
+// reboot_required so subsequent loads cannot race a partially applied overlay.
+func (e *Engine) rollbackLocked(origCode, origMsg, origPhase string) Response {
+	remErr := e.cfg.FPGA.RemoveOverlay(e.cfg.OverlayName)
+	if remErr != nil && !errors.Is(remErr, os.ErrNotExist) {
+		errPayload := &ErrorPayload{
+			Code:    "idle_failed",
+			Message: fmt.Sprintf("%s (overlay rollback failed: %v)", origMsg, remErr),
+			Phase:   "recovery",
+		}
+		e.activeOverlay = e.cfg.OverlayName
+		e.hasActiveBitmap = true
+		e.shell = nil
+		e.state = "reboot_required"
+		e.execution = "none"
+		e.rebootRequired = true
+		e.lastError = errPayload
+		return e.snapshotLocked(errPayload)
+	}
+	_ = e.cfg.FPGA.ReleaseLease()
+	return e.snapshotLocked(&ErrorPayload{
+		Code:    origCode,
+		Message: origMsg,
+		Phase:   origPhase,
+	})
+}
+
 // LoadDevelopmentRBF validates, stages, applies an overlay for rbfPath, and
 // optionally opens a MiSTer shell session if configured.
 func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Response {
 	if rbfPath == "" || !filepath.IsAbs(rbfPath) || strings.ContainsRune(rbfPath, 0) {
-		return e.errorResponse("invalid_request", "development_rbf requires an absolute path", "request")
+		return e.errorResponse("invalid_request", "load_development_rbf requires an absolute rbf path", "request")
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -246,46 +278,23 @@ func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Respons
 		})
 	}
 	if err := e.cfg.FPGA.ApplyOverlay(e.cfg.OverlayName, dtbo); err != nil {
-		_ = e.cfg.FPGA.ReleaseLease()
-		return e.snapshotLocked(&ErrorPayload{
-			Code:    "program_failed",
-			Message: fmt.Sprintf("apply overlay: %v", err),
-			Phase:   "programming",
-		})
+		return e.rollbackLocked("program_failed", fmt.Sprintf("apply overlay: %v", err), "programming")
 	}
 	state, err := e.cfg.FPGA.State()
 	if err != nil || strings.TrimSpace(state) != "operating" {
-		_ = e.cfg.FPGA.RemoveOverlay(e.cfg.OverlayName)
-		_ = e.cfg.FPGA.ReleaseLease()
-		return e.snapshotLocked(&ErrorPayload{
-			Code:    "program_failed",
-			Message: fmt.Sprintf("fpga_manager state=%q err=%v", state, err),
-			Phase:   "programming",
-		})
+		return e.rollbackLocked("program_failed", fmt.Sprintf("fpga_manager state=%q err=%v", state, err), "programming")
 	}
 
 	var shell ShellSession
 	if e.cfg.OpenShell != nil {
 		shell, err = e.cfg.OpenShell(ctx)
 		if err != nil {
-			_ = e.cfg.FPGA.RemoveOverlay(e.cfg.OverlayName)
-			_ = e.cfg.FPGA.ReleaseLease()
-			return e.snapshotLocked(&ErrorPayload{
-				Code:    "core_mismatch",
-				Message: fmt.Sprintf("open MiSTer shell: %v", err),
-				Phase:   "identity",
-			})
+			return e.rollbackLocked("core_mismatch", fmt.Sprintf("open MiSTer shell: %v", err), "identity")
 		}
 		if shell != nil {
 			if err := shell.Start(ctx); err != nil {
 				_ = shell.Quiesce(ctx)
-				_ = e.cfg.FPGA.RemoveOverlay(e.cfg.OverlayName)
-				_ = e.cfg.FPGA.ReleaseLease()
-				return e.snapshotLocked(&ErrorPayload{
-					Code:    "io_failed",
-					Message: fmt.Sprintf("start MiSTer shell: %v", err),
-					Phase:   "lifecycle",
-				})
+				return e.rollbackLocked("io_failed", fmt.Sprintf("start MiSTer shell: %v", err), "lifecycle")
 			}
 		}
 	}
