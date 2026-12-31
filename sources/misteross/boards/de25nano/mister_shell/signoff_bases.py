@@ -394,9 +394,36 @@ BASES = (
 )
 
 
+# Ninja-Kun's 24 MHz clk_sys is the first flip-flop divider of its 48 MHz
+# core PLL. These exact compiled constraints bind its clock name and phase to
+# that divider; accepting the name does not add a timing exception.
+NINJA_CLOCK_SDC = (
+    '    0 ninja_clk24 1 2',
+    '    set divider_reg [get_registers "${base}|emu|GameCore|clkgen|CLKDIV\\[$index\\]"]',
+    '    set divider_source [get_pins -compatibility_mode -nocase "${base}|emu|GameCore|clkgen|CLKDIV\\[$index\\]|clk"]',
+    '    create_generated_clock -name $name -source $divider_source -edges [list $first [expr {$first + $half}] [expr {$first + 2 * $half}]] $divider_reg',
+)
+NINJA_CLOCK_BASES = frozenset(('gp-reply', 'file-count-a', 'file-count-b', 'video-calc-words'))
+
+
 def select_bases(record):
-    """Choose one command FIFO mapping for the recorded port, never both."""
-    if record['parameters']['core_id'] != 'mister.megacd':
+    """Choose the exact port-specific mapping without changing crossing bounds."""
+    core_id = record['parameters']['core_id']
+    if core_id == 'mister.ninjakun':
+        chosen = []
+        for basis in BASES:
+            if basis['name'] not in NINJA_CLOCK_BASES:
+                chosen.append(basis)
+                continue
+            item = dict(basis)
+            item['match'] = dict(basis['match'])
+            for column in (2, 3):
+                if column in item['match']:
+                    item['match'][column] = item['match'][column].replace(CORE, '(?:' + CORE + '|ninja_clk24)')
+            item['sdc'] = (*basis['sdc'], *NINJA_CLOCK_SDC)
+            chosen.append(item)
+        return tuple(chosen)
+    if core_id != 'mister.megacd':
         return BASES
     command = shell_storage(
         'ddram-megacd-command', 'ddram|cmd_fifo|memory', 416, '2', 1,
