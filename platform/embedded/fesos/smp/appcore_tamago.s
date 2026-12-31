@@ -900,8 +900,8 @@ el0_present_revoked:
 	CBZ	R10, el0_present_signal
 	MOVD	$1, R10
 	MOVD	R10, 0xc8(R11)		// mb.didComposite = 1
-	// Save GP (X1..X18, X29, X30) + FPCR/FPSR + Q0..Q31 (768 bytes) before calling NEON compositor.
-	SUB	$768, RSP
+	// Save GP (X1..X28, X29, X30) + FPCR/FPSR + Q0..Q31 (800 bytes) before calling NEON compositor.
+	SUB	$800, RSP
 	MOVD	R1, 0x00(RSP)
 	MOVD	R2, 0x08(RSP)
 	MOVD	R3, 0x10(RSP)
@@ -923,6 +923,15 @@ el0_present_revoked:
 	MOVD	R19, 0x90(RSP)
 	MOVD	R29, 0x98(RSP)
 	MOVD	R30, 0xa0(RSP)
+	MOVD	R20, 0x2c0(RSP)
+	MOVD	R21, 0x2c8(RSP)
+	MOVD	R22, 0x2d0(RSP)
+	MOVD	R23, 0x2d8(RSP)
+	MOVD	R24, 0x2e0(RSP)
+	MOVD	R25, 0x2e8(RSP)
+	MOVD	R26, 0x2f0(RSP)
+	WORD	$0xf9017ffb		// STR X27, [SP, #0x2f8]
+	WORD	$0xf90183fc		// STR X28, [SP, #0x300]
 	WORD	$0xd53b440a		// MRS X10, FPCR
 	MOVD	R10, 0xa8(RSP)
 	WORD	$0xd53b442a		// MRS X10, FPSR
@@ -964,6 +973,15 @@ el0_present_revoked:
 	WORD	$0xacc16d5a		// LDP Q26, Q27, [X10], #32
 	WORD	$0xacc1755c		// LDP Q28, Q29, [X10], #32
 	WORD	$0xacc17d5e		// LDP Q30, Q31, [X10], #32
+	WORD	$0xf94183fc		// LDR X28, [SP, #0x300]
+	WORD	$0xf9417ffb		// LDR X27, [SP, #0x2f8]
+	MOVD	0x2f0(RSP), R26
+	MOVD	0x2e8(RSP), R25
+	MOVD	0x2e0(RSP), R24
+	MOVD	0x2d8(RSP), R23
+	MOVD	0x2d0(RSP), R22
+	MOVD	0x2c8(RSP), R21
+	MOVD	0x2c0(RSP), R20
 	MOVD	0xb0(RSP), R10
 	WORD	$0xd51b442a		// MSR FPSR, X10
 	MOVD	0xa8(RSP), R10
@@ -989,7 +1007,7 @@ el0_present_revoked:
 	MOVD	0x10(RSP), R3
 	MOVD	0x08(RSP), R2
 	MOVD	0x00(RSP), R1
-	ADD	$768, RSP
+	ADD	$800, RSP
 
 el0_present_signal:
 	// Signal Core 0 presenter service via reqSeq++.
