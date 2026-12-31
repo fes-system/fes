@@ -522,6 +522,103 @@ func (d *Driver) LoadArcade(ctx context.Context, stream, save []byte) error {
 	return nil
 }
 
+// LoadNeoGeo validates an FESNEO1 container, latches MVS/128MB SDRAM state
+// while holding reset, streams each section in order (always closing 0x53/0
+// even after a failed word), writes NeoGeoConfigRecord, and releases reset.
+func (d *Driver) LoadNeoGeo(ctx context.Context, container []byte) error {
+	if d == nil || ctx == nil {
+		return computer.ErrArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	chips, err := d.SdramChips()
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.wide {
+		return fmt.Errorf("%w: the NEOGEO core's file port is not WIDE", computer.ErrArgument)
+	}
+	load, err := NeoGeoPlan(container, uint32(chips)*NeoGeoSdramChipBytes)
+	if err != nil {
+		return fmt.Errorf("%w: %v", computer.ErrArgument, err)
+	}
+	deadline := d.opDeadline(ctx, defaultMediaTimeout)
+	if load.MVS {
+		d.statusWords[0] |= 0x2
+	} else {
+		d.statusWords[0] &^= 0x2
+	}
+	if err := d.status(ctx, d.statusWords, true, deadline); err != nil {
+		return err
+	}
+	if chips == 2 {
+		if _, err := d.exchange(ctx, targetUserIO, []uint16{0x31, 0x8003}, deadline); err != nil {
+			return err
+		}
+	}
+	sendConfig := func(cfg uint32) error {
+		rec := NeoGeoConfigRecord(cfg)
+		if _, err := d.exchange(ctx, targetFileIO, []uint16{0x55, 10}, deadline); err != nil {
+			return err
+		}
+		if _, err := d.exchange(ctx, targetFileIO, []uint16{0x53, 0xff}, deadline); err != nil {
+			return err
+		}
+		words := make([]uint16, 1+len(rec))
+		words[0] = 0x54
+		copy(words[1:], rec)
+		_, sendErr := d.exchange(ctx, targetFileIO, words, deadline)
+		_, endErr := d.exchange(ctx, targetFileIO, []uint16{0x53, 0}, deadline)
+		if sendErr != nil {
+			return sendErr
+		}
+		return endErr
+	}
+	d.fileSent = true
+	if err := sendConfig(0); err != nil {
+		return err
+	}
+	for _, section := range load.Sections {
+		if _, err := d.exchange(ctx, targetFileIO, []uint16{0x55, uint16(section.Index)}, deadline); err != nil {
+			return err
+		}
+		if _, err := d.exchange(ctx, targetFileIO, []uint16{0x53, 0xff}, deadline); err != nil {
+			return err
+		}
+		step := mediaChunkBytes
+		if section.Kind == NeoGeoBytesKind {
+			step = mediaChunkBytes / 2
+		}
+		var secErr error
+		for at := 0; secErr == nil && at < section.Padded; at += step {
+			count := step
+			if at+count > section.Padded {
+				count = section.Padded - at
+			}
+			chunk := NeoGeoWords(container, section, at, count)
+			words := make([]uint16, 1+len(chunk))
+			words[0] = 0x54
+			copy(words[1:], chunk)
+			_, secErr = d.exchange(ctx, targetFileIO, words, deadline)
+		}
+		// End the download even after a failed word, so the core leaves it.
+		_, endErr := d.exchange(ctx, targetFileIO, []uint16{0x53, 0}, deadline)
+		if secErr != nil {
+			return secErr
+		}
+		if endErr != nil {
+			return endErr
+		}
+	}
+	if err := sendConfig(load.Config); err != nil {
+		return err
+	}
+	return d.status(ctx, d.statusWords, false, deadline)
+}
+
 // LoadMedia parses and sends a cartridge or bootable media stream.
 func (d *Driver) LoadMedia(ctx context.Context, data []byte) error {
 	cartridge, err := ParseCartridge(data)

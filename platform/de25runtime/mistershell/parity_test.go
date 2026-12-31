@@ -333,3 +333,57 @@ func TestLoadArcade(t *testing.T) {
 		t.Fatalf("slots=%v want [0 254 4]", slots)
 	}
 }
+
+func TestLoadNeoGeo(t *testing.T) {
+	clock := newFakeClock()
+	narrowIO := newFakeShellIO("NEOGEO;;", false)
+	narrow, err := Open(context.Background(), narrowIO, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(narrow): %v", err)
+	}
+	if err := narrow.LoadNeoGeo(context.Background(), []byte("bad")); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for non-WIDE port, got %v", err)
+	}
+
+	io := newFakeShellIO("NEOGEO;;", true)
+	io.status |= cg.FesMisterShellStatusSdramTwoChips
+	d, err := Open(context.Background(), io, computer.Limits{Timeout: 5 * time.Second, MaxPolls: 100000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open(wide): %v", err)
+	}
+	if err := d.LoadNeoGeo(context.Background(), []byte("bad")); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for bad FESNEO1, got %v", err)
+	}
+
+	container := buildTestNeoGeo(NeoGeoMVS, 1<<20, 128<<10, 128<<10, 0, 0, 256<<10, 0x052, "Super Sidekicks")
+	if err := d.LoadNeoGeo(context.Background(), container); err != nil {
+		t.Fatalf("LoadNeoGeo: %v", err)
+	}
+	var sawMemSz, sawMVSReset, sawRelease bool
+	for _, cmd := range io.userCmds {
+		if len(cmd) == 2 && cmd[0] == 0x31 && cmd[1] == 0x8003 {
+			sawMemSz = true
+		}
+		if len(cmd) == 9 && cmd[0] == 0x1e {
+			if cmd[1]&0x3 == 0x3 {
+				sawMVSReset = true
+			}
+			if sawMVSReset && cmd[1]&0x1 == 0 {
+				sawRelease = true
+			}
+		}
+	}
+	if !sawMemSz || !sawMVSReset || !sawRelease {
+		t.Fatalf("sawMemSz=%v sawMVSReset=%v sawRelease=%v", sawMemSz, sawMVSReset, sawRelease)
+	}
+	// First and last slot selections must be config slot 10.
+	var slots []uint16
+	for _, cmd := range io.fileCmds {
+		if len(cmd) == 2 && cmd[0] == 0x55 {
+			slots = append(slots, cmd[1])
+		}
+	}
+	if len(slots) < 3 || slots[0] != 10 || slots[len(slots)-1] != 10 {
+		t.Fatalf("slots=%v want first and last slot 10", slots)
+	}
+}

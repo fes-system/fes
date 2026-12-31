@@ -930,6 +930,9 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if binding.Stream && coreID == protocol.MisterPsxCore {
 		return t.loadStreamedOpticalDisc(ctx, size, r, binding, true)
 	}
+	if binding.Stream && coreID == protocol.MisterNeoGeoCore {
+		return t.loadStreamedNeoGeo(ctx, size, r, binding)
+	}
 	if binding.Stream && coreID == protocol.MisterMegaCDCore {
 		if binding.Extension == "32x" {
 			return t.loadStreamed32XCartridge(ctx, size, r, binding)
@@ -1072,6 +1075,47 @@ func (t controllableProgramTarget) loadStreamedOpticalDisc(ctx context.Context, 
 			return t.service.loadMisterPsxDisc(ctx, t.backend.session, bios, disc, binding, cleanup)
 		}
 		return t.service.loadMisterMegaCdDisc(ctx, t.backend.session, bios, disc, binding, cleanup)
+	}); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+		}
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) loadStreamedNeoGeo(ctx context.Context, size int64, r io.Reader, binding protocol.DevelopmentMediaBinding) (protocol.Status, *protocol.APIError) {
+	if size <= 0 || size > mistershell.NeoGeoMaximumBytes {
+		return t.Status(), &protocol.APIError{
+			Code:    protocol.CodeCacheFull,
+			Message: fmt.Sprintf("Neo Geo upload %d bytes exceeds %d MiB limit", size, mistershell.NeoGeoMaximumBytes>>20),
+			Phase:   "request",
+		}
+	}
+	data, err := readExactMedia(ctx, size, r)
+	if err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+	}
+	if binding.GameID != "" && sha256HexBytes(data) != binding.BaseMediaID {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Neo Geo container does not match the supplied base media digest", Phase: "request"}
+	}
+	if _, err := mistershell.NeoGeoPlan(data, mistershell.NeoGeoSdramChipBytes*2); err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+	}
+	if err := t.backend.lockOperation(ctx); err != nil {
+		return t.Status(), apiBusyOrLockError(err)
+	}
+	defer t.backend.unlockAndPublish()
+
+	st := t.Status()
+	if !binding.Matches(st) {
+		return st, protocol.DevelopmentMediaIdentityError()
+	}
+	if !binding.AcceptsSize(st, size) {
+		return st, protocol.DevelopmentMediaRequestError()
+	}
+	if err := t.backend.withInputPaused(ctx, func() error {
+		return t.service.loadMisterNeoGeo(ctx, t.backend.session, data, binding)
 	}); err != nil {
 		if errors.Is(err, computer.ErrArgument) {
 			return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
