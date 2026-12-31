@@ -793,6 +793,7 @@ func TestDiscoveryHealthRecheck(t *testing.T) {
 		health, lease, status int
 	}{
 		{"recovered", "ready", 2, 1, 1},
+		{"empty browse", "ready", 2, 1, 1},
 		{"foreign lease", "busy", 2, 1, 1},
 		{"missing generation", "disconnected", 2, 1, 0},
 		{"wrong identity", "disconnected", 2, 0, 0},
@@ -861,6 +862,9 @@ func TestDiscoveryHealthRecheck(t *testing.T) {
 					}
 					if tc.name == "browse error" {
 						return nil, errors.New("unavailable")
+					}
+					if tc.name == "empty browse" {
+						return nil, nil
 					}
 					<-browse.Done()
 					if tc.name == "canceled" {
