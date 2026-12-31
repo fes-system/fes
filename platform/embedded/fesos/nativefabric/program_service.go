@@ -129,6 +129,8 @@ type programService struct {
 	coreV2Capabilities        uint64
 	coreV2KeyEvents           bool
 	coreV2LastAnalog          [cg.FesCoreGamepadPortCount][2]int8
+	misterLastAnalog          [4][2]int8
+	misterKeyboard            mistershell.Keyboard
 	misterShellActive         bool
 	scanoutDMAReady           bool
 	execution                 ProgramFetchObservation
@@ -739,6 +741,8 @@ func (p *programService) publish(view ProgramServiceStatus) {
 		p.coreV2Capabilities = 0
 		p.coreV2KeyEvents = false
 		p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
+		p.misterLastAnalog = [4][2]int8{}
+		p.misterKeyboard.Reset()
 		p.misterShellActive = false
 		p.scanoutDMAReady = false
 	}
@@ -925,6 +929,8 @@ func (p *programService) fail(err error) error {
 	p.coreV2Capabilities = 0
 	p.coreV2KeyEvents = false
 	p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
+	p.misterLastAnalog = [4][2]int8{}
+	p.misterKeyboard.Reset()
 	p.misterShellActive = false
 	p.devMode = false
 	p.devPersistent = false
@@ -1212,6 +1218,8 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	ms := p.computer.MisterShell()
 	p.misterShellActive = ms != nil
+	p.misterLastAnalog = [4][2]int8{}
+	p.misterKeyboard.Reset()
 	p.scanoutDMAReady = p.computer != nil && p.computer.port != nil &&
 		p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0
 	p.devMode = development
@@ -1848,6 +1856,11 @@ func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, 
 }
 func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
+		if m := p.computer.MisterShell(); m != nil {
+			p.misterKeyboard.SetDesired(rows)
+			now := p.limits.Now()
+			return p.misterKeyboard.Service(ctx, m, uint64(now.UnixMilli()), now.Add(250*time.Millisecond))
+		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if v2.Capabilities()&cg.FesCoreCapabilityInputKeyboard == 0 {
 				return nil
@@ -1862,6 +1875,10 @@ func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, r
 }
 func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
+		if m := p.computer.MisterShell(); m != nil {
+			p.misterKeyboard.SetDesired(rows)
+			return nil
+		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if !v2.KeyboardUsesEvents() {
 				return nil
@@ -1877,6 +1894,14 @@ func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSess
 func (s *ProgramService) ServiceKeyboard(ctx context.Context, session ProgramSession) (bool, error) {
 	var pending bool
 	err := s.controlService(ctx, session, func(p *programService) error {
+		if m := p.computer.MisterShell(); m != nil {
+			now := p.limits.Now()
+			if err := p.misterKeyboard.Service(ctx, m, uint64(now.UnixMilli()), now.Add(250*time.Millisecond)); err != nil {
+				return err
+			}
+			pending = p.misterKeyboard.Pending()
+			return nil
+		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if !v2.KeyboardUsesEvents() {
 				return nil
@@ -1919,10 +1944,19 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 			return p.ndsLoader.ApplyController(port, mask)
 		}
 		if m := p.computer.MisterShell(); m != nil {
-			if port != 0 {
+			if port > 3 {
 				return nil
 			}
-			return m.SetButtons(ctx, mask)
+			if err := m.SetButtonsForPort(ctx, port, mask); err != nil {
+				return err
+			}
+			if stick != p.misterLastAnalog[port] {
+				if err := m.SetAnalog(ctx, port, stick[0], stick[1], 0, 0); err != nil {
+					return err
+				}
+				p.misterLastAnalog[port] = stick
+			}
+			return nil
 		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if err := v2.GamepadButtons(ctx, port, mask); err != nil {
