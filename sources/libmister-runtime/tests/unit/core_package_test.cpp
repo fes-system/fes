@@ -3,6 +3,7 @@
 
 #include "de25_standard_descriptor.hpp"
 #include "native/core_package.hpp"
+#include "native/appcore_elf.hpp"
 #include "native/core_driver.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/generated/de10_nano_programming.hpp"
@@ -852,6 +853,133 @@ void TestFormat6DeclarativeSlots()
 		mister::native::OpenedCorePackage bad_pkg;
 		assert(!open_de25_format(6, extra, &bad_pkg).ok());
 	}
+
+	// 3-member Format-6 package with appcore.elf and [cpu.fpga_coupling].
+	auto build_test_elf = [](const std::string& name, bool has_run, bool has_irq, bool make_wx) {
+		auto put16 = [](std::string& b, std::size_t off, std::uint16_t v) {
+			b[off] = static_cast<char>(v & 0xff);
+			b[off + 1] = static_cast<char>((v >> 8) & 0xff);
+		};
+		auto put32 = [](std::string& b, std::size_t off, std::uint32_t v) {
+			for (int i = 0; i < 4; ++i) b[off + i] = static_cast<char>((v >> (i * 8)) & 0xff);
+		};
+		auto put64 = [](std::string& b, std::size_t off, std::uint64_t v) {
+			for (int i = 0; i < 8; ++i) b[off + i] = static_cast<char>((v >> (i * 8)) & 0xff);
+		};
+		auto push_u32 = [](std::string& b, std::uint32_t v) {
+			for (int i = 0; i < 4; ++i) b.push_back(static_cast<char>((v >> (i * 8)) & 0xff));
+		};
+		auto push_u64 = [](std::string& b, std::uint64_t v) {
+			for (int i = 0; i < 8; ++i) b.push_back(static_cast<char>((v >> (i * 8)) & 0xff));
+		};
+		const std::uint64_t text_va = 0x0, ro_va = 0x1000, rw_va = 0x2000;
+		std::string text;
+		push_u32(text, 0xd503201fu); // NOP at offset 0
+		const std::uint64_t run_a = has_run ? text.size() : 0;
+		if (has_run) push_u32(text, 0xd65f03c0u);
+		const std::uint64_t irq_a = has_irq ? text.size() : 0;
+		if (has_irq) push_u32(text, 0xd65f03c0u);
+		const std::string ro = name + std::string(1, '\0');
+		std::string rw(48 + 16, '\0');
+		put32(rw, 0, 1);
+		std::string rela;
+		auto add_rela = [&](std::uint64_t off, std::uint64_t addend) {
+			push_u64(rela, off);
+			push_u64(rela, 1027u);
+			push_u64(rela, addend);
+		};
+		if (run_a) add_rela(rw_va + 16, run_a);
+		if (irq_a) add_rela(rw_va + 40, irq_a);
+		add_rela(rw_va + 48, ro_va);
+		add_rela(rw_va + 56, rw_va);
+		const std::string shstr = std::string("\0.text\0.rodata\0.data\0.rela.dyn\0.fes_appcore_exports\0.shstrtab\0", 62);
+		std::string out(0x4000, '\0');
+		out.replace(0x1000, text.size(), text);
+		out.replace(0x2000, ro.size(), ro);
+		out.replace(0x3000, rw.size(), rw);
+		const std::uint64_t off_rela = out.size();
+		out += rela;
+		const std::uint64_t off_shstr = out.size();
+		out += shstr;
+		while (out.size() % 8 != 0) out.push_back('\0');
+		const std::uint64_t shoff = out.size();
+		auto push_sh = [&](std::uint32_t nm, std::uint32_t ty, std::uint64_t fl, std::uint64_t ad,
+			std::uint64_t of, std::uint64_t sz, std::uint64_t al, std::uint64_t en) {
+			push_u32(out, nm); push_u32(out, ty); push_u64(out, fl); push_u64(out, ad);
+			push_u64(out, of); push_u64(out, sz); push_u32(out, 0); push_u32(out, 0);
+			push_u64(out, al); push_u64(out, en);
+		};
+		push_sh(0, 0, 0, 0, 0, 0, 0, 0);
+		push_sh(1, 1, 6, text_va, 0x1000, text.size(), 4, 0);
+		push_sh(7, 1, 2, ro_va, 0x2000, ro.size(), 1, 0);
+		push_sh(15, 1, 3, rw_va, 0x3000, rw.size(), 8, 0);
+		push_sh(21, 4, 0, 0, off_rela, rela.size(), 8, 24);
+		push_sh(31, 1, 3, rw_va + 48, 0x3000 + 48, 16, 8, 16);
+		push_sh(52, 3, 0, 0, off_shstr, shstr.size(), 1, 0);
+		out[0] = 0x7f; out[1] = 'E'; out[2] = 'L'; out[3] = 'F';
+		out[4] = 2; out[5] = 1; out[6] = 1;
+		put16(out, 16, 3); put16(out, 18, 183); put32(out, 20, 1);
+		put64(out, 32, 64); put64(out, 40, shoff);
+		put16(out, 52, 64); put16(out, 54, 56); put16(out, 56, 3);
+		put16(out, 58, 64); put16(out, 60, 7); put16(out, 62, 6);
+		auto put_ph = [&](std::size_t off, std::uint32_t fl, std::uint64_t fo, std::uint64_t va, std::uint64_t sz) {
+			put32(out, off, 1); put32(out, off + 4, fl); put64(out, off + 8, fo);
+			put64(out, off + 16, va); put64(out, off + 24, va);
+			put64(out, off + 32, sz); put64(out, off + 40, sz); put64(out, off + 48, 0x1000);
+		};
+		put_ph(64, make_wx ? 7u : 5u, 0x1000, text_va, text.size());
+		put_ph(120, 4u, 0x2000, ro_va, ro.size());
+		put_ph(176, 6u, 0x3000, rw_va, rw.size());
+		return out;
+	};
+	const std::string elf_ok = build_test_elf("coproc", true, true, false);
+	const std::string elf_sum = Digest(elf_ok, {elf_ok.size()});
+	auto open_appcore = [&](const std::string& elf_bytes, const std::string& cpu_toml,
+		const std::string& iface_toml, mister::native::OpenedCorePackage* opened) {
+		TempDirectory package = PackageFromFixture("valid-basic");
+		const std::string payload = ReadFile(package.path + "/core.rbf");
+		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+		package.entries.erase(package.entries.begin());
+		const std::string manifest =
+			"format = 6\n"
+			"[core]\nid = \"fes.test\"\nname = \"Test\"\ndescription = \"Test\"\nversion = \"1.0.0\"\n"
+			"[target]\nplatform = \"de25_nano\"\ndevice = \"A5EB013BB23BE4SCS\"\nprogramming_profile = \"de25-linux-computer-v1\"\n"
+			"[payload]\nfile = \"core.rbf\"\nsize = " + std::to_string(payload.size()) + "\nsha256 = \"" + Digest(payload, {payload.size()}) + "\"\n"
+			"[abi]\nid = \"fes.core\"\nmajor = 2\nminor = 0\n" +
+			iface_toml +
+			"[build]\nid = \"" + std::string(32, 'a') + "\"\nrepository = \"https://github.com/fes-system/fes\"\nrevision = \"" + std::string(40, 'b') + "\"\nrecipe_sha256 = \"" + std::string(64, 'c') + "\"\ntoolchain = \"quartus-pro-26.3\"\n" +
+			cpu_toml;
+		package.Add("manifest.toml", manifest);
+		if (!elf_bytes.empty()) package.Add("appcore.elf", elf_bytes);
+		return mister::native::OpenCorePackage(package.path, "", opened);
+	};
+	const std::string appcore_toml =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"custom:coproc\"\n"
+		"\n[cpu.binary]\nfile = \"appcore.elf\"\nsize = " + std::to_string(elf_ok.size()) +
+		"\nsha256 = \"" + elf_sum + "\"\nscratch_bytes = 65536\nshared_bytes = 65536\njit_bytes = 65536\njit_exec_slots = [\"perf0\"]\n"
+		"\n[cpu.fpga_coupling]\nmmio_aperture = \"core-64k\"\nburst_window = true\ncoherent_bytes = 262144\n"
+		"\n[cpu.fpga_coupling.hps_window_slice]\noffset = 33554432\nbytes = 65536\n"
+		"\n[[cpu.fpga_coupling.fpga_irqs]]\nline = 5\ntarget = \"perf0\"\ntrigger = \"edge\"\nmode = \"vector\"\n";
+	const std::string win_iface =
+		"[[interfaces]]\nid = \"fes.fabric.de25-hps-window\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	mister::native::OpenedCorePackage ac_pkg;
+	assert(open_appcore(elf_ok, appcore_toml, win_iface, &ac_pkg).ok());
+	assert(ac_pkg.descriptor.cpu.has_binary && ac_pkg.descriptor.cpu.has_fpga_coupling);
+	assert(ac_pkg.descriptor.cpu.fpga_coupling.fpga_irqs.size() == 1);
+	// Negative: missing hps-window interface, W^X ELF, missing on_irq().
+	assert(!open_appcore(elf_ok, appcore_toml, "interfaces = []\n", &ac_pkg).ok());
+	const std::string elf_wx = build_test_elf("coproc", true, true, true);
+	mister::native::ParsedAppCoreELF wx_parsed;
+	assert(!mister::native::ValidateAppCoreELF(reinterpret_cast<const std::uint8_t*>(elf_wx.data()), elf_wx.size(), &wx_parsed).ok());
+	const std::string elf_noirq = build_test_elf("coproc", true, false, false);
+	const std::string appcore_noirq =
+		"\n[cpu]\nabi = \"fes.appcore.v1\"\n"
+		"\n[cpu.slots.perf0]\nmode = \"exclusive\"\nroutine = \"custom:coproc\"\n"
+		"\n[cpu.binary]\nfile = \"appcore.elf\"\nsize = " + std::to_string(elf_noirq.size()) +
+		"\nsha256 = \"" + Digest(elf_noirq, {elf_noirq.size()}) + "\"\nscratch_bytes = 4096\nshared_bytes = 4096\n"
+		"\n[[cpu.fpga_coupling.fpga_irqs]]\nline = 5\ntarget = \"perf0\"\ntrigger = \"edge\"\nmode = \"vector\"\n";
+	assert(!open_appcore(elf_noirq, appcore_noirq, "interfaces = []\n", &ac_pkg).ok());
 }
 
 void TestMissingOrNonTableCoreIsRejectedWithoutChangingResult()

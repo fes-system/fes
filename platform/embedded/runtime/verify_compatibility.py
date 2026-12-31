@@ -158,6 +158,7 @@ def main():
     paths = set()
     for folder in (TAMAGO / "runtimeadmission", TAMAGO / "admissioncheck", TAMAGO / "computer/generated",
                    ROOT / "platform/embedded/runtime", ROOT / "sources/libmister-runtime",
+                   ROOT / "sources/FogCast/appcore",
                    ROOT / "sources/FogCast/corepackage", ROOT / "sources/misteross/expansion",
                    ROOT / "sources/mister-packages/packages/abi"):
         paths.update(p for p in folder.rglob("*") if p.is_file() and p.suffix in (".go", ".py", ".cpp", ".hpp", ".h", ".yaml"))

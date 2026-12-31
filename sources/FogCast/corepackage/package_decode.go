@@ -187,7 +187,13 @@ func decodeROMMapContext(ctx context.Context, retain bool, manifest, payload []b
 		}
 		return descriptor, nil, nil
 	}
-	if descriptor.Format == 2 || descriptor.Format == 6 {
+	if descriptor.Format == 6 {
+		if err := validateAppCoreMember(descriptor, mapping); err != nil {
+			return Descriptor{}, nil, err
+		}
+		return descriptor, nil, nil
+	}
+	if descriptor.Format == 2 {
 		if mapping != nil {
 			return Descriptor{}, nil, fmt.Errorf("format %d cannot contain ROM map", descriptor.Format)
 		}

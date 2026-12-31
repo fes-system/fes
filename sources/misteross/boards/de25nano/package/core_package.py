@@ -59,10 +59,12 @@ class CorePackage:
     package_id: str
     rom_map_bytes: bytes | None = None
     persona_bytes: bytes | None = None
+    appcore_bytes: bytes | None = None
 
 
 def package_identity(manifest: bytes, payload: bytes, rom_map: bytes | None = None,
-                     *, format_version: int | None = None, persona: bytes | None = None) -> str:
+                     *, format_version: int | None = None, persona: bytes | None = None,
+                     appcore: bytes | None = None) -> str:
     """Hash exact members using their format-specific domain."""
 
     if not isinstance(manifest, bytes) or not isinstance(payload, bytes):
@@ -72,18 +74,21 @@ def package_identity(manifest: bytes, payload: bytes, rom_map: bytes | None = No
         raise TypeError("rom map must be bytes")
     if persona is not None and not isinstance(persona, bytes):
         raise TypeError("persona must be bytes")
+    if appcore is not None and not isinstance(appcore, bytes):
+        raise TypeError("appcore must be bytes")
     if format_version is None:
-        format_version = 5 if persona is not None else 2 if rom_map is None else 3
+        format_version = 5 if persona is not None else 6 if appcore is not None else 2 if rom_map is None else 3
     if (type(format_version) is not int or format_version not in (2, 3, 4, 5, 6) or
         (format_version in (3, 4)) != (rom_map is not None) or
-        (format_version == 5) != (persona is not None)):
+        (format_version == 5) != (persona is not None) or
+        (appcore is not None and format_version != 6)):
         raise PackageError("identity members do not match format")
     digest.update(f"FES-CORE-PACKAGE-{format_version}\n".encode())
     digest.update(struct.pack("<Q", len(manifest)))
     digest.update(manifest)
     digest.update(struct.pack("<Q", len(payload)))
     digest.update(payload)
-    extra = persona if persona is not None else rom_map
+    extra = persona if persona is not None else appcore if appcore is not None else rom_map
     if extra is not None:
         digest.update(struct.pack("<Q", len(extra)))
         digest.update(extra)
@@ -186,7 +191,8 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
     if target["platform"] == "de25_nano" and format_version not in (2, 3, 5, 6):
         raise PackageError("DE25 packages require format 2, 3, 5 or 6; Cyclone V ROM maps are unsupported")
     if format_version == 6 and "cpu" in root:
-        format6_slots.validate_cpu(root["cpu"], target["platform"], target["device"], PackageError)
+        format6_slots.validate_cpu(root["cpu"], target["platform"], target["device"], PackageError,
+                                   interfaces=root.get("interfaces", []))
     if format_version == 5:
         if target["platform"] != "de25_nano" or target["programming_profile"] != "de25-linux-static-computer-v1":
             raise PackageError("format 5 requires the exact DE25 static profile")
@@ -528,7 +534,7 @@ def _read_fd(fd: int, size: int, maximum: int, field: str) -> bytes:
     return b"".join(chunks)
 
 
-def _read_directory(path: Path) -> tuple[bytes, bytes, bytes | None, bytes | None]:
+def _read_directory(path: Path) -> tuple[bytes, bytes, bytes | None, bytes | None, bytes | None]:
     flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         directory_fd = os.open(path, flags)
@@ -537,7 +543,8 @@ def _read_directory(path: Path) -> tuple[bytes, bytes, bytes | None, bytes | Non
     try:
         names = set(os.listdir(directory_fd))
         if names not in ({"manifest.toml", "core.rbf"}, {"manifest.toml", "core.rbf", "rom-map.json"},
-                         {"manifest.toml", "core.rbf", "persona.rbf"}):
+                         {"manifest.toml", "core.rbf", "persona.rbf"},
+                         {"manifest.toml", "core.rbf", "appcore.elf"}):
             raise PackageError("package directory has unexpected members")
         values: list[bytes] = []
         members = [("manifest.toml", MAX_MANIFEST_SIZE), ("core.rbf", MAX_PAYLOAD_SIZE)]
@@ -545,6 +552,8 @@ def _read_directory(path: Path) -> tuple[bytes, bytes, bytes | None, bytes | Non
             members.append(("rom-map.json", MAX_ROM_MAP_SIZE))
         if "persona.rbf" in names:
             members.append(("persona.rbf", MAX_PAYLOAD_SIZE))
+        if "appcore.elf" in names:
+            members.append((format6_slots.APPCORE_ELF_FILE, format6_slots.MAX_APPCORE_ELF_BYTES))
         for name, maximum in members:
             try:
                 fd = os.open(
@@ -564,7 +573,8 @@ def _read_directory(path: Path) -> tuple[bytes, bytes, bytes | None, bytes | Non
         if set(os.listdir(directory_fd)) != names:
             raise PackageError("package directory changed while reading")
         return (values[0], values[1], values[2] if "rom-map.json" in names else None,
-                values[2] if "persona.rbf" in names else None)
+                values[2] if "persona.rbf" in names else None,
+                values[2] if "appcore.elf" in names else None)
     finally:
         os.close(directory_fd)
 
@@ -607,6 +617,8 @@ def _read_archive(path: Path) -> tuple[bytes, bytes, bytes | None, bytes | None]
     offset = 0
     values: list[bytes] = []
     members = [("manifest.toml", MAX_MANIFEST_SIZE), ("core.rbf", MAX_PAYLOAD_SIZE)]
+    has_appcore = False
+    fields = None
     for name, maximum in members:
         if offset + 512 > len(data):
             raise PackageError(f"archive is missing the {name} header")
@@ -630,16 +642,20 @@ def _read_archive(path: Path) -> tuple[bytes, bytes, bytes | None, bytes | None]
                 members.append(("rom-map.json", MAX_ROM_MAP_SIZE))
             elif fields["format"] == 5:
                 members.append(("persona.rbf", MAX_PAYLOAD_SIZE))
+            elif fields["format"] == 6 and "binary" in fields.get("cpu", {}):
+                members.append((format6_slots.APPCORE_ELF_FILE, format6_slots.MAX_APPCORE_ELF_BYTES))
+                has_appcore = True
             elif len(data) > MAX_ARCHIVE_SIZE:
                 raise PackageError("format-2 archive exceeds 33 MiB")
     if data[offset:] != b"\0" * 1024:
         raise PackageError("archive must end with exactly two zero blocks")
     return (values[0], values[1], values[2] if fields["format"] in (3, 4) else None,
-            values[2] if fields["format"] == 5 else None)
+            values[2] if fields["format"] == 5 else None,
+            values[2] if has_appcore else None)
 
 
 def read_package(path: Path) -> CorePackage:
-    """Read and validate an exact format-2/3/4/5 directory or restricted .fcore archive."""
+    """Read and validate an exact format-2/3/4/5/6 directory or restricted .fcore archive."""
 
     path = Path(path)
     try:
@@ -649,9 +665,9 @@ def read_package(path: Path) -> CorePackage:
     if stat.S_ISLNK(metadata.st_mode):
         raise PackageError("package path must not be a symlink")
     if stat.S_ISDIR(metadata.st_mode):
-        manifest, payload, rom_map, persona = _read_directory(path)
+        manifest, payload, rom_map, persona, appcore = _read_directory(path)
     elif stat.S_ISREG(metadata.st_mode):
-        manifest, payload, rom_map, persona = _read_archive(path)
+        manifest, payload, rom_map, persona, appcore = _read_archive(path)
     else:
         raise PackageError("package path must be a directory or regular archive")
     fields = _decode_manifest(manifest, payload)
@@ -663,9 +679,14 @@ def read_package(path: Path) -> CorePackage:
         raise PackageError("persona is required exactly for format 5")
     if persona is not None:
         validate_persona(persona, fields)
+    wants_appcore = fields["format"] == 6 and "binary" in fields.get("cpu", {})
+    if wants_appcore != (appcore is not None):
+        raise PackageError("appcore.elf member does not match [cpu.binary]")
+    if appcore is not None:
+        format6_slots.validate_appcore_member(fields, appcore, PackageError)
     return CorePackage(manifest, fields, payload,
                        package_identity(manifest, payload, rom_map, format_version=fields["format"],
-                                        persona=persona), rom_map, persona)
+                                        persona=persona, appcore=appcore), rom_map, persona, appcore)
 
 
 def main(argv: list[str] | None = None) -> int:

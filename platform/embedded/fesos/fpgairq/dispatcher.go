@@ -212,6 +212,94 @@ func (p *Dispatcher) Open(cfg Config) (*Doorbell, error) {
 	return d, nil
 }
 
+// DirectSlotIRQ represents an FPGA-to-HPS SPI line (48..111) exclusively
+// claimed for direct routing to a secondary App Core slot (bypassing Core 0).
+type DirectSlotIRQ struct {
+	disp        *Dispatcher
+	gic         *gic.Controller
+	line        uint32
+	irq         uint32
+	targetMPIDR uint64
+	trigger     Trigger
+	closed      atomic.Bool
+}
+
+// Line returns the FPGA-to-HPS line index (0..63).
+func (d *DirectSlotIRQ) Line() uint32 { return d.line }
+
+// IRQ returns the GICv3 SPI INTID (48..111).
+func (d *DirectSlotIRQ) IRQ() uint32 { return d.irq }
+
+// TargetMPIDR returns the secondary CPU affinity receiving this SPI.
+func (d *DirectSlotIRQ) TargetMPIDR() uint64 { return d.targetMPIDR }
+
+// Close masks and clears the SPI, re-routes it back to Core 0, and releases
+// the controller-wide line claim. Idempotent.
+func (d *DirectSlotIRQ) Close() error {
+	if d == nil || d.closed.Swap(true) {
+		return nil
+	}
+	d.gic.Disable(d.irq)
+	d.gic.ClearPending(d.irq)
+	d.gic.RouteSPI(d.irq, d.gic.PrimaryMPIDR())
+
+	claimsMu.Lock()
+	if byLine := controllerClaims[d.gic]; byLine != nil {
+		if existing, ok := byLine[d.line]; ok && existing == nil {
+			delete(byLine, d.line)
+			if len(byLine) == 0 {
+				delete(controllerClaims, d.gic)
+			}
+		}
+	}
+	claimsMu.Unlock()
+	return nil
+}
+
+// OpenDirectSlot exclusively claims line, configures its sensing, routes
+// BaseSPI+line (48..111) directly to targetMPIDR, and unmasks it in GICD.
+func (p *Dispatcher) OpenDirectSlot(line uint32, trigger Trigger, targetMPIDR uint64) (*DirectSlotIRQ, error) {
+	if line >= p.maxLines {
+		return nil, fmt.Errorf("%w: line %d >= %d", ErrInvalidConfig, line, p.maxLines)
+	}
+	if trigger != Edge && trigger != Level {
+		return nil, fmt.Errorf("%w: unknown trigger %d", ErrInvalidConfig, trigger)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, ErrClosed
+	}
+
+	claimsMu.Lock()
+	defer claimsMu.Unlock()
+	byLine := controllerClaims[p.gic]
+	if _, exists := byLine[line]; exists {
+		return nil, fmt.Errorf("%w: line %d", ErrLineInUse, line)
+	}
+	if byLine == nil {
+		byLine = make(map[uint32]*Doorbell)
+		controllerClaims[p.gic] = byLine
+	}
+	// Reserve with nil sentinel so neither Open nor OpenDirectSlot can double-claim.
+	byLine[line] = nil
+
+	irqID := BaseSPI + line
+	p.gic.Disable(irqID)
+	p.gic.ClearPending(irqID)
+	p.gic.SetEdge(irqID, trigger == Edge)
+	p.gic.EnableSPIFor(irqID, targetMPIDR)
+
+	return &DirectSlotIRQ{
+		disp:        p,
+		gic:         p.gic,
+		line:        line,
+		irq:         irqID,
+		targetMPIDR: targetMPIDR,
+		trigger:     trigger,
+	}, nil
+}
+
 // Close masks, clears, and unregisters all open doorbells, waits for any
 // in-flight handlers to finish, and prevents future Open calls.
 func (p *Dispatcher) Close() error {

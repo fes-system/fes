@@ -44,6 +44,7 @@ func computerContract(d corepackage.Descriptor) error {
 			c.FesComputerInterfaceAudioPcmS16Stereo48kID, c.FesComputerInterfaceMemoryHpsDdrID,
 			c.FesComputerInterfaceVideoSessionDisplayID, displayPlane,
 			c.FesComputerInterfaceMediaPcxtFloppyWriteID, c.FesComputerInterfaceMediaPcFloppyID,
+			c.FesComputerInterfaceMediaAtapiCdID,
 			c.FesComputerInterfaceMediaC64DiskWriteID, c.FesComputerInterfaceMediaC64TapeID,
 			c.FesComputerInterfacePersistenceWordsID,
 			c.FesComputerInterfacePc386MachineID, c.FesComputerInterfacePcxtMachineID,
@@ -82,6 +83,7 @@ func computerContract(d corepackage.Descriptor) error {
 	}
 	for _, id := range []string{c.FesComputerInterfaceMediaAtaDiskID, c.FesComputerInterfaceMediaPcxtFloppyID,
 		c.FesComputerInterfaceMediaPcxtFloppyWriteID, c.FesComputerInterfaceMediaPcFloppyID,
+		c.FesComputerInterfaceMediaAtapiCdID,
 		c.FesComputerInterfaceMediaC64DiskWriteID, c.FesComputerInterfaceMediaC64TapeID,
 		c.FesComputerInterfacePersistenceWordsID, c.FesComputerInterfacePc386MachineID,
 		c.FesComputerInterfacePcxtMachineID, c.FesComputerInterfaceMachineModelID, c.FesComputerInterfaceRtcWallClockID,
@@ -124,6 +126,9 @@ func computerContract(d corepackage.Descriptor) error {
 	}
 	if present[c.FesComputerInterfaceMediaPcFloppyID] && (!present[c.FesComputerInterfaceMediaAtaDiskID] || !ddr) {
 		return incompatible("PC floppy requires the ATA disk and HPS DDR")
+	}
+	if present[c.FesComputerInterfaceMediaAtapiCdID] && !ddr {
+		return incompatible("ATAPI CD-ROM requires HPS DDR")
 	}
 	if mediaUnits > 1 || buses > 1 {
 		return incompatible("computer declares more than one unit-0 medium or expansion bus")

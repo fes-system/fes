@@ -432,6 +432,17 @@ func InspectListing(ctx context.Context, path string) (Inspection, error) {
 		if _, err := streamMemberDigest(ctx, root, "persona.rbf", selected.Size, selected.SHA256, identity, nil); err != nil {
 			return Inspection{}, err
 		}
+	} else if descriptor.Format == 6 && withCompanion {
+		bin := descriptor.CPU.Binary
+		elfBytes, err := readRootMember(root, AppCoreELFFile, MaxAppCoreELFBytes)
+		if err != nil {
+			return Inspection{}, err
+		}
+		if err := validateAppCoreMember(descriptor, elfBytes); err != nil {
+			return Inspection{}, err
+		}
+		writeDigestLen(identity, bin.Size)
+		_, _ = identity.Write(elfBytes)
 	} else if withCompanion {
 		var declared int64
 		var sum string

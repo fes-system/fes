@@ -252,6 +252,12 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 				fmt.Printf("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=%d workers=%d a76=%d duration_us=%d\n",
 					selfRes.CasesPassed, selfRes.OnlineWorkers, selfRes.CortexA76Count, selfRes.DurationUS)
 			}
+			if acRes, acErr := smp.SelfTestAppCoreOnHardware(workerPool, activeGIC); acErr != nil {
+				fmt.Printf("FES_NATIVE_APPCORE_SELFTEST status=fail err=%v\n", acErr)
+			} else {
+				fmt.Printf("FES_NATIVE_APPCORE_SELFTEST status=pass cases=%d duration_us=%d\n",
+					acRes.CasesPassed, acRes.DurationUS)
+			}
 			bandConverter = workerPool
 			shutdownWorkers = sync.OnceFunc(func() {
 				if shutdownErr := workerPool.Shutdown(); shutdownErr != nil {
