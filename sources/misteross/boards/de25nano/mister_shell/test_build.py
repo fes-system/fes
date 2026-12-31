@@ -2088,6 +2088,31 @@ foreach c $::CALLS {puts $c}
             with self.assertRaises(mf.BuildError):
                 review(refused)
 
+    def test_ninjakun_generated_system_clock_keeps_exact_shell_crossing_gate(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc = (HERE / "mister-shell-clocks.sdc").read_text() + "\n" + "\n".join(signoff_bases.NINJA_CLOCK_SDC)
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        calc = prefix + "emu|hps_io|video_calc|"
+        rows = [f"; {calc}vid_pix[{i}] ; {calc}dout[{i}] ; pll_inst|iopll_0_outclk0 ; ninja_clk24 ; 1 ; ;\n"
+                for i in range(16)]
+        def review(core, data, constraints):
+            report = ("Status: Failed\n"
+                      f"; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; {len(data)} ; 0 ; synchronizer ;\n"
+                      "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n"
+                      "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n" + "".join(data))
+            selected = signoff_bases.select_bases({'parameters': {'core_id': core}})
+            bases = [b for b in selected if b['name'] == 'video-calc-words']
+            return mf.review(report, constraints, bases, mf.PORT_POLICY)
+        self.assertEqual(review('mister.ninjakun', rows, sdc)[0]['violations'], 16)
+        for core, data, constraints in (
+                ('mister.other', rows, sdc),
+                ('mister.ninjakun', rows[:-1], sdc),
+                ('mister.ninjakun', rows, sdc.replace(signoff_bases.NINJA_CLOCK_SDC[1], '')),
+                ('mister.ninjakun', [r.replace('ninja_clk24', 'ninja_other') for r in rows], sdc),
+                ('mister.ninjakun', [r.replace('video_calc|dout', 'video_calc|other') for r in rows], sdc)):
+            with self.assertRaises(mf.BuildError):
+                review(core, data, constraints)
+
     def test_video_calc_inside_jtframe_keeps_the_same_crossings(self):
         from boards.de25nano.scanout import machine_findings as mf
         sdc = (HERE / "mister-shell-clocks.sdc").read_text()
