@@ -124,6 +124,7 @@ int main(int argc, char** argv) try {
                          << " tex_reads=" << stalled.ram.tex_reads
                          << " dst_reads=" << stalled.ram.dst_reads
                          << " beats=" << stalled.ram.beats << " pixel_writes=" << stalled.ram.pixels
+                         << " write_bursts=" << stalled.ram.bursts << " full_bursts=" << stalled.ram.full_bursts
                          << " mem_stalls=" << stalled.ram.stalls << " displayed=" << stalled.front();
     std::cout << " cycles=" << baseline.cycles << "/" << stalled.cycles << " PASS\n";
     return 0;

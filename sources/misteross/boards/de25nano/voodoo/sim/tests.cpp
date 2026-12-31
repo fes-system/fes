@@ -430,7 +430,7 @@ static void span_test() {
         // Even the longest empty prefix fits in nine 64-pixel jumps,
         // three 16s, three fours and four single steps. Allow the covered
         // samples and setup, drain and command overhead in the average.
-        if (!stress) check(b.cycles < 16*28*32, "empty spans did not advance in groups");
+        if (!stress) check(b.cycles < 16*28*32, "span setup exceeded cycle budget");
     }
 }
 
@@ -505,8 +505,7 @@ static void texture_test() {
           !point.ram.dst_reads && point.ram.fb[0] == 0 && point.ram.fb[3] == 0xffff &&
           point.ram.fb[4] == 0xffff && point.ram.fb[width+4] == 0x8410, "A8 addressing, cache or point sample");
 
-    // Changing S and T along a thin triangle makes a skipped group of
-    // 4, 16 or 64 samples visible even with this small texture.
+    // Changing S and T makes a wrong span origin visible even with this small texture.
     Stream thin = s;
     thin.insert(thin.end(), {
         {0x118, 640}, {0x11c, 64}, {0x300, 0x0c261200},
@@ -530,7 +529,7 @@ static void texture_test() {
     blended.run(s);
     blended.require_success(s);
     verify_pixels(s, blended);
-    check(blended.ram.dst_reads && blended.ram.stalls && blended.front() == 1, "bilinear blend or swap");
+    check(blended.ram.dst_reads && blended.ram.bus_stalls && blended.front() == 1, "bilinear blend or swap");
     for (bool missing_last : {false, true}) {
         Bench error;
         error.ram.missing_last = missing_last;
@@ -559,6 +558,33 @@ static void axi_test() {
     b.run(clear);
     b.require_success(clear);
     verify_pixels(clear,b);
+
+    // Sixteen aligned runs per 4 KiB plus both partial masks. No other
+    // command may be needed to publish the tail or finish the last B.
+    Stream rows = {{0x110, 0x201}, {0x118, (17 << 16) | 639}, {0x11c, 5}, {0x124, 0}};
+    Bench aligned;
+    aligned.run(rows, false);
+    aligned.require_success(rows);
+    verify_pixels(rows,aligned);
+    check(aligned.ram.beats == 195 && aligned.ram.bursts == 25 &&
+          aligned.ram.full_bursts == 20, "partial and full AXI bursts");
+
+    // Stop input while a short run is still collecting. Its W channel
+    // may finish before AW. The accepted prefix must drain in isolation.
+    Bench pause;
+    for (int i=0; i<100 && pause.ram.expected.size()<3; ++i)
+        pause.tick(rows, false, false, true, 0);
+    check(pause.ram.expected.size()==3, "missing partial burst");
+    pause.dut.memory_ready = 0;
+    pause.rng = 2 << 8;
+    for (int i=0; i<12; ++i) pause.tick(rows, false, true, true, 1);
+    check(pause.ram.aw && !pause.ram.w && !pause.dut.drained, "early split burst drain");
+    for (int i=0; i<12; ++i) pause.tick(rows, false, true, true, 0);
+    check(pause.dut.drained && pause.ram.beats==3, "held burst failed to drain");
+    pause.dut.memory_ready = 1;
+    pause.run(rows);
+    pause.require_success(rows);
+    verify_pixels(rows,pause);
 
     Bench error;
     error.ram.bad_b = true;

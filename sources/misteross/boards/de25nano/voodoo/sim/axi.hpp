@@ -32,7 +32,7 @@ struct Axi {
     Beat active, stalled;
     bool aw = false, w = false, ar = false, reading = false, held = false;
     unsigned beats = 0, pixels = 0, upload_beats = 0, tex_reads = 0, dst_reads = 0;
-    unsigned stalls = 0, peak = 0, aw_first = 0, w_first = 0;
+    unsigned bus_stalls = 0, stalls = 0, peak = 0, aw_first = 0, w_first = 0;
     bool bad_b = false, bad_r = false, missing_last = false;
 
     bool idle() const { return !(aw || w || ar || reading) && replies.empty() && expected.empty(); }
@@ -101,6 +101,7 @@ struct Axi {
                 d.wstrb != beat.mask || !std::equal(beat.data.begin(), beat.data.end(), &d.wdata[0]))
                 throw std::runtime_error("AXI burst payload mismatch");
         }
+        if ((aw && !d.awready) || (w && !d.wready) || (ar && !d.arready)) ++bus_stalls;
         if (d.bvalid && d.bready) {
             if (!d.bresp) for (auto& beat : replies.front().beats) commit(beat);
             replies.pop_front();
