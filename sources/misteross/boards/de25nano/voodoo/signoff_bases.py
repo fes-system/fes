@@ -69,6 +69,12 @@ FIFO_SDC = (
     '    set_max_skew 7.000 -from $launches -to $captures',
 )
 BASES = (
+    # f8ad63ea5 reported one unnumbered passthrough on i1570. Limit
+    # this review to that CPU cell. The normal timing gate still applies.
+    {'rule': 'TMC-20602', 'name': 'guest-passthrough', 'count': 1, 'minimum': 0, 'sdc': (),
+     'qualifier': ('The fitted input mux is entirely inside fes_ia32, a single cpu_clk '
+                   'domain. The register spread affects placement. All paths remain timed.'),
+     'match': {0: GUEST + re.escape('processor|i1570~BLOCK_INPUT_MUX_PASSTHROUGH_X61_Y31_N0_I31_dff')}},
     {'rule': 'TMC-20602', 'name': 'guest-start', 'count': 1, 'minimum': 0, 'sdc': (),
      'qualifier': ('The 0013cd8cb fit reported the one-cycle START state. It loads the '
                    'initial registers and clears counters in the CPU clock domain. '

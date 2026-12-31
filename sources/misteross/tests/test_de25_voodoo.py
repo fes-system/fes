@@ -159,7 +159,12 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(review([sync, "stage.START"])[0]["violations"], 2)
         with self.assertRaises(machine_findings.BuildError):
             review([sync, "stage.START", "stage.START"])
+        passthrough = "processor|i1570~BLOCK_INPUT_MUX_PASSTHROUGH_X61_Y31_N0_I31_dff"
+        self.assertEqual(review([sync, passthrough])[0]["violations"], 2)
+        with self.assertRaises(machine_findings.BuildError):
+            review([sync, passthrough, passthrough])
         for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]",
+                      passthrough.replace("1570", "1571"), passthrough.replace("I31", "I21"),
                       "stage.CHECK", "stage.START|other", "stage.START~DUPLICATE",
                       "processor|fetch|insn.op[6]", "header[13][4]", "processor|i7022~1",
                       "processor|fpu|normal|slot[3]", "processor|fpu|normal|active[2]",
