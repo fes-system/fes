@@ -41,6 +41,7 @@ static constexpr uint32_t INTC_IPRA = 0xFFD00004u;
 // Holly / PVR register addresses (P2 uncached aliases).
 static constexpr uint32_t PVR_ID            = 0xA05F8000u;
 static constexpr uint32_t PVR_REVISION      = 0xA05F8004u;
+static constexpr uint32_t PVR_SOFTRESET     = 0xA05F8008u;
 static constexpr uint32_t PVR_VO_BORDER_COL = 0xA05F8040u;
 static constexpr uint32_t PVR_FB_R_CTRL     = 0xA05F8044u;
 static constexpr uint32_t PVR_TA_OL_BASE    = 0xA05F8124u;
@@ -548,6 +549,20 @@ static bool test_sq_pref_to_holly_ta(CosimRig &rig) {
     std::puts("[3/4] Store Queue PREF -> coherent ring -> fes_sh4_bridge mem_sq -> Holly TA ...");
     sh4_state_t st;
     init_sh4(&st, &rig);
+
+    // Release Holly TA/CORE/SDRAM soft reset (resets to 0x7 on real hardware/RTL)
+    // and initialize TA before streaming Store Queue bursts.
+    sh4_write32(&st, PVR_SOFTRESET, 0u);
+    for (int i = 0; i < 8; ++i) rig.tick();
+    sh4_write32(&st, PVR_TA_OL_BASE, 0x00000000u);
+    sh4_write32(&st, PVR_TA_ISP_BASE, 0x00080000u);
+    sh4_write32(&st, PVR_TA_OL_LIMIT, 0x0007FFFFu);
+    sh4_write32(&st, PVR_TA_ISP_LIMIT, 0x001FFFFFu);
+    sh4_write32(&st, PVR_TA_TILE_CLIP, 0x000E0013u);
+    sh4_write32(&st, PVR_TA_ALLOC_CTRL, 0x00000001u);
+    sh4_write32(&st, PVR_TA_NEXT_OPB_I, 0x00000000u);
+    sh4_write32(&st, PVR_TA_LIST_INIT, 0x80000000u);
+    for (int i = 0; i < 8; ++i) rig.tick();
 
     // Program QACR0/QACR1 for TA Polygon FIFO (0x1000_0000 -> bits [4:2] = 4 -> 0x10).
     sh4_write32(&st, SH4_MMIO_QACR0, 0x10u);
