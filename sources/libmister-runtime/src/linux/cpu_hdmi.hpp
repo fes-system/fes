@@ -3,6 +3,8 @@
 
 #include "libmister-runtime/runtime.h"
 #include "linux/appcore_host.hpp"
+#include "native/ata_disk.hpp"
+#include "native/media_data.hpp"
 
 #include <array>
 #include <atomic>
@@ -352,10 +354,55 @@ CpuHdmiSlotPolicy ResolveLinuxCpuHdmiSlotPolicy(const CoreDescriptor& descriptor
 
 // Manages non-HDMI DE25 App Core slot worker threads (eff0, perf0, perf1)
 // running exclusive or cooperative pipeline loops for built-in routines.
+// Returns true iff the descriptor targets de25_nano format 6 and assigns at
+// least one active CPU slot to a custom: app-core routine.
+bool HasCustomAppCoreRoutines(const CoreDescriptor& descriptor);
+
 class LinuxAppCoreSlotSession {
 public:
 	static constexpr std::uint32_t kChordReturn = 1u << 0;
 	static constexpr std::uint32_t kChordOverlay = 1u << 1;
+
+	struct PreparedMediaUnit {
+		enum class Kind : std::uint8_t { fd, memory_ro, durable_record, ata_delta };
+
+		std::uint32_t unit = 0;
+		Kind kind = Kind::fd;
+		int fd = -1;
+		std::uint64_t size = 0;
+		std::uint64_t max_bytes = 0;
+		bool writable = false;
+		bool dirty = false;
+		std::vector<unsigned char> base_bytes;
+		std::vector<unsigned char> buffer;
+		std::unique_ptr<native::MediaDataFile> durable_file;
+		native::MediaDiskRecord durable_record;
+		native::MediaDataLayout durable_layout = native::MediaDataLayout::atari_st;
+		std::unique_ptr<native::AtaBaseImage> ata_base;
+		std::unique_ptr<native::AtaDeltaFile> ata_delta_file;
+		native::AtaDiskDelta ata_delta;
+		native::MediaDataIdentity ata_identity;
+		std::map<std::uint32_t, std::vector<unsigned char>> ata_dirty_chunks;
+
+		PreparedMediaUnit() = default;
+		~PreparedMediaUnit();
+		PreparedMediaUnit(const PreparedMediaUnit&) = delete;
+		PreparedMediaUnit& operator=(const PreparedMediaUnit&) = delete;
+		PreparedMediaUnit(PreparedMediaUnit&& other) noexcept;
+		PreparedMediaUnit& operator=(PreparedMediaUnit&& other) noexcept;
+	};
+
+	static Error PrepareReadOnlyMediaUnit(std::uint32_t unit, const std::string& path,
+		std::uint64_t expected_size, const std::string& expected_sha256,
+		PreparedMediaUnit* out);
+	static Error PrepareLibraryMediaUnit(const CoreDescriptor& descriptor,
+		std::uint32_t unit, const std::string& path, std::uint32_t size,
+		const std::string& data_root, const MediaDataBinding& binding,
+		PreparedMediaUnit* out);
+	static Error PrepareAtaMediaUnit(const std::string& core_id,
+		const std::string& game_id, std::uint32_t unit, const AtaDiskImage& disk,
+		PreparedMediaUnit* out);
+	static Error RefreshPreparedMediaUnit(PreparedMediaUnit* prepared);
 
 	struct InputSnapshot {
 		std::uint64_t seq = 0;
@@ -388,6 +435,10 @@ public:
 	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
 		const std::vector<std::uint8_t>& appcore_elf,
 		std::unique_ptr<CpuHdmiBackend> presenter_backend = nullptr);
+	void Start(const CoreDescriptor& descriptor, const ResolvedLinuxCpuSlots& hw_slots,
+		const std::vector<std::uint8_t>& appcore_elf,
+		std::unique_ptr<CpuHdmiBackend> presenter_backend,
+		std::vector<PreparedMediaUnit> initial_media);
 	void Stop();
 
 	// Phase 3 custom perf1 presenter surface (unspoofable host-only scanout).
@@ -399,9 +450,17 @@ public:
 	Error QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result);
 	linux_os::AppCoreHostProcess* StartCustomPresenterForTest(
 		std::unique_ptr<CpuHdmiBackend> presenter_backend,
-		linux_os::AppCoreHostTestCase test_case);
+		linux_os::AppCoreHostTestCase test_case,
+		std::vector<PreparedMediaUnit> initial_media = {});
+	bool InitMediaArenaForTest(std::size_t bytes);
+	std::uint8_t* SharedArenaForTest() const { return shared_parent_map_; }
 
 	Error BindMediaUnit(std::uint32_t unit, const std::string& path, bool writable, std::uint64_t max_bytes = 0);
+	Error InstallPreparedMediaUnit(PreparedMediaUnit&& unit);
+	Error FlushMediaUnit(std::uint32_t unit);
+	Error FlushMediaUnits();
+	void ReportDurableMedia(std::vector<MediaUnitCapability>* units) const;
+	void CloseAllMediaUnits();
 	void UnbindMediaUnit(std::uint32_t unit);
 	int ServiceMediaRingOnce();
 
@@ -425,13 +484,6 @@ private:
 		std::array<std::uint8_t, 8> report{};
 	};
 
-	struct MediaUnitBinding {
-		int fd = -1;
-		std::uint64_t size = 0;
-		std::uint64_t max_bytes = 0;
-		bool writable = false;
-	};
-
 	struct SlotWorker {
 		std::string name;
 		std::string mode;
@@ -449,6 +501,7 @@ private:
 	bool StepUsbInput();
 	void PublishInputSnapshotLocked();
 	void RunMediaLoop();
+	Error FlushUnitLocked(PreparedMediaUnit& unit);
 	void CloseAllMediaUnitsLocked();
 	void RunPresenterLoop();
 	void UpdatePresenterViewportLocked();
@@ -475,7 +528,7 @@ private:
 	std::condition_variable media_cv_;
 	std::atomic<bool> media_stop_{false};
 	std::thread media_thread_;
-	std::map<std::uint32_t, MediaUnitBinding> media_units_;
+	std::map<std::uint32_t, PreparedMediaUnit> media_units_;
 
 	// Phase 3 session-wide dual-alias JIT backing memfd (zeroed on Stop).
 	int jit_memfd_ = -1;
