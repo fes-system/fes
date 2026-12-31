@@ -70,8 +70,7 @@ module fes_sst1_dma (
     // pair fits in the same 4 KiB page. Never deliver its padding record.
     always_ff @(posedge clk) begin
         if (returning) buffer[put] <= win_readdata;
-        if (reset) state <= IDLE;
-        else case (state)
+        case (state)
             IDLE: if (start && live && records != 0 && records <= 24'h800000) begin
                 remaining <= records;
                 block_index <= 0;
@@ -111,5 +110,9 @@ module fes_sst1_dma (
             end
             default: state <= IDLE;
         endcase
+        // Reset only the FSM. The indices are initialized at each offer,
+        // before any response or FIFO push. Do not gate their enables
+        // with board reset. A soft hold still drains through RECEIVE.
+        if (reset) state <= IDLE;
     end
 endmodule
