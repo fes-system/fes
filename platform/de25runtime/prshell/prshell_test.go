@@ -20,8 +20,6 @@ import (
 
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
-	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
@@ -645,12 +643,12 @@ func (h *fakeSessionHardware) Start(context.Context, [4]uint32) error {
 	return nil
 }
 
-func (h *fakeSessionHardware) PollScanout(context.Context) (scanout.SessionScanoutInfo, error) {
-	return scanout.SessionScanoutInfo{Configured: h.scanoutOn, Enabled: h.scanoutOn}, nil
+func (h *fakeSessionHardware) PollScanout(context.Context) (SessionScanoutInfo, error) {
+	return SessionScanoutInfo{Configured: h.scanoutOn, Enabled: h.scanoutOn}, nil
 }
 
-func (h *fakeSessionHardware) PublishSlot(context.Context, uint8) (scanout.SessionScanoutInfo, error) {
-	return scanout.SessionScanoutInfo{Configured: h.scanoutOn, Enabled: h.scanoutOn}, nil
+func (h *fakeSessionHardware) PublishSlot(context.Context, uint8) (SessionScanoutInfo, error) {
+	return SessionScanoutInfo{Configured: h.scanoutOn, Enabled: h.scanoutOn}, nil
 }
 
 func (h *fakeSessionHardware) Revoke(context.Context) error {
@@ -1531,7 +1529,7 @@ func (b *countingBridge) Write32(off, value uint32) error {
 }
 
 func TestFirmwareFullSizeBurstAndWatchdog(t *testing.T) {
-	for _, kickErr := range []error{nil, errors.New("kick failed"), wdt.ErrNotRunning} {
+	for _, kickErr := range []error{nil, errors.New("kick failed"), ErrWatchdogNotRunning} {
 		pr := newFakePrIO(strings.Repeat("0", 32))
 		pr.status = cg.FesDe25PrControlStatusRunning
 		io := &countingBridge{fakeBridgeIO: &fakeBridgeIO{pr: pr, gpi: cg.FesComputerSignature, firmwareSize: 196608}}

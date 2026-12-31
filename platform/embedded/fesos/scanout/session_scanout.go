@@ -10,6 +10,7 @@ import (
 	"time"
 
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 )
 
 const (
@@ -43,21 +44,7 @@ type SessionScanoutConfig struct {
 }
 
 // SessionScanoutInfo captures one coherent hardware snapshot from fes_de25_scanout.
-type SessionScanoutInfo struct {
-	Configured        bool
-	Enabled           bool
-	Pending           bool
-	Quiesced          bool
-	Faulted           bool
-	DisplayReady      bool
-	AcceptedSequence  uint32
-	DisplayedSequence uint32
-	DisplayedSlot     uint8
-	Underflows        uint32
-	HardwareErrors    uint32
-	SubmitUS          uint32
-	ScanoutWaitUS     uint32
-}
+type SessionScanoutInfo = prshell.SessionScanoutInfo
 
 // SessionScanout drives in-core DE25 CPU-HDMI frame submissions over the
 // fes_de25_scanout Avalon-MM CSR aperture without touching the GP mailbox.

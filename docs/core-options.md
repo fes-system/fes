@@ -101,7 +101,7 @@ controls before they can be offered.
 
 ## MiSTer cores
 
-The [shell adapter](../platform/embedded/fesos/mistershell/options.go)
+The [shell adapter](../platform/de25runtime/mistershell/options.go)
 reads the running core's `CONF_STR`. For example, a core could declare
 `O[72:70],System Type,Auto,NTSC,PAL;` and `H8O[73],DIP 1,Off,On;`.
 The core must implement the corresponding status bits. Standard finite
