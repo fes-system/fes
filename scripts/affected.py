@@ -643,7 +643,7 @@ def fpga_cores(path):
         if parts[2] == 'x87':
             return ('de25-x87',), 'standalone DE25 x87 arithmetic simulation'
         if parts[2] == 'voodoo':
-            return ('de25-voodoo',), 'DE25 SST-1 register replay and managed scanout'
+            return ('de25-voodoo',), 'DE25 SST-1 register replay, IA-32 application processor and managed scanout'
         if parts[2] == 'clktest':
             return ('de25-clktest',), 'DE25 fractional-clock synthesis diagnostic'
         if parts[2] == 'hdmi_pr_shell':
@@ -754,13 +754,17 @@ def fpga_cores(path):
     if parts[:3] == ('cores', 'fes-common', 'rtl') and parts[3:4] in {('sh4',), ('holly',)}:
         return ('sh4',), 'Dreamcast SH-4 and Holly simulation'
     if len(parts) >= 3 and parts[0] == 'cores':
+        if parts[1:] == ('fes-pcp5', 'rtl', 'pcp5_divide.sv'):
+            return ('pcp5', 'de25-voodoo'), 'P5 and DE25 SST-1 integer division'
         if parts[1:4] == ('fes-common', 'rtl', 'i386'):
             if parts[4:] in (('fes_i386_pkg.sv',), ('fes_i386_tlb.sv',)):
                 return ('pc386', 'pcp5'), 'i386 bus and paging inputs used by both AT machines'
             if len(parts) == 5 and parts[4] in {
-                    'fes_x87_pkg.sv', 'fes_x87_core.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_round.sv',
+                    'fes_x87_pkg.sv', 'fes_x87_core.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_round.sv'}:
+                return ('pc386', 'pcp5', 'de25-x87', 'de25-voodoo'), 'shared x87 arithmetic and rounding'
+            if len(parts) == 5 and parts[4] in {
                     'fes_x87_trans_pkg.sv', 'fes_x87_trans_rom.sv', 'fes_x87_trans.sv'}:
-                return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 arithmetic, rounding and transcendental inputs'
+                return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 transcendental inputs'
             if parts[4:] == ('fes_x87_pipe.sv',):
                 return ('pc386', 'de25-x87'), 'i386 and standalone DE25 x87 pipeline'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) == 'rtl/fes_audio_capture_fifo.v':

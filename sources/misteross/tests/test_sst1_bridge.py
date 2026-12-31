@@ -5,10 +5,40 @@ import struct
 import sys
 import unittest
 
-from boards.de25nano.voodoo import sst1_live, sst1_send as stream
+from boards.de25nano.voodoo import sst1_guest as guest, sst1_live, sst1_send as stream
 
 
 class BridgeTests(unittest.TestCase):
+    def test_guest_stops_at_checkpoint(self):
+        def rec(addr):
+            return guest.RECORD.pack(addr, 1, 0xffffffff)
+
+        keep = rec(0x110) + rec(0x800000) + rec(0x928)
+        discard = rec(0x400000) + rec(0x80) + rec(0x124) + rec(0x528)
+        warm = rec(0x124) + rec(0x128) + rec(0x80) + rec(0x128)
+        bar = keep + discard + warm + rec(0x104) + rec(0x128)
+        self.assertEqual(guest.setup(io.BytesIO(bar), 3), keep+warm)
+        for data, n in [(bar, 1), (bar, 5), (bar[:-1], 4), (rec(3)+bar, 3)]:
+            with self.assertRaises(ValueError):
+                guest.setup(io.BytesIO(data), n)
+
+    def test_guest_header_and_timer(self):
+        raw = guest.CHECKPOINT.pack(0x31504358, 0x1010, 0x202, 0x28, *range(8), 0x037f, 2)
+        bar = guest.RECORD.pack(0x128, 1, 0xffffffff) * 2
+        text = (0x1000, 0x2000)
+        data = raw + struct.pack("<I", 37) + bytes(guest.RAM-4)
+        for mode in (False, True):
+            prefix, header, ram = guest.pack(io.BytesIO(bar), io.BytesIO(data), text, 0, 13, mode)
+            self.assertEqual(prefix, bar)
+            self.assertEqual(guest.HEADER.unpack(header)[:19],
+                             (0x32335846, 0x1010, 0x202, 0x28, *range(8), 0x037f, *text, 0, 37, 13, int(mode)))
+            self.assertEqual(len(ram), guest.RAM)
+        for bounds, addr in [(text, 0x1010), (text, 5), ((0, 0x1010), 0x2000)]:
+            with self.assertRaises(ValueError):
+                guest.pack(io.BytesIO(bar), io.BytesIO(data), bounds, addr, 13, False)
+        with self.assertRaisesRegex(ValueError, "32 MiB"):
+            guest.pack(io.BytesIO(bar), io.BytesIO(raw), text, 0, 13, False)
+
     def test_fragmentation(self):
         class Pieces(io.BytesIO):
             def read1(self, n):

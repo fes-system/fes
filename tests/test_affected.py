@@ -935,14 +935,20 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         inputs = {
             'fes_i386_pkg.sv': {'pc386', 'pcp5'},
             'fes_i386_tlb.sv': {'pc386', 'pcp5'},
-            **{f'fes_x87_{name}.sv': x87_core for name in (
-                'pkg', 'fast', 'slow', 'core', 'round', 'trans_pkg', 'trans_rom', 'trans',
-            )},
+            **{f'fes_x87_{name}.sv': x87_core | {'de25-voodoo'} for name in (
+                'pkg', 'fast', 'slow', 'core', 'round')},
+            **{f'fes_x87_{name}.sv': x87_core for name in ('trans_pkg', 'trans_rom', 'trans')},
             'fes_x87_pipe.sv': {'pc386', 'de25-x87'},
         }
         for path, cores in inputs.items():
             with self.subTest(path=path):
                 self.assertEqual(set(graph([i386 + path])['cores']), cores)
+
+    def test_voodoo_uses_only_p5_divider(self):
+        prefix = 'sources/misteross/cores/fes-pcp5/rtl/'
+        self.assertEqual(set(graph([prefix+'pcp5_divide.sv'])['cores']), {'pcp5', 'de25-voodoo'})
+        self.assertEqual(plan([prefix+'pcp5_divide.sv'])['cores'], ['pcp5'])
+        self.assertEqual(set(graph([prefix+'pcp5_exec.sv'])['cores']), {'pcp5'})
 
     def test_i386_rtl_selects_pc386_consumer(self):
         for path in ('fes_i386_qalign.sv', 'fes_i386_cpu.sv', 'new_cpu_unit.sv'):

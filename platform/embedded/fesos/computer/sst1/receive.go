@@ -32,14 +32,16 @@ type Batch func(use func(IO) error) error
 // behind all earlier writes at FIFO entry, without draining the raster.
 // Count 0xfffffffe drains the card and returns a performance snapshot.
 // FES3 preloads one bounded capture and returns a snapshot per swap.
+// FES4 follows the setup capture with a flat IA-32 checkpoint and RAM.
+// It returns both card and CPU counters for every setup and guest swap.
 // Stage is optional for paired-only hosts.
 func Receive(ctx context.Context, r io.Reader, replies io.Writer, stage Stage, batch Batch) (uint64, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return 0, err
 	}
-	if string(header[:]) == "FES3" && stage != nil && replies != nil {
-		return receiveDMA(ctx, r, replies, stage, batch)
+	if (string(header[:]) == "FES3" || string(header[:]) == "FES4") && stage != nil && replies != nil {
+		return receiveDMA(ctx, r, replies, stage, batch, header[3] == '4')
 	}
 	live := string(header[:]) == "FES2" && replies != nil
 	if !live && string(header[:]) != "FES1" {

@@ -169,22 +169,22 @@ const (
 // Read the frozen bank only while the producer owns a drained session.
 // Discard the whole sample if the aperture or session changes during readout.
 func (p *Producer) snapshot(dst *[CounterCount * 4]byte) error {
-	if err := readSnapshot(p.io, dst); err != nil {
+	if err := readSnapshot(p.io, dst[:], 0x31504600|CounterCount); err != nil {
 		return err
 	}
 	_, err := p.check()
 	return err
 }
 
-func readSnapshot(bus IO, dst *[CounterCount * 4]byte) error {
+func readSnapshot(bus IO, dst []byte, expected uint32) error {
 	id, err := bus.Read32(8)
 	if err != nil {
 		return err
 	}
-	if id != 0x31504600|CounterCount {
+	if id != expected {
 		return ErrSession
 	}
-	for i := 0; i < CounterCount; i++ {
+	for i := 0; i < len(dst)/4; i++ {
 		v, e := bus.Read32(12)
 		if e != nil {
 			return e
