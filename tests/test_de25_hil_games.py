@@ -94,6 +94,8 @@ class GamesTest(unittest.TestCase):
     def test_jtframe_stages_pinned_jtbin_descriptions_with_local_sets(self):
         spec = hil_games.load()
         cores = {
+            "mister.jts16": ("fantzone",),
+            "mister.jts18": ("shdancer",),
             "mister.jts16b": ("goldnaxe",),
             "mister.jtcps1": ("ffight",),
             "mister.jtcps15": ("dino", "qsound"),
