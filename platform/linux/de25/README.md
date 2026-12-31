@@ -14,9 +14,11 @@ This module uses `golang.org/x/sys/unix` directly with zero `cgo`, zero TamaGo, 
 
 - `fpgamgr` — DE25 `fpga_manager` configfs/sysfs RBF staging, overlay construction (FDT v17 matching `de25_fpga_manager.cpp`), board model check, and exclusive `flock` maintenance lease.
 - `scanout` — `/dev/fes-de25-scanout` owner, scanout DMA grant, and HPS DDR window grant UAPI (`image/kernel/de25-dma/de25_dma.h`, ABI v3 / window v2). `WindowGrant` implements `hpswindow.Memory`.
-- `mmio` — `/dev/mem` page-aligned lazy MMIO mapper and bounded resource-relative adapters implementing `computer.IO` and `hpswindow.IO` plus Model 3, NDS, PR bridge, and PR control CSR windows.
+- `mmio` — `/dev/mem` page-aligned lazy MMIO mapper and bounded resource-relative adapters implementing `computer.IO`, `hpswindow.IO`, and `mistershell.IO` (`NewMisterShellIO`) plus Model 3, NDS, PR bridge, and PR control CSR windows.
 - `i2cdev` — `/dev/i2c-*` (`I2C_RDWR`) register adapter implementing `adv7513.Bus`.
 - `evdev` — Non-blocking `/dev/input/event*` reader and gamepad event translator matching `native/linux/input.cpp`.
+- `de25engine` — Socket-independent Protocol-2 runtime state machine and Unix-socket server wiring `fpgamgr`, `mmio`, `i2cdev`/`adv7513`, and `mistershell` (`status`, `stop`, `load_development_rbf`, `set_controller`).
+- `cmd/mister-runtime-de25` — Feature-flagged (`FES_DE25_GO_RUNTIME=1`) Protocol-2 runtime daemon over `/run/mister-runtime.sock` for Stage 2b DE25 Linux HIL qualification.
 
 ## Verification
 
@@ -27,4 +29,4 @@ GOWORK=off GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...
 GOWORK=off GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build ./...
 ```
 
-Stage 2a is scaffolding only; wiring into `mister-agent` behind a feature flag and DE25 Linux HIL follow in Stage 2b.
+Stage 2b Milestone 1 wires the feature-flagged runtime engine and Unix-socket wrapper behind `FES_DE25_GO_RUNTIME=1` while preserving the acyclic DAG; Stage 3 embeds `de25engine.Engine` in-process and deletes DE25-only C++.

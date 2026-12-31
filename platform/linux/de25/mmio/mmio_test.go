@@ -196,3 +196,23 @@ func TestAdaptersAndAllowlists(t *testing.T) {
 		t.Fatalf("expected sticky ErrOutOfBounds, got %v", hwin.Err())
 	}
 }
+
+func TestMisterShellIO(t *testing.T) {
+	ops := newFakeMMIOOps()
+	m := NewMapperWithOps(ops)
+	ms := NewMisterShellIO(m)
+
+	if err := ms.Write32(generated.FesMisterShellGpoOffset, 0xa5a5); err != nil {
+		t.Fatalf("ms.Write32 gpo: %v", err)
+	}
+	got, err := ms.Read32(generated.FesMisterShellGpoOffset)
+	if err != nil || got != 0xa5a5 {
+		t.Fatalf("ms.Read32 gpo = (%#x, %v), want 0xa5a5", got, err)
+	}
+	if _, err := ms.Read32(generated.FesMisterShellSpan); !errors.Is(err, ErrOutOfBounds) {
+		t.Fatalf("expected ErrOutOfBounds at span end, got %v", err)
+	}
+	if err := ms.Write32(generated.FesMisterShellGpoOffset+2, 1); !errors.Is(err, ErrOutOfBounds) {
+		t.Fatalf("expected ErrOutOfBounds for unaligned write, got %v", err)
+	}
+}
