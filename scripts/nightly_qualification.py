@@ -67,6 +67,7 @@ ADMISSION_POLICY_PATHS = (
     "sources/misteross/scripts/core_package.py",
     "sources/misteross/boards/de25nano/package/core_package.py",
     "config/core-library.toml",
+    "config/de10-zx81-release.toml",
 )
 
 
@@ -1214,11 +1215,10 @@ def main():
     if verified["packages"] != lock["packages"]:
         raise ValueError("qualified packages differ from release selection")
     if args.catalog_output:
-        from core_catalog import publish
+        from core_catalog import publish_release
         prepared = {row["core"]: store / row["prepared"] for row in verified["packages"]
                     if row["core"] != "fes.menu"}
-        publish(ROOT, ROOT / "config/core-library.toml", prepared, args.catalog_output,
-                board=lock["release"]["board"])
+        publish_release(ROOT, prepared, args.catalog_output, board=lock["release"]["board"])
     print(store / "sets" / identity)
     return 0
 

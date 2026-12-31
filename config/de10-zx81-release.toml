@@ -1,0 +1,9 @@
+# Private admission catalog for the DE10 MENU + ZX81 development release.
+version = 1
+source_id = "fes-first-party"
+
+[[cores]]
+core_id = "fes.zx81"
+label = "Sinclair ZX81"
+system = "zx81"
+standing = "supported"

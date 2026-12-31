@@ -24,12 +24,16 @@ class CatalogTests(unittest.TestCase):
         self.metadata = self.root / 'metadata.toml'
         self.metadata.write_text('version = 1\nsource_id = "fes-first-party"\n[[cores]]\ncore_id = "fes.pong"\nlabel = "Pong"\nsystem = "pong"\nstanding = "supported"\n')
 
-    def candidate(self, *, video_interface=None, source_bound=False, parts=False):
+    def candidate(self, *, video_interface=None, source_bound=False, parts=False, native=None):
         folder = self.root / 'candidate'; folder.mkdir()
         fixtures = ROOT / 'sources/FogCast/corepackage/testdata'
         fixture = fixtures / 'core-bundle-v2'
         manifest = (fixture / 'manifests/valid-basic.toml').read_bytes().replace(b'fes.fixture', b'fes.pong')
         core = 'fes.atari-st' if video_interface else 'fes.pong'
+        if native:
+            core = 'fes.zx81'
+            manifest = manifest.replace(b'fes.pong', core.encode())
+            manifest = manifest.replace(b'https://example.invalid/fes-pong', native['repo'].encode())
         if video_interface:
             # The Atari ST has video parts and lives in its own repository.
             recipes = core_catalog.recipes
@@ -67,6 +71,8 @@ x=read_package(p/'core.fcore');print(json.dumps({'package_id':x.package_id,'core
                            original_revision='1'*40, original_source_path='sources/misteross',
                            functional_inputs_sha256='2'*64, original_record_sha256='3'*64, selected_record_sha256='3'*64,
                            package_id=identity['package_id'], core_rbf_sha256=sha(payload))
+            if native:
+                sidecar.update(selected_repository=native['repo'], original_repository=native['repo'])
             encoded = json.dumps(sidecar).encode()
             (folder/'selection.provenance.json').write_bytes(encoded)
             receipt.update(format=2, source_selection=dict(path='selection.provenance.json', sha256=sha(encoded)))
@@ -85,6 +91,27 @@ x=read_package(p/'core.fcore');print(json.dumps({'package_id':x.package_id,'core
             (folder/'fes-core-video-parts.json').write_bytes(index)
             receipt['video_parts'] = dict(path='fes-core-video-parts.json', sha256=sha(index), size=len(index))
         path = folder/'prepared.json'; path.write_text(json.dumps(receipt));return path
+
+    def test_development_release_uses_qualified_zx81_without_an_in_tree_recipe(self):
+        pin = dict(repo='https://github.com/fes-system/fes-zx81', commit='2'*40,
+                   assembled='1'*40, fes_ref='3'*40)
+        candidate = self.candidate(source_bound=True, native=pin)
+        proof = candidate.with_name('qualification.json')
+
+        def publish(native):
+            proof.write_text(json.dumps({'request': {'native': native}}))
+            return core_catalog.publish_release(ROOT, {'fes.zx81': candidate},
+                                                self.root/'out', board='de10-nano')
+
+        with self.assertRaisesRegex(ValueError, 'qualified native pin'):
+            publish(None)
+        with self.assertRaisesRegex(ValueError, 'native pin'):
+            publish(dict(pin, assembled='4'*40))
+        self.assertFalse((self.root/'out').exists())
+        entry, = publish(pin)['entries']
+        self.assertEqual(entry['core_id'], 'fes.zx81')
+        self.assertEqual((self.root/'out'/entry['archive_path']).read_bytes(),
+                         candidate.with_name('core.fcore').read_bytes())
 
     def test_unprepared_core_has_no_install_action(self):
         value = core_catalog.publish(ROOT,self.metadata,{},self.root/'out')
