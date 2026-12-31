@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
-	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/bundledfirmware"
 )
 
 // FirmwareKit keeps the firmware and disks a kit takes from the catalog

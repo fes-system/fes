@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
-	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/bundledfirmware"
 )
 
 // writeFirmwareObject stages one object directory as
