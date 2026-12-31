@@ -36,7 +36,7 @@ BOOT_SCRIPT_TEXT = (
     '        fatload mmc 0:1 ${kernel_addr_r} Image;\n'
     '        fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n'
     + contract.NO_MANAGER_IF_FPGA_FIRST +
-    '        setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait";\n'
+    '        setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait panic=30";\n'
     '        booti ${kernel_addr_r} - ${fdt_addr_r};\n'
     '        exit;\n'
     'fi\n'
