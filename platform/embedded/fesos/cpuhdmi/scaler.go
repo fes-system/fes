@@ -131,6 +131,9 @@ type Scaler struct {
 	bgrx          []uint32
 	overlayPixels []uint32
 	overlayView   OverlayView
+
+	// The workers read these by address, so they may not lie on the stack.
+	directBands [2]smp.CpuHdmiCompositeFullFrameArgs
 }
 
 // NewScaler constructs a reusable Scaler bound to pool (which may be nil for scalar/local fallback).
