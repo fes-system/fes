@@ -46,7 +46,7 @@ flowchart LR
 | Entrypoints | `cmd/fogcast-api`, `cmd/fogcast-tenfoot`, `cmd/mister-agent`, `cmd/fogcast`, `cmd/fes-catalog-publish`, `cmd/fes-update`, `cmd/fes-software`, `cmd/fes-kit-bundle` | Host server, 10-foot UI, target agent, operator CLI, Catalog v2 publisher & Ed25519 signing CLI, appliance/software update tools, and bundle packer. |
 | Tenfoot UI & renderer | `ui/tenfoot`, `ui/rooms`, `ui/gfx`, `ui/localfeed`, `ui/controller` | Portable `RunPlatform` UI loop, Home/Systems/Settings views, `ThumbnailCache` & game-folder onboarding, target core deselect/delete/prune, software/SDL3/linuxfb renderers, and local pad/keyboard input. |
 | Host API & service | `internal/hostapi`, `fogcast`, `catalog`, `internal/catalogmanager`, `internal/catalogpublish`, `internal/discovery`, `protocol`, `targethttp` | HTTP/launcher/source listeners, Catalog v2 core/theme distribution & library indexing, LAN & native DE25 target discovery, launch composition, remote library sources, and session coordination. |
-| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/chd`, `internal/mediasession`, `internal/zx81tapes`, `internal/spectrumdisks`, `internal/spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, native CHD v5 CD decoding, live media conversion/delivery (including PC Engine CD ISO, CUE and CHD disc streaming and upstream MiSTer core launch/save support). |
+| Core packages & media | `corepackage`, `internal/bundledfirmware`, `internal/chd`, `internal/mediasession`, `zx81tapes`, `spectrumdisks`, `spectrumtapes` | Format-2/3/4/5 archive validation, spooled ROM/part staging, firmware bundling, native CHD v5 CD decoding, live media conversion/delivery (including PC Engine CD ISO, CUE and CHD disc streaming and upstream MiSTer core launch/save support). |
 | Target agent & runtime client | `internal/httpapi`, `internal/agent`, `internal/input`, `internal/misterruntime`, `internal/kitlease`, `internal/kitpackages` | Target HTTP API, execution lease & grace-window ownership, local/remote input delivery, staged package/media storage, and local protocol-2 RPC to `mister-runtime`. |
 | Updates & appliance store | `appliance`, `internal/applianceupdate`, `internal/softwareagent` | Immutable kit-software bundle verification/activation (`fes-kit-software`) and OS appliance release/rollback metadata. |
 
@@ -1001,7 +1001,7 @@ newer also starts WHDLoad packages from its games folder: a `.lha`, a zip with
 one, or a zip of the game's files (one with a `.slave` in it). A package may be
 up to 128 MiB (`romsource.MaxPackageBytes`), not the 32 MiB of ordinary files. For these the
 host makes a small bootable hard disk image with the game, WHDLoad and the one
-Kickstart the game's slave names (`internal/whdload`, `fogcast/whdload.go`).
+Kickstart the game's slave names (`whdload`, `fogcast/whdload.go`).
 A game with more than 1,000 files in one folder takes minutes to start, so its
 image gives AmigaDOS enough buffers for that folder and says on the screen that
 it is loading.
@@ -2211,7 +2211,7 @@ running session active. The interface does not itself provide a bootable PC/XT
 package or establish hardware acceptance. `fes.media.spectrum-tape` 2.0 is role `cassette`, format
 `spectrum-tape`, names `.tzx`, `.tap`, `.pzx` and `.csw` up to 32 MiB, on the
 same unit 0. The library keeps the image as imported; at insertion
-`internal/spectrumtapes` converts it to the unit's 10..16,777,216-byte PZX
+`spectrumtapes` converts it to the unit's 10..16,777,216-byte PZX
 stream, which plays as libspectrum 1.5 (Fuse 1.6.0) plays the original. A
 package that declares `fes.media.spectrum-snapshot` 1.0 (with `-128` and
 `-plus3` 1.0 for 128K and +2A/+3 snapshots) also lists `.z80`, `.sna` and
@@ -2221,7 +2221,7 @@ images on the tape path before snapshot probing; TAP has no signature, so the
 host takes a valid snapshot as one unless every TAP block also passes the ROM
 loader's checksum. Any `ZXST` signature routes through snapshot conversion
 even when invalid so its snapshot error is preserved. The host converts a
-snapshot by `internal/spectrumsnapshots` to the core's restore stream and
+snapshot by `spectrumsnapshots` to the core's restore stream and
 refuses a snapshot of a machine the package does not run. A shell
 declares one unit-0 medium. A Spectrum shell that also declares
 `fes.media.spectrum-disk` 1.0 and the optional `fes.media.spectrum-disk-trdos`
@@ -2229,7 +2229,7 @@ declares one unit-0 medium. A Spectrum shell that also declares
 names `.trd` and `.scl` up to 1 MiB, on unit 1 beside the cassette; with
 `fes.media.spectrum-disk-plus3` 1.0 (the +3's uPD765A), format
 `spectrum-disk-plus3` names `.dsk` up to 1 MiB. `fes.spectrum` declares both,
-and its model decides which drive the machine has. `internal/spectrumdisks`
+and its model decides which drive the machine has. `spectrumdisks`
 converts the disk at insertion to the unit's raw track image, built as Fuse
 1.6.0's `disk.c` builds the disk, and refuses one for the other drive. A
 launch sets the image's boot flag, so the core resets and boots it (into
@@ -2249,7 +2249,7 @@ Amiga's DF0: and DF1:, and both take an ADF of exactly 901,120 bytes and no PC
 disk: selection, launch, live insertion and their messages all follow the
 declaration. Since either drive reads any ADF, one disk cannot be writable in both.
 The optional `fes.media.pc-floppy-tracks` 1.0 admits a second size, an image of
-raw tracks, which `internal/amigatracks` makes from an `.ipf` during import.
+raw tracks, which `amigatracks` makes from an `.ipf` during import.
 `POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
 and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
 dispatch is driven solely by the runtime's observed interface for that unit (or
@@ -4639,9 +4639,11 @@ wired in `cmd/fpgaload/tenfoot.go`) serve the same web page on the LAN for
 adding, replacing and deleting games on the card from a browser
 (`sources/FogCast/contentpage` holds the shared pure-Go HTML page
 `content_page.html`, constants, PIN/session/CSRF `Auth` (`auth.go`), HTTP
-router (`router.go`, registering optional routes only when non-nil), and
-maintenance handlers (`maintenance.go`), shared by both DE25 Linux
-`internal/hostapi/content_page.go` and DE25 FesOS
+router (`router.go`, registering optional routes only when non-nil),
+maintenance handlers (`maintenance.go`), and BIOS needs, `fs.FS` part
+matching, and plain/ZIP upload validation & unpacking (`bios.go`, including
+`MisterBootROMParts`), shared by both DE25 Linux
+`internal/hostapi/content_page*.go` and DE25 FesOS
 `platform/embedded/fesos/contentpage/` under ADR 0019. OS-specific adapters
 retain only storage/library operations, BIOS/share handlers on Linux, and
 on-kit maintenance callbacks and `network.HTTPServer` binding on FesOS).
@@ -6431,7 +6433,7 @@ whose ROM ID or size differs remains stale and blocks launch until explicitly
 replaced. If stored bytes fail integrity checks during rebind, readiness stays
 false while the old media ID remains available as the firmware picker's
 compare-and-swap value, so the selection can be replaced.
-The attributed `internal/zx81tapes` assets enter the existing media store only
+The attributed `zx81tapes` assets enter the existing media store only
 after explicit selection. A menu-display kit enables live routes for a legacy
 `fes.simple-computer` package only when that package advertises
 `fes.video.session-display` 1.0 and `fes.memory.hps-ddr` 1.0. Home/Select first

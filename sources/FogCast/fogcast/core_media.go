@@ -12,10 +12,10 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/internal/amigatracks"
-	"github.com/fes-system/fes/sources/software/internal/spectrumdisks"
-	"github.com/fes-system/fes/sources/software/internal/spectrumsnapshots"
-	"github.com/fes-system/fes/sources/software/internal/spectrumtapes"
+	"github.com/fes-system/fes/sources/software/amigatracks"
+	"github.com/fes-system/fes/sources/software/spectrumdisks"
+	"github.com/fes-system/fes/sources/software/spectrumsnapshots"
+	"github.com/fes-system/fes/sources/software/spectrumtapes"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 

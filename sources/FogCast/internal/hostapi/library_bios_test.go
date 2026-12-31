@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -120,7 +121,7 @@ func TestBIOSHandlerKeepsAPickedFileAsTheRightPart(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	page.BIOSHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/library/bios", nil))
 	var list struct {
-		BIOS []contentBIOS `json:"bios"`
+		BIOS []contentpage.BIOSItem `json:"bios"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &list); err != nil {
 		t.Fatal(err)

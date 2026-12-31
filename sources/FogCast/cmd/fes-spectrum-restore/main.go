@@ -9,7 +9,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/fes-system/fes/sources/software/internal/spectrumsnapshots"
+	"github.com/fes-system/fes/sources/software/spectrumsnapshots"
 )
 
 func run(args []string, stderr io.Writer) int {

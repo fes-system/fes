@@ -812,7 +812,7 @@ func TestContentPageBIOSPartListsAndTakesFirmware(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("put = %d", recorder.Code)
 	}
-	readBIOS := func() []contentBIOS {
+	readBIOS := func() []contentpage.BIOSItem {
 		response := client.do(http.MethodGet, "/api/state", nil, true)
 		var state contentState
 		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {
@@ -899,7 +899,7 @@ func TestContentPageTakesNeoGeoBIOSAsMAMENeogeoZip(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("put = %d", recorder.Code)
 	}
-	readBIOS := func() []contentBIOS {
+	readBIOS := func() []contentpage.BIOSItem {
 		response := client.do(http.MethodGet, "/api/state", nil, true)
 		var state contentState
 		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {

@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/internal/spectrumdisks"
-	"github.com/fes-system/fes/sources/software/internal/spectrumsnapshots"
-	"github.com/fes-system/fes/sources/software/internal/spectrumtapes"
+	"github.com/fes-system/fes/sources/software/spectrumdisks"
+	"github.com/fes-system/fes/sources/software/spectrumsnapshots"
+	"github.com/fes-system/fes/sources/software/spectrumtapes"
 	"github.com/fes-system/fes/sources/software/protocol/internal/generated"
 )
 
@@ -48,7 +48,7 @@ const (
 	// beside the unit-0 cassette.
 	SpectrumDiskUnit uint8 = uint8(generated.FesComputerSpectrumDiskUnit)
 	// SpectrumDiskMinBytes and MaxBytes bound the raw track image the unit
-	// holds (internal/spectrumdisks).
+	// holds (spectrumdisks).
 	SpectrumDiskMinBytes int64 = int64(generated.FesComputerSpectrumDiskMinBytes)
 	SpectrumDiskMaxBytes int64 = int64(generated.FesComputerSpectrumDiskMaxBytes)
 	// SpectrumDiskImageMaxBytes is the largest .trd or .scl image the host
@@ -120,7 +120,7 @@ func SpectrumTapeInterface() RuntimeContract {
 }
 
 // Spectrum snapshot interfaces. A package whose cassette unit also runs
-// restore streams (internal/spectrumsnapshots) declares them as optional
+// restore streams (spectrumsnapshots) declares them as optional
 // interfaces: fes.media.spectrum-snapshot 1.0 for 48K snapshots, plus
 // -128 1.0 for 128K ones and -plus3 1.0 for +2A/+3 ones. They add no unit
 // and no capability bit; the unit still carries fes.media.spectrum-tape.
