@@ -85,10 +85,10 @@ func (f settingsFirmware) needsNone(core string) bool {
 func (a *App) fetchSettingsFirmwareLocked() {
 	a.settingsFirmware = settingsFirmware{}
 	a.biosFiles = biosFilesState{Gen: a.biosFiles.Gen + 1}
+	a.refreshBIOSFilesLocked()
 	if a.client == nil {
 		return
 	}
-	a.refreshBIOSFilesLocked()
 	gen := a.settingsGen
 	parent := a.ctx
 	if parent == nil {
@@ -151,6 +151,13 @@ func (a *App) settingsSystemBIOSesLocked() []protocol.SystemBIOS {
 	return out
 }
 
+func (a *App) unavailableBIOSCardLocked() string {
+	if a.settingsStorageAvailableLocked() {
+		return "FES needs a writable SD data partition. Check Settings › Storage."
+	}
+	return "Check that the SD card's data partition is writable, then restart FES."
+}
+
 // systemBIOSDescriptionLocked says which files to put where, and where the
 // games page is.
 func (a *App) systemBIOSDescriptionLocked(spec protocol.SystemBIOS) string {
@@ -164,6 +171,12 @@ func (a *App) systemBIOSDescriptionLocked(spec protocol.SystemBIOS) string {
 			name += " (optional)"
 		}
 		files = append(files, name)
+	}
+	if a.nativeLocalOnly {
+		if a.nativeBIOS == nil {
+			return a.unavailableBIOSCardLocked()
+		}
+		return "Open this row to choose a file from the SD card. FES needs " + strings.Join(files, ", ") + "."
 	}
 	text := "FES reads the " + spec.Name + " BIOS from the BIOS folder of your " + spec.Name + " games folder: " + strings.Join(files, ", ") + ". Add"
 	if a.kitHost {
@@ -232,19 +245,24 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 // The tile, description and alert all use the same inventory. Ready BIOS
 // files can be the player's own, and more than one system can need one.
 func (a *App) settingsFirmwareSummaryLocked() (summary, badge string, alert bool) {
-	if !a.settingsFirmware.Known || a.settingsFirmware.Err {
+	families := a.settingsFirmwareFamiliesLocked()
+	bioses := a.settingsSystemBIOSesLocked()
+	if a.nativeLocalOnly && a.nativeBIOS == nil && len(bioses) > 0 {
+		return "Check the SD card data partition", "Card unavailable", true
+	}
+	// The native BIOS inventory is independent of the host's bundled ROMs.
+	onlyCard := a.nativeLocalOnly && len(bioses) > 0 && len(families) == 0
+	if !onlyCard && (!a.settingsFirmware.Known || a.settingsFirmware.Err) {
 		state := a.settingsFirmwareValueLocked(nil)
 		return state, state, false
 	}
-	families := a.settingsFirmwareFamiliesLocked()
-	bioses := a.settingsSystemBIOSesLocked()
 	if len(families) == 0 && len(bioses) == 0 {
 		return "No systems need firmware files", "None", false
 	}
 	var needs []string
 	badge = "Add files"
 	for _, spec := range bioses {
-		if a.kitHost {
+		if a.hasBIOSPickerLocked() {
 			switch {
 			case !a.biosFiles.Known || a.biosFiles.Err:
 				return a.systemBIOSValueLocked(spec), "BIOS", false

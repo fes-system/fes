@@ -70,16 +70,13 @@ type Config struct {
 
 // Server serves the PIN-authenticated LAN upload HTML page and JSON/upload APIs.
 type Server struct {
-	storage Storage
-	bios    BIOSProvider
+	*BIOSStore
 	auth    *contentpage.Auth
 	maint   *contentpage.MaintenanceHandler
 
 	mu      sync.Mutex
 	port    int
 	httpSrv *network.HTTPServer
-
-	publishMu sync.Mutex
 
 	scanMu                sync.Mutex
 	scannedOnce           bool
@@ -116,10 +113,9 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	scanCtx, scanCancel := context.WithCancel(ctx)
 	return &Server{
-		storage: cfg.Storage,
-		bios:    cfg.BIOS,
-		auth:    auth,
-		folders: make(map[string]string),
+		BIOSStore: NewBIOSStore(cfg.Storage, cfg.BIOS),
+		auth:      auth,
+		folders:   make(map[string]string),
 		maint: contentpage.NewMaintenanceHandler(cfg.Maintenance, func(err error) bool {
 			return errors.Is(err, shell.ErrInvalidBackup)
 		}),

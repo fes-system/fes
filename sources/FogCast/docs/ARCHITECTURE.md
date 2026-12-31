@@ -7671,16 +7671,22 @@ per-family suggestion rows are gone.
 Settings › Firmware lists, after the catalog families, each system in
 `protocol.SystemBIOSes` whose core is installed (`system-bios-<system>`), with
 the files the host reads from its games folder's `BIOS` folder and the games
-page's address. On the Linux kit, this row and the console's **Y Menu ›
+page's address when available. On a kit, this row and the console's **Y Menu ›
 Firmware / BIOS** open the same card. The Firmware tile shows **Add BIOS**
 when one or more systems need files, and **Ready** once all have them.
-**Add a file** starts focused when a
-required file is missing. For example, choose a 512 KiB PlayStation BIOS
+**Add a file** starts focused when a required file is missing. For example, choose a 512 KiB PlayStation BIOS
 or a single `neogeo.zip` holding the three Neo Geo ROMs. The card refreshes
 after the import. On an exact system BIOS refusal from the host, **Y Add
 BIOS** (keyboard **I**, or click the button) opens the card over the failed
 launch. Back returns to the same game's retry. Other launch errors have
 no such action. The host chooses among available regional images at launch.
+
+On Linux the picker sends the chosen file to the loopback host. On DE25
+FesOS, `NativeBIOSStore` reads the SD card's data partition even offline.
+A read-only or missing partition gives a Storage hint. Both paths use
+`contentpage.ReadBIOSPick` and `MatchBIOSPick` to check sizes and names and
+select the matching parts from a ZIP. The native store publishes those
+parts through the same staging path used by the games page.
 
 Settings › Storage names its rows by what they hold (Card
 space, Files FES keeps, Files nothing uses, one row per saved ZX81 program,

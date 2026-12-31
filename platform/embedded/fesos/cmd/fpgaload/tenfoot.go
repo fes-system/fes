@@ -690,6 +690,15 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	fmt.Printf("FES_NATIVE_TENFOOT_ASSETS rooms=%d themes=%d covers=%d thumbs=%d\n",
 		len(startup.Rooms), len(startup.Themes), len(startup.GameCovers), thumbCount)
 	app.EnableNativeLocalCores()
+	if cpStorage != nil {
+		// Share the publish lock with the games page when it is running.
+		// Local picks also work without a listener, network or PIN.
+		if srv := activeContentPage.Load(); srv != nil {
+			app.SetNativeBIOSStore(srv.BIOSStore)
+		} else {
+			app.SetNativeBIOSStore(contentpage.NewBIOSStore(cpStorage, cpStorage))
+		}
+	}
 	allCores := startup.Preferences.ResolveAllCores(true)
 	app.SetAllCores(allCores)
 	if paired {

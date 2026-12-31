@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/romfiles"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romfiles"
 )
 
 const romSearchTimeout = 30 * time.Second
@@ -47,6 +47,9 @@ func (s *coreLibraryState) pickedROM() (hostclient.SetupROM, bool) {
 // fit, before the folders. A player on an FES never types a path.
 func (a *App) corePickerRootsLocked() []FirmwarePickerRow {
 	s := &a.coreLibrary
+	if s.HardwareMode == biosFileMode && a.nativeBIOS != nil {
+		return []FirmwarePickerRow{{Name: "SD card", Path: "/", Kind: firmwarePickerKindRoot, Selectable: true}}
+	}
 	roots := a.storagePickerRootsLocked(a.corePickerPurposeLocked())
 	if a.kitHost {
 		roots = slices.DeleteFunc(roots, func(r FirmwarePickerRow) bool { return r.Kind == firmwarePickerKindOSK })

@@ -164,7 +164,7 @@ func launchOverlayFailHint(kind InputKind) string {
 // A rejected package selection, preparation or launch can all ask for a
 // BIOS. The host names the system, which can differ from the selected game.
 func (a *App) launchBIOSLocked() string {
-	if !a.kitHost || (a.launch.Phase != "error" && a.launch.Phase != "host") {
+	if !a.hasBIOSPickerLocked() || (a.launch.Phase != "error" && a.launch.Phase != "host") {
 		return ""
 	}
 	return string(protocol.MissingBIOSSystem(a.launch.ErrorMessage))
