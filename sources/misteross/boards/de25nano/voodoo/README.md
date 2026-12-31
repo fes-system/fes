@@ -522,7 +522,10 @@ and folded set number before writing back the full line.
 After setup the [window controller](fes_sst1_dma.sv) reuses the 512-byte
 command buffer for guest reads. A miss fetches up to four lines within
 one 4 KiB page. The CPU gets its line first, then the remaining beats
-fill the buffer. A write-back invalidates the matching entry. A new
+fill the buffer. The two 128-bit halves share a registered address.
+A hit returns on the next machine clock. Setup DMA primes that address
+after each burst and can then issue a record on every clock.
+A write-back invalidates the matching entry. A new
 launch, a hold or a bus fault invalidates all entries. Header reads
 and dirty write-backs still use exactly two 128-bit beats.
 

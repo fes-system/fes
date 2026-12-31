@@ -36,7 +36,7 @@ module fes_sst1_dma (
     input  wire [127:0] win_readdata,
     input  wire [1:0] win_response
 );
-    typedef enum logic [3:0] {IDLE, SEEK, OFFER, RECEIVE, SEND, CPU_OFFER, CPU_READ,
+    typedef enum logic [3:0] {IDLE, SEEK, OFFER, RECEIVE, SEND, PRIME, CPU_HIT, CPU_OFFER, CPU_READ,
                               CPU_WRITE, CPU_RESPONSE} state_t;
     state_t state;
     logic [7:0] write_left;
@@ -54,7 +54,7 @@ module fes_sst1_dma (
     // its 512 bytes as a read-ahead buffer for the 32 MiB guest only.
     // Header reads and dirty evictions remain single 32-byte lines.
     logic [15:0] present;
-    (* ramstyle = "MLAB" *) logic [15:0] tags [16];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] tags [16];
     logic [19:0] fetch_line;
     logic [2:0] lines_left;
     logic demand, keep;
@@ -114,7 +114,8 @@ module fes_sst1_dma (
     // Stop at the page boundary, including the final guest page.
     wire [2:0] lines = !cpu_line[20] ? 3'd1 : &cpu_line[6:2] ?
                        3'd4 - {1'b0,cpu_line[1:0]} : 3'd4;
-    assign cpu_ack = hit || write_reply || (receiving && demand && second);
+    wire cached = state == CPU_HIT && cpu_request && live && !start && !reset;
+    assign cpu_ack = cached || write_reply || (receiving && demand && second);
     assign idle = state == IDLE;
     assign fault = ((returning || receiving || write_reply) && win_response != 0) ||
                    (!idle && !grant_valid) || (cpu_request && live && bad_line);
@@ -122,18 +123,26 @@ module fes_sst1_dma (
     wire save = receiving && keep && live && !fault;
     wire [3:0] fill_slot = returning ? put[4:1] : fetch_line[3:0];
     wire upper = returning ? put[0] : second;
-    wire [3:0] read_slot = state == SEND ? get[5:2] : slot;
+    // PRIME reads word zero after the final beat, including a one-beat
+    // block. On a stall keep reading the current line. Only a handshake
+    // at its fourth word requests the next line.
+    wire advance = state == SEND && ready && &get[1:0];
+    wire [3:0] next_line = get[5:2] + {3'd0,advance};
+    wire [3:0] read_slot = state == IDLE ? slot : next_line;
+    // A four-bit address register serves both halves of a 256-bit line.
+    (* preserve, dont_merge *) logic [3:0] delayed;
+    always_ff @(posedge clk) delayed <= read_slot;
     wire [127:0] halves [2];
-    // Only SEND and an IDLE hit consume the array. They cannot coincide
-    // with a fill. Requiring old data here would synthesize 4096 flops.
+    // Only PRIME, SEND and an IDLE hit request data that will be
+    // consumed. None of those cycles writes the array.
     for (genvar n=0; n<2; n++) begin : g_half
         (* ramstyle = "MLAB, no_rw_check" *) logic [127:0] buffer [16];
         always_ff @(posedge clk)
             if ((returning || save) && upper == n[0]) buffer[fill_slot] <= win_readdata;
-        assign halves[n] = buffer[read_slot];
+        assign halves[n] = buffer[delayed];
     end
     wire [127:0] pair = halves[get[1]];
-    assign cpu_reply = hit ? {halves[1],halves[0]} : {win_readdata,lower};
+    assign cpu_reply = cached ? {halves[1],halves[0]} : {win_readdata,lower};
     always_ff @(posedge clk) begin
         if (reset || !live || start || fault) begin
             present <= 0;
@@ -158,7 +167,8 @@ module fes_sst1_dma (
                 remaining <= records;
                 block_index <= 0;
                 state <= SEEK;
-            end else if (serve && !hit) begin
+            end else if (hit) state <= CPU_HIT;
+            else if (serve) begin
                 lines_left <= lines;
                 fetch_line <= cpu_line[19:0];
                 demand <= 1;
@@ -166,6 +176,8 @@ module fes_sst1_dma (
                 second <= 0;
                 state <= cpu_store ? CPU_WRITE : CPU_OFFER;
             end
+            CPU_HIT: state <= IDLE;
+            PRIME: state <= live ? SEND : IDLE;
             CPU_OFFER,CPU_READ: begin
                 if (!win_waitrequest) state <= CPU_READ;
                 if (receiving) begin
@@ -202,7 +214,7 @@ module fes_sst1_dma (
                 if (returning) begin
                     put <= put + 1'b1;
                     if ({1'b0,put} + 1'b1 == beats)
-                        state <= cancelled || !live || fault ? IDLE : SEND;
+                        state <= cancelled || !live || fault ? IDLE : PRIME;
                 end
             end
             SEND: begin
@@ -227,7 +239,9 @@ module fes_sst1_dma (
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin
         if (receiving) assert (lines_left >= 1 && lines_left <= 4);
-        if (valid || hit) assert (!returning && !save);
+        if (valid) assert (delayed == get[5:2]);
+        if (cached) assert (delayed == slot && match && !cpu_store);
+        if (valid || hit || state == PRIME) assert (!returning && !save);
         if (save) assert (fetch_line[19:7] == address[24:12] - grant_base[24:12]);
         if (hit) assert (!owned && !receiving && !returning && !bad_line);
         if (state == CPU_OFFER)

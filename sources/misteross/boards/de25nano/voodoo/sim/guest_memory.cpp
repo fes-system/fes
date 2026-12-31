@@ -33,6 +33,39 @@ void reply(unsigned line, unsigned version) {
         check(d.cpu_reply[n] == pattern(line,n,version), "wrong or stale line");
 }
 
+// Start and finish on a single beat, then exercise lookahead on all
+// four positions in each 256-bit line, including stalled boundaries.
+// The register at the RAM output must never select a padding record.
+void setup(unsigned count) {
+    d.records = count;
+    d.start = 1;
+    tick();
+    d.start = 0;
+    tick();
+    check(d.win_read && !d.win_write && d.win_burstcount == (count+1)/2 &&
+          d.win_address == base+(64u<<20), "bad command burst");
+    for (unsigned i=0; i<(count+1)/2; ++i) {
+        for (unsigned lane=0; lane<4; ++lane)
+            d.win_readdata[lane] = (lane&1 ? 0x7f000000u : 0x09000000u) + i*2 + lane/2;
+        d.win_readdatavalid = 1;
+        tick();
+    }
+    d.win_readdatavalid = 0;
+    check(!d.valid, "missing command prefetch");
+    tick();
+    for (unsigned i=0; i<count; ++i) {
+        for (unsigned t=0; t<=1+i%3; ++t) {
+            d.ready = t==1+i%3;
+            d.eval();
+            check(d.valid && d.word == 0x7f00000009000000ull + (uint64_t(i)<<32) + i,
+                  "bad registered command");
+            tick();
+        }
+    }
+    d.ready = 0;
+    check(!d.valid && d.idle, "command overrun");
+}
+
 enum class Tail { normal, cancel, error };
 void fetch(unsigned line, unsigned lines, unsigned version=1, Tail tail=Tail::normal) {
     d.cpu_line = line;
@@ -71,6 +104,7 @@ void fetch(unsigned line, unsigned lines, unsigned version=1, Tail tail=Tail::no
 void hit(unsigned line, unsigned version=1) {
     d.cpu_line = line;
     d.cpu_request = 1;
+    tick();
     reply(line,version);
     check(!d.win_read && !d.win_write, "hit touched HPS port");
     tick(true);
@@ -103,6 +137,9 @@ int main() {
     d.grant_base = base;
     tick();
     d.reset = 0;
+    setup(1);
+    setup(63);
+    setup(64);
     d.cpu_request = 1;
     d.cpu_line = guest-5;
     tick(false,true);
@@ -128,8 +165,13 @@ int main() {
     fetch(p+64,4,1,Tail::error);
     fetch(p+67,4,2);
     hit(p+68,2);
+    // Hold between a hit lookup and the registered response.
+    d.cpu_line = p+68;
+    d.cpu_request = 1;
+    tick();
     d.enable = 0;
     tick();
+    d.cpu_request = 0;
     d.enable = 1;
     fetch(p+68,4,3);
     std::puts("PASS guest read-ahead, boundaries, hits, evictions, stalls, cancellation and faults");
