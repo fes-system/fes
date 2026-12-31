@@ -21,12 +21,16 @@ module fes_ia32_cache (
     import fes_ia32_pkg::*;
     typedef enum logic [2:0] {IDLE, LOOK, EVICT, REFILL, RETRY} state_t;
     state_t state;
-    typedef struct packed {logic valid, dirty; logic [7:0] tag;} tag_t;
-    (* ramstyle = "M20K, no_rw_check" *) tag_t tags [4096];
-    (* ramstyle = "M20K, no_rw_check" *) logic [255:0] data [4096];
-    tag_t tag;
-    function automatic logic [11:0] set_of(input logic [19:0] a);
-        return a[11:0] ^ {4'd0,a[19:12]};
+    // Two 32 KiB ways. Split the high address into 1 MiB and 32 KiB
+    // strides and fold them into separate halves of the set number.
+    typedef struct packed {logic valid, dirty; logic [9:0] tag;} tag_t;
+    tag_t tag [2];
+    logic [255:0] lines [2];
+    function automatic logic [9:0] fold(input logic [9:0] upper);
+        return {upper[4:0],upper[9:5]};
+    endfunction
+    function automatic logic [9:0] set_of(input logic [19:0] a);
+        return a[9:0] ^ fold(a[19:10]);
     endfunction
     function automatic logic [7:0] lanes(input width_t size);
         case (size)
@@ -41,33 +45,52 @@ module fes_ia32_cache (
     logic [63:0] unaligned;
     wire [63:0] rotated = 64'({unaligned,unaligned} >> {~offset[2:0]+3'd1,3'b0});
     logic [63:0] lower;
-    wire match = tag.valid && tag.tag == current[19:12];
+    wire [1:0] match_way;
+    wire match = |match_way;
+    wire lookup = start || state == RETRY;
+    logic lru;
+    wire victim = tag[0].valid && (!tag[1].valid || lru);
+    wire dirty = tag[victim].valid && tag[victim].dirty;
+    assign line = lines[match_way[1]];
     wire cross_line = |strobe[39:32] && !second;
     wire hit = state == LOOK && !cancel && match;
     assign missed = state == LOOK && !cancel && !match;
     assign done = hit && !cross_line;
     assign request = state == EVICT || state == REFILL;
     assign store = state == EVICT;
-    // The folded set number and high byte uniquely identify a line.
-    // Undo the fold with the victim's tag for a dirty write-back.
-    wire [11:0] victim_low = set_of(current) ^ {4'd0,tag.tag};
-    assign block = store ? {tag.tag,victim_low} : current;
-    assign payload = line;
+    // Tags, data and replacement bit hold until the transaction
+    // completes. Reconstruct the original address on dirty evictions.
+    wire [9:0] set_number = set_of(current);
+    assign block = store ? {tag[victim].tag,set_number ^ fold(tag[victim].tag)} : current;
+    assign payload = lines[victim];
 
     wire fill = state == REFILL && ack;
     wire update = hit && writing;
-    wire [11:0] ram_index = sweep ? sweep_index : set_of(current);
+    wire [9:0] ram_index = sweep ? sweep_index[9:0] : set_number;
     wire [31:0] mask = second ? {24'b0,strobe[39:32]} : strobe[31:0];
-    wire [11:0] read_index = set_of(start ? address[24:5] : current);
+    wire [9:0] read_index = set_of(start ? address[24:5] : current);
+    (* ramstyle = "M20K, no_rw_check" *) logic replace_way [1024];
     always_ff @(posedge clk) begin
-        if (sweep || fill || update) tags[ram_index] <= {!sweep,update,current[19:12]};
-        for (int n=0; n<32; n++) begin
-            if (fill || (update && mask[n]))
-                data[ram_index][8*n +: 8] <= fill ? reply[8*n +: 8] : rotated[8*(n%8) +: 8];
-        end
-        if (start || state == RETRY) begin
-            tag <= tags[read_index];
-            line <= data[read_index];
+        if (hit) replace_way[set_number] <= match_way[0];
+        if (lookup) lru <= replace_way[read_index];
+    end
+    for (genvar way=0; way<2; way++) begin : g_way
+        (* ramstyle = "M20K, no_rw_check" *) tag_t tags [1024];
+        (* ramstyle = "M20K, no_rw_check" *) logic [255:0] data [1024];
+        assign match_way[way] = tag[way].valid && tag[way].tag == current[19:10];
+        wire allocate = fill && victim == way[0];
+        wire modify = update && match_way[way];
+        always_ff @(posedge clk) begin
+            if (sweep || allocate || modify)
+                tags[ram_index] <= {!sweep,modify,current[19:10]};
+            for (int n=0; n<32; n++) begin
+                if (allocate || (modify && mask[n]))
+                    data[ram_index][8*n +: 8] <= fill ? reply[8*n +: 8] : rotated[8*(n%8) +: 8];
+            end
+            if (lookup) begin
+                tag[way] <= tags[read_index];
+                lines[way] <= data[read_index];
+            end
         end
     end
     wire [1:0] following = offset[4:3] + 2'd1;
@@ -87,7 +110,7 @@ module fes_ia32_cache (
                 state <= LOOK;
             end
             LOOK: if (cancel) state <= IDLE;
-                else if (!match) state <= tag.valid && tag.dirty ? EVICT : REFILL;
+                else if (!match) state <= dirty ? EVICT : REFILL;
                 else if (cross_line) begin
                     second <= 1;
                     current <= current + 1'b1;
@@ -103,6 +126,8 @@ module fes_ia32_cache (
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin
         if (start) assert (state == IDLE && !sweep);
+        if (state == LOOK) assert (!(&match_way));
+        if (store) assert (dirty && block != current);
         if (ack) assert (request);
         if (update) assert (|mask);
     end

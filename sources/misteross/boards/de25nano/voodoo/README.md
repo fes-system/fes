@@ -475,8 +475,11 @@ checkpoint. BIOS, DOS startup, VGA, live keyboard interrupts, audio and
 disc streaming stay outside this experiment. A trap terminates the run.
 
 The CPU runs at 125 MHz from the TMU PLL's third output. Its two-way,
-8,192-entry decode cache requires an immutable executable range. A 128 KiB
-write-back cache fetches aligned 32-byte lines through the HPS window.
+8,192-entry decode cache requires an immutable executable range. A two-way
+64 KiB write-back cache fetches aligned 32-byte lines through the HPS
+window. The two ways share a replacement bit per set. On a dirty miss
+the controller reconstructs the original address from the victim tag
+and folded set number before writing back the full line.
 The [clock crossing](ia32/fes_ia32_link.sv) holds each cache transaction
 until acknowledged. [8,192 posted entries](ia32/fes_ia32_fifo.sv) decouple
 BAR writes from the 470/9 MHz renderer. The CPU reads status at

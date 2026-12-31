@@ -41,6 +41,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
     u.bar_status = 0x1234003f;
 
     size_t posts = 0;
+    std::vector<Word> replacements;
     unsigned delay = 0, stall = 0, evictions = 0;
     Word block = 0;
     bool store = false;
@@ -59,7 +60,10 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
             if (u.fault != fault || posts != expected.size())
                 std::fprintf(stderr, "pc=%08x fault %u, %zu posts\n", u.pc, u.fault, posts);
             check(u.fault == fault && posts == expected.size(), "wrong trap or missing writes");
-            if (!expected.empty()) check(evictions >= 4, "missed split writeback");
+            if (!expected.empty()) {
+                check(evictions >= 7, "missed split writeback");
+                check(replacements == std::vector<Word>{0xaea0, 0x2aa0, 0x122a0}, "wrong LRU victims");
+            }
             return;
         }
         check(!delay || u.request, "dropped memory request");
@@ -76,6 +80,9 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
             if (!--delay) {
                 if (store) {
                     ++evictions;
+                    Word address = block * 32;
+                    if (address == 0xaea0 || address == 0x2aa0 || address == 0x122a0)
+                        replacements.push_back(address);
                     std::copy(payload.begin(), payload.end(), ram.begin() + 8 * block);
                 } else {
                     std::copy_n(&ram[block * 8], 8, &u.reply[0]);
@@ -117,7 +124,7 @@ int main(int argc, char** argv) {
         {20, 0xbadc81fe}, {24, 0x40023}, {28, 0x1234003f}, {32, 1200},
         {36, 0x3fa11111}, {40, 0x3d088889}, {44, 1}, {48, 0x316},
         {52, 0x10140}, {56, 0x13572468}, {60, 0x22113742}, {64, 0x5ab3dc71},
-        {68, 0x40c00000}, {72, 0x40400000}, {0x128, 1}
+        {68, 0x40c00000}, {72, 0x40400000}, {76, 2}, {80, 1}, {84, 3}, {0x128, 1}
     });
     test({0x90}, 1);                                // fall off executable region
     test({0xe9,0xfb,0xff,0xff,0x01}, 1);          // jump to entry + 32 MiB cannot alias a hit

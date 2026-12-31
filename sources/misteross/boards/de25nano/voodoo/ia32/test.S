@@ -15,8 +15,10 @@ _start:
     mov [bar+4], edx
     mov [0x8001e], eax
     /* Force writeback, on both sides of that split operand. */
-    mov ebx, [0xa0020]
-    mov ebx, [0xa0000]
+    mov ebx, [0xa1020]
+    mov ebx, [0xa1000]
+    mov ebx, [0xc2020]
+    mov ebx, [0xc2000]
     mov edx, [0x8001e]
     mov [bar+8], edx
     xor eax, eax
@@ -89,11 +91,13 @@ _start:
     pop dword ptr [esp+ecx*4]
     mov edx, [esp+16]
     mov [bar+60], edx
-    /* A high tag folds onto sets 255 and 254. Displace both lines
+    /* A high tag folds onto sets 927 and 926. Displace both lines
        with a zero tag and read the split dword back from guest RAM. */
     mov dword ptr [0x1fe001e], 0x5ab3dc71
-    mov eax, [0x1fe0]
-    mov eax, [0x1fc0]
+    mov eax, [0x1fc1000]
+    mov eax, [0x1fc1020]
+    mov eax, [0x73e0]
+    mov eax, [0x73c0]
     mov eax, [0x1fe001e]
     mov [bar+64], eax
     /* Consume pending arithmetic through both physical slots, including
@@ -106,6 +110,18 @@ _start:
     fmul st, st(1)
     fstp dword ptr [bar+68]
     fstp dword ptr [bar+72]
+    /* All three lines map to set 341. Reuse the first line before
+       allocating the third, then read all three back after eviction. */
+    mov dword ptr [0x2aa0], 1
+    mov dword ptr [0xaea0], 2
+    mov eax, [0x2aa0]
+    mov dword ptr [0x122a0], 3
+    mov eax, [0xaea0]
+    mov [bar+76], eax
+    mov eax, [0x2aa0]
+    mov [bar+80], eax
+    mov eax, [0x122a0]
+    mov [bar+84], eax
     mov dword ptr [bar+0x128], 1
     ud2
 divide:

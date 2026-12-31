@@ -443,7 +443,7 @@ static void application(Board& b, FeedBus& bus, const Bytes& clear, const Bytes&
     };
     byte(0xb8); imm(0xfafababe);
     byte(0xa3); imm(0x8001e);
-    for (unsigned addr : {0xa0020,0xa0000,0x8001e}) {byte(0xa1); imm(addr);}
+    for (unsigned addr : {0xa1020,0xa1000,0xc2020,0xc2000,0x8001e}) {byte(0xa1); imm(addr);}
     expect(0xfafababe);
     byte(0xd9); byte(0xe8); // fld1
     byte(0xd8); byte(0xc0); // fadd st, st
