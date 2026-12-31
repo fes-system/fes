@@ -32,6 +32,9 @@ func TestLaunchFailedBoxShowsTheWholeMissingBIOSText(t *testing.T) {
 	h.mu.Unlock()
 	app := newRoomApp(t, h, rooms.NewIndex([]rooms.Pack{testRoomPack(t, "overworld", destRoomScript)}))
 	openOverworldRoom(t, app)
+	app.mu.Lock()
+	app.kitHost = true
+	app.mu.Unlock()
 	app.HandleCommand(CmdSelect, time.Now())
 	snap := waitFor(t, app, "launch failed", func(s Snapshot) bool { return launchOverlayCopy(s).Failed })
 
@@ -59,14 +62,16 @@ func TestLaunchFailedBoxShowsTheWholeMissingBIOSText(t *testing.T) {
 				t.Fatalf("%dx%d: %q is %d wide in %d", size[0], size[1], line, w, panel.W-40)
 			}
 		}
-		// The reason starts under the title at y+72 and ends above the hint.
-		if bottom := panel.Y + 72 + len(lines)*launchReasonStep; bottom > panel.Y+panel.H-28 {
-			t.Fatalf("%dx%d: %d lines end at %d, hint at %d", size[0], size[1], len(lines), bottom, panel.Y+panel.H-28)
+		// The reason ends above Add BIOS, and the button above the hint.
+		button := launchBIOSButton(panel)
+		if bottom := panel.Y + 72 + len(lines)*launchReasonStep; bottom > button.Y || button.Y+button.H > panel.Y+panel.H-28 {
+			t.Fatalf("%dx%d: reason ends at %d, button %+v, hint at %d", size[0], size[1], bottom, button, panel.Y+panel.H-28)
 		}
 		if panel.Y+panel.H > g.contentTop()+g.contentHeight() {
 			t.Fatalf("%dx%d: box runs off the screen", size[0], size[1])
 		}
 	}
+	checkLaunchBIOSAction(t, app, protocol.NeoGeoPlatform)
 }
 
 // Lines are measured in the face labels draw with, so none is cut short
@@ -109,11 +114,65 @@ func TestRefusedPackageSelectionShowsTheHostsWords(t *testing.T) {
 	app := newRoomApp(t, h, rooms.NewIndex([]rooms.Pack{testRoomPack(t, "overworld", destRoomScript)}))
 	openOverworldRoom(t, app)
 	app.mu.Lock()
+	app.kitHost = true
 	app.startLaunchGameWithPackageLocked(hostclient.Game{ID: "snes-mario", Title: "Mario", System: "snes", Launchable: true, State: "available", RootOnline: true},
 		strings.Repeat("ab", 32), strings.Repeat("cd", 32))
 	app.mu.Unlock()
 	snap := waitFor(t, app, "launch failed", func(s Snapshot) bool { return launchOverlayCopy(s).Failed })
 	if got := launchOverlayCopy(snap).Reason; got != api.Message {
 		t.Fatalf("reason %q, want the host's words %q", got, api.Message)
+	}
+	checkLaunchBIOSAction(t, app, protocol.PsxPlatform)
+}
+
+// The failed game's retry remains underneath the card, including a package
+// selection that failed before the host received a launch request.
+func checkLaunchBIOSAction(t *testing.T, app *App, system protocol.System) {
+	t.Helper()
+	snap := app.Snapshot()
+	spec, _ := protocol.SystemBIOSFor(system)
+	if !strings.Contains(launchOverlayCopy(snap).BIOSAction, "Add BIOS") || snap.LaunchBIOS != string(system) {
+		t.Fatalf("no Add BIOS action for %s: %+v", system, launchOverlayCopy(snap))
+	}
+	saveSettingsShot(t, snap, "launch-"+string(system)+"-bios")
+	panel, _ := launchOverlayPanel(snap)
+	button := launchBIOSButton(panel)
+	now := time.Now()
+	for _, press := range []func(){
+		func() { app.HandleCommand(CmdSearch, now) },
+		func() { app.HandleCommand(CmdDetails, now) },
+		func() { app.PointerClick(button.X+4, button.Y+4, now) },
+	} {
+		press()
+		if card := app.Snapshot().FirmwareCard; !card.Open || card.Content.Kicker != spec.Name+" BIOS" {
+			t.Fatalf("wrong card: %+v", card)
+		}
+		app.HandleCommand(CmdSelect, now)
+		if p := app.Snapshot().CoreLibrary; !p.Open || !strings.Contains(p.Title, spec.Name) {
+			t.Fatalf("Add a file did not reach %s: %+v", spec.Name, p)
+		}
+		app.HandleCommand(CmdBack, now)
+		app.HandleCommand(CmdBack, now)
+		if s := app.Snapshot(); s.FirmwareCard.Open || !launchOverlayCopy(s).Failed || s.Launch.GameID != snap.Launch.GameID {
+			t.Fatalf("lost retry for %q: %+v", snap.Launch.GameID, s.Launch)
+		}
+	}
+}
+
+func TestLaunchBIOSActionOnlyForKnownMessagesOnTheKit(t *testing.T) {
+	for _, spec := range protocol.SystemBIOSes {
+		msg := protocol.MissingSystemBIOSMessage(spec.System)
+		a := &App{launch: LaunchSnapshot{Phase: "error", ErrorMessage: msg}}
+		if a.launchBIOSLocked() != "" {
+			t.Fatal("remote launcher offered a kit-only file picker")
+		}
+		a.kitHost = true
+		if got := a.launchBIOSLocked(); got != string(spec.System) {
+			t.Errorf("%s matched %q", spec.Name, got)
+		}
+		a.launch.ErrorMessage += " unrelated error"
+		if a.launchBIOSLocked() != "" {
+			t.Fatalf("partial match for %q", a.launch.ErrorMessage)
+		}
 	}
 }

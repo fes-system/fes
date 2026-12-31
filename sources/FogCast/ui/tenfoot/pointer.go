@@ -34,6 +34,7 @@ const (
 	PointerKeyboardShortcut
 	PointerNDSChoice
 	PointerFirmwareCard
+	PointerLaunchBIOS
 )
 
 // PointerHit is one hit-test result in logical sofa pixels.
@@ -75,6 +76,8 @@ func (k PointerKind) String() string {
 		return "room-destination"
 	case PointerLaunchOverlay:
 		return "launch-overlay"
+	case PointerLaunchBIOS:
+		return "launch-bios"
 	case PointerCoreLibrary:
 		return "core-library"
 	case PointerStorage:
@@ -216,6 +219,9 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 	}
 	if snap.Room.Open {
 		if panel, ok := launchOverlayPanel(snap); ok {
+			if snap.LaunchBIOS != "" && launchBIOSButton(panel).contains(x, y) {
+				return PointerHit{Kind: PointerLaunchBIOS}
+			}
 			if panel.contains(x, y) {
 				return PointerHit{Kind: PointerLaunchOverlay}
 			}
@@ -393,6 +399,7 @@ func (a *App) pointerSnapshotLocked() Snapshot {
 		GPUParked:      a.gpuParked,
 		Session:        a.sessionSnapshotLocked(),
 		Launch:         a.launch,
+		LaunchBIOS:     a.launchBIOSLocked(),
 		Prepare:        a.kitHostPrepare,
 		Attract:        AttractSnapshot{Active: a.attractActive},
 		Settings:       a.settingsSnapshotLocked(),
@@ -511,6 +518,8 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		a.handleRoomChoiceLocked(CmdSelect)
 	case PointerLaunchOverlay:
 		a.handleLaunchOverlayLocked(CmdSelect)
+	case PointerLaunchBIOS:
+		a.handleLaunchOverlayLocked(CmdDetails)
 	case PointerRoom:
 		if a.launchOverlayActiveLocked() {
 			return

@@ -206,6 +206,15 @@ func (a *App) firmwareSetupAction(coreID string) string {
 // machine is running, or the host cannot be asked; it is shown again on the
 // next opening rather than recorded as seen.
 func (a *App) openFirmwareCardLocked(action rooms.Action) {
+	// A console can need a BIOS even though its package takes no ROM.
+	// Open the same card as Settings on request. Some systems only need
+	// this for particular media (PC Engine CD), so don't interrupt entry.
+	if spec, ok := protocol.SystemBIOSForCore(action.CoreID); ok {
+		if !action.FirstUse {
+			a.openSystemBIOSCardLocked(string(spec.System))
+		}
+		return
+	}
 	family := strings.TrimSpace(action.FamilyID)
 	if family == "" || a.client == nil || a.firmwareCard.Open || a.firmwareCard.Loading {
 		return

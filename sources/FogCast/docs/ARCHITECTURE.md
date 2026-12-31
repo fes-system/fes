@@ -4775,6 +4775,11 @@ the ones found, and `reading` while shares are still being listed; `PUT
 the part it is, by name, then size, then what is missing;
 the firmware picker searches them too, ZIPs included, and the games page
 shows what they hold where the system's own folder has nothing.
+The loopback picker matches installed packages to `protocol.SystemBIOSes`
+by core ID. It can therefore list and accept a system BIOS before the
+launcher sends the games page its next list of playable systems, even
+when the package omits its system. The LAN page keeps its offered-system
+filter.
 
 On Linux, the page's API exposes `GET /api/state` (storage as in Library storage, the systems
 a file can be added for with their file types and folder, and the scanned
@@ -7297,11 +7302,9 @@ Firmware lists one row per family from the same entries
 `presentation` block and a
 `media_profile.firmware_file`, grouped by `family_id` and labelled with its
 `presentation.family_label`, in presentation order, filtered by release scope
-like Home unless Show all cores is on. With no entries carrying
-`firmware_file` (a kit whose catalog has not published it yet, a FesOS card
-with no core records, or
-nothing installed from a catalog) the section lists no families and says no
-systems need firmware files.
+like Home unless Show all cores is on. A console whose games use a system
+BIOS has its own row instead. Its package can have no firmware slot even
+when the host needs a BIOS to start a game.
 
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `os-image`,
 `publish`, `verify`) provide standalone host tooling (with exclusive no-replace `keygen`
@@ -7655,7 +7658,16 @@ per-family suggestion rows are gone.
 Settings › Firmware lists, after the catalog families, each system in
 `protocol.SystemBIOSes` whose core is installed (`system-bios-<system>`), with
 the files the host reads from its games folder's `BIOS` folder and the games
-page's address. Settings › Storage names its rows by what they hold (Card
+page's address. On the Linux kit, this row and the console's **Y Menu ›
+Firmware** open the same card. **Add a file** starts focused when a
+required file is missing. For example, choose a 512 KiB PlayStation BIOS
+or a single `neogeo.zip` holding the three Neo Geo ROMs. The card refreshes
+after the import. On an exact system BIOS refusal from the host, **Y Add
+BIOS** (keyboard **I**, or click the button) opens the card over the failed
+launch. Back returns to the same game's retry. Other launch errors have
+no such action. The host chooses among available regional images at launch.
+
+Settings › Storage names its rows by what they hold (Card
 space, Files FES keeps, Files nothing uses, one row per saved ZX81 program,
 Data partition, Games page, Games page PIN), each with its own words. A row's own description, where it has one,
 replaces the section's in the left pane.

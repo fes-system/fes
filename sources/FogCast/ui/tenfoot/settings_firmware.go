@@ -31,6 +31,9 @@ func (a *App) settingsFirmwareFamiliesLocked() []settingsFirmwareFamily {
 		if core.MediaProfile.FirmwareFile == "" || (!a.allCores && !a.coreReleased(core.CoreID)) {
 			continue
 		}
+		if _, ok := protocol.SystemBIOSForCore(core.CoreID); ok {
+			continue // listed as a system BIOS, even if the catalog names a file
+		}
 		id := core.FamilyID
 		if id == "" {
 			id = core.CoreID
@@ -129,13 +132,17 @@ const settingsSystemBIOSRowPrefix = "system-bios-"
 // settingsSystemBIOSesLocked are the systems whose BIOS the host reads from
 // the BIOS folder of their games folder, for the installed cores.
 func (a *App) settingsSystemBIOSesLocked() []protocol.SystemBIOS {
-	if a.coreInfo == nil {
-		return nil
-	}
 	var out []protocol.SystemBIOS
 	for _, spec := range protocol.SystemBIOSes {
+		// The package inventory is available even before the catalog
+		// record arrives, and on a card with no catalog store.
+		if len(a.systemBIOSFilesLocked(spec)) > 0 {
+			out = append(out, spec)
+			continue
+		}
 		for _, core := range spec.Cores {
-			if _, ok, err := a.coreInfo.Get(core); err == nil && ok && (a.allCores || a.coreReleased(core)) {
+			_, known, err := a.coreInfo.Get(core)
+			if a.localInstalled[core] != "" || (err == nil && known && (a.allCores || a.coreReleased(core))) {
 				out = append(out, spec)
 				break
 			}
