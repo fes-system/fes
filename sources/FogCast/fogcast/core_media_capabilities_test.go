@@ -216,8 +216,8 @@ func TestCoreMediaCapabilitiesServiceOfflineDeclaredContracts(t *testing.T) {
 			if got.PackageID != installed.PackageID || got.Source != "declared-contract" || got.Compatibility != "unknown" || got.ImportMaxBytes != catalog.MaxCoreMediaBytes {
 				t.Fatalf("capabilities metadata=%+v", got)
 			}
-			if got.ImportMaxBytes != 32<<20 {
-				t.Fatalf("import limit=%d, want 32 MiB", got.ImportMaxBytes)
+			if got.ImportMaxBytes != 256<<20 {
+				t.Fatalf("import limit=%d, want 256 MiB", got.ImportMaxBytes)
 			}
 			want := []protocol.CoreMediaCapability{}
 			if tc.known {
