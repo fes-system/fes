@@ -67,6 +67,10 @@ func (f *faultIO) Write32(offset, word uint32) error {
 	if f.writeHook != nil {
 		return f.writeHook(word)
 	}
+	f.accept(word)
+	return nil
+}
+func (f *faultIO) accept(word uint32) {
 	if (f.gpo^word)&g.FesComputerRequestMask == 0 {
 		panic("GPO write failed to toggle")
 	}
@@ -78,7 +82,6 @@ func (f *faultIO) Write32(offset, word uint32) error {
 	if word>>24&0x7f == g.FesComputerOpcodeIdentity {
 		f.gpi |= uint32(f.words[(word>>16)&0xff])
 	}
-	return nil
 }
 func limits() Limits {
 	return Limits{Timeout: time.Second, MaxPolls: 4, Now: func() time.Time { return time.Unix(100, 0) }, Yield: func() {}}
