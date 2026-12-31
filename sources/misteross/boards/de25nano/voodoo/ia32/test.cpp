@@ -41,6 +41,7 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
     u.bar_status = 0x1234003f;
 
     size_t posts = 0;
+    unsigned stopped = 0;
     std::vector<Word> replacements;
     unsigned delay = 0, stall = 0, evictions = 0;
     Word block = 0;
@@ -54,8 +55,13 @@ static void test(const Bytes& code, Word fault, const std::vector<Write>& expect
         u.ack = 0;
         u.bar_ready = 0;
         u.bar_done = t % 7 == 0;
-        u.pause = (t % 23) < 3;
+        u.stop_after_post = fault == 0 && posts + 1 == expected.size();
         u.eval();
+        if (fault == 0 && posts == expected.size()) {
+            check(!u.running && !u.request && !u.posted && !u.retire && !u.fault,
+                  "executed beyond final accepted post");
+            if (++stopped == 32) return;
+        }
         if (u.fault) {
             if (u.fault != fault || posts != expected.size())
                 std::fprintf(stderr, "pc=%08x fault %u, %zu posts\n", u.pc, u.fault, posts);
@@ -179,6 +185,9 @@ int main(int argc, char** argv) {
         {168, 0x4000}, {172, 0x100}, {176, 0}, {180, 0x4501}, {0x128, 1}
     }, 0x202, true);
     divisions();
+    // Both posts see backpressure. Stop only when the second transfers.
+    test({0xb8,1,0,0,0, 0xa3,4,0,0,0xd0, 0xa3,0x28,1,0,0xd0, 0x0f,0x0b},
+         0, {{4,1}, {0x128,1}});
     test({0x90}, 1);                                // fall off executable region
     test({0xb8,0x01}, 2);                          // truncated imm32
     test({0xe9,0xfb,0xff,0xff,0x01}, 1);          // jump to entry + 32 MiB cannot alias a hit

@@ -36,7 +36,7 @@ module fes_ia32_host #(
     wire [31:0] pc, bar_data;
     wire [23:0] bar_addr;
     wire [7:0] fault;
-    wire posted, bar_ready, retire, fetched, memory_miss, waiting_fp, waiting_bus;
+    wire posted, bar_ready, stop_after_post, retire, fetched, memory_miss, waiting_fp, waiting_bus;
     wire [24:0] text_lo = header[13][24:0], text_hi = header[14][24:0];
     wire [24:0] clock_addr = header[15][24:0];
     wire [12:0] frames = header[17][12:0];
@@ -52,7 +52,7 @@ module fes_ia32_host #(
         .entry(header[1]),.initial_flags(header[2]),.initial_regs(header[11:4]),
         .initial_control(header[12][15:0]),.initial_status(header[12][31:16]),
         .data_selector(header[3][15:0]),.text_lo,.text_hi,.clock_addr,.clock_value(ticks),
-        .pause(stage != EXECUTE),.request,.store,.block,.payload,
+        .stop_after_post,.request,.store,.block,.payload,
         .ack(ack && !booting && !bar_read),.reply,
         .posted,.bar_addr,.bar_data,.bar_ready,.bar_read,.bar_done(ack && bar_read),
         .bar_status(reply[31:0]),.pc,.fault,.running(),.retire,.fetched,.memory_miss,
@@ -74,6 +74,7 @@ module fes_ia32_host #(
     assign bar_ready = stage == EXECUTE && packet == 0 && space;
     wire accepted = posted && bar_ready;
     wire completed = accepted && swap;
+    assign stop_after_post = swap && number + 13'd1 == frames;
     wire last = number == frames;
     wire [31:0] next_a = {hash_a[26:0],hash_a[31:27]} ^ bar_data ^ {8'b0,bar_addr};
     wire [31:0] next_b = {hash_b[20:0],hash_b[31:21]} +
@@ -106,7 +107,7 @@ module fes_ia32_host #(
                 START: stage <= EXECUTE;
                 EXECUTE: begin
                     if (fault != 0) stage <= TRAP;
-                    if (completed && number + 13'd1 == frames) stage <= STOP;
+                    if (accepted && stop_after_post) stage <= STOP;
                 end
                 TRAP: if (send_error && space) stage <= STOP;
                 default: ;

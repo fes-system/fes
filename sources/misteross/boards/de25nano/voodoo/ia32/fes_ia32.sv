@@ -10,7 +10,7 @@ module fes_ia32 (
     input logic [15:0] initial_control, initial_status, data_selector,
     input logic [24:0] text_lo, text_hi, clock_addr,
     input logic [31:0] clock_value,
-    input logic pause,
+    input logic stop_after_post,
     output logic request, store,
     output logic [19:0] block,
     output logic [255:0] payload,
@@ -152,7 +152,7 @@ module fes_ia32 (
     wire [2:0] reg_number = out_width == BYTE ? {1'b0,dst[1:0]} : dst;
     wire [31:0] shifted_result = out_width == BYTE && dst[2] ? result << 8 : result;
     wire [31:0] string_step = 32'd1 << u.width;
-    wire execute = (state == ISSUE && valid && !pause) || state == EXECUTE;
+    wire execute = (state == ISSUE && valid) || state == EXECUTE;
 
     // Speculatively read the tag and data RAMs. Check the registered
     // effective address in parallel with that read. A cancelled lookup
@@ -214,7 +214,7 @@ module fes_ia32 (
             end
             SWEEP: if (&sweep_index) next = LAUNCH;
             LAUNCH: begin jump = 1; target = entry; next = ISSUE; end
-            ISSUE: if (fetch_miss && !pause) begin
+            ISSUE: if (fetch_miss) begin
                 if (!executable) error = 1;
                 address = {pc[31:5],5'd0};
                 size = DWORD;
@@ -396,7 +396,9 @@ module fes_ia32 (
             checking <= 0;
             bar_read <= 0;
         end else begin
-            state <= next;
+            // End execution on acceptance of the final BAR write. This
+            // keeps the host state out of every instruction's issue path.
+            state <= posted && bar_ready && stop_after_post ? OFF : next;
             if (state == SWEEP) sweep_index <= sweep_index + 1'b1;
             if (error != 0) fault <= error;
             checking <= cache_start;
@@ -411,7 +413,8 @@ module fes_ia32 (
             bytes <= 96'(line >> {pc[4:0],3'b0});
         end
         if (cache_done && state == INSTALL) bytes <= 96'(window >> {pc[4:0],3'b0});
-        if (state == LOAD && load_ready) loaded <= fetched_word;
+        // Only a completed LOAD advances to a consumer of this register.
+        if (state == LOAD) loaded <= fetched_word;
         if (do_store) begin
             bar_data <= wdata[31:0]; bar_addr <= address[23:0];
             branch_addr <= dest;
