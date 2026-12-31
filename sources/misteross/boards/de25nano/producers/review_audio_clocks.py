@@ -132,11 +132,12 @@ def observations(directory, *, machine_pll=False, master_mhz=None, nds=False):
             'fitted_corner_count': len(CORNERS), 'fitted_path_count': len(paths)}
 
 
-def stock_audio(project, archive, *, machine_pll=None):
+def stock_audio(project, archive, *, machine_pll=None, nds=False):
     """The vendor's audio pins and the PLL behind them.
 
     `machine_pll` is the staged machine PLL's recorded SHA-256 for a machine
     that replaces the stock audio PLL; the pins and voltages stay the vendor's.
+    The DS keeps the stock wiring, with the audio PLL that ip/ip_files.tcl makes.
     """
     require(async_inputs.sha(archive) == vendor_reference.ARCHIVE_SHA256, 'vendor archive changed')
     with zipfile.ZipFile(archive) as package:
@@ -153,7 +154,14 @@ def stock_audio(project, archive, *, machine_pll=None):
         original = package.read(name)
     qsf = {' '.join(line.split()) for line in (project / 'golden_top.qsf').read_text().splitlines()}
     stock = 'set_global_assignment -name IP_FILE fes_mailbox/av_pll.ip'
-    if machine_pll is None:
+    if nds:
+        from boards.de25nano.dreamcast import audio
+        require(machine_pll is None, 'conflicting audio PLL selection')
+        selected = 'fes_mailbox/av_pll.ip'
+        # By canonical XML: Quartus sometimes swaps two namespace declarations.
+        require(audio.pll_digest(project / selected) == audio.PLL_SHA256, 'compiled audio PLL differs')
+        require(stock in qsf, 'project does not select the audio PLL')
+    elif machine_pll is None:
         old = b'<ipxact:value>A5EB013BB23BE4SR1</ipxact:value>'
         require(original.count(old) == 2, 'stock PLL device substitutions changed')
         derived = original.replace(old, b'<ipxact:value>A5EB013BB23BE4SCS</ipxact:value>')
@@ -178,7 +186,7 @@ def stock_audio(project, archive, *, machine_pll=None):
     require(fitted == {name: {'pin': pin, 'io_standard': '3.3-V LVCMOS'}
                        for name, pin in PINS.items()}, 'fitted audio pin/voltage differs')
     return {'pins': fitted, 'vendor_archive_sha256': async_inputs.sha(archive),
-            ('derived_pll_sha256' if machine_pll is None else 'machine_pll_sha256'):
+            ('made_pll_sha256' if nds else 'derived_pll_sha256' if machine_pll is None else 'machine_pll_sha256'):
                 async_inputs.sha(project / selected)}
 
 
@@ -218,7 +226,7 @@ def collect_selected(selected, output, quartus_sta, archive):
     require(async_inputs.bindings(copied) == before, 'private copy differs from fitted inputs')
     project = copied / 'combined/hps/project'
     stock = stock_audio(project, archive,
-        machine_pll=inputs['standard_zx81']['machine_pll']['sha256'] if machine_pll else None)
+        machine_pll=inputs['standard_zx81']['machine_pll']['sha256'] if machine_pll else None, nds=nds)
     reference = vendor_reference.collect(selected, output / 'vendor-reference', archive)
     reports = output / 'reports'
     reports.mkdir()

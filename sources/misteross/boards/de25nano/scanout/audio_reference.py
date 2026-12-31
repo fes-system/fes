@@ -43,9 +43,8 @@ STOCK_AUDIO_REVIEWS = {'fes.zx81': 'boards/de25nano/zx81/audio_review.py'}
 # its left and right PCM have their own wires, as pc386's do.
 MACHINE_POLICY = fitted.MACHINE_POLICY
 NDS_AUDIO_POLICY = vendor_reference.NDS_AUDIO_POLICY
-# The generated DS SDC and the stock Terasic M58/C236 PLL with only the SCS device retarget.
+# The generated DS SDC. Its audio PLL is the one ip/ip_files.tcl makes, reviewed in dreamcast/audio.py.
 NDS_SDC = '5d0052863edb52807383b96f3c9ccedec5f94dc5cb0a45f99d07e38f916e38ef'
-NDS_PLL = 'cb8aa1bb3910b7b50d86c25c4980a8be7267715c9505e727648056b6b0f28179'
 SHARED_PLL = ('boards/de25nano/machine/machine_pll.ip', '52890ca22dea5743d009dc5a10035918b54565cd9886c0c201a8022019a8d4b4')
 PCXT_PLL = ('boards/de25nano/pcxt/machine_pll.ip', '926daec94bdc3e30886675f992a53d1f9b3a4a495dfb7bd516e6ae1ded2ce3ca')
 CDI_PLL = ('boards/de25nano/cdi/machine_pll.ip', 'a61997111915bf74abef9a61228e6c7af1ada352ab7dc8a1af0ea12efea722cb')
@@ -197,7 +196,8 @@ def eligible(directory):
 
 
 def eligible_nds(directory, record):
-    """The machine serializer on the stock M58/C236 PLL, with a 100 MHz PCM source."""
+    """The machine serializer on the made 12.288 MHz PLL, with a 100 MHz PCM source."""
+    from boards.de25nano.dreamcast import audio
     project = directory / 'combined/hps/project'
     require(all(record['source_inputs'].get(name) == digest for name, digest in MACHINE_SOURCES.items()),
             'reviewed DS audio sources changed')
@@ -213,14 +213,13 @@ def eligible_nds(directory, record):
                 assignments.count(f'set_global_assignment -name {kind} fes_mailbox/{name}') == 1,
                 'changed or unselected DS audio source: ' + name)
         result['fes_mailbox/' + name] = digest
-    # stock_audio() separately checks the complete retargeted PLL against the vendor archive.
     pll = project / 'fes_mailbox/av_pll.ip'
     top = project / 'golden_top.v'
     require(not any(p.is_symlink() for p in (top, pll, qsf)) and
-            pll.is_file() and async_inputs.sha(pll) == NDS_PLL and
+            pll.is_file() and audio.pll_digest(pll) == audio.PLL_SHA256 and
             [s for s in assignments if 'av_pll.ip' in s or 'machine_pll.ip' in s] ==
             ['set_global_assignment -name IP_FILE fes_mailbox/av_pll.ip'],
-            'DS requires only the stock audio PLL')
+            'DS requires only the reviewed audio PLL')
     text = ' '.join(re.sub(r'/\*.*?\*/|//[^\n]*', '', top.read_text(), flags=re.S).split())
     wiring = """wire [15:0] nds_audio_left, nds_audio_right;
     wire nds_audio_reset, nds_audio_clk, nds_audio_locked;
@@ -363,7 +362,7 @@ def verify(directory, review):
             'nonpositive conditional receiver budget')
     project = directory / 'combined/hps/project'
     staged_pll = inputs['standard_zx81']['machine_pll']['sha256'] if machine_pll else None
-    require(receipt['stock_audio'] == fitted.stock_audio(project, selected['archive'], machine_pll=staged_pll),
+    require(receipt['stock_audio'] == fitted.stock_audio(project, selected['archive'], machine_pll=staged_pll, nds=nds),
             'stock pins, voltage or complete PLL changed')
     require(receipt['vendor_hdmi_reference'] == vendor_reference.verify(directory, review / 'vendor-reference'),
             'receiver mode or stock reference changed')
