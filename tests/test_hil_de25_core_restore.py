@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
+import time
 import tomllib
 import unittest
 from unittest import mock
@@ -1720,7 +1722,6 @@ python3(){
         self.assertIn('if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then', branch)
 
     def test_rushn_raw_capture_with_hdmi_selected(self) -> None:
-        import time
         import urllib.request
 
         source = DRIVER.read_text()
@@ -1855,6 +1856,23 @@ python3(){
                     self.assertIs(checks["core_video"], expected)
                     if core_id == "mister.rshnatk":
                         self.assertIs(checks["rshnatk_diagnostic_frame"], label.startswith("rushn_diagnostic"))
+
+    def test_amiga_smoke_waits_for_the_diagnostics_result(self) -> None:
+        source = DRIVER.read_text()
+        first = source.index('        if core_id == "fes.amiga" or')
+        block = textwrap.dedent(source[first:source.index("        frames = [str(FR", first)])
+        for core_id, looks in (("fes.amiga-1200-ntsc", 3), ("fes.amiga", 0), ("fes.zx81", 3)):
+            with self.subTest(core_id=core_id, looks=looks), tempfile.TemporaryDirectory() as tmp:
+                left, grabbed = [looks], []
+
+                def unfinished(_frame):
+                    left[0] -= 1
+                    return left[0] >= 0
+                with mock.patch("runpy.run_path", return_value={"amiga_unfinished": unfinished}):
+                    exec(block, {"core_id": core_id, "tool": "tool", "time": time, "FR": Path(tmp),
+                                 "names": ("10-core", "11-core"), "grab": lambda *args: grabbed.append(args)})
+                # Each look that isn't final takes both frames again: three looks, so three rounds.
+                self.assertEqual(len(grabbed), 2 * looks if core_id != "fes.zx81" else 0)
 
     def test_dynamic_de25_kit_profile_from_baseline(self) -> None:
         source = DRIVER.read_text()
