@@ -16,6 +16,7 @@ import (
 const (
 	targetFileIO uint8 = 0
 	targetUserIO uint8 = 1
+	targetOSD    uint8 = 2
 
 	maxConfigBytes      = 4096
 	mediaChunkBytes     = 4096
@@ -337,8 +338,27 @@ func (d *Driver) startDiscWorker() {
 // SetButtons maps FES gamepad bits (Up=0x1..R=0x800) to MiSTer joystick 0
 // bits and sends UIO command 0x02.
 func (d *Driver) SetButtons(ctx context.Context, mask uint16) error {
+	return d.SetButtonsForPort(ctx, 0, mask)
+}
+
+// SetButtonsForPort maps FES gamepad bits to MiSTer joystick port 0..3
+// (UIO_JOYSTICK0=0x02, 1=0x03, 2=0x10, 3=0x11).
+func (d *Driver) SetButtonsForPort(ctx context.Context, port uint8, mask uint16) error {
 	if d == nil || ctx == nil {
 		return computer.ErrArgument
+	}
+	var cmd uint16
+	switch port {
+	case 0:
+		cmd = 0x02
+	case 1:
+		cmd = 0x03
+	case 2:
+		cmd = 0x10
+	case 3:
+		cmd = 0x11
+	default:
+		return fmt.Errorf("%w: invalid joystick port %d", computer.ErrArgument, port)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -352,7 +372,96 @@ func (d *Driver) SetButtons(ctx context.Context, mask uint16) error {
 		}
 	}
 	deadline := d.opDeadline(ctx, 0)
-	_, err := d.exchange(ctx, targetUserIO, []uint16{0x02, uint16(joystick), uint16(joystick >> 16)}, deadline)
+	_, err := d.exchange(ctx, targetUserIO, []uint16{cmd, uint16(joystick), uint16(joystick >> 16)}, deadline)
+	return err
+}
+
+// SetAnalog sends left (UIO_ASTICK 0x1a) and right (UIO_ASTICK_2 0x3d) analog
+// stick coordinates (-127..127, right and down positive) for port 0..3.
+func (d *Driver) SetAnalog(ctx context.Context, port uint8, leftX, leftY, rightX, rightY int8) error {
+	if d == nil || ctx == nil {
+		return computer.ErrArgument
+	}
+	if port > 3 {
+		return fmt.Errorf("%w: invalid analog joystick port %d", computer.ErrArgument, port)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	pack := func(x, y int8) uint16 {
+		return uint16(uint8(y))<<8 | uint16(uint8(x))
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	deadline := d.opDeadline(ctx, 0)
+	if _, err := d.exchange(ctx, targetUserIO, []uint16{0x1a, uint16(port), pack(leftX, leftY)}, deadline); err != nil {
+		return err
+	}
+	_, err := d.exchange(ctx, targetUserIO, []uint16{0x3d, uint16(port), pack(rightX, rightY)}, deadline)
+	return err
+}
+
+// SdramChips returns the number of board SDRAM chips exposed by the shell (1 or 2).
+func (d *Driver) SdramChips() (int, error) {
+	if d == nil {
+		return 1, computer.ErrArgument
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.minor < 7 {
+		return 1, nil
+	}
+	status, err := d.io.Read32(g.FesMisterShellStatusOffset)
+	if err != nil {
+		return 1, err
+	}
+	if status&g.FesMisterShellStatusSdramTwoChips != 0 {
+		return 2, nil
+	}
+	return 1, nil
+}
+
+// PictureShape reads the core's VIDEO_ARX/VIDEO_ARY (1.8+) and screen rotation
+// (1.9+: 0 none, 1 clockwise, 2 anticlockwise, 3 upside down).
+// Returns ok=false on shell images older than 1.8.
+func (d *Driver) PictureShape() (arx, ary uint16, rotation uint8, ok bool, err error) {
+	if d == nil {
+		return 0, 0, 0, false, computer.ErrArgument
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.minor < 8 {
+		return 0, 0, 0, false, nil
+	}
+	shape, err := d.io.Read32(g.FesMisterShellAspectOffset)
+	if err != nil {
+		return 0, 0, 0, false, err
+	}
+	arx = uint16((shape >> 16) & 0x1fff)
+	ary = uint16(shape & 0x1fff)
+	rotation = uint8((shape >> 29) & 3)
+	return arx, ary, rotation, true, nil
+}
+
+// SetOsd toggles the core's OSD_STATUS (fes.mister-shell 1.12+).
+func (d *Driver) SetOsd(ctx context.Context, open bool) error {
+	if d == nil || ctx == nil {
+		return computer.ErrArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.minor < 12 {
+		return fmt.Errorf("%w: shell minor %d lacks OSD_STATUS (requires 1.12)", computer.ErrArgument, d.minor)
+	}
+	cmd := uint16(0x40)
+	if open {
+		cmd = 0x41
+	}
+	deadline := d.opDeadline(ctx, 0)
+	_, err := d.exchange(ctx, targetOSD, []uint16{cmd}, deadline)
 	return err
 }
 
@@ -701,6 +810,8 @@ func (d *Driver) transfer(ctx context.Context, target uint8, req []uint16, wantR
 		selectMask = g.FesMisterShellGpFileSelectMask
 	case targetUserIO:
 		selectMask = g.FesMisterShellGpUserSelectMask
+	case targetOSD:
+		selectMask = g.FesMisterShellGpOsdSelectMask
 	default:
 		return nil, fmt.Errorf("%w: unknown GP target %d", ErrProtocol, target)
 	}
