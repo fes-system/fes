@@ -14,8 +14,8 @@ import (
 // Bind the private aperture to the timing-admitted development image.
 // Earlier fes.voodoo packages have no feed slave.
 const (
-	BridgePackage = "781a2b6eb20831c048758dd28eeb5c6ee4f2f78053c5d628f9ea215de2e3c30d"
-	BridgeBuild   = "0203897cf1caf83fa68640c55db01fec"
+	BridgePackage = "a5b41aaa1e9400b7c7af41a1958ab844a09197fb4d5232212f1df4b56551b6c3"
+	BridgeBuild   = "2f431b19b985e105ce5327c6e78d4ef5"
 )
 
 var ErrWire = errors.New("invalid SST-1 stream")
