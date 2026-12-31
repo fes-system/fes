@@ -7678,7 +7678,9 @@ page's address when available. On a kit, this row and the console's **Y Menu ›
 Firmware / BIOS** open the same card. The Firmware tile shows **Add BIOS**
 when one or more systems need files, and **Ready** once all have them.
 **Add a file** starts focused when a required file is missing. For example, choose a 512 KiB PlayStation BIOS
-or a single `neogeo.zip` holding the three Neo Geo ROMs. The card refreshes
+or a single `neogeo.zip` holding the three Neo Geo ROMs. The picker names a
+network share `Games on 192.168.10.5` and a USB games drive by its label
+(`gamesMountNames`), not by the folder it is mounted at. The card refreshes
 after the import. On an exact system BIOS refusal from the host, **Y Add
 BIOS** (keyboard **I**, or click the button) opens the card over the failed
 launch. Back returns to the same game's retry. Other launch errors have
