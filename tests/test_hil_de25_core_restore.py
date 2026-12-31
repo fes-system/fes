@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import tomllib
 import unittest
 from unittest import mock
@@ -1721,7 +1722,6 @@ python3(){
         self.assertIn('if [[ "$CORE_ID" = fes.menu || "$CORE_ID" = fes.ramtest ]] && [ "${DE25_CAPTURE_MODE:-}" != "network" ]; then', branch)
 
     def test_rushn_raw_capture_with_hdmi_selected(self) -> None:
-        import time
         import urllib.request
 
         source = DRIVER.read_text()
