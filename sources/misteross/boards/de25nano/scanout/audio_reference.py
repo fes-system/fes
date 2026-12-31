@@ -49,10 +49,13 @@ NDS_PLL = 'cb8aa1bb3910b7b50d86c25c4980a8be7267715c9505e727648056b6b0f28179'
 SHARED_PLL = ('boards/de25nano/machine/machine_pll.ip', '52890ca22dea5743d009dc5a10035918b54565cd9886c0c201a8022019a8d4b4')
 PCXT_PLL = ('boards/de25nano/pcxt/machine_pll.ip', '926daec94bdc3e30886675f992a53d1f9b3a4a495dfb7bd516e6ae1ded2ce3ca')
 CDI_PLL = ('boards/de25nano/cdi/machine_pll.ip', 'a61997111915bf74abef9a61228e6c7af1ada352ab7dc8a1af0ea12efea722cb')
+# SST-1 changes the renderer divider from 60 to 50. CLOCK1_50 still feeds
+# the 188/3 multiplier and output 1 still divides by 255 for 12.287582 MHz.
+VOODOO_PLL = ('boards/de25nano/voodoo/machine_pll.ip', '8a7488c8a283f007f3968cc4f812491a6bcad26131e513cf1f4aab1c2652fdb2')
 MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.spectrum-plus3': SHARED_PLL,
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
                 'fes.pcxt-dos': PCXT_PLL, 'fes.core-pilot': SHARED_PLL, 'fes.cdi': CDI_PLL,
-                'fes.voodoo': SHARED_PLL}
+                'fes.voodoo': VOODOO_PLL}
 # The Amigas are a native core family (docs/native-core-repos.md): their pins and PLL
 # IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
 # every model's. Model 3 is a native core family too (fes-model3), owning its own PLL

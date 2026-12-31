@@ -532,6 +532,15 @@ window. The two ways share a replacement bit per set. On a dirty miss
 the controller reconstructs the original address from the victim tag
 and folded set number before writing back the full line.
 
+Eight spare bits in each 20-bit tag record which aligned 32-bit words
+have a normal single-precision exponent. Refills and partial writes
+classify the complete new line. A forwarded line carries the same
+classification. An x87 load or arithmetic instruction can expand such
+a word by rebiasing its exponent and padding its significand on the
+cache return cycle. A busy x87 lane retries from the registered data.
+Integer sources, unaligned reads, zero, subnormal and special values
+use the usual conversion path.
+
 After setup the [window controller](fes_sst1_dma.sv) reuses the 512-byte
 command buffer for guest reads. A miss fetches up to four lines within
 one 4 KiB page. The CPU gets its line first, then the remaining beats
@@ -543,7 +552,9 @@ launch, a hold or a bus fault invalidates all entries. Header reads
 and dirty write-backs still use exactly two 128-bit beats.
 
 The CPU uses a free read port cycle to look up the next simple operand.
-An in-range load within one line can consume a hit at issue. Aligned
+Each instruction bank reads its base and adds the displacement
+in parallel with its tag check. The matching bank selects the proposed
+address. An in-range load within one line can consume a hit at issue. Aligned
 32-bit MOV stores and register or immediate pushes can update a hit at
 issue after checking that the destination is writable. The probe
 checks the address early. The store takes its value from the register

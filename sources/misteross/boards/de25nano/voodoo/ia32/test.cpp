@@ -429,6 +429,45 @@ static void floating_loads() {
     test(code,2,output);
 }
 
+// Exercise every normal exponent on both paths. The offset sweep
+// includes split lines. The aligned pass rotates across all eight words.
+static void real_operands() {
+    // A store forwards its classification and bits to FLD. Each of
+    // these six instructions must issue in one clock once warm.
+    test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,0,0,0x80,0x3f,
+          0x89,0x03, 0xd9,0x03, 0xdd,0xd8, 0x40, 0x49, 0x75,0xf6,
+          0xd9,0x03, 0xd9,0x1d,4,0,0,0xd0, 0x0f,0x0b},
+         2, {{4,0x3f80003f}}, 0x202, false, 0, 0, 6);
+    // Change only part of the exponent, in both directions. The low
+    // bit remains set when the normal number becomes subnormal again.
+    test({0xbb,0,0,8,0, 0xc7,0x03,1,0,0,0, 0xc6,0x43,3,0x40,
+          0xd9,0x03, 0xd9,0x1d,4,0,0,0xd0, 0x66,0xc7,0x43,2,0,0,
+          0xd9,0x03, 0xd9,0x1d,8,0,0,0xd0, 0x0f,0x0b},
+         2, {{4,0x40000001},{8,1}});
+
+    for (bool aligned : {false,true}) for (Word sign : {0u, 0x80000000u}) {
+        Bytes code;
+        std::vector<Write> output;
+        auto word = [&](Word x) {
+            for (int i=0; i<32; i+=8) code.push_back(uint8_t(x >> i));
+        };
+        for (Word e=0; e<256; ++e) {
+            Word x = sign | (e<<23) | (e != 255 ? ((e*0x234567u) & 0x7fffff) : 0);
+            Word addr = 0x80000 + ((aligned ? 4*e : e) & 31);
+            code.insert(code.end(),{0xc7,0x05}); word(addr); word(x);
+            code.insert(code.end(),{0xd9,0x05}); word(addr);  // fld
+            if (e > 0 && e != 255) {
+                code.insert(code.end(),{0xd8,0x05}); word(addr);  // fadd
+                code.insert(code.end(),{0xd8,0x25}); word(addr);  // fsub
+            }
+            code.insert(code.end(),{0xd9,0x1d}); word(0xd0000004);
+            output.emplace_back(4,x);
+        }
+        code.insert(code.end(),{0x0f,0x0b});
+        test(code,2,output);
+    }
+}
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     check(argc == 2, "missing test program");
@@ -463,6 +502,7 @@ int main(int argc, char** argv) {
     four_banks();
     early_lookup();
     floating_loads();
+    real_operands();
     // Both posts see backpressure. Stop only when the second transfers.
     test({0xb8,1,0,0,0, 0xa3,4,0,0,0xd0, 0xa3,0x28,1,0,0xd0, 0x0f,0x0b},
          0, {{4,1}, {0x128,1}});

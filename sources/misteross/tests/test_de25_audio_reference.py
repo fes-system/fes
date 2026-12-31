@@ -169,7 +169,7 @@ class AudioReferenceTests(AudioReviewFixture):
         stereo_wiring = wiring % 'standard_audio_left, standard_audio_right'
         mono_samples = '.left_sample(standard_audio_sample), .right_sample(standard_audio_sample),'
         stereo_samples = '.left_sample(standard_audio_left), .right_sample(standard_audio_right),'
-        for core in ('fes.spectrum128', 'fes.pcxt-dos', 'fes.pc386', 'fes.pcp5', 'fes.ramtest'):
+        for core in ('fes.spectrum128', 'fes.pcxt-dos', 'fes.pc386', 'fes.pcp5', 'fes.ramtest', 'fes.voodoo'):
             with self.subTest(core=core):
                 is_stereo = core in audio.STEREO_AUDIO_CORES
                 model = {'fes.pc386': '486sx', 'fes.pcp5': 'pcp5', 'fes.ramtest': 'sdram'}.get(core, 'fixture')

@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from boards.de25nano.producers import build_machine_package as common, build_voodoo_package as producer
-from boards.de25nano.scanout import machine_findings
+from boards.de25nano.scanout import audio_reference, machine_findings
 from boards.de25nano.voodoo import build, compare, fit, run, signoff_bases
 
 
@@ -260,6 +260,9 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(params["machine_clock_hz"], build.FPGA_DDR_HZ)
         self.assertEqual(build.board.clocks(build)[:2], (62666667, build.PLL_IP))
         self.assertEqual(build.PLL_IP, build.BOARD+"voodoo/machine_pll.ip")
+        self.assertEqual(audio_reference.machine_pll(params),
+                         (build.PLL_IP.removeprefix("sources/misteross/"),
+                          hashlib.sha256((build.HERE / "machine_pll.ip").read_bytes()).hexdigest()))
         self.assertEqual(params["pixel_clock_hz"], 74250000)
         payload = self.root / "core.rbf"
         payload.write_bytes(b"test only")

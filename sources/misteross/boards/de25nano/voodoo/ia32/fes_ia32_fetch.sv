@@ -11,6 +11,8 @@ module fes_ia32_fetch (
     output logic [31:0] pc, successor,
     output fes_ia32_pkg::decoded_t insn, preview,
     output logic preview_valid,
+    input logic [31:0] gpr [8],
+    output logic [31:0] preview_address,
     output logic miss,
     input logic fill,
     input fes_ia32_pkg::decoded_t decoded
@@ -101,6 +103,22 @@ module fes_ia32_fetch (
     wire pop = available && active && !redirect;
     assign preview_valid = pop && hit;
     assign preview = expand_op(selected,bank[1].data);
+    // Run each speculative base read and displacement add in parallel
+    // with its tag compare. The tag winner selects the sum. Indexed
+    // operands do not consume the speculative probe.
+    wire [31:0] proposed [4];
+    for (genvar n=0; n<4; n++) begin : g_address
+        decoded_t candidate;
+        assign candidate = expand_op(bank[n],bank[1].data);
+        wire [31:0] base = candidate.use_base ? gpr[candidate.base] : 0;
+        assign proposed[n] = base + candidate.disp;
+    end
+    assign preview_address = (proposed[0] & {32{select[0]}}) | (proposed[1] & {32{select[1]}}) |
+                             (proposed[2] & {32{select[2]}}) | (proposed[3] & {32{select[3]}});
+    // synthesis translate_off
+    always_ff @(posedge clk) if (!reset && preview_valid)
+        assert (preview_address == (preview.use_base ? gpr[preview.base] : 0) + preview.disp);
+    // synthesis translate_on
     wire lookup = redirect || reload || (pop && hit);
     wire [31:0] sequential = probing + {28'd0,selected.len};
     wire predict = selected.immediate && ((selected.op == JCC && taken) ||

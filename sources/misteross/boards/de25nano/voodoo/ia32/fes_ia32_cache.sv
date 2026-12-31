@@ -9,7 +9,7 @@ module fes_ia32_cache (
     input logic [24:0] preview,
     input logic consume, quick_write,
     input logic [31:0] issue_word,
-    output logic preview_hit,
+    output logic preview_hit, real_word,
     input fes_ia32_pkg::width_t width,
     input logic [24:0] address,
     input logic [63:0] wdata,
@@ -27,7 +27,10 @@ module fes_ia32_cache (
     state_t state;
     // Two 32 KiB ways. Split the high address into 1 MiB and 32 KiB
     // strides and fold them into separate halves of the set number.
-    typedef struct packed {logic valid, dirty; logic [9:0] tag;} tag_t;
+    // Eight spare bits per 20-bit tag store the exponent class of
+    // each aligned single. Classify merged data at the write port,
+    // keeping the byte shifter out of the decision to issue an x87 op.
+    typedef struct packed {logic valid, dirty; logic [9:0] tag; logic [7:0] normal;} tag_t;
     tag_t tag [2];
     logic [255:0] lines [2];
     function automatic logic [9:0] fold(input logic [9:0] upper);
@@ -99,6 +102,15 @@ module fes_ia32_cache (
         assign merged[8*n +: 8] = mask[n] ? bytes[8*(n%8) +: 8] : line[8*n +: 8];
     end
     wire [255:0] write_line = fill ? reply : merged;
+    wire [7:0] normal;
+    logic [7:0] bypass_type;
+    for (genvar n=0; n<8; n++) begin : g_type
+        wire [7:0] exponent = write_line[32*n+23 +: 8];
+        assign normal[n] = |exponent && !(&exponent);
+    end
+    wire [2:0] lane = offset[4:2];
+    assign real_word = offset[1:0] == 0 && !second &&
+                       (bypass ? bypass_type[lane] : match_way[1] ? tag[1].normal[lane] : tag[0].normal[lane]);
     for (genvar way=0; way<2; way++) begin : g_way
         (* ramstyle = "M20K, no_rw_check" *) tag_t tags [1024];
         (* ramstyle = "M20K, no_rw_check" *) logic [255:0] data [1024];
@@ -108,7 +120,7 @@ module fes_ia32_cache (
         wire modify = update && match_way[way];
         always_ff @(posedge clk) begin
             if (sweep || allocate || modify)
-                tags[ram_index] <= {!sweep,modify,current[19:10]};
+                tags[ram_index] <= {!sweep,modify,current[19:10],normal};
             if (allocate || modify) data[ram_index] <= write_line;
             if (lookup || peek) begin
                 tag[way] <= tags[read_index];
@@ -126,6 +138,7 @@ module fes_ia32_cache (
         bypass <= !reset && peek && update && current == preview[24:5];
         bypass_way <= match_way;
         bypass_line <= merged;
+        bypass_type <= normal;
         if (peek) begin
             current <= preview[24:5];
             offset <= preview[4:0];
@@ -166,6 +179,8 @@ module fes_ia32_cache (
         if (store) assert (dirty && block != current);
         if (ack) assert (request);
         if (update) assert (|mask);
+        if ((done || preview_hit) && offset[1:0] == 0 && !second)
+            assert (real_word == (|rdata[30:23] && !(&rdata[30:23])));
     end
     // synthesis translate_on
 endmodule

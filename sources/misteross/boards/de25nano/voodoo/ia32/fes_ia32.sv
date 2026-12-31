@@ -47,7 +47,8 @@ module fes_ia32 (
     logic [31:0] target, successor, branch_addr;
     logic valid, jump, fetch_miss, decoded;
     decoded_t u, entry_op, preview;
-    wire preview_valid, preview_hit;
+    wire preview_valid, preview_hit, real_word;
+    wire [31:0] preview_address;
     logic consume, quick_write;
     // Read the architectural store value on issue, after any preceding
     // register update. The earlier probe selects only the destination.
@@ -78,7 +79,7 @@ module fes_ia32 (
     end
     fes_ia32_fetch fetch (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
-        .jump,.accept(retire),.target,.valid,.pc,.successor,.insn(u),.preview,.preview_valid,
+        .jump,.accept(retire),.target,.valid,.pc,.successor,.insn(u),.preview,.preview_valid,.gpr,.preview_address,
         .miss(fetch_miss),.fill(decoded && state == INSTALL && complete),.decoded(cache_op)
     );
     logic [255:0] line, code_line;
@@ -95,7 +96,7 @@ module fes_ia32 (
     fes_ia32_cache cache (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index(sweep_index[11:0]),
         .start(cache_start),.write(cache_write),.width(size),.cancel,
-        .preview(proposed[24:0]),.consume,.preview_hit,.quick_write,.issue_word,
+        .preview(proposed[24:0]),.consume,.preview_hit,.quick_write,.issue_word,.real_word,
         .address(address[24:0]),.wdata,.done(cache_done),.missed(memory_miss),
         .rdata,.line,.request,.store,.block,.payload,.ack,.reply
     );
@@ -132,13 +133,15 @@ module fes_ia32 (
 
     wire float_t fp = float_t'(u.literal[$bits(float_t)-1:0]);
     logic fp_valid, fp_ready, fp_invalid;
+
     logic [15:0] fp_status;
     logic [63:0] fp_store;
     assign waiting_fp = fp_valid && !fp_ready;
     fes_ia32_float fpu (
         .clk,.reset,.init(start),.initial_status,.initial_control,
         .valid(fp_valid),.from_mem(u.src_mem),.to_mem(u.dst_mem),.op(fp),
-        .width(u.width),.operand(loaded),.ready(fp_ready),.invalid(fp_invalid),
+        .width(u.width),.operand(loaded),.incoming(rdata[31:0]),.direct(state != EXECUTE),
+        .ready(fp_ready),.invalid(fp_invalid),
         .stored(fp_store),.status(fp_status)
     );
     logic svc_start, svc_req, svc_write, svc_done, svc_fault;
@@ -203,7 +206,6 @@ module fes_ia32 (
     // Complex operands, I/O, misses and conflicts use the regular port.
     wire preview_stack = preview.op == RET || preview.op == POP ||
                          preview.op == LEAVE || preview.op == POP_SEG;
-    wire [31:0] first_base = preview.use_base ? gpr[preview.base] : 0;
     // Predict the implicit stack adjustment in a train of pushes and
     // pops. Check it against the actual ESP before consuming the probe.
     // In particular a POP ESP can install an arbitrary stack address.
@@ -214,7 +216,7 @@ module fes_ia32 (
     logic [31:0] expected_sp;
     assign proposed = pushing ? (decrement ? esp - 8 : increment ? esp : esp - 4) :
                       preview_stack ? (preview.op == LEAVE ? ebp : predicted_sp) :
-                      first_base + preview.disp;
+                      preview_address;
     logic previewed;
     logic [31:0] probed;
     logic [7:0] changed;
@@ -428,7 +430,15 @@ module fes_ia32 (
         end
         if (consume || (state == LOAD && load_ready)) begin
             next = EXECUTE;
-            if (moving) begin
+            // A normal single needs only a change of exponent bias
+            // and zero padding. Offer the word on the cache return.
+            // A busy lane retries with the registered operand.
+            if (u.op == FLOAT && u.src_mem && u.width == DWORD && fp.op != F_ILD &&
+                real_word && !bar_read && !timer) begin
+                fp_valid = 1;
+                if (fp_invalid) error = 7;
+                else if (fp_ready) retire = 1;
+            end else if (moving) begin
                 result = move_value(u.op,u.width,fetched_word[31:0]);
                 write_reg = 1;
                 retire = 1;

@@ -8,6 +8,8 @@ module fes_ia32_float (
     input fes_ia32_pkg::float_t op,
     input fes_ia32_pkg::width_t width,
     input logic [63:0] operand,
+    input logic [31:0] incoming,
+    input logic direct,
     output logic ready, invalid,
     output logic [15:0] status,
     output logic [63:0] stored
@@ -170,7 +172,11 @@ module fes_ia32_float (
     wire need_first = arithmetic_op || exchange || op.op == F_ST || op.op == F_ROUND || sign_op;
     wire need_other = !from_mem && (arithmetic_op || exchange || op.op == F_LD);
     wire [2:0] dest = op.dest_i ? other : head;
-    wire [79:0] memory_value = extend(operand,width,op.op == F_ILD);
+    // Normal single: bias 127 -> 16383. The leading exponent bit
+    // selects 0x7f or 0x80 above the seven unchanged low bits.
+    wire [79:0] widened = {incoming[31:30],{7{!incoming[30]}},incoming[29:23],
+                           1'b1,incoming[22:0],40'd0};
+    wire [79:0] memory_value = direct ? widened : extend(operand,width,op.op == F_ILD);
     wire [79:0] source = from_mem ? memory_value : indexed;
     logic [79:0] load_data;
     always_comb begin
@@ -268,6 +274,10 @@ module fes_ia32_float (
         end
     end
     // synthesis translate_off
+    always_ff @(posedge clk) if (!reset && !init && valid && from_mem && direct) begin
+        assert (width == DWORD && op.op != F_ILD && |incoming[30:23] && !(&incoming[30:23]));
+        assert (widened == extend({32'd0,incoming},DWORD,1'b0));
+    end
     always_ff @(posedge clk) if (!reset && !init && returned) begin
         assert (!response.slot[3] && pending[response.slot[2:0]]);
     end
