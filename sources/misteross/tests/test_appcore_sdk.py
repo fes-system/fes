@@ -250,6 +250,75 @@ func main() {
         self.assertIn("appcore", inspect.signature(de25_export.export_package).parameters)
         self.assertIn("appcore", inspect.signature(root_export.export_package).parameters)
 
+    def test_repack_rejects_format3_firmware_upload_base(self) -> None:
+        import json
+        with tempfile.TemporaryDirectory(prefix="fes-sdk-fmt3-") as td:
+            tmp = Path(td)
+            rbf = b"\xde\xad\xbe\xef" * 1024
+            rbf_sha = hashlib.sha256(rbf).hexdigest()
+            rom_map = json.dumps({
+                "format": 1,
+                "device": "A5EB013BB23BE4SCS",
+                "encoding": de25_pkg.UPLOAD_ENCODING,
+                "base_sha256": rbf_sha,
+                "source_size": 16384,
+            }).encode("utf-8")
+            fields = {
+                "format": 3,
+                "core": {
+                    "id": "fes.fmt3-test",
+                    "name": "Format 3 Test",
+                    "description": "Synthetic format-3 firmware-upload base package",
+                    "version": "1.0.0",
+                },
+                "target": {
+                    "platform": "de25_nano",
+                    "device": "A5EB013BB23BE4SCS",
+                    "programming_profile": "de25-core-v2",
+                },
+                "payload": {
+                    "file": "core.rbf",
+                    "size": len(rbf),
+                    "sha256": rbf_sha,
+                },
+                "abi": {"id": "fes.core", "major": 2, "minor": 0},
+                "interfaces": [
+                    {"id": "fes.fabric.firmware-upload", "major": 1, "minor": 0, "required": True},
+                ],
+                "rom": {
+                    "id": "boot",
+                    "role": "firmware",
+                    "source_size": 16384,
+                    "file": "rom-map.json",
+                    "size": len(rom_map),
+                    "sha256": hashlib.sha256(rom_map).hexdigest(),
+                },
+                "build": {
+                    "id": "112233445566778899aabbccddeeff00",
+                    "repository": "https://github.com/fes-system/fes",
+                    "revision": "a" * 40,
+                    "recipe_sha256": "b" * 64,
+                    "toolchain": "quartus 26.3",
+                },
+            }
+            manifest = de25_pkg.encode_manifest(fields)
+            archive = (
+                de25_pkg._ustar_header("manifest.toml", len(manifest))
+                + manifest
+                + b"\0" * ((-len(manifest)) % 512)
+                + de25_pkg._ustar_header("core.rbf", len(rbf))
+                + rbf
+                + b"\0" * ((-len(rbf)) % 512)
+                + de25_pkg._ustar_header("rom-map.json", len(rom_map))
+                + rom_map
+                + b"\0" * ((-len(rom_map)) % 512)
+                + b"\0" * 1024
+            )
+            base_path = tmp / "fmt3.fcore"
+            base_path.write_bytes(archive)
+            with self.assertRaisesRegex(de25_pkg.PackageError, "format-3 firmware-upload"):
+                repack_package(base_path, {"abi": "fes.appcore.v1", "slots": {}}, tmp / "out")
+
 
 if __name__ == "__main__":
     unittest.main()

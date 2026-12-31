@@ -3,7 +3,7 @@
 """Repackage a sealed .fcore with a fes.appcore.v1 [cpu] table and appcore.elf.
 
 Preserves core.rbf and build.id unchanged (zero Quartus rebuild). Converts
-format 2/3/6 DE25 packages into a canonical content-addressed format-6 .fcore.
+format 2/6 DE25 packages into a canonical content-addressed format-6 .fcore.
 """
 
 from __future__ import annotations
@@ -68,7 +68,14 @@ def repack_package(
     pkg = read_package(Path(base_package))
     if pkg.fields["target"]["platform"] != "de25_nano":
         raise PackageError("repack_appcore requires a de25_nano package")
-    if pkg.fields["format"] not in (2, 3, 6):
+    if pkg.fields["format"] == 3 or any(
+        iface.get("id") == "fes.fabric.firmware-upload"
+        for iface in pkg.fields.get("interfaces", ())
+    ):
+        raise PackageError(
+            "format-3 firmware-upload packages cannot be repacked to format 6"
+        )
+    if pkg.fields["format"] not in (2, 6):
         raise PackageError(f"unsupported base package format {pkg.fields['format']}")
 
     fields = json.loads(json.dumps(pkg.fields))

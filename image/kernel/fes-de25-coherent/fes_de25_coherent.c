@@ -8,6 +8,7 @@
  * de25_dma_owner would reject.
  */
 #include <linux/anon_inodes.h>
+#include <linux/arm-smccc.h>
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/file.h>
@@ -41,8 +42,12 @@
 #define AGILEX5_RSTMGR_HDSKACK_OFF 0x18U
 #define AGILEX5_RSTMGR_BRGMODRST_OFF 0x2cU
 #define AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC BIT(2)
-#define AGILEX5_RSTMGR_HDSK_FPGAHS BIT(2)
-#define AGILEX5_RSTMGR_HDSK_F2S_FLUSH BIT(12)
+
+/* BL31 EL3 bridge control SMC (socfpga_sip_svc.c / socfpga_reset_manager.h). */
+#define INTEL_SIP_SMC_HPS_SET_BRIDGES 0xC2000032UL
+#define SOCFPGA_BRIDGE_ENABLE         BIT(0)
+#define SOCFPGA_BRIDGE_HAS_MASK       BIT(1)
+#define SOCFPGA_BRIDGE_FPGA2SOC_MASK  BIT(2)
 
 #define AGILEX5_SYSMGR_BASE 0x10d12000ULL
 #define AGILEX5_SYSMGR_SPAN 0x240U
@@ -194,9 +199,9 @@ static int ensure_agilex5_f2soc_ready(void)
 {
 	void __iomem *rst = ioremap(AGILEX5_RSTMGR_BASE, AGILEX5_RSTMGR_SPAN);
 	void __iomem *sys = ioremap(AGILEX5_SYSMGR_BASE, AGILEX5_SYSMGR_SPAN);
-	u32 mpfe_before, mpfe_after, brg_before, brg_after, f2s_before, fpga2soc_before;
-	u32 mpfe_status;
-	unsigned int i;
+	struct arm_smccc_res dis_res = {0}, en_res = {0};
+	u32 mpfe_before, mpfe_after, brg_before, brg_after;
+	u32 f2s_before, f2s_after, mpfe_status;
 	int ret = 0;
 
 	if (!rst || !sys) {
@@ -210,7 +215,6 @@ static int ensure_agilex5_f2soc_ready(void)
 	mpfe_before = readl(sys + AGILEX5_SYSMGR_MPFE_CONFIG_OFF);
 	brg_before = readl(rst + AGILEX5_RSTMGR_BRGMODRST_OFF);
 	f2s_before = readl(sys + AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_OFF);
-	fpga2soc_before = readl(sys + AGILEX5_SYSMGR_FPGA2SOC_CTRL_OFF);
 
 	if ((mpfe_before & AGILEX5_SYSMGR_MPFE_CONFIG_F2SOC_INTFCSEL) &&
 	    !(brg_before & AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC) &&
@@ -220,34 +224,12 @@ static int ensure_agilex5_f2soc_ready(void)
 		return 0;
 	}
 
-	/* 1. If fpga2soc is out of reset, flush and assert reset first. */
+	/* 1. If fpga2soc is out of reset, disable ONLY fpga2soc cleanly in EL3. */
 	if (!(brg_before & AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC)) {
-		writel(f2s_before & ~AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_EN,
-		       sys + AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_OFF);
-		writel(readl(rst + AGILEX5_RSTMGR_HDSKEN_OFF) |
-			       AGILEX5_RSTMGR_HDSK_FPGAHS | AGILEX5_RSTMGR_HDSK_F2S_FLUSH,
-		       rst + AGILEX5_RSTMGR_HDSKEN_OFF);
-		writel(readl(rst + AGILEX5_RSTMGR_HDSKACK_OFF) | AGILEX5_RSTMGR_HDSK_FPGAHS,
-		       rst + AGILEX5_RSTMGR_HDSKACK_OFF);
-		writel(readl(rst + AGILEX5_RSTMGR_HDSKREQ_OFF) | AGILEX5_RSTMGR_HDSK_FPGAHS,
-		       rst + AGILEX5_RSTMGR_HDSKREQ_OFF);
-		for (i = 0; i < 1000; i++) {
-			if (readl(rst + AGILEX5_RSTMGR_HDSKACK_OFF) & AGILEX5_RSTMGR_HDSK_FPGAHS)
-				break;
-			usleep_range(50, 100);
-		}
-		writel(readl(rst + AGILEX5_RSTMGR_HDSKACK_OFF) | AGILEX5_RSTMGR_HDSK_F2S_FLUSH,
-		       rst + AGILEX5_RSTMGR_HDSKACK_OFF);
-		writel(readl(rst + AGILEX5_RSTMGR_HDSKREQ_OFF) | AGILEX5_RSTMGR_HDSK_F2S_FLUSH,
-		       rst + AGILEX5_RSTMGR_HDSKREQ_OFF);
-		for (i = 0; i < 1000; i++) {
-			if (readl(rst + AGILEX5_RSTMGR_HDSKACK_OFF) & AGILEX5_RSTMGR_HDSK_F2S_FLUSH)
-				break;
-			usleep_range(50, 100);
-		}
-		writel(readl(rst + AGILEX5_RSTMGR_BRGMODRST_OFF) | AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC,
-		       rst + AGILEX5_RSTMGR_BRGMODRST_OFF);
-		(void)readl(rst + AGILEX5_RSTMGR_BRGMODRST_OFF);
+		arm_smccc_smc(INTEL_SIP_SMC_HPS_SET_BRIDGES,
+			      SOCFPGA_BRIDGE_HAS_MASK,
+			      SOCFPGA_BRIDGE_FPGA2SOC_MASK,
+			      0, 0, 0, 0, 0, &dis_res);
 		udelay(10);
 	}
 
@@ -257,36 +239,19 @@ static int ensure_agilex5_f2soc_ready(void)
 	mpfe_after = readl(sys + AGILEX5_SYSMGR_MPFE_CONFIG_OFF);
 	udelay(10);
 
-	/* 3. Deassert fpga2soc reset and complete release handshake. */
-	writel(readl(rst + AGILEX5_RSTMGR_BRGMODRST_OFF) & ~AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC,
-	       rst + AGILEX5_RSTMGR_BRGMODRST_OFF);
-	writel(readl(rst + AGILEX5_RSTMGR_HDSKACK_OFF) | AGILEX5_RSTMGR_HDSK_FPGAHS,
-	       rst + AGILEX5_RSTMGR_HDSKACK_OFF);
-	writel(readl(rst + AGILEX5_RSTMGR_HDSKREQ_OFF) & ~AGILEX5_RSTMGR_HDSK_FPGAHS,
-	       rst + AGILEX5_RSTMGR_HDSKREQ_OFF);
-	for (i = 0; i < 1000; i++) {
-		if (!(readl(rst + AGILEX5_RSTMGR_HDSKACK_OFF) & AGILEX5_RSTMGR_HDSK_FPGAHS))
-			break;
-		usleep_range(50, 100);
-	}
-	writel(readl(rst + AGILEX5_RSTMGR_HDSKACK_OFF) | AGILEX5_RSTMGR_HDSK_F2S_FLUSH,
-	       rst + AGILEX5_RSTMGR_HDSKACK_OFF);
-	writel(readl(rst + AGILEX5_RSTMGR_HDSKREQ_OFF) & ~AGILEX5_RSTMGR_HDSK_F2S_FLUSH,
-	       rst + AGILEX5_RSTMGR_HDSKREQ_OFF);
-	for (i = 0; i < 1000; i++) {
-		if (!(readl(rst + AGILEX5_RSTMGR_HDSKACK_OFF) & AGILEX5_RSTMGR_HDSK_F2S_FLUSH))
-			break;
-		usleep_range(50, 100);
-	}
-	writel(readl(sys + AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_OFF) | AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_EN,
-	       sys + AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_OFF);
+	/* 3. Re-enable ONLY fpga2soc cleanly in EL3. */
+	arm_smccc_smc(INTEL_SIP_SMC_HPS_SET_BRIDGES,
+		      SOCFPGA_BRIDGE_HAS_MASK | SOCFPGA_BRIDGE_ENABLE,
+		      SOCFPGA_BRIDGE_FPGA2SOC_MASK,
+		      0, 0, 0, 0, 0, &en_res);
+
 	brg_after = readl(rst + AGILEX5_RSTMGR_BRGMODRST_OFF);
+	f2s_after = readl(sys + AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_OFF);
 	mpfe_status = readl(sys + AGILEX5_SYSMGR_MPFE_STATUS_OFF);
 
-	pr_info("fes_de25_coherent: f2soc_ready mpfe_cfg=0x%08x->0x%08x mpfe_status=0x%08x brgmodrst=0x%08x->0x%08x f2s_ctrl=0x%08x->0x%08x fpga2soc_ctrl=0x%08x->0x%08x\n",
-		mpfe_before, mpfe_after, mpfe_status, brg_before, brg_after,
-		f2s_before, readl(sys + AGILEX5_SYSMGR_F2S_BRIDGE_CTRL_OFF),
-		fpga2soc_before, readl(sys + AGILEX5_SYSMGR_FPGA2SOC_CTRL_OFF));
+	pr_info("fes_de25_coherent: f2soc_ready smc=0x%lx/0x%lx mpfe_cfg=0x%08x->0x%08x mpfe_status=0x%08x brgmodrst=0x%08x->0x%08x f2s_ctrl=0x%08x->0x%08x\n",
+		dis_res.a0, en_res.a0, mpfe_before, mpfe_after, mpfe_status,
+		brg_before, brg_after, f2s_before, f2s_after);
 
 	if (!(mpfe_after & AGILEX5_SYSMGR_MPFE_CONFIG_F2SOC_INTFCSEL) ||
 	    (brg_after & AGILEX5_RSTMGR_BRGMODRST_FPGA2SOC))
