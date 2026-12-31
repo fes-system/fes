@@ -52,6 +52,26 @@ class AppCoreBenchTests(unittest.TestCase):
         self.assertIn(".ROM_LOAD_UNIT_MASK(8'h00)", rtl)
         self.assertIn(".REMOVABLE_UNIT_MASK(8'h00)", rtl)
 
+    def test_row719_footer_rgb24_roundtrip(self) -> None:
+        # Matches bench_presenter_run() BGRX8888 (0xFFRRGGBB) -> RGB24 -> decode.
+        expected = [0x41424348, 2, 1024, 1024, 1, 77, 270, 510, 610, 990, 42]
+        rgb = bytearray(1280 * 720 * 3)
+        row = 719 * 1280 * 3
+        for k, w in enumerate(expected):
+            px0 = 0xFF000000 | (((w >> 24) & 0xFF) << 16) | (((w >> 16) & 0xFF) << 8)
+            px1 = 0xFF000000 | (((w >> 8) & 0xFF) << 16) | (w & 0xFF)
+            for idx, px in ((k * 2, px0), (k * 2 + 1, px1)):
+                base = row + idx * 3
+                rgb[base] = (px >> 16) & 0xFF      # R
+                rgb[base + 1] = (px >> 8) & 0xFF   # G
+                rgb[base + 2] = px & 0xFF          # B
+        decoded = []
+        for k in range(11):
+            p0 = row + (k * 2) * 3
+            p1 = row + (k * 2 + 1) * 3
+            decoded.append((rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 2])
+        self.assertEqual(decoded, expected)
+
     @unittest.skipUnless(_has_aarch64_cc(), "aarch64-linux-gnu-gcc not installed")
     def test_bench_elf_compiles_and_validates_in_python_and_go(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fes-bench-elf-") as td:

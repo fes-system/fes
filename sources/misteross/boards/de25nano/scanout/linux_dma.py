@@ -184,7 +184,6 @@ foreach {name target} {hps2fpga agilex_hps.hps2fpga hps2fpga_clk agilex_hps.hps2
 }
 '''
             changes[HPS_IP]['f2s_SMMU'] = {'before': 'false', 'after': 'true'}
-            changes[HPS_IP]['f2s_address_width'] = {'before': '40', 'after': '32'}
             changes[HPS_IP]['H2F_Width'] = {'before': '128', 'after': '0'}
         else:
             script += '''load_component agilex_hps

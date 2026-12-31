@@ -1681,7 +1681,7 @@ class Runner:
                 for k in range(11):
                     p0 = row + (k * 2) * 3
                     p1 = row + (k * 2 + 1) * 3
-                    w32 = (rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 1]
+                    w32 = (rgb[p0] << 24) | (rgb[p0 + 1] << 16) | (rgb[p1] << 8) | rgb[p1 + 2]
                     words.append(w32)
                 if words[0] != 0x41424348:
                     return None
