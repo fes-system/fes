@@ -187,7 +187,7 @@ struct Lpddr {
 };
 
 struct Window {
-    static constexpr unsigned grant = 0x30000000, base = grant + 0xa00000, slot = 0x200000;
+    static constexpr unsigned grant = 0x31123000, base = grant + 0xa00000, slot = 0x200000;
     Bytes memory = Bytes(3*slot, 0xe7);
     unsigned offset = 0, left = 0, frames = 0;
     std::deque<unsigned> replies;

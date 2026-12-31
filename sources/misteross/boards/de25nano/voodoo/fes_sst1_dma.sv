@@ -52,6 +52,11 @@ module fes_sst1_dma (
             write_left <= (write_left == 0 ? capture_burstcount : write_left) - 1'b1;
     end
 
+    // The control block only grants whole 4 KiB pages. Like capture,
+    // consume just the 20 page bits of its synchronized base. The low
+    // bits of the bus address belong entirely to the local block index.
+    wire [19:0] page = grant_base[31:12] + {6'd1,block_index[16:3]};
+    wire unused_base = ^grant_base[11:0];
     wire live = grant_valid && enable;
     wire accept = win_read && !win_waitrequest;
     wire returning = win_readdatavalid && (state == RECEIVE || accept);
@@ -75,7 +80,7 @@ module fes_sst1_dma (
             SEEK: begin
                 if (!live) state <= IDLE;
                 else if (!capture_write && write_left == 0) begin
-                    address <= grant_base + {6'b000001,block_index,9'd0};
+                    address <= {page,block_index[2:0],9'd0};
                     beats <= remaining >= 64 ? 6'd32 : remaining[6:1] + {5'd0,remaining[0]};
                     put <= 0;
                     get <= 0;
