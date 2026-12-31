@@ -4650,8 +4650,12 @@ matching, and plain/ZIP upload validation & unpacking (`bios.go`, including
 `MisterBootROMParts`), shared by both DE25 Linux
 `internal/hostapi/content_page*.go` and DE25 FesOS
 `platform/embedded/fesos/contentpage/` under ADR 0019. OS-specific adapters
-retain only storage/library operations, BIOS/share handlers on Linux, and
-on-kit maintenance callbacks and `network.HTTPServer` binding on FesOS).
+retain only storage/library operations, share handlers on Linux, and on-kit
+maintenance callbacks, `network.HTTPServer` binding, and FESDATA3 `ext4` BIOS
+storage (`bios.go`, wired to `GET /api/state` `bios`, `PUT /api/bios`,
+`GET /api/v1/library/hardware` `bios_sizes`, and `GET /api/v1/kit/local-cores`
+`firmware_size` via `romfiles.FindFS`/`FromZIP`, `systems.SortBIOSFolderFS`,
+and `corepackage.ReadArchiveDescriptor`) on FesOS).
 On Linux, `-content-listen` is refused outside kit mode; if the port cannot be
 bound the host runs on without the page. The page is for a game console on a
 home network, so its protection is proportionate: a six-digit PIN from

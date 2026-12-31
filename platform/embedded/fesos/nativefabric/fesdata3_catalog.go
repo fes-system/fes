@@ -17,6 +17,7 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	dc "github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/systems"
 )
 
 const (
@@ -504,6 +505,9 @@ func scanFESData3UserGamesInternal(
 					break
 				}
 				if de.IsDir() {
+					if systems.IsBIOSFolderName(de.Name()) {
+						continue
+					}
 					if scan.system == "dreamcast" && n == 0 && validateContentFilename(de.Name()) {
 						dirs = append(dirs, dir+"/"+de.Name())
 					}
