@@ -508,8 +508,7 @@ func (e *Engine) startKeyboardDrainLocked(gen uint64) {
 	e.kbDrainCancel = cancel
 	e.kbDrainRunning = true
 	go func() {
-		defer func() {
-			e.mu.Lock()
+		clearLocked := func() {
 			if e.generation == gen {
 				e.kbDrainRunning = false
 				if e.kbDrainCancel != nil {
@@ -517,27 +516,32 @@ func (e *Engine) startKeyboardDrainLocked(gen uint64) {
 					e.kbDrainCancel = nil
 				}
 			}
-			e.mu.Unlock()
-		}()
+		}
 		timer := time.NewTimer(5 * time.Millisecond)
 		defer timer.Stop()
 		for {
 			select {
 			case <-drainCtx.Done():
+				e.mu.Lock()
+				clearLocked()
+				e.mu.Unlock()
 				return
 			case <-timer.C:
 			}
 			e.mu.Lock()
 			if e.generation != gen || e.state != "running_development" || e.shell == nil || !e.keyboard.Pending() {
+				clearLocked()
 				e.mu.Unlock()
 				return
 			}
 			_, err := e.serviceKeyboardLocked(drainCtx)
 			pending := e.keyboard.Pending()
-			e.mu.Unlock()
 			if err != nil || !pending {
+				clearLocked()
+				e.mu.Unlock()
 				return
 			}
+			e.mu.Unlock()
 			timer.Reset(5 * time.Millisecond)
 		}
 	}()
