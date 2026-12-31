@@ -784,6 +784,7 @@ func DE25CoreV2Interfaces() []DE25StandardInterface {
 		{ID: g.FesCoreInterfaceAudioHostPcmID, Major: 1, Minor: 0},
 		{ID: g.FesCoreInterfaceAudioPcmS16Stereo48kID, Major: 1, Minor: 0},
 		{ID: DE25NativeCaptureID, Major: 1, Minor: 0},
+		{ID: DE25CoherentArenaInterfaceID, Major: 1, Minor: 0},
 		{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0},
 		{ID: DE25ScanoutInterfaceID, Major: 1, Minor: 3},
 		{ID: displayPlane, Major: 1, Minor: 0},

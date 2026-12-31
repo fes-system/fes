@@ -1579,6 +1579,7 @@ Capabilities NativeHardware::capabilities() const
    fes_core.interfaces = {
     {generated::FesCoreInterfaceAudioHostPcmID, 1, 0},
     {generated::FesCoreInterfaceAudioPcmS16Stereo48kID, 1, 0},
+    {"fes.fabric.de25-coherent-arena", 1, 0},
     {"fes.fabric.de25-scanout", 1, 3},
     {"fes.fabric.video.display-plane", 1, 0},
     {generated::FesCoreInterfaceInputGamepadID, 1, 0},

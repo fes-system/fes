@@ -879,4 +879,14 @@ func TestDE25Format6CPUOverridesAdmission(t *testing.T) {
 	if err := CheckDE25CoreV2Contract(cohWithIface); err != nil {
 		t.Fatalf("CheckDE25CoreV2Contract(coherent with interface): %v", err)
 	}
+	foundCohCap := false
+	for _, iface := range DE25CoreV2Interfaces() {
+		if iface.ID == DE25CoherentArenaInterfaceID && iface.Major == 1 && iface.Minor == 0 {
+			foundCohCap = true
+			break
+		}
+	}
+	if !foundCohCap {
+		t.Fatalf("DE25CoreV2Interfaces missing %s 1.0", DE25CoherentArenaInterfaceID)
+	}
 }
