@@ -481,7 +481,10 @@ entry. The [decoder](ia32/fes_ia32_decode.sv) implements the integer,
 string and x87 subset used by the measured loops. IMUL registers both
 operands and writes the low half of the signed product plus CF and OF
 on the following cycle. The [integer divider](ia32/fes_ia32_divide.sv)
-skips zero high bytes of the quotient and resolves two bits per clock.
+skips leading zero groups and resolves three quotient bits per clock.
+It needs at most eleven radix-eight steps. A double-width dividend
+that would overflow an unsigned result faults before the first step.
+The signed range check follows the last step.
 Comparisons update the x87 condition bits from the registered operands.
 In 53-bit round-to-nearest mode a [short pipeline](ia32/fes_ia32_real53.sv)
 handles pairs of normal operands with at most 53 significant bits and
@@ -532,10 +535,13 @@ and dirty write-backs still use exactly two 128-bit beats.
 The CPU uses a free read port cycle to look up the next simple operand.
 An in-range load within one line can consume a hit at issue. Aligned
 32-bit MOV stores and register or immediate pushes can update a hit at
-issue after checking that the destination is writable. The stack probe
+issue after checking that the destination is writable. The probe
+checks the address early. The store takes its value from the register
+file at issue, including the preceding instruction's result, or from
+the immediate operand. The stack probe
 predicts implicit increments and decrements, then compares the actual
 stack pointer on issue. A write forwards the merged data to the next
-access to that line. A conflicting tag in the same set, a stale operand,
+access to that line. A conflicting tag in the same set, a stale address,
 an indexed address, a split access, the timer, the BAR or a cache miss
 sends the operation through the normal checked path.
 Speculative reads cannot start a refill, dirty a line or

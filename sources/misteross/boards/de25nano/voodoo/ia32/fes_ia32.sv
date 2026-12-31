@@ -49,7 +49,9 @@ module fes_ia32 (
     decoded_t u, entry_op, preview;
     wire preview_valid, preview_hit;
     logic consume, quick_write;
-    wire [31:0] preview_word = preview.immediate ? preview.literal : gpr[preview.rs];
+    // Read the architectural store value on issue, after any preceding
+    // register update. The earlier probe selects only the destination.
+    wire [31:0] issue_word = u.immediate ? u.literal : gpr[u.rs];
     logic [31:0] proposed;
     assign condition = branch(u.cc,flags[5],flags[4],flags[3],flags[1],flags[0]);
     assign running = state != OFF && state != SWEEP && state != LAUNCH && state != FAIL;
@@ -93,7 +95,7 @@ module fes_ia32 (
     fes_ia32_cache cache (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index(sweep_index[11:0]),
         .start(cache_start),.write(cache_write),.width(size),.cancel,
-        .preview(proposed[24:0]),.consume,.preview_hit,.quick_write,.preview_word,
+        .preview(proposed[24:0]),.consume,.preview_hit,.quick_write,.issue_word,
         .address(address[24:0]),.wdata,.done(cache_done),.missed(memory_miss),
         .rdata,.line,.request,.store,.block,.payload,.ack,.reply
     );
@@ -223,10 +225,10 @@ module fes_ia32 (
     wire [5:0] end_offset = {1'b0,probed[4:0]} + (6'd1 << u.width);
     wire operand_hit = previewed && preview_hit && !u.use_index && u.op != MOVS &&
                           stable_base && ~|probed[31:25] && probed[24:0] != clock_addr && end_offset <= 32;
-    // A simple aligned dword store can use the same probe when its
-    // source was also stable. Never write code, timer memory or a BAR.
+    // Aligned dwords can commit directly to a checked line.
+    // Code, the timer and the BAR still use the checked slow path.
     wire immediate_write = operand_hit && (u.op == MOV || push_reg) && u.width == DWORD &&
-                           probed[1:0] == 0 && (u.immediate || !changed[u.rs]) &&
+                           probed[1:0] == 0 &&
                            (probed[24:0] >= text_hi || probed + 4 <= {7'd0,text_lo});
     always_ff @(posedge clk) begin
         probed <= proposed;
@@ -526,14 +528,12 @@ module fes_ia32 (
         end
     end
     // synthesis translate_off
-    logic [31:0] probed_word;
-    always_ff @(posedge clk) probed_word <= preview_word;
     always_ff @(posedge clk) if (!reset) begin
         if (quick_write) begin
             assert (state == ISSUE && valid && address == probed && !read_operand &&
                     !posted && ~|address[31:25] && address[24:0] != clock_addr &&
                     !(address[24:0] < text_hi && address + 4 > {7'b0,text_lo}) &&
-                    address[1:0] == 0 && !cache_start && result == probed_word);
+                    address[1:0] == 0 && !cache_start && result == issue_word);
         end
         if (consume) assert (state == ISSUE && valid && address == probed &&
                             probed[31:25] == 0 && probed[24:0] != clock_addr &&

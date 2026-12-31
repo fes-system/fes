@@ -8,7 +8,7 @@ module fes_ia32_cache (
     input logic start, write, cancel,
     input logic [24:0] preview,
     input logic consume, quick_write,
-    input logic [31:0] preview_word,
+    input logic [31:0] issue_word,
     output logic preview_hit,
     input fes_ia32_pkg::width_t width,
     input logic [24:0] address,
@@ -90,9 +90,13 @@ module fes_ia32_cache (
     // LOOK already holds the addressed line. Merge byte strobes into
     // that copy so each way needs one full-width RAM write enable.
     // Separate byte memories waste half a block at this set depth.
+    // A quick store is an aligned word at the current issue stage.
+    // Its data may have changed since the tag and byte enables were
+    // read. Use the live value in IDLE and the retained one in LOOK.
+    wire [63:0] bytes = state == IDLE ? {2{issue_word}} : rotated;
     wire [255:0] merged;
     for (genvar n=0; n<32; n++) begin : g_byte
-        assign merged[8*n +: 8] = mask[n] ? rotated[8*(n%8) +: 8] : line[8*n +: 8];
+        assign merged[8*n +: 8] = mask[n] ? bytes[8*(n%8) +: 8] : line[8*n +: 8];
     end
     wire [255:0] write_line = fill ? reply : merged;
     for (genvar way=0; way<2; way++) begin : g_way
@@ -125,7 +129,6 @@ module fes_ia32_cache (
         if (peek) begin
             current <= preview[24:5];
             offset <= preview[4:0];
-            unaligned <= {2{preview_word}};
             strobe <= {8'd0,32'd15 << {preview[4:2],2'd0}};
             second <= 0;
         end

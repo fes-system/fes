@@ -197,8 +197,9 @@ static void divisions() {
         output.emplace_back(4, neg_n != neg_d ? -q : q);
         output.emplace_back(8, neg_n ? -r : r);
     };
-    for (Word q : {0u, 1u, 0xffu, 0x100u, 0xffffu, 0x10000u, 0xffffffu,
-                   0x1000000u, 0x7fffffffu, 0x80000000u, 0xffffffffu}) {
+    for (Word q : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 0x1ffu, 0x200u, 0x7fffu,
+                   0x8000u, 0x1fffffu, 0x200000u, 0x7ffffffu, 0x8000000u,
+                   0x7fffffffu, 0x80000000u, 0xffffffffu}) {
         for (Word d : {1u, 3u, 257u, 0x70001234u, 0x80000000u, 0xffffffffu}) {
             check_pair(q, d, d - 1, false, false, false);
             for (int signs = 0; signs < 4; ++signs) {
@@ -323,6 +324,20 @@ static void four_banks() {
 }
 
 static void early_lookup() {
+    // The address is available early. INC supplies fresh data for the
+    // store, followed immediately by a read from the same word.
+    test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,4,0,0,0,
+          0x40, 0x89,0x43,12, 0x8b,0x53,12, 0x49,0x75,0xf6,
+          0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,68}}, 0x202, false, 0, 0, 5);
+    // Warm both adjacent words. Reject a changed index on a load and
+    // on a store, even with both addresses in the same line. A scaled
+    // index addresses the other word and must use the regular port.
+    test({0xbb,0,0,8,0, 0xb9,8,0,0,0, 0xbe,0,0,0,0,
+          0xc7,0x43,4,0xa1,0,0,0, 0xc7,0x43,8,0xb2,0,0,0,
+          0x83,0xc6,8, 0x8b,0x14,0x33, 0x83,0xee,4, 0x89,0x0c,0x33,
+          0x8b,0x3c,0x73, 0x8b,0x04,0x33, 0x31,0xf6, 0x49,0x75,0xdb,
+          0x89,0x15,4,0,0,0xd0, 0x89,0x3d,8,0,0,0xd0,
+          0xa3,12,0,0,0xd0, 0x0f,0x0b}, 2, {{4,0xb2},{8,0xb2},{12,1}});
     // All seven instructions fit in the decode cache. After warm-up,
     // a same-line read after a store must forward the updated word.
     test({0xbb,0,0,8,0, 0xb9,64,0,0,0, 0xb8,4,3,2,1,   // ebx, ecx, eax
@@ -437,7 +452,7 @@ int main(int argc, char** argv) {
     // The second pass hits in the decode cache. Abort at issue, in the
     // recurrence and on its last and result cycles. Restart with ECX=7.
     constexpr Word dividend = 0xfffffff1u;
-    for (unsigned delay : {1u, 4u, 19u, 20u}) {
+    for (unsigned delay : {1u, 3u, 13u, 14u}) {
         test({0xbb,2,0,0,0, 0xb8,0xf1,0xff,0xff,0xff, 0x31,0xd2, 0xf7,0xf1,
               0x4b,0x75,0xf4, 0xa3,4,0,0,0xd0, 0x89,0x15,8,0,0,0xd0, 0x0f,0x0b},
              2, {{4,dividend/7}, {8,dividend%7}}, 0x202, false, 0, delay);

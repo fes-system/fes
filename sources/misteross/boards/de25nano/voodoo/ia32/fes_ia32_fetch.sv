@@ -85,12 +85,16 @@ module fes_ia32_fetch (
     wire [3:0] same, vacant;
     wire paired = same[0] && same[1] && bank[0].format == 3 && bank[1].format == 3;
     wire [3:0] select;
-    assign select[0] = paired || (same[0] && bank[0].format != 3);
+    // Route the low half as soon as its own tag matches. Only the
+    // validity check needs bank one's tag. An orphan cannot issue,
+    // predict the next lookup or validate a speculative data access.
+    assign select[0] = same[0];
     assign select[1] = same[1] && bank[1].format != 3;
     assign select[3:2] = same[3:2];
     assign selected = (bank[0] & {80{select[0]}}) | (bank[1] & {80{select[1]}}) |
                       (bank[2] & {80{select[2]}}) | (bank[3] & {80{select[3]}});
-    wire hit = ~|probing[31:25] && |select;
+    wire hit = ~|probing[31:25] &&
+               (|select[3:1] || (same[0] && bank[0].format != 3) || paired);
     wire available = !valid || accept;
     logic predicted, taken;
     wire redirect = jump ^ (accept && predicted);
@@ -183,6 +187,9 @@ module fes_ia32_fetch (
         assert ($onehot0(select));
         if (!$onehot0(same)) assert (paired && same == 4'b0011);
         if (hit && selected.format == 3) assert (paired);
+        if (!paired && ((same[0] && bank[0].format == 3) ||
+                        (same[1] && bank[1].format == 3)))
+            assert (!hit && !preview_valid && !lookup);
         if (same[2]) assert (bank[2].format != 3);
         if (same[3]) assert (bank[3].format != 3);
     end
