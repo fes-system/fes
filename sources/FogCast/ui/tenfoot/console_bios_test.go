@@ -101,7 +101,7 @@ func TestConsoleBIOSFromFirmwareMenuAndSettings(t *testing.T) {
 			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			app.kitHost = true
 			app.SetCoreRecords([]corecatalog.CoreRecord{{Core: corecatalog.CoreV2{
-				CoreID: id, System: string(system), Label: spec.Name, ReleaseScope: corecatalog.ReleaseV2,
+				CoreID: id, System: string(system), Label: spec.Name, CoreClass: corecatalog.ClassConsole, ReleaseScope: corecatalog.ReleaseV2,
 				FamilyID: string(system), Presentation: &corecatalog.PresentationV2{FamilyLabel: spec.Name},
 			}}})
 			startHomeLoungeApp(t, app, t.TempDir(), &fakeLocalCores{cores: []localcores.Core{
@@ -109,11 +109,19 @@ func TestConsoleBIOSFromFirmwareMenuAndSettings(t *testing.T) {
 			}})
 			press := func(cmd Command) { app.HandleCommand(cmd, time.Now()) }
 			openKitHomeSystems(t, app)
+			// A kit with only consoles opens Systems on an empty Computers
+			// shelf. The highlighted category must take Down immediately.
+			waitFor(t, app, "empty Computers", func(s Snapshot) bool {
+				return roomTextHas(s, "No machines of this kind") && roomTextHas(s, "Consoles")
+			})
+			press(CmdDown)
+			waitFor(t, app, "Consoles", func(s Snapshot) bool { return roomTextHas(s, spec.Name) })
+			press(CmdRight)
 			focusSystemsTile(t, app, spec.Name, func(Snapshot) bool { return true })
 			press(CmdSelect)
 			waitFor(t, app, "console", func(s Snapshot) bool { return s.Room.ID == coreRoomID && roomTextHas(s, "Y Menu") })
 			press(CmdSearch)
-			menu := waitFor(t, app, "Y Menu", func(s Snapshot) bool { return roomTextHas(s, "Firmware") })
+			menu := waitFor(t, app, "Y Menu", func(s Snapshot) bool { return roomTextHas(s, "Firmware / BIOS") })
 			if roomTextHas(menu, "Search games") {
 				press(CmdDown)
 			}
@@ -161,6 +169,35 @@ func TestConsoleBIOSFromFirmwareMenuAndSettings(t *testing.T) {
 			saveSettingsShot(t, app.Snapshot(), "console-"+string(system)+"-ready")
 		})
 	}
+}
+
+func TestFirmwareTileReportsConsoleBIOSState(t *testing.T) {
+	a := NewApp(nil, 1280, 720)
+	a.kitHost = true
+	a.settingsFirmware.Known = true
+	a.localInstalled = map[string]string{"mister.psx": "one", "mister.neogeo": "two"}
+	files := []hostclient.BIOSFile{
+		{CoreID: "mister.psx", System: "psx", Auto: true},
+		{CoreID: "mister.neogeo", System: "neogeo", Auto: true},
+	}
+	a.biosFiles = biosFilesState{Known: true, List: hostclient.BIOSFiles{Files: files}}
+	tile := func(want string, alert bool) {
+		t.Helper()
+		for _, row := range a.settingsSectionListRowsLocked() {
+			if row.ID == settingsSectionRowPrefix+settingsSectionFirmware {
+				if row.Badge != want || row.Alert != alert {
+					t.Errorf("Firmware %q gives %q, alert %t, want %q, %t", row.Value, row.Badge, row.Alert, want, alert)
+				}
+				return
+			}
+		}
+		t.Fatal("no Firmware tile")
+	}
+	tile("Add BIOS", true)
+	files[0].Files = []string{"my-bios.bin"}
+	tile("Add BIOS", true)
+	files[1].Files = []string{"sp-s2.sp1"}
+	tile("Ready", false)
 }
 
 func TestSystemBIOSBeforeCatalogAndDuringLookup(t *testing.T) {

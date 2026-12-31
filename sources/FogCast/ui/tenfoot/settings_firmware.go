@@ -229,21 +229,31 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 	return "Built in"
 }
 
-// settingsFirmwareSummaryLocked names the families that need the user's
-// files, for the section list.
-func (a *App) settingsFirmwareSummaryLocked() string {
+// The tile, description and alert all use the same inventory. Ready BIOS
+// files can be the player's own, and more than one system can need one.
+func (a *App) settingsFirmwareSummaryLocked() (summary, badge string, alert bool) {
 	if !a.settingsFirmware.Known || a.settingsFirmware.Err {
-		return a.settingsFirmwareValueLocked(nil)
+		state := a.settingsFirmwareValueLocked(nil)
+		return state, state, false
 	}
 	families := a.settingsFirmwareFamiliesLocked()
 	bioses := a.settingsSystemBIOSesLocked()
 	if len(families) == 0 && len(bioses) == 0 {
-		return "No systems need firmware files"
+		return "No systems need firmware files", "None", false
 	}
 	var needs []string
+	badge = "Add files"
 	for _, spec := range bioses {
-		if a.kitHost && a.biosFiles.Known && !a.biosFiles.Err && !missingBIOSFiles(a.systemBIOSFilesLocked(spec)) {
-			continue
+		if a.kitHost {
+			switch {
+			case !a.biosFiles.Known || a.biosFiles.Err:
+				return a.systemBIOSValueLocked(spec), "BIOS", false
+			case !missingBIOSFiles(a.systemBIOSFilesLocked(spec)):
+				continue
+			case a.biosFiles.List.Reading:
+				return a.systemBIOSValueLocked(spec), "BIOS", false
+			}
+			badge = "Add BIOS"
 		}
 		needs = append(needs, spec.Name)
 	}
@@ -258,11 +268,11 @@ func (a *App) settingsFirmwareSummaryLocked() string {
 	}
 	switch {
 	case len(needs) == 0 && partial == 0:
-		return "Ready"
+		return "Ready", "Ready", false
 	case len(needs) == 1 && partial == 0:
-		return needs[0] + " needs your files"
+		return needs[0] + " needs your files", badge, true
 	}
-	return "Some models need your files"
+	return "Some models need your files", badge, true
 }
 
 // openSettingsFirmwareCardLocked shows a family's firmware card over

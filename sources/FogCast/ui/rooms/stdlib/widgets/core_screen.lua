@@ -923,7 +923,7 @@ local function menu_items()
       end)
     end
   end}
-  out[#out + 1] = {id = "firmware", label = "Firmware", enabled = known, fn = function() menu = nil firmware_info(false) end}
+  out[#out + 1] = {id = "firmware", label = "Firmware / BIOS", enabled = known, fn = function() menu = nil firmware_info(false) end}
   local kit_core = lst.kit_cores and lst.kit_cores[selected_core]
   if kit_core and kit_core.needs == "firmware" then
     -- Another entry with a ROM of the player's own.

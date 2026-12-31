@@ -7659,7 +7659,9 @@ Settings › Firmware lists, after the catalog families, each system in
 `protocol.SystemBIOSes` whose core is installed (`system-bios-<system>`), with
 the files the host reads from its games folder's `BIOS` folder and the games
 page's address. On the Linux kit, this row and the console's **Y Menu ›
-Firmware** open the same card. **Add a file** starts focused when a
+Firmware / BIOS** open the same card. The Firmware tile shows **Add BIOS**
+when one or more systems need files, and **Ready** once all have them.
+**Add a file** starts focused when a
 required file is missing. For example, choose a 512 KiB PlayStation BIOS
 or a single `neogeo.zip` holding the three Neo Geo ROMs. The card refreshes
 after the import. On an exact system BIOS refusal from the host, **Y Add
