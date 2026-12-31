@@ -31,6 +31,7 @@ MODULES = (
     'platform',
     'platform/de25runtime',
     'platform/embedded/fesos',
+    'platform/linux/de25',
     'scripts/powerboat/de25_menu_back',
     'scripts/powerboat/de25_menu_status',
     'sources/FogCast',
