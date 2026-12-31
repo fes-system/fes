@@ -1701,7 +1701,9 @@ class Runner:
 
             deadline = time.time() + 15.0
             metrics = None
+            last_status = 0
             last_hdrs = {}
+            last_body = b""
             while time.time() < deadline:
                 st_bf, hdrs_bf, raw_bf = self.http_req(
                     base_url,
@@ -1710,7 +1712,9 @@ class Runner:
                     "/v1/display/frame?source=display&format=raw",
                     timeout=10.0,
                 )
+                last_status = st_bf
                 last_hdrs = hdrs_bf
+                last_body = raw_bf[:200]
                 if st_bf == 200:
                     bw = int(hdrs_bf.get("x-fes-frame-width", "0"))
                     bh = int(hdrs_bf.get("x-fes-frame-height", "0"))
@@ -1735,7 +1739,10 @@ class Runner:
             assert st_bs == 200 and json.loads(raw_bs).get("state") == "idle", f"appcore-bench stop failed: {st_bs} {raw_bs[:300]!r}"
             self.renew_lease(base_url, tok, lease_tok)
 
-            assert metrics is not None, f"appcore-bench footer never observed (last_hdrs={last_hdrs})"
+            assert metrics is not None, (
+                f"appcore-bench footer never observed "
+                f"(last_status={last_status} last_hdrs={last_hdrs} last_body={last_body!r})"
+            )
             assert metrics["status"] == 2, f"appcore-bench status={metrics['status']} metrics={metrics}"
             assert metrics["rounds_done"] == 1024 and metrics["coh_xor_ok"] == 1024, f"appcore-bench rounds/xor mismatch: {metrics}"
             assert metrics["jit_ok"] == 1, f"appcore-bench jit check failed: {metrics}"

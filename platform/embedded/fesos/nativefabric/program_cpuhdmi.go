@@ -298,6 +298,70 @@ func hasDE25CaptureInterface(desc corepackage.Descriptor) bool {
 	return false
 }
 
+func (p *programService) preparePresenterTopology(topo *smp.TopologyConfig) *de25PresenterAdapter {
+	topo.Perf1ScanoutPresenter = true
+	if p.loader == nil || p.loader.boot == nil ||
+		p.loader.boot.readerMemoryRegion == nil ||
+		uint64(len(p.loader.boot.readerMemoryRegion.Bytes)) < uint64(cg.FesDe25ScanoutAllocationBytes) ||
+		p.loader.boot.menuMemory.ArenaBytes < uint64(cg.FesDe25ScanoutAllocationBytes) ||
+		p.loader.boot.menuMemory.BusBase == 0 || p.computer == nil ||
+		(p.computer.port != nil && p.computer.port.want.ResetMask&scanoutDataBridgeResetBit != 0) {
+		return nil
+	}
+	scanBytes := p.loader.boot.readerMemoryRegion.Bytes[:cg.FesDe25ScanoutAllocationBytes]
+	topo.PresenterScanoutSlots[0] = uintptr(unsafe.Pointer(&scanBytes[0]))
+	topo.PresenterScanoutSlots[1] = uintptr(unsafe.Pointer(&scanBytes[cpuhdmi.ScanoutSlotBytes]))
+	if p.window != nil {
+		if capSlice, capErr := p.window.GrantSlice(cpuhdmi.CaptureWindowOffset, cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes); capErr == nil {
+			for i := 0; i < cpuhdmi.CaptureSlotCount; i++ {
+				topo.PresenterCaptureSlots[i] = uintptr(unsafe.Pointer(&capSlice[i*cpuhdmi.CaptureSlotBytes]))
+			}
+		}
+	}
+	cpu, ok := p.loader.boot.cpu.(CPUTransport)
+	if !ok {
+		return nil
+	}
+	view := sViewFromService(p)
+	if view.Identity.BuildID == "" {
+		return nil
+	}
+	buildID, err := BuildWords(view.Identity.BuildID)
+	if err != nil {
+		return nil
+	}
+	scanBase := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25ScanoutPeripheralOffset)
+	nowFn, yieldFn, timeout, maxPolls := p.scanoutLimits()
+	var orderFn func()
+	if p.loader.boot.readerMemoryRegion.OrderFrameStores != nil {
+		rawOrder := p.loader.boot.readerMemoryRegion.OrderFrameStores
+		orderFn = func() { _ = rawOrder() }
+	}
+	cand := &de25PresenterAdapter{
+		comp:   p.computer.SessionDisplay(),
+		order:  orderFn,
+		limits: p.limits,
+		scanCfg: scanout.SessionScanoutConfig{
+			IO:          scanoutCPUIO{cpu: cpu, base: scanBase},
+			BuildID:     buildID,
+			GrantBase:   uint64(p.loader.boot.menuMemory.BusBase),
+			GrantSpan:   cg.FesDe25ScanoutAllocationBytes,
+			Generation:  view.Generation,
+			OrderStores: orderFn,
+			Now:         nowFn,
+			Yield:       yieldFn,
+			Timeout:     timeout,
+			MaxPolls:    maxPolls,
+			Output:      &scanout.HDMIOutput,
+		},
+	}
+	if err := cand.Open(); err != nil {
+		return nil
+	}
+	topo.PresenterBackend = cand
+	return cand
+}
+
 // startCoreAppSlots leases the core's App Core slots when a DE25 core launches.
 // For legacy cores without [cpu] overrides or CPU-HDMI capture, perf1/perf0 stay
 // unleased so direct-scanout RGBA conversion keeps access to the Cortex-A76 pair.
@@ -337,56 +401,7 @@ func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiC
 	var adapter *de25PresenterAdapter
 	if desc.CPU != nil && desc.CPU.Slots != nil && desc.CPU.Slots.Perf1 != nil &&
 		desc.CPU.Slots.Perf1.ScanoutRole == corepackage.ScanoutRolePresenter {
-		topo.Perf1ScanoutPresenter = true
-		if p.window != nil && p.loader != nil && p.loader.boot != nil &&
-			p.loader.boot.readerMemoryRegion != nil &&
-			uint64(len(p.loader.boot.readerMemoryRegion.Bytes)) >= uint64(cg.FesDe25ScanoutAllocationBytes) &&
-			p.loader.boot.menuMemory.ArenaBytes >= uint64(cg.FesDe25ScanoutAllocationBytes) &&
-			p.loader.boot.menuMemory.BusBase != 0 && p.computer != nil {
-			scanBytes := p.loader.boot.readerMemoryRegion.Bytes[:cg.FesDe25ScanoutAllocationBytes]
-			topo.PresenterScanoutSlots[0] = uintptr(unsafe.Pointer(&scanBytes[0]))
-			topo.PresenterScanoutSlots[1] = uintptr(unsafe.Pointer(&scanBytes[cpuhdmi.ScanoutSlotBytes]))
-			if capSlice, capErr := p.window.GrantSlice(cpuhdmi.CaptureWindowOffset, cpuhdmi.CaptureSlotCount*cpuhdmi.CaptureSlotBytes); capErr == nil {
-				for i := 0; i < cpuhdmi.CaptureSlotCount; i++ {
-					topo.PresenterCaptureSlots[i] = uintptr(unsafe.Pointer(&capSlice[i*cpuhdmi.CaptureSlotBytes]))
-				}
-			}
-			if cpu, ok := p.loader.boot.cpu.(CPUTransport); ok {
-				if view := sViewFromService(p); view.Identity.BuildID != "" {
-					if buildID, err := BuildWords(view.Identity.BuildID); err == nil {
-						scanBase := p.loader.control.ArchitecturalLWBase + p.loader.control.BridgeBase + uint64(cg.FesDe25ScanoutPeripheralOffset)
-						nowFn, yieldFn, timeout, maxPolls := p.scanoutLimits()
-						var orderFn func()
-						if p.loader.boot.readerMemoryRegion.OrderFrameStores != nil {
-							rawOrder := p.loader.boot.readerMemoryRegion.OrderFrameStores
-							orderFn = func() { _ = rawOrder() }
-						}
-						cand := &de25PresenterAdapter{
-							comp:   p.computer.SessionDisplay(),
-							order:  orderFn,
-							limits: p.limits,
-							scanCfg: scanout.SessionScanoutConfig{
-								IO:          scanoutCPUIO{cpu: cpu, base: scanBase},
-								BuildID:     buildID,
-								GrantBase:   uint64(p.loader.boot.menuMemory.BusBase),
-								GrantSpan:   cg.FesDe25ScanoutAllocationBytes,
-								Generation:  view.Generation,
-								OrderStores: orderFn,
-								Now:         nowFn,
-								Yield:       yieldFn,
-								Timeout:     timeout,
-								MaxPolls:    maxPolls,
-								Output:      &scanout.HDMIOutput,
-							},
-						}
-						if err := cand.Open(); err == nil {
-							adapter = cand
-							topo.PresenterBackend = adapter
-						}
-					}
-				}
-			}
-		}
+		adapter = p.preparePresenterTopology(&topo)
 	}
 	if desc.CPU != nil && desc.CPU.FPGACoupling != nil {
 		topo.MMIOCore64K = desc.CPU.FPGACoupling.MMIOAperture == corepackage.MMIOApertureCore64K
