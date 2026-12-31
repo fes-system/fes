@@ -108,31 +108,32 @@ module fes_sst1_p8 (
         wire [11:0] q = position[n];
         always_ff @(posedge clk) if (step) begin
             coord[n][0] <= q < 8 ? 8'd0 : 8'(q[11:4] - {7'b0,!q[3]});
-            coord[n][1] <= q >= 4088 ? 8'd255 : 8'(q[11:4] + {7'b0,q[3]});
+            // At a texel centre the second tap has zero weight. Reuse
+            // the first coordinate, including on a line boundary.
+            coord[n][1] <= q >= 4088 ? 8'd255 : q[11:4] + {7'b0,q[3] && |q[2:0]};
             frac[n][0] <= q[3:0] ^ 4'd8;
             for (int j=1; j<5; j++) frac[n][j] <= frac[n][j-1];
         end
     end
 
-    // The aligned row pitch is eight beats. Adjacent rows use distinct
-    // sets, and adjacent columns either share a beat or use distinct sets.
-    // One fill updates every read port. A miss retries the same four taps.
-    (* ramstyle = "M20K, no_rw_check" *) logic [272:0] cache [512];
-    // Only the row-valid bits need reset. On first allocation replace
-    // the whole 16-bit row, ignoring its uninitialised contents.
+    // Bank by {y[0],x[0]}. Adjacent texels use different banks. A clamp
+    // or a zero weight can repeat a tap, so route its index to both
+    // palette ports and suppress the unused bank's miss. Each 32-byte
+    // fill writes the even and odd columns of just one row parity.
     logic [31:0] rows;
-    (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] present [32];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] present [32];
     logic [8:0] slot [4];
-    logic [4:0] lane [4];
     logic [16:0] tag [4];
     logic [3:0] missing;
+    logic [7:0] indices [4];
     logic waiting, refill;
     wire [1:0] first = missing[0] ? 0 : missing[1] ? 1 : missing[2] ? 2 : 3;
     assign miss = lookup[1] && (refill || |missing);
     assign request = miss && !waiting && !refill;
     assign address = tag[first];
-    wire [4:0] row = slot[first][8:4];
-    wire [15:0] previous = rows[row] ? present[row] : 16'b0;
+    wire [8:0] fill_slot = slot[first];
+    wire [4:0] row = fill_slot[8:4];
+    wire [31:0] previous = rows[row] ? present[row] : 32'b0;
     always_ff @(posedge clk) begin
         // Ignore the mixed-port read during a fill. Read the held
         // addresses again before using any of the four outputs.
@@ -145,12 +146,8 @@ module fes_sst1_p8 (
             waiting <= 0;
             rows[row] <= 1;
         end
-        // Reset and invalidation discard the entire row directory above.
-        // A coincident response can write RAM, but cannot publish a line.
-        if (waiting && response) begin
-            present[row] <= previous | (16'd1 << slot[first][3:0]);
-            cache[slot[first]] <= {address,data};
-        end
+        if (waiting && response)
+            present[row] <= previous | (32'd1 << {fill_slot[3:0],first[1]});
     end
     logic [255:0] defined_entries;
     always_ff @(posedge clk) begin
@@ -159,29 +156,47 @@ module fes_sst1_p8 (
     end
     logic [2:0][7:0] tap [4];
     for (genvar i=0; i<4; i++) begin : g_read
-        wire [7:0] x = coord[0][i%2];
-        wire [7:0] y = coord[1][i/2];
-        wire [8:0] set_index = {y[5:0],x[7:5]};
-        logic [272:0] line;
-        always_ff @(posedge clk) line <= cache[step ? set_index : slot[i]];
-        assign missing[i] = !rows[slot[i][8:4]] || !present[slot[i][8:4]][slot[i][3:0]] ||
-                            line[272:256] != tag[i];
+        wire [7:0] x = coord[0][coord[0][0][0] ^ i[0]];
+        wire [7:0] y = coord[1][coord[1][0][0] ^ i[1]];
+        wire [8:0] set_index = {y[6:1],x[7:5]};
+        logic used;
+        logic [3:0] lane;
+        (* ramstyle = "M20K, no_rw_check" *) logic [144:0] cache [512];
+        logic [144:0] line;
+        wire [127:0] half_line;
+        for (genvar j=0; j<16; j++) begin : g_bytes
+            assign half_line[8*j +: 8] = data[16*j+8*(i%2) +: 8];
+        end
+        always_ff @(posedge clk) begin
+            if (waiting && response && first[1] == i[1])
+                cache[fill_slot] <= {address,half_line};
+            line <= cache[step ? set_index : slot[i]];
+        end
+        assign missing[i] = used && (!rows[slot[i][8:4]] ||
+                            !present[slot[i][8:4]][{slot[i][3:0],i[1]}] ||
+                            line[144:128] != tag[i]);
+        logic [1:0] bank, source;
+        always_ff @(posedge clk) if (step) begin
+            used <= x[0] == i[0] && y[0] == i[1];
+            slot[i] <= set_index;
+            lane <= x[4:1];
+            tag[i] <= base + {6'b0,y,x[7:5]};
+            indices[i] <= line[8*lane +: 8];
+            bank <= {coord[1][i/2][0],coord[0][i%2][0]};
+            source <= bank;
+        end
         // One synchronous read port per neighbour. Palette writes occur
         // only between triangles, so read-during-write data is unused.
         (* ramstyle = "M20K, no_rw_check" *) logic [23:0] palette [256];
-        logic [7:0] index;
+        wire [7:0] index = indices[source];
         logic [23:0] entry;
         logic known;
         always_ff @(posedge clk) begin
             if (palette_write) palette[palette_index] <= palette_rgb;
-            if (step) entry <= palette[index];
-        end
-        always_ff @(posedge clk) if (step) begin
-            slot[i] <= set_index;
-            lane[i] <= x[4:0];
-            tag[i] <= base + {6'b0,y,x[7:5]};
-            index <= line[8*lane[i] +: 8];
-            known <= defined_entries[index];
+            if (step) begin
+                entry <= palette[index];
+                known <= defined_entries[index];
+            end
         end
         assign tap[i] = known ? entry : 0;
     end

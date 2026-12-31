@@ -95,7 +95,7 @@ module fes_sst1_raster (
     wire [15:0] beat = line + {10'd0,x[9:4]};
     // Test a lane before sampling the texture. A triangle visits each
     // pixel once, so a single tagged Z beat suffices for the current span.
-    logic z_cached, z_wait, z_pending, texture_read;
+    logic z_cached, z_fetched, z_wait, z_pending, texture_read;
     logic [15:0] z_tag, z_write_addr;
     logic [255:0] z_data, z_pixels, with_z, z_write_data;
     logic signed [49:0] z_value;
@@ -131,9 +131,12 @@ module fes_sst1_raster (
     // At a clipped end use the prepared span's physical row and left edge.
     // Empty spans and padding beyond the right edge never generate reads.
     wire more_x = {x[9:4],4'b0} + 10'd16 < end_x;
-    wire next_span = prepared && ready_x < ready_end && y + 1'b1 < end_y;
-    wire probe = state == SCAN && z_test && (z_miss || more_x || next_span);
-    wire [15:0] probe_addr = z_miss ? z_beat : more_x ? z_beat + 1'b1 :
+    wire next_span = prepared && ready_x < ready_end &&
+                     (state == WAIT_SPAN || (state == SCAN && y + 1'b1 < end_y));
+    // Prime the first lookup while loading the interpolators. This also
+    // covers short spans where the solver ran behind the previous row.
+    wire probe = z_test && (z_miss || (state == SCAN && more_x) || next_span);
+    wire [15:0] probe_addr = z_miss ? z_beat : state == SCAN && more_x ? z_beat + 1'b1 :
         ready_line - colour_base + z_base + {10'd0,ready_x[9:4]};
     logic lookup_valid, prefetched;
     logic [255:0] prefetch_data;
@@ -171,7 +174,7 @@ module fes_sst1_raster (
             previous_flags <= cleared[write_index[14:4]];
             update_hit <= dirty && word_addr == write_index[14:4];
         end
-        if (state == SCAN) begin
+        if (state == SCAN || state == WAIT_SPAN) begin
             lookup_tag <= probe_addr;
             probe_lane <= lookup_index[3:0];
             probe_flags <= cleared[lookup_index[14:4]];
@@ -309,6 +312,7 @@ module fes_sst1_raster (
             if (take_z) begin
                 prefetched <= 0;
                 z_cached <= 1;
+                z_fetched <= prefetched || returned;
                 z_tag <= lookup_tag;
                 z_data <= prefetched ? prefetch_data : returned ? mem_rdata :
                           fresh ? {16{clear_depth}} : line_data;
@@ -416,9 +420,12 @@ module fes_sst1_raster (
     // The projected sampler can delay retirement past subsequent Z
     // lookups. Queue the original line at each flush, including flushes
     // with no passing pixels, and pop in token order. The pipeline holds
-    // fewer than 32 tokens. Only a retiring masked depth write installs.
-    (* ramstyle = "MLAB, no_rw_check" *) logic [255:0] originals [32];
+    // fewer than 32 tokens. Save the source bit alongside the data so
+    // an external read can allocate on the same port as a masked write.
+    // Rejected pixels can still reuse that beat in the next triangle.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [256:0] originals [32];
     logic [4:0] put, get;
+    wire [256:0] saved = originals[get];
     wire save_line = scan && token.flush;
     wire finish_line = advance && retire && out_pixel.flush;
     always_ff @(posedge clk) begin
@@ -427,16 +434,17 @@ module fes_sst1_raster (
             get <= 0;
         end else begin
             if (save_line) begin
-                originals[put] <= z_data;
+                originals[put] <= {z_test && z_fetched,z_data};
                 put <= put + 1'b1;
             end
             if (finish_line) get <= get + 1'b1;
         end
-        install <= !reset && tracked && finish_line && depth_beat;
-        original <= originals[get];
+        install <= !reset && tracked && finish_line && (depth_beat || saved[256]);
+        original <= saved[255:0];
         updated <= with_z;
         install_addr <= out_z;
-        for (int i=0; i<16; i++) modified[i] <= with_z_enable[2*i];
+        // A read-only Z test may pass lanes without changing memory.
+        for (int i=0; i<16; i++) modified[i] <= aux && with_z_enable[2*i];
     end
     // synthesis translate_off
     always_ff @(posedge clk) if (!reset) begin

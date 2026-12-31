@@ -231,7 +231,8 @@ each subpixel-corrected triangle.
 The FBI interpolates signed 20.12 Z, saturates to 16 bits and implements
 all eight Z comparisons. RGB and depth writes have independent masks.
 Enable Z testing for triangle depth writes. The active span keeps one
-16-pixel beat. While testing it, the rasterizer probes the next covered
+16-pixel beat. The rasterizer starts the first depth lookup while loading
+the span's interpolators. While testing a beat it probes the next covered
 beat or the first beat of the next prepared nonempty row. A miss can
 issue alongside an outstanding texture read. The sampler has priority
 when both request an address in the same clock. One register
@@ -245,12 +246,14 @@ the next update and the lookup port on collisions. Partial depth clears
 and external writes
 disable both shortcuts until the next full depth clear.
 
-Each scan flush queues its original 16 depths. The matching retirement
-merges lanes that passed the depth and colour tests, preserving untouched
-lanes even when the projected sampler runs behind the scan. Empty flushes
-pop the queue too. All masked updates still go to LPDDR4. Tag conflicts
-fall back to the ordered memory path. The simulation checks redraws,
-partial masks, clear transitions and collisions exactly 2,048 beats apart.
+Each scan flush queues its original 16 depths and a bit identifying a
+refill from LPDDR4. The matching retirement merges lanes enabled for a
+depth write, preserving untouched lanes even when the projected sampler
+runs behind the scan. A refill uses the same cache write port even if all
+lanes failed the test or depth writes were disabled. Those cases leave
+the clear map and external memory untouched. All masked writes still go
+to LPDDR4. The simulation checks redraws, read-only tests, partial masks,
+clear transitions and collisions exactly 2,048 beats apart.
 
 W buffering uses a signed
 8.30 reciprocal plane and encodes depth with four exponent bits and
@@ -272,8 +275,12 @@ For opaque bilinear P8 draws, the [pipelined sampler](fes_sst1_p8.sv)
 accepts one scan step per advancing clock. It handles clamped 256×256
 textures with a 32-byte aligned base, fixed level zero and perspective
 coordinates within the 8.4 texel range. Six radix-4 stages compute both
-coordinates. A 512-line cache supplies four palette indices in parallel.
-The cache stores indices so palette edits take effect without refilling.
+coordinates. A 1,024-line cache supplies four palette indices in parallel.
+The low bits of X and Y select four independent banks. Each fill splits
+32 adjacent indices between even and odd columns of one row parity.
+Clamped taps and zero-weight neighbours reuse the selected index. Palette
+edits take effect without refilling. The bench checks row conflicts,
+bank order, clamps and the number of reads at exact texel centres.
 Two-entry queues isolate projection, filtering and beat packing. Each stage holds the lane, beat
 address, depth and colour until the next stage accepts them. The final pixel
 retires before the next triangle starts.

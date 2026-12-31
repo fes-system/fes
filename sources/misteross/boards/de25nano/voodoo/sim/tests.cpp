@@ -277,6 +277,48 @@ static void pipelined_palette_test() {
     verify_pixels(s,b);
 }
 
+static void banked_palette_test() {
+    // Keep every result on screen. Exercise both orders of each axis,
+    // single-tap centres and clamps, with a nonzero aligned base.
+    Stream s = {{0x110,0x4200}, {0x104,0x08000001}, {0x300,0x8c2615cf},
+                {0x30c,4}, {0xb34,0x80ff0000}, {0xb38,0x8000ff00},
+                {0xb34,0x810000ff}, {0xb38,0x81ffffff}, {0xbc,ieee(.5)},
+                {0x8c,0}, {0x94,0}, {0x9c,ieee(4)}};
+    for (unsigned y : {0,1,2,64,128,255}) {
+        unsigned word = y & 1 ? 0x01000302 : 0x03020100;
+        if (y == 64 || y == 128) word ^= y == 64 ? 0x01010101 : 0x02020202;
+        for (unsigned x : {0,28,32,252}) s.push_back({0x800000 + 512*y + x,word});
+    }
+    unsigned left = 0;
+    auto sample = [&](float u, float v) {
+        s.insert(s.end(),{{0x88,ieee(left)}, {0x90,ieee(left+4)}, {0x98,ieee(left)},
+                          {0xb4,ieee(u/2)}, {0xb8,ieee(v/2)}, {0x100,0}});
+        left += 4;
+    };
+    // A centred texel at x=31 must not fetch the next line. Rows 0
+    // and 64 coexist. Row 128 conflicts with row 0 and forces a refill.
+    sample(31.5, .5);
+    sample(31.5, 64.5);
+    sample(31.5, .5);
+    sample(31.5, 128.5);
+    sample(31.5, .5);
+    sample(32.25, 1.25);
+    sample(30.75, 1.75);
+    sample(31.75, 1.75);
+    sample(32.75, .75);
+    sample(0, 0);
+    sample(255.9375, 255.9375);
+    s.push_back({0xb38,0x81ff00ff});
+    sample(255.9375, 255.9375);
+    for (bool stress : {false,true}) {
+        Bench b;
+        b.run(s,stress);
+        b.require_success(s);
+        verify_pixels(s,b);
+        check(b.ram.tex_reads == 10, "P8 bank selection or zero-weight fetch");
+    }
+}
+
 static void split_queue_test() {
     // No fast clear. Each new Z beat needs a read. Redraw the same
     // addresses immediately to check the cross-draw B response fence.
@@ -344,6 +386,23 @@ static void cleared_depth_test() {
     strip(128,51,64);
     strip(0,0,96);
     verify(2);
+    // Every lane fails the repeated equal-depth test. Each conflict
+    // costs two reads, including the first return, but a second visit
+    // to the same strip must hit. No failed test writes a depth lane.
+    s = saved;
+    s.insert(s.end(),{{0x124,0}, {0x2c,100<<12}});
+    strip(0,0,64);
+    strip(128,51,64);
+    strip(0,0,64);
+    strip(0,0,64);
+    strip(128,51,64);
+    // Passing a read-only test must install the original 100, never
+    // the incoming 30. The next write of 40 must still pass.
+    s.insert(s.end(),{{0x110,0x4231}, {0x2c,30<<12}});
+    strip(0,0,64);
+    s.insert(s.end(),{{0x110,0x4631}, {0x2c,40<<12}});
+    strip(0,0,64);
+    verify(6);
     s = saved;
     s.insert(s.end(),{{0x130,500}, {0x124,0}, {0x80,0}});
     verify(0);
@@ -739,6 +798,7 @@ void selftest() {
     projected_test();
     keyed_palette_test();
     pipelined_palette_test();
+    banked_palette_test();
     split_queue_test();
     depth_prefetch_test();
     cleared_depth_test();
