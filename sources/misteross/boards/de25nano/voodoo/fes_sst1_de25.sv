@@ -72,8 +72,8 @@ module fes_sst1_de25 #(
     assign arvalid = ar_pending && !bus_reset;
     assign rready = response_pending && !bus_reset;
 
-    // Each requester can own one read. Keep AR registered and track
-    // response destinations in admission order (all traffic uses ID 0).
+    // The two credits allow two Z beats or a sampler and a Z beat.
+    // Keep AR registered and track destinations in ID 0 issue order.
     // Only RLAST frees a credit, even when draining a malformed burst.
     logic [1:0] depth_owner;
     logic read_put, read_get;
@@ -209,7 +209,7 @@ module fes_sst1_de25 #(
     always_ff @(posedge clk) if (!bus_reset) begin
         assert (writes <= 8);
         assert (outstanding <= 2 && !(ar_pending && outstanding == 2));
-        if (accept_read && response_pending) assert (depth != depth_owner[read_get]);
+        if (accept_read && response_pending) assert (depth || depth_owner[read_get]);
         assert (idle_ok == (drained && !mem_fault));
     end
     always_ff @(posedge clk) if (reset) assert (!mem_valid);

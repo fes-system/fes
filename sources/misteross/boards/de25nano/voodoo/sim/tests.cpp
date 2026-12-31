@@ -346,6 +346,29 @@ static void depth_prefetch_test() {
         check(b.ram.dst_reads == 8 && b.z_ahead == 7, "missing or excessive Z prefetch");
         if (!stress) check(b.z_early == 7, "Z data did not arrive before beat transition");
     }
+    // Cover 35 + 25 + 15 + 5 beats so the span and retirement cursors
+    // wrap twice. Delay the head past the second address handshake.
+    s = {{0x118,640}, {0x11c,480}, {0x110,0x4631}, {0x2c,100<<12},
+         {8,0}, {12,0}, {16,640*16}, {20,0}, {24,0}, {28,4*16}, {0x80,0}};
+    for (bool fail : {false,true}) {
+        Bench slow;
+        slow.rng = 0x700;
+        while (!slow.ram.paired_z && slow.cycles < 10000)
+            slow.tick(s, true, true, true, 48);
+        check(slow.ram.paired_z && slow.ram.reads.size()==2, "second Z read serialized");
+        if (fail) {
+            slow.ram.bad_r = true;
+            for (int i=0; i<128 && !slow.ram.idle(); ++i)
+                slow.tick(s, true, true, true, 48);
+            slow.tick(s, true, true, true, 48);
+            check(slow.dut.mem_fault && slow.dut.drained && !slow.front(), "paired Z fault drain");
+        } else {
+            slow.run(s);
+            slow.require_success(s);
+            check(slow.ram.dst_reads==80, "incorrect Z walk length");
+            verify_pixels(s,slow);
+        }
+    }
 }
 
 static void cleared_depth_test() {

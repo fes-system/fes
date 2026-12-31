@@ -93,13 +93,19 @@ module fes_sst1_raster (
     wire idle = mem_idle && !held;
     logic [23:0] texture_rgb;
     wire [15:0] beat = line + {10'd0,x[9:4]};
-    // Test a lane before sampling the texture. A triangle visits each
-    // pixel once, so a single tagged Z beat suffices for the current span.
-    logic z_cached, z_fetched, z_wait, z_pending, texture_read;
-    logic [15:0] z_tag, z_write_addr;
-    logic [255:0] z_data, z_pixels, with_z, z_write_data;
+    // A draw visits each covered beat once. Reserve originals in span
+    // order, consume them at the Z test, free them at pixel retirement.
+    // The scan and merge have independent read ports. A rejected lane
+    // still advances the same queue as a passing one.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [256:0] originals [32];
+    logic [4:0] put, cursor, get;
+    logic [31:0] filled;
+    wire [255:0] z_data = originals[cursor][255:0];
+    wire [256:0] saved = originals[get];
+    logic z_pending, texture_read;
+    logic [15:0] z_write_addr;
+    logic [255:0] z_pixels, with_z, z_write_data;
     logic signed [49:0] z_value;
-    wire [15:0] z_beat = beat - colour_base + z_base;
     // Encode reciprocal W as leading zero count plus inverted mantissa.
     function automatic logic [15:0] w_depth(input logic signed [55:0] value);
         logic [3:0] exponent;
@@ -120,27 +126,26 @@ module fes_sst1_raster (
     wire [15:0] stored = z_data[16*x[3:0] +: 16];
     wire z_pass = !z_test || (incoming < stored ? z_function[0] :
                               incoming == stored ? z_function[1] : z_function[2]);
-    wire z_miss = state == SCAN && z_test && (!z_cached || z_tag != z_beat);
+    wire z_miss = state == SCAN && z_test && !filled[cursor];
     // The span buffer holds the coordinates alongside the registered
     // interpolation products. Refill only from registered empty state so
     // pixel stalls never drive the span solver or plane multipliers.
     logic span_valid, prepared;
     logic [9:0] span_x, span_end, span_y, ready_x, ready_end, ready_y;
     logic [15:0] ready_line;
-    // Probe the next covered beat as soon as the active one is resident.
-    // At a clipped end use the prepared span's physical row and left edge.
-    // Empty spans and padding beyond the right edge never generate reads.
-    wire more_x = {x[9:4],4'b0} + 10'd16 < end_x;
-    wire next_span = prepared && ready_x < ready_end &&
-                     (state == WAIT_SPAN || (state == SCAN && y + 1'b1 < end_y));
-    // Prime the first lookup while loading the interpolators. This also
-    // covers short spans where the solver ran behind the previous row.
-    wire probe = z_test && (z_miss || (state == SCAN && more_x) || next_span);
-    wire [15:0] probe_addr = z_miss ? z_beat : state == SCAN && more_x ? z_beat + 1'b1 :
-        ready_line - colour_base + z_base + {10'd0,ready_x[9:4]};
-    logic lookup_valid, prefetched;
-    logic [255:0] prefetch_data;
-    wire take_z;
+    // Walk the covered beats from the span solver independently of
+    // pixel progress. The interpolators may hold the following span,
+    // but no later span can overtake this walk. Empty rows issue nothing.
+    logic [5:0] walk_left;
+    logic [15:0] probe_addr;
+    logic lookup_valid;
+    wire walking = |walk_left;
+    wire [9:0] last_covered = span_end - 1'b1;
+    wire room = put + 5'd1 != get;
+    wire returned = mem_rvalid && mem_rdepth;
+    logic [4:0] pending_slot [2];
+    logic issue_slot, return_slot;
+    logic [1:0] in_flight;
     // One bit per 32-byte Z beat. A full clear establishes every bit
     // before the next triangle can start. Later depth writes dirty the
     // affected beat, even for one lane. Invalidate on external uploads
@@ -153,7 +158,7 @@ module fes_sst1_raster (
     wire fresh = probe_hit ? forwarded[probe_lane] : probe_flags[probe_lane];
     wire [15:0] flags = restoring ? 16'hffff :
         (update_hit ? forwarded : previous_flags) & ~(16'b1 << dirty_lane);
-    logic [15:0] clear_depth, lookup_tag;
+    logic [15:0] clear_depth;
     wire [14:0] lookup_index = 15'(probe_addr - z_base);
     wire [14:0] write_index = 15'(wr_addr - z_base);
     always_ff @(posedge clk) begin
@@ -174,16 +179,12 @@ module fes_sst1_raster (
             previous_flags <= cleared[write_index[14:4]];
             update_hit <= dirty && word_addr == write_index[14:4];
         end
-        if (state == SCAN || state == WAIT_SPAN) begin
-            lookup_tag <= probe_addr;
+        if (walking) begin
             probe_lane <= lookup_index[3:0];
             probe_flags <= cleared[lookup_index[14:4]];
             probe_hit <= dirty && word_addr == lookup_index[14:4];
         end
     end
-    // The probe stays on the same beat until it becomes active. Discard
-    // the duplicate synchronous RAM result on that transition.
-    always_ff @(posedge clk) lookup_valid <= !reset && probe && !take_z;
     // Direct-mapped write-through Z cache. A full clear starts a new
     // epoch without clearing tag RAM. Only beats dirtied since that clear
     // can hit, and each such write installed its own complete tagged line.
@@ -206,7 +207,7 @@ module fes_sst1_raster (
         {line_tag,line_data} <= z_lines[probe_addr[Z_BITS-1:0]];
         collision <= install && install_addr[Z_BITS-1:0] == probe_addr[Z_BITS-1:0];
     end
-    wire line_hit = !collision && line_tag == lookup_tag[15:Z_BITS];
+    wire line_hit = !collision && line_tag == probe_addr[15:Z_BITS];
     wire local_z = tracked && (fresh || line_hit);
     logic retire, reject, skip_colour;
     logic fast_busy, fast_valid, fast_ready, fast_request, projectable;
@@ -223,8 +224,12 @@ module fes_sst1_raster (
                     (state == DRAIN && (fast_busy || retire));
     wire read_slot = !held && !wr_valid && read_ready;
     wire fast_read = fast_request && !held && !wr_valid && texture_ready;
-    wire z_read = lookup_valid && !local_z && !prefetched && !z_wait &&
+    wire z_read = lookup_valid && room && !local_z && in_flight < 2 &&
                   !fast_request && !texture_read && read_slot;
+    // A returning DDR beat owns the single write port. Hold a local
+    // hit for another cycle if necessary. Misses only reserve a slot.
+    wire z_local = lookup_valid && room && local_z && !returned;
+    wire reserve = z_read || z_local;
     wire combine_pixel = tex.enable || tex.blend;
     wire sample_needed = state == SCAN && combine_pixel && !z_miss && z_pass;
     // A queued second (Z) beat only blocks another flush. Let the next
@@ -256,7 +261,7 @@ module fes_sst1_raster (
     // synthesis translate_on
     assign mem_valid = held || wr_valid || mem_read;
     assign mem_read = z_read || texture_read || fast_read;
-    assign mem_addr = fast_read ? {1'b1,fast_address} : z_read ? {2'b0,lookup_tag} : texture_read ? rd_addr : {2'b0,held ? held_addr : wr_addr};
+    assign mem_addr = fast_read ? {1'b1,fast_address} : z_read ? {2'b0,probe_addr} : texture_read ? rd_addr : {2'b0,held ? held_addr : wr_addr};
     assign mem_be = mem_read ? '1 : held ? held_be : wr_be;
     assign mem_data = held ? held_data : wr_data;
     wire [9:0] step = state == CLEAR ? 10'd16 : 10'd1;
@@ -264,7 +269,7 @@ module fes_sst1_raster (
     wire last_y = y + 1'b1 >= end_y;
     wire load_span = prepared && advance && pixel_ready &&
                      (state == WAIT_SPAN || (state == SCAN && last_x && !last_y));
-    wire prepare = span_valid && !prepared;
+    wire prepare = span_valid && !prepared && !walking;
     fes_sst1_spans spans (
         .clk, .reset, .start(state == MULTIPLY), .negative, .take(prepare),
         .x0, .x1, .y0, .y1, .vx, .vy, .valid(span_valid),
@@ -291,42 +296,49 @@ module fes_sst1_raster (
         .advance(plane_step), .x_offset(cx), .y_offset(cy),
         .base(z_plane[0]), .dx(z_plane[1]), .dy(z_plane[2]), .value(z_value)
     );
-    // Keep the active data intact through the final lane, including
-    // stalls. Only an early DDR return needs an extra holding register.
     wire leave_z = scan && token.flush && z_test;
-    wire returned = mem_rvalid && mem_rdepth;
-    assign take_z = (z_miss || leave_z) && lookup_valid &&
-                    (prefetched || returned || (!z_wait && local_z));
+    wire [4:0] deposit = returned ? pending_slot[return_slot] : put;
     always_ff @(posedge clk) begin
-        if (reset || start) begin
-            z_cached <= 0;
-            z_wait <= 0;
-            prefetched <= 0;
-        end else begin
-            if (z_read) z_wait <= 1;
-            if (returned) begin
-                z_wait <= 0;
-                prefetch_data <= mem_rdata;
-                prefetched <= !take_z;
-            end
-            if (take_z) begin
-                prefetched <= 0;
-                z_cached <= 1;
-                z_fetched <= prefetched || returned;
-                z_tag <= lookup_tag;
-                z_data <= prefetched ? prefetch_data : returned ? mem_rdata :
-                          fresh ? {16{clear_depth}} : line_data;
-            end else if (leave_z) z_cached <= 0;
+        // Both lookup memories are synchronous. Repeat their read
+        // while blocked and discard the duplicate on cursor advance.
+        lookup_valid <= !reset && walking && !reserve;
+        if (reset || start) walk_left <= 0;
+        else if (prepare && z_test && span_x < span_end) begin
+            probe_addr <= z_base + {6'b0,physical_y} * 16'd40 + {10'd0,span_x[9:4]};
+            walk_left <= last_covered[9:4] - span_x[9:4] + 1'b1;
+        end else if (reserve) begin
+            probe_addr <= probe_addr + 1'b1;
+            walk_left <= walk_left - 1'b1;
         end
+
+        // Two in-order AXI reads can be in flight. Local hits between
+        // them write their own slots without waiting for either reply.
+        if (reset || start) begin
+            put <= 0;
+            cursor <= 0;
+            filled <= 0;
+            in_flight <= 0;
+            issue_slot <= 0;
+            return_slot <= 0;
+        end else begin
+            if (reserve) put <= put + 1'b1;
+            if (z_read) begin
+                pending_slot[issue_slot] <= put;
+                issue_slot <= !issue_slot;
+            end
+            if (returned) return_slot <= !return_slot;
+            if (z_read != returned)
+                in_flight <= z_read ? in_flight + 1'b1 : in_flight - 1'b1;
+            if (leave_z) begin
+                filled[cursor] <= 0;
+                cursor <= cursor + 1'b1;
+            end
+            if (returned || z_local) filled[deposit] <= 1;
+        end
+        if (returned || z_local)
+            originals[deposit] <= {returned,returned ? mem_rdata :
+                                  fresh ? {16{clear_depth}} : line_data};
     end
-    // synthesis translate_off
-    always_ff @(posedge clk) if (!reset) begin
-        if (returned) assert (z_wait);
-        if (z_wait || prefetched) assert (lookup_valid && probe_addr == lookup_tag);
-        if (lookup_valid && z_miss) assert (lookup_tag == z_beat);
-        if (state == DRAIN) assert (!prefetched && !z_wait && !lookup_valid);
-    end
-    // synthesis translate_on
 
     fes_sst1_plane #(.BITS(38)) w_iterator (
         .clk, .multiply(prepare), .load(load_span),
@@ -417,39 +429,34 @@ module fes_sst1_raster (
     wire post_beat = state == CLEAR || colour_beat || depth_beat;
     wire post_both = state != CLEAR && colour_beat && depth_beat;
 
-    // The projected sampler can delay retirement past subsequent Z
-    // lookups. Queue the original line at each flush, including flushes
-    // with no passing pixels, and pop in token order. The pipeline holds
-    // fewer than 32 tokens. Save the source bit alongside the data so
-    // an external read can allocate on the same port as a masked write.
-    // Rejected pixels can still reuse that beat in the next triangle.
-    (* ramstyle = "MLAB, no_rw_check" *) logic [256:0] originals [32];
-    logic [4:0] put, get;
-    wire [256:0] saved = originals[get];
-    wire save_line = scan && token.flush;
-    wire finish_line = advance && retire && out_pixel.flush;
+    // Keep the original through any stalls in the projected sampler.
+    // A DDR read can allocate on the same port as a masked write, even
+    // when no lane passed the test or depth writes were disabled.
+    wire finish_line = advance && retire && out_pixel.flush && z_test;
     always_ff @(posedge clk) begin
-        if (reset || start) begin
-            put <= 0;
-            get <= 0;
-        end else begin
-            if (save_line) begin
-                originals[put] <= {z_test && z_fetched,z_data};
-                put <= put + 1'b1;
-            end
-            if (finish_line) get <= get + 1'b1;
-        end
+        if (reset || start) get <= 0;
+        else if (finish_line) get <= get + 1'b1;
         install <= !reset && tracked && finish_line && (depth_beat || saved[256]);
         original <= saved[255:0];
         updated <= with_z;
         install_addr <= out_z;
-        // A read-only Z test may pass lanes without changing memory.
         for (int i=0; i<16; i++) modified[i] <= aux && with_z_enable[2*i];
     end
     // synthesis translate_off
+    logic [15:0] reserved_addr [32];
     always_ff @(posedge clk) if (!reset) begin
-        if (save_line) assert (put + 5'd1 != get);
-        if (finish_line) assert (put != get);
+        if (reserve) begin
+            assert (walking && room && probe_addr >= z_base && probe_addr < z_base + SURFACE);
+            reserved_addr[put] <= probe_addr;
+        end
+        if (returned || z_local) assert (!filled[deposit]);
+        if (returned) assert (in_flight != 0);
+        assert (in_flight <= 2);
+        if (scan && z_test)
+            assert (cursor != put && reserved_addr[cursor] == beat - colour_base + z_base);
+        if (finish_line) assert (get != cursor && reserved_addr[get] == out_z);
+        if (state == DRAIN)
+            assert (!walking && !lookup_valid && in_flight == 0 && put == cursor && filled == 0);
         if (state == IDLE) assert (put == get);
         if (install) assert (install_addr >= z_base && install_addr < z_base + SURFACE);
     end

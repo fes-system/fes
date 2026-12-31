@@ -97,8 +97,8 @@ module fes_sst1_tb (
     assign issued_addr = fifo_only ? addr : board.card.addr;
     assign issued_data = fifo_only ? data : board.card.data;
     assign occupancy = fifo_only ? used : board.card.used;
-    assign z_ahead = board.card.raster.z_read && !board.card.raster.z_miss;
-    assign z_early = board.card.raster.leave_z && board.card.raster.prefetched;
+    assign z_ahead = board.card.raster.z_read && board.card.raster.put != board.card.raster.cursor;
+    assign z_early = board.card.raster.leave_z && board.card.raster.filled[board.card.raster.cursor + 5'd1];
     assign mem_valid = board.mem_valid;
     assign mem_read = board.mem_read;
     assign mem_ready = board.mem_ready;

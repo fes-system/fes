@@ -169,8 +169,8 @@ and outstanding transfers. It leaves VRAM contents alone. Assert
   A full 640×480 surface takes 2,400 write bursts.
   Round-robin arbitration selects a complete burst and holds the plane
   through independent AW and W handshakes. Up to eight bursts can await B.
-  One depth read and one sampler read can overlap each other and writes.
-  Each takes a single beat. The adapter records the destination on
+  Two single-beat reads can overlap the writes. Both may be for depth,
+  or one can serve the sampler. The adapter records the destination on
   admission and releases its credit at RLAST, including during fault
   drain. A pending second depth write can share a clock with accumulation
   of the next pixel until that pixel needs to flush. Texture storage
@@ -230,14 +230,14 @@ each subpixel-corrected triangle.
 
 The FBI interpolates signed 20.12 Z, saturates to 16 bits and implements
 all eight Z comparisons. RGB and depth writes have independent masks.
-Enable Z testing for triangle depth writes. The active span keeps one
-16-pixel beat. The rasterizer starts the first depth lookup while loading
-the span's interpolators. While testing a beat it probes the next covered
-beat or the first beat of the next prepared nonempty row. A miss can
-issue alongside an outstanding texture read. The sampler has priority
-when both request an address in the same clock. One register
-holds an early return until the last current lane advances. The scanner
-waits at a beat boundary for late data. After a full depth clear, a 2,048-line
+Enable Z testing for triangle depth writes. An independent cursor walks only the
+covered 16-pixel beats of each clipped span. It starts when the solver
+hands off the row and can continue while the filter or writer stalls.
+The sampler has priority when both request an address in the same
+clock. Two ordered LPDDR4 reads can be in flight. A local hit between
+misses can complete before either reply.
+
+After a full depth clear, a 2,048-line
 direct-mapped cache retains 64 KiB of depth data. Each entry has a 5-bit
 tag. A 19,200-bit map gives the clear value priority over old tags until
 a triangle writes that beat. The map packs 16 flags per word. A full
@@ -246,9 +246,12 @@ the next update and the lookup port on collisions. Partial depth clears
 and external writes
 disable both shortcuts until the next full depth clear.
 
-Each scan flush queues its original 16 depths and a bit identifying a
-refill from LPDDR4. The matching retirement merges lanes enabled for a
-depth write, preserving untouched lanes even when the projected sampler
+A 32-slot queue holds original depths from lookup through retirement.
+One slot stays empty to distinguish full from empty. Each probe reserves
+a slot in span order. A DDR read remembers that slot and has write-port
+priority on return. The scanner waits for its own slot to fill, then
+advances on the last lane of the beat. The matching retirement
+merges lanes enabled for a depth write, preserving untouched lanes even when the projected sampler
 runs behind the scan. A refill uses the same cache write port even if all
 lanes failed the test or depth writes were disabled. Those cases leave
 the clear map and external memory untouched. All masked writes still go

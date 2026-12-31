@@ -34,7 +34,7 @@ struct Axi {
     unsigned count = 0, index = 0, bursts = 0, full_bursts = 0;
     Beat active, stalled;
     std::deque<Beat> reads;
-    unsigned paired = 0;
+    unsigned paired = 0, paired_z = 0;
     bool aw = false, w = false, ar = false, held = false;
     unsigned beats = 0, pixels = 0, upload_beats = 0, tex_reads = 0, dst_reads = 0;
     unsigned bus_stalls = 0, stalls = 0, peak = 0, aw_first = 0, w_first = 0;
@@ -123,9 +123,10 @@ struct Axi {
         if (ar && d.arready) {
             ar = false;
             if (!reads.empty()) {
-                check(reads.size() == 1 && is_z(active.addr) != is_z(reads.front().addr),
-                      "duplicate outstanding read owner");
-                ++paired;
+                bool a = is_z(active.addr), b = is_z(reads.front().addr);
+                check(reads.size() == 1 && (a || b), "duplicate outstanding sampler read");
+                if (a && b) ++paired_z;
+                else ++paired;
             }
             active.due = cycle+1+latency;
             bool tmu = active.addr >= bank;
