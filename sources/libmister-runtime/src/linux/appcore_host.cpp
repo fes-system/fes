@@ -205,6 +205,90 @@ bool InstallSeccompFilter()
 #endif
 }
 
+// Matching binary ABI for fes_host_api_v1_t and fes_routine_ctx_t (fes_appcore.h).
+struct AppCoreHostAPIV1 {
+	std::uint32_t struct_size;
+	std::uint32_t version;
+	const void* input;
+	const void* viewport;
+	int (*media_try_submit)(const AppCoreMediaReq* req);
+	int (*media_try_poll)(AppCoreMediaResp* out);
+	void (*log_utf8)(const char* ptr, std::uint32_t len);
+	int (*scanout_present)(std::uint32_t slot_index, std::uint32_t crop_960);
+	void (*jit_flush_all)(void);
+};
+
+struct AppCoreRoutineCtx {
+	std::uint32_t abi_version;
+	std::uint32_t slot_id;
+	volatile std::uint32_t* stop_req;
+	std::uint64_t cntfrq_hz;
+
+	void* scratch_mem;
+	std::uint64_t scratch_bytes;
+	void* shared_mem;
+	std::uint64_t shared_bytes;
+	void* hps_window_mem;
+	std::uint64_t hps_window_bytes;
+	void* coherent_mem;
+	std::uint64_t coherent_bytes;
+
+	std::uint8_t* jit_rw;
+	const void* jit_rx;
+	std::uint64_t jit_bytes;
+
+	volatile std::uint32_t* mmio_core;
+	std::uint64_t mmio_core_bytes;
+	volatile void* burst_window;
+	std::uint64_t burst_bytes;
+	void* scanout_slots[2];
+	const void* capture_slots[3];
+	const std::uint32_t* raster_beacon;
+
+	const AppCoreHostAPIV1* host;
+};
+
+static_assert(sizeof(AppCoreHostAPIV1) == 64, "AppCoreHostAPIV1 size");
+static_assert(sizeof(AppCoreRoutineCtx) == 200, "AppCoreRoutineCtx size");
+
+AppCoreMediaRing* g_media_ring = nullptr;
+
+int HostMediaTrySubmit(const AppCoreMediaReq* req)
+{
+	if (g_media_ring == nullptr || req == nullptr) return -EINVAL;
+	const std::uint64_t head = g_media_ring->req_head.load(std::memory_order_relaxed);
+	const std::uint64_t tail = g_media_ring->req_tail.load(std::memory_order_acquire);
+	if (head - tail >= 16u) return -EAGAIN;
+	g_media_ring->reqs[head & 15u] = *req;
+	g_media_ring->req_head.store(head + 1u, std::memory_order_release);
+	return 0;
+}
+
+int HostMediaTryPoll(AppCoreMediaResp* out)
+{
+	if (g_media_ring == nullptr || out == nullptr) return -EINVAL;
+	const std::uint64_t head = g_media_ring->resp_head.load(std::memory_order_acquire);
+	const std::uint64_t tail = g_media_ring->resp_tail.load(std::memory_order_relaxed);
+	if (head == tail) return -EAGAIN;
+	*out = g_media_ring->resps[tail & 15u];
+	g_media_ring->resp_tail.store(tail + 1u, std::memory_order_release);
+	return 0;
+}
+
+void HostLogNoop(const char*, std::uint32_t) {}
+int HostScanoutPresentStub(std::uint32_t, std::uint32_t) { return -ENOSYS; }
+void HostJitFlushAllNoop(void) {}
+
+std::uint64_t ReadHostCntFrqHz()
+{
+#if defined(__aarch64__)
+	std::uint64_t frq = 0;
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frq));
+	if (frq != 0) return frq;
+#endif
+	return 1000000000ull;
+}
+
 sigjmp_buf g_step_jmp;
 volatile sig_atomic_t g_in_step = 0;
 volatile sig_atomic_t g_fault_kind = 0; // 1=fault, 2=fuse
@@ -250,6 +334,30 @@ std::uint64_t NowNanos()
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull +
 		static_cast<std::uint64_t>(ts.tv_nsec);
+}
+
+std::thread StartFuseWatchdog(std::atomic<bool>& wd_done, std::uint32_t fuse_ms)
+{
+	const pid_t self_pid = getpid();
+	const pid_t main_tid = static_cast<pid_t>(syscall(SYS_gettid));
+	const std::uint64_t effective_ms = fuse_ms > 0 ? fuse_ms : 2u;
+	const std::uint64_t fuse_ns = effective_ms * 1000000ull;
+	return std::thread([&wd_done, self_pid, main_tid, fuse_ns]() {
+		std::uint64_t entered_ns = 0;
+		while (!wd_done.load(std::memory_order_acquire)) {
+			if (g_in_step) {
+				if (entered_ns == 0) entered_ns = NowNanos();
+				else if (NowNanos() - entered_ns >= fuse_ns) {
+					entered_ns = 0;
+					(void)syscall(SYS_tgkill, self_pid, main_tid, SIGUSR1);
+				}
+			} else {
+				entered_ns = 0;
+			}
+			timespec ts{0, 500000};
+			nanosleep(&ts, nullptr);
+		}
+	});
 }
 
 static void* g_test_fault_page = nullptr;
@@ -370,7 +478,50 @@ int RunAppCoreHostMain(int argc, char** argv)
 	if (ctrl_map == MAP_FAILED || shared_map == MAP_FAILED) _exit(4);
 
 	std::uint8_t* image_map = nullptr;
-	if (image_fd >= 0 && payload.cfg.mem_span > 0) {
+	std::uint64_t image_map_size = 0;
+	native::AppCoreExport elf_export{};
+	bool have_elf_export = false;
+	if (image_fd >= 0 && payload.cfg.relocate_in_child && payload.cfg.raw_elf_bytes > 0) {
+		void* raw_map = mmap(nullptr, static_cast<std::size_t>(payload.cfg.raw_elf_bytes),
+			PROT_READ, MAP_PRIVATE, image_fd, 0);
+		if (raw_map == MAP_FAILED) _exit(5);
+		native::ParsedAppCoreELF parsed;
+		const Error verr = native::ValidateAppCoreELF(static_cast<const std::uint8_t*>(raw_map),
+			static_cast<std::size_t>(payload.cfg.raw_elf_bytes), &parsed);
+		munmap(raw_map, static_cast<std::size_t>(payload.cfg.raw_elf_bytes));
+		if (!verr.ok() || parsed.mem_span == 0) _exit(6);
+		image_map_size = parsed.mem_span;
+		void* base = mmap(nullptr, static_cast<std::size_t>(image_map_size),
+			PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (base == MAP_FAILED) _exit(7);
+		image_map = static_cast<std::uint8_t*>(base);
+		// Relocate against the child's actual randomized mmap base before applying W^X.
+		native::RelocatedAppCore reloc;
+		const Error rerr = native::RelocateAppCoreELF(parsed,
+			static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(image_map)),
+			image_map, static_cast<std::size_t>(image_map_size), &reloc);
+		if (!rerr.ok()) _exit(7);
+		const std::string rname(payload.cfg.routine_name,
+			strnlen(payload.cfg.routine_name, sizeof(payload.cfg.routine_name)));
+		auto it = reloc.routines.find(rname);
+		if (it == reloc.routines.end()) _exit(10);
+		elf_export = it->second;
+		have_elf_export = true;
+		// Enforce strict W^X protections: first drop RW everywhere, then enable exact spans.
+		if (mprotect(image_map, static_cast<std::size_t>(image_map_size), PROT_NONE) != 0) _exit(7);
+		for (const auto& sp : reloc.pages) {
+			int prot = PROT_READ;
+			if (sp.perm == native::AppCorePagePerm::rx) prot = PROT_READ | PROT_EXEC;
+			else if (sp.perm == native::AppCorePagePerm::rw) prot = PROT_READ | PROT_WRITE;
+			if ((prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC)) _exit(6);
+			if (mprotect(image_map + sp.offset, static_cast<std::size_t>(sp.bytes), prot) != 0) _exit(7);
+			if (prot == (PROT_READ | PROT_EXEC)) {
+				char* start = reinterpret_cast<char*>(image_map + sp.offset);
+				__builtin___clear_cache(start, start + sp.bytes);
+			}
+		}
+	} else if (image_fd >= 0 && payload.cfg.mem_span > 0) {
+		image_map_size = payload.cfg.mem_span;
 		void* base = mmap(nullptr, payload.cfg.mem_span, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 		if (base == MAP_FAILED) _exit(5);
 		image_map = static_cast<std::uint8_t*>(base);
@@ -393,10 +544,12 @@ int RunAppCoreHostMain(int argc, char** argv)
 	}
 
 	// Optional Tier A core-64k MMIO mapping (0x2002_0000 64 KiB ONLY).
+	void* mmio_map = nullptr;
 	if (payload.cfg.map_mmio_core) {
 		const int mem_fd = open("/dev/mem", O_RDWR | O_SYNC | O_CLOEXEC);
 		if (mem_fd >= 0) {
-			(void)mmap(nullptr, kCoreMMIOSize, PROT_READ | PROT_WRITE, MAP_SHARED, mem_fd, static_cast<off_t>(kCoreMMIOBase));
+			void* m = mmap(nullptr, kCoreMMIOSize, PROT_READ | PROT_WRITE, MAP_SHARED, mem_fd, static_cast<off_t>(kCoreMMIOBase));
+			if (m != MAP_FAILED) mmio_map = m;
 			close(mem_fd);
 		}
 	}
@@ -421,25 +574,7 @@ int RunAppCoreHostMain(int argc, char** argv)
 		std::atomic<bool> wd_done{false};
 		std::thread watchdog;
 		if (tc == AppCoreHostTestCase::hung_step_fuse) {
-			const pid_t self_pid = getpid();
-			const pid_t main_tid = static_cast<pid_t>(syscall(SYS_gettid));
-			const std::uint64_t fuse_ns = static_cast<std::uint64_t>(payload.cfg.fuse_ms) * 1000000ull;
-			watchdog = std::thread([&, self_pid, main_tid, fuse_ns]() {
-				std::uint64_t entered_ns = 0;
-				while (!wd_done.load(std::memory_order_acquire)) {
-					if (g_in_step) {
-						if (entered_ns == 0) entered_ns = NowNanos();
-						else if (NowNanos() - entered_ns >= fuse_ns) {
-							entered_ns = 0;
-							(void)syscall(SYS_tgkill, self_pid, main_tid, SIGUSR1);
-						}
-					} else {
-						entered_ns = 0;
-					}
-					timespec ts{0, 500000};
-					nanosleep(&ts, nullptr);
-				}
-			});
+			watchdog = StartFuseWatchdog(wd_done, payload.cfg.fuse_ms);
 		}
 		if (tc == AppCoreHostTestCase::segfault_retire) {
 			void* fp = mmap(nullptr, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -451,33 +586,96 @@ int RunAppCoreHostMain(int argc, char** argv)
 		_exit(rc);
 	}
 
-	// Production ELF mode (arm64 DE25 target): apply seccomp-bpf before jumping to ELF entry.
+	// Production ELF mode (arm64 DE25 target): start cooperative fuse watchdog and apply seccomp-bpf.
+	if (image_map == nullptr || !have_elf_export) _exit(10);
+	std::atomic<bool> wd_done{false};
+	std::thread watchdog;
+	if (!payload.cfg.exclusive) {
+		watchdog = StartFuseWatchdog(wd_done, payload.cfg.fuse_ms);
+	}
 	if (!InstallSeccompFilter()) _exit(126);
-	if (image_map == nullptr || payload.cfg.entry_offset >= payload.cfg.mem_span) _exit(10);
+	g_media_ring = (shared_bytes >= sizeof(AppCoreMediaRing)) ? reinterpret_cast<AppCoreMediaRing*>(shared) : nullptr;
+	AppCoreHostAPIV1 host_api{};
+	host_api.struct_size = sizeof(host_api);
+	host_api.version = 1;
+	host_api.input = ctrl->input_snapshot;
+	host_api.viewport = ctrl->viewport_hint;
+	host_api.media_try_submit = HostMediaTrySubmit;
+	host_api.media_try_poll = HostMediaTryPoll;
+	host_api.log_utf8 = HostLogNoop;
+	host_api.scanout_present = HostScanoutPresentStub;
+	host_api.jit_flush_all = HostJitFlushAllNoop;
+	AppCoreRoutineCtx ctx{};
+	ctx.abi_version = 1;
+	ctx.slot_id = payload.cfg.slot_id;
+	ctx.stop_req = reinterpret_cast<volatile std::uint32_t*>(&ctrl->stop_req);
+	ctx.cntfrq_hz = ctrl->cntfrq_hz != 0 ? ctrl->cntfrq_hz : ReadHostCntFrqHz();
+	ctx.scratch_mem = scratch_map;
+	ctx.scratch_bytes = scratch_map ? payload.cfg.scratch_bytes : 0;
+	ctx.shared_mem = shared;
+	ctx.shared_bytes = shared_bytes;
+	ctx.mmio_core = static_cast<volatile std::uint32_t*>(mmio_map);
+	ctx.mmio_core_bytes = mmio_map ? kCoreMMIOSize : 0;
+	ctx.host = &host_api;
 	ctrl->ready.store(1, std::memory_order_release);
 #if defined(__aarch64__)
-	using RunFn = void (*)(void*);
-	using StepFn = std::uint32_t (*)(void*, std::uint64_t);
+	using InitFn = int (*)(AppCoreRoutineCtx*);
+	using RunFn = void (*)(AppCoreRoutineCtx*);
+	using StepFn = std::uint32_t (*)(AppCoreRoutineCtx*, std::uint64_t);
+	using QuiesceFn = void (*)(AppCoreRoutineCtx*);
+	const auto base_addr = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(image_map));
+	if (elf_export.init != 0 && elf_export.init >= base_addr && elf_export.init < base_addr + image_map_size) {
+		auto init_fn = reinterpret_cast<InitFn>(elf_export.init);
+		if (sigsetjmp(g_step_jmp, 1) == 0) {
+			g_in_step = 1;
+			(void)init_fn(&ctx);
+			g_in_step = 0;
+		} else {
+			g_in_step = 0;
+			ctrl->faulted.store(1, std::memory_order_release);
+			wd_done.store(true, std::memory_order_release);
+			_exit(0);
+		}
+	}
 	if (payload.cfg.exclusive) {
-		auto fn = reinterpret_cast<RunFn>(image_map + payload.cfg.entry_offset);
-		fn(shared);
+		if (elf_export.run == 0 || elf_export.run < base_addr || elf_export.run >= base_addr + image_map_size) _exit(10);
+		auto fn = reinterpret_cast<RunFn>(elf_export.run);
+		fn(&ctx);
 	} else {
-		auto fn = reinterpret_cast<StepFn>(image_map + payload.cfg.entry_offset);
+		if (elf_export.step == 0 || elf_export.step < base_addr || elf_export.step >= base_addr + image_map_size) _exit(10);
+		auto fn = reinterpret_cast<StepFn>(elf_export.step);
 		while (ctrl->stop_req.load(std::memory_order_acquire) == 0) {
 			if (sigsetjmp(g_step_jmp, 1) == 0) {
 				g_in_step = 1;
-				(void)fn(shared, NowNanos());
+				(void)fn(&ctx, NowNanos());
 				g_in_step = 0;
 				ctrl->steps.fetch_add(1, std::memory_order_relaxed);
 			} else {
 				g_in_step = 0;
+				if (g_fault_kind == 2) {
+					ctrl->fuse_trips.fetch_add(1, std::memory_order_relaxed);
+				}
 				ctrl->faulted.store(1, std::memory_order_release);
 				break;
 			}
 			sched_yield();
 		}
 	}
+	if (elf_export.quiesce != 0 && elf_export.quiesce >= base_addr && elf_export.quiesce < base_addr + image_map_size &&
+		ctrl->faulted.load(std::memory_order_acquire) == 0) {
+		auto quiesce_fn = reinterpret_cast<QuiesceFn>(elf_export.quiesce);
+		if (sigsetjmp(g_step_jmp, 1) == 0) {
+			g_in_step = 1;
+			quiesce_fn(&ctx);
+			g_in_step = 0;
+		} else {
+			g_in_step = 0;
+		}
+	}
+#else
+	(void)ctx;
 #endif
+	wd_done.store(true, std::memory_order_release);
 	_exit(0);
 }
 
@@ -530,6 +728,7 @@ Error AppCoreHostProcess::SpawnWithMemfds(const AppCoreHostLaunchConfig& cfg,
 	std::memset(cm, 0, 4096);
 	std::memset(sm, 0, shared_bytes_);
 	control_ = static_cast<AppCoreHostControlPage*>(cm);
+	control_->cntfrq_hz = ReadHostCntFrqHz();
 	shared_ = static_cast<std::uint8_t*>(sm);
 
 	int image_fd = -1;
@@ -616,14 +815,17 @@ Error AppCoreHostProcess::StartELF(const native::ParsedAppCoreELF& parsed,
 	std::uint64_t scratch_bytes,
 	std::uint64_t shared_bytes,
 	bool map_mmio_core,
-	int pin_cpu)
+	int pin_cpu,
+	std::uint32_t slot_id)
 {
-	std::vector<std::uint8_t> image(static_cast<std::size_t>(parsed.mem_span), 0);
-	native::RelocatedAppCore reloc;
-	Error err = native::RelocateAppCoreELF(parsed, 0, image.data(), image.size(), &reloc);
-	if (!err.ok()) return err;
-	auto it = reloc.routines.find(routine_name);
-	if (it == reloc.routines.end()) {
+	if (parsed.raw.empty()) {
+		return {ErrorCode::invalid_package, "appcore host: empty raw ELF bytes", "launch"};
+	}
+	if (routine_name.empty() || routine_name.size() >= sizeof(AppCoreHostLaunchConfig::routine_name)) {
+		return {ErrorCode::invalid_package, "appcore host: invalid routine name: " + routine_name, "launch"};
+	}
+	auto it = parsed.exports.find(routine_name);
+	if (it == parsed.exports.end()) {
 		return {ErrorCode::invalid_package, "appcore host: routine not exported: " + routine_name, "launch"};
 	}
 	const std::uint64_t entry = exclusive ? it->second.run : it->second.step;
@@ -633,12 +835,18 @@ Error AppCoreHostProcess::StartELF(const native::ParsedAppCoreELF& parsed,
 	AppCoreHostLaunchConfig cfg;
 	cfg.scratch_bytes = static_cast<std::uint32_t>(scratch_bytes);
 	cfg.shared_bytes = static_cast<std::uint32_t>(shared_bytes >= 4096 ? shared_bytes : 4096);
+	cfg.fuse_ms = 2;
+	cfg.stop_grace_ms = 5;
+	cfg.slot_id = slot_id;
 	cfg.pin_cpu = pin_cpu;
 	cfg.map_mmio_core = map_mmio_core;
 	cfg.exclusive = exclusive;
-	cfg.entry_offset = entry;
+	cfg.relocate_in_child = true;
+	cfg.raw_elf_bytes = parsed.raw.size();
 	cfg.mem_span = parsed.mem_span;
-	return SpawnWithMemfds(cfg, reloc.pages, image.data(), image.size(), "/proc/self/exe");
+	std::memcpy(cfg.routine_name, routine_name.data(), routine_name.size());
+	// Send raw ELF bytes; the child relocates against its actual randomized mmap base before W^X mprotect.
+	return SpawnWithMemfds(cfg, {}, parsed.raw.data(), parsed.raw.size(), "/proc/self/exe");
 }
 
 Error AppCoreHostProcess::StartTestCase(AppCoreHostTestCase test_case,

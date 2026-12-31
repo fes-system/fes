@@ -270,7 +270,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		c64Package, c64Receipt := de25nano.C64NetworkScope()
 		emitter := newProgramMenuEmitter(uartIRQ, expectedVerifyMenuArena == "1")
 		programService, err = nativefabric.NewProgramServiceWithMenu(load, loader, store, de25nano.ReserveConfiguration, limits,
-			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, WorkerPool: workerPool, BandConverter: bandConverter, SkipArenaReadback: expectedVerifyMenuArena != "1",
+			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory, WorkerPool: workerPool, GIC: activeGIC, BandConverter: bandConverter, SkipArenaReadback: expectedVerifyMenuArena != "1",
 				Observe: emitter.Observe,
 				Limits: scanout.MenuLimits{PublicationTimeout: 4 * time.Second,
 					ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 512, Now: time.Now, Yield: func() { serial.DrainTX(); time.Sleep(200 * time.Microsecond) }}}})

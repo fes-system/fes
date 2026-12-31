@@ -664,6 +664,12 @@ el0_no_fuse:
 TEXT ·appEL0Unwind(SB),NOSPLIT|NOFRAME,$0
 	MSR	$0xf, DAIFSet
 	WORD	$0xd51be23f		// MSR CNTP_CTL_EL0, XZR (disarm timer fuse)
+	// If unwinding out of an active EL0t on_irq dispatch, complete the pending GIC EOI first.
+	MOVD	0x3f8(R19), R9		// ctrl.curOnIRQ
+	CBZ	R9, el0_unwind_no_irq
+	MOVD	ZR, 0x3f8(R19)
+	WORD	$0xd518cc29		// MSR ICC_EOIR1_EL1, X9
+el0_unwind_no_irq:
 	MOVD	$0, R9
 	MOVD	R9, 0x3d8(R19)		// ctrl.inEL0 = 0
 	MOVD	0x3b8(R19), R9		// ctrl.el1SP
@@ -712,6 +718,46 @@ el0_is_svc:
 	B	·appSlotEL0SyncFault(SB)
 
 el0_svc_return:
+	// If returning from a nested EL0t on_irq callback (ctrl.curOnIRQ != 0), EOI the SPI
+	// and resume the interrupted EL0t code instead of unwinding appCallEL0.
+	MOVD	0x3f8(R19), R9		// ctrl.curOnIRQ
+	CBZ	R9, el0_svc_return_outer
+	MOVD	ZR, 0x3f8(R19)
+	WORD	$0xd518cc29		// MSR ICC_EOIR1_EL1, X9
+	ADD	$32, RSP		// drop appSlotEL0Sync scratch save (RSP = nested frame)
+	MOVD	0xd0(RSP), R9
+	WORD	$0xd5184109		// MSR SP_EL0, X9
+	MOVD	0xc8(RSP), R9
+	WORD	$0xd5184009		// MSR SPSR_EL1, X9
+	MOVD	0xc0(RSP), R9
+	WORD	$0xd5184029		// MSR ELR_EL1, X9
+	MOVD	0xb8(RSP), R30
+	MOVD	0xb0(RSP), R29
+	MOVD	0xa8(RSP), R19
+	WORD	$0xf94053f2		// LDR X18, [SP, #0xa0]
+	MOVD	0x98(RSP), R17
+	MOVD	0x90(RSP), R16
+	MOVD	0x88(RSP), R15
+	MOVD	0x80(RSP), R14
+	MOVD	0x78(RSP), R13
+	MOVD	0x70(RSP), R12
+	MOVD	0x68(RSP), R11
+	MOVD	0x60(RSP), R10
+	MOVD	0x58(RSP), R9
+	MOVD	0x50(RSP), R8
+	MOVD	0x48(RSP), R7
+	MOVD	0x40(RSP), R6
+	MOVD	0x38(RSP), R5
+	MOVD	0x30(RSP), R4
+	MOVD	0x28(RSP), R3
+	MOVD	0x20(RSP), R2
+	MOVD	0x18(RSP), R1
+	MOVD	0x10(RSP), R0
+	ADD	$224, RSP		// back to outer appCallEL0 SP_EL1 frame ([RSP] = ctrl)
+	DSB	$15
+	ISB	$15
+	WORD	$0xd69f03e0		// ERET
+el0_svc_return_outer:
 	MOVD	R0, 0x3d0(R19)		// ctrl.el0RetVal = X0
 	MOVD	$0, R9
 	MOVD	R9, 0x3c8(R19)		// status = OK
@@ -857,6 +903,64 @@ TEXT ·appSlotEL0IRQ(SB),NOSPLIT|NOFRAME,$0
 	MOVD	0x3b0(R19), R10		// ctrl.irqCount++
 	ADD	$1, R10
 	MOVD	R10, 0x3b0(R19)
+	// Dispatch vector interrupt to exported on_irq(ctxVA, irqID) if configured and not nested.
+	MOVD	0x3f8(R19), R10		// ctrl.curOnIRQ
+	CBNZ	R10, el0_irq_eoi
+	MOVD	0x400(R19), R10		// ctrl.curCtxVA
+	CBZ	R10, el0_irq_eoi
+	MOVD	0x3e8(R19), R10		// ctrl.activeRoutineIdx
+	ADD	$0x448, R19, R11
+	MOVD	(R11)(R10<<3), R11	// entryRetired[idx]
+	CBNZ	R11, el0_irq_eoi
+	ADD	$0x4c8, R19, R11
+	MOVD	(R11)(R10<<3), R10	// entryOnIRQ[idx]
+	CBZ	R10, el0_irq_eoi
+	// Save interrupted EL0t context into a 224-byte frame with ctrl kept at 0(RSP).
+	// Note: R9=irqID, R10=entryOnIRQ, R19=ctrl; original X9/X10/X11/X19 are in [RSP+0..24].
+	MOVD	R9, 0x3f8(R19)		// ctrl.curOnIRQ = irqID (cleared on SVC #0 return or unwind)
+	SUB	$192, RSP		// total frame = 224 bytes below outer [S0]
+	MOVD	R0, 0x10(RSP)
+	MOVD	R1, 0x18(RSP)
+	MOVD	R2, 0x20(RSP)
+	MOVD	R3, 0x28(RSP)
+	MOVD	R4, 0x30(RSP)
+	MOVD	R5, 0x38(RSP)
+	MOVD	R6, 0x40(RSP)
+	MOVD	R7, 0x48(RSP)
+	MOVD	R8, 0x50(RSP)
+	MOVD	200(RSP), R11		// original R9
+	MOVD	R11, 0x58(RSP)
+	MOVD	208(RSP), R11		// original R10
+	MOVD	R11, 0x60(RSP)
+	MOVD	216(RSP), R11		// original R11
+	MOVD	R11, 0x68(RSP)
+	MOVD	R12, 0x70(RSP)
+	MOVD	R13, 0x78(RSP)
+	MOVD	R14, 0x80(RSP)
+	MOVD	R15, 0x88(RSP)
+	MOVD	R16, 0x90(RSP)
+	MOVD	R17, 0x98(RSP)
+	WORD	$0xf90053f2		// STR X18, [SP, #0xa0]
+	MOVD	192(RSP), R11		// original R19
+	MOVD	R11, 0xa8(RSP)
+	MOVD	R29, 0xb0(RSP)
+	MOVD	R30, 0xb8(RSP)
+	WORD	$0xd538402b		// MRS X11, ELR_EL1
+	MOVD	R11, 0xc0(RSP)
+	WORD	$0xd538400b		// MRS X11, SPSR_EL1
+	MOVD	R11, 0xc8(RSP)
+	WORD	$0xd538410b		// MRS X11, SP_EL0
+	MOVD	R11, 0xd0(RSP)
+	MOVD	R19, 0x00(RSP)		// keep ctrl at [RSP+0] for nested traps / SVC #0 return
+	// Prepare EL0t invocation: on_irq(ctxVA, irqID), LR = trampoline SVC #0.
+	WORD	$0xd518402a		// MSR ELR_EL1, X10 (entryOnIRQ)
+	WORD	$0xd518401f		// MSR SPSR_EL1, XZR (EL0t, IRQs enabled)
+	MOVD	0x370(R19), R30		// ctrl.userTrampRet
+	MOVD	0x400(R19), R0		// arg0 = ctxVA
+	MOVD	R9, R1			// arg1 = irqID
+	DSB	$15
+	ISB	$15
+	WORD	$0xd69f03e0		// ERET
 el0_irq_eoi:
 	WORD	$0xd518cc29		// MSR ICC_EOIR1_EL1, X9
 el0_irq_ret:

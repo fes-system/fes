@@ -307,6 +307,7 @@ func (p *programService) startCoreAppSlots(desc corepackage.Descriptor, cpuHdmiC
 		return
 	}
 	topo := topologyFromDescriptor(desc)
+	topo.GIC = p.gic
 	if desc.CPU == nil && !cpuHdmiCapable {
 		topo.Perf1 = smp.SlotConfig{Mode: smp.SlotModeOff}
 		topo.Perf0 = smp.SlotConfig{Mode: smp.SlotModeOff}
@@ -411,6 +412,7 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 			}
 			if p.cpuHdmi.slotSess == nil {
 				topo := topologyFromDescriptor(desc)
+	topo.GIC = p.gic
 				sess, sErr := p.workerPool.AcquireSlotSession(topo)
 				if sErr != nil && !errors.Is(sErr, smp.ErrSlotsActive) {
 					backend.Close()

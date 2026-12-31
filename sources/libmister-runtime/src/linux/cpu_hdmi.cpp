@@ -1961,9 +1961,12 @@ void LinuxAppCoreSlotSession::Start(const CoreDescriptor& descriptor, const Reso
 			std::string exp_name;
 			if (native::ExtractCustomAppCoreName(r, &exp_name)) {
 				if (has_parsed_elf) {
+					std::uint32_t slot_id = 0;
+					if (std::strcmp(name, "perf0") == 0) slot_id = 1;
+					else if (std::strcmp(name, "perf1") == 0) slot_id = 2;
 					auto host = std::make_unique<linux_os::AppCoreHostProcess>();
 					if (host->StartELF(parsed_elf, exp_name, cfg.mode == "exclusive",
-							scratch, shared, map_mmio, cpu).ok()) {
+							scratch, shared, map_mmio, cpu, slot_id).ok()) {
 						custom_hosts_.push_back(std::move(host));
 					}
 				}

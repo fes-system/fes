@@ -78,12 +78,16 @@ struct AppCoreHostLaunchConfig {
 	std::uint32_t fuse_ms = 2;
 	std::uint32_t stop_grace_ms = 5;
 	std::uint32_t test_case = 0;
+	std::uint32_t slot_id = 0;
 	std::int32_t pin_cpu = -1;
 	bool map_mmio_core = false;
 	bool exclusive = false;
+	bool relocate_in_child = false;
 	std::uint32_t page_span_count = 0;
 	std::uint64_t entry_offset = 0;
 	std::uint64_t mem_span = 0;
+	std::uint64_t raw_elf_bytes = 0;
+	char routine_name[64] = {};
 };
 
 struct AppCoreHostStopResult {
@@ -112,7 +116,8 @@ public:
 		std::uint64_t scratch_bytes,
 		std::uint64_t shared_bytes,
 		bool map_mmio_core,
-		int pin_cpu);
+		int pin_cpu,
+		std::uint32_t slot_id = 0);
 
 	Error StartTestCase(AppCoreHostTestCase test_case,
 		const std::string& self_exe_path = "/proc/self/exe",
