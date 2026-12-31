@@ -221,3 +221,32 @@ func TestDiscImageStreamCoalescesSmallReads(t *testing.T) {
 		t.Fatal("coalesced staged disc bytes mismatch")
 	}
 }
+
+func TestStageDiskImageCoalescesSmallReads(t *testing.T) {
+	ctx := context.Background()
+	base := newWritableMemFS(64 << 20)
+	cfs := &countingStreamFS{writableMemFS: base}
+	lease := &uploadTestLease{r: sdcontrol.Receipt{Owner: 12, Generation: 2, Active: true, Prepared: true}}
+	store, err := New(cfs, lease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetLibraryDataRoots(FESData3CoreDataRoot, FESData3MediaDataRoot, FESData3StagedDiskImagesRoot); err != nil {
+		t.Fatal(err)
+	}
+	raw := bytes.Repeat([]byte{0x5a}, 600<<10)
+	sum := sha256.Sum256(raw)
+	sha := hex.EncodeToString(sum[:])
+
+	st, err := store.StageDiskImage(ctx, sha, int64(len(raw)), &tinyChunkReader{data: raw, chunk: 4380})
+	if err != nil || !st.Staged || st.SHA256 != sha || st.Size != int64(len(raw)) {
+		t.Fatalf("StageDiskImage = %+v err=%v", st, err)
+	}
+	if len(cfs.files) != 1 {
+		t.Fatalf("expected 1 stream write file, got %d", len(cfs.files))
+	}
+	gotSizes := cfs.files[0].sizes
+	if len(gotSizes) != 3 || gotSizes[0] != 256<<10 || gotSizes[1] != 256<<10 || gotSizes[2] != 88<<10 {
+		t.Fatalf("unexpected coalesced Write sizes: %v (want [262144 262144 90112])", gotSizes)
+	}
+}

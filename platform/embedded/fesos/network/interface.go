@@ -32,11 +32,26 @@ type Interface struct {
 	receiverDone chan struct{}
 }
 
-func newInterface(ctx context.Context, c Config, nic Device, lease DHCPLease, leaseAcquiredAt time.Time, hasLease bool, current *atomic.Pointer[Interface]) (*Interface, error) {
+const (
+	// fesosTCPBufSize is the largest multiple of the IPv4 TCP MSS (1460) that
+	// fits in an unscaled 16-bit TCP receive window (65535 bytes). Using
+	// go-net's cyw43439 default (3 * 1460 = 4380) caps LAN uploads at ~0.3 MB/s.
+	fesosTCPBufSize  = 44 * (gnet.MTU - 40)
+	fesosTCPQueueLen = 32
+)
+
+func interfaceLnetoConfig() *gnet.LnetoConfig {
 	cfg := gnet.DefaultLnetoStackConfig()
 	cfg.Hostname = "fes-native"
 	cfg.MaxActiveTCPPorts = 16
 	cfg.MaxListenerConns = 24
+	cfg.TCPBufferSize = fesosTCPBufSize
+	cfg.TCPQueueSize = fesosTCPQueueLen
+	return cfg
+}
+
+func newInterface(ctx context.Context, c Config, nic Device, lease DHCPLease, leaseAcquiredAt time.Time, hasLease bool, current *atomic.Pointer[Interface]) (*Interface, error) {
+	cfg := interfaceLnetoConfig()
 	runCtx, stop := context.WithCancelCause(ctx)
 	iface := &Interface{config: c, device: nic, ctx: runCtx, stop: stop, current: current, receiverDone: make(chan struct{})}
 	iface.leaseState.init(lease, leaseAcquiredAt, hasLease)
