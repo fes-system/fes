@@ -22,13 +22,14 @@ type settingsFirmwareFamily struct {
 // settingsFirmwareFamiliesLocked lists the families, in catalog order, with
 // the family IDs and labels the workbenches give the firmware card
 // (stdlib/systems.lua builds both from the same presentations). A core is
-// listed when the current view shows it and its saved entry says which
-// firmware file a user supplies; a kit with no catalog store lists none.
+// listed when it is installed, the current view shows it and its saved entry
+// says which firmware file a user supplies; a kit with no catalog store lists
+// none.
 func (a *App) settingsFirmwareFamiliesLocked() []settingsFirmwareFamily {
 	var families []settingsFirmwareFamily
 	index := map[string]int{}
 	for _, core := range a.coreInfo.Presented() {
-		if core.MediaProfile.FirmwareFile == "" || (!a.allCores && !a.coreReleased(core.CoreID)) {
+		if core.MediaProfile.FirmwareFile == "" || a.settingsFirmware.removed(core.CoreID) || (!a.allCores && !a.coreReleased(core.CoreID)) {
 			continue
 		}
 		if _, ok := protocol.SystemBIOSForCore(core.CoreID); ok {
@@ -62,18 +63,10 @@ type settingsFirmware struct {
 	Installed []localcores.Core
 }
 
-// installedOf is the installed ones of cores, or all of them when none is.
-func (f settingsFirmware) installedOf(cores []string) []string {
-	var out []string
-	for _, id := range cores {
-		if slices.ContainsFunc(f.Installed, func(c localcores.Core) bool { return c.CoreID == id }) {
-			out = append(out, id)
-		}
-	}
-	if len(out) == 0 {
-		return cores
-	}
-	return out
+// removed reports whether core is known not to be on this FES. A removed
+// core's catalog entry stays saved, so the entry alone does not say.
+func (f settingsFirmware) removed(core string) bool {
+	return f.Installed != nil && !slices.ContainsFunc(f.Installed, func(c localcores.Core) bool { return c.CoreID == core })
 }
 
 // needsNone reports whether core's installed package takes no firmware file,
@@ -86,7 +79,7 @@ func (a *App) fetchSettingsFirmwareLocked() {
 	a.settingsFirmware = settingsFirmware{}
 	a.biosFiles = biosFilesState{Gen: a.biosFiles.Gen + 1}
 	a.refreshBIOSFilesLocked()
-	if a.client == nil {
+	if a.client == nil && a.localCores == nil {
 		return
 	}
 	gen := a.settingsGen
@@ -98,17 +91,23 @@ func (a *App) fetchSettingsFirmwareLocked() {
 	go func() {
 		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 		defer cancel()
-		bundled, err := client.BundledFirmware(ctx)
-		var installed []localcores.Core
+		var bundled []protocol.BundledFirmware
+		var err error
+		if client != nil {
+			bundled, err = client.BundledFirmware(ctx)
+		}
+		var installed []localcores.Core // while nil, a row goes by the catalog alone
 		if local != nil {
-			installed, _ = local.List(ctx) // without it a row goes by the catalog alone
+			if listed, listErr := local.List(ctx); listErr == nil {
+				installed = append([]localcores.Core{}, listed...)
+			}
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.settingsGen != gen {
 			return
 		}
-		a.settingsFirmware = settingsFirmware{Known: true, Err: err != nil, Bundled: bundled, Installed: installed}
+		a.settingsFirmware = settingsFirmware{Known: client != nil, Err: err != nil, Bundled: bundled, Installed: installed}
 	}()
 }
 
@@ -141,6 +140,9 @@ func (a *App) settingsSystemBIOSesLocked() []protocol.SystemBIOS {
 			continue
 		}
 		for _, core := range spec.Cores {
+			if a.settingsFirmware.removed(core) {
+				continue
+			}
 			_, known, err := a.coreInfo.Get(core)
 			if a.localInstalled[core] != "" || (err == nil && known && (a.allCores || a.coreReleased(core))) {
 				out = append(out, spec)
@@ -206,7 +208,6 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 	var names []string
 	seen := map[string]bool{}
 	builtIn, own, lacking := 0, 0, 0
-	cores = a.settingsFirmware.installedOf(cores)
 	for _, core := range cores {
 		if a.settingsFirmware.needsNone(core) {
 			builtIn++
