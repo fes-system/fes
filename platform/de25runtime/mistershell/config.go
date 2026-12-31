@@ -172,9 +172,47 @@ func firstFileEntry(config string, hideMask uint32, extension string) (FileEntry
 	return FileEntry{}, false
 }
 
+func splitButtons(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if pipe := strings.IndexByte(p, '|'); pipe >= 0 {
+			p = p[:pipe]
+		}
+		out = append(out, strings.ToLower(strings.TrimSpace(p)))
+	}
+	return out
+}
+
+func controlNames(entry string) []string {
+	if entry == "" {
+		return nil
+	}
+	parts := strings.Split(entry, "/")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "lt" || p == "rt" {
+			p = p[:1]
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // JoystickMap maps FES gamepad bits onto upstream MiSTer joystick 0 bits using
 // the configuration string's jn,/J1,/J, definitions.
 func JoystickMap(config string) []JoystickEntry {
+	return JoystickMapWithMRA(config, "", "")
+}
+
+// JoystickMapWithMRA maps FES gamepad bits onto upstream MiSTer joystick 0 bits,
+// letting MRA buttonNames and buttonDefaults override CONF_STR definitions just
+// like De25MisterShellCoreDriver::LoadArcade in libmister-runtime.
+func JoystickMapWithMRA(config, buttonNames, buttonDefaults string) []JoystickEntry {
 	entries := []JoystickEntry{
 		{PadBit: PadRight, CoreBit: 1 << 0},
 		{PadBit: PadLeft, CoreBit: 1 << 1},
@@ -190,36 +228,53 @@ func JoystickMap(config string) []JoystickEntry {
 		}
 		return ""
 	}
-	names := findField("jn,")
-	if names == "" {
-		names = findField("J1,")
+	rawNames := buttonNames
+	if rawNames == "" {
+		rawNames = findField("J1,")
 	}
-	if names == "" {
-		names = findField("J,")
+	if rawNames == "" {
+		rawNames = findField("J,")
 	}
-	joystickBit := uint32(1 << 4)
-	for start := 0; start <= len(names) && joystickBit != 0; joystickBit <<= 1 {
-		end := strings.IndexByte(names[start:], ',')
-		if end < 0 {
-			end = len(names)
-		} else {
-			end += start
+	rawDefaults := buttonDefaults
+	if rawDefaults == "" {
+		rawDefaults = findField("jn,")
+	}
+	names := splitButtons(rawNames)
+	defaults := splitButtons(rawDefaults)
+	count := len(names)
+	if count == 0 {
+		count = len(defaults)
+	}
+	if count > 28 {
+		count = 28
+	}
+	given := 0
+	for button := 0; button < count; button++ {
+		if len(names) > 0 && names[button] == "-" {
+			continue
 		}
-		sub := names[start:end]
-		if pipe := strings.IndexByte(sub, '|'); pipe >= 0 {
-			sub = sub[:pipe]
+		var name string
+		if len(defaults) == 0 {
+			name = names[button]
+		} else if given < len(defaults) {
+			name = defaults[given]
 		}
-		name := strings.ToLower(sub)
-		for _, pb := range padButtonNames {
-			used := slices.ContainsFunc(entries, func(e JoystickEntry) bool { return e.PadBit == pb.bit })
-			if name == pb.name && !used {
-				entries = append(entries, JoystickEntry{PadBit: pb.bit, CoreBit: joystickBit})
+		given++
+		for _, control := range controlNames(name) {
+			// Main_MiSTer maps C/D aliases onto X/Y.
+			switch control {
+			case "c":
+				control = "x"
+			case "d":
+				control = "y"
+			}
+			for _, pb := range padButtonNames {
+				used := slices.ContainsFunc(entries, func(e JoystickEntry) bool { return e.PadBit == pb.bit })
+				if control == pb.name && !used {
+					entries = append(entries, JoystickEntry{PadBit: pb.bit, CoreBit: 1 << (4 + button)})
+				}
 			}
 		}
-		if end == len(names) {
-			break
-		}
-		start = end + 1
 	}
 	return entries
 }

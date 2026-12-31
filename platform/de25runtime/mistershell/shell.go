@@ -517,6 +517,7 @@ func (d *Driver) LoadArcade(ctx context.Context, stream, save []byte) error {
 	if err := d.status(ctx, d.statusWords, false, deadline); err != nil {
 		return err
 	}
+	d.joystick = JoystickMapWithMRA(d.config, plan.ButtonNames, plan.ButtonDefaults)
 	d.arcadeTurn = plan.Turn
 	return nil
 }

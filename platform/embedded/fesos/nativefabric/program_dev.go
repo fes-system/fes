@@ -957,6 +957,9 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 		if _, err := mistershell.PlanArcadeLoad(data); err != nil {
 			return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
 		}
+		if binding.GameID != "" && sha256HexBytes(data) != binding.BaseMediaID {
+			return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "arcade stream does not match the supplied base media digest", Phase: "request"}
+		}
 		arcade = true
 	} else if binding.Stream {
 		cartridge, err = mistershell.ParseCartridge(data)

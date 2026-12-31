@@ -284,7 +284,7 @@ func TestLoadArcade(t *testing.T) {
 	if err := d.LoadArcade(context.Background(), []byte("not-arcade"), nil); !errors.Is(err, computer.ErrArgument) {
 		t.Fatalf("expected ErrArgument for malformed stream, got %v", err)
 	}
-	stream := buildFESMRA1("", "", 4, 8, 2, []struct {
+	stream := buildFESMRA1("Fire,-,Start,Coin", "a,start,select", 4, 8, 2, []struct {
 		idx  uint32
 		data []byte
 	}{
@@ -297,6 +297,20 @@ func TestLoadArcade(t *testing.T) {
 	}
 	if got := d.ArcadeTurn(); got != 2 {
 		t.Fatalf("ArcadeTurn()=%d want 2", got)
+	}
+	// Verify MRA button mapping overrides empty CONF_STR ("-" skips bit 5).
+	if err := d.SetButtons(context.Background(), PadA|PadStart|PadSelect); err != nil {
+		t.Fatalf("SetButtons: %v", err)
+	}
+	var gotJoy0 uint32
+	for _, cmd := range io.userCmds {
+		if len(cmd) >= 3 && cmd[0] == 0x02 {
+			gotJoy0 = uint32(cmd[1]) | uint32(cmd[2])<<16
+		}
+	}
+	wantJoy0 := uint32((1 << 4) | (1 << 6) | (1 << 7))
+	if gotJoy0 != wantJoy0 {
+		t.Fatalf("MRA joy0=%#x want %#x", gotJoy0, wantJoy0)
 	}
 	// Verify reset held before file transfers and released after.
 	var statusWords []uint16
