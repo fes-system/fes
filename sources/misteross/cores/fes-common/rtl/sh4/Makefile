@@ -35,7 +35,7 @@ BIOS_CITY := ../../../../sim/dreamcast-replay.vlt $(filter-out ../holly/fes_holl
 	-DFES_DE25_HOLLY_STREAM_RECIPROCAL=1 -DFES_DE25_HOLLY_GOURAUD_RECIPROCAL=1 \
 	../holly/sim/fp32_atoms.sv "$(abspath ../holly/sim/fp32_atoms.cpp)"
 
-.PHONY: test fit fit-holly bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test g1-test
+.PHONY: test fit fit-holly fit-holly-hybrid hybrid-holly-cosim bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test g1-test
 bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
@@ -114,15 +114,64 @@ test: bios-gdrom-test yuv-test pvr-display-test sq-stage-test serial-stub-test g
 	"$(BUILD)/$(SIM_DIR)/Vfes_sh4_tb"
 
 fit: FIT_DIR = $(BUILD)/fit
-fit-holly: FIT_DIR = $(BUILD)/fit-holly
-fit-holly: FIT_PARAMETERS = set_parameter -name EXTERNAL_MEMORY 1\nset_parameter -name INTERNAL_HOLLY 1\n
-fit fit-holly:
+fit:
 	mkdir -p "$(FIT_DIR)"
 	cp $(RTL) $(HOLLY_RTL) $(PROJECT) "$(FIT_DIR)"
-	printf '%b' '$(FIT_PARAMETERS)' >> "$(FIT_DIR)/$(TOP).qsf"
 	cd "$(FIT_DIR)" && FES_QUARTUS_RUN_DIR="$(FIT_DIR)" \
 		python3 "$(QUARTUS_JOBS)" run --edition pro --stay --label agilex5-sh4-$@ --cap-minutes 25 -- \
 		"$(QUARTUS_ROOTDIR)/bin/quartus_sh" --flow compile $(TOP)
+
+fit-holly: FIT_DIR = $(BUILD)/fit-holly
+fit-holly:
+	rm -rf "$(FIT_DIR)" && mkdir -p "$(FIT_DIR)"
+	cp $(RTL) $(HOLLY_RTL) $(PROJECT) "$(FIT_DIR)"
+	cp -r "$(LPDDR4_BOARD)/caption_ip" "$(FIT_DIR)/caption_ip"
+	PYTHONPATH=../../../.. $(PYTHON) -B ../holly/sim/stage_city.py "$(FIT_DIR)"
+	python3 -c 'from pathlib import Path; p = Path("$(FIT_DIR)/$(TOP).qsf"); city = [l.strip() for l in Path("$(FIT_DIR)/city.f").read_text().splitlines() if l.strip()]; drop = {"fes_holly_texture.sv"}; lines = [l for l in p.read_text().splitlines() if not any(l.strip() == f"set_global_assignment -name SYSTEMVERILOG_FILE {f}" for f in drop | set(city))]; lines += [f"set_global_assignment -name SYSTEMVERILOG_FILE {f}" for f in city] + ["set_global_assignment -name IP_FILE caption_ip/dsp_add.ip", "set_global_assignment -name IP_FILE caption_ip/dsp_mul.ip", "set_global_assignment -name VERILOG_MACRO FES_DE25_HOLLY_STREAM_RECIPROCAL=1", "set_global_assignment -name VERILOG_MACRO FES_DE25_HOLLY_GOURAUD_RECIPROCAL=1", "set_parameter -name EXTERNAL_MEMORY 1", "set_parameter -name INTERNAL_HOLLY 1"]; p.write_text("\n".join(lines) + "\n")'
+	cd "$(FIT_DIR)" && FES_QUARTUS_RUN_DIR="$(FIT_DIR)" \
+		python3 "$(QUARTUS_JOBS)" run --edition pro --stay --label agilex5-sh4-$@ --cap-minutes 25 -- \
+		"$(QUARTUS_ROOTDIR)/bin/quartus_sh" --flow compile $(TOP)
+
+SH4_CPU_RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh4.sv
+HYBRID_RTL := $(filter-out $(SH4_CPU_RTL),$(RTL)) fes_sh4_bridge.sv
+HYBRID_COSIM_RTL := $(filter-out fes_sh7091.sv $(TOP).sv,$(HYBRID_RTL))
+APPCORE_SH4 := ../../cpu/sh4_appcore
+APPCORE_INC := ../../../../../FogCast/appcore/include
+
+fit-holly-hybrid: FIT_DIR = $(BUILD)/fit-holly-hybrid
+fit-holly-hybrid:
+	rm -rf "$(FIT_DIR)" && mkdir -p "$(FIT_DIR)"
+	cp $(HYBRID_RTL) $(HOLLY_RTL) $(PROJECT) "$(FIT_DIR)"
+	cp -r "$(LPDDR4_BOARD)/caption_ip" "$(FIT_DIR)/caption_ip"
+	$(PYTHON) -B stage_hybrid.py "$(FIT_DIR)"
+	PYTHONPATH=../../../.. $(PYTHON) -B ../holly/sim/stage_city.py "$(FIT_DIR)"
+	python3 -c 'from pathlib import Path; p = Path("$(FIT_DIR)/$(TOP).qsf"); city = [l.strip() for l in Path("$(FIT_DIR)/city.f").read_text().splitlines() if l.strip()]; drop = set("$(SH4_CPU_RTL)".split()) | {"fes_holly_texture.sv"} | set(city); lines = [l for l in p.read_text().splitlines() if not any(l.strip() == f"set_global_assignment -name SYSTEMVERILOG_FILE {f}" for f in drop)]; lines += [f"set_global_assignment -name SYSTEMVERILOG_FILE {f}" for f in city] + ["set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_bridge.sv", "set_global_assignment -name IP_FILE caption_ip/dsp_add.ip", "set_global_assignment -name IP_FILE caption_ip/dsp_mul.ip", "set_global_assignment -name VERILOG_MACRO FES_DE25_HOLLY_STREAM_RECIPROCAL=1", "set_global_assignment -name VERILOG_MACRO FES_DE25_HOLLY_GOURAUD_RECIPROCAL=1", "set_parameter -name EXTERNAL_MEMORY 1", "set_parameter -name INTERNAL_HOLLY 1"]; p.write_text("\n".join(lines) + "\n")'
+	cd "$(FIT_DIR)" && FES_QUARTUS_RUN_DIR="$(FIT_DIR)" \
+		python3 "$(QUARTUS_JOBS)" run --edition pro --stay --label agilex5-sh4-$@ --cap-minutes 25 -- \
+		"$(QUARTUS_ROOTDIR)/bin/quartus_sh" --flow compile $(TOP)
+
+hybrid-holly-cosim:
+	rm -rf "$(BUILD)/hybrid-holly-cosim" && mkdir -p "$(BUILD)/hybrid-holly-cosim"
+	$(PYTHON) -B stage_hybrid.py "$(BUILD)/hybrid-holly-cosim"
+	PYTHONPATH=../../../.. $(PYTHON) -B ../holly/sim/stage_city.py "$(BUILD)/hybrid-holly-cosim"
+	$(CC) -std=c11 -O2 -ffp-contract=off -Wall -Wextra -Werror \
+		-I"$(abspath $(APPCORE_SH4))" -I"$(abspath $(APPCORE_INC))" \
+		-c "$(abspath $(APPCORE_SH4)/sh4_interp.c)" -o "$(BUILD)/hybrid-holly-cosim/sh4_interp.o"
+	$(CC) -std=c11 -O2 -ffp-contract=off -Wall -Wextra -Werror \
+		-I"$(abspath $(APPCORE_SH4))" -I"$(abspath $(APPCORE_INC))" \
+		-c "$(abspath $(APPCORE_SH4)/sh4_jit_arm64.c)" -o "$(BUILD)/hybrid-holly-cosim/sh4_jit_arm64.o"
+	$(CC) -std=c11 -O2 -ffp-contract=off -Wall -Wextra -Werror \
+		-I"$(abspath $(APPCORE_SH4))" -I"$(abspath $(APPCORE_INC))" \
+		-c "$(abspath $(APPCORE_SH4)/sh4_appcore.c)" -o "$(BUILD)/hybrid-holly-cosim/sh4_appcore.o"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall \
+		--top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b1" \
+		-CFLAGS "-std=c++20 -O2 -ffp-contract=off -I$(abspath $(APPCORE_SH4)) -I$(abspath $(APPCORE_INC))" \
+		-LDFLAGS "$(BUILD)/hybrid-holly-cosim/sh4_interp.o $(BUILD)/hybrid-holly-cosim/sh4_jit_arm64.o $(BUILD)/hybrid-holly-cosim/sh4_appcore.o" \
+		--Mdir "$(BUILD)/hybrid-holly-cosim" $(HYBRID_COSIM_RTL) \
+		"$(BUILD)/hybrid-holly-cosim/fes_sh7091.sv" "$(BUILD)/hybrid-holly-cosim/$(TOP).sv" \
+		$(BIOS_CITY) -F "$(BUILD)/hybrid-holly-cosim/city.f" \
+		"$(abspath hybrid_holly_cosim.cpp)"
+	cd "$(BUILD)/hybrid-holly-cosim" && ./V$(TOP)
 
 CROSS_COMPILE ?= sh4-linux-gnu-
 .PHONY: gdrom-read-test
