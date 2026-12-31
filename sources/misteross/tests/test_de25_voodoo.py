@@ -148,7 +148,11 @@ class ReplayFitTests(unittest.TestCase):
                "processor|i7022~1_BLOCK_INPUT_MUX_PASSTHROUGH_X55_Y33_N0_I7_dff"]
         self.assertEqual(review([sync] + cpu)[0]["violations"], 5)
         self.assertEqual(review([sync])[0]["violations"], 1)
+        self.assertEqual(review([sync, "stage.START"])[0]["violations"], 2)
+        with self.assertRaises(machine_findings.BuildError):
+            review([sync, "stage.START", "stage.START"])
         for extra in ("fifo|wgray[0]", "link|active_sync[0]", "processor|fpu|left[0]",
+                      "stage.CHECK", "stage.START|other", "stage.START~DUPLICATE",
                       "processor|fetch|insn.op[6]", "header[13][4]", "processor|i7022~1",
                       "processor|state.ISSUE~DUPLICATE|other", "processor|gpr[8][0]"):
             with self.subTest(extra=extra), self.assertRaises(machine_findings.BuildError):

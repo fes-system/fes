@@ -17,9 +17,9 @@ SOURCES = {
     'boards/de25nano/voodoo/ia32/fes_ia32_host.sv':
         '249381fc8988449936f9a378389e96ed633a1ef42ddf01a1fd14cef0fa137594',
     'boards/de25nano/voodoo/ia32/fes_ia32.sv':
-        '69d90c332d8ad69034293b5b006b163fcc8bd18f62f8d78522a04a68aac00a81',
+        'dc9e25cfee40d37c495a571f7fb65f74827f277ed79848aca2a6c677716ac13b',
     'boards/de25nano/voodoo/ia32/fes_ia32_fetch.sv':
-        'a61b3c3db5ee0e756e781e478fb356cd49eda995a0b9d45148c0881574b86ab4',
+        '283270ba6adf17b5fe150689b018e8b2de29c48edfb2b7eb810ad250200d638a',
     'cores/fes-common/rtl/i386/fes_x87_fast.sv':
         '898a6c6b5e4ee58574a7852567d353d97e7fd7ed3e7e8f02fd3542b29f8c9241',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
@@ -58,6 +58,11 @@ FIFO_SDC = (
     '    set_max_skew 7.000 -from $launches -to $captures',
 )
 BASES = (
+    {'rule': 'TMC-20602', 'name': 'guest-start', 'count': 1, 'minimum': 0, 'sdc': (),
+     'qualifier': ('The 0013cd8cb fit reported the one-cycle START state. It loads the '
+                   'initial registers and clears counters in the CPU clock domain. '
+                   'Both the launch and the receiving registers remain timed on cpu_clk.'),
+     'match': {0: GUEST + re.escape('stage.START')}},
     *(b for b in pilot.BASES if b['name'] != 'held-status-snapshot'),
     advisory('TMC-20602', 'guest-gpr-distribution', 0, GUEST + GPR + COPY,
              'Checkpoint words 4..11 load the eight integer registers on cpu_clk. Their '

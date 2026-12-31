@@ -483,11 +483,17 @@ timer word replaces the timer interrupt. Input state comes from the
 checkpoint. BIOS, DOS startup, VGA, live keyboard interrupts, audio and
 disc streaming stay outside this experiment. A trap terminates the run.
 
-The CPU runs at 125 MHz from the TMU PLL's third output. Its two-way,
-8,192-entry decode cache uses a different address hash for each way.
-Instruction bounds are checked before filling from the immutable
-executable range. A two-way
-64 KiB write-back cache fetches aligned 32-byte lines through the HPS
+The CPU runs at 125 MHz from the TMU PLL's third output. The decode
+cache has 4,096 full entries and 8,192 compact entries, with a different
+address hash for each way. A compact entry stores a displacement, an
+immediate or a pair that fits in 32 bits. Instructions with a larger
+pair always use the full way. The CPU checks instruction bounds before
+filling from the immutable executable range. It resolves direct branch
+targets at fill time. Direct jumps and calls predict the target. For
+conditional jumps a 4,096-bit table records the last retired direction.
+Speculative lookups can neither issue memory requests nor raise faults.
+
+A two-way 64 KiB write-back cache fetches aligned 32-byte lines through the HPS
 window. The two ways share a replacement bit per set. On a dirty miss
 the controller reconstructs the original address from the victim tag
 and folded set number before writing back the full line.

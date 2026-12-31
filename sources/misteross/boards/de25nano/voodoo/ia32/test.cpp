@@ -192,6 +192,35 @@ static void decode_conflicts() {
     test(code, 2, {{4,0xfffffffe}}, 0x202, false, 10);
 }
 
+// Route the destination of a cold jump to the compact way. A and B
+// collide in the full way. Exercise both split encodings and a pair
+// which cannot be split. Check the stored value at the unencoded address.
+static void packed_operands() {
+    const Write cases[] = {
+        {0, 0xabcdef00}, {0x40004, 0}, {0xffff8010, 0xff01},
+        {0xfffffff8, 0xff8000f9}, {0x40008, 0x92345abc}
+    };
+    constexpr Word a = 0x100 - 0x1e, b = 0x1141 - 0x1e;
+    for (auto [displacement, literal] : cases) {
+        Bytes code{0xbb,0,0,8,0};       // mov ebx,0x80000
+        auto word = [&](Word x) {
+            for (int i = 0; i < 32; i += 8) code.push_back(uint8_t(x >> i));
+        };
+        // Prime the destination so a dropped zero-valued store fails too.
+        code.insert(code.end(), {0xc7,0x05}); word(0x80000 + displacement); word(~literal);
+        code.push_back(0xe9); word(a - Word(code.size()) - 4);
+        code.resize(a); code.push_back(0xe9); word(b - Word(code.size()) - 4);
+        code.resize(b); code.insert(code.end(), {0xc7,0x83}); word(displacement); word(literal);
+        code.push_back(0xa1); word(0x80000 + displacement);
+        code.insert(code.end(), {0xa3,4,0,0,0xd0, 0x0f,0x0b});
+        test(code, 2, {{4,literal}});
+    }
+    // Alternate direction, including a taken prediction when the next
+    // iteration must fall through. Count the bodies that actually run.
+    test({0xb9,64,0,0,0, 0x40, 0xa8,1, 0x74,1, 0x42, 0x49, 0x75,0xf7,
+          0x89,0x15,4,0,0,0xd0, 0x0f,0x0b}, 2, {{4,32}});
+}
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     check(argc == 2, "missing test program");
@@ -212,6 +241,7 @@ int main(int argc, char** argv) {
     }, 0x202, true);
     divisions();
     decode_conflicts();
+    packed_operands();
     // Both posts see backpressure. Stop only when the second transfers.
     test({0xb8,1,0,0,0, 0xa3,4,0,0,0xd0, 0xa3,0x28,1,0,0xd0, 0x0f,0x0b},
          0, {{4,1}, {0x128,1}});

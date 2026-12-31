@@ -36,7 +36,7 @@ module fes_ia32 (
         DIVIDE, SERVICE, FAIL
     } state_t;
     state_t state, next;
-    logic [11:0] sweep_index;
+    logic [12:0] sweep_index;
     logic [31:0] gpr [8];
     wire [31:0] eax = gpr[0], ecx = gpr[1], edx = gpr[2];
     wire [31:0] esp = gpr[4], ebp = gpr[5], esi = gpr[6], edi = gpr[7];
@@ -62,10 +62,18 @@ module fes_ia32 (
     // guest PC bit and high aliases always miss. Check once per fill.
     wire [25:0] end_pc = {1'b0,pc[24:0]} + {22'b0,entry_op.len};
     wire complete = |entry_op.len && end_pc <= {1'b0,text_hi};
+    // Resolve direct branches once. The cache keeps the absolute
+    // target so speculative fetch needs no extra address adder.
+    decoded_t cache_op;
+    always_comb begin
+        cache_op = entry_op;
+        if (entry_op.immediate && (entry_op.op == JCC || entry_op.op == JMP || entry_op.op == CALL))
+            cache_op.literal = pc + {28'd0,entry_op.len} + entry_op.literal;
+    end
     fes_ia32_fetch fetch (
         .clk,.reset,.sweep(state == SWEEP),.sweep_index,
         .jump,.accept(retire),.target,.valid,.pc,.successor,.insn(u),
-        .miss(fetch_miss),.fill(decoded && state == INSTALL && complete),.decoded(entry_op)
+        .miss(fetch_miss),.fill(decoded && state == INSTALL && complete),.decoded(cache_op)
     );
     logic [255:0] line, code_line;
     wire [351:0] window = {line[95:0],code_line};
@@ -79,7 +87,7 @@ module fes_ia32 (
     width_t size;
     logic [7:0] error;
     fes_ia32_cache cache (
-        .clk,.reset,.sweep(state == SWEEP),.sweep_index,
+        .clk,.reset,.sweep(state == SWEEP),.sweep_index(sweep_index[11:0]),
         .start(cache_start),.write(cache_write),.width(size),.cancel,
         .address(address[24:0]),.wdata,.done(cache_done),.missed(memory_miss),
         .rdata,.line,.request,.store,.block,.payload,.ack,.reply
@@ -97,7 +105,7 @@ module fes_ia32 (
     wire [31:0] left = u.dst_mem ? loaded[31:0] : value(u.rd,u.width);
     wire [31:0] right = u.immediate ? u.literal :
                         u.src_mem ? narrow(loaded[31:0],u.width) : value(u.rs,u.width);
-    wire [31:0] dest = u.immediate ? successor + u.literal : right;
+    wire [31:0] dest = right;
     logic [31:0] alu_out;
     logic [5:0] alu_flags;
     fes_ia32_alu alu (
