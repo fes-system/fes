@@ -36,7 +36,7 @@ func SafeTargetDiagnostic(remote *protocol.APIError) (message, phase string) {
 			return "Select a matching firmware or ROM file for this core package before launch.", "admission"
 		}
 		// Which BIOS file to put where: host-built from fixed system data.
-		if remote.Phase == "admission" && isMissingSystemBIOSMessage(remote.Message) {
+		if remote.Phase == "admission" && protocol.MissingBIOSSystem(remote.Message) != "" {
 			return remote.Message, "admission"
 		}
 	case protocol.CodeUnsupportedOperation:

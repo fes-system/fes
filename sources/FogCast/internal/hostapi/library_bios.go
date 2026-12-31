@@ -32,11 +32,12 @@ func (p *ContentPage) BIOSHandler() http.Handler {
 			p.addBIOS(w, r)
 			return
 		}
-		items, err := p.biosState(r.Context())
+		needs, err := p.biosNeeds(r.Context(), true)
 		if err != nil {
 			writeSessionError(w, err)
 			return
 		}
+		items := p.biosItems(r.Context(), needs)
 		reading := false
 		if shares, ok := p.service.(interface{ ReadingSharedBIOS() bool }); ok {
 			reading = shares.ReadingSharedBIOS()
@@ -63,7 +64,7 @@ func (p *ContentPage) addBIOS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusLengthRequired, "LENGTH_REQUIRED", "upload needs its length")
 		return
 	}
-	all, err := p.biosNeeds(r.Context())
+	all, err := p.biosNeeds(r.Context(), true)
 	if err != nil {
 		writeSessionError(w, err)
 		return
@@ -130,10 +131,7 @@ func (p *ContentPage) addBIOS(w http.ResponseWriter, r *http.Request) {
 // biosHeld tells for each of needs whether FES has a file for it.
 func (p *ContentPage) biosHeld(ctx context.Context, needs []contentpage.BIOSNeed) []bool {
 	held := make([]bool, len(needs))
-	items, err := p.biosState(ctx)
-	if err != nil {
-		return held
-	}
+	items := p.biosItems(ctx, needs)
 	for i, need := range needs {
 		held[i] = slices.ContainsFunc(items, func(item contentpage.BIOSItem) bool {
 			return item.CoreID == need.CoreID && item.ROMID == need.ROMID && len(item.Files) > 0

@@ -422,7 +422,7 @@ func TestSettingsFirmwareFamiliesComeFromTheCatalog(t *testing.T) {
 		t.Fatalf("no catalog store = %+v", none)
 	}
 	app.settingsFirmware = settingsFirmware{Known: true}
-	if got := app.settingsFirmwareSummaryLocked(); got != "No systems need firmware files" {
+	if got, _, _ := app.settingsFirmwareSummaryLocked(); got != "No systems need firmware files" {
 		t.Fatalf("summary = %q", got)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -171,53 +170,7 @@ func (s *Service) pceCDSystemCardFile() string {
 // MissingSystemBIOS is the launch error for a system whose BIOS is not
 // there: what to put where.
 func MissingSystemBIOS(system protocol.System) error {
-	return protocol.FirmwareAdmissionError(missingSystemBIOSMessage(system))
-}
-
-// missingSystemBIOSMessage is MissingSystemBIOS's text. It is built only
-// from protocol.SystemBIOSes, so SafeTargetDiagnostic lets it through to
-// the player as it is.
-func missingSystemBIOSMessage(system protocol.System) string {
-	spec, ok := protocol.SystemBIOSFor(system)
-	if !ok {
-		return "this system needs its BIOS"
-	}
-	var names []string
-	for _, part := range spec.Parts {
-		if part.Optional {
-			continue
-		}
-		if len(part.Names) > 0 {
-			names = append(names, strings.Join(part.Names, " or "))
-		} else {
-			names = append(names, "a "+part.Label+" of "+sizesText(part.Sizes))
-		}
-	}
-	return spec.Name + " needs your own BIOS: put " + strings.Join(names, ", ") +
-		" in the BIOS folder of your " + spec.Name + " games folder (the games page can upload it), or in a BIOS/" + spec.Name + " folder beside your games folders"
-}
-
-// isMissingSystemBIOSMessage reports whether message is the missing-BIOS
-// text of one of protocol.SystemBIOSes.
-func isMissingSystemBIOSMessage(message string) bool {
-	for _, spec := range protocol.SystemBIOSes {
-		if message == missingSystemBIOSMessage(spec.System) {
-			return true
-		}
-	}
-	return false
-}
-
-func sizesText(sizes []int64) string {
-	parts := make([]string, len(sizes))
-	for i, size := range sizes {
-		if size%1024 == 0 {
-			parts[i] = strconv.FormatInt(size/1024, 10) + " KiB"
-		} else {
-			parts[i] = strconv.FormatInt(size, 10) + " bytes"
-		}
-	}
-	return strings.Join(parts, " or ")
+	return protocol.FirmwareAdmissionError(protocol.MissingSystemBIOSMessage(system))
 }
 
 // misterBootSystems are the systems whose games a MiSTer port runs, for the
@@ -356,7 +309,7 @@ func missingMisterBootROM(descriptor corepackage.Descriptor, slot corepackage.Fi
 		if len(file.Candidates) > 0 {
 			files = append(files, strings.Join(file.Candidates, " or "))
 		} else {
-			files = append(files, "a "+sizesText(file.Sizes)+" "+file.Role+" file")
+			files = append(files, "a "+contentpage.FormatSizes(file.Sizes)+" "+file.Role+" file")
 		}
 	}
 	return protocol.FirmwareAdmissionError(name + " needs your own boot ROM (" + slot.ID + "): put " + strings.Join(files, ", ") +

@@ -932,11 +932,6 @@ func settingsSectionShortBadge(id, summary string) string {
 	switch id {
 	case settingsSectionFolders:
 		return "Games"
-	case settingsSectionFirmware:
-		if strings.Contains(strings.ToLower(summary), "needs your files") {
-			return "Needs ROM"
-		}
-		return "Built in"
 	case settingsSectionUpdates:
 		if strings.Contains(strings.ToLower(summary), "update") {
 			return "Updates"

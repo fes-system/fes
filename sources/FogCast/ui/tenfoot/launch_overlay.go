@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -12,14 +13,15 @@ import (
 // Progress is a real phase string (launch message or session stage); it
 // never invents a percentage.
 type LaunchOverlayCopy struct {
-	Visible bool
-	Failed  bool
-	Heading string
-	Title   string
-	Phase   string
-	Reason  string
-	Hint    string // empty while no button does anything
-	Elapsed string
+	Visible    bool
+	Failed     bool
+	Heading    string
+	Title      string
+	Phase      string
+	Reason     string
+	BIOSAction string
+	Hint       string // empty while no button does anything
+	Elapsed    string
 }
 
 func launchOverlayVisible(snap Snapshot) bool {
@@ -70,6 +72,12 @@ func launchOverlayCopy(snap Snapshot) LaunchOverlayCopy {
 			copy.Phase = ""
 		}
 		copy.Hint = launchOverlayFailHint(snap.Affinity)
+		if snap.LaunchBIOS != "" {
+			copy.BIOSAction = detailsWord(snap.Affinity) + "  Add BIOS"
+			if snap.Affinity == InputMouse {
+				copy.BIOSAction = "Add BIOS"
+			}
+		}
 	}
 	return copy
 }
@@ -153,6 +161,19 @@ func launchOverlayFailHint(kind InputKind) string {
 	return selectWord(kind) + " retry  " + backWord(kind) + " back to room  " + settingsWord(kind) + " settings"
 }
 
+// A rejected package selection, preparation or launch can all ask for a
+// BIOS. The host names the system, which can differ from the selected game.
+func (a *App) launchBIOSLocked() string {
+	if !a.kitHost || (a.launch.Phase != "error" && a.launch.Phase != "host") {
+		return ""
+	}
+	return string(protocol.MissingBIOSSystem(a.launch.ErrorMessage))
+}
+
+func launchBIOSButton(panel rectI) rectI {
+	return rectI{X: panel.X + 20, Y: panel.Y + panel.H - 82, W: min(192, panel.W-40), H: 36}
+}
+
 func (a *App) launchOverlayActiveLocked() bool {
 	if a == nil || a.room == nil {
 		return false
@@ -174,6 +195,10 @@ func (a *App) handleLaunchOverlayLocked(cmd Command) {
 		return
 	case "error", "host":
 		switch cmd {
+		case CmdSearch, CmdDetails:
+			if system := a.launchBIOSLocked(); system != "" {
+				a.openSystemBIOSCardLocked(system)
+			}
 		case CmdSelect:
 			a.retryLaunchOverlayLocked()
 		case CmdBack:

@@ -979,8 +979,11 @@ local function scroll_to_focus(grid, L)
 end
 
 local function move_systems(dx, dy)
+  -- With only consoles installed, Computers is empty and the category is
+  -- the only highlighted item. Keep the D-pad on that list.
+  if #shown == 0 then in_rail = true end
   if in_rail then
-    if dx > 0 then in_rail = false return true end
+    if dx > 0 and #shown > 0 then in_rail = false return true end
     if dy < 0 and class_i == 1 then in_menu = true return true end
     local next_i = math.max(1, math.min(#CLASSES, class_i + dy))
     if next_i ~= class_i then

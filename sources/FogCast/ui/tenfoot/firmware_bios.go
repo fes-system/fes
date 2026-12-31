@@ -134,15 +134,20 @@ func (a *App) systemBIOSCardLocked(spec protocol.SystemBIOS) firmwareCardContent
 	c := firmwareCardContent{Kicker: spec.Name + " BIOS", Primary: "Close"}
 	files := a.systemBIOSFilesLocked(spec)
 	switch {
-	case !a.kitHost || a.biosFiles.Err:
+	case !a.kitHost:
 		c.Title = "The " + spec.Name + " needs your BIOS"
 		c.Body = []string{a.systemBIOSDescriptionLocked(spec)}
-		if a.kitHost {
-			c.Title = "FES can't check the " + spec.Name + " BIOS right now"
-		}
+		return c
+	case a.biosFiles.Err:
+		c.Title = "FES can't check the " + spec.Name + " BIOS right now"
+		c.Body = []string{"You can still choose a file. FES checks it before copying."}
+		c.Secondary, c.AddFirst = firmwareAddFile, true
 		return c
 	case !a.biosFiles.Known:
 		c.Title = "Looking for your " + spec.Name + " BIOS…"
+		// Looking on a share can take several seconds. A second press
+		// should open the picker, not close the card during that read.
+		c.Secondary, c.AddFirst = firmwareAddFile, true
 		return c
 	case !missingBIOSFiles(files):
 		c.Title = "The " + spec.Name + " BIOS is ready"
@@ -156,7 +161,7 @@ func (a *App) systemBIOSCardLocked(spec protocol.SystemBIOS) firmwareCardContent
 	c.AddFirst = missingBIOSFiles(files)
 	for _, file := range files {
 		if len(file.Files) > 0 {
-			c.Body = append(c.Body, "✓ "+file.Label+": "+file.Files[0])
+			c.Body = append(c.Body, "•  "+file.Label+": "+file.Files[0])
 			continue
 		}
 		wanted := strings.Join(file.Names, " or ")
@@ -169,7 +174,7 @@ func (a *App) systemBIOSCardLocked(spec protocol.SystemBIOS) firmwareCardContent
 		}
 		c.Body = append(c.Body, "•  "+file.Label+": "+state+" ("+wanted+")")
 	}
-	c.Footnote = append(c.Footnote, "FES looks in a BIOS folder beside your Games folder (BIOS/"+spec.Name+"), and in the BIOS folder of your "+spec.Name+" games folder.")
+	c.Footnote = append(c.Footnote, "FES copies the file to the BIOS folder on your card.")
 	if spec.Hint != "" && c.AddFirst {
 		c.Footnote = append(c.Footnote, "Tip: "+spec.Hint+".")
 	}
@@ -184,7 +189,8 @@ func biosSizesText(sizes []int64) string {
 	return strings.Join(parts, " or ")
 }
 
-// openSystemBIOSCardLocked opens a system BIOS row's card over Settings.
+// openSystemBIOSCardLocked opens the card over Settings, a system's menu
+// or a failed launch. The underlying selection stays available for retry.
 func (a *App) openSystemBIOSCardLocked(system string) {
 	spec, ok := protocol.SystemBIOSFor(protocol.System(system))
 	if !ok || a.firmwareCard.Open || a.firmwareCard.Loading {

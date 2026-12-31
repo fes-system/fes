@@ -213,37 +213,11 @@ func ComputeBIOSNeeds(descriptors []corepackage.Descriptor, offered map[protocol
 		if system == "" {
 			system = protocol.System(d.Core.System)
 		}
-		if !offered[system] {
-			continue
-		}
-		// A system the host opens itself reads its BIOS parts (below), never
-		// the package's own firmware ROM, so that ROM gets no row: a file
-		// uploaded for it would never be used.
-		hostOpened := slices.ContainsFunc(protocol.SystemBIOSes, func(spec protocol.SystemBIOS) bool {
-			return slices.Contains(spec.Cores, d.Core.ID)
-		})
-		var roms []struct {
-			id   string
-			size int64
-		}
-		if rom := d.ROM; !hostOpened && rom != nil && rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
-			roms = append(roms, struct {
-				id   string
-				size int64
-			}{rom.ID, rom.SourceSize})
-		}
-		for _, rom := range d.ROMs {
-			if !hostOpened && rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
-				roms = append(roms, struct {
-					id   string
-					size int64
-				}{rom.ID, rom.SourceSize})
-			}
-		}
-		for _, spec := range protocol.SystemBIOSes {
-			if !slices.Contains(spec.Cores, d.Core.ID) || !offered[spec.System] {
-				continue
-			}
+		// The package needn't name a system. For games the host opens
+		// itself the core ID determines the BIOS, even on a multi-system
+		// core (e.g. PC Engine CD). Ignore its package firmware ROM.
+		spec, hostOpened := protocol.SystemBIOSForCore(d.Core.ID)
+		if hostOpened && offered[spec.System] {
 			for i := range spec.Parts {
 				part := spec.Parts[i]
 				key := "system-bios\x00" + string(spec.System) + "\x00" + part.ID
@@ -264,6 +238,27 @@ func ComputeBIOSNeeds(descriptors []corepackage.Descriptor, offered map[protocol
 					Part:   &part,
 					Hint:   hint,
 				})
+			}
+		}
+		if !offered[system] {
+			continue
+		}
+		var roms []struct {
+			id   string
+			size int64
+		}
+		if rom := d.ROM; !hostOpened && rom != nil && rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
+			roms = append(roms, struct {
+				id   string
+				size int64
+			}{rom.ID, rom.SourceSize})
+		}
+		for _, rom := range d.ROMs {
+			if !hostOpened && rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
+				roms = append(roms, struct {
+					id   string
+					size int64
+				}{rom.ID, rom.SourceSize})
 			}
 		}
 		bootName := d.Core.Name
