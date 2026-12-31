@@ -10,7 +10,7 @@ module fes_sst1 (
     input  logic [23:0] host_addr,
     input  logic [31:0] host_data,
     output logic [31:0] status,
-    output wire [14:0] card_events,
+    output wire [15:0] card_events,
     output logic fault,
     output logic [23:0] fault_addr,
     output logic mem_valid, mem_read, gather,
@@ -512,7 +512,7 @@ module fes_sst1 (
     logic invalidate;
     always_ff @(posedge clk) invalidate <= !reset && posting && write_ready;
     wire [6:0] raster_events;
-    assign card_events = {rendering, dirty, mem_idle, valid, swap && !swap_due,
+    assign card_events = {valid && take, rendering, dirty, mem_idle, valid, swap && !swap_due,
                           needs_front && !front_grant, commit_swap, used == 0, raster_events};
     fes_sst1_raster raster (
         .raster_events,

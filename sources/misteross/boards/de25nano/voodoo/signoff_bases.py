@@ -9,7 +9,7 @@ TABLE = 'boards/de25nano/voodoo/signoff_bases.py'
 SOURCES = {
     **pilot.SOURCES, **window.SOURCES,
     'boards/de25nano/voodoo/fes_de25_voodoo.sv':
-        '611ca357edfd9c73fa4985ed323aba44190d418e2e00a17f5ae2bd750585c090',
+        'b115f1a61ef2d0de5026f1c8dffe825f00d75fe096cf1a61fe820fe539ad590a',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
         'f907d52741ce7fcba984f21343529ae05caaf02eee72e3dfc3779e1affeab702',
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',

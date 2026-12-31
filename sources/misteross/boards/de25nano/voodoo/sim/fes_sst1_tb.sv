@@ -44,7 +44,7 @@ module fes_sst1_tb (
     );
 
     wire unused_front_request;
-    wire [14:0] unused_card_events;
+    wire [15:0] unused_card_events;
     wire [5:0] unused_port_events;
     wire unused_tmu_valid, unused_tmu_write;
     wire [16:0] unused_tmu_addr;

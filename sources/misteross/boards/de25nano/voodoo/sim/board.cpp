@@ -352,7 +352,77 @@ struct FeedBus {
     }
 };
 
-static void live(const std::string& path, bool fifty) {
+static void dma_faults(const std::string& path) {
+    for (auto mode : {"zero", "size", "bad", "abort", "bus", "pair", "unsafe"}) {
+        Board b(path);
+        b.reset();
+        b.start();
+        b.until([&]{return b.ram.bursts>50;}, "no scanout");
+        FeedBus bus{b};
+        auto& w = b.capture;
+        w.commands.resize(1024);
+        std::string fault = mode;
+        if (fault == "zero" || fault == "size") {
+            check(!bus.write(20, fault == "zero" ? 0 : 0x800001), "bad count accepted");
+        } else {
+            if (fault == "bad") w.commands[3] = 1;
+            if (fault == "unsafe") w.commands[0] = 0x80;
+            w.stall = fault == "abort";
+            w.corrupt = fault == "bus";
+            check(bus.write(20, 128), "launch failed");
+            if (fault == "pair") check(!bus.write(8, 0x120), "paired write during DMA");
+            if (fault == "abort") {
+                b.until([&]{return w.blocked;}, "no stalled read", 1000);
+                b.command(2, 0, 0);
+                b.step(600);
+                check(!(b.access(Port::Window, 8)&4), "reported drained with stalled DMA");
+                w.stall = false;
+                b.until([&]{return w.pending;}, "read not accepted", 500);
+                check(!(b.access(Port::Window, 8)&4), "reported drained with outstanding DMA");
+                b.until([&]{return b.access(Port::Window, 8)==7;}, "hold drain", 1000);
+                check(w.beats == 32 && !bus.get(20), "lost or published aborted read");
+                continue;
+            }
+        }
+        b.step(1000);
+        check((bus.get(16)&8) && !w.pending && !bus.get(20) && !bus.get(24) &&
+              w.offers <= 1, "failed to stop faulty DMA");
+    }
+    std::cout << "PASS DMA range, protocol, response and hold faults\n";
+}
+
+static void dma_stream(Board& b, FeedBus& bus, Bytes stream, unsigned first) {
+    // Prepend one NOP to force an odd tail and an unaligned swap.
+    stream.insert(stream.begin(), {0x20,1,0,0,0,0,0,0});
+    auto& w = b.capture;
+    w.commands = stream;
+    unsigned total = stream.size()/8;
+    check((bus.get(16)&512) && bus.write(20,total), "DMA unavailable");
+    check((bus.get(16)&0x60f)==0x403, "doorbell state");
+    unsigned frame=0;
+    for (unsigned poll=0; poll<1800 && frame<4; ++poll) {
+        b.step(10000);
+        unsigned seq = bus.get(4);
+        check((bus.get(16)&0x60f)==0x403, "DMA failed");
+        if (seq==frame) continue;
+        check(seq==++frame && bus.get(8)==0x31504617, "skipped swap");
+        uint32_t counters[23], partition = 0;
+        for (auto& value : counters) value = bus.get(12);
+        for (int j=1; j<=13; ++j) partition += counters[j];
+        unsigned count = 1 + (frame/2)*((total-1)/2) + (frame%2)*first;
+        check(partition == counters[0] && counters[0] && counters[21]==count &&
+              counters[22]==seq && !bus.get(12) && bus.get(4)==seq, "DMA swap snapshot");
+    }
+    check(frame==4 && !(bus.get(16)&16) && bus.get(20)==total && bus.get(24)==total &&
+          2*w.beats==total+1 && w.overlap, "DMA delivery or shared access");
+    b.until([&]{return b.display.frames>=5 && w.frames>=5;}, "missing DMA frames");
+    check(!b.display.amber && !b.display.red &&
+          b.ram.surfaces==std::vector<unsigned>({614400,0,614400,0,614400}), "DMA swap sequence");
+    check(!bus.write(20,1), "second DMA on used session");
+    std::cout << "PASS DMA " << total << " records in " << w.offers << " bursts and 4 swaps\n";
+}
+
+static void live(const std::string& path, bool fifty, bool dma) {
     auto dir = path.substr(0, path.find_last_of('/')+1);
     auto clear = load_file(dir+"clear.sst"), triangle = load_file(dir+"triangle.sst");
     if (fifty) clear=load_file(dir+"tile.sst");
@@ -372,6 +442,7 @@ static void live(const std::string& path, bool fifty) {
         stream.insert(stream.end(),clear.begin(),clear.end());
         stream.insert(stream.end(),triangle.begin(),triangle.end());
     }
+    if (dma) return dma_stream(b,bus,stream,clear.size()/8);
     sst1::Producer<FeedBus> feeder(bus);
     size_t i=0, full=0, pauses=0;
     while (i<stream.size()) {
@@ -455,9 +526,10 @@ int main(int argc, char** argv) try {
     check(argc == 3 || argc == 4, "usage: board FRAME.ppm [built-in|faults|FILE.sst] [50|60]");
     if (argc == 4) check(std::string(argv[3]) == "50" || std::string(argv[3]) == "60", "bad video rate");
     std::string image = argv[1], mode = argv[2];
-    if (mode == "live") {
-        live(image, argc == 4 && std::string(argv[3]) == "50");
+    if (mode == "live" || mode == "dma") {
+        live(image, argc == 4 && std::string(argv[3]) == "50", mode=="dma");
     } else if (mode == "faults") {
+        dma_faults(image);
         interrupted(image);
         for (auto test : {"partial", "padding", "write-error", "read-error", "short-read"})
             failure(image, test);

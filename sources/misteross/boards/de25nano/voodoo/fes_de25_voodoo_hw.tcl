@@ -21,7 +21,7 @@ foreach file {fes_sdram.v fes_sdram_de25.v fes_de25_computer_transport.v fes_gp_
 foreach file {fes_core_mailbox.v fes_de25_min_session_display.v fes_menu_control.v
     fes_sst1_pkg.sv fes_sst1_fifo.sv fes_sst1_plane.sv fes_sst1_spans.sv fes_sst1_slice.sv fes_sst1_p8.sv fes_sst1_texture.sv
     fes_sst1_raster.sv fes_sst1.sv fes_sst1_de25.sv fes_sst1_sequencer.sv
-    fes_sst1_cartridge.sv fes_sst1_stream.sv fes_sst1_scanout.sv fes_sst1_managed.sv fes_sst1_sdram.sv} {
+    fes_sst1_cartridge.sv fes_sst1_dma.sv fes_sst1_stream.sv fes_sst1_scanout.sv fes_sst1_managed.sv fes_sst1_sdram.sv} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }
 foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
@@ -77,7 +77,7 @@ foreach {signal direction width} {address Output 32 burstcount Output 7 read Out
     waitrequest Input 1 readdata Input 128 readdatavalid Input 1 response Input 2} {
     add_interface_port avm avm_$signal $signal $direction $width
 }
-# Write-only 128-bit HPS DDR capture window master in machine_clk.
+# 128-bit HPS DDR command and capture window master in machine_clk.
 foreach {name width} {win 128} {
     add_interface $name avalon start
     set_interface_property $name associatedClock machine_clk

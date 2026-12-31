@@ -97,7 +97,7 @@ module fes_de25_voodoo #(
     output wire [31:0] window_readdata,
     output wire window_readdatavalid, window_writeresponsevalid, window_waitrequest,
     output wire [1:0] window_response,
-    // Single write-only capture window master in machine_clk (128-bit F2SDRAM).
+    // Capture and command DMA window master in machine_clk (128-bit F2SDRAM).
     output wire [31:0] win_address,
     output wire [7:0] win_burstcount,
     output wire win_read, win_write,
@@ -365,7 +365,11 @@ module fes_de25_voodoo #(
         .tmu_valid, .tmu_write, .tmu_addr, .tmu_data, .tmu_be, .tmu_ready, .tmu_rvalid, .tmu_rdata,
         .sdram_clk, .sdram_cke, .sdram_addr, .sdram_ba, .sdram_cs_n, .sdram_dqm, .sdram_ras_n, .sdram_cas_n, .sdram_we_n, .sdram_dq_i, .sdram_dq_o, .sdram_dq_oe
     );
+    wire dma_idle, dma_fault, dma_valid, dma_ready, dma_enable, dma_start;
+    wire dma_granted = grant_valid && !window_hold;
+    wire [63:0] dma_word;
     fes_sst1_managed replay (
+        .dma_granted, .dma_idle, .dma_fault, .dma_valid, .dma_word, .dma_ready, .dma_enable, .dma_start,
         .tmu_valid, .tmu_write, .tmu_addr, .tmu_data, .tmu_be, .tmu_ready, .tmu_rvalid, .tmu_rdata,
         .feed_address(feed_command[40:36]), .feed_read(feed_pending && feed_command[42]),
         .feed_write(feed_pending && feed_command[41]), .feed_byteenable(feed_command[35:32]),
@@ -425,6 +429,10 @@ module fes_de25_voodoo #(
         .avm_byteenable(p0_byteenable), .avm_waitrequest(p0_waitrequest)
     );
 
+    wire [31:0] capture_address;
+    wire [7:0] capture_burstcount;
+    wire [15:0] capture_byteenable;
+    wire capture_write, capture_waitrequest, unused_capture_read;
     fes_de25_hps_window_capture window (
         .reset_n(machine_reset_n), .hold(window_hold),
         .grant_valid(grant_valid), .grant_base(grant_base),
@@ -434,14 +442,21 @@ module fes_de25_voodoo #(
         .p0_address(p0_address), .p0_burstcount(p0_burstcount),
         .p0_waitrequest(p0_waitrequest), .p0_write(p0_write),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable),
-        .win_address(win_address), .win_burstcount(win_burstcount),
-        .win_read(win_read), .win_write(win_write),
-        .win_writedata(win_writedata), .win_byteenable(win_byteenable),
-        .win_waitrequest(win_waitrequest), .win_writeresponsevalid(win_writeresponsevalid),
+        .win_address(capture_address), .win_burstcount(capture_burstcount),
+        .win_read(unused_capture_read), .win_write(capture_write),
+        .win_writedata(win_writedata), .win_byteenable(capture_byteenable),
+        .win_waitrequest(capture_waitrequest), .win_writeresponsevalid(win_writeresponsevalid),
         .window_idle(window_idle)
     );
 
-    wire unused = ^{win_response, win_readdatavalid, win_readdata};
+    fes_sst1_dma commands (
+        .clk(machine_clk), .reset(!machine_reset_n), .grant_valid(dma_granted), .grant_base,
+        .enable(dma_enable), .start(dma_start), .records(feed_command[23:0]),
+        .idle(dma_idle), .fault(dma_fault), .valid(dma_valid), .word(dma_word), .ready(dma_ready),
+        .capture_address, .capture_burstcount, .capture_byteenable, .capture_write, .capture_waitrequest,
+        .win_address, .win_burstcount, .win_byteenable, .win_read, .win_write,
+        .win_waitrequest, .win_readdatavalid, .win_readdata, .win_response
+    );
     fes_de25_hps_window_control window_control (
         .clk_sys(clk_sys), .reset_n(reset_n), .address(window_address), .read(window_read),
         .write(window_write), .byteenable(window_byteenable), .writedata(window_writedata),
@@ -449,7 +464,7 @@ module fes_de25_voodoo #(
         .writeresponsevalid(window_writeresponsevalid), .response(window_response),
         .waitrequest(window_waitrequest), .machine_clk(machine_clk), .machine_reset_n(machine_reset_n),
         .grant_valid(grant_valid), .grant_base(grant_base), .fault_clear(fault_clear),
-        .machine_drained(window_idle && p0_drained), .machine_held(window_hold),
+        .machine_drained(window_idle && p0_drained && dma_idle), .machine_held(window_hold),
         .fault_port(fault_port), .fault_no_grant(fault_no_grant), .fault_outside(fault_outside)
     );
 

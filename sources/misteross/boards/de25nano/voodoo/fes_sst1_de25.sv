@@ -20,7 +20,7 @@ module fes_sst1_de25 #(
     input  logic [23:0] host_addr,
     input  logic [31:0] host_data,
     output logic [31:0] status,
-    output wire [14:0] card_events,
+    output wire [15:0] card_events,
     output wire [5:0] port_events,
     output logic fault, mem_fault, drained,
     output logic [23:0] fault_addr,

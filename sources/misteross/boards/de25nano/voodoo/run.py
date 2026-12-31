@@ -237,6 +237,7 @@ def main():
     live_texture(exe, out)
     for rate in ("50", "60"):
         subprocess.run([board, out / "triangle.ppm", "live", rate], check=True, timeout=180)
+    subprocess.run([board, out / "triangle.ppm", "dma", "60"], check=True, timeout=180)
     if args.captures:
         for name, (prefix, digest, image_digest) in CAPTURES.items():
             src = args.captures / (name + ".bin")

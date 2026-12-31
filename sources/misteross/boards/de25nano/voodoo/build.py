@@ -41,7 +41,7 @@ FPGA_DDR_HZ = machine.MACHINE_HZ
 
 CARD = ("fes_sst1_pkg.sv", "fes_sst1_fifo.sv", "fes_sst1_plane.sv", "fes_sst1_spans.sv", "fes_sst1_slice.sv", "fes_sst1_p8.sv", "fes_sst1_texture.sv",
         "fes_sst1_raster.sv", "fes_sst1.sv", "fes_sst1_de25.sv", "fes_sst1_sequencer.sv",
-        "fes_sst1_cartridge.sv", "fes_sst1_stream.sv", "fes_sst1_scanout.sv", "fes_sst1_managed.sv")
+        "fes_sst1_cartridge.sv", "fes_sst1_dma.sv", "fes_sst1_stream.sv", "fes_sst1_scanout.sv", "fes_sst1_managed.sv")
 SDRAM = ("fes_sdram.v", "fes_sdram_de25.v")
 LOCAL = CARD + ("fes_sst1_sdram.sv", COMPONENT + ".sv", COMPONENT + "_hw.tcl")
 SHARED = ("fes_de25_raw_capture_dyn.v", "fes_de25_hps_window_capture.v")
@@ -118,7 +118,9 @@ def generate_ip(project, quartus):
 
 def record_parameters(root):
     return {"signoff_findings_review_policy": "de25-pc386-reviewed-signoff-findings-v1",
-            "window_purpose": "raw-video", "render_memory": "fpga-lpddr4-b",
+            "window_purpose": "raw-video-and-sst1-dma",
+            "command_offset": 0x04000000, "command_bytes": 64 << 20, "command_burst_beats": 32,
+            "render_memory": "fpga-lpddr4-b",
             "texture_memory": "board-sdram", "tmu_hz": 100000000, "tmu_cas": 3,
             "frame_format": "FV56", "frame_width": 640, "frame_height": 480,
             "replay_words": 8192, "feed_offset": FEED_OFFSET, "feed_words": 2048}

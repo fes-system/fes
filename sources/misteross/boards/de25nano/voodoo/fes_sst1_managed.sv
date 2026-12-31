@@ -3,6 +3,9 @@
 module fes_sst1_managed #(
     parameter logic [6:0] WINDOW = 0
 ) (
+    input wire dma_granted, dma_idle, dma_fault, dma_valid,
+    input wire [63:0] dma_word,
+    output wire dma_ready, dma_enable, dma_start,
     input  wire [4:0] feed_address,
     input  wire feed_read, feed_write,
     input  wire [3:0] feed_byteenable,
@@ -68,7 +71,7 @@ module fes_sst1_managed #(
             port_lost <= 0;
         end else begin
             if (hold) stopping <= 1;
-            else if (drained && scan_idle) stopping <= 0;
+            else if (drained && scan_idle && dma_idle) stopping <= 0;
             ready <= calibrated && controller_ready;
             if (ready && (!calibrated || !controller_ready)) port_lost <= 1;
         end
@@ -89,10 +92,11 @@ module fes_sst1_managed #(
     wire live_valid;
     wire [23:0] live_addr;
     wire [31:0] live_data;
-    wire [14:0] card_events;
+    wire [15:0] card_events;
     wire [5:0] port_events;
     wire scan_conflict;
     fes_sst1_stream stream (
+        .dma_granted, .dma_idle, .dma_fault, .dma_valid, .dma_word, .dma_ready, .dma_enable, .dma_start,
         .card_events, .port_events, .scan_conflict,
         .clk, .reset, .hold(halted), .published, .failed, .status,
         .address(feed_address), .read(feed_read), .write(feed_write),

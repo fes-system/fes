@@ -191,15 +191,47 @@ struct Window {
     Bytes memory = Bytes(3*slot, 0xe7);
     unsigned offset = 0, left = 0, frames = 0;
     std::deque<unsigned> replies;
+    Bytes commands;
+    unsigned beats = 0, pending = 0, due = 0, offers = 0;
+    bool stall = false, corrupt = false, blocked = false;
+    bool overlap = false;
 
     void drive(Dut& d, const Lpddr& ram) {
-        d.win_waitrequest = (ram.seed >> 29) == 1;
+        d.win_waitrequest = stall || (ram.seed >> 29) == 1;
         d.win_writeresponsevalid = !replies.empty() && replies.front() <= ram.cycle;
+        d.win_readdatavalid = !d.win_writeresponsevalid && pending &&
+                              ram.cycle >= due && (ram.seed & 7);
+        d.win_response = corrupt && d.win_readdatavalid ? 2 : 0;
+        if (d.win_readdatavalid) {
+            for (unsigned i=0; i<4; ++i) {
+                unsigned pos = beats*16 + i*4;
+                // Padding after an odd final record must never enter the FIFO.
+                d.win_readdata[i] = pos < commands.size() ? le32(&commands[pos]) : ~0u;
+            }
+        }
     }
 
     void sample(const Dut& d, unsigned cycle, const Frame& frame) {
         if (d.win_writeresponsevalid) replies.pop_front();
-        check(!d.win_read, "raw capture tried to read from the grant");
+        check(!blocked || d.win_read, "lost stalled read");
+        blocked = d.win_read && d.win_waitrequest;
+        if (d.win_read) {
+            check(!left && !d.win_write && !pending, "interleaved window burst");
+            unsigned total = (commands.size()+15)/16;
+            check(beats < total && d.win_byteenable == 65535 &&
+                  d.win_address == grant + 0x4000000 + beats*16 &&
+                  d.win_burstcount == std::min(32u, total-beats), "out-of-range DMA");
+            if (!blocked) {
+                ++offers;
+                pending = d.win_burstcount;
+                due = cycle + 15;
+            }
+        }
+        overlap |= d.win_write && pending;
+        if (d.win_readdatavalid) {
+            --pending;
+            ++beats;
+        }
         if (!d.win_write || d.win_waitrequest) return;
         if (!left) {
             left = d.win_burstcount;

@@ -133,7 +133,7 @@ class ReplayFitTests(unittest.TestCase):
                                               build.board.capture(build), model="default")
         params = json.loads(record)["parameters"]
         self.assertEqual(params["render_memory"], "fpga-lpddr4-b")
-        self.assertEqual(params["window_purpose"], "raw-video")
+        self.assertEqual(params["window_purpose"], "raw-video-and-sst1-dma")
         self.assertEqual(params["f2sdram_data_width"], 128)
         self.assertEqual(params["machine_clock_hz"], 52222222)
         self.assertEqual(params["pixel_clock_hz"], 74250000)
