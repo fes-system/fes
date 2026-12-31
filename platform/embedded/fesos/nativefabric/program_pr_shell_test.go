@@ -28,7 +28,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"

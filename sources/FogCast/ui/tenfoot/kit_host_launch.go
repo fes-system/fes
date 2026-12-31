@@ -52,13 +52,14 @@ func (a *App) resolveKitHostSessionTitleLocked() {
 // before using the normal host session path. The room lock is never held while
 // content is imported or the host checks the package.
 // packages is the installed packages to offer the host, best first; it starts
-// the first that takes the game. disc says that the game's disc is copied to the kit first.
-func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, disc bool) {
+// the first that takes the game. disc says that the game's disc is copied to
+// the kit first, anyCopy that the player chose the game and not a file, so the
+// host may take another copy of it.
+func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, disc, anyCopy bool) {
 	if a.hostAwaitStatus || a.kitHostPreparing || a.launch.Phase == "launching" || a.sessionStopOfferedLocked() {
 		return
 	}
-	a.kitHostPreparing = true
-	a.status = "Preparing " + label + "…"
+	a.beginKitHostPrepareLocked(label)
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -78,14 +79,14 @@ func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, d
 		}
 		var entry hostclient.CoreEntry
 		if err == nil {
-			entry, err = a.client.PrepareLocalCoreEntry(ctx, packages, gameID)
+			entry, err = a.client.PrepareLocalCoreEntry(ctx, packages, gameID, anyCopy)
 		}
 		if isStaleRevision(err) {
 			// A core changed since the menu read the kit's inventory (Get
 			// More updated it): start the same game once with the package
 			// that is installed now, so the press that asked for it starts it.
 			if next := currentPackages(ctx, cores, coreIDs); len(next) > 0 && !slices.Equal(next, packages) {
-				entry, err = a.client.PrepareLocalCoreEntry(ctx, next, gameID)
+				entry, err = a.client.PrepareLocalCoreEntry(ctx, next, gameID, anyCopy)
 			}
 		}
 		if err == nil {
@@ -94,7 +95,7 @@ func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, d
 			if err == nil {
 				a.mu.Lock()
 				defer a.mu.Unlock()
-				a.kitHostPreparing = false
+				a.endKitHostPrepareLocked()
 				a.status = ""
 				a.startLaunchGameLocked(game)
 				return
@@ -102,13 +103,13 @@ func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, d
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		a.kitHostPreparing = false
+		a.endKitHostPrepareLocked()
 		if isStaleRevision(err) {
 			// The core changed since the kit's inventory was read (an update
 			// or another selection): read it again so the next Play uses the
 			// package that is installed now.
 			a.refreshKitInventoryLocked(ctx)
-			a.status = "The core for " + label + " changed. Press Play again."
+			a.answerRoomLocked("The core for " + label + " changed. Press Play again.")
 			return
 		}
 		if a.room == nil {
@@ -119,9 +120,29 @@ func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, d
 		a.status = ""
 		a.bumpSessionGenLocked()
 		a.launch = LaunchSnapshot{GameID: gameID, Title: label, Phase: "error", Message: "could not prepare the game",
-			kitHostRetry: &kitHostStart{packages, gameID, label, disc}}
+			kitHostRetry: &kitHostStart{packages, gameID, label, disc, anyCopy}}
 		a.launch.setErrorFrom(err)
 	}()
+}
+
+// PrepareSnapshot is a game being prepared on the kit before it can launch.
+// Input waits meanwhile, so the launch box says what is going on.
+type PrepareSnapshot struct {
+	Title     string
+	Line      string // progress, when there is any to give
+	StartedAt time.Time
+}
+
+func (a *App) beginKitHostPrepareLocked(title string) {
+	a.kitHostPreparing = true
+	a.kitHostPrepare = PrepareSnapshot{Title: title, StartedAt: time.Now()}
+	a.status = "Preparing " + title + "…"
+	a.clearRoomPressLocked()
+}
+
+func (a *App) endKitHostPrepareLocked() {
+	a.kitHostPreparing = false
+	a.kitHostPrepare = PrepareSnapshot{}
 }
 
 // kitHostStart is what startKitHostEntryLocked was asked to start, for retry in
@@ -129,7 +150,7 @@ func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, d
 type kitHostStart struct {
 	packages      []string
 	gameID, label string
-	disc          bool
+	disc, anyCopy bool
 }
 
 // watchKitHostDisc shows how far the copy of a disc is until done closes.
@@ -153,7 +174,9 @@ func (a *App) watchKitHostDisc(ctx context.Context, gameID, label string, done <
 		default:
 		}
 		if err == nil && progress.GameID == gameID && progress.TotalBytes > 0 {
-			a.status = "Preparing " + label + "…  " + discPercent(progress.DoneBytes, progress.TotalBytes)
+			percent := discPercent(progress.DoneBytes, progress.TotalBytes)
+			a.kitHostPrepare.Line = "Copying the disc  " + percent
+			a.status = "Preparing " + label + "…  " + percent
 		}
 		a.mu.Unlock()
 	}

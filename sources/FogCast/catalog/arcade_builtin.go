@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"embed"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -20,6 +21,25 @@ type builtinArcadeGame struct {
 	zips  []string // the zips it reads, in its order, without folders
 }
 
+// arcadeDeviceZips are MAME zips that hold a chip many boards share, not a
+// game: the QSound chip's program, which CPS-1.5 and CPS-2 games read.
+var arcadeDeviceZips = []string{"qsound.zip"}
+
+// IsArcadeDeviceZIP reports whether name is a MAME zip of such a chip.
+func IsArcadeDeviceZIP(name string) bool {
+	return slices.Contains(arcadeDeviceZips, strings.ToLower(path.Base(name)))
+}
+
+// builtinArcadeTitle is an MRA's name in its fork. Go can't embed a file with
+// an apostrophe in its name, so that is kept as %27.
+func builtinArcadeTitle(file string) string {
+	title := strings.TrimSuffix(file, path.Ext(file))
+	if decoded, err := url.PathUnescape(title); err == nil {
+		return decoded
+	}
+	return title
+}
+
 // builtinArcadeGames is every built-in game by each zip it reads.
 var builtinArcadeGames = sync.OnceValue(func() map[string]*builtinArcadeGame {
 	games := map[string]*builtinArcadeGame{}
@@ -32,11 +52,11 @@ var builtinArcadeGames = sync.OnceValue(func() map[string]*builtinArcadeGame {
 		if err != nil {
 			panic(err)
 		}
-		game := &builtinArcadeGame{title: strings.TrimSuffix(entry.Name(), path.Ext(entry.Name())), mra: data}
+		game := &builtinArcadeGame{title: builtinArcadeTitle(entry.Name()), mra: data}
 		for _, match := range mraZIPs.FindAllSubmatch(mraComment.ReplaceAll(data, nil), -1) {
 			for _, name := range strings.Split(string(match[1]), "|") {
 				name = strings.ToLower(path.Base(strings.TrimSpace(name)))
-				if games[name] == nil {
+				if games[name] == nil && !IsArcadeDeviceZIP(name) {
 					games[name] = game
 					game.zips = append(game.zips, name)
 				}

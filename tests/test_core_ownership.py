@@ -139,7 +139,7 @@ class ContractTest(unittest.TestCase):
 
     def test_a_package_declaring_contractless_interfaces_is_kept(self):
         manifest = dict(self.manifest, interfaces=[
-            {'id': 'fes.expansion.coleco-bus', 'major': 2, 'minor': 0, 'required': False},
+            {'id': 'fes.expansion.zx81-bus', 'major': 2, 'minor': 0, 'required': False},
             {'id': 'fes.capture.de25-native', 'major': 1, 'minor': 0, 'required': False}])
         self.assertEqual(core_ownership.incompatibilities(manifest, self.registry), [])
         manifest['interfaces'][0]['major'] = 1

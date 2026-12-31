@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	rag "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -616,8 +616,6 @@ func personaSystemName(p Persona) string {
 		return "pc286"
 	case "fes.sg1000":
 		return "sg1000"
-	case "fes.coleco":
-		return "coleco"
 	case "fes.sms":
 		return "sms"
 	default:

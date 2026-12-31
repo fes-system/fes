@@ -42,7 +42,7 @@ func sameStaticRoot(a, b StaticPersona) bool {
 	return a == b
 }
 func (m Manifest) validateStaticPersona() error {
-	if m.Device != StaticDevice || m.Slot != Slot || m.Map != StaticMap || m.SlotMajor != 2 || m.SlotMinor != 0 || m.SlotIndex != 0 || m.BoundaryPatch != nil || m.Partial == nil {
+	if m.Device != StaticDevice || m.Slot != Slot || m.Map != StaticMap || m.SlotMajor != 2 || m.SlotMinor != 0 || m.SlotIndex != 0 || m.Partial == nil {
 		return errors.New("unsupported static partial target or slot")
 	}
 	if err := m.Partial.validate(); err != nil {

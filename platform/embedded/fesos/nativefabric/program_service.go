@@ -17,22 +17,22 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/atapaged"
-	"github.com/fes-system/fes/platform/embedded/fesos/atapicd"
+	"github.com/fes-system/fes/platform/de25runtime/atapaged"
+	"github.com/fes-system/fes/platform/de25runtime/atapicd"
 	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/model3loader"
-	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
-	"github.com/fes-system/fes/platform/embedded/fesos/ndsloader"
+	"github.com/fes-system/fes/platform/de25runtime/mpu401"
+	"github.com/fes-system/fes/platform/de25runtime/ndsloader"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/pc386net"
+	"github.com/fes-system/fes/platform/de25runtime/pc386net"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -154,6 +154,12 @@ type programService struct {
 	audioPCM1         audiotap.PCM1Source
 	audioDriverMu     sync.Mutex
 	misterShellDriver *mistershell.Driver
+	misterDirectSystem  protocol.System
+	misterDiscCleanup   func()
+	misterBackupID      protocol.MediaRecordIdentity
+	misterBackupLayout  string
+	misterBackupRev     string
+	misterBackupInitial []byte
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
 	mpu401Server   *mpu401.Service
@@ -1162,6 +1168,7 @@ func (s *ProgramService) launchWithRetainer(
 	p.activeROMLink = romLink
 	p.viewMu.Unlock()
 	p.setMisterShellAudio(ms)
+	p.startCoreAppSlots(activeDesc, hasDE25CaptureInterface(activeDesc))
 	return ProgramSession{p, view.Generation}, nil
 }
 
@@ -1308,6 +1315,11 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	var capturedNDSGameID string
 	var capturedNDSCardSHA string
 	var capturedNDSBackup []byte
+	var capturedMisterBackup []byte
+	var capturedMisterID protocol.MediaRecordIdentity
+	var capturedMisterLayout string
+	var capturedMisterRev string
+	var capturedMisterInitial []byte
 	// Model 3 requires execution to remain outside reset while capturing EEPROM.
 	if p.model3Loader != nil {
 		var stopErr error
@@ -1326,6 +1338,29 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	}
 	if p.computer != nil && !p.closed {
 		if m := p.computer.MisterShell(); m != nil {
+			if m.HasActiveDisc() {
+				if !p.skipPersistence && p.misterBackupLayout != "" {
+					snap, bErr := m.ReadBackup(control)
+					if bErr != nil {
+						m.StopDisc()
+						if p.misterDiscCleanup != nil {
+							p.misterDiscCleanup()
+							p.misterDiscCleanup = nil
+						}
+						return ComputerObservation{}, p.fail(bErr)
+					}
+					capturedMisterBackup = snap
+					capturedMisterID = p.misterBackupID
+					capturedMisterLayout = p.misterBackupLayout
+					capturedMisterRev = p.misterBackupRev
+					capturedMisterInitial = p.misterBackupInitial
+				}
+				m.StopDisc()
+			}
+			if p.misterDiscCleanup != nil {
+				p.misterDiscCleanup()
+				p.misterDiscCleanup = nil
+			}
 			if qErr := m.Quiesce(control); qErr != nil {
 				return ComputerObservation{}, p.fail(qErr)
 			}
@@ -1524,8 +1559,13 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.pendingZX81Tape = nil
 	p.pendingZX81Frozen = false
 	p.mediaUnits = [cg.FesCoreMediaUnitCount]programMediaUnitState{}
+	p.misterBackupID = protocol.MediaRecordIdentity{}
+	p.misterBackupLayout = ""
+	p.misterBackupRev = ""
+	p.misterBackupInitial = nil
 	p.skipPersistence = false
 	p.viewMu.Lock()
+	p.misterDirectSystem = ""
 	p.devMode = false
 	p.devPersistent = false
 	p.activeDesc = corepackage.Descriptor{}
@@ -1635,6 +1675,22 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 					return observed, p.fail(errors.Join(saveErr, leaseErr))
 				}
 				p.enqueuePendingNDSCapture(capturedNDSGameID, capturedNDSCardSHA, capturedNDSBackup)
+				if firstSaveErr == nil {
+					firstSaveErr = saveErr
+				}
+			}
+		}
+		if len(capturedMisterBackup) > 0 && capturedMisterLayout != "" && !bytes.Equal(capturedMisterBackup, capturedMisterInitial) {
+			if _, saveErr := p.store.SaveMediaRecord(control, capturedMisterID, capturedMisterLayout, capturedMisterRev, capturedMisterBackup); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+					return observed, p.fail(errors.Join(saveErr, leaseErr))
+				}
+				p.enqueuePendingMediaCapture(pendingMediaCapture{
+					id:          capturedMisterID,
+					layoutID:    capturedMisterLayout,
+					expectedRev: capturedMisterRev,
+					data:        capturedMisterBackup,
+				})
 				if firstSaveErr == nil {
 					firstSaveErr = saveErr
 				}

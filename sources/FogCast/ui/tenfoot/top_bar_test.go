@@ -14,9 +14,9 @@ func placeOn(s Snapshot) string {
 		return rooms.PlaceSettings
 	case s.Room.ID == catalogRoomID:
 		return rooms.PlaceCatalog
-	case s.Room.ID == defaultHomeID && roomTextHas(s, "X A-Z"):
+	case s.Room.ID == defaultHomeID && roomTextHas(s, "Favourites"):
 		return rooms.PlaceGames
-	case s.Room.ID == defaultHomeID && roomTextHas(s, "A Open"):
+	case s.Room.ID == defaultHomeID && roomTextHas(s, "Utilities"):
 		return rooms.PlaceSystems
 	}
 	return ""

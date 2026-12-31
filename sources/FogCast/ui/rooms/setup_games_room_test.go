@@ -266,11 +266,12 @@ func TestSetupGamesPicksAShareFolderAndShowsWhatWasFound(t *testing.T) {
 	if strings.Contains(text, "Get the missing systems\n") == strings.Contains(text, "Continue\n") {
 		t.Fatalf("found buttons:\n%s", text)
 	}
-	for i := 0; i < 8 && r.Destination().LauncherAction == "games_folders"; i++ {
-		r.Input("down")
-	}
 	if d := r.Destination(); d.LauncherAction != "setup_continue" {
-		t.Fatalf("first found button = %+v, want setup_continue", d)
+		t.Fatalf("focus on the found screen = %+v, want setup_continue", d)
+	}
+	press(t, r, "up")
+	if d := r.Destination(); d.LauncherAction != "games_folders" {
+		t.Fatalf("above the found buttons = %+v, want a system's folder", d)
 	}
 }
 

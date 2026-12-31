@@ -197,6 +197,37 @@ struct CoreFirmwareDeclaration {
 	std::vector<CoreFirmwareSlot> slots;
 };
 
+struct CoreCpuSlot {
+	std::string mode;
+	std::string routine;
+	std::vector<std::string> routines;
+	std::uint32_t max_step_us = 0;
+};
+
+struct CoreCpuSlots {
+	bool has_perf1 = false;
+	CoreCpuSlot perf1;
+	bool has_perf0 = false;
+	CoreCpuSlot perf0;
+	bool has_eff0 = false;
+	CoreCpuSlot eff0;
+};
+
+struct CoreCpuDeclaration {
+	std::string abi;
+	bool has_slots = false;
+	CoreCpuSlots slots;
+};
+
+struct ResolvedCoreCpuTopology {
+	CoreCpuSlot perf1;
+	CoreCpuSlot perf0;
+	CoreCpuSlot eff0;
+
+	bool FindRoutineSlot(const std::string& routine, std::string* slot_name) const;
+	bool HasRoutine(const std::string& routine) const;
+};
+
 struct CoreDescriptor {
 	std::uint16_t format = 0;
 	CoreMetadata core;
@@ -215,7 +246,78 @@ struct CoreDescriptor {
 	CoreMediaDeclaration media;
 	bool has_firmware = false;
 	CoreFirmwareDeclaration firmware;
+	bool has_cpu = false;
+	CoreCpuDeclaration cpu;
 };
+
+inline bool CoreCpuSlotHasRoutine(const CoreCpuSlot& slot, const std::string& routine)
+{
+	if (slot.mode == "exclusive") return slot.routine == routine;
+	if (slot.mode == "pipeline") {
+		for (const auto& item : slot.routines) {
+			if (item == routine) return true;
+		}
+	}
+	return false;
+}
+
+inline CoreCpuSlot ResolveCoreCpuSlotWithDefaultStep(const CoreCpuSlot& slot)
+{
+	CoreCpuSlot out = slot;
+	if (out.mode == "pipeline" && out.max_step_us == 0) out.max_step_us = 100;
+	return out;
+}
+
+inline bool ResolvedCoreCpuTopology::FindRoutineSlot(const std::string& routine, std::string* slot_name) const
+{
+	if (CoreCpuSlotHasRoutine(perf1, routine)) {
+		if (slot_name) *slot_name = "perf1";
+		return true;
+	}
+	if (CoreCpuSlotHasRoutine(perf0, routine)) {
+		if (slot_name) *slot_name = "perf0";
+		return true;
+	}
+	if (CoreCpuSlotHasRoutine(eff0, routine)) {
+		if (slot_name) *slot_name = "eff0";
+		return true;
+	}
+	return false;
+}
+
+inline bool ResolvedCoreCpuTopology::HasRoutine(const std::string& routine) const
+{
+	return FindRoutineSlot(routine, nullptr);
+}
+
+inline ResolvedCoreCpuTopology ResolveCoreCpuTopology(const CoreDescriptor& descriptor)
+{
+	ResolvedCoreCpuTopology out;
+	const bool has_slots = descriptor.has_cpu && descriptor.cpu.has_slots;
+	if (has_slots && descriptor.cpu.slots.has_perf1) {
+		out.perf1 = ResolveCoreCpuSlotWithDefaultStep(descriptor.cpu.slots.perf1);
+	} else {
+		out.perf1.mode = "exclusive";
+		out.perf1.routine = "fes.routine.hdmi_scanout";
+	}
+	if (has_slots && descriptor.cpu.slots.has_eff0) {
+		out.eff0 = ResolveCoreCpuSlotWithDefaultStep(descriptor.cpu.slots.eff0);
+	} else {
+		out.eff0.mode = "pipeline";
+		out.eff0.routines = {"fes.routine.usb_input", "fes.routine.audio_fifo"};
+		out.eff0.max_step_us = 100;
+	}
+	if (has_slots && descriptor.cpu.slots.has_perf0) {
+		out.perf0 = ResolveCoreCpuSlotWithDefaultStep(descriptor.cpu.slots.perf0);
+	} else if (CoreCpuSlotHasRoutine(out.perf1, "fes.routine.hdmi_scanout") ||
+		CoreCpuSlotHasRoutine(out.eff0, "fes.routine.hdmi_scanout")) {
+		out.perf0.mode = "exclusive";
+		out.perf0.routine = "fes.routine.hdmi_helper";
+	} else {
+		out.perf0.mode = "off";
+	}
+	return out;
+}
 
 struct SupportedInterface {
 	std::string id;
@@ -1290,6 +1392,8 @@ public:
 	Runtime(Hardware&, LogSink&, const std::string& test_instance,
 		const std::string& test_capture_reader = {});
 	void SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBackend>()> factory);
+	void ReadAppCoreInputForTest(bool* armed, std::uint32_t* chord_flags,
+		std::uint32_t* pad0_buttons, std::array<std::uint8_t, 8>* kbd_hid) const;
 #endif
 	~Runtime();
 	Runtime(const Runtime&) = delete;
@@ -1336,8 +1440,6 @@ public:
 		const Pc386SerialConfig* serial = nullptr,
 		const Pc386NetConfig* net = nullptr);
 	Error LoadComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&);
-	Error LoadLibraryPartsCore(const std::string&, const std::string&, const std::string&, const CoreCompositionRequest&);
-	Error InspectPartsCore(const std::string&, const std::string&, const CoreCompositionRequest&, CorePackageInspection*);
 	Error LoadInitializedCore(const std::string&, const std::string&, const std::string&, const std::string&);
 	Error LoadInitializedLibraryCore(const std::string&, const std::string&, const std::string&,
 		const std::string&, const std::string&);

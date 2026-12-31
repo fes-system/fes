@@ -387,3 +387,27 @@ function draw() end
 		t.Fatalf("room text: %v", err)
 	}
 }
+
+func TestNativeUIProgrammingShortcut(t *testing.T) {
+	_, a, _ := newSurroundKit(t, programmingSession("spectrum"))
+	programmingTestApp(a)
+	waitFor(t, a, "playing", func(s Snapshot) bool { return s.Surround.Active && a.coreOwnsPadInput() })
+	id := rawDeviceID(1)
+	a.mu.Lock()
+	a.delegatedV2Active = true
+	a.nativeKeyboardGeneration = 1
+	if err := a.nativeUIRaw.replace(nativeRawBoundary{Publisher: [16]byte{1}, Devices: []nativeRawDevice{{ID: id}}}); err != nil {
+		a.mu.Unlock()
+		t.Fatal(err)
+	}
+	for _, code := range []uint16{29, 56, nativeKeyF12} {
+		if err := a.nativeUIRaw.edge(id, code, true, true); err != nil {
+			a.mu.Unlock()
+			t.Fatal(err)
+		}
+	}
+	token := a.issueNativeUIActionLocked(1, id, nativeKeyF12, true, false)
+	a.mu.Unlock()
+	a.handleNativeKeyboardUIOnly(id, nativeKeyF12, "f12", nativeHIDUsage(nativeKeyF12), true, token, time.Now())
+	waitFor(t, a, "native shortcut", func(s Snapshot) bool { return s.Programming.Machine == "spectrum" && a.coreOwnsPadInput() })
+}

@@ -1,11 +1,14 @@
 package fogcast
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -166,5 +169,79 @@ func TestDreamcastAndDSFirmwareComeFromTheGamesFolder(t *testing.T) {
 	writeSized(t, filepath.Join(nds, catalog.BIOSFolder, "firmware.bin"), int(protocol.NDSFirmwareBytes))
 	if got := s.ndsSystemFolder(); got != filepath.Join(nds, catalog.BIOSFolder) {
 		t.Fatalf("nds = %q", got)
+	}
+}
+
+// slowShare gives s a games folder on a network share whose BIOS folders are
+// still being read, for longer than a menu waits; the read ends soon, and
+// then folders are found.
+func slowShare(s *Service, system protocol.System, folders map[protocol.System][]string) {
+	root := catalog.Root{ID: "share", System: system, Path: catalog.NetworkShareMountDir + "/nas/Games/" + string(system)}
+	s.roots, s.rootsByID = []catalog.Root{root}, map[string]catalog.Root{root.ID: root}
+	_, far := s.biosPlaces()
+	c, reading := &s.shareBIOSFolders, make(chan struct{})
+	c.mu.Lock()
+	c.reading, c.began, c.at = reading, time.Now().Add(-sharedBIOSWait), time.Time{}
+	c.mu.Unlock()
+	time.AfterFunc(100*time.Millisecond, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.key, c.at, c.reading = far.key(), time.Now(), nil
+		c.index = biosIndex{folders: folders}
+		close(reading)
+	})
+}
+
+// A launch that finds no BIOS waits for a share that is still being read,
+// and doesn't say that a BIOS is missing which is there.
+func TestALaunchWaitsForTheBIOSOnASlowShare(t *testing.T) {
+	ctx := context.Background()
+	for system, file := range map[protocol.System]string{
+		protocol.NeoGeoPlatform: "Game.neo", protocol.N64Platform: "Game.z64", protocol.PsxPlatform: "Game.cue",
+		protocol.MegaCDPlatform: "Game.cue", protocol.PceCDPlatform: "Game.cue", protocol.DreamcastPlatform: "Game.gdi",
+	} {
+		t.Run(string(system), func(t *testing.T) {
+			spec, _ := protocol.SystemBIOSFor(system)
+			dir := t.TempDir()
+			for i, part := range spec.Parts {
+				if part.Optional {
+					continue // an optional part is not waited for
+				}
+				name := fmt.Sprintf("part%d.bin", i)
+				if len(part.Names) > 0 {
+					name = part.Names[0]
+				}
+				writeSized(t, filepath.Join(dir, name), int(part.Sizes[0]))
+			}
+			s := &Service{}
+			game := catalog.Game{ID: "game", System: system, RelativePath: file, Kind: catalog.SourceKindRaw}
+			missing := MissingSystemBIOS(system).Error()
+			// The file itself is offline, so the launch stops right after the BIOS.
+			slowShare(s, system, map[protocol.System][]string{system: {dir}})
+			if _, err := s.directCDEntry(ctx, game); err == nil || err.Error() == missing {
+				t.Fatalf("with the BIOS on a slow share: %v", err)
+			}
+			slowShare(s, system, nil)
+			if _, err := s.directCDEntry(ctx, game); err == nil || err.Error() != missing {
+				t.Fatalf("with no BIOS there: %v", err)
+			}
+		})
+	}
+}
+
+// Of the boot ROMs of a MiSTer port, only one that the launched file needs is
+// waited for.
+func TestALaunchWaitsForARequiredBootROMOnASlowShare(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	writeSized(t, filepath.Join(dir, "disksys.rom"), 8<<10)
+	nes := misterShellPort("p", "mister.nes", true).Descriptor
+	s := &Service{}
+	found := map[protocol.System][]string{"fds": {dir}}
+	slowShare(s, "fds", found)
+	if files := s.awaitMisterBootFiles(ctx, nes, "nes"); len(files) != 0 {
+		t.Fatalf("a cartridge waited for the disk system's BIOS: %v", files)
+	}
+	if files := s.awaitMisterBootFiles(ctx, nes, "fds"); files["nes_fds_bios"] != filepath.Join(dir, "disksys.rom") {
+		t.Fatalf("boot ROMs = %v", files)
 	}
 }

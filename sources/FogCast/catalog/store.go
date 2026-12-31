@@ -38,6 +38,7 @@ type RootReport struct {
 	RootID                                                    string
 	System                                                    protocol.System
 	Added, Updated, Unchanged, Invalid, Missing, Unrecognised int
+	Unread                                                    int // files that could not be read this time
 	Offline                                                   bool
 	Reason                                                    string
 }

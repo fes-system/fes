@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/appliance/blockprobe"
@@ -17,7 +18,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
 	"github.com/fes-system/fes/sources/software/internal/kitquiet"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -47,7 +48,7 @@ const (
 var (
 	placeFirstMatch = time.Second
 	placeMatchLimit = 15 * time.Second
-	placeRetry      = time.Minute
+	placeRetry      = 10 * time.Second
 	placeRetryLimit = 30 * time.Minute
 )
 
@@ -135,6 +136,9 @@ type gamesPlaces struct {
 	dir     string
 	fixed   string // the card's games folder on a kit, else ""
 	quiet   func() bool
+	// remote says whether path is on a share or USB drive that FES
+	// remembers, and whether that is mounted now.
+	remote func(path string) (remembered, mounted bool)
 
 	mu     sync.Mutex
 	state  placesState
@@ -167,7 +171,7 @@ func (s *Service) StartGamesPlaces(ctx context.Context) {
 }
 
 func readGamesPlaces(s *Service, dir, fixed string) (*gamesPlaces, error) {
-	p := &gamesPlaces{service: s, dir: dir, fixed: fixed, quiet: func() bool { return kitquiet.Job() != "" },
+	p := &gamesPlaces{service: s, dir: dir, fixed: fixed, quiet: func() bool { return kitquiet.Job() != "" }, remote: s.rememberedRemote,
 		listed: map[string]listedPlace{}, live: map[string]*livePlace{}, again: map[string]bool{}, kick: make(chan struct{}, 1)}
 	if err := readPlacesFile(filepath.Join(dir, gamesPlacesFile), &p.state); err != nil {
 		return nil, err
@@ -328,6 +332,18 @@ func (p *gamesPlaces) refresh() {
 	p.mu.Lock()
 	for _, path := range p.pathsLocked() {
 		p.dueLocked(path)
+	}
+	p.mu.Unlock()
+	p.wake()
+}
+
+// retryOffline lists the places that could not be read again now.
+func (p *gamesPlaces) retryOffline() {
+	p.mu.Lock()
+	for _, path := range p.pathsLocked() {
+		if live := p.liveLocked(path); live.state == "offline" {
+			live.due = time.Now()
+		}
 	}
 	p.mu.Unlock()
 	p.wake()
@@ -538,6 +554,36 @@ func (p *gamesPlaces) rootsChanged(previous, next []catalog.Root) {
 	}
 }
 
+// away reports whether err, from a look at path, comes from a remembered
+// share or drive that is gone for now. The folder is read once it is back.
+func (p *gamesPlaces) away(path string, err error) bool {
+	remembered, mounted := p.remote(path)
+	if !remembered || errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.ENOTDIR) {
+		return false
+	}
+	return !mounted || !errors.Is(err, fs.ErrNotExist)
+}
+
+// rememberedRemote says whether path is on a network share or USB drive the
+// player chose, and whether that is mounted now.
+func (s *Service) rememberedRemote(path string) (remembered, mounted bool) {
+	if s.networkShares != nil {
+		for _, share := range s.networkShares.List() {
+			if insideFolder(share.Path, path) {
+				return true, share.Mounted
+			}
+		}
+	}
+	if s.usbGames != nil {
+		for _, drive := range s.usbGames.List() {
+			if drive.Games && insideFolder(filepath.Join(catalog.USBGamesMountDir, drive.ID), path) {
+				return true, drive.Mounted
+			}
+		}
+	}
+	return false, false
+}
+
 // firstListing reports whether a place is being listed that never was to the
 // end, and the files found there so far.
 func (p *gamesPlaces) firstListing() (listing bool, files int) {
@@ -613,7 +659,7 @@ func (p *gamesPlaces) add(path string) error {
 	if !filepath.IsAbs(clean) || clean == filepath.Dir(clean) || blockprobe.Skips(clean) {
 		return ErrGamesPlace
 	}
-	if info, err := os.Stat(clean); err != nil || !info.IsDir() {
+	if info, err := os.Stat(clean); err != nil && !p.away(clean, err) || err == nil && !info.IsDir() {
 		return ErrGamesPlace
 	}
 	p.mu.Lock()

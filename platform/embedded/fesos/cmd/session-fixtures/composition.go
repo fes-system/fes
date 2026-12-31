@@ -63,9 +63,8 @@ func addComposition(dir, oracle string, body []byte, original *corepackage.Archi
 	if cut < 0 {
 		return fmt.Errorf("missing source ROM fixture declaration")
 	}
-	text := strings.ReplaceAll(string(manifest[:cut]), "format = 3", "format = 4")
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "fes.pong", "fes.coleco"), "fes.simple-game", "fes.application")
-	destinations, err := expansion.BlankROMDestinations(base, 24*256*40, 124, 32, 3906, 3442)
+	text := strings.NewReplacer("fes.pong", "fes.atari-st", "fes.simple-game", "fes.computer", "fes.gamepad", "fes.gamepad.ports").Replace(string(manifest[:cut]))
+	destinations, err := expansion.BlankROMDestinations(base, 24*256*40, 1769, 32, 2806, 5162)
 	if err != nil {
 		return err
 	}
@@ -74,7 +73,7 @@ func addComposition(dir, oracle string, body []byte, original *corepackage.Archi
 	if err != nil {
 		return err
 	}
-	text += fmt.Sprintf("\n[[roms]]\nid = \"bios\"\nrole = \"firmware\"\nsource_size = 8192\nsource_offset = 0\n\n[[roms]]\nid = \"cart\"\nrole = \"cartridge\"\nsource_size = 16384\nsource_offset = 8192\n\n[rom_map]\nfile = \"rom-map.json\"\nsize = %d\nsha256 = \"%s\"\n\n[[interfaces]]\nid = \"fes.expansion.coleco-bus\"\nmajor = 2\nminor = 0\nrequired = false\n\n[[interfaces]]\nid = \"fes.fabric.video.raster-rgb888\"\nmajor = 1\nminor = 0\nrequired = false\n", len(mapBytes), digest(mapBytes))
+	text += fmt.Sprintf("\n[rom]\nid = \"firmware\"\nrole = \"firmware\"\nsource_size = %d\nfile = \"rom-map.json\"\nsize = %d\nsha256 = \"%s\"\n\n[[interfaces]]\nid = \"%s\"\nmajor = 1\nminor = 0\nrequired = false\n\n[[interfaces]]\nid = \"%s\"\nmajor = 1\nminor = 0\nrequired = false\n", mapping.SourceSize, len(mapBytes), digest(mapBytes), expansion.AtariStSlot, expansion.VideoSlot)
 	private := filepath.Join(filepath.Dir(dir), "composition-package")
 	if err = os.Mkdir(private, 0700); err != nil {
 		return err
@@ -137,10 +136,10 @@ func addComposition(dir, oracle string, body []byte, original *corepackage.Archi
 		if x < 1769 || x >= 2806 {
 			continue
 		}
-		if y >= 32 && y < 1800 && len(cpuBits) < 256*40 {
+		if y >= 32 && y < 1722 && len(cpuBits) < 256*40 {
 			cpuBits = append(cpuBits, point)
 		}
-		if y >= 1800 && y < 3442 && len(videoBits) < 256*40 {
+		if y >= 3442 && y < 5162 && len(videoBits) < 256*40 {
 			videoBits = append(videoBits, point)
 		}
 		if len(cpuBits) == 256*40 && len(videoBits) == 256*40 {
@@ -150,12 +149,12 @@ func addComposition(dir, oracle string, body []byte, original *corepackage.Archi
 	if len(cpuBits) != 256*40 || len(videoBits) != 256*40 {
 		return fmt.Errorf("synthetic part lanes missing")
 	}
-	makePart := func(name, slot, socket string, major int, bits []uint32, pattern byte) (expansion.Asset, modelbackend.Part, []byte, error) {
+	makePart := func(name, slot, socket string, index int, bits []uint32, pattern byte) (expansion.Asset, modelbackend.Part, []byte, error) {
 		cart, e := expansion.LinkROM(ctx, base, syntheticMap(base, bits), bytes.Repeat([]byte{pattern}, 1024))
 		if e != nil {
 			return expansion.Asset{}, modelbackend.Part{}, nil, e
 		}
-		asset, e := expansion.NewAsset(expansion.Manifest{Format: 1, Device: expansion.Device, Map: socket, Slot: slot, SlotMajor: major, ShellPackageID: inspection.PackageID, ShellBuildID: inspection.Descriptor.Build.ID, ShellSHA256: digest(base), CartSHA256: digest(cart), CartSize: int64(len(cart)), RecipeSHA256: strings.Repeat("b", 64), Revision: strings.Repeat("c", 40)}, cart)
+		asset, e := expansion.NewAsset(expansion.Manifest{Format: 1, Device: expansion.Device, Map: socket, Slot: slot, SlotIndex: index, SlotMajor: 1, ShellPackageID: inspection.PackageID, ShellBuildID: inspection.Descriptor.Build.ID, ShellSHA256: digest(base), CartSHA256: digest(cart), CartSize: int64(len(cart)), RecipeSHA256: strings.Repeat("b", 64), Revision: strings.Repeat("c", 40)}, cart)
 		if e != nil {
 			return asset, modelbackend.Part{}, nil, e
 		}
@@ -169,21 +168,19 @@ func addComposition(dir, oracle string, body []byte, original *corepackage.Archi
 		}
 		return asset, modelbackend.Part{ID: asset.ID, Path: "FES/" + name, SHA256: digest(data)}, data, nil
 	}
-	video, videoPart, videoRaw, err := makePart("VIDEO.FEX", expansion.VideoSlot, expansion.ColecoVideoMap, 1, videoBits, 0xaa)
+	video, videoPart, videoRaw, err := makePart("VIDEO.FEX", expansion.VideoSlot, expansion.AtariStVideoMap, 0, videoBits, 0xaa)
 	if err != nil {
 		return err
 	}
-	cpu, cpuPart, cpuRaw, err := makePart("CPU.FEX", expansion.ColecoSlot, expansion.ColecoMapV2, 2, cpuBits, 0x55)
+	cpu, cpuPart, cpuRaw, err := makePart("CPU.FEX", expansion.AtariStSlot, expansion.AtariStMap, 1, cpuBits, 0x55)
 	if err != nil {
 		return err
 	}
-	bios, cart := bytes.Repeat([]byte{0x31}, 8192), bytes.Repeat([]byte{0x55, 0xaa}, 8192)
-	for name, data := range map[string][]byte{"BIOS.BIN": bios, "CART.BIN": cart} {
-		if err = os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
-			return err
-		}
+	firmware := bytes.Repeat([]byte{0x55, 0xaa}, mapping.SourceSize/2)
+	if err = os.WriteFile(filepath.Join(dir, "FIRMWARE.BIN"), firmware, 0600); err != nil {
+		return err
 	}
-	sources := []corepackage.ROMSource{{ID: "bios", Role: "firmware", Data: bios}, {ID: "cart", Role: "cartridge", Data: cart}}
+	sources := []corepackage.ROMSource{{ID: "firmware", Role: "firmware", Data: firmware}}
 	linked, err := archive.LinkROMs(ctx, sources, corepackage.PartInput{ID: cpu.ID, Archive: cpuRaw}, corepackage.PartInput{ID: video.ID, Archive: videoRaw})
 	if err != nil {
 		return err
@@ -200,7 +197,7 @@ func addComposition(dir, oracle string, body []byte, original *corepackage.Archi
 	if receipt.PartsComposition == nil || len(receipt.PartsComposition.Parts) != 2 || digest(overlay) == digest(base) || digest(programmed) == digest(overlay) {
 		return fmt.Errorf("synthetic parts did not independently change overlay and programmed bytes")
 	}
-	entry := modelbackend.Entry{CompositionID: receipt.PartsComposition.ID, ID: "model-composed", Title: "H - Composed CPU and video", Check: "return", Path: "FES/PARTS.FCP", PackageID: inspection.PackageID, ReceiptSHA256: linked.ReceiptSHA256(), Parts: []modelbackend.Part{cpuPart, videoPart}, Sources: []modelbackend.Source{{ID: "bios", Role: "firmware", Path: "FES/BIOS.BIN", SHA256: digest(bios)}, {ID: "cart", Role: "cartridge", Path: "FES/CART.BIN", SHA256: digest(cart)}}}
+	entry := modelbackend.Entry{CompositionID: receipt.PartsComposition.ID, ID: "model-composed", Title: "H - Composed CPU and video", Check: "return", Path: "FES/PARTS.FCP", PackageID: inspection.PackageID, ReceiptSHA256: linked.ReceiptSHA256(), Parts: []modelbackend.Part{cpuPart, videoPart}, Sources: []modelbackend.Source{{ID: "firmware", Role: "firmware", Path: "FES/FIRMWARE.BIN", SHA256: digest(firmware)}}}
 	config.Entries = append(config.Entries, entry)
 	changedManifest := video.Manifest
 	changedManifest.RecipeSHA256 = strings.Repeat("f", 64)

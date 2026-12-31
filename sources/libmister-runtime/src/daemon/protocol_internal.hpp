@@ -35,7 +35,6 @@ Error ReadPartsComposition(const json::Value& root, const std::string& package_i
 Error ReadSlotComposition(const json::Value& root, const std::string& package_id, CoreCompositionRequest* result);
 Error ReadSingleCompositionTuple(const json::Value& root, const std::string& package_id, CoreCompositionRequest* result);
 
-Error ParsePartsCoreRequest(const json::Value& root, const std::string& operation, Request* parsed);
 Error ParseComposedCoreRequest(const json::Value& root, const std::string& operation, Request* parsed);
 Error ParseRomCoreRequest(const json::Value& root, const std::string& operation, Request* parsed);
 Error ParseInitializedCoreRequest(const json::Value& root, const std::string& operation, Request* parsed);

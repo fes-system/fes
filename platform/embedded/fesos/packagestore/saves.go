@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/atapaged"
+	"github.com/fes-system/fes/platform/de25runtime/atapaged"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/ext4"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"

@@ -224,7 +224,7 @@ local function publish_game(game)
     return
   end
   if not game then
-    destination.set{ kind = "unresolved", label = "No games here yet" }
+    destination.set{ kind = "unresolved", label = "No games here yet", status = "No games here yet." }
     return
   end
   local rows = releases[game.game_key or ""]
@@ -272,10 +272,13 @@ local function publish()
   end
   if tab == 2 then
     local t = shown[wall_i]
-    if in_rail then
+    if #shown == 0 then
+      destination.set{
+        kind = "unresolved", label = CLASSES[class_i].label,
+        status = F.settled() and "Nothing here yet. Get More has systems to install." or "Checking what's on this FES…",
+      }
+    elseif in_rail then
       destination.set{ kind = "unresolved", label = CLASSES[class_i].label }
-    elseif not t then
-      destination.set{ kind = "unresolved", label = "No machines in " .. CLASSES[class_i].label }
     elseif t.family then
       F.publish(t.family)
     elseif t.action then
@@ -309,7 +312,10 @@ local function publish()
       local f = FILTERS[rail_action_i]
       destination.set{ kind = "action", action = f.action, label = f.label, status = f.status, explain = f.explain }
     else
-      destination.set{ kind = "unresolved", label = FILTERS[filter_i].label }
+      destination.set{
+        kind = "unresolved", label = FILTERS[filter_i].label,
+        status = #page.games == 0 and "No games here yet." or nil,
+      }
     end
     return
   end
@@ -1152,6 +1158,15 @@ function on_input(cmd)
     publish()
     return handled
   end
+  if cmd == "details" and tab == 1 and area == "shelf" and not in_menu and page.games[shelf_i] and not page.following then
+    open_info(page.games[shelf_i])
+    return true
+  end
+  if tab == 2 and cmd == "select" and in_rail and not in_menu and #shown > 0 then
+    in_rail = false
+    publish()
+    return true
+  end
   if tab == 1 and cmd == "select" and not in_menu then
     if area == "shelf" then
       open_info(page.games[shelf_i])
@@ -1160,6 +1175,7 @@ function on_input(cmd)
     if area == "rail" then
       if rail_action_i then return false end
       if FILTERS[filter_i].id == "search" then return start_typing() end
+      if #page.games == 0 and not page.loading then return false end
       area = "shelf"
       publish()
       return true
@@ -1395,6 +1411,32 @@ local function draw_filters(grid)
   end
 end
 
+-- The footer names only the buttons that do something where the focus is.
+local function legend()
+  local words = {}
+  local function add(word) words[#words + 1] = word end
+  if in_menu then
+    add("A Open")
+  elseif tab == 2 then
+    if #shown > 0 then add(in_rail and "A Show systems" or "A Open") end
+  elseif area == "continue" then
+    add(banner and "A Finish setup" or "A Play")
+    if not banner then add("Y Info") end
+  elseif area == "rail" then
+    if rail_action_i then add("A Open " .. FILTERS[rail_action_i].label)
+    elseif FILTERS[filter_i].id == "search" then add("A Type a title")
+    elseif #page.games > 0 then add("A Show games") end
+  elseif page.games[shelf_i] then
+    local rows = releases[page.games[shelf_i].game_key or ""]
+    local ready = #ready_rows(rows)
+    add(ready == 0 and "A Open" or (#rows == 1 and "A Play" or "A Choose"))
+    add("Y Info")
+  end
+  if tab == 1 and not in_menu and #page.games > 0 and page.letters_filter == FILTERS[filter_i].id and next(page.letters or {}) then add("X A-Z") end
+  add("LB/RB Menu")
+  return table.concat(words, "  ")
+end
+
 local function draw_games(grid)
   local t = th()
   local sel_i = rail_action_i or filter_i
@@ -1465,11 +1507,7 @@ local function draw_games(grid)
     footer(grid, "A Type  B Delete  DONE or Enter Finish" .. total, painted.name)
     return
   end
-  if area == "rail" and not in_menu and rail_action_i then
-    footer(grid, "A Open Workbench   LB/RB Menu   B Back", painted.name)
-    return
-  end
-  footer(grid, "A Play  Y Info  X A-Z  LB/RB Menu  B Back" .. total, painted.name)
+  footer(grid, legend() .. total, painted.name)
 end
 
 -- A game count line in w: all of it, or else the number alone. Text cut short
@@ -1578,7 +1616,7 @@ local function draw_systems(grid)
   if last and top + last.y + TILE_H - wall_top > bottom then
     retro.text(grid, "▼", grid.w - 14, bottom - 10, { face = "pixel", color = t.highlight, on = "background" })
   end
-  footer(grid, "A Open   Y Info   LB/RB Menu   B Back", painted.name)
+  footer(grid, legend(), painted.name)
 end
 
 local function unchanged(name)

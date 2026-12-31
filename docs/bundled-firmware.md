@@ -326,7 +326,10 @@ the separate digest for compare-and-swap. A real saved selection remains in
 
 Settings › Firmware lists each v1 family as Built in, Ready (a file of the
 player's own is in a BIOS folder; for the Amigas, one that starts that model)
-or Needs your files, and opens the family's card. The systems whose BIOS the host reads by itself (Neo Geo, N64,
+or Needs your files, and opens the family's card. An installed package says
+whether it takes a file; the catalog's file for the core counts only while no
+model is installed, the installed cores can't be read, or the package doesn't
+tell. A package with its firmware in the bitstream reads Built in. The systems whose BIOS the host reads by itself (Neo Geo, N64,
 PlayStation and so on) have a row and a card too, which shows each file as
 found or missing and adds one the same way. While network folders are still
 being read the card says so instead of calling a file missing. Home family tiles route into each family's

@@ -181,7 +181,8 @@ Command names: `up down left right select back stop search tab tab_prev
 filter_prev filter_next sort favorite view_prev view_next view_picker
 layout_cycle filters details`. While a room is focused, Y / North is Details
 (the launcher opens the shared game-info panel) and is not delivered as
-`search`. A room that publishes no destination gets Y as `details` first, and
+`search`. A selection with nothing to confirm (no destination, or an
+`unresolved` one that is not Checking) gives the room Y as `details` first, and
 the launcher acts only when `on_input` returns false; a room with
 `room.modal(true)` gets Back and Y as `back` and `details`. Keyboard `i` is Details. A pointer tap on the compact destination
 strip is the same Details path. `search` still arrives from `/` or `f`
@@ -365,7 +366,7 @@ titles by search (`q`) at load rather than hard-coding ids; `pong` and core
 entries are the stable exceptions.
 
 Platform `tags` classify hardware (`cpu:z80`, `vdp:tms9918-family`,
-`handheld`, ...) from `internal/systems/table.go`; they also appear in
+`handheld`, ...) from `systems/table.go`; they also appear in
 `GET /api/v1/platforms`.
 
 ### `destination`
@@ -490,10 +491,17 @@ and an allowlisted action runs or explains why it cannot. Needs a choice
 opens an edition list unless a household edition preference
 is saved for that query and platform, Missing says to add the game to a
 games folder in Settings, Checking and Unavailable show honest copy (Unavailable also opens Details). Confirm
-during Checking is acknowledged ("Still checking. Press A again once it
-has finished.") and is not queued: a queued Confirm could start whatever the
-finished list focuses, which the player has not seen. The acknowledgement
-clears when the destination stops Checking. A kit
+during Checking is acknowledged ("Still checking. It opens as soon as that is
+done.") and kept for that item: once the item is checked, the launcher carries
+it out. It is dropped if another item is selected, anything else is pressed or
+30 seconds pass, so it can't start something the player has not seen.
+
+What a press leaves in the status line is also shown in a bar above the footer
+of a room with `destination_panel = "none"`, until the next press or for 8
+seconds. A select that the room does not handle (`on_input` returns false)
+on a destination with nothing to confirm shows that destination's `status`.
+A room's own legend names only the buttons that do something where the focus
+is. A kit
 lease held by another session is applied to each candidate before viable
 choices are counted. A lone leased option is Unavailable
 with the copy "In use" / "Someone else is playing on this machine. You can play
@@ -713,7 +721,7 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 | `example.setup-update` | **First-run setup, step 3, Update**: one line each for storage (grown by tenfoot as setup opens), kit software, the system image and what is installed, from `room.setup_status()`; the next update (`setup_update`, labelled by `next_label`), Continue, the lane (`setup_channel`, Stable or Nightly) and Back. |
 | `example.setup-start` | **First-run setup, step 4, Start**: Get me playing (`setup_guided`, on to Games folders) or Set up myself (`setup_manual`, straight to Ready). |
 | `example.setup-folders` | **First-run setup, guided path under Start** (#1346): shows one row per library system that an installed machine (other than utilities and machines without media) plays, from `systems.rows` (machines sharing a system share a row; configured and suggested systems first, then by maker), or, with no presentations, the systems the host's folders and suggestions name. Each row shows its configured folder or host suggestion; the list scrolls. It lets `X` skip a family or `Choose folders` (`games_folders`) open Settings › Games folders, saves chosen roots (`library.save_folders`), starts a scan (`library.start_scan`), polls `library.scan_status` (files checked, no percentages), and summarizes game and unrecognised counts. While scanning and on the results, Up and Down scroll the list. |
-| `example.setup-ready` | **First-run setup, last step**: games found, machines ready to start and machines that need firmware files (with where to add them), then games per machine; Finish (`setup_finish`) or Back (`setup_back`, also B). |
+| `example.setup-ready` | **First-run setup, last step**: games found (while FES still looks for them, the games and files so far), machines ready to start and machines that need firmware files (with where to add them), then games per machine; Finish (`setup_finish`) or Back (`setup_back`, also B). |
 | `example.hardware` | Internal **Sinclair setup** template with the rear-connector shelf and cassette controls for the ZX81. Retro look with its own legend (`destination_panel = "none"`). |
 | `example.catalog` | **Get More** (Settings and Home's header route): the top bar (LB/RB step to SYSTEMS and Settings), CORES / ROOMS / THEMES / ACTIVITY tabs (Up, then Left/Right), core class filters, a list with a detail panel and its own legend, in the retro look. `destination_panel = "none"` and no destination, so Confirm and Y act in the room: install/apply/cancel and remove/cancel. Folder onboarding after a core install is a modal in the room. The chrome, tabs, rows, detail and footer are `gfx.segment` runs, and text is cut and wrapped a few items at a time while the picture on screen stays (`gfx.reuse`), so a DE10 stays inside the draw budget with a long list. |
 

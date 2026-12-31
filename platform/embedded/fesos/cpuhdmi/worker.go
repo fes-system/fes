@@ -268,8 +268,9 @@ func beamSafetyMargin(estV uint32, oyBegin, oyEnd int) int32 {
 // Worker drives continuous FPGA capture-to-HDMI scanout scaling with SMP
 // Cortex-A76 workers and optional premultiplied ARGB8888 UI overlay blending.
 type Worker struct {
-	pool    *smp.Pool
-	backend Backend
+	pool     *smp.Pool
+	slotSess *smp.SlotSession
+	backend  Backend
 
 	mu      sync.Mutex
 	status  Status
@@ -326,6 +327,17 @@ func NewWorker(pool *smp.Pool, backend Backend) *Worker {
 	}
 }
 
+// SetSlotSession binds the worker to an active App Core SlotSession (ADR 0020).
+// Call before Start (or while stopped).
+func (w *Worker) SetSlotSession(sess *smp.SlotSession) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	w.slotSess = sess
+	w.mu.Unlock()
+}
+
 // SetOverlay installs or clears the active 1280x720 premultiplied ARGB8888 UI
 // overlay snapshot. Safe to call before Start or while running. Keep the
 // supplied pixel buffer immutable until the next SetOverlay returns.
@@ -379,6 +391,13 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 		return err
 	}
 
+	w.mu.Lock()
+	sess := w.slotSess
+	w.mu.Unlock()
+	if sess != nil && !sess.HasHDMIScanout() {
+		return smp.ErrHDMISlotDisabled
+	}
+
 	cfg = cfg.normalized()
 	mapping, err := w.backend.Open()
 	if err != nil {
@@ -395,6 +414,7 @@ func (w *Worker) Start(ctx context.Context, cfg Config) error {
 	}
 
 	scaler := NewScaler(w.pool)
+	scaler.SetSlotSession(sess)
 	deint := newDeinterlacer()
 	doneCh := make(chan struct{})
 

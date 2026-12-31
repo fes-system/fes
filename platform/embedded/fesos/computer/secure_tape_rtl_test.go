@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"testing"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 func rtlInitialTape(r *rtlIO, mode int, calls *int) InitialTapeLoader {

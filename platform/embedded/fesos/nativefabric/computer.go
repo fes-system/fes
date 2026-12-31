@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
@@ -308,6 +308,7 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 		valid = offset&3 == 0 && offset <= cg.FesMisterShellAudioCapPopOffset
 		writeAllowed = offset == cg.FesMisterShellControlOffset || offset == cg.FesMisterShellGpoOffset ||
 			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset ||
+			offset == cg.FesMisterShellFileDataOffset || offset == cg.FesMisterShellFileCommitOffset ||
 			offset == cg.FesMisterShellAudioCapCsrOffset
 	}
 	if c.retired || !valid || (write && !writeAllowed) {

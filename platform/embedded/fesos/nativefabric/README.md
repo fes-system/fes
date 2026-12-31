@@ -36,7 +36,7 @@ for random access after SD isolation ends. It writes and reads back the BIOS
 and flash, then grants the HPS capture window. FV24 frames use the CPU HDMI
 scaler. The FPGA supplies AICA sound. On this loader CD audio commands
 advance the drive clock silently because writes to the CD-DA FIFO addresses
-select the loader. See the [drive implementation](../dreamcast/).
+select the loader. See the [drive implementation](../../../de25runtime/dreamcast/).
 
 Use player one's pad for the d-pad, left stick, Start and A/B/X/Y.
 The MENU network pauses during play. With the multi-input launcher, a

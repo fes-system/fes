@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 const (
@@ -53,21 +53,28 @@ func withBatch(base IO, fn func(IO) error) error {
 // Driver owns the GP SPI control channel and Display channel for one open
 // fes.mister-shell session.
 type Driver struct {
-	mu          sync.Mutex
-	io          IO
-	limits      computer.Limits
-	minor       uint16
-	gpo         uint32
-	wide        bool
-	config      string
-	coreName    string
-	joystick    []JoystickEntry
-	options     []statusOption
-	statusWords [8]uint16
+	mu                        sync.Mutex
+	io                        IO
+	limits                    computer.Limits
+	minor                     uint16
+	gpo                       uint32
+	wide                      bool
+	config                    string
+	coreName                  string
+	joystick                  []JoystickEntry
+	options                   []statusOption
+	statusWords               [8]uint16
 	fileSent                  bool
 	running                   bool
 	audioCapOverflowRemaining int
 	display                   *Display
+
+	discMu     sync.Mutex
+	discCancel context.CancelFunc
+	discDone   chan struct{}
+	psx        *psxDisc
+	megacd     *megaCdDrive
+	discErr    error
 }
 
 // Open validates the fes.mister-shell hardware block, synchronizes with the
@@ -206,15 +213,125 @@ func (d *Driver) WaitVideoReady(ctx context.Context) error {
 	})
 }
 
-// Quiesce clears CONTROL.RUN, holding the core in reset.
+// Quiesce stops any active disc worker and clears CONTROL.RUN, holding the core in reset.
 func (d *Driver) Quiesce(ctx context.Context) error {
 	if d == nil || ctx == nil {
 		return computer.ErrArgument
 	}
+	d.StopDisc()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	deadline := d.opDeadline(ctx, 0)
 	return d.setRun(ctx, false, deadline)
+}
+
+// HasActiveDisc reports whether a PSX or Mega-CD disc transport is currently bound.
+func (d *Driver) HasActiveDisc() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.psx != nil || d.megacd != nil
+}
+
+// DiscError returns any background error reported by the disc polling worker.
+func (d *Driver) DiscError() error {
+	if d == nil {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.discErr
+}
+
+// ReadBackup drains the active disc core's persistent backup (PSX memory card
+// or Mega-CD internal BRAM) while the core is still running.
+func (d *Driver) ReadBackup(ctx context.Context) ([]byte, error) {
+	if d == nil || ctx == nil {
+		return nil, computer.ErrArgument
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	deadline := d.opDeadline(ctx, defaultMediaTimeout)
+	switch {
+	case d.psx != nil:
+		return d.psx.readMemcard(ctx, d, deadline)
+	case d.megacd != nil:
+		return d.megacd.readBackup(ctx, d, deadline)
+	default:
+		return nil, fmt.Errorf("%w: no active disc backup", computer.ErrArgument)
+	}
+}
+
+// StopDisc stops the background disc polling goroutine without holding d.mu.
+func (d *Driver) StopDisc() {
+	if d == nil {
+		return
+	}
+	d.discMu.Lock()
+	cancel := d.discCancel
+	done := d.discDone
+	d.discCancel = nil
+	d.discDone = nil
+	d.discMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
+// Caller holds d.mu.
+func (d *Driver) startDiscWorker() {
+	d.discMu.Lock()
+	if d.discCancel != nil {
+		d.discMu.Unlock()
+		return
+	}
+	discCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	d.discCancel = cancel
+	d.discDone = done
+	d.discMu.Unlock()
+
+	go func() {
+		defer close(done)
+		timer := time.NewTimer(time.Millisecond)
+		defer timer.Stop()
+		for {
+			select {
+			case <-discCtx.Done():
+				return
+			case <-timer.C:
+			}
+			d.mu.Lock()
+			if discCtx.Err() != nil {
+				d.mu.Unlock()
+				return
+			}
+			now := d.limits.Now()
+			deadline := now.Add(time.Second)
+			var err error
+			switch {
+			case d.megacd != nil:
+				err = d.megacd.poll(discCtx, d, now, deadline)
+			case d.psx != nil:
+				err = d.psx.poll(discCtx, d, deadline)
+			default:
+				d.mu.Unlock()
+				return
+			}
+			if err != nil && discCtx.Err() == nil {
+				d.discErr = err
+				d.mu.Unlock()
+				return
+			}
+			d.mu.Unlock()
+			timer.Reset(time.Millisecond)
+		}
+	}()
 }
 
 // SetButtons maps FES gamepad bits (Up=0x1..R=0x800) to MiSTer joystick 0
@@ -332,7 +449,7 @@ func (d *Driver) sendFile(ctx context.Context, entry FileEntry, data []byte, dea
 			}
 			words = append(words, w)
 		}
-		_, sendErr = d.exchange(ctx, targetFileIO, words, deadline)
+		sendErr = d.exchangeNoReply(ctx, targetFileIO, words, deadline)
 	}
 	// Always terminate the download even after a failed chunk so the core closes FileIO.
 	_, endErr := d.exchange(ctx, targetFileIO, []uint16{0x53, 0}, deadline)
@@ -535,15 +652,46 @@ func (d *Driver) menuMask(ctx context.Context, deadline time.Time) (uint16, erro
 	return reply[1], nil
 }
 
-func (d *Driver) status(ctx context.Context, words [8]uint16, reset bool, deadline time.Time) error {
+func (d *Driver) sendStatus(ctx context.Context, words [8]uint16, reset bool, trigger int, deadline time.Time) error {
 	if reset {
 		words[0] |= 1
 	}
-	_, err := d.exchange(ctx, targetUserIO, append([]uint16{0x1e}, words[:]...), deadline)
-	return err
+	if trigger >= 0 && trigger < 128 {
+		words[trigger/16] |= 1 << (uint(trigger) % 16)
+	}
+	return d.exchangeNoReply(ctx, targetUserIO, append([]uint16{0x1e}, words[:]...), deadline)
+}
+
+func (d *Driver) status(ctx context.Context, words [8]uint16, reset bool, deadline time.Time) error {
+	return d.sendStatus(ctx, words, reset, -1, deadline)
+}
+
+func (d *Driver) pulseStatus(ctx context.Context, bit int, deadline time.Time) error {
+	err := d.sendStatus(ctx, d.statusWords, false, bit, deadline)
+	cleared := d.sendStatus(ctx, d.statusWords, false, -1, deadline)
+	if err != nil {
+		return err
+	}
+	return cleared
 }
 
 func (d *Driver) exchange(ctx context.Context, target uint8, req []uint16, deadline time.Time) ([]uint16, error) {
+	return d.transfer(ctx, target, req, true, false, deadline)
+}
+
+func (d *Driver) exchangeNoReply(ctx context.Context, target uint8, req []uint16, deadline time.Time) error {
+	burst := d.minor >= 6 && target == targetFileIO && len(req) > 1 && req[0] == 0x54
+	_, err := d.transfer(ctx, target, req, false, burst, deadline)
+	return err
+}
+
+func (d *Driver) writeSectorBurst(ctx context.Context, req []uint16, deadline time.Time) error {
+	burst := d.minor >= 11 && len(req) > 1
+	_, err := d.transfer(ctx, targetUserIO, req, false, burst, deadline)
+	return err
+}
+
+func (d *Driver) transfer(ctx context.Context, target uint8, req []uint16, wantReply, burst bool, deadline time.Time) ([]uint16, error) {
 	if len(req) == 0 {
 		return nil, fmt.Errorf("%w: empty GP request", ErrProtocol)
 	}
@@ -556,8 +704,20 @@ func (d *Driver) exchange(ctx context.Context, target uint8, req []uint16, deadl
 	default:
 		return nil, fmt.Errorf("%w: unknown GP target %d", ErrProtocol, target)
 	}
-	resp := make([]uint16, 0, len(req))
+	var resp []uint16
+	if wantReply {
+		resp = make([]uint16, 0, len(req))
+	}
 	if err := withBatch(d.io, func(io IO) error {
+		if d.minor >= 6 {
+			st, err := io.Read32(g.FesMisterShellStatusOffset)
+			if err != nil {
+				return err
+			}
+			if st&g.FesMisterShellStatusFileBusy != 0 {
+				return fmt.Errorf("%w: MiSTer shell file burst still pending", ErrProtocol)
+			}
+		}
 		original := d.gpo
 		selected := (original &^ ownedGpoMask) | selectMask
 		err := d.writeGPO(ctx, io, selected, deadline)
@@ -573,20 +733,29 @@ func (d *Driver) exchange(ctx context.Context, target uint8, req []uint16, deadl
 			})
 			return observed, pollErr
 		}
-		for i := 0; err == nil && i < len(req); i++ {
+		count := len(req)
+		if burst {
+			count = 1
+		}
+		for i := 0; err == nil && i < count; i++ {
 			low := selected | uint32(req[i])
 			err = d.writeGPO(ctx, io, low|g.FesMisterShellGpStrobeMask, deadline)
 			var observed uint32
 			if err == nil {
 				observed, err = awaitAck(true)
 			}
-			if err == nil {
+			if err == nil && wantReply {
 				resp = append(resp, uint16(observed))
+			}
+			if err == nil {
 				err = d.writeGPO(ctx, io, low, deadline)
 			}
 			if err == nil {
 				_, err = awaitAck(false)
 			}
+		}
+		if err == nil && burst {
+			err = d.burstWords(ctx, io, req[1:], deadline)
 		}
 		// Deselect even after an error so the shell returns GP ownership to idle.
 		deselectErr := d.writeGPO(ctx, io, original&^ownedGpoMask, deadline)
@@ -598,4 +767,50 @@ func (d *Driver) exchange(ctx context.Context, target uint8, req []uint16, deadl
 		return nil, err
 	}
 	return resp, nil
+}
+
+func (d *Driver) burstWords(ctx context.Context, io IO, words []uint16, deadline time.Time) error {
+	waitStatus := func(bit uint32, set bool, phase string) error {
+		return d.poll(ctx, deadline, phase, func() (bool, error) {
+			st, err := io.Read32(g.FesMisterShellStatusOffset)
+			if err != nil {
+				return false, err
+			}
+			return (st&bit != 0) == set, nil
+		})
+	}
+	bankMax := int(g.FesMisterShellFileBankWords)
+	for at := 0; at < len(words); {
+		if err := waitStatus(g.FesMisterShellStatusFileReady, true, "file bank ready"); err != nil {
+			return err
+		}
+		n := len(words) - at
+		if n > bankMax {
+			n = bankMax
+		}
+		for i := 0; i < n; i += 2 {
+			w := uint32(words[at+i])
+			if i+1 < n {
+				w |= uint32(words[at+i+1]) << 16
+			}
+			if err := io.Write32(g.FesMisterShellFileDataOffset, w); err != nil {
+				return err
+			}
+		}
+		if err := io.Write32(g.FesMisterShellFileCommitOffset, uint32(n)); err != nil {
+			return err
+		}
+		at += n
+	}
+	if err := waitStatus(g.FesMisterShellStatusFileBusy, false, "file bank drain"); err != nil {
+		return err
+	}
+	fault, err := io.Read32(g.FesMisterShellFaultOffset)
+	if err != nil {
+		return err
+	}
+	if fault&g.FesMisterShellFaultFile != 0 {
+		return fmt.Errorf("%w: MiSTer shell refused file burst data", ErrProtocol)
+	}
+	return nil
 }

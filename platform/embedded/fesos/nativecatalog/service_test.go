@@ -451,6 +451,9 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 	if res := waitJobDone(t, svc, job.ID); res.Phase != "done" || res.PackageID != fcoreIns.PackageID {
 		t.Fatalf("fcore job = %+v", res)
 	}
+	if jobs := svc.CatalogJobs(); len(jobs) != 1 || jobs[0].ID != job.ID || jobs[0].Phase != "done" {
+		t.Fatalf("jobs for the bottom bar = %+v", jobs)
+	}
 
 	cached, err := files.ReadFile(context.Background(), coreRecordsRelPath)
 	if err != nil {

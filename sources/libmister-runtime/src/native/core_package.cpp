@@ -548,7 +548,7 @@ static Error ParseFirmware(const toml::table& root, CoreFirmwareDeclaration* fir
 	if (slots_val == nullptr || !slots_val->is_array()) return Invalid("firmware.slots must be an array");
 	const auto& slots = slots_val->as_array(std::nothrow);
 	if (slots.empty() || slots.size() > 8) return Invalid("firmware.slots must contain 1 through 8 slots");
-	static const std::set<std::string> kDeliveries = {"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack", "mister-snes-chip"};
+	static const std::set<std::string> kDeliveries = {"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack", "mister-snes-chip", "mister-snes-chip-optional"};
 	std::set<std::string> seen_slots;
 	for (const toml::value& item : slots) {
 		if (!item.is_table()) return Invalid("firmware slot must be a table");
@@ -619,6 +619,136 @@ static Error ParseFirmware(const toml::table& root, CoreFirmwareDeclaration* fir
 	return {};
 }
 
+} // namespace
+} // namespace native
+
+namespace native {
+namespace {
+
+static Error ParseCpuSlot(const toml::table& tbl, const std::string& field, CoreCpuSlot* out)
+{
+	static const std::set<std::string> kModes = {"off", "exclusive", "pipeline"};
+	static const std::set<std::string> kRoutines = {
+		"fes.routine.hdmi_scanout",
+		"fes.routine.hdmi_helper",
+		"fes.routine.usb_input",
+		"fes.routine.audio_fifo",
+		"fes.routine.ata_paged",
+		"fes.routine.atapi_cd",
+	};
+	Error error = CheckKeys(tbl, {"mode"}, {"routine", "routines", "max_step_us"});
+	if (!error.ok()) return error;
+	CoreCpuSlot slot;
+	if (!(error = StringField(tbl, "mode", &slot.mode)).ok()) return error;
+	if (kModes.count(slot.mode) == 0) return Invalid(field + ".mode is invalid");
+	if (slot.mode == "off") {
+		if (Field(tbl, "routine") != nullptr || Field(tbl, "routines") != nullptr ||
+			Field(tbl, "max_step_us") != nullptr)
+			return Invalid(field + " mode off cannot specify routine, routines, or max_step_us");
+	} else if (slot.mode == "exclusive") {
+		if (Field(tbl, "routines") != nullptr || Field(tbl, "max_step_us") != nullptr)
+			return Invalid(field + " mode exclusive cannot specify routines or max_step_us");
+		if (!(error = StringField(tbl, "routine", &slot.routine)).ok()) return error;
+		if (kRoutines.count(slot.routine) == 0) return Invalid(field + ".routine is invalid");
+	} else {
+		if (Field(tbl, "routine") != nullptr)
+			return Invalid(field + " mode pipeline cannot specify routine");
+		const toml::value* list_val = Field(tbl, "routines");
+		if (list_val == nullptr || !list_val->is_array())
+			return Invalid(field + ".routines must be an array");
+		const auto& arr = list_val->as_array(std::nothrow);
+		if (arr.empty() || arr.size() > 8)
+			return Invalid(field + ".routines must contain 1 through 8 entries");
+		std::set<std::string> seen;
+		for (const toml::value& item : arr) {
+			if (!item.is_string()) return Invalid(field + ".routines entries must be strings");
+			const std::string& name = item.as_string(std::nothrow).str;
+			if (kRoutines.count(name) == 0) return Invalid(field + ".routines entry is invalid");
+			if (name == "fes.routine.hdmi_helper")
+				return Invalid(field + ".routines cannot include fes.routine.hdmi_helper");
+			if (!seen.insert(name).second)
+				return Invalid(field + ".routines contains duplicate entry");
+			slot.routines.push_back(name);
+		}
+		if (Field(tbl, "max_step_us") != nullptr) {
+			std::int64_t step = 0;
+			if (!(error = IntegerField(tbl, "max_step_us", &step)).ok()) return error;
+			if (step < 10 || step > 2000)
+				return Invalid(field + ".max_step_us must be 10 through 2000");
+			slot.max_step_us = static_cast<std::uint32_t>(step);
+		}
+	}
+	*out = std::move(slot);
+	return {};
+}
+
+static Error ParseCpu(const toml::table& root, const CoreTarget& target, CoreCpuDeclaration* cpu)
+{
+	if (target.platform != "de25_nano" || target.device != "A5EB013BB23BE4SCS")
+		return Invalid("cpu declaration requires de25_nano target");
+	const toml::table* table = nullptr;
+	Error error = TableField(root, "cpu", &table);
+	if (!error.ok()) return error;
+	if (!(error = CheckKeys(*table, {"abi"}, {"slots"})).ok()) return error;
+	CoreCpuDeclaration out;
+	if (!(error = StringField(*table, "abi", &out.abi)).ok()) return error;
+	if (out.abi != "fes.appcore.v1") return Invalid("unsupported cpu.abi");
+	if (Field(*table, "slots") != nullptr) {
+		const toml::table* slots_tbl = nullptr;
+		if (!(error = TableField(*table, "slots", &slots_tbl)).ok()) return error;
+		if (!(error = CheckKeys(*slots_tbl, {}, {"perf1", "perf0", "eff0"})).ok()) return error;
+		if (slots_tbl->empty()) return Invalid("cpu.slots must declare at least one slot");
+		out.has_slots = true;
+		if (Field(*slots_tbl, "perf1") != nullptr) {
+			const toml::table* st = nullptr;
+			if (!(error = TableField(*slots_tbl, "perf1", &st)).ok()) return error;
+			if (!(error = ParseCpuSlot(*st, "cpu.slots.perf1", &out.slots.perf1)).ok()) return error;
+			out.slots.has_perf1 = true;
+		}
+		if (Field(*slots_tbl, "perf0") != nullptr) {
+			const toml::table* st = nullptr;
+			if (!(error = TableField(*slots_tbl, "perf0", &st)).ok()) return error;
+			if (!(error = ParseCpuSlot(*st, "cpu.slots.perf0", &out.slots.perf0)).ok()) return error;
+			out.slots.has_perf0 = true;
+		}
+		if (Field(*slots_tbl, "eff0") != nullptr) {
+			const toml::table* st = nullptr;
+			if (!(error = TableField(*slots_tbl, "eff0", &st)).ok()) return error;
+			if (!(error = ParseCpuSlot(*st, "cpu.slots.eff0", &out.slots.eff0)).ok()) return error;
+			out.slots.has_eff0 = true;
+		}
+	}
+	CoreDescriptor tmp;
+	tmp.format = 6;
+	tmp.has_cpu = true;
+	tmp.cpu = out;
+	const ResolvedCoreCpuTopology resolved = ResolveCoreCpuTopology(tmp);
+	const std::pair<const char*, const CoreCpuSlot*> all[3] = {
+		{"perf1", &resolved.perf1},
+		{"perf0", &resolved.perf0},
+		{"eff0", &resolved.eff0},
+	};
+	std::map<std::string, const char*> seen;
+	bool has_scanout = false;
+	bool has_helper = false;
+	for (const auto& entry : all) {
+		std::vector<std::string> list;
+		if (entry.second->mode == "exclusive") list.push_back(entry.second->routine);
+		else if (entry.second->mode == "pipeline") list = entry.second->routines;
+		for (const auto& r : list) {
+			if (seen.count(r) != 0)
+				return Invalid("routine " + r + " assigned to multiple CPU slots");
+			seen[r] = entry.first;
+			if (r == "fes.routine.hdmi_scanout") has_scanout = true;
+			if (r == "fes.routine.hdmi_helper") has_helper = true;
+		}
+	}
+	if (has_helper && !has_scanout)
+		return Invalid("fes.routine.hdmi_helper requires fes.routine.hdmi_scanout on another slot");
+	*cpu = std::move(out);
+	return {};
+}
+
 Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 {
 	try {
@@ -637,7 +767,7 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			format == 5 ? CheckKeys(root,
 			{"format", "core", "target", "payload", "abi", "interfaces", "build", "static_expansion"}, {"source"}) :
 			format == 6 ? CheckKeys(root,
-			{"format", "core", "target", "payload", "abi", "interfaces", "build"}, {"source", "media", "firmware"}) :
+			{"format", "core", "target", "payload", "abi", "interfaces", "build"}, {"source", "media", "firmware", "cpu"}) :
 			CheckKeys(root, {"format", "core", "target", "payload", "abi", "interfaces", "build"}, {"source"});
 		if (!error.ok()) return error;
 		CoreDescriptor candidate;
@@ -839,6 +969,11 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			error = ParseFirmware(root, &candidate.firmware);
 			if (!error.ok()) return error;
 			candidate.has_firmware = true;
+		}
+		if (format == 6 && Field(root, "cpu") != nullptr) {
+			error = ParseCpu(root, candidate.target, &candidate.cpu);
+			if (!error.ok()) return error;
+			candidate.has_cpu = true;
 		}
 		if (format == 5 && (candidate.target.platform != "de25_nano" || candidate.target.device != "A5EB013BB23BE4SCS" ||
 			candidate.target.programming_profile != "de25-linux-static-computer-v1"))
@@ -1221,22 +1356,9 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 			return CompatibilityError(ErrorCode::unsupported_interface, "incomplete MiSTer cartridge contract");
 		return {};
 	}
-	unsigned video_socket_count = 0;
-	bool native_pixels_socket = false;
-	for (const auto& interface : descriptor.interfaces) {
-		if (interface.id == "fes.fabric.video.raster-rgb888" ||
-			interface.id == "fes.fabric.video.native-pixels") {
-			++video_socket_count;
-			native_pixels_socket |= interface.id == "fes.fabric.video.native-pixels";
-		}
-	}
-	if (video_socket_count > 1)
-		return CompatibilityError(ErrorCode::unsupported_interface,
-			"video fabric socket declarations must be unique");
-	if (native_pixels_socket && (descriptor.abi.id != FesApplicationABIID ||
-		descriptor.abi.major != 1 || !ColecoVideoShell(descriptor)))
-		return CompatibilityError(ErrorCode::unsupported_interface,
-			"native video fabric socket requires a Coleco application shell");
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == "fes.fabric.video.native-pixels")
+			return CompatibilityError(ErrorCode::unsupported_interface, "native video fabric socket is not supported");
 	// Linked cartridges arrive in CRAM and have no later media commit. These
 	// mailbox contracts keep Start reset-held, so accepting them would publish
 	// a running session whose core never executes. Firmware ROMs may still use
@@ -1259,7 +1381,6 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				"unsupported FES application ABI or system declaration");
 		bool video = false, blob = false, stream = false, menu = false, blitter = false, ddr = false, audio = false;
 		bool gamepad = false, ports = false, keypad = false, display = false, plane = false;
-		bool video_socket = false, coleco_bus = false;
 		for (const auto& interface : descriptor.interfaces) {
 			if (interface.id == kDisplayPlaneInterfaceID) {
 				if (!interface.required || interface.major != 1 || interface.minor != 0)
@@ -1267,15 +1388,8 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				plane = true;
 				continue;
 			}
-			if (interface.id == "fes.fabric.video.raster-rgb888" ||
-				interface.id == "fes.fabric.video.native-pixels") {
-				if (interface.required || interface.major != 1 || interface.minor != 0)
-					return CompatibilityError(ErrorCode::unsupported_interface, "video fabric socket must be optional at version 1.0");
-				video_socket = true;
-				continue;
-			}
-			if (interface.id == "fes.expansion.coleco-bus" && interface.major == 2 &&
-				interface.minor == 0 && !interface.required) coleco_bus = true;
+			if (interface.id == "fes.fabric.video.raster-rgb888")
+				return CompatibilityError(ErrorCode::unsupported_interface, "application ABI has no video fabric socket");
 			const bool known = interface.id == FesApplicationInterfaceGamepadID ||
 				interface.id == FesApplicationInterfaceGamepadPortsID ||
 				interface.id == FesApplicationInterfaceKeypadPortsID ||
@@ -1311,8 +1425,6 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 			if (interface.id == FesApplicationInterfaceGamepadPortsID) ports = true;
 			if (interface.id == FesApplicationInterfaceKeypadPortsID) keypad = true;
 		}
-		if (video_socket && (!ColecoVideoShell(descriptor) || !coleco_bus))
-			return CompatibilityError(ErrorCode::unsupported_interface, "video fabric socket requires the Coleco bus-2 developer shell");
 		if (blitter && !menu)
 			return CompatibilityError(ErrorCode::unsupported_interface, "menu blitter requires the menu display");
 		// The idle MENU's display and a running machine's session plane are

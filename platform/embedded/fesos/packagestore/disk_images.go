@@ -444,6 +444,13 @@ func (s *Store) evictDiskImagesLocked(ctx context.Context, w writableLibraryFS, 
 			_ = rm.RemoveFile(ctx, path.Join(root, name))
 			continue
 		}
+		if strings.HasPrefix(name, ".stream-") && strings.HasSuffix(name, ".tmp") {
+			fullPath := path.Join(root, name)
+			if !s.isOpenBasePathLocked(fullPath) {
+				_ = rm.RemoveFile(ctx, fullPath)
+			}
+			continue
+		}
 		entrySHA, ok := strings.CutSuffix(name, ".img")
 		if !ok || !digest(entrySHA) || entrySHA == keepSHA {
 			continue
@@ -466,6 +473,8 @@ func (s *Store) evictDiskImagesLocked(ctx context.Context, w writableLibraryFS, 
 	})
 	keepEvictable := max(0, StagedDiskImagesKept-1-protectedCount)
 	for i := keepEvictable; i < len(images); i++ {
-		_ = rm.RemoveFile(ctx, path.Join(root, images[i].name))
+		imgPath := path.Join(root, images[i].name)
+		_ = rm.RemoveFile(ctx, imgPath)
+		_ = rm.RemoveFile(ctx, imgPath+discSourceSuffix)
 	}
 }

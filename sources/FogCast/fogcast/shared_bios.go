@@ -11,7 +11,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -180,13 +180,19 @@ func (p biosPlaces) read(sizes bool) biosIndex {
 	for _, dir := range index.shared {
 		keepShareListing(dir)
 	}
-	for _, folders := range index.folders {
+	for system, folders := range index.folders {
+		if system == protocol.ArcadePlatform {
+			continue // hundreds of MAME zips, looked up by name at launch
+		}
 		for _, dir := range folders {
 			keepShareListing(dir)
 		}
 	}
 	if sizes {
 		for system, folders := range index.folders {
+			if system == protocol.ArcadePlatform {
+				continue
+			}
 			for _, dir := range folders {
 				index.sizes[system] = append(index.sizes[system], biosFileSizes(system, dir)...)
 			}

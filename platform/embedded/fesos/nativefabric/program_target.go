@@ -36,10 +36,12 @@ var (
 	_ agentapi.GameCoreDataInspector       = programTarget{}
 	_ agentapi.MediaRecordReadController   = programTarget{}
 	_ agentapi.DiskImageProbeController    = programTarget{}
+	_ agentapi.DiscImageProbeController    = programTarget{}
 	_ agentapi.DevelopmentMediaController  = controllableProgramTarget{}
 	_ agentapi.CoreSettingsController      = controllableProgramTarget{}
 	_ agentapi.MachineCoreController       = controllableProgramTarget{}
 	_ agentapi.DiskImageStageController    = controllableProgramTarget{}
+	_ agentapi.DiscImageStageController    = controllableProgramTarget{}
 	_ agentapi.LibraryMediaController      = controllableProgramTarget{}
 	_ agentapi.MediaRecordDiscardController = controllableProgramTarget{}
 	_ agentapi.ZX81TapeController           = controllableProgramTarget{}

@@ -41,10 +41,8 @@ const playsOnThisTV = "Plays on this TV"
 // pendingCoreCopy is a remembered core shown before the kit lists its cores.
 const pendingCoreCopy = "Play now and it starts once your FES has checked it."
 
-// waitAckCopy answers a Confirm received while Checking.
-func waitAckCopy(snap Snapshot) string {
-	return "Still checking. Press " + snap.padHint(selectWord(snap.Affinity)) + " again once it has finished."
-}
+// waitAckCopy answers a Confirm held while its item is Checking.
+const waitAckCopy = "Still checking. It opens as soon as that is done."
 
 func readinessName(a rooms.Availability) string {
 	switch a {

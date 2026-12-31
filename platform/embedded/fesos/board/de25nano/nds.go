@@ -8,7 +8,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/board/arm64map"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 const ndsBase = uint64(0x20000000) + uint64(cg.FesDe25NdsLoaderPeripheralOffset)

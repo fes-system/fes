@@ -299,10 +299,8 @@ func (s *Service) rebindCoreFirmware(ctx context.Context, entry catalog.CoreEntr
 }
 
 func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, base []byte, initial *corepackage.InitialMedia) (coreLoadSource, error) {
-	// Format 4 is the Coleco shell only, known by its declared Coleco CPU
-	// bus: the 8 KiB BIOS with the 16 KiB cartridge shell or the 128 KiB
-	// MegaCart lane.
-	if descriptor.Format == 4 && (!corepackage.DeclaresColecoBus(descriptor) || len(descriptor.ROMs) != 2 || descriptor.ROMs[0].SourceSize != 8192 || (descriptor.ROMs[1].SourceSize != 16384 && descriptor.ROMs[1].SourceSize != 131072)) {
+	// Format 4 links an 8 KiB BIOS with a 16 KiB or 128 KiB cartridge.
+	if descriptor.Format == 4 && (len(descriptor.ROMs) != 2 || descriptor.ROMs[0].SourceSize != 8192 || (descriptor.ROMs[1].SourceSize != 16384 && descriptor.ROMs[1].SourceSize != 131072)) {
 		return coreLoadSource{}, romAdmissionError()
 	}
 	selected, rom, err := s.readCoreEntryROM(ctx, entry, descriptor)
@@ -354,7 +352,7 @@ func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, 
 		if biosErr != nil {
 			return coreLoadSource{}, biosErr
 		}
-		transport, err = corepackage.PrepareROMInputV2(ctx, corepackage.ROMInputV2{Package: base, BIOS: bios, Cartridge: rom, Expansion: asset, Parts: videoParts})
+		transport, err = corepackage.PrepareROMInputV2(ctx, corepackage.ROMInputV2{Package: base, BIOS: bios, Cartridge: rom, Expansion: asset})
 	} else {
 		input := corepackage.ROMInput{Package: base, ROM: rom, Expansion: asset, SlotExpansions: slotCards}
 		input.InitialMedia = initial
@@ -495,9 +493,6 @@ func (s coreLoadSource) matchesLoadedIdentity(status *protocol.CorePackageStatus
 	}
 	if !reflect.DeepEqual(status.PartsComposition, s.partsComposition) {
 		return false
-	}
-	if s.partsComposition != nil && s.romID == "" {
-		return status.Composition == nil && status.SlotComposition == nil && status.ROMLink == nil && status.ROMLinks == nil
 	}
 	if s.biosID != "" {
 		links := status.ROMLinks

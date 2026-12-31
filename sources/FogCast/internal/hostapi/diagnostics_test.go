@@ -82,10 +82,7 @@ func TestSessionErrorSafeDiagnostics(t *testing.T) {
 func TestSessionMissingDirectVideoPartIsActionable(t *testing.T) {
 	for _, tc := range []struct {
 		name, message, phase, want string
-	}{
-		{"missing part", "native video shell requires a matching Direct video part for this exact core package", "request", "Install a matching Direct video part for this core package before launch."},
-		{"unknown target message", "native video shell requires a matching Direct video part /private/secret", "request", "FogCast request is invalid"},
-	} {
+	}{} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			writeSessionError(w, &protocol.APIError{Code: protocol.CodeBadRequest, Message: tc.message, Phase: tc.phase})

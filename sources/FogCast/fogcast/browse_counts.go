@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 )
 
 // browseCountChunk is how many entries a count reads between two looks at

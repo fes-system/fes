@@ -2,13 +2,14 @@
 package runtimeadmission
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
 	"strings"
 	"testing"
 
-	c "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	c "github.com/fes-system/fes/platform/de25runtime/generated"
 	de25gen "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/de25generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -788,5 +789,67 @@ func TestCoreV2ContractAdmissionAndRejections(t *testing.T) {
 	}
 	if got := ErrorCode(CheckDE25CoreV2Contract(fwCollide)); got != "invalid_package" {
 		t.Fatalf("fw rom-load collision got %s want invalid_package", got)
+	}
+}
+
+func TestDE25Format6CPUOverridesAdmission(t *testing.T) {
+	payload := make([]byte, 128)
+	sum := sha256.Sum256(payload)
+	valid := corepackage.Descriptor{
+		Format:  6,
+		Core:    corepackage.Core{ID: "fes.test-cpu", Name: "Test CPU", Version: "1.0.0", Description: "format 6 cpu test"},
+		Target:  corepackage.Target{Platform: de25gen.De25NanoProgrammingPlatform, Device: de25gen.De25NanoProgrammingDevice, ProgrammingProfile: DE25CoreV2Profile},
+		Payload: corepackage.Payload{File: "core.rbf", Size: int64(len(payload)), SHA256: hex.EncodeToString(sum[:])},
+		ABI:     corepackage.Contract{ID: DE25CoreV2ABIID, Major: int64(DE25CoreV2ABIMajor), Minor: int64(DE25CoreV2ABIMinor)},
+		Interfaces: []corepackage.Interface{
+			{ID: g.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+			{ID: g.FesCoreInterfaceVideoOverlayID, Major: 1, Minor: 0, Required: true},
+			{ID: displayPlane, Major: 1, Minor: 0, Required: true},
+			{ID: DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+		},
+		Build: corepackage.Build{
+			ID:           "0123456789abcdef0123456789abcdef",
+			Repository:   "https://example.invalid/fes.git",
+			Revision:     strings.Repeat("b", 40),
+			RecipeSHA256: strings.Repeat("c", 64),
+			Toolchain:    "quartus-pro 26.3",
+		},
+		CPU: &corepackage.CPUDeclaration{
+			ABI: corepackage.AppCoreABI,
+			Slots: &corepackage.CPUSlotsDeclaration{
+				Perf1: &corepackage.CPUSlotDescriptor{Mode: corepackage.CPUSlotModeExclusive, Routine: corepackage.RoutineHDMIScanout},
+				Perf0: &corepackage.CPUSlotDescriptor{Mode: corepackage.CPUSlotModeOff},
+				Eff0:  &corepackage.CPUSlotDescriptor{Mode: corepackage.CPUSlotModePipeline, Routines: []string{corepackage.RoutineUSBInput, corepackage.RoutineAudioFIFO}, MaxStepUS: 100},
+			},
+		},
+	}
+	archive, insp, err := corepackage.BuildFormat6Archive(valid, payload)
+	if err != nil {
+		t.Fatalf("BuildFormat6Archive valid [cpu]: %v", err)
+	}
+	if len(archive) == 0 || insp.Descriptor.CPU == nil {
+		t.Fatalf("expected valid Format-6 [cpu] descriptor in inspection")
+	}
+	if err := CheckDE25CoreV2Contract(insp.Descriptor); err != nil {
+		t.Fatalf("CheckDE25CoreV2Contract valid [cpu]: %v", err)
+	}
+	retained, err := corepackage.RetainArchive(t.Context(), int64(len(archive)), bytes.NewReader(archive))
+	if err != nil {
+		t.Fatalf("RetainArchive valid [cpu]: %v", err)
+	}
+	if got := corepackage.ResolveCPUTopology(retained.Inspection().Descriptor); got.Perf0.Mode != corepackage.CPUSlotModeOff {
+		t.Fatalf("resolved Perf0.Mode=%q, want off", got.Perf0.Mode)
+	}
+
+	invalid := valid
+	invalid.CPU = &corepackage.CPUDeclaration{
+		ABI: corepackage.AppCoreABI,
+		Slots: &corepackage.CPUSlotsDeclaration{
+			Perf1: &corepackage.CPUSlotDescriptor{Mode: corepackage.CPUSlotModeExclusive, Routine: corepackage.RoutineHDMIHelper},
+			Perf0: &corepackage.CPUSlotDescriptor{Mode: corepackage.CPUSlotModeOff},
+		},
+	}
+	if _, _, err := corepackage.BuildFormat6Archive(invalid, payload); err == nil {
+		t.Fatalf("expected BuildFormat6Archive to reject hdmi_helper without hdmi_scanout")
 	}
 }

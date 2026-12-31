@@ -369,6 +369,7 @@ public:
 				cpu_hdmi_active_ = false;
 				cpu_hdmi_overlay_visible_ = false;
 			}
+			appcore_slots_.Stop();
 			faults_.clear();
 		}
 		condition_.notify_all();
@@ -826,18 +827,6 @@ public:
 		return {};
 	}
 
-	Error InspectPartsCore(const std::string& directory, const std::string& id,
-		const CoreCompositionRequest& request, CorePackageInspection* output)
-	{
-		if (!output || !ValidAbsolutePath(directory) || !ValidPackageId(id) || request.parts.empty())
-			return Invalid("invalid developer parts inspection request");
-		std::unique_ptr<AdmittedCorePackage> admitted;
-		Error error = hardware_.AdmitCoreComposition(directory, id, request, &admitted);
-		if (error.ok()) error = hardware_.InspectCorePackage(directory, id, output);
-		Log("inspect_parts_core", "", "", error.ok() ? "admission" : error.phase, error);
-		return error;
-	}
-
 	Error LoadCore(const std::string& directory, const std::string& expected_package_id,
 		const std::string& data_root = "", const CoreCompositionRequest* composition = nullptr,
 		const std::string& programmed_path = "", const std::string& programmed_sha256 = "", const CoreROMLink* rom_link = nullptr,
@@ -1171,8 +1160,11 @@ public:
 					}), interfaces.end());
 			}
 			activated.error = {};
+			if (result.error.ok() && info.descriptor.target.platform == "de25_nano") {
+				appcore_slots_.Start(info.descriptor);
+			}
 			auto_start_cpu_hdmi =
-				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
+				result.error.ok() && !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();
 			busy_ = !result.error.ok() || auto_start_cpu_hdmi;
 		}
 		if (!result.error.ok())
@@ -1346,6 +1338,8 @@ public:
 		}
 		const Error error = axes ? hardware_.SetAnalogController(port, buttons, *axes) :
 			hardware_.SetController(port, buttons, keypad);
+		if (error.ok())
+			appcore_slots_.PushUsbGamepad(port, static_cast<std::uint32_t>(buttons));
 		// Invalid snapshots and absent interfaces cannot mutate the fabric. A
 		// failed exchange may have applied half a snapshot: retire this generation
 		// through the same one-shot input fault cleanup used by evdev delivery.
@@ -1633,6 +1627,8 @@ public:
 			busy_ = true;
 		}
 		const Error error = hardware_.SetKeyboardHid(rows);
+		if (error.ok())
+			MirrorKeyboardHidToAppCore(rows);
 		// A failed row exchange may have applied part of the snapshot. Retire this
 		// generation through the one-shot input fault cleanup, as for controllers.
 		if (!error.ok() && error.code != ErrorCode::invalid_request &&
@@ -2026,6 +2022,15 @@ public:
 		std::lock_guard<std::mutex> lock(mutex_);
 		cpu_hdmi_factory_ = std::move(factory);
 	}
+	void ReadAppCoreInputForTest(bool* armed, std::uint32_t* chord_flags,
+		std::uint32_t* pad0_buttons, std::array<std::uint8_t, 8>* kbd_hid) const
+	{
+		const auto snap = appcore_slots_.ReadInputSnapshot();
+		if (armed) *armed = snap.armed;
+		if (chord_flags) *chord_flags = snap.chord_flags;
+		if (pad0_buttons) *pad0_buttons = snap.pad_buttons[0];
+		if (kbd_hid) *kbd_hid = snap.kbd_hid;
+	}
 #endif
 
 	Error CpuHdmi(const CpuHdmiRequest& request, CpuHdmiStatus* result)
@@ -2121,6 +2126,7 @@ public:
 		std::string pkg_id, system_name, core_name;
 		std::unique_ptr<CpuHdmiBackend> backend;
 		CpuHdmiNdsLayout nds_layout = CpuHdmiNdsLayout::none;
+		CpuHdmiSlotPolicy slot_policy;
 		{
 			std::unique_lock<std::mutex> lock(mutex_);
 			if (!caller_holds_busy) WaitForMenuFrame(lock);
@@ -2162,6 +2168,12 @@ public:
 				release_if_held();
 				return {ErrorCode::unsupported_target,
 					"active package does not support DE25 CPU HDMI capture path", "menu"};
+			}
+			slot_policy = ResolveLinuxCpuHdmiSlotPolicy(status_.active_package.descriptor);
+			if (!slot_policy.enabled) {
+				release_if_held();
+				return {ErrorCode::unsupported_interface,
+					"core package [cpu] topology does not allocate fes.routine.hdmi_scanout", "menu"};
 			}
 			overlay_was_open = status_.menu_display.available;
 			open_display = !hardware_.menu_display().available;
@@ -2223,7 +2235,7 @@ public:
 			}
 			opened_hw_display = true;
 		}
-		const Error started = cpu_hdmi_.Start(request, std::move(backend), result, overlay_was_open, nds_layout);
+		const Error started = cpu_hdmi_.Start(request, std::move(backend), result, overlay_was_open, nds_layout, &slot_policy);
 		if (!started.ok() && (opened_hw_display || cleanup_previous) && !overlay_was_open)
 			(void)hardware_.SetSessionDisplay(false, false);
 		{
@@ -2277,6 +2289,11 @@ public:
 		return desc.target.platform == "de25_nano" && has_session && HasCaptureInterface(ifaces);
 	}
 
+	bool AllowsCpuHdmiByTopologyLocked() const
+	{
+		return ResolveLinuxCpuHdmiSlotPolicy(status_.active_package.descriptor).enabled;
+	}
+
 	void MaybeAutoStartCpuHdmi(std::uint64_t generation, bool caller_holds_busy = false)
 	{
 		std::string system_name, core_name;
@@ -2285,7 +2302,7 @@ public:
 			if ((!caller_holds_busy && busy_) || !started_ || stopping_ || pending_fault_generation_ ||
 				status_.state != State::running_development ||
 				status_.generation != generation || cpu_hdmi_active_ ||
-				!SupportsCpuHdmiLocked()) {
+				!SupportsCpuHdmiLocked() || !AllowsCpuHdmiByTopologyLocked()) {
 				if (caller_holds_busy) {
 					busy_ = false;
 					condition_.notify_all();
@@ -2518,7 +2535,10 @@ public:
 						}
 						RecomputeComputerPersistence();
 						hdmi_pr_shell_persona_running_ = true;
-						auto_start_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
+						if (status_.active_package.descriptor.target.platform == "de25_nano") {
+							appcore_slots_.Start(status_.active_package.descriptor);
+						}
+						auto_start_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();
 					} else {
 						RetireCoreGeneration();
 						pending_fault_generation_ = 0;
@@ -2593,7 +2613,7 @@ public:
 					status_.error = res.error;
 					hdmi_pr_shell_persona_running_ = prev_persona_running;
 					if (prev_persona_running) {
-						restore_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
+						restore_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked() && AllowsCpuHdmiByTopologyLocked();
 					}
 				}
 				busy_ = restore_cpu_hdmi;
@@ -2861,6 +2881,24 @@ public:
 		}
 	}
 
+	void MirrorKeyboardHidToAppCore(const KeyboardHidRows& rows)
+	{
+		using namespace native::generated;
+		std::array<std::uint8_t, 8> report{};
+		report[0] = static_cast<std::uint8_t>(
+			rows[FesComputerKeyboardModifierRow] & FesComputerKeyboardModifierMask);
+		std::size_t out_idx = 2;
+		for (unsigned row = 0; row < FesComputerKeyboardUsageRows && out_idx < report.size(); ++row) {
+			const std::uint16_t bits = rows[row];
+			if (!bits) continue;
+			for (unsigned bit = 0; bit < 16 && out_idx < report.size(); ++bit) {
+				if ((bits >> bit) & 1u)
+					report[out_idx++] = static_cast<std::uint8_t>(row * 16u + bit);
+			}
+		}
+		appcore_slots_.PushUsbKeyboard(report);
+	}
+
 	// All callers hold mutex_. Reap before another owner can reuse the FPGA or its DDR.
 	void RetireCoreGeneration()
 	{
@@ -2873,6 +2911,7 @@ public:
 			cpu_hdmi_active_request_ = CpuHdmiRequest{};
 			preparation_.reset();
 		}
+		appcore_slots_.Stop();
 		active_generation_ = 0;
 		keyboard_snapshots_.clear();
 		keyboard_generation_ = 0;
@@ -3162,6 +3201,8 @@ public:
 				keyboard_steps_ = 0;
 				lock.unlock();
 				error = hardware_.SetKeyboardHid(rows);
+				if (error.ok())
+					MirrorKeyboardHidToAppCore(rows);
 				pending = error.ok() && hardware_.KeyboardPending();
 				if (!error.ok() && error.code != ErrorCode::invalid_request &&
 					error.code != ErrorCode::unsupported_interface)
@@ -3365,6 +3406,7 @@ public:
 	AudioTap audio_tap_;
 	bool audio_tap_active_ = false;
 	CpuHdmiWorker cpu_hdmi_;
+	LinuxAppCoreSlotSession appcore_slots_;
 	bool cpu_hdmi_active_ = false;
 	bool cpu_hdmi_overlay_visible_ = false;
 	CpuHdmiRequest cpu_hdmi_active_request_;
@@ -3384,6 +3426,11 @@ Runtime::Runtime(Hardware& hardware, LogSink& log, const std::string& test_insta
 void Runtime::SetCpuHdmiBackendFactory(std::function<std::unique_ptr<CpuHdmiBackend>()> factory)
 {
 	impl_->SetCpuHdmiBackendFactory(std::move(factory));
+}
+void Runtime::ReadAppCoreInputForTest(bool* armed, std::uint32_t* chord_flags,
+	std::uint32_t* pad0_buttons, std::array<std::uint8_t, 8>* kbd_hid) const
+{
+	impl_->ReadAppCoreInputForTest(armed, chord_flags, pad0_buttons, kbd_hid);
 }
 #endif
 
@@ -3543,13 +3590,6 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 	}
 	return impl_->LoadCore(directory, id, root, nullptr, "", "", nullptr, nullptr, initial_media, game_id, disk, "", floppies, nullptr, cd_image, midi, nullptr, nullptr, serial, net);
 }
-Error Runtime::LoadLibraryPartsCore(const std::string& directory, const std::string& id,
-	const std::string& root, const CoreCompositionRequest& request)
-{
-	if (!ValidAbsolutePath(root) || request.parts.empty() || request.composition.parts.empty())
-		return Invalid("library parts require a core-data root and parts composition");
-	return impl_->LoadCore(directory, id, root, &request);
-}
 Error Runtime::LoadROMCore(const std::string& directory, const std::string& id,
 	const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media)
 { return impl_->LoadCore(directory, id, "", nullptr, path, "", &link, nullptr, initial_media); }
@@ -3656,11 +3696,6 @@ Error Runtime::InspectCore(const std::string& directory,
 	const std::string& expected_package_id, CorePackageInspection* output)
 {
 	return impl_->InspectCore(directory, expected_package_id, output);
-}
-Error Runtime::InspectPartsCore(const std::string& directory, const std::string& id,
-	const CoreCompositionRequest& request, CorePackageInspection* output)
-{
-	return impl_->InspectPartsCore(directory, id, request, output);
 }
 Error Runtime::SetController(const std::string& package_id, std::uint64_t generation,
 	std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad)

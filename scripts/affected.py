@@ -24,6 +24,7 @@ MODULE_ROOTS = {'host': 'sources/FogCast', 'runtime': 'sources/libmister-runtime
                 'contracts': 'sources/mister-packages', 'fpga': 'sources/misteross'}
 LANES = ('parent', 'host', 'runtime', 'contracts', 'fpga', 'fesos')
 FESOS_CI_ROOTS = (
+    'platform/de25runtime',
     'platform/embedded/fesos',
     'platform/embedded/nano',
     'platform/embedded/runtime',
@@ -525,7 +526,7 @@ def native_compatibility_input(path):
         'platform/embedded/runtime/admission_oracle.cpp',
         'platform/embedded/fesos/admission_fixtures.py',
         'platform/embedded/fesos/cmd/admission/main.go',
-        'platform/embedded/fesos/computer/generated/fes_computer.go',
+        'platform/de25runtime/generated/fes_computer.go',
         'sources/libmister-runtime/src/native/core_package.cpp',
         'sources/libmister-runtime/src/native/core_package.hpp',
         'sources/mister-packages/packages/programming/de10_nano.yaml',

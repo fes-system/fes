@@ -8,7 +8,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/board/arm64map"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // This address is part of the selected Nano shell. The package may neither
@@ -112,6 +112,7 @@ func (p *misterShellBatchPort) Write32(offset, value uint32) error {
 	switch offset {
 	case g.FesMisterShellControlOffset, g.FesMisterShellGpoOffset,
 		g.FesMisterShellDisplayOffset, g.FesMisterShellFaultOffset,
+		g.FesMisterShellFileDataOffset, g.FesMisterShellFileCommitOffset,
 		g.FesMisterShellAudioCapCsrOffset:
 		store32(spectrumROMBase+uintptr(offset), value)
 		return nil

@@ -238,7 +238,7 @@ func validateShape(root map[string]any) error {
 	} else if root["format"] == int64(5) {
 		required = append(required, "static_expansion")
 	} else if root["format"] == int64(6) {
-		optional = append(optional, "media", "firmware")
+		optional = append(optional, "media", "firmware", "cpu")
 	}
 	if err := exactKeys(root, required, optional, "manifest"); err != nil {
 		return err

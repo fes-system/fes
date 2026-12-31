@@ -5,7 +5,7 @@ import (
 	"context"
 	"time"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 // WallClockSynced reports whether t is at or after the 2026-01-01 floor (#1433).

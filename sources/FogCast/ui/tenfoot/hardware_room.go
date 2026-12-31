@@ -351,8 +351,16 @@ func (a *App) playingRoomKeyLocked(down bool, now time.Time, stopWithoutRoom boo
 // playCtrlHeldLocked reports a physical Ctrl key held on the play keyboard,
 // by HID usage (left 0xE0, right 0xE4) or by its play-keyboard name.
 func (a *App) playCtrlHeldLocked() bool {
+	return a.playKeyHeldLocked(playHeldKey("", 0xe0), playHeldKey("", 0xe4), playHeldKey("ctrl", 0))
+}
+
+func (a *App) playShiftHeldLocked() bool {
+	return a.playKeyHeldLocked(playHeldKey("", 0xe1), playHeldKey("", 0xe5), playHeldKey("shift", 0))
+}
+
+func (a *App) playKeyHeldLocked(keys ...string) bool {
 	for held := range a.playKeyHeld {
-		for _, key := range []string{playHeldKey("", 0xe0), playHeldKey("", 0xe4), playHeldKey("ctrl", 0)} {
+		for _, key := range keys {
 			if held.key == key {
 				return true
 			}
