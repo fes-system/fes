@@ -67,6 +67,7 @@ type Driver struct {
 	statusWords               [8]uint16
 	fileSent                  bool
 	running                   bool
+	arcadeTurn                uint8
 	audioCapOverflowRemaining int
 	display                   *Display
 
@@ -467,6 +468,60 @@ func (d *Driver) SetOsd(ctx context.Context, open bool) error {
 
 // LoadMedia sends bytes to the core's first visible file slot using MiSTer File
 // I/O (0x55/0x56/0x53/0x54/0x53), matching Main_MiSTer and Linux De25MisterShellCoreDriver.
+// ArcadeTurn returns the display rotation turn (0..4) from the last loaded
+// FESMRA1 arcade launch stream.
+func (d *Driver) ArcadeTurn() uint8 {
+	if d == nil {
+		return 0
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.arcadeTurn
+}
+
+// LoadArcade validates a FESMRA1 arcade launch stream, holds the core in
+// reset (status bit 0), sends each download in order (followed by optional
+// NVRAM save bytes capped to NVRAMSize), and releases reset.
+func (d *Driver) LoadArcade(ctx context.Context, stream, save []byte) error {
+	if d == nil || ctx == nil {
+		return computer.ErrArgument
+	}
+	plan, err := PlanArcadeLoad(stream)
+	if err != nil {
+		return fmt.Errorf("%w: %v", computer.ErrArgument, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	deadline := d.opDeadline(ctx, defaultMediaTimeout)
+	if err := d.status(ctx, d.statusWords, true, deadline); err != nil {
+		return err
+	}
+	d.fileSent = true
+	for _, dl := range plan.Downloads {
+		if err := d.sendFile(ctx, FileEntry{Slot: dl.Index}, stream[dl.Offset:dl.Offset+dl.Size], deadline); err != nil {
+			return err
+		}
+	}
+	if len(save) > 0 && plan.NVRAMSize > 0 {
+		n := len(save)
+		if n > plan.NVRAMSize {
+			n = plan.NVRAMSize
+		}
+		if err := d.sendFile(ctx, FileEntry{Slot: plan.NVRAMIndex}, save[:n], deadline); err != nil {
+			return err
+		}
+	}
+	if err := d.status(ctx, d.statusWords, false, deadline); err != nil {
+		return err
+	}
+	d.arcadeTurn = plan.Turn
+	return nil
+}
+
+// LoadMedia parses and sends a cartridge or bootable media stream.
 func (d *Driver) LoadMedia(ctx context.Context, data []byte) error {
 	cartridge, err := ParseCartridge(data)
 	if err != nil {

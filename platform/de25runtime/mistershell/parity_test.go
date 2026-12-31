@@ -273,3 +273,49 @@ func TestMultiPadAnalogSdramShapeAndOsd(t *testing.T) {
 		t.Fatalf("unexpected osdCmds: %x", io.osdCmds)
 	}
 }
+
+func TestLoadArcade(t *testing.T) {
+	clock := newFakeClock()
+	io := newFakeShellIO("PACMAN;;", true)
+	d, err := Open(context.Background(), io, computer.Limits{Timeout: time.Second, MaxPolls: 1000, Now: clock.Now, Yield: clock.Yield}, uint16(cg.FesMisterShellVersion&0xffff))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := d.LoadArcade(context.Background(), []byte("not-arcade"), nil); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected ErrArgument for malformed stream, got %v", err)
+	}
+	stream := buildFESMRA1("", "", 4, 8, 2, []struct {
+		idx  uint32
+		data []byte
+	}{
+		{idx: 0, data: []byte{1, 2, 3}},
+		{idx: 254, data: []byte{9}},
+	})
+	save := []byte{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x11, 0x22, 0x33, 0x44}
+	if err := d.LoadArcade(context.Background(), stream, save); err != nil {
+		t.Fatalf("LoadArcade: %v", err)
+	}
+	if got := d.ArcadeTurn(); got != 2 {
+		t.Fatalf("ArcadeTurn()=%d want 2", got)
+	}
+	// Verify reset held before file transfers and released after.
+	var statusWords []uint16
+	for _, cmd := range io.userCmds {
+		if len(cmd) == 9 && cmd[0] == 0x1e {
+			statusWords = append(statusWords, cmd[1])
+		}
+	}
+	if len(statusWords) < 2 || statusWords[0]&1 == 0 || statusWords[len(statusWords)-1]&1 != 0 {
+		t.Fatalf("expected reset held then released, got status=%#x", statusWords)
+	}
+	// Verify 3 slot selections (index 0, 254, and NVRAM index 4).
+	var slots []uint16
+	for _, cmd := range io.fileCmds {
+		if len(cmd) == 2 && cmd[0] == 0x55 {
+			slots = append(slots, cmd[1])
+		}
+	}
+	if len(slots) != 3 || slots[0] != 0 || slots[1] != 254 || slots[2] != 4 {
+		t.Fatalf("slots=%v want [0 254 4]", slots)
+	}
+}
