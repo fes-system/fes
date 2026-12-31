@@ -70,6 +70,7 @@ enum class AppCoreHostTestCase : std::uint32_t {
 	hung_step_fuse = 3,
 	hung_run_sigkill = 4,
 	media_ring_roundtrip = 5,
+	rapid_short_steps = 6,
 };
 
 struct AppCoreHostLaunchConfig {

@@ -87,6 +87,24 @@ int main(int argc, char** argv)
 		assert(proc.control()->steps.load() == 16);
 	}
 
-	std::puts("appcore_host_test: all 5 cases passed");
+	// Case 6: Rapid back-to-back short steps (total > 2 ms fuse) must never trip the fuse.
+	{
+		AppCoreHostProcess proc;
+		assert(proc.StartTestCase(AppCoreHostTestCase::rapid_short_steps).ok());
+		assert(proc.WaitReady(1000));
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+		while (std::chrono::steady_clock::now() < deadline &&
+			proc.control()->steps.load() < 40 &&
+			proc.control()->faulted.load() == 0) {
+			usleep(500);
+		}
+		assert(proc.control()->faulted.load() == 0);
+		assert(proc.control()->fuse_trips.load() == 0);
+		assert(proc.control()->steps.load() == 40);
+		const auto res = proc.Stop(100);
+		assert(res.exited && !res.forced_kill && res.exit_code == 0);
+	}
+
+	std::puts("appcore_host_test: all 6 cases passed");
 	return 0;
 }

@@ -34,7 +34,7 @@ constexpr std::uint64_t kCoreMMIOBase = 0x20020000ull;
 constexpr std::size_t kCoreMMIOSize = 0x10000u;
 constexpr std::size_t kGuardStackSize = 64u * 1024u;
 constexpr std::size_t kMaxSpans = 16u;
-constexpr std::uint32_t kMaxTestCase = 5u;
+constexpr std::uint32_t kMaxTestCase = 6u;
 
 #if defined(__aarch64__)
 constexpr std::uint32_t kExpectedAuditArch = AUDIT_ARCH_AARCH64;
@@ -292,6 +292,8 @@ std::uint64_t ReadHostCntFrqHz()
 sigjmp_buf g_step_jmp;
 volatile sig_atomic_t g_in_step = 0;
 volatile sig_atomic_t g_fault_kind = 0; // 1=fault, 2=fuse
+std::atomic<std::uint64_t> g_step_gen{0};      // odd while an invocation is active, even when idle
+std::atomic<std::uint64_t> g_step_start_ns{0}; // monotonic start of current odd generation
 
 void ChildSignalHandler(int sig)
 {
@@ -336,6 +338,23 @@ std::uint64_t NowNanos()
 		static_cast<std::uint64_t>(ts.tv_nsec);
 }
 
+inline void ArmStepFuse()
+{
+	const std::uint64_t even = g_step_gen.load(std::memory_order_relaxed) & ~std::uint64_t{1u};
+	g_step_start_ns.store(NowNanos(), std::memory_order_relaxed);
+	g_step_gen.store(even + 1u, std::memory_order_release);
+	g_in_step = 1;
+}
+
+inline void DisarmStepFuse()
+{
+	g_in_step = 0;
+	const std::uint64_t cur = g_step_gen.load(std::memory_order_relaxed);
+	if ((cur & 1u) != 0u) {
+		g_step_gen.store(cur + 1u, std::memory_order_release);
+	}
+}
+
 std::thread StartFuseWatchdog(std::atomic<bool>& wd_done, std::uint32_t fuse_ms)
 {
 	const pid_t self_pid = getpid();
@@ -343,16 +362,20 @@ std::thread StartFuseWatchdog(std::atomic<bool>& wd_done, std::uint32_t fuse_ms)
 	const std::uint64_t effective_ms = fuse_ms > 0 ? fuse_ms : 2u;
 	const std::uint64_t fuse_ns = effective_ms * 1000000ull;
 	return std::thread([&wd_done, self_pid, main_tid, fuse_ns]() {
-		std::uint64_t entered_ns = 0;
+		std::uint64_t signaled_gen = 0;
 		while (!wd_done.load(std::memory_order_acquire)) {
 			if (g_in_step) {
-				if (entered_ns == 0) entered_ns = NowNanos();
-				else if (NowNanos() - entered_ns >= fuse_ns) {
-					entered_ns = 0;
-					(void)syscall(SYS_tgkill, self_pid, main_tid, SIGUSR1);
+				const std::uint64_t gen = g_step_gen.load(std::memory_order_acquire);
+				const std::uint64_t start = g_step_start_ns.load(std::memory_order_relaxed);
+				if ((gen & 1u) != 0u && gen != signaled_gen && start != 0u) {
+					const std::uint64_t now = NowNanos();
+					if (now >= start && now - start >= fuse_ns) {
+						if (g_in_step && g_step_gen.load(std::memory_order_acquire) == gen) {
+							signaled_gen = gen;
+							(void)syscall(SYS_tgkill, self_pid, main_tid, SIGUSR1);
+						}
+					}
 				}
-			} else {
-				entered_ns = 0;
 			}
 			timespec ts{0, 500000};
 			nanosleep(&ts, nullptr);
@@ -373,12 +396,12 @@ int RunChildTestCase(AppCoreHostTestCase tc, AppCoreHostControlPage* ctrl,
 	if (tc == AppCoreHostTestCase::segfault_retire) {
 		ctrl->ready.store(1, std::memory_order_release);
 		if (sigsetjmp(g_step_jmp, 1) == 0) {
-			g_in_step = 1;
+			ArmStepFuse();
 			volatile int* bad = static_cast<volatile int*>(g_test_fault_page);
 			if (bad != nullptr) *bad = 42;
-			g_in_step = 0;
+			DisarmStepFuse();
 		} else {
-			g_in_step = 0;
+			DisarmStepFuse();
 			ctrl->faulted.store(1, std::memory_order_release);
 		}
 		// Keep running until parent sets stop_req (proves fault containment).
@@ -393,12 +416,12 @@ int RunChildTestCase(AppCoreHostTestCase tc, AppCoreHostControlPage* ctrl,
 		// is needed under seccomp-bpf; only allowed futex/nanosleep/tgkill run.
 		ctrl->ready.store(1, std::memory_order_release);
 		if (sigsetjmp(g_step_jmp, 1) == 0) {
-			g_in_step = 1;
+			ArmStepFuse();
 			for (;;) {
 				// Infinite hung step().
 			}
 		} else {
-			g_in_step = 0;
+			DisarmStepFuse();
 			ctrl->fuse_trips.fetch_add(1, std::memory_order_release);
 		}
 		// Continue ticking cleanly after fuse trip until Stop().
@@ -439,6 +462,29 @@ int RunChildTestCase(AppCoreHostTestCase tc, AppCoreHostControlPage* ctrl,
 					break;
 				}
 			}
+			sched_yield();
+		}
+		return 0;
+	}
+	if (tc == AppCoreHostTestCase::rapid_short_steps) {
+		ctrl->ready.store(1, std::memory_order_release);
+		// 40 back-to-back 250 us steps (10 ms total > 2 ms fuse) must never trip the fuse.
+		for (volatile int i = 0; i < 40; ++i) {
+			if (sigsetjmp(g_step_jmp, 1) == 0) {
+				ArmStepFuse();
+				const std::uint64_t end = NowNanos() + 250000ull;
+				while (NowNanos() < end) {
+				}
+				DisarmStepFuse();
+				ctrl->steps.fetch_add(1, std::memory_order_release);
+			} else {
+				DisarmStepFuse();
+				ctrl->fuse_trips.fetch_add(1, std::memory_order_release);
+				ctrl->faulted.store(1, std::memory_order_release);
+				break;
+			}
+		}
+		while (ctrl->stop_req.load(std::memory_order_acquire) == 0) {
 			sched_yield();
 		}
 		return 0;
@@ -573,7 +619,7 @@ int RunAppCoreHostMain(int argc, char** argv)
 		const auto tc = static_cast<AppCoreHostTestCase>(payload.cfg.test_case);
 		std::atomic<bool> wd_done{false};
 		std::thread watchdog;
-		if (tc == AppCoreHostTestCase::hung_step_fuse) {
+		if (tc == AppCoreHostTestCase::hung_step_fuse || tc == AppCoreHostTestCase::rapid_short_steps) {
 			watchdog = StartFuseWatchdog(wd_done, payload.cfg.fuse_ms);
 		}
 		if (tc == AppCoreHostTestCase::segfault_retire) {
@@ -627,11 +673,11 @@ int RunAppCoreHostMain(int argc, char** argv)
 	if (elf_export.init != 0 && elf_export.init >= base_addr && elf_export.init < base_addr + image_map_size) {
 		auto init_fn = reinterpret_cast<InitFn>(elf_export.init);
 		if (sigsetjmp(g_step_jmp, 1) == 0) {
-			g_in_step = 1;
+			ArmStepFuse();
 			(void)init_fn(&ctx);
-			g_in_step = 0;
+			DisarmStepFuse();
 		} else {
-			g_in_step = 0;
+			DisarmStepFuse();
 			ctrl->faulted.store(1, std::memory_order_release);
 			wd_done.store(true, std::memory_order_release);
 			_exit(0);
@@ -646,12 +692,12 @@ int RunAppCoreHostMain(int argc, char** argv)
 		auto fn = reinterpret_cast<StepFn>(elf_export.step);
 		while (ctrl->stop_req.load(std::memory_order_acquire) == 0) {
 			if (sigsetjmp(g_step_jmp, 1) == 0) {
-				g_in_step = 1;
+				ArmStepFuse();
 				(void)fn(&ctx, NowNanos());
-				g_in_step = 0;
+				DisarmStepFuse();
 				ctrl->steps.fetch_add(1, std::memory_order_relaxed);
 			} else {
-				g_in_step = 0;
+				DisarmStepFuse();
 				if (g_fault_kind == 2) {
 					ctrl->fuse_trips.fetch_add(1, std::memory_order_relaxed);
 				}
@@ -665,11 +711,11 @@ int RunAppCoreHostMain(int argc, char** argv)
 		ctrl->faulted.load(std::memory_order_acquire) == 0) {
 		auto quiesce_fn = reinterpret_cast<QuiesceFn>(elf_export.quiesce);
 		if (sigsetjmp(g_step_jmp, 1) == 0) {
-			g_in_step = 1;
+			ArmStepFuse();
 			quiesce_fn(&ctx);
-			g_in_step = 0;
+			DisarmStepFuse();
 		} else {
-			g_in_step = 0;
+			DisarmStepFuse();
 		}
 	}
 #else

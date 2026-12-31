@@ -724,7 +724,29 @@ el0_svc_return:
 	CBZ	R9, el0_svc_return_outer
 	MOVD	ZR, 0x3f8(R19)
 	WORD	$0xd518cc29		// MSR ICC_EOIR1_EL1, X9
-	ADD	$32, RSP		// drop appSlotEL0Sync scratch save (RSP = nested frame)
+	ADD	$32, RSP		// drop appSlotEL0Sync scratch save (RSP = nested 752-byte frame)
+	// Restore full SIMD/FP state (FPCR, FPSR, Q0..Q31) before clobbering X11 is undone.
+	MOVD	0xe0(RSP), R11
+	WORD	$0xd51b440b		// MSR FPCR, X11
+	MOVD	0xe8(RSP), R11
+	WORD	$0xd51b442b		// MSR FPSR, X11
+	ADD	$0xf0, RSP, R11
+	WORD	$0xacc10560		// LDP Q0, Q1, [X11], #32
+	WORD	$0xacc10d62		// LDP Q2, Q3, [X11], #32
+	WORD	$0xacc11564		// LDP Q4, Q5, [X11], #32
+	WORD	$0xacc11d66		// LDP Q6, Q7, [X11], #32
+	WORD	$0xacc12568		// LDP Q8, Q9, [X11], #32
+	WORD	$0xacc12d6a		// LDP Q10, Q11, [X11], #32
+	WORD	$0xacc1356c		// LDP Q12, Q13, [X11], #32
+	WORD	$0xacc13d6e		// LDP Q14, Q15, [X11], #32
+	WORD	$0xacc14570		// LDP Q16, Q17, [X11], #32
+	WORD	$0xacc14d72		// LDP Q18, Q19, [X11], #32
+	WORD	$0xacc15574		// LDP Q20, Q21, [X11], #32
+	WORD	$0xacc15d76		// LDP Q22, Q23, [X11], #32
+	WORD	$0xacc16578		// LDP Q24, Q25, [X11], #32
+	WORD	$0xacc16d7a		// LDP Q26, Q27, [X11], #32
+	WORD	$0xacc1757c		// LDP Q28, Q29, [X11], #32
+	WORD	$0xacc17d7e		// LDP Q30, Q31, [X11], #32
 	MOVD	0xd0(RSP), R9
 	WORD	$0xd5184109		// MSR SP_EL0, X9
 	MOVD	0xc8(RSP), R9
@@ -753,7 +775,7 @@ el0_svc_return:
 	MOVD	0x20(RSP), R2
 	MOVD	0x18(RSP), R1
 	MOVD	0x10(RSP), R0
-	ADD	$224, RSP		// back to outer appCallEL0 SP_EL1 frame ([RSP] = ctrl)
+	ADD	$752, RSP		// back to outer appCallEL0 SP_EL1 frame ([RSP] = ctrl)
 	DSB	$15
 	ISB	$15
 	WORD	$0xd69f03e0		// ERET
@@ -915,10 +937,10 @@ TEXT ·appSlotEL0IRQ(SB),NOSPLIT|NOFRAME,$0
 	ADD	$0x4c8, R19, R11
 	MOVD	(R11)(R10<<3), R10	// entryOnIRQ[idx]
 	CBZ	R10, el0_irq_eoi
-	// Save interrupted EL0t context into a 224-byte frame with ctrl kept at 0(RSP).
+	// Save interrupted EL0t context into a 752-byte frame (GP/sysregs + FPCR/FPSR + Q0..Q31) with ctrl kept at 0(RSP).
 	// Note: R9=irqID, R10=entryOnIRQ, R19=ctrl; original X9/X10/X11/X19 are in [RSP+0..24].
 	MOVD	R9, 0x3f8(R19)		// ctrl.curOnIRQ = irqID (cleared on SVC #0 return or unwind)
-	SUB	$192, RSP		// total frame = 224 bytes below outer [S0]
+	SUB	$720, RSP		// total frame = 752 bytes (0x2f0) below outer [S0]
 	MOVD	R0, 0x10(RSP)
 	MOVD	R1, 0x18(RSP)
 	MOVD	R2, 0x20(RSP)
@@ -928,11 +950,12 @@ TEXT ·appSlotEL0IRQ(SB),NOSPLIT|NOFRAME,$0
 	MOVD	R6, 0x40(RSP)
 	MOVD	R7, 0x48(RSP)
 	MOVD	R8, 0x50(RSP)
-	MOVD	200(RSP), R11		// original R9
+	// Read entry-saved R19/R9/R10/R11 (720..744 = 0x2d0..0x2e8) BEFORE writing Q30..Q31.
+	MOVD	728(RSP), R11		// original R9
 	MOVD	R11, 0x58(RSP)
-	MOVD	208(RSP), R11		// original R10
+	MOVD	736(RSP), R11		// original R10
 	MOVD	R11, 0x60(RSP)
-	MOVD	216(RSP), R11		// original R11
+	MOVD	744(RSP), R11		// original R11
 	MOVD	R11, 0x68(RSP)
 	MOVD	R12, 0x70(RSP)
 	MOVD	R13, 0x78(RSP)
@@ -941,7 +964,7 @@ TEXT ·appSlotEL0IRQ(SB),NOSPLIT|NOFRAME,$0
 	MOVD	R16, 0x90(RSP)
 	MOVD	R17, 0x98(RSP)
 	WORD	$0xf90053f2		// STR X18, [SP, #0xa0]
-	MOVD	192(RSP), R11		// original R19
+	MOVD	720(RSP), R11		// original R19
 	MOVD	R11, 0xa8(RSP)
 	MOVD	R29, 0xb0(RSP)
 	MOVD	R30, 0xb8(RSP)
@@ -951,6 +974,28 @@ TEXT ·appSlotEL0IRQ(SB),NOSPLIT|NOFRAME,$0
 	MOVD	R11, 0xc8(RSP)
 	WORD	$0xd538410b		// MRS X11, SP_EL0
 	MOVD	R11, 0xd0(RSP)
+	// Save full SIMD/FP state (FPCR, FPSR, Q0..Q31) at 0xe0..0x2ef.
+	WORD	$0xd53b440b		// MRS X11, FPCR
+	MOVD	R11, 0xe0(RSP)
+	WORD	$0xd53b442b		// MRS X11, FPSR
+	MOVD	R11, 0xe8(RSP)
+	ADD	$0xf0, RSP, R11
+	WORD	$0xac810560		// STP Q0, Q1, [X11], #32
+	WORD	$0xac810d62		// STP Q2, Q3, [X11], #32
+	WORD	$0xac811564		// STP Q4, Q5, [X11], #32
+	WORD	$0xac811d66		// STP Q6, Q7, [X11], #32
+	WORD	$0xac812568		// STP Q8, Q9, [X11], #32
+	WORD	$0xac812d6a		// STP Q10, Q11, [X11], #32
+	WORD	$0xac81356c		// STP Q12, Q13, [X11], #32
+	WORD	$0xac813d6e		// STP Q14, Q15, [X11], #32
+	WORD	$0xac814570		// STP Q16, Q17, [X11], #32
+	WORD	$0xac814d72		// STP Q18, Q19, [X11], #32
+	WORD	$0xac815574		// STP Q20, Q21, [X11], #32
+	WORD	$0xac815d76		// STP Q22, Q23, [X11], #32
+	WORD	$0xac816578		// STP Q24, Q25, [X11], #32
+	WORD	$0xac816d7a		// STP Q26, Q27, [X11], #32
+	WORD	$0xac81757c		// STP Q28, Q29, [X11], #32
+	WORD	$0xac817d7e		// STP Q30, Q31, [X11], #32
 	MOVD	R19, 0x00(RSP)		// keep ctrl at [RSP+0] for nested traps / SVC #0 return
 	// Prepare EL0t invocation: on_irq(ctxVA, irqID), LR = trampoline SVC #0.
 	WORD	$0xd518402a		// MSR ELR_EL1, X10 (entryOnIRQ)
