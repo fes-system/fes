@@ -45,6 +45,12 @@ func (c64ServicesWithEmptyHardware) SelectCoreEntryExpansion(context.Context, st
 	return hostclient.CoreEntryExpansion{}, nil
 }
 
+func (h *c64Host) setHardwareSnapshot(snap hostclient.HardwareSnapshot) {
+	h.hardwareMu.Lock()
+	defer h.hardwareMu.Unlock()
+	h.snap = snap
+}
+
 func (h *c64Host) Hardware(context.Context) (hostclient.HardwareSnapshot, error) {
 	h.hardwareMu.Lock()
 	defer h.hardwareMu.Unlock()
@@ -119,8 +125,11 @@ func TestAmigaFloppySlotsNameTheirDrives(t *testing.T) {
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
-	frame := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Floppy DF0:") })
-	if text := frameText(frame); strings.Contains(text, "Floppy A:") || strings.Contains(text, "Floppy B:") {
-		t.Fatalf("the core page names a PC drive:\n%s", text)
+	stepUntil(t, r, coreScreenSettled)
+	r.Input("details")
+	frame := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Choose a disk for DF0:\n") })
+	text := frameText(frame)
+	if !strings.Contains(text, "Choose a disk for DF1:\n") || strings.Contains(text, "Floppy A") || strings.Contains(text, "Floppy B") {
+		t.Fatalf("the menu does not name the Amiga's drives:\n%s", text)
 	}
 }
