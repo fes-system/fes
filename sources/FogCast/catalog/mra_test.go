@@ -127,6 +127,7 @@ func TestJTCPSUsesFileIOForTheMRAStagingAddress(t *testing.T) {
 	// asm_md5 covers the assembled bytes before the patch.
 	sum := md5.Sum([]byte("ABCDEFGHIJKLMNOP"))
 	text := fmt.Sprintf(`<x><rbf>JTCPS1</rbf>
+		<buttons names="LP,MP,SP,LK,MK,HK,Start,Coin" default="A,B,X,Y,L,R,Start,Select"/>
 		<rom index="0" zip="test.zip" address="0x30000000" md5="None" asm_md5="%x">
 			<interleave output="64">
 				<part name="word" map="00000021"/><part name="pair" map="00002100"/>
@@ -145,6 +146,9 @@ func TestJTCPSUsesFileIOForTheMRAStagingAddress(t *testing.T) {
 		string(stream.downloads[0].data) != "A!CDEFGHIJKLMNOP" || stream.downloads[1].index != 1 ||
 		stream.downloads[2].index != 254 || !bytes.Equal(stream.downloads[2].data, []byte{255, 0, 170, 0, 0, 0, 0, 0}) {
 		t.Fatalf("unexpected downloads %+v", stream.downloads)
+	}
+	if stream.defaults != "X,Y,L,A,B,R,Start,Select" {
+		t.Fatalf("a fighting game's buttons are %q", stream.defaults)
 	}
 	for _, trial := range []struct{ core, replace, with, want string }{
 		{"mister.jtcps1", hex.EncodeToString(sum[:]), strings.Repeat("0", 32), "md5"},
