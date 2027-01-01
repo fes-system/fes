@@ -274,7 +274,7 @@ func TestF12PickerShowsKeyboardExitToTenfoot(t *testing.T) {
 		app.HandlePlayHIDScancode("f12", hidKeyboardF12, down, time.Now())
 	}
 	waitFor(t, app, "picker", func(s Snapshot) bool { return s.TapePicker.Open && !s.TapePicker.Busy })
-	if hint := app.Snapshot().TapePicker.Hint; !strings.Contains(hint, "Esc back  S Stop → Tenfoot") {
+	if hint := app.Snapshot().TapePicker.Hint; !strings.Contains(hint, "Esc back  S stop game") {
 		t.Fatalf("missing keyboard exit %q", hint)
 	}
 	app.HandleCommand(CommandFromKey("s"), time.Now())

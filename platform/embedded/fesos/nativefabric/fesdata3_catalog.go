@@ -13,8 +13,9 @@ import (
 	"strings"
 
 	cg "github.com/fes-system/fes/platform/de25runtime/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	dc "github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/systems"
@@ -56,6 +57,7 @@ var de25CoreTitles = map[string]string{
 	"fes.pc286":            "PC 286",
 	"fes.pc386":            "PC 386",
 	"fes.pcp5":             "PC P5",
+	"fes.neogeo":           "Neo Geo",
 }
 
 func isSelectableDE25StandardCore(coreID string) bool {
@@ -292,6 +294,14 @@ var fesData3SystemScans = []fesData3SystemScan{
 		rules: []fesData3MediaRule{
 			{ext: ".img", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: protocol.AtaDiskPagedMaxBytes, align512: true, slot: fesMediaSlotAtaDisk},
 			{ext: ".vhd", format: packagestore.AtaDiskFormat, minBytes: packagestore.MinAtaDiskBytes, maxBytes: protocol.AtaDiskPagedMaxBytes, align512: true, slot: fesMediaSlotAtaDisk},
+		},
+	},
+	{
+		system: "neogeo",
+		dirs:   []string{FESData3GamesRoot + "/neogeo"},
+		rules: []fesData3MediaRule{
+			{ext: ".neo", minBytes: 1, maxBytes: mistershell.NeoGeoMaximumBytes, slot: fesMediaSlotTape},
+			{ext: ".zip", minBytes: 1, maxBytes: mistershell.NeoGeoMaximumBytes, slot: fesMediaSlotTape},
 		},
 	},
 }

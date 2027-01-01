@@ -237,13 +237,24 @@ M.BUTTON_H = 18
 -- A row of buttons from x along y. Each is {label, filled}; the focused one
 -- sits on the selection bar with the focus frame, the others are bevelled
 -- plates. The prompt letter lives in the footer legend, not on the button.
--- Registers "button:N" hits. Returns the row's right edge.
-function M.buttons(g, x, y, list, focus)
+-- Registers "button:N" hits. Returns the row's right edge. With width the
+-- buttons sit closer together and get narrower when the row would not fit.
+function M.buttons(g, x, y, list, focus, width)
   local t = th()
+  local pad, gap = 24, 18
+  if width then
+    local labels = 0
+    for _, b in ipairs(list) do labels = labels + retro.measure(g, b.label, 8, t.title_face) end
+    local room = width - 12 - labels
+    local n = #list
+    while (pad > 12 or gap > 8) and n * pad + (n - 1) * gap > room do
+      if gap > 8 then gap = gap - 2 else pad = pad - 2 end
+    end
+  end
   x = x + 12 -- room for the focus ▶ before the first button
   for i, b in ipairs(list) do
     local label = b.label
-    local w = retro.measure(g, label, 8, t.title_face) + 24
+    local w = retro.measure(g, label, 8, t.title_face) + pad
     local under = "raised"
     if focus == i then
       retro.select_bar(g, x, y, w, M.BUTTON_H)
@@ -251,10 +262,10 @@ function M.buttons(g, x, y, list, focus)
     else
       retro.bevel(g, x, y, w, M.BUTTON_H)
     end
-    retro.text(g, label, x + 12, y + 5, { title = true, color = t.on_accent, on = under })
+    retro.text(g, label, x + math.floor(pad / 2), y + 5, { title = true, color = t.on_accent, on = under })
     retro.hit(g, "button:" .. i, x, y, w, M.BUTTON_H)
     if focus == i then retro.focus(g, x, y, w, M.BUTTON_H) end
-    x = x + w + 18
+    x = x + w + gap
   end
   return x
 end

@@ -65,6 +65,13 @@ const (
 	EventIOCapabilityRequest       byte = 0x31
 	EventUserConfirmationRequest   byte = 0x33
 	EventSimplePairingComplete     byte = 0x36
+	EventUserPasskeyNotification   byte = 0x3b
+)
+
+// IO Capability values for HCI_IO_Capability_Request_Reply (0x042B).
+const (
+	IOCapabilityDisplayOnly     byte = 0x00
+	IOCapabilityNoInputNoOutput byte = 0x03
 )
 
 // ScanEnable bits for HCI_Write_Scan_Enable (0x0C1A).
@@ -210,9 +217,15 @@ func (t *Transport) RemoteNameRequest(bdAddr [6]byte) error {
 
 // IOCapabilityRequestReply replies with NoInputNoOutput (Just Works SSP).
 func (t *Transport) IOCapabilityRequestReply(bdAddr [6]byte) error {
+	return t.IOCapabilityRequestReplyWithCap(bdAddr, IOCapabilityNoInputNoOutput)
+}
+
+// IOCapabilityRequestReplyWithCap replies to HCI_IO_Capability_Request with the
+// specified IO capability (for example DisplayOnly for passkey keyboards).
+func (t *Transport) IOCapabilityRequestReplyWithCap(bdAddr [6]byte, ioCap byte) error {
 	var params [9]byte
 	copy(params[0:6], bdAddr[:])
-	params[6] = 0x03 // NoInputNoOutput
+	params[6] = ioCap
 	params[7] = 0x00 // OOB data not present
 	params[8] = 0x04 // MITM not required, General Bonding
 	return t.sendStatusCommand(OpcodeIOCapabilityRequestReply, params[:])

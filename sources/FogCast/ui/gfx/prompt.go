@@ -21,8 +21,12 @@ const (
 	// printed labels are unknown.
 	PromptGeneric PromptFamily = iota
 	PromptXbox
+	// PromptPlayStation is the DualSense. Earlier Sony pads print other words
+	// beside the touchpad: SHARE on the DualShock 4, SELECT and START before it.
 	PromptPlayStation
 	PromptNintendo
+	PromptDualShock4
+	PromptDualShock3
 	promptFamilies
 )
 
@@ -43,6 +47,12 @@ const (
 	PromptDPad
 	promptControls
 )
+
+// PlayStation reports a Sony pad of any generation: they share their face
+// buttons and layout.
+func (f PromptFamily) PlayStation() bool {
+	return f == PromptPlayStation || f == PromptDualShock4 || f == PromptDualShock3
+}
 
 // promptBase starts the private-use runes the UI faces draw as button
 // glyphs: one rune per family and control.
@@ -71,6 +81,9 @@ type promptShape uint8
 const (
 	shapeLabel promptShape = iota
 	shapePill
+	// shapeCreate is the mark on the DualSense's Create button, which carries
+	// no word.
+	shapeCreate
 	shapeCross
 	shapeCircle
 	shapeSquare
@@ -101,11 +114,19 @@ var promptSpecs = [promptFamilies][promptControls]promptSpec{
 	},
 	PromptPlayStation: {
 		{"Cross", shapeCross}, {"Circle", shapeCircle}, {"Square", shapeSquare}, {"Triangle", shapeTriangle},
-		{"L1", shapePill}, {"R1", shapePill}, {"CREATE", shapePill}, {"OPTIONS", shapePill}, {"PS", shapePill}, {"D-pad", shapeDPad},
+		{"L1", shapePill}, {"R1", shapePill}, {"Create", shapeCreate}, {"OPTIONS", shapePill}, {"PS", shapePill}, {"D-pad", shapeDPad},
 	},
 	PromptNintendo: {
 		{"B", shapeLabel}, {"A", shapeLabel}, {"Y", shapeLabel}, {"X", shapeLabel},
 		{"L", shapePill}, {"R", shapePill}, {"-", shapeLabel}, {"+", shapeLabel}, {"HOME", shapeHome}, {"D-pad", shapeDPad},
+	},
+	PromptDualShock4: {
+		{"Cross", shapeCross}, {"Circle", shapeCircle}, {"Square", shapeSquare}, {"Triangle", shapeTriangle},
+		{"L1", shapePill}, {"R1", shapePill}, {"SHARE", shapePill}, {"OPTIONS", shapePill}, {"PS", shapePill}, {"D-pad", shapeDPad},
+	},
+	PromptDualShock3: {
+		{"Cross", shapeCross}, {"Circle", shapeCircle}, {"Square", shapeSquare}, {"Triangle", shapeTriangle},
+		{"L1", shapePill}, {"R1", shapePill}, {"SELECT", shapePill}, {"START", shapePill}, {"PS", shapePill}, {"D-pad", shapeDPad},
 	},
 }
 
@@ -261,7 +282,11 @@ func (f *promptFace) draw(spec promptSpec) *promptGlyph {
 	d := f.diameter()
 	w, h := d, d
 	var cut []byte
-	if spec.shape == shapePill {
+	if spec.shape == shapeCreate {
+		h = d - d/7
+		w = d * 3 / 2
+		cut = createMark(w, h)
+	} else if spec.shape == shapePill {
 		h = d - d/7
 		textW := f.labelWidth(spec.name)
 		w = textW + 2*max(d*3/10, 2)
@@ -285,10 +310,23 @@ func (f *promptFace) draw(spec promptSpec) *promptGlyph {
 // pillRadius is the corner radius as a share of half the height: a disc is
 // fully round, a pill is squared off.
 func pillRadius(s promptShape) float32 {
-	if s == shapePill {
+	if s == shapePill || s == shapeCreate {
 		return 0.5
 	}
 	return 1
+}
+
+// createMark is three short rays fanning upwards.
+func createMark(w, h int) []byte {
+	fh := float32(h)
+	cx, top, bottom := float32(w)/2, fh*0.24, fh*0.76
+	t := max(fh*0.14, 1.6) / 2
+	return rasterize(w, h, func(z *vector.Rasterizer) {
+		for _, side := range [3]float32{-1, 0, 1} {
+			foot, tip := cx+side*fh*0.24, cx+side*fh*0.5
+			polygon(z, tip-t, top, tip+t, top, foot+t, bottom, foot-t, bottom)
+		}
+	})
 }
 
 func (f *promptFace) labelWidth(text string) int {

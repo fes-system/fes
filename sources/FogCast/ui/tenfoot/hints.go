@@ -203,14 +203,14 @@ func (s Snapshot) headerHintWords() string {
 			if s.Session.CartridgeSwap && !s.Session.ControlsOpen {
 				switch kind {
 				case InputKeyboard:
-					hint += "  / change cartridge  ·  Home/F12 hardware room"
+					hint += "  / change cartridge  ·  Home/F12 menu"
 				case InputMouse:
-					hint += "  Gamepad Guide changes cartridge  ·  Home hardware room"
+					hint += "  Gamepad Guide changes cartridge  ·  Home menu"
 				default:
-					hint += "  GUIDE change cartridge  ·  Home hardware room"
+					hint += "  GUIDE change cartridge  ·  Home menu"
 				}
 			} else {
-				label := "hardware room"
+				label := "menu"
 				if s.Session.MediaSelector {
 					label = "change media"
 				}

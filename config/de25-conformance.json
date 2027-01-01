@@ -2701,6 +2701,144 @@
               "required": true
             }
           }
+        },
+        {
+          "name": "header_imported",
+          "cli": [
+            "core-media-install",
+            "game:header.pce"
+          ],
+          "bind": {
+            "header_rom": "media_id"
+          }
+        },
+        {
+          "name": "header_entry",
+          "cli": [
+            "core-entry",
+            "FES PC Engine copier header {stamp}",
+            "{package_id}",
+            "blob",
+            "{header_rom}=header.pce"
+          ],
+          "bind": {
+            "header_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_before_header",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "header_launched",
+          "cli": [
+            "launch",
+            "{header_game}"
+          ],
+          "settle": 10
+        },
+        {
+          "name": "header_plays",
+          "api": "/api/v1/session",
+          "settle": 8,
+          "expect": {
+            "change": 0.02
+          }
+        },
+        {
+          "name": "us_imported",
+          "cli": [
+            "core-media-install",
+            "game:us.pce"
+          ],
+          "bind": {
+            "us_rom": "media_id"
+          }
+        },
+        {
+          "name": "us_entry",
+          "cli": [
+            "core-entry",
+            "FES PC Engine US card {stamp}",
+            "{package_id}",
+            "blob",
+            "{us_rom}=us.pce"
+          ],
+          "bind": {
+            "us_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_before_us",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "us_launched",
+          "cli": [
+            "launch",
+            "{us_game}"
+          ],
+          "settle": 10
+        },
+        {
+          "name": "us_plays",
+          "api": "/api/v1/session",
+          "settle": 8,
+          "expect": {
+            "change": 0.02
+          }
+        },
+        {
+          "name": "reversed_imported",
+          "cli": [
+            "core-media-install",
+            "game:reversed.pce"
+          ],
+          "bind": {
+            "reversed_rom": "media_id"
+          }
+        },
+        {
+          "name": "reversed_entry",
+          "cli": [
+            "core-entry",
+            "FES PC Engine reversed US card {stamp}",
+            "{package_id}",
+            "blob",
+            "{reversed_rom}=reversed.pce"
+          ],
+          "bind": {
+            "reversed_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_before_reversed",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "reversed_launched",
+          "cli": [
+            "launch",
+            "{reversed_game}"
+          ],
+          "settle": 10
+        },
+        {
+          "name": "reversed_plays",
+          "api": "/api/v1/session",
+          "settle": 8,
+          "expect": {
+            "change": 0.02
+          }
         }
       ]
     },
