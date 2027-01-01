@@ -6757,7 +6757,8 @@ These cases do not enable a guest keyboard or Programming mode.
 
 The machine surround names the play menu's controls below the left badge while
 playing with the menu available: F12, and the Guide button of the pad in hand
-or Select with its one-second hold. On a capable native display the media
+or Select with its one-second hold. A core without case art shows the same
+plate beside its picture. On a capable native display the media
 picker shows the sequence X Keyboard → F Programming (X then Y on a pad).
 With Programming enabled the same shortcut returns to full screen.
 In the media picker, Esc goes back through folders and slots to the play menu.
@@ -6810,7 +6811,7 @@ local Stop instead. F12 on the idle menu does nothing.
 Shift+F12 during play puts in the next disk of the running title's set and
 leaves the machine on screen (`nextSessionDiskLocked`): the first live drive
 whose title has a set takes the disk after the one in it, after the last one
-the first again. It uses the media picker's own change (`putSetDisk`).On
+the first again. It uses the media picker's own change (`putSetDisk`). On
 the open menu the key does what the next-disk row does. With
 the surround shown, a notice over the machine picture names the disk for four
 seconds; with it off the change is silent. A title without a set opens the
