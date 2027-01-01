@@ -190,6 +190,7 @@ func (a *agent) onSignal(ctx context.Context, msg *Message) error {
 			switch name {
 			case deviceIface:
 				a.invalidateDevice(path)
+				a.clearPasskey(path)
 				delete(a.devices, path)
 				delete(a.pairDisconnected, path)
 				delete(a.callUntil, path)

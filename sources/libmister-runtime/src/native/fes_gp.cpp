@@ -1315,6 +1315,9 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			if (interface.id == FesComputerInterfaceKeyboardEventsID) keyboard_events_ = true;
 			if (interface.id == FesComputerInterfaceMouseRelativeID) mouse_relative_ = true;
 			if (interface.id == FesComputerInterfaceMediaAtariStFloppyWriteID) floppy_write_ = true;
+			// Optional, so this loop doesn't see it.
+			if (interface.id == FesComputerInterfaceMediaAtariStFloppyGeometryID)
+				st_floppy_tracks_ = De25Declares(*context.descriptor, kDe25AtariStFloppyTracksInterfaceID);
 			if (interface.id == FesComputerInterfaceMediaC64DiskWriteID) c64_disk_write_ = true;
 			if (interface.id == FesComputerInterfaceMediaPcxtFloppyWriteID) pcxt_floppy_write_ = true;
 			if (interface.id == FesComputerInterfaceMediaZx81TapeWriteID) tape_write_ = true;
@@ -1975,6 +1978,11 @@ bool FesGpCoreDriver::MediaGeometryCapable(std::uint8_t unit) const
         (observed_capabilities_ & FesComputerCapabilityMediaAtariStFloppyGeometry) != 0;
 }
 
+bool FesGpCoreDriver::MediaTracksCapable(std::uint8_t unit) const
+{
+    return MediaGeometryCapable(unit) && st_floppy_tracks_;
+}
+
 bool FesGpCoreDriver::TapeWriteCapable() const
 {
 	return home_computer_ && tape_write_ &&
@@ -2076,7 +2084,7 @@ Error FesGpCoreDriver::CaptureMedia(std::uint8_t unit, Clock& clock, std::uint64
 			info[FesComputerMediaSnapshotLayoutMinorField] == FesComputerPcxtFloppyLayoutMinor && size == FesComputerPcxtFloppyBytes :
 			info[FesComputerMediaSnapshotLayoutTagField] == FesComputerAtariStFloppyLayoutTag &&
 			info[FesComputerMediaSnapshotLayoutMajorField] == FesComputerAtariStFloppyLayoutMajor &&
-			info[FesComputerMediaSnapshotLayoutMinorField] == (size == FesComputerAtariStFloppyBytes ? FesComputerAtariStFloppyLayoutMinor : FesComputerAtariStFloppyGeometryLayoutMinor) && AtariStSizeAdmitted(size, MediaGeometryCapable(unit)));
+			info[FesComputerMediaSnapshotLayoutMinorField] == (size == FesComputerAtariStFloppyBytes ? FesComputerAtariStFloppyLayoutMinor : FesComputerAtariStFloppyGeometryLayoutMinor) && AtariStSizeAdmitted(size, MediaGeometryCapable(unit), false));
 	if ((info[FesComputerMediaSnapshotFlagsField] & ~(FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotDirtyMask | FesComputerMediaSnapshotFrozenMask | FesComputerMediaSnapshotBusyMask)) != 0 ||
 		(info[FesComputerMediaSnapshotFlagsField] & (FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotFrozenMask | FesComputerMediaSnapshotBusyMask)) != (FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotFrozenMask) ||
 		!valid_layout || info[FesComputerMediaSnapshotChunkMaxField] != FesComputerMediaChunkMaxBytes)
@@ -2652,9 +2660,10 @@ Error FesGpCoreDriver::TransferMediaUnit(MediaUnitCapability& unit,
 	unit.max_bytes = info.maximum;
 	unit.chunk_bytes = info.chunk_bytes;
 	if (unit.interface.id == FesComputerInterfaceMediaAtariStFloppyID &&
-        !AtariStSizeAdmitted(media.size(), MediaGeometryCapable(unit.unit)))
+        !AtariStSizeAdmitted(media.size(), MediaGeometryCapable(unit.unit), MediaTracksCapable(unit.unit)))
         return {ErrorCode::invalid_request, "unsupported Atari ST image geometry", "request"};
-	if (media.size() < info.minimum || media.size() > info.maximum)
+	const bool tracks = MediaTracksCapable(unit.unit) && media.size() == kAtariStTrackImageBytes;
+	if (!tracks && (media.size() < info.minimum || media.size() > info.maximum))
 		return {ErrorCode::invalid_request, "media size is outside the live unit limits", "request"};
 	if (unit.interface.id == FesComputerInterfaceMediaC64TapeID) {
 		error = ValidateC64Tape(media, clock, deadline);

@@ -366,3 +366,89 @@ func TestLinkUDPFragmentationFullEthernetFrame(t *testing.T) {
 		t.Fatalf("reassembled payload mismatch: got len=%d want %d", len(pkt.Payload), len(payload))
 	}
 }
+
+func TestUDPSendToBroadcastAndMulticastSkipsARP(t *testing.T) {
+	const localMAC = "02:11:22:33:44:55"
+	dev := newFakeUDPDevice(localMAC)
+	link, err := NewLink(nil, dev, "10.0.2.15/24", localMAC, "10.0.2.2")
+	if err != nil {
+		t.Fatalf("NewLink: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = link.Start(ctx) }()
+
+	conn, err := link.OpenUDP(0)
+	if err != nil {
+		t.Fatalf("OpenUDP: %v", err)
+	}
+	defer conn.Close()
+
+	var mu sync.Mutex
+	var arpCount int
+	type capturedFrame struct {
+		dstMAC   [6]byte
+		ttl      uint8
+		checksum uint16
+	}
+	var gotFrames []capturedFrame
+	dev.mu.Lock()
+	dev.onTX = func(f []byte) {
+		if len(f) < 14 {
+			return
+		}
+		et := binary.BigEndian.Uint16(f[12:14])
+		mu.Lock()
+		defer mu.Unlock()
+		switch et {
+		case ethTypeARP:
+			arpCount++
+		case ethTypeIPv4:
+			if len(f) >= ethHeaderLen+ipv4MinLen && f[23] == ipProtoUDP {
+				var mac [6]byte
+				copy(mac[:], f[0:6])
+				ip := f[ethHeaderLen : ethHeaderLen+ipv4MinLen]
+				gotFrames = append(gotFrames, capturedFrame{
+					dstMAC:   mac,
+					ttl:      ip[8],
+					checksum: internetChecksum(ip),
+				})
+			}
+		}
+	}
+	dev.mu.Unlock()
+
+	targets := []struct {
+		addr    string
+		want    [6]byte
+		wantTTL uint8
+	}{
+		{"255.255.255.255:137", [6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, 64},
+		{"10.0.2.255:137", [6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, 64},
+		{"224.0.0.251:5353", [6]byte{0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb}, 255},
+	}
+	for _, tc := range targets {
+		if err := conn.SendTo(ctx, netip.MustParseAddrPort(tc.addr), []byte("hi")); err != nil {
+			t.Fatalf("SendTo(%s): %v", tc.addr, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if arpCount != 0 {
+		t.Fatalf("expected 0 ARP requests for broadcast/multicast, got %d", arpCount)
+	}
+	if len(gotFrames) != len(targets) {
+		t.Fatalf("got %d UDP frames, want %d", len(gotFrames), len(targets))
+	}
+	for i, tc := range targets {
+		if gotFrames[i].dstMAC != tc.want {
+			t.Fatalf("target %s dstMAC = %x, want %x", tc.addr, gotFrames[i].dstMAC, tc.want)
+		}
+		if gotFrames[i].ttl != tc.wantTTL {
+			t.Fatalf("target %s ttl = %d, want %d", tc.addr, gotFrames[i].ttl, tc.wantTTL)
+		}
+		if gotFrames[i].checksum != 0 {
+			t.Fatalf("target %s bad IPv4 header checksum residue %#04x", tc.addr, gotFrames[i].checksum)
+		}
+	}
+}

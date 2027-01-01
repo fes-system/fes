@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"image/color"
 	"image/png"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +15,6 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
@@ -95,11 +92,11 @@ func TestHardwareRoomNativeRender(t *testing.T) {
 		Session: &hostclient.SessionResult{State: "idle"},
 	}
 	for _, size := range []struct{ w, h int }{{1280, 720}, {1024, 600}} {
-		for _, scene := range []string{"idle", "running", "no-artwork", "preview", "overlay"} {
+		for _, scene := range []string{"idle", "running", "no-artwork", "preview"} {
 			t.Run(fmt.Sprintf("%s-%dx%d", scene, size.w, size.h), func(t *testing.T) {
 				data := snapshot
 				selectedPack := pack
-				if scene == "running" || scene == "overlay" {
+				if scene == "running" {
 					data.Session = &hostclient.SessionResult{
 						ID: "fixture-session", Target: "dev", State: "active", GameID: "fpga-zx81",
 						CorePackage: &hostclient.SessionCorePackage{
@@ -115,16 +112,7 @@ func TestHardwareRoomNativeRender(t *testing.T) {
 				app := newTestApp(nil, size.w, size.h)
 				app.SetTheme(theme.Retro())
 				app.session = *data.Session
-				app.roomDuringPlay = scene == "running" || scene == "overlay"
-				if scene == "overlay" {
-					// The kit session plane with launcher focus over a live machine.
-					display, err := gfx.NewMenuDisplayWithPresenter(&countingSessionMenu{})
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer display.Close()
-					app.menuDisplay, app.sessionDisplay = display, protocol.SessionDisplayFocused
-				}
+				app.roomDuringPlay = scene == "running"
 				w, h := app.roomContentSizeLocked(hardwareRoomID)
 				inst, err := rooms.New(selectedPack, rooms.Options{Width: w, Height: h, Services: hardwareRenderServices{snapshot: data}, Index: index, Budget: hardwareRenderTestBudget(), Theme: theme.Retro()})
 				if err != nil {
@@ -201,7 +189,7 @@ func TestHardwareRoomNativeRender(t *testing.T) {
 					t.Fatal(err)
 				}
 				presentFrame(dev, snap, map[string]gpuTexture{}, map[string]gpuTexture{}, false)
-				assertRoomPlanePixels(t, dev.Snapshot(), snap.Room, scene == "overlay")
+				assertRoomOpaque(t, dev.Snapshot())
 				if output := strings.TrimSpace(os.Getenv("FES_ROOM_SCREENSHOT_DIR")); output != "" {
 					if err := os.MkdirAll(output, 0o755); err != nil {
 						t.Fatal(err)
@@ -226,115 +214,12 @@ func TestHardwareRoomNativeRender(t *testing.T) {
 	}
 }
 
-// The service changes only after the first async result has reached Lua.
-type hardwareRefreshServices struct {
-	roomServices
-	data  hostclient.HardwareSnapshot
-	calls int
-}
-
-func (s *hardwareRefreshServices) Hardware(context.Context) (hostclient.HardwareSnapshot, error) {
-	s.calls++
-	data := s.data
-	if s.calls == 1 {
-		data.Session = &hostclient.SessionResult{State: "idle"}
-	}
-	return data, nil
-}
-
-func TestHardwareRoomReturnRefreshesProductionLua(t *testing.T) {
-	index := rooms.NewIndex(rooms.Examples())
-	pack, _ := index.Find(hardwareRoomID)
-	current := hardwareBoundSession()
-	current.CorePackage.Composition = &hostclient.SessionComposition{PackageID: current.CorePackage.PackageID}
-	services := &hardwareRefreshServices{data: hostclient.HardwareSnapshot{
-		Machines: []hostclient.HardwareMachine{{GameID: current.GameID, Title: "ZX81", PackageID: current.CorePackage.PackageID, Ready: true, Socket: hostclient.HardwareSocket{ID: "rear", Supported: true}}},
-		Session:  &current,
-	}}
-	app := newTestApp(nil, 1280, 720)
-	app.roomsIndex = index
-	inst, err := rooms.New(pack, rooms.Options{Width: 1280, Height: 668, Services: services, Index: index, Budget: hardwareRenderTestBudget()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(inst.Close)
-	app.room = inst
-	if err := inst.Load(); err != nil {
-		t.Fatal(err)
-	}
-	hasText := func(s Snapshot, label string) bool {
-		if s.Room.Err != "" {
-			t.Fatalf("room failed: %s", s.Room.Err)
-		}
-		for _, op := range s.Room.Frame.Ops {
-			if op.Kind == rooms.OpText && op.Text == label {
-				return true
-			}
-		}
-		return false
-	}
-	waitFor(t, app, "initial idle Start", func(s Snapshot) bool { return hasText(s, "Start machine") && hasText(s, "Next start: Empty socket") })
-	app.mu.Lock()
-	app.applySessionLocked(current)
-	app.rememberPlayingSetupLocked("fes.zx81")
-	app.openPlayingHardwareRoomLocked()
-	app.mu.Unlock()
-	waitFor(t, app, "fresh running Stop", func(s Snapshot) bool { return hasText(s, "Stop machine") && !hasText(s, "Start machine") })
-	if services.calls < 2 {
-		t.Fatal("return reused pre-launch hardware data")
-	}
-}
-
-// assertRoomPlanePixels checks what the kit plane receives. Every pixel must
-// be premultiplied (r,g,b <= a), or the FPGA blend adds light to the machine.
-// An opaque room covers the machine everywhere. An overlay stores the scrim
-// premultiplied, leaves the machine card area clear of surfaces, and draws
-// its controls as solid surfaces.
-func assertRoomPlanePixels(t *testing.T, img *image.RGBA, room RoomSnapshot, overlay bool) {
+// assertRoomOpaque: a room covers the whole screen, so no pixel is see-through.
+func assertRoomOpaque(t *testing.T, img *image.RGBA) {
 	t.Helper()
-	var opaque, translucent int
-	for i := 0; i < len(img.Pix); i += 4 {
-		r, g, b, a := img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3]
-		if r > a || g > a || b > a {
-			t.Fatalf("pixel %d is not premultiplied: %d,%d,%d,%d", i/4, r, g, b, a)
+	for i := 3; i < len(img.Pix); i += 4 {
+		if img.Pix[i] != 255 {
+			t.Fatalf("pixel %d has alpha %d", i/4, img.Pix[i])
 		}
-		if a == 255 {
-			opaque++
-		} else {
-			translucent++
-		}
-	}
-	total := opaque + translucent
-	if !overlay {
-		if translucent != 0 {
-			t.Fatalf("opaque room left %d translucent pixels", translucent)
-		}
-		return
-	}
-	if translucent < total/2 || opaque < total/20 {
-		t.Fatalf("overlay coverage: %d translucent, %d opaque of %d", translucent, opaque, total)
-	}
-	// The workshop's integer-scaled retro grid (stdlib retro.lua), placed
-	// in the room content box the way examples/hardware/main.lua does.
-	scale := max(1, math.Floor(min(float64(room.Width)/512, float64(room.Height)/300)))
-	gw, gh := math.Floor(float64(room.Width)/scale), math.Floor(float64(room.Height)/scale)
-	ox := math.Floor((float64(room.Width) - gw*scale) / 2)
-	oy := math.Floor((float64(room.Height) - gh*scale) / 2)
-	at := func(x, y float64) color.RGBA {
-		return img.RGBAAt(int(float64(room.OffsetX)+ox+x*scale), int(float64(room.OffsetY)+oy+y*scale))
-	}
-	scrim := color.RGBA{6, 6, 12, 200} // #080810 at alpha 200, premultiplied
-	// Right of the status line, under the title: bare room background.
-	if got := at(gw-3, 50); got != scrim {
-		t.Fatalf("room background %+v, want premultiplied scrim %+v", got, scrim)
-	}
-	shelf := gh - 102 // top of the expansion shelf cards
-	lw := math.Floor(gw * 0.48)
-	if got := at(8+math.Floor(lw*0.2), shelf-18-30); got != scrim {
-		t.Fatalf("machine card area %+v, want the scrim over the machine", got)
-	}
-	// A shelf card's fill sits directly on the scrim.
-	if got := at(11, shelf+27); got.A != 255 {
-		t.Fatalf("shelf card surface %+v is not solid", got)
 	}
 }

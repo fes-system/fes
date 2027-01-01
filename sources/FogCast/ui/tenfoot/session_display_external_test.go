@@ -3,7 +3,6 @@ package tenfoot
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,7 +16,6 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/menudisplay"
-	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 type delayedDisplayPresenter struct {
@@ -492,90 +490,6 @@ func TestStartupDisplayIdentityFailureRequiresFreshReconciliation(t *testing.T) 
 	}
 }
 
-func TestExternalFocusResolvesPackageBeforePreparation(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/v1/core-packages/") {
-			http.NotFound(w, r)
-			return
-		}
-		close(entered)
-		select {
-		case <-release:
-		case <-r.Context().Done():
-			return
-		}
-		_, _ = fmt.Fprintf(w, `{"package_id":"%s","descriptor":{"core":{"id":"fes.zx81"}}}`, strings.Repeat("a", 64))
-	}))
-	t.Cleanup(server.Close)
-	app, _ := kitDisplayApp(t, server)
-	presenter := &countingSessionMenu{}
-	display, err := gfx.NewMenuDisplayWithPresenter(presenter)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(display.Close)
-	display.SetChangeDriven(true)
-	app.SetMenuDisplay(display)
-	app.mu.Lock()
-	app.session.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: "fes.keyboard", Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}, zx81TapeSessionInterface()}
-	prior := app.session
-	app.mu.Unlock()
-	request := sessiondisplayipc.Transition{PackageID: prior.CorePackage.PackageID, Generation: prior.CorePackage.Generation, TargetID: prior.TargetID, Display: protocol.SessionDisplayFocused}
-	result := make(chan error, 1)
-	finishResult := make(chan func(context.Context, sessiondisplayipc.Outcome) error, 1)
-	go func() {
-		finish, err := app.prepareExternalSessionDisplay(context.Background(), request)
-		finishResult <- finish
-		result <- err
-	}()
-	select {
-	case <-entered:
-	case <-time.After(time.Second):
-		t.Fatal("package lookup did not start")
-	}
-	select {
-	case err := <-result:
-		t.Fatalf("prepared before metadata: %v", err)
-	default:
-	}
-	if display.ReadinessDiagnostic().Paused {
-		t.Fatal("presentation paused before package resolved")
-	}
-	close(release)
-	if err := <-result; err != nil {
-		t.Fatal(err)
-	}
-	finish := <-finishResult
-	presenter.set(menudisplay.Status{Available: true, Session: true, PackageID: request.PackageID, CoreGeneration: request.Generation, Generation: 4})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	finished := make(chan error, 1)
-	go func() { finished <- finish(ctx, sessiondisplayipc.Applied) }()
-	for app.Snapshot().displayFrameRequest == 0 {
-		select {
-		case <-ctx.Done():
-			t.Fatal("room did not request a frame")
-		default:
-			time.Sleep(time.Millisecond)
-		}
-	}
-	snap := app.Snapshot()
-	display.ForceNextFrame()
-	display.Present()
-	app.submittedDisplayFrame(snap.displayFrameRequest, display.QueuedSeq())
-	if err := <-finished; err != nil {
-		t.Fatal(err)
-	}
-	app.mu.Lock()
-	core, opened, uncertain := app.playingSetupCoreLocked(), app.roomDuringPlay, app.sessionDisplayUncertain
-	app.sessionDisplay = protocol.SessionDisplayClosed
-	app.mu.Unlock()
-	if core != "fes.zx81" || !opened || uncertain {
-		t.Fatalf("core=%q opened=%v uncertain=%v", core, opened, uncertain)
-	}
-}
-
 func TestFrameFenceAcceptsNewerFrameWhenQueuedOneWasDropped(t *testing.T) {
 	presenter := &delayedDisplayPresenter{}
 	presenter.set(menudisplay.Status{Available: true, Session: true, PackageID: strings.Repeat("a", 64), CoreGeneration: 9, Generation: 4})
@@ -698,7 +612,7 @@ func TestExternalDisplayBusyProjectionNeedsAgentLeaseAdmission(t *testing.T) {
 	}
 }
 
-func TestExternalFocusUsesSessionCoreIDWhenPackageNotInKitLibrary(t *testing.T) {
+func TestExternalFocusOpensThePlayMenuWithoutReadingThePackage(t *testing.T) {
 	var packageLookups atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/core-packages/") {
@@ -711,10 +625,6 @@ func TestExternalFocusUsesSessionCoreIDWhenPackageNotInKitLibrary(t *testing.T) 
 	t.Cleanup(server.Close)
 
 	app, _ := kitDisplayApp(t, server)
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, hardwareRoomID, liveHardwareTestScript),
-		testRoomPack(t, systemRoomID, liveHardwareTestScript),
-	}), "")
 	presenter := &countingSessionMenu{}
 	display, err := gfx.NewMenuDisplayWithPresenter(presenter)
 	if err != nil {
@@ -753,7 +663,7 @@ func TestExternalFocusUsesSessionCoreIDWhenPackageNotInKitLibrary(t *testing.T) 
 		t.Fatalf("prepareExternalSessionDisplay: %v", err)
 	}
 	if lookups := packageLookups.Load(); lookups != 0 {
-		t.Fatalf("CorePackage HTTP lookups = %d, want 0 when CoreID is present", lookups)
+		t.Fatalf("CorePackage HTTP lookups = %d, want 0", lookups)
 	}
 	presenter.set(menudisplay.Status{Available: true, Session: true, PackageID: request.PackageID, CoreGeneration: request.Generation, Generation: 4})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -776,14 +686,10 @@ func TestExternalFocusUsesSessionCoreIDWhenPackageNotInKitLibrary(t *testing.T) 
 		t.Fatal(err)
 	}
 	app.mu.Lock()
-	core, opened, uncertain := app.playingSetupCoreLocked(), app.roomDuringPlay, app.sessionDisplayUncertain
-	roomID := ""
-	if app.room != nil {
-		roomID = app.room.ID()
-	}
+	opened, uncertain := app.roomDuringPlay, app.sessionDisplayUncertain
 	app.sessionDisplay = protocol.SessionDisplayClosed
 	app.mu.Unlock()
-	if core != "fes.pc386" || !opened || uncertain || roomID != systemRoomID {
-		t.Fatalf("core=%q opened=%v uncertain=%v room=%q", core, opened, uncertain, roomID)
+	if !opened || uncertain {
+		t.Fatalf("opened=%v uncertain=%v", opened, uncertain)
 	}
 }

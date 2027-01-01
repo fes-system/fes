@@ -89,10 +89,10 @@ func (in *NDSInput) Button(e remoteinput.Event, keyboardHID bool) error {
 	case remoteinput.ButtonA, remoteinput.ButtonB, remoteinput.ButtonSelect, remoteinput.ButtonStart,
 		remoteinput.ButtonDPadUp, remoteinput.ButtonDPadDown, remoteinput.ButtonDPadLeft, remoteinput.ButtonDPadRight:
 		return in.send(e)
-	case remoteinput.ButtonX:
-		usage = 4
-	case remoteinput.ButtonY:
+	case remoteinput.ButtonX: // the left button, the DS's Y
 		usage = 22
+	case remoteinput.ButtonY: // the top button, the DS's X
+		usage = 4
 	case remoteinput.ButtonL:
 		usage = 20
 	case remoteinput.ButtonR:

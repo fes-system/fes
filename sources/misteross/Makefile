@@ -206,6 +206,11 @@ sim-fes-arm:
 	$(require_local_sim)
 	$(MAKE) -C cores/fes-common/sim/arm test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-arm"
 
+.PHONY: sim-fes-floppy
+sim-fes-floppy:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/floppy test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-floppy"
+
 .PHONY: sim-fes-m68020
 sim-fes-m68020:
 	$(require_local_sim)

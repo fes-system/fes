@@ -391,8 +391,9 @@ destination panel, which were removed. Captures are in the
 - **Not yet.** Menu sounds need an audio path in the MENU core
   ([#211](https://github.com/fes-system/fes/issues/211)).
 - **Gameplay exit.** Holding Select+Start on one pad for one second stops
-  the active kit session. F12 and Guide can open playing controls when
-  available; in supported roomless sessions they stop instead.
+  the active kit session. F12 and Guide open the play menu, the same
+  short list on every core; in a session it cannot be shown over they stop
+  instead.
 
 ## Library and Details: second-slice decisions
 
@@ -479,19 +480,6 @@ THEMES / ACTIVITY tabs (Up, then Left/Right), core class filters, a list with
 a detail panel, and its own legend (A install/apply, Y remove or cancel, X
 refresh, B back). It publishes no destination, so Confirm and Y reach the
 room. Captures in [references/get-more](references/get-more/).
-
-## In-game menu: retro restyle
-
-The machine setup menu (`example.system`, stdlib `widgets/system_workbench`),
-opened over a running machine and for setups without their own room, uses
-the retro look (2026-12): FES header, the family's setup title and running
-line, the machine panel (saved entry, media, hint), selected expansion cards,
-and a three-column action grid with Start first. It draws its own legend
-(A Choose, B Back, Hold B Home) and `destination_panel = "none"`. The Go
-workbench footer (a 52 px strip under the room) is gone; the session, health
-and lease line it carried now shows on the right of the retro footer.
-Disabled actions are sunk, not faded, so their labels keep full contrast.
-Captures in [references/in-game-menu](references/in-game-menu/).
 
 ## Remaining validation and later decisions
 

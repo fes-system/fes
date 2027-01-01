@@ -5,6 +5,7 @@ package usbhub
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -97,6 +98,8 @@ func (h *Hub) GamepadDevicesInto(dst []GamepadDevice) int {
 			Buttons:      slot.ctrlState.Buttons,
 			LeftX:        slot.ctrlState.LeftX,
 			LeftY:        slot.ctrlState.LeftY,
+			RightX:       slot.ctrlState.RightX,
+			RightY:       slot.ctrlState.RightY,
 			RawButtons:   rawButtonsForWired(slot),
 			RawAxes:      rawAxesForWired(slot),
 		}
@@ -153,6 +156,8 @@ func (h *Hub) GamepadDevicesInto(dst []GamepadDevice) int {
 			Buttons:      st.Buttons,
 			LeftX:        st.LeftX,
 			LeftY:        st.LeftY,
+			RightX:       st.RightX,
+			RightY:       st.RightY,
 			RawButtons:   rawButtonsForCtrl(st),
 			RawAxes:      rawAxesForCtrl(st),
 		}
@@ -209,6 +214,9 @@ func (h *Hub) BluetoothSnapshot() BluetoothSnapshot {
 		ConnectedCount:   h.bt.ConnectedPlayers(),
 		BondsPending:     h.cfg.Bonds != nil && h.cfg.Bonds.Dirty() && h.cfg.PersistBonds != nil,
 		BondsSaveFailed:  h.bondSaveFailed,
+	}
+	if _, passkey, ok := h.bt.ActivePasskey(); ok {
+		snap.PairingPasskey = fmt.Sprintf("%06d", passkey)
 	}
 	byAddr := make(map[l2cap.BDAddr]BluetoothDevice)
 	if h.cfg.Bonds != nil {

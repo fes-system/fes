@@ -53,6 +53,7 @@ module fes_computer_mailbox_core #(
     parameter bit ENABLE_ATARI_ST_FLOPPY = 0,
     parameter bit ENABLE_ATARI_ST_FLOPPY_WRITE = 0,
     parameter bit ENABLE_ATARI_ST_FLOPPY_GEOMETRY = 0,
+    parameter bit ENABLE_ATARI_ST_FLOPPY_TRACKS = 0,
     parameter bit ENABLE_ZX81_TAPE_WRITE = 0,
     parameter bit ENABLE_SPECTRUM_DISK = 0,
     parameter bit ENABLE_ATA_DISK = 0,
@@ -136,6 +137,8 @@ module fes_computer_mailbox_core #(
     localparam bit ZX81_WRITE = ENABLE_ZX81_TAPE && ENABLE_ZX81_TAPE_WRITE;
     localparam bit SNAPSHOT = WRITABLE || ZX81_WRITE;
     localparam bit GEOMETRY = ENABLE_ATARI_ST_FLOPPY && ENABLE_ATARI_ST_FLOPPY_GEOMETRY;
+    // fes.media.atari-st-floppy-tracks: an image of raw tracks, above UNIT0_MAX.
+    localparam bit RAW_TRACKS = ENABLE_ATARI_ST_FLOPPY && ENABLE_ATARI_ST_FLOPPY_TRACKS;
     localparam bit UNIT1 = (MEDIA && ENABLE_SPECTRUM_DISK) || C64_TAPE;
     localparam [31:0] UNIT1_MIN = C64_TAPE ? `FES_COMPUTER_C64_TAPE_MIN_BYTES :
         `FES_COMPUTER_SPECTRUM_DISK_MIN_BYTES;
@@ -628,7 +631,8 @@ module fes_computer_mailbox_core #(
                             ordinal <= 8'd0;
                         end
                     end else if (word == 2'd3) begin
-                        if (begin_total < UNIT0_MIN || begin_total > UNIT0_MAX ||
+                        if (!(RAW_TRACKS && begin_total == 32'd2752512) &&
+                            (begin_total < UNIT0_MIN || begin_total > UNIT0_MAX ||
                             (GEOMETRY && begin_total != 32'd368640 &&
                             begin_total != 32'd409600 &&
                             begin_total != 32'd737280 &&
@@ -640,7 +644,7 @@ module fes_computer_mailbox_core #(
                             begin_total != 32'd377856 &&
                             begin_total != 32'd419840 &&
                             begin_total != 32'd755712 &&
-                            begin_total != 32'd839680)) reject(E_ARGUMENT);
+                            begin_total != 32'd839680))) reject(E_ARGUMENT);
                         else begin
                             active <= 1'b1;
                             active_unit <= 1'b0;
@@ -987,6 +991,7 @@ module fes_computer_mailbox #(
     parameter bit ENABLE_ATARI_ST_FLOPPY = 0,
     parameter bit ENABLE_ATARI_ST_FLOPPY_WRITE = 0,
     parameter bit ENABLE_ATARI_ST_FLOPPY_GEOMETRY = 0,
+    parameter bit ENABLE_ATARI_ST_FLOPPY_TRACKS = 0,
     parameter bit ENABLE_ZX81_TAPE_WRITE = 0,
     parameter bit ENABLE_MEDIA_BACKPRESSURE = 0,
     parameter integer MEDIA_AW = 18,
@@ -1048,6 +1053,7 @@ module fes_computer_mailbox #(
         .ENABLE_ATARI_ST_FLOPPY(ENABLE_ATARI_ST_FLOPPY),
         .ENABLE_ATARI_ST_FLOPPY_WRITE(ENABLE_ATARI_ST_FLOPPY_WRITE),
         .ENABLE_ATARI_ST_FLOPPY_GEOMETRY(ENABLE_ATARI_ST_FLOPPY_GEOMETRY),
+        .ENABLE_ATARI_ST_FLOPPY_TRACKS(ENABLE_ATARI_ST_FLOPPY_TRACKS),
         .ENABLE_ZX81_TAPE_WRITE(ENABLE_ZX81_TAPE_WRITE),
         .ENABLE_MEDIA_BACKPRESSURE(ENABLE_MEDIA_BACKPRESSURE),
         .MEDIA_AW(MEDIA_AW),

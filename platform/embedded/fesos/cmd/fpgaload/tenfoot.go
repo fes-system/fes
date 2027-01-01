@@ -562,6 +562,16 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			Resolve: func(rCtx context.Context, host string) ([]netip.Addr, error) {
 				return iface.ResolveA(rCtx, host, network.DNSConfig{})
 			},
+			OpenUDP: func(localPort uint16) (smbclient.UDPSocket, error) {
+				conn, err := iface.OpenUDP(localPort)
+				if err != nil {
+					return nil, err
+				}
+				return smbUDPConnAdapter{conn: conn}, nil
+			},
+			SubnetBroadcast: func() (netip.Addr, bool) {
+				return subnetBroadcastForCIDR(iface.Address())
+			},
 			BeginBulkTransfer: programService.BeginBulkTransfer,
 		})
 		defer func() { _ = smbMgr.Close() }()

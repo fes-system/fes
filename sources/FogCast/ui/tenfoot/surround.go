@@ -53,8 +53,10 @@ const (
 	surroundCorner     = 18
 	surroundShade      = 8
 	surroundPanelInset = 40
-	// A side narrower than this carries no labels.
+	// A side narrower than this carries no titles.
 	surroundPanelMin = 160
+	// A side narrower than this carries no menu hint.
+	surroundHintMin = 112
 )
 
 func drawSurround(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture) {
@@ -155,9 +157,10 @@ func drawSurroundLabels(dev gfx.Device, snap Snapshot, labels map[string]gpuText
 		drawLabel(dev, labels, used, "surround-title", left.Min.X, left.Min.Y, left.Dx(), 28, title)
 		drawLabel(dev, labels, used, "surround-system", left.Min.X, left.Min.Y+40, left.Dx(), 18, snap.Session.System)
 	}
-	right := image.Rect(picture.Max.X+surroundBezel+surroundPanelInset, picture.Min.Y, frame.Max.X-surroundPanelInset, picture.Max.Y)
-	if right.Dx() >= surroundPanelMin && snap.Session.HardwareRoom {
-		drawLabel(dev, labels, used, "surround-hint", right.Min.X, right.Max.Y-24, right.Dx(), 16, snap.padHint("Menu · "+hardwareRoomWord(snap.Session, snap.Affinity)))
+	// A 4:3 picture leaves too little room for the titles, but not for this.
+	side := picture.Min.X - surroundBezel - frame.Min.X
+	if side >= surroundHintMin && snap.Surround.Active && snap.Session.PlayMenu && !snap.Session.ControlsOpen {
+		drawMenuHint(dev, frame.Min.X+side/2, snap.Surround.Pad)
 	}
 }
 

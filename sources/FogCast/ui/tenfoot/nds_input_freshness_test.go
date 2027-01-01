@@ -77,7 +77,7 @@ func TestNDSReleaseOnExpiredFrame(t *testing.T) {
 	a := ndsInputFixture(t, nil)
 	ctx := ndsInputQueue(a)
 	a.handlePlayHIDScancode(1, "z", 29, true, time.Now())
-	if a.nds.pen.buttons[remoteinput.ButtonA] != ndsKeyboard || ctx.Err() != nil {
+	if a.nds.pen.buttons[remoteinput.ButtonB] != ndsKeyboard || ctx.Err() != nil {
 		t.Fatal("missing initial A hold")
 	}
 	a.nds.shown = time.Now().Add(-ndsFrameAge)
@@ -97,7 +97,7 @@ func TestNDSFreshKeyboardAlias(t *testing.T) {
 			} else {
 				ctx := ndsInputQueue(a)
 				a.handlePlayHIDScancode(1, "z", 29, true, time.Now())
-				if a.nds.pen.buttons[remoteinput.ButtonA] != ndsKeyboard {
+				if a.nds.pen.buttons[remoteinput.ButtonB] != ndsKeyboard {
 					t.Fatal("missing initial A hold")
 				}
 				a.releaseNDSPen(0, true)
@@ -116,8 +116,8 @@ func TestNDSFreshKeyboardAlias(t *testing.T) {
 			}
 			a.handlePlayHIDScancode(1, "return", 40, false, time.Now())
 			got := a.nds.pen.pending
-			if len(got) != 2 || got[0].button.Code != remoteinput.ButtonA || got[0].button.Action != remoteinput.ActionPress ||
-				got[1].button.Code != remoteinput.ButtonA || got[1].button.Action != remoteinput.ActionRelease {
+			if len(got) != 2 || got[0].button.Code != remoteinput.ButtonB || got[0].button.Action != remoteinput.ActionPress ||
+				got[1].button.Code != remoteinput.ButtonB || got[1].button.Action != remoteinput.ActionRelease {
 				t.Fatalf("Return was coalesced with an inactive Z hold: %+v", got)
 			}
 		})
@@ -217,7 +217,7 @@ func TestNDSSleepLid(t *testing.T) {
 		a.handlePlayHIDScancode(1, "l", 15, true, time.Now())
 		r := ndsLCDs(a.screen)
 		a.ndsPointer(1, r.Min.X, r.Max.Y-1, true, true)
-		a.ndsButtonsLocked([]remoteinput.Event{remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress)})
+		a.ndsButtonsLocked([]remoteinput.Event{remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress)})
 		time.Sleep(320 * time.Millisecond)
 		show()
 		if closed || len(reports) != 1 {
@@ -369,7 +369,7 @@ func TestNDSInputDuringCanceledLift(t *testing.T) {
 				a.mu.Unlock()
 				a.releaseNDSPen(0, true)
 				synctest.Wait()
-				down := remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress)
+				down := remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress)
 				lift := remoteinput.Event{Device: remoteinput.DeviceNDSTouch, Kind: remoteinput.KindNDSTouch, Action: remoteinput.ActionAbsolute}
 				touch := lift
 				touch.Code, touch.Value = 1, 400|360<<16
@@ -388,8 +388,8 @@ func TestNDSInputDuringCanceledLift(t *testing.T) {
 				a.handlePlayHIDScancode(1, "z", 29, false, time.Now())
 				a.handlePlayHIDScancode(1, "return", 40, false, time.Now())
 				pad := []remoteinput.Event{
-					remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress),
-					remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease),
+					remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress),
+					remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease),
 				}
 				a.mu.Lock()
 				a.ndsButtonsLocked(pad)
@@ -423,7 +423,7 @@ func TestNDSInputDuringCanceledLift(t *testing.T) {
 					return
 				}
 				touch.Value = 640 | 540<<16
-				want := []remoteinput.Event{touch, down, remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease), pad[0], pad[1], lift}
+				want := []remoteinput.Event{touch, down, remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease), pad[0], pad[1], lift}
 				if len(record.streams) != 2 || !slices.Equal(record.streams[1], want) || a.nds.pen != nil || a.nds.failed {
 					t.Fatalf("fresh input lost or duplicated: got %+v, want successor %+v", record.streams, want)
 				}
@@ -443,10 +443,10 @@ func TestNDSQueuedButtons(t *testing.T) {
 		defer a.cancel()
 		a.nds.shown = time.Now()
 		record := ndsDelayLift(a, nil, false)
-		down := remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress)
-		up := remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease)
-		b := remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress)
-		events := []remoteinput.Event{down, b, up, down, up, remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease)}
+		down := remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionPress)
+		up := remoteinput.EventForCode(remoteinput.ButtonB, remoteinput.ActionRelease)
+		b := remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionPress)
+		events := []remoteinput.Event{down, b, up, down, up, remoteinput.EventForCode(remoteinput.ButtonA, remoteinput.ActionRelease)}
 		a.mu.Lock()
 		a.ndsButtonsLocked(events)
 		a.mu.Unlock()

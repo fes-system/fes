@@ -204,6 +204,9 @@ func (s *sessionCoordinator) sendCoreKey(ctx context.Context, event remoteinput.
 	if status.State != host.RemoteInputAttached && status.State != host.RemoteInputReconnecting {
 		return host.ErrRemoteInputNoStream
 	}
+	if event.Device == remoteinput.DeviceKeyboard && event.Action == remoteinput.ActionPress {
+		s.playerKeys.Add(1)
+	}
 	sender, ok := s.remoteInput.(interface {
 		SendEventConfirmed(context.Context, remoteinput.Event, time.Time) error
 	})

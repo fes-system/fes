@@ -132,6 +132,24 @@ func readInProgressFormat(b Backend, slot int, token uint32) CaptureFormat {
 	return FormatBGRX8888
 }
 
+// captureRestarted reports that the capture numbers its frames from 1 again. A
+// core's reset does that, and clears the trailers. A slot's own number never
+// goes back otherwise. Seen holds each slot's last number.
+func captureRestarted(b Backend, seen *[CaptureSlotCount]uint32) bool {
+	restarted := false
+	for i := range seen {
+		seq := b.ReadTrailerWord(i, trailerSeqWord)
+		if seq == 0 || seq == seen[i] {
+			continue
+		}
+		if !isNewerSequence(seq, seen[i]) {
+			restarted = true
+		}
+		seen[i] = seq
+	}
+	return restarted
+}
+
 func chooseNewestFrame(b Backend, mapping *Mapping, initial *[CaptureSlotCount]uint32, lastPresented uint32) (capturedFrame, bool) {
 	var best capturedFrame
 	found := false
@@ -501,6 +519,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		activeSlotCropped    bool
 		activeSlotDocked     bool
 		lastPresented        uint32
+		slotSequences        = initial
 		lastFrame            capturedFrame
 		hasLastFrame         bool
 		lastInterlaced       bool
@@ -662,6 +681,10 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			overlayGenSeen = w.ovSeq.Load()
 			w.ovMu.Unlock()
 			pillarboxVersion++
+		}
+
+		if captureRestarted(w.backend, &slotSequences) {
+			lastPresented = 0
 		}
 
 		var frame capturedFrame

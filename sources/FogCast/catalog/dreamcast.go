@@ -18,9 +18,25 @@ func IsDreamcastImage(name string) bool {
 	return strings.EqualFold(ext, ".gdi") || strings.EqualFold(ext, ".chd")
 }
 
+// ReadDreamcastFirmware reads the BIOS or flash of size bytes that name is, or
+// that lies in it when it is a ZIP.
+func ReadDreamcastFirmware(name string, size int64) ([]byte, error) {
+	f, err := os.OpenFile(name, os.O_RDONLY|pceOpenNonblock, 0)
+	if err != nil {
+		return nil, errors.New("cannot open Dreamcast firmware")
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, errors.New("cannot open Dreamcast firmware")
+	}
+	return dreamcast.ReadFirmware(f, st.Size(), size)
+}
+
 // OpenDreamcast creates a single read-only staging stream. No host path crosses
 // the wire. An empty discPath selects the BIOS menu. As with OpenPsxCD, Digest
 // is empty and SourceKey finds the kit's copy: a disc is about 1 GB unpacked.
+// The flash in the stream gets the disc's region; the player's file stays as it is.
 func OpenDreamcast(libraryRoot, discPath, bios, flash string) (_ *PceCDImage, resultErr error) {
 	image := &PceCDImage{}
 	defer func() {
@@ -32,19 +48,9 @@ func OpenDreamcast(libraryRoot, discPath, bios, flash string) (_ *PceCDImage, re
 	copy(header, "FESGDI1\x00")
 	firmware := bytes.Repeat([]byte{0xff}, dreamcast.BIOSSize+dreamcast.FlashSize)
 	readFirmware := func(name string, dst []byte) error {
-		f, err := os.OpenFile(name, os.O_RDONLY|pceOpenNonblock, 0)
-		if err != nil {
-			return errors.New("cannot open Dreamcast firmware")
-		}
-		defer f.Close()
-		st, err := f.Stat()
-		if err != nil || !st.Mode().IsRegular() || st.Size() != int64(len(dst)) {
-			return errors.New("Dreamcast requires a 2 MiB BIOS and optional 128 KiB flash")
-		}
-		if _, err = io.ReadFull(f, dst); err != nil {
-			return errors.New("cannot read Dreamcast firmware")
-		}
-		return nil
+		data, err := ReadDreamcastFirmware(name, int64(len(dst)))
+		copy(dst, data)
+		return err
 	}
 	if err := readFirmware(bios, firmware[:dreamcast.BIOSSize]); err != nil {
 		return nil, err
@@ -119,6 +125,16 @@ func OpenDreamcast(libraryRoot, discPath, bios, flash string) (_ *PceCDImage, re
 			}
 		}
 		if err != nil {
+			return nil, err
+		}
+	}
+
+	if len(tracks) > 2 {
+		sector := make([]byte, tracks[2].Stride)
+		if _, err := io.ReadFull(openTrack(2), sector); err != nil {
+			return nil, errors.New("cannot read the Dreamcast disc")
+		}
+		if err := dreamcast.FitRegion(firmware, sector); err != nil {
 			return nil, err
 		}
 	}

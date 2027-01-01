@@ -358,7 +358,8 @@ func TestHomeResumeWithoutRegisteredFamilies(t *testing.T) {
 	}
 }
 
-func TestHomeCountsATitleOnceAcrossItsEditions(t *testing.T) {
+// The system view lists each edition of a title as its own row.
+func TestHomeCountsEachEditionOfATitle(t *testing.T) {
 	uk, us := titleEntry("game-uk", "fes.spectrum"), titleEntry("game-us", "fes.spectrum")
 	grouped := uk
 	grouped.VariantCount = 2
@@ -367,7 +368,7 @@ func TestHomeCountsATitleOnceAcrossItsEditions(t *testing.T) {
 	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased})
 	stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
 	r.Input("right")
-	if d := r.Destination(); d.Label != "ZX Spectrum" || d.Status != "1 game" {
+	if d := r.Destination(); d.Label != "ZX Spectrum" || d.Status != "2 games" {
 		t.Fatalf("Spectrum %+v", d)
 	}
 }
