@@ -95,6 +95,8 @@ func runHostBuiltinStep(name string) bool {
 				res = ExecuteCpuHdmiCompositeBandScalar((*CpuHdmiCompositeBandArgs)(resolveHostPtr(argsAddr)))
 			case cpuHdmiOpFullFrame:
 				res = ExecuteCpuHdmiCompositeFullFrameScalar((*CpuHdmiCompositeFullFrameArgs)(resolveHostPtr(argsAddr)))
+			case cpuHdmiOpCopy:
+				res = ExecuteCpuHdmiCopyScalar((*CpuHdmiCopyArgs)(resolveHostPtr(argsAddr)))
 			default:
 				res = ExecuteCpuHdmiScaleBandScalar((*CpuHdmiScaleBandArgs)(resolveHostPtr(argsAddr)))
 			}
@@ -130,6 +132,8 @@ func runHostBuiltinStep(name string) bool {
 				return ExecuteCpuHdmiOverlayConvertScalar((*CpuHdmiOverlayConvertArgs)(resolveHostPtr(addr)))
 			case cpuHdmiOpFullFrame:
 				return ExecuteCpuHdmiCompositeFullFrameScalar((*CpuHdmiCompositeFullFrameArgs)(resolveHostPtr(addr)))
+			case cpuHdmiOpCopy:
+				return ExecuteCpuHdmiCopyScalar((*CpuHdmiCopyArgs)(resolveHostPtr(addr)))
 			default:
 				return ExecuteCpuHdmiScaleBandScalar((*CpuHdmiScaleBandArgs)(resolveHostPtr(addr)))
 			}

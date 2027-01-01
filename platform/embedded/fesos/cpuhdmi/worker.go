@@ -568,7 +568,6 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 
 		if len(rawBatch) > 0 || len(autoBatch) > 0 {
 			var rawFrame CapturedFrame
-			var rawBuf []byte
 			gotRaw := false
 			if hasLastFrame && hasActiveSlot && lastFrame.format == FormatDirect &&
 				activeOverlay == nil && lastRenderedOvGen == overlayGenSeen {
@@ -582,7 +581,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				if frame.format == FormatDirect {
 					return captureDirectFrameRGB24(w.backend, scaler, frame)
 				}
-				return captureRawFrameRGB24(w.backend, mapping, frame, palette, &rawBuf)
+				return captureRawFrameRGB24(w.backend, scaler, mapping, frame, palette)
 			}
 			for attempt := 0; attempt < maxRawCaptureRetries && !gotRaw; attempt++ {
 				if hasLastFrame {
