@@ -135,3 +135,57 @@ class ToolchainPickTests(unittest.TestCase):
                  mock.patch.object(jobs.subprocess, "run",
                                    return_value=sp.CompletedProcess([], 0, text, "")):
                 self.assertEqual(jobs.remote_capability_refusal("powerboat", "/fake/run"), expected, text)
+
+    def test_host_has_pc386_toolchain_checks_selected_variant_only(self):
+        import base64
+        import subprocess as sp
+        import sys
+        fake_cache = (
+            "READY = {'OFF'}\n"
+            "def request_from_environment(root, lock, cache_root, gpu_router):\n"
+            "    return gpu_router\n"
+            "def verify_ready(req):\n"
+            "    if req not in READY:\n"
+            "        raise RuntimeError(f'missing {req}')\n"
+        )
+        encoded = base64.b64encode(fake_cache.encode("ascii")).decode("ascii")
+        cases = [
+            # (gpu_router env, has_hipcc, has_nvcc, want_ok, want_err_substr)
+            ("", False, True, False, "CUDA: missing CUDA"),
+            ("", True, False, False, "HIP: missing HIP"),
+            ("", False, False, True, ""),
+            ("OFF", False, True, True, ""),
+            ("CUDA", False, False, False, "CUDA: missing CUDA"),
+        ]
+        captured = {}
+
+        def fake_check_output(cmd, **kwargs):
+            return b""
+
+        def fake_run(cmd, input="", **kwargs):
+            captured["program"] = input
+            return sp.CompletedProcess(cmd, 0, "", "")
+
+        for gpu_router, has_hipcc, has_nvcc, want_ok, want_err in cases:
+            with self.subTest(gpu_router=gpu_router, has_hipcc=has_hipcc, has_nvcc=has_nvcc), \
+                 mock.patch.object(jobs, "local_host", return_value="chip-30x0-ai-dev"), \
+                 mock.patch.dict(jobs.os.environ, {"FES_GPU_ROUTER": gpu_router}, clear=False), \
+                 mock.patch.object(jobs.subprocess, "check_output", side_effect=fake_check_output), \
+                 mock.patch.object(jobs.subprocess, "run", side_effect=fake_run):
+                jobs.host_has_pc386_toolchain("chip-30x0-ai-dev", "a" * 40)
+            # Execute the generated probe script with a stubbed toolchain_cache and compiler lookup.
+            script = captured["program"].replace(
+                base64.b64encode((jobs.ROOT / "scripts/toolchain_cache.py").read_bytes()).decode("ascii"),
+                encoded,
+            )
+            harness = (
+                "import pathlib, shutil\n"
+                f"shutil.which = lambda name, path=None: '/usr/bin/' + name if name in "
+                f"{ {'hipcc'} if has_hipcc else ({'nvcc'} if has_nvcc else set()) !r} else None\n"
+                "pathlib.Path.is_file = lambda self: False\n"
+                + script
+            )
+            result = sp.run([sys.executable, "-c", harness], text=True, capture_output=True)
+            self.assertEqual(result.returncode == 0, want_ok, f"stdout={result.stdout!r} stderr={result.stderr!r}")
+            if want_err:
+                self.assertIn(want_err, result.stderr)
