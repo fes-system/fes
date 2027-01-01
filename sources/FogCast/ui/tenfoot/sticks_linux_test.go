@@ -29,8 +29,8 @@ func TestStickTravel(t *testing.T) {
 		// A stick pushed straight keeps a small sideways movement.
 		{20000, 1000, 18182, 909},
 	} {
-		if x, y := stickTravel(tc.x, tc.y); x != tc.wantX || y != tc.wantY {
-			t.Errorf("stickTravel(%d, %d) = %d, %d, want %d, %d", tc.x, tc.y, x, y, tc.wantX, tc.wantY)
+		if x, y := StickTravel(tc.x, tc.y); x != tc.wantX || y != tc.wantY {
+			t.Errorf("StickTravel(%d, %d) = %d, %d, want %d, %d", tc.x, tc.y, x, y, tc.wantX, tc.wantY)
 		}
 	}
 }

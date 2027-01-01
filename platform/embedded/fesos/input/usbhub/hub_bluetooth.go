@@ -97,6 +97,8 @@ func (h *Hub) GamepadDevicesInto(dst []GamepadDevice) int {
 			Buttons:      slot.ctrlState.Buttons,
 			LeftX:        slot.ctrlState.LeftX,
 			LeftY:        slot.ctrlState.LeftY,
+			RightX:       slot.ctrlState.RightX,
+			RightY:       slot.ctrlState.RightY,
 			RawButtons:   rawButtonsForWired(slot),
 			RawAxes:      rawAxesForWired(slot),
 		}
@@ -153,6 +155,8 @@ func (h *Hub) GamepadDevicesInto(dst []GamepadDevice) int {
 			Buttons:      st.Buttons,
 			LeftX:        st.LeftX,
 			LeftY:        st.LeftY,
+			RightX:       st.RightX,
+			RightY:       st.RightY,
 			RawButtons:   rawButtonsForCtrl(st),
 			RawAxes:      rawAxesForCtrl(st),
 		}

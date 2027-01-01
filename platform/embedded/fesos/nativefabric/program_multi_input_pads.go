@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/controllers"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
@@ -166,6 +167,8 @@ func (p *ProgramMultiInputPlatform) livePadStatesInto(dst []usbhub.GamepadPadSta
 			Buttons:    dev.Buttons,
 			LeftX:      dev.LeftX,
 			LeftY:      dev.LeftY,
+			RightX:     dev.RightX,
+			RightY:     dev.RightY,
 			RawButtons: dev.RawButtons,
 			RawAxes:    dev.RawAxes,
 		}
@@ -537,13 +540,16 @@ func (p *ProgramMultiInputPlatform) effectiveControllerPortsFromStates(base [usb
 			if tracked != nil {
 				prof = tracked.profile
 			}
-			if p.dreamcast && (prof == nil || !prof.hasMapping) {
+			if (p.dreamcast || p.misterSticked) && (prof == nil || !prof.hasMapping) {
 				// Send the analog stick separately. Do not synthesize d-pad
 				// presses from tilt unless explicitly remapped by the user.
 				st.LeftX, st.LeftY = 0, 0
 				st.RawAxes[0], st.RawAxes[1] = 0, 0
 			}
 			ports[st.Player-1] = computerMask12FromControls(remappedControls(st, prof))
+			if p.misterSticked {
+				ports[st.Player-1] |= stickPadButtons(st.Buttons)
+			}
 			continue
 		}
 		if tracked == nil || tracked.profile == nil {
@@ -682,6 +688,24 @@ func remappedControls(st usbhub.GamepadPadState, profile *multiPadProfile) map[r
 		}
 	}
 	return out
+}
+
+// stickPadButtons are the four buttons that only a core with
+// fes.gamepad.analog takes. Saved pad profiles don't name them.
+func stickPadButtons(held controllers.Button) uint16 {
+	var mask uint16
+	for _, b := range [...]struct {
+		button controllers.Button
+		bit    uint16
+	}{
+		{controllers.ButtonL2, mistershell.PadL2}, {controllers.ButtonR2, mistershell.PadR2},
+		{controllers.ButtonL3, mistershell.PadL3}, {controllers.ButtonR3, mistershell.PadR3},
+	} {
+		if held&b.button != 0 {
+			mask |= b.bit
+		}
+	}
+	return mask
 }
 
 func computerMask12FromControls(c map[remoteinput.Code]bool) uint16 {
