@@ -507,7 +507,7 @@ PREVIOUS_BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d156
 # inventory. The buffered machine also binds the new cache and bus sources.
 BURST_RTL = {
     **PREVIOUS_BURST_RTL,
-    SOUL_COMBAT_GDROM: "09ed4abb4457b2bb0334ead746f371ea8a481cad1d74846eace24a06af8eede3",
+    SOUL_COMBAT_GDROM: "05b9790f304d4e46f072023e81179a3a246712dab18c9187808ed4d86919e084",
     HOLLY + "fes_holly_bin.sv": "bf9092385ee807a60d197bfb28c30a603c771c6ab4fd8bad7232d8e76b17c07c",
     HOLLY + "narrow_vote_pipe.sv": "c47046b56bfd8dcc182ced8921009fc018d3ff8392b897422cd9fb35e15de8cf",
     HOLLY + "fes_holly_ta.sv": "4a8e524aab326967abd1a97c88e3f6573d029d215a9740c533fb42435e15787d",
@@ -541,9 +541,9 @@ BURST_RTL = {
     SH4 + "fes_dreamcast_g1.sv": "5aaccdc43c4d5b0fec12fcca8480c96b63994b229e1e0af5a9f4981482b48d00",
     SH4 + "fes_dreamcast_sort_dma.sv": "ac457c5e7fec8edbd4148ea3220d7d1d64f1da55ab5b18a97e82839f7b803b42",
     SH4 + "fes_dreamcast_sq_stage.sv": "e271511584e1b52d3fc68f7bcb3723d957367e831336f077bf0adb50f421f3b5",
-    SH4 + "fes_sh4.sv": "af8644b5ec3fb1877904654b3ea89bacb739205fe345cc51a0b6b7d941e7c0d1",
+    SH4 + "fes_sh4.sv": "c283c81d1f23bf9a23a69c0fce799b20300a6ccd52284e63aca5546bfafaf2c9",
     SH4 + "fes_sh4_bram_system.sv": "a7434565031299ff8d663681afe4cd722d4c5cddcb533df10182bacc8ae12c51",
-    SH4 + "fes_sh4_dcache.sv": "7f50b4f68bb443252a614c8be8e5f539aee99efed54f6d518e3b534177f1bba2",
+    SH4 + "fes_sh4_dcache.sv": "5e5066dfc1e9e50ce22cb5eb05f50f0a541a7f2211a5bb90c873e071b571921b",
     SH4 + "fes_sh4_fp_arithmetic.sv": "f473d80ccf41ed9f44f6b5479a1b1b734d08d26cb17a98c87bfcac66aefeb973",
     SH4 + "fes_sh4_fp_dot.sv": "5d233205478f618f1f713bcb71e7cf8a37caf32463a41603a56400a4e46b97e8",
     SH4 + "fes_sh4_fpu_regs.sv": "e245cd8b12ee9710a0fdb203e40b888eefde3c0c6870048a6d3590dce29b91c6",

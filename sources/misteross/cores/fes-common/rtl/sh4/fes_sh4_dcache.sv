@@ -88,8 +88,14 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     // completion. The first request without a preparation owns the port.
     wire use_prep = prepare && (!request || prepared);
     wire [13:2] lookup_index = use_prep ? prep_index : index;
-    assign lookup = ready && ((request && !prepared) ||
-                    (use_prep && (!request || early_load || early_store)));
+    // Check permission for the next preparation in parallel with
+    // the tag. A miss must retain the saved index of the older request.
+    (* keep *) wire lookup_without_hit = ready &&
+        ((request && !prepared) || (use_prep && !request));
+    (* keep *) wire lookup_if_hit = ready && use_prep && request &&
+        address_cacheable && !array_access && maintenance == 0 &&
+        (wstrb == 0 ? allow_early_load : (allow_early_store && address_copyback));
+    assign lookup = lookup_without_hit || (lookup_if_hit && prepared_match);
     // Only the request following a live preparation may consume the RAM
     // output. Check physical tag and permissions here, after translation.
     assign prepared_match = prepared && line_valid_q && tag_q == address[31:10];
@@ -282,6 +288,9 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
 `ifdef VERILATOR
     logic [13:2] prepared_index;
     always @(posedge clk) begin
+        if (!reset)
+            assert (lookup == (ready && ((request && !prepared) ||
+                    (use_prep && (!request || early_load || early_store)))));
         if (lookup)
             prepared_index <= ram_read_addr;
         if (!reset && request && ready && prepared)

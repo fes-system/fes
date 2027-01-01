@@ -431,18 +431,19 @@ module fes_dreamcast_gdrom (
     // different targets. No signal feeds any CPU or device transaction.
     logic [7:0][31:0] sample_view;
     logic [7:0][23:0] sample_targets;
-    logic [22:0] sample_pc;
     logic sample_wrampc;
     logic [14:0] sample_now, sample_then;
     always_ff @(posedge cpu_clk) begin
-        sample_pc <= trace_retired_pc[23:1];
         sample_wrampc <= trace_c2dma[95] && trace_retired_pc[31:24] == 8'h8c && !trace_retired_pc[0];
         sample_now <= trace_c2dma[94:80];
         sample_then <= sample_now;
     end
     for (genvar slot = 0; slot < 8; ++slot) begin : sample_slot
-        logic [23:0] target;
-        logic enabled, hit;
+        // Register three-bit comparisons in place of a copy of each
+        // target. The last slice has two bits. The two enable stages
+        // still disarm the counter on the matching sample edge.
+        logic [7:0] fragments;
+        logic armed, enabled, hit;
         logic [15:0] count;
         logic [15:0] last;
         always_ff @(posedge clk) begin
@@ -453,9 +454,12 @@ module fes_dreamcast_gdrom (
             sample_view[slot] <= {count, last};
         end
         always_ff @(posedge cpu_clk) begin
-            target <= sample_targets[slot];
-            enabled <= target[23];
-            hit <= sample_wrampc && sample_pc == target[22:0];
+            for (int part = 0; part < 7; ++part)
+                fragments[part] <= trace_retired_pc[3*part+1+:3] == sample_targets[slot][3*part+:3];
+            fragments[7] <= trace_retired_pc[23:22] == sample_targets[slot][22:21];
+            armed <= sample_targets[slot][23];
+            enabled <= armed;
+            hit <= sample_wrampc && (&fragments);
             if (!enabled) begin
                 count <= '0;
                 last <= '0;

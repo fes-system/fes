@@ -202,14 +202,14 @@ module fes_sh4 #(
     logic [3:0] dec_n, dec_m;
     logic [31:0] decode_pc;
     logic decode_edge, overlap, dec_fp_system;
-    logic pipe_issue, pipe_commit, pipe_load, pipe_fr, pipe_test;
+    logic pipe_issue, pipe_commit, pipe_load, pipe_fr;
     logic pipe_compare, pipe_causes, pipe_matrix;
     logic [3:0] pipe_number;
     logic [4:0] execute_dst, execute_base;
     // The retirement monitor samples this opcode on pipelined commits.
     op_t write_op;
     wire [5:0] unused_retire_opcode = write_op;
-    logic use_carry, use_equal, use_unsigned_gt, use_signed_gt, use_zero;
+    logic use_carry, use_equal, use_greater, use_zero;
     logic use_left, use_right, use_immediate, use_integer, use_byte;
     logic [31:0] captured_a, captured_b;
     logic prior_a, prior_b;
@@ -268,7 +268,7 @@ module fes_sh4 #(
     logic wb_arith_t, wb_shift_left_t, wb_shift_right_t, wb_integer_t, wb_byte_t;
     logic [3:0] wb_cmp_equal, wb_cmp_greater, wb_test_zero;
     logic wb_compare_bytes, wb_test_immediate;
-    logic wb_cmp_lhs_negative, wb_cmp_rhs_negative, wb_cmp_unsigned_greater, wb_cmp_signed_greater;
+    logic wb_cmp_gt;
 `ifdef FES_DC_NO_USER_BREAK
     // This build keeps the user break registers and has no comparator,
     // probe wait or break exception.
@@ -1266,21 +1266,23 @@ module fes_sh4 #(
     // COMMIT selects the T result using the held opcode and write permission.
     // The register-file outputs no longer feed a full-width compare followed
     // by the status writeback mux on the same edge.
+    // Bias just the most significant byte for signed order. The same
+    // lexicographic reduction can then serve GE/GT and HS/HI in COMMIT.
+    wire signed_order = op inside {GT, GE};
     for (genvar lane = 0; lane < 4; ++lane) begin : compare_flags
         wire [7:0] lhs = a[lane*8+:8];
         wire [7:0] rhs = b[lane*8+:8];
+        wire [7:0] bias = {lane == 3 && signed_order, 7'b0};
         always_ff @(posedge clk) if (in_stage(stage, EXECUTE)) begin
             wb_cmp_equal[lane] <= lhs == rhs;
-            wb_cmp_greater[lane] <= lhs > rhs;
+            wb_cmp_greater[lane] <= (lhs ^ bias) > (rhs ^ bias);
             wb_test_zero[lane] <= (lhs & rhs) == 0;
         end
     end
     always_ff @(posedge clk) if (in_stage(stage, EXECUTE)) begin
         wb_arith_t <= arithmetic[32] ^ arith_subtract;
-        wb_cmp_lhs_negative <= a[31];
         wb_compare_bytes <= alu_compare_bytes;
         wb_test_immediate <= alu_test_immediate;
-        wb_cmp_rhs_negative <= b[31];
         wb_shift_left_t <= a[31];
         wb_shift_right_t <= a[0];
     end
@@ -1290,17 +1292,14 @@ module fes_sh4 #(
         if (in_stage(stage, BYTE_MODIFY))
             wb_byte_t <= (op == TAS ? wb_value[7:0] : byte_result) == 0;
     end
-    assign wb_cmp_unsigned_greater = wb_cmp_greater[3] ||
+    assign wb_cmp_gt = wb_cmp_greater[3] ||
         (wb_cmp_equal[3] && wb_cmp_greater[2]) || (&wb_cmp_equal[3:2] && wb_cmp_greater[1]) ||
         (&wb_cmp_equal[3:1] && wb_cmp_greater[0]);
-    assign wb_cmp_signed_greater = wb_cmp_lhs_negative != wb_cmp_rhs_negative ?
-                                   !wb_cmp_lhs_negative : wb_cmp_unsigned_greater;
     // A following BT/BF can use the forwarded flag in EXECUTE.
     assign wb_t_value =
         (use_carry && wb_arith_t) ||
         (use_equal && (&wb_cmp_equal)) ||
-        (use_unsigned_gt && wb_cmp_unsigned_greater) ||
-        (use_signed_gt && wb_cmp_signed_greater) ||
+        (use_greater && wb_cmp_gt) ||
         (use_zero && (&wb_test_zero)) ||
         (use_left && wb_shift_left_t) ||
         (use_right && wb_shift_right_t) ||
@@ -1309,6 +1308,11 @@ module fes_sh4 #(
                          (wb_test_immediate && (&wb_test_zero)))) ||
         (use_byte && wb_byte_t);
 `ifdef VERILATOR
+    logic wb_cmp_unsigned_greater, wb_cmp_signed_greater;
+    always_ff @(posedge clk) if (in_stage(stage, EXECUTE)) begin
+        wb_cmp_unsigned_greater <= a > b;
+        wb_cmp_signed_greater <= $signed(a) > $signed(b);
+    end
     logic reference_t;
     always_comb begin
         case (write_op)
@@ -3145,12 +3149,11 @@ gapc_cpu_roles gapc_roles (
     // enables of the following decode. These operations have no address,
     // privilege or slot tests besides the global interlocks below.
     // A simple issue has no secondary integer or FP operation.
-    // The branch class is already registered. Bit 9 distinguishes
-    // BT from BF, so test fall-through directly against the bypass.
-    assign pipe_test = (in_stage(stage, EXECUTE) &&
-                         (simple_integer || (op == INTEGER && alu_direct) ||
-                          (br_local_plain && t == ir[9]))) ||
-                       (in_stage(stage, INTEGER_RESULT) && !(|alu_flag_mask[3:1]));
+    // Check fall-through separately. The forwarded T bit is needed
+    // only at the final decision to consume the successor.
+    wire integer_class = (in_stage(stage, EXECUTE) &&
+                         (simple_integer || (op == INTEGER && alu_direct))) ||
+                         (in_stage(stage, INTEGER_RESULT) && !(|alu_flag_mask[3:1]));
     // A register move already has its result in EXECUTE. For arithmetic
     // the masked trap decision, target FR and next reader are all known
     // before the FPU signals completion. Keep moves to FPUL/FPSCR serial.
@@ -3197,7 +3200,7 @@ gapc_cpu_roles gapc_roles (
     // classes the adjacent refill beat can qualify the result of the
     // instruction and hazard checks on the final issue gate.
     (* keep *) wire resident_candidate = issue_window && resident_request && !(fp_mem && fp_pair);
-    wire other_class = pipe_load || pipe_test || scalar_move || pipe_branch;
+    wire other_class = pipe_load || integer_class || scalar_move || pipe_branch;
     (* keep *) wire other_candidate = issue_window && (other_class || pipe_vector);
 
     // Keep reset off the path from the dot packer through the last-row
@@ -3215,15 +3218,22 @@ gapc_cpu_roles gapc_roles (
                                    fr_available && (normal_ready || refill_next);
     wire issue_resident = resident_candidate && fr_available && opcode_ready;
     wire other_ready = fr_available && opcode_ready && (normal_ready || refill_next);
-    wire issue_other = other_candidate && other_ready;
+    (* keep *) wire plain_ready = in_stage(stage, EXECUTE) && br_local_plain &&
+                                  issue_window && other_ready;
+    wire issue_plain = plain_ready && (t == ir[9]);
+    wire issue_other = (other_candidate && other_ready) || issue_plain;
     wire issue_scalar = scalar_ready && fp_arith_done;
     wire pipe_step = issue_other || issue_scalar || (issue_resident && prepared_match);
     assign pipe_issue = !core_reset && pipe_step;
     (* keep *) wire decode_early = in_stage(stage, DECODE) || serial_capture ||
                                   (!core_reset && decode_candidate && other_ready);
     assign decode_edge = decode_early || (!core_reset &&
-                         (issue_scalar || (issue_resident && prepared_match)));
+                         (issue_plain || issue_scalar || (issue_resident && prepared_match)));
 `ifdef VERILATOR
+    wire pipe_test = (in_stage(stage, EXECUTE) &&
+                      (simple_integer || (op == INTEGER && alu_direct) ||
+                       (br_local_plain && t == ir[9]))) ||
+                     (in_stage(stage, INTEGER_RESULT) && !(|alu_flag_mask[3:1]));
     wire pipe_scalar = !fetch_fp_system &&
                        ((in_stage(stage, FP_WAIT) && scalar_final && scalar_to_fr) ||
                         (in_stage(stage, EXECUTE) && !fp_pair && op == FLOAT_OP && fp_commit_register));
@@ -3461,8 +3471,7 @@ gapc_cpu_roles gapc_roles (
             // and GE also select equality. Hold through memory stalls.
             use_carry <= op inside {ADDC, SUBC};
             use_equal <= op inside {EQ, HS, GE};
-            use_unsigned_gt <= op inside {HI, HS};
-            use_signed_gt <= op inside {GT, GE};
+            use_greater <= op inside {HI, HS, GT, GE};
             use_zero <= op == TST;
             use_left <= op == SHLL;
             use_right <= op inside {SHLR, SHAR};
