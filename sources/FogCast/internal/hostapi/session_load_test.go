@@ -11,6 +11,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/host"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -38,6 +39,7 @@ func TestLaunchTypesTheLoadCommandForTheMenu(t *testing.T) {
 		want        []string
 	}{
 		{"menu", `,"load":true`, time.Millisecond, false, true, []string{"100d+0", "1013+2", "1013+2", "1028+0"}},
+		{"menu on the kit", `,"load":true`, time.Millisecond, false, true, []string{"100d+0", "1013+2", "1013+2", "1028+0"}},
 		{"tool", ``, time.Millisecond, false, false, nil},
 		{"player types first", `,"load":true`, 300 * time.Millisecond, true, true, []string{"1004+0"}},
 	} {
@@ -49,7 +51,12 @@ func TestLaunchTypesTheLoadCommandForTheMenu(t *testing.T) {
 				game: catalog.Game{ID: game, Kind: catalog.SourceKindCorePackage}, launch: protocol.CachedLaunchResponse{Status: status},
 				connection: fogcast.TargetConnection{State: "active"}},
 				plan: fogcast.LoadKeys{Boot: tc.boot, Keys: []fogcast.LoadKey{{Usage: 0x0d}, {Usage: 0x13, Modifiers: 2}, {Usage: 0x13, Modifiers: 2}, {Usage: 0x28}}}}
-			handler := hostapi.New(service, hostapi.WithRemoteInput(rig.input))
+			// The kit's own host has no remote input, only a bridge for loads.
+			kit, option := tc.name == "menu on the kit", hostapi.WithRemoteInput(rig.input)
+			if kit {
+				option = hostapi.WithLoadInput(func(string) (host.RemoteInputController, error) { return rig.input, nil })
+			}
+			handler := hostapi.New(service, option)
 			post := func(path, body string) {
 				t.Helper()
 				request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
@@ -94,6 +101,12 @@ func TestLaunchTypesTheLoadCommandForTheMenu(t *testing.T) {
 			}
 			if got := presses(); fmt.Sprint(got) != fmt.Sprint(tc.want) {
 				t.Fatalf("typed %v, want %v", got, tc.want)
+			}
+			for kit && rig.input.Status().State != host.RemoteInputDetached {
+				if time.Now().After(deadline) {
+					t.Fatalf("the load's input stayed %s", rig.input.Status().State)
+				}
+				time.Sleep(5 * time.Millisecond)
 			}
 		})
 	}

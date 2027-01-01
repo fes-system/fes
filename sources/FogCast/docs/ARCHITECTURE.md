@@ -3434,8 +3434,11 @@ Spectrum snapshots and disks, the Atari ST and the PCs start by themselves,
 so nothing is typed for them. The launch answers at once. The keys follow as
 input taps 3 s later, when the computer is at its prompt. They stop when the
 session ends, when a tap is refused, or when a key press arrives through
-`/api/v1/session/input/event`. A failed load is logged and leaves the computer
-at its prompt. A tape or disk changed while the computer runs is loaded by
+`/api/v1/session/input/event`. The kit's own host has no `[remote_input]`, so
+it attaches an input bridge for the load alone (`hostapi.WithLoadInput`) and
+detaches it after the last key. Keys from a keyboard on the kit go straight to
+the agent, so there the host doesn't see them and types on. A failed load is
+logged and leaves the computer at its prompt. A tape or disk changed while the computer runs is loaded by
 the player.
 
 ## FES appliance releases

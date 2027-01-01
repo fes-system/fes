@@ -34,6 +34,7 @@ type serverOptions struct {
 	storage            *storage.Manager
 	remoteInput        host.RemoteInputController
 	remoteInputFactory RemoteInputFactory
+	loadInputFactory   RemoteInputFactory
 	media              MediaSession
 	mediaPreview       http.Handler
 	metadata           metadata.Runtime
@@ -55,6 +56,12 @@ type RemoteInputFactory func(target string) (host.RemoteInputController, error)
 // target session. The factory must be concurrency-safe.
 func WithRemoteInputFactory(factory RemoteInputFactory) ServerOption {
 	return func(options *serverOptions) { options.remoteInputFactory = factory }
+}
+
+// WithLoadInput gives a host without remote input a bridge per target session
+// that only types a game's load command. Nothing else can send keys to it.
+func WithLoadInput(factory RemoteInputFactory) ServerOption {
+	return func(options *serverOptions) { options.loadInputFactory = factory }
 }
 
 func WithMediaSession(media MediaSession) ServerOption {
@@ -149,6 +156,7 @@ func New(service Service, options ...ServerOption) http.Handler {
 	registerBIOSFolders(mux, service)
 	session := newSessionCoordinator(service, config.remoteInput, config.media)
 	session.remoteInputFactory = config.remoteInputFactory
+	session.loadInputFactory = config.loadInputFactory
 	registerHardware(mux, service, session)
 	registerKitPower(mux, service, session)
 	uiEvents := newUIEventRing(uiEventRingCapacity)
