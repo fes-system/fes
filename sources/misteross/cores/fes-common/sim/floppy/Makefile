@@ -10,7 +10,7 @@ BUILD ?= build
 JOBS ?= $(shell nproc)
 PARTS := $(addprefix $(RTL)/, floppy_clock.sv floppy_tracks.sv floppy_separator.sv floppy_reader.sv)
 VFLAGS := --cc --exe --build -j $(JOBS) -O3 -Wall -Wno-fatal --x-assign unique --x-initial unique \
-	-CFLAGS "-std=c++17" -MAKEFLAGS "OPT_FAST=-O2 OPT_GLOBAL=-O2"
+	-CFLAGS "-std=c++17 -I$(CURDIR)" -MAKEFLAGS "OPT_FAST=-O2 OPT_GLOBAL=-O2"
 
 .PHONY: test lint tracks read
 test: lint tracks read
@@ -25,7 +25,7 @@ $(BUILD)/tracks/Vfloppy_tracks: $(RTL)/floppy_tracks.sv tests.vlt tracks_tb.cpp
 tracks: $(BUILD)/tracks/Vfloppy_tracks
 	@printf '%s\n' '--seed 1' '--seed 2' '--seed 3 --gaps' '--seed 4 --gaps' | xargs -P $(JOBS) -L 1 $<
 
-$(BUILD)/read/Vfloppy_read_top: $(PARTS) floppy_read_top.sv read_tb.cpp
+$(BUILD)/read/Vfloppy_read_top: $(PARTS) floppy_read_top.sv read_tb.cpp mfm_track.hpp
 	@mkdir -p $(BUILD)
 	$(VERILATOR) $(VFLAGS) --top-module floppy_read_top --Mdir $(@D) \
 		$(PARTS) floppy_read_top.sv $(abspath read_tb.cpp) > $(@D).log || { tail -40 $(@D).log; exit 1; }
