@@ -148,6 +148,18 @@ func takesFolderGame(descriptor corepackage.Descriptor, game catalog.Game) bool 
 // paths, and picks the package: the launcher knows which installed core plays
 // the cartridge's system from the catalog.
 func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (catalog.CoreEntry, error) {
+	return s.kitHostEntry(ctx, packageID, gameID, "")
+}
+
+// KitHostMachine is KitHostEntry for the computer on its own, with nothing in
+// its drives. system is the one the launcher's catalog gives the core, whose
+// BIOS folders hold firmware that FES doesn't bring itself; it may be empty.
+func (s *Service) KitHostMachine(ctx context.Context, packageID string, system protocol.System) (catalog.CoreEntry, error) {
+	return s.kitHostEntry(ctx, packageID, "", system)
+}
+
+// kitHostEntry takes a game's own system over system.
+func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, system protocol.System) (catalog.CoreEntry, error) {
 	if !s.kitHost || protocol.ValidateDigest(packageID) != nil || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
@@ -178,7 +190,6 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeStaleRevision, nil)
 	}
 	title := pkg.Descriptor.Core.Name
-	system := protocol.System("")
 	role, mediaID, mediaName, romID := "", "", "", ""
 	unit := uint8(0)
 	var more []catalog.SetMedia // the other disks of its set

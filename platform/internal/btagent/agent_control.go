@@ -86,7 +86,6 @@ func (a *agent) startPairing(ctx context.Context, duration time.Duration, extend
 	}
 	now := a.clock()
 	if extend && a.pairingActive(now) {
-		a.pairingKeep = true
 		// Extending an open window keeps it as it is: discovery already
 		// runs, and a device forgotten in it stays forgotten. First-run
 		// setup keeps one open this way for as long as it shows. A plain
@@ -100,7 +99,6 @@ func (a *agent) startPairing(ctx context.Context, duration time.Duration, extend
 	}
 	a.switch2.CancelConnecting()
 	clear(a.switch2PausedDiscovery)
-	a.pairingKeep = extend
 	a.pairedAddress = ""
 	prevForgotten := maps.Clone(a.forgotten)
 	clear(a.forgotten)
@@ -151,16 +149,6 @@ func (a *agent) stopPairing(agentCtx, opCtx context.Context) Status {
 	a.stopDiscoveryAll(opCtx)
 	a.publishSnapshot()
 	return a.snapshot()
-}
-
-// endPairingAfterPair closes a window opened to pair a device, now that one
-// has paired and connected. A window that first-run setup keeps open by
-// extending it stays for the next device, as does one still pairing another.
-func (a *agent) endPairingAfterPair(ctx context.Context) {
-	if a.pairingKeep || a.pairs > 0 || a.switch2.ConnectingCount() > 0 || !a.pairingActive(a.clock()) {
-		return
-	}
-	a.stopPairing(ctx, ctx)
 }
 
 func (a *agent) stopDiscoveryAll(ctx context.Context) {

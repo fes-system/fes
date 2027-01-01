@@ -263,19 +263,21 @@ Linux kit offers Player 1 and 2 and keeps the choice in `tenfoot.json`
 its GUID where it reports neither
 ([how a kit places pads](kit-launcher.md#kit-host-and-play)).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
-`Pair a device` requires confirmation before opening a bounded 30-second
-pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
+`Pair a device` requires confirmation before opening a bounded pairing
+window, one minute on Linux kits and 30 seconds on DE25-Nano (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
 `fes-bluetooth` on Linux kits, where bonded devices still connect by
-themselves when their button is pressed). The window closes as soon as a device has paired and connected
-(`fes-bluetooth`, which reports it as `paired_address`), and Settings then names
-that device on its status line, or says that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
+themselves when their button is pressed). The window stays open after a device
+has paired, so a keyboard and a mouse can pair in one go. Settings names each
+device on its status line as it pairs (`fes-bluetooth` reports it as
+`paired_address`), or says at the end that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
 without restarting discovery or clearing forgotten devices, and stays open for the
 next device after one has paired) whenever under a
 minute is left, and stops the window once no setup room shows. The DE25-Nano
 adapter admits controllers and keyboards; `fes-bluetooth` admits gamepads,
-joysticks, keyboards and mice (by Class of Device or LE appearance) and nothing
+joysticks, keyboards and mice (by Class of Device or LE appearance), plus
+low-energy devices that offer the HID service without naming their kind, and nothing
 else, and pairs new ones only inside a window. Paired devices
 use a two-press Forget confirmation (removing BlueZ bonds and suppressing re-pair
 during the active window in `fes-bluetooth`, or updating `FES/BTBONDS.JSON` with
@@ -1032,7 +1034,10 @@ neither set nor found, so a system page and Home say it needs its BIOS instead
 of Ready. PC Engine CD is left out, as its cores also play HuCards, and so is
 Mega CD where a 32X games folder is set up, as its core plays those too. The
 list is empty while a network share isn't connected or hasn't been read once.
-FesOS does not send it yet (issue 1941). Tenfoot records the name when a file is picked, and the
+The BIOS folders on shares are read in the background in two parts: every
+system but the Amiga first, then the Amiga's files, which are read whole
+(`readInParts`), so the others don't wait for those.
+FesOS does not send `missing_bios` yet (issue 1941). Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first
@@ -2701,11 +2706,14 @@ start with the entry's package and media identity, and `session.open_tape`
 with the observed session for a running machine. A folder game has no entry to
 keep a chosen disk in: the drive names its file, and offers a change only while
 it runs. While a disk set runs,
-Next disk changes to the set's next disk. An empty model offers
-`hardware.setup`, also when its installed core is one the kit cannot start
-from the package alone but the host can (`families.host_starts`, the rule
-Home's readiness uses), or one that waits for the user's firmware file, which
-setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
+Next disk changes to the set's next disk. A computer whose core
+the host can start with nothing in its drive has **Turn on** beside the game's
+own Start, with or without games in the list: the package starts alone, the
+host holds its firmware (`families.host_starts`), or a BIOS folder does. It calls
+`session.launch_core`, and the host makes the entry with
+`Service.KitHostMachine`, which takes BIOS-folder firmware by the core's system.
+An empty model offers `hardware.setup` when its core waits for the user's
+firmware file, which setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
 source, upstream and credits), Firmware, Expansions for the ZX81 family
 (`example.hardware`), Your disks for a family with a disk shelf whose drive
@@ -3572,7 +3580,9 @@ Hints name a button by the control FES acts on (`A Play`, `LB/RB Tab`), and
 saved profile (`tenfoot.PadPrompts`). Tenfoot's own hints use it through
 `Snapshot.padHint` or `App.padHintLocked`. A room gets the same glyphs from
 `room.hint(text)`, which `retro.footer` applies; `rooms.Instance.SetPrompts`
-makes the room paint again when the player picks up another pad.
+makes the room paint again when the player picks up another pad. Rooms name
+pad buttons whatever was used last, so the glyphs stay those of the last pad
+used while a keyboard or mouse owns the hints or every pad is asleep.
 
 The kit's name follows one path: Settings › About › Kit name (on-screen
 keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
@@ -4768,10 +4778,27 @@ Neo Geo parts.
 
 A BIOS folder shared by all systems works without any setting
 (`fogcast/shared_bios.go`). The host looks for a folder named `BIOS` (any
-case) beside every games folder and beside the `Games` or `ROMs` folder that
-holds them, at the top of each mounted network share and USB games drive (a
-share itself named BIOS counts), and on a kit in `/media/fat` and
-`/media/fat/games`. Each folder in it belongs to the system it is named for,
+case) beside every games folder and beside each folder above it, up to three
+folders up and never past the top of its share or drive (`Games/Sony/PSX`
+finds `BIOS` beside `Games`), at the top of each mounted network share and
+USB games drive (a share itself named BIOS counts), and on a kit in
+`/media/fat` and `/media/fat/games`. A BIOS folder anywhere else is one the
+player picks (`fogcast/bios_folders.go`): the picks are saved with the games
+places (`bios` in `games-places/places.json`) and read as shared BIOS
+folders at once. A folder named BIOS picked as games becomes such a pick, and
+a games place named BIOS from before is moved there when FES starts, with the
+games folders FES added from it taken out. `GET /api/v1/library/bios/folders`
+(host-local) lists the shared BIOS folders with their state (`read`,
+`reading`, `offline`) and whether the player picked them; with `?offers=1`
+it also lists the other shares of the open shares' servers, asked with the
+saved account: one named BIOS, or (`look`) any other, whose top may hold
+one. `POST`/`DELETE` there keeps or drops a pick, and `POST
+/api/v1/library/bios/shares {from, share}` opens such a share with the
+account of the open share `from`, keeping one not named BIOS only when a
+`BIOS` folder is at its top. The games screen's BIOS screen
+(`example.setup-folders`, "BIOS files" on its Found screen, or alone when
+`room.setup_status().pick` is `bios`) uses them through `library.bios`,
+`choose_bios`, `forget_bios` and `use_bios_share`. Each folder in it belongs to the system it is named for,
 matched as games folders are (`systems.SortBIOSFolder`); a folder with a
 maker's name (`Sinclair/ZX81`) is looked into, and the folders inside a
 system's own (`C64/C64 Forever`) count as well. It serves that system wherever

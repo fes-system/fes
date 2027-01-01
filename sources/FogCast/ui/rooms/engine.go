@@ -83,6 +83,9 @@ type SetupStatus struct {
 	// games screen picks a new place for (Settings › Games folders ›
 	// Change folder); all "" otherwise.
 	ReplaceID, ReplaceSystem, ReplaceRoot string
+	// Pick is "bios" when the games screen opens as the BIOS folder picker
+	// alone (Settings › Firmware), else "".
+	Pick string
 }
 
 // Pad is an attached kit pad as room.pads() lists it.

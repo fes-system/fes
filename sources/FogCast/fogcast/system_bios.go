@@ -143,7 +143,7 @@ func (s *Service) CoresMissingBIOS() []string {
 	}
 	near, far := s.biosPlaces()
 	shares := s.shareBIOS(far, false)
-	if !far.empty() && shares.folders == nil {
+	if !far.empty() && (shares.folders == nil || shares.partial) {
 		return nil
 	}
 	lookup := biosLookup{near.read(false), shares}
