@@ -25,13 +25,13 @@ TOP = "fes_sst1_tb"
 # expanded to a P6 file, not a reference image from original hardware.
 CAPTURES = {
     "test02": (1377, "1407c84a9d666ea84a10d849f6098c0f2b5582bb06d4865b017adbaeaa4eb06a",
-               "550b7758be555ffc48481d23f24e4142cec372af73f0e0fb25c411c6278b73e1"),
+               "f7f04590314c5db29afa094e2ef2e1ca4a7f1c574159fd1b9eb3c66b3db01eb3"),
     "test04": (392, "2e2da2ef09491a924bc15bde31ae52f1127a619483499e41a6afc4ebe91c36e9",
-               "f5fe8e225143931786b5915e33a60251d2a3bd797843b39c69fe0b524e90fa5e"),
+               "e607eb7dadfd2a188a66a95c96a6f96afc05dff8728dced7f7e7c33ffaa0088b"),
     "test16": (2175, "0f2b08f80311b8aaa287515185c0343592e68bb2aef53020df11f61a586126cd",
-               "d13cf78ed3b321404ed66574d7686561ed317102b7989e2e539cab5068d54063"),
+               "bfffafe56fba20ecda286f2f99f46cd2ae61d1dbad3d779a5cfa63ceabfa167d"),
     "test28": (413, "1c2ac801662b15d240e89d1137811f5a273604e43d36de02a86795243bddffaa",
-               "ff7ee3a0cb60e2b5b571370753782f513d43903c9c632debf5a49dd6b328d9e9"),
+               "de41fb575e06f3d3630b5a527ade61ec58e0194d430973c657019a6eb40dfdf8"),
 }
 
 

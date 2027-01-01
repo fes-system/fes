@@ -34,7 +34,8 @@ and a C++17 compiler. It covers
 trace decoding and malformed files, FIFO wrap and saturation, clipped RGB
 and depth clears, two triangles sharing pixel centres, 64 gradient cases,
 thin triangles across all 16 starting lanes with both windings,
-A8 and P8 filtering, RGB565, intensity, NCC decoding, Z/W comparisons, LFB writes, independent AXI stalls,
+A8 and P8 filtering, ARGB1555 and AP88 across eight row widths, RGB565,
+intensity, NCC decoding, Z/W comparisons, LFB writes, independent AXI stalls,
 partial byte masks, aligned bursts, 4 KiB page splits,
 response errors, a reset during a stalled write, retrace intervals, pending
 swaps and faults. It needs no external ROM, network or guest OS.
@@ -244,7 +245,8 @@ The FBI takes Y-sorted signed 12.4 vertices, signed 12.12 colour planes
 and 14.18 S/T planes, or their binary32 register equivalents. Conversion
 truncates toward zero. It evaluates pixel centres with a top-left tie rule,
 flat Color0, direct Color1 or iterated colour, optional subpixel adjustment and a 4×4 ordered
-RGB565 dither. Coverage, dither, filter precision and rounding are model
+RGB565 dither. All four Bayer bits contribute before truncation.
+Coverage, dither, filter precision and rounding are model
 choices pending a silicon comparison. Resend the starting parameters for
 each subpixel-corrected triangle.
 
@@ -322,7 +324,8 @@ clamp per axis. The fast path needs positive scaled W fitting 48 bits,
 a quotient magnitude below 65536 and at least two texels per axis.
 The general sampler covers the other coordinates. The word path filters
 alpha in parallel and truncates each horizontal result before vertical
-interpolation. Fog uses the interpolated vertex alpha. Only a fractional
+interpolation. Fog mode 9 uses the interpolated vertex alpha on the supported word and
+flat blend paths. Only a fractional
 source alpha needs a destination beat for source-over blending.
 
 The four banks each supply one word. Column parity selects the first
@@ -360,7 +363,7 @@ Untextured blends use the interpolated foreground at issue and reuse a
 destination beat within a primitive. A neighbour can start as the previous
 lane retires into that beat. Flushing a beat still fences the next read.
 
-Other projected P8 samples drain the pipeline and use the same general
+Other projected P8, ARGB1555 and AP88 samples drain the pipeline and use the same general
 sampler as intensity and YIQ. Its two parallel radix-4
 dividers take 8 clocks when both scaled quotient magnitudes fit
 in 16 bits and 34 otherwise. Floating-point S and T use signed
@@ -380,7 +383,9 @@ intersecting Z planes over an RGB565 background.
 Program lfbMode (0x114) before any packed RGB565 write. Set bit 4 for
 the back buffer or clear it for the front. Bits 7 and 6 select the read
 buffer and have no write effect. Leave all other bits clear. The aperture
-uses 2048 bytes per row. Only aligned pairs inside 640×480 are accepted.
+uses 2048 bytes per row. Each address selects an aligned pair inside
+640×480. The direct card can mask either half. With dithering enabled,
+colour writes expand to RGB888 and quantize at the destination pixel.
 
 For direct packed depth writes set bits 3 to 0 to 15. Both halfwords
 write the auxiliary surface, independent of front/back selection and
@@ -391,7 +396,7 @@ Other tile counts reject depth writes. Restore 10 tiles before Z rendering.
 The wide probe does not change the colour surfaces, raster or scanout.
 This models linear storage without SST-1 physical bank aliasing.
 
-LFB reads, other LFB and texture formats, fog, chroma ranges, stipple, alpha testing
+LFB reads, other LFB and texture formats, other fog modes, chroma ranges, stipple, alpha testing
 and other active combine modes are outside this subset. Inactive state,
 video timing, inactive initialization and unused table writes retain their
 place in the stream but have no display or memory-controller side effects.
