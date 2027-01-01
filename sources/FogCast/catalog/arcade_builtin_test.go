@@ -192,6 +192,22 @@ func TestBuiltinArcadeGameReadsTheSetThatHasItsROMs(t *testing.T) {
 	}
 }
 
+// A part reads only the zips named for it, so a copy needs those even when
+// another part's zip holds the same ROM.
+func TestGameFilesFollowsEachPartsZips(t *testing.T) {
+	root, rom := t.TempDir(), []byte("rom")
+	mra := fmt.Sprintf(`<misterromdescription><rbf>test</rbf><rom index="0" zip="game.zip"><part name="a" crc="%08x"/></rom><rom index="1" zip="qsound.zip"><part name="a" crc="%08[1]x"/></rom></misterromdescription>`, crc32.ChecksumIEEE(rom))
+	if err := os.WriteFile(filepath.Join(root, "Game.mra"), []byte(mra), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeArcadeZip(t, filepath.Join(root, "game.zip"), zipMember{"a", rom})
+	writeArcadeZip(t, filepath.Join(root, "devices", "qsound.zip"), zipMember{"a", rom})
+	files, err := GameFiles(Root{Path: root}, Game{System: protocol.ArcadePlatform, RelativePath: "Game.mra"})
+	if err != nil || len(files) != 3 || files[1].Name != "game.zip" || files[2].Name != "devices/qsound.zip" {
+		t.Fatalf("files to copy: %v, %v", files, err)
+	}
+}
+
 // A sound chip's zip may be in a BIOS folder or anywhere in the library, and
 // one of another MAME version is passed over. When none has the ROM the zip is
 // named, although the game's own is there.

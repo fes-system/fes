@@ -930,7 +930,71 @@ func (z *arcadeZips) inLibrary(ctx context.Context, name string) iter.Seq[string
 	}
 }
 
-var mraCRCs = regexp.MustCompile(`(?i)\scrc\s*=\s*"([0-9a-f]{1,8})"`)
+// eachFile names the zips in the library that an MRA's parts are read from, as
+// read finds them: those beside the game, and any other that holds a ROM which
+// the zips named for it lack. It reads no ROM.
+func (z *arcadeZips) eachFile(decoder *xml.Decoder, add func(string)) error {
+	var romZIP string
+	for {
+		token, err := decoder.RawToken()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read MRA: %w", err)
+		}
+		element, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		var zipList string
+		var part arcadePart
+		for _, a := range element.Attr {
+			switch strings.ToLower(a.Name.Local) {
+			case "zip":
+				zipList = a.Value
+			case "name":
+				part.name = a.Value
+			case "crc":
+				part.crc = uint32(cNumber(a.Value, 16))
+			}
+		}
+		switch strings.ToLower(element.Name.Local) {
+		case "rom":
+			romZIP = zipList
+		case "part":
+			if zipList == "" {
+				zipList = romZIP
+			}
+		default:
+			continue
+		}
+		names := strings.Split(zipList, "|")
+		found := part.crc == 0
+		for _, name := range names {
+			if name = strings.TrimSpace(name); name == "" {
+				continue
+			}
+			file, info := z.locate(name)
+			if info == nil {
+				continue
+			}
+			add(file)
+			if reader, err := z.open(name); err == nil && !found {
+				member := arcadeMember(reader, part)
+				found = member != nil && member.CRC32 == part.crc
+			}
+		}
+		for _, name := range names {
+			if name = path.Base(strings.TrimSpace(name)); !found && z.elsewhereToo(name) {
+				if file, member := z.searchLibrary(context.Background(), name, part); member != nil {
+					add(file)
+					found = true
+				}
+			}
+		}
+	}
+}
 
 // find is the regular file at name, whose own name may differ in letter case:
 // MiSTer's exFAT card ignores case, a library's filesystem may not.
