@@ -94,7 +94,7 @@ func TestKitNoSessionDisplayKeyboardStops(t *testing.T) {
 			app.session = fixedVideoKitSession()
 			app.syncGPUParkLocked()
 			app.mu.Unlock()
-			if snap := app.Snapshot(); snap.Session.HardwareRoom {
+			if snap := app.Snapshot(); snap.Session.PlayMenu {
 				t.Fatalf("fixed-video package offered a playing room: %+v", snap.Session)
 			}
 			last := tc.keys[len(tc.keys)-1]

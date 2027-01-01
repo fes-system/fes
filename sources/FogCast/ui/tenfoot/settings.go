@@ -207,7 +207,7 @@ func (a *App) settingsBlockedLocked() bool {
 
 func (a *App) canOpenLiveCoreSettingsLocked() bool {
 	return a.settingsCoreOptionsAvailableLocked() && !a.gpuParked && !a.sessionDisplayBusy &&
-		!a.sessionDisplayUncertain && !a.mediaControlsDirect && !a.retryStopLock &&
+		!a.sessionDisplayUncertain && !a.retryStopLock &&
 		a.stopPhase != "stopping" && !a.developmentLoadingLocked()
 }
 

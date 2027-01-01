@@ -124,7 +124,7 @@ func (a *App) tickSetupHoldLocked(now time.Time) {
 			a.playHIDFailClosedLocked() || a.playPadSuppressed[padKey{uint8(player), remoteinput.ButtonSelect}] {
 			continue
 		}
-		a.openPlayingHardwareRoomLocked()
+		a.openPlayMenuLocked()
 	}
 }
 
@@ -221,7 +221,7 @@ func (a *App) sessionPadLocked(e remoteinput.Event, now time.Time) (bool, []remo
 					if a.roomDuringPlay {
 						a.resumeRoomSessionLocked()
 					} else {
-						a.openPlayingHardwareRoomLocked()
+						a.openPlayMenuLocked()
 					}
 				}
 				if !down {
