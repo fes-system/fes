@@ -32,13 +32,17 @@ const maxLocalCartridgeBytes = 8 << 20
 // game's file. When none does, the first says why. With anyCopy the player
 // chose the game and not a file: a core that can't start gameID may start
 // another copy of it, and a copy that can't be prepared gives way to the next
-// copy and then to the next core. When all fail, the first says why. model is
-// the one the game starts on, unless its file needs another.
+// copy and then to the next core. What is known to fail on a core (hidesOn)
+// is tried last. When all fail, the first says why. model is the one the game
+// starts on, unless its file needs another.
 func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gameID string, anyCopy bool, model protocol.KitHostModel) (catalog.CoreEntry, error) {
 	if len(packageIDs) == 0 {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
-	type start struct{ packageID, gameID string }
+	type start struct {
+		packageID, gameID string
+		fails             bool // it is known not to work
+	}
 	var starts []start
 	if (len(packageIDs) > 1 || anyCopy) && gameID != "" {
 		game, err := s.Game(ctx, gameID)
@@ -55,18 +59,32 @@ func (s *Service) KitHostEntryFrom(ctx context.Context, packageIDs []string, gam
 			if err != nil {
 				continue
 			}
+			hides, err := s.hidesOn(ctx, pkg.Descriptor.Core.ID)
+			if err != nil {
+				return catalog.CoreEntry{}, err
+			}
 			for _, file := range copies {
 				if takesFolderGame(pkg.Descriptor, file) {
-					starts = append(starts, start{id, file.ID})
+					starts = append(starts, start{id, file.ID, hides.why(file) != ""})
 				}
 			}
-			if len(starts) > 0 && !anyCopy {
-				break
+		}
+		// What is known to fail comes after all that may work.
+		slices.SortStableFunc(starts, func(a, b start) int {
+			switch {
+			case a.fails == b.fails:
+				return 0
+			case b.fails:
+				return -1
 			}
+			return 1
+		})
+		if len(starts) > 1 && !anyCopy {
+			starts = starts[:1]
 		}
 	}
 	if len(starts) == 0 {
-		starts = []start{{packageIDs[0], gameID}}
+		starts = []start{{packageID: packageIDs[0], gameID: gameID}}
 	}
 	var firstErr error
 	for _, try := range starts {
@@ -119,11 +137,7 @@ func (s *Service) gameCopies(ctx context.Context, game catalog.Game) []catalog.G
 // folderGameExtension is the type of a scanned game's file, in lower case and
 // without the dot: of the file inside for a ZIP.
 func folderGameExtension(game catalog.Game) string {
-	name := game.RelativePath
-	if game.Kind == catalog.SourceKindZIP {
-		name = strings.ReplaceAll(game.Fingerprint.ZIPMember, `\`, "/")
-	}
-	return strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
+	return strings.ToLower(strings.TrimPrefix(path.Ext(game.FileName()), "."))
 }
 
 func isWHDLoadGame(game catalog.Game) bool {

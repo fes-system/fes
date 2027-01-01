@@ -21,6 +21,10 @@ type WindowQuery struct {
 	// Around is a game ID. When the query lists that game, the slice is the
 	// Limit-sized page that holds it, in place of Offset and Letter.
 	Around string
+	// HiddenOn is a core ID: the slice leaves out the games that don't work on
+	// that core, and the page counts them. With ShowHidden they are listed.
+	HiddenOn   string
+	ShowHidden bool
 }
 
 // PageAround is the offset of the limit-sized page that holds row index.
@@ -33,6 +37,10 @@ type WindowPage struct {
 	Total         int
 	Offset        int
 	LetterOffsets map[string]int
+	// Hidden counts the files of the query that HiddenOn's core can't run,
+	// listed or not. HiddenWhy has the reason for each of those in Games.
+	Hidden    int
+	HiddenWhy map[string]string
 }
 
 // LetterBucket classifies title into "#", or "A".."Z".
@@ -69,6 +77,21 @@ func (s *Store) QueryWindow(ctx context.Context, wq WindowQuery) (WindowPage, er
 	}
 	if normalized.Restrict && len(normalized.RestrictIDs) == 0 {
 		return WindowPage{Games: []Game{}, LetterOffsets: map[string]int{}}, nil
+	}
+
+	hidden := 0
+	if h := normalized.Hidden; h != nil {
+		all := normalized
+		all.Hidden = nil
+		filters, args := gameFilterSQL(all, "g")
+		clause, hiddenArgs := hiddenGameSQL(*h, "g")
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM games AS g JOIN libraries AS l ON l.id = g.library_id`+filters+` AND `+clause,
+			append(args, hiddenArgs...)...).Scan(&hidden); err != nil {
+			return WindowPage{}, fmt.Errorf("count hidden games: %w", err)
+		}
+		if wq.ShowHidden {
+			normalized = all
+		}
 	}
 
 	// One pass ranks and orders the games, then the page alone is read in full.
@@ -127,7 +150,7 @@ func (s *Store) QueryWindow(ctx context.Context, wq WindowQuery) (WindowPage, er
 		offset = PageAround(around, normalized.Limit)
 	}
 	if total == 0 {
-		return WindowPage{Games: []Game{}, Total: 0, Offset: 0, LetterOffsets: letterOffsets}, nil
+		return WindowPage{Games: []Game{}, Total: 0, Offset: 0, LetterOffsets: letterOffsets, Hidden: hidden}, nil
 	}
 
 	page := index[min(offset, total):]
@@ -149,5 +172,6 @@ func (s *Store) QueryWindow(ctx context.Context, wq WindowQuery) (WindowPage, er
 		Total:         total,
 		Offset:        offset,
 		LetterOffsets: letterOffsets,
+		Hidden:        hidden,
 	}, nil
 }

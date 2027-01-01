@@ -166,6 +166,9 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 		Offset: offset,
 		Letter: strings.TrimSpace(values.Get("letter")),
 		Around: strings.TrimSpace(values.Get("around")),
+
+		HiddenOn:   strings.TrimSpace(values.Get("hidden_on")),
+		ShowHidden: queryFlag(values.Get("show_hidden")),
 	}
 	var page catalog.WindowPage
 	if windower, ok := service.(libraryWindowService); ok {
@@ -182,8 +185,15 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "catalog is unavailable")
 		return
 	}
+	for i := range enriched {
+		enriched[i].HiddenWhy = page.HiddenWhy[enriched[i].ID]
+	}
 	if page.LetterOffsets == nil {
 		page.LetterOffsets = map[string]int{}
+	}
+	var hidden *int
+	if wq.HiddenOn != "" {
+		hidden = &page.Hidden
 	}
 	writeJSON(w, http.StatusOK, gameWindowResult{
 		Games:         enriched,
@@ -191,6 +201,7 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
 		ArcadeSets:    arcadeSets(query),
+		Hidden:        hidden,
 	})
 }
 

@@ -63,7 +63,7 @@ func TestGamesByGameWindowAndReleases(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(cfgTOML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := fogcast.Open(ctx, fogcast.Paths{Config: cfgPath, Index: indexPath, Staging: filepath.Join(dir, "staging")}, nil)
+	svc, err := fogcast.Open(ctx, fogcast.Paths{Config: cfgPath, Index: indexPath, Staging: filepath.Join(dir, "staging"), UserLibrary: filepath.Join(dir, "user.sqlite3")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +88,35 @@ func TestGamesByGameWindowAndReleases(t *testing.T) {
 	}
 	if len(releases) != 2 || releases[0].System != "gg" || releases[1].System != "megadrive" || releases[1].Region != "usa" || releases[1].VariantCount != 2 {
 		t.Fatalf("releases = %+v", releases)
+	}
+
+	// A game hidden on one core leaves that core's list and no other.
+	hidden := page.Games[0].ID
+	if err := client.SetHidden(ctx, hidden, "fes.megadrive", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		core          string
+		show          bool
+		total, hidden int
+	}{{"fes.megadrive", false, 3, 1}, {"fes.megadrive", true, 4, 1}, {"fes.gg", false, 4, 0}} {
+		got, err := client.ListGamesWindow(ctx, hostclient.GameWindowQuery{
+			Query: hostclient.GameListQuery{Availability: "all", Limit: 24}, HiddenOn: c.core, ShowHidden: c.show,
+		})
+		if err != nil || got.Total != c.total || got.Hidden == nil || *got.Hidden != c.hidden {
+			t.Fatalf("%+v: window = %+v, %v", c, got, err)
+		}
+		for _, game := range got.Games {
+			if (game.HiddenWhy != "") != (c.show && game.ID == hidden) {
+				t.Fatalf("%+v: %s hidden because %q", c, game.ID, game.HiddenWhy)
+			}
+		}
+	}
+	if page.Hidden != nil {
+		t.Fatalf("a window for no core says %d are hidden", *page.Hidden)
+	}
+	if err := client.SetHidden(ctx, "nes-gone-000000000000", "fes.megadrive", true); err == nil {
+		t.Fatal("a game that isn't in the library was hidden")
 	}
 
 	for _, raw := range []string{"/api/v1/library/releases", "/api/v1/library/releases?game_key=a&game_key=b", "/api/v1/library/releases?game_key=a&x=1"} {
