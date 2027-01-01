@@ -83,7 +83,9 @@ STATUS=$KS/de25-$SERIAL-STATUS.md
 LOCK1=$KS/de25-$SERIAL-STATUS.lock; LOCK2=$KS/de25-$SERIAL-STATUS.md.lock
 TARGET=de25
 export KIT KIT_ID SERIAL TARGET_ID ADDR MAC
-ROOT=/home/deano/codex-jobs/de25-kit-parity-p3-20261116
+# The clone that exact-head sources are checked out from. It lives with the other
+# lasting test assets, never in a dated work folder that a cleanup may remove.
+ROOT=/home/deano/hil-assets/de25-source
 SOURCE_BASE=$ROOT/wt
 D25_SW_BASE=/home/deano/hil-assets/de25-kit-software-base/native-probe-rootfs.img
 mkdir -p "$D/logs" "$D/out"
@@ -147,6 +149,7 @@ trap cleanup EXIT
 TMPDIR_PATH=$(mktemp -d /tmp/lXXXXXX)
 export TMPDIR="$TMPDIR_PATH"
 # Prepare the managed software from this exact revision before taking the kit.
+bash "$POLICY_DIR/de25-source-clone.sh" "$SOURCE_BASE" >"$D/logs/source-clone.log" 2>&1 || true
 FES_SOURCE=$ROOT/wt
 if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ]; then
   FES_SOURCE=$D/fes-source
