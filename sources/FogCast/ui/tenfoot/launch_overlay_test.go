@@ -26,6 +26,18 @@ func TestLaunchOverlayCopyUsesRealPhasesWithoutPercent(t *testing.T) {
 		t.Fatalf("invented progress %q", got.Phase)
 	}
 
+	// The menu's last frame before the core takes the screen has no clock on
+	// it: it would stand still.
+	timed := base
+	timed.Launch.StartedAt = time.Now()
+	if got := launchOverlayCopy(timed).Elapsed; !strings.Contains(got, ":") {
+		t.Fatalf("running box has no clock: %q", got)
+	}
+	timed.HostPresentsPaused = true
+	if got := launchOverlayCopy(timed).Elapsed; got != "Loading" {
+		t.Fatalf("last frame's clock %q", got)
+	}
+
 	base.Session.Progress = "transferring cartridge"
 	if phase := launchOverlayCopy(base).Phase; phase != "transferring cartridge" {
 		t.Fatalf("session progress %q", phase)

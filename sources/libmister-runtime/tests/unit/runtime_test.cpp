@@ -3329,6 +3329,56 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(hardware.cpu_hdmi_presenter_suppressed);
 	assert(runtime.Stop().ok());
 
+	// A core that gets its game after its load shows the menu's last frame
+	// until the game is in, and only for the first game.
+	rig.closed = false;
+	hardware.core_info.descriptor.interfaces.push_back({"fes.media.blob-stream", 1, 0, false});
+	const auto had_capabilities = hardware.supported;
+	hardware.supported.media_stream = {{"fes.media.blob-stream", 1, 0}, 1, 32768};
+	unsigned menu_reads = 0;
+	hardware.capture_menu_frame = [&](mister::CapturedFrame* frame) -> mister::Error {
+		++menu_reads;
+		frame->width = 1280;
+		frame->height = 720;
+		frame->stride = 1280 * 3;
+		frame->sequence = 7;
+		frame->rgb24.assign(1280u * 720u * 3u, '\x22');
+		frame->rgb24[0] = '\x11';
+		frame->rgb24[2] = '\x33';
+		return {};
+	};
+	const auto shows = [&](std::uint32_t pixel) {
+		for (int i = 0; i < 400; ++i) {
+			std::uint8_t back = 0;
+			if (hardware.MenuBackSlot(&back).ok() &&
+				__atomic_load_n(&rig.scan[(back ^ 1u) * kScanSlotWords], __ATOMIC_ACQUIRE) == pixel)
+				return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return false;
+	};
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	assert(menu_reads == 1);
+	unsigned seen = 0;
+	hardware.on_media_stream = [&] {
+		if (shows(0xFF112233u)) ++seen;
+		assert(!runtime.status().menu_display.available);
+	};
+	const auto loading = runtime.status().generation;
+	assert(runtime.LoadComputerMediaStream("/media", pkg, loading, 3).ok());
+	assert(seen == 1);
+	assert(shows(0xFF000000u));
+	hardware.on_media_stream = [&] { assert(!shows(0xFF112233u)); };
+	assert(runtime.LoadComputerMediaStream("/media", pkg, loading, 3).ok());
+	// A menu frame that can't be read costs the picture, never the launch.
+	hardware.capture_menu_frame = nullptr;
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	assert(runtime.LoadComputerMediaStream("/media", pkg, runtime.status().generation, 3).ok());
+	hardware.on_media_stream = nullptr;
+	hardware.supported = had_capabilities;
+	hardware.core_info.descriptor.interfaces.pop_back();
+	assert(runtime.Stop().ok());
+
 	// The admitted loader, not a core name alone, selects the two DS panels.
 	hardware.core_info.declared_core = hardware.core_info.descriptor.core.id = "fes.nds";
 	mister::NdsLaunchFiles card{"/games/homebrew.nds", 512, "", "", "", "/data", "homebrew"};

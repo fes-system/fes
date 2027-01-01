@@ -63,6 +63,11 @@ func launchOverlayCopy(snap Snapshot) LaunchOverlayCopy {
 		Phase:   honestLaunchPhase(snap),
 		Elapsed: formatLaunchElapsed(snap.Launch.StartedAt),
 	}
+	if snap.HostPresentsPaused && !failed {
+		// The menu's last frame stays up through the launch, over the core too
+		// while it is sent its game, so a time on it would stand still.
+		copy.Elapsed = "Loading"
+	}
 	if failed {
 		copy.Heading = "Launch failed"
 		copy.Reason = launchOverlayReason(snap)
