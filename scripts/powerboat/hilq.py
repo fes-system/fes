@@ -194,7 +194,7 @@ def baseline_id(baseline):
 PC386 = re.compile(r"pc386|i386", re.I)
 PC386_PRODUCER = "cores/fes-pc386/tools/build_pc386_product.py"
 DOCS_ONLY = re.compile(r"(^docs/|\.md$)")
-MISTEROSS_TOOLING = re.compile(r"(^|/)misteross/scripts/")
+MISTEROSS_TOOLING = re.compile(r"(^|/)misteross/(?:scripts/|(?:.*/)?sim/)")
 EXEMPT_PATH = re.compile(r"(?:^docs/|\.md$|^tools?/|^scripts/|^\.github/|nextpnr|yosys|mistral)|" + MISTEROSS_TOOLING.pattern)
 CORE_PATH = re.compile(r"((^|/)misteross(?:/|$)|(^|/)(cores?|rtl|fpga)/|\.(?:qsf|svh?|vhdl?|vh?)$)")
 ABI_TITLE = re.compile(r"(?:\b(?:bump|add|extend|introduce|new|support)\b.*\b(?:ABI|capabilit(?:y|ies))\b|\b(?:ABI|capabilit(?:y|ies))\b.*\b(?:bump|add|extend|introduce|new)\b)", re.I)
