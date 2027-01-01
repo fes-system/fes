@@ -37,6 +37,18 @@ func readDirectFrame(b Backend, mapping *Mapping, slot int, frame *capturedFrame
 	return true
 }
 
+// copyPicture copies a 1280x720 picture from uncached memory to a buffer that
+// the next call reuses. The workers need about 6 ms; CPU 0 would need more than
+// 100, and nothing else in FesOS would run meanwhile.
+func (s *Scaler) copyPicture(src uintptr, strideWords uint64) ([]uint32, error) {
+	if s.picture == nil {
+		s.picture = make([]uint32, OutWidth*OutHeight)
+		smp.RegisterCpuHdmiHostBuffer(unsafe.Pointer(&s.picture[0]), uintptr(len(s.picture))*4)
+	}
+	err := s.CopyDirectFrame(src, strideWords, uintptr(unsafe.Pointer(&s.picture[0])), nil)
+	return s.picture, err
+}
+
 // CopyDirectFrame copies the picture to a 1280x720 scanout slot, with the
 // overlay over it. The workers do it, because CPU 0 runs all of FesOS.
 func (s *Scaler) CopyDirectFrame(src uintptr, strideWords uint64, dst uintptr, overlay *OverlayView) error {
