@@ -297,9 +297,6 @@ func (a *App) openBIOSFolderLocked(path string) {
 				return err
 			}
 			rows = firmwarePickerRows(path, entries, nil)
-			if path == "/" {
-				rows[0].Path = ""
-			}
 			return nil
 		}
 		var err error
