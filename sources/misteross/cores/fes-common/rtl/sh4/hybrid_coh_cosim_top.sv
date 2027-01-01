@@ -105,20 +105,27 @@ module hybrid_coh_cosim_top (
     output logic [31:0]  ext_mem_wdata,
     input  logic [31:0]  ext_mem_rdata,
 
-    // Holly PVR/TA observation and VRAM port.
+    // Holly PVR/TA observation and 128-bit HPS-window VRAM master.
     output logic         pvr_valid,
     output logic         pvr_last,
     input  logic         pvr_ready,
     output logic [28:0]  pvr_address,
     output logic [31:0]  pvr_data,
     output logic         pvr_accept,
-    output logic         pvr_mem_valid,
-    output logic         pvr_mem_write,
-    output logic [28:0]  pvr_mem_address,
-    output logic [3:0]   pvr_mem_mask,
-    output logic [31:0]  pvr_mem_wdata,
-    input  logic         pvr_mem_ready,
-    input  logic [31:0]  pvr_mem_rdata,
+    output logic [31:0]  win_address,
+    output logic         win_read,
+    output logic         win_write,
+    output logic [6:0]   win_burstcount,
+    output logic [15:0]  win_byteenable,
+    output logic [127:0] win_writedata,
+    input  logic         win_waitrequest,
+    input  logic [127:0] win_readdata,
+    input  logic         win_readdatavalid,
+    output logic [31:0]  vram_rd_count,
+    output logic [31:0]  vram_wr_count,
+    output logic [31:0]  vram_row_count,
+    output logic [31:0]  vram_cache_hits,
+    output logic         holly_frame_done,
     input  logic         pvr_reference_tick,
     output logic [2:0]   pvr_soft_reset,
     output logic [19:0]  holly_primitive_count,
@@ -126,6 +133,23 @@ module hybrid_coh_cosim_top (
     output logic         irq_ack,
     output logic [12:0]  trace_ta
 );
+    // Holly <-> fes_holly_vram_window wires.
+    logic         pvr_mem_valid;
+    logic         pvr_mem_write;
+    logic         framebuffer_write;
+    logic         framebuffer_read;
+    logic [1:0]   framebuffer_read_beat;
+    logic [127:0] framebuffer_row_beat;
+    logic [4:0]   framebuffer_last_lane;
+    logic [28:0]  pvr_mem_address;
+    logic [3:0]   pvr_mem_mask;
+    logic [31:0]  pvr_mem_wdata;
+    logic         pvr_mem_ready;
+    logic [31:0]  pvr_mem_rdata;
+    logic [255:0] texture_line;
+    logic         pvr_row_inflight;
+    logic         pvr_row_retire;
+    logic         vram_drained;
     // Conduit between fes_sh4_sq_dma and fes_de25_coherent_arena.
     logic        coh_req_valid;
     logic        coh_req_write;
@@ -270,7 +294,46 @@ module hybrid_coh_cosim_top (
         .coh_buf_wdata    (coh_buf_wdata)
     );
 
-    wire unused_ok = &{1'b0, coh_aw_handshake_pulse};
+    wire unused_ok = &{1'b0, coh_aw_handshake_pulse, vram_drained};
+
+    fes_holly_vram_window #(
+        .VRAM_OFFSET(32'h0000_0000)
+    ) u_vram_win (
+        .clk                   (clk),
+        .reset                 (reset),
+        .grant_valid           (1'b1),
+        .grant_base            (32'h8000_0000),
+        .core_hold             (core_hold),
+        .drained               (vram_drained),
+        .pvr_mem_valid         (pvr_mem_valid),
+        .pvr_mem_write         (pvr_mem_write),
+        .framebuffer_write     (framebuffer_write),
+        .pvr_mem_address       (pvr_mem_address),
+        .pvr_mem_mask          (pvr_mem_mask),
+        .pvr_mem_wdata         (pvr_mem_wdata),
+        .pvr_mem_ready         (pvr_mem_ready),
+        .pvr_mem_rdata         (pvr_mem_rdata),
+        .texture_line          (texture_line),
+        .framebuffer_read      (framebuffer_read),
+        .framebuffer_read_beat (framebuffer_read_beat),
+        .framebuffer_row_beat  (framebuffer_row_beat),
+        .framebuffer_last_lane (framebuffer_last_lane),
+        .pvr_row_inflight      (pvr_row_inflight),
+        .pvr_row_retire        (pvr_row_retire),
+        .win_address           (win_address),
+        .win_read              (win_read),
+        .win_write             (win_write),
+        .win_burstcount        (win_burstcount),
+        .win_byteenable        (win_byteenable),
+        .win_writedata         (win_writedata),
+        .win_waitrequest       (win_waitrequest),
+        .win_readdata          (win_readdata),
+        .win_readdatavalid     (win_readdatavalid),
+        .rd_count              (vram_rd_count),
+        .wr_count              (vram_wr_count),
+        .row_count             (vram_row_count),
+        .cache_hits            (vram_cache_hits)
+    );
 
     /* verilator lint_off PINCONNECTEMPTY */
     fes_sh4_bram_system #(
@@ -345,7 +408,7 @@ module hybrid_coh_cosim_top (
         .pvr_accept                (pvr_accept),
         .holly_frame_valid         (),
         .holly_frame_accept        (),
-        .holly_frame_done          (),
+        .holly_frame_done          (holly_frame_done),
         .holly_scene_fault         (holly_scene_fault),
         .holly_frame_ready         (1'b1),
         .holly_frame_x             (),
@@ -371,11 +434,11 @@ module hybrid_coh_cosim_top (
         .pvr_bin_pending           (1'b0),
         .pvr_bin_done              (1'b0),
         .pvr_bin_unretired         (1'b0),
-        .pvr_row_inflight          (1'b0),
-        .pvr_row_retire            (1'b0),
+        .pvr_row_inflight          (pvr_row_inflight),
+        .pvr_row_retire            (pvr_row_retire),
         .pvr_mem_ready             (pvr_mem_ready),
         .pvr_mem_rdata             (pvr_mem_rdata),
-        .texture_line              (256'd0),
+        .texture_line              (texture_line),
         .pvr_region_offer          (1'b0),
         .pvr_texture_offer         (1'b0),
         .pvr_region_line_tag       (19'd0),
@@ -482,11 +545,11 @@ module hybrid_coh_cosim_top (
         .retired_pc                (),
         .fault                     (),
         .fault_pc                  (),
-        .framebuffer_write         (),
-        .framebuffer_read          (1'b0),
-        .framebuffer_read_beat     (2'd0),
-        .framebuffer_row_beat      (),
-        .framebuffer_last_lane     (),
+        .framebuffer_write         (framebuffer_write),
+        .framebuffer_read          (framebuffer_read),
+        .framebuffer_read_beat     (framebuffer_read_beat),
+        .framebuffer_row_beat      (framebuffer_row_beat),
+        .framebuffer_last_lane     (framebuffer_last_lane),
         .trace_render              (),
         .trace_ta                  (trace_ta),
         .trace_fb_register         (),

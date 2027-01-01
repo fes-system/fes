@@ -35,7 +35,7 @@ BIOS_CITY := ../../../../sim/dreamcast-replay.vlt $(filter-out ../holly/fes_holl
 	-DFES_DE25_HOLLY_STREAM_RECIPROCAL=1 -DFES_DE25_HOLLY_GOURAUD_RECIPROCAL=1 \
 	../holly/sim/fp32_atoms.sv "$(abspath ../holly/sim/fp32_atoms.cpp)"
 
-.PHONY: test fit fit-holly fit-holly-hybrid hybrid-holly-cosim bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test g1-test
+.PHONY: test fit fit-holly fit-holly-hybrid hybrid-holly-cosim hybrid-coh-cosim vram-window-tb bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test g1-test
 bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
@@ -183,6 +183,16 @@ hybrid-holly-cosim:
 
 DE25_SHARED := ../../../../boards/de25nano/shared-rtl
 
+vram-window-tb:
+	rm -rf "$(BUILD)/vram-window-tb" && mkdir -p "$(BUILD)/vram-window-tb"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall \
+		--top-module fes_holly_vram_window \
+		-CFLAGS "-std=c++20 -O2" \
+		--Mdir "$(BUILD)/vram-window-tb" \
+		fes_holly_vram_window.sv \
+		"$(abspath fes_holly_vram_window_tb.cpp)"
+	"$(BUILD)/vram-window-tb/Vfes_holly_vram_window"
+
 hybrid-coh-cosim:
 	rm -rf "$(BUILD)/hybrid-coh-cosim" && mkdir -p "$(BUILD)/hybrid-coh-cosim"
 	$(PYTHON) -B stage_hybrid.py "$(BUILD)/hybrid-coh-cosim"
@@ -208,6 +218,7 @@ hybrid-coh-cosim:
 		"$(abspath $(DE25_SHARED)/fes_de25_coherent_arena_control.v)" \
 		"$(abspath $(DE25_SHARED)/fes_de25_coherent_arena.v)" \
 		fes_sh4_sq_dma.sv \
+		fes_holly_vram_window.sv \
 		hybrid_coh_cosim_top.sv \
 		$(HYBRID_COSIM_RTL) \
 		"$(BUILD)/hybrid-coh-cosim/fes_sh7091.sv" "$(BUILD)/hybrid-coh-cosim/$(TOP).sv" \
