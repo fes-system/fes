@@ -145,7 +145,7 @@ installed local-core inventory from the injected backend's
 `GET /api/v1/kit/local-cores` route instead of connecting Linux's local Unix
 input socket. Calling `App.SetNativeSessionDisplay(true, pictureFn)` enables
 kit session-display transitions (`POST /api/v1/session/display` for TV Surround
-and focused in-core Hardware Room / Settings overlays) without a Linux
+and the focused play menu and its screens) without a Linux
 `*gfx.MenuDisplay`: on DE25 FesOS, `ProgramBackend` delegates
 `POST /api/v1/session/display` to `ProgramService.SetSessionDisplay`, which
 either drives the FPGA `SessionDisplay` + `OpenSessionScanout` plane directly
@@ -164,14 +164,21 @@ family artwork applies when there is no model-specific case. Changing
 a preference for the next launch leaves the current case alone. Artwork
 does not enable input, media controls or Programming mode.
 
-On DE25 Linux and FesOS, hold the button mapped to Select alone for one
-second to open the running controls or live disk picker. The Amiga surround
+The play menu (`play_menu.go`) is the one short list over a running machine,
+the same on every core. Guide (PS, Home) and F12 open it and close it again
+from any of its screens; a pad without a Guide button holds the button mapped
+to Select alone for one second. Its rows are Back to game, Change disk, tape,
+CD or cartridge, Put in the next disk of the set, Keyboard, Core settings and
+Stop game, and a row is listed only when it works on the running machine. The
+cursor starts on the media row when there is one. Back leaves a row's own
+screen for the menu and the menu for the game; a completed media change also
+returns to the game. The Amiga surround
 shows the first player's mapped fire buttons. On an Amiga session with a
 mouse interface, player one's mapped left and right shoulders hold the left
 and right mouse buttons. Tenfoot combines those holds with physical mouse
 buttons so releasing either device preserves the other's held buttons.
-In the focused guest keyboard,
-Tab returns to media or setup and Esc resumes play. X is a guest key during
+In the focused guest keyboard, Tab goes to the media picker when the machine
+has one and Esc goes back to the picker or menu. X is a guest key during
 play. Ctrl+Alt+F12 toggles the dock while playing when a programming picture
 is available. Plain F12 opens the menu. Linux evdev, SDL and FesOS route the
 chord, with the normal F12 action when the compositor lacks the dock.
@@ -269,7 +276,15 @@ window, one minute on Linux kits and 30 seconds on DE25-Nano (SSP on DE25-Nano; 
 themselves when their button is pressed). The window stays open after a device
 has paired, so a keyboard and a mouse can pair in one go. Settings names each
 device on its status line as it pairs (`fes-bluetooth` reports it as
-`paired_address`), or says at the end that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
+`paired_address`), or says at the end that none paired. On DE25-Nano, active
+6-digit SSP passkey notifications propagate through `usbhub` and `nativefabric`
+into `BluetoothStatus.PairingPasskey`, so Settings › Bluetooth displays
+`Type <passkey> + Enter` in the section summary and `Pair a device` row and
+`Type <passkey> and press Enter on the keyboard` on the status line (taking
+precedence over an earlier paired-device message while the window stays open,
+and restoring the pairing prompt if cleared before a device pairs). DE25 Linux
+`fes-bluetooth` still registers `NoInputNoOutput` and rejects `DisplayPasskey`,
+so Linux passkey-display parity is tracked in `#2044`. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
 without restarting discovery or clearing forgotten devices, and stays open for the
@@ -935,7 +950,10 @@ DIP switches last (index 254). When none of the zips an MRA names is in the
 library, the launch answers with their file names for the player to add
 (`fogcast/arcade_zip_missing.go`); only plain names show. The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
-runtime sends to the core while holding it in reset. When the selected package
+runtime sends to the core while holding it in reset. For the JT cores
+`catalog/arcade_buttons.go` first turns the defaults into FES's places: fighting
+games with three punches and three kicks get left, top, L over bottom, right, R,
+and a layout the MRA chose for a Super Nintendo pad keeps its places. When the selected package
 declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
 the MRA's `rotation` tag, which the runtime uses in place of the core's own
 rotation. For any other core that word is zero. DIP switches keep the MRA's
@@ -2111,7 +2129,7 @@ remain unchanged; the host never replays an issued media mutation.
 The host session projection keeps those active
 interfaces and media units, so the tape picker and `change-tape` form a
 binding for either generation. On a menu-display kit, both that tape unit
-and a legacy blob session open the media selector only
+and a legacy blob session offer the media selector only
 when the running package reports `fes.video.session-display` 1.0 with
 `fes.memory.hps-ddr` 1.0, or a `fes.computer` session reports that display
 interface with both `fes.fabric.de25-scanout` 1.3 and
@@ -2120,9 +2138,9 @@ cannot open the selector, the hardware projection offers another installed
 package of the same core on the same target that declares the rear ZX81 socket, the session
 display, HPS DDR and a ZX81 tape unit, and takes the same `machine-rom`
 firmware (id, role and size); no core id is named.
-Home posts `visible: true`, the runtime makes menu
+Opening the play menu posts `visible: true`, the runtime makes menu
 presentation available, and `BindSession` authorizes the launcher frames.
-On a kit, Home, or Select/View held for a second, opens **Change media** directly over the running
+The menu's **Change disk** or **Change tape** row opens **Change media** over the running
 machine, with transparent pixels outside the opaque picker. The launch room
 is not drawn behind it. The picker offers insert and eject for the observed
 unit-0 format: ZX81 `.p`, Spectrum `.tap`, Apple II `.dsk`/`.do`, C64 `.d64`
@@ -2148,7 +2166,8 @@ after a lost response. Starter import uses the ordinary bounded HTTP client:
 it copies at most 16 KiB of embedded host bytes into the host media store,
 without fetching the attribution URL or contacting the FPGA. Only the later
 insert needs the physical-operation budget.
-Successful insert/eject and Back at the picker roots return directly to play.
+Successful insert/eject returns directly to play; Back at the picker roots
+returns to the play menu.
 A failed display return retains the binding and Back retries that return.
 Back posts `visible: false`, which quiesces the plane and restores the
 machine's HDMI pixels. Library play is
@@ -2164,9 +2183,8 @@ catalog transaction as the title. Format-4 titles still need their separately
 selected BIOS; cartridge ROMs are not live media units.
 
 On a `fes.application` machine whose cartridge is linked into its bitstream,
-Guide opens **Change media** directly on the kit display plane as a cartridge
-picker. Back at the picker roots returns to play in one step. Home and F12 open
-the running machine's room, as for every other core. The cartridge is the
+the play menu's **Change cartridge** row opens **Change media** as a cartridge
+picker. The cartridge is the
 single format-3 `rom_link` whose role is `cartridge`, or the second format-4
 `rom_links` source whose role is `cartridge` after the linked BIOS. A swap
 replaces only that cartridge source. On a machine with keypad ports Select
@@ -2352,7 +2370,7 @@ is isolated by core ID, game ID, unit and immutable base digest.
 The target library insert route has the existing package/generation/target/unit
 headers plus `X-FogCast-Media-Game` and `X-FogCast-Media-Base`; it requires one
 exact admitted raw-ST octet stream, with non-720 KiB geometry requiring the
-active extension and a matching immutable-source BPB. `POST /v1/library/media/save` has the unit
+active extension. `POST /v1/library/media/save` has the unit
 binding and an empty body. Both retain the existing kit lease and update
 exclusion. The agent chooses the storage root; callers never send target paths.
 Live status exposes optional unit `persistence` with `mode:"persistent"`,
@@ -6735,27 +6753,25 @@ does not indicate save status or offer a media operation.
 Empty drives lose their surround icons and keep their picker illustrations.
 These cases do not enable a guest keyboard or Programming mode.
 
-The machine surround shows an F12 Menu key below the left badge while
-playing with controls available. On a capable native display the media
+The machine surround names the play menu's controls below the left badge while
+playing with the menu available: F12, and the Guide button of the pad in hand
+or Select with its one-second hold. On a capable native display the media
 picker shows the sequence X Keyboard → F Programming (X then Y on a pad).
 With Programming enabled the same shortcut returns to full screen.
-In the F12 media picker, Esc goes back through folders and slots to play.
+In the media picker, Esc goes back through folders and slots to the play menu.
 S stops the running machine and returns to Tenfoot.
 The X shortcut switches between media and the machine keyboard within
 one focused plane. The picker retains its unit and navigation state.
 `guest_keyboard.go` describes physical keys, USB usages, geometry and
 modifiers. A focused `fes.computer` HID keyboard can send taps through
-`SetGuestKeyTap` on DE25 FesOS multi-input. With that service, a machine
-without live media opens the keyboard directly. X leads to its setup room
-when available. Other kits show the layout as a reference in the picker.
+`SetGuestKeyTap` on DE25 FesOS multi-input, and the play menu then has a
+**Keyboard** row. Other kits show the layout as a reference in the picker.
 Taps join the play input queue and carry the bound package and generation.
 A focus handoff or Stop waits for release. No guest key stays pressed between
 taps. The C64 RESTORE switch has no HID mapping and is disabled.
 
-While the hardware room holds launcher focus on that plane, tenfoot sets
-`room.overlay`. The room
-then clears to a premultiplied dark scrim and switches to light text on dark
-surfaces, so the machine stays visible behind it. `gfx.Color` is straight
+While the play menu holds launcher focus on that plane, its windows are drawn
+on a clear frame, so the machine stays visible around them. `gfx.Color` is straight
 alpha, and `Software.Clear` and replacing fills store the premultiplied form
 that the plane blends. Home/Select and Back move
 focus on that shown plane without pausing or rebinding the presenter. Input
@@ -6781,26 +6797,25 @@ controller B and shell exit can return the captured plane; a late open does not
 reopen the room or implicitly close the plane. Display faults cannot invoke MENU
 reload or Stop.
 
-F12 opens **Change media** during an active session when the package offers
-removable media and the hardware controls are available. If the kit's
-session-display plane is required and launcher focus is not active, tenfoot
-focuses the plane first, then opens the selector after that transition succeeds.
-The core keeps running, and the evdev F12 route consumes the key instead of
-forwarding it as HID. On a host display, tenfoot opens the existing hardware
-room on the host window and uses the host live-media route without a kit
+F12 opens the play menu during an active session. If the kit's session-display
+plane is required and launcher focus is not active, tenfoot focuses the plane
+first, then opens the menu after that transition succeeds. The core keeps
+running, and the evdev F12 route consumes the key instead of forwarding it as
+HID. On a host display the menu opens in the host window without a kit
 session-display transition. When a kit-local core owns input, F12 requests
 local Stop instead. F12 on the idle menu does nothing.
 
 Shift+F12 during play puts in the next disk of the running title's set and
 leaves the machine on screen (`nextSessionDiskLocked`): the first live drive
 whose title has a set takes the disk after the one in it, after the last one
-the first again. It uses the media picker's own change (`putSetDisk`). With
+the first again. It uses the media picker's own change (`putSetDisk`).On
+the open menu the key does what the next-disk row does. With
 the surround shown, a notice over the machine picture names the disk for four
 seconds; with it off the change is silent. A title without a set opens the
 menu as F12 does. Neither key reaches the core. FesOS, which reads the keyboard
 itself, sends the same `CmdNextDisk`.
 
-For an active host session with no available playing room, F12
+For an active host session the menu cannot be shown over, F12
 stops the session and releases the kit lease. Ctrl+Home takes the same Stop
 route; plain Home is forwarded to the core. A pad's Guide button also requests
 this roomless Stop.
@@ -7115,9 +7130,8 @@ The original `fes.media.atari-st-floppy` and writable extension keep their
 `fes.media.atari-st-floppy-geometry` 1.0 to admit the twelve layouts formed by
 80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes. Length uniquely
 identifies geometry; other sizes and compressed MSA/STX streams are refused.
-Non-720 KiB immutable sources require little-endian boot BPB fields matching
-their sector size, total sector count, sectors per track and heads. Legacy
-720 KiB sources still permit arbitrary boot sectors. The target independently
+The boot sector may hold anything: games that load by themselves often have no
+BPB, or one that names another layout. The target independently
 stages and checks immutable sources before runtime insertion. Durable mutable
 snapshots retain their admitted length even if guest writes alter the BPB.
 

@@ -140,10 +140,12 @@ type remoteGamepadState struct {
 	buttons controllers.Button
 	leftX   int16
 	leftY   int16
+	rightX  int16
+	rightY  int16
 }
 
 func (g remoteGamepadState) neutral() bool {
-	return g.buttons == 0 && g.leftX == 0 && g.leftY == 0
+	return g.buttons == 0 && g.leftX == 0 && g.leftY == 0 && g.rightX == 0 && g.rightY == 0
 }
 
 var (
@@ -728,7 +730,7 @@ func (v *VirtualMultiSource) recomputeGamepadLocked(force bool) {
 	var nonNeutralCount uint8
 
 	recordNonNeutral := func(snap usbhub.GamepadPadState) {
-		if (snap.Buttons != 0 || snap.LeftX != 0 || snap.LeftY != 0 || snap.RawButtons != 0 || snap.RawAxes != ([6]int16{})) && int(nonNeutralCount) < len(nonNeutral) {
+		if (snap.Buttons != 0 || snap.LeftX != 0 || snap.LeftY != 0 || snap.RightX != 0 || snap.RightY != 0 || snap.RawButtons != 0 || snap.RawAxes != ([6]int16{})) && int(nonNeutralCount) < len(nonNeutral) {
 			nonNeutral[nonNeutralCount] = snap
 			nonNeutralCount++
 		}
@@ -787,6 +789,8 @@ func (v *VirtualMultiSource) recomputeGamepadLocked(force bool) {
 			Buttons: rp.buttons,
 			LeftX:   rp.leftX,
 			LeftY:   rp.leftY,
+			RightX:  rp.rightX,
+			RightY:  rp.rightY,
 		}
 		if int(padCount) < len(pads) {
 			pads[padCount] = snap

@@ -156,8 +156,8 @@ func drawSurroundLabels(dev gfx.Device, snap Snapshot, labels map[string]gpuText
 		drawLabel(dev, labels, used, "surround-system", left.Min.X, left.Min.Y+40, left.Dx(), 18, snap.Session.System)
 	}
 	right := image.Rect(picture.Max.X+surroundBezel+surroundPanelInset, picture.Min.Y, frame.Max.X-surroundPanelInset, picture.Max.Y)
-	if right.Dx() >= surroundPanelMin && snap.Session.HardwareRoom {
-		drawLabel(dev, labels, used, "surround-hint", right.Min.X, right.Max.Y-24, right.Dx(), 16, snap.padHint("Menu · "+hardwareRoomWord(snap.Session, snap.Affinity)))
+	if right.Dx() >= surroundPanelMin && snap.Session.PlayMenu {
+		drawLabel(dev, labels, used, "surround-hint", right.Min.X, right.Max.Y-24, right.Dx(), 16, snap.padHint("Menu · "+playMenuWord(snap.Session, snap.Affinity)))
 	}
 }
 

@@ -5890,8 +5890,6 @@ void TestGeometryDiskBaseAdmissionAndRestoredLength()
         AssertComputerABIVersions(fixture.runtime.status().capabilities);
         if (!extension) RecordLiveComputerStatus(fixture.runtime.status());
         auto bytes=ComputerDisk(409600);
-        const auto word=[&](unsigned at,unsigned value){bytes[at]=value;bytes[at+1]=value>>8;};
-        word(11,512);word(19,800);word(24,10);word(26,1);
         const auto path=media.File("disk.st",bytes);
         Sha256 hash;hash.Update(bytes.data(),bytes.size());
         mister::MediaDataBinding binding{"atari-st-demo",Sha256Hex(hash.Final()),0};
@@ -5901,12 +5899,13 @@ void TestGeometryDiskBaseAdmissionAndRestoredLength()
         assert(error.ok()==extension);
         if(!extension) {for(std::size_t i=before;i<endpoint.requests.size();++i) assert(endpoint.requests[i].opcode!=FesComputerOpcodeMediaBegin);continue;}
         assert(endpoint.unit(0).data.size()==409600);
-        // Invalid immutable boot BPB fails without replacing/saving the guest disk.
-        auto bad=bytes;bad[24]=9;const auto badpath=media.File("bad.st",bad);
+        // A size that is no layout fails without replacing/saving the guest disk.
+        const auto badpath=media.File("bad.st",ComputerDisk(409600+512));
         const auto stable=endpoint.requests.size();
-        assert(!fixture.runtime.InsertMedia(badpath,opened.package_id,generation,0,409600).ok());
+        assert(!fixture.runtime.InsertMedia(badpath,opened.package_id,generation,0,409600+512).ok());
         assert(endpoint.requests.size()==stable);
-        // Persist a changed BPB: physical geometry remains determined by byte length.
+        // The boot sector, as made and as the guest changes it, says nothing of
+        // the layout: that is the byte length's.
         endpoint.unit(0).data[24]=0;endpoint.dirty=true;
         assert(fixture.runtime.SaveMedia(opened.package_id,generation,0).ok());
         assert(fixture.runtime.InsertLibraryMedia(path,opened.package_id,generation,0,409600,storage.path,binding).ok());

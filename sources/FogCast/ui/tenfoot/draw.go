@@ -211,7 +211,7 @@ func drawTheme(snap Snapshot) theme.Theme {
 func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture) {
 	dev.BeginFrame()
 	used := map[string]struct{}{}
-	if snap.Session.MediaSelector && snap.Session.ControlsOpen {
+	if snap.Session.OverPlay && snap.Session.ControlsOpen {
 		dev.SetBlend(gfx.BlendNone)
 		dev.Clear(gfx.Color{})
 		drawMachineSurround(dev, snap)
@@ -221,9 +221,6 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 			dropUnusedLabels(labels, used)
 			dev.Present()
 			return
-		}
-		if !snap.TapePicker.Open {
-			drawLabel(dev, labels, used, "media-return", 48, 48, snap.Screen.Width-96, 20, snap.Status)
 		}
 	} else if snap.Room.Open {
 		drawRoom(dev, snap, textures, labels, used)
@@ -241,6 +238,7 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 		dev.Clear(background)
 		drawHeader(dev, snap, labels, used)
 	}
+	drawPlayMenu(dev, snap, labels, used)
 	drawFirmwarePicker(dev, snap, labels, used)
 	drawTapePicker(dev, snap, labels, used)
 	drawSettings(dev, snap, labels, used)

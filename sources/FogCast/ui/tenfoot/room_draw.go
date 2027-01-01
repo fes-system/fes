@@ -344,7 +344,7 @@ func drawFilePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		title = firmwarePickerTitle
 	}
 	l := retroLookFor(snap)
-	top := drawRetroWindow(dev, snap, labels, used, l, rectI{panel.X, panel.Y, panel.W, panel.H}, "fw-title", title, !snap.Session.MediaSelector)
+	top := drawRetroWindow(dev, snap, labels, used, l, rectI{panel.X, panel.Y, panel.W, panel.H}, "fw-title", title, !snap.Session.OverPlay)
 	path := strings.TrimSpace(snap.FirmwarePicker.Path)
 	if path != "" {
 		drawRetroLine(dev, labels, used, "fw-path", panel.X+8*l.s, top+4*l.s, panel.W-16*l.s, firmwareCardText*l.s, l.pal.bodyFace, l.dim, path)
@@ -375,7 +375,7 @@ func drawTapePicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 		title = tapePickerTitle
 	}
 	l := retroLookFor(snap)
-	top := drawRetroWindow(dev, snap, labels, used, l, rectI{panel.X, panel.Y, panel.W, panel.H}, "tape-title", title, !snap.Session.MediaSelector)
+	top := drawRetroWindow(dev, snap, labels, used, l, rectI{panel.X, panel.Y, panel.W, panel.H}, "tape-title", title, !snap.Session.OverPlay)
 	drawRetroLine(dev, labels, used, "tape-current", panel.X+8*l.s, top+4*l.s, panel.W-16*l.s, firmwareCardText*l.s, l.pal.bodyFace, l.ink, snap.TapePicker.Current)
 	drawRetroListRows(dev, labels, used, l, panel, "tape", len(rows), snap.TapePicker.Index, func(idx int) string { return tapePickerRowLabel(rows[idx]) })
 	status := strings.TrimSpace(snap.TapePicker.Status)

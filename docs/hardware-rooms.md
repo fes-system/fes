@@ -8,7 +8,7 @@ host-library systems beside kit-local installed packages.
 
 Home opens the [core screen](ux/references/core-screens/README.md)
 (`example.core`) for the ZX81, Spectrum, Atari ST and Commodore 64 families.
-The workbench below remains for a running machine's setup route. On the ZX81 core screen, **Expansions** opens the
+On the ZX81 core screen, **Expansions** opens the
 Sinclair workbench.
 
 `example.system` covers the ZX81 family, Commodore 64, the Spectrum 48K/128K/+3
@@ -59,8 +59,7 @@ features from a system name; a package without a supported socket says so.
 **Start machine**, **Stop machine** and **Return to play** use the existing
 session lifecycle. A live media button is enabled only for the running entry
 when its active package supports the operation. Kit HDMI additionally needs
-the session-display plane. The kit opens its live picker directly; a host
-window opens the active system's workbench. Session, target, package and
+the session-display plane. Session, target, package and
 generation guards preserve the running machine during media changes. Failed
 hardware reads disable live controls until a successful refresh. Returning
 from setup refreshes entries and saved selections while retaining navigation.
@@ -120,7 +119,7 @@ recommended). Their sources, licences, provenance and checksums are retained in
 **Start machine** takes the ordinary library launch path, including firmware,
 selected media, target readiness, kit ownership and launch failures. On the kit's
 single HDMI output, a running ZX81 package that advertises
-`fes.video.session-display` and `fes.memory.hps-ddr` can show the workbench and
+`fes.video.session-display` and `fes.memory.hps-ddr` can show the play menu and
 cassette picker in its own shell. The launcher occupies the full screen while
 CPU execution, RAM, audio and the fitted expansion continue. A completed frame
 switches to the controls; closing them drains scanout and returns machine pixels.
@@ -133,18 +132,11 @@ socket and live media. The host compares the saved package before changing it,
 then applies its ordinary media, firmware and persistence checks before launch.
 Entries with an exact-package expansion keep their selected package.
 
-On the capable kit display and on a separate host display, the live room is available. During play,
-the **Hardware room** button, keyboard **Home**, or controller **Select/View**
-opens the room without stopping the machine. On a kit the machine has Select
-too, so hold it alone for a second to open the room; on a host display one
-press does it. The letter H remains a computer key. Arrows/d-pad navigate; Enter/A confirms; Escape/B
-returns. On kit HDMI the room is a dark translucent overlay, so the machine
-stays visible, dimmed, behind it. **Return to play** or Back first closes the
-display plane, or with the TV surround keeps it shown with machine focus,
-before restoring machine input. Held keys are neutralized when the controls open and require a
-release and fresh press after return. Select+Start held for one second retains
-the ordinary Stop action. An unconfirmed close keeps input focused on the UI
-and offers retry; it never silently stops or restarts BASIC.
+During play the workbench stays closed: Guide and F12 open the play menu, the
+same short list as on every core, and its **Change tape** row opens the `.p`
+picker. Select+Start held for one second retains the ordinary Stop action. An
+unconfirmed close keeps input focused on the UI and offers retry; it never
+silently stops or restarts BASIC.
 
 The room shows **Next start** separately from **Running**. The latter uses
 the session's target-reported package/composition receipt. Editing a running
@@ -154,14 +146,14 @@ failure behavior; a failed save does not authorize the next launch. Stopping
 clears ZX81's running memory. The consequence is always visible beside the
 machine; saving a setup does not save RAM.
 
-**Choose / eject tape** opens the existing `.p` picker while the active
+**Change tape** is offered while the active
 session advertises the supported live-media binding. Import/replace/eject
 reuse the session, target, package and generation guards. The live picker offers
 the same attributed starters and bounded `.p` imports without changing **Next start**. A successful swap
 keeps the session and running machine. Enter `LOAD ""` on the ZX81 after
 arming a tape; there is no cassette transport, playhead or automatic LOAD.
 Busy, unavailable and failed operations retain their existing status and
-retry handling. Returning from the picker keeps the room and focus.
+retry handling.
 
 In any browsed folder, including an empty one, **Eject media** and **Type a
 path** remain available. The list keeps directories and only shows files that

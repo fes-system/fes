@@ -462,6 +462,41 @@ void TestWorkerLifecycleSkippingAndTelemetry()
 	assert(rig.closed.load());
 }
 
+// A Mega-CD disc with the 32X boot ROMs holds the core in reset while it is
+// sent. The capture then clears its trailers and counts from 1 again.
+void TestWorkerFollowsACaptureRestart()
+{
+	for (const auto mode : {CpuHdmiDeliveryMode::frame, CpuHdmiDeliveryMode::stripe}) {
+		FakeCaptureRig rig;
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = mode;
+		req.scale = CpuHdmiScaleMode::nearest;
+		req.realtime = false;
+		req.poll_us = 50;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+		auto shown = [&](std::uint32_t sequence) {
+			for (int i = 0; i < 1000 && worker.Status().last_source_sequence != sequence; ++i)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			return worker.Status().last_source_sequence == sequence;
+		};
+		for (std::uint32_t seq = 4194; seq <= 4196; ++seq) {
+			rig.PublishCapture(seq % 3, seq, 320, 224, 0x00102030u);
+			assert(shown(seq));
+		}
+		for (unsigned slot = 0; slot < 3; ++slot) rig.MutateTrailerSequence(slot, 0);
+		for (std::uint32_t seq = 1; seq <= 4; ++seq) {
+			rig.PublishCapture((seq - 1) % 3, seq, 320, 224, 0x00405060u);
+			assert(shown(seq));
+		}
+		const CpuHdmiStatus stopped = worker.Stop();
+		assert(stopped.frames_presented == 7);
+		assert(stopped.source_frames_skipped == 0);
+	}
+}
+
 void TestWorkerFailurePropagation()
 {
 	FakeCaptureRig rig;
@@ -3256,6 +3291,7 @@ int main(int argc, char** argv)
 	TestCrtScalarReferenceAndScaleBandBitExact();
 	TestDualBandHelperBitExactAndLifecycle();
 	TestWorkerLifecycleSkippingAndTelemetry();
+	TestWorkerFollowsACaptureRestart();
 	TestWorkerFailurePropagation();
 	TestWorkerStripeModeWithHardwareProgress();
 	TestWorkerBeamModeWithRasterBeaconAndPoll();

@@ -217,6 +217,7 @@ type fakeMultiSource struct {
 	gameplayCalls    []bool
 	pairingActive    bool
 	pairingRem       time.Duration
+	pairingPasskey   string
 	dongleConn       bool
 	dongleName       string
 	btDevices        []usbhub.BluetoothDevice
@@ -372,6 +373,7 @@ func (s *fakeMultiSource) BluetoothSnapshot() usbhub.BluetoothSnapshot {
 		DongleName:       s.dongleName,
 		PairingActive:    s.pairingActive,
 		PairingRemaining: s.pairingRem,
+		PairingPasskey:   s.pairingPasskey,
 		ConnectedCount:   connected,
 		Devices:          append([]usbhub.BluetoothDevice(nil), s.btDevices...),
 		BondsPending:     s.bondsDirty,
@@ -2679,5 +2681,37 @@ func TestProgramMultiInputLocalConsoleRouting(t *testing.T) {
 	multiNext(t, p, "Escape closes console")
 	if app.ConsoleOpen() {
 		t.Fatal("expected Escape to close console")
+	}
+}
+
+func TestProgramMultiInputBluetoothPasskeyPropagation(t *testing.T) {
+	_, b, _ := backendFixture(t)
+	src := newFakeMultiSource()
+	src.dongleConn = true
+	src.dongleName = "Realtek RTL8761BU"
+	src.pairingActive = true
+	src.pairingRem = 30 * time.Second
+
+	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, src, multiTestConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := p.BluetoothStatus().PairingPasskey; got != "" {
+		t.Fatalf("initial PairingPasskey = %q, want empty", got)
+	}
+
+	src.pairingPasskey = "042719"
+	src.btGen++
+	p.refreshBluetoothStatus(false)
+	if got := p.BluetoothStatus().PairingPasskey; got != "042719" {
+		t.Fatalf("propagated PairingPasskey = %q, want %q", got, "042719")
+	}
+
+	src.pairingPasskey = ""
+	src.btGen++
+	p.refreshBluetoothStatus(false)
+	if got := p.BluetoothStatus().PairingPasskey; got != "" {
+		t.Fatalf("cleared PairingPasskey = %q, want empty", got)
 	}
 }
