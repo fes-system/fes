@@ -479,6 +479,30 @@ static void hyb_presenter_run(fes_routine_ctx_t *ctx) {
             if (st) {
                 st->pres_frames += 1u;
             }
+            /* Lossless 12-word (24-pixel) machine-readable telemetry footer at row 719,
+             * pixels 0..23 (matching appcore_bench.c's RGB pixel encoding). */
+            {
+                const uint32_t words[12] = {
+                    DC_HYB_STATE_MAGIC,
+                    status,
+                    st ? st->jit_ok : 0u,
+                    st ? st->irq_ok : 0u,
+                    st ? st->sq_ok : 0u,
+                    st ? st->err_code : 0u,
+                    st ? (uint32_t)st->jit_ns : 0u,
+                    st ? (uint32_t)st->irq_wake_ns : 0u,
+                    st ? (uint32_t)st->sq_drain_ns : 0u,
+                    st ? st->ta_words : 0u,
+                    st ? st->ta_csum_got : 0u,
+                    st ? st->pres_frames : 0u,
+                };
+                uint32_t *footer = fb + 719u * 1280u;
+                for (uint32_t k = 0u; k < 12u; ++k) {
+                    const uint32_t w = words[k];
+                    footer[k * 2u]      = 0xFF000000u | (((w >> 24) & 0xFFu) << 16) | (((w >> 16) & 0xFFu) << 8);
+                    footer[k * 2u + 1u] = 0xFF000000u | (((w >> 8)  & 0xFFu) << 16) |  (w & 0xFFu);
+                }
+            }
             if (ctx->host->scanout_present(slot & 1u, 0u) == 0) {
                 slot = fes_presenter_back_slot(ctx, slot ^ 1u);
             }
