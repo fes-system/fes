@@ -451,12 +451,12 @@ static void hyb_bringup_run(fes_routine_ctx_t *ctx) {
     }
     if (!g_done_once) {
         g_done_once = 1u;
-        st->status = DC_HYB_STATUS_RUN;
+        __atomic_store_n(&st->status, DC_HYB_STATUS_RUN, __ATOMIC_RELEASE);
         int ok = 1;
         ok = run_jit_check(ctx, st) && ok;
         ok = run_irq_doorbell_check(ctx, st) && ok;
         ok = run_sq_ring_check(ctx, st) && ok;
-        st->status = ok ? DC_HYB_STATUS_PASS : DC_HYB_STATUS_FAIL;
+        __atomic_store_n(&st->status, ok ? DC_HYB_STATUS_PASS : DC_HYB_STATUS_FAIL, __ATOMIC_RELEASE);
 
         char msg[320];
         char *p = msg;
