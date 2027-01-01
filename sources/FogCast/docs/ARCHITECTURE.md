@@ -731,7 +731,11 @@ merged clone entries (`<parent>.zip#<clone>`) when a parent archive's directory
 metadata contains every ROM required by a clone (including unsupported
 merged containers such as MPEG-board titles like `daytona2.zip` if clones exist, without
 listing the unsupported parent itself, and suppressing duplicates if a
-standalone `<clone>.zip` is present in the same directory). `RemoveScannedGame`
+standalone `<clone>.zip` is present in the same directory). A scan of an arcade
+folder does the same (`HoldsModel3`), because a MAME collection keeps the
+Model 3 sets among its other zips and a folder belongs to one system: those
+games have the system `model3` in the arcade library, so code that needs a
+game's system reads the game's, not its library's. `RemoveScannedGame`
 returns `ErrScannedGameShared` for merged clone rows and parent archives that own
 merged clones. `catalog.OpenModel3` accepts both standalone `.zip` paths and
 `<parent>.zip#<clone>` selectors (`SplitModel3Path`), resolves ROMs by

@@ -836,7 +836,7 @@ local function readiness()
     local files = families.files_line(lst.files or 0)
     return "Looking…", files == "" and "Reading its games folder." or "Reading its games folder: " .. files .. "."
   end
-  if family().arcade then return "No games yet", "Add a game file to play." end
+  if systems.by_core(family()) then return "No games yet", "Add a game file to play." end
   if lst.cart_systems() then return "No games yet", "Pick a folder with its games, or see where FES looks." end
   return "Unavailable", "Not set up on this FES yet."
 end
@@ -1067,7 +1067,7 @@ local function menu_items()
       end
     end
   end
-  if (spec().systems or {})[1] and not family().arcade then
+  if (spec().systems or {})[1] and not systems.by_core(family()) then
     out[#out + 1] = {id = "games_folders", label = "Games folders", enabled = play_state() ~= "active", fn = function() menu = nil lst.games_folders() end}
   end
   return out
@@ -1532,7 +1532,7 @@ local function games_list()
       (lst.asked ~= "" and (library_loaded and "No titles match." or " ")) or
       (k and k.needs == "unsupported" and "No games to start here.") or
       (library_loaded and lst.looking and "Looking for " .. lst.name() .. " games. They show here as FES finds them.") or
-      (library_loaded and family().arcade and lst.arcade_needs()) or
+      (library_loaded and systems.by_core(family()) and lst.arcade_needs()) or
       (library_loaded and (lst.unread or 0) > 0 and lst.unread_line()) or
       (library_loaded and lst.bare_core() and "No games yet. Choose a games folder, or turn the computer on and use it as it is.") or
       (library_loaded and ("No " .. lst.name() .. " games yet. Set it up to add one.") or "")
@@ -1891,7 +1891,7 @@ read_window = function(p, seek)
   local generation, core, cart = lst.generation, selected_core, lst.cart_systems()
   local q = {platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
     editions = true, limit = lst.PAGE, offset = p * lst.PAGE}
-  if cart and family().arcade then q.platform, q.platforms, q.core_entry_kind = nil, cart, nil
+  if cart and systems.by_core(family()) then q.platform, q.platforms, q.core_entry_kind = nil, cart, nil
   -- The games set up for this model, and the folder games of its systems.
   elseif cart then
     q.platform, q.platforms, q.core_systems = nil, {"fpga", unpack(cart)}, cart
