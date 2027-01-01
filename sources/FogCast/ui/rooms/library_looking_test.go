@@ -71,6 +71,20 @@ func TestCoreScreenSaysNoGamesOnceTheScanFoundNone(t *testing.T) {
 	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "No games yet") })
 }
 
+// A folder of files the system can't use says so: "No games yet" would send the
+// player back to the folder they already picked.
+func TestCoreScreenSaysAFolderHoldsNoGameItCanStart(t *testing.T) {
+	svc := &scanningServices{}
+	svc.setScan(1, smsScan("done", 14006, 0))
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "fes.sms", Options{Local: local})
+	t.Cleanup(r.Close)
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "FES read 14,006 files") })
+	if frameHas(r.Frame(), "Set it up to add one") {
+		t.Fatalf("the screen says:\n%s", frameText(r.Frame()))
+	}
+}
+
 // While FES lists a new games place there is no folder to scan yet, but the
 // system's folder may still turn up there.
 func TestCoreScreenLooksWhileAPlaceIsListed(t *testing.T) {
