@@ -2355,7 +2355,7 @@ is isolated by core ID, game ID, unit and immutable base digest.
 The target library insert route has the existing package/generation/target/unit
 headers plus `X-FogCast-Media-Game` and `X-FogCast-Media-Base`; it requires one
 exact admitted raw-ST octet stream, with non-720 KiB geometry requiring the
-active extension and a matching immutable-source BPB. `POST /v1/library/media/save` has the unit
+active extension. `POST /v1/library/media/save` has the unit
 binding and an empty body. Both retain the existing kit lease and update
 exclusion. The agent chooses the storage root; callers never send target paths.
 Live status exposes optional unit `persistence` with `mode:"persistent"`,
@@ -7115,9 +7115,8 @@ The original `fes.media.atari-st-floppy` and writable extension keep their
 `fes.media.atari-st-floppy-geometry` 1.0 to admit the twelve layouts formed by
 80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes. Length uniquely
 identifies geometry; other sizes and compressed MSA/STX streams are refused.
-Non-720 KiB immutable sources require little-endian boot BPB fields matching
-their sector size, total sector count, sectors per track and heads. Legacy
-720 KiB sources still permit arbitrary boot sectors. The target independently
+The boot sector may hold anything: games that load by themselves often have no
+BPB, or one that names another layout. The target independently
 stages and checks immutable sources before runtime insertion. Durable mutable
 snapshots retain their admitted length even if guest writes alter the BPB.
 

@@ -87,9 +87,6 @@ func FormatSerial(name string, tracks, heads, sectors int, serial [3]byte) (Disk
 		return Disk{}, ErrGeometry
 	}
 	image := blankImage(label, geometry, serial)
-	if !corepackage.ValidAtariStBase(image, true) {
-		return Disk{}, ErrGeometry
-	}
 	return Disk{Name: label, Tracks: geometry.Tracks, Heads: geometry.Heads, Sectors: geometry.Sectors, Bytes: image}, nil
 }
 
