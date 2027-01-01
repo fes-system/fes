@@ -39,6 +39,10 @@ const (
 	kitGamesPlacesDir = "/run/fogcast/fesdata3/games-places"
 	gamesPlacesFile   = "places.json"
 	gamesPlacesIndex  = "index.json"
+	// gamesPlacesBIOS holds the BIOS folders the player chose. It is a file
+	// of its own because older software rewrites places.json with only the
+	// fields it knows, which would drop them.
+	gamesPlacesBIOS = "bios.json"
 )
 
 // Matched folders are added while a place is being listed: first after
@@ -111,9 +115,13 @@ type placesState struct {
 	Chosen []protocol.System `json:"chosen,omitempty"`
 	// Adopted is set once a kit has made places of the games folders it had.
 	Adopted bool `json:"adopted,omitempty"`
-	// BIOS are the folders the player chose to hold BIOS files, anywhere:
-	// FES reads each as a shared BIOS folder (shared_bios.go).
-	BIOS []string `json:"bios,omitempty"`
+}
+
+// biosState is bios.json.
+type biosState struct {
+	// Folders are the folders the player chose to hold BIOS files,
+	// anywhere: FES reads each as a shared BIOS folder (shared_bios.go).
+	Folders []string `json:"folders"`
 }
 
 type placedFolder struct {
@@ -146,6 +154,7 @@ type gamesPlaces struct {
 
 	mu     sync.Mutex
 	state  placesState
+	bios   biosState
 	listed map[string]listedPlace
 	live   map[string]*livePlace
 	again  map[string]bool // asked for while it was being listed
@@ -187,6 +196,9 @@ func readGamesPlaces(s *Service, dir, fixed string) (*gamesPlaces, error) {
 	if p.state.Automatic == nil {
 		p.state.Automatic = map[string]placedFolder{}
 	}
+	if err := readPlacesFile(filepath.Join(dir, gamesPlacesBIOS), &p.bios); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -202,6 +214,8 @@ func readPlacesFile(path string, into any) error {
 }
 
 func (p *gamesPlaces) saveLocked() error { return p.writeFile(gamesPlacesFile, p.state) }
+
+func (p *gamesPlaces) saveBIOSLocked() error { return p.writeFile(gamesPlacesBIOS, p.bios) }
 
 func (p *gamesPlaces) saveIndexLocked() error { return p.writeFile(gamesPlacesIndex, p.listed) }
 
@@ -912,13 +926,13 @@ func gameFileSorter() systems.FileSorter {
 func (p *gamesPlaces) chooseBIOS(path string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if slices.Contains(p.state.BIOS, path) {
+	if slices.Contains(p.bios.Folders, path) {
 		return nil
 	}
-	previous := p.state
-	p.state.BIOS = append(slices.Clone(p.state.BIOS), path)
-	if err := p.saveLocked(); err != nil {
-		p.state = previous
+	previous := p.bios
+	p.bios.Folders = append(slices.Clone(p.bios.Folders), path)
+	if err := p.saveBIOSLocked(); err != nil {
+		p.bios = previous
 		return err
 	}
 	return nil
@@ -928,13 +942,13 @@ func (p *gamesPlaces) chooseBIOS(path string) error {
 func (p *gamesPlaces) forgetBIOS(path string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !slices.Contains(p.state.BIOS, path) {
+	if !slices.Contains(p.bios.Folders, path) {
 		return ErrUnknownBIOSFolder
 	}
-	previous := p.state
-	p.state.BIOS = slices.DeleteFunc(slices.Clone(p.state.BIOS), func(have string) bool { return have == path })
-	if err := p.saveLocked(); err != nil {
-		p.state = previous
+	previous := p.bios
+	p.bios.Folders = slices.DeleteFunc(slices.Clone(p.bios.Folders), func(have string) bool { return have == path })
+	if err := p.saveBIOSLocked(); err != nil {
+		p.bios = previous
 		return err
 	}
 	return nil
@@ -964,5 +978,5 @@ func (p *gamesPlaces) moveBIOSPlaces(ctx context.Context) {
 func (p *gamesPlaces) chosenBIOS() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.Clone(p.state.BIOS)
+	return slices.Clone(p.bios.Folders)
 }
