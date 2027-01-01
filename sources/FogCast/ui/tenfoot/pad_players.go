@@ -144,6 +144,10 @@ func (c *chordPairs) anyDown() bool {
 // forgetPadLocked drops every record of one pad's buttons. The pad is gone,
 // so nothing it held can be released by a later event from it.
 func (a *App) forgetPadLocked(player uint8, now time.Time) {
+	if player == 0 && a.playMice[padMouseSource] != nil {
+		delete(a.playMice, padMouseSource)
+		a.sendPlayHIDLocked(remoteinput.MouseEvent(0, 0, a.mouseButtons()))
+	}
 	for key := range a.playPadHeld {
 		if key.player == player {
 			delete(a.playPadHeld, key)

@@ -166,7 +166,11 @@ does not enable input, media controls or Programming mode.
 
 On DE25 Linux and FesOS, hold the button mapped to Select alone for one
 second to open the running controls or live disk picker. The Amiga surround
-shows the first player's mapped fire buttons. In the focused guest keyboard,
+shows the first player's mapped fire buttons. On an Amiga session with a
+mouse interface, player one's mapped left and right shoulders hold the left
+and right mouse buttons. Tenfoot combines those holds with physical mouse
+buttons so releasing either device preserves the other's held buttons.
+In the focused guest keyboard,
 Tab returns to media or setup and Esc resumes play. X is a guest key during
 play. Ctrl+Alt+F12 toggles the dock while playing when a programming picture
 is available. Plain F12 opens the menu. Linux evdev, SDL and FesOS route the

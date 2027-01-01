@@ -190,6 +190,12 @@ the other pad keeps playing. The local listener serves one writer at a time.
 The host input stream remains the path for a pad that is not plugged into this
 kit.
 
+On an Amiga with a mouse interface, player 1 can click through an intro
+without reaching for a mouse. The left and right shoulders (LB and RB on
+Xbox) hold the left and right mouse buttons until released. A and B still
+fire. The surround shows the remapped buttons as LMB and RMB. Hold Select
+(View on Xbox) to choose a disk.
+
 ## Physical controls
 
 Tenfoot's native input (`ui/tenfoot/linuxfb_devices_linux.go`, `-input auto`) opens
