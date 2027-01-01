@@ -97,8 +97,22 @@ func findDreamcastFirmwarePath(ctx context.Context, store *packagestore.Store, s
 // deduplicated firmware sizes keyed by system ID (Dreamcast under "dc").
 // Single-member ZIP archives report the contained member's uncompressed size.
 func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
+	sizes, _ := ScanFESData3BIOSSizesAndMissing(ctx, fsys)
+	return sizes
+}
+
+type biosFolderFile struct {
+	name string
+	size int64
+}
+
+// ScanFESData3BIOSSizesAndMissing walks the same BIOS folders as
+// ScanFESData3BIOSSizes and returns both the per-system firmware sizes and
+// the core IDs whose required system BIOS is missing (matching FogCast's
+// CoresMissingBIOS rules and exceptions).
+func ScanFESData3BIOSSizesAndMissing(ctx context.Context, fsys fs.FS) (map[string][]int64, []string) {
 	if fsys == nil || (ctx != nil && ctx.Err() != nil) {
-		return nil
+		return nil, nil
 	}
 	shared := make(map[protocol.System][]string)
 	for _, root := range []string{"BIOS", "games/BIOS"} {
@@ -136,6 +150,7 @@ func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
 	}
 
 	out := make(map[string][]int64)
+	filesBySys := make(map[protocol.System][][]biosFolderFile)
 	for _, sys := range allSystems {
 		if ctx != nil && ctx.Err() != nil {
 			break
@@ -159,6 +174,7 @@ func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
 			if err != nil {
 				continue
 			}
+			var folderFiles []biosFolderFile
 			for _, entry := range entries {
 				name := entry.Name()
 				if entry.IsDir() || strings.HasPrefix(name, ".") {
@@ -170,13 +186,18 @@ func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
 				}
 				if romfiles.IsZIP(name) {
 					if info.Size() <= contentpage.SystemBIOSMaxBytes {
-						if sz, ok := singleZIPMemberSizeFS(fsys, path.Join(cleanDir, name), info.Size()); ok {
+						if memberName, sz, ok := singleZIPMemberInfoFS(fsys, path.Join(cleanDir, name), info.Size()); ok {
 							sizes = append(sizes, sz)
+							folderFiles = append(folderFiles, biosFolderFile{name: memberName, size: sz})
 						}
 					}
 					continue
 				}
 				sizes = append(sizes, info.Size())
+				folderFiles = append(folderFiles, biosFolderFile{name: name, size: info.Size()})
+			}
+			if len(folderFiles) > 0 {
+				filesBySys[sys] = append(filesBySys[sys], folderFiles)
 			}
 		}
 		if len(sizes) > 0 {
@@ -186,24 +207,100 @@ func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
 		}
 	}
 	if len(out) == 0 {
-		return nil
+		out = nil
 	}
-	return out
+	if ctx != nil && ctx.Err() != nil {
+		return out, nil
+	}
+	plays32X := hasFESData332XGamesDir(fsys)
+	var missing []string
+	for _, spec := range protocol.SystemBIOSes {
+		if spec.System == protocol.PceCDPlatform {
+			continue // its cores also play HuCards, which need no BIOS
+		}
+		if spec.System == protocol.MegaCDPlatform && plays32X {
+			continue // its core also plays 32X cartridges, which need no Mega CD BIOS
+		}
+		if !hasSystemBIOSInFolders(spec, filesBySys[spec.System]) {
+			missing = append(missing, spec.Cores...)
+		}
+	}
+	return out, missing
 }
 
-func singleZIPMemberSizeFS(fsys fs.FS, filePath string, maxSize int64) (int64, bool) {
+func hasFESData332XGamesDir(fsys fs.FS) bool {
+	for _, dir := range []string{"games/" + string(protocol.Sega32XPlatform), "games/sega32x"} {
+		if info, err := fs.Stat(fsys, dir); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSystemBIOSInFolders(spec protocol.SystemBIOS, folders [][]biosFolderFile) bool {
+	if len(spec.Parts) == 0 {
+		return true
+	}
+	if len(spec.Parts[0].Names) == 0 {
+		for _, folder := range folders {
+			for _, f := range folder {
+				if slices.Contains(spec.Parts[0].Sizes, f.size) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, folder := range folders {
+		complete := true
+		for _, part := range spec.Parts {
+			if part.Optional {
+				continue
+			}
+			if !folderHasBIOSPart(folder, part) {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			return true
+		}
+	}
+	return false
+}
+
+func folderHasBIOSPart(folder []biosFolderFile, part protocol.SystemBIOSPart) bool {
+	if len(part.Names) > 0 {
+		for _, wantName := range part.Names {
+			for _, f := range folder {
+				if strings.EqualFold(f.name, wantName) && slices.Contains(part.Sizes, f.size) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, f := range folder {
+		if slices.Contains(part.Sizes, f.size) {
+			return true
+		}
+	}
+	return false
+}
+
+func singleZIPMemberInfoFS(fsys fs.FS, filePath string, maxSize int64) (string, int64, bool) {
 	f, err := fsys.Open(filePath)
 	if err != nil {
-		return 0, false
+		return "", 0, false
 	}
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, maxSize+1))
 	if err != nil || int64(len(raw)) > maxSize {
-		return 0, false
+		return "", 0, false
 	}
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
-		return 0, false
+		return "", 0, false
 	}
 	var match *zip.File
 	for _, member := range zr.File {
@@ -212,14 +309,14 @@ func singleZIPMemberSizeFS(fsys fs.FS, filePath string, maxSize int64) (int64, b
 			continue
 		}
 		if match != nil {
-			return 0, false
+			return "", 0, false
 		}
 		match = member
 	}
 	if match == nil || match.UncompressedSize64 == 0 {
-		return 0, false
+		return "", 0, false
 	}
-	return int64(match.UncompressedSize64), true
+	return path.Base(match.Name), int64(match.UncompressedSize64), true
 }
 
 // coreInventory includes selected MiSTer packages that need game media. They

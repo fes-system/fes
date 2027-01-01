@@ -801,8 +801,9 @@ that disk identity. The catalog's imported `.st` blob is never overwritten.
 Raw `change-disk` or development insertion is writable but volatile.
 
 For a captured ST session, `POST /api/v1/session/disk/insert` takes
-`{game_id,base_media_id}` with the session/package/generation/target/unit
-headers; both IDs must match a selected library entry. `POST
+`{game_id,base_media_id}` (and optionally `media_name`, the disk's file name,
+which the session then shows for that drive) with the
+session/package/generation/target/unit headers; both IDs must match a selected library entry. `POST
 /api/v1/session/disk/save` uses the same binding with an empty body. The target
 routes are `/v1/library/media/insert` (exact-sized octet stream and explicit
 game/base headers) and `/v1/library/media/save` (empty body), under the current

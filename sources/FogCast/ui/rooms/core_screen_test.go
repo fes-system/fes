@@ -19,6 +19,8 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func loadCoreScreen(t *testing.T, svc Services, gameID, coreID string, opts Options) *Instance {
@@ -1321,6 +1323,44 @@ func TestCoreScreenNamesASpectrumsDriveATape(t *testing.T) {
 	}
 }
 
+// The games list's heading stops short of a five-digit count.
+func TestCoreScreenHeadingKeepsClearOfTheCount(t *testing.T) {
+	games := make([]hostclient.Game, 20402)
+	for i := range games {
+		games[i] = hostclient.Game{ID: fmt.Sprintf("spectrum-%d", i), Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}
+	}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.spectrum", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, &fullWindowServices{fakeServices{games: games}}, "", "fes.spectrum", Options{Local: local, Theme: theme.Retro()})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "20402 in your library") })
+	var heading, count Op
+	for _, op := range f.Ops {
+		if op.Kind == OpText && strings.HasPrefix(op.Text, "GAMES FOR THE ") {
+			heading = op
+		} else if op.Kind == OpText && strings.HasSuffix(op.Text, "in your library") {
+			count = op
+		}
+	}
+	end, start := int(heading.X)+heading.MaxW, int(count.X)-gfx.MeasureTextWeight(count.Text, count.Size, count.Face)
+	if heading.MaxW <= 0 || end >= start {
+		t.Fatalf("the heading may reach %d, the count starts at %d", end, start)
+	}
+}
+
+// A PlayStation's games are discs, so its drive is not a cartridge slot.
+func TestCoreScreenNamesADiscMachinesDriveADisc(t *testing.T) {
+	svc := &fakeServices{games: []hostclient.Game{{ID: "psx-alpha", Title: "Alpha Rally", System: "psx", RootOnline: true, State: "available"}}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.psx", PackageID: coreZXID, Cartridge: true}}}
+	live := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "mister.psx", FamilyID: "psx", Label: "Sony PlayStation", System: "psx",
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Sony PlayStation"}}}
+	}
+	r := loadCoreScreen(t, svc, "", "mister.psx", Options{Local: local, CorePresentations: live})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if !frameHas(f, "Disc") || frameHas(f, "Cartridge") {
+		t.Fatalf("PlayStation view names its drive wrongly:\n%s", frameText(f))
+	}
+}
+
 // A PC 386 with nothing set up yet names its drive for the hard disk its
 // catalog row takes ("Hard disk .img"), not a cassette.
 func TestCoreScreenNamesAPC386sDriveAHardDisk(t *testing.T) {
@@ -1328,6 +1368,24 @@ func TestCoreScreenNamesAPC386sDriveAHardDisk(t *testing.T) {
 	f := stepUntil(t, r, coreScreenSettled)
 	if !frameHas(f, "Hard disk") || frameHas(f, "Cassette") {
 		t.Fatalf("PC 386 view names its drive wrongly:\n%s", frameText(f))
+	}
+}
+
+// A game set up for the model by hand is listed with the games of its
+// folders, and starts from its own entry; the folder games start as files.
+func TestCoreScreenListsSetUpGamesBesideFolderGames(t *testing.T) {
+	entry := hostclient.Game{ID: "fpga-zx81-mine", Title: "Zed Set Up", System: "fpga", CoreID: "fes.zx81", PackageID: coreZXID, RootOnline: true, State: "available", Launchable: true,
+		Media: []hostclient.SlotMedia{{Role: "cassette", MediaID: strings.Repeat("e", 64)}}}
+	svc := &fakeServices{games: []hostclient.Game{{ID: "zx81-alpha", Title: "Alpha Rally", System: "zx81", RootOnline: true, State: "available"}, entry}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, entry.ID, "fes.zx81", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if !frameHas(f, entry.Title) || !frameHas(f, "2 in your library") || frameHas(f, "no longer in your library") {
+		t.Fatalf("set-up game beside folder games:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != entry.ID {
+		t.Fatalf("start = %+v", acts)
 	}
 }
 

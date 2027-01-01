@@ -441,19 +441,29 @@ function M.on_kit()
   return n
 end
 
--- Installed models of the families with more than one: core_id -> true.
--- extras_changed reads them from the kit's shelf and keeps them while a
+-- Installed models of the families: core_id -> true, or nil until this FES's
+-- shelf has answered once. extras_changed reads them from the kit's shelf and keeps them while a
 -- reload is reading, so the wall does not fold a family's tiles together and
 -- lose the selected one. M.models_generation counts the changes.
-local installed = {}
+local installed = nil
 M.models_generation = 0
+
+-- removed is true for a family with no model installed here: its cores were
+-- removed, and only their catalog entries are left.
+function M.removed(f)
+  if not installed then return false end
+  for _, v in ipairs(f.variants) do
+    if installed[v.id] then return false end
+  end
+  return true
+end
 
 -- installed_models lists a family's installed models once there are two or
 -- more, each as an entry of its own, so the systems wall shows each by its
 -- own name; nil when the family's one tile does. The models share their
 -- games, so the entries keep the family's id and with it its game count.
 function M.installed_models(f)
-  if not f.variants[2] then return nil end
+  if not f.variants[2] or not installed then return nil end
   local out = {}
   for _, v in ipairs(f.variants) do
     if installed[v.id] then out[#out + 1] = v end
@@ -533,7 +543,7 @@ end
 -- extras_changed bumps M.generation when the cores extra_cores lists
 -- changed, which is rare: most kit answers change readiness only. A change
 -- of installed models bumps M.models_generation.
-local extras_seen, models_seen = "", ""
+local extras_seen, models_seen = "", nil
 local function extras_changed()
   local ids, models = {}, {}
   if kit_rows then
@@ -542,7 +552,7 @@ local function extras_changed()
       local family = fb[core_id]
       if not family then
         ids[#ids + 1] = core_id .. "\1" .. (r.name or "") .. "\1" .. tostring(r.launchable) .. "\1" .. (r.needs or "") .. "\1" .. (r.block or "")
-      elseif family.variants[2] and r.needs ~= "unavailable" then
+      elseif r.needs ~= "unavailable" then
         models[#models + 1] = core_id
       end
     end
@@ -553,8 +563,9 @@ local function extras_changed()
     extras_seen = seen
     M.generation = M.generation + 1
   end
-  -- A failed read says nothing about what is installed.
-  if not kit_rows or kit_error then return end
+  -- A failed read says nothing about what is installed, nor does an empty
+  -- shelf: FES has no cores to report until it is ready.
+  if not kit_rows or kit_error or next(kit_rows) == nil then return end
   table.sort(models)
   seen = table.concat(models, "\0")
   if seen ~= models_seen then

@@ -423,10 +423,11 @@ def select_bases(record):
             item['sdc'] = (*basis['sdc'], *NINJA_CLOCK_SDC)
             chosen.append(item)
         return tuple(chosen)
-    if core_id != 'mister.megacd':
+    fit = {'mister.megacd': 'Mega-CD framebuffer', 'mister.saturn': 'Saturn video burst'}.get(core_id)
+    if fit is None:
         return BASES
     command = shell_storage(
-        'ddram-megacd-command', 'ddram|cmd_fifo|memory', 416, '2', 1,
-        'The Mega-CD framebuffer fit retains 26 of the 38 bits per command in fes_mister_ddram. '
+        f'ddram-{core_id.removeprefix("mister.")}-command', 'ddram|cmd_fifo|memory', 416, '2', 1,
+        f'The {fit} fit retains 26 of the 38 bits per command in fes_mister_ddram. '
         'The 16 entries occupy one dual-clock M20K. FLP-10000 reports unused capacity in that block.')
     return tuple(command if basis['name'] == 'ddram-command' else basis for basis in BASES)

@@ -519,6 +519,19 @@ func (b *ProgramBackend) handleHardware(r *http.Request) (*http.Response, error)
 			biosSizes[k] = slices.Clone(v)
 		}
 	}
+	var missingBIOS []string
+	if len(b.missingBIOS) > 0 {
+		plays32X := slices.ContainsFunc(b.librarySettings.Libraries, func(root hostclient.LibraryRoot) bool {
+			return root.System == string(protocol.Sega32XPlatform)
+		})
+		missingBIOS = make([]string, 0, len(b.missingBIOS))
+		for _, coreID := range b.missingBIOS {
+			if plays32X && coreID == protocol.MisterMegaCDCore {
+				continue
+			}
+			missingBIOS = append(missingBIOS, coreID)
+		}
+	}
 	sessionWire := b.wire
 	b.viewMu.RUnlock()
 	payload := map[string]any{
@@ -529,6 +542,9 @@ func (b *ProgramBackend) handleHardware(r *http.Request) (*http.Response, error)
 	}
 	if len(biosSizes) > 0 {
 		payload["bios_sizes"] = biosSizes
+	}
+	if len(missingBIOS) > 0 {
+		payload["missing_bios"] = missingBIOS
 	}
 	return programResponse(r, http.StatusOK, payload)
 }

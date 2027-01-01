@@ -27,12 +27,16 @@ func TestIsModel3Set(t *testing.T) {
 		"harley.zip", "harley.zip#harleya",
 		"von2.zip", "von2.zip#von2a", "von2.zip#von2o", "von2.zip#von254g",
 		"skichamp.zip", "magtruck.zip",
+		"srally2.zip", "srally2.zip#srally2dx", "srally2.zip#srally2p", "srally2.zip#srally2pa",
+		"daytona2.zip", "daytona2.zip#dayto2pe", "dayto2pe.zip",
+		"swtrilgy.zip", "swtrilgy.zip#swtrilgya", "swtrilgy.zip#swtrilgyp",
+		"spikeout.zip", "spikeofe.zip",
 	} {
 		if !IsModel3Set(okName) {
 			t.Errorf("IsModel3Set(%q) = false, want true", okName)
 		}
 	}
-	for _, badName := range []string{"vf3.bin", "daytona2.zip", "spikeout.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815", "scud.zip#vf3tb"} {
+	for _, badName := range []string{"vf3.bin", "dirtdvls.zip", "unknown.zip", "vf3.zip#getbass", "vf3.zip#unknown", "vf3.zip#", "bassdx.zip#vf3tb", "vs2.zip#vs29815", "scud.zip#vf3tb"} {
 		if IsModel3Set(badName) {
 			t.Errorf("IsModel3Set(%q) = true, want false", badName)
 		}
@@ -58,8 +62,8 @@ func TestModel3ScannerRecognition(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bassdx.zip"), []byte("not-a-zip"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Unknown zip in model3 library -> ignored (not a supported Step 1.0/1.5 set).
-	if err := os.WriteFile(filepath.Join(dir, "daytona2.zip"), []byte("ignored"), 0o600); err != nil {
+	// Unknown zip in model3 library -> ignored (not a supported set).
+	if err := os.WriteFile(filepath.Join(dir, "dirtdvls.zip"), []byte("ignored"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	store := openScannerStore(t)
@@ -83,8 +87,8 @@ func TestModel3ScannerRecognition(t *testing.T) {
 	if !ok || b.State != SourceStateInvalid || b.Reason != reasonZIPCorrupt {
 		t.Fatalf("bassdx.zip game = %+v (ok=%v)", b, ok)
 	}
-	if _, ok := byPath["daytona2.zip"]; ok {
-		t.Fatalf("daytona2.zip should not be listed as a supported Step 1.0/1.5 game")
+	if _, ok := byPath["dirtdvls.zip"]; ok {
+		t.Fatalf("dirtdvls.zip should not be listed as a supported game")
 	}
 }
 
@@ -251,8 +255,8 @@ func TestModel3MergedStep15VS2ScanAndOpen(t *testing.T) {
 	for _, g := range games {
 		byPath[g.RelativePath] = g
 	}
-	// MPEG Step 2.0/2.1 parents such as daytona2.zip must not be listed yet.
-	for _, badParent := range []string{"daytona2.zip"} {
+	// Unsupported Step 2.1 parents such as dirtdvls.zip must not be listed yet.
+	for _, badParent := range []string{"dirtdvls.zip"} {
 		if g, ok := byPath[badParent]; ok {
 			t.Fatalf("unsupported parent %s should not be scanned: %+v", badParent, g)
 		}

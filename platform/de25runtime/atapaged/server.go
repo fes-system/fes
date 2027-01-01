@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 
 const (
 	MaxResidentDirtyChunks = 16
+	maxReadChunks          = 16
 	SectorBytes            = int(generated.FesDe25AtaPagedSectorBytes)
 	ChunkBytes             = int(generated.FesDe25AtaPagedChunkBytes)
 	ChunkSectors           = int(generated.FesDe25AtaPagedChunkSectors)
@@ -131,23 +133,21 @@ type residentChunk struct {
 
 // Server services FPGA demand-paged ATA read/write requests over the DE25 HPS window.
 type Server struct {
-	mu              sync.Mutex
-	region          PagedRegion
-	base            BaseImage
-	sectors         uint32
-	store           DeltaStore
-	lastSeq         uint32
-	hasLastSeq      bool
-	chunks          map[uint32]*residentChunk
-	dirtyOrder      []uint32
-	lastErr         error
-	running         bool
-	cancel          context.CancelFunc
-	done            chan struct{}
-	sectorScratch   [SectorBytes]byte
-	prefetched      [SectorBytes]byte
-	prefetchedLBA   uint32
-	prefetchedValid bool
+	mu            sync.Mutex
+	region        PagedRegion
+	base          BaseImage
+	sectors       uint32
+	store         DeltaStore
+	lastSeq       uint32
+	hasLastSeq    bool
+	chunks        map[uint32]*residentChunk
+	dirtyOrder    []uint32
+	readChunks    []*residentChunk // unwritten, least recently used first
+	lastErr       error
+	running       bool
+	cancel        context.CancelFunc
+	done          chan struct{}
+	sectorScratch [SectorBytes]byte
 }
 
 // OpenFromWindow maps the 8 KiB ATA control region from win and opens a Server.
@@ -234,9 +234,8 @@ func (s *Server) CheckError() error {
 	return s.lastErr
 }
 
-// PrefetchSector prepares one read while the guest is held. It observes saved
-// deltas just like an ordinary read and is consumed by the first matching
-// request. A write to the same sector invalidates it.
+// PrefetchSector prepares a read while the guest is held, by reading the
+// sector's chunk into memory.
 func (s *Server) PrefetchSector(ctx context.Context, lba uint32) error {
 	if s == nil {
 		return ErrServerClosed
@@ -246,19 +245,13 @@ func (s *Server) PrefetchSector(ctx context.Context, lba uint32) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.prefetchedValid = false
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if lba >= s.sectors {
 		return fmt.Errorf("%w: sector %d outside disk", ErrInvalidImage, lba)
 	}
-	if err := s.readSectorLocked(ctx, lba, s.prefetched[:]); err != nil {
-		return err
-	}
-	s.prefetchedLBA = lba
-	s.prefetchedValid = true
-	return nil
+	return s.readSectorLocked(ctx, lba, s.sectorScratch[:])
 }
 
 // Start launches the background request-servicing loop until ctx is canceled or Stop is called.
@@ -515,11 +508,6 @@ func (s *Server) loadChunkDataLocked(ctx context.Context, chunkIndex uint32) ([]
 }
 
 func (s *Server) readSectorLocked(ctx context.Context, lba uint32, dst []byte) error {
-	if s.prefetchedValid && s.prefetchedLBA == lba {
-		copy(dst, s.prefetched[:])
-		s.prefetchedValid = false
-		return nil
-	}
 	chunkIdx := lba / uint32(ChunkSectors)
 	sectorInChunk := int(lba % uint32(ChunkSectors))
 	off := sectorInChunk * SectorBytes
@@ -528,28 +516,42 @@ func (s *Server) readSectorLocked(ctx context.Context, lba uint32, dst []byte) e
 		copy(dst, c.data[off:off+SectorBytes])
 		return nil
 	}
-	if s.store != nil {
-		data, ok, err := s.store.LoadChunk(ctx, chunkIdx)
-		if err != nil {
-			return err
-		}
-		if ok {
-			if len(data) != ChunkBytes {
-				return fmt.Errorf("%w: persisted chunk %d size %d != %d", ErrInvalidImage, chunkIdx, len(data), ChunkBytes)
-			}
-			copy(dst, data[off:off+SectorBytes])
-			return nil
-		}
-	}
-	byteOff := int64(lba) * int64(SectorBytes)
-	n, err := s.base.ReadAt(dst, byteOff)
-	if err != nil && !errors.Is(err, io.EOF) {
+	c, err := s.readChunkLocked(ctx, chunkIdx)
+	if err != nil {
 		return err
 	}
-	if n != SectorBytes {
-		return io.ErrUnexpectedEOF
-	}
+	copy(dst, c.data[off:off+SectorBytes])
 	return nil
+}
+
+// readChunkLocked returns an unwritten chunk, from memory if a recent read
+// left it there. Finding one sector on the card takes a dozen reads of file
+// system metadata, so a guest that reads in order must not pay that for each.
+func (s *Server) readChunkLocked(ctx context.Context, chunkIdx uint32) (*residentChunk, error) {
+	c := s.takeReadChunkLocked(chunkIdx)
+	if c == nil {
+		data, err := s.loadChunkDataLocked(ctx, chunkIdx)
+		if err != nil {
+			return nil, err
+		}
+		c = &residentChunk{index: chunkIdx, data: data}
+		if len(s.readChunks) >= maxReadChunks {
+			s.readChunks = slices.Delete(s.readChunks, 0, 1)
+		}
+	}
+	s.readChunks = append(s.readChunks, c)
+	return c, nil
+}
+
+// takeReadChunkLocked removes a chunk from the read cache, or returns nil.
+func (s *Server) takeReadChunkLocked(chunkIdx uint32) *residentChunk {
+	i := slices.IndexFunc(s.readChunks, func(c *residentChunk) bool { return c.index == chunkIdx })
+	if i < 0 {
+		return nil
+	}
+	c := s.readChunks[i]
+	s.readChunks = slices.Delete(s.readChunks, i, i+1)
+	return c
 }
 
 func (s *Server) evictOldestDirtyIfNeededLocked(ctx context.Context) error {
@@ -585,9 +587,6 @@ func (s *Server) dirtyCountLocked() int {
 }
 
 func (s *Server) writeSectorLocked(ctx context.Context, lba uint32, src []byte) error {
-	if s.prefetchedValid && s.prefetchedLBA == lba {
-		s.prefetchedValid = false
-	}
 	chunkIdx := lba / uint32(ChunkSectors)
 	sectorInChunk := int(lba % uint32(ChunkSectors))
 	off := sectorInChunk * SectorBytes
@@ -597,11 +596,13 @@ func (s *Server) writeSectorLocked(ctx context.Context, lba uint32, src []byte) 
 		if err := s.evictOldestDirtyIfNeededLocked(ctx); err != nil {
 			return err
 		}
-		data, err := s.loadChunkDataLocked(ctx, chunkIdx)
-		if err != nil {
-			return err
+		if c = s.takeReadChunkLocked(chunkIdx); c == nil {
+			data, err := s.loadChunkDataLocked(ctx, chunkIdx)
+			if err != nil {
+				return err
+			}
+			c = &residentChunk{index: chunkIdx, data: data}
 		}
-		c = &residentChunk{index: chunkIdx, data: data}
 		s.chunks[chunkIdx] = c
 	}
 	copy(c.data[off:off+SectorBytes], src)

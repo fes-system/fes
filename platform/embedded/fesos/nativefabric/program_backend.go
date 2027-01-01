@@ -105,6 +105,7 @@ type ProgramBackend struct {
 	storage         ProgramStorageHandler
 	contentPage     ProgramContentPageProvider
 	biosSizes       map[string][]int64
+	missingBIOS     []string
 	coreInventory
 	gameCovers      map[string]string
 	artwork         map[string]ProgramArtworkAsset
@@ -133,6 +134,21 @@ func (b *ProgramBackend) SetBIOSSizes(sizes map[string][]int64) {
 	} else {
 		b.biosSizes = cloned
 	}
+	b.viewMu.Unlock()
+}
+
+// SetMissingBIOS stores the core IDs whose required system BIOS is missing for
+// GET /api/v1/library/hardware.
+func (b *ProgramBackend) SetMissingBIOS(cores []string) {
+	if b == nil {
+		return
+	}
+	var cloned []string
+	if len(cores) > 0 {
+		cloned = slices.Clone(cores)
+	}
+	b.viewMu.Lock()
+	b.missingBIOS = cloned
 	b.viewMu.Unlock()
 }
 
