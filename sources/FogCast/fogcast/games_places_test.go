@@ -393,13 +393,14 @@ func TestGamesPlacePutsAFolderRightThatOlderSoftwareTookForAnotherSystem(t *test
 			if root.System != "atari-st" {
 				continue
 			}
-			roots[i].System = "amiga"
+			roots[i].ID, roots[i].System = "", "amiga"
 			if filepath.Base(root.Path) == "ST" {
 				roots[i].Path = filepath.Join(root.Path, "Disks")
 			}
+			roots = assignLibraryRootIDs(roots)
 			delete(p.state.Automatic, root.ID)
 			if automatic {
-				p.state.Automatic[root.ID] = placedFolder{"amiga", roots[i].Path}
+				p.state.Automatic[roots[i].ID] = placedFolder{"amiga", roots[i].Path}
 			}
 		}
 		if err := f.changeLibraryRoots(t.Context(), func([]catalog.Root) ([]catalog.Root, error) { return roots, p.saveLocked() }); err != nil {
