@@ -183,7 +183,10 @@ BASES = (
        'match': {0: GUEST + re.escape(node)}}
       for name, node, reason in (
           ('acknowledged', 'link|done', 'The cache acknowledgement follows the second answer synchronizer.'),
+          ('bar-request', 'processor|bar_read', 'The CPU holds a status read until the link acknowledges it.'),
           ('bar-status', 'processor|bar_read~DUPLICATE', 'The status request selects the CPU result of the link.'),
+          ('cache-byte-24', 'processor|cache|strobe[24]~DUPLICATEENA_dff',
+           'This copy enables byte 24 on the first 32-byte line of a cache write.'),
           ('store-dispatch', 'processor|fetch|insn.dst_mem~DUPLICATE_Duplicate_2',
            'The decoded destination flag steers memory operations.'),
           ('rounded-valid', 'processor|fpu|rounding|valid[2]', 'Stage two marks the final x87 rounding result.'),

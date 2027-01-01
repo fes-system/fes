@@ -321,6 +321,13 @@ class ReplayFitTests(unittest.TestCase):
                   "cache|offset[2]~DUPLICATE"]
         paths = [sync] + ["processor|" + n for n in memory]
         self.assertEqual(review(paths)[0]["violations"], len(paths))
+        # Both the status request itself and a copy can be reported.
+        request = "processor|bar_read"
+        byte24 = "processor|cache|strobe[24]~DUPLICATEENA_dff"
+        counts = {g["name"]: g["rows"] for g in
+                  review([sync, request, request + "~DUPLICATE", byte24])[0]["groups"]}
+        for name in ("guest-bar-request", "guest-bar-status", "guest-cache-byte-24"):
+            self.assertEqual(counts[name], 1)
         # Distinct physical copies can move independently on each fit.
         # The review still accounts for every single row by function.
         copies = [sync + "~BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y31_N0_I%d_dff" % n for n in range(16)]
@@ -332,7 +339,7 @@ class ReplayFitTests(unittest.TestCase):
         self.assertEqual(counts["guest-write-port"], len(gpr))
         self.assertEqual(counts["guest-access-check"], len(access))
         self.assertEqual(sum(counts.values()), 1 + len(copies + gpr + access))
-        for node in [sync, "stage.START", "link|done", "processor|bar_read~DUPLICATE",
+        for node in [sync, "stage.START", "link|done", request, byte24, "processor|bar_read~DUPLICATE",
                      "processor|fetch|insn.dst_mem~DUPLICATE_Duplicate_2",
                      "processor|fpu|rounding|valid[2]", *slow]:
             with self.subTest(node=node), self.assertRaises(machine_findings.BuildError):
@@ -349,6 +356,8 @@ class ReplayFitTests(unittest.TestCase):
                       "processor|cache|tag[0]~" + placed[1:], "processor|cache|offset[5]",
                       "processor|checked_write~_Duplicate", "processor|reduce_or_11~4" + placed,
                       "processor|cache|strobe[40]~ENA_dff", "processor|cache|state.RETRY",
+                      "processor|bar_read~ENA_dff", "link|bar_read", "processor|cache|strobe[24]",
+                      "processor|cache|strobe[23]~DUPLICATEENA_dff",
                       "processor|cache|current[20]", "processor|fetch|preview.base[3]~2" + placed,
                       "processor|fetch|select[4]~3" + placed, "processor|fetch|insn.width[2]",
                       "processor|other|i2000~2" + placed, "processor|other|gpr[0][31]",
