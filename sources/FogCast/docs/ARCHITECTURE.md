@@ -1027,7 +1027,10 @@ neither set nor found, so a system page and Home say it needs its BIOS instead
 of Ready. PC Engine CD is left out, as its cores also play HuCards, and so is
 Mega CD where a 32X games folder is set up, as its core plays those too. The
 list is empty while a network share isn't connected or hasn't been read once.
-FesOS does not send it yet (issue 1941). Tenfoot records the name when a file is picked, and the
+The BIOS folders on shares are read in the background in two parts: every
+system but the Amiga first, then the Amiga's files, which are read whole
+(`readInParts`), so the others don't wait for those.
+FesOS does not send `missing_bios` yet (issue 1941). Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first
