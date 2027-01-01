@@ -293,7 +293,7 @@ func (a *App) importDiskFiles(ctx context.Context, manager *storage.Manager, rol
 			f.Close()
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		media, err := a.importSetupMedia(ctx, role, size, f)
+		media, err := a.importSetupMedia(ctx, role, name, size, f)
 		f.Close()
 		if err != nil {
 			return nil, err
@@ -331,7 +331,7 @@ func (a *App) importZipDisks(ctx context.Context, role string, f io.Reader, size
 		if err != nil {
 			return nil, err
 		}
-		media, err := a.importSetupMedia(ctx, role, d.Size, bytes.NewReader(data))
+		media, err := a.importSetupMedia(ctx, role, d.Name, d.Size, bytes.NewReader(data))
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", d.Name, err)
 		}
