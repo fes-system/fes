@@ -262,9 +262,10 @@ The sampler has priority when both request an address in the same clock.
 Four ordered LPDDR4 reads can be in flight. A local hit between misses
 can complete before any of the replies.
 
-After a full depth clear, a 2,048-line direct-mapped cache retains
-64 KiB of depth data. Each entry has a 5-bit
-tag. A 19,200-bit map gives the clear value priority over old tags until
+After a full depth clear, a 512-line direct-mapped cache retains
+16 KiB of depth data. Each 32-byte entry has a 7-bit tag. The row
+queue lets misses start while the filter is still working on earlier
+pixels. A 19,200-bit map gives the clear value priority over old tags until
 a triangle writes that beat. The map packs 16 flags per word. A full
 clear sets whole words. Dirty updates forward the last word to both
 the next update and the lookup port on collisions. Partial depth clears

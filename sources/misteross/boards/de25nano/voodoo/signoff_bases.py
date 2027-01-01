@@ -51,7 +51,7 @@ SOURCES = {
     'boards/de25nano/voodoo/ia32/fes_ia32_ring.sv':
         'dbe69d32d67240fde4f179cccda87f0139e39e301b54782e3857c306e5ce9d26',
     'boards/de25nano/voodoo/fes_sst1_raster.sv':
-        '36e737eb5deba4e58053a27554fa24401de4ca2c2268d62f27a6955802e480ac',
+        '717f95b028f907bbf3fdff36f7fb04c0797048db02412c84ef6ea656ac1f21bb',
     'boards/de25nano/voodoo/fes_sst1_sdram.sv':
         'f907d52741ce7fcba984f21343529ae05caaf02eee72e3dfc3779e1affeab702',
     pilot.TABLE: 'bd7b2add95c6c7ce578830df9f63d9c026f69273d91e1c7742dd070ecad9befc',

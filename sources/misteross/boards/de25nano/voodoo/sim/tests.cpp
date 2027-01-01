@@ -562,9 +562,16 @@ static void cleared_depth_test() {
                           {24,x*16}, {28,(y+1)*16}, {0x80,0}});
     };
     strip(0,0,64);
-    strip(128,51,64);
+    // 12 rows and 480 pixels advance 510 beats. These two lines
+    // must not evict beats 0 or 1. The next pair wraps exactly.
+    strip(480,12,64);
+    strip(0,0,96);
+    verify(0);
+    strip(512,12,64);
     strip(0,0,96);
     verify(2);
+    strip(512,12,64);
+    verify(4);
     // Every lane fails the repeated equal-depth test. Each conflict
     // costs two reads, including the first return, but a second visit
     // to the same strip must hit. No failed test writes a depth lane.

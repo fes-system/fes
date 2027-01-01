@@ -195,7 +195,7 @@ module fes_sst1_raster (
     // epoch without clearing tag RAM. Only beats dirtied since that clear
     // can hit, and each such write installed its own complete tagged line.
     // Uploads and partial clears disable both the map and cache together.
-    localparam int Z_BITS = 11;
+    localparam int Z_BITS = 9;
     (* ramstyle = "M20K, no_rw_check" *) logic [271-Z_BITS:0] z_lines [1<<Z_BITS];
     logic [255:0] line_data;
     logic [15:Z_BITS] line_tag;
