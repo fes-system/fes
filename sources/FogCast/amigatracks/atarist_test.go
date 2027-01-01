@@ -1,0 +1,105 @@
+package amigatracks
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"testing"
+
+	"github.com/fes-system/fes/sources/software/corepackage"
+)
+
+// stBlock is one sector as an ST writes it: gap, ID, gap, data and its tail.
+func stBlock(cylinder, side, sector int, data []byte) block {
+	part := func(body ...byte) []byte { return binary.BigEndian.AppendUint16(body, stCRC(body)) }
+	syncs := sync(0x4489, 0x4489, 0x4489)
+	elements := [][]byte{syncs, plain(part(markID, byte(cylinder), byte(side), byte(sector), 2)...), plain(bytes.Repeat([]byte{0x4e}, 22)...), syncs}
+	for body := part(append([]byte{markData}, data...)...); len(body) > 0; {
+		n := min(200, len(body))
+		elements, body = append(elements, plain(body[:n]...)), body[n:]
+	}
+	return block{cells: 2 * 8 * (3 + 7 + 22 + 3 + 1 + len(data) + 2), gap: 2 * 8 * 40, gapDefault: 0x4e, data: stream(elements...)}
+}
+
+func stTrack(cylinder, side, sectors int, fill func(sector int) []byte) testTrack {
+	t := testTrack{cylinder: uint32(cylinder), side: uint32(side), density: 2, start: 20000}
+	for n := 1; n <= sectors; n++ {
+		t.blocks = append(t.blocks, stBlock(cylinder, side, n, fill(n)))
+	}
+	return t
+}
+
+func TestAtariSTDiskBecomesItsSectors(t *testing.T) {
+	sector := func(track, n int) []byte { return bytes.Repeat([]byte{byte(track), byte(n)}, stSector/2) }
+	disk := func(cylinders, heads, sectors int, boot []byte) (tracks []testTrack) {
+		for c := range cylinders {
+			for h := range heads {
+				tracks = append(tracks, stTrack(c, h, sectors, func(n int) []byte {
+					if c+h == 0 && n == 1 && boot != nil {
+						return boot
+					}
+					return sector(2*c+h, n)
+				}))
+			}
+		}
+		return tracks
+	}
+	boot := make([]byte, stSector)
+	binary.LittleEndian.PutUint16(boot[11:], stSector)
+	binary.LittleEndian.PutUint16(boot[19:], 81*10)
+	binary.LittleEndian.PutUint16(boot[24:], 10)
+	binary.LittleEndian.PutUint16(boot[26:], 1)
+	for name, c := range map[string]struct {
+		tracks []testTrack
+		want   corepackage.AtariStGeometry
+	}{
+		"double-sided":                        {disk(80, 2, 9, nil), corepackage.AtariStGeometry{Tracks: 80, Heads: 2, Sectors: 9}},
+		"one side, last cylinder empty":       {disk(79, 1, 9, nil), corepackage.AtariStGeometry{Tracks: 80, Heads: 2, Sectors: 9}},
+		"ten sectors, as its boot sector has": {disk(80, 1, 10, boot), corepackage.AtariStGeometry{Tracks: 81, Heads: 1, Sectors: 10}},
+		"ten sectors, no boot sector":         {disk(82, 1, 10, nil), corepackage.AtariStGeometry{Tracks: 82, Heads: 2, Sectors: 10}},
+	} {
+		image, err := FromIPF(ipfFile(encoderCAPS, platformAtariST, c.tracks...))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got, _ := corepackage.AtariStGeometryForSize(int64(len(image))); got != c.want {
+			t.Fatalf("%s: %d bytes, %+v", name, len(image), got)
+		}
+		for _, track := range c.tracks {
+			cyl, side := int(track.cylinder), int(track.side)
+			for n := 1; n <= len(track.blocks); n++ {
+				want := sector(2*cyl+side, n)
+				if cyl+side == 0 && n == 1 && name == "ten sectors, as its boot sector has" {
+					want = boot
+				}
+				at := ((cyl*c.want.Heads+side)*c.want.Sectors + n - 1) * stSector
+				if !bytes.Equal(image[at:at+stSector], want) {
+					t.Fatalf("%s: cylinder %d side %d sector %d differs", name, cyl, side, n)
+				}
+			}
+		}
+	}
+}
+
+func TestAtariSTDiskThatSectorsCannotHoldIsRefused(t *testing.T) {
+	zeros := func(int) []byte { return make([]byte, stSector) }
+	damaged := stTrack(1, 0, 9, zeros)
+	damaged.blocks[3].data[60] ^= 1 // in the data, so its checksum is wrong
+	other := stTrack(1, 0, 9, zeros)
+	other.blocks[8] = stBlock(1, 0, 11, zeros(0))
+	for name, c := range map[string]struct {
+		track testTrack
+		want  error
+	}{
+		"bad checksum":   {damaged, ErrSTProtected},
+		"odd number":     {other, ErrSTProtected},
+		"wrong cylinder": {stTrack(2, 0, 9, zeros), ErrSTProtected},
+		"few sectors":    {stTrack(1, 0, 5, zeros), ErrSTProtected},
+		"eleven sectors": {stTrack(1, 0, 11, zeros), ErrSTFull},
+	} {
+		c.track.cylinder = 1
+		if _, err := FromIPF(ipfFile(encoderCAPS, platformAtariST, stTrack(0, 0, 9, zeros), c.track)); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

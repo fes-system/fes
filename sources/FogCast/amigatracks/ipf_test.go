@@ -299,7 +299,7 @@ func TestRefusedFiles(t *testing.T) {
 	if !IsIPF(good) || IsIPF(good[:7]) || IsIPF(make([]byte, 100)) {
 		t.Fatal("IsIPF is wrong")
 	}
-	if _, err := FromIPF(ipfFile(encoderCAPS, 2, testTrack{density: 2, blocks: []block{long()}})); !errors.Is(err, ErrNotAmiga) {
+	if _, err := FromIPF(ipfFile(encoderCAPS, 3, testTrack{density: 2, blocks: []block{long()}})); !errors.Is(err, ErrUnknownComputer) {
 		t.Fatalf("a disk of another computer: %v", err)
 	}
 	refuse := func(name string, file []byte, want string) {
