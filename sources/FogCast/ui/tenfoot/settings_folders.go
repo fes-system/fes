@@ -42,7 +42,7 @@ func (a *App) openRoomGamesFoldersLocked(systems ...string) {
 	}
 	a.openSettingsLocked()
 	a.openSettingsSectionLocked(settingsSectionFolders)
-	a.settingsFoldersFromRoom = true
+	a.settingsFromRoom = true
 	a.settingsFolderSystems = systems
 	if len(systems) > 0 {
 		a.settingsFocusSystem = systems[0]
@@ -98,7 +98,7 @@ func (a *App) openGamesPlacesRoomLocked() {
 		a.status = a.settingsStatus
 		return
 	}
-	a.gamesPlacesSystems, a.gamesPlacesFromRoom = a.settingsFolderSystems, a.settingsFoldersFromRoom
+	a.gamesPlacesSystems, a.gamesPlacesFromRoom = a.settingsFolderSystems, a.settingsFromRoom
 	a.closeSettingsLocked()
 	a.gamesPlacesFromSettings = true
 	// The games page card names the page's address and PIN, which Settings
@@ -142,7 +142,7 @@ func (a *App) reopenGamesFoldersAfterRoomLocked(left string) {
 	a.publishSetupStatusLocked(time.Now())
 	a.openSettingsLocked()
 	a.openSettingsSectionLocked(settingsSectionFolders)
-	a.settingsFolderSystems, a.settingsFoldersFromRoom = a.gamesPlacesSystems, a.gamesPlacesFromRoom
+	a.settingsFolderSystems, a.settingsFromRoom = a.gamesPlacesSystems, a.gamesPlacesFromRoom
 	a.gamesPlacesSystems, a.gamesPlacesFromRoom = nil, false
 	if replaced != nil {
 		// Back on the folder that was changed, once the folders arrive.

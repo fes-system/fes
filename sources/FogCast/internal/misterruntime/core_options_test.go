@@ -320,8 +320,9 @@ func TestCoreOptionsRejectUnboundOrUnavailableChoices(t *testing.T) {
 		if _, err := rt.CoreOptions(ctx, request, b); err == nil {
 			t.Fatalf("accepted %+v", request)
 		}
-		if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
-			t.Fatalf("persisted a rejected edit: %v %v", entries, err)
+		core := port.response.ActivePackage.Descriptor.Core.ID
+		if picks := rt.optionPicks(core, "one"); len(picks.core) != 0 || len(picks.game) != 0 {
+			t.Fatalf("persisted a rejected edit: %+v", picks)
 		}
 	}
 	reject(req) // the client cannot declare its own active game
@@ -414,5 +415,68 @@ func TestCoreOptionsClearGameBindingAfterNonStreamReplacement(t *testing.T) {
 	}
 	if port.region != 1 {
 		t.Fatalf("game-a saved setting was lost or overwritten: region=%d", port.region)
+	}
+}
+
+// A port that has run once can be set up while it is stopped, for all its
+// games or for one, and its next game starts with that.
+func TestAStoppedPortKeepsItsMenu(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "options")
+	ctx := context.Background()
+	status := portWithFiles(t)
+	core := status.ActivePackage.Descriptor.Core.ID
+	b := protocol.DevelopmentMediaBinding{PackageID: status.ActivePackage.PackageID, Generation: *status.Generation,
+		Stream: true, GameID: "demo", BaseMediaID: strings.Repeat("a", 64)}
+	idle := NewRuntime(&portControl{}, "", 0, 0, WithCoreOptionsRoot(root))
+	ask := func(req protocol.SavedCoreOptionsRequest) protocol.CoreOptions {
+		t.Helper()
+		req.CoreID = core
+		got, apiErr := idle.SavedCoreOptions(ctx, req)
+		if apiErr != nil || !got.Valid() {
+			t.Fatalf("%+v: %+v %v", req, got, apiErr)
+		}
+		return got
+	}
+	if got := ask(protocol.SavedCoreOptionsRequest{}); len(got.Options) != 0 {
+		t.Fatalf("a port that never ran has %+v", got.Options)
+	}
+	play := func(response Protocol2Response) *portControl {
+		t.Helper()
+		control := &portControl{response: response}
+		media := b
+		media.PackageID = response.ActivePackage.PackageID
+		if apiErr := NewRuntime(control, "", 0, 0, WithCoreOptionsRoot(root)).LoadDevelopmentMedia(ctx, 4, strings.NewReader("game"), media); apiErr != nil {
+			t.Fatal(apiErr)
+		}
+		return control
+	}
+	play(status)
+	got := ask(protocol.SavedCoreOptionsRequest{})
+	if len(got.Options) != 3 || got.Options[0].Label != "Region" || got.Options[2].Label != "Mapper" || got.Options[1].Disabled {
+		t.Fatalf("kept menu %+v", got.Options)
+	}
+	got = ask(protocol.SavedCoreOptionsRequest{Set: &protocol.CoreOptionChange{ID: 70, Value: 1}})
+	if v := got.Options[0].CoreValue; v == nil || *v != 1 {
+		t.Fatalf("region %+v", got.Options[0])
+	}
+	got = ask(protocol.SavedCoreOptionsRequest{GameID: "demo", SetGame: true, Set: &protocol.CoreOptionChange{ID: 21, Value: 2}})
+	if v := got.Options[2].GameValue; v == nil || *v != 2 || got.Options[2].CoreValue != nil || got.GameID != "demo" {
+		t.Fatalf("mapper %+v", got.Options[2])
+	}
+	if c := play(status); c.region != 1 || c.mapper != 2 {
+		t.Fatalf("the next game started with region %d, mapper %d", c.region, c.mapper)
+	}
+	if got = ask(protocol.SavedCoreOptionsRequest{GameID: "demo", SetGame: true, Set: &protocol.CoreOptionChange{ID: 21}, Reset: true}); got.Options[2].GameValue != nil {
+		t.Fatalf("reset left %+v", got.Options[2])
+	}
+	for _, bad := range []protocol.SavedCoreOptionsRequest{
+		{CoreID: core, Set: &protocol.CoreOptionChange{ID: 99, Value: 1}},
+		{CoreID: core, Set: &protocol.CoreOptionChange{ID: 70, Value: 2}},
+		{CoreID: core, SetGame: true, Set: &protocol.CoreOptionChange{ID: 70, Value: 1}},
+		{CoreID: "../" + core},
+	} {
+		if _, apiErr := idle.SavedCoreOptions(ctx, bad); apiErr == nil || apiErr.Code != protocol.CodeBadRequest {
+			t.Errorf("%+v: %v", bad, apiErr)
+		}
 	}
 }

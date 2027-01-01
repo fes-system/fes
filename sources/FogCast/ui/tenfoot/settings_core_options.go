@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -24,6 +26,73 @@ type settingsCoreOptionsState struct {
 	// Use only the game identity the kit confirms for this generation.
 	gameID   string
 	editCore bool
+	// coreID is the idle port whose next session a core's page asked to set
+	// up, with the title chosen there. The kit lists what its menu last showed.
+	coreID    string
+	gameTitle string
+}
+
+// savedCoreOptionsLocked reports that Core settings is about an idle port.
+func (a *App) savedCoreOptionsLocked() bool {
+	return a.coreOptions.coreID != "" && a.session.State != "active"
+}
+
+// coreOptionsCurrentLocked reports that the options read are of the port shown.
+func (a *App) coreOptionsCurrentLocked() bool {
+	return a.savedCoreOptionsLocked() || samePlayHIDSession(a.coreOptions.session, a.session)
+}
+
+// coreHasSettingsLocked gives a room its test for a core with settings to
+// choose between games. The test reads only the core records, so a room may
+// call it without a.mu.
+func (a *App) coreHasSettingsLocked() func(coreID string) bool {
+	info, local := a.coreInfo, a.coreProfiles.provider != nil
+	return func(coreID string) bool {
+		e, ok, err := info.Get(coreID)
+		if err != nil || !ok {
+			return false
+		}
+		if o := e.Core.Options; o != nil && len(o.Options) != 0 && (local || o.Layout == machineModelLayout) {
+			return true
+		}
+		return !local && e.Core.Origin == corecatalog.OriginMiSTerPort
+	}
+}
+
+// openCoreSettingsLocked is a core page's Core settings: that core, and the
+// title chosen on the page. Back returns to the page.
+func (a *App) openCoreSettingsLocked(coreID, gameID, gameTitle string) {
+	if a.settingsBlockedLocked() {
+		a.openSettingsLocked()
+		if !a.settingsOpen {
+			a.status = "Settings are unavailable during play."
+		}
+		return
+	}
+	if !a.coreHasSettingsLocked()(coreID) {
+		return
+	}
+	a.openSettingsLocked()
+	if a.coreProfiles.provider != nil {
+		p := &a.coreProfiles
+		for i, titles := range p.cores {
+			if titles[0].CoreID != coreID {
+				continue
+			}
+			p.core, p.title, p.scope = i, 0, coreoptions.Core
+			for j, t := range titles {
+				if gameID != "" && t.GameID == gameID {
+					p.title = j
+				}
+			}
+		}
+	} else if _, ok := a.machineSchemaLocked(coreID); ok {
+		a.machineSettings.wanted, a.machineSettings.wantedCore = gameID, coreID
+	} else {
+		a.coreOptions = settingsCoreOptionsState{busy: a.coreOptions.busy, coreID: coreID, gameID: gameID, gameTitle: gameTitle, editCore: true}
+	}
+	a.openSettingsSectionLocked(settingsSectionCoreOptions)
+	a.settingsFromRoom = true
 }
 
 func (a *App) settingsCoreOptionsAvailableLocked() bool {
@@ -36,12 +105,15 @@ func (a *App) settingsCoreOptionsRowsLocked() []SettingsRow {
 	}
 	st := &a.coreOptions
 	switch {
-	case !a.settingsCoreOptionsAvailableLocked():
+	case !a.savedCoreOptionsLocked() && !a.settingsCoreOptionsAvailableLocked():
 		return note("no game running")
-	case !samePlayHIDSession(st.session, a.session) || st.options == nil && !st.failed:
+	case !a.coreOptionsCurrentLocked() || st.options == nil && !st.failed:
 		return note("reading…")
 	case st.options == nil:
 		return note("unavailable")
+	case len(st.options) == 0 && a.savedCoreOptionsLocked():
+		return []SettingsRow{{ID: "core-options-none", Label: "Core settings", Value: "play a game on this core once",
+			Description: "The core itself lists its settings. They show here after its first game."}}
 	case len(st.options) == 0:
 		return note("this core has none")
 	}
@@ -49,6 +121,9 @@ func (a *App) settingsCoreOptionsRowsLocked() []SettingsRow {
 	if st.gameID != "" {
 		scope := "This game"
 		help := "Customise this title. Reset a setting to follow the core."
+		if st.gameTitle != "" {
+			help = "Customise " + st.gameTitle + ". Reset a setting to follow the core."
+		}
 		if st.editCore {
 			scope = "Core"
 			help = "Set the default for this core. A game can override it."
@@ -99,7 +174,7 @@ func (s *settingsCoreOptionsState) selection(o protocol.CoreOption) (uint, bool,
 
 func (a *App) settingsCoreOptionLocked(rowID string) (protocol.CoreOption, bool) {
 	text, ok := strings.CutPrefix(rowID, settingsCoreOptionRowPrefix)
-	if !ok || !samePlayHIDSession(a.coreOptions.session, a.session) {
+	if !ok || !a.coreOptionsCurrentLocked() {
 		return protocol.CoreOption{}, false
 	}
 	for _, option := range a.coreOptions.options {
@@ -114,7 +189,7 @@ func (a *App) settingsCoreOptionLocked(rowID string) (protocol.CoreOption, bool)
 // to the same menu, including a cartridge change within one kit session.
 func (a *App) handleLiveCoreOptionsLocked(cmd Command, rowID string) {
 	st := &a.coreOptions
-	if !a.settingsCoreOptionsAvailableLocked() || st.busy || !samePlayHIDSession(st.session, a.session) {
+	if !a.savedCoreOptionsLocked() && !a.settingsCoreOptionsAvailableLocked() || st.busy || !a.coreOptionsCurrentLocked() {
 		return
 	}
 	changeScope := cmd == CmdFilterNext || cmd == CmdFilterPrev
@@ -153,7 +228,7 @@ func (a *App) handleLiveCoreOptionsLocked(cmd Command, rowID string) {
 }
 
 func (a *App) refreshCoreOptionsLocked() {
-	if !samePlayHIDSession(a.coreOptions.session, a.session) {
+	if !a.coreOptionsCurrentLocked() {
 		a.coreOptions = settingsCoreOptionsState{busy: a.coreOptions.busy}
 	}
 	if !a.coreOptions.busy {
@@ -166,9 +241,11 @@ func (a *App) refreshCoreOptionsLocked() {
 }
 
 func (a *App) requestCoreOptionsLocked(req protocol.CoreOptionsRequest) {
-	if !a.settingsCoreOptionsAvailableLocked() {
+	saved := a.savedCoreOptionsLocked()
+	if !saved && !a.settingsCoreOptionsAvailableLocked() {
 		return
 	}
+	core, game := a.coreOptions.coreID, a.coreOptions.gameID
 	prior, client, ctx := a.session, a.client, a.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -180,7 +257,11 @@ func (a *App) requestCoreOptionsLocked(req protocol.CoreOptionsRequest) {
 		var got protocol.CoreOptions
 		var err error
 		for attempt := 0; ; attempt++ {
-			got, err = client.CoreOptions(ctx, prior, req)
+			if saved {
+				got, err = client.SavedCoreOptions(ctx, protocol.SavedCoreOptionsRequest{CoreID: core, GameID: game, SetGame: req.GameID != "", Set: req.Set, Reset: req.Reset})
+			} else {
+				got, err = client.CoreOptions(ctx, prior, req)
+			}
 			if err == nil || attempt >= maxTransientBusyRetries || !isTransientHostBusy(err) {
 				break
 			}
@@ -192,7 +273,8 @@ func (a *App) requestCoreOptionsLocked(req protocol.CoreOptionsRequest) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		a.coreOptions.busy = false
-		if !samePlayHIDSession(prior, a.session) {
+		if saved != a.savedCoreOptionsLocked() || saved && (core != a.coreOptions.coreID || game != a.coreOptions.gameID) ||
+			!saved && !samePlayHIDSession(prior, a.session) {
 			if a.settingsSection == settingsSectionCoreOptions {
 				a.refreshCoreOptionsLocked()
 			}
@@ -207,7 +289,9 @@ func (a *App) requestCoreOptionsLocked(req protocol.CoreOptionsRequest) {
 				a.requestCoreOptionsLocked(protocol.CoreOptionsRequest{})
 			} else {
 				a.coreOptions.options = nil
-				a.coreOptions.gameID = ""
+				if !saved {
+					a.coreOptions.gameID = ""
+				}
 			}
 			return
 		}

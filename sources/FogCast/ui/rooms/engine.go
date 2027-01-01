@@ -203,6 +203,8 @@ type Options struct {
 	// CorePresentations lists installed cores whose catalog entry carries a
 	// presentation block, in catalog order. Nil lists none.
 	CorePresentations func() []corecatalog.CoreV2
+	// CoreHasSettings reports a core with settings to choose between games.
+	CoreHasSettings func(coreID string) bool
 	// CoreIcon returns the stored catalog icon of an installed core
 	// (image.core_icon). Nil has none.
 	CoreIcon func(coreID string) ([]byte, bool)

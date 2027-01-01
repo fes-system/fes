@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -237,5 +239,94 @@ func TestLiveCoreSettingsGameOverridesAndBack(t *testing.T) {
 	if len(writes) != 3 || writes[0].GameID != gameID || writes[0].Set.Value != 0 || writes[0].Reset ||
 		writes[1].GameID != "" || writes[1].Set.Value != 2 || !writes[2].Reset || writes[2].GameID != gameID {
 		t.Fatalf("wrong scope or reset: %+v", writes)
+	}
+}
+
+// A port's page opens the settings its menu last showed, without a game
+// running. Back returns to the page.
+func TestCorePageOpensAStoppedPortsSettings(t *testing.T) {
+	var mu sync.Mutex
+	menu := []protocol.CoreOption{}
+	var last protocol.SavedCoreOptionsRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/library/core-options" {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		var req protocol.SavedCoreOptionsRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.CoreID != "mister.pce" || req.GameID != "demo" {
+			t.Errorf("request %+v %v", req, err)
+		}
+		if req.Set != nil {
+			last = req
+			value := req.Set.Value
+			if req.SetGame {
+				menu[0].GameValue = &value
+			} else {
+				menu[0].CoreValue = &value
+			}
+		}
+		_ = json.NewEncoder(w).Encode(protocol.CoreOptions{Options: menu, GameID: req.GameID})
+	}))
+	t.Cleanup(server.Close)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	t.Cleanup(app.Stop)
+	e, ok, err := app.coreInfo.Get("fes.zx81")
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	port := e.Core
+	port.CoreID, port.Origin = "mister.pce", corecatalog.OriginMiSTerPort
+	port.Source = &corecatalog.SourceV2{Repo: "https://github.com/fes-system/pce", Commit: strings.Repeat("a", 40),
+		UpstreamRepo: "https://github.com/MiSTer-devel/TurboGrafx16_MiSTer", UpstreamCommit: strings.Repeat("b", 40)}
+	if err := app.coreInfo.Put(coreinfo.Entry{SourceID: corecatalog.OfficialSourceID, Core: port}); err != nil {
+		t.Fatal(err)
+	}
+	has := app.coreHasSettingsLocked()
+	if !has("mister.pce") || has("fes.pong") || has("no.such") {
+		t.Fatal("wrong cores offer settings")
+	}
+	open := func() {
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		app.openCoreSettingsLocked("mister.pce", "demo", "Demo Game")
+	}
+	open()
+	waitFor(t, app, "the hint to play once", func(s Snapshot) bool {
+		return s.Settings.Open && s.Settings.Rows[len(s.Settings.Rows)-1].Value == "play a game on this core once"
+	})
+	app.HandleCommand(CmdBack, time.Now())
+	if app.Snapshot().Settings.Open {
+		t.Fatal("Back went to the Control Panel, not the core's page")
+	}
+	mu.Lock()
+	menu = []protocol.CoreOption{{ID: 70, Label: "Console", Values: []string{"PC Engine", "SuperGrafx"}}}
+	mu.Unlock()
+	open()
+	row := func(s Snapshot, label string) string {
+		for _, r := range s.Settings.Rows {
+			if r.Label == label {
+				return r.Value
+			}
+		}
+		return ""
+	}
+	snap := waitFor(t, app, "the kept menu", func(s Snapshot) bool { return row(s, "Console") == "PC Engine" && row(s, "Scope") == "Core" })
+	if snap.Settings.LiveCore {
+		t.Fatal("a stopped port is shown as running")
+	}
+	app.HandleCommand(CmdDown, time.Now())
+	app.HandleCommand(CmdRight, time.Now())
+	waitFor(t, app, "the core's choice", func(s Snapshot) bool { return row(s, "Console") == "SuperGrafx" })
+	app.HandleCommand(CmdFilterNext, time.Now())
+	waitFor(t, app, "the game's scope", func(s Snapshot) bool { return row(s, "Scope") == "This game" })
+	app.HandleCommand(CmdRight, time.Now())
+	waitFor(t, app, "the game's choice", func(s Snapshot) bool { return row(s, "Console") == "PC Engine" })
+	mu.Lock()
+	defer mu.Unlock()
+	if !last.SetGame || last.Set.Value != 0 {
+		t.Fatalf("last change %+v", last)
 	}
 }

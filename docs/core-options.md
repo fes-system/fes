@@ -11,7 +11,10 @@ library data. It illustrates the DE25 FesOS launcher.
 
 ## Editing a setting
 
-Open **Settings → Core settings**. From **Game info**, opening Settings goes
+Open **Settings → Core settings**, or press Y on a core's own page and choose
+**Core settings**, which starts on that core and returns to its page. A MiSTer
+port on DE25 Linux lists its settings itself, so play a game on it once first.
+From **Game info**, opening Settings goes
 straight to the selected game when it has options. The panel only appears
 when the backend can offer controls. Pick a core and title, then choose
 where the change belongs.

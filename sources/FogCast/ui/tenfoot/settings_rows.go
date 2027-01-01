@@ -49,7 +49,7 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		Open:                true,
 		Section:             a.settingsSection,
 		Title:               a.settingsTitleLocked(),
-		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.coreProfiles.provider == nil && !a.machineSettingsAvailableLocked(),
+		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.settingsCoreOptionsAvailableLocked(),
 		LiveCoreGameID:      a.coreOptions.gameID,
 		Index:               a.settingsIndex,
 		ScopeFocus:          a.settingsScopeFocus,
@@ -99,7 +99,7 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		if a.coreProfiles.provider != nil {
 			return a.coreProfiles.rows()
 		}
-		if a.machineSettingsAvailableLocked() {
+		if a.machineSettingsShownLocked() {
 			return a.machineSettingsRowsLocked()
 		}
 		return a.settingsCoreOptionsRowsLocked()
@@ -690,7 +690,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsDefaultHint(kind, leave)
 	}
 	id := rows[a.settingsIndex].ID
-	if a.settingsSection == settingsSectionCoreOptions && a.machineSettingsAvailableLocked() {
+	if a.settingsSection == settingsSectionCoreOptions && a.machineSettingsShownLocked() {
 		if id != coreOptionTitleRow && !strings.HasPrefix(id, coreOptionPrefix) {
 			return backWord(kind) + " " + leave
 		}
