@@ -103,7 +103,7 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 		t.Fatalf("AnalogGun round-trip = %+v, err=%v", gunGot, err)
 	}
 	for _, mode := range []uint32{
-		InputModeAnalogGunStd, InputModeHarley, InputModeTwinStick, InputModeSki, InputModeMagTruck,
+		InputModeAnalogGunStd, InputModeHarley, InputModeTwinStick, InputModeSki, InputModeMagTruck, InputModeAnalogJoystick,
 	} {
 		mh := v4
 		mh.InputMode = mode
@@ -143,9 +143,9 @@ func TestHeaderRoundTripAndValidation(t *testing.T) {
 		t.Fatal("expected error for unaligned/overflowing mirror into upper VROM window")
 	}
 	badMode := v4
-	badMode.InputMode = 12
+	badMode.InputMode = 13
 	if _, err := EncodeHeader(badMode); err == nil {
-		t.Fatal("expected error for unsupported input mode 12")
+		t.Fatal("expected error for unsupported input mode 13")
 	}
 	// Accept Step 2.0 and Step 2.1 + EncryptionKey header round-trip and reject unknown stepping 4.
 	s20 := soc
@@ -222,19 +222,15 @@ func TestLookupSet(t *testing.T) {
 		"fvipers2", "fvipers2o", "oceanhun", "oceanhuna", "lamachin",
 		"eca", "ecaj", "ecau", "ecap", "harley", "harleya",
 		"von2", "von2a", "von2o", "von254g", "skichamp", "magtruck",
+		"srally2", "srally2dx", "srally2p", "srally2pa",
+		"daytona2", "dayto2pe", "swtrilgy", "swtrilgya", "swtrilgyp", "spikeout", "spikeofe",
 	} {
 		if LookupSet(name) == nil {
 			t.Errorf("LookupSet(%q) = nil", name)
 		}
 	}
-	if LookupSet("daytona2.zip") != nil {
-		t.Error("expected daytona2.zip (MPEG board) to be unsupported")
-	}
-	if LookupSet("spikeout.zip") != nil {
-		t.Error("expected spikeout.zip (MPEG board) to be unsupported")
-	}
-	if LookupSet("swtrilgy.zip") != nil {
-		t.Error("expected swtrilgy.zip (MPEG board) to be unsupported")
+	if LookupSet("dirtdvls.zip") != nil {
+		t.Error("expected dirtdvls.zip to be unsupported")
 	}
 	if s := LookupSet("vs2.zip"); s == nil || s.Stepping != Stepping20 || s.EncryptionKey != 0 || s.InputMode != InputModeSoccer {
 		t.Fatalf("LookupSet(vs2.zip) = %+v, want Step 2.0 unencrypted Soccer", s)
@@ -265,7 +261,8 @@ func TestLookupSet(t *testing.T) {
 		scudClones[2].Name != "scuddxo" || scudClones[3].Name != "scudplus" || scudClones[4].Name != "scudplusa" {
 		t.Fatalf("MergedClones(scud.zip) = %+v", scudClones)
 	}
-	if !HasMergedClones("vs298.zip") || !HasMergedClones("vs2v991.zip") || !HasMergedClones("scud.zip") || HasMergedClones("daytona2.zip") {
+	if !HasMergedClones("vs298.zip") || !HasMergedClones("vs2v991.zip") || !HasMergedClones("scud.zip") ||
+		!HasMergedClones("daytona2.zip") || !HasMergedClones("swtrilgy.zip") {
 		t.Fatal("unexpected HasMergedClones results")
 	}
 	for _, name := range []string{"vs215", "vs215o", "vs29815", "vs29915"} {
@@ -934,6 +931,62 @@ func TestDSB2HeaderAndSrally2(t *testing.T) {
 		wantMpeg := []byte{0xcd, 0x0c, 0x9a, 0x19}
 		if !bytes.Equal(built.Sections[7][:4], wantMpeg) {
 			t.Fatalf("%s DSB2 mpeg[0:4] = %x, want %x", name, built.Sections[7][:4], wantMpeg)
+		}
+	}
+}
+
+func TestModel3RemainingDSB2Sets(t *testing.T) {
+	cases := []struct {
+		zipName  string
+		setName  string
+		wantMode uint32
+		wantKey  uint32
+		wantP1   uint32
+		wantBlen uint32
+		wantSlen uint32
+	}{
+		{"daytona2.zip", "daytona2", InputModeVehicleShift4, 0x29250e16, VehicleShift4InitSysP1, BankBBankedCromMaxSize, BankBSoundSamplesMaxSize},
+		{"dayto2pe.zip", "dayto2pe", InputModeVehicleShift4, 0x29222cc4, VehicleShift4InitSysP1, BankBBankedCromMaxSize, BankBSoundSamplesMaxSize},
+		{"swtrilgy.zip", "swtrilgy", InputModeAnalogJoystick, 0x31272a01, StdStep2InitSysP1, BankBBankedCromSize, BankBSoundSamplesSize},
+		{"swtrilgy.zip", "swtrilgya", InputModeAnalogJoystick, 0x31272a01, StdStep2InitSysP1, BankBBankedCromSize, BankBSoundSamplesSize},
+		{"swtrilgy.zip", "swtrilgyp", InputModeAnalogJoystick, 0x31272a01, StdStep2InitSysP1, BankBBankedCromSize, BankBSoundSamplesSize},
+		{"spikeout.zip", "spikeout", InputModeVF3, 0x292f2b04, StdStep2InitSysP1, BankBBankedCromMaxSize, BankBSoundSamplesMaxSize},
+		{"spikeofe.zip", "spikeofe", InputModeVF3, 0x29236fc8, StdStep2InitSysP1, BankBBankedCromMaxSize, BankBSoundSamplesMaxSize},
+	}
+	for _, tc := range cases {
+		s := LookupSet(tc.setName)
+		if s == nil {
+			t.Fatalf("LookupSet(%q) returned nil", tc.setName)
+		}
+		if s.Stepping != Stepping21 || s.InputMode != tc.wantMode || s.EncryptionKey != tc.wantKey || s.InitSysP1 != tc.wantP1 {
+			t.Fatalf("%s metadata mismatch: step=%d mode=%d key=0x%x p1=0x%x", tc.setName, s.Stepping, s.InputMode, s.EncryptionKey, s.InitSysP1)
+		}
+		romPath := "/mnt/emuhd/Games/Arcade/MAME/0.256/roms/" + tc.zipName
+		if !fileExists(romPath) {
+			t.Logf("skipping %s (ROM absent)", tc.setName)
+			continue
+		}
+		zr, err := zip.OpenReader(romPath)
+		if err != nil {
+			t.Fatalf("open %s: %v", romPath, err)
+		}
+		built, err := s.BuildFromZIPs(context.Background(), []*zip.Reader{&zr.Reader})
+		zr.Close()
+		if err != nil {
+			t.Fatalf("%s BuildFromZIPs: %v", tc.setName, err)
+		}
+		hdr, err := ParseHeader(built.Header)
+		if err != nil {
+			t.Fatalf("%s ParseHeader: %v", tc.setName, err)
+		}
+		if len(hdr.Regions) != 8 {
+			t.Fatalf("%s regions = %d, want 8", tc.setName, len(hdr.Regions))
+		}
+		if hdr.Regions[4].ByteLen != tc.wantSlen || hdr.Regions[5].ByteLen != tc.wantBlen {
+			t.Fatalf("%s snd/banked len = (%d, %d), want (%d, %d)", tc.setName, hdr.Regions[4].ByteLen, hdr.Regions[5].ByteLen, tc.wantSlen, tc.wantBlen)
+		}
+		if hdr.Regions[6].BankBOffset != BankBDsb2PrgOffset || hdr.Regions[7].BankBOffset != BankBDsb2MpegOffset {
+			t.Fatalf("%s DSB2 regions mismatch: %+v %+v", tc.setName, hdr.Regions[6], hdr.Regions[7])
 		}
 	}
 }
