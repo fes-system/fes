@@ -6791,7 +6791,7 @@ local Stop instead. F12 on the idle menu does nothing.
 Shift+F12 during play puts in the next disk of the running title's set and
 leaves the machine on screen (`nextSessionDiskLocked`): the first live drive
 whose title has a set takes the disk after the one in it, after the last one
-the first again. It uses the media picker's own change (`putSetDisk`).On
+the first again. It uses the media picker's own change (`putSetDisk`). On
 the open menu the key does what the next-disk row does. With
 the surround shown, a notice over the machine picture names the disk for four
 seconds; with it off the change is silent. A title without a set opens the
