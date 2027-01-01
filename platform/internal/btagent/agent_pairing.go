@@ -132,15 +132,22 @@ func (a *agent) finishPair(ctx context.Context, result pairResult) {
 	delete(a.pairDisconnected, result.dev.Path)
 	if result.owner != a.bluezOwner || result.generation != a.deviceGeneration[result.dev.Path] {
 		a.attempts.Finish(result.dev.Path, false, time.Now())
+		if a.clearPasskey(result.dev.Path) {
+			a.publishSnapshot()
+		}
 		return
 	}
 	pairSucceeded := result.pairErr == nil
 	a.attempts.Finish(result.dev.Path, pairSucceeded, time.Now())
 	a.applyPairOutcome(result)
 	if !pairSucceeded {
+		if a.clearPasskey(result.dev.Path) {
+			a.publishSnapshot()
+		}
 		a.logf("pair:"+result.dev.Path, "bluetooth: pair %s: %v", result.dev.Path, result.pairErr)
 		return
 	}
+	a.clearPasskey(result.dev.Path)
 	a.attempts.ForgetConnect(result.dev.Path)
 	a.resetStaleBondRemoval(result.dev.Path)
 	a.allowCall(result.dev.Path)

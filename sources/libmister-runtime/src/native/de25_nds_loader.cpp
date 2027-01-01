@@ -497,8 +497,10 @@ Error De25NdsLoader::ApplyController(std::uint8_t index, std::uint16_t buttons, 
 	if (!session_ || session_->phase != Session::running || index >= 2 || buttons > kControllerButtonMask)
 		return {ErrorCode::invalid_request, "invalid or inactive DS controller", "input"};
 	// Protocol 2 bit order: Up, Down, Left, Right, A, B, Select, Start, X, Y, L, R.
-	// The loader uses the DS KEYINPUT and EXTKEYIN order, active high.
-	constexpr unsigned key_bits[] = {6, 7, 5, 4, 0, 1, 2, 3, 10, 11, 9, 8};
+	// The loader uses the DS KEYINPUT and EXTKEYIN order, active high. A pad's
+	// A, B, X and Y are its bottom, right, left and top buttons, where a real DS
+	// has B, A, Y and X.
+	constexpr unsigned key_bits[] = {6, 7, 5, 4, 1, 0, 2, 3, 11, 10, 9, 8};
 	std::uint16_t keys = 0;
 	for (unsigned bit : key_bits) {
 		keys |= (buttons & 1u) << bit;

@@ -22,6 +22,7 @@ TARGETS = {
     'm68882': ('sim-fes-m68882',),
     'fast68k': ('sim-fes-fast68k',),
     'arm': ('sim-fes-arm',),
+    'floppy': ('sim-fes-floppy',),
     'ramtest': ('sim-fes-ramtest',),
     'sh4': ('sim-fes-sh4',),
     'pcxt': ('sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',

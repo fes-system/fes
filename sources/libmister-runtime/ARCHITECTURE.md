@@ -515,7 +515,9 @@ For a DS session with required `fes.gamepad.ports` 1.0, `NativeHardware`
 routes each `set_controller` snapshot to [De25NdsLoader](src/native/de25_nds_loader.cpp).
 The loader holds one snapshot per port for this guest. It combines both
 with the diagnostic keys, keeps the lid and pause bits and writes only
-the Keys register at offset `0x20`. Keyboard HID remains on GP and the
+the Keys register at offset `0x20`. Face buttons go by their place on the
+pad: its A (bottom), B (right), X (left) and Y (top) press the DS's B, A,
+Y and X. Keyboard HID remains on GP and the
 board combines it with the loader input. Taking launcher focus releases
 both pads and lifts the pen. A new guest starts with neutral controls.
 
@@ -2058,7 +2060,9 @@ rejects unreadable sectors and requests that cross a stride or lead-out.
 The `mister-megacd-v1` profile pins the upstream MegaCD_20260603 RBF. A
 bound `FESMCD1` stream supplies a local 128 KiB BIOS, a raw Mode 1 boot
 track and optional CD audio. The shared raw-disc reader verifies and
-retains the staged file. The Mega-CD worker answers the core's drive
+retains the staged file. It checks an upload against its digest. The agent's
+kept copy, `<digest>.img`, was checked when it was made, so the reader checks
+only its size and structure. The Mega-CD worker answers the core's drive
 commands and sends data and CDDA through its two file slots. It shares the
 cartridge driver's SPI lock with input and backup transfers.
 
@@ -2074,7 +2078,7 @@ A format-6 DE25 shell package with the paired `sega32x` firmware slot
 also accepts a `FESBOOT1` prefix. Its only allowed entries are the
 2 KiB master and 1 KiB slave ROMs in that order, both for index 6.
 The raw disc reader verifies the header and reads both ROMs from the
-same open file as the disc. It checks the digest over the complete
+same open file as the disc. The digest covers the complete
 `FESMCD1` part, so adding the pair leaves disc identity and saves intact.
 The shell driver clears RUN and verifies readback for an expansion launch.
 The adapter checks emu.RESET, which the console's status bit 0 cannot assert.

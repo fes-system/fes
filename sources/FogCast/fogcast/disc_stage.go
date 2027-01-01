@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -66,7 +67,7 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 		return err
 	}
 	switch game.System {
-	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform:
+	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform, protocol.MegaCDPlatform, protocol.PceCDPlatform:
 	default:
 		return nil
 	}
@@ -79,8 +80,9 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 	defer release()
 	s.discProgress.Store(&DiscProgress{GameID: gameID})
 	defer s.discProgress.Store(nil)
+	var selection directCDSelection
 	if game.System != protocol.AmigaCD32Platform {
-		if _, err := s.directCDEntry(ctx, game); err != nil {
+		if selection, err = s.directCDEntry(ctx, game); err != nil {
 			return err
 		}
 	}
@@ -93,6 +95,21 @@ func (s *Service) PrepareDisc(parent context.Context, gameID string) error {
 		_, err = s.stageCDImage(ctx, gameID, root.Path, game.RelativePath)
 	case protocol.DreamcastPlatform:
 		_, err = s.stageDreamcast(ctx, gameID, true)
+	case protocol.MegaCDPlatform, protocol.PceCDPlatform:
+		// What the stream holds depends on the package the launch will load.
+		entry, err := s.boundDiscEntry(ctx, &selection)
+		if err != nil {
+			return err
+		}
+		inspection, err := s.installedCoreInspection(ctx, entry.PackageID)
+		if err != nil {
+			return err
+		}
+		media, _, err := s.readDirectCD(ctx, gameID, inspection.Descriptor)
+		if err != nil {
+			return err
+		}
+		return media.Close()
 	default:
 		_, err = s.stagePsxDisc(ctx, gameID, root.Path, game.RelativePath)
 	}
@@ -178,11 +195,23 @@ func (s *Service) stagePsxDisc(ctx context.Context, gameID, root, name string) (
 		return none, discPrepareError(err)
 	}
 	defer image.Close()
+	return s.stageOpenDisc(ctx, gameID, image, nil)
+}
+
+// stageOpenDisc stages a disc stream with the boot ROMs in prefix before it.
+// The digest it returns is the disc's own, which names the game's saves.
+func (s *Service) stageOpenDisc(ctx context.Context, gameID string, image *catalog.PceCDImage, prefix []byte) (protocol.DiskImageStatus, error) {
 	source, err := image.SourceKey(ctx)
 	if err != nil {
-		return none, discPrepareError(err)
+		return protocol.DiskImageStatus{}, discPrepareError(err)
 	}
-	return s.stageDisc(ctx, gameID, source, image.Size, func() (io.ReadCloser, error) { return io.NopCloser(image), nil })
+	if len(prefix) != 0 {
+		key := sha256.Sum256(append([]byte(source), prefix...))
+		source = hex.EncodeToString(key[:])
+	}
+	return s.stageDisc(ctx, gameID, source, int64(len(prefix))+image.Size, func() (io.ReadCloser, error) {
+		return io.NopCloser(io.MultiReader(bytes.NewReader(prefix), image)), nil
+	})
 }
 
 // stageDisc returns the kit's copy of the disc with the key source, and copies
@@ -225,7 +254,7 @@ func (s *Service) stageDisc(ctx context.Context, gameID, source string, size int
 			}
 		}()
 	}
-	hash := sha256.New()
+	hash := protocol.NewDiscHash()
 	progress := DiscProgress{GameID: gameID, TotalBytes: size}
 	started := progress
 	s.discProgress.Store(&started)
@@ -239,7 +268,7 @@ func (s *Service) stageDisc(ctx context.Context, gameID, source string, size int
 	if err != nil {
 		return none, kitDiskStagingError(err)
 	}
-	if !staged.Staged || staged.Size != size || staged.SHA256 != hex.EncodeToString(hash.Sum(nil)) {
+	if !staged.Staged || staged.Size != size || staged.SHA256 != hash.Digest() {
 		return none, canonicalError(protocol.CodeDigestMismatch, nil)
 	}
 	return staged, nil
