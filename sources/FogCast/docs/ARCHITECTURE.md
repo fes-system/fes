@@ -4970,7 +4970,7 @@ launcher and group restarts do not restore snapshots.
 The checkpoint covers `state/library.sqlite3`, including core entries and embedded
 firmware/media. It does not roll back separate settings, favorites/history,
 configuration, package files, media-cache or `library.sqlite3.media` (hard-disk
-images over 2 GiB; a restored catalog reports one that is gone, and importing
+images over 32 MiB; a restored catalog reports one that is gone, and importing
 the image again brings it back). The supervisor keeps at least the
 three newest catalog transitions by journal sequence, the pending operation and
 unreleased completion, and bounded rollback/readability records for the current
@@ -5992,7 +5992,8 @@ cursor. A snapshot of up to 64 MiB is a file in the temporary directory, which
 is in RAM on a kit. A larger one (a hard disk or CD image) is a file in
 `<catalog>.media`, beside the database, so importing or launching such an image
 needs that directory to be writable and the image's size free on its disk for
-as long as the snapshot is open. Making the image of a WHDLoad game takes the
+as long as the snapshot is open. A hard disk image over 32 MiB stays there as
+a file (`catalog/media_files.go`) and is opened in place, without a snapshot. Making the image of a WHDLoad game takes the
 same again beside the database. Failed imports and closed snapshots remove
 temporary files. Those outside the temporary directory lose their name as soon
 as they are open, where the system allows it, so a crash leaves none. Backups
@@ -6278,7 +6279,7 @@ stays volatile, so the agent inspects it without a game ID. A diskless
 `fes.computer` 1.1 adds identity word 16 and the pc386 interfaces; FogCast
 admits 1.0 and 1.1, and the agent accepts the runtime advertising one ABI at
 several minors (unique by id and version). A pc386 library entry binds a raw
-hard-disk image (`hard-disk` role, its own import route; images over 2 GiB
+hard-disk image (`hard-disk` role, its own import route; images over 32 MiB
 are files beside the catalog) and an
 optional CHS override; otherwise the host infers geometry from the image's MBR.
 Operators import the image with `fogcast core-hard-disk-install` or the web

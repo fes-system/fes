@@ -1329,7 +1329,7 @@ limit, hashes it, uploads it from where it is, and waits the host's hard-disk
 import budget. It fails if the host stored other bytes than it hashed.
 
 The import takes any size some core takes; selection and launch check the
-package's limit. The host stores an image of more than 2 GiB as a file in the
+package's limit. The host stores an image of more than 32 MiB as a file in the
 directory `<catalog>.media` beside the catalog database, not in the database,
 so allow for its full size there. It checks the digest at import. After that it
 checks only that the file is there with the right size, and opens it in place

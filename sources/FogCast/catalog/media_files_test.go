@@ -115,6 +115,41 @@ func TestLargeHardDisksAreFiles(t *testing.T) {
 	}
 }
 
+// Older hosts kept images of up to 2 GiB in the database. They stay readable,
+// and importing one again moves it to a file.
+func TestHardDiskFromAnOlderHostMovesToAFile(t *testing.T) {
+	ctx := context.Background()
+	s, _ := agedMediaStore(t)
+	image := bytes.Repeat([]byte("older"), 2<<20/5+512)[:2<<20]
+	media, _, err := s.ImportHardDiskMediaStream(ctx, int64(len(image)), bytes.NewReader(image))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.databaseMediaLimit = protocol.AtaDiskMinBytes
+	read := func() {
+		t.Helper()
+		got, reader, err := s.OpenCoreMedia(ctx, media.MediaID)
+		if err != nil || got != media {
+			t.Fatalf("open %+v %v", got, err)
+		}
+		if data, err := io.ReadAll(reader); errors.Join(err, reader.Close()) != nil || !bytes.Equal(data, image) {
+			t.Fatalf("read %d bytes, %v", len(data), err)
+		}
+	}
+	read()
+	if _, created, err := s.ImportHardDiskMediaStream(ctx, int64(len(image)), bytes.NewReader(image)); err != nil || created {
+		t.Fatalf("import again %v %v", created, err)
+	}
+	var chunks int
+	if err := s.db.QueryRow(`SELECT count(*) FROM core_media_chunks`).Scan(&chunks); err != nil || chunks != 0 {
+		t.Fatalf("%d chunks left, %v", chunks, err)
+	}
+	if _, err := os.Stat(s.mediaFilePath(media.MediaID)); err != nil {
+		t.Fatal(err)
+	}
+	read()
+}
+
 func TestGeometryOverrideOfALargeDisk(t *testing.T) {
 	const size = 19914 * 16 * 63 * 512
 	if !validDiskGeometryOverride(protocol.DiskGeometry{Cylinders: 16383, Heads: 16, SectorsPerTrack: 63}, size) {
