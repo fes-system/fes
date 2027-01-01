@@ -66,8 +66,8 @@ public:
 		std::uint16_t argument, std::uint64_t absolute_deadline_ms,
 		std::uint16_t* response) override;
 	// Send up to 512 bytes of an image, two per word, word N under index N. The
-	// DE25 bridge takes each word once the one before is acknowledged, and checks
-	// the slot and the held command once for all: the image's CRC covers its bytes.
+	// DE25 bridges take each word once the one before is acknowledged, and check
+	// their state and the held command once for all: the image's CRC covers its bytes.
 	Error SendBytes(std::uint8_t opcode, const std::uint8_t* bytes, std::size_t length,
 		std::uint64_t absolute_deadline_ms);
 	// Realign, then re-identify the same core.
