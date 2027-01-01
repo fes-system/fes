@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -17,7 +18,13 @@ type WindowQuery struct {
 	Query
 	Offset int
 	Letter string
+	// Around is a game ID. When the query lists that game, the slice is the
+	// Limit-sized page that holds it, in place of Offset and Letter.
+	Around string
 }
+
+// PageAround is the offset of the limit-sized page that holds row index.
+func PageAround(index, limit int) int { return index / limit * limit }
 
 // WindowPage is a bounded slice of games along with total count and the
 // 0-based index of the first item in each A–Z (or "#") bucket.
@@ -104,6 +111,10 @@ func (s *Store) QueryWindow(ctx context.Context, wq WindowQuery) (WindowPage, er
 	_ = rows.Close()
 
 	total := len(index)
+	around := -1
+	if wq.Around != "" {
+		around = slices.IndexFunc(index, func(row indexRow) bool { return row.id == wq.Around })
+	}
 	offset := max(wq.Offset, 0)
 	if letter := strings.TrimSpace(wq.Letter); letter != "" {
 		if idx, ok := letterOffsets[LetterBucket(letter)]; ok {
@@ -111,6 +122,9 @@ func (s *Store) QueryWindow(ctx context.Context, wq WindowQuery) (WindowPage, er
 		} else {
 			offset = 0
 		}
+	}
+	if around >= 0 {
+		offset = PageAround(around, normalized.Limit)
 	}
 	if total == 0 {
 		return WindowPage{Games: []Game{}, Total: 0, Offset: 0, LetterOffsets: letterOffsets}, nil

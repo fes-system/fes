@@ -568,6 +568,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 
 		if len(rawBatch) > 0 || len(autoBatch) > 0 {
 			var rawFrame CapturedFrame
+			var rawBuf []byte
 			gotRaw := false
 			for attempt := 0; attempt < maxRawCaptureRetries && !gotRaw; attempt++ {
 				if hasLastFrame {
@@ -578,7 +579,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 						if lastFrame.format == FormatIndex8 {
 							palPtr = &lastFramePalette
 						}
-						if cf, ok := captureRawFrameRGB24(w.backend, mapping, lastFrame, palPtr); ok {
+						if cf, ok := captureRawFrameRGB24(w.backend, mapping, lastFrame, palPtr, &rawBuf); ok {
 							rawFrame = cf
 							gotRaw = true
 							break
@@ -587,7 +588,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 				}
 				var zeroInit [CaptureSlotCount]uint32
 				if newest, ok := chooseNewestFrame(w.backend, &mapping, &zeroInit, 0); ok {
-					if cf, ok := captureRawFrameRGB24(w.backend, mapping, newest, nil); ok {
+					if cf, ok := captureRawFrameRGB24(w.backend, mapping, newest, nil, &rawBuf); ok {
 						rawFrame = cf
 						gotRaw = true
 						break
@@ -916,14 +917,18 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 
 		if cfg.Mode == ModeFrame || overlayOnlyRefresh || frame.interlaced || direct {
+			var err error
 			if direct {
-				copyDirectFrame(frame.pixels, frame.strideWords, mapping.ScanoutSlots[targetSlot], activeOverlay)
-			} else if err := scaler.ScaleBand(
-				scaleSrc, scaleStride,
-				scaleW, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
-				mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
-				0, PictureHeight, needPillarboxes, activeOverlay,
-			); err != nil {
+				err = scaler.CopyDirectFrame(frame.pixels, frame.strideWords, mapping.ScanoutSlots[targetSlot], activeOverlay)
+			} else {
+				err = scaler.ScaleBand(
+					scaleSrc, scaleStride,
+					scaleW, scaleH, cfg.Scale, cfg.CRT, scaleFmt, scalePal,
+					mapping.ScanoutSlots[targetSlot], dstStrideWords, dstXOffset,
+					0, PictureHeight, needPillarboxes, activeOverlay,
+				)
+			}
+			if err != nil {
 				failureMessage = err.Error()
 				break
 			}

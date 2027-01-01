@@ -292,6 +292,7 @@ type standardMockPort struct {
 
 	// ATA disk state
 	ataSectors   uint32
+	ataPrepared  bool
 	ataCommitted bool
 
 	// PC floppy units 1..2 state
@@ -583,7 +584,10 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		unit := index / cg.FesComputerDiskCommitWordCount
 		field := index % cg.FesComputerDiskCommitWordCount
 		if unit == 0 {
-			if index == 0 {
+			if !p.ataPrepared {
+				errFlag = true
+				resp = uint16(cg.FesComputerErrorInvalidState)
+			} else if index == 0 {
 				p.ataSectors = uint32(arg)
 			} else if index == 1 {
 				p.ataSectors |= uint32(arg) << 16
@@ -592,8 +596,13 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 			p.pcFloppies[unit].commitWords[field] = arg
 		}
 	case cg.FesComputerOpcodeDiskControl:
-		if index == cg.FesComputerAtaDiskUnit && uint32(arg) == cg.FesComputerDiskControlCommit {
-			p.ataCommitted = true
+		if index == cg.FesComputerAtaDiskUnit {
+			switch uint32(arg) {
+			case cg.FesComputerDiskControlPrepare:
+				p.ataPrepared, p.ataCommitted = true, false
+			case cg.FesComputerDiskControlCommit:
+				p.ataPrepared, p.ataCommitted = false, true
+			}
 		} else if index == cg.FesComputerAtapiCdUnit {
 			p.atapiCd.controls = append(p.atapiCd.controls, uint32(arg))
 			switch uint32(arg) {

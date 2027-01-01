@@ -33,6 +33,7 @@ void tick(Vfes_holly_frame& renderer) {
     renderer.eval();
     const bool texture_read = renderer.texture_valid && renderer.texture_ready;
     renderer.region_snoop = 0;
+    renderer.scene_read_hit = 0;
     renderer.scene_ready = ++clocks % 5 != 0 && (!texture_read || renderer.scene_write);
     if (texture_read) read_beat(renderer, renderer.texture_address - vram_base);
     renderer.eval();

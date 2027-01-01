@@ -569,3 +569,21 @@ func TestListenerReclaimsStuckPreestablishedSlot(t *testing.T) {
 		t.Fatalf("NumberOfAcquired = %d, want 0", got)
 	}
 }
+
+func TestInterfaceLnetoConfigBoundsBoardTCPWindow(t *testing.T) {
+	cfg := interfaceLnetoConfig()
+	wantWindow := 16 * (gnet.MTU - 40)
+	if cfg.TCPBufferSize != wantWindow {
+		t.Fatalf("TCPBufferSize = %d, want %d", cfg.TCPBufferSize, wantWindow)
+	}
+	if cfg.TCPBufferSize%(gnet.MTU-40) != 0 {
+		t.Fatalf("TCPBufferSize = %d is not MSS-aligned", cfg.TCPBufferSize)
+	}
+	if cfg.TCPQueueSize != fesosTCPQueueLen {
+		t.Fatalf("TCPQueueSize = %d, want %d", cfg.TCPQueueSize, fesosTCPQueueLen)
+	}
+	engine := newLnetoEngine(cfg)
+	if engine.tcpBufSize != fesosTCPBufSize || engine.tcpQueueSize != fesosTCPQueueLen {
+		t.Fatalf("newLnetoEngine got buf=%d queue=%d, want %d/%d", engine.tcpBufSize, engine.tcpQueueSize, fesosTCPBufSize, fesosTCPQueueLen)
+	}
+}

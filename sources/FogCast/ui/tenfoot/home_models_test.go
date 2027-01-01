@@ -46,4 +46,14 @@ func TestSystemsShowsEachInstalledAmiga(t *testing.T) {
 		return s.Room.ID == "example.core" && roomTextHas(s, "Amiga 1200")
 	})
 	writeHomeScreenshot(t, snap, "systems-amiga-1200")
+
+	// The other tile opens its own model, not the one browsed last.
+	app.HandleCommand(CmdBack, time.Now())
+	waitFor(t, app, "back on the A1200 tile", func(s Snapshot) bool { return s.Room.Destination.Label == "Amiga 1200" })
+	app.HandleCommand(CmdLeft, time.Now())
+	waitFor(t, app, "Amiga 500 focused", func(s Snapshot) bool { return s.Room.Destination.Label == "Amiga 500" })
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "system view on the A500", func(s Snapshot) bool {
+		return s.Room.ID == "example.core" && roomTextHas(s, "GAMES FOR THE A500")
+	})
 }

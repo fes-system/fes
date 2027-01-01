@@ -5,7 +5,7 @@ module fes_holly_plod_qfifo #(parameter int DATA_W=21) (
     output logic full,empty,
     output logic [DATA_W-1:0] head
 );
-    (* ramstyle = "MLAB, no_rw_check" *) logic [DATA_W-1:0] qmem[16];
+    (* ramstyle = "M20K, no_rw_check" *) logic [DATA_W-1:0] qmem[16];
     logic [3:0] rd,wr;
     logic [4:0] used;
     logic [DATA_W-1:0] ram_head,bypass_data;

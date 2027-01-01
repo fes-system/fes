@@ -333,7 +333,7 @@ lands on whole screen pixels. Gradients are shared between rooms (at most
 | call | callback |
 | --- | --- |
 | `library.query({platform or platforms, core_ids, core_entry_kind, collection, q, sort, genre, year, region, hide_prerelease, hide_hacks, limit, home_family, count_only}, fn(games, err, transient, more))` | `games` is an array of game tables. The query returns matching catalog rows, including titles that are not ready. `platforms` is a list and keeps the games of any system in it. `core_ids` restricts results to prepared core-package entries with those core IDs; `core_entry_kind` (`machine` or `title`) to machine entries or titles of them. `transient` identifies retryable network or temporary host errors; `more` says rows remain beyond the limit. `home_family` performs bounded machine-first and title reads; each row's `core_entry_kind` identifies its source. Its titles leave out disks made on a shelf, which are listed on that shelf instead. If machine entries exceed the budget, it returns an error with `more` true. The returned function cancels an outstanding query. |
-| `library.window({..., by_game}, fn(page, err, transient))` | `{games, total, offset, letter_offsets}` for one bounded slice (same filters as `query`, plus `offset`, `letter`, `favorites_only`, `played_only`). `by_game` returns one row per game across systems, each with `game_key`; a launcher without windowed queries answers with an error. `editions` lists each edition of a title as its own row instead of one row per title. With `platform = "arcade"` and `core_ids`, the slice holds only the games whose MRA names one of those cores, and `arcade_sets` lists `{title, file}` for each MAME zip a built-in MRA of those cores reads. |
+| `library.window({..., by_game}, fn(page, err, transient))` | `{games, total, offset, letter_offsets}` for one bounded slice (same filters as `query`, plus `offset`, `letter`, `around`, `favorites_only`, `played_only`). `around`, a game id, answers with the `limit`-sized page that holds that game (see `offset`), or the slice asked for when it is not listed. `by_game` returns one row per game across systems, each with `game_key`; a launcher without windowed queries answers with an error. `editions` lists each edition of a title as its own row instead of one row per title. With `platform = "arcade"` and `core_ids`, the slice holds only the games whose MRA names one of those cores, and `arcade_sets` lists `{title, file}` for each MAME zip a built-in MRA of those cores reads. |
 | `library.set_favorite(game_id, on[, fn(ok, err)])` | marks or clears one game as a favourite (the `favorites` collection) |
 | `library.releases(game_key, fn(releases, err, transient))` | one game's releases across systems: the preferred edition per system, as game rows. A launcher that cannot group games answers with an error. |
 | `library.platforms(fn(platforms, err))` | `{id, label, game_count, online, launchable, tags}` |
@@ -577,7 +577,9 @@ An older agent omits `inputs`.
   `"settings"`. Get More and Settings open over Home, so Back returns there.
 - `rooms.open(id, {game_id=..., core_id=...})` opens a nested room (Back returns
   here and calls `on_resume`). The optional selection is exposed as
-  `room.initial_game_id` and `room.initial_core_id`. `rooms.back()` and
+  `room.initial_game_id` and `room.initial_core_id`. `room.initial_model` is
+  true when a family destination set with `model = true` opened the room: it is
+  for that core, not for its family. `rooms.back()` and
   `rooms.list()` navigate or list rooms.
 - `store.get(key[, default])` / `store.set(key, value)` persist strings,
   numbers, booleans and plain tables per room in

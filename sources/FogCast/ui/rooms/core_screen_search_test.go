@@ -1,8 +1,10 @@
 package rooms
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,6 +194,51 @@ func TestCoreScreenSearchEndsWithTheModelAndRemembersTheGame(t *testing.T) {
 	f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "0 in your library") })
 	if frameHas(f, "turr") {
 		t.Fatalf("the search followed to another model:\n%s", frameText(f))
+	}
+}
+
+// countedWindowServices counts the library windows the view reads.
+type countedWindowServices struct {
+	fullWindowServices
+	reads atomic.Int64
+}
+
+func (s *countedWindowServices) QueryWindow(ctx context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	s.reads.Add(1)
+	return s.fullWindowServices.QueryWindow(ctx, q)
+}
+
+// Clearing a search goes straight to the game under the cursor, also in a
+// list whose titles all share a letter, and never shows the list's top.
+func TestCoreScreenSearchClearsOntoTheGameAtOnce(t *testing.T) {
+	var games []hostclient.Game
+	for i := range 5000 {
+		g := preparedComputer(fmt.Sprintf("tape-%05d", i), fmt.Sprintf("Made Up Tape %05d", i), "fes.spectrum-plus3")
+		g.CoreEntryKind = "title"
+		games = append(games, g)
+	}
+	host := &countedWindowServices{fullWindowServices: fullWindowServices{fakeServices{games: games}}}
+	r := loadCoreScreen(t, host, "", "fes.spectrum-plus3", Options{})
+	t.Cleanup(r.Close)
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "5000 in your library") })
+	r.Activate("search")
+	r.Text("04321")
+	r.Input("text_done")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "1 found") && frameHas(f, "Made Up Tape 04321") })
+	before := host.reads.Load()
+	r.Input("back")
+	stepUntil(t, r, func(f Frame) bool {
+		if frameHas(f, "Made Up Tape 00000") {
+			t.Fatal("clearing the search showed the top of the list")
+		}
+		return frameHas(f, "5000 in your library") && frameHas(f, "Made Up Tape 04321")
+	})
+	if id := launchedGame(t, r); id != "tape-04321" {
+		t.Fatalf("clearing the search moved the cursor to %q", id)
+	}
+	// The game's window and the one beside it.
+	if n := host.reads.Load() - before; n > 2 {
+		t.Fatalf("clearing the search read %d windows", n)
 	}
 }
 

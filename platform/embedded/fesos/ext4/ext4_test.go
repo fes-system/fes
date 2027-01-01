@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -1209,4 +1210,54 @@ func TestExt4ReadHandleFollowsTruncateByAnotherHandle(t *testing.T) {
 		t.Fatalf("Stat after truncate size=%v err=%v, want 0", info, err)
 	}
 	runE2fsck(t, imgPath)
+}
+
+// A paged hard disk reads its image one sector at a time from a writable
+// volume. FesOS has 256 MiB, so a sector must not cost large buffers.
+func TestExt4SectorReadsAllocateLittle(t *testing.T) {
+	const sectors = 2000
+	imgPath := filepath.Join(t.TempDir(), "sectors.ext4")
+	if err := os.WriteFile(imgPath, makeExt4Image(t, "FESDATA3", 8, 4096, ""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dev, err := block.OpenFile(imgPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dev.Close() })
+	vol, err := ext4.Mount(dev, ext4.Options{Writable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := make([]byte, sectors*block.SectorSize)
+	for i := range image {
+		image[i] = byte(i / block.SectorSize * 7)
+	}
+	if err := vol.CreateFile(context.Background(), "disk.hdf", image); err != nil {
+		t.Fatal(err)
+	}
+	f, err := vol.Open("disk.hdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	sector := make([]byte, block.SectorSize)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	for i := range sectors {
+		off := i * block.SectorSize
+		if _, err := f.(io.ReaderAt).ReadAt(sector, int64(off)); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(sector, image[off:off+block.SectorSize]) {
+			t.Fatalf("sector %d differs", i)
+		}
+	}
+	runtime.ReadMemStats(&after)
+	if each := (after.TotalAlloc - before.TotalAlloc) / sectors; each > 16<<10 {
+		t.Fatalf("each 512-byte read allocates %d bytes", each)
+	} else {
+		t.Logf("each 512-byte read allocates %d bytes", each)
+	}
 }

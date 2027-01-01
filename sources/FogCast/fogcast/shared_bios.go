@@ -367,9 +367,22 @@ func (s *Service) awaitShareBIOS(ctx context.Context) bool {
 // the card and USB drives first, then those on network shares; in each, the
 // BIOS folders of the system's games folders before the shared ones.
 func (s *Service) SystemBIOSFolders(system protocol.System) []string {
+	return s.biosLookup().folders(system)
+}
+
+// biosLookup is the BIOS folders found at one time: those on the card and USB
+// drives, then those on network shares.
+type biosLookup []biosIndex
+
+// biosLookup is what a launch looks in. It waits for shares (shareBIOS).
+func (s *Service) biosLookup() biosLookup {
 	near, far := s.biosPlaces()
+	return biosLookup{near.read(false), s.shareBIOS(far, true)}
+}
+
+func (l biosLookup) folders(system protocol.System) []string {
 	var out []string
-	for _, index := range []biosIndex{near.read(false), s.shareBIOS(far, true)} {
+	for _, index := range l {
 		for _, owner := range append([]protocol.System{system}, biosAlso[system]...) {
 			for _, dir := range index.folders[owner] {
 				if !slices.Contains(out, dir) {
@@ -381,11 +394,20 @@ func (s *Service) SystemBIOSFolders(system protocol.System) []string {
 	return out
 }
 
+// shared are the shared BIOS folders themselves, for files that lie in one
+// directly.
+func (l biosLookup) shared() []string {
+	var out []string
+	for _, index := range l {
+		out = append(out, index.shared...)
+	}
+	return out
+}
+
 // sharedBIOSRoots are the shared BIOS folders themselves, for files that lie
 // in one directly.
 func (s *Service) sharedBIOSRoots() []string {
-	near, far := s.biosPlaces()
-	return append(near.read(false).shared, s.shareBIOS(far, true).shared...)
+	return s.biosLookup().shared()
 }
 
 // SystemBIOSFileSizes is the size of each file in each system's BIOS

@@ -231,6 +231,15 @@ func (r *Instance) hardwareTable(v hostclient.HardwareSnapshot) *lua.LTable {
 		bios.RawSetString(system, set)
 	}
 	out.RawSetString("bios_sizes", bios)
+	// missing_bios[core_id] is true when that core's games can't start until
+	// the user adds the system's BIOS.
+	missing := L.NewTable()
+	for _, id := range v.MissingBIOS {
+		if id != "" {
+			missing.RawSetString(id, lua.LTrue)
+		}
+	}
+	out.RawSetString("missing_bios", missing)
 	out.RawSetString("session_error", lua.LString(v.SessionError))
 	// Save support is separate from a machine's content readiness. An omitted
 	// field stays absent so an older unpaired host keeps its existing save.

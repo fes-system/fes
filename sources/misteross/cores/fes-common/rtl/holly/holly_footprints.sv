@@ -1,5 +1,5 @@
-// One entry per accepted direct bilinear descriptor. All four addresses
-// travel with the fractions and shade metadata until the head retires.
+// Track memory requests for the next two direct bilinear samples.
+// Sampling order is also the order of the separately held attributes.
 module holly_footprints (
     input logic clk, reset, flush, snoop,
     input logic [24:2] write_word, input logic [2:0] write_span,
@@ -8,18 +8,17 @@ module holly_footprints (
     input logic [3:0][15:0] ordinary_pixels,
     output logic [3:0][15:0] ordinary_last,
     input logic push, output logic space,
-    input logic [3:0][21:0] address, input logic [81:0] metadata,
+    input logic [3:0][21:0] address,
     output logic offer, input logic grant, probe_grant,
     output logic [21:0] request,
     input logic reply, probe_hit, output logic [3:0][3:0] chosen,
     input logic [3:0][15:0] picked, input logic [3:0][7:0] companion,
     output logic complete, input logic pop,
-    output logic [3:0][7:0] partners, output logic [3:0][15:0] pixels, output logic [81:0] head
+    output logic [3:0][7:0] partners, output logic [3:0][15:0] pixels
 );
     logic rd, wr;
     logic [1:0] count;
     logic [3:0][21:0] addr[2];
-    (* ramstyle = "M20K" *) logic [81:0] meta[2];
     logic [3:0][15:0] taps;
     // Twiddled YUV pairs share a line. Keep the companion chroma
     // byte under exactly the same validity and snoop as its tap.
@@ -30,34 +29,49 @@ module holly_footprints (
     assign partners=reuse_last[rd] ? last_chroma : chroma;
     logic [3:0] have[2], tried[2], killed[2], matched[2];
     logic [3:0] probe_take[2];
-    logic [17:0] primary, probe;
+    logic [17:0] primary;
+`ifdef VERILATOR
+    logic [17:0] probe;
+    logic probe_expected;
+    always_ff @(posedge clk) begin
+        probe_expected <= !reset && probe_grant;
+        if(!reset && probe_hit) assert(probe_expected);
+    end
+`endif
     logic outstanding;
     wire [17:0] origin = write_word[24] ? write_word[21:4] : write_word[22:5];
     // A write touches at most five consecutive lines, including wrap.
-    // Share the two possible high blocks and the eight low membership bits.
-    wire [2:0] span = write_span>4 ? 3'd4 : write_span;
-    wire [14:0] next_block = origin[17:3]+15'd1;
-    wire [7:0] members;
-    for(genvar b=0;b<8;b++)
-        assign members[b]=(3'(b)-origin[2:0])<=span;
+    // Each low membership bit depends on only six inputs. Fold the
+    // wrap and the span limit into its constant truth table.
+    function automatic logic [63:0] membership(input int lane);
+        for (int first=0; first<8; first++)
+            for (int len=0; len<8; len++)
+                membership[first*8+len] = ((lane-first) & 7) <= (len>4 ? 4 : len);
+    endfunction
+    (* keep *) wire [7:0] members;
+    for (genvar b=0; b<8; b++) begin : snoop_member
+        localparam logic [63:0] mask = membership(b);
+        assign members[b] = mask[{origin[2:0],write_span}];
+    end
 `ifdef VERILATOR
+    wire [2:0] span = write_span>4 ? 3'd4 : write_span;
     wire [17:0] returned = probe_hit ? probe : primary;
     wire response = reply || probe_hit;
 `endif
     assign space = count<2 || pop;
     assign complete = count!=0 && (reuse_last[rd] || &have[rd]) && !(|killed[rd]);
     assign pixels = reuse_last[rd] ? ordinary_last : taps;
-    assign head = meta[rd];
     // A repeat may refer to a still-incomplete predecessor. By FIFO
     // order that predecessor will have retired when the repeat is read.
     // Once empty, retain that result only across clean idle cycles.
     always_ff @(posedge clk) begin
         if(reset || flush || snoop || |ordinary_store) retired_valid<=0;
         else if(pop) retired_valid<=1;
-        if(pop && !reuse_last[rd]) last_chroma<=chroma;
+        // A repeat puts the retained result back unchanged.
+        if(pop) last_chroma<=partners;
         for(int j=0;j<4;j++) begin
             if(ordinary_store[j]) ordinary_last[j]<=ordinary_pixels[j];
-            else if(pop && !reuse_last[rd]) ordinary_last[j]<=taps[j];
+            else if(pop) ordinary_last[j]<=pixels[j];
         end
     end
 `ifdef VERILATOR
@@ -71,24 +85,28 @@ module holly_footprints (
     logic [3:0] pending[2], probing[2];
     wire [3:0] incoming_pending, incoming_probe;
     for(genvar j=0;j<4;j++) begin
-        assign incoming_pending[j]=address[j][21:4]==(grant ? request[21:4] : primary);
-        assign incoming_probe[j]=address[j][21:4]==(probe_grant ? request[21:4] : probe);
+        // Only the next edge can consume a probe result. A new lane
+        // installed at the grant takes the current, never a past, tag.
+        assign incoming_probe[j]=address[j][21:4]==request[21:4];
+        assign incoming_pending[j]=grant ? incoming_probe[j] : address[j][21:4]==primary;
     end
     // One selector per tap across both residents. Broadcast to
     // equal offsets on the returned line. A conflict stays missing.
     logic [3:0][23:0] selected;
     wire [3:0] probe_mask[2];
 
-    // The grant names the oldest eligible descriptor. Its offsets
-    // are captured separately for a pending miss and a one-cycle probe.
-    logic source_slot;
-    logic [3:0][3:0] miss_offsets, probe_offsets;
-    assign chosen=probe_hit ? probe_offsets : miss_offsets;
+    // The grant names the oldest eligible descriptor. It lacks the tap it
+    // asked for, so it stays resident until the reply. Remember only its
+    // slot, separately for a pending miss and a one-cycle probe.
+    logic source_slot, miss_slot, probe_slot;
+    wire [3:0] same_offset;
+    always_ff @(posedge clk) begin
+        if(grant) miss_slot<=source_slot;
+        if(probe_grant) probe_slot<=source_slot;
+    end
     for(genvar j=0;j<4;j++) begin: return_lane
-        always_ff @(posedge clk) begin
-            if(grant) miss_offsets[j]<=addr[source_slot][j][3:0];
-            if(probe_grant) probe_offsets[j]<=addr[source_slot][j][3:0];
-        end
+        assign chosen[j]=(probe_hit ? probe_slot : miss_slot) ? addr[1][j][3:0] : addr[0][j][3:0];
+        assign same_offset[j]=addr[0][j][3:0]==addr[1][j][3:0];
         assign selected[j]={companion[j],picked[j]};
     end
     for(genvar i=0;i<2;i++) begin: slot
@@ -103,8 +121,12 @@ module holly_footprints (
 `endif
         for(genvar j=0;j<4;j++) begin: lane
             wire [17:0] tag=addr[i][j][21:4];
-            wire in_block = tag[2:0]<origin[2:0] ? tag[17:3]==next_block :
-                                                       tag[17:3]==origin[17:3];
+            // The tag's block must be the origin's, or the next one after a
+            // wrap. With at most five lines, a member below the origin has
+            // bit 2 clear where the origin has it set. Beyond that, a carry
+            // leaves each bit where the origin has a one and the tag a zero.
+            // One such term per bit replaces the adder and second compare.
+            wire in_block = (tag[17:3]^origin[17:3])==(origin[16:2] & ~tag[16:2]);
             assign killed[i][j]=flush || (snoop && in_block && members[tag[2:0]]);
 `ifdef VERILATOR
             always @(posedge clk) if(!reset)
@@ -128,8 +150,8 @@ module holly_footprints (
                 if(push && wr==1'(i)) assert(!identical || (address==last_address && address==addr[prev]));
             end
 `endif
-            (* keep *) wire probe_match = probing[i][j] && addr[i][j][3:0]==probe_offsets[j];
-            (* keep *) wire miss_match = pending[i][j] && addr[i][j][3:0]==miss_offsets[j];
+            (* keep *) wire probe_match = probing[i][j] && (probe_slot==1'(i) || same_offset[j]);
+            (* keep *) wire miss_match = pending[i][j] && (miss_slot==1'(i) || same_offset[j]);
             assign probe_mask[i][j] = probe_match && !killed[i][j];
             assign probe_take[i][j] = probe_hit && probe_mask[i][j];
             assign matched[i][j] = probe_take[i][j] ||
@@ -167,7 +189,8 @@ module holly_footprints (
     // While the cache decides whether the probe hit, select a pending
     // request for each outcome. Only the chosen request advances.
     wire [1:0] pick_offer, pick_slot;
-    wire [1:0] pick_index[2];
+    wire [1:0] slot_index[2][2];
+    wire [21:0] slot_request[2];
     for (genvar h=0;h<2;h++) begin : outcome
         wire [1:0] eligible;
         wire [1:0] first_index[2];
@@ -185,16 +208,19 @@ module holly_footprints (
         wire second = count>1 && eligible[!rd];
         assign pick_offer[h] = first || second;
         assign pick_slot[h] = first ? rd : second && !rd;
-        assign pick_index[h] = first_index[pick_slot[h]];
+        assign slot_index[h] = first_index;
     end
     assign offer = pick_offer[probe_hit];
     assign source_slot = pick_slot[probe_hit];
-    assign request = offer ? addr[source_slot][pick_index[probe_hit]] : '0;
+    for (genvar i=0;i<2;i++) begin : slot_address
+        assign slot_request[i] = addr[i][slot_index[probe_hit][i]];
+    end
+    assign request = offer ? slot_request[source_slot] : '0;
     always_ff @(posedge clk) begin
         if(reset) begin
             rd<=0; wr<=0; count<=0; outstanding<=0;
         end else begin
-            if(push) begin meta[wr]<=metadata; wr<=wr+1'b1; end
+            if(push) wr<=wr+1'b1;
             if(pop) rd<=rd+1'b1;
             case({push,pop})
                 2'b10: count<=count+1'b1;
@@ -203,7 +229,9 @@ module holly_footprints (
             endcase
             if(grant) primary<=request[21:4];
             if(grant || reply) outstanding<=grant;
+`ifdef VERILATOR
             if(probe_grant) probe<=request[21:4];
+`endif
         end
     end
 `ifdef VERILATOR

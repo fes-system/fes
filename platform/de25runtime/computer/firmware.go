@@ -120,6 +120,10 @@ func (c *Computer) loadInitialFirmware(ctx context.Context, image []byte, budget
 		if err != nil {
 			return err
 		}
+		// Prompt acknowledgements never reach the yield in exchange. Without
+		// one here a large ROM holds FesOS's only core for the whole upload,
+		// and the watchdog is not fed.
+		c.limits.Yield()
 	}
 	if err := o.mutate(g.FesFirmwareUploadOpcodeCommit, 0, 0); err != nil {
 		return err

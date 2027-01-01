@@ -176,12 +176,11 @@ def check_jtcores(build, plan):
 
 
 def jt_trial(root, work, source, producer, plan):
-    from boards.de25nano.producers import build_menu_package as common
-    from boards.de25nano.scanout import async_inputs, audio_reference
+    from boards.de25nano.producers import build_menu_package, trial_reviews
     shell = producer.shell()
     archive = Path(os.environ['FES_DE25_VENDOR_ARCHIVE'])
     quartus = os.environ['QUARTUS_ROOTDIR']
-    paths, _ = common.authenticate_tools(shell, quartus)
+    build_menu_package.authenticate_tools(shell, quartus)  # before the fit, not hours into it
     out = shell.build_port(source.tree, core_id=source.core_id, port=source, root=root,
                            quartus_root=quartus, vendor_archive=archive,
                            compile_only=True, output=work / 'proof')
@@ -197,11 +196,7 @@ def jt_trial(root, work, source, producer, plan):
         any(inputs.get(k) != v for k, v in expected.items())):
         raise ValueError(f'{source.core_id} trial build provenance mismatch')
     # Compile-only deliberately leaves these reviews out. Collect both from this fit.
-    directory = out / 'signoff'
-    sta = paths['quartus'].with_name('quartus_sta')
-    inputs_review = async_inputs.collect(directory, sta, vendor_archive=archive)
-    audio_review = audio_reference.collect(directory, sta, archive)
-    return common.timing_evidence(directory, async_review=inputs_review, audio_review=audio_review)
+    return trial_reviews.timing_evidence(out / 'signoff', quartus, archive, builder=shell)
 
 
 def fit_jtcores(build, plan, producer):
