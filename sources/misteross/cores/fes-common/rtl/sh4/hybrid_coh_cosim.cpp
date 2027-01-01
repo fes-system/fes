@@ -118,6 +118,7 @@ struct CohRig {
 
         dut.clk = 0;
         dut.reset = 1;
+        dut.core_hold = 1;
         dut.mmio_write = 0;
         dut.mmio_read = 0;
         dut.mmio_addr = 0;
@@ -467,12 +468,16 @@ static bool test_arena_grant_and_doorbell(CohRig &rig) {
     rig.csr_write(CSR_GRANT_HI, 0u);
     rig.csr_write(CSR_GRANT_SPAN, kCoherentBytes);
     rig.csr_write(CSR_GENERATION_LO, 1u);
-    rig.csr_write(CSR_COMMAND, 1u); // GRANT
+    rig.csr_write(0x20u, 0u); // GENERATION_HI
+    rig.csr_write(CSR_COMMAND, 1u); // GRANT (requires core_hold == 1)
+    for (int i = 0; i < 6; ++i) rig.tick();
     uint32_t ast = rig.csr_read(CSR_STATUS);
     if (!(ast & 1u)) {
         std::fprintf(stderr, "FAIL: arena STATUS=0x%08x missing GRANTED bit\n", ast);
         return false;
     }
+    rig.dut.core_hold = 0;
+    for (int i = 0; i < 4; ++i) rig.tick();
 
     // Zero cache-line 0 so we prove ACE5-Lite WriteUnique actually populates it.
     std::memset(rig.arena_mem, 0, 64u);

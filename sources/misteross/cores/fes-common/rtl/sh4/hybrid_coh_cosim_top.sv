@@ -6,6 +6,7 @@
 module hybrid_coh_cosim_top (
     input  logic         clk,
     input  logic         reset,
+    input  logic         core_hold,
 
     // Host-side AppCore MMIO port (word-addressed 0x00..0x3F).
     input  logic         mmio_write,
@@ -164,7 +165,7 @@ module hybrid_coh_cosim_top (
 
         .core_clk               (clk),
         .core_reset_n           (!reset),
-        .core_hold              (1'b0),
+        .core_hold              (core_hold),
 
         .req_valid              (coh_req_valid),
         .req_write              (coh_req_write),
