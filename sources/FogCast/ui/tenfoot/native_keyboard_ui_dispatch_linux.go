@@ -63,7 +63,7 @@ func (a *App) handleNativeKeyboardUIOnly(id localhid.DeviceID, rawCode uint16, n
 		if a.nativeUIRaw.shiftHeld() && a.nextSessionDiskLocked(down) {
 			return false
 		}
-		if !a.playingHardwareRoomAvailableLocked() || !a.sessionLiveMediaOfferedLocked() {
+		if !a.playMenuAvailableLocked() {
 			a.playingRoomKeyLocked(down, now, true)
 		} else if down {
 			a.nativeUIPressLocked(id, rawCode, CmdHome, now)

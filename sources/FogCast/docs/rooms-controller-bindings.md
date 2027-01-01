@@ -125,7 +125,7 @@ essential action.
 | Favorite | hold North / Y (library browse only) | Toggle favorite |
 | Filters | hold West / X (library browse only) | Filter overlay |
 | Stop a live session | East / B, or `s`, while now-playing | Session Stop (not a room explore action) |
-| Open a running kit machine's controls | Guide, or hold Select alone (1 s) on one pad | System workbench or Change media. A shorter Select, or one with another button, goes to the machine |
+| Open or close the play menu | Guide or F12, or hold Select alone (1 s) on a pad without Guide | Back to game, change media, core settings and stop, over the running machine. A shorter Select, or one with another button, goes to the machine |
 | Stop a kit session | hold Select + Start (1 s) on one pad | Stop the current host session and release its kit lease |
 
 System menu (GUIDE / `o`) remains a tap. Settings includes a **Home** row:
@@ -157,8 +157,8 @@ binding drive-by:
    open. Other rooms still depend
    on GUIDE, `o`, or their own Settings destination.
    During a kit session, holding Select and Start on one pad for one second
-   stops the session. F12 and Guide can open playing controls when available; in supported
-   roomless sessions they stop instead.
+   stops the session. F12 and Guide open the play menu; in a session it cannot be
+   shown over they stop instead.
 4. **A room script can consume `back` and swallow leave.** Experience rule:
    authors must not suppress Back. Launcher enforcement is task #10, not a
    remap.

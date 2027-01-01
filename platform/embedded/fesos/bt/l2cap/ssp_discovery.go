@@ -83,14 +83,6 @@ func isSupportedPeripheralCoD(cod uint32) bool {
 	return isControllerPeripheralCoD(cod) || isMousePeripheralCoD(cod) || isKeyboardPeripheralCoD(cod)
 }
 
-func isKeyboardPeripheralCoD(cod uint32) bool {
-	major := (cod >> 8) & 0x1f
-	minor := (cod >> 2) & 0x3f
-	// True for Peripheral keyboards (bit 6) and keyboard+pointing combos (bits 6:7)
-	// with uncategorized minor subtype 0x00.
-	return major == 0x05 && (minor&0x30 == 0x10 || minor&0x30 == 0x30) && minor&0x0f == 0x00
-}
-
 func kindForPeripheralCoD(cod uint32) controllers.Kind {
 	if isMousePeripheralCoD(cod) {
 		return controllers.KindMouse

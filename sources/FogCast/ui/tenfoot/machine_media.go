@@ -10,7 +10,7 @@ import (
 
 // The live picker keeps its rows, scroll position, file and swap semantics.
 func machineMediaPanel(s Snapshot) bool {
-	return s.Session.MediaSelector && s.Session.ControlsOpen && s.TapePicker.Medium != "" &&
+	return s.Session.OverPlay && s.Session.ControlsOpen && s.TapePicker.Medium != "" &&
 		s.Screen.contentWidth() >= 690 && s.Screen.contentHeight() >= 390
 }
 

@@ -741,6 +741,7 @@ func TestNativeAppGateF12StillStopsWithoutLegacyKeyboardWrite(t *testing.T) {
 	defer a.Stop()
 	defer releaseStop()
 	a.mu.Lock()
+	a.localCores = &fakeLocalCores{} // a kit, and a package without the display plane
 	a.delegatedV2Active = true
 	a.nativeKeyboardGeneration = 1
 	a.session = hostclient.SessionResult{
@@ -814,6 +815,7 @@ func TestNativeGuestFocusAndShortcutsFenceBeforeGuestEnqueue(t *testing.T) {
 			if err == nil {
 				a.nativeGuest.beginResult(a.nativeGuest.operation, b, localhid.Reply{Op: "begin", Status: "ready", Token: strings.Repeat("c", 64)}, nil)
 			}
+			a.localCores = &fakeLocalCores{}
 			if mode == "room" {
 				a.roomDuringPlay = true
 			}
@@ -931,6 +933,7 @@ func TestNativeMissingRuntimeIdentityShowsUnavailableAndKeepsStop(t *testing.T) 
 	a.mu.Lock()
 	// Stop remains available for this host's freshly observed owned play even
 	// when keyboard delegation lacks the runtime input identity.
+	a.localCores = &fakeLocalCores{}
 	a.client = client
 	a.health.Connection.State = "active"
 	a.health.Connection.LeaseOwned = true

@@ -361,6 +361,21 @@ const char* CaptureFormatName(CpuHdmiCaptureFormat format)
 using native::kNdsWidth;
 using native::kNdsHeight;
 
+// A core's reset clears the capture trailers and numbers its frames from 1
+// again. A slot's own number never goes back otherwise. Seen holds each slot's
+// last number.
+bool CaptureRestarted(const CpuHdmiMapping& mapping, std::uint32_t seen[3])
+{
+	bool restarted = false;
+	for (unsigned i = 0; i < kCaptureSlotCount; ++i) {
+		const std::uint32_t seq = LoadTrailerSequence(mapping.capture_trailers[i]);
+		if (seq == 0 || seq == seen[i]) continue;
+		if (!IsNewerSequence(seq, seen[i])) restarted = true;
+		seen[i] = seq;
+	}
+	return restarted;
+}
+
 bool ChooseNewestFrame(const CpuHdmiMapping& mapping, std::uint32_t initial[3],
 	std::uint32_t last_presented, CapturedFrameMeta* out, bool nds = false)
 {
@@ -4459,6 +4474,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 
 	RasterEstimator raster;
 	std::uint32_t last_presented = 0;
+	std::array<std::uint32_t, kCaptureSlotCount> slot_sequences = initial;
 	bool has_prev_displayed = false;
 	std::uint64_t prev_displayed_ns = 0;
 	bool has_active_slot = false;
@@ -4633,6 +4649,8 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			overlay_gen_seen = overlay_seq_.load(std::memory_order_relaxed);
 			++pillarbox_version;
 		}
+
+		if (CaptureRestarted(mapping, slot_sequences.data())) last_presented = 0;
 
 		bool seen_progress = false;
 		CapturedFrameMeta frame;

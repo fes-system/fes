@@ -253,9 +253,9 @@ interval even with a multi-bank ROM.
 
 ### In-play keyboard and display ownership
 
-On DE25 with paired MENU and multi-input, F12 or a one-second hold of
-Select alone opens the in-play controls for C64 and Spectrum sessions with a
-session display and HID keyboard, and for ZX81 with CPU HDMI running. Tenfoot draws the layout on the same
+On DE25 with paired MENU and multi-input, Guide, F12 or a one-second hold of
+Select alone opens the play menu over a session with a session display, and
+over ZX81 with CPU HDMI running. Its Keyboard row needs a HID keyboard. Tenfoot draws the layout on the same
 1280×720 plane that shows the surround during play. A short Select still goes
 to the guest. Home and the configured Stop chord retain their gameplay roles.
 

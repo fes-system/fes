@@ -376,8 +376,8 @@ func (ins *nativeInputs) sendSticks(app *App, now time.Time) {
 		}
 		stick, _ := in.mapper.Sticks()
 		var at [4]int32
-		at[0], at[1] = stickTravel(stick[0], stick[1])
-		at[2], at[3] = stickTravel(stick[2], stick[3])
+		at[0], at[1] = StickTravel(stick[0], stick[1])
+		at[2], at[3] = StickTravel(stick[2], stick[3])
 		for i, code := range stickAxes {
 			if at[i] == in.stickSent[i] {
 				continue
@@ -468,11 +468,8 @@ func (ins *nativeInputs) syncLearner(app *App, in *nativeInput) {
 }
 
 func sessionGuideCommand(session SessionSnapshot) Command {
-	if !session.HardwareRoom {
+	if !session.PlayMenu {
 		return CmdNone
-	}
-	if session.CartridgeSwap && !session.ControlsOpen {
-		return CmdSearch
 	}
 	return CmdHome
 }
