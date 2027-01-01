@@ -4760,10 +4760,27 @@ Neo Geo parts.
 
 A BIOS folder shared by all systems works without any setting
 (`fogcast/shared_bios.go`). The host looks for a folder named `BIOS` (any
-case) beside every games folder and beside the `Games` or `ROMs` folder that
-holds them, at the top of each mounted network share and USB games drive (a
-share itself named BIOS counts), and on a kit in `/media/fat` and
-`/media/fat/games`. Each folder in it belongs to the system it is named for,
+case) beside every games folder and beside each folder above it, up to three
+folders up and never past the top of its share or drive (`Games/Sony/PSX`
+finds `BIOS` beside `Games`), at the top of each mounted network share and
+USB games drive (a share itself named BIOS counts), and on a kit in
+`/media/fat` and `/media/fat/games`. A BIOS folder anywhere else is one the
+player picks (`fogcast/bios_folders.go`): the picks are saved with the games
+places (`bios` in `games-places/places.json`) and read as shared BIOS
+folders at once. A folder named BIOS picked as games becomes such a pick, and
+a games place named BIOS from before is moved there when FES starts, with the
+games folders FES added from it taken out. `GET /api/v1/library/bios/folders`
+(host-local) lists the shared BIOS folders with their state (`read`,
+`reading`, `offline`) and whether the player picked them; with `?offers=1`
+it also lists the other shares of the open shares' servers, asked with the
+saved account: one named BIOS, or (`look`) any other, whose top may hold
+one. `POST`/`DELETE` there keeps or drops a pick, and `POST
+/api/v1/library/bios/shares {from, share}` opens such a share with the
+account of the open share `from`, keeping one not named BIOS only when a
+`BIOS` folder is at its top. The games screen's BIOS screen
+(`example.setup-folders`, "BIOS files" on its Found screen, or alone when
+`room.setup_status().pick` is `bios`) uses them through `library.bios`,
+`choose_bios`, `forget_bios` and `use_bios_share`. Each folder in it belongs to the system it is named for,
 matched as games folders are (`systems.SortBIOSFolder`); a folder with a
 maker's name (`Sinclair/ZX81`) is looked into, and the folders inside a
 system's own (`C64/C64 Forever`) count as well. It serves that system wherever

@@ -88,6 +88,35 @@ func (s *Service) biosPlaces() (near, far biosPlaces) {
 			places.tops = append(places.tops, dir)
 		}
 	}
+	addFile := func(dir string) {
+		places := &near
+		if catalog.OnNetworkShare(dir) {
+			places = &far
+		}
+		if dir = filepath.Clean(dir); !slices.Contains(places.files, dir) {
+			places.files = append(places.files, dir)
+		}
+	}
+	// The top of each share and drive, and the card's: climbing from a games
+	// folder stops there.
+	var stops []string
+	if s.kitHost {
+		stops = append(stops, filepath.Dir(appliancedata.DefaultLibraryFATRoot))
+	}
+	if s.usbGames != nil {
+		for _, drive := range s.usbGames.List() {
+			if drive.Path != "" {
+				stops = append(stops, filepath.Clean(drive.Path))
+			}
+		}
+	}
+	if s.networkShares != nil {
+		for _, share := range s.networkShares.List() {
+			if share.Mounted {
+				stops = append(stops, filepath.Clean(share.Path))
+			}
+		}
+	}
 	for _, root := range s.LibrarySettings().Libraries {
 		if root.System == "" || !filepath.IsAbs(root.Path) {
 			continue
@@ -97,37 +126,44 @@ func (s *Service) biosPlaces() (near, far biosPlaces) {
 			places = &far
 		}
 		places.roots = append(places.roots, root)
-		parent := filepath.Dir(filepath.Clean(root.Path))
-		addTop(parent)
-		if systems.IsCollectionFolderName(filepath.Base(parent)) {
-			addTop(filepath.Dir(parent))
+		// A BIOS folder beside the games folder, or beside a folder above it
+		// (Games/Nintendo/NES beside BIOS), up to the top of its share or
+		// drive.
+		dir := filepath.Clean(root.Path)
+		for range biosClimb {
+			parent := filepath.Dir(dir)
+			if parent == dir || slices.Contains(stops, dir) {
+				break
+			}
+			addTop(parent)
+			dir = parent
 		}
 	}
 	if s.kitHost {
 		addTop(filepath.Dir(appliancedata.DefaultLibraryFATRoot))
 		addTop(appliancedata.DefaultLibraryFATRoot)
 	}
-	if s.usbGames != nil {
-		for _, drive := range s.usbGames.List() {
-			if drive.Path != "" {
-				addTop(drive.Path)
-			}
-		}
+	for _, top := range stops {
+		addTop(top)
 	}
 	if s.networkShares != nil {
 		for _, share := range s.networkShares.List() {
-			if !share.Mounted {
-				continue
+			if share.Mounted && systems.IsBIOSFolderName(share.Name) {
+				addFile(share.Path)
 			}
-			if systems.IsBIOSFolderName(share.Name) {
-				far.files = append(far.files, share.Path)
-			} else {
-				addTop(share.Path)
-			}
+		}
+	}
+	if s.gamesPlaces != nil {
+		for _, dir := range s.gamesPlaces.chosenBIOS() {
+			addFile(dir)
 		}
 	}
 	return near, far
 }
+
+// biosClimb is how many folders above a games folder FES looks for a BIOS
+// folder beside, short of the top of its share or drive.
+const biosClimb = 3
 
 func (p biosPlaces) empty() bool { return len(p.roots)+len(p.tops)+len(p.files) == 0 }
 

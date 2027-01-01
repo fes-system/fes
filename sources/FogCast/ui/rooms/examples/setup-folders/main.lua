@@ -30,7 +30,7 @@ local ROW_H, ROW_GAP = 26, 4
 
 -- What the screen shows: "ways" (the three cards), "shares" (a server's
 -- shares), "browse" (folders on a share or drive), "keys" (on-screen
--- keys), "scanning" and "found".
+-- keys), "scanning", "found" and "bios" (the BIOS folders).
 local screen = "ways"
 local generation = 0
 local note = ""          -- an error or notice in place of the subtitle
@@ -67,6 +67,13 @@ local found_at = 1        -- Found's focus: a row, or past the rows a button
 local found_moved = false -- until the player moves it: the first button, which goes on
 local scan_wait = 0
 local polling_scan = false
+
+-- The BIOS folder picker: the "bios" screen lists the shared BIOS folders
+-- FES reads and the shares named BIOS it could open. With bios_mode set, the
+-- ways, shares and browse screens pick a BIOS folder instead of games.
+local bios = { folders = {}, offers = {}, loaded = false }
+local bios_mode = false
+local bios_at = 1
 
 -- 1422 -> "1,422".
 local function thousands(n)
@@ -279,6 +286,13 @@ end
 
 local DONE = { label = "Done", action = "games_places_done" }
 
+-- Settings › Firmware opens this screen as the BIOS folder picker alone.
+local function bios_only()
+  return ((room.setup_status() or {}).pick or "") == "bios"
+end
+
+local BIOS_BUTTON = { label = "BIOS files", op = "bios" }
+
 local function have_games()
   local _, total = games_by_system()
   return total > 0 or #libraries > 0
@@ -290,6 +304,7 @@ local function looking()
 end
 
 local function way_buttons()
+  if bios_mode then return { { label = "Back", op = "bios" } } end
   -- Changing one folder: leaving keeps the folder it had.
   if replacing() then return { { label = "Cancel", action = "games_places_done" } } end
   local list = {}
@@ -314,7 +329,7 @@ end
 
 local function found_buttons()
   if not in_setup() then
-    return { DONE, { label = "Add more games", op = "ways" } }
+    return { DONE, { label = "Add more games", op = "ways" }, BIOS_BUTTON }
   end
   local need = false
   for _, row in ipairs((games_by_system())) do
@@ -325,12 +340,25 @@ local function found_buttons()
       { label = "Get the missing systems", action = "setup_continue" },
       { label = "Not now", action = "setup_skip_systems" },
       { label = "Add more games", op = "ways" },
+      BIOS_BUTTON,
     }
   end
   return {
     { label = "Continue", action = "setup_continue" },
     { label = "Add more games", op = "ways" },
+    BIOS_BUTTON,
   }
+end
+
+local function bios_rows()
+  local rows = {}
+  for _, f in ipairs(bios.folders) do rows[#rows + 1] = { folder = f } end
+  for _, o in ipairs(bios.offers) do rows[#rows + 1] = { offer = o } end
+  return rows
+end
+
+local function bios_buttons()
+  return { { label = "Pick a folder", op = "pick_bios" }, bios_only() and DONE or { label = "Back", op = "bios_back" } }
 end
 
 local function found_rows()
@@ -359,9 +387,12 @@ end
 local function screen_buttons()
   if screen == "ways" then return way_buttons() end
   if screen == "found" then return found_buttons() end
+  if screen == "bios" then return bios_buttons() end
   if screen == "scanning" then return { in_setup() and { label = "Continue", action = "setup_continue" } or DONE } end
   if screen == "browse" then
-    return { { label = (replacing() or {}).id ~= "" and replacing() and "Use this folder instead" or "Use this folder", op = "use" }, { label = "Back", op = "back" } }
+    local label = (replacing() or {}).id ~= "" and replacing() and "Use this folder instead" or "Use this folder"
+    if bios_mode then label = "Use this folder for BIOS files" end
+    return { { label = label, op = "use" }, { label = "Back", op = "back" } }
   end
   if screen == "shares" then return { { label = "Back", op = "back" } } end
   return {}
@@ -398,6 +429,10 @@ local function publish()
     b = list[found_at - #rows]
   elseif screen == "scanning" then
     b = screen_buttons()[1]
+  elseif screen == "bios" then
+    local rows, list = bios_rows(), bios_buttons()
+    bios_at = math.max(1, math.min(bios_at, #rows + #list))
+    b = list[bios_at - #rows]
   elseif screen == "shares" or screen == "browse" then
     local n = #list_rows() + #screen_buttons()
     list_at = math.max(1, math.min(list_at, n))
@@ -463,6 +498,25 @@ local function read_places()
   library.places(function(res, err)
     reading.places = false
     if not err and res then took_places(res) end
+    changed(); publish()
+  end)
+end
+
+-- library.bios: the shared BIOS folders, and with_offers the shares named
+-- BIOS on the open shares' servers, which takes a moment.
+local function read_bios(with_offers)
+  if reading.bios then return end
+  reading.bios = true
+  library.bios({ offers = with_offers }, function(res, err)
+    reading.bios = false
+    bios.loaded = true
+    if err or not res then
+      bios.err = said(err or "FES didn't answer.")
+    else
+      bios.err = nil
+      bios.folders = res.folders or {}
+      if with_offers then bios.offers = res.offers or {} end
+    end
     changed(); publish()
   end)
 end
@@ -665,8 +719,76 @@ local function add_place(path)
   end)
 end
 
+-- The BIOS screen, with what FES reads now.
+local function open_bios()
+  bios_mode, bios_at = false, 1
+  go("bios")
+  read_bios(true)
+end
+
+local function choose_bios_folder(path)
+  if busy then return end
+  busy = true
+  note = "Adding " .. place_name(path) .. "…"
+  changed(); publish()
+  library.choose_bios(path, function(res, err)
+    busy = false
+    if err or not res then
+      note = said(err or "FES didn't answer.")
+      changed(); publish()
+      return
+    end
+    bios.folders = res.folders or {}
+    open_bios()
+    -- The focus on the folder picked, so X takes it out again.
+    for i, f in ipairs(bios.folders) do
+      if f.path == path then bios_at = i end
+    end
+    note = "FES reads BIOS files from " .. place_name(path) .. " now."
+    changed(); publish()
+  end)
+end
+
+local function forget_bios_folder(path)
+  if busy then return end
+  busy = true
+  library.forget_bios(path, function(res, err)
+    busy = false
+    if err or not res then
+      note = said(err or "FES didn't answer.")
+    else
+      bios.folders, note = res.folders or {}, ""
+    end
+    changed(); publish()
+  end)
+end
+
+-- A share named BIOS on a server FES already has a share of: open it with
+-- the same account. FES reads an open share named BIOS by itself.
+local function use_bios_share(offer)
+  if busy then return end
+  busy = true
+  note = "Opening " .. offer.share .. "…"
+  changed(); publish()
+  library.use_bios_share({ from = offer.from, share = offer.share }, function(sh, err)
+    busy = false
+    if err or not sh or not sh.mounted then
+      local words = said(err or (sh and sh.error) or "That share didn't open.")
+      if string.find(tostring(err or ""), "NOT_FOUND", 1, true) then
+        words = "There is no folder named BIOS at the top of " .. offer.share .. ". Pick a folder instead."
+      end
+      note = words
+      changed(); publish()
+      return
+    end
+    read_shares()
+    open_bios()
+  end)
+end
+
 local function use_folder(path)
   if busy then return end
+  if bios_mode then choose_bios_folder(path) return end
   local r = replacing()
   if r then replace_folder(path, r) else add_place(path) end
 end
@@ -882,6 +1004,9 @@ local function activate_ways()
     elseif item.op == "offer" then
       add_place(offers[1])
       return true
+    elseif item.op == "bios" then
+      open_bios()
+      return true
     end
     return false
   end
@@ -935,6 +1060,12 @@ local function back()
     if keys.value == "" then close_keys() else delete_char(); changed() end
   elseif screen == "browse" and br and br.path ~= br.base then
     browse_to(br.path:match("^(.*)/[^/]+$") or br.base)
+  elseif screen == "bios" then
+    -- Alone, the picker hands B to the launcher, which leaves it.
+    if bios_only() then return false end
+    go("found")
+  elseif screen == "ways" and bios_mode then
+    open_bios()
   else
     go("ways") -- a scan goes on by itself
   end
@@ -1029,11 +1160,49 @@ function on_input(cmd)
     elseif cmd == "select" then
       local b = found_buttons()[found_at - nrows]
       if b and b.op == "ways" then go("ways") return true end
+      if b and b.op == "bios" then open_bios() return true end
       return false
     else
       return false
     end
     found_moved = true
+    changed(); publish()
+    return true
+  end
+  if screen == "bios" then
+    local rows, list = bios_rows(), bios_buttons()
+    local nrows, n = #rows, #rows + #list
+    if cmd == "up" then
+      bios_at = bios_at > nrows and math.max(1, nrows) or math.max(1, bios_at - 1)
+    elseif cmd == "down" then
+      bios_at = bios_at < nrows and bios_at + 1 or (bios_at <= nrows and nrows + 1 or bios_at)
+    elseif cmd == "left" and bios_at > nrows then
+      bios_at = math.max(nrows + 1, bios_at - 1)
+    elseif cmd == "right" and bios_at > nrows then
+      bios_at = math.min(n, bios_at + 1)
+    elseif cmd == "sort" then
+      local row = rows[bios_at]
+      if row and row.folder and row.folder.chosen then forget_bios_folder(row.folder.path) return true end
+      return false
+    elseif cmd == "select" then
+      local row = rows[bios_at]
+      if row and row.offer then use_bios_share(row.offer) return true end
+      local b = list[bios_at - nrows]
+      if b and b.op == "pick_bios" then
+        bios_mode, col, at = true, 1, 1
+        for c = 2, 3 do
+          if #column(c) > 0 then col = c break end
+        end
+        go("ways")
+        return true
+      elseif b and b.op == "bios_back" then
+        go("found")
+        return true
+      end
+      return false
+    else
+      return false
+    end
     changed(); publish()
     return true
   end
@@ -1062,6 +1231,10 @@ local function hit(id, run)
       found_at, found_moved = #found_rows() + n, true
       changed(); publish()
       if run then on_input("select") end
+    elseif screen == "bios" then
+      bios_at = #bios_rows() + n
+      changed(); publish()
+      if run then on_input("select") end
     end
     return
   end
@@ -1069,11 +1242,14 @@ local function hit(id, run)
   if r then
     if screen == "found" then
       found_at, found_moved = r, true
+    elseif screen == "bios" then
+      bios_at = r
     else
       list_at = r
     end
     changed(); publish()
-    if run and screen ~= "found" then activate_list() end
+    if run and screen == "bios" then on_input("select")
+    elseif run and screen ~= "found" then activate_list() end
     return
   end
   local k = tonumber(string.match(id or "", "^key:(%d+)$"))
@@ -1097,6 +1273,7 @@ function load()
   read_shares()
   read_drives()
   read_places()
+  if bios_only() then open_bios() end
 end
 
 function on_resume()
@@ -1126,10 +1303,12 @@ function update(dt)
     end
     return
   end
-  if screen ~= "ways" and screen ~= "found" then return end
+  if screen ~= "ways" and screen ~= "found" and screen ~= "bios" then return end
   poll_wait = poll_wait + dt
   if poll_wait >= POLL_EVERY then
     poll_wait = 0
+    -- The BIOS screen follows the folders' state (reading, read).
+    if screen == "bios" then read_bios(false) return end
     read_scan()
     if screen == "ways" then
       read_shares()
@@ -1439,6 +1618,11 @@ local function legend()
   if screen == "shares" then return "A Open   Y Sign in   B Back" end
   if screen == "found" then return "A Choose   B Back   D-pad Move" end
   if screen == "scanning" then return "B Leave it running" end
+  if screen == "bios" then
+    local row = bios_rows()[bios_at]
+    if row and row.folder and row.folder.chosen then return "X Remove   B Back   D-pad Move" end
+    return "A Choose   B Back   D-pad Move"
+  end
   if col ~= 4 then return "A Choose   Y Type an address   B Back   D-pad Move" end
   return "A Choose   B Back   D-pad Move"
 end
@@ -1456,7 +1640,7 @@ end
 
 local function reuse_key()
   local st = room.setup_status()
-  return table.concat({ screen, generation, col, at, list_at, found_at, st.games_page or "", st.games_page_pin or "" }, "|")
+  return table.concat({ screen, generation, col, at, list_at, found_at, bios_at, st.games_page or "", st.games_page_pin or "" }, "|")
 end
 
 function draw()
@@ -1472,9 +1656,14 @@ function draw()
   if screen == "ways" then
     local r = replacing()
     local label = r and system_label(r.system) or ""
-    y = S.title(g, r and retro.fit(g, (r.id ~= "" and "A NEW FOLDER FOR " or "ADD A FOLDER FOR ") .. string.upper(label), w) or "WHERE ARE YOUR GAMES?", x, y, w)
+    local title = r and retro.fit(g, (r.id ~= "" and "A NEW FOLDER FOR " or "ADD A FOLDER FOR ") .. string.upper(label), w) or "WHERE ARE YOUR GAMES?"
     local intro = r and ("Pick the folder that holds your " .. label .. " games, on a network share, a USB drive or this FES's card. " .. (r.id ~= "" and "FES reads it instead of " .. place_name(r.root) .. "." or "FES takes every file there it can for that system."))
       or "Use any of these, as many as you like. FES sorts games by system itself and only reads your folders; it never moves or changes files."
+    if bios_mode then
+      title = "WHERE ARE YOUR BIOS FILES?"
+      intro = "Pick the folder that holds them, on a network share, a USB drive or this FES's card. A folder per system inside it is fine; FES only reads it."
+    end
+    y = S.title(g, title, x, y, w)
     y = S.text(g, note ~= "" and note or intro, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
     local gap = 8
     local cw = math.floor((w - 2 * gap) / 3)
@@ -1564,6 +1753,30 @@ function draw()
     end
     draw_list(g, x, y, w, buttons_y - 12, rows, 0)
     S.buttons(g, x, buttons_y, list, 1)
+  elseif screen == "bios" then
+    y = S.title(g, "BIOS FILES", x, y, w)
+    local sub = "FES reads a folder named BIOS beside your games, or at the top of a share or drive, by itself. If yours is somewhere else, pick it here."
+    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = 2 }) + 4
+    local rows = {}
+    for _, row in ipairs(bios_rows()) do
+      if row.folder then
+        local f = row.folder
+        local state = ({ read = "FES reads it", reading = "Reading it…", offline = "Can't be read now" })[f.state] or ""
+        rows[#rows + 1] = { name = place_name(f.path), detail = state, tag = "DIR", chip = f.chosen and "You picked it" or "Found" }
+      else
+        local o = row.offer
+        if o.look then
+          rows[#rows + 1] = { name = "Look in " .. server_name(o.server) .. " › " .. o.share, detail = "Another share on the same server: FES uses a BIOS folder at its top", tag = "?" }
+        else
+          rows[#rows + 1] = { name = "Use " .. server_name(o.server) .. " › " .. o.share, detail = "A share on the same server; FES opens it with the same sign-in", tag = "+" }
+        end
+      end
+    end
+    if #rows == 0 then
+      S.text(g, bios.err or (bios.loaded and "FES hasn't found a BIOS folder yet." or "Looking…"), x, y, w)
+    end
+    draw_list(g, x, y, w, buttons_y - 12, rows, bios_at)
+    S.buttons(g, x, buttons_y, list, bios_at > #rows and (bios_at - #rows) or 0)
   elseif screen == "found" then
     local rows_data, total = games_by_system()
     local from, seen = {}, {}
