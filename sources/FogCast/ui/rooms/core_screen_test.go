@@ -1361,6 +1361,27 @@ func TestCoreScreenNamesADiscMachinesDriveADisc(t *testing.T) {
 	}
 }
 
+// A Dreamcast's page, with the live catalog row, lists the discs of its games
+// folder and starts one, and never calls the console a computer.
+func TestCoreScreenListsAndStartsDreamcastDiscs(t *testing.T) {
+	disc := hostclient.Game{ID: "dc-crazy-taxi", Title: "Crazy Taxi", System: "dc", RootOnline: true, State: "available", Launchable: true}
+	dc := localcores.Core{CoreID: "fes.dreamcast", PackageID: coreZXID, Name: "Dreamcast", ABI: "fes.application", Needs: "none", Launchable: true, Cartridge: true}
+	options := Options{Local: &fakeLocalCores{cores: []localcores.Core{dc}}, CorePresentations: func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: dc.CoreID, FamilyID: "dreamcast", Label: "Dreamcast", System: "dc", CoreClass: corecatalog.ClassConsole,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".gdi", ".chd"}},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Dreamcast", Mark: "DC", Model: "Dreamcast", Media: "GD-ROM", Drive: "GD-ROM"}}}
+	}}
+	r := loadCoreScreen(t, &fakeServices{games: []hostclient.Game{disc}}, "", dc.CoreID, options)
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Crazy Taxi") })
+	if !frameHas(f, "Crazy Taxi") || !frameHas(f, "1 in your library") || strings.Contains(strings.ToLower(frameText(f)), "computer") {
+		t.Fatalf("Dreamcast view:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != disc.ID {
+		t.Fatalf("Start on a disc = %+v", acts)
+	}
+}
+
 // A PC 386 with nothing set up yet names its drive for the hard disk its
 // catalog row takes ("Hard disk .img"), not a cassette.
 func TestCoreScreenNamesAPC386sDriveAHardDisk(t *testing.T) {

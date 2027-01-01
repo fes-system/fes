@@ -4473,8 +4473,8 @@ the installed core whose package boots one cartridge image or loads a
 tape or disk (the kit inventory's `cartridge` flag: `corepackage.TakesCartridge`,
 or `protocol.FolderMedia`, a computer's cassette unit such as the ZX81's `.p`
 and `.o` or the Spectrum's tapes and snapshots, and its first disk drive, such
-as the Atari ST's `.st` or the C64's `.d64`) and which plays the game's
-system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
+as the Atari ST's `.st` or the C64's `.d64`, or a disc: `protocol.StartsFromCD`
+and `protocol.DeclaresDreamcast`) and which plays the game's system, preferring FES-native cores, then core id. A core plays its catalog `system`, and also a system whose row in
 `systems` names that one in `PlayedBy` when the core's catalog
 `media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
 core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
