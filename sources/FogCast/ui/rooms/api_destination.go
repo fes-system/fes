@@ -68,6 +68,14 @@ func (r *Instance) destinationSet(L *lua.LState) int {
 			L.RaiseError("destination.set: core_id %q is not a core id", coreID)
 		}
 	}
+	if kind == KindGame {
+		// The core the player chose for a scanned game; another takes its
+		// place when it can't start the game.
+		coreID = optString(opts, "core_id")
+		if coreID != "" && !validCoreID(coreID) {
+			L.RaiseError("destination.set: core_id %q is not a core id", coreID)
+		}
+	}
 	d := Destination{
 		Kind:           kind,
 		Label:          optString(opts, "label"),
@@ -80,6 +88,7 @@ func (r *Instance) destinationSet(L *lua.LState) int {
 		Query:          optString(opts, "query"),
 		Platform:       optString(opts, "platform"),
 		Kicker:         optString(opts, "kicker"),
+		CoreID:         coreID,
 	}
 	if d.NoteBy == "" {
 		d.NoteBy = strings.TrimSpace(r.pack.Author)
@@ -93,6 +102,7 @@ func (r *Instance) destinationSet(L *lua.LState) int {
 			d.Availability = AvailChecking
 		}
 		d.Models = optString(opts, "models")
+		d.OneModel = optBool(opts, "model")
 		d.Details = optStrings(opts, "details")
 		d.FamilyNeeds = optString(opts, "needs")
 		d.Status = optString(opts, "status")

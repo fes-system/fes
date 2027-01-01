@@ -82,7 +82,23 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 		// The space below the left badge is clear on every machine.
 		// Without controls F12 may stop the session instead.
 		if !right && s.Active && snap.Session.HardwareRoom && !snap.Session.ControlsOpen {
-			drawMenuHint(dev, cx)
+			if s.ProgrammingAvailable {
+				drawRoundRect(dev, image.Rect(cx-52, 380, cx+52, 446), 5, gfx.RGB(28, 30, 35))
+				caseLegend(dev, cx, 400, "CTRL+ALT", 14, gfx.RGB(229, 227, 213))
+				caseLegend(dev, cx, 419, "+ F12", 16, gfx.RGB(255, 215, 107))
+				caseLegend(dev, cx, 439, "PROGRAM", 15, gfx.RGB(229, 227, 213))
+			}
+			if s.Pad.Disks || s.Pad.Player == 1 {
+				drawMenuHint(dev, cx)
+				drawPadGuide(dev, cx, s.Pad)
+			} else if s.Pad.Menu != "" {
+				drawRoundRect(dev, image.Rect(cx-52, 667, cx+52, 713), 5, gfx.RGB(28, 30, 35))
+				caseLegend(dev, cx, 685, "F12  MENU", 15, gfx.RGB(229, 227, 213))
+				line := s.Pad.Menu + "  1s"
+				caseLegend(dev, cx, 705, line, min(15, 102/len(line)+3), gfx.RGB(255, 215, 107))
+			} else {
+				drawMenuHint(dev, cx)
+			}
 		}
 		if right && drawBadges && s.Machine != "spectrum-plus3" {
 			switch {

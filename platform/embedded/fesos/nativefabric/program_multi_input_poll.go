@@ -7,10 +7,10 @@ import (
 	"errors"
 	"time"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	rag "github.com/fes-system/fes/platform/de25runtime/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
-	rag "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
@@ -137,6 +137,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		clear(p.axes[:])
 		p.dreamcast = false
 		p.stick = [2]int8{}
+		p.misterSticks = [usbhub.MaxPlayerPorts][2]int8{}
 		p.nativeMouse = false
 		p.multiMedia = false
 		p.sessionDisplayCapable = false
@@ -312,6 +313,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			p.traceKeyboard(ctx, v, rep[:], p.kbArmed)
 		}
 		if gameplay && !p.overlayFocused {
+			p.backend.service.state.feedAppCoreKeyboard(rep)
 			next := p.coreKB
 			edgeCount, err := next.FeedInto(rep[:], edgeBuf[:])
 			if errors.Is(err, usb.ErrKeyboardRollover) {
@@ -357,8 +359,17 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 					mediaPickerRequested = true
 					if p.cfg.App != nil {
 						p.cfg.App.NoteInput(tenfoot.InputKeyboard, 0)
+						if edge.Usage == 0x45 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0 && p.cfg.App.ToggleRunningProgramming() {
+							p.kbRows = [9]uint16{}
+							p.kbArmed = false
+							break
+						}
 					}
-					events = append(events, input.Event{Key: "home"})
+					key := "home"
+					if edge.Usage == 0x45 && edge.Modifiers&0x22 != 0 {
+						key = "shift-f12"
+					}
+					events = append(events, input.Event{Key: key})
 					break
 				}
 			}
@@ -720,6 +731,12 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 			if isTransientPRShellInputErr(true, err) {
 				return events, nil
 			}
+			b.inputFault = err
+			return nil, err
+		}
+	}
+	if p.misterShell && !p.overlayFocused && !p.returnRequested && b.service.MisterKeyboardPending() {
+		if _, err := b.service.ServiceKeyboard(ctx, p.session); err != nil && !errors.Is(err, ErrProgramSession) && !errors.Is(err, ErrProgramBusy) {
 			b.inputFault = err
 			return nil, err
 		}

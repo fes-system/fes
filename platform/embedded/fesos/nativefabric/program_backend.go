@@ -10,13 +10,15 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -103,13 +105,96 @@ type ProgramBackend struct {
 	c64Disks        *ProgramC64DiskSet
 	storage         ProgramStorageHandler
 	contentPage     ProgramContentPageProvider
-	gameCovers      map[string]string
-	artwork         map[string]ProgramArtworkAsset
-	pendingMu       sync.Mutex
-	pendingLaunch   *pendingMenuLaunch
-	devModeMu       sync.RWMutex
-	getDevMode      func(context.Context) (ProgramDevModeState, error)
-	setDevMode      func(context.Context, bool, bool) (ProgramDevModeState, error)
+	biosSizes       map[string][]int64
+	missingBIOS     []string
+	coreInventory
+	gameCovers    map[string]string
+	artwork       map[string]ProgramArtworkAsset
+	pendingMu     sync.Mutex
+	pendingLaunch *pendingMenuLaunch
+	devModeMu     sync.RWMutex
+	getDevMode    func(context.Context) (ProgramDevModeState, error)
+	setDevMode    func(context.Context, bool, bool) (ProgramDevModeState, error)
+}
+
+// SetBIOSSizes stores the latest scanned BIOS file sizes per system for
+// GET /api/v1/library/hardware.
+func (b *ProgramBackend) SetBIOSSizes(sizes map[string][]int64) {
+	if b == nil {
+		return
+	}
+	cloned := make(map[string][]int64, len(sizes))
+	for k, v := range sizes {
+		if len(v) > 0 {
+			cloned[k] = slices.Clone(v)
+		}
+	}
+	b.viewMu.Lock()
+	if len(cloned) == 0 {
+		b.biosSizes = nil
+	} else {
+		b.biosSizes = cloned
+	}
+	b.viewMu.Unlock()
+}
+
+// SetMissingBIOS stores the core IDs whose required system BIOS is missing for
+// GET /api/v1/library/hardware.
+func (b *ProgramBackend) SetMissingBIOS(cores []string) {
+	if b == nil {
+		return
+	}
+	var cloned []string
+	if len(cores) > 0 {
+		cloned = slices.Clone(cores)
+	}
+	b.viewMu.Lock()
+	b.missingBIOS = cloned
+	b.viewMu.Unlock()
+}
+
+// RefreshCoreDescriptors reads the selection and manifest snapshot under
+// the caller's storage lease. The picker and local inventory change together.
+func (b *ProgramBackend) RefreshCoreDescriptors(ctx context.Context, store *packagestore.Store) error {
+	if b == nil || ctx == nil || store == nil {
+		return ErrProgramSession
+	}
+	inv, err := inspectCoreInventory(ctx, store, b.MachineEntries())
+	if err != nil {
+		return err
+	}
+	b.viewMu.Lock()
+	b.coreInventory = inv
+	b.viewMu.Unlock()
+	return nil
+}
+
+// CoreDescriptors returns a copy of the cached core package descriptors.
+func (b *ProgramBackend) CoreDescriptors() []corepackage.Descriptor {
+	if b == nil {
+		return nil
+	}
+	b.viewMu.RLock()
+	defer b.viewMu.RUnlock()
+	return slices.Clone(b.descriptors)
+}
+
+// MachineEntries returns a copy of the backend's machine catalog entries.
+func (b *ProgramBackend) MachineEntries() []ProgramEntry {
+	if b == nil {
+		return nil
+	}
+	b.viewMu.RLock()
+	defer b.viewMu.RUnlock()
+	var out []ProgramEntry
+	for _, e := range b.entries {
+		if programEntryKind(e) == "machine" {
+			e.Request.Sources = append([]packagestore.Source(nil), e.Request.Sources...)
+			e.Request.Parts = append([]packagestore.Part(nil), e.Request.Parts...)
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // SetDevModeHandlers wires GET/PUT /api/v1/kit/dev-mode for Tenfoot Settings.
@@ -348,8 +433,14 @@ func (b *ProgramBackend) snapshot() map[string]any {
 					Minor: iface.Minor,
 				})
 			}
+			if len(cps.MediaUnits) > 0 {
+				pkg.MediaUnits = append([]protocol.MediaUnitStatus(nil), cps.MediaUnits...)
+			}
 		}
 		wire["core_package"] = pkg
+		if sys := b.service.MisterDirectSystem(); sys != "" {
+			wire["media_system"] = sys
+		}
 		b.describeC64Disk(v, pkg, wire)
 		b.describeStandardMedia(v, wire)
 	}

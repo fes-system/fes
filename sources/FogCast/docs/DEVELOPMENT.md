@@ -57,33 +57,29 @@ not accept this image. See [core status](../../../docs/core-status.md).
 
 ### FES image package set
 
-The image selector supports eight core IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
-`fes.coleco`, `fes.c64`, `fes.spectrum`, `fes.ramtest`,
-`fes.atari-st`, using sealed
-format-2, format-3, or format-4 packages. The factory `fes.coleco` package uses
-format 4 and requires `rom-map.json`. `fes.menu` is idle display firmware, not a
+The image selector supports seven core IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
+`fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`, using sealed
+format-2, format-3, or format-4 packages. `fes.menu` is idle display firmware, not a
 playable catalog entry. The [FES default profile](../../../profiles/native-integration-dev.toml)
 selects only `fes.menu`. Do not add a core to the image to run it: every playable
 core is loaded over the network on a running kit
 ([Run a core on a kit](../../../docs/run-a-core.md)).
 See [core status](../../../docs/core-status.md) for exact-artifact evidence.
 
-The following is the complete eight-ID input example for the selector interface;
+The following is the complete seven-ID input example for the selector interface;
 it requires sealed packages and sufficient image capacity before use. It does
 not describe the current default image. The ordered, comma-separated package
 set and each selected core's trusted absolute inputs reach image fetch, build
 and verification:
 
 ```sh
-export FES_PACKAGE_IDS=fes.menu,fes.pong,fes.zx81,fes.coleco,fes.c64,fes.spectrum,fes.ramtest,fes.atari-st
+export FES_PACKAGE_IDS=fes.menu,fes.pong,fes.zx81,fes.c64,fes.spectrum,fes.ramtest,fes.atari-st
 export FES_MENU_PACKAGE_DIR='/absolute/path/to/<menu-package-id>'
 export FES_MENU_PACKAGE_SELECTION=/absolute/path/to/fes-menu.package-selection.toml
 export FES_PONG_PACKAGE_DIR='/absolute/path/to/<pong-package-id>'
 export FES_PONG_PACKAGE_SELECTION=/absolute/path/to/fes-pong.package-selection.toml
 export FES_ZX81_PACKAGE_DIR='/absolute/path/to/<zx81-package-id>'
 export FES_ZX81_PACKAGE_SELECTION=/absolute/path/to/fes-zx81.package-selection.toml
-export FES_COLECO_PACKAGE_DIR='/absolute/path/to/<coleco-package-id>'
-export FES_COLECO_PACKAGE_SELECTION=/absolute/path/to/fes-coleco.package-selection.toml
 export FES_C64_PACKAGE_DIR='/absolute/path/to/<c64-package-id>'
 export FES_C64_PACKAGE_SELECTION=/absolute/path/to/fes-c64.package-selection.toml
 export FES_SPECTRUM_PACKAGE_DIR='/absolute/path/to/<spectrum-package-id>'
@@ -112,7 +108,6 @@ The canonical per-core names and build-input prefixes are:
 | `fes.menu` | `fes-menu.package-selection.toml` | `fes-menu.package.toml` | `fes_menu` |
 | `fes.pong` | `fes-pong.package-selection.toml` | `fes-pong.package.toml` | `fes_pong` |
 | `fes.zx81` | `fes-zx81.package-selection.toml` | `fes-zx81.package.toml` | `fes_zx81` |
-| `fes.coleco` | `fes-coleco.package-selection.toml` | `fes-coleco.package.toml` | `fes_coleco` |
 | `fes.c64` | `fes-c64.package-selection.toml` | `fes-c64.package.toml` | `fes_c64` |
 | `fes.spectrum` | `fes-spectrum.package-selection.toml` | `fes-spectrum.package.toml` | `fes_spectrum` |
 | `fes.ramtest` | `fes-ramtest.package-selection.toml` | `fes-ramtest.package.toml` | `fes_ramtest` |
@@ -258,12 +253,11 @@ its installed package lifecycle through the running host:
 make target-package-smoke \
   FES_PONG_PACKAGE_SELECTION=/absolute/path/fes-pong.package-selection.toml \
   FES_ZX81_PACKAGE_SELECTION=/absolute/path/fes-zx81.package-selection.toml \
-  FES_COLECO_PACKAGE_SELECTION=/absolute/path/fes-coleco.package-selection.toml \
   FES_RAMTEST_PACKAGE_SELECTION=/absolute/path/fes-ramtest.package-selection.toml
 ```
 
-This launches and stops Pong, ZX81 and Coleco through the host session API and
-checks their exact selected package IDs. Supplying the fourth RAM Tester
+This launches and stops Pong and ZX81 through the host session API and
+checks their exact selected package IDs. Supplying the third, RAM Tester
 selection enables that additional launch check. Before running it, install the
 RAM Tester host package and set up its library `CoreEntry` so the host library
 contains an entry for the installed package; installing the target package

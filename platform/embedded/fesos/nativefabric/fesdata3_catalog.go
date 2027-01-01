@@ -12,11 +12,12 @@ import (
 	"sort"
 	"strings"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	dc "github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/systems"
 )
 
 const (
@@ -107,6 +108,28 @@ func ReadFATCorePackageLibrary(ctx context.Context, store *packagestore.Store, i
 	return mergeCoreSelectionFile(ctx, store, initial, FATCorePackageSelections, FATCorePackageArchives, true)
 }
 
+func readCoreSelections(ctx context.Context, store *packagestore.Store, selectionsPath string) (fesData3SelectionFile, error) {
+	raw, err := store.ReadDataFile(ctx, selectionsPath, 64<<10)
+	if err != nil {
+		if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+			return fesData3SelectionFile{}, errors.Join(err, activeErr)
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return fesData3SelectionFile{}, nil
+		}
+		return fesData3SelectionFile{}, err
+	}
+
+	var doc fesData3SelectionFile
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fesData3SelectionFile{}, ErrProgramSession
+	}
+	if doc.Version != 1 {
+		return fesData3SelectionFile{}, ErrProgramSession
+	}
+	return doc, nil
+}
+
 func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, initial []ProgramEntry, selectionsPath, archiveDir string, overrideFESData3 bool) ([]ProgramEntry, error) {
 	if ctx == nil || store == nil {
 		return nil, ErrProgramSession
@@ -122,25 +145,10 @@ func mergeCoreSelectionFile(ctx context.Context, store *packagestore.Store, init
 		seenPkg[e.Request.PackageID] = true
 	}
 
-	raw, err := store.ReadDataFile(ctx, selectionsPath, 64<<10)
+	doc, err := readCoreSelections(ctx, store, selectionsPath)
 	if err != nil {
-		if _, activeErr := store.ActiveReceipt(); activeErr != nil {
-			return nil, errors.Join(err, activeErr)
-		}
-		if errors.Is(err, fs.ErrNotExist) {
-			return entries, nil
-		}
 		return entries, err
 	}
-
-	var doc fesData3SelectionFile
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return entries, ErrProgramSession
-	}
-	if doc.Version != 1 {
-		return entries, ErrProgramSession
-	}
-
 	for _, sel := range doc.Selections {
 		if !nonzeroDigest(sel.PackageID) || seenPkg[sel.PackageID] {
 			continue
@@ -504,6 +512,9 @@ func scanFESData3UserGamesInternal(
 					break
 				}
 				if de.IsDir() {
+					if systems.IsBIOSFolderName(de.Name()) {
+						continue
+					}
 					if scan.system == "dreamcast" && n == 0 && validateContentFilename(de.Name()) {
 						dirs = append(dirs, dir+"/"+de.Name())
 					}

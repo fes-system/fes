@@ -447,6 +447,13 @@ regressions are software evidence. The [2026-11-01 shared-lifecycle diagnostic](
 
 ### Nintendo DS image preparation
 
+For DSi cartridges with extended programs, the host reads the extended
+header and resolves each program span into the stopped loader's Bank B
+window. It uploads those spans and the boot records after the card header
+has triggered the RAM clear. The two reset stubs synchronize in the first
+4 MiB, apply the per-CPU bank maps, and enter the normal ARM9/ARM7 entry
+points. Unsupported protected sections fail admission.
+
 The DS simulation and host share the [direct entry image](src/native/de25_nds_image.hpp)
 and [streaming uploader](src/native/de25_nds_stream.hpp). These headers have no
 device or filesystem ownership. The caller supplies an immutable, bounded
@@ -1586,20 +1593,16 @@ software coverage only; no physical support claim is added.
 `NativeHardware::AdmitCoreComposition` first performs normal sealed base-package
 admission, then opens expansion companions with descriptor-relative, no-follow
 traversal beneath the package roots. `core_composition.cpp` accepts the fixed
-canonical ZX81 and Coleco CPU-bus manifest grammar. ZX81 requires
+canonical ZX81 CPU-bus manifest grammar. ZX81 requires
 `fes.simple-computer` 1.0 and admits optional `fes.expansion.zx81-bus`
 1.0 with `fes.zx81-bus.socket/1`, or 2.0 with `fes.zx81-bus.socket/2`.
 Version 2 adds CPU clock and active-low reset; its physical socket rectangle
-is unchanged. A cart and shell must declare the same bus version. Coleco
-requires `fes.application` 1.0. The matching
+is unchanged. A cart and shell must declare the same bus version. The matching
 optional slot and map are checked together with the manifest-derived expansion
 ID, exact base package/BUILD_ID/payload binding, cart digest and linked payload
 size/digest. The composition ID uses the shared `fes-composition-v1` domain and
 base/expansion/payload identities. Descriptor and GP identity remain the base's;
 only the FPGA programming artifact comes from the admitted composition.
-Coleco manifests may carry the canonical `fes.coleco.response-boundary/4`
-patch before the cart fields. Runtime admission accepts only its two fixed
-coordinates and binary values; ZX81 manifests cannot carry that patch.
 
 A `fes.computer` shell declaring optional `fes.expansion.apple2-bus` 1.0 is
 composed per slot instead: the composed operations carry an `expansions` array
@@ -1611,7 +1614,7 @@ physical socket set is sealed. The composition ID uses the separate
 `fes-composition-v2` domain over the package, each `slot:expansion` pair and
 the payload. Every card is retained and rechecked before programming, and
 status reports the same multi-slot tuple. The two request shapes never compose
-each other's bus; single-socket ZX81 and Coleco behavior is unchanged.
+each other's bus; single-socket ZX81 behavior is unchanged.
 
 Optional `fes.expansion.atari-st-bus` 1.0 uses the slot-composition tuple with
 map `fes.atari-st-bus.socket/1`, exactly one physical socket (slot 1), and at
@@ -1630,59 +1633,29 @@ paths clear it together with package identity.
 
 ### Presentation parts admission
 
-Protocol-2 `inspect_parts_core` and `load_parts_core` accept a closed role list
-(`video`, plus optional `expansion`) and a separate typed parts composition.
-Parts admission accepts a Coleco application shell in format 2 or the factory
-format-4 layout with exact 8 KiB firmware and 16 KiB cartridge ROMs, provided it
-declares optional `fes.fabric.video.raster-rgb888` 1.0 or
-`fes.fabric.video.native-pixels` 1.0, and optional Coleco bus 2.0. Duplicate or
-simultaneous video markers are rejected. Fabric markers have no GP capability
-and do not enter the runtime interface registry. The raster marker selects
-layout `fes.coleco-video.parts/1` and map `fes.coleco-video.socket/1`. The native marker selects the separate
-`fes.coleco-native-video.parts/1` layout and `fes.coleco-native-video.socket/1`
-map; version 1.0 fixes a 256 by 192 indexed source with four-bit TMS9918 palette
-values. Parts from the two layouts cannot be interchanged. A CPU part uses
-`fes.coleco-bus.socket/2` in either layout.
-The shell is picked by the CPU bus it declares, not by its core ID: a format-3
-`fes.computer` shell declaring optional `fes.expansion.atari-st-bus` 1.0 takes
-the Atari ST layouts (`fes.atari-st-video.parts/1`, raster only), and any other
-shell must declare the Coleco bus to be a Coleco application shell.
+Only the Atari ST has linked video parts. A format-3 `fes.computer` shell with a
+firmware ROM, optional `fes.expansion.atari-st-bus` 1.0 and optional
+`fes.fabric.video.raster-rgb888` 1.0 takes a required `video` part and an
+optional `expansion` part. The shell is picked by the CPU bus it declares, not
+by its core ID. The layout is `fes.atari-st-video.parts/1`: the video part uses
+`fes.atari-st-video.socket/1` and the CPU part `fes.atari-st-bus.socket/1` in
+slot 1. The marker has no GP capability and does not enter the runtime
+interface registry.
 
-Native admission checks the exact shell package, payload, BUILD_ID, canonical
-part manifests, role ordering, part IDs, composed digest and the
+An application core with a video socket, and any core that declares
+`fes.fabric.video.native-pixels`, is refused with `unsupported_interface`.
+
+Protocol-2 `load_rom_composed_core` carries the parts, their typed composition
+and the firmware `rom_link`; there is no parts operation without a firmware
+link. Native admission checks the exact shell package, payload, BUILD_ID,
+canonical part manifests, role ordering, part IDs, composed digest and the
 `fes-parts-composition-v1` identity. Every file is retained and rehashed before
-physical mutation. The FogCast agent owns independent CRAM recomposition.
-Inspection admits those companions without programming. Load uses the existing
-physical lifecycle, drivers and fixed ADV7513 recipe; live GP capability and
-BUILD_ID checks remain those of the sealed base package. Active status carries
-layout and role identities under `active_package.composition`.
-
-The separate `load_parts_library_core` operation requires an absolute
-`data_root` and uses the same sealed admission and replacement lifecycle.
-It prepares the base core's data namespace before programming, even though
-this format-2 Coleco layout has no persistence contract and remains volatile.
-An existing durable namespace rejects the candidate with `incompatible_data`;
-selecting video cannot silently discard a previous persistence requirement.
-FogCast fixes the root locally and supplies explicit library identity.
-Its preceding `inspect_core_data` operation validates the sealed base package
-and namespace without requiring a video composition or changing hardware.
-This metadata admission also accepts native shells; it grants no activation
-permission and preserves package compatibility and persistence checks.
-
-Developer inspect/load operations have no data-root field and remain
-explicitly volatile. A native shell may be inspected, but ordinary package
-loads and CPU-only compositions reject it before quiescing or programming:
-its video part is mandatory. Both native and raster video use the explicit
-developer and normal library parts paths. Existing CPU composition operations
-reject the parts request shape.
-Admission has host software coverage. The earlier
-[native Kit 2 diagnostic](../../docs/validation/2026-10-03-native-video-parts-kit2.md)
-uses temporary diagnostic executables. The subsequent
-[factory Kit 2 record](../../docs/validation/2026-10-03-native-video-factory-kit2.md)
-accepts the exact `6ed1dad4` appliance image through normal library Play with
-Direct/Scanlines, optional SGM, open media, captured audio and Stop/relaunch.
-It does not qualify alternate timing, DDR presentation, ROM-linked parts or
-general cartridge compatibility.
+physical mutation. The FogCast agent owns independent CRAM recomposition. Load
+uses the existing physical lifecycle, drivers and fixed ADV7513 recipe; live GP
+capability and BUILD_ID checks remain those of the sealed base package. Active
+status carries layout and role identities under `active_package.composition`
+beside the ROM link receipt. Existing CPU composition operations reject the
+parts request shape.
 
 ### Initialized bitstream
 
@@ -2061,8 +2034,21 @@ request before the new media takes over. No save record is created.
 An ISO maps directly to 512-byte SD blocks. For mixed discs, block 0 holds
 little-endian 32-bit words. Word 0 stores the track count in the high byte
 and sector count in the low 24 bits. Words 1 through N store each track's
-index-1 LBA and set bit 31 for data tracks. Sector L starts at block
-`1 + 8 * L`. The drive reads four blocks for a Mode 1 payload (2048 bytes
+index-1 LBA and set bit 31 for data tracks.
+
+The DE25 PCD reader alone accepts a count of Q position records in
+bits 31:8 of the bound stream's track count. The low byte still gives the
+number of tracks. The optional eight-byte records follow the tracks and
+precede the card. They give a binary index, track, PRE bit and absolute
+sector as described in the FogCast architecture. The reader validates the
+table, numbers and addresses before delivering the card. Directory words
+1..99 use bits 30:24 for each track's number of transitions. Words 100..127
+hold them in track order with PRE at bit 31, the index in bits 30:24 and
+LBA in bits 20:0. For extended media, derive INDEX 00 from each existing
+pregap and INDEX 01 from the start. Only an emphasized track needs an
+explicit INDEX 01. Other images leave the extension zero.
+
+Sector L starts at block `1 + 8 * L`. The drive reads four blocks for a Mode 1 payload (2048 bytes
 from raw offset 16) or five for audio (2352 PCM bytes and 208 zero bytes).
 Pregaps and the rest of each 4096-byte stride read as zeros. The worker
 rejects unreadable sectors and requests that cross a stride or lead-out.
@@ -2336,7 +2322,8 @@ pending.
 
 `Runtime::CaptureFrame(FrameCaptureSource, CapturedFrame*)` provides a unified
 read-only RGB24 frame capture path for `auto`, `raw` (zero scaling, CRT, or
-overlay overhead for `FVC1`, `FV56`, `FVI1`, and `FV24` capture buffers), and
+overlay overhead for `FVC1`, `FV56`, `FVI1`, and `FV24` capture buffers and `FVD1`
+[direct frames](../../docs/design/cpu-hdmi-capture-path.md)), and
 `display` (presented `960x720`/`1280x720` scanout slot or idle/active `MENU`
 display slot via `Hardware::CaptureMenuFrame`). `CpuHdmiWorker::QueueFrameCapture`
 coalesces concurrent waiters (up to 16), serves static screens directly from

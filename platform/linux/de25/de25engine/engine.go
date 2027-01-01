@@ -1,0 +1,639 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package de25engine
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/sources/software/corepackage"
+)
+
+const (
+	defaultOverlayName      = "fes-runtime"
+	defaultFirmwareName     = "fes-runtime-core.rbf"
+	defaultMaxFirmwareBytes = 32 * 1024 * 1024
+	defaultLeaseTimeout     = 10 * time.Second
+	containedDevProfile     = "development-contained-v1"
+)
+
+// Engine owns the DE25 Linux runtime state machine and hardware backend lifecycle.
+type Engine struct {
+	mu              sync.Mutex
+	cfg             Config
+	instance        string
+	state           string
+	execution       string
+	generation       uint64
+	activeOverlay    string
+	activePackage    *ActivePackage
+	activeCore       *string
+	activeInterfaces []Interface
+	shell            ShellSession
+	keyboard         mistershell.Keyboard
+	kbDrainRunning   bool
+	kbDrainCancel    context.CancelFunc
+	lastAnalog       [4][4]int8
+	lastError        *ErrorPayload
+	rebootRequired  bool
+	hasActiveBitmap bool
+}
+
+// New constructs and validates an Engine instance.
+func New(cfg Config) (*Engine, error) {
+	if cfg.FPGA == nil {
+		return nil, errors.New("de25engine: FPGA backend is required")
+	}
+	if cfg.OverlayName == "" {
+		cfg.OverlayName = defaultOverlayName
+	}
+	if cfg.FirmwareName == "" {
+		cfg.FirmwareName = defaultFirmwareName
+	}
+	if cfg.MaxFirmwareBytes <= 0 {
+		cfg.MaxFirmwareBytes = defaultMaxFirmwareBytes
+	}
+	if cfg.ReadFile == nil {
+		cfg.ReadFile = os.ReadFile
+	}
+	if cfg.InspectPackage == nil {
+		cfg.InspectPackage = corepackage.InspectPackage
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	instance := cfg.RuntimeInstanceID
+	if instance == "" {
+		var raw [16]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			return nil, fmt.Errorf("de25engine: generate instance ID: %w", err)
+		}
+		if raw == ([16]byte{}) {
+			raw[15] = 1
+		}
+		instance = hex.EncodeToString(raw[:])
+	}
+	if len(instance) != 32 || instance == strings.Repeat("0", 32) {
+		return nil, errors.New("de25engine: invalid runtime instance ID")
+	}
+	if !cfg.SkipBoardCheck {
+		if err := cfg.FPGA.VerifyBoardModel(); err != nil {
+			return nil, err
+		}
+	}
+	return &Engine{
+		cfg:       cfg,
+		instance:  instance,
+		state:     "idle",
+		execution: "none",
+	}, nil
+}
+
+// InstanceID returns the engine's non-zero 32-hex runtime instance identifier.
+func (e *Engine) InstanceID() string {
+	return e.instance
+}
+
+func defaultCapabilities() Capabilities {
+	// Strictly sorted and unique to satisfy misterruntime.validCapabilities.
+	return Capabilities{
+		ProgrammingProfiles: []string{"de25-mister-shell-v1", containedDevProfile},
+		ABIs: []ABI{
+			{
+				ID:    "fes.mister-shell",
+				Major: 1,
+				Minor: 12,
+				Interfaces: []Interface{
+					{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Minor: 0},
+					{ID: "fes.capture.de25-native", Major: 1, Minor: 0},
+					{ID: "fes.fabric.de25-hps-window", Major: 1, Minor: 0},
+					{ID: "fes.fabric.de25-scanout", Major: 1, Minor: 3},
+					{ID: "fes.fabric.video.display-plane", Major: 1, Minor: 0},
+					{ID: "fes.gamepad", Major: 1, Minor: 0},
+					{ID: "fes.keyboard.hid", Major: 1, Minor: 0},
+					{ID: "fes.media.blob", Major: 1, Minor: 0},
+					{ID: "fes.media.blob-stream", Major: 1, Minor: 0},
+					{ID: "fes.memory.hps-ddr", Major: 1, Minor: 0},
+					{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},
+					{ID: "fes.video.session-display", Major: 1, Minor: 0},
+				},
+			},
+		},
+		ActiveInterfaces: []Interface{},
+	}
+}
+
+func (e *Engine) snapshotLocked(errPayload *ErrorPayload) Response {
+	inst := e.instance
+	caps := defaultCapabilities()
+	if len(e.activeInterfaces) > 0 {
+		caps.ActiveInterfaces = append([]Interface(nil), e.activeInterfaces...)
+	}
+	resp := Response{
+		RuntimeInstance: &inst,
+		Protocol:        ProtocolVersion,
+		OK:              errPayload == nil,
+		State:           e.state,
+		Execution:       e.execution,
+		Core:            e.activeCore,
+		Error:           errPayload,
+		Version:         EngineVersion,
+		Capabilities:    caps,
+		ActivePackage:   e.activePackage,
+	}
+	if e.state == "running_development" {
+		gen := e.generation
+		resp.Generation = &gen
+	}
+	return resp
+}
+
+// Status returns the current runtime state snapshot and optional live transmitter health.
+func (e *Engine) Status(ctx context.Context) Response {
+	e.mu.Lock()
+	lastErr := e.lastError
+	resp := e.snapshotLocked(lastErr)
+	txReader := e.cfg.ReadTransmitter
+	e.mu.Unlock()
+
+	if txReader != nil {
+		if tx, err := txReader(ctx); err == nil && tx != nil {
+			resp.MenuDisplay = &MenuDisplay{
+				Available: false,
+				Format:    "",
+				Live: &MenuDisplayLive{
+					Transmitter: tx,
+				},
+			}
+		}
+	}
+	return resp
+}
+
+// Handle dispatches one Protocol-2 request to the engine.
+func (e *Engine) Handle(ctx context.Context, req Request) Response {
+	if req.Protocol != ProtocolVersion {
+		return e.errorResponse("unsupported_protocol", fmt.Sprintf("protocol %d unsupported (want %d)", req.Protocol, ProtocolVersion), "request")
+	}
+	switch req.Operation {
+	case "status":
+		return e.Status(ctx)
+	case "stop":
+		return e.Stop(ctx)
+	case "load_development_rbf":
+		if req.ProgrammingProfile != containedDevProfile {
+			return e.errorResponse("unsupported_programming_profile", fmt.Sprintf("programming profile %q unsupported (want %q)", req.ProgrammingProfile, containedDevProfile), "compatibility")
+		}
+		return e.LoadDevelopmentRBF(ctx, req.RBF)
+	case "inspect_core":
+		return e.InspectCore(req)
+	case "load_core":
+		return e.LoadCore(ctx, req)
+	case "load_media_stream":
+		return e.LoadMediaStream(ctx, req)
+	case "core_options":
+		return e.CoreOptions(ctx, req)
+	case "set_core_option":
+		return e.SetCoreOption(ctx, req)
+	case "set_controller":
+		return e.SetController(ctx, req)
+	case "set_keyboard_hid":
+		return e.SetKeyboardHID(ctx, req)
+	case "set_osd":
+		return e.SetOSD(ctx, req)
+	default:
+		return e.errorResponse("unsupported_interface", fmt.Sprintf("operation %q not yet implemented in de25engine", req.Operation), "request")
+	}
+}
+
+func (e *Engine) errorResponse(code, msg, phase string) Response {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.snapshotLocked(&ErrorPayload{
+		Code:    code,
+		Message: msg,
+		Phase:   phase,
+	})
+}
+
+// rollbackLocked attempts to remove the overlay and release the lease. If
+// removal fails (and is not os.ErrNotExist), ownership stays latched in
+// reboot_required so subsequent loads cannot race a partially applied overlay.
+func (e *Engine) rollbackLocked(origCode, origMsg, origPhase string) Response {
+	remErr := e.cfg.FPGA.RemoveOverlay(e.cfg.OverlayName)
+	if remErr != nil && !errors.Is(remErr, os.ErrNotExist) {
+		errPayload := &ErrorPayload{
+			Code:    "idle_failed",
+			Message: fmt.Sprintf("%s (overlay rollback failed: %v)", origMsg, remErr),
+			Phase:   "recovery",
+		}
+		e.activeOverlay = e.cfg.OverlayName
+		e.hasActiveBitmap = true
+		e.activePackage = nil
+		e.activeCore = nil
+		e.activeInterfaces = nil
+		e.shell = nil
+		e.resetInputLocked()
+		e.state = "reboot_required"
+		e.execution = "none"
+		e.rebootRequired = true
+		e.lastError = errPayload
+		return e.snapshotLocked(errPayload)
+	}
+	_ = e.cfg.FPGA.ReleaseLease()
+	return e.snapshotLocked(&ErrorPayload{
+		Code:    origCode,
+		Message: origMsg,
+		Phase:   origPhase,
+	})
+}
+
+// LoadDevelopmentRBF validates, stages, applies an overlay for rbfPath, and
+// optionally opens a MiSTer shell session if configured.
+func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Response {
+	if rbfPath == "" || !filepath.IsAbs(rbfPath) || strings.ContainsRune(rbfPath, 0) {
+		return e.errorResponse("invalid_request", "load_development_rbf requires an absolute rbf path", "request")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.rebootRequired {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "idle_failed",
+			Message: "runtime requires reboot before loading another core",
+			Phase:   "recovery",
+		})
+	}
+	if e.hasActiveBitmap {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "busy",
+			Message: "stop the active runtime session before loading a development RBF",
+			Phase:   "request",
+		})
+	}
+
+	rbf, err := e.cfg.ReadFile(rbfPath)
+	if err != nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "missing_media",
+			Message: fmt.Sprintf("read RBF %q: %v", rbfPath, err),
+			Phase:   "request",
+		})
+	}
+	if len(rbf) == 0 || len(rbf) > e.cfg.MaxFirmwareBytes {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: fmt.Sprintf("RBF size %d outside [1, %d]", len(rbf), e.cfg.MaxFirmwareBytes),
+			Phase:   "request",
+		})
+	}
+	if e.cfg.BuildOverlay == nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "unsupported_interface",
+			Message: "overlay builder not configured",
+			Phase:   "programming",
+		})
+	}
+	dtbo, err := e.cfg.BuildOverlay()
+	if err != nil || len(dtbo) == 0 {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "program_failed",
+			Message: fmt.Sprintf("build overlay: %v", err),
+			Phase:   "programming",
+		})
+	}
+	leaseCtx, leaseCancel := context.WithTimeout(ctx, defaultLeaseTimeout)
+	defer leaseCancel()
+	if err := e.cfg.FPGA.AcquireLease(leaseCtx); err != nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "busy",
+			Message: fmt.Sprintf("acquire FPGA lease: %v", err),
+			Phase:   "programming",
+		})
+	}
+	if err := e.cfg.FPGA.StageFirmware(e.cfg.FirmwareName, rbf); err != nil {
+		_ = e.cfg.FPGA.ReleaseLease()
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "program_failed",
+			Message: fmt.Sprintf("stage firmware: %v", err),
+			Phase:   "programming",
+		})
+	}
+	if err := e.cfg.FPGA.ApplyOverlay(e.cfg.OverlayName, dtbo); err != nil {
+		return e.rollbackLocked("program_failed", fmt.Sprintf("apply overlay: %v", err), "programming")
+	}
+	state, err := e.cfg.FPGA.State()
+	if err != nil || strings.TrimSpace(state) != "operating" {
+		return e.rollbackLocked("program_failed", fmt.Sprintf("fpga_manager state=%q err=%v", state, err), "programming")
+	}
+
+	var shell ShellSession
+	if e.cfg.OpenShell != nil {
+		shell, err = e.cfg.OpenShell(ctx)
+		if err != nil {
+			return e.rollbackLocked("core_mismatch", fmt.Sprintf("open MiSTer shell: %v", err), "identity")
+		}
+		if shell != nil {
+			if err := shell.Start(ctx); err != nil {
+				_ = shell.Quiesce(ctx)
+				return e.rollbackLocked("io_failed", fmt.Sprintf("start MiSTer shell: %v", err), "lifecycle")
+			}
+		}
+	}
+
+	e.activeOverlay = e.cfg.OverlayName
+	e.hasActiveBitmap = true
+	e.activePackage = nil
+	e.activeCore = nil
+	e.activeInterfaces = nil
+	e.shell = shell
+	e.resetInputLocked()
+	e.generation++
+	e.state = "running_development"
+	e.execution = "development"
+	e.lastError = nil
+	return e.snapshotLocked(nil)
+}
+
+// Stop quiesces any active shell session, removes the owned overlay, and returns to idle.
+// On quiesce or overlay removal failure it latches reboot_required (idle_failed/recovery).
+func (e *Engine) Stop(ctx context.Context) Response {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.rebootRequired {
+		return e.snapshotLocked(e.lastError)
+	}
+	if !e.hasActiveBitmap && e.shell == nil && e.activeOverlay == "" {
+		e.state = "idle"
+		e.execution = "none"
+		e.lastError = nil
+		return e.snapshotLocked(nil)
+	}
+	var stopErr error
+	if e.shell != nil {
+		if err := e.shell.Quiesce(ctx); err != nil {
+			stopErr = fmt.Errorf("quiesce shell: %w", err)
+		}
+		e.shell = nil
+		e.resetInputLocked()
+	}
+	if e.activeOverlay != "" {
+		if err := e.cfg.FPGA.RemoveOverlay(e.activeOverlay); err != nil && stopErr == nil {
+			stopErr = fmt.Errorf("remove overlay: %w", err)
+		}
+		e.activeOverlay = ""
+	}
+	if err := e.cfg.FPGA.ReleaseLease(); err != nil && stopErr == nil {
+		stopErr = fmt.Errorf("release FPGA lease: %w", err)
+	}
+	e.hasActiveBitmap = false
+	e.activePackage = nil
+	e.activeCore = nil
+	e.activeInterfaces = nil
+	if stopErr != nil {
+		errPayload := &ErrorPayload{
+			Code:    "idle_failed",
+			Message: stopErr.Error(),
+			Phase:   "recovery",
+		}
+		e.state = "reboot_required"
+		e.execution = "none"
+		e.rebootRequired = true
+		e.lastError = errPayload
+		return e.snapshotLocked(errPayload)
+	}
+	e.state = "idle"
+	e.execution = "none"
+	e.lastError = nil
+	return e.snapshotLocked(nil)
+}
+
+// SetController forwards gamepad button state to the active MiSTer shell session.
+func (e *Engine) SetController(ctx context.Context, req Request) Response {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.state != "running_development" || e.shell == nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: "no active MiSTer shell session",
+			Phase:   "input",
+		})
+	}
+	if req.ExpectedGeneration != 0 && req.ExpectedGeneration != e.generation {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "stale_revision",
+			Message: "generation mismatch",
+			Phase:   "input",
+		})
+	}
+	if req.Port > 3 {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: fmt.Sprintf("controller port %d out of range [0, 3]", req.Port),
+			Phase:   "input",
+		})
+	}
+	if err := e.shell.SetButtonsForPort(ctx, req.Port, req.Buttons); err != nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "io_failed",
+			Message: fmt.Sprintf("set buttons: %v", err),
+			Phase:   "input",
+		})
+	}
+	if req.Axes != nil {
+		var next [4]int8
+		for i, axis := range *req.Axes {
+			if axis == -32768 {
+				return e.snapshotLocked(&ErrorPayload{
+					Code:    "invalid_request",
+					Message: fmt.Sprintf("controller axis %d value -32768 out of range [-32767, 32767]", i),
+					Phase:   "input",
+				})
+			}
+			next[i] = int8((int32(axis) * 127) / 32767)
+		}
+		if next != e.lastAnalog[req.Port] {
+			if err := e.shell.SetAnalog(ctx, req.Port, next[0], next[1], next[2], next[3]); err != nil {
+				return e.snapshotLocked(&ErrorPayload{
+					Code:    "io_failed",
+					Message: fmt.Sprintf("set analog: %v", err),
+					Phase:   "input",
+				})
+			}
+			e.lastAnalog[req.Port] = next
+		}
+	}
+	return e.snapshotLocked(nil)
+}
+
+func (e *Engine) resetInputLocked() {
+	if e.kbDrainCancel != nil {
+		e.kbDrainCancel()
+		e.kbDrainCancel = nil
+	}
+	e.kbDrainRunning = false
+	e.keyboard.Reset()
+	e.lastAnalog = [4][4]int8{}
+}
+
+func (e *Engine) serviceKeyboardLocked(ctx context.Context) (bool, error) {
+	now := e.cfg.Now()
+	nowMs := uint64(now.UnixMilli())
+	deadline := now.Add(250 * time.Millisecond)
+	if e.cfg.ServiceKeyboard != nil {
+		if err := e.cfg.ServiceKeyboard(ctx, &e.keyboard, nowMs, deadline); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if drv, ok := e.shell.(*mistershell.Driver); ok {
+		if err := e.keyboard.Service(ctx, drv, nowMs, deadline); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (e *Engine) startKeyboardDrainLocked(gen uint64) {
+	if e.kbDrainRunning || !e.keyboard.Pending() {
+		return
+	}
+	drainCtx, cancel := context.WithCancel(context.Background())
+	e.kbDrainCancel = cancel
+	e.kbDrainRunning = true
+	go func() {
+		clearLocked := func() {
+			if e.generation == gen {
+				e.kbDrainRunning = false
+				if e.kbDrainCancel != nil {
+					e.kbDrainCancel()
+					e.kbDrainCancel = nil
+				}
+			}
+		}
+		timer := time.NewTimer(5 * time.Millisecond)
+		defer timer.Stop()
+		for {
+			select {
+			case <-drainCtx.Done():
+				e.mu.Lock()
+				clearLocked()
+				e.mu.Unlock()
+				return
+			case <-timer.C:
+			}
+			e.mu.Lock()
+			if e.generation != gen || e.state != "running_development" || e.shell == nil || !e.keyboard.Pending() {
+				clearLocked()
+				e.mu.Unlock()
+				return
+			}
+			_, err := e.serviceKeyboardLocked(drainCtx)
+			pending := e.keyboard.Pending()
+			if err != nil || !pending {
+				clearLocked()
+				e.mu.Unlock()
+				return
+			}
+			e.mu.Unlock()
+			timer.Reset(5 * time.Millisecond)
+		}
+	}()
+}
+
+// SetKeyboardHID applies a 9-row HID matrix (operation "set_keyboard_hid")
+// via mistershell.Keyboard PS/2 pacing and drains remaining edges in the
+// background if the estimated 31-byte FIFO saturates.
+func (e *Engine) SetKeyboardHID(ctx context.Context, req Request) Response {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.state != "running_development" || e.shell == nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: "no active MiSTer shell session",
+			Phase:   "input",
+		})
+	}
+	if req.ExpectedGeneration != 0 && req.ExpectedGeneration != e.generation {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "stale_revision",
+			Message: "generation mismatch",
+			Phase:   "input",
+		})
+	}
+	e.keyboard.SetDesired(req.Rows)
+	handled, err := e.serviceKeyboardLocked(ctx)
+	if !handled {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "unsupported_interface",
+			Message: "keyboard service requires *mistershell.Driver",
+			Phase:   "input",
+		})
+	}
+	if err != nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "io_failed",
+			Message: fmt.Sprintf("set keyboard hid: %v", err),
+			Phase:   "input",
+		})
+	}
+	if e.keyboard.Pending() {
+		e.startKeyboardDrainLocked(e.generation)
+	}
+	return e.snapshotLocked(nil)
+}
+
+// SetOSD toggles the core's on-screen display flag via mistershell.SetOsd.
+func (e *Engine) SetOSD(ctx context.Context, req Request) Response {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.state != "running_development" || e.shell == nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "invalid_request",
+			Message: "no active MiSTer shell session",
+			Phase:   "input",
+		})
+	}
+	if req.ExpectedGeneration != 0 && req.ExpectedGeneration != e.generation {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "stale_revision",
+			Message: "generation mismatch",
+			Phase:   "input",
+		})
+	}
+	if err := e.shell.SetOsd(ctx, req.Open); err != nil {
+		return e.snapshotLocked(&ErrorPayload{
+			Code:    "io_failed",
+			Message: fmt.Sprintf("set osd: %v", err),
+			Phase:   "input",
+		})
+	}
+	return e.snapshotLocked(nil)
+}
+
+// ReadUart drains up to maxBytes from the active MiSTer shell UART FIFO, if any.
+func (e *Engine) ReadUart(maxBytes int) ([]byte, bool, error) {
+	e.mu.Lock()
+	shell := e.shell
+	e.mu.Unlock()
+	if shell == nil {
+		return nil, false, nil
+	}
+	return shell.ReadUart(maxBytes)
+}
+
+// Close releases any held FPGA lease without tearing down an active overlay.
+func (e *Engine) Close() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cfg.FPGA.ReleaseLease()
+}

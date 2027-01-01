@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/coreoptions"

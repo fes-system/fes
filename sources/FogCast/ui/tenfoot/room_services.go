@@ -45,8 +45,10 @@ type RoomSnapshot struct {
 	// NoPanel is a room that draws its own copy and actions, with no FES
 	// destination panel.
 	NoPanel bool
-	// WaitAck acknowledges a Confirm received while Checking.
+	// WaitAck acknowledges a Confirm held while its item is Checking.
 	WaitAck bool
+	// Answer is what the launcher says back to the last press.
+	Answer string
 	// ErrHome means the failed room is the root Home, so Back reopens Home.
 	ErrHome bool
 	// HomeRetry is the 1-based automatic Home reopen waiting, or 0.
@@ -84,6 +86,7 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Query:         query,
 		Offset:        q.Offset,
 		Letter:        q.Letter,
+		Around:        q.Around,
 		FavoritesOnly: q.FavoritesOnly,
 		PlayedOnly:    q.PlayedOnly,
 		Grouped:       !q.Editions,
@@ -304,16 +307,16 @@ func (s roomServices) BrowseGamesFolder(ctx context.Context, path string) (hostc
 	return s.client.BrowseGamesFolder(ctx, path)
 }
 
-func (s roomServices) PlanFilesSeen(ctx context.Context, root string) (int, error) {
+func (s roomServices) GamesPlaces(ctx context.Context) (hostclient.GamesPlaces, error) {
 	if !s.hostFolderAPIAllowed() {
-		return 0, errNoHostClient
+		return hostclient.GamesPlaces{}, errNoHostClient
 	}
-	return s.client.PlanFilesSeen(ctx, root)
+	return s.client.GamesPlaces(ctx)
 }
 
-func (s roomServices) PlanGamesFolder(ctx context.Context, root string) (hostclient.GamesFolderPlan, error) {
+func (s roomServices) AddGamesPlace(ctx context.Context, path string) (hostclient.GamesPlaces, error) {
 	if !s.hostFolderAPIAllowed() {
-		return hostclient.GamesFolderPlan{}, errNoHostClient
+		return hostclient.GamesPlaces{}, errNoHostClient
 	}
-	return s.client.PlanGamesFolder(ctx, root)
+	return s.client.AddGamesPlace(ctx, path)
 }

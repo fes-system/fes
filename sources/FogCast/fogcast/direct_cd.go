@@ -28,10 +28,12 @@ func de25PCE(d corepackage.Descriptor) bool {
 }
 
 func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directCDSelection, error) {
-	core, profile, name, bios := "mister.pce", "mister-pce-v1", "PC Engine", s.pceCDSystemCardFile()
+	core, profile, name, bios := "mister.pce", "mister-pce-v1", "PC Engine", ""
 	media := "disc"
+	s.awaitSystemBIOS(ctx, game.System)
 	switch game.System {
 	case protocol.PceCDPlatform:
+		bios = s.pceCDSystemCardFile()
 		if bios == "" {
 			return directCDSelection{}, MissingSystemBIOS(game.System)
 		}
@@ -41,7 +43,8 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	case protocol.MegaCDPlatform:
 		core, profile, name, bios = protocol.MisterMegaCDCore, protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOSFile()
 	case protocol.Sega32XPlatform:
-		core, profile, name, bios, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", s.sega32xBootROMs(), "cartridge"
+		// The launch names any of its boot ROMs that is missing.
+		core, profile, name, media = protocol.MisterMegaCDCore, protocol.MisterShellProfile, "Sega 32X", "cartridge"
 	case protocol.NeoGeoPlatform:
 		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOSDir(), "cartridge"
 	case protocol.N64Platform:
@@ -53,7 +56,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 	case protocol.PsxPlatform:
 		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOSFile()
 	}
-	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform {
+	if bios == "" && game.System != protocol.ArcadePlatform && game.System != protocol.Model3Platform && game.System != protocol.Sega32XPlatform {
 		if _, ok := protocol.SystemBIOSFor(game.System); ok {
 			return directCDSelection{}, MissingSystemBIOS(game.System)
 		}
@@ -64,7 +67,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (directC
 		return directCDSelection{}, canonicalError(protocol.CodeROMNotFound, nil)
 	}
 	if game.System == protocol.ArcadePlatform {
-		root, ok := s.libraryRoot(game.LibraryID)
+		root, game, ok := s.gameSource(game)
 		if !ok {
 			return directCDSelection{}, canonicalError(protocol.CodeROMNotFound, nil)
 		}
@@ -198,6 +201,7 @@ func directCDPackageError(message string) error {
 }
 
 func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*catalog.PceCDImage, error) {
+	s.awaitSystemBIOS(ctx, protocol.DreamcastPlatform)
 	bios, flash := s.dreamcastBIOSFile(), s.dreamcastFlashFile()
 	if bios == "" {
 		return nil, MissingSystemBIOS(protocol.DreamcastPlatform)
@@ -208,7 +212,7 @@ func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*cat
 		if err != nil {
 			return nil, err
 		}
-		root, ok := s.libraryRoot(game.LibraryID)
+		root, game, ok := s.gameSource(game)
 		if !ok || root.System != protocol.DreamcastPlatform || game.System != root.System || game.Kind != catalog.SourceKindRaw || !game.RootOnline || game.State != catalog.SourceStateAvailable || !directMediaFile(game) {
 			return nil, canonicalError(protocol.CodeROMNotFound, nil)
 		}
@@ -226,7 +230,7 @@ func (s *Service) readModel3(ctx context.Context, id string) (*catalog.PceCDImag
 	if err != nil {
 		return nil, err
 	}
-	root, ok := s.libraryRoot(game.LibraryID)
+	root, game, ok := s.gameSource(game)
 	if !ok || root.System != protocol.Model3Platform || game.System != root.System ||
 		game.Kind != catalog.SourceKindRaw || !game.RootOnline || game.State != catalog.SourceStateAvailable ||
 		!directMediaFile(game) {
@@ -244,15 +248,20 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	if err != nil {
 		return nil, "", err
 	}
-	root, ok := s.libraryRoot(game.LibraryID)
+	root, game, ok := s.gameSource(game)
 	if !ok || !protocol.IsDirectMediaPlatform(root.System) || game.System != root.System ||
 		game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
 		!game.RootOnline || !directMediaFile(game) {
 		return nil, "", canonicalError(protocol.CodeROMNotFound, nil)
 	}
-	open, bios, what := catalog.OpenPceCD, s.pceCDSystemCardFile(), "CD disc and BIOS"
+	open, bios, what := catalog.OpenPceCD, "", "CD disc and BIOS"
+	s.awaitSystemBIOS(ctx, game.System)
 	switch game.System {
 	case protocol.PceCDPlatform:
+		bios = s.pceCDSystemCardFile()
+		if de25PCE(core) {
+			open = catalog.OpenPceCDPositions
+		}
 		if pceISO(game) {
 			if !de25PCE(core) {
 				return nil, "", directCDPackageError("select the DE25 PC Engine package for a data ISO")
@@ -263,7 +272,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 			return nil, "", directCDPackageError("select a PC Engine CD package")
 		}
 	case protocol.MegaCDPlatform:
-		open, bios = catalog.OpenMegaCD, s.megaCDBIOSFile()
+		open, bios = catalog.OpenMegaCD, s.discBIOSFile(game.System, s.megaCDBIOS, root.Path, game.RelativePath)
 	case protocol.Sega32XPlatform:
 		if !towerCartridgePort(core) {
 			return nil, "", directCDPackageError("the installed Mega-CD package cannot load 32X cartridges")
@@ -273,7 +282,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 			return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 				Message: "could not prepare 32X cartridge: " + err.Error(), Cause: err}
 		}
-		media, err := withMisterBootROMs(core, s.misterBootFiles(core, game.System), &coreEntryMedia{
+		media, err := withMisterBootROMs(core, s.awaitMisterBootFiles(ctx, core, "32x", game.System), &coreEntryMedia{
 			ReadCloser: image, size: image.Size, stream: true, extension: "32x"})
 		if err != nil {
 			image.Close()
@@ -321,7 +330,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		return &coreEntryMedia{ReadCloser: http.NoBody, size: disc.Size, stream: true, staged: true}, disc.SHA256, nil
 	case protocol.ArcadePlatform:
 		open = func(ctx context.Context, root, mra, _ string) (*catalog.PceCDImage, error) {
-			return catalog.OpenArcade(ctx, root, mra, core.Core.ID, protocol.DeclaresArcadeRotation(core))
+			return catalog.OpenArcade(ctx, root, mra, core.Core.ID, protocol.DeclaresArcadeRotation(core), s.arcadeBIOSFolders)
 		}
 		bios, what = "", "arcade game"
 	}
@@ -340,7 +349,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		media.extension = "pcd"
 	}
 	if game.System == protocol.MegaCDPlatform {
-		media, err = withMegaCDBootROMs(core, s.misterBootFiles(core, game.System), game.RelativePath, media)
+		media, err = withMegaCDBootROMs(core, s.awaitMisterBootFiles(ctx, core, protocol.MediaExtension(game.RelativePath), game.System), game.RelativePath, media)
 		if err != nil {
 			image.Close()
 			return nil, "", err

@@ -108,8 +108,10 @@ type App struct {
 	directMedia             sessiondisplayipc.DirectMedia
 	driveManager            *storage.Manager
 	localDrives, hostDrives []storage.Drive
-	driveRootsGen           int
-	driveSettings           driveSettingsState
+	// gamesMounts names the mounts of network shares and USB games drives, by path.
+	gamesMounts   map[string]string
+	driveRootsGen int
+	driveSettings driveSettingsState
 
 	coreLibrary coreLibraryState
 	client      *Client
@@ -236,6 +238,11 @@ type App struct {
 	settingsScanInFlight      bool
 	settingsScanQueued        bool
 	settingsScanPollAt        time.Time
+	settingsPlaces            settingsPlacesState
+	background                backgroundWork
+	settingsFolderSystems     []string // Settings › Games folders shows these systems alone
+	gamesPlacesSystems        []string // the same, while the games screen is open from there
+	gamesPlacesFromRoom       bool
 	settingsFocusSystem       string // a room's Change folder, focused once the folders arrive
 	gamesPlacesFromSettings   bool   // the games screen came from Settings › Games folders
 	// settingsFolderOpen is the games folder whose choices (Change folder,
@@ -356,10 +363,10 @@ type App struct {
 	roomDuringPlay      bool
 	mediaControlsDirect bool
 	roomSessionNotice   string
-	// roomWaitAck is a Confirm received while the selected destination was
-	// still Checking. It is shown, never queued, and clears once the
-	// destination is no longer Checking.
-	roomWaitAck bool
+	// roomAnswer and roomHeld are the last press on the room: what the
+	// launcher said back, and a Confirm waiting for its item to be checked.
+	roomAnswer roomAnswer
+	roomHeld   heldConfirm
 	// frameTrace records frame timings on the kit display loop (nil elsewhere).
 	frameTrace *frameTrace
 	// frameLua is the room Step from the Tick in progress. Tick clears it,
@@ -451,26 +458,30 @@ type App struct {
 	firmwarePickerOpen       bool
 	// pickerLibrariesAt is when a file picker last read the host's games
 	// folders (refreshPickerLibrariesLocked).
-	pickerLibrariesAt time.Time
-	firmwareCard             firmwareCardState
-	firmwareCardSeen         map[string]bool
-	setup                    setupState  // first-run setup (setup.go)
-	setupPairingBusy         atomic.Bool // a setup Bluetooth pairing call runs
-	firmwarePickerAtRoots    bool
-	firmwarePickerBusy       bool
-	firmwarePickerIndex      int
-	firmwarePickerGen        int
-	firmwarePickerPath       string
-	firmwarePickerStatus     string
-	firmwarePickerRows       []FirmwarePickerRow
-	firmwarePickerGame       hostclient.Game
-	tapePickerOpen           bool
-	tapePickerAtSlots        bool
-	tapePickerAtRoots        bool
-	tapePickerBusy           bool
-	tapePickerOpenedDirect   bool
-	// diskChangeBusy is a core screen Next disk in flight.
-	diskChangeBusy     bool
+	pickerLibrariesAt      time.Time
+	firmwareCard           firmwareCardState
+	firmwareCardSeen       map[string]bool
+	setup                  setupState  // first-run setup (setup.go)
+	setupPairingBusy       atomic.Bool // a setup Bluetooth pairing call runs
+	firmwarePickerAtRoots  bool
+	firmwarePickerBusy     bool
+	firmwarePickerIndex    int
+	firmwarePickerGen      int
+	firmwarePickerPath     string
+	firmwarePickerStatus   string
+	firmwarePickerRows     []FirmwarePickerRow
+	firmwarePickerGame     hostclient.Game
+	tapePickerOpen         bool
+	tapePickerAtSlots      bool
+	tapePickerAtRoots      bool
+	tapePickerBusy         bool
+	tapePickerOpenedDirect bool
+	// diskChangeBusy is a Next disk in flight, from the core screen or Shift+F12.
+	diskChangeBusy bool
+	// diskNotice is what Shift+F12 did, shown over the machine picture until
+	// diskNoticeUntil.
+	diskNotice         string
+	diskNoticeUntil    time.Time
 	tapePickerUnit     uint8
 	tapePickerSlots    map[uint8]*tapePickerSlotState
 	tapePickerIndex    int
@@ -580,6 +591,7 @@ type App struct {
 	nativeUIActionNext                uint64
 	nativeUIActions                   map[uint64]nativeKeyboardUIAction
 	kitHostPreparing                  bool
+	kitHostPrepare                    PrepareSnapshot // what kitHostPreparing prepares
 	hostLaunchPending                 func()
 	hostPresentsPaused                bool
 	hostAwaitStatus                   bool
@@ -623,6 +635,9 @@ type App struct {
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
 	settingsFirmware settingsFirmware
+	// biosFiles is the inventory from the Linux host or the local FesOS card.
+	biosFiles  biosFilesState
+	nativeBIOS NativeBIOSStore
 	// Settings › Updates live snapshot, Update all compatible, and custom sources wizard.
 	updatesSnap             rooms.CatalogSnapshot
 	updatesHaveSnap         bool
@@ -899,8 +914,8 @@ func (a *App) padProfile(guid string) (inputmap.Profile, error) {
 }
 
 // coreReleased reports whether the default (not "all cores") view lists a
-// core: its recorded catalog entry puts it in a planned release, or the player
-// installed it from Get More. A core with no entry is held back. An app with no catalog store (no preferences
+// core: its recorded catalog entry puts it in a planned release, or says it is
+// installed. A core with no entry is held back. An app with no catalog store (no preferences
 // directory, or a TamaGo card staged with no core records) cannot know, so it
 // lists every core.
 func (a *App) coreReleased(coreID string) bool {

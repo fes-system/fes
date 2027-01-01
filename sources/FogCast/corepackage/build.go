@@ -17,8 +17,8 @@ func EncodeFormat2Manifest(d Descriptor) ([]byte, error) {
 	if d.Format != 2 {
 		return nil, errors.New("core package: format-2 builder requires format 2")
 	}
-	if d.ROM != nil || d.ROMMap != nil || len(d.ROMs) != 0 || d.StaticExpansion != nil || d.Media != nil || d.Firmware != nil {
-		return nil, errors.New("core package: format 2 cannot carry ROM, static-expansion, media, or firmware fields")
+	if d.ROM != nil || d.ROMMap != nil || len(d.ROMs) != 0 || d.StaticExpansion != nil || d.Media != nil || d.Firmware != nil || d.CPU != nil {
+		return nil, errors.New("core package: format 2 cannot carry ROM, static-expansion, media, firmware, or cpu fields")
 	}
 	return encodeBaseManifest(d)
 }
@@ -147,6 +147,8 @@ func encodeBaseManifest(d Descriptor) ([]byte, error) {
 		}
 	}
 
+	writeCPUTOML(&b, d.CPU)
+
 	encoded := []byte(b.String())
 	if len(encoded) > MaxManifestSize {
 		return nil, fmt.Errorf("core package: encoded manifest exceeds %d bytes", MaxManifestSize)
@@ -165,6 +167,102 @@ func BuildFormat2Archive(d Descriptor, payload []byte) ([]byte, Inspection, erro
 // PrepareImport.
 func BuildFormat6Archive(d Descriptor, payload []byte) ([]byte, Inspection, error) {
 	return buildTwoMemberArchive(d, payload, EncodeFormat6Manifest)
+}
+
+// BuildFormat6AppCoreArchive constructs a 3-member format-6 .fcore archive
+// containing manifest.toml, core.rbf, and appcore.elf. It populates
+// d.CPU.Binary.Size and SHA256 when unset, validates all ELF & export rules,
+// and verifies the resulting archive through PrepareImport.
+func BuildFormat6AppCoreArchive(d Descriptor, payload, appcoreELF []byte) ([]byte, Inspection, error) {
+	if d.Format != 6 {
+		return nil, Inspection{}, errors.New("core package: appcore archive requires format 6")
+	}
+	if len(payload) < 1 || int64(len(payload)) > MaxPayloadSize {
+		return nil, Inspection{}, fmt.Errorf("core package: payload size must be 1 through %d bytes", MaxPayloadSize)
+	}
+	if len(appcoreELF) < 1 || int64(len(appcoreELF)) > MaxAppCoreELFBytes {
+		return nil, Inspection{}, fmt.Errorf("core package: appcore.elf size must be 1 through %d bytes", MaxAppCoreELFBytes)
+	}
+	if d.CPU == nil || d.CPU.Binary == nil {
+		return nil, Inspection{}, errors.New("core package: appcore archive requires [cpu.binary]")
+	}
+	d.CPU = cloneCPUDeclaration(d.CPU)
+	pSum := sha256.Sum256(payload)
+	if d.Payload.File == "" {
+		d.Payload.File = "core.rbf"
+	}
+	if d.Payload.Size == 0 {
+		d.Payload.Size = int64(len(payload))
+	}
+	if d.Payload.SHA256 == "" {
+		d.Payload.SHA256 = hex.EncodeToString(pSum[:])
+	}
+	eSum := sha256.Sum256(appcoreELF)
+	if d.CPU.Binary.File == "" {
+		d.CPU.Binary.File = AppCoreELFFile
+	}
+	if d.CPU.Binary.Size == 0 {
+		d.CPU.Binary.Size = int64(len(appcoreELF))
+	}
+	if d.CPU.Binary.SHA256 == "" {
+		d.CPU.Binary.SHA256 = hex.EncodeToString(eSum[:])
+	}
+	if err := validateDescriptor(d, payload); err != nil {
+		return nil, Inspection{}, err
+	}
+	if err := validateAppCoreMember(d, appcoreELF); err != nil {
+		return nil, Inspection{}, err
+	}
+	manifest, err := EncodeFormat6Manifest(d)
+	if err != nil {
+		return nil, Inspection{}, err
+	}
+	archive, err := writeCanonicalMembers([]canonicalMember{
+		{name: "manifest.toml", data: manifest},
+		{name: "core.rbf", data: payload},
+		{name: AppCoreELFFile, data: appcoreELF},
+	}, MaxArchiveSize)
+	if err != nil {
+		return nil, Inspection{}, err
+	}
+	prepared, err := PrepareImport(context.Background(), int64(len(archive)), bytes.NewReader(archive))
+	if err != nil {
+		return nil, Inspection{}, err
+	}
+	return archive, prepared.inspection.Clone(), nil
+}
+
+// ResealFormat6AppCore replaces only appcore.elf (and optionally cpu overrides)
+// inside an existing format-6 archive while keeping core.rbf and build.id intact.
+func ResealFormat6AppCore(existingArchive []byte, cpu *CPUDeclaration, appcoreELF []byte) ([]byte, Inspection, error) {
+	manifest, payload, _, err := readArchiveMembers(existingArchive, true)
+	if err != nil {
+		return nil, Inspection{}, err
+	}
+	d, err := decodeManifest(manifest)
+	if err != nil {
+		return nil, Inspection{}, err
+	}
+	if d.Format != 6 {
+		return nil, Inspection{}, errors.New("core package: reseal requires format-6 archive")
+	}
+	if cpu != nil {
+		d.CPU = cloneCPUDeclaration(cpu)
+	}
+	if appcoreELF != nil {
+		if d.CPU == nil || d.CPU.Binary == nil {
+			return nil, Inspection{}, errors.New("core package: reseal with appcore.elf requires [cpu.binary]")
+		}
+		d.CPU.Binary.File = AppCoreELFFile
+		d.CPU.Binary.Size = int64(len(appcoreELF))
+		eSum := sha256.Sum256(appcoreELF)
+		d.CPU.Binary.SHA256 = hex.EncodeToString(eSum[:])
+		return BuildFormat6AppCoreArchive(d, payload, appcoreELF)
+	}
+	if d.CPU != nil && d.CPU.Binary != nil {
+		return nil, Inspection{}, errors.New("core package: reseal dropping appcore.elf must clear [cpu.binary]")
+	}
+	return BuildFormat6Archive(d, payload)
 }
 
 func buildTwoMemberArchive(d Descriptor, payload []byte, encode func(Descriptor) ([]byte, error)) ([]byte, Inspection, error) {

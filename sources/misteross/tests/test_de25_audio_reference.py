@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from boards.de25nano.dreamcast import audio as dreamcast_audio
 from boards.de25nano.scanout import audio_reference as audio, vendor_reference
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,7 +124,7 @@ class AudioReferenceTests(AudioReviewFixture):
                 .fes_scanout_audio_reset(nds_audio_reset), .clk(clock));""")
         qsf = self.project / 'golden_top.qsf'
         pll, sdc = self.local / 'av_pll.ip', self.local / 'nds-clocks.sdc'
-        pll.write_text('synthetic stock PLL')
+        pll.write_text('<ip>synthetic made PLL</ip>')
         sdc.write_text('synthetic DS SDC')
         lines = ['IP_FILE fes_mailbox/av_pll.ip', 'SDC_FILE fes_mailbox/nds-clocks.sdc']
         for name in audio.MACHINE_SOURCES:
@@ -131,7 +132,7 @@ class AudioReferenceTests(AudioReviewFixture):
             lines.append('VERILOG_FILE fes_mailbox/' + Path(name).name)
         qsf.write_text(''.join(f'set_global_assignment -name {line}\n' for line in lines))
         with mock.patch.object(audio, 'NDS_SDC', audio.async_inputs.sha(sdc)), \
-                mock.patch.object(audio, 'NDS_PLL', audio.async_inputs.sha(pll)):
+                mock.patch.object(dreamcast_audio, 'PLL_SHA256', dreamcast_audio.pll_digest(pll)):
             self.assertEqual(audio.policy(self.fit), audio.NDS_AUDIO_POLICY)
             self.assertEqual(len(audio.eligible(self.fit)), 6)
             self.check_receipt(audio.NDS_AUDIO_POLICY)
@@ -142,7 +143,7 @@ class AudioReferenceTests(AudioReviewFixture):
                     (top, '.hold(nds_audio_reset)', '.hold(reset)'),
                     (top, '.fes_scanout_audio_right', '.fes_scanout_audio_left'),
                     (qsf, 'av_pll.ip', 'machine_pll.ip'), (qsf, 'SDC_FILE', 'MISSING'),
-                    (pll, 'stock', 'other'), (sdc, 'DS', 'different'), (self.local / 'fes_audio_i2s.v', 'module', 'other')):
+                    (pll, 'made', 'other'), (sdc, 'DS', 'different'), (self.local / 'fes_audio_i2s.v', 'module', 'other')):
                 original = path.read_text()
                 path.write_text(original.replace(before, after))
                 with self.subTest(path=path, pin=before), self.assertRaises(audio.BuildError):
@@ -251,7 +252,8 @@ class AudioReferenceTests(AudioReviewFixture):
             'fes.amiga', 'fes.amiga-ntsc', 'fes.amiga-500plus', 'fes.amiga-500plus-ntsc',
             'fes.amiga-600', 'fes.amiga-600-ntsc', 'fes.amiga-1200', 'fes.amiga-1200-ntsc',
             'fes.amiga-1200-030', 'fes.amiga-1200-030-ntsc', 'fes.amiga-1200-030-fpu', 'fes.amiga-1200-030-fpu-ntsc',
-            'fes.amiga-4000', 'fes.amiga-4000-ntsc', 'fes.amiga-cd32', 'fes.amiga-cd32-ntsc'})
+            'fes.amiga-4000', 'fes.amiga-4000-ntsc', 'fes.amiga-4000-fast', 'fes.amiga-4000-fast-ntsc',
+            'fes.amiga-cd32', 'fes.amiga-cd32-ntsc', 'fes.amiga-next'})
         self.assertLessEqual(set(audio.AMIGA_CORES), audio.STEREO_AUDIO_CORES)
         self.assertEqual({audio.PER_MODEL_PLLS[core] for core in audio.AMIGA_CORES},
                          {'boards/de25nano/amiga/model_clocks.py'})

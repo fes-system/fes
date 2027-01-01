@@ -10,11 +10,11 @@ import (
 	"errors"
 	"io"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
@@ -218,6 +218,7 @@ type selectedProgram struct {
 	standardScanout  bool
 	misterShell      bool
 	coreV2           bool
+	coherentArena    bool
 	dreamcast        bool
 	disc             *dreamcastDisc
 	hasHPSWindow     bool

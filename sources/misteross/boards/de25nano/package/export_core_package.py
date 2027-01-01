@@ -35,6 +35,7 @@ from boards.de25nano.package.core_package import (
     _decode_manifest,
     _repository as _manifest_repository,
     _ustar_header,
+    format6_slots,
     package_identity,
     read_package,
 )
@@ -489,13 +490,14 @@ def _verify_build_evidence(payload: Path, record: bytes, fields: dict, manifest_
 
 
 def _archive_bytes(manifest: bytes, payload: bytes, rom_map: bytes | None = None,
-                   persona: bytes | None = None) -> bytes:
+                   persona: bytes | None = None, appcore: bytes | None = None) -> bytes:
     def member(name: str, data: bytes) -> bytes:
         return _ustar_header(name, len(data)) + data + b"\0" * ((-len(data)) % 512)
 
     return (member("manifest.toml", manifest) + member("core.rbf", payload)
             + (member("rom-map.json", rom_map) if rom_map is not None else b"")
-            + (member("persona.rbf", persona) if persona is not None else b"") + b"\0" * 1024)
+            + (member("persona.rbf", persona) if persona is not None else b"")
+            + (member(format6_slots.APPCORE_ELF_FILE, appcore) if appcore is not None else b"") + b"\0" * 1024)
 
 
 def _write_sealed(path: Path, data: bytes) -> None:
@@ -526,7 +528,7 @@ def _is_read_only(path: Path) -> bool:
     return stat.S_IMODE(path.stat().st_mode) & 0o222 == 0
 
 
-def _reuse_existing(directory: Path, archive: Path, evidence: Path, manifest: bytes, payload: bytes, archive_bytes: bytes, record: bytes, rom_map: bytes | None = None, persona: bytes | None = None, *, root: Path | None = None) -> Path:
+def _reuse_existing(directory: Path, archive: Path, evidence: Path, manifest: bytes, payload: bytes, archive_bytes: bytes, record: bytes, rom_map: bytes | None = None, persona: bytes | None = None, appcore: bytes | None = None, *, root: Path | None = None) -> Path:
     if not all(path.exists() and not path.is_symlink() for path in (directory, archive, evidence)):
         raise PackageExportError("existing package export is incomplete or contains a symlink")
     if not all(_is_read_only(path) for path in (directory, archive, evidence)):
@@ -536,6 +538,8 @@ def _reuse_existing(directory: Path, archive: Path, evidence: Path, manifest: by
         members += (directory / "rom-map.json",)
     if persona is not None:
         members += (directory / "persona.rbf",)
+    if appcore is not None:
+        members += (directory / format6_slots.APPCORE_ELF_FILE,)
     if not all(path.exists() and not path.is_symlink() and _is_read_only(path) for path in members):
         raise PackageExportError("existing package members are missing, linked, or writable")
     try:
@@ -543,9 +547,10 @@ def _reuse_existing(directory: Path, archive: Path, evidence: Path, manifest: by
     except PackageError as exc:
         raise PackageExportError("existing package members are invalid") from exc
     if (package.manifest_bytes != manifest or package.payload_bytes != payload or
-        package.rom_map_bytes != rom_map or package.persona_bytes != persona):
+        package.rom_map_bytes != rom_map or package.persona_bytes != persona or
+        package.appcore_bytes != appcore):
         raise PackageExportError("existing package directory differs")
-    if _snapshot_regular(archive, MAX_ARCHIVE_SIZE_V3 if rom_map is not None or persona is not None else 33 * 1024 * 1024, "existing archive") != archive_bytes:
+    if _snapshot_regular(archive, MAX_ARCHIVE_SIZE_V3 if rom_map is not None or persona is not None or appcore is not None else 33 * 1024 * 1024, "existing archive") != archive_bytes:
         raise PackageExportError("existing package archive differs")
     original = _snapshot_regular(evidence, MAX_BUILD_RECORD_SIZE, "existing build evidence")
     current = _decode_build_record(record)
@@ -601,7 +606,8 @@ def _publish_record_evidence(directory: Path, record: bytes) -> bool:
 
 def export_package(manifest: bytes, payload: Path, destination: Path, *,
                    rom_map: Path | None = None, rom_id: str | None = None,
-                   rom_role: str | None = None, persona: Path | None = None) -> Path:
+                   rom_role: str | None = None, persona: Path | None = None,
+                   appcore: Path | None = None) -> Path:
     """Verify pinned build inputs and publish a content-addressed directory and archive."""
 
     if not isinstance(manifest, bytes):
@@ -636,6 +642,13 @@ def export_package(manifest: bytes, payload: Path, destination: Path, *,
                 raise PackageExportError("base and default persona must share their producer build directory")
             persona_snapshot = _snapshot_regular(persona, MAX_PAYLOAD_SIZE, "default persona")
             validate_persona(persona_snapshot, manifest_fields)
+        wants_appcore = manifest_fields["format"] == 6 and "binary" in manifest_fields.get("cpu", {})
+        if wants_appcore != (appcore is not None):
+            raise PackageExportError("appcore.elf is required exactly for format-6 manifests with [cpu.binary]")
+        appcore_snapshot = None
+        if appcore is not None:
+            appcore_snapshot = _snapshot_regular(Path(appcore), format6_slots.MAX_APPCORE_ELF_BYTES, "appcore.elf")
+            format6_slots.validate_appcore_member(manifest_fields, appcore_snapshot, PackageError)
     except PackageError as exc:
         raise PackageExportError(str(exc)) from exc
     record_path = payload.with_name("build-inputs.json")
@@ -661,7 +674,8 @@ def export_package(manifest: bytes, payload: Path, destination: Path, *,
         # The producer still owns timing, QDB reuse and independent-fit gates.
 
     package_id = package_identity(manifest, snapshot, map_snapshot,
-                                  format_version=manifest_fields["format"], persona=persona_snapshot)
+                                  format_version=manifest_fields["format"], persona=persona_snapshot,
+                                  appcore=appcore_snapshot)
     store = Path(destination)
     store.mkdir(parents=True, exist_ok=True)
     if store.is_symlink() or not store.is_dir():
@@ -669,9 +683,9 @@ def export_package(manifest: bytes, payload: Path, destination: Path, *,
     directory = store / package_id
     archive = directory.with_suffix(".fcore")
     evidence = directory.with_suffix(".build-inputs.json")
-    archive_data = _archive_bytes(manifest, snapshot, map_snapshot, persona_snapshot)
+    archive_data = _archive_bytes(manifest, snapshot, map_snapshot, persona_snapshot, appcore_snapshot)
     if any(path.exists() or path.is_symlink() for path in (directory, archive, evidence)):
-        return _reuse_existing(directory, archive, evidence, manifest, snapshot, archive_data, record, map_snapshot, persona_snapshot, root=root)
+        return _reuse_existing(directory, archive, evidence, manifest, snapshot, archive_data, record, map_snapshot, persona_snapshot, appcore_snapshot, root=root)
 
     staging = Path(tempfile.mkdtemp(prefix=".export-files-", dir=store))
     staged_directory = Path(tempfile.mkdtemp(prefix=".export-package-", dir=store))
@@ -685,6 +699,8 @@ def export_package(manifest: bytes, payload: Path, destination: Path, *,
             _write_sealed(staged_directory / "rom-map.json", map_snapshot)
         if persona_snapshot is not None:
             _write_sealed(staged_directory / "persona.rbf", persona_snapshot)
+        if appcore_snapshot is not None:
+            _write_sealed(staged_directory / format6_slots.APPCORE_ELF_FILE, appcore_snapshot)
         staged_directory.chmod(0o555)
         _write_sealed(staged_archive, archive_data)
         _write_sealed(staged_evidence, record)
@@ -734,11 +750,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rom-id", help="ROM identifier; opts a format-2 manifest into format 3")
     parser.add_argument("--rom-role", choices=("firmware", "cartridge"))
     parser.add_argument("--persona", type=Path, help="format-5 sealed default empty partial RBF")
+    parser.add_argument("--appcore", type=Path, help="format-6 validated appcore.elf")
     arguments = parser.parse_args(argv)
     try:
         manifest = _snapshot_regular(arguments.manifest, MAX_MANIFEST_SIZE, "manifest")
         print(export_package(manifest, arguments.rbf, arguments.output, rom_map=arguments.rom_map,
-                             rom_id=arguments.rom_id, rom_role=arguments.rom_role, persona=arguments.persona))
+                             rom_id=arguments.rom_id, rom_role=arguments.rom_role, persona=arguments.persona,
+                             appcore=arguments.appcore))
     except (OSError, PackageExportError, PackageError) as exc:
         print(f"export-core-package: {exc}", file=sys.stderr)
         return 1

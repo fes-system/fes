@@ -97,7 +97,8 @@ static int returned(struct fes_nano_bridges *b)
 {
     uint64_t generation;
     return b->state.never_enabled || fes_nano_bridges_held_return(b,&generation)==1 ||
-        fes_nano_bridges_window_return(b,&generation)==1;
+        fes_nano_bridges_window_return(b,&generation)==1 ||
+        fes_nano_bridges_coherent_window_return(b,&generation)==1;
 }
 void fes_nano_usb_service_sip(struct fes_nano_usb_service *s,uint64_t operation,
                               uint64_t owner,uint64_t generation,unsigned configuring,uint64_t r[4])

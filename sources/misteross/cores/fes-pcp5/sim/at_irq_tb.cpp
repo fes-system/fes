@@ -467,6 +467,32 @@ void paged_packet_line_crossing() {
           "a warm packet waited more than a clock for the line after the next");
 }
 
+// Leave a page's first line for its last one, then run into the next page. The
+// first line is still held where the next page's first line belongs, and has
+// the other of the two pages the lookahead can be in.
+void paged_packet_held_other_page(unsigned entry) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=4, next=0x4000;
+    const unsigned last=0x3ff0+entry;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa010,0x4063);
+    std::vector<uint8_t> code={0xb9,passes,0,0,0};            // MOV ECX,passes
+    const unsigned away=last-(start+11), back=start+5-(next+14);
+    code.insert(code.end(),{0x46,0xe9,uint8_t(away),uint8_t(away>>8),0,0}); // INC ESI; JMP last
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    std::fill(m.ram.begin()+last,m.ram.begin()+next,0x43);     // INC EBX to the end of the page
+    code={0x42,0x42,0x42,0x42,0x42,0x42,0x42,0x49,             // 7x INC EDX; DEC ECX
+          0x0f,0x85,uint8_t(back),uint8_t(back>>8),0xff,0xff,0xf4}; // JNZ start+5; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+next);
+    m.until([&]{return m.cpu.pc==start;});
+    const unsigned ebx=m.reg(3), edx=m.reg(2), esi=m.reg(6);
+    for (unsigned clock=0;clock<2000 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==next+14 && !m.reg(1) &&
+          m.reg(3)==ebx+passes*(16-entry) && m.reg(2)==edx+passes*7 && m.reg(6)==esi+passes,
+          "a held line of the other page was taken for the next page's");
+}
+
 // A jump out of the fetched lines to a move that runs into the next line.
 void paged_packet_redirect_crossing() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
@@ -5264,6 +5290,7 @@ int main() {
         for (unsigned wait=0;wait<32;++wait) paged_irq_stream(wait);
         paged_straddling_transfers();
         paged_packet_line_crossing();
+    for (unsigned entry=0;entry<16;++entry) paged_packet_held_other_page(entry);
         warm_loop_clocks();
         for (unsigned bytes=1;bytes<5;++bytes) x87_commit_before_page_end(bytes);
         for (unsigned seed=1;seed<=60;++seed) fetch_random(seed);

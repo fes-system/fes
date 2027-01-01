@@ -4,7 +4,7 @@ package nativefabric
 import (
 	"errors"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 )
@@ -34,8 +34,12 @@ func (c *computerIO) validScopeAperture() bool {
 		return false
 	}
 	if c.standardScanout {
+		mask := c.dataMask
+		if mask == 0 {
+			mask = scanoutDataBridgeResetBit
+		}
 		return !c.want.MastersContained &&
-			c.want.ResetMask == g.FesEmbeddedBridgeMask&^(g.FesEmbeddedBridgeControlMask|scanoutDataBridgeResetBit)
+			c.want.ResetMask == g.FesEmbeddedBridgeMask&^(g.FesEmbeddedBridgeControlMask|mask)
 	}
 	return c.want.MastersContained &&
 		c.want.ResetMask == g.FesEmbeddedBridgeMask&^g.FesEmbeddedBridgeControlMask

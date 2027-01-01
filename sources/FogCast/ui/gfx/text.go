@@ -4,6 +4,7 @@ import (
 	"image"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gobold"
@@ -174,26 +175,46 @@ func FitTextWeight(text string, sizePx, maxWidth int, w Weight) string {
 	if face == nil {
 		return text
 	}
-	return fitText(face, text, maxWidth)
+	return FitFace(face, text, maxWidth)
 }
 
-func fitText(face font.Face, text string, maxWidth int) string {
+// FitFace truncates text as FitText does, in face. It reads text once up to
+// the cut: measuring it again for each character less made a long message
+// cost more than a frame.
+func FitFace(face font.Face, text string, maxWidth int) string {
 	if font.MeasureString(face, text).Ceil() <= maxWidth {
 		return text
 	}
-	runes := []rune(text)
 	const ellipsis = "..."
-	for len(runes) > 0 {
-		if len(runes) == 1 {
-			return string(runes)
+	dots := font.MeasureString(face, ellipsis)
+	// first is where the first character ends and fit where the last one that
+	// leaves room for the ellipsis does.
+	first, fit := 0, 0
+	var width fixed.Int26_6
+	prev := rune(-1)
+	for i, r := range text {
+		if prev >= 0 {
+			width += face.Kern(prev, r)
 		}
-		runes = runes[:len(runes)-1]
-		candidate := string(runes) + ellipsis
-		if font.MeasureString(face, candidate).Ceil() <= maxWidth {
-			return candidate
+		advance, _ := face.GlyphAdvance(r)
+		width += advance
+		prev = r
+		_, size := utf8.DecodeRuneInString(text[i:])
+		if first == 0 {
+			first = size
+		}
+		// The whole text does not fit, so it never ends in an ellipsis.
+		if end := i + size; end < len(text) && (width+face.Kern(r, '.')+dots).Ceil() <= maxWidth {
+			fit = end
+		}
+		if width.Ceil() > maxWidth {
+			break
 		}
 	}
-	return ""
+	if fit == 0 {
+		return text[:first]
+	}
+	return text[:fit] + ellipsis
 }
 
 // WrapText word-wraps text to maxWidth pixels in the Regular UI face.
@@ -238,7 +259,7 @@ func wrapText(face font.Face, text string, maxWidth, maxLines int) []string {
 	for _, word := range words {
 		if font.MeasureString(face, word).Ceil() > maxWidth {
 			flush()
-			word = fitText(face, word, maxWidth)
+			word = FitFace(face, word, maxWidth)
 			if word == "" {
 				continue
 			}
@@ -262,7 +283,7 @@ func wrapText(face font.Face, text string, maxWidth, maxLines int) []string {
 	}
 	kept := append([]string{}, lines[:maxLines-1]...)
 	rest := strings.Join(lines[maxLines-1:], " ")
-	if last := fitText(face, rest, maxWidth); last != "" {
+	if last := FitFace(face, rest, maxWidth); last != "" {
 		kept = append(kept, last)
 	}
 	if len(kept) == 0 {
@@ -290,7 +311,7 @@ func UIText(text string, sizePx int, w Weight, maxWidth int) (m *Mask, src image
 	}
 	display := text
 	if maxWidth > 0 {
-		display = fitText(face, text, maxWidth)
+		display = FitFace(face, text, maxWidth)
 	}
 	line := LayoutText(face, display)
 	if line.Mask == nil {

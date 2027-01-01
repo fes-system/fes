@@ -15,6 +15,8 @@ local rows = nil       -- play_on rows; nil while loading
 local err = nil
 local sel = 1
 local art = {}
+local refused = false    -- the last favourite change did not go through
+local copy_due = nil    -- seconds until the favourite's copy is looked at again
 
 local function th() return room.theme end
 
@@ -26,10 +28,11 @@ local function publish()
   local r = rows and rows[sel]
   if r then
     local title = r.game.setup_label and r.game.title or game.title
-    destination.set{ kind = "game", label = title, game_id = r.game.id, system = r.system, kicker = r.label }
+    destination.set{ kind = "game", label = title, game_id = r.game.id, system = r.system, kicker = r.label,
+      core_id = r.game.kit_cartridge and r.core_id or nil }
     return
   end
-  local status = rows == nil and "Checking where it plays…" or "Unavailable"
+  local status = rows == nil and "Checking where it plays…" or "No installed core runs this game."
   destination.set{ kind = "unresolved", label = game.title, status = status }
 end
 
@@ -64,6 +67,7 @@ function load()
       err = e or "not found"
     else
       game = g
+      if g.favorite then copy_due = 0 end
       load_rows()
     end
     publish()
@@ -90,10 +94,40 @@ local function toggle_favourite()
   if not game or not game.id then return true end
   local want = not game.favorite
   game.favorite = want
+  game.favorite_copy = ""
+  refused = false
   library.set_favorite(game.id, want, function(_, e)
-    if e and game.favorite == want then game.favorite = not want end
+    if e and game.favorite == want then game.favorite, refused = not want, true end
+    if not e and want then copy_due = 0 end
   end)
   return true
+end
+
+-- A favourite on a network share is copied to the card: while that goes on
+-- the page follows it.
+function update(dt)
+  if not game or not game.favorite or not copy_due then return end
+  copy_due = copy_due - (dt or 0)
+  if copy_due > 0 then return end
+  copy_due = nil
+  local id = game.id
+  library.game(id, function(g, e)
+    if not game or game.id ~= id or not game.favorite then return end
+    if g and g.favorite then
+      game.favorite_copy, game.favorite_copy_percent = g.favorite_copy, g.favorite_copy_percent
+    end
+    if e or (g and (g.favorite_copy == "copying" or g.favorite_copy == "waiting")) then copy_due = 1 end
+  end, { fresh = true })
+end
+
+local function copy_words()
+  local state = game.favorite_copy or ""
+  if state == "ready" then return "Copied to the card." end
+  if state == "copying" then return "Copying to the card, " .. math.floor(game.favorite_copy_percent or 0) .. "%" end
+  if state == "waiting" then return "Will be copied to the card." end
+  if state == "no_space" then return "No room on the card for a copy." end
+  if state == "failed" then return "Not copied to the card yet." end
+  return ""
 end
 
 function on_input(cmd)
@@ -147,6 +181,8 @@ function draw()
     retro.rect(grid, tx + tw - fw, y + 26, fw, 9, t.highlight)
     retro.text(grid, "FAVOURITE", tx + tw - fw + 3, y + 27, { face = "pixel", color = t.on_accent, on = "highlight" })
   end
+  local line = refused and "FES could not change your favourites." or (game.favorite and copy_words()) or ""
+  if line ~= "" then retro.text(grid, line, tx, y + 36, { color = t.on_accent, on = "raised", max_w = tw }) end
   retro.text(grid, facts_line(), tx, y + 26, { color = t.on_accent, on = "raised", max_w = facts_w })
   retro.text(grid, "PLAY ON", tx, y + 50, { title = true, color = t.on_accent, on = "raised" })
   if rows == nil then
@@ -191,8 +227,11 @@ function draw()
       ry = ry + 20
     end
   end
-  local setup = rows and rows[sel] and rows[sel].game.setup_label
-  local action = setup and "A Details" or "A Play"
-  local favourite = game.favorite and "X Unfavourite" or "X Favourite"
-  retro.footer(grid, action .. "   " .. favourite .. (setup and "   B Back" or "   Y Details   B Back"))
+  -- A and Y work on a row: without one there is nothing to play.
+  local r = rows and rows[sel]
+  local setup = r and r.game.setup_label
+  local legend = r and ((setup or not r.ready) and "A Details   " or "A Play   ") or ""
+  legend = legend .. (game.favorite and "X Unfavourite" or "X Favourite")
+  if r and r.ready and not setup then legend = legend .. "   Y Details" end
+  retro.footer(grid, legend .. "   B Back")
 end

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "de25_nds_bootstrap.hpp"
+#include "de25_nds_aes_ctr.hpp"
 #include "generated/fes_de25_nds_loader.hpp"
 #include <algorithm>
 #include <array>
@@ -50,6 +51,10 @@ struct BootImage {
     Bytes ram = Bytes(bios9 + mister::native::generated::FesDe25NdsLoaderBios9Bytes);
     static constexpr uint64_t start = (uint64_t(0x027ffa00) << 32) | 0x027ff900;
 
+    struct Region { uint32_t offset; Bytes bytes; };
+    std::vector<Region> extended;
+    Bytes initial_public_save;
+
     template<class Read>
     BootImage(uint64_t size, Read read) {
         check(size >= mister::native::generated::FesDe25NdsLoaderCardMinBytes, "short NTR header");
@@ -95,6 +100,12 @@ struct BootImage {
         store(ram, 0x3ff880, 7);
         store(ram, 0x3ff884, 6);
         default_profile();
+        if (rom[0x12] == 2 || (rom[0x12] == 3 && (rom[0x1c] & 1))) {
+            check(size >= 4096, "short DSi cartridge header");
+            rom.resize(4096);
+            read(0, rom.data(), rom.size());
+            prepare_twl(rom, size, read, chip_id);
+        }
     }
 
     void bios(bool arm7, const Bytes& data) {
@@ -142,6 +153,108 @@ struct BootImage {
     }
 
 private:
+    // Extended main RAM and new WRAM are exposed as separate stopped-loader
+    // windows. Resolve every span before writing, including physical aliases.
+    static uint32_t twl_offset(const Bytes& h, uint32_t addr, bool arm7) {
+        if ((addr >> 24) == 2) {
+            uint32_t off = addr & 0xffffff;
+            return off < 0x400000 ? off : (0x1000000 | off);
+        }
+        check((addr >> 24) == 3, "unsupported DSi program destination");
+        for (unsigned bank = 0; bank < 3; ++bank) {
+            const unsigned shift = bank ? 15 : 16;
+            const unsigned regshift = bank ? 3 : 4;
+            const uint32_t window = word(h, (arm7 ? 0x1a0 : 0x194) + 4*bank);
+            unsigned page = (addr & 0xffffff) >> shift;
+            if (page < ((window & 0xfff) >> regshift) ||
+                page >= ((window >> (16+regshift)) & (bank ? 0x3ff : 0x1ff))) continue;
+            unsigned mode = (window >> 12) & 3;
+            unsigned mask = bank ? ((1u << mode)-1) : (mode < 2 ? 0 : (1u << (mode-1))-1);
+            unsigned first = bank == 0 ? 0 : (bank == 1 ? 4 : 12);
+            for (unsigned slot = 0; slot < (bank ? 8u : 4u); ++slot) {
+                unsigned v = h[0x180 + first + slot];
+                if ((v & 0x80) && (v & (bank ? 3 : 1)) == unsigned(arm7) &&
+                    ((v >> 2) & (bank ? 7 : 3)) == (page & mask))
+                    return 0x440000 + (bank << 18) + (slot << shift) + (addr & ((1u << shift)-1));
+            }
+            throw std::runtime_error("DSi program in unmapped WRAM slot");
+        }
+        throw std::runtime_error("DSi program outside mapped new WRAM");
+    }
+
+    template<class Read>
+    void prepare_twl(const Bytes& h, uint64_t size, Read& read, uint32_t chip_id) {
+        // The FES development title explicitly identifies its public test key
+        // and supplies independent initial counters. Retail images do not use
+        // this format. Each keyed section is decrypted once before bank mapping.
+        constexpr char magic[] = "FES-CTR-TITLE-01";
+        const bool test_title = h[0x12] == 3 && word(h,0x234) == 0x30004 &&
+            word(h,0x230) == 0x4b465345 && !std::memcmp(h.data()+0x380, magic, 16);
+        check(!(h[0x1c] & 2) || test_title, "DSi cartridge requires protected program sections");
+        if (test_title) {
+            check(h[0x1c] == 3 && word(h,0x238) == 65536 && !word(h,0x23c),
+                  "invalid test title save or section flags");
+            uint32_t at = word(h,0x3b0);
+            check(at >= 4096 && uint64_t(at)+65536 == size, "invalid initial public save extent");
+            initial_public_save.resize(65536);
+            read(at, initial_public_save.data(), initial_public_save.size());
+        }
+        std::vector<std::pair<uint32_t,uint32_t>> occupied = {{0x3ff800,0x400000}, {0x1ffc000,0x2000000}};
+        for (unsigned field : {0x20,0x30}) {
+            auto range = program_range(h,size,field,field == 0x30);
+            occupied.emplace_back(range.first,range.second);
+            uint32_t dest = word(h,field+8);
+            check((dest >> 24) != 2 || dest < 0x02400000, "DSi base program outside low main RAM");
+        }
+        for (unsigned field : {0x1c0,0x1d0}) {
+            uint32_t at = word(h,field), dest = word(h,field+8), n = word(h,field+12);
+            if (test_title) check(n != 0, "missing encrypted title section");
+            if (!(h[0x1c] & 1) || !n) continue;
+            check(at >= 4096 && at <= size && n <= size-at && !(dest & 3) &&
+                  !(n & 3) && uint64_t(dest)+n <= 0x04000000, "bad DSi program extent");
+            Bytes plaintext;
+            const uint32_t section_start = at;
+            if (test_title) {
+                check(n <= (16u << 20) && uint64_t(at)+n <= word(h,0x3b0),
+                      "invalid encrypted section extent");
+                plaintext.resize(n);
+                read(at,plaintext.data(),n);
+                constexpr uint8_t test_key[] = "FES-CTR-TEST-001";
+                tiny_aes::AES_ctx cipher;
+                tiny_aes::AES_init_ctx_iv(&cipher, test_key, h.data()+(field == 0x1c0 ? 0x390 : 0x3a0));
+                tiny_aes::AES_CTR_xcrypt_buffer(&cipher,plaintext.data(),n);
+            }
+            while (n) {
+                uint32_t off = twl_offset(h,dest,field == 0x1d0);
+                uint32_t count = std::min(n, 0x8000u-(dest & 0x7fffu));
+                for (auto range : occupied)
+                    check(off+count <= range.first || range.second <= off, "overlapping DSi program");
+                occupied.emplace_back(off,off+count);
+                uint8_t* output;
+                if (off < 0x400000) output = ram.data()+off;
+                else {
+                    extended.push_back({off, Bytes(count)});
+                    output = extended.back().bytes.data();
+                }
+                if (test_title) std::copy_n(plaintext.data()+(at-section_start),count,output);
+                else read(at,output,count);
+                n -= count;
+                dest += count;
+                at += count;
+            }
+        }
+        std::copy_n(twl9,sizeof(twl9),ram.begin()+0x3ff900);
+        std::copy_n(twl7,sizeof(twl7),ram.begin()+0x3ffa00);
+        std::copy_n(h.begin()+0x180,48,ram.begin()+0x3ffb00);
+        Bytes records(0x4000);
+        std::copy(h.begin(),h.end(),records.begin());
+        std::copy(h.begin(),h.end(),records.begin()+0x2000);
+        for (unsigned at : {0x3a80,0x3e00}) std::copy_n(h.begin(),0x160,records.begin()+at);
+        store(records,0x3c00,chip_id);
+        store(records,0x3c40,1,3);
+        extended.push_back({0x1ffc000,std::move(records)});
+    }
+
     // The guest can reuse the settings copy in RAM. Keep the same launch
     // calibration for later simulator input as the native loader's ADC tables.
     struct Axis { int adc1, adc2, pixel1, pixel2; };

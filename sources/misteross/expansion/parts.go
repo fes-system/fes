@@ -7,47 +7,24 @@ import (
 	"sort"
 )
 
-// These contracts describe the developer Coleco video-part proof. They do not
-// extend the production expansion buses or any runtime capability registry.
+// These contracts describe the video parts that link beside a CPU expansion.
+// They do not extend the expansion buses or any runtime capability registry.
 const (
-	VideoSlot               = "fes.fabric.video.raster-rgb888"
-	ColecoVideoMap          = "fes.coleco-video.socket/1"
-	ColecoVideoLayout       = "fes.coleco-video.parts/1"
-	NativeVideoSlot         = "fes.fabric.video.native-pixels"
-	ColecoNativeVideoMap    = "fes.coleco-native-video.socket/1"
-	ColecoNativeVideoLayout = "fes.coleco-native-video.parts/1"
-	AtariStVideoMap         = "fes.atari-st-video.socket/1"
-	AtariStVideoLayout      = "fes.atari-st-video.parts/1"
-	PartRoleExpansion       = "expansion"
-	PartRoleVideo           = "video"
+	VideoSlot          = "fes.fabric.video.raster-rgb888"
+	AtariStVideoMap    = "fes.atari-st-video.socket/1"
+	AtariStVideoLayout = "fes.atari-st-video.parts/1"
+	PartRoleExpansion  = "expansion"
+	PartRoleVideo      = "video"
 )
-
-// The CPU socket ends at row 1800. Starting at the Apple II slot-4 boundary
-// (1722) would overlap it, so this video rectangle deliberately begins later.
-var colecoVideoSocket = socketPolicy{VideoSlot, ColecoVideoMap, 1769, 1800, 2806, 3442}
-
-// Native frame capture needs the wider placement columns 5..38, rows 23..38.
-// These authenticated CRAM bounds include the M10K data and local mux bits.
-var colecoNativeVideoSocket = socketPolicy{NativeVideoSlot, ColecoNativeVideoMap, 124, 1800, 3906, 3442}
 
 var atariStVideoSocket = socketPolicy{VideoSlot, AtariStVideoMap, 1769, 3442, 2806, 5162}
 
 func supportedVideoPart(m Manifest) bool {
-	return m.SlotMajor == 1 && ((m.Slot == VideoSlot && (m.Map == ColecoVideoMap || m.Map == AtariStVideoMap)) ||
-		(m.Slot == NativeVideoSlot && m.Map == ColecoNativeVideoMap))
+	return m.SlotMajor == 1 && m.Slot == VideoSlot && m.Map == AtariStVideoMap
 }
 
 func partsVideoPolicy(layout string) (socketPolicy, bool) {
-	switch layout {
-	case ColecoVideoLayout:
-		return colecoVideoSocket, true
-	case ColecoNativeVideoLayout:
-		return colecoNativeVideoSocket, true
-	case AtariStVideoLayout:
-		return atariStVideoSocket, true
-	default:
-		return socketPolicy{}, false
-	}
+	return atariStVideoSocket, layout == AtariStVideoLayout
 }
 
 // PartsShell names an explicitly selected developer shell with both sockets.
@@ -84,10 +61,8 @@ func roleForPart(layout string, m Manifest) (string, socketPolicy, error) {
 	switch {
 	case supportedVideoPart(m) && m.Slot == video.slot && m.Map == video.mapping:
 		return PartRoleVideo, video, nil
-	case layout == AtariStVideoLayout && m.Slot == AtariStSlot && m.Map == AtariStMap && m.SlotMajor == 1 && m.SlotIndex == 1:
+	case m.Slot == AtariStSlot && m.Map == AtariStMap && m.SlotMajor == 1 && m.SlotIndex == 1:
 		return PartRoleExpansion, atariStSockets[1], nil
-	case layout != AtariStVideoLayout && m.Slot == ColecoSlot && m.Map == ColecoMapV2 && m.SlotMajor == 2:
-		return PartRoleExpansion, colecoSocketV2, nil
 	default:
 		return "", socketPolicy{}, errors.New("parts layout accepts only its matching video and CPU socket")
 	}
@@ -195,14 +170,11 @@ func ValidatePartsROMDestinations(ctx context.Context, layout string, m ROMMap) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, ok := partsVideoPolicy(layout); !ok {
+	videoPolicy, ok := partsVideoPolicy(layout)
+	if !ok {
 		return errors.New("unsupported parts layout")
 	}
-	cpuPolicy := colecoSocketV2
-	if layout == AtariStVideoLayout {
-		cpuPolicy = atariStSockets[1]
-	}
-	videoPolicy, _ := partsVideoPolicy(layout) // layout was checked above
+	cpuPolicy := atariStSockets[1]
 	for _, block := range m.Blocks {
 		for _, bits := range block.WordBits {
 			for _, destination := range bits {

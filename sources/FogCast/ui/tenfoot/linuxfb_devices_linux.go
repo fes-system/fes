@@ -46,6 +46,8 @@ type nativeInput struct {
 	stickSent   [4]int32
 	sticksMoved bool
 	keysHeld    map[uint16]string
+	// padDown is each of a pad's evdev keys last read as down.
+	padDown map[uint16]bool
 	// localKeyboardUI is used only by the opt-in delegated native keyboard
 	// boundary. Ordinary input keeps its existing handling.
 	localKeyboardUI *nativeKeyboardUIState
@@ -105,8 +107,10 @@ type nativeInputs struct {
 	padID func(fd int) (vendor, product uint16)
 	// padSerial stands in for EVIOCGUNIQ where kindOf does.
 	padSerial func(fd int) string
-	// mouseKeys stands in for the EVIOCGKEY ioctl on a test mouse.
-	mouseKeys func(fd int, request uintptr, bitmap []byte) (int, error)
+	// heldKeys stands in for the EVIOCGKEY ioctl on a test mouse or pad, and
+	// padAxes for EVIOCGABS on a test pad.
+	heldKeys func(fd int, request uintptr, bitmap []byte) (int, error)
+	padAxes  func(fd int) map[uint16]int32
 	// padPlayer reads the player chosen for a pad's id, or 0. Nil keeps no
 	// choices.
 	padPlayer func(id string) int

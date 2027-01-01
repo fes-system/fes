@@ -53,7 +53,7 @@ func mountTree(ctx context.Context, remote tree, source, dir string) (*Mount, er
 		remote.Close()
 		return nil, err
 	}
-	root := &node{remote: remote}
+	root := &node{remote: newListedTree(remote)}
 	timeout := attrTimeout
 	server, err := gofs.Mount(dir, root, &gofs.Options{
 		MountOptions: fuse.MountOptions{
@@ -66,7 +66,8 @@ func mountTree(ctx context.Context, remote tree, source, dir string) (*Mount, er
 			// With READDIRPLUS the kernel looks up every file a listing
 			// names, one SMB call each: on a share of thousands of games a
 			// listing then takes minutes. Plain listings carry the type,
-			// which is all a walk needs.
+			// which is all a walk needs, and listedTree answers for the
+			// files a scan looks at.
 			DisableReadDirPlus: true,
 		},
 		EntryTimeout:    &timeout,

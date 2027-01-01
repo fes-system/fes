@@ -1178,7 +1178,7 @@ class FpgaDdrTest(unittest.TestCase):
         self.assertEqual([(b["rule"], b["count"], b["minimum"]) for b in bases], [("TMC-20021", 1, 0)])
         row = ["-to [get_registers {fpga_ddr|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}]",
                "Min delay for this path exists but no max delay was set.",
-               "EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc:334 (from IP)"]
+               "EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_57dosrq.sdc:334 (from IP)"]
         def hits(cells):
             return [b["name"] for b in signoff_bases.BASES if b["rule"] == "TMC-20021" and
                     all(re.fullmatch(pattern, cells[column]) for column, pattern in b["match"].items())]
@@ -1646,6 +1646,12 @@ proc set_multicycle_path {args} {puts $args}
             fractional_reconf = build.port_spec(nes_root, "mister.nes-shaped")
 
         has_verilator = shutil.which("verilator") is not None
+        # The power-up value of locked_sync is required and asserted below.
+        # Use the same feature probe as shell simulation for Verilator versions
+        # that diagnose procedural updates of registers with initial values.
+        init_flags = []
+        if has_verilator and "PROCASSINIT" in load("sim").optional_waivers():
+            init_flags.append("-Wno-PROCASSINIT")
         stubs = (
             "module fes_mister_core_pll_hvio(\n"
             "  input wire refclk, input wire rst, output wire locked,\n"
@@ -1689,7 +1695,7 @@ proc set_multicycle_path {args} {puts $args}
                         lint = subprocess.run(
                             ["verilator", "--lint-only", "-Wall", "-Wno-DECLFILENAME", "-Wno-SYNCASYNCNET",
                              "-Wno-PINCONNECTEMPTY", "-Wno-PINMISSING", "-Wno-UNUSEDSIGNAL",
-                             "--top-module", "fes_mister_core_pll", *rtl_args],
+                             *init_flags, "--top-module", "fes_mister_core_pll", *rtl_args],
                             capture_output=True, text=True,
                         )
                         self.assertEqual(lint.returncode, 0, lint.stderr)
@@ -1746,9 +1752,21 @@ proc set_multicycle_path {args} {puts $args}
                 f"{base}|gp_crossing|reply_payload[*]": ["q" + str(i) for i in range(32)],
                 f"{base}|gp_crossing|gpi[*]": ["g" + str(i) for i in range(32)],
                 f"{base}|capture|desc_eof": ["ce0"],
-                f"{base}|capture|desc_y[*]": ["cy" + str(i) for i in range(30)],
+                f"{base}|capture|desc_field": ["desc_f"],
+                f"{base}|capture|desc_interlaced": ["desc_i"],
+                f"{base}|capture|desc_y[*]": ["desc_y" + str(i) for i in range(10)],
+                f"{base}|capture|desc_w[*]": ["desc_w" + str(i) for i in range(10)],
+                f"{base}|capture|desc_h[*]": ["desc_h" + str(i) for i in range(10)],
+                f"{base}|capture|desc_beats[*]": ["desc_beats" + str(i) for i in range(7)],
+                f"{base}|capture|desc_bank": ["desc_bank"],
                 f"{base}|capture|rd_eof": ["re0"],
-                f"{base}|capture|rd_y[*]": ["ry" + str(i) for i in range(30)],
+                f"{base}|capture|rd_field": ["rd_f"],
+                f"{base}|capture|rd_interlaced": ["rd_i"],
+                f"{base}|capture|rd_y[*]": ["rd_y" + str(i) for i in range(10)],
+                f"{base}|capture|rd_w[*]": ["rd_w" + str(i) for i in range(10)],
+                f"{base}|capture|rd_h[*]": ["rd_h" + str(i) for i in range(10)],
+                f"{base}|capture|rd_beats[*]": ["rd_beats" + str(i) for i in range(7)],
+                f"{base}|capture|rd_bank": ["rd_bank"],
                 f"{base}|capture|pic_w_r[*]": ["pw" + str(i) for i in range(20)],
                 f"{base}|transport|picture_q[*]": ["pq" + str(i) for i in range(20)],
                 f"{base}|core_signed": [f"{base}|core_signed"],
@@ -1989,6 +2007,12 @@ foreach c $::CALLS {puts $c}
             f"; -from [get_registers {{{prefix}capture|desc_eof {prefix}capture|desc_bank {prefix}capture|desc_y[*]}}] -to [get_registers {{{prefix}capture|rd_eof}}] ; "
             "Max delay for this path exists but no min delay was set. ; ;\n"
         )
+        descriptor = next(b for b in signoff_bases.BASES if b["name"] == "capture-desc")
+        for flag in ("field", "interlaced"):
+            for index, side in enumerate(("desc", "rd")):
+                endpoint = f"capture|{side}_{flag}"
+                self.assertIn(endpoint, sdc_text)
+                self.assertRegex(prefix + endpoint, descriptor["match"][index])
         with_capture = audio_bases + [b for b in signoff_bases.BASES if b["name"] == "capture-desc-max-delay-no-min"]
         entries = mf.review(cdc + tmc19 + capture, sdc_text, with_capture, mf.PORT_POLICY)
         by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}
@@ -2087,6 +2111,31 @@ foreach c $::CALLS {puts $c}
                         shell[:15] + [row(15, "vid_htime", shell_clk, sink="other")]):
             with self.assertRaises(mf.BuildError):
                 review(refused)
+
+    def test_ninjakun_generated_system_clock_keeps_exact_shell_crossing_gate(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc = (HERE / "mister-shell-clocks.sdc").read_text() + "\n" + "\n".join(signoff_bases.NINJA_CLOCK_SDC)
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        calc = prefix + "emu|hps_io|video_calc|"
+        rows = [f"; {calc}vid_pix[{i}] ; {calc}dout[{i}] ; pll_inst|iopll_0_outclk0 ; ninja_clk24 ; 1 ; ;\n"
+                for i in range(16)]
+        def review(core, data, constraints):
+            report = ("Status: Failed\n"
+                      f"; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; {len(data)} ; 0 ; synchronizer ;\n"
+                      "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n"
+                      "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n" + "".join(data))
+            selected = signoff_bases.select_bases({'parameters': {'core_id': core}})
+            bases = [b for b in selected if b['name'] == 'video-calc-words']
+            return mf.review(report, constraints, bases, mf.PORT_POLICY)
+        self.assertEqual(review('mister.ninjakun', rows, sdc)[0]['violations'], 16)
+        for core, data, constraints in (
+                ('mister.other', rows, sdc),
+                ('mister.ninjakun', rows[:-1], sdc),
+                ('mister.ninjakun', rows, sdc.replace(signoff_bases.NINJA_CLOCK_SDC[1], '')),
+                ('mister.ninjakun', [r.replace('ninja_clk24', 'ninja_other') for r in rows], sdc),
+                ('mister.ninjakun', [r.replace('video_calc|dout', 'video_calc|other') for r in rows], sdc)):
+            with self.assertRaises(mf.BuildError):
+                review(core, data, constraints)
 
     def test_video_calc_inside_jtframe_keeps_the_same_crossings(self):
         from boards.de25nano.scanout import machine_findings as mf

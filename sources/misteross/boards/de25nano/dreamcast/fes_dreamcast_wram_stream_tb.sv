@@ -4,11 +4,15 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
     initial begin clk = 0; cpu_clk = 1; end
     always #5 clk <= ~clk;
     always #2.5 cpu_clk <= ~cpu_clk;
-    logic ext_mem_valid, ext_mem_read_line, ext_mem_ready, ext_mem_rvalid, ext_mem_r_last;
+    logic ext_mem_valid, ext_mem_read_line, ext_mem_ready, ext_mem_line_done, ext_mem_rvalid, ext_mem_r_last;
     logic [3:0] ext_mem_wstrb, ext_mem_rmask, fault;
     logic [31:0] ext_mem_addr, ext_mem_wdata, ext_mem_rdata, retired_pc, fault_pc;
-    logic ext_mem_narrow, ext_mem_pair, ext_mem_bundle;
-    logic [31:0] ext_mem_first;
+    logic ext_mem_full;
+    logic [63:0] ext_mem_payload;
+    logic ext_mem_held;
+    logic [23:0] ext_mem_held_addr;
+    logic ext_mem_read_aligned, ext_mem_narrow, ext_mem_pair, ext_mem_bundle;
+    logic [31:0] ext_mem_first, ext_mem_partner;
     logic [14:0] ext_mem_preview;
     logic [223:0] ext_mem_victim;
     logic retired, ram_fault;
@@ -20,7 +24,13 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
     logic [255:0] axi_rdata, axi_wdata;
     logic [31:0] axi_wstrb;
     logic [31:0] rom [0:8191], ram [0:8191];
-    wire ext_work_ram = ext_mem_addr[28:26] == 3'b011;
+    logic [3:0] ext_mem_map;
+    wire ext_work_ram = ext_mem_map[0];
+    always @(posedge clk) if (!reset && ext_mem_valid)
+        assert (ext_mem_map == {ext_mem_addr[28:8] == 21'h005f70,
+                               ext_mem_addr[28:17] == 12'h010,
+                               ext_mem_addr[28:21] == 0,
+                               ext_mem_addr[28:26] == 3'b011});
     // All non-memory clients are quiescent. Unused outputs are intentionally open.
     /* verilator lint_off PINMISSING */
     fes_sh4_bram_system #(
@@ -28,9 +38,11 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
         .STOP_ON_RESET_EXCEPTION(1), .STREAM_WRAM_REFILL(STREAM)
     ) system (
         .clk, .cpu_clk, .reset,
-        .ext_mem_valid, .ext_mem_read_line, .ext_mem_ready, .ext_mem_rvalid, .ext_mem_r_last,
+        .ext_mem_held, .ext_mem_held_addr,
+        .ext_mem_valid, .ext_mem_read_line, .ext_mem_read_aligned, .ext_mem_ready, .ext_mem_line_done, .ext_mem_rvalid, .ext_mem_r_last,
         .ext_mem_rmask, .ext_mem_wstrb, .ext_mem_addr, .ext_mem_wdata, .ext_mem_rdata,
-        .ext_mem_narrow, .ext_mem_pair, .ext_mem_first,
+        .ext_mem_full, .ext_mem_payload,
+        .ext_mem_map, .ext_mem_narrow, .ext_mem_pair, .ext_mem_first, .ext_mem_partner,
         .ext_mem_preview, .ext_mem_bundle, .ext_mem_victim,
         .retired, .retired_pc, .fault, .fault_pc,
         .rtc_tick(1'b0), .bus_tick(1'b0), .watchdog_tick(1'b0), .peripheral_tick(1'b0),
@@ -39,12 +51,12 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
         .device_ready(1'b0), .device_rdata('0), .pvr_ready(1'b0), .holly_frame_ready(1'b0),
         .framebuffer_read(1'b0), .framebuffer_read_beat('0),
         .pvr_hint_taken(1'b0), .pvr_bin_pending(1'b0), .pvr_bin_done(1'b0), .pvr_bin_unretired(1'b0),
-        .pvr_mem_ready(1'b0), .pvr_mem_rdata('0), .texture_line('0),
+        .pvr_mem_pack_next(2'd0), .pvr_mem_pack_prefetch(2'd0), .pvr_mem_ready(1'b0), .pvr_mem_rdata('0), .texture_line('0),
         .pvr_region_line_available(1'b0), .pvr_region_snoop(1'b0), .pvr_region_snoop_line('0),
         .pvr_ta_progress(1'b0), .pvr_ta_next_opb('0), .pvr_ta_itp_current('0), .pvr_reference_tick(1'b0),
         .holly_normal_event('0), .holly_external_level('0), .holly_error_event('0),
         .maple_tx_ready(1'b0), .maple_rx_valid(1'b0), .maple_rx_last(1'b0), .maple_rx_data('0),
-        .gd_dmarq(1'b0), .gd_rx_valid(1'b0), .gd_tx_ready(1'b0), .gd_rx_data('0),
+        .gd_dmarq(1'b0), .gd_rx_valid(1'b0), .gd_task_ready(ext_mem_ready), .gd_tx_ready(1'b0), .gd_rx_data('0),
         .g2_timeout('0), .g2_hardware_trigger('0), .g2_ready(1'b0), .g2_rdata('0),
         .irq_level('0), .irq_event('0), .nmi(1'b0), .nmi_while_blocked(1'b0),
         .load_we(1'b0), .load_word_addr('0), .load_data('0)
@@ -57,23 +69,34 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
     wire unused_pending, unused_done, unused_unretired, unused_hint_taken, unused_hint_ar;
     wire [7:0] unused_arlen;
     wire [3:0] unused_mvc_bus;
+    wire [255:0] unused_wram_prefix;
+    wire [127:0] unused_wram_pixels;
+    wire [1:0] unused_wram_source;
+    wire [1:0] unused_pack_next, unused_pack_prefetch;
     fes_dreamcast_vram_axi adapter (
+        .wram_prefix(unused_wram_prefix), .wram_pixels(unused_wram_pixels),
+        .wram_source(unused_wram_source),
+        .wram_line(unused_wram_prefix), .wram_overlay(9'd0), .wram_row_ready(axi_wready),
         .mvc_bus(unused_mvc_bus),
         .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
         .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),
         .hint_taken(unused_hint_taken), .hint_ar(unused_hint_ar), .axi_arlen(unused_arlen),
         .clk, .reset, .memory_ready(1'b1),
         .sys_valid(ext_mem_valid), .sys_ram(ext_work_ram), .sys_flash(1'b0),
+        .sys_held(ext_mem_held), .sys_held_addr(ext_mem_held_addr),
+        .sys_read_aligned(ext_mem_read_aligned),
         .sys_read_line(ext_mem_read_line), .sys_address(ext_mem_addr[23:0]),
-        .sys_narrow(ext_mem_narrow), .sys_pair(ext_mem_pair), .sys_first(ext_mem_first),
+        .sys_full(ext_mem_full), .sys_payload(ext_mem_payload),
+        .sys_narrow(ext_mem_narrow), .sys_pair(ext_mem_pair), .sys_first(ext_mem_first), .sys_partner(ext_mem_partner),
         .sys_preview(ext_mem_preview), .sys_bundle(ext_mem_bundle), .sys_victim(ext_mem_victim),
         .sys_mask(ext_mem_wstrb), .sys_wdata(ext_mem_wdata), .sys_ready(ext_mem_ready),
+        .sys_line_done(ext_mem_line_done),
         .sys_rvalid(ext_mem_rvalid), .sys_r_last(ext_mem_r_last), .sys_rdata(ext_mem_rdata),
         .axi_araddr, .axi_arvalid, .axi_arready, .axi_rdata, .axi_rresp, .axi_rvalid, .axi_rready, .axi_rlast,
         .axi_awaddr, .axi_awvalid, .axi_awready, .axi_wdata, .axi_wstrb, .axi_wvalid, .axi_wready, .axi_wlast,
         .axi_bvalid, .axi_bready, .axi_bresp, .fault(ram_fault),
         .valid(1'b0), .write(1'b0), .address('0), .mask('0), .wdata('0),
-        .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,
+        .pvr_mem_pack_next(unused_pack_next), .pvr_mem_pack_prefetch(unused_pack_prefetch), .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,
         .framebuffer_row_beat('0), .framebuffer_last_lane('0),
         .loader_valid(1'b0), .loader_write(1'b0), .loader_word('0), .loader_mask('0), .loader_wdata('0),
         .wave_valid(1'b0), .wave_write(1'b0), .wave_word('0), .wave_mask('0), .wave_wdata('0)
@@ -100,6 +123,17 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
     assign axi_arready = rd_wait == 0 && !axi_rvalid && cycle[1:0] == 2'b10;
     assign axi_awready = !write_done && axi_wvalid;
     assign axi_wready = !write_done && axi_awvalid;
+    // Retirement is a one-CPU-clock pulse. Sample both halves of a
+    // system clock so a different read latency cannot hide the store.
+    always @(posedge cpu_clk) begin
+        if (reset) committed_store_a <= 0;
+        else if (phase == DIRECT && retired && retired_pc == 32'ha000_000c) begin
+            assert (ram['h200>>2] == 32'h4433_2211 && victim_writes == 0)
+                else $fatal(1, "initial copyback leaked through");
+            committed_store_a <= 1;
+        end
+    end
+
     assign axi_bvalid = write_done;
     assign axi_rlast = axi_rvalid;
     always @(posedge clk) begin
@@ -121,7 +155,6 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
             full_beats <= 0;
             victim_a_writes <= 0;
             victim_b_writes <= 0;
-            committed_store_a <= 0;
             fault_injected <= 0;
             lock_pending <= 0;
             axi_rresp <= 0;
@@ -217,29 +250,31 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
             end
             // A pair carries two adjacent words in one reply. The failed
             // first beat still returns a single word and ends the stream.
+            assert (!ext_mem_full || (ext_mem_pair && lanes_pending >= 4 && !lane_addr[3]))
+                else $fatal(1, "unexpected four-word reply at %h",lane_addr);
             assert (!ext_mem_pair || (ext_mem_rvalid && lanes_pending >= 2 && !lane_addr[2]))
                 else $fatal(1, "unexpected paired reply at %h", lane_addr);
             if (lanes_pending != 0) begin
                 int words, pos;
-                words = ext_mem_pair ? 2 : 1;
+                words = ext_mem_full ? 4 : ext_mem_pair ? 2 : 1;
                 pos = int'(lane_addr[14:2]);
                 assert (ext_mem_rvalid) else $fatal(1, "gap in continuous board replies");
                 if (ext_mem_pair) begin
+                    assert (ext_mem_partner == ram[pos+(ext_mem_full ? 2 : 1)])
+                        else $fatal(1, "wrong partner word at %h",lane_addr);
                     assert (ext_mem_first == ram[pos]) else $fatal(1, "wrong first word at %h",lane_addr);
-                    pair_count <= pair_count+1;
+                    if (ext_mem_full)
+                        assert (ext_mem_payload == {ram[pos+3],ram[pos+1]})
+                            else $fatal(1, "wrong additional words at %h",lane_addr);
+                    pair_count <= pair_count+(ext_mem_full ? 2 : 1);
                 end
-                assert (ext_mem_rdata == (phase == FIRST_READ_ERROR ? 32'hffff_ffff : ram[pos+words-1]))
+                assert (ext_mem_rdata == (phase == FIRST_READ_ERROR ? 32'hffff_ffff : ram[pos+(ext_mem_full ? 2 : words-1)]))
                     else $fatal(1, "wrong stream lane %h",lane_addr);
                 assert (ext_mem_r_last == (lanes_pending == words)) else $fatal(1, "early/missing last");
                 lanes_pending <= lanes_pending-words;
                 lane_addr <= lane_addr+4*words;
                 stream_beat <= stream_beat+words;
                 if (ext_mem_r_last) stream_last <= stream_last+1;
-            end
-            if (phase == DIRECT && retired && retired_pc == 32'ha000_000c) begin
-                assert (ram['h200>>2] == 32'h4433_2211 && victim_writes == 0)
-                    else $fatal(1, "initial copyback leaked through");
-                committed_store_a <= 1;
             end
         end
     end

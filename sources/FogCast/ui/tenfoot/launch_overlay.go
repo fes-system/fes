@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -12,19 +13,23 @@ import (
 // Progress is a real phase string (launch message or session stage); it
 // never invents a percentage.
 type LaunchOverlayCopy struct {
-	Visible bool
-	Failed  bool
-	Heading string
-	Title   string
-	Phase   string
-	Reason  string
-	Hint    string
-	Elapsed string
+	Visible    bool
+	Failed     bool
+	Heading    string
+	Title      string
+	Phase      string
+	Reason     string
+	BIOSAction string
+	Hint       string // empty while no button does anything
+	Elapsed    string
 }
 
 func launchOverlayVisible(snap Snapshot) bool {
 	if !snap.Room.Open || snap.GPUParked {
 		return false
+	}
+	if preparing(snap) {
+		return true
 	}
 	switch snap.Launch.Phase {
 	case "launching", "error", "host":
@@ -34,9 +39,20 @@ func launchOverlayVisible(snap Snapshot) bool {
 	}
 }
 
+func preparing(snap Snapshot) bool { return !snap.Prepare.StartedAt.IsZero() }
+
 func launchOverlayCopy(snap Snapshot) LaunchOverlayCopy {
 	if !launchOverlayVisible(snap) {
 		return LaunchOverlayCopy{}
+	}
+	if preparing(snap) {
+		return LaunchOverlayCopy{
+			Visible: true,
+			Heading: "Getting ready",
+			Title:   snap.Prepare.Title,
+			Phase:   snap.Prepare.Line,
+			Elapsed: formatLaunchElapsed(snap.Prepare.StartedAt),
+		}
 	}
 	failed := snap.Launch.Phase == "error" || snap.Launch.Phase == "host"
 	copy := LaunchOverlayCopy{
@@ -56,8 +72,12 @@ func launchOverlayCopy(snap Snapshot) LaunchOverlayCopy {
 			copy.Phase = ""
 		}
 		copy.Hint = launchOverlayFailHint(snap.Affinity)
-	} else {
-		copy.Hint = launchOverlayBusyHint(snap.Affinity)
+		if snap.LaunchBIOS != "" {
+			copy.BIOSAction = detailsWord(snap.Affinity) + "  Add BIOS"
+			if snap.Affinity == InputMouse {
+				copy.BIOSAction = "Add BIOS"
+			}
+		}
 	}
 	return copy
 }
@@ -137,12 +157,21 @@ func launchOverlayReasonLines(reason string, panelW int) []string {
 	return wrapLabel(reason, launchReasonSize, panelW-40, launchReasonMaxLines)
 }
 
-func launchOverlayBusyHint(kind InputKind) string {
-	return "launch in progress  " + backWord(kind) + " stays here  " + settingsWord(kind) + " settings"
-}
-
 func launchOverlayFailHint(kind InputKind) string {
 	return selectWord(kind) + " retry  " + backWord(kind) + " back to room  " + settingsWord(kind) + " settings"
+}
+
+// A rejected package selection, preparation or launch can all ask for a
+// BIOS. The host names the system, which can differ from the selected game.
+func (a *App) launchBIOSLocked() string {
+	if !a.hasBIOSPickerLocked() || (a.launch.Phase != "error" && a.launch.Phase != "host") {
+		return ""
+	}
+	return string(protocol.MissingBIOSSystem(a.launch.ErrorMessage))
+}
+
+func launchBIOSButton(panel rectI) rectI {
+	return rectI{X: panel.X + 20, Y: panel.Y + panel.H - 82, W: min(192, panel.W-40), H: 36}
 }
 
 func (a *App) launchOverlayActiveLocked() bool {
@@ -166,6 +195,10 @@ func (a *App) handleLaunchOverlayLocked(cmd Command) {
 		return
 	case "error", "host":
 		switch cmd {
+		case CmdSearch, CmdDetails:
+			if system := a.launchBIOSLocked(); system != "" {
+				a.openSystemBIOSCardLocked(system)
+			}
 		case CmdSelect:
 			a.retryLaunchOverlayLocked()
 		case CmdBack:
@@ -183,6 +216,13 @@ func (a *App) retryLaunchOverlayLocked() {
 		if a.room != nil && !a.sessionStopOfferedLocked() {
 			a.openRoomDetailsForLocked(*game)
 			a.openNDSSetupLocked()
+		}
+		return
+	}
+	if start := a.launch.kitHostRetry; start != nil {
+		if !a.hostAwaitStatus && !a.sessionStopOfferedLocked() {
+			a.dismissLaunchOverlayLocked()
+			a.startKitHostEntryLocked(start.packages, start.gameID, start.label, start.disc, start.anyCopy)
 		}
 		return
 	}
@@ -225,6 +265,7 @@ func (a *App) dismissLaunchOverlayLocked() {
 		return
 	}
 	a.launch.ndsRetry = nil
+	a.launch.kitHostRetry = nil
 	a.launch.roomGame = ""
 	a.launch.Title = ""
 	a.launch.Phase = "idle"

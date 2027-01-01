@@ -79,13 +79,9 @@ func (c *Client) LoadLibraryMachineCore(ctx context.Context, size int64, body io
 
 func (c *Client) loadBoundCore(ctx context.Context, size int64, content io.Reader, libraryID string, machine *protocol.LibraryMachineBinding, composition ...bool) (protocol.Status, error) {
 	composed := len(composition) == 1 && composition[0]
-	parts := len(composition) == 2 && composition[1]
 	limit := int64(corepackage.MaxROMInputSize)
 	if composed {
 		limit = corepackage.MaxCompositionArchiveSize
-	}
-	if parts {
-		limit = corepackage.MaxPartsArchiveSize
 	}
 	if size < 1 || size > limit || content == nil {
 		return protocol.Status{}, fmt.Errorf("development core input is invalid")
@@ -96,9 +92,6 @@ func (c *Client) loadBoundCore(ctx context.Context, size int64, content io.Reade
 	}
 	if composed {
 		path = "/v1/library/core/compose"
-	}
-	if parts {
-		path = "/v1/library/core/parts"
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		c.endpoint(path, nil).String(), readOnlyReader{Reader: content})
@@ -139,7 +132,7 @@ func (c *Client) loadBoundCore(ctx context.Context, size int64, content io.Reade
 	}
 	// A ROM input composes on the target, so its reply may carry a composition.
 	romLinked := status.CorePackage != nil && (status.CorePackage.ROMLink != nil || status.CorePackage.ROMLinks != nil)
-	if !validCorePackageStatus(status) || (parts && (status.CorePackage.PartsComposition == nil || romLinked)) || (!parts && status.CorePackage.PartsComposition != nil && !romLinked) || (composed && forms != 1) || (!composed && !parts && forms != 0 && !romLinked) || (libraryID != "" && (status.CorePackage.PackageID != libraryID || (status.CorePackage.PersistenceMode != "persistent" && status.CorePackage.PersistenceMode != "volatile"))) {
+	if !validCorePackageStatus(status) || (status.CorePackage.PartsComposition != nil && !romLinked) || (composed && forms != 1) || (!composed && forms != 0 && !romLinked) || (libraryID != "" && (status.CorePackage.PackageID != libraryID || (status.CorePackage.PersistenceMode != "persistent" && status.CorePackage.PersistenceMode != "volatile"))) {
 		return protocol.Status{}, fmt.Errorf("development core response does not match requested load")
 	}
 	// A physical load can finish after lease expiry has scheduled target cleanup.
@@ -185,16 +178,10 @@ func validCorePackageStatus(status protocol.Status) bool {
 		if value.Composition != nil || value.SlotComposition != nil || !validPartsStatus(*c, value.PackageID) {
 			return false
 		}
-		// The ST shell links its firmware ROM (format 3). Coleco shells run
-		// ROM-less (format 2) or with the linked BIOS and cartridge (format 4).
-		if c.Layout == expansion.AtariStVideoLayout {
-			bound := protocol.MediaDataBound(value)
-			persistence := (value.PersistenceMode == "volatile" && !bound) || (value.PersistenceMode == "persistent" && bound)
-			if !protocol.ComputerMediaABI(value.ABI.ID, int64(value.ABI.Major), int64(value.ABI.Minor)) || value.ROMLink == nil || value.ROMLinks != nil || !persistence {
-				return false
-			}
-		} else if value.ROMLink != nil || (value.ROMLinks != nil && c.Layout != expansion.ColecoNativeVideoLayout && c.Layout != expansion.ColecoVideoLayout) ||
-			value.PersistenceMode != "volatile" || value.ABI != (protocol.RuntimeContract{ID: "fes.application", Major: 1}) {
+		// The ST shell links its firmware ROM (format 3).
+		bound := protocol.MediaDataBound(value)
+		persistence := (value.PersistenceMode == "volatile" && !bound) || (value.PersistenceMode == "persistent" && bound)
+		if !protocol.ComputerMediaABI(value.ABI.ID, int64(value.ABI.Major), int64(value.ABI.Minor)) || value.ROMLink == nil || value.ROMLinks != nil || !persistence {
 			return false
 		}
 	}
@@ -256,15 +243,6 @@ func (c *Client) LoadComposedCore(ctx context.Context, size int64, body io.Reade
 		return protocol.Status{}, fmt.Errorf("invalid package identity")
 	}
 	return c.loadCore(ctx, size, body, id, true)
-}
-
-// LoadLibraryPartsCore retains library core-data context while selecting the
-// closed video composition. The target independently admits all bytes.
-func (c *Client) LoadLibraryPartsCore(ctx context.Context, size int64, body io.Reader, id string) (protocol.Status, error) {
-	if !lowerHex(id, 64) {
-		return protocol.Status{}, fmt.Errorf("invalid package identity")
-	}
-	return c.loadCore(ctx, size, body, id, true, true)
 }
 
 func validPartsStatus(c expansion.PartsComposition, id string) bool {

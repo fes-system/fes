@@ -141,11 +141,11 @@ python3 scripts/package_acceptance.py \
   --archive /absolute/path/core.fcore \
   --expected-archive-sha256 ARCHIVE_SHA256 \
   --expected-package-id PACKAGE_ID \
-  --expected-core-id fes.coleco \
+  --expected-core-id fes.zx81 \
   --expected-target-id AUTHORIZED_TARGET_ID \
   --expected-bundle-id ACTIVE_BUNDLE_ID \
   --expected-base-image-sha256 BASE_IMAGE_SHA256 \
-  --new-entry-title 'FES ColecoVision' \
+  --new-entry-title 'FES ZX81' \
   --receipt /absolute/path/new-run-receipt.json \
   --execute
 ```

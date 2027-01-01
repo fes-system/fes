@@ -32,14 +32,11 @@ func SafeTargetDiagnostic(remote *protocol.APIError) (message, phase string) {
 	}
 	switch remote.Code {
 	case protocol.CodeBadRequest:
-		if (remote.Phase == "request" || remote.Phase == "admission") && remote.Message == missingDirectVideoPartMessage {
-			return "Install a matching Direct video part for this core package before launch.", "admission"
-		}
 		if (remote.Phase == "request" || remote.Phase == "admission") && remote.Message == romAdmissionMessage {
 			return "Select a matching firmware or ROM file for this core package before launch.", "admission"
 		}
 		// Which BIOS file to put where: host-built from fixed system data.
-		if remote.Phase == "admission" && isMissingSystemBIOSMessage(remote.Message) {
+		if remote.Phase == "admission" && protocol.MissingBIOSSystem(remote.Message) != "" {
 			return remote.Message, "admission"
 		}
 	case protocol.CodeUnsupportedOperation:

@@ -108,12 +108,14 @@ static int lifecycle_enable(void *p,uint32_t mask,unsigned fabric)
  assert(p==&model.base && fabric==FES_NANO_FABRIC_ABSENT);
  if(mask==2 && fes_nano_platform_control_target(1))return -1;
  if(mask==8 && fes_nano_platform_ddr_target(1))return -1;
- assert(mask==2 || mask==8);model.base.h.bridge&=~mask;return 0;
+ if(mask==12 && fes_nano_platform_coherent_target(1))return -1;
+ assert(mask==2 || mask==8 || mask==12);model.base.h.bridge&=~mask;return 0;
 }
 static int lifecycle_disable(void *p,uint32_t mask,unsigned fabric)
 {
  assert(p==&model.base && fabric==FES_NANO_FABRIC_ABSENT);
- if(mask&8){if(fes_nano_platform_ddr_target(0))return -1;}
+ if(mask==14){if(fes_nano_platform_coherent_target(0))return -1;}
+ else if(mask&8){if(fes_nano_platform_ddr_target(0))return -1;}
  else if((mask&2) && fes_nano_platform_control_target(0))return -1;
  model.base.h.bridge|=mask;return 0;
 }

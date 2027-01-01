@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/internal/smbdiscover"
+	"github.com/fes-system/fes/sources/software/smbdiscover"
 )
 
 func TestShareRoutesFindServersAndListShares(t *testing.T) {
@@ -52,7 +52,9 @@ func TestShareRoutesFindServersAndListShares(t *testing.T) {
 			t.Fatalf("%s = %d", body, rec.Code)
 		}
 	}
-	shareLister = func(context.Context, string, string, string, string) ([]string, error) { return nil, errors.New("that server is not answering") }
+	shareLister = func(context.Context, string, string, string, string) ([]string, error) {
+		return nil, errors.New("that server is not answering")
+	}
 	if rec := do(http.MethodPost, "/api/v1/library/shares/list", `{"address":"192.0.2.5"}`); rec.Code != http.StatusBadGateway {
 		t.Fatalf("silent server = %d", rec.Code)
 	}

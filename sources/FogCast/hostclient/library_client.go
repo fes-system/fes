@@ -44,6 +44,13 @@ func encodeGameListQuery(query GameListQuery) url.Values {
 			values.Add("core_id", coreID)
 		}
 	}
+	if len(query.CoreIDs) > 0 {
+		for _, system := range query.CoreSystems {
+			if system = strings.TrimSpace(system); system != "" {
+				values.Add("core_system", system)
+			}
+		}
+	}
 	if query.CoreEntryKind != "" {
 		values.Set("core_entry_kind", query.CoreEntryKind)
 	}
@@ -111,6 +118,9 @@ func (c *Client) ListGamesWindow(ctx context.Context, wq GameWindowQuery) (GameW
 	}
 	if letter := strings.TrimSpace(wq.Letter); letter != "" {
 		values.Set("letter", letter)
+	}
+	if wq.Around != "" {
+		values.Set("around", wq.Around)
 	}
 	if wq.FavoritesOnly {
 		values.Set("favorites_only", "1")

@@ -27,35 +27,42 @@ import (
 
 func buildTestVideoShellAndPart(t *testing.T) ([]byte, corepackage.Inspection, []byte, corepackage.FactoryVideoReference) {
 	t.Helper()
-	packed, err := os.ReadFile("../../corepackage/testdata/expansion-shell.rbf.gz")
-	if err != nil {
-		t.Fatal(err)
+	read := func(name string) []byte {
+		t.Helper()
+		packed, err := os.ReadFile("../../../misteross/expansion/testdata/rom/" + name + ".gz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		gr, err := gzip.NewReader(bytes.NewReader(packed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer gr.Close()
+		data, err := io.ReadAll(gr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
 	}
-	gr, err := gzip.NewReader(bytes.NewReader(packed))
-	if err != nil {
-		t.Fatal(err)
-	}
-	payload, err := io.ReadAll(gr)
-	_ = gr.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	payloadSum := sha256.Sum256(payload)
+	payload, mapping, firmware := read("blank.rbf"), read("map.json"), read("ramp.rom")
+	payloadSum, mapSum := sha256.Sum256(payload), sha256.Sum256(mapping)
 	payloadSHA := hex.EncodeToString(payloadSum[:])
-	manifest, err := os.ReadFile("../../corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml")
+	manifest, err := os.ReadFile("../../corepackage/testdata/core-bundle-v3/manifests/valid-basic.toml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.ReplaceAll(string(manifest), "fes.simple-game", "fes.application")
-	text = strings.ReplaceAll(text, "fes.pong", "fes.coleco")
-	text = strings.ReplaceAll(text, "version = \"0.1.0\"\n", "version = \"0.1.0\"\nsystem = \"coleco\"\n")
-	text = strings.ReplaceAll(text, "size = 12", fmt.Sprintf("size = %d", len(payload)))
-	text = strings.ReplaceAll(text, "e7bbf8fe5ebdebeef7f2e70638a0a3494f22ab977e1506386010705a3d43adf1", payloadSHA)
-	text += "\n[[interfaces]]\nid = \"fes.expansion.coleco-bus\"\nmajor = 2\nminor = 0\nrequired = false\n\n[[interfaces]]\nid = \"fes.fabric.video.raster-rgb888\"\nmajor = 1\nminor = 0\nrequired = false\n"
+	text := strings.NewReplacer("fes.simple-game", "fes.computer", "fes.pong", "fes.atari-st",
+		"version = \"0.1.0\"", "version = \"0.1.0\"\nsystem = \"atari-st\"",
+		"source_size = 1024", fmt.Sprintf("source_size = %d", len(firmware)),
+		"\nsize = 12\n", fmt.Sprintf("\nsize = %d\n", len(payload)), "e7bbf8fe5ebdebeef7f2e70638a0a3494f22ab977e1506386010705a3d43adf1", payloadSHA,
+		"\nsize = 72424\n", fmt.Sprintf("\nsize = %d\n", len(mapping)), "6dee28d88fbd574c21abc83e2b2a24ebc5c4685215cfd363ee122f6f01ba33fe", hex.EncodeToString(mapSum[:]),
+	).Replace(string(manifest))
+	text += "\n[[interfaces]]\nid = \"fes.expansion.atari-st-bus\"\nmajor = 1\nminor = 0\nrequired = false\n\n[[interfaces]]\nid = \"fes.fabric.video.raster-rgb888\"\nmajor = 1\nminor = 0\nrequired = false\n"
 
 	staged, err := corepackage.StageBytes(context.Background(), t.TempDir(), buildTarBytes(t, map[string][]byte{
 		"manifest.toml": []byte(text),
 		"core.rbf":      payload,
+		"rom-map.json":  mapping,
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +79,7 @@ func buildTestVideoShellAndPart(t *testing.T) ([]byte, corepackage.Inspection, [
 		CartSize:       int64(len(payload)),
 		Device:         expansion.Device,
 		Format:         1,
-		Map:            expansion.ColecoVideoMap,
+		Map:            expansion.AtariStVideoMap,
 		RecipeSHA256:   strings.Repeat("a", 64),
 		Revision:       strings.Repeat("c", 40),
 		ShellBuildID:   staged.Descriptor.Build.ID,
@@ -103,8 +110,11 @@ func buildTestVideoShellAndPart(t *testing.T) ([]byte, corepackage.Inspection, [
 func buildTarBytes(t *testing.T, files map[string][]byte) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	for _, name := range []string{"manifest.toml", "core.rbf"} {
-		data := files[name]
+	for _, name := range []string{"manifest.toml", "core.rbf", "rom-map.json"} {
+		data, present := files[name]
+		if !present {
+			continue
+		}
 		h := make([]byte, 512)
 		copy(h, name)
 		copy(h[100:], "0000644\x00")
@@ -222,8 +232,8 @@ func TestPublishVerifyAndClientRoundTrip(t *testing.T) {
 	}
 
 	fcoreBytes, ins, partBytes, _ := buildTestVideoShellAndPart(t)
-	fcorePath := filepath.Join(artifactsDir, "coleco.fcore")
-	partPath := filepath.Join(artifactsDir, "coleco-direct.tar")
+	fcorePath := filepath.Join(artifactsDir, "atari-st.fcore")
+	partPath := filepath.Join(artifactsDir, "atari-st-direct.tar")
 	if err := os.WriteFile(fcorePath, fcoreBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -276,13 +286,13 @@ channel = "stable"
 published_at = "2026-12-01T00:00:00Z"
 
 [[cores]]
-system = "coleco"
+system = "atari-st"
 core_class = "computer"
 standing = "tier1"
 release_scope = "held-back"
 license = "BSD-3-Clause"
 icon = "icon.png"
-archive = "coleco.fcore"
+archive = "atari-st.fcore"
 
   [cores.compatibility]
   platform = %q
@@ -292,11 +302,11 @@ archive = "coleco.fcore"
   extensions = [".col"]
   requires_media = false
   supports_saves = false
-  suggested_folders = ["games/coleco"]
+  suggested_folders = ["games/atari-st"]
 
   [[cores.video_parts]]
   profile = "direct"
-  archive = "coleco-direct.tar"
+  archive = "atari-st-direct.tar"
 
 [[cores]]
 core_id = "mister.gameboy"
@@ -451,13 +461,13 @@ payload = "fes-de25.payload"
 	if err != nil || fromCache {
 		t.Fatalf("RemoteClient.FetchIndex: err=%v fromCache=%v", err, fromCache)
 	}
-	// Cores sorted by core_id: "fes.coleco" before "mister.gameboy".
-	colecoEntry := fetchedIdx.Cores[0]
-	canonical, gotIns, err := client.FetchAndWrapCore(ctx, src, colecoEntry, t.TempDir(), nil)
+	// Cores sorted by core_id: "fes.atari-st" before "mister.gameboy".
+	videoEntry := fetchedIdx.Cores[0]
+	canonical, gotIns, err := client.FetchAndWrapCore(ctx, src, videoEntry, t.TempDir(), nil)
 	if err != nil {
 		t.Fatalf("FetchAndWrapCore: %v", err)
 	}
-	parts, err := client.FetchAndAdmitVideoParts(ctx, src, colecoEntry, canonical, t.TempDir(), nil)
+	parts, err := client.FetchAndAdmitVideoParts(ctx, src, videoEntry, canonical, t.TempDir(), nil)
 	if err != nil || len(parts) != 1 {
 		t.Fatalf("FetchAndAdmitVideoParts: parts=%d err=%v", len(parts), err)
 	}
@@ -524,10 +534,10 @@ func TestPublishBlobURLPrefixKeepsVideoPartPathsRelative(t *testing.T) {
 	}
 
 	fcoreBytes, ins, partBytes, _ := buildTestVideoShellAndPart(t)
-	if err := os.WriteFile(filepath.Join(work, "coleco.fcore"), fcoreBytes, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(work, "atari-st.fcore"), fcoreBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(work, "coleco-direct.tar"), partBytes, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(work, "atari-st-direct.tar"), partBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -536,16 +546,16 @@ func TestPublishBlobURLPrefixKeepsVideoPartPathsRelative(t *testing.T) {
 		Channel:     "nightly",
 		PublishedAt: "2026-12-01T00:00:00Z",
 		Cores: []CoreSpec{{
-			System:    "coleco",
+			System:    "atari-st",
 			CoreClass: "computer",
 			Standing:  "tier1",
 			License:   "BSD-3-Clause",
-			Archive:   "coleco.fcore",
+			Archive:   "atari-st.fcore",
 			Compatibility: CompatibilitySpec{
 				Platform:           ins.Descriptor.Target.Platform,
 				ProgrammingProfile: ins.Descriptor.Target.ProgrammingProfile,
 			},
-			VideoParts: []VideoPartSpec{{Profile: "direct", Archive: "coleco-direct.tar"}},
+			VideoParts: []VideoPartSpec{{Profile: "direct", Archive: "atari-st-direct.tar"}},
 		}},
 	}
 	specData, err := json.Marshal(spec)
@@ -646,7 +656,7 @@ published_at = "2026-12-01T00:00:00Z"
 
 [[cores]]
 core_id = "fes.wrong"
-system = "coleco"
+system = "atari-st"
 core_class = "computer"
 standing = "tier1"
 license = "BSD"
@@ -675,7 +685,7 @@ channel = "stable"
 published_at = "2026-12-01T00:00:00Z"
 
 [[cores]]
-system = "coleco"
+system = "atari-st"
 core_class = "computer"
 standing = "tier1"
 license = "BSD"

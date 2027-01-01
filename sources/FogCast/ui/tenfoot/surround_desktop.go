@@ -91,7 +91,7 @@ func desktopSlot(machine string, unit uint8, iface protocol.RuntimeContract) (in
 		}
 	case "amiga":
 		if iface == protocol.PcFloppyInterface() && protocol.PcFloppyUnit(unit) {
-			return int(unit - protocol.PcFloppyUnitA), desktopDrive{"amiga-floppy", protocol.PcFloppyDriveName(unit, true)}
+			return int(unit - protocol.PcFloppyUnitA), desktopDrive{"amiga-floppy", protocol.PcFloppyDriveName(unit, protocol.AdfDisks)}
 		}
 	}
 	return 0, desktopDrive{}

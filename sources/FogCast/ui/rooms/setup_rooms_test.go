@@ -3,6 +3,7 @@ package rooms
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -291,7 +292,8 @@ func TestReadyCountsGamesTwoMachinesPlayOnce(t *testing.T) {
 	}
 	t.Cleanup(r.Close)
 	f := stepUntil(t, r, func(f Frame) bool {
-		return strings.Contains(frameText(f), "Game Boy  3 games\n") && strings.Contains(frameText(f), "Pocket  3 games\n")
+		text := frameText(f)
+		return strings.Contains(text, "Game Boy  3 games\n") && strings.Contains(text, "Pocket  3 games\n") && !strings.Contains(text, "Counting…")
 	})
 	if text := frameText(f); !strings.Contains(text, "3\nGAMES FOUND\n") {
 		t.Fatalf("Ready's total:\n%s", text)
@@ -645,5 +647,155 @@ func TestSetupControllersBarFollowsTheFocusedButton(t *testing.T) {
 	text := frameText(stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Enter Skip setup") }))
 	if strings.Contains(text, "Enter Continue with keyboard") {
 		t.Fatalf("the bar still offers Continue with keyboard:\n%s", text)
+	}
+}
+
+// readScanServices is a host that reads its games folders: the library's
+// total and the scan move while the page is open.
+type readScanServices struct {
+	fakeFolderServices
+	total int
+}
+
+func (s *readScanServices) QueryWindow(_ context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if q.Query.CoreEntryKind == "machine" {
+		return GameWindowPage{}, nil
+	}
+	return GameWindowPage{Total: s.total}, nil
+}
+
+func (s *readScanServices) set(total int, scan hostclient.LibraryScanStatus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.total, s.scan = total, scan
+}
+
+// Setup can reach its last page while FES still lists and reads the games
+// folder. "0 games found" would read as a failure, so the page says that FES
+// still looks, with counts that rise, and gives the final count at the end.
+func TestReadySaysFESStillLooksForGames(t *testing.T) {
+	const still = "FES is still looking for games."
+	nes := func(state string, checked, games int) []hostclient.LibraryScanRoot {
+		return []hostclient.LibraryScanRoot{{RootID: "a", System: "nes", State: state, Checked: checked, Games: games}}
+	}
+	for _, size := range [][2]int{{640, 480}, {1280, 720}} {
+		svc := &readScanServices{}
+		svc.set(0, hostclient.LibraryScanStatus{Listing: true})
+		r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Width: size[0], Height: size[1], Services: svc,
+			Local: &fakeLocalCores{cores: []localcores.Core{gameBoyCore}}, CorePresentations: gameBoyPresentations,
+			Setup: Setup{Step: 6, Steps: 6, ID: "ready"}})
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(r.Close)
+		see := func(want ...string) string {
+			t.Helper()
+			f := stepUntil(t, r, func(f Frame) bool {
+				for _, w := range want {
+					if !strings.Contains(frameText(f), w) {
+						return false
+					}
+				}
+				return true
+			})
+			return frameText(f)
+		}
+		if text := see(still, "LOOKING FOR GAMES\n", "Still looking\n"); strings.Contains(text, "GAMES FOUND") {
+			t.Fatalf("a count is shown before anything was read:\n%s", text)
+		}
+		svc.set(0, hostclient.LibraryScanStatus{Listing: true, ListingFiles: 27104})
+		see(still, "LOOKING FOR GAMES\n", "27,104 files so far\n")
+		svc.set(0, hostclient.LibraryScanStatus{Generation: 1, Running: true, Roots: nes("scanning", 500, 12)})
+		// The files are listed first and read after that: the count stays.
+		see(still, "12\nGAMES SO FAR\n", "27,104 files so far\n")
+		svc.set(40, hostclient.LibraryScanStatus{Generation: 1, Running: true, Roots: nes("scanning", 900, 40)})
+		see(still, "40\nGAMES SO FAR\n", "27,104 files so far\n")
+		svc.set(55, hostclient.LibraryScanStatus{Generation: 1, Roots: nes("done", 1000, 55)})
+		if text := see("55\nGAMES FOUND\n", "in your library\n"); strings.Contains(text, still) || strings.Contains(text, "so far") {
+			t.Fatalf("the finished page still says FES looks:\n%s", text)
+		}
+	}
+}
+
+// slowCountServices is a host on a busy board: a count of the library takes
+// a while, and the first ones after the scan run out of time.
+type slowCountServices struct {
+	readScanServices
+	delay            time.Duration
+	failures         int
+	running, most, n int
+}
+
+func (s *slowCountServices) QueryWindow(ctx context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	if !q.ByGame {
+		return s.readScanServices.QueryWindow(ctx, q)
+	}
+	s.mu.Lock()
+	s.running, s.n = s.running+1, s.n+1
+	s.most = max(s.most, s.running)
+	fail := !s.scan.Running && s.failures > 0
+	if fail {
+		s.failures--
+	}
+	s.mu.Unlock()
+	time.Sleep(s.delay)
+	s.mu.Lock()
+	s.running--
+	s.mu.Unlock()
+	if fail {
+		return GameWindowPage{}, context.DeadlineExceeded
+	}
+	return s.readScanServices.QueryWindow(ctx, q)
+}
+
+func (s *slowCountServices) counts() (n, most int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.n, s.most
+}
+
+// A count of 19,557 games took longer than the page waited before asking
+// again: none ever ended, they slowed the scan down, and the page closed with
+// "0 GAMES FOUND".
+func TestReadyWaitsForASlowCount(t *testing.T) {
+	roots := func(state string, checked, games int) []hostclient.LibraryScanRoot {
+		return []hostclient.LibraryScanRoot{{RootID: "a", System: "nes", State: state, Checked: checked, Games: games}}
+	}
+	svc := &slowCountServices{delay: 300 * time.Millisecond, failures: 2}
+	svc.set(0, hostclient.LibraryScanStatus{Generation: 1, Running: true, Roots: roots("scanning", 100, 10)})
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: svc,
+		Local: &fakeLocalCores{cores: []localcores.Core{gameBoyCore}}, CorePresentations: gameBoyPresentations,
+		Setup: Setup{Step: 6, Steps: 6, ID: "ready"}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	for i := 1; i <= 5; i++ {
+		svc.set(0, hostclient.LibraryScanStatus{Generation: 1, Running: true, LibraryRevision: int64(i), Roots: roots("scanning", 100*i, 10*i)})
+		stepUntil(t, r, func(f Frame) bool {
+			return strings.Contains(frameText(f), fmt.Sprintf("%d\nGAMES SO FAR\n", 10*i))
+		})
+	}
+	if n, _ := svc.counts(); n > 2 {
+		t.Fatalf("the library was counted %d times while the scan ran", n)
+	}
+	svc.set(19557, hostclient.LibraryScanStatus{Generation: 1, LibraryRevision: 9, Roots: roots("done", 27104, 19560)})
+	stepUntil(t, r, func(f Frame) bool {
+		text := frameText(f)
+		if strings.Contains(text, "0\nGAMES FOUND\n") && !strings.Contains(text, "19560\n") {
+			t.Fatalf("the page lost the games the scan found:\n%s", text)
+		}
+		return strings.Contains(text, "19557\nGAMES FOUND\n")
+	})
+	// A count that was still running when a scan ended is out of date.
+	svc.set(19557, hostclient.LibraryScanStatus{Generation: 2, LibraryRevision: 10, Roots: roots("done", 27104, 19560)})
+	before, _ := svc.counts()
+	stepUntil(t, r, func(Frame) bool { n, _ := svc.counts(); return n > before })
+	svc.set(20000, hostclient.LibraryScanStatus{Generation: 2, LibraryRevision: 11, Roots: roots("done", 28000, 20003)})
+	stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "20000\nGAMES FOUND\n") })
+	if _, most := svc.counts(); most > 1 {
+		t.Fatalf("%d counts ran at once", most)
 	}
 }

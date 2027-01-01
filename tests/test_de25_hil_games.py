@@ -18,6 +18,15 @@ import de25_hil_games as hil_games  # noqa: E402
 
 
 class GamesTest(unittest.TestCase):
+    def test_every_arcade_core_lists_a_zip_without_an_mra(self):
+        """The kit test brings its own MRA; a player has only the MAME zip."""
+        builtin = {hashlib.sha256(path.read_bytes()).hexdigest()
+                   for path in (ROOT / "sources/FogCast/catalog/arcademra").glob("*.mra")}
+        for core, entry in hil_games.load()["cores"].items():
+            if entry.get("system") == "arcade":
+                with self.subTest(core=core):
+                    self.assertIn(entry["mra"]["sha256"], builtin)
+
     def test_rushnattack_stages_original_synthetic_diagnostic(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -85,6 +94,8 @@ class GamesTest(unittest.TestCase):
     def test_jtframe_stages_pinned_jtbin_descriptions_with_local_sets(self):
         spec = hil_games.load()
         cores = {
+            "mister.jts16": ("fantzone",),
+            "mister.jts18": ("shdancer",),
             "mister.jts16b": ("goldnaxe",),
             "mister.jtcps1": ("ffight",),
             "mister.jtcps15": ("dino", "qsound"),

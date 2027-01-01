@@ -186,6 +186,9 @@ func main() {
 	verifyPixels(fbBuf, frame, image.Rect(0, 0, w, h))
 	verifyPixels(mirrorBuf, frame, image.Rect(0, 0, w, h))
 
+	// Verify Phase-1 App Core SlotSession (ADR 0020) on all 3 live QEMU ARM64 cores.
+	verifyAppCoreSlots(pool, frame, fbAddr, fbBuf, stride, w, h)
+
 	// Run one explicit scanout Present through a warm second round so worker 2 also participates.
 	workers = pool.Workers()
 	var totalJobs uint64
@@ -208,6 +211,92 @@ func main() {
 		}
 	}
 	fmt.Printf("FES_SMP_PROBE PASS workers=%d jobs=%d\n", len(workers), totalJobs)
+}
+
+func verifyAppCoreSlots(pool *smp.Pool, frame *image.RGBA, fbAddr uintptr, fbBuf []byte, stride, w, h int) {
+	// Case A: Default topology (perf1=hdmi_scanout, perf0=hdmi_helper, eff0=[usb_input, audio_fifo]).
+	sess, err := pool.AcquireSlotSession(smp.DefaultTopologyConfig())
+	if err != nil {
+		panic(fmt.Sprintf("AcquireSlotSession default failed: %v", err))
+	}
+	if !sess.HasHDMIScanout() || !sess.HasHDMIHelper() || !sess.HasUSBInput() || !sess.HasAudioFIFO() {
+		panic("default SlotSession missing expected routines")
+	}
+	// Feed pad + keyboard + Ctrl+Alt+Esc chord to eff0 and verify snapshot updates.
+	if !sess.InputFeed().PushPad(0, 0x15) || !sess.InputFeed().PushKeyboard([8]byte{0x00, 0x00, 0x04}) {
+		panic("InputFeed push failed")
+	}
+	var snap smp.InputSnapshot
+	for tries := 0; tries < 50000; tries++ {
+		snap = sess.InputSnapshot()
+		if snap.PadButtons[0] == 0x15 && snap.KbdHID[2] == 0x04 {
+			break
+		}
+	}
+	if snap.Armed != 1 || snap.PadButtons[0] != 0x15 || snap.KbdHID[2] != 0x04 {
+		panic(fmt.Sprintf("eff0 usb_input snapshot mismatch: %+v", snap))
+	}
+	if !sess.InputFeed().PushKeyboard([8]byte{0x05, 0x00, 0x29}) {
+		panic("InputFeed chord push failed")
+	}
+	for tries := 0; tries < 50000; tries++ {
+		snap = sess.InputSnapshot()
+		if snap.Armed == 0 && snap.ChordFlags&smp.InputChordReturn != 0 {
+			break
+		}
+	}
+	if snap.Armed != 0 || snap.ChordFlags&smp.InputChordReturn == 0 {
+		panic(fmt.Sprintf("eff0 chord did not disarm guest input: %+v", snap))
+	}
+
+	// Verify Pool.ConvertRGBAToXRGB succeeds on CPU 0 while all 3 workers are leased.
+	if err := pool.ConvertRGBAToXRGB(
+		uintptr(unsafe.Pointer(&frame.Pix[0])), frame.Stride,
+		fbAddr, stride, w, h,
+	); err != nil {
+		panic(fmt.Sprintf("ConvertRGBAToXRGB while all workers leased failed: %v", err))
+	}
+	verifyPixels(fbBuf, frame, image.Rect(0, 0, w, h))
+
+	stats := sess.Status()
+	if len(stats) != 3 {
+		panic(fmt.Sprintf("SlotSession status count=%d, want 3", len(stats)))
+	}
+	if err := sess.Stop(); err != nil {
+		panic(fmt.Sprintf("SlotSession default Stop failed: %v", err))
+	}
+
+	// Case B: Single-HDMI override (perf1=hdmi_scanout, perf0=off, eff0=[usb_input]).
+	beforePerf0 := pool.Workers()[1].JobsCompleted
+	single := smp.TopologyConfig{
+		Perf1: smp.SlotConfig{Mode: smp.SlotModeExclusive, Routines: []string{smp.BuiltinHDMIScanout}},
+		Perf0: smp.SlotConfig{Mode: smp.SlotModeOff},
+		Eff0:  smp.SlotConfig{Mode: smp.SlotModePipeline, Routines: []string{smp.BuiltinUSBInput}, MaxStepUS: 100},
+	}
+	sess2, err := pool.AcquireSlotSession(single)
+	if err != nil {
+		panic(fmt.Sprintf("AcquireSlotSession single failed: %v", err))
+	}
+	if sess2.IsSlotActive(smp.SlotPerf0) || sess2.HasHDMIHelper() {
+		panic("perf0 should be unleased in single-HDMI override")
+	}
+	if err := sess2.Stop(); err != nil {
+		panic(fmt.Sprintf("SlotSession single Stop failed: %v", err))
+	}
+	if afterPerf0 := pool.Workers()[1].JobsCompleted; afterPerf0 != beforePerf0 {
+		panic(fmt.Sprintf("perf0 ran unexpectedly in single-HDMI override: %d -> %d", beforePerf0, afterPerf0))
+	}
+	g := board.GIC()
+	if err := g.Init(); err != nil {
+		panic(fmt.Sprintf("GIC Init failed: %v", err))
+	}
+	acRes, err := smp.SelfTestAppCoreOnHardware(pool, g)
+	if err != nil || acRes.CasesPassed != 11 {
+		panic(fmt.Sprintf("SelfTestAppCoreOnHardware failed: cases=%d err=%v", acRes.CasesPassed, err))
+	}
+	fmt.Printf("FES_NATIVE_APPCORE_SELFTEST status=pass cases=%d duration_us=%d\n",
+		acRes.CasesPassed, acRes.DurationUS)
+	fmt.Printf("FES_APPCORE_SLOTS PASS default_slots=%d\n", len(stats))
 }
 
 func verifyPixels(fb []byte, frame *image.RGBA, rect image.Rectangle) {

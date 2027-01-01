@@ -29,10 +29,10 @@ module fes_holly_visibility_pair_tb;
   logic [1:0][46:0] unused_mip_area;
   logic [1:0][2:0][27:0] unused_mip_dx, unused_mip_dy;
   logic [1:0][3:0][27:0] unused_tags;
-  wire [1:0] unused_shadow_ready, draw_ready;
+  wire [1:0] unused_shadow_ready, draw_ready, context_ready;
   for (genvar n=0; n<2; n++) begin : check_ready
     always_ff @(posedge clk) if (!reset && (op[n]==1 || op[n]==3))
-      assert (draw_ready[n]==tready[n]);
+      assert (draw_ready[n]==tready[n] && context_ready[n]==tready[n]);
   end
   logic [1:0][23:0] unused_pixel_rgb;
   logic [1:0][15:0] unused_pixel_color;
@@ -44,7 +44,18 @@ module fes_holly_visibility_pair_tb;
     assign op[j]= clearing ? 2'd0 : 2'd3;
     assign base_z[j]= clearing ? 32'd0 : z[j];
   end
-`define TPORT(i) .clk, .reset, .drop_rows(2'b00), .visibility_rows(vis), .discard_rows(clearing), .cull_mode(2'b0), .tri_valid(launch), .repeat_span(1'b0), \
+  wire [1:0] unused_p_available;
+  wire [1:0] unused_p_setup;
+  wire [1:0] unused_p_pending;
+  wire [1:0] unused_p_xy_valid;
+  wire [1:0] unused_p_xy_pair;
+  wire [1:0][4:0] unused_p_xy_x;
+  wire [1:0][4:0] unused_p_xy_y;
+`define TPORT(i) \
+                .p_fire('0), .p_lane_ready('0), .p_available(unused_p_available[i]), .p_setup(unused_p_setup[i]), \
+                .p_pending(unused_p_pending[i]), .p_xy_valid(unused_p_xy_valid[i]), .p_xy_pair(unused_p_xy_pair[i]), .p_xy_x(unused_p_xy_x[i]), \
+                .p_xy_y(unused_p_xy_y[i]), \
+                .clk, .reset, .drop_rows(2'b00), .visibility_rows(vis), .discard_rows(clearing), .cull_mode(2'b0), .tri_valid(launch), .repeat_span(1'b0), \
                 .clip_rows(1'b1), .skip_depth(1'b0), .wide_coordinates(width), \
                 .span_first(span_begin), .span_last_x(5'd31), .tri_ready(tr_ready[i]), \
                 .tri_x(xs), .tri_y(ys), .tri_depth(zs), .fragment_valid(frag[i]), \
@@ -57,11 +68,19 @@ module fes_holly_visibility_pair_tb;
   fes_holly_triangle #(.VIS_PAIR(1)) g1 (`TPORT(1),.fragment_pair(pair),.fragment_depth_pair(z2));
 `undef TPORT
   wire [1:0] unused_prefetch_grant, unused_prefetch_return;
-`define MPORT(i) .clk, .reset, .dither(1'b0), .argb1555(1'b0), .fb_alpha_threshold('0), .cmd_valid(cv[i]), .cmd_ready(tready[i]), .cmd_op(op[i]), \
-                .draw_fast(op[i]==3), .draw_address({y[i],x[i]}), .draw_ready(draw_ready[i]), \
+  wire [1:0] unused_p_cleared;
+  wire [1:0] unused_z_ready;
+  wire [1:0][10:0] unused_z_floor;
+`define MPORT(i) \
+                .p_prime('0), .p_commit('0), .p_fragment('0), .p_clear_depth('0), \
+                .early_test('0), .p_cleared(unused_p_cleared[i]), .z_ready(unused_z_ready[i]), \
+                .clk, .reset, .dither(1'b0), .argb1555(1'b0), .fb_alpha_threshold('0), .cmd_valid(cv[i]), .cmd_ready(tready[i]), .cmd_op(op[i]), \
+                .context_fast(op[i]==3), .context_address({y[i],x[i]}), .context_ready(context_ready[i]), \
+                .draw_fast(op[i]==3), .draw_blend(1'b0), .draw_address({y[i],x[i]}), .draw_ready(draw_ready[i]), \
                 .visibility(vis && !clearing), .primitive_tag(tag), .tag_read(1'b0), .tag_address(10'd0), \
                 .prefetch_depth(1'b0), .carried_depth(1'b0), .prefetch_address(10'd0), \
                 .prefetch_grant(unused_prefetch_grant[i]), .prefetch_return(unused_prefetch_return[i]), \
+                .tag_rows(2'd0), .z_floor(unused_z_floor[i]), \
                 .tag_data(unused_tags[i]), .cmd_x(x[i]), .cmd_y(y[i]), .cmd_color(16'd0), .cmd_depth(base_z[i]), \
                 .cmd_depth_equal(equal), .cmd_blend(1'b0), .cmd_keep_depth(1'b0), .cmd_blend_mode(4'b0000), .cmd_depth_always(1'b0), \
                 .cmd_argb(placeholder), .cmd_fog_mode(2'd2), .fog_table_wstrb(2'd0), \
@@ -148,7 +167,7 @@ module fes_holly_visibility_pair_tb;
       default:return d1.alpha_blending.colors[0].paired.lane[3].pixels[i>>2];
     endcase
   endfunction
-  function automatic logic[27:0] golden_tag(input int i);
+  function automatic logic[31:0] golden_tag(input int i);
     case(i%4)
       0:return d0.alpha_blending.banked_owner.bank[0].owners[i>>2];
       1:return d0.alpha_blending.banked_owner.bank[1].owners[i>>2];
@@ -156,7 +175,7 @@ module fes_holly_visibility_pair_tb;
       default:return d0.alpha_blending.banked_owner.bank[3].owners[i>>2];
     endcase
   endfunction
-  function automatic logic[27:0] actual_tag(input int i);
+  function automatic logic[31:0] actual_tag(input int i);
     case(i%4)
       0:return d1.alpha_blending.banked_owner.bank[0].owners[i>>2];
       1:return d1.alpha_blending.banked_owner.bank[1].owners[i>>2];
@@ -198,7 +217,7 @@ module fes_holly_visibility_pair_tb;
   initial begin
     logic [9:0] pending;
     logic [31:0] before0,before1,c0,c1;
-    logic [27:0] tag0,tag1;
+    logic [31:0] tag0,tag1;
     repeat(3)@(negedge clk);
     reset=0;@(negedge clk);clear();
     // A flat zero-depth triangle can reach WALK before the floor scrub

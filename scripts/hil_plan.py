@@ -50,7 +50,6 @@ ScriptModule = _scripts.ScriptModule
 script_modules = _scripts.script_modules
 script_reads = _scripts.script_reads
 core_consumers = _scripts.core_consumers
-expansion_input_consumers = _scripts.expansion_input_consumers
 unresolved_row = _scripts.unresolved_row
 script_importers = _scripts.script_importers
 is_script_module = _scripts.is_script_module
@@ -79,10 +78,6 @@ def plan(paths, texts=None, go_inventories=None, go_graph_changes=None, inventor
             if texts is None:
                 texts = script_texts()
             expand(row, core_consumers(row['path'], texts))
-        elif row['path'] == 'sources/misteross/toolchain.lock' and row['class'] == 'overlay':
-            if texts is None:
-                texts = script_texts()
-            expand(row, expansion_input_consumers(row['path'], texts))
         elif row['class'] != 'full' and is_script_module(row['path']):
             # A changed script also changes every producer that imports it.
             if texts is None:

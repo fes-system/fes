@@ -67,6 +67,7 @@ ADMISSION_POLICY_PATHS = (
     "sources/misteross/scripts/core_package.py",
     "sources/misteross/boards/de25nano/package/core_package.py",
     "config/core-library.toml",
+    "config/de10-zx81-release.toml",
 )
 
 
@@ -348,7 +349,7 @@ def hil_requirements(recipe):
                 adapters += DE25_NDS_SMOKE_INPUTS
             elif recipe.core_id == "fes.pcxt-dos":
                 adapters += PCXT_PROGRAM_INPUTS
-            elif recipe.core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"):
+            elif recipe.core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"):
                 adapters += DE25_ARCADE_SMOKE_INPUTS
             elif recipe.core_id == "mister.rshnatk":
                 adapters += DE25_RUSHN_SMOKE_INPUTS
@@ -834,14 +835,11 @@ _AUDIO = ("application",)
 SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
-    "fes.coleco": ("coleco", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
-    # The CD-i with its 68070 and the shared SDRAM controller.
-    "fes.cdi": ("cdi", "m68070", "sdram", *_AUDIO),
     "fes.spectrum": ("spectrum", "z80", *_AUDIO),
 }
 BOARD_SIMULATION_FAMILIES = {
@@ -1217,11 +1215,10 @@ def main():
     if verified["packages"] != lock["packages"]:
         raise ValueError("qualified packages differ from release selection")
     if args.catalog_output:
-        from core_catalog import publish
+        from core_catalog import publish_release
         prepared = {row["core"]: store / row["prepared"] for row in verified["packages"]
                     if row["core"] != "fes.menu"}
-        publish(ROOT, ROOT / "config/core-library.toml", prepared, args.catalog_output,
-                board=lock["release"]["board"])
+        publish_release(ROOT, prepared, args.catalog_output, board=lock["release"]["board"])
     print(store / "sets" / identity)
     return 0
 

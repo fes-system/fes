@@ -215,6 +215,27 @@ func TestSetupUpdateStepFollowsRunningDownloads(t *testing.T) {
 	wait("current")
 }
 
+func openSetupSystems(t *testing.T, svc *fakeUpdatesCatalogSvc) *App {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{}"))
+	}))
+	t.Cleanup(server.Close)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	app.SetTheme(theme.Retro())
+	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetCatalogService(svc)
+	app.mu.Lock()
+	opened := app.openSetupStepLocked(setupStepIndex("systems"))
+	app.mu.Unlock()
+	if !opened {
+		t.Fatal("Pick your systems did not open")
+	}
+	return app
+}
+
 // Pick your systems lists the catalog a family a row and installs the
 // ticked ones, then follows their jobs to the end.
 func TestSetupSystemsStepInstallsFromTheCatalog(t *testing.T) {
@@ -236,24 +257,19 @@ func TestSetupSystemsStepInstallsFromTheCatalog(t *testing.T) {
 				Firmware: []rooms.CatalogFirmwareItem{{ID: "fes-open-zx81", Name: "FES Open ROM", Licence: "GPL-2.0-or-later"}}},
 		},
 	}}
-	app := newTestApp(nil, 1280, 720)
-	app.SetTheme(theme.Retro())
-	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
-	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetCatalogService(svc)
-	app.mu.Lock()
-	opened := app.openSetupStepLocked(setupStepIndex("systems"))
-	app.mu.Unlock()
-	if !opened {
-		t.Fatal("Pick your systems did not open")
-	}
+	app := openSetupSystems(t, svc)
 	snap := waitFor(t, app, "Systems listed", func(s Snapshot) bool {
 		return roomTextHas(s, "Commodore 64") && roomTextHas(s, "Free TimGM6mb GM SoundFont included") && roomTextHas(s, "Install 6")
 	})
 	assertSetupTextClearOfButtons(t, snap)
 	writeHomeScreenshot(t, snap, "setup-systems")
 	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "Installing", func(s Snapshot) bool { return roomTextHas(s, "Carry on") })
+	// The screen changes before the installs are queued.
+	waitFor(t, app, "Installing", func(s Snapshot) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return roomTextHas(s, "Carry on") && len(svc.installed) >= 6
+	})
 	svc.mu.Lock()
 	if len(svc.installed) != 6 || slices.Contains(svc.installed, "core:official:fes.c64") || slices.Contains(svc.installed, "core:official:fes.pentagon") {
 		t.Errorf("installed %v", svc.installed)
@@ -266,6 +282,46 @@ func TestSetupSystemsStepInstallsFromTheCatalog(t *testing.T) {
 	writeHomeScreenshot(t, snap, "setup-systems-done")
 	if d := snap.Room.Destination; d.LauncherAction != "setup_continue" {
 		t.Fatalf("done focuses %+v", d)
+	}
+}
+
+func TestSetupC64NeedsFirmwareEvenWithANotebook(t *testing.T) {
+	rom := rooms.CatalogFirmwareItem{ID: "fes-open-c64", Kind: "firmware", Name: "FES Open C64", Licence: "GPL-3.0-or-later"}
+	notes := rooms.CatalogFirmwareItem{ID: "field-notes-64", Kind: "disk", Name: "Field Notes 64", Licence: "GPL-3.0-or-later"}
+	for _, tc := range []struct {
+		name  string
+		files []rooms.CatalogFirmwareItem
+		ready bool
+	}{
+		{"no files", nil, false},
+		{"notebook only", []rooms.CatalogFirmwareItem{notes}, false},
+		{"firmware only", []rooms.CatalogFirmwareItem{rom}, true},
+		{"notebook first", []rooms.CatalogFirmwareItem{notes, rom}, true},
+		{"firmware first", []rooms.CatalogFirmwareItem{rom, notes}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &fakeUpdatesCatalogSvc{snap: rooms.CatalogSnapshot{
+				Sources: []rooms.CatalogSourceItem{{ID: "official", Official: true}},
+				Cores: []rooms.CatalogCoreItem{{SourceID: "official", CoreID: "fes.c64", System: "c64",
+					FamilyID: "fes.c64", Label: "Commodore 64", Status: "ready", FirmwareFile: "C64 ROMs", Firmware: tc.files}},
+			}}
+			app := openSetupSystems(t, svc)
+			snap := waitFor(t, app, "C64 catalog loaded", func(s Snapshot) bool {
+				if tc.ready {
+					return roomTextHas(s, "Commodore 64") && roomTextHas(s, "Free FES Open C64 included")
+				}
+				return roomTextHas(s, "Commodore 64") && roomTextHas(s, "Needs your ROM files")
+			})
+			for text, want := range map[string]bool{
+				"Install 1":                  tc.ready,
+				"Free FES Open C64 included": tc.ready,
+				"Needs your ROM files":       !tc.ready,
+			} {
+				if got := roomTextHas(snap, text); got != want {
+					t.Errorf("setup shows %q = %v, want %v", text, got, want)
+				}
+			}
+		})
 	}
 }
 

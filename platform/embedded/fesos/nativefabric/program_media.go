@@ -17,16 +17,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/atapaged"
-	"github.com/fes-system/fes/platform/embedded/fesos/atapicd"
+	"github.com/fes-system/fes/platform/de25runtime/atapaged"
+	"github.com/fes-system/fes/platform/de25runtime/atapicd"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
-	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/model3loader"
+	"github.com/fes-system/fes/platform/de25runtime/mpu401"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/pc386net"
+	"github.com/fes-system/fes/platform/de25runtime/pc386net"
+	"github.com/fes-system/fes/platform/de25runtime/pc386serial"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -250,6 +252,9 @@ func (p *programService) setupStandardCore(
 			return err
 		}
 	}
+	if err := p.openCoherentArenaWhileHeld(ctx, program, o.Generation); err != nil {
+		return err
+	}
 
 	now := p.limits.Now()
 	if p.wallClockNow != nil {
@@ -442,6 +447,9 @@ func (p *programService) setupStandardCore(
 			return err
 		}
 		p.ataServer = srv
+		if err := c.AtaDiskControl(ctx, uint16(cg.FesComputerDiskControlPrepare)); err != nil {
+			return fmt.Errorf("prepare-ata: %w", err)
+		}
 		if err := c.CommitAtaDisk(ctx, sectors, ataCyls, ataHeads, ataSpt, 0, ataFlags, controlDeadline); err != nil {
 			return fmt.Errorf("commit-ata: %w", err)
 		}
@@ -567,7 +575,7 @@ func (p *programService) setupStandardCore(
 		}
 	} else if len(program.disk) != 0 && program.media1Format == packagestore.PcFloppyFormat {
 		driveUnit, ok := protocol.PcFloppyDrive(int64(len(program.disk)))
-		if protocol.DeclaresPcFloppyAdf(program.descriptor) {
+		if protocol.DeclaredFloppyDisks(program.descriptor).Amiga() {
 			driveUnit, ok = protocol.PcFloppyUnitA, true
 		}
 		if !ok {
@@ -716,10 +724,117 @@ func (p *programService) setupStandardCore(
 		}
 		p.pc386NetServer = netSvc
 	}
+	if p.launchOptions != nil && p.launchOptions.Serial != nil && p.launchOptions.Serial.Mode != "off" {
+		stopPrior := func() {
+			p.pc386SerialPending = nil
+			if p.pc386NetServer != nil {
+				p.pc386NetServer.Stop()
+				p.pc386NetServer = nil
+			}
+			if p.mpu401Server != nil {
+				p.mpu401Server.Stop()
+				p.mpu401Server = nil
+			}
+		}
+		if p.window == nil {
+			stopPrior()
+			return errors.New("native program service: pc386-serial requires an open HPS window")
+		}
+		if p.currentPC386SerialTransport() == nil {
+			stopPrior()
+			return errors.New("native program service: pc386-serial requires an active host network transport")
+		}
+		// Defer Service.Start (which synchronously calls ListenTCP for tcp_listen
+		// or modem with ListenPort > 0) until launchWithRetainer resumes the link.
+		cfg := *p.launchOptions.Serial
+		p.pc386SerialPending = &cfg
+	}
+	if p.launchOptions != nil && p.launchOptions.Model3 != nil {
+		if p.window == nil {
+			return errors.New("native program service: Model 3 requires an open HPS window")
+		}
+		loader, loadErr := openModel3Loader(p.computer.port, p.kickWatchdog)
+		if loadErr != nil {
+			return loadErr
+		}
+		var saved *model3loader.Persistence
+		if !p.skipPersistence && p.store != nil && p.launchOptions.GameID != "" {
+			var pErr error
+			saved, pErr = p.store.LoadModel3Persistence(ctx, p.launchOptions.GameID)
+			if pErr != nil {
+				return pErr
+			}
+		}
+		ra, sz, closer, openErr := p.store.OpenStagedDiskImage(ctx, p.launchOptions.Model3.SHA256)
+		if openErr != nil {
+			return openErr
+		}
+		m3Start := p.limits.Now()
+		m3Err := loader.LoadImage(ctx, p.launchOptions.Model3.Header, ra, sz, saved)
+		_ = closer.Close()
+		now := p.limits.Now()
+		if !now.Before(m3Start) {
+			o.DiskElapsedNS += int64(now.Sub(m3Start))
+			*last = now
+		}
+		if m3Err != nil {
+			return m3Err
+		}
+		p.model3Loader = loader
+		p.model3Saved = saved
+		p.model3GameID = p.launchOptions.GameID
+	}
+	if p.launchOptions != nil && p.launchOptions.NDS != nil {
+		if p.window == nil {
+			return errors.New("native program service: DS requires an open HPS window")
+		}
+		nds := p.launchOptions.NDS
+		loader, loadErr := openNDSLoader(p.computer.port, p.kickWatchdog, p.wallClockNow)
+		if loadErr != nil {
+			return loadErr
+		}
+		var saved []byte
+		if !p.skipPersistence && p.store != nil && p.launchOptions.GameID != "" {
+			var pErr error
+			saved, pErr = p.store.LoadNDSBackup(ctx, p.launchOptions.GameID, nds.CardSHA256, nds.SaveBytes)
+			if pErr != nil {
+				return pErr
+			}
+		}
+		ra, sz, closer, openErr := p.store.OpenStagedDiskImage(ctx, nds.CardSHA256)
+		if openErr != nil {
+			return openErr
+		}
+		ndsStart := p.limits.Now()
+		ndsErr := loader.LoadImage(ctx, ra, sz, nds.SaveBytes, nds.Firmware, nds.BIOS7, nds.BIOS9, saved)
+		_ = closer.Close()
+		now := p.limits.Now()
+		if !now.Before(ndsStart) {
+			o.DiskElapsedNS += int64(now.Sub(ndsStart))
+			*last = now
+		}
+		if ndsErr != nil {
+			return ndsErr
+		}
+		p.ndsLoader = loader
+		p.ndsGameID = p.launchOptions.GameID
+		p.ndsCardSHA256 = nds.CardSHA256
+	}
 
 	if sample != nil {
 		var held computer.FetchActivity
 		if err := sample(&held); err != nil {
+			p.model3Loader = nil
+			p.model3Saved = nil
+			p.model3GameID = ""
+			p.ndsLoader = nil
+			p.ndsGameID = ""
+			p.ndsCardSHA256 = ""
+			p.pc386SerialPending = nil
+			if p.pc386SerialServer != nil {
+				p.pc386SerialServer.Stop()
+				p.pc386SerialServer = nil
+			}
 			if p.pc386NetServer != nil {
 				p.pc386NetServer.Stop()
 				p.pc386NetServer = nil
@@ -731,6 +846,17 @@ func (p *programService) setupStandardCore(
 			return err
 		}
 		if held != o.Held {
+			p.model3Loader = nil
+			p.model3Saved = nil
+			p.model3GameID = ""
+			p.ndsLoader = nil
+			p.ndsGameID = ""
+			p.ndsCardSHA256 = ""
+			p.pc386SerialPending = nil
+			if p.pc386SerialServer != nil {
+				p.pc386SerialServer.Stop()
+				p.pc386SerialServer = nil
+			}
 			if p.pc386NetServer != nil {
 				p.pc386NetServer.Stop()
 				p.pc386NetServer = nil
@@ -742,6 +868,39 @@ func (p *programService) setupStandardCore(
 			return fmt.Errorf("%w: fetches changed during held standard core setup", ErrProgramExecution)
 		}
 	}
+	return nil
+}
+
+type hpsWindowMemory struct {
+	win *hpswindow.Window
+}
+
+func (m hpsWindowMemory) Slice(offset, length uint64) ([]byte, error) {
+	return m.win.GrantSlice(offset, length)
+}
+
+func (m hpsWindowMemory) Barrier() {
+	m.win.Barrier()
+}
+
+func (p *programService) startPendingPC386Serial() error {
+	cfg := p.pc386SerialPending
+	p.pc386SerialPending = nil
+	if cfg == nil || cfg.Mode == "off" {
+		return nil
+	}
+	if p.window == nil {
+		return errors.New("native program service: pc386-serial requires an open HPS window")
+	}
+	transport := p.currentPC386SerialTransport()
+	if transport == nil {
+		return errors.New("native program service: pc386-serial requires an active host network transport")
+	}
+	serialSvc := pc386serial.NewService(hpsWindowMemory{win: p.window}, transport)
+	if err := serialSvc.Start(*cfg); err != nil {
+		return err
+	}
+	p.pc386SerialServer = serialSvc
 	return nil
 }
 
@@ -792,10 +951,12 @@ func loadUnitMedia(ctx context.Context, c *computer.Computer, unit uint8, format
 	}
 }
 
-// adfFloppies reports a machine whose floppy drives hold Amiga disks.
-func (p *programService) adfFloppies() bool {
-	return p.plan != nil && p.plan.state != nil && p.plan.state.program != nil &&
-		protocol.DeclaresPcFloppyAdf(p.plan.state.program.descriptor)
+// floppyDisks returns the disks that the machine's floppy drives take.
+func (p *programService) floppyDisks() protocol.FloppyDisks {
+	if p.plan == nil || p.plan.state == nil || p.plan.state.program == nil {
+		return protocol.PcDisks
+	}
+	return protocol.DeclaredFloppyDisks(p.plan.state.program.descriptor)
 }
 
 func pcFloppyWindowOffset(unit uint8) uint64 {
@@ -1010,9 +1171,9 @@ func insertPCFloppyLocked(ctx context.Context, p *programService, c *computer.Co
 	if p.window == nil || c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy == 0 || !protocol.PcFloppyUnit(unit) {
 		return computer.ErrArgument
 	}
-	adf := p.adfFloppies()
-	if !protocol.PcFloppyDriveReads(unit, int64(len(data)), adf) {
-		return fmt.Errorf("%w: %s", computer.ErrArgument, protocol.PcFloppySizeError(unit, int64(len(data)), adf).Message)
+	disks := p.floppyDisks()
+	if !protocol.PcFloppyDriveReads(unit, int64(len(data)), disks) {
+		return fmt.Errorf("%w: %s", computer.ErrArgument, protocol.PcFloppySizeError(unit, int64(len(data)), disks).Message)
 	}
 	pf, _ := protocol.PcFloppyFormatFor(int64(len(data)))
 	if baseSHA == "" {
@@ -1325,7 +1486,7 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 		p.viewMu.Unlock()
 		if other.mounted && other.persistent && !other.writeProtected &&
 			other.gameID == libBinding.GameID && other.baseSHA256 == libBinding.BaseMediaID {
-			return fmt.Errorf("%w: disk is already writable in %s", packagestore.ErrIncompatibleData, protocol.PcFloppyDriveName(otherUnit, p.adfFloppies()))
+			return fmt.Errorf("%w: disk is already writable in %s", packagestore.ErrIncompatibleData, protocol.PcFloppyDriveName(otherUnit, p.floppyDisks()))
 		}
 	}
 	baseSHA := sha256HexBytes(data)

@@ -94,4 +94,4 @@ activation, and synchronized Abort versus failed cleanup. Hold resets both
 controller snapshots before Begin; only successful Commit permits release.
 The legacy blob interface retains its 16 KiB limit. Existing generation-bound
 stream admission, busy ownership and terminal recovery rules apply unchanged.
-These tests do not add physical acceptance of a Coleco package or image.
+These tests do not add physical acceptance of a package or image.

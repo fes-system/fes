@@ -42,11 +42,9 @@ serves experiments.
 ZX81, C64, Spectrum and Atari ST seal format-3 packages
 containing a blank base RBF and an authenticated ROM map. The Spectrum, the
 Atari ST and the ZX81 live in their own
-[family repositories](../../docs/native-core-repos.md). The factory
-Coleco producer seals format-4 packages with an exact 8192-byte `coleco-bios`
-and 16384-byte `coleco-cart`. Map extraction checks the selected Mistral
+[family repositories](../../docs/native-core-repos.md). Map extraction checks the selected Mistral
 database, routed ROM placements and blank INIT bits. ROM-less producers
-retain format 2. The Coleco MegaCart development producer emits format 4.
+retain format 2.
 Which format is current is the FES [core alignment](../../docs/core-alignment.md)
 contract. See [functional input identity](docs/architecture/identity-and-lanes.md#functional-input-identity).
 
@@ -55,27 +53,13 @@ in [fes-c64](https://github.com/fes-system/fes-c64), supplies the single 36 KiB
 `c64-firmware` file for DE10 and DE25. In that repository's assembled tree,
 `make c64-openrom` builds it without vendor ROMs.
 
-Coleco [video parts](docs/cores.md#video-parts-development-lane) link direct or
-scanline processing into a frozen pixel-clock socket. The separate native-pixel
-lane moves frame capture/scaling into a shared Direct/Scanlines consumer;
-`make sim-fes-native-video` and `make sim-fes-coleco-native` validate it on the
-host. `make synth-fes-native-video CACHE_ROOT=/absolute/cache` checks both
-native consumers with the locked compiler; it does not route or seal them.
-`make build-fes-coleco-native-video` seals a shell with a wider socket;
-the existing part producer selects the matching native Direct/Scanlines backend
-from its sealed marker. `make sim-fes-native-socket` checks the socket and both
-parts together. FES selects this native shell for the factory package and
-publishes both parts against that exact package. Native shells require a linked
-part before launch. The raster lane remains available through
-`make build-fes-coleco-video`, with separate slot/map/layout identities.
-Hardware acceptance is recorded separately. The standalone `make build-fes-coleco`
-command retains its CPU-only socket; `make build-fes-coleco-video` explicitly
-builds the video variant. The shared RTL contract is owned by
-[mister-packages](../mister-packages/docs/video-parts.md).
+[Video parts](docs/cores.md#video-parts) link direct or scanline processing into
+a frozen pixel-clock socket. The one core that has them is the Atari ST, in its own
+repository. `make sim-fes-video-parts` checks the shared part RTL here.
 
 The bootstrap image installs `fes.menu` only (fes#919). First-party playable
 offerings install through the core library; `config/core-library.toml` registers
-`fes.pong`, `fes.coleco` and `fes.ramtest` as supported, and the PC cores
+`fes.pong` and `fes.ramtest` as supported, and the PC cores
 as experimental. `fes.menu` is the idle display,
 not a playable library entry. A package is not registered merely because its
 producer exists.
@@ -173,20 +157,19 @@ and puts packages into an ordinary shell bundle (`compose`). See
 [the DE25 board notes](docs/architecture/de25-board.md#separately-built-personas).
 
 The persistent HDMI+PR shell producer `boards/de25nano/producers/build_hdmi_pr_shell_package.py`
-seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 10-persona set
+seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 9-persona set
 `idle`, `zx81`, `486sx`, `pong`, `spectrum` / `persona_spectrum_b2.slot0.rbf` ->
 `persona_spectrum.rbf`, `c64` / `persona_c64_b2.slot0.rbf` -> `persona_c64.rbf`, `pcxt` /
 `persona_pcxt_b2.slot0.rbf` -> `persona_pcxt.rbf`, `atari_st` /
-`persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`, `pc286` /
-`persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf`, and `coleco` /
-`persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`).
+`persona_atari_st_b2.slot0.rbf` -> `persona_atari_st.rbf`, and `pc286` /
+`persona_pc286_b2.slot0.rbf` -> `persona_pc286.rbf` with `MAX_BUILD_RECORD_SIZE = 128 * 1024`).
 Unlike the standalone ZX81 persona's compiled ROM, `spectrum` requires a 16 KiB ROM (`128 KiB`
 M20K tape/snapshot store), `c64` requires a 36 KiB ROM (`174,848`-byte M20K D64 disk store),
 `pcxt` (`0xc0030008`, `fes.pcxt-dos`) requires a 73,728-byte BIOS+CGA/MDA font image plus the
 256 MiB HPS DDR window, and `atari_st` (`0xc0030009`, `fes.atari-st`) requires a 192 KiB
 ROM plus an HPS DDR SMMU window (`512 KiB` ST RAM + `820 KiB` writable `.st` floppy store), all uploaded at launch via
 `fes.fabric.firmware-upload` `1.0`, while `pc286` (`0xc003000b`, `fes.pc286`) uses a built-in
-96 KiB M20K VGA+AT BIOS ROM with the 256 MiB HPS DDR window and `fes.computer` `1.1` (`fes.media.ata-disk`, `fes.keyboard.events`), and `coleco` (`0xc003000d`, `fes.coleco`, `fes.application` `1.0` `caps=0x007e` with built-in 8 KiB reset ROM) stages cartridges over `fes.media.blob`/`fes.media.blob-stream` with deferred `ExecutionRelease`; see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
+96 KiB M20K VGA+AT BIOS ROM with the 256 MiB HPS DDR window and `fes.computer` `1.1` (`fes.media.ata-disk`, `fes.keyboard.events`); see [boards/de25nano/hdmi_pr_shell/README.md](boards/de25nano/hdmi_pr_shell/README.md).
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.
 The 486SX and 486DX models link the GPLv3 [FES AT and Super VGA BIOS](cores/fes-pc386/firmware/fes_at/)
@@ -214,6 +197,37 @@ disk, `fes.video.scanout` 1.0 + `fes.video.overlay` 1.0, `fes.input.gamepad`
 1.0, and `fes.audio.pcm-s16-stereo-48k` 1.0. It is not registered in
 `config/core-library.toml`; misteross stops at the sealed `.fcore`/RBF
 artifact, and DE25 Linux/FesOS hardware qualification remains a separate gate.
+
+#### DE25 App Core SDK and `fes.appcore-bench`
+
+The freestanding `fes.appcore.v1` SDK compiles core-supplied AArch64 App Core
+routines (`.text`/`.rodata`/`.dynamic`/`.fes_appcore_exports`) into an
+`ET_DYN` shared ELF with zero dynamic-linker or libc dependencies:
+
+- **Compiler/linker lane (`scripts/build_appcore_elf.py`):** Uses
+  `aarch64-linux-gnu-gcc` with `-std=c11 -O2 -fPIC -ffreestanding -fno-builtin
+  -mno-outline-atomics`, `scripts/appcore.lds`, `scripts/appcore_rt.c`, and
+  `sources/FogCast/appcore/include/fes_appcore.h`, then validates the output via
+  `validate_appcore_elf`.
+- **Zero-Quartus repacker (`scripts/repack_appcore.py`):** Repacks an existing
+  sealed Format 2, 3, or 6 DE25 `.fcore` into Format 6 carrying `[cpu]` and
+  `appcore.elf` without changing `core.rbf` or `build.id`. Writes
+  `<package-id>.fcore` and `<package-id>.repack.json`. Both
+  `export_core_package.py` copies also accept `--appcore`, and
+  `build_machine_package.py` accepts `cpu`, `appcore_sources`,
+  `appcore_include_dirs`, and `--appcore-elf` (for Quartus hosts without
+  `aarch64-linux-gnu-gcc`).
+- **Benchmark producer (`boards/de25nano/producers/build_appcore_bench_package.py`):**
+  Builds the Format 6 `de25-core-v2` `fes.appcore-bench` core exercising all
+  three DE25 App Core slots (`perf1` custom `1280x720` presenter with lossless
+  row-719 telemetry footer, `perf0` opt-in `W^X` JIT check plus 1024-round
+  Tier B `fes.fabric.de25-coherent-arena` 1.0 `LDAXR`+`WFE` latency benchmark,
+  and `eff0` cooperative pipeline). Invoke from `sources/misteross/` as
+  `python3 boards/de25nano/producers/build_appcore_bench_package.py --quartus-root <quartus-pro-26.3> --vendor-archive <de25-vendor-archive>`.
+  Compile outputs are written under `build/de25-appcore_bench/<build-id>/attempt-*/`
+  and the sealed package under `build/packages/<package-id>.fcore`. Host
+  Verilator co-simulation runs via
+  `python3 scripts/verilator_jobs.py run --stay -- python3 boards/de25nano/appcore_bench/sim/run_cosim.py`.
 
 Both canonical DE25 producers accept `--license-file /absolute/license.dat`
 for an existing local Quartus license. When that option is omitted they
@@ -243,7 +257,7 @@ nightly runs it as the `de25-combined` simulation family.
 The original shared Z80 CPU has NMOS and documented fast variants. Run
 `make sim-fes-z80` for standalone instruction, flag and pin timing checks; see
 [the CPU contract](cores/fes-common/rtl/z80/README.md) for interfaces and the
-Cyclone V timing diagnostic. Coleco, ZX81 and the Spectrum models select the
+Cyclone V timing diagnostic. ZX81 and the Spectrum models select the
 NMOS variant; the Spectrum ULA stretches its clock enables for contention.
 Each machine needs its own timing and kit acceptance.
 
@@ -266,7 +280,6 @@ the HIP tools from `make toolchain-fes`, not the GPU-off build.
 | --- | --- | --- | --- | --- |
 | `fes.menu` | `python3 scripts/sim_fes_menu.py` | `make build-fes-menu-package` | none | image idle display, not a playable core |
 | `fes.pong` | `make sim-fes-pong` | `make build-fes-pong` | none on the product path | library, supported |
-| `fes.coleco` | `make sim-fes-coleco` | `make build-fes-coleco` | `make build-fes-coleco-quartus` (oracle) | library, supported |
 | `fes.spectrum` (48K, 128K/+2, +2A/+3, Pentagon) | `make sim-fes-spectrum` | `make build-fes-spectrum` | none | library, experimental |
 | `fes.ramtest` | `make sim-fes-ramtest` | `make build-fes-ramtest-100` | `make build-fes-ramtest-quartus` (oracle) | library utility, supported, OSS 100 MHz |
 | splash / idle | `make sim-fes-splash` | `make build-fes-splash` | none | `sealed/fes-splash.rbf`, not a play package |
@@ -277,7 +290,6 @@ Sealed outputs:
 
 ```text
 build/fes-pong/core.rbf
-build/fes-coleco-socket-v2/core.rbf
 build/packages/<package-id>/manifest.toml
 build/packages/<package-id>/core.rbf
 build/fes-splash/core.rbf
@@ -299,20 +311,15 @@ make toolchain
 `make toolchain-fes` provisions the repository-level `toolchain.lock` HIP
 lane for consumers that still select that lock. Every registered OSS core has a
 matching `toolchain-fes-<core>` target that provisions its
-`cores/fes-<core>/toolchain.lock`: menu, Pong, Coleco,
+`cores/fes-<core>/toolchain.lock`: menu, Pong,
 C64, Spectrum, RAM Tester and Atari ST. Without a
 cache, each producer reads the local install that its own target writes.
 Menu pins nextpnr `1eecf877` and Pong's lock pins `552ba246`, so each has its own slot. Atari ST uses
 nextpnr `5fe55f3d` from nextpnr #276; its shell validator requires that
 producer pin's exact F0/F1 `$ROUTETHRU` map. Each lock has its own slot.
 Spectrum uses nextpnr `bd7a1c0d` and C64 uses `219c260e`. Both check
-the F0/F1 map from #276. Coleco has its own slot
-at nextpnr `bec82e36`, which includes #296 and #299 and retains #276's exact
-F0/F1 `$ROUTETHRU` map. Its Yosys pin matches the repository lock
-(`a4f4f071`). The Coleco
-development shell still uses nextpnr `9128800f`, whose exact route-through
-map is C/D. The validators select the map from each producer's lock; they do
-not broaden the reserved-boundary guard. The other four locks are byte copies
+the F0/F1 map from #276. The validators select the map from each producer's lock; they do
+not broaden the reserved-boundary guard. The other locks are byte copies
 of the repository lock (nextpnr `9128800f`), so a shared `CACHE_ROOT` reuses
 its cached slot for them. The factory recipe stays HIP. The October kit notes do
 not accept a shared-pin seal. See [Cores](docs/cores.md).
@@ -351,7 +358,6 @@ This path does not seal `fes.zx81`.
 | `scripts/build_fes_*.py` | Core producers |
 | `toolchain.lock` | Shared OSS compiler pin (Yosys `a4f4f071`, Mistral `8fcc4cb4`, nextpnr `9128800f`) and the HIP cache slot for every described recipe whose lock matches it |
 | `cores/fes-spectrum/toolchain.lock`, `cores/fes-c64/toolchain.lock` | Spectrum pins nextpnr `bd7a1c0d` and C64 pins `219c260e`. Both check the F0/F1 map. |
-| `cores/fes-coleco/toolchain.lock` | Coleco's nextpnr `bec82e36` pin; Yosys matches the repository lock (`a4f4f071`). The nextpnr pin has its own HIP cache slot |
 | `boards/de10nano/` | Shared device and pin constraints |
 | `sealed/` | Tracked splash/idle RBF |
 | `build/` | Generated tools and RBFs, not source |

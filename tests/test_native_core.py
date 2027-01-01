@@ -425,10 +425,11 @@ class CorePlanTest(unittest.TestCase):
         finally:
             case.tearDown()
 
-    def test_ds_tools_in_family_and_nightly_simulations(self):
+    def test_ds_tools_in_family_simulations(self):
+        # The pinned families' nightly simulations run in fes-distribution.
         import yaml
         workflows = Path(native_core.__file__).resolve().parents[1] / ".github/workflows"
-        for filename, job in (("core-ci.yml", "simulation"), ("nightly.yml", "native-simulation")):
+        for filename, job in (("core-ci.yml", "simulation"),):
             with self.subTest(workflow=filename):
                 config = yaml.safe_load((workflows / filename).read_text())["jobs"][job]
                 self.assertIn("matrix.simulation == 'nds' && 'debian:trixie-slim' || ''", config["container"])

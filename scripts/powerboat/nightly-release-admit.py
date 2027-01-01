@@ -9,7 +9,7 @@ import tempfile
 # The protected job invokes adapters in its frozen checkout.
 sys.path.insert(0, str(Path.cwd() / "scripts"))
 from nightly_qualification import bootstrap_admission, digest, encoded, read, write
-from core_catalog import publish
+from core_catalog import publish_release
 
 
 def admit(selection, store):
@@ -43,8 +43,8 @@ def admit(selection, store):
     if any(observed.get(name) != sha for name, sha in required.items()) or lines[-3:] != menu_args:
         raise SystemExit(4)  # A release-matched kit run is still needed.
     with tempfile.TemporaryDirectory() as tmp:
-        catalog = publish(Path.cwd(), Path("config/core-library.toml"),
-                          {playable["core"]: store / playable["prepared"]}, Path(tmp) / "catalog", board=board)
+        catalog = publish_release(Path.cwd(), {playable["core"]: store / playable["prepared"]},
+                                  Path(tmp) / "catalog", board=board)
     report = encoded(dict(selection=selection, kit_evidence=proof["evidence_sha256"],
                           catalog_sha256=catalog["catalog_sha256"]))
     identity = digest(report)

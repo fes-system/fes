@@ -361,7 +361,7 @@ func TestV2UploadRejectsInvalidLengthMediaAndIdentityBeforeBodyRead(t *testing.T
 		{name: "chunked", path: validUploadPath(), length: -1, transferEncoding: []string{"chunked"}, media: "application/octet-stream", wantStatus: http.StatusBadRequest, wantCode: protocol.CodeBadRequest},
 		{name: "explicit zero", path: validUploadPath(), length: 0, contentLength: "0", media: "application/octet-stream", wantStatus: http.StatusBadRequest, wantCode: protocol.CodeBadRequest},
 		{name: "negative", path: validUploadPath(), length: -2, media: "application/octet-stream", wantStatus: http.StatusBadRequest, wantCode: protocol.CodeBadRequest},
-		{name: "oversized", path: validUploadPath(), length: protocol.MaxContentBytes + 1, media: "application/octet-stream", wantStatus: http.StatusBadRequest, wantCode: protocol.CodeBadRequest},
+		{name: "oversized", path: validUploadPath(), length: protocol.MaxStreamContentBytes + 1, media: "application/octet-stream", wantStatus: http.StatusBadRequest, wantCode: protocol.CodeBadRequest},
 		{name: "missing media", path: validUploadPath(), length: 3, wantStatus: http.StatusBadRequest, wantCode: protocol.CodeBadRequest},
 		{name: "wrong media", path: validUploadPath(), length: 3, media: "application/json", wantStatus: http.StatusBadRequest, wantCode: protocol.CodeBadRequest},
 		{name: "media parameter", path: validUploadPath(), length: 3, media: "application/octet-stream; charset=binary", wantStatus: http.StatusBadRequest, wantCode: protocol.CodeBadRequest},
@@ -445,21 +445,21 @@ func TestV2UploadPropagatesShortExcessReaderAndTypedFailures(t *testing.T) {
 }
 
 func TestV2UploadBodyIsBoundedIndependentlyOfDeclaredLength(t *testing.T) {
-	body := &repeatingReader{remaining: protocol.MaxContentBytes + (1 << 20)}
+	body := &repeatingReader{remaining: protocol.MaxStreamContentBytes + (1 << 20)}
 	controller := &fakeContentController{}
 	controller.put = func(_ context.Context, _ protocol.System, _ protocol.ContentIdentity, reader io.Reader) (protocol.CacheUploadResponse, *protocol.APIError) {
 		_, err := io.Copy(io.Discard, reader)
 		var tooLarge *http.MaxBytesError
-		if !errors.As(err, &tooLarge) || tooLarge.Limit != protocol.MaxContentBytes+1 {
-			t.Fatalf("reader error = %#v, want MaxBytesError limit %d", err, protocol.MaxContentBytes+1)
+		if !errors.As(err, &tooLarge) || tooLarge.Limit != protocol.MaxStreamContentBytes+1 {
+			t.Fatalf("reader error = %#v, want MaxBytesError limit %d", err, protocol.MaxStreamContentBytes+1)
 		}
 		return protocol.CacheUploadResponse{}, &protocol.APIError{Code: protocol.CodeTransferFailed, Message: "content upload body is too large"}
 	}
 	request := newV2Request(http.MethodPut, validUploadPath(), body, 3, "application/octet-stream")
 	response := serveContent(newContentHandler(controller, discardLogger()), request)
 	assertAPIError(t, response, http.StatusBadRequest, protocol.CodeTransferFailed)
-	if body.bytes > protocol.MaxContentBytes+2 {
-		t.Fatalf("underlying body read %d bytes, want bounded near %d", body.bytes, protocol.MaxContentBytes+1)
+	if body.bytes > protocol.MaxStreamContentBytes+2 {
+		t.Fatalf("underlying body read %d bytes, want bounded near %d", body.bytes, protocol.MaxStreamContentBytes+1)
 	}
 }
 

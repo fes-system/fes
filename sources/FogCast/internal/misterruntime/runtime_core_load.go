@@ -110,7 +110,7 @@ func (r *Runtime) loadCoreOwned(admission, observation, operationOwner context.C
 	return r.loadCoreOwnedMode(admission, observation, operationOwner, size, content, libraryID, machine, false)
 }
 
-func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner context.Context, size int64, content io.Reader, libraryID string, machine *protocol.LibraryMachineBinding, composed bool, partsMode ...bool) (activation CoreActivation, attempted bool, apiErr *protocol.APIError) {
+func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner context.Context, size int64, content io.Reader, libraryID string, machine *protocol.LibraryMachineBinding, composed bool) (activation CoreActivation, attempted bool, apiErr *protocol.APIError) {
 	if r.corePackageRoot == "" {
 		return CoreActivation{}, false, unsupportedOperationError()
 	}
@@ -118,11 +118,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if !ok {
 		return CoreActivation{}, false, unsupportedOperationError()
 	}
-	parts := len(partsMode) == 1 && partsMode[0]
 	maxInputSize := int64(max(corepackage.MaxROMInputSize, corepackage.MaxCompositionArchiveSize))
-	if parts {
-		maxInputSize = corepackage.MaxPartsArchiveSize
-	}
 	if size < 1 || size > maxInputSize {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "invalid core input size", Phase: "admission"}
 	}
@@ -145,10 +141,6 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	romLinkedV2 := corepackage.IsROMInputV2(body)
 	romLinked := romLinkedV2 || corepackage.IsROMInput(body)
 	pcxtInitial := corepackage.IsPcxtInitialInput(body)
-	if parts && (romLinked || corepackage.IsRomInit(body)) {
-		return CoreActivation{}, false, &protocol.APIError{
-			Code: protocol.CodeInvalidArchive, Message: "developer parts require a parts archive", Phase: "admission"}
-	}
 	if corepackage.IsRomInit(body) {
 		decoded, decodeErr := corepackage.ReadRomInit(body)
 		if decodeErr != nil {
@@ -164,17 +156,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			composed = false
 		}
 	}
-	if parts {
-		if _, ok := r.control.(protocol2PartsControl); !ok {
-			return CoreActivation{}, false, unsupportedOperationError()
-		}
-		if libraryID != "" {
-			if _, ok := r.control.(protocol2LibraryPartsControl); !ok {
-				return CoreActivation{}, false, unsupportedOperationError()
-			}
-		}
-		staged, err = corepackage.StagePartsBytes(admission, r.corePackageRoot, body)
-	} else if pcxtInitial && !composed && libraryID != "" {
+	if pcxtInitial && !composed && libraryID != "" {
 		staged, err = corepackage.StagePcxtInitialInputSpooled(admission, r.corePackageRoot, spool)
 	} else if romLinked {
 		if romLinkedV2 {
@@ -254,7 +236,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			}
 		}
 	}()
-	if staged.Descriptor.Format == 5 && (staged.StaticComposition == nil || romInit != nil || parts || machine != nil || staged.InitialMedia != nil || staged.ROMLink != nil || staged.ROMLinks != nil) {
+	if staged.Descriptor.Format == 5 && (staged.StaticComposition == nil || romInit != nil || machine != nil || staged.InitialMedia != nil || staged.ROMLink != nil || staged.ROMLinks != nil) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "static package requires its cold composition without ROM inputs", Phase: "admission"}
 	}
 	if staged.InitialMedia != nil {
@@ -271,17 +253,6 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	}
 	if staged.PartsComposition != nil && staged.ROMLink != nil {
 		if _, ok := r.control.(protocol2ROMPartsCompositionControl); !ok {
-			return CoreActivation{}, false, unsupportedOperationError()
-		}
-		if _, ok := r.control.(protocol2PartsControl); !ok {
-			return CoreActivation{}, false, unsupportedOperationError()
-		}
-	}
-	if staged.PartsComposition != nil && staged.ROMLinks != nil {
-		if _, ok := r.control.(protocol2ROMLinksPartsCompositionControl); !ok {
-			return CoreActivation{}, false, unsupportedOperationError()
-		}
-		if _, ok := r.control.(protocol2PartsControl); !ok {
 			return CoreActivation{}, false, unsupportedOperationError()
 		}
 	}
@@ -301,7 +272,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	nds := machine != nil && machine.NDSCard != nil
 	var card NDSLaunchFiles
 	if nds {
-		if !machine.Valid() || !protocol.DeclaresNDS(staged.Descriptor) || libraryID == "" || composed || parts ||
+		if !machine.Valid() || !protocol.DeclaresNDS(staged.Descriptor) || libraryID == "" || composed ||
 			romInit != nil || staged.ROMLink != nil || staged.ROMLinks != nil || staged.InitialMedia != nil {
 			return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "DS card needs a matching DE25 library package", Phase: "admission"}
 		}
@@ -320,7 +291,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	gd := machine != nil && machine.DreamcastImage != ""
 	var gdPath string
 	if gd {
-		if !machine.Valid() || !protocol.DeclaresDreamcast(staged.Descriptor) || staged.InitialMedia != nil || staged.ROMLink != nil || libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil {
+		if !machine.Valid() || !protocol.DeclaresDreamcast(staged.Descriptor) || staged.InitialMedia != nil || staged.ROMLink != nil || libraryID == "" || composed || romInit != nil || staged.ROMLinks != nil {
 			return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "Dreamcast image needs a matching DE25 library package", Phase: "admission"}
 		}
 		if _, ok := r.control.(dreamcastControl); !ok {
@@ -336,7 +307,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	m3 := machine != nil && machine.Model3Image != ""
 	var m3Path string
 	if m3 {
-		if !machine.Valid() || !protocol.DeclaresModel3(staged.Descriptor) || staged.InitialMedia != nil || staged.ROMLink != nil || libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil {
+		if !machine.Valid() || !protocol.DeclaresModel3(staged.Descriptor) || staged.InitialMedia != nil || staged.ROMLink != nil || libraryID == "" || composed || romInit != nil || staged.ROMLinks != nil {
 			return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "Model 3 image needs a matching DE25 library package", Phase: "admission"}
 		}
 		if _, ok := r.control.(model3Control); !ok {
@@ -361,7 +332,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	// model settings. Only an initial disk can accompany it.
 	modelSlots := model && staged.SlotComposition != nil && staged.ROMLink != nil && machine != nil &&
 		machine.Disk == nil && len(machine.Floppies) == 0 && machine.CD == nil && machine.MidiEnabled == nil && machine.SoundFont == nil && machine.Serial == nil && machine.Net == nil
-	if machine != nil && (libraryID == "" || (composed && !modelSlots) || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !disksOnly && !gd && !m3 && !nds) ||
+	if machine != nil && (libraryID == "" || (composed && !modelSlots) || romInit != nil || staged.ROMLinks != nil || (!perGame && !disksOnly && !gd && !m3 && !nds) ||
 		(staged.ROMLink != nil && !model && (staged.FirmwarePath == "" || !(pcxt || disksOnly)))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
 	}
@@ -390,7 +361,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if diskErr != nil {
 		return CoreActivation{}, false, diskErr
 	}
-	floppies, floppyErr := r.resolveStagedFloppies(machine, protocol.DeclaresPcFloppyAdf(staged.Descriptor))
+	floppies, floppyErr := r.resolveStagedFloppies(machine, protocol.DeclaredFloppyDisks(staged.Descriptor))
 	if floppyErr != nil {
 		return CoreActivation{}, false, floppyErr
 	}
@@ -457,15 +428,13 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			mapProtocol2Error(inspection.CompatibilityError)
 	}
 	expectedMode := "volatile"
-	if libraryID != "" && (!composed || parts || modelSlots) {
+	if libraryID != "" && (!composed || modelSlots) {
 		inspector, ok := r.control.(protocol2DataControl)
 		if !ok {
 			return CoreActivation{}, false, unsupportedOperationError()
 		}
-		if !parts {
-			if _, ok := r.control.(protocol2LibraryControl); !ok {
-				return CoreActivation{}, false, unsupportedOperationError()
-			}
+		if _, ok := r.control.(protocol2LibraryControl); !ok {
+			return CoreActivation{}, false, unsupportedOperationError()
 		}
 		var data Protocol2Response
 		var err error
@@ -566,17 +535,6 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	} else if staged.PartsComposition != nil && staged.ROMLink != nil {
 		response, callErr = r.control.(protocol2ROMPartsCompositionControl).LoadROMPartsComposedCore(operationOwner, staged.Directory, staged.PackageID, partPaths(staged), staged.PayloadPath, *staged.PartsComposition, staged.ProgrammedPath, *staged.ROMLink)
 		r.noteDispatch("load_rom_composed_core", callErr == nil)
-	} else if staged.PartsComposition != nil && staged.ROMLinks != nil {
-		response, callErr = r.control.(protocol2ROMLinksPartsCompositionControl).LoadROMLinksPartsComposedCore(operationOwner, staged.Directory, staged.PackageID, partPaths(staged), staged.PayloadPath, *staged.PartsComposition, staged.ProgrammedPath, *staged.ROMLinks)
-		r.noteDispatch("load_rom_composed_core", callErr == nil)
-	} else if staged.PartsComposition != nil {
-		if libraryID != "" {
-			response, callErr = r.control.(protocol2LibraryPartsControl).LoadLibraryPartsCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, staged.PayloadPath, partPaths(staged), *staged.PartsComposition)
-			r.noteDispatch("load_parts_library_core", callErr == nil)
-		} else {
-			response, callErr = r.control.(protocol2PartsControl).LoadPartsCore(operationOwner, staged.Directory, staged.PackageID, staged.PayloadPath, partPaths(staged), *staged.PartsComposition)
-			r.noteDispatch("load_parts_core", callErr == nil)
-		}
 	} else if staged.ROMLinks != nil {
 		dataRoot := ""
 		if libraryID != "" && !composed {

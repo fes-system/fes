@@ -32,12 +32,13 @@ type homeServices struct {
 	recents     []hostclient.Game
 	builtIn     []string
 	biosSizes   map[string][]int64
+	missingBIOS []string
 }
 
 func (s *homeServices) Hardware(context.Context) (hostclient.HardwareSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return hostclient.HardwareSnapshot{Computers: append([]hostclient.ShelfComputer(nil), s.computers...), BuiltInFirmware: append([]string(nil), s.builtIn...), BIOSSizes: s.biosSizes}, s.hardwareErr
+	return hostclient.HardwareSnapshot{Computers: append([]hostclient.ShelfComputer(nil), s.computers...), BuiltInFirmware: append([]string(nil), s.builtIn...), BIOSSizes: s.biosSizes, MissingBIOS: s.missingBIOS}, s.hardwareErr
 }
 
 func (*homeServices) SelectCoreEntryExpansion(context.Context, string, string, string, string) (hostclient.CoreEntryExpansion, error) {
@@ -1050,5 +1051,101 @@ end`, nil)
 	stepUntil(t, r, func(Frame) bool { return r.L.GetGlobal("done") == lua.LTrue })
 	if g, ok := r.CachedGame("machine"); !ok || g.Title != newer.Title {
 		t.Fatal("family rows overwrote newer refresh")
+	}
+}
+
+// Each installed model of a family with two or more on this FES has its own
+// tile, with or without games, that opens the system view on that model; the
+// family has one tile otherwise.
+func TestHomeGivesEachInstalledModelATile(t *testing.T) {
+	model := func(id, model string) corecatalog.CoreV2 {
+		return corecatalog.CoreV2{CoreID: id, System: "amiga", FamilyID: "fes.amiga", Label: "Amiga " + model, CoreClass: corecatalog.ClassComputer,
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "Amiga", Mark: model, Model: model, Maker: "Commodore"}}
+	}
+	installed := func(id string) localcores.Core {
+		return localcores.Core{PackageID: coreZXID, CoreID: id, Name: id, ABI: "fes.computer", Needs: "firmware"}
+	}
+	local := &fakeLocalCores{cores: []localcores.Core{installed("fes.amiga")}}
+	r := newRoom(t, examplePack(t, "example.home"), Options{Services: &homeServices{}, Local: local, Width: 1280, Height: 720,
+		StorePath: filepath.Join(t.TempDir(), "home.state.json"), CorePresentations: func() []corecatalog.CoreV2 {
+			return []corecatalog.CoreV2{model("fes.amiga", "A500"), model("fes.amiga-600", "A600"), model("fes.amiga-1200", "A1200")}
+		}})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	shows := func(core, label string) {
+		t.Helper()
+		stepUntil(t, r, func(f Frame) bool {
+			d := r.Destination()
+			return d.Kind == KindFamily && d.CoreID == core && d.Label == label && d.Availability != AvailChecking && frameHas(f, "Computers")
+		})
+	}
+	set := func(cores ...localcores.Core) {
+		local.mu.Lock()
+		local.cores = cores
+		local.mu.Unlock()
+		r.Resume()
+	}
+	r.Input("filter_next")
+	shows("fes.amiga", "Amiga")
+
+	// The A1200 arrives: the selection stays on the Amigas.
+	set(installed("fes.amiga"), installed("fes.amiga-1200"))
+	shows("fes.amiga", "Amiga A500")
+	r.Input("right")
+	shows("fes.amiga-1200", "Amiga A1200")
+	stepUntil(t, r, func(f Frame) bool {
+		return frameHas(f, "Computers  2") && !frameHas(f, "Amiga A600") && frameHas(f, "A1200")
+	})
+
+	// Coming back from a game reads the shelf again and keeps the tile, also
+	// while the answer is on its way and when the read fails.
+	r.Resume()
+	if d := r.Destination(); d.Label != "Amiga A1200" {
+		t.Fatalf("reload moved the selection to %q", d.Label)
+	}
+	shows("fes.amiga-1200", "Amiga A1200")
+	local.mu.Lock()
+	local.listErr = errors.New("offline")
+	local.mu.Unlock()
+	r.Resume()
+	stepUntil(t, r, func(Frame) bool { return r.Destination().Status == "Can't check this FES" })
+	shows("fes.amiga-1200", "Amiga A1200")
+	local.mu.Lock()
+	local.listErr = nil
+	local.mu.Unlock()
+
+	set(installed("fes.amiga-1200"))
+	shows("fes.amiga-1200", "Amiga")
+}
+
+// A removed core keeps its catalog entry, and its games stay in the library,
+// but its tile leaves the systems wall. A read that fails changes nothing.
+func TestHomeDropsARemovedCoresTile(t *testing.T) {
+	zx81 := localcores.Core{CoreID: "fes.zx81", PackageID: coreZXID, Name: "ZX81", ABI: "fes.computer", Needs: "none", Launchable: true}
+	st := localcores.Core{CoreID: "fes.atari-st", PackageID: strings.Repeat("b", 64), Name: "Atari ST", ABI: "fes.computer", Needs: "none", Launchable: true}
+	local := &fakeLocalCores{cores: []localcores.Core{zx81, st}}
+	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{titleEntry("st-game", "fes.atari-st")}}}
+	r := newRoom(t, examplePack(t, "example.home"), Options{Services: svc, Local: local, CorePresentations: coreinfotest.Cores, Width: 1280, Height: 720, ReducedMotion: true})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	r.Input("filter_next")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Atari ST") && frameHas(f, "Computers  2") })
+	shelf := func(cores []localcores.Core, err error) {
+		local.mu.Lock()
+		defer local.mu.Unlock()
+		local.cores, local.listErr = cores, err
+	}
+	shelf([]localcores.Core{zx81}, nil)
+	r.Resume()
+	stepUntil(t, r, func(f Frame) bool { return !frameHas(f, "Atari ST") && frameHas(f, "Computers  1") })
+	shelf(nil, errors.New("shelf away"))
+	r.Resume()
+	f := stepUntil(t, r, func(Frame) bool { return r.CheckGlobal(`require("families").settled()`) == nil })
+	if frameHas(f, "Atari ST") || !frameHas(f, "Computers  1") {
+		t.Fatalf("a failed read changed the wall:\n%s", frameText(f))
 	}
 }

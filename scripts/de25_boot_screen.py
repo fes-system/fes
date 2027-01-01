@@ -21,6 +21,9 @@ place with its own font, so its check reads that text:
 - `fes.ramtest`: the board SDRAM PASS line and both LPDDR NOT TESTED lines,
   read at 720p with the tester's own 8x8 font. The runner also checks the
   RUNNING-to-PASS sequence against the active session.
+- `fes.amiga` and the other Amiga models: the family's own diagnostic
+  (`smoke.rom`), which ends in a green "Every test passed" or in a red line
+  that counts the failed tests.
 
 Cores without a boot-screen check exit 3 even when no frames were captured.
 A console such as PC Engine can wait in reset for its cartridge. The smoke
@@ -490,6 +493,79 @@ def pcxt_fes_xt_dos(raw: bytes, width=1280, height=720):
         return False, str(error)
 
 
+# The Amiga family's diagnostic (cores/fes-amiga/diagnostic/main.c in fes-amiga):
+# 200 lines with a rainbow in the first 48 and colour bars from line 184 on. Between
+# them are 16 rows of 80 characters, 8 lines each from line 52. A test's result is
+# green or red in columns 35 to 38 and 75 to 78, and row 12 has the summary.
+AMIGA_SIZE = (1280, 720)
+AMIGA_RESULTS = [(row, column) for column, rows in ((35, range(2, 12)), (75, range(2, 11))) for row in rows]
+AMIGA_RUNNING = "the diagnostic has not finished"
+
+
+def _amiga_ink(p):
+    r, g, b = p
+    if g >= 130 and g - max(r, b) >= 50:
+        return "green"
+    if r >= 150 and r - max(g, b) >= 60:
+        return "red"
+    return None
+
+
+def amiga_diagnostic(raw: bytes, width: int = AMIGA_SIZE[0], height: int = AMIGA_SIZE[1]) -> tuple[bool, str]:
+    """Whether the Amiga diagnostic's screen says that every test passed."""
+    px = _pixels(raw, width, height)
+
+    def warm(p):
+        return max(p[0], p[1]) - p[2] >= 35
+    # Text is thin and its background blue: only the rainbow and the bars have this much
+    # red, yellow and green in a line. The rainbow is red at both ends.
+    rows = [sum(map(warm, row)) >= 0.2 * width for row in px]
+    blocks, start = [], None
+    for y, wide in enumerate([*rows, False]):
+        if wide and start is None:
+            start = y
+        elif not wide and start is not None:
+            if y - start >= height // 60:
+                blocks.append((start, y))
+            start = None
+    if len(blocks) != 2:
+        return False, "not the Amiga diagnostic's screen: no rainbow above colour bars"
+    (first, top), (bottom, _) = blocks
+    columns = [x for x in range(width) if warm(px[(first + top) // 2][x])]
+    left, span = columns[0], columns[-1] + 1 - columns[0]
+    line = (bottom - top) / 136
+
+    def inks(row, first, last):
+        """The coloured pixels in some characters of a row."""
+        found = Counter(_amiga_ink(px[y][x])
+                        for y in range(round(top + (4 + 8 * row) * line), round(top + (12 + 8 * row) * line))
+                        for x in range(round(left + first * span / 80), round(left + last * span / 80)))
+        return found["green"], found["red"]
+
+    # A letter has at least 12 of its 64 dots set; half of one is more than noise.
+    enough = 6 * (span / 640) * line
+    results = [inks(row, column, column + 4) for row, column in AMIGA_RESULTS]
+    passed = sum(green >= enough for green, _ in results)
+    failed = sum(red >= enough for _, red in results)
+    green, red = inks(12, 1, 20)
+    if failed or red >= enough:
+        return False, f"the diagnostic reports failed tests ({failed} marked red, {passed} green)"
+    if green < 5 * enough:
+        return False, f"{AMIGA_RUNNING} ({passed} tests passed so far)"
+    if passed < 10:
+        return False, f"only {passed} tests are marked as passed"
+    return True, f"Every test passed ({passed} marked green)"
+
+
+def amiga_unfinished(frame: str) -> bool:
+    """Whether a later capture can still show the diagnostic's result: a missing one, or one without it yet."""
+    try:
+        ok, detail = amiga_diagnostic(decode(frame, *AMIGA_SIZE))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True
+    return not ok and not detail.startswith("the diagnostic reports")
+
+
 CHECKS = {
     "fes.atari-st": gem_desktop,
     "fes.ramtest": ramtest_screen,
@@ -498,6 +574,11 @@ CHECKS = {
     "fes.c64": c64_basic_ready,
     "fes.pcxt-dos": pcxt_glabios_post,
 }
+
+
+def core_check(core):
+    """The check of a core, or None. Every Amiga model runs the same diagnostic."""
+    return amiga_diagnostic if core == "fes.amiga" or core.startswith("fes.amiga-") else CHECKS.get(core)
 
 
 # Checks that read their frame at a size other than WIDTH x HEIGHT.
@@ -510,8 +591,8 @@ def main(argv=None) -> int:
     parser.add_argument("--pcxt-fes-xt", action="store_true", help="check the FES XT default boot to FreeDOS")
     parser.add_argument("frames", nargs="*")
     args = parser.parse_args(argv)
-    check = pcxt_fes_xt_dos if args.pcxt_fes_xt and args.core == "fes.pcxt-dos" else CHECKS.get(args.core)
-    size = SIZES.get(args.core, (WIDTH, HEIGHT))
+    check = pcxt_fes_xt_dos if args.pcxt_fes_xt and args.core == "fes.pcxt-dos" else core_check(args.core)
+    size = AMIGA_SIZE if check is amiga_diagnostic else SIZES.get(args.core, (WIDTH, HEIGHT))
     if check is None:
         print(json.dumps({"core": args.core, "checked": False}))
         return 3

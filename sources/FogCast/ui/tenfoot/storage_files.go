@@ -84,7 +84,7 @@ func (a *App) forgetLocalDrivesLocked() error {
 }
 
 func (a *App) refreshStorageRootsLocked() {
-	manager, client := a.driveManagerLocked(), a.client
+	manager, client, kitHost := a.driveManagerLocked(), a.client, a.kitHost
 	a.driveRootsGen++
 	gen := a.driveRootsGen
 	go func() {
@@ -98,12 +98,19 @@ func (a *App) refreshStorageRootsLocked() {
 				remote = inventory.Drives
 			}
 		}
+		var mounts map[string]string
+		if client != nil && kitHost {
+			mounts = gamesMountNames(ctx, client)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if gen != a.driveRootsGen {
 			return
 		}
 		a.localDrives, a.hostDrives = local, remote
+		if mounts != nil {
+			a.gamesMounts = mounts
+		}
 		a.relistOpenPickerRootsLocked()
 	}()
 }
@@ -121,6 +128,61 @@ func (a *App) relistOpenPickerRootsLocked() {
 		s := &a.coreLibrary
 		s.Files, s.Index = retainPickerSelection(s.Files, a.corePickerRootsLocked(), s.Index, samePickerRow)
 	}
+}
+
+// gamesMountNames names the folders that the host's network shares and USB
+// games drives are mounted at, by path. The folders themselves are named by
+// codes. It is nil when neither list could be read.
+func gamesMountNames(ctx context.Context, client *Client) map[string]string {
+	shares, sharesErr := client.ListNetworkShares(ctx)
+	drives, drivesErr := client.USBGameDrives(ctx)
+	if sharesErr != nil && drivesErr != nil {
+		return nil
+	}
+	names := map[string]string{}
+	for _, share := range shares.Shares {
+		if share.Path != "" && share.Share != "" {
+			names[filepath.Clean(share.Path)] = share.Share + " on " + share.Server
+		}
+	}
+	for _, drive := range drives {
+		if drive.Path != "" && drive.Label != "" {
+			names[filepath.Clean(drive.Path)] = drive.Label
+		}
+	}
+	return names
+}
+
+// gamesMountOf splits a path at the network share or USB drive it is on.
+func gamesMountOf(path string) (mount, below string, ok bool) {
+	path = filepath.Clean(path)
+	for _, mounts := range []string{kitShareMountDir, kitUSBGamesDir} {
+		if rel, inside := strings.CutPrefix(path, mounts+"/"); inside {
+			id, below, _ := strings.Cut(rel, "/")
+			return mounts + "/" + id, below, true
+		}
+	}
+	return "", "", false
+}
+
+// gamesMountNameLocked is a mount's name, or what it is until the host has
+// said its name.
+func (a *App) gamesMountNameLocked(mount string) string {
+	if name := a.gamesMounts[mount]; name != "" {
+		return name
+	}
+	if strings.HasPrefix(mount, kitUSBGamesDir+"/") {
+		return "USB drive"
+	}
+	return "Network share"
+}
+
+func (a *App) gamesMountPathLocked(path string) string {
+	mount, below, ok := gamesMountOf(path)
+	if !ok {
+		return path
+	}
+	return strings.TrimSuffix(a.gamesMountNameLocked(mount)+" /"+below, " /")
 }
 
 func retainPickerSelection[T any](previous, refreshed []T, index int, same func(T, T) bool) ([]T, int) {
@@ -167,7 +229,7 @@ func (a *App) refreshTapePickerRootsLocked(status string) {
 }
 
 func (a *App) corePickerPurposeLocked() string {
-	if strings.HasPrefix(a.coreLibrary.PickID, "rom:") {
+	if strings.HasPrefix(a.coreLibrary.PickID, "rom:") || a.coreLibrary.HardwareMode == biosFileMode {
 		return "bios"
 	}
 	return "media"
@@ -231,7 +293,7 @@ func listDriveDir(ctx context.Context, manager *storage.Manager, client *Client,
 func tapePickerDriveRows(p *hostclient.SessionCorePackage, unit uint8, rows []FirmwarePickerRow) []TapePickerRow {
 	tapes := make([]TapePickerRow, 0, len(rows))
 	for _, row := range rows {
-		if row.Kind == tapePickerKindFile && !admitSessionUnitMedia(p, unit, row.Name, row.Size) {
+		if row.Kind == tapePickerKindFile && !listsSessionUnitFile(p, unit, row.Name, row.Size) {
 			continue
 		}
 		tapes = append(tapes, TapePickerRow{Name: row.Name, Path: row.Path, Kind: row.Kind, Size: row.Size, Selectable: row.Kind == tapePickerKindFile})
@@ -409,7 +471,7 @@ func openCdPickerFile(ctx context.Context, manager *storage.Manager, client *Cli
 func (a *App) pickerDisplayPathLocked(path string) string {
 	host, id, rel, ok := splitDrivePath(path)
 	if !ok {
-		return path
+		return a.gamesMountPathLocked(path)
 	}
 	owner := "This device"
 	drives := a.localDrives

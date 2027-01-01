@@ -145,14 +145,15 @@ def stage_sources(project: Path, output: Path) -> str:
     dst = project / "fes_486sx"
     dst.mkdir(parents=True, exist_ok=True)
     (dst / "pc386_system.v").write_bytes(net_txt.encode())
-    guard_derived, _ = derive.retarget_window_guard(
+    window = load(BOARD / "machine/window_guard.py", "explore_window_guard")
+    guard_derived, _ = window.retarget_window_guard(
         (misteross_root / "cores/fes-common/rtl/fes_hps_ddr_guard.v").read_bytes()
     )
     (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
     for src_path in (
-        BOARD / "pc386/fes_de25_hps_window.v",
-        BOARD / "pc386/fes_de25_window_arbiter.v",
-        BOARD / "pc386/fes_de25_window_unpack.v",
+        BOARD / "shared-rtl/fes_de25_hps_window.v",
+        BOARD / "shared-rtl/fes_de25_window_arbiter.v",
+        BOARD / "shared-rtl/fes_de25_window_unpack.v",
         BOARD / "shared-rtl/generated/fes_de25_hps_window.vh",
         misteross_root / "cores/fes-common/generated/fes_application.vh",
         SHELL_RTL / "persona_486sx_wrapper.v",

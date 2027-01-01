@@ -25,6 +25,9 @@ func nativeKeyboardBitmapArchitectureSupported(arch string) bool {
 const (
 	// KEY_MAX is 0x2ff; include every key bit, not only supported usages.
 	nativeKeyBitmapBytes = 96
+	// Linux key codes below this one are keyboard keys; media keys and
+	// buttons follow.
+	nativeKeyboardCodes = 256
 	// poll reads at most eight batches of 32 events at a time.
 	maxNativeSnapshotEvents = 8 * 32
 )
@@ -71,9 +74,11 @@ func nativeKeyboardBitmapIOCTL(fd int, request uintptr, bitmap []byte) (int, err
 // read EV_KEY records must also be discarded, since they precede the ioctl.
 // The snapshot contains raw Linux codes to reconcile and suppress, not
 // presses to deliver. This helper does not perform that reconciliation.
-// This flush includes button events on hybrid devices. A complete capability
-// bitmap for this same fd must show only non-reserved EV_KEY codes below 256.
-// Reserved or non-keyboard capabilities fail before ioctl, without flushing anything.
+// Many keyboards report media keys (codes 256 and up) on the same fd as the
+// letters. Neither the launcher nor a machine takes those, so they are left out
+// of the held set and their queued records are flushed with the rest. A complete
+// capability bitmap for this same fd must show at least one key below 256 and
+// no reserved code; otherwise this fails before ioctl, without flushing anything.
 // The caller must separately verify exclusive ownership of the fd and tie the
 // capability proof to this exact device incarnation.
 //
@@ -91,10 +96,10 @@ func snapshotNativeKeyboard(pending, capabilities []byte, ioctl func() ([]byte, 
 		if capabilities[code/8]&(1<<uint(code%8)) == 0 {
 			continue
 		}
-		if code == 0 || code >= 256 {
-			return nil, nil, errors.New("native input has unknown or non-keyboard capability")
+		if code == 0 {
+			return nil, nil, errors.New("native input has a reserved key capability")
 		}
-		hasKey = true
+		hasKey = hasKey || code < nativeKeyboardCodes
 	}
 	if !hasKey {
 		return nil, nil, errors.New("native keyboard capability proof is empty")
@@ -120,7 +125,7 @@ func snapshotNativeKeyboard(pending, capabilities []byte, ioctl func() ([]byte, 
 			return nil, nil, errors.New("native keyboard state exceeds capability proof")
 		}
 	}
-	for code := 0; code < len(bitmap)*8; code++ {
+	for code := 0; code < nativeKeyboardCodes; code++ {
 		if bitmap[code/8]&(1<<uint(code%8)) == 0 {
 			continue
 		}

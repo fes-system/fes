@@ -11,12 +11,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
-	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -296,10 +296,18 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 		ActivationReceiptSHA256: r.ROMReceiptSHA256,
 		ProgrammedSHA256:        r.CoreSHA256,
 	}
+	hasCoherentArena := false
+	for _, iface := range d.Interfaces {
+		if iface.ID == runtimeadmission.DE25CoherentArenaInterfaceID && iface.Required && iface.Major == 1 && iface.Minor == 0 {
+			hasCoherentArena = true
+			break
+		}
+	}
 	p := &selectedProgram{
 		role:             programRoleStandard,
 		standardCore:     true,
 		standardScanout:  l.de25StandardScanout,
+		coherentArena:    hasCoherentArena,
 		hasHPSWindow:     hasWindow,
 		hasAtaPaged:      hasAta,
 		hasFirmware:      hasFirmware,
@@ -492,11 +500,10 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 				break
 			}
 		}
-		neoGeo := d.Core.ID == protocol.MisterNeoGeoCore
-		if !declaresBlob || (!neoGeo && int64(len(tape)) > protocol.MaxMediaStreamBytes) {
-			return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within cartridge limits")
+		if !declaresBlob || int64(len(tape)) > protocol.MaxMediaStreamBytes {
+			return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within 32 MiB")
 		}
-		cartridge, err := mistershell.ParseCartridge(tape, neoGeo)
+		cartridge, err := mistershell.ParseCartridge(tape)
 		if err != nil {
 			return nil, err
 		}
@@ -515,12 +522,20 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		ProgrammingProfile: d.Target.ProgrammingProfile,
 		ProgrammedSHA256:   r.CoreSHA256,
 	}
+	hasCoherentArena := false
+	for _, iface := range d.Interfaces {
+		if iface.ID == runtimeadmission.DE25CoherentArenaInterfaceID && iface.Required && iface.Major == 1 && iface.Minor == 0 {
+			hasCoherentArena = true
+			break
+		}
+	}
 	p := &selectedProgram{
 		role:             programRoleStandard,
 		standardCore:     true,
 		standardScanout:  l.de25StandardScanout,
 		misterShell:      !dreamcast && !isCoreV2,
 		coreV2:           isCoreV2,
+		coherentArena:    hasCoherentArena,
 		dreamcast:        dreamcast,
 		hasHPSWindow:     hasWindow,
 		loader:           l,

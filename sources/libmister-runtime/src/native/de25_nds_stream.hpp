@@ -36,6 +36,8 @@ public:
           boot(size, [&file](size_t offset, uint8_t* out, size_t n) {
               fetch(file, offset, out, n);
           }), flash(std::move(firmware)) {
+        check(boot.initial_public_save.empty() || boot.initial_public_save.size() == capacity,
+              "title public save capacity mismatch");
         if (!bios7.empty() || !bios9.empty()) {
             boot.bios(true, bios7);
             boot.bios(false, bios9);
@@ -58,6 +60,7 @@ public:
         check(card.file_size() == size, "card length changed");
         check(!saved || saved->size() == capacity, "backup size mismatch");
         Bytes erased, block(block_size);
+        if (!saved && !boot.initial_public_save.empty()) saved = &boot.initial_public_save;
         if (!saved) erased.assign(capacity, 0xff);
         const Bytes& save = saved ? *saved : erased;
         auto budget = [&] {
@@ -120,6 +123,10 @@ public:
                 std::fill(block.begin()+n, block.begin()+aligned, 0xff);
                 transfer(FesDe25NdsLoaderCardBase+offset, block, 0, aligned);
             }
+            // Loading the cartridge header clears DSi memory. Stage the
+            // extended programs and handoff records after that clear drains.
+            for (const auto& region : boot.extended)
+                transfer(FesDe25NdsLoaderRamBase+region.offset, region.bytes, 0, region.bytes.size());
             budget();
             check(read(FesDe25NdsLoaderProgressOffset) == size &&
                   read(FesDe25NdsLoaderStatusOffset) == (staging | FesDe25NdsLoaderStatusLoaded),

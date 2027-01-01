@@ -8,9 +8,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 )
 
@@ -278,6 +279,36 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 	if err := run(func() error { return c.Run(ctx) }); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
+	if p.model3Loader != nil {
+		saved := p.model3Saved
+		p.model3Saved = nil
+		if err := p.model3Loader.StartGuest(ctx, saved); err != nil {
+			p.model3Loader = nil
+			p.model3GameID = ""
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
+	if p.ndsLoader != nil {
+		if err := p.ndsLoader.StartGuest(ctx); err != nil {
+			p.ndsLoader = nil
+			p.ndsGameID = ""
+			p.ndsCardSHA256 = ""
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+		canAutoHDMI := p.cpuHdmiBackendOpen != nil ||
+			(p.loader != nil && p.loader.boot != nil && p.loader.boot.readerMemoryRegion != nil &&
+				p.computer != nil && p.computer.port != nil && p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0)
+		if canAutoHDMI {
+			cfg := cpuhdmi.DefaultConfig()
+			cfg.NDSLayout = cpuhdmi.NDSLayoutStacked
+			p.cpuHdmi.mu.Lock()
+			hdmiErr := p.startCpuHdmiLocked(ctx, view, false, cfg)
+			p.cpuHdmi.mu.Unlock()
+			if hdmiErr != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, hdmiErr)
+			}
+		}
+	}
 	if standard {
 		o.Polls = 1
 		o.ElapsedNS = int64(last.Sub(start))
@@ -331,6 +362,12 @@ func (p *programService) startMisterShellExecution(
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
 	}
+	if err := p.openCoherentArenaWhileHeld(ctx, program, o.Generation); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
+	p.misterLastAnalog = [4][4]int8{}
+	p.misterKeyboard.Reset()
+	p.misterKeyboardPending.Store(false)
 	m.SetMediaProgress(p.kickWatchdog)
 	if err := m.SetButtons(ctx, 0); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
@@ -405,6 +442,9 @@ func (p *programService) startCoreV2Execution(
 		if err := win.ZeroGuestMemory(0, span); err != nil {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
+	}
+	if err := p.openCoherentArenaWhileHeld(ctx, program, o.Generation); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
 	if program != nil && v2.Capabilities()&cg.FesCoreCapabilityPersistState != 0 && !p.skipPersistence && p.store != nil {
 		if layout, ok := v2.PersistLayout(); ok {

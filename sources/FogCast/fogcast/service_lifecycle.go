@@ -70,7 +70,7 @@ func Open(ctx context.Context, paths Paths, httpClient *http.Client) (*Service, 
 		return fail("prepare FogCast staging", err)
 	}
 	scanner := &catalog.Scanner{Store: store, Platforms: catalog.DefaultPlatforms()}
-	preparer := &romsource.Preparer{StagingRoot: paths.Staging, MaxBytes: protocol.MaxContentBytes}
+	preparer := &romsource.Preparer{StagingRoot: paths.Staging, MaxBytes: protocol.MaxStreamContentBytes}
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
@@ -209,6 +209,12 @@ func Open(ctx context.Context, paths Paths, httpClient *http.Client) (*Service, 
 		}
 		return fail("retire superseded mapped libraries", err)
 	}
+	if err := service.openGamesPlaces(); err != nil {
+		if view, ok := service.corePackages.(*kitpackages.View); ok {
+			view.Close()
+		}
+		return fail("open games places", err)
+	}
 	service.startTargetMonitor()
 	return service, nil
 }
@@ -266,6 +272,9 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		service.pairedTargetClients[service.selectedTarget] = client
 	}
 	service.pairedTargetConfigs = append([]TargetConfig(nil), service.targets...)
+	if scanner, ok := scanner.(*catalog.Scanner); ok {
+		scanner.Configured = service.libraryRootsSnapshot
+	}
 	service.catalogAdmission <- struct{}{}
 	service.scanAdmission <- struct{}{}
 	scanner.SetAdmissionGate(service.acquireCatalogAdmission)
@@ -291,14 +300,29 @@ func (s *Service) SetDebug(debug func(string)) {
 func (s *Service) StopReading() {
 	s.scanMu.Lock()
 	s.closing = true
+	if s.scanRetryTimer != nil {
+		s.scanRetryTimer.Stop()
+	}
 	cancelScan := s.scanCancel
 	s.scanCancel = nil
 	s.scanMu.Unlock()
 	if cancelScan != nil {
 		cancelScan()
 	}
+	if s.gamesPlaces != nil {
+		s.gamesPlaces.halt()
+	}
+	if s.favoriteCopies != nil {
+		s.favoriteCopies.stop()
+	}
 	if s.networkShares != nil {
 		_ = s.networkShares.Close()
+	}
+	if s.gamesPlaces != nil {
+		s.gamesPlaces.wait()
+	}
+	if s.favoriteCopies != nil {
+		<-s.favoriteCopies.done // it uses the catalog, which closes next
 	}
 }
 

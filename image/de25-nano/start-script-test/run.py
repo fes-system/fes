@@ -146,7 +146,7 @@ def judge(log, expected):
     found = {
         "questions": (log.count("\nSIM question\n"), questions),
         "splash loads": (log.count(f"\nSIM fpga load 0 0x82000000 {len(SPLASH):x}\n"), splashes),
-        "bootargs": (nodes["/chosen"]["bootargs"], b"console=ttyS0,115200 root=/dev/mmcblk0p2 rw rootwait\0"),
+        "bootargs": (nodes["/chosen"]["bootargs"], b"console=ttyS0,115200 root=/dev/mmcblk0p2 rw rootwait panic=30\0"),
         "manager": (nodes.get(MANAGER, {"status": None}).get("status", b"okay\0"),
                     {True: b"okay\0", False: b"disabled\0", None: None}[manager]),
     }

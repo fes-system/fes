@@ -221,6 +221,11 @@ func TestCatalogRoomOnboardsDetectedGameFolderAfterInstallReady(t *testing.T) {
 		t.Fatalf("expected detected folder prompt in frame, got:\n%s", txt)
 	}
 
+	// The launcher hands Back to the room only while the window holds it.
+	if !inst.Modal() {
+		t.Fatal("Back would leave Get More with the window open")
+	}
+
 	// Cycle right to second detected folder, then press select to add and scan it.
 	if !inst.Input("right") {
 		t.Fatal("expected onboarding banner to consume right input")
@@ -242,6 +247,72 @@ func TestCatalogRoomOnboardsDetectedGameFolderAfterInstallReady(t *testing.T) {
 		t.Fatalf("addedFolders[0] = %q, want gb:/media/usb0/gb", gotAdded)
 	}
 	stepUntil(t, inst, func(f Frame) bool { return !strings.Contains(frameText(f), "Games found for") })
+	if inst.Modal() {
+		t.Fatal("the window is closed and still holds Back")
+	}
+}
+
+// B Dismiss closes the window, and the next Back leaves the page.
+func TestCatalogRoomBackClosesTheGamesFoundWindow(t *testing.T) {
+	svc := &fakeOnboardingCatalogSvc{
+		fakeCatalogSvc: &fakeCatalogSvc{snap: CatalogSnapshot{
+			CanOnboardFolders: true,
+			Cores:             []CatalogCoreItem{{SourceID: "official", CoreID: "mister.gameboy", System: "gb", Label: "Game Boy", CoreClass: "handheld", Version: "1.0", Status: "ready"}},
+			Jobs:              []CatalogJobItem{{ID: "job-gb", Kind: "core", TargetID: "mister.gameboy", Label: "Game Boy", Phase: "installing"}},
+		}},
+		foldersByCore: map[string][]CatalogFolderMatch{
+			"mister.gameboy": {{Path: "/media/usb0/GB", Label: "usb0/GB", System: "gb", GameCount: 18}},
+		},
+	}
+	inst := newRoom(t, examplePack(t, "example.catalog"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Game Boy") })
+	if inst.Modal() {
+		t.Fatal("the list holds Back")
+	}
+	svc.mu.Lock()
+	svc.snap.Jobs[0].Phase = "ready"
+	svc.mu.Unlock()
+	inst.Step(time.Now().Add(400 * time.Millisecond))
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "B Dismiss") })
+	if !inst.Modal() || !inst.Input("back") || inst.Modal() {
+		t.Fatal("Back did not close the window in place")
+	}
+	if f := inst.Step(time.Now()); strings.Contains(frameText(f), "Games found for") || !strings.Contains(frameText(f), "Game Boy") {
+		t.Fatalf("after Back:\n%s", frameText(f))
+	}
+}
+
+// Games found before the core was installed are in the library: the room
+// says so, and asks nothing.
+func TestCatalogRoomSaysThatGamesAreThereAlready(t *testing.T) {
+	svc := &fakeOnboardingCatalogSvc{
+		fakeCatalogSvc: &fakeCatalogSvc{snap: CatalogSnapshot{
+			CanOnboardFolders: true,
+			Cores:             []CatalogCoreItem{{SourceID: "official", CoreID: "mister.gameboy", System: "gb", Label: "Game Boy", CoreClass: "handheld", Version: "1.0", Status: "ready"}},
+			Jobs:              []CatalogJobItem{{ID: "job-gb", Kind: "core", TargetID: "mister.gameboy", Label: "Game Boy", Phase: "installing"}},
+		}},
+		foldersByCore: map[string][]CatalogFolderMatch{
+			"mister.gameboy": {{Path: "/media/usb0/GB", Label: "USB drive › GB", System: "gb", GameCount: 18, AlreadyAdded: true}},
+		},
+	}
+	inst := newRoom(t, examplePack(t, "example.catalog"), Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Game Boy") })
+	svc.mu.Lock()
+	svc.snap.Jobs[0].Phase = "ready"
+	svc.mu.Unlock()
+	inst.Step(time.Now().Add(400 * time.Millisecond))
+	f := stepUntil(t, inst, func(f Frame) bool {
+		return strings.Contains(frameText(f), "Game Boy installed. Your games for it are in the library: USB drive › GB (18 files)")
+	})
+	if strings.Contains(frameText(f), "Games found for") {
+		t.Fatal("asked about a folder that is in the library")
+	}
 }
 
 func TestCatalogRoomQueuesMultipleReadyCoresForOnboarding(t *testing.T) {

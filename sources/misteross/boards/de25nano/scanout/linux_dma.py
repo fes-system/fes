@@ -139,7 +139,7 @@ def retarget_adapter(data, definition, *, window=False):
     return text.encode(), profile
 
 
-def configure(project, definition, hps, *, managed_fabric=False, window=False):
+def configure(project, definition, hps, *, managed_fabric=False, window=False, coherent_arena=False):
     path = project / ADAPTER
     data, profile = retarget_adapter(path.read_bytes(), definition, window=window)
     path.write_bytes(data)
@@ -148,6 +148,8 @@ def configure(project, definition, hps, *, managed_fabric=False, window=False):
         # writes. Its write credits stay the adapter's one.
         profile.update(scope='scanout and window generated F2SDRAM path', master_ownership='scanout+window',
                        window_master=WINDOW_BRIDGE, data_bits=128)
+    if coherent_arena:
+        profile['coherent_arena'] = True
     child = hps.tcl_word(project / 'hps_subsys/hps_subsys.qsys')
     script = f'''# Explicit Linux SMMU profile. This changes port exposure, not boot data.
 load_system {child}
@@ -161,7 +163,30 @@ save_component
         # Quartus 26.3 parameters_data.tcl: f2s_data_width=0 means Unused.
         # An enabled F2H hard bridge must have its complete response interface
         # connected; tying only request valids low is not a legal disable.
-        script += '''load_component agilex_hps
+        # When coherent_arena=True (ADR 0020 Phase 4), keep f2s_data_width=256
+        # and enable f2s_SMMU=true + f2s_address_width=32 so fes_coherent_arena
+        # connects directly to subsys_hps.fpga2hps over ACE5-Lite.
+        if coherent_arena:
+            script += '''load_component agilex_hps
+if {[get_component_parameter_value f2s_data_width] != 256} {error "vendor F2H data width changed"}
+set_component_parameter_value f2s_SMMU true
+if {[get_component_parameter_value f2s_SMMU] != 1} {error "F2H SMMU port exposure was not enabled"}
+set_component_parameter_value f2s_address_width 32
+if {[get_component_parameter_value f2s_address_width] != 32} {error "F2H address width was not set to 32"}
+# Disable unused H2F bridge.
+if {[get_component_parameter_value H2F_Width] != 128} {error "vendor H2F data width changed"}
+set_component_parameter_value H2F_Width 0
+if {[get_component_parameter_value H2F_Width] != 0} {error "unused H2F interface was not disabled"}
+save_component
+foreach {name target} {hps2fpga agilex_hps.hps2fpga hps2fpga_clk agilex_hps.hps2fpga_axi_clock hps2fpga_rst agilex_hps.hps2fpga_axi_reset} {
+    if {[string compare [get_interface_property $name EXPORT_OF] $target] != 0} {error "vendor bridge export changed: $name"}
+    remove_interface $name
+}
+'''
+            changes[HPS_IP]['f2s_SMMU'] = {'before': 'false', 'after': 'true'}
+            changes[HPS_IP]['H2F_Width'] = {'before': '128', 'after': '0'}
+        else:
+            script += '''load_component agilex_hps
 if {[get_component_parameter_value f2s_data_width] != 256} {error "vendor F2H data width changed"}
 set_component_parameter_value f2s_data_width 0
 if {[get_component_parameter_value f2s_data_width] != 0} {error "unused F2H interface was not disabled"}
@@ -179,8 +204,8 @@ foreach {name target} {fpga2hps agilex_hps.fpga2hps fpga2hps_clk agilex_hps.fpga
     remove_interface $name
 }
 '''
-        changes[HPS_IP]['f2s_data_width'] = {'before': '256', 'after': '0'}
-        changes[HPS_IP]['H2F_Width'] = {'before': '128', 'after': '0'}
+            changes[HPS_IP]['f2s_data_width'] = {'before': '256', 'after': '0'}
+            changes[HPS_IP]['H2F_Width'] = {'before': '128', 'after': '0'}
     if window:
         # The 256-bit hard bridge requires 32-byte command addresses. The
         # window's 128-bit master can issue at any 16-byte boundary, including
@@ -239,9 +264,25 @@ def isolate_script(script, top_save):
     return script.replace(top_save, removal + top_save)
 
 
-def isolate_managed_fabric_script(script, top_save):
+def isolate_managed_fabric_script(script, top_save, *, coherent_arena=False):
     if script.count(top_save) != 1 or script.count('remove_instance ext_hps_f2sdram_master\n') != 1:
         raise ValueError('managed fabric requires the isolated memory profile')
+    keep_f2h = ('# Keep clk_100.out_clk/subsys_hps.fpga2hps_clk and rst_in.out_reset/subsys_hps.fpga2hps_rst for fes_coherent_arena.\n'
+                'foreach connection [get_connections] {\n'
+                '    if {[string match "*ace5lite_cache_coherency_translator_0*" $connection] || [string match "*subsys_hps.hps2fpga*" $connection] ||\n'
+                '            [string match "*/ocm.*" $connection]} {\n'
+                '        remove_connection $connection\n'
+                '    }\n'
+                '}\n')
+    drop_f2h = ('foreach connection [get_connections] {\n'
+                '    if {[string match "*subsys_hps.fpga2hps*" $connection] || [string match "*subsys_hps.hps2fpga*" $connection] ||\n'
+                '            [string match "*/ocm.*" $connection]} {\n'
+                '        if {[lsearch -exact {clk_100.out_clk/subsys_hps.fpga2hps_clk rst_in.out_reset/subsys_hps.fpga2hps_rst\n'
+                '                             clk_100.out_clk/subsys_hps.hps2fpga_clk rst_in.out_reset/subsys_hps.hps2fpga_rst\n'
+                '                             subsys_hps.hps2fpga/ocm.axi_s1 clk_100.out_clk/ocm.clk1 rst_in.out_reset/ocm.reset1} $connection] < 0} {error "vendor bridge/memory connection changed: $connection"}\n'
+                '        remove_connection $connection\n'
+                '    }\n'
+                '}\n')
     removal = '''# The managed shell has no vendor maintenance initiators, F2H translator
 # or on-chip memory. Removing the debug subsystem first leaves the memory
 # with exactly its HPS route, clock and reset, which are checked before it goes.
@@ -249,16 +290,7 @@ foreach instance {subsys_debug ace5lite_cache_coherency_translator_0} {
     if {[lsearch -exact [get_instances] $instance] < 0} {error "managed fabric removal target changed: $instance"}
     remove_instance $instance
 }
-foreach connection [get_connections] {
-    if {[string match "*subsys_hps.fpga2hps*" $connection] || [string match "*subsys_hps.hps2fpga*" $connection] ||
-            [string match "*/ocm.*" $connection]} {
-        if {[lsearch -exact {clk_100.out_clk/subsys_hps.fpga2hps_clk rst_in.out_reset/subsys_hps.fpga2hps_rst
-                             clk_100.out_clk/subsys_hps.hps2fpga_clk rst_in.out_reset/subsys_hps.hps2fpga_rst
-                             subsys_hps.hps2fpga/ocm.axi_s1 clk_100.out_clk/ocm.clk1 rst_in.out_reset/ocm.reset1} $connection] < 0} {error "vendor bridge/memory connection changed: $connection"}
-        remove_connection $connection
-    }
-}
-if {[lsearch -exact [get_instances] ocm] < 0} {error "managed fabric removal target changed: ocm"}
+''' + (keep_f2h if coherent_arena else drop_f2h) + '''if {[lsearch -exact [get_instances] ocm] < 0} {error "managed fabric removal target changed: ocm"}
 remove_instance ocm
 '''
     return script.replace(top_save, removal + top_save)
@@ -356,7 +388,7 @@ def verify_managed_debug_constraints(project, *, wet_audio_ref=False):
     return receipt
 
 
-def _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=True):
+def _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=True, coherent_arena=False):
     if minimal_scanout is not True:
         raise ValueError('non-minimal scanout has been retired; minimal_scanout must be True')
     import xml.etree.ElementTree as ET
@@ -373,6 +405,8 @@ def _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=True):
     routes = [c for c in tree.findall('connection') if c.get('kind') == 'avalon']
     masters = {c.get('start') for c in routes}
     expected_masters = set(MANAGED_MASTERS_MINIMAL) | (set(WINDOW_MASTERS) if window else set())
+    if coherent_arena:
+        expected_masters.add('subsys_periph_fes_coherent_arena.m_ace5lite')
     if gdrom:
         expected_masters.add('subsys_periph_fes_gdrom_cdc.m0')
     if masters != expected_masters:
@@ -380,13 +414,20 @@ def _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=True):
     ingress = [(c.get('start'), c.get('end')) for c in routes
                if (c.get('end') or '').startswith('subsys_hps_agilex_hps.')]
     expected_ingress = [('subsys_hps_f2sdram_adapter.axi4_man', 'subsys_hps_agilex_hps.f2sdram')]
-    if ingress != expected_ingress:
+    if coherent_arena:
+        expected_ingress.append(('subsys_periph_fes_coherent_arena.m_ace5lite', 'subsys_hps_agilex_hps.fpga2hps'))
+    if sorted(ingress) != sorted(expected_ingress):
         raise ValueError('managed fabric has an unexpected path into HPS')
     definition = (project / 'fes_mailbox/generated/fes_de25_scanout.vh').read_text()
     control = (
         ('subsys_hps_agilex_hps.lwhps2fpga', 'subsys_periph_pb_cpu_0.s0', 0),
         ('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_scanout_guard.avs', constant(definition, 'PERIPHERAL_OFFSET')),
         ('subsys_periph_fes_scanout_guard.avm', 'subsys_periph_fes_scanout.avs', 0))
+    if coherent_arena:
+        control += (
+            ('subsys_periph_pb_cpu_0.m0', 'subsys_periph_fes_coherent_arena.avs', 0x10800),
+            ('subsys_hps_agilex_hps.lwhps2fpga', 'subsys_periph_fes_appcore_mmio.avs', 0x20000),
+        )
     if window:
         window_definition = (project / 'fes_mailbox/generated/fes_de25_hps_window.vh').read_text()
         offsets = re.findall(r"^`define FES_DE25_HPS_WINDOW_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", window_definition, re.M)
@@ -407,19 +448,34 @@ def _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=True):
             raise ValueError('managed fabric control route differs: ' + end)
     native = [m for m in modules if m.get('path') == 'subsys_hps.agilex_hps']
     parameters = hps.module_parameters(project / HPS_IP)
-    if len(native) != 1 or any(parameters.get(name) != '0' for name in DISABLED_HPS_PARAMETERS):
-        raise ValueError('managed fabric native F2H/H2F interface is not disabled')
-    definition = ET.fromstring(native[0].findtext("parameter[@name='componentDefinition']/value"))
-    interfaces = [p.findtext('name') for p in definition.findall('boundary/interfaces/interface')]
-    if any(name in interfaces for name in ('fpga2hps', 'fpga2hps_clock', 'fpga2hps_reset',
-                                           'hps2fpga', 'hps2fpga_axi_clock', 'hps2fpga_axi_reset')):
-        raise ValueError('managed fabric generated native F2H/H2F interface remains exposed')
+    if coherent_arena:
+        if (len(native) != 1 or parameters.get('H2F_Width') != '0' or
+                parameters.get('f2s_data_width') != '256' or
+                parameters.get('f2s_SMMU') != 'true' or
+                parameters.get('f2s_address_width') != '32'):
+            raise ValueError('managed fabric coherent_arena HPS parameters differ')
+        definition = ET.fromstring(native[0].findtext("parameter[@name='componentDefinition']/value"))
+        interfaces = [p.findtext('name') for p in definition.findall('boundary/interfaces/interface')]
+        if 'fpga2hps' not in interfaces:
+            raise ValueError('managed fabric coherent_arena missing fpga2hps interface')
+        if any(name in interfaces for name in ('hps2fpga', 'hps2fpga_axi_clock', 'hps2fpga_axi_reset')):
+            raise ValueError('managed fabric generated native H2F interface remains exposed')
+        disabled_hps = {'H2F_Width': '0'}
+    else:
+        if len(native) != 1 or any(parameters.get(name) != '0' for name in DISABLED_HPS_PARAMETERS):
+            raise ValueError('managed fabric native F2H/H2F interface is not disabled')
+        definition = ET.fromstring(native[0].findtext("parameter[@name='componentDefinition']/value"))
+        interfaces = [p.findtext('name') for p in definition.findall('boundary/interfaces/interface')]
+        if any(name in interfaces for name in ('fpga2hps', 'fpga2hps_clock', 'fpga2hps_reset',
+                                               'hps2fpga', 'hps2fpga_axi_clock', 'hps2fpga_axi_reset')):
+            raise ValueError('managed fabric generated native F2H/H2F interface remains exposed')
+        disabled_hps = {name: '0' for name in DISABLED_HPS_PARAMETERS}
     memory = hps.verify_scanout_memory_handoff(project, WINDOW_BRIDGE if window else None, scanout_master='subsys_periph_fes_scanout.avm')
     return {'policy': MANAGED_FABRIC, 'initiator_endpoints': sorted(masters),
             'initiator_count': len(masters), 'fabric_to_hps': [list(route) for route in ingress],
             'control_routes': [list(route) for route in control],
             'removed_instances': list(removed), 'sopcinfo_sha256': hps.digest(sopc),
-            'disabled_hps_parameters': {name: '0' for name in DISABLED_HPS_PARAMETERS},
+            'disabled_hps_parameters': disabled_hps,
             'hps_ip_sha256': hps.digest(project / HPS_IP),
             'memory_handoff': memory, 'physical_lifetime': 'not-qualified', 'runtime_admission': 'not-qualified'}
 
@@ -439,23 +495,35 @@ def _managed_parent(data):
             if name.startswith(('fpga2hps_', 'hps2fpga_')) or name in ('fpga2hps', 'hps2fpga')}
 
 
-def verify_managed_fabric(project, hps, *, window=False, gdrom=False, minimal_scanout=True, wet_audio_ref=False):
+def verify_managed_fabric(project, hps, *, window=False, gdrom=False, minimal_scanout=True, wet_audio_ref=False,
+                          coherent_arena=False):
     """Check the complete graph and actual absence of the disabled interface.
 
     window: the build selected fes.fabric.de25-hps-window, whose master and
     bridge join the initiator inventory and the control routes.
     gdrom: the private Dreamcast diagnostic adds its isolated HPS-to-device
     bridge without adding an ingress into HPS. With both options, the existing
-    window route additionally carries the Dreamcast CPU HDMI capture master."""
+    window route additionally carries the Dreamcast CPU HDMI capture master.
+    coherent_arena: keeps fpga2hps for fes_de25_coherent_arena (ADR 0020 Phase 4)."""
     if window and gdrom and not (minimal_scanout and wet_audio_ref):
         raise ValueError('the Dreamcast capture window requires the minimal wet profile')
     if wet_audio_ref and not gdrom:
         raise ValueError('the wet audio reference requires managed Dreamcast fabric')
-    graph = _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=minimal_scanout)
+    graph = _managed_fabric_graph(project, hps, window, gdrom, minimal_scanout=minimal_scanout,
+                                  coherent_arena=coherent_arena)
     top = project / 'qsys_top/synth/qsys_top.v'
-    if _managed_parent(top.read_bytes()):
-        raise ValueError('managed fabric generated parent retains unused F2H/H2F ports')
-    return {**graph, 'unused_f2h_interface': 'disabled and absent',
+    parent_ports = _managed_parent(top.read_bytes())
+    if coherent_arena:
+        if any(name.startswith('hps2fpga') for name in parent_ports):
+            raise ValueError('managed fabric generated parent retains unused H2F ports')
+        if not any(name.startswith('fpga2hps') for name in parent_ports):
+            raise ValueError('managed fabric coherent_arena missing fpga2hps ports on parent')
+        f2h_state = 'coherent_arena active'
+    else:
+        if parent_ports:
+            raise ValueError('managed fabric generated parent retains unused F2H/H2F ports')
+        f2h_state = 'disabled and absent'
+    return {**graph, 'unused_f2h_interface': f2h_state,
             'unused_h2f_interface': 'disabled and absent', 'generated_parent_sha256': hps.digest(top),
             'retired_debug_constraints': verify_managed_debug_constraints(project, wet_audio_ref=wet_audio_ref)}
 
@@ -474,6 +542,9 @@ def verify(project, hps, profile):
     parameters = hps.module_parameters(project / HPS_IP)
     if parameters.get('f2sdram_SMMU') != 'true':
         raise ValueError('generated HPS SMMU ports not enabled')
+    if profile.get('coherent_arena') is True:
+        if parameters.get('f2s_SMMU') != 'true' or parameters.get('f2s_address_width') != '32':
+            raise ValueError('generated HPS coherent_arena F2H SMMU/address width differs')
     data_bits = 128 if window else 256
     if ((window and profile.get('data_bits') != data_bits)
             or parameters.get('f2sdram_data_width') != str(data_bits)

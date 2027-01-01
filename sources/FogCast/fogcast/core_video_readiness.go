@@ -64,7 +64,7 @@ func (v *videoReadiness) ready(ctx context.Context, inspection corepackage.Inspe
 	}
 	candidate, found := chooseVideoCandidate(v.rows[inspection.PackageID], v.profile)
 	if !found {
-		return !requiresVideoPart(inspection), nil
+		return true, nil
 	}
 	part, checked := v.validated[candidate.PartID]
 	if !checked {
@@ -85,11 +85,7 @@ func (v *videoReadiness) ready(ctx context.Context, inspection corepackage.Inspe
 	if !part.valid {
 		return false, nil
 	}
-	wantSlot := expansion.VideoSlot
-	if requiresVideoPart(inspection) {
-		wantSlot = expansion.NativeVideoSlot
-	}
 	m := part.manifest
-	return m.Slot == wantSlot && m.ShellPackageID == inspection.PackageID &&
+	return m.Slot == expansion.VideoSlot && m.ShellPackageID == inspection.PackageID &&
 		m.ShellBuildID == inspection.Descriptor.Build.ID && m.ShellSHA256 == inspection.Descriptor.Payload.SHA256, nil
 }

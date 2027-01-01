@@ -29,6 +29,7 @@ module fes_holly_modifier_roster (
     output logic [22:0] lookup_start, lookup_end,
     output logic lookup_exclude
 );
+    // A sealed context is always present: whatever clears one clears both.
     logic [7:0] context_present, context_sealed, context_frozen;
     logic [5:0] build_scope_count;
     // Only a sealed generation can render. Publish its count without
@@ -37,18 +38,14 @@ module fes_holly_modifier_roster (
     // Transpose dependencies into the set of contexts using each VRAM
     // page. The writer selects its one page once for every context.
     logic [7:0] page_users [8];
-    logic build_active;
     logic [2:0] build_context;
     logic in_header, header_has_record, in_scope;
-    logic [2:0] header_mode;
+    logic [1:0] header_mode; // a supported header is at most 2
     logic [17:0] scope_start, last_record, last_parameter_word;
-    logic have_last_record, have_parameter_write;
+    logic follows_record, have_parameter_write;
     logic [3:0] consecutive_parameter_words;
     wire unused_header_low = &{1'b0, modifier_header_isp[26:0]};
     logic [17:0] first_parameter_word;
-    wire new_parameter_word = bin_write_address[1:0] == 0 &&
-                              (!have_parameter_write ||
-                               bin_write_address[19:2] > last_parameter_word);
     wire [2:0] write_page = bin_write_address[22:20];
     wire [7:0] writer_users = page_users[write_page];
     wire [7:0] producer_bit = 8'b1 << producer_context;
@@ -56,21 +53,24 @@ module fes_holly_modifier_roster (
     wire [7:0] render_bit = 8'b1 << render_context;
     wire restart = producer_fresh || producer_continue;
     wire accept_render = render_start && !producer_reset;
-    wire render_claim = accept_render && context_present[render_context] && context_sealed[render_context];
-    wire own_write = bin_write_context == build_context && build_active && !context_frozen[build_context] &&
+    wire render_claim = accept_render && context_sealed[render_context];
+    wire own_write = bin_write_context == build_context && !context_frozen[build_context] &&
                      !(accept_render && render_context == build_context);
     // A producer can place the descending OPB above its ascending ISP
     // stream in one page. Require strictly disjoint 1 KiB blocks on
     // every write in either order. Other contexts still lose the page.
     logic [10:0] opb_floor;
-    wire [10:0] write_block = {1'b0,bin_write_address[19:10]};
-    wire opb_above_isp = bin_write_address[1:0] == 0 &&
-                         (!have_parameter_write || write_block[9:0] > last_parameter_word[17:8]);
-    wire bad_owned_write = !writer_users[build_context] ||
-        (write_page == build_context ?
-         (producer_context != build_context || restart ||
-          (bin_write_parameter ? (!new_parameter_word || write_block >= opb_floor) : !opb_above_isp)) :
-         bin_write_parameter);
+    // One comparator serves both. An OPB word compares its block only,
+    // which clearing the low bits does.
+    wire [17:0] checked_word = {bin_write_address[19:10],bin_write_address[9:2] & {8{bin_write_parameter}}};
+    wire past_parameters = checked_word > last_parameter_word;
+    wire below_opb = {1'b0,checked_word[17:8]} < opb_floor;
+    wire ascending = bin_write_address[1:0] == 0 && (!have_parameter_write || past_parameters);
+    wire bad_build_write = !writer_users[build_context] ||
+        (write_page == build_context ? !ascending || (bin_write_parameter && !below_opb) :
+                                       bin_write_parameter);
+    wire bad_owned_write = bad_build_write ||
+        (write_page == build_context && (producer_context != build_context || restart));
     wire [7:0] foreign_mask = own_write ? ~build_bit : '1;
     wire [7:0] own_mask = own_write && bad_owned_write ? build_bit : '0;
     wire [7:0] bin_kill = bin_write_valid ? ((writer_users & foreign_mask) | own_mask) : '0;
@@ -92,40 +92,54 @@ module fes_holly_modifier_roster (
     // second page. Claim, reset and restart take precedence.
     wire trim_tail = tail_seen && render_live && !producer_reset &&
                      !accept_render && !restart && !render_stop;
+    // Only a starting producer, a claiming render or a trimmed owner
+    // changes its context's column. A producer start replaces the column,
+    // even over a render claim of the same context. A trim excludes both.
+    wire [7:0] load_users = restart ? producer_bit : '0;
+    wire trimming = tail_seen && render_live && !render_stop && !accept_render;
+    wire [7:0] join_users = accept_render ? render_bit : trimming ? owner_bit : '0;
     for (genvar p=0; p<8; p++) begin : page_owners
-        // A producer start is last in the old dependency update order.
-        // It overrides only that context's bit, not another simultaneous
-        // render claim or a different context's physical page dependency.
-        wire [7:0] add_mask = render_claim && render_dep_pages[p] ? render_bit : '0;
-        wire [7:0] clear_mask = restart && !producer_dep_pages[p] ? producer_bit :
-                                 trim_tail && provisional[p] ? owner_bit : '0;
-        wire [7:0] set_mask = restart && producer_dep_pages[p] ? producer_bit : '0;
-        always_ff @(posedge clk) if (!reset && !producer_reset)
-            page_users[p] <= ((page_users[p] | add_mask) & ~clear_mask) | set_mask;
+        wire add_user = render_claim && render_dep_pages[p];
+        wire drop_user = !accept_render && provisional[p];
+        for (genvar c=0; c<8; c++) begin : page_context
+            always_ff @(posedge clk) if (!reset && !producer_reset && (load_users[c] || join_users[c]))
+                page_users[p][c] <= load_users[c] ? producer_dep_pages[p] :
+                    (page_users[p][c] || add_user) && !(drop_user && !restart);
+        end
     end
-    wire build_ready = build_active && producer_context == build_context &&
-                       context_present[build_context] && !poisoned[build_context] &&
-                       !context_frozen[build_context] &&
+    // With these permissions the build context's own poison reduces to
+    // the terms below, so it does not wait for the eight-way vector.
+    wire build_hit = external_kill[build_context] || (bin_write_valid &&
+        (bin_write_context == build_context ? bad_build_write : writer_users[build_context]));
+    wire build_ready = producer_context == build_context &&
+                       context_present[build_context] && !context_frozen[build_context] &&
                        !(accept_render && render_context == build_context) &&
-                       !producer_fresh && !producer_continue && !producer_reset && !reset;
+                       !build_hit && !producer_fault && !restart && !producer_reset && !reset;
     wire header_supported = modifier_header_isp[31:29] <= 3'd2 &&
                             modifier_header_isp[28:27] == 0 && modifier_header_clip == 0;
     wire [17:0] record_word = modifier_record_address[19:2];
+    // Accepted parameter writes only ascend, and the count restarts at each
+    // record. Ten in a row therefore end at or after word nine and lie
+    // beyond the previous record. Only adjacency inside a scope is left.
+    wire [3:0] record_tail = record_word[3:0] + 4'd9;
+    wire record_ends_run = last_parameter_word[3:0] == record_tail &&
+        (last_parameter_word[17:4] ^ record_word[17:4]) ==
+        {record_word[16:4] & ~last_parameter_word[16:4],record_word[3:0] >= 4'd7};
     wire record_owned = modifier_record_address[22:20] == build_context &&
                         modifier_record_address[1:0] == 0 &&
-                        // Leave nine further words for the committed record.
-                        record_word <= 18'h3fff6 &&
-                        (have_parameter_write && consecutive_parameter_words == 4'd10 &&
-                         last_parameter_word == record_word + 18'd9) &&
-                        (!have_last_record ||
-                         (in_scope ? ({1'b0,last_record} + 19'd10) == {1'b0,record_word} :
-                                     ({1'b0,last_record} + 19'd10) <= {1'b0,record_word}));
+                        consecutive_parameter_words == 4'd10 && record_ends_run &&
+                        (!in_scope || follows_record);
+    // In a correct sum a carry leaves a bit where the addend has a one and
+    // the sum a zero, so these two equalities need no adder.
+    wire [17:0] write_word = bin_write_address[19:2];
+    wire next_word = have_parameter_write &&
+        (write_word ^ last_parameter_word) == {last_parameter_word[16:0] & ~write_word[16:0],1'b1};
     wire boundary = modifier_header_valid || modifier_list_end;
     // A terminal header can own multiple complete triangles. Finalize
     // only upon the next accepted header/EOL. Empty terminal headers do
     // nothing, matching the native group loop's zero-count case.
     wire closes_scope = boundary && in_header && header_has_record &&
-                        (header_mode == 1 || header_mode == 2);
+                        header_mode != 0;
     wire broken_event = (modifier_header_valid && modifier_list_end) ||
                         (modifier_header_valid && !header_supported) ||
                         (modifier_record_valid && (boundary || !in_header || !record_owned)) ||
@@ -148,11 +162,14 @@ module fes_holly_modifier_roster (
         (external_word[19:2] < first_parameter_word || external_word[19:2] > last_parameter_word);
     wire spare_write = external_single_word && external_write_pages == build_bit &&
         external_word[22:20] == build_context && in_free_space &&
-        build_active && have_parameter_write && context_sealed[build_context] &&
+        have_parameter_write && context_sealed[build_context] &&
         !context_frozen[build_context] && !(render_live && render_owner == build_context) &&
         !restart && !has_event && !producer_fault && !accept_render && !bin_write_valid;
     wire start_extra_collision = |(render_dep_pages & external_write_pages) ||
                                  (bin_write_valid && render_dep_pages[write_page]);
+    wire [7:0] lost_contexts = (poisoned & ~(spare_write ? build_bit : '0)) |
+        (render_claim && start_extra_collision ? render_bit : '0) |
+        (build_ready && broken_event ? build_bit : '0);
     // A live render owns its original pages until retirement. The claim
     // adds render_dep_pages at the same edge as the snapshot. Reusing the
     // same producer retires it, and a producer reset preserves its pages.
@@ -172,7 +189,7 @@ module fes_holly_modifier_roster (
     wire owner_frozen = owner_present && context_frozen[render_owner];
     wire header_hits_owner = owner_frozen || build_context == render_owner;
     wire selected_lost = render_page_kill ||
-        (!render_detached && (!context_present[render_owner] || !context_sealed[render_owner])) ||
+        (!render_detached && !context_sealed[render_owner]) ||
         (!producer_reset && ((owner_present && producer_fault) ||
          (same_producer && (producer_fresh || producer_continue)) ||
          (owner_frozen && (modifier_list_end || modifier_record_valid)) ||
@@ -188,7 +205,7 @@ module fes_holly_modifier_roster (
     always_ff @(posedge clk) begin
         if (build_ready && closes_scope && !broken_event)
             scopes[{build_context,build_scope_count[4:0]}] <=
-                {scope_start,last_record,header_mode == 2};
+                {scope_start,last_record,header_mode[1]};
         if (build_ready && modifier_list_end && !broken_event)
             sealed_scope_count[build_context] <= next_scope_count;
         if (lookup_fire)
@@ -200,34 +217,26 @@ module fes_holly_modifier_roster (
             context_present<=0;
             context_sealed<=0;
             context_frozen<=0;
-            have_last_record<=0;
+            follows_record<=0;
             have_parameter_write<=0;
             consecutive_parameter_words<=0;
-            build_active<=0;
             build_context<=0;
             in_header<=0;
             header_has_record<=0;
             in_scope<=0;
         end else begin
-            for (int n=0; n<8; n++) if (poisoned[n] && !(spare_write && build_bit[n])) begin
-                context_present[n]<=0;
-                context_sealed[n]<=0;
-            end
-            if (render_claim) begin
-                context_frozen[render_context]<=1;
-                if (start_extra_collision) begin
-                    context_present[render_context]<=0;
-                    context_sealed[render_context]<=0;
-                end
-            end
+            context_present<=(context_present & ~lost_contexts);
+            context_sealed<=(context_sealed & ~lost_contexts &
+                             ~(build_ready && modifier_header_valid ? build_bit : '0)) |
+                            (build_ready && modifier_list_end && !broken_event ? build_bit : '0);
+            context_frozen<=context_frozen | (render_claim ? render_bit : '0);
             if (restart) begin
                 build_context<=producer_context;
-                build_active<=fresh_ok;
                 context_present[producer_context]<=fresh_ok;
                 context_sealed[producer_context]<=0;
                 context_frozen[producer_context]<=0;
                 build_scope_count<=0;
-                have_last_record<=0;
+                follows_record<=0;
                 have_parameter_write<=0;
                 consecutive_parameter_words<=0;
                 in_header<=0;
@@ -236,43 +245,38 @@ module fes_holly_modifier_roster (
                 opb_floor<=11'd1024;
             end else if (build_ready) begin
                 if (bin_write_valid && !bin_write_parameter && bin_write_context == build_context &&
-                    write_page == build_context && write_block < opb_floor)
-                    opb_floor<=write_block;
+                    write_page == build_context && below_opb)
+                    opb_floor<={1'b0,bin_write_address[19:10]};
                 if (bin_write_valid && bin_write_parameter && bin_write_context == build_context) begin
                     if (!have_parameter_write) first_parameter_word<=bin_write_address[19:2];
                     last_parameter_word<=bin_write_address[19:2];
                     have_parameter_write<=1;
-                    if (!have_parameter_write ||
-                        ({1'b0,last_parameter_word} + 19'd1) != {1'b0,bin_write_address[19:2]})
+                    // An eleventh word or a gap parts the next record from the last.
+                    if (!next_word || consecutive_parameter_words == 4'd10) follows_record<=0;
+                    if (!next_word)
                         consecutive_parameter_words<=1;
                     else if (consecutive_parameter_words != 4'd10)
                         consecutive_parameter_words<=consecutive_parameter_words+1'b1;
                 end
-                if (broken_event) begin
-                    build_active<=0;
-                    context_present[build_context]<=0;
-                    context_sealed[build_context]<=0;
-                end else begin
+                if (!broken_event) begin
                     if (closes_scope) begin
                         build_scope_count<=next_scope_count;
                         in_scope<=0;
                     end
                     if (modifier_header_valid) begin
-                        context_sealed[build_context]<=0;
                         in_header<=1;
                         header_has_record<=0;
-                        header_mode<=modifier_header_isp[31:29];
+                        header_mode<=modifier_header_isp[30:29];
                     end
                     if (modifier_record_valid) begin
                         if (!in_scope) scope_start<=record_word;
                         in_scope<=1;
                         last_record<=record_word;
-                        have_last_record<=1;
+                        follows_record<=!(bin_write_valid && bin_write_parameter && bin_write_context == build_context);
                         header_has_record<=1;
                         consecutive_parameter_words<=0;
                     end
                     if (modifier_list_end) begin
-                        context_sealed[build_context]<=1;
                         in_header<=0;
                         header_has_record<=0;
                         in_scope<=0; // only an empty open tail can reach this branch
@@ -298,7 +302,7 @@ module fes_holly_modifier_roster (
                 provisional[p] <= p!=0 && render_dep_pages[p] && render_dep_pages[(p+7)%8] &&
                                   !page_users[p][render_context];
             end
-            render_live<=context_present[render_context] && context_sealed[render_context] &&
+            render_live<=context_sealed[render_context] &&
                          !poisoned[render_context] && !start_extra_collision &&
                          !((producer_fresh || producer_continue) && producer_context == render_context) &&
                          !(boundary && build_context == render_context);

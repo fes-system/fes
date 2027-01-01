@@ -21,8 +21,9 @@ KITS = {"A": {"lock": KS / "kitA.lock", "status": KS / "kitA-STATUS.md"},
         # legacy J8G-only entry (kept for tests/lock probes); DE25 dispatch goes through de25_pool, see DE25_RUN
         "D25": {"lock": KS / "de25-TRWU8J8G-STATUS.lock", "status": KS / "de25-TRWU8J8G-STATUS.md"}}
 # 2026-12-10 (#133): DE25 kits are equivalent. label = the kit name shown to people and recorded as e["kit"]
-# (short board serial, e.g. J8G/CBL); kit_arg = the runner's own kit selector (J8G keeps its historical "D25"
+# (short board serial, e.g. J8G/CBL or a joined kit); kit_arg = the runner's own kit selector (J8G keeps its historical "D25"
 # runner id); runner = exact-head runner script for that board. "D25" stays the internal pool wire token.
+# Joined kits are not in DE25_RUN; de25_run() builds their entry from the live pool.
 DE25_RUN = {"TRWU8J8G": {"label": "J8G", "kit_arg": "D25", "runner": "hil-de25-core.sh"},
             "TRWU8CBL": {"label": "CBL", "kit_arg": "CBL", "runner": "hil-de25-cbl.sh"}}
 def de25_run(board):
@@ -56,14 +57,14 @@ def de25_last_runs():
     return last
 def de25_choice(mode, free, switch=None, *, needs_serial=False):
     """The free DE25 kit for a job. An HDMI job gets the capture kit. For any other job the kits without HDMI
-    capture are equal, those that joined by themselves too (unless the job needs a local USB-serial console):
+    capture are equal, those that joined by themselves too (when they have a verified USB-serial console for serial jobs):
     the one whose last run is oldest goes first, and the capture kit takes the job only when none of them can.
     A kit may be held by its person or have no Menu, so ask it."""
     if mode not in ("network", "none"):
         board = de25_choose(mode, free, switch, needs_serial=needs_serial)
         return board if board and not de25_keep_out(DE25_BOARDS[board]) else None
     boards = DE25_BOARDS.copy(); last = de25_last_runs()
-    order = [b for b in de25_eligible(mode, switch, boards=boards, joined_kits=not needs_serial, needs_serial=needs_serial)
+    order = [b for b in de25_eligible(mode, switch, boards=boards, joined_kits=True, needs_serial=needs_serial)
              if b in free and de25_run(b)]
     capture = {b for b in order if "hdmi_capture" in de25_capabilities(b, switch, boards=boards)}
     order.sort(key=lambda b: (b in capture, last.get(de25_run(b)["label"], "")))
@@ -193,12 +194,13 @@ def baseline_id(baseline):
 PC386 = re.compile(r"pc386|i386", re.I)
 PC386_PRODUCER = "cores/fes-pc386/tools/build_pc386_product.py"
 DOCS_ONLY = re.compile(r"(^docs/|\.md$)")
-EXEMPT_PATH = re.compile(r"(^docs/|\.md$|^tools?/|^scripts/|^\.github/|nextpnr|yosys|mistral)")
+MISTEROSS_TOOLING = re.compile(r"(^|/)misteross/scripts/")
+EXEMPT_PATH = re.compile(r"(?:^docs/|\.md$|^tools?/|^scripts/|^\.github/|nextpnr|yosys|mistral)|" + MISTEROSS_TOOLING.pattern)
 CORE_PATH = re.compile(r"((^|/)misteross(?:/|$)|(^|/)(cores?|rtl|fpga)/|\.(?:qsf|svh?|vhdl?|vh?)$)")
 ABI_TITLE = re.compile(r"(?:\b(?:bump|add|extend|introduce|new|support)\b.*\b(?:ABI|capabilit(?:y|ies))\b|\b(?:ABI|capabilit(?:y|ies))\b.*\b(?:bump|add|extend|introduce|new)\b)", re.I)
 def pc386_pr(title, files):
     """pc386/i386 by title or by any non-docs/non-test path. Docs/test-only PRs are not pc386 work."""
-    kit_facing = [f for f in files if not DOCS_ONLY.search(f) and not IGNORED.search(f)]
+    kit_facing = [f for f in files if not DOCS_ONLY.search(f) and not IGNORED.search(f) and not MISTEROSS_TOOLING.search(f)]
     if not kit_facing: return False
     return bool(PC386.search(title or "")) or any(PC386.search(f) for f in kit_facing)
 def classify(pr):
@@ -443,8 +445,7 @@ def release_hold(n):
         gate(f"#{n} HIL hold released (targeted hold fields only)")
         return True
 
-SEAL_PRODUCERS = (("coleco", "build_fes_coleco_oss.py"),
-                  ("pcxt", "build_fes_pcxt_quartus.py"), ("pc386", PC386_PRODUCER), ("i386", PC386_PRODUCER))
+SEAL_PRODUCERS = (("pcxt", "build_fes_pcxt_quartus.py"), ("pc386", PC386_PRODUCER), ("i386", PC386_PRODUCER))
 # A DE25 selection may seal several packages (one per registered recipe and model);
 # each producer is capped inside de25-seal-auto.sh and the whole seal by de25-seal-remote.sh.
 DE25_SEAL_CAP = 28800

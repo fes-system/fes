@@ -37,6 +37,25 @@ func normalizeMediaProfile(m MediaProfileSpec) corecatalog.MediaProfileV2 {
 	}
 }
 
+// A nightly can keep the previously qualified package for one board.
+// Check what each selected shell can do before offering the notebook or tape.
+func checkC64Media(d corepackage.Descriptor, media corecatalog.MediaProfileV2, p *corecatalog.PresentationV2) error {
+	if d.Core.ID != "fes.c64" {
+		return nil
+	}
+	if p != nil && p.Shelf && !corepackage.DeclaresWritableC64Disk(d) {
+		return fmt.Errorf("fes.c64 on %s needs fes.media.c64-disk-write for the disk shelf", d.Target.Platform)
+	}
+	tape := p != nil && strings.TrimSpace(p.Cassette) != ""
+	for _, ext := range media.Extensions {
+		tape = tape || strings.EqualFold(strings.TrimSpace(ext), ".tap")
+	}
+	if tape && !corepackage.DeclaresC64Tape(d) {
+		return fmt.Errorf("fes.c64 on %s needs fes.media.c64-tape for cassette playback", d.Target.Platform)
+	}
+	return nil
+}
+
 func extractRequiredInterfaces(ifaces []corepackage.Interface) []corecatalog.InterfaceContract {
 	out := make([]corecatalog.InterfaceContract, 0, len(ifaces))
 	for _, iface := range ifaces {

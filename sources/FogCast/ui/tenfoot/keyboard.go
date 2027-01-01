@@ -24,6 +24,8 @@ func CommandFromKey(name string) Command {
 		return CmdTab
 	case "shift-tab":
 		return CmdTabPrev
+	case "shift-f12":
+		return CmdNextDisk
 	case "s":
 		return CmdStop
 	case "q":

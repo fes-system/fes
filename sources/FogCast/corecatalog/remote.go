@@ -479,7 +479,7 @@ func (c *RemoteClient) downloadHTTPBlob(ctx context.Context, rawURL string, expe
 		offset = 0
 		f, err = os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	default:
-		return fmt.Errorf("catalog v2: GET %s returned HTTP %d", rawURL, resp.StatusCode)
+		return fmt.Errorf("catalog v2: HTTP %d for %s", resp.StatusCode, rawURL)
 	}
 	if err != nil {
 		return err

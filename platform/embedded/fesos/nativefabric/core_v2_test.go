@@ -14,28 +14,28 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	eg "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 type fakeCoreV2Endpoint struct {
-	caps      uint64
-	build     [16]byte
-	gpo, gpi  uint32
-	holds     int
-	runs      int
-	pads      int
-	lastPad   uint16
+	caps     uint64
+	build    [16]byte
+	gpo, gpi uint32
+	holds    int
+	runs     int
+	pads     int
+	lastPad  uint16
 
 	media0State     uint16
 	media0Data      []byte
@@ -374,11 +374,11 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 
 	payload := bytes.Repeat([]byte{0x5a, 0xa5, 0x3c, 0xc3}, 128)
 	desc := corepackage.Descriptor{
-		Format: 6,
-		Core:   corepackage.Core{ID: "fes.test-v2-svc", Name: "Core V2 Test", Description: "test", Version: "1.0.0"},
-		Target: corepackage.Target{Platform: loader.platform.Platform, Device: loader.platform.Device, ProgrammingProfile: runtimeadmission.DE25CoreV2Profile},
+		Format:  6,
+		Core:    corepackage.Core{ID: "fes.test-v2-svc", Name: "Core V2 Test", Description: "test", Version: "1.0.0"},
+		Target:  corepackage.Target{Platform: loader.platform.Platform, Device: loader.platform.Device, ProgrammingProfile: runtimeadmission.DE25CoreV2Profile},
 		Payload: corepackage.Payload{File: "core.rbf", Size: int64(len(payload)), SHA256: fmtSum256(payload)},
-		ABI:    corepackage.Contract{ID: runtimeadmission.DE25CoreV2ABIID, Major: int64(runtimeadmission.DE25CoreV2ABIMajor), Minor: int64(runtimeadmission.DE25CoreV2ABIMinor)},
+		ABI:     corepackage.Contract{ID: runtimeadmission.DE25CoreV2ABIID, Major: int64(runtimeadmission.DE25CoreV2ABIMajor), Minor: int64(runtimeadmission.DE25CoreV2ABIMinor)},
 		Interfaces: []corepackage.Interface{
 			{ID: cg.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
 			{ID: cg.FesCoreInterfaceVideoOverlayID, Major: 1, Minor: 0, Required: true},
@@ -660,10 +660,10 @@ func TestProgramServiceSetWatchdogKick(t *testing.T) {
 
 type coreV2ScopedBatchCPU struct {
 	*coreV2CPU
-	batches    int
-	bridgeGen  uint64
-	macGen     uint64
-	owner      uint64
+	batches   int
+	bridgeGen uint64
+	macGen    uint64
+	owner     uint64
 }
 
 func (c *coreV2ScopedBatchCPU) Invoke(req [7]uint64) ([4]uint64, error) {
@@ -834,11 +834,11 @@ func TestDE25CoreV2PrimitivesThroughProgramService(t *testing.T) {
 		t.Fatal(err)
 	}
 	ep := &fakeCoreV2Endpoint{
-		caps:         runtimeadmission.DE25CoreV2Capabilities(desc),
-		build:        build,
-		gpi:          cg.FesCoreSignature,
-		kbdMode:      3,
-		persistWords: []uint16{0x1111, 0x2222},
+		caps:          runtimeadmission.DE25CoreV2Capabilities(desc),
+		build:         build,
+		gpi:           cg.FesCoreSignature,
+		kbdMode:       3,
+		persistWords:  []uint16{0x1111, 0x2222},
 		persistTag:    0x7777,
 		overlayState:  8,
 		unit0Writable: true,
@@ -963,5 +963,96 @@ func TestDE25CoreV2PrimitivesThroughProgramService(t *testing.T) {
 	}
 	if _, err := r.f.s.Return(ctx, sess2); err != nil {
 		t.Fatalf("Return(prim events): %v", err)
+	}
+}
+
+func TestDE25CoreV2CoherentArenaOpensAndDrainsFPGA2SOCBridge(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loader, err = loader.WithDE25StandardScanout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const buildHex = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+	buildBytes, _ := hex.DecodeString(buildHex)
+	var build [16]byte
+	copy(build[:], buildBytes)
+	payload := bytes.Repeat([]byte{0x77, 0x88}, 256)
+	desc := corepackage.Descriptor{
+		Format:  6,
+		Core:    corepackage.Core{ID: "fes.test-v2-coh", Name: "Core V2 Coherent", Description: "test", Version: "1.0.0"},
+		Target:  corepackage.Target{Platform: loader.platform.Platform, Device: loader.platform.Device, ProgrammingProfile: runtimeadmission.DE25CoreV2Profile},
+		Payload: corepackage.Payload{File: "core.rbf", Size: int64(len(payload)), SHA256: fmtSum256(payload)},
+		ABI:     corepackage.Contract{ID: runtimeadmission.DE25CoreV2ABIID, Major: int64(runtimeadmission.DE25CoreV2ABIMajor), Minor: int64(runtimeadmission.DE25CoreV2ABIMinor)},
+		Interfaces: []corepackage.Interface{
+			{ID: cg.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceVideoOverlayID, Major: 1, Minor: 0, Required: true},
+			{ID: "fes.fabric.video.display-plane", Major: 1, Minor: 0, Required: true},
+			{ID: runtimeadmission.DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+			{ID: runtimeadmission.DE25CoherentArenaInterfaceID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceAudioPcmS16Stereo48kID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceInputGamepadID, Major: 1, Minor: 0, Required: true},
+		},
+		Build: corepackage.Build{
+			ID:           buildHex,
+			Repository:   "https://example.invalid/fes.git",
+			Revision:     strings.Repeat("a", 40),
+			RecipeSHA256: strings.Repeat("b", 64),
+			Toolchain:    "quartus-pro 26.3",
+		},
+	}
+	fcoreBytes, _, err := corepackage.BuildFormat6Archive(desc, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep := &fakeCoreV2Endpoint{
+		caps:  runtimeadmission.DE25CoreV2Capabilities(desc),
+		build: build,
+		gpi:   cg.FesCoreSignature,
+	}
+	cpu := &coreV2CPU{
+		reloadCPU: r.f.cpu,
+		ep:        ep,
+		baseAddr:  r.f.loader.control.ArchitecturalLWBase + r.f.loader.control.BridgeBase + uint64(cg.FesDe25ComputerPeripheralOffset),
+	}
+	loader.boot.cpu = cpu
+	r.f.s.state.loader = loader
+
+	mapFS := make(fstest.MapFS)
+	sharedStore, _ := newLibraryTestStore(t, r, mapFS)
+	r.f.s.state.store = sharedStore
+	archive, err := corepackage.RetainArchive(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r.f.s.state.viewMu.Lock()
+	gen := r.f.s.state.view.Generation
+	r.f.s.state.viewMu.Unlock()
+	sess, err := r.f.s.LaunchUploadedWithOptions(ctx, gen, packagestore.UploadedSelection{Archive: archive}, LibraryLaunchOptions{})
+	if err != nil {
+		t.Fatalf("LaunchUploadedWithOptions(coherent): %v", err)
+	}
+	if r.f.s.state.computer.port.dataMask != 12 {
+		t.Fatalf("expected dataMask 12 (F2SDRAM0|FPGA2SOC), got %d", r.f.s.state.computer.port.dataMask)
+	}
+	if r.f.s.state.computer.port.want.ResetMask != 1 {
+		t.Fatalf("expected ResetMask 1 (only SOC2FPGA in reset), got %d", r.f.s.state.computer.port.want.ResetMask)
+	}
+	if _, err := r.f.s.Return(ctx, sess); err != nil {
+		t.Fatalf("Return(coherent): %v", err)
+	}
+	after, err := loader.boot.Verify(loader.boot.Identity())
+	if err != nil {
+		t.Fatalf("Verify after return: %v", err)
+	}
+	if after.Bridges.ResetMask != 15 || !after.Bridges.MastersContained {
+		t.Fatalf("expected bridges closed and contained (reset=15), got %+v", after.Bridges)
 	}
 }

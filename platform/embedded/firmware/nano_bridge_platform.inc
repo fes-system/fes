@@ -3,6 +3,7 @@
 #include <lib/spinlock.h>
 #include <arch_helpers.h>
 #include "nano_bridge_platform.h"
+#include "nano_program.h"
 
 struct fes_nano_bridges fes_nano_owned_bridges;
 /* No default SD authority. A reviewed secure platform must install its ops
@@ -79,12 +80,47 @@ static int fes_nano_owned_enable(void *context, uint32_t mask, unsigned fabric)
      * non-control bridges and masters retain their cold containment. */
     struct fes_nano_identity_probe *probe=fes_nano_platform_identity_probe();
     if (!probe || !probe->active || fabric!=FES_NANO_FABRIC_ABSENT) return -1;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL && defined(SOCFPGA_SYSMGR_MPFE_CONFIG)
+    uint32_t mpfe_pre = 0;
+    unsigned coh_log = 0;
+#endif
     if (mask==FES_NANO_BRIDGES_CONTROL) {
         if (fes_nano_platform_control_target(1)) return -1;
-    } else if (mask==8 && (probe->reader==2 || probe->reader==FES_NANO_READER_WINDOW) && probe->stage==FES_ID_DDR_RELEASE) {
+    } else if (mask==8 && (probe->reader==2 || probe->reader==FES_NANO_READER_WINDOW) &&
+               probe->stage==FES_ID_DDR_RELEASE) {
         if (fes_nano_platform_ddr_target(1)) return -1;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    } else if (mask==12 &&
+               (probe->abi==FES_NANO_PROGRAM_PR_SHELL_ABI || probe->abi==FES_NANO_PROGRAM_STANDARD_ABI) &&
+               (probe->reader==2 || probe->reader==FES_NANO_READER_WINDOW) &&
+               probe->stage==FES_ID_DDR_RELEASE) {
+        if (fes_nano_platform_coherent_target(1)) return -1;
+#if defined(SOCFPGA_SYSMGR_MPFE_CONFIG)
+        /* Altera Advisory 353497: set mpfe_config[f2soc_intfcsel]=1 while
+         * FPGA2SOC is held in reset before releasing bridge reset. */
+        mpfe_pre = mmio_read_32(SOCFPGA_SYSMGR(MPFE_CONFIG));
+        mmio_setbits_32(SOCFPGA_SYSMGR(MPFE_CONFIG), BIT(0));
+        dsbsy();
+        coh_log = 1;
+#endif
+#endif
     } else return -1;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL && defined(SOCFPGA_SYSMGR_MPFE_CONFIG)
+    int rc = fes_nano_raw_enable(mask);
+    if (coh_log) {
+        NOTICE("FES_NANO_COH_BRIDGE mpfe_pre=%x mpfe_post=%x mpfe_st=%x f2s=%x fpga2soc=%x brg=%x rc=%d\n",
+               mpfe_pre,
+               mmio_read_32(SOCFPGA_SYSMGR(MPFE_CONFIG)),
+               mmio_read_32(SOCFPGA_SYSMGR(MPFE_STATUS)),
+               mmio_read_32(SOCFPGA_SYSMGR(F2S_BRIDGE_CTRL)),
+               mmio_read_32(SOCFPGA_SYSMGR(FPGA2SOC_CTRL)),
+               mmio_read_32(SOCFPGA_RSTMGR(BRGMODRST)),
+               rc);
+    }
+    return rc;
+#else
     return fes_nano_raw_enable(mask);
+#endif
 #else
     if (fabric != fes_nano_owned_bridges.state.fabric) return -1;
     return fes_nano_raw_enable(mask);
@@ -99,8 +135,16 @@ static int fes_nano_owned_disable(void *context, uint32_t mask, unsigned fabric)
     if (!probe || !probe->active) return -1;
     if (mask==FES_NANO_BRIDGES_CONTROL) {
         if (fes_nano_platform_control_target(0)) return -1;
-    } else if (mask==10 && (probe->reader==2 || probe->reader==FES_NANO_READER_WINDOW) && probe->stage==FES_ID_CLOSE) {
+    } else if (mask==10 && (probe->reader==2 || probe->reader==FES_NANO_READER_WINDOW) &&
+               probe->stage==FES_ID_CLOSE) {
         if (fes_nano_platform_ddr_target(0)) return -1;
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+    } else if (mask==14 &&
+               (probe->abi==FES_NANO_PROGRAM_PR_SHELL_ABI || probe->abi==FES_NANO_PROGRAM_STANDARD_ABI) &&
+               (probe->reader==2 || probe->reader==FES_NANO_READER_WINDOW) &&
+               probe->stage==FES_ID_CLOSE) {
+        if (fes_nano_platform_coherent_target(0)) return -1;
+#endif
     } else return -1;
 #endif
     fes_nano_bridge_diag_reset();

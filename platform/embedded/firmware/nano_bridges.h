@@ -79,6 +79,8 @@ int fes_nano_bridges_held_return(const struct fes_nano_bridges *, uint64_t *gene
 /* Separate cached proof for the compiled window reader: exact F2SDRAM0 drain,
  * all producers stopped and all bridges closed. This grants no SD permission. */
 int fes_nano_bridges_window_return(const struct fes_nano_bridges *, uint64_t *generation);
+/* Coherent PR_SHELL/STANDARD window return: F2SDRAM0 + FPGA2SOC drained (12U). */
+int fes_nano_bridges_coherent_window_return(const struct fes_nano_bridges *, uint64_t *generation);
 #ifdef __cplusplus
 }
 #endif

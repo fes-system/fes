@@ -1331,6 +1331,40 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             log_text = (run_dir / "logs/runner.log").read_text(encoding="utf-8")
             self.assertIn("stderr='No such file or directory: de25_restore.py'", log_text)
 
+    def test_build_boot_markers_accepts_phase1_appcore_selftest_case_count(self) -> None:
+        markers = dict((name, pat) for pat, name, _ in v2b.build_boot_markers("target-1"))
+        pat = markers["cpuhdmi_selftest"]
+        self.assertRegex("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=7 workers=3 a76=2 duration_us=512000", pat)
+        self.assertRegex("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=12 workers=3 a76=2 duration_us=926720", pat)
+        self.assertNotRegex("FES_NATIVE_CPUHDMI_SELFTEST status=pass cases=11 workers=3 a76=2 duration_us=926720", pat)
+        self.assertNotRegex("FES_NATIVE_CPUHDMI_SELFTEST status=fail err=mismatch", pat)
+
+    def test_select_kit_profile_resolves_usb_serial_and_env_uart_dev(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bdir = Path(tmp)
+            baseline = bdir / "current-restore-de25-NETDDEE96.json"
+            baseline.write_text(json.dumps({
+                "serial": "NETDDEE96",
+                "kit_id": "de25-e96",
+                "target_id": "target-e96",
+                "mac": "02:00:00:dd:ee:96",
+                "address": "192.168.10.96",
+                "usb_serial": "TRWJP4P7",
+            }), encoding="utf-8")
+            with mock.patch.dict(os.environ, {
+                "DE25_BASELINES_DIR": str(bdir),
+                "DE25_SERIAL_BY_ID_DIR": "/tmp/by-id",
+                "DE25_UART_DEV": "",
+            }):
+                prof = v2b.select_kit_profile("NETDDEE96")
+                self.assertEqual(prof["uart_dev"], "/tmp/by-id/usb-TERASIC_DE25-Nano_TRWJP4P7-if02-port0")
+            with mock.patch.dict(os.environ, {
+                "DE25_BASELINES_DIR": str(bdir),
+                "DE25_UART_DEV": "/tmp/custom/usb-TERASIC_DE25-Nano_TRWJP4P7-if02-port0",
+            }):
+                prof = v2b.select_kit_profile("NETDDEE96")
+                self.assertEqual(prof["uart_dev"], "/tmp/custom/usb-TERASIC_DE25-Nano_TRWJP4P7-if02-port0")
+
 
 if __name__ == "__main__":
     unittest.main()

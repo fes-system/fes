@@ -34,13 +34,9 @@ SHELL_MEMBERS = ("manifest.toml", "core.rbf", "routed.json", "socket.qsf",
                  "build-summary.json")
 PART_MEMBERS = ("build-summary.json", "timing.json", "cart.json",
                 "cart-routed.json", "route.log", "cram-diff.json")
-PART_PRODUCER = "scripts/build_video_part.py"
-VIDEO_OUTPUTS = {"fes.coleco-video.socket/1": "build/fes-coleco-video",
-                 "fes.coleco-native-video.socket/1": "build/fes-coleco-native-video"}
 ST_MAP = "fes.atari-st-video.socket/1"
-NATIVE_MAP = "fes.coleco-native-video.socket/1"
-VIDEO_INTERFACES = {"fes.fabric.video.raster-rgb888": "fes.coleco-video.socket/1",
-                    "fes.fabric.video.native-pixels": NATIVE_MAP}
+VIDEO_SOCKET = "fes.fabric.video.raster-rgb888"
+ST_BUS = {"id": "fes.expansion.atari-st-bus", "major": 1, "minor": 0, "required": False}
 
 
 class MissingVideoShell(ValueError):
@@ -48,41 +44,28 @@ class MissingVideoShell(ValueError):
 
 
 def video_shell_profile(fields):
-    """Admit the closed descriptor markers used by catalog and core-dev shells."""
+    """Admit the closed Atari ST shell that catalog and core-dev builds use."""
     interfaces = fields.get("interfaces", [])
     if not isinstance(interfaces, list) or any(not isinstance(row, dict)
             or not isinstance(row.get("id"), str) for row in interfaces):
         raise ValueError("video shell interfaces must be an array of tables")
-    markers = [row for row in interfaces if row.get("id") in VIDEO_INTERFACES]
+    markers = [row for row in interfaces if row.get("id") == VIDEO_SOCKET]
     if not markers:
         return None
-    core, abi = fields.get("core"), fields.get("abi")
-    st = isinstance(core, dict) and core.get("id") == "fes.atari-st"
-    coleco = isinstance(core, dict) and core.get("id") == "fes.coleco"
-    expected_abi = "fes.computer" if st else "fes.application"
-    rom = fields.get("rom")
-    coleco_format = type(fields.get("format")) is int and (
-        fields["format"] == 2 or (
-            fields["format"] == 4 and fields.get("roms") == [
-                {"id": "coleco-bios", "role": "firmware", "source_size": 8192, "source_offset": 0},
-                {"id": "coleco-cart", "role": "cartridge", "source_size": 16384, "source_offset": 8192}]))
-    if (len(markers) != 1 or not (st or coleco)
-            or (st and (type(fields.get("format")) is not int or fields["format"] != 3))
-            or (coleco and not coleco_format)
-            or abi != {"id": expected_abi, "major": 1, "minor": 0}
+    core, abi, rom = fields.get("core"), fields.get("abi"), fields.get("rom")
+    if (len(markers) != 1 or not isinstance(core, dict) or core.get("id") != "fes.atari-st"
+            or type(fields.get("format")) is not int or fields["format"] != 3
+            or abi != {"id": "fes.computer", "major": 1, "minor": 0}
             or type(abi.get("major")) is not int or type(abi.get("minor")) is not int
-            or (st and (markers[0]["id"] != "fes.fabric.video.raster-rgb888"
-                or not isinstance(rom, dict)
-                or rom.get("role") != "firmware"
-                or {"id": "fes.expansion.atari-st-bus", "major": 1, "minor": 0,
-                    "required": False} not in interfaces))):
-        raise ValueError("factory video requires an exact Coleco application or ST firmware shell profile")
+            or not isinstance(rom, dict) or rom.get("role") != "firmware"
+            or ST_BUS not in interfaces):
+        raise ValueError("factory video requires an exact ST firmware shell profile")
     marker = markers[0]
-    if (marker != {"id": marker["id"], "major": 1, "minor": 0, "required": False}
+    if (marker != {"id": VIDEO_SOCKET, "major": 1, "minor": 0, "required": False}
             or type(marker.get("major")) is not int or type(marker.get("minor")) is not int
             or marker.get("required") is not False):
         raise ValueError("factory video requires an exact optional version-1.0 profile marker")
-    return ST_MAP if st else VIDEO_INTERFACES[marker["id"]]
+    return ST_MAP
 
 
 def canonical(value):
@@ -256,8 +239,6 @@ _INSPECT = r'''
 import hashlib, importlib, io, json, re, sys, tarfile, tempfile
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from scripts import build_video_part as producer, build_fes_coleco_socket_v2 as shell_producer
-from scripts import native_video_parts, native_video_clock, coleco_expansion
 from scripts.core_package import read_package
 from scripts.export_core_package import source_input_closure, POLICY, verify_record_source_at_revision, build_identity
 from scripts.functional_execution import execution_environment, execution_inputs, execution_digest, source_roots_for_inputs
@@ -281,27 +262,21 @@ def bounded(path, maximum=128<<20):
 package = read_package(Path(args['package']))
 require(package.fields['core']['id']==args['core_id'], 'resolved video shell is another core')
 # A family's adapter supplies its producers and the checks only it needs.
-adapter = importlib.import_module(args['adapter']) if args['adapter'] else None
-if adapter: producer, shell_producer = adapter.producer, adapter.shell_producer
+adapter = importlib.import_module(args['adapter'])
+producer, shell_producer = adapter.producer, adapter.shell_producer
 layout = producer.package_profile(package)
-native = layout is native_video_parts
-strict = native or bool(adapter)
-options = {} if adapter else ({'native_video':True} if native else {'video_socket':True})
-clock_producer = adapter.clock_producer if adapter else producer.sgm
-factory = shell_producer if adapter else shell_producer.factory
+clock_producer = adapter.clock_producer
 # A shell may admit modes that its video parts may not own.
-part_forbidden = producer.FORBIDDEN_RESOURCES if adapter else factory.FORBIDDEN_RESOURCES
-session_display_resources = set(factory.SESSION_DISPLAY_RESOURCES) if not adapter else set()
+part_forbidden = producer.FORBIDDEN_RESOURCES
 expected_backend = gpu_backend_for_router(args['gpu_router'])
 shell_members = ('manifest.toml','core.rbf','routed.json','socket.qsf', *args['shell_members'])
 if mode == 'canonical':
-    require(args['producer_options']==options, 'resolved video profile differs from selected factory recipe')
-    _, revision = shell_producer._require_clean_source(root, **options)
-    roots = source_roots_for_inputs(producer.NATIVE_INPUTS if native else producer.INPUTS)
+    require(args['producer_options']=={}, 'resolved video profile differs from selected factory recipe')
+    _, revision = shell_producer._require_clean_source(root)
+    roots = source_roots_for_inputs(producer.INPUTS)
     identities, execution = {}, {}
     if not args.get('selection_only'):
-        authenticate = adapter.authenticate if adapter else shell_producer.authenticate_tools
-        tools = authenticate(root, Path(args['toolchain_cache']), gpu_router=args['gpu_router'])
+        tools = adapter.authenticate(root, Path(args['toolchain_cache']), gpu_router=args['gpu_router'])
         identities = {name:tool.identity for name,tool in tools.items()}
         with tempfile.TemporaryDirectory(prefix='fes-video-canonical-') as home:
             paths = {name:tool.path for name,tool in tools.items()}
@@ -318,7 +293,7 @@ else:
     shell = Path(args['shell'])
     current = args['current']
     require(current['map']==layout.MAP, 'video inputs target a different shell profile')
-    if adapter: adapter.verify_companion(shell, package, bounded)
+    adapter.verify_companion(shell, package, bounded)
     require(bounded(shell/'manifest.toml')==package.manifest_bytes and bounded(shell/'core.rbf',32<<20)==package.payload_bytes, 'frozen video shell differs from resolved package')
     if args.get('reuse_sealed'):
         expected_backend = json.loads(bounded(shell/'build-inputs.json'))['parameters']['gpu_backend']
@@ -335,27 +310,12 @@ else:
     elif mode == 'shell':
         record = bounded(shell/'build-inputs.json'); fields = verify_record_source_at_revision(root, record)
         require(functional(record)==args['functional_inputs_sha256'], 'frozen shell functional inputs differ from selected package')
-        # The record's P&R recipe digest follows the nextpnr option schema
-        # that authenticating the shell's tools registers in this process.
-        if not adapter:
-            shell_producer.authenticate_tools(root, Path(args['toolchain_cache']), gpu_router=args['gpu_router'])
-        expected = (adapter.create_build_record(root, fields['repository'], fields['revision'], current['tools'], current['execution']) if adapter else
-                    shell_producer.create_build_record(root, fields['repository'], fields['revision'], current['tools'], current['execution'], **options))
+        expected = adapter.create_build_record(root, fields['repository'], fields['revision'], current['tools'], current['execution'])
         require(functional(record)==functional(expected), 'frozen video shell differs from current recipe')
         summary = json.loads(bounded(shell/'build-summary.json'))
         require(fields['parameters']['gpu_backend']==expected_backend, 'frozen shell GPU backend differs from the authenticated router')
-        if adapter:
-            manifest = adapter.shell_manifest(root, shell, package, record, summary, cache_root=Path(args['toolchain_cache']),
-                                              gpu_router=args['gpu_router'], gpu_backend=expected_backend, read=bounded)
-        else:
-            coleco_expansion.validate_routed_shell(shell/'routed.json',version=2)
-            layout.validate_boundary(json.loads(bounded(shell/'routed.json'))['modules']['top'],routed=True)
-            require(bounded(shell/'socket.qsf') == layout.shell_qsf(coleco_expansion.shell_qsf((root/shell_producer.factory.QSF).read_text(),version=2)).encode(), 'frozen shell constraints differ from current recipe')
-            evidence = shell_producer.factory.validate_build_evidence(shell,root,gpu_backend=expected_backend,session_display=native)
-            for key in ('status','timing','resources','synthesis_cells','rbf'):
-                require(summary[key]==evidence[key], 'frozen shell '+key+' evidence differs')
-            require(all(summary.get('route',{}).get(key)==value for key,value in evidence['route'].items()), 'frozen shell route evidence differs')
-            manifest = shell_producer.manifest(record,summary,fields['repository'],fields['revision'],fields['tools'],**options)
+        manifest = adapter.shell_manifest(root, shell, package, record, summary, cache_root=Path(args['toolchain_cache']),
+                                          gpu_router=args['gpu_router'], gpu_backend=expected_backend, read=bounded)
         require(summary['build_id']==build_identity(record) and summary['tools']==current['tools'] and summary['execution']==current['execution'], 'frozen shell summary differs from authenticated inputs')
         require(manifest==package.manifest_bytes, 'frozen shell manifest differs from producer evidence')
         result={'package_id':package.package_id,'build_record_sha256':sha(record)}
@@ -398,32 +358,23 @@ else:
         require(summary['recipe']==recipe and summary['part_id']==part_id and summary['manifest']==manifest, 'video producer summary differs from sealed part')
         log=bounded(directory/'route.log').decode()
         require('Info: Program finished normally.' in log and 'unrouted' not in log.lower() and not re.search(r'^\s*(?:ERROR|FATAL)\b',log,re.M|re.I), 'video route did not complete')
-        backend=factory._require_gpu_backend(log, expected_backend)
+        backend=shell_producer._require_gpu_backend(log, expected_backend)
         timing=json.loads(bounded(directory/'timing.json')); measured=clock_producer.validate_cart_timing(timing)
-        resources=validate_timing_resources(timing.get('utilization'),factory.ORDINARY_RESOURCES|set(factory.REQUIRED_RESOURCES)|factory.FORBIDDEN_RESOURCES|factory.REQUIRED_ZERO_RESOURCES|(session_display_resources if native else set()))
-        if not adapter: measured={name:factory._frequency_row(timing['fmax'],freq,name,name) for name,freq in clock_producer.REQUIRED_CLOCKS_MHZ.items()}
+        resources=validate_timing_resources(timing.get('utilization'),shell_producer.ORDINARY_RESOURCES|set(shell_producer.REQUIRED_RESOURCES)|shell_producer.FORBIDDEN_RESOURCES|shell_producer.REQUIRED_ZERO_RESOURCES)
         prepared=bounded(directory/'cart.json',32<<20)
-        if native:
-            synthesized=bounded(directory/'cart-synth.json',32<<20)
-            normalized, proof=native_video_clock.normalize_native_clock_inputs(json.loads(synthesized,object_pairs_hook=native_video_clock._object))
-            expected=(json.dumps(normalized,sort_keys=True,separators=(',',':'))+'\n').encode()
-            require(prepared==expected, 'native prepared cart differs from proven clock normalization')
-            proof.update(synth_sha256=sha(synthesized),prepared_sha256=sha(prepared))
-            require(summary.get('native_clock_boundary')==proof, 'native clock normalization evidence differs')
         counts=_cell_counts(json.loads(prepared))
-        require(not any(counts.get(name,0) for name in part_forbidden|set(factory.REQUIRED_RESOURCES)|session_display_resources), 'video part owns a forbidden resource')
-        require(not native or sum(counts.get(name,0) for name in ('MISTRAL_M10K','MISTRAL_M10K_TDP'))==48, 'native part must own exactly 48 M10K frame-buffer blocks')
-        if adapter: adapter.verify_part(counts)
+        require(not any(counts.get(name,0) for name in part_forbidden|set(shell_producer.REQUIRED_RESOURCES)), 'video part owns a forbidden resource')
+        adapter.verify_part(counts)
         pins=producer.validate_clocks(json.loads(bounded(directory/'cart-routed.json')),layout=layout)
-        require(not (native or variant=='scanlines') or pins>0, 'video state did not survive synthesis')
+        require(variant!='scanlines' or pins>0, 'video state did not survive synthesis')
         require(summary['checked_clock_pins']==pins and summary['resources']==resources and summary['synthesis_cells']==counts and summary['timing']==json.loads(json.dumps(measured)) and summary['route']=={'complete':True,'gpu_backend':backend}, 'video timing, resource or clock evidence differs')
         base,placed=rbf_load(package.payload_bytes),rbf_load(cart)
         require(base.header==placed.header, 'video part changes configuration header')
-        changes=classify_cram_diff(base,placed,CramRect(*layout.CRAM),include_outside_coordinates=True,ignore_ecc_columns=not strict)
+        changes=classify_cram_diff(base,placed,CramRect(*layout.CRAM),include_outside_coordinates=True,ignore_ecc_columns=False)
         require(changes['bits_outside_slot']==0 and summary['cram_diff']==changes, 'video part changes outside its CRAM region or containment evidence differs')
-        require(summary.get('cram_policy')==('strict-rectangle-v1' if strict else 'legacy-columns-v1'), 'video containment policy differs')
+        require(summary.get('cram_policy')=='strict-rectangle-v1', 'video containment policy differs')
         preview_matches=overlay_cram(base,placed,CramRect(*layout.CRAM)).cram==placed.cram
-        require(summary.get('preview_matches_routed_cram') is preview_matches and (not strict or preview_matches), 'video preview differs from routed CRAM')
+        require(summary.get('preview_matches_routed_cram') is True and preview_matches, 'video preview differs from routed CRAM')
         report=json.loads(bounded(directory/'cram-diff.json'))
         require(report=={'archive_published':True,'cart_sha256':sha(cart),'cram_diff':changes,'cram_region':list(layout.CRAM),'map':layout.MAP,'part_id':part_id,'route_contract':'passed'}, 'video containment publication evidence differs')
         result={'profile':variant,'part_id':part_id,'recipe_sha256':recipe_sha,'revision':manifest['revision'],'archive_sha256':sha(raw),'archive_size':len(raw),'build_summary_sha256':sha(bounded(directory/'build-summary.json')),'cram_report_sha256':sha(bounded(directory/'cram-diff.json'))}
@@ -433,17 +384,17 @@ print(json.dumps(result,sort_keys=True,separators=(',',':')))
 
 
 def _family_part(recipe):
-    """The family's ``video_part`` table; the built-in Coleco lane has none."""
-    if recipe.video_part is None and recipe.core_id != "fes.coleco":
+    """The family's ``video_part`` table."""
+    if recipe.video_part is None:
         raise ValueError(f"{recipe.core_id} declares no factory video part producer")
-    return recipe.video_part or {}
+    return recipe.video_part
 
 
 def _inspect(source, mode, arguments, recipe, env):
     part = _family_part(recipe)
     arguments = dict(arguments, core_id=recipe.core_id, placer_seed=part.get("placer_seed"),
-                     adapter=part.get("adapter"), shell_members=part.get("shell_members", []),
-                     part_producer=part.get("producer", PART_PRODUCER))
+                     adapter=part["adapter"], shell_members=part.get("shell_members", []),
+                     part_producer=part["producer"])
     payload = dict(arguments, gpu_router=recipes.selected_gpu_router(
         recipe, path=(os.environ if env is None else env).get("PATH")))
     result = subprocess.run([sys.executable, "-I", "-B", "-c", _INSPECT,
@@ -463,7 +414,7 @@ def _build_part(source, shell, package, profile, recipe, env):
     child_env = recipes.producer_environment(env, recipe=recipe)
     selected_router = recipes.selected_gpu_router(recipe, path=child_env.get("PATH"))
     try:
-        result = subprocess.run([sys.executable, part.get("producer", PART_PRODUCER), "--root", str(source),
+        result = subprocess.run([sys.executable, part["producer"], "--root", str(source),
                                  "--shell", str(shell), "--package", str(package),
                                  "--variant", profile, "--cache-root", str(recipe.cache_root), "--gpu", "0", *seed_arguments,
                                  *(["--gpu-router", selected_router] if selected_router == recipes.CUDA_ROUTER else [])],
@@ -473,21 +424,20 @@ def _build_part(source, shell, package, profile, recipe, env):
         raise OptionalBuildFailure(f"video part producer failed with status {error.returncode}") from error
     path = Path(result.stdout.strip().splitlines()[-1])
     _plain(path)
-    if not path.is_relative_to(source / part.get("output", "build/video-parts") / profile):
+    if not path.is_relative_to(source / part["output"] / profile):
         raise ValueError("video producer returned an unexpected archive path")
     return path
 
 
-def resolve_video_parts(source, resolved_package, destination, *, recipe=None,
+def resolve_video_parts(source, resolved_package, destination, *, recipe,
                         env=None, cache_root=None):
     """Return a sealed single-shell inventory plus immutable build fingerprint data.
 
     The caller supplies bundle.resolve_core_package's authenticated result and a
     fresh staging destination, then includes the returned tree in its generation.
     """
-    recipe = recipes.recipe_for("fes.coleco") if recipe is None else recipe
     part = _family_part(recipe)
-    outputs = {part["map"]: part["shell_output"]} if part else VIDEO_OUTPUTS
+    outputs = {part["map"]: part["shell_output"]}
     source = _plain(source, directory=True)
     package = _plain(resolved_package["directory"], directory=True)
     package_id = resolved_package["inputs"]["selection"]["package_id"]
@@ -504,7 +454,6 @@ def resolve_video_parts(source, resolved_package, destination, *, recipe=None,
     if current["map"] not in outputs:
         raise ValueError("unsupported factory video profile")
     shell_members = (*SHELL_MEMBERS, *part.get("shell_members", []))
-    part_members = (*PART_MEMBERS, "cart-synth.json") if current["map"] == NATIVE_MAP else PART_MEMBERS
     key_inputs = artifact_cache.identity.video_design_inputs(current)
     cache_key = _sha(b"fes-factory-video-parts-design-v1\0" + canonical(
         {"package_id": package_id, "current": key_inputs}))
@@ -554,17 +503,17 @@ def resolve_video_parts(source, resolved_package, destination, *, recipe=None,
             slot = store / profile
             reuse_part = slot.exists() or slot.is_symlink()
             if reuse_part:
-                cached = _closed(slot, (*part_members, "archive.tar"), sealed=True)
+                cached = _closed(slot, (*PART_MEMBERS, "archive.tar"), sealed=True)
                 archive, directory = slot / "archive.tar", slot
             else:
                 archive = _build_part(source, companion, package, profile, recipe, env)
                 directory = archive.parent
-                cached = {name: _read(directory / name) for name in part_members}
+                cached = {name: _read(directory / name) for name in PART_MEMBERS}
                 cached["archive.tar"] = _read(archive, limit=MAX_ARCHIVE_BYTES)
             inspected = _inspect(source, "part", dict(arguments, profile=profile,
                                   archive=str(archive), directory=str(directory),
                                   reuse_sealed=reuse_part,
-                                  evidence_sha256={name: _sha(cached[name]) for name in part_members}), recipe, env)
+                                  evidence_sha256={name: _sha(cached[name]) for name in PART_MEMBERS}), recipe, env)
             if not HEX64.fullmatch(inspected["part_id"]) or inspected["profile"] != profile:
                 raise ValueError("video inspector returned a mismatched part identity")
             if (_sha(cached["archive.tar"]) != inspected["archive_sha256"]

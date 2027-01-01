@@ -38,10 +38,9 @@ type BundledLocation struct {
 	SHA256 string `json:"sha256"`
 }
 
-// BundledDisk is one disk image the host ships beside FES for CoreID: the
-// PC/XT's FreeDOS boot disk. The host starts that core from it while a title
-// has no disk, and copies it for each new disk that starts FreeDOS. MediaID
-// is the image's SHA-256 and its core-media identity.
+// BundledDisk is a disk the host offers for CoreID. The disk shelf makes
+// private copies of Field Notes 64 and FreeDOS. Only the PC/XT also starts
+// with its bundled disk when a title has none.
 type BundledDisk struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name"`
@@ -57,6 +56,14 @@ type BundledDisk struct {
 	Sources     []BundledLocation `json:"sources,omitempty"`
 	// Catalog says the host installed this disk from the catalog.
 	Catalog bool `json:"catalog,omitempty"`
+}
+
+// FieldNotes64 identifies the catalog disk and the matching choice when
+// creating a personal copy. Other bundled disks are never relabelled as it.
+const FieldNotes64 = "field-notes-64"
+
+func (d BundledDisk) IsFieldNotes64() bool {
+	return d.ID == FieldNotes64 && d.CoreID == "fes.c64" && d.Size == C64DiskBytes
 }
 
 // BundledSoundFont is one General MIDI SoundFont (.sf2) the host ships beside

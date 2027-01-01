@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package cpuhdmi
+
+import (
+	"unsafe"
+
+	"github.com/fes-system/fes/platform/embedded/fesos/smp"
+)
+
+// A direct frame (FVD1) is a picture that already has the output's size. Its
+// capture slot holds only the trailer; the pixels, BGRX8888, are read where the
+// core keeps them, in the upper half of its window.
+const (
+	CaptureMagicDirect uint32 = 0x31445646 // "FVD1"
+
+	DirectWindowOffset = 0x08000000
+	DirectWindowBytes  = 0x08000000
+
+	directOffsetWord = 12 // byte offset in the window
+	directStrideWord = 13 // bytes
+	directDimsWord   = 14 // height<<16 | width
+)
+
+// readDirectFrame fills in the picture's place and size, or refuses a trailer
+// that asks for another size or for memory outside the region.
+func readDirectFrame(b Backend, mapping *Mapping, slot int, frame *capturedFrame) bool {
+	offset := b.ReadTrailerWord(slot, directOffsetWord)
+	stride := b.ReadTrailerWord(slot, directStrideWord)
+	if mapping.DirectFrames == 0 || b.ReadTrailerWord(slot, directDimsWord) != OutHeight<<16|OutWidth ||
+		offset%64 != 0 || stride%64 != 0 || stride < OutWidth*4 || stride > DirectWindowBytes/OutHeight ||
+		offset < DirectWindowOffset || offset-DirectWindowOffset > DirectWindowBytes-stride*OutHeight {
+		return false
+	}
+	frame.width, frame.height, frame.writeLine = OutWidth, OutHeight, OutHeight
+	frame.pixels = mapping.DirectFrames + uintptr(offset-DirectWindowOffset)
+	frame.strideWords = uint64(stride / 4)
+	return true
+}
+
+// CopyDirectFrame copies the picture to a 1280x720 scanout slot, with the
+// overlay over it. The workers do it, because CPU 0 runs all of FesOS.
+func (s *Scaler) CopyDirectFrame(src uintptr, strideWords uint64, dst uintptr, overlay *OverlayView) error {
+	for i := range s.directBands {
+		begin := i * OutHeight / 2
+		args := &s.directBands[i]
+		*args = smp.CpuHdmiCompositeFullFrameArgs{
+			Src:            uint64(src) + uint64(begin)*strideWords*4,
+			SrcStrideWords: strideWords,
+			Dst:            uint64(dst) + uint64(begin)*OutWidth*4,
+			DstStrideWords: OutWidth,
+			Height:         OutHeight / 2,
+		}
+		if overlay != nil && overlay.Pixels != 0 {
+			args.OverlayStrideWords = uint64(overlay.StrideWords)
+			if args.OverlayStrideWords == 0 {
+				args.OverlayStrideWords = OutWidth
+			}
+			args.Overlay = uint64(overlay.Pixels) + uint64(begin)*args.OverlayStrideWords*4
+			args.RowMask = uint64(uintptr(unsafe.Pointer(&overlay.RowCenterNonEmpty[begin])))
+			if overlay.LeftNonEmpty {
+				args.Flags |= smp.CpuHdmiFullFrameLeftNonEmpty
+			}
+			if overlay.RightNonEmpty {
+				args.Flags |= smp.CpuHdmiFullFrameRightNonEmpty
+			}
+		}
+	}
+	if overlay != nil && overlay.Pixels != 0 {
+		rows := unsafe.Pointer(&overlay.RowCenterNonEmpty[0])
+		smp.RegisterCpuHdmiHostBuffer(rows, uintptr(len(overlay.RowCenterNonEmpty)))
+		defer smp.UnregisterCpuHdmiHostBuffer(rows)
+	}
+	top, bottom := &s.directBands[0], &s.directBands[1]
+	if s.slotSess != nil {
+		return s.slotSess.CompositeFullFrameBands(top, bottom)
+	}
+	if s.pool == nil {
+		smp.ExecuteCpuHdmiCompositeFullFrameScalar(top)
+		smp.ExecuteCpuHdmiCompositeFullFrameScalar(bottom)
+		return nil
+	}
+	return s.pool.CompositeFullFrameBands(top, bottom)
+}

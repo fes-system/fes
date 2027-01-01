@@ -4,7 +4,7 @@ package de25nano
 import (
 	"testing"
 
-	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	g "github.com/fes-system/fes/platform/de25runtime/generated"
 )
 
 func TestC64SnapshotChunkScope(t *testing.T) {

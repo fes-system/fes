@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -32,9 +32,10 @@ type nativeLocalCore struct {
 	Name       string   `json:"name"`
 	ABI        string   `json:"abi"`
 	Needs      string   `json:"needs"`
-	Launchable bool     `json:"launchable"`
-	Block      string   `json:"block,omitempty"`
-	Inputs     []string `json:"inputs,omitempty"`
+	Launchable   bool     `json:"launchable"`
+	Block        string   `json:"block,omitempty"`
+	Inputs       []string `json:"inputs,omitempty"`
+	FirmwareSize int64    `json:"firmware_size,omitempty"`
 }
 
 func defaultProgramLibrarySettings() hostclient.LibrarySettings {
@@ -407,6 +408,11 @@ func (b *ProgramBackend) handleGamesWindow(r *http.Request) (*http.Response, err
 			offset = idx
 		}
 	}
+	if around := strings.TrimSpace(r.URL.Query().Get("around")); around != "" {
+		if i := slices.IndexFunc(all, func(g hostclient.Game) bool { return g.ID == around }); i >= 0 {
+			offset = i / limit * limit
+		}
+	}
 	total := len(all)
 	if offset > total {
 		offset = total
@@ -506,14 +512,41 @@ func (b *ProgramBackend) handleHardware(r *http.Request) (*http.Response, error)
 			Ready:     true,
 		})
 	}
+	var biosSizes map[string][]int64
+	if len(b.biosSizes) > 0 {
+		biosSizes = make(map[string][]int64, len(b.biosSizes))
+		for k, v := range b.biosSizes {
+			biosSizes[k] = slices.Clone(v)
+		}
+	}
+	var missingBIOS []string
+	if len(b.missingBIOS) > 0 {
+		plays32X := slices.ContainsFunc(b.librarySettings.Libraries, func(root hostclient.LibraryRoot) bool {
+			return root.System == string(protocol.Sega32XPlatform)
+		})
+		missingBIOS = make([]string, 0, len(b.missingBIOS))
+		for _, coreID := range b.missingBIOS {
+			if plays32X && coreID == protocol.MisterMegaCDCore {
+				continue
+			}
+			missingBIOS = append(missingBIOS, coreID)
+		}
+	}
 	sessionWire := b.wire
 	b.viewMu.RUnlock()
-	return programResponse(r, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"machines":  []any{},
 		"computers": computers,
 		"packages":  []any{},
 		"session":   sessionWire,
-	})
+	}
+	if len(biosSizes) > 0 {
+		payload["bios_sizes"] = biosSizes
+	}
+	if len(missingBIOS) > 0 {
+		payload["missing_bios"] = missingBIOS
+	}
+	return programResponse(r, http.StatusOK, payload)
 }
 
 func (b *ProgramBackend) handleKitLocalCores(r *http.Request) (*http.Response, error) {
@@ -533,13 +566,19 @@ func (b *ProgramBackend) handleKitLocalCores(r *http.Request) (*http.Response, e
 		}
 		seen[coreID] = struct{}{}
 		cores = append(cores, nativeLocalCore{
-			CoreID:     coreID,
-			PackageID:  e.Request.PackageID,
-			Name:       e.Title,
-			ABI:        "fes.computer",
-			Launchable: true,
-			Inputs:     []string{"keyboard", "gamepad"},
+			CoreID:       coreID,
+			PackageID:    e.Request.PackageID,
+			Name:         e.Title,
+			ABI:          "fes.computer",
+			Launchable:   true,
+			Inputs:       []string{"keyboard", "gamepad"},
+			FirmwareSize: b.firmwareSizes[coreID],
 		})
+	}
+	for _, c := range b.biosCores {
+		if _, exists := seen[c.CoreID]; !exists {
+			cores = append(cores, c)
+		}
 	}
 	b.viewMu.RUnlock()
 	return programResponse(r, http.StatusOK, map[string]any{"cores": cores})

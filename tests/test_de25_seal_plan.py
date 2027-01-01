@@ -65,12 +65,6 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(sp.parse_selection('fes.pcp5', recipes), [('fes.pcp5', None)])
         self.assertEqual(sp.slug('fes.pcp5', None), 'fes.pcp5')
 
-    def test_cdi_recipe_builds_its_one_model_with_quartus_alone(self):
-        recipes = sp.registered()
-        self.assertEqual(recipes['fes.cdi'].front_end, 'quartus-pro')
-        self.assertEqual(recipes['fes.cdi'].quartus['seeds'], [1])  # the producer's default, which the sealer uses
-        self.assertEqual(sp.parse_selection('fes.cdi@cdi490', recipes), [('fes.cdi', 'cdi490')])
-
     def test_a_non_pro_recipe_is_refused(self):
         recipe = sp.registered()['fes.menu']
         for bad in (
@@ -307,6 +301,8 @@ if valid_plan_row {shlex.quote(str(src_root))}; then echo OK; else echo REJECT; 
             (b_dir / 'job-record.json').write_text('{"probes": [], "producers": []}\n')
             script = acquire_fn + f'''
 HOST=fes-build-3090
+is_remote(){{ [[ "$1" != powerboat ]]; }}
+remote_toolroot(){{ echo "$RW/toolchains"; }}
 PR=1
 H={'a' * 40}
 SELECTION=de25:pr
@@ -398,8 +394,6 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
         self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/pcxt/build.py']), 'de25:pr')
         self.assertEqual(hilq.kit_target(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'D25')
         self.assertEqual(hilq.de25_producer(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'de25:pr')
-        cdi = ['sources/misteross/cores/fes-cdi/rtl/cdi_core.sv']
-        self.assertEqual((hilq.kit_target(cdi), hilq.de25_producer(cdi)), ('D25', 'de25:pr'))
         self.assertEqual(hilq.de25_producer([], ['core:de25-pc386', 'core:de25-pcxt']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:pr')
         self.assertIsNone(hilq.de25_producer(['sources/FogCast/internal/zx81machine/rom.go']))
@@ -476,6 +470,8 @@ if seal_result_is_complete {result}; then echo BLOCK; else echo PROCEED; fi
 
     def _run_remote_host_loop(self, *, exclude_hosts=None, host_probe_script='echo "OK mem_kib=16777216"',
                               powerboat_probe_script='echo "OK mem_kib=33554432"',
+                              hetzner_probe_script='echo "disk-31000000000bytes"; return 14',
+                              hetzner='fes-hetzner', host='fes-build-3090',
                               acquire_body='printf "DONE /tmp/a.fcore %064x fes.menu\\n" 1 > "$res"; return 0',
                               wait_cap=0, pre_loop=''):
         bash4 = self._bash4()
@@ -504,7 +500,9 @@ if seal_result_is_complete {result}; then echo BLOCK; else echo PROCEED; fi
 
             script = f'''
 set -u
-HOST=fes-build-3090
+HOST={host}
+HETZNER={hetzner}
+HETZNER_TOOLROOT=/opt/hetzner-toolchains
 PR=1
 H={'a' * 40}
 SELECTION=de25:pr
@@ -526,6 +524,7 @@ ssh_stub(){{
   local h=$1 cmd=$2
   if [[ "$cmd" == *bash\\ -c* ]]; then
     printf 'probe:%s\\n' "$h" >> "$TRACE"
+    if [[ "$h" == fes-hetzner ]]; then {hetzner_probe_script}; return $?; fi
     {host_probe_script}
     return $?
   fi
@@ -541,7 +540,7 @@ copy_runner(){{ printf 'copy:%s\\n' "$1" >> "$TRACE"; }}
 run_host(){{ printf 'preflight:%s:%s\\n' "$1" "$2" >> "$TRACE"; return 0; }}
 acquire_and_fit(){{
   local h=$1 res="$B/seal.result"
-  [[ "$h" == "$HOST" ]] && res="$RB/seal.result"
+  is_remote "$h" && res="$RB/seal.result"
   printf 'lease:%s\\n' "$h" >> "$TRACE"
   {acquire_body}
 }}
@@ -654,12 +653,118 @@ return 0
         self.assertIn('lease:powerboat', trace)
         self.assertIn('LOOP_EXITED:powerboat', trace)
 
+    LICENSE_ERROR = 'Error (119013): Current license file does not support the A5EB013BB23BE4SCS device'
+    HETZNER_OK = 'echo "OK mem_kib=1048576"; return 0'
+
+    def test_hetzner_is_first_whenever_it_can_take_the_job(self):
+        # Even with the least free memory: quartus_jobs.py pick has the same order.
+        proc, trace, _, _ = self._run_remote_host_loop(hetzner_probe_script=self.HETZNER_OK)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([t for t in trace if t.startswith('probe:')],
+                         ['probe:fes-build-3090', 'probe:fes-hetzner', 'probe:powerboat'])
+        self.assertEqual([t for t in trace if t.startswith('lease:')], ['lease:fes-hetzner'])
+        self.assertIn('event:host_selected=fes-hetzner', trace)
+        self.assertIn('LOOP_EXITED:fes-hetzner', trace)
+
+    def test_hetzner_below_its_disk_limit_leaves_the_order_of_the_others(self):
+        for memory, first in ((67108864, 'fes-build-3090'), (33554432, 'powerboat'), (1048576, 'powerboat')):
+            with self.subTest(memory=memory):
+                proc, trace, _, _ = self._run_remote_host_loop(host_probe_script=f'echo "OK mem_kib={memory}"')
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn('probe:fes-hetzner', trace)
+                self.assertEqual([t for t in trace if t.startswith('lease:')], [f'lease:{first}'])
+
+    def test_a_busy_hetzner_falls_back_to_the_others_by_memory(self):
+        busy = '[[ "$h" == fes-hetzner ]] && return 75; printf "DONE /tmp/a.fcore %064x fes.menu\\n" 1 > "$res"; return 0'
+        proc, trace, _, _ = self._run_remote_host_loop(
+            hetzner_probe_script=self.HETZNER_OK, host_probe_script='echo "OK mem_kib=67108864"', acquire_body=busy)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([t for t in trace if t.startswith('lease:')], ['lease:fes-hetzner', 'lease:fes-build-3090'])
+        proc, trace, seal_result, _ = self._run_remote_host_loop(
+            hetzner_probe_script=self.HETZNER_OK, acquire_body='return 75')
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual([t for t in trace if t.startswith('lease:')],
+                         ['lease:fes-hetzner', 'lease:powerboat', 'lease:fes-build-3090'])
+        self.assertIn('no free seal slot before deadline: 3090=OK mem_kib=16777216; Powerboat=OK mem_kib=33554432; '
+                      'Hetzner=OK mem_kib=1048576', seal_result)
+
+    def test_a_rejected_license_on_hetzner_is_retried_once_elsewhere(self):
+        rejected = f'printf "FAIL %s\\n" {shlex.quote(self.LICENSE_ERROR)} > "$res"; return 1'
+        only_hetzner = (f'if [[ "$h" == fes-hetzner ]]; then {rejected}; fi; '
+                        'printf "DONE /tmp/a.fcore %064x fes.menu\\n" 1 > "$res"; return 0')
+        proc, trace, _, seal_log = self._run_remote_host_loop(
+            hetzner_probe_script=self.HETZNER_OK, acquire_body=only_hetzner)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([t for t in trace if t.startswith('lease:')], ['lease:fes-hetzner', 'lease:powerboat'])
+        self.assertIn('license rejected on fes-hetzner; retrying once', seal_log)
+        # Rejected everywhere: the second host is the last one tried.
+        proc, trace, seal_result, _ = self._run_remote_host_loop(
+            hetzner_probe_script=self.HETZNER_OK, acquire_body=rejected)
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual([t for t in trace if t.startswith('lease:')], ['lease:fes-hetzner', 'lease:powerboat'])
+        self.assertIn('license rejected on powerboat (119013)', seal_result)
+        # Rejected on the 3090 host while Hetzner has no room and Powerboat is excluded.
+        proc, trace, seal_result, _ = self._run_remote_host_loop(exclude_hosts='powerboat', acquire_body=rejected)
+        self.assertEqual(proc.returncode, 1)
+        self.assertEqual([t for t in trace if t.startswith('lease:')], ['lease:fes-build-3090'])
+
+    def test_hetzner_can_be_excluded_or_be_the_first_host(self):
+        proc, trace, _, _ = self._run_remote_host_loop(exclude_hosts='fes-hetzner', hetzner_probe_script=self.HETZNER_OK)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse([t for t in trace if 'hetzner' in t])
+        proc, trace, seal_result, _ = self._run_remote_host_loop(exclude_hosts='fes-hetzner powerboat fes-build-3090', wait_cap=60)
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn('sleep:0', trace)
+        self.assertIn('Hetzner=excluded', seal_result)
+        proc, trace, _, _ = self._run_remote_host_loop(
+            host='fes-hetzner', hetzner_probe_script='echo "OK mem_kib=67108864"; return 0')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([t for t in trace if t.startswith('probe:')], ['probe:fes-hetzner', 'probe:powerboat'])
+        self.assertEqual([t for t in trace if t.startswith('lease:')], ['lease:fes-hetzner'])
+
+    def test_hetzner_runs_and_cleans_up_in_its_own_paths(self):
+        bash4 = self._bash4()
+        if not bash4:
+            self.skipTest('bash 4+ required for associative arrays in de25-seal-remote.sh')
+        remote = (self.dir / 'de25-seal-remote.sh').read_text()
+        hosts = remote[remote.index('HOSTS=("$HOST")'):remote.index('\nprobe_summary(){')]
+        run_host = remote[remote.index('run_host(){'):remote.index('\ncopy_runner(){')]
+        cleanup = remote[remote.index('TRIAL_HOSTS=()'):remote.index("\ntrap 'cleanup_trials;")]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); (root / 'logs').mkdir()
+            script = f'''
+set -u
+HOST=fes-build-3090 HETZNER=fes-hetzner HETZNER_TOOLROOT=/hetzner/toolchains RW=/remote RB=/remote/hilq/builds/org-x-aaaaaaaa
+REMOTE_REPO=/remote/fes LOCAL_REPO=/local/fes Q=/local/hilq B={shlex.quote(str(root))} PR=org-x H={'a' * 40} SELECTION=de25:org-x K=core
+QUARTUS_PRO=/opt/quartus VENDOR=/opt/vendor.zip
+ssh_stub(){{ printf 'ssh %s %s\\n' "$1" "$2"; [[ "$1" != fes-build-3090 || "$2" != *cleanup* ]]; }}
+python3(){{ printf 'local %s\\n' "$*"; }}
+SSH=(ssh_stub)
+{hosts}
+{run_host}
+{cleanup}
+run_host fes-hetzner fit; run_host fes-build-3090 fit
+TRIAL_HOSTS=(fes-hetzner fes-build-3090 powerboat)
+cleanup_trials
+'''
+            out = subprocess.run([bash4, '-c', script], capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            hetzner, other = out.stdout.splitlines()
+            self.assertIn("SEAL_Q='/remote/hilq' SEAL_R='/remote/fes' SEAL_TOOLROOT='/hetzner/toolchains'", hetzner)
+            self.assertIn("SEAL_TOOLROOT='/remote/toolchains'", other)
+            command = "python3 '/remote/hilq/org_trial_runner.py' cleanup '/remote/hilq/builds/org-x-aaaaaaaa' '/remote/fes'"
+            # A failed cleanup is noted and the next host is still cleaned.
+            self.assertEqual((root / 'logs/seal.log').read_text().splitlines(), [
+                'ssh fes-hetzner ' + command, 'ssh fes-build-3090 ' + command,
+                'WARN: trial cleanup failed on fes-build-3090',
+                f'local /local/hilq/org_trial_runner.py cleanup {root} /local/fes'])
+
     def test_de25_exclude_hosts_guards_even_if_probe_ok_populated(self):
         # Defense-in-depth: comma-separated list with Powerboat excluded still blocks
         # eligibility and license retry even if PROBE_OK[powerboat]=1 were present.
         err = 'Error (119013): Current license file does not support the A5EB013BB23BE4SCS device'
         proc, trace, seal_result, _ = self._run_remote_host_loop(
-            exclude_hosts='other, powerboat',
+            exclude_hosts='other, powerboat, fes-hetzner',
             acquire_body=f'printf "FAIL %s\\n" {shlex.quote(err)} > "$res"; return 1',
             pre_loop='probe_host(){ local h=$1; PROBE_OK[$h]=1; PROBE_MEM[$h]=99999999; PROBE_RESULT[$h]="forced"; }',
         )
@@ -676,7 +781,6 @@ def scope_head():
         'fes.pcxt-dos': {'xt': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
         'fes.pcp5': {None: ids()},
-        'fes.cdi': {'cdi490': ids()},
     })
 
 
@@ -722,18 +826,6 @@ class PrScopeTests(unittest.TestCase):
         self.assertEqual(jobs[0]['producer_script'], 'boards/de25nano/producers/build_pcp5_package.py')
         self.assertEqual(scope['selection'], [('fes.pcp5', None)])
         self.assertFalse(scope['capped'])
-
-    def test_a_cdi_change_plans_the_cdi_package(self):
-        for path in ('cores/fes-cdi/rtl/cdi_core.sv', 'boards/de25nano/cdi/build.py',
-                     'boards/de25nano/producers/build_cdi_package.py', 'boards/de25nano/shared-rtl/fes_cdi_core.sv'):
-            path = 'sources/misteross/' + path
-            self.assertEqual(sp.pr_probe_ids([path], self.recipes, 'fes.menu'), {'fes.cdi'}, path)
-            jobs, scope = self.jobs([path])
-            self.assertEqual([(j['core_id'], j['model'], j['slug'], j['package_core_id'], j['producer_script'])
-                              for j in jobs],
-                             [('fes.cdi', 'cdi490', 'fes.cdi-cdi490', 'fes.cdi',
-                               'boards/de25nano/producers/build_cdi_package.py')], path)
-            self.assertFalse(scope['capped'])
 
     def test_a_named_model_is_the_only_model(self):
         jobs, _ = self.jobs(['sources/misteross/boards/de25nano/pc386/486dx/top.v'])

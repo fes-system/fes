@@ -19,7 +19,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/board"
 	"github.com/fes-system/fes/platform/embedded/fesos/board/de25nano"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
 	"github.com/fes-system/fes/platform/embedded/fesos/ext4"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
@@ -79,6 +79,9 @@ func decoded(s string, limit int) []byte {
 
 func main() {
 	de25nano.StartupCheckpoint("go_main")
+	// The heap may otherwise grow to twice what is live, and there is no more
+	// than about 170 MiB for it.
+	debug.SetMemoryLimit(128 << 20)
 	panicReboot, panicFlagErr := psci.ParsePanicRebootFlag(expectedPanicReboot)
 	if panicFlagErr != nil {
 		panic(panicFlagErr)

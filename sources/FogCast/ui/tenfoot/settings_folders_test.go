@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,6 +31,8 @@ type fakeFolderHostServer struct {
 	scanQueries []string
 	scanPolls   int
 	patchBodies []string
+	places      *hostclient.GamesPlaces // set: the host keeps games places
+	placeCalls  []string
 	pagePIN     string // set: the host serves the games page with this PIN
 }
 
@@ -77,6 +80,28 @@ func (f *fakeFolderHostServer) handler() http.Handler {
 			f.mu.Lock()
 			f.scanPolls++
 			_ = json.NewEncoder(w).Encode(f.scan)
+			f.mu.Unlock()
+		case strings.HasPrefix(r.URL.Path, "/api/v1/library/places") && f.places != nil:
+			raw, _ := io.ReadAll(r.Body)
+			f.mu.Lock()
+			if r.Method != http.MethodGet {
+				f.placeCalls = append(f.placeCalls, strings.Join(strings.Fields(r.Method+" "+strings.TrimPrefix(r.URL.RequestURI(), "/api/v1/library/places")+" "+string(raw)), " "))
+			}
+			switch {
+			case r.Method == http.MethodDelete:
+				w.WriteHeader(http.StatusNoContent)
+			case r.Method == http.MethodPut:
+				f.places.Chosen = nil
+				if strings.Contains(string(raw), "false") {
+					f.places.Chosen = []string{path.Base(r.URL.Path)}
+				}
+				_ = json.NewEncoder(w).Encode(f.places)
+			case r.Method == http.MethodPost && r.URL.Path == "/api/v1/library/places":
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(f.places)
+			default:
+				_ = json.NewEncoder(w).Encode(f.places)
+			}
 			f.mu.Unlock()
 		case r.URL.Path == "/api/v1/library/storage":
 			_ = json.NewEncoder(w).Encode(map[string]any{"media_objects": 0, "disk_total_bytes": 1 << 20})
@@ -138,9 +163,9 @@ func TestSettingsGamesFoldersListFoldersByPlace(t *testing.T) {
 		t.Fatalf("first row = %#v, want Add games", first)
 	}
 	for id, want := range map[string]string{
-		"library-0": "This FES's card › ZX81 · 2 games",
-		"library-1": "USB drive › Games › Spectrum · 18 games · 3 unrecognised",
-		"library-2": "Network share › C64 · Offline: share offline",
+		"library-0": "2 games · This FES's card › ZX81",
+		"library-1": "18 games · 3 unrecognised · USB drive › Games › Spectrum",
+		"library-2": "Offline: share offline · Network share › C64",
 	} {
 		if row := settingsRowByID(t, app, id); row.Value != want {
 			t.Fatalf("%s = %q, want %q", id, row.Value, want)
@@ -238,8 +263,13 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 		return s.Room.ID == "example.setup-folders" && roomTextHas(s, "Continue")
 	})
 	app.HandleCommand(CmdSelect, time.Now())
+	// The button that goes on has the focus; the systems are above it.
 	waitFor(t, app, "Found screen", func(s Snapshot) bool {
-		return roomTextHas(s, "FES FOUND 12 GAMES") && s.Room.Destination.LauncherAction == "games_folders" && s.Room.Destination.System == "spectrum"
+		return roomTextHas(s, "FES FOUND 12 GAMES") && strings.HasPrefix(s.Room.Destination.LauncherAction, "setup_")
+	})
+	app.HandleCommand(CmdUp, time.Now())
+	waitFor(t, app, "a system's folder", func(s Snapshot) bool {
+		return s.Room.Destination.LauncherAction == "games_folders" && s.Room.Destination.System == "spectrum"
 	})
 	app.HandleCommand(CmdSelect, time.Now())
 	waitSnapshot(t, app, func(s Snapshot) bool {

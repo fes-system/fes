@@ -120,7 +120,7 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             (not standard_core or core_id in ('fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500',
                                                'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3',
                                                'fes.pentagon', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.pc386', 'fes.pcp5',
-                                               'fes.ramtest', 'fes.core-pilot', 'fes.cdi') or
+                                               'fes.ramtest', 'fes.core-pilot', 'fes.appcore-bench', 'fes.cdi') or
                              # Every MiSTer port shares the DE25 MiSTer shell's board (ADR 0011).
                              re.fullmatch(r'mister\.[a-z0-9][a-z0-9-]*', str(core_id)) is not None or
                              # So does every native family's computer; fes doesn't list those it doesn't hold.
@@ -221,7 +221,7 @@ def nds_audio(record):
             'unsupported DS audio selection')
     from boards.de25nano.dreamcast import audio
     require(record.get('source_inputs', {}).get('boards/de25nano/dreamcast/audio.py') ==
-            sha(Path(audio.__file__).read_bytes()) == '8397680ab9ea446dad4d45be8893a6cdd96dbc0a2b236053554e4aca13262208',
+            sha(Path(audio.__file__).read_bytes()) == '4ad0c3139729bb4ebae79dd325cc88317c1ec3653d3c2a3f25d3b03c972bbdac',
             'DS stereo derivation differs from captured or reviewed source')
     return True
 

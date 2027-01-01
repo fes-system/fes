@@ -2,12 +2,14 @@ package tenfoot
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
@@ -42,7 +44,7 @@ func TestCoresAreCreditedToTheProjectTheyComeFrom(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		startCreditedHome(t, app, dir)
+		startCreditedHome(t, app, dir, "mister.nes", "mister.jtcps1", "mister.fes-pce")
 
 		snap := waitFor(t, app, "Elite's systems", func(s Snapshot) bool {
 			return roomTextHas(s, "NES MiSTer")
@@ -91,15 +93,20 @@ func TestCoresAreCreditedToTheProjectTheyComeFrom(t *testing.T) {
 	}
 }
 
-func startCreditedHome(t *testing.T, app *App, dir string) {
+// startCreditedHome opens Home with ports installed beside the fixture cores.
+func startCreditedHome(t *testing.T, app *App, dir string, ports ...string) {
 	t.Helper()
+	cores := homeComputerCores()
+	for i, id := range ports {
+		cores = append(cores, localcores.Core{PackageID: strings.Repeat(string("def"[i]), 64), CoreID: id, Name: id, Cartridge: true, Needs: "unsupported"})
+	}
 	if err := saveTenfootPrefs(dir+"/tenfoot.json", tenfootPrefs{SafeAreaPct: DefaultSafeAreaPct, SetupDone: true, FirmwareInfoSeen: []string{"spectrum"}}); err != nil {
 		t.Fatal(err)
 	}
 	app.SetPrefsPath(dir + "/tenfoot.json")
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRoom(defaultHomeID)
-	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.SetKitLocal(&fakeLocalCores{cores: cores}, &fakePadFeed{})
 	app.SetTheme(theme.Retro())
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)

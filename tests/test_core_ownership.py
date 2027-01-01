@@ -65,12 +65,6 @@ class OwnershipTest(unittest.TestCase):
         self.assertIn('sources/misteross/cores/fes-pcp5', paths)
         self.assertIn('sources/misteross/boards/de25nano/pcp5', paths)
 
-    def test_cdi_owns_its_core_board_directory_and_shell(self):
-        paths = core_ownership.owned_paths(recipes.recipe_for('fes.cdi', board='de25-nano'))
-        self.assertEqual(paths, ['sources/misteross/' + path for path in (
-            'boards/de25nano/cdi', 'boards/de25nano/producers/build_cdi_package.py',
-            'boards/de25nano/quartus.lock', 'boards/de25nano/shared-rtl/fes_cdi_core.sv', 'cores/fes-cdi')])
-
     def test_board_paths_add_to_the_core(self):
         de25 = core_ownership.owned_paths(recipes.recipe_for('fes.ramtest', board='de25-nano'))
         de10 = core_ownership.owned_paths(recipes.recipe_for('fes.ramtest'))
@@ -145,7 +139,7 @@ class ContractTest(unittest.TestCase):
 
     def test_a_package_declaring_contractless_interfaces_is_kept(self):
         manifest = dict(self.manifest, interfaces=[
-            {'id': 'fes.expansion.coleco-bus', 'major': 2, 'minor': 0, 'required': False},
+            {'id': 'fes.expansion.zx81-bus', 'major': 2, 'minor': 0, 'required': False},
             {'id': 'fes.capture.de25-native', 'major': 1, 'minor': 0, 'required': False}])
         self.assertEqual(core_ownership.incompatibilities(manifest, self.registry), [])
         manifest['interfaces'][0]['major'] = 1

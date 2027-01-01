@@ -6,7 +6,7 @@ import (
 	"errors"
 	"unsafe"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/monoclock"
+	"github.com/fes-system/fes/platform/de25runtime/monoclock"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 )
 
@@ -117,8 +117,23 @@ func fulfillWaiters(waiters []chan frameCaptureResult, frame CapturedFrame, err 
 	}
 }
 
-func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palette *[256]uint32) (CapturedFrame, bool) {
-	if frame.slotIndex < 0 || frame.slotIndex >= CaptureSlotCount || frame.width <= 0 || frame.height <= 0 {
+// unpackRowRGB24 fetches a row of BGRX8888 pixels in bulk before unpacking it:
+// these buffers are not cached, and reading them pixel by pixel takes longer
+// than a core leaves a 1280x720 picture in place.
+func unpackRowRGB24(dst []byte, rowAddr uint64, w int) {
+	var row [OutWidth]uint32
+	copy(row[:w], unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), w))
+	for x, px := range row[:w] {
+		dst[x*3+0] = byte(px >> 16)
+		dst[x*3+1] = byte(px >> 8)
+		dst[x*3+2] = byte(px)
+	}
+}
+
+// captureRawFrameRGB24 unpacks a frame into *buf, which it replaces only if it
+// is too small, so that a retry needs no second buffer.
+func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palette *[256]uint32, buf *[]byte) (CapturedFrame, bool) {
+	if frame.slotIndex < 0 || frame.slotIndex >= CaptureSlotCount || frame.width <= 0 || frame.width > OutWidth || frame.height <= 0 {
 		return CapturedFrame{}, false
 	}
 	base := mapping.CaptureSlots[frame.slotIndex]
@@ -144,8 +159,14 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 	}
 
 	strideWords := CaptureStrideWords(frame.format)
+	if frame.format == FormatDirect {
+		base, strideWords = frame.pixels, frame.strideWords
+	}
 	w, h := frame.width, frame.height
-	rgb := make([]byte, w*h*3)
+	if len(*buf) < w*h*3 {
+		*buf = make([]byte, w*h*3)
+	}
+	rgb := (*buf)[:w*h*3]
 
 	for y := 0; y < h; y++ {
 		rowAddr := uint64(base) + uint64(y)*strideWords*4
@@ -180,14 +201,8 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 				dst[x*3+1] = byte((g6 << 2) | (g6 >> 4))
 				dst[x*3+2] = byte((b5 << 3) | (b5 >> 2))
 			}
-		default: // FormatBGRX8888 ("fvc1")
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), w)
-			for x := 0; x < w; x++ {
-				px := words[x]
-				dst[x*3+0] = byte(px >> 16)
-				dst[x*3+1] = byte(px >> 8)
-				dst[x*3+2] = byte(px)
-			}
+		default: // FormatBGRX8888 ("fvc1") and FormatDirect ("fvd1")
+			unpackRowRGB24(dst, rowAddr, w)
 		}
 	}
 
@@ -221,26 +236,12 @@ func captureDisplayFrameRGB24(mapping Mapping, slot uint8, cropped bool, seq uin
 	if cropped {
 		for y := 0; y < PictureHeight; y++ {
 			rowAddr := uint64(base) + uint64(y)*uint64(PictureWidth)*4
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), PictureWidth)
-			dst := rgb[(y*OutWidth+PictureLeft)*3 : (y*OutWidth+PictureLeft+PictureWidth)*3]
-			for x := 0; x < PictureWidth; x++ {
-				px := words[x]
-				dst[x*3+0] = byte(px >> 16)
-				dst[x*3+1] = byte(px >> 8)
-				dst[x*3+2] = byte(px)
-			}
+			unpackRowRGB24(rgb[(y*OutWidth+PictureLeft)*3:], rowAddr, PictureWidth)
 		}
 	} else {
 		for y := 0; y < OutHeight; y++ {
 			rowAddr := uint64(base) + uint64(y)*uint64(OutWidth)*4
-			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), OutWidth)
-			dst := rgb[y*OutWidth*3 : (y+1)*OutWidth*3]
-			for x := 0; x < OutWidth; x++ {
-				px := words[x]
-				dst[x*3+0] = byte(px >> 16)
-				dst[x*3+1] = byte(px >> 8)
-				dst[x*3+2] = byte(px)
-			}
+			unpackRowRGB24(rgb[y*OutWidth*3:], rowAddr, OutWidth)
 		}
 	}
 	return CapturedFrame{
@@ -253,4 +254,24 @@ func captureDisplayFrameRGB24(mapping Mapping, slot uint8, cropped bool, seq uin
 		MonotonicNS:   monoclock.NowNS(),
 		RGB24:         rgb,
 	}, nil
+}
+
+// stackNDSPanelsRGB24 rearranges a 512x192 side-by-side DS capture into a 256x384 stacked frame.
+func stackNDSPanelsRGB24(raw CapturedFrame) CapturedFrame {
+	const panelRow = NDSWidth * 3
+	srcStride := int(raw.Stride)
+	if int(raw.Width) != 2*NDSWidth || int(raw.Height) != NDSHeight || len(raw.RGB24) < srcStride*NDSHeight {
+		return raw
+	}
+	stacked := make([]byte, panelRow*2*NDSHeight)
+	for y := 0; y < NDSHeight; y++ {
+		copy(stacked[y*panelRow:(y+1)*panelRow], raw.RGB24[y*srcStride:y*srcStride+panelRow])
+		copy(stacked[(y+NDSHeight)*panelRow:(y+NDSHeight+1)*panelRow], raw.RGB24[y*srcStride+panelRow:y*srcStride+2*panelRow])
+	}
+	out := raw
+	out.Width = NDSWidth
+	out.Height = 2 * NDSHeight
+	out.Stride = panelRow
+	out.RGB24 = stacked
+	return out
 }

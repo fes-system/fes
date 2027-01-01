@@ -112,7 +112,7 @@ func programmingShortcut(kind InputKind, enabled bool) string {
 }
 
 func (k GuestKeyboard) hints(snap Snapshot) string {
-	if snap.Affinity == InputMouse {
+	if snap.Affinity == InputMouse && !k.ProgrammingAvailable {
 		return "Click outside to play"
 	}
 	hints := "D-pad Move  A Press  B Play"
@@ -132,10 +132,14 @@ func (k GuestKeyboard) hints(snap Snapshot) string {
 		}
 		hints += programmingShortcut(snap.Affinity, k.ProgrammingEnabled)
 	}
+	switchKey := "Tab"
+	if snap.Affinity == InputGamepad {
+		switchKey = "X"
+	}
 	if snap.Session.LoadTape {
-		hints += "  X Media"
+		hints += "  " + switchKey + " Media"
 	} else if k.Setup {
-		hints += "  X Controls"
+		hints += "  " + switchKey + " Controls"
 	}
 	return snap.padHint(hints)
 }
@@ -204,7 +208,7 @@ func drawGuestKeyboard(dev gfx.Device, snap Snapshot, labels map[string]gpuTextu
 	text(name, k.title(), 25, letters, -1)
 	message := bar
 	message.Min.X = name.Max.X + px(12)
-	if k.Status == "" {
+	if k.Status == "" || k.ProgrammingAvailable {
 		right := bar
 		right.Min.X = right.Max.X - px(475)
 		text(right, k.hints(snap), 18, letters, 1)

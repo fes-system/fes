@@ -3,13 +3,17 @@
 
 DE25 kits are equivalent (Deano, 2026-12-10, fes#133): boards are discovered
 dynamically from ``DE25_KIT_STATUS_DIR`` (default ``/home/deano/kit-status``)
-using ``de25-<SERIAL>-STATUS.md`` files, and the first free capable board is
-used. The one difference is HDMI capture. DE25 kits share a single physical
-HDMI switch. Capture defaults to J8G (``TRWU8J8G``): video jobs and jobs that
-do not declare ``needs_video`` go to the capture kit and wait for it. ``--kit``
+using ``de25-<SERIAL>-STATUS.md`` files for lab kits and
+``joined-de25-<SERIAL>-STATUS.md`` files for kits that joined by themselves.
+The live pool is the lab kits J8G and CBL plus any joined kits; more can
+join or leave. The first free capable board is used. HDMI capture is only
+on J8G (``TRWU8J8G``). DE25 kits share a single physical HDMI switch.
+Capture defaults to J8G: video jobs and jobs that do not declare
+``needs_video`` go to the capture kit and wait for it. ``--kit``
 on a non-capture kit with video is refused while capture is elsewhere. Jobs
 that declare ``needs_video`` = no prefer a free kit without capture, leaving
-the capture kit free for video. Record a moved switch with
+the capture kit free for video. Network frame capture works on any DE25 kit
+running the FES runtime. Record a moved switch with
 ``DE25_HDMI_SWITCH=<SHORT|SERIAL>``, or a one-word file ``DE25_HDMI_SWITCH``
 next to this module. A video job is never put on a kit without capture.
 
@@ -137,11 +141,51 @@ def serial_device_path(serial: str, by_id_dir: str | os.PathLike | None = None) 
     return serial_by_id_dir(by_id_dir) / f"usb-TERASIC_DE25-Nano_{serial}-if02-port0"
 
 
+_SERIAL_BY_ID_RE = re.compile(r"^usb-TERASIC_DE25-Nano_([A-Za-z0-9]+)-if02-port0$")
+
+
+def discover_local_usb_serials(by_id_dir: str | os.PathLike | None = None) -> dict[str, Path]:
+    """Return ``{usb_serial: path}`` for local DE25-Nano ``if02-port0`` devices."""
+    directory = serial_by_id_dir(by_id_dir)
+    found: dict[str, Path] = {}
+    try:
+        entries = sorted(directory.iterdir(), key=lambda p: p.name) if directory.is_dir() else []
+    except OSError:
+        return {}
+    for entry in entries:
+        match = _SERIAL_BY_ID_RE.match(entry.name)
+        if match:
+            found[match.group(1)] = entry
+    return found
+
+
+def _baseline_serial_binding(path: str) -> tuple[str, str]:
+    """Return (usb_serial, uart_dev) recorded in a kit baseline JSON, or ('', '')."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    raw_usb = str(data.get("usb_serial") or "").strip()
+    raw_dev = str(data.get("uart_dev") or "").strip()
+    if raw_dev:
+        if not raw_usb:
+            match = _SERIAL_BY_ID_RE.match(Path(raw_dev).name)
+            if match:
+                raw_usb = match.group(1)
+        return raw_usb, raw_dev
+    if raw_usb and re.fullmatch(r"[A-Za-z0-9]{4,32}", raw_usb):
+        return raw_usb, str(serial_device_path(raw_usb))
+    return "", ""
+
+
 def has_serial_console(name: str, boards: Mapping[str, dict] | None = None) -> bool:
     """Return True if board ``name`` has a local USB-serial console on this host."""
     active = boards if boards is not None else _boards()
     board = active.get(name, {})
-    if board.get("joined"):
+    joined_uart_dev = str(board.get("uart_dev") or "").strip()
+    if board.get("joined") and not joined_uart_dev:
         return False
     short = _short_for(name, active)
     kit_id = str(board.get("kit_id") or f"de25-{short.lower()}")
@@ -157,13 +201,15 @@ def has_serial_console(name: str, boards: Mapping[str, dict] | None = None) -> b
     if "serial" in (board.get("capabilities") or ()):
         return True
     try:
+        if joined_uart_dev:
+            return Path(joined_uart_dev).exists()
         return serial_device_path(name).exists()
     except OSError:
         return False
 
 
 def kit_status_dir(override: str | os.PathLike | None = None) -> Path:
-    """Directory storing ``de25-<SERIAL>-STATUS.md`` ledger files."""
+    """Directory storing lab ``de25-<SERIAL>-STATUS.md`` and joined ``joined-de25-<SERIAL>-STATUS.md`` ledgers."""
     if override is not None:
         return Path(override)
     raw = os.environ.get("DE25_KIT_STATUS_DIR")
@@ -221,20 +267,28 @@ def _build_board(serial: str, status_dir: Path,
     kit_id = f"de25-{short.lower()}"
     resolved_ldir = ldir if ldir is not None else locks_dir()
     restore_baseline = _restore_baseline_path(serial, bdir if bdir is not None else baselines_dir())
+    usb_serial, uart_dev = _baseline_serial_binding(restore_baseline) if joined else ("", "")
+    locks = (
+        status_dir / f"de25-{serial}-STATUS.lock",
+        status_dir / f"de25-{serial}-STATUS.md.lock",
+        status_dir / f"de25-{serial}-UART.lock",
+        resolved_ldir / f"de25-{short.lower()}.lock",
+    )
+    if joined and usb_serial:
+        usb_lock = status_dir / f"de25-{usb_serial}-UART.lock"
+        if usb_lock not in locks:
+            locks = locks + (usb_lock,)
     return {
         "kit_id": kit_id,
         "short": short,
         "serial": serial,
+        "usb_serial": usb_serial,
+        "uart_dev": uart_dev,
         "joined": {"mac": _joined_mac(restore_baseline)} if joined else None,
         "capture_capable": not joined and _capture_capable_for(serial, short, kit_id),
         "capabilities": frozenset({"ssh", "network_video"}),  # hdmi_capture and serial are dynamic: see board_capabilities()
         "status": status_dir / f"{'joined-' if joined else ''}de25-{serial}-STATUS.md",
-        "locks": (
-            status_dir / f"de25-{serial}-STATUS.lock",
-            status_dir / f"de25-{serial}-STATUS.md.lock",
-            status_dir / f"de25-{serial}-UART.lock",
-            resolved_ldir / f"de25-{short.lower()}.lock",
-        ),
+        "locks": locks,
         "free_marker": "KIT D25 FREE (baseline verified)",
         "free_markers": ("KIT D25 FREE (baseline verified)", "KIT D25 FREE (Linux image verified)"),
         "restore_baseline": restore_baseline,
@@ -242,7 +296,8 @@ def _build_board(serial: str, status_dir: Path,
 
 
 def discover_boards(status_dir: str | os.PathLike | None = None) -> dict[str, dict]:
-    """Discover DE25 boards from ``de25-<SERIAL>-STATUS.md`` files in ``status_dir``.
+    """Discover DE25 boards from lab ``de25-<SERIAL>-STATUS.md`` and joined
+    ``joined-de25-<SERIAL>-STATUS.md`` files in ``status_dir``.
 
     When neither ``status_dir`` nor ``DE25_KIT_STATUS_DIR`` is set and
     ``DEFAULT_KIT_STATUS_DIR`` does not exist (for example in host unit tests),
@@ -479,7 +534,7 @@ def eligible_boards(needs_video: bool | str | None = None, switch: str | None = 
         needed.add("network_video")
     if needs_serial:
         needed.add("serial")
-    allow_joined = joined_kits and mode != "hdmi" and not needs_serial
+    allow_joined = joined_kits and mode != "hdmi"
     names = [
         n for n in active
         if (not active[n].get("joined") or allow_joined)
@@ -496,12 +551,14 @@ def choose_board(needs_video: bool | str | None = None,
                  switch: str | None = None,
                  boards: Mapping[str, dict] | None = None,
                  *,
+                 joined_kits: bool = False,
                  needs_serial: bool = False) -> str | None:
     """Choose the first free capable board; DE25 kits are otherwise equivalent."""
     active = boards if boards is not None else _boards()
     free = set(available) if available is not None else set(active)
     return next(
-        (name for name in eligible_boards(needs_video, switch, boards=active, needs_serial=needs_serial)
+        (name for name in eligible_boards(needs_video, switch, boards=active,
+                                          joined_kits=joined_kits, needs_serial=needs_serial)
          if name in free),
         None,
     )
@@ -511,19 +568,22 @@ def refusal(needs_video: bool | str | None, available: Iterable[str],
             switch: str | None = None,
             boards: Mapping[str, dict] | None = None,
             *,
+            joined_kits: bool = False,
             needs_serial: bool = False) -> str:
     """Why a video or serial job gets no board although another DE25 kit is free ('' if none)."""
     mode = _normalize_video_need(needs_video)
     active = boards if boards is not None else _boards()
     sw = switch or hdmi_switch(active)
     free = set(available)
-    if choose_board(needs_video, free, sw, boards=active, needs_serial=needs_serial) is not None:
+    if choose_board(needs_video, free, sw, boards=active,
+                    joined_kits=joined_kits, needs_serial=needs_serial) is not None:
         return ""
     if needs_serial and free:
-        serial_free = [n for n in active if n in free and has_serial_console(n, active)]
+        eligible_pool = [n for n in active if not active[n].get("joined") or joined_kits]
+        serial_free = [n for n in eligible_pool if n in free and has_serial_console(n, active)]
         if not serial_free:
-            serial_busy = [n for n in active if n not in free and has_serial_console(n, active)]
-            nonserial_free = [n for n in active if n in free and not has_serial_console(n, active)]
+            serial_busy = [n for n in eligible_pool if n not in free and has_serial_console(n, active)]
+            nonserial_free = [n for n in eligible_pool if n in free and not has_serial_console(n, active)]
             if not serial_busy:
                 return "serial job waits: no DE25 kit on this host has a local USB-serial console."
             busy_shorts = ", ".join(_short_for(n, active) for n in serial_busy)
@@ -1883,7 +1943,7 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
             claim = _try_acquire_board(initial_names, None, live_tickets, menu_down_ok, fresh=True)
         if claim is None:
             print("no free DE25 board satisfies the declared capabilities", file=sys.stderr)
-            note = refusal(needs_video, available_boards(), needs_serial=needs_serial)
+            note = refusal(needs_video, available_boards(), joined_kits=joined_kits, needs_serial=needs_serial)
             if note:
                 print(note, file=sys.stderr)
             return 3
@@ -1917,7 +1977,7 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
                     print(f"timed out after {wait_timeout}s waiting in DE25 FIFO queue (ticket {ticket_id})",
                           file=sys.stderr)
                     return 124
-                note = refusal(needs_video, available_boards(), needs_serial=needs_serial)
+                note = refusal(needs_video, available_boards(), joined_kits=joined_kits, needs_serial=needs_serial)
                 msg = f"de25_pool: waiting in FIFO queue ({pos}/{total}, ticket={ticket_id})" + (f": {note}" if note else "")
                 if msg != last_status_msg:
                     print(msg, file=sys.stderr, flush=True)
@@ -1967,6 +2027,8 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
         })
         if owner:
             env["DE25_POOL_OWNER"] = owner
+        if board.get("uart_dev"):
+            env["DE25_UART_DEV"] = str(board["uart_dev"])
         print(json.dumps({
             "selected": name,
             "needs_video": needs_video,
@@ -2081,7 +2143,7 @@ def main(argv: list[str] | None = None) -> int:
             None,
         ),
     }
-    note = refusal(need, free, needs_serial=args.needs_serial)
+    note = refusal(need, free, joined_kits=args.joined_kits, needs_serial=args.needs_serial)
     if note:
         out["note"] = note
     print(json.dumps(out, indent=2))

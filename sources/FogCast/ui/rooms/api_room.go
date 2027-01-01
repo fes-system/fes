@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 
@@ -101,6 +101,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	// family_label, mark, model, media, disk, cassette, hint, drive,
 	// maker, year, system, systems (every system it plays, its own first),
 	// origin, core_class, shelf, adf (its floppy drives take Amiga disks),
+	// disc (its system's games are discs),
 	// icon (the icon blob's digest when the entry names one; pass it to
 	// image.core_icon) and facts ({label, value} pairs). stdlib/systems.lua
 	// builds its rows from it.
@@ -154,6 +155,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	t.RawSetString("overlay", lua.LBool(false))
 	t.RawSetString("initial_game_id", lua.LString(r.opts.InitialGameID))
 	t.RawSetString("initial_core_id", lua.LString(r.opts.InitialCoreID))
+	t.RawSetString("initial_model", lua.LBool(r.opts.InitialModel))
 	th := r.opts.Theme
 	colors := L.NewTable()
 	background := FormatHexColor(th.SofaBackground)
@@ -623,6 +625,9 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		}
 		if slices.Contains(c.MediaProfile.Extensions, ".adf") {
 			row.RawSetString("adf", lua.LTrue)
+		}
+		if own, ok := systems.Lookup(protocol.System(c.System)); ok && slices.Contains(own.Extensions, ".chd") {
+			row.RawSetString("disc", lua.LTrue)
 		}
 		if c.Icon != nil && r.opts.CoreIcon != nil {
 			row.RawSetString("icon", lua.LString(c.Icon.SHA256))

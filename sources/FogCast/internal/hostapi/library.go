@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -164,6 +165,7 @@ func handleGamesWindow(w http.ResponseWriter, r *http.Request, service Service) 
 		Query:  query,
 		Offset: offset,
 		Letter: strings.TrimSpace(values.Get("letter")),
+		Around: strings.TrimSpace(values.Get("around")),
 	}
 	var page catalog.WindowPage
 	if windower, ok := service.(libraryWindowService); ok {
@@ -245,6 +247,7 @@ func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQ
 		Text:           wq.Text,
 		Platforms:      wq.Platforms,
 		CoreIDs:        wq.CoreIDs,
+		CoreSystems:    wq.CoreSystems,
 		Region:         wq.Region,
 		Genre:          wq.Genre,
 		Year:           wq.Year,
@@ -276,6 +279,11 @@ func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQ
 	limit := wq.Limit
 	if limit <= 0 {
 		limit = catalog.DefaultWindowLimit
+	}
+	if wq.Around != "" {
+		if i := slices.IndexFunc(page.Games, func(g catalog.Game) bool { return g.ID == wq.Around }); i >= 0 {
+			offset = catalog.PageAround(i, limit)
+		}
 	}
 	total := len(page.Games)
 	if offset >= total {
@@ -328,6 +336,11 @@ func parseGameQuery(r *http.Request) (catalog.Query, error) {
 	for _, coreID := range values["core_id"] {
 		if coreID = strings.TrimSpace(coreID); coreID != "" {
 			query.CoreIDs = append(query.CoreIDs, coreID)
+		}
+	}
+	for _, system := range values["core_system"] {
+		if system = strings.TrimSpace(system); system != "" {
+			query.CoreSystems = append(query.CoreSystems, protocol.System(system))
 		}
 	}
 	switch strings.TrimSpace(values.Get("grouped")) {
@@ -409,7 +422,7 @@ func fallbackGamePage(ctx context.Context, service Service, query catalog.Query)
 	filtered := make([]catalog.Game, 0, len(games))
 	for _, game := range games {
 		if len(coreIDs) > 0 {
-			if _, ok := coreIDs[coreByGame[game.ID]]; !ok {
+			if _, ok := coreIDs[coreByGame[game.ID]]; !ok && !slices.Contains(query.CoreSystems, game.System) {
 				continue
 			}
 		}

@@ -132,7 +132,7 @@ def select_rushnattack_diagnostic(games: list[dict]) -> str:
 def stage(spec: dict, cores: list[str], out: Path, games: Path, bios: Path) -> dict:
     config = {"firmware": {}, "mister": {}, "libraries": []}
     for core in cores:
-        if core in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"):
+        if core in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"):
             fixtures = runpy.run_path(str(Path(__file__).with_name("de25_arcade_fixtures.py")))
             library = out / core
             library.mkdir(parents=True)

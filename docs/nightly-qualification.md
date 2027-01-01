@@ -1,8 +1,10 @@
 # Nightly core qualification
 
-The qualification job in the [nightly workflow](../.github/workflows/nightly.yml)
-takes the event's main SHA after the full-tier plan and FPGA producer checks
-pass. It uses the protected main runner environment. A missed night leaves the
+The qualification job runs in the distribution repository's nightly
+(fes-system/fes-distribution, `.github/workflows/nightly.yml`). It takes the
+fes commit the distribution pins once fes's own
+[nightly workflow](../.github/workflows/nightly.yml) at that commit has passed
+the full-tier plan and FPGA producer checks. It uses the protected main runner environment. A missed night leaves the
 previous selections readable.
 
 ## From the distribution repository
@@ -73,7 +75,7 @@ one of these holds (`scripts/core_ownership.py`):
   `de10-nano/fes.pong`, or run with `--rebuild BOARD/CORE`.
 
 A MiSTer port ([ADR 0011](adr/0011-mister-ports-as-forks.md)) is a DE25 cell
-whose recipe comes from its row in [config/cores.toml](../config/cores.toml):
+whose recipe comes from its row in [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml):
 the generic producer
 `sources/misteross/boards/de25nano/producers/build_mister_port_package.py`
 with the fork and pinned commit as producer options. A moved pin is a new
@@ -285,7 +287,7 @@ Every cell's current qualified object is the official `nightly` channel
 `scripts/nightly_catalog.py` takes each cell with an `object` in
 `state.json`, re-checks its tree identity, PASS evidence and package
 identity, and publishes the rows of
-[`config/catalog-v2/official.toml`](../config/catalog-v2/official.toml) that
+[`config/catalog-v2/official.toml`](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml) that
 have a qualified cell, pointed at that cell's archive. A qualified cell with
 no official row (and not MENU) is reported as `unlisted` and left out. So is
 the cell of a core whose recipe was deleted: while the live index still lists
@@ -306,7 +308,7 @@ API on a DE25).
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate
-([catalog README](../config/catalog-v2/README.md#nightly-channel-key)).
+([catalog README](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/README.md#nightly-channel-key)).
 The key and certificate live on Powerboat in `~/.config/fes-catalog/`
 (`nightly-signing.pem`, `nightly-channel-key/`), backed up on wizball at the
 same path. The store lives on chip, so Powerboat mirrors the current objects
@@ -523,8 +525,10 @@ shares with PR runs, and the pool picks the kit, claims it and releases it. A
 cell that needs physical HDMI gets the kit the capture switch points at (J8G
 unless `DE25_HDMI_SWITCH` says otherwise); network-video and no-video cells
 can run on any eligible kit. `hil.video` set to `false` marks a no-video cell.
-A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, `A`,
-`B`); the pool refuses a named DE25 kit that cannot do the cell's video. A
+A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, a
+joined kit's short name or `NET` serial, `A`, `B`); the pool refuses a
+named DE25 kit that cannot do the cell's video. The live DE25 list is in
+[Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). A
 digest-specific run directory retains the raw kit evidence and verified sealed
 package for retries.
 
@@ -562,6 +566,12 @@ the coordinator consider earlier complete sets. The release owner may also
 submit an exact request-bound verdict using `record` after a separate
 release-matched kit run. The bootstrap-only release uses its existing
 Linux MENU admission path.
+
+Admission and `select --catalog-output` use the same private
+[ZX81 development catalog](../config/de10-zx81-release.toml). The worker reads
+the family pin from the qualified object and verifies the prepared archive
+against that pin. The family recipe lives in the assembled tree. Updating the
+worker requires updating the installed release adapter on the build runner.
 
 For an operator-approved correction to a kit gate, run
 `retry-staged --request OLD_KIT_REQUEST_SHA256 --config /absolute/releases.json`

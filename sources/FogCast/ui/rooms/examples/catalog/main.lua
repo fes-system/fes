@@ -121,10 +121,14 @@ local function report_jobs()
   end
 end
 
+-- The cores a filter keeps, by filter, for one snapshot: every draw asks.
+local filtered = {}
+
 local function current_items()
   local tab = TABS[tab_i].id
   if tab == "cores" then
     local f = CORE_FILTERS[filter_i].id
+    if filtered[f] then return filtered[f] end
     local out = {}
     for _, c in ipairs(snap.cores or {}) do
       local keep = false
@@ -139,6 +143,7 @@ local function current_items()
       end
       if keep then out[#out + 1] = c end
     end
+    filtered[f] = out
     return out
   elseif tab == "rooms" then
     return snap.rooms or {}
@@ -163,8 +168,11 @@ end
 
 -- Get More draws its own status and button legend (destination_panel =
 -- "none") and publishes no destination, so Confirm and Y reach the room.
+-- Every change of the games-found window ends here too: while it is open, it
+-- is a menu of the room's own, so Back closes it and not the page.
 local function publish_destination()
   destination.clear()
+  room.modal(onboarding ~= nil)
 end
 
 local process_ready_queue
@@ -196,11 +204,19 @@ process_ready_queue = function()
   catalog.detect_folders(job.source_id or "", job.target_id, function(folders, det_err)
     detecting_folders = false
     if det_err == nil and type(folders) == "table" then
-      local candidates = {}
+      -- Games FES found before this core was installed are in the library
+      -- already: say so. Only a folder that is not needs asking about.
+      local candidates, there, from = {}, 0, nil
       for _, f in ipairs(folders) do
-        if not f.already_added and (f.game_count or 0) > 0 then
+        if f.already_added then
+          there = there + (f.game_count or 0)
+          from = from or f.label or f.path
+        elseif (f.game_count or 0) > 0 then
           candidates[#candidates + 1] = f
         end
+      end
+      if there > 0 then
+        status_msg = string.format("%s installed. Your games for it are in the library: %s (%d %s)", job.label, from, there, there == 1 and "file" or "files")
       end
       if #candidates > 0 and onboarding == nil then
         onboarding = {
@@ -232,7 +248,7 @@ local function refresh(force)
     end
     load_err = nil
     snap = res or { sources = {}, cores = {}, rooms = {}, themes = {}, jobs = {} }
-    shown_rows, shown_details = {}, {}
+    shown_rows, shown_details, filtered = {}, {}, {}
     untested = {}
     for _, s in ipairs(snap.sources or {}) do
       if s.channel == "experimental" then untested[s.id] = "Experimental  ·  " end
@@ -841,6 +857,10 @@ local function ready(g, tab, items, last, rw, dw, ph)
   return serial == first
 end
 
+local function draw_status(g, status, y)
+  retro.text(g, retro.fit(g, status, g.w - 16), 8, y, { color = th().text, on = "background" })
+end
+
 -- Whether a picture of the list has been drawn.
 local opened = false
 
@@ -914,7 +934,7 @@ function draw()
   local status = status_msg
   if status == "" and (opening or loading) then status = "Checking the catalog…" end
   if status ~= "" then
-    retro.text(g, retro.fit(g, status, g.w - 16), 8, bottom + 1, { color = t.text, on = "background" })
+    gfx.segment("status|" .. status, draw_status, g, status, bottom + 1)
   end
   local keys = legend(tab, items[selected_i])
   gfx.segment("footer|" .. keys, retro.footer, g, keys)

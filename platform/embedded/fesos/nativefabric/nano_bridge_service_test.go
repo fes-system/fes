@@ -9,7 +9,7 @@ import (
 	"time"
 
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
 )
 
 // This adapter is test transport for the C service, never a Nano SiP binding.

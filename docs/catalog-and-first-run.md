@@ -6,7 +6,7 @@ records what the live tree wires up, and which catalog lists are still
 empty. The catalog lists were checked on 26 December 2026.
 
 Related: [What FES is today](what-fes-is-today.md),
-[catalog spec](../config/catalog-v2/README.md),
+[catalog spec](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/README.md),
 [bundled firmware](bundled-firmware.md),
 [ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md),
 [ADR 0014](adr/0014-firmware-from-the-catalog.md),
@@ -29,10 +29,8 @@ off until **Settings › Updates › Experimental cores** turns it on.
 
 The current publisher spec is
 [`config/catalog-v2/official.toml` in fes-distribution](https://github.com/fes-system/fes-distribution/blob/main/config/catalog-v2/official.toml).
-This tree still has an older copy, which goes when
-[ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)'s cut-over is
-done. The older copy still lists one row per ZX81, Spectrum and C64 model;
-those recipes are deleted, and the nightly skips the rows.
+fes no longer keeps a copy
+([ADR 0015](adr/0015-fes-is-a-leaf-distribution-repository.md)).
 
 The spec records, per core, only what a sealed `.fcore` does not carry:
 `release_scope`, `standing`, `core_class`, licence and media hints.
@@ -41,9 +39,8 @@ at publish time. Archives are staged beside the spec; they are not
 committed.
 
 Tenfoot shows a core by default when its saved catalog entry says `v1`
-or `v2`, and any core the player installs from Get More, until they remove
-it. Other held-back cores appear only under Show all cores.
-A bulk update does not count as installing. A core with no catalog entry is
+or `v2`, and any installed core that has an entry, until it is removed. Other
+held-back cores appear only under Show all cores. A core with no catalog entry is
 held back.
 
 ### What `official.toml` lists today
@@ -63,7 +60,6 @@ DE10-Nano rows (`fcore/de10_nano/…`):
 | `fes.pcxt-dos` | PC/XT | v2 | experimental |
 | `fes.pc386` | PC 386 | v2 | experimental |
 | `fes.pong` | Pong | held-back | supported |
-| `fes.coleco` | ColecoVision | held-back | supported |
 | `fes.ramtest` | RAM Tester | held-back | supported |
 | `fes.pc286` | PC 286 | held-back | experimental |
 
@@ -77,7 +73,7 @@ Absent from `official.toml` today:
 
 - MiSTer ports. The nightly catalog takes a qualified port's row from
   the fork's `fes/port.toml` at the pin in
-  [config/cores.toml](../config/cores.toml), never from this spec.
+  [config/cores.toml](https://github.com/fes-system/fes-distribution/blob/main/config/cores.toml), never from this spec.
 - `fes.menu`. MENU is factory display firmware, installed with the
   default image.
 
@@ -121,7 +117,11 @@ What is wired up:
   stages the ZX81-family ROMs, FES XT BIOS and the 36 KiB
   [FES Open C64](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/README.md) image.
   On a channel carrying that image, a C64 title with no saved firmware
-  selection uses it by default.
+  selection uses it by default. A separate [Field Notes 64](bundled-firmware.md#field-notes-64)
+  disk can accompany the C64. On a writable package its disk shelf makes
+  personal notebooks without changing the catalog copy. **Pick your systems**
+  preselects the C64 when the catalog supplies its ROM. If the catalog
+  offers only the notebook disk, setup still asks for the user's ROMs.
 
 What is still pending:
 
@@ -158,8 +158,8 @@ The steps, in the order `setup.go` walks them:
 | Network | `example.setup-network` | Shown only when the kit has no wired address. Continue appears once DHCP gives an address. Continue offline skips Update. When the host can set a static address, the step also offers **Set a static address**. |
 | Update | `example.setup-update` | Shown only when setup is not offline. Setup grows the data partition to fill the card, then updates kit software, the system image, and installed cores. The lane button on this step switches Stable or Nightly. Experimental stays in Settings. |
 | Start | `example.setup-start` | **Get me playing** walks the guided steps. **Set up myself** goes straight to Ready. |
-| Games | `example.setup-folders` | Guided path. Three cards side by side, usable together. **From a computer or phone**: the games page as a QR code, its address and PIN, and the games that have arrived so far. **On a network share**: the file servers FES found and the shares already added; pick one, then a folder on it (a share that wants a name and password points at the games page's Network share tab, or Y opens on-screen keys). Shown only on a card that can open shares (`/dev/fuse`). **On a USB drive**: a plugged-in drive shows up by itself. One folder is picked even when it holds a folder per system: FES sorts it into systems (`library.plan_folder`), saves those folders and scans them. The Found screen lists games per system, with Ready, Needs the core, or a Not sorted row; **Get the missing systems** goes on to Pick your systems, **Not now** (`setup_skip_systems`) goes past it. FES only reads chosen folders; it never moves, renames or creates files. |
-| Pick your systems | `example.setup-systems` | Guided path, and only with a network. Lists catalog machines a family at a time. Each row says what it needs: nothing, a free system file the catalog brings, or the owner's own ROM files. When the library scan found games, each row shows its count, the systems with games come first, and only those that need no ROM of the owner's are ticked (with no games found, every system that needs no ROM is ticked). Ticked rows install together with their starter games when the catalog lists those games. Opening it refreshes the catalog, which also brings installed systems any free files listed since; their rows name the free files they hold, and a system still missing one can be installed again. |
+| Games | `example.setup-folders` | Guided path. Three cards side by side, usable together. **From a computer or phone**: the games page as a QR code, its address and PIN, and the games that have arrived so far. **On a network share**: the file servers FES found and the shares already added; pick one, then a folder on it (a share that wants a name and password points at the games page's Network share tab, or Y opens on-screen keys). Shown only on a card that can open shares (`/dev/fuse`). **On a USB drive**: a plugged-in drive shows up by itself. One folder is picked even when it holds a folder per system: it becomes a games place (`library.add_place`), and FES finds the systems in it, scans them and picks up later changes by itself. When the player's folders sit side by side in one folder, a button offers to use all of that folder. The Found screen lists games per system, with Ready, Needs the core, or a Not sorted row; **Get the missing systems** goes on to Pick your systems, **Not now** (`setup_skip_systems`) goes past it. FES only reads chosen folders; it never moves, renames or creates files. |
+| Pick your systems | `example.setup-systems` | Guided path, and only with a network. Lists catalog machines a family at a time. Each row says what it needs: nothing, a free system file the catalog brings, or the owner's own ROM files. When the library scan found games, each row shows its count, the systems with games come first, and only those that need no ROM of the owner's are ticked (with no games found, every system that needs no ROM is ticked). The games step can be left while FES still lists or scans the picked folder: the room then follows `library.places` and the scan, ticks a system once its folder is found, and ticks nothing before that. Ticked rows install together with their starter games when the catalog lists those games. Opening it refreshes the catalog, which also brings installed systems any free files listed since; their rows name the free files they hold, and a system still missing one can be installed again. |
 | Ready | `example.setup-ready` | Summary of games, machines ready to start, machines that still need firmware files, and games per machine. Finish writes the first-run marker and opens Home. |
 
 Network is optional for play: Continue offline keeps Home working with

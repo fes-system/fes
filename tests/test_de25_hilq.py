@@ -24,10 +24,9 @@ class De25HilqTests(unittest.TestCase):
         self.assertEqual(selected_kits(target), ("D25",))
 
     def test_a_core_registered_only_for_de25_selects_d25(self):
-        for core in ("cdi", "pcp5"):
-            paths = [f"sources/misteross/cores/fes-{core}/rtl/top.sv"]
-            self.assertEqual(kit_target(paths), "D25")
-            self.assertEqual(load_powerboat_hilq().kit_target(paths), "D25")
+        paths = ["sources/misteross/cores/fes-pcp5/rtl/top.sv"]
+        self.assertEqual(kit_target(paths), "D25")
+        self.assertEqual(load_powerboat_hilq().kit_target(paths), "D25")
 
     def test_core_label_selects_d25(self):
         self.assertEqual(kit_target(["README.md"], ["core:de25-menu"]), "D25")
@@ -153,6 +152,11 @@ class De25HilqTests(unittest.TestCase):
             ]),
             "de25:pr",
         )
+
+    def test_linux_runtime_routes_to_d25_but_its_tests_do_not(self):
+        pb = load_powerboat_hilq()
+        self.assertEqual(pb.kit_target(["sources/libmister-runtime/src/video.c"]), "D25")
+        self.assertIsNone(pb.kit_target(["sources/libmister-runtime/tests/video_check.c"]))
 
 
 if __name__ == "__main__":

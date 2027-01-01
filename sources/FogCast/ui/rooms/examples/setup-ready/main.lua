@@ -18,36 +18,46 @@ local generation = 0
 
 -- Every game in the library, counted as Home's GAMES tab counts them (one
 -- per game, folder games included), less the saved bare machines, which
--- are no game. nil until both reads answer.
+-- are no game. nil until it is counted.
 local all_games = nil
 -- The library's systems with their game counts (library.platforms), so the
 -- page can name the games no machine here plays. nil until it answers.
 local platforms = nil
-local count_gen = 0
-local function count_games()
-  count_gen = count_gen + 1
-  local gen = count_gen
-  all_games, platforms = nil, nil
+-- A count of a big library can take many seconds on a busy board. So only one
+-- runs at a time, its two reads one after the other. One asked for meanwhile
+-- replaces its answer, and one that fails for the moment is tried again.
+local COUNT_RETRY, COUNT_RETRY_MAX = 5, 30
+local counting, count_again = false, false
+local count_due, count_wait = nil, COUNT_RETRY
+local count_games
+local function counted(total, transient)
+  counting = false
+  if count_again then
+    count_again = false
+    count_games()
+    return
+  end
+  all_games = total
+  if total then
+    count_wait = COUNT_RETRY
+  elseif transient then
+    count_due = room.time + count_wait
+    count_wait = math.min(count_wait * 2, COUNT_RETRY_MAX)
+  end
+end
+function count_games()
   if library == nil or library.window == nil then return end
+  if counting then count_again = true return end
+  counting, count_due = true, nil
   if library.platforms then
-    library.platforms(function(list, err)
-      if gen ~= count_gen or err or not list then return end
-      platforms = list
+    library.platforms(function(list, err) platforms = not err and list or nil end)
+  end
+  library.window({ by_game = true, limit = 1 }, function(all, err, transient)
+    if err or not all then counted(nil, transient) return end
+    library.window({ by_game = true, limit = 1, core_entry_kind = "machine" }, function(machines, machines_err, machines_transient)
+      if machines_err or not machines then counted(nil, machines_transient) return end
+      counted(math.max(0, (all.total or 0) - (machines.total or 0)))
     end)
-  end
-  local total, machines = nil, nil
-  local function settle()
-    if total and machines then all_games = math.max(0, total - machines) end
-  end
-  library.window({ by_game = true, limit = 1 }, function(page, err)
-    if gen ~= count_gen or err or not page then return end
-    total = page.total or 0
-    settle()
-  end)
-  library.window({ by_game = true, limit = 1, core_entry_kind = "machine" }, function(page, err)
-    if gen ~= count_gen or err or not page then return end
-    machines = page.total or 0
-    settle()
   end)
 end
 
@@ -76,7 +86,52 @@ function on_resume()
   count_games()
 end
 
-function update() F.update() end
+-- Setup goes on while the games folders are still being listed and read, so
+-- the page follows the scan: it says that FES still looks, how many files it
+-- has seen and the games so far. Those numbers come with the scan; counting
+-- the library meanwhile would slow the scan down, so that waits for its end.
+-- The page keeps asking, because the scan starts only once a folder is listed.
+local SCAN_EVERY, FAMILIES_EVERY = 2, 10
+local scan_due, families_due = 0, 0
+local looking, files_seen, games_seen = false, 0, 0
+local revision = nil
+local function watch_scan()
+  if library == nil or library.scan_status == nil or room.time < scan_due then return end
+  scan_due = math.huge
+  library.scan_status(function(scan, err)
+    scan_due = room.time + SCAN_EVERY
+    if err or not scan then return end
+    local before, moved = looking, revision ~= nil and scan.library_revision ~= revision
+    revision = scan.library_revision
+    looking = scan.running == true or scan.listing == true
+    if not looking and not before then
+      if moved then on_resume() end
+      return
+    end
+    if looking and not before then files_seen, games_seen, families_due = 0, 0, 0 end
+    local files, games = 0, 0
+    for _, row in pairs(scan.by_system or {}) do
+      files, games = files + (row.checked or 0), games + (row.games or 0)
+    end
+    -- The files are listed first and read after that: the count never falls.
+    files_seen, games_seen = math.max(files_seen, files, scan.listing_files or 0), games
+    -- The machines' own lines count their games in the library again.
+    if not looking or room.time >= families_due then
+      families_due = room.time + FAMILIES_EVERY
+      F.library_scan(scan)
+    end
+    if not looking then
+      all_games = nil
+      on_resume()
+    end
+  end)
+end
+
+function update()
+  F.update()
+  watch_scan()
+  if count_due and room.time >= count_due then count_games() end
+end
 
 function on_input(cmd)
   if cmd == "left" or cmd == "up" then
@@ -118,9 +173,14 @@ local function summary()
   local out = { checking = not F.settled(), games = 0, more = false, known = false, ready = 0, on_kit = 0, firmware = {}, by_system = {} }
   for _, f in ipairs(F.list) do
     local state = F.state(f)
-    if state ~= "missing" and state ~= "checking" then out.on_kit = out.on_kit + 1 end
-    if state == "ready" then out.ready = out.ready + 1 end
-    if state == "firmware" then out.firmware[#out.firmware + 1] = f end
+    if state ~= "missing" and state ~= "checking" then
+      out.on_kit = out.on_kit + 1
+      if state == "ready" then
+        out.ready = out.ready + 1
+      elseif state == "firmware" then
+        out.firmware[#out.firmware + 1] = f
+      end
+    end
     local n, capped = F.title_count(f)
     if n then
       out.known = true
@@ -169,24 +229,31 @@ local function draw_screen(sum)
   local x, y = g.left, g.top
   local w = g.right - g.left
   y = S.title(g, skipped_any() and "YOU CAN PLAY NOW" or "YOU'RE READY TO PLAY", x, y, w)
-  y = S.text(g, "Finish opens Home. Change any of this later in Settings.", x, y, w, { color = t.secondary, dim = true })
+  y = S.text(g, looking and "FES is still looking for games. Finish opens Home, and it carries on by itself."
+    or "Finish opens Home. Change any of this later in Settings.", x, y, w, { color = t.secondary, dim = true })
   y = y + 4
 
   local bw = math.floor((w - 16) / 3)
   local bh = 54
   -- No count from any machine is an unreachable library only when the
   -- read failed; a kit with no machines yet simply has nothing to count.
-  local unreachable = not sum.known and F.library_failed()
-  local games = sum.checking and "…" or (unreachable and "?" or (sum.games .. (sum.more and "+" or "")))
+  local games = sum.number
+  local unreachable = games == "?"
+  local games_label = sum.games == 1 and "GAME FOUND" or "GAMES FOUND"
   local games_sub = "in your library"
   if unreachable then
     games_sub = "Library not reachable"
+  elseif looking then
+    if sum.games == 0 then games, games_label = "…", "LOOKING FOR GAMES" else games_label = sum.games == 1 and "GAME SO FAR" or "GAMES SO FAR" end
+    games_sub = files_seen > 0 and F.files_line(files_seen) or "Still looking"
+  elseif sum.uncounted then
+    games_sub = "Counting…"
   elseif sum.on_kit == 0 then
     games_sub = "Add systems from Get More"
   elseif sum.games == 0 then
     games_sub = "Add folders later"
   end
-  stat_box(g, x, y, bw, bh, games, sum.games == 1 and "GAME FOUND" or "GAMES FOUND", games_sub)
+  stat_box(g, x, y, bw, bh, games, games_label, games_sub)
   stat_box(g, x + bw + 8, y, bw, bh, sum.checking and "…" or tostring(sum.ready), "READY TO START", "of " .. sum.on_kit .. " on this FES")
   stat_box(g, x + (bw + 8) * 2, y, w - (bw + 8) * 2, bh, sum.checking and "…" or tostring(#sum.firmware), "NEED FIRMWARE", #sum.firmware > 0 and "see below" or "none")
   y = y + bh + 10
@@ -240,7 +307,20 @@ end
 -- here plays, and a game that two machines play once.
 local function full_summary()
   local sum = summary()
-  if all_games then sum.games, sum.known, sum.more = all_games, true, false end
+  if all_games then sum.games, sum.known, sum.more, sum.total = all_games, true, false, true end
+  -- What the scan found stands in until the library is counted after it.
+  if (looking or not all_games) and games_seen > sum.games then
+    sum.games, sum.known, sum.more, sum.total = games_seen, true, false, true
+  end
+  -- The machines' own counts can hold a game twice, so they don't stand in.
+  sum.uncounted = not sum.total and (counting or count_due ~= nil)
+  if not sum.known and F.library_failed() then
+    sum.number = "?"
+  elseif sum.uncounted or (sum.checking and not sum.total) then
+    sum.number = "…"
+  else
+    sum.number = sum.games .. (sum.more and "+" or "")
+  end
   return sum
 end
 
@@ -249,8 +329,8 @@ end
 -- frame, not every frame.
 function draw()
   local sum = full_summary()
-  local parts = { focus, tostring(skipped_any()), tostring(sum.checking), sum.games, tostring(sum.more), tostring(sum.known),
-    sum.ready, sum.on_kit, tostring(F.library_failed()) }
+  local parts = { focus, tostring(skipped_any()), tostring(sum.checking), sum.number, tostring(sum.uncounted),
+    sum.ready, sum.on_kit, tostring(looking), files_seen }
   for _, f in ipairs(sum.firmware) do
     parts[#parts + 1] = table.concat({ "fw", f.label, detail(f) or "", tostring(F.icon(f) ~= nil) }, "\2")
   end

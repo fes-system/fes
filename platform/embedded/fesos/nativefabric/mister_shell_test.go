@@ -18,16 +18,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
-	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -66,6 +66,13 @@ type fakeMisterShellPort struct {
 	audioCapOverflow bool
 	audioCapFIFO     []uint32
 	audioCapClears   int
+
+	burstBank  []uint16
+	userCmds   [][]uint16
+	sdStatus   func() [4]uint16
+	sdReadData func(slot uint, lba uint32, n int) []byte
+	sdOnWrite  func(slot uint, lba uint32, data []byte)
+	maskFn     func() uint16
 }
 
 func newFakeMisterShellPort(config string, wide bool) *fakeMisterShellPort {
@@ -73,7 +80,7 @@ func newFakeMisterShellPort(config string, wide bool) *fakeMisterShellPort {
 		id:      cg.FesMisterShellIdentity,
 		version: cg.FesMisterShellVersion,
 		gpo:     cg.FesMisterShellGpCoreIdStrobeMask,
-		status:  cg.FesMisterShellStatusVideoReady,
+		status:  cg.FesMisterShellStatusVideoReady | cg.FesMisterShellStatusFileReady,
 		wide:    wide,
 		config:  config,
 	}
@@ -139,6 +146,19 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 			f.audioCapOverflow = false
 		}
 		return nil
+	case cg.FesMisterShellFileDataOffset:
+		f.burstBank = append(f.burstBank, uint16(value), uint16(value>>16))
+		return nil
+	case cg.FesMisterShellFileCommitOffset:
+		n := int(value)
+		if n > len(f.burstBank) {
+			f.fault |= cg.FesMisterShellFaultFile
+			f.burstBank = nil
+			return nil
+		}
+		f.curCmd = append(f.curCmd, f.burstBank[:n]...)
+		f.burstBank = nil
+		return nil
 	case cg.FesMisterShellGpoOffset:
 		f.gpo = value
 		if value&cg.FesMisterShellGpCoreIdStrobeMask == 0 {
@@ -159,11 +179,23 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 			if f.activeTarget != "" && len(f.curCmd) > 0 {
 				cp := append([]uint16(nil), f.curCmd...)
 				if f.activeTarget == "user" {
+					f.userCmds = append(f.userCmds, cp)
 					if cp[0] == 0x1e && len(cp) == 9 {
 						copy(f.statusWords[:], cp[1:])
 					}
 					if cp[0] == 0x02 && len(cp) >= 3 {
 						f.joyWords = append(f.joyWords, uint32(cp[1])|(uint32(cp[2])<<16))
+					}
+					if cp[0]&0xff == 0x18 && f.sdOnWrite != nil && len(cp) > 1 {
+						slot := uint((cp[0] >> 8) & 0xf)
+						var data []byte
+						for _, w := range cp[1:] {
+							data = append(data, byte(w))
+							if f.wide {
+								data = append(data, byte(w>>8))
+							}
+						}
+						f.sdOnWrite(slot, 0, data)
 					}
 				} else {
 					if cp[0] == 0x55 {
@@ -192,6 +224,19 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 					resp = 0
 				}
 			} else if target == "user" && len(f.curCmd) >= 2 && f.curCmd[0] == 0x2e {
+				if f.maskFn != nil {
+					resp = f.maskFn()
+				} else {
+					resp = 0
+				}
+			} else if target == "user" && len(f.curCmd) >= 1 && f.curCmd[0] == 0x16 && f.sdStatus != nil {
+				st := f.sdStatus()
+				if len(f.curCmd)-1 < len(st) {
+					resp = st[len(f.curCmd)-1]
+				}
+			} else if target == "user" && len(f.curCmd) >= 2 && f.curCmd[0]&0xff == 0x18 && f.sdReadData != nil {
+				resp = 0
+			} else if target == "user" && len(f.curCmd) >= 2 && f.curCmd[0] == 0x34 {
 				resp = 0
 			}
 			f.strobeHigh = true
@@ -683,6 +728,79 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		t.Fatalf("joyWords=%#x want last=%#x", msPort.joyWords, wantJoy)
 	}
 
+	// 5b. Multi-port buttons (ports 1..3), ignored port 4, analog stick delta, and PS/2 keyboard events.
+	msPort.mu.Lock()
+	msPort.userCmds = nil
+	msPort.mu.Unlock()
+	if err := r.f.s.ControllerButtons(ctx, sess, 1, mistershell.PadLeft); err != nil {
+		t.Fatalf("ControllerButtons(port 1): %v", err)
+	}
+	if err := r.f.s.ControllerButtons(ctx, sess, 3, mistershell.PadUp); err != nil {
+		t.Fatalf("ControllerButtons(port 3): %v", err)
+	}
+	if err := r.f.s.ControllerButtons(ctx, sess, 4, mistershell.PadDown); err != nil {
+		t.Fatalf("ControllerButtons(port 4): %v", err)
+	}
+	if err := r.f.s.controllerInput(ctx, sess, 0, 0, [2]int8{42, -17}, [4]int16{}); err != nil {
+		t.Fatalf("controllerInput(analog): %v", err)
+	}
+	if err := r.f.s.controllerInput(ctx, sess, 0, 0, [2]int8{42, -17}, [4]int16{}); err != nil {
+		t.Fatalf("controllerInput(analog duplicate): %v", err)
+	}
+	var kbRows [9]uint16
+	kbRows[0] = 1 << 4 // HID usage 0x04 ('A') -> PS/2 0x1C
+	if err := r.f.s.KeyboardEvents(ctx, sess, kbRows); err != nil {
+		t.Fatalf("KeyboardEvents(press): %v", err)
+	}
+	if !r.f.s.MisterKeyboardPending() {
+		t.Fatal("expected MisterKeyboardPending() == true after KeyboardEvents(press)")
+	}
+	if _, err := r.f.s.ServiceKeyboard(ctx, sess); err != nil {
+		t.Fatalf("ServiceKeyboard(press): %v", err)
+	}
+	if r.f.s.MisterKeyboardPending() {
+		t.Fatal("expected MisterKeyboardPending() == false after ServiceKeyboard(press)")
+	}
+	if err := r.f.s.KeyboardEvents(ctx, sess, [9]uint16{}); err != nil {
+		t.Fatalf("KeyboardEvents(release): %v", err)
+	}
+	if _, err := r.f.s.ServiceKeyboard(ctx, sess); err != nil {
+		t.Fatalf("ServiceKeyboard(release): %v", err)
+	}
+	msPort.mu.Lock()
+	var sawJoy1, sawJoy3, sawAnalogL, sawAnalogR, sawKeyPress, sawKeyRelease bool
+	analogCount := 0
+	for _, cmd := range msPort.userCmds {
+		switch cmd[0] {
+		case 0x03:
+			sawJoy1 = true
+		case 0x11:
+			if len(cmd) == 3 && cmd[1] == uint16(1<<3) {
+				sawJoy3 = true
+			}
+		case 0x05:
+			if len(cmd) == 2 && cmd[1] == 0x1c {
+				sawKeyPress = true
+			} else if len(cmd) == 3 && cmd[1] == 0xf0 && cmd[2] == 0x1c {
+				sawKeyRelease = true
+			}
+		case 0x1a:
+			analogCount++
+			if len(cmd) == 3 && cmd[1] == 0 && cmd[2] == (uint16(0xef)<<8|uint16(42)) {
+				sawAnalogL = true
+			}
+		case 0x3d:
+			if len(cmd) == 3 && cmd[1] == 0 && cmd[2] == 0 {
+				sawAnalogR = true
+			}
+		}
+	}
+	msPort.mu.Unlock()
+	if !sawJoy1 || !sawJoy3 || !sawAnalogL || !sawAnalogR || analogCount != 1 || !sawKeyPress || !sawKeyRelease {
+		t.Fatalf("mister parity cmds missing: joy1=%v joy3=%v analogL=%v analogR=%v analogCount=%d keyPress=%v keyRelease=%v",
+			sawJoy1, sawJoy3, sawAnalogL, sawAnalogR, analogCount, sawKeyPress, sawKeyRelease)
+	}
+
 	// 6. Stop returns cleanly to idle MENU and releases HPS window + stops CpuHdmi.
 	stopped, err := client.Stop(ctx)
 	if err != nil || stopped.State != protocol.StateIdle {
@@ -800,7 +918,7 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		if err := r.f.s.LoadMisterShellMedia(ctx, stream, data); err != nil {
 			t.Fatal(err)
 		}
-		if got := msPort.statusWords[4]; got != []uint16{2<<6 | 1<<9, 2<<6}[i] {
+		if got := msPort.statusWords[4]; got != []uint16{2<<6 | 1<<9, 2 << 6}[i] {
 			t.Fatalf("wrong selection on stream %d: %x", i, got)
 		}
 		if got := backend.CoreOptionTargets(); len(got) != 1 || got[0].GameID != "media-"+sha256HexBytes(data) {
@@ -859,25 +977,6 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	}
 	if _, err := client.Stop(ctx); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestLiveMisterFileIORequiresActiveBatchScope(t *testing.T) {
-	port := &computerIO{misterShell: true, misterShellBatch: &misterShellCPU{}}
-	if port.liveMisterFileIO() {
-		t.Fatal("unscoped FileIO")
-	}
-	port.c64MACGeneration = 1
-	if !port.liveMisterFileIO() {
-		t.Fatal("cannot service network during scoped FileIO")
-	}
-	port.retired = true
-	if port.liveMisterFileIO() {
-		t.Fatal("retired scope")
-	}
-	port.retired, port.misterShellBatch = false, nil
-	if port.liveMisterFileIO() {
-		t.Fatal("unbatched FileIO")
 	}
 }
 

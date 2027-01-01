@@ -486,6 +486,32 @@ func TestFirmwareCardSkipsInstalledPackagesThatTakeNoFirmware(t *testing.T) {
 	}
 }
 
+// The card's own words are never cut: a family's longest text says where to
+// put a file and ends with the setup action's name.
+func TestFirmwareCardShowsItsWholeText(t *testing.T) {
+	card, _ := firmwareCardCopy("Commodore Amiga", "Set up system", []firmwareCardModel{{CoreID: "fes.amiga-1200", Label: "Amiga 1200", FirmwareFile: "a 512 KiB Kickstart 3.1 ROM for the Amiga 1200"}}, nil, false)
+	card = card.withAddFile()
+	for _, size := range [][2]int{{1280, 720}, {1024, 600}, {1920, 1080}} {
+		app := renderApp(t, size[0], size[1])
+		snap := app.Snapshot()
+		snap.Screen.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
+		snap.Screen.Layout(size[0], size[1])
+		snap.FirmwareCard = FirmwareCardSnapshot{Open: true, Content: card}
+		l := retroLookFor(snap)
+		r := firmwareCardRect(snap)
+		inner := r.W - 2*firmwareCardPad*l.s
+		p := planFirmwareCard(snap, card, inner, l)
+		for i, lines := range p.body {
+			if got := strings.Join(lines, " "); got != card.Body[i] {
+				t.Errorf("%v: %q, want %q", size, got, card.Body[i])
+			}
+		}
+		if p.height(l) > r.H {
+			t.Errorf("%v: text %d high on a card of %d", size, p.height(l), r.H)
+		}
+	}
+}
+
 // Both actions stay inside the card for every input kind: when the
 // keyboard's prompts make them too wide for one row, the secondary goes under
 // the primary.
@@ -504,20 +530,16 @@ func TestFirmwareCardActionsFitThePanel(t *testing.T) {
 				r := firmwareCardRect(snap)
 				inner := r.W - 2*firmwareCardPad*l.s
 				p := planFirmwareCard(snap, c64, inner, l)
-				primary := firmwareCardButtonWidth(snap, l, selectWord(kind), c64.Primary)
-				secondary := firmwareCardButtonWidth(snap, l, detailsWord(kind), c64.Secondary)
-				inset := firmwareCardButtonInset * l.s
-				switch p.buttonRows {
-				case 1:
-					if inset+primary+8*l.s+secondary > inner {
-						t.Fatalf("one row of actions is %d px, wider than the card's %d", inset+primary+8*l.s+secondary, inner)
+				if len(p.buttons) != 2 {
+					t.Fatalf("%d actions, want 2", len(p.buttons))
+				}
+				for i, b := range p.buttons {
+					if firmwareCardButtonInset*l.s+b.X+b.W > inner || b.Y+b.H > p.buttonsHeight(l) {
+						t.Fatalf("action %d at %+v leaves the card's %d x %d", i, b, inner, p.buttonsHeight(l))
 					}
-				case 2:
-					if inset+max(primary, secondary) > inner {
-						t.Fatalf("stacked action is %d px, wider than the card's %d", inset+max(primary, secondary), inner)
-					}
-				default:
-					t.Fatalf("%d rows of actions", p.buttonRows)
+				}
+				if p.buttons[1].X < p.buttons[0].W && p.buttons[1].Y < p.buttons[0].H {
+					t.Fatalf("actions overlap: %+v", p.buttons)
 				}
 			})
 		}

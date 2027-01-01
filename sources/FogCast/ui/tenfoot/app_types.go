@@ -13,6 +13,8 @@ import (
 // LaunchSnapshot is the current host launch attempt.
 type LaunchSnapshot struct {
 	ndsRetry *hostclient.Game // retry must reopen the same edition, with a fresh digest
+	// kitHostRetry is the start whose preparation failed: retry prepares it again.
+	kitHostRetry *kitHostStart
 	// roomGame is the room's game when Play was pressed. A room that rereads
 	// behind the launch box can move its selection; retry still starts this.
 	roomGame     string
@@ -36,7 +38,7 @@ type SessionSnapshot struct {
 	GameID            string
 	Title             string
 	System            string
-	Coleco            bool // System or active Coleco bus identifies this session.
+	CartridgeSwap     bool // The linked cartridge can be changed by a new load.
 	Execution         string
 	Media             string
 	InputState        string
@@ -95,6 +97,8 @@ type Snapshot struct {
 	PowerAction string
 	Covers      map[string]*image.RGBA
 	Launch      LaunchSnapshot
+	LaunchBIOS  string // system whose files can be added over this launch error
+	Prepare     PrepareSnapshot
 	Gamepads    int
 	Keyboards   int
 	Mice        int
@@ -119,6 +123,7 @@ type Snapshot struct {
 	Attract             AttractSnapshot
 	SafeAreaPct         float64
 	Settings            SettingsSnapshot
+	Background          BackgroundWorkSnapshot
 	OSK                 shared.OSKSnapshot
 	Health              HealthSnapshot
 	KitLease            KitLeaseSnapshot

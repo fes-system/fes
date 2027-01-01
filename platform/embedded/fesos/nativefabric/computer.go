@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 )
 
 type sessionDisplayEndpoint interface {
@@ -97,21 +97,22 @@ func checkedComputerMapFor(source HPSBootContext, control, raw []byte) (computer
 // access is bracketed by fresh secure snapshots. Closing retires it before the
 // bridge mutation and waits for an in-flight ordered access to finish.
 type computerIO struct {
-	mu               sync.Mutex
-	cpu              CPUTransport
-	bridges          *FirmwareBridges
-	want             BridgeSnapshot
-	base             uint64
-	retired          bool
-	standardCore     bool
-	standardScanout  bool
-	misterShell      bool
-	coreV2           bool
-	c64MACGeneration uint64
-	c64GrantPending  bool
-	closing          bool
-	clock            func() time.Time
-	lastTiming       computer.AccessTiming
+	mu                  sync.Mutex
+	cpu                 CPUTransport
+	bridges             *FirmwareBridges
+	want                BridgeSnapshot
+	base                uint64
+	retired             bool
+	standardCore        bool
+	standardScanout     bool
+	dataMask            uint32
+	misterShell         bool
+	coreV2              bool
+	c64MACGeneration    uint64
+	c64GrantPending     bool
+	closing             bool
+	clock               func() time.Time
+	lastTiming          computer.AccessTiming
 	romBatch            spectrumROMBatchPlatform
 	mediaBatch          heldMediaBatchPlatform
 	liveMediaBatch      liveMediaBatchPlatform
@@ -313,6 +314,7 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 		valid = offset&3 == 0 && offset <= cg.FesMisterShellAudioCapPopOffset
 		writeAllowed = offset == cg.FesMisterShellControlOffset || offset == cg.FesMisterShellGpoOffset ||
 			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset ||
+			offset == cg.FesMisterShellFileDataOffset || offset == cg.FesMisterShellFileCommitOffset ||
 			offset == cg.FesMisterShellAudioCapCsrOffset
 	}
 	if c.retired || !valid || (write && !writeAllowed) {
@@ -400,16 +402,16 @@ type ComputerObservation struct {
 // release or BootHandoffVerifier. Close must be called
 // on success and failure; retaining Control after Close confers no MMIO access.
 type ComputerSession struct {
-	mu      sync.Mutex
-	control *computer.Computer
-	coreV2  *computer.CoreV2
-	mister  *mistershell.Driver
+	mu        sync.Mutex
+	control   *computer.Computer
+	coreV2    *computer.CoreV2
+	mister    *mistershell.Driver
 	dreamcast *dreamcastSession
-	port    *computerIO
-	v       *HPSContextVerifier
-	source  HPSBootObservation
-	mapSHA  [32]byte
-	closed  bool
+	port      *computerIO
+	v         *HPSContextVerifier
+	source    HPSBootObservation
+	mapSHA    [32]byte
+	closed    bool
 }
 
 func (s *ComputerSession) Computer() *computer.Computer { return s.control }
@@ -529,14 +531,18 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		}
 	}
 	if standardScanout {
-		dataOpened, dataErr := b.OpenBridges(BridgeOpenRequest{Before: want, Mask: scanoutDataBridgeResetBit})
+		dataMask := scanoutDataBridgeResetBit
+		if binding.program != nil && binding.program.coherentArena {
+			dataMask |= coherentArenaBridgeResetBit
+		}
+		dataOpened, dataErr := b.OpenBridges(BridgeOpenRequest{Before: want, Mask: dataMask})
 		if dataErr != nil {
 			_, cleanup := s.Close(ctx)
 			return nil, errors.Join(dataErr, cleanup)
 		}
 		wantData := want
 		wantData.Generation++
-		wantData.ResetMask &^= scanoutDataBridgeResetBit
+		wantData.ResetMask &^= dataMask
 		wantData.MastersContained = false
 		if dataOpened != wantData {
 			_, cleanup := s.Close(ctx)
@@ -544,6 +550,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		}
 		want = wantData
 		s.port.want = want
+		s.port.dataMask = dataMask
 	}
 	if s.dreamcast != nil {
 		return s, nil
@@ -635,7 +642,10 @@ func (s *ComputerSession) Close(ctx context.Context) (out ComputerObservation, e
 	want.MastersContained = true
 	wantDrain := uint32(0)
 	if dataOpened {
-		wantDrain = scanoutDataBridgeResetBit
+		wantDrain = before.Capabilities.HardwareDrainMask &^ before.ResetMask
+		if wantDrain == 0 {
+			wantDrain = scanoutDataBridgeResetBit
+		}
 	}
 	if closed.After != want || !closed.ProducersQuiescent || closed.DataRemainedContained != !dataOpened || closed.FabricAcknowledged || closed.HardwareDrainedMask != wantDrain {
 		return out, errors.Join(err, errors.New("native fabric: computer closure lacks owned containment"))

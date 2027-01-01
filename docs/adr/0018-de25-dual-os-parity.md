@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-29
 - **Supersedes:** [ADR 0004](0004-de25-fesos-primary-linux-backup.md)
-- **Links:** [ADR 0004](0004-de25-fesos-primary-linux-backup.md), [Embedded Architecture](../../platform/embedded/ARCHITECTURE.md), [DE25 Linux](../de25-linux.md), [DE25 Dual-Boot](../de25-dualboot.md), [DE25 Kit HIL](../de25-kit-hil.md)
+- **Links:** [ADR 0004](0004-de25-fesos-primary-linux-backup.md), [ADR 0019](0019-shared-go-de25-runtime-and-flows.md), [Embedded Architecture](../../platform/embedded/ARCHITECTURE.md), [DE25 Linux](../de25-linux.md), [DE25 Dual-Boot](../de25-dualboot.md), [DE25 Kit HIL](../de25-kit-hil.md)
 
 ## Context
 
@@ -31,3 +31,4 @@ Treating either OS as secondary caused drift between them — recent user-facing
 - Shared contracts (`sources/mister-packages/`, `corepackage`, Tenfoot rooms) remain the single source of truth driving both OS implementations.
 - Contributors and agents implement DE25 features, core loaders, and user flows on both OS paths together, and review checks that neither OS is left behind without a tracked follow-up.
 - Both DE25 FesOS and DE25 Linux remain active product targets in release planning, CI, nightly qualification, and documentation.
+- DE25 runtime loaders and Phase 2 user flows converge into shared pure-Go packages behind thin OS-driver and store interfaces under [ADR 0019](0019-shared-go-de25-runtime-and-flows.md) ([#1858](https://github.com/fes-system/fes/issues/1858)).

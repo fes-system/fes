@@ -482,7 +482,7 @@ func TestPortlessKeypadSelectConfirmsFocusedPicker(t *testing.T) {
 	t.Cleanup(server.Close)
 	app, feed := kitDisplayApp(t, server)
 	app.mu.Lock()
-	app.session = colecoKitSession()
+	app.session = cartridgeKitSession()
 	app.sessionDisplay = protocol.SessionDisplayFocused
 	app.tapePickerOpen = true
 	app.tapePickerRows = []TapePickerRow{{Name: tapePickerOSKLabel, Kind: tapePickerKindOSK}}

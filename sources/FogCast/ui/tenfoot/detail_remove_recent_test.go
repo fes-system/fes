@@ -27,6 +27,7 @@ func TestReleaseHomeRecentRemovesDisplayedCoreEntry(t *testing.T) {
 		{ID: targetID, Title: targetTitle, System: "fpga", CoreID: "fes.zx81", PackageID: strings.Repeat("2", 64), State: "available", RootOnline: true, Launchable: true, PlayCount: 1, LastPlayedAt: 123},
 		{ID: otherID, Title: otherTitle, System: "fpga", CoreID: "fes.zx81", PackageID: strings.Repeat("2", 64), State: "available", RootOnline: true, Launchable: true},
 	}
+	host.games = append([]hostclient.Game(nil), catalog...) // the shelf
 	var mu sync.Mutex
 	var deleted []string
 	original, err := url.Parse(host.server.URL)

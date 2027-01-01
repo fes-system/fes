@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -216,7 +217,7 @@ func TestContentPagePINChangesAfterTenWrongTries(t *testing.T) {
 	if pin == wrong {
 		wrong = "111111"
 	}
-	for range contentPINTries {
+	for range contentpage.PINTries {
 		client.login(wrong)
 	}
 	if next := contentPIN(t, page); next == pin && client.login(pin) == http.StatusOK {
@@ -651,8 +652,8 @@ func TestContentPageWithThePINOff(t *testing.T) {
 	}
 	// The choice is saved: a new page on the same file keeps it.
 	again, err := NewContentPage(context.Background(), &contentFake{}, t.TempDir(), page.settingsPath)
-	if err != nil || again.pinRequired() {
-		t.Fatalf("saved choice not read back: %v required=%v", err, again.pinRequired())
+	if err != nil || again.auth.PINRequired() {
+		t.Fatalf("saved choice not read back: %v required=%v", err, again.auth.PINRequired())
 	}
 	// Back on: the browser needs the PIN again.
 	setContentPIN(t, page, true)
@@ -679,8 +680,8 @@ func TestContentPageAsksForThePINByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err := NewContentPage(context.Background(), &contentFake{}, t.TempDir(), path)
-	if err != nil || !page.pinRequired() {
-		t.Fatalf("unreadable choice: %v required=%v", err, page.pinRequired())
+	if err != nil || !page.auth.PINRequired() {
+		t.Fatalf("unreadable choice: %v required=%v", err, page.auth.PINRequired())
 	}
 }
 
@@ -700,7 +701,7 @@ func contentStateSystems(t *testing.T, client *contentClient) []protocol.System 
 
 func TestContentPageOffersOnlyTheSystemsTheCoresPlay(t *testing.T) {
 	page, fake, client, games := contentPageFixture(t)
-	if client.login(page.pin) != http.StatusOK {
+	if client.login(page.auth.PIN()) != http.StatusOK {
 		t.Fatal("login")
 	}
 	// Until the launcher says, only systems with a games folder show.
@@ -728,7 +729,7 @@ func TestContentPageOffersOnlyTheSystemsTheCoresPlay(t *testing.T) {
 		t.Fatalf("upload for a system no core plays = %d", response.StatusCode)
 	}
 	// Setting systems leaves the PIN alone.
-	if !page.pinRequired() {
+	if !page.auth.PINRequired() {
 		t.Fatal("systems PUT turned the PIN off")
 	}
 }
@@ -737,7 +738,17 @@ type contentBIOSFake struct {
 	*contentFake
 	packages []fogcast.InstalledCorePackage
 	bundled  protocol.BundledFirmwareList
+	shared   string // a file in a shared BIOS folder
 }
+
+func (f *contentBIOSFake) SystemBIOSFiles(protocol.System, protocol.SystemBIOSPart) []string {
+	if f.shared == "" {
+		return nil
+	}
+	return []string{f.shared}
+}
+
+func (f *contentBIOSFake) SystemBIOSFolders(protocol.System) []string { return nil }
 
 func (f *contentBIOSFake) CorePackages(context.Context) ([]fogcast.InstalledCorePackage, error) {
 	return f.packages, nil
@@ -792,7 +803,7 @@ func TestContentPageBIOSPartListsAndTakesFirmware(t *testing.T) {
 	server := httptest.NewServer(page.Handler())
 	t.Cleanup(server.Close)
 	client := &contentClient{t: t, server: server}
-	if client.login(page.pin) != http.StatusOK {
+	if client.login(page.auth.PIN()) != http.StatusOK {
 		t.Fatal("login")
 	}
 	body := `{"systems":["atari-st","nes"],"core_systems":{"fes.atari-st":"atari-st","mister.nes":"nes"}}`
@@ -801,7 +812,7 @@ func TestContentPageBIOSPartListsAndTakesFirmware(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("put = %d", recorder.Code)
 	}
-	readBIOS := func() []contentBIOS {
+	readBIOS := func() []contentpage.BIOSItem {
 		response := client.do(http.MethodGet, "/api/state", nil, true)
 		var state contentState
 		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {
@@ -879,7 +890,7 @@ func TestContentPageTakesNeoGeoBIOSAsMAMENeogeoZip(t *testing.T) {
 	server := httptest.NewServer(page.Handler())
 	t.Cleanup(server.Close)
 	client := &contentClient{t: t, server: server}
-	if client.login(page.pin) != http.StatusOK {
+	if client.login(page.auth.PIN()) != http.StatusOK {
 		t.Fatal("login")
 	}
 	recorder := httptest.NewRecorder()
@@ -888,7 +899,7 @@ func TestContentPageTakesNeoGeoBIOSAsMAMENeogeoZip(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("put = %d", recorder.Code)
 	}
-	readBIOS := func() []contentBIOS {
+	readBIOS := func() []contentpage.BIOSItem {
 		response := client.do(http.MethodGet, "/api/state", nil, true)
 		var state contentState
 		if response.StatusCode != http.StatusOK || json.NewDecoder(response.Body).Decode(&state) != nil {
@@ -981,5 +992,42 @@ func TestContentPageListsThePlayStationBIOSTheHostReads(t *testing.T) {
 	bios, err := page.biosState(t.Context())
 	if err != nil || len(bios) != 1 || !bios[0].Auto || bios[0].ROMID != "bios" || len(bios[0].Files) != 1 {
 		t.Fatalf("bios = %+v err=%v", bios, err)
+	}
+
+	// With nothing in its own folder, the page names what the host found in
+	// a BIOS folder shared by all systems.
+	if err := os.RemoveAll(filepath.Join(psxDir, catalog.BIOSFolder)); err != nil {
+		t.Fatal(err)
+	}
+	fake.shared = "/run/fogcast/shares/a/BIOS/PSX/scph5501.bin"
+	bios, err = page.biosState(t.Context())
+	if err != nil || len(bios) != 1 || !slices.Equal(bios[0].Files, []string{"scph5501.bin"}) {
+		t.Fatalf("shared bios = %+v err=%v", bios, err)
+	}
+}
+
+// Network shares and USB games drives are read-only, so uploads go to the
+// card, into a folder made for them when the system has none there.
+func TestContentPageUploadsToTheCardWhenASystemIsOnAShare(t *testing.T) {
+	games := t.TempDir()
+	fake := &contentFake{libraries: []catalog.Root{
+		{ID: "nes-nas", System: protocol.SystemNES, Path: catalog.NetworkShareMountDir + "/a/Games/NES"},
+		{ID: "nes-usb", System: protocol.SystemNES, Path: catalog.USBGamesMountDir + "/b/NES"},
+		{ID: "snes-nas", System: protocol.SystemSNES, Path: catalog.NetworkShareMountDir + "/a/Games/SNES"},
+		{ID: "snes-card", System: protocol.SystemSNES, Path: filepath.Join(games, "SNES")},
+	}}
+	page, err := NewContentPage(t.Context(), fake, games, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for system, want := range map[protocol.System]string{protocol.SystemNES: "nes", protocol.SystemSNES: "SNES"} {
+		for range 2 {
+			if folder, err := page.systemFolder(t.Context(), system); err != nil || folder != filepath.Join(games, want) {
+				t.Fatalf("%s folder = %q, %v", system, folder, err)
+			}
+		}
+	}
+	if len(fake.libraries) != 5 {
+		t.Fatalf("libraries = %+v", fake.libraries)
 	}
 }

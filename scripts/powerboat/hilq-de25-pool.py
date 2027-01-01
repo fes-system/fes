@@ -18,8 +18,8 @@ def run(pool, watch, kit, needs_video, label, pr, head, build, run_dir, wait_sec
     logs = run_dir / 'logs'
     logs.mkdir(parents=True, exist_ok=True)
     marker = run_dir / 'pool-watch-started'
-    # POOL: no kit was free, so take the first suitable one (joined kits only when no serial console is needed).
-    which = ([] if needs_serial else ['--joined-kits']) if kit == 'POOL' else ['--kit', kit]
+    # POOL: no kit was free, so take the first suitable one (including joined kits with verified USB-serial when needed).
+    which = ['--joined-kits'] if kit == 'POOL' else ['--kit', kit]
     command = [sys.executable, str(pool), *which, '--wait',
                '--wait-timeout', str(wait_seconds), '--owner', f'hilq-pr{pr}-{head[:8]}']
     if needs_video != 'default':

@@ -144,6 +144,7 @@ type Destination struct {
 	// It is not the Action copy line.
 	LauncherAction string
 	// PackageID and CoreID identify an installed core when Kind is KindCore.
+	// On a game, CoreID is the core the player chose for a scanned file.
 	// CoreLaunchable and CoreBlock describe package inventory readiness
 	// for host-owned setup (such as "Needs a cartridge" or "Needs firmware").
 	PackageID      string
@@ -196,7 +197,10 @@ type Destination struct {
 	// Models, Details and FamilyNeeds describe a KindFamily destination: the
 	// line of model names, one line per model for Details, and "firmware"
 	// when no model can start until the user adds firmware.
+	// OneModel is set when the item is one model of the family (CoreID), not
+	// the family.
 	Models      string
+	OneModel    bool
 	Details     []string
 	FamilyNeeds string
 }

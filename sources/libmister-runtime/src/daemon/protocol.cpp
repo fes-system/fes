@@ -1001,9 +1001,6 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
 		return ParseSimpleLifecycle(root, operation, parsed);
-	if (operation == "load_parts_core" || operation == "load_parts_library_core" ||
-		operation == "inspect_parts_core")
-		return detail::ParsePartsCoreRequest(root, operation, parsed);
 	if (operation == "load_composed_core")
 		return detail::ParseComposedCoreRequest(root, operation, parsed);
 	if (operation == "load_rom_core" || operation == "load_rom_library_core" ||

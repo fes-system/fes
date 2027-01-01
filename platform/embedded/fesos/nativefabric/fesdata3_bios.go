@@ -1,0 +1,443 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package nativefabric
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"io"
+	"io/fs"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/sources/software/contentpage"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romfiles"
+	"github.com/fes-system/fes/sources/software/systems"
+)
+
+// FESData3BIOSDir returns the virtual FESDATA3 path (e.g. "fesdata3/games/zx81/BIOS")
+// and ext4-relative directory path (e.g. "games/zx81/BIOS") for system's BIOS folder.
+// Both protocol.DreamcastPlatform ("dc") and "dreamcast" resolve to fesdata3/games/dc/BIOS.
+func FESData3BIOSDir(system protocol.System) (fesDir, relDir string, ok bool) {
+	sysID := string(system)
+	if system == protocol.DreamcastPlatform || sysID == "dreamcast" {
+		return FESData3GamesRoot + "/dc/" + contentpage.BIOSFolder, "games/dc/" + contentpage.BIOSFolder, true
+	}
+	for _, scan := range fesData3SystemScans {
+		if scan.system == sysID {
+			dir := scan.dirs[0] + "/" + contentpage.BIOSFolder
+			return dir, strings.TrimPrefix(dir, FESData3MountPrefix+"/"), true
+		}
+	}
+	if protocol.ValidateGameID(sysID) != nil {
+		return "", "", false
+	}
+	rel := "games/" + sysID + "/" + contentpage.BIOSFolder
+	return FESData3MountPrefix + "/" + rel, rel, true
+}
+
+// findDreamcastFirmwarePath returns the first regular, non-hidden file of exact
+// size in Dreamcast's BIOS folders (games/dc/BIOS, BIOS/dc, games/BIOS/dc),
+// falling back to legacyPath when none is present.
+func findDreamcastFirmwarePath(ctx context.Context, store *packagestore.Store, size int64, legacyPath string) (string, error) {
+	if store == nil || ctx == nil {
+		return legacyPath, nil
+	}
+	dirs := []string{
+		FESData3GamesRoot + "/dc/" + contentpage.BIOSFolder,
+		FESData3MountPrefix + "/" + contentpage.BIOSFolder + "/dc",
+		FESData3GamesRoot + "/" + contentpage.BIOSFolder + "/dc",
+	}
+	for _, dir := range dirs {
+		entries, err := store.ReadDataDir(ctx, dir)
+		if err != nil {
+			if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+				return "", activeErr
+			}
+			continue
+		}
+		var matches []string
+		for _, entry := range entries {
+			name := entry.Name()
+			if entry.IsDir() || strings.HasPrefix(name, ".") {
+				continue
+			}
+			full := dir + "/" + name
+			info, statErr := store.StatDataFile(ctx, full)
+			if statErr != nil {
+				if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+					return "", activeErr
+				}
+				continue
+			}
+			if info.Mode().IsRegular() && info.Size() == size {
+				matches = append(matches, full)
+			}
+		}
+		if len(matches) > 0 {
+			sort.SliceStable(matches, func(i, j int) bool {
+				return strings.ToLower(path.Base(matches[i])) < strings.ToLower(path.Base(matches[j]))
+			})
+			return matches[0], nil
+		}
+	}
+	return legacyPath, nil
+}
+
+// ScanFESData3BIOSSizes walks per-system BIOS folders (<games>/<sys>/BIOS),
+// shared BIOS roots (BIOS/<sys> and games/BIOS/<sys>), and legacy Dreamcast
+// firmware/dc on fsys using systems.SortBIOSFolderFS, returning sorted,
+// deduplicated firmware sizes keyed by system ID (Dreamcast under "dc").
+// Single-member ZIP archives report the contained member's uncompressed size.
+func ScanFESData3BIOSSizes(ctx context.Context, fsys fs.FS) map[string][]int64 {
+	sizes, _ := ScanFESData3BIOSSizesAndMissing(ctx, fsys)
+	return sizes
+}
+
+type biosFolderFile struct {
+	name string
+	size int64
+}
+
+// ScanFESData3BIOSSizesAndMissing walks the same BIOS folders as
+// ScanFESData3BIOSSizes and returns both the per-system firmware sizes and
+// the core IDs whose required system BIOS is missing (matching FogCast's
+// CoresMissingBIOS rules and exceptions).
+func ScanFESData3BIOSSizesAndMissing(ctx context.Context, fsys fs.FS) (map[string][]int64, []string) {
+	if fsys == nil || (ctx != nil && ctx.Err() != nil) {
+		return nil, nil
+	}
+	shared := make(map[protocol.System][]string)
+	for _, root := range []string{"BIOS", "games/BIOS"} {
+		classified, err := systems.SortBIOSFolderFS(fsys, root)
+		if err != nil {
+			continue
+		}
+		for sys, dirs := range classified {
+			for _, d := range dirs {
+				if !slices.Contains(shared[sys], d) {
+					shared[sys] = append(shared[sys], d)
+				}
+			}
+		}
+	}
+	seenSys := make(map[protocol.System]bool)
+	var allSystems []protocol.System
+	addSys := func(sys protocol.System) {
+		if sys == "dreamcast" {
+			sys = protocol.DreamcastPlatform
+		}
+		if sys != "" && !seenSys[sys] {
+			seenSys[sys] = true
+			allSystems = append(allSystems, sys)
+		}
+	}
+	for _, spec := range FESData3Systems() {
+		addSys(protocol.System(spec.ID))
+	}
+	for _, spec := range protocol.SystemBIOSes {
+		addSys(spec.System)
+	}
+	for sys := range shared {
+		addSys(sys)
+	}
+
+	out := make(map[string][]int64)
+	filesBySys := make(map[protocol.System][][]biosFolderFile)
+	for _, sys := range allSystems {
+		if ctx != nil && ctx.Err() != nil {
+			break
+		}
+		var dirs []string
+		if _, relDir, ok := FESData3BIOSDir(sys); ok {
+			dirs = append(dirs, relDir)
+		}
+		for _, d := range shared[sys] {
+			if !slices.Contains(dirs, d) {
+				dirs = append(dirs, d)
+			}
+		}
+		if sys == protocol.DreamcastPlatform && !slices.Contains(dirs, "firmware/dc") {
+			dirs = append(dirs, "firmware/dc")
+		}
+		var sizes []int64
+		for _, dir := range dirs {
+			cleanDir := path.Clean(strings.TrimPrefix(dir, "/"))
+			entries, err := fs.ReadDir(fsys, cleanDir)
+			if err != nil {
+				continue
+			}
+			var folderFiles []biosFolderFile
+			for _, entry := range entries {
+				name := entry.Name()
+				if entry.IsDir() || strings.HasPrefix(name, ".") {
+					continue
+				}
+				info, err := entry.Info()
+				if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+					continue
+				}
+				if romfiles.IsZIP(name) {
+					if info.Size() <= contentpage.SystemBIOSMaxBytes {
+						if memberName, sz, ok := singleZIPMemberInfoFS(fsys, path.Join(cleanDir, name), info.Size()); ok {
+							sizes = append(sizes, sz)
+							folderFiles = append(folderFiles, biosFolderFile{name: memberName, size: sz})
+						}
+					}
+					continue
+				}
+				sizes = append(sizes, info.Size())
+				folderFiles = append(folderFiles, biosFolderFile{name: name, size: info.Size()})
+			}
+			if len(folderFiles) > 0 {
+				filesBySys[sys] = append(filesBySys[sys], folderFiles)
+			}
+		}
+		if len(sizes) > 0 {
+			slices.Sort(sizes)
+			sizes = slices.Compact(sizes)
+			out[string(sys)] = sizes
+		}
+	}
+	if len(out) == 0 {
+		out = nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return out, nil
+	}
+	plays32X := hasFESData332XGamesDir(fsys)
+	var missing []string
+	for _, spec := range protocol.SystemBIOSes {
+		if spec.System == protocol.PceCDPlatform {
+			continue // its cores also play HuCards, which need no BIOS
+		}
+		if spec.System == protocol.MegaCDPlatform && plays32X {
+			continue // its core also plays 32X cartridges, which need no Mega CD BIOS
+		}
+		if !hasSystemBIOSInFolders(spec, filesBySys[spec.System]) {
+			missing = append(missing, spec.Cores...)
+		}
+	}
+	return out, missing
+}
+
+func hasFESData332XGamesDir(fsys fs.FS) bool {
+	for _, dir := range []string{"games/" + string(protocol.Sega32XPlatform), "games/sega32x"} {
+		if info, err := fs.Stat(fsys, dir); err == nil && info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSystemBIOSInFolders(spec protocol.SystemBIOS, folders [][]biosFolderFile) bool {
+	if len(spec.Parts) == 0 {
+		return true
+	}
+	if len(spec.Parts[0].Names) == 0 {
+		for _, folder := range folders {
+			for _, f := range folder {
+				if slices.Contains(spec.Parts[0].Sizes, f.size) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, folder := range folders {
+		complete := true
+		for _, part := range spec.Parts {
+			if part.Optional {
+				continue
+			}
+			if !folderHasBIOSPart(folder, part) {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			return true
+		}
+	}
+	return false
+}
+
+func folderHasBIOSPart(folder []biosFolderFile, part protocol.SystemBIOSPart) bool {
+	if len(part.Names) > 0 {
+		for _, wantName := range part.Names {
+			for _, f := range folder {
+				if strings.EqualFold(f.name, wantName) && slices.Contains(part.Sizes, f.size) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, f := range folder {
+		if slices.Contains(part.Sizes, f.size) {
+			return true
+		}
+	}
+	return false
+}
+
+func singleZIPMemberInfoFS(fsys fs.FS, filePath string, maxSize int64) (string, int64, bool) {
+	f, err := fsys.Open(filePath)
+	if err != nil {
+		return "", 0, false
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxSize+1))
+	if err != nil || int64(len(raw)) > maxSize {
+		return "", 0, false
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		return "", 0, false
+	}
+	var match *zip.File
+	for _, member := range zr.File {
+		base := path.Base(member.Name)
+		if !member.Mode().IsRegular() || strings.HasPrefix(base, ".") {
+			continue
+		}
+		if match != nil {
+			return "", 0, false
+		}
+		match = member
+	}
+	if match == nil || match.UncompressedSize64 == 0 {
+		return "", 0, false
+	}
+	return path.Base(match.Name), int64(match.UncompressedSize64), true
+}
+
+// coreInventory includes selected MiSTer packages that need game media. They
+// must be visible to the BIOS picker without becoming standalone programs.
+type coreInventory struct {
+	descriptors   []corepackage.Descriptor
+	firmwareSizes map[string]int64
+	biosCores     []nativeLocalCore
+}
+
+func inspectCoreInventory(ctx context.Context, store *packagestore.Store, entries []ProgramEntry) (coreInventory, error) {
+	var inv coreInventory
+	// Read one bounded header per selected BIOS core. A usable FAT selection
+	// takes precedence over the same core on the Linux data partition.
+	seen := make(map[string]bool)
+	for _, src := range []struct{ file, dir string }{
+		{FATCorePackageSelections, FATCorePackageArchives},
+		{FESData3CoreLibrarySelections, FESData3CoreLibraryArchives},
+	} {
+		doc, err := readCoreSelections(ctx, store, src.file)
+		if err != nil {
+			return coreInventory{}, err
+		}
+		for _, sel := range doc.Selections {
+			if err := ctx.Err(); err != nil {
+				return coreInventory{}, err
+			}
+			if !strings.HasPrefix(sel.CoreID, "mister.") || !nonzeroDigest(sel.PackageID) || seen[sel.CoreID] {
+				continue
+			}
+			if _, ok := protocol.SystemBIOSForCore(sel.CoreID); !ok {
+				continue
+			}
+			desc, err := readCoreDescriptor(ctx, store, src.dir+"/"+sel.PackageID+".fcore")
+			if err != nil || desc.Core.ID != sel.CoreID || runtimeadmission.CheckDE25MisterShellContract(desc) != nil {
+				if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+					return coreInventory{}, activeErr
+				}
+				continue
+			}
+			seen[sel.CoreID] = true
+			inv.descriptors = append(inv.descriptors, desc)
+			inv.biosCores = append(inv.biosCores, nativeLocalCore{
+				CoreID: sel.CoreID, PackageID: sel.PackageID, Name: desc.Core.Name, ABI: desc.ABI.ID,
+				Needs: "media", Block: "Choose a game for this system.",
+			})
+		}
+	}
+	for _, desc := range InspectInstalledDescriptors(ctx, store, entries) {
+		if !seen[desc.Core.ID] {
+			inv.descriptors = append(inv.descriptors, desc)
+		}
+	}
+	if _, err := store.ActiveReceipt(); err != nil {
+		return coreInventory{}, err
+	}
+	inv.firmwareSizes = CoreFirmwareSizes(inv.descriptors)
+	return inv, ctx.Err()
+}
+
+func readCoreDescriptor(ctx context.Context, store *packagestore.Store, file string) (corepackage.Descriptor, error) {
+	prefix, err := store.ReadDataPrefix(ctx, file, corepackage.MaxManifestSize+4096)
+	if err != nil {
+		return corepackage.Descriptor{}, err
+	}
+	return corepackage.ReadArchiveDescriptor(bytes.NewReader(prefix))
+}
+
+// InspectInstalledDescriptors reads only manifest.toml from each unique machine
+// package archive in entries using store.ReadDataPrefix. Unreadable or missing
+// entries are skipped unless the storage lease itself is no longer active.
+func InspectInstalledDescriptors(ctx context.Context, store *packagestore.Store, entries []ProgramEntry) []corepackage.Descriptor {
+	if ctx == nil || store == nil {
+		return nil
+	}
+	seenPkg := make(map[string]bool, len(entries))
+	out := make([]corepackage.Descriptor, 0, len(entries))
+	for _, e := range entries {
+		if ctx.Err() != nil {
+			break
+		}
+		if programEntryKind(e) != "machine" {
+			continue
+		}
+		if e.Request.PackageID == "" || seenPkg[e.Request.PackageID] {
+			continue
+		}
+		seenPkg[e.Request.PackageID] = true
+		desc, err := readCoreDescriptor(ctx, store, e.Request.Path)
+		if err != nil {
+			if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+				break
+			}
+			continue
+		}
+		out = append(out, desc)
+	}
+	return out
+}
+
+// CoreFirmwareSizes returns each core's declared firmware source size in bytes
+// (from [rom] or the first firmware [[roms]] entry) keyed by core ID.
+func CoreFirmwareSizes(descriptors []corepackage.Descriptor) map[string]int64 {
+	out := make(map[string]int64)
+	for _, d := range descriptors {
+		if d.Core.ID == "" {
+			continue
+		}
+		if d.ROM != nil && d.ROM.Role == protocol.FirmwareRole && d.ROM.SourceSize > 0 {
+			out[d.Core.ID] = d.ROM.SourceSize
+			continue
+		}
+		for _, rom := range d.ROMs {
+			if rom.Role == protocol.FirmwareRole && rom.SourceSize > 0 {
+				out[d.Core.ID] = rom.SourceSize
+				break
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}

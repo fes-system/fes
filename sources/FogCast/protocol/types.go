@@ -127,13 +127,6 @@ type CoreInspection struct {
 	CompatibilityError *APIError              `json:"compatibility_error"`
 }
 
-// PartsInspection describes an explicitly volatile developer composition.
-type PartsInspection struct {
-	Core            CoreInspection             `json:"core"`
-	Composition     expansion.PartsComposition `json:"composition"`
-	PersistenceMode string                     `json:"persistence_mode"`
-}
-
 type Health struct {
 	TargetID     string     `json:"target_id,omitempty"`
 	APIVersion   string     `json:"api_version"`

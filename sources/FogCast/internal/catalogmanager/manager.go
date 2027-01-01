@@ -434,8 +434,7 @@ func (m *Manager) sourceByID(sourceID string) (corecatalog.Source, bool) {
 }
 
 // EnqueueCore schedules a background download/verify/wrap/install for entry.
-// chosen says that the player picked this core, which a bulk update does not.
-func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2, chosen bool) (JobSnapshot, error) {
+func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSnapshot, error) {
 	if m.cores == nil {
 		return JobSnapshot{}, errors.New("catalog manager: core installer is not configured")
 	}
@@ -480,7 +479,7 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2, chosen 
 		if err := m.cores.InstallAndSelect(ctx, entry.CoreID, archive, ins, videoParts); err != nil {
 			return err
 		}
-		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry, chosen); err != nil {
+		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry); err != nil {
 			return err
 		}
 		if idx, ok := m.IndexFor(sourceID); ok {
@@ -501,17 +500,12 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2, chosen 
 
 // recordCoreInfo keeps the verified catalog entry of a core that has just
 // installed and been selected. A failed write fails the job, so a ready core
-// always has its entry. A core the player chose stays chosen when it updates.
-func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.CoreV2, chosen bool) error {
+// always has its entry.
+func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.CoreV2) error {
 	if m.coreInfo == nil {
 		return nil
 	}
-	err := m.coreInfo.Update(entry.CoreID, func(old coreinfo.Entry, ok bool, err error) (coreinfo.Entry, bool) {
-		// An unreadable old entry is replaced, as for any install.
-		keep := err == nil && ok && old.Chosen
-		return coreinfo.Entry{SourceID: sourceID, PackageID: packageID, Chosen: chosen || keep, Core: entry}, true
-	})
-	if err != nil {
+	if err := m.coreInfo.Put(coreinfo.Entry{SourceID: sourceID, PackageID: packageID, Installed: true, Core: entry}); err != nil {
 		return fmt.Errorf("catalog manager: core installed but its catalog entry was not recorded: %w", err)
 	}
 	return nil
@@ -525,6 +519,7 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 // refreshed from its own source. For another package, or an unrecorded core, a
 // source that lists the exact package wins, then the recorded source, then the
 // first loaded index with a matching entry (see corecatalog.InstalledEntry).
+// A recorded core that no loaded index names is still marked installed.
 func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string]string, platform string) error {
 	if m.coreInfo == nil || len(installed) == 0 {
 		return nil
@@ -538,6 +533,18 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 		if err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		if have && !existing.Installed {
+			marked := existing
+			marked.Installed = true
+			current, err := m.refreshCoreInfo(existing, true, marked)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			if err != nil || !current {
+				continue
+			}
+			existing = marked
 		}
 		from := ""
 		if have {
@@ -556,7 +563,7 @@ func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string
 			if !ok {
 				continue
 			}
-			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Chosen: existing.Chosen, Core: entry}
+			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Installed: true, Core: entry}
 			if !have || !reflect.DeepEqual(existing, next) {
 				current, err := m.refreshCoreInfo(existing, have, next)
 				if err != nil {
@@ -738,7 +745,7 @@ func (m *Manager) EnqueueLocalRBF(platform string, rbf []byte) (JobSnapshot, err
 		if err := m.cores.InstallAndSelect(ctx, entry.CoreID, archive, ins, nil); err != nil {
 			return err
 		}
-		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry, true); err != nil {
+		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry); err != nil {
 			return err
 		}
 		if src, ok := m.sourceByID(sourceID); ok {
@@ -932,10 +939,25 @@ func (m *Manager) finishJob(id string, phase JobPhase, err error) {
 	if j, ok := m.jobs[id]; ok {
 		j.snap.Phase = phase
 		if err != nil {
-			j.snap.Error = err.Error()
+			j.snap.Error = playerError(err)
+		}
+		if phase == PhaseFailed {
+			// The screen has room for one line of this, and a restart loses it.
+			fmt.Fprintf(os.Stderr, "catalog: %s %s from %s failed: %v\n", j.snap.Kind, j.snap.TargetID, j.snap.SourceID, err)
 		}
 		j.snap.UpdatedAt = time.Now()
 	}
+}
+
+// playerError is err without the address of a request that got no answer. The
+// address of a download is wider than the screen, and the reason follows it.
+func playerError(err error) string {
+	text := err.Error()
+	var request *url.Error
+	if errors.As(err, &request) && request.Err != nil {
+		text = strings.Replace(text, request.Error(), request.Err.Error(), 1)
+	}
+	return text
 }
 
 func (m *Manager) Cancel(jobID string) bool {

@@ -71,6 +71,9 @@ func MisterShellABIServes(runtimeID string, runtimeMajor, runtimeMinor int64, pa
 
 // PsxPlatform discs launch on the PSX port behind the DE25 MiSTer shell.
 const PsxPlatform System = "psx"
+
+// AmigaCD32Platform discs start on the Amiga CD32 cores.
+const AmigaCD32Platform System = "amiga-cd32"
 const MisterPsxCore = "mister.psx"
 const (
 	GbaDiagnosticROMBytes = 32 << 10

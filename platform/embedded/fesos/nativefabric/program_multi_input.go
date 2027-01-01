@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/input"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/controllers"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
@@ -89,54 +89,55 @@ type trackedMultiPad struct {
 // USB HID gamepads, and Classic Bluetooth controllers/keyboards through the real
 // Tenfoot platform loop and owned ProgramService computer sessions.
 type ProgramMultiInputPlatform struct {
-	operation         sync.Mutex
-	base              tenfoot.Platform
-	backend           *ProgramBackend
-	source            ProgramMultiSource
-	cfg               ProgramMultiConfig
-	inputReady        <-chan struct{}
-	uartReady         <-chan struct{}
-	keyboard          ProgramKeyboard
-	session           ProgramSession
-	mode              ProgramServiceState
-	generation        uint64
-	boundary          uint64
-	menuKB            usb.BootKeyboard
-	coreKB            usb.BootKeyboard
-	menuPadPressed    [11]bool
-	kbRows            [9]uint16
-	programmingKeys   atomic.Pointer[programmingKeyState]
-	padRows           [9]uint16
-	rawCtrlPorts      [usbhub.MaxPlayerPorts]uint8
-	ctrlPorts         [usbhub.MaxPlayerPorts]uint16
-	prActive              bool
-	prGen                 uint64
-	prUseKeyEvents        bool
-	prRetryKB             *[8]byte
-	prRetryPad            *usbhub.GamepadUpdate
-	prRetryMouse          *usbhub.MouseUpdate
-	nativeControllers     bool
+	operation                sync.Mutex
+	base                     tenfoot.Platform
+	backend                  *ProgramBackend
+	source                   ProgramMultiSource
+	cfg                      ProgramMultiConfig
+	inputReady               <-chan struct{}
+	uartReady                <-chan struct{}
+	keyboard                 ProgramKeyboard
+	session                  ProgramSession
+	mode                     ProgramServiceState
+	generation               uint64
+	boundary                 uint64
+	menuKB                   usb.BootKeyboard
+	coreKB                   usb.BootKeyboard
+	menuPadPressed           [11]bool
+	kbRows                   [9]uint16
+	programmingKeys          atomic.Pointer[programmingKeyState]
+	padRows                  [9]uint16
+	rawCtrlPorts             [usbhub.MaxPlayerPorts]uint8
+	ctrlPorts                [usbhub.MaxPlayerPorts]uint16
+	prActive                 bool
+	prGen                    uint64
+	prUseKeyEvents           bool
+	prRetryKB                *[8]byte
+	prRetryPad               *usbhub.GamepadUpdate
+	prRetryMouse             *usbhub.MouseUpdate
+	nativeControllers        bool
 	misterShell, analogShell bool
 	axes                     [usbhub.MaxPlayerPorts][4]int16
-	dreamcast             bool
-	stick                 [2]int8
-	nativeMouse           bool
-	multiMedia            bool
-	sessionDisplayCapable bool
-	overlayFocused        bool
-	desktopMouseOpen      bool
-	mouseButtons          uint8
-	prevHome          bool
-	kbArmed           bool
-	padArmed          bool
-	mouseArmed        bool
-	gameplaySynced       bool
-	gameplayActive       bool
-	returnRequested      bool
-	pendingTogglePairing bool
-	traceKeyboard        func(context.Context, ProgramServiceStatus, []byte, bool)
-	fault             error
-	pending           []input.Event
+	dreamcast                bool
+	stick                    [2]int8
+	misterSticks             [usbhub.MaxPlayerPorts][2]int8
+	nativeMouse              bool
+	multiMedia               bool
+	sessionDisplayCapable    bool
+	overlayFocused           bool
+	desktopMouseOpen         bool
+	mouseButtons             uint8
+	prevHome                 bool
+	kbArmed                  bool
+	padArmed                 bool
+	mouseArmed               bool
+	gameplaySynced           bool
+	gameplayActive           bool
+	returnRequested          bool
+	pendingTogglePairing     bool
+	traceKeyboard            func(context.Context, ProgramServiceStatus, []byte, bool)
+	fault                    error
+	pending                  []input.Event
 
 	pads           map[int]*trackedMultiPad
 	padCache       [usbhub.MaxGamepadDevices]usbhub.GamepadDevice
@@ -451,6 +452,7 @@ func (p *ProgramMultiInputPlatform) neutralizeControllerPorts(ctx context.Contex
 	p.ctrlPorts = [usbhub.MaxPlayerPorts]uint16{}
 	p.stick = [2]int8{}
 	clear(p.axes[:])
+	p.misterSticks = [usbhub.MaxPlayerPorts][2]int8{}
 	return nil
 }
 
@@ -509,6 +511,7 @@ func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, st
 		}
 	}
 	var stick [2]int8
+	var nextSticks [usbhub.MaxPlayerPorts][2]int8
 	if p.dreamcast {
 		for _, st := range states {
 			if st.Player == 1 {
@@ -516,23 +519,43 @@ func (p *ProgramMultiInputPlatform) writeControllerPorts(ctx context.Context, st
 			}
 		}
 	}
+	if p.misterShell {
+		for _, st := range states {
+			if st.Player >= 1 && st.Player <= uint8(len(nextSticks)) {
+				nextSticks[st.Player-1] = [2]int8{int8(st.LeftX >> 8), int8(st.LeftY >> 8)}
+			}
+		}
+	}
 	for port := uint8(0); port < uint8(cg.FesComputerControllerPortCount) && int(port) < len(next); port++ {
-		if axes[port] == p.axes[port] && next[port] == p.ctrlPorts[port] && (port != 0 || stick == p.stick) {
+		sendStick := stick
+		changed := next[port] != p.ctrlPorts[port] || (port == 0 && stick != p.stick)
+		if p.misterShell {
+			sendStick = nextSticks[port]
+			changed = next[port] != p.ctrlPorts[port] || nextSticks[port] != p.misterSticks[port]
+		}
+		if !changed && axes[port] == p.axes[port] {
 			continue
 		}
 		var err error
 		if p.prActive {
 			err = p.backend.service.PRShellControllerButtons(ctx, port, next[port])
 		} else {
-			err = p.backend.service.controllerInput(ctx, p.session, port, next[port], stick, axes[port])
+			err = p.backend.service.controllerInput(ctx, p.session, port, next[port], sendStick, axes[port])
 		}
 		if err != nil {
 			return err
 		}
 		p.ctrlPorts[port] = next[port]
 		p.axes[port] = axes[port]
+		if p.misterShell {
+			p.misterSticks[port] = nextSticks[port]
+		}
+		p.backend.service.state.feedAppCoreGamepad(port, uint32(next[port]))
 	}
 	p.ctrlPorts = next
 	p.stick = stick
+	if p.misterShell {
+		p.misterSticks = nextSticks
+	}
 	return nil
 }

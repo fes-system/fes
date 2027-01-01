@@ -34,8 +34,7 @@ module fes_holly_texture_cache (
     typedef enum logic [1:0] {IDLE, LOOKUP, MISS, REFILL} state_t;
     state_t state;
     logic [GROUP_SIZE-1:0] lookup_mask;
-    (* ramstyle = "M20K, no_rw_check" *)
-    logic [TAG_BITS+255:0] lines [1<<INDEX_BITS];
+    logic conflict;
     logic [TAG_BITS+255:0] cache_line;
     logic [22:1] active_address;
     logic [INDEX_BITS-1:0] index, request_index;
@@ -60,60 +59,129 @@ module fes_holly_texture_cache (
     // first block and its successor can be touched, even at the VRAM wrap.
     localparam int BLOCK_BITS = 18 - MEMBER_BITS;
     wire [BLOCK_BITS-1:0] first_block = written_line[22:5+MEMBER_BITS];
-    wire [BLOCK_BITS-1:0] next_block = first_block + 1'b1;
-    wire [BLOCK_BITS-1:0] active_block = active_address[22:5+MEMBER_BITS];
+    // Only the bits that select a row are needed of the next block.
+    wire [GROUP_BITS+4:0] next_block = first_block[GROUP_BITS+4:0] + 1'b1;
     wire [MEMBER_BITS-1:0] start_offset = written_line[5+:MEMBER_BITS];
-    wire [MEMBER_BITS:0] span = (MEMBER_BITS+1)'(write_span > 4 ? 3'd4 : write_span);
-    wire [MEMBER_BITS:0] active_offset = {1'b0, active_address[5+:MEMBER_BITS]} - {1'b0, start_offset};
-    wire block_match = active_offset[MEMBER_BITS] ? active_block == next_block : active_block == first_block;
-    assign invalidated = invalidate_all ||
-                         (write_valid && block_match && {1'b0, active_offset[MEMBER_BITS-1:0]} <= span);
+    wire [MEMBER_BITS-1:0] span = write_span > 4 ? 3'd4 : write_span;
+    wire [MEMBER_BITS-1:0] active_offset = active_address[5+:MEMBER_BITS] - start_offset;
+    // The active block is the first one or, after a wrap, its successor.
+    // With at most five lines a wrapped member has bit 2 clear where the
+    // start has it set. Above, a carry leaves each bit where the written
+    // line has a one and the active line a zero.
+    wire block_match = (active_address[22:8] ^ written_line[22:8]) ==
+                       (written_line[21:7] & ~active_address[21:7]);
+    assign invalidated = invalidate_all || (write_valid && block_match && active_offset <= span);
 
-    // Eight independently writable validity lanes accept consecutive
-    // bus beats. A snoop invalidates at most one entry per lane, across
-    // either one or two groups. Never install over an invalidation.
+    wire [255:0] fill_data = read_data;
+    wire response_arrived = read_valid && read_ready;
+    (* keep *) wire can_fill = read_valid && !invalidated && !miss_invalidated;
+
+    // Eight banks store a complete line across one row. The valid bit
+    // for line i lives in bank i[2:0]. This lets a snoop of up to five
+    // consecutive addresses clear their bits on a single edge.
     logic [GROUP_BITS-1:0] clear_group;
-    logic clearing;
-    always_ff @(posedge clk) begin
-        if (reset || invalidate_all) begin
-            clearing <= 1'b1;
-            clear_group <= '0;
-        end else if (clearing) begin
-            clearing <= !(&clear_group);
-            clear_group <= clear_group + 1'b1;
-        end
-    end
-    wire [GROUP_BITS-1:0] first_group = GROUP_BITS'(first_block ^ (first_block >> 5));
-    wire [GROUP_BITS-1:0] next_group = GROUP_BITS'(next_block ^ (next_block >> 5));
+
+    logic clearing, pending_snoop;
+    wire sweep = clearing && state!=REFILL;
+    logic [GROUP_BITS-1:0] saved_first, saved_next;
+    logic [MEMBER_BITS-1:0] saved_offset, saved_span;
+    wire [GROUP_BITS-1:0] group_a = GROUP_BITS'(first_block ^ (first_block >> 5));
+    wire [GROUP_BITS-1:0] group_b = GROUP_BITS'(next_block ^ (next_block >> 5));
+    wire [GROUP_BITS-1:0] first_group = pending_snoop ? saved_first : group_a;
+    wire [GROUP_BITS-1:0] next_group = pending_snoop ? saved_next : group_b;
+    wire [MEMBER_BITS-1:0] off = pending_snoop ? saved_offset : start_offset;
+    wire [MEMBER_BITS-1:0] len = pending_snoop ? saved_span : span;
     wire [GROUP_BITS-1:0] read_group = request_index[INDEX_BITS-1:MEMBER_BITS];
     wire [INDEX_BITS-1:0] offer_index=line_index(offer_tag);
     wire [INDEX_BITS-1:0] line_read_index = state == REFILL ? index : request_index;
     wire push_extra = texture_offer && !reset && !write_valid && !invalidate_all &&
-                      !fill && offer_index!=line_read_index;
+                      !fill && offer_index!=line_read_index && !clearing && !pending_snoop;
     wire [INDEX_BITS-1:0] store_index = texture_offer ? offer_index : index;
-    for (genvar n = 0; n < GROUP_SIZE; n++) begin : live_bank
-        (* ramstyle = "MLAB, no_rw_check" *) logic live [1<<GROUP_BITS];
-        logic raw, conflict;
-        wire [MEMBER_BITS:0] distance = (MEMBER_BITS+1)'(n) - {1'b0,start_offset};
-        wire kill = write_valid && {1'b0,distance[MEMBER_BITS-1:0]} <= span;
-        wire [GROUP_BITS-1:0] kill_index = distance[MEMBER_BITS] ? next_group : first_group;
-        wire install = (fill || push_extra) && store_index[MEMBER_BITS-1:0] == MEMBER_BITS'(n);
-        wire [GROUP_BITS-1:0] update_group = clearing ? clear_group : kill ? kill_index :
-                                             store_index[INDEX_BITS-1:MEMBER_BITS];
-        always_ff @(posedge clk) begin
-            if (clearing || kill || install)
-                live[update_group] <= !(clearing || kill);
-            if (request || probe_grant) begin
-                raw <= live[read_group];
-                conflict <= clearing || (kill && kill_index == read_group);
-            end
+    wire [TAG_BITS+255:0] write_line =
+        {texture_offer ? offer_tag[17:INDEX_BITS] : active_address[22:INDEX_BITS+5],fill_data};
+    wire store_line = fill || push_extra;
+    // A demand can return alongside an unrelated write. Hold its
+    // invalidations for REFILL, when no lookup can launch. A second
+    // write in that slot restarts the validity scrub, with hits disabled
+    // until the sweep finishes. Demands can still make progress.
+    always_ff @(posedge clk) begin
+        saved_offset <= start_offset;
+        saved_span <= span;
+        saved_first <= group_a;
+        saved_next <= group_b;
+        pending_snoop <= !reset && !clearing && fill && write_valid;
+        if (reset || invalidate_all || (pending_snoop && write_valid)) begin
+            clearing <= 1'b1;
+            clear_group <= '0;
+        end else if (sweep && !(read_ready && can_fill)) begin
+            clearing <= !(&clear_group);
+            clear_group <= clear_group + 1'b1;
         end
-        assign lookup_mask[n] = raw && !conflict;
     end
 
-    wire returning_hit = state == LOOKUP && !clearing && lookup_mask[member] &&
-                         !invalidated &&
-                         cache_line[TAG_BITS+255:256] == active_address[22:INDEX_BITS+5];
+    wire [GROUP_BITS-1:0] store_group = store_index[INDEX_BITS-1:MEMBER_BITS];
+    wire [GROUP_BITS-1:0] front = store_line ? store_group : clearing ? clear_group : first_group;
+    wire [GROUP_BITS-1:0] rear = store_line ? store_group : clearing ? clear_group : next_group;
+    wire alias_front = first_group == index[INDEX_BITS-1:MEMBER_BITS];
+    wire alias_rear = next_group == index[INDEX_BITS-1:MEMBER_BITS];
+    wire [GROUP_SIZE-1:0] kills, latters;
+    for (genvar n = 0; n < GROUP_SIZE; n++) begin : live_bank
+        localparam int FIRST = 33*n;
+        localparam int WIDTH = (n==GROUP_SIZE-1) ? 256+TAG_BITS-FIRST : 33;
+        (* ramstyle = "M20K, no_rw_check" *) logic [WIDTH:0] live [1<<INDEX_BITS];
+        logic [WIDTH:0] raw;
+        wire [MEMBER_BITS:0] distance = (MEMBER_BITS+1)'(n) - {1'b0,off};
+        wire kill = (write_valid || pending_snoop) && distance[MEMBER_BITS-1:0] <= len;
+        wire latter = distance[MEMBER_BITS];
+        wire same_refill = (latter ? alias_rear : alias_front) && member==MEMBER_BITS'(n);
+        wire [INDEX_BITS-1:0] update_index = {latter ? rear : front,
+            store_line ? store_index[MEMBER_BITS-1:0] : MEMBER_BITS'(n)};
+        // A disjoint write hashing to the just installed row cannot
+        // invalidate the returning line. An exact write already blocks
+        // lookup_complete, kills the entry and retries the transaction.
+        wire drop = clearing ? state!=REFILL :
+            kill && !(lookup_complete && same_refill);
+        always_ff @(posedge clk) begin
+            if (store_line || drop)
+                live[update_index] <=
+                    {store_line && !clearing,write_line[FIRST+:WIDTH]};
+            if (request || lookup_complete || probe_grant)
+                raw <= live[line_read_index];
+        end
+        assign lookup_mask[n] = raw[WIDTH];
+        assign kills[n] = kill;
+        assign latters[n] = latter;
+        assign cache_line[FIRST+:WIDTH] = raw[WIDTH-1:0];
+    end
+
+    // Demand and probe lookups never overlap: a probe is granted and
+    // checked only in MISS. One register holds the line either is after,
+    // and one check serves both. It is read only in the clock after a
+    // request or grant, so it follows the request address every clock.
+    // RAM outputs reach line_hit in two LUT levels, five six-input
+    // functions into one. All else that qualifies a hit joins after it.
+    logic [17:0] lookup_tag;
+    wire [MEMBER_BITS-1:0] lookup_member = lookup_tag[MEMBER_BITS-1:0];
+    wire [TAG_BITS-1:0] line_tag = cache_line[TAG_BITS+255:256];
+    (* keep *) wire [1:0] half_live;
+    (* keep *) wire [2:0] same_tag;
+    (* keep *) wire line_hit = (lookup_member[2] ? half_live[1] : half_live[0]) && (&same_tag);
+    for (genvar h = 0; h < 2; h++) begin : live_half
+        assign half_live[h] = lookup_mask[{1'(h),lookup_member[1:0]}];
+    end
+    for (genvar b = 0; b < 3; b++) begin : tag_part
+        assign same_tag[b] = line_tag[3*b+:3] == lookup_tag[INDEX_BITS+3*b+:3];
+    end
+    // Only a write in the clock of the request can spoil the row it reads.
+    // A probe is never granted beside a write, a held snoop or a sweep.
+    wire [MEMBER_BITS-1:0] read_member = request_index[MEMBER_BITS-1:0];
+    always_ff @(posedge clk) begin
+        lookup_tag <= request_address[22:5];
+        conflict <= clearing || (kills[read_member] &&
+            (latters[read_member] ? next_group == read_group : first_group == read_group));
+    end
+    (* keep *) wire demand_open = state == LOOKUP && !clearing && !conflict && !invalidated;
+    wire returning_hit = line_hit && demand_open;
     assign request_ready = !reset && (state == IDLE || returning_hit);
     assign request = request_valid && request_ready;
     assign lookup_complete = state == REFILL && !invalidated;
@@ -127,30 +195,24 @@ module fes_holly_texture_cache (
     // The lookup port is free while the memory transaction is waiting.
     // The returned lane and its validity share the same sampled index.
     logic probing;
-    logic [17:0] probe_tag;
-    wire [MEMBER_BITS-1:0] probe_index=MEMBER_BITS'(line_index(probe_tag));
     wire probe_clean=!reset && !invalidate_all && !write_valid && !clearing;
     assign probe_grant=probe_enable && request_valid && state==MISS && !response_arrived && probe_clean;
-    assign probe_hit=probing && probe_clean &&
-        lookup_mask[probe_index] &&
-        cache_line[TAG_BITS+255:256]==probe_tag[17:INDEX_BITS];
+    wire probe_live = probing && probe_clean;
+    assign probe_hit = line_hit && probe_live;
 
-    always_ff @(posedge clk) begin
-        probing<=probe_grant;
-        if(probe_grant) probe_tag<=request_address[22:5];
-    end
+    always_ff @(posedge clk) probing<=probe_grant;
 
     // A failed probe is a lookahead hint, never a data owner. The
     // external adapter may decline it. Demand refills stay ordered and
     // still take the normal invalidation and tag checks.
-    assign second_valid = dual_enable && !reset && state==MISS && probing &&
-        probe_clean && !probe_hit && probe_tag[17:3]!=active_address[22:8];
-    assign second_address = {6'h08,probe_tag,5'b0};
+    // A probe leaves the state in MISS, so probing implies it.
+    wire hint_open = dual_enable && probe_live && lookup_tag[17:3]!=active_address[22:8];
+    assign second_valid = hint_open && !line_hit;
+    assign second_address = {6'h08,lookup_tag,5'b0};
     assign read_valid = !reset && state==MISS;
     assign read_address = {6'h08,active_address[22:5],5'b0};
-    wire [255:0] fill_data = read_data;
-    wire response_arrived = read_valid && read_ready;
-    assign fill = response_arrived && !invalidated && !miss_invalidated;
+    // read_ready is the last input to arrive.
+    assign fill = read_ready && can_fill;
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff(reset)
         read_valid && !read_ready |=> read_valid && $stable(read_address));
@@ -170,14 +232,6 @@ module fes_holly_texture_cache (
     end
     final $display("EXTRAS pushed=%d dropped=%d",extras,dropped);
 `endif
-    always_ff @(posedge clk) begin
-        if (request || lookup_complete || probe_grant)
-            cache_line <= lines[line_read_index];
-        if (fill || push_extra)
-            lines[texture_offer ? offer_index : index] <=
-                {texture_offer ? offer_tag[17:INDEX_BITS] : active_address[22:INDEX_BITS+5], fill_data};
-    end
-
     // A hit returns from the registered line immediately. A refill uses
     // the same selectors after its usual final invalidation check.
     logic refill_valid;
@@ -190,13 +244,16 @@ module fes_holly_texture_cache (
     for(genvar t=0;t<4;t++) begin: select_tap
         // The two low bytes are an adjacent U/V pair after twiddling.
         // Chroma is consumed only in streaming mode on this same offset.
-        wire [3:0] even_addr = offsets[t] & 4'b1101;
-        wire [3:0] odd_addr = offsets[t] | 4'b0010;
-        wire [7:0] even_chroma = cache_line[{1'b0,even_addr,4'b0}+:8];
-        wire [7:0] odd_chroma = cache_line[{1'b0,odd_addr,4'b0}+:8];
-        assign picked[t][15:8] = cache_line[{1'b0,offsets[t],4'b1000}+:8];
-        assign picked[t][7:0] = offsets[t][1] ? odd_chroma : even_chroma;
-        assign stream_chroma[t] = offsets[t][1] ? even_chroma : odd_chroma;
+        // Offset bits 0 and 2 pick within four groups, bits 1 and 3 among
+        // them, so both low bytes share the first step.
+        wire [3:0][15:0] near;
+        for (genvar g=0;g<4;g++) begin: group
+            localparam logic [3:0] BASE = {1'(g>>1),1'b0,1'(g),1'b0};
+            wire [3:0] at = BASE | (offsets[t] & 4'b0101);
+            assign near[g] = cache_line[{1'b0,at,4'b0}+:16];
+        end
+        assign picked[t] = near[{offsets[t][3],offsets[t][1]}];
+        assign stream_chroma[t] = near[{offsets[t][3],!offsets[t][1]}][7:0];
 `ifdef VERILATOR
         always_ff @(posedge clk) if (!reset && (probe_hit || response_valid)) begin
             assert (picked[t] == cache_line[{1'b0,offsets[t],4'b0}+:16]);

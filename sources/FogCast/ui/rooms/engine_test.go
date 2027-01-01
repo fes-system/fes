@@ -75,7 +75,9 @@ func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery,
 				continue
 			}
 			if len(wanted) > 0 {
-				if _, ok := wanted[game.CoreID]; !ok {
+				// As on the host: the cores' games, and the folder games of
+				// the systems they play.
+				if _, ok := wanted[game.CoreID]; !ok && !slices.Contains(q.CoreSystems, game.System) {
 					continue
 				}
 			}
@@ -89,7 +91,7 @@ func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery,
 			kind := game.CoreEntryKind
 			if kind == "" {
 				kind = "title"
-				if len(game.Media) == 0 {
+				if len(game.Media) == 0 && !slices.Contains(q.CoreSystems, game.System) {
 					kind = "machine"
 				}
 			}

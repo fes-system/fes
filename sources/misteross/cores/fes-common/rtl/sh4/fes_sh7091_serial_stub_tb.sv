@@ -86,16 +86,22 @@ module fes_sh7091_serial_stub_tb;
     logic [31:0] image [0:127];
 
     /* verilator lint_off PINCONNECTEMPTY */
-    logic unused_narrow, unused_bundle;
+    logic unused_held;
+    logic [23:0] unused_held_addr;
+    logic unused_read_aligned, unused_narrow, unused_bundle;
+    logic [3:0] unused_map;
     logic [223:0] unused_victim;
     logic [14:0] unused_preview;
     fes_sh4_bram_system system (
-        .ext_mem_narrow(unused_narrow), .ext_mem_pair(1'b0), .ext_mem_first('0),
+        .ext_mem_held(unused_held), .ext_mem_held_addr(unused_held_addr),
+        .ext_mem_read_aligned(unused_read_aligned),
+        .ext_mem_map(unused_map), .ext_mem_narrow(unused_narrow), .ext_mem_pair(1'b0), .ext_mem_first('0), .ext_mem_partner('0),
+        .ext_mem_full(1'b0), .ext_mem_payload('0),
         .ext_mem_preview(unused_preview), .ext_mem_victim(unused_victim), .ext_mem_bundle(unused_bundle),
         .pvr_row_inflight(1'b0), .pvr_row_retire(1'b0), .pvr_region_offer(1'b0),
         .pvr_texture_offer(1'b0), .pvr_region_line_tag('0),
         .clk(clk), .cpu_clk(clk), .reset(system_reset), .rtc_tick('0), .bus_tick(1'b0), .watchdog_tick(1'b0),
-        .peripheral_tick(1'b0), .ext_mem_valid(), .ext_mem_read_line(), .ext_mem_ready('0), .ext_mem_rvalid('0),
+        .peripheral_tick(1'b0), .ext_mem_valid(), .ext_mem_read_line(), .ext_mem_ready('0), .ext_mem_line_done('0), .ext_mem_rvalid('0),
         .ext_mem_r_last(1'b1), .ext_mem_rmask(), .ext_mem_wstrb(), .ext_mem_addr(), .ext_mem_wdata(),
         .ext_mem_rdata('0), .sci_rxd(1'b1), .sci_sck('0), .scif_rxd(1'b1), .scif_cts_n(1'b1), .scif_tick('0),
         .sci_txd(), .sci_txd_enable(), .sci_sck_out(), .sci_sck_enable(), .scif_txd(), .scif_txd_enable(),
@@ -108,7 +114,7 @@ module fes_sh7091_serial_stub_tb;
         .pvr_hint_valid(), .pvr_hint_address(), .pvr_hint_taken(1'b0),
         .pvr_bin_select(), .pvr_texture_select(),
         .pvr_bin_pending(1'b0), .pvr_bin_done(1'b0), .pvr_bin_unretired(1'b0),
-        .pvr_mem_pio(), .pvr_mem_last(), .pvr_mem_address(), .pvr_mem_mask(), .pvr_mem_wdata(), .pvr_mem_pack_data(), .pvr_mem_pack_mask(),
+        .pvr_mem_pio(), .pvr_mem_last(), .pvr_mem_address(), .pvr_mem_mask(), .pvr_mem_wdata(), .pvr_mem_pack_next(2'd0), .pvr_mem_pack_prefetch(2'd0), .pvr_mem_pack_data(), .pvr_mem_pack_mask(),
         .pvr_mem_ready('0),
         .pvr_mem_rdata('0), .texture_line('0), .pvr_region_line_available('0), .pvr_region_snoop('0),
         .pvr_region_snoop_line('0), .pvr_sdram_config(), .pvr_sdram_refresh(), .pvr_sdram_arb_config(),
@@ -122,7 +128,7 @@ module fes_sh7091_serial_stub_tb;
         .g2_dma_trigger(), .maple_tx_valid(), .maple_tx_last(), .maple_cancel(), .maple_tx_ready('0), .maple_port(),
         .maple_tx_operation(), .maple_tx_data(), .maple_system_control(), .maple_rx_valid('0), .maple_rx_last('0),
         .maple_rx_ready(), .maple_rx_data('0), .gd_dma_active(), .gd_dma_read(), .gd_dmarq('0), .gd_rx_valid('0),
-        .gd_tx_ready('0), .gd_rx_ready(), .gd_tx_valid(), .gd_rx_data('0), .gd_tx_data(), .g1_config_write(),
+        .gd_task_ready(1'b0), .gd_tx_ready('0), .gd_rx_ready(), .gd_tx_valid(), .gd_rx_data('0), .gd_tx_data(), .g1_config_write(),
         .g1_config_word(), .g1_config_data(), .g2_hardware_trigger('0), .g2_valid(), .g2_write(), .g2_pio(),
         .g2_last(), .g2_channel(), .g2_address(), .g2_mask(), .g2_wdata(), .g2_ready('0), .g2_rdata('0),
         .g2_timeout('0), .g2_ds_timeout(), .g2_tr_timeout(), .g2_modem_timeout(), .g2_modem_wait(), .irq_level('0),

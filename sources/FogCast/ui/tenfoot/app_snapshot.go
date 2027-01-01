@@ -13,7 +13,7 @@ import (
 
 const detailMetaGap = 12
 
-// layoutDetailMeta gives attribution its own reserved width so fitLabel cannot
+// layoutDetailMeta gives attribution its own reserved width so gfx.FitFace cannot
 // clip provenance off a shared facts line.
 func layoutDetailMeta(d shared.FocusDetail, x, maxWidth, sizePx int) (facts string, factsX, factsW int, attr string, attrX, attrW int) {
 	facts = d.MetaFacts()
@@ -107,6 +107,8 @@ func (a *App) Snapshot() Snapshot {
 		PowerAction:         a.powerAction,
 		Covers:              covers,
 		Launch:              a.launch,
+		LaunchBIOS:          a.launchBIOSLocked(),
+		Prepare:             a.kitHostPrepare,
 		Gamepads:            a.gamepads,
 		Keyboards:           a.keyboards,
 		Mice:                a.mice,
@@ -124,6 +126,7 @@ func (a *App) Snapshot() Snapshot {
 		Attract:             a.attractSnapshotLocked(),
 		SafeAreaPct:         a.safeAreaPct,
 		Settings:            a.settingsSnapshotLocked(),
+		Background:          a.backgroundWorkLocked(a.lastTickAt),
 		OSK:                 a.oskSnapshotLocked(),
 		Health:              health,
 		KitLease:            a.kitLeaseSnapshotLocked(),
@@ -343,10 +346,6 @@ func (a *App) detailPlayLocked() rooms.Destination {
 			d.Availability = rooms.AvailNeedsChoice
 			d.Status = "Set up Nintendo DS"
 			d.Action = "Choose an installed core and the card's save size."
-		}
-		if a.session.State == "active" && a.roomDuringPlay && a.room.ID() == colecoArcadeRoomID && a.colecoSessionLocked() && d.Confirm() == rooms.ConfirmLaunch {
-			d.Status = colecoRunningDestinationStatus
-			d.Action = colecoRunningDestinationAction
 		}
 		return d
 	case a.room != nil:

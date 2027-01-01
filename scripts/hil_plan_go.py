@@ -49,7 +49,6 @@ GO_ROLES = {'kit', 'kit-and-host', 'host', 'image', 'host-tool', 'builder',
 REQUIRED_GO_ROLES = {
     'fes-kit-data': 'image', 'fes-update': 'host-tool', 'fes-software': 'host-tool',
     'fes-kit-bundle': 'builder', 'target-image-lock': 'builder',
-    'fes-parts': 'standalone',
     'mister-agent': 'kit', 'fogcast-api': 'kit-and-host',
     'fogcast-tenfoot': 'kit-and-host', 'fogcast': 'host',
     'fes-spectrum-disk': 'simulation', 'fes-spectrum-restore': 'simulation',

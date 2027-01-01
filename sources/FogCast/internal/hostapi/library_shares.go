@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/internal/smbdiscover"
+	"github.com/fes-system/fes/sources/software/smbdiscover"
 )
 
 // shareFinder and shareLister are smbdiscover's, swapped in tests.

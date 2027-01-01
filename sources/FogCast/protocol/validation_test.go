@@ -103,11 +103,13 @@ func TestValidateContentIdentitySizeBoundaries(t *testing.T) {
 	t.Parallel()
 
 	tests := map[int64]bool{
-		1:                            true,
-		protocol.MaxContentBytes:     true,
-		0:                            false,
-		-1:                           false,
-		protocol.MaxContentBytes + 1: false,
+		1:                                  true,
+		protocol.MaxContentBytes:           true,
+		protocol.MaxContentBytes + 1:       true,
+		protocol.MaxStreamContentBytes:     true,
+		0:                                  false,
+		-1:                                 false,
+		protocol.MaxStreamContentBytes + 1: false,
 	}
 	for size, wantValid := range tests {
 		t.Run("size", func(t *testing.T) {

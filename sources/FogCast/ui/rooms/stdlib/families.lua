@@ -99,6 +99,21 @@ local LAZY_GROUND = {
 -- from them only when they change.
 M.generation = 0
 local list = {}
+
+-- art with the catalog icon of the first of these models that has one.
+local function art_for(variants, art)
+  for _, variant in ipairs(variants) do
+    if variant.icon then
+      local copy = {}
+      for k, v in pairs(art) do copy[k] = v end
+      copy.core_icon = variant.id
+      copy.core_icon_digest = variant.icon
+      return setmetatable(copy, getmetatable(art))
+    end
+  end
+  return art
+end
+
 local function build_list()
   M.generation = M.generation + 1
   for i = #list, 1, -1 do list[i] = nil end
@@ -107,18 +122,7 @@ local function build_list()
     if not art then
       art = setmetatable({ mark = family.variants[1].mark, short = family.label, ground_key = family.id }, LAZY_GROUND)
     end
-    -- The family draws the catalog icon of its first model that has one.
-    for _, variant in ipairs(family.variants) do
-      if variant.icon then
-        local copy = {}
-        for k, v in pairs(art) do copy[k] = v end
-        copy.core_icon = variant.id
-        copy.core_icon_digest = variant.icon
-        art = setmetatable(copy, getmetatable(art))
-        break
-      end
-    end
-    list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, arcade = family.arcade, art = art }
+    list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, arcade = family.arcade, art = art_for(family.variants, art) }
   end
 end
 build_list()
@@ -129,7 +133,8 @@ local kit_rows = nil   -- core_id -> kit.cores row
 local kit_error = false
 local machines = nil   -- core_id -> admitted host computer
 local built_in = {}    -- core_id -> true when the host fills its firmware
-local bios_sizes = {}  -- system -> size -> true: files in that system's BIOS folder
+local bios_sizes = {}  -- system -> size as text -> true: files in that system's BIOS folder
+local missing_bios = {} -- core_id -> true when its games lack the system's BIOS
 local hardware_loaded = false
 local host_answered = false -- the last hardware read reached the host
 local titles = nil     -- family id -> number of titles
@@ -162,7 +167,7 @@ local function in_bios(kit_row, variant)
   local size = kit_row.firmware_size
   if not size then return false end
   for _, system in ipairs(variant.systems or {}) do
-    if (bios_sizes[system] or {})[size] then return true end
+    if (bios_sizes[system] or {})[tostring(size)] then return true end
   end
   return false
 end
@@ -178,6 +183,7 @@ local function model_state(variant)
   end
   local kit_row = kit_rows and kit_rows[core_id]
   if kit_row then
+    if host_answered and missing_bios[core_id] and kit_row.needs ~= "unavailable" then return "firmware" end
     -- A core that boots a game file starts from the library, so all it can
     -- lack here is a game.
     if kit_row.launchable or (kit_row.cartridge and kit_row.needs == "unsupported") then return "ready" end
@@ -259,10 +265,52 @@ function M.title_count(f)
   return n, more
 end
 
+-- What a library scan is doing for some systems: whether it still reads
+-- their games folders, the files it has read there and the games it found.
+-- While FES lists a games place for the first time, any system's folder may
+-- still turn up there.
+function M.scan_of(scan, played)
+  local looking, checked, found = false, 0, 0
+  for _, id in ipairs(played or {}) do
+    local row = scan and scan.by_system and scan.by_system[id]
+    if row then
+      if scan.running and (row.state == "scanning" or row.state == "waiting") then looking = true end
+      checked, found = checked + (row.checked or 0), found + (row.games or 0)
+    end
+  end
+  if scan and scan.listing and played and played[1] then
+    looking, checked = true, math.max(checked, scan.listing_files or 0)
+  end
+  return looking, checked, found
+end
+
+-- "1,234 files so far", or "" before the first one.
+function M.files_line(checked)
+  if checked == 0 then return "" end
+  local digits = tostring(checked):reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+  return digits .. (checked == 1 and " file so far" or " files so far")
+end
+
+local library_scan = nil -- the scan as Home last read it
+local found_by = {}      -- family id -> games the scan had found then
+
+function M.looking(f)
+  local played = {}
+  for _, v in ipairs(f.variants) do
+    for _, id in ipairs(v.systems or {}) do played[#played + 1] = id end
+  end
+  return M.scan_of(library_scan, played)
+end
+
 -- The family's game count line, or nil while it is unknown.
 function M.games(f)
   local n, more = M.title_count(f)
-  if n == 0 and not more then return "No games yet" end
+  if n == 0 and not more then
+    local looking, checked = M.looking(f)
+    if not looking then return "No games yet" end
+    local files = M.files_line(checked)
+    return "Looking for games…" .. (files ~= "" and " " .. files or "")
+  end
   return n and count_line(n, more)
 end
 
@@ -327,10 +375,10 @@ end
 
 -- The tile's shared state chip and its detail line.
 function M.tile(f)
-  local state, reason = M.state(f)
+  local state, reason, core_id = M.state(f)
   if state == "checking" then return "Checking", "Checking…" end
   if state == "ready" then return "Ready", M.games(f) or "" end
-  if state == "firmware" then return "Unavailable", "Add your ROM files" end
+  if state == "firmware" then return "Unavailable", missing_bios[core_id] and "Add your BIOS" or "Add your ROM files" end
   if state == "missing" then return "Unavailable", "Not on this FES" end
   local line = blocked_copy(reason)
   return "Unavailable", line
@@ -348,14 +396,17 @@ function M.publish(f)
     headline = M.games(f) or "Ready to open"
     if f.arcade then
       explain = headline == "No games yet" and "Open it to see which game file it needs." or "Open it to choose a game."
+    elseif headline and headline:find("^Looking for games") then
+      explain = "They show here as FES finds them."
     elseif headline == "No games yet" then
       explain = #f.variants == 1 and "Open it to start, or add games in Settings." or "Open it to choose a model, or add games in Settings."
     else
       explain = "Open it to choose a model and a game."
     end
   elseif state == "firmware" then
-    headline = "Add your " .. f.label .. " ROM files to play"
-    explain = "Open it to see which ROM files to add and where they go."
+    local files = missing_bios[core_id] and "BIOS" or "ROM files"
+    headline = "Add your " .. f.label .. " " .. files .. " to play"
+    explain = "Open it to see which " .. (files == "BIOS" and "files" or files) .. " to add and where they go."
     needs = "firmware"
   elseif state == "missing" then
     headline = "Not installed on this FES"
@@ -369,6 +420,7 @@ function M.publish(f)
     label = f.label,
     room_id = SYSTEM_VIEW,
     core_id = core_id,
+    model = f.one_model,
     game_id = machine and machine.game_id or "",
     availability = availability,
     status = headline,
@@ -387,6 +439,41 @@ function M.on_kit()
     if state ~= "missing" and state ~= "checking" then n = n + 1 end
   end
   return n
+end
+
+-- Installed models of the families: core_id -> true, or nil until this FES's
+-- shelf has answered once. extras_changed reads them from the kit's shelf and keeps them while a
+-- reload is reading, so the wall does not fold a family's tiles together and
+-- lose the selected one. M.models_generation counts the changes.
+local installed = nil
+M.models_generation = 0
+
+-- removed is true for a family with no model installed here: its cores were
+-- removed, and only their catalog entries are left.
+function M.removed(f)
+  if not installed then return false end
+  for _, v in ipairs(f.variants) do
+    if installed[v.id] then return false end
+  end
+  return true
+end
+
+-- installed_models lists a family's installed models once there are two or
+-- more, each as an entry of its own, so the systems wall shows each by its
+-- own name; nil when the family's one tile does. The models share their
+-- games, so the entries keep the family's id and with it its game count.
+function M.installed_models(f)
+  if not f.variants[2] or not installed then return nil end
+  local out = {}
+  for _, v in ipairs(f.variants) do
+    if installed[v.id] then out[#out + 1] = v end
+  end
+  if not out[2] then return nil end
+  for i, v in ipairs(out) do
+    local art = { mark = v.mark, short = v.model or v.mark, ground = f.art.ground }
+    out[i] = { id = f.id, label = v.label or v.model or v.mark, variants = { v }, one_model = true, arcade = f.arcade, art = art_for({ v }, art) }
+  end
+  return out
 end
 
 -- Dynamic console/arcade cores from kit.cores outside systems.family_by_core.
@@ -454,14 +541,20 @@ local function families_added()
 end
 
 -- extras_changed bumps M.generation when the cores extra_cores lists
--- changed, which is rare: most kit answers change readiness only.
-local extras_seen = ""
+-- changed, which is rare: most kit answers change readiness only. A change
+-- of installed models bumps M.models_generation.
+local extras_seen, models_seen = "", nil
 local function extras_changed()
-  local ids = {}
+  local ids, models = {}, {}
   if kit_rows then
     local fb = systems.family_by_core
     for core_id, r in pairs(kit_rows) do
-      if not fb[core_id] then ids[#ids + 1] = core_id .. "\1" .. (r.name or "") .. "\1" .. tostring(r.launchable) .. "\1" .. (r.needs or "") .. "\1" .. (r.block or "") end
+      local family = fb[core_id]
+      if not family then
+        ids[#ids + 1] = core_id .. "\1" .. (r.name or "") .. "\1" .. tostring(r.launchable) .. "\1" .. (r.needs or "") .. "\1" .. (r.block or "")
+      elseif r.needs ~= "unavailable" then
+        models[#models + 1] = core_id
+      end
     end
     table.sort(ids)
   end
@@ -469,6 +562,17 @@ local function extras_changed()
   if seen ~= extras_seen then
     extras_seen = seen
     M.generation = M.generation + 1
+  end
+  -- A failed read says nothing about what is installed, nor does an empty
+  -- shelf: FES has no cores to report until it is ready.
+  if not kit_rows or kit_error or next(kit_rows) == nil then return end
+  table.sort(models)
+  seen = table.concat(models, "\0")
+  if seen ~= models_seen then
+    models_seen = seen
+    installed = {}
+    for _, id in ipairs(models) do installed[id] = true end
+    M.models_generation = M.models_generation + 1
   end
 end
 
@@ -528,6 +632,7 @@ local function read_hardware(gen)
     host_answered = err == nil
     built_in = (not err and value.built_in_firmware) or {}
     bios_sizes = (not err and value.bios_sizes) or {}
+    missing_bios = (not err and value.missing_bios) or {}
     if not err then
       for _, computer in ipairs(value.computers or {}) do
         if computer.core_id and computer.core_id ~= "" then
@@ -677,6 +782,21 @@ end
 
 function M.reload()
   start_reload(true)
+end
+
+-- Home hands over the library scan as it reads it. While a scan runs, only
+-- the families it found games for are counted again, and their last count
+-- stays until the new one is in; Home reloads everything once it ends.
+function M.library_scan(scan)
+  library_scan = scan
+  for _, req in ipairs(requests) do
+    if req.systems and not req.cancel and not req.due then
+      local looking, _, found = M.scan_of(scan, req.systems)
+      if looking and found ~= (found_by[req.family.id] or 0) then query_cartridges(req, library_generation) end
+      found_by[req.family.id] = found
+    end
+  end
+  on_change()
 end
 
 -- An install started in Get More can end after the player is back on Home,

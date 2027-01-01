@@ -4,26 +4,30 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // PrepareLocalCoreEntry resolves a local package and an optional scanned
-// cartridge for it to a host entry.
-func (c *Client) PrepareLocalCoreEntry(ctx context.Context, packageID, gameID string) (CoreEntry, error) {
-	if protocol.ValidateDigest(packageID) != nil || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
+// cartridge for it to a host entry. The host takes the first of packageIDs
+// that can start the game, with anyCopy from any of the game's copies.
+func (c *Client) PrepareLocalCoreEntry(ctx context.Context, packageIDs []string, gameID string, anyCopy bool) (CoreEntry, error) {
+	packageIDs = packageIDs[:min(len(packageIDs), protocol.MaxLocalCoreEntryPackages)]
+	if len(packageIDs) == 0 || slices.ContainsFunc(packageIDs, func(id string) bool { return protocol.ValidateDigest(id) != nil }) || (gameID != "" && protocol.ValidateGameID(gameID) != nil) {
 		return CoreEntry{}, fmt.Errorf("invalid package or game identity")
 	}
 	var entry CoreEntry
 	request := struct {
-		PackageID string `json:"package_id"`
-		GameID    string `json:"game_id"`
-	}{packageID, gameID}
+		PackageIDs []string `json:"package_ids"`
+		GameID     string   `json:"game_id"`
+		AnyCopy    bool     `json:"any_copy,omitempty"`
+	}{packageIDs, gameID, anyCopy}
 	if err := c.libraryOperation().doJSONStatuses(ctx, http.MethodPost, "/api/v1/library/local-core-entry", request, &entry, http.StatusOK); err != nil {
 		return CoreEntry{}, err
 	}
-	if protocol.ValidateGameID(entry.GameID) != nil || protocol.ValidateDigest(entry.PackageID) != nil || entry.PackageID != packageID || entry.CoreID == "" {
+	if protocol.ValidateGameID(entry.GameID) != nil || protocol.ValidateDigest(entry.PackageID) != nil || !slices.Contains(packageIDs, entry.PackageID) || entry.CoreID == "" {
 		return CoreEntry{}, fmt.Errorf("kit host entry identity mismatch")
 	}
 	return entry, nil

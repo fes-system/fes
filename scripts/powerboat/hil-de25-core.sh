@@ -1,7 +1,8 @@
 #!/bin/bash
-# Exact-head HIL on a DE25 kit, J8G (HILQ kit D25) or CBL: claim both of its locks,
-# isolate the host DB, smoke the package,
-# and release FREE only after native restore and a structured MENU-up marker.
+# Exact-head HIL on a DE25 kit from the live pool (lab kit or a kit that
+# joined by itself): claim both of its locks, isolate the host DB, smoke
+# the package, and release FREE only after native restore and a structured
+# MENU-up marker.
 set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -345,7 +346,7 @@ for old_home, new_home, err in (
 # in place for every other core and ROM. A native family's smoke ROM joins the
 # plan's table for its own core only, and never replaces an entry there.
 old_entry = '        entry = req("/api/v1/library/core-entries", "entry", {"title": title, "package_id": pid}); game = entry["game_id"]'
-new_entry = '''        if os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"):
+new_entry = '''        if os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"):
             cli("scan-arcade-diagnostic", "scan", timeout=300)
             listed = req("/api/v1/games?q=synthetic", "games-arcade-diagnostic")
             import runpy
@@ -377,7 +378,7 @@ if old_entry in s:
 elif "mister.rshnatk" in os.environ.get("FES_HIL_PATCH_CORES", "").split():
     raise SystemExit('HIL smoke core-entry declaration changed')
 elif set(os.environ.get("FES_HIL_PATCH_CORES", "").split()) & {
-        "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"}:
+        "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"}:
     raise SystemExit('HIL smoke arcade-entry declaration changed')
 old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
 new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
@@ -411,7 +412,7 @@ old_frames = '    s1 = grab("10-core", 1, settle_bad_shas=bad); s2 = grab("11-co
 new_frames = old_frames + """
     tool = os.environ.get("C_BOOT_SCREEN_TOOL", "")
     core_id = os.environ.get("C_CORE_ID", "")
-    if core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey"):
+    if core_id in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun"):
         import runpy
         frame_ok = runpy.run_path(os.environ["C_ARCADE_FIXTURES"])["frame_matches"]
         check("arcade_diagnostic_frame", frame_ok(core_id, s1) and frame_ok(core_id, s2), f"{s1} / {s2}")
@@ -511,6 +512,14 @@ new_frames = old_frames + """
             names = ("10-core-raw", "11-core-raw")
             for name in names:
                 grab(name, 1, video=raw_url)
+        if core_id == "fes.amiga" or core_id.startswith("fes.amiga-"):
+            # The Amiga's own diagnostic takes some seconds, then shows its result.
+            import runpy
+            unfinished = runpy.run_path(tool)["amiga_unfinished"]
+            wait_until = time.monotonic() + 90
+            while time.monotonic() < wait_until and any(unfinished(str(FR / (n + ".png"))) for n in names):
+                for name in names:
+                    grab(name, 3)
         frames = [str(FR / (n + ".png")) for n in names if (FR / (n + ".png")).is_file()]
         flags = ["--pcxt-fes-xt"] if core_id == "fes.pcxt-dos" else []
         bs = subprocess.run([sys.executable, tool, "--core", core_id, *flags, *frames], capture_output=True, text=True, timeout=180)
@@ -561,7 +570,7 @@ _fes_orig_grab = grab
 def grab(name, delay=2, settle_bad_shas=None, video=None):
     global VID
     url = video or VID
-    if (os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey")
+    if (os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun")
             and name in ("10-core", "11-core")):
         url = ORIGIN + "/api/v1/session/frame?source=raw&format=png"
     # The physical capture remains available for MENU and speaker checks on
@@ -605,7 +614,7 @@ def grab(name, delay=2, settle_bad_shas=None, video=None):
                     total += 1
             frame = {"w": w, "h": h, "center_sha": hsh.hexdigest()[:16],
                      "bright_frac": round(bright / max(1, total), 4)}
-            if (os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey")
+            if (os.environ.get("C_CORE_ID") in ("mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun")
                     and name in ("10-core", "11-core")):
                 # Average 8x8 regions of the unscaled RGB frame. This retains
                 # the diagnostic's spatial pattern while tolerating a few
@@ -664,7 +673,7 @@ s = s.replace(old_ready, old_ready + """
               and (s1.get("w"), s1.get("h")) == (1280, 720)
               and s1.get("center_sha") not in bad
               and s1.get("center_sha") != (HOME or {}).get("center_sha"))
-    elif os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey") or VID.startswith(("http://", "https://")):
+    elif os.environ.get("C_CORE_ID") in ("mister.rshnatk", "mister.sprint1", "mister.sprint2", "mister.ultratank", "mister.solomonskey", "mister.ninjakun") or VID.startswith(("http://", "https://")):
         ok = (bool(s1) and s1.get("settled") is True
               and (s1.get("w") or 0) > 0 and (s1.get("h") or 0) > 0
               and s1.get("center_sha") not in bad
@@ -711,8 +720,27 @@ rm -f "$D/out/restore-verification.json" "$D/out/restore-verification-first.json
 echo "START $TAG" | tee -a "$D/logs/driver.log"
 PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:$API_PORT
 fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
+# The schema of the kit's games library: SQLite keeps user_version in bytes
+# 60-63 of the file header. Prints nothing when the kit has no library yet.
+kit_library_schema(){
+  local bytes
+  bytes=$(/home/deano/lander-hilq/kits/kssh "$1" 'f=/run/fogcast/fesdata3/fogcast-host/state/library.sqlite3; [ ! -f "$f" ] || dd if="$f" bs=1 skip=60 count=4 2>/dev/null | od -An -tu1') || return 1
+  set -- $bytes
+  [ $# = 4 ] || return 0
+  echo $(( ($1 << 24) | ($2 << 16) | ($3 << 8) | $4 ))
+}
 # Verify the authenticated network endpoint's independent hardware identity before mutation.
 if ! /home/deano/lander-hilq/kits/kssh "$KIT" "test \"\$(cat /sys/class/net/eth0/address)\" = $MAC" >"$D/logs/identity.txt" 2>&1; then fail "network MAC identity check failed"; echo NOTSTARTED > "$D/verdict"; exit 3; fi
+# Kit software can't open a games library newer than its own catalog schema:
+# it never reports ready and the kit rolls back. Leave the kit untouched and
+# say why, so the nightly holds the cell instead of failing it.
+SW_SCHEMA=$(sed -n 's/^const schemaVersion = \([0-9][0-9]*\)$/\1/p' "$FES_SOURCE/sources/FogCast/catalog/schema.go")
+KIT_SCHEMA=$(kit_library_schema "$KIT" || true)
+if [ -n "$SW_SCHEMA" ] && [ -n "$KIT_SCHEMA" ] && [ "$KIT_SCHEMA" -gt "$SW_SCHEMA" ]; then
+  printf 'needs software: the kit games library is catalog schema %s; kit software from %s opens schema %s at most\n' \
+    "$KIT_SCHEMA" "${SW_HEAD:0:12}" "$SW_SCHEMA" | tee "$D/out/needs-software.txt" | tee -a "$D/logs/driver.log"
+  echo NEEDSSOFTWARE > "$D/verdict"; exit 3
+fi
 # Copy the host library to a run-local home and point a private API at the kit.
 # Enable remote input: without it the host has no input bridge, so attach,
 # tap and event all fail and no typed key reaches the core (fes#2262).

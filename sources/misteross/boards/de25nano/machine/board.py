@@ -132,6 +132,23 @@ def has_window(spec, model=None):
     return bool(getattr(spec, "WINDOW", False))
 
 
+def has_coherent_arena(spec):
+    return bool(getattr(spec, "COHERENT_ARENA", False))
+
+
+COHERENT_ARENA_FILES = (
+    "fes_de25_coherent_arena_control.v",
+    "fes_de25_coherent_arena.v",
+    "fes_de25_coherent_arena_hw.tcl",
+    "fes_appcore_mmio_page.v",
+    "fes_appcore_mmio_avalon.v",
+    "fes_appcore_mmio_page_hw.tcl",
+    "generated/fes_de25_coherent_arena.vh",
+)
+COHERENT_ARENA_CONTROL_OFFSET = 0x10800
+COHERENT_ARENA_MMIO_OFFSET = 0x20000
+
+
 def stereo_audio(spec):
     return bool(getattr(spec, "STEREO_AUDIO", False))
 
@@ -175,6 +192,8 @@ def capture(spec, revision=None, *, model=None):
         paths |= {BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
                   BOARD + "shared-rtl/fes_de25_hps_window_control.v",
                   COMMON + "rtl/fes_hps_ddr_guard.v"}
+    if has_coherent_arena(spec):
+        paths |= {BOARD + "shared-rtl/" + name for name in COHERENT_ARENA_FILES}
     paths |= {COMMON + "rtl/" + name for name in ("fes_audio_output.v", "fes_audio_i2s.v")}
     paths |= {COMMON + "generated/" + name for name in
               ("fes_computer.vh", "fes_application.vh", "fes_display_plane.vh")}
@@ -201,6 +220,9 @@ def component_files(spec, sources, *, model=None):
     files["generated/fes_de25_computer.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_computer.vh"]
     for name in ("fes_de25_min_session_display.v", "fes_de25_min_scanout.v", "generated/fes_de25_scanout.vh"):
         files[name] = sources[BOARD + "scanout/" + name]
+    if has_coherent_arena(spec):
+        for name in COHERENT_ARENA_FILES:
+            files[name] = sources[BOARD + "shared-rtl/" + name]
     return files, derived, display
 
 
@@ -465,9 +487,10 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     observed = identity() if revision is None else {}
     selected_revision = revision or observed.get("base_revision", observed.get("fes_revision"))
     is_window = has_window(spec, model)
+    is_coherent = has_coherent_arena(spec)
     output, combined, hps, display = scanout.prepare(archive, output, selected_revision,
         hps_first=True, linux_dma=True, package_build_id=build_id,
-        window=is_window, minimal_scanout=True)
+        window=is_window, minimal_scanout=True, coherent_arena=is_coherent)
     directory = output / "combined/hps"
     project = directory / "project"
     local = project / "fes_mailbox"
@@ -509,6 +532,26 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
                       for name in conduits)
     if is_window:
         exports += window_script(window_offset(sources))
+    if is_coherent:
+        exports += (
+            "add_instance fes_coherent_arena fes_de25_coherent_arena 1.0\n"
+            "add_connection periph_clk.out_clk fes_coherent_arena.clk_sys\n"
+            "add_connection periph_rst_in.out_reset fes_coherent_arena.reset_n\n"
+            "add_connection periph_clk.out_clk fes_coherent_arena.core_clk\n"
+            "add_connection periph_rst_in.out_reset fes_coherent_arena.core_reset_n\n"
+            "add_connection pb_cpu_0.m0 fes_coherent_arena.avs\n"
+            f"set_connection_parameter_value pb_cpu_0.m0/fes_coherent_arena.avs baseAddress {COHERENT_ARENA_CONTROL_OFFSET:#x}\n"
+            "add_instance fes_appcore_mmio fes_appcore_mmio_page 1.0\n"
+            "add_connection periph_clk.out_clk fes_appcore_mmio.clk\n"
+            "add_connection periph_rst_in.out_reset fes_appcore_mmio.reset_n\n"
+            "add_interface fes_appcore_mmio_avs avalon end\n"
+            "set_interface_property fes_appcore_mmio_avs EXPORT_OF fes_appcore_mmio.avs\n"
+            "add_connection fes_appcore_mmio.coh fes_coherent_arena.core_coh\n"
+            "add_interface fes_coherent_ace5lite ace5lite start\n"
+            "set_interface_property fes_coherent_ace5lite EXPORT_OF fes_coherent_arena.m_ace5lite\n"
+            "add_interface fes_coherent_hold conduit end\n"
+            "set_interface_property fes_coherent_hold EXPORT_OF fes_appcore_mmio.hold_in\n"
+        )
     script = replace_once(script, anchor, exports + anchor)
     anchor = ("add_interface fes_scanout_video conduit end\n"
               "set_interface_property fes_scanout_video EXPORT_OF subsys_periph.fes_scanout_video\n")
@@ -517,6 +560,15 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
                       for name in conduits)
     if is_window:
         exports += WINDOW_TOP
+    if is_coherent:
+        exports += (
+            "add_connection subsys_periph.fes_coherent_ace5lite subsys_hps.fpga2hps\n"
+            "set_connection_parameter_value subsys_periph.fes_coherent_ace5lite/subsys_hps.fpga2hps baseAddress 0x0\n"
+            "add_connection subsys_hps.lwhps2fpga subsys_periph.fes_appcore_mmio_avs\n"
+            f"set_connection_parameter_value subsys_hps.lwhps2fpga/subsys_periph.fes_appcore_mmio_avs baseAddress {COHERENT_ARENA_MMIO_OFFSET:#x}\n"
+            "add_interface fes_coherent_hold conduit end\n"
+            "set_interface_property fes_coherent_hold EXPORT_OF subsys_periph.fes_coherent_hold\n"
+        )
     exports += ("add_instance fes_scanout_machine_clock altera_clock_bridge 19.2.0\n"
                 f"set_instance_parameter_value fes_scanout_machine_clock EXPLICIT_CLOCK_RATE {machine_hz}\n"
                 "add_connection fes_scanout_machine_clock.out_clk subsys_periph.fes_scanout_machine_clk\n"
@@ -529,7 +581,10 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         top = replace_once(top, f".{pin}({pin})", f".{pin}()")
     if is_window:
         top = connect_window_reset(top)
-    top_path.write_text(replace_once(top, TOP_BEFORE, top_after(spec, model)))
+    top_rendered = top_after(spec, model)
+    if is_coherent:
+        top_rendered += "\n.fes_coherent_hold_hold(standard_exec_reset),"
+    top_path.write_text(replace_once(top, TOP_BEFORE, top_rendered))
     machine_ip = sources[pll_ip]
     machine_parameters = machine_pll(spec, display, machine_ip, model)
     (local / "machine_pll.ip").write_bytes(machine_ip)
@@ -555,9 +610,11 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     board_assignments = spec.assignments(model) if hasattr(spec, "assignments") else spec.ASSIGNMENTS
     for option, value, node in board_assignments:
         qsf += f'set_instance_assignment -name {option} {value} -to "{ENDPOINT}|{node}"\n'
-    # The language standard a machine's HDL is written to, and its own report
-    # settings, which change what a report shows, not the fit.
-    for option, value in (*getattr(spec, "LANGUAGE_ASSIGNMENTS", ()), *getattr(spec, "REPORT_ASSIGNMENTS", ())):
+    # The language standard a machine's HDL is written to, its own report
+    # settings, which change what a report shows, not the fit, and how hard
+    # the compiler works on one model.
+    effort = spec.effort_assignments(model) if hasattr(spec, "effort_assignments") else ()
+    for option, value in (*getattr(spec, "LANGUAGE_ASSIGNMENTS", ()), *getattr(spec, "REPORT_ASSIGNMENTS", ()), *effort):
         if re.search(r"(?m)^\s*set_global_assignment\s+-name\s+" + option + r"\b", qsf):
             raise ValueError("upstream already sets " + option + "; review before overriding")
         qsf += f"set_global_assignment -name {option} {value}\n"
@@ -592,6 +649,10 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
         inputs[RECORD]["window"] = {"contract": "fes.fabric.de25-hps-window 1.0",
                                     "control_offset": window_offset(sources), "bridge": dict(WINDOW_BRIDGE),
                                     "max_additional_latency": WINDOW_MAX_ADDITIONAL_LATENCY}
+    if is_coherent:
+        inputs[RECORD]["coherent_arena"] = {"contract": "fes.fabric.de25-coherent-arena 1.0",
+                                            "control_offset": COHERENT_ARENA_CONTROL_OFFSET,
+                                            "mmio_offset": COHERENT_ARENA_MMIO_OFFSET}
     if sdram_clocks:
         inputs[RECORD]["sdram_clocks"] = {role: output for role, output in sdram_clocks}
     inputs["scanout"]["build_identity_scheme"] = (
@@ -749,12 +810,22 @@ def verify(spec, output, scanout, hps, display):
         raise ValueError("generated machine audio conduit differs")
     connections = {(c.get("kind"), c.get("start"), c.get("end")): c for c in tree.findall("connection")}
     is_window = has_window(spec, model)
-    for kind, start, end, value in (
+    is_coherent = has_coherent_arena(spec)
+    routes = (
         ("clock", "subsys_periph_periph_clk.out_clk", "subsys_periph_fes_scanout.clk_sys", 100000000),
         ("clock", "subsys_periph_fes_pixel_clk.out_clk", "subsys_periph_fes_scanout.pixel_clk", 74250000),
         ("clock", "subsys_periph_fes_machine_clk.out_clk", "subsys_periph_fes_scanout.machine_clk", clocks(spec, model)[0]),
         ("avalon", "subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_scanout.computer", OFFSET),
-    ) + (window_routes(selected["window"]["control_offset"], clocks(spec, model)[0]) if is_window else ()):
+    ) + (window_routes(selected["window"]["control_offset"], clocks(spec, model)[0]) if is_window else ())
+    if is_coherent:
+        if ".fes_coherent_hold_hold(standard_exec_reset)," not in (project / "golden_top.v").read_text():
+            raise ValueError("coherent arena lifecycle hold is disconnected from standard_exec_reset")
+        routes += (
+            ("avalon", "subsys_periph_pb_cpu_0.m0", "subsys_periph_fes_coherent_arena.avs", COHERENT_ARENA_CONTROL_OFFSET),
+            ("avalon", "subsys_hps_agilex_hps.lwhps2fpga", "subsys_periph_fes_appcore_mmio.avs", COHERENT_ARENA_MMIO_OFFSET),
+            ("avalon", "subsys_periph_fes_coherent_arena.m_ace5lite", "subsys_hps_agilex_hps.fpga2hps", 0),
+        )
+    for kind, start, end, value in routes:
         connection = connections.get((kind, start, end))
         parameter = "clockRateSysInfo" if kind == "clock" else "baseAddress"
         if connection is None or int(connection.findtext("parameter[@name='" + parameter + "']/value"), 0) != value:
@@ -773,6 +844,7 @@ def verify(spec, output, scanout, hps, display):
     window = verify_window(project, modules, endpoint, connections, hps, scanout) if is_window else None
     return {"build_identity": build_identity, "standard_sdc_sha256": selected["standard_sdc_sha256"],
             **({"window": window} if window is not None else {}),
+            **({"coherent_arena": selected["coherent_arena"]} if is_coherent else {}),
             "computer_offset": OFFSET, "managed_fabric": scanout.verify_managed_fabric(directory, hps),
             "reset_timing": scanout.verify_generated_reset_timing(directory),
             "minimal_scanout": True,

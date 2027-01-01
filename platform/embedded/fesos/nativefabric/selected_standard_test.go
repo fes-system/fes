@@ -28,16 +28,17 @@ import (
 	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/platform/de25runtime/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
@@ -291,6 +292,7 @@ type standardMockPort struct {
 
 	// ATA disk state
 	ataSectors   uint32
+	ataPrepared  bool
 	ataCommitted bool
 
 	// PC floppy units 1..2 state
@@ -582,7 +584,10 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 		unit := index / cg.FesComputerDiskCommitWordCount
 		field := index % cg.FesComputerDiskCommitWordCount
 		if unit == 0 {
-			if index == 0 {
+			if !p.ataPrepared {
+				errFlag = true
+				resp = uint16(cg.FesComputerErrorInvalidState)
+			} else if index == 0 {
 				p.ataSectors = uint32(arg)
 			} else if index == 1 {
 				p.ataSectors |= uint32(arg) << 16
@@ -591,8 +596,13 @@ func (p *standardMockPort) Write32(offset uint32, word uint32) error {
 			p.pcFloppies[unit].commitWords[field] = arg
 		}
 	case cg.FesComputerOpcodeDiskControl:
-		if index == cg.FesComputerAtaDiskUnit && uint32(arg) == cg.FesComputerDiskControlCommit {
-			p.ataCommitted = true
+		if index == cg.FesComputerAtaDiskUnit {
+			switch uint32(arg) {
+			case cg.FesComputerDiskControlPrepare:
+				p.ataPrepared, p.ataCommitted = true, false
+			case cg.FesComputerDiskControlCommit:
+				p.ataPrepared, p.ataCommitted = false, true
+			}
 		} else if index == cg.FesComputerAtapiCdUnit {
 			p.atapiCd.controls = append(p.atapiCd.controls, uint32(arg))
 			switch uint32(arg) {
@@ -2165,6 +2175,12 @@ func TestDE25InterfaceDrivenPCP5AndPCFloppyParity(t *testing.T) {
 	adfSpec.Interfaces = append(slices.Clone(pcp5Spec.Interfaces),
 		runtimeadmission.DE25StandardInterface{ID: protocol.PcFloppyAdfInterfaceID, Major: 1, Minor: 0, Required: true})
 	testDE25PersistentPCFloppySaveAndRestore(t, adfSpec, bytes.Repeat([]byte{0xad}, int(protocol.AdfBytes)))
+
+	// 8. And with raw tracks.
+	tracksSpec := adfSpec
+	tracksSpec.Interfaces = append(slices.Clone(adfSpec.Interfaces),
+		runtimeadmission.DE25StandardInterface{ID: protocol.PcFloppyTracksInterfaceID, Major: 1, Minor: 0})
+	testDE25PersistentPCFloppySaveAndRestore(t, tracksSpec, bytes.Repeat([]byte{0xad}, int(protocol.TrackImageBytes)))
 }
 
 func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmission.DE25StandardCore, floppy144 []byte) {
@@ -2244,11 +2260,43 @@ func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmi
 		if flA := mockPort.pcFloppies[protocol.PcFloppyUnitA]; flA.sectors != 1760 || flA.cylinders != 80 || flA.heads != 2 || flA.spt != 11 {
 			t.Fatalf("ADF geometry %+v", flA)
 		}
+		// Session snapshot must project MediaUnits so Tenfoot sees DF0:/DF1: as live removable drives.
+		snapBefore, ok := backend2.snapshot()["core_package"].(*hostclient.SessionCorePackage)
+		if !ok || !hostclient.RemovableMediaCapable(snapBefore) {
+			t.Fatalf("ADF session snapshot not removable-media capable: %+v", snapBefore)
+		}
+		liveBefore := hostclient.LiveMediaUnits(snapBefore)
+		if len(liveBefore) != 2 ||
+			liveBefore[0].Unit != protocol.PcFloppyUnitA || liveBefore[0].State != protocol.MediaUnitReady ||
+			liveBefore[1].Unit != protocol.PcFloppyUnitB || liveBefore[1].State != protocol.MediaUnitEmpty ||
+			liveBefore[0].MinBytes != uint32(protocol.AdfBytes) || liveBefore[0].MaxBytes != uint32(protocol.AdfBytes) ||
+			hostclient.LiveMediaUnitLabel(liveBefore[0]) != "Floppy DF0:" ||
+			hostclient.LiveMediaUnitLabel(liveBefore[1]) != "Floppy DF1:" {
+			t.Fatalf("unexpected ADF LiveMediaUnits before DF1 swap: %+v", liveBefore)
+		}
 		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, 1228800), true); !errors.Is(err, computer.ErrArgument) {
 			t.Fatalf("PC disk in an Amiga drive: %v", err)
 		}
 		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, floppy144, true); err != nil || !mockPort.pcFloppies[protocol.PcFloppyUnitB].committed {
 			t.Fatalf("ADF in DF1: %v", err)
+		}
+		snapAfter, ok := backend2.snapshot()["core_package"].(*hostclient.SessionCorePackage)
+		if !ok {
+			t.Fatalf("missing core_package after DF1 swap")
+		}
+		liveAfter := hostclient.LiveMediaUnits(snapAfter)
+		if len(liveAfter) != 2 || liveAfter[0].State != protocol.MediaUnitReady || liveAfter[1].State != protocol.MediaUnitReady {
+			t.Fatalf("unexpected ADF LiveMediaUnits after DF1 swap: %+v", liveAfter)
+		}
+		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.TrackImageBytes), true); !errors.Is(err, computer.ErrArgument) {
+			t.Fatalf("raw tracks in a drive for ADF images: %v", err)
+		}
+	} else if len(floppy144) == int(protocol.TrackImageBytes) {
+		if flA := mockPort.pcFloppies[protocol.PcFloppyUnitA]; flA.sectors != 5376 || flA.cylinders != 84 || flA.heads != 2 || flA.spt != 32 {
+			t.Fatalf("raw track geometry %+v", flA)
+		}
+		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.AdfBytes), true); err != nil {
+			t.Fatalf("ADF beside raw tracks: %v", err)
 		}
 	} else if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.AdfBytes), true); !errors.Is(err, computer.ErrArgument) {
 		t.Fatalf("ADF in a PC drive: %v", err)

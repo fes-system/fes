@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	MaxCoreMediaBytes = protocol.MaxContentBytes
+	MaxCoreMediaBytes = protocol.MaxStreamContentBytes
 	// MaxHardDiskMediaBytes bounds only the hard-disk role's imports (up to
 	// 128 GiB less a sector for DE25 cores that take large images); every
 	// other role keeps MaxCoreMediaBytes and its own contract limits.
@@ -54,7 +54,7 @@ func coreMediaIdentity(data []byte) (CoreMedia, error) {
 
 // ImportCoreMedia is the allocating compatibility helper.
 func (s *Store) ImportCoreMedia(ctx context.Context, data []byte) (CoreMedia, bool, error) {
-	if len(data) < 1 || int64(len(data)) > MaxCoreMediaBytes {
+	if len(data) < 1 || int64(len(data)) > protocol.MaxContentBytes {
 		return CoreMedia{}, false, ErrInvalidCoreMedia
 	}
 	return s.ImportCoreMediaStream(ctx, int64(len(data)), bytes.NewReader(bytes.Clone(data)))
@@ -62,20 +62,43 @@ func (s *Store) ImportCoreMedia(ctx context.Context, data []byte) (CoreMedia, bo
 
 type coreMediaSnapshot struct {
 	file     *os.File
+	unlinked bool
 	once     sync.Once
 	closeErr error
 }
 
-func newCoreMediaSnapshot() (*coreMediaSnapshot, error) {
-	file, err := os.CreateTemp("", "fogcast-core-media-*")
+// memorySnapshotBytes is the largest media copied through the temporary
+// directory, which is in RAM on a kit. A larger copy goes to the media files'
+// directory: a kit's RAM can't hold a large hard disk image.
+const memorySnapshotBytes = 64 << 20
+
+func (s *Store) newCoreMediaSnapshot(size int64) (*coreMediaSnapshot, error) {
+	if size <= memorySnapshotBytes || s.mediaDirectory == "" {
+		file, err := os.CreateTemp("", "fogcast-core-media-*")
+		if err != nil {
+			return nil, err
+		}
+		return &coreMediaSnapshot{file: file}, nil
+	}
+	if err := os.MkdirAll(s.mediaDirectory, 0o700); err != nil {
+		return nil, err
+	}
+	file, err := os.CreateTemp(s.mediaDirectory, mediaImportPrefix+"*")
 	if err != nil {
 		return nil, err
 	}
-	return &coreMediaSnapshot{file: file}, nil
+	// Without its name the file goes when it is closed, also in a crash. A
+	// system that keeps an open file's name removes it in Close.
+	return &coreMediaSnapshot{file: file, unlinked: os.Remove(file.Name()) == nil}, nil
 }
 func (s *coreMediaSnapshot) Read(p []byte) (int, error) { return s.file.Read(p) }
 func (s *coreMediaSnapshot) Close() error {
-	s.once.Do(func() { s.closeErr = errors.Join(s.file.Close(), os.Remove(s.file.Name())) })
+	s.once.Do(func() {
+		s.closeErr = s.file.Close()
+		if !s.unlinked {
+			s.closeErr = errors.Join(s.closeErr, os.Remove(s.file.Name()))
+		}
+	})
 	return s.closeErr
 }
 
@@ -158,7 +181,7 @@ func (s *Store) importCoreMediaStream(ctx context.Context, size int64, body io.R
 	if err := ctx.Err(); err != nil {
 		return CoreMedia{}, false, err
 	}
-	snapshot, err := newCoreMediaSnapshot()
+	snapshot, err := s.newCoreMediaSnapshot(size)
 	if err != nil {
 		return CoreMedia{}, false, err
 	}
@@ -376,7 +399,11 @@ func (s *Store) OpenCoreMedia(ctx context.Context, id string) (CoreMedia, io.Rea
 	if err := ctx.Err(); err != nil {
 		return CoreMedia{}, nil, err
 	}
-	snapshot, err := newCoreMediaSnapshot()
+	var size int64
+	if err := s.db.QueryRowContext(ctx, `SELECT size FROM core_media WHERE media_id = ? AND size <= ?`, id, s.databaseMediaLimit).Scan(&size); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return CoreMedia{}, nil, err
+	}
+	snapshot, err := s.newCoreMediaSnapshot(size)
 	if err != nil {
 		return CoreMedia{}, nil, err
 	}

@@ -79,7 +79,7 @@ the saved safe area is on FAT32 and shown again after the second boot. Add
 ## Runtime admission of verified packages
 
 `run.py admission` connects retained archives to the software fabric lifecycle
-and checks pure-Go [runtimeadmission](runtimeadmission/README.md) against the
+and checks pure-Go [runtimeadmission](../../de25runtime/runtimeadmission/README.md) against the
 host C++14 oracle
 ([../runtime/admission_oracle.cpp](../runtime/admission_oracle.cpp)) built from
 `libmister-runtime`'s `OpenCorePackage` and `CheckCoreCompatibility`:
@@ -91,8 +91,11 @@ python3 platform/embedded/fesos/run.py admission \
   --output out/native-runtime-admission
 
 FES_ADMISSION_FIXTURES="$PWD/out/native-runtime-admission/package-fixtures" \
+  GOWORK=off go -C platform/de25runtime test -race \
+  ./runtimeadmission ./fabricmodel
+FES_ADMISSION_FIXTURES="$PWD/out/native-runtime-admission/package-fixtures" \
   GOWORK=off go -C platform/embedded/fesos test -race \
-  ./runtimeadmission ./admissioncheck ./fabricmodel
+  ./admissioncheck
 ```
 
 ### Retained ROM linking and activation receipts
@@ -149,12 +152,13 @@ HOST_GO` to derive content-bound ROM receipts and export `FIRMWARE.BIN`,
 
 | Area | Packages |
 | --- | --- |
-| Nano orchestrator & FPGA | [nativefabric](nativefabric/README.md), [computer](computer/README.md), [scanout](scanout/README.md), [sdm](sdm/README.md), [fpgairq](fpgairq/README.md) |
-| QEMU / host software model | [modelbackend](modelbackend/README.md), [fabricmodel](fabricmodel/README.md), [runtimeadmission](runtimeadmission/README.md) |
+| Nano orchestrator & FPGA | [nativefabric](nativefabric/README.md), [computer](../../de25runtime/computer/README.md), [scanout](scanout/README.md), [sdm](sdm/README.md), [fpgairq](fpgairq/README.md) |
+| QEMU / host software model | [modelbackend](modelbackend/README.md), [fabricmodel](../../de25runtime/fabricmodel/README.md), [runtimeadmission](../../de25runtime/runtimeadmission/README.md) |
 | Storage & packages | [packagestore](packagestore/README.md), [storagepolicy](storagepolicy/README.md), [osimage](osimage/README.md), [ota](ota/README.md), [fat](fat/README.md), [fatcheck](fatcheck/README.md), [block](block/README.md), [sdcontrol](sdcontrol/README.md), [sdhci](sdhci/README.md) |
 | Input & USB | [input](input/README.md), [usb](usb/README.md), [usbcontrol](usbcontrol/README.md), [dwc2](dwc2/README.md), [cmd/usbcheck](cmd/usbcheck/README.md) |
 | Networking | [network](network/README.md), [xgmac](xgmac/README.md), [maccontrol](maccontrol/README.md) |
-| Board & core services | [board](board/README.md), [board/arm64map](board/arm64map/README.md), [gic](gic/README.md), [dmaops](dmaops/README.md), [display](display/README.md), [i2c](i2c/README.md), [adv7513](adv7513/README.md), [psci](psci/README.md), [rtc](rtc/README.md), [wdt](wdt/README.md) |
+| Board & core services | [board](board/README.md), [board/arm64map](board/arm64map/README.md), [gic](gic/README.md), [dmaops](dmaops/README.md), [display](display/README.md), [i2c](i2c/README.md), [adv7513](../../de25runtime/adv7513/README.md), [psci](psci/README.md), [rtc](rtc/README.md), [wdt](wdt/README.md) |
+
 
 ### DE25 MiSTer cartridges
 

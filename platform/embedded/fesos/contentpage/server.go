@@ -8,14 +8,10 @@ package contentpage
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
-	"math/big"
 	"net/http"
 	"path"
 	"sort"
@@ -25,17 +21,14 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
+	"github.com/fes-system/fes/platform/embedded/fesos/shell"
 	"github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
-	pinFailureLimit = 10
-	sessionTTL      = 12 * time.Hour
-	maxSessions     = 32
 	uploadChunkSize = 256 << 10
-	defaultPinDelay = time.Second
 )
 
 // ErrGameBusy indicates that a requested write/delete targets a currently running game.
@@ -69,6 +62,7 @@ type Storage interface {
 // Config configures a TamaGo LAN content page server.
 type Config struct {
 	Storage      Storage
+	BIOS         BIOSProvider
 	Maintenance  *Maintenance
 	Now          func() time.Time
 	FailureDelay time.Duration // Override wrong-PIN delay in tests; <=0 uses default 1s.
@@ -76,21 +70,13 @@ type Config struct {
 
 // Server serves the PIN-authenticated LAN upload HTML page and JSON/upload APIs.
 type Server struct {
-	storage      Storage
-	nowFn        func() time.Time
-	failureDelay time.Duration
+	*BIOSStore
+	auth    *contentpage.Auth
+	maint   *contentpage.MaintenanceHandler
 
-	mu       sync.Mutex
-	port     int
-	pin      string
-	failures int
-	sessions map[string]time.Time
-	httpSrv  *network.HTTPServer
-	maint    *Maintenance
-
-	tries     sync.Mutex
-	publishMu sync.Mutex
-	maintMu   sync.Mutex
+	mu      sync.Mutex
+	port    int
+	httpSrv *network.HTTPServer
 
 	scanMu                sync.Mutex
 	scannedOnce           bool
@@ -112,40 +98,30 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	nowFn := cfg.Now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
 	delay := cfg.FailureDelay
 	if delay < 0 {
 		delay = 0
 	} else if delay == 0 {
-		delay = defaultPinDelay
+		delay = contentpage.DefaultFailureDelay
 	}
-	pin, err := generatePIN()
+	auth, err := contentpage.NewAuth(contentpage.AuthConfig{
+		Now:          cfg.Now,
+		FailureDelay: func() time.Duration { return delay },
+	})
 	if err != nil {
 		return nil, err
 	}
 	scanCtx, scanCancel := context.WithCancel(ctx)
 	return &Server{
-		storage:      cfg.Storage,
-		nowFn:        nowFn,
-		failureDelay: delay,
-		pin:          pin,
-		sessions:     make(map[string]time.Time),
-		folders:      make(map[string]string),
-		maint:        cloneMaintenance(cfg.Maintenance),
-		scanCtx:      scanCtx,
-		scanCancel:   scanCancel,
+		BIOSStore: NewBIOSStore(cfg.Storage, cfg.BIOS),
+		auth:      auth,
+		folders:   make(map[string]string),
+		maint: contentpage.NewMaintenanceHandler(cfg.Maintenance, func(err error) bool {
+			return errors.Is(err, shell.ErrInvalidBackup)
+		}),
+		scanCtx:    scanCtx,
+		scanCancel: scanCancel,
 	}, nil
-}
-
-func generatePIN() (string, error) {
-	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
-	if err != nil {
-		return "", fmt.Errorf("contentpage PIN: %w", err)
-	}
-	return fmt.Sprintf("%06d", n.Int64()), nil
 }
 
 // SetPort records the bound port so ContentPageInfo reports it to Tenfoot.
@@ -162,7 +138,7 @@ func (s *Server) ContentPageInfo() hostclient.ContentPage {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return hostclient.ContentPage{Port: s.port, PIN: s.pin}
+	return hostclient.ContentPage{Port: s.port, PIN: s.auth.PIN()}
 }
 
 // Addr returns the bound listener address once started, or "".
@@ -237,171 +213,26 @@ func (s *Server) Stop(ctx context.Context) error {
 
 // Handler returns the HTTP handler for the LAN upload page and its API routes.
 func (s *Server) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", contentpage.CSP)
-		w.Header().Set("X-Frame-Options", "DENY")
-		_, _ = w.Write(contentpage.HTML)
-	})
-	mux.HandleFunc("POST /api/login", s.login)
-	mux.HandleFunc("POST /api/logout", s.authorized(s.logout))
-	mux.HandleFunc("GET /api/state", s.authorized(s.state))
-	mux.HandleFunc("PUT /api/upload", s.authorized(s.upload))
-	mux.HandleFunc("DELETE /api/games/{id}", s.authorized(s.deleteGame))
-	mux.HandleFunc("POST /api/cleanup", s.authorized(s.cleanup))
-	mux.HandleFunc("GET /api/maintenance/screenshot", s.authorized(s.maintenanceScreenshot))
-	mux.HandleFunc("GET /api/maintenance/dmesg", s.authorized(s.maintenanceDmesg))
-	mux.HandleFunc("GET /api/maintenance/backup", s.authorized(s.maintenanceBackup))
-	mux.HandleFunc("POST /api/maintenance/restore", s.authorized(s.maintenanceRestore))
-	return noStore(mux)
-}
-
-func noStore(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		next.ServeHTTP(w, r)
+	var uploadBIOS http.HandlerFunc
+	if s.bios != nil {
+		uploadBIOS = s.uploadBIOS
+	}
+	return contentpage.NewHandler(s.auth, contentpage.Routes{
+		State:       s.state,
+		Upload:      s.upload,
+		UploadBIOS:  uploadBIOS,
+		DeleteGame:  s.deleteGame,
+		Cleanup:     s.cleanup,
+		Maintenance: s.maint,
 	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
-	data, err := json.Marshal(value)
-	if err != nil {
-		http.Error(w, "internal encoding error", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_, _ = w.Write(data)
+	contentpage.WriteJSON(w, status, value)
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]any{
-		"error": map[string]string{
-			"code":    code,
-			"message": message,
-		},
-	})
-}
-
-func (s *Server) authorized(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(contentpage.Header) != "1" {
-			writeError(w, http.StatusForbidden, "FORBIDDEN", "request is missing the content page header")
-			return
-		}
-		cookie, err := r.Cookie(contentpage.SessionCookie)
-		if err != nil || !s.validSession(cookie.Value) {
-			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "enter the PIN shown on the TV")
-			return
-		}
-		next(w, r)
-	}
-}
-
-func (s *Server) validSession(token string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	expires, ok := s.sessions[token]
-	if !ok {
-		return false
-	}
-	if s.nowFn().After(expires) {
-		delete(s.sessions, token)
-		return false
-	}
-	return true
-}
-
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get(contentpage.Header) != "1" {
-		writeError(w, http.StatusForbidden, "FORBIDDEN", "request is missing the content page header")
-		return
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	dec.DisallowUnknownFields()
-	var body struct {
-		PIN string `json:"pin"`
-	}
-	if err := dec.Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON request body")
-		return
-	}
-	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "trailing data in JSON body")
-		return
-	}
-
-	s.tries.Lock()
-	defer s.tries.Unlock()
-	s.mu.Lock()
-	ok := len(body.PIN) == len(s.pin) && subtle.ConstantTimeCompare([]byte(body.PIN), []byte(s.pin)) == 1
-	if !ok {
-		s.failures++
-		if s.failures >= pinFailureLimit {
-			if pin, err := generatePIN(); err == nil {
-				s.pin = pin
-				s.failures = 0
-			}
-		}
-		s.mu.Unlock()
-		if s.failureDelay > 0 {
-			time.Sleep(s.failureDelay)
-		}
-		writeError(w, http.StatusUnauthorized, "WRONG_PIN", "that PIN is not the one on the TV")
-		return
-	}
-	s.failures = 0
-	now := s.nowFn()
-	for token, expires := range s.sessions {
-		if now.After(expires) {
-			delete(s.sessions, token)
-		}
-	}
-	if len(s.sessions) >= maxSessions {
-		var oldest string
-		for token, expires := range s.sessions {
-			if oldest == "" || expires.Before(s.sessions[oldest]) {
-				oldest = token
-			}
-		}
-		delete(s.sessions, oldest)
-	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		s.mu.Unlock()
-		writeError(w, http.StatusInternalServerError, "INTERNAL", "could not start a session")
-		return
-	}
-	token := hex.EncodeToString(raw)
-	s.sessions[token] = now.Add(sessionTTL)
-	s.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{
-		Name:     contentpage.SessionCookie,
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   int(sessionTTL / time.Second),
-	})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(contentpage.SessionCookie); err == nil {
-		s.mu.Lock()
-		delete(s.sessions, cookie.Value)
-		s.mu.Unlock()
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     contentpage.SessionCookie,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   -1,
-	})
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	contentpage.WriteError(w, status, code, message)
 }
 
 type stateSystem struct {
@@ -424,6 +255,7 @@ type statePayload struct {
 	Storage     hostclient.LibraryStorage `json:"storage"`
 	Systems     []stateSystem             `json:"systems"`
 	Games       []stateGame               `json:"games"`
+	BIOS        []contentpage.BIOSItem    `json:"bios,omitempty"`
 	Scanning    bool                      `json:"scanning"`
 	Maintenance *maintenanceCaps          `json:"maintenance,omitempty"`
 }
@@ -487,7 +319,12 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		Systems:     make([]stateSystem, 0, len(specs)),
 		Games:       make([]stateGame, 0, len(gamesSnap)),
 		Scanning:    scanning,
-		Maintenance: s.maintenanceCaps(),
+		Maintenance: s.maint.Caps(),
+	}
+	if s.bios != nil {
+		if biosItems, err := s.biosState(r.Context()); err == nil {
+			out.BIOS = biosItems
+		}
 	}
 	for _, spec := range specs {
 		out.Systems = append(out.Systems, stateSystem{

@@ -120,7 +120,7 @@ SHA-256) and, for free software, `sources` (each corresponding source
 archive). Format 2 replaced format 1's single `origin` and `source` when the
 FreeDOS disk, made from two packages, joined; a host reads only its own
 format, so roll a host back with the objects staged for it. FogCast's
-[`internal/bundledfirmware`](../sources/FogCast/internal/bundledfirmware/bundledfirmware.go)
+[`bundledfirmware`](../sources/FogCast/bundledfirmware/bundledfirmware.go)
 reads it strictly: unknown fields, a missing field, a bad digest or size, a
 bad RIFF/sfbk header on a SoundFont, a symlink, a second firmware object for
 the same core and ROM, a second disk for the same core, or a second SoundFont
@@ -183,6 +183,54 @@ sources with the binary or keep them available at those locations.
 No Commodore ROM image is used. Staging does not publish an index.
 [ADR 0014](adr/0014-firmware-from-the-catalog.md) requires reader support
 and Deano's approval before listing the first firmware entries.
+
+### Field Notes 64
+
+On a channel carrying the Field Notes 64 disk, installing either C64
+package also downloads a clean notebook. At **Your disks**, select
+**New Field Notes 64 notebook** and then **Make the notebook**. Choose
+**Start the computer with this disk** and press Shift+Escape at READY.
+You can also enter `LOAD"NOTES",8` and then `RUN`. The C64 still boots to
+BASIC without a disk.
+
+- Press 1 through 8 to edit a line. Each holds 32 characters. Press Return
+  to finish it. Double quotes are reserved for the file format.
+- Press W and choose an unused slot from 1 through 8. Wait for
+  `SAVED FES NOTE 1.` when writing the first page. An occupied slot
+  reports `FILE EXISTS` and keeps the original page.
+- Press C to clear the screen. Press R and the same slot number to read
+  the page. X cancels a slot choice and Q returns to BASIC.
+- To keep your notebook, stop normally and reopen the same library disk
+  on the same kit. To start another one, make a new notebook. Removing or
+  replacing the template leaves personal disks and saved pages alone.
+
+The `field-notes-64` object is a 35-track disk for `fes.c64` with
+`kind = "disk"` and no ROM ID. It needs `fes.media.c64-disk-write`.
+The publisher checks the sealed package for each board. A C64 shelf
+requires writable disk support. A cassette label or a `.tap` extension
+requires `fes.media.c64-tape`. If qualification keeps an older package
+without those interfaces, publishing the new profile fails.
+The [BASIC listing](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/examples/NOTES.bas) and
+[builder](https://github.com/fes-system/fes-c64/blob/main/scripts/c64_basic_media.py) ship under
+GPL-3.0-or-later. The catalog manifest pins both files and the licence
+to the source commit. Build your own media from a checkout of the C64 family with
+Python 3.11 or later. Each command requires a new output file.
+
+```sh
+listing=cores/fes-c64/openrom/examples/NOTES.bas
+python3 scripts/c64_basic_media.py NOTES.d64 "$listing" --label "FIELD NOTES 64"
+python3 scripts/c64_basic_media.py NOTES.prg "$listing"
+python3 scripts/c64_tape.py NOTES.prg NOTES.tap --name NOTES
+```
+
+For the [BASIC Lab menu and editable examples](https://github.com/fes-system/fes-c64/blob/main/cores/fes-c64/openrom/examples/README.md),
+run `python3 scripts/c64_basic_media.py --lab basic-lab.d64`.
+Start the disk with Shift+Escape and press **4** to open the notebook.
+
+The tape carries the BASIC program. Keep a writable disk in drive 8 to
+save pages. Each page is a two-sector SEQ file named `FES NOTE 1` through
+`FES NOTE 8`, with the marker `FESNOTE1` and eight quoted fixed-width
+lines. Reading a page validates it before replacing the text on screen.
 
 ### Starter games
 
@@ -298,7 +346,11 @@ The card says which models' firmware is built in, with the licence name and
 notice, or which file each other model needs and that it is chosen in
 **Set up system**. **Y** opens the licence page (licence, notice, origin,
 source and the full licence text) when anything is built in, or system setup
-when nothing is. Guided setup preselects the bundled image for a firmware ROM
+when nothing is. The d-pad moves over the card's buttons, **A** presses the
+one in focus, and each can be clicked. On an FES the card also has **Add a
+file** when a model takes a file of the player's: they pick a file, plain or
+zipped, and FES copies it into the system's BIOS folder on the card, where a
+launch finds it. Guided setup preselects the bundled image for a firmware ROM
 and shows it as *built in*.
 
 On an FES, a core that lacks only firmware the host supplies needs no setup:
@@ -320,8 +372,17 @@ the empty ID as no saved choice and can select a user ROM; newer clients use
 the separate digest for compare-and-swap. A real saved selection remains in
 `media_id`.
 
-Settings › Firmware lists each v1 family as Built in or Needs your files
-and opens the family's card. Home family tiles route into each family's
+Settings › Firmware lists each v1 family as Built in, Ready (a file of the
+player's own is in a BIOS folder; for the Amigas, one that starts that model)
+or Needs your files, and opens the family's card. An installed package says
+whether it takes a file; the catalog's file for the core counts only while the
+installed cores can't be read, or the package doesn't tell. A package with its
+firmware in the bitstream reads Built in. Only installed cores have a row: a
+removed core's saved catalog entry doesn't keep one. With nothing to list, one
+row says that no systems need firmware files. The systems whose BIOS the host reads by itself (Neo Geo, N64,
+PlayStation and so on) have a row and a card too, which shows each file as
+found or missing and adds one the same way. While network folders are still
+being read the card says so instead of calling a file missing. Home family tiles route into each family's
 core screen, which also opens the first-use card on arrival and provides a
 **Firmware** button to reopen it. Returning an explicitly overridden title
 to the built-in image remains open.

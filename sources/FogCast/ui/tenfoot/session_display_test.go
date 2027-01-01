@@ -21,7 +21,6 @@ import (
 
 	"github.com/fes-system/fes/sources/software/internal/testwait"
 
-	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/remoteinput"
@@ -105,109 +104,25 @@ func computerTapeDisplaySession() hostclient.SessionResult {
 	return s
 }
 
-func colecoNativeDisplaySession() hostclient.SessionResult {
-	s := hardwareBoundSession()
-	s.System = string(protocol.SystemColecoVision)
-	s.CorePackage.ABI = hostclient.SessionCoreABI{ID: "fes.application", Major: 1}
-	s.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{
-		{ID: "fes.expansion.coleco-bus", Major: 2},
-		{ID: "fes.memory.hps-ddr", Major: 1},
-		{ID: "fes.video.session-display", Major: 1},
-		{ID: "fes.fabric.video.display-plane", Major: 1},
-	}
-	return s
-}
-
-func TestColecoF12OpensTitleSelectorOnSessionDisplayPlane(t *testing.T) {
-	prior := colecoNativeDisplaySession()
-	running := protocol.Status{State: protocol.StateActive, Development: true, CorePackage: observedKitPackage(prior)}
-	var displayPosts atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/session/display" {
-			http.NotFound(w, r)
-			return
-		}
-		displayPosts.Add(1)
-		binding, valid := protocol.DevelopmentMediaHeaders(r.Header)
-		if !valid || !binding.MatchesSessionDisplay(running) {
-			http.Error(w, "session display identity rejected", http.StatusConflict)
-			return
-		}
-		if display := readSessionDisplay(t, r); display != protocol.SessionDisplayFocused {
-			http.Error(w, "Coleco selector must focus the session plane", http.StatusBadRequest)
-			return
-		}
-		writeKitDisplaySession(w, prior)
-	}))
-	t.Cleanup(server.Close)
-	app, _ := kitDisplayApp(t, server)
-	app.SetRooms(rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, hardwareRoomID, `function load() end; function draw() error("ZX81 workbench must not draw over Coleco") end`),
-		testRoomPack(t, colecoArcadeRoomID, `
-function load() end
-function draw()
-  gfx.clear("#101820")
-  gfx.text("Coleco title selector", 20, 20, {size=24})
-  gfx.rect(20, 60, 240, 80, "#345678")
-  gfx.hit("coleco-title", 20, 60, 240, 80)
-end
-`),
-	}), "")
-	app.mu.Lock()
-	app.session = prior
-	app.syncGPUParkLocked()
-	app.mu.Unlock()
-
-	if !app.HandlePlayHIDScancode("F12", hidKeyboardF12, true, time.Now()) {
-		t.Fatal("Coleco F12 key was not consumed")
-	}
-	snap := waitFor(t, app, "Coleco title selector on focused session plane", func(s Snapshot) bool {
-		return s.Session.State == "active" && s.Session.ControlsOpen && s.Room.DuringPlay && s.Room.ID == colecoArcadeRoomID
-	})
-	if snap.TapePicker.Open || snap.Session.LoadTape || snap.Session.MediaSelector || displayPosts.Load() != 1 {
-		t.Fatalf("Coleco selector used live media or missed the display plane: picker=%v display POSTs=%d", snap.TapePicker.Open, displayPosts.Load())
-	}
-	if snap.Status != playingColecoSelectorStatus {
-		t.Fatalf("status = %q, want %q", snap.Status, playingColecoSelectorStatus)
-	}
-	rec := gfx.NewRecorder()
-	drawFrame(rec, snap, map[string]gpuTexture{}, map[string]gpuTexture{})
-	if len(rec.Calls) < 2 || rec.Calls[1].Op != "Clear" || rec.Calls[1].Color != snap.Room.Frame.Clear {
-		t.Fatalf("kit frame did not draw the Coleco room: calls=%+v clear=%+v", rec.Calls, snap.Room.Frame.Clear)
-	}
-	if len(snap.Room.Frame.Hits) == 0 {
-		t.Fatal("Coleco selector room has no pointer target")
-	}
-	target := snap.Room.Frame.Hits[0]
-	x := snap.Room.OffsetX + int(target.X+target.W/2)
-	y := snap.Room.OffsetY + int(target.Y+target.H/2)
-	if got := HitTest(snap, x, y); got.Kind != PointerRoom || got.KeyID != "coleco-title" {
-		t.Fatalf("kit Coleco selector pointer hit = %+v", got)
-	}
-}
-
-func TestColecoCartridgePlayHintSeparatesLiveMedia(t *testing.T) {
+func TestCartridgePlayHintSeparatesLiveMedia(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 	app, _ := kitDisplayApp(t, server)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, colecoArcadeRoomID, `function load() end; function draw() end`),
+		testRoomPack(t, systemRoomID, `function load() end; function draw() end`),
 	}), "")
 	app.mu.Lock()
-	app.session = colecoBIOSKitSession()
+	app.session = biosCartridgeKitSession()
 	app.syncGPUParkLocked()
 	app.mu.Unlock()
 
 	snap := app.Snapshot()
-	if !snap.Session.Coleco || snap.Session.LoadTape || snap.Session.MediaSelector || !snap.Session.HardwareRoom {
-		t.Fatalf("Coleco cartridge session capabilities = %+v", snap.Session)
-	}
-	if got := playingRoomLabel(snap.Session); got != "Coleco selector" {
-		t.Fatalf("surround room label = %q", got)
+	if !snap.Session.CartridgeSwap || snap.Session.LoadTape || snap.Session.MediaSelector || !snap.Session.HardwareRoom {
+		t.Fatalf("cartridge session capabilities = %+v", snap.Session)
 	}
 	hint := strings.ToLower(snap.HeaderHint())
 	if strings.Contains(hint, "change media") || strings.Contains(hint, "load tape") || strings.Count(hint, "change cartridge") != 1 {
-		t.Fatalf("Coleco cartridge play hint = %q", snap.HeaderHint())
+		t.Fatalf("cartridge play hint = %q", snap.HeaderHint())
 	}
 }
 
@@ -415,8 +330,8 @@ func TestKitComputerMediaPresentsFramesAndRestoresVideo(t *testing.T) {
 	}
 }
 
-func TestFormat4ColecoCartridgePickerSubmitsACompositedFrame(t *testing.T) {
-	prior := colecoBIOSKitSession()
+func TestFormat4CartridgePickerSubmitsACompositedFrame(t *testing.T) {
+	prior := biosCartridgeKitSession()
 	presenter := &countingSessionMenu{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/session/display" {
@@ -435,7 +350,6 @@ func TestFormat4ColecoCartridgePickerSubmitsACompositedFrame(t *testing.T) {
 	app, _ := kitDisplayApp(t, server)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, hardwareRoomID, liveHardwareTestScript),
-		testRoomPack(t, colecoArcadeRoomID, `function load() end; function draw() gfx.clear("#101820") end`),
 	}), "")
 	display, err := gfx.NewMenuDisplayWithPresenter(presenter)
 	if err != nil {
@@ -449,7 +363,7 @@ func TestFormat4ColecoCartridgePickerSubmitsACompositedFrame(t *testing.T) {
 	app.mu.Unlock()
 
 	app.HandleCommand(CmdSearch, time.Now())
-	waitFor(t, app, "format-4 Coleco cartridge picker", func(s Snapshot) bool {
+	waitFor(t, app, "format-4 cartridge picker", func(s Snapshot) bool {
 		return s.Session.ControlsOpen && s.TapePicker.Open && !s.GPUParked
 	})
 	drawFrame(display, app.Snapshot(), map[string]gpuTexture{}, map[string]gpuTexture{})
@@ -459,12 +373,6 @@ func TestFormat4ColecoCartridgePickerSubmitsACompositedFrame(t *testing.T) {
 	}
 	if !presenter.visible() {
 		t.Fatal("format-4 selector frame was fully transparent")
-	}
-	app.mu.Lock()
-	composition := app.session.CorePackage.PartsComposition
-	app.mu.Unlock()
-	if composition == nil || composition.Layout != expansion.ColecoNativeVideoLayout {
-		t.Fatalf("format-4 video part identity was not retained: %+v", composition)
 	}
 }
 

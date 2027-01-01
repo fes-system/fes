@@ -174,6 +174,9 @@ func (l *launcherOSImage) confirmTrial(ctx context.Context) {
 // checkOnce downloads an automatic offer and applies a staged automatic
 // image once the kit is idle. It returns when to check again.
 func (l *launcherOSImage) checkOnce(ctx context.Context, refresh bool) time.Duration {
+	if poolUpdates() {
+		return osImageInterval
+	}
 	if refresh {
 		l.mgr.RefreshSources(ctx)
 	}

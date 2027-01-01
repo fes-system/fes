@@ -29,7 +29,9 @@ DEADCODE = 'golang.org/x/tools/cmd/deadcode@v0.52.0'
 STATICCHECK = 'honnef.co/go/tools/cmd/staticcheck@2025.1.1'
 MODULES = (
     'platform',
+    'platform/de25runtime',
     'platform/embedded/fesos',
+    'platform/linux/de25',
     'scripts/powerboat/de25_menu_back',
     'scripts/powerboat/de25_menu_status',
     'sources/FogCast',

@@ -22,16 +22,10 @@ const coreRoomID = "example.core"
 
 // catalogRoomID is Get More.
 const catalogRoomID = "example.catalog"
-const colecoArcadeRoomID = "example.coleco-arcade"
 
 // gameInfoRoomID is the Game info screen the GAMES Home opens on a game.
 const gameInfoRoomID = "example.game-info"
-const colecoCoreID = "fes.coleco"
 const maxPendingPlayHID = 128
-const colecoCartridgeSessionStatus = "Coleco cartridges are fixed for this launch. Stop and choose another title from the library."
-const colecoSelectorUnavailableStatus = "The Coleco title selector is unavailable."
-const colecoRunningDestinationStatus = "The running Coleco cartridge is fixed."
-const colecoRunningDestinationAction = "Stop to choose another title."
 
 func sessionHasCoreInterface(session hostclient.SessionResult, id string, major uint16) bool {
 	if session.CorePackage == nil {
@@ -43,32 +37,6 @@ func sessionHasCoreInterface(session hostclient.SessionResult, id string, major 
 		}
 	}
 	return false
-}
-
-func (a *App) colecoSessionLocked() bool {
-	// Another ColecoVision core, such as a MiSTer port, has no hardware room.
-	if a.session.CorePackage != nil {
-		return a.session.CorePackage.CoreID == colecoCoreID ||
-			sessionHasCoreInterface(a.session, "fes.expansion.coleco-bus", 2)
-	}
-	return a.session.System == string(protocol.SystemColecoVision)
-}
-
-func (a *App) playingRoomIDLocked() string {
-	if a.colecoSessionLocked() {
-		if !a.sessionLiveMediaOfferedLocked() {
-			return colecoArcadeRoomID
-		}
-		return hardwareRoomID
-	}
-	return a.playingSetupRoomLocked()
-}
-
-func playingRoomLabel(session SessionSnapshot) string {
-	if session.Coleco && !session.MediaSelector {
-		return "Coleco selector"
-	}
-	return "Hardware room"
 }
 
 func (s roomServices) Hardware(ctx context.Context) (hostclient.HardwareSnapshot, error) {
@@ -109,13 +77,6 @@ func (a *App) playingHardwareRoomAvailableLocked() bool {
 	if a.needsSessionDisplayLocked() && (a.sessionLiveMediaOfferedLocked() || (a.guestKeyTap != nil && a.guestKeyboardMachineLocked() != "")) {
 		return true
 	}
-	if a.colecoSessionLocked() {
-		if a.roomsIndex == nil {
-			return false
-		}
-		pack, ok := a.roomsIndex.Find(colecoArcadeRoomID)
-		return ok && pack.Valid()
-	}
 	if a.roomsIndex == nil {
 		return false
 	}
@@ -133,11 +94,9 @@ func (a *App) playingHardwareRoomAvailableLocked() bool {
 	return ok && pack.Valid()
 }
 
-// On a kit, open the active machine's media selector directly. A Coleco
-// format-4 session opens its catalog because its cartridge is ROM-linked.
-// Both routes preserve the running session and kit lease.
+// On a kit, open the active machine's media selector directly. The running
+// session and kit lease are preserved.
 const playingHardwareRoomStatus = "Hardware room · the machine is still running"
-const playingColecoSelectorStatus = "Coleco title selector · the machine is still running"
 
 // The captured launch or exact active package identifies the running model.
 // A filtered or reloading shelf is not a source of live session identity.
@@ -233,7 +192,7 @@ func (a *App) openPlayingHardwareRoomLocked() {
 	a.nativePadFenceMappingLocked()
 	directMedia := a.needsSessionDisplayLocked() && a.sessionLiveMediaOfferedLocked()
 	directKeys := !directMedia && a.guestKeyboardMachineLocked() != "" && a.guestKeyTap != nil
-	if !a.colecoSessionLocked() && !directMedia && !directKeys && a.playingSetupCoreLocked() == "" && a.session.CorePackage != nil {
+	if !directMedia && !directKeys && a.playingSetupCoreLocked() == "" && a.session.CorePackage != nil {
 		if coreID := strings.TrimSpace(a.session.CorePackage.CoreID); coreID != "" {
 			a.rememberPlayingSetupLocked(coreID)
 			a.playingSetupRoom = nil
@@ -265,20 +224,15 @@ func (a *App) openPlayingSetupLocked() bool {
 	a.suppressHeldPlayKeysLocked()
 	a.repeat.Clear()
 	a.hold.Clear()
-	roomID := a.playingRoomIDLocked()
+	roomID := a.playingSetupRoomLocked()
 	coreID := a.playingSetupCoreLocked()
 	gameID := a.session.GameID
-	if roomID == colecoArcadeRoomID {
-		// The title selector is catalog-scoped; do not seed its navigation with
-		// a library game from the current fixed cartridge.
-		coreID, gameID = "", ""
-	}
 	if a.room == nil {
-		a.openRoomWithSelectionLocked(roomID, gameID, coreID)
+		a.openRoomWithSelectionLocked(roomID, gameID, roomModel{coreID: coreID})
 	} else if a.room.ID() != roomID {
-		a.openNestedRoomLocked(roomID, gameID, coreID)
+		a.openNestedRoomLocked(roomID, gameID, roomModel{coreID: coreID})
 	} else if roomID == systemRoomID || a.playingSetupRoom != a.room {
-		a.openRoomWithSelectionLocked(roomID, gameID, coreID)
+		a.openRoomWithSelectionLocked(roomID, gameID, roomModel{coreID: coreID})
 	} else {
 		// Reused rooms retain focus but must refresh their pre-launch snapshot.
 		a.room.SetOverlay(a.roomOverlayLocked())
@@ -293,16 +247,13 @@ func (a *App) openPlayingSetupLocked() bool {
 	a.roomWasParked = false // This visit already loaded or resumed the room.
 	a.syncGPUParkLocked()
 	a.status = playingHardwareRoomStatus
-	if roomID == colecoArcadeRoomID {
-		a.status = playingColecoSelectorStatus
-	}
 	return true
 }
 
-// beginColecoCartridgeControlsLocked opens the kit display plane as a direct
-// cartridge picker. The running Coleco room is a separate Home/F12 route.
-func (a *App) beginColecoCartridgeControlsLocked() bool {
-	if !a.needsSessionDisplayLocked() || !a.colecoCartridgeOfferedLocked() || a.sessionLiveMediaOfferedLocked() {
+// beginCartridgeControlsLocked opens the kit display plane as a direct
+// cartridge picker. The running machine's room is a separate Home/F12 route.
+func (a *App) beginCartridgeControlsLocked() bool {
+	if !a.needsSessionDisplayLocked() || !a.cartridgeSwapOfferedLocked() || a.sessionLiveMediaOfferedLocked() {
 		return false
 	}
 	a.nativePadFenceMappingLocked()
@@ -359,8 +310,7 @@ func (a *App) roomSessionMatchesLocked(action rooms.Action) bool {
 // playing room can open (for example a menu-display kit running a package
 // without the session-display plane), plain Home goes to the core and
 // Ctrl+Home stops the session as the Select+Start hold does, so a keyboard
-// alone can always stop play (#1561). A Coleco session keeps its selector
-// status instead.
+// alone can always stop play (#1561).
 func (a *App) handlePlayingRoomKey(name string, down bool, now time.Time) bool {
 	if a == nil || !strings.EqualFold(strings.TrimSpace(name), "home") {
 		return false
@@ -386,13 +336,6 @@ func (a *App) playingRoomKeyLocked(down bool, now time.Time, stopWithoutRoom boo
 		return false
 	}
 	if !a.playingHardwareRoomAvailableLocked() {
-		if a.colecoSessionLocked() {
-			if down {
-				a.noteActivityLocked(now)
-				a.status = colecoSelectorUnavailableStatus
-			}
-			return true
-		}
 		if !stopWithoutRoom {
 			return false
 		}
@@ -408,8 +351,16 @@ func (a *App) playingRoomKeyLocked(down bool, now time.Time, stopWithoutRoom boo
 // playCtrlHeldLocked reports a physical Ctrl key held on the play keyboard,
 // by HID usage (left 0xE0, right 0xE4) or by its play-keyboard name.
 func (a *App) playCtrlHeldLocked() bool {
+	return a.playKeyHeldLocked(playHeldKey("", 0xe0), playHeldKey("", 0xe4), playHeldKey("ctrl", 0))
+}
+
+func (a *App) playShiftHeldLocked() bool {
+	return a.playKeyHeldLocked(playHeldKey("", 0xe1), playHeldKey("", 0xe5), playHeldKey("shift", 0))
+}
+
+func (a *App) playKeyHeldLocked(keys ...string) bool {
 	for held := range a.playKeyHeld {
-		for _, key := range []string{playHeldKey("", 0xe0), playHeldKey("", 0xe4), playHeldKey("ctrl", 0)} {
+		for _, key := range keys {
 			if held.key == key {
 				return true
 			}
@@ -430,7 +381,7 @@ func (a *App) RequestRoomlessStop(now time.Time) bool {
 	if a.session.State != "active" || a.sessionDisplayBusy || a.stopPhase == "stopping" || a.retryStopLock || a.tapePickerOpen || a.roomDuringPlay {
 		return false
 	}
-	if a.playingHardwareRoomAvailableLocked() || a.colecoSessionLocked() {
+	if a.playingHardwareRoomAvailableLocked() {
 		return false
 	}
 	return a.stopWithoutRoomLocked(true, now)
@@ -718,7 +669,7 @@ func drawHardwareRoomButton(dev gfx.Device, snap Snapshot, labels map[string]gpu
 		return
 	}
 	fillRect(dev, float32(button.X), float32(button.Y), float32(button.W), float32(button.H), 48, 84, 103, 255)
-	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint(playingRoomLabel(snap.Session)+" · "+hardwareRoomWord(snap.Session, snap.Affinity)))
+	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint("Hardware room · "+hardwareRoomWord(snap.Session, snap.Affinity)))
 }
 
 func (a *App) hardwareRoomCassetteSessionLocked(coreID string, session hostclient.SessionResult) bool {

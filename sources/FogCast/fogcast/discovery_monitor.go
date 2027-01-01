@@ -300,10 +300,11 @@ func (s *Service) probeTarget(ctx context.Context, client *targetclient.Client, 
 			unique[origin] = true
 		}
 	}
-	// FPGA programming can outlast both the direct probe and the browse.
-	// Recheck only that endpoint, once, within the original lookup budget.
+	// FPGA programming can outlast the direct probe while mDNS either times out
+	// or reports no alternative endpoint. Recheck only the configured endpoint,
+	// once, within the original lookup budget.
 	recheck := errors.Is(directErr, context.DeadlineExceeded) &&
-		errors.Is(err, context.DeadlineExceeded) && len(candidates) == 0 && ctx.Err() == nil
+		(err == nil || errors.Is(err, context.DeadlineExceeded)) && len(candidates) == 0 && ctx.Err() == nil
 	var address string
 	switch {
 	case recheck:

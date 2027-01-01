@@ -34,7 +34,7 @@ func TestLaunchFloppyDriveAndStaging(t *testing.T) {
 	// The boot disk goes in A: and the kit is sent it once.
 	entry := entryFor("Setup", 1474560, 1)
 	slot, _ := entry.Slot(protocol.PcFloppyUnitA)
-	source, err := s.readLaunchFloppy(ctx, slot, false)
+	source, err := s.readLaunchFloppy(ctx, slot, protocol.PcDisks)
 	if err != nil || source.floppy.Unit != protocol.PcFloppyUnitA || source.floppy.Size != 1474560 || source.floppy.SHA256 != slot.MediaID || source.floppy.WriteProtected {
 		t.Fatalf("read %+v %v", source, err)
 	}
@@ -51,23 +51,34 @@ func TestLaunchFloppyDriveAndStaging(t *testing.T) {
 	}
 	ed := entryFor("ED", 2949120, 3)
 	edSlot, _ := ed.Slot(protocol.PcFloppyUnitA)
-	if _, err := s.readLaunchFloppy(ctx, edSlot, false); err == nil || !strings.Contains(err.Error(), "2.88M") {
+	if _, err := s.readLaunchFloppy(ctx, edSlot, protocol.PcDisks); err == nil || !strings.Contains(err.Error(), "2.88M") {
 		t.Fatalf("2.88M %v", err)
 	}
 	// An ADF goes in an Amiga's drive and no PC's; a PC disk the other way.
 	adf := entryFor("Workbench", int(protocol.AdfBytes), 4)
 	adfSlot, _ := adf.Slot(protocol.PcFloppyUnitA)
-	disk, err := s.readLaunchFloppy(ctx, adfSlot, true)
+	disk, err := s.readLaunchFloppy(ctx, adfSlot, protocol.AdfDisks)
 	if err != nil || disk.floppy.Size != protocol.AdfBytes {
 		t.Fatalf("ADF %+v %v", disk, err)
 	}
 	if err := disk.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.readLaunchFloppy(ctx, adfSlot, false); err == nil {
+	if _, err := s.readLaunchFloppy(ctx, adfSlot, protocol.PcDisks); err == nil {
 		t.Fatal("ADF admitted by a PC drive")
 	}
-	if _, err := s.readLaunchFloppy(ctx, slot, true); err == nil || !strings.Contains(err.Error(), "901120") {
+	tracks := entryFor("Protected", int(protocol.TrackImageBytes), 5)
+	tracksSlot, _ := tracks.Slot(protocol.PcFloppyUnitA)
+	if disk, err = s.readLaunchFloppy(ctx, tracksSlot, protocol.AmigaDisks); err != nil || disk.floppy.Size != protocol.TrackImageBytes {
+		t.Fatalf("raw tracks %+v %v", disk, err)
+	}
+	if err := disk.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.readLaunchFloppy(ctx, tracksSlot, protocol.AdfDisks); err == nil || !strings.Contains(err.Error(), "update the core") {
+		t.Fatalf("raw tracks in a drive for ADF images %v", err)
+	}
+	if _, err := s.readLaunchFloppy(ctx, slot, protocol.AdfDisks); err == nil || !strings.Contains(err.Error(), "901120") {
 		t.Fatalf("PC disk in an Amiga drive %v", err)
 	}
 }

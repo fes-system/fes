@@ -229,7 +229,7 @@ func validSlotComposition(c expansion.SlotComposition, active Protocol2ActivePac
 				return false
 			}
 			bus = i.ID
-		case expansion.Slot, expansion.ColecoSlot:
+		case expansion.Slot:
 			return false
 		}
 	}
@@ -264,11 +264,6 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 			return false
 		}
 	}
-	for _, i := range active.Descriptor.Interfaces {
-		if i.ID == expansion.NativeVideoSlot && active.PartsComposition == nil {
-			return false
-		}
-	}
 	if c := active.PartsComposition; c != nil {
 		if active.Composition != nil || active.SlotComposition != nil || (active.PersistenceMode != "volatile" && !descriptorMediaWrite(active.Descriptor)) || !validPartsComposition(*c, active.PackageID) || c.ShellSHA256 != active.Descriptor.Payload.SHA256 {
 			return false
@@ -298,31 +293,14 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 		if !validComposition(*c, active.PackageID) || c.ShellSHA256 != active.Descriptor.Payload.SHA256 || active.PersistenceMode == "persistent" {
 			return false
 		}
-		var socketID string
-		switch active.Descriptor.ABI.ID {
-		case "fes.simple-computer":
-			if active.Descriptor.ABI.Major != 1 || active.Descriptor.ABI.Minor != 0 {
-				return false
-			}
-			socketID = "fes.expansion.zx81-bus"
-		case "fes.computer":
-			if !protocol.ComputerMediaABI(active.Descriptor.ABI.ID, active.Descriptor.ABI.Major, active.Descriptor.ABI.Minor) {
-				return false
-			}
-			socketID = "fes.expansion.zx81-bus"
-		case "fes.application":
-			if active.Descriptor.ABI.Major != 1 || active.Descriptor.ABI.Minor != 0 {
-				return false
-			}
-			socketID = "fes.expansion.coleco-bus"
-		default:
+		const socketID = "fes.expansion.zx81-bus"
+		abi := active.Descriptor.ABI
+		if (abi.ID != "fes.simple-computer" || abi.Major != 1 || abi.Minor != 0) &&
+			(abi.ID != "fes.computer" || !protocol.ComputerMediaABI(abi.ID, abi.Major, abi.Minor)) {
 			return false
 		}
 		socket := false
 		for _, i := range active.Descriptor.Interfaces {
-			if (i.ID == "fes.expansion.zx81-bus" || i.ID == "fes.expansion.coleco-bus") && i.ID != socketID {
-				return false
-			}
 			if i.ID == socketID && i.Minor == 0 && !i.Required &&
 				(i.Major == 1 || i.Major == 2) {
 				socket = true

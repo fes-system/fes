@@ -216,6 +216,9 @@ type Options struct {
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string
 	InitialCoreID string
+	// InitialModel means the room was opened for InitialCoreID itself, not
+	// for its family, whose room may return to the model last browsed.
+	InitialModel bool
 	// SessionDisplayRequired means this physical display needs an observed
 	// session-display contract before it can show controls during play.
 	SessionDisplayRequired bool
@@ -247,9 +250,6 @@ type Instance struct {
 	L         *lua.LState
 	ctx       context.Context
 	cancel    context.CancelFunc
-	// planCancel stops the folder plan under way (library.plan_folder);
-	// set and called on the launcher thread only.
-	planCancel context.CancelFunc
 
 	// pending holds async results until the launcher thread drains them in
 	// Step. It is a growable queue, not a channel, so delivery never blocks:

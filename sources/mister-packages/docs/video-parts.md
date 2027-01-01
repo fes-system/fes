@@ -71,10 +71,13 @@ does not own HDMI pads, PLLs, HPS atoms, GP identity or execution reset.
 raster lines; it tracks CE-qualified SOF/EOL in one parity register. This is a
 small output effect, not a CRT simulation. The dedicated
 `scripts/sim_fes_video_parts.py` simulation tests both real modules through
-the actual `coleco_video_socket` simulation path over full 720p frames, CE gaps, hold picture mute,
+the socket boundary over full 720p frames, CE gaps, hold picture mute,
 blanking and sync, invalid requests, EOL ordering and SOF recovery.
 
 ## Native active pixels
+
+No current core uses this contract, and the runtime refuses a package that
+declares it.
 
 [`packages/fabric/fes_fabric_video_native_pixels.yaml`](../packages/fabric/fes_fabric_video_native_pixels.yaml)
 defines the separate `fes.fabric.video.native-pixels` 1.0 contract and generates

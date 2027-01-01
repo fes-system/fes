@@ -375,10 +375,6 @@ func (f *fakeUpdatesCatalogSvc) InstallCore(_ context.Context, sourceID, coreID 
 	return job, nil
 }
 
-func (f *fakeUpdatesCatalogSvc) UpdateCore(ctx context.Context, sourceID, coreID string) (rooms.CatalogJobItem, error) {
-	return f.InstallCore(ctx, sourceID, coreID)
-}
-
 func (f *fakeUpdatesCatalogSvc) RemoveCore(_ context.Context, _ string) error { return nil }
 
 func (f *fakeUpdatesCatalogSvc) InstallRoom(_ context.Context, sourceID, roomID string) (rooms.CatalogJobItem, error) {
@@ -1076,7 +1072,7 @@ func TestUpdateCheckEndsOnAResult(t *testing.T) {
 		found rooms.CatalogSnapshot
 		want  string
 	}{
-		{rooms.CatalogSnapshot{}, "All compatible items up to date"},
+		{rooms.CatalogSnapshot{}, coresUpToDate},
 		{rooms.CatalogSnapshot{Cores: []rooms.CatalogCoreItem{ready("fes.zx81")}}, "1 update found. Select again to install it."},
 		{rooms.CatalogSnapshot{Cores: []rooms.CatalogCoreItem{ready("fes.zx81"), ready("fes.c64")}}, "2 updates found. Select again to install them."},
 		{rooms.CatalogSnapshot{Sources: []rooms.CatalogSourceItem{{ID: "org.fes.official", Error: "no network"}}}, "Catalog check failed: no network"},
@@ -1158,5 +1154,56 @@ func TestSoftwareAndImageChecksEndOnAResult(t *testing.T) {
 	app.mu.Unlock()
 	if got != "System image check failed: no network" {
 		t.Fatalf("failed check = %q", got)
+	}
+}
+
+// Update all covers cores, rooms and themes. The panel beside the rows says so,
+// and names FES software or the system image when they have an update.
+func TestUpdateAllSaysWhatItLeavesOut(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
+	app.SetTheme(theme.Retro())
+	app.SetCatalogService(&fakeUpdatesCatalogSvc{})
+	app.mu.Lock()
+	app.kitSoftware = &fakeKitSoftware{}
+	app.osImage = fakeOSImage{}
+	app.mu.Unlock()
+	openUpdatesSection(t, app, "update-all")
+	// Opening the section asks for both views; an answer that comes later
+	// would replace the ones set below.
+	waitSnapshot(t, app, func(Snapshot) bool {
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		return app.kitSoftwareHaveView && app.osImageHaveView
+	})
+
+	for _, tc := range []struct{ name, software, image, want string }{
+		{"current", "current", "current", "It doesn't update FES software or the system image"},
+		{"software", "available", "current", "FES software has an update too"},
+		{"image", "current", "available", "The system image has an update too"},
+		{"both", "available", "available", "FES software and the system image have updates too"},
+	} {
+		app.mu.Lock()
+		app.kitSoftwareHaveView, app.osImageHaveView = true, true
+		app.kitSoftwareView = kitSoftwareView{State: tc.software, Version: "0.2.0", RunningVersion: "0.1.0"}
+		app.osImageView = OSImageView{State: tc.image, Version: "0.2.0", RunningVersion: "0.1.0"}
+		app.mu.Unlock()
+		if got := settingsRowByID(t, app, "update-all").Description; !strings.Contains(got, tc.want) {
+			t.Errorf("%s: description = %q, want %q in it", tc.name, got, tc.want)
+		}
+		writeHomeScreenshot(t, app.Snapshot(), "update-all-"+tc.name)
+	}
+	focusSettingsRow(t, app, "kit-software", time.Now())
+	writeHomeScreenshot(t, app.Snapshot(), "update-row-software")
+	focusSettingsRow(t, app, "os-image", time.Now())
+	writeHomeScreenshot(t, app.Snapshot(), "update-row-image")
+
+	// No row for software or image: nothing to point to.
+	app.mu.Lock()
+	app.kitSoftware, app.osImage = nil, nil
+	app.kitSoftwareHaveView, app.osImageHaveView = false, false
+	got := app.settingsUpdateAllDescriptionLocked()
+	app.mu.Unlock()
+	if strings.Contains(got, "below") {
+		t.Errorf("without those rows: %q", got)
 	}
 }

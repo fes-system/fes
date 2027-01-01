@@ -24,7 +24,8 @@ Set `VENDOR_ARCHIVE` to the pinned DE25 resource ZIP if it lives elsewhere.
 The default output is
 `out/de25-dreamcast/project-playable/managed/combined/hps`.
 Inspect `inputs.json` there and the files under `project/dreamcast`.
-Staging is offline. The project identity is for inspection only.
+Staging is offline: a build makes the memory's system, the audio clock and
+the reset file with Quartus, from [`../ip`](../ip), before it generates the IP. The project identity is for inspection only.
 
 For a Linux and FesOS library build, run the following from a clean,
 committed checkout with a fresh `BUILD_DIR`. Set `QUARTUS_LICENSE_FILE`
@@ -67,6 +68,31 @@ guest. The HPS boot interface also claims writes at the drive's offsets
 `0x34` and `0x38`. These writes cannot reach CD-DA data and control on
 this build, even if the drive status advertises CD-DA. Leave CD audio
 streaming disabled. AICA remains active.
+
+### Network monitor audio
+
+The CPU HDMI writer copies each stereo pair accepted by the HDMI audio
+transport in the 100 MHz domain. It uses the existing 48 kHz PCM2 ring
+at byte offset `0x01005000` in the same HPS grant as the video slots.
+The [network stream](../../../../../docs/de25-kit-hil.md) reports
+`X-FES-Audio-Source: pcm2` when attached to a live ring. A core built
+before this writer supplies no samples to the monitor.
+
+The writer packs four stereo pairs per beat and uses the same shift
+register for headers. It waits for the video burst and its response
+before borrowing the port for one beat. It invalidates each slot before
+reuse and publishes a sequence only after the 128 pairs, IEEE CRC-32
+and metadata reach memory. A missed pair leaves a sequence gap. HDMI
+never waits for a reader. Holding the window drains the current write
+and a fresh grant clears the publication head.
+
+The host sees transfer errors from both writers. An audio write failure
+leaves video page tracking active so the exporter can still discard a
+field that the renderer overwrites during the copy.
+
+Run `make test-aica-i2s` for the HDMI sample comparison and
+`make test-frame-export` for stereo layout, CRC, concurrent video,
+ring wrap, stalls, write failures and regrant.
 
 ## Bank B memory
 
@@ -295,7 +321,6 @@ dimensions, pixel depth, field number, and source stride. It samples the
 display registers in the Holly clock domain and reads VRAM through the
 loader's read-only window at `0x02000000–0x027fffff`.
 
-Set `VENDOR_ARCHIVE` to the locked Terasic ZIP if it is stored elsewhere.
 The board build keeps the generated project, version, Quartus logs and reports
 under `BUILD_DIR`. Use TimeQuest's setup and hold results for the clock target.
 
@@ -1024,7 +1049,7 @@ path. The WIP package stages firmware through the HPS and does not use JTAG.
 
 The fixed wet profile still compiles the bank B JTAG-to-Avalon master.
 `--no-jtag-loader`, valid only with `--wet-wip-profile`, omits that master:
-`prepare-emif.tcl` does not source `loader-jtag.tcl`, the project does not
+the build does not run `loader-jtag.tcl`, the project does not
 assign `jtag.sdc`, and the wrapper connects the HPS boot stager straight to
 the loader. The build record carries `dreamcast_loader_host` so the design
 identity differs from the sealed profile. This variant fits and must meet
@@ -1214,6 +1239,20 @@ must also report an intact fabric payload. This is a package check, not a
 flash, boot-image change or claim of kit acceptance. Project/synthesis output
 and a private placement fit cannot qualify a package for the kit.
 
+### P0 Area 7 reads
+
+In the lean board wrapper, reads at `0x3c000000` through `0x3fffffff`
+complete locally with zero on the existing registered read path. The board
+ties the unused external port's ready and response inputs low. Forwarding
+these reads there would leave the SH-4 waiting indefinitely. Writes keep
+their existing route, as do the operand RAM window and P4 registers.
+
+This is a compatibility policy matching Flycast's unmapped reads. In
+Confidential Mission the first shot animation uses `0x3f800000` as a
+pointer and reads a word at offset four. The SH-4 can start by refilling
+the cache line at offset zero. The regression exercises both addresses
+and the boundaries of this mirror in the generated board logic.
+
 ### Marvel polygon-read signoff
 
 The board wrapper completes reads from the write-only TA polygon FIFO and its
@@ -1248,12 +1287,25 @@ packed BGR888 uses `FV24`. The latter keeps the three native bytes per
 pixel and lets the runtime expand them before scaling. The exporter
 copies 640-pixel rows of progressive 480-line frames or native 237-, 238-, 239-,
 and 240-line fields. It also accepts the 227- and 231-line interleaved
-RGB565 fields used by Street Fighter III 3rd Strike. Ready 2 Rumble Boxing
-uses interleaved 320-by-239 BGR888 fields with a 1920-byte source stride.
-The exporter reports width 320 and keeps the FV24 slot stride of 2400 bytes.
-Short fields are padded
-with black to 240 rows. The PVR's latched field address and source stride
+RGB565 fields used by Street Fighter III 3rd Strike.
+
+For contiguous 320-by-240 images, Gunbird 2 uses RGB555 and The King of
+Fighters '99 Evolution uses BGR888. RGB565 works with the same row geometry
+as RGB555. Ready 2 Rumble Boxing uses interleaved 320-by-239 BGR888 fields
+with a 1920-byte source stride. For all of these the exporter reports width
+320 and keeps the slot stride at 1600 bytes for FV56 or 2400 bytes for FV24.
+Short fields are padded with black to 240 rows.
+The PVR's latched field address and source stride
 determine which lines are copied.
+
+Charge 'N Blast alternates two page-aligned RGB565 framebuffers. Its
+640-pixel fields have 239 source rows, a 2560-byte stride and a 1280-byte
+offset between fields. From the first framebuffer write until render
+completion, both fields on that page can be incomplete. The exporter
+defers a request for the affected page and retries it only while the same
+field is selected. If the writer reaches the source during a copy, the
+exporter drains the pending transfer and leaves that slot unpublished.
+The other page remains available throughout.
 
 The writer publishes completed slots only. It clears the old sequence before
 reuse, uses one buffer for the outbound burst, and waits for each response.

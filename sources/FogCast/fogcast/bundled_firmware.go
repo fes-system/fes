@@ -10,7 +10,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -154,24 +154,23 @@ func (s *Service) BundledFirmware(ctx context.Context) (protocol.BundledFirmware
 	return list, nil
 }
 
-// bundledDiskImage reads the bytes of the disk this host ships for coreID,
+// bundledDiskImage reads a private copy of the selected disk,
 // checked against the digest it was imported under.
-func (s *Service) bundledDiskImage(ctx context.Context, coreID string) ([]byte, error) {
-	disk, ok := s.bundledDisk(coreID)
-	store, isStore := s.catalog.(coreMediaCatalog)
-	if !ok || !isStore {
-		return nil, errShelfNoFreeDOS
+func (s *Service) bundledDiskImage(ctx context.Context, disk protocol.BundledDisk) ([]byte, bool) {
+	store, ok := s.catalog.(coreMediaCatalog)
+	if !ok {
+		return nil, false
 	}
 	_, reader, err := store.OpenCoreMedia(ctx, disk.MediaID)
 	if err != nil {
-		return nil, errShelfNoFreeDOS
+		return nil, false
 	}
 	defer reader.Close()
 	data, err := io.ReadAll(io.LimitReader(reader, disk.Size+1))
 	if err != nil || int64(len(data)) != disk.Size || fmt.Sprintf("%x", sha256.Sum256(data)) != disk.MediaID {
-		return nil, errShelfNoFreeDOS
+		return nil, false
 	}
-	return data, nil
+	return data, true
 }
 
 // bundledSoundFont is the SoundFont this host ships for coreID, if any.

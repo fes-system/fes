@@ -17,21 +17,25 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/fes-system/fes/platform/embedded/fesos/atapaged"
-	"github.com/fes-system/fes/platform/embedded/fesos/atapicd"
-	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
+	"github.com/fes-system/fes/platform/de25runtime/atapaged"
+	"github.com/fes-system/fes/platform/de25runtime/atapicd"
+	"github.com/fes-system/fes/platform/de25runtime/audiotap"
+	"github.com/fes-system/fes/platform/de25runtime/computer"
+	"github.com/fes-system/fes/platform/de25runtime/fabricmodel"
+	cg "github.com/fes-system/fes/platform/de25runtime/generated"
+	"github.com/fes-system/fes/platform/de25runtime/hpswindow"
+	"github.com/fes-system/fes/platform/de25runtime/mistershell"
+	"github.com/fes-system/fes/platform/de25runtime/model3loader"
+	"github.com/fes-system/fes/platform/de25runtime/mpu401"
+	"github.com/fes-system/fes/platform/de25runtime/ndsloader"
+	"github.com/fes-system/fes/platform/de25runtime/pc386net"
+	"github.com/fes-system/fes/platform/de25runtime/pc386serial"
+	"github.com/fes-system/fes/platform/de25runtime/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
-	"github.com/fes-system/fes/platform/embedded/fesos/computer"
-	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
-	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
-	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
-	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
-	"github.com/fes-system/fes/platform/embedded/fesos/mpu401"
+	"github.com/fes-system/fes/platform/embedded/fesos/gic"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
-	"github.com/fes-system/fes/platform/embedded/fesos/pc386net"
-	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -101,23 +105,23 @@ func (s ProgramSession) Generation() uint64 { return s.generation }
 type ProgramService struct{ state *programService }
 
 type programService struct {
-	operation      sync.Mutex
-	storageMu      sync.Mutex
-	presentMu      sync.Mutex
-	presentDone    chan struct{}
-	presentWaiters int
-	bulkTransfers  int
-	viewMu         sync.Mutex
-	view           ProgramServiceStatus
-	loader         *ProgramLoader
-	store          *packagestore.Store
-	reserve        func([]byte) (*Region, error)
-	limits         computer.Limits
-	plan           *StoredConfigurationPlan
-	transfer       *ConfigurationTransfer
-	computer       *ComputerSession
-	closed         bool
-	rearm          bool
+	operation                 sync.Mutex
+	storageMu                 sync.Mutex
+	presentMu                 sync.Mutex
+	presentDone               chan struct{}
+	presentWaiters            int
+	bulkTransfers             int
+	viewMu                    sync.Mutex
+	view                      ProgramServiceStatus
+	loader                    *ProgramLoader
+	store                     *packagestore.Store
+	reserve                   func([]byte) (*Region, error)
+	limits                    computer.Limits
+	plan                      *StoredConfigurationPlan
+	transfer                  *ConfigurationTransfer
+	computer                  *ComputerSession
+	closed                    bool
+	rearm                     bool
 	backendClaimed            bool
 	capabilities              uint32
 	machineModel              uint16 // Last acknowledged fes.machine.model commit for this launch, under viewMu.
@@ -125,78 +129,102 @@ type programService struct {
 	coreV2Capabilities        uint64
 	coreV2KeyEvents           bool
 	coreV2LastAnalog          [cg.FesCoreGamepadPortCount][2]int8
+	misterLastAnalog          [4][4]int8
+	misterKeyboard            mistershell.Keyboard
+	misterKeyboardPending     atomic.Bool
 	misterShellActive         bool
 	scanoutDMAReady           bool
 	execution                 ProgramFetchObservation
-	launchTrace    func(ProgramServiceStatus, string, error)
-	menu               *programServiceMenu
-	workerPool         *smp.Pool
+	launchTrace               func(ProgramServiceStatus, string, error)
+	menu                      *programServiceMenu
+	workerPool                *smp.Pool
+	gic                       *gic.Controller
 	cpuHdmi                   programCpuHdmi
 	cpuHdmiBackendOpen        func(context.Context, *programService, ProgramServiceStatus) (cpuhdmi.Backend, error)
 	prShellCpuHdmiBackendOpen func(context.Context, *programService) (cpuhdmi.Backend, error)
 	sessionDisplay            programSessionDisplay
 	sessionDisplayBackendOpen func(context.Context, *programService, ProgramServiceStatus) (sessionDisplayBackend, error)
-	preferences     *ProgramPreferences
-	optionLibrary   optionLibrary
-	settings        launchSettings
-	gamepadAttached func() bool
-	network        *network.Controller
-	networkStartup *network.Controller // Retain a partial startup; never reuse it after failure.
-	networkCancel  context.CancelFunc  // Stops owned workers only; never a DMA fence.
-	watchdogKick   func() error
-	hpsWindowOpen  func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error)
-	wallClockNow   func() time.Time
-	window         *hpswindow.Window
-	audioMu           sync.Mutex
-	audioTap          *audiotap.Tap
-	audioPCM1         audiotap.PCM1Source
-	audioDriverMu     sync.Mutex
-	misterShellDriver *mistershell.Driver
-	ataServer      *atapaged.Server
-	atapiCdServer  *atapicd.Service
-	mpu401Server   *mpu401.Service
-	pc386NetServer *pc386net.Service
-	pc386NetHost   atomic.Pointer[func() pc386net.HostNet]
-	saveMemory     *saveMemory
+	preferences               *ProgramPreferences
+	optionLibrary             optionLibrary
+	settings                  launchSettings
+	gamepadAttached           func() bool
+	network                   *network.Controller
+	networkStartup            *network.Controller // Retain a partial startup; never reuse it after failure.
+	networkCancel             context.CancelFunc  // Stops owned workers only; never a DMA fence.
+	watchdogKick              func() error
+	hpsWindowOpen             func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error)
+	coherentOpen              func(ctx context.Context, bytes uint64, generation uint64) (*activeCoherentArena, error)
+	coherent                  *activeCoherentArena
+	wallClockNow              func() time.Time
+	window                    *hpswindow.Window
+	audioMu                   sync.Mutex
+	audioTap                  *audiotap.Tap
+	audioPCM1                 audiotap.PCM1Source
+	audioDriverMu             sync.Mutex
+	misterShellDriver         *mistershell.Driver
+	misterDirectSystem        protocol.System
+	misterDiscCleanup         func()
+	misterBackupID            protocol.MediaRecordIdentity
+	misterBackupLayout        string
+	misterBackupRev           string
+	misterBackupInitial       []byte
+	ataServer                 *atapaged.Server
+	atapiCdServer             *atapicd.Service
+	mpu401Server              *mpu401.Service
+	pc386NetServer            *pc386net.Service
+	pc386NetHost              atomic.Pointer[func() pc386net.HostNet]
+	pc386SerialServer         *pc386serial.Service
+	pc386SerialPending        *protocol.SerialSettings
+	pc386SerialTransport      atomic.Pointer[func() pc386serial.Transport]
+	model3Loader              *model3loader.Loader
+	model3Saved               *model3loader.Persistence
+	model3GameID              string
+	ndsLoader                 *ndsloader.Loader
+	ndsGameID                 string
+	ndsCardSHA256             string
+	saveMemory                *saveMemory
 
-	prShellStore          *prshell.Store
-	prShellSession        *prshell.Session
-	prShellPresentFrame   func(context.Context, *stdimage.RGBA) error
-	prShellActive         bool
-	prShellRunning        bool
-	prShellAtaState       programMediaUnitState
-	prShellGen            uint64
-	prShellDesc           corepackage.Descriptor
-	prShellCaps           uint32
-	prShellBusy           atomic.Bool
-	prShellPackageID      string
-	prShellLoadingPkgID   string
-	prShellLoadingBuildID string
-	prShellBridges        *FirmwareBridges
-	prShellOpened         BridgeSnapshot
-	prShellOpenedKnown    bool
-	ataBaseCloser     io.Closer
-	dataLayout        computer.DataLayout
-	dataSaveKey       string
-	dataCoreID        string
-	dataGameID        string
-	dataLayoutID      string
-	dataRevision      string
-	launchOptions        *LibraryLaunchOptions
-	pendingZX81Tape      []byte
-	pendingZX81Frozen    bool
-	pendingMu            sync.Mutex
-	pendingFlushMu       sync.Mutex
-	pendingCoreCaptures  []pendingCoreCapture
-	pendingMediaCaptures []pendingMediaCapture
-	mediaUnits           [cg.FesCoreMediaUnitCount]programMediaUnitState
-	skipPersistence   bool
-	devMode           bool
-	devPersistent     bool
-	activeDesc        corepackage.Descriptor
-	activeROMLink     *corepackage.ROMLinkIdentity
-	activeMediaPaths  [2]string
-	activeTrackPaths      []string
+	prShellStore           *prshell.Store
+	prShellSession         *prshell.Session
+	prShellPresentFrame    func(context.Context, *stdimage.RGBA) error
+	prShellActive          bool
+	prShellRunning         bool
+	prShellAtaState        programMediaUnitState
+	prShellGen             uint64
+	prShellDesc            corepackage.Descriptor
+	prShellCaps            uint32
+	prShellBusy            atomic.Bool
+	prShellPackageID       string
+	prShellLoadingPkgID    string
+	prShellLoadingBuildID  string
+	prShellLoadingCoherent bool
+	prShellBridges         *FirmwareBridges
+	prShellOpened          BridgeSnapshot
+	prShellOpenedKnown     bool
+	ataBaseCloser          io.Closer
+	dataLayout             computer.DataLayout
+	dataSaveKey            string
+	dataCoreID             string
+	dataGameID             string
+	dataLayoutID           string
+	dataRevision           string
+	launchOptions          *LibraryLaunchOptions
+	pendingZX81Tape        []byte
+	pendingZX81Frozen      bool
+	pendingMu              sync.Mutex
+	pendingFlushMu         sync.Mutex
+	pendingCoreCaptures    []pendingCoreCapture
+	pendingMediaCaptures   []pendingMediaCapture
+	pendingModel3Captures  []pendingModel3Capture
+	pendingNDSCaptures     []pendingNDSCapture
+	mediaUnits             [cg.FesCoreMediaUnitCount]programMediaUnitState
+	skipPersistence        bool
+	devMode                bool
+	devPersistent          bool
+	activeDesc             corepackage.Descriptor
+	activeROMLink          *corepackage.ROMLinkIdentity
+	activeMediaPaths       [2]string
+	activeTrackPaths       []string
 }
 
 // StagedATADiskLaunch describes a staged hard-disk image and CHS geometry for library launch.
@@ -237,7 +265,10 @@ type LibraryLaunchOptions struct {
 	Floppies   []StagedFloppyLaunch
 	CD         *StagedCDLaunch
 	Midi       *StagedMidiLaunch
+	Serial     *protocol.SerialSettings
 	Net        *protocol.NetSettings
+	Model3     *StagedModel3Launch
+	NDS        *StagedNDSLaunch
 }
 
 // SetPC386NetHost registers the dynamic host-network provider for DE25 pc386
@@ -258,6 +289,30 @@ func (p *programService) currentPC386NetHost() pc386net.HostNet {
 		return nil
 	}
 	fn := p.pc386NetHost.Load()
+	if fn == nil || *fn == nil {
+		return nil
+	}
+	return (*fn)()
+}
+
+// SetPC386SerialTransport registers the dynamic TCP transport provider for DE25
+// pc386 COM1 serial bridge launches. Passing nil clears the provider.
+func (s *ProgramService) SetPC386SerialTransport(provider func() pc386serial.Transport) {
+	if s == nil || s.state == nil {
+		return
+	}
+	if provider == nil {
+		s.state.pc386SerialTransport.Store(nil)
+		return
+	}
+	s.state.pc386SerialTransport.Store(&provider)
+}
+
+func (p *programService) currentPC386SerialTransport() pc386serial.Transport {
+	if p == nil {
+		return nil
+	}
+	fn := p.pc386SerialTransport.Load()
 	if fn == nil || *fn == nil {
 		return nil
 	}
@@ -336,12 +391,16 @@ func (p *programService) flushPendingPersistenceLocked(ctx context.Context) erro
 	p.pendingMu.Lock()
 	cores := append([]pendingCoreCapture(nil), p.pendingCoreCaptures...)
 	media := append([]pendingMediaCapture(nil), p.pendingMediaCaptures...)
+	m3 := append([]pendingModel3Capture(nil), p.pendingModel3Captures...)
+	nds := append([]pendingNDSCapture(nil), p.pendingNDSCaptures...)
 	p.pendingMu.Unlock()
-	if len(cores) == 0 && len(media) == 0 {
+	if len(cores) == 0 && len(media) == 0 && len(m3) == 0 && len(nds) == 0 {
 		return nil
 	}
 	var remCores []pendingCoreCapture
 	var remMedia []pendingMediaCapture
+	var remM3 []pendingModel3Capture
+	var remNDS []pendingNDSCapture
 	var firstErr error
 	for _, c := range cores {
 		var saveErr error
@@ -366,11 +425,31 @@ func (p *programService) flushPendingPersistenceLocked(ctx context.Context) erro
 			}
 		}
 	}
+	for _, c := range m3 {
+		saveErr := p.store.SaveModel3Persistence(ctx, c.gameID, c.saved)
+		if saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+			remM3 = append(remM3, c)
+			if firstErr == nil {
+				firstErr = saveErr
+			}
+		}
+	}
+	for _, c := range nds {
+		saveErr := p.store.SaveNDSBackup(ctx, c.gameID, c.cardSHA256, c.data)
+		if saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+			remNDS = append(remNDS, c)
+			if firstErr == nil {
+				firstErr = saveErr
+			}
+		}
+	}
 	p.pendingMu.Lock()
 	p.pendingCoreCaptures = remCores
 	p.pendingMediaCaptures = remMedia
+	p.pendingModel3Captures = remM3
+	p.pendingNDSCaptures = remNDS
 	p.pendingMu.Unlock()
-	if len(remCores) == 0 && len(remMedia) == 0 {
+	if len(remCores) == 0 && len(remMedia) == 0 && len(remM3) == 0 && len(remNDS) == 0 {
 		p.viewMu.Lock()
 		if p.view.State == ProgramReady {
 			p.view.Error = ""
@@ -582,7 +661,7 @@ func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
 	if p.coreV2Active {
 		return p.coreV2Capabilities&cg.FesCoreCapabilityInputGamepad != 0
 	}
-	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.view.Identity.CoreID == protocol.DreamcastCore
+	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.model3Loader != nil || p.ndsLoader != nil || p.view.Identity.CoreID == protocol.DreamcastCore || p.view.Identity.CoreID == protocol.Model3Core || p.view.Identity.CoreID == protocol.NDSCore
 }
 
 // KeyboardUsesEvents reports whether the active running session accepts keyboard
@@ -663,6 +742,9 @@ func (p *programService) publish(view ProgramServiceStatus) {
 		p.coreV2Capabilities = 0
 		p.coreV2KeyEvents = false
 		p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
+		p.misterLastAnalog = [4][4]int8{}
+		p.misterKeyboard.Reset()
+		p.misterKeyboardPending.Store(false)
 		p.misterShellActive = false
 		p.scanoutDMAReady = false
 	}
@@ -752,6 +834,23 @@ func (p *programService) fail(err error) error {
 		cancel()
 		p.ataServer = nil
 	}
+	if p.model3Loader != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, stopErr := p.stopModel3(ctx, false)
+		err = errors.Join(err, stopErr)
+		cancel()
+	}
+	if p.ndsLoader != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, _, stopErr := p.stopNDS(ctx, false)
+		err = errors.Join(err, stopErr)
+		cancel()
+	}
+	p.pc386SerialPending = nil
+	if p.pc386SerialServer != nil {
+		p.pc386SerialServer.Stop()
+		p.pc386SerialServer = nil
+	}
 	if p.pc386NetServer != nil {
 		p.pc386NetServer.Stop()
 		p.pc386NetServer = nil
@@ -774,7 +873,7 @@ func (p *programService) fail(err error) error {
 	p.activeTrackPaths = nil
 	p.viewMu.Unlock()
 	p.clearMisterShellAudio()
-	if p.window != nil {
+	if p.window != nil || p.coherent != nil {
 		p.clearAudioPCM1()
 		if p.computer != nil && !p.closed {
 			holdCtx, holdCancel := context.WithTimeout(context.Background(), time.Second)
@@ -787,11 +886,19 @@ func (p *programService) fail(err error) error {
 			}
 			holdCancel()
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		wErr := p.window.ReleaseAfterQuiesce(ctx)
-		cancel()
-		p.window = nil
-		err = errors.Join(err, wErr)
+		if p.coherent != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			cErr := p.releaseCoherentArena(ctx)
+			cancel()
+			err = errors.Join(err, cErr)
+		}
+		if p.window != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			wErr := p.window.ReleaseAfterQuiesce(ctx)
+			cancel()
+			p.window = nil
+			err = errors.Join(err, wErr)
+		}
 	}
 	if p.computer != nil && !p.closed {
 		p.closed = true
@@ -824,6 +931,9 @@ func (p *programService) fail(err error) error {
 	p.coreV2Capabilities = 0
 	p.coreV2KeyEvents = false
 	p.coreV2LastAnalog = [cg.FesCoreGamepadPortCount][2]int8{}
+	p.misterLastAnalog = [4][4]int8{}
+	p.misterKeyboard.Reset()
+	p.misterKeyboardPending.Store(false)
 	p.misterShellActive = false
 	p.devMode = false
 	p.devPersistent = false
@@ -888,7 +998,7 @@ func (s *ProgramService) launchWithRetainer(
 	development bool,
 	opts *LibraryLaunchOptions,
 	gameID string,
-) (_ ProgramSession, result error) {
+) (sess ProgramSession, result error) {
 	p, view, err := s.begin(ctx)
 	if err != nil {
 		return ProgramSession{}, err
@@ -903,6 +1013,14 @@ func (s *ProgramService) launchWithRetainer(
 	trace := p.launchTrace
 	defer func() {
 		p.finishNetwork(&result)
+		if result == nil && p.pc386SerialPending != nil {
+			if serErr := p.startPendingPC386Serial(); serErr != nil {
+				sess = ProgramSession{}
+				result = p.fail(serErr)
+			}
+		} else {
+			p.pc386SerialPending = nil
+		}
 		if trace != nil {
 			trace(s.Status(), "complete", result)
 		}
@@ -1022,8 +1140,11 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	execTimeout := controlTimeout
 	if prog := plan.state.program; prog != nil && prog.standardCore && (len(prog.firmware) > 0 || len(prog.tape) > 0 || len(prog.disk) > 0 ||
-		(p.launchOptions != nil && (p.launchOptions.ATADisk != nil || len(p.launchOptions.Floppies) > 0 || p.launchOptions.CD != nil))) {
+		(p.launchOptions != nil && (p.launchOptions.ATADisk != nil || len(p.launchOptions.Floppies) > 0 || p.launchOptions.CD != nil || p.launchOptions.Model3 != nil))) {
 		execTimeout = 30 * time.Second
+		if p.launchOptions != nil && p.launchOptions.Model3 != nil {
+			execTimeout = 120 * time.Second
+		}
 		if len(prog.tape) > 0 {
 			if tb, tbErr := standardMediaTransferBudget(prog.media0Format, len(prog.tape), p.limits.Timeout); tbErr == nil && tb+controlTimeout > execTimeout {
 				execTimeout = tb + controlTimeout
@@ -1100,6 +1221,9 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	ms := p.computer.MisterShell()
 	p.misterShellActive = ms != nil
+	p.misterLastAnalog = [4][4]int8{}
+	p.misterKeyboard.Reset()
+	p.misterKeyboardPending.Store(false)
 	p.scanoutDMAReady = p.computer != nil && p.computer.port != nil &&
 		p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0
 	p.devMode = development
@@ -1111,6 +1235,11 @@ func (s *ProgramService) launchWithRetainer(
 	p.activeROMLink = romLink
 	p.viewMu.Unlock()
 	p.setMisterShellAudio(ms)
+	var appcoreELF []byte
+	if selection != nil && selection.Archive() != nil {
+		appcoreELF = selection.Archive().AppCoreELF()
+	}
+	p.startCoreAppSlots(activeDesc, hasDE25CaptureInterface(activeDesc), appcoreELF)
 	return ProgramSession{p, view.Generation}, nil
 }
 
@@ -1208,6 +1337,9 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.publish(view)
 	finishTimeout := 5 * time.Second
 	if !p.skipPersistence {
+		if p.model3Loader != nil || p.ndsLoader != nil {
+			finishTimeout = 30 * time.Second
+		}
 		for u := 0; u <= 2; u++ {
 			if p.mediaUnits[u].mounted && !p.mediaUnits[u].writeProtected {
 				finishTimeout = 30 * time.Second
@@ -1249,8 +1381,57 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		data    []byte
 	}
 	var capturedCanonical [cg.FesCoreMediaUnitCount]capturedCanonicalMedia
+	var capturedModel3GameID string
+	var capturedModel3Saved *model3loader.Persistence
+	var capturedNDSGameID string
+	var capturedNDSCardSHA string
+	var capturedNDSBackup []byte
+	var capturedMisterBackup []byte
+	var capturedMisterID protocol.MediaRecordIdentity
+	var capturedMisterLayout string
+	var capturedMisterRev string
+	var capturedMisterInitial []byte
+	// Model 3 requires execution to remain outside reset while capturing EEPROM.
+	if p.model3Loader != nil {
+		var stopErr error
+		capturedModel3GameID, capturedModel3Saved, stopErr = p.stopModel3(control, true)
+		if stopErr != nil {
+			return ComputerObservation{}, p.fail(stopErr)
+		}
+	}
+	// DS requires execution and the HPS window grant to remain live while draining backup RAM.
+	if p.ndsLoader != nil {
+		var stopErr error
+		capturedNDSGameID, capturedNDSCardSHA, capturedNDSBackup, stopErr = p.stopNDS(control, true)
+		if stopErr != nil {
+			return ComputerObservation{}, p.fail(stopErr)
+		}
+	}
 	if p.computer != nil && !p.closed {
 		if m := p.computer.MisterShell(); m != nil {
+			if m.HasActiveDisc() {
+				if !p.skipPersistence && p.misterBackupLayout != "" {
+					snap, bErr := m.ReadBackup(control)
+					if bErr != nil {
+						m.StopDisc()
+						if p.misterDiscCleanup != nil {
+							p.misterDiscCleanup()
+							p.misterDiscCleanup = nil
+						}
+						return ComputerObservation{}, p.fail(bErr)
+					}
+					capturedMisterBackup = snap
+					capturedMisterID = p.misterBackupID
+					capturedMisterLayout = p.misterBackupLayout
+					capturedMisterRev = p.misterBackupRev
+					capturedMisterInitial = p.misterBackupInitial
+				}
+				m.StopDisc()
+			}
+			if p.misterDiscCleanup != nil {
+				p.misterDiscCleanup()
+				p.misterDiscCleanup = nil
+			}
 			if qErr := m.Quiesce(control); qErr != nil {
 				return ComputerObservation{}, p.fail(qErr)
 			}
@@ -1402,6 +1583,11 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		}
 		p.ataServer = nil
 	}
+	p.pc386SerialPending = nil
+	if p.pc386SerialServer != nil {
+		p.pc386SerialServer.Stop()
+		p.pc386SerialServer = nil
+	}
 	if p.pc386NetServer != nil {
 		p.pc386NetServer.Stop()
 		p.pc386NetServer = nil
@@ -1425,6 +1611,11 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.viewMu.Unlock()
 
 	p.clearMisterShellAudio()
+	if p.coherent != nil {
+		if cErr := p.releaseCoherentArena(control); cErr != nil {
+			return ComputerObservation{}, p.fail(cErr)
+		}
+	}
 	if p.window != nil {
 		p.clearAudioPCM1()
 		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {
@@ -1449,8 +1640,13 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.pendingZX81Tape = nil
 	p.pendingZX81Frozen = false
 	p.mediaUnits = [cg.FesCoreMediaUnitCount]programMediaUnitState{}
+	p.misterBackupID = protocol.MediaRecordIdentity{}
+	p.misterBackupLayout = ""
+	p.misterBackupRev = ""
+	p.misterBackupInitial = nil
 	p.skipPersistence = false
 	p.viewMu.Lock()
+	p.misterDirectSystem = ""
 	p.devMode = false
 	p.devPersistent = false
 	p.activeDesc = corepackage.Descriptor{}
@@ -1543,6 +1739,44 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				}
 			}
 		}
+		if capturedModel3Saved != nil && capturedModel3GameID != "" {
+			if saveErr := p.store.SaveModel3Persistence(control, capturedModel3GameID, capturedModel3Saved); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+					return observed, p.fail(errors.Join(saveErr, leaseErr))
+				}
+				p.enqueuePendingModel3Capture(capturedModel3GameID, capturedModel3Saved)
+				if firstSaveErr == nil {
+					firstSaveErr = saveErr
+				}
+			}
+		}
+		if len(capturedNDSBackup) > 0 && capturedNDSGameID != "" && capturedNDSCardSHA != "" {
+			if saveErr := p.store.SaveNDSBackup(control, capturedNDSGameID, capturedNDSCardSHA, capturedNDSBackup); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+					return observed, p.fail(errors.Join(saveErr, leaseErr))
+				}
+				p.enqueuePendingNDSCapture(capturedNDSGameID, capturedNDSCardSHA, capturedNDSBackup)
+				if firstSaveErr == nil {
+					firstSaveErr = saveErr
+				}
+			}
+		}
+		if len(capturedMisterBackup) > 0 && capturedMisterLayout != "" && !bytes.Equal(capturedMisterBackup, capturedMisterInitial) {
+			if _, saveErr := p.store.SaveMediaRecord(control, capturedMisterID, capturedMisterLayout, capturedMisterRev, capturedMisterBackup); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+					return observed, p.fail(errors.Join(saveErr, leaseErr))
+				}
+				p.enqueuePendingMediaCapture(pendingMediaCapture{
+					id:          capturedMisterID,
+					layoutID:    capturedMisterLayout,
+					expectedRev: capturedMisterRev,
+					data:        capturedMisterBackup,
+				})
+				if firstSaveErr == nil {
+					firstSaveErr = saveErr
+				}
+			}
+		}
 		view.State = ProgramReady
 		if firstSaveErr != nil {
 			view.Error = firstSaveErr.Error()
@@ -1567,6 +1801,12 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				if len(capturedMedia[u]) > 0 && capturedMediaKeys[u] != "" {
 					_ = p.store.SaveMedia(control, capturedMediaKeys[u], capturedMedia[u])
 				}
+			}
+			if capturedModel3Saved != nil && capturedModel3GameID != "" {
+				_ = p.store.SaveModel3Persistence(control, capturedModel3GameID, capturedModel3Saved)
+			}
+			if len(capturedNDSBackup) > 0 && capturedNDSGameID != "" && capturedNDSCardSHA != "" {
+				_ = p.store.SaveNDSBackup(control, capturedNDSGameID, capturedNDSCardSHA, capturedNDSBackup)
 			}
 			if err := p.store.Quiesce(); err != nil {
 				return observed, p.fail(err)
@@ -1618,8 +1858,25 @@ func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, 
 		return c.Hold(ctx)
 	}, &run)
 }
+
+// MisterKeyboardPending reports whether unsent PS/2 key edges remain queued
+// for the active MiSTer-shell core due to FIFO pacing.
+func (s *ProgramService) MisterKeyboardPending() bool {
+	if s == nil || s.state == nil {
+		return false
+	}
+	return s.state.misterKeyboardPending.Load()
+}
+
 func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
+		if m := p.computer.MisterShell(); m != nil {
+			p.misterKeyboard.SetDesired(rows)
+			now := p.limits.Now()
+			err := p.misterKeyboard.Service(ctx, m, uint64(now.UnixMilli()), now.Add(250*time.Millisecond))
+			p.misterKeyboardPending.Store(p.misterKeyboard.Pending())
+			return err
+		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if v2.Capabilities()&cg.FesCoreCapabilityInputKeyboard == 0 {
 				return nil
@@ -1634,6 +1891,11 @@ func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, r
 }
 func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.controlService(ctx, session, func(p *programService) error {
+		if m := p.computer.MisterShell(); m != nil {
+			p.misterKeyboard.SetDesired(rows)
+			p.misterKeyboardPending.Store(p.misterKeyboard.Pending())
+			return nil
+		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if !v2.KeyboardUsesEvents() {
 				return nil
@@ -1649,6 +1911,13 @@ func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSess
 func (s *ProgramService) ServiceKeyboard(ctx context.Context, session ProgramSession) (bool, error) {
 	var pending bool
 	err := s.controlService(ctx, session, func(p *programService) error {
+		if m := p.computer.MisterShell(); m != nil {
+			now := p.limits.Now()
+			err := p.misterKeyboard.Service(ctx, m, uint64(now.UnixMilli()), now.Add(250*time.Millisecond))
+			pending = p.misterKeyboard.Pending()
+			p.misterKeyboardPending.Store(pending)
+			return err
+		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if !v2.KeyboardUsesEvents() {
 				return nil
@@ -1678,14 +1947,38 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 			}
 			return d.pad(dreamcastInput(mask, stick), nil)
 		}
-		if m := p.computer.MisterShell(); m != nil {
-			if descriptorDeclaresInterface(p.activeDesc, protocol.GamepadAnalogInterfaceID) && port < 2 {
-				return m.SetAnalog(ctx, port, mask, axes)
-			}
-			if port != 0 {
+		if p.model3Loader != nil {
+			if port > 1 {
 				return nil
 			}
-			return m.SetButtons(ctx, mask)
+			return p.model3Loader.ApplyController(port, mask, stick)
+		}
+		if p.ndsLoader != nil {
+			if port > 1 {
+				return nil
+			}
+			return p.ndsLoader.ApplyController(port, mask)
+		}
+		if m := p.computer.MisterShell(); m != nil {
+			if port > 3 {
+				return nil
+			}
+			if err := m.SetButtonsForPort(ctx, port, mask); err != nil {
+				return err
+			}
+			analog := [4]int8{stick[0], stick[1]}
+			if descriptorDeclaresInterface(p.activeDesc, protocol.GamepadAnalogInterfaceID) {
+				for i, v := range axes {
+					analog[i] = int8(v >> 8)
+				}
+			}
+			if analog != p.misterLastAnalog[port] {
+				if err := m.SetAnalog(ctx, port, analog[0], analog[1], analog[2], analog[3]); err != nil {
+					return err
+				}
+				p.misterLastAnalog[port] = analog
+			}
+			return nil
 		}
 		if v2 := p.computer.CoreV2(); v2 != nil {
 			if err := v2.GamepadButtons(ctx, port, mask); err != nil {
@@ -1722,10 +2015,171 @@ func (s *ProgramService) MouseRelative(ctx context.Context, session ProgramSessi
 	}, nil)
 }
 
+// loadMisterN64 prepares and sends an N64 cartridge (with optional FESBOOT1
+// boot ROMs) to an active N64 fes.mister-shell session.
+func (s *ProgramService) loadMisterN64(ctx context.Context, session ProgramSession, cartridge mistershell.Cartridge, binding protocol.DevelopmentMediaBinding) (result error) {
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	data := cartridge.Game()
+	sum := binding.BaseMediaID
+	if sum == "" {
+		sum = sha256HexBytes(data)
+	}
+	next := p.settings
+	var resolve mistershell.OptionResolver
+	if next.target.CoreID != "" {
+		if binding.GameID == "" {
+			setCartridgeID(&next.target, sum)
+		} else {
+			next.target.GameID, next.target.Title = binding.GameID, binding.GameID
+		}
+		resolve = next.resolveMisterOptions
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if _, err := m.LoadN64(bounded, cartridge, binding.Extension, resolve); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.settings = next
+	if p.settings.target.CoreID != "" {
+		if err := p.applyMisterOptions(bounded, m, view.Identity.PackageID, true); err != nil {
+			return p.fail(err)
+		}
+	}
+	p.viewMu.Lock()
+	if p.settings.target.CoreID != "" {
+		p.optionLibrary.last, p.optionLibrary.lastPkg = p.settings.target, view.Identity.PackageID
+	}
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      len(data),
+		sha256:     sum,
+		baseSHA256: sum,
+	}
+	p.viewMu.Unlock()
+	return nil
+}
+
+// loadMisterNeoGeo sends an FESNEO1 container to an active Neo Geo
+// fes.mister-shell session, latching MVS/SDRAM state in reset.
+func (s *ProgramService) loadMisterNeoGeo(ctx context.Context, session ProgramSession, container []byte, binding protocol.DevelopmentMediaBinding) (result error) {
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	sum := binding.BaseMediaID
+	if sum == "" {
+		sum = sha256HexBytes(container)
+	}
+	// Long Neo Geo downloads can outlast the client's lease if the MAC is
+	// stopped for all of FileIO. Each GP exchange already uses the checked
+	// MiSTer batch aperture. Keep renewals running only in that live scope.
+	if !p.computer.port.liveMisterFileIO() {
+		if err := p.pauseNetwork(ctx); err != nil {
+			return err
+		}
+		defer p.finishNetwork(&result)
+	}
+	// Bound the total transfer independently of each GP ACK.
+	const mib = 1 << 20
+	maxSeconds := 150
+	if len(container) > maxDevAtapiCdRAMBytes {
+		maxSeconds = 5 * 60
+	}
+	seconds := min(maxSeconds, max(30, 15*((len(container)+mib-1)/mib)))
+	bounded, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+	defer cancel()
+	if err := m.LoadNeoGeo(bounded, container); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.viewMu.Lock()
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      len(container),
+		sha256:     sum,
+		baseSHA256: sum,
+	}
+	p.viewMu.Unlock()
+	return nil
+}
+
+// loadMisterArcade sends a FESMRA1 arcade launch stream to an active
+// fes.mister-shell session, holding reset across all downloads.
+func (s *ProgramService) loadMisterArcade(ctx context.Context, session ProgramSession, stream []byte, binding protocol.DevelopmentMediaBinding) (result error) {
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if !p.session(view, session) {
+		return ErrProgramSession
+	}
+	m := p.computer.MisterShell()
+	cps := buildCorePackageStatus(s, view)
+	if m == nil || !protocol.DevelopmentMediaCapable(cps) {
+		return computer.ErrArgument
+	}
+	sum := binding.BaseMediaID
+	if sum == "" {
+		sum = sha256HexBytes(stream)
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := m.LoadArcade(bounded, stream, nil); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return err
+		}
+		return p.fail(err)
+	}
+	p.viewMu.Lock()
+	p.mediaUnits[0] = programMediaUnitState{
+		mounted:    true,
+		bytes:      len(stream),
+		sha256:     sum,
+		baseSHA256: sum,
+	}
+	p.viewMu.Unlock()
+	return nil
+}
+
 // LoadMisterShellMedia sends a file over FileIO (0x55/0x56/0x53/0x54/0x53) to an
 // active fes.mister-shell session that declares fes.media.blob.
 func (s *ProgramService) LoadMisterShellMedia(ctx context.Context, session ProgramSession, data []byte) error {
-	cartridge, err := mistershell.ParseCartridge(data, s.Status().Identity.CoreID == protocol.MisterNeoGeoCore)
+	cartridge, err := mistershell.ParseCartridge(data)
 	if err != nil {
 		return err
 	}
@@ -1765,23 +2219,11 @@ func (s *ProgramService) loadMisterShellMedia(ctx context.Context, session Progr
 		}
 		resolve = next.resolveMisterOptions
 	}
-	// Long Neo Geo downloads can outlast the client's lease if the MAC is
-	// stopped for all of FileIO. Each GP exchange already uses the checked
-	// MiSTer batch aperture. Keep renewals running only in that live scope.
-	if view.Identity.CoreID != protocol.MisterNeoGeoCore || !p.computer.port.liveMisterFileIO() {
-		if err := p.pauseNetwork(ctx); err != nil {
-			return err
-		}
-		defer p.finishNetwork(&result)
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
 	}
-	// Bound the total transfer independently of each GP ACK.
-	const mib = 1 << 20
-	maxSeconds := 150
-	if view.Identity.CoreID == protocol.MisterNeoGeoCore && len(data) > maxDevAtapiCdRAMBytes {
-		maxSeconds = 5 * 60
-	}
-	seconds := min(maxSeconds, max(30, 15*((len(data)+mib-1)/mib)))
-	bounded, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+	defer p.finishNetwork(&result)
+	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := m.LoadCartridge(bounded, cartridge, binding.Extension, resolve); err != nil {
 		if errors.Is(err, computer.ErrArgument) {

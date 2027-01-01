@@ -189,3 +189,27 @@ func TestCartridgeSurround(t *testing.T) {
 		check("")
 	}
 }
+
+func TestSessionMediaSystemSurroundAnd32XIsolation(t *testing.T) {
+	for _, tc := range []struct {
+		core    string
+		sys     protocol.System
+		machine string
+		medium  string
+	}{
+		{protocol.MisterPsxCore, "", "psx", ""},
+		{protocol.MisterPsxCore, protocol.PsxPlatform, "psx", "psx-disc"},
+		{protocol.MisterMegaCDCore, "", "segacd", ""},
+		{protocol.MisterMegaCDCore, protocol.MegaCDPlatform, "segacd", "segacd-disc"},
+		{protocol.MisterMegaCDCore, protocol.Sega32XPlatform, "", ""},
+	} {
+		s := programmingSession("console")
+		s.GameID = ""
+		s.MediaSystem = tc.sys
+		s.CorePackage.CoreID = tc.core
+		a := &App{session: s, nativeSessionDisplay: true, gpuParked: true, sessionDisplay: protocol.SessionDisplayShown}
+		if got := a.surroundSnapshotLocked(); got.Machine != tc.machine || got.Drives[0].medium != tc.medium {
+			t.Fatalf("core=%s media_system=%q: got %+v", tc.core, tc.sys, got)
+		}
+	}
+}
