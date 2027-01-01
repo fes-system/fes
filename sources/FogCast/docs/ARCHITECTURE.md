@@ -2704,7 +2704,7 @@ a stale entry.
 
 The **system view** (`example.core`, `widgets.core_screen`) is what Home's
 SYSTEMS wall opens for every family, ColecoVision included (its cartridges
-are its games; the drive row names the cartridge). A core with no
+are its games). A core with no
 presentation gets the same view: the view adds it as a bare row
 (`systems.add_bare`), named by `room.core_name`. It draws in the theme's tokens and faces on
 stdlib retro's whole-pixel grid. The header names the family; its model row
@@ -2713,9 +2713,11 @@ family's models play from other families, ports after native cores. A model that
 not FES's own is tagged with the project it comes from. The machine card on
 the left has the mark, label, a badge naming that project (FES, MiSTer,
 JTCORES; `corecatalog.OriginName` reads it from the entry's `source`), the readiness word and at most five facts, with
-one primary button at the foot (Start, Set up the model when it has no games,
-Return to play and Stop while it runs). The right column has the drive row and
-the games for the selected model. Each model launches
+its buttons at the foot: Turn on for a computer, Set up or Games folders for a
+model with no games, Return to play and Stop while it runs. A game starts from
+its row, so the card has no button for it. The right column has the games for
+the selected model. While a machine with removable media runs, **In the drive
+now** stands over them, whichever row has the cursor. Each model launches
 its own library entries. The view reads every model's machine entry
 once (`library.query` with `core_entry_kind = "machine"`) and lists it first
 as the computer on its own. The model's titles come from `library.window`
@@ -2741,14 +2743,13 @@ cursor when a search is cleared) it reads the window that holds it with
 `around`, so its place in the list does not matter. Each edition of
 a title is its own row and Confirm on a row launches that exact entry, or
 returns to it when it is the running game; it does not start over another
-running game. Confirm on the drive row uses `hardware.open_media` for next
-start with the entry's package and media identity, and `session.open_tape`
-with the observed session for a running machine. A folder game has no entry to
-keep a chosen disk in: the drive names its file, and offers a change only while
-it runs. While a disk set runs,
+running game. Confirm on the drive row uses `session.open_tape` with the
+observed session. What a library entry has in its drives at the next start is
+chosen in the Y menu, through `hardware.open_media` with the entry's package
+and media identity. A folder game has no entry to keep a chosen disk in, so its
+menu offers none. While a disk set runs,
 Next disk changes to the set's next disk. A computer whose core
-the host can start with nothing in its drive has **Turn on** beside the game's
-own Start, with or without games in the list: the package starts alone, the
+the host can start with nothing in its drive has **Turn on**, with or without games in the list: the package starts alone, the
 host holds its firmware (`families.host_starts`), or a BIOS folder does. It calls
 `session.launch_core`, and the host makes the entry with
 `Service.KitHostMachine`, which takes BIOS-folder firmware by the core's system.
@@ -2765,7 +2766,7 @@ firmware file, which setup is where to choose. LB/RB step the model. Y opens the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
 source, upstream and credits), Firmware, Expansions for the ZX81 family
 (`example.hardware`), Your disks for a family with a disk shelf whose drive
-writes, and Add a disk or tape to the focused game. While the menu is open the
+writes, Choose a disk or tape for the next start, and Add a disk or tape to the focused game. While the menu is open the
 room calls `room.modal(true)`, so the launcher delivers Back and Y to it
 (`rooms.Instance.Modal`) and they close the menu in place; Y on a
 selection with nothing to confirm is offered to the room as `details` first. The

@@ -242,7 +242,7 @@ func TestAmigaFloppySlotsNameTheirDrives(t *testing.T) {
 		want []string
 	}{
 		{"example.system", []string{"Floppy DF0:  ·  " + df0[:8], "Floppy DF1:  ·  " + df1[:8]}},
-		{"example.core", []string{"Floppy DF0:"}},
+		{"example.core", []string{"Choose a disk for DF0:\n", "Choose a disk for DF1:\n"}},
 	} {
 		r := newRoom(t, examplePack(t, tc.pack), Options{
 			Services: svc, Width: 1280, Height: 720, InitialGameID: game.ID, InitialCoreID: "fes.amiga",
@@ -252,13 +252,17 @@ func TestAmigaFloppySlotsNameTheirDrives(t *testing.T) {
 		if err := r.Load(); err != nil {
 			t.Fatal(err)
 		}
-		frame := stepUntil(t, r, func(f Frame) bool { return frameHas(f, tc.want[0]) })
+		if tc.pack == "example.core" {
+			stepUntil(t, r, coreScreenSettled)
+			r.Input("details")
+		}
+		frame := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), tc.want[0]) })
 		for _, want := range tc.want {
-			if !frameHas(frame, want) {
+			if !strings.Contains(frameText(frame), want) {
 				t.Fatalf("%s lacks %q:\n%s", tc.pack, want, frameText(frame))
 			}
 		}
-		if text := frameText(frame); strings.Contains(text, "Floppy A:") || strings.Contains(text, "Floppy B:") {
+		if text := frameText(frame); strings.Contains(text, "Floppy A") || strings.Contains(text, "Floppy B") {
 			t.Fatalf("%s names a PC drive:\n%s", tc.pack, text)
 		}
 	}

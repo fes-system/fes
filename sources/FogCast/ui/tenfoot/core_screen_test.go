@@ -83,7 +83,7 @@ func TestHomeFamilyOpensCoreScreenAndStartsAGame(t *testing.T) {
 		return s.Room.Open && s.Room.ID == coreRoomID && !s.FirmwareCard.Open && roomHit(s, "game:2").ID != "" &&
 			strings.Contains(text(s), "Ready\n")
 	})
-	for _, want := range []string{"ZX Spectrum 48K\n", "Lunar Courier\n", "1 in your library\n", "Start\n"} {
+	for _, want := range []string{"ZX Spectrum 48K\n", "Lunar Courier\n", "1 in your library\n", "A Start this game\n"} {
 		if !strings.Contains(text(s), want) {
 			t.Fatalf("core screen is missing %q:\n%s", want, text(s))
 		}
