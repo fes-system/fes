@@ -344,6 +344,9 @@ func (a *App) runSetupActionLocked(id string) {
 		if open && setupSteps[i].id == "update" {
 			a.setup.updateNoted = false
 			a.setUpdateChannelLocked(nextUpdateChannel(a.updateChannel))
+			// The button already names the new lane. The status line would
+			// draw a box over the step's buttons.
+			a.status = ""
 			a.publishSetupStatusLocked(a.clockNowLocked())
 		}
 	case "setup_guided", "setup_manual":

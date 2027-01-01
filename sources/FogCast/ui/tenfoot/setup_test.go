@@ -223,6 +223,11 @@ func TestFirstRunUpdateStepSwitchesTheChannel(t *testing.T) {
 	if p := setupPrefs(t, dir); p.UpdateChannel != "nightly" {
 		t.Fatalf("channel saved as %q", p.UpdateChannel)
 	}
+	// The button names the lane; a status line would be drawn as a box
+	// over the step's buttons.
+	if status := app.Snapshot().Status; strings.Contains(status, "update channel") {
+		t.Fatalf("status %q covers the buttons", status)
+	}
 	app.HandleCommand(CmdSelect, time.Now())
 	waitFor(t, app, "Stable", func(s Snapshot) bool { return roomTextHas(s, "Lane: Stable") })
 }
