@@ -268,10 +268,15 @@ end
 -- What a library scan is doing for some systems: whether it still reads
 -- their games folders, the files it has read there and the games it found.
 -- While FES lists a games place for the first time, any system's folder may
--- still turn up there.
+-- still turn up there. Model 3 sets turn up in arcade folders too, which
+-- report as "arcade".
 function M.scan_of(scan, played)
   local looking, checked, found = false, 0, 0
-  for _, id in ipairs(played or {}) do
+  local read = played or {}
+  for _, id in ipairs(read) do
+    if id == "model3" then read = { "arcade", unpack(played) } break end
+  end
+  for _, id in ipairs(read) do
     local row = scan and scan.by_system and scan.by_system[id]
     if row then
       if scan.running and (row.state == "scanning" or row.state == "waiting") then looking = true end

@@ -121,3 +121,21 @@ func TestHomeShowsGamesWhileAScanRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Model 3 sets lie in arcade folders, whose scan reports the system "arcade".
+// A Model 3 screen that is open follows that scan and shows what it finds.
+func TestModel3ScreenFollowsTheScanOfAnArcadeFolder(t *testing.T) {
+	arcade := func(state string, checked, games int) hostclient.LibraryScanStatus {
+		scan := smsScan(state, checked, games)
+		scan.Roots[0].RootID, scan.Roots[0].System = "arcade", "arcade"
+		return scan
+	}
+	svc := &scanningServices{}
+	svc.setScan(1, arcade("scanning", 1234, 0))
+	opts := model3Options()
+	r := loadCoreScreen(t, svc, "", "fes.model3", opts)
+	t.Cleanup(r.Close)
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "Looking…") && frameHas(r.Frame(), "1,234") })
+	svc.setScan(2, arcade("done", 2000, 1), scannedGame("fighter", "model3"))
+	stepHomeRetryUntil(t, r, func() bool { return frameHas(r.Frame(), "fighter") })
+}

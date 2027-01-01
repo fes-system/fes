@@ -155,15 +155,19 @@ func (s *model3Windows) QueryWindow(_ context.Context, q GameWindowQuery) (GameW
 	return page, nil
 }
 
-// Model 3 is an arcade board with a system to itself, so its tile counts and
-// its screen lists every scanned game of that system.
-func TestModel3ListsTheGamesOfItsSystem(t *testing.T) {
+func model3Options() Options {
 	board := corecatalog.CoreV2{CoreID: "fes.model3", FamilyID: "fes.model3", Label: "Sega Model 3", System: "model3",
 		CoreClass: corecatalog.ClassArcade, MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".zip"}},
 		Presentation: &corecatalog.PresentationV2{FamilyLabel: "Sega Model 3"}}
-	opts := Options{Local: &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.model3", PackageID: strings.Repeat("a", 64),
+	return Options{Local: &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.model3", PackageID: strings.Repeat("a", 64),
 		ABI: "fes.computer", Launchable: true, Cartridge: true}}},
 		CorePresentations: func() []corecatalog.CoreV2 { return []corecatalog.CoreV2{board} }}
+}
+
+// Model 3 is an arcade board with a system to itself, so its tile counts and
+// its screen lists every scanned game of that system.
+func TestModel3ListsTheGamesOfItsSystem(t *testing.T) {
+	opts := model3Options()
 	t.Run("screen", func(t *testing.T) {
 		r := loadCoreScreen(t, &model3Windows{}, "", "fes.model3", opts)
 		f := stepUntil(t, r, func(f Frame) bool { return strings.Contains(frameText(f), "Virtua Fighter 3") })
