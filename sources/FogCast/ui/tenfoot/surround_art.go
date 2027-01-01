@@ -72,23 +72,16 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 		}
 		// The space below the left badge is clear on every machine.
 		// Without controls F12 may stop the session instead.
-		if !right && s.Active && snap.Session.HardwareRoom && !snap.Session.ControlsOpen {
+		if !right && s.Active && snap.Session.PlayMenu && !snap.Session.ControlsOpen {
 			if s.ProgrammingAvailable {
 				drawRoundRect(dev, image.Rect(cx-52, 380, cx+52, 446), 5, gfx.RGB(28, 30, 35))
 				caseLegend(dev, cx, 400, "CTRL+ALT", 14, gfx.RGB(229, 227, 213))
 				caseLegend(dev, cx, 419, "+ F12", 16, gfx.RGB(255, 215, 107))
 				caseLegend(dev, cx, 439, "PROGRAM", 15, gfx.RGB(229, 227, 213))
 			}
-			if s.Pad.Disks || s.Pad.Player == 1 {
-				drawMenuHint(dev, cx)
+			drawMenuHint(dev, cx, s.Pad)
+			if s.Pad.Player == 1 {
 				drawPadGuide(dev, cx, s.Pad)
-			} else if s.Pad.Menu != "" {
-				drawRoundRect(dev, image.Rect(cx-52, 667, cx+52, 713), 5, gfx.RGB(28, 30, 35))
-				caseLegend(dev, cx, 685, "F12  MENU", 15, gfx.RGB(229, 227, 213))
-				line := s.Pad.Menu + "  1s"
-				caseLegend(dev, cx, 705, line, legendSize(line, 17, 96), gfx.RGB(255, 215, 107))
-			} else {
-				drawMenuHint(dev, cx)
 			}
 		}
 		if right && drawBadges && s.Machine != "spectrum-plus3" {
@@ -120,12 +113,27 @@ func drawMachineSurround(dev gfx.Device, snap Snapshot) bool {
 	return true
 }
 
-func drawMenuHint(dev gfx.Device, cx int) {
-	ink, ivory := gfx.RGB(28, 30, 35), gfx.RGB(229, 227, 213)
-	drawRoundRect(dev, image.Rect(cx-52, 670, cx+52, 703), 5, ink)
-	drawRoundRect(dev, image.Rect(cx-49, 673, cx-6, 700), 3, ivory)
-	caseLegend(dev, cx-28, 695, "F12", 17, ink)
-	caseLegend(dev, cx+23, 694, "MENU", 15, ivory)
+// drawMenuHint names every control that opens the play menu here: F12, and the
+// pad's Guide button or, on a pad without one, a held Select.
+func drawMenuHint(dev gfx.Device, cx int, pad SurroundPad) {
+	ink, ivory, gold := gfx.RGB(28, 30, 35), gfx.RGB(229, 227, 213), gfx.RGB(255, 215, 107)
+	if pad.Menu == "" {
+		drawRoundRect(dev, image.Rect(cx-52, 670, cx+52, 703), 5, ink)
+		drawRoundRect(dev, image.Rect(cx-49, 673, cx-6, 700), 3, ivory)
+		caseLegend(dev, cx-28, 695, "F12", 17, ink)
+		caseLegend(dev, cx+23, 694, "MENU", 15, ivory)
+		return
+	}
+	drawRoundRect(dev, image.Rect(cx-52, 667, cx+52, 713), 5, ink)
+	if pad.Hold {
+		caseLegend(dev, cx, 685, "F12  MENU", 15, ivory)
+		line := pad.Menu + "  1s"
+		caseLegend(dev, cx, 705, line, legendSize(line, 17, 96), gold)
+		return
+	}
+	line := pad.Menu + "  F12"
+	caseLegend(dev, cx, 686, line, legendSize(line, 17, 96), gold)
+	caseLegend(dev, cx, 705, "MENU", 15, ivory)
 }
 
 func drawMountedMedium(dev gfx.Device, cx, y int, medium string) {

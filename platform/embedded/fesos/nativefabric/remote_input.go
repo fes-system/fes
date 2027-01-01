@@ -91,6 +91,14 @@ func remoteGamepadButtonBit(code uint16) (controllers.Button, bool) {
 		return controllers.ButtonStart, true
 	case 107:
 		return controllers.ButtonSelect, true
+	case protocol.InputCodeButtonL2:
+		return controllers.ButtonL2, true
+	case protocol.InputCodeButtonR2:
+		return controllers.ButtonR2, true
+	case protocol.InputCodeButtonL3:
+		return controllers.ButtonL3, true
+	case protocol.InputCodeButtonR3:
+		return controllers.ButtonR3, true
 	case protocol.InputCodeButtonC:
 		return controllers.ButtonR2, true
 	case protocol.InputCodeButtonX:
@@ -189,6 +197,10 @@ func (v *VirtualMultiSource) ApplyRemoteFrame(_ context.Context, f protocol.Inpu
 				rp.leftX = val
 			case 201:
 				rp.leftY = val
+			case 202:
+				rp.rightX = val
+			case 203:
+				rp.rightY = val
 			default:
 				return errRejectedRemoteFrame
 			}

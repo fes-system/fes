@@ -50,6 +50,8 @@ type GamepadPadState struct {
 	Buttons    controllers.Button
 	LeftX      int16
 	LeftY      int16
+	RightX     int16
+	RightY     int16
 	RawButtons uint32
 	RawAxes    [6]int16
 }
@@ -142,6 +144,7 @@ type BluetoothSnapshot struct {
 	DongleName       string
 	PairingActive    bool
 	PairingRemaining time.Duration
+	PairingPasskey   string
 	ConnectedCount   int
 	Devices          []BluetoothDevice
 	BondsPending     bool
@@ -163,6 +166,8 @@ type GamepadDevice struct {
 	Buttons      controllers.Button
 	LeftX        int16
 	LeftY        int16
+	RightX       int16
+	RightY       int16
 	RawButtons   uint32
 	RawAxes      [6]int16
 }
@@ -398,7 +403,8 @@ func NewHub(bus usb.BusHost, cfg Config) (*Hub, error) {
 		h.btCtrlState[slot] = state
 		h.btMasks[slot] = state.ToComputerMask()
 		h.btHome[slot] = state.Buttons&controllers.ButtonHome != 0
-		if !wasActive || state.Buttons != prevCtrl.Buttons || state.LeftX != prevCtrl.LeftX || state.LeftY != prevCtrl.LeftY {
+		if !wasActive || state.Buttons != prevCtrl.Buttons || state.LeftX != prevCtrl.LeftX || state.LeftY != prevCtrl.LeftY ||
+			state.RightX != prevCtrl.RightX || state.RightY != prevCtrl.RightY {
 			h.padGeneration++
 		}
 		h.recomputeGamepad()
@@ -455,6 +461,9 @@ func NewHub(bus usb.BusHost, cfg Config) (*Hub, error) {
 		}
 		h.btGeneration++
 		h.emit(DeviceEvent{Kind: evKind, Name: spec.Name})
+	}
+	h.bt.OnPasskeyNotification = func(_ l2cap.BDAddr, _ uint32) {
+		h.btGeneration++
 	}
 	return h, nil
 }
@@ -834,8 +843,10 @@ func (h *Hub) Service() error {
 	}
 	wasPairing := h.bt.PairingActive()
 	wasDirty := h.cfg.Bonds != nil && h.cfg.Bonds.Dirty()
+	_, prevPasskey, hadPasskey := h.bt.ActivePasskey()
 	err := h.bt.ServiceSession()
-	if h.bt.PairingActive() != wasPairing || (h.cfg.Bonds != nil && h.cfg.Bonds.Dirty() != wasDirty) {
+	_, curPasskey, hasPasskey := h.bt.ActivePasskey()
+	if h.bt.PairingActive() != wasPairing || (h.cfg.Bonds != nil && h.cfg.Bonds.Dirty() != wasDirty) || hasPasskey != hadPasskey || (hasPasskey && curPasskey != prevPasskey) {
 		h.btGeneration++
 	}
 	return err

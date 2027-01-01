@@ -51,22 +51,6 @@ func mediaSelectorKey(name string, usage uint8) bool {
 	return strings.EqualFold(strings.TrimSpace(name), "f12")
 }
 
-// openRunningMediaSelector opens the running machine's media selector. An
-// empty tape and a folder with no .p files still open: Eject and a typed path
-// stay available.
-func (a *App) openRunningMediaSelector(down bool, now time.Time) bool {
-	a.mu.Lock()
-	mediaOffer := a.playingHardwareRoomAvailableLocked() && a.sessionLiveMediaOfferedLocked()
-	a.mu.Unlock()
-	if !mediaOffer {
-		return false
-	}
-	if down {
-		a.Press(CmdHome, now)
-	}
-	return true
-}
-
 func (a *App) HandlePlayHIDScancode(name string, usage uint8, down bool, now time.Time) bool {
 	return a.handlePlayHIDScancode(-1, name, usage, down, now)
 }
@@ -119,18 +103,16 @@ func (a *App) handlePlayHIDScancode(source int, name string, usage uint8, down b
 		return true
 	}
 	if mediaSelectorKey(name, usage) {
-		// F12 is the running selector. The session consumes the key, including an empty tape and
-		// a folder that has no .p files, so it is never forwarded. With no
-		// media selector to open, F12 opens the running room as Home does,
-		// which the surround hint advertises (#1132). With no room either,
-		// F12 stops the session (#1561). Shift+F12 puts in the next disk.
+		// F12 is the play menu. The launcher consumes the key, so it is never
+		// forwarded. On a machine the menu can't be shown over, F12 stops the
+		// session (#1561). Shift+F12 puts in the next disk.
 		a.mu.Lock()
 		next := a.playShiftHeldLocked() && a.nextSessionDiskLocked(down)
 		a.mu.Unlock()
 		if next {
 			return true
 		}
-		if !a.openRunningMediaSelector(down, now) {
+		if !a.togglePlayMenu(down, now) {
 			a.handlePlayingMenuKey(down, now)
 		}
 		return true

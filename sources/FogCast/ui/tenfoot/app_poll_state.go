@@ -39,7 +39,6 @@ func (a *App) applySessionLocked(result hostclient.SessionResult) {
 		a.sessionTitleNext = time.Time{}
 		a.resolvedSessionTitle = ""
 		a.resolvedSessionGameID = ""
-		a.clearPlayingSetupLocked()
 		a.cancelPlayHIDLocked()
 		a.invalidateSessionDisplayLocked()
 		a.tapePickerSlots = nil
@@ -154,7 +153,6 @@ func (a *App) sessionSnapshotLocked() SessionSnapshot {
 		GameID:              a.session.GameID,
 		Title:               title,
 		System:              a.session.System,
-		CartridgeSwap:       a.cartridgeSwapOfferedLocked(),
 		Execution:           a.session.Execution,
 		Media:               a.session.Media,
 		InputState:          inputState,
@@ -173,12 +171,11 @@ func (a *App) sessionSnapshotLocked() SessionSnapshot {
 		LoadTape:            a.sessionLiveMediaOfferedLocked(),
 		ControlsNotice:      a.roomSessionNotice,
 		ControlsOpen:        a.roomDuringPlay,
-		MediaSelector:       a.needsSessionDisplayLocked() && (a.sessionLiveMediaOfferedLocked() || a.mediaControlsDirect),
-		KeypadSelect:        a.sessionKeypadLocked(),
-		SelectHold:          a.needsSessionDisplayLocked() && !a.sessionKeypadLocked(),
+		OverPlay:            a.needsSessionDisplayLocked(),
+		MenuGuide:           a.sessionKeypadLocked() || a.padHasGuideLocked(a.affinity.current.ID),
 		KeyboardHID:         a.forwardsKeyboardHIDLocked(),
 		KeyboardUnavailable: a.kitLocalKeyboardUnavailableLocked(),
-		HardwareRoom:        a.playingHardwareRoomAvailableLocked(),
+		PlayMenu:            a.playMenuAvailableLocked(),
 	}
 }
 
