@@ -279,17 +279,6 @@ func (a *App) doLaunch(ctx context.Context, game hostclient.Game, stamp ClientSt
 	if a.session.State == "active" && a.session.GameID == "" {
 		a.session.GameID = game.ID
 	}
-	activePackage := ""
-	if a.session.CorePackage != nil {
-		activePackage = a.session.CorePackage.PackageID
-	}
-	expectedPackage := game.PackageID
-	if packageID != "" {
-		expectedPackage = packageID
-	}
-	if a.session.State == "active" && a.session.GameID == game.ID && game.CoreID != "" && activePackage == expectedPackage {
-		a.rememberPlayingSetupLocked(game.CoreID)
-	}
 	a.kickSessionPollLocked()
 }
 

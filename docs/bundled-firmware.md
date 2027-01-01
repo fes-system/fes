@@ -326,13 +326,12 @@ That embed is gone: ZX81-family firmware is user-supplied in v1.
 
 ## The first-use card
 
-The system workbench asks tenfoot for a family's firmware card whenever it
-shows a family, including after **Next system**; the Sinclair setup room,
-which the Systems shelf opens for the ZX81 family, asks on opening. Tenfoot shows it
+The system view and the Sinclair setup room ask tenfoot for a family's
+firmware card when they open. Tenfoot shows it
 once per family: **A** (*Continue to …*) records the family in `tenfoot.json`
-under `firmware_info_seen`; **B** closes the card and leaves the workbench
+under `firmware_info_seen`; **B** closes the card and leaves the page
 without recording it, so it shows again next time. **Y Menu › Firmware** on
-the system view, and the workbench's **Firmware** button, reopen it at any
+the system view, and the Sinclair setup's **Firmware** button, reopen it at any
 time.
 
 The card is a retro window like the system view's Y menu: a bevelled panel

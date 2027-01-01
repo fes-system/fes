@@ -5,8 +5,6 @@ package packagestore
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -73,7 +71,7 @@ func (s *Store) ProbeDiscImage(ctx context.Context, source string) (protocol.Dis
 }
 
 // StageDiscImage streams a game disc onto kit storage, names it by the SHA-256
-// of what was written, and records its host source key in <sha>.img.source.
+// of what was written (without boot ROMs in front of the disc), and records its host source key in <sha>.img.source.
 func (s *Store) StageDiscImage(ctx context.Context, source string, size int64, body io.Reader) (protocol.DiskImageStatus, error) {
 	if !digest(source) || !protocol.AdmitDiscImageSize(size) || body == nil {
 		return protocol.DiskImageStatus{}, ErrState
@@ -127,7 +125,9 @@ func (s *Store) StageDiscImage(ctx context.Context, source string, size int64, b
 		if n != size {
 			return protocol.DiskImageStatus{}, ErrDigestMismatch
 		}
-		sha = sha256Hex(buf)
+		hash := protocol.NewDiscHash()
+		_, _ = hash.Write(buf)
+		sha = hash.Digest()
 		finalPath := path.Join(root, sha+".img")
 		if s.isOpenBasePathLocked(finalPath) {
 			return protocol.DiskImageStatus{}, ErrBusy
@@ -198,7 +198,7 @@ func (s *Store) stageDiscStreamToTempLocked(
 		}
 	}()
 	const discStageWriteBytes = 128 << 10
-	hash := sha256.New()
+	hash := protocol.NewDiscHash()
 	chunk := make([]byte, discStageWriteBytes)
 	var total, sinceSync int64
 	buffered := 0
@@ -274,7 +274,7 @@ func (s *Store) stageDiscStreamToTempLocked(
 	}
 	sf = nil
 	keep = true
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	return hash.Digest(), nil
 }
 
 // OpenStagedDiscImage opens a previously staged disc image by SHA-256 and exact
@@ -321,8 +321,8 @@ func (s *Store) removeTempDiscStream(target string) {
 	_ = s.flushVolumeLocked()
 }
 
-// StageTempDiscStream streams an un-staged disc upload (such as a Mega-CD
-// stream) to a temporary file under the staged images root (falling back to RAM
+// StageTempDiscStream streams a disc upload that names no staged copy
+// to a temporary file under the staged images root (falling back to RAM
 // only for small images on non-streaming test filesystems). Closing the
 // returned closer closes the handle and deletes the temporary file.
 func (s *Store) StageTempDiscStream(ctx context.Context, size int64, body io.Reader) (io.ReaderAt, io.Closer, error) {

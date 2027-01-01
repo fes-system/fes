@@ -145,9 +145,9 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		}
 		path = r.diskImagePath(b.BaseMediaID)
 		defer func() {
-			// The runtime checks the disc's digest at every launch. A copy it
-			// refuses because it changed on the card goes, so the next launch
-			// makes a new one.
+			// The copy was checked when it was made, so a launch does not read
+			// it all again. One that the runtime refuses because it changed on
+			// the card goes, so the next launch makes a new one.
 			if apiErr != nil && apiErr.Code == protocol.CodeBadRequest && !stagedImageMatches(path, b.BaseMediaID) {
 				r.removeDiskImage(b.BaseMediaID)
 			}

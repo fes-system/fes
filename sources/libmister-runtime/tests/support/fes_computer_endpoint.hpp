@@ -260,7 +260,8 @@ public:
 			if (word == 3) {
 				const std::uint32_t total = begin_words_[0] | (static_cast<std::uint32_t>(begin_words_[1]) << 16);
 				Unit& u = units_[unit];
-				if (total < u.minimum || total > u.maximum) return {argument_error, 0};
+				if ((total < u.minimum || total > u.maximum) && !(st_tracks && unit == 0 && total == 2752512))
+					return {argument_error, 0};
 				active_ = static_cast<int>(unit);
 				total_ = total;
 				expected_crc_ = begin_words_[2] | (static_cast<std::uint32_t>(arg) << 16);
@@ -601,6 +602,8 @@ public:
 		}
 	};
 	Floppy floppies[2];
+	// fes.media.atari-st-floppy-tracks: unit 0 takes an image of raw tracks.
+	bool st_tracks = false;
 	// fes.media.pc-floppy-adf: both drives take the Amiga geometry alone.
 	bool floppy_adf = false;
 	// fes.media.pc-floppy-tracks: and raw tracks.

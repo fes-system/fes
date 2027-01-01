@@ -194,8 +194,8 @@ kit.
 On an Amiga with a mouse interface, player 1 can click through an intro
 without reaching for a mouse. The left and right shoulders (LB and RB on
 Xbox) hold the left and right mouse buttons until released. A and B still
-fire. The surround shows the remapped buttons as LMB and RMB. Hold Select
-(View on Xbox) to choose a disk.
+fire. The surround shows the remapped buttons as LMB and RMB. Press Guide
+(hold Select on a pad without one) and choose Change disk for another disk.
 
 ## Controller guide during play
 

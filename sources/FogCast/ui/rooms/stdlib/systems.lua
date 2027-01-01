@@ -15,7 +15,7 @@
 --
 -- Held-back cores are left out unless the launcher shows all
 -- cores (room.core_shown).
-local M = {rows={}, by_id={}, ids={}, families={}, family_by_core={}}
+local M = {rows={}, by_id={}, families={}, family_by_core={}}
 -- bare: installed computers (kit.cores rows with the fes.computer ABI) that
 -- have no catalog presentation, core id -> name. They get a row and a family
 -- of their own after the presented ones, so they keep a computer tile and
@@ -50,7 +50,6 @@ local function add(row)
   if type(row.mark) ~= "string" or row.mark == "" then row.mark = default_mark(row.id) end
   M.rows[#M.rows+1] = row
   M.by_id[row.id] = row
-  M.ids[#M.ids+1] = row.id
   local group_id = not board and row.family_id or row.id
   local family = by_family[group_id]
   if not family then
@@ -79,7 +78,7 @@ function M.refresh()
   if version == seen_version and not bare_changed then return false end
   seen_version, bare_changed = version, false
   M.generation = M.generation + 1
-  clear(M.rows); clear(M.by_id); clear(M.ids); clear(M.families); clear(M.family_by_core); clear(by_family)
+  clear(M.rows); clear(M.by_id); clear(M.families); clear(M.family_by_core); clear(by_family)
   for _, row in ipairs(room.core_presentations()) do
     if room.core_shown(row.id) then add(row) end
   end
@@ -125,6 +124,17 @@ end
 function M.floppy_name(row, unit)
   if row.adf then return unit == 2 and "Floppy DF1:" or "Floppy DF0:" end
   return unit == 2 and "Floppy B:" or "Floppy A:"
+end
+
+-- title_line is a game's title with its region, unless the title names that
+-- region in brackets itself, as file names such as "Game (Europe)" do.
+function M.title_line(g)
+  local title, region = g.title or g.id, g.region or ""
+  if region == "" then return title end
+  for tag in title:gmatch("%b()") do
+    if tag:lower():find(region:lower(), 1, true) then return title end
+  end
+  return title .. " (" .. region .. ")"
 end
 
 M.refresh()

@@ -192,7 +192,7 @@ func (a *App) observeStartupDisplayFenced(ctx context.Context, observer startupD
 			// Room admission checks the busy flag. This lock prevents the IPC
 			// callback or input from observing the temporary local clear.
 			a.sessionDisplayBusy = false
-			a.openPlayingHardwareRoomLocked()
+			a.openPlayMenuLocked()
 			if !a.roomDuringPlay {
 				a.sessionDisplayBusy = true
 				return errors.New("startup controls could not open synchronously")

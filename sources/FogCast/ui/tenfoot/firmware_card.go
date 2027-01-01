@@ -191,9 +191,9 @@ func bundledForModel(list []protocol.BundledFirmware, model firmwareCardModel) (
 	return protocol.BundledFirmware{}, false
 }
 
-// firmwareSetupAction names the workbench button that sets up a model, as
-// stdlib/widgets/system_workbench.lua labels it: a ZX81-family model's own
-// "Set up <mark>", otherwise "Set up system".
+// firmwareSetupAction names the button that sets up a model: "Set up <mark>"
+// in the Sinclair workshop (example.hardware) for a ZX81-family model,
+// otherwise "Set up system" in the Y menu of the core's page.
 func (a *App) firmwareSetupAction(coreID string) string {
 	if e, ok, err := a.coreInfo.Get(coreID); err == nil && ok && e.Core.FamilyID == "zx81" && e.Core.Presentation != nil && e.Core.Presentation.Mark != "" {
 		return "Set up " + e.Core.Presentation.Mark

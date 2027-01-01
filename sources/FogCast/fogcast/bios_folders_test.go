@@ -2,6 +2,8 @@ package fogcast
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -169,5 +171,45 @@ func TestChosenBIOSFoldersOutliveAnOlderPlacesFile(t *testing.T) {
 	}
 	if got, _ := readGamesPlaces(s, dir, ""); len(got.chosenBIOS()) != 0 {
 		t.Fatalf("still chosen after forgetting: %v", got.chosenBIOS())
+	}
+}
+
+// A places.json or bios.json FES can't make sense of would stop it starting,
+// with no way out for a player: it is kept aside and FES starts without it.
+func TestADamagedPlacesFileIsSetAside(t *testing.T) {
+	for _, name := range []string{gamesPlacesFile, gamesPlacesBIOS} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			// What an outside tool wrote on a test DE25: a list where FES
+			// keeps named entries.
+			damaged := []byte(`["/media/fat/games"]` + "\n")
+			if err := os.WriteFile(filepath.Join(dir, name), damaged, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			p, err := readGamesPlaces(&Service{}, dir, "")
+			if err != nil {
+				t.Fatalf("readGamesPlaces: %v", err)
+			}
+			if len(p.state.Places) != 0 || len(p.chosenBIOS()) != 0 || p.state.Automatic == nil {
+				t.Fatalf("state = %+v, BIOS = %+v", p.state, p.bios)
+			}
+			if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("%s still there: %v", name, err)
+			}
+			aside, _ := filepath.Glob(filepath.Join(dir, name+".unreadable-*"))
+			if len(aside) != 1 {
+				t.Fatalf("kept aside: %v", aside)
+			}
+			if kept, _ := os.ReadFile(aside[0]); string(kept) != string(damaged) {
+				t.Fatalf("kept %q", kept)
+			}
+			// It saves again as usual.
+			if err := p.chooseBIOS("/media/fat/BIOS"); err != nil {
+				t.Fatal(err)
+			}
+			if again, err := readGamesPlaces(&Service{}, dir, ""); err != nil || !slices.Equal(again.chosenBIOS(), []string{"/media/fat/BIOS"}) {
+				t.Fatalf("after a new save: %v %v", again, err)
+			}
+		})
 	}
 }

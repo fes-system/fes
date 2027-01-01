@@ -78,8 +78,8 @@ int main()
         AtariStGeometry inferred;
         assert(InferAtariStGeometry(size,&inferred));
         assert(inferred.tracks==tracks&&inferred.heads==heads&&inferred.sectors==sectors);
-        assert(AtariStSizeAdmitted(size,true));
-        assert(AtariStSizeAdmitted(size,false)==(size==737280));
+        assert(AtariStSizeAdmitted(size,true,false));
+        assert(AtariStSizeAdmitted(size,false,false)==(size==737280));
         auto variable=record;variable.bytes.resize(size);
         std::vector<unsigned char> wire;assert(EncodeMediaData(variable,&wire).ok());
         assert(wire[108]==(size==737280?0:1));

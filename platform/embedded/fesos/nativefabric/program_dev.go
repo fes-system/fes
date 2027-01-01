@@ -1025,7 +1025,10 @@ func (t controllableProgramTarget) loadStreamedOpticalDisc(ctx context.Context, 
 	var ra io.ReaderAt
 	var closer io.Closer
 	var err error
+	digest := binding.BaseMediaID
 	if binding.Staged {
+		// The store checked this copy when it was made.
+		digest = ""
 		ra, closer, err = store.OpenStagedDiscImage(ctx, binding.BaseMediaID, size)
 	} else {
 		ra, closer, err = store.StageTempDiscStream(ctx, size, r)
@@ -1050,7 +1053,7 @@ func (t controllableProgramTarget) loadStreamedOpticalDisc(ctx context.Context, 
 		p.viewMu.Unlock()
 		boot = mistershell.MegaCdBoot(desc)
 	}
-	bios, disc, err := mistershell.OpenRawCD(ctx, magic, biosBytes, ra, closer, size, binding.BaseMediaID, boot)
+	bios, disc, err := mistershell.OpenRawCD(ctx, magic, biosBytes, ra, closer, size, digest, boot)
 	if err != nil {
 		if binding.Staged && errors.Is(err, computer.ErrArgument) {
 			if st, unl, sErr := t.lockLibraryStore(); sErr == nil {
@@ -1107,7 +1110,10 @@ func (t controllableProgramTarget) loadStreamedPceCdDisc(ctx context.Context, si
 	var ra io.ReaderAt
 	var closer io.Closer
 	var err error
+	digest := binding.BaseMediaID
 	if binding.Staged {
+		// The store checked this copy when it was made.
+		digest = ""
 		ra, closer, err = store.OpenStagedDiscImage(ctx, binding.BaseMediaID, size)
 	} else {
 		ra, closer, err = store.StageTempDiscStream(ctx, size, r)
@@ -1122,9 +1128,9 @@ func (t controllableProgramTarget) loadStreamedPceCdDisc(ctx context.Context, si
 	var bios []byte
 	var disc *mistershell.PceCd
 	if strings.EqualFold(binding.Extension, "iso") {
-		bios, disc, err = mistershell.OpenPceCdIso(ctx, ra, closer, size, binding.BaseMediaID)
+		bios, disc, err = mistershell.OpenPceCdIso(ctx, ra, closer, size, digest)
 	} else {
-		bios, disc, err = mistershell.OpenPceCdRaw(ctx, ra, closer, size, binding.BaseMediaID)
+		bios, disc, err = mistershell.OpenPceCdRaw(ctx, ra, closer, size, digest)
 	}
 	if err != nil {
 		if binding.Staged && errors.Is(err, computer.ErrArgument) {

@@ -257,10 +257,22 @@ func AdmitAtariStFloppySize(size int64) bool {
 	return ok
 }
 
+// AtariStTracksCapable reports a running ST whose drive takes raw tracks.
+func AtariStTracksCapable(p *CorePackageStatus) bool {
+	return AtariStFloppyGeometryCapable(p) && activeInterface(p, RuntimeContract{ID: corepackage.AtariStTracksInterfaceID, Major: 1})
+}
+
+// AtariStDriveTakes reports whether a running ST's drive takes a stored disk of
+// size bytes: a sector image within its limits, or one of raw tracks.
+func AtariStDriveTakes(p *CorePackageStatus, unit MediaUnitStatus, size int64) bool {
+	return size >= int64(unit.MinBytes) && size <= int64(unit.MaxBytes) && AdmitAtariStFloppySize(size) ||
+		size == TrackImageBytes && AtariStTracksCapable(p)
+}
+
 // AdmitLibraryFloppySize is the union for transport boundaries without a live
 // interface. The active unit must still validate its own geometry.
 func AdmitLibraryFloppySize(size int64) bool {
-	return size == C64DiskBytes || size == PcxtFloppyBytes || AdmitAtariStFloppySize(size)
+	return size == C64DiskBytes || size == PcxtFloppyBytes || size == TrackImageBytes || AdmitAtariStFloppySize(size)
 }
 
 // ComputerABI reports a fes.computer contract FogCast speaks: 1.0, or 1.1,
@@ -662,6 +674,16 @@ func DeclaresDiskMedia(descriptor corepackage.Descriptor) bool {
 	return false
 }
 
+// DeclaresC64Disk reports whether the descriptor has the C64 disk unit.
+func DeclaresC64Disk(descriptor corepackage.Descriptor) bool {
+	for _, capability := range declaredComputerMedia(descriptor) {
+		if capability.Interface == C64DiskInterface() {
+			return true
+		}
+	}
+	return false
+}
+
 // DeclaresSpectrumTape reports whether the descriptor has the Spectrum cassette unit.
 func DeclaresSpectrumTape(descriptor corepackage.Descriptor) bool {
 	for _, capability := range declaredComputerMedia(descriptor) {
@@ -894,8 +916,10 @@ func (b MediaUnitBinding) AcceptsSize(s Status, size int64) bool {
 	if size == TrackImageBytes && LiveFloppyDisks(s.CorePackage, unit) == AmigaDisks {
 		return true
 	}
-	return size >= int64(unit.MinBytes) && size <= int64(unit.MaxBytes) &&
-		(unit.Interface != AtariStFloppyInterface() || AdmitAtariStFloppySize(size))
+	if unit.Interface == AtariStFloppyInterface() {
+		return AtariStDriveTakes(s.CorePackage, unit, size)
+	}
+	return size >= int64(unit.MinBytes) && size <= int64(unit.MaxBytes)
 }
 
 func (b MediaUnitBinding) SetHeaders(h http.Header) {

@@ -20,8 +20,12 @@ inline bool InferAtariStGeometry(std::uint32_t size, AtariStGeometry* output = n
     if (output) *output = found;
     return true;
 }
-inline bool AtariStSizeAdmitted(std::uint32_t size, bool geometry)
+// An image of raw tracks, which fes.media.atari-st-floppy-tracks adds. The
+// drive never writes it, so there is nothing of it to save.
+constexpr std::uint32_t kAtariStTrackImageBytes = 2752512;
+inline bool AtariStSizeAdmitted(std::uint32_t size, bool geometry, bool tracks)
 {
-    return size == generated::FesComputerAtariStFloppyBytes || (geometry && InferAtariStGeometry(size));
+    return size == generated::FesComputerAtariStFloppyBytes || (geometry && InferAtariStGeometry(size)) ||
+        (tracks && size == kAtariStTrackImageBytes);
 }
 } }

@@ -2700,3 +2700,50 @@ func TestHubOnBusEventForwardsInitialAndHotplug(t *testing.T) {
 		t.Fatalf("expected attach/detach/attach, got %+v", seen)
 	}
 }
+
+func TestHubBluetoothPasskeySnapshotAndGeneration(t *testing.T) {
+	now := time.Unix(700, 0)
+	bus := newFakeBus()
+	bus.attach(makeBTDongleDev(2))
+
+	hub, err := NewHub(bus, Config{
+		Now: func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.StartPairing(30 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	genBefore := hub.BluetoothGeneration()
+
+	addr, _ := l2cap.ParseBDAddr("AA:BB:CC:DD:EE:44")
+	passkeyEv := append([]byte{hci.EventUserPasskeyNotification, 10}, addr[:]...)
+	passkeyEv = binary.LittleEndian.AppendUint32(passkeyEv, 42719)
+	bus.btEvPipe.inQueue = append(bus.btEvPipe.inQueue, passkeyEv)
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if hub.BluetoothGeneration() <= genBefore {
+		t.Fatal("expected BluetoothGeneration to advance on passkey notification")
+	}
+	if got := hub.BluetoothSnapshot().PairingPasskey; got != "042719" {
+		t.Fatalf("PairingPasskey = %q, want %q", got, "042719")
+	}
+
+	genWithPasskey := hub.BluetoothGeneration()
+	sspDone := append([]byte{hci.EventSimplePairingComplete, 7, 0}, addr[:]...)
+	bus.btEvPipe.inQueue = append(bus.btEvPipe.inQueue, sspDone)
+	if err := hub.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if hub.BluetoothGeneration() <= genWithPasskey {
+		t.Fatal("expected BluetoothGeneration to advance when passkey clears")
+	}
+	if got := hub.BluetoothSnapshot().PairingPasskey; got != "" {
+		t.Fatalf("PairingPasskey after SSP complete = %q, want empty", got)
+	}
+}

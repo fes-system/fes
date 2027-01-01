@@ -561,6 +561,9 @@ func folderMediumTakes(descriptor corepackage.Descriptor, medium protocol.CoreMe
 	if medium.Role == protocol.FloppyRole {
 		return protocol.AdmitPcFloppyFile(*medium.Unit, "disk."+strings.TrimPrefix(extension, "."), size, protocol.DeclaredFloppyDisks(descriptor))
 	}
+	if medium.Interface == protocol.AtariStFloppyInterface() {
+		return corepackage.AdmitsAtariStDisk(descriptor, stored)
+	}
 	return stored >= medium.MinBytes && stored <= medium.MaxBytes
 }
 
@@ -584,7 +587,7 @@ func folderDiskSizeError(descriptor corepackage.Descriptor, game catalog.Game) e
 }
 
 // zipDiskName is the name of one disk of a zipped set. The library keeps the
-// sectors of an Atari ST's IPF file, a .st image.
+// sectors or the raw tracks of an Atari ST's IPF file, either as a .st image.
 func zipDiskName(disk catalog.Game, role string) string {
 	name := path.Base(strings.ReplaceAll(disk.Fingerprint.ZIPMember, `\`, "/"))
 	if ext := path.Ext(name); role == protocol.DiskRole && strings.EqualFold(ext, ".ipf") {
@@ -605,7 +608,7 @@ func (s *Service) importPrepared(ctx context.Context, prepared *romsource.Prepar
 		if err := errors.Join(err, reader.Close()); err != nil {
 			return catalog.CoreMedia{}, err
 		}
-		image, err := amigatracks.AtariSTFromIPF(file)
+		image, err := amigatracks.AtariSTFromIPF(file, corepackage.DeclaresAtariStTracks(descriptor))
 		if err != nil {
 			return catalog.CoreMedia{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: err.Error(), ForUser: true}
 		}

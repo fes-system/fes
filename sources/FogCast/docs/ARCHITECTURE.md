@@ -145,7 +145,7 @@ installed local-core inventory from the injected backend's
 `GET /api/v1/kit/local-cores` route instead of connecting Linux's local Unix
 input socket. Calling `App.SetNativeSessionDisplay(true, pictureFn)` enables
 kit session-display transitions (`POST /api/v1/session/display` for TV Surround
-and focused in-core Hardware Room / Settings overlays) without a Linux
+and the focused play menu and its screens) without a Linux
 `*gfx.MenuDisplay`: on DE25 FesOS, `ProgramBackend` delegates
 `POST /api/v1/session/display` to `ProgramService.SetSessionDisplay`, which
 either drives the FPGA `SessionDisplay` + `OpenSessionScanout` plane directly
@@ -170,14 +170,21 @@ family artwork applies when there is no model-specific case. Changing
 a preference for the next launch leaves the current case alone. Artwork
 does not enable input, media controls or Programming mode.
 
-On DE25 Linux and FesOS, hold the button mapped to Select alone for one
-second to open the running controls or live disk picker. The Amiga surround
+The play menu (`play_menu.go`) is the one short list over a running machine,
+the same on every core. Guide (PS, Home) and F12 open it and close it again
+from any of its screens; a pad without a Guide button holds the button mapped
+to Select alone for one second. Its rows are Back to game, Change disk, tape,
+CD or cartridge, Put in the next disk of the set, Keyboard, Core settings and
+Stop game, and a row is listed only when it works on the running machine. The
+cursor starts on the media row when there is one. Back leaves a row's own
+screen for the menu and the menu for the game; a completed media change also
+returns to the game. The Amiga surround
 shows the first player's mapped fire buttons. On an Amiga session with a
 mouse interface, player one's mapped left and right shoulders hold the left
 and right mouse buttons. Tenfoot combines those holds with physical mouse
 buttons so releasing either device preserves the other's held buttons.
-In the focused guest keyboard,
-Tab returns to media or setup and Esc resumes play. X is a guest key during
+In the focused guest keyboard, Tab goes to the media picker when the machine
+has one and Esc goes back to the picker or menu. X is a guest key during
 play. Ctrl+Alt+F12 toggles the dock while playing when a programming picture
 is available. Plain F12 opens the menu. Linux evdev, SDL and FesOS route the
 chord, with the normal F12 action when the compositor lacks the dock.
@@ -275,7 +282,15 @@ window, one minute on Linux kits and 30 seconds on DE25-Nano (SSP on DE25-Nano; 
 themselves when their button is pressed). The window stays open after a device
 has paired, so a keyboard and a mouse can pair in one go. Settings names each
 device on its status line as it pairs (`fes-bluetooth` reports it as
-`paired_address`), or says at the end that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
+`paired_address`), or says at the end that none paired. On both DE25-Nano
+(`usbhub` -> `nativefabric`) and Linux kits (`fes-bluetooth`, registered with
+BlueZ as `DisplayOnly` and handling `DisplayPasskey` / `DisplayPinCode` into
+`pairing_passkey` on `/run/fes-bluetooth.sock`), active pairing passkeys
+populate `BluetoothStatus.PairingPasskey`, so Settings › Bluetooth displays
+`Type <passkey> + Enter` in the section summary and `Pair a device` row and
+`Type <passkey> and press Enter on the keyboard` on the status line (taking
+precedence over an earlier paired-device message while the window stays open,
+and restoring the pairing prompt if cleared before a device pairs). While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
 without restarting discovery or clearing forgotten devices, and stays open for the
@@ -581,10 +596,11 @@ directly in pure Go (`zlib`, `lzma`, `huff`, `flac`, `cdlz`, `cdzl`, `cdfl`,
 plus `SELF` and uncompressed hunks) from `CHT2`/`CHTR` track metadata with no
 external `chdman`/`prlimit` subprocess and no temporary extracted BIN file.
 CUE sheets use the CUE track parser. Both paths combine the track table with
-the configured Japanese System Card, and hash the streamed disc envelope. The host sends this
-stream with the game ID and media digest after the package is active.
-The DE10 target checks the active profile and uses mounted FESDATA3 storage
-for images above the ordinary stream limit. The runtime verifies the digest
+the configured Japanese System Card into one stream. The host copies it to the
+kit once, before the core loads, as it does a
+[PlayStation disc](core-package-library.md#playstation-discs), and the launch
+names that copy by the game ID and media digest. The DE10 target checks the
+active profile. The runtime verifies the digest
 and retains the staged file while its drive worker serves data and audio.
 
 On DE25, CUE and CHD use the same `FESPCD2` stream with the private media
@@ -610,9 +626,9 @@ disc as a writable save. The DE25 drive is read-only.
 
 See the [library and System Card setup](core-package-library.md#pc-engine-cd).
 
-The `segacd` library shares disc preparation and streaming. It resolves
-the installed `mister.megacd` package and combines its disc with the
-configured `firmware.mega_cd_bios` before sending it to the target.
+The `segacd` library shares disc preparation and the copy on the kit. It
+resolves the installed `mister.megacd` package and combines its disc with the
+configured `firmware.mega_cd_bios`.
 A launch can see one `mister-megacd-v1` package for DE10 and one
 `de25-mister-shell-v1` package for DE25 Linux or FesOS (shell ABI 1.6 or
 newer). The launch snapshot keeps the installed IDs. With both packages
@@ -630,7 +646,8 @@ expansion for the slot's matching disc extensions. The folder supplies
 resolve in that order. FogCast places them in a two-entry `FESBOOT1`
 prefix ahead of the disc. The complete transfer stays within the CD
 stream limit. The digest of the original `FESMCD1` stream still selects
-the 8 KiB save. Leaving the setting unset sends only the disc, as do
+the 8 KiB save, and names the kit's copy (`protocol.DiscHash`). The source key
+covers the prefix, so a changed ROM makes a new copy. Leaving the setting unset sends only the disc, as do
 DE10 and packages without the slot.
 
 The `32x` library can use a DE25 `mister.megacd` package that also
@@ -649,7 +666,7 @@ MiSTer shell (`de25-mister-shell-v1`) on both DE25 Linux and DE25 FesOS
 (`platform/de25runtime/mistershell.Driver.LoadPsxDisc`,
 `mister.psx.memcard`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
-Unlike the other CD systems, a PSX disc is unpacked only once. The host asks the
+A PSX, Mega CD or PC Engine CD disc is unpacked only once. The host asks the
 kit for it by a source key made from the disc's files and BIOS, and streams it
 to the kit's `disk-images` store only when the kit has none; that store keeps
 the four most recently used images. The launch then activates the stored image
@@ -1011,7 +1028,11 @@ keeps the others as its set (`catalog.ZIPDisks`, `romsource.Preparer.Disks`). An
 IPF disk of an Amiga needs a package with `fes.media.pc-floppy-tracks`; an older one
 refuses it with a message that says so. An IPF disk of an Atari ST becomes the
 `.st` image of its sectors (`amigatracks/atarist.go`) when every track has the
-plain format; a copy-protected one is refused with a message. A
+plain format. A copy-protected one, or one with a track shorter than a drive
+writes, becomes an image of raw tracks for a package with
+`fes.media.atari-st-floppy-tracks`. Another package refuses the protected one
+with a message. Games can write to a `.st` but not to raw tracks, so a disk that
+a `.st` holds stays one. A
 zip with several files of any other type is not used. A zip with no file its
 system reads (a manual, a game for a hard disk) keeps its catalog row, so that
 the next scan need not open it, but is not listed; a system page whose folders
@@ -2120,7 +2141,7 @@ remain unchanged; the host never replays an issued media mutation.
 The host session projection keeps those active
 interfaces and media units, so the tape picker and `change-tape` form a
 binding for either generation. On a menu-display kit, both that tape unit
-and a legacy blob session open the media selector only
+and a legacy blob session offer the media selector only
 when the running package reports `fes.video.session-display` 1.0 with
 `fes.memory.hps-ddr` 1.0, or a `fes.computer` session reports that display
 interface with both `fes.fabric.de25-scanout` 1.3 and
@@ -2129,9 +2150,9 @@ cannot open the selector, the hardware projection offers another installed
 package of the same core on the same target that declares the rear ZX81 socket, the session
 display, HPS DDR and a ZX81 tape unit, and takes the same `machine-rom`
 firmware (id, role and size); no core id is named.
-Home posts `visible: true`, the runtime makes menu
+Opening the play menu posts `visible: true`, the runtime makes menu
 presentation available, and `BindSession` authorizes the launcher frames.
-On a kit, Home, or Select/View held for a second, opens **Change media** directly over the running
+The menu's **Change disk** or **Change tape** row opens **Change media** over the running
 machine, with transparent pixels outside the opaque picker. The launch room
 is not drawn behind it. The picker offers insert and eject for the observed
 unit-0 format: ZX81 `.p`, Spectrum `.tap`, Apple II `.dsk`/`.do`, C64 `.d64`
@@ -2157,7 +2178,8 @@ after a lost response. Starter import uses the ordinary bounded HTTP client:
 it copies at most 16 KiB of embedded host bytes into the host media store,
 without fetching the attribution URL or contacting the FPGA. Only the later
 insert needs the physical-operation budget.
-Successful insert/eject and Back at the picker roots return directly to play.
+Successful insert/eject returns directly to play; Back at the picker roots
+returns to the play menu.
 A failed display return retains the binding and Back retries that return.
 Back posts `visible: false`, which quiesces the plane and restores the
 machine's HDMI pixels. Library play is
@@ -2173,9 +2195,8 @@ catalog transaction as the title. Format-4 titles still need their separately
 selected BIOS; cartridge ROMs are not live media units.
 
 On a `fes.application` machine whose cartridge is linked into its bitstream,
-Guide opens **Change media** directly on the kit display plane as a cartridge
-picker. Back at the picker roots returns to play in one step. Home and F12 open
-the running machine's room, as for every other core. The cartridge is the
+the play menu's **Change cartridge** row opens **Change media** as a cartridge
+picker. The cartridge is the
 single format-3 `rom_link` whose role is `cartridge`, or the second format-4
 `rom_links` source whose role is `cartridge` after the linked BIOS. A swap
 replaces only that cartridge source. On a machine with keypad ports Select
@@ -2683,19 +2704,12 @@ reply is ambiguous, Tenfoot reads the saved entry: the requested package
 confirms the selection, the old package keeps retry available, and a different
 package reports a conflict without overwriting it.
 
-ZX81-family setup uses `example.hardware`; Commodore 64 and other families use
-`example.system` with the selected core and game IDs. The shared
-`widgets.system_workbench` implementation covers every registered playable
-system and model, including the Spectrum models, PC/XT, PC 386, Apple II,
-Atari ST, consoles, ROM-less games and utilities.
-Resume refreshes retain the selected game ID when title order changes and keep
-the prior row position, clamped to the new list, if that game disappears. A
-failed refresh clears both the shelf rows and list widget so Set up cannot open
-a stale entry.
+ZX81-family expansions and cassettes are set up in `example.hardware`, opened
+from the system view.
 
 The **system view** (`example.core`, `widgets.core_screen`) is what Home's
 SYSTEMS wall opens for every family, ColecoVision included (its cartridges
-are its games; the drive row names the cartridge). A core with no
+are its games). A core with no
 presentation gets the same view: the view adds it as a bare row
 (`systems.add_bare`), named by `room.core_name`. It draws in the theme's tokens and faces on
 stdlib retro's whole-pixel grid. The header names the family; its model row
@@ -2704,9 +2718,11 @@ family's models play from other families, ports after native cores. A model that
 not FES's own is tagged with the project it comes from. The machine card on
 the left has the mark, label, a badge naming that project (FES, MiSTer,
 JTCORES; `corecatalog.OriginName` reads it from the entry's `source`), the readiness word and at most five facts, with
-one primary button at the foot (Start, Set up the model when it has no games,
-Return to play and Stop while it runs). The right column has the drive row and
-the games for the selected model. Each model launches
+its buttons at the foot: Turn on for a computer, Set up or Games folders for a
+model with no games, Return to play and Stop while it runs. A game starts from
+its row, so the card has no button for it. The right column has the games for
+the selected model. While a machine with removable media runs, **In the drive
+now** stands over them, whichever row has the cursor. Each model launches
 its own library entries. The view reads every model's machine entry
 once (`library.query` with `core_entry_kind = "machine"`) and lists it first
 as the computer on its own. The model's titles come from `library.window`
@@ -2732,14 +2748,13 @@ cursor when a search is cleared) it reads the window that holds it with
 `around`, so its place in the list does not matter. Each edition of
 a title is its own row and Confirm on a row launches that exact entry, or
 returns to it when it is the running game; it does not start over another
-running game. Confirm on the drive row uses `hardware.open_media` for next
-start with the entry's package and media identity, and `session.open_tape`
-with the observed session for a running machine. A folder game has no entry to
-keep a chosen disk in: the drive names its file, and offers a change only while
-it runs. While a disk set runs,
+running game. Confirm on the drive row uses `session.open_tape` with the
+observed session. What a library entry has in its drives at the next start is
+chosen in the Y menu, through `hardware.open_media` with the entry's package
+and media identity. A folder game has no entry to keep a chosen disk in, so its
+menu offers none. While a disk set runs,
 Next disk changes to the set's next disk. A computer whose core
-the host can start with nothing in its drive has **Turn on** beside the game's
-own Start, with or without games in the list: the package starts alone, the
+the host can start with nothing in its drive has **Turn on**, with or without games in the list: the package starts alone, the
 host holds its firmware (`families.host_starts`), or a BIOS folder does. It calls
 `session.launch_core`, and the host makes the entry with
 `Service.KitHostMachine`, which takes BIOS-folder firmware by the core's system.
@@ -2749,13 +2764,14 @@ the room keeps the last one chosen. Turn on and a folder game start on that
 model: the host makes one entry per model, named after it, with its own saves,
 and saves the model on the kit. A file that needs a model (a disk, a snapshot,
 a ZX80 program) gets that one whatever the tab. An entry made in setup keeps its
-own model, changed in Settings › Core settings.
+own model, changed in Settings › Core settings. The view's menu offers Core
+settings for such a core only on an entry: a folder game has nothing to set.
 An empty model offers `hardware.setup` when its core waits for the user's
 firmware file, which setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
 source, upstream and credits), Firmware, Expansions for the ZX81 family
 (`example.hardware`), Your disks for a family with a disk shelf whose drive
-writes, and Add a disk or tape to the focused game. While the menu is open the
+writes, Choose a disk or tape for the next start, and Add a disk or tape to the focused game. While the menu is open the
 room calls `room.modal(true)`, so the launcher delivers Back and Y to it
 (`rooms.Instance.Modal`) and they close the menu in place; Y on a
 selection with nothing to confirm is offered to the room as `details` first. The
@@ -2763,25 +2779,7 @@ view has no launcher footer (`destination_panel = "none"`) and draws its own
 button legend. It keeps the standing first-use firmware request, its
 stale-query generations and its staged paint (one part rebuilt per draw), and
 stores the last model per family and the last game per model.
-`example.system` still serves the Systems list and the in-session route.
 
-The shared workbench chooses a system family, a hardware variant, a saved entry
-and a grouped title edition. `systems.families` and `systems.family_by_core`
-keep the ZX81 and Spectrum models in their respective families while retaining
-the actual core ID of each variant. **Next system** changes families;
-**Variant** cycles that family's models and is absent for single-model families.
-The family remembers its last browsed variant in navigation state. A variant
-change selects that core's own entries and package requirements without copying
-ROMs, media or expansion selections from another model or replacing live play.
-It resolves an explicitly selected entry directly if it falls outside the
-filtered library query. **Set up system** reads installed package versions and
-sealed ROM requirements without needing publication; on a PC
-launcher the same overlay also links to published installation/setup, and on an
-FES cores come from **Get More**. **Media for next start** reads package
-capabilities and saves the selected role with package/media compare-and-swap.
-Saved media labels name the selected role; package guidance still describes the
-model's full media support. Adding a setup confirms only the library entry;
-expansion fitting is a separate operation.
 On an FES, a core
 that lacks only firmware the host supplies skips setup: **Start** calls
 `session.launch_core`, and the kit host makes the package's library entry with
@@ -2794,24 +2792,9 @@ A zip picked for a floppy, disk or tape unit is unpacked by the launcher, which
 imports each image in it that fits the unit and saves them as the game's set of
 at most 16, the disk that starts the game first (`ui/tenfoot/disk_zip.go`). The
 picker of a running machine takes a zip with one image.
-**Expansion sockets** reads the package's declared physical topology and saved
-slot choices. Exact-package/socket archive import and fitting are separate;
-selection checks the previous card. Library metadata shows selected cards
-without inventing topology from the system label. Resume rereads both library
-entries and hardware while retaining the chosen entry/edition. Each library
-refresh ignores replies from older requests; a failed refresh clears the
-catalog and keeps its error visible while the user changes variants or systems.
-The hardware room drops an in-flight snapshot when a newer read is queued, so
-the older result cannot replace the requested machine before the follow-up read.
-Closing the room saves the current navigation selection. Unsupported core IDs
-are shown as unsupported instead of being treated as ZX81.
-The workbench draws in the retro look (`destination_panel = "none"`): a
-three-column action grid with Start first and its own legend (A Choose,
-B Back, Hold B Home; Back and Home are pointer targets, not focus stops).
-Disabled actions are sunk rather than faded. The rooms get the whole content
-box; `roomFooterStatus` gives the system and hardware rooms
+`roomFooterStatus` gives the system view and the hardware room
 `hardwareRoomStatus` (session, health, lease and media feedback such as Tape
-armed), drawn on the right of the retro footer bar.
+armed).
 
 When a room has no footer status of its own, the right of the bar tells what
 FES does behind the menu (`ui/tenfoot/background_work.go`): four blocks that a
@@ -2834,7 +2817,7 @@ Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
 opens a supported live picker directly; for other playing setups (including
 adopted sessions and externally initiated focused session-display transitions),
-a host window resolves the active system's workbench core ID in order: first
+a host window resolves the active system's core ID in order: first
 from the captured launch identity, next from the live session's
 `CorePackage.CoreID` metadata (so controls open even when another host owns the
 package and it is absent from the kit host's local library), and finally by
@@ -3428,6 +3411,36 @@ active session can take a `.p` tape (`fes.media.zx81-tape` on `fes.computer`,
 or `fes.media.blob` on `fes.simple-computer`), Y opens a `.p` picker that
 arms or ejects through the session live-media API without relaunch or
 hold-reset `load_media`.
+
+### Loading the medium in the drive
+
+Some computers start at a prompt and wait for a command to read the tape or
+disk in the drive. With `"load": true`, `POST /api/v1/session/launch` has the
+host type it. The menu sends the field; the CLI and test tools do not, so a
+tool that types its own commands is undisturbed.
+
+`Service.LoadKeys` picks the keys from the title's media, its package and the
+model saved on the kit:
+
+| Computer | Medium | Keys |
+| --- | --- | --- |
+| ZX81, TS1000, TS1500 | `.p` | `LOAD ""` |
+| ZX80 | `.o` | `LOAD`, then `RUN` |
+| Spectrum 48K | tape | `LOAD ""` |
+| Spectrum 128K/+2, +2A/+3, Pentagon | tape | Enter, on the menu's first line |
+| C64 | disk | `LOAD"*",8,1:` and Shift+RUN/STOP |
+| C64 | tape | `LOAD:` and Shift+RUN/STOP |
+
+Spectrum snapshots and disks, the Atari ST and the PCs start by themselves,
+so nothing is typed for them. The launch answers at once. The keys follow as
+input taps 3 s later, when the computer is at its prompt. They stop when the
+session ends, when a tap is refused, or when a key press arrives through
+`/api/v1/session/input/event`. The kit's own host has no `[remote_input]`, so
+it attaches an input bridge for the load alone (`hostapi.WithLoadInput`) and
+detaches it after the last key. Keys from a keyboard on the kit go straight to
+the agent, so there the host doesn't see them and types on. A failed load is
+logged and leaves the computer at its prompt. A tape or disk changed while the computer runs is loaded by
+the player.
 
 ## FES appliance releases
 
@@ -4850,7 +4863,8 @@ CD and 32X also read the Mega Drive's folder, and the PC Engine CD the PC
 Engine's. `SystemBIOSFolders` gives each system's folders: the card and USB
 drives before shares, and in each the games folders' own `BIOS` before shared
 ones. A file lying directly in a shared folder counts only when a slot names
-it or its contents are a known PlayStation, Mega CD or System Card image. The
+it or its contents are a known PlayStation, Mega CD, Dreamcast or System Card
+image. The
 folders on shares are listed in the background and that list is used for 30 s.
 A menu waits at most 5 s for it, then goes on with the card's own files. A game
 that still lacks its firmware waits for the same read until 30 s after it
@@ -4866,7 +4880,9 @@ A PlayStation or Mega CD game gets the BIOS of its disc's region
 (`catalog.DiscRegion`: the licence text or the security code), else of the
 region in its file name, else the American one; a file in the games folder's
 own `BIOS` that FES does not recognise is used as it is. PC Engine CD games
-get System Card 3 before 2 and 1. The BIOS is part of a Mega CD disc's
+get System Card 3 before 2 and 1. A Dreamcast BIOS or flash may be in a ZIP,
+and the BIOS that starts Japanese discs only comes last, as the host gives the
+flash the disc's region. The BIOS is part of a Mega CD disc's
 identity, so another BIOS means another set of saves. `GET
 /api/v1/library/bios-folders?system=` (host-local) lists a system's folders;
 `GET /api/v1/library/bios` lists the BIOS files the installed cores take with
@@ -5353,7 +5369,8 @@ the budget, Home blocks that family instead of choosing an incomplete machine
 list while reporting its machine-admission state. A family with an installed kit
 core that boots a cartridge image also counts the scanned games of the systems
 that core plays, as its system view lists them: the total of one
-`library.window` read, sent once `kit.cores` has answered. Its count stays
+`library.window` read, sent once `kit.cores` has answered. Each edition of a
+title counts in both, as the system view lists it as its own row. The count stays
 unknown until then and after a failed read, and no family says "No games yet"
 before the kit's cores are known. Initial `families.load` dispatches
 the first eight families' `library.query` reads during `load` and queues the
@@ -5367,8 +5384,8 @@ per frame and checks scheduled retries once the queue drains.
 `extra_cores` lists change, so Home rebuilds its wall only then and reads
 readiness and counts when it draws. A family without embedded art gets its
 ground colour from a hash of its id when it is first drawn.
-Home and setup request `count_only`. The query worker counts matching title
-rows without passing games or editions to Lua or the game cache. At most four
+Home and setup request `count_only`. The query worker counts matching titles
+and their editions without passing games or editions to Lua or the game cache. At most four
 counts reach Lua per Step. Family queries requesting rows still convert at
 most 128 rows or editions per Step.
 Machine admission remains independent in `hardware.computers`; catalog rows,
@@ -5644,6 +5661,8 @@ and a descriptor matching `protocol.DeclaresNDS` (any non-empty core ID with
 the DS loader, memory, and native capture interfaces) for twelve-button input.
 On each port the agent sends Up, Down, Left, Right, A, B, Select, Start,
 X, Y, L and R in bits 0 through 11 of the `set_controller` snapshot.
+The runtime puts each DS button where a real DS has it: a pad's bottom, right,
+left and top buttons (A, B, X and Y) press the DS's B, A, Y and X.
 Other ports cores reject X, Y, L and R. Only the MiSTer shell can bind
 the additional sticks and buttons from `fes.gamepad.analog`.
 
@@ -6485,7 +6504,7 @@ lock overlay mutation and use bounded contexts; failed refresh retains cached
 rows with setup disabled. App/renderer snapshots copy row data and pointer hit
 routing gives the systems overlay priority over room/catalog widgets.
 
-The general system workbench reuses that overlay for installed-package setup,
+The system view reuses that overlay for installed-package setup,
 sealed ROM selection and prelaunch media; catalogue setup also exposes declared
 cassette roles. Required linked cartridge ROMs satisfy their package's startup
 media requirement. The media picker checks declared format/size limits, and
@@ -6741,27 +6760,26 @@ does not indicate save status or offer a media operation.
 Empty drives lose their surround icons and keep their picker illustrations.
 These cases do not enable a guest keyboard or Programming mode.
 
-The machine surround shows an F12 Menu key below the left badge while
-playing with controls available. On a capable native display the media
+The machine surround names the play menu's controls below the left badge while
+playing with the menu available: F12, and the Guide button of the pad in hand
+or Select with its one-second hold. A core without case art shows the same
+plate beside its picture. On a capable native display the media
 picker shows the sequence X Keyboard → F Programming (X then Y on a pad).
 With Programming enabled the same shortcut returns to full screen.
-In the F12 media picker, Esc goes back through folders and slots to play.
+In the media picker, Esc goes back through folders and slots to the play menu.
 S stops the running machine and returns to Tenfoot.
 The X shortcut switches between media and the machine keyboard within
 one focused plane. The picker retains its unit and navigation state.
 `guest_keyboard.go` describes physical keys, USB usages, geometry and
 modifiers. A focused `fes.computer` HID keyboard can send taps through
-`SetGuestKeyTap` on DE25 FesOS multi-input. With that service, a machine
-without live media opens the keyboard directly. X leads to its setup room
-when available. Other kits show the layout as a reference in the picker.
+`SetGuestKeyTap` on DE25 FesOS multi-input, and the play menu then has a
+**Keyboard** row. Other kits show the layout as a reference in the picker.
 Taps join the play input queue and carry the bound package and generation.
 A focus handoff or Stop waits for release. No guest key stays pressed between
 taps. The C64 RESTORE switch has no HID mapping and is disabled.
 
-While the hardware room holds launcher focus on that plane, tenfoot sets
-`room.overlay`. The room
-then clears to a premultiplied dark scrim and switches to light text on dark
-surfaces, so the machine stays visible behind it. `gfx.Color` is straight
+While the play menu holds launcher focus on that plane, its windows are drawn
+on a clear frame, so the machine stays visible around them. `gfx.Color` is straight
 alpha, and `Software.Clear` and replacing fills store the premultiplied form
 that the plane blends. Home/Select and Back move
 focus on that shown plane without pausing or rebinding the presenter. Input
@@ -6787,26 +6805,25 @@ controller B and shell exit can return the captured plane; a late open does not
 reopen the room or implicitly close the plane. Display faults cannot invoke MENU
 reload or Stop.
 
-F12 opens **Change media** during an active session when the package offers
-removable media and the hardware controls are available. If the kit's
-session-display plane is required and launcher focus is not active, tenfoot
-focuses the plane first, then opens the selector after that transition succeeds.
-The core keeps running, and the evdev F12 route consumes the key instead of
-forwarding it as HID. On a host display, tenfoot opens the existing hardware
-room on the host window and uses the host live-media route without a kit
+F12 opens the play menu during an active session. If the kit's session-display
+plane is required and launcher focus is not active, tenfoot focuses the plane
+first, then opens the menu after that transition succeeds. The core keeps
+running, and the evdev F12 route consumes the key instead of forwarding it as
+HID. On a host display the menu opens in the host window without a kit
 session-display transition. When a kit-local core owns input, F12 requests
 local Stop instead. F12 on the idle menu does nothing.
 
 Shift+F12 during play puts in the next disk of the running title's set and
 leaves the machine on screen (`nextSessionDiskLocked`): the first live drive
 whose title has a set takes the disk after the one in it, after the last one
-the first again. It uses the media picker's own change (`putSetDisk`). With
+the first again. It uses the media picker's own change (`putSetDisk`). On
+the open menu the key does what the next-disk row does. With
 the surround shown, a notice over the machine picture names the disk for four
 seconds; with it off the change is silent. A title without a set opens the
 menu as F12 does. Neither key reaches the core. FesOS, which reads the keyboard
 itself, sends the same `CmdNextDisk`.
 
-For an active host session with no available playing room, F12
+For an active host session the menu cannot be shown over, F12
 stops the session and releases the kit lease. Ctrl+Home takes the same Stop
 route; plain Home is forwarded to the core. A pad's Guide button also requests
 this roomless Stop.
@@ -7122,7 +7139,9 @@ The original `fes.media.atari-st-floppy` and writable extension keep their
 80..82 tracks, 1..2 heads and 9..10 sectors of 512 bytes. Length uniquely
 identifies geometry; other sizes and compressed MSA/STX streams are refused.
 The boot sector may hold anything: games that load by themselves often have no
-BPB, or one that names another layout. The target independently
+BPB, or one that names another layout. With the optional
+`fes.media.atari-st-floppy-tracks` 1.0 the drive also takes an image of raw
+tracks (`corepackage.AdmitsAtariStDisk`), which has no saved record. The target independently
 stages and checks immutable sources before runtime insertion. Durable mutable
 snapshots retain their admitted length even if guest writes alter the BPB.
 
@@ -7680,7 +7699,10 @@ intervals up to half an hour, and as soon as a games folder that was away answer
 The places, the folders FES added and those left out are in `places.json`, and the
 last whole listing of each place in `index.json`, both in
 `/run/fogcast/fesdata3/games-places` on a kit and `games-places` beside the catalog
-elsewhere. At start that listing is matched first, so a new version of FES that
+elsewhere. A `places.json` or `bios.json` that FES reads but can't make sense of
+is renamed `<name>.unreadable-<UTC time>`, logged with its path, and FES starts
+without it, so the next scan finds the folders again instead of the host failing
+to start. At start that listing is matched first, so a new version of FES that
 knows another system or file type adds its folders before the place is read, or
 while it is away. On a kit without a place of the player's own, each folder that
 holds several of its games folders becomes one, once (`adopted` in `places.json`):
@@ -7713,6 +7735,9 @@ than three letters, since titles and initials often equal a system's name. Outsi
 those, a type only one system reads (`.nes`) matches the lowest folder that holds all
 such files, unless the scan of it would also read zips or shared types there. A
 scan leaves the other games folders inside a folder out, and hidden folders.
+When newer software knows more file types, a folder that FES itself added for one
+system can be another's by name (an Atari ST folder of `.ipf` files, once an
+Amiga type alone): FES then moves it to the named system at its next start.
 
 File servers for network-share games folders: `GET /api/v1/library/shares` (`internal/hostapi/library_shares.go`, host-local) listens for about two seconds for `_smb._tcp` mDNS answers and NetBIOS node status answers to a broadcast for `*` (`smbdiscover`), merged by IPv4 address with the name each gave; `POST /api/v1/library/shares/list` `{address, username, password, domain}` lists a server's folder shares (not names ending in `$`, printers or pipes) for that account, an empty username being the guest account, and keeps no password (`hostclient.FindShareServers`, `ListShares`). Network-share games folders (`internal/sharemount`, `fogcast/network_shares.go`): a kit host mounts each remembered SMB share read-only through FUSE at `/run/fogcast/shares/<id>`, so scanning and game starts read ordinary files. It calls mount(2) itself on `/dev/fuse` (no fusermount, no kernel SMB client), keeps one SMB session per share and opens a new one when it breaks, mounts without READDIRPLUS (otherwise the kernel looks up every file a listing names, one SMB call each), and makes the folder only while mounted, so a scan of an unmounted share marks its roots offline instead of finding them empty. The shares and their passwords live in `/run/fogcast/fesdata3/network-shares/shares.json` (0600, FESDATA3 keeps permissions); these are kit-mode facts, not config keys, so an older host still reads the config. At start and every minute after, the host mounts the remembered shares that are not mounted and rescans after each. DE25 cards made before the kernel had FUSE built in have no `/dev/fuse`; kit software updates never change the kernel, so `GET /api/v1/library/network-shares` reports `supported: false` there and adding a share answers 501 `NETWORK_SHARES_UNSUPPORTED`. Host-local routes: `GET /api/v1/library/network-shares`, `POST` `{server, share, username, password, domain}` (mounts first, remembers only on success: 201, 403 `SHARE_LOGIN_FAILED`, 502 `SOURCE_UNAVAILABLE`), `DELETE /api/v1/library/network-shares/{id}` (games folders inside stay and show offline). `hostclient.ListNetworkShares`, `AddNetworkShare`, `RemoveNetworkShare`. USB games drives (`internal/usbgames`, `fogcast/usb_games.go`): a kit host remembers the USB volumes (by UUID) chosen for games in `/run/fogcast/fesdata3/usb-games/drives.json` and, looking every 5 s with the storage package's `lsblk` discovery, mounts each read-only at `/run/fogcast/usb/<uuid>` while it is plugged in (a volume the BIOS & media browser already mounted is bound there too, so games folders keep one path); a drive pulled out is unmounted lazily and its folder removed, so a scan marks its roots offline, and one plugged back in is mounted again and the library rescans. Host-local routes: `GET /api/v1/library/usb-drives` (plugged-in drives and games drives), `POST /api/v1/library/usb-drives/{id}` (mount and remember, 201; 404 when not plugged in), `DELETE /api/v1/library/usb-drives/{id}`, and `GET /api/v1/library/browse?path=<folder>`, which lists a folder's folders with how many folders each holds directly and how many files it and all folders below it hold (hidden entries and `BIOS` folders left out; `no_core` names a well-known system FES has no core for, such as a PlayStation 3 folder, which is not counted below its own level and has nothing `usable`; `usable` is how many of the files FES can sort into a system: a type some system reads, or a zip in a folder named for a system, itself or above it) so the TV can walk to a games folder with a pad; it lists eight folders at a time (`fogcast/browse_counts.go`), all the shown ones first: those not listed within 20 s are `uncounted`, and after 3 s it goes no deeper and marks a folder it has not counted whole with `more`, so its counts are the least it holds (a share answers each listing a few round trips later), and `hostclient.BrowseGamesFolder` waits up to the launch timeout (60 s); it answers only inside the card's games folder, the share and USB mount folders and `/run/fogcast/drives` (400 elsewhere, links included). All answer 501 on a host that is not a kit. `hostclient.USBGameDrives`, `UseUSBGameDrive`, `ForgetUSBGameDrive`, `BrowseGamesFolder`. In `ui/rooms`,
 optional `rooms.FolderScanServices` powers `library.folders_state`,

@@ -27,7 +27,8 @@ const (
 	PointerStorage
 	PointerCoreLibrary
 	PointerTapePicker
-	PointerHardwareRoom
+	PointerPlayMenuButton
+	PointerPlayMenu
 	PointerDetailRemove
 	PointerDetailRemoveCancel
 	PointerGuestKeyboard
@@ -90,8 +91,10 @@ func (k PointerKind) String() string {
 		return "guest-keyboard"
 	case PointerKeyboardShortcut:
 		return "keyboard-shortcut"
-	case PointerHardwareRoom:
-		return "hardware-room"
+	case PointerPlayMenuButton:
+		return "play-menu-button"
+	case PointerPlayMenu:
+		return "play-menu"
 	default:
 		return "none"
 	}
@@ -107,11 +110,6 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 	}
 	// Settings › Controllers is driven from a pad or the keyboard.
 	if snap.PadGuide.Pad.Open || snap.Controllers.Open {
-		return PointerHit{}
-	}
-	// A failed return may retain the plane after its selector has closed.
-	// Only explicit return/stop commands may act on that view.
-	if snap.Session.MediaSelector && snap.Session.ControlsOpen && !snap.TapePicker.Open {
 		return PointerHit{}
 	}
 	if snap.FirmwareCard.Open && !snap.CoreLibrary.Open {
@@ -166,8 +164,8 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		return PointerHit{Kind: PointerBackdrop}
 	}
 	if snap.GPUParked && !snap.TapePicker.Open {
-		if button, ok := hardwareRoomButton(snap); ok && button.contains(x, y) {
-			return PointerHit{Kind: PointerHardwareRoom}
+		if button, ok := playMenuButton(snap); ok && button.contains(x, y) {
+			return PointerHit{Kind: PointerPlayMenuButton}
 		}
 		return PointerHit{}
 	}
@@ -211,6 +209,15 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		}
 		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.TapePicker.Rows) {
 			return PointerHit{Kind: PointerTapePicker, Index: idx}
+		}
+		if panel.contains(x, y) {
+			return PointerHit{}
+		}
+		return PointerHit{Kind: PointerBackdrop}
+	}
+	if panel, ok := playMenuPanel(snap); ok {
+		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.PlayMenu.Rows) {
+			return PointerHit{Kind: PointerPlayMenu, Index: idx}
 		}
 		if panel.contains(x, y) {
 			return PointerHit{}
@@ -359,7 +366,7 @@ func (a *App) PointerClickFrom(id, x, y int, now time.Time) {
 	}
 	if a.gpuParked {
 		hit := a.hitTestLocked(x, y)
-		if hit.Kind == PointerHardwareRoom {
+		if hit.Kind == PointerPlayMenuButton {
 			a.noteInputLocked(InputMouse, id)
 			a.activatePointerHitLocked(hit, now)
 		}
@@ -392,13 +399,14 @@ func (a *App) hitTestLocked(x, y int) PointerHit {
 }
 
 func (a *App) pointerSnapshotLocked() Snapshot {
+	session := a.sessionSnapshotLocked()
 	snap := Snapshot{
 		Screen:         a.screen,
 		Theme:          a.theme.Complete(),
 		Controllers:    ControllersSnapshot{Open: a.controllers.open},
 		PadGuide:       PadGuideSnapshot{Pad: ControllersSnapshot{Open: a.padGuideOpen}},
 		GPUParked:      a.gpuParked,
-		Session:        a.sessionSnapshotLocked(),
+		Session:        session,
 		Launch:         a.launch,
 		LaunchBIOS:     a.launchBIOSLocked(),
 		Prepare:        a.kitHostPrepare,
@@ -414,6 +422,7 @@ func (a *App) pointerSnapshotLocked() Snapshot {
 		CoreLibrary:    a.coreLibrarySnapshotLocked(),
 		FirmwarePicker: a.firmwarePickerSnapshotLocked(),
 		TapePicker:     a.tapePickerSnapshotLocked(),
+		PlayMenu:       a.playMenuSnapshotLocked(session),
 		FirmwareCard:   a.firmwareCardSnapshotLocked(),
 	}
 	return snap
@@ -454,6 +463,10 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 	case PointerTapePicker:
 		if hit.Index >= 0 && hit.Index < len(a.tapePickerRows) {
 			a.tapePickerIndex = hit.Index
+		}
+	case PointerPlayMenu:
+		if rows := a.playMenuRowsLocked(); hit.Index >= 0 && hit.Index < len(rows) {
+			a.focusPlayMenuLocked(rows[hit.Index].ID)
 		}
 	case PointerNDSChoice:
 		if p := a.ndsSetup; p != nil && hit.Index >= 0 && hit.Index < p.count() {
@@ -511,8 +524,10 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 		a.handleTapePickerLocked(CmdSelect)
 	case PointerKeyboardShortcut:
 		a.handleTapePickerLocked(CmdSortCycle)
-	case PointerHardwareRoom:
-		a.openPlayingHardwareRoomLocked()
+	case PointerPlayMenu:
+		a.handlePlayMenuLocked(CmdSelect)
+	case PointerPlayMenuButton:
+		a.openPlayMenuLocked()
 	case PointerNDSChoice:
 		a.handleNDSSetupLocked(CmdSelect)
 	case PointerRoomChoice:
@@ -558,6 +573,8 @@ func (a *App) pointerBackdropLocked(now time.Time) {
 		a.handleTapePickerLocked(CmdBack)
 	case a.settingsOpen:
 		a.handleSettingsLocked(CmdBack)
+	case a.roomDuringPlay:
+		a.handlePlayMenuLocked(CmdBack)
 	case a.launchOverlayActiveLocked():
 		a.handleLaunchOverlayLocked(CmdBack)
 	case a.ndsSetup != nil:

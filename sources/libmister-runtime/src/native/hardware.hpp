@@ -383,6 +383,7 @@ private:
 	std::vector<std::uint16_t> core_snapshot_;
 	bool core_data_flushed_ = false;
     Error FlushMediaSave();
+    bool RawTracksInserted() const;
     void ForgetMediaData();
 	void ReportAtaDisk(std::vector<MediaUnitCapability>*) const;
 	void ReportDurableMedia(std::vector<MediaUnitCapability>* units) const;

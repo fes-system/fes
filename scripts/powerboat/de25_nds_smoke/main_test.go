@@ -246,7 +246,7 @@ func (g *guest) SendEvent(_ context.Context, e remoteinput.Event, _ time.Time) e
 			g.pen = e.Code == 1
 		} else {
 			var bit uint16
-			for i, code := range []remoteinput.Code{remoteinput.ButtonA, remoteinput.ButtonB, remoteinput.ButtonSelect, remoteinput.ButtonStart, remoteinput.ButtonDPadRight, remoteinput.ButtonDPadLeft, remoteinput.ButtonDPadUp, remoteinput.ButtonDPadDown, remoteinput.ButtonR, remoteinput.ButtonL, remoteinput.ButtonX, remoteinput.ButtonY} {
+			for i, code := range []remoteinput.Code{remoteinput.ButtonB, remoteinput.ButtonA, remoteinput.ButtonSelect, remoteinput.ButtonStart, remoteinput.ButtonDPadRight, remoteinput.ButtonDPadLeft, remoteinput.ButtonDPadUp, remoteinput.ButtonDPadDown, remoteinput.ButtonR, remoteinput.ButtonL, remoteinput.ButtonY, remoteinput.ButtonX} {
 				if e.Code == code {
 					bit = 1 << i
 				}
@@ -291,7 +291,7 @@ func (g *guest) SendEvent(_ context.Context, e remoteinput.Event, _ time.Time) e
 	}
 	g.events = append(g.events, fmt.Sprintf("%d:%d", e.Code, e.Action))
 	if e.Action == remoteinput.ActionPress {
-		if e.Code == remoteinput.ButtonA {
+		if e.Code == remoteinput.ButtonB {
 			g.score = 1
 		} else {
 			g.score = 0
@@ -774,7 +774,7 @@ func TestRun(t *testing.T) {
 					t.Fatal("wrong audio failure or cleanup", fault, err, events)
 				}
 			}
-			if fault == "stale" && events != "104:1 104:0 stop release" {
+			if fault == "stale" && events != "105:1 105:0 stop release" {
 				t.Fatal(events)
 			}
 			for index, step := range launches {
@@ -842,7 +842,7 @@ func TestRun(t *testing.T) {
 				}
 				files, err := os.ReadDir(s.out)
 				if err != nil || g.reports != 30 || g.pen || g.keys != [2]uint16{} || len(files) != len(launches)+5+30 || g.loads != len(launches) || len(g.saved) != 3 || s.report["save_game_id"] != g.saveGame ||
-					events != "104:1 104:0 down up 105:1 105:0"+strings.Repeat(" stop", len(launches))+" release" ||
+					events != "105:1 105:0 down up 104:1 104:0"+strings.Repeat(" stop", len(launches))+" release" ||
 					s.report["stopped_idle"] != true || s.report["lease_free"] != true {
 					t.Fatal(events)
 				}

@@ -12,7 +12,7 @@ func TestHomeRefusesInternalRoomsAndKeepsInstalledRooms(t *testing.T) {
 	app := newTestApp(nil, 1280, 720)
 	app.roomsIndex = rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, defaultHomeID, testRoomScript),
-		testRoomPack(t, systemRoomID, testRoomScript),
+		testRoomPack(t, coreRoomID, testRoomScript),
 		testRoomPack(t, hardwareRoomID, testRoomScript),
 		testRoomPack(t, external, testRoomScript),
 	})
@@ -20,7 +20,7 @@ func TestHomeRefusesInternalRoomsAndKeepsInstalledRooms(t *testing.T) {
 		t.Fatalf("installed room count includes internal templates: %d", got)
 	}
 	for id, wantReason := range map[string]string{
-		systemRoomID:   "internal setup",
+		coreRoomID:     "internal setup",
 		hardwareRoomID: "internal setup",
 	} {
 		if _, reason, ok := app.resolveHomeRoomLocked(id); ok || reason != wantReason {
@@ -38,12 +38,12 @@ func TestHomeRefusesInternalRoomsAndKeepsInstalledRooms(t *testing.T) {
 // A home_room that is unset, missing or internal opens the built-in Home;
 // there is no other screen to fall back to.
 func TestHomeFallsBackToBuiltInHome(t *testing.T) {
-	for _, homeRoom := range []string{"", "community.missing", systemRoomID} {
+	for _, homeRoom := range []string{"", "community.missing", hardwareRoomID} {
 		t.Run(homeRoom, func(t *testing.T) {
 			h := newRoomHost(t)
 			index := rooms.NewIndex([]rooms.Pack{
 				testRoomPack(t, defaultHomeID, testRoomScript),
-				testRoomPack(t, systemRoomID, testRoomScript),
+				testRoomPack(t, hardwareRoomID, testRoomScript),
 			})
 			client := NewClient(h.server.URL, h.server.Client())
 			app := newTestApp(client, 1280, 720)

@@ -1062,3 +1062,18 @@ anything there. Guest-modified saved BPBs are retained too;
 restored bytes keep the exact immutable-base length as physical geometry.
 Snapshot tag and major remain 1: 737280 bytes uses minor 0 and other admitted
 sizes use minor 1. Existing chunks, freeze, CRC, and epochs are unchanged.
+
+### fes.media.atari-st-floppy-tracks 1.0
+
+A `.st` holds the sectors of a disk, and a copy-protected original needs its
+tracks as the head sees them. A core whose drive plays those declares this
+optional interface (`required = false`) beside the geometry extension. It adds
+no opcode or capability bit, so an older runtime ignores it and still serves
+the core `.st` images.
+
+MediaBegin for unit 0 then also takes 2752512 bytes, an
+[image of raw tracks](#images-of-raw-tracks-fesmediapc-floppy-tracks-10) in the
+format of the Amiga's. MediaInfo keeps reporting the limits above; software
+takes this size from the manifest. Drive clocks are 56 to a standard 2 µs cell,
+as in that format. The core protects such a disk against writing, so there is
+nothing to read back or to save.
