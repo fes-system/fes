@@ -528,7 +528,8 @@ On a host launcher `kit` is nil. When the launcher injects a client,
 `kit.cores(function(rows, err) end)` lists installed cores on a later tick;
 `kit.cores({core_ids = {...}}, fn)` lists only those cores.
 Each row is `{package_id, core_id, name, abi, needs, launchable, cartridge, block, inputs}`;
-`cartridge` is true for a package that boots one cartridge image;
+`cartridge` is true for a package that starts a game from its games folder (a
+cartridge image, tape, disk or disc);
 `abi` is the package's ABI id (`fes.computer`, `fes.application`).
 Planned v1 and v2 cores, including PC/XT and PC 386, are shown by default.
 Show all cores adds held-back cores; a room also retains the core it was opened
