@@ -541,7 +541,7 @@ BURST_RTL = {
     SH4 + "fes_dreamcast_g1.sv": "5aaccdc43c4d5b0fec12fcca8480c96b63994b229e1e0af5a9f4981482b48d00",
     SH4 + "fes_dreamcast_sort_dma.sv": "ac457c5e7fec8edbd4148ea3220d7d1d64f1da55ab5b18a97e82839f7b803b42",
     SH4 + "fes_dreamcast_sq_stage.sv": "e271511584e1b52d3fc68f7bcb3723d957367e831336f077bf0adb50f421f3b5",
-    SH4 + "fes_sh4.sv": "4c55e225f9180b1cb3ab9b0aa107da53e4b63de8ba900f50d23c30932b3c1eb2",
+    SH4 + "fes_sh4.sv": "c124b30e0ceaca15533812bd3a873c786f52f423c94d65d888b115131171c972",
     SH4 + "fes_sh4_bram_system.sv": "a7434565031299ff8d663681afe4cd722d4c5cddcb533df10182bacc8ae12c51",
     SH4 + "fes_sh4_dcache.sv": "75b349f093f498a5ea6f9d241d454ae26ad2b623c82b37ae58c717aa106d83df",
     SH4 + "fes_sh4_fp_arithmetic.sv": "04b177f695ccdac5464897ef73f25ef065519f22bfb2a0a538b303e8a02e4532",

@@ -126,9 +126,8 @@ module fes_sh4 #(
     logic [31:0] sr, ssr, spc, sgr, vbr, vector_pc;
     logic [23:0] vector_general, vector_tlb_miss, vector_interrupt;
     logic [1:0] vbr_carry_prefix;
-    logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram, fetch_region_wrap;
+    logic fetch_region_high, fetch_region_p4, fetch_region_operand_ram;
     logic fetch_region_mmu_allowed, fetch_region_uncached;
-    logic [5:0] stepped_fetch_region;
     logic [31:0] gbr, dbr, mach, macl, sys_value, fpscr, fpul;
     logic [4:0] system_source;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second, fp_commit_register;
@@ -211,7 +210,10 @@ module fes_sh4 #(
     op_t write_op;
     wire [5:0] unused_retire_opcode = write_op;
     logic use_carry, use_equal, use_greater, use_zero;
-    logic use_left, use_right, wb_set_t, use_integer, use_byte;
+    logic wb_direct_t, use_integer, use_byte;
+`ifdef VERILATOR
+    logic use_left, use_right, wb_set_t, wb_shift_left_t, wb_shift_right_t;
+`endif
     logic [31:0] captured_a, captured_b;
     logic prior_a, prior_b;
     // A buffered successor can read operands on the COMMIT edge. Leave
@@ -266,7 +268,7 @@ module fes_sh4 #(
     logic wb_is_arith, wb_is_mova;
     logic wb_gpr, wb_t, wb_t_value, wb_pr, wb_base, start_slot;
     logic commit_next, issue_capture_next;
-    logic wb_arith_t, wb_shift_left_t, wb_shift_right_t, wb_integer_t, wb_byte_t;
+    logic wb_arith_t, wb_integer_t, wb_byte_t;
     logic [3:0] wb_cmp_equal, wb_cmp_greater, wb_test_zero;
     logic wb_compare_bytes, wb_test_immediate;
     logic wb_cmp_gt;
@@ -1284,8 +1286,13 @@ module fes_sh4 #(
         wb_arith_t <= arithmetic[32] ^ arith_subtract;
         wb_compare_bytes <= alu_compare_bytes;
         wb_test_immediate <= alu_test_immediate;
+        // Forward the selected single-bit result to the next branch.
+        wb_direct_t <= (op == SHLL && a[31]) || ((op inside {SHLR, SHAR}) && a[0]) ||
+                       (op == SET_T && direct_b[0]);
+`ifdef VERILATOR
         wb_shift_left_t <= a[31];
         wb_shift_right_t <= a[0];
+`endif
     end
     always_ff @(posedge clk) begin
         if (in_stage(stage, EXECUTE) || in_stage(stage, INTEGER_RESULT))
@@ -1302,9 +1309,7 @@ module fes_sh4 #(
         (use_equal && (&wb_cmp_equal)) ||
         (use_greater && wb_cmp_gt) ||
         (use_zero && (&wb_test_zero)) ||
-        (use_left && wb_shift_left_t) ||
-        (use_right && wb_shift_right_t) ||
-        wb_set_t ||
+        wb_direct_t ||
         (use_integer && (wb_integer_t || (wb_compare_bytes && (|wb_cmp_equal)) ||
                          (wb_test_immediate && (&wb_test_zero)))) ||
         (use_byte && wb_byte_t);
@@ -2176,15 +2181,14 @@ module fes_sh4 #(
     assign redirect = in_stage(stage, COMMIT) && redirect_pending;
     assign privilege_write = in_stage(stage, COMMIT) && writes_sr;
     assign mmu_ldtlb = in_stage(stage, COMMIT) && op == LDTLB;
-    // Hold only address classification with fetch_pc. Privilege and cache
-    // controls must still be applied live when checking that address.
+    // The fetch PC already registers the complete region. Local branches
+    // and slot prefetches keep those high bits. Apply access controls live.
     function automatic logic [4:0] fetch_region(input logic [5:0] high_bits);
         return {high_bits[5], high_bits[5:3] == 3'b111, high_bits == 6'b011111,
                 !high_bits[5] || high_bits[5:3] == 3'b110, high_bits[5:3] == 3'b101};
     endfunction
-    // Save the region carry with the current fetch PC. Sequential fetch
-    // uses this predicate instead of rechecking the whole low word.
-    assign stepped_fetch_region = fetch_pc[31:26] + {5'b0, fetch_region_wrap};
+    assign {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
+            fetch_region_mmu_allowed, fetch_region_uncached} = fetch_region(fetch_pc[31:26]);
     assign bad_fetch_region = (!fetch_supervisor && fetch_region_high) || fetch_region_p4 ||
                               (oc_enable && oc_ram_mode && fetch_region_operand_ram);
     assign sq_region = data_region.store_queue;
@@ -3311,6 +3315,41 @@ gapc_cpu_roles gapc_roles (
         if (update_fetch)
             fetch_pc <= fetch_target;
 `ifdef VERILATOR
+    logic [4:0] checked_region;
+    logic checked_wrap, checked_t;
+    always_ff @(posedge clk) begin
+        if (!core_reset) begin
+            assert (checked_region == {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
+                                       fetch_region_mmu_allowed, fetch_region_uncached});
+            assert (checked_wrap == (&fetch_pc[25:1]));
+            if (checked_t)
+                assert (wb_direct_t == ((use_left && wb_shift_left_t) ||
+                                        (use_right && wb_shift_right_t) || wb_set_t));
+        end
+        if (core_reset) begin
+            checked_t <= 1'b0;
+            checked_wrap <= &RESET_PC[25:1];
+            checked_region <= fetch_region(RESET_PC[31:26]);
+        end else begin
+            if (in_stage(stage, EXECUTE)) checked_t <= 1'b1;
+            if (in_stage(stage, EXCEPTION) && !(in_stage(stage, COMMIT) && !ubc_trap)) begin
+                checked_wrap <= &vector_pc[25:1];
+                checked_region <= fetch_region(vector_pc[31:26]);
+            end else if (redirect) begin
+                checked_wrap <= &next_pc[25:1];
+                checked_region <= fetch_region(next_pc[31:26]);
+            end else if (branch_restart || pc_advance) begin
+                if (branch_restart || (pipe_branch && taken))
+                    checked_wrap <= &branch_fetch_pc[25:1];
+                else if (prefetch_slot_target)
+                    checked_wrap <= &delay_target[25:1];
+                else begin
+                    checked_wrap <= (&fetch_pc[25:2]) && !fetch_pc[1];
+                    checked_region <= fetch_region(fetch_pc[31:26] + {5'b0, checked_wrap});
+                end
+            end
+        end
+    end
     always @(posedge clk)
         assert (update_fetch == (core_reset || vector_target || redirect || branch_restart || pc_advance));
 `endif
@@ -3541,11 +3580,11 @@ gapc_cpu_roles gapc_roles (
             use_equal <= op inside {EQ, HS, GE};
             use_greater <= op inside {HI, HS, GT, GE};
             use_zero <= op == TST;
+`ifdef VERILATOR
             use_left <= op == SHLL;
             use_right <= op inside {SHLR, SHAR};
-            // SETT and CLRT consume the current operand on execute,
-            // just like the shift and arithmetic flags above.
             wb_set_t <= op == SET_T && direct_b[0];
+`endif
             use_integer <= op == INTEGER;
             use_byte <= op inside {TAS, MEMORY_BYTE};
             // Of the operations decoded by integer_extra, only DT selects
@@ -3852,9 +3891,6 @@ gapc_cpu_roles gapc_roles (
             {ic_enable, p1_copyback, direct_write_through, oc_enable} <= {RESET_CCR[8], RESET_CCR[2:0]};
             {ic_index_mode, oc_index_mode, oc_ram_mode} <= {RESET_CCR[15], RESET_CCR[7], RESET_CCR[5]};
             pc <= RESET_PC;
-            fetch_region_wrap <= &RESET_PC[25:1];
-            {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
-             fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(RESET_PC[31:26]);
             pr <= 32'b0;
             gbr <= 32'b0;
             dbr <= 32'b0;
@@ -3903,22 +3939,6 @@ gapc_cpu_roles gapc_roles (
             if (ccr_write) begin
                 {ic_enable, p1_copyback, direct_write_through, oc_enable} <= {data_wdata[8], data_wdata[2:0]};
                 {ic_index_mode, oc_index_mode, oc_ram_mode} <= {data_wdata[15], data_wdata[7], data_wdata[5]};
-            end
-
-            if (redirect) begin
-                fetch_region_wrap <= &next_pc[25:1];
-                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
-                 fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(next_pc[31:26]);
-            end else if (branch_restart || pc_advance) begin
-                if (branch_restart || (pipe_branch && taken)) begin
-                    fetch_region_wrap <= &branch_fetch_pc[25:1];
-                end else if (prefetch_slot_target) begin
-                    fetch_region_wrap <= &delay_target[25:1];
-                end else begin
-                    fetch_region_wrap <= (&fetch_pc[25:2]) && !fetch_pc[1];
-                    {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
-                     fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(stepped_fetch_region);
-                end
             end
 
             if (fetch_flush || fetch_consume)
@@ -4034,9 +4054,6 @@ gapc_cpu_roles gapc_roles (
                     pr <= pre_slot_pr;
                 in_slot <= 0;
                 pc <= vector_pc;
-                fetch_region_wrap <= &vector_pc[25:1];
-                {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
-                 fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(vector_pc[31:26]);
                 stage <= stage_code(ISSUE);
 `ifndef FES_DC_NO_USER_BREAK
             end else if (ubc_trap) begin
