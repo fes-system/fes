@@ -106,8 +106,9 @@ type Session struct {
 	OnGamepadState       func(slot uint8, kind controllers.Kind, state controllers.State)
 	OnKeyboardReport     func(report []byte)
 	OnSlotKeyboardReport func(slot uint8, report []byte)
-	OnSlotMouseReport    func(slot uint8, dx, dy int8, buttons uint8)
-	OnSlotChanged        func(slot uint8, connected bool, kind controllers.Kind, name string)
+	OnSlotMouseReport     func(slot uint8, dx, dy int8, buttons uint8)
+	OnSlotChanged         func(slot uint8, connected bool, kind controllers.Kind, name string)
+	OnPasskeyNotification func(addr l2cap.BDAddr, passkey uint32)
 }
 
 // NewSession attaches Classic BT HIDP handling to an initialized hci.Transport.
@@ -129,6 +130,11 @@ func NewSession(tr *hci.Transport, bonds *l2cap.BondStore, now func() time.Time)
 	mgr.OnNameResolved = s.onNameResolved
 	mgr.OnHIDControl = s.onHIDControl
 	mgr.OnHIDInterrupt = s.onHIDInterrupt
+	mgr.OnPasskeyNotification = func(addr l2cap.BDAddr, passkey uint32) {
+		if s.OnPasskeyNotification != nil {
+			s.OnPasskeyNotification(addr, passkey)
+		}
+	}
 	return s, nil
 }
 
@@ -193,6 +199,15 @@ func (s *Session) PairingRemaining() time.Duration {
 		return 0
 	}
 	return s.mgr.PairingRemaining()
+}
+
+// ActivePasskey returns the current 6-digit SSP passkey to display for a
+// pairing keyboard, if one has been notified.
+func (s *Session) ActivePasskey() (l2cap.BDAddr, uint32, bool) {
+	if s == nil || s.mgr == nil {
+		return l2cap.BDAddr{}, 0, false
+	}
+	return s.mgr.ActivePasskey()
 }
 
 // DisconnectAddr disconnects an active or pending link to addr and closes its HID channels.

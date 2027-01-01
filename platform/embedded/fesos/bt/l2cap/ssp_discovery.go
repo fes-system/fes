@@ -75,6 +75,14 @@ func isSupportedPeripheralCoD(cod uint32) bool {
 	return isControllerPeripheralCoD(cod) || isMousePeripheralCoD(cod)
 }
 
+func isKeyboardPeripheralCoD(cod uint32) bool {
+	major := (cod >> 8) & 0x1f
+	minor := (cod >> 2) & 0x3f
+	// True for Peripheral keyboards (bit 6) and keyboard+pointing combos (bits 6:7)
+	// with uncategorized minor subtype 0x00.
+	return major == 0x05 && (minor&0x30 == 0x10 || minor&0x30 == 0x30) && minor&0x0f == 0x00
+}
+
 func kindForPeripheralCoD(cod uint32) controllers.Kind {
 	if isMousePeripheralCoD(cod) {
 		return controllers.KindMouse
@@ -182,6 +190,7 @@ func (m *Manager) maybeInitiatePair(addr BDAddr, cod uint32, pageScanRep byte, c
 	m.connectGeneration = m.pairingGeneration
 	m.connectKind = kind
 	m.connectName = name
+	m.connectIsKeyboard = isKeyboardPeripheralCoD(cod)
 	m.inquiryRetryPending = false
 	m.inquiryRetryAt = time.Time{}
 	m.syncTransportPolling()
@@ -200,6 +209,7 @@ func (m *Manager) maybeInitiatePair(addr BDAddr, cod uint32, pageScanRep byte, c
 		m.connectGeneration = 0
 		m.connectKind = controllers.KindUnknown
 		m.connectName = ""
+		m.connectIsKeyboard = false
 		m.resumeInquiryIfPairing()
 	}
 }
