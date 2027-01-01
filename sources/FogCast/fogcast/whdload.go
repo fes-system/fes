@@ -38,8 +38,7 @@ func startsWHDLoad(descriptor corepackage.Descriptor) bool {
 }
 
 // runsWHDLoad reports whether the package can also run it. The Kickstart 1.3 of
-// the plain Amiga can't. A 68040 needs Commodore's 68040.library for it, which
-// the image doesn't have.
+// the plain Amiga can't.
 func runsWHDLoad(descriptor corepackage.Descriptor) bool {
 	return startsWHDLoad(descriptor) && !whdloadFailsOn(descriptor.Core.ID)
 }
@@ -47,8 +46,14 @@ func runsWHDLoad(descriptor corepackage.Descriptor) bool {
 // whdloadFailsOn reports whether coreID is an Amiga that no WHDLoad game runs
 // on.
 func whdloadFailsOn(coreID string) bool {
-	model := strings.TrimSuffix(coreID, "-ntsc")
-	return model == "fes.amiga" || model == "fes.amiga-4000-fast"
+	return strings.TrimSuffix(coreID, "-ntsc") == "fes.amiga"
+}
+
+// needsGuardRAM reports whether the package's image takes whdload.GuardRAM: an
+// A4000 with a 68040. The others' images stay as they are, and with them the
+// games' saves.
+func needsGuardRAM(descriptor corepackage.Descriptor) bool {
+	return strings.TrimSuffix(descriptor.Core.ID, "-ntsc") == "fes.amiga-4000-fast"
 }
 
 // whdloadModels are the Amigas to suggest for WHDLoad, best first. A package
@@ -115,6 +120,9 @@ func (s *Service) importWHDLoadGame(ctx context.Context, prepared *romsource.Pre
 	}
 	if err != nil {
 		return catalog.CoreMedia{}, err
+	}
+	if needsGuardRAM(descriptor) {
+		files = append(files, whdload.GuardRAM)
 	}
 	image, err := game.Image(files)
 	if err != nil {

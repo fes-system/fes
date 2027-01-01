@@ -84,6 +84,23 @@ func TestImageStartsTheGame(t *testing.T) {
 	if got := string(files["S/Startup-Sequence"]); got != want {
 		t.Errorf("startup = %q", got)
 	}
+
+	// A machine that needs it has GuardRAM run first.
+	image, err = game.Image([]SystemFile{{"C/WHDLoad", []byte("loader")}, GuardRAM})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = make(memoryImage, image.Size())
+	if err := image.Write(out); err != nil {
+		t.Fatal(err)
+	}
+	files = readDisk(t, out).files
+	if got := string(files["S/Startup-Sequence"]); got != strings.Replace(want, "C:WHDLoad", "C:GuardRAM\nC:WHDLoad", 1) {
+		t.Errorf("startup with GuardRAM = %q", got)
+	}
+	if !bytes.Equal(files["C/GuardRAM"], GuardRAM.Data) || len(GuardRAM.Data) != 32+14*4+4 {
+		t.Errorf("GuardRAM has %d bytes on the image and %d in the source", len(files["C/GuardRAM"]), len(GuardRAM.Data))
+	}
 }
 
 func TestOpenPackages(t *testing.T) {
@@ -102,7 +119,7 @@ func TestOpenPackages(t *testing.T) {
 			continue
 		}
 		if !strings.EqualFold(game.slave, "Fixture.slave") || len(game.options) != 0 {
-			t.Errorf("%s: %s", name, game.startup())
+			t.Errorf("%s: %s", name, game.startup(false))
 		}
 	}
 	for name, data := range map[string][]byte{

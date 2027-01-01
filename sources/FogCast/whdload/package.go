@@ -43,8 +43,8 @@ var (
 	errEncrypted  = errors.New("the zip is encrypted")
 )
 
-// SystemFile is a file for the image that is not the game's: "C/WHDLoad", or
-// a Kickstart or its relocation table in "Devs/Kickstarts".
+// SystemFile is a file for the image that is not the game's: "C/WHDLoad",
+// GuardRAM, or a Kickstart or its relocation table in "Devs/Kickstarts".
 type SystemFile struct {
 	Path string
 	Data []byte
@@ -241,7 +241,7 @@ var (
 	values = []string{"CUSTOM", "DATA", "EXECUTESTARTUP", "EXECUTECLEANUP"}
 )
 
-func (g *Game) startup() string {
+func (g *Game) startup(guard bool) string {
 	command := `C:WHDLoad "` + strings.ReplaceAll(g.slave, "*", "**") + `"`
 	// Files are written as the game writes them: the machine may be stopped
 	// at any time, not only after leaving the game.
@@ -255,7 +255,11 @@ func (g *Game) startup() string {
 	if largestFolder(g.files) > largeFolder {
 		wait = "Echo \"Loading. This game has many files and takes some minutes.\"\n"
 	}
-	return "FailAt 21\nStack 16384\nCD SYS:Game\n" + wait + command + "\n"
+	before := ""
+	if guard {
+		before = "C:GuardRAM\n"
+	}
+	return "FailAt 21\nStack 16384\nCD SYS:Game\n" + before + wait + command + "\n"
 }
 
 // Image is the hard disk image of a game.
@@ -263,7 +267,8 @@ type Image struct{ disk *diskImage }
 
 // Image lays out the game with the system's files.
 func (g *Game) Image(system []SystemFile) (*Image, error) {
-	files := []diskFile{textFile("S/Startup-Sequence", g.startup())}
+	guard := slices.ContainsFunc(system, func(s SystemFile) bool { return s.Path == GuardRAM.Path })
+	files := []diskFile{textFile("S/Startup-Sequence", g.startup(guard))}
 	for _, s := range system {
 		files = append(files, diskFile{path: s.Path, size: int64(len(s.Data)), read: func() ([]byte, error) { return s.Data, nil }})
 	}
