@@ -179,6 +179,9 @@ type ZX81MachineROMConfig struct {
 // target configuration, not host configuration.
 type RemoteInputConfig struct {
 	Enabled bool
+	// LoadOnly is the kit's own host: no remote input, but it still types the
+	// command that loads a game's tape or disk. It is not a file setting.
+	LoadOnly bool
 }
 
 // FirmwareConfig is [firmware]. BundledDir holds the firmware objects that

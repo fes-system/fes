@@ -37,7 +37,17 @@ func (c *Client) LaunchStamped(ctx context.Context, gameID string, stamp ClientS
 	if gameID == "" {
 		return SessionResult{}, fmt.Errorf("game id is empty")
 	}
-	return c.launchStamped(ctx, gameID, nil, stamp)
+	return c.launchStamped(ctx, gameID, nil, false, stamp)
+}
+
+// LaunchLoaded is LaunchStamped for the menu: a computer that needs a command
+// to read its tape or disk has it typed by the host.
+func (c *Client) LaunchLoaded(ctx context.Context, gameID string, stamp ClientStamp) (SessionResult, error) {
+	gameID = strings.TrimSpace(gameID)
+	if gameID == "" {
+		return SessionResult{}, fmt.Errorf("game id is empty")
+	}
+	return c.launchStamped(ctx, gameID, nil, true, stamp)
 }
 
 func (c *Client) directMediaHTTP() *http.Client {
@@ -46,11 +56,12 @@ func (c *Client) directMediaHTTP() *http.Client {
 	return &client
 }
 
-func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol.NDSSelection, stamp ClientStamp) (SessionResult, error) {
+func (c *Client) launchStamped(ctx context.Context, gameID string, nds *protocol.NDSSelection, load bool, stamp ClientStamp) (SessionResult, error) {
 	payload, err := json.Marshal(struct {
 		GameID string                 `json:"game_id"`
 		NDS    *protocol.NDSSelection `json:"nds,omitempty"`
-	}{GameID: gameID, NDS: nds})
+		Load   bool                   `json:"load,omitempty"`
+	}{GameID: gameID, NDS: nds, Load: load})
 	if err != nil {
 		return SessionResult{}, err
 	}

@@ -1035,10 +1035,12 @@ local function menu_items()
     end
   end}
   out[#out + 1] = {id = "firmware", label = "Firmware / BIOS", enabled = known, fn = function() menu = nil firmware_info(false) end}
-  if known and hardware.has_settings(selected_core) then
+  local own = game and game.core_id == selected_core and game or {}
+  -- A family core's settings belong to one library entry. Turn on and folder
+  -- games have none: they start on the model of the tab.
+  if known and hardware.has_settings(selected_core) and (not lst.model() or (own.package_id or "") ~= "") then
     out[#out + 1] = {id = "core_settings", label = "Core settings", enabled = play_state() == "idle", fn = function()
       menu = nil
-      local own = game and game.core_id == selected_core and game or {}
       hardware.core_settings({core_id = selected_core, game_id = own.id, title = own.title})
     end}
   end
@@ -1459,7 +1461,8 @@ local function drive_part()
     -- Only a medium in the drive is tagged; an empty drive has nothing to save.
     local saves = name and media_saves(game and game.package_id, role)
     local tag = saves == true and "Saves changes" or (saves == false and "Read only" or "")
-    local sub = name and (live_here and "" or "for next start") or ""
+    -- The host types a tape's load command; see LoadKeys.
+    local sub = name and (live_here and "" or role == "cassette" and "loads by itself" or "for next start") or ""
     local n = set_size(game)
     if name and n > 1 then
       local k = live_here and disk_in_drive(game) or 1

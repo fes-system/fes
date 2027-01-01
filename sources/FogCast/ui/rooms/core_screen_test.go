@@ -90,7 +90,7 @@ func TestCoreScreenShowsTheComputerItsDrivesAndItsGames(t *testing.T) {
 		for _, want := range []string{
 			"ZX SPECTRUM\n", "48K\n", "128K/+2\n", "+2A/+3\n", "Pentagon\n",
 			"ZX Spectrum 48K\n", "FES\n", "Ready\n", "Memory\n", "Pad 1 is Kempston,",
-			"MEDIA\n", "Cassette\n", "(for next start)\n",
+			"MEDIA\n", "Cassette\n", "(loads by itself)\n",
 			"GAMES FOR THE 48K\n", "2 in your library\n", "Attic Rally\n", "Lunar Courier\n", "Start\n",
 			"A Start\n", "Y Menu\n", "LB/RB Model\n", "B Back\n",
 		} {
@@ -1604,12 +1604,45 @@ func TestCoreScreenStartsTheChosenModelOfAFamilyCore(t *testing.T) {
 	r := open("48K")
 	starts(r, protocol.KitHostModel{})
 	r.Input("filter_next")
-	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "GAMES FOR THE ZX SPECTRUM 128K/+2") && frameHas(f, "Alpha Rally") })
+	stepUntil(t, r, func(f Frame) bool {
+		return frameHas(f, "GAMES FOR THE ZX SPECTRUM 128K/+2") && frameHas(f, "Alpha Rally")
+	})
 	k128 := protocol.KitHostModel{Value: 1, Name: "ZX Spectrum 128K/+2"}
 	starts(r, k128)
 	r.Close()
 	// The page opens on the model last chosen.
 	starts(open("128K/+2"), k128)
+}
+
+// A family core keeps its settings per library entry, so the page offers them
+// for an entry, not for a folder game: that one starts on the tab's model.
+func TestCoreScreenOffersAFamilyCoresSettingsForAnEntry(t *testing.T) {
+	presented := func() []corecatalog.CoreV2 {
+		return []corecatalog.CoreV2{{CoreID: "fes.spectrum", FamilyID: "spectrum", Label: "ZX Spectrum", System: "spectrum", CoreClass: corecatalog.ClassComputer,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".tap"}},
+			Options: &coreoptions.Schema{Layout: protocol.MachineModelInterface().ID, Options: []coreoptions.Option{{Key: "model", Label: "Model", Default: "48k",
+				Choices: []coreoptions.Choice{{ID: "48k", Label: "ZX Spectrum 48K"}, {ID: "128k", Label: "ZX Spectrum 128K/+2", Value: 1}}}}},
+			Presentation: &corecatalog.PresentationV2{FamilyLabel: "ZX Spectrum", Media: "Tape"}}}
+	}
+	spectrum := localcores.Core{CoreID: "fes.spectrum", PackageID: coreZXID, ABI: "fes.computer", Needs: "firmware", Block: "Needs firmware", Cartridge: true}
+	folder := hostclient.Game{ID: "spectrum-alpha", Title: "Alpha Rally", System: "spectrum", RootOnline: true, State: "available"}
+	for name, tc := range map[string]struct {
+		game hostclient.Game
+		want bool
+	}{"folder game": {folder, false}, "entry": {spectrumGames()[2], true}} {
+		t.Run(name, func(t *testing.T) {
+			svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{tc.game}}, builtIn: []string{"fes.spectrum"}}
+			r := loadCoreScreen(t, svc, "", spectrum.CoreID, Options{Local: &fakeLocalCores{cores: []localcores.Core{spectrum}}, CorePresentations: presented,
+				CoreHasSettings: func(string) bool { return true }})
+			stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, tc.game.Title) })
+			r.TakeFirmwareInfo()
+			r.Input("details")
+			f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Firmware / BIOS") })
+			if frameHas(f, "Core settings") != tc.want {
+				t.Fatalf("Core settings offered: %v\n%s", !tc.want, frameText(f))
+			}
+		})
+	}
 }
 
 // A computer whose own firmware file is in its system's BIOS folder is ready:

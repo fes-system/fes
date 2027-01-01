@@ -392,3 +392,43 @@ func TestSurroundNamesTheMenuButton(t *testing.T) {
 		}
 	}
 }
+
+// A machine with no case art of its own still says how to open the menu, also
+// beside a 4:3 picture.
+func TestPlainSurroundNamesTheMenuButton(t *testing.T) {
+	draw := func(picture image.Rectangle, menu, open bool) *image.RGBA {
+		t.Helper()
+		dev, err := gfx.NewSoftware(menudisplay.Width, menudisplay.Height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := Snapshot{Surround: SurroundSnapshot{Active: true, Picture: picture, Pad: SurroundPad{Menu: "PS"}}}
+		snap.Session.PlayMenu, snap.Session.ControlsOpen = menu, open
+		labels := map[string]gpuTexture{}
+		drawSurround(dev, snap, labels)
+		destroyTextures(dev, labels)
+		return dev.Framebuffer()
+	}
+	for _, tc := range []struct {
+		picture image.Rectangle
+		want    bool
+	}{
+		{image.Rect(160, 0, 1120, 720), true},
+		{image.Rect(312, 90, 968, 630), true},
+		{image.Rect(139, 0, 1141, 720), false},
+	} {
+		plain := draw(tc.picture, false, false)
+		shown := draw(tc.picture, true, false)
+		if got := string(shown.Pix) != string(plain.Pix); got != tc.want {
+			t.Errorf("picture %v: hint %v, want %v", tc.picture, got, tc.want)
+		}
+		if string(draw(tc.picture, true, true).Pix) != string(plain.Pix) {
+			t.Errorf("picture %v: hint stays under the open menu", tc.picture)
+		}
+		for y := 0; y < 720; y += 4 {
+			if x := tc.picture.Min.X - surroundBezel; rgba(shown, x, y) != rgba(plain, x, y) || rgba(shown, tc.picture.Min.X, y) != rgba(plain, tc.picture.Min.X, y) {
+				t.Fatalf("picture %v: hint reaches the bezel at y %d", tc.picture, y)
+			}
+		}
+	}
+}

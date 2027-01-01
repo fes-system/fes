@@ -155,7 +155,7 @@ func (c *Client) LaunchNDSStamped(ctx context.Context, gameID string, selection 
 	if !protocol.ValidMediaGameID(gameID) || !selection.Valid() || selection.System != (protocol.NDSSystem{}) {
 		return SessionResult{}, errors.New("invalid DS card selection")
 	}
-	result, err := c.launchStamped(ctx, gameID, &selection, stamp)
+	result, err := c.launchStamped(ctx, gameID, &selection, false, stamp)
 	if err == nil && result.ErrorCode == "" && (result.GameID != gameID || result.CorePackage == nil ||
 		result.CorePackage.CoreID == "" || result.CorePackage.PackageID != selection.PackageID) {
 		return SessionResult{}, errors.New("host did not confirm the selected DS game and package")

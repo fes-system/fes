@@ -2751,7 +2751,8 @@ the room keeps the last one chosen. Turn on and a folder game start on that
 model: the host makes one entry per model, named after it, with its own saves,
 and saves the model on the kit. A file that needs a model (a disk, a snapshot,
 a ZX80 program) gets that one whatever the tab. An entry made in setup keeps its
-own model, changed in Settings › Core settings.
+own model, changed in Settings › Core settings. The view's menu offers Core
+settings for such a core only on an entry: a folder game has nothing to set.
 An empty model offers `hardware.setup` when its core waits for the user's
 firmware file, which setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
@@ -3397,6 +3398,36 @@ active session can take a `.p` tape (`fes.media.zx81-tape` on `fes.computer`,
 or `fes.media.blob` on `fes.simple-computer`), Y opens a `.p` picker that
 arms or ejects through the session live-media API without relaunch or
 hold-reset `load_media`.
+
+### Loading the medium in the drive
+
+Some computers start at a prompt and wait for a command to read the tape or
+disk in the drive. With `"load": true`, `POST /api/v1/session/launch` has the
+host type it. The menu sends the field; the CLI and test tools do not, so a
+tool that types its own commands is undisturbed.
+
+`Service.LoadKeys` picks the keys from the title's media, its package and the
+model saved on the kit:
+
+| Computer | Medium | Keys |
+| --- | --- | --- |
+| ZX81, TS1000, TS1500 | `.p` | `LOAD ""` |
+| ZX80 | `.o` | `LOAD`, then `RUN` |
+| Spectrum 48K | tape | `LOAD ""` |
+| Spectrum 128K/+2, +2A/+3, Pentagon | tape | Enter, on the menu's first line |
+| C64 | disk | `LOAD"*",8,1:` and Shift+RUN/STOP |
+| C64 | tape | `LOAD:` and Shift+RUN/STOP |
+
+Spectrum snapshots and disks, the Atari ST and the PCs start by themselves,
+so nothing is typed for them. The launch answers at once. The keys follow as
+input taps 3 s later, when the computer is at its prompt. They stop when the
+session ends, when a tap is refused, or when a key press arrives through
+`/api/v1/session/input/event`. The kit's own host has no `[remote_input]`, so
+it attaches an input bridge for the load alone (`hostapi.WithLoadInput`) and
+detaches it after the last key. Keys from a keyboard on the kit go straight to
+the agent, so there the host doesn't see them and types on. A failed load is
+logged and leaves the computer at its prompt. A tape or disk changed while the computer runs is loaded by
+the player.
 
 ## FES appliance releases
 
@@ -6716,7 +6747,8 @@ These cases do not enable a guest keyboard or Programming mode.
 
 The machine surround names the play menu's controls below the left badge while
 playing with the menu available: F12, and the Guide button of the pad in hand
-or Select with its one-second hold. On a capable native display the media
+or Select with its one-second hold. A core without case art shows the same
+plate beside its picture. On a capable native display the media
 picker shows the sequence X Keyboard → F Programming (X then Y on a pad).
 With Programming enabled the same shortcut returns to full screen.
 In the media picker, Esc goes back through folders and slots to the play menu.
@@ -6769,7 +6801,7 @@ local Stop instead. F12 on the idle menu does nothing.
 Shift+F12 during play puts in the next disk of the running title's set and
 leaves the machine on screen (`nextSessionDiskLocked`): the first live drive
 whose title has a set takes the disk after the one in it, after the last one
-the first again. It uses the media picker's own change (`putSetDisk`).On
+the first again. It uses the media picker's own change (`putSetDisk`). On
 the open menu the key does what the next-disk row does. With
 the surround shown, a notice over the machine picture names the disk for four
 seconds; with it off the change is silent. A title without a set opens the

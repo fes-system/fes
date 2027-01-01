@@ -52,12 +52,13 @@ func TestKitHostEntryStartsTheChosenModel(t *testing.T) {
 		model      protocol.KitHostModel
 		want       uint16
 		suffix     bool
+		typed      string
 	}{
-		{"48K alone", "", protocol.KitHostModel{}, 0, false},
-		{"128K alone", "", k128, spectrum128Model, true},
-		{"tape on the 48K", "Rally.tap", protocol.KitHostModel{}, 0, false},
-		{"tape on the 128K", "Rally.tap", k128, spectrum128Model, true},
-		{"128K snapshot with the 48K chosen", "Snap.sna", protocol.KitHostModel{}, spectrum128Model, false},
+		{"48K alone", "", protocol.KitHostModel{}, 0, false, ""},
+		{"128K alone", "", k128, spectrum128Model, true, ""},
+		{"tape on the 48K", "Rally.tap", protocol.KitHostModel{}, 0, false, "J ctrl+P ctrl+P ENTER"},
+		{"tape on the 128K", "Rally.tap", k128, spectrum128Model, true, "ENTER"},
+		{"128K snapshot with the 48K chosen", "Snap.sna", protocol.KitHostModel{}, spectrum128Model, false, ""},
 	} {
 		start := func() catalog.CoreEntry {
 			t.Helper()
@@ -76,6 +77,13 @@ func TestKitHostEntryStartsTheChosenModel(t *testing.T) {
 		entry := start()
 		if got := f.client.settings[entry.GameID].Model; got != tc.want {
 			t.Fatalf("%s: model %d, want %d", tc.name, got, tc.want)
+		}
+		load, err := f.LoadKeys(ctx, entry.GameID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := keyNames(t, load.Keys); got != tc.typed {
+			t.Fatalf("%s: typed %q, want %q", tc.name, got, tc.typed)
 		}
 		if strings.HasSuffix(entry.Title, " (128K/+2)") != tc.suffix || entries[entry.GameID] {
 			t.Fatalf("%s: entry %+v", tc.name, entry)
