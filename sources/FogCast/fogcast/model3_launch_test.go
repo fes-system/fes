@@ -13,6 +13,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -42,6 +43,10 @@ func TestModel3ContractAndHeaders(t *testing.T) {
 	desc := testModel3Descriptor()
 	if !protocol.DeclaresModel3(desc) {
 		t.Fatalf("expected DeclaresModel3=true for %+v", desc)
+	}
+	// The core's page and tile list scanned games only for such a core.
+	if !localcores.FromInspection(corepackage.Inspection{Descriptor: desc}, "").Cartridge {
+		t.Fatal("a Model 3 core plays no scanned games")
 	}
 	alt := desc
 	alt.Core.ID = "org.model3-alt"

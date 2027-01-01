@@ -394,12 +394,14 @@ function M.publish(f)
   elseif state == "ready" then
     availability = "ready"
     headline = M.games(f) or "Ready to open"
-    if f.arcade then
+    if systems.by_core(f) then
       explain = headline == "No games yet" and "Open it to see which game file it needs." or "Open it to choose a game."
     elseif headline and headline:find("^Looking for games") then
       explain = "They show here as FES finds them."
     elseif headline == "No games yet" then
       explain = #f.variants == 1 and "Open it to start, or add games in Settings." or "Open it to choose a model, or add games in Settings."
+    elseif f.arcade then
+      explain = "Open it to choose a game."
     else
       explain = "Open it to choose a model and a game."
     end
@@ -725,8 +727,8 @@ end
 -- A kit core that boots a cartridge image (kit.cores `cartridge`) starts the
 -- scanned cartridges of the systems it plays. They are library rows of those
 -- systems, not core entries, so its family gets a second read, which holds up
--- no other. The core screen lists the same games. Arcade cores share one
--- system, so an arcade core's read names the core.
+-- no other. The core screen lists the same games. Arcade ports share one
+-- system, so a port's read names the core (systems.lua, by_core).
 local function query_cartridges(req, gen)
   req.due = nil
   -- Only the total is wanted: a title counts once, as above.
@@ -749,7 +751,7 @@ local function scan_family(family, gen)
   end
   if not played[1] then return end
   scanned[family.id] = false
-  local req = { family = family, systems = played, ids = family.arcade and { family.id } or nil, retries = 0 }
+  local req = { family = family, systems = played, ids = systems.by_core(family) and { family.id } or nil, retries = 0 }
   requests[#requests + 1] = req
   query_cartridges(req, gen)
 end

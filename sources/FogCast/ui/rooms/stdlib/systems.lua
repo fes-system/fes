@@ -128,4 +128,12 @@ function M.floppy_name(row, unit)
 end
 
 M.refresh()
+
+-- by_core says whether a family's games are told by core id: the arcade
+-- ports share the system "arcade". A board with a system to itself (Sega
+-- Model 3) plays every game of it, as a console does.
+function M.by_core(f)
+  return f.arcade and f.variants[1].system == "arcade"
+end
+
 return M
