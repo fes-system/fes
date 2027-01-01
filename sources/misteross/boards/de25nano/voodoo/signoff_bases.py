@@ -184,12 +184,14 @@ PROCESSOR_SPREAD = (
      'The idle cache accepts a new processor request on start.'),
     # c84ca74d4 has the same 6535 endpoints and total distance
     # 101388 for the R4, R6 and input mux copies of reduce_or_11.
-    ('memory-limit', r'(?:over_end~[135]_' + MUX + r'|reduce_or_11~(?:[0-9]|1[0-3])(?:xsyn(?:_\d+)?)?_' + PLACED + r')',
+    # a8c647172 places over_end~2 alongside ~1 and ~5 and gives
+    # bad_memory~16 the same 6967 endpoints centred at (46, 35).
+    ('memory-limit', r'(?:over_end~[1235]_' + MUX + r'|reduce_or_11~(?:[0-9]|1[0-3])(?:xsyn(?:_\d+)?)?_' + PLACED + r')',
      'The last eight bytes of guest RAM and the high address bits qualify the checked access.'),
     # 0d45d4e3e reports 6846 endpoints centred at (46, 36) for
     # LessThan_1 and bad_memory. Both timer muxes below share 6863
     # endpoints at (45, 36) with the six retimed header[15] copies.
-    ('protection', r'(?:LessThan_1~1|bad_memory~1[127])_' + MUX,
+    ('protection', r'(?:LessThan_1~1|bad_memory~1[1267])_' + MUX,
      'Address range and overlap comparisons reject out-of-range loads and protected writes.'),
     ('timer-check', r'(?:reduce_nor_24~|Mux_379~0_)' + MUX,
      'The timer address comparison selects the polled load and protects the tick word from stores.'),
@@ -335,7 +337,7 @@ PROCESSOR_SPREAD = (
     # In 36a47996d the input reductions of both operands have
     # 7408 endpoints centred at (45, 35) with the same 8 ns clock.
     ('x87-eligibility', r'fpu\|(?:reduce_or_1[23]~(?:[0-3]|5xsyn(?:_\d+)?)|normal\|(?:'
-     r'i[45]~(?:[0-3]|[45]xsyn(?:_\d+)?)|narrow~[01]|i23~[01]))_' + PLACED,
+     r'i[45]~(?:[0-3]|[45]xsyn(?:_\d+)?)|i5~4|narrow~[01]|i23~[01]))_' + PLACED,
      'Operand reductions and normal-lane selection muxes distribute short-lane eligibility.'),
     ('x87-control', r'fpu\|control\[(?:[89]|1[01])\]' + X87_FIELD,
      'Only bits 8 to 11 of the x87 control word select precision and rounding mode.'),
