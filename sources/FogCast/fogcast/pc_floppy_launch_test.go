@@ -340,7 +340,7 @@ func TestIPFFileBecomesRawTracks(t *testing.T) {
 	}
 	damaged := bytes.Clone(file)
 	damaged[30] ^= 1
-	for want, bad := range map[string][]byte{"damaged": damaged, "not an Amiga or Atari ST disk": ipfFixture(3, 0)} {
+	for want, bad := range map[string][]byte{"damaged": damaged, "not an Amiga disk": ipfFixture(2, 0)} {
 		var refused *protocol.APIError
 		if _, _, err := s.ImportCoreMedia(ctx, int64(len(bad)), bytes.NewReader(bad)); !errors.As(err, &refused) || !refused.ForUser || !strings.Contains(refused.Message, want) {
 			t.Fatalf("%s: %v", want, err)

@@ -3,6 +3,7 @@ package amigatracks
 import (
 	"encoding/binary"
 	"errors"
+	"slices"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
@@ -13,8 +14,10 @@ import (
 // protection, which a list of sectors can't hold, is refused.
 
 var (
+	// ErrNotAtariST reports a disk of another computer.
+	ErrNotAtariST = errors.New("this IPF is not an Atari ST disk")
 	// ErrSTProtected reports a disk whose protection needs its raw tracks.
-	ErrSTProtected = errors.New("this disk is copy-protected in a way that the FES Atari ST can't play yet")
+	ErrSTProtected = errors.New("this disk has a copy protection or a format that the FES Atari ST can't play yet")
 	// ErrSTFull reports a disk with more sectors a track than the drive reads.
 	ErrSTFull = errors.New("this disk has more on each track than the FES Atari ST can read yet")
 )
@@ -32,8 +35,15 @@ const (
 	stSyncCRC        = 0xcdb4 // the checksum after the three bytes
 )
 
-// sectorImage makes the .st image of a disk.
-func sectorImage(tracks []*track) ([]byte, error) {
+// AtariSTFromIPF makes the .st image of an Atari ST disk in an IPF file.
+func AtariSTFromIPF(file []byte) ([]byte, error) {
+	platforms, tracks, err := readIPF(file)
+	if err != nil {
+		return nil, err
+	}
+	if platforms != nil && !slices.Contains(platforms, platformAtariST) {
+		return nil, ErrNotAtariST
+	}
 	var found [stMaxCylinders * 2][][]byte
 	perTrack, cylinders, heads := stPlainSectors, stMinCylinders, 1
 	for n, t := range tracks {
@@ -41,14 +51,14 @@ func sectorImage(tracks []*track) ([]byte, error) {
 			continue
 		}
 		sectors, err := t.stSectors(n / 2)
-		if err != nil && n/2 >= stMinCylinders {
-			continue // what a mastering machine left past the disk's end
-		}
 		if err != nil {
 			return nil, err
 		}
-		if len(sectors) == 0 || n >= len(found) {
+		if len(sectors) == 0 {
 			continue
+		}
+		if n >= len(found) {
+			return nil, ErrSTProtected
 		}
 		found[n] = sectors
 		perTrack = max(perTrack, len(sectors))

@@ -711,7 +711,7 @@ func TestKitHostEntryMakesSectorsOfAnAtariSTDisk(t *testing.T) {
 		}
 	}
 	var refused *protocol.APIError
-	if _, err := s.KitHostEntry(ctx, pkg.PackageID, ids["amiga.ipf"]); !errors.As(err, &refused) || !refused.ForUser || !strings.Contains(refused.Message, "another computer") {
+	if _, err := s.KitHostEntry(ctx, pkg.PackageID, ids["amiga.ipf"]); !errors.As(err, &refused) || !refused.ForUser || !strings.Contains(refused.Message, "not an Atari ST disk") {
 		t.Fatalf("an Amiga disk: %v", err)
 	}
 }

@@ -1468,8 +1468,8 @@ With the optional `fes.media.pc-floppy-tracks` they take an `.ipf` too, the
 format of copy-protected originals. The host converts the file to an
 [image of raw tracks](../../mister-packages/docs/computer-io.md#images-of-raw-tracks-fesmediapc-floppy-tracks-10)
 as it is imported, and the library holds that image: its digest is the medium's
-ID, and the name keeps `.ipf`. An IPF of an Atari ST disk becomes its `.st` sectors
-instead, unless it is copy-protected; that of any other computer is refused. Such
+ID, and the name keeps `.ipf`. An IPF of another computer's disk is refused (from an
+Atari ST's games folder, the host takes an unprotected one as its `.st` sectors). Such
 a disk is always write-protected. A package without the interface, or a kit
 whose software doesn't know it, takes ADFs alone.
 

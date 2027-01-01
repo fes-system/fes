@@ -36,8 +36,8 @@ const (
 
 var signature = []byte("CAPS\x00\x00\x00\x0c")
 
-// ErrUnknownComputer reports a disk of a computer that FES plays no IPF of.
-var ErrUnknownComputer = errors.New("this IPF is not an Amiga or Atari ST disk")
+// ErrNotAmiga reports a disk of another computer.
+var ErrNotAmiga = errors.New("this IPF is not an Amiga disk")
 
 // HeadBytes is how much of a file IsIPF needs.
 const HeadBytes = 8
@@ -49,19 +49,14 @@ type ipfTrack struct {
 	cylinder, side, density, start, cells, blocks uint32
 }
 
-// FromIPF makes what a drive plays of an IPF file: the image of an Amiga disk,
-// or the sectors of an Atari ST disk.
+// FromIPF makes the image of an Amiga disk in an IPF file.
 func FromIPF(file []byte) ([]byte, error) {
 	platforms, tracks, err := readIPF(file)
 	if err != nil {
 		return nil, err
 	}
-	// A file that names no computer is as old as the Amiga's.
 	if platforms != nil && !slices.Contains(platforms, platformAmiga) {
-		if slices.Contains(platforms, platformAtariST) {
-			return sectorImage(tracks)
-		}
-		return nil, ErrUnknownComputer
+		return nil, ErrNotAmiga
 	}
 	image := make([]byte, ImageBytes)
 	for n, t := range tracks {
@@ -76,8 +71,8 @@ func FromIPF(file []byte) ([]byte, error) {
 	return image, nil
 }
 
-// readIPF reads the computers that an IPF file names and the tracks it has, by
-// cylinder*2+side.
+// readIPF reads the computers that an IPF file names, none for an old file, and
+// the tracks it has, by cylinder*2+side.
 func readIPF(file []byte) (platforms []uint32, tracks []*track, err error) {
 	if len(file) > MaxIPFBytes || !IsIPF(file) {
 		return nil, nil, errors.New("not an IPF file")
