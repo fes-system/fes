@@ -865,11 +865,16 @@ func TestInventorySaysWhatACoreUses(t *testing.T) {
 		}
 		return FromInspection(corepackage.Inspection{PackageID: strings.Repeat("a", 64), Descriptor: d}, "/installed/package")
 	}
-	if got := inspect("fes.keyboard.hid"); got.VideoParts || got.CPUPicture || got.MIDI {
+	if got := inspect("fes.keyboard.hid"); got.VideoParts || got.CPUPicture || got.MIDI || got.HardDisk {
 		t.Fatalf("plain core uses %+v", got)
 	}
 	if got := inspect("fes.fabric.video.raster-rgb888"); !got.VideoParts {
 		t.Fatal("video socket not seen")
+	}
+	amiga := corepackage.Descriptor{ABI: corepackage.Contract{ID: protocol.ComputerABIID, Major: 1, Minor: 1},
+		Interfaces: []corepackage.Interface{{ID: protocol.AtaDiskInterface().ID, Major: 1, Required: true}}}
+	if got := FromInspection(corepackage.Inspection{Descriptor: amiga}, ""); !got.HardDisk {
+		t.Fatal("hard disk not seen")
 	}
 	if got := inspect("fes.capture.pc386-native"); !got.CPUPicture {
 		t.Fatal("CPU picture not seen")

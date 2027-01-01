@@ -2748,7 +2748,8 @@ chosen in the Y menu, through `hardware.open_media` with the entry's package
 and media identity. A folder game has no entry to keep a chosen disk in, so its
 menu offers none. While a disk set runs,
 Next disk changes to the set's next disk. A computer whose core
-the host can start with nothing in its drive has **Turn on**, with or without games in the list: the package starts alone, the
+the host can start with nothing in its drive has **Turn on** (**Turn on with no disk** for a machine with a hard disk, which shows
+**Choose a hard disk** until one is set up), with or without games in the list: the package starts alone, the
 host holds its firmware (`families.host_starts`), or a BIOS folder does. It calls
 `session.launch_core`, and the host makes the entry with
 `Service.KitHostMachine`, which takes BIOS-folder firmware by the core's system.
