@@ -706,12 +706,13 @@ var de25MisterShellMedia = []DE25StandardInterface{
 // DE25MisterShellInterfaces returns the supported fes.mister-shell 1.3
 // interface set advertised by DE25 /v1/capabilities.
 func DE25MisterShellInterfaces() []DE25StandardInterface {
-	out := make([]DE25StandardInterface, 0, len(de25MisterShellRequired)+len(de25MisterShellWindow)+len(de25MisterShellMedia)+2)
+	out := make([]DE25StandardInterface, 0, len(de25MisterShellRequired)+len(de25MisterShellWindow)+len(de25MisterShellMedia)+3)
 	out = append(out, de25MisterShellRequired...)
 	out = append(out, de25MisterShellWindow...)
 	out = append(out, de25MisterShellMedia...)
 	out = append(out, DE25StandardInterface{ID: DE25NativeCaptureID, Major: 1, Minor: 0})
 	out = append(out, DE25StandardInterface{ID: GamepadAnalogInterfaceID, Major: 1, Minor: 0, Required: true})
+	out = append(out, DE25StandardInterface{ID: protocol.ArcadeRotationInterfaceID, Major: 1, Minor: 0, Required: true})
 	return out
 }
 
@@ -758,7 +759,11 @@ func CheckDE25MisterShellContract(d corepackage.Descriptor) error {
 	if declares(GamepadAnalogInterfaceID, 1, 0, true) {
 		sticks = 1
 	}
-	if len(d.Interfaces) != len(de25MisterShellRequired)+files+window+capture+sticks {
+	turn := 0
+	if protocol.DeclaresArcadeRotation(d) {
+		turn = 1
+	}
+	if len(d.Interfaces) != len(de25MisterShellRequired)+files+window+capture+sticks+turn {
 		return incompatible("DE25 MiSTer shell interfaces differ")
 	}
 	for _, want := range de25MisterShellRequired {

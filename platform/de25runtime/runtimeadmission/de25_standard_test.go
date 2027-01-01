@@ -607,6 +607,28 @@ func TestDE25MisterShellContract(t *testing.T) {
 		t.Fatalf("optional sticks got %s want unsupported_interface", got)
 	}
 
+	// The arcade contract supplements the shell, alongside media and analog input.
+	rotation := corepackage.Interface{ID: protocol.ArcadeRotationInterfaceID, Major: 1, Required: true}
+	arcade := misterShellDescriptor(12, true, true)
+	arcade.Interfaces = append(arcade.Interfaces, rotation, corepackage.Interface{ID: GamepadAnalogInterfaceID, Major: 1, Required: true})
+	if err := CheckDE25MisterShellContract(arcade); err != nil {
+		t.Fatal(err)
+	}
+	if err := compat.checkDescriptor(arcade); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []corepackage.Interface{
+		{ID: rotation.ID, Major: 1},
+		{ID: rotation.ID, Major: 2, Required: true},
+		{ID: rotation.ID, Major: 1, Minor: 1, Required: true},
+	} {
+		core := misterShellDescriptor(12, true, true)
+		core.Interfaces = append(core.Interfaces, bad)
+		if got := ErrorCode(CheckDE25MisterShellContract(core)); got != "unsupported_interface" {
+			t.Fatalf("bad arcade declaration %+v: %s", bad, got)
+		}
+	}
+
 	// Format-6 declarative slots are admitted on both MiSTer shell and standard computer contracts.
 	f6Shell := misterShellDescriptor(3, true, true)
 	f6Shell.Format = 6

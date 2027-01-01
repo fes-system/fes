@@ -793,6 +793,11 @@ func (p *programService) startCpuHdmiLocked(ctx context.Context, view ProgramSer
 			}
 		}
 		w := cpuhdmi.NewWorker(p.workerPool, backend)
+		if p.computer != nil && !isPRShell {
+			if d := p.computer.MisterShell(); d != nil {
+				w.SetArcadeTurn(d.ArcadeTurn())
+			}
+		}
 		if p.cpuHdmi.slotSess != nil {
 			w.SetSlotSession(p.cpuHdmi.slotSess)
 		}

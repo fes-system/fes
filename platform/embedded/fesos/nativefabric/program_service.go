@@ -2161,6 +2161,13 @@ func (s *ProgramService) loadMisterArcade(ctx context.Context, session ProgramSe
 		return p.fail(err)
 	}
 	actions := m.PadActions()
+	// An MRA can arrive after the presenter has started. Apply it only to
+	// this generation; the next game may select the opposite orientation.
+	p.cpuHdmi.mu.Lock()
+	if w := p.cpuHdmi.worker; w != nil {
+		w.SetArcadeTurn(m.ArcadeTurn())
+	}
+	p.cpuHdmi.mu.Unlock()
 	p.viewMu.Lock()
 	p.misterPadActions = actions
 	p.mediaUnits[0] = programMediaUnitState{

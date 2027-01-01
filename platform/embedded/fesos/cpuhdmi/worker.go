@@ -302,6 +302,7 @@ type Worker struct {
 	ovHasFrame bool
 	ovView     OverlayView
 	ovSeq      atomic.Uint64
+	gameTurn   uint8 // FESMRA1, protected by ovMu
 
 	capMu          sync.Mutex
 	rawWaiters     []chan frameCaptureResult
@@ -354,6 +355,17 @@ func (w *Worker) SetSlotSession(sess *smp.SlotSession) {
 	w.mu.Lock()
 	w.slotSess = sess
 	w.mu.Unlock()
+}
+
+// SetArcadeTurn changes the game image only. Publish the layout and the
+// turn together so a running session never uses the previous game's mask.
+func (w *Worker) SetArcadeTurn(turn uint8) {
+	w.ovMu.Lock()
+	if w.gameTurn != turn {
+		w.gameTurn = turn
+		w.ovSeq.Add(1)
+	}
+	w.ovMu.Unlock()
 }
 
 // SetOverlay installs or clears the active 1280x720 premultiplied ARGB8888 UI
@@ -655,18 +667,27 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		}
 	}
 
+	var rotation uint8
+	var arcade arcadePicture
 	for !w.stopReq.Load() {
 		latestOvSeq := w.ovSeq.Load()
 		if latestOvSeq != overlayGenSeen {
 			w.ovMu.Lock()
+			rotation = w.gameTurn
+			portrait := rotation == 2 || rotation == 3
 			if w.ovVisible && w.ovHasFrame {
 				ov := w.ovView
+				if portrait {
+					ov.Picture = portraitPicture
+				}
 				if cfg.NDSLayout == NDSLayoutStacked {
 					ov.Picture = image.Rect(400, 0, 880, 720)
 				} else if cfg.NDSLayout == NDSLayoutSideBySide {
 					ov.Picture = image.Rect(160, 180, 1120, 540)
 				}
 				activeOverlay = scaler.prepareOverlay(&ov)
+			} else if portrait {
+				activeOverlay = scaler.prepareOverlay(&OverlayView{Picture: portraitPicture})
 			} else if cfg.NDSLayout != NDSLayoutNone {
 				var maskView OverlayView
 				if cfg.NDSLayout == NDSLayoutStacked {
@@ -689,7 +710,9 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 
 		var frame capturedFrame
 		var seenProgress, found bool
-		if cfg.Mode == ModeFrame {
+		// Quarter turns need complete columns, not stripes that the core is writing.
+		wholeFrame := cfg.Mode == ModeFrame || rotation > 1
+		if wholeFrame {
 			frame, found = chooseNewestFrame(w.backend, &mapping, &initial, lastPresented)
 		} else {
 			frame, seenProgress, found = chooseStripeCandidate(w.backend, &mapping, &initial, lastPresented)
@@ -823,7 +846,7 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 		// Switch layouts and update the keyboard on a back slot. Normal
 		// surrounds retain their existing direct beam path.
 		dockChanged := (activeSlotDocked || activeOverlay.picture().Dy() < PictureHeight) && lastRenderedOvGen != overlayGenSeen
-		useBeamDirect := cfg.Mode == ModeBeam && !overlayOnlyRefresh && !direct && hasActiveSlot && raster.active &&
+		useBeamDirect := cfg.Mode == ModeBeam && !wholeFrame && !overlayOnlyRefresh && !direct && hasActiveSlot && raster.active &&
 			useCrop == activeSlotCropped && !dockChanged
 		var targetSlot uint8
 		if useBeamDirect {
@@ -952,7 +975,14 @@ func (w *Worker) runLoop(cfg Config, mapping Mapping, initial [CaptureSlotCount]
 			lastInterlaced = false
 		}
 
-		if cfg.Mode == ModeFrame || overlayOnlyRefresh || frame.interlaced || direct {
+		if rotation > 1 && !direct {
+			if !arcade.orient(scaleSrc, scaleStride, scaleW, scaleH, scaleFmt, scalePal, rotation) {
+				failureMessage = "cpuhdmi: invalid arcade picture"
+				break
+			}
+			scaleSrc, scaleStride, scaleW, scaleH, scaleFmt, scalePal = arcade.source, arcade.stride, arcade.width, arcade.height, FormatBGRX8888, nil
+		}
+		if wholeFrame || overlayOnlyRefresh || frame.interlaced || direct {
 			var err error
 			if direct {
 				err = scaler.CopyDirectFrame(frame.pixels, frame.strideWords, mapping.ScanoutSlots[targetSlot], activeOverlay)

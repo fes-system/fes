@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package cpuhdmi
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+)
+
+// Each side has a unique colour. A mirror, a reversed turn, and reusing a
+// previous game's orientation produce different corner pixels.
+func TestArcadeTurnPresentation(t *testing.T) {
+	b := newFakeWorkerBackend(t)
+	w := NewWorker(nil, b)
+	cfg := DefaultConfig()
+	cfg.Scale = ScaleNearest
+	cfg.CRT = CRTNone
+	cfg.Mode = ModeFrame
+	if err := w.Start(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Stop(context.Background())
+	for i, tc := range []struct {
+		turn   uint8
+		want   [4]byte
+		aspect bool
+	}{
+		{1, [4]byte{1, 3, 4, 6}, false},
+		{2, [4]byte{4, 1, 6, 3}, true},
+		{3, [4]byte{3, 6, 1, 4}, true},
+		{4, [4]byte{6, 4, 3, 1}, false},
+		{0, [4]byte{1, 3, 4, 6}, false},
+	} {
+		w.SetArcadeTurn(tc.turn)
+		seq := uint32(10 + i)
+		slot := i % CaptureSlotCount
+		publishFakeSlot(b, slot, seq, 3, 2, FormatBGRX8888, func(pixels []uint32) {
+			for y := 0; y < 2; y++ {
+				for x := 0; x < 3; x++ {
+					pixels[CaptureStrideWordsBGRX*y+x] = uint32(y*3+x+1) << 16
+				}
+			}
+		})
+		waitUntil(t, time.Second, func() bool { return w.Status().LastSourceSequence == seq }, "arcade frame")
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		frame, err := w.CaptureFrame(ctx, "display")
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		x := PictureLeft
+		if tc.aspect {
+			x = (OutWidth - 540) / 2
+		}
+		pixel := func(x, y int) byte { return frame.RGB24[3*(y*int(frame.Width)+x)] }
+		corners := [4]byte{pixel(x, 0), pixel(OutWidth-1-x, 0), pixel(x, OutHeight-1), pixel(OutWidth-1-x, OutHeight-1)}
+		if corners != tc.want {
+			t.Fatalf("turn %d: corners %v, want %v", tc.turn, corners, tc.want)
+		}
+		raw, err := w.CaptureFrame(context.Background(), "raw")
+		if err != nil || raw.Width != 3 || raw.Height != 2 || !slices.Equal(raw.RGB24[:3], []byte{1, 0, 0}) {
+			t.Fatalf("turn %d changed raw output: %v", tc.turn, err)
+		}
+	}
+}
