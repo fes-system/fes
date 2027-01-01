@@ -4,7 +4,7 @@ set -u
 PR=$1 H=$2 SELECTION=$3 K=${4:-core}
 Q=${SEAL_Q:-/home/deano/lander-hilq}; B=$Q/builds/$PR-${H:0:8}
 RW=${DE25_REMOTE_ROOT:-/home/deano/fes-hil-work}; RB=$RW/hilq/builds/$PR-${H:0:8}
-REMOTE_REPO=${DE25_REMOTE_REPO:-$RW/fes}; LOCAL_REPO=${DE25_LOCAL_REPO:-/home/deano/codex-jobs/de25-kit-parity-p3-20261116/wt}
+REMOTE_REPO=${DE25_REMOTE_REPO:-$RW/fes}; LOCAL_REPO=${DE25_LOCAL_REPO:-/home/deano/hil-assets/de25-source/wt}
 # FES main on Powerboat is the source for org trial builds.
 if [[ "$SELECTION" == de25:org-* ]]; then LOCAL_REPO=${DE25_ORG_LOCAL_REPO:-/home/deano/fes}; fi
 HOST=${SEAL_HOST:-fes-build-3090}; QUARTUS_PRO=${DE25_QUARTUS_PRO:-/data/altera_pro/26.3/quartus}

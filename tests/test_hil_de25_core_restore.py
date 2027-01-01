@@ -1217,7 +1217,7 @@ class De25CoreRestoreTests(unittest.TestCase):
 
         def run(case: str, files: dict[str, str], *, override: Path | None = None,
                 broken_checkout: bool = False,
-                package_head: str | None = None) -> subprocess.CompletedProcess[str]:
+                package_head: str | None = None, clone: bool = False) -> subprocess.CompletedProcess[str]:
             root = Path(tempfile.mkdtemp(prefix=f"fes-de25-deployed-{case}-"))
             self.addCleanup(shutil.rmtree, root, True)
             checkout = root / "wt"
@@ -1230,7 +1230,7 @@ class De25CoreRestoreTests(unittest.TestCase):
             deployed_dir.mkdir()
             # Nothing beside the copy, and nothing in its parent, is the helper.
             self.assertFalse((deployed_dir.parent / "de25_menu_ready.py").exists())
-            old_root = "ROOT=/home/deano/codex-jobs/de25-kit-parity-p3-20261116"
+            old_root = "ROOT=/home/deano/hil-assets/de25-source"
             script = DRIVER.read_text()
             self.assertIn(old_root, script)
             (deployed_dir / "hil-de25-core.sh").write_text(script.replace(old_root, f"ROOT={root}", 1))
@@ -1251,6 +1251,11 @@ class De25CoreRestoreTests(unittest.TestCase):
                 env["HIL_DE25_MENU_SCRIPTS"] = str(override)
             if package_head is not None:
                 env["FES_NIGHTLY_SOFTWARE_HEAD"] = head
+            if clone:
+                # The source clone is gone: GitHub is this checkout, moved aside.
+                checkout.rename(root / "github")
+                env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{root / 'github'}.insteadOf",
+                           GIT_CONFIG_VALUE_0="https://github.com/fes-system/fes.git")
             result = subprocess.run(
                 ["/bin/bash", str(deployed_dir / "hil-de25-core.sh"),
                  "D25", "398", package_head or head, str(root / "build"), str(evidence)],
@@ -1269,6 +1274,12 @@ class De25CoreRestoreTests(unittest.TestCase):
         recorded = (found.evidence / "out/menu-scripts.txt").read_text().strip()  # type: ignore[attr-defined]
         self.assertEqual(Path(recorded.split("=", 1)[1]), (found.root / "wt/scripts").resolve())  # type: ignore[attr-defined]
         self.assertTrue((found.evidence / "logs/kit-software-build.log").is_file())  # type: ignore[attr-defined]
+
+        # A cleanup took the source clone away: the runner makes it again.
+        again = run("cloned", modules, clone=True)
+        self.assertIn("exact-head managed DE25 kit-software build failed", again.stdout)
+        self.assertTrue((again.root / "wt/.git").exists())  # type: ignore[attr-defined]
+        self.assertEqual(list(again.root.glob("clone.*")), [])  # type: ignore[attr-defined]
 
         # A nightly's older package: the software comes from the named newer commit.
         older = run("older-package", modules, package_head="b" * 40)
