@@ -7687,7 +7687,10 @@ intervals up to half an hour, and as soon as a games folder that was away answer
 The places, the folders FES added and those left out are in `places.json`, and the
 last whole listing of each place in `index.json`, both in
 `/run/fogcast/fesdata3/games-places` on a kit and `games-places` beside the catalog
-elsewhere. At start that listing is matched first, so a new version of FES that
+elsewhere. A `places.json` or `bios.json` that FES reads but can't make sense of
+is renamed `<name>.unreadable-<UTC time>`, logged with its path, and FES starts
+without it, so the next scan finds the folders again instead of the host failing
+to start. At start that listing is matched first, so a new version of FES that
 knows another system or file type adds its folders before the place is read, or
 while it is away. On a kit without a place of the player's own, each folder that
 holds several of its games folders becomes one, once (`adopted` in `places.json`):
