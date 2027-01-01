@@ -34,24 +34,20 @@ func newContentPageShares(mgr *smbclient.Manager, service *nativefabric.ProgramS
 
 func (c *contentPageShares) ListConfiguredShares(context.Context) []contentpage.ConfiguredShare {
 	st := c.mgr.Status()
-	if !st.Mounted && st.URL == "" {
+	if !st.Mounted && st.Share == "" {
 		return nil
 	}
-	host, _, share, _, err := smbclient.ParseShareURL(st.URL)
-	if err != nil {
-		return []contentpage.ConfiguredShare{{
-			ID:      contentPageShareID,
-			Server:  st.URL,
-			Mounted: st.Mounted,
-			Error:   st.LastError,
-		}}
+	server := st.Host
+	if server == "" {
+		server = st.Share
 	}
 	return []contentpage.ConfiguredShare{{
-		ID:      contentPageShareID,
-		Server:  host,
-		Share:   share,
-		Mounted: st.Mounted,
-		Error:   st.LastError,
+		ID:       contentPageShareID,
+		Server:   server,
+		Share:    st.ShareName,
+		Username: st.Username,
+		Mounted:  st.Mounted,
+		Error:    st.LastError,
 	}}
 }
 
@@ -67,10 +63,11 @@ func (c *contentPageShares) AddShare(ctx context.Context, req contentpage.ShareA
 	server := strings.TrimLeft(strings.TrimSpace(req.Server), `\/`)
 	share := strings.Trim(strings.TrimSpace(req.Share), `\/`)
 	cfg, err := smbclient.ValidateConfig(smbclient.ShareConfig{
-		URL:      fmt.Sprintf("smb://%s/%s", server, share),
-		Username: req.Username,
-		Password: req.Password,
-		Domain:   req.Domain,
+		Share:     fmt.Sprintf("smb://%s/%s", server, share),
+		Username:  req.Username,
+		Password:  req.Password,
+		Domain:    req.Domain,
+		AutoMount: true,
 	})
 	if err != nil {
 		return contentpage.ConfiguredShare{}, err
@@ -82,18 +79,25 @@ func (c *contentPageShares) AddShare(ctx context.Context, req contentpage.ShareA
 		return contentpage.ConfiguredShare{}, err
 	}
 	if programWritableVol != nil && c.service != nil {
-		if raw, encErr := smbclient.EncodeConfig(cfg); encErr == nil {
-			_ = runWithShellStorage(ctx, c.service, c.lease, func(rCtx context.Context) error {
-				return writeShellFATFile(rCtx, smbclient.ConfigPath, raw)
-			})
+		raw, encErr := smbclient.EncodeConfig(cfg)
+		if encErr != nil {
+			_ = c.mgr.Unmount()
+			return contentpage.ConfiguredShare{}, encErr
+		}
+		if saveErr := runWithShellStorage(ctx, c.service, c.lease, func(rCtx context.Context) error {
+			return writeShellFATFile(rCtx, smbclient.ConfigPath, raw)
+		}); saveErr != nil {
+			_ = c.mgr.Unmount()
+			return contentpage.ConfiguredShare{}, saveErr
 		}
 	}
 	return contentpage.ConfiguredShare{
-		ID:      contentPageShareID,
-		Server:  server,
-		Share:   share,
-		Mounted: st.Mounted,
-		Error:   st.LastError,
+		ID:       contentPageShareID,
+		Server:   server,
+		Share:    share,
+		Username: cfg.Username,
+		Mounted:  st.Mounted,
+		Error:    st.LastError,
 	}, nil
 }
 
@@ -105,12 +109,14 @@ func (c *contentPageShares) RemoveShare(ctx context.Context, id string) error {
 		return err
 	}
 	if programWritableVol != nil && c.service != nil {
-		_ = runWithShellStorage(ctx, c.service, c.lease, func(rCtx context.Context) error {
+		if err := runWithShellStorage(ctx, c.service, c.lease, func(rCtx context.Context) error {
 			if err := programWritableVol.RemoveFile(rCtx, smbclient.ConfigPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 			return programWritableVol.Flush()
-		})
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }

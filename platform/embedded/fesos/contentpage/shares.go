@@ -45,11 +45,18 @@ type ShareAddRequest struct {
 
 // ConfiguredShare is the JSON representation returned in /api/state and POST /api/shares.
 type ConfiguredShare struct {
-	ID      string `json:"id"`
-	Server  string `json:"server"`
-	Share   string `json:"share"`
-	Mounted bool   `json:"mounted"`
-	Error   string `json:"error,omitempty"`
+	ID       string `json:"id"`
+	Server   string `json:"server"`
+	Share    string `json:"share"`
+	Username string `json:"username,omitempty"`
+	Mounted  bool   `json:"mounted"`
+	Error    string `json:"error,omitempty"`
+}
+
+// NetworkSharesState matches state.network_shares in content_page.html.
+type NetworkSharesState struct {
+	Supported bool              `json:"supported"`
+	Shares    []ConfiguredShare `json:"shares"`
 }
 
 // SharesProvider connects the FesOS LAN content page to smbclient.

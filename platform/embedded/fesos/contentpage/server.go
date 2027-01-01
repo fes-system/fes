@@ -262,13 +262,13 @@ type stateGame struct {
 }
 
 type statePayload struct {
-	Storage     hostclient.LibraryStorage     `json:"storage"`
-	Systems     []stateSystem                 `json:"systems"`
-	Games       []stateGame                   `json:"games"`
-	Shares      []ConfiguredShare             `json:"shares,omitempty"`
-	BIOS        []contentpage.BIOSItem        `json:"bios,omitempty"`
-	Scanning    bool                          `json:"scanning"`
-	Maintenance *maintenanceCaps              `json:"maintenance,omitempty"`
+	Storage       hostclient.LibraryStorage `json:"storage"`
+	Systems       []stateSystem             `json:"systems"`
+	Games         []stateGame               `json:"games"`
+	NetworkShares *NetworkSharesState       `json:"network_shares,omitempty"`
+	BIOS          []contentpage.BIOSItem    `json:"bios,omitempty"`
+	Scanning      bool                      `json:"scanning"`
+	Maintenance   *maintenanceCaps          `json:"maintenance,omitempty"`
 }
 
 func (s *Server) refreshOnce(ctx context.Context, refreshBackend bool) error {
@@ -338,7 +338,14 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s.shares != nil {
-		out.Shares = s.shares.ListConfiguredShares(r.Context())
+		shares := s.shares.ListConfiguredShares(r.Context())
+		if shares == nil {
+			shares = []ConfiguredShare{}
+		}
+		out.NetworkShares = &NetworkSharesState{
+			Supported: true,
+			Shares:    shares,
+		}
 	}
 	for _, spec := range specs {
 		out.Systems = append(out.Systems, stateSystem{

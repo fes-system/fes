@@ -153,6 +153,21 @@ func TestSharesRoutesLifecycle(t *testing.T) {
 		t.Fatalf("empty address = %d, want 400", rec.Code)
 	}
 
+	// Empty state still exposes network_shares wrapper so the tab is visible.
+	rec = doShareReq(h, cookie, http.MethodGet, "/api/state", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("empty state = %d %s", rec.Code, rec.Body.String())
+	}
+	var emptyState struct {
+		NetworkShares *NetworkSharesState `json:"network_shares"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &emptyState); err != nil {
+		t.Fatalf("unmarshal empty state: %v", err)
+	}
+	if emptyState.NetworkShares == nil || !emptyState.NetworkShares.Supported || emptyState.NetworkShares.Shares == nil || len(emptyState.NetworkShares.Shares) != 0 {
+		t.Fatalf("empty network_shares = %+v, want supported=true shares=[]", emptyState.NetworkShares)
+	}
+
 	// Add share
 	rec = doShareReq(h, cookie, http.MethodPost, "/api/shares", `{"server":"192.168.1.10","share":"Games","username":"deano"}`)
 	if rec.Code != http.StatusCreated {
@@ -163,10 +178,19 @@ func TestSharesRoutesLifecycle(t *testing.T) {
 		t.Fatalf("added = %+v err=%v", added, err)
 	}
 
-	// State includes configured share
+	// State includes configured share inside network_shares wrapper
 	rec = doShareReq(h, cookie, http.MethodGet, "/api/state", "")
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"smb0"`)) {
-		t.Fatalf("state missing share: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("state = %d %s", rec.Code, rec.Body.String())
+	}
+	var st struct {
+		NetworkShares *NetworkSharesState `json:"network_shares"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("unmarshal state: %v", err)
+	}
+	if st.NetworkShares == nil || !st.NetworkShares.Supported || len(st.NetworkShares.Shares) != 1 || st.NetworkShares.Shares[0].ID != "smb0" {
+		t.Fatalf("state network_shares = %+v, want supported=true with smb0", st.NetworkShares)
 	}
 
 	// Remove missing -> 404
