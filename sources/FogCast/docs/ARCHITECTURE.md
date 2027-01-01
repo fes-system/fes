@@ -4707,7 +4707,10 @@ provenance, except objects imported in the last 15 minutes. It holds the
 service's lifecycle admission, so it does not interleave with launch
 preparation or title edits in the same host. Removing a title keeps its bytes;
 this is what then frees them. Like remote-cache cleanup, freed pages are reused
-by later imports and the file does not shrink. Tenfoot's Settings → Storage
+by later imports. When the removal leaves 32 MiB or more of free pages and at
+most 64 MiB in use, the file is then shrunk, because each change of kit software
+copies the whole file within a fixed time; if that fails, the removal stands and
+the next cleanup tries again. Tenfoot's Settings → Storage
 calls these routes. `DELETE /api/v1/library/storage/unused-media/{id}` removes
 one object by its media ID (the SHA-256 of its bytes) under the same rule: an
 object in use or imported in the last 15 minutes is refused as `BUSY` (409),

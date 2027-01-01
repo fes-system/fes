@@ -70,7 +70,8 @@ section is listed only when it has rows; Controllers appears while at least one 
   uses, such as a removed title's cartridge. A asks once, then A again
   removes them all. Anything imported in the last 15 minutes is kept, so a
   pick that is about to become a title is never removed. The catalog keeps
-  the freed space and new imports fill it first; the file does not shrink.
+  the freed space and new imports fill it first. The file shrinks
+  only after a large removal (32 MiB or more free, at most 64 MiB in use).
   Listed where the launcher edits the host's library, not on a paired kit.
 - **Deleting games:** Details on a game from a games folder (not a core
   title) offers Remove; confirming deletes its file from the card (with the
