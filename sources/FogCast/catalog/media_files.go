@@ -24,7 +24,7 @@ import (
 // to 2 GiB imported by older hosts are still in the database; importing one
 // again moves it to a file.
 const (
-	databaseMediaLimit = MaxCoreMediaBytes
+	databaseMediaLimit = 32 << 20
 	mediaFileSuffix    = ".img"
 	mediaImportPrefix  = ".import-"
 	// abandonedImportAge is how long an unfinished import file goes without a

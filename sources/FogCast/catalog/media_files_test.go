@@ -137,6 +137,9 @@ func TestHardDiskFromAnOlderHostMovesToAFile(t *testing.T) {
 		}
 	}
 	read()
+	if databaseMediaLimit != 32<<20 {
+		t.Fatalf("a kit hashes %d bytes at each selection", databaseMediaLimit)
+	}
 	if _, created, err := s.ImportHardDiskMediaStream(ctx, int64(len(image)), bytes.NewReader(image)); err != nil || created {
 		t.Fatalf("import again %v %v", created, err)
 	}
