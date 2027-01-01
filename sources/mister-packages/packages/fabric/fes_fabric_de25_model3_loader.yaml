@@ -9,7 +9,7 @@ description: >-
   LPDDR4 Bank B. Manifest-only required interface: grants no capability bit and
   requires fes.memory.hps-ddr 1.0 and fes.fabric.de25-hps-window 1.0.
 major: 1
-minor: 6
+minor: 7
 constants:
   - {name: FesDe25Model3LoaderPeripheralOffset, value: 0x10440}
   - {name: FesDe25Model3LoaderSpan, value: 0x40}
@@ -43,6 +43,8 @@ constants:
   - {name: FesDe25Model3LoaderCfgStep21, value: 0x04}
   - {name: FesDe25Model3LoaderCfgVrom64, value: 0x08}
   - {name: FesDe25Model3LoaderCfgSki, value: 0x10}
+  - {name: FesDe25Model3LoaderCfgDsb2, value: 0x20}
+  - {name: FesDe25Model3LoaderCfgDsb232m, value: 0x40}
   - {name: FesDe25Model3LoaderSecKeyOffset, value: 0xAC}
   - {name: FesDe25Model3LoaderCmdRun, value: 0x52554E21}
   - {name: FesDe25Model3LoaderCmdStop, value: 0x53544F50}
@@ -55,6 +57,10 @@ constants:
   - {name: FesDe25Model3LoaderBankBBytes, value: 0x10000000}
   - {name: FesDe25Model3LoaderBankBVromHiOffset, value: 0x20000000}
   - {name: FesDe25Model3LoaderBankBVromHiBytes, value: 0x02000000}
+  - {name: FesDe25Model3LoaderBankBDsb2PrgOffset, value: 0x06280000}
+  - {name: FesDe25Model3LoaderBankBDsb2PrgBytes, value: 0x00020000}
+  - {name: FesDe25Model3LoaderBankBDsb2MpegOffset, value: 0x22000000}
+  - {name: FesDe25Model3LoaderBankBDsb2MpegBytes, value: 0x02000000}
   - {name: FesDe25Model3LoaderBackupRamOffset, value: 0x01000000}
   - {name: FesDe25Model3LoaderBackupRamBytes, value: 0x00020000}
   - {name: FesDe25Model3LoaderSecurityRamOffset, value: 0x01020000}

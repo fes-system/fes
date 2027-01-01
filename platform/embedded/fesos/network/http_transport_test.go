@@ -8,6 +8,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -57,6 +58,10 @@ type noopDMADev struct {
 func (d noopDMADev) Err() error { return nil }
 
 func setupLnetoPair(t *testing.T) (linkA *Link, linkB *Link, ctrlA *Controller, cleanup func()) {
+	return setupLnetoPairWithConfigs(t, nil, nil)
+}
+
+func setupLnetoPairWithConfigs(t *testing.T, cfgA, cfgB *gnet.LnetoConfig) (linkA *Link, linkB *Link, ctrlA *Controller, cleanup func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -67,11 +72,11 @@ func setupLnetoPair(t *testing.T) (linkA *Link, linkB *Link, ctrlA *Controller, 
 	devB := noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x44, 0x02}, in: aToB, out: bToA}}
 
 	var err error
-	linkA, err = NewLink(nil, devA, "192.0.2.10/24", "02:11:22:33:44:01", "")
+	linkA, err = NewLink(cfgA, devA, "192.0.2.10/24", "02:11:22:33:44:01", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	linkB, err = NewLink(nil, devB, "192.0.2.20/24", "02:11:22:33:44:02", "")
+	linkB, err = NewLink(cfgB, devB, "192.0.2.20/24", "02:11:22:33:44:02", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +102,62 @@ func setupLnetoPair(t *testing.T) (linkA *Link, linkB *Link, ctrlA *Controller, 
 	return linkA, linkB, ctrlA, func() {
 		cancel()
 		wg.Wait()
+	}
+}
+
+func TestHTTPServerReceivesCoreSizedUploadWithBoardTCPWindow(t *testing.T) {
+	linkServer, linkClient, _, cleanup := setupLnetoPairWithConfigs(t, interfaceLnetoConfig(), nil)
+	defer cleanup()
+
+	const uploadSize = 1_626_112 // FesOS DE25 HIL's ZX81 package archive.
+	payload := make([]byte, uploadSize)
+	if _, err := rand.Read(payload); err != nil {
+		t.Fatal(err)
+	}
+	wantDigest := sha256.Sum256(payload)
+	gotDigest := make(chan [32]byte, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/development/core/inspect", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		gotDigest <- sha256.Sum256(body)
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	srv, err := NewHTTPServer(linkServer, ServerConfig{Port: 8081, Handler: mux, MaxConns: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	client, err := NewHTTPClient(linkClient, TransportConfig{DialTimeout: 5 * time.Second, ClientTimeout: 15 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Post("http://192.0.2.10:8081/v1/development/core/inspect", "application/octet-stream", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("upload status = %d, want %d", resp.StatusCode, http.StatusNoContent)
+	}
+	select {
+	case got := <-gotDigest:
+		if got != wantDigest {
+			t.Fatalf("received upload digest = %x, want %x", got, wantDigest)
+		}
+	case <-ctx.Done():
+		t.Fatal("server did not finish reading the upload before deadline")
 	}
 }
 

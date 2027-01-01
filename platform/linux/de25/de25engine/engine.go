@@ -22,6 +22,7 @@ const (
 	defaultOverlayName      = "fes-runtime"
 	defaultFirmwareName     = "fes-runtime-core.rbf"
 	defaultMaxFirmwareBytes = 32 * 1024 * 1024
+	defaultLeaseTimeout     = 10 * time.Second
 	containedDevProfile     = "development-contained-v1"
 )
 
@@ -309,7 +310,9 @@ func (e *Engine) LoadDevelopmentRBF(ctx context.Context, rbfPath string) Respons
 			Phase:   "programming",
 		})
 	}
-	if err := e.cfg.FPGA.AcquireLease(ctx); err != nil {
+	leaseCtx, leaseCancel := context.WithTimeout(ctx, defaultLeaseTimeout)
+	defer leaseCancel()
+	if err := e.cfg.FPGA.AcquireLease(leaseCtx); err != nil {
 		return e.snapshotLocked(&ErrorPayload{
 			Code:    "busy",
 			Message: fmt.Sprintf("acquire FPGA lease: %v", err),

@@ -17,8 +17,14 @@ provide the direct R0 and R15 taps, and initialize with the RAM at power-up.
 Warm reset retains their contents. The storage requests M20K inference.
 
 The 8 KiB direct-mapped instruction cache uses 256 lines of 32 bytes. Its data
-and tags use synchronous M20K RAM. The lookup reads a valid bit from each
-of 16 banks alongside the tag and selects the bank during the tag check.
+and tags use synchronous M20K RAM. The DE25 build stores validity and
+an eight-bit generation in a dual-port RAM. A global invalidation advances
+the generation and clears a row before that generation can recur. The
+ordinary simulation also supports the 16-bank valid-bit implementation.
+`make icache-validity-test` tests the DE25 memory directly using a model
+that changes the read data on write collisions. It checks same-index
+snoops, immediate replacements and all 256 lines across three wraps.
+
 A miss fills one line with eight ordered 32-bit words. Data accesses take
 priority between requests. Fetch redirects discard the prefetched instruction
 and drain any abandoned read through its terminal reply. External
@@ -53,12 +59,22 @@ parameter to enable both caches in write-through mode for its SRAM tests.
 Data traffic, cache write-backs and instruction refills share the registered
 single-outstanding bus. Where the external board enables `STREAM_WRAM_REFILL`,
 a cacheable instruction or operand miss in physical work RAM requests the
-aligned 32-byte line once. The bridge can supply a pair of words per
-bus clock. The CPU consumes them on successive core edges in address
-order. An early terminal reply falls back to scalar requests for the
-remaining words. On a dirty capacity eviction the two data banks supply
-the victim in pairs. A read preview can hide some refill latency while
-the write completes. The write response still gates completion.
+aligned 32-byte line once.
+The bus and its arbiter retain their owner through the terminal reply,
+and the cache collects the returned words into its existing M20K line.
+On DE25 a wide operand reply delivers four consecutive words in two
+pairs, one pair on each CPU clock. Instruction fetch retains its ordered
+single-word interface. An early terminal reply falls back to scalar
+requests for the remaining words.
+
+The in-order CPU holds one address and write payload through the bus
+grant. An unlocked work RAM line can take the bridge's early path.
+Eligible dirty victims and gathered store queues carry all eight words
+on the same request. The first seven words share one instruction-cache
+index, so four clocks cover three pairs and one word. Fetch stays fenced
+through stalls. The final invalidation and retirement of the write
+require the bus acknowledgment. Uncached alias writebacks, maintenance
+operations and locked accesses keep their individual transfers.
 
 OCBI discards a matching line, OCBWB writes a dirty line back and leaves it
 resident, and OCBP writes back and invalidates. OCBI checks store permission,

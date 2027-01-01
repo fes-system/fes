@@ -91,7 +91,7 @@ bind fes_holly_frame frame_walk_profile profile (
         regions.SORT_Z, regions.SORT_KEY, regions.SORT_INSERT, regions.SORT_STORE})) ||
         (regions.state inside {regions.SORT_FETCH, regions.SORT_DISPATCH})),
     .tag_read, .load_span(raster.submit_triangle && resolve),
-    .read_parameters(regions.resolving && region_valid && scene_ready),
+    .read_parameters(regions.resolving && region_valid && scene_complete),
     .advance(raster.triangle.advance), .covered(raster.fragment_valid),
     .x(raster.fragment_x), .y(raster.fragment_y), .vx(raster.triangle.vx), .vy(raster.triangle.vy), .wide(raster.triangle.wide)
 );

@@ -315,10 +315,9 @@ func TestSetupGamesOpensAUSBDrive(t *testing.T) {
 		drives: []hostclient.USBGameDrive{{ID: "stick", Label: "SANDISK", Present: true}},
 	}
 	r := gamesRoom(t, svc)
-	text := waitText(t, r, "SANDISK\n")
-	if !strings.Contains(text, "can't open network shares yet") {
-		t.Fatalf("a card without FUSE should say shares need a newer card:\n%s", text)
-	}
+	// A card without FUSE says that shares need a newer card. Drives and
+	// shares are looked up separately, so either can show first.
+	waitText(t, r, "SANDISK\n", "can't open network shares yet")
 	// Without shares there is no server address to type.
 	if r.Input("details") {
 		t.Fatal("Y opened the address keys on a card that can't open shares")

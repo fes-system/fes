@@ -9,6 +9,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_mmu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_integer.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_multiplier.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_fpu_regs.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_wram_local.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_fp_arithmetic.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_fp_dot.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh4_fsca.sv

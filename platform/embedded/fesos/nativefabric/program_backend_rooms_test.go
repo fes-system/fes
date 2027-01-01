@@ -184,6 +184,14 @@ func TestProgramBackendRoomsAndSettingsEndpoints(t *testing.T) {
 	if win.Games[0].Title != "3D Maze" || win.Games[1].Title != "Manic Miner" {
 		t.Fatalf("unexpected title order: %+v", win.Games)
 	}
+	around, err := c.ListGamesWindow(ctx, hostclient.GameWindowQuery{
+		ByGame: true,
+		Query:  hostclient.GameListQuery{Limit: 1},
+		Around: win.Games[1].ID,
+	})
+	if err != nil || around.Offset != 1 || len(around.Games) != 1 || around.Games[0].ID != win.Games[1].ID {
+		t.Fatalf("page around %s = %+v, %v", win.Games[1].ID, around, err)
+	}
 	if win.Games[1].VariantCount != 2 {
 		t.Fatalf("Manic Miner VariantCount = %d, want 2", win.Games[1].VariantCount)
 	}

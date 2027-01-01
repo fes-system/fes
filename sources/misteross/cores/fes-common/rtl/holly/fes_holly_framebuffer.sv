@@ -89,16 +89,25 @@ module fes_holly_framebuffer (
     wire [15:0] high_word = odd_byte ? color[23:8] : {8'b0,color[23:16]};
     wire [15:0] even_word = current_lane[0] ? high_word : low_word;
     wire [15:0] odd_word = current_lane[0] ? low_word : high_word;
-    for (genvar bank = 0; bank < 8; bank++) begin : row_lane_bank
-        (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] words [0:7];
-        wire [4:1] target = bank % 2 == 0 ? next_lane[4:1] : current_lane[4:1];
-        wire [15:0] data = bank % 2 == 0 ? even_word : odd_word;
-        wire enable = active.rgb24 || current_lane[0] == 1'(bank);
+    // Pair lanes of like parity in each memory. At most one halfword
+    // of each pair can be written by a single 16- or 24-bit pixel.
+    for (genvar pair = 0; pair < 4; pair++) begin : row_lane_pair
+        localparam int BANK = 4*(pair/2) + pair%2;
+        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] words [0:7];
+        wire [4:1] target = pair % 2 == 0 ? next_lane[4:1] : current_lane[4:1];
+        wire [15:0] data = pair % 2 == 0 ? even_word : odd_word;
+        wire enable = active.rgb24 || current_lane[0] == 1'(pair);
         always_ff @(posedge clk) begin
-            if (row_store && enable && target[2:1] == 2'(bank/2))
-                words[{build_slot,target[4:3]}] <= data;
-            if (row_load)
-                write_beat[16*bank+:16] <= words[read_address];
+            if (row_store && enable && target[2] == 1'(pair/2)) begin
+                if (target[1])
+                    words[{build_slot,target[4:3]}][31:16] <= data;
+                else
+                    words[{build_slot,target[4:3]}][15:0] <= data;
+            end
+            if (row_load) begin
+                write_beat[16*BANK+:16] <= words[read_address][15:0];
+                write_beat[16*(BANK+2)+:16] <= words[read_address][31:16];
+            end
         end
     end
 

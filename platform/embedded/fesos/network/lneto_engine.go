@@ -64,6 +64,7 @@ type lnetoEngine struct {
 	stack        xnet.StackAsync
 	subnet       netip.Prefix
 	tcpPeers     []tcpPeer
+	probes       probeResponder
 	pools        map[*tcp.Listener]*pinnedTCPPool
 	plcfg        xnet.TCPPoolConfig
 	ephemeralOff uint32
@@ -179,6 +180,7 @@ func (e *lnetoEngine) Configure(mac net.HardwareAddr, ip netip.Prefix, gw netip.
 	if err == nil {
 		e.subnet = ip
 		e.tcpPeers = make([]tcpPeer, e.maxListenerConns)
+		e.probes = probeResponder{}
 		e.pools = make(map[*tcp.Listener]*pinnedTCPPool)
 		e.ephemeralOff = e.stack.Prand32() % 16384
 	}
@@ -241,9 +243,13 @@ func (e *lnetoEngine) SetWriteNotify(cb func(auxbuf []byte)) {
 
 func (e *lnetoEngine) WriteOutboundPacket(buf []byte) (int, error) {
 	e.mu.Lock()
-	n, err := e.stack.EgressEthernet(buf)
-	if n > 0 {
-		e.routeTCPReply(buf[:n])
+	n, err := e.probes.next(buf), error(nil)
+	if n == 0 {
+		n, err = e.stack.EgressEthernet(buf)
+		if n > 0 {
+			e.routeTCPReply(buf[:n])
+			e.probes.noteSent(buf[:n])
+		}
 	}
 	e.mu.Unlock()
 	if n == 0 && (errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed)) {
@@ -268,6 +274,7 @@ func (e *lnetoEngine) RecvInboundPacket(buf []byte) error {
 	err := e.stack.IngressEthernet(buf)
 	if err == nil {
 		e.learnTCPPeer(buf)
+		e.probes.noteReceived(buf)
 	}
 	e.mu.Unlock()
 	e.interruptBackoff()

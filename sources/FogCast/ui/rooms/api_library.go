@@ -18,10 +18,12 @@ import (
 
 // GameWindowQuery requests a bounded slice plus A–Z jump buckets for large libraries.
 type GameWindowQuery struct {
-	Query         hostclient.GameListQuery
-	Offset        int
-	Limit         int
-	Letter        string
+	Query  hostclient.GameListQuery
+	Offset int
+	Limit  int
+	Letter string
+	// Around asks for the page that holds this game ID, when it is listed.
+	Around        string
 	FavoritesOnly bool
 	PlayedOnly    bool
 	// ByGame returns one row per game across systems, each with GameKey.
@@ -201,7 +203,7 @@ func (r *Instance) libraryQuery(L *lua.LState) int {
 }
 
 // library.window({platform or platforms, core_ids, core_systems, core_entry_kind, q, sort, genre, year, region,
-// hide_prerelease, hide_hacks, offset, limit, letter, favorites_only, played_only,
+// hide_prerelease, hide_hacks, offset, limit, letter, around, favorites_only, played_only,
 // by_game, editions},
 // function(page, err, transient) end) returns a cancellation function.
 func (r *Instance) libraryWindow(L *lua.LState) int {
@@ -234,6 +236,7 @@ func (r *Instance) libraryWindow(L *lua.LState) int {
 		Offset:        offset,
 		Limit:         limit,
 		Letter:        optString(opts, "letter"),
+		Around:        optString(opts, "around"),
 		FavoritesOnly: optBool(opts, "favorites_only"),
 		PlayedOnly:    optBool(opts, "played_only"),
 		ByGame:        optBool(opts, "by_game"),
@@ -338,6 +341,11 @@ func fallbackQueryWindow(ctx context.Context, svc Services, wq GameWindowQuery, 
 			offset = idx
 		} else {
 			offset = 0
+		}
+	}
+	if wq.Around != "" && wq.Limit > 0 {
+		if i := slices.IndexFunc(filtered, func(g hostclient.Game) bool { return g.ID == wq.Around }); i >= 0 {
+			offset = i / wq.Limit * wq.Limit
 		}
 	}
 	total := len(filtered)

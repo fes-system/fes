@@ -38,9 +38,14 @@ const (
 	BankBVromSize           uint32 = 32 << 20
 	BankBVromHiOffset       uint32 = 0x20000000
 	BankBVromMaxSize        uint32 = 64 << 20
-	BankBSoundPrgOffset     uint32 = 0x06200000
-	BankBSoundPrgSize       uint32 = 512 << 10
-	BankBSoundSamplesOffset uint32 = 0x07000000
+	BankBSoundPrgOffset      uint32 = 0x06200000
+	BankBSoundPrgSize        uint32 = 512 << 10
+	BankBDsb2PrgOffset       uint32 = 0x06280000
+	BankBDsb2PrgSize         uint32 = 128 << 10
+	BankBDsb2MpegOffset      uint32 = 0x22000000
+	BankBDsb2MpegBankSize    uint32 = 16 << 20
+	BankBDsb2MpegMaxSize     uint32 = 32 << 20
+	BankBSoundSamplesOffset  uint32 = 0x07000000
 	BankBSoundSamplesMirror uint32 = 0x07800000
 	BankBSoundSamplesSize   uint32 = 8 << 20
 	BankBSoundSamplesMaxSize uint32 = 16 << 20
@@ -201,8 +206,9 @@ func validateHeader(h Header) error {
 		end := uint64(base) + uint64(size)
 		inLow := end <= MaxImageBytes
 		inHi := base >= BankBVromHiOffset && end <= uint64(BankBVromHiOffset)+uint64(BankBVromSize)
-		if !inLow && !inHi {
-			return fmt.Errorf("model3 region [0x%08x..0x%08x) exceeds Bank B or upper VROM window", base, end)
+		inDsb2Mpeg := base >= BankBDsb2MpegOffset && end <= uint64(BankBDsb2MpegOffset)+uint64(BankBDsb2MpegMaxSize)
+		if !inLow && !inHi && !inDsb2Mpeg {
+			return fmt.Errorf("model3 region [0x%08x..0x%08x) exceeds Bank B, upper VROM, or DSB2 MPEG window", base, end)
 		}
 		for _, s := range used {
 			if uint64(base) < s.end && s.start < end {

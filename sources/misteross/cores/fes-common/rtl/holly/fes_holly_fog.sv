@@ -1,6 +1,6 @@
 // PVR look-up table and vertex fog before destination blending. Accepts one fragment per
 // clock. Render configuration is stable until the last fragment retires.
-module fes_holly_fog #(parameter int META_WIDTH = 11) (
+module fes_holly_fog #(parameter int META_WIDTH = 11, parameter bit FP_DEPTH = 0) (
     input logic clk, reset,
     input logic [23:0] fog_rgb, vertex_fog_rgb,
     input logic [7:0] vertex_alpha,
@@ -40,28 +40,6 @@ module fes_holly_fog #(parameter int META_WIDTH = 11) (
         if (valid_pipe[5]) color_s6 <= color_s5;
     end
 
-    (* multstyle = "dsp" *) logic [39:0] product;
-    // Separate paired depth selection and conversion from the DSP.
-    logic [31:0] depth_q;
-    logic [7:0] density_q;
-    always_ff @(posedge clk) begin
-        depth_q <= depth;
-        density_q <= fog_density[15:8];
-        if (valid_pipe[0]) product <= depth_q * density_q;
-    end
-
-    logic [23:0] window;
-    logic [2:0] group;
-    logic zero;
-    always_ff @(posedge clk) if (valid_pipe[1]) begin
-        zero <= product == 0;
-        if (|product[39:32]) begin window <= product[39:16]; group <= 4; end
-        else if (|product[31:24]) begin window <= product[31:8]; group <= 3; end
-        else if (|product[23:16]) begin window <= product[23:0]; group <= 2; end
-        else if (|product[15:8]) begin window <= {product[15:0],8'd0}; group <= 1; end
-        else begin window <= {product[7:0],16'd0}; group <= 0; end
-    end
-
     function automatic logic [2:0] top_bit(input logic [7:0] x);
         casez (x)
             8'b1???????: return 7;
@@ -74,12 +52,77 @@ module fes_holly_fog #(parameter int META_WIDTH = 11) (
             default: return 0;
         endcase
     endfunction
+    logic [7:0] density_q;
+    logic [5:0] level;
+    logic [11:0] mantissa;
+    logic zero;
+    always_ff @(posedge clk) density_q <= fog_density[15:8];
+    if (FP_DEPTH) begin : float_table
+        // depth_fixed keeps at most k+1 significant bits. Retain the
+        // same bits at the top of a 24-bit operand and apply k after
+        // multiplication. A nonzero product now leads in bits 31..23.
+        wire [7:0] exponent = depth[30:23];
+        wire nonzero = !depth[31] && exponent>=103;
+        wire saturated = exponent>134;
+        wire [4:0] k = saturated ? 5'd31 : exponent[4:0] - 5'd7;
+        wire [23:0] kept;
+        assign kept[23] = nonzero;
+        for (genvar n=0; n<23; n++) begin : fraction
+            assign kept[n] = nonzero && (saturated || (depth[n] && k>=5'(23-n)));
+        end
+        // The saturated operand represents 2^32-256 rather than 2^32-1.
+        // For each nonzero 8-bit density both products borrow one from
+        // the high word and agree in bits 39:16, covering every lookup.
+        logic [23:0] depth_q;
+        logic [4:0] k_q,k_product;
+        (* multstyle = "dsp" *) logic [31:0] product;
+        logic [19:0] window;
+        logic [3:0] shift_q;
+        wire [3:0] shift = product[31] ? 4'd8 : {1'b0,top_bit(product[30:23])};
+        wire unused_low = &{1'b0,product[10:0]};
+        always_ff @(posedge clk) begin
+            depth_q <= kept;
+            k_q <= k;
+            if (valid_pipe[0]) begin
+                product <= depth_q * density_q;
+                k_product <= k_q;
+            end
+            if (valid_pipe[1]) begin
+                zero <= !(|product[31:23]);
+                level <= {1'b0,k_product}+6'(shift);
+                window <= product[30:11];
+                shift_q <= shift;
+            end
+        end
+        assign mantissa = 12'(window >> shift_q);
+    end else begin : fixed_table
+        (* multstyle = "dsp" *) logic [39:0] product;
+        // Separate paired depth selection and conversion from the DSP.
+        logic [31:0] depth_q;
+        always_ff @(posedge clk) begin
+            depth_q <= depth;
+            if (valid_pipe[0]) product <= depth_q * density_q;
+        end
+
+        logic [23:0] window;
+        logic [2:0] group;
+        always_ff @(posedge clk) if (valid_pipe[1]) begin
+            zero <= product == 0;
+            if (|product[39:32]) begin window <= product[39:16]; group <= 4; end
+            else if (|product[31:24]) begin window <= product[31:8]; group <= 3; end
+            else if (|product[23:16]) begin window <= product[23:0]; group <= 2; end
+            else if (|product[15:8]) begin window <= {product[15:0],8'd0}; group <= 1; end
+            else begin window <= {product[7:0],16'd0}; group <= 0; end
+        end
+
+        wire [2:0] lead = top_bit(window[23:16]);
+        assign level={group,lead};
+        assign mantissa = 12'(window >> (4'd4 + {1'b0,lead}));
+    end
     logic [6:0] address;
     logic [7:0] frac, table_frac;
     logic [15:0] coeff;
-    wire [2:0] lead = top_bit(window[23:16]);
-    wire signed [9:0] table_exp = 10'($signed(fog_density[7:0])) + $signed({4'b0,group,lead}) - 10'sd31;
-    wire [11:0] mantissa = 12'(window >> (4'd4 + {1'b0,lead}));
+    wire signed [9:0] table_exp = 10'($signed(fog_density[7:0])) + $signed({4'b0,level}) - 10'sd31;
     always_ff @(posedge clk) begin
         if (valid_pipe[2]) begin
             if (zero || table_exp < 0) {address,frac} <= 0;
@@ -114,22 +157,29 @@ module fes_holly_fog #(parameter int META_WIDTH = 11) (
     wire [23:0] fog_color = vertex_mode ? vertex_fog_rgb : fog_rgb;
     logic [7:0] fog_alpha;
     wire unused_interp = &{1'b0,interp_sum[17:16],interp_sum[7:0]};
-    wire [7:0] inverse = 8'hff-factor;
     always_ff @(posedge clk) if (valid_pipe[5]) fog_alpha <= factor;
 
     for (genvar channel=0;channel<3;channel++) begin : color
-        (* multstyle = "dsp" *) logic [15:0] own_product, fog_product;
-        wire [15:0] sum = own_product + fog_product + 16'd127;
-        // Exact unsigned /255 for the bounded rounded blend numerator.
-        wire [16:0] rounded = {1'b0,sum} + 17'(sum[15:8]) + 17'd1;
-        wire unused_round = &{1'b0,rounded[16],rounded[7:0]};
+        // With X the old channel, {X,~X} is 255*X + 255.
+        // Signed multiplication of (fog-X) by the factor preserves
+        // the complete blend before the single rounded divide by 255.
+        wire [7:0] src = color_s5[channel*8+:8];
+        wire [7:0] rgb = color_s6[channel*8+:8];
+        wire signed [8:0] difference = $signed({1'b0,fog_color[channel*8+:8]}) -
+                                      $signed({1'b0,src});
+        (* multstyle = "dsp" *) logic signed [16:0] product_q;
+        // Signed P = H*256+L. Round(source+P/255) by adding H
+        // and the nearest integer to (H+L)/255 in parallel.
+        wire [7:0] base = rgb + product_q[15:8];
+        wire signed [9:0] both = 10'($signed(product_q[16:8])) + $signed({2'd0,product_q[7:0]});
+        wire up = (both[7] && both != -10'sd128) || both == 10'sd383;
+        wire [7:0] quotient = base + {{6{both[9]}},both[9:8]} + 8'(up);
         always_ff @(posedge clk) begin
             if (valid_pipe[5]) begin
-                own_product <= color_s5[channel*8+:8] * inverse;
-                fog_product <= fog_color[channel*8+:8] * factor;
+                product_q <= difference * $signed({1'b0,factor});
             end
             if (valid_pipe[6]) case (color_s6[33:32])
-                2'd0, 2'd1: out_argb[channel*8+:8] <= rounded[15:8];
+                2'd0, 2'd1: out_argb[channel*8+:8] <= quotient;
                 2'd3: out_argb[channel*8+:8] <= fog_rgb[channel*8+:8];
                 default: out_argb[channel*8+:8] <= color_s6[channel*8+:8];
             endcase

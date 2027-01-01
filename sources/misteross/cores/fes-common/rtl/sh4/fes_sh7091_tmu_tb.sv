@@ -18,6 +18,7 @@ module fes_sh7091_tmu_tb(input logic clk, output logic finished);
     logic watchdog_tick = 0, watchdog_irq, wdt_selected, wdt_rvalid;
     logic [31:0] wdt_rdata;
     logic [1:0] watchdog_reset;
+    logic unused_reset_due;
     logic [4:0] dma_irq = 0;
     logic [3:0] sci_irq = 0, scif_irq = 0;
     fes_sh7091_intc intc (
@@ -41,7 +42,7 @@ module fes_sh7091_tmu_tb(input logic clk, output logic finished);
     fes_sh7091_wdt wdt (
         .clk, .reset, .tick(watchdog_tick), .standby(1'b0), .standby_wake(1'b0), .standby_ready(unused_standby_ready), .request, .address, .rmask, .wstrb,
         .wdata(wdata[15:0]), .selected(wdt_selected), .rvalid(wdt_rvalid),
-        .rdata(wdt_rdata), .interval_irq(watchdog_irq), .reset_request(watchdog_reset)
+        .rdata(wdt_rdata), .interval_irq(watchdog_irq), .reset_request(watchdog_reset), .reset_due(unused_reset_due)
     );
 
     task automatic write_reg(input logic [31:0] byte_addr, value, input logic [3:0] mask);

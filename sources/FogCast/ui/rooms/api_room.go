@@ -154,6 +154,7 @@ func (r *Instance) installRoom() *lua.LTable {
 	t.RawSetString("overlay", lua.LBool(false))
 	t.RawSetString("initial_game_id", lua.LString(r.opts.InitialGameID))
 	t.RawSetString("initial_core_id", lua.LString(r.opts.InitialCoreID))
+	t.RawSetString("initial_model", lua.LBool(r.opts.InitialModel))
 	th := r.opts.Theme
 	colors := L.NewTable()
 	background := FormatHexColor(th.SofaBackground)

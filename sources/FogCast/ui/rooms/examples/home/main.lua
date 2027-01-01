@@ -119,6 +119,15 @@ local page = { games = {}, total = 0, offset = 0, loading = true, err = nil }
 local BLOCK, BEHIND, AHEAD = 60, 2, 3
 local rows, dir, reading, retry_due = {}, 1, nil, nil
 local cancel_page = nil
+-- When a read of the shelf or of the Continue row failed for now (a busy host
+-- answers a large library late), Home asks again after these seconds, the last
+-- one from then on.
+local LATER = { 2, 5, 10, 30 }
+local shelf_again, continue_again = { tries = 0 }, { tries = 0 }
+local function ask_later(again)
+  again.tries = math.min(again.tries + 1, #LATER)
+  again.due = room.time + LATER[again.tries]
+end
 local continue = {}
 local window_gen = 0
 -- releases_due is when to ask where the shown games play: once the player
@@ -579,7 +588,7 @@ function load_page(offset, keep)
   if cancel_page then cancel_page() end
   cancel_page = nil
   cancel_block()
-  retry_due = nil
+  retry_due, shelf_again.due = nil, nil
   -- A follow's own page keeps nothing playable until it has selected the
   -- game; any other read ends a follow.
   page.following = type(keep) == "string" and keep or nil
@@ -594,7 +603,7 @@ function load_page(offset, keep)
     return
   end
   page.loading = true
-  cancel_page = library.window(q, function(p, err)
+  cancel_page = library.window(q, function(p, err, transient)
     if gen ~= window_gen then return end
     cancel_page = nil
     page.loading = false
@@ -603,6 +612,16 @@ function load_page(offset, keep)
       return fetch()
     end
     page.following = nil
+    if err and transient then
+      -- A reread leaves the shelf as it is; the next one brings it up to date.
+      ask_later(shelf_again)
+      if keep and #page.games > 0 then
+        if type(keep) == "string" then return lose_game() end
+        return fetch()
+      end
+    else
+      shelf_again.tries = 0
+    end
     local games, from = (p and p.games) or {}, (p and p.offset) or 0
     local total = (p and p.total) or 0
     -- The player may have turned pages while a reread was on its way.
@@ -656,7 +675,10 @@ local function pick_filter(n)
 end
 
 local function load_continue()
-  library.query({ collection = "recents", limit = CONTINUE_MAX }, function(games, err)
+  continue_again.due = nil
+  library.query({ collection = "recents", limit = CONTINUE_MAX }, function(games, err, transient)
+    if err and transient then return ask_later(continue_again) end
+    continue_again.tries = 0
     local kept_ident = game_ident(continue[continue_i])
     continue = {}
     if not err then
@@ -853,6 +875,8 @@ function update()
     retry_due = nil
     fetch()
   end
+  if shelf_again.due and room.time >= shelf_again.due then load_page(page.offset, true) end
+  if continue_again.due and room.time >= continue_again.due then load_continue() end
   if query_due and room.time >= query_due then
     query_due = nil
     shelf_i = 1
@@ -1465,7 +1489,7 @@ local function draw_games(grid)
   if page.loading and #page.games == 0 then
     retro.text(grid, "Checking the library…", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
   elseif page.err and #page.games == 0 then
-    retro.text(grid, "Can't read the library right now.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
+    retro.text(grid, shelf_again.due and "Can't read the library right now. Trying again soon." or "Can't read the library right now.", s.x, s.y + 8, { color = t.secondary, on = "background", dim = true })
   elseif #page.games == 0 and FILTERS[filter_i].id == "search" then
     local msg = query == "" and "Type a title to find it on every system." or ("No games match \"" .. query .. "\".")
     if query_due then msg = "Searching…" end

@@ -529,6 +529,10 @@ python3 scripts/de25_boot_screen.py --core fes.atari-st \
   /path/to/10-core.png /path/to/11-core.png > /path/to/boot-screen.json
 ```
 
+The Amiga models run their family's own diagnostic. The smoke captures both
+frames again for up to 90 seconds until each shows a result. A core whose screen
+says that a test failed, or that never finishes, fails `boot_screen`.
+
 The DE25 RAM Tester uses a separate bounded capture loop: a RUNNING frame followed by two consecutive PASS frames must identify the
 128 MiB board-SDRAM test, show both LPDDR banks untested and remain bound to
 one active host session, flight, target, package and runtime incarnation. The 900-second budget begins before

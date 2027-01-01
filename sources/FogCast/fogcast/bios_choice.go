@@ -120,8 +120,12 @@ func biosImageOf(system protocol.System, name string) biosImage {
 // those in its BIOS folders, in their order, then those directly in a shared
 // BIOS folder that are recognised as its BIOS.
 func (s *Service) SystemBIOSFiles(system protocol.System, want protocol.SystemBIOSPart) []string {
+	return s.biosLookup().files(system, want)
+}
+
+func (l biosLookup) files(system protocol.System, want protocol.SystemBIOSPart) []string {
 	var out []string
-	for _, dir := range s.SystemBIOSFolders(system) {
+	for _, dir := range l.folders(system) {
 		if len(want.Names) == 0 {
 			out = append(out, sizedBIOSFiles(dir, want.Sizes)...)
 		} else if file := FindSystemBIOSPart(dir, want); file != "" {
@@ -131,7 +135,7 @@ func (s *Service) SystemBIOSFiles(system protocol.System, want protocol.SystemBI
 	if len(out) > 0 {
 		return out
 	}
-	for _, dir := range s.sharedBIOSRoots() {
+	for _, dir := range l.shared() {
 		if len(want.Names) > 0 {
 			if file := FindSystemBIOSPart(dir, want); file != "" {
 				out = append(out, file)

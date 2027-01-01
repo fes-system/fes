@@ -116,9 +116,10 @@ func pinSlice[T any](t *testing.T, s []T) uint64 {
 func makeCpuHdmiFakePool(t *testing.T, workers []uint64) (*Pool, *fakeBackend) {
 	t.Helper()
 	kernels := map[uint64]Kernel{
-		uint64(KernelCpuHdmiOverlayConvert().Entry): KernelCpuHdmiOverlayConvert(),
-		uint64(KernelCpuHdmiCompositeBand().Entry):  KernelCpuHdmiCompositeBand(),
-		uint64(KernelCpuHdmiScaleBand().Entry):      KernelCpuHdmiScaleBand(),
+		uint64(KernelCpuHdmiOverlayConvert().Entry):     KernelCpuHdmiOverlayConvert(),
+		uint64(KernelCpuHdmiCompositeBand().Entry):      KernelCpuHdmiCompositeBand(),
+		uint64(KernelCpuHdmiScaleBand().Entry):          KernelCpuHdmiScaleBand(),
+		uint64(KernelCpuHdmiCompositeFullFrame().Entry): KernelCpuHdmiCompositeFullFrame(),
 	}
 	slots := len(workers)
 	if slots == 0 {
@@ -504,4 +505,49 @@ func TestCpuHdmiCompositeFullFrame(t *testing.T) {
 	if dst[CpuHdmiPictureLeft] != 0xFF405060 {
 		t.Fatalf("cropped center=%#x, want 0xff405060", dst[CpuHdmiPictureLeft])
 	}
+}
+
+// Both halves of a full picture run on the Cortex-A76 workers, or on the
+// slots that a core has leased, and never on CPU 0.
+func TestCompositeFullFrameBandsOnWorkers(t *testing.T) {
+	const stride = CpuHdmiOutWidth + 64
+	src := make([]uint32, stride*CpuHdmiOutHeight)
+	for i := range src {
+		src[i] = uint32(i) * 2654435761
+	}
+	dst := make([]uint32, CpuHdmiOutWidth*CpuHdmiOutHeight)
+	srcAddr, dstAddr := pinSlice(t, src), pinSlice(t, dst)
+	half := func(begin uint64) *CpuHdmiCompositeFullFrameArgs {
+		return &CpuHdmiCompositeFullFrameArgs{
+			Src: srcAddr + begin*stride*4, SrcStrideWords: stride,
+			Dst: dstAddr + begin*CpuHdmiOutWidth*4, DstStrideWords: CpuHdmiOutWidth,
+			Height: CpuHdmiOutHeight / 2,
+		}
+	}
+	pool, backend := makeCpuHdmiFakePool(t, []uint64{0x100, 0x200, 0x300})
+	check := func(run func(a, b *CpuHdmiCompositeFullFrameArgs) error) {
+		t.Helper()
+		clear(dst)
+		if err := run(half(0), half(CpuHdmiOutHeight/2)); err != nil {
+			t.Fatal(err)
+		}
+		for i, got := range dst {
+			if want := src[i/CpuHdmiOutWidth*stride+i%CpuHdmiOutWidth] | 0xFF000000; got != want {
+				t.Fatalf("pixel %d = %08x, want %08x", i, got, want)
+			}
+		}
+		if backend.localCalls != 0 {
+			t.Fatal("CPU 0 copied the picture")
+		}
+	}
+	check(pool.CompositeFullFrameBands)
+	if ws := pool.Workers(); ws[1].JobsCompleted != 1 || ws[2].JobsCompleted != 1 {
+		t.Fatalf("the Cortex-A76 workers did %d and %d jobs, want 1 each", ws[1].JobsCompleted, ws[2].JobsCompleted)
+	}
+	sess, err := pool.AcquireSlotSession(DefaultTopologyConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Stop()
+	check(sess.CompositeFullFrameBands)
 }

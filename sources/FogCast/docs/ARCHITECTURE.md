@@ -746,7 +746,7 @@ validates persistence files under `/media/fat/fogcast/core-data/fes.model3/<game
 After `QuiesceForReplacement` saves any outgoing guest (retaining and retrying
 captured state if writing fails), `NativeHardware::LoadCore` refreshes incoming
 persistence, runs `De25Model3Loader::LoadImage` while `guest_hold` is asserted
-(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5, bit 1 for Step 2.0, bit 2 for Step 2.1, bit 3 for 64 MiB VROM, and bit 4 for `CSkiBoard`, programming `SEC_KEY` `0xAC` and zeroing the 128 KiB Security RAM window at `0x01020000` for encrypted titles, and failing admission if
+(programming `M3L1` `CFG` `0xA8` bit 0 for Step 1.5, bit 1 for Step 2.0, bit 2 for Step 2.1, bit 3 for 64 MiB VROM, bit 4 for `CSkiBoard`, bit 5 for DSB2 MPEG audio, and bit 6 for 32 MiB DSB2 MPEG ROM, programming `SEC_KEY` `0xAC` and zeroing the 128 KiB Security RAM window at `0x01020000` for encrypted titles, and failing admission if
 readback does not latch), calls `StartGuest` with saved EEPROM preload after
 `exec_hold` releases, drives live `EncodeModel3Input` updates (VF3, Soccer
 `InputModeSoccer` with active-low Short Pass/Shoot/Long Pass, Racing
@@ -1016,7 +1016,14 @@ game's next start reuses it instead of making a second entry. The menu sees
 the same files: `GET /api/v1/library/hardware` sends `bios_sizes` (each
 system's BIOS folder file sizes, `SystemBIOSFileSizes`) and the kit inventory
 each package's `firmware_size`, so a system page, Y Menu › Firmware, Home and setup's Ready say the
-firmware comes from the BIOS folder instead of asking for it. Tenfoot records the name when a file is picked, and the
+firmware comes from the BIOS folder instead of asking for it. The same answer
+has `missing_bios` (`CoresMissingBIOS`): the cores whose games can't start
+because a required file of their system's BIOS (`protocol.SystemBIOSes`) is
+neither set nor found, so a system page and Home say it needs its BIOS instead
+of Ready. PC Engine CD is left out, as its cores also play HuCards, and so is
+Mega CD where a 32X games folder is set up, as its core plays those too. The
+list is empty while a network share isn't connected or hasn't been read once.
+FesOS does not send it yet (issue 1941). Tenfoot records the name when a file is picked, and the
 kit host when it prepares a scanned game (a ZIP's with its member's extension);
 from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
 names a selected file. A file without a known name goes as the core's first
@@ -2671,14 +2678,18 @@ and game last chosen for the model. A row's second line is worked out
 when the row is first drawn. Home opens the view with that
 machine entry's `game_id`, which is not a request for a game, so the view
 returns to the model and game last browsed and otherwise starts on the first
-title. Opened on a title, it reads the title's detail for its model and
-looks for it through its letter's windows, from the letter's first, until it
-is found or the letter ends. Each edition of
+title. A tile for one model (`destination.set{model = true}`, seen by the view as
+`room.initial_model`) opens on that model, whichever was browsed last. To open
+on a game (a title asked for, the one last chosen, or the result under the
+cursor when a search is cleared) it reads the window that holds it with
+`around`, so its place in the list does not matter. Each edition of
 a title is its own row and Confirm on a row launches that exact entry, or
 returns to it when it is the running game; it does not start over another
 running game. Confirm on the drive row uses `hardware.open_media` for next
 start with the entry's package and media identity, and `session.open_tape`
-with the observed session for a running machine; while a disk set runs,
+with the observed session for a running machine. A folder game has no entry to
+keep a chosen disk in: the drive names its file, and offers a change only while
+it runs. While a disk set runs,
 Next disk changes to the set's next disk. An empty model offers
 `hardware.setup`, also when its installed core is one the kit cannot start
 from the package alone but the host can (`families.host_starts`, the rule
@@ -7492,6 +7503,11 @@ library as it was leaves it. Home reads it through `library.scan_status` every
 3 s while it is open and rereads its lists when it moves, so games uploaded from
 the games page appear without leaving Home.
 
+A host with a very large library can answer Home's reads too late. A shelf or
+Continue read that fails for the moment (a timeout, a busy host) is asked again
+after 2, 5, 10 and then every 30 s. A reread that fails leaves the games already
+shown, with the selected one still selected.
+
 The scan status has `listing` and `listing_files` while a games place is listed for
 the first time. Folders may still turn up there, so Home and the system view say
 that FES is looking for games, not `No games yet`.
@@ -7762,8 +7778,10 @@ ui/rooms (library.window)
 
 Each response returns the bounded game slice, total matching row count, and
 A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
-`ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
-changing the `tamago` build boundary.
+`ui/rooms`). `around=<game id>` answers with the `limit`-sized page that holds
+that game, or the page asked for when the list does not have it. The offsets
+allow jump-bar and shelf navigation beyond 2,000 rows without changing the
+`tamago` build boundary.
 
 `library.window{by_game = true}` asks for `grouped=game`: one row per
 `game_key` across systems. `library.releases(game_key, fn)` follows the same
