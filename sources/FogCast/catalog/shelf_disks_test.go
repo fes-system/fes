@@ -3,6 +3,8 @@ package catalog
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -100,5 +102,48 @@ func TestShelfDisksAreNotFamilyTitles(t *testing.T) {
 	all, err := s.QueryGames(ctx, Query{Platforms: []protocol.System{CorePlatform}, CoreIDs: []string{"fes.atari-st"}, Limit: 10})
 	if err != nil || len(all.Games) != 2 {
 		t.Fatalf("unfiltered library = %+v, %v", all.Games, err)
+	}
+}
+
+// The core screen asks for a core's titles and the folder games of the
+// systems it plays in one window: both are listed, the bare machine is not.
+func TestCoreTitlesIncludeTheFolderGamesOfItsSystems(t *testing.T) {
+	ctx := context.Background()
+	s, _ := mediaTestStore(t)
+	defer s.Close()
+	pkg := strings.Repeat("a", 64)
+	media, _, err := s.ImportCoreMedia(ctx, []byte("a disk image"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := []SlotMedia{{Unit: 1, Role: "floppy", MediaID: media.MediaID}}
+	own, err := s.CreateCoreMediaEntry(ctx, "Set up by hand", "fes.amiga", pkg, disk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateCoreMediaEntry(ctx, "Another model's", "fes.amiga-1200", pkg, disk); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateCoreEntry(ctx, "Amiga 500", "fes.amiga", pkg); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "Folder Game.adf"), []byte("folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Scanner{Store: s, Platforms: DefaultPlatforms()}).Scan(ctx, []Root{{ID: "amiga", System: "amiga", Path: root}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.QueryWindow(ctx, WindowQuery{Query: Query{Platforms: []protocol.System{CorePlatform, "amiga"}, CoreIDs: []string{"fes.amiga"},
+		CoreSystems: []protocol.System{"amiga"}, CoreEntryKind: "title", Limit: 10, Sort: SortTitle}, Around: own.GameID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titles []string
+	for _, game := range page.Games {
+		titles = append(titles, game.Title)
+	}
+	if got := strings.Join(titles, ", "); got != "Folder Game, Set up by hand" || page.Total != 2 {
+		t.Fatalf("titles = %q, total %d", got, page.Total)
 	}
 }

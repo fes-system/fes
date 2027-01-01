@@ -1331,6 +1331,24 @@ func TestCoreScreenNamesAPC386sDriveAHardDisk(t *testing.T) {
 	}
 }
 
+// A game set up for the model by hand is listed with the games of its
+// folders, and starts from its own entry; the folder games start as files.
+func TestCoreScreenListsSetUpGamesBesideFolderGames(t *testing.T) {
+	entry := hostclient.Game{ID: "fpga-zx81-mine", Title: "Zed Set Up", System: "fpga", CoreID: "fes.zx81", PackageID: coreZXID, RootOnline: true, State: "available", Launchable: true,
+		Media: []hostclient.SlotMedia{{Role: "cassette", MediaID: strings.Repeat("e", 64)}}}
+	svc := &fakeServices{games: []hostclient.Game{{ID: "zx81-alpha", Title: "Alpha Rally", System: "zx81", RootOnline: true, State: "available"}, entry}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, entry.ID, "fes.zx81", Options{Local: local})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if !frameHas(f, entry.Title) || !frameHas(f, "2 in your library") || frameHas(f, "no longer in your library") {
+		t.Fatalf("set-up game beside folder games:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunch || acts[0].GameID != entry.ID {
+		t.Fatalf("start = %+v", acts)
+	}
+}
+
 // A Game Boy core that takes .gbc files lists both folders' games together.
 func TestCoreScreenListsTheGamesOfEachSystemACorePlays(t *testing.T) {
 	folder := func(id, title, system string) hostclient.Game {

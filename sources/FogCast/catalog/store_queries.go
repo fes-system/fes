@@ -237,6 +237,15 @@ func rankedGamesSQL(query Query) (string, []any) {
 		JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id WHERE ranked.rn = 1`, append(append([]any{}, args...), filterArgs...)
 }
 
+// coreSystemsSQL keeps the games of the query's CoreSystems.
+func coreSystemsSQL(query Query, gameAlias string) (string, []any) {
+	systems := make([]string, len(query.CoreSystems))
+	for i, system := range query.CoreSystems {
+		systems[i] = string(system)
+	}
+	return idListSQL(gameAlias+".system", systems, false)
+}
+
 func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 	var builder strings.Builder
 	builder.WriteString(" WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = " + gameAlias + ".game_id)")
@@ -263,11 +272,7 @@ func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 			args = append(args, gameArgs...)
 		}
 		if len(query.CoreSystems) > 0 {
-			systems := make([]string, len(query.CoreSystems))
-			for i, system := range query.CoreSystems {
-				systems[i] = string(system)
-			}
-			clause, systemArgs := idListSQL(gameAlias+".system", systems, false)
+			clause, systemArgs := coreSystemsSQL(query, gameAlias)
 			builder.WriteString(" OR (1 = 1" + clause + ")")
 			args = append(args, systemArgs...)
 		}
@@ -282,7 +287,14 @@ func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 			// is listed on its shelf only.
 			machine = "NOT (" + machine + ") AND NOT EXISTS (SELECT 1 FROM shelf_disks d WHERE d.game_id = e.game_id)"
 		}
-		builder.WriteString(" AND EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = " + gameAlias + ".game_id AND " + machine + ")")
+		builder.WriteString(" AND (EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = " + gameAlias + ".game_id AND " + machine + ")")
+		if query.CoreEntryKind == "title" && len(query.CoreIDs) > 0 && len(query.CoreSystems) > 0 {
+			// A folder game has no core entry and is always a title.
+			clause, systemArgs := coreSystemsSQL(query, gameAlias)
+			builder.WriteString(" OR (1 = 1" + clause + ")")
+			args = append(args, systemArgs...)
+		}
+		builder.WriteString(")")
 	}
 	if query.Region == "other" {
 		builder.WriteString(" AND (" + gameAlias + ".region = '' OR " + gameAlias + ".region = 'other')")
