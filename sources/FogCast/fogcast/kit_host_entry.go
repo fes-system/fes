@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/fes-system/fes/sources/software/amigatracks"
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
@@ -266,7 +268,7 @@ func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, sy
 		if packaged {
 			media, err = s.importWHDLoadGame(ctx, prepared, game.System, pkg.Descriptor)
 		} else {
-			media, err = s.importPrepared(ctx, prepared)
+			media, err = s.importPrepared(ctx, prepared, pkg.Descriptor)
 		}
 		if err != nil {
 			return catalog.CoreEntry{}, err
@@ -283,17 +285,21 @@ func (s *Service) kitHostEntry(ctx context.Context, packageID, gameID string, sy
 				return catalog.CoreEntry{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true,
 					Message: "This version of the Amiga can't play IPF disks. Update it in Get More."}
 			}
-			if !ok || !folderMediumTakes(pkg.Descriptor, medium, prepared.Content.Extension, prepared.Content.Size) {
+			if !ok || !folderMediumTakes(pkg.Descriptor, medium, prepared.Content.Extension, prepared.Content.Size, media.Size) {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 			}
 			role, unit = medium.Role, *medium.Unit
-			mediaName = cartridgeFileName(game, prepared.Content.Extension, role)
+			extension := prepared.Content.Extension
+			if role == protocol.DiskRole && strings.EqualFold(extension, "ipf") {
+				extension = "st" // what the library keeps of it
+			}
+			mediaName = cartridgeFileName(game, extension, role)
 			disks, err := s.preparer.Disks(root, game)
 			if err != nil {
 				return catalog.CoreEntry{}, err
 			}
 			if len(disks) > 1 {
-				mediaName = zipDiskName(disks[0])
+				mediaName = zipDiskName(disks[0], role)
 				if more, err = s.importMoreDisks(ctx, root, disks[1:], mediaID, pkg.Descriptor, medium); err != nil {
 					return catalog.CoreEntry{}, err
 				}
@@ -517,31 +523,31 @@ func (s *Service) kitHostModel(parent context.Context, entry catalog.CoreEntry, 
 func (s *Service) importMoreDisks(ctx context.Context, root catalog.Root, disks []catalog.Game, first string, descriptor corepackage.Descriptor, medium protocol.CoreMediaCapability) ([]catalog.SetMedia, error) {
 	var more []catalog.SetMedia
 	for _, disk := range disks {
-		if !folderMediumTakes(descriptor, medium, path.Ext(disk.Fingerprint.ZIPMember), disk.Fingerprint.ZIPSize) {
-			return nil, canonicalError(protocol.CodeBadRequest, nil)
-		}
 		prepared, err := s.preparer.Prepare(ctx, root, disk)
 		if err != nil {
 			return nil, err
 		}
-		media, err := s.importPrepared(ctx, prepared)
+		media, err := s.importPrepared(ctx, prepared, descriptor)
 		if err := errors.Join(err, prepared.Remove()); err != nil {
 			return nil, err
 		}
+		if !folderMediumTakes(descriptor, medium, path.Ext(disk.Fingerprint.ZIPMember), disk.Fingerprint.ZIPSize, media.Size) {
+			return nil, canonicalError(protocol.CodeBadRequest, nil)
+		}
 		if media.MediaID != first && !slices.Contains(catalog.SetMediaIDs(more), media.MediaID) {
-			more = append(more, catalog.SetMedia{MediaID: media.MediaID, MediaName: zipDiskName(disk)})
+			more = append(more, catalog.SetMedia{MediaID: media.MediaID, MediaName: zipDiskName(disk, medium.Role)})
 		}
 	}
 	return more, nil
 }
 
 // folderMediumTakes reports whether medium of a package takes a file from a
-// games folder with this extension and size.
-func folderMediumTakes(descriptor corepackage.Descriptor, medium protocol.CoreMediaCapability, extension string, size int64) bool {
+// games folder. size is the file's and stored that of what the library keeps.
+func folderMediumTakes(descriptor corepackage.Descriptor, medium protocol.CoreMediaCapability, extension string, size, stored int64) bool {
 	if medium.Role == protocol.FloppyRole {
 		return protocol.AdmitPcFloppyFile(*medium.Unit, "disk."+strings.TrimPrefix(extension, "."), size, protocol.DeclaredFloppyDisks(descriptor))
 	}
-	return size >= medium.MinBytes && size <= medium.MaxBytes
+	return stored >= medium.MinBytes && stored <= medium.MaxBytes
 }
 
 // folderDiskSizeError tells the player about a disk image of a size that the
@@ -552,7 +558,7 @@ func folderDiskSizeError(descriptor corepackage.Descriptor, game catalog.Game) e
 		name, size = game.Fingerprint.ZIPMember, game.Fingerprint.ZIPSize
 	}
 	medium, ok := protocol.FolderMediaFor(descriptor, path.Ext(name))
-	if !ok || medium.Role != protocol.DiskRole || size >= medium.MinBytes && size <= medium.MaxBytes {
+	if !ok || medium.Role != protocol.DiskRole || strings.EqualFold(path.Ext(name), ".ipf") || size >= medium.MinBytes && size <= medium.MaxBytes {
 		return nil
 	}
 	takes := fmt.Sprint(medium.MinBytes >> 10)
@@ -563,24 +569,41 @@ func folderDiskSizeError(descriptor corepackage.Descriptor, game catalog.Game) e
 		Message: fmt.Sprintf("This disk image holds %d KB. The %s reads disks of %s KB.", size>>10, descriptor.Core.Name, takes)}
 }
 
-// zipDiskName is the name of one disk of a zipped set.
-func zipDiskName(disk catalog.Game) string {
-	return path.Base(strings.ReplaceAll(disk.Fingerprint.ZIPMember, `\`, "/"))
+// zipDiskName is the name of one disk of a zipped set. The library keeps the
+// sectors of an Atari ST's IPF file, a .st image.
+func zipDiskName(disk catalog.Game, role string) string {
+	name := path.Base(strings.ReplaceAll(disk.Fingerprint.ZIPMember, `\`, "/"))
+	if ext := path.Ext(name); role == protocol.DiskRole && strings.EqualFold(ext, ".ipf") {
+		return strings.TrimSuffix(name, ext) + ".st"
+	}
+	return name
 }
 
-// importPrepared stores a prepared file as core media.
-func (s *Service) importPrepared(ctx context.Context, prepared *romsource.Prepared) (catalog.CoreMedia, error) {
+// importPrepared stores a prepared file as core media for a package.
+func (s *Service) importPrepared(ctx context.Context, prepared *romsource.Prepared, descriptor corepackage.Descriptor) (catalog.CoreMedia, error) {
 	reader, err := prepared.Open()
 	if err != nil {
 		return catalog.CoreMedia{}, err
+	}
+	ipf := strings.EqualFold(prepared.Content.Extension, "ipf")
+	if medium, ok := protocol.FolderMediaFor(descriptor, prepared.Content.Extension); ipf && ok && medium.Interface == protocol.AtariStFloppyInterface() {
+		file, err := io.ReadAll(reader)
+		if err := errors.Join(err, reader.Close()); err != nil {
+			return catalog.CoreMedia{}, err
+		}
+		image, err := amigatracks.AtariSTFromIPF(file)
+		if err != nil {
+			return catalog.CoreMedia{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", Message: err.Error(), ForUser: true}
+		}
+		media, _, err := s.ImportCoreMedia(ctx, int64(len(image)), bytes.NewReader(image))
+		return media, err
 	}
 	media, _, err := s.ImportCoreMedia(ctx, prepared.Content.Size, reader)
 	if err := errors.Join(err, reader.Close()); err != nil {
 		return catalog.CoreMedia{}, err
 	}
-	// The library keeps an IPF file as raw tracks.
-	tracks := strings.EqualFold(prepared.Content.Extension, "ipf") && media.Size == protocol.TrackImageBytes
-	if media.MediaID != prepared.Content.SHA256 && !tracks {
+	// The library keeps an Amiga's IPF file as raw tracks.
+	if media.MediaID != prepared.Content.SHA256 && !(ipf && media.Size == protocol.TrackImageBytes) {
 		return catalog.CoreMedia{}, canonicalError(protocol.CodeInternal, nil)
 	}
 	return media, nil

@@ -989,11 +989,13 @@ its type. A scanned cassette goes in the computer's tape unit, and a scanned
 disk in its first removable disk drive (`protocol.FolderMediaFor`; not a hard
 disk, CD or PC 386 floppy), within the unit's size bounds and under its file
 name, which also picks the model that loads it (a ZX80 `.o`). A zip with several
-disk images of one type (`.adf`, `.ipf` or `.d64`, at most 16) is one game: it starts
+disk images of one type (`.adf`, `.ipf`, `.st` or `.d64`, at most 16) is one game: it starts
 from the disk whose name says so (`protocol.CompareDiskNames`), and the entry
 keeps the others as its set (`catalog.ZIPDisks`, `romsource.Preparer.Disks`). An
-IPF disk needs an Amiga package with `fes.media.pc-floppy-tracks`; an older one
-refuses it with a message that says so. A
+IPF disk of an Amiga needs a package with `fes.media.pc-floppy-tracks`; an older one
+refuses it with a message that says so. An IPF disk of an Atari ST becomes the
+`.st` image of its sectors (`amigatracks/atarist.go`) when every track has the
+plain format; a copy-protected one is refused with a message. A
 zip with several files of any other type is not used. A zip with no file its
 system reads (a manual, a game for a hard disk) keeps its catalog row, so that
 the next scan need not open it, but is not listed; a system page whose folders
@@ -5393,7 +5395,7 @@ Optional `fes.expansion.atari-st-bus` 1.0 uses shared map
 `fes.atari-st-bus.socket/1`, with one card in socket 1 through the same
 slot-composition transport and independently checked shared linker. `.msa`,
 `.stx` and compressed images require conversion to the admitted `.st` bytes
-before upload. These new paths have host coverage; hardware acceptance is
+before upload; the host itself converts an `.ipf` of unprotected tracks. These new paths have host coverage; hardware acceptance is
 pending.
 
 `catalog/core_slot_expansions.go` stores one card per `(game_id, slot)` (schema
