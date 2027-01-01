@@ -510,6 +510,8 @@ class ReplayFitTests(unittest.TestCase):
                 review([sync, "processor|" + node])
         lookup = ["checked_write~_Duplicate", "checking~RTM_Duplicate",
                   "fetch|reload~" + placed[1:], "fetch|i3456037~0" + placed, "fetch|pop~0xsyn" + placed,
+                  "fetch|pop~0" + placed, "fetch|selected.index[0]~2" + placed,
+                  "fpu|operation[1]~DUPLICATE" + placed,
                   "fetch|hit~1" + placed, "fetch|valid~SCLR_dff", "fetch|selected.op[0]~2xsyn" + placed,
                   "gpr[1][6]~RTM_428ENA_dff", "reduce_or_11~10" + placed, "reduce_or_11~12xsyn_15" + placed,
                   "loaded[0]", "loaded[1]~DUPLICATE" + placed, "fpu|Mux_2~2xsyn" + placed,
@@ -521,10 +523,15 @@ class ReplayFitTests(unittest.TestCase):
         counts = {g["name"]: g["rows"] for g in
                   review([sync] + ["processor|" + n for n in lookup])[0]["groups"]}
         self.assertEqual(counts["guest-stack-occupied"], 4)
-        self.assertEqual(counts["guest-bank-lookup"], 4)
+        self.assertEqual(counts["guest-bank-lookup"], 5)
+        self.assertEqual(counts["guest-bank-match"], 1)
+        self.assertEqual(counts["guest-x87-issue"], 2)
         self.assertEqual(counts["guest-return-data"], 2)
         self.assertEqual(counts["guest-stack-mux"], 2)
         for node in ("loaded[32]", "fetch|i3456037~2" + placed, "fetch|hit~1", "fetch|hit~2" + placed,
+                     "fetch|pop~0", "fetch|pop~1" + placed, "fetch|selected.index[0]~3" + placed,
+                     "fpu|operation[1]~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X40_Y43_N0_I38_comb",
+                     "fpu|operation[2]~DUPLICATE" + placed, "fpu|normal|operation[1]~DUPLICATE" + placed,
                      "gpr[2][6]~RTM_428ENA_dff", "fpu|used[8]~" + placed[1:], "fpu|invalid~6" + placed,
                      "fpu|normal|i23~1" + placed, "fpu|arithmetic|slow_reserved~_Duplicate",
                      "fpu|round_mode[2]~" + placed[1:], "fpu|i2272~1" + placed, "fpu|normal|used[0]"):

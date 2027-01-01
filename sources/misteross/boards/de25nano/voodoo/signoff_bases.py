@@ -191,12 +191,16 @@ PROCESSOR_SPREAD = (
      'A redirect restarts fetch at the jump target or the saved successor.'),
     # In 61c1e18ed pop and i3456037~0 at (62, 37) have 8792
     # endpoints. The adjacent reload and hit pair has 8793.
-    ('bank-lookup', r'fetch\|(?:reload~|(?:hit~1|pop~0xsyn|i3456037~0)_)' + MUX,
+    # 56f1cad2a places pop~0 alongside i3456037~0 at (59, 38).
+    # Both drive 6761 loads and have total distance 112728.
+    ('bank-lookup', r'fetch\|(?:reload~|(?:hit~1|pop~0(?:xsyn)?|i3456037~0)_)' + MUX,
      'A reload, redirect or successful pop advances the bank lookup.'),
     # b7c537f66 places the tag mux, three hit terms and the two
     # index selection cells together at (51, 45), each with 6224 loads.
+    # 56f1cad2a uses three terms for index[0] at (53, 40), each
+    # with 6319 loads centred at (47, 34).
     ('bank-match', r'(?:' + TAG_IMPL + r'mux4\|rtl~(?:9|34)_|fetch\|i(?:117|327|467)~|'
-     r'fetch\|(?:i(?:108|318|458)~[01]|selected\.index\[0\]~[01])_)' + MUX,
+     r'fetch\|(?:i(?:108|318|458)~[01]|selected\.index\[0\]~[0-2])_)' + MUX,
      'The tag lookup identifies the matching instruction bank.'),
     ('bank-prediction', r'fetch\|(?:selected\.op\[0\]~(?:3|[0-9]xsyn(?:_\d+)?)|Mux_52~0)_' + MUX,
      'The selected opcode qualifies prediction of a direct branch, jump or call.'),
@@ -265,7 +269,10 @@ PROCESSOR_SPREAD = (
     # endpoints. The loaded operands and i2271 have 7469 at (43, 35).
     ('stack-occupied', r'fpu\|(?:used\[[0-7]\]' + COPY + r'|invalid~5_' + PLACED + r'|i2271~1_' + MUX + r')',
      'The eight x87 register occupancy bits qualify the operand and stack validity checks.'),
-    ('x87-issue', r'fpu\|(?:operation\[[01]\](?:~DUPLICATE)?|(?:precision_mode|round_mode)\[[01]\]' + COPY + r')',
+    # The operation[1] replica in 56f1cad2a and the mode bits share
+    # the centroid (45, 35). ADD through DIV use only bits 0 and 1.
+    ('x87-issue', r'fpu\|(?:operation\[[01]\](?:~DUPLICATE(?:_' + MUX +
+     r')?)?|(?:precision_mode|round_mode)\[[01]\]' + COPY + r')',
      'The input request carries the operation, precision and rounding modes to both arithmetic lanes.'),
     # In 0d45d4e3e pending, comparing and both reduce_or_52 inputs
     # have 6324 endpoints centred at (44, 36). The slow and divide
