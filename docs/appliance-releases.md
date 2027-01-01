@@ -261,13 +261,28 @@ selector and FesOS U-Boot builds:
 ```sh
 python3 scripts/card_download.py --image /path/linux-card/card.img --board de25-nano \
   --selector-uboot-build /abs/selector --fesos-uboot-build /abs/tamago \
-  --version 0.3.0 --revision FES_COMMIT --output /path/download
+  --fesos-staging /abs/start-files --version 0.3.0 --revision FES_COMMIT --output /path/download
 ```
 
 Dual-boot packing defaults `--default-os` to `fesos` (pass `--default-os linux`
-to override), supports optional `--fesos-staging`, `--boot-splash`, and
-`--no-boot-splash`, records `dualboot` metadata in `release.json`, checks the
-input Linux card before assembly, and re-checks the assembled card afterward.
+to override), supports optional `--boot-splash` and `--no-boot-splash`, records
+`dualboot` metadata in `release.json`, checks the input Linux card before
+assembly, and re-checks the assembled card afterward.
+
+`--fesos-staging` is required. FesOS stops before its menu if one of these files
+is missing, so the tool refuses a card without them, and checks the digests and
+package IDs they hold:
+
+| File in the staging directory | What it is |
+| --- | --- |
+| `FES/CORESEL.JSN`, `FES/UI.JSON` | the cores that come with the card, and their titles; both lists may be empty |
+| `FES/MENUSEL.JSN` | the one menu package to start |
+| `FES/MENU.FCP`, `FES/MENU.JSN` | that package and its description |
+
+Take them from the output of `platform/embedded/fesos/cmd/stage-installer` for
+the same FesOS build. Leave out its `FES/PREFS.JSON`, which belongs to one card,
+and any core or ROM that may not be passed on. `FES/BOOTSEED.BIN` is never part
+of a download, because every card would share it; Linux makes it on the kit.
 
 The new directory holds `fes-BOARD-VERSION.img.gz`, its `.sha256` file, a short
 `README.txt` for the user, and `release.json` with the sizes and digests of the

@@ -16,6 +16,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 
 SECTOR = 512
@@ -35,6 +36,13 @@ DUALBOOT_CFG_MAX_BYTES = 256
 DUALBOOT_TRIGGER_FILES = {DUALBOOT_CFG, 'fes/upload.bin', 'fes/linux.itb'}
 DUALBOOT_REQUIRED_FILES = {'u-boot.itb', *DUALBOOT_TRIGGER_FILES}
 DUALBOOT_OSES = ('fesos', 'linux')
+# FesOS reads these before it draws its menu, and stops if one is missing or
+# malformed (platform/embedded/fesos/nativefabric/program_startup.go).
+FESOS_CORES, FESOS_CATALOG, FESOS_MENU = 'fes/coresel.jsn', 'fes/ui.json', 'fes/menusel.jsn'
+FESOS_START_FILES = (FESOS_CORES, FESOS_CATALOG, FESOS_MENU)
+FESOS_START_MAX_BYTES = 8192
+FESOS_MENU_SCOPE = 'nano-selected-menu-program-v1'
+PACKAGE_READER = Path(__file__).resolve().parents[1] / 'sources/misteross/boards/de25nano/package/core_package.py'
 # Matched against the raw image, so a deleted file is found too. A long value is
 # a credential anywhere. The agent accepts a token of any length, so next to its
 # listen_address any literal value counts; elsewhere that would match program text.
@@ -147,6 +155,70 @@ def _load_dualboot_assembler():
     return module
 
 
+def package_id(content):
+    """Return the ID that the repository's own package reader calculates."""
+    with tempfile.TemporaryDirectory(prefix='fes-card-package-') as temporary:
+        path = Path(temporary) / 'package.fcore'
+        path.write_bytes(content)
+        result = subprocess.run([sys.executable, '-B', str(PACKAGE_READER), 'inspect', str(path)],
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError('not a valid package: ' + result.stderr.strip())
+    return json.loads(result.stdout)['package_id']
+
+
+def fesos_record(name, content, scope, key, limit):
+    """Return the list under key in one of FesOS's start records."""
+    try:
+        record = json.loads(content) if len(content) <= FESOS_START_MAX_BYTES else None
+    except ValueError:
+        record = None
+    if (not isinstance(record, dict) or set(record) != {'format', 'scope', key} or type(record['format']) is not int
+            or record['format'] != 1 or record['scope'] != scope or not isinstance(record[key], list)
+            or len(record[key]) > limit or not all(isinstance(item, dict) for item in record[key])):
+        raise ValueError(f'{name} is not a valid FesOS start file')
+    return record[key]
+
+
+def check_fesos_start(names, read):
+    """Refuse a card on which FesOS would stop before its menu.
+
+    names holds the card's lower-case paths; read returns the content of one.
+    """
+    missing = [name for name in FESOS_START_FILES if name not in names]
+    if missing:
+        raise ValueError('FesOS cannot start from this card: missing ' + ', '.join(missing)
+                         + ' (pass its start files with --fesos-staging)')
+    selections = {name: fesos_record(name, read(name), 'nano-program-selection-v1', 'programs', 16)
+                  for name in (FESOS_CORES, FESOS_MENU)}
+    entries = fesos_record(FESOS_CATALOG, read(FESOS_CATALOG), 'nano-tenfoot-catalog-v1', 'entries', 32)
+    cores = selections[FESOS_CORES]
+    if bool(entries) != bool(cores) or any(
+            type(entry.get('program')) is not int or not 0 <= entry['program'] < len(cores) for entry in entries):
+        raise ValueError(f'{FESOS_CATALOG} does not match {FESOS_CORES}')
+    if len(selections[FESOS_MENU]) != 1:
+        raise ValueError(f'{FESOS_MENU} must choose exactly one menu')
+    for name, programs in selections.items():
+        for program in programs:
+            files = {}
+            for key in ('path', 'metadata_path'):
+                path = program.get(key)
+                if not isinstance(path, str) or path.lower() not in names:
+                    raise ValueError(f'FesOS cannot start from this card: {name} names a missing file: {path}')
+                files[key] = read(path.lower())
+            if hashlib.sha256(files['metadata_path']).hexdigest() != program.get('metadata_sha256'):
+                raise ValueError(f'{program["metadata_path"]} differs from the digest in {name}')
+            if package_id(files['path']) != program.get('package_id'):
+                raise ValueError(f'{program["path"]} is not the package that {name} chooses')
+            try:
+                metadata = json.loads(files['metadata_path'])
+            except ValueError:
+                metadata = None
+            if (not isinstance(metadata, dict) or metadata.get('package_id') != program['package_id']
+                    or name == FESOS_MENU and metadata.get('scope') != FESOS_MENU_SCOPE):
+                raise ValueError(f'{program["metadata_path"]} does not describe {program["path"]}')
+
+
 def check_fat(image, start):
     """Refuse one card's own files; return (SHA-256 map, dual-boot metadata or None)."""
     fat = f'{image}@@{start * SECTOR}'
@@ -155,7 +227,7 @@ def check_fat(image, start):
     if not paths:
         raise ValueError('the card FAT is empty')
     files = {}
-    lower_names = set()
+    names = {}
     boot_cfg = None
     for path in paths:
         name = path.lower()
@@ -168,14 +240,15 @@ def check_fat(image, start):
             raise ValueError(f'the image belongs to one card: {path} sets an Ethernet address')
         if name == DUALBOOT_CFG:
             boot_cfg = content
-        lower_names.add(name)
+        names[name] = path
         files[path] = hashlib.sha256(content).hexdigest()
     dualboot = None
-    if lower_names & DUALBOOT_TRIGGER_FILES:
-        missing = sorted(DUALBOOT_REQUIRED_FILES - lower_names)
+    if names.keys() & DUALBOOT_TRIGGER_FILES:
+        missing = sorted(DUALBOOT_REQUIRED_FILES - names.keys())
         if missing:
             raise ValueError('incomplete dual-boot card: missing ' + ', '.join(missing))
         dualboot = {'default_os': parse_dualboot_cfg(boot_cfg)}
+        check_fesos_start(names, lambda name: mtools('mcopy', '-i', fat, '::/' + names[name], '-'))
     return files, dualboot
 
 
@@ -233,6 +306,8 @@ def pack(image, board, version, revision, output, *, level=6,
             raise ValueError(f'invalid dual-boot default OS: {effective_default_os}')
     elif any(opt is not None for opt in (fesos_staging, default_os, boot_splash)) or no_boot_splash:
         raise ValueError('dual-boot options require --selector-uboot-build and --fesos-uboot-build')
+    if dualboot_requested and fesos_staging is None:
+        raise ValueError('a card with FesOS needs its start files: pass --fesos-staging')
 
     files, dualboot_info = check_image(image, board)
     name = f'fes-{board}-{version}.img.gz'
@@ -301,7 +376,8 @@ def main():
     parser.add_argument('--output', required=True, type=Path, help='new directory')
     parser.add_argument('--selector-uboot-build', type=Path, help='DE25 dual-boot selector U-Boot build directory')
     parser.add_argument('--fesos-uboot-build', type=Path, help='DE25 FesOS U-Boot build directory')
-    parser.add_argument('--fesos-staging', type=Path, help='optional FesOS FAT staging directory')
+    parser.add_argument('--fesos-staging', type=Path,
+                        help='directory with the FES/ files FesOS reads at start; required for a card with FesOS')
     parser.add_argument('--default-os', choices=DUALBOOT_OSES, default=None,
                         help='dual-boot default OS (defaults to fesos when assembling dual-boot)')
     splash_group = parser.add_mutually_exclusive_group()
