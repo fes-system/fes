@@ -118,3 +118,23 @@ func TestStagedMediaLoadsTheKeptDisc(t *testing.T) {
 		t.Fatalf("a changed disc was kept, or a refusal passed: %v", err)
 	}
 }
+
+// Saves are named by the disc alone, so the kit names its copy the same way,
+// whatever boot ROMs precede the disc.
+func TestADiscWithBootROMsIsNamedByTheDisc(t *testing.T) {
+	r := misterruntime.NewRuntime(nil, "", 0, 0, misterruntime.WithDiskImageRoot(filepath.Join(t.TempDir(), "disk-images")))
+	disc, sha, _ := testDisc(1)
+	for i, rom := range []string{"rom1", "rom2"} {
+		_, _, source := testDisc(byte(10 + i))
+		data := append([]byte("FESBOOT1\x01\x00\x00\x00\x06\x00\x00\x00\x04\x00\x00\x00"+rom), disc...)
+		got, err := r.StageDiscImage(t.Context(), source, int64(len(data)), bytes.NewReader(data))
+		if err != nil || got.SHA256 != sha || got.Size != int64(len(data)) {
+			t.Fatalf("staged %+v, %v", got, err)
+		}
+	}
+	// The second copy replaced the first.
+	_, _, first := testDisc(10)
+	if got, err := r.DiscImage(t.Context(), first); err != nil || got.Staged {
+		t.Fatalf("the replaced copy is still offered: %+v, %v", got, err)
+	}
+}

@@ -263,25 +263,42 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		!game.RootOnline || !directMediaFile(game) {
 		return nil, "", canonicalError(protocol.CodeROMNotFound, nil)
 	}
-	open, bios, what := catalog.OpenPceCD, "", "CD disc and BIOS"
+	var open func(context.Context, string, string, string) (*catalog.PceCDImage, error)
+	var bios, what string
 	s.awaitSystemBIOS(ctx, game.System)
 	switch game.System {
 	case protocol.PceCDPlatform:
-		bios = s.pceCDSystemCardFile()
-		if de25PCE(core) {
-			open = catalog.OpenPceCDPositions
-		}
 		if pceISO(game) {
 			if !de25PCE(core) {
 				return nil, "", directCDPackageError("select the DE25 PC Engine package for a data ISO")
 			}
-			return s.readPceISO(ctx, root.Path, game.RelativePath)
+			return s.readPceISO(ctx, id, root.Path, game.RelativePath)
 		}
 		if !de25PCE(core) && core.Core.ID != "mister.pce" {
 			return nil, "", directCDPackageError("select a PC Engine CD package")
 		}
+		// The DE25 drive selects the FESPCD2 track table by this private
+		// extension. The DE10 profile already identifies the transport.
+		openDisc, extension := catalog.OpenPceCD, ""
+		if de25PCE(core) {
+			openDisc, extension = catalog.OpenPceCDPositions, "pcd"
+		}
+		image, err := openDisc(root.Path, game.RelativePath, s.pceCDSystemCardFile())
+		if err != nil {
+			return nil, "", discPrepareError(err)
+		}
+		return s.stagedDiscMedia(ctx, id, image, nil, extension)
 	case protocol.MegaCDPlatform:
-		open, bios = catalog.OpenMegaCD, s.discBIOSFile(game.System, s.megaCDBIOS, root.Path, game.RelativePath)
+		image, err := catalog.OpenMegaCD(root.Path, game.RelativePath, s.discBIOSFile(game.System, s.megaCDBIOS, root.Path, game.RelativePath))
+		if err != nil {
+			return nil, "", discPrepareError(err)
+		}
+		prefix, err := megaCDBootPrefix(core, s.awaitMisterBootFiles(ctx, core, protocol.MediaExtension(game.RelativePath), game.System), game.RelativePath, image.Size)
+		if err != nil {
+			image.Close()
+			return nil, "", err
+		}
+		return s.stagedDiscMedia(ctx, id, image, prefix, "")
 	case protocol.Sega32XPlatform:
 		if !towerCartridgePort(core) {
 			return nil, "", directCDPackageError("the installed Mega-CD package cannot load 32X cartridges")
@@ -351,43 +368,40 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 			Message: "could not prepare " + what + ": " + err.Error(), Cause: err}
 	}
-	media := &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}
-	if game.System == protocol.PceCDPlatform && de25PCE(core) {
-		// The DE25 drive selects the FESPCD2 track table by this private
-		// extension. The DE10 profile already identifies the transport.
-		media.extension = "pcd"
-	}
-	if game.System == protocol.MegaCDPlatform {
-		media, err = withMegaCDBootROMs(core, s.awaitMisterBootFiles(ctx, core, protocol.MediaExtension(game.RelativePath), game.System), game.RelativePath, media)
-		if err != nil {
-			image.Close()
-			return nil, "", err
-		}
-	}
-	return media, image.Digest, nil
+	return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
 }
 
-func (s *Service) readPceISO(ctx context.Context, root, name string) (*coreEntryMedia, string, error) {
+// stagedDiscMedia has the kit hold the disc, with the boot ROMs in prefix
+// before it, and returns the media that names the kit's copy. It closes image.
+func (s *Service) stagedDiscMedia(ctx context.Context, id string, image *catalog.PceCDImage, prefix []byte, extension string) (*coreEntryMedia, string, error) {
+	defer image.Close()
+	disc, err := s.stageOpenDisc(ctx, id, image, prefix)
+	if err != nil {
+		return nil, "", err
+	}
+	return &coreEntryMedia{ReadCloser: http.NoBody, size: disc.Size, stream: true, staged: true, extension: extension}, disc.SHA256, nil
+}
+
+func (s *Service) readPceISO(ctx context.Context, id, root, name string) (*coreEntryMedia, string, error) {
 	card, err := readMisterBootROMWithSizes(s.pceCDSystemCardFile(), []int64{catalog.PceSystemCardBytes})
 	if err != nil {
 		return nil, "", MissingSystemBIOS(protocol.PceCDPlatform)
 	}
 	prefix := encodeMisterBootPrefix([]resolvedBootFile{{index: 0, data: card}})
-	image, err := catalog.OpenPceISO(ctx, root, name, protocol.PceCDMaxBytes-int64(len(prefix)))
+	image, err := catalog.OpenPceISO(root, name, protocol.PceCDMaxBytes-int64(len(prefix)))
 	if err != nil {
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
 			Message: "could not prepare PC Engine data disc: " + err.Error(), Cause: err}
 	}
-	media := &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true, extension: "iso"}
-	return prependMisterBoot(media, prefix), image.Digest, nil
+	return s.stagedDiscMedia(ctx, id, image, prefix, "iso")
 }
 
 // The DE25 port accepts the master and slave ROMs together on file 6.
-// Keep the original FESMCD1 digest as the binding for the disc and its BRAM.
-func withMegaCDBootROMs(core corepackage.Descriptor, files map[string]string, name string, disc *coreEntryMedia) (*coreEntryMedia, error) {
+// They precede the disc, and its own digest still binds it and its BRAM.
+func megaCDBootPrefix(core corepackage.Descriptor, files map[string]string, name string, discBytes int64) ([]byte, error) {
 	if core.Format != 6 || core.Firmware == nil || core.Core.ID != protocol.MisterMegaCDCore ||
 		core.ABI.ID != "fes.mister-shell" || core.Target.ProgrammingProfile != protocol.MisterShellProfile {
-		return disc, nil
+		return nil, nil
 	}
 	if !towerFirmware(core.Firmware.Slots) {
 		return nil, directCDPackageError("expected a paired Sega 32X firmware slot")
@@ -396,13 +410,10 @@ func withMegaCDBootROMs(core corepackage.Descriptor, files map[string]string, na
 	if err != nil {
 		return nil, err
 	}
-	if len(prefix) == 0 {
-		return disc, nil
-	}
-	if disc.size > protocol.PceCDMaxBytes-int64(len(prefix)) {
+	if len(prefix) != 0 && discBytes > protocol.PceCDMaxBytes-int64(len(prefix)) {
 		return nil, directCDPackageError("Sega CD disc and 32X firmware exceed the disc stream limit")
 	}
-	return prependMisterBoot(disc, prefix), nil
+	return prefix, nil
 }
 
 func towerCartridgePort(d corepackage.Descriptor) bool {

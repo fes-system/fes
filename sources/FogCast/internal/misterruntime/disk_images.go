@@ -2,8 +2,6 @@ package misterruntime
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -109,7 +107,7 @@ func (r *Runtime) StageDiskImage(ctx context.Context, sha string, size int64, bo
 }
 
 // stageImage stores body as an image. An empty sha takes the digest of the
-// bytes as they are written.
+// bytes as they are written, without the boot ROMs that can precede a disc.
 func (r *Runtime) stageImage(ctx context.Context, sha string, size int64, body io.Reader) (result protocol.DiskImageStatus, apiErr *protocol.APIError) {
 	if err := os.MkdirAll(r.diskImageRoot, 0o700); err != nil {
 		return result, diskImageStorageError()
@@ -128,7 +126,7 @@ func (r *Runtime) stageImage(ctx context.Context, sha string, size int64, body i
 			_ = os.Remove(temporary.Name())
 		}
 	}()
-	hash := sha256.New()
+	hash := protocol.NewDiscHash()
 	file := &stageWriter{Writer: temporary, sync: temporary.Sync, syncEvery: diskImageSyncInterval}
 	var chunks chunkHasher
 	written, err := io.Copy(io.MultiWriter(file, hash, &chunks), io.LimitReader(&contextReader{ctx: ctx, reader: body}, size+1))
@@ -138,7 +136,7 @@ func (r *Runtime) stageImage(ctx context.Context, sha string, size int64, body i
 		}
 		return result, &protocol.APIError{Code: protocol.CodeTransferFailed, Message: "disk image upload did not complete", Phase: "request"}
 	}
-	digest := hex.EncodeToString(hash.Sum(nil))
+	digest := hash.Digest()
 	if sha == "" {
 		sha = digest
 	}
@@ -334,11 +332,11 @@ func stagedImageMatches(path, sha string) bool {
 		return false
 	}
 	defer file.Close()
-	hash := sha256.New()
+	hash := protocol.NewDiscHash()
 	if _, err := io.Copy(hash, file); err != nil {
 		return false
 	}
-	return hex.EncodeToString(hash.Sum(nil)) == sha
+	return hash.Digest() == sha
 }
 
 // resolveStagedFloppies fills each launch floppy's size from its staged file.

@@ -79,7 +79,7 @@ const discPrepareTimeout = 21 * time.Minute
 // before the core loads.
 func (g Game) NeedsDiscPreparation() bool {
 	switch protocol.System(g.System) {
-	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform:
+	case protocol.PsxPlatform, protocol.AmigaCD32Platform, protocol.DreamcastPlatform, protocol.MegaCDPlatform, protocol.PceCDPlatform:
 		return true
 	}
 	return false
