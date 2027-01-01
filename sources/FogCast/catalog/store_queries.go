@@ -320,6 +320,11 @@ func gameFilterSQL(query Query, gameAlias string) (string, []any) {
 		builder.WriteString(" AND (',' || " + gameAlias + ".dump_flags || ',') NOT LIKE '%,hack,%'")
 		builder.WriteString(" AND (',' || " + gameAlias + ".dump_flags || ',') NOT LIKE '%,unl,%'")
 	}
+	if query.Hidden != nil {
+		clause, hiddenArgs := hiddenGameSQL(*query.Hidden, gameAlias)
+		builder.WriteString(" AND NOT " + clause)
+		args = append(args, hiddenArgs...)
+	}
 	switch query.Availability {
 	case AvailabilityReady:
 		builder.WriteString(" AND " + gameAlias + ".source_state = ? AND " + onlineSQL)
