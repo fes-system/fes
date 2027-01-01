@@ -33,6 +33,16 @@ func homeFixtureCores() []localcores.Core {
 	}
 }
 
+// homeComputerCores is homeFixtureCores with every default computer family
+// installed.
+func homeComputerCores() []localcores.Core {
+	cores := homeFixtureCores()
+	for i, id := range []string{"fes.c64", "fes.pcxt-dos", "fes.pc386"} {
+		cores = append(cores, localcores.Core{PackageID: strings.Repeat(string("9ab"[i]), 64), CoreID: id, Name: id, Needs: "firmware", Block: "Needs firmware"})
+	}
+	return cores
+}
+
 // startHomeLounge starts the lounge Home. A pairedLease body pairs the
 // client before Start and makes the host serve that kit lease, so the
 // session poller observes it instead of racing an injected one.

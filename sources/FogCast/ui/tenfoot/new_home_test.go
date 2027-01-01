@@ -33,7 +33,7 @@ func startNewHome(t *testing.T, w, h int) (*App, *roomHost) {
 	host.games = newHomeGames()
 	host.noCovers = true
 	host.recents = []hostclient.Game{host.games[0], host.games[2]}
-	app := startHomeLoungeOn(t, host, t.TempDir(), &fakeLocalCores{cores: homeFixtureCores()}, w, h, false)
+	app := startHomeLoungeOn(t, host, t.TempDir(), &fakeLocalCores{cores: homeComputerCores()}, w, h, false)
 	app.SetTheme(theme.Retro())
 	app.SetKitDisplay("")
 	app.SetKitName("Bench DE25")

@@ -5220,6 +5220,10 @@ each package's disk and launch checks. The Games step and the setup-completion s
 PC 386 has quality tier 1 on DE10 with documented gameplay timing exceptions;
 release-plan scopes and board-specific acceptance are independent of this
 visibility.
+The systems wall leaves out a family with no model installed: a removed core
+keeps its catalog entry, and its games stay in the library, but its tile goes.
+A shelf read that fails, or finds no core at all (FES is still starting),
+leaves the wall as it was.
 **Show all cores**, available through Settings, `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1`, adds the remaining families in catalog
 presentation order. A held-back core that is installed is listed
