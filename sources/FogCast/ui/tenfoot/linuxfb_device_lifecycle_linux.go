@@ -265,6 +265,7 @@ func (ins *nativeInputs) drop(app *App, lost *nativeInput) {
 		ins.releaseLostPlayInput(app, lost)
 	}
 	app.DetachInput(InputKeyboard, lost.fd)
+	app.DetachInput(InputMouse, lost.fd)
 	app.DetachInput(InputGamepad, lost.fd)
 	ins.publishPads(app)
 }
