@@ -74,7 +74,7 @@ func TestCoreTitlesServeFolderGamesBesideEntries(t *testing.T) {
 		core, system, want string
 		editions           int
 	}{
-		{"fes.amiga", "amiga", "Folder Game=, Set up by hand=fes.amiga", 0},
+		{"fes.amiga", "amiga", "Folder Game=, Set up by hand=fes.amiga", 1},
 		{"mister.snes", "snes", "Two Editions (USA)=", 2},
 	} {
 		query := hostclient.GameListQuery{Platforms: []string{"fpga", test.system}, CoreIDs: []string{test.core},
@@ -95,8 +95,8 @@ func TestCoreTitlesServeFolderGamesBesideEntries(t *testing.T) {
 			if strings.Join(got, ", ") != test.want {
 				t.Fatalf("%s games = %q, want %q", test.system, got, test.want)
 			}
-			if len(games[0].Variants) != test.editions {
-				t.Fatalf("%s editions = %+v", test.system, games[0].Variants)
+			if games[0].VariantCount != test.editions {
+				t.Fatalf("%s editions = %d", test.system, games[0].VariantCount)
 			}
 		}
 	}
