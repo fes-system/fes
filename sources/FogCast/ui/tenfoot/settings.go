@@ -587,6 +587,10 @@ func (a *App) openSettingsSectionLocked(id string) {
 		// Firmware names the games page for the BIOS files it lists.
 		a.refreshSettingsStorageLocked()
 	}
+	if id == settingsSectionFirmware && a.biosFiles.Known {
+		// Files may have come since Settings opened and read the list.
+		a.refreshBIOSFilesLocked()
+	}
 }
 
 // settingsBackLocked goes up one level, focusing the section it left, and

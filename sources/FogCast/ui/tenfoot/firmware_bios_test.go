@@ -230,6 +230,26 @@ func TestSettingsFirmwareSaysItIsStillLooking(t *testing.T) {
 	waitSnapshot(t, app, func(s Snapshot) bool { return strings.HasPrefix(s.FirmwareCard.Content.Title, "Looking for your N64") })
 }
 
+// A file that came while Settings was open shows when the page opens again.
+func TestSettingsFirmwareReadsTheFilesAgain(t *testing.T) {
+	host := &biosHost{}
+	app := biosApp(t, host)
+	openFirmwareSection(t, app)
+	value := func(want string) {
+		t.Helper()
+		waitSnapshot(t, app, func(Snapshot) bool { return strings.HasPrefix(settingsRowByID(t, app, "system-bios-n64").Value, want) })
+	}
+	value("Needs your files")
+	host.mu.Lock()
+	host.files[3].Files = []string{"boot.rom"}
+	host.mu.Unlock()
+	app.HandleCommand(CmdBack, time.Now())
+	app.mu.Lock()
+	app.openSettingsSectionLocked(settingsSectionFirmware)
+	app.mu.Unlock()
+	value("Ready")
+}
+
 // Every button of the card works with the d-pad and A, and with a click.
 func TestFirmwareCardButtonsAreAllReachable(t *testing.T) {
 	app := biosApp(t, &biosHost{})
