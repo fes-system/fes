@@ -90,8 +90,15 @@ static void mmio_sq_flush(void *user, uint32_t dst_addr, const uint32_t words[8]
     fes_sh4_coherent_t *coh = rt->cpu.coherent;
     if (coh) {
         if (rt->coh_dma_enabled) {
-            rt->mmio[FES_SH4_MMIO_COH_KICK / 4u] =
-                __atomic_load_n(&coh->sq_head, __ATOMIC_ACQUIRE);
+            uint32_t head = __atomic_load_n(&coh->sq_head, __ATOMIC_ACQUIRE);
+            rt->mmio[FES_SH4_MMIO_COH_KICK / 4u] = head;
+            /* Backpressure before the ring fills so subsequent PREF pushes never drop. */
+            for (uint32_t i = 0u; i < 65536u; ++i) {
+                uint32_t tail = __atomic_load_n(&coh->sq_tail, __ATOMIC_ACQUIRE);
+                if ((head - tail) < (FES_SH4_SQ_RING_CAPACITY - 1u)) {
+                    break;
+                }
+            }
             return;
         }
         /* Drain pending coherent-ring entries through ADDR + SQ_BUF[0..7] + SQ_FLUSH. */
@@ -123,6 +130,9 @@ static void poll_coherent_irq(sh4_runtime_t *rt) {
     if (flags & FES_SH4_COH_FLAG_IRQ_VALID) {
         rt->cpu.pending_irq_level = __atomic_load_n(&coh->holly_irq_level, __ATOMIC_RELAXED);
         rt->cpu.pending_irq_event = __atomic_load_n(&coh->holly_irq_event, __ATOMIC_RELAXED);
+    } else {
+        rt->cpu.pending_irq_level = 0u;
+        rt->cpu.pending_irq_event = 0u;
     }
 }
 
