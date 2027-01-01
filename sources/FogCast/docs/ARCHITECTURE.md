@@ -178,7 +178,7 @@ mouse interface, player one's mapped left and right shoulders hold the left
 and right mouse buttons. Tenfoot combines those holds with physical mouse
 buttons so releasing either device preserves the other's held buttons.
 In the focused guest keyboard, Tab goes to the media picker when the machine
-has one and Esc resumes play. X is a guest key during
+has one and Esc goes back to the picker or menu. X is a guest key during
 play. Ctrl+Alt+F12 toggles the dock while playing when a programming picture
 is available. Plain F12 opens the menu. Linux evdev, SDL and FesOS route the
 chord, with the normal F12 action when the compositor lacks the dock.
@@ -6790,7 +6790,8 @@ local Stop instead. F12 on the idle menu does nothing.
 Shift+F12 during play puts in the next disk of the running title's set and
 leaves the machine on screen (`nextSessionDiskLocked`): the first live drive
 whose title has a set takes the disk after the one in it, after the last one
-the first again. It uses the media picker's own change (`putSetDisk`). With
+the first again. It uses the media picker's own change (`putSetDisk`).On
+the open menu the key does what the next-disk row does. With
 the surround shown, a notice over the machine picture names the disk for four
 seconds; with it off the change is silent. A title without a set opens the
 menu as F12 does. Neither key reaches the core. FesOS, which reads the keyboard

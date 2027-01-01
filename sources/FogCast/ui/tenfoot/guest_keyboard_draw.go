@@ -113,22 +113,22 @@ func programmingShortcut(kind InputKind, enabled bool) string {
 
 func (k GuestKeyboard) hints(snap Snapshot) string {
 	if snap.Affinity == InputMouse && !k.ProgrammingAvailable {
-		return "Click outside to play"
+		return "Click outside to go back"
 	}
-	hints := "D-pad Move  A Press  B Play"
+	hints := "D-pad Move  A Press  B Back"
 	if k.Reference {
-		hints = "D-pad Move  B Play"
+		hints = "D-pad Move  B Back"
 	}
 	if snap.Affinity == InputKeyboard {
-		hints = "Arrows Move  Enter Press  Esc Play"
+		hints = "Arrows Move  Enter Press  Esc Back"
 		if k.Reference {
-			hints = "Arrows Move  Esc Play"
+			hints = "Arrows Move  Esc Back"
 		}
 	}
 	if k.ProgrammingAvailable {
-		hints = "Enter Press  Esc Play  "
+		hints = "Enter Press  Esc Back  "
 		if snap.Affinity == InputGamepad {
-			hints = "A Press  B Play  "
+			hints = "A Press  B Back  "
 		}
 		hints += programmingShortcut(snap.Affinity, k.ProgrammingEnabled)
 	}

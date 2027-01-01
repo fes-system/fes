@@ -70,6 +70,10 @@ func TestMachineMediaKeyboardAndPlayShareFocus(t *testing.T) {
 		t.Fatal("no tap")
 	}
 	app.HandleCommand(CmdBack, time.Now())
+	if !app.Snapshot().GuestKeyboard.Busy {
+		t.Fatal("Back cut off a key tap")
+	}
+	app.HandleCommand(CmdHome, time.Now())
 	app.mu.Lock()
 	waiting := app.sessionDisplayBusy && app.launcherDisplayFocusedLocked() && app.guestKeyboard.Busy
 	app.mu.Unlock()
@@ -120,6 +124,10 @@ func TestMachineKeyboardReferenceAndPointer(t *testing.T) {
 		t.Fatalf("reference tap %+v", k)
 	}
 	app.PointerClickFrom(1, 12, 12, time.Now())
+	if s := app.Snapshot(); s.GuestKeyboard.Machine != "" || !s.TapePicker.Open {
+		t.Fatal("a click outside did not go back to the picker")
+	}
+	app.HandleCommand(CmdHome, time.Now())
 	waitFor(t, app, "play", func(s Snapshot) bool { return s.Surround.Active })
 }
 
@@ -151,6 +159,10 @@ func TestMachineKeyboardWithoutLiveMedia(t *testing.T) {
 	app.mu.Lock()
 	app.sessionDisplayBinding = app.session
 	app.mu.Unlock()
+	app.HandleCommand(CmdBack, time.Now())
+	if s := app.Snapshot(); s.GuestKeyboard.Machine != "" || !s.PlayMenu.Open || s.PlayMenu.Rows[s.PlayMenu.Index].ID != playMenuKeyboard {
+		t.Fatalf("Back did not return to the menu's Keyboard row: %+v", s.PlayMenu)
+	}
 	app.HandleCommand(CmdBack, time.Now())
 	waitFor(t, app, "closed controls", func(s Snapshot) bool { return !s.Session.ControlsOpen })
 }

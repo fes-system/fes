@@ -291,8 +291,14 @@ func (a *App) handleGuestKeyboardLocked(cmd Command) {
 	case CmdStop:
 		a.startStopLocked()
 		return
-	case CmdBack, CmdHome, CmdLayoutCycle:
+	case CmdHome, CmdLayoutCycle:
 		a.resumeRoomSessionLocked()
+		return
+	case CmdBack:
+		// To the picker or menu it was opened from, once a tap has ended.
+		if !a.guestKeyboard.Busy {
+			a.closeGuestKeyboardLocked()
+		}
 		return
 	case CmdSortCycle, CmdTab:
 		if a.guestKeyboard.Busy {
