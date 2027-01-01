@@ -51,6 +51,7 @@ func TestProgrammingToggleReturnsInputAndPersistsByCore(t *testing.T) {
 			waitFor(t, app, "no surround", func(s Snapshot) bool { return !s.Surround.Active && app.coreOwnsPadInput() })
 			for i := 0; i < 2; i++ {
 				app.HandleCommand(CmdHome, time.Now())
+				choosePlayMenuRow(t, app, playMenuKeyboard)
 				waitFor(t, app, "keyboard", func(s Snapshot) bool { return s.GuestKeyboard.ProgrammingAvailable })
 				s := app.Snapshot()
 				if s.GuestKeyboard.Machine != machine || s.GuestKeyboard.ProgrammingEnabled != (i == 1) || s.Programming.Machine != "" {
@@ -86,13 +87,14 @@ func TestSpectrumProgrammingShortcutFromF12(t *testing.T) {
 	_, app, _ := newSurroundKit(t, prior)
 	programmingTestApp(app)
 	app.NoteInput(InputKeyboard, 1)
-	waitFor(t, app, "playing", func(s Snapshot) bool { return s.Surround.Active && s.Session.HardwareRoom })
+	waitFor(t, app, "playing", func(s Snapshot) bool { return s.Surround.Active && s.Session.PlayMenu })
 	for _, action := range []string{"F Programming", "F Full screen"} {
 		for _, down := range []bool{true, false} {
 			if !app.HandlePlayHIDScancode("f12", hidKeyboardF12, down, time.Now()) {
 				t.Fatal("F12 forwarded")
 			}
 		}
+		choosePlayMenuRow(t, app, playMenuMedia)
 		waitFor(t, app, "drive picker", func(s Snapshot) bool { return machineMediaPanel(s) && !s.TapePicker.Busy })
 		s := app.Snapshot()
 		if !strings.Contains(s.TapePicker.Hint, "S stop game") {
@@ -139,6 +141,7 @@ func TestProgrammingPadFromMediaPicker(t *testing.T) {
 			waitFor(t, app, "playing", func(s Snapshot) bool { return !s.Surround.Active && app.coreOwnsPadInput() })
 			for _, enabled := range []bool{true, false} {
 				app.HandleCommand(CmdHome, time.Now())
+				choosePlayMenuRow(t, app, playMenuMedia)
 				waitFor(t, app, "media picker", func(s Snapshot) bool {
 					return s.TapePicker.KeyboardHint != "" && !s.TapePicker.Busy
 				})

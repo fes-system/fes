@@ -164,7 +164,7 @@ func TestC64RoomShowsSavedSocketsDiskAndTapeThenLaunches(t *testing.T) {
 		"Socket 1", "SELECTED EXPANSION CARDS", shortID(slot), "ready",
 		"Disk .d64", shortID(disk), "Tape .tap", shortID(tape),
 		"1541", "Datassette", "Change media",
-		"Tape .tap  ·  LOAD then RUN",
+		"Tape .tap  ·  Loads by itself",
 		"Unsupported files  ·  .crt and .t64",
 		"Saved for next start",
 	} {

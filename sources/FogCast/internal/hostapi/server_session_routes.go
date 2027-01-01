@@ -77,6 +77,7 @@ func registerSessionRoutes(mux *http.ServeMux, service Service, session *session
 			GameID       string                 `json:"game_id"`
 			Target       string                 `json:"target"`
 			NDS          *protocol.NDSSelection `json:"nds,omitempty"`
+			Load         bool                   `json:"load"`
 			ClientTsUTC  string                 `json:"client_ts_utc"`
 			ClientMonoMS *int64                 `json:"client_mono_ms"`
 			FlightID     string                 `json:"flight_id"`
@@ -111,7 +112,11 @@ func registerSessionRoutes(mux *http.ServeMux, service Service, session *session
 			}
 		}
 		coordinator := requestSessionCoordinator(session, service, r, coordinatorTarget)
-		result, err := coordinator.launch(r.Context(), request.GameID, target, stamp, request.NDS)
+		launchCtx := r.Context()
+		if request.Load {
+			launchCtx = withMediaLoad(launchCtx)
+		}
+		result, err := coordinator.launch(launchCtx, request.GameID, target, stamp, request.NDS)
 		if err != nil {
 			writeSessionError(w, err)
 			return

@@ -113,7 +113,7 @@ func TestHomeCountsTheScannedCartridgesAKitCoreStarts(t *testing.T) {
 		t.Fatalf("a core that takes no cartridge = %q", got)
 	}
 	reads := svc.windows()
-	if len(reads) != 1 || !reflect.DeepEqual(reads[0].Query.Platforms, []string{"gb", "gbc"}) || reads[0].Editions || reads[0].Limit != 1 {
+	if len(reads) != 1 || !reflect.DeepEqual(reads[0].Query.Platforms, []string{"gb", "gbc"}) || !reads[0].Editions || reads[0].Limit != 1 {
 		t.Fatalf("scanned game reads %+v", reads)
 	}
 	for i := 0; i < 40 && r.Destination().Label != "Game Boy"; i++ {

@@ -55,6 +55,19 @@ func waitFinal(t *testing.T, ctrl []byte, seq uint32) uint64 {
 	return 0
 }
 
+// waitReported waits for the service to report ok. The guest's answer is in the
+// window before the worker copies the drive's state and counts to the service.
+func waitReported(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the service does not report %s", what)
+		}
+		time.Sleep(200 * time.Microsecond)
+	}
+}
+
 func TestServiceLifecycleAndGuestLock(t *testing.T) {
 	ctrl := make([]byte, generated.FesComputerAtapiCdWindowBytes)
 	disc1, err := FromBytes(makeISO(4, 0x11))
@@ -146,9 +159,7 @@ func TestServiceLifecycleAndGuestLock(t *testing.T) {
 	if got := ring[0]; got != 0x33 {
 		t.Fatalf("expected swapped disc sector tag 0x33 at ring[0], got 0x%x", got)
 	}
-	if svc.Stats().CommandCount < 6 {
-		t.Fatalf("expected >= 6 commands, got %+v", svc.Stats())
-	}
+	waitReported(t, "6 commands", func() bool { return svc.Stats().CommandCount >= 6 })
 	svc.Stop()
 	if svc.Running() {
 		t.Fatal("expected Running() == false after Stop()")
@@ -275,9 +286,7 @@ func TestWindowServiceAbortModeSelectAndRingWrap(t *testing.T) {
 	// Clear initial UNIT ATTENTION and verify Abort clears lock.
 	sendPacketClean(ctrl, 1, [12]byte{0x1e, 0, 0, 0, 1}, 2048)
 	waitFinal(t, ctrl, 1)
-	if !svc.IsLocked() {
-		t.Fatal("expected lock before abort")
-	}
+	waitReported(t, "lock before abort", svc.IsLocked)
 	abortW0 := uint64(2) | (uint64(generated.FesPc386AtapiCdReqFlagAbort) << 48)
 	writeLE64(ctrl, generated.FesPc386AtapiCdRequestOffset, abortW0)
 	fw0 := waitFinal(t, ctrl, 2)

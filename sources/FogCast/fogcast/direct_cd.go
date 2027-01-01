@@ -2,12 +2,14 @@ package fogcast
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/dreamcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -223,6 +225,9 @@ func (s *Service) stageDreamcast(ctx context.Context, id string, disc bool) (pro
 		folder, name = root.Path, game.RelativePath
 	}
 	image, err := catalog.OpenDreamcast(folder, name, bios, flash)
+	if errors.Is(err, dreamcast.ErrJapanOnlyBIOS) {
+		return none, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission", ForUser: true, Message: err.Error(), Cause: err}
+	}
 	if err != nil {
 		return none, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare", Message: err.Error(), Cause: err}
 	}

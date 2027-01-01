@@ -201,7 +201,7 @@ func TestCpuHdmiSessionDispatchKeepsSurroundAndRestartsOnChange(t *testing.T) {
 
 	// Opening focused launcher room / overlay must NOT stop CPU HDMI.
 	app.mu.Lock()
-	app.openPlayingHardwareRoomLocked()
+	app.openPlayMenuLocked()
 	app.sessionDisplay = protocol.SessionDisplayFocused
 	app.syncCpuHdmiLocked()
 	busyAfterFocus := app.cpuHdmiBusy

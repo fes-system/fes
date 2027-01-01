@@ -239,7 +239,7 @@ func composeAPI(service service, config fogcast.Config, makeStarter bridgeStarte
 		serverOptions = append(serverOptions, hostapi.WithMediaSession(mediaOwner), hostapi.WithMediaPreview(previewHandler))
 	}
 
-	if !config.RemoteInput.Enabled {
+	if !config.RemoteInput.Enabled && !config.RemoteInput.LoadOnly {
 		bindSessionTargetOrigin(service, nil)
 		return hostapi.New(service, serverOptions...), func() error { return closeComposition(cleanup) }, nil
 	}
@@ -291,7 +291,11 @@ func composeAPI(service service, config fogcast.Config, makeStarter bridgeStarte
 		})
 	}
 	bindSessionTargetOrigin(service, targetStarter)
-	serverOptions = append(serverOptions, hostapi.WithRemoteInput(remoteInput), hostapi.WithRemoteInputFactory(targetInputFactory))
+	if config.RemoteInput.Enabled {
+		serverOptions = append(serverOptions, hostapi.WithRemoteInput(remoteInput), hostapi.WithRemoteInputFactory(targetInputFactory))
+	} else {
+		serverOptions = append(serverOptions, hostapi.WithLoadInput(targetInputFactory))
+	}
 	return hostapi.New(service, serverOptions...), func() error {
 		return closeAPIComposition(func() error {
 			targetInputsMu.Lock()
@@ -615,6 +619,7 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		}
 		config.RemoteInput.Enabled = true
 	}
+	config.RemoteInput.LoadOnly = *kitMode
 	applyPreviewCaptureDevice(&config, *previewCaptureDevice)
 	if *headless {
 		config.Media = fogcast.MediaConfig{}

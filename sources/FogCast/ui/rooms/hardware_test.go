@@ -1679,11 +1679,19 @@ func TestHardwareRoomPrewarmsDefaultDescriptionAtKitSize(t *testing.T) {
 func TestHardwareTableStaysSmallWithLargeBIOSFiles(t *testing.T) {
 	r := loadHardware(t, hardwareData(false), examplePack(t, "example.hardware"))
 	v := hostclient.HardwareSnapshot{BIOSSizes: map[string][]int64{"dreamcast": {128 << 10, 2 << 20}, "neogeo": {128 << 10, 4 << 20}}}
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	table := r.hardwareTable(v)
-	runtime.ReadMemStats(&after)
-	if used := after.TotalAlloc - before.TotalAlloc; used > 1<<20 {
+	// The counter covers the whole process, and the room's background work
+	// allocates too. That only ever adds, so the smallest reading is the one
+	// that counts.
+	var table *lua.LTable
+	used := uint64(math.MaxUint64)
+	for range 20 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		table = r.hardwareTable(v)
+		runtime.ReadMemStats(&after)
+		used = min(used, after.TotalAlloc-before.TotalAlloc)
+	}
+	if used > 1<<20 {
 		t.Errorf("hardware table took %d bytes", used)
 	}
 	sizes := table.RawGetString("bios_sizes").(*lua.LTable).RawGetString("dreamcast").(*lua.LTable)
