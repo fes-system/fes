@@ -206,7 +206,8 @@ word that opens a prompt (`A`, `B`, `X`, `Y`, `LB`, `RB`, `START`, `SELECT`,
 `room.presented` turns false so the next draw paints again), `room.modal(open)` (true while the room shows a menu of its own: the launcher then delivers Back as `back` and Y as `details` to `on_input` instead of acting on them; call it with false when the menu closes), `room.text_input(on)` (true while the room takes typed text: a physical keyboard's characters reach `on_text` instead of acting as shortcuts, Backspace reaches `on_input` as `backspace` and Enter as `text_done`; the room draws its own field and on-screen keys), `room.core_presentations()` (the installed cores whose saved catalog entry has
 a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
 `mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `shelf`,
-`adf` (true when its floppy drives take Amiga disks),
+`adf` (true when its floppy drives take Amiga disks), `disc`
+(true when its system's games are discs),
 `maker`, `year`, `system`, `systems` (every system the core plays, its own
 first), `origin`, `origin_name` (the project the core comes from, such as FES,
 MiSTer or JTCORES, read from the catalog entry's source), `core_class`,
