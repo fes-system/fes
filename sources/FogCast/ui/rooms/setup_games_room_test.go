@@ -33,6 +33,8 @@ type fakeGamesPlaces struct {
 	places      hostclient.GamesPlaces
 	gotUsername string
 	gotPassword string
+	bios        hostclient.BIOSFolders
+	biosShares  []string
 }
 
 func (f *fakeGamesPlaces) ListNetworkShares(context.Context) (hostclient.NetworkShares, error) {
@@ -129,6 +131,42 @@ func (f *fakeGamesPlaces) AddGamesPlace(_ context.Context, path string) (hostcli
 	f.places.Places = append([]hostclient.GamesPlace{}, append(f.places.Places, hostclient.GamesPlace{Path: path, State: "listing", Files: 1698})...)
 	f.places.Offers = nil
 	return hostclient.GamesPlaces{Places: append([]hostclient.GamesPlace{}, f.places.Places...)}, nil
+}
+
+func (f *fakeGamesPlaces) SharedBIOSFolders(_ context.Context, offers bool) (hostclient.BIOSFolders, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := hostclient.BIOSFolders{Folders: append([]hostclient.BIOSFolder{}, f.bios.Folders...)}
+	if offers {
+		out.Offers = append(out.Offers, f.bios.Offers...)
+	}
+	return out, nil
+}
+
+func (f *fakeGamesPlaces) ChooseBIOSFolder(_ context.Context, path string) (hostclient.BIOSFolders, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.bios.Folders = append(f.bios.Folders, hostclient.BIOSFolder{Path: path, Chosen: true, State: "reading"})
+	return hostclient.BIOSFolders{Folders: append([]hostclient.BIOSFolder{}, f.bios.Folders...)}, nil
+}
+
+func (f *fakeGamesPlaces) ForgetBIOSFolder(_ context.Context, path string) (hostclient.BIOSFolders, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.bios.Folders = slices.DeleteFunc(f.bios.Folders, func(have hostclient.BIOSFolder) bool { return have.Path == path })
+	return hostclient.BIOSFolders{Folders: append([]hostclient.BIOSFolder{}, f.bios.Folders...)}, nil
+}
+
+func (f *fakeGamesPlaces) UseBIOSShare(_ context.Context, from, share string) (hostclient.NetworkShare, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.biosShares = append(f.biosShares, from+"/"+share)
+	f.bios.Offers = nil
+	path := "/run/fogcast/shares/" + share
+	f.bios.Folders = append(f.bios.Folders, hostclient.BIOSFolder{Path: path, State: "read"})
+	sh := hostclient.NetworkShare{ID: share, Share: share, Path: path, Mounted: true}
+	f.shares.Shares = append(f.shares.Shares, sh)
+	return sh, nil
 }
 
 func gamesRoom(t *testing.T, svc Services) *Instance {
@@ -650,5 +688,94 @@ func TestSetupGamesCardHeadingsFit(t *testing.T) {
 				t.Errorf("%s at %dx%d: no heading for the games page card", th.Name, size[0], size[1])
 			}
 		}
+	}
+}
+
+// A BIOS folder away from the games: the Found screen's BIOS files opens the
+// BIOS screen, which offers the server's BIOS share and picks any folder.
+func TestSetupGamesPicksABIOSFolder(t *testing.T) {
+	svc := &fakeGamesPlaces{
+		shares: hostclient.NetworkShares{Supported: true, Shares: []hostclient.NetworkShare{
+			{ID: "games", Server: "192.168.10.5", Share: "Games", Path: "/run/fogcast/shares/games", Mounted: true},
+		}},
+		folders: map[string]hostclient.GamesFolderListing{
+			"/run/fogcast/shares/games": {Path: "/run/fogcast/shares/games", Folders: []hostclient.GamesFolder{
+				{Name: "Firmware", Path: "/run/fogcast/shares/games/Firmware", Folders: 3},
+			}},
+		},
+		bios: hostclient.BIOSFolders{Offers: []hostclient.BIOSShareOffer{{From: "games", Server: "192.168.10.5", Share: "BIOS"}}},
+	}
+	svc.scan = hostclient.LibraryScanStatus{Generation: 1, Roots: []hostclient.LibraryScanRoot{{System: "nes", State: "done", Games: 9}}}
+	r := gamesRoom(t, svc)
+	waitText(t, r, "WHERE ARE YOUR GAMES?", "Continue\n")
+	press(t, r, "select") // Continue: the Found screen
+	waitText(t, r, "FES FOUND 9 GAMES", "BIOS files\n")
+	for range 3 {
+		r.Input("right")
+	}
+	press(t, r, "select")
+	text := waitText(t, r, "BIOS FILES", "Use 192.168.10.5 › BIOS\n", "Pick a folder\n")
+	if !strings.Contains(text, "a folder named BIOS beside your games") {
+		t.Fatalf("the BIOS screen doesn't say where FES looks by itself:\n%s", text)
+	}
+	// The offer is the first row.
+	press(t, r, "up")
+	press(t, r, "select")
+	waitText(t, r, "FES reads it", "Found\n")
+	svc.mu.Lock()
+	used := slices.Clone(svc.biosShares)
+	svc.mu.Unlock()
+	if !slices.Equal(used, []string{"games/BIOS"}) {
+		t.Fatalf("opened %v", used)
+	}
+	// Pick a folder: the games share's Firmware folder.
+	press(t, r, "down")
+	press(t, r, "select")
+	waitText(t, r, "WHERE ARE YOUR BIOS FILES?", "Games\n", "THIS FES'S CARD")
+	press(t, r, "select") // the share card's first item
+	waitText(t, r, "Firmware\n", "Use this folder for BIOS files\n")
+	press(t, r, "select") // into Firmware
+	press(t, r, "down")
+	press(t, r, "select") // Use this folder for BIOS files
+	text = waitText(t, r, "BIOS FILES", "You picked it\n")
+	if !strings.Contains(text, "FES reads BIOS files from") {
+		t.Fatalf("no word of the folder picked:\n%s", text)
+	}
+	svc.mu.Lock()
+	chosen := slices.Clone(svc.bios.Folders)
+	svc.mu.Unlock()
+	if len(chosen) != 2 || chosen[1].Path != "/run/fogcast/shares/games/Firmware" || !chosen[1].Chosen {
+		t.Fatalf("chosen %+v", chosen)
+	}
+	// X takes a picked folder out again.
+	press(t, r, "sort")
+	stepUntil(t, r, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.bios.Folders) == 1
+	})
+	press(t, r, "back")
+	waitText(t, r, "FES FOUND 9 GAMES")
+}
+
+// Settings › Firmware opens the room as the BIOS picker alone: Done and B
+// leave it.
+func TestBIOSPickerAlone(t *testing.T) {
+	svc := &fakeGamesPlaces{bios: hostclient.BIOSFolders{Folders: []hostclient.BIOSFolder{{Path: "/media/fat/BIOS", State: "read"}}}}
+	feed := &setupStatusFeed{}
+	feed.set(SetupStatus{Pick: "bios"})
+	r := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: svc, SetupStatus: feed.get})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	// The focus stays on Pick a folder when the folder rows arrive above it.
+	waitText(t, r, "BIOS FILES", "Found\n", "Pick a folder\n", "Done\n")
+	press(t, r, "right")
+	if d := r.Destination(); d.LauncherAction != "games_places_done" {
+		t.Fatalf("Done = %+v", d)
+	}
+	if r.Input("back") {
+		t.Fatal("B should leave the picker to the launcher")
 	}
 }

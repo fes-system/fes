@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -58,7 +61,7 @@ func TestAtariSTDiskBecomesItsSectors(t *testing.T) {
 		"ten sectors, as its boot sector has": {disk(80, 1, 10, boot), corepackage.AtariStGeometry{Tracks: 81, Heads: 1, Sectors: 10}},
 		"ten sectors, no boot sector":         {disk(82, 1, 10, nil), corepackage.AtariStGeometry{Tracks: 82, Heads: 2, Sectors: 10}},
 	} {
-		image, err := FromIPF(ipfFile(encoderCAPS, platformAtariST, c.tracks...))
+		image, err := AtariSTFromIPF(ipfFile(encoderCAPS, platformAtariST, c.tracks...))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -94,12 +97,43 @@ func TestAtariSTDiskThatSectorsCannotHoldIsRefused(t *testing.T) {
 		"bad checksum":   {damaged, ErrSTProtected},
 		"odd number":     {other, ErrSTProtected},
 		"wrong cylinder": {stTrack(2, 0, 9, zeros), ErrSTProtected},
+		"past the end":   {stTrack(83, 0, 9, zeros), ErrSTProtected},
 		"few sectors":    {stTrack(1, 0, 5, zeros), ErrSTProtected},
 		"eleven sectors": {stTrack(1, 0, 11, zeros), ErrSTFull},
 	} {
-		c.track.cylinder = 1
-		if _, err := FromIPF(ipfFile(encoderCAPS, platformAtariST, stTrack(0, 0, 9, zeros), c.track)); !errors.Is(err, c.want) {
+		if name != "past the end" {
+			c.track.cylinder = 1
+		}
+		if _, err := AtariSTFromIPF(ipfFile(encoderCAPS, platformAtariST, stTrack(0, 0, 9, zeros), c.track)); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Some disks start on both computers.
+func TestIPFOfAnotherComputerIsRefused(t *testing.T) {
+	boot := stTrack(0, 0, 9, func(int) []byte { return make([]byte, stSector) })
+	if _, err := AtariSTFromIPF(ipfFile(encoderCAPS, platformAmiga, boot)); !errors.Is(err, ErrNotAtariST) {
+		t.Fatal(err)
+	}
+	if _, err := AtariSTFromIPF(ipfFile(encoderCAPS, 0, boot)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The made-up disks in testdata are for the tests of other packages:
+// UPDATE_TESTDATA=1 writes them again.
+func TestAtariSTTestdata(t *testing.T) {
+	for n := 1; n <= 2; n++ {
+		file := ipfFile(encoderCAPS, platformAtariST, stTrack(0, 0, 9, func(int) []byte { return bytes.Repeat([]byte{byte(n)}, stSector) }))
+		name := filepath.Join("testdata", fmt.Sprintf("atari-st-%d.ipf", n))
+		if os.Getenv("UPDATE_TESTDATA") != "" {
+			if err := os.WriteFile(name, file, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if have, err := os.ReadFile(name); err != nil || !bytes.Equal(have, file) {
+			t.Fatalf("%s differs: %v", name, err)
 		}
 	}
 }

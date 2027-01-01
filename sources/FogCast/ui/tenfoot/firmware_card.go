@@ -580,6 +580,7 @@ func planFirmwareCard(snap Snapshot, c firmwareCardContent, inner int, l retroLo
 		p.licences = append(p.licences, wrap(text, inner-12*l.s, 4))
 	}
 	for _, text := range c.Footnote {
+		text = strings.Replace(text, "Y Menu", snap.padHint("Y Menu"), 1)
 		p.notes = append(p.notes, wrap(text, inner, 2))
 	}
 	return p

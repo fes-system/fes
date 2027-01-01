@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
@@ -69,6 +70,17 @@ func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, d
 		coreIDs[i] = a.installedCoreOfPackageLocked(id)
 	}
 	cores := a.localCores
+	// A computer started without a game takes its firmware by its system.
+	var system protocol.System
+	if e, ok, err := a.coreInfo.Get(coreIDs[0]); gameID == "" && err == nil && ok {
+		system = protocol.System(e.Core.System)
+	}
+	prepare := func(packages []string) (hostclient.CoreEntry, error) {
+		if gameID == "" {
+			return a.client.PrepareLocalMachine(ctx, packages[0], system)
+		}
+		return a.client.PrepareLocalCoreEntry(ctx, packages, gameID, anyCopy)
+	}
 	go func() {
 		var err error
 		if disc {
@@ -79,14 +91,14 @@ func (a *App) startKitHostEntryLocked(packages []string, gameID, label string, d
 		}
 		var entry hostclient.CoreEntry
 		if err == nil {
-			entry, err = a.client.PrepareLocalCoreEntry(ctx, packages, gameID, anyCopy)
+			entry, err = prepare(packages)
 		}
 		if isStaleRevision(err) {
 			// A core changed since the menu read the kit's inventory (Get
 			// More updated it): start the same game once with the package
 			// that is installed now, so the press that asked for it starts it.
 			if next := currentPackages(ctx, cores, coreIDs); len(next) > 0 && !slices.Equal(next, packages) {
-				entry, err = a.client.PrepareLocalCoreEntry(ctx, next, gameID, anyCopy)
+				entry, err = prepare(next)
 			}
 		}
 		if err == nil {

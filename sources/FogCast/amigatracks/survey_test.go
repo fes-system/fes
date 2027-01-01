@@ -34,7 +34,7 @@ func TestSurvey(t *testing.T) {
 			rc, _ := f.Open()
 			data, _ := io.ReadAll(rc)
 			rc.Close()
-			image, err := FromIPF(data)
+			image, err := AtariSTFromIPF(data)
 			result, why := "ok", ""
 			if err != nil {
 				result = err.Error()
