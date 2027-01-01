@@ -161,6 +161,8 @@ func TestJTCPSUsesFileIOForTheMRAStagingAddress(t *testing.T) {
 		{"mister.jts16", "JTCPS1", "JTCPS1", "selected"},
 		{"mister.jts16b", "JTCPS1", "JTCPS1", "selected"},
 		{"mister.jts18", "JTCPS1", "JTCPS1", "selected"},
+		{"mister.jtoutrun", "JTCPS1", "JTCPS1", "selected"},
+		{"mister.jtharier", "JTCPS1", "JTCPS1", "selected"},
 		{"mister.jtcps15", "JTCPS1", "JTCPS1", "selected"},
 		{"mister.jtcps2", "JTCPS1", "JTCPS1", "selected"},
 		{"mister.other", "JTCPS1", "other", "DDR3"},
@@ -207,7 +209,7 @@ func TestJTCPS15UsesItsMRAsControlsAndEEPROM(t *testing.T) {
 
 func TestJTFRAMENeedsANonemptyProgramDownload(t *testing.T) {
 	root := t.TempDir()
-	for _, core := range []string{"jtcps1", "jtcps15", "jtcps2", "jts16", "jts16b", "jts18"} {
+	for _, core := range []string{"jtcps1", "jtcps15", "jtcps2", "jts16", "jts16b", "jts18", "jtoutrun", "jtharier"} {
 		for _, program := range []string{"", `<rom index="0"/>`, `<rom index="0"><part></part></rom>`} {
 			text := fmt.Sprintf(`<x><rbf>%s</rbf>%s<rom index="1"><part>01 02</part></rom></x>`, core, program)
 			if _, err := openArcadeFor(t, root, text, "mister."+core); err == nil || !strings.Contains(err.Error(), "index 0") {
@@ -227,6 +229,8 @@ func TestJTFRAMEPrefersTheCRCInAnyListedZip(t *testing.T) {
 		{"jts16", "second", "second"},
 		{"jts16b", "second", "second"},
 		{"jts18", "second", "second"},
+		{"jtoutrun", "second", "second"},
+		{"jtharier", "second", "second"},
 		{"jtcps1", "absent", "first"},
 		{"other", "second", "first"},
 	} {
@@ -272,7 +276,7 @@ func TestJTCPS2StreamMayExceed32MiB(t *testing.T) {
 	if err != nil || len(tail) != 131 || tail[0] != 0xab || tail[128] != 0xff || tail[129] != 1 || tail[130] != 2 {
 		t.Fatalf("tail %x, %v", tail, err)
 	}
-	for core, limit := range map[string]int{"jtcps1": 32, "jtcps15": 32, "jtcps2": 64, "jts16": 32, "jts16b": 32, "jts18": 32} {
+	for core, limit := range map[string]int{"jtcps1": 32, "jtcps15": 32, "jtcps2": 64, "jts16": 32, "jts16b": 32, "jts18": 32, "jtoutrun": 32, "jtharier": 32} {
 		over := fmt.Sprintf(`<x><rbf>%s</rbf><rom index="0"><part repeat="%d">00</part></rom></x>`, core, (limit<<20)+1)
 		if _, err := openArcadeFor(t, root, over, "mister."+core); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%d MiB", limit)) {
 			t.Errorf("%s oversize stream: %v", core, err)

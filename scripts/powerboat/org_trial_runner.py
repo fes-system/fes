@@ -21,11 +21,16 @@ import tomllib
 from pathlib import Path
 
 SELECTION = re.compile(r'^de25:org-([A-Za-z0-9_.-]+)-([0-9]+)@([0-9a-f]{40})$')
+CORE_ID_RE = re.compile(r'mister\.[a-z0-9][a-z0-9._-]*')
 JT_CORES = ['mister.jtcps1', 'mister.jtcps2']
 JT_THREE = ['mister.jtcps1', 'mister.jtcps15', 'mister.jtcps2']
 JT_FOUR = [*JT_THREE, 'mister.jts16b']
 JT_FIVE = [*JT_THREE, 'mister.jts16', 'mister.jts16b']
-JT_CORE_SETS = (JT_CORES, JT_THREE, JT_FOUR, JT_FIVE, [*JT_FIVE, 'mister.jts18'])
+JT_SIX = [*JT_FIVE, 'mister.jts18']
+# git ls-tree returns project directories in lexical order.
+JT_SEVEN = [*JT_THREE, 'mister.jtoutrun', *JT_SIX[3:]]
+JT_EIGHT = [*JT_THREE, 'mister.jtharier', *JT_SEVEN[3:]]
+JT_CORE_SETS = (JT_CORES, JT_THREE, JT_FOUR, JT_FIVE, JT_SIX, JT_SEVEN, JT_EIGHT)
 
 # What a finished trial keeps: result files, these folders, and copies of these reports.
 KEEP_DIRS = {'logs', 'package-out', 'quartus-lease'}
@@ -92,6 +97,33 @@ def _read_with_upstream_merge(bare, head, required_path, reader, plan):
         return reader(trial_head)
 
 
+def single_project_core_id(bare, head):
+    """Return core_id for a single-core fork or a single-project shared fork."""
+    git = ('git', '-C', str(bare))
+    try:
+        raw = run(*git, 'show', f'{head}:fes/port.toml')
+    except RuntimeError:
+        if run(*git, 'ls-tree', '--name-only', head, '--', 'fes/port.toml'):
+            raise
+        projects = [p for p in run(*git, 'ls-tree', '--name-only', f'{head}:fes/ports').splitlines() if p]
+        if len(projects) != 1:
+            raise ValueError('expected exactly one project under fes/ports')
+        dir_name = projects[0]
+        if not CORE_ID_RE.fullmatch(dir_name):
+            raise ValueError(f'invalid project name in fes/ports: {dir_name}')
+        raw = run(*git, 'show', f'{head}:fes/ports/{dir_name}/fes/port.toml')
+        core_id = tomllib.loads(raw).get('core_id')
+        if core_id != dir_name:
+            raise ValueError(f'fes/ports/{dir_name}/fes/port.toml core_id mismatch: {core_id}')
+        return core_id
+    if run(*git, 'ls-tree', '--name-only', head, '--', 'fes/ports'):
+        raise ValueError('mixed root fes/port.toml and fes/ports projects')
+    core_id = tomllib.loads(raw).get('core_id')
+    if not isinstance(core_id, str) or not CORE_ID_RE.fullmatch(core_id):
+        raise ValueError('invalid core_id in exact-head fes/port.toml')
+    return core_id
+
+
 def setup(q, repo_root, build, fes_head, repo, number, head):
     worktree = build / 'wt-seal'
     bare = build / 'port.git'
@@ -115,12 +147,16 @@ def setup(q, repo_root, build, fes_head, repo, number, head):
             bare, head, 'fes/ports', lambda c: jt_projects(bare, c), plan)
         check_jtcores(build, plan)
     else:
-        raw = _read_with_upstream_merge(
-            bare, head, 'fes/port.toml', lambda c: run('git', '-C', str(bare), 'show', f'{c}:fes/port.toml'), plan)
-        core_id = tomllib.loads(raw).get('core_id')
-        if not isinstance(core_id, str) or not re.fullmatch(r'mister\.[a-z0-9][a-z0-9._-]*', core_id):
-            raise ValueError('invalid core_id in exact-head fes/port.toml')
-        plan['core_id'] = core_id
+        try:
+            plan['core_id'] = single_project_core_id(bare, head)
+        except RuntimeError:
+            if (run('git', '-C', str(bare), 'ls-tree', '--name-only', head, '--', 'fes/port.toml') or
+                    run('git', '-C', str(bare), 'ls-tree', '--name-only', head, '--', 'fes/ports')):
+                raise
+            trial_head = merge_trial_head(bare, head)
+            if trial_head != head:
+                plan['trial_head'] = trial_head
+            plan['core_id'] = single_project_core_id(bare, trial_head)
     (build / 'org-trial-plan.json').write_text(json.dumps(plan, indent=2) + '\n')
     return plan
 

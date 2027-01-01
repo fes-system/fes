@@ -10,9 +10,10 @@ import (
 // SurroundPad holds the physical controls sending each action on the first
 // playing port. The fixed-size snapshot remains comparable for frame caching.
 type SurroundPad struct {
-	Menu, Fire1, Fire2 string
-	Player             int
-	Disks              bool
+	Menu, Fire1, Fire2    string
+	MouseLeft, MouseRight string
+	Player                int
+	Disks                 bool
 }
 
 func (a *App) surroundPadLocked(machine string) SurroundPad {
@@ -45,6 +46,10 @@ func (a *App) surroundPadLocked(machine string) SurroundPad {
 	hint.Fire2 = label("B")
 	if info.Player == 1 && desktopProfiles[machine].family == "amiga" {
 		hint.Player = 1
+		if a.session.CoreMouse {
+			hint.MouseLeft = label("LB")
+			hint.MouseRight = label("RB")
+		}
 	}
 	return hint
 }
@@ -73,13 +78,17 @@ func drawPadGuide(dev gfx.Device, cx int, p SurroundPad) {
 	caseLegend(dev, cx, 330, "P1   JOY", 17, ink)
 	fillRectI(dev, image.Rect(cx-47, 339, cx+47, 342), gfx.RGB(171, 59, 45))
 	caseLegend(dev, cx, 368, "D-PAD", 16, ink)
-	for i, key := range []string{p.Fire1, p.Fire2} {
+	for i, row := range []struct{ key, action string }{
+		{p.Fire1, "FIRE 1"}, {p.Fire2, "FIRE 2"},
+		{p.MouseLeft, "LMB"}, {p.MouseRight, "RMB"},
+	} {
+		key := row.key
 		if key == "" {
 			continue
 		}
 		y := 388 + i*44
 		drawRoundRect(dev, image.Rect(cx-52, y, cx+52, y+34), 5, ink)
 		caseLegend(dev, cx-27, y+23, key, min(17, 44/len(key)), gfx.RGB(255, 219, 115))
-		caseLegend(dev, cx+21, y+23, []string{"FIRE 1", "FIRE 2"}[i], 14, gfx.RGB(241, 241, 231))
+		caseLegend(dev, cx+21, y+23, row.action, 14, gfx.RGB(241, 241, 231))
 	}
 }

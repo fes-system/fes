@@ -1126,11 +1126,12 @@ default DIP switches.
 
 For the games of the FES arcade ports the zip alone is enough: FES carries
 their `.mra` files ([the list](../catalog/arcademra/README.md)). Keep the MAME
-set's own file name, such as `arkanoid.zip`. Any other game needs its `.mra`
+set's own file name, such as `arkanoid.zip`. With sets of several MAME versions
+in the library, FES uses the ones that hold the game's ROMs. Any other game needs its `.mra`
 in the library.
 
-For the experimental JTFRAME CPS-1, CPS-1.5, CPS-2 and Sega System 16A, 16B and 18 ports,
-an MRA of your own must name `jtcps1`, `jtcps15`, `jtcps2`, `jts16`, `jts16b` or `jts18` respectively. Keep the original MRA,
+For the experimental JTFRAME CPS-1, CPS-1.5, CPS-2, Sega System 16A, 16B, 18, OutRun and Space Harrier ports,
+an MRA of your own must name `jtcps1`, `jtcps15`, `jtcps2`, `jts16`, `jts16b`, `jts18`, `jtoutrun` or `jtharier` respectively. Keep the original MRA,
 including its MiSTer staging address. FogCast assembles it into a file
 transfer for the kit. Include any additional local zip the MRA names,
 such as `qsound.zip`, which every CPS-1.5 and CPS-2 game needs: anywhere

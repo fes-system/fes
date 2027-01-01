@@ -165,7 +165,9 @@ func (c *Client) TargetCorePackages(ctx context.Context) (protocol.KitCorePackag
 }
 
 // SelectTargetCorePackage installs (if needed) and selects packageID for coreID
-// on the connected target for future launches.
+// on the connected target for future launches. The host copies the package to
+// the kit, one core at a time, so a pick can wait behind another one: it gets
+// the time of a library change, as the import before it does.
 func (c *Client) SelectTargetCorePackage(ctx context.Context, coreID, packageID string) (protocol.KitCoreSelection, error) {
 	if c == nil {
 		return protocol.KitCoreSelection{}, fmt.Errorf("host client is nil")
@@ -174,7 +176,7 @@ func (c *Client) SelectTargetCorePackage(ctx context.Context, coreID, packageID 
 		return protocol.KitCoreSelection{}, fmt.Errorf("invalid target core selection input")
 	}
 	var result protocol.KitCoreSelection
-	err := c.doJSON(ctx, http.MethodPut, "/api/v1/target/core-selections/"+url.PathEscape(coreID), map[string]string{"package_id": packageID}, &result)
+	err := c.libraryOperation().doJSON(ctx, http.MethodPut, "/api/v1/target/core-selections/"+url.PathEscape(coreID), map[string]string{"package_id": packageID}, &result)
 	if err != nil {
 		return protocol.KitCoreSelection{}, err
 	}
@@ -194,7 +196,7 @@ func (c *Client) DeselectTargetCorePackage(ctx context.Context, coreID, expected
 	}
 	var result protocol.KitCoreDeselectResult
 	req := protocol.KitCoreDeselectRequest{ExpectedPackageID: expectedPackageID}
-	if err := c.doJSON(ctx, http.MethodDelete, "/api/v1/target/core-selections/"+url.PathEscape(coreID), req, &result); err != nil {
+	if err := c.libraryOperation().doJSON(ctx, http.MethodDelete, "/api/v1/target/core-selections/"+url.PathEscape(coreID), req, &result); err != nil {
 		return protocol.KitCoreDeselectResult{}, err
 	}
 	if result.CoreID != coreID {
@@ -211,7 +213,7 @@ func (c *Client) RemoveTargetCorePackage(ctx context.Context, packageID string) 
 	if protocol.ValidateDigest(packageID) != nil {
 		return fmt.Errorf("invalid target core package identity")
 	}
-	return c.doJSONStatuses(ctx, http.MethodDelete, "/api/v1/target/core-packages/"+url.PathEscape(packageID), nil, nil, http.StatusNoContent)
+	return c.libraryOperation().doJSONStatuses(ctx, http.MethodDelete, "/api/v1/target/core-packages/"+url.PathEscape(packageID), nil, nil, http.StatusNoContent)
 }
 
 // PruneTargetCorePackages removes unselected, non-running durable core packages on the connected target.
@@ -220,7 +222,7 @@ func (c *Client) PruneTargetCorePackages(ctx context.Context) (protocol.KitCoreP
 		return protocol.KitCorePruneResult{}, fmt.Errorf("host client is nil")
 	}
 	var result protocol.KitCorePruneResult
-	if err := c.doJSON(ctx, http.MethodPost, "/api/v1/target/core-packages/prune", nil, &result); err != nil {
+	if err := c.libraryOperation().doJSON(ctx, http.MethodPost, "/api/v1/target/core-packages/prune", nil, &result); err != nil {
 		return protocol.KitCorePruneResult{}, err
 	}
 	if result.RemovedPackageIDs == nil {

@@ -1574,9 +1574,9 @@ function draw()
     y = S.title(g, total > 0 and ("FES FOUND " .. thousands(total) .. " " .. (total == 1 and "GAME" or "GAMES")) or "NO GAMES FOUND YET", x, y, w)
     local where = ""
     if #from > 0 then where = "In " .. table.concat(from, ", ") .. ". " end
-    local sub = total > 0 and (where .. (in_setup() and "Check the list, then FES offers the systems these games need." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
+    local sub = total > 0 and (where .. (in_setup() and "Check the list, then FES offers the systems these games need. BIOS files: FES reads a folder named BIOS on the same share or drive as your games, by itself." or "A system marked Needs the core is in Get More.")) or ((shares.supported and not shares.unavailable) and "Add games from your phone, a network share or a USB drive, or carry on and add them later." or "Add games from your phone or a USB drive, or carry on and add them later.")
     sub = after_pick .. sub
-    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = after_pick ~= "" and 3 or 2 }) + 4
+    y = S.text(g, note ~= "" and note or sub, x, y, w, { color = note ~= "" and t.highlight or t.secondary, max_lines = (after_pick ~= "" or in_setup()) and 3 or 2 }) + 4
     local rows = {}
     for _, row in ipairs(found_rows()) do
       if row.unsorted then

@@ -312,6 +312,9 @@ func TestSetupC64NeedsFirmwareEvenWithANotebook(t *testing.T) {
 				}
 				return roomTextHas(s, "Commodore 64") && roomTextHas(s, "Needs your ROM files")
 			})
+			if !tc.ready {
+				writeHomeScreenshot(t, snap, "setup-systems-needs-rom")
+			}
 			for text, want := range map[string]bool{
 				"Install 1":                  tc.ready,
 				"Free FES Open C64 included": tc.ready,

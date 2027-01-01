@@ -82,21 +82,25 @@ func (a *App) HandlePlayMouseButton(id, button int, down bool) bool {
 		a.mu.Unlock()
 		return true
 	}
-	m := a.mouse(id)
 	mask := uint8(1)
 	if button == 3 {
 		mask = 2
 	}
+	a.playMouseButtonLocked(id, mask, down)
+	a.mu.Unlock()
+	return true
+}
+
+func (a *App) playMouseButtonLocked(id int, mask uint8, down bool) {
+	m := a.mouse(id)
 	if down {
 		m.buttons |= mask
 	} else {
 		m.buttons &^= mask
 	}
-	event := remoteinput.MouseEvent(0, 0, a.mouseButtons())
-	a.mu.Unlock()
-	a.SendPlayHID(event)
-	return true
+	a.sendPlayHIDLocked(remoteinput.MouseEvent(0, 0, a.mouseButtons()))
 }
+
 func (a *App) ReleasePlayMouse(id int) {
 	a.mu.Lock()
 	delete(a.playMice, id)
