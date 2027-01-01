@@ -439,6 +439,24 @@ BASES = (
      'qualifier': ('The device select checks the high address byte of a load or store '
                    'and cancels the RAM lookup for BAR accesses. It stays timed on cpu_clk.'),
      'match': {0: PROCESSOR + r'device~0_' + MUX}},
+    # d6a4d6c33 places these two retimed x87 mux registers alongside
+    # names at (43, 43), with the same 6008 endpoints. The guest clock
+    # report binds each to outclk2 at 8 ns. I57 to gpr[4][6] has 157 ps
+    # of setup slack. Review only the two observed placement rows.
+    *({'rule': 'TMC-20602', 'name': 'guest-x87-i3459-' + index, 'count': 1,
+       'minimum': 0, 'sdc': (),
+       'qualifier': ('This retimed x87 selection register distributes the stack selection '
+                     'on cpu_clk. Its processor paths remain timed.'),
+       'match': {0: PROCESSOR + re.escape('fpu|i3459~' + index +
+                                          '_BLOCK_INPUT_MUX_PASSTHROUGH_X43_Y43_N0_I' + pin + '_dff')}}
+      for index, pin in (('1', '57'), ('3', '59'))),
+    # d6a4d6c33 reports 4731 endpoints. TimeQuest times the final
+    # synchronizer output to the DDR calibration gearbox on machine_clk.
+    {'rule': 'TMC-20602', 'name': 'machine-reset-distribution', 'count': 1, 'minimum': 0, 'sdc': (),
+     'qualifier': ('Only the final synchronized reset output distributes reset on machine_clk. '
+                   'This placement review excludes the synchronizer stages and changes no reset timing.'),
+     'match': {0: re.escape('soc_inst|subsys_periph|rst_controller_001|alt_rst_sync_uq1|'
+                            'altera_reset_synchronizer_int_chain_out')}},
     # 275690f1d placed both at (38, 20). The original reached 4723 endpoints
     # and its copy 3858. Account for the two registers separately.
     *({'rule': 'TMC-20602', 'name': name, 'count': 1, 'minimum': 0, 'sdc': (),
