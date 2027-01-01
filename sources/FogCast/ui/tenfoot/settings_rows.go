@@ -834,7 +834,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 			return settingsActionHint(kind, "confirm pairing", "Up/Down cancel", leave)
 		}
 		if st.DongleConnected {
-			return settingsActionHint(kind, "pair controller", "", leave)
+			return settingsActionHint(kind, "pair device", "", leave)
 		}
 		return backWord(kind) + " " + leave
 	case "setup-again":

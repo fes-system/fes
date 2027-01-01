@@ -726,6 +726,14 @@ func testKitHostEntryBIOSFolder(t *testing.T, slowShare bool) {
 	if err != nil || again.GameID != entry.GameID {
 		t.Fatalf("again=%+v err=%v, want the same entry %s", again, err, entry.GameID)
 	}
+	// Turned on without a game, the computer takes the same file by its system.
+	machine, err := s.KitHostMachine(ctx, pkg.PackageID, root.System)
+	if err != nil || len(machine.Media) != 0 || machine.GameID == entry.GameID {
+		t.Fatalf("machine=%+v err=%v", machine, err)
+	}
+	if bound, err = s.CoreEntryROM(ctx, machine.GameID, pkg.Descriptor.ROM.ID); err != nil || bound.MediaID != fmt.Sprintf("%x", sha256.Sum256(firmware)) {
+		t.Fatalf("machine firmware=%+v err=%v", bound, err)
+	}
 }
 
 // Firmware the person picks when a folder game first starts stays with the
