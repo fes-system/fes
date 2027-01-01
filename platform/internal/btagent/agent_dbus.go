@@ -231,14 +231,29 @@ func (a *agent) handleCall(call *Message) {
 func (a *agent) dispatch(call *Message) (string, []byte, string) {
 	switch call.Member {
 	case "Release", "Cancel":
+		if a.clearPasskey("") {
+			a.publishSnapshot()
+		}
 		return "", nil, ""
-	case "DisplayPinCode", "DisplayPasskey":
-		path, err := bodyObject(call.Body)
-		if err != nil || !a.attempts.Has(path) {
+	case "DisplayPinCode":
+		path, pincode, err := bodyDisplayPinCodeArgs(call.Body)
+		pincode = strings.TrimSpace(pincode)
+		if err != nil || !a.attempts.Has(path) || !validDisplayPinCode(pincode) {
 			return "", nil, "org.bluez.Error.Rejected"
 		}
-		// NoInputNoOutput agents cannot display passkeys or PINs.
-		return "", nil, "org.bluez.Error.Rejected"
+		a.passkeyDevice = path
+		a.pairingPasskey = pincode
+		a.publishSnapshot()
+		return "", nil, ""
+	case "DisplayPasskey":
+		path, passkey, _, err := bodyDisplayPasskeyArgs(call.Body)
+		if err != nil || !a.attempts.Has(path) || passkey > 999999 {
+			return "", nil, "org.bluez.Error.Rejected"
+		}
+		a.passkeyDevice = path
+		a.pairingPasskey = fmt.Sprintf("%06d", passkey)
+		a.publishSnapshot()
+		return "", nil, ""
 	case "RequestPinCode":
 		path, err := bodyObject(call.Body)
 		if err != nil || !a.attempts.Has(path) {
@@ -252,12 +267,12 @@ func (a *agent) dispatch(call *Message) (string, []byte, string) {
 		if err != nil || !a.attempts.Has(path) {
 			return "", nil, "org.bluez.Error.Rejected"
 		}
-		// NoInputNoOutput agents cannot enter an arbitrary passkey.
+		// DisplayOnly agents cannot enter an arbitrary passkey.
 		return "", nil, "org.bluez.Error.Rejected"
 	case "RequestConfirmation":
-		// A NoInputNoOutput agent cannot compare or confirm a passkey. Just
+		// A DisplayOnly agent cannot compare or confirm a passkey. Just
 		// Works pairing does not require this callback.
-		log.Printf("bluetooth: rejecting passkey confirmation; NoInputNoOutput cannot verify passkeys")
+		log.Printf("bluetooth: rejecting passkey confirmation; DisplayOnly cannot verify passkeys")
 		return "", nil, "org.bluez.Error.Rejected"
 	case "RequestAuthorization":
 		path, err := bodyObject(call.Body)
@@ -336,6 +351,47 @@ func bodyPathUUID(body []byte) (string, string, error) {
 		return "", "", errors.New("missing service uuid")
 	}
 	return path, uuid, nil
+}
+
+func bodyDisplayPasskeyArgs(body []byte) (string, uint32, uint16, error) {
+	d := &decoder{b: body}
+	vals, err := d.readSig("ouq")
+	if err != nil || len(vals) != 3 || d.i != len(d.b) {
+		return "", 0, 0, errors.New("invalid DisplayPasskey arguments")
+	}
+	path, _ := vals[0].(string)
+	passkey, _ := vals[1].(uint32)
+	entered, _ := vals[2].(uint16)
+	if path == "" {
+		return "", 0, 0, errors.New("missing object path")
+	}
+	return path, passkey, entered, nil
+}
+
+func bodyDisplayPinCodeArgs(body []byte) (string, string, error) {
+	d := &decoder{b: body}
+	vals, err := d.readSig("os")
+	if err != nil || len(vals) != 2 || d.i != len(d.b) {
+		return "", "", errors.New("invalid DisplayPinCode arguments")
+	}
+	path, _ := vals[0].(string)
+	pincode, _ := vals[1].(string)
+	if path == "" {
+		return "", "", errors.New("missing object path")
+	}
+	return path, pincode, nil
+}
+
+func validDisplayPinCode(pin string) bool {
+	if len(pin) == 0 || len(pin) > 16 {
+		return false
+	}
+	for i := 0; i < len(pin); i++ {
+		if pin[i] < 0x20 || pin[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func decodeObjects(body []byte) (map[string]devInfo, map[string]adapterInfo, error) {

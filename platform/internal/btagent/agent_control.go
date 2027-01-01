@@ -100,6 +100,7 @@ func (a *agent) startPairing(ctx context.Context, duration time.Duration, extend
 	a.switch2.CancelConnecting()
 	clear(a.switch2PausedDiscovery)
 	a.pairedAddress = ""
+	a.clearPasskey("")
 	prevForgotten := maps.Clone(a.forgotten)
 	clear(a.forgotten)
 	a.pairingUntil = now.Add(duration)
@@ -144,6 +145,7 @@ func (a *agent) startPairing(ctx context.Context, duration time.Duration, extend
 func (a *agent) stopPairing(agentCtx, opCtx context.Context) Status {
 	a.stopPairingTimer()
 	a.pairingUntil = time.Time{}
+	a.clearPasskey("")
 	clear(a.switch2PausedDiscovery)
 	a.resetPairingContext(agentCtx)
 	a.stopDiscoveryAll(opCtx)
@@ -234,6 +236,7 @@ func (a *agent) publishSnapshot() {
 	st := Status{
 		AdapterConnected: len(a.adapters) > 0,
 		PairedAddress:    a.pairedAddress,
+		PairingPasskey:   a.pairingPasskey,
 	}
 	if len(adapterNames) > 0 {
 		st.AdapterName = adapterNames[0]
@@ -300,6 +303,8 @@ func (a *agent) snapshot() Status {
 	if !until.IsZero() && now.Before(until) {
 		st.PairingActive = true
 		st.PairingRemainingMS = until.Sub(now).Milliseconds()
+	} else {
+		st.PairingPasskey = ""
 	}
 	return st
 }

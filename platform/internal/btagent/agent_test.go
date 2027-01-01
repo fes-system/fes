@@ -147,14 +147,15 @@ func TestAuthorizeServiceDuringPairedControllerConnect(t *testing.T) {
 	}
 }
 
-func TestPairingCallbacksMatchNoInputNoOutput(t *testing.T) {
+func TestPairingCallbacksMatchDisplayOnly(t *testing.T) {
 	path := gamepadPath
 	pad := devInfo{Path: path, Class: 0x508}
 	attempts := newAttempts()
 	if !attempts.Start(pad, time.Unix(1_700_000_000, 0), actionPair) {
 		t.Fatal("gamepad pairing did not start")
 	}
-	a := &agent{attempts: attempts}
+	now := time.Unix(1_700_000_000, 0)
+	a := &agent{attempts: attempts, now: func() time.Time { return now }, pairingUntil: now.Add(30 * time.Second)}
 	for _, passkey := range []uint32{0, 654321} {
 		if _, _, errName := a.dispatch(&Message{Member: "RequestConfirmation", Body: bodyConfirmPasskey(path, passkey)}); errName != "org.bluez.Error.Rejected" {
 			t.Errorf("RequestConfirmation error = %q for passkey %d, want org.bluez.Error.Rejected", errName, passkey)
@@ -172,17 +173,32 @@ func TestPairingCallbacksMatchNoInputNoOutput(t *testing.T) {
 	if err != nil || rest != "" || pin != "0000" {
 		t.Fatalf("legacy gamepad PIN = %v (rest %q, err %v), want 0000", pin, rest, err)
 	}
-	for _, callback := range []struct {
-		member string
-		body   []byte
-	}{
-		{"RequestPasskey", bodyPath(path)},
-		{"DisplayPinCode", bodyPath(path)},
-		{"DisplayPasskey", bodyDisplayPasskey(path)},
-	} {
-		if _, _, errName := a.dispatch(&Message{Member: callback.member, Body: callback.body}); errName == "" {
-			t.Errorf("%s accepted by a NoInputNoOutput agent", callback.member)
-		}
+	if _, _, errName := a.dispatch(&Message{Member: "RequestPasskey", Body: bodyPath(path)}); errName == "" {
+		t.Errorf("RequestPasskey accepted by a DisplayOnly agent")
+	}
+	if _, _, errName := a.dispatch(&Message{Member: "DisplayPasskey", Body: bodyDisplayPasskeyValue(path, 1000000)}); errName != "org.bluez.Error.Rejected" {
+		t.Fatalf("out-of-range DisplayPasskey error = %q, want org.bluez.Error.Rejected", errName)
+	}
+	if _, _, errName := a.dispatch(&Message{Member: "DisplayPasskey", Body: bodyDisplayPasskeyValue(path, 42719)}); errName != "" {
+		t.Fatalf("valid DisplayPasskey rejected: %s", errName)
+	}
+	if got := a.snapshot().PairingPasskey; got != "042719" {
+		t.Fatalf("PairingPasskey = %q, want 042719", got)
+	}
+	if _, _, errName := a.dispatch(&Message{Member: "DisplayPinCode", Body: bodyPathString(path, "bad\x01pin")}); errName != "org.bluez.Error.Rejected" {
+		t.Fatalf("control-char DisplayPinCode error = %q, want org.bluez.Error.Rejected", errName)
+	}
+	if _, _, errName := a.dispatch(&Message{Member: "DisplayPinCode", Body: bodyPathString(path, "1234")}); errName != "" {
+		t.Fatalf("valid DisplayPinCode rejected: %s", errName)
+	}
+	if got := a.snapshot().PairingPasskey; got != "1234" {
+		t.Fatalf("PairingPasskey after DisplayPinCode = %q, want 1234", got)
+	}
+	if _, _, errName := a.dispatch(&Message{Member: "Cancel"}); errName != "" {
+		t.Fatalf("Cancel rejected: %s", errName)
+	}
+	if got := a.snapshot().PairingPasskey; got != "" {
+		t.Fatalf("PairingPasskey after Cancel = %q, want empty", got)
 	}
 	for _, dev := range []devInfo{
 		{Path: phonePath, Class: 0x200},
@@ -605,7 +621,7 @@ func fakeBlueZ(conn net.Conn, ctrl *ControlServer) error {
 			d := &decoder{b: msg.Body}
 			vals, err := d.readSig("os")
 			if err != nil || len(vals) != 2 || vals[0] != agentPath || vals[1] != agentCap {
-				return errors.New("agent was not registered as NoInputNoOutput")
+				return errors.New("agent was not registered as DisplayOnly")
 			}
 			if err := reply(conn, next(), msg.Serial, "", nil); err != nil {
 				return err
@@ -766,14 +782,14 @@ func fakeBlueZ(conn net.Conn, ctrl *ControlServer) error {
 				return err
 			}
 			if passkey.Type != msgError {
-				return errors.New("NoInputNoOutput agent supplied a passkey")
+				return errors.New("DisplayOnly agent supplied a passkey")
 			}
 			display, err := callAgent("DisplayPasskey", "ouq", bodyDisplayPasskey(gamepadPath))
 			if err != nil {
 				return err
 			}
-			if display.Type != msgError {
-				return errors.New("NoInputNoOutput agent accepted a display-passkey request")
+			if display.Type != msgMethodReturn {
+				return errors.New("DisplayOnly agent rejected a display-passkey request")
 			}
 			phone, err := callAgent("RequestConfirmation", "ou", bodyConfirm(phonePath))
 			if err != nil {
@@ -787,7 +803,7 @@ func fakeBlueZ(conn net.Conn, ctrl *ControlServer) error {
 				return err
 			}
 			if ok.Type != msgError {
-				return errors.New("NoInputNoOutput agent confirmed a passkey")
+				return errors.New("DisplayOnly agent confirmed a passkey")
 			}
 			audio, err := callAgent("AuthorizeService", "os", bodyPathString(gamepadPath, "0000110b-0000-1000-8000-00805f9b34fb"))
 			if err != nil {
@@ -907,9 +923,13 @@ func bodyConfirmPasskey(path string, passkey uint32) []byte {
 }
 
 func bodyDisplayPasskey(path string) []byte {
+	return bodyDisplayPasskeyValue(path, 123456)
+}
+
+func bodyDisplayPasskeyValue(path string, passkey uint32) []byte {
 	e := &encoder{}
 	e.str(path)
-	e.u32(123456)
+	e.u32(passkey)
 	e.pad(2)
 	e.buf = append(e.buf, 0, 0)
 	return e.buf
