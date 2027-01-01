@@ -225,6 +225,8 @@ type programService struct {
 	activeROMLink     *corepackage.ROMLinkIdentity
 	activeMediaPaths  [2]string
 	activeTrackPaths      []string
+
+	misterPadActions map[string]string // replaced on each arcade load; never mutate in place
 }
 
 // StagedATADiskLaunch describes a staged hard-disk image and CHS geometry for library launch.
@@ -1221,6 +1223,10 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	ms := p.computer.MisterShell()
 	p.misterShellActive = ms != nil
+	p.misterPadActions = nil
+	if ms != nil {
+		p.misterPadActions = ms.PadActions()
+	}
 	p.misterLastAnalog = [4][2]int8{}
 	p.misterKeyboard.Reset()
 	p.misterKeyboardPending.Store(false)
@@ -1858,6 +1864,7 @@ func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, 
 		return c.Hold(ctx)
 	}, &run)
 }
+
 // MisterKeyboardPending reports whether unsent PS/2 key edges remain queued
 // for the active MiSTer-shell core due to FIFO pacing.
 func (s *ProgramService) MisterKeyboardPending() bool {
@@ -2146,7 +2153,9 @@ func (s *ProgramService) loadMisterArcade(ctx context.Context, session ProgramSe
 		}
 		return p.fail(err)
 	}
+	actions := m.PadActions()
 	p.viewMu.Lock()
+	p.misterPadActions = actions
 	p.mediaUnits[0] = programMediaUnitState{
 		mounted:    true,
 		bytes:      len(stream),

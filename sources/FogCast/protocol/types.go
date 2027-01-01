@@ -201,6 +201,8 @@ type CorePackageStatus struct {
 	BuildID            string                 `json:"build_id"`
 	ActiveInterfaces   []RuntimeInterface     `json:"active_interfaces"`
 	Gamepad            bool                   `json:"gamepad"`
+	// PadActions names the loaded core’s actions by logical gamepad control.
+	PadActions map[string]string `json:"pad_actions,omitempty"`
 }
 
 type Status struct {

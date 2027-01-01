@@ -392,6 +392,7 @@ func (a *App) invalidateSessionDisplayLocked() {
 	a.sessionDisplayUncertain = false
 	a.sessionDisplayBinding = hostclient.SessionResult{}
 	a.directMedia = sessiondisplayipc.DirectMedia{}
+	a.padGuideOpen = false
 	a.roomDuringPlay = false
 	// The notice describes this session's plane, which no longer exists.
 	if a.roomSessionNotice == sessionDisplayUnavailableNotice {

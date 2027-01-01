@@ -385,3 +385,13 @@ func (r *Runtime) MediaUnits(ctx context.Context, packageID string, generation u
 	}
 	return cloneMediaUnits(response.Capabilities.MediaUnits), true
 }
+
+// PadActions refreshes the shell map after the game supplies its MRA defaults.
+// Only the generation which accepted the stream may supply its button labels.
+func (r *Runtime) PadActions(ctx context.Context, packageID string, generation uint64) (map[string]string, bool) {
+	response, err := r.boundedStatus(ctx)
+	if err != nil || !computerResponseMatches(response, packageID, generation) {
+		return nil, false
+	}
+	return response.Capabilities.PadActions, true
+}

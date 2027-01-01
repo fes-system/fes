@@ -361,6 +361,8 @@ type App struct {
 	homeRecovery        homeRecovery
 	roomWasParked       bool
 	roomDuringPlay      bool
+	padGuideOpen        bool
+	padGuideID          int
 	mediaControlsDirect bool
 	roomSessionNotice   string
 	// roomAnswer and roomHeld are the last press on the room: what the

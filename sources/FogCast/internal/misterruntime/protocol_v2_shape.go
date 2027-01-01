@@ -74,7 +74,7 @@ func validateProtocol2Shape(line []byte) error {
 			return err
 		}
 	}
-	capabilities, err := exactRawObject(object["capabilities"], []string{"programming_profiles", "abis", "active_interfaces"}, []string{"media_stream", "rom_linking", "media_units"})
+	capabilities, err := exactRawObject(object["capabilities"], []string{"programming_profiles", "abis", "active_interfaces"}, []string{"media_stream", "rom_linking", "media_units", "pad_actions"})
 	if err != nil {
 		return err
 	}
@@ -98,6 +98,11 @@ func validateProtocol2Shape(line []byte) error {
 			return err
 		}
 		if err := validateSupportedInterfaceShape(stream["interface"]); err != nil {
+			return err
+		}
+	}
+	if raw, ok := capabilities["pad_actions"]; ok {
+		if err := requireRawKind(raw, rawObject); err != nil {
 			return err
 		}
 	}

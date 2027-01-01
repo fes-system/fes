@@ -456,6 +456,9 @@ struct CoreOptionChange {
 	unsigned id = 0, value = 0;
 };
 
+// Logical pad control and the name of the core button it drives.
+using PadActions = std::vector<std::pair<std::string, std::string>>;
+
 struct Capabilities {
 	std::uint32_t rom_linking = 0;
 	std::vector<std::string> programming_profiles;
@@ -466,6 +469,7 @@ struct Capabilities {
 	MediaStreamCapability media_stream;
 	// Observed units of the active fes.computer generation, ascending by unit.
 	std::vector<MediaUnitCapability> media_units;
+	PadActions pad_actions;
 };
 
 // fes.keyboard.hid 1.0: rows 0..7 hold Keyboard/Keypad usages 16r..16r+15,
@@ -1076,6 +1080,7 @@ public:
  // The pad button that ends the active arcade game's pause ("a", "l",
  // "start"), or empty while it is not paused. Any thread may ask.
  virtual std::string PausedButton() const { return {}; }
+ virtual PadActions GamepadActions() const { return {}; }
  // The picture shape the active core asks for, as upstream's VIDEO_ARX and
  // VIDEO_ARY (fes.mister-shell 1.8). Unsupported for a core that has none.
  virtual Error CpuHdmiPictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation) {

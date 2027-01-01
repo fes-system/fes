@@ -373,36 +373,7 @@ func drawControllerLayout(dev gfx.Device, snap Snapshot, labels map[string]gpuTe
 	}
 	sheetText(dev, labels, used, s, 40, 118, 1200, sheetBody, s.pageInk(pal.textCyan), "What each button sends to FES and to the computer you are playing.")
 
-	// The picture and its callout lines sit in one sunken panel. A line runs
-	// from each row into the picture and ends under it.
-	// Paper's bars are its panel colour, which would hide the pad.
-	plate, wire := pal.barBG, pal.well
-	if plate == pal.panel {
-		plate, wire = pal.well, pal.bevelDark
-	}
-	r := s.box(396, 156, 488, 384)
-	drawRetroBevel(dev, r, plate, pal.bevelLight, pal.bevelDark, s.n(2), true)
-	callout := func(i int, c gfx.Color, line float64) {
-		at, anchor := controllerRowAt[i], controllerAnchor[i]
-		cy := at[1] + 22
-		from, to := at[0]+340, anchor[0]
-		if at[0] > 640 {
-			from, to = anchor[0], at[0]
-		}
-		fillRectI(dev, s.rect(from, cy-line/2, to-from, line), c)
-		top, bottom := math.Min(cy, anchor[1]), math.Max(cy, anchor[1])
-		fillRectI(dev, s.rect(anchor[0]-line/2, top, line, bottom-top+line/2), c)
-	}
-	for i := range page.Rows {
-		if i != page.Focus {
-			callout(i, wire, 2)
-		}
-	}
-	if page.Focus < len(page.Rows) {
-		callout(page.Focus, pal.hiTop, 4)
-	}
-	drawControllerPicture(dev, snap, labels, used, s)
-
+	plate := drawControllerDiagram(dev, snap, labels, used, s)
 	for i, row := range page.Rows {
 		at := controllerRowAt[i]
 		drawControllerRow(dev, labels, used, s, at[0], at[1], row, i == page.Focus)
@@ -514,13 +485,17 @@ func drawControllerPicture(dev gfx.Device, snap Snapshot, labels map[string]gpuT
 	drawRoundRect(dev, s.rect(470, 186, 100, 30), s.n(9), tint(0, dark))
 	drawRoundRect(dev, s.rect(710, 186, 100, 30), s.n(9), tint(2, dark))
 	// A lighter copy just above the body is its lit upper edge.
-	for _, part := range [][5]float64{{414, 336, 128, 128, 64}, {738, 336, 128, 128, 64}, {430, 204, 420, 200, 44}} {
-		drawRoundRect(dev, s.rect(part[0], part[1]-3, part[2], part[3]), s.n(part[4]), pal.bevelLight)
-	}
-	for _, part := range [][5]float64{{414, 336, 128, 128, 64}, {738, 336, 128, 128, 64}, {430, 204, 420, 200, 44}} {
-		drawRoundRect(dev, s.rect(part[0], part[1], part[2], part[3]), s.n(part[4]), body)
-	}
+	if snap.PadGuide.Pad.Open {
+		drawGuideBody(dev, s)
+	} else {
+		for _, part := range [][5]float64{{414, 336, 128, 128, 64}, {738, 336, 128, 128, 64}, {430, 204, 420, 200, 44}} {
+			drawRoundRect(dev, s.rect(part[0], part[1]-3, part[2], part[3]), s.n(part[4]), pal.bevelLight)
+		}
+		for _, part := range [][5]float64{{414, 336, 128, 128, 64}, {738, 336, 128, 128, 64}, {430, 204, 420, 200, 44}} {
+			drawRoundRect(dev, s.rect(part[0], part[1], part[2], part[3]), s.n(part[4]), body)
+		}
 
+	}
 	stick, dpad := [2]float64{482, 248}, [2]float64{538, 324}
 	if page.Family == gfx.PromptPlayStation {
 		stick, dpad = [2]float64{562, 328}, [2]float64{466, 246}
@@ -531,6 +506,15 @@ func drawControllerPicture(dev gfx.Device, snap Snapshot, labels map[string]gpuT
 	}
 	fillRectI(dev, s.rect(dpad[0], dpad[1]+18, 56, 20), pal.barBG)
 	fillRectI(dev, s.rect(dpad[0]+18, dpad[1], 20, 56), pal.barBG)
+
+	if snap.PadGuide.Pad.Open {
+		for i, pressed := range snap.PadGuide.DPad {
+			if pressed {
+				at := [4][2]float64{{18, 0}, {36, 18}, {18, 36}, {0, 18}}[i]
+				fillRectI(dev, s.rect(dpad[0]+at[0], dpad[1]+at[1], 20, 20), gfx.RGB(112, 234, 217))
+			}
+		}
+	}
 
 	drawRoundRect(dev, s.rect(594, 270, 28, 12), s.n(6), tint(1, dark))
 	drawRoundRect(dev, s.rect(658, 270, 28, 12), s.n(6), tint(7, dark))
@@ -691,4 +675,46 @@ func drawControllerLearn(dev gfx.Device, snap Snapshot, labels map[string]gpuTex
 			sheetTextRight(dev, labels, used, s, 1212, mid, sheetBody, ink, row.Source)
 		}
 	}
+}
+
+func drawControllerDiagram(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, s controllersSheet) gfx.Color {
+	page, pal := snap.Controllers, s.look.pal
+	// The picture and its callout lines sit in one sunken panel. A line runs
+	// from each row into the picture and ends under it.
+	// Paper's bars are its panel colour, which would hide the pad.
+	plate, wire := pal.barBG, pal.well
+	if plate == pal.panel {
+		plate, wire = pal.well, pal.bevelDark
+	}
+	if snap.PadGuide.Pad.Open {
+		wire = gfx.RGB(86, 125, 155)
+		pal.hiTop = gfx.RGB(112, 234, 217)
+	} else {
+		r := s.box(396, 156, 488, 384)
+		drawRetroBevel(dev, r, plate, pal.bevelLight, pal.bevelDark, s.n(2), true)
+	}
+	callout := func(i int, c gfx.Color, line float64) {
+		at, anchor := controllerRowAt[i], controllerAnchor[i]
+		cy := at[1] + 22
+		from, to := at[0]+340, anchor[0]
+		if at[0] > 640 {
+			from, to = anchor[0], at[0]
+		}
+		fillRectI(dev, s.rect(from, cy-line/2, to-from, line), c)
+		top, bottom := math.Min(cy, anchor[1]), math.Max(cy, anchor[1])
+		fillRectI(dev, s.rect(anchor[0]-line/2, top, line, bottom-top+line/2), c)
+	}
+	for i := range page.Rows {
+		if i != page.Focus && !page.Rows[i].Pressed {
+			callout(i, wire, 2)
+		}
+	}
+	for i, row := range page.Rows {
+		if i == page.Focus || row.Pressed {
+			callout(i, pal.hiTop, 4)
+		}
+	}
+	drawControllerPicture(dev, snap, labels, used, s)
+
+	return plate
 }

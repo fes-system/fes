@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +65,7 @@ type Driver struct {
 	config                    string
 	coreName                  string
 	joystick                  []JoystickEntry
+	padActions                map[string]string
 	options                   []statusOption
 	statusWords               [8]uint16
 	statusBaseline            [8]uint16
@@ -121,7 +123,7 @@ func Open(ctx context.Context, io IO, limits computer.Limits, declaredMinor uint
 	if d.coreName == "" {
 		return nil, fmt.Errorf("%w: MiSTer core returned an empty configuration string", ErrIdentity)
 	}
-	d.joystick = JoystickMap(d.config)
+	d.joystick, d.padActions = joystickBindings(d.config, "", "")
 	d.options = parseOptions(d.config)
 	if err := d.status(ctx, d.statusWords, true, deadline); err != nil {
 		return nil, err
@@ -156,6 +158,14 @@ func (d *Driver) Config() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.config
+}
+
+// PadActions reports the live joystick map, including the loaded arcade
+// title. Each load replaces the map; callers receive a private snapshot.
+func (d *Driver) PadActions() map[string]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return maps.Clone(d.padActions)
 }
 
 // CoreName returns the first field of the core's configuration string.
@@ -529,7 +539,7 @@ func (d *Driver) LoadArcade(ctx context.Context, stream, save []byte) error {
 	if err := d.status(ctx, d.statusWords, false, deadline); err != nil {
 		return err
 	}
-	d.joystick = JoystickMapWithMRA(d.config, plan.ButtonNames, plan.ButtonDefaults)
+	d.joystick, d.padActions = joystickBindings(d.config, plan.ButtonNames, plan.ButtonDefaults)
 	d.arcadeTurn = plan.Turn
 	return nil
 }

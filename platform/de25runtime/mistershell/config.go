@@ -213,6 +213,13 @@ func JoystickMap(config string) []JoystickEntry {
 // letting MRA buttonNames and buttonDefaults override CONF_STR definitions just
 // like De25MisterShellCoreDriver::LoadArcade in libmister-runtime.
 func JoystickMapWithMRA(config, buttonNames, buttonDefaults string) []JoystickEntry {
+	entries, _ := joystickBindings(config, buttonNames, buttonDefaults)
+	return entries
+}
+
+// Build the guide and the hardware table together. MRA labels are game
+// actions, while defaults select the FES controls which actually send them.
+func joystickBindings(config, buttonNames, buttonDefaults string) ([]JoystickEntry, map[string]string) {
 	entries := []JoystickEntry{
 		{PadBit: PadRight, CoreBit: 1 << 0},
 		{PadBit: PadLeft, CoreBit: 1 << 1},
@@ -248,6 +255,7 @@ func JoystickMapWithMRA(config, buttonNames, buttonDefaults string) []JoystickEn
 	if count > 28 {
 		count = 28
 	}
+	actions := make(map[string]string)
 	given := 0
 	for button := 0; button < count; button++ {
 		if len(names) > 0 && names[button] == "-" {
@@ -258,6 +266,10 @@ func JoystickMapWithMRA(config, buttonNames, buttonDefaults string) []JoystickEn
 			name = names[button]
 		} else if given < len(defaults) {
 			name = defaults[given]
+		}
+		label := name
+		if button < len(names) {
+			label = names[button]
 		}
 		given++
 		for _, control := range controlNames(name) {
@@ -271,10 +283,11 @@ func JoystickMapWithMRA(config, buttonNames, buttonDefaults string) []JoystickEn
 			for _, pb := range padButtonNames {
 				used := slices.ContainsFunc(entries, func(e JoystickEntry) bool { return e.PadBit == pb.bit })
 				if control == pb.name && !used {
+					actions[pb.name] = strings.ToUpper(label)
 					entries = append(entries, JoystickEntry{PadBit: pb.bit, CoreBit: 1 << (4 + button)})
 				}
 			}
 		}
 	}
-	return entries
+	return entries, actions
 }

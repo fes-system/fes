@@ -819,6 +819,9 @@ public:
 		std::lock_guard<std::mutex> lock(mutex_);
 		Status result = status_;
 		result.runtime_instance = instance_;
+		if (result.generation != 0 && !result.active_package.package_id.empty() &&
+			result.active_package.descriptor.target.programming_profile == "de25-mister-shell-v1")
+			result.capabilities.pad_actions = hardware_.GamepadActions();
 		// The core may change its picture's shape while it runs.
 		const auto& geometry = result.menu_display.geometry;
 		if (cpu_hdmi_active_ && result.menu_display.session && geometry.width >= CpuHdmiScaler::kOutWidth &&

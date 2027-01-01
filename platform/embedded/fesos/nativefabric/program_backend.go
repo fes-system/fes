@@ -424,6 +424,8 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		wire["system"], wire["media"] = "native", "active"
 		pkg := &hostclient.SessionCorePackage{CoreID: v.Identity.CoreID, PackageID: v.Identity.PackageID, Generation: v.Generation, ROMLink: b.romLink, ABI: hostclient.SessionCoreABI{ID: v.Identity.ABI, Major: v.Identity.Major, Minor: v.Identity.Minor}}
 		if cps := buildCorePackageStatus(b.service, v); cps != nil {
+			pkg.PadActions = cps.PadActions
+			pkg.Gamepad = cps.Gamepad
 			for _, iface := range cps.ActiveInterfaces {
 				pkg.ActiveInterfaces = append(pkg.ActiveInterfaces, hostclient.SessionCoreInterface{
 					ID:    iface.ID,

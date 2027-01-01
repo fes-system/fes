@@ -155,6 +155,12 @@ active, keeps the worker running and submits the completed overlay through
 Unimplemented Unix-socket and host-managed operations remain explicitly
 rejected without substituting weaker artifact checks.
 
+The in-game controller guide uses launcher input focus. Tenfoot combines
+the local controller profile with optional `CorePackage.PadActions` from the
+current session. Linux obtains these labels from protocol 2 capabilities
+and refreshes them on arcade media changes. FesOS publishes the same logical
+keys from its shell binding table. Physical button highlights stay local.
+
 On DE25, `SetRunningMachineModel` supplies the model used by the running
 package and generation after launch overrides. Tenfoot draws the ZX80,
 ZX81, Timex Sinclair 1000 or 1500 case, the Spectrum +3 with its built-in

@@ -196,6 +196,15 @@ Xbox) hold the left and right mouse buttons until released. A and B still
 fire. The surround shows the remapped buttons as LMB and RMB. Hold Select
 (View on Xbox) to choose a disk.
 
+## Controller guide during play
+
+For arcade and console games, hold Select for one second or press F12.
+Choose Controls with the right shoulder (RB on Xbox) or `]`. Press a button
+to see it light up. The diagram follows the player using the pad and applies
+their saved remaps. Core actions shows names supplied by the running core
+or arcade game. FES inputs shows the buttons sent when names are unavailable.
+Use Back to return to the menu or Select to resume play.
+
 ## Physical controls
 
 Tenfoot's native input (`ui/tenfoot/linuxfb_devices_linux.go`, `-input auto`) opens

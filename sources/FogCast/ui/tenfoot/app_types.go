@@ -115,6 +115,7 @@ type Snapshot struct {
 	// classify with, the same as Details and Confirm.
 	KitPlay             kitPlayState
 	Controllers         ControllersSnapshot
+	PadGuide            PadGuideSnapshot
 	Session             SessionSnapshot
 	GPUParked           bool
 	Surround            SurroundSnapshot
