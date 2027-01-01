@@ -336,7 +336,7 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 	}
 	image, err := open(ctx, root.Path, game.RelativePath, bios)
 	if err != nil {
-		if missing := missingArcadeZips(err); missing != nil {
+		if missing := arcadeZipRefusal(err); missing != nil {
 			return nil, "", missing
 		}
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",

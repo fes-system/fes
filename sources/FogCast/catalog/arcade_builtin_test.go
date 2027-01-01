@@ -129,8 +129,8 @@ func TestBuiltinArcadeZipLaunches(t *testing.T) {
 		want   string
 	}{
 		{zipMember{"renamed", program}, ""},
-		{zipMember{"prog.1", []byte("another")}, "prog.1 in fes-test.zip is from a different MAME version"},
-		{zipMember{"readme", nil}, "prog.1 is not in fes-test.zip"},
+		{zipMember{"prog.1", []byte("another")}, "prog.1 is not in fes-test.zip, which is from a different MAME version"},
+		{zipMember{"readme", nil}, "prog.1 is not in fes-test.zip, which is from a different MAME version"},
 	} {
 		writeArcadeZip(t, file, trial.member)
 		if err := open(); trial.want == "" && err != nil || trial.want != "" && (err == nil || err.Error() != trial.want) {
@@ -158,6 +158,54 @@ func TestBuiltinArcadeZipIsReadWhereItIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = image.Close()
+}
+
+// A library with sets of two MAME versions lists the game once, from the older
+// zip here. Its launch and its copy take the ROMs that zip lacks from the other.
+func TestBuiltinArcadeGameReadsTheSetThatHasItsROMs(t *testing.T) {
+	sound, program := []byte("sound"), []byte("program")
+	games := builtinArcadeGames()
+	games["fes-test.zip"] = &builtinArcadeGame{title: "Test", zips: []string{"fes-test.zip"}, mra: fmt.Appendf(nil,
+		`<misterromdescription><rbf>test</rbf><rom index="0" zip="fes-test.zip"><part name="s" crc="%08x"/><part name="p" crc="%08x"/></rom></misterromdescription>`,
+		crc32.ChecksumIEEE(sound), crc32.ChecksumIEEE(program))}
+	t.Cleanup(func() { delete(games, "fes-test.zip") })
+	root := t.TempDir()
+	writeArcadeZip(t, filepath.Join(root, "fes-test.zip"), zipMember{"s", sound}, zipMember{"p", []byte("older revision")})
+	open := func() error {
+		image, err := OpenArcade(context.Background(), root, "fes-test.zip", "mister.test", false, nil)
+		if err == nil {
+			_ = image.Close()
+		}
+		return err
+	}
+	var version *ArcadeZipVersionError
+	if err := open(); !errors.As(err, &version) || !slices.Equal(version.Zips, []string{"fes-test.zip"}) {
+		t.Fatalf("with the older set only: %v", err)
+	}
+	writeArcadeZip(t, filepath.Join(root, "MAME", "0.256", "roms", "fes-test.zip"), zipMember{"sound", sound}, zipMember{"program", program})
+	if err := open(); err != nil {
+		t.Fatalf("with both sets: %v", err)
+	}
+	files, err := GameFiles(Root{Path: root}, Game{System: protocol.ArcadePlatform, RelativePath: "fes-test.zip"})
+	if err != nil || len(files) != 2 || files[1].Name != "MAME/0.256/roms/fes-test.zip" {
+		t.Fatalf("files to copy: %v, %v", files, err)
+	}
+}
+
+// A part reads only the zips named for it, so a copy needs those even when
+// another part's zip holds the same ROM.
+func TestGameFilesFollowsEachPartsZips(t *testing.T) {
+	root, rom := t.TempDir(), []byte("rom")
+	mra := fmt.Sprintf(`<misterromdescription><rbf>test</rbf><rom index="0" zip="game.zip"><part name="a" crc="%08x"/></rom><rom index="1" zip="qsound.zip"><part name="a" crc="%08[1]x"/></rom></misterromdescription>`, crc32.ChecksumIEEE(rom))
+	if err := os.WriteFile(filepath.Join(root, "Game.mra"), []byte(mra), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeArcadeZip(t, filepath.Join(root, "game.zip"), zipMember{"a", rom})
+	writeArcadeZip(t, filepath.Join(root, "devices", "qsound.zip"), zipMember{"a", rom})
+	files, err := GameFiles(Root{Path: root}, Game{System: protocol.ArcadePlatform, RelativePath: "Game.mra"})
+	if err != nil || len(files) != 3 || files[1].Name != "game.zip" || files[2].Name != "devices/qsound.zip" {
+		t.Fatalf("files to copy: %v, %v", files, err)
+	}
 }
 
 // A sound chip's zip may be in a BIOS folder or anywhere in the library, and
@@ -202,17 +250,19 @@ func TestArcadeDeviceZipIsFoundWhereItIs(t *testing.T) {
 	open("in a BIOS folder")
 }
 
-// FES_ARCADE_ROMS is a library with MAME set zips in any of its folders.
+// FES_ARCADE_ROMS is a library with MAME set zips in any of its folders. With
+// sets of several MAME versions, a game must start from each of its zips.
 func TestBuiltinArcadeGamesReadRealSets(t *testing.T) {
 	roms := os.Getenv("FES_ARCADE_ROMS")
 	if roms == "" {
 		t.Skip("set FES_ARCADE_ROMS to a library with MAME set zips")
 	}
-	sets := map[string]string{}
+	sets := map[string][]string{}
 	if err := filepath.WalkDir(roms, func(file string, entry os.DirEntry, err error) error {
 		if err == nil && IsBuiltinArcadeGame(entry.Name()) {
 			relative, _ := filepath.Rel(roms, file)
-			sets[strings.ToLower(entry.Name())] = filepath.ToSlash(relative)
+			name := strings.ToLower(entry.Name())
+			sets[name] = append(sets[name], filepath.ToSlash(relative))
 		}
 		return err
 	}); err != nil {
@@ -231,17 +281,17 @@ func TestBuiltinArcadeGamesReadRealSets(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, name := range game.zips {
-				file := sets[name]
-				if file == "" {
-					continue
+				for _, file := range sets[name] {
+					image, err := OpenArcade(context.Background(), roms, file, core, true, nil)
+					if err != nil {
+						t.Fatalf("%s: %v", file, err)
+					}
+					t.Logf("%s: %d bytes", file, image.Size)
+					_ = image.Close()
 				}
-				image, err := OpenArcade(context.Background(), roms, file, core, true, nil)
-				if err != nil {
-					t.Fatalf("%s: %v", name, err)
+				if len(sets[name]) > 0 {
+					return
 				}
-				t.Logf("%s: %d bytes", name, image.Size)
-				_ = image.Close()
-				return
 			}
 			t.Skipf("none of %v is there", game.zips)
 		})

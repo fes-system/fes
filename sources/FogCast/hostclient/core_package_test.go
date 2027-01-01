@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
@@ -78,5 +79,40 @@ func TestImportCorePackageUploadsArchiveAndValidatesResponse(t *testing.T) {
 	}
 	if _, err := client.ImportCorePackage(context.Background(), nil); err == nil {
 		t.Fatal("accepted empty archive")
+	}
+}
+
+// Picking a core waits for the host to copy it to the kit, and for the pick
+// before it, which takes longer than an ordinary request may.
+func TestTargetCoreChangesOutlastTheOrdinaryTimeout(t *testing.T) {
+	const ordinary = 50 * time.Millisecond
+	id := strings.Repeat("d", 64)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(4 * ordinary)
+		switch {
+		case r.Method == http.MethodPut:
+			io.WriteString(w, `{"core_id":"fes.spectrum","package_id":"`+id+`"}`)
+		case strings.Contains(r.URL.Path, "core-selections"):
+			io.WriteString(w, `{"core_id":"fes.spectrum","removed":true}`)
+		case r.Method == http.MethodDelete:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}))
+	defer server.Close()
+	client := NewClient(server.URL, &http.Client{Timeout: ordinary})
+	ctx := t.Context()
+	if _, err := client.SelectTargetCorePackage(ctx, "fes.spectrum", id); err != nil {
+		t.Errorf("select: %v", err)
+	}
+	if _, err := client.DeselectTargetCorePackage(ctx, "fes.spectrum", id); err != nil {
+		t.Errorf("deselect: %v", err)
+	}
+	if err := client.RemoveTargetCorePackage(ctx, id); err != nil {
+		t.Errorf("remove: %v", err)
+	}
+	if _, err := client.PruneTargetCorePackages(ctx); err != nil {
+		t.Errorf("prune: %v", err)
 	}
 }
