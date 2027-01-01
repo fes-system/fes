@@ -63,6 +63,7 @@ type Storage interface {
 type Config struct {
 	Storage      Storage
 	BIOS         BIOSProvider
+	Shares       SharesProvider
 	Maintenance  *Maintenance
 	Now          func() time.Time
 	FailureDelay time.Duration // Override wrong-PIN delay in tests; <=0 uses default 1s.
@@ -72,6 +73,7 @@ type Config struct {
 type Server struct {
 	*BIOSStore
 	auth    *contentpage.Auth
+	shares  SharesProvider
 	maint   *contentpage.MaintenanceHandler
 
 	mu      sync.Mutex
@@ -115,6 +117,7 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 	return &Server{
 		BIOSStore: NewBIOSStore(cfg.Storage, cfg.BIOS),
 		auth:      auth,
+		shares:    cfg.Shares,
 		folders:   make(map[string]string),
 		maint: contentpage.NewMaintenanceHandler(cfg.Maintenance, func(err error) bool {
 			return errors.Is(err, shell.ErrInvalidBackup)
@@ -217,14 +220,21 @@ func (s *Server) Handler() http.Handler {
 	if s.bios != nil {
 		uploadBIOS = s.uploadBIOS
 	}
-	return contentpage.NewHandler(s.auth, contentpage.Routes{
+	routes := contentpage.Routes{
 		State:       s.state,
 		Upload:      s.upload,
 		UploadBIOS:  uploadBIOS,
 		DeleteGame:  s.deleteGame,
 		Cleanup:     s.cleanup,
 		Maintenance: s.maint,
-	})
+	}
+	if s.shares != nil {
+		routes.FindShareServers = s.findShareServers
+		routes.ListShares = s.listShares
+		routes.AddShare = s.addShare
+		routes.RemoveShare = s.removeShare
+	}
+	return contentpage.NewHandler(s.auth, routes)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -252,12 +262,13 @@ type stateGame struct {
 }
 
 type statePayload struct {
-	Storage     hostclient.LibraryStorage `json:"storage"`
-	Systems     []stateSystem             `json:"systems"`
-	Games       []stateGame               `json:"games"`
-	BIOS        []contentpage.BIOSItem    `json:"bios,omitempty"`
-	Scanning    bool                      `json:"scanning"`
-	Maintenance *maintenanceCaps          `json:"maintenance,omitempty"`
+	Storage     hostclient.LibraryStorage     `json:"storage"`
+	Systems     []stateSystem                 `json:"systems"`
+	Games       []stateGame                   `json:"games"`
+	Shares      []ConfiguredShare             `json:"shares,omitempty"`
+	BIOS        []contentpage.BIOSItem        `json:"bios,omitempty"`
+	Scanning    bool                          `json:"scanning"`
+	Maintenance *maintenanceCaps              `json:"maintenance,omitempty"`
 }
 
 func (s *Server) refreshOnce(ctx context.Context, refreshBackend bool) error {
@@ -325,6 +336,9 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		if biosItems, err := s.biosState(r.Context()); err == nil {
 			out.BIOS = biosItems
 		}
+	}
+	if s.shares != nil {
+		out.Shares = s.shares.ListConfiguredShares(r.Context())
 	}
 	for _, spec := range specs {
 		out.Systems = append(out.Systems, stateSystem{

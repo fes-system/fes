@@ -555,10 +555,22 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			return nativeProgramBackend.RefreshCoreDescriptors(ctx, store)
 		})
 	}
+	var smbMgr *smbclient.Manager
+	if iface != nil {
+		smbMgr = smbclient.NewManager(smbclient.Config{
+			DialTCP: iface.DialTCP,
+			Resolve: func(rCtx context.Context, host string) ([]netip.Addr, error) {
+				return iface.ResolveA(rCtx, host, network.DNSConfig{})
+			},
+			BeginBulkTransfer: programService.BeginBulkTransfer,
+		})
+		defer func() { _ = smbMgr.Close() }()
+	}
 	if iface != nil && cpStorage != nil {
 		cpSrv, cpErr := contentpage.NewServer(context.Background(), contentpage.Config{
 			Storage: cpStorage,
 			BIOS:    cpStorage,
+			Shares:  newContentPageShares(smbMgr, programService, lease),
 		})
 		if cpErr != nil {
 			fmt.Printf("FES_NATIVE_CONTENT_PAGE_WARN err=%q\n", cpErr)
@@ -585,17 +597,6 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var devCtrl *programDevModeController
 	if programWritableVol != nil {
 		devCtrl = newProgramDevModeController(programWritableVol, programService, lease, devMode)
-	}
-	var smbMgr *smbclient.Manager
-	if iface != nil {
-		smbMgr = smbclient.NewManager(smbclient.Config{
-			DialTCP: iface.DialTCP,
-			Resolve: func(rCtx context.Context, host string) ([]netip.Addr, error) {
-				return iface.ResolveA(rCtx, host, network.DNSConfig{})
-			},
-			BeginBulkTransfer: programService.BeginBulkTransfer,
-		})
-		defer func() { _ = smbMgr.Close() }()
 	}
 	shellDeps := programShellDeps{
 		iface:          iface,
