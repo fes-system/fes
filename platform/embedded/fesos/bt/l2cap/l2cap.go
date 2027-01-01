@@ -73,6 +73,7 @@ type aclConn struct {
 	productID         uint16
 	version           uint16
 	hostInitiated     bool
+	isKeyboardConn    bool
 	pairingConn       bool
 	pairingGeneration uint64
 	secFailed         bool

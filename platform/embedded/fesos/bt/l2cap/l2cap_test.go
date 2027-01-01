@@ -2771,3 +2771,88 @@ func TestIncomingBondedPeerEncryptionChangeSecuresLink(t *testing.T) {
 		t.Fatalf("expected conn to stay secured after stale 0x0c, got %+v", c)
 	}
 }
+
+func TestPasskeyNotificationAndDisplayOnlyIOCap(t *testing.T) {
+	bus := newL2CAPMockBus()
+	tr, err := hci.Open(bus, bus.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Unix(900, 0)
+	mgr, err := NewManager(tr, NewBondStore(), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.SetPairingMode(true, 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	addr, _ := ParseBDAddr("aa:bb:cc:dd:ee:01")
+	conn := mgr.allocConn(0x0045, addr)
+	conn.pairingConn = true
+	conn.pairingGeneration = mgr.pairingGeneration
+	conn.isKeyboardConn = true
+
+	// Without OnPasskeyNotification callback, IO capability falls back to NoInputNoOutput (0x03).
+	ioReq := append([]byte{hci.EventIOCapabilityRequest, 6}, addr[:]...)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, ioReq)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if got := bus.lastParams[hci.OpcodeIOCapabilityRequestReply]; len(got) < 7 || got[6] != hci.IOCapabilityNoInputNoOutput {
+		t.Fatalf("without callback ioCap=%x, want %#02x", got, hci.IOCapabilityNoInputNoOutput)
+	}
+
+	// With OnPasskeyNotification callback, keyboard gets DisplayOnly (0x00).
+	var notifiedAddr BDAddr
+	var notifiedKey uint32
+	var notified bool
+	mgr.OnPasskeyNotification = func(a BDAddr, key uint32) {
+		notifiedAddr, notifiedKey, notified = a, key, true
+	}
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, ioReq)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if got := bus.lastParams[hci.OpcodeIOCapabilityRequestReply]; len(got) < 7 || got[6] != hci.IOCapabilityDisplayOnly {
+		t.Fatalf("with callback ioCap=%x, want %#02x", got, hci.IOCapabilityDisplayOnly)
+	}
+
+	// Out-of-range passkey (>999999) is ignored.
+	badEv := append([]byte{hci.EventUserPasskeyNotification, 10}, addr[:]...)
+	badEv = binary.LittleEndian.AppendUint32(badEv, 1000000)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, badEv)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if notified {
+		t.Fatal("expected out-of-range passkey to be ignored")
+	}
+
+	// Valid 6-digit passkey notifies and is readable via ActivePasskey().
+	ev := append([]byte{hci.EventUserPasskeyNotification, 10}, addr[:]...)
+	ev = binary.LittleEndian.AppendUint32(ev, 482910)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, ev)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if !notified || notifiedAddr != addr || notifiedKey != 482910 {
+		t.Fatalf("callback got (%v, %s, %d)", notified, notifiedAddr, notifiedKey)
+	}
+	gotAddr, gotKey, ok := mgr.ActivePasskey()
+	if !ok || gotAddr != addr || gotKey != 482910 {
+		t.Fatalf("ActivePasskey = (%s, %d, %t)", gotAddr, gotKey, ok)
+	}
+
+	// SimplePairingComplete clears the active passkey.
+	sspDone := append([]byte{hci.EventSimplePairingComplete, 7, 0}, addr[:]...)
+	bus.evPipe.inQueue = append(bus.evPipe.inQueue, sspDone)
+	if err := mgr.Service(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := mgr.ActivePasskey(); ok {
+		t.Fatal("expected passkey cleared after EventSimplePairingComplete")
+	}
+}
