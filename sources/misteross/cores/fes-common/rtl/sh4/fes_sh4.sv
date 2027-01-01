@@ -2179,7 +2179,19 @@ module fes_sh4 #(
         if (POST_TA_SQ && sq_bus_edge)
             sq_following <= sq_words[sq_next_tap];
     assign sq_tap_data = |sq_tap_index[2:0] ? sq_following : mem_wdata;
-    wire sq_bank_available = !POST_TA_SQ || !sq_draining || sq_tap_index[3] != data_addr[5];
+    // On the shared edge reserving word zero, the tap names the bank
+    // being posted. Each later beat keeps that same bank through the
+    // final acknowledgement. Sample the bank with the look-ahead word
+    // so the live CPU address is only on the tap reader, not the interlock.
+    logic drain_bank;
+    always_ff @(posedge clk)
+        if (POST_TA_SQ && sq_bus_edge)
+            drain_bank <= sq_tap_index[3];
+    wire sq_bank_available = !POST_TA_SQ || !sq_draining || drain_bank != data_addr[5];
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && POST_TA_SQ && sq_draining)
+        assert (drain_bank == sq_tap_index[3]);
+`endif
     wire direct_sq_store = sq_bank_available && !mmu_enabled && !ubc_enabled && sq_region &&
                            op == STORE && size == LONGWORD;
     // All queue stores use the registered effective address. The direct
@@ -3227,7 +3239,8 @@ gapc_cpu_roles gapc_roles (
     wire issue_plain = plain_ready && (t == ir[9]);
     wire issue_other = (other_candidate && other_ready) || issue_plain;
     wire issue_scalar = scalar_ready && fp_arith_done;
-    wire pipe_step = issue_other || issue_scalar || (issue_resident && prepared_match);
+    wire issue_hit = issue_resident && prepared_match;
+    wire pipe_step = issue_other || issue_scalar || issue_hit;
     assign pipe_issue = !core_reset && pipe_step;
     (* keep *) wire decode_early = in_stage(stage, DECODE) || serial_capture ||
                                   (!core_reset && decode_candidate && other_ready);
@@ -3717,6 +3730,15 @@ gapc_cpu_roles gapc_roles (
     assign issue_capture_next = core_reset || in_stage(stage, EXCEPTION) || (!ubc_trap &&
         ((in_stage(stage, ISSUE) && !fetch_consume && (ubc_wait || !(fetch_issue_fault || take_interrupt))) ||
          (in_stage(stage, COMMIT) && (op != SLEEP || ubc_commit_hit) && !fetch_consume)));
+
+    // A prepared resident may veto a serial commit when its tag arrives.
+    // Resolve every other reason to veto in parallel with that lookup.
+    // commit_next already includes the reset and trap qualifications.
+    (* keep *) wire pending_commit = commit_next && !issue_other && !issue_scalar;
+    wire serial_commit = pending_commit && !issue_hit;
+`ifdef VERILATOR
+    always @(posedge clk) assert (serial_commit == (commit_next && !pipe_issue));
+`endif
 
     // These are prospective write enables, not authority to write the
     // architectural state. A canceled operation cannot reach COMMIT and a
@@ -4214,8 +4236,8 @@ gapc_cpu_roles gapc_roles (
 
             // The instruction capture strobe follows only ISSUE/COMMIT.
             // Reuse the local COMMIT equation rather than the global mux.
-            stage[STAGE_COMMIT_BIT] <= commit_next && !pipe_issue;
-            stage[STAGE_CAPTURE_BIT] <= (commit_next && !pipe_issue) || issue_capture_next;
+            stage[STAGE_COMMIT_BIT] <= serial_commit;
+            stage[STAGE_CAPTURE_BIT] <= serial_commit || issue_capture_next;
         end
     end
 `ifdef FES_DC_LEAN_TELEMETRY
