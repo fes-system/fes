@@ -2758,7 +2758,8 @@ the room keeps the last one chosen. Turn on and a folder game start on that
 model: the host makes one entry per model, named after it, with its own saves,
 and saves the model on the kit. A file that needs a model (a disk, a snapshot,
 a ZX80 program) gets that one whatever the tab. An entry made in setup keeps its
-own model, changed in Settings › Core settings.
+own model, changed in Settings › Core settings. The view's menu offers Core
+settings for such a core only on an entry: a folder game has nothing to set.
 An empty model offers `hardware.setup` when its core waits for the user's
 firmware file, which setup is where to choose. LB/RB step the model. Y opens the view's menu: About (the
 model's facts, origin, and from `catalog.snapshot` its version, licence,
