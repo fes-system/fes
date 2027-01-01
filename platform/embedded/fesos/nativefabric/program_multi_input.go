@@ -499,10 +499,15 @@ func (p *ProgramMultiInputPlatform) neutralizeCore(ctx context.Context) error {
 }
 
 // misterPadSticks is a pad's two sticks (left x, y, right x, y) as a MiSTer core
-// takes them, without the small rest zone around their centres.
+// takes them, without the small rest zone around their centres. The launcher
+// that sends a remote pad has already taken that out.
 func misterPadSticks(st usbhub.GamepadPadState) [4]int8 {
-	leftX, leftY := tenfoot.StickTravel(int32(st.LeftX), int32(st.LeftY))
-	rightX, rightY := tenfoot.StickTravel(int32(st.RightX), int32(st.RightY))
+	leftX, leftY := int32(st.LeftX), int32(st.LeftY)
+	rightX, rightY := int32(st.RightX), int32(st.RightY)
+	if st.ID < RemoteGamepadBaseID || st.ID >= RemoteGamepadBaseID+usbhub.MaxPlayerPorts {
+		leftX, leftY = tenfoot.StickTravel(leftX, leftY)
+		rightX, rightY = tenfoot.StickTravel(rightX, rightY)
+	}
 	// A full push is 127 both ways.
 	const step = (32767 + 1) / 127
 	return [4]int8{int8(leftX / step), int8(leftY / step), int8(rightX / step), int8(rightY / step)}

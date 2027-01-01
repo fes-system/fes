@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"math/bits"
 	"strings"
 	"time"
 
@@ -548,7 +549,7 @@ func (p *ProgramMultiInputPlatform) effectiveControllerPortsFromStates(base [usb
 			}
 			ports[st.Player-1] = computerMask12FromControls(remappedControls(st, prof))
 			if p.misterSticked {
-				ports[st.Player-1] |= stickPadButtons(st.Buttons)
+				ports[st.Player-1] |= stickPadButtons(st.Buttons, prof)
 			}
 			continue
 		}
@@ -691,8 +692,9 @@ func remappedControls(st usbhub.GamepadPadState, profile *multiPadProfile) map[r
 }
 
 // stickPadButtons are the four buttons that only a core with
-// fes.gamepad.analog takes. Saved pad profiles don't name them.
-func stickPadButtons(held controllers.Button) uint16 {
+// fes.gamepad.analog takes. Saved pad profiles don't name them, but one may
+// give the physical button another job, which then is its only one.
+func stickPadButtons(held controllers.Button, profile *multiPadProfile) uint16 {
 	var mask uint16
 	for _, b := range [...]struct {
 		button controllers.Button
@@ -701,9 +703,15 @@ func stickPadButtons(held controllers.Button) uint16 {
 		{controllers.ButtonL2, mistershell.PadL2}, {controllers.ButtonR2, mistershell.PadR2},
 		{controllers.ButtonL3, mistershell.PadL3}, {controllers.ButtonR3, mistershell.PadR3},
 	} {
-		if held&b.button != 0 {
-			mask |= b.bit
+		if held&b.button == 0 {
+			continue
 		}
+		if profile != nil && profile.hasMapping {
+			if _, taken := profile.sources[rawButtonNames[bits.TrailingZeros32(uint32(b.button))]]; taken {
+				continue
+			}
+		}
+		mask |= b.bit
 	}
 	return mask
 }

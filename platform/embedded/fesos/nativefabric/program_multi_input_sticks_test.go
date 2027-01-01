@@ -6,6 +6,7 @@ import (
 	"github.com/fes-system/fes/platform/de25runtime/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/controllers"
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func TestMisterPadSticks(t *testing.T) {
@@ -15,6 +16,16 @@ func TestMisterPadSticks(t *testing.T) {
 	}
 	if got := misterPadSticks(usbhub.GamepadPadState{LeftX: 3000, LeftY: -2000, RightX: -2500, RightY: 1500}); got != ([4]int8{}) {
 		t.Fatalf("resting sticks moved: %v", got)
+	}
+	if got := misterPadSticks(usbhub.GamepadPadState{ID: RemoteGamepadBaseID, LeftX: 3000, LeftY: -2000}); got != ([4]int8{11, -7}) {
+		t.Fatalf("a remote pad's small movement: %v", got)
+	}
+}
+
+func TestStickPadButtonsLeaveLearnedOnesAlone(t *testing.T) {
+	learned := &multiPadProfile{hasMapping: true, sources: map[string]remoteinput.Code{"b6": remoteinput.ButtonStart}}
+	if got := stickPadButtons(controllers.ButtonL2|controllers.ButtonR2, learned); got != mistershell.PadR2 {
+		t.Fatalf("buttons %#x, want R2 alone", got)
 	}
 }
 
