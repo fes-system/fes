@@ -800,6 +800,101 @@ void BridgeMmioAndGpTests()
 	std::cout << "De25PrBridgeMmio allowlist and FesGp(de25_pr_bridge) toggle pass\n";
 }
 
+// A run of image bytes: every word arrives once and in order, on a fraction of
+// the register accesses of whole exchanges, and every failure ends the run.
+void SendBytesTests()
+{
+	struct Mailbox final : Mmio {
+		std::uint32_t gpo = 0, status = 0x7u, signature = FesSimpleComputerSignature;
+		std::vector<std::pair<unsigned, unsigned>> words;
+		std::size_t reject_at = 1000, freeze_at = 1000, silent_at = 1000, accesses = 0;
+		unsigned delay = 0, wait = 0;
+		std::uint32_t response = FesSimpleComputerSignature;
+		Error Read32(std::uint32_t offset, std::uint32_t* value) override
+		{
+			++accesses;
+			if (offset == 0x00u) *value = gpo;
+			else if (offset == 0x08u) *value = status;
+			else if (offset == 0x04u) {
+				if (wait != 0) --wait;
+				else if (words.size() <= silent_at)
+					response = signature | ((gpo & FesSimpleComputerRequestMask) ? FesSimpleComputerAckMask : 0u) |
+						(words.size() > reject_at ? FesSimpleComputerErrorMask | FesSimpleComputerErrorInvalidState : 0u);
+				*value = response;
+			} else return {ErrorCode::io_failed, "unexpected read", "test"};
+			return {};
+		}
+		Error Write32(std::uint32_t offset, std::uint32_t value) override
+		{
+			++accesses;
+			assert(offset == 0x00u && ((value ^ gpo) & FesSimpleComputerRequestMask) != 0);
+			gpo = value;
+			wait = delay;
+			words.push_back({(value & FesSimpleComputerIndexMask) >> 16, value & FesSimpleComputerArgumentMask});
+			if (words.size() == freeze_at) status = 0x6u;
+			return {};
+		}
+	};
+	std::vector<std::uint8_t> bytes(512);
+	for (std::size_t n = 0; n < bytes.size(); ++n) bytes[n] = static_cast<std::uint8_t>(n * 7 + n / 256);
+	Time clk;
+	for (const unsigned delay : {0u, 3u}) {
+		for (const std::size_t length : {512u, 511u, 2u, 1u}) {
+			Mailbox box;
+			box.delay = delay;
+			FesGp gp(box, clk, FesGpTransport::de25_pr_bridge);
+			assert(gp.SendBytes(5, bytes.data(), length, clk.NowMs() + 1000).ok());
+			assert(!gp.Poisoned() && box.words.size() == (length + 1) / 2);
+			for (std::size_t n = 0; n < box.words.size(); ++n) {
+				const unsigned high = 2 * n + 1 < length ? bytes[2 * n + 1] : 0u;
+				assert(box.words[n].first == n && box.words[n].second == (bytes[2 * n] | high << 8));
+			}
+			if (length == 512u) assert(box.accesses < (3 + delay) * 256u);
+			// The mailbox takes an ordinary exchange straight after.
+			std::uint16_t response = 1;
+			assert(gp.Exchange(5, 0, 0, clk.NowMs() + 1000, &response).ok() && response == 0);
+		}
+	}
+	{
+		// A rejected word ends the run, and the mailbox stays usable.
+		Mailbox box;
+		box.reject_at = 10;
+		FesGp gp(box, clk, FesGpTransport::de25_pr_bridge);
+		const Error error = gp.SendBytes(5, bytes.data(), 512, clk.NowMs() + 1000);
+		assert(error.message == "FES GP command rejected with response " + std::to_string(FesSimpleComputerErrorInvalidState));
+		assert(box.words.size() == 11 && !gp.Poisoned());
+	}
+	{
+		// A slot that froze on the way fails the run.
+		Mailbox box;
+		box.freeze_at = 20;
+		FesGp gp(box, clk, FesGpTransport::de25_pr_bridge);
+		assert(!gp.SendBytes(5, bytes.data(), 512, clk.NowMs() + 1000).ok() && gp.Poisoned());
+	}
+	{
+		// A word without an answer ends at the limit for one exchange.
+		Time late;
+		Mailbox box;
+		box.silent_at = 30;
+		struct Slow final : Mmio {
+			Mailbox& box; Time& time;
+			Slow(Mailbox& b, Time& t) : box(b), time(t) {}
+			Error Read32(std::uint32_t o, std::uint32_t* v) override { time.monotonic_ns += 1000000u; return box.Read32(o, v); }
+			Error Write32(std::uint32_t o, std::uint32_t v) override { return box.Write32(o, v); }
+		} slow(box, late);
+		FesGp gp(slow, late, FesGpTransport::de25_pr_bridge);
+		assert(!gp.SendBytes(5, bytes.data(), 512, late.NowMs() + 10000).ok() && gp.Poisoned());
+		assert(box.words.size() == 31);
+	}
+	{
+		Mailbox box;
+		FesGp gp(box, clk, FesGpTransport::de25_pr_bridge);
+		assert(!gp.SendBytes(5, bytes.data(), 0, clk.NowMs() + 1000).ok());
+		assert(!gp.SendBytes(5, bytes.data(), 513, clk.NowMs() + 1000).ok() && box.accesses == 0);
+	}
+	std::cout << "FesGp::SendBytes tests pass\n";
+}
+
 void MenuAudioTests()
 {
 	struct AudioMmio final : Mmio {
@@ -2432,6 +2527,7 @@ int main()
 {
 	BundleValidationTests();
 	BridgeMmioAndGpTests();
+	SendBytesTests();
 	MenuAudioTests();
 	SessionLifecycleTests();
 	TransientUnderflowRecoveryTests();
