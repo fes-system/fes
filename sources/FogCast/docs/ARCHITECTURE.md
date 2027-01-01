@@ -263,12 +263,13 @@ Linux kit offers Player 1 and 2 and keeps the choice in `tenfoot.json`
 its GUID where it reports neither
 ([how a kit places pads](kit-launcher.md#kit-host-and-play)).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
-`Pair a device` requires confirmation before opening a bounded 30-second
-pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
+`Pair a device` requires confirmation before opening a bounded pairing
+window, one minute on Linux kits and 30 seconds on DE25-Nano (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
 `fes-bluetooth` on Linux kits, where bonded devices still connect by
-themselves when their button is pressed). The window closes as soon as a device has paired and connected
-(`fes-bluetooth`, which reports it as `paired_address`), and Settings then names
-that device on its status line, or says that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
+themselves when their button is pressed). The window stays open after a device
+has paired, so a keyboard and a mouse can pair in one go. Settings names each
+device on its status line as it pairs (`fes-bluetooth` reports it as
+`paired_address`), or says at the end that none paired. While a first-run setup room shows, Tenfoot also keeps a window open on
 Linux kits: off the frame it asks `fes-bluetooth` to extend the window
 (`POST /pairing/start` with `extend`, which moves an open window's end later
 without restarting discovery or clearing forgotten devices, and stays open for the
